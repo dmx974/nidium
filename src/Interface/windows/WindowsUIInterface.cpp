@@ -181,6 +181,46 @@ static LRESULT CALLBACK WindowProc(HWND hwnd,
                 return 0;
             }
             break;
+        /*
+            A window with a region (the rounded corners of Windows 10) isn't
+            framed by DWM anymore : DefWindowProc() would paint the classic
+            title bar, with GDI, over the application when the window is
+            activated or its title changes. It paints nothing here.
+        */
+        case WM_NCACTIVATE:
+            if (ui->hasCustomTitleBar()) {
+                /* -1 : the state changes, the non client area isn't painted */
+                return DefSubclassProc(hwnd, msg, wParam, -1);
+            }
+            break;
+        case WM_NCPAINT:
+            if (ui->hasCustomTitleBar() && ui->hasRegion()) {
+                return 0;
+            }
+            break;
+        case WM_SETTEXT:
+        case WM_SETICON:
+            if (ui->hasCustomTitleBar() && ui->hasRegion()) {
+                /* Invisible meanwhile, so that the caption isn't painted */
+                LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+                SetWindowLongPtrW(hwnd, GWL_STYLE, style & ~WS_VISIBLE);
+                LRESULT ret = DefSubclassProc(hwnd, msg, wParam, lParam);
+                SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+                return ret;
+            }
+            break;
+        /*
+            SDL gives the sizes of the window with the frame of its style,
+            which the window doesn't have : a window that can't be resized
+            would be bigger than the application.
+        */
+        case WM_GETMINMAXINFO:
+            if (ui->hasCustomTitleBar() && !IsZoomed(hwnd)) {
+                LRESULT ret = DefSubclassProc(hwnd, msg, wParam, lParam);
+                ui->removeFrameFromSizes(lParam);
+                return ret;
+            }
+            break;
         case WM_NCHITTEST:
             if (ui->hasCustomTitleBar()) {
                 POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
@@ -234,6 +274,46 @@ void UIWindowsInterface::onNMLLoaded()
     if (backdrop && !this->setWindowBackdrop(backdrop)) {
         ndm_logf(NDM_LOG_ERROR, "UIInterface",
                  "The backdrop \"%s\" isn't supported", backdrop);
+    }
+}
+
+void UIWindowsInterface::removeFrameFromSizes(intptr_t lParam)
+{
+    HWND hwnd        = WindowHandle(m_Win);
+    MINMAXINFO *info = reinterpret_cast<MINMAXINFO *>(lParam);
+    RECT frame       = { 0, 0, 0, 0 };
+    int maxW = 0, maxH = 0;
+
+    AdjustWindowRectExForDpi(&frame, GetWindowLongW(hwnd, GWL_STYLE), FALSE,
+                             GetWindowLongW(hwnd, GWL_EXSTYLE),
+                             GetDpiForWindow(hwnd));
+
+    LONG dw = frame.right - frame.left;
+    LONG dh = frame.bottom - frame.top;
+    bool resizable = SDL_GetWindowFlags(m_Win) & SDL_WINDOW_RESIZABLE;
+
+    SDL_GetWindowMaximumSize(m_Win, &maxW, &maxH);
+
+    /*
+        SDL fixes a window that can't be resized to its current size : the
+        size it had with its frame while the frame is removed. The user can't
+        resize it anyway (hitTest() gives no edge), the limits of the system.
+    */
+    if (!resizable) {
+        info->ptMinTrackSize.x = GetSystemMetrics(SM_CXMINTRACK);
+        info->ptMinTrackSize.y = GetSystemMetrics(SM_CYMINTRACK);
+        info->ptMaxTrackSize.x = GetSystemMetrics(SM_CXMAXTRACK);
+        info->ptMaxTrackSize.y = GetSystemMetrics(SM_CYMAXTRACK);
+        return;
+    }
+
+    info->ptMinTrackSize.x -= dw;
+    info->ptMinTrackSize.y -= dh;
+
+    /* Only what SDL constrained, not the defaults of the system */
+    if (maxW && maxH) {
+        info->ptMaxTrackSize.x -= dw;
+        info->ptMaxTrackSize.y -= dh;
     }
 }
 

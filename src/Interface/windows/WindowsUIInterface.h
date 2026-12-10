@@ -48,7 +48,13 @@ public:
     /* A HTxxx value of WM_NCHITTEST */
     intptr_t hitTest(int x, int y);
     void onSizeMove(bool started);
+    /* lParam of WM_GETMINMAXINFO */
+    void removeFrameFromSizes(intptr_t lParam);
     void updateCorners();
+    bool hasRegion() const
+    {
+        return m_HasRegion;
+    }
 
 protected:
     void setSystemCursor(CURSOR_TYPE cursor) override;

@@ -473,6 +473,9 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   the mouse while the window is moved or resized (a bug of the system): it's a plain blur meanwhile
   (`WM_ENTERSIZEMOVE`). `<radius>10</radius>`, also `window.cornerRadius`: rounded corners, by the system on Windows
   11, by a region on Windows 10 (not antialiased, and no shadow there). Example: `examples/titlebar`.
+  A window with a region isn't framed by DWM anymore: `DefWindowProc()` paints the classic title bar over the
+  application on `WM_NCACTIVATE`/`WM_NCPAINT`/`WM_SETTEXT`, which `WindowProc` (`WindowsUIInterface.cpp`) prevents.
+  SDL limits the size of the window with the frame of its style (`WM_GETMINMAXINFO`): `removeFrameFromSizes()`.
 - Don't change the text of an element from a `paint()`: post it (`setTimeout`), what it asks is lost otherwise.
 - `<resizable>true</resizable>` in `<meta>` lets the user resize the window (the default is a fixed size). The root canvas
   follows, the layout is computed again and a frame is drawn at each step of the resize. Elements get a `resize` event; a
