@@ -31,13 +31,15 @@ public:
     };
 
     /*
-        width and height is in logical pixel
+        width and height is in logical pixel. |samples| per pixel of the
+        framebuffer of the context, 0 : not multisampled.
     */
     Canvas3DContext(CanvasHandler *handler,
                     struct JSContext *cx,
                     int width,
                     int height,
-                    Interface::UIInterface *ui);
+                    Interface::UIInterface *ui,
+                    int samples = 4);
     virtual ~Canvas3DContext();
 
     virtual void translate(double x, double y) override;
@@ -80,6 +82,27 @@ public:
     uint32_t getFrameBufferID() const
     {
         return m_GLObjects.fbo_sampled;
+    }
+
+    /*
+        The framebuffer of the context with its samples resolved, to read
+        from (glReadPixels() and glCopyTexImage2D() can't read a
+        multisampled one). Up to date with what was drawn.
+    */
+    uint32_t getResolvedFrameBufferID();
+
+    /*
+        The vertex array bound when the application binds none : the core
+        profile of OpenGL has no default one. 0 with ANGLE.
+    */
+    uint32_t getDefaultVertexArray() const
+    {
+        return m_GLObjects.vao;
+    }
+
+    int getSamples() const
+    {
+        return m_Samples;
     }
 
     void setFlag(uint32_t flag)
@@ -134,6 +157,7 @@ private:
     } m_Device;
 
     uint32_t m_Flags;
+    int m_Samples;
 
     struct
     {

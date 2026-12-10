@@ -776,7 +776,7 @@ Tests.register("WebGL arguments", function() {
 
     gl.shaderSource(shader, "attribute vec2 pos; void main() { gl_Position = vec4(pos, 0.0, 1.0); }");
     gl.compileShader(shader);
-    Assert.strictEqual(gl.getShaderParameter(shader, gl.COMPILE_STATUS), 1);
+    Assert.strictEqual(gl.getShaderParameter(shader, gl.COMPILE_STATUS), true);
     Assert.strictEqual(gl.getShaderInfoLog(shader), "");
     gl.attachShader(program, shader);
 

@@ -275,7 +275,7 @@ target_link_libraries(nidiumfrontend PUBLIC
     dep::skia dep::yoga dep::angle dep::SDL3 dep::libzip dep::rapidxml)
 
 if(NIDIUM_WEBGL)
-    target_sources(nidiumfrontend PRIVATE Binding/JSWebGL.cpp)
+    target_sources(nidiumfrontend PRIVATE Binding/JSWebGL.cpp Binding/JSWebGL2.cpp)
     target_compile_definitions(nidiumfrontend PRIVATE NIDIUM_WEBGL_ENABLED)
 
     # Without it, WebGL uses a context of the OpenGL of the system

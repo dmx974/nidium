@@ -26,6 +26,16 @@
 /* Declared by SDL_opengl.h (OpenGL 1.2 and 1.3), not exported by opengl32.dll */
 #define glActiveTexture nidium_glActiveTexture
 #define glBlendEquation nidium_glBlendEquation
+#define glBlendColor nidium_glBlendColor
+#define glSampleCoverage nidium_glSampleCoverage
+#define glCompressedTexImage2D nidium_glCompressedTexImage2D
+#define glCompressedTexSubImage2D nidium_glCompressedTexSubImage2D
+#define glCompressedTexImage3D nidium_glCompressedTexImage3D
+#define glCompressedTexSubImage3D nidium_glCompressedTexSubImage3D
+#define glTexImage3D nidium_glTexImage3D
+#define glTexSubImage3D nidium_glTexSubImage3D
+#define glCopyTexSubImage3D nidium_glCopyTexSubImage3D
+#define glDrawRangeElements nidium_glDrawRangeElements
 
 #define NIDIUM_GL_FUNCTION(type, name) extern type name;
 #include "Graphics/GLFunctions_win.inc"

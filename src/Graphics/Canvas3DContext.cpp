@@ -56,8 +56,9 @@ Canvas3DContext::Canvas3DContext(CanvasHandler *handler,
                                  JSContext *cx,
                                  int width,
                                  int height,
-                                 UIInterface *ui)
-    : CanvasContext(handler), m_Flags(0)
+                                 UIInterface *ui,
+                                 int samples)
+    : CanvasContext(handler), m_Flags(0), m_Samples(samples)
 {
     m_Mode = CONTEXT_WEBGL;
 
@@ -138,6 +139,12 @@ sk_sp<SkImage> Canvas3DContext::composeImage(Composed *info)
     this->flush();
 
     return m_ANGLE->image();
+}
+
+/* The surface of ANGLE (0) : ANGLE resolves it itself */
+uint32_t Canvas3DContext::getResolvedFrameBufferID()
+{
+    return 0;
 }
 
 /* It's not a texture of the OpenGL context of nidium, see composeImage() */
@@ -232,6 +239,14 @@ void Canvas3DContext::flush()
 uint32_t Canvas3DContext::getTextureID() const
 {
     return m_GLObjects.texture;
+}
+
+uint32_t Canvas3DContext::getResolvedFrameBufferID()
+{
+    /* Blits the samples in |fbo| */
+    this->flush();
+
+    return m_GLObjects.fbo;
 }
 
 void Canvas3DContext::cleanUp()
@@ -346,8 +361,8 @@ bool Canvas3DContext::createFBO(int width, int height)
     /* Generate color render buffer */
     GL_CALL(GenRenderbuffers(1, &m_GLObjects.colorbuffer));
     GL_CALL(BindRenderbuffer(GL_RENDERBUFFER, m_GLObjects.colorbuffer));
-    GL_CALL(RenderbufferStorageMultisample(GL_RENDERBUFFER, 4, GL_RGBA8,
-                                           width, height));
+    GL_CALL(RenderbufferStorageMultisample(GL_RENDERBUFFER, m_Samples,
+                                           GL_RGBA8, width, height));
     GL_CALL(FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
                                     GL_RENDERBUFFER,
                                     m_GLObjects.colorbuffer));
@@ -355,7 +370,7 @@ bool Canvas3DContext::createFBO(int width, int height)
     /* Generate depth render buffer */
     GL_CALL(GenRenderbuffers(1, &m_GLObjects.renderbuffer));
     GL_CALL(BindRenderbuffer(GL_RENDERBUFFER, m_GLObjects.renderbuffer));
-    GL_CALL(RenderbufferStorageMultisample(GL_RENDERBUFFER, 4,
+    GL_CALL(RenderbufferStorageMultisample(GL_RENDERBUFFER, m_Samples,
                                            GL_DEPTH24_STENCIL8, width, height));
     GL_CALL(FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
                                     GL_RENDERBUFFER,
@@ -376,6 +391,14 @@ bool Canvas3DContext::createFBO(int width, int height)
     GL_CALL(Viewport(0, 0, width, height));
 
     GL_CALL(Enable(GL_PROGRAM_POINT_SIZE));
+
+    /*
+        As GLES 3 : the cube maps are filtered across their faces, and what
+        is drawn in an sRGB texture is encoded (the framebuffer of the
+        canvas isn't one, it's not affected)
+    */
+    GL_CALL(Enable(GL_TEXTURE_CUBE_MAP_SEAMLESS));
+    GL_CALL(Enable(GL_FRAMEBUFFER_SRGB));
 
     /*
         Vertex Array Buffer are required in GL3.0+. It has the vertex

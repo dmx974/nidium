@@ -20,12 +20,22 @@
     (glGetActiveUniform()...) have to be translated back.
 
     "lights[0].color" <=> "_ulights[0]._ucolor"
+
+    The names of the uniform blocks (WebGL 2) are prefixed with "_b" :
+    "Material.color" (a member of the block Material) is "_bMaterial._ucolor".
 */
 
 namespace Nidium {
 namespace Graphics {
 
 static const char kShaderNamePrefix[] = "_u";
+static const char kShaderBlockPrefix[] = "_b";
+
+/* The name of a uniform block */
+static inline std::string ShaderMappedBlockName(const char *name)
+{
+    return std::string(kShaderBlockPrefix) + name;
+}
 
 static inline std::string ShaderMappedName(const char *name)
 {
@@ -52,7 +62,8 @@ static inline std::string ShaderOriginalName(const char *name)
     bool start = true;
 
     for (const char *c = name; *c != '\0'; c++) {
-        if (start && strncmp(c, kShaderNamePrefix, prefixLen) == 0) {
+        if (start && (strncmp(c, kShaderNamePrefix, prefixLen) == 0
+                      || strncmp(c, kShaderBlockPrefix, prefixLen) == 0)) {
             c += prefixLen;
 
             if (*c == '\0') {
