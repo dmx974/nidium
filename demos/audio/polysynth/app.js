@@ -17,7 +17,9 @@ window.on("ready", () => {
     const Poly = globalThis.Poly = { dsp: null, node: null, cpu: 0, cpuAvg: 0, cpuWorst: 0, latency: 0, peak: 0, voices: 0, step: -1, messages: 0, error: null, preset: 0 };
 
     /* {{{ The audio thread */
-    let dsp = null, node = null, ens = null;
+    let dsp = null, node = null, ens = null, an = null;
+    const spec = new Float32Array(2048), scopeBuf = new Float32Array(1024);
+    let tick = 0;
     try {
         dsp = Audio.getContext(256, 2, 48000);
     } catch (e) {
@@ -41,8 +43,11 @@ window.on("ready", () => {
         ens.set({ voices: 3, depth: 0.5, delay: 12, spread: 1, feedback: 0, mix: 0 });
         dsp.connect(node.output[0], ens.input[0]);
         dsp.connect(node.output[1], ens.input[1]);
-        dsp.connect(ens.output[0], out.input[0]);
-        dsp.connect(ens.output[1], out.input[1]);
+        an = dsp.createNode("analyser", 2, 2);
+        dsp.connect(ens.output[0], an.input[0]);
+        dsp.connect(ens.output[1], an.input[1]);
+        dsp.connect(an.output[0], out.input[0]);
+        dsp.connect(an.output[1], out.input[1]);
         node.assignSetter(function(key, value) {
             if (key === "boot") {
                 const make = (0, eval)("(" + value.source + ")");
@@ -78,6 +83,15 @@ window.on("ready", () => {
             Poly.cpu = dsp.cpuLoad; Poly.cpuWorst = dsp.cpuPeak; Poly.peak = m.peak; Poly.voices = m.voices; Poly.step = m.step;
             Poly.latency = dsp.latency * 1000;
             ui.meter.input(m.peak, m.peak);
+            // the scope and the spectrum, 30 times per second, from the analyser after the effects
+            if ((tick++ & 1) === 0) {
+                an.getSpectrum(spec, -1, 0.8);
+                an.getScope(scopeBuf, 0, true);
+                $("spectrum").input(spec, dsp.sampleRate);
+                $("scope").input(scopeBuf);
+                Poly.specMax = -200;
+                for (let i = 0; i < spec.length; i++) if (spec[i] > Poly.specMax) Poly.specMax = spec[i];
+            }
             ui.voices.value = String(m.voices);
             ui.latency.value = Poly.latency.toFixed(1).padStart(4, "0");
             // the CPU LED : dsp.cpuLoad, full at a quarter of the time budget of a block
@@ -225,6 +239,7 @@ window.on("ready", () => {
         let cpuSum = 0, cpuN = 0;
         for (let i = 0; i < 40; i++) { await wait(50); cpuSum += Poly.cpu; cpuN++; }
         say("sound", Poly.peak > 0.02, "peak " + Poly.peak.toFixed(3) + ", " + Poly.voices + " voices");
+        say("analyser", Poly.specMax > -80, "loudest bin " + Poly.specMax.toFixed(1) + " dB with 8 voices playing");
         say("reports", Poly.messages - m0 > 60, (Poly.messages - m0) + " reports in 2 s");
         const cpu = cpuSum / cpuN;
         say("cpu", cpu > 0 && cpu < 0.5, "dsp.cpuLoad " + (100 * cpu).toFixed(1) + " % of a block (peak " + (100 * dsp.cpuPeak).toFixed(1) + " %)");
