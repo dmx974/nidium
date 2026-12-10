@@ -31,6 +31,7 @@ $demos = @(
     @("Kessler Watch (orbits)", "showcase/orbit-3d/index.nml"),
     @("Paper City", "showcase/paper-city/index.nml"),
     @("Reel", "showcase/reel/index.nml"),
+    @("Imprint", "showcase/imprint/index.nml"),
     @("Photoreal: Showroom", "showcase/photoreal/showroom/index.nml"),
     @("Photoreal: Night City", "showcase/photoreal/night-city/index.nml"),
     @("Photoreal: Scan", "showcase/photoreal/scan/index.nml"),
@@ -129,7 +130,6 @@ $demos = @(
 )
 
 $wip = @(
-    @("WIP Imprint (2 of 5 chapters)", "showcase/imprint/index.nml")
 )
 
 if ($IncludeWip) {

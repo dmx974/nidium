@@ -1,0 +1,18 @@
+<application>
+    <meta>
+        <title>Imprint</title>
+        <viewport>1600x900</viewport>
+        <identifier>com.nidium.showcase.imprint</identifier>
+        <resizable>true</resizable>
+    </meta>
+    <assets>
+        <script src="core.js"></script>
+        <script src="stage.js"></script>
+        <script src="pen.js"></script>
+        <script src="cast.js"></script>
+        <script src="page.js"></script>
+        <script src="depth.js"></script>
+        <script src="main.js"></script>
+    </assets>
+    <layout></layout>
+</application>

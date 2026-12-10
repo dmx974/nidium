@@ -171,6 +171,8 @@ full window, resizable.
   `bin\nidium.exe demos\showcase\photoreal\showroom\index.nml` (also `scan`, `night-city`, `forest`, `atelier`, `cathedral`)
 - [paper-city](showcase/paper-city/README.md) (Paper City): a 45 second film in WebGL 2: a pop-up book unfolds into a city of 15 658 paper pieces, lives a day and closes. Scrubbable timeline.
   `bin\nidium.exe demos\showcase\paper-city\index.nml`
+- [imprint](showcase/imprint/README.md) (Imprint): a 44 second title sequence for nidium, typeset live: a pen draws the word, its letters become windows on the libraries, a page of text flows around it, and it turns once in steel. Scrubbable timeline.
+  `bin\nidium.exe demos\showcase\imprint\index.nml`
 
 ## Starters
 
