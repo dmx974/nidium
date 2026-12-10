@@ -3444,11 +3444,11 @@ int TextLayout::draw(SkiaContext *skia, float x, float y, uint32_t selStart,
     }
 
     /*
-        Tells the context that something is drawn (a record is then given
-        again to the compositor). willDraw() is private : an empty line does
-        it until TextLayout is a friend of SkiaContext.
+        Something is drawn : the record of the context is given again to the
+        compositor. Runs of glyphs come from the atlas, they cost what
+        rectangles do.
     */
-    skia->drawLine(x, y, x, y);
+    skia->willDraw();
 
     return this->draw(canvas, x, y, selStart, selEnd, selColor,
                       static_cast<float>(skia->getGlobalAlpha()));

@@ -558,6 +558,85 @@ Tests.register("TextLayout only lays out again what changed", function() {
     Assert.equal(layout.text(third.start, third.start + 1), "X");
 });
 
+Tests.register("TextLayout incremental layouts equal full ones (random moves and edits)", function() {
+  [12345, 777, 2026, 99991].forEach(function(seed) {
+    var random = function(n) {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+        return seed % n;
+    };
+    var content = function() {
+        return [
+            {text: "A title", size: 24, weight: 700},
+            {dropCap: 3, align: "justify", text: words(90, 41)},
+            {align: "left", runs: [words(30, 43) + " ", {text: words(6, 44), weight: 700}, " " + words(40, 45)]},
+            {align: "center", text: words(25, 47)},
+            {align: "justify", indent: 20, text: words(120, 49)},
+            {align: "right", text: words(35, 51)}
+        ];
+    };
+    var make = function() {
+        var layout = new TextLayout({font: "sans-serif", size: 13, lineHeight: 1.4, spaceAfter: 6});
+        layout.setContent(content());
+        layout.setFrames([{x: 0, y: 0, width: 260, height: 420}, {x: 280, y: 0, width: 260, height: 420},
+                          {x: 560, y: 0, width: 200}]);
+        return layout;
+    };
+    var defs = [
+        {type: "rect", x: 60, y: 80, width: 90, height: 70, margin: 6},
+        {type: "ellipse", x: 200, y: 200, width: 140, height: 140, margin: 8},
+        {type: "path", x: 380, y: 60, path: [50, 0, 100, 60, 50, 120, 0, 60], margin: 4, wrap: "largest"}
+    ];
+
+    // The same changes to both; |full| is laid out entirely each time
+    var layout = make(), full = make();
+    var ids = defs.map(function(def) { return [layout.addExclusion(def), full.addExclusion(def)]; });
+    var both = function(fn) { fn(layout, 0); fn(full, 1); };
+    var kept = 0;
+
+    for (var i = 0; i < 400; i++) {
+        var what = random(10);
+
+        if (what < 6) {
+            var e = random(ids.length), x = random(700) - 40, y = random(460) - 30;
+            both(function(l, n) { l.updateExclusion(ids[e][n], {x: x, y: y}); });
+        } else if (what < 8) {
+            var at = random(layout.length), text = ["x", " new words here ", "", "\n", "longer"][random(5)];
+            var end = Math.min(layout.length, at + random(12));
+            both(function(l) { l.replace(at, end, text); });
+        } else if (what < 9) {
+            var a = random(layout.length), b = Math.min(layout.length, a + random(60));
+            var style = [{weight: 700}, {size: 17}, {align: "justify"}, {italic: true}][random(4)];
+            both(function(l) { l.format(a, b, style); });
+        } else {
+            both(function(l) { l.undo(); });
+        }
+
+        full.minPieceWidth = 37;
+        full.minPieceWidth = 36;
+
+        layout.layout();
+        full.layout();
+
+        Assert.equal(full.layoutLines, full.lineCount, "The reference is laid out entirely");
+        kept += layout.layoutLines < layout.lineCount ? 1 : 0;
+
+        Assert.equal(layout.text(), full.text());
+        Assert.equal(layout.lineCount, full.lineCount, "Number of lines at step " + i);
+        Assert.equal(layout.overflow, full.overflow, "Overflow at step " + i);
+        near(layout.height, full.height, 0.01, "Height at step " + i);
+
+        for (var n = 0; n < layout.lineCount; n++) {
+            var mine = JSON.stringify(layout.lineInfo(n)), theirs = JSON.stringify(full.lineInfo(n));
+            if (mine != theirs) {
+                Assert.equal(mine, theirs, "Line " + n + " at step " + i);
+            }
+        }
+    }
+
+    Assert(kept > 200, "Most layouts kept lines : " + kept);
+  });
+});
+
 Tests.register("TextLayout reflow of 5000 words under 2 ms", function() {
     var paragraphs = [];
     for (var i = 0; i < 50; i++) {

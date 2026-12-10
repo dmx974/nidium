@@ -22,6 +22,7 @@
     "pages": [
         {"file": "ui-kit", "title": "The UI kit"},
         {"file": "nml2", "title": "NML 2: templates and components"},
+        {"file": "rich-text", "title": "Rich text: shapes, selection, editing"},
         {"file": "dev-mode", "title": "The dev mode (hot reload)"}
     ]
 },

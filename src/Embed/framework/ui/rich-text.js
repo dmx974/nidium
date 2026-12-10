@@ -33,7 +33,7 @@
 
     Events : "input" (the text changed), "select", "link" ({ href }).
 */
-{
+(function() {
     const BLINK = 530;
     /* Two clicks closer than this are a double click */
     const CLICK_MS = 400, CLICK_PX = 5;
@@ -52,17 +52,6 @@
             return text == null ? "" : String(text);
         }
         return s_Clipboard;
-    }
-
-    /*
-        Shift, from the keys : the mouse events of window.simulateMouse()
-        have the modifiers of the real keyboard, not the ones of
-        window.simulateKey().
-    */
-    let s_Shift = false;
-    if (typeof window != "undefined" && window.addEventListener) {
-        window.addEventListener("keydown", (e) => { if (e.keyCode == 16) s_Shift = true; });
-        window.addEventListener("keyup", (e) => { if (e.keyCode == 16) s_Shift = false; });
     }
 
     /* {{{ Markup : the children of the element that are text */
@@ -125,15 +114,10 @@
                 out.push(Object.assign({}, style, { text: "\u2028" }));
                 continue;
             }
+            /* Their colors are chosen when the content is applied, from the color of the text */
             const inline = Object.assign({}, INLINES[node.type] || {});
-            if (node.type == "a") {
-                inline.color = theme.primary;
-                inline.underline = true;
-            } else if (node.type == "mark") {
-                inline.background = UI.alpha(theme.warning, 0.35);
-            } else if (node.type == "code") {
-                inline.font = theme.fontFamilyMono;
-                inline.background = theme.muted;
+            if (node.type == "a" || node.type == "mark" || node.type == "code") {
+                inline.look = node.type;
             }
             runsOf(node.children, Object.assign({}, style, inline, styleOf(node.attributes)), theme, out);
         }
@@ -341,6 +325,31 @@
             };
         }
 
+        /* A link, a highlight or code of the markup : what it looks like on this text */
+        _look(run, d) {
+            if (!run || typeof run != "object" || !run.look) {
+                return run;
+            }
+            const t = UI.theme;
+            const out = Object.assign({}, run);
+            delete out.look;
+
+            switch (run.look) {
+                case "a":
+                    if (out.color === undefined) out.color = t.primary;
+                    if (out.underline === undefined) out.underline = true;
+                    break;
+                case "mark":
+                    if (out.background === undefined) out.background = UI.alpha(t.warning, 0.35);
+                    break;
+                case "code":
+                    if (out.font === undefined) out.font = t.fontFamilyMono;
+                    if (out.background === undefined) out.background = UI.alpha(d.color, 0.09);
+                    break;
+            }
+            return out;
+        }
+
         _applyContent() {
             const d = this._defaults();
             const key = JSON.stringify(d) + this.paragraphSpacing;
@@ -382,6 +391,9 @@
                 if (block.marginLeft && p.marginLeft === undefined) out.marginLeft = block.marginLeft * d.size;
                 if (block.marginRight && p.marginRight === undefined) out.marginRight = block.marginRight * d.size;
                 delete out.block;
+                if (Array.isArray(out.runs)) {
+                    out.runs = out.runs.map(run => this._look(run, d));
+                }
                 return out;
             });
 
@@ -886,7 +898,7 @@
                 this._drag.by = "paragraph";
                 this.select(this._drag.unit[0], this._drag.unit[1]);
             } else {
-                this.select(e.shiftKey || s_Shift ? this._anchor : hit.pos, hit.pos, hit.upstream);
+                this.select(e.shiftKey ? this._anchor : hit.pos, hit.pos, hit.upstream);
             }
         }
 
@@ -1064,4 +1076,4 @@
     }
 
     UI.define("rich-text", RichText);
-}
+})();
