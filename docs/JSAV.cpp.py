@@ -283,13 +283,19 @@ FunctionDoc( "AudioContext.pFFT", "Do a FastFourierTransformation.",
 FunctionDoc( "Audio.getContext", """Create or retrieve the current AudioContext.
 
 If an argument is 0 or none arguments are providen, the best values are selected.
-> You can only have one `AudioContext`, if you call `getContext` multiple times with different parameters the previous `AudioContext` will become invalid. Calling `getContext` without arguments will return the current `AudioContext`""",
-    SeesDocs( "Audio|AudioContext" ),
-    NO_Examples,
+> You can only have one `AudioContext`, if you call `getContext` multiple times with different parameters the previous `AudioContext` will become invalid. Calling `getContext` without arguments will return the current `AudioContext`
+
+The buffer size is the number of samples (per channel) the graph processes at once: each node, and each JS function of the custom nodes, runs once per buffer. A smaller buffer lowers the latency, and calls the JS of the nodes more often: 128 samples at 48 kHz leave 2.7 ms to the whole graph. `AudioContext.latency` tells the result, `AudioContext.underruns` counts the buffers the graph was late for (heard as clicks).
+
+On Windows the output is WASAPI (shared mode), which reads 10 ms at once: its own latency is about 22 ms, and the graph keeps 10 ms plus one buffer ready. With 128 samples at 48 kHz the latency is about 35 ms, 37 ms with 256, 43 ms with 512 (the default), 53 ms with 1024. The sample rate can be another one than the one of the device (WASAPI converts).""",
+    SeesDocs( "Audio|AudioContext|AudioContext.latency|AudioContext.underruns" ),
+    [ExampleDoc("""// A small buffer, for a graph that reacts at once (an instrument played with the keyboard)
+var dsp = Audio.getContext(256, 2, 48000);
+console.log("buffers of " + dsp.bufferSize + " samples, latency " + (dsp.latency * 1000).toFixed(1) + " ms");""")],
     IS_Static, IS_Public, IS_Fast,
-    [ParamDoc( "buffersize", "Buffer size", "integer", "0", IS_Optional ) ,
-     ParamDoc( "channels", "Number of channels to use", "integer", "2", IS_Optional ) ,
-     ParamDoc( "sampleRate", "Sample rate", "integer", "44100", IS_Optional ) ],
+    [ParamDoc( "buffersize", "Samples per buffer: 0 (chosen for the system: 512 on Windows), or 128, 256, 512, 1024, 2048, 4096, 8192, 16384", "integer", "0", IS_Optional ) ,
+     ParamDoc( "channels", "Number of channels to use, 1 to 32", "integer", "2", IS_Optional ) ,
+     ParamDoc( "sampleRate", "Sample rate, 22050 to 96000", "integer", "44100", IS_Optional ) ],
     ReturnDoc( "AudioContext instance", "AudioContext" )
 )
 
@@ -514,6 +520,25 @@ FieldDoc( "AudioContext.channels", "Get the number of channels for the `AudioCon
 FieldDoc( "AudioContext.sampleRate", "Get the samplerate for the `AudioContext`.",
     SeesDocs( "Audio|AudioContext|AudioContext.volume|AudioContext.bufferSize|AudioContext.channels|AudioContext.sampleRate" ),
     NO_Examples,
+    IS_Dynamic, IS_Public, IS_Readonly,
+    "integer",
+    NO_Default
+)
+
+FieldDoc( "AudioContext.latency", """The time between a sample computed by the graph and the time it's heard, in seconds: what the graph keeps ready for the output, and the latency of the system.""",
+    SeesDocs( "Audio.getContext|AudioContext.bufferSize|AudioContext.underruns" ),
+    NO_Examples,
+    IS_Dynamic, IS_Public, IS_Readonly,
+    "float",
+    NO_Default
+)
+
+FieldDoc( "AudioContext.underruns", """The number of times the output had to play silence because the graph was late, since the context was created (the end of a sound counts once too). It grows when the nodes need more time than the duration of a buffer: use a bigger buffer, or do less in the JS of the nodes.""",
+    SeesDocs( "Audio.getContext|AudioContext.bufferSize|AudioContext.latency" ),
+    [ExampleDoc("""var dsp = Audio.getContext(128);
+setInterval(function() {
+    console.log("gaps so far: " + dsp.underruns);
+}, 1000);""")],
     IS_Dynamic, IS_Public, IS_Readonly,
     "integer",
     NO_Default

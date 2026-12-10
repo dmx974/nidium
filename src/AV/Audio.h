@@ -114,6 +114,16 @@ public:
     float getVolume();
     static int getOutputBufferSize();
     double getLatency();
+    /*
+        The latency of the output once it's opened, in seconds : what the graph
+        keeps ready, and the latency of the system.
+    */
+    double getOutputLatency();
+    /* The gaps in the output since it was opened, see paOutputCallbackMethod() */
+    uint32_t getUnderruns()
+    {
+        return m_Underruns;
+    }
     void wakeup(bool block = true);
     void shutdown();
     void lockSources();
@@ -148,6 +158,11 @@ private:
     bool m_HaveData, m_NotEmpty;
     bool m_QueueFreeLock;
     uint64_t m_Round = 0;
+    /* Samples (per channel) the queue thread keeps ready in m_rBufferOut */
+    unsigned int m_QueueFrames = 0;
+    double m_OutputLatency     = 0;
+    std::atomic<uint32_t> m_Underruns{ 0 };
+    bool m_LastCallbackFull = false;
     bool m_SharedMsgFlush;
     bool m_ThreadShutdown;
     AudioSources *m_Sources;

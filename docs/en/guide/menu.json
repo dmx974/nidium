@@ -17,6 +17,13 @@
     ]
 },
 {
+    "title": "Media",
+    "folder": "media",
+    "pages": [
+        {"file": "audio", "title": "Audio: the graph, custom nodes, latency"}
+    ]
+},
+{
     "title": "User interface",
     "folder": "ui",
     "pages": [

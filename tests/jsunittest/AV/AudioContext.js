@@ -64,3 +64,12 @@ Tests.register("AudioNode.set (index as name)", function() {
 
     Assert.throws(function() { node.set({1: 2}); });
 });
+
+Tests.register("AudioContext.latency and underruns", function() {
+    var ctx = Audio.getContext(256, 2, 48000);
+
+    // What the graph keeps ready and the latency of the system, in seconds
+    Assert.equal(typeof ctx.latency, "number");
+    Assert(ctx.latency >= 256 / 48000 && ctx.latency < 1, "Unexpected latency " + ctx.latency);
+    Assert.equal(typeof ctx.underruns, "number");
+});

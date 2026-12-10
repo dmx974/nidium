@@ -351,6 +351,23 @@ bool JSAudioContext::JSGetter_sampleRate(JSContext *cx,
     return true;
 }
 
+/* Seconds between a sample given to the graph and the time it's heard */
+bool JSAudioContext::JSGetter_latency(JSContext *cx, JS::MutableHandleValue vp)
+{
+    vp.setNumber(m_Audio->getOutputLatency());
+
+    return true;
+}
+
+/* The gaps in the output (the graph was late) since the context was created */
+bool JSAudioContext::JSGetter_underruns(JSContext *cx,
+                                        JS::MutableHandleValue vp)
+{
+    vp.setNumber((double)m_Audio->getUnderruns());
+
+    return true;
+}
+
 bool JSAudioContext::JSGetter_volume(JSContext *cx, JS::MutableHandleValue vp)
 {
     vp.setNumber(m_Audio->getVolume());
@@ -561,6 +578,8 @@ JSPropertySpec *JSAudioContext::ListProperties()
             CLASSMAPPER_PROP_G(JSAudioContext, bufferSize),
             CLASSMAPPER_PROP_G(JSAudioContext, channels),
             CLASSMAPPER_PROP_G(JSAudioContext, sampleRate),
+            CLASSMAPPER_PROP_G(JSAudioContext, latency),
+            CLASSMAPPER_PROP_G(JSAudioContext, underruns),
 
             JS_PS_END };
 
