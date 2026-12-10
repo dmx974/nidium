@@ -221,11 +221,11 @@ function drawGlobe(now, dt) {
             for (let q = 0; q <= 40; q++) { const u = q / 40, p = slerp(A, B, u), r = 1.005 + h * Math.sin(u * Math.PI); pts.push([p[0] * r, p[1] * r, p[2] * r]); }
             for (let q = 1; q <= 40; q++) {
                 if (vis(pts[q]) && vis(pts[q - 1])) {
-                    L.line(pts[q - 1], pts[q], [1, 0.2, 0.2, pulse]);
-                    const o = 1.0035; L.line([pts[q - 1][0] * o, pts[q - 1][1] * o, pts[q - 1][2] * o], [pts[q][0] * o, pts[q][1] * o, pts[q][2] * o], [1, 0.45, 0.2, pulse * 0.6]);
+                    L.line(pts[q - 1], pts[q], [1, 0.35, 0.25, 1]);
+                    for (let j = 0; j < 4; j++) { const f = j / 4, p = [pts[q - 1][0] + (pts[q][0] - pts[q - 1][0]) * f, pts[q - 1][1] + (pts[q][1] - pts[q - 1][1]) * f, pts[q - 1][2] + (pts[q][2] - pts[q - 1][2]) * f]; Pn.point(p, [1, 0.28, 0.18, 0.35 + 0.3 * pulse], 8); }
                 }
             }
-            for (let j = 0; j < 3; j++) { const u = ((now * (0.35 + 0.1 * stage) + j / 3 + k * 0.17) % 1), i = Math.min(39, Math.floor(u * 40)), f = u * 40 - i, p0 = pts[i], p1 = pts[i + 1], p = [p0[0] + (p1[0] - p0[0]) * f, p0[1] + (p1[1] - p0[1]) * f, p0[2] + (p1[2] - p0[2]) * f]; if (vis(p)) { Pn.point(p, [1, 0.3, 0.2, 0.9], 14); Pn.point(p, [1, 1, 1, 1], 5); } }
+            for (let j = 0; j < 3; j++) { const u = ((now * (0.35 + 0.1 * stage) + j / 3 + k * 0.17) % 1), i = Math.min(39, Math.floor(u * 40)), f = u * 40 - i, p0 = pts[i], p1 = pts[i + 1], p = [p0[0] + (p1[0] - p0[0]) * f, p0[1] + (p1[1] - p0[1]) * f, p0[2] + (p1[2] - p0[2]) * f]; if (vis(p)) { Pn.point(p, [1, 0.3, 0.2, 1], 30); Pn.point(p, [1, 0.8, 0.6, 1], 14); Pn.point(p, [1, 1, 1, 1], 7); } }
         }
         const t1 = norm3([-hq[2], 0, hq[0]]), t2 = [hq[1] * t1[2] - hq[2] * t1[1], hq[2] * t1[0] - hq[0] * t1[2], hq[0] * t1[1] - hq[1] * t1[0]];
         for (let k = 0; k < 3; k++) {
