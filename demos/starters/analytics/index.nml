@@ -1,0 +1,155 @@
+<application>
+    <meta>
+        <title>Meridian</title>
+        <viewport>1360x900</viewport>
+        <resizable>true</resizable>
+    </meta>
+    <nss>
+        page: { flexDirection: "column", backgroundColor: "#09090b" },
+        top: { height: 64, flexShrink: 0, flexDirection: "row", alignItems: "center", paddingLeft: 24, paddingRight: 24, columnGap: 16 },
+        grow: { flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        body: { flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        stats: { flexDirection: "row", columnGap: 16, alignSelf: "stretch", flexShrink: 0 },
+        cell: { flexGrow: 1, flexBasis: 0 },
+        row: { flexDirection: "row", columnGap: 16, alignSelf: "stretch", flexShrink: 0, alignItems: "flex-start" },
+        wide: { flexGrow: 3, flexBasis: 0 },
+        narrow: { flexGrow: 2, flexBasis: 0 },
+        fill: { alignSelf: "stretch" },
+        feed: { height: 330, alignSelf: "stretch" },
+        event: { flexDirection: "row", alignItems: "center", columnGap: 12, height: 52, flexShrink: 0, alignSelf: "stretch", paddingLeft: 4, paddingRight: 4 },
+        evtext: { flexDirection: "column", flexGrow: 1, flexShrink: 1, flexBasis: 0, rowGap: 2 },
+        evamount: { width: 70 },
+        head: { flexDirection: "row", alignItems: "center", columnGap: 10, alignSelf: "stretch" }
+    </nss>
+
+    <script setup>
+        import { useAnalytics } from "./store.js";
+        import { makeEvent, money } from "./data.js";
+        import "./components.js";
+
+        const store = useAnalytics();
+        const orbit = ref(false);
+        const table = ref(null);
+
+        /* The table owns its copies of the rows, so a sort or a filter never touches the store */
+        const tableRows = computed(() => store.rows.map((r) => ({ ...r })));
+        watchEffect(() => { if (table.value) table.value.rows = tableRows.value; });
+        /* What the landscape hovers shows in the table, and the other way round (an id, -1 for none) */
+        watchEffect(() => { if (table.value) table.value.highlight(store.hover >= 0 ? tableRows.value[store.hover] : null); });
+        const onTableHover = (e) => { store.hover = e.row ? e.row.id : -1; };
+
+        const gray = (ctx, t) => (ctx.fillStyle = t.mutedForeground);
+        const columns = [
+            { key: "country", label: "Country", width: 160 },
+            { key: "region", label: "Region", width: 100 },
+            { key: "revenue", label: "Revenue", type: "number", prefix: "$", width: 110 },
+            { key: "orders", label: "Orders", type: "number", width: 84 },
+            { key: "conversion", label: "Conv.", type: "number", decimals: 1, suffix: "%", width: 78 },
+            { key: "growth", label: "Growth", type: "custom", width: 84,
+              paint: (ctx, v, row, x, y, w, h, t) => {
+                  UI.setFont(ctx, { fontSize: 13 });
+                  ctx.textBaseline = "middle";
+                  ctx.fillStyle = v >= 0 ? t.success : t.destructive;
+                  ctx.fillText((v >= 0 ? "+" : "") + v + "%", x + 8, y + h / 2);
+              } },
+            { key: "trend", label: "Trend", type: "custom", width: 110,
+              paint: (ctx, v, row, x, y, w, h, t) => {
+                  const max = Math.max.apply(null, v), min = Math.min.apply(null, v), pw = w - 20, ph = h - 16;
+                  const p = new Path2D();
+                  v.forEach((n, i) => {
+                      const px = x + 10 + i / (v.length - 1) * pw, py = y + 8 + ph - (n - min) / Math.max(1, max - min) * ph;
+                      i ? p.lineTo(px, py) : p.moveTo(px, py);
+                  });
+                  ctx.lineWidth = 1.6;
+                  ctx.lineJoin = "round";
+                  ctx.strokeStyle = row.growth >= 0 ? t.primary : t.destructive;
+                  ctx.stroke(p);
+              } }
+        ];
+        /* The table takes the width of its card (a percentage is not a size for it) */
+        const fitTable = () => {
+            const d = table.value && table.value.getParent().getDimensions();
+            if (d && d.width > 100) table.value.style.width = Math.floor(d.width - 48);
+        };
+        window.on("ready", () => {
+            table.value.columns = columns;
+            table.value.setSort([{ key: "revenue", dir: "desc" }]);
+            table.value.rows = tableRows.value;
+            [0, 150, 600].forEach((ms) => setTimeout(fitTable, ms));
+        });
+        window.on("resize", () => setTimeout(fitTable, 60));
+
+        /* The feed: a few events at start, then one every two seconds while it is live (nothing when it is paused) */
+        for (let i = 0; i < 8; i++) store.feed.push(makeEvent());
+        setInterval(() => { if (store.live) store.push(makeEvent()); }, 2200);
+        const badge = (e) => ({ order: "default", signup: "secondary", upgrade: "success", refund: "destructive" }[e.type]);
+        const amount = (e) => (e.amount ? (e.amount > 0 ? "+" : "-") + money(Math.abs(e.amount)) : "");
+        const clock = (e) => new Date(e.time).toTimeString().slice(0, 8);
+    </script>
+
+    <layout>
+        <view class="page">
+            <section class="top">
+                <ui-icon name="ion-planet" size="26" color="primary"></ui-icon>
+                <ui-text variant="h3">Meridian</ui-text>
+                <ui-tabs variant="pills" style="width: 250, height: 40" :value="store.range" @input="store.setRange($event.value)">
+                    <ui-tab value="24h" label="24h"></ui-tab>
+                    <ui-tab value="7d" label="7d"></ui-tab>
+                    <ui-tab value="30d" label="30d"></ui-tab>
+                    <ui-tab value="90d" label="90d"></ui-tab>
+                </ui-tabs>
+                <section class="grow"></section>
+                <ui-switch label="Orbit" :checked="orbit" @input="orbit = $event.checked"></ui-switch>
+                <ui-switch label="Live" :checked="store.live" @input="store.live = $event.checked"></ui-switch>
+                <ui-avatar name="Ada Quill" size="36" status="online"></ui-avatar>
+            </section>
+            <ui-separator></ui-separator>
+            <ui-scroll-area class="body">
+                <ui-stack gap="16" padding="24">
+                    <section class="stats">
+                        <ui-an-stat n-for="c in store.cards" :key="c.label" class="cell" :label="c.label" :value="c.value" :delta="c.delta" :line="c.line"></ui-an-stat>
+                    </section>
+
+                    <section class="row">
+                        <ui-card class="wide">
+                            <ui-card-header title="Revenue by country" description="One bar per country. Drag to turn it, hover a bar or a row of the table."></ui-card-header>
+                            <ui-card-content>
+                                <ui-an-landscape class="fill" :rows="store.rows" :highlight="store.hover" :orbit="orbit" @hover="store.hover = $event.index"></ui-an-landscape>
+                            </ui-card-content>
+                        </ui-card>
+                        <ui-card class="narrow">
+                            <ui-card-header title="Revenue" :description="'Over the last ' + store.range"></ui-card-header>
+                            <ui-card-content>
+                                <ui-an-chart class="fill" :values="store.curve" :labels="store.labels" prefix="$" chart-height="340"></ui-an-chart>
+                            </ui-card-content>
+                        </ui-card>
+                    </section>
+
+                    <section class="row">
+                        <ui-card class="wide">
+                            <ui-card-header title="Countries" description="Sort with the headers, filter with the row under them."></ui-card-header>
+                            <ui-card-content>
+                                <ui-data-table ref="table" filters="true" style="height: 340" @hover="onTableHover($event)"></ui-data-table>
+                            </ui-card-content>
+                        </ui-card>
+                        <ui-card class="narrow">
+                            <ui-card-header title="Live" :description="store.liveCount + ' people online now'"></ui-card-header>
+                            <ui-card-content>
+                                <ui-scroll-area class="feed">
+                                    <section n-for="e in store.feed" :key="e.id" class="event">
+                                        <ui-badge :variant="badge(e)">{{ e.type }}</ui-badge>
+                                        <section class="evtext">
+                                            <ui-text variant="small">{{ e.country }}</ui-text>
+                                            <ui-text variant="muted">{{ e.text + "  " + clock(e) }}</ui-text>
+                                        </section>
+                                        <ui-text class="evamount">{{ amount(e) }}</ui-text>
+                                    </section>
+                                </ui-scroll-area>
+                            </ui-card-content>
+                        </ui-card>
+                    </section>
+                </ui-stack>
+            </ui-scroll-area>
+        </view>
+    </layout>
+</application>
