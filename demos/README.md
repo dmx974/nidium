@@ -155,6 +155,8 @@ full window, resizable.
   `bin\nidium.exe demos\showcase\typeset\index.nml`
 - [command-3d](showcase/command-3d/README.md) (Helios Command): a 3D command center: the Earth with its satellites, a tactical terrain table, a network of 4096 nodes laid out on the GPU, glass panels and a camera that flies between them.
   `bin\nidium.exe demos\showcase\command-3d\index.nml`
+- [market-3d](showcase/market-3d/README.md) (Meridian Exchange): a 3D trading floor: the order book as a landscape, glass candles, a sphere of 1024 tickers, news as flying glass cards. Shares code with command-3d.
+  `bin\nidium.exe demos\showcase\market-3d\index.nml`
 - [extrude](showcase/extrude/README.md) (Extrude): Path2D to 3D: a logo whose nodes you drag, SVG files in relief and a word you type, extruded in chrome, glass or gold.
   `bin\nidium.exe demos\showcase\extrude\index.nml`
 - [webgl2-bench](showcase/webgl2-bench/README.md) (WebGL 2 bench): a million instanced cubes, a terrain of 10 M triangles and deferred shading with 1000 lights, with the GPU time of each frame.
