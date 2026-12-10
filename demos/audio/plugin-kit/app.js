@@ -136,6 +136,7 @@ window.on("ready", () => {
             $("vu").input(m.rms);
             $("tube").glow = 0.25 + Math.min(0.75, m.rms * 6);
             $("clip").level = m.pk[0] > 0.98 || m.pk[1] > 0.98 ? 1 : 0;
+            feedBridge(m.pk, m.rms);
             if (m.wave) showWave(m.wave, m.wi);
         });
         synth.play();
@@ -194,6 +195,25 @@ window.on("ready", () => {
         }
         $("spectrum").input(mags, dsp.sampleRate);
     }
+    /* }}} */
+
+    /* }}} */
+    /* {{{ The console: a bridge of 16 meters, each the synth through another gain (one typed array a frame) */
+    const bridgeLevels = new Float32Array(16 * 4);
+    const db = (x) => x > 1e-9 ? 20 * Math.log10(x) : -200;
+    const feedBridge = (pk, rms) => {
+        for (let m = 0; m < 16; m++) {
+            const g = -m * 2.2 + (m % 3) * 3;
+            bridgeLevels[m * 4] = db(pk[0]) + g;
+            bridgeLevels[m * 4 + 1] = db(pk[1]) + g - (m % 2) * 2;
+            bridgeLevels[m * 4 + 2] = db(rms) + g;
+            bridgeLevels[m * 4 + 3] = db(rms) + g - (m % 2) * 2;
+        }
+        $("bridge").input(bridgeLevels);
+    };
+    /* The master fader and the volume knob are the same parameter */
+    $("master").on("input", (e) => { if (Math.abs($("volume").value - e.value) > 0.01) $("volume").setValue(Math.max(-40, e.value)); });
+    $("volume").on("input", (e) => { if (Math.abs($("master").value - e.value) > 0.01) $("master").value = e.value; });
     /* }}} */
 
     /* {{{ The controls */

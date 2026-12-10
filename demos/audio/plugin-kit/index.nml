@@ -111,6 +111,28 @@
                 </section>
                 </section>
             </pk-panel>
+
+            <pk-panel id="console" theme="daw" look="module" title="Console">
+                <section class="row">
+                    <section class="stack">
+                        <pk-selector id="mode" label="Type" options="Clean|Warm|Tape|Crush" index="1" w="130"></pk-selector>
+                        <section class="row">
+                            <pk-switch id="range" label="Range" options="Hi|Mid|Lo" index="1"></pk-switch>
+                            <pk-switch id="slope" label="Slope" options="12|24" positions="2" horizontal="true"></pk-switch>
+                        </section>
+                        <section class="row">
+                            <pk-button label="M" shape="key" size="18" color="#f76b15"></pk-button>
+                            <pk-button label="S" shape="key" size="18" color="#ffc53d" checked="true"></pk-button>
+                            <pk-button label="R" shape="key" size="18" color="#ff4d4f"></pk-button>
+                            <pk-knob id="sendA" label="Send" size="26" readout="true" value="0.4"></pk-knob>
+                            <pk-knob id="panS" label="Pan" size="26" readout="true" min="-1" max="1" bipolar="true" default-value="0"></pk-knob>
+                        </section>
+                    </section>
+                    <pk-long-fader id="chan" label="Ch 1" unit="dB" min="-100" max="6" value="-6" default-value="0" length="200"></pk-long-fader>
+                    <pk-long-fader id="master" label="Master" unit="dB" min="-100" max="6" value="-8" default-value="0" length="200" accent="#4cc2ff"></pk-long-fader>
+                    <pk-meter-bridge id="bridge" count="16" length="200" ruler="true"></pk-meter-bridge>
+                </section>
+            </pk-panel>
         </view>
     </layout>
 </application>

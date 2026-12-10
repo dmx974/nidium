@@ -16,6 +16,10 @@ wired to a small polyphonic synthesizer so the meters show real levels.
 - **Displays**: 7 segments with their unlit ghosts, dots and colons, or an LCD line.
 - **Keyboard**: the mouse glides from key to key (the velocity grows toward the front of a key), and the keys
   A W S E D F T G Y H U J K O L P of the computer play two octaves (Z and X: octave down and up).
+- **Console** (theme `daw`, the colors of the DAW): a selector with arrows, lever switches of 2 or 3 positions, long
+  throw faders with the law of a console (0 dB at 3/4) whose cap is its own canvas moved by a transformation (a new
+  value repaints only the readout), and a meter bridge: N stereo meters (peak, RMS, held peak, clip) in one canvas,
+  fed with one typed array per frame.
 - **Panels**: a brushed rack with screws, tinted modules, wood cheeks; a **tube** behind its mesh that glows with the
   level; **preset bar** with A/B; patch **jacks** and **cables** that sag and swing (see `demos/audio/studio`).
 
@@ -26,8 +30,8 @@ wired to a small polyphonic synthesizer so the meters show real levels.
 
 Without the `<access>` the script is refused silently (and `<pk-knob>` "is not implemented"). The elements are
 `<pk-knob>`, `<pk-fader>`, `<pk-button>`, `<pk-led>`, `<pk-meter>`, `<pk-vu>`, `<pk-display>`, `<pk-keyboard>`,
-`<pk-panel>`, `<pk-tube>`, `<pk-scope>`, `<pk-spectrum>`, `<pk-xy>`, `<pk-preset-bar>`; their attributes are listed
-at the top of `plugin-ui.js`. Each one takes `theme` (`cream`, `black`, `studio`, `glass`, or its panel's) and
+`<pk-selector>`, `<pk-switch>`, `<pk-long-fader>`, `<pk-meter-bridge>`, `<pk-panel>`, `<pk-tube>`, `<pk-scope>`, `<pk-spectrum>`, `<pk-xy>`, `<pk-preset-bar>`; their attributes are listed
+at the top of `plugin-ui.js`. Each one takes `theme` (`cream`, `black`, `studio`, `glass`, `daw`, or its panel's) and
 `accent`. The same pieces can be drawn on any canvas with `PluginUI.draw.*` (a node graph, a texture of a 3D scene).
 
 The selftest uses each piece as a user would (simulated mouse and keys) and measures the synthesizer by numbers:

@@ -21,8 +21,14 @@
         <pk-vu label="VU">                                 vu.input(rms) at each frame (linear), needle ballistics
         <pk-display value="04.05" digits="5">              7 segments, or mode="lcd"
         <pk-keyboard low="36" keys="49" computer-keys="true">   "noteon" { note, velocity }, "noteoff" { note }
+        <pk-selector options="Clean|Warm|Hot" index="1">   arrows and a name, "input" { value: index, option }
+        <pk-switch options="Hi|Mid|Lo" positions="3">      a lever switch, "input" { value: index, option }
+        <pk-long-fader unit="dB" min="-100" max="6">       a console fader whose cap is moved by translateY
+        <pk-meter-bridge count="64" length="120">          N stereo meters in one canvas: input(Float32Array)
+        <pk-panel>, <pk-tube>, <pk-scope>, <pk-spectrum>, <pk-xy>, <pk-preset-bar>: see their comments below.
+        PluginUI.Rope, draw.cable(), draw.jack(), draw.plug(): patch cables.
 
-    Every element takes theme="cream|black|studio|glass" (else the one of its nearest <pk-panel>, else
+    Every element takes theme="cream|black|studio|glass|daw" (else the one of its nearest <pk-panel>, else
     PluginUI.theme) and accent="#rrggbb" (the color of its value). The controls emit "input" { value, norm }
     while they move and "commit" { value } at the end ("change" is taken by nidium for the layout).
 
@@ -119,6 +125,19 @@
             shadow: "rgba(0, 0, 0, 0.6)"
         })
     };
+
+    /* A dark console: the colors of demos/audio/daw */
+    PUI.themes.daw = Object.assign({}, PUI.themes.black, {
+        name: "daw",
+        panel: "#1a1e26", panelHi: "#232934", panelLo: "#0e1014", edge: "#0a0b0e",
+        ink: "#dfe3ea", label: "#8a93a3", dim: "#566070",
+        knobHi: "#4a5262", knobMid: "#1f242d", knobLo: "#0a0c10",
+        track: "rgba(223, 227, 234, 0.10)", value: "#4cc2ff", mod: "#ffc53d",
+        led: "#4cc2ff", ledOff: "#1c2633",
+        screen: "#0b0d11", screenInk: "#4cc2ff", screenDim: "rgba(76, 194, 255, 0.07)",
+        groove: "#07080a", cap: ["#4a5160", "#1c2029"], capLine: "#dfe3ea",
+        meter: ["#3dd68c", "#ffc53d", "#ff4d4f"]
+    });
 
     /* The theme of the elements that have none and are in no <pk-panel> */
     PUI.theme = "black";
@@ -3124,6 +3143,741 @@
         }
     }
     PUI.define("preset-bar", PresetBar);
+
+    /* }}} */
+    /* {{{ <pk-selector> */
+
+    /* The options of a selector: an array, or a string "Clean|Warm|Hot" (an NML attribute) */
+    const optionList = (o) => Array.isArray(o) ? o : String(o || "").split("|").filter((s) => s.length);
+
+    /*
+        A choice among names with its arrows: [<] Warm [>]. A press on an arrow steps, on the name goes to the next
+        one, the wheel and the arrow keys step too. "input" { value: index, option } when it changes.
+    */
+    class Selector extends Control {
+        static get props() {
+            return {
+                options: { type: String, default: "" },
+                index:   { type: Number, default: 0 },
+                w:       { type: Number, default: 120, layout: true },
+                size:    { type: Number, default: 22, layout: true },
+                wrap:    { type: Boolean, default: true }
+            };
+        }
+
+        get focusable() {
+            return true;
+        }
+
+        constructor(attributes) {
+            super(attributes);
+            this.scrollableY = true;
+            this.on("scroll", (e) => {
+                this.scrollTop = 0;
+                const d = e.relY || 0;
+                if (d) this.step(d > 0 ? 1 : -1);
+            });
+        }
+
+        get list() {
+            return optionList(this.options);
+        }
+
+        get option() {
+            return this.list[this.index];
+        }
+
+        measure() {
+            this.style.width = this.w;
+            this.style.height = this.size + (this.label ? 14 : 0);
+        }
+
+        select(i) {
+            const n = this.list.length;
+            if (!n) return;
+            i = this.wrap ? ((i % n) + n) % n : clamp(i, 0, n - 1);
+            if (i === this.index) return;
+            this.index = i;
+            this.emit("input", { value: i, option: this.list[i] });
+            this.emit("commit", { value: i });
+        }
+
+        step(d) {
+            this.select(this.index + d);
+        }
+
+        onPointerDown(e) {
+            this._px = e.layerX;
+        }
+
+        onPress() {
+            const x = this._px === undefined ? this.w : this._px;
+            this.step(x < this.size ? -1 : 1);
+        }
+
+        onKeyDown(e) {
+            const k = e.keyCode;
+            if (k == 37 || k == 40) return this.step(-1);
+            if (k == 39 || k == 38) return this.step(1);
+            return super.onKeyDown(e);
+        }
+
+        paint(ctx, w) {
+            const t = this.th;
+            const s = this.size;
+            const hover = this.tween("hover", this.hovered ? 1 : 0, 120);
+            ctx.globalAlpha = this.disabled ? 0.45 : 1;
+            draw.screen(ctx, 0.5, 0.5, w - 1, s - 1, t, 3);
+            const arrow = (x, dir) => {
+                ctx.fillStyle = mix(t.dim, t.screenInk, 0.35 + hover * 0.5);
+                ctx.beginPath();
+                const cy = s / 2, k = s * 0.16;
+                ctx.moveTo(x - dir * k * 0.7, cy - k);
+                ctx.lineTo(x + dir * k * 0.9, cy);
+                ctx.lineTo(x - dir * k * 0.7, cy + k);
+                ctx.closePath();
+                ctx.fill();
+            };
+            arrow(s / 2, -1);
+            arrow(w - s / 2, 1);
+            ctx.fillStyle = alpha(t.screenInk, 0.12);
+            ctx.fillRect(s, 4, 1, s - 8);
+            ctx.fillRect(w - s, 4, 1, s - 8);
+            font(ctx, t, Math.round(s * 0.5), true);
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillStyle = this.accent || t.screenInk;
+            ctx.fillText(String(this.option === undefined ? "-" : this.option), w / 2, s / 2 + 0.5);
+            if (this.label) {
+                this.paintLabel(ctx, t, this.label.toUpperCase(), w / 2, s + 8, t.label, 9);
+            }
+            if (this.focused && UI.keyboardFocus()) {
+                ctx.lineWidth = 1.5;
+                ctx.strokeStyle = alpha(this.accent || t.value, 0.7);
+                ctx.strokeRect(1, 1, w - 2, s - 2, 3);
+            }
+        }
+    }
+    PUI.define("selector", Selector);
+
+    /* }}} */
+    /* {{{ <pk-switch> */
+
+    /*
+        A lever switch of 2 or 3 positions, index 0 at the top (or at the left if horizontal), with the names of its
+        positions beside it (options="Hi|Mid|Lo"). A press away from the lever moves it one step toward the press,
+        on the lever to the next position. "input" { value: index, option }.
+    */
+    class Switch extends Control {
+        static get props() {
+            return {
+                options:    { type: String, default: "" },
+                positions:  { type: Number, default: 3, layout: true },
+                index:      { type: Number, default: 0 },
+                size:       { type: Number, default: 16, layout: true },
+                horizontal: { type: Boolean, default: false, layout: true }
+            };
+        }
+
+        get focusable() {
+            return true;
+        }
+
+        get list() {
+            return optionList(this.options);
+        }
+
+        geometry() {
+            const s = this.size, n = this.positions;
+            const along = Math.round(s * (0.9 + n * 0.75));
+            const names = this.list;
+            const t = this.th;
+            let textW = 0;
+            for (const o of names) {
+                textW = Math.max(textW, UI.measureText(String(o).toUpperCase(), { fontSize: 9, fontFamily: t.fontStrong }));
+            }
+            const labelW = this.label ? UI.measureText(this.label.toUpperCase(), { fontSize: 9, fontFamily: t.fontStrong }) + 4 : 0;
+            const label = this.label ? 14 : 0;
+            let W, H, sx;
+            if (this.horizontal) {
+                W = Math.ceil(Math.max(along + textW, labelW));
+                H = s + (names.length ? 12 : 0) + label;
+                sx = Math.round((W - along) / 2);
+                return { sw: along, sh: s, W, H, along, sx };
+            }
+            W = Math.ceil(Math.max(s + (names.length ? textW + 6 : 0), labelW));
+            H = along + label;
+            return { sw: s, sh: along, W, H, along, sx: 0 };
+        }
+
+        measure() {
+            const g = this.geometry();
+            this.style.width = g.W;
+            this.style.height = g.H;
+        }
+
+        select(i) {
+            i = clamp(Math.round(i), 0, this.positions - 1);
+            if (i === this.index) return;
+            this.index = i;
+            this.emit("input", { value: i, option: this.list[i] });
+            this.emit("commit", { value: i });
+        }
+
+        /* Where the lever is along the slot (center of position |i|) */
+        posAt(i, g) {
+            const pad = this.size * 0.5;
+            return pad + (g.along - pad * 2) * (this.positions == 1 ? 0.5 : i / (this.positions - 1));
+        }
+
+        onPointerDown(e) {
+            const g = this.geometry();
+            this._along = this.horizontal ? e.layerX - g.sx : e.layerY;
+        }
+
+        onPress() {
+            const g = this.geometry();
+            const along = this._along === undefined ? 0 : this._along;
+            const cur = this.posAt(this.index, g);
+            if (Math.abs(along - cur) < this.size * 0.4) {
+                this.select(this.index + 1 < this.positions ? this.index + 1 : 0);
+            } else {
+                this.select(this.index + (along > cur ? 1 : -1));
+            }
+        }
+
+        onKeyDown(e) {
+            const k = e.keyCode;
+            if (k == 38 || k == 37) return this.select(this.index - 1);
+            if (k == 40 || k == 39) return this.select(this.index + 1);
+            return super.onKeyDown(e);
+        }
+
+        paint(ctx) {
+            const t = this.th;
+            const g = this.geometry();
+            const s = this.size;
+            const p = this.tween("pos", this.posAt(this.index, g), 70);
+            const hover = this.tween("hover", this.hovered ? 1 : 0, 120);
+            ctx.globalAlpha = this.disabled ? 0.45 : 1;
+            const x0 = g.sx;
+            /* The plate and its slot */
+            ctx.fillStyle = mix(t.panelLo, "#000000", 0.3);
+            ctx.fillRect(x0, 0, g.sw, g.sh, s * 0.3);
+            ctx.strokeStyle = alpha(t.panelHi, 0.6);
+            ctx.lineWidth = 1;
+            ctx.strokeRect(x0 + 0.5, 0.5, g.sw - 1, g.sh - 1, s * 0.3);
+            ctx.fillStyle = t.groove;
+            if (this.horizontal) ctx.fillRect(x0 + s * 0.35, s * 0.4, g.sw - s * 0.7, s * 0.2, s * 0.1);
+            else ctx.fillRect(s * 0.4, s * 0.35, s * 0.2, g.sh - s * 0.7, s * 0.1);
+            /* The lever, seen from the front */
+            const cx = this.horizontal ? x0 + p : s / 2, cy = this.horizontal ? s / 2 : p;
+            ctx.shadowColor = t.shadow;
+            ctx.shadowBlur = 4;
+            ctx.shadowOffsetY = 2;
+            const gr = ctx.createRadialGradient(cx - s * 0.12, cy - s * 0.15, s * 0.05, cx, cy, s * 0.45);
+            gr.addColorStop(0, mix("#ffffff", t.cap[0], 0.3 - hover * 0.15));
+            gr.addColorStop(0.6, mix(t.cap[0], "#a0a4ab", 0.5));
+            gr.addColorStop(1, mix(t.cap[1], "#4a4d52", 0.4));
+            ctx.fillStyle = gr;
+            disc(ctx, cx, cy, s * 0.38);
+            ctx.fill();
+            noShadow(ctx);
+            ctx.strokeStyle = "rgba(0,0,0,0.5)";
+            ctx.stroke();
+            /* The names of the positions, the current one lit */
+            const names = this.list;
+            font(ctx, t, 9, true);
+            ctx.textBaseline = "middle";
+            for (let i = 0; i < names.length && i < this.positions; i++) {
+                const a = this.posAt(i, g);
+                ctx.fillStyle = i == this.index ? (this.accent || t.ink) : t.label;
+                if (this.horizontal) {
+                    ctx.textAlign = "center";
+                    ctx.fillText(String(names[i]).toUpperCase(), x0 + a, s + 7);
+                } else {
+                    ctx.textAlign = "left";
+                    ctx.fillText(String(names[i]).toUpperCase(), s + 5, a + 0.5);
+                }
+            }
+            if (this.label) {
+                this.paintLabel(ctx, t, this.label.toUpperCase(), g.W / 2, g.H - 6, t.label, 9);
+            }
+        }
+    }
+    PUI.define("switch", Switch);
+
+    /* }}} */
+    /* {{{ <pk-long-fader> */
+
+    /*
+        The long throw fader of a console: a dB scale beside a slot, the cap moved by a transformation (translateY):
+        a new value, from the mouse or from an automation, repaints only the small readout, never the fader.
+        With unit="dB" the law is the one of a console (taper "fader"): 0 dB at 3/4 of the throw.
+    */
+    class FaderCap extends Control {
+        get interactive() {
+            return false;
+        }
+        measure() {}
+        paint(ctx, w, h) {
+            const t = this.th;
+            ctx.shadowColor = t.shadow;
+            ctx.shadowBlur = 5;
+            ctx.shadowOffsetY = 3;
+            const g = ctx.createLinearGradient(0, 0, 0, h);
+            g.addColorStop(0, mix(t.cap[0], "#ffffff", 0.14));
+            g.addColorStop(0.48, t.cap[0]);
+            g.addColorStop(0.52, t.cap[1]);
+            g.addColorStop(1, mix(t.cap[1], "#000000", 0.25));
+            ctx.fillStyle = g;
+            ctx.fillRect(1, 1, w - 2, h - 4, 2);
+            noShadow(ctx);
+            ctx.strokeStyle = "rgba(0,0,0,0.6)";
+            ctx.lineWidth = 1;
+            ctx.strokeRect(1.5, 1.5, w - 3, h - 5, 2);
+            ctx.fillStyle = "rgba(255,255,255,0.10)";
+            for (let i = 1; i <= 3; i++) {
+                ctx.fillRect(4, Math.round(h * 0.5 - 3 - i * 4), w - 8, 1);
+                ctx.fillRect(4, Math.round(h * 0.5 - 2 + i * 4), w - 8, 1);
+            }
+            ctx.fillStyle = this.accent || t.capLine;
+            ctx.fillRect(2, Math.round(h / 2 - 3), w - 4, 2);
+        }
+    }
+    PUI.define("fader-cap", FaderCap);
+
+    /* The readout under a long fader: its own canvas, repainted alone */
+    class FaderReadout extends Control {
+        get interactive() {
+            return false;
+        }
+        measure() {}
+        paint(ctx, w, h) {
+            const t = this.th;
+            draw.screen(ctx, 0.5, 0.5, w - 1, h - 1, t, 2);
+            font(ctx, t, 10, false, t.mono);
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillStyle = this.accent || t.screenInk;
+            ctx.fillText(this.shown || "", w / 2, h / 2 + 0.5);
+        }
+    }
+    PUI.define("fader-readout", FaderReadout);
+
+    /* A console law: the position of the dB marks for a fader whose top is |max| dB */
+    const FADER_LAW = [[-60, 0.04], [-50, 0.08], [-40, 0.14], [-30, 0.25], [-20, 0.4], [-10, 0.58], [-5, 0.67], [0, 0.75]];
+    PUI.faderToNorm = function(db, min = -Infinity, max = 6) {
+        if (!(db > min) || db <= -90) return 0;
+        if (db >= 0) return max > 0 ? Math.min(1, 0.75 + 0.25 * db / max) : 1;
+        if (db <= FADER_LAW[0][0]) return clamp01(FADER_LAW[0][1] * (db + 90) / 30);
+        for (let i = 1; i < FADER_LAW.length; i++) {
+            const [d1, n1] = FADER_LAW[i], [d0, n0] = FADER_LAW[i - 1];
+            if (db <= d1) return n0 + (n1 - n0) * (db - d0) / (d1 - d0);
+        }
+        return 0.75;
+    };
+    PUI.faderFromNorm = function(n, min = -Infinity, max = 6) {
+        n = clamp01(n);
+        if (n <= 0) return min;
+        if (n >= 0.75) return max > 0 ? (n - 0.75) / 0.25 * max : 0;
+        if (n <= FADER_LAW[0][1]) return Math.max(min, -90 + 30 * n / FADER_LAW[0][1]);
+        for (let i = 1; i < FADER_LAW.length; i++) {
+            const [d1, n1] = FADER_LAW[i], [d0, n0] = FADER_LAW[i - 1];
+            if (n <= n1) return d0 + (d1 - d0) * (n - n0) / (n1 - n0);
+        }
+        return 0;
+    };
+
+    class LongFader extends ValueControl {
+        static get props() {
+            return {
+                length:    { type: Number, default: 220, layout: true },
+                thickness: { type: Number, default: 22, layout: true },
+                capHeight: { type: Number, default: 38, layout: true },
+                marks:     { type: Boolean, default: true, layout: true },
+                readout:   { type: Boolean, default: true, layout: true }
+            };
+        }
+
+        get law() {
+            return this.taper == "fader" || (this.taper == "lin" && this.unit == "dB");
+        }
+
+        get norm() {
+            return this.law ? PUI.faderToNorm(this.value, this.min, this.max) : super.norm;
+        }
+
+        set norm(n) {
+            this.setNorm(n, false);
+        }
+
+        setNorm(n, commit = false) {
+            if (!this.law) return super.setNorm(n, commit);
+            this.setValue(PUI.faderFromNorm(n, this.min, this.max), commit);
+        }
+
+        snapValue(v) {
+            if (this.law && !(v > -90)) return this.min;
+            return super.snapValue(v);
+        }
+
+        reset() {
+            if (this.disabled) return;
+            this.setValue(isFinite(this.defaultValue) ? this.defaultValue :
+                          (this.law && this.max >= 0 && this.min < 0 ? 0 : this.min), true);
+        }
+
+        get valueText() {
+            if (this.format) return this.format(this.value);
+            if (this.law && !(this.value > -90)) return "-inf";
+            const v = this.value;
+            const text = PUI.formatValue(v, this.unit, this.law ? 1 : this.decimals);
+            return v > 0.04 && this.law && text[0] != "+" ? "+" + text : text;
+        }
+
+        geometry() {
+            const scaleW = this.marks ? 24 : 0;
+            const label = this.label ? 14 : 0;
+            const read = this.readout ? 18 : 0;
+            const W = Math.max(scaleW + this.thickness + 8, 44);
+            const sx = scaleW + Math.round((W - scaleW - this.thickness) / 2);
+            return { sx, sw: this.thickness, W, H: this.length + read + label, len: this.length, read, scaleW };
+        }
+
+        measure() {
+            const g = this.geometry();
+            this.style.width = g.W;
+            this.style.height = g.H;
+            this._place();
+        }
+
+        get travel() {
+            return Math.max(40, this.length - this.capHeight);
+        }
+
+        dragDelta(dx, dy) {
+            return -dy;
+        }
+
+        /* Its two children: the cap and the readout, each its own canvas */
+        _place() {
+            if (!this._cap) {
+                this._cap = Elements.Create("pk-fader-cap", {});
+                this._cap.style.position = "relative";
+                this._cap.pointerEvents = false;
+                this.add(this._cap);
+                this._read = Elements.Create("pk-fader-readout", {});
+                this._read.style.position = "relative";
+                this._read.pointerEvents = false;
+                this.add(this._read);
+            }
+            const g = this.geometry();
+            const c = this._cap;
+            c.theme = this.theme;
+            c.accent = this.accent;
+            c.style.left = g.sx - 4;
+            c.style.top = 0;
+            c.style.width = g.sw + 8;
+            c.style.height = this.capHeight;
+            const r = this._read;
+            r.theme = this.theme;
+            r.accent = this.accent;
+            r.style.left = 2;
+            r.style.top = g.len + 2;
+            r.style.width = g.W - 4;
+            r.style.height = 15;
+            r.style.display = this.readout ? "flex" : "none";
+            this._moveCap();
+        }
+
+        _moveCap() {
+            if (!this._cap) return;
+            const y = Math.round((1 - this.norm) * (this.length - this.capHeight));
+            if (this._cap.translateY !== y) this._cap.translateY = y;
+            const text = this.valueText;
+            if (this._read.shown !== text) {
+                this._read.shown = text;
+                this._read.requestPaint();
+            }
+        }
+
+        propChanged(name, value, old, initial) {
+            super.propChanged(name, value, old, initial);
+            if (name == "value") {
+                this._moveCap();
+            } else if (this._cap && (name == "theme" || name == "accent" || name == "min" || name == "max" ||
+                                     name == "taper" || name == "unit")) {
+                this._place();
+            }
+        }
+
+        /* What the fader draws (not its value, nor hover and press): it repaints only when that changes */
+        get paintKey() {
+            const t = this.th;
+            return [t.name, this.min, this.max, this.taper, this.unit, this.label, this.marks, this.length, this.thickness,
+                    this.capHeight, this.readout, this.accent, !!(this.focused && UI.keyboardFocus())].join("|");
+        }
+
+        requestPaint() {
+            if (this._painted !== undefined && this._painted === this.paintKey) {
+                return;
+            }
+            super.requestPaint();
+        }
+
+        onPointerDown(e) {
+            super.onPointerDown(e);
+            /* A press on the slot, away from the cap, moves the cap there */
+            const along = this.length - e.layerY;
+            const capPos = this.norm * (this.length - this.capHeight) + this.capHeight / 2;
+            if (e.layerY < this.length && Math.abs(along - capPos) > this.capHeight / 2) {
+                this._dragN = clamp01((along - this.capHeight / 2) / (this.length - this.capHeight));
+                this.setNorm(this._dragN, false);
+            }
+        }
+
+        paint(ctx) {
+            this._painted = this.paintKey;
+            const t = this.th;
+            const g = this.geometry();
+            const top = this.capHeight / 2, bottom = g.len - this.capHeight / 2;
+            const yOf = (n) => Math.round(bottom - n * (bottom - top)) + 0.5;
+            /* The slot */
+            const slotX = g.sx + Math.round(g.sw / 2) - 2;
+            ctx.fillStyle = t.groove;
+            ctx.fillRect(slotX, top - 4, 4, bottom - top + 8, 2);
+            ctx.fillStyle = "rgba(255,255,255,0.06)";
+            ctx.fillRect(slotX + 4, top - 4, 1, bottom - top + 8);
+            /* The scale */
+            if (this.marks) {
+                font(ctx, t, 9, false);
+                ctx.textAlign = "right";
+                ctx.textBaseline = "middle";
+                ctx.lineWidth = 1;
+                const law = this.law;
+                const marks = law ? [this.max, 0, -5, -10, -20, -30, -40, -60].filter((d, i, a) => d <= this.max && d > this.min && a.indexOf(d) == i) :
+                                    [0, 0.25, 0.5, 0.75, 1].map((n) => PUI.fromNorm(n, this.min, this.max, this.taper, this.curve));
+                for (const d of marks) {
+                    const n = law ? PUI.faderToNorm(d, this.min, this.max) : PUI.toNorm(d, this.min, this.max, this.taper, this.curve);
+                    const y = yOf(n);
+                    const zero = law && d == 0;
+                    ctx.strokeStyle = zero ? t.label : t.dim;
+                    ctx.beginPath();
+                    ctx.moveTo(g.sx - 1, y);
+                    ctx.lineTo(g.sx + g.sw + 1, y);
+                    ctx.stroke();
+                    ctx.fillStyle = zero ? t.ink : t.label;
+                    ctx.fillText(law ? (d > 0 ? "+" + d : String(d)) : PUI.formatValue(d, "", 0), g.sx - 4, y);
+                }
+                if (law) {
+                    ctx.fillStyle = t.label;
+                    ctx.fillText("∞", g.sx - 4, yOf(0));
+                }
+            }
+            if (this.label) {
+                this.paintLabel(ctx, t, this.label.toUpperCase(), g.W / 2, g.len + g.read + 8, t.label, 9);
+            }
+            if (this.focused && UI.keyboardFocus()) {
+                ctx.lineWidth = 1.5;
+                ctx.strokeStyle = alpha(this.accent || t.value, 0.7);
+                ctx.strokeRect(1, 1, g.W - 2, g.len - 2, 3);
+            }
+        }
+    }
+    PUI.define("long-fader", LongFader);
+
+    /* }}} */
+    /* {{{ <pk-meter-bridge> */
+
+    /*
+        The meters of a mixer in one canvas: |count| stereo meters (peak, RMS, held peak). bridge.input(levels) with a
+        Float32Array of count * 4 values in dBFS: peakL, peakR, rmsL, rmsR of each meter (another |stride| and an
+        |offset| can be given). It falls by itself when nothing comes, repaints only when a pixel changes, and costs
+        nothing at rest. bridge.clip(i): meter i went over 0 dBFS (a press on it clears it).
+    */
+    class MeterBridge extends Control {
+        static get props() {
+            return {
+                count:   { type: Number, default: 8, layout: true },
+                length:  { type: Number, default: 160, layout: true },
+                bar:     { type: Number, default: 3, layout: true },
+                pitch:   { type: Number, default: 0, layout: true },
+                floor:   { type: Number, default: -60 },
+                ceil:    { type: Number, default: 6 },
+                release: { type: Number, default: 20 },
+                hold:    { type: Number, default: 1.5 },
+                ruler:   { type: Boolean, default: false, layout: true }
+            };
+        }
+
+        constructor(attributes) {
+            super(attributes);
+            this._n = -1;
+            this._t = 0;
+            this._timer = 0;
+        }
+
+        _alloc(n) {
+            const c = n * 2;
+            this._pk = new Float32Array(c).fill(-200);
+            this._rms = new Float32Array(c).fill(-200);
+            this._hold = new Float32Array(c).fill(-200);
+            this._holdT = new Float64Array(c);
+            this._px = new Int16Array(c * 3);
+            this._clip = new Uint8Array(n);
+            this._n = n;
+        }
+
+        geometry() {
+            const pitch = this.pitch || this.bar * 2 + 4;
+            const scaleW = this.ruler ? 22 : 0;
+            return { pitch, scaleW, W: scaleW + this.count * pitch, H: this.length + 12 };
+        }
+
+        measure() {
+            const g = this.geometry();
+            this.style.width = g.W;
+            this.style.height = g.H;
+        }
+
+        posOf(db) {
+            return clamp01((db - this.floor) / (this.ceil - this.floor));
+        }
+
+        clip(i) {
+            return !!(this._clip && this._clip[i]);
+        }
+
+        input(levels, stride = 4, offset = 0) {
+            if (this._n != this.count) this._alloc(this.count);
+            const t = now() / 1000;
+            const dt = this._t ? Math.min(0.5, t - this._t) : 0;
+            this._t = t;
+            const fall = this.release * dt;
+            for (let m = 0; m < this._n; m++) {
+                const base = offset + m * stride;
+                for (let c = 0; c < 2; c++) {
+                    const i = m * 2 + c;
+                    const p = levels ? levels[base + c] : -200;
+                    const r = levels ? levels[base + 2 + c] : -200;
+                    this._pk[i] = Math.max(p, this._pk[i] - fall);
+                    this._rms[i] = Math.max(r, this._rms[i] - fall);
+                    if (p >= this._hold[i]) {
+                        this._hold[i] = p;
+                        this._holdT[i] = t;
+                    } else if (t - this._holdT[i] > this.hold) {
+                        this._hold[i] = Math.max(this._pk[i], this._hold[i] - 30 * dt);
+                    }
+                    if (p > 0 && !this._clip[m]) {
+                        this._clip[m] = 1;
+                        this._px[i * 3] = -1;
+                    }
+                }
+            }
+            this._update();
+        }
+
+        /* Pixels: the peak, the RMS and the held peak of each bar; a repaint only if one of them changed */
+        _update() {
+            const len = this.length;
+            let changed = false, active = false;
+            const px = this._px;
+            for (let i = 0; i < this._n * 2; i++) {
+                const a = Math.round(this.posOf(this._pk[i]) * len);
+                const b = Math.round(this.posOf(this._rms[i]) * len);
+                const h = Math.round(this.posOf(this._hold[i]) * len);
+                if (px[i * 3] !== a || px[i * 3 + 1] !== b || px[i * 3 + 2] !== h) {
+                    px[i * 3] = a;
+                    px[i * 3 + 1] = b;
+                    px[i * 3 + 2] = h;
+                    changed = true;
+                }
+                if (a > 0 || h > 0) active = true;
+            }
+            if (changed) this.requestPaint();
+            if (active && !this._timer) {
+                this._timer = setTimeout(() => {
+                    this._timer = 0;
+                    if (now() / 1000 - this._t > 0.03) this.input(null);
+                }, 33);
+            }
+        }
+
+        onPointerDown(e) {
+            this._pressX = e.layerX;
+        }
+
+        onPress() {
+            const g = this.geometry();
+            const m = Math.floor((this._pressX - g.scaleW) / g.pitch);
+            if (this._clip && m >= 0 && m < this._n && this._clip[m]) {
+                this._clip[m] = 0;
+                this.requestPaint();
+            }
+        }
+
+        paint(ctx, w, h) {
+            if (this._n != this.count) this._alloc(this.count);
+            const t = this.th;
+            const g = this.geometry();
+            const len = this.length, top = 5;
+            const colors = this.accent ? [this.accent, this.accent, t.meter[2]] : t.meter;
+            const z1 = Math.round(this.posOf(-12) * len), z2 = Math.round(this.posOf(-1) * len);
+            const bar = this.bar;
+            const px = this._px;
+            /* A bar lit from 0 to |a| pixels, in the colors of its zones */
+            const fill = (x, a, k) => {
+                if (a <= 0) return;
+                if (a > 0) this._seg(ctx, x, top + len, 0, Math.min(a, z1), colors[0], k, bar);
+                if (a > z1) this._seg(ctx, x, top + len, z1, Math.min(a, z2), colors[1], k, bar);
+                if (a > z2) this._seg(ctx, x, top + len, z2, a, colors[2], k, bar);
+            };
+            ctx.fillStyle = t.screen;
+            ctx.fillRect(g.scaleW, 0, w - g.scaleW, h, 2);
+            if (this.ruler) {
+                font(ctx, t, 8, false);
+                ctx.textAlign = "right";
+                ctx.textBaseline = "middle";
+                ctx.fillStyle = t.label;
+                for (const d of [0, -6, -12, -24, -40, -60]) {
+                    if (d < this.floor || d > this.ceil) continue;
+                    ctx.fillText(String(d), g.scaleW - 3, top + len - Math.round(this.posOf(d) * len));
+                }
+            }
+            ctx.fillStyle = alpha(t.screenInk, 0.08);
+            for (const d of [0, -12, -24]) {
+                ctx.fillRect(g.scaleW, top + len - Math.round(this.posOf(d) * len), w - g.scaleW, 1);
+            }
+            for (let m = 0; m < this._n; m++) {
+                const x0 = g.scaleW + m * g.pitch + Math.round((g.pitch - bar * 2 - 1) / 2);
+                for (let c = 0; c < 2; c++) {
+                    const i = m * 2 + c;
+                    const x = x0 + c * (bar + 1);
+                    ctx.fillStyle = alpha(colors[0], 0.07);
+                    ctx.fillRect(x, top, bar, len);
+                    fill(x, px[i * 3], 0.35);
+                    fill(x, px[i * 3 + 1], 1);
+                    const hp = px[i * 3 + 2];
+                    if (hp > 1) {
+                        ctx.fillStyle = hp >= z2 ? colors[2] : t.ink;
+                        ctx.fillRect(x, top + len - hp, bar, 1);
+                    }
+                }
+                if (this._clip[m]) {
+                    ctx.fillStyle = colors[2];
+                    ctx.fillRect(x0, 0, bar * 2 + 1, 3);
+                }
+            }
+        }
+
+        _seg(ctx, x, base, s0, s1, color, k, bar) {
+            if (s1 <= s0) return;
+            ctx.fillStyle = k < 1 ? alpha(color, k) : color;
+            ctx.fillRect(x, base - s1, bar, s1 - s0);
+        }
+    }
+    PUI.define("meter-bridge", MeterBridge);
 
     /* }}} */
 })();

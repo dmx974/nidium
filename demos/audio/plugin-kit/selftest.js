@@ -150,6 +150,61 @@ window.on("ready", () => {
         say("themes", $("cutoff").th.name == "studio" && $("freq").th.name == "glass" && $("sat").th.name == "black",
             "cutoff " + $("cutoff").th.name + ", freq " + $("freq").th.name + ", sat " + $("sat").th.name);
 
+        {
+            // The console: selector, switch, long fader (its cap moves without a repaint of the fader), meter bridge
+            const sel = $("mode");
+            let opt = null;
+            sel.on("input", (e) => { opt = e.option; });
+            const sr = UI.windowRect(sel);
+            await click(Math.round(sr.left + sr.width - 8), Math.round(sr.top + 10));
+            const fwd = sel.option;
+            await click(Math.round(sr.left + 8), Math.round(sr.top + 10));
+            await click(Math.round(sr.left + 8), Math.round(sr.top + 10));
+            say("selector", fwd == "Tape" && sel.option == "Clean" && opt == "Clean", "Warm, right arrow: " + fwd + ", left twice: " + sel.option);
+
+            const sw = $("range");
+            const wr = UI.windowRect(sw);
+            await click(Math.round(wr.left + 8), Math.round(wr.top + sw.geometry().along - 4));
+            const down = sw.index;
+            await click(Math.round(wr.left + 8), Math.round(wr.top + 4));
+            await click(Math.round(wr.left + 8), Math.round(wr.top + 4));
+            say("switch", down == 2 && sw.index == 0, "Mid, press below: " + sw.list[down] + ", above twice: " + sw.list[sw.index]);
+
+            const lf = $("chan");
+            const cap = lf._cap;
+            const y0 = cap.translateY;
+            let paints = 0;
+            const paint0 = lf.paint;
+            lf.paint = function(...a) { paints++; return paint0.apply(this, a); };
+            const lr = UI.windowRect(lf);
+            const capY = Math.round(lr.top + y0 + lf.capHeight / 2);
+            await drag(Math.round(lr.left + lf.geometry().sx + 10), capY, 0, -40);
+            await wait(100);
+            const up = lf.value;
+            say("long fader", up > -6 && cap.translateY < y0 && paints == 0,
+                "-6 dB, 40 px up: " + lf.valueText + ", cap " + y0 + " -> " + cap.translateY + " px, fader repainted " + paints + " times");
+            lf.paint = paint0;
+            lf.value = -100;
+            await wait(50);
+            say("fader law", Math.abs(PluginUI.faderToNorm(0) - 0.75) < 1e-9 && Math.abs(PluginUI.faderFromNorm(PluginUI.faderToNorm(-20)) + 20) < 1e-6 &&
+                lf.valueText == "-inf" && cap.translateY == lf.length - lf.capHeight,
+                "0 dB at " + PluginUI.faderToNorm(0) + ", -20 dB round trip, bottom reads " + lf.valueText);
+
+            const bridge = $("bridge");
+            const bl = new Float32Array(64).fill(-200);
+            bl[0] = -6; bl[1] = 3; bl[2] = -12; bl[3] = -9;
+            bridge.input(bl);
+            const px = Array.from(bridge._px.slice(0, 6));
+            say("meter bridge", px[0] > px[1] && px[3] > px[0] && bridge.clip(0) && !bridge.clip(1),
+                "meter 1 peak L/R " + px[0] + "/" + px[3] + " px, rms " + px[1] + "/" + px[4] + " px, clip " + bridge.clip(0));
+            bridge.input(new Float32Array(64).fill(-200));
+            await wait(4000);
+            let rest = 0;
+            for (const v of bridge._px) rest = Math.max(rest, v);
+            say("bridge falls", rest == 0, "highest bar 4 s after silence: " + rest + " px");
+
+        }
+
         console.log("[plugin-kit] selftest done: " + (failed ? failed + " FAILED" : "all ok"));
         setTimeout(() => window.quit(), 200);
     })().catch((e) => {
