@@ -106,6 +106,8 @@ class SkiaContext
 
 public:
     friend class CanvasSurface;
+    /* Draws its text on the canvas and marks the record as changed (willDraw()) */
+    friend class TextLayout;
     friend class Binding::Canvas2DContext;
 
     /*

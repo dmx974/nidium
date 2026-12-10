@@ -180,6 +180,10 @@
             };
         }
 
+        /* Without selection, edition nor float to drag, the mouse is for what contains it */
+        get interactive() {
+            return !!(this.editable || this.selectable || (this._floats && this._floats.some(f => f.draggable)));
+        }
         get focusable() { return this.editable || this.selectable; }
         get acceptsText() { return this.editable; }
         get wantsTab() { return this.editable; }
