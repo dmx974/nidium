@@ -1,0 +1,226 @@
+<!-- The audio graph: a synthesizer, a resonant filter and an analyser written in JS, run on the audio thread, and the spectrum drawn live. -->
+<application>
+    <meta>
+        <title>Audio graph</title>
+        <viewport>720x460</viewport>
+    </meta>
+
+    <nss>
+        page: { width: 720, height: 460, backgroundColor: "#0b0d12" }
+    </nss>
+
+    <layout>
+        <view class="page"></view>
+    </layout>
+
+    <script>
+        /*
+            The graph:  synth (custom-source) -> filter (custom) -> analyser (custom) -> gain -> target
+
+            The functions given to assignInit(), assignProcessor() and assignSetter() run on the audio
+            thread, in its own JS context: they can't see the variables of this script. What they need
+            is given with node.set() (read with this.get() or in the setter), what they keep between two
+            calls goes on "this", and what they tell the main thread goes through this.send().
+        */
+        window.on("ready", () => {
+            const W = 720, H = 460;
+            const canvas = new Canvas(W, H);
+            document.canvas.add(canvas);
+            const ctx = canvas.getContext("2d");
+
+            /* 0 : the size of the buffers chosen by the system, 2 channels, 44.1 kHz */
+            const dsp = Audio.getContext(0, 2, 44100);
+
+            const synth = dsp.createNode("custom-source", 0, 2);
+            const filter = dsp.createNode("custom", 2, 2);
+            const analyser = dsp.createNode("custom", 2, 2);
+            const gain = dsp.createNode("gain", 2, 2);
+            const target = dsp.createNode("target", 2, 0);
+
+            for (let i = 0; i < 2; i++) {
+                dsp.connect(synth.output[i], filter.input[i]);
+                dsp.connect(filter.output[i], analyser.input[i]);
+                dsp.connect(analyser.output[i], gain.input[i]);
+                dsp.connect(gain.output[i], target.input[i]);
+            }
+
+            /* Quiet : the synthesizer is loud on its own */
+            gain.set("gain", 0.1);
+
+            /* The synthesizer: an arpeggio of two detuned saws and a square one octave below */
+            synth.set({ sampleRate: dsp.sampleRate });
+            synth.assignInit(function () {
+                this.phases = [0, 0, 0];
+                this.t = 0;
+            });
+            synth.assignProcessor(function (frames) {
+                const sr = this.get("sampleRate");
+                const notes = [57, 60, 64, 67, 69, 67, 64, 60];   // A minor 7, up and down
+                const step = sr * 0.15;                             // 150 ms per note
+                const left = frames.data[0], right = frames.data[1];
+                const p = this.phases;
+                for (let i = 0; i < frames.size; i++) {
+                    const n = Math.floor(this.t / step);
+                    const inNote = (this.t % step) / step;
+                    const f = 440 * Math.pow(2, (notes[n % notes.length] - 69) / 12);
+                    const env = Math.exp(-inNote * 4);
+                    p[0] = (p[0] + f * 1.003 / sr) % 1;
+                    p[1] = (p[1] + f * 0.997 / sr) % 1;
+                    p[2] = (p[2] + f * 0.5 / sr) % 1;
+                    const saw1 = p[0] * 2 - 1, saw2 = p[1] * 2 - 1;
+                    const sub = p[2] < 0.5 ? 0.6 : -0.6;
+                    left[i] = (saw1 * 0.6 + sub * 0.4) * env;
+                    right[i] = (saw2 * 0.6 + sub * 0.4) * env;
+                    this.t++;
+                }
+            });
+
+            /* A resonant low-pass filter (a biquad), its cutoff swept by an LFO around what the mouse sets */
+            filter.set({ sampleRate: dsp.sampleRate, cutoff: 1200, q: 6 });
+            filter.assignInit(function () {
+                this.z = [[0, 0, 0, 0], [0, 0, 0, 0]];   // x1, x2, y1, y2 of each channel
+                this.lfo = 0;
+            });
+            filter.assignProcessor(function (frames) {
+                const sr = this.get("sampleRate");
+                const base = this.get("cutoff"), q = this.get("q");
+                /* The coefficients change once per buffer */
+                this.lfo += 2 * Math.PI * 0.25 * frames.size / sr;
+                const fc = Math.min(base * Math.pow(2, Math.sin(this.lfo) * 1.5), sr * 0.45);
+                const w = 2 * Math.PI * fc / sr, alpha = Math.sin(w) / (2 * q), cw = Math.cos(w);
+                const a0 = 1 + alpha;
+                const b0 = (1 - cw) / 2 / a0, b1 = (1 - cw) / a0, b2 = b0;
+                const a1 = -2 * cw / a0, a2 = (1 - alpha) / a0;
+                for (let c = 0; c < frames.data.length; c++) {
+                    const d = frames.data[c], z = this.z[c];
+                    for (let i = 0; i < frames.size; i++) {
+                        const x = d[i];
+                        const y = b0 * x + b1 * z[0] + b2 * z[1] - a1 * z[2] - a2 * z[3];
+                        z[1] = z[0]; z[0] = x; z[3] = z[2]; z[2] = y;
+                        d[i] = y;
+                    }
+                }
+                if (Math.random() < 0.1) {
+                    this.send({ cutoff: Math.round(fc) });
+                }
+            });
+
+            /* The analyser: the sound goes through, its spectrum (64 bands, in dB) is sent to the main thread */
+            analyser.assignInit(function () {
+                this.N = 1024;
+                this.re = new Float32Array(this.N);
+                this.im = new Float32Array(this.N);
+                this.ring = new Float32Array(this.N);
+                this.pos = 0;
+            });
+            analyser.assignProcessor(function (frames) {
+                const N = this.N, ring = this.ring;
+                const l = frames.data[0], r = frames.data[1];
+                for (let i = 0; i < frames.size; i++) {
+                    ring[this.pos] = (l[i] + r[i]) * 0.5;
+                    this.pos = (this.pos + 1) % N;
+                }
+                const re = this.re, im = this.im;
+                /* Windowed (Hann), in the order of the bit reversed indices */
+                for (let i = 0, j = 0; i < N; i++) {
+                    const s = ring[(this.pos + i) % N] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / N));
+                    re[j] = s; im[j] = 0;
+                    let bit = N >> 1;
+                    while (j & bit) { j ^= bit; bit >>= 1; }
+                    j |= bit;
+                }
+                /* Radix 2 FFT */
+                for (let size = 2; size <= N; size <<= 1) {
+                    const half = size >> 1, step = -2 * Math.PI / size;
+                    for (let k = 0; k < half; k++) {
+                        const wr = Math.cos(step * k), wi = Math.sin(step * k);
+                        for (let i = k; i < N; i += size) {
+                            const j = i + half;
+                            const tr = wr * re[j] - wi * im[j], ti = wr * im[j] + wi * re[j];
+                            re[j] = re[i] - tr; im[j] = im[i] - ti;
+                            re[i] += tr; im[i] += ti;
+                        }
+                    }
+                }
+                /* 64 bands on a logarithmic scale, from bin 1 to N/2 */
+                const bands = [];
+                for (let b = 0; b < 64; b++) {
+                    const from = Math.floor(Math.pow(N / 2, b / 64)), to = Math.max(from + 1, Math.floor(Math.pow(N / 2, (b + 1) / 64)));
+                    let m = 0;
+                    for (let k = from; k < to; k++) {
+                        m = Math.max(m, Math.hypot(re[k], im[k]));
+                    }
+                    bands.push(Math.round(20 * Math.log10(m / (N / 4) + 1e-6)));
+                }
+                this.send(bands);
+            });
+
+            /* What the audio thread sends */
+            let bands = new Array(64).fill(-120);
+            let peaks = new Array(64).fill(-120);
+            let cutoff = 0;
+            analyser.addEventListener("message", (ev) => { bands = ev.data; });
+            filter.addEventListener("message", (ev) => { cutoff = ev.data.cutoff; });
+
+            let playing = false;
+            const draw = () => {
+                ctx.fillStyle = "#0b0d12";
+                ctx.fillRect(0, 0, W, H);
+
+                const left = 40, top = 70, width = W - 80, height = H - 150;
+                const bw = width / 64;
+                for (let b = 0; b < 64; b++) {
+                    const level = Math.max(0, Math.min(1, (bands[b] + 80) / 80));
+                    peaks[b] = Math.max(peaks[b] - 1.5, bands[b]);
+                    const peak = Math.max(0, Math.min(1, (peaks[b] + 80) / 80));
+                    const hue = 190 + b * 2;
+                    ctx.fillStyle = `hsl(${hue}, 80, ${40 + level * 25})`;
+                    ctx.fillRect(left + b * bw + 1, top + height * (1 - level), bw - 2, height * level);
+                    ctx.fillStyle = "#e2e8f0";
+                    ctx.fillRect(left + b * bw + 1, top + height * (1 - peak) - 2, bw - 2, 2);
+                }
+
+                ctx.fillStyle = "#f8fafc";
+                ctx.font = "20px sans-serif";
+                ctx.textBaseline = "top";
+                ctx.fillText("synth → low-pass → analyser → gain → output", left, 24);
+                ctx.fillStyle = "#94a3b8";
+                ctx.font = "14px sans-serif";
+                const info = playing
+                    ? `cutoff ${cutoff} Hz   buffer ${dsp.bufferSize} samples @ ${dsp.sampleRate} Hz   click to stop`
+                    : "click to play (the volume is low)   mouse x: cutoff   mouse y: resonance";
+                ctx.fillText(info, left, H - 60);
+
+                /* The animation only runs while the sound plays, and until the peaks fell */
+                if (playing || peaks.some((p) => p > -80)) {
+                    requestAnimationFrame(draw);
+                }
+            };
+            draw();
+
+            canvas.on("mouseup", () => {
+                playing = !playing;
+                if (playing) {
+                    synth.play();
+                    requestAnimationFrame(draw);
+                } else {
+                    synth.pause();
+                    bands = new Array(64).fill(-120);
+                }
+            });
+            canvas.on("mousemove", (e) => {
+                filter.set({
+                    cutoff: Math.round(150 * Math.pow(2, (e.layerX / W) * 6)),
+                    q: +(0.7 + (1 - e.layerY / H) * 12).toFixed(2)
+                });
+            });
+
+            /* "nidium index.nml --autoplay" plays at once (to check it without a mouse) */
+            if (process.argv.includes("--autoplay")) {
+                playing = true;
+                synth.play();
+                requestAnimationFrame(draw);
+            }
+        });
+    </script>
+</application>

@@ -19,3 +19,4 @@ demos is [../README.md](../README.md).
 - [hot-reload](hot-reload/README.md): the dev mode: edit the files of a running application and see the change at once.
 - [transform](transform.nml): transforms on any element: `scale`, `rotate`, `translateX/Y` and `originX/Y`.
 - [mouse](mouse/README.md): the pointer position, the element under it, and a box dragged with the mouse.
+- [audio-graph](audio-graph/README.md): a synthesizer, a filter and an analyser written in JS on the audio thread, and the spectrum drawn live.

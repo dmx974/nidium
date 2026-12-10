@@ -12,6 +12,8 @@
 #include <math.h>
 #include <pthread.h>
 
+#include <thread>
+
 #include <pa_ringbuffer.h>
 
 extern "C" {
@@ -233,7 +235,7 @@ int Video::openInitInternal()
     */
     int64_t pixels = (int64_t)m_CodecCtx->width * m_CodecCtx->height;
     int threads    = 1 + (int)((pixels + 1280 * 720 - 1) / (1280 * 720));
-    int cores      = (int)sysconf(_SC_NPROCESSORS_ONLN);
+    int cores      = (int)std::thread::hardware_concurrency();
 
     m_CodecCtx->thread_count = nidium_max(1, nidium_min(nidium_min(threads, cores), 16));
     m_CodecCtx->thread_type  = FF_THREAD_FRAME | FF_THREAD_SLICE;

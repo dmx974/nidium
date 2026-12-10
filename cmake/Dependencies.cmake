@@ -455,26 +455,46 @@ endif()
 
 # --- Audio & video -------------------------------------------------------------------
 
-set(portaudio_options
-    "--disable-shared --enable-static --without-jack --without-asihpi --without-winapi")
-if(APPLE)
-    string(APPEND portaudio_options " --disable-mac-universal")
-endif()
+set(portaudio_url https://files.portaudio.com/archives/pa_stable_v190700_20210406.tgz)
+set(portaudio_sha256 47efbf42c77c19a05d22e627d42873e991ec0c1357219c0d74ce6a2948cb2def)
 # pa_ringbuffer.c is compiled in libnidium
-nidium_dependency(portaudio VERSION 19.7.0
-    URL https://files.portaudio.com/archives/pa_stable_v190700_20210406.tgz
-    SHA256 47efbf42c77c19a05d22e627d42873e991ec0c1357219c0d74ce6a2948cb2def
-    BUILD "sed -i.bak 's/ -Werror//' configure"
-          "./configure ${portaudio_options}"
-          "make -j1 lib/libportaudio.la"
-    INCLUDES include src/common
-    FILES src/common/pa_ringbuffer.c
-    LIBRARIES lib/.libs/libportaudio.a)
+if(WIN32)
+    # WASAPI first, then DirectSound and MME (PortAudio picks the default device of
+    # the first host API that has one). Its CMakeLists.txt links with the static C
+    # library unless told otherwise.
+    cmake_options(portaudio_options OFF
+        PA_BUILD_SHARED PA_LIBNAME_ADD_SUFFIX PA_DLL_LINK_WITH_STATIC_RUNTIME PA_USE_ASIO PA_USE_WDMKS)
+    nidium_dependency(portaudio VERSION 19.7.0
+        URL ${portaudio_url}
+        SHA256 ${portaudio_sha256}
+        BUILD_DIR out
+        BUILD "${cmake_configure} -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DPA_BUILD_STATIC=ON -DPA_DISABLE_INSTALL=ON${portaudio_options} .."
+              "${cmake_build}"
+        INCLUDES include src/common
+        FILES src/common/pa_ringbuffer.c
+        LIBRARIES out/portaudio.lib
+        LINK winmm ole32 uuid setupapi)
+else()
+    set(portaudio_options
+        "--disable-shared --enable-static --without-jack --without-asihpi --without-winapi")
+    if(APPLE)
+        string(APPEND portaudio_options " --disable-mac-universal")
+    endif()
+    nidium_dependency(portaudio VERSION 19.7.0
+        URL ${portaudio_url}
+        SHA256 ${portaudio_sha256}
+        BUILD "sed -i.bak 's/ -Werror//' configure"
+              "./configure ${portaudio_options}"
+              "make -j1 lib/libportaudio.la"
+        INCLUDES include src/common
+        FILES src/common/pa_ringbuffer.c
+        LIBRARIES lib/.libs/libportaudio.a)
+endif()
 if(APPLE)
     foreach(framework CoreAudio CoreAudioKit AudioToolbox AudioUnit)
         target_link_libraries(dep::portaudio INTERFACE "-framework ${framework}")
     endforeach()
-else()
+elseif(NOT WIN32)
     target_link_libraries(dep::portaudio INTERFACE -lasound)
 endif()
 
@@ -506,6 +526,22 @@ string(JOIN " " ffmpeg_options
     "--enable-demuxer=${ffmpeg_demuxers}")
 if(APPLE)
     string(APPEND ffmpeg_options " --disable-autodetect --enable-videotoolbox --enable-audiotoolbox")
+elseif(WIN32)
+    # clang-cl through the msvc toolchain of the configure (-MD : the C library of the
+    # other dependencies). Only what is listed is built (the default is everything,
+    # an hour in the shell of MozillaBuild), and the formats the others have.
+    # Decoded by the CPU : no D3D11VA yet. Video::open() reads files by their path.
+    string(JOIN "," ffmpeg_windows_decoders ${ffmpeg_decoders}
+        mp3float opus flac theora vp3 hevc vp8 vp9 pcm_f32le pcm_f32be pcm_f64le pcm_f64be pcm_alaw pcm_mulaw)
+    string(JOIN " " ffmpeg_options
+        "--prefix='${NIDIUM_DEPS_DIR}/ffmpeg/out'"
+        "--toolchain=msvc --cc=clang-cl --cxx=clang-cl --extra-cflags=-MD"
+        "--disable-shared --disable-programs --disable-doc --disable-avdevice --disable-avfilter"
+        "--disable-autodetect --disable-network --disable-debug --disable-everything"
+        "--enable-decoder=${ffmpeg_windows_decoders}"
+        "--enable-parser=${ffmpeg_parsers},opus,flac,vp3,hevc,vp9"
+        "--enable-demuxer=${ffmpeg_demuxers},flac,hevc,ivf"
+        "--enable-protocol=file")
 endif()
 nidium_dependency(ffmpeg VERSION 9.1
     URL https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
@@ -514,10 +550,14 @@ nidium_dependency(ffmpeg VERSION 9.1
           "${make}"
           "make install"
     INCLUDES out/include
-    LIBRARIES out/lib/libswresample.a out/lib/libswscale.a out/lib/libavformat.a
-              out/lib/libavcodec.a out/lib/libavutil.a)
+    LIBRARIES out/lib/${lib_prefix}swresample${lib_suffix} out/lib/${lib_prefix}swscale${lib_suffix}
+              out/lib/${lib_prefix}avformat${lib_suffix} out/lib/${lib_prefix}avcodec${lib_suffix}
+              out/lib/${lib_prefix}avutil${lib_suffix})
 if(APPLE)
     foreach(framework CoreVideo CoreMedia VideoToolbox AudioToolbox Security)
         target_link_libraries(dep::ffmpeg INTERFACE "-framework ${framework}")
     endforeach()
+elseif(WIN32)
+    # bcrypt : av_random_bytes()
+    target_link_libraries(dep::ffmpeg INTERFACE bcrypt)
 endif()

@@ -16,6 +16,9 @@
 #include <sys/socket.h>
 
 #include <portaudio.h>
+#ifdef _WIN32
+#include <pa_win_wasapi.h>
+#endif
 #include "pa_ringbuffer.h"
 
 extern "C" {
@@ -335,7 +338,23 @@ int Audio::InitPortAudioOutput(AudioParameters *params,
     PaStreamParameters paOutputParameters;
 
     // TODO : Device should be defined by user
-    device = Pa_GetDefaultOutputDevice();
+    device = paNoDevice;
+#ifdef _WIN32
+    /*
+        The default host API of PortAudio is MME (the first one it knows), whose
+        latency is about 100 ms : WASAPI (shared mode) is used when it has a
+        device. Its mixer has its own sample rate (48 kHz usually), the
+        conversion is asked to WASAPI.
+    */
+    PaWasapiStreamInfo wasapiInfo;
+    PaHostApiIndex wasapi = Pa_HostApiTypeIdToHostApiIndex(paWASAPI);
+    if (wasapi >= 0) {
+        device = Pa_GetHostApiInfo(wasapi)->defaultOutputDevice;
+    }
+#endif
+    if (device == paNoDevice) {
+        device = Pa_GetDefaultOutputDevice();
+    }
     if (device == paNoDevice) {
         return 1;
     }
@@ -348,6 +367,17 @@ int Audio::InitPortAudioOutput(AudioParameters *params,
     paOutputParameters.suggestedLatency          = infos->defaultLowInputLatency;
     paOutputParameters.hostApiSpecificStreamInfo = 0; /* no api specific data */
     paOutputParameters.sampleFormat              = paFloat32;
+#ifdef _WIN32
+    paOutputParameters.suggestedLatency = infos->defaultLowOutputLatency;
+    if (wasapi >= 0 && infos->hostApi == wasapi) {
+        memset(&wasapiInfo, 0, sizeof(wasapiInfo));
+        wasapiInfo.size        = sizeof(PaWasapiStreamInfo);
+        wasapiInfo.hostApiType = paWASAPI;
+        wasapiInfo.version     = 1;
+        wasapiInfo.flags       = paWinWasapiAutoConvert;
+        paOutputParameters.hostApiSpecificStreamInfo = &wasapiInfo;
+    }
+#endif
 
     int outputBufferSize = (params->m_FramesPerBuffer * params->m_Channels)/4;
 
