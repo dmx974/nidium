@@ -119,6 +119,7 @@ if (args["file"]) {
             'Reactive.js',
             'UIKit.js',
             'Mouse.js',
+            'Keyboard.js',
             'Template.js',
             'HotReload.js',
             'Imports.js',

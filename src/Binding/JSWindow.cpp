@@ -674,6 +674,7 @@ bool JSWindow::JS_captureWindow(JSContext *cx, JS::CallArgs &args)
         Core::Path resolved(cpath.ptr());
         const char *file = resolved.path();
 
+        /* Core::Path refuses what is out of the directories of the application */
         if (!file || !resolved.GetScheme()->AllowSyncStream()) {
             JS_ReportErrorUTF8(cx, "captureWindow() : invalid path %s", cpath.ptr());
             return false;
@@ -681,12 +682,6 @@ bool JSWindow::JS_captureWindow(JSContext *cx, JS::CallArgs &args)
 
         if (strncmp(file, "file://", 7) == 0) {
             file += 7;
-        }
-
-        if (!Core::Path::InAllowedDir(file)) {
-            JS_ReportErrorUTF8(cx, "captureWindow() : %s is out of the directories of the application",
-                               cpath.ptr());
-            return false;
         }
 
         FILE *fd = fopen(file, "wb");

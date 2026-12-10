@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "nidium": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["tools/nidium-mcp/server.js"]
+    }
+  }
+}

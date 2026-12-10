@@ -86,3 +86,6 @@ load("embed://framework/fonts/default.js");
 
 /* The dev mode (--dev, or <dev>true</dev> in <meta>) : lib/HotReload.js */
 require("HotReload").autoStart();
+
+/* The control channel of agents and tools (--control[=port]) : lib/RemoteInput.js */
+require("RemoteInput").autoStart();
