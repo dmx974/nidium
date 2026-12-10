@@ -1,0 +1,280 @@
+<application>
+    <meta>
+        <title>Inkwell</title>
+        <viewport>1300x820</viewport>
+        <resizable>true</resizable>
+    </meta>
+    <assets>
+        <script src="inkwell.js"></script>
+    </assets>
+    <nss>
+        app: { flexDirection: "row", backgroundColor: "#09090b" },
+        side: { flexDirection: "column", width: 260, backgroundColor: "#0c0c0e", flexShrink: 0 },
+        shead: { flexDirection: "row", height: 56, alignItems: "center", paddingLeft: 20, paddingRight: 12, flexShrink: 0 },
+        brand: { color: "#fafafa", fontSize: 20, fontFamily: "Roboto Medium", height: 28, lineHeight: 28, width: 150 },
+        spacer: { flexGrow: 1, flexShrink: 1, flexBasis: 0, height: 10 },
+        center: { flexDirection: "column", flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        toolbar: { flexDirection: "row", height: 52, alignItems: "center", paddingLeft: 32, paddingRight: 24, flexShrink: 0 },
+        crumb: { color: "#a1a1aa", fontSize: 13, height: 18, lineHeight: 18, width: 400 },
+        grow: { flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        col: { flexDirection: "column", paddingTop: 24, paddingBottom: 200 },
+        blocks: { flexDirection: "column" },
+        right: { flexDirection: "column", width: 240, backgroundColor: "#0c0c0e", paddingLeft: 20, paddingRight: 12, paddingTop: 22, gap: 10, flexShrink: 0 },
+        rhead: { color: "#a1a1aa", fontSize: 11, height: 16, lineHeight: 16, width: 200 }
+    </nss>
+    <layout>
+        <view class="app">
+            <section class="side">
+                <section class="shead">
+                    <span class="brand">Inkwell</span>
+                    <section class="spacer"></section>
+                    <ui-button id="newpage" variant="ghost" size="icon" icon="ion-plus-round"></ui-button>
+                </section>
+                <ui-ink-tree id="tree"></ui-ink-tree>
+            </section>
+            <section class="center">
+                <section class="toolbar">
+                    <span id="crumb" class="crumb"></span>
+                    <section class="spacer"></section>
+                    <ui-toggle id="preview" icon="ion-eye">Preview</ui-toggle>
+                </section>
+                <ui-scroll-area id="edit" class="grow">
+                    <section id="col" class="col">
+                        <ui-ink-block id="title" kind="title"></ui-ink-block>
+                        <section id="blocks" class="blocks"></section>
+                        <ui-markdown id="md"></ui-markdown>
+                    </section>
+                </ui-scroll-area>
+            </section>
+            <section id="right" class="right">
+                <span class="rhead">OUTLINE</span>
+                <ui-ink-outline id="outline"></ui-ink-outline>
+            </section>
+        </view>
+    </layout>
+    <script>
+        const byId = (id) => document.getElementById(id);
+        const tree = byId("tree"), edit = byId("edit"), blocksEl = byId("blocks"), col = byId("col");
+        const titleEl = byId("title"), outline = byId("outline"), mdEl = byId("md");
+        const els = new Map();
+        let colWidth = 720;
+
+        const setDisplay = (el, on) => { el.style.display = on ? "flex" : "none"; };
+
+        /* The block elements of the current page */
+        function makeBlock(b) {
+            const el = new UI.InkBlock({});
+            els.set(b.id, el);
+            el.kind = b.type; el.value = b.text; el.done = !!b.done;
+            el.blockId = b.id;
+            el.setBoxWidth(colWidth);
+            el.on("input", () => { const m = modelOf(b.id); if (m) { m.text = el.value; if (/^h/.test(m.type)) outline.refresh(); saveSoon(); } });
+            el.on("blockaction", (e) => onAction(el, e));
+            return el;
+        }
+        const modelOf = (id) => currentBlocks().find((b) => b.id == id);
+        const indexOf = (id) => currentBlocks().findIndex((b) => b.id == id);
+
+        /* The order of the elements follows the order of the model */
+        function syncOrder() {
+            Array.from(blocksEl.getChildren()).forEach((c) => blocksEl.removeChild(c));
+            currentBlocks().forEach((b) => {
+                let el = els.get(b.id);
+                if (!el) el = makeBlock(b);
+                blocksEl.add(el);
+            });
+            updateContent();
+            outline.refresh();
+        }
+
+        function updateContent() {
+            let total = 24 + titleEl.style.height + 12 + 200;
+            currentBlocks().forEach((b) => { const el = els.get(b.id); if (el) total += el.style.height; });
+            edit.scroller.content = total;
+        }
+        let resizeTimer = null;
+        UI.InkBlock.onResize = () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(updateContent, 0); };
+
+        function focusBlock(el, at) {
+            UI.focus(el);
+            const n = at === "end" || at === undefined ? el.value.length : at;
+            el._caret = el._anchor = n;
+            el.requestPaint();
+        }
+
+        function openPage(id) {
+            store.pageId = id;
+            store.selected = id;
+            els.clear();
+            const n = pageNode(id);
+            titleEl.value = n.title;
+            titleEl.measure();
+            byId("crumb").textContent = n.parent ? pageNode(n.parent).title + "  /  " + n.title : n.title;
+            syncOrder();
+            edit.scrollTo(0, false);
+            tree.refresh();
+            if (store.previewing) renderPreview();
+            saveSoon();
+        }
+        window.openPage = openPage;
+
+        function convert(el, kind) {
+            const m = modelOf(el.blockId);
+            m.type = kind;
+            el.kind = kind;
+            el.measure();
+            outline.refresh();
+            saveSoon();
+        }
+
+        function insertAfter(index, block) {
+            currentBlocks().splice(index + 1, 0, block);
+            const el = makeBlock(block);
+            syncOrder();
+            return el;
+        }
+
+        function onAction(el, e) {
+            const list = currentBlocks(), i = indexOf(el.blockId);
+            switch (e.action) {
+                case "enter": {
+                    const caret = e.caret;
+                    const head = el.value.slice(0, caret), tail = el.value.slice(caret);
+                    const m = list[i];
+                    const keep = m.type == "bullet" || m.type == "todo";
+                    el.value = head; m.text = head;
+                    const nb = { id: uid(), type: keep ? m.type : "p", text: tail, done: false };
+                    const nel = insertAfter(i, nb);
+                    focusBlock(nel, 0);
+                    saveSoon();
+                    break;
+                }
+                case "convert": convert(el, e.kind); break;
+                case "remove": {
+                    if (list.length <= 1) { convert(el, "p"); break; }
+                    list.splice(i, 1);
+                    els.delete(el.blockId);
+                    syncOrder();
+                    const prev = els.get(list[Math.max(0, i - 1)].id);
+                    focusBlock(prev, "end");
+                    saveSoon();
+                    break;
+                }
+                case "merge": {
+                    if (i == 0) break;
+                    const prevModel = list[i - 1], at = prevModel.text.length;
+                    prevModel.text += el.value;
+                    list.splice(i, 1);
+                    els.delete(el.blockId);
+                    const pel = els.get(prevModel.id);
+                    pel.value = prevModel.text;
+                    syncOrder();
+                    focusBlock(pel, at);
+                    saveSoon();
+                    break;
+                }
+                case "prev": i == 0 ? focusBlock(titleEl, "end") : focusBlock(els.get(list[i - 1].id), "end"); break;
+                case "next": if (i < list.length - 1) focusBlock(els.get(list[i + 1].id), 0); break;
+                case "todo": modelOf(el.blockId).done = el.done; saveSoon(); break;
+                case "slash": openSlashMenu(el); break;
+            }
+        }
+
+        /* The "/" menu: where the block is */
+        function openSlashMenu(el) {
+            const items = Object.keys(KINDS).map((k) => ({ label: KINDS[k].label, shortcut: KINDS[k].hint, value: k }));
+            UI.menu(el, items, { minWidth: 240, onSelect: (item) => { convert(el, item.value); setTimeout(() => focusBlock(el, 0), 0); } });
+        }
+        window.openSlashMenu = openSlashMenu;
+
+        /* The title */
+        titleEl.setBoxWidth(colWidth);
+        titleEl.on("input", () => {
+            const n = pageNode(store.pageId);
+            n.title = titleEl.value;
+            byId("crumb").textContent = n.parent ? pageNode(n.parent).title + "  /  " + n.title : n.title;
+            tree.refresh();
+            saveSoon();
+        });
+        titleEl.on("blockaction", (e) => {
+            if (e.action == "enter" || e.action == "next") focusBlock(els.get(currentBlocks()[0].id), 0);
+        });
+
+        /* The page list */
+        byId("newpage").on("press", () => {
+            const sel = store.selected && pageNode(store.selected);
+            const parent = sel ? (sel.kind == "folder" ? sel.id : sel.parent) : null;
+            const n = { id: uid(), kind: "page", title: "", parent, open: false };
+            store.nodes.push(n);
+            store.pages[n.id] = [{ id: uid(), type: "p", text: "", done: false }];
+            openPage(n.id);
+            focusBlock(titleEl, 0);
+        });
+
+        /* Markdown preview */
+        function toMarkdown() {
+            const out = ["# " + (pageNode(store.pageId).title || "Untitled"), ""];
+            currentBlocks().forEach((b) => {
+                const t = b.text;
+                switch (b.type) {
+                    case "h1": out.push("## " + t); break;
+                    case "h2": out.push("### " + t); break;
+                    case "h3": out.push("#### " + t); break;
+                    case "todo": out.push("- " + (b.done ? "[x] " : "[ ] ") + t); break;
+                    case "bullet": out.push("- " + t); break;
+                    case "quote": out.push("> " + t); break;
+                    case "code": out.push("```", t, "```"); break;
+                    default: out.push(t);
+                }
+                if (b.type == "p" || b.type == "code" || /^h/.test(b.type)) out.push("");
+            });
+            return out.join("\n");
+        }
+        function renderPreview() { mdEl.source = toMarkdown(); }
+        byId("preview").on("input", (e) => {
+            store.previewing = e.active;
+            setDisplay(titleEl, !e.active);
+            setDisplay(blocksEl, !e.active);
+            setDisplay(mdEl, e.active);
+            if (e.active) { renderPreview(); setTimeout(() => { edit.scroller.content = (mdEl.getDimensions().height || 600) + 300; }, 60); }
+            else updateContent();
+            edit.scrollTo(0, false);
+        });
+
+        window.scrollToBlock = function(id) {
+            const el = els.get(id);
+            if (!el) return;
+            const top = blocksEl.getDimensions().top + el.getDimensions().top;
+            edit.scrollTo(Math.max(0, top - 24), true);
+            focusBlock(el, "end");
+        };
+
+        /* Ctrl+K: jump to a page */
+        function pageItems() {
+            return store.nodes.filter((n) => n.kind == "page").map((n) => ({
+                label: n.title || "Untitled", group: n.parent ? pageNode(n.parent).title : "Pages", icon: "ion-document-text", value: n.id
+            }));
+        }
+        window.openPalette = () => UI.command(pageItems(), { placeholder: "Jump to a page...", onSelect: (item) => openPage(item.value) });
+        UI.command.bind(pageItems, { placeholder: "Jump to a page...", onSelect: (item) => openPage(item.value) });
+
+        function relayout() {
+            const w = window.innerWidth;
+            const showRight = w >= 1000;
+            setDisplay(byId("right"), showRight);
+            const area = w - 260 - (showRight ? 240 : 0);
+            colWidth = Math.max(320, Math.min(740, area - 96));
+            col.style.marginLeft = Math.max(24, Math.round((area - colWidth) / 2));
+            titleEl.setBoxWidth(colWidth);
+            mdEl.style.width = colWidth;
+            els.forEach((el) => el.setBoxWidth(colWidth));
+            updateContent();
+        }
+        edit.on("resize", relayout);
+
+        tree.refresh();
+        relayout();
+        openPage(store.pageId);
+        setTimeout(relayout, 100);
+    </script>
+</application>

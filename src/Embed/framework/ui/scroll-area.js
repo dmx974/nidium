@@ -197,6 +197,9 @@
             super(attributes);
             this.overflow = false;
             this.style.flexDirection = "row";
+            /* In a column it shrinks to the room it has (and scrolls) instead of taking the height of its content */
+            this.style.flexShrink = 1;
+            this.style.minHeight = 0;
             this._lastScroll = 0;
 
             this.viewport = new Elements.element({});

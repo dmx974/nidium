@@ -2,7 +2,8 @@
 
 Runnable examples of nidium. Each `.nml` file is a complete application (markup, styles and script).
 
-To run a demo, either double click its `.nml` file, or from the `bin` folder of the sources:
+To run a demo, either double click its `.nml` file, or from the `bin` folder of the sources, pass the file
+from the root of the sources, for example:
 
     bin\nidium.exe demos\basics\hello-world\index.nml
 
@@ -11,34 +12,94 @@ To run a demo, either double click its `.nml` file, or from the `bin` folder of 
 Small, commented demos for discovering the framework. See [basics/README.md](basics/README.md).
 
 - [hello-world](basics/hello-world/README.md): the smallest application, a centered title.
+  `bin\nidium.exe demos\basics\hello-world\index.nml`
 - [counter](basics/counter/README.md): a reactive count (`ref`, `computed`) changed by `<ui-button>`s.
+  `bin\nidium.exe demos\basics\counter\index.nml`
 - [flexbox](basics/flexbox/README.md): rows, columns, `justifyContent`, `alignItems`, `gap` and `flexWrap`.
+  `bin\nidium.exe demos\basics\flexbox\index.nml`
 - [canvas-2d](basics/canvas-2d/README.md): a canvas drawn with the 2D API, with an animated ball.
+  `bin\nidium.exe demos\basics\canvas-2d\index.nml`
 - [animation](basics/animation/README.md): elements moved and faded with `requestAnimationFrame`.
+  `bin\nidium.exe demos\basics\animation\index.nml`
 - [keyboard](basics/keyboard/README.md): the keys pressed (`keydown`) and the text typed (`_ontextinput`).
+  `bin\nidium.exe demos\basics\keyboard\index.nml`
 - [window](basics/window/README.md): a frameless window with its own title bar.
+  `bin\nidium.exe demos\basics\window\index.nml`
 - [todo](basics/todo/README.md): a todo list with a reactive array, a computed count, a filter and `<ui-*>` components.
+  `bin\nidium.exe demos\basics\todo\index.nml`
 - [theme](basics/theme/README.md): the same form in the dark and light themes, switched by a `<ui-switch>`.
+  `bin\nidium.exe demos\basics\theme\index.nml`
 - [images](basics/images/README.md): an `<img>` element, and an image drawn on a canvas (whole, cropped, rotated).
+  `bin\nidium.exe demos\basics\images\index.nml`
 - [mouse](basics/mouse/README.md): the pointer position, the element under it, and a box dragged with the mouse.
+  `bin\nidium.exe demos\basics\mouse\index.nml`
 
 ## Kit
 
-Single-file screens that show the components of the UI kit (`framework/ui`).
+Screens that show the components of the UI kit (`src/Embed/framework/ui`).
 
 - [buttons.nml](kit/buttons.nml): `<ui-button>` variants, sizes, icons, loading and disabled states.
+  `bin\nidium.exe demos\kit\buttons.nml`
 - [controls.nml](kit/controls.nml): checkbox, radio, switch, toggle, slider, spinner, progress, color picker, skeleton.
+  `bin\nidium.exe demos\kit\controls.nml`
 - [display.nml](kit/display.nml): cards, alerts, badges, avatars, tables, accordions, stats, grids.
+  `bin\nidium.exe demos\kit\display.nml`
 - [forms.nml](kit/forms.nml): inputs, textareas, selects, comboboxes and form fields.
+  `bin\nidium.exe demos\kit\forms.nml`
 - [navigation.nml](kit/navigation.nml): tabs, sidebars, menubars, navbars, breadcrumbs, pagination, lists, virtual lists.
+  `bin\nidium.exe demos\kit\navigation.nml`
 - [overlays.nml](kit/overlays.nml): dialogs, sheets, popovers, tooltips, dropdown and context menus.
+  `bin\nidium.exe demos\kit\overlays.nml`
+- [carousel.nml](kit/carousel.nml): the carousel and the hover card.
+  `bin\nidium.exe demos\kit\carousel.nml`
+- [advanced.nml](kit/advanced.nml): sortable lists, a kanban board and a node editor.
+  `bin\nidium.exe demos\kit\advanced.nml`
+- [rich.nml](kit/rich.nml): rich components: aspect ratio, chat, code block and markdown.
+  `bin\nidium.exe demos\kit\rich.nml`
+- [gallery.nml](kit/gallery.nml): every family of the kit in one page, with a sidebar to switch between them and a theme button.
+  `bin\nidium.exe demos\kit\gallery.nml`
 
 ## Showcase
 
-Larger applications that combine several features.
+Larger applications that combine several features (WebGL, canvas, shaders, many components). Each one is a
+full window, resizable.
 
-- [control-room](showcase/control-room/README.md): NIGHTGLASS, a full-window control screen with a WebGL background and a canvas.
+- [control-room](showcase/control-room/README.md): NIGHTGLASS, a spy-movie control screen with a raymarched WebGL background.
+  `bin\nidium.exe demos\showcase\control-room\index.nml`
+- [liquid-glass](showcase/liquid-glass/README.md): floating panels of refractive glass over a live 3D scene, in one WebGL context.
+  `bin\nidium.exe demos\showcase\liquid-glass\index.nml`
+- [desktop](showcase/desktop/README.md): nidium OS, a desktop shell with windows and apps in one application.
+  `bin\nidium.exe demos\showcase\desktop\index.nml`
 
 ## Starters
 
-Not written yet.
+Complete applications with generic names, to start your own from. Each one has an `index.nml`, a README and
+its own files. Several of them draw generated pictures where the video or the audio is missing on Windows
+(see each README).
+
+- [social](starters/social/README.md) (Chirp): a social feed with navigation, a compose box, a feed and a right column.
+  `bin\nidium.exe demos\starters\social\index.nml`
+- [messenger](starters/messenger/README.md) (Parley): a chat application with conversations and messages.
+  `bin\nidium.exe demos\starters\messenger\index.nml`
+- [video](starters/video/README.md) (Streamline): a video site with a grid of generated thumbnails and a player.
+  `bin\nidium.exe demos\starters\video\index.nml`
+- [shorts](starters/shorts/README.md) (Loop): a vertical feed of short clips, each one a WebGL shader scene.
+  `bin\nidium.exe demos\starters\shorts\index.nml`
+- [music](starters/music/README.md) (Tempo): a music player with a clock for the position and a generated spectrum.
+  `bin\nidium.exe demos\starters\music\index.nml`
+- [dashboard](starters/dashboard/README.md) (Pulse): an analytics dashboard with stat cards, charts, a table and a live counter.
+  `bin\nidium.exe demos\starters\dashboard\index.nml`
+
+## Perf
+
+Benchmarks: each one counts the frames per second of `requestAnimationFrame()` and logs the average over 5 s.
+See [perf/README.md](perf/README.md).
+
+- [boxes](perf/boxes/index.nml): 10 000 boxes moved every frame. 73 to 76 fps.
+  `bin\nidium.exe demos\perf\boxes\index.nml`
+- [list](perf/list/index.nml): a `<ui-virtual-list>` of 1 000 000 rows, scrolled. 165 fps, the refresh rate of the display.
+  `bin\nidium.exe demos\perf\list\index.nml`
+- [text](perf/text/index.nml): 2 000 labels changing text every frame. 165 fps, the refresh rate of the display.
+  `bin\nidium.exe demos\perf\text\index.nml`
+
+Measured on Windows 10, RTX 4090, display at 164 Hz. The list and text numbers are capped by the refresh rate.

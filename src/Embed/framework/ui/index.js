@@ -27,9 +27,9 @@ for (const file of [
     "hover-card",
     /* Containers */
     "accordion", "collapsible", "scroll-area", "carousel", "resizable", "aspect-ratio", "stack",
-    "grid", "list", "virtual-list",
+    "grid", "list", "virtual-list", "sortable", "kanban",
     /* Rich */
-    "chart", "calendar", "chat", "video-player", "code-block", "markdown"
+    "chart", "calendar", "chat", "video-player", "code-block", "markdown", "node-editor"
 ]) {
     try {
         load(`embed://framework/ui/${file}.js`);

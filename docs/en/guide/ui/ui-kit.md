@@ -36,7 +36,7 @@ The kit is loaded with the framework: write the tags in your `.nml` file.
 </application>
 ```
 
-Boolean attributes need a value: `disabled="true"`, not `disabled`. Attributes in kebab-case are read as camelCase props (`row-height` is `rowHeight`). An inline `style` is written `style="width: 300, height: 120"`.
+Boolean attributes need a value: `disabled="true"`, not `disabled`. Attributes in kebab-case are read as camelCase props (`row-height` is `rowHeight`). An inline `style` is written `style="width: 300, height: 120"` (with or without braces). In NSS, `padding` and `margin` take the CSS shorthands (`padding: "8 16"`).
 
 Components can also be created from JavaScript:
 
@@ -818,7 +818,7 @@ Methods: none.
 
 #### `<ui-scroll-area>`
 
-Scrolls its children with the wheel: smooth, with inertia, and an overlay scrollbar that shows while it moves and can be dragged. The children are in `scrollArea.viewport`. With `stick-to-bottom` the view follows the content while it is at the bottom (chat style) and stops following when the user scrolls up.
+Scrolls its children with the wheel: smooth, with inertia, and an overlay scrollbar that shows while it moves and can be dragged. The children are in `scrollArea.viewport`. In a column it has `flexShrink: 1` and `minHeight: 0` by default, so it takes the room it is given and scrolls, instead of growing to the height of its content (give a parent with a definite height, or a `height` of its own). With `stick-to-bottom` the view follows the content while it is at the bottom (chat style) and stops following when the user scrolls up.
 
 | Prop | Type | Default |
 |---|---|---|
@@ -830,7 +830,7 @@ Events: `scroll { top }`.
 Methods: `scrollTo(y, { smooth })`, `scrollToBottom({ smooth })`, `scrollBy(dy)`, `scrollPosition`, `maxScroll`. The targets are computed again 40 ms later, once the layout of what was just added is done..
 
 ```xml
-<ui-scroll-area style="height: 200px; width: 300px">
+<ui-scroll-area style="height: 200, width: 300">
     <span>Line 1</span>
     <span>Line 2</span>
 </ui-scroll-area>
@@ -853,7 +853,7 @@ Events: `select { index }`.
 Methods: `scrollToIndex(index, animate)`, `scrollTo(y, animate)`.
 
 ```xml
-<ui-virtual-list id="big" count="100000" row-height="44" style="width: 300px; height: 220px"></ui-virtual-list>
+<ui-virtual-list id="big" count="100000" row-height="44" style="width: 300, height: 220"></ui-virtual-list>
 <script>
     document.getElementById("big").renderRow = (i, row) => {
         row.title = "Item " + i;
@@ -1205,9 +1205,97 @@ Methods: `openAt(x, y)`.
 <ui-context-menu items='["Copy", "Paste"]' style="height: 100px">Right click here</ui-context-menu>
 ```
 
+### Rich
+
+Components built on the others: text with syntax highlighting, markdown, a chat.
+
+#### `<ui-code-block>`
+
+Code with syntax highlighting for `js`, `json`, `css`, `html`, `cpp` and `sh` (any other language is plain text), colors that follow the theme, `UI.theme.fontFamilyMono`, an optional gutter with the line numbers, and horizontal scrolling for the long lines. A "Copy" label shows on the top right while the mouse is over the block: nidium has no clipboard API yet, so pressing it only flashes "Copied" and emits `copy`.
+
+| Prop | Type | Default |
+|---|---|---|
+| `code` | String | - |
+| `language` | String | `"js"` |
+| `lineNumbers` | Boolean | `false` |
+| `copyButton` | Boolean | `true` |
+
+Events: `copy { code }`.
+
+Methods: none. `UI.highlight(code, language)` is the tokenizer: it gives the lines as arrays of `[type, text]` with the types `keyword`, `string`, `number`, `comment`, `function`, `type`, `property`, `variable`, `tag`, `attr`, `punct` and `plain`.
+
+```xml
+<ui-code-block language="js" line-numbers="true">
+const answer = 6 * 7;
+console.log("answer", answer);
+</ui-code-block>
+```
+
+#### `<ui-markdown>`
+
+Renders markdown: headings, wrapped paragraphs, bold, italic, inline code, links, lists (nested by two spaces, with `-`, `*`, `+` or `1.`), blockquotes, fenced code blocks (a `<ui-code-block>`), horizontal rules and tables (with the alignment of the `:---:` line). The source is the `source` prop or the text of the element, and the common indentation of its lines is removed, so it can be indented in NML. A link is drawn in the primary color and underlined.
+
+| Prop | Type | Default |
+|---|---|---|
+| `source` | String | - |
+
+Events: `press { href }` when a link is pressed.
+
+Methods: none. `UI.markdown.parse(source)` gives the blocks, for tests or another renderer.
+
+```xml
+<ui-markdown>
+    # Title
+    A paragraph with **bold**, *italic* and a [link](https://example.org).
+    - a list
+      - nested
+</ui-markdown>
+```
+
+#### `<ui-aspect-ratio>`
+
+A box whose height follows its width: the width comes from the parent (or from `style.width`), the height is set once the layout knows it, and again when it changes. With `radius` it draws a rounded background.
+
+| Prop | Type | Default |
+|---|---|---|
+| `ratio` | String | `"16/9"` |
+| `radius` | Number | `0` |
+
+Events: none.
+
+Methods: none.
+
+```xml
+<ui-aspect-ratio ratio="4/3" radius="10" style="width: 320"></ui-aspect-ratio>
+```
+
+#### `<ui-chat>`
+
+A message list and its composer. Messages on the right are the ones of `me`, the others are on the left with an avatar (initials on a color taken from the name). The name is shown once per group (the same author, less than 5 minutes apart), the time under the last message of a group, and a separator appears at each new day. The list is a `<ui-scroll-area stick-to-bottom>`: it follows the new messages while it is at the bottom and stays where it is when the user scrolled up. Give the chat a height. An empty `placeholder` hides the composer, `sending` disables it. Do not call a method `clear()` on your own elements: nidium calls it to paint.
+
+| Prop | Type | Default |
+|---|---|---|
+| `me` | String | `"me"` |
+| `messages` | Array | `[]` |
+| `placeholder` | String | `"Write a message..."` |
+| `sending` | Boolean | `false` |
+
+Events: `send { text }` (Enter in the composer, or the button). The chat does not add the message by itself: call `addMessage()`, so that a failed send can be handled.
+
+Methods: `addMessage({ author, text, time })`, `clearMessages()`, `scrollToBottom({ smooth })`.
+
+```xml
+<ui-chat id="chat" me="me" style="width: 460, height: 520"></ui-chat>
+<script>
+    const chat = document.getElementById("chat");
+    chat.messages = [{ author: "Ada", text: "Hello!", time: Date.now() - 60000 }];
+    chat.on("send", (e) => chat.addMessage({ author: "me", text: e.text }));
+</script>
+```
+
 ### Not written yet
 
-`<ui-chat>`, `<ui-code-block>`, `<ui-markdown>`, `<ui-video-player>` and `<ui-aspect-ratio>` are in the list of the kit but their files are empty for now.
+`<ui-video-player>` is in the list of the kit but its file is empty for now.
 
 ### Command palette and toasts
 

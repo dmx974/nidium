@@ -1,0 +1,220 @@
+<application>
+    <meta>
+        <title>Shopfront</title>
+        <viewport>1280x820</viewport>
+        <resizable>true</resizable>
+    </meta>
+    <assets>
+        <script src="data.js"></script>
+        <script src="components.js"></script>
+    </assets>
+    <nss>
+        page: { flexDirection: "column", backgroundColor: "#09090b" },
+        top: { height: 64, flexShrink: 0, flexDirection: "row", alignItems: "center", paddingLeft: 24, paddingRight: 24, columnGap: 14 },
+        grow: { flexGrow: 1 },
+        w120: { width: 120 },
+        w300: { width: 300 },
+        w180: { width: 180 },
+        w220: { width: 220 },
+        body: { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "row" },
+        filters: { width: 264, flexShrink: 0, flexDirection: "column", padding: 20, rowGap: 14 },
+        main: { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "column" },
+        head: { height: 60, flexShrink: 0, flexDirection: "row", alignItems: "center", paddingLeft: 24, paddingRight: 24, columnGap: 12 },
+        scroller: { flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        detail: { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "column", padding: 24 }
+    </nss>
+    <layout>
+        <view class="page">
+            <section class="top">
+                <ui-icon name="ion-bag" size="26" color="primary"></ui-icon>
+                <ui-text variant="h3" class="w180">Shopfront</ui-text>
+                <section class="grow"></section>
+                <ui-input id="search" class="w300" icon="ion-search" placeholder="Search products" clearable="true"></ui-input>
+                <ui-button id="cart" variant="outline" icon="ion-ios-cart">Cart</ui-button>
+            </section>
+            <ui-separator></ui-separator>
+            <section class="body">
+                <section class="filters">
+                    <ui-text variant="h3">Filters</ui-text>
+                    <ui-text variant="small">Price</ui-text>
+                    <ui-slider id="price" range="true" min="0" max="300" step="5" value="0" high="300" track-width="216"></ui-slider>
+                    <ui-text id="priceLabel" variant="muted">$0 - $300</ui-text>
+                    <ui-separator></ui-separator>
+                    <ui-text variant="small">Category</ui-text>
+                    <ui-checkbox id="c-Shoes" label="Shoes" checked="true"></ui-checkbox>
+                    <ui-checkbox id="c-Bags" label="Bags" checked="true"></ui-checkbox>
+                    <ui-checkbox id="c-Watches" label="Watches" checked="true"></ui-checkbox>
+                    <ui-checkbox id="c-Home" label="Home" checked="true"></ui-checkbox>
+                    <ui-checkbox id="c-Audio" label="Audio" checked="true"></ui-checkbox>
+                    <ui-separator></ui-separator>
+                    <ui-text variant="small">Rating</ui-text>
+                    <ui-select id="rating" class="w220" value="0" options='[{"value": "0", "label": "Any rating"}, {"value": "3.5", "label": "3.5 and up"}, {"value": "4", "label": "4 and up"}, {"value": "4.5", "label": "4.5 and up"}]'></ui-select>
+                </section>
+                <ui-separator orientation="vertical"></ui-separator>
+                <section class="main">
+                    <section id="gridView" class="main">
+                        <section class="head">
+                            <ui-text id="count" variant="muted" class="w180">24 products</ui-text>
+                            <section class="grow"></section>
+                            <ui-text variant="small">Sort by</ui-text>
+                            <ui-select id="sort" class="w180" value="featured" options='[{"value": "featured", "label": "Featured"}, {"value": "price-asc", "label": "Price: low to high"}, {"value": "price-desc", "label": "Price: high to low"}, {"value": "rating", "label": "Top rated"}]'></ui-select>
+                        </section>
+                        <ui-scroll-area class="scroller">
+                            <ui-stack id="grid" direction="row" gap="20" wrap="true" align="start" padding="24"></ui-stack>
+                        </ui-scroll-area>
+                    </section>
+                    <section id="detailView" class="detail"></section>
+                </section>
+            </section>
+        </view>
+    </layout>
+    <script>
+        window.on("ready", () => {
+            const $ = (id) => document.getElementById(id);
+            const clear = (el) => { for (const c of el.getChildren().slice()) c.removeFromParent(); };
+
+            /* Filters write into the store */
+            $("search").on("input", (e) => { store.query = e.value; });
+            $("price").on("input", (e) => { store.filters.min = e.value; store.filters.max = e.high; });
+            $("priceLabel").content = computed(() => "$" + store.filters.min + " - $" + store.filters.max);
+            for (const cat of Object.keys(SHOP_CATS)) {
+                $("c-" + cat).on("input", (e) => { store.filters.cats[cat] = e.checked; });
+            }
+            $("rating").on("select", (e) => { store.filters.rating = parseFloat(e.value); });
+            $("sort").on("select", (e) => { store.sort = e.value; });
+            $("count").content = computed(() => shopFiltered.value.length + " products");
+
+            /* The grid: one card per filtered product, in order, rebuilt when the list changes */
+            const grid = $("grid");
+            /* A wrapping container has no height of its own here: give it the height of its rows */
+            let gridCount = 0;
+            const fitGrid = () => {
+                const w = grid.getDimensions().width;
+                if (!(w > 0)) return;
+                const cols = Math.max(1, Math.floor((w - 48 + 20) / 244));
+                grid.style.height = Math.ceil(gridCount / cols) * 332 + 28;
+            };
+            window.on("resize", () => setTimeout(fitGrid, 50));
+            watchEffect(() => {
+                const list = shopFiltered.value;
+                untrack(() => {
+                    clear(grid);
+                    for (const p of list) {
+                        const card = UI.create("shop-card", { pid: p.id });
+                        card.on("press", () => openProduct(p.id));
+                        grid.add(card);
+                    }
+                    gridCount = list.length;
+                    setTimeout(fitGrid, 0);
+                });
+            });
+
+            /* The detail page of a product */
+            const detail = $("detailView");
+            const show = (el, on) => { el.style.display = on ? "flex" : "none"; };
+            show(detail, false);
+            function openProduct(id) {
+                const p = shopProduct(id);
+                store.selected = id;
+                clear(detail);
+                const pick = { color: SHOP_COLORS[0], size: SHOP_CATS[p.cat].sizes[0], qty: 1 };
+
+                const back = UI.create("button", { variant: "ghost", icon: "ion-chevron-left" }, "Back to products");
+                back.on("press", () => { show(detail, false); show($("gridView"), true); });
+                detail.add(back);
+
+                const row = UI.create("stack", { direction: "row", gap: 40, padding: 0 });
+                row.style.marginTop = 12;
+                const gallery = UI.create("carousel", { dots: true, arrows: true });
+                gallery.style.width = 460;
+                gallery.style.height = 460;
+                for (let v = 0; v < 4; v++) gallery.add(UI.create("shop-art", { pid: p.id, variant: v, round: 16 }));
+                row.add(gallery);
+
+                const info = UI.create("stack", { gap: 12 });
+                info.style.width = 420;
+                info.add(UI.create("text", { variant: "small" }, p.cat.toUpperCase()));
+                info.add(UI.create("text", { variant: "h1" }, p.name));
+                info.add(UI.create("text", { variant: "muted" }, "$" + p.price + "  ·  " + p.rating + " stars (" + p.reviews + " reviews)"));
+                info.add(UI.create("text", { variant: "body" }, p.blurb));
+
+                const group = (title, values, key) => {
+                    info.add(UI.create("text", { variant: "small" }, title));
+                    const g = UI.create("toggle-group", { mode: "single" });
+                    for (const v of values) g.add(UI.create("toggle", { value: v }, v));
+                    g.value = [pick[key]];
+                    g.on("input", (e) => { if (e.values.length) pick[key] = e.values[0]; else g.value = [pick[key]]; });
+                    info.add(g);
+                };
+                group("Color", SHOP_COLORS, "color");
+                group("Size", SHOP_CATS[p.cat].sizes, "size");
+
+                info.add(UI.create("text", { variant: "small" }, "Quantity"));
+                const qty = UI.create("number-input", { value: 1, min: 1, max: 20, step: 1 });
+                qty.style.width = 120;
+                qty.on("commit", (e) => { pick.qty = e.value; });
+                qty.on("input", (e) => { if (e.value >= 1) pick.qty = e.value; });
+                info.add(qty);
+
+                const add = UI.create("button", { size: "lg", icon: "ion-bag" }, "Add to cart");
+                add.on("press", () => { cartAdd(p.id, pick.size, pick.color, pick.qty); openCart(); });
+                info.add(add);
+                row.add(info);
+                detail.add(row);
+                show($("gridView"), false);
+                show(detail, true);
+            }
+            window.openProduct = openProduct;
+
+            /* The cart */
+            const cartButton = $("cart");
+            cartButton.label = computed(() => "Cart (" + cartCount.value + ")");
+            cartButton.on("press", () => openCart());
+            function openCart() {
+                const body = UI.create("stack", { gap: 0, padding: 20 });
+                const list = UI.create("stack", { gap: 0 });
+                body.add(list);
+                body.add(UI.create("shop-totals"));
+                /* The lines are rebuilt when one is added or removed (a quantity repaints its own line) */
+                const stop = watchEffect(() => {
+                    const ids = store.cart.map((l) => l.id);
+                    untrack(() => {
+                        clear(list);
+                        if (!ids.length) {
+                            list.add(UI.create("empty", { icon: "ion-ios-cart", title: "Your cart is empty", description: "Add something you like." }));
+                        }
+                        for (const id of ids) list.add(UI.create("shop-line", { lid: id }));
+                    });
+                });
+                const sheet = UI.sheet({
+                    side: "right", size: 420, title: "Your cart", description: "Free shipping over $150",
+                    body,
+                    actions: [{ label: "Keep shopping", variant: "outline", value: "close" }, { label: "Checkout", value: "checkout" }]
+                });
+                sheet.result.then((v) => { stop(); if (v == "checkout" && store.cart.length) openCheckout(); });
+            }
+            window.openCart = openCart;
+
+            /* Checkout */
+            function openCheckout() {
+                const form = UI.create("stack", { gap: 10 });
+                for (const [placeholder, icon] of [["Full name", "ion-person"], ["Email", "ion-email"], ["Card number", "ion-card"]]) {
+                    const input = UI.create("input", { placeholder, icon });
+                    input.style.width = "100%";
+                    form.add(input);
+                }
+                form.add(UI.create("text", { variant: "muted" }, cartCount.value + " items, total " + shopMoney(cartTotal.value)));
+                const dialog = UI.dialog({
+                    title: "Checkout", description: "No payment is made: this is a demo.", width: 460, body: form,
+                    actions: [{ label: "Cancel", variant: "outline", value: "cancel" }, { label: "Pay " + shopMoney(cartTotal.value), value: "pay" }]
+                });
+                dialog.result.then((v) => {
+                    if (v != "pay") return;
+                    store.cart.splice(0);
+                    store.orders++;
+                    UI.dialog({ title: "Thank you!", body: "Your order #" + (1000 + store.orders) + " is on its way.", actions: [{ label: "Done" }] });
+                });
+            }
+        });
+    </script>
+</application>

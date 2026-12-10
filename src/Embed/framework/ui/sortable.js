@@ -173,7 +173,8 @@
             const s = item.style;
             drag.saved = {
                 position: s.position, left: s.left, top: s.top, width: s.width, height: s.height,
-                shadowBlur: s.shadowBlur, shadowColor: s.shadowColor, shadowOffsetY: s.shadowOffsetY
+                shadowBlur: s.shadowBlur, shadowColor: s.shadowColor, shadowOffsetY: s.shadowOffsetY,
+                borderColor: s.borderColor
             };
             native.removeFromParent.call(item);
             native.add.call(UI.layer(), item);
@@ -183,9 +184,13 @@
             s.left = drag.startX - drag.dx;
             s.top = drag.startY - drag.dy;
             if (s.backgroundColor) {
-                s.shadowColor = "rgba(0, 0, 0, 0.45)";
-                s.shadowBlur = 24;
-                s.shadowOffsetY = 10;
+                /* A box : its shadow, and its border lit (a shadow is hard to see on a dark theme) */
+                s.shadowColor = "rgba(0, 0, 0, 0.6)";
+                s.shadowBlur = 28;
+                s.shadowOffsetY = 12;
+                if (s.borderWidth) {
+                    s.borderColor = UI.alpha(UI.theme.ring, 0.8);
+                }
             }
             item._sortLift = 1;
             item._sortTilt = 0;
@@ -231,7 +236,8 @@
         function placeIn(drag, target, ev) {
             const parent = parentOf(target);
             const axis = axisOf(parent, target.options);
-            const pos = axis == "y" ? ev.y : ev.x;
+            /* The center of the dragged item decides (not the pointer) */
+            const pos = axis == "y" ? ev.y - drag.dy + drag.h / 2 : ev.x - drag.dx + drag.w / 2;
             const items = parent.getChildren().filter(c => c !== drag.ph);
             let index = items.length;
             for (let i = 0; i < items.length; i++) {
@@ -319,6 +325,9 @@
                 s.shadowBlur = sv.shadowBlur || 0;
                 s.shadowColor = sv.shadowColor || "";
                 s.shadowOffsetY = sv.shadowOffsetY || 0;
+                if (sv.borderColor !== undefined) {
+                    s.borderColor = sv.borderColor;
+                }
                 item._sortLift = 0;
                 item._sortTilt = 0;
                 item.requestPaint && item.requestPaint();

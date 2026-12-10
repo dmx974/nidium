@@ -19,7 +19,7 @@
     separator at each new day, the time under the last message of a group.
     The list is a <ui-scroll-area stick-to-bottom> : it follows the new messages while
     it is at the bottom, and stays where it is when the user scrolled up.
-    Methods : addMessage(message), clear(), scrollToBottom()
+    Methods : addMessage(message), clearMessages(), scrollToBottom()
     Events  : send { text } (Enter in the composer, or the button)
 */
 {
@@ -173,8 +173,6 @@
             this.style.flexDirection = "column";
             this._rows = [];
             this._list = [];
-            /* The default array is shared : each chat has its own */
-            if (!this.messages.length) this._setProp("messages", []);
             this.scroll = new UI.ScrollArea({ "stick-to-bottom": "true" });
             this.scroll.stickToBottom = true;
             this.scroll.style.flexGrow = 1;
@@ -215,7 +213,7 @@
 
         propChanged(name) {
             if (!this.input) return;
-            if (name == "messages") this.rebuild();
+            if (name == "messages") { this._own = true; this.rebuild(); }
             else if (name == "me") this.rebuild();
             else this.syncProps();
         }
@@ -227,7 +225,7 @@
             this.emit("send", { text });
         }
 
-        clear() {
+        clearMessages() {
             this.messages = [];
         }
 
@@ -240,6 +238,10 @@
         }
 
         addMessage(message) {
+            /* The default array is shared by every chat : take a copy first */
+            if (!this._own) {
+                this._setProp("messages", (this.messages || []).slice());
+            }
             const m = Object.assign({ time: Date.now() }, message);
             this.messages.push(m);
             this.append(m, false);

@@ -148,6 +148,7 @@
             this.list.style.paddingTop = 2;
             this.list.style.paddingBottom = 12;
             this.list.style.alignItems = "flex-start";
+            this.list.style.flexShrink = 0;
             this.viewport.add(this.list);
             this.add(this.viewport);
 
@@ -234,6 +235,7 @@
             s.flexDirection = "row";
             s.gap = 14;
             s.alignItems = "stretch";
+            s.minHeight = 0;
             this._columns = [];
         }
 

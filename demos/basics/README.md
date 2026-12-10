@@ -1,7 +1,8 @@
 # Basics
 
 Small demos for discovering nidium. Each folder has an `index.nml` and a README. Run one from the root of the
-sources with `bin\nidium.exe demos\basics\<name>\index.nml`, or double click the `.nml` file.
+sources with `bin\nidium.exe demos\basics\<name>\index.nml`, or double click the `.nml` file. The index of all the
+demos is [../README.md](../README.md).
 
 - [hello-world](hello-world/README.md): the smallest application, a centered title.
 - [counter](counter/README.md): a reactive count (`ref`, `computed`) changed by `<ui-button>`s.

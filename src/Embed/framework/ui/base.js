@@ -532,7 +532,19 @@
     const RESERVED = new Set(["width", "height", "left", "top", "right", "bottom", "id", "text",
         "style", "attributes", "opacity", "visible", "coating", "position", "children", "parent",
         "hovered", "pressed", "focused", "interactive", "focusable", "acceptsText",
-        "show", "hide", "clear", "shader", "paint", "measure"]);
+        "show", "hide", "clear", "shader", "paint", "measure",
+        /*
+            Native properties of the canvas : a prop would hide them. "gap" is
+            allowed : <ui-stack> and <ui-grid> forward it to style.rowGap and
+            style.columnGap, a component naming a prop so must do the same.
+        */
+        "overflow", "pointerEvents", "ownSurface", "scrollable", "scrollableX", "scrollableY",
+        "scrollLeft", "scrollTop", "allowNegativeScroll", "maxWidth", "maxHeight", "minWidth",
+        "minHeight", "display", "marginLeft", "marginRight", "marginTop", "marginBottom",
+        "paddingLeft", "paddingRight", "paddingTop", "paddingBottom", "cursor", "flexDirection",
+        "flexWrap", "justifyContent", "alignItems", "alignContent", "rowGap", "columnGap",
+        "flexGrow", "flexShrink", "flexBasis", "alignSelf", "aspectRatio", "idx", "clientWidth",
+        "clientHeight", "clientTop", "clientLeft", "innerWidth", "innerHeight", "ctx"]);
 
     /* The props of a class and of its parents */
     function propsOf(cls) {
