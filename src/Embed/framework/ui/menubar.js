@@ -274,6 +274,6 @@
         }
     }
 
-    UI.define("menu-panel", MenuPanel);
+    UI.define("menubar-panel", MenuPanel);
     UI.define("menubar", Menubar);
 }

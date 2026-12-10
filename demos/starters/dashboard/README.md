@@ -5,8 +5,7 @@ An admin dashboard built with the nidium UI kit: sidebar, top bar (search, avata
 ## Run
 
 ```
-cd bin
-.\nidium.exe ..\demos\starters\dashboard\index.nml
+bin\nidium.exe demos\starters\dashboard\index.nml
 ```
 
 1280x820, resizable. The content scrolls with the wheel. Hover a chart for its crosshair and tooltip; press 7d / 30d / 90d to see the chart animate to the new data.

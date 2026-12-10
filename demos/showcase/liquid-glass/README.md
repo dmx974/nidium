@@ -3,9 +3,8 @@
 Floating panels of refractive glass over a live 3D scene, in one WebGL context (1600x900, resizable).
 
 ```
-cd bin
-.\nidium.exe ..\demos\showcase\liquid-glass\index.nml
-.\nidium.exe ..\demos\showcase\liquid-glass\index.nml --selftest    # drags a panel, then shatters one
+bin\nidium.exe demos\showcase\liquid-glass\index.nml
+bin\nidium.exe demos\showcase\liquid-glass\index.nml --selftest    # drags a panel, then shatters one
 ```
 
 - **Drag** a panel: it follows the mouse on a spring, and the glass wobbles with its speed.

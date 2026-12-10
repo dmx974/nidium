@@ -130,8 +130,11 @@
         backdrop.add(panel);
 
         /* |shown| : how much of the panel is in the window (0 : away, size : open) */
-        /* No cancelAnimationFrame() in nidium : a run stops when |runId| changes */
-        let shown = 0, target = snaps[snaps.length - 1], velocity = 0, runId = 0, closing = false;
+        let shown = 0, target = snaps[snaps.length - 1], velocity = 0, raf = 0, closing = false;
+        const stop = () => {
+            if (raf) cancelAnimationFrame(raf);
+            raf = 0;
+        };
         let value = null, resolve;
         const result = new Promise((r) => { resolve = r; });
 
@@ -144,10 +147,9 @@
 
         /* A spring toward |target|, from the current speed (px/ms) */
         const run = (done) => {
-            const id = ++runId;
+            stop();
             let last = Date.now();
             const step = () => {
-                if (id !== runId) return;
                 const now = Date.now();
                 let dt = Math.min(32, now - last);
                 last = now;
@@ -161,7 +163,7 @@
                 if (closing && shown <= 0) {
                     shown = 0;
                     place();
-                    runId++;
+                    raf = 0;
                     return done && done();
                 }
                 place();
@@ -169,12 +171,12 @@
                     shown = target;
                     velocity = 0;
                     place();
-                    runId++;
+                    raf = 0;
                     return done && done();
                 }
-                requestAnimationFrame(step);
+                raf = requestAnimationFrame(step);
             };
-            requestAnimationFrame(step);
+            raf = requestAnimationFrame(step);
         };
 
         const entry = O.open(backdrop, {
@@ -201,7 +203,7 @@
         let start = 0, samples = [];
         const ctl = {
             dragStart() {
-                runId++;
+                stop();
                 start = shown;
                 samples = [{ t: Date.now(), v: shown }];
                 panel.style.cursor = "grabbing";

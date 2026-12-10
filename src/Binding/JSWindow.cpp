@@ -169,6 +169,11 @@ void JSWindow::windowBlur()
 /* The mouse left the window, or went to the part of the title bar that drags it */
 void JSWindow::windowMouseLeave()
 {
+    /* The real mouse left the window while simulateMouse() drives the application */
+    if (this->realMouseIgnored()) {
+        return;
+    }
+
     JS::RootedValue cb(m_Cx);
     JS::RootedObject obj(m_Cx, m_Instance);
     if (JS_GetProperty(m_Cx, obj, "_onmouseleave", &cb) && cb.isObject()

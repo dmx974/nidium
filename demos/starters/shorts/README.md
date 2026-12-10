@@ -5,9 +5,8 @@ A vertical feed of short clips in the style of the short video apps, built with 
 ## Run
 
 ```
-cd bin
-.\nidium.exe ..\demos\starters\shorts\index.nml
-.\nidium.exe ..\demos\starters\shorts\test.nml     # the same app, driven by test.js
+bin\nidium.exe demos\starters\shorts\index.nml
+bin\nidium.exe demos\starters\shorts\test.nml     # the same app, driven by test.js
 ```
 
 The window is 420x860 and resizable.

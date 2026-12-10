@@ -6,9 +6,8 @@ Grab one anywhere and throw it: it keeps its speed and its spin. The **Gravity**
 **Add 10** adds bodies, and **Blast** pushes everything away from the bottom of the window.
 
 ```
-cd bin
-.\nidium.exe ..\demos\showcase\physics\index.nml
-.\nidium.exe ..\demos\showcase\physics\index.nml --selftest   # throw, click a flying switch and slider, zero gravity
+bin\nidium.exe demos\showcase\physics\index.nml
+bin\nidium.exe demos\showcase\physics\index.nml --selftest   # throw, click a flying switch and slider, zero gravity
 ```
 
 ## They keep working while they fly

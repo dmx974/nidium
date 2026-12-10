@@ -5,8 +5,7 @@ A storefront built with the nidium UI kit: a filterable product grid with genera
 ## Run
 
 ```
-cd bin
-.\nidium.exe ..\demos\starters\shop\index.nml
+bin\nidium.exe demos\starters\shop\index.nml
 ```
 
 1280x820, resizable. Filter by price (range slider), category and rating, search by name, sort, open a product, pick color, size and quantity, add to cart, change quantities in the cart, check out.

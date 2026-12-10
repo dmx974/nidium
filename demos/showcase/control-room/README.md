@@ -3,8 +3,7 @@
 A spy-movie control screen, full window (1600x900, resizable).
 
 ```
-cd bin
-.\nidium.exe ..\demos\showcase\control-room\index.nml
+bin\nidium.exe demos\showcase\control-room\index.nml
 ```
 
 ## What it shows

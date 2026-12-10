@@ -3,9 +3,8 @@
 Edit the files of a running application and see the change at once, as with Vite on the web. The dev mode is written in JS: `src/Embed/lib/HotReload.js`.
 
 ```
-cd bin
-.\nidium.exe ..\demos\basics\hot-reload\index.nml
-.\nidium.exe ..\demos\basics\other-app\index.nml --dev      # any application
+bin\nidium.exe demos\basics\hot-reload\index.nml
+bin\nidium.exe demos\basics\todo\index.nml --dev      # any application
 ```
 
 It is on with `<dev>true</dev>` in the `<meta>` of the NML (this demo has it), or with the `--dev` argument. The console prints `[hot] dev mode : watching 3 file(s)`.

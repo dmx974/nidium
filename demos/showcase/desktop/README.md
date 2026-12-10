@@ -3,9 +3,8 @@
 The seed of "nidium as an OS": a desktop shell in one NML application (1600x900, resizable).
 
 ```
-cd bin
-.\nidium.exe ..\demos\showcase\desktop\index.nml
-.\nidium.exe ..\demos\showcase\desktop\index.nml --selftest    # drives the mouse (see selfTest() in shell.js)
+bin\nidium.exe demos\showcase\desktop\index.nml
+bin\nidium.exe demos\showcase\desktop\index.nml --selftest    # drives the mouse (see selfTest() in shell.js)
 ```
 
 ## What it has
@@ -54,7 +53,7 @@ nidium confines `File` to the folder of the application that runs: `<access>../.
 `<meta>` of `index.nml` lets the shell read the starters where they are.
 
 ```
-.\nidium.exe ..\demos\showcase\desktop\index.nml --apps=relay,skyline,pulse   # side by side (--close closes the first)
+bin\nidium.exe demos\showcase\desktop\index.nml --apps=relay,skyline,pulse   # side by side (--close closes the first)
 ```
 
 The starters are made for 1280 px and more: in a third of the screen their layouts are cramped.

@@ -5,7 +5,7 @@ A weather app starter with generic, fake data: six cities, each with a condition
 Run it:
 
 ```sh
-./bin/nidium.exe demos/starters/weather/index.nml
+bin\nidium.exe demos\starters\weather\index.nml
 ```
 
 ## What is in it

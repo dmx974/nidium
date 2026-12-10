@@ -3,7 +3,7 @@
 A fitness tracker starter with generic, fake data. Two screens, a light/dark switch that works everywhere.
 
 ```sh
-./bin/nidium.exe demos/starters/fitness/index.nml
+bin\nidium.exe demos\starters\fitness\index.nml
 ```
 
 - **Today**: three activity rings (`<ui-stride-rings>`), stats, a `<ui-chart>` of the average and maximum heart rate of the week, and the list of workouts. Click a workout to open it.

@@ -5,8 +5,7 @@ A Twitter-like app built with the nidium UI kit (`src/Embed/framework/ui`): left
 ## Run
 
 ```
-cd bin
-.\nidium.exe ..\demos\starters\social\index.nml
+bin\nidium.exe demos\starters\social\index.nml
 ```
 
 The window is 1280x820 and resizable. Try: like and repost buttons (a small pop animation), the compose box (a new post goes to the top), the Follow buttons, the Notifications item (clears its badge), the wheel on the feed.

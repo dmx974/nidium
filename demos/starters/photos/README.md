@@ -3,7 +3,7 @@
 A photo editor starter. The four photos are drawn at startup (landscape gradients, shapes, noise), so there is nothing to download.
 
 ```sh
-./bin/nidium.exe demos/starters/photos/index.nml
+bin\nidium.exe demos\starters\photos\index.nml
 ```
 
 ## How it works

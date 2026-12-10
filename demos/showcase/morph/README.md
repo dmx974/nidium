@@ -3,8 +3,8 @@
 GPU effects on live, interactive UI: what a browser can't do with its DOM.
 
 ```sh
-cd bin && ./nidium.exe ../demos/showcase/morph/index.nml
-./nidium.exe ../demos/showcase/morph/index.nml --selftest      # drives the mouse, logs [morph] lines
+bin\nidium.exe demos\showcase\morph\index.nml
+bin\nidium.exe demos\showcase\morph\index.nml --selftest      # drives the mouse, logs [morph] lines
 ```
 
 - **Four real screens** of the UI kit: a sign-up form, an inbox, settings, apps. The top bar switches between
@@ -43,7 +43,6 @@ own picture).
   Magnified, it's the pixels scaled up, not the UI drawn again bigger.
 - `getScreenData()` can give a picture a frame or two old: the lens read 2 frames after hiding itself still had
   itself in it (it has to wait 3).
-- The programs of 2D canvases have `uniform1f()` and `uniform2fv()`... but no `uniform2f/3f/4f()` (WebGL has both).
 - `setVertexOffset()` moves the points of a 4x4 grid: too coarse to bend a page, so the curl is done in the
   fragment shader.
 - `UI.bounds()` ignores the transforms: the selftest computes where a moving card's button is on screen.

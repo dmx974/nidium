@@ -3,9 +3,8 @@
 An application built from three single-file components (`.nc`), in the style of Vue: a card with slots, a counter with events, a list item with props. The templates are a JS prototype: `src/Embed/lib/Template.js`.
 
 ```
-cd bin
-.\nidium.exe ..\demos\basics\components-nml2\index.nml
-.\nidium.exe ..\demos\basics\components-nml2\test.nml     # the same, driven by test.js (real mouse events)
+bin\nidium.exe demos\basics\components-nml2\index.nml
+bin\nidium.exe demos\basics\components-nml2\test.nml     # the same, driven by test.js (real mouse events)
 ```
 
 A component is a `<component name="x-...">` block, in an NML or in its own `.nc` file, with:

@@ -23,11 +23,13 @@ The sources are in `src/Embed/framework/ui`, one file per family of components. 
 | [`<ui-date-picker>`](#ui-date-picker) | A trigger that opens a calendar |
 | [`<ui-calendar>`](#ui-calendar) | A month to choose a day in |
 | [`<ui-field>`](#ui-field) | A control with its label, hint and error |
+| [`<ui-input-otp>`](#ui-input-otp) | A one-time code: a box per character, paste fills them |
 | [`<ui-checkbox>`](#ui-checkbox) | A checkbox, with an indeterminate state |
 | [`<ui-switch>`](#ui-switch) | An on/off switch |
 | [`<ui-radio-group>`](#ui-radio-group) | Radio buttons (`<ui-radio>` children) |
 | [`<ui-slider>`](#ui-slider) | A slider, with one or two thumbs |
 | [`<ui-color-picker>`](#ui-color-picker) | A color square, hue and alpha bars, the hex code |
+| [`<ui-rating>`](#ui-rating) | Stars, with half stars and a hover preview |
 | [`<ui-text>`](#ui-text) | Text that wraps to its width |
 | [`<ui-icon>`](#ui-icon) | A shape of the icon fonts |
 | [`<ui-badge>`](#ui-badge) | A small label |
@@ -43,6 +45,7 @@ The sources are in `src/Embed/framework/ui`, one file per family of components. 
 | [`<ui-empty>`](#ui-empty) | The empty state of a list or a page |
 | [`<ui-table>`](#ui-table) | Rows and columns, sortable by their headers |
 | [`<ui-chart>`](#ui-chart) | Line, area, bar, donut and sparkline charts |
+| [`<ui-timeline>`](#ui-timeline) | Events along a line (`<ui-timeline-item>`) |
 | [`<ui-accordion>`](#ui-accordion) | Collapsible sections (`<ui-accordion-item>`) |
 | [`<ui-collapsible>`](#ui-collapsible) | A header that shows or hides its children |
 | [`<ui-stack>`](#ui-stack) | A flex container |
@@ -59,11 +62,14 @@ The sources are in `src/Embed/framework/ui`, one file per family of components. 
 | [`<ui-navbar>`](#ui-navbar) | A top bar: brand, links, actions |
 | [`<ui-menubar>`](#ui-menubar) | The menus of an application |
 | [`<ui-list>`](#ui-list) | A list with a selection (`<ui-list-item>`) |
+| [`<ui-tree>`](#ui-tree) | A tree of any size, with children loaded when opened |
+| [`<ui-stepper>`](#ui-stepper) | The steps of a process and the current one |
 | [`<ui-tooltip>`](#ui-tooltip) | A text shown when the pointer rests on its child |
 | [`<ui-popover>`](#ui-popover) | A floating card opened by its first child |
 | [`<ui-hover-card>`](#ui-hover-card) | A popover shown while the pointer rests on its child |
 | [`<ui-dialog>`](#ui-dialog) | A modal card over a dimmed backdrop |
 | [`<ui-sheet>`](#ui-sheet) | A panel that slides from a side of the window |
+| [`<ui-drawer>`](#ui-drawer) | A panel dragged from an edge, with snap points |
 | [`<ui-dropdown-menu>`](#ui-dropdown-menu) | A menu opened by its child |
 | [`<ui-context-menu>`](#ui-context-menu) | A menu opened by a right click |
 | [`<ui-code-block>`](#ui-code-block) | Code with syntax highlighting |
@@ -397,6 +403,31 @@ Methods: none.
 </ui-field>
 ```
 
+#### `<ui-input-otp>`
+
+A box per character of a one-time code. Typing fills the box of the caret and goes to the next one, a paste (Ctrl+V, or several characters typed at once) fills the boxes that follow, Backspace empties the box or goes back to the previous one, Delete removes it, the arrows, Home and End move. A click puts the caret in a box (the first empty one at most). The characters `pattern` rejects are dropped (`digits`, `alphanumeric` or `any`), so a pasted `"123-456"` gives `"123456"`.
+
+| Prop | Type | Default |
+|---|---|---|
+| `length` | Number | `6` |
+| `separator` | Number | `0` |
+| `pattern` | String | `"digits"` |
+| `mask` | Boolean | `false` |
+| `value` | String | `""` |
+
+`separator`: a dash after this many boxes (0: none). `mask`: dots instead of the characters.
+
+Events: `input { value }`, `complete { value }` once every box is filled.
+
+Methods: `fill(text, at)`, `reset()`.
+
+```xml
+<ui-input-otp id="code" length="6" separator="3"></ui-input-otp>
+<script>
+    document.getElementById("code").on("complete", (e) => console.log("code", e.value));
+</script>
+```
+
 ### Controls
 
 Small controls that hold a value.
@@ -498,6 +529,29 @@ Methods: none.
 
 ```xml
 <ui-color-picker value="#8b5cf6" alpha="true"></ui-color-picker>
+```
+
+#### `<ui-rating>`
+
+Stars. The pointer previews the value under it, a click sets it (a click on the current value clears it, unless `clearable` is false). Keys: left and down, right and up change it by a star (half a star with `half`), Home sets 0, End the maximum, the digits set it. A `readonly` rating draws any value (`4.3`) as it is.
+
+| Prop | Type | Default |
+|---|---|---|
+| `value` | Number | `0` |
+| `max` | Number | `5` |
+| `half` | Boolean | `false` |
+| `size` | Number | `20` |
+| `readonly` | Boolean | `false` |
+| `clearable` | Boolean | `true` |
+| `color` | String | `"#f59e0b"` |
+
+Events: `input { value }`.
+
+Methods: none.
+
+```xml
+<ui-rating value="3.5" half="true" size="24"></ui-rating>
+<ui-rating value="4.3" readonly="true" size="16"></ui-rating>
 ```
 
 ### Display
@@ -798,6 +852,33 @@ Methods: none.
 
 ```xml
 <ui-chart type="area" labels='["Mon", "Tue", "Wed"]' data='[{"name": "Visits", "values": [3, 5, 4]}]' chart-height="150"></ui-chart>
+```
+
+#### `<ui-timeline>`
+
+Events along a vertical line, each a `<ui-timeline-item title time variant icon pending align>` whose children are its text. The marker is a dot colored by `variant` (`default`, `primary`, `success`, `warning`, `destructive`, `info`, `muted`), or `icon` (a character in a circle). A `pending` item has a hollow pulsing marker and a dashed line after it. `time` is on the right, or under the title with `align="stack"`. The line stops at the first and the last item.
+
+| Prop of `<ui-timeline-item>` | Type | Default |
+|---|---|---|
+| `title` | String | - |
+| `time` | String | - |
+| `variant` | String | `"default"` |
+| `icon` | String | - |
+| `pending` | Boolean | `false` |
+| `align` | String | `"right"` |
+
+Events: `select { index, item }` on the timeline, when an item is clicked.
+
+Methods: `setItems([{ title, time, text, variant, icon, pending, align }])` replaces the items, `update()` after adding or removing items by hand.
+
+```xml
+<ui-timeline style="width: 420">
+    <ui-timeline-item title="Build 2.4 is live" time="2 min ago" variant="success" pending="true">
+        <ui-text variant="muted">Rolled out to every region.</ui-text>
+    </ui-timeline-item>
+    <ui-timeline-item title="Review approved" time="1 h ago" icon="R" variant="primary"></ui-timeline-item>
+    <ui-timeline-item title="Draft opened" time="Yesterday" variant="muted"></ui-timeline-item>
+</ui-timeline>
 ```
 
 #### `<ui-accordion>`
@@ -1141,6 +1222,60 @@ Methods: none.
 </ui-list>
 ```
 
+#### `<ui-tree>`
+
+A tree of nodes, given from JS: `tree.items = [{ label, children, open, icon, detail, disabled }]`. `children` is an array, or `true` for children loaded when the node is opened: `tree.loadChildren(node)` returns them, or a Promise of them (a spinner turns meanwhile). Only the rows in view are painted, and the list of rows is only computed again when a node opens or closes: 10 000 open nodes scroll like 20. After changing `items` in place, call `refresh()`.
+
+A click selects a row, a click on the chevron or a double click opens or closes it, the wheel and the scroll bar scroll. Keys: up, down, Page Up, Page Down, Home, End move the selection, right opens the node then goes to its first child, left closes it then goes to its parent, Enter and Space open or close it (`activate`), `*` opens its siblings.
+
+| Prop | Type | Default |
+|---|---|---|
+| `rowHeight` | Number | `28` |
+| `indent` | Number | `18` |
+| `guides` | Boolean | `true` |
+
+Give it a height (320 by default).
+
+Events: `select { node, path }` (`path`: its parents), `toggle { node, open }`, `activate { node }`, `load { node }`.
+
+Methods: `expand(node)`, `collapse(node)`, `toggle(node)`, `expandAll()`, `collapseAll()`, `select(node)` (opens its parents and scrolls to it), `reveal(node)`, `refresh()`. Read-only: `selected`, `rowCount`, `scrollPosition` (also writable).
+
+```xml
+<ui-tree id="files" style="width: 360, height: 300"></ui-tree>
+<script>
+    const tree = document.getElementById("files");
+    tree.items = [
+        { label: "src", open: true, children: [{ label: "main.js", detail: "4 kB" }, { label: "util.js" }] },
+        { label: "remote", children: true }
+    ];
+    tree.loadChildren = (node) => new Promise((ok) => setTimeout(() => ok([{ label: "origin/master" }]), 500));
+    tree.on("select", (e) => console.log(e.path.map((n) => n.label).concat(e.node.label).join("/")));
+</script>
+```
+
+#### `<ui-stepper>`
+
+The steps of a process. The steps before `current` are done (a check), the current one is highlighted, the line between two steps fills as they are done; a step with `error` shows a cross. `steps` is a list separated by commas, a JSON array of labels or of `{ label, description, optional, error }`, or an array set from JS. A `linear` stepper only lets the done steps and the current one be clicked. Keys: left and right (up and down when vertical) move the focus ring, Enter and Space go to its step.
+
+| Prop | Type | Default |
+|---|---|---|
+| `steps` | String or Array | `""` |
+| `current` | Number | `0` |
+| `orientation` | String | `"horizontal"` |
+| `linear` | Boolean | `true` |
+
+`current` equal to the number of steps: all of them are done.
+
+Events: `input { index }`, when a step is clicked or chosen with the keyboard, and on `next()`/`prev()`.
+
+Methods: `next()`, `prev()`, `go(index)`, `reset()`, `complete()`.
+
+```xml
+<ui-stepper steps="Account, Profile, Review" current="1" style="width: 480"></ui-stepper>
+<ui-stepper orientation="vertical" current="1"
+            steps='[{"label": "Order placed", "description": "Dec 8"}, {"label": "Payment", "error": true}, {"label": "Shipping"}]'></ui-stepper>
+```
+
 ### Overlays
 
 What floats above the application: they live in `UI.layer()`, never take clicks that are not theirs, and close on Escape or a click outside. The helpers `UI.popover`, `UI.dialog`, `UI.sheet`, `UI.toast`, `UI.command`, `UI.menu`, `UI.contextMenu`, `UI.tooltip` and `UI.hoverCard` do the same from JS on any element.
@@ -1255,6 +1390,37 @@ Methods: `open()`, `close(value)`.
 
 ```xml
 <ui-sheet id="s" side="right" title="Settings" size="380">The body</ui-sheet>
+```
+
+#### `<ui-drawer>`
+
+A panel that comes from an edge of the window over a dimmed layer, and follows the finger: it's dragged from any place that isn't a control. Released, it keeps its speed (a damped spring), then rests at the nearest snap point, or leaves when it's thrown down (or toward its edge) fast enough or past half of the smallest snap point. Dragged beyond the biggest one, it resists. The dim follows its position. `UI.drawer({ side, size, snapPoints, title, description, body, dismissible, onClose })` does the same from JS, and returns `{ panel, close(value), result, snapTo(index), shown }`.
+
+| Prop | Type | Default |
+|---|---|---|
+| `side` | String | `"bottom"` |
+| `title` | String | - |
+| `description` | String | - |
+| `size` | Number | `0` |
+| `dismissible` | Boolean | `true` |
+| `snap-points` | String | `"1"` |
+
+`size`: its height (or width on the left and right), 45% of the window (380 on a side) when 0. `snap-points`: the fractions of `size` it can rest at, it opens at the biggest.
+
+Events: `open`, `close { value }`, `snap { index }`.
+
+Methods: `open()` (returns what `UI.drawer()` does), `close(value)`.
+
+```xml
+<ui-button id="filters">Filters</ui-button>
+<ui-drawer id="drawer" title="Move goal" description="Set your daily activity goal." size="420" snap-points="0.55, 1">
+    <ui-slider value="60" style="width: 300"></ui-slider>
+    <ui-button id="submit">Submit</ui-button>
+</ui-drawer>
+<script>
+    document.getElementById("filters").on("press", () => document.getElementById("drawer").open());
+    document.getElementById("submit").on("press", () => document.getElementById("drawer").close("done"));
+</script>
 ```
 
 #### `<ui-dropdown-menu>`
@@ -1458,7 +1624,7 @@ Methods: `addNode({ id, x, y, title, color, inputs, outputs })`, `connect(fromId
 
 ### Tags the kit creates itself
 
-These tags are registered, but the components create them: `<ui-carousel-dots>`, `<ui-chat-day>`, `<ui-chat-message>`, `<ui-command-panel>`, `<ui-dialog-surface>`, `<ui-kanban-column>`, `<ui-kanban-card>`, `<ui-md-block>`, `<ui-menu-panel>`, `<ui-popover-panel>`, `<ui-resizable-handle>`, `<ui-scroll-bar>`, `<ui-toast-item>`, `<ui-tooltip-bubble>` and `<ui-virtual-row>`. Don't write them in NML.
+These tags are registered, but the components create them: `<ui-carousel-dots>`, `<ui-chat-day>`, `<ui-chat-message>`, `<ui-command-panel>`, `<ui-dialog-surface>`, `<ui-drawer-panel>`, `<ui-kanban-column>`, `<ui-kanban-card>`, `<ui-md-block>`, `<ui-menu-panel>`, `<ui-menubar-panel>`, `<ui-popover-panel>`, `<ui-resizable-handle>`, `<ui-scroll-bar>`, `<ui-toast-item>`, `<ui-tooltip-bubble>` and `<ui-virtual-row>`. Don't write them in NML.
 
 ### Command palette and toasts
 
