@@ -30,7 +30,8 @@
     "folder": "javascript",
     "pages": [
         {"file": "modules", "title": "Modules"},
-        {"file": "devtools", "title": "Debugging with DevTools"}
+        {"file": "devtools", "title": "Debugging with DevTools"},
+        {"file": "automation", "title": "Automation: tools and agents"}
     ]
 },
 {
