@@ -178,9 +178,93 @@ class GlassPanel {
     }
 }
 
+/*
+ * A card: a small glass panel that floats next to an object of the scene, tied to it by a leader line.
+ * source() gives what it shows now: { pos, key, title, tag, rows: [[label, value, color]], bar, color, hot, hidden },
+ * or null when there is nothing to show. The card follows the screen position of pos with a spring, scales with
+ * its distance and tilts with its own speed (translateX, translateY, scale, rotate of the canvas).
+ */
+class Card {
+    constructor(parent, station, dx, dy, source, w, h) {
+        this.panel = new GlassPanel(parent, w || 214, h || 86, { tone: 0.5 });
+        this.station = station;
+        this.dx = dx;
+        this.dy = dy;
+        this.source = source;
+        this.x = 0; this.y = 0; this.vx = 0; this.vy = 0;
+        this.placed = false;
+        this.grow = 0;
+        this.info = null;
+        this.key = "";
+    }
+    paint() {
+        const d = this.info;
+        if (!d) return;
+        this.panel.title = d.title;
+        this.panel.tag = d.tag || "";
+        this.panel.paint((ctx, w, h) => {
+            let y = 41;
+            for (const r of d.rows) {
+                htext(ctx, r[0], 14, y, 9, HC.dim);
+                htext(ctx, r[1], w - 14, y, 11, r[2] || HC.text, "right");
+                y += 15;
+            }
+            if (d.bar !== undefined) hbar(ctx, 14, h - 11, w - 46, 3, d.bar, d.color || HC.cyan);
+            if (d.draw) d.draw(ctx, w, h);
+        });
+    }
+    // Each frame. bounds: [left, top, right, bottom] of where cards may go
+    follow(overlay, cam, t, dt, active, bounds) {
+        const P = this.panel;
+        let d = null, p = null;
+        if (active) {
+            d = this.source();
+            p = d && cam.project(d.pos);
+            if (p && (p[0] < -50 || p[0] > cam.w + 50 || p[1] < -50 || p[1] > cam.h + 50)) p = null;
+        }
+        if (!d || !p) {
+            P.fadeGoal = 0;
+            this.grow = Math.max(0, this.grow - dt * 4);
+            P.tick(t, dt);
+            if (P.fade < 0.02) this.placed = false;
+            return;
+        }
+        if (d.key != this.key) {
+            // Another object: the card goes there at once and its line grows again
+            this.key = d.key;
+            this.grow = 0;
+            this.info = d;
+            this.paint();
+        }
+        this.info = d;
+        const w = P.w, h = P.h;
+        const tx = clamp(p[0] + this.dx, bounds[0], bounds[2] - w), ty = clamp(p[1] + this.dy, bounds[1], bounds[3] - h);
+        if (!this.placed) { this.x = tx; this.y = ty; this.vx = this.vy = 0; this.placed = true; }
+        // A damped spring: the card lags behind its anchor, then settles
+        const k = 60, damp = 15;
+        this.vx += ((tx - this.x) * k - this.vx * damp) * dt;
+        this.vy += ((ty - this.y) * k - this.vy * damp) * dt;
+        this.x += this.vx * dt;
+        this.y += this.vy * dt;
+        const cv = P.canvas;
+        cv.translateX = this.x;
+        cv.translateY = this.y;
+        cv.scale = clamp(1.12 - p[2] * 0.0035, 0.86, 1.08) * (0.9 + 0.1 * smooth(0, 1, this.grow));
+        cv.rotate = clamp(this.vx * 0.012, -5, 5);
+        P.fadeGoal = d.hidden ? 0.35 : 1;
+        if (d.hot) P.hot = Math.max(P.hot, 0.7);
+        P.tick(t, dt);
+        this.grow = Math.min(1, this.grow + dt * 2.2);
+        // The leader goes to the nearest corner of the card
+        const cx = this.x + (p[0] < this.x + w / 2 ? 0 : w), cy = this.y + (p[1] < this.y + h / 2 ? 0 : h);
+        overlay.leader(p[0], p[1], cx, cy, this.grow, d.hot ? HC.amber : HC.cyan, P.fade * 0.85);
+    }
+}
+
 /* The top of the window: the name of the room, the station, the clock, the frame rate */
 class TopBar {
-    constructor(parent, w) {
+    constructor(parent, w, brand) {
+        this.brand = brand || ["HELIOS", "COMMAND"];
         this.h = 50;
         this.canvas = new Canvas(w, this.h);
         Object.assign(this.canvas, { position: "relative", left: 0, top: 0, pointerEvents: false });
@@ -198,9 +282,11 @@ class TopBar {
         g.addColorStop(1, "rgba(0,6,10,0)");
         ctx.fillStyle = g;
         ctx.fillRect(0, 0, w, this.h);
-        htext(ctx, "HELIOS", 18, 21, 22, HC.hi);
-        htext(ctx, "COMMAND", 104, 22, 12, HC.amber);
-        htext(ctx, "//  " + state.station.name + "  //  " + state.station.sub, 172, 22, 12, HC.dim);
+        // Consolas: a character of 22 pixels is 12.1 wide, one of 12 pixels 6.6
+        const x1 = 18 + this.brand[0].length * 12.1 + 13, x2 = x1 + this.brand[1].length * 6.6 + 20;
+        htext(ctx, this.brand[0], 18, 21, 22, HC.hi);
+        htext(ctx, this.brand[1], x1, 22, 12, HC.amber);
+        htext(ctx, "//  " + state.station.name + "  //  " + state.station.sub, x2, 22, 12, HC.dim);
         const on = Math.floor(t * 2) % 2 == 0;
         ctx.fillStyle = on ? HC.red : "rgba(255,64,64,0.25)";
         ctx.beginPath(); ctx.arc(w * 0.5 - 92, 21, 4.5, 0, 6.2832); ctx.fill();

@@ -8,36 +8,6 @@
  */
 "use strict";
 
-class Card {
-    constructor(parent, station, dx, dy, source) {
-        this.panel = new GlassPanel(parent, 214, 86, { tone: 0.5 });
-        this.station = station;
-        this.dx = dx;
-        this.dy = dy;
-        this.source = source;       // () => { pos, title, tag, rows: [[label, value, color]], bar, color } or null
-        this.x = 0; this.y = 0; this.vx = 0; this.vy = 0;
-        this.placed = false;
-        this.grow = 0;
-        this.info = null;
-        this.key = "";
-    }
-    paint() {
-        const d = this.info;
-        if (!d) return;
-        this.panel.title = d.title;
-        this.panel.tag = d.tag || "";
-        this.panel.paint((ctx, w, h) => {
-            let y = 41;
-            for (const r of d.rows) {
-                htext(ctx, r[0], 14, y, 9, HC.dim);
-                htext(ctx, r[1], w - 14, y, 11, r[2] || HC.text, "right");
-                y += 15;
-            }
-            if (d.bar !== undefined) hbar(ctx, 14, h - 11, w - 46, 3, d.bar, d.color || HC.cyan);
-        });
-    }
-}
-
 class Deck {
     constructor(root, room) {
         this.root = root;
@@ -630,49 +600,6 @@ class Deck {
     }
 
     updateCard(c, t, dt, active) {
-        const R = this.room, cam = R.cam, P = c.panel;
-        let d = null, p = null;
-        if (active) {
-            d = c.source();
-            p = d && cam.project(d.pos);
-            if (p && (p[0] < -50 || p[0] > this.W + 50 || p[1] < -50 || p[1] > this.H + 50)) p = null;
-        }
-        if (!d || !p) {
-            P.fadeGoal = 0;
-            c.grow = Math.max(0, c.grow - dt * 4);
-            P.tick(t, dt);
-            if (P.fade < 0.02) c.placed = false;
-            return;
-        }
-        if (d.key != c.key) {
-            // Another object: the card goes there at once and its line grows again
-            c.key = d.key;
-            c.grow = 0;
-            c.info = d;
-            c.paint();
-        }
-        c.info = d;
-        // Where the card wants to be: next to its anchor, inside the window, out of the side panels
-        const w = P.w, h = P.h;
-        const tx = clamp(p[0] + c.dx, 372, this.W - 372 - w), ty = clamp(p[1] + c.dy, 60, this.H - 90 - h);
-        if (!c.placed) { c.x = tx; c.y = ty; c.vx = c.vy = 0; c.placed = true; }
-        // A critically damped spring: the card lags behind its anchor, then settles
-        const k = 60, damp = 15;
-        c.vx += ((tx - c.x) * k - c.vx * damp) * dt;
-        c.vy += ((ty - c.y) * k - c.vy * damp) * dt;
-        c.x += c.vx * dt;
-        c.y += c.vy * dt;
-        const cv = P.canvas;
-        cv.translateX = c.x;
-        cv.translateY = c.y;
-        cv.scale = clamp(1.12 - p[2] * 0.0035, 0.86, 1.08) * (0.9 + 0.1 * smooth(0, 1, c.grow));
-        cv.rotate = clamp(c.vx * 0.012, -5, 5);
-        P.fadeGoal = d.hidden ? 0.35 : 1;
-        if (d.hot) P.hot = Math.max(P.hot, 0.7);
-        P.tick(t, dt);
-        c.grow = Math.min(1, c.grow + dt * 2.2);
-        // The leader goes to the nearest corner of the card
-        const cx = c.x + (p[0] < c.x + w / 2 ? 0 : w), cy = c.y + (p[1] < c.y + h / 2 ? 0 : h);
-        this.overlay.leader(p[0], p[1], cx, cy, c.grow, d.hot ? HC.amber : HC.cyan, P.fade * 0.85);
+        c.follow(this.overlay, this.room.cam, t, dt, active, [372, 60, this.W - 372, this.H - 90]);
     }
 }

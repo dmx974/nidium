@@ -11,6 +11,7 @@
         <script src="geo.js"></script>
         <script src="space.js"></script>
         <script src="post.js"></script>
+        <script src="rig.js"></script>
         <script src="earth.js"></script>
         <script src="terrain.js"></script>
         <script src="graph.js"></script>

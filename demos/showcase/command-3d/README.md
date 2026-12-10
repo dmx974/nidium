@@ -33,7 +33,7 @@ Drag to orbit, wheel to zoom, click an object to select it, click a station of t
 
 ## The frame
 
-`post.js`: the scene is drawn in a 16 bits float texture with a depth texture, then a 32 taps depth of field (the
+`rig.js` is the camera: an orbit around the station, and the flights. `post.js`: the scene is drawn in a 16 bits float texture with a depth texture, then a 32 taps depth of field (the
 plane in focus follows the station), a 6 levels bloom, and the composite: chromatic aberration, a radial streak
 and a wider field of view while the camera flies, ACES tone mapping, vignette, grain. A station that is out of
 the picture isn't drawn and its GPU passes run 6 times slower.
@@ -64,6 +64,8 @@ Helios.on("*", (e) => console.log(e.type, e));
 drive the camera from outside.
 
 ## Notes
+
+- `bus.js`, `gl.js`, `space.js`, `post.js`, `rig.js` and `hud.js` are also used by `../market-3d`.
 
 - 165 fps (the refresh rate of the display) on an RTX 4090 at 1600x900, flights included, when the GPU isn't
   shared with other programs.
