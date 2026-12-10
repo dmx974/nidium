@@ -692,7 +692,7 @@ FieldDoc( "Video.height", "The height of the video.",
 
 FieldDoc( "Video.decoder", """How the last frame was decoded: `"gpu"` (by the GPU, VideoToolbox on macOS or D3D11VA on Windows, and drawn without leaving it), `"gpu-copy"` (by the GPU, then copied to memory), `"cpu"`, or `null` before the first frame.
 
-The GPU decodes H.264 (8 bits), HEVC, VP9 and AV1 when it can; the other formats are decoded by the CPU. On Windows the frames are converted to RGB by the video processor of D3D11 and shared with OpenGL (`WGL_NV_DX_interop2`): a 4K video at 60 fps then costs about 0.13 core instead of 0.8 to 1.3. AV1 has no decoder on the CPU. `NIDIUM_NO_HW_DECODING=1` in the environment decodes everything with the CPU.""",
+The GPU decodes H.264 (8 bits), HEVC, VP9 and AV1 when it can; the other formats are decoded by the CPU. On Windows the frames are converted to RGB by the video processor of D3D11 and shared with OpenGL (`WGL_NV_DX_interop2`): a 4K video at 60 fps then costs about 0.13 core instead of 0.8 to 1.3. AV1 has no decoder on the CPU. `NIDIUM_NO_HW_DECODING=1` in the environment decodes everything with the CPU, `NIDIUM_NO_DX_INTEROP=1` (Windows) keeps the decoding on the GPU but copies the frames to memory, and `NIDIUM_VIDEO_DEBUG=1` prints what happens to each frame of D3D11VA.""",
     SeesDocs("Video.width|Video.height|Video.frame" ),
     NO_Examples,
     IS_Dynamic, IS_Public, IS_Readonly,
