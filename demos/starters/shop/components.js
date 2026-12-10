@@ -1,5 +1,8 @@
 /* Shopfront components: the generative art, a product card, a cart line, the totals. */
+const { SHOP_COLORS, shopMoney } = require("./data.js");
+const { useShop } = require("./store.js");
 {
+    const shop = useShop();
     const hsl = (h, s, l) => `hsl(${((h % 360) + 360) % 360}, ${s}, ${l})`;
 
     /* A generative product picture: a gradient, a big shape and blobs, all from the hue and shape of the product */
@@ -45,7 +48,7 @@
         }
         get interactive() { return false; }
         paint(ctx, w, h) {
-            const p = shopProduct(this.pid);
+            const p = shop.product(this.pid);
             p && UI.shopArt(ctx, 0, 0, w, h, p, this.variant, this.round);
         }
     }
@@ -62,7 +65,7 @@
             this.style.flexShrink = 0;
         }
         paint(ctx, w, h) {
-            const t = UI.theme, p = shopProduct(this.pid);
+            const t = UI.theme, p = shop.product(this.pid);
             if (!p) return;
             const lift = this.tween("lift", this.hovered ? 1 : 0, 160);
             const dy = -3 * lift;
@@ -105,7 +108,7 @@
             this.style.height = 88;
             this._stop = watchEffect(() => { const l = this.line(); l && l.qty; this.requestPaint(); });
         }
-        line() { return store.cart.find((l) => l.id === this.lid); }
+        line() { return shop.cart.find((l) => l.id === this.lid); }
         /* Zones in the line: "-" and "+" of the stepper, and the remove cross */
         zoneAt(x, y, w) {
             if (y > 44 && y < 76) {
@@ -120,11 +123,11 @@
             if (!l || e.layerX === undefined) return;
             const z = this.zoneAt(e.layerX, e.layerY, this.getDimensions().width);
             if (z == "plus") l.qty++;
-            else if (z == "minus") { l.qty > 1 ? l.qty-- : cartRemove(l.id); }
-            else if (z == "remove") cartRemove(l.id);
+            else if (z == "minus") { l.qty > 1 ? l.qty-- : shop.removeLine(l.id); }
+            else if (z == "remove") shop.removeLine(l.id);
         }
         paint(ctx, w, h) {
-            const t = UI.theme, l = this.line(), p = l && shopProduct(l.pid);
+            const t = UI.theme, l = this.line(), p = l && shop.product(l.pid);
             if (!p) return;
             UI.shopArt(ctx, 0, 8, 64, 64, p, SHOP_COLORS.indexOf(l.color), 10);
             ctx.textBaseline = "middle";
@@ -161,12 +164,12 @@
             this.style.alignSelf = "stretch";
             this.style.flexShrink = 0;
             this.style.height = 118;
-            this._stop = watchEffect(() => { cartTotal.value; this.requestPaint(); });
+            this._stop = watchEffect(() => { shop.total; this.requestPaint(); });
         }
         paint(ctx, w, h) {
             const t = UI.theme;
-            const rows = [["Subtotal", shopMoney(cartSubtotal.value)], ["Shipping", cartShipping.value ? shopMoney(cartShipping.value) : "Free"],
-                          ["Tax (8%)", shopMoney(cartTax.value)]];
+            const rows = [["Subtotal", shopMoney(shop.subtotal)], ["Shipping", shop.shipping ? shopMoney(shop.shipping) : "Free"],
+                          ["Tax (8%)", shopMoney(shop.tax)]];
             ctx.textBaseline = "middle";
             let y = 14;
             for (const [k, v] of rows) {
@@ -181,7 +184,7 @@
             const f = { fontSize: 16, fontFamily: t.fontFamilyStrong };
             UI.setFont(ctx, f);
             ctx.fillStyle = t.foreground;
-            const v = shopMoney(cartTotal.value);
+            const v = shopMoney(shop.total);
             ctx.fillText("Total", 0, y + 16);
             ctx.fillText(v, w - UI.measureText(v, f), y + 16);
         }

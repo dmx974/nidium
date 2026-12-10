@@ -229,3 +229,12 @@ Tests.registerAsync("Store : shared by two components; Store.onEvent() sees muta
         });
     });
 }, 2000);
+
+Tests.registerAsync("Store : Store.get(id) and $store(id) give the store without importing its file", function(next) {
+    ST.defineStore("st-get", { state: function() { return { n: 1 }; }, getters: { double: function(s) { return s.n * 2; } } });
+    var a = ST.get("st-get");
+    Assert.equal(a.double, 2);
+    Assert.equal($store("st-get"), a, "the same store from the global");
+    Assert.equal(ST.get("st-unknown"), undefined, "unknown id");
+    next();
+}, 1000);

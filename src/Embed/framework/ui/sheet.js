@@ -10,12 +10,12 @@
         Returns { panel, close(value), result } like UI.dialog().
 
     <ui-sheet side="right" title="Settings" size="380">... the body</ui-sheet>
-    Methods : open(), close(). Events : open, close { value }.
+    Methods : open(), close(). Events : open, close { value }. Prop actions : the footer buttons.
 
     A panel sliding from a side of the window over a dimmed backdrop (it
     decelerates like a thrown panel, and leaves faster than it came).
 */
-{
+(function() {
     const Elements = require("Elements");
     const O = UI.Overlays;
     const easeOutQuint = (t) => 1 - Math.pow(1 - t, 5);
@@ -124,7 +124,9 @@
                 title:       { type: String },
                 description: { type: String },
                 size:        { type: Number, default: 0 },
-                dismissible: { type: Boolean, default: true }
+                dismissible: { type: Boolean, default: true },
+                /* [{ label, variant, value }]: the buttons of the footer; the one pressed is the value of the close event */
+                actions:     { type: Array, default: [] }
             };
         }
 
@@ -138,6 +140,16 @@
             this.style.visible = false;
             this._handle = null;
             this._body = null;
+        }
+
+        /* The children of the tag are the body of the sheet: created in a detached column (it comes with open()),
+           so the n-for, n-if and bindings of a template keep their place */
+        createTree(children) {
+            const { ElementShadowRoot } = require("../../Symbols.js");
+            this._body = Elements.Create("element", {}, this[ElementShadowRoot]);
+            this._body.style.flexDirection = "column";
+            this._body.style.gap = 12;
+            return this._body.createTree(children);
         }
 
         onload() {
@@ -171,6 +183,7 @@
             this._handle = UI.sheet({
                 side: this.side, title: this.title, description: this.description,
                 size: this.size || undefined, dismissible: this.dismissible, body,
+                actions: this.actions.length ? this.actions : undefined,
                 onClose: (value) => {
                     body && body.getParent() && body.removeFromParent();
                     this.emit("close", { value });
@@ -185,4 +198,4 @@
     }
 
     UI.define("sheet", Sheet);
-}
+})();

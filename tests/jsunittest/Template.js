@@ -127,6 +127,45 @@ Tests.registerAsync("Template anchors are not in getChildren() and nextRender() 
     });
 }, 2000);
 
+Tests.registerAsync("Template n-model on a nested path, watch([a, b]) and ui-toggle {active}", function(next) {
+    var form = TR.reactive({ user: { name: "Ada" } });
+    var on = TR.ref(false);
+    var box = TplMount('<ui-input n-model="form.user.name"></ui-input><ui-toggle @input="on = $event.active">T</ui-toggle>',
+                       { form: form, on: on });
+    TplLater(function() {
+        var kids = TplKids(box);
+        Assert.equal(kids[0].value, "Ada", "the value is shown");
+        kids[0].emit("input", { value: "Grace" });
+        Assert.equal(form.user.name, "Grace", "written back to the nested path");
+        kids[1].emit("input", { active: true });
+        Assert.equal(on.value, true, "$event.active of the toggle");
+        var a = TR.ref(1), b = TR.ref(1), runs = 0;
+        TR.watch([a, b], function() { runs++; });
+        a.value = 2;
+        b.value = 2;
+        TplLater(function() {
+            Assert.equal(runs >= 1, true, "watch([a, b]) runs when one changes");
+            box.removeFromParent();
+            next();
+        });
+    });
+}, 2000);
+
+Tests.registerAsync("Template <ui-sheet> keeps the n-for rows of its body", function(next) {
+    var items = TR.ref(["a", "b"]);
+    var box = TplMount('<ui-sheet title="List"><span n-for="i in items" :key="i">{{ i }}</span></ui-sheet>', { items: items });
+    TplLater(function() {
+        var sheet = TplKids(box)[0];
+        Assert.equal(sheet._body.getChildren().filter(function(c) { return c.nodeName != "comment"; }).length, 2, "rows in the body");
+        items.value = ["a", "b", "c"];
+        TplLater(function() {
+            Assert.equal(sheet._body.getChildren().filter(function(c) { return c.nodeName != "comment"; }).length, 3, "a row added later joins the body");
+            box.removeFromParent();
+            next();
+        });
+    });
+}, 2000);
+
 Tests.registerAsync("Template n-if stops the bindings of a removed branch", function(next) {
     var on = TR.ref(true);
     var runs = 0;

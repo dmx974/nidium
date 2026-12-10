@@ -50,6 +50,9 @@
     saved in Store.db (by default new DB("private://stores")) when it changes, and read back when the
     store is created. Store.useDB(db) gives another one.
 
+    Store.get(id) (also the global $store(id)) : the store of that id, from a script that doesn't import its file
+    (a plain <script>, the console, a test). Undefined while no defineStore() ran for it.
+
     Devtools : Store.all() (a Map, id -> store), Store.snapshot() (id -> a copy of the state), and
     Store.onEvent((event) => {}) : every mutation and action of every store, as
     { kind : "mutation" | "action", storeId, time, ... }. Returns the function that stops it.
@@ -62,6 +65,7 @@ const R = require("Reactive");
 const Store = module.exports = {};
 
 const s_Stores = new Map();         /* id -> store */
+const s_Defined = new Map();        /* id -> useStore */
 const s_Listeners = new Set();      /* Store.onEvent() */
 let s_DB = null;
 
@@ -171,6 +175,7 @@ function defineStore(id, options) {
         return store;
     };
     useStore.$id = id;
+    s_Defined.set(id, useStore);
     return useStore;
 }
 Store.defineStore = defineStore;
@@ -469,6 +474,13 @@ function storeToRefs(store) {
 Store.storeToRefs = storeToRefs;
 
 Store.all = () => new Map(s_Stores);
+
+/* The store |id| (created if it is defined and wasn't used yet), for the scripts that don't import its file */
+Store.get = function(id) {
+    const useStore = s_Defined.get(id);
+    return useStore ? useStore() : undefined;
+};
+globalThis.$store = Store.get;
 
 Store.snapshot = function() {
     const out = {};

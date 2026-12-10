@@ -12,9 +12,10 @@ bin\nidium.exe demos\starters\shop\index.nml
 
 ## Structure
 
-- `index.nml`: the layout (top bar, filters column, grid / detail area) and the glue script: filters write into the store, the grid and the cart are rebuilt from it, `openProduct()`, `openCart()` (`UI.sheet`) and `openCheckout()` (`UI.dialog`).
-- `data.js`: 30 generated products, `const store = reactive({ products, query, filters, sort, selected, cart })`, `shopFiltered` (filter + sort) and the cart computeds `cartCount`, `cartSubtotal`, `cartShipping` (free from $150), `cartTax`, `cartTotal`, with `cartAdd()` / `cartRemove()`.
-- `components.js`: painted by hand: `UI.shopArt()` (the generative picture: gradient, shape and blobs from the hue and shape of the product, with a variant for the gallery), `<ui-shop-card>` (hover lift), `<ui-shop-art>`, `<ui-shop-line>` (cart line with stepper and remove) and `<ui-shop-totals>`.
+- `index.nml`: NML 2: a `<script setup>` (grid height, the detail page state, checkout) and a template: `n-model` on the search, sort and category checkboxes, `n-for` for the cards and cart lines, `n-if`/`n-show` for the detail page, and the cart as a `<ui-sheet>` with its footer `actions`.
+- `store.js`: `defineStore("shopfront")`: products, filters, cart; getters `filtered`, `count`, `subtotal`, `shipping` (free from $150), `tax`, `total`; actions `addToCart()`, `removeLine()`, `checkout()`.
+- `data.js`: a module: the 30 generated products (`shopMakeProducts()`), the categories, colors and `shopMoney()`.
+- `components.js`: painted by hand, reading the store
 
 ## Data flow
 

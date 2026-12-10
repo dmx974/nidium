@@ -132,7 +132,9 @@ With `:key`, the rows are keyed: when the list changes, a row whose key is still
 </ui-tabs>
 ```
 
-Two-way: the element shows the value, and what the user changes is written back. It uses `checked` for `<ui-checkbox>` and `<ui-switch>`, `value` for the others (`<ui-input>`, `<ui-textarea>`, `<ui-select>`, `<ui-slider>`, `<ui-tabs>`...), with their `input` and `select` events. The value is anything that can be assigned: `draft`, `t.done`, `form.email`. A component of your own works too if it has a `value` prop and emits `input` with `{ value }`: `emit("input", { value: v })`.
+Two-way: the element shows the value, and what the user changes is written back. It uses `checked` for `<ui-checkbox>` and `<ui-switch>`, `value` for the others (`<ui-input>`, `<ui-textarea>`, `<ui-select>`, `<ui-slider>`, `<ui-tabs>`...), with their `input` and `select` events. The value is anything that can be assigned: `draft`, `t.done`, `form.email`, any nested path (`notes.page.title` of a getter's object, `b.text` of an `n-for` row). A component of your own works too if it has a `value` prop and emits `input` with `{ value }`: `emit("input", { value: v })`.
+
+`<ui-toggle>` has no `n-model`: it emits `input` with `{ active }`, so write `<ui-toggle @input="previewing = $event.active">`.
 
 ### `ref="name"`
 
@@ -145,6 +147,21 @@ Two-way: the element shows the value, and what the user changes is written back.
 ```
 
 Sets the ref `name` of the scope (or the variable of that name) to the element, while the tree is created. In the template the ref is unwrapped (`box.hide()`), in the setup it's `box.value`.
+
+## Watching several sources
+
+`watch([a, () => b.value], ([a, b], [oldA, oldB]) => {})` takes an array of refs and getters and runs once per change of any of them, with the arrays of the new and the old values (`{ immediate: true }` runs it at once).
+
+## A sheet in a template
+
+`<ui-sheet side="left" size="380" title="Cities">` takes its children as the body of the sheet, so `n-for`, `n-if` and bindings work inside it; they are created with the template and shown by `open()`:
+
+```xml
+<ui-button @press="cities.open()">Cities</ui-button>
+<ui-sheet ref="cities" side="left" size="380" title="Cities">
+    <ui-sky-city-row n-for="c in all" :key="c.id" :city="c" @pick="cities.close(); weather.showCity(c.index)"></ui-sky-city-row>
+</ui-sheet>
+```
 
 ## Waiting for the tree
 
@@ -376,6 +393,7 @@ module.exports = { useCart };
 - The state, the getters and the actions are properties of the store: `cart.items`, `cart.count`, `cart.add()`. They are reactive: a template, a `computed` or a `watch` that reads them follows them. Declare every key of the state in `state()`.
 - A getter gets the state, and the store as `this` (a normal function, not an arrow). An action is a method: `this` is the store; it can be `async`.
 - `defineStore(id, () => { ... })` is the setup form: the refs it returns are the state, its computed the getters, its functions the actions.
+- `Store.get(id)` (also the global `$store(id)`) gives the store of an id from a script that doesn't import its file (a plain `<script>`, the console, a test), once a `defineStore()` ran for it.
 - `storeToRefs(store)` (from `require("Store")`) gives refs of the state and the getters, to destructure them: `const { count, total } = storeToRefs(cart)`.
 
 | Member | What it does |

@@ -4,10 +4,7 @@
         <viewport>1200x800</viewport>
         <resizable>true</resizable>
     </meta>
-    <assets>
-        <script src="parley.js"></script>
-    </assets>
-    <nss>
+        <nss>
         app: { flexDirection: "row", backgroundColor: "#09090b" },
         side: { flexDirection: "column", width: 340, backgroundColor: "#111113", paddingTop: 16, gap: 12 },
         brand: { color: "#fafafa", fontSize: 22, fontFamily: "Roboto Medium", height: 30, lineHeight: 30, marginLeft: 20 },
@@ -21,170 +18,64 @@
         typing: { height: 0, flexShrink: 0 },
         composer: { flexDirection: "row", height: 72, alignItems: "center", gap: 10, paddingLeft: 20, paddingRight: 20, backgroundColor: "#111113" }
     </nss>
+
+    <script setup>
+        import { useParley } from "./store.js";
+        import "./parley.js";
+
+        const chats = useParley();
+        const draft = ref("");
+        const box = ref(null), listArea = ref(null), msgArea = ref(null);
+
+        /* The scroll areas want the height of their rows (the rows size themselves) */
+        const heightOf = (area) => area.value.viewport.getChildren().reduce((n, c) => n + ((c.style && c.style.height) || 0), 0);
+        function updateContents() {
+            if (listArea.value) listArea.value.scroller.content = chats.filtered.length * 68 + 8;
+            if (msgArea.value) msgArea.value.scroller.content = heightOf(msgArea) + 24;
+        }
+        /* The engine lays the new rows out on the next frame: scroll once it knows their height */
+        const scrollBottom = (animate) => nextRender(() => { updateContents(); setTimeout(() => msgArea.value.scrollTo(1e6, animate), 40); });
+
+        watch(() => chats.search, () => nextRender(() => { updateContents(); listArea.value.scrollTo(0, false); }));
+        watch(() => chats.items.length, () => scrollBottom(true));
+        watch(() => chats.selectedId, () => { scrollBottom(false); UI.focus(box.value); });
+        watch(() => chats.typing, (typing) => typing && scrollBottom(true));
+        window.on("ready", () => { updateContents(); scrollBottom(false); UI.focus(box.value); });
+
+        function send() {
+            chats.send(draft.value);
+            draft.value = "";
+        }
+    </script>
+
     <layout>
         <view class="app">
             <section class="side">
                 <span class="brand">Parley</span>
                 <section class="searchwrap">
-                    <ui-input id="search" placeholder="Search or start a chat" icon="ion-search" clearable="true"></ui-input>
+                    <ui-input placeholder="Search or start a chat" icon="ion-search" clearable="true" style="width: 308" n-model="chats.search"></ui-input>
                 </section>
-                <ui-scroll-area id="list" class="grow"></ui-scroll-area>
+                <ui-scroll-area ref="listArea" class="grow">
+                    <ui-parley-row n-for="c in chats.filtered" :key="c.id" :conv="c" :selected="c.id == chats.selectedId" @pick="chats.select($event.id)"></ui-parley-row>
+                </ui-scroll-area>
             </section>
             <section class="chat">
                 <section class="head">
-                    <ui-avatar id="hav" name="Ada Moreau" size="42" status="online"></ui-avatar>
+                    <ui-avatar :name="chats.current.name" size="42" :status="chats.current.online ? 'online' : 'offline'"></ui-avatar>
                     <section class="who">
-                        <span id="hname" class="hname"></span>
-                        <span id="hstatus" class="hstatus"></span>
+                        <span class="hname">{{ chats.current.name }}</span>
+                        <span class="hstatus" :style="{ color: chats.statusColor }">{{ chats.statusText }}</span>
                     </section>
                 </section>
-                <ui-scroll-area id="msgs" class="grow"></ui-scroll-area>
-                <ui-parley-typing id="typing"></ui-parley-typing>
+                <ui-scroll-area ref="msgArea" class="grow">
+                    <ui-parley-msg n-for="it in chats.items" :key="it.key" :slide="!!(it.msg && it.msg.fresh)" :msg="it.msg" :day="it.day"></ui-parley-msg>
+                </ui-scroll-area>
+                <ui-parley-typing :active="chats.typing"></ui-parley-typing>
                 <section class="composer">
-                    <ui-input id="box" placeholder="Type a message"></ui-input>
-                    <ui-button id="send" icon="ion-paper-airplane">Send</ui-button>
+                    <ui-input ref="box" placeholder="Type a message" style="flexGrow: 1, flexShrink: 1" n-model="draft" @submit="send()"></ui-input>
+                    <ui-button icon="ion-paper-airplane" @press="send()">Send</ui-button>
                 </section>
             </section>
         </view>
     </layout>
-    <script>
-        const byId = (id) => document.getElementById(id);
-        const listArea = byId("list"), msgArea = byId("msgs"), box = byId("box"), search = byId("search");
-        const typingRow = byId("typing");
-        search.style.width = 308;
-        box.style.flexGrow = 1;
-        box.style.flexShrink = 1;
-
-        /* The rows of the left column */
-        const rowsById = {};
-        const rowEls = store.conversations.map((c) => {
-            const row = new UI.ParleyRow({});
-            row.setConversation(c);
-            listArea.viewport.add(row);
-            rowsById[c.id] = row;
-            return row;
-        });
-
-        function layoutList() {
-            const q = store.search.trim().toLowerCase();
-            let shown = 0;
-            rowEls.forEach((row) => {
-                const ok = !q || row.conv.name.toLowerCase().indexOf(q) >= 0;
-                row.setShown(ok);
-                if (ok) shown++;
-            });
-            listArea.scroller.content = shown * 68 + 8;
-            listArea.scrollTo(0, false);
-        }
-        layoutList();
-
-        /* The messages of the selected conversation */
-        let msgEls = [];
-        let totalH = 0;
-
-        function addMessageRow(el) {
-            msgArea.viewport.add(el);
-            msgEls.push(el);
-            totalH += el.rowHeight;
-            msgArea.scroller.content = totalH + 12;
-        }
-
-        function appendMessage(m, animate) {
-            const list = messages[store.selectedId];
-            const prev = list[list.indexOf(m) - 1];
-            if (!prev || !sameDay(prev.time, m.time)) {
-                const d = new UI.ParleyMsg({});
-                d.setDay(dayLabel(m.time));
-                addMessageRow(d);
-            }
-            const el = new UI.ParleyMsg({});
-            el.setMessage(m, animate);
-            addMessageRow(el);
-            return el;
-        }
-
-        /* The engine lays the new rows out on the next frame: scroll once it knows their height */
-        function scrollBottom(animate) {
-            setTimeout(() => msgArea.scrollTo(1e6, animate), 40);
-        }
-
-        function openConversation(id) {
-            msgEls.forEach((el) => msgArea.viewport.removeChild(el));
-            msgEls = [];
-            totalH = 12;
-            const list = messages[id];
-            list.forEach((m) => appendMessage(m, false));
-            msgArea.scroller.content = totalH + 12;
-            scrollBottom(false);
-        }
-
-        function refreshHeader() {
-            const c = store.conversations[store.selectedId];
-            const av = byId("hav");
-            av.name = c.name;
-            av.status = c.online ? "online" : "offline";
-            byId("hname").textContent = c.name;
-            byId("hstatus").textContent = store.typing ? "typing..." : (c.group ? "group" : (c.online ? "online" : "last seen recently"));
-            byId("hstatus").style.color = store.typing || c.online ? "#22c55e" : "#a1a1aa";
-        }
-
-        window.selectConversation = function(id) {
-            if (id === store.selectedId && msgEls.length) return;
-            store.selectedId = id;
-            store.conversations[id].unread = 0;
-            store.typing = false;
-            openConversation(id);
-            refreshHeader();
-            UI.refreshRows();
-            UI.focus(box);
-        };
-
-        function send() {
-            const text = box.value.trim();
-            if (!text) return;
-            box.value = "";
-            const id = store.selectedId;
-            const conv = store.conversations[id];
-            const m = { id: Date.now(), from: "me", text, time: Date.now(), status: "sent" };
-            messages[id].push(m);
-            conv.last = text; conv.time = m.time;
-            const el = appendMessage(m, true);
-            scrollBottom(true);
-            UI.refreshRows();
-
-            /* A fake reply: typing... after a moment, the answer one second after */
-            setTimeout(() => { if (store.selectedId === id) store.typing = true; }, 200);
-            setTimeout(() => {
-                m.status = "read";
-                el.requestPaint();
-                store.typing = false;
-                const r = { id: Date.now() + 1, from: "them", text: REPLIES[Math.floor(Math.random() * REPLIES.length)], time: Date.now(), status: "read" };
-                messages[id].push(r);
-                conv.last = r.text; conv.time = r.time;
-                if (store.selectedId === id) {
-                    appendMessage(r, true);
-                    scrollBottom(true);
-                } else {
-                    conv.unread++;
-                }
-                UI.refreshRows();
-            }, 1200);
-        }
-
-        box.on("submit", send);
-        byId("send").on("press", send);
-        search.on("input", (e) => { store.search = search.value; layoutList(); });
-
-        watch(() => store.typing, () => {
-            typingRow.style.height = store.typing ? 34 : 0;
-            typingRow.requestPaint();
-            refreshHeader();
-            if (store.typing) scrollBottom(true);
-        });
-
-        openConversation(0);
-        refreshHeader();
-        UI.refreshRows();
-        UI.focus(box);
-    </script>
 </application>

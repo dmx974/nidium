@@ -14,8 +14,9 @@ bin\nidium.exe demos\starters\messenger\index.nml
 
 ## Files
 
-- `index.nml`: the layout (NSS) and the logic (selection, sending, search, scrolling).
-- `parley.js`: the data (a `reactive()` store, generated conversations and messages) and three components defined in an `<assets>` script: `ui-parley-row` (a conversation), `ui-parley-msg` (a bubble or a day separator, measured from its wrapped text) and `ui-parley-typing`.
+- `index.nml`: NML 2: a `<script setup>` of a few lines (scroll bookkeeping, `send()`), the layout with `n-for` over `chats.filtered` and `chats.items`, `n-model` on the search and the draft, `{{ }}` in the header.
+- `store.js`: `defineStore("parley")`: the generated conversations and messages, getters (`current`, `filtered`, `items` with the day separators, `statusText`) and actions (`select()`, `send()` with the fake reply).
+- `parley.js`: three components that paint themselves, fed by props: `ui-parley-row` (a conversation; emits `pick`), `ui-parley-msg` (a bubble or a day separator, measured from its wrapped text) and `ui-parley-typing`.
 
 ## Notes for your own app
 
