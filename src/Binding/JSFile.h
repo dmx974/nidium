@@ -82,6 +82,7 @@ protected:
 
     NIDIUM_DECL_JSCALL_STATIC(read);
     NIDIUM_DECL_JSCALL_STATIC(readSync);
+    NIDIUM_DECL_JSCALL_STATIC(statSync);
 
     NIDIUM_DECL_JSGETTER(filesize);
     NIDIUM_DECL_JSGETTER(filename);

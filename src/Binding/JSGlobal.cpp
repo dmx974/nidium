@@ -88,19 +88,53 @@ static int nidium_timerng_wrapper(void *arg)
 
 // {{{ Implementation
 
+/*
+    A script without file (inline in an NML) : no file name, and the
+    directory of the application
+*/
 bool JSGlobal::JSGetter___filename(JSContext *cx, JS::MutableHandleValue vp)
 {
     char *filename = JSUtils::CurrentJSCaller(cx);
-    vp.setString(JSUtils::NewString(cx, filename));
+    JSString *str  = JSUtils::NewString(cx, filename ? filename : "");
+
     free(filename);
+
+    if (!str) {
+        return false;
+    }
+
+    vp.setString(str);
 
     return true;
 }
 
 bool JSGlobal::JSGetter___dirname(JSContext *cx, JS::MutableHandleValue vp)
 {
-    Path path(JSUtils::CurrentJSCaller(cx), false, true);
-    vp.setString(JSUtils::NewString(cx, path.dir()));
+    char *filename  = JSUtils::CurrentJSCaller(cx);
+    const char *dir = nullptr;
+    JSString *str;
+
+    if (filename) {
+        Path path(filename, false, true);
+
+        dir = path.dir();
+        if (!dir || !*dir) {
+            /* "inline" : a script of an NML */
+            dir = Path::GetCwd();
+        }
+        str = JSUtils::NewString(cx, dir ? dir : "");
+    } else {
+        dir = Path::GetCwd();
+        str = JSUtils::NewString(cx, dir ? dir : "");
+    }
+
+    free(filename);
+
+    if (!str) {
+        return false;
+    }
+
+    vp.setString(str);
 
     return true;
 }

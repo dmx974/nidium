@@ -343,3 +343,30 @@ Tests.registerAsync("fs.readDir (many)", function(next) {
     }
 }, 2000);
 // }}}
+
+Tests.register("File.statSync", function() {
+    var st = File.statSync("File/doesexists/simplefile.txt");
+    Assert.equal(st.size, 9, "size");
+    Assert.strictEqual(st.isFile, true, "a file");
+    Assert.strictEqual(st.isDir, false, "not a directory");
+    Assert.ok(st.mtime > 0, "mtime");
+    Assert.strictEqual(File.statSync("File/doesexists").isDir, true, "a directory");
+    Assert.strictEqual(File.statSync("File/doesnotexist.txt"), null, "missing");
+
+    // Written again : another mtime
+    var f = new File("File/stat_test.txt");
+    f.openSync("w+");
+    f.writeSync("a");
+    f.closeSync();
+    var before = File.statSync("File/stat_test.txt").mtime;
+    var t = Date.now();
+    while (Date.now() - t < 30) {}
+    f = new File("File/stat_test.txt");
+    f.openSync("w+");
+    f.writeSync("ab");
+    f.closeSync();
+    var after = File.statSync("File/stat_test.txt");
+    new File("File/stat_test.txt").rm();
+    Assert.equal(after.size, 2, "new size");
+    Assert.ok(after.mtime > before, "mtime changed : " + before + " " + after.mtime);
+});

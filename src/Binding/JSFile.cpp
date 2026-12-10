@@ -15,6 +15,8 @@
 #include <fcntl.h>
 #include <sys/types.h>
 #include <sys/stat.h>
+#include <chrono>
+#include <filesystem>
 #include <ape_netlib.h>
 #include "Binding/JSApi.h"
 
@@ -576,6 +578,64 @@ bool JSFile::JSStatic_readSync(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
+/*
+    File.statSync(path) : { size, mtime, isDir, isFile } of a file of the
+    disk, or null (no such file, or a scheme that isn't a file). |mtime|
+    is in milliseconds and changes when the file is written : compare it
+    between two calls, its origin depends on the system.
+*/
+bool JSFile::JSStatic_statSync(JSContext *cx, JS::CallArgs &args)
+{
+    JS::RootedString filename(cx);
+
+    if (!ConvertArgs(cx, args, 1, &filename)) {
+        return false;
+    }
+
+    JSAutoByteString cfilename(cx, filename);
+    Path path(cfilename.ptr());
+    const char *file = path.path();
+
+    args.rval().setNull();
+
+    if (!file || !path.GetScheme()->AllowSyncStream()) {
+        return true;
+    }
+
+    if (strncmp(file, "file://", 7) == 0) {
+        file += 7;
+    }
+
+    namespace fs = std::filesystem;
+    std::error_code err;
+    fs::path fspath(file);
+    fs::file_status status = fs::status(fspath, err);
+
+    if (err || !fs::exists(status)) {
+        return true;
+    }
+
+    bool isDir    = fs::is_directory(status);
+    double size   = isDir ? 0 : static_cast<double>(fs::file_size(fspath, err));
+    auto written  = fs::last_write_time(fspath, err);
+    double mtime  = err ? 0 : static_cast<double>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(written.time_since_epoch()).count());
+
+    JS::RootedObject stat(cx, JS_NewPlainObject(cx));
+    JS::RootedValue dirValue(cx, JS::BooleanValue(isDir));
+    JS::RootedValue fileValue(cx, JS::BooleanValue(fs::is_regular_file(status)));
+
+    if (!stat || !JS_DefineProperty(cx, stat, "size", size, JSPROP_ENUMERATE)
+        || !JS_DefineProperty(cx, stat, "mtime", mtime, JSPROP_ENUMERATE)
+        || !JS_DefineProperty(cx, stat, "isDir", dirValue, JSPROP_ENUMERATE)
+        || !JS_DefineProperty(cx, stat, "isFile", fileValue, JSPROP_ENUMERATE)) {
+        return false;
+    }
+
+    args.rval().setObject(*stat);
+
+    return true;
+}
 
 // }}}
 // {{{ Sync implementation
@@ -827,6 +887,7 @@ JSFunctionSpec *JSFile::ListStaticMethods()
     static JSFunctionSpec funcs[] = {
         CLASSMAPPER_FN_STATIC(JSFile, read, 2),
         CLASSMAPPER_FN_STATIC(JSFile, readSync, 1),
+        CLASSMAPPER_FN_STATIC(JSFile, statSync, 1),
         JS_FS_END
     };
 
