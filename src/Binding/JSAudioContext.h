@@ -96,6 +96,9 @@ protected:
     NIDIUM_DECL_JSGETTER(channels);
     NIDIUM_DECL_JSGETTER(sampleRate);
     NIDIUM_DECL_JSGETTER(latency);
+    NIDIUM_DECL_JSGETTER(currentTime);
+    NIDIUM_DECL_JSGETTER(cpuLoad);
+    NIDIUM_DECL_JSGETTER(cpuPeak);
     NIDIUM_DECL_JSGETTER(underruns);
 
 private:

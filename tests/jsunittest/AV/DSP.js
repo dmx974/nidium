@@ -1,0 +1,398 @@
+/*
+   Copyright 2016 Nidium Inc. All rights reserved.
+   Use of this source code is governed by a MIT license
+   that can be found in the LICENSE file.
+*/
+
+/*
+    The native DSP nodes, by numbers : null tests (bypassed, or mixed at 0,
+    a node gives its input exactly), frequency responses measured on the
+    impulse response, levels, sample accurate automation.
+
+    A source plays a signal on 2 channels, "in" captures it before the node,
+    "out" after it, both send their blocks to the main thread.
+*/
+var dspCtx = null;
+
+function dspSetup() {
+    dspCtx = Audio.getContext();
+    dspCtx.volume = 0;
+    return dspCtx;
+}
+
+/* kind : "impulse", "sine", "noise" (the same on each run), "dc" */
+function dspSignal(kind, freq, amp) {
+    var source = dspCtx.createNode("custom-source", 0, 2);
+    source.assignProcessor(function(frames, scope) {
+        var kind = this.get("kind"), freq = this.get("freq"), amp = this.get("amp");
+        var l = frames.data[0], r = frames.data[1];
+        this.n = this.n || 0;
+        this.seed = this.seed || 12345;
+        var sr = this.get("sr");
+        for (var i = 0; i < l.length; i++, this.n++) {
+            var v = 0;
+            if (kind == "impulse") {
+                v = this.n == 0 ? amp : 0;
+            } else if (kind == "sine") {
+                v = amp * Math.sin(2 * Math.PI * freq * this.n / sr);
+            } else if (kind == "noise") {
+                this.seed = (this.seed * 1103515245 + 12345) & 0x7fffffff;
+                v = amp * (this.seed / 0x40000000 - 1);
+            } else {
+                v = amp;
+            }
+            l[i] = v;
+            r[i] = v;
+        }
+    });
+    source.set("kind", kind);
+    source.set("freq", freq || 1000);
+    source.set("amp", amp === undefined ? 1 : amp);
+    source.set("sr", dspCtx.sampleRate);
+    return source;
+}
+
+/* Passes through, sends a copy of its first |count| blocks (both channels) */
+function dspProbe(count) {
+    var probe = dspCtx.createNode("custom", 2, 2);
+    probe.assignProcessor(function(frames, scope) {
+        this.blocks = this.blocks || 0;
+        if (this.blocks++ < this.get("count")) {
+            this.send({ l: Array.from(frames.data[0]), r: Array.from(frames.data[1]) });
+        }
+    });
+    probe.set("count", count);
+    return probe;
+}
+
+/*
+    source -> in -> node -> out -> target. Calls done(input, output) with the
+    captured samples ({ l: [], r: [] }) once |blocks| blocks arrived, then
+    disconnects everything. |before(node)| runs before the source plays.
+*/
+function dspRun(source, node, blocks, done, before) {
+    var target = dspCtx.createNode("target", 2, 0);
+    var pin = dspProbe(blocks), pout = dspProbe(blocks);
+    var wires = [
+        [source.output[0], pin.input[0]], [source.output[1], pin.input[1]],
+        [pin.output[0], node.input[0]], [pin.output[1], node.input[node.input.length > 1 ? 1 : 0]],
+        [node.output[0], pout.input[0]], [node.output[node.output.length > 1 ? 1 : 0], pout.input[1]],
+        [pout.output[0], target.input[0]], [pout.output[1], target.input[1]]
+    ];
+    if (node.input.length == 1) {
+        wires.splice(3, 1);
+    }
+    wires.forEach(function(w) { dspCtx.connect(w[0], w[1]); });
+
+    var got = { in: { l: [], r: [] }, out: { l: [], r: [] } }, n = { in: 0, out: 0 };
+    function collect(probe, key) {
+        probe.addEventListener("message", function(ev) {
+            Array.prototype.push.apply(got[key].l, ev.data.l);
+            Array.prototype.push.apply(got[key].r, ev.data.r);
+            if (++n[key] == blocks) {
+                probe.removeEventListener("message");
+            }
+            if (n.in >= blocks && n.out >= blocks) {
+                source.stop();
+                wires.forEach(function(w) { dspCtx.disconnect(w[0], w[1]); });
+                done(got.in, got.out);
+            }
+        });
+    }
+    collect(pin, "in");
+    collect(pout, "out");
+    if (before) before(node);
+    source.play();
+}
+
+/* Gain of the response |h| at |freq| Hz, in dB (a DFT at one frequency) */
+function dspGainAt(h, freq) {
+    var re = 0, im = 0, w = 2 * Math.PI * freq / dspCtx.sampleRate;
+    for (var i = 0; i < h.length; i++) {
+        re += h[i] * Math.cos(w * i);
+        im -= h[i] * Math.sin(w * i);
+    }
+    return 10 * Math.log10(re * re + im * im);
+}
+
+function dspPeak(a, from) {
+    var p = 0;
+    for (var i = from || 0; i < a.length; i++) p = Math.max(p, Math.abs(a[i]));
+    return p;
+}
+
+function dspClose(a, b, tol, what) {
+    Assert(Math.abs(a - b) <= tol, what + " : " + a.toFixed(3) + ", expected " + b + " ± " + tol);
+}
+
+/* The response starts where the impulse does */
+function dspImpulseResponse(input, output, len) {
+    var start = input.l.indexOf(1);
+    Assert(start >= 0, "No impulse in the input");
+    return output.l.slice(start, start + len);
+}
+
+Tests.register("DSP createNode : every type, its parameters", function() {
+    var ctx = dspSetup();
+    ["eq", "filter", "ladder", "compressor", "limiter", "chorus", "flanger", "ensemble",
+     "phaser", "convolver", "analyser"].forEach(function(type) {
+        var node = ctx.createNode(type, 2, 2);
+        Assert(node instanceof AudioNodeDSP, type);
+        Assert.equal(node.type, type);
+        var params = node.params();
+        Assert(params.length >= 1 && params[0].name == "bypass", type + " has parameters");
+    });
+    var reverb = ctx.createNode("fdn-reverb", 2, 2);
+    Assert.equal(reverb.type, "fdn-reverb");
+    var threw = false;
+    try {
+        ctx.createNode("eq", 2, 3);
+    } catch (e) {
+        threw = true;
+    }
+    Assert(threw, "eq with 2 inputs and 3 outputs");
+    threw = false;
+    try {
+        ctx.createNode("eq", 2, 2).set("nothing", 1);
+    } catch (e) {
+        threw = true;
+    }
+    Assert(threw, "an unknown parameter");
+});
+
+/* Bypassed, or at mix 0 : the input, exactly */
+["eq", "filter", "ladder", "compressor", "chorus", "flanger", "phaser", "fdn-reverb"].forEach(function(type) {
+    Tests.registerAsync("DSP null test : " + type, function(next) {
+        dspSetup();
+        var node = dspCtx.createNode(type, 2, 2);
+        dspRun(dspSignal("noise", 0, 0.5), node, 20, function(input, output) {
+            var bypassed = 0;
+            for (var i = 0; i < input.l.length; i++) {
+                bypassed = Math.max(bypassed, Math.abs(input.l[i] - output.l[i]), Math.abs(input.r[i] - output.r[i]));
+            }
+            Assert.equal(bypassed, 0, type + " bypassed changes the signal");
+            next();
+        }, function(node) {
+            node.set("bypass", 1);
+        });
+    }, 5000);
+});
+
+["chorus", "flanger", "phaser", "fdn-reverb", "filter"].forEach(function(type) {
+    Tests.registerAsync("DSP mix 0 : " + type, function(next) {
+        dspSetup();
+        var node = dspCtx.createNode(type, 2, 2);
+        dspRun(dspSignal("noise", 0, 0.5), node, 20, function(input, output) {
+            var diff = 0;
+            for (var i = 0; i < input.l.length; i++) {
+                diff = Math.max(diff, Math.abs(input.l[i] - output.l[i]));
+            }
+            Assert.equal(diff, 0, type + " at mix 0 changes the signal");
+            next();
+        }, function(node) {
+            node.set("mix", 0);
+        });
+    }, 5000);
+});
+
+Tests.registerAsync("DSP eq : a bell of +12 dB at 1 kHz", function(next) {
+    dspSetup();
+    var eq = dspCtx.createNode("eq", 2, 2);
+    dspRun(dspSignal("impulse"), eq, 30, function(input, output) {
+        var h = dspImpulseResponse(input, output, 8192);
+        dspClose(dspGainAt(h, 1000), 12, 0.1, "Gain at 1 kHz");
+        dspClose(dspGainAt(h, 100), 0, 0.3, "Gain at 100 Hz");
+        dspClose(dspGainAt(h, 10000), 0, 0.3, "Gain at 10 kHz");
+        /* Q = 1 : the bandwidth of the bell, +6 dB about half an octave away */
+        var g = dspGainAt(h, 1000 * Math.pow(2, 0.5));
+        Assert(g > 3 && g < 9, "Gain half an octave above : " + g.toFixed(2));
+        next();
+    }, function(eq) {
+        eq.set({ "b3.on": 1, "b3.type": "bell", "b3.freq": 1000, "b3.gain": 12, "b3.q": 1 });
+    });
+}, 5000);
+
+Tests.registerAsync("DSP eq : shelves", function(next) {
+    dspSetup();
+    var eq = dspCtx.createNode("eq", 2, 2);
+    dspRun(dspSignal("impulse"), eq, 30, function(input, output) {
+        var h = dspImpulseResponse(input, output, 8192);
+        dspClose(dspGainAt(h, 30), -6, 0.3, "Low shelf, far under");
+        dspClose(dspGainAt(h, 18000), 6, 0.3, "High shelf, far over");
+        dspClose(dspGainAt(h, 1500), 0, 0.3, "Between");
+        next();
+    }, function(eq) {
+        eq.set({ "b0.on": 1, "b0.freq": 120, "b0.gain": -6, "b7.on": 1, "b7.freq": 6000, "b7.gain": 6 });
+    });
+}, 5000);
+
+Tests.registerAsync("DSP filter : low pass 12 and 24 dB/octave", function(next) {
+    dspSetup();
+    var f = dspCtx.createNode("filter", 2, 2);
+    dspRun(dspSignal("impulse"), f, 30, function(input, output) {
+        var h = dspImpulseResponse(input, output, 8192);
+        dspClose(dspGainAt(h, 100), 0, 0.1, "Pass band");
+        /* Two butterworth sections at 1 kHz : -6 dB at the cutoff, -48 dB two octaves over */
+        dspClose(dspGainAt(h, 1000), -6.02, 0.2, "At the cutoff");
+        dspClose(dspGainAt(h, 4000), -48.5, 1.5, "Two octaves over");
+        next();
+    }, function(f) {
+        f.set({ type: "lowpass", freq: 1000, q: 0.7071, slope: 2 });
+    });
+}, 5000);
+
+Tests.registerAsync("DSP compressor : 4:1 over -18 dB", function(next) {
+    dspSetup();
+    var comp = dspCtx.createNode("compressor", 2, 2);
+    dspRun(dspSignal("sine", 1000, 0.5), comp, 60, function(input, output) {
+        /* -6 dBFS in : 12 dB over, 9 dB of reduction, -15 dBFS out */
+        var tail = output.l.slice(output.l.length - 4800);
+        var out = 20 * Math.log10(dspPeak(tail));
+        dspClose(out, -15, 1.2, "Output level");
+        dspClose(comp.meter("reduction"), 9, 1.2, "Reduction meter");
+        next();
+    }, function(comp) {
+        comp.set({ threshold: -18, ratio: 4, knee: 0, attack: 1, release: 200 });
+    });
+}, 5000);
+
+Tests.registerAsync("DSP limiter : nothing over the ceiling", function(next) {
+    dspSetup();
+    var lim = dspCtx.createNode("limiter", 2, 2);
+    dspRun(dspSignal("sine", 220, 2), lim, 40, function(input, output) {
+        var ceiling = Math.pow(10, -1 / 20);
+        var peak = Math.max(dspPeak(output.l), dspPeak(output.r));
+        Assert(peak <= ceiling + 1e-6, "Over the ceiling : " + peak);
+        var tail = output.l.slice(output.l.length - 4800);
+        dspClose(20 * Math.log10(dspPeak(tail)), -1, 0.3, "Level held at the ceiling");
+        next();
+    }, function(lim) {
+        lim.set({ threshold: -1, lookahead: 5, release: 50 });
+    });
+}, 5000);
+
+Tests.registerAsync("DSP convolver : the impulse response is the impulse", function(next) {
+    dspSetup();
+    var conv = dspCtx.createNode("convolver", 2, 2);
+    var block = dspCtx.bufferSize;
+    /* Taps across 3 partitions */
+    var ir = new Float32Array(block * 2 + 300);
+    var taps = [[0, 0.25], [block + 17, -0.5], [block * 2 + 299, 0.125]];
+    taps.forEach(function(t) { ir[t[0]] = t[1]; });
+    dspRun(dspSignal("impulse"), conv, 12, function(input, output) {
+        var h = dspImpulseResponse(input, output, ir.length + 100);
+        var err = 0;
+        for (var i = 0; i < h.length; i++) {
+            err = Math.max(err, Math.abs(h[i] - (i < ir.length ? ir[i] : 0)));
+        }
+        Assert(err < 1e-5, "The response differs from the impulse by " + err);
+        next();
+    }, function(conv) {
+        conv.setImpulse([ir, ir]);
+    });
+}, 5000);
+
+Tests.registerAsync("DSP reverb : decays as its RT60, stereo", function(next) {
+    dspSetup();
+    var rev = dspCtx.createNode("fdn-reverb", 2, 2);
+    var sr = dspCtx.sampleRate;
+    dspRun(dspSignal("impulse"), rev, Math.ceil(sr * 1.6 / dspCtx.bufferSize), function(input, output) {
+        var start = input.l.indexOf(1);
+        function energy(from, to) {
+            var e = 0;
+            for (var i = start + from; i < start + to; i++) e += output.l[i] * output.l[i];
+            return e;
+        }
+        /* Decay between two windows of 100 ms, 0.5 s apart : -30 dB for an RT60 of 1 s */
+        var w = Math.round(sr * 0.1);
+        var d = 10 * Math.log10(energy(Math.round(sr * 0.9), Math.round(sr * 0.9) + w) / energy(Math.round(sr * 0.4), Math.round(sr * 0.4) + w));
+        dspClose(d, -30, 4, "Decay over 0.5 s");
+        var lr = 0, ll = 0, rr = 0;
+        for (var i = start; i < output.l.length; i++) {
+            lr += output.l[i] * output.r[i];
+            ll += output.l[i] * output.l[i];
+            rr += output.r[i] * output.r[i];
+        }
+        Assert(Math.abs(lr / Math.sqrt(ll * rr)) < 0.5, "Left and right are too alike");
+        Assert(isFinite(ll) && ll > 0, "No tail");
+        next();
+    }, function(rev) {
+        rev.set({ decay: 1, mix: 1, predelay: 0, damping: 20000, modulation: 0 });
+    });
+}, 8000);
+
+Tests.registerAsync("DSP analyser : levels, loudness, spectrum", function(next) {
+    dspSetup();
+    var an = dspCtx.createNode("analyser", 2, 2);
+    var blocks = Math.ceil(dspCtx.sampleRate * 0.8 / dspCtx.bufferSize);
+    dspRun(dspSignal("sine", 1000, 0.5), an, blocks, function(input, output) {
+        var m = an.meters;
+        dspClose(m.peak, -6.02, 0.1, "Peak");
+        dspClose(m.rms, -9.03, 0.1, "RMS");
+        dspClose(m.correlation, 1, 0.001, "Correlation");
+        /* BS.1770 : a 1 kHz sine at -6 dBFS on 2 channels reads -6 LUFS */
+        dspClose(m.lufsM, -6.0, 0.3, "Momentary loudness");
+
+        var spectrum = new Float32Array(4096);
+        Assert(an.getSpectrum(spectrum), "getSpectrum");
+        var best = 0;
+        for (var k = 1; k < spectrum.length; k++) if (spectrum[k] > spectrum[best]) best = k;
+        var freq = best * dspCtx.sampleRate / (spectrum.length * 2);
+        dspClose(freq, 1000, dspCtx.sampleRate / (spectrum.length * 2), "Frequency of the peak");
+        dspClose(spectrum[best], -6.02, 1, "Level of the peak");
+        Assert(spectrum[Math.round(best * 3)] < -80, "Leakage far from the peak : " + spectrum[Math.round(best * 3)]);
+
+        var scope = new Float32Array(512);
+        Assert(an.getScope(scope, 0, true), "getScope");
+        Assert(scope[0] >= 0 && scope[0] < 0.1 && scope[1] > scope[0], "The scope starts at a rising zero crossing");
+        next();
+    });
+}, 5000);
+
+Tests.registerAsync("DSP automation : sample accurate", function(next) {
+    dspSetup();
+    var eq = dspCtx.createNode("eq", 2, 2);
+    var sr = dspCtx.sampleRate;
+    dspRun(dspSignal("dc", 0, 1), eq, 40, function(input, output) {
+        /* -6.0206 dB from t to t + 0.01 s : exactly round(0.01 * sr) samples at 0.5 */
+        var low = 0, first = -1;
+        for (var i = 0; i < output.l.length; i++) {
+            if (Math.abs(output.l[i] - 0.5) < 1e-4) {
+                if (first < 0) first = i;
+                low++;
+            }
+        }
+        Assert(first > 0, "The step never came");
+        Assert.equal(low, Math.round(0.01 * sr), "Samples at the low value");
+        Assert(Math.abs(output.l[first - 1] - 1) < 1e-4, "The value before the step");
+        next();
+    }, function(eq) {
+        /* Not on a block boundary */
+        var t = dspCtx.currentTime + 0.1 + 37 / sr;
+        eq.setAt("output", 20 * Math.log10(0.5), t);
+        eq.setAt("output", 0, t + 0.01);
+    });
+}, 5000);
+
+Tests.registerAsync("DSP automation : a linear ramp", function(next) {
+    dspSetup();
+    var eq = dspCtx.createNode("eq", 2, 2);
+    var sr = dspCtx.sampleRate;
+    var dbLow = -20;
+    dspRun(dspSignal("dc", 0, 1), eq, 40, function(input, output) {
+        /* The gain in dB goes down linearly : the differences of dB are constant */
+        var db = output.l.map(function(v) { return 20 * Math.log10(v); });
+        var start = db.findIndex(function(v) { return v < -0.001; });
+        var end = db.findIndex(function(v) { return v <= dbLow + 0.001; });
+        Assert(start > 0 && end > start, "No ramp : " + start + ", " + end);
+        dspClose(end - start + 1, Math.round(0.05 * sr), 2, "Length of the ramp");
+        var step = (db[end] - db[start - 1]) / (end - start + 1);
+        for (var i = start; i <= end; i++) {
+            Assert(Math.abs(db[i] - db[i - 1] - step) < 1e-3, "Not linear at " + i);
+        }
+        next();
+    }, function(eq) {
+        var t = dspCtx.currentTime + 0.1;
+        eq.rampTo("output", dbLow, t + 0.05, t);
+    });
+}, 5000);

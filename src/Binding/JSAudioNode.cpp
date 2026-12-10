@@ -171,6 +171,7 @@ JSFunctionSpec *JSAudioNodeSource::ListMethods()
 
 // {{{ JSAudioNodeCustomBase
 JSAudioNodeCustomBase::JSAudioNodeCustomBase()
+    : m_MIDI(std::make_shared<AV::MIDIQueue>())
 {
     NIDIUM_PTHREAD_VAR_INIT(&m_ShutdownWait);
     JSAudioContext *audioContext = JSAudioContext::GetContext();
@@ -290,6 +291,7 @@ void JSAudioNodeCustomBase::Processor(const struct NodeEvent *ev)
                                  audioContext->m_Audio->m_OutputParameters);
 
     JS::RootedObject obj(cx, buffers->getJSObject());
+    jsNode->defineMIDI(cx, obj);
     JS::RootedObject threadedNodeObj(cx, jsNode->m_ThreadedNode->getJSObject());
     JS::RootedValue rval(cx);
     JS::RootedValueArray<2> params(cx);
@@ -308,6 +310,64 @@ void JSAudioNodeCustomBase::Processor(const struct NodeEvent *ev)
 
         memcpy(ev->data[i], data, buffers->getSize());
     }
+}
+
+void JSAudioNodeCustomBase::defineMIDI(JSContext *cx, JS::HandleObject frames)
+{
+    Audio *audio        = m_Node->m_Audio;
+    const double sr     = audio->m_OutputParameters->m_SampleRate;
+    const int n         = audio->m_OutputParameters->m_FramesPerBuffer;
+    const int64_t start = audio->getSampleTime();
+    int latency         = m_MIDILatency.load();
+    if (latency < 0) {
+        latency = n + static_cast<int>(sr * 0.01);
+    }
+
+    AV::MIDIMessage msg;
+    while (m_MIDIPendingCount < kMIDIPending && m_MIDI->pop(&msg)) {
+        m_MIDIPending[m_MIDIPendingCount++] = msg;
+    }
+
+    JS::RootedObject list(cx, JS::NewArrayObject(cx, 0));
+    if (!list) {
+        return;
+    }
+    int keep = 0, count = 0;
+    for (int i = 0; i < m_MIDIPendingCount; i++) {
+        const AV::MIDIMessage &m = m_MIDIPending[i];
+        const double at          = audio->sampleTimeAt(m.time);
+        const int64_t pos        = at < 0 ? start : llround(at) + latency;
+        int64_t offset           = pos - start;
+        if (offset >= n) {
+            /* For a block to come */
+            m_MIDIPending[keep++] = m;
+            continue;
+        }
+        if (offset < 0) {
+            offset = 0;
+        }
+        JS::RootedObject ev(cx, JS_NewPlainObject(cx));
+        JS::RootedObject data(cx, JS::NewArrayObject(cx, m.size));
+        if (!ev || !data) {
+            continue;
+        }
+        for (int b = 0; b < m.size; b++) {
+            JS_DefineElement(cx, data, b, m.data[b], JSPROP_ENUMERATE);
+        }
+        JS::RootedValue v(cx, JS::ObjectValue(*data));
+        JS_SetProperty(cx, ev, "data", v);
+        v.setInt32(static_cast<int32_t>(offset));
+        JS_SetProperty(cx, ev, "offset", v);
+        v.setNumber(static_cast<double>(start + offset) / sr);
+        JS_SetProperty(cx, ev, "time", v);
+        JS_DefineElement(cx, list, count++, ev, JSPROP_ENUMERATE);
+    }
+    m_MIDIPendingCount = keep;
+
+    JS::RootedValue v(cx, JS::ObjectValue(*list));
+    JS_DefineProperty(cx, frames, "midi", v, JSPROP_ENUMERATE);
+    v.setNumber(static_cast<double>(start) / sr);
+    JS_DefineProperty(cx, frames, "time", v, JSPROP_ENUMERATE);
 }
 
 void JSAudioNodeCustomBase::OnAssignInit(AudioNode *n, void *custom)

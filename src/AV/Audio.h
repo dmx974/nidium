@@ -136,6 +136,45 @@ public:
         A wire, a node or a source was added or removed : the order of the
         nodes is computed again before the next round. With the queue locked.
     */
+    /*
+        The time of the graph, in samples : the first sample of the block the
+        next round computes (of the one being computed, on the audio thread).
+        The timed events of the DSP nodes use it.
+    */
+    /*
+        The time the graph takes to compute a block, as a fraction of the
+        duration of the block : its average (over about 20 blocks), and its
+        peak (which decays by 0.1 % per block).
+    */
+    float getLoad() const
+    {
+        return m_Load.load(std::memory_order_relaxed);
+    }
+    float getPeakLoad() const
+    {
+        return m_PeakLoad.load(std::memory_order_relaxed);
+    }
+
+    /*
+        The sample of the graph that corresponds to |wall|, a time of
+        MIDIClock::Now() (seconds) : the time the graph computes it, from a
+        line that follows the rounds (each one pulls it by 2 %, so the bursts
+        of the device are averaged). -1 before the first round.
+    */
+    double sampleTimeAt(double wall) const
+    {
+        double origin = m_ClockOrigin.load(std::memory_order_relaxed);
+        if (origin == 0) {
+            return -1;
+        }
+        return (wall - origin) * m_OutputParameters->m_SampleRate;
+    }
+
+    int64_t getSampleTime() const
+    {
+        return m_SampleTime.load(std::memory_order_acquire);
+    }
+
     void graphChanged()
     {
         m_GraphChanged = true;
@@ -177,6 +216,11 @@ private:
     unsigned int m_QueueFrames = 0;
     double m_OutputLatency     = 0;
     std::atomic<uint32_t> m_Underruns{ 0 };
+    std::atomic<int64_t> m_SampleTime{ 0 };
+    std::atomic<float> m_Load{ 0 };
+    /* MIDIClock::Now() of the sample 0 of the graph, see sampleTimeAt() */
+    std::atomic<double> m_ClockOrigin{ 0 };
+    std::atomic<float> m_PeakLoad{ 0 };
     bool m_LastCallbackFull = false;
     bool m_SharedMsgFlush;
     bool m_ThreadShutdown;

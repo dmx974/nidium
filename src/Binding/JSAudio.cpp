@@ -6,6 +6,8 @@
 #include "Frontend/Context.h"
 #include "Binding/JSAudio.h"
 #include "Binding/JSAudioNode.h"
+#include "Binding/JSAudioNodeDSP.h"
+#include "Binding/JSMIDI.h"
 
 using namespace Nidium::AV;
 
@@ -42,6 +44,9 @@ void JSAudio::RegisterAllObjects(JSContext *cx)
     JSAudioNodeCustomSource::RegisterObject(cx);
     JSAudioNodeSource::RegisterObject(cx);
     JSAudioNodeTarget::RegisterObject(cx);
+    JSAudioNodeDSP::RegisterObject(cx);
+    JSMIDI::RegisterObject(cx);
+    JSMIDIInput::RegisterObject(cx);
 }
 
 bool JSAudio::JS_getContext(JSContext *cx, JS::CallArgs &args)

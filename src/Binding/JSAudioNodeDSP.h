@@ -1,0 +1,70 @@
+/*
+   Copyright 2016 Nidium Inc. All rights reserved.
+   Use of this source code is governed by a MIT license
+   that can be found in the LICENSE file.
+*/
+#ifndef binding_jsaudionodedsp_h__
+#define binding_jsaudionodedsp_h__
+
+#include "Binding/JSAudioNode.h"
+#include "AV/dsp/DSPNode.h"
+
+namespace Nidium {
+namespace Binding {
+
+/*
+    The native DSP nodes (AV::AudioNodeDSP) : "eq", "filter", "ladder",
+    "compressor", "limiter", "chorus", "flanger", "ensemble", "phaser",
+    "fdn-reverb", "convolver", "analyser". See docs/en/guide/media/audio.md.
+*/
+class JSAudioNodeDSP : public ClassMapper<JSAudioNodeDSP>, public JSAudioNode
+{
+public:
+    static void RegisterObject(JSContext *cx);
+    static JSFunctionSpec *ListMethods();
+    static JSPropertySpec *ListProperties();
+
+    /* Takes |node| */
+    JSAudioNodeDSP(JSContext *cx, AV::AudioNodeDSP *node);
+    virtual ~JSAudioNodeDSP()
+    {
+    }
+
+    /* "eq"... is a type of DSP node */
+    static bool IsType(const char *type);
+
+protected:
+    NIDIUM_DECL_JSCALL(set);
+    NIDIUM_DECL_JSCALL(setAt);
+    NIDIUM_DECL_JSCALL(rampTo);
+    NIDIUM_DECL_JSCALL(cancel);
+    NIDIUM_DECL_JSCALL(get);
+    NIDIUM_DECL_JSCALL(params);
+    NIDIUM_DECL_JSCALL(meter);
+    NIDIUM_DECL_JSCALL(setImpulse);
+    NIDIUM_DECL_JSCALL(getSpectrum);
+    NIDIUM_DECL_JSCALL(getScope);
+    NIDIUM_DECL_JSCALL(resetLoudness);
+
+    NIDIUM_DECL_JSGETTER(type);
+    NIDIUM_DECL_JSGETTER(meters);
+
+private:
+    AV::AudioNodeDSP *dsp() const
+    {
+        return static_cast<AV::AudioNodeDSP *>(m_Node);
+    }
+    /* The parameter |name|, or an exception */
+    int param(JSContext *cx, JS::HandleValue name);
+    /* A number, or the name of a filter type for the "type" parameters */
+    bool value(JSContext *cx, int param, JS::HandleValue v, float *out);
+    bool event(JSContext *cx, JS::CallArgs &args, AV::AudioNodeDSP::EventType type);
+
+    /* The last value given to each parameter (the main thread's view) */
+    float m_Values[AV::AudioNodeDSP::kMaxParams];
+};
+
+} // namespace Binding
+} // namespace Nidium
+
+#endif

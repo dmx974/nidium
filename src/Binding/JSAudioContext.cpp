@@ -5,6 +5,7 @@
 */
 #include "Binding/JSAudioContext.h"
 #include "Binding/JSAudioNode.h"
+#include "Binding/JSAudioNodeDSP.h"
 #include "Binding/JSConsole.h"
 
 #include "Core/Utils.h"
@@ -168,6 +169,12 @@ bool JSAudioContext::JS_createNode(JSContext *cx, JS::CallArgs &args)
                 = new JSAudioNodeStereoEnhancer(cx, in, out);
             node    = tmp;
             nodeObj = tmp->getJSObject();
+        } else if (JSAudioNodeDSP::IsType(cname.ptr())) {
+            AV::AudioNodeDSP *dsp
+                = AV::AudioNodeDSP::Create(cname.ptr(), in, out, m_Audio);
+            JSAudioNodeDSP *tmp = new JSAudioNodeDSP(cx, dsp);
+            node                = tmp;
+            nodeObj             = tmp->getJSObject();
         } else {
             JS_ReportErrorUTF8(cx, "Unknown node : %s\n", cname.ptr());
             return false;
@@ -352,6 +359,30 @@ bool JSAudioContext::JSGetter_sampleRate(JSContext *cx,
 }
 
 /* Seconds between a sample given to the graph and the time it's heard */
+/* The time the graph takes to compute a block, over the duration of a block */
+bool JSAudioContext::JSGetter_cpuLoad(JSContext *cx, JS::MutableHandleValue vp)
+{
+    vp.setNumber(m_Audio->getLoad());
+
+    return true;
+}
+
+bool JSAudioContext::JSGetter_cpuPeak(JSContext *cx, JS::MutableHandleValue vp)
+{
+    vp.setNumber(m_Audio->getPeakLoad());
+
+    return true;
+}
+
+/* The time of the graph in seconds : the start of the next block it computes */
+bool JSAudioContext::JSGetter_currentTime(JSContext *cx, JS::MutableHandleValue vp)
+{
+    vp.setNumber(static_cast<double>(m_Audio->getSampleTime())
+                 / m_Audio->m_OutputParameters->m_SampleRate);
+
+    return true;
+}
+
 bool JSAudioContext::JSGetter_latency(JSContext *cx, JS::MutableHandleValue vp)
 {
     vp.setNumber(m_Audio->getOutputLatency());
@@ -579,6 +610,9 @@ JSPropertySpec *JSAudioContext::ListProperties()
             CLASSMAPPER_PROP_G(JSAudioContext, channels),
             CLASSMAPPER_PROP_G(JSAudioContext, sampleRate),
             CLASSMAPPER_PROP_G(JSAudioContext, latency),
+            CLASSMAPPER_PROP_G(JSAudioContext, currentTime),
+            CLASSMAPPER_PROP_G(JSAudioContext, cpuLoad),
+            CLASSMAPPER_PROP_G(JSAudioContext, cpuPeak),
             CLASSMAPPER_PROP_G(JSAudioContext, underruns),
 
             JS_PS_END };

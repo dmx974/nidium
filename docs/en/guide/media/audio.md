@@ -58,11 +58,117 @@ dsp.connect(echo.output[0], fade.input[0]);           // fade: a gain of 0.5
 dsp.connect(fade.output[0], echo.input[0]);           // back: one buffer later
 ```
 
-A delay shorter than one buffer (a comb filter, a flanger) is done inside a custom node. The sound of a video is a source node too:
+A delay shorter than one buffer inside a loop (a comb filter) is done inside a custom node, or with the `flanger` node. The sound of a video is a source node too:
 `video.getAudioNode()`.
 
 Formats: MP3, AAC, Vorbis, Opus, FLAC, WAV and PCM, AC-3 and WMA, in MP3, Ogg, Matroska/WebM, MP4/MOV, WAV, FLAC,
 AVI and ASF files.
+
+## Native DSP nodes
+
+Effects and analysers written in C++ for the audio thread: they allocate nothing while they run, their parameters
+glide sample by sample, and their automation is sample accurate. Create them like the other nodes:
+
+```javascript
+const eq = dsp.createNode("eq", 2, 2);                 // stereo in, stereo out
+eq.set({ "b3.on": 1, "b3.type": "bell", "b3.freq": 1000, "b3.gain": 6, "b3.q": 1.2 });
+
+const comp = dsp.createNode("compressor", 4, 2);       // 2 inputs + 2 of sidechain
+comp.set({ threshold: -24, ratio: 4, attack: 5, release: 120 });
+console.log(comp.meter("reduction"));                  // dB, measured by the audio thread
+```
+
+| type | channels (in, out) | parameters (`set()`) | meters |
+|---|---|---|---|
+| `eq` | n, n (1 to 8) | 8 bands `b0` to `b7`: `.type`, `.freq`, `.q`, `.gain` (dB), `.on`; `output` (dB) | |
+| `filter` (`svf`, `biquad`) | n, n | `type`, `freq`, `q`, `gain` (dB), `slope` (1: 12 dB/octave, 2: 24), `mix` | |
+| `ladder` | n, n | `freq`, `resonance` (0 to 1, self-oscillates at 1), `drive`, `mix` | |
+| `compressor` | n, n or 2n, n | `threshold` (dB), `ratio`, `attack`, `release` (ms), `knee` (dB), `makeup` (dB), `lookahead` (ms, up to 20), `sidechain`, `mix` | `reduction` |
+| `limiter` | n, n or 2n, n | `threshold` (the ceiling, dB), `release` (ms), `lookahead` (ms), `makeup` (dB), `mix` | `reduction` |
+| `chorus`, `flanger`, `ensemble` | n, n | `rate` (Hz), `depth`, `delay` (ms), `voices` (1 to 4), `feedback`, `spread`, `mix` | |
+| `phaser` | n, n | `rate` (Hz), `depth`, `freq` (Hz), `stages` (2 to 12), `feedback`, `spread`, `mix` | |
+| `fdn-reverb` | 1 or 2, 2 | `decay` (RT60, s), `size` (0 to 1), `damping` (Hz), `predelay` (ms), `diffusion`, `modulation`, `width`, `mix` | |
+| `convolver` | n, n or 1, 2 | `mix`, `gain` (dB); the impulse: `setImpulse()` | |
+| `analyser` | n, n | | `peak`, `rms`, `peakL`, `peakR` (dBFS), `lufsM`, `lufsS`, `lufsI`, `correlation` |
+
+Filter types (`type`, `bN.type`): `"lowpass"`, `"highpass"`, `"bandpass"`, `"notch"`, `"peak"`, `"allpass"`, `"bell"`,
+`"lowshelf"`, `"highshelf"` (or their number, 0 to 8). The filters are the state variable filter of Andrew Simper
+(trapezoidal, zero delay feedback): stable however fast their frequency moves.
+
+Every node also has the parameter `bypass` (1: its input goes through untouched) and the meter `cpu`, the time it
+takes per block in microseconds. `node.params()` lists the parameters (`name`, `min`, `max`, `default`, `value`),
+`node.meters` gives all the meters at once.
+
+A compressor or a limiter created with twice as many inputs as outputs reads its level on the second half
+(`sidechain`: 1 by default then, 0 to use the signal itself). Its detector follows the loudest channel, so the
+channels keep their balance.
+
+### Automation
+
+`set()` glides to the value in 20 ms (from the next block), but before the node processed its first block the
+value is taken at once. The times are in seconds on `dsp.currentTime`, the time of the graph (the start of the next
+block it computes):
+
+```javascript
+const t = dsp.currentTime + 0.05;                       // a little ahead: the graph is computed in advance
+filter.setAt("freq", 200, t);                           // exactly at t
+filter.rampTo("freq", 4000, t + 0.5);                   // linear, from now (or from a 4th argument) to t + 0.5
+filter.cancel("freq");                                  // drops what wasn't applied yet
+filter.get("freq");                                     // the last value given
+```
+
+An event falls on its sample: the block is cut there. The coefficients of the filters follow every 16 samples
+(0.33 ms at 48 kHz), the gains and mixes every sample.
+
+### Convolution
+
+```javascript
+const conv = dsp.createNode("convolver", 2, 2);
+conv.setImpulse([left, right]);                         // Float32Arrays, or one for every channel
+```
+
+Uniformly partitioned, with partitions of one block: no latency added. The partitions are computed when
+`setImpulse()` is called (on the main thread), the audio thread takes them at its next block. A 3 s stereo impulse
+costs about 2 % of a core at 512 samples; the cost grows as the blocks get smaller.
+
+### Analyser
+
+The analyser passes its input through. It keeps its last 32768 samples, and the main thread reads them without
+locking anything:
+
+```javascript
+const an = dsp.createNode("analyser", 2, 2);
+const spectrum = new Float32Array(2048);                 // 2048 bins: an FFT of 4096 samples
+an.getSpectrum(spectrum, -1, 0.8);                       // dB, channel (-1: their mean), smoothing
+const scope = new Float32Array(1024);
+an.getScope(scope, 0, true);                             // the last samples, from a rising zero crossing
+const { peak, rms, lufsM, lufsS, lufsI } = an.meters;
+an.resetLoudness();                                      // the integrated loudness starts again
+```
+
+The spectrum uses a Blackman-Harris window and is scaled so that a sine of amplitude 1 reads 0 dB. The loudness
+follows ITU-R BS.1770 (K weighting, momentary 400 ms, short term 3 s, integrated with its two gates).
+
+### Cost
+
+Measured per node at 44.1 kHz and 512 samples (11.6 ms per block), stereo, on one core of the test machine:
+
+| type | µs per block | % of a block |
+|---|---|---|
+| `filter` | 5 | 0.04 |
+| `analyser` | 8 | 0.07 |
+| `compressor`, `limiter` | 13 | 0.11 |
+| `phaser` | 17 | 0.14 |
+| `ladder` | 24 | 0.2 |
+| `eq` (8 bands on) | 29 | 0.25 |
+| `flanger` | 29 | 0.25 |
+| `fdn-reverb` | 29 | 0.25 |
+| `chorus` (2 voices) | 41 | 0.35 |
+| `ensemble` | 69 | 0.6 |
+| `convolver` (3 s stereo) | 224 | 1.9 |
+
+`dsp.cpuLoad` is the time the whole graph takes per block over the duration of a block (averaged), `dsp.cpuPeak`
+its peak.
 
 ## Custom nodes
 
@@ -95,6 +201,39 @@ and writes its outputs in place. `this.send()` takes anything a structured clone
 function on the audio thread.
 
 Each call copies the buffers into new arrays: a few custom nodes that do a lot cost less than many small ones.
+
+## MIDI input
+
+```javascript
+MIDI.inputs();                                          // [{ id: 0, name: "Keystation 49" }, ...]
+const input = MIDI.open(0);                             // an id, a name, or "virtual"; null if it can't be opened
+input.addEventListener("message", (ev) => {
+    // ev.data: the bytes ([0x90, 60, 100]), ev.command (0x90), ev.channel (0 to 15),
+    // ev.time: the time on dsp.currentTime, ev.timestamp: when it arrived (ms)
+});
+input.connect(synth);                                   // a "custom" or "custom-source" node
+input.close();
+```
+
+A node connected to an input gets its messages in its processor, at the sample they fall on:
+
+```javascript
+synth.assignProcessor(function (frames, scope) {
+    for (const m of frames.midi) {                      // { data, offset, time }, in order
+        // m.offset: the sample of this block where the message plays
+    }
+    // frames.time: the time of the first sample of the block (dsp.currentTime)
+});
+```
+
+A message plays a fixed delay after it arrived: one block and 10 ms by default (the device asks for the blocks by
+bursts, the delay has to cover a burst), so the time between two notes is kept to the sample.
+`input.connect(node, latency)` gives another delay, in seconds. `ev.time` of the events of the main thread is on the
+same timeline: `node.setAt(name, value, ev.time + 0.02)` plays a parameter with a note.
+
+The `"virtual"` input has no device: `input.inject([0x90, 60, 100][, timestamp])` gives it a message, as a device
+would (any input takes `inject()`). Windows reads the inputs with winmm (any driver; SysEx isn't read). On macOS and
+Linux, `MIDI.inputs()` is empty for now: CoreMIDI and ALSA will be added behind the same interface (`AV::MIDIInput`).
 
 ## Latency
 

@@ -12,8 +12,11 @@
 #include "Binding/JSAV.h"
 #include "Binding/JSAudioContext.h"
 #include "Binding/ClassMapperWithEvents.h"
+#include "AV/MIDI.h"
 
 #include <vector>
+#include <atomic>
+#include <memory>
 
 using Nidium::AV::Audio;
 using Nidium::AV::AudioNode;
@@ -234,6 +237,7 @@ public:
     JSAudioNodeCustomBase();
     virtual ~JSAudioNodeCustomBase()
     {
+        m_MIDI->close();
         m_Node->callback(JSAudioNodeCustomBase::ShutdownCallback, this, true);
 
         NIDIUM_PTHREAD_WAIT(&m_ShutdownWait);
@@ -253,6 +257,21 @@ public:
 
     void releaseFunction(TransferableFunction funID);
 
+    /*
+        The MIDI messages for this node (MIDIInput::connect()). The processor
+        gets them in |frames.midi|, at the sample of the block they fall on :
+        the time they arrived, plus |latency| samples (by default a block and
+        10 ms : the device computes the blocks by bursts).
+    */
+    std::shared_ptr<AV::MIDIQueue> getMIDIQueue()
+    {
+        return m_MIDI;
+    }
+    void setMIDILatency(int samples)
+    {
+        m_MIDILatency.store(samples);
+    }
+
     virtual JSObject *getJSObject() = 0;
     virtual bool fireJSEvent(const char *name, JS::MutableHandleValue val) = 0;
 
@@ -270,6 +289,16 @@ protected:
 private:
     JSTransferableFunction *m_TransferableFuncs[END_FN];
     JSAudioNodeThreaded *m_ThreadedNode = nullptr;
+
+    std::shared_ptr<AV::MIDIQueue> m_MIDI;
+    std::atomic<int> m_MIDILatency{ -1 };
+    /* Audio thread : the messages for the blocks to come */
+    static const int kMIDIPending = 256;
+    AV::MIDIMessage m_MIDIPending[kMIDIPending];
+    int m_MIDIPendingCount = 0;
+
+    /* Audio thread : frames.midi and frames.time of this block */
+    void defineMIDI(JSContext *cx, JS::HandleObject frames);
 };
 // }}}
 

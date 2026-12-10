@@ -11,6 +11,10 @@
 #include <stdbool.h>
 
 #include <algorithm>
+#include <chrono>
+#include <math.h>
+
+#include "AV/MIDI.h"
 #include <unistd.h>
 #include <pthread.h>
 #include <sys/stat.h>
@@ -328,10 +332,35 @@ void Audio::processQueue()
         this->buildOrder();
     }
 
+    {
+        /* The line between the clock and the samples */
+        const double now  = MIDIClock::Now();
+        const double sr   = m_OutputParameters->m_SampleRate;
+        const double at   = static_cast<double>(m_SampleTime.load()) / sr;
+        double origin     = m_ClockOrigin.load(std::memory_order_relaxed);
+        const double pred = origin + at;
+        if (origin == 0 || fabs(now - pred) > 0.1) {
+            origin = now - at;
+        } else {
+            origin += (now - pred) * 0.02;
+        }
+        m_ClockOrigin.store(origin, std::memory_order_relaxed);
+    }
+
     /* Each node after the ones it reads (but for the feedbacks), once */
+    auto start = std::chrono::steady_clock::now();
     for (AudioNode *node : m_Order) {
         node->processBlock();
     }
+    double spent = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    double load  = spent * m_OutputParameters->m_SampleRate / m_OutputParameters->m_FramesPerBuffer;
+    float avg    = m_Load.load(std::memory_order_relaxed);
+    m_Load.store(static_cast<float>(avg + (load - avg) * 0.05), std::memory_order_relaxed);
+    float peak = m_PeakLoad.load(std::memory_order_relaxed) * 0.999f;
+    m_PeakLoad.store(std::max(peak, static_cast<float>(load)), std::memory_order_relaxed);
+
+    m_SampleTime.fetch_add(m_OutputParameters->m_FramesPerBuffer,
+                           std::memory_order_release);
     SPAM(("-------------------------- finished\n"));
 }
 
