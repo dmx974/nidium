@@ -1,0 +1,27 @@
+<!-- Analog Rack: a mid/side tube saturator, a lo-fi colour processor and a mastering chain, modelled in JS on the audio thread. -->
+<application>
+    <meta>
+        <title>Analog Rack</title>
+        <viewport>1600x1000</viewport>
+        <identifier>com.nidium.audio.analograck</identifier>
+        <access>../lib</access>
+        <resizable>true</resizable>
+    </meta>
+
+    <assets>
+        <script src="../lib/plugin-ui.js"></script>
+        <script src="dsp.js"></script>
+        <script src="selftest.js"></script>
+        <script src="views.js"></script>
+    </assets>
+
+    <nss>
+        root: { backgroundColor: "#0b0c0e", flexDirection: "column", paddingLeft: 8, paddingRight: 8, paddingTop: 8, paddingBottom: 8, gap: 8 }
+    </nss>
+
+    <layout>
+        <view id="root" class="root"></view>
+    </layout>
+
+    <script src="app.js"></script>
+</application>
