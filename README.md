@@ -1,202 +1,251 @@
-<p align="center"><img src="https://github.com/nidium/Nidium/raw/master/resources/icons/nidium.iconset/nidium_128x128.png" /><br /><strong>nidium</strong><br /><a href="https://travis-ci.org/nidium/Nidium"><img src="https://travis-ci.org/nidium/Nidium.svg?branch=master" /></a><p>
+<p align="center">
+  <img src="https://github.com/nidium/Nidium/raw/master/resources/icons/nidium.iconset/nidium_128x128.png" alt="nidium logo" width="128" height="128" /><br />
+  <strong>nidium</strong><br />
+  <em>A native C++ rendering engine and JavaScript runtime for desktop apps, creative tools, and servers — without a browser.</em>
+</p>
 
-## Introduction
+---
 
-nidium is an ongoing effort for a general purpose rendering engine to create apps and games that run on both desktop and mobile. It also offers a way to create server-side applications through **nidium-server** which shares all the non graphics related code base.
+## Overview
 
-nidium helps you create graphical software with Javascript. It's **not** a NodeJS, QT, Chromium, or WebKit derivative. It has been designed from scratch and has a small codebase written in C++.
+**nidium** lets you build high-framerate graphical applications, audio/video tools, 3D scenes, and network services in JavaScript — without shipping Chromium, Blink, WebKit, or Node.js. Designed from scratch in C++, it pairs **SpiderMonkey 153 ESR** with **Skia m159**, **ANGLE**, **Yoga 3**, **HarfBuzz 15.2**, **SDL3**, **FFmpeg 9.1**, **WASAPI / PortAudio**, and **libapenetwork** (OpenSSL 4 + c-ares).
 
-It leverages the combination of **Skia** Graphics from Google, and Mozilla's JavaScript Engine (**SpiderMonkey**) together with many more awesome libraries.
+Two products share the same C++ core (`libnidiumcore`):
 
-It supports various common and well known APIs such as:
+| Product | Executable | Input | Purpose |
+|---|---|---|---|
+| **Frontend** | `bin/nidium.app` / `bin/nidium.exe` | `.nml` (markup, NSS styles, JS/ESM) | GPU-accelerated GUI, 2D/3D graphics, audio, video |
+| **Server** | `bin/nidium-server` / `bin/nidium-server.exe` | `.js` / `.mjs` (or `-i` REPL) | Headless networking, HTTP/WebSocket servers, scripts |
 
-* **WebGL**
-* **Canvas 2D Context**
-* **WebSocket** (client & server)
-* **Module loading** (require())
+---
 
-And some other non standard:
+## Features
 
-* **UDP/TCP Socket** (client & server)
-* **HTTP** (client & server)
-* **File access**
-* **Threading**
-* **Threaded Audio**
-* **Videos**
-* **Fragment shader on 2D canvas**
-* **Local Key/Value database**
+### Graphics, Text & Windowing
+- **Skia m159 GPU backend**: Metal on macOS, OpenGL 3.2+ core on Windows and Linux, with partial redraw (damage rectangles), frame skipping, and bounded frames-in-flight.
+- **WebGL & WebGL 2**: Hardware-accelerated 3D rendering (ANGLE on Metal for macOS, core OpenGL with ANGLE shader translation on Windows/Linux), plus custom fragment shaders on any 2D canvas.
+- **Vector & Rich Text**: `Canvas 2D`, `Path2D` (stroking, flattening, tessellation, 3D extrusion), SVG images, and `TextLayout` shaped by **HarfBuzz 15.2** (multi-column flow around moving exclusions, selection, editing via `<ui-rich-text>`).
+- **Composited Transforms & Custom Chrome**: GPU-composited `scale`, `rotate`, and `translateX/Y` on any element (with transformed hit-testing and `UI.windowRect()`), plus frameless / custom translucent title bars (`<titlebar>nidium|custom</titlebar>`, acrylic/blur/mica backdrops, rounded corners).
 
-It can seamlessly run various JavaScript libraries like Three.JS, PixiJS, Phaser (and probably a lot more without much modification).
+### UI Framework, NML 2 & Reactivity
+- **Yoga 3 Flexbox & Native Box Painting**: Fast layout and native C++ box painting (`Canvas.setBox()`) while keeping full hand-drawn `paint()` hooks first-class.
+- **NML 2 & Single-File Components**: Reactive templates (`{{ }}`, `:prop`, `@event`, `n-if`, `n-for`, `n-model`, `ref`), `.nc` components (`defineProps`, `defineEmits`, slots), ES module imports of `.nc` / `.nss` / `.json`, and Pinia-style `defineStore()`.
+- **60+ Built-in `<ui-*>` Components**: Forms, data tables, virtualized lists/trees, drawers, overlays, code editor, markdown, kanban, node editor, plus WebGL 2 `<ui-chart3d>` and `<ui-globe>`.
+- **Live Dev Mode**: `--dev` / `<dev>true</dev>` watches source files and hot-reloads changes in place with inline markup error reporting.
 
-## What problem(s) is nidium trying to solve
+### Real-Time Audio & Hardware Video
+- **Low-Latency Audio Graph**: Dedicated real-time graph with feedback loops, native **WASAPI** output on Windows (`IAudioClient3` + MMCSS, 16 ms at 128 samples, PortAudio fallback), output device clock, and custom JS nodes running on the audio thread (`require("DSP")`).
+- **17 Native C++ DSP Nodes**: `eq`, `filter`/`svf`/`biquad`, `ladder`, `compressor`, `limiter` (true peak), `chorus`, `flanger`, `ensemble`, `phaser`, `fdn-reverb`, two-level non-uniform partitioned `convolver` (click-free swaps), `analyser` (LUFS, true peak, spectrum, scope), `stereo-delay`, `tape-delay`, 8× oversampled `saturator`, and `bitcrusher` — with sample-accurate parameter automation.
+- **MIDI & Procedural Sound**: Timestamped MIDI input (`winmm` + virtual device for tests) and `require("Sound")`, a self-contained procedural audio/music engine.
+- **Zero-Copy Hardware Video**: FFmpeg 9.1 decoding with **VideoToolbox** on macOS and **D3D11VA** (`WGL_NV_DX_interop2`) on Windows so frames stay on the GPU.
 
-To put it simply, nidium aims to expose something close to web technology but in an easily hackable environment.
+### Networking, Storage & Concurrency
+- **Event Loop (`libapenetwork`)**: Non-blocking I/O over `kqueue` (macOS), `epoll` (Linux), and `wepoll` (Windows), with binary-heap nanosecond timers, `c-ares` async DNS, and **OpenSSL 4** TLS 1.3.
+- **Protocols & Modules**: HTTP/HTTPS client & server (`llhttp`), WebSocket client & server, TCP (with optional LZ4) & UDP sockets, ES modules (`import` / `import()`) and CommonJS (`require()`).
+- **Storage & Security**: Embedded **LevelDB** (`DB`), sandboxed file access (`file://`, `user://`, `private://`, `<access>` directories, and security-scoped `window.openFileDialog()`), and worker `Thread`s with a unified `performance.now()` clock.
 
-We're not trying to copy the Web. Think of it as a sandbox where you can quickly prototype new things, without any dependency to blink/webkit (e.g. like Electron does). This allows us to add various optimizations and non standard things. Moreover, nidium is small (nidium statically linked with all of its dependencies is about 20 MB).
+### DevTools, Inspector & Automation
+- **Chrome DevTools Protocol (`--inspect`)**: Breakpoints, stepping, scopes, pause on exceptions, console, and a JS sampling profiler.
+- **Built-in Inspector (`tools/inspector`)**: Live frame X-ray, GPU stats, memory stats, sound monitor, and profiler.
+- **Automation & AI Agents**: `--control`, `tools/nidium-mcp` MCP server, virtual mouse/keyboard input (`window.simulateMouse()`), and invisible/silent background runs (`NIDIUM_BACKGROUND=1`).
 
-Also, nidium aims to target a large spectrum of devices and our short term goal is to run it on low-power devices (mobile, rpi, ...)
+---
 
-By the way, it uses SpiderMonkey as its JavaScript engine, and we believe that Mozilla needs some love too!
+## Quick Start & Demos
 
-## Work in progress
+Once built, launch the interactive demo browser:
 
-nidium is still a **work in progress** and several key features are missing:
+```sh
+# macOS
+./bin/nidium.app/Contents/MacOS/nidium demos/index.nml
 
-* App distribution (create actual app out of nidium)
-* Microsoft Windows support (the server and the frontend work, audio and video included: see [Windows](#windows) below)
-* Good documentation
-
-## Layout engine
-
-nidium ships with its own layout engine. That is, every element has its own memory buffer (retained mode), pretty similar to HTML elements.
-
-The layout engine allows several "layout" operations to be made on each element (relative position, opacity, drag'n'drop, margin, scrolling, overflow, and so on).
-
-It also implements a simple HTML DOM compatility layer and is mature enough to run a MVVM framework like [Vue.js](https://github.com/vuejs/vue) and probably [React](https://github.com/facebook/react) with little to no effort.
-
-## Network and event loop
-
-nidium uses its own high-performance library ([libapenetwork](https://github.com/nidium/libapenetwork)) which handles all the networking operations in a non-blocking, async way.
-
-## Building nidium
-
-nidium is built with [CMake](https://cmake.org). `src/libapenetwork` is a git submodule, clone with `--recursive`.
-
-On macOS (Apple Silicon) you need Xcode, CMake 3.25 or later, Ninja, Python 3, Rust and cbindgen (both used by SpiderMonkey):
-
-```
-$ brew install cmake ninja rust cbindgen
-$ git clone --recursive https://github.com/nidium/Nidium.git
-$ cd Nidium
-$ cmake --preset release
-$ cmake --build --preset release
-$ ./bin/nidium.app/Contents/MacOS/nidium
+# Windows
+bin\nidium.exe demos\index.nml
 ```
 
-`cmake --preset release` downloads and builds the dependencies in `build/deps`, the first time only. Each one is an archive
-of a release or of a commit, checked with the SHA-256 written in [cmake/Dependencies.cmake](cmake/Dependencies.cmake):
-nothing else is downloaded. It needs about 4GB of disk space and from 5 minutes to an hour, depending on the computer.
-The log of each dependency is in `build/deps/.log`. `cmake --build` then builds `bin/nidium.app` and `bin/nidium-server`.
+The `demos/` directory ([demos/README.md](demos/README.md)) includes over 70 runnable apps across seven categories:
 
-| Preset | | Executables |
-|---|---|---|
-| `release` | Optimized, with symbols | `bin/` |
-| `debug` | Debug build, with a debug build of SpiderMonkey | `bin-debug/` |
-| `server` | `nidium-server` alone, without the graphical dependencies | `bin/` |
+- **Audio**: 64-track `daw`, physical-modelling concert grand `piano` (224 waveguide strings, no samples), 16,384-partial `spectral` synth, MOD/XM/S3M `tracker`, `analog-rack` mastering chain, `polysynth`, and modular `studio`.
+- **Showcase**: 6 glTF PBR `photoreal` scenes (`cathedral`, `showroom`, `night-city`, `forest`, `atelier`, `scan`), `city` (Neon Bay), `paper-city`, `physics-lab` (1M GPU particles & rigid-body destruction), `physics` (15,000 UI components in 3D), `foundry-3d`, `orbit-3d` (Kessler Watch), `vector`, `typeset`, and `desktop`.
+- **Starters, UI Kit, Basics, Hello & Perf**: ~24 full starter apps, component galleries, tutorials, and 165 fps benchmarks (`1M` virtual list rows, `10k` animated boxes).
 
-Options (`cmake --preset release -DNIDIUM_EMBED=ON`):
+Optional large demo assets (glTF models, HDRIs, tracker modules) can be downloaded with:
 
-| Option | Default | |
-|---|---|---|
-| `NIDIUM_FRONTEND`, `NIDIUM_SERVER` | `ON` | The products to build |
-| `NIDIUM_AUDIO`, `NIDIUM_WEBGL`, `NIDIUM_UI_CONSOLE` | `ON` | Features of the frontend |
-| `NIDIUM_METAL` | `ON` on macOS | Draw with Metal. `OFF`: with OpenGL, the only choice on the other systems |
-| `NIDIUM_WEBGL_ANGLE` | `ON` on macOS | WebGL through ANGLE, on Metal. `OFF` (which also turns `NIDIUM_METAL` off): on the OpenGL of the system |
-| `NIDIUM_EMBED` | `OFF` | Package the framework (`src/Embed`) in the executable. It is read from the sources otherwise |
-| `NIDIUM_GL_DEBUG` | `ON` in debug | Check the errors of OpenGL after each call |
-| `NIDIUM_SERVER_NO_FORK` | `OFF` | Run the JS in the main process of the server, to debug it |
-| `NIDIUM_SANITIZE` | empty | Sanitizers, e.g. `address,undefined` or `thread` (`NIDIUM_ASAN=ON` is `address`) |
-| `NIDIUM_UNIT_TESTS` | `OFF` | Build the C++ unit tests (`libnidiumcore-unittests`, `network-unittests`) |
-| `NIDIUM_DEPS_DIR` | `build/deps` | Where the dependencies are downloaded and built |
-
-`tools/package.py frontend` (or `server`) builds a package in `build/package`.
-
-Linux was not built since nidium was updated (SpiderMonkey 153, Skia m159, SDL3...): the CMake files have what it needs,
-but expect some work. On a Debian based system the dependencies should be:
-
-```
-$ apt-get install git cmake ninja-build clang make patch curl python3 pkg-config cargo cbindgen nasm libgtk-3-dev libnotify-dev libx11-dev libgl-dev libfontconfig1-dev libfreetype-dev libasound2-dev
+```sh
+node tools/fetch-assets.js
 ```
 
-### Windows
+Run headless scripts or the interactive REPL with `nidium-server`:
 
-`nidium-server` and the frontend `nidium.exe` build and run natively on Windows 10/11 x64 (clang-cl, CMake + Ninja,
-no WSL): the server tests pass but the 4 that need symbolic links or `setOwner()`, the frontend ones but the same 4 and
-those that fail on macOS too, and all the C++ tests (`network-unittests`, `libnidiumcore-unittests`). The frontend draws with OpenGL, as on Linux; audio goes through native WASAPI (`IAudioClient3`, PortAudio fallback) and video uses D3D11VA hardware decoding on the GPU (CPU fallback via FFmpeg).
+```sh
+bin/nidium-server demos/hello/hello-server.js
+bin/nidium-server -i
+```
 
-**Tools.** Visual Studio 2022 or its Build Tools with *Desktop development with C++* (MSVC headers and libraries, Windows
-SDK), CMake 3.25+, Ninja, Python 3, Rust (rustup, MSVC target) and `cargo install cbindgen`. The rest needs no
-administrator rights, in `%USERPROFILE%\nidium-tools` (or `%NIDIUM_TOOLS%`):
+---
 
-- `llvm`: the [LLVM release](https://github.com/llvm/llvm-project/releases) for `x86_64-pc-windows-msvc` (clang-cl,
-  lld-link: SpiderMonkey needs clang-cl, MSVC alone isn't enough)
-- `mozilla-build`: [MozillaBuild](https://wiki.mozilla.org/MozillaBuild) 4.2.1, the shell of `mach` and of the shell steps
-  of the dependencies. Its installer asks for administrator rights: `7z x MozillaBuildSetup-4.2.1.exe -omozilla-build`
-  gives the same files, then create `msys2\tmp`, `msys2\dev\shm` and `msys2\dev\mqueue`. If `fork()` fails in its bash
-  ("Loaded to different address"), rebase its DLLs once: in `msys2`, list `usr\bin\*.dll` (all but `msys-2.0.dll`)
-  in a file and run `usr\bin\rebase.exe -s -b 0x2000000000 -T <file>`
-- `make`: a GNU make named `mozmake.exe` (the `mingw32-make.exe` of Strawberry Perl, with its two DLLs), and the
-  `make.exe` of the msys2 `make` package in `mozilla-build\msys2\usr\bin` (FFmpeg needs it)
-- `strawberry-perl` (the portable zip: only `perl\bin` goes in the `PATH`) and `nasm`: OpenSSL
+## Installation & Building from Source
 
-**Build and run**, in `cmd.exe`: `devenv.cmd` sets the environment (Visual Studio x64, then the tools above), the
-configure builds the dependencies in `build\deps` (once: OpenSSL and SpiderMonkey take most of the time), and the
-build gives `bin\nidium-server.exe`.
+nidium uses **CMake 3.25+** and **Ninja**. `src/libapenetwork` is a git submodule, so clone recursively:
+
+```sh
+git clone --recursive https://github.com/nidium/Nidium.git
+cd Nidium
+```
+
+On the first configure, CMake downloads and builds all dependencies into `build/deps` from pinned URLs verified by SHA-256 ([cmake/Dependencies.cmake](cmake/Dependencies.cmake)). Expect ~4 GB of disk space and 5–30 minutes on the first configure; subsequent rebuilds are incremental and fast. Dependency logs live in `build/deps/.log`.
+
+### macOS (Apple Silicon)
+
+**Prerequisites**: Xcode (with command-line tools), CMake 3.25+, Ninja, Python 3, Rust, and `cbindgen`.
+
+```sh
+brew install cmake ninja rust cbindgen
+cmake --preset release
+cmake --build --preset release
+./bin/nidium.app/Contents/MacOS/nidium
+```
+
+### Windows 10 / 11 (x64, Native)
+
+nidium builds and runs natively on Windows with **clang-cl + CMake + Ninja** (no WSL, no Docker, no administrator rights required).
+
+**Prerequisites**:
+1. Visual Studio 2022 (or Build Tools) with *Desktop development with C++* (MSVC headers/libs and Windows SDK).
+2. CMake 3.25+, Ninja, Python 3, Git, Rust (`rustup`, MSVC target), and `cargo install cbindgen`.
+3. Portable build tools extracted into `%USERPROFILE%\nidium-tools` (or `%NIDIUM_TOOLS%`):
+   - `llvm`: [LLVM](https://github.com/llvm/llvm-project/releases) `x86_64-pc-windows-msvc` (`clang-cl`, `lld-link` — required by SpiderMonkey).
+   - `mozilla-build`: [MozillaBuild](https://wiki.mozilla.org/MozillaBuild) 4.2.1 (extract installer with 7-Zip without admin, then create `msys2\tmp`, `msys2\dev\shm`, `msys2\dev\mqueue`; if bash `fork()` fails, rebase `usr\bin\*.dll` excluding `msys-2.0.dll` with `usr\bin\rebase.exe -s -b 0x2000000000 -T <list>`).
+   - `make`: `mozmake.exe` (Strawberry Perl's `mingw32-make.exe` + its two DLLs) and MSYS2 `make.exe` in `mozilla-build\msys2\usr\bin` (required by FFmpeg).
+   - `strawberry-perl` (portable zip; only `perl\bin` in `PATH`) and `nasm` (for OpenSSL).
+
+**Build and run** from `cmd.exe`:
 
 ```bat
 tools\windows\devenv.cmd
+
+:: Server only (fast, no graphical dependencies)
 cmake --preset server
 cmake --build --preset server
-bin\nidium-server.exe script.js
 bin\nidium-server.exe -i
-```
 
-The frontend (the `release` preset):
-
-```bat
+:: Full frontend + server
 cmake --preset release
 cmake --build --preset release
-bin\nidium.exe
-bin\nidium.exe path\to\app.nml
-cd bin && start /wait nidium.exe ..\tests\jsunittest\unittests.nml --frontend
+bin\nidium.exe demos\index.nml
 ```
 
-`nidium.exe` has no console window, also when a `.nml` is opened from the desktop (`tools\windows\register.ps1`). Its logs go to the terminal that started it, or to the pipe or file it is given; `--console` opens a console for them. An interactive `cmd` doesn't wait for it to end: `start /wait` does (bash and PowerShell with a pipe wait too).
+**Windows notes**:
+- `nidium.exe` is a Windows GUI executable (no console window when opened from Explorer via `tools\windows\register.ps1`). Pass `--console` or redirect output to see logs; in interactive `cmd.exe`, use `start /wait bin\nidium.exe ...` to wait for exit.
+- Use `tools\windows\link.ps1 [-Preset release] [-Target nidium]` to rebuild while another `nidium.exe` instance is running.
+- Paths use forward slashes from the drive letter (`C:/dir/file`) with UTF-8 process code page (`src/Port/windows/nidium.manifest`).
+- Unhandled crashes print a symbolized stack trace from `.pdb` to stderr (`NIDIUM_NO_CRASH_HANDLER=1` disables it for external debuggers).
+- The server runs JS in the main process (`NIDIUM_SERVER_NO_FORK=ON`, no `--daemon`, no `ctypes`, no `process.setOwner()`).
 
-Add `-DNIDIUM_UNIT_TESTS=ON` to the configure for the C++ tests. The JS tests run as on macOS, with the tests server
-in a virtualenv (`python -m venv .venv`, `.venv\Scripts\python server.py --ssl`).
+### Linux (Experimental)
 
-What differs on Windows:
+Linux CMake rules are in place, though Linux has not yet been fully built and verified since the SpiderMonkey 153 / Skia m159 / SDL3 upgrade. Expected Debian/Ubuntu packages:
 
-- The JS always runs in the main process (no `fork()`: `NIDIUM_SERVER_NO_FORK` is forced), `--daemon` is refused.
-- Paths use `/`, from the drive: `C:/dir/file`. The process uses UTF-8 as its code page (`src/Port/windows/nidium.manifest`).
-- No `ctypes`, no `process.setOwner()` (`getOwner()` gives the user name and ids of 0), no line editing library in
-  the REPL (the console of Windows edits the line and keeps the history).
-- A crash prints its stack from the `.pdb` (`NIDIUM_NO_CRASH_HANDLER=1` leaves it to the system, to attach a debugger).
-- The 4 server tests that fail: two load a symbolic link (git checks it out as a text file without the developer
-  mode), two use `process.setOwner()`.
-- The C++ tests of `Path` need a `C:\tmp` directory.
-- A title bar drawn by the application, over acrylic: `bin\nidium.exe ..\examples\titlebar\index.nml`
-  (`<titlebar>custom</titlebar>` and `<backdrop>acrylic</backdrop>` in its `<meta>`).
-- The frontend: fonts by DirectWrite, images by WIC, Skia on the OpenGL of the driver. The 6 frontend tests that fail:
-  the 4 above, and `Canvas.fillRect`/`Canvas.left` (they need `skdiff`, as on macOS).
+```sh
+sudo apt-get install git cmake ninja-build clang make patch curl python3 pkg-config \
+    cargo cbindgen nasm libgtk-3-dev libnotify-dev libx11-dev libgl-dev \
+    libfontconfig1-dev libfreetype-dev libasound2-dev
+```
 
-What POSIX has and Windows doesn't (pthreads, `dirent.h`, `mmap()`, `getopt_long()`...) is in `src/Port/windows`,
-without changing the code that uses it. libapenetwork polls with [wepoll](https://github.com/piscisaureus/wepoll).
+### CMake Presets & Options
 
-Still to do:
+| Preset | Description | Output |
+|---|---|---|
+| `release` | Optimized build with debug symbols (`RelWithDebInfo`) | `bin/` |
+| `debug` | Debug build including debug SpiderMonkey | `bin-debug/` |
+| `server` | `nidium-server` only (no graphical/AV dependencies) | `bin/` |
+| `sanitize` / `sanitize-frontend` | ASan + UBSan instrumented builds | `build/sanitize/bin` / `bin-sanitize/` |
 
-1. **WebGPU**: Dawn, exposed to JS, then Skia Graphite on Dawn as the renderer (D3D12 on Windows, Vulkan on Linux,
-   Metal on macOS). WebGL on ANGLE (Direct3D 11).
-2. **Audio 2**: DAW-grade real-time engine (processing in the device callback, multi-core live/prefetch, ASIO/CoreAudio/PipeWire, CLAP/VST3/AU plugins). See `obsidian/Nidium/Architecture/Audio2.md`.
+Common options (pass via `cmake --preset release -D<OPT>=<VAL>`):
+
+| Option | Default | Description |
+|---|---|---|
+| `NIDIUM_FRONTEND`, `NIDIUM_SERVER` | `ON` | Select products to build |
+| `NIDIUM_AUDIO`, `NIDIUM_WEBGL`, `NIDIUM_UI_CONSOLE` | `ON` | Enable frontend subsystems |
+| `NIDIUM_METAL` | `ON` (macOS) | Use Skia Metal backend (`OFF` selects OpenGL) |
+| `NIDIUM_WEBGL_ANGLE` | `ON` (macOS) | Use ANGLE on Metal for WebGL (`OFF` uses system OpenGL) |
+| `NIDIUM_EMBED` | `OFF` | Bundle `src/Embed` inside the executable instead of reading from disk |
+| `NIDIUM_GL_DEBUG` | `ON` (debug) | Check OpenGL errors after each call |
+| `NIDIUM_SERVER_NO_FORK` | `OFF` | Run server JS in the main process (forced `ON` on Windows) |
+| `NIDIUM_SANITIZE` | empty | Sanitizers (`address,undefined` or `thread`) |
+| `NIDIUM_UNIT_TESTS` | `OFF` | Build C++ GoogleTest suites (`libnidiumcore-unittests`, `network-unittests`) |
+| `NIDIUM_DEPS_DIR` | `build/deps` | Shared dependency cache across presets |
+
+Packaging: `python3 tools/package.py frontend` (or `server`) creates a distributable package in `build/package`.
+
+---
+
+## Testing
+
+Start the local test server (required for HTTP/TLS/WebSocket/ESM tests):
+
+```sh
+cd tests/tests-server
+python3 server.py --ssl
+```
+
+Run the JavaScript test suites:
+
+```sh
+# Server suite (121 tests; 117/121 on Windows due to symlinks & setOwner)
+cd tests/jsunittest
+../../bin/nidium-server unittests.js
+../../bin/nidium-server unittests.js --file File/File.js
+
+# Frontend suite (~470 tests including AV, DSP, UIKit, NML 2, RichText, Debugger, WebGL 2)
+cd ../../bin
+./nidium.app/Contents/MacOS/nidium ../tests/jsunittest/unittests.nml --frontend
+# Windows:
+start /wait nidium.exe ..\tests\jsunittest\unittests.nml --frontend
+```
+
+Run C++ unit tests (with `-DNIDIUM_UNIT_TESTS=ON`):
+
+- `bin/libnidiumcore-unittests` (108 tests)
+- `bin/network-unittests` (67 tests)
+
+Additional checks:
+
+```sh
+node tools/sound/check-demos.js                                                    # verify procedural sound demos
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\windows\check-docs.ps1   # verify Markdown links & anchors
+```
+
+---
 
 ## Documentation
 
-The documentation is in this repository: the [guides](docs/en/guide), starting with [hello world](docs/en/guide/getting-started/hello-world.md), and the API reference (`docs/*.py`, written as markdown in `docs/en/api` by `tools/doc2md.py`).
+All documentation lives in this repository:
 
-There is no nidium website anymore: `nidium.com` doesn't belong to the project, don't download anything from it.
+- **Developer Guides**: [docs/en/guide](docs/en/guide) — start with [Introduction](docs/en/guide/getting-started/introduction.md), [Hello World](docs/en/guide/getting-started/hello-world.md), and [What's new](docs/en/guide/getting-started/whats-new.md).
+- **Topic Guides**: [NML 2](docs/en/guide/ui/nml2.md), [UI Kit](docs/en/guide/ui/ui-kit.md), [3D Components](docs/en/guide/ui/3d.md), [Rich Text](docs/en/guide/ui/rich-text.md), [Dev Mode](docs/en/guide/ui/dev-mode.md), [WebGL & WebGL 2](docs/en/guide/graphics/webgl.md), [Vector / Path2D](docs/en/guide/graphics/vector.md), [Audio & DSP](docs/en/guide/media/audio.md), [Procedural Sound](docs/en/guide/media/sound.md), [DevTools](docs/en/guide/javascript/devtools.md), [Automation & MCP](docs/en/guide/javascript/automation.md), and [Modules](docs/en/guide/javascript/modules.md).
+- **API Reference**: Generated from `docs/*.py` into `docs/en/api` via `tools/doc2md.py`.
+- **Architecture & Roadmap**: [CLAUDE.md](CLAUDE.md) and the Obsidian vault at [obsidian/Nidium/Home.md](obsidian/Nidium/Home.md).
 
-## Videos - nidium in action
+> **Security note**: `nidium.com` no longer belongs to this project — do not download anything from it.
 
-- [http://p.nf/nidium-vids/](http://p.nf/nidium-vids/)
+---
 
-## Bug reports and Collaboration
+## Roadmap
 
-Feel free to report any bug or issue [to us](https://github.com/nidium/Nidium/issues).
+Key upcoming milestones (tracked in [obsidian/Nidium/Roadmap/MasterRoadmap.md](obsidian/Nidium/Roadmap/MasterRoadmap.md)):
 
-If you feel that something is not clear, that could be an issue worth reporting and solving.
+1. **Audio 2** ([Audio2.md](obsidian/Nidium/Architecture/Audio2.md)): Lock-free real-time core running directly in the device callback, multi-core live/prefetch paths, DAW timeline & disk streaming, ASIO/CoreAudio/PipeWire drivers, and CLAP/VST3/AU plugins.
+2. **Native Element Engine & Reactive Platform** ([NSS-NML-Engine.md](obsidian/Nidium/Design/NSS-NML-Engine.md), [Reactive-Platform.md](obsidian/Nidium/Design/Reactive-Platform.md)): Incremental frames, compiled shared styles, native text layout in Yoga, NSS 2, native signals/stores, TypeScript stripping (`oxc`), and `nidium pack`.
+3. **WebGPU & Skia Graphite**: Dawn WebGPU (`navigator.gpu`, compute shaders) and Skia Graphite on Dawn for a unified D3D12 / Vulkan / Metal renderer.
+
+---
+
+## Contributing & Issues
+
+Bug reports, benchmarks, and pull requests are welcome on [GitHub Issues](https://github.com/nidium/Nidium/issues). See [Contributing](docs/en/guide/misc/contributing.md) for guidelines.
 
 ## License
 
 Copyright 2017 Nidium Inc. All rights reserved.
-Use of this source code is governed by a MIT license that can be found in the LICENSE file.
+Released under the **MIT License** — see [LICENSE](LICENSE) for details.
