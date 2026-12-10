@@ -1,0 +1,52 @@
+# Builds (compiles and links) without waiting for the running nidium processes to end.
+#
+#   powershell -ExecutionPolicy Bypass -File tools\windows\link.ps1 [-Preset release] [-Target <ninja target>]
+#
+# Windows can't write an executable that runs, but it can rename it: the executables of bin\ that are
+# in use are renamed to <name>.old-<n>.exe (the running processes keep using them), then the build
+# writes new ones. The old copies are removed by the next runs, once nothing uses them.
+
+param(
+    [string]$Preset = "release",
+    [string]$Target = ""
+)
+
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$bin  = if ($Preset -eq "debug") { Join-Path $root "bin-debug" } else { Join-Path $root "bin" }
+
+# The old copies nobody uses anymore
+Get-ChildItem $bin -Filter "*.old-*.exe" -ErrorAction SilentlyContinue | ForEach-Object {
+    try { Remove-Item $_.FullName -Force -ErrorAction Stop } catch { }
+}
+
+# The executables in use: renamed out of the way
+foreach ($name in "nidium", "nidium-server") {
+    $exe = Join-Path $bin "$name.exe"
+    if (-not (Test-Path $exe)) { continue }
+    $busy = $false
+    try {
+        $stream = [System.IO.File]::Open($exe, "Open", "ReadWrite", "None")
+        $stream.Close()
+    } catch {
+        $busy = $true
+    }
+    if ($busy) {
+        $n = 0
+        while (Test-Path (Join-Path $bin "$name.old-$n.exe")) { $n++ }
+        Rename-Item $exe "$name.old-$n.exe"
+        # The debug information goes with it, the linker rewrites the .pdb too
+        $pdb = Join-Path $bin "$name.pdb"
+        if (Test-Path $pdb) {
+            try { Rename-Item $pdb "$name.old-$n.pdb" -ErrorAction Stop } catch { }
+        }
+    }
+}
+
+$devenv = Join-Path $root "tools\windows\devenv.cmd"
+if ($Target) {
+    cmd /c "CALL `"$devenv`" >NUL 2>&1 && cd /d `"$root`" && ninja -C build\$Preset $Target"
+} else {
+    cmd /c "CALL `"$devenv`" >NUL 2>&1 && cd /d `"$root`" && cmake --build --preset $Preset"
+}
+exit $LASTEXITCODE

@@ -511,6 +511,8 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
 - An application only reads and writes the files of its directory (`File`, `DB`, `require()`...), and the ones of
   the directories its `<meta>` lists with `<access>../apps</access>` (one tag each, relative to the NML or absolute;
   `Path::AllowDir()`, checked with `Path::InAllowedDir()` for the `file` scheme).
+- `private://` is the directory of the application in the cache of the user (`IO::PrivateStream`): the one of its
+  `<identifier>` (`com.example.app` → `com/example/app`), else `apps/<directory>-<hash of its path>`.
 - `window.openApplication(path)` starts another nidium (its own process and window) on an NML, relative to the
   application (`SystemInterface::launchApplication()`, Windows only so far); `document.run(path)` replaces the
   current application in the same window.
@@ -560,6 +562,8 @@ and FFmpeg aren't ported yet). How to install the tools without administrator ri
   `SOCKERRNO`, socket options are `int`s.
 - A crash prints its stack (`[crash]` on stderr, from the `.pdb`): there is no debugger on the machine.
   `NIDIUM_NO_CRASH_HANDLER=1` disables it.
+- `tools\windows\link.ps1 [-Preset release] [-Target t]` builds while nidium runs: the executables of `bin\` in
+  use are renamed to `<name>.old-<n>.exe` (Windows allows it, the processes keep running), the next runs delete them.
 - The session of Claude Code sets `NoDefaultCurrentDirectoryInExePath=1`: in `cmd`, run `.\prog.exe`.
 - Files are opened in binary mode, as on POSIX (`_set_fmode(_O_BINARY)` in `Port.cpp`): the text mode of the CRT stops
   reading at 0x1A. `file:///C:/dir` is the path `C:/dir`.

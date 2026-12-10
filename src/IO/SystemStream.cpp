@@ -10,6 +10,8 @@
 #include "Frontend/NML.h"
 #include "Frontend/Context.h"
 
+#include <string>
+
 namespace Nidium {
 namespace Interface {
 class UIInterface;
@@ -31,6 +33,38 @@ const char *PrivateStream::GetBaseDir()
         if (nml) {
             const char *appDir = nml->getIdentifier();
             char *destDir      = nullptr;
+            std::string fallback;
+
+            /*
+                No <identifier>: the application still gets its own directory,
+                named after the directory of the application and a hash of its
+                path (instead of one "(null)" directory shared by all of them)
+            */
+            if (!appDir || !appDir[0]) {
+                std::string root = Core::Path::GetRoot() ? Core::Path::GetRoot() : "";
+                uint32_t hash    = 2166136261u;
+
+                for (unsigned char c : root) {
+                    hash = (hash ^ c) * 16777619u;
+                }
+
+                std::string name = root;
+                while (!name.empty() && (name.back() == '/' || name.back() == '\\')) {
+                    name.pop_back();
+                }
+                size_t slash = name.find_last_of("/\\");
+                name         = slash == std::string::npos ? name : name.substr(slash + 1);
+
+                std::string safe;
+                for (char c : name) {
+                    safe += (isalnum((unsigned char)c) || c == '-' || c == '_') ? c : '_';
+                }
+
+                char suffix[16];
+                snprintf(suffix, sizeof(suffix), "-%08x", hash);
+                fallback = "apps/" + (safe.empty() ? std::string("app") : safe) + suffix;
+                appDir   = fallback.c_str();
+            }
 
             if (asprintf(&destDir, "%s%s/", m_BaseDir, appDir) == -1) {
                 return nullptr;
