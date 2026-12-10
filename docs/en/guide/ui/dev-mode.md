@@ -31,7 +31,7 @@ The console then prints `[hot] dev mode : watching 3 file(s)`, and a line for ea
 
 - the NML of the application;
 - the files its `<script src>`, `<component src>`, `<nss src>` and `<style src>` name (relative to the NML);
-- what these scripts and components `require()` with a relative path (`require("./store")`, `require("../lib/api.js")`, `require("./card.nc")`), and what those files require in turn.
+- what these scripts and components `require()` or `import` with a relative path (`require("./store")`, `require("../lib/api.js")`, `import Card from "./card.nc"`, `import theme from "./theme.nss"`, `import("./lazy.js")`), and what those files load in turn.
 
 The files are polled every 250 ms with `File.statSync()`: a file is read again only when its modification time or its size changed, and something is done only when its content did.
 
@@ -42,7 +42,7 @@ The files are polled every 250 ms with `File.statSync()`: a file is read again o
 | a component (`.nc`) | its `<template>` or its `<script setup>` | Every live instance is created again: its props stay, the refs and the reactive objects of its setup with the same name keep their value, its slots are given again. The element itself stays (same object, same place, same listeners of the parent). `onUnmounted()` then `onMounted()` run. |
 | a component (`.nc`) | only its `<nss>` | The instances are restyled: nothing is created again. |
 | the NML | only the content of its `<nss>` blocks | The new styles are given to the live elements. No reload. |
-| a `.nss` file | anything | The same (or a reload, when its styles can't be found among the ones the application loaded). |
+| a `.nss` file | anything | The same: where it was imported (the application, or the components whose setup imports it) and where an `<nss src>` loaded it. A reload when nothing uses it. |
 | the NML | anything else (the layout, `<meta>`, a script) | The application is loaded again (`document.run()`). |
 | a script (`.js`, `.json`) | anything | The application is loaded again. |
 

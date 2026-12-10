@@ -119,6 +119,7 @@ if (args["file"]) {
             'Mouse.js',
             'Template.js',
             'HotReload.js',
+            'Imports.js',
             'DB.js', // Only for frontend, because server does not support "cache://"
         ]);
     }

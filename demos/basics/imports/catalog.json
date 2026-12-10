@@ -1,0 +1,8 @@
+{
+    "title": "Coffee shop",
+    "items": [
+        { "name": "Espresso", "price": 2.5 },
+        { "name": "Flat white", "price": 3.8 },
+        { "name": "Filter", "price": 3 }
+    ]
+}

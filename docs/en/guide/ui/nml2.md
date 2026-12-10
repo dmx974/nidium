@@ -212,7 +212,7 @@ A component is a `<component name="x-...">` block with a `<template>`, a `<scrip
 ### Declaring and loading
 
 - In an NML: the `<component name="x-...">` block itself, anywhere in `<application>` (before or after `<layout>`) or in the layout.
-- In its own file (`.nc`, one or more `<component>` blocks): `<component src="counter.nc"></component>`, or `require("./counter.nc")` from a script (it returns the class).
+- In its own file (`.nc`, one or more `<component>` blocks): `import Counter from "./counter.nc"` in a `<script setup>` (see [Importing files](#importing-files)), `<component src="counter.nc"></component>`, or `require("./counter.nc")` from a script (it returns the class).
 - From JavaScript, an instance is `Elements.Create("x-counter", { label: "Tea" })`, added like any element: its template is created right after.
 
 Give it a name with a dash (`x-counter`, `app-header`): the elements of nidium have none, so it can't replace one.
@@ -298,6 +298,30 @@ A `<template n-slot:x>` can't be written inside the `<template>` of a component 
 ### Scoped styles
 
 The `<nss>` of a component applies to the classes used in its template, over the ones of the NSS of the application (which still apply). `":host"` styles the element of the component itself; the `class` and `style` given by the parent come after it. Slot content keeps the styles of the parent.
+
+## Importing files
+
+A `<script setup>` imports the files of the application as values, as Vite does for the web (`src/Embed/lib/Imports.js`):
+
+```js
+import Product from "./components/product.nc";    // the component, registered (<x-product>): its class
+import { XA, XB } from "./components/ab.nc";       // a file with several components: by class name
+import theme from "./theme.nss";                   // the NSS object, and its styles are applied
+import catalog from "./catalog.json";              // the parsed JSON
+import { formatPrice } from "./format.js";         // a CommonJS file: what require() gives
+import "./extra.nss";                              // only applied
+```
+
+- The path is relative to the file of the setup: the NML (or its `<script setup src>`), or the `.nc` for the setup of a component. A plain name (`import Elements from "Elements"`) is what `require()` finds.
+- A file is loaded once: importing it again, from another setup, a `.nc` or by another relative path, gives the same value, and a component is registered once.
+- A `.nss` imported by the setup of the application styles its elements, like an `<nss>` block (the later one wins). Imported by the setup of a component, it styles the template of the component only, under the `<nss>` of the component itself.
+- The class of a component is named after its tag (`x-product` gives `XProduct`); `Elements.Create("x-product", props)` creates one from JavaScript.
+- The imports become plain declarations (`const Product = ...`): their names are in the scope of the template, and the lines of the setup don't move (an error gives the right line). `import()` and `import.meta` are left alone. The static `import` forms are the ones of JavaScript, `with { type: "json" }` included.
+- The [dev mode](dev-mode.md) watches the imported files: a `.nc` is swapped, a `.nss` restyles where it was applied, a `.json` or `.js` reloads the application.
+
+The example is `demos/basics/imports`.
+
+In an ES module (`<script type="module">`, a `.mjs`), `import Card from "./card.nc"` and `import styles from "./theme.nss"` need a hook of the module loader that isn't in nidium yet: the loader compiles any file that isn't `.json` as JavaScript. The JavaScript side is ready (`require.ImportLoader(path)` gives the default export of such a file, see `lib/Imports.js`); JSON works in modules already.
 
 ## With NML 1 and NSS
 

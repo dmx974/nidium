@@ -50,6 +50,7 @@
 const Elements = require("Elements");
 const R = require("Reactive");
 const { ElementStyle } = require("ElementsStyles");
+const Imports = require("Imports");
 
 const Template = module.exports = {};
 
@@ -242,16 +243,21 @@ function topLevelNames(code) {
 }
 Template.topLevelNames = topLevelNames;
 
-function runSetup(node, scope) {
-    let code = node.attributes && node.attributes.src
+function runSetup(node, scope, shadowRoot) {
+    const src = node.attributes && node.attributes.src;
+    let code = src
         ? Elements.Loader(node.attributes)
         : (node.children && node.children[0] ? node.children[0].text : "");
+    /* import ... from "./x.nc" : lib/Imports.js, relative to the file of the setup; .nss apply to the application */
+    code = Imports.rewrite(code);
+    const root = shadowRoot || (typeof document != "undefined" && document.canvas ? document.canvas.shadowRoot : null);
+    const $import = (spec) => Imports.load(spec, src || "", root);
     const names = topLevelNames(code);
     const body = `${code}\n;return { ${names.join(", ")} };`;
     let vars = {};
     try {
         /* The scope of the enclosing setup is visible to this one */
-        vars = new Function("$s", `with ($s) { return (function() {\n${body}\n})(); }`)(scope.raw);
+        vars = new Function("$s", "$import", `with ($s) { return (function() {\n${body}\n})(); }`)(scope.raw, $import);
     } catch (e) {
         console.error(`Template: <script setup> : ${e}\n${e.stack || ""}`);
     }
@@ -471,8 +477,8 @@ function create(node, shadowRoot, scope) {
     if (attributes.class && el._mergeStyle) {
         const owner = ownerOf(scope);
         el[s_Owner] = owner;
-        if (owner && owner.def.styles) {
-            const styles = owner.def.styles;
+        const styles = owner && Imports.stylesOf(owner.def);
+        if (styles) {
             el._mergeStyle(String(attributes.class).split(/\s+/).map(c => styles[c]).filter(Boolean));
         }
     }
@@ -827,6 +833,7 @@ const RESERVED = new Set(["width", "height", "left", "top", "right", "bottom", "
     macros (defineProps...) of the instance.
 */
 function compileSetup(code, name) {
+    code = Imports.rewrite(code);
     const names = topLevelNames(code);
     try {
         return new Function("$s", "$m",
@@ -876,6 +883,7 @@ function defineComponent(node, scope, file) {
     }
     def.file = file || null;
     def.instances = new Set();      /* The live instances (the hot reload swaps them) */
+    def.imports = new Set();        /* The .nss its setup imported (lib/Imports.js) */
 
     const cls = class extends Elements.Element {
         constructor(attributes = {}) {
@@ -893,7 +901,7 @@ function defineComponent(node, scope, file) {
     ElementStyle.Inherit(cls);
     return cls;
 }
-Template.defineComponent = (node, vars) => defineComponent(node, vars ? s_Root.child(vars) : (s_Current || s_Root));
+Template.defineComponent = (node, vars, file) => defineComponent(node, vars ? s_Root.child(vars) : (s_Current || s_Root), file);
 
 /* The definition of the component |name|, if it is one of NML 2 */
 Template.definitionOf = function(name) {
@@ -966,8 +974,9 @@ function initInstance(el, def, attributes) {
 
 function applyHostStyle(inst) {
     const def = inst.def, el = inst.el, attributes = inst.attributes;
-    if (def.styles && def.styles[":host"]) {
-        el._mergeStyle([def.styles[":host"]]);
+    const styles = Imports.stylesOf(def);
+    if (styles && styles[":host"]) {
+        el._mergeStyle([styles[":host"]]);
         attributes.class && el.processClasses(attributes.class);
         attributes.style && el.processInlineStyle(attributes.style);
     }
@@ -1048,7 +1057,9 @@ function mountInstance(inst, previous) {
                 Object.defineProperty(el, k, Object.assign({ configurable: true }, Object.getOwnPropertyDescriptor(o, k)));
             }
         },
-        $el: el
+        $el: el,
+        /* import ... from "./x" (lib/Imports.js) : relative to the .nc, .nss apply to the component */
+        $import: (spec) => Imports.load(spec, def.file || "", def)
     });
 
     for (const key in def.props) {
@@ -1179,8 +1190,8 @@ function restyle(el) {
     if (a.class && el.processClasses) {
         el.processClasses(String(a.class));
         const owner = el[s_Owner];
-        if (owner && owner.def.styles) {
-            const styles = owner.def.styles;
+        const styles = owner && Imports.stylesOf(owner.def);
+        if (styles) {
             el._mergeStyle(String(a.class).split(/\s+/).map(c => styles[c]).filter(Boolean));
         }
     }
@@ -1314,7 +1325,7 @@ Template.walk = function(elements, parent, shadowRoot) {
     */
     for (const node of elements) {
         if (node.type == "script" && node.attributes && node.attributes.setup !== undefined) {
-            scope = runSetup(node, scope);
+            scope = runSetup(node, scope, shadowRoot);
         }
     }
     const defined = new Map();

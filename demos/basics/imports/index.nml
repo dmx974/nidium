@@ -1,0 +1,27 @@
+<!-- Files imported as values, as with Vite: a component, styles, JSON (see README.md) -->
+<application>
+    <meta>
+        <title>Imports</title>
+        <viewport>520x420</viewport>
+        <dev>true</dev>
+    </meta>
+
+    <script setup>
+        import Product from "./components/product.nc";
+        import theme from "./theme.nss";
+        import catalog from "./catalog.json";
+        import { formatPrice } from "./format.js";
+
+        const total = ref(0);
+        const accent = theme.accent.color;
+    </script>
+
+    <layout>
+        <view class="page">
+            <span class="title">{{ catalog.title }}</span>
+            <x-product n-for="item in catalog.items" :key="item.name" :name="item.name" :price="item.price"
+                       @add="total += $event"></x-product>
+            <span class="total">Total: {{ formatPrice(total) }} ({{ Product.name }}, accent {{ accent }})</span>
+        </view>
+    </layout>
+</application>

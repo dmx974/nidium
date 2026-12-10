@@ -10,7 +10,7 @@
 
     On with <dev>true</dev> in the <meta> of the NML, or the --dev argument
     (nidium.exe app.nml --dev). The files : the NML, what its <script src>, <component src>
-    and <nss src> name, and what these scripts require() with a relative path.
+    and <nss src> name, and what these scripts require() or import with a relative path.
 
     - a .nc file : its components are defined again and every live instance is swapped (props,
       refs and reactive objects of the setup of the same name, slots kept); when only its <nss>
@@ -29,6 +29,7 @@
 
 const Elements = require("Elements");
 const Template = require("Template");
+const Imports = require("Imports");
 
 const HotReload = module.exports = {};
 
@@ -105,6 +106,12 @@ function referencesOf(path, text, kind) {
         const re = /\brequire\s*\(\s*["'](\.{1,2}\/[^"']+)["']\s*\)/g;
         while ((m = re.exec(text))) {
             let p = join(dir, m[1]);
+            if (!/\.[a-z0-9]+$/i.test(p)) p += ".js";
+            refs.push(p);
+        }
+        /* import x from "./card.nc", import("./a.js") (lib/Imports.js, ES modules) */
+        for (const spec of Imports.referencesOf(text)) {
+            let p = join(dir, spec);
             if (!/\.[a-z0-9]+$/i.test(p)) p += ".js";
             refs.push(p);
         }
@@ -195,7 +202,9 @@ function blocks(text, tag) {
 function checkMarkup(text) {
     for (const b of blocks(text, "script")) {
         if (/\bsrc\s*=/.test(b.attrs) || /type\s*=\s*"module"/.test(b.attrs)) continue;
-        const err = checkJS(b.content, text, b.index);
+        /* The imports of a <script setup> are declarations (lib/Imports.js) : the rest is checked */
+        const code = /\bsetup\b/.test(b.attrs) ? Imports.rewrite(b.content) : b.content;
+        const err = checkJS(code, text, b.index);
         if (err) return err;
     }
     for (const b of blocks(text, "nss")) {
@@ -328,8 +337,14 @@ function changed(path, entry, text) {
             what = applyNC(path, text);
             break;
         case "nss":
-            what = replaceNSS(before, text) ? (restyleAll(), "styles") : "reload";
+        {
+            /* Imported (lib/Imports.js) and/or the text of an <nss src> */
+            const imported = Imports.update(path, text);
+            const replaced = replaceNSS(before, text);
+            what = imported || replaced ? (restyleAll(), "styles") : "reload";
+            if (what == "styles") console.log(`[hot] ${path} : styles applied`);
             break;
+        }
         default:
             what = "reload";
     }
