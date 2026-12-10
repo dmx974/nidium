@@ -3,13 +3,13 @@
     <meta><title>Hello requestAnimationFrame</title><viewport>380x220</viewport></meta>
     <nss>
         page: { flexDirection: "column", justifyContent: "center", alignItems: "center", gap: 12, backgroundColor: "#ffffff" },
-        track: { width: 320, height: 30, backgroundColor: "#eeeeee" },
-        ball: { position: "relative", width: 30, height: 30, backgroundColor: "#7c3aed", borderRadius: 15 },
+        track: { width: 320, height: 44, backgroundColor: "#eeeeee" },
+        ball: { position: "relative", top: 7, width: 30, height: 30, backgroundColor: "#7c3aed", borderRadius: 15 },
         line: { width: 320, height: 20, lineHeight: 20, fontSize: 13, color: "#333333" }
     </nss>
     <layout>
         <view class="page">
-            <view class="track"><view id="ball" class="ball"></view></view>
+            <section class="track"><section id="ball" class="ball"></section></section>
             <span id="frames" class="line"></span>
             <ui-button id="toggle">Stop</ui-button>
         </view>

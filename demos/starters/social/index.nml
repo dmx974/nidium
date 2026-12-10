@@ -112,6 +112,8 @@
                 col.add(UI.create("text", { variant: "small" }, topic));
                 col.add(UI.create("text", { variant: "body" }, tag));
                 col.add(UI.create("text", { variant: "small" }, count));
+                /* A stack built after the layout doesn't measure its children: its height is given */
+                col.style.height = 54;
                 trends.add(col);
             }
 
@@ -119,9 +121,11 @@
             const follow = document.getElementById("follow");
             store.follow.forEach((person, i) => {
                 const row = UI.create("stack", { direction: "row", gap: 10, align: "center" });
+                row.style.height = 40;
                 row.add(UI.create("avatar", { name: person.name, size: 40 }));
                 const col = UI.create("stack", { gap: 0 });
                 col.style.flexGrow = 1;
+                col.style.height = 40;
                 col.add(UI.create("text", { variant: "body" }, person.name));
                 col.add(UI.create("text", { variant: "small" }, "@" + person.handle));
                 row.add(col);
