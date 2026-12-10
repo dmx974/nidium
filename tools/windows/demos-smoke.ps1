@@ -31,6 +31,11 @@ if (-not (Test-Path $exe)) {
     exit 2
 }
 
+# A copy of its own: a build (tools\windows\link.ps1) may replace nidium.exe during the run
+$copy = Join-Path $bin ('nidium-smoke-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.exe')
+Copy-Item $exe $copy
+$exe = $copy
+
 if ($Screens -ne '') {
     $Screens = [System.IO.Path]::GetFullPath($Screens)
     New-Item -ItemType Directory -Path $Screens -Force | Out-Null
@@ -127,6 +132,9 @@ Write-Host ("{0} demos: OK {1}, WARN {2}, FAIL {3}. Output in {4}" -f $results.C
 if ($Screens -ne '') {
     Write-Host "Screenshots in $Screens"
 }
+
+Start-Sleep -Milliseconds 500
+Remove-Item $copy -Force -ErrorAction SilentlyContinue
 
 if ($fail -gt 0) {
     exit 1
