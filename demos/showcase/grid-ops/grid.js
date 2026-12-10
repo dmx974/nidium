@@ -7,6 +7,7 @@
 "use strict";
 const { C, pad, clamp, hash, panel, text, loader, ring, frame, drawBg, makeStreams } = window.HUD;
 const G = window.GridModel;
+const sfx = (n, d) => { if (window.sfx) window.sfx(n, d); };
 const DAY = 120;                        // seconds of a simulated day
 const m = G.create(); m.scale = 1;
 const st = { auto: true, heatForce: false, fps: 0, freq: 50, freqHist: new Array(180).fill(50), actual: new Array(96).fill(null), hits: [], buttons: [], restoreT: 0, lastIdx: -1, sel: null, day: 1, load: [] };
@@ -16,7 +17,7 @@ const KINDS = { nuclear: ["N", C.cyan], gas: ["G", C.amber], hydro: ["H", "#5aa9
 const CAP = { nuclear: 1200, gas: 900, hydro: 600, wind: 500, solar: 400 };
 const peak = () => m.nodes.filter((n) => n.t === "load").reduce((a, n) => a + n.base, 0);
 
-function log(s, lvl) { m.events.unshift({ h: m.hour, s, lvl: lvl || 0 }); if (m.events.length > 40) m.events.pop(); }
+function log(s, lvl) { sfx(lvl === 2 ? "alarm" : "log", { severity: lvl || 0, text: s }); m.events.unshift({ h: m.hour, s, lvl: lvl || 0 }); if (m.events.length > 40) m.events.pop(); }
 function reset() {
     for (const n of m.nodes) n.tripped = false;
     for (const l of m.lines) { l.closed = true; l.tripped = false; l.ot = 0; }
@@ -258,8 +259,9 @@ window.addEventListener("ready", () => {
     const pos = (e) => [e.clientX !== undefined ? e.clientX : e.x, e.clientY !== undefined ? e.clientY : e.y];
     root.addEventListener("mousedown", (e) => {
         const [x, y] = pos(e), p = P.net, lx = x - p.x, ly = y - p.y;
-        for (const b of st.buttons) if (lx >= b.x && lx <= b.x + b.w && ly >= b.y && ly <= b.y + b.h) { b.fn(); return; }
+        for (const b of st.buttons) if (lx >= b.x && lx <= b.x + b.w && ly >= b.y && ly <= b.y + b.h) { sfx("ui", { name: "click" }); b.fn(); return; }
         for (const h of st.hits) if (Math.hypot(lx - h.x, ly - h.y) < h.r) {
+            sfx("breaker", { closed: !(h.line ? h.line.closed : h.gen.tripped === false) });
             if (h.line) { h.line.closed = !h.line.closed; if (h.line.closed) fxs.push({ k: "wave", l: h.line, t: nowSec() }); h.line.tripped = false; h.line.ot = 0; log("BREAKER " + h.line.a.id + "-" + h.line.b.id + (h.line.closed ? " CLOSED" : " OPENED") + " BY OPERATOR", 1); }
             else { h.gen.tripped = !h.gen.tripped; log(h.gen.name + (h.gen.tripped ? " TRIPPED BY OPERATOR" : " RESTARTED"), 1); }
             return;
@@ -292,10 +294,11 @@ window.addEventListener("ready", () => {
                 q.closed = true; G.solve(m, now); const mu = m.lines.reduce((x, y) => Math.max(x, y.u), 0); q.closed = false;
                 if (mu < best) { best = mu; l = q; }
             }
-            G.solve(m, now); const g = m.nodes.find((q) => q.t === "gen" && q.tripped); if (l) { l.closed = true; l.tripped = false; l.ot = 0; l.grace = 2.5; fxs.push({ k: "wave", l, t: now }); log("BREAKER " + l.a.id + "-" + l.b.id + " CLOSED", 0); } else if (g) { g.tripped = false; log(g.name + " RESTARTED", 0); } else { st.restoreT = 0; log("GRID RESTORED", 0); } }
+            G.solve(m, now); const g = m.nodes.find((q) => q.t === "gen" && q.tripped); if (l) { l.closed = true; l.tripped = false; l.ot = 0; l.grace = 2.5; fxs.push({ k: "wave", l, t: now }); sfx("close", { line: l.a.id + "-" + l.b.id }); log("BREAKER " + l.a.id + "-" + l.b.id + " CLOSED", 0); } else if (g) { g.tripped = false; log(g.name + " RESTARTED", 0); } else { st.restoreT = 0; log("GRID RESTORED", 0); } }
         }
-        for (const l of m.lines) { if (!l.closed && l.tripped && !l.fxDone) { l.fxDone = true; fxs.push({ k: "burst", l, t: now }); } if (l.closed) l.fxDone = false; }
-        for (const n of m.nodes) if (n.t === "load") { const dark = n.f < 0.05; if (n.wasDark && !dark) fxs.push({ k: "lit", n, t: now }); n.wasDark = dark; }
+        for (const l of m.lines) { if (!l.closed && l.tripped && !l.fxDone) { l.fxDone = true; fxs.push({ k: "burst", l, t: now }); sfx("trip", { line: l.a.id + "-" + l.b.id, mw: Math.abs(l.flow) }); } if (l.closed) l.fxDone = false; }
+        for (const n of m.nodes) if (n.t === "load") { const dark = n.f < 0.05; if (n.wasDark && !dark) { fxs.push({ k: "lit", n, t: now }); sfx("restored", { city: n.name }); } if (!n.wasDark && dark && n.wasDark !== undefined) sfx("blackout", { city: n.name }); n.wasDark = dark; }
+        sfx("grid", { freq: st.freq, gen: m.totals.gen, demand: m.totals.demand, shed: m.totals.shed, hour: m.hour });
         m.freqDip *= Math.exp(-dt / 3);
         const shedF = m.totals.demand > 0 ? m.totals.shed / m.totals.demand : 0;
         const target = 50 - 2.4 * shedF - m.freqDip + 0.03 * Math.sin(now * 3.1) + 0.02 * Math.sin(now * 7.7);

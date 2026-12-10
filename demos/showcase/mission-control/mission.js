@@ -11,6 +11,8 @@ const C = {
     amber: "#ffb13b", red: "#ff4040", green: "#46f08c", text: "rgba(185,236,248,0.9)", dim: "rgba(150,210,225,0.5)", font: "Consolas"
 };
 const T0 = -30, T1 = 500;
+const sfx = (n, d) => { if (window.sfx) window.sfx(n, d); };
+const thrustAt = (t) => t < -3 ? 0 : t < 0 ? (t + 3) / 3 : t < 70 ? 1 : t < 82 ? 0.72 : t < 162 ? 1 : t < 168 ? 0 : t < 480 ? 0.55 : 0;
 const rad = Math.PI / 180;
 const pad = (n, l) => { let s = String(Math.floor(Math.abs(n))); while (s.length < l) s = "0" + s; return s; };
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -439,8 +441,8 @@ function mouse(root) {
     const pos = (e) => [e.clientX !== undefined ? e.clientX : e.x, e.clientY !== undefined ? e.clientY : e.y];
     root.addEventListener("mousedown", (e) => {
         const [x, y] = pos(e);
-        if (inTrack(x, y)) { dragging = true; state.auto = false; set(x); return; }
-        for (const b of TL.buttons) if (x >= P.time.x + b.x && x <= P.time.x + b.x + b.w && y >= P.time.y + b.y && y <= P.time.y + b.y + b.h) b.fn();
+        if (inTrack(x, y)) { dragging = true; sfx("ui", { name: "grab" }); state.auto = false; set(x); return; }
+        for (const b of TL.buttons) if (x >= P.time.x + b.x && x <= P.time.x + b.x + b.w && y >= P.time.y + b.y && y <= P.time.y + b.y + b.h) sfx("ui", { name: "click" }); b.fn();
     });
     root.addEventListener("mousemove", (e) => { if (dragging) set(pos(e)[0]); });
     root.addEventListener("mouseup", () => { dragging = false; });
@@ -452,7 +454,19 @@ window.addEventListener("ready", () => {
     build();
     mouse(root);
     state.auto = true;
-    let last = Date.now(), frames = 0, fpsT = last;
+    let last = Date.now(), frames = 0, fpsT = last, prevT = state.t, prevAlarms = new Set(), prevPoll = POLLS.map(() => 0);
+    /* the sound hooks : window.sfx(name, data) when it exists */
+    const events = (a, b) => {
+        if (Math.abs(b - a) > 2) { sfx("scrub", { t: b }); prevAlarms = new Set(ALARMS.filter((q) => b >= q.a && b < q.b)); prevPoll = POLLS.map((_, i) => b >= 0 ? 1 : pollState(i, b)); return; }
+        if (b < -0.01 && Math.floor(b) !== Math.floor(a) && b >= -10) sfx("tick", { t: Math.ceil(b) });
+        for (const e of EVENTS) if (a < e.t && b >= e.t) sfx(e.t === 0 ? "liftoff" : "event", { name: e.n, t: e.t });
+        const act = new Set(ALARMS.filter((q) => b >= q.a && b < q.b));
+        for (const q of act) if (!prevAlarms.has(q)) sfx("alarm", { severity: q.lvl, name: q.n });
+        for (const q of prevAlarms) if (!act.has(q)) sfx("alarm-clear", { severity: q.lvl, name: q.n });
+        prevAlarms = act;
+        POLLS.forEach((_, i) => { const s = b >= 0 ? 1 : pollState(i, b); if (s !== prevPoll[i]) { sfx(s === 2 ? "nogo" : s === 0 ? "poll" : "go", { console: POLLS[i] }); prevPoll[i] = s; } });
+        sfx("thrust", { level: thrustAt(b), t: b, speed: state.speed, q: Flight.q(b) });
+    };
     window.MC = { state, Flight, T0, T1 };
     const loop = () => {
         requestAnimationFrame(loop);
@@ -464,6 +478,8 @@ window.addEventListener("ready", () => {
             state.t += dt * state.speed;
             if (state.t >= T1) { state.hold += dt; state.t = T1; if (state.hold > 4) { state.t = T0; state.hold = 0; } }
         }
+        events(prevT, state.t);
+        prevT = state.t;
         drawBg(P.bg); drawTop(P.top); drawCount(P.count); drawEvents(P.events); drawPolls(P.polls);
         P.graphs.forEach((g, i) => drawGraph(g, i));
         drawAlarms(P.alarms); drawGlobe(P.globe); drawTime(P.time);

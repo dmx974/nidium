@@ -6,6 +6,7 @@
 (function() {
 "use strict";
 const { C, rad, pad, clamp, hash, panel, text, loader, ring, frame, drawBg, makeStreams } = window.HUD;
+const sfx = (n, d) => { if (window.sfx) window.sfx(n, d); };
 const K = 10;                       // simulation speed
 const RANGE = 120, SEP_KM = 4.5, SEP_ALT = 305;
 const AIRLINES = ["NDM", "AFR", "DLH", "BAW", "UAL", "KLM", "IBE", "SWR", "EZY", "RYR", "QTR", "UAE"];
@@ -102,12 +103,12 @@ function detect(now) {
             if (dmin < SEP_KM && dalt < SEP_ALT) found.set(a.id + "-" + b.id, { a, b, tc, dmin });
         }
     }
-    for (const [k, c] of found) { const o = conflicts.get(k); c.since = o ? o.since : now; conflicts.set(k, c); if (!o) { c.fresh = now; if (P.radar.s) flyMsg(radarPt((c.a.x + c.b.x) / 2, (c.a.y + c.b.y) / 2), alertPt(), "CONFLICT " + c.a.call + " / " + c.b.call, C.red); } }
+    for (const [k, c] of found) { const o = conflicts.get(k); c.since = o ? o.since : now; conflicts.set(k, c); if (!o) { sfx("conflict", { a: c.a.call, b: c.b.call, tc: c.tc }); c.fresh = now; if (P.radar.s) flyMsg(radarPt((c.a.x + c.b.x) / 2, (c.a.y + c.b.y) / 2), alertPt(), "CONFLICT " + c.a.call + " / " + c.b.call, C.red); } }
     for (const k of [...conflicts.keys()]) if (!found.has(k)) conflicts.delete(k);
     /* the controller gives the higher one a new level after a moment */
     for (const c of conflicts.values()) if (now - c.since > 6) {
         const up = c.a.alt >= c.b.alt ? c.a : c.b;
-        if (P.radar.s) flyMsg(alertPt(), radarPt(up.x, up.y), "CLIMB " + up.call, C.green);
+        sfx("clear", { call: up.call }); if (P.radar.s) flyMsg(alertPt(), radarPt(up.x, up.y), "CLIMB " + up.call, C.green);
         up.tAlt = up.alt > 14500 ? up.alt - 610 : up.alt + 610; history.unshift({ t: now, s: c.a.call + " / " + c.b.call + "  " + up.call + " CLIMB FL" + pad((up.tAlt) / 30.48 / 1, 3).slice(0, 3) }); history.length = Math.min(history.length, 6);
         conflicts.delete(c.a.id + "-" + c.b.id);
     }
@@ -356,17 +357,17 @@ window.addEventListener("ready", () => {
         const [x, y] = pos(e);
         if (inP(P.strips, x, y)) {
             const i = Math.floor((y - P.strips.y - 44) / SH);
-            if (i >= 0 && i < board.length) { state.drag = { idx: i, y: y - P.strips.y }; state.sel = board[i].id; }
+            if (i >= 0 && i < board.length) { sfx("ui", { name: "grab" }); state.drag = { idx: i, y: y - P.strips.y }; state.sel = board[i].id; }
         } else if (inP(P.radar, x, y)) {
             let best = null, bd = 14;
             for (const a of acs) { if (!a.seen || a.parked || a.landed) continue; const d = Math.hypot(P.radar.x + P.radar.cx + a.sx * P.radar.s - x, P.radar.y + P.radar.cy - a.sy * P.radar.s - y); if (d < bd) { bd = d; best = a; } }
-            state.sel = best ? best.id : null;
+            state.sel = best ? best.id : null; sfx("ui", { name: "select" });
         }
     });
     root.addEventListener("mousemove", (e) => { if (state.drag) state.drag.y = pos(e)[1] - P.strips.y; });
     root.addEventListener("mouseup", () => {
         const dg = state.drag; if (!dg) return;
-        const a = board.splice(dg.idx, 1)[0]; board.splice(clamp(dg.target, 0, board.length), 0, a); state.drag = null;
+        const a = board.splice(dg.idx, 1)[0]; board.splice(clamp(dg.target, 0, board.length), 0, a); state.drag = null; sfx("ui", { name: "drop" });
     });
     window.ATC = { acs: () => acs, state, board: () => board, conflicts: () => conflicts, P };
     let last = Date.now(), frames = 0, fpsT = last, detT = 0, barT = 0, evBase = 0;
@@ -378,12 +379,13 @@ window.addEventListener("ready", () => {
         step(dt);
         /* the beam sees what it passes */
         state.prevSweep = state.sweep; state.sweep = (now * 1.5) % 6.2832;
+        if (state.sweep < state.prevSweep) sfx("sweep", { period: 6.2832 / 1.5 });
         const th0 = state.prevSweep, th1 = state.sweep;
         for (const a of acs) {
             if (a.parked || a.landed) continue;
             const b = Math.atan2(a.x, a.y), bb = (b + 6.2832) % 6.2832;
             const d = (bb - th0 + 6.2832) % 6.2832, dth = (th1 - th0 + 6.2832) % 6.2832;
-            if (d <= dth || !a.seen) { if (a.seen) { a.trail.push([a.sx, a.sy]); if (a.trail.length > 5) a.trail.shift(); } a.sx = a.x; a.sy = a.y; a.seen = now; }
+            if (d <= dth || !a.seen) { if (a.seen) { a.trail.push([a.sx, a.sy]); if (a.trail.length > 5) a.trail.shift(); } a.sx = a.x; a.sy = a.y; a.seen = now; sfx("blip", { bearing: Math.atan2(a.x, a.y), range: Math.hypot(a.x, a.y) / RANGE, kind: a.kind, id: a.id }); }
             if (a.kind === 1 && a.path) { let rem = Math.hypot(a.path[a.pi][0] - a.x, a.path[a.pi][1] - a.y); for (let i = a.pi; i < a.path.length - 1; i++) rem += Math.hypot(a.path[i + 1][0] - a.path[i][0], a.path[i + 1][1] - a.path[i][1]); a.eta = Math.round(rem / (a.spd * K)); }
         }
         if (nowMs - detT > 250) { detT = nowMs; detect(now); }

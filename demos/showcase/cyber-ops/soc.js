@@ -6,6 +6,7 @@
 (function() {
 "use strict";
 const { C, rad, pad, clamp, hash, panel, text, loader, ring, frame, drawBg, makeStreams } = window.HUD;
+const sfx = (n, d) => { if (window.sfx) window.sfx(n, d); };
 const CYCLE = 60;
 const rnd = (a, b) => a + Math.random() * (b - a);
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
@@ -49,6 +50,7 @@ function addFeed(type, a, b, now) {
     st.feed.unshift({ type, text: pick(TYPES[type].texts), a: a[0], b: b[0], sev, t: now, ip: Math.floor(rnd(11, 223)) + "." + Math.floor(rnd(0, 255)) + "." + Math.floor(rnd(0, 255)) + "." + Math.floor(rnd(1, 254)) });
     if (st.feed.length > 40) st.feed.pop();
     st.counts[type]++; st.total++;
+    sfx(sev === 2 ? "attack-high" : "attack", { type: TYPES[type].n, severity: sev });
 }
 function spawnArc(now, breach) {
     let type = 0, tot = 0; for (const t of TYPES) tot += t.w;
@@ -265,10 +267,12 @@ window.addEventListener("ready", () => {
         st.phase = ((now - T0) % CYCLE);
         const t = st.phase;
         if (t < prevPhase) { resetGraph(); st.counts.fill(0); }
+        for (let i = 0; i < STEP.length; i++) if (prevPhase < STEP[i] && t >= STEP[i]) sfx("stage", { index: i, name: STAGES[i] });
+        for (const q of TL) if (prevPhase < q[0] && t >= q[0]) sfx("timeline", { name: q[1] });
         prevPhase = t;
         /* attacks : more of them during the breach */
         const breach = t > 8 && t < 32, rate = breach ? 11 : 3.5 + 1.5 * Math.sin(now * 0.4);
-        st.rate = rate;
+        st.rate = rate; sfx("level", { level: level(), rate });
         st.lastSpawn += dt * rate; while (st.lastSpawn >= 1) { st.lastSpawn -= 1; spawnArc(now, breach && Math.random() < 0.5); }
         /* the waterfall */
         st.colT += dt; while (st.colT >= 0.07) {
@@ -279,12 +283,12 @@ window.addEventListener("ready", () => {
         st.pps = 180 + 120 * Math.sin(now) + (breach ? 400 : 0) + 40 * Math.random();
         /* the breach spreads, then the analysts isolate the infected hosts */
         if (t > 11 && t < 30) {
-            if (!G.nodes.some((n) => n.st === 1)) { const z = G.nodes[G.zero]; z.st = 1; z.t = now; }
-            spreadT += dt; if (spreadT > 1.0) { spreadT = 0; for (const n of G.nodes.filter((q) => q.st === 1)) { const c = n.nb.filter((o) => o.st === 0); if (c.length && Math.random() < 0.22) { const o = pick(c); o.st = 1; o.t = now; } } }
+            if (!G.nodes.some((n) => n.st === 1)) { const z = G.nodes[G.zero]; z.st = 1; z.t = now; sfx("breach", { host: z.name }); }
+            spreadT += dt; if (spreadT > 1.0) { spreadT = 0; for (const n of G.nodes.filter((q) => q.st === 1)) { const c = n.nb.filter((o) => o.st === 0); if (c.length && Math.random() < 0.22) { const o = pick(c); o.st = 1; o.t = now; sfx("infect", { host: o.name }); } } }
         } else if (t >= 30 && t < 44) {
-            spreadT += dt; if (spreadT > 0.25) { spreadT = 0; const inf = G.nodes.filter((q) => q.st === 1).sort((a, b) => b.t - a.t); if (inf.length) { inf[0].st = 2; for (const e of G.edges) if (e.a === inf[0] || e.b === inf[0]) e.cut = true; } }
+            spreadT += dt; if (spreadT > 0.25) { spreadT = 0; const inf = G.nodes.filter((q) => q.st === 1).sort((a, b) => b.t - a.t); if (inf.length) { inf[0].st = 2; sfx("isolate", { host: inf[0].name }); for (const e of G.edges) if (e.a === inf[0] || e.b === inf[0]) e.cut = true; } }
         } else if (t >= 44) {
-            spreadT += dt; if (spreadT > 0.15) { spreadT = 0; const iso = G.nodes.find((q) => q.st === 2); if (iso) { iso.st = 3; for (const e of G.edges) if (e.a === iso || e.b === iso) e.cut = false; } }
+            spreadT += dt; if (spreadT > 0.15) { spreadT = 0; const iso = G.nodes.find((q) => q.st === 2); if (iso) { iso.st = 3; sfx("recover", { host: iso.name }); for (const e of G.edges) if (e.a === iso || e.b === iso) e.cut = false; } }
         }
         drawBg(P.bg, st.streams); drawTop(P.top, now); drawTypes(P.types, now); drawFeed(P.feed, now); drawMap(P.map, now);
         drawWater(P.water, now); drawChain(P.chain, now); drawGraph(P.graph, now); drawInc(P.inc, now); drawSens(P.sens, now);
