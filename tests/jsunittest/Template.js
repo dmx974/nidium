@@ -495,3 +495,29 @@ Tests.registerAsync("Template attributes with an empty value : setup=\"\", n-els
     box.removeFromParent();
     next();
 }, 2000);
+
+Tests.registerAsync("Template component : n-model (value + input), comments in defineProps()", function(next) {
+    var text = TR.ref("a");
+    var box = TplMount(
+        '<component name="x-t-model">' +
+        '  <template><span>{{ value }}</span></template>' +
+        '  <script setup>' +
+        '    const props = defineProps({\n' +
+        '        value: String,   // isn\'t a "string" (a quote in a comment)\n' +
+        '        n: { type: Number, default: 4 } /* (another) */\n' +
+        '    });\n' +
+        '    defineExpose({ type(v) { emit("input", { value: v }); } });' +
+        '  </script>' +
+        '</component>' +
+        '<x-t-model n-model="text"></x-t-model>', { text: text });
+    var host = TplKids(box)[0];
+    Assert.equal(host.n, 4, "defineProps() read with its comments");
+    Assert.equal(TplText(host)[0], "a");
+    host.type("b");
+    TplLater(function() {
+        Assert.equal(text.value, "b", "n-model gets the value emitted");
+        Assert.equal(TplText(host)[0], "b");
+        box.removeFromParent();
+        next();
+    });
+}, 3000);

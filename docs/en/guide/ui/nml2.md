@@ -1,0 +1,309 @@
+---
+description: NML 2, templates and single-file components
+---
+
+# NML 2: templates and components
+
+NML 2 adds templates to NML, in the style of Vue: the markup says what is shown, the state lives in a `<script setup>`, and the elements follow the state by themselves. There is no `getElementById()` and no `watchEffect()` written by hand. Components are single files (`.nc`) with a template, a setup and their own styles.
+
+It is a layer written in JavaScript (`src/Embed/lib/Template.js`) over the NML of nidium: everything else (NSS, the [UI kit](ui-kit.md), the elements, the events) is the same. The [dev mode](dev-mode.md) reloads templates and components while the application runs.
+
+Examples: `demos/hello/hello-nml2.nml` (a counter), `demos/basics/todo-nml2` (a todo list), `demos/basics/components-nml2` (three components).
+
+## A first template
+
+```xml
+<application>
+    <meta><title>Counter</title><viewport>320x160</viewport></meta>
+    <nss>
+        page: { flexDirection: "column", justifyContent: "center", alignItems: "center", gap: 12 },
+        note: { width: 240, height: 20, lineHeight: 20, textAlign: "center", fontSize: 14 }
+    </nss>
+    <layout>
+        <script setup>
+            const count = ref(0);
+        </script>
+
+        <view class="page">
+            <ui-button @press="count++">Clicked {{ count }}</ui-button>
+            <span n-if="count >= 3" class="note">Three clicks</span>
+        </view>
+    </layout>
+</application>
+```
+
+- `<script setup>` declares the state. Its top-level names (`const`, `let`, `var`, `function`, `class`) are what the template can read.
+- `{{ count }}` shows a value, `@press="count++"` runs an expression on an event, `n-if` adds or removes an element.
+- Refs are unwrapped in the template: write `count`, not `count.value`. In the code of `<script setup>`, it's plain JavaScript: write `count.value`.
+- `ref`, `computed`, `reactive`, `watch`, `watchEffect` and the rest of `lib/Reactive.js` are globals (see [Reactivity](ui-kit.md#reactivity)).
+
+## The scope of the expressions
+
+An expression sees the names of the `<script setup>` of its level and of the levels above, then the globals. A `<script setup>` can be anywhere in the tree: it runs before the other elements of its level (wherever it is among them) and gives its names to them and to their children. One placed directly in `<application>` (next to `<layout>`) is the scope of the whole layout:
+
+```xml
+<application>
+    <meta><title>Scope</title><viewport>320x120</viewport></meta>
+    <script setup>
+        const user = reactive({ name: "Ada" });
+    </script>
+    <layout>
+        <span>Hello {{ user.name }}</span>
+    </layout>
+</application>
+```
+
+Expressions are JavaScript: `{{ items.length > 1 ? "items" : "item" }}`, `{{ price.toFixed(2) }}`.
+
+## Directives
+
+### `{{ expression }}` in text
+
+```xml
+<span>{{ first }} {{ last }}, {{ age + 1 }} next year</span>
+```
+
+The text follows the values it reads. In the label of a component that has one (`<ui-button>`, `<ui-badge>`...), `{{ }}` sets that label: `<ui-button>Clicked {{ count }}</ui-button>`.
+
+### `:prop="expression"`
+
+Gives the value of the expression to a prop of the element, and follows it.
+
+```xml
+<ui-button :disabled="!draft.trim()" :variant="saved ? 'ghost' : 'default'">Save</ui-button>
+<section :width="progress * 3" :opacity="busy ? 0.5 : 1"></section>
+<x-counter label="Tea" :start="10"></x-counter>
+```
+
+The name goes, in this order, to a prop of a component (`<ui-*>` or `.nc`), a style key (`width`, `backgroundColor`, written `:background-color` or `:backgroundColor`), then a property of the element. `:class="expr"` adds the classes of NSS it gives (it doesn't remove the ones given before), and `:style="{ width: 10, color: c }"` takes an object. `:key` is only for `n-for`.
+
+### `@event="handler"`
+
+```xml
+<ui-button @press="count++">Add</ui-button>
+<ui-input @submit="add()" @input="draft = $event.value"></ui-input>
+<ui-button @press="remove">Remove</ui-button>
+<section @click.once="opened = true"></section>
+```
+
+The value is an expression or statements, run with `$event` (the event object, or the payload of `emit()` for a component). When it gives a function (`@press="remove"`), the function is called with the event. Modifiers: `.once` (only the first event), `.stop` (`stopPropagation()`), `.prevent` (`preventDefault()`).
+
+The UI kit components emit `press` for a click; plain elements (`<section>`, `<span>`...) fire `click` and the other mouse events.
+
+### `n-if`, `n-else-if`, `n-else`
+
+```xml
+<span n-if="items.length == 0">Nothing yet</span>
+<span n-else-if="items.length == 1">One item</span>
+<span n-else>{{ items.length }} items</span>
+```
+
+Only the branch whose condition is true is in the tree. A branch that goes is removed with its bindings; one that comes is created again (its state is new).
+
+### `n-show`
+
+```xml
+<ui-button n-show="todos.length > remaining" @press="clearDone()">Clear done</ui-button>
+```
+
+Hides or shows the element (`hide()`/`show()`): it stays in the tree, with its state.
+
+### `n-for`
+
+```xml
+<ui-checkbox n-for="t in todos" :key="t.id" :label="t.text" n-model="t.done"></ui-checkbox>
+<span n-for="(item, i) in items" :key="item.id">{{ i + 1 }}. {{ item.name }}</span>
+<span n-for="(value, key, i) in settings">{{ key }} = {{ value }}</span>
+<span n-for="n in 5">{{ n }}</span>
+```
+
+One element per item of an array (or anything iterable), per property of an object (`value, key, index`), or per number from 1 to n. `in` and `of` are the same.
+
+With `:key`, the rows are keyed: when the list changes, a row whose key is still there is the same element (its state and its children stay, its variables change), the others are created or removed, and only the rows out of place move (a longest increasing subsequence: moving one row moves one element, a reverse moves n - 1). Without `:key`, the rows are matched by their index. 10 000 keyed rows: about 120 ms to create, 90 ms to reverse.
+
+### `n-model`
+
+```xml
+<ui-input n-model="draft" placeholder="What needs doing?"></ui-input>
+<ui-checkbox n-model="done" label="Done"></ui-checkbox>
+<ui-tabs n-model="filter">
+    <ui-tab value="all" label="All"></ui-tab>
+    <ui-tab value="done" label="Done"></ui-tab>
+</ui-tabs>
+```
+
+Two-way: the element shows the value, and what the user changes is written back. It uses `checked` for `<ui-checkbox>` and `<ui-switch>`, `value` for the others (`<ui-input>`, `<ui-textarea>`, `<ui-select>`, `<ui-slider>`, `<ui-tabs>`...), with their `input` and `select` events. The value is anything that can be assigned: `draft`, `t.done`, `form.email`. A component of your own works too if it has a `value` prop and emits `input` with `{ value }`: `emit("input", { value: v })`.
+
+### `ref="name"`
+
+```xml
+<script setup>
+    const box = ref(null);
+</script>
+<section ref="box" style="width: 100, height: 40, backgroundColor: '#38bdf8'"></section>
+<ui-button @press="box.hide()">Hide the box</ui-button>
+```
+
+Sets the ref `name` of the scope (or the variable of that name) to the element, while the tree is created. In the template the ref is unwrapped (`box.hide()`), in the setup it's `box.value`.
+
+## Templates from JavaScript
+
+`NML.CreateTree()` creates templates too. `Template.withScope(vars, fn)` gives the variables of the expressions:
+
+```js
+const Template = require("Template");
+const count = ref(1);
+Template.withScope({ count }, () => {
+    NML.CreateTree(`<ui-button @press="count++">Clicked {{ count }}</ui-button>`, parent);
+});
+```
+
+## Single-file components
+
+A component is a `<component name="x-...">` block with a `<template>`, a `<script setup>` and, if needed, an `<nss>`. Declaring it registers the element `<x-...>` (`Elements["x-..."]`, an `Elements.Element`). Each instance runs the setup with its own state.
+
+```xml
+<!-- counter.nc -->
+<component name="x-counter">
+    <nss>
+        ":host": { flexDirection: "row", alignItems: "center", gap: 8, height: 40 },
+        value: { width: 60, height: 40, lineHeight: 40, fontSize: 18, textAlign: "center" }
+    </nss>
+
+    <template>
+        <span>{{ label }}</span>
+        <ui-button size="sm" @press="add(-step)">-</ui-button>
+        <span class="value">{{ value }}</span>
+        <ui-button size="sm" @press="add(step)">+</ui-button>
+    </template>
+
+    <script setup>
+        const props = defineProps({
+            label: { type: String, required: true },
+            step: { type: Number, default: 1 },
+            start: { type: Number, default: 0 }
+        });
+        const emit = defineEmits(["update"]);
+        const value = ref(props.start);
+
+        function add(delta) {
+            value.value += delta;
+            emit("update", delta);
+        }
+
+        defineExpose({ reset() { value.value = props.start; } });
+    </script>
+</component>
+```
+
+```xml
+<component src="counter.nc"></component>
+<script setup>
+    const total = ref(0);
+    const coffee = ref(null);
+</script>
+<layout>
+    <x-counter ref="coffee" label="Coffee" :start="2" @update="total += $event"></x-counter>
+    <span>Changed by {{ total }}</span>
+    <ui-button @press="coffee.reset()">Reset</ui-button>
+</layout>
+```
+
+### Declaring and loading
+
+- In an NML: the `<component name="x-...">` block itself, anywhere in `<application>` (before or after `<layout>`) or in the layout.
+- In its own file (`.nc`, one or more `<component>` blocks): `<component src="counter.nc"></component>`, or `require("./counter.nc")` from a script (it returns the class).
+- From JavaScript, an instance is `Elements.Create("x-counter", { label: "Tea" })`, added like any element: its template is created right after.
+
+Give it a name with a dash (`x-counter`, `app-header`): the elements of nidium have none, so it can't replace one.
+
+### Props: `defineProps()`
+
+```js
+defineProps(["title", "count"]);                    // no type
+const props = defineProps({
+    title: String,                                  // a type
+    count: { type: Number, default: 0 },
+    items: { type: Array, default: () => [] },      // a function gives the default of each instance
+    big: Boolean,                                   // false by default
+    label: { type: String, required: true }         // a warning when it isn't given
+});
+```
+
+- From the attributes of the element, converted to the type: `count="3"` is the number 3, `big="true"` or a bare `big` is `true` (`"false"` and `"0"` are false), `items='["a", "b"]'` is parsed as JSON (or split on commas). An attribute in kebab-case gives the camelCase prop (`max-count` is `maxCount`).
+- From `:prop` bindings of the parent, as they are, and they follow the parent.
+- `props` is reactive. In the template, a prop is read by its name (`{{ title }}`); in the setup, through the object (`props.title`).
+- A prop is also a property of the element: `el.count = 5` from JavaScript. So names the elements already use are refused: `width`, `height`, `left`, `top`, `right`, `bottom`, `id`, `text`, `style`, `attributes`, `opacity`, `visible`, `position`, `children`, `parent`, `show`, `hide`, `clear`, `shader`, `paint`, `class`, `emit`, `on`.
+- `defineProps()` is read once, when the component is declared (as the compiler of Vue does): its argument can use the globals, not the variables of the setup.
+- The setup runs after the bindings of the parent are given: `ref(props.start)` gets the value of `:start`.
+
+### Events: `defineEmits()` and `emit()`
+
+`emit(name, payload)` fires the event `name` on the element of the component, so the parent listens with `@name`, and `$event` there is the payload. `defineEmits([...])` returns `emit` (the list only documents the names). In the template, `emit("remove")` and `$emit("remove")` work too. Don't name an event `change`: nidium fires it when a layout property changes.
+
+### Lifecycle and the element
+
+- `onMounted(fn)`: once the template is created and the element is in the tree (in a microtask; the layout isn't computed yet, so `getDimensions()` isn't known before the next frame).
+- `onUnmounted(fn)`: when the element is removed (by its parent, an `n-if`, an `n-for` or `removeFromParent()`). The effects of the setup (`watch`, `watchEffect`, `computed`) stop then.
+- `defineExpose({ ... })`: its properties become properties of the element (methods for the parent, through `ref="..."` or `getElementById()`).
+- `$el` is the element, in the setup and the template. `$props` and `$slots` are available in the template.
+
+### Slots
+
+```xml
+<!-- card.nc -->
+<component name="x-card">
+    <template>
+        <section class="head"><slot name="header"><span>{{ title }}</span></slot></section>
+        <section class="body"><slot></slot></section>
+        <section class="foot" n-if="$slots.footer"><slot name="footer"></slot></section>
+    </template>
+    <script setup>
+        defineProps({ title: { type: String, default: "Untitled" } });
+    </script>
+</component>
+```
+
+```xml
+<x-card>
+    <template n-slot:header>
+        <span>Counters</span>
+        <ui-badge>new</ui-badge>
+    </template>
+
+    <span>The body: the children with no slot</span>
+
+    <ui-button n-slot:footer>Save</ui-button>
+</x-card>
+```
+
+- `<slot>` is the default slot, `<slot name="x">` a named one. Their children are shown when the parent gives nothing (the fallback).
+- The parent fills a named slot with `<template n-slot:x>` (its children) or with `n-slot:x` on an element (the element itself). Everything else goes in the default slot.
+- `$slots.x` is true when the parent gave the slot `x`.
+- The content of a slot belongs to the parent: its expressions see the scope of the parent, and follow it.
+- Values for the content: `<slot name="row" :item="item" :index="i">`, read by the parent with `n-slot:row="{ item, index }"` (or `n-slot:row="props"`, then `props.item`).
+
+```xml
+<!-- in the template of x-list -->
+<section n-for="item in items" :key="item.id"><slot name="row" :item="item"></slot></section>
+
+<!-- in the parent -->
+<x-list :items="people">
+    <template n-slot:row="{ item }"><span>{{ item.name }}</span></template>
+</x-list>
+```
+
+A `<template n-slot:x>` can't be written inside the `<template>` of a component (the first `</template>` ends the outer one): there, put `n-slot:x` on an element.
+
+### Scoped styles
+
+The `<nss>` of a component applies to the classes used in its template, over the ones of the NSS of the application (which still apply). `":host"` styles the element of the component itself; the `class` and `style` given by the parent come after it. Slot content keeps the styles of the parent.
+
+## With NML 1 and NSS
+
+- A level of the tree is created by the templates when it has a directive (`{{ }}`, `:`, `@`, `n-`, `ref`) or a `<script setup>` or an NML 2 component, and everything under it too. Any other level is created as before: an NML 1 application doesn't go through the templates.
+- In a template, the other attributes are what they always were: `id`, `class`, `style`, the attributes of the elements, and the NML 1 forms `on:click="..."` and `js:attr="..."`. `getElementById()` works.
+- NSS doesn't change: classes from the `<nss>` of the application, inline `style="width: 10, height: 4"`.
+- A plain `<script>` (in `<assets>`) still runs as before and can use what the elements have. `<script setup>` is only for the templates.
+- The old components of the framework (`.nc` files with `<layout>` and a `<script>` exporting a class of `lib/Component.js`) keep working: a `<component>` is an NML 2 component when it has a `<template>` or a `<script setup>`.
+- NML is XML: attributes without value (`<script setup>`, `n-else`, `n-slot:x`, `disabled`) are read as `"true"`; `<script setup="">` works too.

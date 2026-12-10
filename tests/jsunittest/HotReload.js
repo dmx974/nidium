@@ -179,6 +179,13 @@ Tests.registerAsync("HotReload .js : reload, or the overlay for a syntax error; 
     Assert.equal(r[0].what, "reload", "a required module");
     Assert.equal(reloads, 2);
 
+    /* A markup error : the line comes from NML.parse(text, error) */
+    HotWrite(nml, '<application>\n<meta><title>t</title></meta>\n<layout a="1>\n</layout>\n</application>\n');
+    r = HOT.check();
+    Assert.equal(r[0].what, "error");
+    Assert.ok(HOT.errors()[0].line >= 3, "the line of a markup error: " + HOT.errors()[0].line);
+    Assert.equal(reloads, 2);
+
     HOT.stop();
     HotRemove([nml, js, dep]);
     next();

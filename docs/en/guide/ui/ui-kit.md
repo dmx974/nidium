@@ -8,6 +8,73 @@ The kit is a set of ready-made components (`<ui-button>`, `<ui-tabs>`, `<ui-char
 
 The sources are in `src/Embed/framework/ui`, one file per family of components. The gallery (`demos/kit/gallery.nml`) shows all of them in one application, and `demos/kit/*.nml` has one test page per family.
 
+## All components
+
+| Tag | What it is |
+|---|---|
+| [`<ui-button>`](#ui-button) | A button: six variants, four sizes, an icon, a loading state |
+| [`<ui-toggle>`](#ui-toggle) | A button that stays pressed |
+| [`<ui-toggle-group>`](#ui-toggle-group) | Toggles of which one or several are pressed |
+| [`<ui-input>`](#ui-input) | A text field on one line |
+| [`<ui-textarea>`](#ui-textarea) | A text field on several lines |
+| [`<ui-number-input>`](#ui-number-input) | A field of numbers, with steppers that scrub |
+| [`<ui-select>`](#ui-select) | A button that opens a list of options |
+| [`<ui-combobox>`](#ui-combobox) | An input that filters a list of options |
+| [`<ui-date-picker>`](#ui-date-picker) | A trigger that opens a calendar |
+| [`<ui-calendar>`](#ui-calendar) | A month to choose a day in |
+| [`<ui-field>`](#ui-field) | A control with its label, hint and error |
+| [`<ui-checkbox>`](#ui-checkbox) | A checkbox, with an indeterminate state |
+| [`<ui-switch>`](#ui-switch) | An on/off switch |
+| [`<ui-radio-group>`](#ui-radio-group) | Radio buttons (`<ui-radio>` children) |
+| [`<ui-slider>`](#ui-slider) | A slider, with one or two thumbs |
+| [`<ui-color-picker>`](#ui-color-picker) | A color square, hue and alpha bars, the hex code |
+| [`<ui-text>`](#ui-text) | Text that wraps to its width |
+| [`<ui-icon>`](#ui-icon) | A shape of the icon fonts |
+| [`<ui-badge>`](#ui-badge) | A small label |
+| [`<ui-avatar>`](#ui-avatar) | An image, or initials on a color, with a status |
+| [`<ui-kbd>`](#ui-kbd) | A key cap |
+| [`<ui-card>`](#ui-card) | A card, with its header, content and footer |
+| [`<ui-separator>`](#ui-separator) | A line, with an optional label |
+| [`<ui-skeleton>`](#ui-skeleton) | A shimmering placeholder |
+| [`<ui-progress>`](#ui-progress) | A progress bar, or an indeterminate one |
+| [`<ui-spinner>`](#ui-spinner) | A spinning indicator |
+| [`<ui-alert>`](#ui-alert) | A message with an icon and a title |
+| [`<ui-stat>`](#ui-stat) | A figure, its label and its change |
+| [`<ui-empty>`](#ui-empty) | The empty state of a list or a page |
+| [`<ui-table>`](#ui-table) | Rows and columns, sortable by their headers |
+| [`<ui-chart>`](#ui-chart) | Line, area, bar, donut and sparkline charts |
+| [`<ui-accordion>`](#ui-accordion) | Collapsible sections (`<ui-accordion-item>`) |
+| [`<ui-collapsible>`](#ui-collapsible) | A header that shows or hides its children |
+| [`<ui-stack>`](#ui-stack) | A flex container |
+| [`<ui-grid>`](#ui-grid) | Equal columns |
+| [`<ui-scroll-area>`](#ui-scroll-area) | Content that scrolls smoothly |
+| [`<ui-virtual-list>`](#ui-virtual-list) | A list of any length, only the rows in view exist |
+| [`<ui-resizable>`](#ui-resizable) | Two panes and a handle between them |
+| [`<ui-carousel>`](#ui-carousel) | Slides that follow the finger |
+| [`<ui-sortable>`](#ui-sortable) | Children that can be dragged to reorder them |
+| [`<ui-tabs>`](#ui-tabs) | Tabs and their panels (`<ui-tab>`, `<ui-tab-panel>`) |
+| [`<ui-breadcrumb>`](#ui-breadcrumb) | The path to the current page |
+| [`<ui-pagination>`](#ui-pagination) | Pages, previous and next |
+| [`<ui-sidebar>`](#ui-sidebar) | A side navigation that collapses to its icons |
+| [`<ui-navbar>`](#ui-navbar) | A top bar: brand, links, actions |
+| [`<ui-menubar>`](#ui-menubar) | The menus of an application |
+| [`<ui-list>`](#ui-list) | A list with a selection (`<ui-list-item>`) |
+| [`<ui-tooltip>`](#ui-tooltip) | A text shown when the pointer rests on its child |
+| [`<ui-popover>`](#ui-popover) | A floating card opened by its first child |
+| [`<ui-hover-card>`](#ui-hover-card) | A popover shown while the pointer rests on its child |
+| [`<ui-dialog>`](#ui-dialog) | A modal card over a dimmed backdrop |
+| [`<ui-sheet>`](#ui-sheet) | A panel that slides from a side of the window |
+| [`<ui-dropdown-menu>`](#ui-dropdown-menu) | A menu opened by its child |
+| [`<ui-context-menu>`](#ui-context-menu) | A menu opened by a right click |
+| [`<ui-code-block>`](#ui-code-block) | Code with syntax highlighting |
+| [`<ui-markdown>`](#ui-markdown) | Markdown, rendered |
+| [`<ui-aspect-ratio>`](#ui-aspect-ratio) | A box whose height follows its width |
+| [`<ui-chat>`](#ui-chat) | A conversation and its composer |
+| [`<ui-code-editor>`](#ui-code-editor) | An editor of code, fast on large files |
+| [`<ui-kanban>`](#ui-kanban) | Columns of cards dragged between them |
+| [`<ui-node-editor>`](#ui-node-editor) | Nodes and wires on an infinite canvas |
+| `UI.toast()`, `UI.command()` | [Toasts and the command palette](#command-palette-and-toasts), functions without a tag |
+
 ## Getting started
 
 The kit is loaded with the framework: write the tags in your `.nml` file.
@@ -36,7 +103,7 @@ The kit is loaded with the framework: write the tags in your `.nml` file.
 </application>
 ```
 
-Boolean attributes need a value: `disabled="true"`, not `disabled`. Attributes in kebab-case are read as camelCase props (`row-height` is `rowHeight`). An inline `style` is written `style="width: 300, height: 120"` (with or without braces). In NSS, `padding` and `margin` take the CSS shorthands (`padding: "8 16"`).
+A boolean attribute can be written bare: `disabled` is `disabled="true"`, and `disabled="false"` turns it off. Attributes in kebab-case are read as camelCase props (`row-height` is `rowHeight`). An inline `style` is written `style="width: 300, height: 120"` (with or without braces). In NSS, `padding` and `margin` take the CSS shorthands (`padding: "8 16"`).
 
 Components can also be created from JavaScript:
 
@@ -172,7 +239,7 @@ Text entry and choices. A `<ui-field>` adds a label, a hint and an error around 
 
 #### `<ui-input>`
 
-A single line text field with a caret, a selection (keyboard and mouse: click, drag, double click for a word, triple click for all), a password mode with an eye, an icon and a clear button. nidium has no clipboard API yet, so there is no copy and paste.
+A single line text field with a caret, a selection (keyboard and mouse: click, drag, double click for a word, triple click for all), a password mode with an eye, an icon and a clear button. It has no copy and paste yet (`<ui-code-editor>` has, through `document.setPasteBuffer()` and `getPasteBuffer()`).
 
 | Prop | Type | Default |
 |---|---|---|
@@ -838,7 +905,7 @@ Methods: `scrollTo(y, { smooth })`, `scrollToBottom({ smooth })`, `scrollBy(dy)`
 
 #### `<ui-virtual-list>`
 
-A list of any number of rows (100 000 is fine): only the rows in view exist, recycled while scrolling. Fill the rows with `renderRow(index, row)`; a row has `title`, `subtitle`, `icon`, `trailing` and an optional `paintContent(ctx, w, h, index)`. Keys: up, down, page up, page down, home, end.
+A list of any number of rows (100 000 is fine): only the rows in view exist, recycled while scrolling. Fill the rows with `renderRow(index, row)`; a row (a `<ui-virtual-row>`, created by the list) has `title`, `subtitle`, `icon`, `trailing` and an optional `paintContent(ctx, w, h, index)`. Keys: up, down, page up, page down, home, end.
 
 | Prop | Type | Default |
 |---|---|---|
@@ -878,7 +945,7 @@ Events: `input { ratio }` while dragging, `commit { ratio }` when released.
 Methods: none.
 
 ```xml
-<ui-resizable direction="horizontal" ratio="0.3" style="height: 200px">
+<ui-resizable direction="horizontal" ratio="0.3" style="height: 200">
     <section>first pane</section>
     <section>second pane</section>
 </ui-resizable>
@@ -902,10 +969,33 @@ Events: `select { index }`.
 Methods: `next()`, `prev()`, `goTo(i)`.
 
 ```xml
-<ui-carousel autoplay="4000" loop="true" style="height: 160px">
+<ui-carousel autoplay="4000" loop="true" style="height: 160">
     <section>One</section>
     <section>Two</section>
 </ui-carousel>
+```
+
+#### `<ui-sortable>`
+
+Its children can be dragged to reorder them. The dragged item lifts (a shadow, it tilts with its speed), a placeholder keeps its room, the others slide out of the way with springs, and on release it flies to its place. A press on a button of an item doesn't drag it, and the drag starts after 4 pixels, so a click stays a click. Items can also go to another container of the same `group`.
+
+| Prop | Type | Default |
+|---|---|---|
+| `axis` | String | `"y"` |
+| `group` | String | - |
+| `spacing` | Number | `8` |
+
+
+Events: `reorder { item, from, to, fromContainer, toContainer }`.
+
+Methods: none. `UI.sortable(container, { axis, group, handle, onReorder, canDrag(item) })` does the same on any element and returns `{ destroy() }`. An item that paints itself can read `item._sortLift` and `item._sortTilt` (0 to 1).
+
+```xml
+<ui-sortable axis="y" spacing="8" style="width: 240">
+    <ui-card><ui-text>First</ui-text></ui-card>
+    <ui-card><ui-text>Second</ui-text></ui-card>
+    <ui-card><ui-text>Third</ui-text></ui-card>
+</ui-sortable>
 ```
 
 ### Navigation
@@ -1202,16 +1292,16 @@ Events: `select { item, value }`, `open`, `close`.
 Methods: `openAt(x, y)`.
 
 ```xml
-<ui-context-menu items='["Copy", "Paste"]' style="height: 100px">Right click here</ui-context-menu>
+<ui-context-menu items='["Copy", "Paste"]' style="height: 100">Right click here</ui-context-menu>
 ```
 
 ### Rich
 
-Components built on the others: text with syntax highlighting, markdown, a chat.
+Components built on the others: text with syntax highlighting, markdown, a chat, a code editor, a kanban board, a node editor.
 
 #### `<ui-code-block>`
 
-Code with syntax highlighting for `js`, `json`, `css`, `html`, `cpp` and `sh` (any other language is plain text), colors that follow the theme, `UI.theme.fontFamilyMono`, an optional gutter with the line numbers, and horizontal scrolling for the long lines. A "Copy" label shows on the top right while the mouse is over the block: nidium has no clipboard API yet, so pressing it only flashes "Copied" and emits `copy`.
+Code with syntax highlighting for `js`, `json`, `css`, `html`, `cpp` and `sh` (any other language is plain text), colors that follow the theme, `UI.theme.fontFamilyMono`, an optional gutter with the line numbers, and horizontal scrolling for the long lines. A "Copy" label shows on the top right while the mouse is over the block: a click puts the code in the clipboard of the system (`document.setPasteBuffer()`), flashes "Copied" and emits `copy`.
 
 | Prop | Type | Default |
 |---|---|---|
@@ -1293,9 +1383,82 @@ Methods: `addMessage({ author, text, time })`, `clearMessages()`, `scrollToBotto
 </script>
 ```
 
+#### `<ui-code-editor>`
+
+An editor of code painted on one canvas: only the visible lines are drawn, so a file of 10 000 lines scrolls at the refresh rate. Colors of `UI.highlight()` (`js`, `json`, `css`, `html`, `cpp`, `sh`), undo and redo, find (Ctrl+F, then Enter, F3, Ctrl+G), Tab and Shift+Tab indent the lines of a selection, Enter keeps the indentation, brackets and quotes go by pairs, Ctrl+D duplicates the line, and Ctrl+C, X and V use the clipboard of the system (the whole line without a selection). The mouse selects (double click: a word, triple click: a line, a click in the gutter: the line), the wheel scrolls (Shift: sideways) and the scroll bar drags. Give it a size.
+
+| Prop | Type | Default |
+|---|---|---|
+| `code` | String | - |
+| `language` | String | `"js"` |
+| `lineNumbers` | Boolean | `true` |
+| `readOnly` | Boolean | - |
+
+Events: `input { lines }` after each change, `cursor { line, column }` when the caret moves.
+
+Methods: `value` (get and set the text; setting it resets the history), `cursor` (`{ line, column }`, from 1), `setCursor(line, column)`, `select(l1, c1, l2, c2)`, `insert(text)`, `undo()`, `redo()`, `find(query)`.
+
+```xml
+<ui-code-editor id="editor" language="js" style="width: 480, height: 240">const answer = 6 * 7;</ui-code-editor>
+<script>
+    document.getElementById("editor").on("input", () => console.log(document.getElementById("editor").value));
+</script>
+```
+
+#### `<ui-kanban>`
+
+Columns of cards. Cards are dragged within a column and from a column to another (with `UI.sortable`), a column scrolls with the wheel when its cards don't fit, and "Add card" adds one at its end. The columns and the cards (`<ui-kanban-column>`, `<ui-kanban-card>`) are created by the board from `columns`. Give it a height.
+
+| Prop | Type | Default |
+|---|---|---|
+| `columns` | Array | `[]` |
+
+A column is `{ title, cards }`, a card `{ title, description, tags, color }`.
+
+Events: `move { card, from, to, fromColumn, toColumn }`, `add { card, column }`.
+
+Methods: `data()` gives the columns with their cards in their current order.
+
+```xml
+<ui-kanban id="board" style="height: 320"></ui-kanban>
+<script>
+    document.getElementById("board").columns = [
+        { title: "To do", cards: [{ title: "Write the docs", description: "The guide", tags: ["docs"] }] },
+        { title: "Done", cards: [] }
+    ];
+</script>
+```
+
+#### `<ui-node-editor>`
+
+A graph of nodes and wires on an infinite canvas. Drag the background (or use the wheel) to pan, Ctrl+wheel zooms around the pointer, Shift+drag selects with a box, Ctrl+click adds a node to the selection, and the selected nodes move together. A wire is dragged from a port to another (it snaps to the nearest free port), dragging the end of a wire from its input takes it off. Delete removes the selected nodes, Ctrl+A selects all. A minimap shows everything and the view. Everything is painted by one canvas and the details go when zoomed out, so thousands of nodes stay at the refresh rate.
+
+| Prop | Type | Default |
+|---|---|---|
+| `minimap` | Boolean | `true` |
+| `grid` | Boolean | `true` |
+
+Events: `connect { from, to }`, `disconnect`, `select { nodes }`, `nodemove`.
+
+Methods: `addNode({ id, x, y, title, color, inputs, outputs })`, `connect(fromId, outputIndex, toId, inputIndex)`, `fit()`, `removeSelected()`. `nodes`, `wires` and `view` (`{ x, y, zoom }`) are the state.
+
+```xml
+<ui-node-editor id="graph" style="width: 600, height: 320"></ui-node-editor>
+<script>
+    const graph = document.getElementById("graph");
+    graph.addNode({ id: "a", x: 40, y: 40, title: "Source", outputs: ["out"] });
+    graph.addNode({ id: "b", x: 280, y: 90, title: "Sink", inputs: ["in"] });
+    graph.connect("a", 0, "b", 0);
+</script>
+```
+
 ### Not written yet
 
-`<ui-video-player>` is in the list of the kit but its file is empty for now.
+`<ui-video-player>` is in the list of the kit, but its file only has a comment: the tag isn't defined yet. Meanwhile, a `Video` draws on a canvas (`docs/JSAV.cpp.py` documents its API).
+
+### Tags the kit creates itself
+
+These tags are registered, but the components create them: `<ui-carousel-dots>`, `<ui-chat-day>`, `<ui-chat-message>`, `<ui-command-panel>`, `<ui-dialog-surface>`, `<ui-kanban-column>`, `<ui-kanban-card>`, `<ui-md-block>`, `<ui-menu-panel>`, `<ui-popover-panel>`, `<ui-resizable-handle>`, `<ui-scroll-bar>`, `<ui-toast-item>`, `<ui-tooltip-bubble>` and `<ui-virtual-row>`. Don't write them in NML.
 
 ### Command palette and toasts
 

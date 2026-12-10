@@ -421,7 +421,8 @@ function bind(el, node, scope) {
             for (const event of m.events) {
                 el.on(event, (e) => {
                     try {
-                        assign(scope.proxy, m.read(e));
+                        /* emit("input", { value }) of a component */
+                        assign(scope.proxy, m.read(e && e[s_Emit] ? e.detail : e));
                     } catch (err) {
                         console.error(`Template: n-model="${value}" : ${err}`);
                     }
@@ -746,6 +747,13 @@ function macroArgument(code, name) {
         if (quote) {
             if (c == "\\") i++;
             else if (c == quote) quote = null;
+        } else if (c == "/" && code[i + 1] == "/") {
+            /* A comment : "isn't" in it isn't a string */
+            const end = code.indexOf("\n", i);
+            i = end < 0 ? code.length : end;
+        } else if (c == "/" && code[i + 1] == "*") {
+            const end = code.indexOf("*/", i + 2);
+            i = end < 0 ? code.length : end + 1;
         } else if (c == "\"" || c == "'" || c == "`") {
             quote = c;
         } else if (c == "(" || c == "{" || c == "[") {

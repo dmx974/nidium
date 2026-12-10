@@ -202,8 +202,10 @@ function checkMarkup(text) {
         const err = checkNSS(b.content, text, b.index);
         if (err) return err;
     }
-    if (!NML.parse(text)) {
-        return { line: 0, message: "NML parse error (the line is printed in the console)" };
+    /* NML.parse(text, error) fills |error| with { line, message } */
+    const error = {};
+    if (!NML.parse(text, error)) {
+        return { line: error.line || 0, message: error.message || "NML parse error (the line is printed in the console)" };
     }
     return null;
 }
