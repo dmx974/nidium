@@ -1,0 +1,862 @@
+/*
+ * Copyright 2026 Nidium Inc. All rights reserved.
+ * Use of this source code is governed by a MIT license
+ * that can be found in the LICENSE file.
+ */
+
+/*
+    The agent of the inspector : evaluated in the inspected application (CDP
+    Runtime.evaluate), it defines globalThis.__nidiumAgent. Every call returns
+    JSON text, so the inspector only needs Runtime.evaluate from the server.
+
+    tree()                  the elements : { id, tag, name, cls, text, children }
+    node(id)                an element : geometry, layout, style, props
+    highlight(id, opts)     draws its box model over the application ; hideHighlight()
+    layers()                the canvases in the order they are composed
+    setStyle(id, k, v)      changes a style (NSS property) of an element
+    evalRepl(code)          evaluates, keeps the result : a preview ({ ref })
+    expand(ref)             the properties of a kept object
+    complete(text)          the completions of an expression ("window.doc")
+    drain()                 what happened since the last call : logs, repaints,
+                            store events, frames (when recording), errors
+    record(on)              samples every frame (rAF) while on
+    stores(), restore(i)    the stores and their history : time travel
+    elementAt(x, y)         the deepest element under a point of the window
+*/
+(function() {
+    const VERSION = 15;
+    if (globalThis.__nidiumAgent && globalThis.__nidiumAgent.version === VERSION) {
+        return "already";
+    }
+    const old = globalThis.__nidiumAgent;
+    if (old && old.dispose) old.dispose();
+
+    const Elements = require("Elements");
+    /* performance.now() when nidium has it (milliseconds, fractional), Date.now() otherwise */
+    const pnow = globalThis.performance && typeof performance.now == "function" ? () => performance.now() : () => Date.now();
+    const root = document.canvas;
+    const ids = new WeakMap();
+    const byId = new Map();
+    let nextId = 1;
+    const refs = new Map();
+    let nextRef = 1;
+    const MAX_LOGS = 500;
+    const out = { logs: [], repaints: new Map(), store: [], frames: [], errors: [], events: [] };
+    const restorers = [];
+
+    function idOf(el) {
+        let id = ids.get(el);
+        if (!id) {
+            id = nextId++;
+            ids.set(el, id);
+            byId.set(id, new WeakRef(el));
+        }
+        return id;
+    }
+
+    function get(id) {
+        const w = byId.get(id);
+        const el = w && w.deref();
+        return el || null;
+    }
+
+    function isMine(el) {
+        return el && el.__inspectorOwned;
+    }
+
+    function tagOf(el) {
+        try {
+            if (el.tagName) return String(el.tagName);
+        } catch (e) {}
+        return el.constructor && el.constructor.name ? el.constructor.name.toLowerCase() : "canvas";
+    }
+
+    function textOf(el) {
+        try {
+            if (el.nodeValue !== undefined && el.nodeValue !== null) return String(el.nodeValue).slice(0, 80);
+        } catch (e) {}
+        return "";
+    }
+
+    function dims(el) {
+        try {
+            const d = el.getDimensions();
+            return { x: d.aleft, y: d.atop, w: d.width, h: d.height, left: d.left, top: d.top };
+        } catch (e) {
+            return { x: 0, y: 0, w: 0, h: 0, left: 0, top: 0 };
+        }
+    }
+
+    /* {{{ Elements */
+
+    function tree(el, depth) {
+        const id = idOf(el);
+        const children = [];
+        let kids = [];
+        try { kids = el.getChildren(); } catch (e) {}
+        for (const c of kids) {
+            if (!isMine(c)) children.push(tree(c, depth + 1));
+        }
+        const d = dims(el);
+        let cls = "";
+        try { cls = el.attributes && el.attributes.class ? String(el.attributes.class) : ""; } catch (e) {}
+        let name = "";
+        try { name = el.id ? String(el.id) : ""; } catch (e) {}
+        return {
+            id, tag: el === root ? "document" : tagOf(el), name, cls, text: textOf(el),
+            w: Math.round(d.w || 0), h: Math.round(d.h || 0),
+            hidden: el.visible === false || (el.style && el.style.display == "none"),
+            children
+        };
+    }
+
+    const LAYOUT = ["position", "display", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight",
+        "left", "top", "right", "bottom", "marginLeft", "marginTop", "marginRight", "marginBottom",
+        "paddingLeft", "paddingTop", "paddingRight", "paddingBottom", "flexDirection", "flexGrow", "flexShrink",
+        "flexBasis", "flexWrap", "justifyContent", "alignItems", "alignSelf", "alignContent", "gap", "rowGap",
+        "columnGap", "aspectRatio"];
+    const PAINT = ["backgroundColor", "color", "borderColor", "borderWidth", "borderRadius", "opacity", "fontSize",
+        "fontFamily", "fontWeight", "lineHeight", "textAlign", "shadowBlur", "shadowColor", "overflow", "cursor"];
+
+    function plain(v) {
+        if (v === undefined || v === null) return null;
+        if (typeof v == "number") return isFinite(v) ? Math.round(v * 100) / 100 : String(v);
+        if (typeof v == "boolean" || typeof v == "string") return v;
+        try { return String(v); } catch (e) { return "?"; }
+    }
+
+    function node(id) {
+        const el = get(id);
+        if (!el) return null;
+        const d = dims(el);
+        const style = {}, paint = {};
+        const s = el.style || {};
+        for (const k of LAYOUT) {
+            let v;
+            try { v = s[k]; } catch (e) {}
+            if (v !== undefined && v !== "" && v !== null) style[k] = plain(v);
+        }
+        for (const k of PAINT) {
+            let v;
+            try { v = s[k]; } catch (e) {}
+            if (v !== undefined && v !== "" && v !== null) paint[k] = plain(v);
+        }
+        const box = {};
+        for (const k of ["margin", "padding"]) {
+            box[k] = ["Top", "Right", "Bottom", "Left"].map((side) => {
+                let v = 0;
+                try { v = Number(s[k + side]) || 0; } catch (e) {}
+                return v;
+            });
+        }
+        let border = 0;
+        try { border = Number(s.borderWidth) || 0; } catch (e) {}
+        box.border = [border, border, border, border];
+        /* The props of a component of the kit */
+        const props = {};
+        try {
+            const cls = el.constructor;
+            const defs = cls && (cls._uiProps || (cls.props !== undefined ? cls.props : null));
+            if (defs) for (const k of Object.keys(defs)) props[k] = plain(el[k]);
+        } catch (e) {}
+        const canvas = {};
+        for (const k of ["opacity", "visible", "overflow", "ownSurface", "pointerEvents", "scrollableX", "scrollableY",
+                         "scrollLeft", "scrollTop", "coating", "scale", "rotate", "translateX", "translateY"]) {
+            try {
+                const v = el[k];
+                if (v !== undefined) canvas[k] = plain(v);
+            } catch (e) {}
+        }
+        let attrs = {};
+        try {
+            for (const k of Object.keys(el.attributes || {})) attrs[k] = plain(el.attributes[k]);
+        } catch (e) {}
+        return { id, tag: tagOf(el), text: textOf(el), x: d.x, y: d.y, w: d.w, h: d.h, left: d.left, top: d.top,
+                 style, paint, box, props, canvas, attrs };
+    }
+
+    function setStyle(id, name, value) {
+        const el = get(id);
+        if (!el) return false;
+        const num = Number(value);
+        const v = value === "" ? undefined : (value !== true && value !== false && !isNaN(num) && String(value).trim() !== "" ? num : value);
+        try {
+            el.style[name] = v;
+            el.requestPaint && el.requestPaint();
+        } catch (e) {
+            return String(e);
+        }
+        return true;
+    }
+
+    function setProp(id, name, value) {
+        const el = get(id);
+        if (!el) return false;
+        el[name] = value;
+        el.requestPaint && el.requestPaint();
+        return true;
+    }
+
+    /* The deepest element under a point */
+    function elementAt(x, y) {
+        let found = null;
+        const walk = (el) => {
+            if (isMine(el)) return;
+            const d = dims(el);
+            if (el.visible === false) return;
+            if (x >= d.x && y >= d.y && x < d.x + d.w && y < d.y + d.h) found = el;
+            let kids = [];
+            try { kids = el.getChildren(); } catch (e) {}
+            for (const c of kids) walk(c);
+        };
+        walk(root);
+        return found ? idOf(found) : 0;
+    }
+
+    /* }}} */
+    /* {{{ Highlight : a canvas of its own over the application */
+
+    let overlay = null;
+    function ensureOverlay() {
+        if (overlay && overlay.getParent()) return overlay;
+        const w = Math.round(dims(root).w) || 1, h = Math.round(dims(root).h) || 1;
+        overlay = new Canvas(w, h);
+        overlay.__inspectorOwned = true;
+        overlay.position = "absolute";
+        overlay.left = 0;
+        overlay.top = 0;
+        overlay.pointerEvents = pickOn;
+        overlay.ctx2 = overlay.getContext("2d");
+        root.add(overlay);
+        return overlay;
+    }
+
+    /* The overlay shows the heat map (when on), then the highlighted element */
+    let hlId = 0;
+    function redrawOverlay() {
+        if (!heatOn && !hlId && !pickOn) {
+            if (overlay && overlay.getParent()) overlay.removeFromParent();
+            overlay = null;
+            return true;
+        }
+        const o = ensureOverlay();
+        o.bringToFront();
+        const ctx = o.ctx2;
+        const W = Math.round(dims(root).w), H = Math.round(dims(root).h);
+        if (o.width != W || o.height != H) {
+            o.width = W;
+            o.height = H;
+        }
+        ctx.clearRect(0, 0, W, H);
+        if (heatOn) drawHeat(ctx, W, H);
+        if (hlId) drawBox(ctx, hlId, W, H);
+        return true;
+    }
+
+    /* Pick : the overlay takes the mouse, the element under it is highlighted, a click picks it */
+    let pickOn = false, picked = 0;
+    function setPick(on) {
+        pickOn = !!on;
+        if (pickOn) {
+            const o = ensureOverlay();
+            o.pointerEvents = true;
+            o.bringToFront();
+            if (!o.__pickBound) {
+                o.__pickBound = true;
+                o.addEventListener("mousemove", (e) => {
+                    if (!pickOn) return;
+                    const id = elementAt(e.clientX !== undefined ? e.clientX : e.x, e.clientY !== undefined ? e.clientY : e.y);
+                    if (id !== hlId) highlight(id);
+                });
+                o.addEventListener("mousedown", (e) => {
+                    if (!pickOn) return;
+                    picked = elementAt(e.clientX !== undefined ? e.clientX : e.x, e.clientY !== undefined ? e.clientY : e.y);
+                    setPick(false);
+                });
+            }
+        } else if (overlay) {
+            overlay.pointerEvents = false;
+        }
+        redrawOverlay();
+        return pickOn;
+    }
+
+    function hideHighlight() {
+        hlId = 0;
+        return redrawOverlay();
+    }
+
+    function highlight(id) {
+        hlId = get(id) ? id : 0;
+        return redrawOverlay();
+    }
+
+    function drawBox(ctx, id, W, H) {
+        const info = node(id);
+        if (!info) return;
+        const [mt, mr, mb, ml] = info.box.margin, [pt, pr, pb, pl] = info.box.padding;
+        const x = info.x, y = info.y, w = info.w, h = info.h;
+        /* Margin, padding, content : the colors of the box models */
+        ctx.fillStyle = "rgba(246, 178, 107, 0.45)";
+        ctx.fillRect(x - ml, y - mt, w + ml + mr, mt);
+        ctx.fillRect(x - ml, y + h, w + ml + mr, mb);
+        ctx.fillRect(x - ml, y, ml, h);
+        ctx.fillRect(x + w, y, mr, h);
+        ctx.fillStyle = "rgba(147, 196, 125, 0.45)";
+        ctx.fillRect(x, y, w, pt);
+        ctx.fillRect(x, y + h - pb, w, pb);
+        ctx.fillRect(x, y + pt, pl, h - pt - pb);
+        ctx.fillRect(x + w - pr, y + pt, pr, h - pt - pb);
+        ctx.fillStyle = "rgba(111, 168, 220, 0.45)";
+        ctx.fillRect(x + pl, y + pt, Math.max(0, w - pl - pr), Math.max(0, h - pt - pb));
+        ctx.strokeStyle = "#4fe3ff";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+        /* The label */
+        const label = info.tag + (info.attrs && info.attrs.id ? "#" + info.attrs.id : "") + "  " +
+                      Math.round(w) + " \u00d7 " + Math.round(h);
+        ctx.font = "12px Consolas";
+        const tw = ctx.measureText(label).width + 16;
+        let ly = y + h + 6;
+        if (ly + 24 > H) ly = Math.max(2, y - 30);
+        const lx = Math.max(2, Math.min(x, W - tw - 2));
+        ctx.fillStyle = "rgba(3, 12, 18, 0.94)";
+        ctx.fillRect(lx, ly, tw, 24, 5);
+        ctx.fillStyle = "#4fe3ff";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, lx + 8, ly + 12);
+        return true;
+    }
+
+    /* }}} */
+    /* {{{ Layers : the canvases in the order they are composed */
+
+    function layers() {
+        const list = [];
+        const walk = (el, depth, alpha, clip, parent) => {
+            if (isMine(el)) return;
+            const d = dims(el);
+            let ov = true;
+            try { ov = el.overflow !== false; } catch (e) {}
+            let op = 1;
+            try { op = el.opacity === undefined ? 1 : Number(el.opacity); } catch (e) {}
+            const vis = el.visible !== false && !(el.style && el.style.display == "none");
+            const a = alpha * op;
+            const box = { x: d.x, y: d.y, w: d.w, h: d.h };
+            let own = false, ctxType = "";
+            try { own = !!el.ownSurface; } catch (e) {}
+            try { ctxType = el.__nativeBox ? "box" : (el._ctx ? "2d" : ""); } catch (e) {}
+            const id = idOf(el);
+            list.push({ id, parent, clips: !ov, tag: el === root ? "document" : tagOf(el), depth, x: box.x, y: box.y, w: box.w, h: box.h,
+                        opacity: Math.round(a * 1000) / 1000, visible: vis, clip, own, ctx: ctxType,
+                        name: (() => { try { return el.id || ""; } catch (e) { return ""; } })() });
+            if (!vis) return;
+            let childClip = clip;
+            if (!ov) {
+                const c = clip || { x: -1e9, y: -1e9, w: 2e9, h: 2e9 };
+                const x0 = Math.max(c.x, box.x), y0 = Math.max(c.y, box.y);
+                const x1 = Math.min(c.x + c.w, box.x + box.w), y1 = Math.min(c.y + c.h, box.y + box.h);
+                childClip = { x: x0, y: y0, w: Math.max(0, x1 - x0), h: Math.max(0, y1 - y0) };
+            }
+            let kids = [];
+            try { kids = el.getChildren(); } catch (e) {}
+            for (const c of kids) walk(c, depth + 1, a, childClip, id);
+        };
+        walk(root, 0, 1, null, 0);
+        return { width: dims(root).w, height: dims(root).h, layers: list };
+    }
+
+    /* }}} */
+    /* {{{ Console, REPL, previews */
+
+    function describe(v, depth) {
+        const t = typeof v;
+        if (v === null) return { type: "null", text: "null" };
+        if (t == "undefined") return { type: "undefined", text: "undefined" };
+        if (t == "string") return { type: "string", text: v.length > 2000 ? v.slice(0, 2000) + "\u2026" : v };
+        if (t == "number" || t == "boolean" || t == "bigint") return { type: t, text: String(v) };
+        if (t == "symbol") return { type: "symbol", text: v.toString() };
+        if (t == "function") {
+            const ref = keep(v);
+            return { type: "function", text: "\u0192 " + (v.name || "anonymous") + "()", ref };
+        }
+        /* An object : a preview of its first properties */
+        const ref = keep(v);
+        let cls = "Object";
+        try { cls = v.constructor && v.constructor.name ? v.constructor.name : "Object"; } catch (e) {}
+        if (Array.isArray(v)) cls = "Array(" + v.length + ")";
+        if (v instanceof Error) return { type: "error", text: String(v) + (v.stack ? "\n" + v.stack : ""), ref, cls };
+        const preview = [];
+        if (depth < 1) {
+            let keys = [];
+            try { keys = Array.isArray(v) ? v.slice(0, 8).map((_, i) => String(i)) : Object.keys(v).slice(0, 8); } catch (e) {}
+            for (const k of keys) {
+                let x;
+                try { x = v[k]; } catch (e) { x = "?"; }
+                const d = describe(x, depth + 1);
+                preview.push({ key: k, type: d.type, text: d.type == "object" ? d.cls : d.text });
+            }
+        }
+        let size = 0;
+        try { size = Array.isArray(v) ? v.length : Object.keys(v).length; } catch (e) {}
+        return { type: "object", cls, ref, preview, size };
+    }
+
+    function keep(v) {
+        const ref = nextRef++;
+        refs.set(ref, v);
+        if (refs.size > 2000) refs.delete(refs.keys().next().value);
+        return ref;
+    }
+
+    function expand(ref) {
+        const v = refs.get(ref);
+        if (v === undefined || v === null) return [];
+        const outp = [];
+        let names = [];
+        try {
+            names = Object.getOwnPropertyNames(v);
+        } catch (e) {}
+        for (const k of names.slice(0, 300)) {
+            let x;
+            try { x = v[k]; } catch (e) { x = "(" + e + ")"; }
+            const d = describe(x, 1);
+            outp.push(Object.assign({ key: k }, d));
+        }
+        let proto = null;
+        try { proto = Object.getPrototypeOf(v); } catch (e) {}
+        if (proto && proto !== Object.prototype && proto !== Array.prototype && proto !== Function.prototype) {
+            outp.push(Object.assign({ key: "[[Prototype]]" }, describe(proto, 1)));
+        }
+        return outp;
+    }
+
+    function evalRepl(code) {
+        try {
+            const v = (0, eval)(code);
+            globalThis.$_ = v;
+            return describe(v, 0);
+        } catch (e) {
+            return { type: "error", text: String(e) + (e && e.stack ? "\n" + e.stack : "") };
+        }
+    }
+
+    function complete(text) {
+        const m = /([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)?\.?([A-Za-z_$][\w$]*)?$/.exec(text);
+        let base = globalThis, prefix = text, path = "";
+        const dot = text.lastIndexOf(".");
+        if (dot >= 0) {
+            path = text.slice(0, dot);
+            prefix = text.slice(dot + 1);
+            try { base = (0, eval)(path); } catch (e) { return { items: [], prefix }; }
+        } else {
+            const mm = /([A-Za-z_$][\w$]*)$/.exec(text);
+            prefix = mm ? mm[1] : "";
+        }
+        void m;
+        if (base === null || base === undefined) return { items: [], prefix };
+        const seen = new Set();
+        const items = [];
+        let o = Object(base), level = 0;
+        while (o && level < 6) {
+            let names = [];
+            try { names = Object.getOwnPropertyNames(o); } catch (e) {}
+            for (const n of names) {
+                if (seen.has(n) || !n.startsWith(prefix) || /^\d/.test(n)) continue;
+                seen.add(n);
+                let kind = "property";
+                try {
+                    const desc = Object.getOwnPropertyDescriptor(o, n);
+                    if (desc && typeof desc.value == "function") kind = "method";
+                    else if (desc && desc.get) kind = "getter";
+                } catch (e) {}
+                items.push({ name: n, kind });
+            }
+            o = Object.getPrototypeOf(o);
+            level++;
+        }
+        items.sort((a, b) => a.name.length - b.name.length || (a.name < b.name ? -1 : 1));
+        return { items: items.slice(0, 60), prefix };
+    }
+
+    /* The console of the application is copied here */
+    const consoleOriginal = {};
+    for (const level of ["log", "info", "warn", "error", "debug"]) {
+        const fn = console[level];
+        if (typeof fn != "function") continue;
+        consoleOriginal[level] = fn;
+        console[level] = function(...args) {
+            /* The trace of the old RemoteDebug.js ("got Runtime.evaluate true") isn't the application's */
+            if (args.length == 3 && args[0] === "got" && typeof args[2] == "boolean") return fn.apply(this, args);
+            out.logs.push({ level, time: Date.now(), args: args.map((a) => describe(a, 0)) });
+            if (out.logs.length > MAX_LOGS) out.logs.shift();
+            return fn.apply(this, args);
+        };
+    }
+    restorers.push(() => Object.assign(console, consoleOriginal));
+
+    /* Uncaught errors */
+    const prevError = window.onerror;
+    window.onerror = function(msg, file, line, col, err) {
+        out.logs.push({ level: "error", time: Date.now(), args: [{ type: "error", text: String(msg) + (file ? "  " + file + ":" + line : "") }] });
+        return prevError ? prevError.apply(this, arguments) : false;
+    };
+    restorers.push(() => { window.onerror = prevError; });
+
+    /* }}} */
+    /* {{{ Repaints, paint time, heat */
+
+    const proto = Elements.Element.prototype;
+    const requestPaint = proto.requestPaint;
+    let frameRepaints = 0;
+    proto.requestPaint = function() {
+        if (!this.__inspectorOwned) {
+            const id = idOf(this);
+            out.repaints.set(id, (out.repaints.get(id) || 0) + 1);
+            frameRepaints++;
+            addHeat(this, id, 0.15);
+        }
+        return requestPaint.apply(this, arguments);
+    };
+    restorers.push(() => { proto.requestPaint = requestPaint; });
+
+    /*
+        The paint() of the classes that paint in JS (the components of the kit...)
+        is timed. Never the one of Elements.Element : nidium compares it to know
+        which elements it paints natively.
+    */
+    const wrapped = new Set();
+    let paintAcc = 0;
+    function wrapPaint(el) {
+        let p = Object.getPrototypeOf(el);
+        while (p && p !== proto && p !== Object.prototype) {
+            const desc = Object.getOwnPropertyDescriptor(p, "paint");
+            if (desc && typeof desc.value == "function" && !wrapped.has(p)) {
+                wrapped.add(p);
+                const fn = desc.value, owner = p;
+                owner.paint = function() {
+                    const t0 = pnow();
+                    try {
+                        return fn.apply(this, arguments);
+                    } finally {
+                        const ms = pnow() - t0;
+                        paintAcc += ms;
+                        addHeat(this, idOf(this), ms);
+                    }
+                };
+                restorers.push(() => { owner.paint = fn; });
+            }
+            p = Object.getPrototypeOf(p);
+        }
+    }
+
+    /* Heat : the time spent on each element (ms, plus a share per repaint), halved every second */
+    const heat = new Map();
+    let heatOn = false, heatTimer = null, heatLast = Date.now();
+    function addHeat(el, id, v) {
+        const h = heat.get(id);
+        if (h) h.v += v;
+        else heat.set(id, { v, peak: 0 });
+    }
+
+    function drawHeat(ctx, W, H) {
+        const now = Date.now(), k = Math.pow(0.5, (now - heatLast) / 1000);
+        heatLast = now;
+        ctx.fillStyle = "rgba(0, 6, 12, 0.35)";
+        ctx.fillRect(0, 0, W, H);
+        const list = [];
+        for (const [id, h] of heat) {
+            h.v *= k;
+            const el = get(id);
+            if (!el || h.v < 0.01) { heat.delete(id); continue; }
+            const d = dims(el);
+            if (d.w < 1 || d.h < 1) continue;
+            list.push({ d, v: h.v });
+        }
+        list.sort((a, b) => b.d.w * b.d.h - a.d.w * a.d.h);
+        ctx.font = "11px Consolas";
+        ctx.textBaseline = "top";
+        for (const { d, v } of list) {
+            const f = Math.min(1, v / 4);
+            const r = Math.round(40 + 215 * Math.min(1, f * 2)), g = Math.round(200 * (1 - f) + 60 * f), b = Math.round(255 * (1 - f));
+            ctx.fillStyle = "rgba(" + r + "," + g + "," + b + "," + (0.12 + f * 0.45) + ")";
+            ctx.fillRect(d.x, d.y, d.w, d.h);
+            ctx.strokeStyle = "rgba(" + r + "," + g + "," + b + "," + (0.5 + f * 0.5) + ")";
+            ctx.lineWidth = 1;
+            ctx.strokeRect(d.x + 0.5, d.y + 0.5, d.w - 1, d.h - 1);
+            ctx.fillStyle = "rgba(255,255,255," + (0.5 + f * 0.5) + ")";
+            if (d.w > 60 && d.h > 14) ctx.fillText(v.toFixed(2) + " ms/s", d.x + 3, d.y + 2);
+            else if (f > 0.05) ctx.fillText(v.toFixed(2), d.x + d.w + 3, d.y);
+        }
+        ctx.fillStyle = "rgba(255,177,59,0.95)";
+        ctx.fillText("HEAT // time spent per element (paint + repaints, ms per second)", 8, H - 18);
+    }
+
+    function setHeat(on) {
+        heatOn = !!on;
+        if (heatTimer) { clearInterval(heatTimer); heatTimer = null; }
+        if (heatOn) {
+            walkWrap();
+            heatTimer = rawInterval.call(globalThis, redrawOverlay, 100);
+        }
+        redrawOverlay();
+        return heatOn;
+    }
+    restorers.push(() => heatTimer && clearInterval(heatTimer));
+
+    function walkWrap() {
+        const walk = (el) => {
+            if (isMine(el)) return;
+            wrapPaint(el);
+            let kids = [];
+            try { kids = el.getChildren(); } catch (e) {}
+            for (const c of kids) walk(c);
+        };
+        walk(root);
+    }
+    walkWrap();
+
+    /* }}} */
+    /* {{{ JS time : the callbacks of the timers and of requestAnimationFrame */
+
+    let jsAcc = 0;
+    const timed = (fn) => typeof fn != "function" ? fn : function() {
+        const t0 = pnow();
+        try { return fn.apply(this, arguments); } finally { jsAcc += pnow() - t0; }
+    };
+    const rawRAF = globalThis.requestAnimationFrame;
+    const rawTimeout = globalThis.setTimeout, rawInterval = globalThis.setInterval;
+    globalThis.requestAnimationFrame = function(fn) { return rawRAF.call(this, timed(fn)); };
+    globalThis.setTimeout = function(fn, ...rest) { return rawTimeout.call(this, timed(fn), ...rest); };
+    globalThis.setInterval = function(fn, ...rest) { return rawInterval.call(this, timed(fn), ...rest); };
+    restorers.push(() => {
+        globalThis.requestAnimationFrame = rawRAF;
+        globalThis.setTimeout = rawTimeout;
+        globalThis.setInterval = rawInterval;
+    });
+
+    /* }}} */
+    /* {{{ Events and network */
+
+    const t0 = pnow();
+    function event(kind, name, detail, dur) {
+        out.events.push({ t: pnow(), kind, name, detail: detail || "", dur: dur || 0 });
+        if (out.events.length > 400) out.events.shift();
+    }
+    const describeTarget = (el) => {
+        if (!el) return "";
+        try { return tagOf(el) + (el.id ? "#" + el.id : ""); } catch (e) { return ""; }
+    };
+    const onRoot = [];
+    for (const type of ["mousedown", "mouseup", "click", "dblclick", "wheel", "dragstart", "drop"]) {
+        const fn = (e) => event("input", type, describeTarget(e && e.target) + (e && e.x !== undefined ? "  " + Math.round(e.x) + "," + Math.round(e.y) : ""));
+        root.addEventListener(type, fn);
+        onRoot.push([type, fn]);
+    }
+    restorers.push(() => { for (const [t, f] of onRoot) try { root.removeEventListener(t, f); } catch (e) {} });
+    const onKey = (e) => event("input", "keydown", "keyCode " + e.keyCode + (e.ctrlKey ? " ctrl" : "") + (e.shiftKey ? " shift" : ""));
+    window.addEventListener("keydown", onKey);
+    restorers.push(() => { try { window.removeEventListener("keydown", onKey); } catch (e) {} });
+
+    /* The events emitted by the elements (the "input" of a component...) */
+    const CanvasProto = globalThis.Canvas && Canvas.prototype;
+    if (CanvasProto && typeof CanvasProto.emit == "function") {
+        const emit = CanvasProto.emit;
+        const SKIP = new Set(["mouseenter", "mouseleave", "paint", "resize", "change", "load", "loaded"]);
+        CanvasProto.emit = function(name) {
+            if (!this.__inspectorOwned && !SKIP.has(name)) event("emit", name, describeTarget(this));
+            return emit.apply(this, arguments);
+        };
+        restorers.push(() => { CanvasProto.emit = emit; });
+    }
+
+    /* HTTP requests : a bar from the request to the response */
+    if (globalThis.HTTP && HTTP.prototype && typeof HTTP.prototype.request == "function") {
+        const request = HTTP.prototype.request;
+        HTTP.prototype.request = function(opts) {
+            const start = pnow();
+            const ev = { t: start, kind: "net", name: (opts && opts.method || "GET"), detail: String(this.url || (opts && opts.path) || ""), dur: -1 };
+            out.events.push(ev);
+            const end = (status) => () => {
+                out.events.push({ t: start, kind: "net", name: ev.name, detail: ev.detail + "  " + status, dur: pnow() - start, end: true });
+            };
+            try { this.on("response", (r) => end(r && r.statusCode !== undefined ? r.statusCode : "done")()); } catch (e) {}
+            try { this.on("error", end("error")); } catch (e) {}
+            return request.apply(this, arguments);
+        };
+        restorers.push(() => { HTTP.prototype.request = request; });
+    }
+    if (globalThis.WebSocket && WebSocket.prototype && typeof WebSocket.prototype.send == "function") {
+        const send = WebSocket.prototype.send;
+        WebSocket.prototype.send = function(data) {
+            event("net", "ws send", (this.url || "") + "  " + (data && data.length !== undefined ? data.length + " B" : ""));
+            return send.apply(this, arguments);
+        };
+        restorers.push(() => { WebSocket.prototype.send = send; });
+    }
+
+    /* }}} */
+    /* {{{ Frames : the records of nidium (document.getFrameRecords()), or sampled */
+
+    let recording = false, lastFrame = 0, lastStats = null, lastRecord = -1;
+    const native = typeof document.getFrameRecords == "function";
+    function frameStep() {
+        if (!recording) return;
+        const now = pnow();
+        const stats = document.getFrameStats ? document.getFrameStats() : null;
+        const f = { t: now, dt: lastFrame ? now - lastFrame : 0, js: jsAcc, paint: paintAcc, repaints: frameRepaints };
+        jsAcc = 0;
+        paintAcc = 0;
+        frameRepaints = 0;
+        if (stats && lastStats) {
+            for (const k of Object.keys(stats)) {
+                if (typeof stats[k] == "number") f[k] = stats[k] - (lastStats[k] || 0);
+            }
+        }
+        lastStats = stats;
+        lastFrame = now;
+        out.frames.push(f);
+        if (out.frames.length > 900) out.frames.shift();
+        rawRAF(frameStep);
+    }
+
+    function pullRecords() {
+        if (!native || !recording) return;
+        let list = [];
+        try { list = document.getFrameRecords(lastRecord); } catch (e) { return; }
+        for (const r of list) {
+            lastRecord = Math.max(lastRecord, r.frame);
+            r.native = true;
+            r.repaints = frameRepaints;
+            r.paint = paintAcc;
+            frameRepaints = 0;
+            paintAcc = 0;
+            out.frames.push(r);
+        }
+        if (out.frames.length > 900) out.frames.splice(0, out.frames.length - 900);
+    }
+
+    function record(on) {
+        if (on && !recording) {
+            recording = true;
+            lastFrame = 0;
+            lastStats = document.getFrameStats ? document.getFrameStats() : null;
+            if (!native) rawRAF(frameStep);
+        }
+        recording = !!on;
+        return recording;
+    }
+
+    function memory() {
+        try {
+            if (typeof process != "undefined" && process.memoryUsage) return process.memoryUsage();
+        } catch (e) {}
+        return null;
+    }
+
+    /* }}} */
+    /* {{{ Stores : every event, with the state after it (time travel) */
+
+    let Store = null, history = [], stopStore = null;
+    try { Store = require("Store"); } catch (e) {}
+    function snapshot() {
+        try { return Store.snapshot(); } catch (e) { return {}; }
+    }
+    if (Store && Store.onEvent) {
+        history.push({ index: 0, kind: "initial", storeId: "", time: Date.now(), state: snapshot() });
+        stopStore = Store.onEvent((ev) => {
+            if (travelling) return;
+            const e = { index: history.length, kind: ev.kind, storeId: ev.storeId, time: ev.time || Date.now(),
+                        name: ev.name || ev.action || ev.type || "", changes: ev.changes || null, args: ev.args || null,
+                        state: null };
+            history.push(e);
+            if (history.length > 1000) history.splice(1, 1);
+            /* The state once the changes of this tick are applied */
+            Promise.resolve().then(() => { e.state = snapshot(); });
+            e.summary = ev.kind == "action" ? "(" + (ev.args || []).map(short).join(", ") + ")" : summarize(ev.changes);
+            event("store", (ev.kind == "action" ? "" : "set ") + (e.name || ev.kind), e.storeId + "  " + e.summary);
+            out.store.push({ index: e.index, kind: e.kind, storeId: e.storeId, time: e.time, name: e.name,
+                             changes: e.changes ? JSON.parse(JSON.stringify(e.changes)) : null });
+        });
+        restorers.push(() => stopStore && stopStore());
+    }
+
+    /* "items: 2 -> 3 items" */
+    function short(v) {
+        if (Array.isArray(v)) return "[" + v.length + "]";
+        if (v && typeof v == "object") return "{" + Object.keys(v).length + "}";
+        const t = JSON.stringify(v);
+        return t === undefined ? "undefined" : t.length > 24 ? t.slice(0, 24) + "\u2026" : t;
+    }
+    function summarize(changes) {
+        if (!changes) return "";
+        const list = Array.isArray(changes) ? changes : [changes];
+        return list.map((c) => c && c.key !== undefined ? (Array.isArray(c.path) ? c.path.join(".") : c.key) + ": " +
+            short(c.old) + " \u2192 " + short(c.value !== undefined ? c.value : c.new) : short(c)).join(", ");
+    }
+
+    let travelling = false;
+    function stateAt(index) {
+        const h = history.find((x) => x.index === index);
+        return h ? h.state : null;
+    }
+    function stores() {
+        if (!Store) return { stores: [], history: [] };
+        return { stores: Object.entries(snapshot()).map(([id, state]) => ({ id, state })),
+                 history: history.map((h) => ({ index: h.index, kind: h.kind, storeId: h.storeId, time: h.time,
+                                                name: h.name, changes: h.changes, summary: h.summary || "" })) };
+    }
+
+    /* Puts every store back in the state it had after the event |index| */
+    function restore(index) {
+        const h = history.find((x) => x.index === index);
+        if (!h || !h.state) return false;
+        travelling = true;
+        try {
+            for (const [id, store] of Store.all()) {
+                if (h.state[id]) store.$patch(JSON.parse(JSON.stringify(h.state[id])));
+            }
+        } finally {
+            Promise.resolve().then(() => { travelling = false; });
+        }
+        return true;
+    }
+
+    /* }}} */
+
+    function drain() {
+        pullRecords();
+        const r = { logs: out.logs, store: out.store, frames: out.frames, events: out.events,
+                    repaints: Array.from(out.repaints.entries()), recording, native, now: pnow(), heat: heatOn, picked };
+        picked = 0;
+        out.logs = [];
+        out.store = [];
+        out.frames = [];
+        out.events = [];
+        out.repaints = new Map();
+        return r;
+    }
+
+    function dispose() {
+        recording = false;
+        hideHighlight();
+        for (const r of restorers) {
+            try { r(); } catch (e) {}
+        }
+    }
+
+    const api = { version: VERSION, setHeat, setPick, stateAt, memory, tree: () => { walkWrap(); return tree(root, 0); }, node, setStyle, setProp, highlight, hideHighlight, layers,
+                  evalRepl, expand, complete, drain, record, stores, restore, elementAt, dispose,
+                  info: () => ({ title: window.title || "", width: Math.round(dims(root).w), height: Math.round(dims(root).h),
+                                 url: (window.location && window.location.href) || "", pid: (typeof process != "undefined" && process.pid) || 0 }) };
+    /* The calls of the inspector : the result as JSON */
+    api.call = function(name, ...args) {
+        try {
+            return JSON.stringify({ ok: api[name](...args) });
+        } catch (e) {
+            return JSON.stringify({ error: String(e) + (e && e.stack ? "\n" + e.stack : "") });
+        }
+    };
+    globalThis.__nidiumAgent = api;
+    return "installed";
+})()

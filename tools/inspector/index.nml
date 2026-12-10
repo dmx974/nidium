@@ -1,0 +1,17 @@
+<application>
+    <meta>
+        <title>nidium inspector</title>
+        <viewport>1680x1000</viewport>
+        <resizable>true</resizable>
+        <titlebar>custom</titlebar>
+    </meta>
+    <assets>
+        <script src="cdp.js"></script>
+        <script src="hud.js"></script>
+        <script src="panels.js"></script>
+        <script src="holo.js"></script>
+        <script src="radial.js"></script>
+        <script src="inspector.js"></script>
+    </assets>
+    <layout></layout>
+</application>

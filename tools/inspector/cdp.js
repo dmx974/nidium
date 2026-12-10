@@ -1,0 +1,170 @@
+/*
+ * Copyright 2026 Nidium Inc. All rights reserved.
+ * Use of this source code is governed by a MIT license
+ * that can be found in the LICENSE file.
+ */
+
+/*
+    A client of the Chrome DevTools Protocol, over a WebSocket.
+
+        const cdp = new CDPClient("ws://127.0.0.1:9223/");
+        cdp.on("open", () => ...); cdp.on("close", ...); cdp.on("Runtime.consoleAPICalled", (params) => ...);
+        cdp.send("Runtime.evaluate", { expression: "1 + 1" }).then((result) => ...);
+        cdp.agent("tree").then((tree) => ...);       // a call of the agent (agent.js), its result parsed
+
+    "ws://host:port/" is resolved with /json/list (the page of the server). It
+    connects again every second while the application isn't there.
+*/
+class CDPClient {
+    constructor(url, agentSource) {
+        this.url = url;
+        this.agentSource = agentSource;
+        this.nextId = 1;
+        this.pending = new Map();
+        this.listeners = new Map();
+        this.connected = false;
+        this.agentReady = false;
+        this.closed = false;
+        this.stats = { sent: 0, received: 0, bytes: 0, rtt: 0 };
+        this.connect();
+    }
+
+    on(name, fn) {
+        if (!this.listeners.has(name)) this.listeners.set(name, new Set());
+        this.listeners.get(name).add(fn);
+        return () => this.listeners.get(name).delete(fn);
+    }
+
+    emit(name, data) {
+        const set = this.listeners.get(name);
+        if (set) for (const fn of Array.from(set)) {
+            try { fn(data); } catch (e) { console.error("[inspector] " + name + ": " + e + "\n" + e.stack); }
+        }
+    }
+
+    /*
+        The server only accepts the URL of its page (ws://host:port/devtools/page/<token>),
+        given by http://host:port/json/list : a URL without path is resolved there.
+    */
+    connect() {
+        if (this.closed) return;
+        const bare = /^ws:\/\/([^/]+)\/?$/.exec(this.url);
+        if (!bare) return this.open(this.url);
+        let h;
+        try {
+            h = new HTTP("http://" + bare[1] + "/json/list");
+        } catch (e) {
+            return this.retry();
+        }
+        h.on("error", () => this.retry());
+        h.on("response", (ev) => {
+            let list = ev && ev.data;
+            if (typeof list == "string") {
+                try { list = JSON.parse(list); } catch (e) { list = null; }
+            }
+            const page = Array.isArray(list) && list.find((t) => t.webSocketDebuggerUrl);
+            if (!page) return this.retry();
+            this.target = page;
+            this.open(page.webSocketDebuggerUrl);
+        });
+        h.request({ method: "GET" });
+    }
+
+    open(url) {
+        if (this.closed) return;
+        let ws;
+        try {
+            ws = new WebSocket(url);
+        } catch (e) {
+            this.retry();
+            return;
+        }
+        this.ws = ws;
+        ws.onopen = () => {
+            this.connected = true;
+            this.agentReady = false;
+            this.emit("open", {});
+            this.send("Runtime.enable", {}).catch(() => {});
+            this.installAgent();
+        };
+        ws.onmessage = (e) => this.receive(String(e.data));
+        ws.onclose = () => this.lost();
+        ws.onerror = () => this.lost();
+    }
+
+    lost() {
+        const was = this.connected;
+        this.connected = false;
+        this.agentReady = false;
+        for (const [, p] of this.pending) p.reject(new Error("disconnected"));
+        this.pending.clear();
+        if (was) this.emit("close", {});
+        this.retry();
+    }
+
+    retry() {
+        if (this.closed || this._retry) return;
+        this._retry = setTimeout(() => {
+            this._retry = null;
+            if (!this.connected) this.connect();
+        }, 1000);
+    }
+
+    close() {
+        this.closed = true;
+        try { this.ws && this.ws.close(); } catch (e) {}
+    }
+
+    receive(text) {
+        this.stats.received++;
+        this.stats.bytes += text.length;
+        let msg;
+        try { msg = JSON.parse(text); } catch (e) { return; }
+        if (msg.id !== undefined && this.pending.has(msg.id)) {
+            const p = this.pending.get(msg.id);
+            this.pending.delete(msg.id);
+            this.stats.rtt = Date.now() - p.time;
+            if (msg.error) p.reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+            else p.resolve(msg.result || {});
+        } else if (msg.method) {
+            this.emit(msg.method, msg.params || {});
+        }
+    }
+
+    send(method, params = {}) {
+        if (!this.connected) return Promise.reject(new Error("not connected"));
+        const id = this.nextId++;
+        this.stats.sent++;
+        return new Promise((resolve, reject) => {
+            this.pending.set(id, { resolve, reject, time: Date.now() });
+            this.ws.send(JSON.stringify({ id, method, params }));
+        });
+    }
+
+    /* The value of an expression (as JSON text when it's a string) */
+    evaluate(expression) {
+        return this.send("Runtime.evaluate", { expression, returnByValue: true }).then((r) => {
+            if (r.wasThrown || r.exceptionDetails) throw new Error(r.result && (r.result.description || r.result.value) || "exception");
+            return r.result ? r.result.value : undefined;
+        });
+    }
+
+    installAgent() {
+        return this.evaluate(this.agentSource).then((v) => {
+            this.agentReady = true;
+            this.emit("agent", { state: v });
+        }, (e) => this.emit("agent-error", { error: String(e) }));
+    }
+
+    /* A function of the agent : agent("node", 12) */
+    agent(name, ...args) {
+        const expr = "__nidiumAgent.call(" + [JSON.stringify(name)].concat(args.map((a) => JSON.stringify(a === undefined ? null : a))).join(", ") + ")";
+        return this.evaluate(expr).then((text) => {
+            if (typeof text != "string") throw new Error("the agent isn't installed");
+            const r = JSON.parse(text);
+            if (r.error) throw new Error(r.error);
+            return r.ok;
+        });
+    }
+}
+globalThis.CDPClient = CDPClient;
