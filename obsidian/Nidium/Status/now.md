@@ -1,16 +1,28 @@
 # Now — status on 2026-12-10
 
-See [[MasterRoadmap]] · [[Architecture]]
+See [[MasterRoadmap]] · [[Architecture]] · [[Audio2]]
 
 ## Where we are
 
-- The macOS code builds as before (SpiderMonkey 153, Skia m159 on Metal, partial redraw). WebGL 2 exists only with OpenGL so far: the ANGLE build guards it out (5ecfb8d), and that build hasn't been run since.
-- **Windows: `nidium-server.exe` and `nidium.exe` work, audio and video included** (branch `windows`, nothing pushed since `dc13b2b`):
-  - server tests: all but the 4 that need symlinks or `process.setOwner()`
-  - frontend tests (about 470 with the AV suites): all but those 4, `Canvas.fillRect`/`Canvas.left` and the 2 `SourceNode open in*` (as on macOS)
+- The macOS code builds as before (SpiderMonkey 153, Skia m159 on Metal, partial redraw). WebGL 2 exists only with OpenGL so far: the ANGLE build guards it out (`5ecfb8d`), and that build hasn't been run since.
+- **Windows: `nidium-server.exe` and `nidium.exe` work end-to-end, audio and video included** (branch `windows`):
+  - server tests: 117 / 121 (all but the 4 that need symlinks or `process.setOwner()`)
+  - frontend tests (~470 with the AV, DSP, UIKit, NML 2, RichText, Debugger and WebGL 2 suites): all pass except those 4, `Canvas.fillRect`/`Canvas.left`, and the 2 `SourceNode open in*` (as on macOS)
   - `network-unittests` 67 / 67, `libnidiumcore-unittests` 108 / 108
-- Added in December 2026 by a team of agents (lead: Claude Opus 5.5): WebGL extensions and WebGL 2, SVG images, Path2D, `TextLayout` and `<ui-rich-text>` (text around moving shapes, selection, editing), PortAudio (WASAPI) + FFmpeg 9.1, DevTools over CDP (`--inspect`, a secret URL), the nidium inspector (`tools/inspector`), automation (`--control`, `tools/nidium-mcp`, virtual mouse and keyboard), `document.getFrameRecords()`, a disk cache of Skia programs, `performance.now()`, NML 2 (stores, templates, imports of `.nc`/`.nss`), `<titlebar>nidium</titlebar>`, `NIDIUM_BACKGROUND=1`.
-- Demos (`demos/README.md`): control rooms with 3D (mission control, air traffic, grid, SENTINEL), Helios Command (3D command center), the physics lab (cloth, soft bodies, GPU fluid, destruction, a 3D tower), Reel (a 78 s animated piece), the photoreal showroom (glTF PBR with IBL), Neon Bay (a city at night with a driveable car), the vector editor, The Shape of Text.
+- **Graphics, UI & platform** (December 2026):
+  - WebGL 2 & extensions, partial redraw + frame skip on OpenGL (max 2 frames in flight), conditional incremental GC
+  - `Path2D` (tessellate/extrude), SVG images, `TextLayout` + HarfBuzz 15.2 shaping + `<ui-rich-text>`, `ctx.font` bold/italic face selection
+  - Native box painting (NSS/NML Phase 1 for boxes, 4–5× faster), element transforms (`scale`/`rotate`/`translate`) with `UI.windowRect()`
+  - NML 2 (templates, `.nc` SFCs, stores, imports of `.nc`/`.nss`/`.json`, `--dev` hot reload), UI kit (`ui-chart3d`, `ui-globe`, etc.), `<titlebar>nidium|custom</titlebar>` + acrylic/blur backdrop
+  - Video hardware decoding on Windows via D3D11VA zero-copy (`WGL_NV_DX_interop2`)
+  - DevTools over CDP (`--inspect`, breakpoints, stepping, scopes, sampling profiler), `tools/inspector` (X-ray, memory, GPU, profiler), automation (`--control`, `tools/nidium-mcp`, virtual mouse/keyboard), `NIDIUM_BACKGROUND=1`
+  - Scoped file access for `window.openFileDialog()` (`Path::AllowFile()`) and `window.simulateFileDialog()`; shared `performance.now()` across main thread, audio thread and `Thread`s
+- **Audio & DSP** (December 2026):
+  - Native WASAPI low-latency output (`IAudioClient3`, MMCSS, 16 ms at 128 samples; PortAudio fallback) + output device clock
+  - 17 native C++ DSP nodes (`src/AV/dsp`): `eq`, `filter`/`svf`/`biquad`, `ladder`, `compressor`, `limiter` (true peak), `chorus`, `flanger`, `ensemble`, `phaser`, `fdn-reverb`, `convolver` (click-free swaps + 2-level head/tail non-uniform partitioning), `analyser` (true peak/loudness/spectrum), `stereo-delay`, `tape-delay`, `saturator` (8× oversampled), `bitcrusher`
+  - MIDI input (`winmm` + `"virtual"`), feedback loops in the audio graph, `require("Sound")` procedural engine, `require("DSP")` audio-thread helpers
+  - In progress (WIP): native `"input"` capture node (`AudioInput` WASAPI/loopback/virtual + sinc resampler & clock-drift loop)
+- **Demos** (`demos/README.md`): NML 2 launcher (`demos/index.nml`), ~24 starters, photoreal PBR suite (6 scenes: showroom, scan, night-city, forest, atelier, cathedral), Neon Bay, Paper City, Imprint, Reel, Physics Lab (1945 crates, 1M GPU particles, Gravity UI 3D), Control Rooms / Situation Wall / Helios / Meridian / Kessler Watch / Orbital Foundry, Vector, Typeset, and the Audio suite (`plugin-kit`, `polysynth`, `analog-rack`, `studio`, `daw`, `spectral`, `tracker`, `piano`).
 - Building while agents run nidium: `tools\windows\link.ps1` (compiles, then renames the executables in use and links).
 
 ## Development machine
@@ -33,14 +45,16 @@ See [[MasterRoadmap]] · [[Architecture]]
 - Windows-only behaviors hit: `SO_ERROR` must be read in an `int`, an open or read-only file can't be removed, C++ globals used from C need `extern "C"` (MSVC decorates them).
 - Build commands used by Claude: a `.cmd` in the scratchpad that calls `devenv.cmd`, then `cmake --build --preset server -- -k 0 > build\build-server.log`.
 - `nidium.exe` from PowerShell: `& .\nidium.exe app.nml` gives the exit code (`0xC0000374` = heap corruption, no stack printed). Its stdout is no longer buffered when redirected (December 2026).
-- An NML can only read files of its own directory: `img.src = "C:/elsewhere/x.png"` throws "Invalid path", and the rest of the script doesn't run (a test that then never calls `window.quit()` looks hung).
+- An NML can only read files of its own directory (plus `<access>` dirs and user-chosen `openFileDialog()` files): `img.src = "C:/elsewhere/x.png"` throws "Invalid path", and the rest of the script doesn't run (a test that then never calls `window.quit()` looks hung).
 - The tests server is started by `tests\tests-server\.venv\Scripts\python.exe server.py --ssl` (venv not in git).
 
-## Next session (Claude)
+## Next up
 
-- In progress with agents: the photoreal demos (scan, atelier, night city, forest), the procedural sound engine (`require("Sound")`) wired into the demos, breakpoints in the DevTools, D3D11VA video decoding, the webgl2 benchmark.
-- Engine tickets: the switch of a 2D canvas to multisampling (`SkiaContext::updateMultisampling()`) costs a frame of about 22 ms in the middle of an animation (an application can't ask for it up front); setting `canvas.width` then drawing in the same tick loses the drawing; `ctx.font` ignores italic and weights (`SkiaContext::setFontType()`); WebGL 2 on ANGLE (macOS).
-- Small things: `HTTPStream` commits its 1 GB of address space; native modules (`LoadLibrary`) untested; TLS without the certificate store of Windows; `backingStorePixelRatio()` is 1.
+- **Audio**: finish and fix `"input"` capture node (`AV/AudioInput.js`), then move into [[Audio2]] Phase 1 completion (plain kernel classes + `ParamSet`, native file decode & peak mipmaps for the DAW) and Phase 2 (lock-free real-time core in the device callback behind `NIDIUM_AUDIO_ENGINE=2`).
+- **NSS/NML & Reactive platform**: [[NSS-NML-Engine]] Phases 2–6 (incremental frames, compiled shared styles, native text in Yoga, NSS 2, compiled templates) and [[Reactive-Platform]] native signals/stores/`nidium pack`.
+- **Launcher**: expose nested `demos/showcase/photoreal/*` scenes in `demos/launcher/catalog.js`.
+- **Upstream (`nidium/Nidium:master`)**: 42 commits ahead of the fork base (`3b8a56ee`) implementing a Web DOM, `SkParagraph` + HarfBuzz 13.1, `ada` URL parser, `TextEncoder`/`TextDecoder`, npm package loading, IME/focus, and scrollbars. Dry-run merge reports **20 conflicting files** (notably HarfBuzz/Skia CMake, `CanvasHandler`, `SkiaContext`, `Context.cpp`, `UIInterface.cpp`, `JSWindow`/`JSCanvas`/`JSGlobal`/`JSModules`).
+- **Engine tickets**: `SkiaContext::updateMultisampling()` costs ~22 ms mid-animation (an application can't ask for it up front); WebGL 2 on ANGLE (macOS); `HTTPStream` commits its 1 GB of address space; native modules (`LoadLibrary`) untested; TLS without the Windows certificate store; HiDPI (`backingStorePixelRatio()` is 1); `Video` rooted forever; Linux build.
 
 ## Running nidium
 

@@ -6,7 +6,7 @@ Runnable examples of nidium. Each `.nml` file is a complete application (markup,
 
     bin\nidium.exe demos\index.nml
 
-A launcher that lists every demo (hello, basics, kit, perf, showcase, starters) as cards, with a search box, a filter per category and a preview pane (description, file, line count). Run opens the demo in a new window; Open in this window replaces the launcher with it. See [launcher/README.md](launcher/README.md).
+A launcher that lists every demo (hello, basics, kit, perf, audio, showcase, starters) as cards, with a search box, a filter per category and a preview pane (description, file, line count). Run opens the demo in a new window; Open in this window replaces the launcher with it. See [launcher/README.md](launcher/README.md).
 
 To run a demo, either double click its `.nml` file, or from the `bin` folder of the sources, pass the file
 from the root of the sources, for example:
@@ -47,6 +47,12 @@ Small, commented demos for discovering the framework. See [basics/README.md](bas
   `bin\nidium.exe demos\basics\todo-nml2\index.nml`
 - [transform](basics/transform.nml): transforms on any element: `scale`, `rotate`, `translateX/Y` and `originX/Y`, applied when the window is composed.
   `bin\nidium.exe demos\basics\transform.nml`
+- [audio-graph](basics/audio-graph/README.md): an audio graph built with the audio API, with a live spectrum.
+  `bin\nidium.exe demos\basics\audio-graph\index.nml`
+- [imports](basics/imports/README.md): `<script setup>` importing `.nc` components, `.nss` styles, JSON and CommonJS files as values.
+  `bin\nidium.exe demos\basics\imports\index.nml`
+- [store](basics/store/README.md): a Pinia-style `defineStore()` holding the cart of a small shop.
+  `bin\nidium.exe demos\basics\store\index.nml`
 
 ## Kit
 
@@ -179,7 +185,7 @@ full window, resizable.
 ## Starters
 
 Complete applications with generic names, to start your own from. Each one has an `index.nml` and its own files;
-each has a README too. Several of them draw generated pictures where the video or the audio is missing on Windows
+each has a README too. Several of them draw procedural pictures so they run offline with nothing to download
 (see each README).
 
 - [calendar](starters/calendar/README.md) (Agenda): a calendar with generated events around the current week.
@@ -222,13 +228,29 @@ each has a README too. Several of them draw generated pictures where the video o
   `bin\nidium.exe demos\starters\music\index.nml`
 - [dashboard](starters/dashboard/README.md) (Pulse): an analytics dashboard with stat cards, charts, a table and a live counter.
   `bin\nidium.exe demos\starters\dashboard\index.nml`
+- [stream](starters/stream/README.md) (Beam): a live-streaming starter with an animated procedural scene and a high-rate chat.
+  `bin\nidium.exe demos\starters\stream\index.nml`
+- [travel](starters/travel/README.md) (Wander): a travel booking app with stays, a flight seat map and a checkout.
+  `bin\nidium.exe demos\starters\travel\index.nml`
 
 ## Audio
 
+- [plugin-kit](audio/plugin-kit/README.md) (Plugin kit): every vector knob, meter and keyboard of `demos/audio/lib/plugin-ui.js` in its four themes, wired to a small polyphonic synth.
+  `bin\nidium.exe demos\audio\plugin-kit\index.nml`
 - [polysynth](audio/polysynth/README.md) (Polysynth): an eight voice analog polysynth, with a ladder filter that self oscillates, hard sync, poly-mod, an arpeggiator and a step sequencer, on a vector panel of the plugin kit.
   `bin\nidium.exe demos\audio\polysynth\index.nml`
+- [analog-rack](audio/analog-rack/README.md) (Analog Rack): a tube M/S saturator, a lo-fi colour unit and a mastering chain with matched-loudness A/B and native DSP comparison.
+  `bin\nidium.exe demos\audio\analog-rack\index.nml`
+- [studio](audio/studio/README.md) (Studio): a modular audio studio of real graph nodes wired with cables, including feedback loops.
+  `bin\nidium.exe demos\audio\studio\index.nml`
+- [daw](audio/daw/README.md) (DAW): a 64 track arranger with 2000 clips, undoable editing, automation lanes and a mixer, running at the refresh rate of the display.
+  `bin\nidium.exe demos\audio\daw\index.nml`
 - [spectral](audio/spectral/README.md) (Spectral): an additive instrument, up to 16 384 partials computed on the audio thread by inverse FFT. It morphs between a voice, a bell, a spectrum drawn with the mouse and a sound that was analysed (freeze, stretch, formants, blur), and shows what it plays as a landscape in WebGL 2 whose partials can be grabbed.
   `bin\nidium.exe demos\audio\spectral\index.nml`
+- [tracker](audio/tracker/README.md) (Tracker): a demoscene sound tracker that plays and edits MOD, XM and S3M modules on the audio thread.
+  `bin\nidium.exe demos\audio\tracker\index.nml`
+- [piano](audio/piano/README.md) (Piano): a concert grand modelled string by string (224 waveguide strings, nonlinear hammers, modal soundboard, sympathetic resonance and three pedals, no samples).
+  `bin\nidium.exe demos\audio\piano\index.nml`
 
 ## Perf
 

@@ -1,17 +1,16 @@
 # Master Roadmap — nidium
 
-See also: [[now]] (where we are, next action) · [[Architecture]] (map of the code)
+See also: [[now]] (where we are, next action) · [[Architecture]] (map of the code) · [[Audio2]] (next audio engine)
 
 ## Context
 
-- C++ rendering engine for JS apps without a browser (2016-2018), ported in December 2026 to arm64 macOS: SpiderMonkey 153 ESR, Skia m159 (Metal), ANGLE, Yoga 3, SDL3, FFmpeg 9, OpenSSL 4, CMake + Ninja.
-- Two products: `nidium.app` (frontend, `.nml` files) and `nidium-server` (headless, `.js`).
-- **Only tested on macOS.** Linux: CMake written but never built. Android: removed.
-- **Windows: the server works** (2026-12-10, branch `windows`), the frontend isn't ported yet.
+- C++ rendering engine for JS apps without a browser (2016-2018), ported in December 2026 to arm64 macOS and Windows x64: SpiderMonkey 153 ESR, Skia m159 (Metal / OpenGL), ANGLE, Yoga 3, HarfBuzz 15.2, SDL3, FFmpeg 9.1, WASAPI / PortAudio, OpenSSL 4, CMake + Ninja.
+- Two products: `nidium.app` / `nidium.exe` (frontend, `.nml` files) and `nidium-server` (headless, `.js` / `.mjs`).
+- **macOS & Windows work** (branch `windows`). Linux: CMake written but never built. Android: removed.
 
 ## Main goal: native nidium on Windows 10 x64 (RTX 4090)
 
-Decision (2026-12-10): **native, no WSL, no Docker.** Toolchain: clang-cl + CMake + Ninja. OpenGL rendering first (the Linux path, NVIDIA OpenGL 4.6 driver), Direct3D later through ANGLE.
+Decision (2026-12-10): **native, no WSL, no Docker.** Toolchain: clang-cl + CMake + Ninja. OpenGL rendering first (the Linux path, NVIDIA OpenGL 4.6 driver), Direct3D later through ANGLE / Dawn.
 
 ### Phase 0 — Toolchain ✅ (2026-12-10, no admin rights needed)
 
@@ -32,9 +31,9 @@ Everything in `C:\Users\Admin\nidium-tools` (added to the user PATH, backup of t
 - [x] zlib, lz4, c-ares, leveldb, jsoncpp, llhttp (CMake or compiled in nidium), wepoll
 - [x] OpenSSL 4.1.1: `perl Configure VC-WIN64A no-shared no-tests no-docs no-deprecated` + `nmake build_libs`
 - [x] SpiderMonkey 153: `build.sh` through MozillaBuild's bash, clang-cl, no ctypes, `patch/mozilla_windows.patch` (no ATL/MFC needed) → `js_static.lib`, `jsrust.lib`, `mozglue.lib`, `STATIC_JS_API` in `js-config.h`
-- [x] No separate preset: `server` (and later `release`) work on Windows from `devenv.cmd`
+- [x] No separate preset: `server` and `release` work on Windows from `devenv.cmd`
 - [x] googletest (`NIDIUM_UNIT_TESTS`)
-- [ ] For the frontend: yoga, SDL3, libzip, rapidxml, Skia, ANGLE, PortAudio, FFmpeg
+- [x] Frontend dependencies: yoga, HarfBuzz 15.2, SDL3, libzip, rapidxml, Skia, ANGLE (shader translator), PortAudio, FFmpeg 9.1
 
 ### Phase 2 — libapenetwork on Windows ✅ (2026-12-10)
 
@@ -53,42 +52,42 @@ Everything in `C:\Users\Admin\nidium-tools` (added to the user PATH, backup of t
 - [ ] `HTTPStream`: reserve the 1 GB, commit as data arrives (today: all committed by `VirtualAlloc`)
 - [ ] Native modules (`LoadLibrary`): untested
 
-### Phase 4 — Frontend nidium.exe (OpenGL) ✅ without audio (2026-12-10)
+### Phase 4 — Frontend nidium.exe (OpenGL, audio, video) ✅ (2026-12-10)
 
 - [x] `cmake/skia` for Windows: DirectWrite fonts, WIC images and PNG encoder (`SkPngEncoder_WIC.cpp`), Ganesh on OpenGL through WGL; `patch/skia_windows.patch` (no `IDWriteFontSet4` in SDK 10.0.20348)
-- [x] ANGLE: only the shader translator (`NIDIUM_WEBGL_ANGLE=OFF`); Yoga, libzip, SDL3 (static), rapidxml (`patch --binary`)
+- [x] ANGLE: shader translator (`NIDIUM_WEBGL_ANGLE=OFF`); Yoga, HarfBuzz, libzip, SDL3 (static), rapidxml (`patch --binary`)
 - [x] OpenGL loader: `Graphics/GLFunctions_win.inc` + `LoadGLFunctions()` (opengl32.dll only exports GL 1.1)
 - [x] `src/Interface/windows`: `UIWindowsInterface` (display link = `IDXGIOutput::WaitForVBlank()` thread, file dialog `IFileOpenDialog`, SDL cursors) + `System`
 - [x] `src/Frontend/app/windows/main.cpp`
-- [x] Frontend tests: 183 / 189 without AV (the 4 server ones + `Canvas.fillRect`/`Canvas.left`, as on macOS)
-- [ ] PortAudio on WASAPI (its CMake build), FFmpeg with clang-cl (`--toolchain=msvc`), then the 55 AV tests
+- [x] Audio & video: native WASAPI output (`IAudioClient3`/MMCSS) + PortAudio fallback, FFmpeg 9.1 with clang-cl, D3D11VA zero-copy GPU video decoding (`WGL_NV_DX_interop2`), 17 native DSP nodes, MIDI input
+- [x] Frontend tests (~470 including AV/DSP/UIKit/WebGL 2/NML 2/RichText/Debugger): all pass except the 4 server ones, `Canvas.fillRect`/`Canvas.left`, and the 2 `SourceNode open in*` (as on macOS)
 - [ ] HiDPI: `backingStorePixelRatio()` is 1 (the window has the size of the application in pixels)
 - [ ] TLS: the certificates of the system aren't found (`[SSL] ... set SSL_CERT_FILE`): read the store of Windows
-- [ ] Demos of `~/dev/nidium-demo`
 
 Bugs found by the port, on every system: the GL coop shader didn't make `gl_FragCoord` relative to the canvas, `JSImage` deleted its path twice when the stream couldn't be created, new surfaces weren't cleared.
 
 ### Phase 4b — Title bar drawn by the application ✅ on Windows (2026-12-10)
 
-Done: `<titlebar>custom</titlebar>`, `<backdrop>` and `<radius>` in `<meta>`; `window.backdrop`, `window.cornerRadius`, `window.setTitleBarArea()`, `minimize()`/`maximize()`/`restore()`/`maximized`, `window._onmouseleave`; the `<windowbar>` element of the framework, styled by NSS. The window has no frame at all (the first version kept the frame: the acrylic overflowed on its invisible borders, and a white line stayed on the top). Demo: `examples/titlebar`, every option is a button.
+Done: `<titlebar>custom</titlebar>` and `<titlebar>nidium</titlebar>`, `<backdrop>` and `<radius>` in `<meta>`; `window.backdrop`, `window.cornerRadius`, `window.setTitleBarArea()`, `minimize()`/`maximize()`/`restore()`/`maximized`, `window._onmouseleave`; the `<windowbar>` element of the framework, styled by NSS. Demo: `examples/titlebar`, every option is a button.
 
-Windows 10 limits: the acrylic lags behind the mouse while the window moves (a plain blur meanwhile, measured: the window follows the cursor), and the rounded corners are a region (aliased, no shadow). Windows 11 does both natively (`DWMWA_WINDOW_CORNER_PREFERENCE`, Mica), untested. Left: macOS, snap layouts (`HTMAXBUTTON`), a shadow on Windows 10 with rounded corners (a layered shadow window, as some applications do).
-
-What was planned:
-
-What the user asked for: a custom title bar, translucent, with custom buttons ("like macOS, but better").
-
-- Keep the real window (`WS_OVERLAPPEDWINDOW`) and extend the client area over the bar (`WM_NCCALCSIZE`): shadow, Aero Snap, Win+arrows, animations, double click, system menu stay native. A borderless window loses them.
-- `WM_NCHITTEST` (window subclass, `SetWindowSubclass`): drag area, buttons, resize edges, from the layout. On Windows 11, `HTMAXBUTTON` gives the snap layouts on hover.
-- The bar and its buttons are nidium elements (NML/NSS, shaders, animations).
-- Translucency: acrylic on Windows 10 (`SetWindowCompositionAttribute`, undocumented), Mica/Acrylic on Windows 11 (`DWMWA_SYSTEMBACKDROP_TYPE`). The OpenGL framebuffer needs alpha.
-- API: `<titlebar>custom</titlebar>` in `<meta>`, a property of the elements for the drag area and the buttons. One API for Windows and macOS (`UIInterface::setTitleBarRGBAColor()`/`setWindowControlsOffset()` exist but aren't exposed to JS).
+Windows 10 limits: the acrylic lags behind the mouse while the window moves (a plain blur meanwhile, measured: the window follows the cursor), and the rounded corners are a region (aliased, no shadow). Windows 11 does both natively (`DWMWA_WINDOW_CORNER_PREFERENCE`, Mica), untested. Left: macOS, snap layouts (`HTMAXBUTTON`), a shadow on Windows 10 with rounded corners.
 
 ### Phase 4c — Native element engine and reactive platform (in progress)
 
 - [x] NSS/NML phase 0: bugs of the ShadowRoot, repaints, regression tests (`tests/jsunittest/NSS.js`)
-- [ ] NSS/NML phases 1-6: native box painting, incremental frames, compiled styles, native text, NSS 2, compiled NML. See [[NSS-NML-Engine]]
-- [ ] Reactive platform: MCP + virtual pointers, native signals, NML 2 templates (Vue syntax), stores (Pinia), `nidium dev` (HMR), TypeScript, `nidium pack`. See [[Reactive-Platform]]
+- [x] NSS/NML phase 1 (boxes): native box painting (`Canvas.setBox()`/`drawBox()`, 4–5× faster frames and memory on 10k boxes)
+- [x] Framework reactivity, NML 2 templates/stores/imports, `--dev` hot reload, `tools/nidium-mcp` + `--control` + `simulateMouse`
+- [ ] NSS/NML phases 2–6: incremental frames, compiled shared styles, native text in Yoga, NSS 2, compiled NML templates. See [[NSS-NML-Engine]]
+- [ ] Reactive platform (native): C++ signal graph (gate R0), native stores, TypeScript (oxc), `nidium pack`, system accessibility. See [[Reactive-Platform]]
+
+### Phase 4d — Audio 2 (DAW-grade engine, in progress)
+
+See [[Audio2]] for the full architecture, latency targets, and benchmarks.
+
+- [x] Phase 1 (mostly done): native DSP nodes (`src/AV/dsp`), MIDI input, WASAPI low-latency output + device clock, click-free & 2-level non-uniform convolver, true peak, `require("DSP")`, `require("Sound")`, audio demos (`daw`, `analog-rack`, `spectral`, `tracker`, `polysynth`, `studio`, `piano`)
+- [ ] Phase 1 remaining: finish `"input"` capture node, extract plain kernel classes + `ParamSet`, native file decoding & peak mipmaps for the DAW
+- [ ] Phase 2: lock-free real-time core running in the device callback (`Program`, SPSC command/state rings, decoupled JS nodes with PDC) behind `NIDIUM_AUDIO_ENGINE=2`
+- [ ] Phases 3–6: multi-core live + prefetch (ASIO-Guard style), DAW timeline/disk streaming/recording, ASIO/CoreAudio/PipeWire/JACK/ALSA, CLAP/VST3/AU plugins
 
 ### Phase 5 — WebGPU (Dawn)
 
@@ -108,7 +107,6 @@ What the user asked for: a custom title bar, translucent, with custom buttons ("
 
 - Linux: build it once, fix the CMake files (Skia through GN never tested → reuse `cmake/skia`)
 - IPv6 (DNS is IPv4 only)
-- Audio graph: feedback loops are never processed
 - `FinalizationRegistry` without callbacks, no `import()` in a `Thread`
 - An app served over HTTP doesn't start (`require()` of the embedded libraries)
 - A `Video` is rooted forever (never collected)

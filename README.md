@@ -112,8 +112,7 @@ $ apt-get install git cmake ninja-build clang make patch curl python3 pkg-config
 
 `nidium-server` and the frontend `nidium.exe` build and run natively on Windows 10/11 x64 (clang-cl, CMake + Ninja,
 no WSL): the server tests pass but the 4 that need symbolic links or `setOwner()`, the frontend ones but the same 4 and
-those that fail on macOS too, and all the C++ tests (`network-unittests`, `libnidiumcore-unittests`). The frontend
-draws with OpenGL, as on Linux; audio goes through PortAudio (WASAPI) and FFmpeg decodes on the CPU.
+those that fail on macOS too, and all the C++ tests (`network-unittests`, `libnidiumcore-unittests`). The frontend draws with OpenGL, as on Linux; audio goes through native WASAPI (`IAudioClient3`, PortAudio fallback) and video uses D3D11VA hardware decoding on the GPU (CPU fallback via FFmpeg).
 
 **Tools.** Visual Studio 2022 or its Build Tools with *Desktop development with C++* (MSVC headers and libraries, Windows
 SDK), CMake 3.25+, Ninja, Python 3, Rust (rustup, MSVC target) and `cargo install cbindgen`. The rest needs no
@@ -175,11 +174,11 @@ What differs on Windows:
 What POSIX has and Windows doesn't (pthreads, `dirent.h`, `mmap()`, `getopt_long()`...) is in `src/Port/windows`,
 without changing the code that uses it. libapenetwork polls with [wepoll](https://github.com/piscisaureus/wepoll).
 
-Still to do, in this order:
+Still to do:
 
-1. **Audio and video**: PortAudio on WASAPI, FFmpeg (built with clang-cl), then hardware decoding (D3D11VA).
-2. **WebGPU**: Dawn, exposed to JS, then Skia Graphite on Dawn as the renderer (D3D12 on Windows, Vulkan on Linux,
+1. **WebGPU**: Dawn, exposed to JS, then Skia Graphite on Dawn as the renderer (D3D12 on Windows, Vulkan on Linux,
    Metal on macOS). WebGL on ANGLE (Direct3D 11).
+2. **Audio 2**: DAW-grade real-time engine (processing in the device callback, multi-core live/prefetch, ASIO/CoreAudio/PipeWire, CLAP/VST3/AU plugins). See `obsidian/Nidium/Architecture/Audio2.md`.
 
 ## Documentation
 
