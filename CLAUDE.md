@@ -487,6 +487,7 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
 - Mouse events go from the canvas under the mouse up to its parents. `e.target` is that first canvas for all of them,
   `e.layerX`/`e.layerY` are relative to it.
 - Typed text arrives in `window._ontextinput` (`e.val`), keys in the `keydown` event of `window` (`keyCode` 13, 8, 9, 27...).
+- The clipboard of the system: `document.setPasteBuffer(text)` and `document.getPasteBuffer()` (text only, SDL).
 - `<titlebar>custom</titlebar>` in `<meta>` (Windows only for now): the window has no frame nor title bar, the
   application draws its own, usually with the `<windowbar>` element (`framework/elements/windowbar.js`, styled by
   NSS: `height`, `backgroundColor`, `color`, `borderColor`, `buttons: "left"|"right"`, `buttonSize`, `textAlign`).
