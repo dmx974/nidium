@@ -527,6 +527,12 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   application on `WM_NCACTIVATE`/`WM_NCPAINT`/`WM_SETTEXT`, which `WindowProc` (`WindowsUIInterface.cpp`) prevents.
   SDL limits the size of the window with the frame of its style (`WM_GETMINMAXINFO`): `removeFrameFromSizes()`.
 - Don't change the text of an element from a `paint()`: post it (`setTimeout`), what it asks is lost otherwise.
+- Sound: `require("Sound")` (`docs/en/guide/media/sound.md`) is a procedural engine, frontend only. `SoundCore.js` is
+  one self-contained function sent as text to a custom source node: it runs on the audio thread and can use nothing
+  outside itself. Its master ends 6 dB under the limiter (never over -7 dBFS). A demo gets its sound from one script
+  next to it (`audio.js`, `score.js`) that listens to the events the demo exposes, never the other way round;
+  `node tools/sound/check-demos.js` must report 0 problems after a change. Runs with `NIDIUM_BACKGROUND=1` are
+  silent but the engine runs: tests read `Sound.meter`. `--volume=<0..1>` and `--mute` scale any application.
 - An application only reads and writes the files of its directory (`File`, `DB`, `require()`...), and the ones of
   the directories its `<meta>` lists with `<access>../apps</access>` (one tag each, relative to the NML or absolute;
   `Path::AllowDir()`, checked with `Path::InAllowedDir()` for the `file` scheme).
