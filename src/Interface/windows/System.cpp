@@ -229,7 +229,30 @@ const char *System::execute(const char *cmd)
     return result->c_str();
 }
 
-bool System::launchApplication(const char *path)
+/* An argument of a command line, as CommandLineToArgvW() reads it back */
+static std::wstring QuoteArgument(const std::string &arg)
+{
+    std::wstring w = Widen(arg.c_str()), out = L"\"";
+    size_t backslashes = 0;
+
+    for (wchar_t c : w) {
+        if (c == L'\\') {
+            backslashes++;
+            continue;
+        }
+        /* Backslashes before a quote are doubled, the quote escaped */
+        out.append(c == L'"' ? backslashes * 2 + 1 : backslashes, L'\\');
+        backslashes = 0;
+        out += c;
+    }
+    out.append(backslashes * 2, L'\\');
+    out += L'"';
+
+    return out;
+}
+
+bool System::launchApplication(const char *path,
+    const std::vector<std::string> &args)
 {
     wchar_t exe[MAX_PATH];
     DWORD len = GetModuleFileNameW(nullptr, exe, MAX_PATH);
@@ -238,7 +261,11 @@ bool System::launchApplication(const char *path)
         return false;
     }
 
-    std::wstring cmd = L"\"" + std::wstring(exe) + L"\" \"" + Widen(path) + L"\"";
+    std::wstring cmd = L"\"" + std::wstring(exe) + L"\" " + QuoteArgument(path);
+
+    for (const std::string &arg : args) {
+        cmd += L" " + QuoteArgument(arg);
+    }
     STARTUPINFOW si   = {};
     PROCESS_INFORMATION pi;
 

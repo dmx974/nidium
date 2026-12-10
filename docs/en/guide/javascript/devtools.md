@@ -19,6 +19,8 @@ nidium.exe path/to/index.nml --inspect=9300
 
 nidium listens on `127.0.0.1:9223` (or the given port) and opens the DevTools window itself. The NML comes first: `--inspect` follows it.
 
+What opens can follow, after a comma (or alone): `edge` (the default), `nidium` (the inspector of nidium, `tools/inspector`, in a new nidium) or `noopen` (nothing: a tool connects by itself). `--inspect=9300,noopen`, `--inspect=nidium`. The environment variable `NIDIUM_INSPECT_OPEN=edge|nidium|none` overrides it.
+
 Or in the NML, for an application you are working on:
 
 ```xml
@@ -67,11 +69,20 @@ The **Elements** panel:
 - **Computed**: every style of the element and its box (size, margin, padding);
 - the attributes can be edited (double click), an element deleted (Delete key), and Ctrl+F searches the tree.
 
-The **Sources** panel lists the scripts the application loaded, in their folders: the framework (`src/Embed`) and the application. They can be read and searched.
+The **Sources** panel lists the scripts the application loaded, in their folders: the framework (`src/Embed`) and the application. They can be read and searched, and the application debugged:
+
+- breakpoints (a click on a line number, or Ctrl+B), conditional ones, and the `debugger` statement. A breakpoint set before its script is loaded is placed when it loads;
+- when paused: the call stack, the scopes of each frame (Local, Closure, Block, Script, Global) with their values, the console and the hover of a variable evaluate in the selected frame;
+- resume (F8), step over (F10), step into (F11), step out (Shift+F11), continue to here, pause (it stops at the next JS that runs: an idle application has none until a timer, an event or a frame), deactivate the breakpoints, pause on exceptions (caught or not).
+
+While paused, nidium only answers DevTools: the window isn't drawn and gets no events, timers wait (they don't run all at once afterwards), and the title of the window says `(paused in the debugger)`. On Windows the window isn't marked as not responding. A pause in a frame (in a `requestAnimationFrame()` callback, the layout or a `paint()`) prints a warning in the console: changing the elements from the console then may break the frame; `document.inFrame` tells it. The highlight of the Elements panel and the edits of the tree and of the styles are refused until the application resumes. Closing DevTools resumes the application.
 
 ## What doesn't work
 
-- **Breakpoints and stepping**: a breakpoint can be set but is never hit. Pausing the application means running a nested event loop while it is paused (to keep talking with DevTools), which nidium doesn't have.
+- Changing a variable from the Scope panel, restarting a frame, and editing a script live.
+- The JS run by DevTools itself (an evaluation in the console, a getter expanded) never pauses, and neither do the scripts of the debugger (`RemoteDebug.js`, `RemoteInput.js`).
+- Stepping goes from statement to statement; a step out stops at the next statement of the caller, not right after the call.
+- Debugging threads (`Thread`) and the audio thread.
 - The Network, Performance, Memory and Application panels show nothing.
 - The NSS classes can't be edited from the Styles panel: edit the element's own style, or the NSS file with the [dev mode](../ui/dev-mode.md) on.
 - The inline `<script>` of an NML are named after the NML and their order (`index.nml#script-1`), and the ones of a component `component:<name>`: their lines count from the start of the script, not of the file.
@@ -104,7 +115,8 @@ The panels:
 
 - **Element tree** and **node**: hovering an element highlights it in the application (margin, padding, content), a click selects it. Its box model, its layout (Yoga) and paint styles, its props and the properties of its canvas are shown; a click on a value edits it live (Up/Down change a number, Shift by 10), "+ add a property" adds a style.
 - **Hologram**: each canvas of the application as a plane in depth, by depth in the tree or by order of composition. Planes flash when their element asks to be painted, the parts of the window the last frame drew are drawn under the stack. Drag to turn it, the wheel to zoom, Shift + wheel to spread the planes, a click selects.
-- **Frame stream**: one bar per frame over the last 4 seconds, the time of each step stacked (JS, layout, layerize, composition, draw, flush, events, and the `paint()` of the elements), with the frames drawn, partly drawn or skipped, the area drawn and the repaints. Hovering a bar gives the details of the frame, a click pauses.
+- **Frame stream**: one bar per frame over the last 4 seconds, the time of each step stacked (JS, layout, layerize, composition, draw, flush, events, and the `paint()` of the elements), with the frames drawn, partly drawn or skipped, the area drawn and the repaints. Hovering a bar gives the details of the frame; a click on a frame pauses the stream and opens its x-ray, a click elsewhere resumes.
+- **Frame x-ray** (in place of the hologram): what ran between the frame before and the end of the frame clicked. The steps of nidium on top, the JS below them as an icicle (each callback under the one that called it: `requestAnimationFrame()`, timers, events emitted, the `paint()` of each element), then the callbacks that cost the most (their own time, their total, how many calls, and the file and line that gave them to `setTimeout()`...). The wheel zooms, a drag moves, Left/Right go to the frame before/after, a click on a `paint()` selects its element, Esc or BACK closes it. The agent keeps 6 seconds of callbacks while recording; pausing keeps the 4 seconds of the stream.
 - **Telemetry**: frames per second, work per frame, share of the frames drawn and of the window drawn again, and graphs of the JS, paint, repaints, damage, canvases changed, garbage collection and size of the heap.
 - **Event stream**: the input (clicks, keys, wheel), the events emitted by the elements, the actions and mutations of the stores, the HTTP requests (a bar from the request to the response) over the last 10 seconds.
 - **Store time travel**: every mutation and action of the stores (`Store.onEvent()`), with the state after each. Dragging the playhead puts the stores back in that state in the application; LIVE goes back to the last one.
@@ -116,7 +128,7 @@ The steps of the frames, the damage and the garbage collection come from `docume
 
 ```js
 document.getFrameRecords(last).forEach(r => {
-    // r.frame, r.t (ms), r.js, r.layout, r.layerize, r.comp, r.draw, r.flush, r.events (ms),
+    // r.frame, r.now (start of the frame, in the clock of performance.now()), r.t (the same in the monotonic clock of nidium), r.wait (waited for the GPU just before r.t, OpenGL builds; 0 with Metal), r.js, r.layout, r.layerize, r.comp, r.draw, r.flush, r.events (ms),
     // r.drawn, r.partial, r.pixels, r.damage ([x, y, width, height, ...] in pixels of the window),
     // r.composed, r.changed (canvases of the composition, and the ones whose content changed),
     // r.gcMs (garbage collection since the previous record), r.heap (bytes of the JS heap)

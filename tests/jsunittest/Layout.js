@@ -334,6 +334,7 @@ Tests.registerAsync("document.getFrameRecords() gives the steps and the damage o
                 });
                 Assert.ok(r.composed >= 1 && r.changed <= r.composed, "composed / changed");
                 Assert.ok(r.heap > 0, "the size of the JS heap");
+                Assert.ok(r.now <= performance.now() && r.now > performance.now() - 5000, "now : the clock of performance.now()");
                 if (r.drawn) drawn = r;
             });
             Assert.ok(drawn !== null, "a frame was drawn");

@@ -210,6 +210,7 @@ void CanvasHandler::setPropWidth(float width)
         YGNodeStyleSetWidthPercent(m_YogaRef, width >= 0 && !isnan(width) ? width : YGUndefined);
     } else {
         YGNodeStyleSetWidth(m_YogaRef, width >= 0 && !isnan(width) ? width : YGUndefined);
+        resizeContextNow();
     }
 }
 
@@ -230,7 +231,38 @@ void CanvasHandler::setPropHeight(float height)
         YGNodeStyleSetHeightPercent(m_YogaRef, height >= 0 && !isnan(height) ? height : YGUndefined);
     } else {
         YGNodeStyleSetHeight(m_YogaRef, height >= 0 && !isnan(height) ? height : YGUndefined);
+        resizeContextNow();
     }
+}
+
+/*
+    Without it, what is drawn between a change of size and the next layout is
+    clipped to the old size (the context only grows at the layout, keeping
+    what was drawn), so a canvas resized then drawn once stays cut. The
+    layout can still give another size (flex, min/max): it resizes the
+    context again, as before. Neither the root canvas (the window) nor WebGL.
+*/
+void CanvasHandler::resizeContextNow()
+{
+    if (!m_Context || m_Context->m_Mode != CanvasContext::CONTEXT_2D
+        || this == m_NidiumContext->getRootHandler()) {
+        return;
+    }
+
+    float width = p_Width.get(), height = p_Height.get();
+    float cw = p_Width.getCachedValue(), ch = p_Height.getCachedValue();
+
+    if (!isnan(width) && width >= 0 && !p_Width.isPercentageValue()) {
+        cw = width;
+    }
+    if (!isnan(height) && height >= 0 && !p_Height.isPercentageValue()) {
+        ch = height;
+    }
+    if (isnan(cw) || isnan(ch) || cw <= 0 || ch <= 0) {
+        return;
+    }
+
+    m_Context->setSize(cw + (p_Coating * 2), ch + (p_Coating * 2));
 }
 
 void CanvasHandler::setSize(float width, float height, bool redraw)

@@ -10,6 +10,7 @@
         <script src="hud.js"></script>
         <script src="panels.js"></script>
         <script src="holo.js"></script>
+        <script src="xray.js"></script>
         <script src="radial.js"></script>
         <script src="inspector.js"></script>
     </assets>

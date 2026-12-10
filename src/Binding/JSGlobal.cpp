@@ -450,6 +450,11 @@ static bool PerformanceNow(JSContext *cx, unsigned argc, JS::Value *vp)
     return true;
 }
 
+double JSGlobal::TimeOriginMs()
+{
+    return static_cast<double>(g_TimeOrigin) / 1e6;
+}
+
 void JSGlobal::RegisterObject(JSContext *cx,
     JS::HandleObject global, NidiumJS *njs)
 {

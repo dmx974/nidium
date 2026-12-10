@@ -10,6 +10,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <string>
+#include <vector>
+
 namespace Nidium {
 namespace Interface {
 
@@ -36,9 +39,11 @@ public:
     }
     /*
         Starts another nidium (a new process, its own window) running the NML
-        at |path| (absolute). False when it can't, or isn't implemented here.
+        at |path| (absolute), with |args| after it on its command line. False
+        when it can't, or isn't implemented here.
     */
-    virtual bool launchApplication(const char *path)
+    virtual bool launchApplication(const char *path,
+        const std::vector<std::string> &args = {})
     {
         return false;
     }

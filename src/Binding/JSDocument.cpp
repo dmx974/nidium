@@ -14,6 +14,7 @@
 #include "include/core/SkTypeface.h"
 
 #include "Binding/JSUtils.h"
+#include "Binding/JSGlobal.h"
 
 #include "Frontend/NML.h"
 #include "Graphics/CanvasHandler.h"
@@ -400,6 +401,7 @@ JSObject *JSDocument::JS_getFrameRecords(JSContext *cx, std::optional<double> si
         JS::RootedValue objVal(cx, JS::ObjectValue(*obj));
 
         bool ok = num("frame", static_cast<double>(r.frame)) && num("t", r.time)
+                  && num("now", r.time - JSGlobal::TimeOriginMs())
                   && flag("drawn", r.drawn) && flag("partial", r.partial)
                   && num("pixels", static_cast<double>(r.pixels)) && num("composed", r.composed)
                   && num("changed", r.changed) && num("gcMs", r.gcMs) && num("heap", r.heap)

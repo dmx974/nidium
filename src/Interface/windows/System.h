@@ -25,7 +25,8 @@ public:
     const char *getLanguage() override;
     void openURLInBrowser(const char *url) override;
     const char *execute(const char *cmd) override;
-    bool launchApplication(const char *path) override;
+    bool launchApplication(const char *path,
+        const std::vector<std::string> &args = {}) override;
 
 private:
     char *m_EmbedPath = nullptr;

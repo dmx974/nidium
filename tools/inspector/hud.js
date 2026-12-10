@@ -18,6 +18,7 @@
     };
     /* The steps of a frame, in the order nidium runs them */
     const STEPS = [
+        { key: "wait", label: "GPU WAIT", color: "#ff4d5e" },
         { key: "js", label: "JS", color: "#ffb13b" },
         { key: "layout", label: "LAYOUT", color: "#b18cff" },
         { key: "layerize", label: "LAYERIZE", color: "#ff6ad5" },
@@ -91,9 +92,7 @@
             if (c.width != p.w) c.width = p.w;
             if (c.height != p.h) c.height = p.h;
         }
-        /* The new size is applied by the next layout, which clears the canvas : draw again for a few frames */
         p.chromeKey = "";
-        p.chromeFrames = 3;
     }
 
     /* Three arcs turning */
@@ -146,8 +145,7 @@
     /* The chrome of a panel : a cut corner, the brackets, the title (drawn again only when it changes) */
     function chrome(p, accent) {
         const key = p.w + "x" + p.h + ":" + (accent || "");
-        if (key === p.chromeKey && !p.chromeFrames) return;
-        if (p.chromeFrames) p.chromeFrames--;
+        if (key === p.chromeKey) return;
         p.chromeKey = key;
         const ctx = p.chromeCtx, w = p.w, h = p.h, k = 12;
         ctx.clearRect(0, 0, w, h);
@@ -208,8 +206,7 @@
     /* The background : the grid and the vignette (cached), the streams of data falling (3 segments each) */
     function background(p, streams, now) {
         const key = p.w + "x" + p.h;
-        if (key !== p.chromeKey || p.chromeFrames) {
-            if (p.chromeFrames) p.chromeFrames--;
+        if (key !== p.chromeKey) {
             p.chromeKey = key;
             const c = p.chromeCtx;
             c.fillStyle = C.bg;

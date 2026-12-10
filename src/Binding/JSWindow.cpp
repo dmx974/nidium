@@ -11,6 +11,7 @@
 #include <string.h>
 #include <strings.h>
 #include <math.h>
+#include <sys/stat.h>
 
 #include <vector>
 
@@ -1416,6 +1417,51 @@ bool JSWindow::JS_openApplication(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
+/*
+    window.openInspector(url) : the inspector of nidium (tools/inspector, next
+    to src/Embed in the sources), in another nidium, connected to the DevTools
+    server at |url| (--inspect=nidium). False without the sources or when the
+    system can't start it.
+*/
+bool JSWindow::JS_openInspector(JSContext *cx, JS::CallArgs &args)
+{
+    JS::RootedString url(cx);
+    if (!ConvertArgs(cx, args, 1, &url)) {
+        return false;
+    }
+
+    JSAutoByteString curl(cx, url);
+    const char *embed = SystemInterface::GetInstance()->getEmbedDirectory();
+
+    args.rval().setBoolean(false);
+
+    if (!embed || !curl.ptr()) {
+        return true;
+    }
+
+    /* <root>/src/Embed/ : the inspector is <root>/tools/inspector/index.nml */
+    std::string root(embed);
+    const char *suffix = "src/Embed/";
+    size_t len         = strlen(suffix);
+    if (root.size() >= len && root.compare(root.size() - len, len, suffix) == 0) {
+        root.resize(root.size() - len);
+    } else {
+        root += "../../";
+    }
+    std::string nml = root + "tools/inspector/index.nml";
+
+    struct stat st;
+    if (stat(nml.c_str(), &st) != 0) {
+        return true;
+    }
+
+    std::vector<std::string> argv = { std::string("--target=") + curl.ptr() };
+    args.rval().setBoolean(
+        SystemInterface::GetInstance()->launchApplication(nml.c_str(), argv));
+
+    return true;
+}
+
 bool JSWindow::JS_alert(JSContext *cx, JS::CallArgs &args)
 {
 
@@ -1900,6 +1946,7 @@ JSFunctionSpec *JSWindow::ListMethods()
         CLASSMAPPER_FN(JSWindow, openURL, 1),
         CLASSMAPPER_FN(JSWindow, exec, 1),
         CLASSMAPPER_FN(JSWindow, openApplication, 1),
+        CLASSMAPPER_FN(JSWindow, openInspector, 1),
         CLASSMAPPER_FN(JSWindow, alert, 1),
         CLASSMAPPER_FN(JSWindow, minimize, 0),
         CLASSMAPPER_FN(JSWindow, keepResponsive, 0),

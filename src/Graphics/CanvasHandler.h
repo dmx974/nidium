@@ -715,6 +715,11 @@ private:
     */
     void deviceSetSize(float width, float height);
     /*
+        Gives a fixed width or height to the 2D context at once (as the bitmap
+        of a canvas of the web), instead of at the next layout.
+    */
+    void resizeContextNow();
+    /*
         Send a (sync) PAINT event.
         JSCanvas will fire a "paint" event immediatly.
     */

@@ -426,7 +426,7 @@
         ctx.arc(x + 6, h / 2, 3, 0, Math.PI * 2);
         ctx.fill();
         text(ctx, "LINK " + (Insp.link || "IDLE"), x + 18, h / 2 - 7, 11, col);
-        text(ctx, Insp.url.replace(/^ws:\/\//, ""), x + 18, h / 2 + 8, 10, C.dim);
+        text(ctx, Insp.url.replace(/^ws:\/\//, "").replace(/\/.*$/, ""), x + 18, h / 2 + 8, 10, C.dim);
         P.top.linkRect = { x: x - 4, y: 6, w: 200, h: h - 12, fn: () => chooseTarget() };
         if (P.top.hot === "link") {
             ctx.strokeStyle = C.line;
@@ -500,6 +500,49 @@
         return HUD.pad(s / 3600, 2) + ":" + HUD.pad((s / 60) % 60, 2) + ":" + HUD.pad(s % 60, 2);
     }
 
+    /*
+        Pausing the stream also keeps what JS ran in its 4 seconds (the agent
+        only keeps 6 seconds of it) : the x-ray of any frame shown stays possible.
+    */
+    function setPaused(on) {
+        if (on && !Insp.paused) {
+            Insp.paused = true;
+            Insp.pausedAt = targetNow() - STREAM_DELAY;
+            const a = Insp.pausedAt - STREAM_WINDOW - 100;
+            Insp.spanCache = agent("spans", a, Insp.pausedAt + STREAM_DELAY).catch(() => null);
+        } else if (!on) {
+            Insp.paused = false;
+            Insp.spanCache = null;
+            if (P.holo.xray.open) P.holo.xray.frame = null;
+        }
+    }
+
+    function spansBetween(a, b) {
+        if (Insp.spanCache) {
+            return Insp.spanCache.then((list) => list ? list.filter((s) => s[3] + s[4] >= a && s[3] <= b) : agent("spans", a, b));
+        }
+        return agent("spans", a, b);
+    }
+
+    function frameAtCursor() {
+        const p = P.stream, cx = p.cursor, geom = p.geom;
+        if (cx === undefined || !geom || cx < geom.gx || cx > geom.gx + geom.gw) return null;
+        const t = geom.t0 + (cx - geom.gx) / geom.gw * STREAM_WINDOW;
+        let best = null;
+        for (let i = Insp.frames.length - 1; i >= 0; i--) {
+            const f = Insp.frames[i];
+            if (f.t < t - 40) break;
+            if (f.t >= t && f.t <= geom.t0 + STREAM_WINDOW && (!best || f.t < best.t)) best = f;
+        }
+        return best;
+    }
+
+    function openXRay(f) {
+        setPaused(true);
+        const i = Insp.frames.indexOf(f);
+        P.holo.xray.show(f, i > 0 ? Insp.frames[i - 1] : null, spansBetween);
+    }
+
     /* The stream of the frames : the time of each step, a bar per frame */
     function drawStream(p, now) {
         const ctx = p.ctx, w = p.w, h = p.h;
@@ -518,6 +561,17 @@
         const SCALES = [0.5, 1, 2, 4.17, 8.33, 16.67, 33.3, 66.7];
         const max = SCALES.find((v) => v >= peak * 1.15) || 66.7;
         const X = (t) => gx + (t - t0) / STREAM_WINDOW * gw, Y = (ms) => gy + gh - clamp(ms / max, 0, 1) * gh;
+        p.geom = { gx, gw, t0 };
+        /* The frame in the x-ray */
+        const xf = P.holo.xray.open && P.holo.xray.frame;
+        if (xf && xf.t >= t0 && xf.t <= tNow) {
+            const x0 = X(xf.t);
+            ctx.fillStyle = hexA(C.amber, 0.16);
+            ctx.fillRect(x0 - 3, gy, 7, gh);
+            ctx.fillStyle = C.amber;
+            ctx.fillRect(x0 - 3, gy - 4, 7, 3);
+            ctx.fillRect(x0, gy, 1, gh);
+        }
         const HZ = { 4.17: "240 HZ", 8.33: "120 HZ", 16.67: "60 HZ", 33.3: "30 HZ" };
         for (const ms of [max / 4, max / 2, max * 3 / 4, max]) {
             ctx.fillStyle = "rgba(79,227,255,0.10)";
@@ -635,7 +689,8 @@
             ly += 15;
         }
         if (!Insp.native) text(ctx, "native steps: needs", w - 136, ly + 6, 9, C.dim), text(ctx, "getFrameRecords()", w - 136, ly + 18, 9, C.dim);
-        if (Insp.paused) text(ctx, "PAUSED  CLICK TO RESUME", gx + gw / 2, gy + 10, 11, C.amber, "center");
+        if (Insp.paused) text(ctx, P.holo.xray.open ? "PAUSED  CLICK A FRAME : ITS X-RAY  ELSEWHERE : RESUME" : "PAUSED  CLICK TO RESUME", gx + gw / 2, gy + 10, 11, C.amber, "center");
+        else text(ctx, "CLICK A FRAME : X-RAY", gx + gw, gy - 8, 9, C.dim, "right");
     }
 
     function avgKey(key) {
@@ -919,15 +974,25 @@
         P.node = HUD.panel(root, "NODE // NSS LIVE", "EDIT: CLICK A VALUE", drawNodeFrame);
         P.holo = HUD.panel(root, "HOLOGRAM // CANVAS STACK", () => Insp.layers ? Insp.layers.layers.length + " CANVASES" : "", null);
         P.holo.holo = new Holo(P.holo);
-        P.holo.draw = (p, now) => p.holo.draw(now);
-        P.holo.mouse = (type, x, y, e) => P.holo.holo.mouse(type, x, y, e);
+        P.holo.xray = new XRay(P.holo);
+        P.holo.draw = (p, now) => p.xray.open ? p.xray.draw(now) : p.holo.draw(now);
+        P.holo.mouse = (type, x, y, e) => P.holo.xray.open ? P.holo.xray.mouse(type, x, y, e) : P.holo.holo.mouse(type, x, y, e);
+        P.holo.xray.onClose = () => { setPaused(false); };
+        P.holo.xray.onPick = (id) => selectElement(id);
+        P.holo.xray.onFrame = (f, dir) => {
+            const i = Insp.frames.indexOf(f), g = Insp.frames[i + dir];
+            if (i >= 0 && g) openXRay(g);
+        };
         P.stream = HUD.panel(root, "FRAME STREAM // TIME PER STEP", () => (Insp.native ? "NATIVE RECORDS" : "SAMPLED BY THE AGENT") + "  4 S", drawStream);
         P.stream.mouse = (type, x) => {
             if (type == "move") P.stream.cursor = x;
             if (type == "leave") P.stream.cursor = undefined;
+            /* A click opens the x-ray of the frame under it (and pauses), a click outside of the frames resumes */
             if (type == "down") {
-                Insp.paused = !Insp.paused;
-                Insp.pausedAt = targetNow() - STREAM_DELAY;
+                const f = frameAtCursor();
+                if (f) openXRay(f);
+                else if (Insp.paused) P.holo.xray.open ? P.holo.xray.close() : setPaused(false);
+                else setPaused(true);
             }
             return true;
         };
@@ -1089,6 +1154,7 @@
                 radial.key(e);
                 return;
             }
+            if (P.holo.xray.open && !(UI.focused && UI.focused()) && P.holo.xray.key(e)) return;
             if (e.ctrlKey && e.keyCode == 75) openRadial(window.innerWidth / 2, window.innerHeight / 2);
             else if (e.ctrlKey && e.keyCode == 80) findElement();
             else if (e.keyCode == 27 && Insp.pick) setPick(false);
@@ -1129,6 +1195,8 @@
         connect(Insp.wsURL || (target ? target[1] : arg ? "ws://" + decodeURIComponent(arg[1]) + "/" : Insp.url));
     });
 
+    Insp.openXRay = openXRay;
+    Insp.setPaused = setPaused;
     Insp.refreshTree = refreshTree;
     Insp.selectElement = selectElement;
     Insp.highlight = highlight;

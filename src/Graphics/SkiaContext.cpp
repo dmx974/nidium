@@ -884,6 +884,12 @@ bool SkiaContext::setSize(float width, float height, bool redraw)
 
     sk_sp<SkSurface> newSurface;
 
+    if (this->m_CanvasBindMode != BIND_GL && m_CSurface
+        && m_CSurface.get()->width() == rwidth && m_CSurface.get()->height() == rheight) {
+        /* Already this size (CanvasHandler::resizeContextNow(), then the layout) */
+        return true;
+    }
+
     if (this->m_CanvasBindMode == BIND_GL) {
 #ifdef NIDIUM_METAL
         /* The surface is the one of the layer, which follows the window */

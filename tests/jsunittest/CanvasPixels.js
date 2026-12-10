@@ -1883,4 +1883,53 @@ Tests.registerAsync("Canvas transform (scale, rotate, translate)", function(next
     });
 }, 3000);
 
+Tests.register("Canvas2D resized, then drawn at once", function() {
+    // The new size is the one of the context at once, not at the next layout
+    var c = new Canvas(10, 10), ctx = c.getContext("2d");
+    c.width = 100;
+    c.height = 60;
+    ctx.fillStyle = "red";
+    ctx.fillRect(0, 0, 100, 60);
+    assertPixel(ctx, 90, 50, RED, "drawn right after the resize");
+    c.width = 40;
+    assertPixel(ctx, 30, 50, RED, "kept when it shrinks");
+});
+
+Tests.registerAsync("Canvas2D resized, then drawn once, on screen", function(next) {
+    var root = document.canvas, list = [];
+    function make(left, recorded) {
+        var c = new Canvas(10, 10);
+        c.position = "absolute";
+        c.left = left;
+        c.top = 300;
+        if (recorded) {
+            c.ownSurface = false;
+        }
+        root.add(c);
+        var ctx = c.getContext("2d");
+        // Resized and drawn in the same tick, never again
+        c.width = 80;
+        c.height = 50;
+        ctx.fillStyle = "#0000ff";
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(80, 0);
+        ctx.lineTo(80, 50);
+        ctx.lineTo(0, 50);
+        ctx.fill();
+        list.push(c);
+    }
+    make(20, false);
+    make(120, true);
+    readScreen(function(screen) {
+        try {
+            assertColor(screen(90, 340), BLUE, "own surface : its far corner");
+            assertColor(screen(190, 340), BLUE, "recorded : its far corner");
+        } finally {
+            list.forEach(function(c) { c.removeFromParent(); });
+        }
+        next();
+    });
+}, 3000);
+
 })();

@@ -23,6 +23,8 @@ public:
     static JSPropertySpec *ListProperties();
     static void RegisterObject(JSContext *cx, JS::HandleObject global,
         NidiumJS *njs);
+    /* The origin of performance.now(), in the milliseconds of Utils::GetTick() */
+    static double TimeOriginMs();
 
     static inline JSGlobal *GetInstance(JSObject *obj, JSContext *cx)
     {

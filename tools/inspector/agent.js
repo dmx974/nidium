@@ -21,10 +21,13 @@
                             store events, frames (when recording), errors
     record(on)              samples every frame (rAF) while on
     stores(), restore(i)    the stores and their history : time travel
+    spans(t0, t1)           what JS ran between two times (while recording) : the
+                            callbacks of the timers, of requestAnimationFrame, the
+                            events emitted and the paint() of the elements
     elementAt(x, y)         the deepest element under a point of the window
 */
 (function() {
-    const VERSION = 16;
+    const VERSION = 18;
     if (globalThis.__nidiumAgent && globalThis.__nidiumAgent.version === VERSION) {
         return "already";
     }
@@ -521,12 +524,54 @@
     restorers.push(() => { proto.requestPaint = requestPaint; });
 
     /*
+        Spans : each callback that runs while recording ([kind, name, where,
+        start, duration, depth, element id]), kept for 6 seconds. Where a
+        callback comes from is read once per function, from the stack of the
+        call that gave it (setTimeout()...).
+    */
+    let spanList = [], spanDepth = 0, spanOn = false;
+    const whereOf = new WeakMap();
+    function caller() {
+        let st = "";
+        try { st = new Error().stack || ""; } catch (e) {}
+        /* The first frame that isn't the agent (evaluated by RemoteDebug) */
+        const line = st.split("\n").find((l) => l.trim() && !/RemoteDebug\.js line \d+ > eval/.test(l)) || "";
+        const m = /^(.*)@(.*):(\d+):\d+$/.exec(line.trim());
+        if (!m) return "";
+        const file = m[2].replace(/^.*[\/]/, "");
+        return (m[1] ? m[1].replace(/^.*\//, "") + " " : "") + file + ":" + m[3];
+    }
+    function noteWhere(fn) {
+        if (spanOn && typeof fn == "function" && !whereOf.has(fn)) whereOf.set(fn, caller());
+    }
+    function span(kind, name, where, id, fn, self, args) {
+        if (!spanOn) return fn.apply(self, args);
+        const t0 = pnow(), depth = spanDepth++;
+        try {
+            return fn.apply(self, args);
+        } finally {
+            spanDepth--;
+            spanList.push([kind, name, where, t0, pnow() - t0, depth, id]);
+            if (spanList.length > 20000) spanList.splice(0, 5000);
+        }
+    }
+    function spans(a, b) {
+        const limit = pnow() - 6000;
+        let i = 0;
+        while (i < spanList.length && spanList[i][3] < limit) i++;
+        if (i) spanList.splice(0, i);
+        return spanList.filter((s) => s[3] + s[4] >= a && s[3] <= b);
+    }
+
+    /*
         The paint() of the classes that paint in JS (the components of the kit...)
         is timed. Never the one of Elements.Element : nidium compares it to know
         which elements it paints natively.
     */
     const wrapped = new Set();
     let paintAcc = 0;
+    /* The start and the duration of each paint() while recording : given to the record of their frame */
+    let paintTimes = [];
     function wrapPaint(el) {
         let p = Object.getPrototypeOf(el);
         while (p && p !== proto && p !== Object.prototype) {
@@ -537,10 +582,11 @@
                 owner.paint = function() {
                     const t0 = pnow();
                     try {
-                        return fn.apply(this, arguments);
+                        return span("paint", "paint() " + describeTarget(this), "", idOf(this), fn, this, arguments);
                     } finally {
                         const ms = pnow() - t0;
                         paintAcc += ms;
+                        if (recording && native) paintTimes.push(t0, ms);
                         addHeat(this, idOf(this), ms);
                     }
                 };
@@ -620,15 +666,21 @@
     /* {{{ JS time : the callbacks of the timers and of requestAnimationFrame */
 
     let jsAcc = 0;
-    const timed = (fn) => typeof fn != "function" ? fn : function() {
-        const t0 = pnow();
-        try { return fn.apply(this, arguments); } finally { jsAcc += pnow() - t0; }
+    const timed = (fn, kind) => {
+        if (typeof fn != "function") return fn;
+        noteWhere(fn);
+        return function() {
+            const t0 = pnow();
+            try {
+                return span(kind, fn.name || "anonymous", whereOf.get(fn) || "", 0, fn, this, arguments);
+            } finally { jsAcc += pnow() - t0; }
+        };
     };
     const rawRAF = globalThis.requestAnimationFrame;
     const rawTimeout = globalThis.setTimeout, rawInterval = globalThis.setInterval;
-    globalThis.requestAnimationFrame = function(fn) { return rawRAF.call(this, timed(fn)); };
-    globalThis.setTimeout = function(fn, ...rest) { return rawTimeout.call(this, timed(fn), ...rest); };
-    globalThis.setInterval = function(fn, ...rest) { return rawInterval.call(this, timed(fn), ...rest); };
+    globalThis.requestAnimationFrame = function(fn) { return rawRAF.call(this, timed(fn, "raf")); };
+    globalThis.setTimeout = function(fn, ...rest) { return rawTimeout.call(this, timed(fn, "timeout"), ...rest); };
+    globalThis.setInterval = function(fn, ...rest) { return rawInterval.call(this, timed(fn, "interval"), ...rest); };
     restorers.push(() => {
         globalThis.requestAnimationFrame = rawRAF;
         globalThis.setTimeout = rawTimeout;
@@ -664,8 +716,9 @@
         const emit = CanvasProto.emit;
         const SKIP = new Set(["mouseenter", "mouseleave", "paint", "resize", "change", "load", "loaded"]);
         CanvasProto.emit = function(name) {
-            if (!this.__inspectorOwned && !SKIP.has(name)) event("emit", name, describeTarget(this));
-            return emit.apply(this, arguments);
+            if (this.__inspectorOwned) return emit.apply(this, arguments);
+            if (!SKIP.has(name)) event("emit", name, describeTarget(this));
+            return span("event", String(name) + " " + describeTarget(this), "", idOf(this), emit, this, arguments);
         };
         restorers.push(() => { CanvasProto.emit = emit; });
     }
@@ -738,12 +791,26 @@
         for (const r of list) {
             lastRecord = Math.max(lastRecord, r.frame);
             r.native = true;
-            r.t += recordOffset;
+            /* now : the start of the frame in the clock of performance.now() (exact), t : the monotonic clock */
+            const exact = r.now !== undefined && typeof performance != "undefined";
+            r.t = exact ? r.now : r.t + recordOffset;
             r.dt = prevRecord ? r.t - prevRecord.t : 0;
             prevRecord = r;
             r.repaints = frameRepaints;
-            r.paint = paintAcc;
             frameRepaints = 0;
+            if (exact) {
+                /* The paint() that ran during the frame (same clock) */
+                const end = r.t + r.js + r.layout + r.layerize + r.comp + r.draw + r.flush + r.events;
+                let sum = 0, keep = [];
+                for (let i = 0; i < paintTimes.length; i += 2) {
+                    if (paintTimes[i] >= r.t && paintTimes[i] <= end) sum += paintTimes[i + 1];
+                    else if (paintTimes[i] > end) keep.push(paintTimes[i], paintTimes[i + 1]);
+                }
+                paintTimes = keep;
+                r.paint = sum;
+            } else {
+                r.paint = paintAcc;
+            }
             paintAcc = 0;
             out.frames.push(r);
         }
@@ -764,6 +831,8 @@
             }
         }
         recording = !!on;
+        spanOn = recording;
+        if (!recording) spanList = [];
         return recording;
     }
 
@@ -866,7 +935,7 @@
     }
 
     const api = { version: VERSION, setHeat, setPick, stateAt, memory, tree: () => { walkWrap(); return tree(root, 0); }, node, setStyle, setProp, highlight, hideHighlight, layers,
-                  evalRepl, expand, complete, drain, record, stores, restore, elementAt, dispose,
+                  evalRepl, expand, complete, drain, record, spans, stores, restore, elementAt, dispose,
                   info: () => ({ title: window.title || "", width: Math.round(dims(root).w), height: Math.round(dims(root).h),
                                  url: (window.location && window.location.href) || "", pid: (typeof process != "undefined" && process.pid) || 0 }) };
     /* The calls of the inspector : the result as JSON */
