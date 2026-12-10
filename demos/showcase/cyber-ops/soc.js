@@ -71,7 +71,7 @@ function build() {
     P.feed = panel(root, m, top + 170, lw, bottom - top - 170, "THREAT FEED", "LIVE");
     const cx = m + lw + gap, cw = W - m - rw - gap - cx;
     P.map = panel(root, cx, top, cw, 430, "GLOBAL ATTACK MAP", "21 SENSORS");
-    P.globe = new GL3.View(root, cx + 4, top + 30, cw - 8, 430 - 34);
+    P.globe = new CRGL.Scene(root, cx + 4, top + 30, cw - 8, 430 - 34, { bloom: 0.7, threshold: 0.7, samples: 4 });
     P.gfx = panel(root, cx + 4, top + 30, cw - 8, 430 - 34);
     P.water = panel(root, cx, top + 440, cw, 170, "PACKET WATERFALL", "");
     P.chain = panel(root, cx, top + 620, cw, bottom - top - 620, "KILL CHAIN", "INCIDENT 2291");
@@ -146,25 +146,27 @@ const bat = { pts: null, lines: null, tris: null };
 let yaw = 0, camVP = null;
 function drawGlobe(now, dt) {
     const v = P.globe, ctx = P.gfx.ctx;
-    if (!bat.pts) { bat.pts = new GL3.Batch(9000); bat.lines = new GL3.Batch(9000); bat.tris = new GL3.Batch(2000); }
+    if (!bat.pts) { bat.pts = new CRGL.Batch(9000); bat.lines = new CRGL.Batch(9000); bat.tris = new CRGL.Batch(2000); bat.inst = new CRGL.Instances(64); }
     const breach = st.phase > 8 && st.phase < 32;
     const target = breach ? 0.05 : now * 0.12;
     if (breach) yaw += (target - yaw) * Math.min(1, dt * 1.2); else { const d = ((target - yaw) % 6.2832 + 9.4248) % 6.2832 - 3.1416; yaw += d * Math.min(1, dt * 1.2); }
     const tilt = 0.62, D = 3.35;
     const eye = [Math.sin(yaw) * Math.cos(tilt) * D, Math.sin(tilt) * D, Math.cos(yaw) * Math.cos(tilt) * D];
     const c = norm3(eye);
-    const proj = GL3.mat.perspective(0.62, v.w / v.h, 0.5, 10), vm = GL3.mat.lookAt(eye, [0, 0, 0], [0, 1, 0]);
-    camVP = GL3.mat.mul(proj, vm);
+    const proj = CRGL.mat.perspective(0.62, v.w / v.h, 0.5, 10), vm = CRGL.mat.lookAt(eye, [0, 0, 0], [0, 1, 0]);
+    camVP = CRGL.mat.mul(proj, vm);
     v.begin(0.012, 0.045, 0.065, 1); v.setVP(camVP);
     const vis = (p) => { const d = p[0] * c[0] + p[1] * c[1] + p[2] * c[2]; return d > 0 || (p[0] * p[0] + p[1] * p[1] + p[2] * p[2] - d * d) > 1; };
     /* camera facing basis */
     const rt = norm3([c[2], 0, -c[0]]), up = [c[1] * rt[2] - c[2] * rt[1], c[2] * rt[0] - c[0] * rt[2], c[0] * rt[1] - c[1] * rt[0]];
     const ring = (r) => (a) => [(rt[0] * Math.cos(a) + up[0] * Math.sin(a)) * r, (rt[1] * Math.cos(a) + up[1] * Math.sin(a)) * r, (rt[2] * Math.cos(a) + up[2] * Math.sin(a)) * r];
-    /* the body : a disc facing the camera, then the halo */
-    const T = bat.tris; T.clear();
+    /* the body : a lit sphere with a rim light, the cities as small emissive spheres, then the halo */
+    const T = bat.tris, I = bat.inst; I.clear();
     const R1 = ring(0.992), R2 = ring(1.0), R3 = ring(1.16);
-    for (let i = 0; i < 64; i++) { const a = i / 64 * 6.2832, b = (i + 1) / 64 * 6.2832; T.tri([0, 0, 0], R1(a), R1(b), [0.02, 0.1, 0.14, 1], [0.03, 0.16, 0.22, 1], [0.03, 0.16, 0.22, 1]); }
-    v.draw(T, "tris", false);
+    I.add(0, 0, 0, 0.994, 0.994, 0.994, 0.03, 0.12, 0.18, 1, 0);
+    for (const ct of CITIES) { const p = sph(ct[1], ct[2]); I.add(p[0] * 1.004, p[1] * 1.004, p[2] * 1.004, 0.012, 0.012, 0.012, 1, 0.85, 0.4, 1, 1.2); }
+    v.setLight([c[0] - 0.5 * rt[0] + 0.5 * up[0] + 0.4 * c[0], c[1] - 0.5 * rt[1] + 0.5 * up[1] + 0.4 * c[1], c[2] - 0.5 * rt[2] + 0.5 * up[2] + 0.4 * c[2]], [0, 0, 0], 2);
+    v.instances("sphere", I, { rim: [0.04, 0.26, 0.4] });
     T.clear();
     for (let i = 0; i < 64; i++) { const a = i / 64 * 6.2832, b = (i + 1) / 64 * 6.2832, p = R2(a), q = R2(b), pp = R3(a), qq = R3(b), In = [0.1, 0.55, 0.75, 0.5], Out = [0, 0, 0, 0]; T.tri(p, q, pp, In, In, Out); T.tri(q, qq, pp, In, Out, Out); }
     v.draw(T, "tris", true);
@@ -183,7 +185,6 @@ function drawGlobe(now, dt) {
         Pn.point(p, [0.2, 0.75, 0.95, a], 2.4 + d * 1.6);
     }
     const hq = sph(HQ[1], HQ[2]);
-    for (const ct of CITIES) { const p = sph(ct[1], ct[2]); if (vis(p) && (p[0] * c[0] + p[1] * c[1] + p[2] * c[2]) > 0) Pn.point([p[0] * 1.005, p[1] * 1.005, p[2] * 1.005], [1, 0.85, 0.4, 0.9], 4); }
     /* the arcs, with their trail and head */
     L.clear();
     for (const a of st.arcs) {
@@ -212,9 +213,10 @@ function drawGlobe(now, dt) {
     L.line(hq, [hq[0] * 1.35, hq[1] * 1.35, hq[2] * 1.35], [1, 0.7, 0.2, 0.9], [1, 0.7, 0.2, 0]);
     { const t1 = norm3([-hq[2], 0, hq[0]]), t2 = [hq[1] * t1[2] - hq[2] * t1[1], hq[2] * t1[0] - hq[0] * t1[2], hq[0] * t1[1] - hq[1] * t1[0]]; for (let q = 0; q < 32; q++) { const th = q / 32 * 6.2832, rr = 0.02 + ph * 0.12, pt = norm3([hq[0] + (t1[0] * Math.cos(th) + t2[0] * Math.sin(th)) * rr, hq[1] + (t1[1] * Math.cos(th) + t2[1] * Math.sin(th)) * rr, hq[2] + (t1[2] * Math.cos(th) + t2[2] * Math.sin(th)) * rr]); if (vis(pt)) Pn.point([pt[0] * 1.004, pt[1] * 1.004, pt[2] * 1.004], [1, 0.7, 0.2, 1 - ph], 3.5); } }
     v.draw(L, "lines", true); v.draw(Pn, "points", true);
+    v.end();
     /* the labels */
     ctx.clearRect(0, 0, P.gfx.w, P.gfx.h);
-    const sp = GL3.project(camVP, [hq[0] * 1.36, hq[1] * 1.36, hq[2] * 1.36], v.w, v.h);
+    const sp = CRGL.project(camVP, [hq[0] * 1.36, hq[1] * 1.36, hq[2] * 1.36], v.w, v.h);
     if (sp[2] > 0 && vis(hq)) { text(ctx, "HQ  LONDON", sp[0] + 8, sp[1], 11, C.amber); }
     TYPES.forEach((t, i) => { ctx.fillStyle = t.col; ctx.fillRect(14 + i * 100, P.gfx.h - 22, 8, 8); text(ctx, t.n, 28 + i * 100, P.gfx.h - 17, 10, C.dim); });
     text(ctx, "ORBIT  " + pad(((yaw / D2R) % 360 + 360) % 360, 3) + "  TILT 36", P.gfx.w - 14, P.gfx.h - 17, 10, C.dim, "right");

@@ -3,10 +3,11 @@
         <title>SENTINEL // Security Operations Center</title>
         <viewport>1600x900</viewport>
         <identifier>com.nidium.showcase.cyberops</identifier>
+        <access>..</access>
     </meta>
     <assets>
         <script src="hud.js"></script>
-        <script src="gl3d.js"></script>
+        <script src="../control-rooms-gl.js"></script>
         <script src="land.js"></script>
         <script src="soc.js"></script>
     </assets>

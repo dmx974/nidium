@@ -3,10 +3,11 @@
         <title>SKYWATCH // Air Traffic Control</title>
         <viewport>1600x900</viewport>
         <identifier>com.nidium.showcase.airtraffic</identifier>
+        <access>..</access>
     </meta>
     <assets>
         <script src="hud.js"></script>
-        <script src="gl3d.js"></script>
+        <script src="../control-rooms-gl.js"></script>
         <script src="air.js"></script>
     </assets>
     <layout></layout>
