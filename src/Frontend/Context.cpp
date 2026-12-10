@@ -541,6 +541,21 @@ bool Context::frame(bool draw)
     Canvas2DContext *rootctx;
     std::vector<ComposeContext> compList;
 
+    /* isInFrame() until any return */
+    struct InFrame
+    {
+        bool &m_Flag;
+        bool m_Prev;
+        explicit InFrame(bool &flag) : m_Flag(flag), m_Prev(flag)
+        {
+            m_Flag = true;
+        }
+        ~InFrame()
+        {
+            m_Flag = m_Prev;
+        }
+    } inFrame(m_InFrame);
+
     ctx.reset();
 
     rootctx = (Canvas2DContext *)m_RootHandler->m_Context;

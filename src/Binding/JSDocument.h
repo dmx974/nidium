@@ -42,6 +42,7 @@ public:
     virtual ~JSDocument(){};
 
     static JSFunctionSpec *ListMethods();
+    static JSPropertySpec *ListProperties();
 
     static bool m_ShowFPS;
     bool populateStyle(JSContext *cx,
@@ -68,6 +69,8 @@ public:
 protected:
 
     NIDIUM_DECL_JSCALL(run);
+    /* A frame is running (see Context::isInFrame()) */
+    NIDIUM_DECL_JSGETTER(inFrame);
     NIDIUM_DECL_JSCALL(showFPS);
     NIDIUM_DECL_JSCALL(setPasteBuffer);
     NIDIUM_DECL_JSCALL(getPasteBuffer);

@@ -563,6 +563,23 @@ sk_sp<SkTypeface> JSDocument::getFont(const char *name)
 }
 // }}}
 
+bool JSDocument::JSGetter_inFrame(JSContext *cx, JS::MutableHandleValue vp)
+{
+    vp.setBoolean(Context::GetObject<Frontend::Context>(cx)->isInFrame());
+
+    return true;
+}
+
+JSPropertySpec *JSDocument::ListProperties()
+{
+    static JSPropertySpec props[] = {
+        CLASSMAPPER_PROP_G(JSDocument, inFrame),
+        JS_PS_END
+    };
+
+    return props;
+}
+
 JSFunctionSpec *JSDocument::ListMethods()
 {
     static JSFunctionSpec funcs[] = {

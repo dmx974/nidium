@@ -128,6 +128,7 @@ protected:
     NIDIUM_DECL_JSCALL(captureWindow);
     NIDIUM_DECL_JSCALL(alert);
     NIDIUM_DECL_JSCALL(minimize);
+    NIDIUM_DECL_JSCALL(keepResponsive);
     NIDIUM_DECL_JSCALL(maximize);
     NIDIUM_DECL_JSCALL(restore);
     NIDIUM_DECL_JSCALL(setTitleBarArea);

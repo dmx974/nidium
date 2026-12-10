@@ -153,6 +153,15 @@ public:
         m_ForceDraw = true;
     }
 
+    /*
+        A frame is running (its callbacks, layout, events, paint) : JS that
+        stops there (a debugger) mustn't change the tree of the canvases
+    */
+    bool isInFrame() const
+    {
+        return m_InFrame;
+    }
+
     /* Frames run, and the ones of them that drew the window */
     uint64_t getFrameCount() const
     {
@@ -337,6 +346,7 @@ private:
     int m_DrawnHeight            = 0;
     bool m_ForceDraw             = true;
     uint64_t m_FrameCount        = 0;
+    bool m_InFrame               = false;
     uint64_t m_DrawnFrameCount   = 0;
     uint64_t m_PartialFrameCount = 0;
     uint64_t m_PixelsDrawn       = 0;

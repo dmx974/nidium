@@ -376,6 +376,14 @@ for name, what in [("minimize", "Minimize the window."),
         NO_Returns
     )
 
+FunctionDoc( "Window.keepResponsive", """Tells the system that the application is alive while its loop is held (a debugger paused in JavaScript), without handling any event: Windows marks as not responding a window that doesn't look at its messages for 5 seconds. Does nothing on the other systems.""",
+    SeesDocs( "WebSocketServer.pump|NidiumDocument.inFrame" ),
+    NO_Examples,
+    IS_Static, IS_Public, IS_Fast,
+    NO_Params,
+    NO_Returns
+)
+
 FieldDoc( "Window.maximized", "Whether the window is maximized.",
     SeesDocs( "Window.maximize|Window.restore" ),
     NO_Examples,

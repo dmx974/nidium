@@ -89,6 +89,14 @@ FunctionDoc( "NidiumDocument.run", "Run the application.",
     NO_Returns
 )
 
+FieldDoc( "NidiumDocument.inFrame", """Whether a frame is running: its `requestAnimationFrame()` callbacks, the layout, the events of the canvases or the `paint()` of the elements. A debugger paused there must not change the tree of the canvases.""",
+    SeesDocs( "Window.keepResponsive" ),
+    NO_Examples,
+    IS_Static, IS_Public, IS_Readonly,
+    "boolean",
+    NO_Default
+)
+
 FieldDoc( "NidiumDocument.stylesheet", "The Native Style sheet (NSS) that belongs to this document.",
     SeesDocs( "global.document|NidiumDocument.parse|NidiumDocument.stylesheet|NidiumDocument.loadFont" ),
     NO_Examples,
