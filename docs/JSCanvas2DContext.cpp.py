@@ -686,7 +686,7 @@ FieldDoc( "CanvasRenderingContext2D.shadowColor", "Get or set the shadowColor.",
     NO_Default,
 )
 
-FieldDoc( "CanvasRenderingContext2D.fontSize", "Get or set the fontSize.",
+FieldDoc( "CanvasRenderingContext2D.fontSize", "Get or set the size of the font, in pixels.",
     SeesDocs( "CanvasRenderingContext2D.fontStyle|CanvasRenderingContext2D.fontSize|CanvasRenderingContext2D.fontFamily|CanvasRenderingContext2D.fontSkew|CanvasRenderingContext2D.fontFile" ),
     NO_Examples,
     IS_Static, IS_Public, IS_ReadWrite,
@@ -694,7 +694,7 @@ FieldDoc( "CanvasRenderingContext2D.fontSize", "Get or set the fontSize.",
     NO_Default,
 )
 
-FieldDoc( "CanvasRenderingContext2D.fontStyle", """Set the style of the font: `"normal"`, `"italic"`, `"bold"` or `"bold italic"`.
+FieldDoc( "CanvasRenderingContext2D.fontStyle", """Get or set the style of the font: `"normal"`, `"italic"`, `"bold"` or `"bold italic"`. Reading gives `"bold"` only when it was set here: a weight given by `fontWeight` or `font` is read from `fontWeight`.
 
 The context uses the italic or bold face of the family when it has one (Georgia Italic, Segoe UI Bold). A family without it (a font loaded from one file) is slanted by `fontSkew` or thickened instead. `"bold"` is the weight 700; `"normal"` takes it back, but leaves a weight given by `fontWeight`.""",
     SeesDocs( "CanvasRenderingContext2D.font|CanvasRenderingContext2D.fontWeight|CanvasRenderingContext2D.fontSize|CanvasRenderingContext2D.fontFamily|CanvasRenderingContext2D.fontSkew|CanvasRenderingContext2D.fontFile" ),
@@ -747,7 +747,7 @@ FieldDoc( "CanvasRenderingContext2D.fontSkew", "Get or set the fontSkew.",
     NO_Default,
 )
 
-FieldDoc( "CanvasRenderingContext2D.textBaseline", "Get or set the textBaseline.",
+FieldDoc( "CanvasRenderingContext2D.textBaseline", "Get or set the baseline of the text: `alphabetic`, `top`, `middle` or `bottom`. `hanging` and `ideographic` are read back as `alphabetic`.",
     SeesDocs( "CanvasRenderingContext2D.textAlign|CanvasRenderingContext2D.textBaseline" ),
     NO_Examples,
     IS_Static, IS_Public, IS_ReadWrite,
@@ -755,7 +755,7 @@ FieldDoc( "CanvasRenderingContext2D.textBaseline", "Get or set the textBaseline.
     NO_Default,
 )
 
-FieldDoc( "CanvasRenderingContext2D.textAlign", "Get or set the textAlign.",
+FieldDoc( "CanvasRenderingContext2D.textAlign", "Get or set the alignment of the text around its x: `left`, `center` or `right` (`start` and `end` are read back as `left` and `right`).",
     SeesDocs( "CanvasRenderingContext2D.textAlign|CanvasRenderingContext2D.textBaseline" ),
     NO_Examples,
     IS_Static, IS_Public, IS_ReadWrite,
@@ -763,7 +763,7 @@ FieldDoc( "CanvasRenderingContext2D.textAlign", "Get or set the textAlign.",
     NO_Default,
 )
 
-FieldDoc( "CanvasRenderingContext2D.fontFamily", "Get or set the fontFamily.",
+FieldDoc( "CanvasRenderingContext2D.fontFamily", "Get or set the family of the font: a font of the document or of the system, or a list of them separated by commas, tried in order. `sans-serif` until one is set.",
     SeesDocs( "CanvasRenderingContext2D.fontStyle|CanvasRenderingContext2D.fontSize|CanvasRenderingContext2D.fontFamily|CanvasRenderingContext2D.fontSkew|CanvasRenderingContext2D.fontFile" ),
     NO_Examples,
     IS_Static, IS_Public, IS_ReadWrite,

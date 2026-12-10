@@ -904,6 +904,71 @@ Tests.register("Canvas2D fontWeight, fontStyle and save()", function() {
     near(width(), regular, 0.01);
 });
 
+Tests.register("Canvas2D font properties read back", function() {
+    var ctx = new Canvas(10, 10).getContext("2d");
+
+    Assert.equal(ctx.fontFamily, "sans-serif", "The default family");
+    Assert.equal(ctx.fontStyle, "normal");
+    Assert.equal(ctx.fontWeight, 400);
+    Assert.equal(typeof ctx.fontSize, "number");
+    Assert(ctx.fontSize > 6, "A default size : " + ctx.fontSize);
+
+    ctx.fontSize = 17.5;
+    ctx.fontFamily = "Georgia";
+    ctx.fontStyle = "bold italic";
+    Assert.equal(ctx.fontSize, 17.5);
+    Assert.equal(ctx.fontFamily, "Georgia");
+    Assert.equal(ctx.fontStyle, "bold italic");
+    Assert.equal(ctx.font, "italic 700 17.5px Georgia");
+
+    ctx.fontStyle = "Italic";
+    Assert.equal(ctx.fontStyle, "italic");
+    ctx.fontStyle = "bold";
+    Assert.equal(ctx.fontStyle, "bold");
+
+    // The shorthand is read by each of them
+    ctx.font = "italic 300 32px 'Segoe UI', sans-serif";
+    Assert.equal(ctx.fontSize, 32);
+    Assert.equal(ctx.fontFamily, "'Segoe UI', sans-serif");
+    Assert.equal(ctx.fontStyle, "italic");
+    Assert.equal(ctx.fontWeight, 300);
+
+    // "bold" is only told when fontStyle gave it : what is read can be given back
+    ctx.font = "900 20px Georgia";
+    Assert.equal(ctx.fontStyle, "normal");
+    var width = ctx.measureText("Hamburgefonstiv").width;
+    var style = ctx.fontStyle, family = ctx.fontFamily, size = ctx.fontSize;
+    ctx.font = "italic 40px sans-serif";
+    ctx.fontWeight = 900;
+    ctx.fontStyle = style;
+    ctx.fontFamily = family;
+    ctx.fontSize = size;
+    Assert.equal(ctx.font, "900 20px Georgia");
+    near(ctx.measureText("Hamburgefonstiv").width, width, 0.01, "The same font again");
+
+    // The baseline and the alignment too
+    Assert.equal(ctx.textAlign, "left");
+    Assert.equal(ctx.textBaseline, "alphabetic");
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    Assert.equal(ctx.textAlign, "center");
+    Assert.equal(ctx.textBaseline, "middle");
+    ctx.textAlign = "end";
+    ctx.textBaseline = "top";
+    Assert.equal(ctx.textAlign, "right", "end is right");
+    Assert.equal(ctx.textBaseline, "top");
+
+    Assert.equal(typeof ctx.fontSkew, "number");
+    ctx.fontSkew = -0.5;
+    Assert.equal(ctx.fontSkew, -0.5);
+
+    ctx.save();
+    ctx.font = "bold 9px monospace";
+    ctx.restore();
+    Assert.equal(ctx.fontSize, 20, "restore() gives the size back");
+    Assert.equal(ctx.fontFamily, "Georgia");
+});
+
 Tests.register("Canvas2D italic is slanted, in a real face and in a faked one", function() {
     var draw = function(font, family, style) {
         return lean(function(ctx) {

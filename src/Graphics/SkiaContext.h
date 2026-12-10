@@ -325,6 +325,15 @@ public:
     /* 100 to 900 */
     void setFontWeight(int weight);
     int getFontWeight() const;
+    double getFontSize() const;
+    /* What was given to setFontType() or to setFont(), "sans-serif" before */
+    std::string getFontFamily() const;
+    /* What setFontStyle() got : "bold" isn't told for a weight given another way */
+    const char *getFontStyle() const;
+    double getFontSkew() const
+    {
+        return m_FontSkew;
+    }
     /*
         The CSS shorthand : "italic 300 24px Georgia, serif" (style, weight,
         size, families). False, and nothing changes, if it has no size.
@@ -406,6 +415,10 @@ public:
     getPathBounds(double *left, double *right, double *top, double *bottom);
     void textAlign(const char *mode);
     void textBaseline(const char *mode);
+    /* "left", "center" or "right" */
+    const char *getTextAlign() const;
+    /* "alphabetic", "top", "middle" or "bottom" : what textBaseline() kept of its mode */
+    const char *getTextBaseline() const;
 
     enum BindMode
     {

@@ -27,6 +27,7 @@
     "title": "User interface",
     "folder": "ui",
     "pages": [
+        {"file": "styles", "title": "Styles of elements"},
         {"file": "ui-kit", "title": "The UI kit"},
         {"file": "nml2", "title": "NML 2: templates and components"},
         {"file": "rich-text", "title": "Rich text: shapes, selection, editing"},

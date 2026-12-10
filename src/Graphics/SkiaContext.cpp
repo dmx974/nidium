@@ -1768,6 +1768,25 @@ int SkiaContext::getFontWeight() const
     return m_State->m_FontWeight;
 }
 
+double SkiaContext::getFontSize() const
+{
+    return SkScalarToDouble(m_State->m_Font.getSize());
+}
+
+std::string SkiaContext::getFontFamily() const
+{
+    return m_State->m_FontFamily.empty() ? "sans-serif" : m_State->m_FontFamily;
+}
+
+const char *SkiaContext::getFontStyle() const
+{
+    if (m_State->m_FontBoldStyle) {
+        return m_State->m_FontItalic ? "bold italic" : "bold";
+    }
+
+    return m_State->m_FontItalic ? "italic" : "normal";
+}
+
 /* "italic small-caps 300 condensed 24px/1.2 Georgia, serif" : what comes before the size is optional */
 bool SkiaContext::setFont(const char *font)
 {
@@ -1878,7 +1897,7 @@ std::string SkiaContext::getFont() const
 
     snprintf(size, sizeof(size), "%gpx ", static_cast<double>(m_State->m_Font.getSize()));
 
-    return font + size + (m_State->m_FontFamily.empty() ? "sans-serif" : m_State->m_FontFamily);
+    return font + size + this->getFontFamily();
 }
 
 void SkiaContext::setFontType(const char *str, JSDocument *doc)
@@ -2286,6 +2305,32 @@ void SkiaContext::textAlign(const char *mode)
         m_State->m_TextAlign = TEXT_ALIGN_CENTER;
     } else if (strcasecmp("right", mode) == 0 || strcasecmp("end", mode) == 0) {
         m_State->m_TextAlign = TEXT_ALIGN_RIGHT;
+    }
+}
+
+const char *SkiaContext::getTextAlign() const
+{
+    switch (m_State->m_TextAlign) {
+        case TEXT_ALIGN_CENTER:
+            return "center";
+        case TEXT_ALIGN_RIGHT:
+            return "right";
+        default:
+            return "left";
+    }
+}
+
+const char *SkiaContext::getTextBaseline() const
+{
+    switch (m_State->m_Baseline) {
+        case BASELINE_TOP:
+            return "top";
+        case BASELINE_MIDDLE:
+            return "middle";
+        case BASELINE_BOTTOM:
+            return "bottom";
+        default:
+            return "alphabetic";
     }
 }
 

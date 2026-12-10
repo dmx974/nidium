@@ -1597,8 +1597,7 @@ bool Canvas2DContext::JSGetter_globalCompositeOperation(JSContext *cx,
 bool Canvas2DContext::JSGetter_fontSize(JSContext *cx,
     JS::MutableHandleValue vp)
 {
-    JS::WarnUTF8(cx, "Not implemented");
-    vp.setUndefined();
+    vp.setNumber(m_Skia->getFontSize());
 
     return true;
 }
@@ -1606,8 +1605,13 @@ bool Canvas2DContext::JSGetter_fontSize(JSContext *cx,
 bool Canvas2DContext::JSGetter_textAlign(JSContext *cx,
     JS::MutableHandleValue vp)
 {
-    JS::WarnUTF8(cx, "Not implemented");
-    vp.setUndefined();
+    JSString *str = JSUtils::NewString(cx, m_Skia->getTextAlign());
+
+    if (!str) {
+        return false;
+    }
+
+    vp.setString(str);
 
     return true;
 }
@@ -1615,8 +1619,13 @@ bool Canvas2DContext::JSGetter_textAlign(JSContext *cx,
 bool Canvas2DContext::JSGetter_textBaseline(JSContext *cx,
     JS::MutableHandleValue vp)
 {
-    JS::WarnUTF8(cx, "Not implemented");
-    vp.setUndefined();
+    JSString *str = JSUtils::NewString(cx, m_Skia->getTextBaseline());
+
+    if (!str) {
+        return false;
+    }
+
+    vp.setString(str);
 
     return true;
 }
@@ -1624,8 +1633,13 @@ bool Canvas2DContext::JSGetter_textBaseline(JSContext *cx,
 bool Canvas2DContext::JSGetter_fontFamily(JSContext *cx,
     JS::MutableHandleValue vp)
 {
-    JS::WarnUTF8(cx, "Not implemented");
-    vp.setUndefined();
+    JSString *str = JSUtils::NewString(cx, m_Skia->getFontFamily().c_str());
+
+    if (!str) {
+        return false;
+    }
+
+    vp.setString(str);
 
     return true;
 }
@@ -1633,8 +1647,13 @@ bool Canvas2DContext::JSGetter_fontFamily(JSContext *cx,
 bool Canvas2DContext::JSGetter_fontStyle(JSContext *cx,
     JS::MutableHandleValue vp)
 {
-    JS::WarnUTF8(cx, "Not implemented");
-    vp.setUndefined();
+    JSString *str = JSUtils::NewString(cx, m_Skia->getFontStyle());
+
+    if (!str) {
+        return false;
+    }
+
+    vp.setString(str);
 
     return true;
 }
@@ -1642,8 +1661,7 @@ bool Canvas2DContext::JSGetter_fontStyle(JSContext *cx,
 bool Canvas2DContext::JSGetter_fontSkew(JSContext *cx,
     JS::MutableHandleValue vp)
 {
-    JS::WarnUTF8(cx, "Not implemented");
-    vp.setUndefined();
+    vp.setNumber(m_Skia->getFontSkew());
 
     return true;
 }
