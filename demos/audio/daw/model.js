@@ -85,6 +85,8 @@ class Track {
         // Index among the tracks that make sound (the meters of the engine)
         this.channel = -1;
         this.row = -1;
+        // The volume over time: { points: [[position, value 0..1]...] sorted, shown: its lane is open }. See DAW.autoGain()
+        this.automation = null;
     }
 
     /*
@@ -188,8 +190,14 @@ class Project {
             if (hidden) continue;
 
             const h = track.height || (track.kind == "folder" ? heights.folder : heights.track);
-            rows.push({ track, y, h });
+            rows.push({ track, y, h, lane: null });
             y += h;
+            if (track.automation && track.automation.shown) {
+                // The lane of its automation: a row of the same track
+                const lane = track.height ? Math.max(12, track.height) : heights.lane || 40;
+                rows.push({ track, y, h: lane, lane: "volume" });
+                y += lane;
+            }
         }
 
         this.rowsHeight = y;
@@ -208,6 +216,30 @@ class Project {
         return lo;
     }
 }
+
+/*
+    Automation of the volume: a value of 0.75 changes nothing, 1 is +7.5 dB, 0 is silence. Between
+    two points the value is a line; before the first and after the last it stays.
+*/
+DAW.autoGain = (value) => {
+    const v = value / 0.75;
+    return v * v * v;
+};
+
+DAW.autoValue = (points, pos) => {
+    const n = points.length;
+    if (!n) return 0.75;
+    if (pos <= points[0][0]) return points[0][1];
+    if (pos >= points[n - 1][0]) return points[n - 1][1];
+    let lo = 0, hi = n - 1;
+    // The last point at or before |pos|
+    while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (points[mid][0] <= pos) lo = mid; else hi = mid - 1;
+    }
+    const a = points[lo], b = points[lo + 1];
+    return a[1] + (b[1] - a[1]) * (pos - a[0]) / (b[0] - a[0]);
+};
 
 DAW.Source = Source;
 DAW.Clip = Clip;

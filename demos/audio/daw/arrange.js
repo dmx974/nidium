@@ -81,7 +81,12 @@ class Arrange {
         this.nameWidths = new Map();
         this.stats = { instances: 0, clips: 0, names: 0, buildMs: 0, draws: 0 };
 
-        this.project.layout({ track: T.trackH, folder: T.folderH });
+        this.relayout();
+    }
+
+    // The rows again, after a folder or a lane opened or closed
+    relayout() {
+        this.project.layout({ track: T.trackH, folder: T.folderH, lane: T.laneH });
     }
 
     // {{{ Geometry
@@ -220,7 +225,7 @@ class Arrange {
         let last = first;
         for (let r = first; r < rows.length && rows[r].y - this.scrollY < h; r++) {
             const row = rows[r], y = row.y - this.scrollY;
-            gl.rect(0, y, w, row.h - 1, row.track.kind == "folder" ? T.laneFolder : (r & 1 ? T.laneAlt : T.lane), 1);
+            gl.rect(0, y, w, row.h - 1, row.lane ? T.bg : row.track.kind == "folder" ? T.laneFolder : (r & 1 ? T.laneAlt : T.lane), 1);
             last = r + 1;
         }
 
@@ -259,6 +264,10 @@ class Arrange {
         for (let r = first; r < last; r++) {
             const row = rows[r], track = row.track, y = row.y - this.scrollY;
 
+            if (row.lane) {
+                this.drawAutomation(track, y, row.h, start, end);
+                continue;
+            }
             if (track.kind == "folder") {
                 this.drawFolder(r, y, row.h, start, end);
                 continue;
@@ -311,6 +320,58 @@ class Arrange {
         this.stats.instances = gl.count;
         this.stats.clips = clipCount;
         this.stats.names = nameCount;
+    }
+
+    // The height of a value in a lane at |y|, and back
+    autoY(value, y, h) { return y + 4 + (1 - value) * (h - 9); }
+    autoValueAt(ly, h) { return Math.max(0, Math.min(1, 1 - (ly - 4) / (h - 9))); }
+
+    /*
+        The curve of the automation of a track in its lane: a segment between two points, drawn
+        by the shader, and a square on each point when they aren't too close.
+    */
+    drawAutomation(track, y, h, start, end) {
+        const gl = this.gl, spp = this.spp, w = this.cw, drag = this.drag;
+        const points = drag && drag.kind == "point" && drag.track == track ? drag.points : track.automation.points;
+        const color = T.mix(track.color, [1, 1, 1], 0.35), bottom = y + h - 2, n = points.length;
+
+        // The line of the value that changes nothing
+        gl.rect(0, Math.round(this.autoY(0.75, y, h)), w, 1, T.gridBeat, 0.8);
+
+        if (!n) {
+            const ly = this.autoY(0.75, y, h);
+            gl.segment(-2, ly, w + 2, ly, bottom, color, 0.9, 0.1);
+            return;
+        }
+
+        // From the last point before the view
+        let lo = 0, hi = n;
+        while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (points[mid][0] > start) hi = mid; else lo = mid + 1;
+        }
+        let i = Math.max(0, lo - 1);
+        let px = (points[i][0] - start) / spp, py = this.autoY(points[i][1], y, h);
+        if (px > 0) gl.segment(-2, py, Math.min(px, w + 2), py, bottom, color, 0.9, 0.1);
+
+        for (; i < n && points[i][0] < end; i++) {
+            const x0 = (points[i][0] - start) / spp, y0 = this.autoY(points[i][1], y, h);
+            let x1 = w + 2, y1 = y0;
+            if (i + 1 < n) {
+                x1 = (points[i + 1][0] - start) / spp;
+                y1 = this.autoY(points[i + 1][1], y, h);
+            }
+            // Cut to the view, so the numbers given to the GPU stay small
+            let cx0 = x0, cy0 = y0, cx1 = x1, cy1 = y1;
+            if (cx0 < -2) { cy0 = y0 + (y1 - y0) * (-2 - x0) / (x1 - x0); cx0 = -2; }
+            if (cx1 > w + 2) { cy1 = y0 + (y1 - y0) * (w + 2 - x0) / (x1 - x0); cx1 = w + 2; }
+            if (cx1 - cx0 >= 0.5) gl.segment(cx0, cy0, cx1, cy1, bottom, color, 0.9, 0.1);
+            else gl.rect(cx0 - 0.5, Math.min(cy0, cy1), 1.3, Math.abs(cy1 - cy0), color, 0.9);
+            if (x0 >= -4 && (x1 - x0 > 7 || i + 1 >= n)) {
+                const held = drag && drag.kind == "point" && drag.track == track && drag.index == i;
+                gl.rect(x0 - 3, y0 - 3, 6, 6, held ? [1, 1, 1] : color, 1, 1.5);
+            }
+        }
     }
 
     // The clips of the tracks of a folder, as lines in its lane
@@ -523,6 +584,20 @@ class Arrange {
             if (y >= h) break;
 
             const folder = track.kind == "folder", indent = 8 + track.depth * 12;
+            if (row.lane) {
+                // The lane of its automation
+                ctx.fillStyle = T.css(T.mix(T.panel, T.bg, 0.6));
+                ctx.fillRect(0, y, w, row.h - 1);
+                ctx.fillStyle = T.css(track.color, 0.5);
+                ctx.fillRect(0, y, 4, row.h - 1);
+                ctx.fontSize = 10;
+                ctx.fillStyle = T.css(T.textDim);
+                ctx.fillText("Volume", indent + 22, y + row.h / 2 + 3.5);
+                ctx.fontSize = 9;
+                ctx.fillStyle = T.css(T.textFaint);
+                ctx.fillText(track.automation.points.length + " points", indent + 70, y + row.h / 2 + 3.5);
+                continue;
+            }
             ctx.fillStyle = T.css(folder ? T.panelHi : (r & 1 ? T.panel : T.mix(T.panel, T.bg, 0.25)));
             ctx.fillRect(0, y, w, row.h - 1);
             ctx.fillStyle = T.css(track.color);
@@ -565,9 +640,11 @@ class Arrange {
                 this.button(ctx, indent, by, "M", track.mute, T.mute);
                 this.button(ctx, indent + 22, by, "S", track.solo, T.solo);
                 this.button(ctx, indent + 44, by, "R", track.arm, T.record);
+                // Its automation lane, open or not; dim when there is no automation
+                this.button(ctx, indent + 66, by, "A", !!(track.automation && track.automation.shown), T.accent);
                 ctx.fontSize = 9;
                 ctx.fillStyle = T.css(T.textFaint);
-                ctx.fillText(track.kind == "midi" ? "MIDI" : "AUDIO", indent + 70, by + 10.5);
+                ctx.fillText(track.kind == "midi" ? "MIDI" : "AUDIO", indent + 92, by + 10.5);
             }
         }
 
@@ -608,7 +685,7 @@ class Arrange {
         for (let r = this.project.rowAt(this.scrollY); r < rows.length; r++) {
             const row = rows[r], y = row.y - this.scrollY;
             if (y >= h) break;
-            if (row.track.kind == "folder") continue;
+            if (row.track.kind == "folder" || row.lane) continue;
 
             const v = levels[row.track.channel], top = y + 3, full = row.h - 7;
             ctx.fillStyle = T.css(T.bg);
@@ -638,7 +715,7 @@ class Arrange {
         const lx = mx - this.x - T.headerW, ly = my - this.y - T.rulerH;
         if (mx < this.x || my < this.y || mx >= this.x + this.w || my >= this.y + this.h) return null;
 
-        const out = { zone: "lanes", x: lx, y: ly, row: -1, track: null, clip: null, pos: this.posAt(lx) };
+        const out = { zone: "lanes", x: lx, y: ly, row: -1, track: null, lane: null, clip: null, pos: this.posAt(lx) };
         if (ly < 0) {
             out.zone = lx < 0 ? "corner" : "ruler";
             return out;
@@ -650,8 +727,9 @@ class Arrange {
             const row = this.project.rows[r], track = row.track;
             out.row = r;
             out.track = track;
+            out.lane = row.lane;
             out.rowY = ly + this.scrollY - row.y;
-            if (out.zone == "lanes" && track.kind != "folder") {
+            if (out.zone == "lanes" && track.kind != "folder" && !row.lane) {
                 out.clip = track.clipAt(out.pos);
             }
         }
@@ -738,10 +816,19 @@ class Arrange {
             const track = hit.track, indent = 8 + track.depth * 12, hx = e.x - this.x;
             if (track.kind == "folder") {
                 track.collapsed = !track.collapsed;
-                this.project.layout({ track: T.trackH, folder: T.folderH });
+                this.relayout();
                 this.clampView();
                 this.invalidate(ALL);
-            } else if (hit.rowY >= this.project.rows[hit.row].h - 19) {
+            } else if (!hit.lane && hit.rowY >= this.project.rows[hit.row].h - 19) {
+                if (hx >= indent + 66 && hx < indent + 85) {
+                    // Its automation lane opens or closes
+                    if (!track.automation) track.automation = { points: [], shown: false };
+                    track.automation.shown = !track.automation.shown;
+                    this.relayout();
+                    this.clampView();
+                    this.invalidate(ALL);
+                    return true;
+                }
                 if (hx >= indent && hx < indent + 19) track.mute = !track.mute;
                 else if (hx >= indent + 22 && hx < indent + 41) track.solo = !track.solo;
                 else if (hx >= indent + 44 && hx < indent + 63) track.arm = !track.arm;
@@ -757,6 +844,10 @@ class Arrange {
     lanesDown(hit, e, mods) {
         const app = this.app, project = this.project, clip = hit.clip, Edits = DAW.Edits;
 
+        if (hit.lane) {
+            this.pointDown(hit, e);
+            return;
+        }
         if (app.tool != "select") {
             // The other tools act on the clip under them, or on the selection when it's part of it
             if (!clip) return;
@@ -790,6 +881,47 @@ class Arrange {
             // While it moves: what gives the state of a clip of the selection, and the edit that would do it
             preview: null, edit: null,
         };
+    }
+
+    // Index of the point of an automation lane that is under the mouse, or -1
+    pointAt(hit) {
+        const row = this.project.rows[hit.row], points = hit.track.automation.points;
+        let best = -1, distance = 7;
+        for (let i = 0; i < points.length; i++) {
+            const dx = Math.abs(this.xOf(points[i][0]) - hit.x);
+            if (dx >= distance) continue;
+            if (Math.abs(this.autoY(points[i][1], 0, row.h) - hit.rowY) < 7) {
+                best = i;
+                distance = dx;
+            }
+        }
+        return best;
+    }
+
+    /*
+        A press in an automation lane: on a point it holds it (the erase tool removes it), elsewhere
+        it makes one and holds it. The points of the track change when the button is released.
+    */
+    pointDown(hit, e) {
+        const track = hit.track, row = this.project.rows[hit.row], points = track.automation.points.slice();
+        let index = this.pointAt(hit), added = false;
+
+        if (this.app.tool == "erase") {
+            if (index != -1) {
+                points.splice(index, 1);
+                this.app.commit(DAW.Edits.automation(track, points, "Delete point"));
+            }
+            return;
+        }
+        if (index == -1) {
+            const pos = Math.max(0, this.snap(hit.pos));
+            index = points.findIndex((p) => p[0] > pos);
+            if (index == -1) index = points.length;
+            points.splice(index, 0, [pos, Math.round(this.autoValueAt(hit.rowY, row.h) * 1000) / 1000]);
+            added = true;
+        }
+        this.drag = { kind: "point", track, row: hit.row, points, index, added, mx: e.x, my: e.y, moved: false };
+        this.invalidate(CONTENT);
     }
 
     mouseMove(e, mods) {
@@ -834,6 +966,14 @@ class Arrange {
                 d.edit = () => Edits.trim(project, this.selection, side, by);
                 break;
             }
+            case "point": {
+                // Between its neighbours
+                const row = project.rows[d.row], points = d.points, before = d.index > 0 ? points[d.index - 1][0] : 0;
+                const after = d.index + 1 < points.length ? points[d.index + 1][0] : project.length;
+                const value = this.autoValueAt(e.y - this.y - T.rulerH + this.scrollY - row.y, row.h);
+                points[d.index] = [Math.max(before, Math.min(after, this.snap(pos))), Math.round(value * 1000) / 1000];
+                break;
+            }
             case "band":
                 d.p1 = pos;
                 d.y1 = ly + this.scrollY;
@@ -875,6 +1015,9 @@ class Arrange {
                     this.select(d.clip, false);
                 }
                 break;
+            case "point":
+                if (d.added || d.moved) app.commit(Edits.automation(d.track, d.points, d.added ? "Add point" : "Move point"));
+                break;
             case "loop": {
                 const loop = project.loop, to = [loop.start, loop.end];
                 [loop.start, loop.end, loop.on] = d.saved;
@@ -907,7 +1050,7 @@ class Arrange {
 
         for (let r = project.rowAt(y0); r < rows.length && rows[r].y < y1; r++) {
             const track = rows[r].track, clips = track.clips;
-            if (track.kind == "folder") continue;
+            if (track.kind == "folder" || rows[r].lane) continue;
             for (let c = track.firstClipAfter(p0); c < clips.length && clips[c].start < p1; c++) {
                 if (clips[c].start + clips[c].length > p0) now.add(clips[c]);
             }
@@ -924,7 +1067,7 @@ class Arrange {
         if (hit && hit.zone == "lanes" && hit.clip && this.app.tool == "select") {
             const x0 = this.xOf(hit.clip.start), x1 = this.xOf(hit.clip.end), edge = Math.min(6, (x1 - x0) / 4);
             if (hit.x - x0 < edge || x1 - hit.x < edge) cursor = "col-resize";
-        } else if (hit && hit.zone == "lanes" && hit.clip) {
+        } else if (hit && hit.zone == "lanes" && (hit.clip || (hit.lane && this.pointAt(hit) != -1))) {
             cursor = "pointer";
         }
         if (cursor != this.cursor) {

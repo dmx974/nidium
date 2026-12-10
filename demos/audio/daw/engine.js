@@ -9,6 +9,7 @@
         engine.play(pos) stop() locate(pos) setLoop(loop)
         engine.setTrack(track)        after its gain, pan, mute or solo changed
         engine.setClips(track)        after its clips changed
+        engine.setAutomation(track)   after the points of its volume automation changed
         engine.position(now)          the sample that is heard at |now| (performance.now())
         engine.meters                 Float32Array: peak of each track since the last report
         engine.master                 { peakL, peakR, momentary, shortTerm, integrated, blocks }
@@ -29,7 +30,7 @@ function core() {
     const S = {
         sr: 48000, length: 0, sources: [], tracks: [], pos: 0, playing: false,
         loop: { start: 0, end: 0, on: false }, anySolo: false, masterGain: 0.25,
-        mono: new Float32Array(16384), blocks: 0, reportEvery: 2,
+        mono: new Float32Array(16384), gainA: new Float64Array(16384), gainB: new Float64Array(16384), blocks: 0, reportEvery: 2,
         peakL: 0, peakR: 0, measure: null, capture: null, quiet: 0, done: 0,
         // Fades, in samples: the length of all of them, where the last jump landed, the fade out before a stop or a jump
         fade: 192, jump: -1, fading: false, fadeLeft: 0, pending: -1, stopAt: -1, serial: 0,
@@ -159,6 +160,8 @@ function core() {
             gain: 1, left: 0.7, right: 0.7, mute: false, solo: false, clips: d.clips, notes: d.notes, longest: d.longest, cursor: 0, note: 0, voices, peak: 0,
             // The gains of the two sides now, where they go, and the samples left to get there
             gl: 0, gr: 0, tl: 0, tr: 0, ramp: 0, swap: null,
+            // The automation of its volume: [position, value] each, and the last point before the song
+            auto: d.auto, autoAt: -1, autoOld: d.auto, autoFade: 0,
         };
     }
 
@@ -198,6 +201,64 @@ function core() {
         t.swap = null;
         seekTrack(t, pos);
         retarget();
+    }
+
+    /*
+        The gain an automation of the volume gives to |count| samples from |pos|, written in |out|:
+        the value is a line between two points ([position, value] each in |a|), and the gain is
+        (value / 0.75) cubed. |k| is the last point before the song, if it's known (else -1);
+        the one at the end of these samples is returned.
+    */
+    function curve(a, k, pos, count, out) {
+        const n = a.length / 2;
+        if (!n) {
+            out.fill(1, 0, count);
+            return -1;
+        }
+
+        // The last point at or before |pos|
+        if (k >= n || (k >= 0 && a[k * 2] > pos)) k = -1;
+        while (k + 1 < n && a[k * 2 + 2] <= pos) k++;
+
+        let i = 0;
+        while (i < count) {
+            let v = a[1], slope = 0, until = count;
+            if (k < 0) {
+                // Before the first point: its value
+                until = Math.min(count, a[0] - pos);
+            } else if (k + 1 >= n) {
+                v = a[k * 2 + 1];
+            } else {
+                const p0 = a[k * 2], p1 = a[k * 2 + 2];
+                slope = (a[k * 2 + 3] - a[k * 2 + 1]) / (p1 - p0);
+                v = a[k * 2 + 1] + (pos + i - p0) * slope;
+                until = Math.min(count, p1 - pos);
+            }
+            for (let j = 0; i < until; i++, j++) {
+                const g = (v + j * slope) * (1 / 0.75);
+                out[i] = g * g * g;
+            }
+            if (i < count) k++;
+        }
+        return k;
+    }
+
+    // The automation of a track on its samples. When its points just changed, the gain goes from the old curve to the new one in a fade
+    function automate(t, buf, pos, count) {
+        const gain = S.gainA;
+        t.autoAt = curve(t.auto, t.autoAt, pos, count, gain);
+
+        if (t.autoFade > 0) {
+            const old = S.gainB, F = S.fade;
+            let left = t.autoFade;
+            curve(t.autoOld, -1, pos, count, old);
+            for (let i = 0; i < count && left > 0; i++, left--) {
+                const m = left / F;
+                gain[i] = old[i] * m + gain[i] * (1 - m);
+            }
+            t.autoFade = left;
+        }
+        for (let i = 0; i < count; i++) buf[i] *= gain[i];
     }
 
     // The notes of a MIDI track: a saw and a square through a filter that closes
@@ -304,8 +365,11 @@ function core() {
                 }
             }
 
+            if (any && (t.auto.length || t.autoFade > 0)) automate(t, mono, pos, count);
+
             if (!any) {
                 // Silence: the gains are where they go at once
+                t.autoFade = 0;
                 t.gl = t.tl;
                 t.gr = t.tr;
                 t.ramp = 0;
@@ -497,6 +561,15 @@ function core() {
                 retarget();
                 mark(2);
                 break;
+            case "auto": {
+                const t = S.tracks[value.index];
+                t.autoOld = t.auto;
+                t.autoFade = S.playing ? S.fade : 0;
+                t.auto = value.points;
+                t.autoAt = -1;
+                mark(2);
+                break;
+            }
             case "clips": {
                 const t = S.tracks[value.index];
                 t.swap = value;
@@ -623,7 +696,7 @@ class Engine {
             s.index = index;
             node.set("source", { index, data: s.data });
         });
-        node.set("tracks", this.channels().map((t) => Object.assign(this.clipsOf(t), this.paramsOf(t))));
+        node.set("tracks", this.channels().map((t) => Object.assign(this.clipsOf(t), this.paramsOf(t), { auto: this.autoOf(t).points })));
         node.set("loop", project.loop);
         node.play();
     }
@@ -670,6 +743,13 @@ class Engine {
         return { index: track.channel, clips, longest, notes: notes.subarray(0, o) };
     }
 
+    // The automation of the volume of a track as numbers: [position, value] each
+    autoOf(track) {
+        const from = track.automation ? track.automation.points : [], points = new Float64Array(from.length * 2);
+        from.forEach((p, i) => { points[i * 2] = Math.round(p[0]); points[i * 2 + 1] = p[1]; });
+        return { index: track.channel, points };
+    }
+
     send(key, value) {
         if (this.ok) this.node.set(key, value);
     }
@@ -697,6 +777,7 @@ class Engine {
     setLoop(loop) { this.send("loop", loop); }
     setTrack(track) { this.send("track", this.paramsOf(track)); }
     setClips(track) { this.send("clips", this.clipsOf(track)); }
+    setAutomation(track) { this.send("auto", this.autoOf(track)); }
 
     // The sample heard at |now|: the clock of the system, kept on the reports of the audio thread
     position(now) {

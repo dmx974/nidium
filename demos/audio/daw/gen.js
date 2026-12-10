@@ -422,6 +422,18 @@ function makeProject(seed) {
 
     project.tracks.forEach((t) => t.sortClips());
     project.length = SECTIONS[SECTIONS.length - 1][2] * BAR;
+
+    // Volume automation on every fifth track: it follows the energy of the sections, with ramps of two bars and a dip before each drop
+    project.tracks.filter((t) => t.kind != "folder").forEach((track, index) => {
+        if (index % 5 != 2) return;
+        const points = [];
+        SECTIONS.forEach(([name, first, last, energy], s) => {
+            const value = Math.round((0.5 + 0.25 * energy + 0.04 * ((index + s) % 3 - 1)) * 100) / 100;
+            points.push([(first + (s ? 2 : 0)) * BAR, value], [(last - 1) * BAR, value]);
+            if (name.startsWith("Build")) points.push([(last - 0.25) * BAR, 0.3], [last * BAR, 0.3]);
+        });
+        track.automation = { points, shown: index == 2 || index == 17 };
+    });
     project.markers = SECTIONS.map(([name, first]) => ({ name, pos: first * BAR }));
     project.loop = { start: 64 * BAR, end: 72 * BAR, on: false };
 

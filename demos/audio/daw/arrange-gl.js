@@ -44,7 +44,7 @@ precision highp sampler2D;
 in vec2 vPos;
 flat in vec4 vRect;
 flat in vec4 vColor;
-// kind (0 plain, 1 audio clip, 2 midi clip), corner radius, gain, flags (1 selected, 2 muted)
+// kind (0 plain, 1 audio clip, 2 midi clip, 3 a line), corner radius, gain, flags (1 selected, 2 muted)
 flat in vec4 vA;
 // address of the first texel of the source, texel at the left of the rectangle, texels of the source, height of the title
 flat in vec4 vB;
@@ -78,6 +78,16 @@ void main() {
     float edge = vA.y > 0.0 ? box(vPos, vRect.zw, vA.y) : -1000.0;
     float alpha = vColor.a * clamp(0.5 - edge, 0.0, 1.0);
     vec3 color = vColor.rgb;
+
+    if (kind == 3) {
+        // A line from the left of the rectangle, at the height vB.x, to its right, at vB.y; what is under it is tinted
+        float slope = (vB.y - vB.x) / max(vRect.z, 0.001);
+        float y = vB.x + slope * vPos.x;
+        float line = clamp(1.3 - abs(vPos.y - y) / sqrt(1.0 + slope * slope), 0.0, 1.0);
+        alpha = vColor.a * max(line, vPos.y > y ? vB.z : 0.0);
+        frag = vec4(color * alpha, alpha);
+        return;
+    }
 
     if (kind >= 1) {
         bool selected = mod(vA.w, 2.0) >= 1.0;
@@ -266,6 +276,19 @@ class ArrangeGL {
         d[o + 4] = color[0]; d[o + 5] = color[1]; d[o + 6] = color[2]; d[o + 7] = 1;
         d[o + 8] = kind; d[o + 9] = Math.min(4, w * 0.5); d[o + 10] = gain; d[o + 11] = flags;
         d[o + 12] = texBase; d[o + 13] = texOffset; d[o + 14] = texCount; d[o + 15] = head;
+    }
+
+    /*
+        A line from (x0, y0) to (x1, y1), x1 after x0, and a tint of |fill| (0 to 1) from it down
+        to |bottom|: a piece of an automation curve.
+    */
+    segment(x0, y0, x1, y1, bottom, color, alpha, fill) {
+        if (this.count >= CAPACITY) return;
+        const d = this.data, o = this.count++ * STRIDE, top = Math.min(y0, y1) - 2;
+        d[o] = x0; d[o + 1] = top; d[o + 2] = x1 - x0; d[o + 3] = bottom - top;
+        d[o + 4] = color[0]; d[o + 5] = color[1]; d[o + 6] = color[2]; d[o + 7] = alpha;
+        d[o + 8] = 3; d[o + 9] = 0; d[o + 10] = 1; d[o + 11] = 0;
+        d[o + 12] = y0 - top; d[o + 13] = y1 - top; d[o + 14] = fill; d[o + 15] = 0;
     }
 
     draw(background, tpp, level) {

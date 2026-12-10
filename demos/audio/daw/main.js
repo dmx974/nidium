@@ -195,6 +195,7 @@ class App {
             if (clip.selected) a.selection.add(clip);
         }
         for (const track of tracks) this.engine.setClips(track);
+        for (const track of edit.automation || []) this.engine.setAutomation(track);
         if (edit.sets && edit.sets.length) this.engine.setLoop(this.project.loop);
         a.invalidate();
         this.transport.invalidate();
@@ -395,7 +396,7 @@ async function selftest(app) {
         a.cancelDrag();
         a.select(null, false);
         project.tracks.forEach((t) => { t.height = t.kind == "folder" ? 12 : 13; });
-        project.layout({ track: T.trackH, folder: T.folderH });
+        a.relayout();
         a.setView(0, a.maxSpp, 0);
         a.invalidate();
     }, (t, dt) => {
@@ -482,6 +483,10 @@ async function selftest(app) {
                 if (cutEnd && p > c.end - F) g *= (c.end - p) / F;
                 if (at < c.source.data.length) buf[p - from] += c.source.data[at] * g;
             }
+        }
+        const auto = track.automation ? track.automation.points : [];
+        if (auto.length) {
+            for (let i = 0; i < buf.length; i++) buf[i] *= DAW.autoGain(DAW.autoValue(auto, from + i));
         }
         return buf;
     };
@@ -605,6 +610,17 @@ async function selftest(app) {
         return true;
     };
 
+    // The track whose peak is the highest against its biggest step, over the bar at |from|, and where that peak is (in its second half)
+    const mostTonal = (tracks, from) => tracks.map((t) => {
+        const buf = samplesOf(t, from, from + bar);
+        let step = 0, peak = 0, where = 0;
+        for (let i = 1; i < buf.length; i++) {
+            step = Math.max(step, Math.abs(buf[i] - buf[i - 1]));
+            if (i > bar / 2 && Math.abs(buf[i]) > peak) { peak = Math.abs(buf[i]); where = i; }
+        }
+        return { track: t, score: peak / (step + 1e-9), where: from + where };
+    }).sort((x, y) => y.score - x.score)[0];
+
     async function clickChecks() {
         if (!engine.ok) return;
 
@@ -613,15 +629,7 @@ async function selftest(app) {
             stopped on a given sample, where the track is far from zero.
         */
         const from = 65 * bar;
-        const track = project.tracks.filter((t) => t.kind == "audio").map((t) => {
-            const buf = samplesOf(t, from, from + bar);
-            let step = 0, peak = 0, where = 0;
-            for (let i = 1; i < buf.length; i++) {
-                step = Math.max(step, Math.abs(buf[i] - buf[i - 1]));
-                if (i > bar / 2 && Math.abs(buf[i]) > peak) { peak = Math.abs(buf[i]); where = i; }
-            }
-            return { track: t, score: peak / (step + 1e-9), where: from + where };
-        }).sort((x, y) => y.score - x.score)[0];
+        const track = mostTonal(project.tracks.filter((t) => t.kind == "audio"), from);
         const quiet = async () => { await sleep(120); };
 
         track.track.solo = true;
@@ -736,7 +744,7 @@ async function selftest(app) {
         for (let r = 1; r < project.rows.length - 1 && !clip; r++) {
             row = project.rows[r];
             const y = row.y - a.scrollY, next = project.rows[r + 1].track;
-            if (y < 10 || y + 2 * row.h > a.ch - 10 || row.track.kind != "audio" || next.kind != "audio") continue;
+            if (y < 10 || y + 2 * row.h > a.ch - 10 || row.track.kind != "audio" || next.kind != "audio" || row.lane || project.rows[r + 1].lane) continue;
             clip = row.track.clips.find((c) => a.xOf(c.start) > 150 && a.xOf(c.end) < a.cw - 250 && c.length / a.spp > 60
                 && c.start % six == 0 && c.end % six == 0) || null;
         }
@@ -827,7 +835,7 @@ async function selftest(app) {
         for (let y = 20; y < a.ch - 200 && !from; y += 23) {
             for (let px = 40; px < a.cw - 500 && !from; px += 37) {
                 const h = a.hit(ax + px, ay + y);
-                if (h && h.track && h.track.kind != "folder" && !h.clip) from = { x: px, y };
+                if (h && h.track && h.track.kind != "folder" && !h.lane && !h.clip) from = { x: px, y };
             }
         }
         check(!!from, "an empty place is in view");
@@ -837,7 +845,7 @@ async function selftest(app) {
             let touched = 0;
             const p0 = a.posAt(from.x), p1 = a.posAt(to.x), y0 = from.y + a.scrollY, y1 = to.y + a.scrollY;
             for (const r of project.rows) {
-                if (r.track.kind == "folder" || r.y >= y1 || r.y + r.h <= y0) continue;
+                if (r.track.kind == "folder" || r.lane || r.y >= y1 || r.y + r.h <= y0) continue;
                 for (const c of r.track.clips) if (c.start < p1 && c.end > p0) touched++;
             }
             check(touched > 3 && a.selection.size == touched, "a rectangle of 420 by 170 pixels selects the " + touched + " clips it touches");
@@ -930,6 +938,104 @@ async function selftest(app) {
         kick.solo = false;
         app.trackChanged(kick);
         check(app.history.done.length == undone && total() == 2000, "the project is the one of the start: " + app.history.undone.length + " edits can be done again");
+
+        // {{{ Automation lanes
+        a.setView(60 * bar, 600, 0);
+        await sleep(200);
+        const laneRow = project.rows.find((r) => r.lane), auto = laneRow.track.automation, original = auto.points;
+        const laneY = ay + laneRow.y - a.scrollY;
+        check(laneRow.y - a.scrollY + laneRow.h < a.ch && original.length > 4, "the automation lane of \"" + laneRow.track.name + "\" is in view, with "
+            + original.length + " points");
+
+        // A click makes a point, on the grid and at the height of the mouse
+        mouse("click", ax + 300, laneY + 12);
+        await sleep(120);
+        let made = auto.points.find((p) => p[0] == a.snap(a.posAt(300)));
+        check(auto.points.length == original.length + 1 && made && Math.abs(made[1] - a.autoValueAt(12, laneRow.h)) < 0.002,
+            "a click in the lane makes a point at bar " + (made ? (made[0] / bar + 1).toFixed(3) + ", value " + made[1] : "?"));
+        // Dragged: 19 pixels are 2 sixteenths, 14 pixels down are 14 / (h - 9) of the range
+        await drag(ax + 300, laneY + 12, ax + 319, laneY + 26);
+        const dragged = made && auto.points.find((p) => p[0] == made[0] + 2 * six);
+        check(auto.points.length == original.length + 1 && dragged && Math.abs(dragged[1] - a.autoValueAt(26, laneRow.h)) < 0.002,
+            "dragged, it goes 2 sixteenths later and down to " + (dragged ? dragged[1] : "?"));
+        await key(53);
+        mouse("click", ax + 319, laneY + 26);
+        await sleep(120);
+        check(auto.points.length == original.length, "the erase tool removes it");
+        await key(49);
+        for (let i = 0; i < 3; i++) await key(90, CTRL);
+        check(auto.points === original, "three undos: the points of the start");
+        for (let i = 0; i < 3; i++) await key(89, CTRL);
+        check(auto.points.length == original.length && auto.points !== original, "three redos: made, moved and removed again");
+        for (let i = 0; i < 3; i++) await key(90, CTRL);
+
+        // The A button of a track opens its lane
+        const kickRow = project.rows[kick.row], rowsBefore = project.rows.length;
+        const bx = a.x + 8 + kick.depth * 12 + 75, by = ay + kickRow.y - a.scrollY + kickRow.h - 10;
+        mouse("click", bx, by);
+        await sleep(120);
+        check(project.rows.length == rowsBefore + 1 && project.rows[kick.row + 1].lane == "volume", "the A button of \"Kick\" opens its automation lane");
+        mouse("click", bx, by);
+        await sleep(120);
+        check(project.rows.length == rowsBefore, "and closes it");
+
+        // What the engine plays: an automated track through the dip before the drop, against the same sum made here
+        const dipFrom = 63.5 * bar, dipTo = 64.5 * bar;
+        const automated = project.tracks.find((t) => t.kind == "audio" && t.automation && t.automation.points.length && expected(t, dipFrom, dipTo).left > 1e-5);
+        const points = automated.automation.points, flat = points.map((p) => [p[0], 0.75]);
+        const wantAuto = expected(automated, dipFrom, dipTo);
+        automated.automation.points = flat;
+        const wantFlat = expected(automated, dipFrom, dipTo);
+        automated.automation.points = points;
+        automated.solo = true;
+        app.trackChanged(automated);
+        wait = measure(dipFrom, dipTo);
+        app.locate(dipFrom - 9600);
+        app.command("play");
+        got = await wait;
+        off = Math.abs(got.left - wantAuto.left) / wantAuto.left;
+        check(off < 1e-4 && Math.abs(wantFlat.left / wantAuto.left - 1) > 0.2, "\"" + automated.name + "\" through the dip of its automation: "
+            + (10 * Math.log10(got.left / wantFlat.left)).toFixed(2) + " dB from what it gives without, as computed here (off by " + off.toExponential(1) + ")");
+
+        app.command("stop");
+        automated.solo = false;
+        app.trackChanged(automated);
+
+        /*
+            The curve of a low track replaced while it plays, by one that is almost silence, and
+            back: its gain goes from one to the other in a fade. Without the fade it's a step.
+        */
+        const low = mostTonal(project.tracks.filter((t) => t.kind == "audio" && t.automation && t.automation.points.length), 66 * bar).track;
+        const curve = low.automation.points, quiet = curve.map((p) => [p[0], 0.2]);
+        low.solo = true;
+        app.trackChanged(low);
+        const replaced = async (fade) => {
+            engine.setFade(fade);
+            app.locate(66 * bar);
+            app.command("play");
+            await sleep(250);
+            const wait = capture(0.5);
+            await sleep(150);
+            app.commit(Edits.automation(low, quiet, "Automation"));
+            await sleep(150);
+            app.undo();
+            const s = steps(await wait, [2]);
+            app.command("stop");
+            await sleep(120);
+            return s;
+        };
+        let s2 = await replaced(engine.fade);
+        check(s2.marks == 2 && s2.peak > 0.005 && s2.ratio <= 1, "the automation of \"" + low.name + "\" replaced while it plays, and back: "
+            + s2.ratio.toFixed(2) + " of what a fade allows");
+        s2 = await replaced(1 / sr);
+        check(s2.ratio > 2, "without the fade it's a step " + s2.ratio.toFixed(0) + " times that: the test sees it");
+        engine.setFade(engine.fade);
+        low.solo = false;
+        app.trackChanged(low);
+        check(low.automation.points === curve, "its curve is the one of the start");
+        check(automated.automation.points === points && app.history.done.length == undone, "the project is the one of the start");
+        // }}}
+
         for (let i = 0; i < 40 && app.sounding; i++) await sleep(100);
         // The keys of the system count again a second after the last simulated one
         await sleep(300);
@@ -991,7 +1097,7 @@ async function selftest(app) {
         let found = null;
         for (const row of project.rows) {
             const y = row.y - a.scrollY;
-            if (y < 10 || y + row.h > a.ch - 10 || row.track.kind == "folder") continue;
+            if (y < 10 || y + row.h > a.ch - 10 || row.track.kind == "folder" || row.lane) continue;
             found = row.track.clips.find((c) => a.xOf(c.start) > 20 && a.xOf(c.end) < a.cw - 20 && (c.end - c.start) / a.spp > 12);
             if (found) {
                 found = { clip: found, x: ax + (a.xOf(found.start) + a.xOf(found.end)) / 2, y: ay + y + row.h / 2, row };
@@ -1029,7 +1135,9 @@ async function selftest(app) {
     }
     // }}}
 
-    check(project.rows.length == 64, "64 rows (" + project.rows.length + "), " + project.channels + " tracks that sound");
+    const lanes = project.rows.filter((r) => r.lane).length;
+    check(project.rows.length - lanes == 64, "64 tracks and folders (" + (project.rows.length - lanes) + "), " + project.channels + " tracks that sound, "
+        + lanes + " automation lanes open");
     check(project.clipCount == 2000, "2000 clips (" + project.clipCount + ")");
     log("project made in " + app.times.project.toFixed(0) + " ms, peaks in " + app.times.peaks.toFixed(0) + " ms, textures in "
         + app.times.gpu.toFixed(0) + " ms; " + (project.sources.reduce((n, s) => n + s.length, 0) / 1e6).toFixed(2) + " million samples in "

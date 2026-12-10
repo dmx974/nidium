@@ -6,7 +6,8 @@
           clips:   [{ clip, from, to }]    states of a clip: { track, start, length, offset, muted }
           added:   [clip]                  clips that come (clip.track says where)
           removed: [clip]                  clips that go
-          sets:    [{ object, key, from, to }] }   anything else: the loop, the markers
+          sets:    [{ object, key, from, to }]     anything else: the loop, the markers, the points of an automation
+          automation: [track] }            the tracks whose automation the sets change
 
     The functions of DAW.Edits make edits and change nothing; DAW.History applies them. While the
     mouse drags clips the edit is made again at each move and only shown (see arrange.js): the
@@ -119,7 +120,7 @@ const Edits = {
             const rows = project.rows;
             for (const c of clips) {
                 const to = c.track.row < 0 ? null : rows[c.track.row + dRows];
-                if (!to || to.track.kind != c.track.kind) {
+                if (!to || to.lane || to.track.kind != c.track.kind) {
                     dRows = 0;
                     break;
                 }
@@ -244,6 +245,14 @@ const Edits = {
         set("end", Math.round(end));
         set("on", on);
         return { label: "Loop", sets };
+    },
+
+    // The points of the automation of a track as they must be: [[position, value]...], sorted
+    automation(track, points, label) {
+        return {
+            label: label || "Automation", automation: [track],
+            sets: [{ object: track.automation, key: "points", from: track.automation.points, to: points }],
+        };
     },
 
     // The markers as they must be: [{ pos, name }], sorted here

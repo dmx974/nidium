@@ -67,6 +67,8 @@ DAW.theme = {
     headerW: 232,
     trackH: 46,
     folderH: 24,
+    // An automation lane, under its track
+    laneH: 40,
     clipHead: 13,
     scrollbar: 10,
 };
