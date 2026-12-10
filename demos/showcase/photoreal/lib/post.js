@@ -94,6 +94,13 @@ uniform float uAnisotropy;
 uniform float uFrame;
 uniform float uMaxDistance;
 uniform vec4 uNoise;          // wind (xz), scale, amount: drifting density
+uniform float uSunShadow;     // 1 when the cascades exist
+uniform int uLightCount;      // the points and spots of the scene (same arrays as the main pass)
+uniform vec4 uLightPos[16];
+uniform vec4 uLightColor[16];
+uniform vec4 uLightDir[16];
+uniform vec4 uLightCone[16];
+uniform float uLightScatter;  // how much of the points and spots the medium scatters
 const float PI = 3.14159265;
 float hg(float c, float g) { float g2 = g * g; return (1.0 - g2) / (4.0 * PI * pow(1.0 + g2 - 2.0 * g * c, 1.5)); }
 float noise3(vec3 p) {
@@ -123,12 +130,26 @@ void main() {
         if (uNoise.w > 0.0) dens *= mix(1.0, noise3(p * uNoise.z + vec3(uNoise.x, 0.0, uNoise.y)) * 2.0, uNoise.w);
         int c = viewZ < uCascadeSplits.x ? 0 : viewZ < uCascadeSplits.y ? 1 : viewZ < uCascadeSplits.z ? 2 : 3;
         float lit = 1.0;
-        if (viewZ < uCascadeSplits.w) {
+        if (uSunShadow > 0.5 && viewZ < uCascadeSplits.w) {
             vec4 s = uShadowMatrix[c] * vec4(p, 1.0);
             s.xyz = s.xyz * 0.5 + 0.5;
             lit = texture(uShadowMap, vec4(s.xy, float(c), s.z - 0.001));
         }
-        vec3 inscatter = (uSunColor * phase * lit + uAmbient / (4.0 * PI)) * dens;
+        vec3 inscatter = uSunColor * phase * lit + uAmbient / (4.0 * PI);
+        // The halos of the lamps and the beams of the spots (no shadow)
+        for (int k = 0; k < 16; k++) {
+            if (k >= uLightCount || uLightScatter <= 0.0) break;
+            vec3 toL = uLightPos[k].xyz - p;
+            float d2 = dot(toL, toL);
+            float range = uLightColor[k].w;
+            float win = range > 0.0 ? pow(clamp(1.0 - pow(d2 / (range * range), 2.0), 0.0, 1.0), 2.0) : 1.0;
+            if (win <= 0.0) continue;
+            vec3 l = toL * inversesqrt(d2);
+            float att = win / max(d2, 0.04);
+            if (uLightPos[k].w > 0.5) att *= smoothstep(uLightCone[k].y, uLightCone[k].x, dot(-l, uLightDir[k].xyz));
+            inscatter += uLightColor[k].rgb * att * hg(dot(dir, l), uAnisotropy * 0.5) * uLightScatter;
+        }
+        inscatter *= dens;
         float ext = exp(-dens * stepLen);
         scatter += trans * inscatter * (1.0 - ext) / max(dens, 1e-6);
         trans *= ext;

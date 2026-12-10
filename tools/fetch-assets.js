@@ -72,7 +72,6 @@ const MANIFEST = {
     "night-city": [
         { ph: "shanghai_bund", type: "hdri", res: "8k" },
         { ph: "modular_urban_apartments_facade", type: "model", res: "2k" },
-        { ph: "modular_fire_escape", type: "model", res: "2k" },
         { ph: "street_lamp_01", type: "model", res: "2k" },
         { ph: "metal_trash_can", type: "model", res: "1k" },
         { ph: "concrete_road_barrier", type: "model", res: "1k" },

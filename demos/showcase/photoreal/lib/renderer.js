@@ -52,6 +52,7 @@ export class Material {
         if (this.unlit) d.UNLIT = 1;
         if (this.wet) d.WET = 1;
         if (this.planar) d.PLANAR = 1;
+        if (this.rain) d.RAIN = 1;
         return d;
     }
 
@@ -98,6 +99,7 @@ export class Material {
         }
         if (this.wet) p.set("uWetness", this.wet.wetness).set("uRain", this.wet.rain);
         if (this.planar) p.set("uPlanarStrength", this.planar);
+        if (this.rain) p.set("uRainBox", this.rain);
     }
 }
 
@@ -139,8 +141,8 @@ export class Geometry {
         gl.bindVertexArray(null);
     }
 
-    // Instances: a Float32Array of 4x4 matrices (16 floats each)
-    setInstances(matrices) {
+    // Instances: a Float32Array of 4x4 matrices (16 floats each), and optionally 4 floats each (emissive tint)
+    setInstances(matrices, data) {
         const gl = this.ctx.gl;
         gl.bindVertexArray(this.vao);
         if (!this.instanceBuffer) {
@@ -156,6 +158,18 @@ export class Geometry {
         gl.bindBuffer(gl.ARRAY_BUFFER, this.instanceBuffer);
         gl.bufferData(gl.ARRAY_BUFFER, matrices, gl.STATIC_DRAW);
         this.instances = matrices.length / 16;
+        if (data) {
+            if (!this.dataBuffer) {
+                this.dataBuffer = gl.createBuffer();
+                gl.bindBuffer(gl.ARRAY_BUFFER, this.dataBuffer);
+                gl.enableVertexAttribArray(LOC.aInstanceData);
+                gl.vertexAttribPointer(LOC.aInstanceData, 4, gl.FLOAT, false, 16, 0);
+                gl.vertexAttribDivisor(LOC.aInstanceData, 1);
+            }
+            gl.bindBuffer(gl.ARRAY_BUFFER, this.dataBuffer);
+            gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+            this.instanceData = true;
+        }
         gl.bindVertexArray(null);
     }
 
@@ -273,6 +287,20 @@ export class Model {
         model.box = gltf.box;
         model.triangles = gltf.triangles;
         return model;
+    }
+
+    // Another model drawing the same geometries and materials (nothing is uploaded again); filter(item) keeps some
+    clone(filter) {
+        const m = new Model(this.name);
+        for (const it of this.items) {
+            if (filter && !filter(it)) continue;
+            const c = m.add(it.geometry, it.material, it.local);
+            c.defaultMaterial = it.defaultMaterial;
+            c.variantMappings = it.variantMappings;
+            c.nodeName = it.nodeName;
+        }
+        Object.assign(m, { materials: this.materials, variants: this.variants, box: this.box, triangles: this.triangles, castShadow: this.castShadow });
+        return m;
     }
 
     // KHR_materials_variants: the materials of a variant (by name or index, null for the default ones)
@@ -502,6 +530,7 @@ export class Renderer {
             if (pass === "shadow") for (const k of ["NORMAL_MAP", "MR_MAP", "WET"]) delete d[k];
         }
         if (item.geometry.instances) d.INSTANCED = 1;
+        if (item.geometry.instanceData) d.INSTANCE_DATA = 1;
         if (item.model.wind) d.WIND = 1;
         if (item.geometry.hasColor) d.VERTEX_COLOR = 1;
         p = item.programs[pass] = this.ctx.program(MESH_VS, MESH_FS, d);
@@ -516,7 +545,9 @@ export class Renderer {
             for (const it of m.items) {
                 if (filter && !filter(it)) continue;
                 m4.multiply(m.matrix, it.local, it.world);
-                const b = box.transform(it.geometry.instances && m.instanceBox ? m.instanceBox : it.geometry.box, it.geometry.instances && m.instanceBox ? m.matrix : it.world);
+                if (it.material.rain) { it.worldCenter = [0, 0, 0]; out.push(it); continue; }
+                const ib = it.instanceBox || m.instanceBox;
+                const b = box.transform(it.geometry.instances && ib ? ib : it.geometry.box, it.geometry.instances && ib ? m.matrix : it.world);
                 if (!boxInFrustum(planes, b)) continue;
                 it.worldCenter = box.center(b);
                 out.push(it);
@@ -662,7 +693,12 @@ export class Renderer {
         }
 
         // Main pass
-        const lights = this.lights.slice(0, 8);
+        // The 16 lights that matter most here: the shadow casting spot, then the brightest seen from the camera
+        let lights = this.lights.filter((l) => (l.intensity === undefined ? 1 : l.intensity) > 0);
+        if (lights.length > 16) {
+            const score = (l) => (l === spot ? Infinity : (l.intensity || 1) * Math.max(...(l.color || [1, 1, 1])) / Math.max(1, v3.dist2(l.position, cam.position)));
+            lights = lights.map((l) => [score(l), l]).sort((a, b) => b[0] - a[0]).slice(0, 16).map((e) => e[1]);
+        }
         const lp = [], lc = [], ld = [], lk = [];
         for (const l of lights) {
             const c = l.color || [1, 1, 1], i = l.intensity === undefined ? 1 : l.intensity;
@@ -671,7 +707,7 @@ export class Renderer {
             ld.push(...(l.direction ? v3.norm(l.direction) : [0, -1, 0]), l.radius || 0.02);
             lk.push(Math.cos(l.inner || 0.3), Math.cos(l.outer || 0.5), l === spot ? 1 : 0, 0);
         }
-        while (lp.length < 32) { lp.push(0, 0, 0, 0); lc.push(0, 0, 0, 0); ld.push(0, -1, 0, 0); lk.push(1, 1, 0, 0); }
+        while (lp.length < 64) { lp.push(0, 0, 0, 0); lc.push(0, 0, 0, 0); ld.push(0, -1, 0, 0); lk.push(1, 1, 0, 0); }
         const fogOn = s.fog > 0;
         const globals = {
             uViewProj: viewProj, uView: view, uTime: this.time, uCameraPos: cam.position, uViewport: [W, H],
@@ -707,12 +743,19 @@ export class Renderer {
             const M = m4.identity();
             M[5] = -1; M[13] = 2 * h;
             const rview = m4.multiply(view, M);
+            // The oblique near plane tilts the far plane too: push it far away first, so nothing is lost
             const rproj = m4.copy(proj);
+            {
+                const n = cam.near, f = cam.far * 50;
+                rproj[10] = -(f + n) / (f - n);
+                rproj[14] = -2 * f * n / (f - n);
+            }
             // The plane in the view space of the mirrored camera, keeping what is above it
-            const nV = m4.transformDir(rview, [0, -1, 0]), pV = m4.transformPoint(rview, [0, h, 0]);
+            // (in the mirrored world, what is kept is under the plane, on the far side from the camera)
+            const nV = m4.transformDir(view, [0, -1, 0]), pV = m4.transformPoint(view, [0, h, 0]);
             obliqueNearPlane(rproj, [nV[0], nV[1], nV[2], -v3.dot(nV, pV)]);
             const rvp = m4.multiply(rproj, rview);
-            const items = this._visibleItems(rvp, (it) => !it.material.planar && !it.material.transmissive);
+            const items = this._visibleItems(m4.multiply(proj, rview), (it) => !it.material.planar && !it.material.transmissive);
             ctx.bind(this.reflect);
             gl.clearColor(0, 0, 0, 1);
             gl.clearDepth(1);
@@ -765,10 +808,11 @@ export class Renderer {
         let color = this.hdr.colors[0];
 
         // Volumetric light
-        if (s.volumetric > 0 && cascades) {
+        if (s.volumetric > 0) {
             ctx.pass(POST.VOLUMETRIC_FS, this.volTarget, {
                 uDepth: this.depthTex, uInvProj: invProj, uInvView: m4.invert(view), uCameraPos: cam.position,
-                uShadowMap: this.shadowArray, uShadowMatrix: flat(cascades.matrices), uCascadeSplits: cascades.splits,
+                uShadowMap: this.shadowArray, uShadowMatrix: globals.uShadowMatrix, uCascadeSplits: globals.uCascadeSplits, uSunShadow: cascades ? 1 : 0,
+                uLightCount: lights.length, uLightPos: lp, uLightColor: lc, uLightDir: ld, uLightCone: lk, uLightScatter: s.volumetricLights === undefined ? 1 : s.volumetricLights,
                 uSunDir: sunDir, uSunColor: sunColor, uAmbient: (s.volumetricAmbientColor || this.env.sun.color.map(() => 1)).map((c) => c * s.volumetricAmbient),
                 uDensity: s.volumetric, uFogHeight: [s.fogHeight, s.fogFalloff], uAnisotropy: s.volumetricAnisotropy, uFrame: this.frame % 64,
                 uMaxDistance: s.volumetricDistance, uNoise: [this.time * s.volumetricNoise[0], this.time * s.volumetricNoise[1], s.volumetricNoise[2], s.volumetricNoise[3]],

@@ -107,6 +107,11 @@ export class App {
         const gl = this.gl = this.canvas.getContext("webgl2");
         if (!gl || !gl.createVertexArray) throw new Error("WebGL 2 is not available");
         this.renderer = new Renderer(gl, this.o.settings || {});
+        // --set=volumetric:0,exposure:1 overrides settings (to compare, and for the screenshots)
+        for (const kv of (args.get("set", "") || "").split(",").filter(Boolean)) {
+            const [k, v] = kv.split(":");
+            this.renderer.settings[k] = isNaN(+v) ? v : +v;
+        }
         this.renderer.resize(W * this.scale, H * this.scale);
         this.renderer.on("cut", (e) => this.events.emit("cut", e));
 

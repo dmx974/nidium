@@ -89,3 +89,4 @@ export function cylinder(r, h, seg = 32, caps = true) {
     }
     return finish(pos, nrm, uv, idx);
 }
+export { finish as mesh };

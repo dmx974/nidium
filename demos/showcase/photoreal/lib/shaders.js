@@ -24,6 +24,14 @@ in vec4 aInstance1;
 in vec4 aInstance2;
 in vec4 aInstance3;
 #endif
+#ifdef RAIN
+uniform vec4 uRainBox;           // falling speed, height of the box around the camera, its half width, drift
+uniform vec3 uCameraPos;
+#endif
+#ifdef INSTANCE_DATA
+in vec4 aInstanceData;           // per instance: emissive tint (rgb), w free
+out vec4 vInstanceData;
+#endif
 
 uniform mat4 uModel;
 uniform mat3 uNormalMatrix;
@@ -46,12 +54,34 @@ invariant gl_Position;
 void main() {
     mat4 model = uModel;
     mat3 nm = uNormalMatrix;
+#ifdef INSTANCE_DATA
+    vInstanceData = aInstanceData;
+#endif
 #ifdef INSTANCED
     mat4 inst = mat4(aInstance0, aInstance1, aInstance2, aInstance3);
     model = model * inst;
     nm = mat3(model);
 #endif
     vec4 wp = model * vec4(aPosition, 1.0);
+    float rainWiden = 1.0;
+#ifdef RAIN
+    {
+        // The drops fill a box that follows the camera: each one falls and wraps around
+        vec3 o = model[3].xyz;
+        vec3 size = vec3(uRainBox.z * 2.0, uRainBox.y, uRainBox.z * 2.0);
+        vec3 moved = o + vec3(uTime * uRainBox.w, -uTime * uRainBox.x, uTime * uRainBox.w * 0.3);
+        vec3 q = mod(moved - uCameraPos + size * 0.5, size) - size * 0.5 + uCameraPos;
+        // None closer than 1.5 m: they would be big blurred bars
+        vec2 rel = q.xz - uCameraPos.xz;
+        float d = length(rel);
+        if (d < 1.5) q.xz = uCameraPos.xz + rel / max(d, 1e-3) * (1.5 + d);
+        // At least a pixel wide (a thin streak far away would flicker), the same light spread over the width
+        vec3 off = wp.xyz - o;
+        rainWiden = max(1.0, length(q - uCameraPos) * 0.0016 / max(length(off.xz) * 2.0, 1e-4));
+        off.xz *= rainWiden;
+        wp.xyz = q + off;
+    }
+#endif
 #ifdef WIND
     // Trunk sway (with the height), and the flutter of the leaves (with the vertex color / position)
     float h = clamp(aPosition.y / max(uWind.w, 0.01), 0.0, 1.5);
@@ -72,6 +102,7 @@ void main() {
 #else
     vColor = vec4(1.0);
 #endif
+    vColor.a /= rainWiden;
     vViewZ = -(uView * wp).z;
     vClip = uViewProj * wp;
     gl_Position = vClip;
@@ -86,6 +117,9 @@ in vec2 vUV1;
 in vec4 vColor;
 in float vViewZ;
 in vec4 vClip;
+#ifdef INSTANCE_DATA
+in vec4 vInstanceData;
+#endif
 
 #if defined(PREPASS)
 layout(location = 0) out vec4 oNormal;
@@ -177,10 +211,10 @@ uniform vec4 uCascadeSplits;
 uniform vec4 uShadowParams;      // texel size, softness, bias, enabled
 uniform vec4 uCascadeScale;      // world size of a texel of each cascade
 uniform int uLightCount;
-uniform vec4 uLightPos[8];       // position, type (0 point, 1 spot)
-uniform vec4 uLightColor[8];     // color * intensity (candela), range
-uniform vec4 uLightDir[8];       // spot direction, radius of the sphere
-uniform vec4 uLightCone[8];      // cos inner, cos outer, has the shadow map
+uniform vec4 uLightPos[16];      // position, type (0 point, 1 spot)
+uniform vec4 uLightColor[16];    // color * intensity (candela), range
+uniform vec4 uLightDir[16];      // spot direction, radius of the sphere
+uniform vec4 uLightCone[16];     // cos inner, cos outer, has the shadow map
 uniform highp sampler2DShadow uSpotShadowMap;
 uniform mat4 uSpotShadowMatrix;
 uniform vec2 uSpotShadowParams;  // texel size, softness
@@ -602,7 +636,7 @@ void main() {
         }
     }
     // Points and spots (spheres of a radius: energy conserving widening of the lobe, Karis)
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < 16; i++) {
         if (i >= uLightCount) break;
         vec3 toL = uLightPos[i].xyz - vWorld;
         float d2 = dot(toL, toL);
@@ -649,6 +683,12 @@ void main() {
     vec3 emissive = uEmissive;
 #ifdef EMISSIVE_MAP
     emissive *= texture(uEmissiveMap, tuv(uEmissiveUV, 4)).rgb;
+#endif
+#ifdef INSTANCE_DATA
+    emissive *= vInstanceData.rgb;
+#endif
+#ifdef RAIN
+    emissive *= vColor.a;
 #endif
     color += emissive;
 
