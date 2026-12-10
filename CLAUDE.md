@@ -17,7 +17,8 @@ The code dates from 2016-2018. In December 2026 it was ported to arm64 macOS / P
 Skia m159. Intel macs and Linux were **not** tested since: the Linux parts of the CMake files (GTK/X11 interface, Skia built
 with GN) were written without being run.
 Android isn't supported anymore: SpiderMonkey 153 wasn't ported to it, and its sources were removed (git has them, before
-December 2026). The Windows code of libapenetwork, which never built, was removed too.
+December 2026). The old Windows code of libapenetwork, which never built, was removed too; in December 2026 the server
+was ported to Windows (see the Windows section), the frontend isn't yet.
 
 ## Build
 
@@ -475,6 +476,36 @@ Clients (`HTTP`, `WebSocket`, `Socket.connect("ssl")`, images, ...) verify the c
 `ape_ssl_setup_client()`. The authorities are the ones of the system (`ca_files` in `ape_ssl.c`), or the file in the
 `SSL_CERT_FILE` environment variable. The `rejectUnauthorized: false` option of a connection disables the verification.
 The certificate of the tests server is self-signed, so its tests use this option.
+
+## Windows
+
+Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers and libraries of Visual Studio 2022
+(Build Tools). Only the `server` preset builds (`NIDIUM_FRONTEND` is the next step). How to install the tools without
+administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
+`tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
+
+- Results: 117 of the 121 server tests (the symbolic link ones, and `process.setOwner()`), all the C++ tests.
+- The shell steps of `nidium_dependency()` run in the bash of MozillaBuild (`NIDIUM_SHELL`). Give it MSYS paths
+  (`cygpath -u`) where a tool reads `C:` as a host (tar). Dependencies are built with `/MD` and produce `.lib` files
+  (`lib_prefix`/`lib_suffix` in `cmake/Dependencies.cmake`).
+- SpiderMonkey: no ctypes (`JS_HAS_CTYPES` guards its use), `STATIC_JS_API` is in its `js-config.h`, and
+  `patch/mozilla_windows.patch` lets it configure without ATL/MFC. nidium is built like it: `/GR-`, `/Zc:sizedDealloc-`.
+- `src/Port/windows`: `Port.h` is force-included in every C++ file and must never include `<windows.h>`;
+  `include/` has the POSIX headers (`pthread.h`, `unistd.h`, `dirent.h`, `sys/mman.h`, `getopt.h`...) implemented in
+  `Port.cpp`. Extend them rather than adding `#ifdef _WIN32` to the code that uses POSIX. `<windows.h>` is
+  included with `NOMINMAX WIN32_LEAN_AND_MEAN NOGDI`; a name it defines as a macro (`ERROR_TIMEOUT`, `DELETE`...) is
+  `#undef`ined where nidium uses it.
+- A C global used from C (`_ape_seed`, `ape_running`) is declared and defined `extern "C"`: the MSVC ABI decorates the
+  names of C++ variables, which macOS and Linux don't.
+- Paths are `C:/dir/file` (`getcwd()` gives `/`, `realpath()` of Port too); test with `Path::IsAbsolutePath()`, not
+  `path[0] == '/'`. The process code page is UTF-8 (manifest), so the CRT takes UTF-8 paths.
+- A file that is open can't be removed, nor a read-only one; `setvbuf(_IOLBF)` needs a size (no line buffering).
+- libapenetwork: wepoll is level-triggered only. `EPOLLOUT` is only asked while a write would block: code that sets
+  `APE_SOCKET_WOULD_BLOCK` calls `ape_socket_would_block()`. Winsock errors are mapped to `errno` values by
+  `SOCKERRNO`, socket options are `int`s.
+- A crash prints its stack (`[crash]` on stderr, from the `.pdb`): there is no debugger on the machine.
+  `NIDIUM_NO_CRASH_HANDLER=1` disables it.
+- The session of Claude Code sets `NoDefaultCurrentDirectoryInExePath=1`: in `cmd`, run `.\prog.exe`.
 
 ## arm64 macOS pitfalls
 

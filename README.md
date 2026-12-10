@@ -43,7 +43,7 @@ By the way, it uses SpiderMonkey as its JavaScript engine, and we believe that M
 nidium is still a **work in progress** and several key features are missing:
 
 * App distribution (create actual app out of nidium)
-* Microsoft Windows support (not started, see [Windows](#windows) below)
+* Microsoft Windows support (the server works, not the frontend yet: see [Windows](#windows) below)
 * Good documentation
 
 ## Layout engine
@@ -110,37 +110,59 @@ $ apt-get install git cmake ninja-build clang make patch curl python3 pkg-config
 
 ### Windows
 
-nidium does **not** build on Windows yet, natively or otherwise: there is no Windows code at all. libapenetwork's old
-Windows code never built and was removed, the event loop only has kqueue (macOS) and epoll (Linux) backends, and the
-rest of the code uses POSIX directly (`fork()` in the server, `mmap()` in `HTTPStream`, pthreads in about 25 files,
-`<unistd.h>` in about 30). Every dependency is built with `sh`, `make` and `configure`, and produces `.a` files.
+`nidium-server` builds and runs natively on Windows 10/11 x64 (clang-cl, CMake + Ninja, no WSL): 117 of the 121
+server tests pass, and all the C++ tests (`network-unittests`, `libnidiumcore-unittests`). The frontend isn't ported
+yet (see below).
 
-A native port is planned (x64, clang-cl, CMake + Ninja). In this order:
+**Tools.** Visual Studio 2022 or its Build Tools with *Desktop development with C++* (MSVC headers and libraries, Windows
+SDK), CMake 3.25+, Ninja, Python 3, Rust (rustup, MSVC target) and `cargo install cbindgen`. The rest needs no
+administrator rights, in `%USERPROFILE%\nidium-tools` (or `%NIDIUM_TOOLS%`):
 
-1. **Toolchain** (ready): Visual Studio 2022 or its Build Tools with *Desktop development with C++* (the headers and
-   libraries of MSVC and of the Windows SDK), CMake 3.25+, Ninja, Python 3, Rust (rustup, MSVC target) and
-   `cargo install cbindgen`. The rest needs no administrator rights, in `%USERPROFILE%\nidium-tools`:
-   - `llvm`: the [LLVM release](https://github.com/llvm/llvm-project/releases) for `x86_64-pc-windows-msvc`
-     (clang-cl, lld-link: SpiderMonkey and Skia need clang-cl, MSVC alone isn't enough)
-   - `mozilla-build`: [MozillaBuild](https://wiki.mozilla.org/MozillaBuild), the shell `mach` needs to build SpiderMonkey.
-     Its installer asks for administrator rights: `7z x MozillaBuildSetup-4.2.1.exe -omozilla-build` gives the same
-     files, then create `msys2\tmp` and `msys2\dev`
-   - `strawberry-perl` (the portable zip) and `nasm`: OpenSSL, FFmpeg
+- `llvm`: the [LLVM release](https://github.com/llvm/llvm-project/releases) for `x86_64-pc-windows-msvc` (clang-cl,
+  lld-link: SpiderMonkey needs clang-cl, MSVC alone isn't enough)
+- `mozilla-build`: [MozillaBuild](https://wiki.mozilla.org/MozillaBuild) 4.2.1, the shell of `mach` and of the shell steps
+  of the dependencies. Its installer asks for administrator rights: `7z x MozillaBuildSetup-4.2.1.exe -omozilla-build`
+  gives the same files, then create `msys2\tmp`, `msys2\dev\shm` and `msys2\dev\mqueue`. If `fork()` fails in its bash
+  ("Loaded to different address"), rebase its DLLs once: in `msys2`, list `usr\bin\*.dll` (all but `msys-2.0.dll`)
+  in a file and run `usr\bin\rebase.exe -s -b 0x2000000000 -T <file>`
+- `make`: a GNU make named `mozmake.exe` (the `mingw32-make.exe` of Strawberry Perl, with its two DLLs)
+- `strawberry-perl` (the portable zip: only `perl\bin` goes in the `PATH`) and `nasm`: OpenSSL
 
-   `tools\windows\devenv.cmd` sets the environment of a build in `cmd.exe` (Visual Studio x64, then these tools).
-2. **Dependencies**: a Windows variant of each recipe of `cmake/Dependencies.cmake` (their CMake builds where they
-   have one, `perl Configure VC-WIN64A` for OpenSSL, MozillaBuild's bash for SpiderMonkey) and `.lib` names.
-3. **libapenetwork**: an event backend on Windows ([wepoll](https://github.com/piscisaureus/wepoll) gives the epoll API
-   on top of AFD, so `ape_event_epoll.c` can mostly be reused), Winsock (`WSAStartup()`, `closesocket()`,
-   `WSAGetLastError()`, no `writev()` nor `TCP_CORK`), a socket for `APE_loop_wakeup()`. Goal: `network-unittests`.
-4. **nidium-server**: shims for what POSIX gives (`VirtualAlloc()` for `HTTPStream`, threads, files, paths with drive
-   letters), no `fork()` (the JS runs in the main process, as with `NIDIUM_SERVER_NO_FORK`). Goal: the 121 server tests.
-5. **Frontend**: `cmake/skia` for Windows (DirectWrite fonts, WIC images, Ganesh on OpenGL through WGL),
+**Build and run**, in `cmd.exe`: `devenv.cmd` sets the environment (Visual Studio x64, then the tools above), the
+configure builds the dependencies in `build\deps` (once: OpenSSL and SpiderMonkey take most of the time), and the
+build gives `bin\nidium-server.exe`.
+
+```bat
+tools\windows\devenv.cmd
+cmake --preset server
+cmake --build --preset server
+bin\nidium-server.exe script.js
+bin\nidium-server.exe -i
+```
+
+Add `-DNIDIUM_UNIT_TESTS=ON` to the configure for the C++ tests. The JS tests run as on macOS, with the tests server
+in a virtualenv (`python -m venv .venv`, `.venv\Scripts\python server.py --ssl`).
+
+What differs on Windows:
+
+- The JS always runs in the main process (no `fork()`: `NIDIUM_SERVER_NO_FORK` is forced), `--daemon` is refused.
+- Paths use `/`, from the drive: `C:/dir/file`. The process uses UTF-8 as its code page (`src/Port/windows/nidium.manifest`).
+- No `ctypes`, no `process.setOwner()` (`getOwner()` gives the user name and ids of 0), no line editing library in
+  the REPL (the console of Windows edits the line and keeps the history).
+- A crash prints its stack from the `.pdb` (`NIDIUM_NO_CRASH_HANDLER=1` leaves it to the system, to attach a debugger).
+- The 4 server tests that fail: two load a symbolic link (git checks it out as a text file without the developer
+  mode), two use `process.setOwner()`.
+- The C++ tests of `Path` need a `C:\tmp` directory.
+
+What POSIX has and Windows doesn't (pthreads, `dirent.h`, `mmap()`, `getopt_long()`...) is in `src/Port/windows`,
+without changing the code that uses it. libapenetwork polls with [wepoll](https://github.com/piscisaureus/wepoll).
+
+Still to do, in this order:
+
+1. **Frontend**: `cmake/skia` for Windows (DirectWrite fonts, WIC images, Ganesh on OpenGL through WGL),
    `src/Interface/windows` (SDL3 does most of it), PortAudio on WASAPI, FFmpeg. Drawing with OpenGL, as on Linux.
    Goal: the frontend tests.
-6. Later: ANGLE on Direct3D 11 for WebGL and the canvas shaders (as Metal on macOS), D3D11VA video decoding.
-
-Until then, nidium is only tested on macOS (Apple Silicon).
+2. Later: ANGLE on Direct3D 11 for WebGL and the canvas shaders (as Metal on macOS), D3D11VA video decoding.
 
 ## Documentation
 

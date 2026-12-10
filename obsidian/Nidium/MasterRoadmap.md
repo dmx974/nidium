@@ -8,7 +8,7 @@ See also: [[now]] (where we are, next action) · [[Architecture]] (map of the co
   SpiderMonkey 153 ESR, Skia m159 (Metal), ANGLE, Yoga 3, SDL3, FFmpeg 9, OpenSSL 4, CMake + Ninja.
 - Two products: `nidium.app` (frontend, `.nml` files) and `nidium-server` (headless, `.js`).
 - **Only tested on macOS.** Linux: CMake written but never built. Android: removed.
-- **Windows: nothing.** Not a single line of Windows code (the old Windows code of libapenetwork never built and was removed).
+- **Windows: the server works** (2026-12-10, branch `windows`), the frontend isn't ported yet.
 
 ## Main goal: native nidium on Windows 10 x64 (RTX 4090)
 
@@ -28,32 +28,32 @@ Everything in `C:\Users\Admin\nidium-tools` (added to the user PATH, backup of t
 - [x] Already there: VS Build Tools 2022 (MSVC 14.44, SDK 10.0.20348), CMake 4.1, Ninja, Python 3.12, Git
 - [x] `tools/windows/devenv.cmd`: vcvars64 + the tools first in the PATH + `MOZILLABUILD`; checked by compiling and running a C++20 program with clang-cl (threads, Winsock)
 
-### Phase 1 — Dependencies on Windows (`cmake/Dependencies.cmake`)
+### Phase 1 — Dependencies on Windows ✅ (2026-12-10)
 
-- [ ] Windows variant of `nidium_dependency()`: `.lib` libraries, commands without `sh`/`make`/`configure`
-- [ ] zlib, lz4, c-ares, leveldb, jsoncpp, libzip, yoga, SDL3, llhttp: their CMake builds
-- [ ] OpenSSL: `perl Configure VC-WIN64A no-shared ...` + `nmake` (or jom)
-- [ ] SpiderMonkey: `tools/mozjs/build.sh` run by the bash of MozillaBuild, with clang-cl → `js_static.lib`, `mozglue`
-- [ ] `windows` CMake preset (clang-cl, Ninja, run from an "x64 Native Tools Command Prompt")
+- [x] `nidium_dependency()` runs the shell steps in the bash of MozillaBuild (`NIDIUM_SHELL`), `.lib` names (`lib_prefix`/`lib_suffix`), `/MD` everywhere
+- [x] zlib, lz4, c-ares, leveldb, jsoncpp, llhttp (CMake or compiled in nidium), wepoll
+- [x] OpenSSL 4.1.1: `perl Configure VC-WIN64A no-shared no-tests no-docs no-deprecated` + `nmake build_libs`
+- [x] SpiderMonkey 153: `build.sh` through MozillaBuild's bash, clang-cl, no ctypes, `patch/mozilla_windows.patch` (no ATL/MFC needed) → `js_static.lib`, `jsrust.lib`, `mozglue.lib`, `STATIC_JS_API` in `js-config.h`
+- [x] No separate preset: `server` (and later `release`) work on Windows from `devenv.cmd`
+- [x] googletest (`NIDIUM_UNIT_TESTS`)
+- [ ] For the frontend: yoga, SDL3, libzip, rapidxml, Skia, ANGLE, PortAudio, FFmpeg
 
-### Phase 2 — libapenetwork on Windows
+### Phase 2 — libapenetwork on Windows ✅ (2026-12-10)
 
-- [ ] Event backend: **wepoll** (epoll API on top of AFD, a single C file, BSD license) → reuse `ape_event_epoll.c`
-  - ⚠️ libapenetwork registers sockets **edge-triggered** (`EPOLLET`), wepoll only has level-triggered and `EPOLLONESHOT`. Emulate: `EPOLLONESHOT`, re-armed after each event; `EPOLLOUT` only asked for when a `send()` gave `WSAEWOULDBLOCK` (otherwise a writable socket wakes the loop forever)
-- [ ] Winsock: `WSAStartup()`, `closesocket()`, `WSAGetLastError()`, `ioctlsocket(FIONBIO)`, no `writev()` (`WSASend`), no `TCP_CORK` (buffer in user space)
-- [ ] `APE_loop_wakeup()`: replace the eventfd with a pair of loopback sockets
-- [ ] Clock: `QueryPerformanceCounter`
-- [ ] Done when: `network-unittests` (67 tests) pass
+- [x] `ape_event_wepoll.c`: reads level-triggered, `EPOLLOUT` only while a write would block (`events_want_write()`), cleared once reported
+- [x] Winsock: `port/windows.h` + `ape_port_windows.c` (WSA errors → errno, `writev` → `WSASend`, `vasprintf`, random bytes), no `sendfile()`
+- [x] `APE_loop_wakeup()`: pair of loopback UDP sockets; `timeBeginPeriod(1)` for the timers
+- [x] Clock: `QueryPerformanceCounter`
+- [x] `network-unittests`: 67 / 67
 
-### Phase 3 — nidium-server.exe
+### Phase 3 — nidium-server.exe ✅ (2026-12-10)
 
-- [ ] No `fork()`: the JS runs in the main process (as with `NIDIUM_SERVER_NO_FORK`), no `waitpid`/`setrlimit`/POSIX signals (`src/Server/Server.cpp`)
-- [ ] `HTTPStream`: `mmap` → `VirtualAlloc` (reserve 1 GB, then commit); `IO/File.cpp`: `mmap` → `CreateFileMapping`/`MapViewOfFile`
-- [ ] Threads: pthreads in ~25 files (`Core/Messages`, `TaskManager`, `AV`, `JSThread`...) → `std::thread`/`std::mutex`, or a compatibility layer
-- [ ] `<unistd.h>` (~30 files), `<dirent.h>` (4), `dlopen` → `LoadLibrary` (native modules)
-- [ ] `Core::Path`: drive letters, `\`, `file:///C:/...`
-- [ ] REPL (`-i`): Windows console
-- [ ] Done when: `nidium-server unittests.js` → 121 tests, + `libnidiumcore-unittests` (108)
+- [x] `src/Port/windows`: POSIX compatibility layer (pthreads, semaphores, dirent, dlfcn, mmap, getopt_long, unistd...), force-included `Port.h`, crash stack printer
+- [x] No `fork()` (`NIDIUM_NO_FORK` forced), no daemon, REPL without linenoise
+- [x] `Core::Path`: drive letters (`C:/dir/`), `Path::IsAbsolutePath()`; UTF-8 code page by manifest
+- [x] JS tests: 117 / 121 (2 symlinks, 2 `setOwner`: can't pass on Windows); `libnidiumcore-unittests` 108 / 108
+- [ ] `HTTPStream`: reserve the 1 GB, commit as data arrives (today: all committed by `VirtualAlloc`)
+- [ ] Native modules (`LoadLibrary`): untested
 
 ### Phase 4 — Frontend nidium.exe (OpenGL)
 
