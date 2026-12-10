@@ -45,6 +45,7 @@ Not limited by the browser: a component can use shaders, blur, physics, 120 Hz a
 }
 ```
 
+- **Names**: a prop can't take a name the elements use (`width`, `height`, `text`, `id`, `show`, `hide`, `hovered`...: base.js throws), nor a method (`show()`, `hide()`, `highlight()` exist on elements).
 - **Props**: typed, set by the NML attributes (`variant="outline"`, kebab-case too), by JS (`badge.label = "x"`), or bound to a ref or a computed (`badge.label = computed(() => ...)`). Each prop is a ref: `computed(() => slider.value)` follows it. A change paints again (and calls `measure()` with `layout: true`, and `propChanged(name, value, old)`).
 - **States**: `this.hovered`, `this.pressed`, `this.focused`, `this.disabled`. `get interactive()` (hover, press, cursor), `get focusable()` (Tab, keyboard), `get acceptsText()` (typed text in `onText()`).
 - **Pointer**: `onPointerDown(e)` (`e.layerX/layerY` in the component), `onPointerMove(dx, dy, e)` while pressed (from where it was pressed, even out of the component), `onPointerUp(dx, dy, e)`, `onPress(e)`. Hover: `mouseenter` / `mouseleave` events.
@@ -53,7 +54,7 @@ Not limited by the browser: a component can use shaders, blur, physics, 120 Hz a
 - **Animation**: `this.tween("hover", this.hovered ? 1 : 0, 150)` in `paint()` gives the current value and paints again until it's reached. Nothing animates at rest: no endless timer or `requestAnimationFrame` loop (an animation that must run, like a spinner, asks for the next frame from `paint()`: it stops when the component is hidden).
 - **Theme**: read the tokens of `UI.theme` in `paint()` (`background`, `foreground`, `card`, `popover`, `primary`, `secondary`, `muted`, `mutedForeground`, `accent`, `destructive`, `success`, `warning`, `info`, `border`, `input`, `ring`, `shadow`, `radius`, `fontSize`, `fontFamily`, `fontFamilyStrong`, `fontFamilyMono`). A theme change paints every component again. For plain elements: `UI.bind(el, { backgroundColor: "background" })`.
 - **Focus ring**: `this.paintFocusRing(ctx, w, h, radius)` (outside: give the component `this.coating = 4`).
-- **Floating things** (menus, tooltips, dialogs, toasts): add them to `UI.layer()`, positioned with `UI.bounds(anchor)`.
+- **Floating things** (menus, tooltips, dialogs, toasts): add them to `UI.layer()` (the mouse goes through it, only its children get it), positioned with `UI.bounds(anchor)`. Escape: `UI.onEscape(fn)` (the last handler first, `fn` returns false when it has nothing to close; it returns the function that removes it). `UI.popover()`, `UI.menu()`, `UI.dialog()`, `UI.toast()` already do all that.
 - **Children**: a component is an element, its NML children are added to it (slots). `createTree()` gives the text children to `textProp`.
 - **Text**: `UI.measureText(text, font)`, `UI.wrapText(text, width, font)`, `UI.setFont(ctx, font)`. Icons: `UI.drawIcon(ctx, "ion-plus", cx, cy, size, color)` (ionicons `ion-*`, FontAwesome `fa-*`, see `framework/fonts`).
 

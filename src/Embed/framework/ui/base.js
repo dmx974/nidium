@@ -327,6 +327,10 @@
             if (s_Focused) {
                 s_Focused.onKeyDown(e);
             }
+            /* A component that keeps Escape for itself doesn't stop the overlays */
+            if (e.keyCode == 27) {
+                UI.escape(e);
+            }
         });
 
         const previousText = window._ontextinput;
@@ -348,6 +352,40 @@
     UI.drag = function(e, move, end = () => {}) {
         install();
         s_Drag = { x: e.x, y: e.y, move, end };
+    };
+
+    /* }}} */
+    /* {{{ Escape */
+
+    const s_Escapes = [];
+
+    /*
+        |fn(e)| is called on Escape, the last one given first : it returns
+        false if it has nothing to close, and the next one is asked. Returns
+        the function that removes it. The overlays (menus, dialogs) use it.
+    */
+    UI.onEscape = function(fn) {
+        s_Escapes.push(fn);
+        return () => {
+            const i = s_Escapes.lastIndexOf(fn);
+            if (i >= 0) {
+                s_Escapes.splice(i, 1);
+            }
+        };
+    };
+
+    /* Closes what the last Escape handler closes : once per event */
+    UI.escape = function(e = { keyCode: 27 }) {
+        if (e._uiEscaped) {
+            return true;
+        }
+        for (let i = s_Escapes.length - 1; i >= 0; i--) {
+            if (s_Escapes[i](e) !== false) {
+                e._uiEscaped = true;
+                return true;
+            }
+        }
+        return false;
     };
 
     /* }}} */
@@ -772,7 +810,7 @@
             if ((e.keyCode == 13 || e.keyCode == 32) && this.interactive && !this.disabled) {
                 this.onPress(e);
                 this.emit("press", {});
-            } else if (e.keyCode == 27) {
+            } else if (e.keyCode == 27 && !UI.escape(e)) {
                 UI.blur();
             }
         }

@@ -201,11 +201,11 @@
         const baseKeyboardFocus = UI.keyboardFocus;
         UI.keyboardFocus = () => s_TrapKeyboard || baseKeyboardFocus();
 
-        /* Escape closes the topmost overlay : from the keydown of the window,
-           and from onKeyDown() of a component in it (both see the same event,
-           which closes one overlay only) */
+        /* Escape closes the topmost overlay (UI.onEscape() of base.js : once per
+           event, from the keydown of the window or from onKeyDown() of the
+           focused component) */
         const escape = (e) => {
-            if (e.keyCode != 27 || e._uiOverlayHandled) {
+            if (e._uiOverlayHandled) {
                 return false;
             }
             const top = s_Stack[s_Stack.length - 1];
@@ -216,15 +216,7 @@
             }
             return false;
         };
-        window.on("keydown", escape);
-        const baseOnKeyDown = UI.Component.prototype.onKeyDown;
-        UI.Component.prototype.onKeyDown = function(e) {
-            const top = s_Stack[s_Stack.length - 1];
-            if (e && e.keyCode == 27 && top && UI.isInside(top.el, this) && escape(e)) {
-                return;
-            }
-            return baseOnKeyDown.call(this, e);
-        };
+        UI.onEscape(escape);
 
         document.canvas.on("mousedown", (e) => {
             s_TrapKeyboard = false;
