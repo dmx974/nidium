@@ -1,0 +1,22 @@
+<application>
+    <meta>
+        <title>HELIOS COMMAND</title>
+        <viewport>1600x900</viewport>
+        <identifier>com.nidium.showcase.command3d</identifier>
+        <resizable>true</resizable>
+    </meta>
+    <assets>
+        <script src="bus.js"></script>
+        <script src="gl.js"></script>
+        <script src="geo.js"></script>
+        <script src="space.js"></script>
+        <script src="post.js"></script>
+        <script src="earth.js"></script>
+        <script src="terrain.js"></script>
+        <script src="graph.js"></script>
+        <script src="hud.js"></script>
+        <script src="panels.js"></script>
+        <script src="main.js"></script>
+    </assets>
+    <layout></layout>
+</application>
