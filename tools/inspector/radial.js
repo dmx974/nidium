@@ -12,7 +12,7 @@
         const r = new RadialMenu(document.canvas);
         r.open(x, y, [{ label, hint, color, on, run() }...]);
 */
-{
+(function() {
     const { C, text, hexA } = HUD;
     const R0 = 64, R1 = 168;
 
@@ -163,4 +163,4 @@
     }
 
     window.RadialMenu = RadialMenu;
-}
+})();

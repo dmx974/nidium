@@ -303,3 +303,47 @@ Tests.registerAsync("Layout insertBefore puts the child at its place in the flow
         next();
     }, 50);
 }, 2000);
+
+Tests.registerAsync("document.getFrameRecords() gives the steps and the damage of each frame", function(next) {
+    Assert.equal(typeof document.getFrameRecords, "function", "document.getFrameRecords exists");
+    var all = document.getFrameRecords();
+    var since = all.length ? all[all.length - 1].frame : -1;
+    var box = new Canvas(40, 30);
+    var ctx = box.getContext("2d");
+    box.position = "absolute";
+    box.left = 10;
+    box.top = 10;
+    document.canvas.add(box);
+    var n = 0;
+    var step = function() {
+        ctx.fillStyle = n % 2 ? "red" : "blue";
+        ctx.fillRect(0, 0, 40, 30);
+        if (++n < 6) {
+            requestAnimationFrame(step);
+            return;
+        }
+        setTimeout(function() {
+            var list = document.getFrameRecords(since);
+            Assert.ok(list.length >= 3, "the new frames are recorded (" + list.length + ")");
+            var last = -1, drawn = null;
+            list.forEach(function(r) {
+                Assert.ok(r.frame > since && r.frame > last, "after |since|, in order");
+                last = r.frame;
+                ["js", "layout", "layerize", "comp", "draw", "flush", "events"].forEach(function(k) {
+                    Assert.ok(typeof r[k] == "number" && r[k] >= 0, "the step " + k);
+                });
+                Assert.ok(r.composed >= 1 && r.changed <= r.composed, "composed / changed");
+                Assert.ok(r.heap > 0, "the size of the JS heap");
+                if (r.drawn) drawn = r;
+            });
+            Assert.ok(drawn !== null, "a frame was drawn");
+            Assert.ok(drawn.pixels > 0 && drawn.damage.length >= 4 && drawn.damage.length % 4 == 0,
+                      "a drawn frame has its damage rectangles");
+            var none = document.getFrameRecords(last);
+            Assert.equal(none.length, 0, "nothing after the last frame");
+            box.removeFromParent();
+            next();
+        }, 100);
+    };
+    requestAnimationFrame(step);
+}, 3000);

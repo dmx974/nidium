@@ -6,6 +6,7 @@
 #ifndef binding_jsdocument_h__
 #define binding_jsdocument_h__
 
+#include <optional>
 #include "Binding/ClassMapper.h"
 
 #include "include/core/SkRefCnt.h"
@@ -75,6 +76,7 @@ protected:
     NIDIUM_DECL_JSCALL(getCanvasByIdx);
     NIDIUM_DECL_JSCALL(getScreenData);
     JSObject *JS_getFrameStats(JSContext *cx);
+    JSObject *JS_getFrameRecords(JSContext *cx, std::optional<double> since);
     NIDIUM_DECL_JSCALL(toDataArray);
     NIDIUM_DECL_JSCALL(parseNML);
     NIDIUM_DECL_JSCALL(addToRootCanvas);

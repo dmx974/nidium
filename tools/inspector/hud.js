@@ -10,7 +10,7 @@
     the loop of the inspector (HUD.panel()), the components of the kit placed
     in a panel are themed by HUD.theme.
 */
-{
+(function() {
     const C = {
         bg: "#020609", cyan: "#4fe3ff", hi: "#b9f6ff", line: "rgba(79,227,255,0.38)", dimLine: "rgba(79,227,255,0.12)",
         faint: "rgba(79,227,255,0.06)", amber: "#ffb13b", red: "#ff4d5e", green: "#46f08c", violet: "#b18cff",
@@ -24,6 +24,7 @@
         { key: "comp", label: "COMPOSE", color: "#46f08c" },
         { key: "draw", label: "DRAW", color: "#4fe3ff" },
         { key: "flush", label: "FLUSH", color: "#2f8fff" },
+        { key: "events", label: "EVENTS", color: "#8affc1" },
         { key: "paint", label: "PAINT()", color: "#ffd86b" }
     ];
     const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -206,6 +207,17 @@
     /* A line graph of values : { values, max, color, fill } in a box */
     function spark(ctx, x, y, w, h, values, max, color, fill) {
         if (!values.length) return;
+        /* No more points than half the pixels : the highest of each group */
+        const most = Math.max(2, Math.floor(w / 2));
+        if (values.length > most) {
+            const k = values.length / most, out = [];
+            for (let i = 0; i < most; i++) {
+                let m = 0;
+                for (let j = Math.floor(i * k); j < Math.floor((i + 1) * k); j++) m = Math.max(m, values[j]);
+                out.push(m);
+            }
+            values = out;
+        }
         const n = values.length, step = w / Math.max(1, n - 1);
         ctx.beginPath();
         for (let i = 0; i < n; i++) {
@@ -279,4 +291,4 @@
 
     window.HUD = { C, STEPS, theme, clamp, hash, pad, text, textWidth, panel, place, loader, ring, frame, background,
                    streams, spark, button, hexA, inRect, dash, dashedArc };
-}
+})();

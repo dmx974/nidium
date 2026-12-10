@@ -14,7 +14,7 @@
     and the console. Ctrl+K or a right click : the radial menu. Ctrl+P : find
     an element.
 */
-{
+(function() {
     const { C, STEPS, text, hexA, clamp } = HUD;
     const AGENT = File.readSync("agent.js", { encoding: "utf8" });
     UI.setTheme(Object.assign({}, UI.themes.dark, HUD.theme));
@@ -69,6 +69,13 @@
             Insp.native = d.native;
             for (const l of d.logs) addLog(l);
             if (d.frames.length) {
+                for (let i = d.frames.length - 1; i >= 0; i--) {
+                    const f = d.frames[i];
+                    if (f.drawn && f.damage) {
+                        P.holo.holo.damage(f.damage, Date.now(), f.partial);
+                        break;
+                    }
+                }
                 Insp.frames.push(...d.frames);
                 if (Insp.frames.length > 3000) Insp.frames.splice(0, Insp.frames.length - 3000);
             }
@@ -420,6 +427,11 @@
         ctx.fill();
         text(ctx, "LINK " + (Insp.link || "IDLE"), x + 18, h / 2 - 7, 11, col);
         text(ctx, Insp.url.replace(/^ws:\/\//, ""), x + 18, h / 2 + 8, 10, C.dim);
+        P.top.linkRect = { x: x - 4, y: 6, w: 200, h: h - 12, fn: () => chooseTarget() };
+        if (P.top.hot === "link") {
+            ctx.strokeStyle = C.line;
+            ctx.strokeRect(x - 3.5, 6.5, 199, h - 13);
+        }
         x += 210;
         const info = Insp.info;
         text(ctx, "TARGET", x, h / 2 - 7, 10, C.dim);
@@ -467,6 +479,7 @@
             P.top.buttons.push(r);
         }
         bx -= 10;
+        P.top.buttons.push(Object.assign({ name: "link" }, P.top.linkRect));
         add("MENU  CTRL+K", false, () => openRadial(window.innerWidth / 2, window.innerHeight / 2));
         add("PICK", Insp.pick, () => setPick(!Insp.pick), C.green);
         add("HEAT", Insp.heat, () => setHeat(!Insp.heat), C.red);
@@ -516,39 +529,74 @@
         text(ctx, "0", gx - 6, gy + gh, 9, C.dim, "right");
         ctx.fillStyle = C.dimLine;
         ctx.fillRect(gx, gy + gh, gw, 1);
-        /* The bars : the steps stacked (what JS can measure when nidium gives no record) */
+        /*
+            The bars : the steps stacked (what JS can measure when nidium gives
+            no record). The frames are gathered in columns of 2 pixels (the
+            slowest of each is drawn), the lanes in runs of the same state :
+            a few hundred calls instead of thousands.
+        */
         const steps = Insp.native ? STEPS : STEPS.filter((s) => s.key == "js" || s.key == "paint");
+        const COL = 2, cols = new Map();
         for (const f of frames) {
-            const x1 = X(f.t), x0 = Math.max(gx, X(f.t - Math.max(f.dt || 0, 2)));
-            const bw = Math.max(1, x1 - x0 - 1);
-            /* The interval of the frame, faint */
-            ctx.fillStyle = "rgba(79,227,255,0.05)";
-            ctx.fillRect(x0, gy, bw, gh);
-            let y = gy + gh;
-            for (const st of steps) {
-                const v = f[st.key] || 0;
-                if (v <= 0) continue;
-                const hh = Math.max(1, v / max * gh);
-                ctx.fillStyle = st.color;
-                ctx.fillRect(x0, y - hh, bw, hh);
-                y -= hh;
-            }
-            /* Drawn (cyan), partly drawn (half), or skipped (no frame was needed) */
-            ctx.fillStyle = f.drawn ? (f.partial ? "rgba(79,227,255,0.55)" : C.cyan) : "rgba(79,227,255,0.12)";
-            ctx.fillRect(x0, gy + gh + 4, bw, 3);
-            /* The area drawn again */
-            if (f.pixels) {
-                const W = Insp.layers ? Insp.layers.width * Insp.layers.height : 1;
-                const dh = clamp(f.pixels / W, 0, 1) * 14;
-                ctx.fillStyle = "rgba(255,106,213,0.45)";
-                ctx.fillRect(x0, gy + gh + 24 - dh, bw, dh);
-            }
-            /* Elements that asked to be painted */
-            if (f.repaints) {
-                ctx.fillStyle = C.amber;
-                ctx.fillRect(x0, gy + gh + 28, bw, Math.min(10, f.repaints));
+            const c = Math.floor((X(f.t) - gx) / COL);
+            const prev = cols.get(c);
+            if (!prev || frameWork(f) > frameWork(prev.f)) cols.set(c, { f, drawn: f.drawn || (prev && prev.drawn), partial: f.partial || (prev && prev.partial), pixels: Math.max(f.pixels || 0, prev ? prev.pixels : 0), repaints: (f.repaints || 0) + (prev ? prev.repaints : 0) });
+            else {
+                prev.drawn = prev.drawn || f.drawn;
+                prev.pixels = Math.max(prev.pixels, f.pixels || 0);
+                prev.repaints += f.repaints || 0;
             }
         }
+        const W = Insp.layers ? Insp.layers.width * Insp.layers.height : 1;
+        for (const st of steps) {
+            ctx.fillStyle = st.color;
+            for (const [c, col] of cols) {
+                let y = gy + gh;
+                for (const s2 of steps) {
+                    const hh = (col.f[s2.key] || 0) / max * gh;
+                    if (s2 === st) {
+                        if (hh >= 0.4) ctx.fillRect(gx + c * COL, Math.max(gy, y - hh), COL - 0.5, Math.max(1, hh));
+                        break;
+                    }
+                    y -= hh;
+                }
+            }
+        }
+        /* The lanes, in runs : drawn / partial / skipped, the damage, the repaints */
+        const order = Array.from(cols.keys()).sort((p, q) => p - q);
+        let run = null;
+        const flush = () => {
+            if (!run) return;
+            ctx.fillStyle = run.state == 2 ? C.cyan : run.state == 1 ? "rgba(79,227,255,0.55)" : "rgba(79,227,255,0.12)";
+            ctx.fillRect(gx + run.from * COL, gy + gh + 4, (run.to - run.from + 1) * COL - 0.5, 3);
+            run = null;
+        };
+        for (const c of order) {
+            const col = cols.get(c), state = col.drawn ? (col.partial ? 1 : 2) : 0;
+            if (run && run.state === state && run.to === c - 1) run.to = c;
+            else {
+                flush();
+                run = { state, from: c, to: c };
+            }
+        }
+        flush();
+        /* The damage and the repaints, also in runs of the same height */
+        const lane = (color, y0, value) => {
+            ctx.fillStyle = color;
+            let r = null;
+            const out = () => r && r.h > 0 && ctx.fillRect(gx + r.from * COL, y0 - r.h, (r.to - r.from + 1) * COL - 0.5, r.h);
+            for (const c of order) {
+                const h = Math.round(value(cols.get(c)));
+                if (r && r.h === h && r.to === c - 1) r.to = c;
+                else {
+                    out();
+                    r = { h, from: c, to: c };
+                }
+            }
+            out();
+        };
+        lane("rgba(255,106,213,0.45)", gy + gh + 24, (col) => clamp(col.pixels / W, 0, 1) * 14);
+        lane(C.amber, gy + gh + 38, (col) => Math.min(10, col.repaints));
         text(ctx, "DRAWN", gx - 6, gy + gh + 6, 8, C.dim, "right");
         text(ctx, "DAMAGE", gx - 6, gy + gh + 18, 8, C.dim, "right");
         text(ctx, "REPAINT", gx - 6, gy + gh + 32, 8, C.dim, "right");
@@ -612,13 +660,14 @@
         HUD.ring(ctx, 10 + step * 3.5, y, rr, s.damage || 0, Math.round((s.damage || 0) * 100) + "%", "DAMAGE", C.pink, "of window");
         /* The lines : the last 240 frames */
         const frames = Insp.frames.slice(-240);
-        const mem = Insp.memory.map((m) => m.m ? (m.m.heapUsed || m.m.rss || 0) / 1048576 : 0);
+        const mem = Insp.native ? frames.map((f) => (f.heap || 0) / 1048576) : Insp.memory.map((m) => m.m ? (m.m.heapUsed || m.m.rss || 0) / 1048576 : 0);
         const rows = [
             ["JS", frames.map((f) => f.js || 0), 4, C.amber, (v) => v.toFixed(2) + " ms"],
             ["PAINT()", frames.map((f) => f.paint || 0), 4, "#ffd86b", (v) => v.toFixed(2) + " ms"],
             ["REPAINTS", frames.map((f) => f.repaints || 0), 20, C.violet, (v) => String(Math.round(v))],
             ["DAMAGE", frames.map((f) => f.pixels || 0), (Insp.layers ? Insp.layers.width * Insp.layers.height : 1), C.pink, (v) => Math.round(v / 1000) + " kpx"],
             ["INTERVAL", frames.map((f) => f.dt || 0), 20, C.cyan, (v) => v.toFixed(2) + " ms"],
+            ["CHANGED", frames.map((f) => f.changed || 0), Math.max(4, ...frames.map((f) => f.composed || 0)), C.hi, (v) => Insp.native ? Math.round(v) + " cv" : "n/a"],
             ["GC", frames.map((f) => f.gcMs || 0), 4, C.red, (v) => Insp.native ? v.toFixed(2) + " ms" : "n/a"],
             ["HEAP", mem, Math.max(1, ...mem) * 1.2, C.green, (v) => mem.length && mem[mem.length - 1] ? v.toFixed(1) + " MB" : "n/a"]
         ];
@@ -804,10 +853,48 @@
             { label: "Z-ORDER", hint: holo.mode == "depth" ? "PLANES BY\nCOMPOSITION" : "PLANES BY\nTREE DEPTH", color: C.violet, on: holo.mode != "depth", run: () => { holo.mode = holo.mode == "depth" ? "order" : "depth"; } },
             { label: "FIND", hint: "FIND AN ELEMENT\nCTRL+P", run: () => findElement() },
             { label: "CLEAR", hint: "CLEAR THE\nCONSOLE", run: () => { Insp.log = []; scheduleConsole(); } },
-            { label: "RELINK", hint: "CONNECT\nAGAIN", color: C.pink, run: () => connect(Insp.url) }
+            { label: "TARGETS", hint: "FIND THE APPS\nTO INSPECT", color: C.pink, run: () => chooseTarget() }
         ]);
     }
     Insp.openRadial = openRadial;
+
+    /*
+        The applications that can be inspected : the ports that answer /json/list
+        on this machine (9222 to 9240, and the one used now)
+    */
+    function discover() {
+        const ports = new Set();
+        for (let p = 9222; p <= 9240; p++) ports.add(p);
+        const cur = /:(\d+)/.exec(Insp.url);
+        if (cur) ports.add(Number(cur[1]));
+        const one = (port) => new Promise((resolve) => {
+            let h;
+            const timer = setTimeout(() => resolve([]), 1500);
+            const done = (v) => { clearTimeout(timer); resolve(v); };
+            try { h = new HTTP("http://127.0.0.1:" + port + "/json/list"); } catch (e) { return done([]); }
+            h.on("error", () => done([]));
+            h.on("response", (ev) => {
+                let list = ev && ev.data;
+                if (typeof list == "string") { try { list = JSON.parse(list); } catch (e) { list = []; } }
+                done(Array.isArray(list) ? list.filter((t) => t.webSocketDebuggerUrl).map((t) => ({ port, title: t.title || t.description || "application", url: t.url || "" })) : []);
+            });
+            h.request({ method: "GET" });
+        });
+        return Promise.all(Array.from(ports).map(one)).then((r) => r.flat());
+    }
+
+    function chooseTarget() {
+        Insp.link = Insp.link == "LIVE" ? "LIVE" : "SCANNING";
+        discover().then((targets) => {
+            const items = targets.map((t) => ({
+                label: t.title + "   127.0.0.1:" + t.port, group: "Applications with remote debugging",
+                keywords: t.url, onSelect: () => connect("ws://127.0.0.1:" + t.port + "/")
+            }));
+            items.push({ label: "Connect again to " + Insp.url.replace(/^ws:\/\//, ""), group: "Actions", onSelect: () => connect(Insp.url) });
+            UI.command(items, { placeholder: targets.length + " application(s) found : choose one...", emptyText: "Nothing listens on 9222-9240" });
+        });
+    }
+    Insp.discover = discover;
 
     function findElement() {
         const items = [];
@@ -1016,9 +1103,17 @@
         requestAnimationFrame(loop);
         const now = Date.now();
         Insp.stats = stats();
+        /* Insp.profile = true : the time of each panel, printed every 2 seconds */
+        const prof = Insp.profile ? (Insp.prof || (Insp.prof = { n: 0, t: {} })) : null;
         for (const k of ["bg", "top", "tree", "node", "holo", "stream", "console", "telemetry", "events", "store"]) {
             const p = P[k];
+            const t0 = prof ? Date.now() : 0;
             if (p.draw) p.draw(p, now);
+            if (prof) prof.t[k] = (prof.t[k] || 0) + Date.now() - t0;
+        }
+        if (prof && ++prof.n == 240) {
+            console.log("[profile] ms per frame : " + Object.entries(prof.t).map(([k, v]) => k + " " + (v / prof.n).toFixed(2)).join("  "));
+            Insp.prof = null;
         }
         radial.draw(now);
     }
@@ -1042,4 +1137,4 @@
     Insp.setPick = setPick;
     Insp.travel = travel;
     Insp.findElement = findElement;
-}
+})();

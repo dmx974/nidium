@@ -24,7 +24,7 @@
     elementAt(x, y)         the deepest element under a point of the window
 */
 (function() {
-    const VERSION = 15;
+    const VERSION = 16;
     if (globalThis.__nidiumAgent && globalThis.__nidiumAgent.version === VERSION) {
         return "already";
     }
@@ -720,13 +720,27 @@
         rawRAF(frameStep);
     }
 
+    /*
+        The records of nidium : their time (Utils::GetTick(), milliseconds) is
+        brought to the clock of the agent. A record is read after its frame
+        ended, so the smallest difference is the closest to the real one.
+    */
+    let recordOffset = null, prevRecord = null;
     function pullRecords() {
         if (!native || !recording) return;
         let list = [];
         try { list = document.getFrameRecords(lastRecord); } catch (e) { return; }
+        if (!list.length) return;
+        const newest = list[list.length - 1];
+        const end = newest.t + newest.js + newest.layout + newest.layerize + newest.comp + newest.draw + newest.flush + newest.events;
+        const off = pnow() - end;
+        recordOffset = recordOffset === null ? off : Math.min(recordOffset, off);
         for (const r of list) {
             lastRecord = Math.max(lastRecord, r.frame);
             r.native = true;
+            r.t += recordOffset;
+            r.dt = prevRecord ? r.t - prevRecord.t : 0;
+            prevRecord = r;
             r.repaints = frameRepaints;
             r.paint = paintAcc;
             frameRepaints = 0;
@@ -742,6 +756,12 @@
             lastFrame = 0;
             lastStats = document.getFrameStats ? document.getFrameStats() : null;
             if (!native) rawRAF(frameStep);
+            else {
+                try {
+                    const all = document.getFrameRecords(lastRecord);
+                    if (all.length) lastRecord = all[Math.max(0, all.length - 240)].frame - 1;
+                } catch (e) {}
+            }
         }
         recording = !!on;
         return recording;

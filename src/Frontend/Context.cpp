@@ -501,6 +501,32 @@ bool Context::needsFrame()
 */
 #define NIDIUM_MAX_REDRAW_AREAS 8
 
+/* The frames kept by getFrameRecords() */
+#define NIDIUM_FRAME_RECORDS 600
+
+/*
+    The time spent in the slices of the garbage collector, given to the next
+    record of a frame (the slices run from the loop, between the frames)
+*/
+static uint64_t s_GCSliceStart     = 0;
+static uint64_t s_GCNanos          = 0;
+static JS::GCSliceCallback s_PrevGCSlice = nullptr;
+static bool s_GCSliceInstalled           = false;
+
+static void RecordGCSlice(JSContext *cx, JS::GCProgress progress, const JS::GCDescription &desc)
+{
+    if (progress == JS::GC_SLICE_BEGIN) {
+        s_GCSliceStart = Utils::GetTick();
+    } else if (progress == JS::GC_SLICE_END && s_GCSliceStart) {
+        s_GCNanos += Utils::GetTick() - s_GCSliceStart;
+        s_GCSliceStart = 0;
+    }
+
+    if (s_PrevGCSlice) {
+        s_PrevGCSlice(cx, progress, desc);
+    }
+}
+
 bool Context::frame(bool draw)
 {
     /*
@@ -532,13 +558,20 @@ bool Context::frame(bool draw)
     static const bool timing = getenv("NIDIUM_FRAME_TIMING") != nullptr;
     static double timeSums[7];
     static int timeFrames = 0;
-    uint64_t timeMark = timing ? Utils::GetTick() : 0;
+    /* The steps are also kept in the record of the frame (getFrameRecords()) */
+    uint64_t frameStart = Utils::GetTick();
+    uint64_t timeMark   = frameStart;
+    uint64_t pixelsBefore = m_PixelsDrawn;
+    float stepMs[7]     = { 0, 0, 0, 0, 0, 0, 0 };
     auto timeStep = [&](int step) {
+        uint64_t now = Utils::GetTick();
+        double ms    = (now - timeMark) / 1000000.;
+
+        stepMs[step] += static_cast<float>(ms);
         if (timing) {
-            uint64_t now = Utils::GetTick();
-            timeSums[step] += (now - timeMark) / 1000000.;
-            timeMark = now;
+            timeSums[step] += ms;
         }
+        timeMark = now;
     };
 
     /* Call requestAnimationFrame */
@@ -831,6 +864,21 @@ bool Context::frame(bool draw)
         a hidden canvas) costs the layout and this list, not a frame.
     */
     timeStep(3);
+
+    /* The canvases that changed since the last frame drawn (for the record of the frame) */
+    uint32_t changedCount = static_cast<uint32_t>(composition.size());
+
+    if (composition.size() == m_Drawn.size()) {
+        changedCount = 0;
+        for (size_t i = 0; i < composition.size(); i++) {
+            if (!(composition[i] == m_Drawn[i])) {
+                changedCount++;
+            }
+        }
+    }
+
+    std::vector<float> damageRects;
+    bool partialFrame = false;
     SkISize windowSize = rootctx->getSkiaContext()->getCanvas()->getBaseLayerSize();
     bool sameSize = windowSize.width() == m_DrawnWidth && windowSize.height() == m_DrawnHeight;
     bool same     = known && !m_ForceDraw && draw && sameSize && composition == m_Drawn;
@@ -1117,13 +1165,18 @@ bool Context::frame(bool draw)
         if (areas.empty()) {
             compose(rootCanvas, nullptr);
             m_PixelsDrawn += static_cast<uint64_t>(size.width()) * size.height();
+            damageRects = { 0, 0, size.width() / ratio, size.height() / ratio };
         } else {
             for (const SkIRect &area : areas) {
                 compose(rootCanvas, &area);
                 m_PixelsDrawn += static_cast<uint64_t>(area.width()) * area.height();
+                damageRects.insert(damageRects.end(),
+                                   { area.left() / ratio, area.top() / ratio,
+                                     area.width() / ratio, area.height() / ratio });
             }
 
             m_PartialFrameCount++;
+            partialFrame = true;
         }
 
         timeStep(4);
@@ -1219,6 +1272,36 @@ bool Context::frame(bool draw)
     m_InputHandler.clear();
 
     timeStep(6);
+
+    {
+        FrameRecord record;
+        JSContext *cx = m_JS ? m_JS->getJSContext() : nullptr;
+
+        if (cx && !s_GCSliceInstalled) {
+            /* Once : the time of the slices of the collector, from now on */
+            s_PrevGCSlice      = JS::SetGCSliceCallback(cx, RecordGCSlice);
+            s_GCSliceInstalled = true;
+        }
+
+        record.frame = m_FrameCount;
+        record.time  = frameStart / 1000000.;
+        memcpy(record.steps, stepMs, sizeof(stepMs));
+        record.drawn    = drawn;
+        record.partial  = partialFrame;
+        record.pixels   = m_PixelsDrawn - pixelsBefore;
+        record.composed = static_cast<uint32_t>(compList.size());
+        record.changed  = changedCount;
+        record.gcMs     = static_cast<float>(s_GCNanos / 1000000.);
+        s_GCNanos       = 0;
+        record.heap     = cx ? static_cast<double>(JS_GetGCParameter(cx, JSGC_BYTES)) : 0;
+        record.damage   = std::move(damageRects);
+
+        m_FrameRecords.push_back(std::move(record));
+        if (m_FrameRecords.size() > NIDIUM_FRAME_RECORDS) {
+            m_FrameRecords.pop_front();
+        }
+    }
+
     if (timing && ++timeFrames == 120) {
         fprintf(stdout, "[frame] %d frames, ms : js %.2f layout %.2f layerize %.2f composition %.2f "
                         "draw %.2f flush %.2f events %.2f\n",

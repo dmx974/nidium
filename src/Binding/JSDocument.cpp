@@ -351,6 +351,70 @@ JSObject *JSDocument::JS_getFrameStats(JSContext *cx)
     return stats;
 }
 
+/*
+    The records of the last frames (Context::getFrameRecords()), the ones
+    after the frame |since| : [{ frame, t, js, layout, layerize, comp, draw,
+    flush, events, drawn, partial, pixels, composed, changed, gcMs, heap,
+    damage: [x, y, width, height, ...] }]
+*/
+JSObject *JSDocument::JS_getFrameRecords(JSContext *cx, std::optional<double> since)
+{
+    Context *nctx = Context::GetObject<Frontend::Context>(cx);
+    const auto &records = nctx->getFrameRecords();
+    double after = since.value_or(-1);
+    static const char *steps[] = { "js", "layout", "layerize", "comp", "draw", "flush", "events" };
+
+    JS::RootedObject list(cx, JS::NewArrayObject(cx, 0));
+    if (!list) {
+        return nullptr;
+    }
+
+    uint32_t n = 0;
+    for (const Context::FrameRecord &r : records) {
+        if (static_cast<double>(r.frame) <= after) {
+            continue;
+        }
+
+        JS::RootedObject obj(cx, JS_NewPlainObject(cx));
+        JS::RootedObject damage(cx, JS::NewArrayObject(cx, r.damage.size()));
+        if (!obj || !damage) {
+            return nullptr;
+        }
+
+        for (size_t i = 0; i < r.damage.size(); i++) {
+            JS::RootedValue v(cx, JS::NumberValue(r.damage[i]));
+            if (!JS_SetElement(cx, damage, static_cast<uint32_t>(i), v)) {
+                return nullptr;
+            }
+        }
+
+        auto num = [&](const char *name, double value) {
+            JS::RootedValue v(cx, JS::NumberValue(value));
+            return JS_SetProperty(cx, obj, name, v);
+        };
+        auto flag = [&](const char *name, bool value) {
+            JS::RootedValue v(cx, JS::BooleanValue(value));
+            return JS_SetProperty(cx, obj, name, v);
+        };
+        JS::RootedValue damageVal(cx, JS::ObjectValue(*damage));
+        JS::RootedValue objVal(cx, JS::ObjectValue(*obj));
+
+        bool ok = num("frame", static_cast<double>(r.frame)) && num("t", r.time)
+                  && flag("drawn", r.drawn) && flag("partial", r.partial)
+                  && num("pixels", static_cast<double>(r.pixels)) && num("composed", r.composed)
+                  && num("changed", r.changed) && num("gcMs", r.gcMs) && num("heap", r.heap)
+                  && JS_SetProperty(cx, obj, "damage", damageVal);
+        for (int i = 0; ok && i < 7; i++) {
+            ok = num(steps[i], r.steps[i]);
+        }
+        if (!ok || !JS_SetElement(cx, list, n++, objVal)) {
+            return nullptr;
+        }
+    }
+
+    return list;
+}
+
 bool JSDocument::JS_showFPS(JSContext *cx, JS::CallArgs &args)
 {
     bool show         = false;
@@ -511,6 +575,7 @@ JSFunctionSpec *JSDocument::ListMethods()
         CLASSMAPPER_FN(JSDocument, getCanvasByIdx, 1),
         CLASSMAPPER_FN(JSDocument, getScreenData, 0),
         CLASSMAPPER_FN_TYPED(JSDocument, getFrameStats),
+        CLASSMAPPER_FN_TYPED(JSDocument, getFrameRecords),
         CLASSMAPPER_FN(JSDocument, toDataArray, 0),
         CLASSMAPPER_FN(JSDocument, parseNML, 1),
         CLASSMAPPER_FN(JSDocument, addToRootCanvas, 1),

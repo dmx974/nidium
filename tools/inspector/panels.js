@@ -10,7 +10,7 @@
         <ui-insp-props>     sections of key / value rows, the values editable
         <ui-insp-suggest>   the completions of the console
 */
-{
+(function() {
     const MONO = () => UI.theme.fontFamilyMono;
 
     /* {{{ Box model */
@@ -346,4 +346,4 @@
     UI.define("insp-suggest", Suggest);
 
     /* }}} */
-}
+})();

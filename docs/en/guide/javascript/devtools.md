@@ -88,6 +88,41 @@ Whoever can connect to the WebSocket can run any JavaScript in the application, 
 
 Don't distribute an application with `debug="true"`.
 
+## The nidium inspector
+
+`tools/inspector` is a debugger written with nidium itself, for what the DevTools of a browser don't show: the canvases, the frames, the stores. It connects to the same port as DevTools (both can be connected at once):
+
+```sh
+bin\nidium.exe tools\inspector\index.nml
+```
+
+It connects to `ws://127.0.0.1:9223/` (resolved through `/json/list`). A click on the LINK area, or TARGETS in the radial menu, scans the ports 9222 to 9240 and lists the applications to choose from.
+
+The inspector only uses `Runtime.evaluate`: it installs an agent in the application (`tools/inspector/agent.js`, `globalThis.__nidiumAgent`), which answers in JSON and is polled every 50 ms. The agent wraps `console`, the timers, `requestAnimationFrame()`, `requestPaint()`, the `paint()` of the classes that paint in JS, `Canvas.prototype.emit`, `HTTP.prototype.request` and `WebSocket.prototype.send` to see what the application does; `__nidiumAgent.dispose()` puts them back.
+
+The panels:
+
+- **Element tree** and **node**: hovering an element highlights it in the application (margin, padding, content), a click selects it. Its box model, its layout (Yoga) and paint styles, its props and the properties of its canvas are shown; a click on a value edits it live (Up/Down change a number, Shift by 10), "+ add a property" adds a style.
+- **Hologram**: each canvas of the application as a plane in depth, by depth in the tree or by order of composition. Planes flash when their element asks to be painted, the parts of the window the last frame drew are drawn under the stack. Drag to turn it, the wheel to zoom, Shift + wheel to spread the planes, a click selects.
+- **Frame stream**: one bar per frame over the last 4 seconds, the time of each step stacked (JS, layout, layerize, composition, draw, flush, events, and the `paint()` of the elements), with the frames drawn, partly drawn or skipped, the area drawn and the repaints. Hovering a bar gives the details of the frame, a click pauses.
+- **Telemetry**: frames per second, work per frame, share of the frames drawn and of the window drawn again, and graphs of the JS, paint, repaints, damage, canvases changed, garbage collection and size of the heap.
+- **Event stream**: the input (clicks, keys, wheel), the events emitted by the elements, the actions and mutations of the stores, the HTTP requests (a bar from the request to the response) over the last 10 seconds.
+- **Store time travel**: every mutation and action of the stores (`Store.onEvent()`), with the state after each. Dragging the playhead puts the stores back in that state in the application; LIVE goes back to the last one.
+- **Console**: the logs of the application, and a REPL evaluated in it, with previews of the objects (expandable), history and completion (Tab).
+
+Modes, in the top bar or the radial menu (Ctrl+K or a right click): PICK (a click in the application selects the element under it), HEAT (paints over the application the time spent on each element, paint and repaints in ms per second), REC (pauses the recording of the frames). Ctrl+P finds an element by name.
+
+The steps of the frames, the damage and the garbage collection come from `document.getFrameRecords(sinceFrame)`: the records of the last 600 frames that ran, the ones after the frame number `sinceFrame`:
+
+```js
+document.getFrameRecords(last).forEach(r => {
+    // r.frame, r.t (ms), r.js, r.layout, r.layerize, r.comp, r.draw, r.flush, r.events (ms),
+    // r.drawn, r.partial, r.pixels, r.damage ([x, y, width, height, ...] in pixels of the window),
+    // r.composed, r.changed (canvases of the composition, and the ones whose content changed),
+    // r.gcMs (garbage collection since the previous record), r.heap (bytes of the JS heap)
+});
+```
+
 ## Without DevTools
 
 Any client of the [Chrome DevTools Protocol](https://chromedevtools.github.io/devtools-protocol/) can connect: Puppeteer, `chrome-remote-interface`, or a script. They find the address of the WebSocket as they do for Chrome, with the HTTP endpoints of the same port:

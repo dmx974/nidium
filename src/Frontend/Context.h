@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <vector>
+#include <deque>
 #include <unordered_map>
 
 #include <ape_pool.h>
@@ -184,6 +185,36 @@ public:
     }
 
     /*
+        A record of each frame that ran, the last NIDIUM_FRAME_RECORDS ones
+        (document.getFrameRecords(), read by the inspector) : the time of its
+        steps (the ones of NIDIUM_FRAME_TIMING), what it drew and where, the
+        time spent collecting the garbage since the previous one.
+    */
+    struct FrameRecord
+    {
+        uint64_t frame = 0;
+        /* When it started, in milliseconds (Utils::GetTick()) */
+        double time = 0;
+        /* Milliseconds : JS, layout, layerize, composition list, draw, flush, events */
+        float steps[7] = { 0, 0, 0, 0, 0, 0, 0 };
+        bool drawn   = false;
+        bool partial = false;
+        uint64_t pixels = 0;
+        /* The canvases of the composition list, and the ones that changed since the last frame drawn */
+        uint32_t composed = 0;
+        uint32_t changed  = 0;
+        float gcMs  = 0;
+        double heap = 0;
+        /* The parts of the window drawn : x, y, width, height... in pixels of the window */
+        std::vector<float> damage;
+    };
+
+    const std::deque<FrameRecord> &getFrameRecords() const
+    {
+        return m_FrameRecords;
+    }
+
+    /*
         Frames are only drawn when something may have changed.
 
         needsFrame() is asked by the loop at each tick : it's true for a few
@@ -310,6 +341,7 @@ private:
     uint64_t m_PartialFrameCount = 0;
     uint64_t m_PixelsDrawn       = 0;
     uint64_t m_RedrawMismatches  = 0;
+    std::deque<FrameRecord> m_FrameRecords;
     /* NIDIUM_VERIFY_REDRAW : the whole window, drawn to compare */
     sk_sp<SkSurface> m_VerifySurface;
 

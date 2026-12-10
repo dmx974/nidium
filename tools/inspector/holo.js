@@ -11,7 +11,7 @@
     the hovered one is highlighted in the application, a click selects it.
     Drag to turn it, the wheel to zoom, Shift + wheel to spread the planes.
 */
-{
+(function() {
     const { C, clamp, text, hexA } = HUD;
 
     class Holo {
@@ -45,6 +45,13 @@
             let order = 0;
             for (const l of data.layers) l.order = order++;
             this.maxDepth = data.layers.reduce((m, l) => Math.max(m, l.depth), 1);
+        }
+
+        /* The parts of the window the last frame drew : drawn on the base of the stack */
+        damage(rects, now, partial) {
+            this.damageRects = rects;
+            this.damageAt = now;
+            this.damagePartial = partial;
         }
 
         repainted(ids, now) {
@@ -158,8 +165,31 @@
                     text(ctx, l.tag + (l.name ? "#" + l.name : ""), pts[0][0] + 4, pts[0][1] + 8, 10, sel ? C.amber : hov ? C.hi : hexA(C.cyan, 0.55 + 0.3 * op));
                 }
             }
+            this.drawDamage(ctx, P, now);
             ctx.restore();
             this.drawHud(ctx, now);
+        }
+
+        drawDamage(ctx, P, now) {
+            const r = this.damageRects;
+            if (!r || !r.length) return;
+            const a = Math.max(0, 1 - (now - this.damageAt) / 900);
+            if (a <= 0) return;
+            const z = P.z({ depth: 0, order: 0 }) - 30 * this.spread;
+            ctx.lineWidth = 1.2;
+            for (let i = 0; i + 3 < r.length; i += 4) {
+                const pts = [P.at(r[i], r[i + 1], z), P.at(r[i] + r[i + 2], r[i + 1], z), P.at(r[i] + r[i + 2], r[i + 1] + r[i + 3], z), P.at(r[i], r[i + 1] + r[i + 3], z)];
+                ctx.beginPath();
+                ctx.moveTo(pts[0][0], pts[0][1]);
+                for (let k = 1; k < 4; k++) ctx.lineTo(pts[k][0], pts[k][1]);
+                ctx.closePath();
+                ctx.fillStyle = "rgba(255,106,213," + (0.10 * a) + ")";
+                ctx.fill();
+                ctx.strokeStyle = "rgba(255,106,213," + (0.85 * a) + ")";
+                ctx.stroke();
+            }
+            const p0 = P.at(r[0], r[1], z);
+            text(ctx, (this.damagePartial ? "DAMAGE " : "FULL REDRAW ") + Math.round(r.length / 4) + " RECT", p0[0] + 4, p0[1] - 8, 10, "rgba(255,106,213," + a + ")");
         }
 
         drawFloor(ctx, P, now) {
@@ -310,4 +340,4 @@
     }
 
     window.Holo = Holo;
-}
+})();
