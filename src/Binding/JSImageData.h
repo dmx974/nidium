@@ -14,6 +14,8 @@ namespace Binding {
 class JSImageData : public ClassMapper<JSImageData>
 {
 public:
+    /* Small and frequent : not a reason to collect (NidiumJS::maybeGC()) */
+    static constexpr bool kCountedForGC = false;
     static void RegisterObject(JSContext *cx)
     {
         ExposeClass(cx, "ImageData");

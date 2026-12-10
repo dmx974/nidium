@@ -87,6 +87,33 @@
         }, 200);
     }, 3000);
 
+    Tests.register("Profiler - clock of performance.now(), rolling profile", function() {
+        const Profiler = require("Profiler");
+
+        const before = performance.now() * 1000;
+        Assert.equal(Profiler.start(1000, { ring: 0.2 }), true);
+        busy(150);
+        const first = Profiler.take();
+        busy(250);
+        const since = first.timestamps[first.timestamps.length - 1];
+        const second = Profiler.take(since);
+        Assert.equal(Profiler.isRunning(), true, "take() doesn't stop it");
+        const raw = Profiler.stop();
+        const after = performance.now() * 1000;
+
+        Assert.ok(first.startTime >= before - 1000 && first.startTime <= before + 5000,
+                  "startTime on the clock of performance.now(): " + first.startTime + " " + before);
+        Assert.ok(raw.endTime <= after + 1000, "endTime " + raw.endTime + " " + after);
+        Assert.ok(first.samples.length >= 70, "first take: " + first.samples.length);
+        Assert.ok(second.timestamps.every(t => t > since), "only the samples after since");
+        Assert.ok(second.samples.length >= 120, "second take: " + second.samples.length);
+
+        /* Only the last 200 ms are kept */
+        const span = raw.timestamps[raw.timestamps.length - 1] - raw.timestamps[0];
+        Assert.ok(span <= 200000 && raw.samples.length <= 230, "ring of 200 ms: " + span + " µs, " + raw.samples.length);
+        Assert.equal(Profiler.take(), null, "take() once stopped");
+    });
+
     Tests.registerAsync("Profiler - Profiler domain of the DevTools", function(next) {
         let rd;
         try {
@@ -152,6 +179,17 @@
 
                 const again = await call("Profiler.stop");
                 Assert.ok(!!again.error, "stop without start");
+
+                /* The rolling profile of the inspector of nidium */
+                const rolling = await call("Nidium.profilerStart", { interval: 1000, ring: 5 });
+                Assert.ok(!!rolling.result, "rolling: " + JSON.stringify(rolling.error));
+                busy(100);
+                const taken = await call("Nidium.profilerTake", { since: 0 });
+                const tp = taken.result.profile;
+                Assert.ok(tp.nodes.some(n => n.callFrame.functionName == "hot"), "hot in the rolling profile");
+                Assert.equal(tp.samples.length, tp.timeDeltas.length);
+                const end = await call("Profiler.stop");
+                Assert.ok(!!end.result.profile, "Profiler.stop ends it");
 
                 ws.close();
                 next();

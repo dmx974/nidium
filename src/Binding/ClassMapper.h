@@ -116,6 +116,12 @@ template <typename T>
 class ClassMapper
 {
 public:
+    /*
+        The creation of an object of the class makes NidiumJS::maybeGC() collect
+        (it may own memory the engine doesn't see). A class whose objects are
+        small and frequent (events) sets it to false
+    */
+    static constexpr bool kCountedForGC = true;
 
     enum ExposeFlags {
         kEmpty_ExposeFlag           = 0,
@@ -216,6 +222,10 @@ public:
         obj->m_Instance = jsobj;
         obj->m_Cx = cx;
         obj->m_Rooted = false;
+
+        if (T::kCountedForGC) {
+            NidiumLocalContext::Get()->m_NativeObjects++;
+        }
 
         if (JSUtils::GetPrivate(jsobj) == NULL) {
             JSUtils::SetPrivate(jsobj, T::Wrap(obj));

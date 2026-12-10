@@ -28,6 +28,8 @@ namespace Binding {
 class JSPath2D : public ClassMapper<JSPath2D>
 {
 public:
+    /* Small and frequent : not a reason to collect (NidiumJS::maybeGC()) */
+    static constexpr bool kCountedForGC = false;
     JSPath2D() = default;
     explicit JSPath2D(const SkPath &path) : m_Builder(path)
     {

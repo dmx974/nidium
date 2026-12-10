@@ -47,6 +47,7 @@
             if (P.holo && P.holo.sound) P.holo.sound.reset();
             if (P.holo && P.holo.gpu) P.holo.gpu.reset();
             if (P.holo && P.holo.memory) P.holo.memory.reset();
+            if (P.holo && P.holo.profile) P.holo.profile.reset();
         });
         cdp.on("agent-error", (e) => { Insp.link = "AGENT FAILED"; addLog({ level: "error", time: Date.now(), args: [{ type: "error", text: e.error }] }); });
         cdp.on("close", () => { Insp.link = "LOST"; });
@@ -104,6 +105,7 @@
         if (Insp.view == "sound") P.holo.sound.poll(agent);
         if (Insp.view == "gpu" && viewTick % 3 == 0) P.holo.gpu.poll(agent);
         if (Insp.view == "memory" && viewTick % 5 == 0) P.holo.memory.poll(agent);
+        if (Insp.view == "profile" && viewTick % 3 == 0) P.holo.profile.poll(Insp.cdp);
     }, 100);
 
     /* The layers (the hologram), the selected node, the memory : slower */
@@ -992,7 +994,10 @@
             const m = P.holo && P.holo.memory && P.holo.memory.info;
             return m ? m.canvases.length + " CANVASES" : "";
         } },
-        { key: "profile", label: "PROFILER", title: "PROFILER // JS SAMPLES", tag: () => "" }
+        { key: "profile", label: "PROFILER", title: "PROFILER // MAIN THREAD", tag: () => {
+            const pv = P.holo && P.holo.profile;
+            return !pv ? "" : pv.running ? "SAMPLING  " + pv.nodes.size + " NODES" : pv.enabled ? "" : "STOPPED";
+        } }
     ];
     Insp.view = "holo";
 
@@ -1019,7 +1024,7 @@
             if (view.key == "sound") p.sound.draw(now, targetNow());
             else if (view.key == "gpu") p.gpu.draw(now, targetNow(), Insp.frames);
             else if (view.key == "memory") p.memory.draw(now, targetNow(), Insp.frames);
-            else text(p.ctx, "COMING", p.w / 2, p.h / 2, 13, C.dim, "center");
+            else if (view.key == "profile") p.profile.draw(now, targetNow(), Insp.frames);
         }
         /* The tabs, after the title */
         const ctx = p.ctx;
@@ -1049,6 +1054,7 @@
         if (Insp.view == "sound") return p.sound.mouse(type, x, y, e);
         if (Insp.view == "gpu") return p.gpu.mouse(type, x, y, e);
         if (Insp.view == "memory") return p.memory.mouse(type, x, y, e);
+        if (Insp.view == "profile") return p.profile.mouse(type, x, y, e);
         return true;
     }
 
@@ -1068,6 +1074,8 @@
         P.holo.memory = new MemoryView(P.holo);
         P.holo.memory.onPick = (id) => selectElement(id);
         P.holo.memory.onHover = (id) => highlight(id);
+        P.holo.profile = new ProfileView(P.holo);
+        P.holo.profile.onFrame = (f) => openXRay(f);
         P.holo.draw = drawCenter;
         P.holo.mouse = mouseCenter;
         P.holo.xray.onClose = () => { setPaused(false); };
@@ -1239,6 +1247,7 @@
         hc.on("scroll", (e) => {
             const dy = e.relY !== undefined ? e.relY : e.deltaY || 0;
             if (dy && Insp.view == "memory" && !P.holo.xray.open) P.holo.memory.mouse("wheel", 0, 0, { deltaY: dy });
+            else if (dy && Insp.view == "profile" && !P.holo.xray.open) P.holo.profile.mouse("wheel", 0, 0, { deltaY: dy });
             else if (dy) P.holo.holo.mouse("wheel", 0, 0, { deltaY: dy, shiftKey: Insp.shift });
             hc.scrollTop = 0;
         });

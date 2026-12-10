@@ -31,13 +31,14 @@ Windows doesn't wake a thread up more often than every 0.5 ms: a shorter interva
     NO_Sees,
     NO_Examples,
     IS_Static, IS_Public, IS_Fast,
-    [ParamDoc("interval", "The time between two samples, in microseconds (100 to 1 000 000)", "integer", 1000, IS_Optional)],
+    [ParamDoc("interval", "The time between two samples, in microseconds (100 to 1 000 000)", "integer", 1000, IS_Optional),
+     ParamDoc("options", "`ring`: keep only the samples of the last `ring` seconds (0 to 3600, 0 keeps all of them), for a profile that runs all the time and is read with `take()`", ObjectDoc([("ring", "The seconds of samples kept", "number")]), NO_Default, IS_Optional)],
     ReturnDoc("`false` if a profile is already being recorded", "boolean")
 )
 
 FunctionDoc("Profiler.stop", """Stops recording and gives what was recorded.
 
-The times are in microseconds, the lines and the columns count from 1. `frames` are the places the samples saw (where each function was when it was sampled, not where it starts); the frames 0 to 3 are `(root)`, `(program)`, `(idle)` and `(garbage collector)`. The stacks are a tree of nodes: `parents[node]` is the parent of a node (-1 for the root, the node 0) and `nodeFrames[node]` its frame. Each sample is a node, at the time of the same index in `timestamps`.""",
+The times are in microseconds, on the clock of `performance.now()` (its milliseconds times 1000), the lines and the columns count from 1. `frames` are the places the samples saw (where each function was when it was sampled, not where it starts); the frames 0 to 3 are `(root)`, `(program)`, `(idle)` and `(garbage collector)`. The stacks are a tree of nodes: `parents[node]` is the parent of a node (-1 for the root, the node 0) and `nodeFrames[node]` its frame. Each sample is a node, at the time of the same index in `timestamps`.""",
     NO_Sees,
     NO_Examples,
     IS_Static, IS_Public, IS_Fast,
@@ -52,6 +53,16 @@ The times are in microseconds, the lines and the columns count from 1. `frames` 
         ("samples", "The node of each sample", "Array"),
         ("timestamps", "The time of each sample", "Array")
     ]), nullable=True)
+)
+
+FunctionDoc("Profiler.take", """Gives what was recorded, without stopping: the samples after `since` (all the ones kept if it's not given), in the format of `stop()`.
+
+`frames`, `parents` and `nodeFrames` are the ones of the whole recording: a frame or a node has the same number in every profile it gives, the samples kept or not.""",
+    NO_Sees,
+    NO_Examples,
+    IS_Static, IS_Public, IS_Fast,
+    [ParamDoc("since", "A time (the `endTime` of the previous one, for instance), in microseconds", "integer", NO_Default, IS_Optional)],
+    ReturnDoc("The profile, or `null` if nothing is being recorded", "Object", nullable=True)
 )
 
 FunctionDoc("Profiler.isRunning", """Tells whether a profile is being recorded.""",

@@ -103,8 +103,6 @@ struct Session
     std::vector<int> parents;
     std::vector<int> nodeFrames;
     std::unordered_map<uint64_t, int> nodeIds;
-
-    JS::GCSliceCallback previousSliceCallback = nullptr;
 };
 
 Session *g_Session = nullptr;
@@ -121,6 +119,13 @@ void AddSample(Session *s, int node, int64_t time)
 }
 /* The context that has the interrupt callback (it can't be removed) */
 JSContext *g_CallbackCx = nullptr;
+/*
+    SliceCallback() is in the chain of the GC slice callbacks of the main
+    context while a session runs, and after it when another callback was
+    chained over it (it then only forwards)
+*/
+bool g_SliceInstalled                   = false;
+JS::GCSliceCallback g_PrevSliceCallback = nullptr;
 
 int NodeFor(Session *s, int parent, int frame)
 {
@@ -253,18 +258,16 @@ bool InterruptCallback(JSContext *cx)
 void SliceCallback(JSContext *cx, JS::GCProgress progress, const JS::GCDescription &desc)
 {
     Session *s = g_Session;
-    if (!s) {
-        return;
+    if (s) {
+        if (progress == JS::GC_SLICE_BEGIN) {
+            s->inGC.store(true);
+        } else if (progress == JS::GC_SLICE_END) {
+            s->inGC.store(false);
+        }
     }
 
-    if (progress == JS::GC_SLICE_BEGIN) {
-        s->inGC.store(true);
-    } else if (progress == JS::GC_SLICE_END) {
-        s->inGC.store(false);
-    }
-
-    if (s->previousSliceCallback) {
-        s->previousSliceCallback(cx, progress, desc);
+    if (g_PrevSliceCallback) {
+        g_PrevSliceCallback(cx, progress, desc);
     }
 }
 
@@ -352,7 +355,20 @@ Session *EndSession()
     if (s->thread.joinable()) {
         s->thread.join();
     }
-    JS::SetGCSliceCallback(s->cx, s->previousSliceCallback);
+
+    /*
+        Another callback chained over this one (the frame records install theirs
+        at the first frame) : this one stays in the chain, and only forwards
+    */
+    if (g_SliceInstalled) {
+        JS::GCSliceCallback current = JS::SetGCSliceCallback(s->cx, g_PrevSliceCallback);
+        if (current != SliceCallback) {
+            JS::SetGCSliceCallback(s->cx, current);
+        } else {
+            g_SliceInstalled    = false;
+            g_PrevSliceCallback = nullptr;
+        }
+    }
     g_Session = nullptr;
 
     return s;
@@ -523,7 +539,10 @@ bool JSProfiler::JSStatic_start(JSContext *cx, JS::CallArgs &args)
         }
     }
 
-    s->previousSliceCallback = JS::SetGCSliceCallback(cx, SliceCallback);
+    if (!g_SliceInstalled) {
+        g_PrevSliceCallback = JS::SetGCSliceCallback(cx, SliceCallback);
+        g_SliceInstalled    = true;
+    }
     s->running.store(true);
     g_Session = s;
     s->thread = std::thread(SamplerThread, s);
@@ -612,7 +631,9 @@ bool JSProfiler::JSStatic_isRunning(JSContext *cx, JS::CallArgs &args)
 void JSProfiler::Shutdown()
 {
     delete EndSession();
-    g_CallbackCx = nullptr;
+    g_CallbackCx        = nullptr;
+    g_SliceInstalled    = false;
+    g_PrevSliceCallback = nullptr;
     s_MainCx.store(nullptr);
     s_InJS.store(false);
 }

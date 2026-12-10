@@ -883,6 +883,24 @@ static void PrintStack(CONTEXT *ctx, const char *reason)
         STACKFRAME64 frame = {};
         CONTEXT copy       = *ctx;
 
+        /*
+            A call through a null (or wild) pointer : the address isn't in any
+            module, so StackWalk64() finds no frame. The call pushed the return
+            address : the walk starts from the caller.
+        */
+        if (copy.Rip == 0 || SymGetModuleBase64(process, copy.Rip) == 0) {
+            DWORD64 ret = 0;
+            SIZE_T read = 0;
+            if (ReadProcessMemory(process, reinterpret_cast<void *>(copy.Rsp), &ret,
+                                  sizeof(ret), &read)
+                && read == sizeof(ret) && ret != 0) {
+                fprintf(stderr, "  (no code at 0x%llx : called by the first frame below)\n",
+                        static_cast<unsigned long long>(copy.Rip));
+                copy.Rip = ret;
+                copy.Rsp += 8;
+            }
+        }
+
         frame.AddrPC.Offset    = copy.Rip;
         frame.AddrPC.Mode      = AddrModeFlat;
         frame.AddrFrame.Offset = copy.Rbp;
@@ -976,6 +994,19 @@ static struct CrashHandler
         _set_purecall_handler(OnPureCall);
         // No dialog box : the message goes to stderr
         _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+
+        /* To test the handler : NIDIUM_CRASH_TEST=null-call calls a null function at startup */
+        const char *test = getenv("NIDIUM_CRASH_TEST");
+        if (test && strcmp(test, "null-call") == 0) {
+            CallNullForTest();
+        }
+    }
+
+    /* Not inlined : it is the caller that the stack must show */
+    static __declspec(noinline) void CallNullForTest()
+    {
+        void (*volatile fn)() = nullptr;
+        fn();
     }
 } g_CrashHandler;
 // }}}

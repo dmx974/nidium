@@ -8,6 +8,8 @@
 
 /* Time between two collections started by NidiumJS::maybeGC() */
 #define NIDIUM_GC_PERIOD_MS 3000
+/* The growth of the heap that is worth a collection (or 10 % of it) */
+#define NIDIUM_GC_GROWTH_BYTES (1024 * 1024)
 /* Time given to each slice of a collection */
 #define NIDIUM_GC_SLICE_MS 2
 /* A collection that also compacts the heap runs after this idle time */
@@ -186,6 +188,10 @@ private:
     /* State of the last collection asked by maybeGC() */
     uint64_t m_GCEntryCount = 0;
     uint64_t m_GCTime       = 0;
+    /* What existed after the last major collection (whoever started it) */
+    uint32_t m_GCMajorNumber   = 0;
+    uint64_t m_GCHeapBytes     = 0;
+    uint64_t m_GCNativeObjects = 0;
     /* The heap was compacted since the last time some JS ran */
     bool m_GCShrunk         = true;
     Core::Context *m_Context;

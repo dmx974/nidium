@@ -100,6 +100,13 @@ struct NidiumLocalContext {
     static NidiumLocalContext *Get();
     static void Init();
 
+    /*
+        Native objects given to the JS of this thread (ClassMapper). They may
+        own memory the engine doesn't know of : NidiumJS::maybeGC() collects
+        when some were created since the last collection.
+    */
+    uint64_t m_NativeObjects = 0;
+
     static void InitJSThread(JSContext *cx);
 
     /*

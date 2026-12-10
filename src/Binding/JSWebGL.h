@@ -554,6 +554,8 @@ private:
 class JSWebGLActiveInfo : public ClassMapper<JSWebGLActiveInfo>
 {
 public:
+    /* Small and frequent : not a reason to collect (NidiumJS::maybeGC()) */
+    static constexpr bool kCountedForGC = false;
     JSObject *createObject(JSContext *cx, GLint csize, GLenum ctype, const char *cname);
     static void RegisterObject(JSContext *cx) {
         JSWebGLActiveInfo::ExposeClass<0>(cx, "WebGLActiveInfo");
@@ -564,6 +566,8 @@ public:
 class JSWebGLUniformLocation : public ClassMapper<JSWebGLUniformLocation>
 {
 public:
+    /* Small and frequent : not a reason to collect (NidiumJS::maybeGC()) */
+    static constexpr bool kCountedForGC = false;
     JSWebGLUniformLocation(GLint location) :
         m_Location(location) {};
 

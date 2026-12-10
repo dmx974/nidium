@@ -42,6 +42,8 @@ struct JSEventListener
 class JSEvent : public ClassMapper<JSEvent>
 {
 public:
+    /* Small and frequent : not a reason to collect (NidiumJS::maybeGC()) */
+    static constexpr bool kCountedForGC = false;
     static void RegisterObject(JSContext *cx);
     static JSFunctionSpec *ListMethods();
 protected:

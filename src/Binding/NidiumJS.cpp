@@ -6,6 +6,8 @@
 #include "Core/Utils.h"
 #include "Binding/NidiumJS.h"
 
+#include <algorithm>
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdarg.h>
@@ -118,8 +120,11 @@ void NidiumJS::gc()
     The objects of nidium own things the engine knows nothing about (surfaces
     on the GPU, sockets, files...) : they are only released by a collection,
     which the engine wouldn't start before the JS heap itself grows a lot.
-    So one is started regularly, unless no JS code ran since the last one : an
-    idle application has nothing new to collect.
+    So one is started every NIDIUM_GC_PERIOD_MS when some JS code ran since
+    the last one and it may have left garbage : native objects were created
+    (NidiumLocalContext::m_NativeObjects), or the heap grew by
+    NIDIUM_GC_GROWTH_BYTES or 10 %. An idle application, or one that runs JS
+    without allocating (an animation), has nothing new to collect.
 
     Collections are incremental : each call runs a slice of at most
     NIDIUM_GC_SLICE_MS, whoever started the collection (the engine does when
@@ -149,10 +154,28 @@ bool NidiumJS::maybeGC()
 
     uint64_t entryCount = JSAutoEntry::Count();
     uint64_t now        = Core::Utils::GetTick(true);
+    uint64_t natives    = NidiumLocalContext::Get()->m_NativeObjects;
+    uint64_t heapBytes  = JS_GetGCParameter(m_Cx, JSGC_BYTES);
     JS::GCOptions options;
+
+    /* A major collection ended (this one's, or the engine's) : what is left is live */
+    uint32_t majorNumber = JS_GetGCParameter(m_Cx, JSGC_MAJOR_GC_NUMBER);
+    if (majorNumber != m_GCMajorNumber) {
+        m_GCMajorNumber   = majorNumber;
+        m_GCHeapBytes     = heapBytes;
+        m_GCNativeObjects = natives;
+    }
 
     if (entryCount != m_GCEntryCount) {
         if (now - m_GCTime < NIDIUM_GC_PERIOD_MS) {
+            return false;
+        }
+
+        uint64_t growth = std::max<uint64_t>(NIDIUM_GC_GROWTH_BYTES, m_GCHeapBytes / 10);
+        if (natives == m_GCNativeObjects && heapBytes < m_GCHeapBytes + growth) {
+            /* Nothing new to collect : asked again in a period */
+            m_GCTime       = now;
+            m_GCEntryCount = entryCount;
             return false;
         }
 

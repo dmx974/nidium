@@ -535,9 +535,24 @@
     */
     let spanList = [], spanDepth = 0, spanOn = false;
     const whereOf = new WeakMap();
-    function caller() {
+    /*
+        Where a callback was given : an Error made then (the stack is taken at
+        once, cheap), turned into text only when the x-ray asks for the spans
+        (formatting a stack costs ~10 µs, for each requestAnimationFrame()).
+    */
+    const whereText = new WeakMap();
+    function where(err) {
+        if (!err || typeof err == "string") return err || "";
+        let s = whereText.get(err);
+        if (s === undefined) {
+            s = caller(err);
+            whereText.set(err, s);
+        }
+        return s;
+    }
+    function caller(err) {
         let st = "";
-        try { st = new Error().stack || ""; } catch (e) {}
+        try { st = err.stack || ""; } catch (e) {}
         /* The first frame that isn't the agent (evaluated by RemoteDebug) */
         const line = st.split("\n").find((l) => l.trim() && !/RemoteDebug\.js line \d+ > eval/.test(l)) || "";
         const m = /^(.*)@(.*):(\d+):\d+$/.exec(line.trim());
@@ -546,7 +561,7 @@
         return (m[1] ? m[1].replace(/^.*\//, "") + " " : "") + file + ":" + m[3];
     }
     function noteWhere(fn) {
-        if (spanOn && typeof fn == "function" && !whereOf.has(fn)) whereOf.set(fn, caller());
+        if (spanOn && typeof fn == "function" && !whereOf.has(fn)) whereOf.set(fn, new Error());
     }
     function span(kind, name, where, id, fn, self, args) {
         if (!spanOn) return fn.apply(self, args);
@@ -564,7 +579,9 @@
         let i = 0;
         while (i < spanList.length && spanList[i][3] < limit) i++;
         if (i) spanList.splice(0, i);
-        return spanList.filter((s) => s[3] + s[4] >= a && s[3] <= b);
+        const list = spanList.filter((s) => s[3] + s[4] >= a && s[3] <= b);
+        for (const s of list) if (typeof s[2] != "string") s[2] = where(s[2]);
+        return list;
     }
 
     /*
