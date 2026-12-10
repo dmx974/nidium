@@ -146,6 +146,12 @@ class UIInterface
 public:
     friend class SystemMenu;
 
+    /*
+        The modifier keys held now (InputEvent::kKeyModifier_*), given to the
+        mouse events as shiftKey, ctrlKey, altKey and metaKey
+    */
+    static int GetKeyModifiers();
+
     enum CURSOR_TYPE
     {
         ARROW,

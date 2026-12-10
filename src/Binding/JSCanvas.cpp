@@ -14,6 +14,7 @@
 #include "Graphics/SkiaContext.h"
 #include "Graphics/Canvas3DContext.h"
 #include "Graphics/CanvasHandler.h"
+#include "Interface/UIInterface.h"
 #include "Graphics/YogaEnums.h"
 #include "Binding/JSCanvas2DContext.h"
 #include "Binding/JSWebGL.h"
@@ -1848,6 +1849,13 @@ void JSCanvas::onMessage(const SharedMessages::Message &msg)
             obj.set("clientY", msg.m_Args[3].toInt());
             obj.set("layerX", msg.m_Args[6].toInt());
             obj.set("layerY", msg.m_Args[7].toInt());
+
+            int mod = UIInterface::GetKeyModifiers();
+            obj.set("shiftKey", !!(mod & InputEvent::kKeyModifier_Shift));
+            obj.set("ctrlKey", !!(mod & InputEvent::kKeyModifier_Control));
+            obj.set("altKey", !!(mod & InputEvent::kKeyModifier_Alt));
+            obj.set("metaKey", !!(mod & InputEvent::kKeyModifier_Meta));
+
             JS::RootedObject self(m_Cx, this->getJSObject());
 
             int evtype = (InputEvent::Type)msg.m_Args[1].toInt();

@@ -347,7 +347,9 @@ public:
     void set(const char *name, bool value)
     {
         JS::RootedObject obj(m_Cx, m_Obj);
-        NIDIUM_JSOBJ_SET_PROP(obj, name, value);
+        /* A plain bool would be converted to a number by JS_DefineProperty() */
+        JS::RootedValue boolValue(m_Cx, JS::BooleanValue(value));
+        NIDIUM_JSOBJ_SET_PROP(obj, name, boolValue);
     }
 
     JSObject *obj() const

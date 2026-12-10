@@ -32,7 +32,11 @@ Tests.registerAsync("Mouse simulated click reaches the canvas under it", functio
     var root = document.canvas;
     var a = MouseCanvas(root, 20, 20, 60, 60);
     var got = [];
-    a.on("mousedown", function(e) { got.push(["down", e.layerX, e.layerY]); });
+    var mods = null;
+    a.on("mousedown", function(e) {
+        got.push(["down", e.layerX, e.layerY]);
+        mods = [typeof e.shiftKey, typeof e.ctrlKey, typeof e.altKey, typeof e.metaKey].join();
+    });
     a.on("mouseup", function() { got.push(["up"]); });
 
     MouseSteps([
@@ -40,6 +44,7 @@ Tests.registerAsync("Mouse simulated click reaches the canvas under it", functio
         function() { window.simulateMouse("click", 200, 200); }
     ], function() {
         Assert.equal(JSON.stringify(got), JSON.stringify([["down", 10, 20], ["up"]]), "events of the canvas");
+        Assert.equal(mods, "boolean,boolean,boolean,boolean", "modifier keys of the event");
         Assert.strictEqual(window.simulateMouse("nope", 0, 0), false, "unknown type");
         a.removeFromParent();
         next();

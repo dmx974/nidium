@@ -61,6 +61,27 @@ UIInterface::UIInterface()
     this->setSignalHandler();
 }
 
+int UIInterface::GetKeyModifiers()
+{
+    SDL_Keymod state = SDL_GetModState();
+    int mod          = 0;
+
+    if (state & SDL_KMOD_SHIFT) {
+        mod |= InputEvent::kKeyModifier_Shift;
+    }
+    if (state & SDL_KMOD_ALT) {
+        mod |= InputEvent::kKeyModifier_Alt;
+    }
+    if (state & SDL_KMOD_CTRL) {
+        mod |= InputEvent::kKeyModifier_Control;
+    }
+    if (state & SDL_KMOD_GUI) {
+        mod |= InputEvent::kKeyModifier_Meta;
+    }
+
+    return mod;
+}
+
 void UIInterface::setGLContextAttribute()
 {
     SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
