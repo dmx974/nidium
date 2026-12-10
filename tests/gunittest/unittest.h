@@ -8,8 +8,9 @@
 
 #include <gtest/gtest.h>
 
-extern int ape_running;
-extern unsigned long _ape_seed;
+extern "C" int ape_running;
+/* Used by libapenetwork (C) */
+extern "C" unsigned long _ape_seed;
 
 #define NIDIUMJS_FIXTURE(name) \
 class  name: public ::testing::Test {\

@@ -55,6 +55,22 @@ typedef unsigned short mode_t;
 #define S_ISREG(m) (((m) & _S_IFMT) == _S_IFREG)
 #endif
 
+/* Modes : only the ones of the user mean something (read-only or not) */
+#ifndef S_IRUSR
+#define S_IRUSR _S_IREAD
+#define S_IWUSR _S_IWRITE
+#define S_IXUSR _S_IEXEC
+#define S_IRWXU (S_IRUSR | S_IWUSR | S_IXUSR)
+#define S_IRGRP 0
+#define S_IWGRP 0
+#define S_IXGRP 0
+#define S_IRWXG 0
+#define S_IROTH 0
+#define S_IWOTH 0
+#define S_IXOTH 0
+#define S_IRWXO 0
+#endif
+
 /* mkdir() of the CRT has no mode */
 #define mkdir(path, mode) _mkdir(path)
 

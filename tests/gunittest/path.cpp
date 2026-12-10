@@ -5,7 +5,6 @@
 */
 #include <stdlib.h>
 #include <string.h>
-#include <libgen.h>
 #include <errno.h>
 
 #include <gtest/gtest.h>
@@ -17,10 +16,22 @@
 
 #ifdef __APPLE__
 #define TEST_DIR "/private/tmp/"
+#define TEST_DIR_NAME "private/tmp/"
 #define TEST_DIR_DEPTH "../../"
+#elif defined(_WIN32)
+// /tmp is the directory of the current drive
+#define TEST_ROOT "C:/"
+#define TEST_DIR "C:/tmp/"
+#define TEST_DIR_NAME "tmp/"
+#define TEST_DIR_DEPTH "../"
 #else
 #define TEST_DIR "/tmp/"
+#define TEST_DIR_NAME "tmp/"
 #define TEST_DIR_DEPTH "../"
+#endif
+
+#ifndef TEST_ROOT
+#define TEST_ROOT "/"
 #endif
 
 #define TEST_DIR_OUTSIDE "/foo/bar/"
@@ -200,7 +211,7 @@ TEST(Path, SanitizeAbsoluteInvalid)
 TEST(Path, SanitizeAbsolute)
 {
     // Path is : /tmp/../tmp/file 
-    char *sanitized = Path::Sanitize(TEST_DIR TEST_DIR_DEPTH TEST_DIR TEST_FILE);
+    char *sanitized = Path::Sanitize(TEST_DIR TEST_DIR_DEPTH TEST_DIR_NAME TEST_FILE);
 
     ASSERT_STREQ(TEST_DIR TEST_FILE, sanitized);
 
@@ -229,7 +240,9 @@ TEST(Path, InvalidAbsoluteFileNoChroot)
 
 TEST(Path, AbsoluteFileNoChroot)
 {
-    int fd = open(TEST_ABS_FILE, O_RDWR | O_CREAT, S_IRUSR | S_IRGRP | S_IROTH);
+    // Writable : Windows doesn't remove a read-only file
+    int fd = open(TEST_ABS_FILE, O_RDWR | O_CREAT, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
+    ASSERT_NE(fd, -1);
     close(fd);
 
     Path path(TEST_ABS_FILE, false, false);
@@ -250,7 +263,9 @@ TEST(Path, InvalidRelativeFileNoChroot)
 
 TEST(Path, RelativeFileNoChroot)
 {
-    int fd = open(TEST_REL_FILE, O_RDWR | O_CREAT, S_IRUSR | S_IRGRP | S_IROTH);
+    // Writable : Windows doesn't remove a read-only file
+    int fd = open(TEST_REL_FILE, O_RDWR | O_CREAT, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
+    ASSERT_NE(fd, -1);
     char testFilePath [PATH_MAX];
     char *testDirPath = nullptr;
 
@@ -264,18 +279,14 @@ TEST(Path, RelativeFileNoChroot)
 
     unlink(TEST_REL_FILE);
 
-    char *tmp = dirname(strdup(testFilePath));
-    int len = strlen(tmp);
-
-    testDirPath = (char *)malloc((len + 2) * sizeof(char));
-    strcpy(testDirPath, tmp);
-    testDirPath[len] = '/';
-    testDirPath[len + 1] = '\0';
+    // The directory, with its final slash
+    testDirPath = strdup(testFilePath);
+    strrchr(testDirPath, '/')[1] = '\0';
 
     ASSERT_STREQ(testDirPath, path.dir());
     ASSERT_STREQ(testFilePath, path.path());
 
-    free(tmp);
+    free(testDirPath);
 }
 
 TEST(Path, HttpNoChroot)
@@ -343,8 +354,8 @@ TEST(Path, RelativeFileOutChrootAllowAll)
 {
     Path path(TEST_REL_OUTSIDE_FILE, true, false);
 
-    ASSERT_STREQ("/", path.dir());
-    ASSERT_STREQ("/" TEST_FILE, path.path());
+    ASSERT_STREQ(TEST_ROOT, path.dir());
+    ASSERT_STREQ(TEST_ROOT TEST_FILE, path.path());
 }
 // }}}
 
@@ -451,10 +462,11 @@ TEST(Path, SanitizePrefixFile)
 
 TEST(Path, SanitizePrefixDir)
 {
-    Path path("nvfs://" TEST_DIR);
+    // A path of the NFS, not of the disk : no drive on Windows
+    Path path("nvfs:///" TEST_DIR_NAME);
 
-    ASSERT_STREQ("nvfs:/" TEST_DIR, path.path());
-    ASSERT_STREQ("nvfs:/" TEST_DIR, path.dir());
+    ASSERT_STREQ("nvfs://" TEST_DIR_NAME, path.path());
+    ASSERT_STREQ("nvfs://" TEST_DIR_NAME, path.dir());
 }
 
 TEST(Path, SanitizePrefixUser)

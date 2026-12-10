@@ -12,8 +12,20 @@
 #include "Interface/UIInterface.h"
 #include <ape_log.h>
 
-#define __FILENAME__ \
-    (strrchr(__FILE__, '/') ? strrchr(__FILE__, '/') + 1 : __FILE__)
+/* The name of a file without its directory, '\\' being a separator on Windows */
+static inline const char *nidium_filename(const char *path)
+{
+    const char *name = path;
+
+    for (const char *c = path; *c; c++) {
+        if (*c == '/' || *c == '\\') {
+            name = c + 1;
+        }
+    }
+
+    return name;
+}
+#define __FILENAME__ nidium_filename(__FILE__)
 
 #define NDM_LOG_ERROR    APE_LOG_ERROR
 #define NDM_LOG_WARN     APE_LOG_WARN
