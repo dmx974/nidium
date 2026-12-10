@@ -9,6 +9,8 @@
  *   --view=yaw,pitch,distance    the camera
  *   --stats            a line per second: frames, audio thread, reports
  *   --js-analysis      the transforms of the analysis in JS, not on the GPU
+ *   --block=256        the block of the audio context (128)
+ *   --midi=<n|name>    the MIDI input (the first one), --no-midi, --midi-delay=<ms> (what nidium waits before a key plays)
  *   --file=<wav>       a WAV file of the directory of the demo, as a fourth sound to resynthesise
  *   --notes=45,52,57   keys held from the start; --draw: the drawing mode; --edit=4:-18:0,9:10:60: partials edited
  *   --selftest         see selftest.js
@@ -65,7 +67,8 @@ window.addEventListener("ready", () => {
     if (cam.length >= 3) Object.assign(view.goal, { yaw: cam[0], pitch: cam[1], dist: cam[2] }), Object.assign(view.cam, view.goal);
 
     /* ------------------------------------------------------------------------------------------- The engine */
-    Spectral.boot({ offline: has("offline") });
+    Spectral.boot({ offline: has("offline"), block: parseInt(arg("block", "0")) || undefined, midi: has("no-midi") ? false : arg("midi", "") ? (/^\d+$/.test(arg("midi", "")) ? +arg("midi", "") : arg("midi", "")) : has("selftest") ? "virtual" : undefined,
+        midiDelay: arg("midi-delay", "") ? parseFloat(arg("midi-delay", "")) / 1000 : undefined });
     view.rowRate = Spectral.sampleRate / (Spectral.hop * Math.max(1, Math.round(512 / Spectral.hop)));
     const rows = [];
     let lastReport = 0, latest = null;
@@ -78,7 +81,8 @@ window.addEventListener("ready", () => {
         wake();
     });
     console.log("[spectral] " + (Spectral.live ? "audio thread, " + Spectral.block + " frames at " + Spectral.sampleRate + " Hz, latency " + Spectral.latency().total.toFixed(1) + " ms (output " +
-        Spectral.latency().output.toFixed(1) + ")" : "no audio device: the engine runs on the main thread"));
+        Spectral.latency().output.toFixed(1) + ")" + (Spectral.output ? ", output " + JSON.stringify(Spectral.output) : "") + (Spectral.midi ? ", MIDI input: " + Spectral.midiName : "") :
+        "no audio device: the engine runs on the main thread"));
 
     // The sounds that can be resynthesised: computed and analysed when they are first asked for
     const sounds = {}, names = SpectralAnalysis.names.slice();
@@ -165,6 +169,7 @@ window.addEventListener("ready", () => {
     ui.hold.on("toggle", (e) => { if (!e.on) { for (const n of latched) { Spectral.noteOff(n); ui.keys.show(n, false); } latched.clear(); } });
     Spectral.on("note", (e) => {
         if (fromKeys) return;
+        if (e.midi && e.on) App.emit("touch", { what: "midi" });
         if (e.note < 0) { for (let n = 0; n < 128; n++) ui.keys.show(n, false); return; }
         const wait = e.at !== undefined ? Math.max(0, (e.at - Spectral.time()) * 1000) : 0;
         if (wait > 15) setTimeout(() => ui.keys.show(e.note, e.on, e.vel), wait); else ui.keys.show(e.note, e.on, e.vel);

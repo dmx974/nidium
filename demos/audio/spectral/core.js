@@ -152,6 +152,7 @@ function SpectralCore(sampleRate, options) {
     const CURVE = 256, curve = new Float32Array(CURVE).fill(FLOOR), LN20 = Math.log(20), CURVEK = (CURVE - 1) / Math.log(1000);
     // Sound: the frames of an analysed sound: { frames, bins, lnA, lnF, lnE, ph, peak, rate (frames per second), root }
     const sounds = [null, null];
+    let incoming = null;
     // (a sound is played 12 dB above what it was: a key then gives about the level of the other sources)
     const SOUND = 4, SOUNDLN = Math.log(SOUND);
 
@@ -309,7 +310,34 @@ function SpectralCore(sampleRate, options) {
     function soundAlone() {
         return sounds[0] !== null && ((Math.round(P.srcA) == 3 && P.morph <= 0) || (Math.round(P.srcB) == 3 && P.morph >= 1) || (Math.round(P.srcA) == 3 && Math.round(P.srcB) == 3));
     }
-    function noteOn(note, vel, id) {
+    /*
+     * The attack. A partial that starts in a frame rises with the windows that overlap: 8 ms to be all there, half
+     * of it after 4. So for its first three frames (the ones that windows from before the key would have reached) a
+     * voice also gets its partials computed as plain sines, times what is missing: the level the attack asks for at
+     * each sample, less what the frames give. A key then sounds at its sample, not at its frame, with an attack of
+     * 0 as with a longer one. TRANS partials at most per frame get it, the first ones of each voice that starts.
+     */
+    const TRANS = options.transient === undefined ? 2048 : options.transient | 0, TL = 3 * H;
+    const WIN = new Float32Array(N), vOff = new Int32Array(VOICES), vTr = new Int8Array(VOICES), miss = new Float32Array(VOICES * TL), tl = new Float64Array(H), tr = new Float64Array(H);
+    for (let i = 0; i < N; i++) { const x = TAU * i / N; WIN[i] = (BH[0] - BH[1] * Math.cos(x) + BH[2] * Math.cos(2 * x) - BH[3] * Math.cos(3 * x)) / (BH[0] * N / H); }
+    // The level of a voice a number of samples after its key: up in the attack time
+    function attackAt(n, att) { return n < 0 ? 0 : att > 0 ? Math.min(1, n / att) : 1; }
+    function attack(v, offset) {
+        const att = P.attack * SR, o = v * TL;
+        let most = 0;
+        for (let n = 0; n < TL; n++) {
+            // (the frame i of the voice is centered 2 + i hops after the start of the first one)
+            let given = 0;
+            for (let i = 0; i * H <= n; i++) given += attackAt((i + 2) * H - offset, att) * WIN[n - i * H];
+            const d = attackAt(n - offset, att) - given;
+            miss[o + n] = d;
+            if (d > most) most = d; else if (-d > most) most = -d;
+        }
+        vOff[v] = offset;
+        vTr[v] = TRANS > 0 && most > 0.01 ? 3 : 0;
+    }
+    // offset: the sample of the frame that comes where the key goes down
+    function noteOn(note, vel, id, offset) {
         // A free voice, else the one released the longest ago, else the oldest
         let v = -1, best = Infinity;
         for (let i = 0; i < VOICES; i++) if (!vOn[i]) { v = i; break; }
@@ -318,6 +346,7 @@ function SpectralCore(sampleRate, options) {
         vF0[v] = 440 * Math.pow(2, (note - 69) / 12);
         vVel[v] = Math.pow(Math.max(0.01, Math.min(1, vel === undefined ? 0.8 : vel)), 1.5);
         vLevel[v] = 0; vAge[v] = 0; vLfo[v] = rnd(); vBorn[v] = ++born;
+        attack(v, Math.max(0, Math.min(H - 1, offset | 0)));
         const s = sounds[0];
         vPos[v] = s ? Math.max(0, Math.min(1, P.position)) * (s.frames - 1) : 0;
         shape(v, true);
@@ -329,6 +358,7 @@ function SpectralCore(sampleRate, options) {
             for (let k = 0, n = Math.min(vCount[v], s.bins - 1); k < n; k++) phase[o + k] = s.ph[at + k + 1];
         }
         focus = v;
+        shaped += vCount[v];
         stats.notes++;
     }
     function noteOff(note, id) {
@@ -344,10 +374,22 @@ function SpectralCore(sampleRate, options) {
     let quiet = 0;
     let time = 0, frameNo = 0, avail = 0, rowEvery = options.rowEvery || Math.max(1, Math.round(512 / H)), onReport = null;
     const queue = [];
+    /*
+     * A key costs the shape of its partials (150 us for 2048 of them) and their attack: a frame takes keys until
+     * SHAPED partials were shaped for it, the others go down in the next ones. Eight keys of 512 partials at once
+     * are one frame, eight of 2048 are four (8 ms for the last two).
+     */
+    const SHAPED = 4096;
+    let shaped = 0;
 
     function frame() {
         // What is due
-        while (queue.length && queue[0].t <= time) exec(queue.shift().c);
+        while (queue.length && queue[0].t < time + H) {
+            // (enough keys for this frame: the rest, and what comes after them, wait for the next one)
+            if (queue[0].c.op == "on" && shaped >= SHAPED) break;
+            const q = queue.shift();
+            exec(q.c, q.t - time);
+        }
         moveParams();
         const dirty = shapeDirty, display = frameNo % rowEvery == 0 && onReport !== null && quiet <= QUIET;
         shapeDirty = false;
@@ -355,7 +397,7 @@ function SpectralCore(sampleRate, options) {
         const row = report.row, parts = report.parts;
         if (display) { row.fill(0); report.count = 0; report.note = -1; }
         const smear = Math.max(0, Math.min(0.999, P.smear)), sm = 0.5 * Math.pow(1 - smear, 3) + 0.0015, s0 = sounds[0];
-        const atk = 1 / Math.max(1, P.attack / HOPT), rel = Math.exp(-HOPT / Math.max(0.005, P.release)), bend = Math.pow(2, P.bend / 12);
+        const attS = P.attack * SR, rel = Math.exp(-HOPT / Math.max(0.005, P.release)), bend = Math.pow(2, P.bend / 12);
         const usesSound = (Math.round(P.srcA) == 3 && P.morph < 1) || (Math.round(P.srcB) == 3 && P.morph > 0);
         const locked = usesSound && soundAlone();
         /*
@@ -366,7 +408,9 @@ function SpectralCore(sampleRate, options) {
         const tA = Math.round(P.srcA), tB = Math.round(P.srcB), mm = Math.max(0, Math.min(1, P.morph));
         const rise = ((1 - mm) * (tA != 1 ? 1 : 0) + mm * (tB != 1 ? 1 : 0)) * HOPT / 0.3;
         const sung = (1 - mm) * (tA == 0 || tA == 2 ? 1 : 0) + mm * (tB == 0 || tB == 2 ? 1 : 0);
-        let active = 0, sounding = 0;
+        let active = 0, sounding = 0, starting = 0;
+        for (let v = 0; v < VOICES; v++) if (vOn[v] && vTr[v]) starting++;
+        const share = starting ? Math.max(64, (TRANS / starting) | 0) : 0;
         // The voice that is shown: the last key pressed that is still down, else the last one that sounds
         if (focus >= 0 && (!vOn[focus] || !vHeld[focus])) {
             let best = -1;
@@ -378,7 +422,8 @@ function SpectralCore(sampleRate, options) {
             if (focus < 0) focus = v;
             active++;
             // Its level: up in the attack time, then down after the key is released
-            if (vHeld[v]) vLevel[v] = Math.min(1, vLevel[v] + atk); else { vLevel[v] *= rel; if (vLevel[v] < 1e-4) { vOn[v] = 0; vNote[v] = -1; continue; } }
+            // (the level of a frame is the one its middle asks for)
+            if (vHeld[v]) { const up = attackAt((vAge[v] + 2) * H - vOff[v], attS); if (up > vLevel[v]) vLevel[v] = up; } else { vLevel[v] *= rel; if (vLevel[v] < 1e-4) { vOn[v] = 0; vNote[v] = -1; continue; } }
             // Its place in the sound
             if (usesSound && s0) {
                 if (scrub) vPos[v] = Math.max(0, Math.min(1, P.position)) * (s0.frames - 1);
@@ -410,7 +455,8 @@ function SpectralCore(sampleRate, options) {
             const vib = P.vibrato * sung * Math.min(1, vAge[v] * HOPT * 2.5) * SIN[(vLfo[v] * TRIG) | 0];
             const fcur = vF0[v] * bend * Math.pow(2, vib / 1200), lvl = vLevel[v] * vVel[v] * NORM;
             const o = v * MAXP, count = vCount[v], isFocus = v == focus && display;
-            let loud = 0;
+            let loud = 0, plain = vTr[v] ? share : 0;
+            if (plain) { tl.fill(0); tr.fill(0); }
             for (let k = o, end = o + count; k < end; k++) {
                 const g = gCur[k] + (gTar[k] - gCur[k]) * sm, r = rCur[k] + (rTar[k] - rCur[k]) * 0.5, e = env[k];
                 gCur[k] = g; rCur[k] = r; env[k] = e * dec[k] + (1 - e) * rise;
@@ -424,6 +470,13 @@ function SpectralCore(sampleRate, options) {
                 const A = a * lvl, pos = f / BIN, b0 = pos | 0, t = (pos - b0) * LR, ri = t | 0, u = t - ri, base = ri * LW;
                 const ti = ph * TRIG, i0 = ti | 0, tu = ti - i0, c = COS[i0] + (COS[i0 + 1] - COS[i0]) * tu, s = SIN[i0] + (SIN[i0 + 1] - SIN[i0]) * tu;
                 const gl = panL[k] * A, gr = panR[k] * A;
+                if (plain) {
+                    // The hop of sines of this partial that starts the frame: its phase is the one of the middle of the frame
+                    plain--;
+                    const w = TAU * f / SR, th = TAU * ph - w * (N / 2), k2 = 2 * Math.cos(w), al = panL[k] * a * vVel[v], ar = panR[k] * a * vVel[v];
+                    let y1 = Math.cos(th - w), y2 = Math.cos(th - 2 * w);
+                    for (let j = 0; j < H; j++) { const y = k2 * y1 - y2; y2 = y1; y1 = y; tl[j] += al * y; tr[j] += ar * y; }
+                }
                 // Left is the real part of the transform and right its imaginary part: z for the bin, m for its mirror
                 const z0 = gl * c - gr * s, z1 = gl * s + gr * c, m0 = gl * c + gr * s, m1 = gr * c - gl * s;
                 let sg = ((b0 - LH) & 1) ? -1 : 1;
@@ -438,6 +491,11 @@ function SpectralCore(sampleRate, options) {
                 }
             }
             if (isFocus) { report.count = count; report.note = vNote[v]; report.pos = usesSound && s0 ? vPos[v] / (s0.frames - 1) : -1; }
+            if (vTr[v]) {
+                const d = v * TL + (3 - vTr[v]) * H;
+                for (let j = 0; j < H; j++) { olaL[j] += tl[j] * miss[d + j]; olaR[j] += tr[j] * miss[d + j]; }
+                vTr[v]--;
+            }
             sounding += loud;
             vAge[v]++;
         }
@@ -459,6 +517,7 @@ function SpectralCore(sampleRate, options) {
         }
         frameNo++;
         stats.frames++;
+        shaped = 0;
     }
 
     /* ---------------------------------------------------------------------------------- Commands */
@@ -467,16 +526,19 @@ function SpectralCore(sampleRate, options) {
      * { op: "off", note, id }                it goes up (note -1: all)
      * { op: "param", name, value, time }     see PARAMS; time: the seconds the change takes
      * { op: "curve", data }                  the drawn spectrum: Float32Array(256), levels 0 to 1, 20 Hz to 20 kHz (log)
-     * { op: "sound", ... }                   an analysed sound (analysis.js)
+     * { op: "sound", ... }                   an analysed sound (analysis.js), whole; or { begin, frames, bins, rate, root },
+     *                                        then { from: <frame>, amp, ratio... } for some frames at a time, then { end }
      * { op: "edit", index, gain, tune }      one partial: gain in dB, tune in cents
      * { op: "edits", gain, tune }            all of them (arrays), or none (no array)
      * { op: "strike", note }                 the partials of a bell ring again (note: only that one)
      * { op: "panic" }                        silence
-     * Any of them with at: <seconds on the clock of the engine> waits for that time (to the frame: 128 samples).
+     * Any of them with at: <seconds on the clock of the engine> waits for that time, or with after: <samples> from
+     * the next one process() gives. A key goes down at its sample, the rest at the start of the frame it falls in
+     * (128 samples).
      */
-    function exec(c) {
+    function exec(c, offset) {
         switch (c.op) {
-            case "on": noteOn(c.note, c.vel, c.id); break;
+            case "on": noteOn(c.note, c.vel, c.id, offset); break;
             case "off": noteOff(c.note === undefined ? -1 : c.note, c.id); break;
             case "param": setParam(c.name, c.value, c.time); break;
             case "curve":
@@ -484,7 +546,18 @@ function SpectralCore(sampleRate, options) {
                 shapeDirty = true;
                 break;
             case "sound":
-                sounds[c.slot | 0] = c.frames ? { frames: c.frames, bins: c.bins, amp: c.amp, ratio: c.ratio, lnA: c.lnA, lnF: c.lnF, lnE: c.lnE, ph: c.ph, peak: c.peak, rate: c.rate, root: c.root || 220 } : null;
+                // In pieces (a thread that plays can't take 20 MB at once): the place for it, its frames, then it's the sound
+                if (c.begin) {
+                    const n = c.frames * c.bins, f = () => new Float32Array(n);
+                    incoming = { frames: c.frames, bins: c.bins, amp: f(), ratio: f(), lnA: f(), lnF: f(), lnE: f(), ph: f(), peak: new Uint16Array(n), rate: c.rate, root: c.root || 220 };
+                } else if (c.from !== undefined) {
+                    if (incoming && c.from * incoming.bins + c.amp.length <= incoming.amp.length) {
+                        const o = c.from * incoming.bins;
+                        incoming.amp.set(c.amp, o); incoming.ratio.set(c.ratio, o); incoming.lnA.set(c.lnA, o); incoming.lnF.set(c.lnF, o); incoming.lnE.set(c.lnE, o); incoming.ph.set(c.ph, o); incoming.peak.set(c.peak, o);
+                    }
+                } else if (c.end) {
+                    if (incoming) { sounds[c.slot | 0] = incoming; incoming = null; shapeDirty = true; }
+                } else sounds[c.slot | 0] = c.frames ? { frames: c.frames, bins: c.bins, amp: c.amp, ratio: c.ratio, lnA: c.lnA, lnF: c.lnF, lnE: c.lnE, ph: c.ph, peak: c.peak, rate: c.rate, root: c.root || 220 } : null;
                 shapeDirty = true;
                 break;
             case "edit":
@@ -502,12 +575,14 @@ function SpectralCore(sampleRate, options) {
                 break;
             // Every partial of the voices that sound is struck again (what a bell needs to ring once more)
             case "strike": for (let v = 0; v < VOICES; v++) if (vOn[v] && (c.note === undefined || vNote[v] == c.note)) env.fill(1, v * MAXP, v * MAXP + vCount[v]); break;
-            case "panic": vOn.fill(0); vNote.fill(-1); olaL.fill(0); olaR.fill(0); queue.length = 0; for (let i = 0; i < 8; i++) lines[i].fill(0); break;
+            case "panic": vOn.fill(0); vNote.fill(-1); vTr.fill(0); olaL.fill(0); olaR.fill(0); queue.length = 0; for (let i = 0; i < 8; i++) lines[i].fill(0); break;
         }
     }
     function cmd(c) {
-        if (c.at === undefined || c.at * SR <= time) return exec(c);
-        const t = Math.round(c.at * SR);
+        // (what is due in the frame being played waits for the next one)
+        const t = Math.max(time, c.after !== undefined ? time - avail + Math.max(0, c.after | 0) : c.at !== undefined ? Math.round(c.at * SR) : 0);
+        // At once, unless something that was due waits, or it's one key too many for the frame
+        if (t == time && (!queue.length || queue[0].t > time) && !(c.op == "on" && shaped >= SHAPED)) return exec(c, 0);
         let i = queue.length;
         while (i > 0 && queue[i - 1].t > t) i--;
         queue.splice(i, 0, { t, c });
@@ -590,8 +665,9 @@ function SpectralCore(sampleRate, options) {
 
     return Object.assign(core, {
         cmd, process, params: PARAMS, sampleRate: SR, hop: H, size: N, maxPartials: MAXP, voices: VOICES, rowWidth: DW,
-        // The delay of the engine itself: half a frame, where a partial that starts is at its full level
-        latency: N / 2,
+        // The delay of the engine itself: none with the attack as plain sines; else half a frame, where a partial
+        // that starts is at half its level
+        latency: TRANS > 0 ? 0 : N / 2,
         // The clock of the engine, in seconds (a function: Object.assign() would copy the value of a getter)
         now: () => time / SR,
         get: (name) => cur[index[name]],

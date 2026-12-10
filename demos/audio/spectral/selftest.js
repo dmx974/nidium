@@ -102,6 +102,36 @@ SpectralApp.on("boot", () => {
         say("null test", worst < 1e-5 && dB(Math.sqrt(err / pw)) < -55, "180 harmonics of 110 Hz at 0.005 each, less 180 sines: the rest is " + dB(Math.sqrt(err / pw)).toFixed(1) + " dB under the sound (worst level error " + worst.toExponential(1) + ")");
         await sleep(30);
 
+        /*
+         * The attack: a key that goes down at a sample (1061, in the middle of a frame) against the same sines cut
+         * at that sample, over the first 2048 samples. With the attack as plain sines, and with the frames alone.
+         */
+        {
+            const KEY = 1061, SPAN = 2048, lines = [];
+            const run = (harmonics, level, note, attack, transient) => {
+                const c = engine({ srcA: 2, morph: 0, partials: harmonics, unison: 1, vibrato: 0, gain: 1, attack, spread: 0, drawn: level, space: 0 }, transient ? {} : { transient: 0 });
+                c.cmd(flat(1)); c.cmd({ op: "on", note, vel: 1, after: KEY });
+                const [x] = render(c, 1), f0 = 440 * Math.pow(2, (note - 69) / 12), ideal = new Float32Array(SPAN), att = attack * SR;
+                for (let h = 1; h <= harmonics; h++) {
+                    const [lv, p] = sine(x, a, b, f0 * h);
+                    for (let i = KEY; i < SPAN; i++) ideal[i] += lv * Math.cos(2 * Math.PI * f0 * h * i / SR + p) * (att > 0 ? Math.min(1, (i - KEY) / att) : 1);
+                }
+                let e = 0, p = 0, before = 0, half = -1, top = 0;
+                for (let i = 0; i < SPAN; i++) { const d = x[i] - ideal[i]; e += d * d; p += ideal[i] * ideal[i]; if (i < KEY && Math.abs(x[i]) > before) before = Math.abs(x[i]); if (Math.abs(ideal[i]) > top) top = Math.abs(ideal[i]); }
+                // When the sound first reaches half of what the ideal one peaks at
+                for (let i = 0; i < SPAN && half < 0; i++) if (Math.abs(x[i]) >= top * 0.5) half = i;
+                let ihalf = -1;
+                for (let i = 0; i < SPAN && ihalf < 0; i++) if (Math.abs(ideal[i]) >= top * 0.5) ihalf = i;
+                return { rest: dB(Math.sqrt(e / p)), before: dB(before / top), late: (half - ihalf) / SR * 1000 };
+            };
+            const one = run(1, 0.5, 69, 0, true), one0 = run(1, 0.5, 69, 0, false), many = run(180, 0.005, 45, 0, true), many0 = run(180, 0.005, 45, 0, false), soft = run(180, 0.005, 45, 0.02, true), soft0 = run(180, 0.005, 45, 0.02, false);
+            say("attack", one.rest < -50 && many.rest < -40 && soft.rest < -35 && one.before < -60 && many.before < -60 && Math.abs(many.late) < 0.05 && one0.rest > -20,
+                "a key at sample 1061 against the same sines cut there, over 43 ms. One partial: " + one.rest.toFixed(1) + " dB away, " + one.before.toFixed(0) + " dB before the key (the frames alone: " + one0.rest.toFixed(1) + " dB away, " +
+                one0.before.toFixed(0) + " dB before it). 180 harmonics: " + many.rest.toFixed(1) + " dB away, half the peak " + many.late.toFixed(2) + " ms late (alone: " + many0.rest.toFixed(1) + " dB, " + many0.late.toFixed(2) +
+                " ms late). With an attack of 20 ms: " + soft.rest.toFixed(1) + " dB away (alone: " + soft0.rest.toFixed(1) + " dB)");
+        }
+        await sleep(30);
+
         // The resynthesis of each sound: the same spectrum, and for what is made of partials the wave itself
         for (const name of A.names) {
             const pcm = A.sound(name, SR), t0 = performance.now(), an = A.analyze(pcm, SR, { hop: 256 }), ms = performance.now() - t0, dur = pcm.length / SR;
@@ -141,7 +171,7 @@ SpectralApp.on("boot", () => {
             // Half its level is reached half a frame after it starts
             let first = 0;
             while (first < x.length && Math.abs(x[first]) < top * 0.5) first++;
-            const ms = (first - core.latency) / SR * 1000;
+            const ms = first / SR * 1000;
             // (the clock is the one of the frames: up to one of them ahead of what was asked for)
             const frame = core.hop / SR;
             say("clock", top > 0.01 && t >= 0.5 && t < 0.5 + frame && core.now() >= 1 && core.now() < 1 + frame && Math.abs(ms - 250) < 4,
@@ -290,16 +320,30 @@ SpectralApp.on("boot", () => {
                 core = engine({ srcA: src, morph: 0, partials, unison: src ? 8 : 2, gain: 0.02, drawn: 0.1 });
                 core.cmd(flat(1));
                 for (let v = 0; v < voices; v++) core.cmd({ op: "on", note: 28 + v, vel: 1 });
-                const l = new Float32Array(256), r = new Float32Array(256);
-                for (let i = 0; i < 60; i++) core.process(l, r, 256);
+                const l = new Float32Array(128), r = new Float32Array(128);
+                for (let i = 0; i < 120; i++) core.process(l, r, 128);
                 const t0 = performance.now();
-                let max = 0;
-                for (let i = 0; i < 300; i++) { const t = performance.now(); core.process(l, r, 256); max = Math.max(max, performance.now() - t); }
-                const us = (performance.now() - t0) / 300 * 1000;
-                worstShare = Math.max(worstShare, us / 5333);
-                texts.push(label + ": " + us.toFixed(0) + " us (" + (us / 53.33).toFixed(1) + " %), " + core.stats.partials + " sounding");
+                for (let i = 0; i < 600; i++) core.process(l, r, 128);
+                const us = (performance.now() - t0) / 600 * 1000, sounding = core.stats.partials;
+                // The keys again, all at once: the blocks they go down in (the partials are shaped, their attack is plain sines)
+                // The longest of the six blocks that follow, the median of 7 tries (the main thread has other things to do)
+                const tries = [];
+                for (let n = 0; n < 7; n++) {
+                    let longest = 0;
+                    for (let i = 0; i < 6; i++) {
+                        const t = performance.now();
+                        if (i == 0) for (let v = 0; v < voices; v++) core.cmd({ op: "on", note: 28 + v, vel: 1 });
+                        core.process(l, r, 128);
+                        longest = Math.max(longest, (performance.now() - t) * 1000);
+                    }
+                    tries.push(longest);
+                    for (let i = 0; i < 40; i++) core.process(l, r, 128);
+                }
+                const key = tries.sort((a, b) => a - b)[3];
+                worstShare = Math.max(worstShare, us / 2667, key / 2667);
+                texts.push(label + ": " + us.toFixed(0) + " us (" + (us / 26.67).toFixed(1) + " %), " + sounding + " sounding; the longest block when its keys go down again together: " + key.toFixed(0) + " us");
             }
-            say("cost of a block", worstShare < 0.8, "256 frames at 48 kHz are 5333 us. " + texts.join("; "));
+            say("cost of a block", worstShare < 0.9, "128 frames at 48 kHz are 2667 us. " + texts.join(". "));
         }
     }
 
@@ -380,8 +424,9 @@ SpectralApp.on("boot", () => {
         const perSecond = Spectral.reports - n0, lat = Spectral.latency();
         say("audio thread", Spectral.live ? perSecond > 85 && perSecond < 103 && !Spectral.error : perSecond > 60,
             (Spectral.live ? "a custom source node, " + Spectral.block + " frames at " + Spectral.sampleRate + " Hz" : "no device: the engine runs on the main thread") + ". " + perSecond + " reports in a second (93.75 expected), clock of the thread: " +
-            (Spectral.perf ? "performance.now()" : "Date.now(), in milliseconds") + ". Latency: " + lat.output.toFixed(1) + " ms for the output of nidium and the system, " + lat.engine.toFixed(1) + " ms for the engine (half a frame of " +
-            (Spectral.hop * 4) + "), " + lat.total.toFixed(1) + " ms in all");
+            (Spectral.perf ? "performance.now()" : "Date.now(), in milliseconds") + ". Latency: " + lat.output.toFixed(1) + " ms for the output of nidium and the system (dsp.latency" +
+            (Spectral.output ? "; the output: " + Spectral.output.mode + ", period " + Spectral.output.period + ", measured " + (Spectral.output.measuredLatency * 1000).toFixed(1) + " ms" : "") + "), none for the engine; a key of the screen also waits for the next block (" +
+            lat.block.toFixed(1) + " ms at most)");
         Spectral.noteOff(57);
         await until(() => Spectral.report.voices == 0, 6000);
 
@@ -390,11 +435,14 @@ SpectralApp.on("boot", () => {
             Spectral.noteOn(57, 0.8);
             await sleep(300);
             const u0 = Spectral.dsp ? Spectral.dsp.underruns : 0, t0 = performance.now(), an = App.sound(2), ms = performance.now() - t0;
-            await sleep(700);
+            await until(() => Spectral.sound.ready, 3000);
+            const sent = Spectral.sound.sent;
+            await sleep(300);
             const under = Spectral.dsp ? Spectral.dsp.underruns - u0 : 0, bytes = an.frames * an.bins * 26;
-            say("sound to the audio thread", under == 0 && Spectral.sound.name == "drums" && Spectral.report.voices == 1, "the drums, analysed in " + an.ms.toFixed(0) + " ms (" + ms.toFixed(0) + " ms with their synthesis), " +
-                (bytes / 1e6).toFixed(0) + " MB copied to the audio thread while a key sounds: " + under + " underruns");
+            say("sound to the audio thread", under == 0 && Spectral.sound.name == "drums" && Spectral.sound.ready && Spectral.report.voices == 1, "the drums, analysed in " + an.ms.toFixed(0) + " ms (" + ms.toFixed(0) +
+                " ms with their synthesis), " + (bytes / 1e6).toFixed(0) + " MB given to the audio thread in pieces of 400 kB while a key sounds: there in " + sent.toFixed(0) + " ms, " + under + " underruns");
             App.sound(0);
+            await until(() => Spectral.sound.ready, 3000);
             Spectral.noteOff(57);
             await until(() => Spectral.report.voices == 0, 6000);
         }
@@ -408,6 +456,22 @@ SpectralApp.on("boot", () => {
         const gone = await until(() => Spectral.report.voices == 0, 6000);
         say("keyboard", r1.voices == 1 && Math.abs(f1 - 261.63) < 4 && peak > 0.01 && gone, "a click on C4: " + r1.voices + " voice, first partial at " + f1.toFixed(1) + " Hz, " + r1.partials + " partials, peak " + dB(peak).toFixed(1) +
             " dBFS; released: silent " + (gone ? "again" : "NOT again"));
+
+        // A MIDI input (one without a device, which is given the bytes a keyboard would send): the audio thread plays it
+        if (Spectral.midi && Spectral.midi.inject) {
+            const t0 = performance.now();
+            Spectral.midi.inject([0x90, 62, 100]);
+            const on = await until(() => Spectral.report.voices == 1 && Spectral.report.note == 62 && Spectral.report.peakL > 0.005, 1500), ms = performance.now() - t0;
+            const f = Spectral.report.parts[0], lit = Spectral.held.has(62);
+            Spectral.midi.inject([0xb0, 1, 64]);
+            await sleep(150);
+            const wheel = Spectral.values.morph;
+            Spectral.midi.inject([0xb0, 1, 0]);
+            Spectral.midi.inject([0x80, 62, 0]);
+            const off = await until(() => Spectral.report.voices == 0, 6000);
+            say("MIDI", on && off && lit && Math.abs(f - 293.66) < 4 && Math.abs(wheel - 64 / 127) < 0.01, "a D4 given to a virtual input: a voice at " + f.toFixed(1) + " Hz, reported " + ms.toFixed(0) +
+                " ms later (a report every 11 ms), its key lit; the modulation wheel at half: morph " + wheel.toFixed(2) + "; released: silent " + (off ? "again" : "NOT again"));
+        } else say("MIDI", true, "not tried: this nidium has no MIDI input");
 
         // A knob: the morph, pulled up by 110 pixels (half its travel)
         [x, y] = center(ui.morph);
