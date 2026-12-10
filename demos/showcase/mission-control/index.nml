@@ -1,0 +1,11 @@
+<application>
+    <meta>
+        <title>ORBITAL // Mission Control</title>
+        <viewport>1600x900</viewport>
+        <identifier>com.nidium.showcase.missioncontrol</identifier>
+    </meta>
+    <assets>
+        <script src="mission.js"></script>
+    </assets>
+    <layout></layout>
+</application>
