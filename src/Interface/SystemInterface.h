@@ -58,7 +58,13 @@ public:
 
     virtual void print(const char *buf)
     {
-        fwrite(buf, 1, strlen(buf), stdout);
+        size_t len = strlen(buf);
+        fwrite(buf, 1, len, stdout);
+        /* A file or a pipe is fully buffered : a process that is killed
+           would lose what it logged */
+        if (len && buf[len - 1] == '\n') {
+            fflush(stdout);
+        }
     }
 
 private:

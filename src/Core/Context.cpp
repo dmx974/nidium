@@ -129,6 +129,7 @@ void Context::onMessage(const SharedMessages::Message &msg)
             Interface::SystemInterface::GetInstance()->print(str);
 #else
             fwrite(str, 1, strlen(str), stdout);
+            fflush(stdout);
 #endif
 
             free(msg.dataPtr());

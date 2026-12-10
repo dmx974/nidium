@@ -493,12 +493,21 @@ function reactive(target) {
             const had = Object.prototype.hasOwnProperty.call(t, key);
             const old = t[key];
             const raw = value && value[RAW] ? value[RAW] : value;
+            const length = Array.isArray(t) ? t.length : 0;
             const ret = Reflect.set(t, key, raw, receiver);
 
             if (!had || !Object.is(old, raw)) {
                 const source = keySource(t, key);
                 source._version++;
                 notify(source);
+
+                /* An index past the end grows the array : push() then sets the
+                   length to the value it already has */
+                if (key !== "length" && Array.isArray(t) && t.length !== length) {
+                    const len = keySource(t, "length");
+                    len._version++;
+                    notify(len);
+                }
 
                 const all = keySource(t, ITERATE);
                 all._version++;

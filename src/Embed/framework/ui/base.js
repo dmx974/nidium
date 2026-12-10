@@ -150,11 +150,35 @@
         return color;
     };
 
-    /* Mixes two "#rrggbb" colors : 0 gives a, 1 gives b */
+    /* [r, g, b, a] of "#rgb", "#rrggbb", "rgb()" or "rgba()" */
+    UI.parseColor = function(color) {
+        color = String(color).trim();
+        if (color[0] == "#") {
+            let hex = color.slice(1);
+            if (hex.length == 3) {
+                hex = hex.replace(/./g, "$&$&");
+            }
+            const n = parseInt(hex.slice(0, 6), 16);
+            const a = hex.length == 8 ? parseInt(hex.slice(6), 16) / 255 : 1;
+            return [n >> 16, (n >> 8) & 255, n & 255, a];
+        }
+        const m = color.match(/rgba?\(([^)]*)\)/);
+        if (m) {
+            const v = m[1].split(",").map(parseFloat);
+            return [v[0], v[1], v[2], v.length > 3 ? v[3] : 1];
+        }
+        return [0, 0, 0, 1];
+    };
+
+    /* Mixes two colors (any form of UI.parseColor) : 0 gives a, 1 gives b */
     UI.mix = function(a, b, t) {
-        const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
-        const c = (s) => Math.round(((pa >> s) & 255) * (1 - t) + ((pb >> s) & 255) * t);
-        return "#" + ((1 << 24) | (c(16) << 16) | (c(8) << 8) | c(0)).toString(16).slice(1);
+        const ca = UI.parseColor(a), cb = UI.parseColor(b);
+        const c = (i) => Math.round(ca[i] * (1 - t) + cb[i] * t);
+        const alpha = ca[3] * (1 - t) + cb[3] * t;
+        if (alpha >= 1) {
+            return "#" + ((1 << 24) | (c(0) << 16) | (c(1) << 8) | c(2)).toString(16).slice(1);
+        }
+        return `rgba(${c(0)}, ${c(1)}, ${c(2)}, ${+alpha.toFixed(3)})`;
     };
 
     /* }}} */
@@ -402,6 +426,9 @@
             s_Layer.style.top = 0;
             s_Layer.style.width = "100%";
             s_Layer.style.height = "100%";
+            /* The mouse goes through it, to what is under it : only its
+               children (menus, dialogs, backdrops) get it */
+            s_Layer.pointerEvents = false;
             document.canvas.add(s_Layer);
         }
         s_Layer.bringToFront();
@@ -463,6 +490,12 @@
         return name.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
     }
 
+    /* Names that the elements, the canvases or UI.Component already use */
+    const RESERVED = new Set(["width", "height", "left", "top", "right", "bottom", "id", "text",
+        "style", "attributes", "opacity", "visible", "coating", "position", "children", "parent",
+        "hovered", "pressed", "focused", "interactive", "focusable", "acceptsText",
+        "show", "hide", "clear", "shader", "paint", "measure"]);
+
     /* The props of a class and of its parents */
     function propsOf(cls) {
         if (Object.prototype.hasOwnProperty.call(cls, "_uiProps")) {
@@ -472,6 +505,9 @@
         const props = Object.assign({}, parent && parent !== Elements.Element ? propsOf(parent) : {},
                                     Object.prototype.hasOwnProperty.call(cls, "props") ? cls.props : {});
         for (const name in props) {
+            if (RESERVED.has(name)) {
+                throw new Error(`${cls.name} : "${name}" can't be a prop, the elements or UI.Component use it`);
+            }
             if (typeof props[name] == "function") {
                 props[name] = { type: props[name] };
             }
@@ -541,6 +577,18 @@
             s_Components.add(new WeakRef(this));
 
             this.on("mousedown", (e) => this._onMouseDown(e));
+
+            /* Once the constructors of the subclasses ran */
+            Promise.resolve().then(() => this._uiInit());
+        }
+
+        _uiInit() {
+            this._uiHover     = this.interactive;
+            this._uiFocusable = this.focusable;
+            if (this.interactive && !this.disabled && !this.style.cursor) {
+                this.style.cursor = this.cursorStyle();
+            }
+            this.measure();
         }
 
         /* {{{ Props */
@@ -632,12 +680,7 @@
 
         onload() {
             super.onload();
-            this._uiHover     = this.interactive;
-            this._uiFocusable = this.focusable;
-            if (this.interactive && !this.disabled && !this.style.cursor) {
-                this.style.cursor = this.cursorStyle();
-            }
-            this.measure();
+            this._uiInit();
         }
 
         _setState(name, value) {

@@ -432,6 +432,57 @@ bool JSWindow::onHardwareKey(InputEvent::Type evType)
     return false;
 }
 
+/*
+    A mouse event given to the application as if it came from the system
+    (tests, agents driving the application) :
+        simulateMouse("move", x, y)
+        simulateMouse("down" | "up" | "click" | "dblclick", x, y, button = 1)
+        simulateMouse("wheel", x, y, deltaX, deltaY)
+    x and y are in the window. The canvas under (x, y) gets it at the next frame.
+    Returns false for an unknown type.
+*/
+bool JSWindow::JS_simulateMouse(JSContext *cx,
+                                JS::HandleString type,
+                                double x,
+                                double y,
+                                std::optional<double> a,
+                                std::optional<double> b)
+{
+    JSAutoByteString ctype(cx, type);
+    const char *name = ctype.ptr();
+    int ix = static_cast<int>(x), iy = static_cast<int>(y);
+    int button = a ? static_cast<int>(*a) : 1;
+
+    if (!name) {
+        JS_ClearPendingException(cx);
+        return false;
+    }
+
+    if (!strcmp(name, "move")) {
+        Context *nctx = Context::GetObject<Frontend::Context>(m_Cx);
+        CanvasHandler *root = nctx->getRootHandler();
+        this->mouseMove(ix, iy, ix - root->m_MousePosition.x, iy - root->m_MousePosition.y);
+    } else if (!strcmp(name, "down")) {
+        this->mouseClick(ix, iy, 1, button, 1);
+    } else if (!strcmp(name, "up")) {
+        this->mouseClick(ix, iy, 0, button, 1);
+    } else if (!strcmp(name, "click")) {
+        this->mouseClick(ix, iy, 1, button, 1);
+        this->mouseClick(ix, iy, 0, button, 1);
+    } else if (!strcmp(name, "dblclick")) {
+        this->mouseClick(ix, iy, 1, button, 1);
+        this->mouseClick(ix, iy, 0, button, 1);
+        this->mouseClick(ix, iy, 1, button, 2);
+        this->mouseClick(ix, iy, 0, button, 2);
+    } else if (!strcmp(name, "wheel")) {
+        this->mouseWheel(a ? static_cast<int>(*a) : 0, b ? static_cast<int>(*b) : 0, ix, iy);
+    } else {
+        return false;
+    }
+
+    return true;
+}
+
 void JSWindow::mouseClick(int x, int y, int state, int button, int clicks)
 {
 #define EVENT_PROP(name, val)                 \
@@ -1449,6 +1500,7 @@ JSFunctionSpec *JSWindow::ListMethods()
 {
     static JSFunctionSpec funcs[] = {
         CLASSMAPPER_FN(JSWindow, requestAnimationFrame, 1),
+        CLASSMAPPER_FN_TYPED(JSWindow, simulateMouse),
         CLASSMAPPER_FN(JSWindow, openFileDialog, 2),
         CLASSMAPPER_FN(JSWindow, openDirDialog, 1),
         CLASSMAPPER_FN(JSWindow, setSize, 2),

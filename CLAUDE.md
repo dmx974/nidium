@@ -464,7 +464,12 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   `scroll` and only sent to elements with `scrollableY`.
 - Colors: `hsl()` takes plain numbers, not percentages, and the parser doesn't read exponents (`1e-7`): use `toFixed()`.
 - Mouse clicks can't be simulated from outside (events posted to the process are ignored, the ones posted at the HID level
-  only work when the window is frontmost and move the real cursor): tests call `element.emit()`.
+  only work when the window is frontmost and move the real cursor). From inside, `window.simulateMouse(type, x, y,
+  button)` gives the application a mouse event as the system would (`"move"`, `"down"`, `"up"`, `"click"`,
+  `"dblclick"`, `"wheel"` with `x, y, deltaX, deltaY`; window coordinates): the canvas under it gets it at the next
+  frame, with bubbling and drags (`tests/jsunittest/Mouse.js`). `element.emit()` only fires the listeners.
+- `canvas.pointerEvents = false`: the mouse goes through the canvas to what is under it, its children still get it
+  (the full window layer of the UI kit, `UI.layer()`).
 - Layout: the flexbox properties of Yoga, including `gap`/`rowGap`/`columnGap` (a number or `"10%"`),
   `justifyContent: "space-evenly"` and `alignContent` for wrapped lines.
 - Mouse events go from the canvas under the mouse up to its parents. `e.target` is that first canvas for all of them,

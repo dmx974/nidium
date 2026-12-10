@@ -732,6 +732,8 @@ private:
     bool m_Overflow;
     bool m_ScrollableX = false;
     bool m_ScrollableY = false;
+    /* false : the mouse goes through it (its children still get it) */
+    bool m_PointerEvents = true;
     bool m_Loaded;
     int m_Cursor;
     bool m_NeedPaint = true;

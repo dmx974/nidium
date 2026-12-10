@@ -864,6 +864,20 @@ bool JSCanvas::JSSetter_overflow(JSContext *cx, JS::MutableHandleValue vp)
     return true;
 }
 
+bool JSCanvas::JSGetter_pointerEvents(JSContext *cx, JS::MutableHandleValue vp)
+{
+    vp.setBoolean(m_CanvasHandler->m_PointerEvents);
+
+    return true;
+}
+
+bool JSCanvas::JSSetter_pointerEvents(JSContext *cx, JS::MutableHandleValue vp)
+{
+    m_CanvasHandler->m_PointerEvents = JS::ToBoolean(vp);
+
+    return true;
+}
+
 bool JSCanvas::JSGetter_scrollable(JSContext *cx, JS::MutableHandleValue vp)
 {
     vp.setBoolean(m_CanvasHandler->m_ScrollableX && m_CanvasHandler->m_ScrollableY);
@@ -1483,6 +1497,7 @@ JSPropertySpec *JSCanvas::ListProperties()
     static JSPropertySpec props[] = {
         CLASSMAPPER_PROP_GS(JSCanvas, opacity),
         CLASSMAPPER_PROP_GS(JSCanvas, overflow),
+        CLASSMAPPER_PROP_GS(JSCanvas, pointerEvents),
         CLASSMAPPER_PROP_GS(JSCanvas, ownSurface),
         CLASSMAPPER_PROP_GS(JSCanvas, scrollable),
         CLASSMAPPER_PROP_GS(JSCanvas, scrollableX),

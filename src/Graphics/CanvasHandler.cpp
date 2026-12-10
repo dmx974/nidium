@@ -478,7 +478,7 @@ void CanvasHandler::dispatchMouseEvents(LayerizeContext &layerContext)
     */
     for (auto &ev : *eventList) {
         /* This event is happening in a zone inside |this| canvas  */
-        if (ev.isInRect(actualRect)) {
+        if (m_PointerEvents && ev.isInRect(actualRect)) {
             /*
                 Increment depth (Nth canvas affected by this event)
             */

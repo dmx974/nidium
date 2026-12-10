@@ -90,6 +90,13 @@ public:
     static JSWindow *GetObject(JSContext *cx);
     static JSWindow *GetObject(NidiumJS *njs);
 
+    bool JS_simulateMouse(JSContext *cx,
+                          JS::HandleString type,
+                          double x,
+                          double y,
+                          std::optional<double> a,
+                          std::optional<double> b);
+
 protected:
 
     NIDIUM_DECL_JSCALL(requestAnimationFrame);

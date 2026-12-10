@@ -114,6 +114,9 @@ if (args["file"]) {
             'CanvasPixels.js',
             'Layout.js',
             'NSS.js',
+            'Reactive.js',
+            'UIKit.js',
+            'Mouse.js',
             'DB.js', // Only for frontend, because server does not support "cache://"
         ]);
     }
