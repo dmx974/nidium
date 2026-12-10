@@ -2,9 +2,9 @@
 #
 #   powershell -ExecutionPolicy Bypass -File tools\windows\link.ps1 [-Preset release] [-Target <ninja target>]
 #
-# Windows can't write an executable that runs, but it can rename it: the executables of bin\ that are
-# in use are renamed to <name>.old-<n>.exe (the running processes keep using them), then the build
-# writes new ones. The old copies are removed by the next runs, once nothing uses them.
+# The libraries are compiled first. Windows can't write an executable that runs, but it can rename
+# it: then the executables of bin\ that are in use are renamed to <name>.old-<n>.exe (the running
+# processes keep using them), and the link writes new ones. The old copies are removed by the next runs, once nothing uses them.
 
 param(
     [string]$Preset = "release",
@@ -14,6 +14,14 @@ param(
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $bin  = if ($Preset -eq "debug") { Join-Path $root "bin-debug" } else { Join-Path $root "bin" }
+
+$devenv = Join-Path $root "tools\windows\devenv.cmd"
+
+# Everything but the executables first: while it compiles (or if it fails) bin\ keeps its executables
+if (-not $Target) {
+    cmd /c "CALL `"$devenv`" >NUL 2>&1 && cd /d `"$root`" && ninja -C build\$Preset nidiumfrontend nidiumcore-frontend nidiumcore-server apenetwork"
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
 
 # The old copies nobody uses anymore
 Get-ChildItem $bin -Filter "*.old-*.exe" -ErrorAction SilentlyContinue | ForEach-Object {
@@ -45,7 +53,6 @@ foreach ($name in "nidium", "nidium-server") {
     }
 }
 
-$devenv = Join-Path $root "tools\windows\devenv.cmd"
 if ($Target) {
     cmd /c "CALL `"$devenv`" >NUL 2>&1 && cd /d `"$root`" && ninja -C build\$Preset $Target"
 } else {
