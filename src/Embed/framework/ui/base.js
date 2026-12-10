@@ -1,0 +1,803 @@
+/*
+ * Copyright 2026 Nidium Inc. All rights reserved.
+ * Use of this source code is governed by a MIT license
+ * that can be found in the LICENSE file.
+ */
+
+/*
+    The UI kit of nidium : what every component of framework/ui uses.
+
+    - UI.theme : the tokens (colors, radius, fonts), reactive. UI.setTheme("light").
+    - UI.Component : the base class of the components (<ui-button>...) :
+        static props    : the properties, typed, set from the NML attributes,
+                          from JS, or bound to a ref / computed
+        static textProp : the property that gets the text of the element
+        paint(ctx, w, h) : draws it (the element paints itself, nidium only
+                          composes it)
+      with the states hovered, pressed, focused, disabled, the keyboard of
+      the focused component, tweens (this.tween()) and a focus ring.
+    - UI.drag(), UI.measureText(), UI.layer(), UI.focus()...
+
+    A component is an element : it's laid out by Yoga (style.width...), it can
+    have children (slots), and NSS classes apply to it.
+*/
+{
+    const Elements = require("Elements");
+    const { ElementStyle } = require("ElementsStyles");
+    const R = require("Reactive");
+
+    const UI = globalThis.UI = {};
+
+    /* Reactivity, also as globals for the scripts of the applications */
+    UI.R = R;
+    for (const name of ["ref", "computed", "reactive", "watch", "watchEffect", "batch",
+                        "nextTick", "isRef", "unref", "toValue", "untrack", "effectScope"]) {
+        if (!(name in globalThis)) {
+            globalThis[name] = R[name];
+        }
+    }
+
+    /* {{{ Theme */
+
+    const FONT = "Segoe UI";
+
+    UI.themes = {
+        dark: {
+            name: "dark",
+            background: "#09090b",
+            foreground: "#fafafa",
+            card: "#111113",
+            cardForeground: "#fafafa",
+            popover: "#18181b",
+            popoverForeground: "#fafafa",
+            primary: "#8b5cf6",
+            primaryForeground: "#ffffff",
+            secondary: "#27272a",
+            secondaryForeground: "#fafafa",
+            muted: "#1c1c1f",
+            mutedForeground: "#a1a1aa",
+            accent: "#2a2a30",
+            accentForeground: "#fafafa",
+            destructive: "#ef4444",
+            destructiveForeground: "#ffffff",
+            success: "#22c55e",
+            warning: "#f59e0b",
+            info: "#3b82f6",
+            border: "rgba(255, 255, 255, 0.10)",
+            input: "rgba(255, 255, 255, 0.14)",
+            ring: "#a78bfa",
+            shadow: "rgba(0, 0, 0, 0.55)",
+            radius: 8,
+            fontSize: 14,
+            fontFamily: FONT,
+            fontFamilyStrong: FONT + " Semibold",
+            fontFamilyMono: "Consolas"
+        },
+        light: {
+            name: "light",
+            background: "#ffffff",
+            foreground: "#09090b",
+            card: "#ffffff",
+            cardForeground: "#09090b",
+            popover: "#ffffff",
+            popoverForeground: "#09090b",
+            primary: "#7c3aed",
+            primaryForeground: "#ffffff",
+            secondary: "#f4f4f5",
+            secondaryForeground: "#18181b",
+            muted: "#f4f4f5",
+            mutedForeground: "#71717a",
+            accent: "#f4f4f5",
+            accentForeground: "#18181b",
+            destructive: "#dc2626",
+            destructiveForeground: "#ffffff",
+            success: "#16a34a",
+            warning: "#d97706",
+            info: "#2563eb",
+            border: "rgba(0, 0, 0, 0.10)",
+            input: "rgba(0, 0, 0, 0.16)",
+            ring: "#8b5cf6",
+            shadow: "rgba(0, 0, 0, 0.18)",
+            radius: 8,
+            fontSize: 14,
+            fontFamily: FONT,
+            fontFamilyStrong: FONT + " Semibold",
+            fontFamilyMono: "Consolas"
+        }
+    };
+
+    UI.theme = R.reactive(Object.assign({}, UI.themes.dark));
+
+    /* A name of UI.themes, or tokens to change */
+    UI.setTheme = function(theme) {
+        const tokens = typeof theme == "string" ? UI.themes[theme] : theme;
+        if (!tokens) {
+            throw new Error(`Unknown theme "${theme}"`);
+        }
+        R.batch(() => Object.assign(UI.theme, tokens));
+    };
+
+    /*
+        Binds styles of an element to the theme (or to any reactive value) :
+            UI.bind(page, { backgroundColor: "background", color: "foreground" })
+            UI.bind(page, "height", () => rows.value.length * 32)
+        Returns the function that stops it.
+    */
+    UI.bind = function(el, prop, getter) {
+        if (typeof prop == "object") {
+            const tokens = prop;
+            return R.watchEffect(() => {
+                for (const key in tokens) {
+                    el.style[key] = UI.theme[tokens[key]];
+                }
+            });
+        }
+        return R.watchEffect(() => {
+            el.style[prop] = R.toValue(getter);
+        });
+    };
+
+    /* "#rrggbb" or "rgba()" with another alpha */
+    UI.alpha = function(color, alpha) {
+        if (color[0] == "#" && color.length == 7) {
+            const n = parseInt(color.slice(1), 16);
+            return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+        }
+        const m = color.match(/rgba?\(([^,]+),([^,]+),([^,)]+)/);
+        if (m) {
+            return `rgba(${m[1].trim()}, ${m[2].trim()}, ${m[3].trim()}, ${alpha})`;
+        }
+        return color;
+    };
+
+    /* Mixes two "#rrggbb" colors : 0 gives a, 1 gives b */
+    UI.mix = function(a, b, t) {
+        const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
+        const c = (s) => Math.round(((pa >> s) & 255) * (1 - t) + ((pb >> s) & 255) * t);
+        return "#" + ((1 << 24) | (c(16) << 16) | (c(8) << 8) | c(0)).toString(16).slice(1);
+    };
+
+    /* }}} */
+    /* {{{ Text */
+
+    let s_MeasureCtx = null;
+
+    /*
+        Width of |text| : font is { fontSize, fontFamily, fontStyle }
+        (defaults : the theme)
+    */
+    UI.measureText = function(text, font = {}) {
+        if (!s_MeasureCtx) {
+            s_MeasureCtx = new Canvas(1, 1).getContext("2d");
+        }
+        const ctx = s_MeasureCtx;
+        UI.setFont(ctx, font);
+        return ctx.measureText(String(text)).width;
+    };
+
+    UI.setFont = function(ctx, font = {}) {
+        ctx.fontSize   = font.fontSize || UI.theme.fontSize;
+        ctx.fontFamily = font.fontFamily || UI.theme.fontFamily;
+        ctx.fontStyle  = font.fontStyle || "normal";
+    };
+
+    /* Breaks |text| in lines of |width| at most (words, then characters) */
+    UI.wrapText = function(text, width, font = {}) {
+        const lines = [];
+        for (const paragraph of String(text).split("\n")) {
+            let line = "";
+            for (const word of paragraph.split(/(\s+)/)) {
+                const candidate = line + word;
+                if (line && UI.measureText(candidate.trimEnd(), font) > width) {
+                    lines.push(line.trimEnd());
+                    line = word.trimStart();
+                } else {
+                    line = candidate;
+                }
+            }
+            lines.push(line);
+        }
+        return lines;
+    };
+
+    /*
+        An icon : a shape of the icon fonts ("ion-..." of ionicons, "fa-..."
+        of FontAwesome) drawn at |x|, |y| (its center), of |size| pixels
+    */
+    UI.drawIcon = function(ctx, shape, x, y, size, color) {
+        const glyph = window.fontShapes && window.fontShapes[shape];
+        if (!glyph) {
+            return false;
+        }
+        ctx.fontFamily = shape.startsWith("fa-") ? "fontAwesome" : "ionicons";
+        ctx.fontSize = size;
+        ctx.fontStyle = "normal";
+        ctx.textBaseline = "middle";
+        if (color) {
+            ctx.fillStyle = color;
+        }
+        ctx.fillText(glyph, x - ctx.measureText(glyph).width / 2, y);
+        return true;
+    };
+
+    /* }}} */
+    /* {{{ Pointer : hover, drag */
+
+    let s_Installed = false;
+    let s_Hovered   = new Set();
+    let s_Drag      = null;
+
+    function isInside(parent, el) {
+        for (let node = el; node; node = node.getParent && node.getParent()) {
+            if (node === parent) {
+                return true;
+            }
+        }
+        return false;
+    }
+    UI.isInside = isInside;
+
+    function updateHover(target) {
+        const now = new Set();
+        for (let node = target; node; node = node.getParent && node.getParent()) {
+            if (node._uiHover) {
+                now.add(node);
+            }
+        }
+        for (const el of s_Hovered) {
+            if (!now.has(el)) {
+                el._setState("hovered", false);
+                el.emit("mouseleave", {});
+            }
+        }
+        for (const el of now) {
+            if (!s_Hovered.has(el)) {
+                el._setState("hovered", true);
+                el.emit("mouseenter", {});
+            }
+        }
+        s_Hovered = now;
+    }
+
+    function install() {
+        if (s_Installed) {
+            return;
+        }
+        s_Installed = true;
+
+        const root = document.canvas;
+
+        root.on("mousemove", (e) => {
+            if (s_Drag) {
+                s_Drag.move(e.x - s_Drag.x, e.y - s_Drag.y, e);
+            }
+            updateHover(e.target);
+        });
+
+        root.on("mouseup", (e) => {
+            if (s_Drag) {
+                const drag = s_Drag;
+                s_Drag = null;
+                drag.end(e.x - drag.x, e.y - drag.y, e);
+            }
+        });
+
+        root.on("mousedown", (e) => {
+            /* A click out of the focused component takes the focus from it */
+            if (s_Focused && !isInside(s_Focused, e.target)) {
+                UI.blur();
+            }
+        });
+
+        const previousLeave = window._onmouseleave;
+        window._onmouseleave = function(e) {
+            updateHover(null);
+            previousLeave && previousLeave.call(this, e);
+        };
+
+        window.on("keydown", (e) => {
+            if (e.keyCode == 9 && !e.ctrlKey && !e.altKey) {
+                UI.focusNext(e.shiftKey ? -1 : 1);
+                return;
+            }
+            if (s_Focused) {
+                s_Focused.onKeyDown(e);
+            }
+        });
+
+        const previousText = window._ontextinput;
+        window._ontextinput = function(e) {
+            if (s_Focused && s_Focused.acceptsText) {
+                s_Focused.onText(e.val);
+            } else if (previousText) {
+                previousText.call(this, e);
+            }
+        };
+    }
+    UI.install = install;
+
+    /*
+        Follows the mouse from a mousedown until the button is released, out of
+        the element too : move(dx, dy, e), end(dx, dy, e), the distances from
+        where it started.
+    */
+    UI.drag = function(e, move, end = () => {}) {
+        install();
+        s_Drag = { x: e.x, y: e.y, move, end };
+    };
+
+    /* }}} */
+    /* {{{ Focus */
+
+    let s_Focused = null;
+
+    UI.focus = function(el) {
+        install();
+        if (s_Focused === el) {
+            return;
+        }
+        const previous = s_Focused;
+        s_Focused = el;
+        if (previous) {
+            previous._setState("focused", false);
+            previous.onBlur();
+            previous.emit("blur", {});
+        }
+        if (el) {
+            el._setState("focused", true);
+            el.onFocus();
+            el.emit("focus", {});
+        }
+    };
+
+    UI.blur = function() {
+        UI.focus(null);
+    };
+
+    UI.focused = function() {
+        return s_Focused;
+    };
+
+    /* The focusable components in the order of the tree */
+    function focusables() {
+        const list = [];
+        (function walk(node) {
+            if (node._uiFocusable && !node.disabled && node.isVisible && node.isVisible() !== false) {
+                list.push(node);
+            }
+            for (const child of node.getChildren ? node.getChildren() : []) {
+                walk(child);
+            }
+        })(document.canvas);
+        return list;
+    }
+
+    UI.focusNext = function(direction = 1) {
+        const list = focusables();
+        if (!list.length) {
+            return;
+        }
+        let i = list.indexOf(s_Focused);
+        i = i < 0 ? (direction > 0 ? 0 : list.length - 1)
+                  : (i + direction + list.length) % list.length;
+        UI.focus(list[i]);
+        s_Keyboard = true;
+    };
+
+    /* The focus ring is drawn when the focus came from the keyboard */
+    let s_Keyboard = false;
+    UI.keyboardFocus = () => s_Keyboard;
+
+    /* }}} */
+    /* {{{ Layers : what floats above the application (dialogs, menus, tooltips, toasts) */
+
+    let s_Layer = null;
+
+    /* A full window element above everything, created once */
+    UI.layer = function() {
+        if (!s_Layer || !s_Layer.getParent()) {
+            s_Layer = new Elements.element({});
+            s_Layer.style.position = "absolute";
+            s_Layer.style.left = 0;
+            s_Layer.style.top = 0;
+            s_Layer.style.width = "100%";
+            s_Layer.style.height = "100%";
+            document.canvas.add(s_Layer);
+        }
+        s_Layer.bringToFront();
+        return s_Layer;
+    };
+
+    /* Where |el| is in the window : { left, top, width, height } */
+    UI.bounds = function(el) {
+        let left = 0, top = 0;
+        const d = el.getDimensions();
+        for (let node = el; node && node !== document.canvas; node = node.getParent()) {
+            const n = node.getDimensions();
+            left += n.left;
+            top += n.top;
+            const parent = node.getParent();
+            if (parent && parent !== document.canvas && node.style && node.style.position == "absolute") {
+                break;
+            }
+        }
+        return { left, top, width: d.width, height: d.height };
+    };
+
+    /* }}} */
+    /* {{{ Animation */
+
+    const now = () => Date.now();
+
+    UI.ease = {
+        linear: t => t,
+        out:    t => 1 - Math.pow(1 - t, 3),
+        inOut:  t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2,
+        spring: t => 1 - Math.cos(t * Math.PI * 2.5) * Math.exp(-6 * t)
+    };
+
+    /* }}} */
+    /* {{{ Component */
+
+    const s_Components = new Set();
+
+    function coerce(def, value) {
+        const type = def.type;
+        if (value === undefined || value === null) {
+            return value;
+        }
+        if (typeof value != "string") {
+            return value;
+        }
+        switch (type) {
+            case Number:  return value === "" ? def.default : parseFloat(value);
+            case Boolean: return value === "" || value === "true" || value === "1";
+            case Array:
+            case Object:
+                try { return JSON.parse(value); } catch (e) { return def.default; }
+            default:      return value;
+        }
+    }
+
+    function camel(name) {
+        return name.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+    }
+
+    /* The props of a class and of its parents */
+    function propsOf(cls) {
+        if (Object.prototype.hasOwnProperty.call(cls, "_uiProps")) {
+            return cls._uiProps;
+        }
+        const parent = Object.getPrototypeOf(cls);
+        const props = Object.assign({}, parent && parent !== Elements.Element ? propsOf(parent) : {},
+                                    Object.prototype.hasOwnProperty.call(cls, "props") ? cls.props : {});
+        for (const name in props) {
+            if (typeof props[name] == "function") {
+                props[name] = { type: props[name] };
+            }
+            if (!("default" in props[name])) {
+                const t = props[name].type;
+                props[name].default = t === Number ? 0 : t === Boolean ? false : t === String ? "" : undefined;
+            }
+        }
+        cls._uiProps = props;
+
+        /* The accessors, on the prototype of the class */
+        for (const name in props) {
+            if (Object.prototype.hasOwnProperty.call(cls.prototype, name)) {
+                continue;
+            }
+            Object.defineProperty(cls.prototype, name, {
+                configurable: true,
+                /* A ref : what reads it in an effect or a computed follows it */
+                get() { return this._uiValues[name].value; },
+                set(value) { this._setProp(name, value); }
+            });
+        }
+        return props;
+    }
+
+    UI.Component = class extends Elements.Element {
+        /*
+            name : { type: Number|String|Boolean|Array|Object|Function, default,
+                     layout: true (this.measure() when it changes) }
+        */
+        static get props() {
+            return {
+                disabled: { type: Boolean, default: false }
+            };
+        }
+
+        /* The property that gets the text of the element (<ui-button>Save</ui-button>) */
+        static get textProp() {
+            return null;
+        }
+
+        constructor(attributes = {}) {
+            super(attributes);
+            install();
+
+            this._uiValues   = {};
+            this._uiBindings = {};
+            this._uiTweens   = {};
+            this.hovered     = false;
+            this.pressed     = false;
+            this.focused     = false;
+
+            const props = propsOf(this.constructor);
+
+            for (const name in props) {
+                this._uiValues[name] = R.ref(props[name].default);
+            }
+
+            /* The attributes of the element (kebab-case too) */
+            for (const key of Object.keys(attributes)) {
+                const name = camel(key);
+                if (name in props) {
+                    this._setProp(name, coerce(props[name], attributes[key]), true);
+                }
+            }
+
+            s_Components.add(new WeakRef(this));
+
+            this.on("mousedown", (e) => this._onMouseDown(e));
+        }
+
+        /* {{{ Props */
+
+        _setProp(name, value, initial = false) {
+            const def = propsOf(this.constructor)[name];
+
+            if (this._uiBindings[name]) {
+                this._uiBindings[name]();
+                delete this._uiBindings[name];
+            }
+
+            if (R.isRef(value)) {
+                /* Bound : follows the ref */
+                this._uiBindings[name] = R.watch(value, (v) => this._setProp2(name, def, v), { immediate: true });
+                return;
+            }
+
+            this._setProp2(name, def, value, initial);
+        }
+
+        _setProp2(name, def, value, initial = false) {
+            value = coerce(def, value);
+            const old = this._uiValues[name].peek();
+            if (Object.is(old, value)) {
+                return;
+            }
+            this._uiValues[name].value = value;
+
+            if (name == "disabled") {
+                this.style.cursor = value ? "default" : this.cursorStyle();
+            }
+
+            if (def.layout) {
+                this.measure();
+            }
+            this.propChanged(name, value, old, initial);
+            this.requestPaint();
+        }
+
+        /* Called when a property changes (and when the attributes set them) */
+        propChanged(name, value, old, initial) {}
+
+        /* A ref of a property : two-way (n-model of the templates) */
+        model(name) {
+            return R.computed({
+                get: () => this[name],
+                set: (v) => { this[name] = v; }
+            });
+        }
+
+        /* }}} */
+        /* {{{ Children */
+
+        createTree(children) {
+            const textProp = this.constructor.textProp;
+            if (!textProp || !children) {
+                return super.createTree(children);
+            }
+
+            const text = [];
+            const rest = [];
+            for (const child of children) {
+                if (child.type == "textNode") {
+                    const t = child.text.trim();
+                    t && text.push(t);
+                } else {
+                    rest.push(child);
+                }
+            }
+            if (text.length) {
+                this._setProp(textProp, text.join(" "));
+            }
+            return super.createTree(rest);
+        }
+
+        /* }}} */
+        /* {{{ States */
+
+        /* The component gets hovered, pressed (and focused if focusable) */
+        get interactive() { return true; }
+        get focusable() { return false; }
+        /* The focused component gets the typed text (onText()) */
+        get acceptsText() { return false; }
+
+        cursorStyle() {
+            return this.interactive ? "pointer" : "default";
+        }
+
+        onload() {
+            super.onload();
+            this._uiHover     = this.interactive;
+            this._uiFocusable = this.focusable;
+            if (this.interactive && !this.disabled && !this.style.cursor) {
+                this.style.cursor = this.cursorStyle();
+            }
+            this.measure();
+        }
+
+        _setState(name, value) {
+            if (this[name] === value) {
+                return;
+            }
+            this[name] = value;
+            this.stateChanged(name, value);
+            this.requestPaint();
+        }
+
+        stateChanged(name, value) {}
+
+        _onMouseDown(e) {
+            if (!this.interactive || this.disabled) {
+                return;
+            }
+            /* The innermost interactive component takes the press */
+            if (e.target !== this && this._childTakesPress(e.target)) {
+                return;
+            }
+
+            s_Keyboard = false;
+            this._setState("pressed", true);
+            if (this.focusable) {
+                UI.focus(this);
+            }
+            this.onPointerDown(e);
+
+            UI.drag(e, (dx, dy, ev) => {
+                this.onPointerMove(dx, dy, ev);
+            }, (dx, dy, ev) => {
+                this._setState("pressed", false);
+                this.onPointerUp(dx, dy, ev);
+                if (isInside(this, ev.target)) {
+                    this.onPress(ev);
+                    this.emit("press", { x: ev.x, y: ev.y });
+                }
+            });
+        }
+
+        _childTakesPress(target) {
+            for (let node = target; node && node !== this; node = node.getParent()) {
+                if (node instanceof UI.Component && node.interactive && !node.disabled) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /* The pointer : pressed on the component, moved while pressed, released */
+        onPointerDown(e) {}
+        onPointerMove(dx, dy, e) {}
+        onPointerUp(dx, dy, e) {}
+        /* Pressed and released on it (and Enter / Space when focused) */
+        onPress(e) {}
+
+        onFocus() {}
+        onBlur() {}
+        onText(text) {}
+        onKeyDown(e) {
+            if ((e.keyCode == 13 || e.keyCode == 32) && this.interactive && !this.disabled) {
+                this.onPress(e);
+                this.emit("press", {});
+            } else if (e.keyCode == 27) {
+                UI.blur();
+            }
+        }
+
+        /* }}} */
+        /* {{{ Size and painting */
+
+        /* Gives the component its size from its content (style.width/height) */
+        measure() {}
+
+        /*
+            A value going to |target| in |ms| : called by paint(), it paints
+            again until the value is reached.
+        */
+        tween(key, target, ms = 150, ease = UI.ease.out) {
+            let t = this._uiTweens[key];
+            const time = now();
+            if (!t) {
+                t = this._uiTweens[key] = { value: target, from: target, target, start: time };
+            }
+            if (t.target !== target) {
+                t.from = t.value;
+                t.target = target;
+                t.start = time;
+            }
+            const p = ms > 0 ? Math.min(1, (time - t.start) / ms) : 1;
+            t.value = t.from + (t.target - t.from) * ease(p);
+            if (p < 1) {
+                this._uiRepaintSoon();
+            }
+            return t.value;
+        }
+
+        _uiRepaintSoon() {
+            if (this._uiRaf) {
+                return;
+            }
+            this._uiRaf = true;
+            requestAnimationFrame(() => {
+                this._uiRaf = false;
+                this.requestPaint();
+            });
+        }
+
+        /* The ring of the focused component, outside (needs a coating of 3) */
+        paintFocusRing(ctx, w, h, radius = UI.theme.radius) {
+            if (!this.focused || !UI.keyboardFocus()) {
+                return;
+            }
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = UI.theme.ring;
+            ctx.strokeRect(-2, -2, w + 4, h + 4, radius + 2);
+        }
+
+        /* }}} */
+    };
+
+    ElementStyle.Inherit(UI.Component);
+
+    /* The components paint again when the theme changes */
+    R.watch(UI.theme, () => {
+        for (const weak of Array.from(s_Components)) {
+            const el = weak.deref();
+            if (!el) {
+                s_Components.delete(weak);
+            } else {
+                el.measure();
+                el.requestPaint();
+            }
+        }
+    });
+
+    /*
+        Registers a component : <ui-name> in NML, Elements["ui-name"] and
+        UI.Name in JS.
+    */
+    UI.define = function(name, cls) {
+        Elements["ui-" + name] = cls;
+        ElementStyle.Inherit(cls);
+        UI[name.replace(/(^|-)([a-z])/g, (_, d, c) => c.toUpperCase())] = cls;
+        return cls;
+    };
+
+    /* Creates a component from JS : UI.create("button", { variant: "outline" }, "Save") */
+    UI.create = function(name, props = {}, text) {
+        const el = Elements.Create("ui-" + name, {});
+        for (const key in props) {
+            el[key] = props[key];
+        }
+        const cls = Elements["ui-" + name];
+        if (text !== undefined && cls.textProp) {
+            el[cls.textProp] = text;
+        }
+        return el;
+    };
+
+    /* }}} */
+}

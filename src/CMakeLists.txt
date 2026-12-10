@@ -365,13 +365,21 @@ elseif(WIN32)
         Interface/windows/System.cpp
         Interface/windows/WindowsUIInterface.cpp
         # UTF-8 as code page
-        Port/windows/nidium.manifest)
+        Port/windows/nidium.manifest
+        # The icon
+        Port/windows/nidium.rc)
     # A console application : the logs and the results of the tests are on stdout
     add_executable(nidium ${app_sources})
-    target_include_directories(nidium PRIVATE Interface/windows)
-    target_link_libraries(nidium PRIVATE nidiumfrontend dxgi dwmapi comctl32 ole32 shell32)
-    # A stack of 8 MB for the main thread, as the others
-    target_link_options(nidium PRIVATE /STACK:8388608)
+    # The same without console, for the .nml opened from the desktop (tools/windows/register.ps1)
+    add_executable(nidiumw WIN32 ${app_sources})
+    foreach(target nidium nidiumw)
+        target_include_directories(${target} PRIVATE Interface/windows)
+        target_link_libraries(${target} PRIVATE nidiumfrontend dxgi dwmapi comctl32 ole32 shell32)
+        # A stack of 8 MB for the main thread, as the others
+        target_link_options(${target} PRIVATE /STACK:8388608)
+    endforeach()
+    # main(), not WinMain()
+    target_link_options(nidiumw PRIVATE /ENTRY:mainCRTStartup)
 else()
     # Not built since the port to SDL3
     list(APPEND app_sources
@@ -391,6 +399,9 @@ set_source_files_properties(Frontend/app/osx/AppDelegate.mm PROPERTIES
     COMPILE_DEFINITIONS NIDIUM_BUILD="${revision}")
 if(NOT NIDIUM_UI_CONSOLE)
     target_compile_definitions(nidium PRIVATE NIDIUM_DISABLE_UI_CONSOLE)
+    if(TARGET nidiumw)
+        target_compile_definitions(nidiumw PRIVATE NIDIUM_DISABLE_UI_CONSOLE)
+    endif()
 endif()
 if(NOT WIN32)
     # The symbols of the executable are used by the native modules

@@ -1,0 +1,2 @@
+// The icon of nidium.exe and nidiumw.exe (and of the .nml files, see tools/windows/register.ps1)
+1 ICON "nidium.ico"

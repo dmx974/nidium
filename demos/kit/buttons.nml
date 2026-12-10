@@ -1,0 +1,49 @@
+<application>
+    <meta>
+        <title>Buttons</title>
+        <viewport>760x420</viewport>
+    </meta>
+    <nss>
+        page: { flexDirection: "column", backgroundColor: "#09090b", paddingLeft: 32, paddingTop: 28, gap: 18 },
+        row: { flexDirection: "row", gap: 12, alignItems: "center" },
+        title: { color: "#fafafa", fontSize: 22, height: 30, lineHeight: 30 },
+        note: { color: "#a1a1aa", fontSize: 13, height: 20, lineHeight: 20, width: 600 }
+    </nss>
+    <layout>
+        <view class="page">
+            <span class="title">ui-button</span>
+            <section class="row">
+                <ui-button id="count">Clicked 0 times</ui-button>
+                <ui-button variant="secondary">Secondary</ui-button>
+                <ui-button variant="outline">Outline</ui-button>
+                <ui-button variant="ghost">Ghost</ui-button>
+                <ui-button variant="destructive" icon="ion-trash-a">Delete</ui-button>
+                <ui-button variant="link">Link</ui-button>
+            </section>
+            <section class="row">
+                <ui-button size="sm">Small</ui-button>
+                <ui-button size="lg" icon="ion-plus">Large</ui-button>
+                <ui-button size="icon" variant="outline" icon="ion-gear-a"></ui-button>
+                <ui-button loading="true">Saving</ui-button>
+                <ui-button disabled="true">Disabled</ui-button>
+                <ui-button id="theme" variant="outline" icon="ion-contrast">Light theme</ui-button>
+            </section>
+            <span id="note" class="note"></span>
+        </view>
+    </layout>
+    <script>
+        const clicks = ref(0);
+        const count = document.getElementById("count");
+        count.label = computed(() => `Clicked ${clicks.value} times`);
+        count.on("press", () => clicks.value++);
+
+        const theme = document.getElementById("theme");
+        theme.on("press", () => {
+            const light = UI.theme.name == "dark";
+            UI.setTheme(light ? "light" : "dark");
+            theme.label = light ? "Dark theme" : "Light theme";
+            document.getElementById("page");
+        });
+        setTimeout(() => { count.emit("press", {}); count.emit("press", {}); theme.emit("press", {}); }, 10);
+    </script>
+</application>

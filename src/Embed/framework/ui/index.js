@@ -1,0 +1,40 @@
+/*
+ * Copyright 2026 Nidium Inc. All rights reserved.
+ * Use of this source code is governed by a MIT license
+ * that can be found in the LICENSE file.
+ */
+
+/*
+    The UI kit (<ui-*> components), see base.js. Each file defines its
+    components with UI.define(). A file listed here that doesn't exist yet is
+    skipped : the kit is written by several people at once.
+*/
+load("embed://framework/ui/base.js");
+
+for (const file of [
+    /* Actions */
+    "button", "toggle", "toggle-group",
+    /* Forms */
+    "input", "textarea", "checkbox", "radio-group", "switch", "slider", "select", "combobox",
+    "number-input", "color-picker", "date-picker", "form",
+    /* Display */
+    "text", "badge", "avatar", "card", "separator", "skeleton", "progress", "spinner", "kbd", "alert",
+    "table", "stat", "empty", "icon",
+    /* Navigation */
+    "tabs", "breadcrumb", "pagination", "menubar", "sidebar", "navigation",
+    /* Overlays */
+    "tooltip", "popover", "dialog", "sheet", "dropdown-menu", "context-menu", "toast", "command",
+    "hover-card",
+    /* Containers */
+    "accordion", "collapsible", "scroll-area", "carousel", "resizable", "aspect-ratio", "stack",
+    "grid", "list", "virtual-list",
+    /* Rich */
+    "chart", "calendar", "chat", "video-player", "code-block", "markdown"
+]) {
+    try {
+        load(`embed://framework/ui/${file}.js`);
+    } catch (e) {
+        /* One component that fails doesn't take the others with it */
+        console.error(`framework/ui/${file}.js : ${e}`);
+    }
+}

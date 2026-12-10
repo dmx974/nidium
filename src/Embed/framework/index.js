@@ -60,6 +60,11 @@ require("./components/statusbar.nc");
 require("./components/listview.nc");
 require("./components/spinner.nc");
 
+/*
+ * The UI kit (<ui-*> components)
+ */
+load("embed://framework/ui/index.js");
+
 /**
  * Fonts
  */
