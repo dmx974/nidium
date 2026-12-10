@@ -27,6 +27,11 @@ target_compile_features(yogacore PRIVATE cxx_std_20)
 set_target_properties(yogacore PROPERTIES
     CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden)
 # Yoga throws when one of its assertions fails
-target_compile_options(yogacore PRIVATE
-    -w -O2 -fexceptions -fno-rtti -ffunction-sections -fdata-sections)
+if(MSVC)
+    # clang-cl
+    target_compile_options(yogacore PRIVATE /w /O2 /EHsc /GR- /Gy)
+else()
+    target_compile_options(yogacore PRIVATE
+        -w -O2 -fexceptions -fno-rtti -ffunction-sections -fdata-sections)
+endif()
 target_include_directories(yogacore PRIVATE ${YOGA_SRC})

@@ -2,12 +2,13 @@
 # Use of this source code is governed by a MIT license
 # that can be found in the LICENSE file.
 
-# Build libskia.a for macOS without GN, depot_tools nor skia's third party
-# dependencies. The lists of files come from skia's own .gni files, what is built is
-# skia_component("skia") of skia/BUILD.gn with :
+# Build libskia.a (skia.lib) for macOS and Windows without GN, depot_tools nor skia's
+# third party dependencies. The lists of files come from skia's own .gni files, what is
+# built is skia_component("skia") of skia/BUILD.gn with :
 #   - Ganesh on OpenGL and, on Apple platforms, on Metal as GPU backends
-#   - CoreText for the fonts
-#   - CoreGraphics to decode & encode images (no libpng, libjpeg-turbo, libwebp, ...)
+#   - CoreText (macOS) or DirectWrite (Windows) for the fonts
+#   - CoreGraphics (macOS) or WIC (Windows) to decode & encode images (no libpng,
+#     libjpeg-turbo, libwebp, ...)
 #   - no PDF, SVG, XML, skottie, paragraph, ...
 #
 # usage: cmake -G Ninja -DSKIA_SRC=path/to/skia path/to/this/dir
@@ -45,7 +46,6 @@ gni_sources(SOURCES
     gn/effects_imagefilters.gni:skia_effects_imagefilter_sources
     gn/pathops.gni:skia_pathops_sources
     gn/ports.gni:skia_ports_sources
-    gn/ports.gni:skia_ports_fontmgr_coretext_sources
     gn/utils.gni:skia_utils_private
     gn/utils.gni:skia_clipstack_utils_sources
     gn/sksl.gni:skia_sksl_core_sources
@@ -63,17 +63,33 @@ set(PORT_SOURCES
     src/codec/SkAndroidCodec.cpp
     src/codec/SkAndroidCodecAdapter.cpp
     src/codec/SkSampledCodec.cpp
-    src/gpu/ganesh/gl/mac/GrGLMakeNativeInterface_mac.cpp
     src/ports/SkDiscardableMemory_none.cpp
-    src/ports/SkImageGeneratorCG.cpp
-    src/ports/SkLog_stdio.cpp
     src/ports/SkMemory_malloc.cpp
-    src/ports/SkOSFile_posix.cpp
     src/sfnt/SkOTTable_name.cpp
     src/sfnt/SkOTUtils.cpp)
+if(WIN32)
+    # "is_win" in BUILD.gn : fontmgr_win (DirectWrite), WIC, WGL
+    gni_sources(FONT_SOURCES
+        gn/ports.gni:skia_ports_windows_fonts_sources
+        gn/ports.gni:skia_ports_windows_sources)
+    list(APPEND PORT_SOURCES
+        src/gpu/ganesh/gl/win/GrGLMakeNativeInterface_win.cpp
+        src/gpu/ganesh/gl/win/GrGLMakeWinInterface.cpp
+        src/ports/SkImageGeneratorWIC.cpp
+        src/ports/SkLog_win.cpp)
+    set(ENCODER SkPngEncoder_WIC.cpp)
+else()
+    gni_sources(FONT_SOURCES gn/ports.gni:skia_ports_fontmgr_coretext_sources)
+    list(APPEND PORT_SOURCES
+        src/gpu/ganesh/gl/mac/GrGLMakeNativeInterface_mac.cpp
+        src/ports/SkImageGeneratorCG.cpp
+        src/ports/SkLog_stdio.cpp
+        src/ports/SkOSFile_posix.cpp)
+    set(ENCODER SkPngEncoder_CG.cpp)
+endif()
 list(TRANSFORM PORT_SOURCES PREPEND ${SKIA_SRC}/)
 
-add_library(skia STATIC SkPngEncoder_CG.cpp ${SOURCES} ${PORT_SOURCES})
+add_library(skia STATIC ${ENCODER} ${SOURCES} ${FONT_SOURCES} ${PORT_SOURCES})
 
 # The Metal backend of Ganesh (SK_METAL in SkUserConfig.h) : "skia_use_metal" in BUILD.gn
 if(APPLE)
@@ -88,6 +104,18 @@ endif()
 
 if(CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")
     target_compile_definitions(skia PRIVATE SKCMS_DISABLE_HSW SKCMS_DISABLE_SKX)
+elseif(MSVC)
+    # clang-cl : the flags of "is_win" in BUILD.gn
+    foreach(opt "gn/opts.gni:ml3|/arch:AVX2"
+                "gn/opts.gni:ml4|/arch:AVX512"
+                "modules/skcms/skcms.gni:skcms_TransformHsw|-mavx2 -mf16c"
+                "modules/skcms/skcms.gni:skcms_TransformSkx|-mavx512f -mavx512dq -mavx512cd -mavx512bw -mavx512vl")
+        string(REGEX MATCH "^([^|]+)\\|(.+)$" _ ${opt})
+        set(flags ${CMAKE_MATCH_2})
+        gni_sources(files ${CMAKE_MATCH_1})
+        set_source_files_properties(${files} PROPERTIES COMPILE_FLAGS "${flags}")
+        target_sources(skia PRIVATE ${files})
+    endforeach()
 else()
     foreach(opt "gn/opts.gni:ml3|-march=x86-64-v3"
                 "gn/opts.gni:ml4|-march=x86-64-v4 -mprefer-vector-width=512"
@@ -102,8 +130,15 @@ else()
 endif()
 
 target_compile_features(skia PRIVATE cxx_std_20)
-target_compile_options(skia PRIVATE -w -ffp-contract=off -fno-exceptions -fno-rtti
-    -fvisibility=hidden -fvisibility-inlines-hidden)
+if(MSVC)
+    # clang-cl. The definitions of gn/skia/BUILD.gn for Windows
+    target_compile_options(skia PRIVATE /w /GR- /EHs-c- /clang:-ffp-contract=off)
+    target_compile_definitions(skia PRIVATE
+        _CRT_SECURE_NO_WARNINGS _HAS_EXCEPTIONS=0 WIN32_LEAN_AND_MEAN NOMINMAX)
+else()
+    target_compile_options(skia PRIVATE -w -ffp-contract=off -fno-exceptions -fno-rtti
+        -fvisibility=hidden -fvisibility-inlines-hidden)
+endif()
 
 # The definitions that change the public headers are in
 # config/include/config/SkUserConfig.h, which replaces the one of skia and is shared with

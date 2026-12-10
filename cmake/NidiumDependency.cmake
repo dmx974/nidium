@@ -171,8 +171,15 @@ function(_nidium_dep_fetch label name dir)
             "${NIDIUM_DEPS_DIR}/.stamp/${name}-fetch.sh" "${log}" ${DEP_FETCH})
     endif()
 
+    # --binary : the patch of MSYS (Windows) changes CRLF to LF otherwise, and fails on
+    # files with CRLF line terminators
+    if(WIN32)
+        set(patch_options "--binary ")
+    else()
+        set(patch_options "")
+    endif()
     foreach(patch ${DEP_PATCHES})
-        execute_process(COMMAND ${NIDIUM_SHELL} -c "patch -p1 -N -i '${patch}'" WORKING_DIRECTORY "${dir}"
+        execute_process(COMMAND ${NIDIUM_SHELL} -c "patch ${patch_options}-p1 -N -i '${patch}'" WORKING_DIRECTORY "${dir}"
             RESULT_VARIABLE result OUTPUT_FILE "${log}" ERROR_FILE "${log}")
         if(NOT result EQUAL 0)
             _nidium_dep_fail("${label}: ${patch}" "${log}")

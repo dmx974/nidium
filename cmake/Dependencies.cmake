@@ -299,7 +299,7 @@ nidium_dependency(rapidxml VERSION 1.13
 # on GitHub because the archives of googlesource.com aren't stable.
 set(skia_url https://github.com/google/skia/archive/0cd6a16081498b2188f2ddb680e7d17f2e951fe5.tar.gz)
 set(skia_sha256 7b00ec4c7dfd46a070572df7a5b397a569641bceb36c7c009d1a800e8ee79480)
-if(APPLE)
+if(APPLE OR WIN32)
     # With the address sanitizer the headers of Skia add a member to its arrays
     # (SK_SANITIZE_ADDRESS) : nidium needs a Skia built with it too, kept next to
     # the normal one.
@@ -313,6 +313,13 @@ if(APPLE)
             string(APPEND skia_flags " -DCMAKE_${lang}_FLAGS=-fsanitize=address")
         endforeach()
     endif()
+    if(APPLE)
+        set(skia_link LINK "-framework Metal" "-framework Foundation")
+    else()
+        # DirectWrite is loaded at run time, WIC is created by COM
+        set(skia_link LINK opengl32 ole32 oleaut32 user32 usp10
+            PATCHES ${CMAKE_SOURCE_DIR}/patch/skia_windows.patch)
+    endif()
     # cmake/skia replaces GN : no depot_tools, no third party sources
     nidium_dependency(skia VERSION m159
         URL ${skia_url}
@@ -322,8 +329,8 @@ if(APPLE)
         BUILD "${cmake_configure}${skia_flags} -DSKIA_SRC='${NIDIUM_DEPS_DIR}/skia' '${CMAKE_SOURCE_DIR}/cmake/skia'"
               "${cmake_build}"
         WATCH ${CMAKE_SOURCE_DIR}/cmake/skia
-        LIBRARIES ${skia_out}/libskia.a
-        LINK "-framework Metal" "-framework Foundation")
+        ${skia_link}
+        LIBRARIES ${skia_out}/${lib_prefix}skia${lib_suffix})
 else()
     # Never built since Skia was updated
     string(JOIN " " skia_args
@@ -383,8 +390,9 @@ nidium_dependency(angle VERSION chromium/8154
     WATCH ${CMAKE_SOURCE_DIR}/cmake/angle
     ${angle_variant}
     INCLUDES include ${angle_metal_includes}
-    LIBRARIES ${angle_metal} ${angle_out}/libtranslator.a ${angle_out}/libpreprocessor.a
-              ${angle_out}/libangle_common.a
+    LIBRARIES ${angle_metal} ${angle_out}/${lib_prefix}translator${lib_suffix}
+              ${angle_out}/${lib_prefix}preprocessor${lib_suffix}
+              ${angle_out}/${lib_prefix}angle_common${lib_suffix}
     ${angle_link})
 
 # cmake/yoga : upstream builds with -Werror
@@ -396,7 +404,7 @@ nidium_dependency(yoga VERSION 3.2.2
           "${cmake_build}"
     WATCH ${CMAKE_SOURCE_DIR}/cmake/yoga
     INCLUDES .
-    LIBRARIES out/libyogacore.a)
+    LIBRARIES out/${lib_prefix}yogacore${lib_suffix})
 
 cmake_options(libzip_options OFF
     BUILD_SHARED_LIBS BUILD_TOOLS BUILD_REGRESS BUILD_OSSFUZZ BUILD_EXAMPLES BUILD_DOC
@@ -412,12 +420,17 @@ nidium_dependency(libzip VERSION 1.12.1
     BUILD "${cmake_configure} ${libzip_options} -DZLIB_INCLUDE_DIR='${zlib}' -DZLIB_LIBRARY='${zlib}/${zlib_library}' .."
           "${cmake_build} --target zip"
     INCLUDES lib out
-    LIBRARIES out/lib/libzip.a)
+    LIBRARIES out/lib/${lib_prefix}zip${lib_suffix})
 
 # Window, events and OpenGL context only
 cmake_options(sdl_options OFF
     SDL_SHARED SDL_TEST_LIBRARY SDL_TESTS SDL_EXAMPLES SDL_INSTALL
     SDL_AUDIO SDL_CAMERA SDL_JOYSTICK SDL_HAPTIC SDL_HIDAPI SDL_SENSOR SDL_GPU)
+if(WIN32)
+    set(sdl_library SDL3-static.lib)
+else()
+    set(sdl_library libSDL3.a)
+endif()
 nidium_dependency(SDL3 VERSION 3.4.22
     URL https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz
     SHA256 60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427
@@ -425,12 +438,15 @@ nidium_dependency(SDL3 VERSION 3.4.22
     BUILD "${cmake_configure} -DSDL_STATIC=ON ${sdl_options} .."
           "${cmake_build}"
     INCLUDES include
-    LIBRARIES out/libSDL3.a)
+    LIBRARIES out/${sdl_library})
 if(APPLE)
     foreach(framework Carbon ForceFeedback UniformTypeIdentifiers Metal QuartzCore IOKit Cocoa)
         target_link_libraries(dep::SDL3 INTERFACE "-framework ${framework}")
     endforeach()
     target_link_libraries(dep::SDL3 INTERFACE -liconv)
+elseif(WIN32)
+    target_link_libraries(dep::SDL3 INTERFACE
+        user32 gdi32 winmm imm32 ole32 oleaut32 version uuid advapi32 setupapi shell32)
 endif()
 
 if(NOT NIDIUM_AUDIO)

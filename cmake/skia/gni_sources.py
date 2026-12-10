@@ -31,7 +31,8 @@ def main(skia, *lists):
             if not source.endswith(extensions):
                 continue
             # "$_src/core/..." : every list is relative to a directory of the root
-            source = re.sub(r"^\$_(\w+)/", lambda m: os.path.join(skia, m.group(1), ""), source)
+            # '/' as separator on every system : CMake reads '\' as an escape
+            source = re.sub(r"^\$_(\w+)/", lambda m: skia.replace("\\", "/").rstrip("/") + "/" + m.group(1) + "/", source)
             if not os.path.exists(source):
                 sys.exit("%s: %s doesn't exist" % (item, source))
             if source not in out:

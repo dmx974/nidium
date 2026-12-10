@@ -57,7 +57,14 @@ function(angle_library NAME)
     set_target_properties(${NAME} PROPERTIES
         CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON
         OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON)
-    target_compile_options(${NAME} PRIVATE -w -fno-exceptions -fno-rtti)
+    if(MSVC)
+        # clang-cl
+        target_compile_options(${NAME} PRIVATE /w /GR- /EHs-c-)
+        target_compile_definitions(${NAME} PRIVATE
+            _HAS_EXCEPTIONS=0 _CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN)
+    else()
+        target_compile_options(${NAME} PRIVATE -w -fno-exceptions -fno-rtti)
+    endif()
     target_compile_definitions(${NAME} PRIVATE
         NDEBUG ANGLE_STANDALONE_BUILD ANGLE_ENABLE_ESSL ANGLE_ENABLE_GLSL
         ${ANGLE_DEFINITIONS})
@@ -93,6 +100,10 @@ if(APPLE)
         src/common/system_utils_apple.cpp
         src/common/system_utils_posix.cpp
         src/common/system_utils_mac.cpp)
+elseif(WIN32)
+    set(ANGLE_COMMON_PLATFORM
+        src/common/system_utils_win.cpp
+        src/common/system_utils_win32.cpp)
 else()
     set(ANGLE_COMMON_PLATFORM
         src/common/system_utils_linux.cpp

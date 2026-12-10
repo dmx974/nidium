@@ -36,7 +36,8 @@ def main(angle, *lists):
         for source in re.findall(r'"([^"]+)"', match.group(1)):
             if not source.endswith((".c", ".cc", ".cpp", ".m", ".mm")):
                 continue
-            source = os.path.join(angle, base, source)
+            # '/' as separator on every system : CMake reads '\\' as an escape
+            source = os.path.join(angle, base, source).replace("\\", "/")
             if not os.path.exists(source):
                 sys.exit("%s: %s doesn't exist" % (item, source))
             if source not in out:
