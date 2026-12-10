@@ -223,6 +223,11 @@ each has a README too. Several of them draw generated pictures where the video o
 - [dashboard](starters/dashboard/README.md) (Pulse): an analytics dashboard with stat cards, charts, a table and a live counter.
   `bin\nidium.exe demos\starters\dashboard\index.nml`
 
+## Audio
+
+- [polysynth](audio/polysynth/README.md) (Polysynth): an eight voice analog polysynth, with a ladder filter that self oscillates, hard sync, poly-mod, an arpeggiator and a step sequencer, on a vector panel of the plugin kit.
+  `bin\nidium.exe demos\audio\polysynth\index.nml`
+
 ## Perf
 
 Benchmarks: each one counts the frames per second of `requestAnimationFrame()` and logs the average over 5 s.
