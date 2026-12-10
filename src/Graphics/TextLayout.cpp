@@ -20,6 +20,7 @@
 #include "include/core/SkFontMgr.h"
 #include "include/core/SkFontStyle.h"
 #include "include/core/SkPaint.h"
+#include "include/core/SkPathBuilder.h"
 #include "include/core/SkPathUtils.h"
 #include "include/core/SkRegion.h"
 #include "include/core/SkTypeface.h"
@@ -3272,6 +3273,82 @@ void TextLayout::buildBlobs(const Paragraph &para, Piece &piece)
             }
         }
     }
+}
+
+SkPath TextLayout::outline(uint32_t start, uint32_t end)
+{
+    SkPathBuilder builder;
+
+    this->ensureLayout();
+
+    end = std::min(end, this->length());
+
+    if (m_Paras.empty() || start >= end) {
+        return builder.detach();
+    }
+
+    const uint8_t skip = kGlyph_Invisible | kGlyph_Box;
+    uint32_t ia        = this->paraIndexAt(start);
+    uint32_t ib        = this->paraIndexAt(end);
+
+    auto add = [&](const SkFont &font, SkGlyphID glyph, float x, float y) {
+        std::optional<SkPath> path = font.getPath(glyph);
+
+        if (path && !path->isEmpty()) {
+            builder.addPath(*path, x, y);
+        }
+    };
+
+    for (uint32_t pi = ia; pi <= ib; pi++) {
+        const Paragraph &para = m_Paras[pi];
+
+        if (para.firstLine == NIDIUM_TEXT_NONE || !para.shaped) {
+            break;
+        }
+
+        uint32_t count = static_cast<uint32_t>(para.glyphs.size());
+        uint32_t ga    = pi == ia ? this->glyphOf(para, start - para.start) : 0;
+        uint32_t gb    = pi == ib ? this->glyphOf(para, end - para.start) : count;
+
+        for (uint32_t li = para.firstLine; li < para.firstLine + para.lineCount; li++) {
+            const Line &line = m_Lines[li];
+
+            for (uint32_t i = line.piece0; i < line.piece0 + line.pieceCount; i++) {
+                const Piece &piece = m_Pieces[i];
+                uint32_t s         = std::max(ga, piece.g0);
+                uint32_t e         = std::min(gb, piece.gText);
+
+                if (s >= e) {
+                    continue;
+                }
+
+                if (piece.dropCap) {
+                    add(m_Fonts[para.capFont].font, para.glyphs[piece.g0], piece.x, piece.capBaseline);
+                    continue;
+                }
+
+                for (uint32_t g = s; g < e; g++) {
+                    if (para.flags[g] & skip) {
+                        continue;
+                    }
+
+                    add(m_Fonts[para.fonts[g]].font, para.glyphs[g], piece.x + para.xs[g],
+                        line.baseline - m_Styles[para.styles[g]].rise);
+                }
+
+                /* The hyphen of a word cut at the end of the line */
+                if (piece.hyphen && e == piece.gText) {
+                    uint32_t last    = piece.gText - 1;
+                    const Font &font = m_Fonts[para.fonts[last]];
+
+                    add(font.font, font.hyphen, piece.x + para.xs[last] + para.advances[last],
+                        line.baseline - m_Styles[para.styles[last]].rise);
+                }
+            }
+        }
+    }
+
+    return builder.detach();
 }
 
 static inline SkColor WithAlpha(SkColor color, float alpha)

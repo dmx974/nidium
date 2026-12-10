@@ -978,6 +978,15 @@ JSObject *JSTextLayout::JS_caretRect(JSContext *cx, double pos,
     return NewRect(cx, rect);
 }
 
+/* The glyphs as a Path2D, in the coordinates of the layout. Without arguments : all the text */
+JSObject *JSTextLayout::JS_outline(JSContext *cx, std::optional<double> start, std::optional<double> end)
+{
+    uint32_t from = start ? ToPosition(*start) : 0;
+    uint32_t to   = end ? ToPosition(*end) : m_Layout.length();
+
+    return JSPath2D::CreatePath(cx, m_Layout.outline(from, to));
+}
+
 JSObject *JSTextLayout::JS_selectionRects(JSContext *cx, double start, double end)
 {
     std::vector<SkRect> rects;
@@ -1298,6 +1307,7 @@ JSFunctionSpec *JSTextLayout::ListMethods()
         CLASSMAPPER_FN_TYPED(JSTextLayout, hitTest),
         CLASSMAPPER_FN_TYPED(JSTextLayout, caretRect),
         CLASSMAPPER_FN_TYPED(JSTextLayout, selectionRects),
+        CLASSMAPPER_FN_TYPED(JSTextLayout, outline),
         CLASSMAPPER_FN(JSTextLayout, moveCaret, 2),
         CLASSMAPPER_FN_TYPED(JSTextLayout, wordAt),
         CLASSMAPPER_FN_TYPED(JSTextLayout, lineAt),

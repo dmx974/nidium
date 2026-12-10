@@ -932,6 +932,99 @@ Tests.register("Canvas2D italic is slanted, in a real face and in a faked one", 
 
 // }}}
 
+// {{{ Outlines of glyphs as a Path2D
+
+Tests.register("Canvas2D textPath gives what fillText draws", function() {
+    var make = function() {
+        var ctx = new Canvas(300, 120).getContext("2d");
+        ctx.font = "bold 60px Georgia";
+        ctx.fillStyle = "#000000";
+        return ctx;
+    };
+    var text = make(), shape = make();
+    var path = text.textPath("Hog a", 10, 80);
+
+    Assert(path instanceof Path2D, "A Path2D");
+    Assert(!path.isEmpty());
+
+    var b = path.getBounds(), width = text.measureText("Hog a").width;
+
+    Assert(b.left >= 10 && b.left < 16, "Starts at x : " + b.left);
+    Assert(b.right <= 10 + width + 1 && b.right > 10 + width - 8, "As wide as the text : " + b.right + " and " + (10 + width));
+    Assert(b.top < 45 && b.top > 30, "The top of the H : " + b.top);
+    Assert(b.bottom > 88 && b.bottom < 100, "The g goes under the baseline : " + b.bottom);
+
+    text.fillText("Hog a", 10, 80);
+    shape.fill(path);
+
+    var drawn = ink(text, 0, 0, 300, 120), filled = ink(shape, 0, 0, 300, 120);
+
+    Assert(drawn > 2000, "Text was drawn : " + drawn);
+    Assert(Math.abs(drawn - filled) < drawn * 0.04, "The same ink : " + drawn + " and " + filled);
+    // The same places : the hole of the o, the stem of the H
+    [[78, 62], [22, 60], [140, 60], [100, 95]].forEach(function(p) {
+        Assert.equal(ink(shape, p[0], p[1], 2, 2) > 0, ink(text, p[0], p[1], 2, 2) > 0, "Pixel at " + p);
+    });
+
+    // The baseline and the alignment of the context
+    text.textAlign = "center";
+    var centered = text.textPath("Hog a", 150, 80).getBounds();
+    near((centered.left + centered.right) / 2, 150, 4, "Centered");
+    text.textAlign = "left";
+    text.textBaseline = "top";
+    Assert(text.textPath("Hog a", 10, 0).getBounds().top > 5, "Under its y with the top baseline");
+
+    Assert(text.textPath("", 0, 0).isEmpty());
+    Assert(text.textPath("   ", 0, 0).isEmpty(), "Spaces have no outline");
+    Assert.equal(text.textPath("Hog a").getBounds().left, b.left - 10, "x and y are optional");
+});
+
+Tests.register("TextLayout outline of the lines", function() {
+    var layout = create(words(40), {size: 20, width: 260});
+    var all = lines(layout);
+
+    Assert(all.length >= 3, "Several lines");
+
+    var path = layout.outline(), b = path.getBounds();
+
+    Assert(path instanceof Path2D);
+    Assert(b.left >= -1 && b.right <= 261, "In the width of the layout : " + b.left + " to " + b.right);
+    Assert(b.top >= 0 && b.bottom <= layout.height + 1, "And in its height : " + b.top + " to " + b.bottom);
+    Assert(b.height > layout.height * 0.7, "All the lines : " + b.height);
+
+    // One line : in its box
+    var second = layout.outline(all[1].start, all[1].end).getBounds();
+
+    Assert(second.top >= all[1].y - 1 && second.bottom <= all[1].y + all[1].height + 1,
+        "The second line : " + second.top + " to " + second.bottom);
+    Assert(second.width > all[1].width - 12 && second.width <= all[1].width + 1, "Its width : " + second.width);
+
+    // One word of it
+    var word = layout.wordAt(all[1].start + 1);
+    var w = layout.outline(word[0], word[1]).getBounds();
+    var c0 = layout.caretRect(word[0]), c1 = layout.caretRect(word[1], true);
+
+    Assert(w.left >= c0.x - 2 && w.right <= c1.x + 2, "A word between its carets : " + w.left + " to " + w.right);
+
+    Assert(layout.outline(5, 5).isEmpty());
+    Assert(layout.outline(9000, 9999).isEmpty());
+
+    // The same ink as draw()
+    var a = new Canvas(280, 200).getContext("2d"), f = new Canvas(280, 200).getContext("2d");
+
+    layout.draw(a, 10, 10);
+    f.fillStyle = "#000000";
+    f.translate(10, 10);
+    f.fill(path);
+
+    var drawn = ink(a, 0, 0, 280, 200), filled = ink(f, 0, 0, 280, 200);
+
+    Assert(drawn > 1500, "Text was drawn : " + drawn);
+    Assert(Math.abs(drawn - filled) < drawn * 0.08, "The same ink : " + drawn + " and " + filled);
+});
+
+// }}}
+
 // {{{ <ui-rich-text> (src/Embed/framework/ui/rich-text.js), driven by window.simulateMouse() and simulateKey()
 
 const Elements = require("Elements");

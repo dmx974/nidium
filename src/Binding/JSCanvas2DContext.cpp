@@ -26,6 +26,7 @@
 #include "Binding/JSCanvas.h"
 #include "Binding/JSDocument.h"
 #include "Binding/JSImage.h"
+#include "Binding/JSPath2D.h"
 
 #ifdef NIDIUM_METAL
 #include "Graphics/ShaderLayer.h"
@@ -538,6 +539,38 @@ bool Canvas2DContext::JS_fillText(JSContext *cx, JS::CallArgs &args)
     text.encodeUtf8(cx, str);
 
     m_Skia->drawText(text.ptr(), x, y);
+
+    return true;
+}
+
+/*
+    textPath(text, x = 0, y = 0) : the outlines of the glyphs fillText() would
+    draw there (font, baseline and alignment of the context), as a Path2D
+*/
+bool Canvas2DContext::JS_textPath(JSContext *cx, JS::CallArgs &args)
+{
+    double x = 0, y = 0;
+
+    NIDIUM_LOG_2D_CALL();
+    JS::RootedString str(cx);
+    if (!ConvertArgs(cx, args, 1, &str, &x, &y)) {
+        return false;
+    }
+
+    JSAutoByteString text;
+    text.encodeUtf8(cx, str);
+
+    if (!text.ptr()) {
+        return false;
+    }
+
+    JS::RootedObject path(cx, JSPath2D::CreatePath(cx, m_Skia->textPath(text.ptr(), x, y)));
+
+    if (!path) {
+        return false;
+    }
+
+    args.rval().setObject(*path);
 
     return true;
 }
@@ -2187,6 +2220,7 @@ JSFunctionSpec *Canvas2DContext::ListMethods()
         CLASSMAPPER_FN(Canvas2DContext, getImageData, 4),
         CLASSMAPPER_FN(Canvas2DContext, drawImage, 3),
         CLASSMAPPER_FN(Canvas2DContext, measureText, 1),
+        CLASSMAPPER_FN(Canvas2DContext, textPath, 1),
         CLASSMAPPER_FN(Canvas2DContext, isPointInPath, 2),
         CLASSMAPPER_FN(Canvas2DContext, isPointInStroke, 2),
         CLASSMAPPER_FN(Canvas2DContext, getPathBounds, 0),

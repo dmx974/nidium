@@ -2174,13 +2174,12 @@ void SkiaContext::setLineJoin(const char *joinStyle)
 // }}}
 
 // {{{ Text
-void SkiaContext::drawText(const char *text, double x, double y, bool stroke)
+void SkiaContext::textOrigin(const char *text, size_t len, SkScalar *x, SkScalar *y)
 {
     SkFontMetrics metrics;
     FONT->getMetrics(&metrics);
 
-    size_t len  = strlen(text);
-    SkScalar sx = SkDoubleToScalar(x), sy = SkDoubleToScalar(y);
+    SkScalar sx = *x, sy = *y;
 
     switch (m_State->m_Baseline) {
         case BASELINE_TOP:
@@ -2208,6 +2207,47 @@ void SkiaContext::drawText(const char *text, double x, double y, bool stroke)
         default:
             break;
     }
+
+    *x = sx;
+    *y = sy;
+}
+
+SkPath SkiaContext::textPath(const char *text, double x, double y)
+{
+    size_t len  = strlen(text);
+    SkScalar sx = SkDoubleToScalar(x), sy = SkDoubleToScalar(y);
+    SkPathBuilder builder;
+
+    this->textOrigin(text, len, &sx, &sy);
+
+    size_t count = FONT->countText(text, len, SkTextEncoding::kUTF8);
+    /* There can't be more glyphs than bytes, unless |text| isn't valid UTF-8 */
+    std::vector<SkGlyphID> glyphs(count <= len ? count : 0);
+    std::vector<SkScalar> widths(glyphs.size());
+
+    FONT->textToGlyphs(text, len, SkTextEncoding::kUTF8, glyphs);
+    FONT->getWidths(glyphs, widths);
+
+    for (size_t i = 0; i < glyphs.size(); i++) {
+        /* Nothing for a space, nor for a glyph that is an image */
+        std::optional<SkPath> path = FONT->getPath(glyphs[i]);
+
+        if (path && !path->isEmpty()) {
+            builder.addPath(*path, sx, sy);
+        }
+
+        sx += widths[i];
+    }
+
+    return builder.detach();
+}
+
+void SkiaContext::drawText(const char *text, double x, double y, bool stroke)
+{
+    size_t len  = strlen(text);
+    SkScalar sx = SkDoubleToScalar(x), sy = SkDoubleToScalar(y);
+
+    this->textOrigin(text, len, &sx, &sy);
 
     auto draw = [&](SkCanvas *canvas, const SkPaint &paint) {
         canvas->drawSimpleText(text, len, SkTextEncoding::kUTF8, sx, sy, *FONT, paint);

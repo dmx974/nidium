@@ -265,6 +265,7 @@ protected:
     NIDIUM_DECL_JSCALL(getImageData);
     NIDIUM_DECL_JSCALL(drawImage);
     NIDIUM_DECL_JSCALL(measureText);
+    NIDIUM_DECL_JSCALL(textPath);
     NIDIUM_DECL_JSCALL(isPointInPath);
     NIDIUM_DECL_JSCALL(isPointInStroke);
     NIDIUM_DECL_JSCALL(getPathBounds);

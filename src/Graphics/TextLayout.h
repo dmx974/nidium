@@ -322,6 +322,12 @@ public:
     HitResult hitTest(float x, float y);
     bool caretRect(uint32_t pos, bool upstream, SkRect &out);
     void selectionRects(uint32_t start, uint32_t end, std::vector<SkRect> &out);
+    /*
+        The outlines of the glyphs of the text from |start| to |end|, where
+        the layout puts them (what draw() fills, without the decorations).
+        Glyphs that are images (emojis) have none.
+    */
+    SkPath outline(uint32_t start, uint32_t end);
     Position move(uint32_t pos, bool upstream, Move how);
     void wordAt(uint32_t pos, uint32_t &start, uint32_t &end);
     void lineAt(uint32_t pos, bool upstream, uint32_t &start, uint32_t &end);

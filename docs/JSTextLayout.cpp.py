@@ -189,6 +189,29 @@ FunctionDoc( "TextLayout.selectionRects", "The rectangles covering the text betw
     ReturnDoc( "Rectangles `{x, y, width, height}`", "[Object]" )
 )
 
+FunctionDoc( "TextLayout.outline", """The outlines of the glyphs between two positions as a `Path2D`, where the layout puts them: lines, columns, justification and the hyphens of cut words included. It's the shape `draw()` fills, without the backgrounds and the underlines, in the coordinates of the layout. Glyphs that are images (emojis) have no outline.
+
+Use it to stroke, trim, morph or extrude text, to clip with it, or to fill it with a gradient.""",
+    SeesDocs( "TextLayout.draw|TextLayout.selectionRects|CanvasRenderingContext2D.textPath" ),
+    [ExampleDoc( """var layout = new TextLayout({font: "Georgia", size: 48, weight: 700, width: 400});
+layout.setContent("Outlined text, on two lines");
+
+var path = layout.outline();
+
+ctx.translate(20, 20);
+ctx.strokeStyle = "#e11d48";
+ctx.lineWidth = 1.5;
+ctx.stroke(path);
+
+// The second line alone
+var line = layout.lineInfo(1);
+ctx.fill(layout.outline(line.start, line.end));""")],
+    IS_Dynamic, IS_Public, IS_Fast,
+    [ ParamDoc( "start", "A position", "integer", "0", IS_Optional ),
+      ParamDoc( "end", "The position where it stops", "integer", "the length of the text", IS_Optional ) ],
+    ReturnDoc( "The outlines", "Path2D" )
+)
+
 FunctionDoc( "TextLayout.moveCaret", """Where a key moves the caret from a position. `how` is `left`, `right` (a character: a surrogate pair is one), `up`, `down`, `wordLeft`, `wordRight`, `lineStart`, `lineEnd`, `paragraphStart`, `paragraphEnd`, `docStart` or `docEnd`.
 
 `up` and `down` keep the x they started from over several calls, through short lines and from a frame to the next; any other move (or `resetGoal()`) forgets it. Returns `{pos, upstream}`: give `upstream` back to the next call and to `caretRect()`.""",

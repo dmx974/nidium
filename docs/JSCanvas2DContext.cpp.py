@@ -110,6 +110,28 @@ FunctionDoc( "CanvasRenderingContext2D.fillText", "Put text in a textbox.",
     NO_Returns
 )
 
+FunctionDoc( "CanvasRenderingContext2D.textPath", """The outlines of the glyphs of a text as a `Path2D`: the shape `fillText()` would fill at `x`, `y`, with the font (`font`, `fontWeight`, `fontStyle`), the baseline and the alignment of the context. The path is in the coordinates of the application: the matrix of the context applies when it is drawn.
+
+Spaces, and glyphs that are images (emojis), have no outline. For text on several lines, see `TextLayout.outline()`.""",
+    SeesDocs( "CanvasRenderingContext2D.fillText|CanvasRenderingContext2D.font|CanvasRenderingContext2D.measureText|TextLayout.outline|Path2D" ),
+    [ExampleDoc("""var ctx = new Canvas(400, 120).getContext("2d");
+
+ctx.font = "bold 72px Georgia";
+var path = ctx.textPath("nidium", 20, 90);
+
+ctx.strokeStyle = "#0ea5e9";
+ctx.lineWidth = 2;
+ctx.stroke(path);
+
+console.log(path.getBounds().width);
+""")],
+    IS_Dynamic, IS_Public, IS_Fast,
+    [ ParamDoc( "text", "Text string", "string", NO_Default, IS_Obligated ),
+    ParamDoc( "x", "X position", "float", "0", IS_Optional ),
+    ParamDoc( "y", "Y position of the baseline", "float", "0", IS_Optional ) ],
+    ReturnDoc( "The outlines", "Path2D" )
+)
+
 FunctionDoc( "CanvasRenderingContext2D.strokeText", "Stroke text.",
     SeesDocs( "CanvasRenderingContext2D.breakText|CanvasRenderingContext2D.fontSize|CanvasRenderingContext2D.fillText|CanvasRenderingContext2D.measureText" ),
     NO_Examples,

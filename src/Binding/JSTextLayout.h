@@ -50,6 +50,7 @@ protected:
     JSObject *JS_hitTest(JSContext *cx, double x, double y);
     JSObject *JS_caretRect(JSContext *cx, double pos, std::optional<bool> upstream);
     JSObject *JS_selectionRects(JSContext *cx, double start, double end);
+    JSObject *JS_outline(JSContext *cx, std::optional<double> start, std::optional<double> end);
     NIDIUM_DECL_JSCALL(moveCaret);
     JSObject *JS_wordAt(JSContext *cx, double pos);
     JSObject *JS_lineAt(JSContext *cx, double pos, std::optional<bool> upstream);

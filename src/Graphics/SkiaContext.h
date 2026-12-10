@@ -268,6 +268,8 @@ public:
     int readPixels(int top, int left, int width, int height, uint8_t *pixels);
     void drawPixels(uint8_t *pixels, int width, int height, int x, int y);
     void drawText(const char *text, double x, double y, bool stroke = false);
+    /* The outlines of the glyphs drawText() would draw at |x|, |y| (not transformed by the matrix) */
+    SkPath textPath(const char *text, double x, double y);
     void drawTextf(int x, int y, const char *text, ...);
     void drawImage(Image *image, double x, double y);
     void drawImage(Image *image, double x, double y, double width, double height);
@@ -433,6 +435,8 @@ private:
 
     /* Start a record, with |content| already drawn */
     void beginRecording(sk_sp<SkPicture> content);
+    /* Where the text given at |x|, |y| starts, with the baseline and the alignment of the state */
+    void textOrigin(const char *text, size_t len, SkScalar *x, SkScalar *y);
     /* The typeface of the family, the weight and the style of the state */
     void updateTypeface();
     /* Something is drawn. |cost| : what drawing it again costs, 1 for a rectangle */
