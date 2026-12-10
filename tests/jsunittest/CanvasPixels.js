@@ -923,6 +923,28 @@ Tests.registerAsync("Canvas composition", function(next) {
     });
 }, 3000);
 
+Tests.registerAsync("Canvas shader, uniform2f/3f/4f", function(next) {
+    var canvas = new Canvas(40, 40), ctx = canvas.getContext("2d");
+    canvas.position = "absolute";
+    canvas.left = 10;
+    canvas.top = 300;
+    document.canvas.add(canvas);
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, 40, 40);
+    var program = ctx.attachFragmentShader(
+        "uniform vec2 a; uniform vec3 b; uniform vec4 c;" +
+        "void main(void) { gl_FragColor = vec4(a.x, b.y, c.z, 1.0); }");
+    program.uniform2f(program.getUniformLocation("a"), 1, 0);
+    program.uniform3f(program.getUniformLocation("b"), 0, 0, 0);
+    program.uniform4f(program.getUniformLocation("c"), 0, 0, 1, 0);
+
+    readScreen(function(screen) {
+        canvas.removeFromParent();
+        assertColor(screen(30, 320), [255, 0, 255, 255], "red from uniform2f, blue from uniform4f");
+        next();
+    });
+}, 3000);
+
 Tests.registerAsync("Canvas shader, content and uniforms that change", function(next) {
     var canvas = new Canvas(40, 40), ctx = canvas.getContext("2d");
     var edge = new Canvas(40, 40), edgeCtx = edge.getContext("2d");

@@ -100,6 +100,12 @@ protected:
     NIDIUM_DECL_JSCALL(getActiveUniforms);
     NIDIUM_DECL_JSCALL(uniform1i);
     NIDIUM_DECL_JSCALL(uniform1f);
+    NIDIUM_DECL_JSCALL(uniform2f);
+    NIDIUM_DECL_JSCALL(uniform3f);
+    NIDIUM_DECL_JSCALL(uniform4f);
+    NIDIUM_DECL_JSCALL(uniform2i);
+    NIDIUM_DECL_JSCALL(uniform3i);
+    NIDIUM_DECL_JSCALL(uniform4i);
     NIDIUM_DECL_JSCALL(uniform1iv);
     NIDIUM_DECL_JSCALL(uniform2iv);
     NIDIUM_DECL_JSCALL(uniform3iv);
@@ -110,6 +116,8 @@ protected:
     NIDIUM_DECL_JSCALL(uniform4fv);
 private:
     bool uniformXiv(JSContext *cx, JS::CallArgs &args, int nb);
+    /* uniform2f(location, x, y)... : |nb| numbers after the location */
+    bool uniformXf(JSContext *cx, JS::CallArgs &args, int nb, bool integer);
     bool uniformXfv(JSContext *cx, JS::CallArgs &args, int nb);
     size_t m_Program;
 };

@@ -96,6 +96,12 @@ JSFunctionSpec *JSCanvasGLProgram::ListMethods()
         CLASSMAPPER_FN(JSCanvasGLProgram, getActiveUniforms, 0),
         CLASSMAPPER_FN(JSCanvasGLProgram, uniform1i, 2),
         CLASSMAPPER_FN(JSCanvasGLProgram, uniform1f, 2),
+        CLASSMAPPER_FN(JSCanvasGLProgram, uniform2f, 3),
+        CLASSMAPPER_FN(JSCanvasGLProgram, uniform3f, 4),
+        CLASSMAPPER_FN(JSCanvasGLProgram, uniform4f, 5),
+        CLASSMAPPER_FN(JSCanvasGLProgram, uniform2i, 3),
+        CLASSMAPPER_FN(JSCanvasGLProgram, uniform3i, 4),
+        CLASSMAPPER_FN(JSCanvasGLProgram, uniform4i, 5),
         CLASSMAPPER_FN(JSCanvasGLProgram, uniform1iv, 2),
         CLASSMAPPER_FN(JSCanvasGLProgram, uniform2iv, 2),
         CLASSMAPPER_FN(JSCanvasGLProgram, uniform3iv, 2),
@@ -210,6 +216,65 @@ bool JSCanvasGLProgram::JS_uniform1f(JSContext *cx, JS::CallArgs &args)
     PROGRAM_GL(Uniform1f(location, (float)val));
 
     return true;
+}
+
+bool JSCanvasGLProgram::uniformXf(JSContext *cx, JS::CallArgs &args, int nb, bool integer)
+{
+    int location;
+    double v[4] = { 0, 0, 0, 0 };
+
+    NIDIUM_LOG_2D_CALL();
+    if (!ConvertArgs(cx, args, 1 + nb, &location, &v[0], &v[1], &v[2], &v[3])) {
+        return false;
+    }
+
+    if (location == -1) {
+        return true;
+    }
+
+    float f[4] = { (float)v[0], (float)v[1], (float)v[2], (float)v[3] };
+    int i[4]   = { (int)v[0], (int)v[1], (int)v[2], (int)v[3] };
+
+    switch (nb * (integer ? -1 : 1)) {
+        case 2: PROGRAM_GL(Uniform2f(location, f[0], f[1])); break;
+        case 3: PROGRAM_GL(Uniform3f(location, f[0], f[1], f[2])); break;
+        case 4: PROGRAM_GL(Uniform4f(location, f[0], f[1], f[2], f[3])); break;
+        case -2: PROGRAM_GL(Uniform2i(location, i[0], i[1])); break;
+        case -3: PROGRAM_GL(Uniform3i(location, i[0], i[1], i[2])); break;
+        case -4: PROGRAM_GL(Uniform4i(location, i[0], i[1], i[2], i[3])); break;
+    }
+
+    return true;
+}
+
+bool JSCanvasGLProgram::JS_uniform2f(JSContext *cx, JS::CallArgs &args)
+{
+    return this->uniformXf(cx, args, 2, false);
+}
+
+bool JSCanvasGLProgram::JS_uniform3f(JSContext *cx, JS::CallArgs &args)
+{
+    return this->uniformXf(cx, args, 3, false);
+}
+
+bool JSCanvasGLProgram::JS_uniform4f(JSContext *cx, JS::CallArgs &args)
+{
+    return this->uniformXf(cx, args, 4, false);
+}
+
+bool JSCanvasGLProgram::JS_uniform2i(JSContext *cx, JS::CallArgs &args)
+{
+    return this->uniformXf(cx, args, 2, true);
+}
+
+bool JSCanvasGLProgram::JS_uniform3i(JSContext *cx, JS::CallArgs &args)
+{
+    return this->uniformXf(cx, args, 3, true);
+}
+
+bool JSCanvasGLProgram::JS_uniform4i(JSContext *cx, JS::CallArgs &args)
+{
+    return this->uniformXf(cx, args, 4, true);
 }
 
 bool JSCanvasGLProgram::uniformXiv(JSContext *cx, JS::CallArgs &args, int nb)

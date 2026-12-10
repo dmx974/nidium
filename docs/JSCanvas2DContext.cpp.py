@@ -561,6 +561,20 @@ FunctionDoc( "CanvasGLProgram.uniform1f", "Perform a uniform1f call.",
     NO_Returns
 )
 
+for count in range(2, 5):
+    for kind, typed in {"f": "float", "i": "integer"}.items():
+        name = "uniform%d%s" % (count, kind)
+        params = [ParamDoc( "location", "Location", "integer", NO_Default, IS_Obligated )]
+        for v in "xyzw"[:count]:
+            params.append(ParamDoc( v, "Value", typed, NO_Default, IS_Obligated ))
+        FunctionDoc( "CanvasGLProgram." + name, "Sets a vec%d%s uniform (%s values)." % (count, "" if kind == "f" else " (integer)", count),
+            SeesDocs( "CanvasGlProgram.uniform1f|CanvasGlProgram.uniform%dfv" % count ),
+            NO_Examples,
+            IS_Static, IS_Public, IS_Fast,
+            params,
+            NO_Returns
+        )
+
 items = {"i": "integer", "f": "float" }
 for i, typed in items.items( ):
     params = [ParamDoc( "location", "Location", "integer", NO_Default, IS_Obligated ) ]

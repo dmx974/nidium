@@ -47,6 +47,11 @@
         return document.canvas.shadowRoot.getElementById(id);
     };
 
+    /* The elements of the document with this tag (an array) */
+    document.getElementsByTagName = function(name) {
+        return document.canvas.shadowRoot.getElementsByTagName(name);
+    };
+
     document.createElement = function(name) {
         return Elements.Create(name);
     }
