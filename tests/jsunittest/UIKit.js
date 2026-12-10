@@ -106,6 +106,75 @@ Tests.registerAsync("UIKit measure() follows a label change", function(next) {
     }, 0);
 }, 2000);
 
+Tests.registerAsync("UIKit button honors a width given by the style", function(next) {
+    const auto = Elements.Create("ui-button", { label: "Save changes for everyone" });
+    const w = width(auto);
+    Assert(w > 100, "no width given : the label sizes the button : " + w);
+
+    const given = Elements.Create("ui-button", { label: "Save changes for everyone" });
+    given.style.width = 80;
+    given.measure();
+    Assert.equal(Number(given.style.width), 80, "a width set from the script is kept by measure()");
+    given.label = "Another much longer label than before";
+    setTimeout(function() {
+        Assert.equal(Number(given.style.width), 80, "and after a label change");
+
+        const id = name("fixed");
+        create(`<ui-button id="${id}" style="width: 180">Ok</ui-button>`, function(container) {
+            const el = find(container, id);
+            Assert.equal(Number(el.style.width), 180, "an inline width is kept");
+            Assert.equal(Math.round(el.getDimensions().width), 180, "and laid out : " + el.getDimensions().width);
+            done(container, next);
+        });
+    }, 0);
+}, 4000);
+
+Tests.registerAsync("UIKit UI.drawIcon leaves the state of the context", function(next) {
+    Assert(window.fontShapes && window.fontShapes["ion-heart"], "the icon font has a heart");
+    const canvas = new Canvas(60, 40);
+    const ctx = canvas.getContext("2d");
+    ctx.fontFamily = "Arial";
+    ctx.fontSize = 13;
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = "#ff0000";
+    const before = [ctx.fontFamily, ctx.fontSize, ctx.textBaseline, ctx.fillStyle];
+
+    Assert(UI.drawIcon(ctx, "ion-heart", 20, 20, 18, "#00ff00"), "the icon is drawn");
+    const after = [ctx.fontFamily, ctx.fontSize, ctx.textBaseline, ctx.fillStyle];
+    Assert.equal(after.join("|"), before.join("|"), "family, size, baseline and color are restored : " + after.join("|"));
+    next();
+}, 2000);
+
+Tests.registerAsync("UIKit badge stays in the flow of a row", function(next) {
+    const id = name("badge");
+    create(`<section style='flexDirection: "row", alignItems: "center", height: 56, width: 280'>
+                <ui-badge id="${id}">New</ui-badge>
+            </section>`, function(container) {
+        const d = find(container, id).getDimensions();
+        Assert(Math.abs(d.top - (56 - 22) / 2) <= 1, "centered by the row, top " + d.top);
+        done(container, next);
+    });
+}, 2000);
+
+Tests.registerAsync("UIKit UI.create applies its props at once", function(next) {
+    const stack = UI.create("stack", { gap: 7, direction: "row" });
+    Assert.equal(stack.gap, 7, "the prop is set");
+    Assert.equal(stack.style.flexDirection, "row", "and its effect on the style is there at once");
+    Assert.equal(stack.style.rowGap, 7, "also the gap");
+    stack.style.flexDirection = "column";
+    stack.style.alignItems = "flex-start";
+
+    const button = UI.create("button", { label: "A long label here" }, "Text");
+    button.style.width = 222;
+    setTimeout(function() {
+        Assert.equal(stack.style.flexDirection, "column", "a style set right after is not overwritten");
+        Assert.equal(stack.style.alignItems, "flex-start", "same for the alignment");
+        Assert.equal(Number(button.style.width), 222, "nor the width of a button");
+        Assert.equal(button.label, "Text", "the text goes in the text prop");
+        next();
+    }, 50);
+}, 2000);
+
 Tests.registerAsync("UIKit UI.setTheme changes the tokens", function(next) {
     Assert(UI.themes.light, "a light theme exists");
     Assert(UI.themes.dark, "a dark theme exists");
@@ -1573,5 +1642,321 @@ Tests.registerAsync("UIKit ui-text in a hidden card has a size once shown", func
         }, 150);
     });
 }, 4000);
+
+// Every tag registered with UI.define, created bare (no props, no children), laid out, resized to 0 and back
+Tests.registerAsync("UIKit every UI.define tag, created bare and resized", function(next) {
+    var tags = Object.keys(Elements).filter(function(k) { return k.startsWith("ui-"); });
+    var failures = [];
+    var container = Elements.Create("section", {});
+    container.style.position = "absolute";
+    container.style.left = 0;
+    container.style.top = 0;
+    container.style.width = 300;
+    container.style.height = 200;
+    document.canvas.add(container);
+
+    var frames = function(n, fn) {
+        if (n == 0) { fn(); return; }
+        requestAnimationFrame(function() { frames(n - 1, fn); });
+    };
+
+    var i = 0;
+    var finish = function() {
+        container.removeFromParent();
+        Assert.equal(failures.length, 0, tags.length + " tags, failing: " + failures.join(" | "));
+        next();
+    };
+
+    var one = function() {
+        if (i == tags.length) {
+            finish();
+            return;
+        }
+        var tag = tags[i++];
+        var el = null;
+        console.log("bare " + tag);
+        try {
+            el = Elements.Create(tag, {});
+            container.add(el);
+        } catch (e) {
+            failures.push(tag + " (create): " + e);
+            one();
+            return;
+        }
+        frames(2, function() {
+            try {
+                container.style.width = 0;
+                frames(1, function() {
+                    try {
+                        container.style.width = 300;
+                        frames(1, function() {
+                            try {
+                                el.getDimensions();
+                            } catch (e) {
+                                failures.push(tag + " (resize): " + e);
+                            }
+                            el.getParent() && el.removeFromParent();
+                            one();
+                        });
+                    } catch (e) {
+                        failures.push(tag + " (resize back): " + e);
+                        one();
+                    }
+                });
+            } catch (e) {
+                failures.push(tag + " (resize to 0): " + e);
+                one();
+            }
+        });
+    };
+    one();
+}, 120000);
+
+// {{{ Input OTP, rating, stepper, tree, drawer, timeline (simulated mouse)
+
+// A wider container than mouseCreate() gives
+function wideCreate(nml, callback) {
+    mouseCreate(nml, function(container) {
+        container.style.width = 700;
+        container.style.height = 420;
+        setTimeout(function() { callback(container); }, 60);
+    });
+}
+
+function typeText(text) {
+    window._ontextinput({ val: text });
+}
+
+Tests.registerAsync("UIKit input-otp : click, typing, Backspace, paste", function(next) {
+    const id = name("otp");
+    wideCreate(`<ui-input-otp id="${id}" length="6" separator="3"></ui-input-otp>`, function(container) {
+        const otp = find(container, id);
+        const b = UI.bounds(otp);
+        let completed = null;
+        otp.on("complete", function(e) { completed = e.value; });
+        const paste = document.getPasteBuffer;
+        MouseSteps([
+            function() { window.simulateMouse("click", b.left + 20, b.top + b.height / 2); },
+            function() { typeText("1"); typeText("x"); typeText("23"); },
+            function() { key(otp, 8); },
+            function() {
+                /* The clipboard of the system is never read : a stub */
+                document.getPasteBuffer = function() { return "98-76 54"; };
+                otp.onKeyDown({ keyCode: 36, ctrlKey: false });
+                otp.onKeyDown({ keyCode: 86, ctrlKey: true });
+                document.getPasteBuffer = paste;
+            },
+            function() { key(otp, 8); key(otp, 8); },
+            function() { window.simulateMouse("click", b.left + b.width - 10, b.top + b.height / 2); }
+        ], function() {
+            document.getPasteBuffer = paste;
+            try {
+                Assert.equal(UI.focused(), otp, "focused by a click");
+                Assert.equal(completed, "987654", "a paste fills every box (separators dropped), then complete");
+                Assert.equal(otp.value, "9876", "Backspace empties the last box, then goes back");
+                Assert.equal(otp.index, 4, "a click past the value puts the caret in the first empty box");
+                Assert.equal(b.width, 6 * 44 + 5 * 8 + 24, "6 boxes and a separator");
+            } finally {
+                UI.blur();
+                done(container, next);
+            }
+        });
+    });
+}, 4000);
+
+Tests.registerAsync("UIKit input-otp : typed text in the middle and the pattern", function(next) {
+    const otp = Elements.Create("ui-input-otp", { length: 4, pattern: "alphanumeric" });
+    otp.value = "ab-c!d9";
+    Assert.equal(otp.value, "abcd", "the value keeps what the pattern accepts, cut to the length");
+    otp.moveTo(1);
+    otp.onText("Z");
+    Assert.equal(otp.value, "aZcd", "typing replaces the box of the caret");
+    Assert.equal(otp.index, 2, "and goes to the next box");
+    key(otp, 37); key(otp, 46);
+    Assert.equal(otp.value, "acd", "Delete removes the box of the caret");
+    next();
+}, 2000);
+
+Tests.registerAsync("UIKit rating : simulated clicks, half stars, clear and keys", function(next) {
+    const id = name("rt");
+    wideCreate(`<ui-rating id="${id}" size="20" half="true"></ui-rating>`, function(container) {
+        const r = find(container, id);
+        const b = UI.bounds(r);
+        const at = function(star, part) { return b.left + 2 + star * 24 + 20 * part; };
+        const y = b.top + b.height / 2;
+        const values = [];
+        r.on("input", function(e) { values.push(e.value); });
+        MouseSteps([
+            function() { window.simulateMouse("click", at(3, 0.8), y); },
+            function() { window.simulateMouse("click", at(1, 0.2), y); },
+            function() { window.simulateMouse("move", at(4, 0.9), y); },
+            function() { values.push("preview " + r._preview); },
+            function() { window.simulateMouse("click", at(1, 0.2), y); },
+            function() { key(r, 39); key(r, 39); key(r, 39); key(r, 37); }
+        ], function() {
+            try {
+                Assert.equal(values.join(","), "4,1.5,preview 5,0,0.5,1,1.5,1",
+                             "4, a half star, the preview, a click on the value clears it, the arrows");
+                Assert.equal(r.value, 1, "the value");
+            } finally {
+                done(container, next);
+            }
+        });
+    });
+}, 4000);
+
+Tests.registerAsync("UIKit stepper : linear clicks, next and keyboard", function(next) {
+    const id = name("st");
+    wideCreate(`<ui-stepper id="${id}" steps="One, Two, Three, Four" current="1" style="width: 600"></ui-stepper>`, function(container) {
+        const st = find(container, id);
+        const b = UI.bounds(st);
+        const dotX = function(i) { return b.left + 14 + i * (600 - 28) / 3; };
+        const y = b.top + 14;
+        const seen = [];
+        st.on("input", function(e) { seen.push(e.index); });
+        MouseSteps([
+            function() { window.simulateMouse("click", dotX(3), y); },
+            function() { seen.push("c" + st.current); window.simulateMouse("click", dotX(0), y); },
+            function() { st.next(); st.next(); },
+            function() { UI.focus(st); key(st, 37); key(st, 37); key(st, 13); }
+        ], function() {
+            try {
+                Assert.equal(seen.join(","), "c1,0,1,2,0", "a step ahead can't be clicked, a done one can, next(), the keys");
+                Assert.equal(st.current, 0, "current");
+                st.linear = false;
+                st.go(3);
+                Assert.equal(st.current, 3, "not linear : any step");
+                st.complete();
+                Assert.equal(st.current, 4, "complete() : every step done");
+            } finally {
+                UI.blur();
+                done(container, next);
+            }
+        });
+    });
+}, 4000);
+
+Tests.registerAsync("UIKit tree : 10 000 nodes, wheel, keys, clicks and lazy children", function(next) {
+    const id = name("tr");
+    wideCreate(`<ui-tree id="${id}" style="width: 400, height: 300"></ui-tree>`, function(container) {
+        const tree = find(container, id);
+        const list = [];
+        for (let a = 0; a < 100; a++) {
+            const kids = [];
+            for (let k = 0; k < 99; k++) kids.push({ label: "Item " + a + "." + k });
+            list.push({ label: "Group " + a, children: kids });
+        }
+        list.push({ label: "Lazy", children: true });
+        tree.loadChildren = function(node) {
+            return new Promise(function(ok) { setTimeout(function() { ok([{ label: "Loaded 1" }, { label: "Loaded 2" }]); }, 30); });
+        };
+        tree.items = list;
+        Assert.equal(tree.rowCount, 101, "closed : one row per group");
+        tree.expandAll();
+        Assert.equal(tree.rowCount, 10001, "every node once opened");
+        const b = UI.bounds(tree);
+        const toggles = [];
+        tree.on("toggle", function(e) { toggles.push(e.node.label + (e.open ? "+" : "-")); });
+        let painted = 0, scrolled = 0;
+        MouseSteps([
+            function() {},
+            function() { painted = tree.paintedRows; window.simulateMouse("wheel", b.left + 100, b.top + 100, 0, 280); },
+            function() { scrolled = tree.scrollPosition; },
+            function() { tree.scrollPosition = 0; },
+            /* A click on the label of the second row selects it, on the chevron of the first closes it */
+            function() { window.simulateMouse("click", b.left + 120, b.top + 28 + 14); },
+            function() { window.simulateMouse("click", b.left + 16, b.top + 14); },
+            function() {
+                UI.focus(tree);
+                key(tree, 36);                  /* Group 0 */
+                key(tree, 40);                  /* Group 1 */
+                key(tree, 39);                  /* its first child */
+                key(tree, 37);                  /* back to Group 1 */
+                key(tree, 37);                  /* closes it */
+                key(tree, 35);                  /* the last row : Lazy */
+                key(tree, 39);                  /* loads it */
+            },
+            function() {}, function() {}
+        ], function() {
+            try {
+                Assert(painted > 0 && painted <= 13, "only the visible rows are painted : " + painted);
+                Assert(scrolled > 0, "the wheel scrolls : " + scrolled);
+                Assert.equal(toggles.join(","), "Group 0-,Group 1-,Lazy+", "the toggles");
+                Assert.equal(tree.selected.label, "Lazy", "End selects the last row");
+                Assert.equal(tree.items[100].children.length, 2, "the lazy children are loaded");
+                Assert.equal(tree.rowCount, 10001 - 99 - 99 + 2, "rows once closed and loaded");
+                key(tree, 40);
+                Assert.equal(tree.selected.label, "Loaded 1", "Down goes into the loaded children");
+            } finally {
+                UI.blur();
+                done(container, next);
+            }
+        });
+    });
+}, 5000);
+
+Tests.registerAsync("UIKit drawer : a slow drag snaps, a throw dismisses", function(next) {
+    const d = UI.drawer({ side: "bottom", size: 400, snapPoints: [0.5, 1], title: "Drawer" });
+    let closed = false;
+    d.result.then(function() { closed = true; });
+    const steps = [];
+    let x, y0, opened = 0, snapped = 0;
+    const wait = function(n) { for (let i = 0; i < n; i++) steps.push(function() {}); };
+    wait(16);
+    steps.push(function() {
+        opened = d.shown;
+        const b = UI.bounds(d.panel);
+        x = b.left + 200;
+        y0 = b.top + 14;
+        window.simulateMouse("down", x, y0);
+    });
+    /* 150 px down, slowly, then held still before the release */
+    for (let i = 1; i <= 6; i++) steps.push((function(i) { return function() { window.simulateMouse("move", x, y0 + i * 25); }; })(i));
+    wait(3);
+    steps.push(function() { window.simulateMouse("up", x, y0 + 150); });
+    wait(16);
+    steps.push(function() {
+        snapped = d.shown;
+        const b = UI.bounds(d.panel);
+        y0 = b.top + 14;
+        window.simulateMouse("down", x, y0);
+    });
+    steps.push(function() { window.simulateMouse("move", x, y0 + 50); });
+    steps.push(function() { window.simulateMouse("move", x, y0 + 110); });
+    steps.push(function() { window.simulateMouse("up", x, y0 + 110); });
+    wait(16);
+    MouseSteps(steps, function() {
+        try {
+            Assert(Math.abs(opened - 400) < 1, "opens to the biggest snap point : " + opened);
+            Assert(Math.abs(snapped - 200) < 1, "a slow drag of 150 px rests at the half snap point : " + snapped);
+            Assert(closed, "a throw down dismisses it");
+            Assert(!d.backdrop.getParent(), "and removes it");
+        } finally {
+            if (!closed) d.close();
+            next();
+        }
+    });
+}, 6000);
+
+Tests.registerAsync("UIKit timeline : items, first and last", function(next) {
+    const id = name("tl");
+    wideCreate(`<ui-timeline id="${id}" style="width: 400"></ui-timeline>`, function(container) {
+        const tl = find(container, id);
+        tl.setItems([{ title: "One", time: "now", text: "First event" }, { title: "Two", pending: true }, { title: "Three", icon: "3" }]);
+        setTimeout(function() {
+            try {
+                const items = tl.getChildren();
+                Assert.equal(items.length, 3, "three items");
+                Assert(items[0].first && !items[0].lastItem && items[2].lastItem, "the line stops at the first and the last");
+                Assert(items[2].prevPending, "the line after a pending item is dashed");
+                Assert(UI.bounds(items[0]).height > UI.bounds(items[2]).height, "the text of an item takes room");
+            } finally {
+                done(container, next);
+            }
+        }, 150);
+    });
+}, 3000);
+
+// }}}
 
 })();

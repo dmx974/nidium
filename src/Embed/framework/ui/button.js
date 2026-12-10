@@ -64,7 +64,14 @@
             }
 
             this.style.height = size.height;
-            this.style.width  = Math.ceil(width);
+
+            /* A width given by the style (inline, NSS or script) is kept: the label only sizes a button without one */
+            const given = this.style.width;
+            if (given !== undefined && given !== null && given !== "" && given !== this._autoWidth) {
+                return;
+            }
+            this._autoWidth = Math.ceil(width);
+            this.style.width = this._autoWidth;
         }
 
         colors() {

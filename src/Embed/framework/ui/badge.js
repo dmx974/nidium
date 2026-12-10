@@ -20,7 +20,6 @@
         constructor(attributes) {
             super(attributes);
             this.style.flexShrink = 0;
-            this.style.alignSelf = "flex-start";
             this.measure();
         }
         measure() {

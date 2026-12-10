@@ -1,0 +1,152 @@
+<application>
+    <meta>
+        <title>More components</title>
+        <viewport>1120x780</viewport>
+    </meta>
+    <nss>
+        page: { flexDirection: "row", backgroundColor: "#09090b", paddingLeft: 28, paddingTop: 22, paddingRight: 28, gap: 32 },
+        col: { flexDirection: "column", gap: 10, flexShrink: 0 },
+        row: { flexDirection: "row", gap: 12, alignItems: "center", flexShrink: 0 },
+        cap: { color: "#a1a1aa", fontSize: 12, height: 18, lineHeight: 18, marginTop: 10 },
+        out: { color: "#d4d4d8", fontSize: 13, height: 18, lineHeight: 18, width: 300 }
+    </nss>
+    <layout>
+        <view class="page" id="page">
+            <section class="col" style="width: 520">
+                <span class="cap">Input OTP: 6 digits, paste fills them, Backspace goes back</span>
+                <ui-input-otp id="otp" length="6" separator="3"></ui-input-otp>
+                <span class="out" id="otpOut">Type a code</span>
+                <span class="cap">Masked, letters and digits</span>
+                <ui-input-otp id="pin" length="4" pattern="alphanumeric" mask="true" value="a7"></ui-input-otp>
+
+                <span class="cap">Rating: half stars, hover previews, click sets</span>
+                <section class="row">
+                    <ui-rating id="rating" value="3.5" half="true" size="26"></ui-rating>
+                    <span class="out" id="ratingOut" style="width: 120">3.5 / 5</span>
+                    <ui-rating value="4.3" readonly="true" size="16"></ui-rating>
+                    <span class="out" style="width: 60">4.3</span>
+                </section>
+
+                <span class="cap">Stepper</span>
+                <ui-stepper id="stepper" steps='[{"label": "Account"}, {"label": "Profile", "description": "Name, photo"}, {"label": "Plan", "optional": true}, {"label": "Review"}]' current="1" style="width: 500"></ui-stepper>
+                <section class="row">
+                    <ui-button id="back" variant="outline" size="sm">Back</ui-button>
+                    <ui-button id="next" size="sm">Next</ui-button>
+                </section>
+                <section class="row" style="alignItems: 'flex-start', gap: 40, marginTop: 8">
+                    <ui-stepper id="vstepper" orientation="vertical" steps='[{"label": "Order placed", "description": "Dec 8"}, {"label": "Payment", "error": true, "description": "Card declined"}, {"label": "Shipping"}]' current="1" style="width: 220"></ui-stepper>
+                    <section class="col">
+                        <span class="cap" style="marginTop: 0, width: 220">Drawer: drag it, throw it</span>
+                        <ui-button id="openBottom">Bottom drawer</ui-button>
+                        <ui-button id="openRight" variant="outline">Side drawer</ui-button>
+                    </section>
+                </section>
+                <ui-drawer id="drawer" side="bottom" title="Move goal" description="Set your daily activity goal." snap-points="0.55, 1" size="420">
+                    <ui-slider value="60" style="width: 400"></ui-slider>
+                    <ui-text variant="muted">Drag the panel by its header : it snaps at half height or fully open, and a throw down dismisses it.</ui-text>
+                    <ui-button id="drawerDone" style="width: 120">Submit</ui-button>
+                </ui-drawer>
+            </section>
+            <section class="col" style="width: 500">
+                <section class="row">
+                    <span class="cap" style="marginTop: 0, width: 230">Tree: lazy, keyboard, virtualized</span>
+                    <ui-button id="big" variant="outline" size="sm">10 000 nodes</ui-button>
+                    <ui-button id="small" variant="ghost" size="sm">Files</ui-button>
+                </section>
+                <ui-tree id="tree" style="width: 500, height: 330"></ui-tree>
+                <span class="out" id="treeOut" style="width: 500">Select a node</span>
+                <span class="cap">Timeline</span>
+                <ui-timeline id="timeline" style="width: 500">
+                    <ui-timeline-item title="Build 2.4 is live" time="2 min ago" variant="success" pending="true"><ui-text variant="muted">Rolled out to every region.</ui-text></ui-timeline-item>
+                    <ui-timeline-item title="Review approved" time="1 h ago" icon="R" variant="primary"><ui-text variant="muted">Two approvals, no comment left.</ui-text></ui-timeline-item>
+                    <ui-timeline-item title="Tests failed once" time="3 h ago" variant="destructive"></ui-timeline-item>
+                    <ui-timeline-item title="Draft opened" time="Yesterday" variant="muted"></ui-timeline-item>
+                </ui-timeline>
+            </section>
+        </view>
+    </layout>
+    <script>
+    {
+        const SCENE = "none";
+        const $ = (id) => document.getElementById(id);
+        UI.bind($("page"), { backgroundColor: "background" });
+
+        $("otp").on("input", (e) => $("otpOut").textContent = e.value ? "Code: " + e.value : "Type a code");
+        $("otp").on("complete", (e) => $("otpOut").textContent = "Complete: " + e.value);
+        $("rating").on("input", (e) => $("ratingOut").textContent = e.value + " / 5");
+        $("next").on("press", () => $("stepper").next());
+        $("back").on("press", () => $("stepper").prev());
+
+        $("openBottom").on("press", () => $("drawer").open());
+        $("drawerDone").on("press", () => $("drawer").close("done"));
+        $("openRight").on("press", () => {
+            const body = UI.create("text", { variant: "muted" }, "A side drawer follows the finger horizontally. Throw it to the right to close it.");
+            UI.drawer({ side: "right", size: 360, title: "Notifications", description: "3 unread", body });
+        });
+
+        /* The file tree, with a lazy folder */
+        const files = () => [
+            { label: "src", icon: "#", open: true, children: [
+                { label: "Core", icon: "#", children: [{ label: "Path.cpp" }, { label: "Path.h" }, { label: "Messages.cpp" }] },
+                { label: "Embed", icon: "#", open: true, children: [
+                    { label: "framework", icon: "#", children: [{ label: "ui", icon: "#", children: [{ label: "tree.js", detail: "14 kB" }, { label: "drawer.js", detail: "9 kB" }] }] },
+                    { label: "preload.js", detail: "3 kB" }
+                ] },
+                { label: "Graphics", icon: "#", children: [{ label: "SkiaContext.cpp", detail: "120 kB" }] }
+            ] },
+            { label: "remote (lazy, 600 ms)", icon: "@", children: true },
+            { label: "README.md", detail: "28 kB" },
+            { label: "LICENSE", disabled: true }
+        ];
+        const tree = $("tree");
+        tree.loadChildren = (node) => new Promise((ok) => setTimeout(() => ok([
+            { label: "origin/master" }, { label: "origin/windows", detail: "ahead 3" }, { label: "tags", children: true }
+        ]), 600));
+        tree.items = files();
+        tree.on("select", (e) => $("treeOut").textContent = "Selected: " + e.path.map((n) => n.label).concat(e.node.label).join(" / "));
+        tree.on("activate", (e) => $("treeOut").textContent = "Activated: " + e.node.label);
+
+        const bigTree = () => {
+            const list = [];
+            let n = 0;
+            for (let a = 0; a < 100; a++) {
+                const kids = [];
+                for (let b = 0; b < 99; b++) kids.push({ label: `Item ${a}.${b}`, detail: String(++n) });
+                list.push({ label: `Group ${a}`, icon: "#", open: a % 2 == 0, children: kids });
+                n++;
+            }
+            return list;
+        };
+        $("big").on("press", () => { tree.items = bigTree(); $("treeOut").textContent = tree.rowCount + " rows visible, 10 000 nodes"; });
+        $("small").on("press", () => { tree.items = files(); });
+
+        window.Rich2 = { tree, bigTree, files };
+
+        const later = (ms, fn) => setTimeout(fn, ms);
+        if (SCENE == "drawer") {
+            later(400, () => $("drawer").open());
+        } else if (SCENE == "drawerHalf") {
+            later(400, () => { const h = $("drawer").open(); later(900, () => h.snapTo(0)); });
+        } else if (SCENE == "drawerRight") {
+            later(400, () => $("openRight").emit("press", {}));
+        } else if (SCENE == "big") {
+            later(300, () => {
+                tree.items = bigTree();
+                UI.focus(tree);
+                tree.select(tree.items[40].children[20]);
+                $("treeOut").textContent = tree.rowCount + " rows, " + tree.paintedRows + " painted, " + tree.paintTime + " ms";
+                later(300, () => $("treeOut").textContent = tree.rowCount + " rows, " + tree.paintedRows + " painted, " + tree.paintTime + " ms");
+            });
+        } else if (SCENE == "states") {
+            later(300, () => {
+                UI.focus($("otp"));
+                $("otp").fill("4821");
+                $("rating").value = 2;
+                $("stepper").current = 3;
+                tree.expand(tree.items[1]);
+                tree.select(tree.items[0].children[1].children[0]);
+            });
+        }
+    }
+    </script>
+</application>

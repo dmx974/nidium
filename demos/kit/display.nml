@@ -9,7 +9,7 @@
         row: { flexDirection: "row", gap: 12, alignItems: "center" }
     </nss>
     <layout>
-        <view class="page">
+        <view class="page" id="page">
             <section class="row">
                 <ui-text variant="h2" class="w500">Display components</ui-text>
             </section>
@@ -65,6 +65,20 @@
         </view>
     </layout>
     <script>
+        UI.bind(document.getElementById("page"), { backgroundColor: "background" });
+        /* The colors of the NSS are for the dark theme: they follow the theme here (also for what is built later) */
+        const THEME_COLORS = { "#fafafa": "foreground", "#d4d4d8": "foreground", "#a1a1aa": "mutedForeground", "#71717a": "mutedForeground" };
+        const THEME_FILLS = { "#111113": "secondary", "#18181b": "secondary", "#27272a": "secondary" };
+        function themed(n) {
+            for (const c of n.getChildren()) {
+                const o = c._o || (c._o = { color: c.style.color, bg: c.style.backgroundColor, border: c.style.borderColor });
+                if (THEME_COLORS[o.color]) c.style.color = UI.theme[THEME_COLORS[o.color]];
+                if (THEME_FILLS[o.bg]) c.style.backgroundColor = UI.theme[THEME_FILLS[o.bg]];
+                if (o.border == "#27272a") c.style.borderColor = UI.theme.border;
+                themed(c);
+            }
+        }
+        watchEffect(() => { UI.theme.name; setTimeout(() => themed(document.getElementById("page")), 60); });
         setTimeout(() => {
             document.getElementById("a2").onPress();
             document.getElementById("c1").setOpen(true);

@@ -17,17 +17,22 @@ for (const file of [
     /* Forms */
     "input", "textarea", "checkbox", "radio-group", "switch", "slider", "select", "combobox",
     "number-input", "color-picker", "date-picker", "form",
+    "input-otp", "rating",
     /* Display */
     "text", "badge", "avatar", "card", "separator", "skeleton", "progress", "spinner", "kbd", "alert",
     "table", "stat", "empty", "icon",
+    "timeline",
     /* Navigation */
     "tabs", "breadcrumb", "pagination", "menubar", "sidebar", "navigation",
+    "stepper",
     /* Overlays */
     "tooltip", "popover", "dialog", "sheet", "dropdown-menu", "context-menu", "toast", "command",
     "hover-card",
+    "drawer",
     /* Containers */
     "accordion", "collapsible", "scroll-area", "carousel", "resizable", "aspect-ratio", "stack",
     "grid", "list", "virtual-list", "sortable", "kanban",
+    "tree",
     /* Rich */
     "chart", "calendar", "chat", "video-player", "code-block", "code-editor", "markdown", "node-editor"
 ]) {

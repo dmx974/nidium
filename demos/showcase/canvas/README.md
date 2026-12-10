@@ -46,4 +46,3 @@ The same 20 000 boxes as native elements (`<element>` with a background, painted
 
 - The shapes are painted below the widgets: a shape can't be above a widget.
 - Undo keeps the operations (add, remove, change, order), not copies of the board: 20 000 shapes are one step.
-- At a zoom above 100%, a widget can look blurred: nidium keeps the record of a canvas that costs to draw (a path, a shadow) in a texture of its size, and the transform enlarges that texture.

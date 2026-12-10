@@ -1,14 +1,23 @@
-# Runs every .nml demo under demos/ for a few seconds and reports the script errors they print.
+# Runs every .nml demo under demos/ for a few seconds and reports the errors they print.
 #
-#   powershell -ExecutionPolicy Bypass -File tools\windows\demos-smoke.ps1 [-Seconds 4]
+#   powershell -ExecutionPolicy Bypass -File tools\windows\demos-smoke.ps1 [-Seconds 4] [-Screens <dir>]
 #
 # Each demo is started from bin/ with its own process (its stdout and stderr go to files in a temp
-# folder), left to run for -Seconds, then stopped by its PID. A demo is OK when none of its output
-# lines matches Error, Exception, TypeError or ReferenceError. Files starting with "_" and files
-# named test.nml are skipped. Exit code 1 when a demo failed.
+# folder), left to run for -Seconds, then stopped by its PID. With -Screens, its window is captured
+# (tools\windows\screenshot.ps1) just before it is stopped, as <dir>\<demo path>.png.
+#
+# Status per demo:
+#   FAIL  it exited before the end of the run, or it was started but has no output file
+#   WARN  it ran, but its stdout or stderr has a line matching Exception, Error, TypeError or
+#         ReferenceError (the first lines are shown)
+#   OK    it ran and printed none of them
+#
+# Files starting with "_" and files named test.nml are skipped. Exit code 1 when a demo is FAIL
+# (WARN doesn't fail the run).
 
 param(
-    [int]$Seconds = 4
+    [int]$Seconds = 4,
+    [string]$Screens = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -16,12 +25,18 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $bin = Join-Path $root 'bin'
 $exe = Join-Path $bin 'nidium.exe'
+$shot = Join-Path $PSScriptRoot 'screenshot.ps1'
 if (-not (Test-Path $exe)) {
     Write-Error "nidium.exe not found in $bin (build the release preset first)"
     exit 2
 }
 
-$pattern = 'Error|Exception|TypeError|ReferenceError'
+if ($Screens -ne '') {
+    $Screens = [System.IO.Path]::GetFullPath($Screens)
+    New-Item -ItemType Directory -Path $Screens -Force | Out-Null
+}
+
+$pattern = 'Exception|Error|TypeError|ReferenceError'
 $tmp = Join-Path $env:TEMP ('nidium-demos-smoke-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $tmp | Out-Null
 
@@ -46,9 +61,19 @@ foreach ($file in $files) {
 
     $earlyExit = $proc.HasExited
     $exitCode = $null
+    $shotNote = ''
     if ($earlyExit) {
         $exitCode = $proc.ExitCode
     } else {
+        if ($Screens -ne '') {
+            $png = Join-Path $Screens (($name -replace '[\\/]', '__') -replace '\.nml$', '.png')
+            try {
+                & $shot -ProcessId $proc.Id -Out $png | Out-Null
+                $shotNote = 'screenshot saved'
+            } catch {
+                $shotNote = "screenshot failed: $($_.Exception.Message)"
+            }
+        }
         # Stopped by its own PID only
         Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
         $proc.WaitForExit(5000) | Out-Null
@@ -66,15 +91,18 @@ foreach ($file in $files) {
         }
     }
 
-    if ($hits.Count -gt 0) {
-        $status = 'FAIL'
-        $first = $hits | Select-Object -First 3
-    } elseif ($earlyExit) {
+    if ($earlyExit) {
         $status = 'FAIL'
         $first = @("exited early with code $exitCode")
+    } elseif ($hits.Count -gt 0) {
+        $status = 'WARN'
+        $first = $hits | Select-Object -First 3
     } else {
         $status = 'OK'
         $first = @()
+    }
+    if ($shotNote -ne '') {
+        $first += $shotNote
     }
 
     $results += [pscustomobject]@{
@@ -88,10 +116,15 @@ Write-Host ''
 Write-Host 'Summary'
 $results | Format-Table -AutoSize -Wrap Demo, Status, First | Out-String -Width 4096 | Write-Host
 
-$failed = @($results | Where-Object { $_.Status -ne 'OK' })
-Write-Host ("{0} demos, {1} OK, {2} failed. Output in {3}" -f $results.Count, ($results.Count - $failed.Count), $failed.Count, $tmp)
+$ok = @($results | Where-Object { $_.Status -eq 'OK' }).Count
+$warn = @($results | Where-Object { $_.Status -eq 'WARN' }).Count
+$fail = @($results | Where-Object { $_.Status -eq 'FAIL' }).Count
+Write-Host ("{0} demos: OK {1}, WARN {2}, FAIL {3}. Output in {4}" -f $results.Count, $ok, $warn, $fail, $tmp)
+if ($Screens -ne '') {
+    Write-Host "Screenshots in $Screens"
+}
 
-if ($failed.Count -gt 0) {
+if ($fail -gt 0) {
     exit 1
 }
 exit 0

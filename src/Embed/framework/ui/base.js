@@ -233,6 +233,8 @@
         if (!glyph) {
             return false;
         }
+        /* The font, the baseline and the color of the caller are left as they were */
+        ctx.save();
         ctx.fontFamily = shape.startsWith("fa-") ? "fontAwesome" : "ionicons";
         ctx.fontSize = size;
         ctx.fontStyle = "normal";
@@ -241,6 +243,7 @@
             ctx.fillStyle = color;
         }
         ctx.fillText(glyph, x - ctx.measureText(glyph).width / 2, y);
+        ctx.restore();
         return true;
     };
 
