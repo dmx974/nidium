@@ -43,7 +43,7 @@ cmake --build --preset release    # -> bin/nidium.app and bin/nidium-server
   built **when cmake configures**, in `build/deps` (shared by all the presets, `NIDIUM_DEPS_DIR`), and used through the
   `dep::<name>` targets. Logs: `build/deps/.log/<name>.log`.
 - A dependency is fetched again when its description or one of its patches changes, and built again when its commands,
-  a dependency or a watched file (`cmake/skia`, `cmake/angle`, `cmake/yoga`, `tools/mozjs`) changes: the stamps in
+  a dependency or a watched file (`cmake/skia`, `cmake/angle`, `cmake/yoga`, `cmake/harfbuzz`, `tools/mozjs`) changes: the stamps in
   `build/deps/.stamp` are hashes of all that, and ninja reruns cmake when one of these files changes. To force a
   dependency: delete its `.stamp/<name>.build` (or `.fetch`) and rerun `cmake --preset ...`.
 - The frontend finds `src/Embed` relatively to its bundle (`<root>/<dir>/nidium.app`), so the executables must be in a
@@ -576,6 +576,9 @@ WASAPI, video decoded by D3D11VA, see below). How to install the tools without a
 - Paths are `C:/dir/file` (`getcwd()` gives `/`, `realpath()` of Port too); test with `Path::IsAbsolutePath()`, not
   `path[0] == '/'`. The process code page is UTF-8 (manifest), so the CRT takes UTF-8 paths.
 - A file that is open can't be removed, nor a read-only one; `setvbuf(_IOLBF)` needs a size (no line buffering).
+- stdout is unbuffered when it's a file or a pipe (`Frontend/app/windows/main.cpp`), and `fprintf()` of the CRT then
+  writes each character with its own system call (4 ms for a line of 130, more when the disk is busy): format into a
+  buffer and `fwrite()` it, as `console.log` and `APE_logf` do.
 - libapenetwork: wepoll is level-triggered only. `EPOLLOUT` is only asked while a write would block: code that sets
   `APE_SOCKET_WOULD_BLOCK` calls `ape_socket_would_block()`. Winsock errors are mapped to `errno` values by
   `SOCKERRNO`, socket options are `int`s.
