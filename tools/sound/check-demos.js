@@ -58,7 +58,27 @@ function makeSound(label) {
         bus(name, gain) { if (!BUS[name]) bad(label + ": bus " + name); send({ op: "bus", name, gain }); },
         fx(name, p) { if (!E.fx[name]) bad(label + ": fx " + name); for (const k in p) if (typeof E.fx[name][k] !== "number") bad(label + ": fx " + name + "." + k); send({ op: "fx", name, p }); },
         stopAll(fade) { send({ op: "stopAll", fade }); },
-        timeline(list) { send({ op: "cues", list }); }, sync(t, playing) { send({ op: "sync", t, playing: playing !== false }); }
+        // a score: each command of the list is checked as a call would be
+        timeline(list) {
+            for (const q of list) {
+                const c = q.c || {}, what = "cue at " + q.t;
+                if (!Number.isFinite(q.t) || q.t < 0) bad(label + ": time of a cue: " + q.t);
+                if (/null|NaN/.test(JSON.stringify(c))) bad(label + ": " + what + ": " + JSON.stringify(c));
+                mix(c.p, what);
+                if (c.op == "note" && !patches.has(c.patch)) bad(label + ": patch " + c.patch + " in " + what);
+                else if (c.op == "hit" && !names.hits.includes(c.name)) bad(label + ": hit " + c.name + " in " + what);
+                else if (c.op == "loop" && !names.loops.includes(c.name)) bad(label + ": loop " + c.name + " in " + what);
+                else if (c.op == "amb" && c.name && !names.ambiences.includes(c.name)) bad(label + ": ambience " + c.name + " in " + what);
+                else if (!["note", "hit", "loop", "set", "stop", "amb", "score", "duck", "fx", "bus"].includes(c.op)) bad(label + ": op " + c.op + " in " + what);
+            }
+            S.cues = list.length;
+            send({ op: "cues", list });
+        },
+        sync(t, playing) { send({ op: "sync", t, playing: playing !== false }); },
+        cue: {
+            hit: (t, name, p) => ({ t, c: { op: "hit", name, p: p || {} } }),
+            note: (t, patch, note, p) => ({ t, c: { op: "note", patch, note, vel: p && p.vel, dur: p && p.dur, ov: p && p.ov, p: p || { bus: "music" } } })
+        }
     };
     return S;
 }
@@ -95,7 +115,7 @@ function run(label, file, globals, drive) {
         drive(g, { S, tick, keys, play: (s) => { peak = Math.max(peak, render(S, s, label)); } });
         peak = Math.max(peak, render(S, 2, label));
     } catch (e) { bad(label + ": " + e.stack.split("\n").slice(0, 3).join(" | ")); }
-    if (S.muteKeys !== 1 && !/extrude/.test(label)) bad(label + ": " + (S.muteKeys || 0) + " mute keys");
+    if (S.muteKeys !== 1 && !/extrude|launcher/.test(label)) bad(label + ": " + (S.muteKeys || 0) + " mute keys");
     console.log(label.padEnd(26) + " peak " + peak.toFixed(3) + "  commands " + JSON.stringify(S.count));
 }
 
@@ -180,7 +200,7 @@ const PHOTO = {
     "PHOTOREAL // Night City": [["rain", { on: false }], ["rain", { on: true }], ["lightning", { strength: 1 }], ["flicker", { sign: "BAR", on: true }], ["flicker", { sign: "BAR", on: false }]],
     "PHOTOREAL // Scan": [["specimen", { name: "bust", triangles: 5 }], ["scanner", { on: true }], ["scan", { pass: 1 }], ["scan", { pass: 6 }], ["scanner", { on: false }], ["light", { yaw: 1, pitch: 0.5 }]],
     "PHOTOREAL // Showroom": [["product", { name: "car" }], ["variant", { name: "red" }], ["variant", { name: "blue" }], ["environment", { name: "studio" }], ["turntable", { speed: 0.3 }], ["turntable", { speed: 0 }]],
-    "Extrude": [["logo", { name: "BOLT" }], ["material", { name: "GOLD" }], ["logo", { name: "WORD" }], ["logo", { name: "ROCKET" }], ["material", { name: "OBSIDIAN" }], ["material", {}], ["logo", {}], ["environment", { name: "studio" }]]
+    "Extrude": [["logo", { name: "BOLT", meshes: 1 }], ["material", { name: "GOLD" }], ["logo", { name: "WORD", meshes: 40 }], ["logo", { name: "ROCKET" }], ["material", { name: "OBSIDIAN" }], ["material", {}], ["logo", {}], ["environment", { name: "studio" }]]
 };
 for (const title in PHOTO) {
     const handlers = {};
@@ -232,6 +252,44 @@ for (const room in HELIOS) {
         // a busy second: the bus says many things at once
         for (let i = 0; i < 60; i++) { now += 16; for (const name of room == "meridian" ? ["trade", "candle", "wall", "wall:break", "news"] : ["link:open", "hover", "alert", "cascade", "contact"]) for (const fn of handlers[name]) fn(Object.assign({}, (HELIOS[room].find((e) => e[0] == name) || [0, {}])[1])); T.tick(1); T.play(0.016); }
         g.Date.now = real;
+    });
+}
+/* The intro of the launcher : the pieces of the mark, then six letters; then one that is skipped, and one with nothing */
+{
+    const LauncherIntro = { active: false };
+    run("launcher", "demos/launcher/audio.js", { LauncherIntro, performance }, (g, T) => {
+        if (typeof LauncherIntro.onplay !== "function" || typeof LauncherIntro.onskip !== "function") { bad("launcher: no onplay or onskip"); return; }
+        const pieces = [];
+        for (let i = 0; i < 9; i++) pieces.push({ land: [0, 0.12, 0.28, 0.55, 0.72][i % 5] + (i % 7) * 0.025 + (i % 5 >= 3 ? 0.5 : 0.8), layer: i % 5, x: -120 + i * 30 });
+        for (let i = 0; i < 6; i++) pieces.push({ land: 0.75 + i * 0.08 + 0.6, letter: i, layer: 0, x: -150 + i * 60 });
+        LauncherIntro.onplay({ pieces, assemble: 2, hold: 0.3, fade: 0.4 });
+        if (T.S.cues !== 9 * 2 + 6 + 2) bad("launcher: " + T.S.cues + " cues");
+        T.play(8);
+        if (T.S.E.meter().voices) bad("launcher: something still plays 6 s after the intro");
+        LauncherIntro.onplay({ pieces, assemble: 2 }); T.play(0.9); LauncherIntro.onskip(); T.play(1);
+        if (T.S.E.meter().voices) bad("launcher: something still plays 1 s after a skip");
+        LauncherIntro.onplay({}); LauncherIntro.onplay({ pieces: [{ land: NaN }, { land: 0.5 }, { land: 0.6, letter: 0, x: NaN }] }); T.play(1);
+    });
+}
+
+/* Paper City : a score written from the cues of the piece, which core.js and film.js declare */
+{
+    const g = { Math, console, Float32Array, Map, process: { argv: [] }, window: { addEventListener() {}, on() {} }, document: {} };
+    vm.createContext(g);
+    const dir = ROOT + "demos/showcase/paper-city/";
+    vm.runInContext(["core.js", "film.js"].map((f) => fs.readFileSync(dir + f, "utf8").replace('"use strict";', "")).join("\n;") + "\n; this.__P = Paper;", g, { filename: "paper-city" });
+    const Paper = g.__P;
+    run("paper-city", "demos/showcase/paper-city/score.js", { Paper, Float32Array }, (g2, T) => {
+        const frame = (t, playing) => { for (const fn of Paper.listeners.frame || []) fn(t, 512 / 44100, playing); };
+        frame(0, true);
+        if (!(T.S.cues > 300)) bad("paper-city: " + T.S.cues + " cues in the score");
+        // the whole piece, a frame per audio block, then a jump back into the night and a pause
+        for (let t = 0; t < Paper.duration + 1.5; t += 512 / 44100) { frame(Math.min(t, Paper.duration), t < Paper.duration); T.play(512 / 44100); }
+        if (T.S.E.meter().loops || T.S.E.meter().voices > 4) bad("paper-city: " + T.S.E.meter().loops + " loops and " + T.S.E.meter().voices + " voices left at the end");
+        for (let t = 30; t < 33; t += 512 / 44100) { frame(t, true); T.play(512 / 44100); }
+        if (!T.S.E.meter().voices) bad("paper-city: nothing plays after a seek");
+        frame(33, false); T.play(1.5);
+        if (T.S.E.meter().voices) bad("paper-city: " + T.S.E.meter().voices + " voices left after a pause");
     });
 }
 {

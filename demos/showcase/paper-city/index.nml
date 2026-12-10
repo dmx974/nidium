@@ -12,6 +12,7 @@
         <script src="city.js"></script>
         <script src="render.js"></script>
         <script src="stage.js"></script>
+        <script src="score.js"></script>
         <script src="main.js"></script>
     </assets>
     <layout></layout>

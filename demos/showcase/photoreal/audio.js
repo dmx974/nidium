@@ -127,7 +127,8 @@
                 // the press: the servo that pushes, the pieces that lock one after the other, then the piece rings
                 const servo = Sound.loop("emotor", { rpm: 700, load: 0.5, gain: 0.12, doppler: false, fade: 0.1 });
                 Sound.hit("riser", { dur: 1.4, note: 43, intensity: 0.22, rev: 0.3 });
-                const pieces = e.name == "WORD" ? 7 : e.name == "BOLT" ? 3 : 5;
+                // a piece per mesh of the shape (a layer, a letter)
+                const pieces = e.meshes > 0 ? Math.min(12, e.meshes | 0) : 3;
                 for (let i = 0; i < pieces; i++) {
                     const k = (i + 1) / pieces;
                     timers.push(setTimeout(() => {

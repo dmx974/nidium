@@ -165,7 +165,8 @@ at their sample, at the rate of the audio clock, whatever the frame rate; the ti
 and runs ahead of it by the latency of the output (`Sound.latency`, 50 ms on Windows), so a cue is heard at its
 time. A difference over 0.12 s (a seek, a loop) moves the timeline: what lasted at the new time starts again from
 there (loops with their last parameters, the ambience, the score, held notes). `playing` false fades everything
-until the next `sync()`. `demos/showcase/reel/score.js` is a 78 s score written this way.
+until the next `sync()`. `demos/showcase/reel/score.js` (78 s) and `demos/showcase/paper-city/score.js` (45 s) are
+scores written this way.
 
 ## Measuring and checking
 
@@ -194,7 +195,8 @@ each demo, fires every event it listens to, with and without data, and checks wh
 The sound of each demo of `demos/showcase` is one script next to it, driven by the events the demo already has:
 `city/audio.js` (an engine, tires, traffic with the Doppler effect, a score that follows the speed),
 `physics-lab/audio.js` (impacts by material and speed), `command-3d/audio.js` (two rooms on one event bus),
-`photoreal/audio.js` (six places), the four control rooms, and `reel/score.js` (a timeline).
+`photoreal/audio.js` (six places), the four control rooms, and two timelines: `reel/score.js` and
+`paper-city/score.js`.
 
 ## How it is made
 
