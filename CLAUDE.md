@@ -460,6 +460,15 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
 - Mouse events go from the canvas under the mouse up to its parents. `e.target` is that first canvas for all of them,
   `e.layerX`/`e.layerY` are relative to it.
 - Typed text arrives in `window._ontextinput` (`e.val`), keys in the `keydown` event of `window` (`keyCode` 13, 8, 9, 27...).
+- `<titlebar>custom</titlebar>` in `<meta>` (Windows only for now): the window has no title bar, the application
+  draws its own and tells which part drags the window with `window.setTitleBarArea(height, [rects of its buttons])`.
+  The frame stays (`WM_NCCALCSIZE`/`WM_NCHITTEST` in `WindowsUIInterface.cpp`): shadow, snap, double click and the
+  resize from the top are the ones of the system. The drag area gets no mouse events (the system has them);
+  `window._onmouseleave` is called when the mouse goes there. `window.minimize()`, `maximize()`, `restore()`,
+  `window.maximized`. `<backdrop>acrylic</backdrop>` (or `mica`, Windows 11): the window has an alpha channel, it's
+  cleared transparent and shows the blurred desktop where the application draws nothing or a translucent color.
+  Example: `examples/titlebar`.
+- Don't change the text of an element from a `paint()`: post it (`setTimeout`), what it asks is lost otherwise.
 - `<resizable>true</resizable>` in `<meta>` lets the user resize the window (the default is a fixed size). The root canvas
   follows, the layout is computed again and a frame is drawn at each step of the resize. Elements get a `resize` event; a
   canvas created by hand (WebGL) has to be resized by the app (`canvas.width = ...`, then `gl.viewport(0, 0, w, h)`).
@@ -572,6 +581,7 @@ Already hit once, worth checking first when something behaves differently than o
   `AudioNode::processQueue()` and fix it. The output has no slack (one block), a late round is a gap.
 - A `Video` is rooted for ever (`JSVideo::Constructor`): it's never collected, nor is its canvas.
 - `Json::Reader` (jsoncpp) is deprecated upstream, `Json::CharReaderBuilder` replaces it.
-- Windows: a title bar drawn by the application (the window keeps its frame, `WM_NCCALCSIZE`/`WM_NCHITTEST`, acrylic),
-  then WebGPU: Dawn, exposed to JS (`navigator.gpu`, a `"webgpu"` context) and later Skia Graphite on Dawn as the
+- The custom title bar on macOS (`<titlebar>custom</titlebar>`: a full size content view, the traffic lights hidden or
+  moved), and on Linux. Windows: Mica on Windows 11 isn't tested (the machine has Windows 10).
+- Windows: WebGPU: Dawn, exposed to JS (`navigator.gpu`, a `"webgpu"` context) and later Skia Graphite on Dawn as the
   renderer of the three systems (D3D12, Vulkan, Metal). See `obsidian/Nidium/MasterRoadmap.md`.

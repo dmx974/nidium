@@ -13,7 +13,8 @@ See [[MasterRoadmap]] · [[Architecture]]
 - The frontend draws with Skia on the OpenGL of the NVIDIA driver, fonts by DirectWrite, images by WIC.
 - Submodule `src/libapenetwork`: branch `windows` (commits `76cf84d`, `959b440`), pushed to `nidium/libapenetwork` as
   the branch **`windows-native`** (the remote branch `windows` is an old one of 2015, left untouched).
-- The user wants next: a title bar drawn by the application (Phase 4b), then WebGPU through Dawn (Phases 5-6).
+- Custom title bar on Windows (Phase 4b): done, `examples/titlebar` (`bin\nidium.exe ..\examples\titlebar\index.nml`).
+- The user wants next: WebGPU through Dawn (Phases 5-6); audio is still to port.
 
 ## Development machine
 
@@ -42,7 +43,7 @@ See [[MasterRoadmap]] · [[Architecture]]
 
 ## Next session (Claude)
 
-- Phase 4b (the title bar), unless the user says otherwise; then audio (PortAudio WASAPI, FFmpeg with clang-cl).
+- Ask the user: audio (PortAudio WASAPI, FFmpeg with clang-cl) or Phase 5 (Dawn). The title bar on macOS needs a Mac.
 - Small things: `HTTPStream` commits its 1 GB of address space; native modules (`LoadLibrary`) untested; TLS without
   the certificate store of Windows; `backingStorePixelRatio()` is 1.
 

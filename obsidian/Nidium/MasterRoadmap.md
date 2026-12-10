@@ -71,7 +71,15 @@ Everything in `C:\Users\Admin\nidium-tools` (added to the user PATH, backup of t
 Bugs found by the port, on every system: the GL coop shader didn't make `gl_FragCoord` relative to the canvas,
 `JSImage` deleted its path twice when the stream couldn't be created, new surfaces weren't cleared.
 
-### Phase 4b — Title bar drawn by the application
+### Phase 4b — Title bar drawn by the application ✅ on Windows (2026-12-10)
+
+Done: `<titlebar>custom</titlebar>` and `<backdrop>acrylic|mica</backdrop>` in `<meta>`, `window.setTitleBarArea()`,
+`minimize()`/`maximize()`/`restore()`/`maximized`, `window._onmouseleave`. Demo: `examples/titlebar` (a bar drawn in
+JS, round buttons with hover animations, acrylic). Tested on Windows 10: drag, maximize/restore, close, the first click
+on an inactive window (`SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH`). Left: the same on macOS, Mica on Windows 11, snap layouts
+(`HTMAXBUTTON`), a component of the framework (`<windowbar>` in `src/Embed`) instead of the demo's.
+
+What was planned:
 
 What the user asked for: a custom title bar, translucent, with custom buttons ("like macOS, but better").
 

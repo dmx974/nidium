@@ -164,6 +164,8 @@ What differs on Windows:
 - The 4 server tests that fail: two load a symbolic link (git checks it out as a text file without the developer
   mode), two use `process.setOwner()`.
 - The C++ tests of `Path` need a `C:\tmp` directory.
+- A title bar drawn by the application, over acrylic: `bin\nidium.exe ..\examples\titlebar\index.nml`
+  (`<titlebar>custom</titlebar>` and `<backdrop>acrylic</backdrop>` in its `<meta>`).
 - The frontend: fonts by DirectWrite, images by WIC, Skia on the OpenGL of the driver. The 6 frontend tests that fail:
   the 4 above, and `Canvas.fillRect`/`Canvas.left` (they need `skdiff`, as on macOS).
 
@@ -173,9 +175,7 @@ without changing the code that uses it. libapenetwork polls with [wepoll](https:
 Still to do, in this order:
 
 1. **Audio and video**: PortAudio on WASAPI, FFmpeg (built with clang-cl), then hardware decoding (D3D11VA).
-2. **A title bar drawn by the application**: the window keeps its frame and its behaviors (snap, shadow), the
-   application draws the bar and its buttons, acrylic behind.
-3. **WebGPU**: Dawn, exposed to JS, then Skia Graphite on Dawn as the renderer (D3D12 on Windows, Vulkan on Linux,
+2. **WebGPU**: Dawn, exposed to JS, then Skia Graphite on Dawn as the renderer (D3D12 on Windows, Vulkan on Linux,
    Metal on macOS). WebGL on ANGLE (Direct3D 11).
 
 ## Documentation
