@@ -1,6 +1,6 @@
 <!-- hello-shader.nml: a shader applied to what an element draws. -->
 <application>
-    <meta><title>Hello shader</title><viewport>320x200</viewport></meta>
+    <meta><title>Hello shader</title><viewport>320x200</viewport><resizable>true</resizable></meta>
     <nss>
         page: { flexDirection: "column", justifyContent: "center", alignItems: "center", backgroundColor: "#ffffff" },
         box: { width: 200, height: 120, radius: 12 }

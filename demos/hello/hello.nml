@@ -3,6 +3,7 @@
     <meta>
         <title>Hello</title>
         <viewport>320x160</viewport>
+        <resizable>true</resizable>
     </meta>
     <nss>
         /* The page fills the window; its children are centered on both axes */

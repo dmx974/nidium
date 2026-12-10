@@ -1,6 +1,6 @@
 <!-- hello-clipboard.nml: a text and a button that copies it to the system clipboard. -->
 <application>
-    <meta><title>Hello clipboard</title><viewport>380x180</viewport></meta>
+    <meta><title>Hello clipboard</title><viewport>380x180</viewport><resizable>true</resizable></meta>
     <nss>
         page: { flexDirection: "column", justifyContent: "center", alignItems: "center", gap: 12, backgroundColor: "#ffffff" },
         line: { width: 340, height: 22, lineHeight: 22, fontSize: 14, color: "#111111" }

@@ -3,6 +3,7 @@
     <meta>
         <title>Keyboard</title>
         <viewport>560x360</viewport>
+        <resizable>true</resizable>
     </meta>
 
     <nss>

@@ -2,6 +2,7 @@
     <meta>
         <title>nidium UI kit</title>
         <viewport>1100x760</viewport>
+        <resizable>true</resizable>
     </meta>
     <nss>
         page: { flexDirection: "column", backgroundColor: "#09090b" },

@@ -2,6 +2,7 @@
     <meta>
         <title>Navigation</title>
         <viewport>1300x800</viewport>
+        <resizable>true</resizable>
     </meta>
     <nss>
         page: { flexDirection: "column", backgroundColor: "#09090b" },

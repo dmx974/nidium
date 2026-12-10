@@ -3,12 +3,14 @@
     <meta>
         <title>Flexbox</title>
         <viewport>640x930</viewport>
+        <resizable>true</resizable>
     </meta>
 
     <nss>
         /* The page is a column: each section below is one row of the page */
         page: {
             flexDirection: "column",
+            alignItems: "center",
             backgroundColor: "#0f172a",
             paddingLeft: 24, paddingRight: 24, paddingTop: 20, paddingBottom: 20,
             gap: 8

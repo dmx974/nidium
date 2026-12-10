@@ -3,6 +3,7 @@
     <meta>
         <title>Mouse</title>
         <viewport>480x320</viewport>
+        <resizable>true</resizable>
     </meta>
 
     <nss>

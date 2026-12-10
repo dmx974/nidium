@@ -2,6 +2,7 @@
     <meta>
         <title>Sortable, kanban, node editor</title>
         <viewport>1220x840</viewport>
+        <resizable>true</resizable>
     </meta>
     <nss>
         page: { flexDirection: "column", backgroundColor: "#09090b", paddingLeft: 24, paddingRight: 24, paddingTop: 16, paddingBottom: 16, gap: 10 },

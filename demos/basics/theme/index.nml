@@ -3,6 +3,7 @@
     <meta>
         <title>Theme</title>
         <viewport>420x340</viewport>
+        <resizable>true</resizable>
     </meta>
 
     <nss>

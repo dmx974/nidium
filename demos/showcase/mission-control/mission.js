@@ -46,7 +46,18 @@ const phase = (t) => t < -10 ? "PRE-LAUNCH" : t < 0 ? "IGNITION" : t < 72 ? "ASC
 /* ---- the canvases */
 const state = { t: T0, playing: true, speed: 1, hold: 0, fps: 0 };
 const PANELS = [];
+/* The panels are made once, in the order of build(): when the window is resized, build() runs again and each
+   call of panel() gives back the same canvas, moved and resized */
+let panelIndex = 0;
 function panel(root, x, y, w, h, title, tag) {
+    const old = PANELS[panelIndex++];
+    if (old) {
+        const c = old.canvas;
+        c.left = x; c.top = y;
+        if (old.w !== w || old.h !== h) { c.width = w; c.height = h; old.ctx.fontFamily = C.font; }
+        old.x = x; old.y = y; old.w = w; old.h = h; old.title = title; old.tag = tag;
+        return old;
+    }
     const c = new Canvas(w, h);
     c.position = "relative"; c.left = x; c.top = y;
     root.add(c);
@@ -110,7 +121,9 @@ function frame(p, accent) {
 /* ---- the scene */
 let root, P = {};
 function build() {
-    const W = window.innerWidth, H = window.innerHeight, m = 16, gap = 10;
+    /* below 1440x800 the layout keeps this size: the window shows a part of it */
+    const W = Math.max(window.innerWidth, 1440), H = Math.max(window.innerHeight, 800), m = 16, gap = 10;
+    panelIndex = 0;
     P.bg = panel(root, 0, 0, W, H);
     P.streams = [];
     for (let i = 0; i < 70; i++) P.streams.push([hash(i) * W, hash(i + 40) * H, 40 + hash(i + 80) * 160, 6 + Math.floor(hash(i + 3) * 12)]);
@@ -127,7 +140,8 @@ function build() {
     P.globe = panel(root, cx, top, cw, bottom - top - tlh - gap, "TRAJECTORY", "NORTH ATLANTIC");
     P.time = panel(root, cx, bottom - tlh, cw, tlh, "MISSION TIMELINE", "DRAG TO SCRUB");
     const gh2 = bottom - top - tlh - gap - 34;
-    P.g3 = new CRGL.Scene(root, cx + 4, top + 30, cw - 8, gh2, { bloom: 0.85, threshold: 0.62, samples: 4 });
+    if (P.g3) P.g3.reshape(cx + 4, top + 30, cw - 8, gh2);
+    else P.g3 = new CRGL.Scene(root, cx + 4, top + 30, cw - 8, gh2, { bloom: 0.85, threshold: 0.62, samples: 4 });
     P.gfx = panel(root, cx + 4, top + 30, cw - 8, gh2);
 }
 
@@ -333,6 +347,7 @@ window.addEventListener("ready", () => {
     root = document.canvas;
     root.style.backgroundColor = "#04090d";
     build();
+    root.addEventListener("resize", build);   // the panels follow the window
     mouse(root);
     state.auto = true;
     let last = Date.now(), frames = 0, fpsT = last, prevT = state.t, prevAlarms = new Set(), prevPoll = POLLS.map(() => 0);

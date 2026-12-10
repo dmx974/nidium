@@ -3,6 +3,7 @@
     <meta>
         <title>Perf: boxes</title>
         <viewport>640x480</viewport>
+        <resizable>true</resizable>
     </meta>
 
     <nss>

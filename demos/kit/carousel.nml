@@ -2,6 +2,7 @@
     <meta>
         <title>Carousel and hover card</title>
         <viewport>760x560</viewport>
+        <resizable>true</resizable>
     </meta>
     <nss>
         page: { flexDirection: "column", backgroundColor: "#09090b", paddingLeft: 32, paddingRight: 32, paddingTop: 24, gap: 14 },

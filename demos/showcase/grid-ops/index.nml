@@ -4,6 +4,7 @@
         <viewport>1600x900</viewport>
         <identifier>com.nidium.showcase.gridops</identifier>
         <access>..</access>
+        <resizable>true</resizable>
     </meta>
     <assets>
         <script src="hud.js"></script>

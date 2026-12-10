@@ -14,13 +14,27 @@ const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
 
 
+/* The panels are made once, in the order of build(): when the window is resized, build() runs again and
+   each call of panel() gives back the same canvas, moved and resized (begin() restarts the order) */
+const PANELS = [];
+let panelIndex = 0;
+function begin() { panelIndex = 0; }
 function panel(root, x, y, w, h, title, tag) {
+    const old = PANELS[panelIndex++];
+    if (old) {
+        const c = old.canvas;
+        c.left = x; c.top = y;
+        if (old.w !== w || old.h !== h) { c.width = w; c.height = h; old.ctx.fontFamily = C.font; }
+        old.x = x; old.y = y; old.w = w; old.h = h; old.title = title; old.tag = tag;
+        return old;
+    }
     const c = new Canvas(w, h);
     c.position = "relative"; c.left = x; c.top = y;
     root.add(c);
     const ctx = c.getContext("2d");
     ctx.fontFamily = C.font;
     const p = { x, y, w, h, ctx, title, tag, canvas: c, phase: Math.random() };
+    PANELS.push(p);
     return p;
 }
 function text(ctx, s, x, y, size, color, align) {
@@ -96,5 +110,5 @@ function drawBg(p, streams) {
 
 
 function makeStreams(W, H, n) { const a = []; for (let i = 0; i < n; i++) a.push([hash(i) * W, hash(i + 40) * H, 40 + hash(i + 80) * 160, 6 + Math.floor(hash(i + 3) * 12)]); return a; }
-window.HUD = { C, rad, pad, clamp, hash, panel, text, loader, ring, frame, drawBg, makeStreams };
+window.HUD = { C, rad, pad, clamp, hash, begin, panel, text, loader, ring, frame, drawBg, makeStreams };
 })();

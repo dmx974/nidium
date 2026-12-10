@@ -2,6 +2,7 @@
     <meta>
         <title>Rich components</title>
         <viewport>1000x760</viewport>
+        <resizable>true</resizable>
     </meta>
     <nss>
         page: { flexDirection: "column", backgroundColor: "#09090b", paddingLeft: 24, paddingTop: 16, paddingRight: 24, gap: 14 },

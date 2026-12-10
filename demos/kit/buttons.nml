@@ -2,6 +2,7 @@
     <meta>
         <title>Buttons</title>
         <viewport>760x420</viewport>
+        <resizable>true</resizable>
     </meta>
     <nss>
         page: { flexDirection: "column", backgroundColor: "#09090b", paddingLeft: 32, paddingTop: 28, gap: 18 },

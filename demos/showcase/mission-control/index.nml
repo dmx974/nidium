@@ -4,6 +4,7 @@
         <viewport>1600x900</viewport>
         <identifier>com.nidium.showcase.missioncontrol</identifier>
         <access>..</access>
+        <resizable>true</resizable>
     </meta>
     <assets>
         <script src="../control-rooms-gl.js"></script>

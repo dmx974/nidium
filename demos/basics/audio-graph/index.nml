@@ -3,10 +3,11 @@
     <meta>
         <title>Audio graph</title>
         <viewport>720x460</viewport>
+        <resizable>true</resizable>
     </meta>
 
     <nss>
-        page: { width: 720, height: 460, backgroundColor: "#0b0d12" }
+        page: { backgroundColor: "#0b0d12" }
     </nss>
 
     <layout>
@@ -23,9 +24,13 @@
             calls goes on "this", and what they tell the main thread goes through this.send().
         */
         window.on("ready", () => {
-            const W = 720, H = 460;
+            /* The canvas covers the window and follows its size (see the "resize" event below) */
+            let W = window.innerWidth, H = window.innerHeight;
             const canvas = new Canvas(W, H);
             document.canvas.add(canvas);
+            canvas.position = "relative";
+            canvas.left = 0;
+            canvas.top = 0;
             const ctx = canvas.getContext("2d");
 
             /* 0 : the size of the buffers chosen by the system, 2 channels, 44.1 kHz */
@@ -163,7 +168,7 @@
             filter.addEventListener("message", (ev) => { cutoff = ev.data.cutoff; });
 
             let playing = false;
-            const draw = () => {
+            const render = () => {
                 ctx.fillStyle = "#0b0d12";
                 ctx.fillRect(0, 0, W, H);
 
@@ -190,6 +195,9 @@
                     ? `cutoff ${cutoff} Hz   buffer ${dsp.bufferSize} samples @ ${dsp.sampleRate} Hz   click to stop`
                     : "click to play (the volume is low)   mouse x: cutoff   mouse y: resonance";
                 ctx.fillText(info, left, H - 60);
+            };
+            const draw = () => {
+                render();
 
                 /* The animation only runs while the sound plays, and until the peaks fell */
                 if (playing || peaks.some((p) => p > -80)) {
@@ -197,6 +205,13 @@
                 }
             };
             draw();
+
+            /* A new size clears the canvas: draw it again (the loop, if it runs, draws it as well) */
+            document.canvas.on("resize", () => {
+                W = window.innerWidth; H = window.innerHeight;
+                canvas.width = W; canvas.height = H;
+                render();
+            });
 
             canvas.on("mouseup", () => {
                 playing = !playing;

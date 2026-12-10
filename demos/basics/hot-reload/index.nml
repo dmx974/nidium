@@ -4,6 +4,7 @@
         <title>Hot reload</title>
         <viewport>480x360</viewport>
         <dev>true</dev>
+        <resizable>true</resizable>
     </meta>
 
     <nss>

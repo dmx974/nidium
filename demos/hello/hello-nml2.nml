@@ -1,6 +1,6 @@
 <!-- hello-nml2.nml: a counter with the NML 2 templates: the template shows the state, <script setup> holds it. -->
 <application>
-    <meta><title>Hello NML 2</title><viewport>320x160</viewport></meta>
+    <meta><title>Hello NML 2</title><viewport>320x160</viewport><resizable>true</resizable></meta>
     <nss>
         page: { flexDirection: "column", justifyContent: "center", alignItems: "center", gap: 12, backgroundColor: "#ffffff" },
         note: { width: 240, height: 20, lineHeight: 20, textAlign: "center", fontSize: 14, color: "#7c3aed" }

@@ -5,6 +5,7 @@
     <meta>
         <title>Components (NML 2)</title>
         <viewport>520x660</viewport>
+        <resizable>true</resizable>
     </meta>
 
     <nss>

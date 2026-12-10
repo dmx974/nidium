@@ -3,6 +3,7 @@
     <meta>
         <title>Store</title>
         <viewport>520x360</viewport>
+        <resizable>true</resizable>
     </meta>
 
     <nss>

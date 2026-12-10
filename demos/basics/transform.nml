@@ -7,6 +7,7 @@
     <meta>
         <title>Transform</title>
         <viewport>900x560</viewport>
+        <resizable>true</resizable>
     </meta>
     <assets>
         <script src="embed://framework/ui/index.js"></script>

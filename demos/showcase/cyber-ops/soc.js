@@ -5,7 +5,7 @@
  */
 (function() {
 "use strict";
-const { C, rad, pad, clamp, hash, panel, text, loader, ring, frame, drawBg, makeStreams } = window.HUD;
+const { C, rad, pad, clamp, hash, begin, panel, text, loader, ring, frame, drawBg, makeStreams } = window.HUD;
 const sfx = (n, d) => { if (window.sfx) window.sfx(n, d); };
 const CYCLE = 60;
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -57,8 +57,10 @@ function spawnArc(now, breach) {
 }
 
 function build() {
-    const W = window.innerWidth, H = window.innerHeight, m = 16, gap = 10, top = 62, bottom = H - m, lw = 330, rw = 420;
+    /* below 1440x800 the layout keeps this size: the window shows a part of it */
+    const W = Math.max(window.innerWidth, 1440), H = Math.max(window.innerHeight, 800), m = 16, gap = 10, top = 62, bottom = H - m, lw = 330, rw = 420;
     const root = document.canvas;
+    begin();
     P.bg = panel(root, 0, 0, W, H);
     st.streams = makeStreams(W, H, 60);
     P.top = panel(root, m, 10, W - 2 * m, 44);
@@ -66,16 +68,17 @@ function build() {
     P.feed = panel(root, m, top + 170, lw, bottom - top - 170, "THREAT FEED", "LIVE");
     const cx = m + lw + gap, cw = W - m - rw - gap - cx;
     P.map = panel(root, cx, top, cw, 430, "GLOBAL ATTACK MAP", "21 SENSORS");
-    P.globe = new CRGL.Scene(root, cx + 4, top + 30, cw - 8, 430 - 34, { bloom: 0.7, threshold: 0.7, samples: 4 });
+    if (P.globe) P.globe.reshape(cx + 4, top + 30, cw - 8, 430 - 34);
+    else P.globe = new CRGL.Scene(root, cx + 4, top + 30, cw - 8, 430 - 34, { bloom: 0.7, threshold: 0.7, samples: 4 });
     P.gfx = panel(root, cx + 4, top + 30, cw - 8, 430 - 34);
     P.water = panel(root, cx, top + 440, cw, 170, "PACKET WATERFALL", "");
     P.chain = panel(root, cx, top + 620, cw, bottom - top - 620, "KILL CHAIN", "INCIDENT 2291");
     P.graph = panel(root, W - m - rw, top, rw, 430, "HOST GRAPH", "44 HOSTS");
     P.inc = panel(root, W - m - rw, top + 440, rw, 190, "INCIDENT RESPONSE", "");
     P.sens = panel(root, W - m - rw, top + 640, rw, bottom - top - 640, "SENSOR GRID", "");
-    makeGraph(rw - 20, 430 - 40);
-    makeLand();
+    if (!built) { built = true; makeGraph(rw - 20, 430 - 40); makeLand(); }
 }
+let built = false;
 const mp = (c) => [M.ox + (c[1] + 180) * M.s, M.oy + (80 - c[2]) * M.s];
 
 const LEVELS = [["LOW", C.green], ["GUARDED", C.cyan], ["ELEVATED", C.amber], ["HIGH", "#ff8a3d"], ["CRITICAL", C.red]];
@@ -225,6 +228,7 @@ window.addEventListener("ready", () => {
     const root = document.canvas;
     root.style.backgroundColor = "#03080c";
     build();
+    document.canvas.addEventListener("resize", build);   // the panels follow the window
     for (let i = 0; i < 110; i++) st.cols.push(new Array(PORTS.length).fill(0));
     let last = Date.now(), frames = 0, fpsT = last, spreadT = 0, prevPhase = 0, rateN = 0, rateT = last;
     window.SOC = { st, G };

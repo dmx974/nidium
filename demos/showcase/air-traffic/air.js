@@ -5,7 +5,7 @@
  */
 (function() {
 "use strict";
-const { C, rad, pad, clamp, hash, panel, text, loader, ring, frame, drawBg, makeStreams } = window.HUD;
+const { C, rad, pad, clamp, hash, begin, panel, text, loader, ring, frame, drawBg, makeStreams } = window.HUD;
 const sfx = (n, d) => { if (window.sfx) window.sfx(n, d); };
 const K = 10;                       // simulation speed
 const RANGE = 120, SEP_KM = 4.5, SEP_ALT = 305;
@@ -119,7 +119,9 @@ let P = {}, state = { sel: null, drag: null, fps: 0, sweep: 0, prevSweep: 0, win
 const fl = (a) => pad(a.alt * 3.2808 / 100, 3);
 const kt = (a) => Math.round(a.spd * 1000 * 1.944);
 function build() {
-    const W = window.innerWidth, H = window.innerHeight, m = 16, gap = 10, top = 62, bottom = H - m, lw = 330, rw = 420;
+    /* below 1440x800 the layout keeps this size: the window shows a part of it */
+    const W = Math.max(window.innerWidth, 1440), H = Math.max(window.innerHeight, 800), m = 16, gap = 10, top = 62, bottom = H - m, lw = 330, rw = 420;
+    begin();
     P.bg = panel(document.canvas, 0, 0, W, H);
     state.streams = makeStreams(W, H, 60);
     const root = document.canvas;
@@ -132,7 +134,8 @@ function build() {
     P.radar = panel(root, cx, top, cw, rh, "RADAR  120 KM", "SSR MODE S");
     const ay = top + rh + gap, ah = bottom - ay;
     P.air3 = panel(root, cx, ay, cw, ah, "AIRSPACE  3D", "ALT x6");
-    P.v3 = new CRGL.Scene(root, cx + 4, ay + 30, cw - 8, ah - 34, { shadow: 2048, bloom: 0.8, threshold: 0.6, samples: 4 });
+    if (P.v3) P.v3.reshape(cx + 4, ay + 30, cw - 8, ah - 34);
+    else P.v3 = new CRGL.Scene(root, cx + 4, ay + 30, cw - 8, ah - 34, { shadow: 2048, bloom: 0.8, threshold: 0.6, samples: 4 });
     P.g3 = panel(root, cx + 4, ay + 30, cw - 8, ah - 34);
     P.strips = panel(root, W - m - rw, top, rw, 480, "FLIGHT STRIPS", "DRAG TO REORDER");
     P.stats = panel(root, W - m - rw, top + 490, rw, bottom - top - 490, "TRAFFIC", "LIVE");
@@ -359,6 +362,7 @@ window.addEventListener("ready", () => {
     const root = document.canvas;
     root.style.backgroundColor = "#03080c";
     populate(); build();
+    document.canvas.addEventListener("resize", build);   // the panels follow the window
     for (let i = 0; i < 20; i++) step(0.05);
     const pos = (e) => [e.clientX !== undefined ? e.clientX : e.x, e.clientY !== undefined ? e.clientY : e.y];
     const inP = (p, x, y) => x >= p.x && x < p.x + p.w && y >= p.y && y < p.y + p.h;

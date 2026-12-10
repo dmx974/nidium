@@ -1,6 +1,6 @@
 <!-- hello-raf.nml: a ball moved by requestAnimationFrame(); the button stops and starts the loop with cancelAnimationFrame(). -->
 <application>
-    <meta><title>Hello requestAnimationFrame</title><viewport>380x220</viewport></meta>
+    <meta><title>Hello requestAnimationFrame</title><viewport>380x220</viewport><resizable>true</resizable></meta>
     <nss>
         page: { flexDirection: "column", justifyContent: "center", alignItems: "center", gap: 12, backgroundColor: "#ffffff" },
         track: { width: 320, height: 44, backgroundColor: "#eeeeee" },

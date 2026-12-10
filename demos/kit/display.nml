@@ -2,9 +2,10 @@
     <meta>
         <title>Display</title>
         <viewport>1000x980</viewport>
+        <resizable>true</resizable>
     </meta>
     <nss>
-        page: { flexDirection: "column", backgroundColor: "#09090b", paddingLeft: 28, paddingTop: 20, gap: 14, width: 1000 },
+        page: { flexDirection: "column", backgroundColor: "#09090b", paddingLeft: 28, paddingTop: 20, gap: 14 },
         w300: { width: 300 }, w280: { width: 280 }, w520: { width: 520 }, w360: { width: 360 }, w500: { width: 500 },
         row: { flexDirection: "row", gap: 12, alignItems: "center" }
     </nss>

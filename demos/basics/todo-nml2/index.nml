@@ -4,6 +4,7 @@
     <meta>
         <title>Todo (NML 2)</title>
         <viewport>480x520</viewport>
+        <resizable>true</resizable>
     </meta>
 
     <nss>

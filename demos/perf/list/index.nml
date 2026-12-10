@@ -3,6 +3,7 @@
     <meta>
         <title>Perf: list</title>
         <viewport>640x480</viewport>
+        <resizable>true</resizable>
     </meta>
 
     <nss>

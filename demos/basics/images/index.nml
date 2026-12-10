@@ -3,6 +3,7 @@
     <meta>
         <title>Images</title>
         <viewport>480x390</viewport>
+        <resizable>true</resizable>
     </meta>
 
     <nss>
@@ -41,8 +42,11 @@
         window.on("ready", () => {
             const canvas = new Canvas(440, 150);
             document.canvas.add(canvas);
-            canvas.left = 20;
-            canvas.top = 0;  /* relative to the end of the layout, which is above the canvas */
+            /* Placed in the window: centered, at the bottom */
+            canvas.position = "relative";
+            const place = () => { canvas.left = (window.innerWidth - 440) / 2; canvas.top = Math.max(window.innerHeight - 170, 240); };
+            place();
+            document.canvas.on("resize", place);
 
             const ctx = canvas.getContext("2d");
             ctx.fillStyle = "#1e293b";

@@ -4,6 +4,7 @@
         <title>Imports</title>
         <viewport>520x420</viewport>
         <dev>true</dev>
+        <resizable>true</resizable>
     </meta>
 
     <script setup>

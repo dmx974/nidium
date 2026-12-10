@@ -3,6 +3,7 @@
     <meta>
         <title>Counter</title>
         <viewport>480x300</viewport>
+        <resizable>true</resizable>
     </meta>
 
     <nss>

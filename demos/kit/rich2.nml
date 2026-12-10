@@ -2,6 +2,7 @@
     <meta>
         <title>More components</title>
         <viewport>1120x780</viewport>
+        <resizable>true</resizable>
     </meta>
     <nss>
         page: { flexDirection: "row", backgroundColor: "#09090b", paddingLeft: 28, paddingTop: 22, paddingRight: 28, gap: 32 },

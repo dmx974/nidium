@@ -1,6 +1,6 @@
 <!-- hello-db.nml: a counter saved in a database, so it keeps its value when the application starts again. -->
 <application>
-    <meta><title>Hello DB</title><viewport>320x160</viewport></meta>
+    <meta><title>Hello DB</title><viewport>320x160</viewport><resizable>true</resizable></meta>
     <nss>
         page: { flexDirection: "column", justifyContent: "center", alignItems: "center", gap: 12, backgroundColor: "#ffffff" }
     </nss>

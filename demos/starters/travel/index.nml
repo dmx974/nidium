@@ -2,6 +2,7 @@
     <meta>
         <title>Wander</title>
         <viewport>1200x800</viewport>
+        <resizable>true</resizable>
     </meta>
     <assets>
         <script src="wander.js"></script>

@@ -1,6 +1,6 @@
 <!-- hello-file.nml: write a file, read it back, and show its size and modification time. -->
 <application>
-    <meta><title>Hello file</title><viewport>420x200</viewport></meta>
+    <meta><title>Hello file</title><viewport>420x200</viewport><resizable>true</resizable></meta>
     <nss>
         page: { flexDirection: "column", justifyContent: "center", alignItems: "center", gap: 8, backgroundColor: "#ffffff" },
         line: { width: 380, height: 22, lineHeight: 22, fontSize: 14, color: "#111111" }

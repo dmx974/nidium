@@ -1,6 +1,6 @@
 <!-- hello-transform-hover.nml: a card that turns and grows when the mouse is over it (scale, rotate, originX). -->
 <application>
-    <meta><title>Hello hover transform</title><viewport>420x290</viewport></meta>
+    <meta><title>Hello hover transform</title><viewport>420x290</viewport><resizable>true</resizable></meta>
     <nss>
         stage: { flexDirection: "column", justifyContent: "center", alignItems: "center", gap: 24, backgroundColor: "#ffffff" },
         card: { width: 220, height: 90, lineHeight: 90, fontSize: 18, textAlign: "center", color: "#ffffff", backgroundColor: "#7c3aed", radius: 14 },

@@ -1,6 +1,6 @@
 <!-- hello-transform.nml: a button turned by 15 degrees, which still counts its clicks. -->
 <application>
-    <meta><title>Hello transform</title><viewport>320x160</viewport></meta>
+    <meta><title>Hello transform</title><viewport>320x160</viewport><resizable>true</resizable></meta>
     <nss>
         page: { flexDirection: "column", justifyContent: "center", alignItems: "center", backgroundColor: "#ffffff" }
     </nss>

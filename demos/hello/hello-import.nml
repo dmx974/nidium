@@ -1,6 +1,6 @@
 <!-- hello-import.nml: a <script setup> imports a component (.nc) and JSON (.json) from the hello-import folder. -->
 <application>
-    <meta><title>Hello import</title><viewport>380x260</viewport></meta>
+    <meta><title>Hello import</title><viewport>380x260</viewport><resizable>true</resizable></meta>
     <nss>
         page: { flexDirection: "column", justifyContent: "center", alignItems: "center", gap: 10, backgroundColor: "#ffffff" },
         heading: { width: 320, height: 24, lineHeight: 24, fontSize: 16, color: "#111111" },

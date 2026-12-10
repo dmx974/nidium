@@ -3,6 +3,7 @@
     <meta>
         <title>Animation</title>
         <viewport>560x360</viewport>
+        <resizable>true</resizable>
     </meta>
 
     <nss>

@@ -2,6 +2,7 @@
     <meta>
         <title>Vault</title>
         <viewport>430x900</viewport>
+        <resizable>true</resizable>
     </meta>
     <assets>
         <script src="vault.js"></script>

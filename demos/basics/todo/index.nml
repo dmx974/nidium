@@ -3,6 +3,7 @@
     <meta>
         <title>Todo</title>
         <viewport>480x520</viewport>
+        <resizable>true</resizable>
     </meta>
 
     <nss>

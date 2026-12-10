@@ -3,6 +3,7 @@
     <meta>
         <title>Hello button</title>
         <viewport>320x160</viewport>
+        <resizable>true</resizable>
     </meta>
     <nss>
         page: { flexDirection: "column", justifyContent: "center", alignItems: "center", gap: 16, backgroundColor: "#ffffff" }

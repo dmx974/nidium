@@ -305,6 +305,13 @@ class Scene {
     }
     /* the shadow map can be added later (a tile that is maximised) */
     enableShadow(n) { if (!this.smap) { this.smap = n; this.shadowTarget(); } }
+    /* the canvas of a scene that isn't a tile is moved and resized (the window is resized) */
+    reshape(x, y, w, h) {
+        const c = this.canvas;
+        c.left = x; c.top = y;
+        if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+        this.resize(w, h);
+    }
     /* where a tile is composed in the shared canvas (any size) */
     place(x, y, w, h) { this.rect.x = x; this.rect.y = y; this.rect.w = w; this.rect.h = h; }
     targets() {

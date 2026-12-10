@@ -5,7 +5,7 @@
  */
 (function() {
 "use strict";
-const { C, pad, clamp, hash, panel, text, loader, ring, frame, drawBg, makeStreams } = window.HUD;
+const { C, pad, clamp, hash, begin, panel, text, loader, ring, frame, drawBg, makeStreams } = window.HUD;
 const G = window.GridModel;
 const sfx = (n, d) => { if (window.sfx) window.sfx(n, d); };
 const DAY = 120;                        // seconds of a simulated day
@@ -25,8 +25,10 @@ function reset() {
 }
 
 function build() {
-    const W = window.innerWidth, H = window.innerHeight, mg = 16, gap = 10, top = 62, bottom = H - mg, lw = 330, rw = 420;
+    /* below 1440x800 the layout keeps this size: the window shows a part of it */
+    const W = Math.max(window.innerWidth, 1440), H = Math.max(window.innerHeight, 800), mg = 16, gap = 10, top = 62, bottom = H - mg, lw = 330, rw = 420;
     const root = document.canvas;
+    begin();
     P.bg = panel(root, 0, 0, W, H);
     st.streams = makeStreams(W, H, 60);
     P.top = panel(root, mg, 10, W - 2 * mg, 44);
@@ -37,7 +39,8 @@ function build() {
     P.net = panel(root, cx, top, cw, bottom - top, "TRANSMISSION NETWORK", "400 KV");
     P.fore = panel(root, W - mg - rw, top, rw, 220, "LOAD FORECAST VS ACTUAL", "24 H");
     P.heat = panel(root, W - mg - rw, top + 230, rw, 370, "GRID 3D", "HEIGHT = MW");
-    P.v3 = new CRGL.Scene(root, W - mg - rw + 4, top + 260, rw - 8, 370 - 34, { shadow: 2048, bloom: 0.8, threshold: 0.6, samples: 4 });
+    if (P.v3) P.v3.reshape(W - mg - rw + 4, top + 260, rw - 8, 370 - 34);
+    else P.v3 = new CRGL.Scene(root, W - mg - rw + 4, top + 260, rw - 8, 370 - 34, { shadow: 2048, bloom: 0.8, threshold: 0.6, samples: 4 });
     P.g3 = panel(root, W - mg - rw + 4, top + 260, rw - 8, 370 - 34);
     P.health = panel(root, W - mg - rw, top + 610, rw, bottom - top - 610, "SYSTEM HEALTH", "");
 }
@@ -261,6 +264,7 @@ window.addEventListener("ready", () => {
     const root = document.canvas;
     root.style.backgroundColor = "#03080c";
     build();
+    document.canvas.addEventListener("resize", build);   // the panels follow the window
     log("GRID OPERATIONS ONLINE", 0);
     const pos = (e) => [e.clientX !== undefined ? e.clientX : e.x, e.clientY !== undefined ? e.clientY : e.y];
     root.addEventListener("mousedown", (e) => {
