@@ -1,0 +1,1143 @@
+/*
+   Copyright 2016 Nidium Inc. All rights reserved.
+   Use of this source code is governed by a MIT license
+   that can be found in the LICENSE file.
+*/
+
+// TextLayout : the native rich text (lines, exclusions, caret, selection, editing)
+
+(function() {
+
+const WORDS = ("lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor " +
+    "incididunt ut labore et dolore magna aliqua enim ad minim veniam quis nostrud " +
+    "exercitation ullamco laboris nisi aliquip ex ea commodo consequat duis aute irure " +
+    "in reprehenderit voluptate velit esse cillum fugiat nulla pariatur").split(" ");
+
+// |count| words, always the same ones
+function words(count, seed) {
+    var out = [], n = seed || 7;
+    for (var i = 0; i < count; i++) {
+        n = (n * 1103515245 + 12345) & 0x7fffffff;
+        out.push(WORDS[n % WORDS.length]);
+    }
+    return out.join(" ");
+}
+
+function create(text, options) {
+    var layout = new TextLayout(Object.assign({font: "sans-serif", size: 14, width: 300}, options || {}));
+    layout.setContent(text);
+    return layout;
+}
+
+function lines(layout) {
+    var out = [];
+    for (var i = 0; i < layout.lineCount; i++) {
+        out.push(layout.lineInfo(i));
+    }
+    return out;
+}
+
+function near(a, b, tolerance, msg) {
+    Assert(Math.abs(a - b) <= (tolerance === undefined ? 0.5 : tolerance),
+        (msg || "value") + " : expected " + b + " but got " + a);
+}
+
+const RATIO = (function() {
+    var ctx = new Canvas(10, 10).getContext("2d");
+    ctx.fillRect(0, 0, 10, 10);
+    return ctx.getImageData(15, 15, 1, 1).data[3] ? 2 : 1;
+})();
+
+// Number of pixels with something drawn in a rectangle of a context
+function ink(ctx, x, y, width, height) {
+    var data = ctx.getImageData(x * RATIO, y * RATIO, width * RATIO, height * RATIO).data;
+    var count = 0;
+    for (var i = 3; i < data.length; i += 4) {
+        if (data[i] > 40) count++;
+    }
+    return count;
+}
+
+Tests.register("TextLayout breaks lines within its width", function() {
+    var text = words(120);
+    var layout = create(text);
+    var all = lines(layout);
+
+    Assert.equal(layout.length, text.length);
+    Assert.equal(layout.text(), text);
+    Assert.equal(layout.text(6, 11), text.slice(6, 11));
+    Assert(all.length > 5, "Expected several lines, got " + all.length);
+
+    var y = 0, pos = 0;
+    all.forEach(function(line, i) {
+        Assert(line.width <= 300.01, "Line " + i + " is " + line.width + " wide");
+        Assert(line.width > 150 || i == all.length - 1, "Line " + i + " is only " + line.width + " wide");
+        near(line.y, y, 0.01, "y of line " + i);
+        Assert.equal(line.start, pos, "Line " + i + " starts where the previous one ends");
+        Assert.equal(line.pieces.length, 1);
+        // A line starts with a word, the spaces stay at the end of the previous one
+        Assert(text[line.start] != " ", "Line " + i + " starts with a space");
+        y += line.height;
+        pos = line.end;
+    });
+
+    Assert.equal(pos, text.length);
+    near(layout.height, y, 0.01, "height");
+
+    // Half the width : about twice the lines
+    layout.width = 150;
+    Assert(layout.lineCount > all.length * 1.7, "Expected more lines in a narrower column");
+});
+
+Tests.register("TextLayout paragraphs and their spacing", function() {
+    var layout = create([
+        {text: "First paragraph", spaceAfter: 10},
+        {text: "", size: 30},
+        "Third\nFourth"
+    ]);
+    var all = lines(layout);
+
+    Assert.equal(layout.text(), "First paragraph\n\nThird\nFourth");
+    Assert.equal(all.length, 4);
+    Assert.equal(all[1].start, 16);
+    Assert.equal(all[1].end, 16);
+    near(all[1].y, all[0].y + all[0].height + 10, 0.01, "space after the first paragraph");
+    Assert(all[1].height > all[0].height * 1.5, "An empty paragraph is as tall as its font");
+    Assert.equal(all[3].paragraph, 3);
+    Assert.equal(JSON.stringify(layout.paragraphAt(20)), "[17,22]");
+});
+
+Tests.register("TextLayout alignments", function() {
+    var text = words(60);
+    var left = lines(create(text));
+    var center = lines(create({text: text, align: "center"}));
+    var right = lines(create({text: text, align: "right"}));
+    var justify = lines(create({text: text, align: "justify"}));
+
+    Assert.equal(center.length, left.length);
+    Assert.equal(justify.length, left.length);
+
+    left.forEach(function(line, i) {
+        near(line.x, 0, 0.01, "left line " + i);
+        near(center[i].x, (300 - line.width) / 2, 0.01, "centered line " + i);
+        near(right[i].x + right[i].width, 300, 0.01, "right aligned line " + i);
+        near(right[i].width, line.width, 0.01);
+
+        if (i < left.length - 1) {
+            near(justify[i].width, 300, 0.01, "justified line " + i);
+            near(justify[i].x, 0, 0.01);
+        } else {
+            // The last line of a paragraph isn't stretched
+            near(justify[i].width, line.width, 0.01, "last justified line");
+        }
+    });
+});
+
+Tests.register("TextLayout styles of runs", function() {
+    var layout = create([{runs: [
+        "plain ",
+        {text: "big", size: 40, weight: 700},
+        {text: " link", link: "https://example.org", underline: true, color: "#0000ff"}
+    ]}]);
+    var line = layout.lineInfo(0);
+    var plain = create("plain big link").lineInfo(0);
+
+    Assert.equal(layout.lineCount, 1);
+    Assert(line.height > plain.height * 2, "The line is as tall as its biggest run");
+    Assert(line.width > plain.width + 20);
+    Assert.equal(layout.styleAt(7).size, 40);
+    Assert.equal(layout.styleAt(7).weight, 700);
+    Assert.equal(layout.styleAt(0).size, 14);
+
+    var rect = layout.caretRect(11);
+    var hit = layout.hitTest(rect.x + 3, rect.y + rect.height / 2);
+    Assert.equal(hit.link, "https://example.org");
+    Assert.equal(hit.inside, true);
+    Assert.equal(layout.hitTest(5, line.baseline - 3).link, undefined);
+});
+
+Tests.register("TextLayout exclusion splits the lines in two pieces", function() {
+    var layout = create(words(200), {width: 400});
+    var before = layout.lineCount;
+    var id = layout.addExclusion({type: "rect", x: 160, y: 40, width: 80, height: 60});
+    var all = lines(layout);
+    var split = 0;
+
+    Assert(all.length > before, "The text needs more lines around the exclusion");
+
+    all.forEach(function(line, i) {
+        var overlaps = line.y < 100 && line.y + line.height > 40;
+
+        if (!overlaps) {
+            Assert.equal(line.pieces.length, 1, "Line " + i + " isn't beside the exclusion");
+            return;
+        }
+
+        Assert.equal(line.pieces.length, 2, "Line " + i + " has text on both sides");
+        Assert(line.pieces[0].x + line.pieces[0].width <= 160.01, "Left piece of line " + i);
+        Assert(line.pieces[1].x >= 239.99, "Right piece of line " + i);
+        Assert.equal(line.pieces[0].end, line.pieces[1].start);
+        split++;
+    });
+
+    Assert(split >= 3, "Expected at least 3 lines beside the exclusion, got " + split);
+
+    // A margin, then only one side
+    layout.updateExclusion(id, {margin: 10, wrap: "left"});
+    lines(layout).forEach(function(line, i) {
+        if (line.y < 110 && line.y + line.height > 30) {
+            Assert.equal(line.pieces.length, 1);
+            Assert(line.x + line.width <= 150.01, "Line " + i + " stays on the left of the margin");
+        }
+    });
+
+    layout.updateExclusion(id, {wrap: "none"});
+    lines(layout).forEach(function(line, i) {
+        Assert(line.y + line.height <= 30.01 || line.y >= 109.99, "Line " + i + " is beside the exclusion");
+    });
+
+    Assert.equal(layout.removeExclusion(id), true);
+    Assert.equal(layout.removeExclusion(id), false);
+    Assert.equal(layout.lineCount, before);
+});
+
+Tests.register("TextLayout flows around an ellipse and a path", function() {
+    var layout = create({text: words(300), align: "justify"}, {width: 400});
+    var id = layout.addExclusion({type: "ellipse", x: 120, y: 60, width: 160, height: 160, margin: 4});
+    var widest = 0, narrowest = 400;
+
+    lines(layout).forEach(function(line, i) {
+        var mid = line.y + line.height / 2, dy = Math.abs(mid - 140);
+        if (line.pieces.length != 2) return;
+
+        // Half of the chord of the circle at the row of the line the closest to its center
+        var closest = Math.max(0, dy - line.height / 2);
+        var half = Math.sqrt(Math.max(0, 84 * 84 - closest * closest));
+        var gap = line.pieces[1].x - (line.pieces[0].x + line.pieces[0].width);
+
+        Assert(line.pieces[0].x + line.pieces[0].width <= 200 - half + 0.5, "Left piece of line " + i + " is in the circle");
+        Assert(line.pieces[1].x >= 200 + half - 0.5, "Right piece of line " + i + " is in the circle");
+        widest = Math.max(widest, gap);
+        narrowest = Math.min(narrowest, gap);
+    });
+
+    Assert(widest > 160, "The widest gap is the diameter, got " + widest);
+    Assert(narrowest < 120, "The gap follows the circle, got " + narrowest);
+
+    // A triangle pointing down : wide at the top, nothing at the bottom
+    layout.removeExclusion(id);
+    layout.addExclusion({path: [0, 0, 200, 0, 100, 150], x: 100, y: 30});
+
+    var gaps = [];
+    lines(layout).forEach(function(line) {
+        if (line.pieces.length == 2) {
+            gaps.push(line.pieces[1].x - (line.pieces[0].x + line.pieces[0].width));
+        }
+    });
+
+    Assert(gaps.length >= 5, "Expected lines on both sides of the triangle");
+    Assert(gaps[0] > gaps[gaps.length - 1] + 80, "The gap narrows with the triangle : " + gaps.join(", "));
+
+    // The same from the SVG syntax
+    var svg = create({text: words(300), align: "justify"}, {width: 400});
+    svg.addExclusion({path: "M0 0 L200 0 L100 150 Z", x: 100, y: 30});
+    Assert.equal(svg.lineCount, layout.lineCount);
+    Assert.equal(JSON.stringify(svg.lineInfo(4)), JSON.stringify(layout.lineInfo(4)));
+});
+
+Tests.register("TextLayout hitTest and caretRect round trip", function() {
+    var text = words(150);
+    var layout = create(text, {width: 360});
+
+    layout.addExclusion({type: "rect", x: 130, y: 50, width: 90, height: 70, margin: 6});
+
+    for (var pos = 0; pos <= text.length; pos += 3) {
+        var rect = layout.caretRect(pos);
+        Assert(rect !== null, "No caret at " + pos);
+
+        var hit = layout.hitTest(rect.x + 0.2, rect.y + rect.height / 2);
+        Assert.equal(hit.pos, pos, "hitTest of the caret of " + pos);
+    }
+
+    // The end of a line and the start of the next one are the same position
+    var first = layout.lineInfo(0), second = layout.lineInfo(1);
+    var down = layout.caretRect(first.end), up = layout.caretRect(first.end, true);
+
+    near(down.y, second.y, second.height, "the caret is on the second line");
+    near(down.x, 0, 0.01);
+    Assert(up.y < second.y && up.x > 100, "With the upstream affinity it ends the first line");
+
+    var hit = layout.hitTest(359, first.y + 5);
+    Assert.equal(hit.pos, first.end);
+    Assert.equal(hit.upstream, true);
+
+    // Outside of the text : the closest position
+    Assert.equal(layout.hitTest(-50, -50).pos, 0);
+    Assert.equal(layout.hitTest(1000, 10000).pos, text.length);
+    Assert.equal(layout.hitTest(1000, 10000).inside, false);
+});
+
+Tests.register("TextLayout moveCaret by character, word and line", function() {
+    var text = "Hello brave new world, it's a text.\nSecond paragraph \ud83d\ude00 here";
+    var layout = create(text, {width: 1000});
+    var move = function(pos, how, upstream) { return layout.moveCaret(pos, how, upstream).pos; };
+
+    Assert.equal(move(0, "right"), 1);
+    Assert.equal(move(1, "left"), 0);
+    Assert.equal(move(0, "left"), 0);
+    Assert.equal(move(text.length, "right"), text.length);
+
+    Assert.equal(move(0, "wordRight"), 6);
+    Assert.equal(move(6, "wordRight"), 12);
+    Assert.equal(move(8, "wordRight"), 12);
+    Assert.equal(move(16, "wordRight"), 21, "to the punctuation");
+    Assert.equal(move(21, "wordRight"), 23);
+    Assert.equal(move(23, "wordRight"), 28, "an apostrophe is in its word");
+    Assert.equal(move(12, "wordLeft"), 6);
+    Assert.equal(move(9, "wordLeft"), 6);
+    Assert.equal(move(6, "wordLeft"), 0);
+
+    // From a paragraph to the other
+    Assert.equal(move(35, "right"), 36);
+    Assert.equal(move(36, "left"), 35);
+    Assert.equal(move(35, "wordRight"), 36);
+    Assert.equal(move(36, "wordLeft"), 35);
+
+    // An emoji is two code units, never split
+    var emoji = text.indexOf("\ud83d");
+    Assert.equal(move(emoji, "right"), emoji + 2);
+    Assert.equal(move(emoji + 2, "left"), emoji);
+
+    Assert.equal(move(10, "lineStart"), 0);
+    Assert.equal(move(10, "lineEnd"), 35);
+    Assert.equal(move(40, "lineStart"), 36);
+    Assert.equal(move(40, "paragraphEnd"), text.length);
+    Assert.equal(move(40, "docStart"), 0);
+    Assert.equal(move(3, "docEnd"), text.length);
+
+    Assert.equal(JSON.stringify(layout.wordAt(8)), "[6,11]");
+    Assert.equal(JSON.stringify(layout.wordAt(5)), "[5,6]");
+    Assert.equal(JSON.stringify(layout.wordAt(24)), "[23,27]");
+    Assert.equal(JSON.stringify(layout.lineAt(40)), "[36," + text.length + "]");
+
+    Assert.throws(function() { layout.moveCaret(0, "sideways"); });
+
+    // Wrapped lines : the end of a line is its last position, with the upstream affinity
+    layout.width = 120;
+    var first = layout.lineInfo(0);
+    var end = layout.moveCaret(2, "lineEnd");
+    Assert.equal(end.pos, first.end);
+    Assert.equal(end.upstream, true);
+    Assert.equal(move(end.pos, "lineStart", true), 0);
+    Assert.equal(move(end.pos, "lineStart", false), first.end);
+    Assert.equal(JSON.stringify(layout.lineAt(end.pos, true)), JSON.stringify([0, first.end]));
+});
+
+Tests.register("TextLayout moveCaret up and down keeps its x", function() {
+    var layout = create("A long first line of text here\nab\nA long first line of text here\nlast", {width: 1000});
+    var start = 20, rect = layout.caretRect(start);
+
+    var down = layout.moveCaret(start, "down");
+    Assert.equal(down.pos, 33, "The end of the short line");
+
+    var again = layout.moveCaret(down.pos, "down", down.upstream);
+    near(layout.caretRect(again.pos).x, rect.x, 0.01, "Back to the x it started from");
+    Assert.equal(again.pos, 34 + start);
+
+    var up = layout.moveCaret(again.pos, "up");
+    Assert.equal(up.pos, 33);
+    Assert.equal(layout.moveCaret(up.pos, "up").pos, start);
+    Assert.equal(layout.moveCaret(start, "up").pos, 0, "Up from the first line : the start of the text");
+
+    // A horizontal move forgets it
+    layout.moveCaret(start, "down");
+    layout.moveCaret(33, "left");
+    Assert.equal(layout.moveCaret(32, "down").pos, 34 + 1);
+
+    Assert.equal(layout.moveCaret(67, "down").pos, layout.length, "Down from the last line : the end of the text");
+});
+
+Tests.register("TextLayout selectionRects across an exclusion", function() {
+    var text = words(200);
+    var layout = create(text, {width: 400});
+
+    layout.addExclusion({type: "rect", x: 160, y: 40, width: 80, height: 60});
+
+    var all = lines(layout);
+    var index = all.findIndex(function(line) { return line.pieces.length == 2; });
+    var line = all[index];
+    var rects = layout.selectionRects(line.start, line.end);
+
+    Assert.equal(rects.length, 2, "One rectangle on each side");
+    near(rects[0].x, line.pieces[0].x, 0.01);
+    Assert(rects[0].x + rects[0].width <= 160.01, "The first one ends before the exclusion");
+    near(rects[1].x, line.pieces[1].x, 0.01);
+    near(rects[0].y, line.y, 0.01);
+    near(rects[1].height, line.height, 0.01);
+
+    // From the middle of a line to the middle of the line after the exclusion
+    var from = all[1].start + 5, to = all[index + 5].start + 5;
+    rects = layout.selectionRects(from, to);
+
+    var expected = 0;
+    for (var i = 1; i <= index + 5; i++) expected += all[i].pieces.length;
+    Assert.equal(rects.length, expected);
+    near(rects[0].x, layout.caretRect(from).x, 0.01);
+    near(rects[rects.length - 1].x + rects[rects.length - 1].width, layout.caretRect(to).x, 0.01);
+
+    rects.forEach(function(r) {
+        var inside = r.x < 240 && r.x + r.width > 160 && r.y < 100 && r.y + r.height > 40;
+        Assert(!inside, "A rectangle of the selection is on the exclusion : " + JSON.stringify(r));
+    });
+
+    Assert.equal(layout.selectionRects(5, 5).length, 0);
+    Assert.equal(layout.text(from, to), text.slice(from, to));
+});
+
+Tests.register("TextLayout frames are columns", function() {
+    var text = words(400);
+    var layout = create(text, {width: 200});
+
+    layout.setFrames([
+        {x: 0, y: 0, width: 200, height: 300},
+        {x: 220, y: 0, width: 200, height: 300}
+    ]);
+
+    var all = lines(layout);
+    var second = all.findIndex(function(line) { return line.frame == 1; });
+
+    Assert(second > 5, "The second column starts after the first one is full");
+    near(all[second].y, 0, 0.01);
+    Assert(all[second].x >= 220);
+    Assert(all[second - 1].y + all[second - 1].height <= 300.01);
+    Assert(layout.overflow > 0 && layout.overflow < text.length, "400 words don't fit : " + layout.overflow);
+    Assert.equal(all[all.length - 1].end, layout.overflow);
+    Assert.equal(layout.caretRect(layout.overflow + 10), null);
+
+    // Down from the last line of a column : the first one of the next
+    var last = all[second - 1];
+    var down = layout.moveCaret(last.start + 3, "down");
+    Assert.equal(layout.lineOf(down.pos, down.upstream), second);
+
+    // A point of the second column
+    Assert.equal(layout.hitTest(230, 5).line, second);
+
+    // The last frame without height takes everything
+    layout.setFrames([{x: 0, y: 0, width: 200, height: 300}, {x: 220, y: 0, width: 200}]);
+    Assert.equal(layout.overflow, -1);
+
+    // An exclusion over both columns moves the text of both
+    var before = lines(layout);
+    layout.addExclusion({type: "rect", x: 150, y: 100, width: 120, height: 50});
+    lines(layout).forEach(function(line, i) {
+        if (line.y < 150 && line.y + line.height > 100) {
+            Assert(line.frame == 0 ? line.x + line.width <= 150.01 : line.x >= 269.99,
+                "Line " + i + " is on the exclusion");
+        }
+    });
+});
+
+Tests.register("TextLayout editing, undo and redo", function() {
+    var layout = create([{runs: ["Hello ", {text: "bold", weight: 700}, " world"]}]);
+
+    Assert.equal(layout.replace(5, 5, ","), 6);
+    Assert.equal(layout.text(), "Hello, bold world");
+
+    // What is typed has the style of what is before it
+    layout.replace(11, 11, "er");
+    Assert.equal(layout.text(), "Hello, bolder world");
+    Assert.equal(layout.styleAt(12).weight, 700);
+    Assert.equal(layout.styleAt(14).weight, 400);
+
+    // A new line is a new paragraph, removing it joins them
+    Assert.equal(layout.replace(6, 7, "\n"), 7);
+    Assert.equal(layout.text(), "Hello,\nbolder world");
+    Assert.equal(layout.lineCount, 2);
+    Assert.equal(layout.styleAt(8).weight, 700);
+    layout.replace(6, 7, " ");
+    Assert.equal(layout.lineCount, 1);
+    Assert.equal(layout.styleAt(8).weight, 700);
+
+    Assert.equal(layout.undo(), 7);
+    Assert.equal(layout.text(), "Hello,\nbolder world");
+    Assert.equal(layout.undo(), 7);
+    Assert.equal(layout.text(), "Hello, bolder world");
+    Assert.equal(layout.redo(), 7);
+    Assert.equal(layout.text(), "Hello,\nbolder world");
+    layout.undo();
+    layout.undo();
+    layout.undo();
+    Assert.equal(layout.text(), "Hello bold world");
+    Assert.equal(layout.canUndo, false);
+    Assert.equal(layout.undo(), -1);
+    Assert.equal(layout.canRedo, true);
+
+    // Typing is one change
+    layout.replace(16, 16, "!", true);
+    layout.replace(17, 17, "?", true);
+    layout.replace(18, 18, "!", true);
+    Assert.equal(layout.canRedo, false);
+    Assert.equal(layout.text(), "Hello bold world!?!");
+    Assert.equal(layout.undo(), 16);
+    Assert.equal(layout.text(), "Hello bold world");
+
+    // Formats are changes too
+    layout.format(0, 5, {italic: true, color: "#ff0000"});
+    Assert.equal(layout.styleAt(2).italic, true);
+    Assert.equal(layout.styleAt(2).color, "#ff0000");
+    Assert.equal(layout.styleAt(7).italic, false);
+    Assert.equal(layout.styleAt(7).weight, 700);
+    layout.format(0, 0, {align: "center"});
+    Assert.equal(layout.styleAt(0).align, "center");
+    layout.undo();
+    layout.undo();
+    Assert.equal(layout.styleAt(2).italic, false);
+    Assert.equal(layout.styleAt(0).align, "left");
+
+    // Several paragraphs replaced by one
+    layout.setContent("one\ntwo\nthree\nfour");
+    Assert.equal(layout.replace(2, 15, "-"), 3);
+    Assert.equal(layout.text(), "on-our");
+    layout.undo();
+    Assert.equal(layout.text(), "one\ntwo\nthree\nfour");
+    Assert.equal(layout.lineCount, 4);
+});
+
+Tests.register("TextLayout only lays out again what changed", function() {
+    var paragraphs = [];
+    for (var i = 0; i < 40; i++) paragraphs.push({text: words(60, i + 1), spaceAfter: 8});
+
+    var layout = create(paragraphs, {width: 500});
+    var total = layout.lineCount, height = layout.height;
+    var count = layout.layoutCount;
+
+    Assert.equal(layout.layoutLines, total);
+
+    // Nothing changed : nothing is done
+    layout.layout();
+    Assert.equal(layout.layoutCount, count);
+
+    // An exclusion at the bottom : the lines above are kept
+    var bottom = layout.lineInfo(total - 20);
+    var id = layout.addExclusion({type: "rect", x: 200, y: bottom.y, width: 100, height: 30});
+    layout.layout();
+    Assert(layout.layoutLines <= 30 && layout.layoutLines > 0,
+        "Expected the last lines only, " + layout.layoutLines + " of " + layout.lineCount + " were laid out");
+
+    // The same result as when everything is laid out
+    var reference = create(paragraphs, {width: 500});
+    reference.addExclusion({type: "rect", x: 200, y: bottom.y, width: 100, height: 30});
+    Assert.equal(layout.lineCount, reference.lineCount);
+    for (var i = 0; i < layout.lineCount; i++) {
+        Assert.equal(JSON.stringify(layout.lineInfo(i)), JSON.stringify(reference.lineInfo(i)), "Line " + i);
+    }
+
+    // Moved up : from the first line it touches now
+    var top = layout.lineInfo(30);
+    layout.updateExclusion(id, {y: top.y});
+    layout.layout();
+    Assert(layout.layoutLines < layout.lineCount - 25 + 5, "Lines above the exclusion are kept");
+
+    reference.clearExclusions();
+    reference.addExclusion({type: "rect", x: 200, y: top.y, width: 100, height: 30});
+    Assert.equal(layout.lineCount, reference.lineCount);
+    for (var i = 0; i < layout.lineCount; i++) {
+        Assert.equal(JSON.stringify(layout.lineInfo(i)), JSON.stringify(reference.lineInfo(i)), "Line " + i + " after the move");
+    }
+
+    layout.removeExclusion(id);
+    Assert.equal(layout.lineCount, total);
+    near(layout.height, height, 0.01);
+
+    // Typing in a paragraph that keeps its height : only its lines
+    var third = layout.lineInfo(12);
+    layout.replace(third.start, third.start + 1, "X");
+    layout.layout();
+    Assert(layout.layoutLines <= 8, "Expected one paragraph, " + layout.layoutLines + " lines were laid out");
+    Assert.equal(layout.lineCount, total);
+    Assert.equal(layout.text(third.start, third.start + 1), "X");
+});
+
+Tests.register("TextLayout reflow of 5000 words under 2 ms", function() {
+    var paragraphs = [];
+    for (var i = 0; i < 50; i++) {
+        paragraphs.push({text: words(100, i + 1), spaceAfter: 10, align: "justify"});
+    }
+
+    var layout = create(paragraphs, {width: 800, size: 15});
+    var id = layout.addExclusion({type: "ellipse", x: 300, y: 0, width: 220, height: 220, margin: 8});
+
+    // The first one finds the glyphs and their fonts too
+    layout.layout();
+    var first = layout.layoutTime, lineCount = layout.lineCount;
+    var total = 0, worst = 0, lines = 0, count = 120;
+
+    Assert(layout.length > 25000, "5000 words");
+    Assert.equal(layout.layoutLines, lineCount);
+
+    // The exclusion goes around the top of the text : everything under it moves
+    for (var i = 0; i < count; i++) {
+        var angle = i / count * Math.PI * 2;
+        layout.updateExclusion(id, {x: 300 + Math.cos(angle) * 250, y: 150 + Math.sin(angle) * 150});
+        layout.layout();
+        total += layout.layoutTime;
+        lines += layout.layoutLines;
+        worst = Math.max(worst, layout.layoutTime);
+    }
+
+    // Every line again : another width
+    var all = 0;
+    for (var i = 0; i < 20; i++) {
+        layout.width = 780 + i;
+        layout.layout();
+        Assert.equal(layout.layoutLines, layout.lineCount);
+        all += layout.layoutTime;
+    }
+
+    console.log("    5000 words, " + lineCount + " lines : first layout " + first.toFixed(3) +
+        " ms, all the lines again " + (all / 20).toFixed(3) + " ms, moved exclusion " +
+        (total / count).toFixed(3) + " ms on average (" + Math.round(lines / count) + " lines), " +
+        worst.toFixed(3) + " ms at worst");
+
+    Assert(lines / count > 5 && lines / count < lineCount / 2,
+        "Only the lines beside the exclusion are laid out again : " + lines / count);
+    Assert(total / count < 2, "A reflow takes " + (total / count).toFixed(3) + " ms on average");
+    Assert(all / 20 < 2, "Laying out every line takes " + (all / 20).toFixed(3) + " ms");
+    Assert(first < 30, "The first layout takes " + first.toFixed(3) + " ms");
+});
+
+Tests.register("TextLayout draws around its exclusions", function() {
+    var canvas = new Canvas(400, 300);
+    var ctx = canvas.getContext("2d");
+    var layout = create({text: words(300), align: "justify"}, {width: 400, size: 13, color: "#000000"});
+
+    layout.addExclusion({type: "rect", x: 150, y: 60, width: 100, height: 100, margin: 6});
+
+    var blobs = layout.draw(ctx, 0, 0);
+
+    Assert(blobs > 10, "Expected one blob per piece of line, got " + blobs);
+    Assert(ink(ctx, 10, 10, 380, 40) > 500, "Text above the exclusion");
+    Assert(ink(ctx, 10, 60, 130, 100) > 500, "Text on the left of the exclusion");
+    Assert(ink(ctx, 260, 60, 130, 100) > 500, "Text on the right of the exclusion");
+    Assert.equal(ink(ctx, 146, 56, 108, 108), 0, "Nothing in the exclusion and its margin");
+
+    // The selection is drawn under the text, with the color given
+    ctx.clearRect(0, 0, 400, 300);
+    var line = layout.lineInfo(1);
+    layout.draw(ctx, 0, 0, line.start, line.end, "rgba(255, 0, 0, 1)");
+    var pixel = ctx.getImageData(Math.round(line.x + 2) * RATIO, Math.round(line.y + 1) * RATIO, 1, 1).data;
+    Assert(pixel[0] > 200 && pixel[1] < 60 && pixel[3] > 200, "Selection color, got " + Array.from(pixel));
+    Assert.equal(ink(ctx, 0, Math.ceil(line.y + line.height) + 1, 400, 3) < 400 * 3 * RATIO * RATIO, true);
+
+    // Drawn at an offset, clipped by the canvas
+    ctx.clearRect(0, 0, 400, 300);
+    layout.draw(ctx, 0, -2000);
+    Assert.equal(ink(ctx, 0, 0, 400, 300), 0, "Scrolled out : nothing to draw");
+});
+
+Tests.register("TextLayout drop cap, fallback fonts and soft hyphens", function() {
+    var layout = create([{text: "Once upon a time " + words(60), dropCap: 3}, words(30)], {width: 300, size: 14});
+    var all = lines(layout);
+
+    // The first letter is a piece of its own, the three first lines are beside it
+    Assert.equal(all[0].pieces.length, 2);
+    Assert.equal(all[0].pieces[0].end, 1);
+    var right = all[0].pieces[0].x + all[0].pieces[0].width;
+    Assert(all[0].pieces[0].width > 20, "The drop cap is big : " + all[0].pieces[0].width);
+    Assert(all[1].x > right && all[2].x > right, "Lines 2 and 3 are beside the cap");
+    near(all[3].x, 0, 0.01, "The fourth line is under the cap");
+
+    var cap = layout.caretRect(1);
+    Assert.equal(layout.hitTest(3, all[2].y + 2).pos, 0, "A click on the cap");
+    Assert.equal(layout.selectionRects(0, 1).length, 1);
+    near(layout.selectionRects(0, 1)[0].height, all[0].height * 3, 0.5);
+
+    // Characters the font doesn't have come from another one : they have a width
+    var mixed = create("abc \u65e5\u672c\u8a9e \ud83d\ude00 def", {width: 1000});
+    var a = mixed.caretRect(4).x, b = mixed.caretRect(5).x, c = mixed.caretRect(8).x, d = mixed.caretRect(10).x;
+    Assert(b - a > 8, "A kanji is " + (b - a) + " wide");
+    Assert(d - c > 8, "An emoji is " + (d - c) + " wide");
+
+    // A soft hyphen only shows where a line breaks
+    var word = "extra\u00adordinarily";
+    var one = create(word, {width: 1000});
+    var two = create(word, {width: one.lineInfo(0).width - 10});
+    Assert.equal(one.lineCount, 1);
+    Assert.equal(two.lineCount, 2);
+    Assert.equal(two.lineInfo(0).end, 6);
+    near(one.lineInfo(0).width, create("extraordinarily", {width: 1000}).lineInfo(0).width, 0.01);
+    Assert(two.lineInfo(0).width > create("extra", {width: 1000}).lineInfo(0).width + 2, "The hyphen is shown");
+
+    // A word wider than the column is cut
+    var long = create("abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz", {width: 100});
+    Assert(long.lineCount >= 3);
+    lines(long).forEach(function(line) { Assert(line.width <= 100.01); });
+});
+
+// {{{ <ui-rich-text> (src/Embed/framework/ui/rich-text.js), driven by window.simulateMouse() and simulateKey()
+
+const Elements = require("Elements");
+
+const INSET = 10;
+const STYLE = "width: 320, height: 240, fontFamily: 'sans-serif', fontSize: 14, color: '#000000', backgroundColor: '#ffffff'";
+
+// The <ui-rich-text> of |nml| in the top left corner of the window, given to |callback| once laid out
+function element(nml, callback) {
+    var container = Elements.Create("section", {});
+    container.style.position = "absolute";
+    container.style.left = 0;
+    container.style.top = 0;
+    container.style.width = 320;
+    container.style.height = 240;
+    document.canvas.add(container);
+
+    NML.CreateTree(nml, container, document.canvas.shadowRoot);
+
+    setTimeout(function() {
+        callback(container.getChildren()[0], container);
+    }, 150);
+}
+
+// |steps| one after the other, a few frames apart (the mouse events are delivered by the frame)
+function steps(list, end) {
+    var i = 0;
+    (function step() {
+        if (i == list.length) {
+            end();
+            return;
+        }
+        try {
+            list[i++]();
+        } catch (e) {
+            i = list.length;
+            end(e);
+            return;
+        }
+        setTimeout(step, 60);
+    })();
+}
+
+// Ends an asynchronous test : the element is removed, and what a step threw is thrown again
+function finish(container, next) {
+    return function(error) {
+        window.simulateKey("up", 16);
+        container.removeFromParent();
+        if (error) {
+            throw error;
+        }
+        next();
+    };
+}
+
+// Where the character |pos| is in the window (the element is in its corner)
+function point(el, pos, upstream) {
+    var r = el.layout.caretRect(pos, upstream);
+    return {x: Math.ceil(INSET + r.x), y: Math.round(INSET + r.y + r.height / 2 - el.scrollOffset)};
+}
+
+function mouse(type, el, pos, upstream) {
+    var p = point(el, pos, upstream);
+    window.simulateMouse(type, p.x, p.y);
+}
+
+function key(code, mods) {
+    window.simulateKey("press", code, mods || {});
+}
+
+const LEFT = 37, UP = 38, RIGHT = 39, DOWN = 40, HOME = 36, END = 35, BACKSPACE = 8, DELETE = 46, ENTER = 13;
+
+Tests.registerAsync("RichText element reads its markup", function(next) {
+    element('<ui-rich-text inset="10" style="' + STYLE + '">' +
+        '<h2>Title here</h2>' +
+        '<p align="justify">Some <b>bold</b> and <i>italic</i>\n   words with a <a href="https://example.org/x">link</a>.</p>' +
+        'Loose text.' +
+        '</ui-rich-text>', function(el, container) {
+        var end = finish(container, next);
+
+        steps([function() {
+            var L = el.layout, text = el.plainText;
+
+            Assert.equal(text, "Title here\nSome bold and italic words with a link.\nLoose text.");
+            Assert(!el.value, "The markup isn't the value");
+            near(L.styleAt(2).size, 14 * 1.55, 0.01, "Size of a h2");
+            Assert.equal(L.styleAt(2).weight, 700);
+            Assert.equal(L.styleAt(text.indexOf("bold") + 1).weight, 700);
+            Assert.equal(L.styleAt(text.indexOf("and") + 1).weight, 400);
+            Assert.equal(L.styleAt(text.indexOf("italic") + 1).italic, true);
+            Assert.equal(L.styleAt(text.indexOf("Some")).align, "justify");
+
+            var p = point(el, text.indexOf("link") + 2);
+            Assert.equal(L.hitTest(p.x - INSET, p.y - INSET).link, "https://example.org/x");
+            Assert.equal(L.width, 300, "The width of the element without its inset");
+            Assert(L.lineCount >= 3);
+        }], end);
+    });
+}, 3000);
+
+Tests.registerAsync("RichText element selects with the mouse", function(next) {
+    // Short enough to be all visible : a click on a line that is cut by the bottom scrolls it into view
+    var first = words(45, 3), second = words(15, 5);
+
+    element('<ui-rich-text inset="10" style="' + STYLE + '"><p>' + first + '</p><p>' + second + '</p></ui-rich-text>',
+        function(el, container) {
+        var end = finish(container, next);
+        var L = el.layout;
+        var a = L.lineInfo(1).start + 6, b = L.lineInfo(4).start + 20;
+        var word = L.wordAt(L.lineInfo(2).start + 12);
+        var selects = 0;
+
+        el.on("select", function() { selects++; });
+
+        steps([
+            function() { mouse("click", el, a); },
+            function() {
+                Assert.equal(JSON.stringify(el.selection), JSON.stringify({start: a, end: a, anchor: a, focus: a}));
+                Assert.equal(el.focused, true, "A click gives the focus");
+                Assert.equal(selects, 1);
+                mouse("dblclick", el, word[0] + 1);
+            },
+            function() {
+                Assert.equal(el.selectedText, first.slice(word[0], word[1]), "A double click selects the word");
+                Assert(!/\s/.test(el.selectedText));
+            },
+            // More than the time of a double click later
+            function() {}, function() {}, function() {}, function() {}, function() {}, function() {}, function() {},
+            function() { mouse("click", el, first.length + 10); },
+            function() { mouse("click", el, first.length + 10); },
+            function() { mouse("click", el, first.length + 10); },
+            function() {
+                Assert.equal(el.selectedText, second, "A triple click selects the paragraph");
+            },
+            function() {}, function() {}, function() {}, function() {}, function() {}, function() {}, function() {},
+            // Downwards
+            function() { mouse("down", el, a); },
+            function() { mouse("move", el, b); },
+            function() {
+                Assert.equal(el.selection.anchor, a);
+                Assert.equal(el.selection.focus, b, "The selection follows the mouse");
+                mouse("up", el, b);
+            },
+            function() {
+                Assert.equal(el.selectedText, first.slice(a, b));
+                Assert(L.selectionRects(a, b).length >= 4, "A rectangle per line");
+            },
+            function() {}, function() {}, function() {}, function() {}, function() {}, function() {}, function() {},
+            // Upwards
+            function() { mouse("down", el, b); },
+            function() { mouse("move", el, a); },
+            function() { mouse("up", el, a); },
+            function() {
+                Assert.equal(el.selection.anchor, b);
+                Assert.equal(el.selection.focus, a, "Upwards : the focus is before the anchor");
+                Assert.equal(el.selectedText, first.slice(a, b));
+            },
+            function() {}, function() {}, function() {}, function() {}, function() {}, function() {}, function() {},
+            // Shift + click moves the focus only
+            function() { mouse("click", el, a); },
+            function() {}, function() {}, function() {}, function() {}, function() {}, function() {}, function() {},
+            function() {
+                window.simulateKey("down", 16);
+                mouse("click", el, b + 5);
+            },
+            function() {
+                window.simulateKey("up", 16);
+                Assert.equal(el.selection.anchor, a);
+                Assert.equal(el.selection.focus, b + 5, "Shift + click extends the selection");
+            }
+        ], end);
+    });
+}, 8000);
+
+Tests.registerAsync("RichText element selects with the keyboard", function(next) {
+    var first = words(60, 11), second = words(30, 13);
+    var buffer = null, stubbed = false;
+
+    // The clipboard of the machine is left alone
+    try {
+        document.setPasteBuffer = function(text) { buffer = text; };
+        stubbed = document.hasOwnProperty("setPasteBuffer");
+    } catch (e) {}
+
+    element('<ui-rich-text inset="10" style="' + STYLE + '"><p>' + first + '</p><p>' + second + '</p></ui-rich-text>',
+        function(el, container) {
+        var done = finish(container, next);
+        var end = function(error) {
+            delete document.setPasteBuffer;
+            done(error);
+        };
+        var L = el.layout;
+        var line = L.lineInfo(2), below = L.lineInfo(3);
+        var start = line.start;
+        var sel = function() { return [el.selection.anchor, el.selection.focus]; };
+
+        steps([
+            function() { mouse("click", el, start); },
+            function() {
+                Assert.equal(String(sel()), String([start, start]));
+
+                key(RIGHT, {shift: true});
+                key(RIGHT, {shift: true});
+                key(RIGHT, {shift: true});
+                Assert.equal(String(sel()), String([start, start + 3]), "Shift + right");
+                key(LEFT, {shift: true});
+                Assert.equal(String(sel()), String([start, start + 2]), "Shift + left");
+
+                // A plain arrow leaves the selection by its side
+                key(RIGHT);
+                Assert.equal(String(sel()), String([start + 2, start + 2]));
+                key(LEFT, {shift: true});
+                key(LEFT);
+                Assert.equal(String(sel()), String([start + 1, start + 1]));
+
+                key(HOME);
+                Assert.equal(String(sel()), String([start, start]), "Home");
+
+                var word = L.wordAt(start);
+                key(RIGHT, {ctrl: true});
+                Assert.equal(el.selection.focus, L.moveCaret(start, "wordRight").pos, "Ctrl + right");
+                Assert(el.selection.focus >= word[1]);
+                key(LEFT, {ctrl: true});
+                Assert.equal(String(sel()), String([start, start]), "Ctrl + left");
+
+                key(RIGHT, {ctrl: true, shift: true});
+                key(RIGHT, {ctrl: true, shift: true});
+                Assert.equal(el.selectedText.trim().split(" ").length, 2, "Ctrl + Shift + right selects by word");
+                Assert.equal(el.selection.anchor, start);
+
+                key(END, {shift: true});
+                Assert.equal(String(sel()), String([start, L.moveCaret(start, "lineEnd").pos]), "Shift + End");
+                Assert.equal(el.selectedText.trim(), first.slice(line.start, line.end).trim(), "The line");
+
+                key(HOME);
+                key(RIGHT); key(RIGHT); key(RIGHT); key(RIGHT);
+                var x = L.caretRect(start + 4).x;
+                key(DOWN, {shift: true});
+                Assert.equal(el.selection.anchor, start + 4);
+                Assert(el.selection.focus >= below.start && el.selection.focus <= below.end, "Shift + down");
+                near(L.caretRect(el.selection.focus).x, x, 8, "Under where it was");
+                key(UP, {shift: true});
+                key(UP, {shift: true});
+                Assert(el.selection.focus < line.start, "Shift + up goes before the anchor");
+                Assert.equal(el.selection.anchor, start + 4);
+                Assert.equal(el.selection.start, el.selection.focus);
+
+                key(END, {ctrl: true});
+                Assert.equal(String(sel()), String([L.length, L.length]), "Ctrl + End");
+                key(HOME, {ctrl: true, shift: true});
+                Assert.equal(String(sel()), String([L.length, 0]), "Ctrl + Shift + Home");
+
+                key(27);
+                Assert.equal(el.hasSelection, false);
+
+                key(65, {ctrl: true});
+                Assert.equal(el.selectedText, first + "\n" + second, "Ctrl + A");
+
+                if (stubbed) {
+                    key(67, {ctrl: true});
+                    Assert.equal(buffer, first + "\n" + second, "Ctrl + C");
+                }
+
+                // Not editable : nothing changes the text
+                key(BACKSPACE);
+                key(88, {ctrl: true});
+                window.simulateText("x");
+                Assert.equal(el.plainText, first + "\n" + second);
+            }
+        ], end);
+    });
+}, 5000);
+
+Tests.registerAsync("RichText element edits its text", function(next) {
+    element('<ui-rich-text editable="true" inset="10" value="Hello brave new world" style="' + STYLE + '"></ui-rich-text>',
+        function(el, container) {
+        var end = finish(container, next);
+        var inputs = [];
+
+        el.on("input", function(e) { inputs.push(e.value); });
+
+        steps([
+            function() {
+                Assert.equal(el.plainText, "Hello brave new world");
+                mouse("click", el, 5);
+            },
+            function() {
+                Assert.equal(el.selection.focus, 5);
+
+                window.simulateText("X");
+                window.simulateText("Y");
+                Assert.equal(el.plainText, "HelloXY brave new world");
+                Assert.equal(el.value, "HelloXY brave new world", "The value follows");
+                Assert.equal(el.selection.focus, 7);
+                Assert.equal(inputs.length, 2);
+                Assert.equal(inputs[1], "HelloXY brave new world");
+
+                key(BACKSPACE);
+                Assert.equal(el.plainText, "HelloX brave new world");
+                key(DELETE);
+                Assert.equal(el.plainText, "HelloXbrave new world");
+                key(DELETE, {ctrl: true});
+                Assert.equal(el.plainText, "HelloXnew world", "Ctrl + Delete removes a word");
+                key(BACKSPACE, {ctrl: true});
+                Assert.equal(el.plainText, "new world", "Ctrl + Backspace removes a word");
+                Assert.equal(el.selection.focus, 0);
+
+                // Typing replaces the selection
+                key(RIGHT, {shift: true, ctrl: true});
+                window.simulateText("old ");
+                Assert.equal(el.plainText, "old world");
+
+                key(ENTER);
+                Assert.equal(el.plainText, "old \nworld", "Enter starts a paragraph");
+                Assert.equal(el.layout.lineCount, 2);
+                Assert.equal(el.layout.lineOf(el.selection.focus), 1);
+
+                key(90, {ctrl: true});
+                Assert.equal(el.plainText, "old world", "Ctrl + Z");
+                key(90, {ctrl: true});
+                Assert.equal(el.plainText, "new world");
+                key(89, {ctrl: true});
+                Assert.equal(el.plainText, "old world", "Ctrl + Y");
+                key(90, {ctrl: true, shift: true});
+                Assert.equal(el.plainText, "old \nworld", "Ctrl + Shift + Z");
+
+                // Ctrl + B on a selection
+                key(HOME, {ctrl: true});
+                key(RIGHT, {shift: true, ctrl: true});
+                key(66, {ctrl: true});
+                Assert.equal(el.layout.styleAt(1).weight, 700, "Ctrl + B");
+                Assert.equal(el.layout.styleAt(6).weight, 400);
+                key(66, {ctrl: true});
+                Assert.equal(el.layout.styleAt(1).weight, 400);
+
+                // A value given from outside replaces everything
+                el.value = "Another text";
+            },
+            function() {
+                Assert.equal(el.plainText, "Another text");
+                Assert.equal(el.selection.focus, 0);
+            }
+        ], end);
+    });
+}, 5000);
+
+Tests.registerAsync("RichText element flows around a float that is dragged", function(next) {
+    element('<ui-rich-text inset="10" style="' + STYLE + '"><p>' + words(120, 21) + '</p>' +
+        '<section float="rect" margin="0" draggable="true" style="left: 110, top: 50, width: 80, height: 60, backgroundColor: \'#ff5500\'"></section>' +
+        '</ui-rich-text>', function(el, container) {
+        var end = finish(container, next);
+        var L = el.layout;
+        var float = null;
+        var moves = 0;
+
+        // The lines beside the float (in the text : without the inset) leave it alone
+        var check = function(x, y, w, h) {
+            var cut = 0;
+            lines(L).forEach(function(line) {
+                if (line.y + line.height <= y - INSET || line.y >= y + h - INSET) {
+                    Assert.equal(line.pieces.length, 1, "A line away from the float is one piece");
+                    return;
+                }
+                // A side too narrow for the next word stays empty
+                cut += line.pieces.length == 2 ? 1 : 0;
+                line.pieces.forEach(function(piece) {
+                    Assert(piece.x + piece.width <= x - INSET + 0.01 || piece.x >= x + w - INSET - 0.01,
+                        "Text beside the float, not under it");
+                });
+            });
+            Assert(cut >= 2, "Lines are cut : " + cut);
+        };
+
+        el.on("floatmove", function() { moves++; });
+
+        steps([
+            function() {
+                Assert.equal(el._floats.length, 1, "The child is a float");
+                float = el._floats[0];
+                Assert.equal([float.x, float.y, float.width, float.height].join(), "110,50,80,60");
+                check(110, 50, 80, 60);
+                window.simulateMouse("down", 150, 80);
+            },
+            function() { window.simulateMouse("move", 170, 110); },
+            function() {
+                Assert.equal([float.x, float.y].join(), "130,80", "The float follows the mouse");
+                Assert.equal(float.el.left, 130);
+                Assert.equal(float.el.top, 80);
+                window.simulateMouse("move", 100, 140);
+            },
+            function() { window.simulateMouse("up", 100, 140); },
+            function() {
+                Assert.equal([float.x, float.y].join(), "60,110");
+                Assert.equal(moves, 2);
+                check(60, 110, 80, 60);
+                Assert(L.layoutLines < L.lineCount, "The lines above the float were kept : " + L.layoutLines);
+                Assert.equal(el.hasSelection, false, "Dragging a float selects nothing");
+
+                el.removeFloat(float.el);
+                L.layout();
+                lines(L).forEach(function(line) { Assert.equal(line.pieces.length, 1); });
+            }
+        ], end);
+    });
+}, 5000);
+
+Tests.registerAsync("RichText element scrolls with the wheel and while selecting", function(next) {
+    var text = words(600, 31);
+
+    element('<ui-rich-text inset="10" style="' + STYLE + '"><p>' + text + '</p></ui-rich-text>', function(el, container) {
+        var end = finish(container, next);
+        var L = el.layout;
+        var start = L.lineInfo(3).start + 4;
+        var visible = 0, scrolled = 0;
+
+        steps([
+            function() {
+                Assert(el.maxScroll > 300, "More text than the element shows");
+                Assert.equal(el.scrollOffset, 0);
+                window.simulateMouse("wheel", 160, 120, 0, 90);
+            },
+            function() {},
+            function() {
+                Assert.equal(el.scrollOffset, 90, "The wheel scrolls the text");
+                el.scrollTo(0);
+                mouse("down", el, start);
+            },
+            function() {
+                visible = L.hitTest(300, 240 - INSET).pos;
+                // Under the element
+                window.simulateMouse("move", 200, 300);
+            },
+            function() {}, function() {}, function() {}, function() {}, function() {},
+            function() {
+                scrolled = el.scrollOffset;
+                Assert(scrolled > 20, "The text scrolls while the mouse is under it : " + scrolled);
+                Assert.equal(el.selection.anchor, start);
+                Assert(el.selection.focus > visible, "And the selection goes on");
+            },
+            function() {}, function() {},
+            function() {
+                Assert(el.scrollOffset > scrolled, "It keeps scrolling");
+                // Back inside : it stops
+                window.simulateMouse("move", 200, 120);
+            },
+            function() {},
+            function() {
+                scrolled = el.scrollOffset;
+            },
+            function() {}, function() {},
+            function() {
+                Assert.equal(el.scrollOffset, scrolled, "Inside, it doesn't scroll");
+                window.simulateMouse("up", 200, 120);
+
+                // The caret is kept in view
+                key(END, {ctrl: true});
+                Assert.equal(el.scrollOffset, el.maxScroll, "Ctrl + End shows the end");
+                key(HOME, {ctrl: true});
+                Assert.equal(el.scrollOffset, 0);
+            }
+        ], end);
+    });
+}, 6000);
+
+// }}}
+
+})();

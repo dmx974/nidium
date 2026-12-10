@@ -236,6 +236,7 @@ add_library(nidiumfrontend STATIC EXCLUDE_FROM_ALL
     Binding/JSImage.cpp
     Binding/JSNML.cpp
     Binding/JSPath2D.cpp
+    Binding/JSTextLayout.cpp
     Binding/JSWindow.cpp
 
     Frontend/App.cpp
@@ -255,6 +256,7 @@ add_library(nidiumfrontend STATIC EXCLUDE_FROM_ALL
     Graphics/Image.cpp
     Graphics/SkiaContext.cpp
     Graphics/SurfaceCache.cpp
+    Graphics/TextLayout.cpp
 
     IO/SystemStream.cpp)
 set_source_files_properties(Binding/JSWindow.cpp PROPERTIES
