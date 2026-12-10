@@ -29,7 +29,7 @@ for (const file of [
     "accordion", "collapsible", "scroll-area", "carousel", "resizable", "aspect-ratio", "stack",
     "grid", "list", "virtual-list", "sortable", "kanban",
     /* Rich */
-    "chart", "calendar", "chat", "video-player", "code-block", "markdown", "node-editor"
+    "chart", "calendar", "chat", "video-player", "code-block", "code-editor", "markdown", "node-editor"
 ]) {
     try {
         load(`embed://framework/ui/${file}.js`);

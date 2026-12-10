@@ -358,7 +358,7 @@ sk_sp<SkPicture> SkiaContext::picture()
     return m_Picture;
 }
 
-sk_sp<SkImage> SkiaContext::cachePicture(bool translucent)
+sk_sp<SkImage> SkiaContext::cachePicture(bool translucent, bool any)
 {
     if (!m_Picture || m_PictureImage) {
         return m_PictureImage;
@@ -369,7 +369,7 @@ sk_sp<SkImage> SkiaContext::cachePicture(bool translucent)
     }
 
     /* Translucent, it's drawn in a layer at each frame unless it's one shape */
-    if (m_RecordCost < NIDIUM_RECORD_CACHE_COST && !(translucent && m_RecordCost > 1)) {
+    if (!any && m_RecordCost < NIDIUM_RECORD_CACHE_COST && !(translucent && m_RecordCost > 1)) {
         return nullptr;
     }
 

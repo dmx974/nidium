@@ -110,14 +110,15 @@ class ShadowRoot {
         }
 
         if (!el.shadowRoot) {
-            // Element is a child of another ShadowRoot, move
-            // the element and it's children to this ShadowRoot.
+            // Element is a child of another ShadowRoot (or of none : it was
+            // removed, rm() forgot its subtree), move the element and its
+            // children to this ShadowRoot.
             if (el[s_ShadowRoot]) {
                 el[s_ShadowRoot].rm(el);
+            }
 
-                for (let child of el.getChildren()) {
-                    this.add(child);
-                }
+            for (let child of el.getChildren()) {
+                this.add(child);
             }
 
             el[s_ShadowRoot] = this;

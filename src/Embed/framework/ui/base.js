@@ -320,7 +320,8 @@
         };
 
         window.on("keydown", (e) => {
-            if (e.keyCode == 9 && !e.ctrlKey && !e.altKey) {
+            /* Tab moves the focus, but in a component that takes it (wantsTab : an editor) */
+            if (e.keyCode == 9 && !e.ctrlKey && !e.altKey && !(s_Focused && s_Focused.wantsTab)) {
                 UI.focusNext(e.shiftKey ? -1 : 1);
                 return;
             }

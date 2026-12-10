@@ -152,7 +152,8 @@ public:
         translucent canvas) and it didn't change for a few frames. The image
         is dropped when something is drawn.
     */
-    sk_sp<SkImage> cachePicture(bool translucent);
+    /* |any| : whatever it costs to draw (a transformed canvas : drawn at another angle each frame) */
+    sk_sp<SkImage> cachePicture(bool translucent, bool any = false);
 
     sk_sp<SkImage> cachedPicture() const
     {

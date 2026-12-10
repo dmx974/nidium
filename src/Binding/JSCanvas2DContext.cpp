@@ -1646,7 +1646,16 @@ sk_sp<SkPicture> Canvas2DContext::composePicture(double opacity)
 
     sk_sp<SkPicture> picture = m_Skia->picture();
 
-    if (picture && m_Skia->cachePicture(opacity < 1.0)) {
+    /*
+        Transformed (turned, moved) but not enlarged : its image is drawn at
+        each frame instead of its record (text and paths at a new angle each
+        time). Enlarged, the image would be blurred.
+    */
+    Graphics::CanvasHandler *handler = this->getHandler();
+    bool transformed = handler && handler->m_Transformed
+                       && handler->m_Matrix.getMaxScale() <= 1.01f;
+
+    if (picture && m_Skia->cachePicture(opacity < 1.0, transformed)) {
         /* composeImage() has it */
         return nullptr;
     }
