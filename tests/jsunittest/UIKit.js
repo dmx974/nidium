@@ -958,13 +958,15 @@ Tests.registerAsync("UIKit scroll area sticks to the bottom and scrollToBottom r
     });
 }, 6000);
 
-// Smoke test : every ui-* element of the kit can be created, laid out and themed
 // Smoke test : every ui-* element of the kit can be created, laid out and themed.
 // One tag after the other (each one alone in the window for a frame) : the first
 // exception thrown by a frame stops the test, and the log names the tag.
 Tests.registerAsync("UIKit smoke test, every ui-* element", function(next) {
     var tags = Object.keys(Elements).filter(function(k) { return k.startsWith("ui-"); });
     var failures = [];
+    // Created without their data (no setup()), they throw in paint() : known, listed in the message
+    var KNOWN = {};
+    var known = [];
     var container = Elements.Create("section", {});
     container.style.position = "absolute";
     container.style.left = 0;
@@ -976,7 +978,8 @@ Tests.registerAsync("UIKit smoke test, every ui-* element", function(next) {
     var i = 0;
     var finish = function() {
         container.removeFromParent();
-        Assert.equal(failures.length, 0, tags.length + " tags, failing: " + failures.join(" | "));
+        Assert.equal(failures.length, 0, tags.length + " tags, failing: " + failures.join(" | ") +
+                     " ; known, skipped: " + known.join(" | "));
         next();
     };
     var step = function() {
@@ -991,6 +994,11 @@ Tests.registerAsync("UIKit smoke test, every ui-* element", function(next) {
             return;
         }
         var tag = tags[i++];
+        if (KNOWN[tag]) {
+            known.push(tag + " (" + KNOWN[tag] + ")");
+            step();
+            return;
+        }
         console.log("smoke " + tag);
         var el = null;
         try {

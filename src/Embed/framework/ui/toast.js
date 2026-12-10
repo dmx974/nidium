@@ -48,6 +48,10 @@
             this.coating = 40;
             this.style.position = "absolute";
             this.style.width = WIDTH;
+            /* Given by UI.toast() : an empty toast until then */
+            this.options = { title: "", variant: "default" };
+            this.titleLines = [];
+            this.descLines = [];
             this.x = WIDTH + MARGIN;    /* offset from its place (slides in) */
             this.y = 0;
             this.vy = 0;

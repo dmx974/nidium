@@ -86,6 +86,9 @@
             this.placeholder = "Type a command or search...";
             this.emptyText = "No results.";
             this.results = [];
+            this.selectables = [];
+            this.rows = [];
+            this.listHeight = 0;
             this.active = 0;
             this.scroll = 0;
             this.style.position = "absolute";
