@@ -340,4 +340,17 @@ Tests.registerAsync("NSS padding and margin shorthands", function(next) {
     });
 }, 2000);
 
+Tests.registerAsync("NSS several classes", function(next) {
+    var a = name("a"), b = name("b"), id = name("el");
+    create(`<nss>${a}: { width: 120 }, ${b}: { height: 30, backgroundColor: "red" }</nss>` +
+           `<section id="${id}" class="${a} ${b}"></section>`, function(container) {
+        var el = find(container, id);
+        Assert.equal(el.style.width, 120, "first class");
+        Assert.equal(el.style.height, 30, "second class");
+        var d = el.getDimensions();
+        Assert.equal(d.width + "x" + d.height, "120x30", "laid out with both");
+        done(container, next);
+    });
+}, 2000);
+
 })();

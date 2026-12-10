@@ -1,6 +1,29 @@
 --- a/rapidxml.hpp
 +++ b/rapidxml.hpp
-@@ -2339,9 +2339,22 @@
+@@ -2051,6 +2051,12 @@
+ 
+             // Parse attributes, if any
+             parse_node_attributes<Flags>(text, element);
++            if (*text == Ch('/') && text[1] == Ch('>'))
++            {
++                // Without content : <script src="a.js"/>
++                text += 2;
++                return element;
++            }
+             if (*text == Ch('>'))
+             {
+                 ++text;
+@@ -2148,7 +2154,8 @@
+             case Ch('s'):
+                 if (text[1] == Ch('c') && text[2] == Ch('r') &&
+                     text[3] == Ch('i') && text[4] == Ch('p') &&
+-                    text[5] == 't' && text[6] == '>')
++                    text[5] == 't' && (text[6] == '>' || text[6] == ' ' ||
++                    text[6] == '\t' || text[6] == '\r' || text[6] == '\n'))
+                 {
+                     return parse_custom<Flags>(text, "</script>");
+                 } 
+@@ -2339,9 +2346,22 @@
                  // Skip whitespace after attribute name
                  skip<whitespace_pred, Flags>(text);
  

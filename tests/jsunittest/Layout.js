@@ -248,6 +248,17 @@ Tests.register("NML attributes without value", function() {
     Assert.equal(button.attributes.variant, "x", "the next attribute");
 });
 
+// The code of a <script> with attributes is read as it is (not as XML), and a <script/> has no content
+Tests.register("NML script with attributes", function() {
+    var tree = NML.parse('<section><script setup>var x = 1 < 2 && true;</script><script src="a.js"/><span>after</span></section>');
+    var children = tree[0].children;
+    Assert.equal(children.length, 3, "three children");
+    Assert.equal(children[0].attributes.setup, "true", "bare attribute of the script");
+    Assert.ok(JSON.stringify(children[0]).indexOf("1 < 2 && true") >= 0, "code kept as it is");
+    Assert.equal(children[1].attributes.src, "a.js", "self-closing script");
+    Assert.equal(children[2].type, "span", "what follows it");
+});
+
 })();
 
 Tests.registerAsync("Layout insertBefore puts the child at its place in the flow", function(next) {
