@@ -2,7 +2,8 @@
  * Reel: a self-running animated piece, drawn live. See README.md.
  *
  * Arguments: --t=<seconds> starts there, --hold stays there (for screenshots), --loop plays again at the
- * end, --stats logs the frame rate every 2 s, --no-post removes the film look, --hud keeps the transport on screen.
+ * end, --stats logs the frame rate every 2 s, --no-post removes the film look, --hud keeps the transport on screen,
+ * --no-warmup starts at once (see stage.js), --selftest drives the transport and quits.
  */
 "use strict";
 
@@ -30,8 +31,26 @@
     face("light", "segoeuil.ttf", "reel-light");
     face("sans", "segoeuisl.ttf", "reel-sans");
 
+    /* Drives the transport with simulated mouse events and logs what it did */
+    const selftest = () => {
+        const S = Reel, bar = (t) => 150 + (window.innerWidth - 230) * t / S.duration, y = window.innerHeight - 44;
+        const steps = [
+            [2500, () => window.simulateMouse("move", 700, 500), () => "transport shows: " + (S.transport.target == 1)],
+            [3200, () => { window.simulateMouse("move", bar(40), y); window.simulateMouse("down", bar(40), y, 0); }, () => "scrub to 40: t = " + S.t.toFixed(2)],
+            [3400, () => window.simulateMouse("move", bar(60), y), () => "drag to 60: t = " + S.t.toFixed(2)],
+            [3600, () => window.simulateMouse("up", bar(60), y, 0), () => "released, playing: " + S.playing],
+            [4200, () => { window.simulateMouse("move", bar(25), y - 22); window.simulateMouse("down", bar(25), y - 22, 0); window.simulateMouse("up", bar(25), y - 22, 0); },
+                () => "click on the name of chapter III (starts at 22): t = " + S.t.toFixed(2)],
+            [4800, () => { window.simulateMouse("move", 800, 300); window.simulateMouse("down", 800, 300, 0); window.simulateMouse("up", 800, 300, 0); }, () => "click on the stage, playing: " + S.playing + " at " + S.t.toFixed(2)],
+            [5600, () => {}, () => "still at " + S.t.toFixed(2) + ", transport " + S.transport.show.toFixed(2)]
+        ];
+        setTimeout(() => window.quit(), 6400);
+        for (const [at, act, say] of steps) setTimeout(() => { act(); setTimeout(() => S.log("selftest: " + say()), 150); }, at);
+    };
+
     window.addEventListener("ready", () => {
         Reel.setup();
+        if (flag("selftest")) selftest();
         Reel.log("ready, " + Reel.duration + " s, " + Reel.scenes.length + " scenes, fonts " + JSON.stringify(Reel.font));
     });
 })();

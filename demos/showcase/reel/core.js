@@ -197,7 +197,8 @@ Reel.fn = (() => {
 
     /* The mark of a chapter, bottom left: its number, a rule that draws itself, its name */
     const mark = (ctx, num, name, t, dur) => {
-        const a = win(t, 0.4, dur - 0.3, 0.6, 0.7);
+        // Not under the transport
+        const a = win(t, 0.4, dur - 0.3, 0.6, 0.7) * (1 - (Reel.transport ? Reel.transport.show : 0));
         if (a <= 0) return;
         const u = E.outExpo(seg(t, 0.4, 1.6));
         type(ctx, num, 80, 846, { font: Reel.font.serif, size: 22, align: 0, alpha: a * 0.95, color: Reel.red });

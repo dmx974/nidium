@@ -49,6 +49,14 @@ static void SetupConsole(int argc, char **argv)
     bool hasOut = HasStdHandle(STD_OUTPUT_HANDLE);
     bool hasErr = HasStdHandle(STD_ERROR_HANDLE);
 
+    /*
+        A file or a pipe is fully buffered by the CRT: what a process that is killed (or
+        crashes) printed last would be lost. The logs are written at once.
+    */
+    if (hasOut) {
+        setvbuf(stdout, nullptr, _IONBF, 0);
+    }
+
     if (hasOut && hasErr) {
         return;
     }

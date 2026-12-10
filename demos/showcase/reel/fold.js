@@ -59,6 +59,7 @@
             poly(c, [mixp([h[0]], [h[3]], lip)[0], mixp([h[1]], [h[2]], lip)[0], h[2], h[3]], mixc(FRONT, BACK, 0.75 * sat(u)), null);
             return;
         }
+        if (a <= 0) return poly(c, [[-S, -S], [S, -S], [S, S], [-S, S]], FRONT, edge, 1.5);
         if (a < 1) {
             // The lower half, and the upper half coming down on it
             poly(c, [[-S, 0], [S, 0], [S, S], [-S, S]], FRONT, edge, 1.5);
@@ -206,7 +207,7 @@
                 lg.addColorStop(0, rgba(Reel.paper, 0)); lg.addColorStop(1, rgba(Reel.paper, 0.85));
                 c.strokeStyle = lg; c.lineWidth = 2.5; c.stroke();
             }
-            return { glow: lerp(0.2, 0.4, world) };
+            return { glow: lerp(0.12, 0.4, world) };
         }
     });
 })();

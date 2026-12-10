@@ -137,7 +137,7 @@ Reel.setup = function() {
                 c.fillRect(sx0, barY - 1.5, Math.min(1, (S.t - s.start) / s.dur) * (sx1 - sx0), 3);
             }
             type(c, s.num + "   " + s.name, sx0, barY - 18, {
-                font: S.font.sans, size: 11, align: 0, tracking: 2.5, alpha: a * (on ? 0.95 : hover ? 0.75 : 0.4),
+                font: S.font.sans, size: 12, align: 0, tracking: 2.5, alpha: a * (on ? 0.95 : hover ? 0.75 : 0.4),
                 color: on ? S.red : S.paper
             });
         }
@@ -159,6 +159,11 @@ Reel.setup = function() {
         T.last = Date.now(); T.target = 1;
         if (e.y > S.vh - 90 && T.show > 0.3) {
             if (e.x < 120) return S.toggle();
+            // The name of a chapter starts it; the bar goes anywhere
+            if (e.y < S.vh - 120 + barY - 10) {
+                const at = timeAt(e.x), sc = S.scenes.find((s) => at < s.end);
+                return S.seek(sc ? sc.start : 0);
+            }
             T.drag = true;
             return S.seek(timeAt(e.x));
         }

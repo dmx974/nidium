@@ -137,6 +137,22 @@ full window, resizable.
   `bin\nidium.exe demos\showcase\liquid-glass\index.nml`
 - [desktop](showcase/desktop/README.md): nidium OS, a desktop shell with windows and apps in one application.
   `bin\nidium.exe demos\showcase\desktop\index.nml`
+- [reel](showcase/reel/README.md) (Reel): a 78 second animated short drawn live: a point becomes a line, a paper boat, a walker, a galaxy, and the name. Scrubbable timeline.
+  `bin\nidium.exe demos\showcase\reel\index.nml`
+- [mission-control](showcase/mission-control/README.md) (Mission control): a launch control room: countdown, telemetry, go/no-go poll, a 3D trajectory.
+  `bin\nidium.exe demos\showcase\mission-control\index.nml`
+- [air-traffic](showcase/air-traffic/README.md) (Air traffic): an approach radar with conflicts and clearances, and the airspace in 3D.
+  `bin\nidium.exe demos\showcase\air-traffic\index.nml`
+- [grid-ops](showcase/grid-ops/README.md) (MERIDIAN): a power grid control room through a heat wave: trips, load shedding, restoration, the grid in 3D.
+  `bin\nidium.exe demos\showcase\grid-ops\index.nml`
+- [cyber-ops](showcase/cyber-ops/README.md) (SENTINEL): a security operations center: attacks on a 3D globe, a packet waterfall, a breach that spreads and is contained.
+  `bin\nidium.exe demos\showcase\cyber-ops\index.nml`
+- [physics-lab](showcase/physics-lab/README.md) (Physics lab): cloth, soft bodies, a GPU fluid and a wrecking ball, each with an automatic demo.
+  `bin\nidium.exe demos\showcase\physics-lab\index.nml`
+- [vector](showcase/vector/README.md) (Vector): a Bezier editor on Path2D: pen, shapes, boolean operations, gradients, morphs, SVG import and export.
+  `bin\nidium.exe demos\showcase\vector\index.nml`
+- [typeset](showcase/typeset/README.md) (The Shape of Text): a magazine page whose text flows around shapes you drag, with selection and editing.
+  `bin\nidium.exe demos\showcase\typeset\index.nml`
 
 ## Starters
 

@@ -10,7 +10,8 @@ bin\nidium.exe demos\showcase\reel\index.nml --loop --stats     # plays again at
 
 Move the mouse to see the transport: click a chapter or drag along the bar to scrub, click anywhere else to
 pause. Keys: `space` pauses, `←` `→` go to the previous or next chapter, `↑` `↓` move one second, `Home`
-starts again. Other arguments: `--no-post` (without the film look), `--hud` (the transport stays on screen).
+starts again. Other arguments: `--no-post` (without the film look), `--hud` (the transport stays on screen), `--no-warmup`,
+`--selftest` (scrubs, jumps and pauses with simulated mouse events, logs `[reel] selftest:` lines and quits).
 
 ## One line
 
@@ -65,7 +66,21 @@ What each chapter uses of nidium:
 Windows 10, OpenGL, RTX 4090, 165 Hz display, 1600x900, `NIDIUM_FRAME_TIMING=1` and `--stats`.
 The piece runs at the rate of the display (165 fps) from the first to the last second.
 
-MEASURES
+| | JS | draw | flush | worst frame |
+|---|---|---|---|---|
+| I Point, II Line | 0.2 to 0.3 ms | 0.25 to 0.5 ms | 0.04 ms | 7 to 8 ms |
+| III Fold, IV Walk | 0.2 to 0.55 ms | 0.3 to 0.9 ms | 0.04 ms | 7 to 12 ms |
+| V Sky, VI Name (110 000 points, 10 times during the flight) | 0.35 to 0.8 ms | 0.45 to 0.75 ms | 0.04 ms | 7 to 9 ms |
+
+Averages over the 78 s: JS 0.39 ms, draw 0.44 ms, flush 0.04 ms per frame, of the 6.06 ms a frame lasts at
+165 Hz. A frame of 7 or 8 ms is one refresh as `Date.now()` sees it.
+
+**The first time costs.** Skia compiles a program the first time it draws each kind of thing, and
+rasterizes a glyph the first time it is set: played cold, the piece had a frame of 20 to 65 ms at the first
+gradient, the first shadow, the first sentence of each chapter (53 ms at 0:31, 65 ms at 0:35). So the piece
+draws itself once before it starts, a frame for every 0.3 s of its timeline, behind the "REEL" slate
+(1.6 s): after that no chapter has a frame over 12 ms. `--no-warmup` skips it. On a machine that was busy
+building, a run still showed two or three isolated frames of 16 to 27 ms, never at the same place twice.
 
 ## Notes
 

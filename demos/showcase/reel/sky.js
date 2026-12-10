@@ -28,8 +28,8 @@ void main(void) {
     float core = step(0.8, a_seed.y);
     float r = mix(pow(a_seed.x, 0.7) * 560.0, a_seed.x * a_seed.x * 170.0, core);
     float arm = floor(a_seed.w * 3.0) * 2.0944;
-    float spread = (fract(a_seed.z * 7.13) + fract(a_seed.x * 13.7) + fract(a_seed.w * 5.9) - 1.5) * mix(1.15, 4.2, core) * (1.0 - r / 1000.0);
-    float th = arm + r * 0.0105 + spread + u_spin * (0.35 + 70.0 / (r + 60.0));
+    float spread = (fract(a_seed.z * 7.13) + fract(a_seed.z * 31.7) + fract(a_seed.y * 23.3) - 1.5) * mix(1.25, 4.2, core) * (1.0 - r / 1000.0);
+    float th = arm + r * 0.0105 + spread + u_spin * (0.6 + 25.0 / (r + 60.0));
     vec3 g = vec3(cos(th) * r, (fract(a_seed.z * 3.7) - 0.5) * 70.0 * exp(-r / 240.0), sin(th) * r);
     float ct = cos(u_tilt), st = sin(u_tilt);
     vec3 gv = vec3(g.x, g.y * ct - g.z * st, g.y * st + g.z * ct);
@@ -134,17 +134,28 @@ void main(void) {
             gl.enableVertexAttribArray(this.aTarget);
             gl.vertexAttribPointer(this.aTarget, 3, gl.FLOAT, false, 28, 16);
             gl.uniform1f(U.u_t, u);
-            gl.uniform1f(U.u_travel, key(u, [0, 0], [1.6, 0.012, E.linear], [6.8, 1.75, E.inOutCubic], [30, 1.9, E.linear]));
+            const travel = (u) => key(u, [0, 0], [1.6, 0.012, E.linear], [6.8, 1.75, E.inOutCubic], [30, 1.9, E.linear]);
+            gl.uniform1f(U.u_travel, travel(u));
             gl.uniform1f(U.u_gal, seg(u, 5.4, 8.8));
             gl.uniform1f(U.u_spin, u * 0.16 + 2.0 * E.outCubic(seg(u, 5.4, 9.5)));
             gl.uniform1f(U.u_tilt, key(u, [5.4, 0.25], [9.5, 0.75, E.outCubic], [14.4, 1.12, E.inOutCubic]));
             gl.uniform1f(U.u_zoom, key(u, [5.4, 0.5], [9.5, 0.95, E.outCubic], [14.4, 1.02, E.linear]));
             gl.uniform1f(U.u_word, seg(u, 14.2, 17.8));
             gl.uniform1f(U.u_rest, smooth(u, 18.6, 20.2));
-            gl.uniform1f(U.u_fade, smooth(u, 0.9, 2.8) * (1 - smooth(u, 26.6, 27.8)));
+            const fade = smooth(u, 0.9, 2.8) * (1 - smooth(u, 26.6, 27.8));
+            gl.uniform1f(U.u_fade, fade);
             gl.uniform1f(U.u_px, Reel.k);
             gl.uniform2f(U.u_scale, 2 * Reel.k / this.w, -2 * Reel.k / this.h);
             gl.drawArrays(gl.POINTS, 0, N);
+            // The flight leaves trails: the same field drawn where it was a moment ago, dimmer each time
+            const speed = (travel(u) - travel(u - 0.02)) / 0.02, gal = seg(u, 5.4, 8.8);
+            if (speed > 0.06 && gal < 1) {
+                for (let i = 1; i <= 9; i++) {
+                    gl.uniform1f(U.u_travel, travel(u) - i * speed * 0.0026);
+                    gl.uniform1f(U.u_fade, fade * 0.5 * (1 - i / 10) * Math.min(1, (speed - 0.06) * 6) * (1 - gal));
+                    gl.drawArrays(gl.POINTS, 0, N);
+                }
+            }
         }
     };
     Reel.onresize = (w, h) => Reel.sky.resize(w, h);

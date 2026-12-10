@@ -217,7 +217,7 @@
                 type(c, "0" + (i + 1), 1040, 340, { font: Reel.font.sans, size: 13, align: 0, tracking: 4, color: Reel.red, alpha: win(t, l.a, l.b, 0.4) * 0.9 });
                 graph(c, l, t);
             });
-            return { glow: lerp(0.6, 0.2, seg(t, 12.3, 13)) };
+            return { glow: lerp(0.6, 0.12, seg(t, 12.3, 13)) };
         }
     });
 })();
