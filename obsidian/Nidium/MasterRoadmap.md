@@ -55,20 +55,52 @@ Everything in `C:\Users\Admin\nidium-tools` (added to the user PATH, backup of t
 - [ ] `HTTPStream`: reserve the 1 GB, commit as data arrives (today: all committed by `VirtualAlloc`)
 - [ ] Native modules (`LoadLibrary`): untested
 
-### Phase 4 — Frontend nidium.exe (OpenGL)
+### Phase 4 — Frontend nidium.exe (OpenGL) ✅ without audio (2026-12-10)
 
-- [ ] `cmake/skia` for Windows: DirectWrite fonts, WIC images (`SkImageGeneratorWIC`, a PNG encoder instead of `SkPngEncoder_CG`), Ganesh on OpenGL through WGL
-- [ ] ANGLE: only the shader translator (as on Linux, `NIDIUM_WEBGL_ANGLE=OFF`)
-- [ ] `src/Interface/windows`: `WinUIInterface` + `System` (SDL3 does most of it; `src/Embed` found through `GetModuleFileName`, dialogs, notifications)
-- [ ] `src/Frontend/app/windows/main.cpp`
-- [ ] PortAudio on WASAPI, FFmpeg (MSYS build of MozillaBuild, or LGPL binaries)
-- [ ] Done when: `nidium.exe ..\tests\jsunittest\unittests.nml --frontend` → ~240/244, demos of `~/dev/nidium-demo`
+- [x] `cmake/skia` for Windows: DirectWrite fonts, WIC images and PNG encoder (`SkPngEncoder_WIC.cpp`), Ganesh on OpenGL through WGL; `patch/skia_windows.patch` (no `IDWriteFontSet4` in SDK 10.0.20348)
+- [x] ANGLE: only the shader translator (`NIDIUM_WEBGL_ANGLE=OFF`); Yoga, libzip, SDL3 (static), rapidxml (`patch --binary`)
+- [x] OpenGL loader: `Graphics/GLFunctions_win.inc` + `LoadGLFunctions()` (opengl32.dll only exports GL 1.1)
+- [x] `src/Interface/windows`: `UIWindowsInterface` (display link = `IDXGIOutput::WaitForVBlank()` thread, file dialog `IFileOpenDialog`, SDL cursors) + `System`
+- [x] `src/Frontend/app/windows/main.cpp`
+- [x] Frontend tests: 183 / 189 without AV (the 4 server ones + `Canvas.fillRect`/`Canvas.left`, as on macOS)
+- [ ] PortAudio on WASAPI (its CMake build), FFmpeg with clang-cl (`--toolchain=msvc`), then the 55 AV tests
+- [ ] HiDPI: `backingStorePixelRatio()` is 1 (the window has the size of the application in pixels)
+- [ ] TLS: the certificates of the system aren't found (`[SSL] ... set SSL_CERT_FILE`): read the store of Windows
+- [ ] Demos of `~/dev/nidium-demo`
 
-### Phase 5 — Later
+Bugs found by the port, on every system: the GL coop shader didn't make `gl_FragCoord` relative to the canvas,
+`JSImage` deleted its path twice when the stream couldn't be created, new surfaces weren't cleared.
 
-- [ ] ANGLE on Direct3D 11 for WebGL and the canvas shaders (the equivalent of the Metal path)
-- [ ] DXGI flip model presentation + partial redraw (as with Metal)
-- [ ] D3D11VA video decoding
+### Phase 4b — Title bar drawn by the application
+
+What the user asked for: a custom title bar, translucent, with custom buttons ("like macOS, but better").
+
+- Keep the real window (`WS_OVERLAPPEDWINDOW`) and extend the client area over the bar (`WM_NCCALCSIZE`): shadow,
+  Aero Snap, Win+arrows, animations, double click, system menu stay native. A borderless window loses them.
+- `WM_NCHITTEST` (window subclass, `SetWindowSubclass`): drag area, buttons, resize edges, from the layout. On Windows
+  11, `HTMAXBUTTON` gives the snap layouts on hover.
+- The bar and its buttons are nidium elements (NML/NSS, shaders, animations).
+- Translucency: acrylic on Windows 10 (`SetWindowCompositionAttribute`, undocumented), Mica/Acrylic on Windows 11
+  (`DWMWA_SYSTEMBACKDROP_TYPE`). The OpenGL framebuffer needs alpha.
+- API: `<titlebar>custom</titlebar>` in `<meta>`, a property of the elements for the drag area and the buttons. One
+  API for Windows and macOS (`UIInterface::setTitleBarRGBAColor()`/`setWindowControlsOffset()` exist but aren't
+  exposed to JS).
+
+### Phase 5 — WebGPU (Dawn)
+
+- [ ] Dawn as a dependency (it builds with CMake; its third parties: abseil, SPIRV-Tools, Tint...)
+- [ ] WebGPU exposed to JS: `navigator.gpu`, a `"webgpu"` context of `Canvas`, bound to `webgpu.h` with `ClassMapper`.
+  Compute shaders: what would really use the GPU from JS (inference, physics, DSP)
+- [ ] The WebGPU canvas composed without copy (same device as the renderer, see Phase 6)
+
+### Phase 6 — Skia Graphite on Dawn
+
+- [ ] One renderer for the three systems: D3D12 on Windows, Vulkan on Linux, Metal on macOS (replaces OpenGL, then
+  the Ganesh/Metal path). `SkiaContext`, `CanvasSurface` and the composition move from `GrDirectContext` to
+  `skgpu::graphite::Context`/`Recorder`
+- [ ] MSAA for every canvas (24 GB of VRAM): no path drawn by the CPU
+- [ ] Presentation: DXGI flip model (VRR/G-Sync, HDR, low latency) + partial redraw (as with Metal)
+- [ ] WebGL on ANGLE (Direct3D 11 on Windows), video by D3D11VA / Vulkan Video without leaving the GPU
 - [ ] Packaging (`tools/package.py`), installer
 
 ## Other leads (from CLAUDE.md, "Ideas for what's next")

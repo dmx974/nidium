@@ -43,7 +43,7 @@ By the way, it uses SpiderMonkey as its JavaScript engine, and we believe that M
 nidium is still a **work in progress** and several key features are missing:
 
 * App distribution (create actual app out of nidium)
-* Microsoft Windows support (the server works, not the frontend yet: see [Windows](#windows) below)
+* Microsoft Windows support (the server and the frontend work, without audio yet: see [Windows](#windows) below)
 * Good documentation
 
 ## Layout engine
@@ -110,9 +110,10 @@ $ apt-get install git cmake ninja-build clang make patch curl python3 pkg-config
 
 ### Windows
 
-`nidium-server` builds and runs natively on Windows 10/11 x64 (clang-cl, CMake + Ninja, no WSL): 117 of the 121
-server tests pass, and all the C++ tests (`network-unittests`, `libnidiumcore-unittests`). The frontend isn't ported
-yet (see below).
+`nidium-server` and the frontend `nidium.exe` build and run natively on Windows 10/11 x64 (clang-cl, CMake + Ninja,
+no WSL): 117 of the 121 server tests pass, 183 of the 189 frontend tests (without audio), and all the C++ tests
+(`network-unittests`, `libnidiumcore-unittests`). The frontend draws with OpenGL, as on Linux; audio and video
+(PortAudio, FFmpeg) aren't ported yet.
 
 **Tools.** Visual Studio 2022 or its Build Tools with *Desktop development with C++* (MSVC headers and libraries, Windows
 SDK), CMake 3.25+, Ninja, Python 3, Rust (rustup, MSVC target) and `cargo install cbindgen`. The rest needs no
@@ -140,6 +141,16 @@ bin\nidium-server.exe script.js
 bin\nidium-server.exe -i
 ```
 
+The frontend (the `release` preset, without audio until PortAudio and FFmpeg are ported):
+
+```bat
+cmake --preset release -DNIDIUM_AUDIO=OFF
+cmake --build --preset release
+bin\nidium.exe
+bin\nidium.exe path\to\app.nml
+cd bin && nidium.exe ..\tests\jsunittest\unittests.nml --frontend
+```
+
 Add `-DNIDIUM_UNIT_TESTS=ON` to the configure for the C++ tests. The JS tests run as on macOS, with the tests server
 in a virtualenv (`python -m venv .venv`, `.venv\Scripts\python server.py --ssl`).
 
@@ -153,16 +164,19 @@ What differs on Windows:
 - The 4 server tests that fail: two load a symbolic link (git checks it out as a text file without the developer
   mode), two use `process.setOwner()`.
 - The C++ tests of `Path` need a `C:\tmp` directory.
+- The frontend: fonts by DirectWrite, images by WIC, Skia on the OpenGL of the driver. The 6 frontend tests that fail:
+  the 4 above, and `Canvas.fillRect`/`Canvas.left` (they need `skdiff`, as on macOS).
 
 What POSIX has and Windows doesn't (pthreads, `dirent.h`, `mmap()`, `getopt_long()`...) is in `src/Port/windows`,
 without changing the code that uses it. libapenetwork polls with [wepoll](https://github.com/piscisaureus/wepoll).
 
 Still to do, in this order:
 
-1. **Frontend**: `cmake/skia` for Windows (DirectWrite fonts, WIC images, Ganesh on OpenGL through WGL),
-   `src/Interface/windows` (SDL3 does most of it), PortAudio on WASAPI, FFmpeg. Drawing with OpenGL, as on Linux.
-   Goal: the frontend tests.
-2. Later: ANGLE on Direct3D 11 for WebGL and the canvas shaders (as Metal on macOS), D3D11VA video decoding.
+1. **Audio and video**: PortAudio on WASAPI, FFmpeg (built with clang-cl), then hardware decoding (D3D11VA).
+2. **A title bar drawn by the application**: the window keeps its frame and its behaviors (snap, shadow), the
+   application draws the bar and its buttons, acrylic behind.
+3. **WebGPU**: Dawn, exposed to JS, then Skia Graphite on Dawn as the renderer (D3D12 on Windows, Vulkan on Linux,
+   Metal on macOS). WebGL on ANGLE (Direct3D 11).
 
 ## Documentation
 

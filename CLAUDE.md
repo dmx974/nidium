@@ -18,7 +18,7 @@ Skia m159. Intel macs and Linux were **not** tested since: the Linux parts of th
 with GN) were written without being run.
 Android isn't supported anymore: SpiderMonkey 153 wasn't ported to it, and its sources were removed (git has them, before
 December 2026). The old Windows code of libapenetwork, which never built, was removed too; in December 2026 the server
-was ported to Windows (see the Windows section), the frontend isn't yet.
+and the frontend (OpenGL, no audio yet) were ported to Windows (see the Windows section).
 
 ## Build
 
@@ -480,11 +480,12 @@ The certificate of the tests server is self-signed, so its tests use this option
 ## Windows
 
 Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers and libraries of Visual Studio 2022
-(Build Tools). Only the `server` preset builds (`NIDIUM_FRONTEND` is the next step). How to install the tools without
-administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
+(Build Tools). The `server` preset builds, and `release` with `-DNIDIUM_AUDIO=OFF` (the frontend, on OpenGL; PortAudio
+and FFmpeg aren't ported yet). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results: 117 of the 121 server tests (the symbolic link ones, and `process.setOwner()`), all the C++ tests.
+- Results: 117 of the 121 server tests (the symbolic link ones, and `process.setOwner()`), all the C++ tests, and 183 of
+  the 189 frontend tests without audio (the same 4, and `Canvas.fillRect`/`Canvas.left` as on macOS).
 - The shell steps of `nidium_dependency()` run in the bash of MozillaBuild (`NIDIUM_SHELL`). Give it MSYS paths
   (`cygpath -u`) where a tool reads `C:` as a host (tar). Dependencies are built with `/MD` and produce `.lib` files
   (`lib_prefix`/`lib_suffix` in `cmake/Dependencies.cmake`).
@@ -506,6 +507,31 @@ administrator rights and to build: README, section Windows. Every command runs i
 - A crash prints its stack (`[crash]` on stderr, from the `.pdb`): there is no debugger on the machine.
   `NIDIUM_NO_CRASH_HANDLER=1` disables it.
 - The session of Claude Code sets `NoDefaultCurrentDirectoryInExePath=1`: in `cmd`, run `.\prog.exe`.
+- Files are opened in binary mode, as on POSIX (`_set_fmode(_O_BINARY)` in `Port.cpp`): the text mode of the CRT stops
+  reading at 0x1A. `file:///C:/dir` is the path `C:/dir`.
+- A corrupted heap (`0xC0000374`, a double `delete`...) kills the process at once, without the crash handler.
+- `<windows.h>` reaches almost every file through libapenetwork (`winsock2.h`): `MOUSE_EVENT` is `#undef`ined by
+  `CanvasHandler.h` and the files that use `CanvasHandler::MOUSE_EVENT`. With clang-cl a friend declaration declares
+  a class that ordinary lookup finds: qualify it (`friend class Binding::JSCanvas`).
+
+Frontend:
+
+- Skia is built by `cmake/skia` as on macOS: fonts by DirectWrite (`SkFontMgr_New_DirectWrite()`), images decoded by
+  WIC (`SkImageGeneratorWIC`, COM is initialized on each thread that decodes, see `Image.cpp`) and PNG encoded by WIC
+  (`cmake/skia/SkPngEncoder_WIC.cpp`), Ganesh on the OpenGL of the driver (WGL through SDL3).
+  `patch/skia_windows.patch`: the SDK of the Build Tools (10.0.20348) has no `IDWriteFontSet4`.
+- `opengl32.dll` only exports OpenGL 1.1. The functions that came after are pointers of the same name
+  (`Graphics/GLFunctions_win.inc`), set by `LoadGLFunctions()` once the first context exists (`Graphics/GLHeader.h`):
+  add the ones a change calls (the build fails with an undeclared identifier). `glActiveTexture`/`glBlendEquation` are
+  declared by `SDL_opengl.h`, so they are renamed by a macro.
+- `src/Interface/windows`: `UIWindowsInterface`, whose display link is a thread waiting for the vertical blank of the
+  display of the window (`IDXGIOutput::WaitForVBlank()`), and `System` (`src/Embed` is found from the executable,
+  `<root>/bin/nidium.exe`). `nidium.exe` is a console application: the logs and the results of the tests are on stdout.
+- What the driver of NVIDIA does and the one of Apple doesn't: new textures aren't zeroed (`CanvasSurface` clears the
+  new surfaces), and its GLSL compiler removes what is multiplied by `0.0` (the uniform or the attribute becomes
+  inactive: -1, `INVALID_VALUE` for `enableVertexAttribArray(-1)`). Skia uses sampler objects (OpenGL 3.3), which
+  override the parameters of a texture: unbind the sampler of the unit before drawing with nidium's own (see
+  `Canvas2DContext::drawTexture()`).
 
 ## arm64 macOS pitfalls
 
@@ -546,3 +572,6 @@ Already hit once, worth checking first when something behaves differently than o
   `AudioNode::processQueue()` and fix it. The output has no slack (one block), a late round is a gap.
 - A `Video` is rooted for ever (`JSVideo::Constructor`): it's never collected, nor is its canvas.
 - `Json::Reader` (jsoncpp) is deprecated upstream, `Json::CharReaderBuilder` replaces it.
+- Windows: a title bar drawn by the application (the window keeps its frame, `WM_NCCALCSIZE`/`WM_NCHITTEST`, acrylic),
+  then WebGPU: Dawn, exposed to JS (`navigator.gpu`, a `"webgpu"` context) and later Skia Graphite on Dawn as the
+  renderer of the three systems (D3D12, Vulkan, Metal). See `obsidian/Nidium/MasterRoadmap.md`.
