@@ -79,3 +79,9 @@ shake the view. The ball leaves a trail when it's fast. Drag anything (the ball 
 **Fracture**, **Swing** (pull the ball back and let it go) and **Reset**.
 The auto demo swings the ball three times, from 70, 78 and 86 degrees, and rebuilds the wall every 36 s.
 Bricks are drawn as one path per shade, with the edges lit from above: 0.7 ms per step with 190 bodies, 165 fps.
+
+## For the sound
+
+Besides the events, `Lab.audioState` is a plain object refreshed every frame: `{ scene, motion 0..1, ... }` (cloth: `torn`,
+fluid: `flow`). Every event also has `pan` (-1..1 from its x), `world` ({ w, h }), `material` (`rubber`, `glass`, `metal`,
+`stone`, `cloth`, `water`) and, with a `speed`, an `intensity` 0..1. A `scene` event fires when a tab is selected.

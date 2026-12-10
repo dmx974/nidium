@@ -263,6 +263,7 @@
         id: "destroy", name: "Destruction",
         init: build, step, draw, auto,
         state: st,
+        audio() { const b = st.ball; return { motion: Math.min(1, Math.hypot(b.vx, b.vy) / 1500), rolling: 0 }; },
         count: () => world ? world.bodies.length - 3 : 0,
         info: () => st.broke + " bricks broken",
         down(x, y) {

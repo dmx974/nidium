@@ -332,6 +332,7 @@ void main() {
     // A queued splat in pixels of the view and px/s of velocity
     function inject(x, y, vx, vy, hue, power) {
         let speed = Math.hypot(vx, vy);
+        st.flow = Math.max(st.flow || 0, speed);
         if (speed > 2500) { vx *= 2500 / speed; vy *= 2500 / speed; speed = 2500; }
         st.queue.push({ x: x / st.w, y: 1 - y / st.h, fx: vx * st.sw / st.w * 0.9, fy: -vy * st.sh / st.h * 0.9, c: hsv(hue, 0.85, 1).map((v) => v * 0.8 * power), r: 0.0003 * power + 0.0001 });
         if (speed > 700 && st.t - st.lastSplash > 0.12) {
@@ -437,6 +438,7 @@ void main() {
         id: "fluid", name: "Fluid",
         enter, leave, init, step, render, auto,
         state: st,
+        audio() { const m = Math.min(1, st.flow / 2500); st.flow *= 0.9; return { motion: m, flow: m }; },
         count: () => st.sw * st.sh,
         info: () => "grid " + st.sw + "x" + st.sh + ", " + st.iters + " iters",
         down(x, y) { st.down = true; st.px = x; st.py = y; },

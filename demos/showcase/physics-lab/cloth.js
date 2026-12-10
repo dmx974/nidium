@@ -239,6 +239,11 @@
         id: "cloth", name: "Cloth",
         init: build, step, draw, auto,
         state: st, count: () => N,
+        audio() {
+            let sum = 0;
+            for (let k = 0; k < N; k += 7) sum += Math.abs(px[k] - ox[k]) + Math.abs(py[k] - oy[k]);
+            return { motion: Math.min(1, sum / (N / 7) * 120 / 400), x: st.bx || 0, torn };
+        },
         info: () => "links " + living + "/" + nc + (torn ? " (" + torn + " torn)" : ""),
         down(x, y) {
             st.down = true; st.mx = x; st.my = y; st.pmx = x; st.pmy = y;

@@ -317,6 +317,7 @@
         id: "soft", name: "Soft bodies",
         init: build, step, draw, auto,
         state: st,
+        audio() { let m = 0; for (const o of blobs) m += o.speed; return { motion: Math.min(1, m / Math.max(1, blobs.length) / 800) }; },
         count: () => blobs.length * NP,
         info: () => blobs.length + " blobs, " + NP + " points",
         down(x, y) {

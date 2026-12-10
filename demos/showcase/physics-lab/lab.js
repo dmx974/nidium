@@ -25,6 +25,8 @@ const Lab = {
      *   "spawn"   { kind }           a new body
      * Events are rate limited by the scenes (a few per second and body): a handler can play a sound for each one.
      */
+    // Continuous values for the sound, refreshed every frame: Lab.audioState = { scene, motion 0..1, flow 0..1, ... }
+    audioState: { scene: "", motion: 0 },
     handlers: {},
     on(type, fn) { (Lab.handlers[type] = Lab.handlers[type] || []).push(fn); return fn; },
     off(type, fn) { const l = Lab.handlers[type]; if (l) { const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); } },
@@ -33,10 +35,15 @@ const Lab = {
         if (!l) return;
         detail.scene = Lab.cur ? Lab.cur.id : "";
         detail.type = type;
+        detail.world = { w: Lab.view ? Lab.view.w : 0, h: Lab.view ? Lab.view.h : 0 };
+        detail.pan = detail.world.w ? Math.max(-1, Math.min(1, detail.x / detail.world.w * 2 - 1)) : 0;
+        if (!detail.material) detail.material = MATERIALS[detail.kind] || (type == "break" ? "stone" : type == "tear" ? "cloth" : type == "splash" ? "water" : "rubber");
+        if (detail.speed !== undefined && detail.intensity === undefined) detail.intensity = Math.max(0, Math.min(1, detail.speed / 1500));
         for (const fn of l.slice()) fn(detail);
     }
 };
 const STEP = 1 / 120;
+const MATERIALS = { floor: "rubber", wall: "rubber", peg: "glass", blob: "rubber", ball: "metal", brick: "stone", ground: "stone" };
 
 class LabView extends UI.Component {
     get interactive() { return true; }
@@ -111,6 +118,7 @@ function selectScene(scene) {
     Lab.autoSwitch = sw;
     row.add(sw);
     scene.controls && scene.controls((el) => row.add(el));
+    Lab.emit("scene", { x: 0, y: 0, id: scene.id });
     for (const b of Lab.tabButtons) b.variant = b.scene === scene ? "default" : "ghost";
     Lab.view.requestPaint();
 }
@@ -169,6 +177,7 @@ function startLab() {
             st.frames = 0; st.acc = 0; st.accR = 0; st.n = 0; st.since = ts;
         }
         if (sc.render && Lab.view.w) { const r0 = Date.now(); sc.render(dt); st.accR += Date.now() - r0; }
+        Lab.audioState = Object.assign({ scene: sc.id, motion: 0 }, sc.audio ? sc.audio() : {});
         Lab.view.requestPaint();
         Lab.statsView.requestPaint();
     };
