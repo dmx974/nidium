@@ -1,0 +1,251 @@
+#!/usr/bin/env node
+/*
+ * Downloads the assets of the photoreal showcases (demos/showcase/photoreal) : models, HDRIs and textures of
+ * Poly Haven (CC0) and models of the Khronos glTF-Sample-Assets (CC0 / CC-BY 4.0, see each ASSETS.md).
+ *
+ *   node tools/fetch-assets.js                 # everything, into ~/nidium-assets
+ *   node tools/fetch-assets.js showroom scan   # only these demos
+ *   node tools/fetch-assets.js --list          # what would be downloaded, with the sizes
+ *   node tools/fetch-assets.js --dir D:/assets # another directory
+ *
+ * The assets are not in the repository. Once they are downloaded, the script links
+ * demos/showcase/photoreal/assets to the directory (a junction on Windows), which the demos read through
+ * <access>../assets</access>. Files already there with the right size are not downloaded again.
+ */
+"use strict";
+
+const fs = require("fs");
+const path = require("path");
+const os = require("os");
+const https = require("https");
+
+const ROOT = path.resolve(__dirname, "..");
+const LINK = path.join(ROOT, "demos", "showcase", "photoreal", "assets");
+const UA = "nidium-fetch-assets/1.0";
+const KHRONOS = "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/";
+
+/*
+ * What each demo needs. Poly Haven : { ph: id, type: "model"|"hdri"|"texture", res: "2k", maps: [...] }.
+ * Khronos : { khronos: name, variant: "glTF" } (the folder of the model is downloaded, with its license).
+ */
+const MANIFEST = {
+    showroom: [
+        { khronos: "CarConcept", variant: "glTF" },
+        { khronos: "ChronographWatch", variant: "glTF" },
+        { khronos: "ABeautifulGame", variant: "glTF" },
+        { ph: "studio_small_09", type: "hdri", res: "4k" },
+        { ph: "photo_studio_loft_hall", type: "hdri", res: "4k" },
+        { ph: "concrete_floor_painted", type: "texture", res: "2k" },
+    ],
+    atelier: [
+        { ph: "kloofendal_48d_partly_cloudy_puresky", type: "hdri", res: "4k" },
+        { ph: "Sofa_01", type: "model", res: "2k" },
+        { ph: "mid_century_lounge_chair", type: "model", res: "2k" },
+        { ph: "modern_coffee_table_02", type: "model", res: "2k" },
+        { ph: "potted_plant_02", type: "model", res: "2k" },
+        { ph: "ceramic_vase_01", type: "model", res: "1k" },
+        { ph: "ceramic_vase_03", type: "model", res: "1k" },
+        { ph: "book_encyclopedia_set_01", type: "model", res: "2k" },
+        { ph: "modern_ceiling_lamp_01", type: "model", res: "1k" },
+        { ph: "wooden_bookshelf_worn", type: "model", res: "2k" },
+        { ph: "herringbone_parquet", type: "texture", res: "2k" },
+        { ph: "white_plaster_02", type: "texture", res: "2k" },
+    ],
+    forest: [
+        { ph: "misty_pines", type: "hdri", res: "4k" },
+        { ph: "island_tree_02", type: "model", res: "2k" },
+        { ph: "fern_02", type: "model", res: "2k" },
+        { ph: "grass_medium_02", type: "model", res: "1k" },
+        { ph: "shrub_04", type: "model", res: "1k" },
+        { ph: "dead_tree_trunk", type: "model", res: "2k" },
+        { ph: "boulder_01", type: "model", res: "2k" },
+        { ph: "forest_ground_04", type: "texture", res: "2k" },
+    ],
+    scan: [
+        { ph: "monochrome_studio_02", type: "hdri", res: "4k" },
+        { ph: "marble_bust_01", type: "model", res: "8k" },
+        { ph: "lion_head", type: "model", res: "4k" },
+        { ph: "coast_rocks_02", type: "model", res: "4k" },
+        { ph: "coastal_cliff_04", type: "model", res: "2k" },
+        { ph: "granite_tile_02", type: "texture", res: "2k" },
+    ],
+    "night-city": [
+        { ph: "shanghai_bund", type: "hdri", res: "8k" },
+        { ph: "modular_urban_apartments_facade", type: "model", res: "2k" },
+        { ph: "modular_fire_escape", type: "model", res: "2k" },
+        { ph: "street_lamp_01", type: "model", res: "2k" },
+        { ph: "metal_trash_can", type: "model", res: "1k" },
+        { ph: "concrete_road_barrier", type: "model", res: "1k" },
+        { ph: "fire_hydrant", type: "model", res: "1k" },
+        { ph: "covered_car", type: "model", res: "2k" },
+        { ph: "asphalt_02", type: "texture", res: "2k" },
+        { ph: "brick_wall_10", type: "texture", res: "2k" },
+    ],
+    // demos/showcase/city (Neon Bay)
+    city: [
+        { khronos: "CarConcept", variant: "glTF-JPG" },
+        { ph: "kloofendal_48d_partly_cloudy_puresky", type: "hdri", res: "4k" },
+        { ph: "belfast_sunset_puresky", type: "hdri", res: "4k" },
+        { ph: "kloppenheim_02_puresky", type: "hdri", res: "4k" },
+        { ph: "asphalt_02", type: "texture", res: "2k" },
+        { ph: "brushed_concrete", type: "texture", res: "2k" },
+        { ph: "coast_sand_01", type: "texture", res: "2k" },
+        { ph: "concrete_wall_008", type: "texture", res: "2k" },
+    ],
+};
+
+// The maps of a texture, in the order the demos use them (Poly Haven names). "arm" is AO/rough/metal.
+const TEXTURE_MAPS = { Diffuse: "diff", nor_gl: "nor_gl", arm: "arm" };
+
+function get(url, redirects = 5) {
+    return new Promise((resolve, reject) => {
+        https.get(url, { headers: { "User-Agent": UA } }, (res) => {
+            if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirects > 0) {
+                res.resume();
+                resolve(get(new URL(res.headers.location, url).toString(), redirects - 1));
+                return;
+            }
+            if (res.statusCode !== 200) {
+                res.resume();
+                reject(new Error(`${url} : HTTP ${res.statusCode}`));
+                return;
+            }
+            resolve(res);
+        }).on("error", reject);
+    });
+}
+
+async function getBuffer(url) {
+    const res = await get(url);
+    const chunks = [];
+    for await (const c of res) chunks.push(c);
+    return Buffer.concat(chunks);
+}
+
+async function getJSON(url) {
+    return JSON.parse((await getBuffer(url)).toString("utf8"));
+}
+
+async function download(url, dest, size) {
+    if (size && fs.existsSync(dest) && fs.statSync(dest).size === size) return false;
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    const tmp = dest + ".part";
+    const res = await get(url);
+    await new Promise((resolve, reject) => {
+        const out = fs.createWriteStream(tmp);
+        res.pipe(out);
+        out.on("finish", resolve);
+        out.on("error", reject);
+        res.on("error", reject);
+    });
+    fs.renameSync(tmp, dest);
+    return true;
+}
+
+// The safe relative path of a file given by a remote index (no absolute path, no "..").
+function safeRelative(p) {
+    const norm = path.posix.normalize(p.replace(/\\/g, "/"));
+    if (norm.startsWith("/") || norm.startsWith("..") || /^[a-zA-Z]:/.test(norm)) {
+        throw new Error(`Unsafe path in the index : ${p}`);
+    }
+    return norm;
+}
+
+// The files of one entry : [{ url, rel, size }]
+async function resolveEntry(e) {
+    if (e.khronos) {
+        const base = `${KHRONOS}${e.khronos}/`;
+        const files = [{ url: `${base}LICENSE.md`, rel: "LICENSE.md" }, { url: `${base}metadata.json`, rel: "metadata.json" }];
+        // The listing of the folder comes from the GitHub API (no login needed for public repositories).
+        const api = `https://api.github.com/repos/KhronosGroup/glTF-Sample-Assets/contents/Models/${e.khronos}/${e.variant}`;
+        const walk = async (url, prefix) => {
+            for (const item of await getJSON(url)) {
+                if (item.type === "dir") await walk(item.url, `${prefix}${item.name}/`);
+                else files.push({ url: item.download_url, rel: safeRelative(`${e.variant}/${prefix}${item.name}`), size: item.size });
+            }
+        };
+        await walk(api, "");
+        return { dir: path.join("khronos", e.khronos), files };
+    }
+
+    const info = await getJSON(`https://api.polyhaven.com/files/${encodeURIComponent(e.ph)}`);
+    const files = [];
+    // The resolution asked, or the closest one below (then above) when the asset doesn't have it
+    const pick = (byRes) => {
+        if (!byRes) throw new Error(`${e.ph} : no ${e.type} files`);
+        if (byRes[e.res]) return e.res;
+        const k = (r) => parseInt(r, 10);
+        const all = Object.keys(byRes).sort((a, b) => k(a) - k(b));
+        return all.filter((r) => k(r) <= k(e.res)).pop() || all[0];
+    };
+    if (e.type === "hdri") {
+        const r = pick(info.hdri), f = info.hdri[r].hdr;
+        files.push({ url: f.url, rel: `${e.ph}_${r}.hdr`, size: f.size });
+    } else if (e.type === "model") {
+        const g = info.gltf[pick(info.gltf)].gltf;
+        files.push({ url: g.url, rel: safeRelative(path.posix.basename(new URL(g.url).pathname)), size: g.size });
+        for (const [rel, f] of Object.entries(g.include || {})) files.push({ url: f.url, rel: safeRelative(rel), size: f.size });
+    } else if (e.type === "texture") {
+        for (const [key, short] of Object.entries(e.maps || TEXTURE_MAPS)) {
+            if (!info[key]) continue;
+            const r = pick(info[key]), m = info[key][r];
+            const f = m.jpg || m.png;
+            files.push({ url: f.url, rel: `${e.ph}_${short}_${r}.${m.jpg ? "jpg" : "png"}`, size: f.size });
+        }
+    }
+    return { dir: path.join("polyhaven", e.ph), files };
+}
+
+function linkAssets(dir) {
+    try {
+        const st = fs.lstatSync(LINK);
+        if (st.isSymbolicLink() || st.isDirectory()) {
+            if (fs.realpathSync(LINK) === fs.realpathSync(dir)) return;
+            fs.rmSync(LINK, { recursive: false });
+        }
+    } catch (e) { /* no link yet */ }
+    fs.mkdirSync(path.dirname(LINK), { recursive: true });
+    fs.symlinkSync(dir, LINK, process.platform === "win32" ? "junction" : "dir");
+    console.log(`Linked ${path.relative(ROOT, LINK)} -> ${dir}`);
+}
+
+async function main() {
+    const args = process.argv.slice(2);
+    let dir = path.join(os.homedir(), "nidium-assets");
+    const demos = [];
+    let list = false;
+    for (let i = 0; i < args.length; i++) {
+        if (args[i] === "--dir") dir = path.resolve(args[++i]);
+        else if (args[i] === "--list") list = true;
+        else if (MANIFEST[args[i]]) demos.push(args[i]);
+        else { console.error(`Unknown demo or option : ${args[i]} (demos : ${Object.keys(MANIFEST).join(", ")})`); process.exit(1); }
+    }
+    if (!demos.length) demos.push(...Object.keys(MANIFEST));
+
+    let total = 0, fetched = 0;
+    for (const demo of demos) {
+        let demoSize = 0;
+        for (const e of MANIFEST[demo]) {
+            let sub, files;
+            try {
+                ({ dir: sub, files } = await resolveEntry(e));
+            } catch (err) {
+                console.error(`  skipped : ${err.message}`);
+                continue;
+            }
+            const size = files.reduce((s, f) => s + (f.size || 0), 0);
+            demoSize += size;
+            if (list) { console.log(`${demo.padEnd(11)} ${sub.padEnd(48)} ${(size / 1e6).toFixed(1).padStart(8)} MB`); continue; }
+            for (const f of files) {
+                const dest = path.join(dir, sub, ...f.rel.split("/"));
+                if (await download(f.url, dest, f.size)) { fetched += f.size || 0; console.log(`  ${path.join(sub, f.rel)}`); }
+            }
+        }
+        total += demoSize;
+        console.log(`${demo} : ${(demoSize / 1e6).toFixed(1)} MB`);
+    }
+    console.log(`Total ${(total / 1e6).toFixed(1)} MB${list ? "" : `, ${(fetched / 1e6).toFixed(1)} MB downloaded, in ${dir}`}`);
+    if (!list) linkAssets(dir);
+}
+
+main().catch((e) => { console.error(e.message); process.exit(1); });
