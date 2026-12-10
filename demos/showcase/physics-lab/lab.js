@@ -87,12 +87,26 @@ class LabStats extends UI.Component {
         Object.assign(this.style, { position: "absolute", left: 14, top: 70, width: 210, height: 112, pointerEvents: false });
         this.pointerEvents = false;
     }
-    paint(ctx, w, h) {
+    // The lines of the panel; the panel is as wide as the longest (a 12 px monospace font is 7.2 px per character)
+    textLines() {
         const s = Lab.stat, c = Lab.cur;
-        if (!c) return;
+        if (!c) return [];
         const lines = [c.name, c.count() + " bodies", s.stepMs.toFixed(2) + " ms per step", Math.round(s.fps) + " fps"];
         const extra = c.info && c.info();
         if (extra) lines.push(extra);
+        return lines;
+    }
+    fitToText() {
+        const lines = this.textLines(), n = Math.max(0, ...lines.map((l) => l.length));
+        const w = Math.max(150, Math.ceil((n * 7.3 + 28) / 10) * 10), h = 14 + lines.length * 18;
+        // Under the bar, which wraps in a narrow window
+        const bar = document.getElementById("bar"), bb = bar ? bar.getDimensions() : null, top = bb && bb.height == bb.height ? Math.round(bb.top + bb.height + 14) : 70;
+        if (w != this.style.width || h != this.style.height || top != this.style.top) { this.style.width = w; this.style.height = h; this.style.top = top; }
+    }
+    paint(ctx, w, h) {
+        const s = Lab.stat, c = Lab.cur;
+        if (!c) return;
+        const lines = this.textLines();
         ctx.fillStyle = "rgba(10, 10, 16, 0.72)";
         ctx.fillRect(0, 0, w, 14 + lines.length * 18, 10);
         UI.setFont(ctx, { fontSize: 12, fontFamily: UI.theme.fontFamilyMono });
@@ -134,6 +148,9 @@ function startLab() {
         tabs.add(b);
         return b;
     });
+    // --size=WxH resizes the window (tests)
+    const size = process.argv.find((a) => a.startsWith("--size="));
+    if (size) { const [sw, sh] = size.slice(7).split("x").map(Number); if (sw > 0 && sh > 0) setTimeout(() => window.setSize(sw, sh), 1200); }
     const want = process.argv.find((a) => a.startsWith("--scene="));
     selectScene((want && Lab.scenes.find((s) => s.id == want.split("=")[1])) || Lab.scenes[0]);
     if (process.argv.indexOf("--manual") != -1) Lab.auto = false, Lab.autoSwitch.checked = false;
@@ -179,7 +196,7 @@ function startLab() {
         if (sc.render && Lab.view.w) { const r0 = Date.now(); sc.render(dt); st.accR += Date.now() - r0; }
         Lab.audioState = Object.assign({ scene: sc.id, motion: 0 }, sc.audio ? sc.audio() : {});
         Lab.view.requestPaint();
-        Lab.statsView && Lab.statsView.requestPaint();
+        if (Lab.statsView) { Lab.statsView.fitToText(); Lab.statsView.requestPaint(); }
     };
     requestAnimationFrame(loop);
 }

@@ -483,7 +483,7 @@ void main() {
         st.w = w; st.h = h;
         st.canvas.width = w; st.canvas.height = h;
         makeTargets(st.gl, w, h);
-        build();
+        if (!st.ready) build();      // a resize keeps the scene
         st.ready = true;
     }
 

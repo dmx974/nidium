@@ -5,7 +5,7 @@
  *     over a limit, so a charge that blows a column out lets the slabs above fall, and the fall breaks the rest
  *   - a charge breaks the welds around it and pushes the pieces away; the wrecking ball is a chain of capsules on ball joints
  *   - drawing: instanced boxes, the shadow map and the 4x multisampled scene of the stunt scene
- *   - dust and fire: GPU particles, the CPU only writes where and when each one is born (a ring of 32768); the vertex
+ *   - dust and fire: GPU particles, the CPU only writes where and when each one is born (a ring of 65536); the vertex
  *     shader computes the position from the age, so no particle is ever updated
  *   - the replay: the last 5 s of the simulation are recorded (the pose of the bodies that moved, once for the sleeping
  *     ones) and played again slowly, with the dust, from the same ring
@@ -22,11 +22,11 @@
     const COLS_I = [2, 6, 11, 15], COLS_K = [2, 5, 7];
     const G = 9.81 * DT;
     // Slots of instances: 0 slabs, 1 columns, 2 props (charges, the crane), 3 the ball, 4 the links of the chain
-    const SLOTS = [1100, 300, 16, 4, 12];
-    const NP = 32768, REC = 300, MAXREC = 1500;
+    const SLOTS = [1100, 300, 16, 4, 12, 400];
+    const NP = 65536, REC = 300, MAXREC = 1500;
     const STAT = process.argv.indexOf("--statdemo") != -1;
     const st = { w: 0, h: 0, canvas: null, gl: null, ready: false, t: 0, steps: 0, cycle: 0, tick: 0, down: null, moved: 0, yawOff: 0, pitchOff: 0, yaw: 0.65, pp: false, phase: 0, lastEv: -1, evFrame: 0, collapsed: false, still: 0, lastCharge: -9, replay: null, rate: 1 };
-    let world = null, slabs = [], cols = [], charges = [], props = [], links = [], ball = null, roof = null, roofY0 = 0, totalMass = 0;
+    let world = null, slabs = [], cols = [], panels = [], charges = [], props = [], links = [], ball = null, roof = null, roofY0 = 0, totalMass = 0;
     let prog, shadowProg, skyProg, postProg, dustProg, fbo, shadowTex, skyVAO, vaos = [], insts = [], arrs = [], counts = new Int32Array(SLOTS.length), target = null, groundVAO = null;
     let pending = false, owed = 0, viewProj = null, eye = [0, 10, 50], tgtP = [0, 8, 0], fov = 0.8, ring = null, dustBuf = null, gpuMs = 0, queries = [];
     // Dust: a ring of births, the part not uploaded yet is between dirtyA and head
@@ -88,8 +88,20 @@ void main() {
         // props: charges blink, the crane is yellow steel
         spec = 0.4; shin = 40.0;
         if (v_col.r > 0.9 && v_col.g < 0.4) emit = 1.0;
-    } else {
+    } else if (u_mode < 4.5) {
         spec = 0.9; rim = 0.4; shin = 60.0;          // steel
+    } else {
+        // glass: a dark pane reflecting the sky, in a frame with a transom
+        vec2 uv = v_uv;
+        float e = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+        vec3 vw = normalize(u_eye - v_pos);
+        float fr = pow(1.0 - max(dot(n, vw), 0.0), 2.0);
+        vec3 refl = mix(vec3(0.30, 0.34, 0.5), vec3(1.0, 0.62, 0.4), clamp(reflect(-vw, n).y * 1.5 + 0.3, 0.0, 1.0));
+        col = mix(vec3(0.04, 0.09, 0.13), refl, 0.25 + 0.6 * fr);
+        float frame = max(1.0 - smoothstep(0.0, 0.05, e), 1.0 - smoothstep(0.0, 0.012, abs(uv.y - 0.62)));
+        frame = max(frame, 1.0 - smoothstep(0.0, 0.012, abs(uv.x - 0.5)));
+        col = mix(col, vec3(0.12, 0.13, 0.15), frame * (abs(n.y) < 0.5 ? 1.0 : 0.0));
+        spec = 1.0; shin = 90.0;
     }
     float sh = shadowAt(n);
     float diff = max(dot(n, u_light), 0.0);
@@ -131,34 +143,83 @@ void main() {
     col += (g - 0.5) * 0.02;
     o = vec4(col, 1.0);
 }`;
+    // The births are in a vertex buffer (position + birth time, velocity + life); the sign of the life says fire (negative),
+    // and a life over 50 says glass (life - 100): the position, the size and the opacity are computed from the age
     const DUST_VS = `#version 300 es
 layout(location = 0) in vec4 a_a; layout(location = 1) in vec4 a_b;
-uniform mat4 u_vp; uniform float u_time; uniform float u_scale;
-out float v_a; out float v_age; out float v_fire; out float v_h;
+uniform mat4 u_vp; uniform mat4 u_lvp; uniform float u_time; uniform float u_scale;
+out float v_a; out float v_age; out float v_kind; out float v_h; out vec4 v_ls; out float v_seed;
 void main() {
     float life = abs(a_b.w), age = u_time - a_a.w;
-    if (age < 0.0 || age > life) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; v_a = 0.0; v_age = 0.0; v_fire = 0.0; v_h = 0.0; return; }
-    bool fire = a_b.w < 0.0;
-    float k = fire ? 3.0 : 1.3;
-    vec3 p = a_a.xyz + a_b.xyz * (1.0 - exp(-k * age)) / k + vec3(0.0, (fire ? 2.0 : 0.5) * age, 0.0);
-    float t = age / life, rnd = fract(a_a.w * 91.7 + a_a.x * 3.1);
-    float size = fire ? 0.5 + 1.6 * t : (0.8 + 0.9 * rnd) * (1.0 + 3.2 * sqrt(t));
+    float kind = life > 50.0 ? 2.0 : (a_b.w < 0.0 ? 1.0 : 0.0);
+    if (kind == 2.0) life -= 100.0;
+    v_kind = kind;
+    if (age < 0.0 || age > life) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; v_a = 0.0; v_age = 0.0; v_h = 0.0; v_ls = vec4(0.0); v_seed = 0.0; return; }
+    float rnd = fract(a_a.w * 91.7 + a_a.x * 3.1 + a_a.z * 7.3), t = age / life;
+    vec3 p;
+    float size;
+    if (kind == 2.0) {
+        // glass: ballistic, bounces once on the ground
+        p = a_a.xyz + a_b.xyz * age + vec3(0.0, -4.9 * age * age, 0.0);
+        if (p.y < 0.03) p.y = 0.03 + (0.03 - p.y) * 0.3;
+        size = 0.04 + 0.05 * rnd;
+        v_a = 0.8 * (1.0 - smoothstep(0.6, 1.0, t));
+    } else if (kind == 1.0) {
+        p = a_a.xyz + a_b.xyz * (1.0 - exp(-3.0 * age)) / 3.0 + vec3(0.0, 2.0 * age, 0.0);
+        size = 0.5 + 1.6 * t;
+        v_a = (1.0 - t) * 0.9;
+    } else {
+        // dust: thrown out, slowed by the air, then a billow that rises, swirls a little and spreads
+        float k = 1.3;
+        p = a_a.xyz + a_b.xyz * (1.0 - exp(-k * age)) / k;
+        float rise = 0.35 * age + 0.22 * age * age * smoothstep(0.0, 3.0, age);
+        p.y += min(rise, 7.0);
+        p.xz += vec2(sin(age * 0.9 + rnd * 6.28), cos(age * 0.7 + rnd * 9.0)) * 0.5 * sqrt(age);
+        size = (0.7 + 0.9 * rnd) * (1.0 + 3.4 * sqrt(t));
+        // thin as it spreads: the opacity falls as the cloud grows
+        v_a = min(age * 6.0, 1.0) * (1.0 - t) * 0.3 / (1.0 + 2.2 * t);
+    }
     vec4 c = u_vp * vec4(p, 1.0);
     gl_Position = c;
-    gl_PointSize = clamp(size * u_scale / max(c.w, 0.1), 1.0, 110.0);
-    v_a = fire ? (1.0 - t) * 0.9 : min(age * 8.0, 1.0) * (1.0 - t) * 0.42;
-    v_age = t; v_fire = fire ? 1.0 : 0.0; v_h = p.y;
+    gl_PointSize = clamp(size * u_scale / max(c.w, 0.1), kind == 2.0 ? 1.5 : 1.0, 110.0);
+    v_age = t; v_h = p.y; v_ls = u_lvp * vec4(p, 1.0); v_seed = rnd;
 }`;
     const DUST_FS = `#version 300 es
-precision highp float; in float v_a; in float v_age; in float v_fire; in float v_h; out vec4 o;
+precision highp float; precision highp sampler2DShadow;
+in float v_a; in float v_age; in float v_kind; in float v_h; in vec4 v_ls; in float v_seed; out vec4 o;
+uniform sampler2DShadow u_shadow; uniform vec3 u_ldir; uniform float u_time;
+float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }
 void main() {
     vec2 d = gl_PointCoord * 2.0 - 1.0;
     float r2 = dot(d, d);
-    if (r2 > 1.0) discard;
-    float s = 1.0 - r2; s *= s;
-    vec3 dustc = mix(vec3(0.62, 0.56, 0.5), vec3(0.4, 0.37, 0.36), v_age) * (0.8 + 0.25 * clamp(v_h / 20.0, 0.0, 1.0));
-    vec3 firec = mix(vec3(1.0, 0.8, 0.35), vec3(0.45, 0.12, 0.06), v_age);
-    o = vec4(mix(dustc, firec, v_fire), v_a * s);
+    if (v_kind > 1.5) {
+        // a shard of glass: a glint
+        if (r2 > 1.0) discard;
+        float tw = 0.55 + 0.45 * sin(u_time * 30.0 + v_seed * 60.0);
+        o = vec4(mix(vec3(0.35, 0.55, 0.75), vec3(0.9, 0.97, 1.0), tw), v_a);
+        return;
+    }
+    // A lumpy edge: the sprite is a blob, not a disc
+    float nz = vn(gl_PointCoord * 4.0 + v_seed * 17.0) * 0.6 + vn(gl_PointCoord * 9.0 - v_seed * 5.0) * 0.4;
+    float edge = 0.72 + 0.28 * nz;
+    if (r2 > edge * edge) discard;
+    float s = 1.0 - r2 / (edge * edge); s *= s;
+    if (v_kind > 0.5) {
+        vec3 firec = mix(vec3(1.0, 0.8, 0.35), vec3(0.45, 0.12, 0.06), v_age);
+        o = vec4(firec, v_a * s);
+        return;
+    }
+    // Lit as a ball: a normal from the sprite, the sun in the view space, wrapped; the shadow map says whether the sun reaches it
+    vec3 n = vec3(d.x, -d.y, sqrt(max(1.0 - r2, 0.0)));
+    float wrap = clamp(dot(n, u_ldir) * 0.5 + 0.55, 0.0, 1.0);
+    vec3 p = v_ls.xyz * 0.5 + 0.5;
+    float sh = 1.0;
+    if (p.x > 0.0 && p.x < 1.0 && p.y > 0.0 && p.y < 1.0 && p.z < 1.0) sh = texture(u_shadow, vec3(p.xy, p.z - 0.002));
+    float lit = wrap * mix(0.35, 1.0, sh);
+    vec3 dark = vec3(0.26, 0.25, 0.31), sun = vec3(0.98, 0.84, 0.66);
+    vec3 col = mix(dark, sun, lit) * mix(vec3(0.82, 0.78, 0.74), vec3(0.6, 0.58, 0.58), v_age);
+    o = vec4(col, v_a * (0.35 + 0.65 * s) * (0.75 + 0.5 * nz));
 }`;
 
     /* ----------------------------------------------------------------------- meshes */
@@ -189,7 +250,7 @@ void main() {
         world = new World3();
         world.iterations = 10; world.cascade = false; world.sleepEps = 0.25;
         world.onBreak = onBreak; world.onImpact = onImpact;
-        slabs = []; cols = []; charges = []; props = []; links = []; ball = null; st.t = 0; st.steps = 0; st.collapsed = false; st.still = 0; st.phase = 0; st.lastCharge = -9; st.fired = false; st.flash = 0;
+        slabs = []; cols = []; panels = []; charges = []; props = []; links = []; ball = null; st.t = 0; st.steps = 0; st.collapsed = false; st.still = 0; st.phase = 0; st.lastCharge = -9; st.fired = false; st.flash = 0;
         pending = false; owed = 0; st.replay = null;
         dust.head = 0; dust.total = 0; dust.up = 0; dust.a.fill(0);
         const ph = (H - TH) / PIECES;
@@ -202,6 +263,15 @@ void main() {
                 row[i].push(b);
             } }
             slabs.push(row);
+        }
+        // The curtain wall: a pane hangs under each slab piece of the edge, and follows it
+        for (let f = 0; f < FLOORS; f++) for (let i = 0; i < FX; i++) for (let k = 0; k < FZ; k++) {
+            const sides = [];
+            if (i == 0) sides.push([-1, 0]); if (i == FX - 1) sides.push([1, 0]); if (k == 0) sides.push([0, -1]); if (k == FZ - 1) sides.push([0, 1]);
+            for (const [dx, dz] of sides) {
+                const par = slabs[f][i][k];
+                panels.push({ par, ox: dx * (SC / 2 - 0.05), oy: -H / 2, oz: dz * (SC / 2 - 0.05), hx: dx ? 0.03 : SC / 2 - 0.05, hy: (H - TH) / 2 - 0.03, hz: dz ? 0.03 : SC / 2 - 0.05, dead: -1, x0: sx(i), y0: (f + 1) * H - TH / 2, z0: sz(k) });
+            }
         }
         for (let f = 0; f < FLOORS; f++) for (const ci of COLS_I) for (const ck of COLS_K) {
             const col = [];
@@ -288,9 +358,55 @@ void main() {
         // Fire and a first cloud
         for (let i = 0; i < 60; i++) { const a = Math.random() * 6.28, e = Math.random() * 2 - 0.6, sp = 2 + Math.random() * 7; spawn(x, y, z, Math.cos(a) * Math.cos(e) * sp, Math.sin(e) * sp + 1, Math.sin(a) * Math.cos(e) * sp, -(0.5 + Math.random() * 0.5)); }
         for (let i = 0; i < 140; i++) { const a = Math.random() * 6.28, e = Math.random() * 2 - 0.5, sp = 1 + Math.random() * 6; spawn(x, y, z, Math.cos(a) * Math.cos(e) * sp, Math.sin(e) * sp, Math.sin(a) * Math.cos(e) * sp, 3 + Math.random() * 4); }
+        for (const p of panels) { if (p.dead >= 0) continue; const o = p.par.i * ST; const dx = world.B[o] - x, dy = world.B[o + 1] - y, dz = world.B[o + 2] - z; if (dx * dx + dy * dy + dz * dz < 64) shatter(p, 4); }
         st.flash = 1;
         const p = project(x, y, z);
         Lab.emit("charge", { x: p[0], y: p[1], phase: "fired", power: 1 });
+    }
+
+    // A pane breaks into shards (particles, not bodies) that fly out along its normal and fall
+    function shatter(p, speed) {
+        if (p.dead >= 0 || st.replay) return;
+        p.dead = st.t;
+        const B = world.B, o = p.par.i * ST, qx = B[o + QX], qy = B[o + QY], qz = B[o + QZ], qw = B[o + QW];
+        const c = rotate(qx, qy, qz, qw, p.ox, p.oy, p.oz), x = B[o] + c[0], y = B[o + 1] + c[1], z = B[o + 2] + c[2];
+        const nx = p.hx < 0.1 ? Math.sign(p.ox) : 0, nz = p.hz < 0.1 ? Math.sign(p.oz) : 0, sp = 1.5 + Math.min(6, speed || 0);
+        for (let i = 0; i < 12; i++) {
+            const u = (Math.random() * 2 - 1), v = (Math.random() * 2 - 1);
+            spawn(x + (nz ? u * p.hx : 0), y + v * p.hy, z + (nx ? u * p.hz : 0), nx * sp * (0.4 + Math.random()) + (Math.random() - 0.5) * 2, Math.random() * 2.5, nz * sp * (0.4 + Math.random()) + (Math.random() - 0.5) * 2, 102 + Math.random() * 2);
+        }
+        if (st.glassEv < 3) { st.glassEv++; const q = project(x, y, z); Lab.emit("break", { x: q[0], y: q[1], speed: 300 + Math.min(1200, (speed || 0) * 120), size: 0.2, material: "glass" }); }
+    }
+    function rotate(qx, qy, qz, qw, x, y, z) {
+        const tx = 2 * (qy * z - qz * y), ty = 2 * (qz * x - qx * z), tz = 2 * (qx * y - qy * x);
+        return [x + qw * tx + qy * tz - qz * ty, y + qw * ty + qz * tx - qx * tz, z + qw * tz + qx * ty - qy * tx];
+    }
+    // The panes of this frame, from the pose of their slab piece (live, or interpolated in the replay)
+    function fillPanes(rp) {
+        const B = world.B, a = rp ? rp.f - Math.floor(rp.f) : 0, GL = [0.9, 0.95, 1];
+        for (const p of panels) {
+            if (rp ? (p.dead >= 0 && rp.clock >= p.dead) : p.dead >= 0) continue;
+            const i = p.par.i, o = i * ST;
+            let x, y, z, qx, qy, qz, qw;
+            if (!rp) { x = B[o]; y = B[o + 1]; z = B[o + 2]; qx = B[o + QX]; qy = B[o + QY]; qz = B[o + QZ]; qw = B[o + QW]; }
+            else {
+                const q = 7 * i, p0 = rp.p0, p1 = rp.p1, sg = (p0[q + 3] * p1[q + 3] + p0[q + 4] * p1[q + 4] + p0[q + 5] * p1[q + 5] + p0[q + 6] * p1[q + 6]) < 0 ? -1 : 1;
+                x = p0[q] + (p1[q] - p0[q]) * a; y = p0[q + 1] + (p1[q + 1] - p0[q + 1]) * a; z = p0[q + 2] + (p1[q + 2] - p0[q + 2]) * a;
+                qx = p0[q + 3] + (sg * p1[q + 3] - p0[q + 3]) * a; qy = p0[q + 4] + (sg * p1[q + 4] - p0[q + 4]) * a; qz = p0[q + 5] + (sg * p1[q + 5] - p0[q + 5]) * a; qw = p0[q + 6] + (sg * p1[q + 6] - p0[q + 6]) * a;
+                const l = 1 / Math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw); qx *= l; qy *= l; qz *= l; qw *= l;
+            }
+            const c = rotate(qx, qy, qz, qw, p.ox, p.oy, p.oz);
+            putQ(5, x + c[0], y + c[1], z + c[2], qx, qy, qz, qw, p.hx, p.hy, p.hz, GL);
+        }
+    }
+    // Panes whose slab moved shatter; a blast shatters the ones near it
+    function checkPanes() {
+        const B = world.B;
+        for (const p of panels) {
+            if (p.dead >= 0) continue;
+            const o = p.par.i * ST, dx = B[o] - p.x0, dy = B[o + 1] - p.y0, dz = B[o + 2] - p.z0, d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 > 0.012) shatter(p, Math.sqrt(B[o + VX] * B[o + VX] + B[o + VY] * B[o + VY] + B[o + VZ] * B[o + VZ]));
+        }
     }
 
     /* ----------------------------------------------------------------------- dust */
@@ -301,8 +417,9 @@ void main() {
         dust.head = (dust.head + 1) % NP; dust.total++;
     }
     function onBreak(a, b, x, y, z, load) {
+        if (!st.glassEv) st.glassEv = 0;
         const k = Math.min(1, load / 4000);
-        for (let i = 0; i < 3; i++) spawn(x + Math.random() * 0.3 - 0.15, y, z + Math.random() * 0.3 - 0.15, Math.random() * 3 - 1.5, Math.random() * 2, Math.random() * 3 - 1.5, 2.5 + Math.random() * 3 + k * 2);
+        for (let i = 0; i < 2; i++) spawn(x + Math.random() * 0.3 - 0.15, y, z + Math.random() * 0.3 - 0.15, Math.random() * 3 - 1.5, Math.random() * 2, Math.random() * 3 - 1.5, 3 + Math.random() * 4 + k * 2);
         if (st.evFrame < 5) {
             st.evFrame++;
             const p = project(x, y, z);
@@ -314,7 +431,7 @@ void main() {
         if (st.dustBudget <= 0) return;
         const n = Math.min(8, 2 + (speed | 0) / 3);
         st.dustBudget -= n;
-        for (let i = 0; i < n; i++) spawn(x, y + 0.1, z, Math.random() * 4 - 2, Math.random() * 3 + 0.5, Math.random() * 4 - 2, 3 + Math.random() * 4);
+        for (let i = 0; i < n; i++) spawn(x + Math.random() - 0.5, y + 0.1, z + Math.random() - 0.5, Math.random() * 5 - 2.5, Math.random() * 1.5 + 0.3, Math.random() * 5 - 2.5, 4 + Math.random() * 5);
         if (speed > 6 && st.t - st.lastEv > 0.05) {
             st.lastEv = st.t;
             const p = project(x, y, z), ball_ = a === ball || b === ball;
@@ -464,8 +581,8 @@ void main() {
             shadowProg = program(gl, SVS, SFS, ["u_lvp", "u_cap"], "shadow");
             skyProg = program(gl, SKY_VS, SKY_FS, ["u_fwd", "u_right", "u_up", "u_scale"], "sky");
             postProg = program(gl, POST_VS, POST_FS, ["u_tex", "u_flash", "u_time", "u_replay"], "post");
-            dustProg = program(gl, DUST_VS, DUST_FS, ["u_vp", "u_time", "u_scale"], "dust");
-            const meshes = [cubeMesh(), cubeMesh(), cubeMesh(), sphereMesh(20), capsuleMesh(12)];
+            dustProg = program(gl, DUST_VS, DUST_FS, ["u_vp", "u_lvp", "u_time", "u_scale", "u_shadow", "u_ldir"], "dust");
+            const meshes = [cubeMesh(), cubeMesh(), cubeMesh(), sphereMesh(20), capsuleMesh(12), cubeMesh()];
             for (let i = 0; i < SLOTS.length; i++) {
                 arrs[i] = new Float32Array(13 * SLOTS[i]);
                 const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, arrs[i].byteLength, gl.DYNAMIC_DRAW);
@@ -503,8 +620,14 @@ void main() {
         st.w = w; st.h = h;
         st.canvas.width = w; st.canvas.height = h;
         makeTargets(st.gl, w, h);
-        build();
+        if (!st.ready) build();      // a resize keeps the scene
         st.ready = true;
+    }
+    function putQ(slot, x, y, z, qx, qy, qz, qw, hx, hy, hz, c) {
+        const k = 13 * counts[slot], a = arrs[slot];
+        if (k + 13 > a.length) return;
+        a[k] = x; a[k + 1] = y; a[k + 2] = z; a[k + 3] = qx; a[k + 4] = qy; a[k + 5] = qz; a[k + 6] = qw; a[k + 7] = hx; a[k + 8] = hy; a[k + 9] = hz; a[k + 10] = c[0]; a[k + 11] = c[1]; a[k + 12] = c[2];
+        counts[slot]++;
     }
     function put(slot, x, y, z, hx, hy, hz, c) {
         const k = 13 * counts[slot], a = arrs[slot];
@@ -530,6 +653,7 @@ void main() {
         if (live) world.fillSlots(arrs, counts); else fillReplay();
         // Props and charges (the charges blink)
         const blink = 0.5 + 0.5 * Math.sin(st.t * 16);
+        fillPanes(rp);
         for (const p of props) put(2, p.x, p.y, p.z, p.hx, p.hy, p.hz, p.c);
         for (const c of charges) if (!c.done) put(2, c.x, c.y, c.z, 0.2, 0.12, 0.2, [1, 0.12 + 0.2 * blink, 0.1]);
         for (let i = 0; i < SLOTS.length; i++) if (counts[i]) { gl.bindBuffer(gl.ARRAY_BUFFER, insts[i]); gl.bufferSubData(gl.ARRAY_BUFFER, 0, arrs[i].subarray(0, 13 * counts[i])); }
@@ -564,7 +688,7 @@ void main() {
             for (let i = 0; i < SLOTS.length; i++) {
                 if (!counts[i]) continue;
                 if (shadow) gl.uniform1f(shadowProg.u.u_cap, i == 4 ? 1 : 0);
-                else { gl.uniform1f(prog.u.u_cap, i == 4 ? 1 : 0); gl.uniform1f(prog.u.u_mode, [0, 0, 2, 3, 3][i]); }
+                else { gl.uniform1f(prog.u.u_cap, i == 4 ? 1 : 0); gl.uniform1f(prog.u.u_mode, [0, 0, 2, 3, 3, 5][i]); }
                 gl.bindVertexArray(vaos[i].vao); gl.drawElementsInstanced(gl.TRIANGLES, vaos[i].n, gl.UNSIGNED_SHORT, 0, counts[i]);
             }
         };
@@ -606,6 +730,9 @@ void main() {
         gl.uniformMatrix4fv(dustProg.u.u_vp, false, viewProj);
         gl.uniform1f(dustProg.u.u_time, rp ? (rp.clock || 0) : st.t);
         gl.uniform1f(dustProg.u.u_scale, h / (2 * th));
+        gl.uniformMatrix4fv(dustProg.u.u_lvp, false, lightVP);
+        gl.uniform3f(dustProg.u.u_ldir, L[0] * rt[0] + L[1] * rt[1] + L[2] * rt[2], L[0] * up[0] + L[1] * up[1] + L[2] * up[2], -(L[0] * f[0] + L[1] * f[1] + L[2] * f[2]));
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, shadowTex); gl.uniform1i(dustProg.u.u_shadow, 0);
         gl.depthMask(false); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         gl.bindVertexArray(dustBuf.vao); gl.drawArrays(gl.POINTS, 0, Math.min(NP, dust.total));
         gl.disable(gl.BLEND); gl.depthMask(true);
@@ -636,6 +763,7 @@ void main() {
     function afterStep() {
         st.t += DT; st.steps++;
         recFrame();
+        if ((st.steps & 1) == 0) checkPanes();
         // Charges that go off
         for (const c of charges) if (!c.done && c.fire >= 0 && st.t >= c.fire) { c.done = true; blast(c.x, c.y, c.z, 1.7, 15); }
         // The collapse: the roof has dropped
@@ -677,7 +805,7 @@ void main() {
         if (!st.ready) return;
         if (st.tick == 0 && st.cycle == 0 && CYCLE0) st.cycle = CYCLE0;
         if (CLICK.length == 3 && !st.clicked && st.t > CLICK[2]) { st.clicked = true; st.down = { x: CLICK[0], y: CLICK[1] }; st.moved = 0; scene.up(); }
-        st.tick++; st.evFrame = 0; st.dustBudget = 140;
+        st.tick++; st.evFrame = 0; st.glassEv = 0; st.dustBudget = 140;
         if (st.replay) return;
         owed = Math.min(owed + dt, 0.1);
         const t0 = performance.now();
