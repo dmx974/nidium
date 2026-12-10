@@ -1,0 +1,18 @@
+<!-- hello.nml: a text in a window. -->
+<application>
+    <meta>
+        <title>Hello</title>
+        <viewport>320x160</viewport>
+    </meta>
+    <nss>
+        /* The page fills the window; its children are centered on both axes */
+        page: { flexDirection: "column", justifyContent: "center", alignItems: "center", backgroundColor: "#ffffff" },
+        /* A span needs a width: the text is centered inside it */
+        text: { width: 300, height: 40, lineHeight: 40, textAlign: "center", fontSize: 28, color: "#111111" }
+    </nss>
+    <layout>
+        <view class="page">
+            <span class="text">Hello, nidium</span>
+        </view>
+    </layout>
+</application>

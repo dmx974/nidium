@@ -1,0 +1,26 @@
+<!-- hello-canvas.nml: drawing on a 2D canvas. -->
+<application>
+    <meta>
+        <title>Hello canvas</title>
+        <viewport>320x240</viewport>
+    </meta>
+    <layout></layout>
+    <script>
+        // Canvases made by a script are added once the window is ready
+        window.on("ready", () => {
+            // A canvas of 300x200 pixels, added above the layout
+            const canvas = new Canvas(300, 200);
+            document.canvas.add(canvas);
+            canvas.left = 10; canvas.top = 0;
+
+            // The 2D API: the same calls as in a browser
+            const ctx = canvas.getContext("2d");
+            ctx.fillStyle = "#1e293b"; ctx.fillRect(0, 0, 300, 200);   // background
+            ctx.fillStyle = "#38bdf8"; ctx.fillRect(20, 20, 100, 60);  // a filled rectangle
+            ctx.beginPath(); ctx.arc(220, 80, 40, 0, Math.PI * 2);     // a circle path
+            ctx.fillStyle = "#f472b6"; ctx.fill();
+            ctx.fillStyle = "#f8fafc"; ctx.font = "18px sans-serif";
+            ctx.fillText("Hello, canvas", 20, 150);                    // text
+        });
+    </script>
+</application>

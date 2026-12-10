@@ -117,6 +117,7 @@ if (args["file"]) {
             'Reactive.js',
             'UIKit.js',
             'Mouse.js',
+            'Template.js',
             'DB.js', // Only for frontend, because server does not support "cache://"
         ]);
     }

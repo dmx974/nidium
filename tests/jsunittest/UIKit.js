@@ -1168,4 +1168,187 @@ Tests.registerAsync("UIKit chart hover over the plot shows the hovered index", f
     });
 }, 5000);
 
+// Sortable, kanban, node editor, markdown, code block, chat
+
+Tests.registerAsync("UIKit sortable reorders on a simulated drag", function(next) {
+    overlayRoot(function(container) {
+        var sortable = Elements.Create("ui-sortable", { axis: "y", spacing: 8 });
+        sortable.style.width = 200;
+        sortable.style.height = 150;
+        var items = [];
+        for (var i = 0; i < 3; i++) {
+            var item = Elements.Create("section", {});
+            item.style.width = 200;
+            item.style.height = 30;
+            sortable.add(item);
+            items.push(item);
+        }
+        container.add(sortable);
+        var detail = null;
+        sortable.on("reorder", function(e) { detail = e; });
+        var finish = function() {
+            container.removeFromParent();
+            next();
+        };
+        setTimeout(function() {
+            try {
+                var b = UI.bounds(items[0]);
+                var x = b.left + 100, y0 = b.top + 15;
+                window.simulateMouse("down", x, y0);
+                setTimeout(function() { window.simulateMouse("move", x, y0 + 30); }, 50);
+                setTimeout(function() { window.simulateMouse("move", x, y0 + 70); }, 100);
+                setTimeout(function() { window.simulateMouse("move", x, y0 + 110); }, 150);
+                setTimeout(function() {
+                    window.simulateMouse("up", x, y0 + 110);
+                    setTimeout(function() {
+                        try {
+                            Assert(detail, "reorder fired");
+                            Assert.equal(detail.from, 0, "from");
+                            Assert.equal(detail.to, 2, "to");
+                            Assert.equal(sortable.getChildren().indexOf(items[0]), 2, "the item is last now");
+                        } finally {
+                            finish();
+                        }
+                    }, 400);
+                }, 200);
+            } catch (e) {
+                finish();
+                throw e;
+            }
+        }, 150);
+    });
+}, 5000);
+
+Tests.registerAsync("UIKit kanban columns and data return the same cards", function(next) {
+    var columns = [
+        { title: "To do", cards: [{ title: "A" }, { title: "B" }] },
+        { title: "Done", cards: [{ title: "C" }] }
+    ];
+    overlayRoot(function(container) {
+        var board = Elements.Create("ui-kanban", {});
+        container.add(board);
+        var finish = function() {
+            container.removeFromParent();
+            next();
+        };
+        try {
+            board.columns = columns;
+            var data = board.data();
+            Assert.equal(data.length, 2, "two columns");
+            Assert.equal(data[0].title, "To do", "first column title");
+            Assert.equal(data[0].cards.map(function(c) { return c.title; }).join(","), "A,B", "first column cards");
+            Assert.equal(data[1].cards.map(function(c) { return c.title; }).join(","), "C", "second column cards");
+        } finally {
+            finish();
+        }
+    });
+}, 3000);
+
+Tests.registerAsync("UIKit node editor connects two nodes and zooms with ctrl + wheel", function(next) {
+    overlayRoot(function(container) {
+        var ed = Elements.Create("ui-node-editor", {});
+        ed.style.width = 280;
+        ed.style.height = 180;
+        container.add(ed);
+        var finish = function() {
+            window.emit("keyup", { keyCode: 17, ctrlKey: false });
+            container.removeFromParent();
+            next();
+        };
+        setTimeout(function() {
+            try {
+                ed.addNode({ id: "a", title: "A", outputs: ["out"] });
+                ed.addNode({ id: "b", title: "B", inputs: ["in"] });
+                ed.connect("a", 0, "b", 0);
+                Assert.equal(ed.wires.length, 1, "one wire between the two nodes");
+
+                var b = UI.bounds(ed);
+                var zoom = ed.view.zoom;
+                window.emit("keydown", { keyCode: 17, ctrlKey: true });
+                window.simulateMouse("wheel", b.left + b.width / 2, b.top + b.height / 2, 0, 300);
+                setTimeout(function() {
+                    try {
+                        Assert(ed.view.zoom < zoom, "ctrl + wheel down zooms out : " + ed.view.zoom);
+                    } finally {
+                        finish();
+                    }
+                }, 600);
+            } catch (e) {
+                finish();
+                throw e;
+            }
+        }, 150);
+    });
+}, 5000);
+
+Tests.registerAsync("UIKit markdown makes a code block child", function(next) {
+    overlayRoot(function(container) {
+        var md = Elements.Create("ui-markdown", {
+            source: "# Title\n\n- one\n- two\n\n```js\nconst a = 1\n```"
+        });
+        container.add(md);
+        setTimeout(function() {
+            try {
+                var kids = md.getChildren();
+                var hasCode = kids.some(function(k) { return k instanceof UI.CodeBlock; });
+                Assert(hasCode, "a code block child for the fenced block (" + kids.length + " children)");
+                Assert(kids.length >= 3, "a heading, a list and the code block : " + kids.length);
+            } finally {
+                container.removeFromParent();
+                next();
+            }
+        }, 150);
+    });
+}, 3000);
+
+Tests.registerAsync("UIKit code block highlight gives the keyword", function(next) {
+    var lines = UI.highlight("const a = 1", "js");
+    try {
+        Assert.equal(lines.length, 1, "one line");
+        var tokens = lines[0];
+        Assert(tokens.length > 0, "tokens");
+        var kw = tokens.filter(function(t) { return t[0] == "keyword" && t[1] == "const"; });
+        Assert.equal(kw.length, 1, "const is a keyword");
+        var num = tokens.filter(function(t) { return t[0] == "number" && t[1] == "1"; });
+        Assert.equal(num.length, 1, "1 is a number");
+    } finally {
+        next();
+    }
+}, 2000);
+
+Tests.registerAsync("UIKit chat addMessage three times stays at the bottom", function(next) {
+    overlayRoot(function(container) {
+        var chat = Elements.Create("ui-chat", { me: "me" });
+        chat.style.width = 280;
+        chat.style.height = 150;
+        container.add(chat);
+        var finish = function() {
+            container.removeFromParent();
+            next();
+        };
+        setTimeout(function() {
+            try {
+                var long = new Array(12).join("word ");
+                chat.addMessage({ author: "Ada", text: long });
+                chat.addMessage({ author: "me", text: long });
+                chat.addMessage({ author: "Ada", text: long });
+                Assert.equal(chat.messages.length, 3, "three messages");
+                setTimeout(function() {
+                    try {
+                        var sa = chat.scroll;
+                        Assert(sa.maxScroll > 0, "the content is taller than the view : " + sa.maxScroll);
+                        Assert(Math.abs(sa.scrollPosition - sa.maxScroll) < 2,
+                               "at the bottom : " + sa.scrollPosition + " / " + sa.maxScroll);
+                    } finally {
+                        finish();
+                    }
+                }, 900);
+            } catch (e) {
+                finish();
+                throw e;
+            }
+        }, 150);
+    });
+}, 5000);
+
 })();

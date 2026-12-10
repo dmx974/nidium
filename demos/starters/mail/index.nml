@@ -1,0 +1,315 @@
+<application>
+    <meta>
+        <title>Relay</title>
+        <viewport>1400x860</viewport>
+        <resizable>true</resizable>
+    </meta>
+    <assets>
+        <script src="relay.js"></script>
+    </assets>
+    <nss>
+        app: { flexDirection: "row", backgroundColor: "#09090b" },
+        side: { flexDirection: "column", width: 240, backgroundColor: "#0c0c0e", flexShrink: 0 },
+        shead: { flexDirection: "row", height: 60, alignItems: "center", paddingLeft: 20, flexShrink: 0 },
+        brand: { color: "#fafafa", fontSize: 20, fontFamily: "Roboto Medium", height: 28, lineHeight: 28, width: 150 },
+        composeRow: { flexDirection: "column", paddingLeft: 12, paddingRight: 12, paddingBottom: 14, flexShrink: 0 },
+        listPane: { flexDirection: "column", width: 430, flexShrink: 0 },
+        divider: { width: 1, flexShrink: 0, backgroundColor: "#1f1f23" },
+        lhead: { flexDirection: "row", height: 56, alignItems: "center", paddingLeft: 16, paddingRight: 12, gap: 8, flexShrink: 0 },
+        ltitle: { flexDirection: "row", height: 40, alignItems: "center", paddingLeft: 16, paddingRight: 12, gap: 6, flexShrink: 0 },
+        title: { color: "#fafafa", fontSize: 16, fontFamily: "Roboto Medium", height: 22, lineHeight: 22, width: 200 },
+        sub: { color: "#a1a1aa", fontSize: 12, height: 18, lineHeight: 18, width: 120 },
+        spacer: { flexGrow: 1, flexShrink: 1, flexBasis: 0, height: 10 },
+        grow: { flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        reading: { flexDirection: "column", flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        rhead: { flexDirection: "column", paddingLeft: 24, paddingRight: 16, paddingTop: 16, paddingBottom: 8, gap: 10, flexShrink: 0 },
+        subject: { color: "#fafafa", fontSize: 22, fontFamily: "Roboto Medium", height: 30, lineHeight: 30, width: 600 },
+        actions: { flexDirection: "row", gap: 8, alignItems: "center", height: 36 },
+        empty: { flexDirection: "column", flexGrow: 1, alignItems: "center", justifyContent: "center" },
+        emptyText: { color: "#71717a", fontSize: 14, height: 20, lineHeight: 20, width: 300, textAlign: "center" },
+        compose: { flexDirection: "column", position: "absolute", width: 540, height: 480, left: 800, top: 380, backgroundColor: "#18181b", borderWidth: 1, borderColor: "#2e2e33", borderRadius: 12, overflow: "hidden", display: "none" },
+        chead: { flexDirection: "row", height: 44, alignItems: "center", paddingLeft: 16, paddingRight: 6, backgroundColor: "#27272a", flexShrink: 0 },
+        ctitle: { flexShrink: 0, color: "#fafafa", fontSize: 14, fontFamily: "Roboto Medium", height: 20, lineHeight: 20, width: 300 },
+        crow: { flexDirection: "row", alignItems: "center", paddingLeft: 12, paddingRight: 12, paddingTop: 6, paddingBottom: 6, gap: 8, flexShrink: 0, borderBottomWidth: 1, borderColor: "#2e2e33", minHeight: 44 },
+        clabel: { color: "#a1a1aa", fontSize: 13, height: 18, lineHeight: 18, width: 56 },
+        chips: { flexDirection: "row", gap: 6, alignItems: "center", flexShrink: 0 },
+        cbody: { flexDirection: "column", flexGrow: 1, flexShrink: 1, flexBasis: 0, padding: 12 },
+        cfoot: { flexDirection: "row", height: 56, alignItems: "center", paddingLeft: 12, paddingRight: 12, gap: 8, flexShrink: 0 }
+    </nss>
+    <layout>
+        <view class="app">
+            <section class="side">
+                <section class="shead">
+                    <span class="brand">Relay</span>
+                </section>
+                <section class="composeRow">
+                    <ui-button id="compose" icon="ion-edit">Compose</ui-button>
+                </section>
+                <ui-relay-nav id="nav"></ui-relay-nav>
+            </section>
+            <section class="listPane">
+                <section class="lhead">
+                    <ui-input id="search" placeholder="Search mail  ( / )" icon="ion-search" clearable="true"></ui-input>
+                </section>
+                <section class="ltitle">
+                    <ui-checkbox id="all"></ui-checkbox>
+                    <span id="ltitle" class="title">Inbox</span>
+                    <span id="lcount" class="sub"></span>
+                    <section class="spacer"></section>
+                    <section id="bulk" class="actions" style="width: 124, flexShrink: 0">
+                        <ui-button id="barchive" variant="ghost" size="icon" icon="ion-archive"></ui-button>
+                        <ui-button id="bdelete" variant="ghost" size="icon" icon="ion-trash-a"></ui-button>
+                        <ui-button id="bread" variant="ghost" size="icon" icon="ion-email"></ui-button>
+                    </section>
+                </section>
+                <ui-virtual-list id="list" class="grow" row-height="64"></ui-virtual-list>
+            </section>
+            <section class="divider"></section>
+            <section class="reading">
+                <section id="empty" class="empty">
+                    <span id="emptyText" class="emptyText">Select a conversation (j / k)</span>
+                </section>
+                <section id="pane" class="reading">
+                    <section class="rhead">
+                        <span id="subject" class="subject"></span>
+                        <section class="actions">
+                            <ui-button id="reply" icon="ion-reply" variant="outline" size="sm">Reply</ui-button>
+                            <ui-button id="forward" icon="ion-forward" variant="outline" size="sm">Forward</ui-button>
+                            <section class="spacer"></section>
+                            <ui-button id="archive" variant="ghost" size="icon" icon="ion-archive"></ui-button>
+                            <ui-button id="trash" variant="ghost" size="icon" icon="ion-trash-a"></ui-button>
+                            <ui-button id="star" variant="ghost" size="icon" icon="ion-ios-star-outline"></ui-button>
+                        </section>
+                    </section>
+                    <ui-scroll-area id="area" class="grow">
+                        <ui-relay-thread id="thread"></ui-relay-thread>
+                    </ui-scroll-area>
+                </section>
+            </section>
+            <section id="cwin" class="compose">
+                <section class="chead">
+                    <span id="ctitle" class="ctitle">New&nbsp;message</span>
+                    <section class="spacer"></section>
+                    <ui-button id="cmin" variant="ghost" size="icon" icon="ion-minus"></ui-button>
+                    <ui-button id="cclose" variant="ghost" size="icon" icon="ion-close"></ui-button>
+                </section>
+                <section id="cbodywrap" class="grow" style="flexDirection: 'column', backgroundColor: '#18181b'">
+                    <section class="crow">
+                        <span class="clabel">To</span>
+                        <section id="chips" class="chips"></section>
+                        <ui-input id="to" placeholder="name@mail.example"></ui-input>
+                    </section>
+                    <section class="crow">
+                        <span class="clabel">Subject</span>
+                        <ui-input id="csubject" placeholder="Subject"></ui-input>
+                    </section>
+                    <section class="cbody">
+                        <ui-textarea id="cbody" rows="10"></ui-textarea>
+                    </section>
+                    <section class="cfoot">
+                        <ui-button id="csend" icon="ion-ios-paperplane">Send</ui-button>
+                        <ui-button id="cdiscard" variant="ghost">Discard</ui-button>
+                    </section>
+                </section>
+            </section>
+        </view>
+    </layout>
+    <script>
+        const byId = (id) => document.getElementById(id);
+        const R = window.Relay, store = R.store;
+        const list = byId("list"), thread = byId("thread"), area = byId("area"), search = byId("search");
+        const nav = byId("nav"), cwin = byId("cwin"), toIn = byId("to"), chipsEl = byId("chips");
+        let lastIdx = -1, selecting = false;
+
+        R.bindList(list);
+
+        /* ---------------------------------------------- list and reading */
+
+        const current = () => R.msgs[store.current] || null;
+        const targets = () => (R.checked.size ? R.msgs.filter((m) => R.checked.has(m.id)) : (current() ? [current()] : []));
+
+        function openMessage(m) {
+            store.current = m ? m.id : -1;
+            if (m && m.unread) { m.unread = false; R.bump(); }
+            byId("empty").style.display = m ? "none" : "flex";
+            byId("pane").style.display = m ? "flex" : "none";
+            if (!m) return;
+            byId("subject").textContent = m.subject;
+            byId("star").icon = m.starred ? "ion-star" : "ion-ios-star-outline";
+            thread.setMessage(m);
+            area.scroller.to(0, false);
+        }
+
+        function fitScroll() {
+            setTimeout(() => { area.scroller.content = parseFloat(thread.style.height) || 100; }, 40);
+        }
+        thread.on("sized", fitScroll);
+
+        function refresh() {
+            const v = R.view();
+            const idx = current() ? v.indexOf(current()) : -1;
+            list.selected = idx;
+            list.count = v.length;
+            list.rebind();
+            const titles = { inbox: "Inbox", starred: "Starred", sent: "Sent", drafts: "Drafts", archive: "Archive", trash: "Trash" };
+            const lab = R.LABELS.find((l) => l.key == store.label);
+            byId("ltitle").textContent = lab ? lab.name : titles[store.folder];
+            byId("lcount").textContent = v.length + " conversations";
+            byId("bulk").style.display = R.checked.size ? "flex" : "none";
+            byId("all").checked = R.checked.size > 0 && R.checked.size >= Math.min(v.length, 50);
+            byId("lcount").textContent = R.checked.size ? R.checked.size + " selected" : v.length + " conversations";
+            if (store.current >= 0 && idx < 0 && lastIdx >= 0) {
+                /* The open conversation left the list: show its neighbour */
+                const n = Math.min(lastIdx, v.length - 1);
+                selecting = true;
+                openMessage(n >= 0 ? v[n] : null);
+                list.selected = n;
+                selecting = false;
+                if (n >= 0) list.scrollToIndex(n, false);
+            } else if (store.current < 0) {
+                byId("empty").style.display = "flex";
+                byId("pane").style.display = "none";
+            } else if (current()) {
+                byId("star").icon = current().starred ? "ion-star" : "ion-ios-star-outline";
+            }
+            nav.requestPaint();
+        }
+        watch(() => [store.rev, store.folder, store.label, store.query], refresh);
+
+        list.on("select", (e) => {
+            if (selecting) return;
+            lastIdx = e.index;
+            openMessage(R.view()[e.index]);
+        });
+        search.on("input", (e) => { store.query = search.value; });
+
+        const act = (fn) => () => { const idx = list.selected; if (idx >= 0) lastIdx = idx; fn(targets()); };
+        byId("archive").on("press", act((t) => R.archive(t)));
+        byId("trash").on("press", act((t) => R.remove(t)));
+        byId("barchive").on("press", act((t) => R.archive(t)));
+        byId("bdelete").on("press", act((t) => R.remove(t)));
+        byId("bread").on("press", () => R.markRead(targets(), true));
+        byId("star").on("press", () => { const m = current(); if (m) R.toggleStar(m); });
+        byId("all").on("input", (e) => {
+            R.clearChecked();
+            if (e.checked) R.view().slice(0, 50).forEach((m) => R.checked.add(m.id));
+            store.checkedCount = R.checked.size;
+            R.bump();
+        });
+        nav.on("navigate", () => { lastIdx = -1; search.value = ""; });
+
+        /* -------------------------------------------------------- compose */
+
+        const chips = [];
+        const cstate = { min: false, open: false };
+
+        function placeCompose() {
+            const w = window.innerWidth, h = window.innerHeight;
+            const ch = cstate.min ? 44 : 480;
+            cwin.style.height = ch;
+            cwin.style.left = Math.max(8, w - 540 - 24);
+            cwin.style.top = Math.max(8, h - ch - 8);
+            byId("cbodywrap").style.display = cstate.min ? "none" : "flex";
+            byId("ctitle").style.width = 200 + (cstate.min ? 1 : 0);
+        }
+        function addChip(text) {
+            text = String(text || "").trim().replace(/[,;]+$/, "");
+            if (!text) return;
+            const b = new UI.Badge({ label: text, variant: "secondary" });
+            chipsEl.add(b);
+            chips.push(b);
+            toIn.value = "";
+        }
+        toIn.on("submit", () => addChip(toIn.value));
+        const baseText = toIn.onText.bind(toIn);
+        toIn.onText = (text) => { if (text == "," || text == ";" || text == " ") return addChip(toIn.value); return baseText(text); };
+        const baseKey = toIn.onKeyDown.bind(toIn);
+        toIn.onKeyDown = (e) => {
+            if (e.keyCode == 8 && !toIn.value && chips.length) { chipsEl.removeChild(chips.pop()); return; }
+            return baseKey(e);
+        };
+        function openCompose(o = {}) {
+            for (const b of chips.splice(0)) chipsEl.removeChild(b);
+            (o.to || []).forEach(addChip);
+            byId("csubject").value = o.subject || "";
+            byId("cbody").value = o.body || "";
+            toIn.value = "";
+            cstate.open = true; cstate.min = false;
+            cwin.style.display = "flex";
+            setTimeout(() => { byId("ctitle").textContent = (o.title || "New message").replace(" ", "\u00a0"); }, 30);
+            placeCompose();
+            setTimeout(() => UI.focus(o.to ? byId("cbody") : toIn), 60);
+        }
+        function closeCompose() { cstate.open = false; cwin.style.display = "none"; }
+        function sendCompose() {
+            if (toIn.value.trim()) addChip(toIn.value);
+            if (!chips.length) { UI.toast("Add a recipient first", { variant: "warning" }); return; }
+            const to = chips.map((b) => b.label);
+            const body = byId("cbody").value;
+            R.msgs.unshift({
+                id: R.msgs.length, from: to[0], email: to[0], subject: byId("csubject").value || "(no subject)",
+                thread: [{ from: R.ME, email: "me@relay.example", time: Date.now(), body }],
+                time: Date.now(), snippet: body.replace(/\n+/g, " "), unread: false, starred: false, folder: "sent", labels: []
+            });
+            /* ids are indexes of R.msgs: renumber */
+            R.msgs.forEach((m, i) => { m.id = i; });
+            store.current = -1;
+            closeCompose();
+            R.bump();
+            UI.toast("Message sent", { variant: "success", description: "To " + to.join(", ") });
+        }
+        byId("compose").on("press", () => openCompose());
+        byId("cmin").on("press", () => { cstate.min = !cstate.min; placeCompose(); });
+        byId("cclose").on("press", closeCompose);
+        byId("cdiscard").on("press", closeCompose);
+        byId("csend").on("press", sendCompose);
+        byId("ctitle").style.width = 300;
+        for (const el of [toIn, byId("csubject")]) { el.style.flexGrow = 1; el.style.flexShrink = 1; el.style.width = 100; }
+        byId("cbody").style.width = 514;
+
+        const quote = (m) => "\n\n\nOn " + R.fmtTime(m.time) + ", " + m.from + " wrote:\n> " + m.snippet.slice(0, 200);
+        byId("reply").on("press", () => { const m = current(); if (m) openCompose({ to: [m.email], subject: m.subject.startsWith("Re:") ? m.subject : "Re: " + m.subject, body: quote(m), title: "Reply" }); });
+        byId("forward").on("press", () => { const m = current(); if (m) openCompose({ subject: "Fwd: " + m.subject, body: quote(m), title: "Forward" }); });
+
+        /* --------------------------------------------------------- keys */
+
+        function move(delta) {
+            const n = R.view().length;
+            if (!n) return;
+            const i = Math.min(n - 1, Math.max(0, (list.selected < 0 ? (delta > 0 ? -1 : n) : list.selected) + delta));
+            list.select(i);
+            list.scrollToIndex(i);
+        }
+        window.handleKey = function(e) {
+            const f = UI.focused();
+            if (f && f.acceptsText) {
+                if (e.keyCode == 27) { UI.focus(null); }
+                return;
+            }
+            let k = e.keyCode;
+            if (k >= 97 && k <= 122) k -= 32;
+            const m = current();
+            if (k == 74) move(1);
+            else if (k == 75) move(-1);
+            else if (k == 69) { if (m || R.checked.size) act((t) => R.archive(t))(); }
+            else if (k == 83) { if (m) R.toggleStar(m); }
+            else if (k == 67) openCompose();
+            else if (k == 82) { if (m) byId("reply").emit("press", {}); }
+            else if (k == 47 || k == 191) { setTimeout(() => UI.focus(search), 0); }
+            else if (k == 46 || k == 35 && e.shiftKey) { if (m || R.checked.size) act((t) => R.remove(t))(); }
+        };
+        window.on("keydown", window.handleKey);
+
+        function relayout() {
+            const w = window.innerWidth;
+            byId("subject").style.width = Math.max(200, w - 240 - 430 - 60);
+            search.style.width = 400 - 8;
+            placeCompose();
+            thread.relayout();
+        }
+        window.on("resize", relayout);
+
+        setTimeout(() => { relayout(); refresh(); }, 30);
+        window.R_open = openMessage;
+    </script>
+</application>

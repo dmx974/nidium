@@ -1,0 +1,93 @@
+<application>
+    <meta>
+        <title>Agenda</title>
+        <viewport>1280x800</viewport>
+        <resizable>true</resizable>
+    </meta>
+    <assets>
+        <script src="agenda.js"></script>
+    </assets>
+    <nss>
+        app: { flexDirection: "row", backgroundColor: "#09090b" },
+        side: { flexDirection: "column", width: 264, backgroundColor: "#0c0c0e", flexShrink: 0, padding: "20 16", gap: 16 },
+        brand: { color: "#fafafa", fontSize: 20, fontFamily: "Segoe UI Semibold", height: 28, lineHeight: 28, width: 200 },
+        label: { color: "#a1a1aa", fontSize: 11, height: 16, lineHeight: 16, width: 200 },
+        cals: { flexDirection: "column", gap: 2 },
+        main: { flexDirection: "column", flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        toolbar: { flexDirection: "row", height: 64, alignItems: "center", paddingLeft: 24, paddingRight: 24, gap: 8, flexShrink: 0 },
+        title: { width: 420 },
+        spacer: { flexGrow: 1, flexShrink: 1, flexBasis: 0, height: 10 },
+        body: { flexDirection: "column", flexGrow: 1, flexShrink: 1, flexBasis: 0, paddingLeft: 12, paddingRight: 12 },
+        grow: { flexGrow: 1, flexShrink: 1, flexBasis: 0 }
+    </nss>
+    <layout>
+        <view class="app">
+            <section class="side">
+                <span class="brand">Agenda</span>
+                <ui-button id="create" icon="ion-plus-round">New event</ui-button>
+                <ui-calendar id="mini"></ui-calendar>
+                <span class="label">MY CALENDARS</span>
+                <section id="cals" class="cals"></section>
+            </section>
+            <section class="main">
+                <section class="toolbar">
+                    <ui-button id="today" variant="outline">Today</ui-button>
+                    <ui-button id="prev" variant="ghost" size="icon" icon="ion-arrow-left-c"></ui-button>
+                    <ui-button id="next" variant="ghost" size="icon" icon="ion-arrow-right-c"></ui-button>
+                    <ui-text id="title" class="title" variant="h3"></ui-text>
+                    <section class="spacer"></section>
+                    <ui-agenda-switch id="switch"></ui-agenda-switch>
+                </section>
+                <section class="body">
+                    <ui-agenda-month id="month"></ui-agenda-month>
+                    <section id="timed" class="body" style="paddingLeft: 0, paddingRight: 0">
+                        <ui-agenda-head id="head"></ui-agenda-head>
+                        <ui-scroll-area id="scroll" class="grow">
+                            <ui-agenda-grid id="grid"></ui-agenda-grid>
+                        </ui-scroll-area>
+                    </section>
+                </section>
+            </section>
+        </view>
+    </layout>
+    <script>
+        const byId = (id) => document.getElementById(id);
+        const mini = byId("mini"), month = byId("month"), timed = byId("timed"), scroll = byId("scroll");
+        let scrolled = false;
+
+        function syncView() {
+            const isMonth = AGENDA.view == "month";
+            month.style.display = isMonth ? "flex" : "none";
+            timed.style.display = isMonth ? "none" : "flex";
+            byId("title").content = AGENDA.title();
+            const iso = UI.formatDate(AGENDA.cursor);
+            if (mini.value != iso) mini.value = iso;
+            if (!isMonth && !scrolled) {
+                scrolled = true;
+                setTimeout(() => scroll.scrollTo(8 * 52), 80);
+            }
+        }
+
+        window.on("ready", () => {
+            const list = byId("cals");
+            for (const c of AGENDA.calendars) {
+                const row = UI.create("agenda-cal-row");
+                row.calendar = c;
+                list.add(row);
+            }
+            AGENDA.subscribe(syncView);
+            mini.on("select", (e) => AGENDA.goto(e.date));
+            byId("today").on("press", () => AGENDA.goto(new Date()));
+            byId("prev").on("press", () => AGENDA.step(-1));
+            byId("next").on("press", () => AGENDA.step(1));
+            byId("create").on("press", () => {
+                const start = new Date();
+                const d = AGENDA.cursor;
+                const at = new Date(d.getFullYear(), d.getMonth(), d.getDate(), Math.min(22, start.getHours() + 1)).getTime();
+                const ev = { cal: "work", title: "", start: at, end: at + HOUR };
+                editEvent(ev, true, byId("create"), () => {});
+            });
+            syncView();
+        });
+    </script>
+</application>

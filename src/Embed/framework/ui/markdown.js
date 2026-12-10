@@ -148,12 +148,17 @@
 
     const HEADINGS = { 1: [30, 38], 2: [24, 32], 3: [19, 28], 4: [16, 24], 5: [14, 22], 6: [13, 20] };
 
+    /* "Segoe UI Semibold" falls back to the regular face, so bold is the synthetic one of the engine */
+    function styleOf(bold, italic) {
+        return bold ? (italic ? "bold italic" : "bold") : (italic ? "italic" : "normal");
+    }
+
     function fontOf(run, base) {
         const t = UI.theme;
         return {
             fontSize: run.code ? Math.round(base.fontSize * 0.92) : base.fontSize,
-            fontFamily: run.code ? t.fontFamilyMono : (run.bold || base.strong) ? t.fontFamilyStrong : t.fontFamily,
-            fontStyle: run.italic ? "italic" : "normal"
+            fontFamily: run.code ? t.fontFamilyMono : t.fontFamily,
+            fontStyle: styleOf(run.bold || base.strong, run.italic)
         };
     }
 
@@ -231,7 +236,7 @@
         tableLayout(w) {
             const b = this.block;
             const f = { fontSize: 14, fontFamily: UI.theme.fontFamily };
-            const fb = { fontSize: 14, fontFamily: UI.theme.fontFamilyStrong };
+            const fb = { fontSize: 14, fontFamily: UI.theme.fontFamily, fontStyle: "bold" };
             const plain = (c) => inline(c).map((s) => s.text).join("");
             const widths = b.header.map((h, c) => Math.max(UI.measureText(plain(h), fb),
                 ...b.rows.map((r) => UI.measureText(plain(r[c] || ""), f))) + 28);
@@ -269,7 +274,7 @@
                     let x = 0;
                     row.forEach((cell, c) => {
                         const text = inline(cell).map((s) => s.text).join("");
-                        UI.setFont(ctx, { fontSize: 14, fontFamily: r ? t.fontFamily : t.fontFamilyStrong });
+                        UI.setFont(ctx, { fontSize: 14, fontFamily: t.fontFamily, fontStyle: r ? "normal" : "bold" });
                         ctx.fillStyle = t.foreground;
                         const cw = L.widths[c], tw = ctx.measureText(text).width;
                         const al = b.align[c];

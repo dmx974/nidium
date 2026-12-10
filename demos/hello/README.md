@@ -1,0 +1,24 @@
+# hello
+
+The smallest examples of nidium, one feature each. Every file is short, with a comment on its important lines.
+
+Frontend examples (a window, run from the root of the sources with `bin\nidium.exe`, or double click the `.nml`):
+
+- [hello.nml](hello.nml): a text in a window, centered with the flexbox.
+  `bin\nidium.exe demos\hello\hello.nml`
+- [hello-button.nml](hello-button.nml): a `<ui-button>` that counts its clicks with a `ref()` and a `computed()` label.
+  `bin\nidium.exe demos\hello\hello-button.nml`
+- [hello-canvas.nml](hello-canvas.nml): a rectangle, a circle and a text drawn on a 2D canvas.
+  `bin\nidium.exe demos\hello\hello-canvas.nml`
+- [hello-webgl.nml](hello-webgl.nml): one triangle, with a WebGL context and two shaders.
+  `bin\nidium.exe demos\hello\hello-webgl.nml`
+- [hello-shader.nml](hello-shader.nml): a shader that swaps the colors of what an element draws.
+  `bin\nidium.exe demos\hello\hello-shader.nml`
+
+Server examples (no window, run with `bin\nidium-server.exe`):
+
+- [hello-server.js](hello-server.js): an HTTP server on `http://127.0.0.1:8080` that answers "hello".
+  `bin\nidium-server.exe demos\hello\hello-server.js`, then `curl http://127.0.0.1:8080/` (stop it with Ctrl+C).
+- [hello-module.mjs](hello-module.mjs): an ES module that imports a named and a default export from
+  [hello-module-lib.mjs](hello-module-lib.mjs), and prints them.
+  `bin\nidium-server.exe demos\hello\hello-module.mjs`

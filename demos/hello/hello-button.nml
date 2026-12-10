@@ -1,0 +1,27 @@
+<!-- hello-button.nml: a ui-button that counts its clicks with a ref. -->
+<application>
+    <meta>
+        <title>Hello button</title>
+        <viewport>320x160</viewport>
+    </meta>
+    <nss>
+        page: { flexDirection: "column", justifyContent: "center", alignItems: "center", gap: 16, backgroundColor: "#ffffff" }
+    </nss>
+    <layout>
+        <view class="page">
+            <!-- The label is bound below to a computed value -->
+            <ui-button id="button">Clicked 0 times</ui-button>
+        </view>
+    </layout>
+    <script>
+        // A ref holds a value that the views can follow: .value reads it, writing it updates them
+        const clicks = ref(0);
+
+        // A computed value is recalculated each time the ref it reads changes
+        const label = computed(() => "Clicked " + clicks.value + " times");
+
+        const button = document.getElementById("button");
+        button.label = label;                    // the label of the button follows the computed value
+        button.on("press", () => clicks.value++); // each press adds one to the ref
+    </script>
+</application>

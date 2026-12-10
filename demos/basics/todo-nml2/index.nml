@@ -1,0 +1,76 @@
+<!-- The todo list of demos/basics/todo, written with the NML 2 templates: no getElementById, no
+     watchEffect by hand. The template says what is shown, <script setup> holds the state. -->
+<application>
+    <meta>
+        <title>Todo (NML 2)</title>
+        <viewport>480x520</viewport>
+    </meta>
+
+    <nss>
+        page: { flexDirection: "column", alignItems: "center", gap: 12, paddingTop: 20, backgroundColor: "#0f172a" },
+        title: { width: 420, height: 30, lineHeight: 30, fontSize: 22, color: "#f8fafc" },
+        row: { width: 420, flexDirection: "row", alignItems: "center", gap: 8 },
+        list: { width: 420, flexDirection: "column", gap: 6 },
+        footer: { width: 420, height: 30, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+        count: { width: 200, height: 30, lineHeight: 30, fontSize: 13, color: "#94a3b8" },
+        empty: { width: 420, height: 40, lineHeight: 40, fontSize: 14, color: "#64748b", textAlign: "center" }
+    </nss>
+
+    <layout>
+        <!-- Its top-level names (todos, draft, filter, add...) are the scope of the template -->
+        <script setup="">
+            const todos = reactive([
+                { id: 1, text: "Try the NML 2 templates", done: true },
+                { id: 2, text: "Write a todo with n-for", done: false }
+            ]);
+            let nextId = 3;
+            const draft = ref("");
+            const filter = ref("all");
+
+            const remaining = computed(() => todos.filter((t) => !t.done).length);
+            const visible = computed(() => todos.filter((t) =>
+                filter.value == "all" || (filter.value == "done") === t.done));
+
+            function add() {
+                const text = draft.value.trim();
+                if (text) {
+                    todos.push({ id: nextId++, text, done: false });
+                }
+                draft.value = "";
+            }
+
+            function clearDone() {
+                for (let i = todos.length - 1; i >= 0; i--) {
+                    if (todos[i].done) todos.splice(i, 1);
+                }
+            }
+        </script>
+
+        <view class="page">
+            <span class="title">Todo</span>
+
+            <!-- n-model : the input and draft follow each other ; Enter adds -->
+            <section class="row">
+                <ui-input id="new" n-model="draft" @submit="add()" placeholder="What needs doing?"></ui-input>
+                <ui-button size="sm" :disabled="!draft.trim()" @press="add()">Add</ui-button>
+            </section>
+
+            <ui-tabs n-model="filter" style='{width: 420, height: 40}'>
+                <ui-tab value="all" label="All"></ui-tab>
+                <ui-tab value="active" label="Active"></ui-tab>
+                <ui-tab value="done" label="Done"></ui-tab>
+            </ui-tabs>
+
+            <!-- One checkbox per visible item, keyed : toggling or filtering reuses the rows -->
+            <section class="list">
+                <ui-checkbox n-for="t in visible" :key="t.id" :label="t.text" n-model="t.done"></ui-checkbox>
+                <span n-if="visible.length == 0" class="empty">Nothing here</span>
+            </section>
+
+            <section class="footer">
+                <span class="count">{{ remaining }} {{ remaining == 1 ? "item" : "items" }} left</span>
+                <ui-button variant="ghost" size="sm" n-show="todos.length > remaining" @press="clearDone()">Clear done</ui-button>
+            </section>
+        </view>
+    </layout>
+</application>

@@ -5,10 +5,16 @@
 */
 {
     const Elements = require("Elements");
+    const Template = require("Template");
 
     function walk(elements, parent, shadowRoot) {
         if (!elements) {
             return [];
+        }
+
+        /* NML 2 : a level with directives ({{ }}, :prop, @event, n-*, <script setup>), see lib/Template.js */
+        if (Template.handles(elements)) {
+            return Template.walk(elements, parent, shadowRoot);
         }
 
         let ret = [];

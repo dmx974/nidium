@@ -1,0 +1,125 @@
+<application>
+    <meta>
+        <title>Skyline</title>
+        <viewport>1280x820</viewport>
+        <resizable>true</resizable>
+    </meta>
+    <assets>
+        <script src="data.js"></script>
+        <script src="sky.js"></script>
+        <script src="components.js"></script>
+    </assets>
+    <nss>
+        page: { flexDirection: "column" },
+        top: { height: 68, flexShrink: 0, flexDirection: "row", alignItems: "center", paddingLeft: 28, paddingRight: 28, columnGap: 14 },
+        grow: { flexGrow: 1 },
+        w90: { width: 90 },
+        w220: { width: 220 },
+        w120: { width: 120 },
+        scroller: { flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        cols: { flexDirection: "row", columnGap: 20, paddingLeft: 28, paddingRight: 28, paddingBottom: 28, paddingTop: 4 },
+        left: { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "column", rowGap: 20 },
+        side: { width: 360, flexShrink: 0, flexDirection: "column", rowGap: 20 },
+        pair: { flexDirection: "row", columnGap: 20 },
+        half: { flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        full: { width: "100%" },
+        hnow: { height: 214, flexShrink: 0 },
+        hhourly: { height: 196, flexShrink: 0 },
+        hdays: { height: 516, flexShrink: 0 },
+        hwind: { height: 232, flexShrink: 0 },
+        hsun: { height: 232, flexShrink: 0 },
+        hsmall: { height: 150, flexShrink: 0 }
+    </nss>
+    <layout>
+        <view class="page">
+            <section class="top">
+                <ui-icon name="ion-ios-partlysunny" size="28" color="#ffffff"></ui-icon>
+                <ui-text variant="h3" class="w120">Skyline</ui-text>
+                <ui-button id="city" variant="secondary" icon="ion-ios-location">Cities</ui-button>
+                <section class="grow"></section>
+                <ui-text variant="small" class="w90">Time of day</ui-text>
+                <ui-slider id="hour" min="0" max="24" step="0.25" value="13" track-width="200"></ui-slider>
+                <ui-button id="unit" variant="secondary">C</ui-button>
+            </section>
+            <ui-scroll-area class="scroller">
+                <section class="cols">
+                    <section class="left">
+                        <ui-sky-now id="now" class="full"></ui-sky-now>
+                        <ui-sky-hourly id="hourly" class="full"></ui-sky-hourly>
+                        <ui-sky-days id="days" class="full"></ui-sky-days>
+                    </section>
+                    <section class="side">
+                        <ui-sky-wind id="wind" class="full"></ui-sky-wind>
+                        <ui-sky-sun id="sun" class="full"></ui-sky-sun>
+                        <section class="pair">
+                            <ui-sky-uv id="uv" class="half"></ui-sky-uv>
+                            <ui-sky-humidity id="humidity" class="half hsmall"></ui-sky-humidity>
+                        </section>
+                    </section>
+                </section>
+            </ui-scroll-area>
+        </view>
+    </layout>
+    <script>
+        window.on("ready", () => {
+            const $ = (id) => document.getElementById(id);
+            const panels = ["now", "hourly", "days", "wind", "sun", "uv", "humidity"].map($);
+            const root = document.canvas;
+            // Sizes are set here: only the first class of an element is read
+            const heights = { now: 214, hourly: 196, days: 516, wind: 232, sun: 232, uv: 150, humidity: 150 };
+            for (const p of panels) { p.style.height = heights[p.id]; p.style.flexShrink = 0; }
+            for (const id of ["uv", "humidity"]) { $(id).style.flexGrow = 1; $(id).style.flexBasis = 0; $(id).style.flexShrink = 1; }
+            const sky = new Sky(root, window.innerWidth, window.innerHeight);
+            window.sky = sky;
+
+            // The city shown (the sky and the panels follow the store)
+            let hour = WX_CITIES[0].hour;
+            function show(instant) {
+                const c = WX_CITIES[store.index];
+                hour = c.hour;
+                $("hour").value = hour;
+                for (const p of panels) { p.hour = hour; p.setModel(c); }
+                sky.set(c.condition, hour, instant);
+            }
+            window.showCity = (i, instant) => { store.index = i; show(instant); };
+            window.setHour = (h) => {
+                hour = h;
+                const c = WX_CITIES[store.index];
+                for (const p of [$("now"), $("sun")]) { p.hour = h; p.requestPaint(); }
+                sky.set(c.condition, h);
+            };
+            $("hour").on("input", (e) => window.setHour(e.value));
+            $("unit").on("click", () => {
+                store.unit = store.unit == "C" ? "F" : "C";
+                $("unit").text = store.unit;
+                for (const p of panels) p.requestPaint();
+            });
+
+            // The city switcher
+            function openCities() {
+                const body = UI.create("stack", { gap: 6 });
+                WX_CITIES.forEach((c, i) => {
+                    const row = UI.create("sky-city-row", {});
+                    row.city = c;
+                    row.selected = i == store.index;
+                    row.on("pick", () => { sheet.close(); window.showCity(i); });
+                    body.add(row);
+                });
+                const sheet = UI.sheet({ side: "left", size: 380, title: "Cities", description: "Pick a place", body,
+                    actions: [{ label: "Close", variant: "outline", value: "close" }] });
+            }
+            $("city").on("click", openCities);
+
+            // The sky is the only thing that runs all the time
+            let first = true;
+            function loop(t) {
+                sky.frame(t / 1000);
+                requestAnimationFrame(loop);
+            }
+            let w = window.innerWidth, h = window.innerHeight;
+            window.on("resize", () => { sky.resize(window.innerWidth, window.innerHeight); });
+            $("now").style.minHeight = 214; $("hourly").style.flexBasis = 196; $("days").style.display = "flex"; $("days").style.height = "516"; show(true); setTimeout(() => { for (const p of panels) console.log("DIM", p.id, JSON.stringify(p.getDimensions())); }, 1500);
+            requestAnimationFrame(loop);
+        });
+    </script>
+</application>

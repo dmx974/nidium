@@ -1,0 +1,28 @@
+<!-- hello-shader.nml: a shader applied to what an element draws. -->
+<application>
+    <meta><title>Hello shader</title><viewport>320x200</viewport></meta>
+    <nss>
+        page: { flexDirection: "column", justifyContent: "center", alignItems: "center", backgroundColor: "#ffffff" },
+        box: { width: 200, height: 120, radius: 12 }
+    </nss>
+    <layout>
+        <view class="page"><span id="box" class="box"></span></view>
+    </layout>
+    <script>
+        window.on("ready", () => {
+            // The 2D context of the element: what is drawn here is what the shader reads
+            const ctx = document.getElementById("box").getContext("2d");
+            ctx.fillStyle = "#7c3aed"; ctx.fillRect(0, 0, 200, 120);
+            ctx.fillStyle = "#facc15"; ctx.fillRect(30, 30, 140, 60);
+
+            // The fragment shader reads the drawing in n_texture and writes each pixel:
+            // here the red and blue channels are swapped
+            ctx.setShader(`
+                precision mediump float;
+                void main() {
+                    vec4 c = texture2D(n_texture, n_TexCoord);
+                    gl_FragColor = vec4(c.b, c.g, c.r, c.a);
+                }`);
+        });
+    </script>
+</application>
