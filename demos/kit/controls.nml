@@ -1,0 +1,84 @@
+<application>
+    <meta>
+        <title>Controls</title>
+        <viewport>760x900</viewport>
+    </meta>
+    <nss>
+        page: { flexDirection: "column", backgroundColor: "#09090b", paddingLeft: 32, paddingTop: 24, gap: 16 },
+        row: { flexDirection: "row", gap: 24, alignItems: "center" },
+        title: { color: "#fafafa", fontSize: 22, height: 30, lineHeight: 30 },
+        note: { color: "#a1a1aa", fontSize: 13, height: 20, lineHeight: 20, width: 700 }
+    </nss>
+    <layout>
+        <view class="page">
+            <span class="title">Controls</span>
+            <section class="row">
+                <ui-switch id="sw" checked="true" label="Wi-Fi"></ui-switch>
+                <ui-switch id="sw2" label="Off"></ui-switch>
+                <ui-switch disabled="true" label="Disabled"></ui-switch>
+                <ui-checkbox id="cb" label="Accept"></ui-checkbox>
+                <ui-checkbox checked="true" label="Checked"></ui-checkbox>
+                <ui-checkbox id="cbi" indeterminate="true" label="Some"></ui-checkbox>
+            </section>
+            <section class="row">
+                <ui-radio-group id="rg" value="b">
+                    <ui-radio value="a" label="Alpha"></ui-radio>
+                    <ui-radio value="b" label="Beta"></ui-radio>
+                    <ui-radio value="c" label="Gamma"></ui-radio>
+                </ui-radio-group>
+                <ui-toggle id="tg" icon="ion-star">Favorite</ui-toggle>
+                <ui-toggle-group id="tgg" mode="multiple" value='["b"]'>
+                    <ui-toggle value="b">B</ui-toggle>
+                    <ui-toggle value="i">I</ui-toggle>
+                    <ui-toggle value="u">U</ui-toggle>
+                </ui-toggle-group>
+            </section>
+            <ui-slider id="sl" value="30"></ui-slider>
+            <ui-slider id="sr" range="true" value="20" high="70" step="5"></ui-slider>
+            <section class="row">
+                <ui-progress id="pr" value="40"></ui-progress>
+                <ui-progress indeterminate="true"></ui-progress>
+                <ui-spinner></ui-spinner>
+                <ui-spinner size="40"></ui-spinner>
+            </section>
+            <section class="row">
+                <ui-skeleton box-width="48" box-height="48" radius="24"></ui-skeleton>
+                <ui-skeleton box-width="240" box-height="16"></ui-skeleton>
+            </section>
+            <section class="row">
+                <ui-color-picker id="cp" value="#8b5cf6"></ui-color-picker>
+                <ui-color-picker id="cp2" value="#22c55e" alpha="true"></ui-color-picker>
+            </section>
+            <span id="note" class="note"></span>
+            <span id="note2" class="note"></span>
+            <span id="note3" class="note"></span>
+        </view>
+    </layout>
+    <script>
+        const byId = (id) => document.getElementById(id);
+        const sl = byId("sl"), sr = byId("sr"), sw = byId("sw"), cb = byId("cb"), rg = byId("rg"), tgg = byId("tgg");
+        watchEffect(() => { byId("note").textContent = `switch ${sw.checked} | checkbox ${cb.checked} | radio ${rg.value} | slider ${sl.value} | range ${sr.value}-${sr.high}`; });
+        watchEffect(() => { byId("note2").textContent = `group ${JSON.stringify(tgg.value)}`; });
+        const cp = byId("cp");
+        watchEffect(() => { byId("note3").textContent = `color ${cp.value}`; });
+        setTimeout(() => {
+            /* Pointer and keyboard paths, called directly */
+            const ev = { layerX: 0, layerY: 0 };
+            sl.onPointerDown({ layerX: 11 + 0.25 * 218, layerY: 11 }); sl.onPointerMove(40, 0, ev); sl.onPointerUp(40, 0, ev);
+            sl.onKeyDown({ keyCode: 39 }); sl.onKeyDown({ keyCode: 39, shiftKey: true });
+            sr.onPointerDown({ layerX: 11 + 0.8 * 218, layerY: 11 }); sr.onKeyDown({ keyCode: 37 });
+            byId("rg").getChildren()[0].onKeyDown({ keyCode: 40 }); /* c -> a */
+            cp.onPointerDown({ layerX: 180, layerY: 40 }); cp.onPointerMove(10, 20, ev); cp.onPointerUp(10, 20, ev);
+            const cp2 = byId("cp2");
+            cp2.onPointerDown({ layerX: 100, layerY: 200 }); cp2.onPointerUp(0, 0, ev);
+            cp2.onPointerDown({ layerX: 150, layerY: 200 + 26 }); cp2.onPointerUp(0, 0, ev);
+        }, 60);
+        setTimeout(() => {
+            sw.onPress(); cb.onPress(); byId("cbi").onPress();
+            byId("tg").onPress();
+            
+            byId("pr").value = 75;
+            byId("tgg").getChildren()[1].onPress();
+        }, 100);
+    </script>
+</application>

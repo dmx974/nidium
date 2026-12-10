@@ -81,6 +81,62 @@ check("alignContent space-between", {flexDirection: "row", flexWrap: "wrap", ali
       [{width: 120}, {width: 120}],
       ["0,0,120,20", "0,80,120,20"]);
 
+// A gap set from JS after the creation of the container (the layout has to take it into account)
+Tests.registerAsync("Layout gap set after creation (canvas)", function(next) {
+    var container = new Canvas(200, 100);
+    container.position = "absolute";
+    container.left = 0;
+    container.top = 0;
+    container.flexDirection = "row";
+    document.canvas.add(container);
+
+    var canvases = [];
+    for (var i = 0; i < 3; i++) {
+        var child = new Canvas(20, 20);
+        child.width = 20;
+        container.add(child);
+        canvases.push(child);
+    }
+
+    container.gap = 10;
+
+    setTimeout(function() {
+        var left = canvases[2].getDimensions().left;
+        container.removeFromParent();
+        Assert.equal(Math.round(left), 60, "third child left, gap 10 set from JS");
+        next();
+    }, 50);
+}, 2000);
+
+Tests.registerAsync("Layout gap set after creation (element style)", function(next) {
+    var container = document.createElement("section");
+    container.style.position = "absolute";
+    container.style.left = 0;
+    container.style.top = 0;
+    container.style.width = 200;
+    container.style.height = 100;
+    container.style.flexDirection = "row";
+    document.canvas.add(container);
+
+    var children = [];
+    for (var i = 0; i < 3; i++) {
+        var child = document.createElement("section");
+        child.style.width = 20;
+        child.style.height = 20;
+        container.add(child);
+        children.push(child);
+    }
+
+    container.style.gap = 10;
+
+    setTimeout(function() {
+        var left = children[2].getDimensions().left;
+        container.removeFromParent();
+        Assert.equal(Math.round(left), 60, "third child left, gap 10 set from JS on style");
+        next();
+    }, 50);
+}, 2000);
+
 // The percentages of a child out of the flow are relative to the padding box of its parent, like in CSS
 check("absolute child in percents", {paddingLeft: 10, paddingTop: 10, paddingRight: 10, paddingBottom: 10},
       [{position: "absolute", left: 0, top: 0, width: "100%", height: "50%"}, {}],

@@ -2098,6 +2098,14 @@ bool NGL_uniformxf(Canvas3DContext *glctx,
         return false;
     }
 
+    /* WebGL ignores a null location (a uniform the program doesn't use) */
+
+    if (args[0].isNull()) {
+
+        return true;
+
+    }
+
     JSWebGLUniformLocation *webglLocation = NGL_uniformLocation(cx, args[0]);
     if (!webglLocation) {
         return false;
@@ -2139,6 +2147,14 @@ bool NGL_uniformxfv(Canvas3DContext *glctx,
     GLfloat *carray;
     JS::RootedObject holder(cx);
 
+    /* WebGL ignores a null location (a uniform the program doesn't use) */
+
+    if (args.get(0).isNull()) {
+
+        return true;
+
+    }
+
     JSWebGLUniformLocation *webglLocation = NGL_uniformLocation(cx, args.get(0));
     if (!webglLocation
         || !NGL_floatArray(cx, args.get(1), &holder, &carray, &length)) {
@@ -2176,6 +2192,14 @@ bool NGL_uniformxi(Canvas3DContext *glctx,
     if (nb < 1 || nb > 4 || args.length() < static_cast<unsigned>(nb) + 1) {
         JS_ReportErrorUTF8(cx, "uniform%di() needs %d arguments", nb, nb + 1);
         return false;
+    }
+
+    /* WebGL ignores a null location (a uniform the program doesn't use) */
+
+    if (args[0].isNull()) {
+
+        return true;
+
     }
 
     JSWebGLUniformLocation *webglLocation = NGL_uniformLocation(cx, args[0]);
@@ -2217,6 +2241,14 @@ bool NGL_uniformxiv(Canvas3DContext *glctx,
     GLint *carray;
     JS::RootedObject holder(cx);
 
+    /* WebGL ignores a null location (a uniform the program doesn't use) */
+
+    if (args.get(0).isNull()) {
+
+        return true;
+
+    }
+
     JSWebGLUniformLocation *webglLocation = NGL_uniformLocation(cx, args.get(0));
     if (!webglLocation
         || !NGL_intArray(cx, args.get(1), &holder, &carray, &length)) {
@@ -2244,6 +2276,14 @@ bool NGL_uniformMatrixxfv(Canvas3DContext *glctx,
     GLsizei length;
     GLfloat *carray;
     JS::RootedObject holder(cx);
+
+    /* WebGL ignores a null location (a uniform the program doesn't use) */
+
+    if (args.get(0).isNull()) {
+
+        return true;
+
+    }
 
     JSWebGLUniformLocation *webglLocation = NGL_uniformLocation(cx, args.get(0));
     if (!webglLocation) {

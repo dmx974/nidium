@@ -1717,9 +1717,14 @@ void JSCanvas::onMessage(const SharedMessages::Message &msg)
             obj.set("layerX", msg.m_Args[6].toInt());
             obj.set("layerY", msg.m_Args[7].toInt());
             JS::RootedObject self(m_Cx, this->getJSObject());
-            obj.set("target", target->m_JsObj);
 
             int evtype = (InputEvent::Type)msg.m_Args[1].toInt();
+
+            /* The properties are read-only : each one is set once */
+            if (evtype != InputEvent::kMouseDragOver_Type
+                    && evtype != InputEvent::kMouseDrop_Type) {
+                obj.set("target", target->m_JsObj);
+            }
 
             switch (evtype) {
                 case InputEvent::kMouseMove_Type:

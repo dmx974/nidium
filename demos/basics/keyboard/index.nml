@@ -1,0 +1,77 @@
+<!-- Keyboard: the keys pressed (keydown, keyCode) and the text typed (_ontextinput, e.val). -->
+<application>
+    <meta>
+        <title>Keyboard</title>
+        <viewport>560x360</viewport>
+    </meta>
+
+    <nss>
+        page: {
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 16,
+            backgroundColor: "#0f172a"
+        },
+
+        title: { width: 480, height: 26, lineHeight: 26, textAlign: "center", fontSize: 20, color: "#f8fafc" },
+        hint: { width: 480, height: 18, lineHeight: 18, textAlign: "center", fontSize: 12, color: "#94a3b8" },
+
+        /* A box for the last key and for the text typed */
+        panel: {
+            width: 480,
+            height: 60,
+            paddingLeft: 16,
+            paddingRight: 16,
+            radius: 10,
+            backgroundColor: "#1e293b"
+        },
+        panelText: { width: 448, height: 60, lineHeight: 60, fontSize: 18, color: "#e2e8f0" }
+    </nss>
+
+    <layout>
+        <view class="page">
+            <span class="title">Keyboard</span>
+            <span class="hint">Press keys, then type some text</span>
+            <section class="panel">
+                <span id="key" class="panelText">Last key: none</span>
+            </section>
+            <section class="panel">
+                <span id="typed" class="panelText">Typed:</span>
+            </section>
+        </view>
+    </layout>
+
+    <script>
+        const keyLabel = document.getElementById("key");
+        const typedLabel = document.getElementById("typed");
+
+        /* The text typed is kept here: the textContent of a span can't be read back */
+        let typed = "";
+
+        /* The names of the keys that have no printable character */
+        const names = {
+            8: "Backspace", 9: "Tab", 13: "Enter", 16: "Shift", 17: "Ctrl", 18: "Alt",
+            27: "Escape", 32: "Space", 37: "Left", 38: "Up", 39: "Right", 40: "Down",
+            46: "Delete"
+        };
+
+        /* keydown: e.keyCode is the code of the key (letters are their uppercase ASCII code) */
+        window.on("keydown", (e) => {
+            const name = names[e.keyCode] || String.fromCharCode(e.keyCode);
+            keyLabel.textContent = "Last key: " + name + "  (keyCode " + e.keyCode + ")";
+
+            /* Backspace removes the last character typed */
+            if (e.keyCode == 8) {
+                typed = typed.slice(0, -1);
+                typedLabel.textContent = "Typed: " + typed;
+            }
+        });
+
+        /* The text typed, with the keyboard layout and the modifiers applied: e.val is the new text */
+        window._ontextinput = (e) => {
+            typed += e.val;
+            typedLabel.textContent = "Typed: " + typed;
+        };
+    </script>
+</application>

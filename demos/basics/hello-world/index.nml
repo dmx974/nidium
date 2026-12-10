@@ -1,0 +1,33 @@
+<!-- The smallest nidium application: one window, one centered title. -->
+<application>
+    <meta>
+        <title>Hello</title>
+        <viewport>480x240</viewport>
+    </meta>
+
+    <nss>
+        /* A view fills its parent: center its children on both axes */
+        page: {
+            flexDirection: "column",
+            justifyContent: "center",
+            alignItems: "center",
+            backgroundColor: "#0f172a"
+        },
+
+        /* Text takes the width of its parent, so give the span one */
+        title: {
+            width: 400,
+            height: 48,
+            lineHeight: 48,
+            textAlign: "center",
+            fontSize: 32,
+            color: "#f8fafc"
+        }
+    </nss>
+
+    <layout>
+        <view class="page">
+            <span class="title">Hello, nidium</span>
+        </view>
+    </layout>
+</application>

@@ -1,1 +1,224 @@
-/* <ui-scroll-area> : not written yet (see framework/ui/index.js) */
+/*
+ * Copyright 2026 Nidium Inc. All rights reserved.
+ * Use of this source code is governed by a MIT license
+ * that can be found in the LICENSE file.
+ */
+
+/*
+    <ui-scroll-area style="height: 200px"> ...content... </ui-scroll-area>
+
+    The content scrolls with the wheel (smoothly, with inertia), an overlay
+    scrollbar shows while it moves and can be dragged.
+
+    scrollTo(y, animate = true), scrollBy(dy), scrollTop (read only, the
+    current position), maxScroll
+    Events : scroll { top }
+
+    UI.Scroller (used by <ui-virtual-list> too) : the smooth scrolling of an
+    element. The element is scrollableY for nidium to send the wheel events,
+    but the position is the one of the animation, not the one of the engine.
+*/
+{
+    const Elements = require("Elements");
+
+    class Scroller {
+        constructor(viewport, onScroll) {
+            this.viewport = viewport;
+            this.onScroll = onScroll;
+            this.pos = 0;
+            this.target = 0;
+            this.time = 0;
+            this.raf = false;
+            this.page = 1;
+            viewport.scrollableY = true;
+            viewport.on("scroll", (e) => {
+                /* The engine already moved the content by one step: undo it, we animate */
+                this.by(e.relY);
+            });
+        }
+
+        get max() {
+            const d = this.viewport.getDimensions();
+            return Math.max(0, (this.content || this.viewport.innerHeight) - d.height);
+        }
+
+        clamp(v) {
+            return Math.min(Math.max(0, v), this.max);
+        }
+
+        by(dy) {
+            this.to(this.target + dy);
+        }
+
+        to(y, animate = true) {
+            this.target = this.clamp(y);
+            this.viewport.scrollTop = Math.round(this.pos);
+            if (!animate) {
+                this.pos = this.target;
+                this.apply();
+                return;
+            }
+            this.start();
+        }
+
+        start() {
+            if (this.raf) {
+                return;
+            }
+            this.raf = true;
+            this.time = Date.now();
+            requestAnimationFrame(() => this.step());
+        }
+
+        step() {
+            this.raf = false;
+            const now = Date.now();
+            const dt = Math.min(64, now - this.time);
+            this.time = now;
+            /* Exponential approach : fast at first, slows down while arriving */
+            this.pos += (this.target - this.pos) * (1 - Math.exp(-dt / 70));
+            if (Math.abs(this.target - this.pos) < 0.5) {
+                this.pos = this.target;
+            }
+            this.apply();
+            if (this.pos !== this.target) {
+                this.raf = true;
+                requestAnimationFrame(() => this.step());
+            }
+        }
+
+        apply() {
+            this.viewport.scrollTop = Math.round(this.pos);
+            this.onScroll && this.onScroll(this.pos);
+        }
+    }
+    UI.Scroller = Scroller;
+
+    /* The overlay scrollbar : a child above the content */
+    class ScrollBar extends UI.Component {
+        constructor(attributes) {
+            super(attributes);
+            this.style.position = "relative";
+            this.style.top = 0;
+            this.style.width = 12;
+            this.style.height = "100%";
+            this.owner = null;
+            this._thumb = { y: 0, h: 0 };
+        }
+
+        /* The thumb in the bar : { y, h } or null when nothing scrolls */
+        thumb() {
+            const o = this.owner;
+            const h = this.getDimensions().height;
+            if (!o || !o.maxScroll || !h) {
+                return null;
+            }
+            const total = h + o.maxScroll;
+            const th = Math.max(28, h * h / total);
+            return { y: (h - th) * o.scroller.pos / o.maxScroll, h: th };
+        }
+
+        onPointerDown(e) {
+            const th = this.thumb();
+            if (!th) {
+                return;
+            }
+            if (e.layerY < th.y || e.layerY > th.y + th.h) {
+                /* The track : a page */
+                this.owner.scroller.by((e.layerY < th.y ? -1 : 1) * this.getDimensions().height * 0.9);
+                this._start = null;
+                return;
+            }
+            this._start = this.owner.scroller.pos;
+        }
+
+        onPointerMove(dx, dy) {
+            const th = this.thumb();
+            if (this._start == null || !th) {
+                return;
+            }
+            const h = this.getDimensions().height;
+            this.owner.scroller.to(this._start + dy * this.owner.maxScroll / (h - th.h), false);
+        }
+
+        paint(ctx, w, h) {
+            const th = this.thumb();
+            const o = this.owner;
+            if (!th) {
+                return;
+            }
+            const active = this.hovered || this.pressed || Date.now() - o._lastScroll < 900;
+            const a = this.tween("a", active ? 1 : 0, active ? 100 : 400);
+            if (active || a > 0) {
+                /* Repaint once the delay is over, to fade out */
+                if (!this.hovered && !this.pressed) {
+                    clearTimeout(this._fade);
+                    this._fade = setTimeout(() => this.requestPaint(), Math.max(0, 920 - (Date.now() - o._lastScroll)));
+                }
+            }
+            if (a <= 0) {
+                return;
+            }
+            const grow = this.tween("grow", this.hovered || this.pressed ? 1 : 0, 120);
+            const tw = 4 + grow * 3;
+            ctx.globalAlpha = a * (this.pressed ? 0.9 : 0.6);
+            ctx.fillStyle = UI.theme.mutedForeground;
+            ctx.fillRect(w - tw - 3, th.y + 2, tw, th.h - 4, tw / 2);
+            ctx.globalAlpha = 1;
+        }
+    }
+
+    class ScrollArea extends UI.Component {
+        get interactive() { return false; }
+
+        constructor(attributes) {
+            super(attributes);
+            this.overflow = false;
+            this.style.flexDirection = "row";
+            this._lastScroll = 0;
+
+            this.viewport = new Elements.element({});
+            this.viewport.style.flexGrow = 1;
+            this.viewport.style.flexShrink = 1;
+            this.viewport.style.flexDirection = "column";
+            this.viewport.overflow = false;
+            this.add(this.viewport);
+
+            this.bar = new ScrollBar({});
+            this.bar.owner = this;
+            this.add(this.bar);
+
+            this.scroller = new Scroller(this.viewport, (pos) => {
+                this._lastScroll = Date.now();
+                this.bar.requestPaint();
+                this.emit("scroll", { top: pos });
+            });
+        }
+
+        /* The children go in the viewport */
+        createTree(children) {
+            NML.CreateTree(children, this.viewport, this.shadowRoot);
+        }
+
+        get maxScroll() {
+            return this.scroller.max;
+        }
+
+        get scrollPosition() {
+            return this.scroller.pos;
+        }
+
+        scrollTo(y, animate = true) {
+            this.scroller.to(y, animate);
+        }
+
+        scrollBy(dy) {
+            this.scroller.by(dy);
+        }
+
+        paint() {}
+    }
+
+    UI.define("scroll-bar", ScrollBar);
+    UI.define("scroll-area", ScrollArea);
+}

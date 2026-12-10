@@ -1,0 +1,67 @@
+<!-- A counter: a reactive value (ref), a computed label, and a ui-button that changes it. -->
+<application>
+    <meta>
+        <title>Counter</title>
+        <viewport>480x300</viewport>
+    </meta>
+
+    <nss>
+        page: {
+            flexDirection: "column",
+            justifyContent: "center",
+            alignItems: "center",
+            gap: 20,
+            backgroundColor: "#09090b"
+        },
+
+        title: {
+            width: 400,
+            height: 30,
+            lineHeight: 30,
+            textAlign: "center",
+            fontSize: 22,
+            color: "#fafafa"
+        },
+
+        row: {
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 12
+        }
+    </nss>
+
+    <layout>
+        <view class="page">
+            <span class="title">Counter</span>
+            <section class="row">
+                <ui-button id="dec" variant="outline">-1</ui-button>
+                <ui-button id="inc">+1</ui-button>
+                <ui-button id="reset" variant="ghost">Reset</ui-button>
+            </section>
+            <span id="value" class="title"></span>
+        </view>
+    </layout>
+
+    <script>
+        /* A ref holds a value. Reading it gives .value, writing it changes what depends on it. */
+        const count = ref(0);
+
+        /* A computed value is recalculated when the ref it reads changes */
+        const label = computed(() => `Count: ${count.value}`);
+
+        const dec = document.getElementById("dec");
+        const inc = document.getElementById("inc");
+        const reset = document.getElementById("reset");
+        const value = document.getElementById("value");
+
+        /* watchEffect runs again each time the computed value changes */
+        watchEffect(() => {
+            value.textContent = label.value;
+        });
+
+        /* The buttons emit "press" when they are clicked */
+        inc.on("press", () => count.value++);
+        dec.on("press", () => count.value--);
+        reset.on("press", () => count.value = 0);
+    </script>
+</application>

@@ -1,0 +1,157 @@
+<!-- Flexbox in nidium (Yoga): rows and columns, justifyContent, alignItems, gap and flexWrap. -->
+<application>
+    <meta>
+        <title>Flexbox</title>
+        <viewport>640x930</viewport>
+    </meta>
+
+    <nss>
+        /* The page is a column: each section below is one row of the page */
+        page: {
+            flexDirection: "column",
+            backgroundColor: "#0f172a",
+            paddingLeft: 24, paddingRight: 24, paddingTop: 20, paddingBottom: 20,
+            gap: 8
+        },
+
+        title: { width: 592, height: 30, lineHeight: 30, fontSize: 22, color: "#f8fafc" },
+
+        /* A label written above each example */
+        label: { width: 592, height: 18, lineHeight: 18, fontSize: 12, color: "#94a3b8" },
+
+        /* The container of an example: a row, with a background so its edges show */
+        row: {
+            width: 592,
+            height: 64,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            paddingLeft: 10, paddingRight: 10,
+            radius: 8,
+            backgroundColor: "#1e293b"
+        },
+
+        /* The boxes that are laid out */
+        box: {
+            width: 56,
+            height: 40,
+            radius: 6,
+            backgroundColor: "#7c3aed"
+        },
+
+        /* The number written in a box */
+        boxText: { width: 56, height: 40, lineHeight: 40, textAlign: "center", fontSize: 14, color: "#ffffff" },
+
+        /* Each justifyContent value, used by a row (class="row start") */
+        start: { justifyContent: "flex-start" },
+        center: { justifyContent: "center" },
+        end: { justifyContent: "flex-end" },
+        between: { justifyContent: "space-between" },
+        evenly: { justifyContent: "space-evenly" },
+
+        /* A tall container to show alignItems and flexDirection column */
+        column: {
+            width: 592,
+            height: 150,
+            flexDirection: "row",
+            gap: 16,
+            paddingLeft: 10, paddingRight: 10, paddingTop: 10, paddingBottom: 10,
+            radius: 8,
+            backgroundColor: "#1e293b"
+        },
+
+        /* A wrapping container: 10 boxes, gap between them */
+        wrap: {
+            width: 592,
+            height: 130,
+            flexDirection: "row",
+            flexWrap: "wrap",
+            gap: 10,
+            paddingLeft: 10, paddingRight: 10, paddingTop: 10,
+            radius: 8,
+            backgroundColor: "#1e293b"
+        },
+
+        /* A column: items are stacked, alignItems says where they sit on the cross axis */
+        stack: { flexDirection: "column", gap: 6, width: 100, height: 130 },
+        stackBox: { width: 100, height: 30, radius: 6, backgroundColor: "#0ea5e9" },
+        narrow: { width: 60 },
+        startItems: { alignItems: "flex-start" },
+        centerItems: { alignItems: "center" },
+        endItems: { alignItems: "flex-end" }
+    </nss>
+
+    <layout>
+        <view class="page">
+            <span class="title">Flexbox</span>
+
+            <!-- justifyContent: where the items go on the main axis (the row) -->
+            <span class="label">justifyContent: "flex-start" (the default)</span>
+            <section class="row start">
+                <span class="box"><span class="boxText">1</span></span>
+                <span class="box"><span class="boxText">2</span></span>
+                <span class="box"><span class="boxText">3</span></span>
+            </section>
+
+            <span class="label">justifyContent: "center"</span>
+            <section class="row center">
+                <span class="box"><span class="boxText">1</span></span>
+                <span class="box"><span class="boxText">2</span></span>
+                <span class="box"><span class="boxText">3</span></span>
+            </section>
+
+            <span class="label">justifyContent: "flex-end"</span>
+            <section class="row end">
+                <span class="box"><span class="boxText">1</span></span>
+                <span class="box"><span class="boxText">2</span></span>
+                <span class="box"><span class="boxText">3</span></span>
+            </section>
+
+            <span class="label">justifyContent: "space-between"</span>
+            <section class="row between">
+                <span class="box"><span class="boxText">1</span></span>
+                <span class="box"><span class="boxText">2</span></span>
+                <span class="box"><span class="boxText">3</span></span>
+            </section>
+
+            <span class="label">justifyContent: "space-evenly"</span>
+            <section class="row evenly">
+                <span class="box"><span class="boxText">1</span></span>
+                <span class="box"><span class="boxText">2</span></span>
+                <span class="box"><span class="boxText">3</span></span>
+            </section>
+
+            <!-- flexDirection column and alignItems: the cross axis of each column -->
+            <span class="label">flexDirection: "column", alignItems: "flex-start" / "center" / "flex-end"</span>
+            <section class="column">
+                <section class="stack startItems">
+                    <span class="stackBox"></span>
+                    <span class="stackBox narrow"></span>
+                </section>
+                <section class="stack centerItems">
+                    <span class="stackBox"></span>
+                    <span class="stackBox narrow"></span>
+                </section>
+                <section class="stack endItems">
+                    <span class="stackBox"></span>
+                    <span class="stackBox narrow"></span>
+                </section>
+            </section>
+
+            <!-- flexWrap and gap: when the row is full, the items go to the next line -->
+            <span class="label">flexWrap: "wrap" with gap: 10</span>
+            <section class="wrap">
+                <span class="box"><span class="boxText">1</span></span>
+                <span class="box"><span class="boxText">2</span></span>
+                <span class="box"><span class="boxText">3</span></span>
+                <span class="box"><span class="boxText">4</span></span>
+                <span class="box"><span class="boxText">5</span></span>
+                <span class="box"><span class="boxText">6</span></span>
+                <span class="box"><span class="boxText">7</span></span>
+                <span class="box"><span class="boxText">8</span></span>
+                <span class="box"><span class="boxText">9</span></span>
+                <span class="box"><span class="boxText">10</span></span>
+            </section>
+        </view>
+    </layout>
+</application>

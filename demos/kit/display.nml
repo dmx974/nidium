@@ -1,0 +1,75 @@
+<application>
+    <meta>
+        <title>Display</title>
+        <viewport>1000x980</viewport>
+    </meta>
+    <nss>
+        page: { flexDirection: "column", backgroundColor: "#09090b", paddingLeft: 28, paddingTop: 20, gap: 14, width: 1000 },
+        w300: { width: 300 }, w280: { width: 280 }, w520: { width: 520 }, w360: { width: 360 }, w500: { width: 500 },
+        row: { flexDirection: "row", gap: 12, alignItems: "center" }
+    </nss>
+    <layout>
+        <view class="page">
+            <section class="row">
+                <ui-text variant="h2" class="w500">Display components</ui-text>
+            </section>
+            <ui-stack direction="row" gap="10" align="center">
+                <ui-badge>Default</ui-badge><ui-badge variant="secondary">Secondary</ui-badge>
+                <ui-badge variant="outline">Outline</ui-badge><ui-badge variant="destructive">Destructive</ui-badge>
+                <ui-badge variant="success">Success</ui-badge>
+                <ui-avatar src="face.png" name="Logo" size="40" status="online"></ui-avatar>
+                <ui-avatar name="Ada Lovelace" size="40" status="busy"></ui-avatar>
+                <ui-avatar name="Grace Hopper" size="32"></ui-avatar>
+                <ui-icon name="ion-heart" size="22" color="#ef4444"></ui-icon>
+                <ui-icon name="ion-star" size="22" color="warning"></ui-icon>
+                <ui-kbd>Ctrl</ui-kbd><ui-kbd>K</ui-kbd>
+            </ui-stack>
+            <ui-stack direction="row" gap="16">
+                <ui-stack gap="6" class="w300">
+                    <ui-text variant="h3">Heading three</ui-text>
+                    <ui-text>Body text that wraps to the width its parent gives it, and sets its own height to fit.</ui-text>
+                    <ui-text variant="muted">Muted text for secondary information.</ui-text>
+                    <ui-text variant="small">Small print</ui-text>
+                    <ui-text variant="code">const x = 42;</ui-text>
+                    <ui-separator label="or"></ui-separator>
+                    <ui-alert title="Heads up" variant="info">You can change the theme at any time.</ui-alert>
+                    <ui-alert title="Error" variant="destructive">Something went wrong.</ui-alert>
+                </ui-stack>
+                <ui-card hover="true" class="w300">
+                    <ui-card-header title="Card title" description="Card description"></ui-card-header>
+                    <ui-card-content>
+                        <ui-text variant="muted">Content of the card.</ui-text>
+                        <ui-stat label="Revenue" value="$12,480" delta="+12.5%" hint="vs last month"></ui-stat>
+                    </ui-card-content>
+                    <ui-card-footer><ui-button size="sm">Save</ui-button><ui-button size="sm" variant="outline">Cancel</ui-button></ui-card-footer>
+                </ui-card>
+                <ui-stack gap="8" class="w280">
+                    <ui-accordion>
+                        <ui-accordion-item id="a1" label="Is it accessible?" open="true" contentHeight="40"><ui-text variant="muted">Yes, it follows the theme.</ui-text></ui-accordion-item>
+                        <ui-accordion-item id="a2" label="Is it animated?" contentHeight="40"><ui-text variant="muted">Yes, the height tweens.</ui-text></ui-accordion-item>
+                    </ui-accordion>
+                    <ui-collapsible id="c1" label="More details" contentHeight="40"><ui-text variant="muted">Hidden content.</ui-text></ui-collapsible>
+                </ui-stack>
+            </ui-stack>
+            <ui-stack direction="row" gap="16">
+                <ui-table id="tbl" class="w520" columns='[{"key":"name","label":"Name"},{"key":"role","label":"Role"},{"key":"qty","label":"Qty","align":"right","width":80}]'
+                    rows='[{"name":"Ada","role":"Engineer","qty":12},{"name":"Grace","role":"Admiral","qty":7},{"name":"Linus","role":"Maintainer","qty":30},{"name":"Alan","role":"Researcher","qty":3}]'></ui-table>
+                <ui-grid columns="2" gap="10" class="w360">
+                    <ui-stat label="Users" value="1,204" delta="+4%"></ui-stat>
+                    <ui-stat label="Errors" value="23" delta="-8%"></ui-stat>
+                </ui-grid>
+            </ui-stack>
+            <ui-empty icon="ion-search" title="No results" description="Try another search term." class="w500">
+                <ui-button size="sm" variant="outline">Clear filters</ui-button>
+            </ui-empty>
+        </view>
+    </layout>
+    <script>
+        setTimeout(() => {
+            document.getElementById("a2").onPress();
+            document.getElementById("c1").setOpen(true);
+            const t = document.getElementById("tbl");
+            t.sortBy(t.columns[2]); t.sortBy(t.columns[2]);
+        }, 300);
+    </script>
+</application>

@@ -299,4 +299,122 @@ Tests.registerAsync("UIKit input props, measure and typing", function(next) {
     next();
 }, 2000);
 
+// Real mouse events through the native path (window.simulateMouse), a frame apart
+function MouseSteps(steps, end) {
+    var i = 0;
+    (function step() {
+        if (i == steps.length) {
+            end();
+            return;
+        }
+        steps[i++]();
+        setTimeout(step, 50);
+    })();
+}
+
+// NML in a container at (0, 0) of the window, |callback| once laid out
+function mouseCreate(nml, callback) {
+    var container = Elements.Create("section", {});
+    container.style.position = "absolute";
+    container.style.left = 0;
+    container.style.top = 0;
+    container.style.width = 300;
+    container.style.height = 200;
+    document.canvas.add(container);
+    NML.CreateTree(nml, container, document.canvas.shadowRoot);
+    setTimeout(function() {
+        callback(container);
+    }, 100);
+}
+
+Tests.registerAsync("UIKit switch toggles on a simulated click", function(next) {
+    const id = name("sw");
+    mouseCreate(`<ui-switch id="${id}" label="Notify"></ui-switch>`, function(container) {
+        const sw = find(container, id);
+        const b = UI.bounds(sw);
+        const x = b.left + b.width / 2, y = b.top + b.height / 2;
+        Assert.equal(sw.checked, false, "unchecked at first");
+
+        MouseSteps([
+            function() { window.simulateMouse("click", x, y); }
+        ], function() {
+            try {
+                Assert.equal(sw.checked, true, "checked after a click");
+            } finally {
+                done(container, next);
+            }
+        });
+    });
+}, 3000);
+
+Tests.registerAsync("UIKit slider value follows a simulated drag", function(next) {
+    const id = name("sl");
+    mouseCreate(`<ui-slider id="${id}" min="0" max="100" value="0"></ui-slider>`, function(container) {
+        const sl = find(container, id);
+        const b = UI.bounds(sl);
+        const at = (f) => b.left + b.width * f;
+        const y = b.top + b.height / 2;
+        const before = sl.value;
+        let mid = null;
+
+        MouseSteps([
+            function() { window.simulateMouse("down", at(0.3), y); },
+            function() { mid = sl.value; window.simulateMouse("move", at(0.8), y); },
+            function() { window.simulateMouse("up", at(0.8), y); }
+        ], function() {
+            try {
+                Assert.equal(before, 0, "value at the start");
+                Assert(mid > 0 && mid < 100, "pressed : the value followed the mouse : " + mid);
+                Assert(sl.value > mid, "moved to the right : " + mid + " -> " + sl.value);
+            } finally {
+                done(container, next);
+            }
+        });
+    });
+}, 3000);
+
+Tests.registerAsync("UIKit tabs select a tab on a simulated click", function(next) {
+    const id = name("tabs");
+    mouseCreate(`<ui-tabs id="${id}" value="a">` +
+                `<ui-tab value="a" label="Account"></ui-tab>` +
+                `<ui-tab value="b" label="Password"></ui-tab>` +
+                `</ui-tabs>`, function(container) {
+        const t = find(container, id);
+        const b = UI.bounds(t);
+        const rects = t.layoutTabs();
+        const x = b.left + rects[1].x + 4, y = b.top + 4;
+        Assert.equal(t.value, "a", "first tab at first");
+
+        MouseSteps([
+            function() { window.simulateMouse("click", x, y); }
+        ], function() {
+            try {
+                Assert.equal(t.value, "b", "second tab selected after a click");
+            } finally {
+                done(container, next);
+            }
+        });
+    });
+}, 3000);
+
+Tests.registerAsync("UIKit checkbox toggles on a simulated click", function(next) {
+    const id = name("cb");
+    mouseCreate(`<ui-checkbox id="${id}" label="Accept"></ui-checkbox>`, function(container) {
+        const cb = find(container, id);
+        const b = UI.bounds(cb);
+        const x = b.left + b.width / 2, y = b.top + b.height / 2;
+        Assert.equal(cb.checked, false, "unchecked at first");
+
+        MouseSteps([
+            function() { window.simulateMouse("click", x, y); }
+        ], function() {
+            try {
+                Assert.equal(cb.checked, true, "checked after a click");
+            } finally {
+                done(container, next);
+            }
+        });
+    });
+}, 3000);
+
 })();

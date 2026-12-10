@@ -1,0 +1,14 @@
+<application>
+    <meta>
+        <title>NIGHTGLASS // Control Room</title>
+        <viewport>1600x900</viewport>
+        <identifier>com.nidium.showcase.controlroom</identifier>
+        <resizable>true</resizable>
+    </meta>
+    <assets>
+        <script src="ui.js"></script>
+        <script src="sky.js"></script>
+        <script src="main.js"></script>
+    </assets>
+    <layout></layout>
+</application>

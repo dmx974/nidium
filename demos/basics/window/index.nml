@@ -1,0 +1,50 @@
+<!-- A frameless window: no title bar from the system, the application draws its own with <windowbar>. -->
+<application>
+    <meta>
+        <title>Window</title>
+        <viewport>480x300</viewport>
+        <!-- No title bar of the system: the <windowbar> of the layout replaces it (Windows only for now) -->
+        <titlebar>custom</titlebar>
+        <!-- Rounded corners of the window -->
+        <radius>10</radius>
+    </meta>
+
+    <nss>
+        app: {
+            flexDirection: "column",
+            backgroundColor: "#0f172a"
+        },
+
+        /* The title bar: its height, colors and the side of its buttons */
+        bar: {
+            height: 36,
+            backgroundColor: "#1e293b",
+            color: "#e2e8f0",
+            buttons: "right",
+            buttonSize: 36
+        },
+
+        content: {
+            flexGrow: 1,
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 10
+        },
+
+        heading: { width: 400, height: 30, lineHeight: 30, textAlign: "center", fontSize: 22, color: "#f8fafc" },
+        text: { width: 400, height: 20, lineHeight: 20, textAlign: "center", fontSize: 13, color: "#94a3b8" }
+    </nss>
+
+    <layout>
+        <view id="app" class="app">
+            <windowbar id="bar" class="bar" />
+            <!-- The title bar drags the window and its buttons work by themselves: no script is needed -->
+            <section class="content">
+                <span class="heading">A frameless window</span>
+                <span class="text">The title bar above is drawn by the application.</span>
+            </section>
+        </view>
+    </layout>
+
+</application>

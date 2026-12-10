@@ -1,0 +1,98 @@
+<!-- Animation with requestAnimationFrame: boxes that move and fade, then the loop stops by itself. -->
+<application>
+    <meta>
+        <title>Animation</title>
+        <viewport>560x360</viewport>
+    </meta>
+
+    <nss>
+        page: {
+            flexDirection: "column",
+            justifyContent: "center",
+            alignItems: "center",
+            gap: 24,
+            backgroundColor: "#0f172a"
+        },
+
+        title: { width: 480, height: 26, lineHeight: 26, textAlign: "center", fontSize: 20, color: "#f8fafc" },
+
+        /* A track: a row where a box can move left and right */
+        track: {
+            width: 480,
+            height: 56,
+            flexDirection: "row",
+            alignItems: "center",
+            radius: 28,
+            backgroundColor: "#1e293b"
+        },
+
+        /* position "relative": left moves the box inside the track */
+        mover: {
+            position: "relative",
+            width: 56,
+            height: 56,
+            radius: 28,
+            backgroundColor: "#38bdf8"
+        },
+
+        /* A box that fades: its opacity goes from 0 to 1 and back */
+        fader: {
+            width: 480,
+            height: 56,
+            radius: 10,
+            backgroundColor: "#a855f7"
+        },
+
+        status: { width: 480, height: 20, lineHeight: 20, textAlign: "center", fontSize: 13, color: "#94a3b8" }
+    </nss>
+
+    <layout>
+        <view class="page">
+            <span class="title">Animation</span>
+            <section class="track">
+                <span id="mover" class="mover"></span>
+            </section>
+            <span id="fader" class="fader"></span>
+            <span id="status" class="status">Running...</span>
+        </view>
+    </layout>
+
+    <script>
+        const mover = document.getElementById("mover");
+        const fader = document.getElementById("fader");
+        const status = document.getElementById("status");
+
+        /* The animation lasts 4 seconds, then the loop stops */
+        const duration = 4000;
+        let start = null;
+        let frameId = null;
+
+        /* A smooth curve: 0 at the start, 1 at the end */
+        const ease = (t) => 0.5 - 0.5 * Math.cos(Math.PI * t);
+
+        const frame = (now) => {
+            /* The clock of the frames is not performance.now(): the first frame gives the start */
+            if (start === null) {
+                start = now;
+            }
+            const t = Math.min((now - start) / duration, 1);
+            const e = ease(t);
+
+            /* The box goes from the left of the track (0) to the right (424 = 480 - 56) */
+            mover.left = Math.round(e * 424);
+
+            /* The bar fades in and out twice during the animation (opacity from 0.2 to 1) */
+            fader.style.opacity = 0.6 - 0.4 * Math.cos(2 * Math.PI * 2 * t);
+
+            if (t < 1) {
+                frameId = requestAnimationFrame(frame);
+            } else {
+                /* The animation is over: no more frames are requested, and the window stops being redrawn */
+                frameId = null;
+                status.textContent = "Done: the loop has stopped";
+            }
+        };
+
+        frameId = requestAnimationFrame(frame);
+    </script>
+</application>

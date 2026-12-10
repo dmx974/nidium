@@ -554,6 +554,9 @@
             install();
 
             this._uiValues   = {};
+            /* The props set before the end of the constructors : given to
+               propChanged() once the subclasses are constructed */
+            this._uiPending  = new Map();
             this._uiBindings = {};
             this._uiTweens   = {};
             this.hovered     = false;
@@ -583,6 +586,17 @@
         }
 
         _uiInit() {
+            if (this._uiInitialized) {
+                return;
+            }
+            this._uiInitialized = true;
+            const pending = this._uiPending;
+            if (pending) {
+                this._uiPending = null;
+                for (const [name, old] of pending) {
+                    this.propChanged(name, this[name], old, true);
+                }
+            }
             this._uiHover     = this.interactive;
             this._uiFocusable = this.focusable;
             if (this.interactive && !this.disabled && !this.style.cursor) {
@@ -618,6 +632,14 @@
             }
             this._uiValues[name].value = value;
 
+            if (this._uiPending) {
+                /* Still in the constructors : the subclass isn't ready */
+                if (!this._uiPending.has(name)) {
+                    this._uiPending.set(name, old);
+                }
+                return;
+            }
+
             if (name == "disabled") {
                 this.style.cursor = value ? "default" : this.cursorStyle();
             }
@@ -629,7 +651,11 @@
             this.requestPaint();
         }
 
-        /* Called when a property changes (and when the attributes set them) */
+        /*
+            Called when a property changes. The values given before the end of
+            the constructor (attributes, JS) come once it ended, with
+            |initial| true.
+        */
         propChanged(name, value, old, initial) {}
 
         /* A ref of a property : two-way (n-model of the templates) */
@@ -681,6 +707,7 @@
         onload() {
             super.onload();
             this._uiInit();
+            this.measure();
         }
 
         _setState(name, value) {
@@ -823,6 +850,18 @@
         UI.Name in JS.
     */
     UI.define = function(name, cls) {
+        /* Ends the construction as soon as the constructors ran (the
+           microtask of the constructor is for the classes that extend it) */
+        const defined = new Proxy(cls, {
+            construct(target, args, newTarget) {
+                const el = Reflect.construct(target, args, newTarget);
+                if (newTarget === defined) {
+                    el._uiInit();
+                }
+                return el;
+            }
+        });
+        cls = defined;
         Elements["ui-" + name] = cls;
         ElementStyle.Inherit(cls);
         UI[name.replace(/(^|-)([a-z])/g, (_, d, c) => c.toUpperCase())] = cls;

@@ -187,6 +187,11 @@
         }
 
         processInlineStyle(nss) {
+            /* style="{width: 10}" or, without the braces, style="width: 10, height: 4" */
+            nss = String(nss).trim();
+            if (nss[0] != "{") {
+                nss = "{" + nss.replace(/;\s*$/, "").replace(/;/g, ",") + "}";
+            }
             var style = VM.run("(" + nss + ")", {
                 scope: this[s_ShadowRoot].getJSScope()
             });

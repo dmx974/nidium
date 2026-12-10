@@ -1,0 +1,91 @@
+<!-- The 2D canvas: shapes, paths, gradients and text, then a short animation with requestAnimationFrame. -->
+<application>
+    <meta>
+        <title>Canvas 2D</title>
+        <viewport>640x420</viewport>
+    </meta>
+
+    <layout>
+    </layout>
+
+    <script>
+        /* The canvas is created by the script: it's added above the (empty) layout, once the layout exists */
+        window.on("ready", () => {
+            /* Size in pixels, then its position in the window */
+            const canvas = new Canvas(600, 340);
+            document.canvas.add(canvas);
+            canvas.left = 20;
+            canvas.top = 0;
+
+            const ctx = canvas.getContext("2d");
+
+            /* The canvas is transparent: paint its background first */
+            ctx.fillStyle = "#1e293b";
+            ctx.fillRect(0, 0, 600, 340);
+
+            /* Filled and stroked rectangles */
+            ctx.fillStyle = "#38bdf8";
+            ctx.fillRect(20, 20, 120, 80);
+            ctx.strokeStyle = "#f8fafc";
+            ctx.lineWidth = 3;
+            ctx.strokeRect(20, 20, 120, 80);
+
+            /* A path: a triangle */
+            ctx.beginPath();
+            ctx.moveTo(180, 100);
+            ctx.lineTo(240, 20);
+            ctx.lineTo(300, 100);
+            ctx.closePath();
+            ctx.fillStyle = "#f472b6";
+            ctx.fill();
+
+            /* A linear gradient across a bar */
+            const gradient = ctx.createLinearGradient(20, 0, 320, 0);
+            gradient.addColorStop(0, "#a855f7");
+            gradient.addColorStop(1, "#22c55e");
+            ctx.fillStyle = gradient;
+            ctx.fillRect(20, 140, 300, 40);
+
+            /* Text, with a font and a baseline */
+            ctx.fillStyle = "#f8fafc";
+            ctx.font = "20px sans-serif";
+            ctx.textBaseline = "top";
+            ctx.fillText("Drawn with the 2D API", 20, 200);
+
+            /* A radial gradient for the ball that moves below */
+            const radial = ctx.createRadialGradient(0, 0, 2, 0, 0, 22);
+            radial.addColorStop(0, "#fde68a");
+            radial.addColorStop(1, "#f59e0b");
+
+            /* The animation: the ball moves from left to right, then the loop stops */
+            const duration = 4000;
+            let start = null;
+
+            const frame = (now) => {
+                /* The time of the first frame is the start (the clock of the frames is not the one of performance.now()) */
+                if (start === null) {
+                    start = now;
+                }
+                const t = Math.min((now - start) / duration, 1);
+
+                /* Redraw only the strip where the ball moves */
+                ctx.fillStyle = "#1e293b";
+                ctx.fillRect(0, 250, 600, 80);
+
+                ctx.save();
+                ctx.translate(40 + t * 520, 290);
+                ctx.fillStyle = radial;
+                ctx.beginPath();
+                ctx.arc(0, 0, 22, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+
+                /* Ask for the next frame until the animation ends */
+                if (t < 1) {
+                    requestAnimationFrame(frame);
+                }
+            };
+            requestAnimationFrame(frame);
+        });
+    </script>
+</application>
