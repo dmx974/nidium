@@ -1,0 +1,21 @@
+<application>
+    <meta>
+        <title>Neon Bay</title>
+        <viewport>1600x900</viewport>
+        <identifier>com.nidium.showcase.city</identifier>
+        <resizable>true</resizable>
+        <access>../photoreal/assets</access>
+    </meta>
+    <assets>
+        <script src="gl.js"></script>
+        <script src="world.js"></script>
+        <script src="env.js"></script>
+        <script src="pbr.js"></script>
+        <script src="shaders.js"></script>
+        <script src="gltf.js"></script>
+        <script src="physics.js"></script>
+        <script src="renderer.js"></script>
+        <script src="main.js"></script>
+    </assets>
+    <layout></layout>
+</application>
