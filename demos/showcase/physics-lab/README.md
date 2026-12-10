@@ -52,3 +52,15 @@ About 0.3 ms per step with 17 blobs, 1 ms with 27, 165 fps.
 
 Scenes rate limit them (a body gives at most 10 impacts a second). `--log-events` prints the first five of each type
 and the totals every 4 s.
+
+## Fluid (`fluid.js`)
+
+Stam's stable fluids on the GPU: advection, vorticity confinement, divergence, 24 Jacobi iterations for the pressure and the
+projection, as fragment shader passes (400x211 cells for the velocity, twice that for the dye). nidium's WebGL has no
+float textures (no extensions), so the velocity, the curl and the pressure are packed as 16 bits per component in RGBA8
+textures, read with NEAREST filtering and interpolated by hand in the shaders. The picture adds a bloom, a gloss lit from the
+gradient of the dye, a vignette and a glass ball that the flow goes around.
+
+Drag to stir and leave dye (the color turns with the move); the bar has **Ball**, the vorticity slider and **Clear**.
+The auto demo moves three emitters on curves, shoots jets from both sides and from below, and moves the ball through the flow.
+It fires `splash` events when something is injected fast. About 0.3 ms of JS per frame (the rest is the GPU), 165 fps.

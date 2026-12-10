@@ -14,7 +14,7 @@ const Lab = {
     auto: true,
     t: 0,
     // Measures: ms per step (average over the last 120 frames), fps
-    stat: { stepMs: 0, fps: 0, acc: 0, n: 0, frames: 0, since: 0 },
+    stat: { accR: 0, stepMs: 0, fps: 0, acc: 0, n: 0, frames: 0, since: 0 },
     register(scene) { Lab.scenes.push(scene); },
     /*
      * Events for the sound: Lab.on("impact", (e) => ...). Every event has { scene, x, y } (pixels in the view) and:
@@ -165,10 +165,10 @@ function startLab() {
         if (!st.since) st.since = ts;
         if (ts - st.since >= 1000) {
             st.fps = st.frames * 1000 / (ts - st.since);
-            st.stepMs = st.n ? st.acc / st.n : 0;
-            st.frames = 0; st.acc = 0; st.n = 0; st.since = ts;
+            st.stepMs = (st.n ? st.acc / st.n : 0) + st.accR / Math.max(1, st.frames);
+            st.frames = 0; st.acc = 0; st.accR = 0; st.n = 0; st.since = ts;
         }
-        if (sc.render && Lab.view.w) sc.render(dt);
+        if (sc.render && Lab.view.w) { const r0 = Date.now(); sc.render(dt); st.accR += Date.now() - r0; }
         Lab.view.requestPaint();
         Lab.statsView.requestPaint();
     };
