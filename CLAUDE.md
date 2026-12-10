@@ -471,7 +471,9 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
 - `canvas.pointerEvents = false`: the mouse goes through the canvas to what is under it, its children still get it
   (the full window layer of the UI kit, `UI.layer()`).
 - Layout: the flexbox properties of Yoga, including `gap`/`rowGap`/`columnGap` (a number or `"10%"`),
-  `justifyContent: "space-evenly"` and `alignContent` for wrapped lines.
+  `justifyContent: "space-evenly"` and `alignContent` for wrapped lines. `padding` and `margin` take one to four
+  values as in CSS (`padding: "8 16"`, or an array); inline styles are written with or without braces
+  (`style="width: 10, height: 4"`).
 - Mouse events go from the canvas under the mouse up to its parents. `e.target` is that first canvas for all of them,
   `e.layerX`/`e.layerY` are relative to it.
 - Typed text arrives in `window._ontextinput` (`e.val`), keys in the `keydown` event of `window` (`keyCode` 13, 8, 9, 27...).

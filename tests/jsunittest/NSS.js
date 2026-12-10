@@ -325,4 +325,19 @@ Tests.registerAsync("NSS inherited color repaints the text of the children", fun
     });
 }, 2000);
 
+Tests.registerAsync("NSS padding and margin shorthands", function(next) {
+    var cls = name("box"), id = name("el"), id2 = name("el");
+    create(`<nss>${cls}: { padding: "4 8", margin: 6, width: 100, height: 50 }</nss>` +
+           `<section id="${id}" class="${cls}"></section><span id="${id2}" style="padding: 3, width: 20"></span>`, function(container) {
+        var el = find(container, id);
+        Assert.equal(JSON.stringify(el.style.padding), "[4,8,4,8]", "padding from two values");
+        Assert.equal(JSON.stringify(el.style.margin), "[6,6,6,6]", "margin from one value");
+        Assert.equal(el.style.paddingLeft, 8, "paddingLeft");
+        Assert.equal(find(container, id2).style.paddingBottom, 3, "inline padding without braces");
+        el.style.padding = [1, 2, 3, 4];
+        Assert.equal(JSON.stringify(el.style.padding), "[1,2,3,4]", "padding from an array");
+        done(container, next);
+    });
+}, 2000);
+
 })();

@@ -609,5 +609,32 @@
         defineStyleProperty(Elements.Element, k, properties[k]);
     }
 
+    /*
+        Shorthands, as in CSS : padding: 8, padding: "8 16", "8 16 4",
+        "8 16 4 2" (top, right, bottom, left), or an array. Read back as
+        [top, right, bottom, left].
+    */
+    for (const shorthand of ["padding", "margin"]) {
+        const sides = ["Top", "Right", "Bottom", "Left"].map(side => shorthand + side);
+        const container = StyleContainer.Create(Elements.Element.prototype);
+        Object.defineProperty(container.prototype, shorthand, {
+            enumerable: true,
+            get: function() {
+                return sides.map(side => this[side]);
+            },
+            set: function(value) {
+                let v = Array.isArray(value) ? value
+                      : typeof value == "number" ? [value]
+                      : String(value).trim().split(/[\s,]+/).map(x => parseFloat(x));
+                v = v.filter(x => typeof x == "number" && !isNaN(x));
+                if (!v.length) {
+                    return;
+                }
+                const [t, r = t, b = t, l = r] = v;
+                [t, r, b, l].forEach((x, i) => { this[sides[i]] = x; });
+            }
+        });
+    }
+
     ElementStyle.Inherit(Elements.element);
 }
