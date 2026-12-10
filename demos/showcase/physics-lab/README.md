@@ -56,6 +56,8 @@ and the totals every 4 s.
 
 ## Fluid (`fluid.js`)
 
+Velocity, curl and pressure are stored in float32 targets (half float if that is all the driver renders to) when the WebGL extensions exist; otherwise, or with `--packed`, in the 16-bit packed RGBA8 form. The log prints `[fluid] targets: float32|half|packed`.
+
 Stam's stable fluids on the GPU: advection, vorticity confinement, divergence, 24 Jacobi iterations for the pressure and the
 projection, as fragment shader passes (400x211 cells for the velocity, twice that for the dye). nidium's WebGL has no
 float textures (no extensions), so the velocity, the curl and the pressure are packed as 16 bits per component in RGBA8

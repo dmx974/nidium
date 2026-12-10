@@ -1,9 +1,9 @@
 /*
  * 2D fluid: Stam's stable fluids on the GPU (WebGL). Advection, vorticity confinement, divergence, 24 Jacobi
  * iterations for the pressure and the projection are all fragment shader passes over small textures.
- * There are no float textures in nidium's WebGL (no extensions), so velocity, curl and pressure are packed in
- * RGBA8 textures as 16 bits per component (two channels each) and read with NEAREST filtering; the velocity is
- * interpolated by hand. The dye is a plain RGBA8 texture at twice the resolution.
+ * Velocity, curl and pressure live in float (else half float) textures when the driver can render to them; if not
+ * (or with --packed) they are packed in RGBA8 textures as 16 bits per component (two channels each). Either way they are
+ * read with NEAREST filtering and the velocity is interpolated by hand. The dye is a plain RGBA8 texture at twice the resolution.
  * Drag to stir the fluid and leave dye. The auto demo moves colored emitters along curves and a ball through the
  * flow; the "splash" event is fired when something is injected fast.
  */
@@ -16,13 +16,15 @@ varying vec2 v_uv;
 void main() { v_uv = a_pos * 0.5 + 0.5; gl_Position = vec4(a_pos, 0.0, 1.0); }
 `;
     // 16 bit packing: value in [-R, R] to two 8 bit channels
-    const COMMON = `
+    const HEAD = `
 precision highp float;
 varying vec2 v_uv;
 uniform vec2 u_texel;
 const float VR = 900.0;
 const float CR = 600.0;
 const float PR = 9000.0;
+`;
+    const PACKED = `
 vec2 enc(float v, float R) {
     float s = floor(clamp(v / R * 0.5 + 0.5, 0.0, 1.0) * 65535.0 + 0.5);
     float hi = floor(s / 256.0);
@@ -33,6 +35,15 @@ vec2 decV(vec4 c) { return vec2(dec(c.rg, VR), dec(c.ba, VR)); }
 vec4 encV(vec2 v) { return vec4(enc(v.x, VR), enc(v.y, VR)); }
 float decS(vec4 c, float R) { return dec(c.rg, R); }
 vec4 encS(float v, float R) { return vec4(enc(v, R), 0.0, 1.0); }
+`;
+    // Float targets: the values are stored as they are
+    const FLOATS = `
+vec2 decV(vec4 c) { return c.rg; }
+vec4 encV(vec2 v) { return vec4(v, 0.0, 1.0); }
+float decS(vec4 c, float R) { return c.r; }
+vec4 encS(float v, float R) { return vec4(v, 0.0, 0.0, 1.0); }
+`;
+    const BILERP = `
 vec2 bilerpVel(sampler2D s, vec2 uv) {
     vec2 st = uv / u_texel - 0.5;
     vec2 i = floor(st);
@@ -45,7 +56,8 @@ vec2 bilerpVel(sampler2D s, vec2 uv) {
     return mix(mix(v00, v10, f.x), mix(v01, v11, f.x), f.y);
 }
 `;
-    const FS = {
+
+    const makeFS = (COMMON) => ({
         advectVel: COMMON + `
 uniform sampler2D u_vel;
 uniform float u_dt;
@@ -219,7 +231,7 @@ void main() {
     col *= 1.0 - 0.35 * pow(length(uv - 0.5) * 1.3, 2.0);
     gl_FragColor = vec4(col, 1.0);
 }`
-    };
+    });
 
     const st = { w: 0, h: 0, sw: 0, sh: 0, dw: 0, dh: 0, conf: 42, ball: true, iters: 24, canvas: null, gl: null, ready: false,
         px: -1, py: -1, down: false, t: 0, hue: 0, queue: [], bx: 0.5, by: 0.5, bvx: 0, bvy: 0, lastSplash: 0, frame: 0, demoPtr: null };
@@ -230,10 +242,10 @@ void main() {
         switch (i % 6) { case 0: return [v, t, p]; case 1: return [q, v, p]; case 2: return [p, v, t]; case 3: return [p, q, v]; case 4: return [t, p, v]; default: return [v, p, q]; }
     }
 
-    function target(gl, w, h, filter) {
+    function target(gl, w, h, filter, packedField) {
         const tex = gl.createTexture();
         gl.bindTexture(gl.TEXTURE_2D, tex);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, packedField && st.fmt ? st.fmt : gl.UNSIGNED_BYTE, null);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -242,12 +254,13 @@ void main() {
         gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
         gl.viewport(0, 0, w, h);
-        gl.clearColor(0.5, 0.5, 0.5, 0.5);   // 0.5 is a null value for the packed fields
+        const z = packedField && st.fmt ? 0 : 0.5;
+        gl.clearColor(z, z, z, z);   // 0.5 is a null value for the packed fields
         gl.clear(gl.COLOR_BUFFER_BIT);
         return { tex, fbo, w, h };
     }
-    function pair(gl, w, h, filter) {
-        const a = target(gl, w, h, filter), b = target(gl, w, h, filter);
+    function pair(gl, w, h, filter, packedField) {
+        const a = target(gl, w, h, filter, packedField), b = target(gl, w, h, filter, packedField);
         return { a, b, read() { return this.a; }, write() { return this.b; }, swap() { const t = this.a; this.a = this.b; this.b = t; } };
     }
     function clearTarget(gl, t, r, g, b) {
@@ -283,6 +296,26 @@ void main() {
             gradient: ["u_p", "u_vel", "u_obs", "u_obsVel", "u_aspect"], render: ["u_dye", "u_obs", "u_aspect", "u_time"]
         };
         progs = {};
+        // Float render targets when the driver has them, else the packed RGBA8 ones
+        st.mode = "packed"; st.fmt = null;
+        const tryFmt = (ext, ctype, name) => {
+            if (st.fmt || !gl.getExtension(ext)) return;
+            const tex = gl.createTexture();
+            gl.bindTexture(gl.TEXTURE_2D, tex);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 4, 4, 0, gl.RGBA, ctype, null);
+            const f = gl.createFramebuffer();
+            gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+            if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) == gl.FRAMEBUFFER_COMPLETE) { st.fmt = ctype; st.mode = name; }
+            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+            gl.deleteFramebuffer(f); gl.deleteTexture(tex);
+        };
+        if (process.argv.indexOf("--packed") == -1) {
+            if (gl.getExtension("OES_texture_float")) { gl.getExtension("WEBGL_color_buffer_float"); tryFmt("OES_texture_float", gl.FLOAT, "float32"); }
+            if (!st.fmt && gl.getExtension("OES_texture_half_float")) { gl.getExtension("EXT_color_buffer_half_float"); tryFmt("OES_texture_half_float", 0x8D61, "half"); }
+        }
+        console.log("[fluid] targets: " + st.mode);
+        const FS = makeFS(HEAD + (st.fmt ? FLOATS : PACKED) + BILERP);
         for (const k in FS) progs[k] = program(gl, k, FS[k], U[k]);
         quad = gl.createBuffer();
         gl.bindBuffer(gl.ARRAY_BUFFER, quad);
@@ -296,11 +329,11 @@ void main() {
         const gl = st.gl;
         st.sw = 400; st.sh = Math.max(64, Math.round(400 * h / w));
         st.dw = st.sw * 2; st.dh = st.sh * 2;
-        vel = pair(gl, st.sw, st.sh, gl.NEAREST);
-        prs = pair(gl, st.sw, st.sh, gl.NEAREST);
+        vel = pair(gl, st.sw, st.sh, gl.NEAREST, true);
+        prs = pair(gl, st.sw, st.sh, gl.NEAREST, true);
         dye = pair(gl, st.dw, st.dh, gl.LINEAR);
-        curlT = target(gl, st.sw, st.sh, gl.NEAREST);
-        divT = target(gl, st.sw, st.sh, gl.NEAREST);
+        curlT = target(gl, st.sw, st.sh, gl.NEAREST, true);
+        divT = target(gl, st.sw, st.sh, gl.NEAREST, true);
         for (const t of [dye.a, dye.b]) clearTarget(gl, t, 0, 0, 0);
         st.ready = true;
     }
