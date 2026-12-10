@@ -140,6 +140,12 @@ public:
         uint32_t deviceGlitches;
     };
     OutputInfo getOutputInfo();
+    /*
+        The clock of the output device : |frames| played at |time| (seconds
+        of MIDIClock::Now()). False when the output doesn't give it
+        (PortAudio) or before its first period.
+    */
+    bool getOutputClock(int64_t *frames, double *time);
     /* The gaps in the output since it was opened, see renderOutput() */
     uint32_t getUnderruns()
     {

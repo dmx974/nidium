@@ -58,6 +58,7 @@ DSPConvolver::DSPConvolver(int in, int out, Audio *audio)
     for (int ch = 0; ch < NIDIUM_DSP_MAX_CHANNELS; ch++) {
         m_In[ch]  = ch < in ? static_cast<float *>(calloc(m_Block * 2, sizeof(float))) : nullptr;
         m_Wet[ch] = ch < out ? static_cast<float *>(calloc(m_Block, sizeof(float))) : nullptr;
+        m_WetOld[ch] = ch < out ? static_cast<float *>(calloc(m_Block, sizeof(float))) : nullptr;
     }
     m_Work  = static_cast<float *>(calloc(m_Block * 2, sizeof(float)));
     m_AccRe = static_cast<float *>(calloc(m_Block + 1, sizeof(float)));
@@ -72,6 +73,7 @@ DSPConvolver::~DSPConvolver()
     for (int ch = 0; ch < NIDIUM_DSP_MAX_CHANNELS; ch++) {
         free(m_In[ch]);
         free(m_Wet[ch]);
+        free(m_WetOld[ch]);
     }
     free(m_Work);
     free(m_AccRe);
@@ -132,21 +134,39 @@ bool DSPConvolver::setImpulse(const float *const *channels, int count, size_t le
     return true;
 }
 
+/* To the main thread, which frees it (freeRetired()) */
+void DSPConvolver::retire(Kernel *k)
+{
+    k->next = m_Retired.load(std::memory_order_relaxed);
+    while (!m_Retired.compare_exchange_weak(k->next, k)) {
+    }
+}
+
 void DSPConvolver::beginBlock()
 {
+    const int B  = m_Block;
+    Kernel *old  = nullptr;
     Kernel *next = m_Next.exchange(nullptr);
     if (next) {
-        if (m_Kernel) {
-            Kernel *old = m_Kernel;
-            old->next   = m_Retired.load(std::memory_order_relaxed);
-            while (!m_Retired.compare_exchange_weak(old->next, old)) {
+        old = m_Kernel;
+        if (old && old->inputs == next->inputs) {
+            /* The input heard so far : the last blocks of the old delay line */
+            const int keep = std::min(old->parts, next->parts);
+            for (int in = 0; in < next->inputs; in++) {
+                for (int s = 1; s <= keep; s++) {
+                    int from = old->fdlPos - s;
+                    if (from < 0) from += old->parts;
+                    int to = next->fdlPos - s;
+                    if (to < 0) to += next->parts;
+                    const size_t f = (static_cast<size_t>(in) * old->parts + from) * old->bins;
+                    const size_t t = (static_cast<size_t>(in) * next->parts + to) * next->bins;
+                    memcpy(next->fdlRe + t, old->fdlRe + f, next->bins * sizeof(float));
+                    memcpy(next->fdlIm + t, old->fdlIm + f, next->bins * sizeof(float));
+                }
             }
         }
         m_Kernel = next;
     }
-
-    const int B = m_Block;
-    Kernel *k   = m_Kernel;
 
     for (int in = 0; in < m_InCount; in++) {
         float *hist = m_In[in];
@@ -154,13 +174,33 @@ void DSPConvolver::beginBlock()
         memcpy(hist + B, m_Frames[in], B * sizeof(float));
     }
 
-    if (!k) {
+    if (!m_Kernel) {
         for (int out = 0; out < m_OutCount; out++) {
             memset(m_Wet[out], 0, B * sizeof(float));
         }
         return;
     }
 
+    this->convolve(m_Kernel, m_Wet);
+
+    if (old) {
+        /* The old kernel's block fades into the new one's */
+        this->convolve(old, m_WetOld);
+        const float step = 1.f / B;
+        for (int out = 0; out < m_OutCount; out++) {
+            float *w = m_Wet[out], *o = m_WetOld[out];
+            for (int i = 0; i < B; i++) {
+                const float t = (i + 1) * step;
+                w[i]          = o[i] + (w[i] - o[i]) * t;
+            }
+        }
+        this->retire(old);
+    }
+}
+
+void DSPConvolver::convolve(Kernel *k, float **wet)
+{
+    const int B     = m_Block;
     const int bins  = k->bins;
     const int parts = k->parts;
 
@@ -192,7 +232,7 @@ void DSPConvolver::beginBlock()
         }
 
         m_FFT.inverse(m_AccRe, m_AccIm, m_Work);
-        memcpy(m_Wet[out], m_Work + B, B * sizeof(float));
+        memcpy(wet[out], m_Work + B, B * sizeof(float));
     }
 
     k->fdlPos = (k->fdlPos + 1) % parts;

@@ -433,6 +433,16 @@ bool JSAudioContext::JSGetter_output(JSContext *cx, JS::MutableHandleValue vp)
     v.setNumber(static_cast<double>(info.deviceGlitches));
     if (!JS_SetProperty(cx, obj, "glitches", v)) return false;
 
+    /* The clock of the device : frames played at clockTime (seconds, the clock of the MIDI timestamps) */
+    int64_t frames = 0;
+    double time    = 0;
+    if (m_Audio->getOutputClock(&frames, &time)) {
+        v.setNumber(static_cast<double>(frames));
+        if (!JS_SetProperty(cx, obj, "clockFrames", v)) return false;
+        v.setNumber(time);
+        if (!JS_SetProperty(cx, obj, "clockTime", v)) return false;
+    }
+
     vp.setObject(*obj);
     return true;
 }

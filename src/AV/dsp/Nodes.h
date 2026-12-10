@@ -246,7 +246,11 @@ public:
     /*
         Main thread : the impulse, |count| channels of |length| samples (1 :
         the same for every output). The partitions are computed here, the
-        audio thread takes them at its next block (the tail playing is cut).
+        audio thread takes them at its next block : the new kernel gets the
+        input already heard (the spectra of the delay line don't depend on
+        the impulse), so the tail goes on, and the output of the old one
+        fades into the new one over that block. An impulse can be changed at
+        every block (a FIR moved by a knob) without a click.
     */
     bool setImpulse(const float *const *channels, int count, size_t length);
     size_t getImpulseLength() const
@@ -262,6 +266,9 @@ protected:
 
 private:
     void freeRetired();
+    void retire(Kernel *k);
+    /* The input of this block into the delay line of |k|, and the wet blocks into |wet| */
+    void convolve(Kernel *k, float **wet);
 
     int m_PMix, m_PGain;
     int m_Block;
@@ -279,6 +286,8 @@ private:
     /* The input of the last 2 blocks, per input ; the wet block, per output */
     float *m_In[NIDIUM_DSP_MAX_CHANNELS];
     float *m_Wet[NIDIUM_DSP_MAX_CHANNELS];
+    /* The wet block of the old kernel, the block a new one comes in */
+    float *m_WetOld[NIDIUM_DSP_MAX_CHANNELS];
     float *m_Work;
     float *m_AccRe, *m_AccIm;
 };

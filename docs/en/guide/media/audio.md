@@ -154,7 +154,9 @@ conv.setImpulse([left, right]);                         // Float32Arrays, or one
 ```
 
 Uniformly partitioned, with partitions of one block: no latency added. The partitions are computed when
-`setImpulse()` is called (on the main thread), the audio thread takes them at its next block. A 3 s stereo impulse
+`setImpulse()` is called (on the main thread), the audio thread takes them at its next block: the tail of what
+was already heard goes on through the new impulse, and the output of the old one fades into the new one over that
+block. An impulse can be changed at every block (a filter moved by a knob) without a click. A 3 s stereo impulse
 costs about 2 % of a core at 512 samples; the cost grows as the blocks get smaller.
 
 ### Analyser

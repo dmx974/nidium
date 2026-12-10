@@ -598,6 +598,14 @@ void WasapiOutput::Impl::run()
                 double ahead  = (static_cast<double>(written) - played) / sampleRate;
                 measured      = measured < 0 ? ahead : measured + (ahead - measured) * 0.02;
                 owner->m_Measured.store(measured, std::memory_order_relaxed);
+
+                /* The clock : |qpc| is in 100 ns units of the performance counter */
+                uint32_t seq = owner->m_ClockSeq.load(std::memory_order_relaxed);
+                owner->m_ClockSeq.store(seq + 1, std::memory_order_relaxed);
+                std::atomic_thread_fence(std::memory_order_release);
+                owner->m_ClockFrames.store(static_cast<int64_t>(played), std::memory_order_relaxed);
+                owner->m_ClockTime.store(static_cast<double>(qpc) * 1e-7, std::memory_order_relaxed);
+                owner->m_ClockSeq.store(seq + 2, std::memory_order_release);
             }
         }
     }

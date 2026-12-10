@@ -307,6 +307,46 @@ Tests.registerAsync("DSP convolver : the impulse response is the impulse", funct
     });
 }, 5000);
 
+Tests.registerAsync("DSP convolver : an impulse changed at every block keeps the tail", function(next) {
+    dspSetup();
+    var conv = dspCtx.createNode("convolver", 2, 2);
+    var block = dspCtx.bufferSize;
+    var ir = new Float32Array(block * 3 + 100);
+    for (var i = 0; i < ir.length; i++) ir[i] = Math.sin(i * 0.37) * Math.exp(-i / block);
+    var timer = null, swaps = 0;
+    dspRun(dspSignal("impulse"), conv, 12, function(input, output) {
+        clearInterval(timer);
+        var h = dspImpulseResponse(input, output, ir.length + 100);
+        var err = 0;
+        for (var i = 0; i < h.length; i++) {
+            err = Math.max(err, Math.abs(h[i] - (i < ir.length ? ir[i] : 0)));
+        }
+        Assert(swaps > 5, "Impulses given : " + swaps);
+        Assert(err < 1e-5, "The response differs from the impulse by " + err);
+        next();
+    }, function(conv) {
+        conv.setImpulse([ir, ir]);
+        /* The same impulse again and again : what is heard mustn't change */
+        timer = setInterval(function() { conv.setImpulse([ir, ir]); swaps++; }, 1);
+    });
+}, 5000);
+
+Tests.registerAsync("DSP convolver : a new impulse fades in over one block", function(next) {
+    dspSetup();
+    var conv = dspCtx.createNode("convolver", 2, 2);
+    var block = dspCtx.bufferSize;
+    dspRun(dspSignal("dc", 0, 1), conv, 16, function(input, output) {
+        var l = output.l, maxStep = 0, last = l[l.length - 1];
+        for (var i = 1; i < l.length; i++) maxStep = Math.max(maxStep, Math.abs(l[i] - l[i - 1]));
+        dspClose(last, 0.5, 1e-5, "The new gain");
+        Assert(maxStep <= 0.5 / block + 1e-5, "A step of " + maxStep + " (a fade over one block : " + (0.5 / block) + ")");
+        next();
+    }, function(conv) {
+        conv.setImpulse([new Float32Array([1])]);
+        setTimeout(function() { conv.setImpulse([new Float32Array([0.5])]); }, 60);
+    });
+}, 5000);
+
 Tests.registerAsync("DSP reverb : decays as its RT60, stereo", function(next) {
     dspSetup();
     var rev = dspCtx.createNode("fdn-reverb", 2, 2);

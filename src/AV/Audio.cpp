@@ -747,6 +747,18 @@ double Audio::getOutputLatency()
     return m_OutputLatency + queue;
 }
 
+bool Audio::getOutputClock(int64_t *frames, double *time)
+{
+#ifdef _WIN32
+    if (m_Wasapi) {
+        return m_Wasapi->playedFrames(frames, time);
+    }
+#endif
+    (void)frames;
+    (void)time;
+    return false;
+}
+
 Audio::OutputInfo Audio::getOutputInfo()
 {
     OutputInfo info;
