@@ -150,7 +150,7 @@ function drawGlobe(now, dt) {
     const breach = st.phase > 8 && st.phase < 32;
     const target = breach ? 0.05 : now * 0.12;
     if (breach) yaw += (target - yaw) * Math.min(1, dt * 1.2); else { const d = ((target - yaw) % 6.2832 + 9.4248) % 6.2832 - 3.1416; yaw += d * Math.min(1, dt * 1.2); }
-    const tilt = 0.42, D = 4.3;
+    const tilt = 0.62, D = 3.35;
     const eye = [Math.sin(yaw) * Math.cos(tilt) * D, Math.sin(tilt) * D, Math.cos(yaw) * Math.cos(tilt) * D];
     const c = norm3(eye);
     const proj = GL3.mat.perspective(0.62, v.w / v.h, 0.5, 10), vm = GL3.mat.lookAt(eye, [0, 0, 0], [0, 1, 0]);
@@ -217,7 +217,7 @@ function drawGlobe(now, dt) {
     const sp = GL3.project(camVP, [hq[0] * 1.36, hq[1] * 1.36, hq[2] * 1.36], v.w, v.h);
     if (sp[2] > 0 && vis(hq)) { text(ctx, "HQ  LONDON", sp[0] + 8, sp[1], 11, C.amber); }
     TYPES.forEach((t, i) => { ctx.fillStyle = t.col; ctx.fillRect(14 + i * 100, P.gfx.h - 22, 8, 8); text(ctx, t.n, 28 + i * 100, P.gfx.h - 17, 10, C.dim); });
-    text(ctx, "ORBIT  " + pad(((yaw / D2R) % 360 + 360) % 360, 3) + "  TILT 24", P.gfx.w - 14, P.gfx.h - 17, 10, C.dim, "right");
+    text(ctx, "ORBIT  " + pad(((yaw / D2R) % 360 + 360) % 360, 3) + "  TILT 36", P.gfx.w - 14, P.gfx.h - 17, 10, C.dim, "right");
 }
 
 function drawMap(p, now) {

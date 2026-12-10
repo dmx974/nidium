@@ -255,9 +255,9 @@ function drawGrid3(now, dt) {
     }
     for (const l of m.lines) {
         const a = w3(l.a, 0), b = w3(l.b, 0), ha = hs[l.a.id] * 0.8, hb = hs[l.b.id] * 0.8, top = Math.max(ha, hb) + 0.05 + (l.a.t === "sub" && l.b.t === "sub" ? 0.1 : 0);
-        const col = !l.closed ? [1, 0.2, 0.2, 0.35] : l.u > 1 ? [1, 0.2, 0.2, 1] : l.u > 0.75 ? [1, 0.7, 0.2, 0.95] : [0.31, 0.89, 1, 0.8];
+        const col = !l.closed ? [1, 0.15, 0.15, 0.55 + 0.45 * Math.sin(now * 9)] : l.u > 1 ? [1, 0.2, 0.2, 1] : l.u > 0.75 ? [1, 0.7, 0.2, 0.95] : [0.31, 0.89, 1, 0.8];
         let prev = null; const pts = [];
-        for (let q = 0; q <= 12; q++) { const u = q / 12, y = ha + (hb - ha) * u + (top - Math.min(ha, hb)) * Math.sin(u * 3.1416) * 0.9, p = [a[0] + (b[0] - a[0]) * u, y, a[2] + (b[2] - a[2]) * u]; pts.push(p); if (prev && (l.closed || q % 2 === 0)) L.line(prev, p, col); prev = p; }
+        for (let q = 0; q <= 12; q++) { const u = q / 12, y = ha + (hb - ha) * u + (top - Math.min(ha, hb)) * Math.sin(u * 3.1416) * 0.9, p = [a[0] + (b[0] - a[0]) * u, y, a[2] + (b[2] - a[2]) * u]; pts.push(p); if (prev) { L.line(prev, p, col); if (!l.closed) L.line([prev[0], prev[1] + 0.012, prev[2]], [p[0], p[1] + 0.012, p[2]], col); } prev = p; }
         if (l.closed && Math.abs(l.flow) > 5) {
             const dir = l.flow > 0 ? 1 : -1, np = 1 + Math.floor(l.u * 4);
             for (let k = 0; k < np; k++) { const u = (((now * (0.3 + l.u * 0.8) * dir + k / np) % 1) + 1) % 1, i = Math.min(11, Math.floor(u * 12)), f = u * 12 - i, p0 = pts[i], p1 = pts[i + 1]; Pn.point([p0[0] + (p1[0] - p0[0]) * f, p0[1] + (p1[1] - p0[1]) * f, p0[2] + (p1[2] - p0[2]) * f], [1, 1, 1, 0.9], 5); }
