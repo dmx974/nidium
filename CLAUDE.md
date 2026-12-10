@@ -231,6 +231,11 @@ Other tools:
   frame of its node (`NodeIO::frame()`): don't keep a frame pointer, they change with the graph.
   swresample converts the samples to what the graph uses (float, stereo, sample rate of the output)
 - `src/Embed`: JS part of the framework (elements, components, styles), starts with `preload.js`
+  The DevTools debugger (`lib/RemoteDebug.js`, `--inspect[=port][,edge|nidium|noopen]`) pauses inside a hook of the
+  Debugger API: `pauseLoop()` handles only the sockets of its server (`WebSocketServer.pump()`, `APE_loop_run_sockets()`)
+  until the client resumes. Nothing else runs meanwhile (timers, frames, other sockets), `window.keepResponsive()`
+  keeps Windows from marking the window as hung, and nothing pauses while a message of the protocol is handled.
+  `tests/jsunittest/Debugger.js`: the client sends what the pause must do before running the code that pauses.
 - `src/libapenetwork` (C): event loop, timers, DNS, TLS. Everything, rendering included, is driven by its timers.
   `APE_loop_wakeup()` is its only thread safe function: it interrupts the wait of the loop (`EVFILT_USER` with kqueue, an
   eventfd with epoll), which then calls the wake up callbacks (`APE_loop_add_wakeup_callback()`, each one checks
