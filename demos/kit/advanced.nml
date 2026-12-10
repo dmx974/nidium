@@ -1,0 +1,324 @@
+<application>
+    <meta>
+        <title>Sortable, kanban, node editor</title>
+        <viewport>1220x840</viewport>
+    </meta>
+    <assets>
+        <script>
+            /* Not in framework/ui/index.js yet */
+            for (const file of ["sortable", "kanban", "node-editor"]) {
+                load(`embed://framework/ui/${file}.js`);
+            }
+        </script>
+    </assets>
+    <nss>
+        page: { flexDirection: "column", backgroundColor: "#09090b", paddingLeft: 24, paddingRight: 24, paddingTop: 16, paddingBottom: 16, gap: 10 },
+        top: { flexDirection: "row", gap: 24, height: 380 },
+        side: { flexDirection: "column", gap: 10, width: 270 },
+        label: { color: "#a1a1aa", fontSize: 13, height: 20, lineHeight: 20 },
+        item: { height: 40, width: 240, backgroundColor: "#18181b", radius: 8, borderColor: "#27272a", borderWidth: 1,
+                paddingLeft: 14, justifyContent: "center" },
+        chip: { height: 36, width: 46, backgroundColor: "#27272a", radius: 18, alignItems: "center", justifyContent: "center" },
+        itemText: { color: "#fafafa", fontSize: 14, height: 20, lineHeight: 20, width: 200 },
+        chipText: { color: "#fafafa", fontSize: 14, height: 20, lineHeight: 20, width: 20 }
+    </nss>
+    <layout>
+        <view class="page">
+            <section class="top">
+                <section class="side">
+                    <span class="label">ui-sortable (vertical)</span>
+                    <ui-sortable id="list" axis="y" spacing="8">
+                        <section class="item"><span class="itemText">1. Design the API</span></section>
+                        <section class="item"><span class="itemText">2. Write the springs</span></section>
+                        <section class="item"><span class="itemText">3. Test with the mouse</span></section>
+                        <section class="item"><span class="itemText">4. Measure the frames</span></section>
+                        <section class="item"><span class="itemText">5. Ship it</span></section>
+                    </ui-sortable>
+                    <span class="label">horizontal</span>
+                    <ui-sortable id="chips" axis="x" spacing="8">
+                        <section class="chip"><span class="chipText">A</span></section>
+                        <section class="chip"><span class="chipText">B</span></section>
+                        <section class="chip"><span class="chipText">C</span></section>
+                        <section class="chip"><span class="chipText">D</span></section>
+                    </ui-sortable>
+                    <span id="order" class="label"></span>
+                </section>
+                <section class="side" style="{width: 880}">
+                    <span class="label">ui-kanban</span>
+                    <ui-kanban id="board" style="{flexGrow: 1}"></ui-kanban>
+                </section>
+            </section>
+            <span class="label">ui-node-editor : drag the background or wheel to pan, Ctrl + wheel to zoom, Shift + drag to select, drag from a port to wire</span>
+            <ui-node-editor id="graph" style="{flexGrow: 1}"></ui-node-editor>
+        </view>
+    </layout>
+    <script>
+    /* In a block : the scripts share one global scope (|center|, |top|... are taken) */
+    {
+        /* Replaced by the test runs : "verify", "drag-list", "drag-card", "wire", "bench" */
+        const SCENE = "none";
+
+        const $ = (id) => document.getElementById(id);
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        const check = (name, ok, info = "") => console.log(`${ok ? "PASS" : "FAIL"} ${name}${ok ? "" : " " + info}`);
+        const mouse = (type, x, y, button = 1) => window.simulateMouse(type, x, y, button);
+        const center = (el) => { const b = UI.bounds(el); return [b.left + b.width / 2, b.top + b.height / 2]; };
+        const labelOf = (el) => el.getChildren()[0] && el.getChildren()[0].getChildren()[0] ? el.getChildren()[0].getChildren()[0].nodeValue || "" : "";
+
+        $("list").on("reorder", (e) => { $("order").textContent = `moved ${e.from + 1} to ${e.to + 1}`; });
+
+        const board = $("board");
+        board.columns = [
+            { title: "Backlog", cards: [
+                { title: "Infinite canvas", description: "Pan, zoom around the pointer", tags: ["feature"], color: "#8b5cf6" },
+                { title: "Minimap", tags: ["ui"] },
+                { title: "Wires snap to ports", description: "And glow while dragged", tags: ["design", "ui"] },
+                { title: "Box selection", tags: ["feature"] },
+                { title: "1000 nodes at 120 Hz", description: "Cull what is out of view", tags: ["perf"], color: "#f59e0b" },
+                { title: "Keyboard", description: "Delete, Ctrl+A, F to fit", tags: ["feature"] }
+            ] },
+            { title: "In progress", cards: [
+                { title: "Kanban board", description: "Cards between columns", tags: ["feature", "ui"], color: "#14b8a6" },
+                { title: "Springs everywhere", tags: ["design"] }
+            ] },
+            { title: "Done", cards: [
+                { title: "Sortable lists", description: "Vertical and horizontal", tags: ["feature"], color: "#22c55e" }
+            ] }
+        ];
+        board.on("move", (e) => console.log(`move ${e.card.title} : ${e.fromColumn} ${e.from} -> ${e.toColumn} ${e.to}`));
+
+        /* The graph : a small pipeline, then 1000 nodes for the bench */
+        const graph = $("graph");
+        const KINDS = [
+            { title: "Image", color: "#7c3aed", inputs: [], outputs: ["rgba", "alpha"] },
+            { title: "Blur", color: "#0e7490", inputs: ["in", "radius"], outputs: ["out"] },
+            { title: "Mix", color: "#b45309", inputs: ["a", "b", "factor"], outputs: ["out"] },
+            { title: "Output", color: "#be123c", inputs: ["color"], outputs: [] }
+        ];
+        function small() {
+            const a = graph.addNode(Object.assign({ id: "img", x: 40, y: 40 }, KINDS[0]));
+            graph.addNode(Object.assign({ id: "blur", x: 300, y: 20 }, KINDS[1]));
+            graph.addNode(Object.assign({ id: "mix", x: 540, y: 80 }, KINDS[2]));
+            graph.addNode(Object.assign({ id: "out", x: 780, y: 100 }, KINDS[3]));
+            graph.addNode(Object.assign({ id: "img2", x: 300, y: 170 }, KINDS[0], { title: "Noise" }));
+            graph.connect("img", 0, "blur", 0);
+            graph.connect("blur", 0, "mix", 0);
+            graph.connect("img2", 0, "mix", 1);
+            graph.connect("mix", 0, "out", 0);
+        }
+        function big(n = 1000) {
+            const cols = 40;
+            for (let i = 0; i < n; i++) {
+                const k = KINDS[i % KINDS.length];
+                graph.addNode(Object.assign({ id: "b" + i, x: 1100 + (i % cols) * 240, y: (Math.floor(i / cols)) * 150 }, k));
+                if (i > 0) {
+                    graph.connect("b" + (i - 1), 0, "b" + i, 0);
+                }
+            }
+        }
+        small();
+
+        async function drag(x0, y0, x1, y1, steps = 10, ms = 30, hold = 120) {
+            mouse("move", x0, y0);
+            await sleep(60);
+            mouse("down", x0, y0);
+            await sleep(60);
+            for (let i = 1; i <= steps; i++) {
+                mouse("move", x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps);
+                await sleep(ms);
+            }
+            await sleep(hold);
+            mouse("up", x1, y1);
+            await sleep(60);
+        }
+
+        async function verify() {
+            /* {{{ Sortable */
+            const list = $("list");
+            const first = list.getChildren()[0];
+            const [fx, fy] = center(first);
+            await drag(fx, fy, fx, fy + 48 * 2 + 10);
+            await sleep(700);
+            check("a vertical drag moves the first item to the third place", list.getChildren().indexOf(first) == 2,
+                  "index " + list.getChildren().indexOf(first));
+            check("the reorder event", $("order").textContent == "moved 1 to 3", $("order").textContent);
+            check("the item is back in the flow", first.style.position != "absolute" && +first.style.top == 0);
+
+            const chips = $("chips");
+            const d = chips.getChildren()[3];
+            const [dx, dy] = center(d);
+            await drag(dx, dy, dx - 54 * 3, dy);
+            await sleep(700);
+            check("a horizontal drag moves the last chip first", chips.getChildren().indexOf(d) == 0,
+                  "index " + chips.getChildren().indexOf(d));
+
+            /* A click (no movement) doesn't drag */
+            const before = list.getChildren().slice();
+            const [cx, cy] = center(list.getChildren()[1]);
+            mouse("move", cx, cy); await sleep(50); mouse("down", cx, cy); await sleep(50); mouse("up", cx, cy);
+            await sleep(300);
+            check("a click doesn't move anything", list.getChildren().every((c, i) => c === before[i]));
+            /* }}} */
+
+            /* {{{ Kanban */
+            const cols = board.columnElements();
+            const card = cols[0].cards()[1];
+            const [kx, ky] = center(card);
+            const target = cols[1].cards()[0];
+            const [tx, ty] = center(target);
+            await drag(kx, ky, tx, ty + 10, 14, 30, 150);
+            await sleep(800);
+            const data = board.data();
+            check("a card moves to another column", data[1].cards.some(c => c.title == "Minimap") && !data[0].cards.some(c => c.title == "Minimap"),
+                  JSON.stringify(data.map(c => c.cards.map(x => x.title))));
+            check("at the place it was dropped", data[1].cards[1] && data[1].cards[1].title == "Minimap");
+
+            const n0 = cols[2].cards().length;
+            cols[2].addButton.emit("press", {});
+            await sleep(300);
+            check("Add card adds a card", cols[2].cards().length == n0 + 1);
+
+            /* The first column scrolls with the wheel */
+            for (let i = 0; i < 4; i++) {
+                cols[0].addButton.emit("press", {});
+            }
+            await sleep(400);
+            cols[0].scrollBy(-1e6);
+            await sleep(100);
+            const [wx, wy] = center(cols[0]);
+            mouse("wheel", wx, wy, 0, 120);
+            await sleep(300);
+            check("a column scrolls with the wheel", cols[0].scroll > 0, "scroll " + cols[0].scroll + " max " + cols[0].maxScroll());
+            /* }}} */
+
+            /* {{{ Node editor */
+            const gb = UI.bounds(graph);
+            const S = (x, y) => [gb.left + x * graph.view.zoom + graph.view.x, gb.top + y * graph.view.zoom + graph.view.y];
+
+            /* A wire from the alpha output of Noise to the factor input of Mix */
+            const noise = graph.byId.get("img2"), mix = graph.byId.get("mix");
+            const p0 = graph.portPos(noise, "out", 1), p1 = graph.portPos(mix, "in", 2);
+            const [ax, ay] = S(p0.x, p0.y), [bx, by] = S(p1.x, p1.y);
+            await drag(ax, ay, bx + 14, by - 10, 12, 30, 100);
+            await sleep(200);
+            check("a wire dragged near a port snaps and connects",
+                  graph.wires.some(w => w.from === noise && w.out == 1 && w.to === mix && w.input == 2));
+
+            /* Dragging a node */
+            const blur = graph.byId.get("blur");
+            const bx0 = blur.x;
+            const [hx, hy] = S(blur.x + 60, blur.y + 12);
+            await drag(hx, hy, hx + 80, hy + 40);
+            check("a node follows the pointer", Math.abs(blur.x - bx0 - 80) < 2, "dx " + (blur.x - bx0));
+
+            /* Box selection (Shift + drag on the background) */
+            window.emit("keydown", { keyCode: 16 });
+            await drag(gb.left + 20, gb.top + 10, gb.left + 700, gb.top + 330);
+            window.emit("keyup", { keyCode: 16 });
+            const sel = graph.selected().map(n => n.id).sort().join(",");
+            check("box selection", graph.selected().length >= 3, sel);
+
+            /* The selected nodes move together */
+            const s0 = graph.selected().map(n => n.x);
+            const any = graph.selected()[0];
+            const [mx, my] = S(any.x + 60, any.y + 12);
+            await drag(mx, my, mx + 30, my);
+            check("the selection moves together", graph.selected().every((n, i) => Math.abs(n.x - s0[i] - 30) < 2));
+
+            /* Pan by dragging the background, then with the wheel */
+            const vx = graph.view.x;
+            await drag(gb.left + gb.width - 300, gb.top + 20, gb.left + gb.width - 400, gb.top + 60);
+            check("dragging the background pans", Math.abs(graph.view.x - vx + 100) < 2, "dx " + (graph.view.x - vx));
+            const vy = graph.view.y;
+            mouse("wheel", gb.left + 400, gb.top + 200, 0, 80);
+            await sleep(200);
+            check("the wheel pans", graph.view.y < vy, graph.view.y + " " + vy);
+
+            /* Ctrl + wheel zooms around the pointer */
+            const px = 300, py = 150;
+            mouse("move", gb.left + px, gb.top + py);
+            await sleep(60);
+            const w0 = graph.toWorld(px, py);
+            window.emit("keydown", { keyCode: 17 });
+            mouse("wheel", gb.left + px, gb.top + py, 0, -200);
+            await sleep(600);
+            window.emit("keyup", { keyCode: 17 });
+            const w1 = graph.toWorld(px, py);
+            check("Ctrl + wheel zooms in", graph.view.zoom > 1.2, "zoom " + graph.view.zoom);
+            check("around the pointer", Math.abs(w0.x - w1.x) < 1 && Math.abs(w0.y - w1.y) < 1,
+                  `${w0.x},${w0.y} ${w1.x},${w1.y}`);
+            /* }}} */
+
+            await bench();
+            console.log("DONE");
+        }
+
+        /* 1000 more nodes, the view panned for 2 s : the frame times */
+        async function bench() {
+            big(1000);
+            const report = async (label, setup) => {
+                setup();
+                await sleep(300);
+                const frames = [];
+                const paints = [];
+                let last = 0;
+                await new Promise((resolve) => {
+                    const step = (t) => {
+                        const n = Date.now();
+                        if (last) {
+                            frames.push(n - last);
+                            paints.push(graph.paintTime);
+                        }
+                        last = n;
+                        graph.view.x -= 3;
+                        graph.requestPaint();
+                        if (frames.length < 240) {
+                            requestAnimationFrame(step);
+                        } else {
+                            resolve();
+                        }
+                    };
+                    requestAnimationFrame(step);
+                });
+                frames.sort((a, b) => a - b);
+                const avg = frames.reduce((a, b) => a + b, 0) / frames.length;
+                const pavg = paints.reduce((a, b) => a + b, 0) / paints.length;
+                console.log(`BENCH ${label} : ${graph.nodes.length} nodes, ${graph.drawnNodes} drawn, frame ${avg.toFixed(2)} ms avg, ` +
+                            `p95 ${frames[Math.floor(frames.length * 0.95)]} ms, max ${frames[frames.length - 1]} ms, paint ${pavg.toFixed(2)} ms`);
+            };
+            await report("zoom 100%", () => { graph.view.zoom = 1; graph.view.x = -1100; graph.view.y = 0; });
+            await report("zoom 50%", () => { graph.view.zoom = 0.5; graph.view.x = -500; graph.view.y = 0; });
+            await report("all (fit)", () => graph.fit());
+        }
+
+        setTimeout(async () => {
+            if (SCENE == "verify") {
+                verify();
+            } else if (SCENE == "bench") {
+                bench();
+            } else if (SCENE == "drag-list") {
+                /* Held in the middle of a drag : lifted, the others made room */
+                const [fx, fy] = center($("list").getChildren()[0]);
+                mouse("move", fx, fy); await sleep(60); mouse("down", fx, fy); await sleep(60);
+                for (let i = 1; i <= 6; i++) { mouse("move", fx + i * 4, fy + i * 12); await sleep(30); }
+            } else if (SCENE == "drag-card") {
+                const cols = board.columnElements();
+                const [kx, ky] = center(cols[0].cards()[0]);
+                mouse("move", kx, ky); await sleep(60); mouse("down", kx, ky); await sleep(60);
+                for (let i = 1; i <= 8; i++) { mouse("move", kx + i * 36, ky + i * 6); await sleep(16); }
+            } else if (SCENE == "wire") {
+                const gb = UI.bounds(graph);
+                const p0 = graph.portPos(graph.byId.get("img2"), "out", 1);
+                mouse("move", gb.left + p0.x, gb.top + p0.y); await sleep(60);
+                mouse("down", gb.left + p0.x, gb.top + p0.y); await sleep(60);
+                for (let i = 1; i <= 6; i++) { mouse("move", gb.left + p0.x + i * 30, gb.top + p0.y - i * 12); await sleep(30); }
+                window.emit("keydown", { keyCode: 16 });
+            } else if (SCENE == "zoomout") {
+                big(1000);
+                await sleep(100);
+                graph.fit();
+            }
+        }, 600);
+    }
+    </script>
+</application>

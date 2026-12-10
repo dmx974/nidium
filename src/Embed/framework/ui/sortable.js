@@ -13,7 +13,7 @@
         container of the same |group| (kanban). Returns { destroy() }.
         onReorder({ item, from, to, fromContainer, toContainer })
 
-    <ui-sortable axis="y" gap="8"> ... the items ... </ui-sortable>
+    <ui-sortable axis="y" spacing="8"> ... the items ... </ui-sortable>
     Event : reorder { item, from, to, fromContainer, toContainer }
 
     The dragged item lifts (a shadow, it follows the pointer above everything,
@@ -369,7 +369,8 @@
             return {
                 axis:  { type: String, default: "y" },
                 group: { type: String },
-                gap:   { type: Number, default: 8 }
+                /* |gap| is the one of the canvas (style.gap) */
+                spacing: { type: Number, default: 8 }
             };
         }
 
@@ -378,7 +379,7 @@
         constructor(attributes) {
             super(attributes);
             this.style.flexDirection = (attributes && attributes.axis) == "x" ? "row" : "column";
-            this.style.gap = attributes && attributes.gap !== undefined ? +attributes.gap : 8;
+            this.style.gap = attributes && attributes.spacing !== undefined ? +attributes.spacing : 8;
             this._sortable = UI.sortable(this, {
                 axis: (attributes && attributes.axis) || "y",
                 group: attributes && attributes.group,
@@ -389,7 +390,7 @@
         propChanged(name, value) {
             if (name == "axis") {
                 this.style.flexDirection = value == "x" ? "row" : "column";
-            } else if (name == "gap") {
+            } else if (name == "spacing") {
                 this.style.gap = value;
             }
         }

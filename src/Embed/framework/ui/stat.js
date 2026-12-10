@@ -27,7 +27,7 @@
         }
         paint(ctx, w, h) {
             const t = UI.theme;
-            ctx.shadowColor = t.shadow;
+            ctx.shadowColor = t.name == "light" ? UI.alpha(t.shadow, 0.08) : t.shadow;
             ctx.shadowBlur = 8;
             ctx.shadowOffsetY = 2;
             ctx.fillStyle = t.card;

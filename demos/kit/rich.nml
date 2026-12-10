@@ -1,0 +1,121 @@
+<application>
+    <meta>
+        <title>Rich components</title>
+        <viewport>1000x760</viewport>
+    </meta>
+    <nss>
+        page: { flexDirection: "column", backgroundColor: "#09090b", paddingLeft: 24, paddingTop: 16, paddingRight: 24, gap: 14 },
+        col: { flexDirection: "column", gap: 12, flexShrink: 0 },
+        cap: { color: "#a1a1aa", fontSize: 12, height: 18, lineHeight: 18 }
+    </nss>
+    <layout>
+        <view class="page" id="page">
+            <ui-tabs id="tabs" value="code" style="width: 600, height: 40">
+                <ui-tab value="code" label="Code"></ui-tab>
+                <ui-tab value="markdown" label="Markdown"></ui-tab>
+                <ui-tab value="aspect" label="Aspect ratio"></ui-tab>
+                <ui-tab value="chat" label="Chat"></ui-tab>
+            </ui-tabs>
+            <ui-scroll-area id="area" style="flexGrow: 1">
+                <section class="col" id="body"></section>
+            </ui-scroll-area>
+        </view>
+    </layout>
+    <script>
+        const E = require("Elements");
+        const body = document.getElementById("body");
+        body.style.width = 940;
+        UI.bind(document.getElementById("page"), { backgroundColor: "background" });
+        const clear = () => { for (const c of body.getChildren()) c.removeFromParent(); };
+        const cap = (t) => UI.create("text", { variant: "muted" }, t);
+        const code = (language, src, extra = {}) => { const c = UI.create("code-block", Object.assign({ language }, extra)); c.code = src; return c; };
+
+        const SAMPLES = {
+            js: "// A class and a promise\nclass Counter extends Base {\n    static count = 0;\n    constructor(name = \"x\") {\n        super(name);\n        this.items = [1, 2.5, 0xff];\n    }\n    async load(url) {\n        const res = await fetch(`${url}/data`);\n        return res.ok ? res.json() : null;\n    }\n}",
+            json: '{\n  "name": "nidium",\n  "version": "1.0.0",\n  "private": true,\n  "tags": ["ui", "native"],\n  "size": 12.5,\n  "ok": null\n}',
+            css: "/* A card */\n.card > h1:hover {\n    color: #8b5cf6;\n    margin: 0 12px;\n    transition: all 0.2s ease;\n}\n@media (min-width: 600px) { .card { display: flex; } }",
+            html: '<!-- a page -->\n<div class="app" id="root">\n    <ui-button variant="outline">Save</ui-button>\n    <input type="text" disabled />\n</div>',
+            cpp: '#include <vector>\n\nclass Canvas : public Handler {\npublic:\n    void draw(int x, float y) const override {\n        if (x > 0xff) return; // clipped\n        std::vector<int> v = {1, 2, 3};\n        printf("%d\\n", v.size());\n    }\n};',
+            sh: '#!/bin/sh\n# build everything\nexport NAME="nidium"\nif [ -d build ]; then\n    cmake --build --preset release -j 8 | tee "$NAME.log"\nfi'
+        };
+
+        const MD = `# Markdown in nidium
+
+A paragraph with **bold**, *italic*, \`inline code\` and a [link to the docs](https://example.org/docs). The text wraps to the width of the component, whatever its length.
+
+## A list
+
+- First item
+- Second item with **bold**
+  - A nested item
+  - Another one
+- Third item
+
+1. One
+2. Two
+3. Three
+
+> A quote that keeps its bar on the left,
+> and is also wrapped.
+
+\`\`\`js
+const answer = 6 * 7;
+console.log("answer", answer);
+\`\`\`
+
+---
+
+| Component | Status | Lines |
+|---|:---:|---:|
+| code-block | done | 330 |
+| markdown | done | 360 |
+| chat | done | 230 |
+`;
+
+        function show(name) {
+            clear();
+            if (name == "code") {
+                for (const lang of Object.keys(SAMPLES)) {
+                    body.add(cap(lang));
+                    body.add(code(lang, SAMPLES[lang], { "line-numbers": lang == "js" || lang == "cpp" }));
+                }
+            } else if (name == "markdown") {
+                const md = UI.create("markdown", {});
+                md.style.width = 640;
+                md.source = MD;
+                md.on("press", (e) => { say("link " + e.href); });
+                body.add(md);
+            } else if (name == "aspect") {
+                for (const r of ["16/9", "4/3", "1"]) {
+                    body.add(cap("ratio " + r));
+                    const a = UI.create("aspect-ratio", { ratio: r, radius: 10 });
+                    a.style.width = r == "1" ? 160 : 320;
+                    body.add(a);
+                }
+            } else if (name == "chat") {
+                const chat = UI.create("chat", { me: "me" });
+                chat.style.width = 460;
+                chat.style.height = 560;
+                const now = Date.now(), H = 3600000;
+                chat.messages = [
+                    { author: "Ada Moreau", text: "Did you see the new kit?", time: now - 30 * H },
+                    { author: "me", text: "Not yet, is it out?", time: now - 29 * H },
+                    { author: "Ada Moreau", text: "Yes. Tabs, charts, a virtual list with 100 000 rows.", time: now - 3 * H },
+                    { author: "Ada Moreau", text: "And a chat, like this one, with grouping by author and day separators.", time: now - 3 * H + 60000 },
+                    { author: "me", text: "Nice! Does it scroll to the bottom by itself?", time: now - 2 * H },
+                    { author: "Ben Okafor", text: "It sticks to the bottom while you are there.", time: now - H }
+                ];
+                chat.on("send", (e) => {
+                    chat.addMessage({ author: "me", text: e.text });
+                    setTimeout(() => chat.addMessage({ author: "Ben Okafor", text: "Got it: " + e.text }), 600);
+                });
+                body.add(chat);
+                window.__chat = chat;
+            }
+        }
+        let log = null;
+        const say = (s) => console.log(s);
+        document.getElementById("tabs").on("input", (e) => show(e.value));
+        setTimeout(() => { const s = globalThis.START || "code"; document.getElementById("tabs").value = s; show(s); }, 50);
+    </script>
+</application>

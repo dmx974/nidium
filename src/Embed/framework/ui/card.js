@@ -27,7 +27,7 @@
             const t = UI.theme;
             const lift = this.tween("lift", this.hover && this.hovered ? 1 : 0, 160);
             const dy = -2 * lift;
-            ctx.shadowColor = t.shadow;
+            ctx.shadowColor = t.name == "light" ? UI.alpha(t.shadow, 0.08) : t.shadow;
             ctx.shadowBlur = 8 + 14 * lift;
             ctx.shadowOffsetX = 0;
             ctx.shadowOffsetY = 2 + 6 * lift;

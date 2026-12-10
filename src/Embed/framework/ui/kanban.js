@@ -135,9 +135,12 @@
             s.paddingTop = HEADER;
             s.paddingLeft = s.paddingRight = PAD;
 
+            s.minHeight = 0;
             this.viewport = new Elements.element({});
             this.viewport.style.flexGrow = 1;
             this.viewport.style.flexShrink = 1;
+            this.viewport.style.flexBasis = 0;
+            this.viewport.style.minHeight = 0;
             this.viewport.style.overflow = false;
             this.list = new Elements.element({});
             this.list.style.flexDirection = "column";
@@ -151,6 +154,7 @@
             this.addButton = UI.create("button", { variant: "ghost", size: "sm", icon: "ion-plus" }, "Add card");
             this.addButton.style.marginTop = 6;
             this.addButton.style.marginBottom = 8;
+            this.addButton.style.flexShrink = 0;
             this.add(this.addButton);
 
             /* The wheel : nidium sends it as "scroll" events to the scrollableY elements */

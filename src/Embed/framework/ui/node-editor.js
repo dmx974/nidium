@@ -428,7 +428,13 @@
         }
 
         minimapRect(d) {
-            const b = this.bounds();
+            /* The nodes and the view */
+            const b = Object.assign({}, this.bounds());
+            const v0 = this.toWorld(0, 0), v1 = this.toWorld(d.width, d.height);
+            b.x0 = Math.min(b.x0, v0.x);
+            b.y0 = Math.min(b.y0, v0.y);
+            b.x1 = Math.max(b.x1, v1.x);
+            b.y1 = Math.max(b.y1, v1.y);
             const pad = 60;
             const bb = { x0: b.x0 - pad, y0: b.y0 - pad, x1: b.x1 + pad, y1: b.y1 + pad };
             const scale = Math.min((MINI_W - 12) / (bb.x1 - bb.x0), (MINI_H - 12) / (bb.y1 - bb.y0));
