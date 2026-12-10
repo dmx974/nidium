@@ -467,7 +467,9 @@ void CanvasHandler::dispatchMouseEvents(LayerizeContext &layerContext)
     actualRect.m_fRight  = p_Width.getCachedValue() + actualRect.m_fLeft;
     actualRect.m_fBottom = p_Height.getCachedValue() + actualRect.m_fTop;
 
-    if (layerContext.m_Clip) {
+    bool transformed = m_Transformed || !layerContext.m_ClipMatrix.isIdentity();
+
+    if (layerContext.m_Clip && !transformed) {
 
         if (!actualRect.intersect(layerContext.m_Clip->m_fLeft,
                                   layerContext.m_Clip->m_fTop,
@@ -477,6 +479,35 @@ void CanvasHandler::dispatchMouseEvents(LayerizeContext &layerContext)
             return;
         }
     }
+
+    /* Transformed : the point is brought back in the space of the canvas, and of its clip */
+    SkMatrix toLocal, toClip;
+    bool invertible = !transformed
+                      || (m_Matrix.invert(&toLocal) && layerContext.m_ClipMatrix.invert(&toClip));
+
+    auto inside = [&](const InputEvent &ev) {
+        if (!transformed) {
+            return actualRect.contains(ev.m_x, ev.m_y);
+        }
+
+        if (!invertible) {
+            return false;
+        }
+
+        SkPoint p = SkPoint::Make(ev.m_x, ev.m_y);
+
+        if (layerContext.m_Clip) {
+            SkPoint c = toClip.mapPoint(p);
+
+            if (!layerContext.m_Clip->contains(c.x(), c.y())) {
+                return false;
+            }
+        }
+
+        SkPoint l = toLocal.mapPoint(p);
+
+        return actualRect.contains(l.x(), l.y());
+    };
 
     /*
         |evlist| is the list of event regarding |this| canvas.
@@ -488,7 +519,7 @@ void CanvasHandler::dispatchMouseEvents(LayerizeContext &layerContext)
     */
     for (auto &ev : *eventList) {
         /* This event is happening in a zone inside |this| canvas  */
-        if (m_PointerEvents && ev.isInRect(actualRect)) {
+        if (m_PointerEvents && inside(ev)) {
             /*
                 Increment depth (Nth canvas affected by this event)
             */
@@ -580,6 +611,24 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
         p_Left.setCachedValue(cleft + tmpLeft);
         p_Top.setCachedValue(ctop + tmpTop);
 
+        /* The transformation of the parents, then the one of this canvas around its origin */
+        m_Matrix      = layerContext.m_Matrix;
+        m_Transformed = layerContext.m_Transformed;
+
+        if (!m_Transform.isIdentity()) {
+            const Transform &t = m_Transform;
+            float ox = p_Left.getCachedValue() + nwidth * t.originX;
+            float oy = p_Top.getCachedValue() + nheight * t.originY;
+            SkMatrix local = SkMatrix::Translate(ox + t.translateX, oy + t.translateY);
+
+            local.preRotate(t.rotate);
+            local.preScale(t.scaleX, t.scaleY);
+            local.preTranslate(-ox, -oy);
+
+            m_Matrix.preConcat(local);
+            m_Transformed = true;
+        }
+
         /*
             draw current context on top of the root layer
         */
@@ -588,6 +637,19 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
                       p_Left.getCachedValue() - p_Coating, p_Top.getCachedValue() - p_Coating,
                       p_Left.getCachedValue() + p_Coating + YGNodeLayoutGetWidth(m_YogaRef),
                       p_Top.getCachedValue() + p_Coating + YGNodeLayoutGetHeight(m_YogaRef))));
+
+        if (layerContext.m_Clip && (m_Transformed || !layerContext.m_ClipMatrix.isIdentity())) {
+            /* Where it is on the window, and where the clip is */
+            SkRect area = m_Matrix.mapRect(SkRect::MakeLTRB(
+                p_Left.getCachedValue() - p_Coating, p_Top.getCachedValue() - p_Coating,
+                p_Left.getCachedValue() + p_Coating + nwidth,
+                p_Top.getCachedValue() + p_Coating + nheight));
+            SkRect clip = layerContext.m_ClipMatrix.mapRect(SkRect::MakeLTRB(
+                layerContext.m_Clip->m_fLeft, layerContext.m_Clip->m_fTop,
+                layerContext.m_Clip->m_fRight, layerContext.m_Clip->m_fBottom));
+
+            willDraw = m_CoordPosition == COORD_ABSOLUTE || SkRect::Intersects(area, clip);
+        }
 
         if (willDraw && !m_Loaded) {
             m_Loaded = true;
@@ -603,7 +665,11 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
                 .opacity  = popacity,
                 .zoom     = m_Zoom,
                 .needClip = (m_CoordPosition != COORD_ABSOLUTE && layerContext.m_Clip),
-                .clip     = layerContext.m_Clip ? *layerContext.m_Clip : Rect()
+                .clip     = layerContext.m_Clip ? *layerContext.m_Clip : Rect(),
+                .transformed = m_Transformed || (layerContext.m_Clip
+                                                 && !layerContext.m_ClipMatrix.isIdentity()),
+                .matrix      = m_Matrix,
+                .clipMatrix  = layerContext.m_ClipMatrix
             };
 
             if (m_Context) {
@@ -647,8 +713,42 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
         }
     }
 
+    if (layerContext.m_Layer != this) {
+        /* The root keeps no transformation */
+    } else {
+        m_Matrix      = layerContext.m_Matrix;
+        m_Transformed = layerContext.m_Transformed;
+    }
+
     if (!m_Overflow) {
-        if (layerContext.m_Clip == NULL) {
+        /*
+            The clip of the children is the box of this canvas, in its
+            transformation. A clip that is already in another one : the box
+            is brought in its space when the shape stays a rectangle (scale,
+            translation), else it doesn't clip.
+        */
+        SkMatrix toClip;
+        bool sameSpace = layerContext.m_Clip == NULL
+                         || layerContext.m_ClipMatrix == m_Matrix;
+        bool clipThis  = true;
+        SkRect box     = SkRect::MakeLTRB(p_Left.getCachedValue(), p_Top.getCachedValue(),
+                                          p_Left.getCachedValue() + p_Width.getCachedValue(),
+                                          p_Top.getCachedValue() + p_Height.getCachedValue());
+
+        if (!sameSpace) {
+            if (layerContext.m_ClipMatrix.invert(&toClip)) {
+                toClip.preConcat(m_Matrix);
+                clipThis = toClip.rectStaysRect();
+                box      = toClip.mapRect(box);
+            } else {
+                clipThis = false;
+            }
+        }
+
+        if (!clipThis) {
+            /* Not clipped by this canvas */
+        } else if (layerContext.m_Clip == NULL) {
+            layerContext.m_ClipMatrix      = m_Matrix;
             layerContext.m_Clip            = &nclip;
             layerContext.m_Clip->m_fLeft   = p_Left.getCachedValue();
             layerContext.m_Clip->m_fTop    = p_Top.getCachedValue();
@@ -659,11 +759,8 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
                 /!\ clip->intersect changes "clip"
             */
 
-        } else if (!layerContext.m_Clip->intersect(
-                       p_Left.getCachedValue(),
-                       p_Top.getCachedValue(),
-                       p_Width.getCachedValue() + p_Left.getCachedValue(),
-                       p_Height.getCachedValue() + p_Top.getCachedValue())) {
+        } else if (!layerContext.m_Clip->intersect(box.left(), box.top(), box.right(),
+                                                   box.bottom())) {
 
             /* don't need to draw children (out of bounds) */
             return;
@@ -691,7 +788,10 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
                    .m_pTop       = tmpTop  + layerContext.m_pTop  + offsetTop,
                    .m_aOpacity   = popacity,
                    .m_aZoom      = m_Zoom,
-                   .m_Clip       = layerContext.m_Clip};
+                   .m_Clip       = layerContext.m_Clip,
+                   .m_Matrix     = m_Matrix,
+                   .m_ClipMatrix = layerContext.m_ClipMatrix,
+                   .m_Transformed = m_Transformed};
 
             cur->layerize(ctx, compList, draw, frame);
 
@@ -995,6 +1095,21 @@ int32_t CanvasHandler::countChildren() const
     return m_nChildren;
 }
 
+void CanvasHandler::layerPoint(double x, double y, double *lx, double *ly) const
+{
+    SkMatrix inverse;
+
+    if (m_Transformed && m_Matrix.invert(&inverse)) {
+        SkPoint p = inverse.mapPoint(SkPoint::Make(x, y));
+
+        x = p.x();
+        y = p.y();
+    }
+
+    *lx = x - p_Left.getCachedValue();
+    *ly = y - p_Top.getCachedValue();
+}
+
 bool CanvasHandler::containsPoint(float x, float y)
 {
     return (x >= getPropLeftAbsolute() && x <= getPropLeftAbsolute() + getComputedWidth()
@@ -1251,8 +1366,10 @@ void CanvasHandler::onDrag(InputEvent *ev, CanvasHandler *target, bool end)
     arg[2].set(ev->m_y);
     arg[3].set(ev->m_data[0]);
     arg[4].set(ev->m_data[1]);
-    arg[5].set(ev->m_x - p_Left.getCachedValue()); // layerX
-    arg[6].set(ev->m_y - p_Top.getCachedValue());  // layerY
+    double lx, ly;
+    this->layerPoint(ev->m_x, ev->m_y, &lx, &ly);
+    arg[5].set(lx); // layerX
+    arg[6].set(ly); // layerY
     arg[7].set(target);            // target
 
     if (!end && (m_Flags & kDrag_Flag) == 0) {
@@ -1277,8 +1394,10 @@ void CanvasHandler::onDrop(InputEvent *ev, CanvasHandler *drop)
     arg[2].set(ev->m_y);
     arg[3].set((int64_t)0);
     arg[4].set((int64_t)0);
-    arg[5].set(ev->m_x - p_Left.getCachedValue()); // layerX
-    arg[6].set(ev->m_y - p_Top.getCachedValue());  // layerY
+    double lx, ly;
+    this->layerPoint(ev->m_x, ev->m_y, &lx, &ly);
+    arg[5].set(lx); // layerX
+    arg[6].set(ly); // layerY
     arg[7].set(drop);
 
     this->fireEvent<CanvasHandler>(CanvasHandler::MOUSE_EVENT, arg);
@@ -1463,8 +1582,10 @@ bool CanvasHandler::_handleEvent(InputEvent *ev)
                 arg[2].set(ev->m_y);
                 arg[3].set(ev->m_data[0]);     // xrel
                 arg[4].set(ev->m_data[1]);     // yrel
-                arg[5].set(ev->m_x - p_Left.getCachedValue()); // layerX
-                arg[6].set(ev->m_y - p_Top.getCachedValue());  // layerY
+                double lx, ly;
+                this->layerPoint(ev->m_x, ev->m_y, &lx, &ly);
+                arg[5].set(lx); // layerX
+                arg[6].set(ly); // layerY
                 arg[7].set(this);              // target
 
                 if (ev->getType() == InputEvent::kMouseClick_Type

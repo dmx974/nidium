@@ -878,6 +878,130 @@ bool JSCanvas::JSSetter_pointerEvents(JSContext *cx, JS::MutableHandleValue vp)
     return true;
 }
 
+/*
+    Transformation of the canvas when it's composed (CanvasHandler::m_Transform) :
+    scale (both axes), scaleX, scaleY, rotate (degrees), translateX,
+    translateY, originX, originY (a fraction of the size)
+*/
+static bool TransformNumber(JSContext *cx, JS::MutableHandleValue vp, float *out)
+{
+    double value;
+
+    if (!JS::ToNumber(cx, vp, &value)) {
+        return false;
+    }
+
+    if (std::isfinite(value)) {
+        *out = static_cast<float>(value);
+    }
+
+    return true;
+}
+
+bool JSCanvas::JSGetter_scale(JSContext *cx, JS::MutableHandleValue vp)
+{
+    vp.setDouble(m_CanvasHandler->m_Transform.scaleX);
+
+    return true;
+}
+
+bool JSCanvas::JSSetter_scale(JSContext *cx, JS::MutableHandleValue vp)
+{
+    CanvasHandler::Transform &t = m_CanvasHandler->m_Transform;
+
+    if (!TransformNumber(cx, vp, &t.scaleX)) {
+        return false;
+    }
+
+    t.scaleY = t.scaleX;
+
+    return true;
+}
+
+bool JSCanvas::JSGetter_scaleX(JSContext *cx, JS::MutableHandleValue vp)
+{
+    vp.setDouble(m_CanvasHandler->m_Transform.scaleX);
+
+    return true;
+}
+
+bool JSCanvas::JSSetter_scaleX(JSContext *cx, JS::MutableHandleValue vp)
+{
+    return TransformNumber(cx, vp, &m_CanvasHandler->m_Transform.scaleX);
+}
+
+bool JSCanvas::JSGetter_scaleY(JSContext *cx, JS::MutableHandleValue vp)
+{
+    vp.setDouble(m_CanvasHandler->m_Transform.scaleY);
+
+    return true;
+}
+
+bool JSCanvas::JSSetter_scaleY(JSContext *cx, JS::MutableHandleValue vp)
+{
+    return TransformNumber(cx, vp, &m_CanvasHandler->m_Transform.scaleY);
+}
+
+bool JSCanvas::JSGetter_rotate(JSContext *cx, JS::MutableHandleValue vp)
+{
+    vp.setDouble(m_CanvasHandler->m_Transform.rotate);
+
+    return true;
+}
+
+bool JSCanvas::JSSetter_rotate(JSContext *cx, JS::MutableHandleValue vp)
+{
+    return TransformNumber(cx, vp, &m_CanvasHandler->m_Transform.rotate);
+}
+
+bool JSCanvas::JSGetter_translateX(JSContext *cx, JS::MutableHandleValue vp)
+{
+    vp.setDouble(m_CanvasHandler->m_Transform.translateX);
+
+    return true;
+}
+
+bool JSCanvas::JSSetter_translateX(JSContext *cx, JS::MutableHandleValue vp)
+{
+    return TransformNumber(cx, vp, &m_CanvasHandler->m_Transform.translateX);
+}
+
+bool JSCanvas::JSGetter_translateY(JSContext *cx, JS::MutableHandleValue vp)
+{
+    vp.setDouble(m_CanvasHandler->m_Transform.translateY);
+
+    return true;
+}
+
+bool JSCanvas::JSSetter_translateY(JSContext *cx, JS::MutableHandleValue vp)
+{
+    return TransformNumber(cx, vp, &m_CanvasHandler->m_Transform.translateY);
+}
+
+bool JSCanvas::JSGetter_originX(JSContext *cx, JS::MutableHandleValue vp)
+{
+    vp.setDouble(m_CanvasHandler->m_Transform.originX);
+
+    return true;
+}
+
+bool JSCanvas::JSSetter_originX(JSContext *cx, JS::MutableHandleValue vp)
+{
+    return TransformNumber(cx, vp, &m_CanvasHandler->m_Transform.originX);
+}
+
+bool JSCanvas::JSGetter_originY(JSContext *cx, JS::MutableHandleValue vp)
+{
+    vp.setDouble(m_CanvasHandler->m_Transform.originY);
+
+    return true;
+}
+
+bool JSCanvas::JSSetter_originY(JSContext *cx, JS::MutableHandleValue vp)
+{
+    return TransformNumber(cx, vp, &m_CanvasHandler->m_Transform.originY);
+}
+
 bool JSCanvas::JSGetter_scrollable(JSContext *cx, JS::MutableHandleValue vp)
 {
     vp.setBoolean(m_CanvasHandler->m_ScrollableX && m_CanvasHandler->m_ScrollableY);
@@ -1498,6 +1622,14 @@ JSPropertySpec *JSCanvas::ListProperties()
         CLASSMAPPER_PROP_GS(JSCanvas, opacity),
         CLASSMAPPER_PROP_GS(JSCanvas, overflow),
         CLASSMAPPER_PROP_GS(JSCanvas, pointerEvents),
+        CLASSMAPPER_PROP_GS(JSCanvas, scale),
+        CLASSMAPPER_PROP_GS(JSCanvas, scaleX),
+        CLASSMAPPER_PROP_GS(JSCanvas, scaleY),
+        CLASSMAPPER_PROP_GS(JSCanvas, rotate),
+        CLASSMAPPER_PROP_GS(JSCanvas, translateX),
+        CLASSMAPPER_PROP_GS(JSCanvas, translateY),
+        CLASSMAPPER_PROP_GS(JSCanvas, originX),
+        CLASSMAPPER_PROP_GS(JSCanvas, originY),
         CLASSMAPPER_PROP_GS(JSCanvas, ownSurface),
         CLASSMAPPER_PROP_GS(JSCanvas, scrollable),
         CLASSMAPPER_PROP_GS(JSCanvas, scrollableX),

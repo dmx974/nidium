@@ -101,3 +101,27 @@ Tests.registerAsync("Mouse simulated wheel scrolls a scrollable canvas", functio
         next();
     });
 }, 3000);
+
+Tests.registerAsync("Mouse events on a transformed canvas", function(next) {
+    var root = document.canvas;
+    // 100..140, twice as big around its center : 80..160 on the window
+    var a = MouseCanvas(root, 100, 100, 40, 40);
+    a.scale = 2;
+    var got = [];
+    a.on("mousedown", function(e) { got.push([e.layerX, e.layerY]); });
+
+    MouseSteps([
+        function() { window.simulateMouse("click", 84, 156); },
+        function() { window.simulateMouse("click", 170, 120); },
+        function() { a.scale = 1; a.rotate = 90; },
+        // Turned by a quarter : the point 4 px right of the left edge is 4 px below the top
+        function() { window.simulateMouse("click", 120, 104); }
+    ], function() {
+        a.removeFromParent();
+        Assert.equal(got.length, 2, "two clicks on it : " + JSON.stringify(got));
+        Assert.equal(JSON.stringify(got[0]), JSON.stringify([2, 38]), "where on the canvas, scaled");
+        Assert.ok(Math.abs(got[1][0] - 4) < 0.01 && Math.abs(got[1][1] - 20) < 0.01,
+                  "where on the canvas, turned : " + JSON.stringify(got[1]));
+        next();
+    });
+}, 3000);

@@ -544,7 +544,8 @@
         "paddingLeft", "paddingRight", "paddingTop", "paddingBottom", "cursor", "flexDirection",
         "flexWrap", "justifyContent", "alignItems", "alignContent", "rowGap", "columnGap",
         "flexGrow", "flexShrink", "flexBasis", "alignSelf", "aspectRatio", "idx", "clientWidth",
-        "clientHeight", "clientTop", "clientLeft", "innerWidth", "innerHeight", "ctx"]);
+        "clientHeight", "clientTop", "clientLeft", "innerWidth", "innerHeight", "ctx",
+        "scale", "scaleX", "scaleY", "rotate", "translateX", "translateY", "originX", "originY"]);
 
     /* The props of a class and of its parents */
     function propsOf(cls) {

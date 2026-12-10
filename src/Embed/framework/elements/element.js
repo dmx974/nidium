@@ -580,7 +580,16 @@
         "flexShrink",
         "flexBasis",
         "alignSelf",
-        "aspectRatio"
+        "aspectRatio",
+        /* Transformation when composed (no layout) : scale, degrees, pixels, fraction of the size */
+        "scale",
+        "scaleX",
+        "scaleY",
+        "rotate",
+        "translateX",
+        "translateY",
+        "originX",
+        "originY"
     ].forEach(native => {
         defineStyleProperty(Elements.Element, native, { isNative: true });
     });

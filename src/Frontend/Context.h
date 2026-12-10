@@ -293,6 +293,8 @@ private:
         int32_t x, y, width, height;
         /* The pixels of the window it can change : left, top, right, bottom */
         int32_t bounds[4];
+        /* Its transformation (CanvasHandler::m_Transform), identity when none */
+        float matrix[9];
 
         bool operator==(const Composition &) const = default;
     };

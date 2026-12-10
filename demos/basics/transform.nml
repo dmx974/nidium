@@ -1,0 +1,77 @@
+<!--
+    Transformations : scale, rotate, translateX/Y and originX/Y on any element.
+    Applied when the window is composed : nothing is laid out again, the
+    children follow their parent, and the mouse hits the transformed shape.
+-->
+<application>
+    <meta>
+        <title>Transform</title>
+        <viewport>900x560</viewport>
+    </meta>
+    <assets>
+        <script src="embed://framework/ui/index.js"></script>
+    </assets>
+    <nss>
+        page: { flexDirection: "row", justifyContent: "space-evenly", alignItems: "center", backgroundColor: "#0b0d14" },
+        card: { width: 240, height: 300, flexDirection: "column", gap: 12, padding: 20, radius: 16,
+                backgroundColor: "#171a26", borderColor: "#2a2f45", borderWidth: 1,
+                shadowBlur: 30, shadowColor: "rgba(0, 0, 0, 0.5)" },
+        title: { height: 24, lineHeight: 24, fontSize: 18, color: "#ffffff" },
+        note: { height: 40, lineHeight: 18, fontSize: 13, color: "#8b93b0" }
+    </nss>
+    <layout>
+        <view class="page">
+            <section id="tilt" class="card">
+                <span class="title">Tilt</span>
+                <span class="note">Leans to the mouse. Its controls work.</span>
+                <ui-button id="count">Clicked 0</ui-button>
+                <ui-switch></ui-switch>
+                <ui-slider value="40" style="width: 200"></ui-slider>
+            </section>
+            <section id="spin" class="card">
+                <span class="title">Spin</span>
+                <span class="note">Turns for ever, click it</span>
+                <ui-button id="spinButton" variant="secondary">Press me</ui-button>
+            </section>
+            <section id="pulse" class="card">
+                <span class="title">Pulse</span>
+                <span class="note">Scales around its top left corner</span>
+                <ui-badge>scale</ui-badge>
+            </section>
+        </view>
+    </layout>
+    <script>
+        {
+            const tilt = document.getElementById("tilt");
+            const spin = document.getElementById("spin");
+            const pulse = document.getElementById("pulse");
+            const count = document.getElementById("count");
+            const spinButton = document.getElementById("spinButton");
+            let clicks = 0;
+
+            count.on("press", () => { count.label = "Clicked " + (++clicks); });
+            spinButton.on("press", () => { spinButton.label = "Pressed"; });
+
+            /* The tilt : the card leans and grows toward the mouse */
+            document.canvas.on("mousemove", (e) => {
+                const d = tilt.getDimensions();
+                const dx = (e.x - (d.left + d.width / 2)) / 450;
+                tilt.rotate = Math.max(-1, Math.min(1, dx)) * 8;
+                tilt.scale = 1 + Math.max(0, 0.06 - Math.abs(dx) * 0.06);
+            });
+
+            pulse.originX = 0;
+            pulse.originY = 0;
+
+            let start = null;
+            const frame = (now) => {
+                if (start === null) start = now;
+                const t = (now - start) / 1000;
+                spin.rotate = (t * 30) % 360;
+                pulse.scale = 1 + Math.sin(t * 2) * 0.08;
+                requestAnimationFrame(frame);
+            };
+            requestAnimationFrame(frame);
+        }
+    </script>
+</application>

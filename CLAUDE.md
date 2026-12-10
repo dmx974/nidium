@@ -474,6 +474,12 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   the last simulated event. `element.emit()` only fires the listeners.
 - `canvas.pointerEvents = false`: the mouse goes through the canvas to what is under it, its children still get it
   (the full window layer of the UI kit, `UI.layer()`).
+- `scale`, `scaleX`, `scaleY`, `rotate` (degrees), `translateX`, `translateY`, `originX`, `originY` (a fraction of
+  the size, 0.5 by default) on any canvas or element (also `style.rotate`, NSS): a transformation applied when the
+  window is composed, nothing is laid out again. The children follow their parent, the mouse hits the transformed
+  shape and `layerX`/`layerY` are on the canvas (`CanvasHandler::m_Transform`, the matrix of each canvas is computed
+  by `layerize()` and is part of its `Composition`). A rotated parent doesn't clip its children (a scaled or moved
+  one does), and the canvases with their own OpenGL program (WebGL, shaders of the OpenGL builds) aren't transformed.
 - Layout: the flexbox properties of Yoga, including `gap`/`rowGap`/`columnGap` (a number or `"10%"`),
   `justifyContent: "space-evenly"` and `alignContent` for wrapped lines. `padding` and `margin` take one to four
   values as in CSS (`padding: "8 16"`, or an array); inline styles are written with or without braces

@@ -1735,4 +1735,58 @@ Tests.registerAsync("document.toDataArray", function(next) {
     next();
 }, 2000);
 
+// A canvas transformed when it's composed : scale, rotate, translate, with its children
+Tests.registerAsync("Canvas transform (scale, rotate, translate)", function(next) {
+    var root = document.canvas;
+    function at(left, top, color, recorded) {
+        var c = new Canvas(40, 40);
+        c.position = "absolute";
+        c.left = left;
+        c.top = top;
+        if (recorded) {
+            c.ownSurface = false;
+        }
+        root.add(c);
+        if (color) {
+            var ctx = c.getContext("2d");
+            ctx.fillStyle = color;
+            ctx.fillRect(0, 0, 40, 40);
+        }
+        return c;
+    }
+
+    // An image (own surface), twice as big around its center : 280..360, 0..80
+    var scaled = at(300, 20, "red");
+    scaled.scale = 2;
+    // A record, turned by 45 degrees around its center (440, 40)
+    var turned = at(420, 20, "blue", true);
+    turned.rotate = 45;
+    // A parent moved by 50 : its child with it
+    var parent = at(500, 20, null);
+    parent.translateX = 50;
+    var child = new Canvas(20, 20);
+    child.position = "relative";
+    parent.add(child);
+    var cctx = child.getContext("2d");
+    cctx.fillStyle = "#00ff00";
+    cctx.fillRect(0, 0, 20, 20);
+
+    Assert.equal(scaled.scale, 2, "scale");
+    Assert.equal(scaled.scaleY, 2, "scale sets both axes");
+
+    readScreen(function(screen) {
+        try {
+            assertColor(screen(284, 4), RED, "scaled : a corner out of the canvas");
+            Assert.notEqual(JSON.stringify(screen(366, 40)), JSON.stringify(RED), "scaled : not further");
+            assertColor(screen(440, 15), BLUE, "turned : a tip out of the canvas");
+            Assert.notEqual(JSON.stringify(screen(423, 23)), JSON.stringify(BLUE), "turned : not its corner");
+            assertColor(screen(560, 30), GREEN, "translated with its parent");
+            Assert.notEqual(JSON.stringify(screen(510, 30)), JSON.stringify(GREEN), "moved away");
+        } finally {
+            [scaled, turned, parent].forEach(function(c) { c.removeFromParent(); });
+        }
+        next();
+    });
+}, 3000);
+
 })();

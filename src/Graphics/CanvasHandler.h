@@ -20,6 +20,8 @@
 
 #include <yoga/Yoga.h>
 
+#include "include/core/SkMatrix.h"
+
 class SkCanvas;
 
 #ifndef NAN
@@ -57,6 +59,14 @@ struct ComposeContext
     double zoom;
     bool   needClip;
     Rect   clip;
+    /*
+        The transformation of the canvas and of its parents (see
+        CanvasHandler::m_Matrix), in pixels of the window (not of the
+        device), and the one the clip is in
+    */
+    bool     transformed;
+    SkMatrix matrix;
+    SkMatrix clipMatrix;
 };
 
 struct LayerizeContext
@@ -67,6 +77,10 @@ struct LayerizeContext
     double m_aOpacity;
     double m_aZoom;
     Rect *m_Clip;
+    /* The transformation of the parents, and the one |m_Clip| is in */
+    SkMatrix m_Matrix;
+    SkMatrix m_ClipMatrix;
+    bool m_Transformed;
 
     void reset()
     {
@@ -76,6 +90,9 @@ struct LayerizeContext
         m_aOpacity   = 1.0;
         m_aZoom      = 1.0;
         m_Clip       = NULL;
+        m_Matrix     = SkMatrix::I();
+        m_ClipMatrix = SkMatrix::I();
+        m_Transformed = false;
     }
 };
 
@@ -740,6 +757,34 @@ private:
     bool m_ScrollableY = false;
     /* false : the mouse goes through it (its children still get it) */
     bool m_PointerEvents = true;
+
+    /*
+        Transformation applied when the canvas is composed, after the
+        layout (nothing is laid out again) : scale, rotation (degrees) and
+        translation around the origin (a fraction of the size, the center by
+        default). Its children are transformed with it, and the mouse events
+        are given where they are on the transformed canvas.
+    */
+    struct Transform
+    {
+        float scaleX = 1, scaleY = 1;
+        float rotate = 0;
+        float translateX = 0, translateY = 0;
+        float originX = 0.5f, originY = 0.5f;
+
+        bool isIdentity() const
+        {
+            return scaleX == 1 && scaleY == 1 && rotate == 0 && translateX == 0
+                   && translateY == 0;
+        }
+    } m_Transform;
+
+    /* The transformation of the canvas and of its parents, set by layerize() */
+    SkMatrix m_Matrix = SkMatrix::I();
+    bool m_Transformed = false;
+
+    /* Where |x, y| (pixels of the window) is on the canvas, transformed or not */
+    void layerPoint(double x, double y, double *lx, double *ly) const;
     bool m_Loaded;
     int m_Cursor;
     bool m_NeedPaint = true;

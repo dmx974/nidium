@@ -577,6 +577,13 @@ bool Context::frame(bool draw)
         /* A box (CanvasHandler::drawBox()) : the size of its area */
         bool box = false;
         SkRect boxArea = SkRect::MakeEmpty();
+        /*
+            Transformed (it or a parent, CanvasHandler::m_Transform) : its
+            matrix and the one of its clip, in pixels of the device. Its clip
+            isn't folded in |src|, |dst| and |area| then.
+        */
+        bool transformed = false;
+        SkMatrix matrix, clipMatrix;
     };
 
     float ratio = Interface::SystemInterface::GetInstance()->backingStorePixelRatio();
@@ -599,7 +606,26 @@ bool Context::frame(bool draw)
                                       : static_cast<const void *>(com.handler),
                             0, 0, com.left, com.top,
                             static_cast<float>(com.opacity), { 0, 0, 0, 0 }, 0, 0, 0, 0,
-                            { 0, 0, 0, 0 } };
+                            { 0, 0, 0, 0 }, { 1, 0, 0, 0, 1, 0, 0, 0, 1 } };
+        /* The clip is folded in what is drawn, but for a transformed canvas */
+        bool clipHere = com.needClip && !com.transformed;
+
+        if (com.transformed) {
+            /* The matrices are in pixels of the window : in pixels of the device */
+            auto device = [ratio](const SkMatrix &m) {
+                SkMatrix d = SkMatrix::Scale(ratio, ratio);
+
+                d.preConcat(m);
+                d.preScale(1 / ratio, 1 / ratio);
+
+                return d;
+            };
+
+            item.transformed = true;
+            item.matrix      = device(com.matrix);
+            item.clipMatrix  = device(com.clipMatrix);
+            item.matrix.get9(key.matrix);
+        }
 
         if (com.needClip) {
             key.clip[0] = com.clip.m_fLeft;
@@ -626,7 +652,7 @@ bool Context::frame(bool draw)
 
             area = item.boxArea.makeOffset(com.left * ratio, com.top * ratio);
 
-            if (com.needClip && !area.intersect(item.clip)) {
+            if (clipHere && !area.intersect(item.clip)) {
                 area.setEmpty();
             }
         } else if ((item.picture = canvasctx->composePicture(com.opacity))) {
@@ -637,7 +663,7 @@ bool Context::frame(bool draw)
             /* Nothing out of the surface it would have */
             area = item.picture->cullRect().makeOffset(com.left * ratio, com.top * ratio);
 
-            if (com.needClip && !area.intersect(item.clip)) {
+            if (clipHere && !area.intersect(item.clip)) {
                 area.setEmpty();
             }
         } else {
@@ -656,7 +682,7 @@ bool Context::frame(bool draw)
                 item.dst = item.src.makeOffset(com.left * ratio + info.origin.x(),
                                                com.top * ratio + info.origin.y());
 
-                if (com.needClip) {
+                if (clipHere) {
                     SkRect visible = item.dst;
 
                     if (visible.intersect(item.clip)) {
@@ -674,6 +700,15 @@ bool Context::frame(bool draw)
 
         if (key.content == 0) {
             known = false;
+        }
+
+        if (item.transformed && !area.isEmpty()) {
+            /* Where it is on the window */
+            area = item.matrix.mapRect(area);
+
+            if (com.needClip && !area.intersect(item.clipMatrix.mapRect(item.clip))) {
+                area.setEmpty();
+            }
         }
 
         if (!area.isEmpty()) {
@@ -932,98 +967,132 @@ bool Context::frame(bool draw)
 
                 m_Stats.composed++;
 
-                if (item.box) {
+                /* |needClip| : the clip of the canvas is to be applied by what draws it */
+                auto drawItem = [&](bool needClip) {
+
+                    if (item.box) {
+                        drawImages();
+
+                        if (!needClip
+                            && com.handler->drawPlainBox(canvas, ratio, com.opacity,
+                                                         com.left * ratio, com.top * ratio)) {
+                            return;
+                        }
+
+                        canvas->save();
+
+                        if (needClip) {
+                            canvas->clipRect(item.clip);
+                        }
+
+                        canvas->translate(com.left * ratio, com.top * ratio);
+                        /* Nothing out of the surface a context would have */
+                        canvas->clipRect(item.boxArea, item.transformed);
+
+                        com.handler->drawBox(canvas, ratio, com.opacity);
+
+                        canvas->restore();
+
+                        return;
+                    }
+
+                    if (item.picture) {
+                        /* A canvas without surface : what was drawn on it is drawn here */
+                        SkRect bounds = item.picture->cullRect();
+
+                        drawImages();
+
+                        canvas->save();
+
+                        if (needClip) {
+                            canvas->clipRect(item.clip);
+                        }
+
+                        canvas->translate(com.left * ratio, com.top * ratio);
+                        /* Nothing out of the surface it would have */
+                        canvas->clipRect(bounds, item.transformed);
+
+                        if (com.opacity < 1.0) {
+                            /* As a whole : what it draws can overlap */
+                            SkPaint paint;
+
+                            paint.setAlphaf(com.opacity);
+                            canvas->drawPicture(item.picture, nullptr, &paint);
+                        } else {
+                            canvas->drawPicture(item.picture);
+                        }
+
+                        canvas->restore();
+
+                        return;
+                    }
+
+                    if (item.image) {
+                        if (item.hidden) {
+                            return;
+                        }
+
+                        /* Between two pixels the edges are smoothed */
+                        bool aligned = item.dst.left() == roundf(item.dst.left())
+                                       && item.dst.top() == roundf(item.dst.top());
+
+                        if (item.transformed) {
+                            SkPaint paint;
+
+                            paint.setAlphaf(com.opacity);
+                            paint.setAntiAlias(true);
+                            canvas->drawImageRect(item.image, item.src, item.dst,
+                                                  SkSamplingOptions(SkFilterMode::kLinear),
+                                                  &paint, SkCanvas::kFast_SrcRectConstraint);
+                            return;
+                        }
+
+                        images.emplace_back(item.image, item.src, item.dst,
+                                            static_cast<float>(com.opacity),
+                                            aligned ? SkCanvas::kNone_QuadAAFlags
+                                                    : SkCanvas::kAll_QuadAAFlags);
+
+                        return;
+                    }
+
                     drawImages();
 
-                    if (!com.needClip
-                        && com.handler->drawPlainBox(canvas, ratio, com.opacity,
-                                                     com.left * ratio, com.top * ratio)) {
-                        continue;
-                    }
+                    /* What Skia still has to draw : on the canvas, then on the window */
+                    canvasctx->flush();
+                    rootctx->flush();
+                    rootctx->resetGLContext();
+    #ifdef NIDIUM_METAL
+                    /* Nothing has an OpenGL program */
+                    return;
+    #endif
+                    /* We draw on the UI fbo */
+                    glBindFramebuffer(GL_FRAMEBUFFER, m_UI->getFBO());
 
-                    canvas->save();
+                    canvasctx->preComposeOn(rootctx, com.left, com.top, com.opacity,
+                                            com.zoom, needClip ? &com.clip : nullptr);
 
-                    if (com.needClip) {
-                        canvas->clipRect(item.clip);
-                    }
+                    /* The state of OpenGL isn't the one Skia left */
+                    rootctx->getSkiaContext()->resetGrBackendContext();
+                };
 
-                    canvas->translate(com.left * ratio, com.top * ratio);
-                    /* Nothing out of the surface a context would have */
-                    canvas->clipRect(item.boxArea);
-
-                    com.handler->drawBox(canvas, ratio, com.opacity);
-
-                    canvas->restore();
-
+                if (!item.transformed) {
+                    drawItem(com.needClip);
                     continue;
                 }
 
-                if (item.picture) {
-                    /* A canvas without surface : what was drawn on it is drawn here */
-                    SkRect bounds = item.picture->cullRect();
-
-                    drawImages();
-
-                    canvas->save();
-
-                    if (com.needClip) {
-                        canvas->clipRect(item.clip);
-                    }
-
-                    canvas->translate(com.left * ratio, com.top * ratio);
-                    /* Nothing out of the surface it would have */
-                    canvas->clipRect(bounds);
-
-                    if (com.opacity < 1.0) {
-                        /* As a whole : what it draws can overlap */
-                        SkPaint paint;
-
-                        paint.setAlphaf(com.opacity);
-                        canvas->drawPicture(item.picture, nullptr, &paint);
-                    } else {
-                        canvas->drawPicture(item.picture);
-                    }
-
-                    canvas->restore();
-
-                    continue;
-                }
-
-                if (item.image) {
-                    if (item.hidden) {
-                        continue;
-                    }
-
-                    /* Between two pixels the edges are smoothed */
-                    bool aligned = item.dst.left() == roundf(item.dst.left())
-                                   && item.dst.top() == roundf(item.dst.top());
-
-                    images.emplace_back(item.image, item.src, item.dst,
-                                        static_cast<float>(com.opacity),
-                                        aligned ? SkCanvas::kNone_QuadAAFlags
-                                                : SkCanvas::kAll_QuadAAFlags);
-
-                    continue;
-                }
-
+                /* Transformed : its clip in its own space, then it in its */
                 drawImages();
+                canvas->save();
 
-                /* What Skia still has to draw : on the canvas, then on the window */
-                canvasctx->flush();
-                rootctx->flush();
-                rootctx->resetGLContext();
-#ifdef NIDIUM_METAL
-                /* Nothing has an OpenGL program */
-                continue;
-#endif
-                /* We draw on the UI fbo */
-                glBindFramebuffer(GL_FRAMEBUFFER, m_UI->getFBO());
+                if (com.needClip) {
+                    canvas->setMatrix(item.clipMatrix);
+                    canvas->clipRect(item.clip, true);
+                }
 
-                canvasctx->preComposeOn(rootctx, com.left, com.top, com.opacity,
-                                        com.zoom, com.needClip ? &com.clip : nullptr);
-
-                /* The state of OpenGL isn't the one Skia left */
-                rootctx->getSkiaContext()->resetGrBackendContext();
+                canvas->setMatrix(item.matrix);
+                drawItem(false);
+                drawImages();
+                canvas->restore();
             }
 
             drawImages();
