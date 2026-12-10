@@ -1756,6 +1756,9 @@ A component extends `UI.Component`, declares its props, measures itself and pain
 - `this.tween("hover", target, ms)` returns the current value of an animation and paints again until it reaches the target. Nothing animates at rest: never keep a timer or a `requestAnimationFrame` loop alive for a component that does not move.
 - `get interactive()`, `get focusable()` and `get acceptsText()` turn on the hover and press states, the keyboard focus and the typed text. Then override `onPress(e)`, `onPointerDown(e)`, `onPointerMove(dx, dy, e)`, `onPointerUp(dx, dy, e)`, `onKeyDown(e)` and `onText(text)`.
 - Floating things go in `UI.layer()`, placed with `UI.bounds(anchor)`. Their position is in window coordinates.
+- `UI.windowRect(el)` is where the last frame placed `el` on the window, the scroll of its parents included. A
+  transformed element (`scale`, `rotate`, of it or of a parent) gives the box that contains it, computed with the
+  matrix the frame composed it with (`canvas.__windowRect`).
 - `UI.define("badge", Badge)` registers `<ui-badge>`, `UI.Badge` and `Elements["ui-badge"]`.
 
 Components share one global scope: wrap each file in a block (`{ ... }`) so that its constants do not collide with the others. To add a file to the kit, create `src/Embed/framework/ui/<name>.js` and list `<name>` in `index.js`.

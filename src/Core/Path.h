@@ -199,6 +199,14 @@ public:
         to the directory of the application. False if it doesn't exist.
     */
     static bool AllowDir(const char *dir);
+    /*
+        A file of the disk the application can use, that file only (not its
+        directory) : one the user chose in window.openFileDialog(), as the
+        security-scoped access of macOS. |file| is absolute. False if it
+        doesn't exist.
+    */
+    static bool AllowFile(const char *file);
+    /* In a directory of AllowDir(), or a file of AllowFile() */
     static bool InAllowedDir(const char *path);
 
 private:

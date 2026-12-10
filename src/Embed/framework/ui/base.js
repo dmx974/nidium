@@ -553,10 +553,14 @@
 
     /*
         Where |el| is on the window, the scroll of its parents included (as it
-        was at the last frame : known once it was displayed). Its
-        transformation (scale, rotate) isn't.
+        was at the last frame : known once it was displayed). Transformed (a
+        scale, a rotate of it or of its parents), the box that contains it,
+        with the matrix the frame composed it with.
     */
     UI.windowRect = function(el) {
+        if (el.__windowRect) {
+            return el.__windowRect;
+        }
         const d = el.getDimensions();
         return { left: el.__left, top: el.__top, width: d.width, height: d.height };
     };

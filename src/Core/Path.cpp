@@ -499,6 +499,29 @@ void Path::invalidatePath()
 }
 
 static std::vector<std::string> g_AllowedDirs;
+static std::vector<std::string> g_AllowedFiles;
+
+bool Path::AllowFile(const char *file)
+{
+    if (!file || !*file) {
+        return false;
+    }
+
+    char *real = realpath(file, nullptr);
+
+    if (!real) {
+        return false;
+    }
+
+    std::string allowed(real);
+    free(real);
+
+    if (std::find(g_AllowedFiles.begin(), g_AllowedFiles.end(), allowed) == g_AllowedFiles.end()) {
+        g_AllowedFiles.push_back(allowed);
+    }
+
+    return true;
+}
 
 bool Path::AllowDir(const char *dir)
 {
@@ -538,6 +561,12 @@ bool Path::InAllowedDir(const char *path)
 {
     if (!path) {
         return false;
+    }
+
+    for (const std::string &file : g_AllowedFiles) {
+        if (file == path) {
+            return true;
+        }
     }
 
     for (const std::string &dir : g_AllowedDirs) {

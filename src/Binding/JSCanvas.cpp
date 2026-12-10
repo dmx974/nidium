@@ -782,6 +782,41 @@ bool JSCanvas::JSGetter___left(JSContext *cx, JS::MutableHandleValue vp)
     return true;
 }
 
+/*
+    { left, top, width, height } : where the last frame placed it on the
+    window, the box that contains it once transformed (scale, rotate of it
+    and of its parents) and the scroll of its parents included
+*/
+bool JSCanvas::JSGetter___windowRect(JSContext *cx, JS::MutableHandleValue vp)
+{
+    SkRect rect = m_CanvasHandler->getWindowRect();
+    JS::RootedObject obj(cx, JS_NewPlainObject(cx));
+
+    if (!obj) {
+        return false;
+    }
+
+    JS::RootedValue v(cx);
+    const struct {
+        const char *name;
+        float value;
+    } props[] = { { "left", rect.left() },
+                  { "top", rect.top() },
+                  { "width", rect.width() },
+                  { "height", rect.height() } };
+
+    for (const auto &prop : props) {
+        v.setDouble(prop.value);
+        if (!JS_SetProperty(cx, obj, prop.name, v)) {
+            return false;
+        }
+    }
+
+    vp.setObject(*obj);
+
+    return true;
+}
+
 bool JSCanvas::JSGetter___fixed(JSContext *cx, JS::MutableHandleValue vp)
 {
     vp.setBoolean(m_CanvasHandler->hasAFixedAncestor());
@@ -1713,6 +1748,7 @@ JSPropertySpec *JSCanvas::ListProperties()
         CLASSMAPPER_PROP_G(JSCanvas, __visible),
         CLASSMAPPER_PROP_G(JSCanvas, __top),
         CLASSMAPPER_PROP_G(JSCanvas, __left),
+        CLASSMAPPER_PROP_G(JSCanvas, __windowRect),
         CLASSMAPPER_PROP_G(JSCanvas, __fixed),
         CLASSMAPPER_PROP_G(JSCanvas, __outofbound),
         CLASSMAPPER_PROP_G(JSCanvas, ctx),

@@ -17,6 +17,7 @@
 
 
 #include "Binding/JSConsole.h"
+#include "Binding/JSGlobal.h"
 #include "Binding/JSApi.h"
 
 namespace Nidium {
@@ -60,6 +61,10 @@ JSObject *_CreateJSGlobal(JSContext *cx)
     JS::InitRealmStandardClasses(cx);
     JS_DefineDebuggerObject(cx, glob);
     JS_DefineFunctions(cx, glob, glob_funcs_threaded);
+    /* The clock of the main thread */
+    if (!JSGlobal::DefinePerformance(cx, glob)) {
+        JS_ClearPendingException(cx);
+    }
     JS_FireOnNewGlobalObject(cx, glob);
 
     return glob;

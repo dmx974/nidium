@@ -92,3 +92,19 @@ Tests.registerAsync("Thread (console)", function(next) {
         console.log("log from the main thread");
     }
 }, 5000);
+
+Tests.registerAsync("Thread performance.now() is the clock of the main thread", function(next) {
+    var before = performance.now();
+    var t = new Thread(function() {
+        return { now: performance.now(), origin: performance.timeOrigin };
+    });
+
+    t.oncomplete = function(e) {
+        var after = performance.now();
+        Assert(e.data.now >= before && e.data.now <= after, before + " <= " + e.data.now + " <= " + after);
+        Assert.equal(e.data.origin, performance.timeOrigin, "the same timeOrigin");
+        next();
+    };
+
+    t.start();
+}, 3000);

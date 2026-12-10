@@ -455,26 +455,40 @@ double JSGlobal::TimeOriginMs()
     return static_cast<double>(g_TimeOrigin) / 1e6;
 }
 
+/* performance.now() and performance.timeOrigin (ms since 1970, as Date.now()) */
+bool JSGlobal::DefinePerformance(JSContext *cx, JS::HandleObject global)
+{
+    JS::RootedObject performance(cx, JS_NewPlainObject(cx));
+
+    if (!performance
+        || !JS_DefineFunction(cx, performance, "now", PerformanceNow, 0,
+                              JSPROP_ENUMERATE)) {
+        return false;
+    }
+
+    /* Computed once : every global (main, audio thread, Threads) has the same */
+    static const double s_OriginMs = []() {
+        double sinceOrigin = static_cast<double>(Core::Utils::GetTick() - g_TimeOrigin) / 1e6;
+        double nowMs       = static_cast<double>(
+            std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count()) / 1e3;
+
+        return nowMs - sinceOrigin;
+    }();
+    JS::RootedValue origin(cx, JS::DoubleValue(s_OriginMs));
+
+    return JS_DefineProperty(cx, performance, "timeOrigin", origin,
+                             JSPROP_ENUMERATE | JSPROP_READONLY)
+           && JS_DefineProperty(cx, global, "performance", performance, 0);
+}
+
 void JSGlobal::RegisterObject(JSContext *cx,
     JS::HandleObject global, NidiumJS *njs)
 {
     JSGlobal::AssociateObject(cx, new JSGlobal(njs), global, true);
 
-    /* performance.now() and performance.timeOrigin (ms since 1970, as Date.now()) */
-    JS::RootedObject performance(cx, JS_NewPlainObject(cx));
-
-    if (performance
-        && JS_DefineFunction(cx, performance, "now", PerformanceNow, 0,
-                             JSPROP_ENUMERATE)) {
-        double sinceOrigin = static_cast<double>(Core::Utils::GetTick() - g_TimeOrigin) / 1e6;
-        double nowMs       = static_cast<double>(
-            std::chrono::duration_cast<std::chrono::microseconds>(
-                std::chrono::system_clock::now().time_since_epoch()).count()) / 1e3;
-        JS::RootedValue origin(cx, JS::DoubleValue(nowMs - sinceOrigin));
-
-        JS_DefineProperty(cx, performance, "timeOrigin", origin,
-                          JSPROP_ENUMERATE | JSPROP_READONLY);
-        JS_DefineProperty(cx, global, "performance", performance, 0);
+    if (!JSGlobal::DefinePerformance(cx, global)) {
+        JS_ClearPendingException(cx);
     }
 }
 

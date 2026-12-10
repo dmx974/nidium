@@ -25,6 +25,12 @@ public:
         NidiumJS *njs);
     /* The origin of performance.now(), in the milliseconds of Utils::GetTick() */
     static double TimeOriginMs();
+    /*
+        performance.now() and performance.timeOrigin on |global| : also given
+        to the globals of the audio thread and of the Threads (one clock for
+        all, now() allocates nothing)
+    */
+    static bool DefinePerformance(JSContext *cx, JS::HandleObject global);
 
     static inline JSGlobal *GetInstance(JSObject *obj, JSContext *cx)
     {

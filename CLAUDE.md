@@ -548,9 +548,12 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   next to it (`audio.js`, `score.js`) that listens to the events the demo exposes, never the other way round;
   `node tools/sound/check-demos.js` must report 0 problems after a change. Runs with `NIDIUM_BACKGROUND=1` are
   silent but the engine runs: tests read `Sound.meter`. `--volume=<0..1>` and `--mute` scale any application.
-- An application only reads and writes the files of its directory (`File`, `DB`, `require()`...), and the ones of
+- An application only reads and writes the files of its directory (`File`, `DB`, `require()`...), the ones of
   the directories its `<meta>` lists with `<access>../apps</access>` (one tag each, relative to the NML or absolute;
-  `Path::AllowDir()`, checked with `Path::InAllowedDir()` for the `file` scheme).
+  `Path::AllowDir()`, checked with `Path::InAllowedDir()` for the `file` scheme), and what the user chooses:
+  a file given by `window.openFileDialog()`, that file only, not its directory (`Path::AllowFile()`, as the
+  security-scoped access of macOS), and a directory given by `window.openDirDialog()`. `window.simulateFileDialog(paths)`
+  makes the next dialog give `paths` without showing it (null: cancelled), for the tests (`OS.js`).
 - `private://` is the directory of the application in the cache of the user (`IO::PrivateStream`): the one of its
   `<identifier>` (`com.example.app` → `com/example/app`), else `apps/<directory>-<hash of its path>`.
 - `window.openApplication(path)` starts another nidium (its own process and window) on an NML, relative to the

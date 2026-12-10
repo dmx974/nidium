@@ -6,6 +6,9 @@
 #ifndef binding_jswindow_h__
 #define binding_jswindow_h__
 
+#include <string>
+#include <vector>
+
 #include "Frontend/NML.h"
 #include "Binding/ClassMapperWithEvents.h"
 #include "Frontend/InputHandler.h"
@@ -105,6 +108,7 @@ public:
                           std::optional<double> a,
                           std::optional<double> b);
     bool JS_simulateText(JSContext *cx, JS::HandleString text);
+    bool JS_simulateFileDialog(JSContext *cx, JS::HandleValue choice);
     bool JS__systemEvent(JSContext *cx,
                          JS::HandleString type,
                          JS::HandleValue a,
@@ -185,6 +189,11 @@ private:
     */
     bool m_Simulating = false;
     bool realMouseIgnored() const;
+
+    /* simulateFileDialog() : what the next dialog gives, without showing it */
+    bool m_HasSimulatedChoice = false;
+    std::vector<std::string> m_SimulatedChoice;
+    bool simulatedChoice(void *nof);
 };
 
 } // namespace Binding

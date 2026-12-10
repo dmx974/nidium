@@ -356,6 +356,20 @@ public:
         return p_Left.getCachedValue();
     }
 
+    /*
+        Where the canvas is on the window at the last frame (the scroll of
+        its parents included) : the box that contains it once transformed
+        (scale, rotate... of it and of its parents), with the matrix the
+        frame composed it with
+    */
+    SkRect getWindowRect() const
+    {
+        SkRect rect = SkRect::MakeXYWH(p_Left.getCachedValue(), p_Top.getCachedValue(),
+                                       getComputedWidth(), getComputedHeight());
+
+        return m_Transformed ? m_Matrix.mapRect(rect) : rect;
+    }
+
     inline float getPropTopAbsolute()
     {
         return p_Top.getCachedValue();

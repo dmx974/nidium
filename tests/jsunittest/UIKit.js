@@ -1436,7 +1436,9 @@ Tests.registerAsync("UIKit switch rotated 90 degrees : the click follows the rot
                 next();
             };
             try {
-                var r = UI.windowRect(sw);
+                // Where it would be without the rotation (UI.windowRect() gives the rotated box)
+                var d = sw.getDimensions();
+                var r = { left: sw.__left, top: sw.__top, width: d.width, height: d.height };
                 var cx = r.left + r.width / 2, cy = r.top + r.height / 2;
                 Assert.equal(sw.checked, false, "unchecked at first");
                 // Rotated, the switch is vertical : its right end (unrotated) is now outside it
@@ -1484,9 +1486,12 @@ Tests.registerAsync("UIKit button under a parent scaled by 2 gets the press at t
                 next();
             };
             try {
+                // Scaled by 2 from the origin (0, 0) : UI.windowRect() gives the scaled box
                 var r = UI.windowRect(btn);
-                // The window point of the button's center, scaled by 2 from the origin (0, 0)
-                var x = 2 * (r.left + r.width / 2), y = 2 * (r.top + r.height / 2);
+                var d = btn.getDimensions();
+                Assert(Math.abs(r.width - 2 * d.width) < 0.01, "the box is scaled : " + JSON.stringify(r));
+                Assert(Math.abs(r.left - 2 * btn.__left) < 0.01, "and placed twice as far : " + JSON.stringify(r));
+                var x = r.left + r.width / 2, y = r.top + r.height / 2;
                 window.simulateMouse("click", x, y);
                 setTimeout(function() {
                     try {
@@ -1571,6 +1576,42 @@ Tests.registerAsync("UIKit windowRect counts the scroll of the parents", functio
             } finally {
                 box.removeFromParent();
             }
+            next();
+        }, 100);
+    }, 100);
+}, 2000);
+
+// The box that contains a transformed canvas (scale, rotate of it or of its parents), as the frame composes it
+Tests.registerAsync("UIKit windowRect of a transformed canvas", function(next) {
+    var box = new Canvas(100, 40);
+    box.position = "absolute";
+    box.left = 50;
+    box.top = 60;
+    var child = new Canvas(20, 20);
+    child.position = "relative";
+    box.add(child);
+    document.canvas.add(box);
+    box.scale = 2;
+
+    var near = function(r, expected, msg) {
+        ["left", "top", "width", "height"].forEach(function(k, i) {
+            Assert(Math.abs(r[k] - expected[i]) < 0.01, msg + " " + k + " : " + JSON.stringify(r) + " expected " + expected);
+        });
+    };
+
+    setTimeout(function() {
+        // Scaled by 2 around its center (100, 80)
+        near(UI.windowRect(box), [0, 40, 200, 80], "scaled");
+        // Its child follows : (50, 60, 20x20) scaled around (100, 80)
+        near(UI.windowRect(child), [0, 40, 40, 40], "child of a scaled canvas");
+
+        box.scale = 1;
+        box.rotate = 90;
+        setTimeout(function() {
+            var r = UI.windowRect(box);
+            box.removeFromParent();
+            // Turned a quarter around its center : 40 wide, 100 high
+            near(r, [80, 30, 40, 100], "rotated");
             next();
         }, 100);
     }, 100);

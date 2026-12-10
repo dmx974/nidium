@@ -14,6 +14,8 @@ page of this guide that explains it.
 - **`File.statSync(path)`**: gives `size`, `mtime` (milliseconds since 1970, as `Date`), `isDir` and `isFile`, or `null` when there is no file.
 - **`NML.parse(text, error)`**: with a second argument, the error object gets the `line` and the `message` of a markup error.
 - **`<access>dir</access>` in the `<meta>` of an NML**: lets the application use a directory besides its own, relative to it or absolute.
+- **What the user chooses can be read**: a file given by `window.openFileDialog()` (that file only, not its directory) and a directory given by `window.openDirDialog()`. `window.simulateFileDialog(paths)` gives the next choice without showing the dialog, for tests.
+- **`performance.now()` on the audio thread and in `Thread`s**: the clock of the main thread, with the same `timeOrigin`.
 - **`cancelAnimationFrame()`**: `requestAnimationFrame()` returns an id, and the callbacks of a frame run in the order they were requested.
 - **`document.getElementsByTagName()`**: finds the elements of a tag, as in the web.
 - **Canvas programs**: `uniform2f`, `uniform3f`, `uniform4f` and the integer forms (`2i`, `3i`, `4i`) work on the programs of 2D canvases.

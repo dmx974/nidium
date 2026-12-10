@@ -185,6 +185,7 @@ protected:
     NIDIUM_DECL_JSGETTER(__visible);
     NIDIUM_DECL_JSGETTER(__top);
     NIDIUM_DECL_JSGETTER(__left);
+    NIDIUM_DECL_JSGETTER(__windowRect);
     NIDIUM_DECL_JSGETTER(__fixed);
     NIDIUM_DECL_JSGETTER(__outofbound);
     NIDIUM_DECL_JSGETTER(ctx);

@@ -1353,8 +1353,15 @@ bool JSWindow::JSSetter_cornerRadius(JSContext *cx, JS::MutableHandleValue vp)
 
 struct _nidiumopenfile
 {
+    _nidiumopenfile(JSContext *cx, JS::HandleValue cb, bool dirs)
+        : m_Cx(cx), m_Cb(cx, cb), m_Dirs(dirs)
+    {
+    }
+
     JSContext *m_Cx;
     JS::PersistentRootedValue m_Cb;
+    /* openDirDialog() : the user chose directories */
+    bool m_Dirs;
 };
 
 static void
@@ -1363,6 +1370,16 @@ nidium_window_openfilecb(void *_nof, const char *lst[], uint32_t len)
     struct _nidiumopenfile *nof = (struct _nidiumopenfile *)_nof;
     JS::RootedObject arr(nof->m_Cx, JS::NewArrayObject(nof->m_Cx, len));
     for (int i = 0; i < len; i++) {
+        /*
+            What the user chose can be used by the application : that file
+            only, or that directory (openDirDialog())
+        */
+        if (nof->m_Dirs) {
+            Core::Path::AllowDir(lst[i]);
+        } else {
+            Core::Path::AllowFile(lst[i]);
+        }
+
         JS::RootedValue val(nof->m_Cx, JS::ObjectValue(*JSFile::GenerateJSObject(
                                            nof->m_Cx, lst[i])));
         JS_SetElement(nof->m_Cx, arr, i, val);
@@ -1375,8 +1392,85 @@ nidium_window_openfilecb(void *_nof, const char *lst[], uint32_t len)
     JS::RootedObject global(nof->m_Cx, JS::CurrentGlobalOrNull(nof->m_Cx));
     JSUtils::CallFunctionValue(nof->m_Cx, global, cb, jarr, &rval);
 
-    nof->m_Cx = NULL;
-    free(nof);
+    delete nof;
+}
+
+/*
+    The next openFileDialog() or openDirDialog() gives |choice| (an array of
+    paths, absolute or relative to the application; null : the user cancels)
+    without showing the dialog, as if the user chose it (tests, agents). What
+    it gives can be read, as what the user chooses.
+*/
+bool JSWindow::JS_simulateFileDialog(JSContext *cx, JS::HandleValue choice)
+{
+    m_SimulatedChoice.clear();
+    m_HasSimulatedChoice = true;
+
+    if (choice.isNullOrUndefined()) {
+        return true;
+    }
+
+    bool isArray = false;
+    JS::RootedObject arr(cx, choice.isObject() ? &choice.toObject() : nullptr);
+    uint32_t len = 0;
+
+    if (!arr || !JS::IsArrayObject(cx, arr, &isArray) || !isArray
+        || !JS::GetArrayLength(cx, arr, &len)) {
+        m_HasSimulatedChoice = false;
+        JS_ReportErrorUTF8(cx, "simulateFileDialog() : an array of paths, or null");
+        return false;
+    }
+
+    for (uint32_t i = 0; i < len; i++) {
+        JS::RootedValue v(cx);
+        if (!JS_GetElement(cx, arr, i, &v)) {
+            m_HasSimulatedChoice = false;
+            return false;
+        }
+        JS::RootedString str(cx, JS::ToString(cx, v));
+        if (!str) {
+            m_HasSimulatedChoice = false;
+            return false;
+        }
+        JSAutoByteString cstr(cx, str);
+        std::string path(cstr.ptr() ? cstr.ptr() : "");
+
+        if (!path.empty() && !Core::Path::IsAbsolutePath(path.c_str()) && Core::Path::GetCwd()) {
+            path = std::string(Core::Path::GetCwd()) + path;
+        }
+
+        /* Absolute and clean, as the dialog gives it */
+        char *real = realpath(path.c_str(), nullptr);
+        if (real) {
+            path = real;
+            free(real);
+        }
+        m_SimulatedChoice.push_back(path);
+    }
+
+    return true;
+}
+
+bool JSWindow::simulatedChoice(void *nof)
+{
+    if (!m_HasSimulatedChoice) {
+        return false;
+    }
+
+    std::vector<std::string> choice = std::move(m_SimulatedChoice);
+    std::vector<const char *> paths;
+
+    m_HasSimulatedChoice = false;
+    m_SimulatedChoice.clear();
+
+    for (const std::string &path : choice) {
+        paths.push_back(path.c_str());
+    }
+
+    nidium_window_openfilecb(nof, paths.empty() ? nullptr : paths.data(),
+                             static_cast<uint32_t>(paths.size()));
+
+    return true;
 }
 
 bool JSWindow::JS_setSize(JSContext *cx, JS::CallArgs &args)
@@ -1519,10 +1613,11 @@ bool JSWindow::JS_openDirDialog(JSContext *cx, JS::CallArgs &args)
         return false;
     }
 
-    struct _nidiumopenfile *nof
-        = (struct _nidiumopenfile *)malloc(sizeof(*nof));
-    nof->m_Cb = callback;
-    nof->m_Cx = cx;
+    struct _nidiumopenfile *nof = new _nidiumopenfile(cx, callback, true);
+
+    if (this->simulatedChoice(nof)) {
+        return true;
+    }
 
     Context::GetObject<Frontend::Context>(cx)->getUI()->openFileDialog(
         NULL, nidium_window_openfilecb, nof,
@@ -1542,8 +1637,8 @@ bool JSWindow::JS_openFileDialog(JSContext *cx, JS::CallArgs &args)
 
     bool isarray = false;
 
-    if (!JS::ObjectValue(*types).isNull()
-        && (!JS::IsArrayObject(cx, types, &isarray) || !isarray)) {
+    /* null : any file */
+    if (types && (!JS::IsArrayObject(cx, types, &isarray) || !isarray)) {
         JS_ReportErrorUTF8(cx, "First parameter must be an array or null");
         return false;
     }
@@ -1551,7 +1646,7 @@ bool JSWindow::JS_openFileDialog(JSContext *cx, JS::CallArgs &args)
 
     char **ctypes = NULL;
 
-    if (!JS::ObjectValue(*types).isNull()) {
+    if (types) {
         JS::GetArrayLength(cx, types, &len);
 
         ctypes = (char **)malloc(sizeof(char *) * (len + 1));
@@ -1576,10 +1671,17 @@ bool JSWindow::JS_openFileDialog(JSContext *cx, JS::CallArgs &args)
         ctypes[j] = NULL;
     }
 
-    struct _nidiumopenfile *nof
-        = (struct _nidiumopenfile *)malloc(sizeof(*nof));
-    nof->m_Cb = callback;
-    nof->m_Cx = cx;
+    struct _nidiumopenfile *nof = new _nidiumopenfile(cx, callback, false);
+
+    if (this->simulatedChoice(nof)) {
+        if (ctypes) {
+            for (int i = 0; i < len; i++) {
+                JS_free(cx, ctypes[i]);
+            }
+            free(ctypes);
+        }
+        return true;
+    }
 
     Context::GetObject<Frontend::Context>(cx)->getUI()->openFileDialog(
         (const char **)ctypes, nidium_window_openfilecb, nof,
@@ -1968,6 +2070,7 @@ JSFunctionSpec *JSWindow::ListMethods()
         CLASSMAPPER_FN(JSWindow, simulateKey, 2),
         CLASSMAPPER_FN_TYPED(JSWindow, simulateText),
         CLASSMAPPER_FN_TYPED(JSWindow, _systemEvent),
+        CLASSMAPPER_FN_TYPED(JSWindow, simulateFileDialog),
         CLASSMAPPER_FN(JSWindow, captureWindow, 0),
         CLASSMAPPER_FN(JSWindow, openFileDialog, 2),
         CLASSMAPPER_FN(JSWindow, openDirDialog, 1),

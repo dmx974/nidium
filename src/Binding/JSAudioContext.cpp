@@ -7,6 +7,7 @@
 #include "Binding/JSAudioNode.h"
 #include "Binding/JSAudioNodeDSP.h"
 #include "Binding/JSConsole.h"
+#include "Binding/JSGlobal.h"
 
 #include "Core/Utils.h"
 #include "AV/Audio.h"
@@ -496,6 +497,11 @@ bool JSAudioContext::createContext()
     JS_FireOnNewGlobalObject(m_JsTcx, global);
     JSConsole::RegisterObject(m_JsTcx);
     JSAudioNodeThreaded::RegisterObject(m_JsTcx);
+
+    /* The clock of the main thread : times compare across both */
+    if (!JSGlobal::DefinePerformance(m_JsTcx, global)) {
+        JS_ClearPendingException(m_JsTcx);
+    }
 
     return true;
 }

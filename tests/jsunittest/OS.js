@@ -20,3 +20,41 @@ Tests.register("OS.language", function() {
 
     console.log(OS.language);
 });
+
+/*
+    A file the user chooses in window.openFileDialog() can be read by the application, that file only : not its
+    directory, nor the other files of it. simulateFileDialog() gives the choice without showing the dialog.
+    README.md and CLAUDE.md of the root of the sources are out of the directory of the tests.
+*/
+function OSReadable(path) {
+    try {
+        var data = File.readSync(path, { encoding: "utf8" });
+        return data !== null && data !== undefined && String(data).length > 0;
+    } catch (e) {
+        return false;
+    }
+}
+
+Tests.registerAsync("OS a file chosen in openFileDialog() can be read, only that one", function(next) {
+    Assert.strictEqual(OSReadable("../../README.md"), false, "out of the application before it's chosen");
+
+    var called = false;
+    window.simulateFileDialog(["../../README.md"]);
+    window.openFileDialog(null, function(files) {
+        called = true;
+        Assert.equal(files.length, 1, "one file chosen");
+        var name = files[0].filename;
+        Assert(/README\.md$/.test(name), "the File of the choice : " + name);
+        Assert.strictEqual(OSReadable(name), true, "the chosen file can be read : " + name);
+        Assert.strictEqual(OSReadable("../../README.md"), true, "by any path that leads to it");
+        Assert.strictEqual(OSReadable("../../CLAUDE.md"), false, "not the other files of its directory");
+
+        // Cancelled : nothing chosen
+        window.simulateFileDialog(null);
+        window.openFileDialog(["txt"], function(none) {
+            Assert.equal(none.length, 0, "a cancelled dialog gives no file");
+            next();
+        });
+    });
+    Assert(called, "the simulated choice is given at once, as the dialog gives it");
+}, 3000);
