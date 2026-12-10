@@ -69,15 +69,16 @@ void main() {
 precision highp float;
 uniform sampler2D u_state; uniform float u_aspect, u_size, u_gain;
 out vec3 v_col;
-vec3 pal(float t) { return 0.5 + 0.5 * cos(6.28318 * (t + vec3(0.0, 0.12, 0.30))); }
+vec3 pal(float t) { return 0.55 + 0.5 * cos(6.28318 * (t + vec3(0.0, 0.33, 0.67))); }
 void main() {
     int id = gl_VertexID;
     vec4 s = texelFetch(u_state, ivec2(id & ${TEX - 1}, id >> 10), 0);
     float sp = length(s.zw);
     gl_Position = vec4(s.x / u_aspect * 2.0 - 1.0, s.y * 2.0 - 1.0, 0.0, 1.0);
     gl_PointSize = u_size;
-    float t = 0.52 + sp * 0.55;
-    v_col = pal(t) * (0.35 + sp * 1.4) * u_gain;
+    float ang = atan(s.w, s.z) / 6.28318;
+    float t = 0.6 + sp * 0.4 + ang * 0.45;
+    v_col = pal(t) * (0.3 + sp * 1.1) * u_gain;
 }`;
     const DRAW_FS = `#version 300 es
 precision highp float; in vec3 v_col; out vec4 o;
@@ -105,7 +106,7 @@ void main() {
         bloom += texture(u_tex, v_uv + o1 * u_texel * 3.0).rgb * 0.5 + texture(u_tex, v_uv + o1 * u_texel * 9.0).rgb * 0.5;
     }
     bloom /= 25.0;
-    vec3 hdr = c + bloom * 1.6;
+    vec3 hdr = c + bloom * 1.2;
     vec3 m = 1.0 - exp(-hdr * 1.25);
     float vig = 1.0 - 0.35 * dot(v_uv - 0.5, v_uv - 0.5) * 2.0;
     o = vec4(pow(m, vec3(0.92)) * vig, 1.0);
@@ -240,7 +241,7 @@ void main() {
         gl.bindVertexArray(emptyVAO);
         gl.useProgram(progDraw.p);
         gl.bindTexture(gl.TEXTURE_2D, stateA.tex); gl.uniform1i(progDraw.u.u_state, 0);
-        gl.uniform1f(progDraw.u.u_aspect, A); gl.uniform1f(progDraw.u.u_size, st.size); gl.uniform1f(progDraw.u.u_gain, 0.085);
+        gl.uniform1f(progDraw.u.u_aspect, A); gl.uniform1f(progDraw.u.u_size, st.size); gl.uniform1f(progDraw.u.u_gain, 0.05);
         gl.drawArrays(gl.POINTS, 0, N);
         gl.disable(gl.BLEND);
         cur = 1 - cur;

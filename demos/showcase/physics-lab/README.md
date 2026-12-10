@@ -91,6 +91,12 @@ The solver is the limit, not the GPU. A full step of the collapsing pile (1780 a
 Drag to orbit, click to throw a ball at the clicked point, `Throw` and `Reset` buttons; the auto demo throws four balls in a 44 s cycle. `--dbg3d` prints the time of each phase of whole steps.
 Events: `impact` (kind `ball`, `crate` or `ground`, material `metal`, `wood` or `stone`, with the screen position for the pan) and `spawn` for each ball.
 
+## Particles (`particles.js`)
+
+1 048 576 particles simulated and drawn on the GPU with WebGL 2. The state (position, velocity) is a 1024x1024 RGBA32F texture updated by a fragment shader pass (ping-pong, needs `EXT_color_buffer_float`); a particle is moved by a curl noise flow field (two octaves of value noise, the curl by finite differences) and by up to 8 attractors. They are drawn as 1M additive points: the vertex shader has no attributes and reads its state with `texelFetch(gl_VertexID)`, into a half float feedback buffer that is faded and slightly blurred every frame (the motion blur), then a last pass adds a bloom and tone maps.
+Drag to attract (the `Repel` switch pushes instead, the slider scales the flow field, `Reseed` scatters the particles). The auto demo moves three attractors on Lissajous curves and turns one into a repeller for 1.2 s every 11 s (a `splash` event).
+Measured: 165 fps, 0.2 ms of JS per frame, GPU time 1.45 ms per frame (state pass, fade, 1M points, bloom, read with `EXT_disjoint_timer_query_webgl2` and shown in the overlay). Events: `splash` on the bursts, `audio()` gives `motion` (how fast the first attractor moves) and `burst`.
+
 ## For the sound
 
 Besides the events, `Lab.audioState` is a plain object refreshed every frame: `{ scene, motion 0..1, ... }` (cloth: `torn`,
