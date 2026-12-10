@@ -323,6 +323,12 @@ void CanvasHandler::insertBefore(CanvasHandler *insert, CanvasHandler *ref)
 
     insert->removeFromParent(true);
 
+    /* The node of Yoga goes where the canvas goes in the list */
+    uint32_t index = 0;
+    for (CanvasHandler *cur = m_Children; cur && cur != ref; cur = cur->m_Next) {
+        index++;
+    }
+
     insert->m_Prev = ref->m_Prev;
     insert->m_Next = ref;
 
@@ -333,10 +339,13 @@ void CanvasHandler::insertBefore(CanvasHandler *insert, CanvasHandler *ref)
     }
     ref->m_Prev = insert;
 
-    YGNodeInsertChild(m_YogaRef, insert->m_YogaRef, m_nChildren);
+    YGNodeInsertChild(m_YogaRef, insert->m_YogaRef, index);
 
     insert->m_Parent = this;
     m_nChildren++;
+
+    Args arg;
+    insert->fireEventSync<CanvasHandler>(MOUNT_EVENT, arg);
 }
 
 void CanvasHandler::insertAfter(CanvasHandler *insert, CanvasHandler *ref)
@@ -385,7 +394,8 @@ void CanvasHandler::addChild(CanvasHandler *insert,
             break;
     }
 
-    YGNodeInsertChild(m_YogaRef, insert->m_YogaRef, m_nChildren);
+    YGNodeInsertChild(m_YogaRef, insert->m_YogaRef,
+                      position == POSITION_BACK ? 0 : m_nChildren);
 
     insert->m_Parent = this;
     m_nChildren++;

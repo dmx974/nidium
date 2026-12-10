@@ -239,3 +239,22 @@ Tests.registerAsync("Element context (created when there is something to paint)"
 }, 3000);
 
 })();
+
+Tests.registerAsync("Layout insertBefore puts the child at its place in the flow", function(next) {
+    var row = new Canvas(300, 20);
+    row.flexDirection = "row";
+    document.canvas.add(row);
+
+    var a = new Canvas(10, 10), b = new Canvas(20, 10), c = new Canvas(30, 10);
+    row.add(a);
+    row.add(b);
+    row.insertBefore(c, a);
+
+    setTimeout(function() {
+        Assert.equal(c.getDimensions().left, 0, "the inserted canvas is first");
+        Assert.equal(a.getDimensions().left, 30, "then the one it was inserted before");
+        Assert.equal(b.getDimensions().left, 40, "then the last one");
+        row.removeFromParent();
+        next();
+    }, 50);
+}, 2000);
