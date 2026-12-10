@@ -185,10 +185,14 @@ Other tools:
   `composeImage()`), and compares the list (`Context::Composition`: the canvas, its position, clip and opacity, and
   what identifies its pixels) with the one of the last frame drawn. JS that changes nothing visible (a timer, drawing
   on a hidden canvas) then costs the layout, not a frame. What identifies the pixels: the id of the record or of the
-  snapshot of the surface (Skia changes it when something is drawn), a counter for WebGL through ANGLE (any call) and
+  snapshot of the surface (Skia changes it when something is drawn), a counter for WebGL (any call of the application:
+  `useANGLE()`, or `Canvas3DContext::useGL()` with OpenGL, where the canvas is still drawn by `preComposeOn()`) and
   for a `ShaderLayer` (the program ran again). A context that can't tell leaves `Composed::content` to 0 and the window
-  is always drawn: the canvases drawn with `preComposeOn()` (shaders and WebGL of the OpenGL builds). With OpenGL the
-  same picture is drawn twice before frames are skipped (two buffers). With OpenGL at most 2 frames are in flight: a fence follows each
+  is always drawn: the 2D canvases with a shader of the OpenGL builds. With OpenGL the
+  window is drawn in an image of Skia that keeps what was drawn in it (`SkiaContext::CreateGLSurface()`, no stencil
+  until Skia needs one, `windowBytes` of `getFrameStats()`), copied to the framebuffer of the window before each swap
+  (`UIInterface::copyWindowImage()`: 0.01 ms for 2560x1440 on an RTX 4090); `NIDIUM_NO_WINDOW_IMAGE=1` draws in the
+  window, and the same picture is then drawn twice before frames are skipped (two buffers). With OpenGL at most 2 frames are in flight: a fence follows each
   frame presented (`UIInterface::present()`), and `tick()` waits for the one of the frame before last before reading
   the events (`waitForGPU()`, the `wait` step of the frame records and of `NIDIUM_FRAME_TIMING`); otherwise the
   driver stops the CPU 3 frames ahead in any GL call, in the JS of a frame. `NIDIUM_NO_FRAME_FENCE=1` disables it. What makes the window lose its content calls
@@ -199,7 +203,7 @@ Other tools:
   drawing, flush of Skia), averaged over 120 frames. "layerize" includes drawing the canvases that have a surface
   (their `paint()` record is played into it there), "draw" the records played on the window. A box that is only a background is drawn without
   `save()`/clip/transformation (`CanvasHandler::drawPlainBox()`): 10 000 moving boxes cost ~0.5 µs each to draw (Skia).
-  A frame that is drawn only draws the parts of the window that changed (Metal only): the difference between the
+  A frame that is drawn only draws the parts of the window that changed: the difference between the
   two lists gives the damage (`damageBetween()` in `Context::frame()`: where each canvas that changed, came or went
   was and is, `Composition::bounds`; a change of order gives up and draws everything), each part is drawn alone
   (clip, clear, then only the canvases that touch it, in order), and the rest of the image is left as it is. The
@@ -211,8 +215,8 @@ Other tools:
   pixel by pixel, with the whole window drawn apart, and a difference prints a `[redraw] MISMATCH` line (also
   counted in `document.getFrameStats().mismatches`). Run the frontend tests and a few applications with it after
   changing the composition; `NIDIUM_NO_PARTIAL_REDRAW=1` draws the whole window, to compare. With OpenGL the
-  window is always drawn entirely (the content of the back buffer after a swap isn't known; `EGL_EXT_buffer_age`
-  would tell on Linux).
+  image of the window is only one (see above), it already shows the last frame: only what changed since is drawn in
+  it, and the canvases with their own OpenGL program (`preComposeOn()`) get the part drawn as their scissor.
   On macOS the frames are paced by the display: a `CVDisplayLink` thread calls `UIInterface::displayTick()` at each
   refresh, which wakes the loop up to run `UIInterface::tick()` (events of the system, then a frame if needed), and the
   buffers are swapped without waiting (swap interval 0), so the loop is never blocked by the display.
@@ -498,8 +502,10 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   only work when the window is frontmost and move the real cursor). From inside, `window.simulateMouse(type, x, y,
   button)` gives the application a mouse event as the system would (`"move"`, `"down"`, `"up"`, `"click"`,
   `"dblclick"`, `"wheel"` with `x, y, deltaX, deltaY` in pixels, a positive `deltaY` scrolls down; window coordinates): the canvas under it gets it at the next
-  frame, with bubbling and drags (`tests/jsunittest/Mouse.js`); the mouse of the system is ignored until 1 s after
-  the last simulated event. `element.emit()` only fires the listeners.
+  frame, with bubbling and drags (`tests/jsunittest/Mouse.js`); the mouse (wheel included) and the keyboard of the
+  system are ignored until 1 s after the last simulated event (`UIInterface::RealInputIgnored()`; Windows gives the
+  wheel to a window behind the others). `window._systemEvent()` gives an event as the system does, for the tests.
+  `element.emit()` only fires the listeners.
 - `canvas.pointerEvents = false`: the mouse goes through the canvas to what is under it, its children still get it
   (the full window layer of the UI kit, `UI.layer()`).
 - `scale`, `scaleX`, `scaleY`, `rotate` (degrees), `translateX`, `translateY`, `originX`, `originY` (a fraction of

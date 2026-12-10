@@ -36,7 +36,6 @@ namespace Nidium {
 namespace Binding {
 
 // {{{ Helpers
-static constexpr double kPi = 3.14159265358979323846;
 
 static bool DefineNumber(JSContext *cx,
                          JS::HandleObject obj,
@@ -120,60 +119,6 @@ static bool AllFinite(std::initializer_list<double> values)
     }
 
     return true;
-}
-
-/*
-    The arc of the ellipse of the canvas API (radians), as a path of its own
-    starting with a moveTo() : the caller joins it to the current point.
-*/
-static SkPath EllipseArc(double x,
-                         double y,
-                         double rx,
-                         double ry,
-                         double rotation,
-                         double start,
-                         double end,
-                         bool ccw)
-{
-    const double tau = 2 * kPi;
-    double sweep;
-
-    if (!ccw && end - start >= tau) {
-        sweep = tau;
-    } else if (ccw && start - end >= tau) {
-        sweep = -tau;
-    } else if (!ccw) {
-        sweep = fmod(end - start, tau);
-        if (sweep < 0) {
-            sweep += tau;
-        }
-    } else {
-        sweep = fmod(start - end, tau);
-        if (sweep < 0) {
-            sweep += tau;
-        }
-        sweep = -sweep;
-    }
-
-    SkRect oval      = SkRect::MakeLTRB(-rx, -ry, rx, ry);
-    double startDeg  = start * 180 / kPi;
-    double sweepDeg  = sweep * 180 / kPi;
-    SkPathBuilder arc;
-
-    if (sweep == 0) {
-        arc.moveTo(rx * cos(start), ry * sin(start));
-    } else if (fabs(sweepDeg) >= 360) {
-        /* Skia draws nothing for a sweep of 360 degrees : two halves */
-        arc.arcTo(oval, startDeg, sweepDeg / 2, true);
-        arc.arcTo(oval, startDeg + sweepDeg / 2, sweepDeg / 2, false);
-    } else {
-        arc.arcTo(oval, startDeg, sweepDeg, true);
-    }
-
-    SkMatrix matrix = SkMatrix::Translate(x, y);
-    matrix.preRotate(rotation * 180 / kPi);
-
-    return arc.detach(&matrix);
 }
 
 /*
@@ -446,7 +391,7 @@ bool JSPath2D::JS_arc(JSContext *cx, JS::CallArgs &args)
         return false;
     }
 
-    this->extendWith(EllipseArc(x, y, r, r, 0, start, end, ccw));
+    this->extendWith(Graphics::SkiaContext::EllipseArc(x, y, r, r, 0, start, end, ccw));
 
     return true;
 }
@@ -470,7 +415,7 @@ bool JSPath2D::JS_ellipse(JSContext *cx, JS::CallArgs &args)
         return false;
     }
 
-    this->extendWith(EllipseArc(x, y, rx, ry, rotation, start, end, ccw));
+    this->extendWith(Graphics::SkiaContext::EllipseArc(x, y, rx, ry, rotation, start, end, ccw));
 
     return true;
 }

@@ -160,8 +160,22 @@ public:
     */
     static void SetSimulatedModifiers(int mod);
     static int GetSimulatedModifiers();
-    /* A simulated event (mouse or key) was given now */
+    /* A simulated event (mouse, key or text) was given now */
     static void SimulatedInput();
+    /*
+        The mouse (its wheel included) and the keyboard of the system are
+        ignored while simulated input drives the application : until 1 s
+        after the last simulated event. A cursor passing over a window behind
+        the others still gets it the wheel (Windows), a key typed in it, ...
+    */
+    static bool RealInputIgnored();
+
+    /*
+        For the tests : an event given to handleEvent() as if it came from
+        the system ("move" x y, "wheel" x y dx dy, "keydown"/"keyup" with the
+        keycode of SDL in |a|, "text"). False for an unknown type.
+    */
+    bool systemEvent(const char *type, int a, int b, int c, int d, const char *text);
 
     enum CURSOR_TYPE
     {
@@ -413,6 +427,13 @@ public:
 
     /* Show the frame that was drawn */
     void present();
+#ifndef NIDIUM_METAL
+    /*
+        The image of the window (Frontend::Context::getWindowImage()) copied
+        to its framebuffer, before a swap
+    */
+    void copyWindowImage();
+#endif
 
     /*
         OpenGL : at most 2 frames in flight. A fence follows each frame

@@ -55,6 +55,10 @@
 #include "include/core/SkSurface.h"
 #ifdef NIDIUM_METAL
 #include "Graphics/MetalContext.h"
+#else
+#include "include/gpu/ganesh/GrBackendSurface.h"
+#include "include/gpu/ganesh/SkSurfaceGanesh.h"
+#include "include/gpu/ganesh/gl/GrGLBackendSurface.h"
 #endif
 
 using Nidium::Core::SharedMessages;
@@ -494,7 +498,8 @@ bool Context::needsFrame()
 #ifdef NIDIUM_METAL
 #define NIDIUM_FRAMES_TO_FILL_WINDOW 1
 #else
-#define NIDIUM_FRAMES_TO_FILL_WINDOW 2
+/* Drawn in the image of the window (SkiaContext::CreateGLSurface()) : once */
+#define NIDIUM_FRAMES_TO_FILL_WINDOW (windowImage ? 1 : 2)
 #endif
 
 /*
@@ -570,6 +575,10 @@ bool Context::frame(bool draw)
 
     m_FrameCount++;
 
+#ifndef NIDIUM_METAL
+    this->beginGPUTiming();
+#endif
+
     /*
         NIDIUM_FRAME_TIMING=1 prints the time of each step of the frames
         (averages over 120 frames) : JS (requestAnimationFrame), layout,
@@ -577,7 +586,8 @@ bool Context::frame(bool draw)
         commands given to the GPU), events
     */
     static const bool timing = getenv("NIDIUM_FRAME_TIMING") != nullptr;
-    static double timeSums[8];
+    /* The steps, then the slices of the collector (8) */
+    static double timeSums[9];
     static int timeFrames = 0;
     /* The steps are also kept in the record of the frame (getFrameRecords()) */
     uint64_t frameStart = Utils::GetTick();
@@ -760,6 +770,22 @@ bool Context::frame(bool draw)
                 }
 
                 area = item.dst;
+            } else if (info.content) {
+                /*
+                    Drawn with preComposeOn() (WebGL on OpenGL), but it tells
+                    whether it changed : at its size
+                */
+                key.kind |= 16;
+                key.content = info.content;
+                key.width   = static_cast<int32_t>(com.handler->getComputedWidth() * ratio);
+                key.height  = static_cast<int32_t>(com.handler->getComputedHeight() * ratio);
+
+                /* Where it draws : its canvas (the damage of the window) */
+                area = SkRect::MakeXYWH(com.left * ratio, com.top * ratio, key.width, key.height);
+
+                if (clipHere && !area.intersect(item.clip)) {
+                    area.setEmpty();
+                }
             }
         }
 
@@ -907,6 +933,15 @@ bool Context::frame(bool draw)
 
     std::vector<float> damageRects;
     bool partialFrame = false;
+#ifndef NIDIUM_METAL
+    /*
+        The framebuffer of the image of the window (OpenGL), which keeps what
+        was drawn in it : 0 when it's the one of the window, whose content
+        isn't known after a swap
+    */
+    uint32_t windowFBO = rootctx->getSkiaContext()->getWindowFBO();
+    bool windowImage   = windowFBO != 0;
+#endif
     SkISize windowSize = rootctx->getSkiaContext()->getCanvas()->getBaseLayerSize();
     bool sameSize = windowSize.width() == m_DrawnWidth && windowSize.height() == m_DrawnHeight;
     bool same     = known && !m_ForceDraw && draw && sameSize && composition == m_Drawn;
@@ -920,12 +955,16 @@ bool Context::frame(bool draw)
     SkRegion damage;
     bool whole = true;
 
-#ifdef NIDIUM_METAL
     /* NIDIUM_NO_PARTIAL_REDRAW=1 draws the whole window (to compare) */
     static const bool noPartial = getenv("NIDIUM_NO_PARTIAL_REDRAW") != nullptr;
+#ifdef NIDIUM_METAL
+    bool keepsContent = true;
+#else
+    bool keepsContent = windowImage;
+#endif
 
-    if (drawn && !same && known && !m_ForceDraw && draw && sameSize && !continuous && !noPartial
-        && m_DrawnTimes > 0 && m_UI->getFBO() == 0) {
+    if (drawn && !same && known && m_DrawnKnown && !m_ForceDraw && draw && sameSize && !continuous
+        && !noPartial && keepsContent && m_DrawnTimes > 0 && m_UI->getFBO() == 0) {
         whole = !damageBetween(m_Drawn, composition, &damage);
 
         if (!whole && damage.isEmpty()) {
@@ -934,10 +973,10 @@ bool Context::frame(bool draw)
             drawn   = false;
         }
     }
-#endif
 
     if (drawn) {
         m_DrawnTimes = same ? m_DrawnTimes + 1 : 1;
+        m_DrawnKnown = known;
         m_Drawn      = std::move(composition);
         m_ForceDraw  = false;
         m_DrawnFrameCount++;
@@ -953,10 +992,12 @@ bool Context::frame(bool draw)
             drawn in it is what changed since, which each image accumulates
             (MetalContext::addDamage()). The rest is left as it is : the
             canvases that aren't in these parts aren't drawn at all.
+            With OpenGL the image of the window is only one, it already shows
+            the last frame : what changed since is drawn.
         */
         std::vector<SkIRect> areas;
-#ifdef NIDIUM_METAL
         SkRegion redraw;
+#ifdef NIDIUM_METAL
         Graphics::MetalContext *metal = m_UI->getMetalContext();
 
         if (metal) {
@@ -969,6 +1010,14 @@ bool Context::frame(bool draw)
 
         /* The image of the layer this frame is drawn in */
         rootctx->getSkiaContext()->useNextWindowSurface(&redraw);
+        bool partialImage = metal != nullptr;
+        uint32_t frameFBO = 0;
+#else
+        if (!whole) {
+            redraw = damage;
+        }
+        bool partialImage = windowImage;
+        uint32_t frameFBO = windowImage ? windowFBO : static_cast<uint32_t>(m_UI->getFBO());
 #endif
         SkCanvas *rootCanvas = rootctx->getSkiaContext()->getCanvas();
         SkISize size         = rootCanvas->getBaseLayerSize();
@@ -977,8 +1026,7 @@ bool Context::frame(bool draw)
         m_DrawnWidth  = size.width();
         m_DrawnHeight = size.height();
 
-#ifdef NIDIUM_METAL
-        if (metal && !whole && size == windowSize) {
+        if (partialImage && !whole && size == windowSize) {
             redraw.op(window, SkRegion::kIntersect_Op);
 
             for (SkRegion::Iterator it(redraw); !it.done(); it.next()) {
@@ -995,7 +1043,6 @@ bool Context::frame(bool draw)
                 areas.clear();
             }
         }
-#endif
 
         /*
             Compose the canvases on |canvas|, the framebuffer of the window :
@@ -1003,9 +1050,9 @@ bool Context::frame(bool draw)
             canvases as one set of images (one flush for the frame), but for
             the ones with their own OpenGL program (a shader, WebGL) that are
             drawn directly : Skia is flushed before and gets its state back
-            after.
+            after. |fbo| : the framebuffer of |canvas|, where these ones draw.
         */
-        auto compose = [&](SkCanvas *canvas, const SkIRect *area) {
+        auto compose = [&](SkCanvas *canvas, const SkIRect *area, uint32_t fbo) {
             std::vector<SkCanvas::ImageSetEntry> images;
             images.reserve(compList.size());
 
@@ -1140,24 +1187,53 @@ bool Context::frame(bool draw)
                     /* What Skia still has to draw : on the canvas, then on the window */
                     canvasctx->flush();
                     rootctx->flush();
+#ifndef NIDIUM_METAL
+                    if (canvas != rootCanvas && canvas->getSurface()) {
+                        /* NIDIUM_VERIFY_REDRAW : the window drawn apart */
+                        skgpu::ganesh::FlushAndSubmit(canvas->getSurface());
+                    }
+#endif
                     rootctx->resetGLContext();
     #ifdef NIDIUM_METAL
                     /* Nothing has an OpenGL program */
                     return;
     #endif
-                    /* We draw on the UI fbo */
-                    glBindFramebuffer(GL_FRAMEBUFFER, m_UI->getFBO());
+                    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+
+                    /*
+                        Its clip is given to OpenGL (a scissor) : Skia's state
+                        isn't used. Only a part of the window is drawn : that
+                        part too, nothing it draws may land out of it.
+                    */
+                    SkRect part = area ? SkRect::Make(*area) : SkRect::MakeEmpty();
 
                     if (item.transformed) {
-                        /* Its clip and its matrix are given to OpenGL : Skia's state isn't used */
                         SkRect clip = item.clipMatrix.mapRect(item.clip);
+
+                        if (area && (!com.needClip || !clip.intersect(part))) {
+                            clip = com.needClip ? SkRect::MakeEmpty() : part;
+                        }
+
+                        if (clip.isEmpty() && (com.needClip || area)) {
+                            return;
+                        }
 
                         canvasctx->preComposeOn(rootctx, com.left, com.top, com.opacity,
                                                 com.zoom, nullptr, &item.matrix,
-                                                com.needClip ? &clip : nullptr);
+                                                (com.needClip || area) ? &clip : nullptr);
                     } else {
+                        Rect clip = needClip ? com.clip
+                                             : Rect{ part.left() / ratio, part.top() / ratio,
+                                                     part.bottom() / ratio, part.right() / ratio };
+
+                        if (area && needClip
+                            && !clip.intersect(part.left() / ratio, part.top() / ratio,
+                                               part.right() / ratio, part.bottom() / ratio)) {
+                            return;
+                        }
+
                         canvasctx->preComposeOn(rootctx, com.left, com.top, com.opacity,
-                                                com.zoom, needClip ? &com.clip : nullptr);
+                                                com.zoom, (needClip || area) ? &clip : nullptr);
                     }
 
                     /* The state of OpenGL isn't the one Skia left */
@@ -1191,12 +1267,12 @@ bool Context::frame(bool draw)
         m_Stats.composed = 0;
 
         if (areas.empty()) {
-            compose(rootCanvas, nullptr);
+            compose(rootCanvas, nullptr, frameFBO);
             m_PixelsDrawn += static_cast<uint64_t>(size.width()) * size.height();
             damageRects = { 0, 0, size.width() / ratio, size.height() / ratio };
         } else {
             for (const SkIRect &area : areas) {
-                compose(rootCanvas, &area);
+                compose(rootCanvas, &area, frameFBO);
                 m_PixelsDrawn += static_cast<uint64_t>(area.width()) * area.height();
                 damageRects.insert(damageRects.end(),
                                    { area.left() / ratio, area.top() / ratio,
@@ -1211,7 +1287,6 @@ bool Context::frame(bool draw)
         rootctx->flush();
         timeStep(5);
 
-#ifdef NIDIUM_METAL
         /*
             NIDIUM_VERIFY_REDRAW=1 : each frame that drew a part of the window
             is compared with the whole window drawn apart. They must be the
@@ -1234,7 +1309,18 @@ bool Context::frame(bool draw)
                 std::vector<uint32_t> partial(count), full(count);
                 int composedItems = m_Stats.composed;
 
-                compose(m_VerifySurface->getCanvas(), nullptr);
+                uint32_t verifyFBO = 0;
+#ifndef NIDIUM_METAL
+                GrBackendRenderTarget target = SkSurfaces::GetBackendRenderTarget(
+                    m_VerifySurface.get(), SkSurfaces::BackendHandleAccess::kFlushRead);
+                GrGLFramebufferInfo targetInfo;
+
+                if (target.isValid()
+                    && GrBackendRenderTargets::GetGLFramebufferInfo(target, &targetInfo)) {
+                    verifyFBO = targetInfo.fFBOID;
+                }
+#endif
+                compose(m_VerifySurface->getCanvas(), nullptr, verifyFBO);
                 m_Stats.composed = composedItems;
 
                 if (shown->readPixels(info, partial.data(), size.width() * 4, 0, 0)
@@ -1293,13 +1379,16 @@ bool Context::frame(bool draw)
                 }
             }
         }
-#endif
     }
 
     this->triggerEvents();
     m_InputHandler.clear();
 
     timeStep(6);
+
+#ifndef NIDIUM_METAL
+    this->endGPUTiming();
+#endif
 
     {
         FrameRecord record;
@@ -1321,6 +1410,9 @@ bool Context::frame(bool draw)
         record.changed  = changedCount;
         record.gcMs     = static_cast<float>(s_GCNanos / 1000000.);
         s_GCNanos       = 0;
+        if (timing) {
+            timeSums[8] += record.gcMs;
+        }
         record.heap     = cx ? static_cast<double>(JS_GetGCParameter(cx, JSGC_BYTES)) : 0;
         record.damage   = std::move(damageRects);
 
@@ -1340,10 +1432,10 @@ bool Context::frame(bool draw)
         char line[256];
         int len = snprintf(line, sizeof(line),
                            "[frame] %d frames, ms : wait %.2f js %.2f layout %.2f layerize %.2f composition %.2f "
-                           "draw %.2f flush %.2f events %.2f\n",
+                           "draw %.2f flush %.2f events %.2f gc %.2f\n",
                            timeFrames, timeSums[7] / timeFrames, timeSums[0] / timeFrames, timeSums[1] / timeFrames,
                            timeSums[2] / timeFrames, timeSums[3] / timeFrames, timeSums[4] / timeFrames,
-                           timeSums[5] / timeFrames, timeSums[6] / timeFrames);
+                           timeSums[5] / timeFrames, timeSums[6] / timeFrames, timeSums[8] / timeFrames);
         if (len > 0) {
             fwrite(line, 1, std::min(static_cast<size_t>(len), sizeof(line) - 1), stdout);
         }
@@ -1722,6 +1814,93 @@ Context::~Context()
     sh::Finalize();
 #endif
 }
+
+#ifndef NIDIUM_METAL
+void Context::beginGPUTiming()
+{
+    if (!m_UI->makeMainGLCurrent()) {
+        return;
+    }
+
+    if (!m_GPUQueries[0]) {
+        glGenQueries(4, m_GPUQueries);
+    }
+
+    /* The results that arrived go to the records of their frames */
+    for (int i = 0; i < 4; i++) {
+        if (!m_GPUQueryFrame[i]) {
+            continue;
+        }
+
+        GLuint available = 0;
+        glGetQueryObjectuiv(m_GPUQueries[i], GL_QUERY_RESULT_AVAILABLE, &available);
+
+        if (!available) {
+            continue;
+        }
+
+        GLuint64 ns = 0;
+        glGetQueryObjectui64v(m_GPUQueries[i], GL_QUERY_RESULT, &ns);
+
+        for (auto it = m_FrameRecords.rbegin(); it != m_FrameRecords.rend(); ++it) {
+            if (it->frame == m_GPUQueryFrame[i]) {
+                it->gpuMs = static_cast<float>(ns / 1000000.);
+                break;
+            }
+            if (it->frame < m_GPUQueryFrame[i]) {
+                break;
+            }
+        }
+
+        m_GPUQueryFrame[i] = 0;
+    }
+
+    for (int i = 0; i < 4; i++) {
+        if (!m_GPUQueryFrame[i]) {
+            glBeginQuery(GL_TIME_ELAPSED, m_GPUQueries[i]);
+
+            m_GPUQueryFrame[i] = m_FrameCount;
+            m_GPUQueryRunning  = i;
+
+            return;
+        }
+    }
+}
+
+void Context::endGPUTiming()
+{
+    if (m_GPUQueryRunning < 0) {
+        return;
+    }
+
+    /* WebGL contexts may be the current one */
+    m_UI->makeMainGLCurrent();
+    glEndQuery(GL_TIME_ELAPSED);
+
+    m_GPUQueryRunning = -1;
+}
+
+bool Context::getWindowImage(uint32_t *fbo, int *width, int *height)
+{
+    Canvas2DContext *rootctx = m_RootHandler
+                                   ? static_cast<Canvas2DContext *>(m_RootHandler->m_Context)
+                                   : nullptr;
+    SkiaContext *skia = rootctx ? rootctx->getSkiaContext() : nullptr;
+    uint32_t id       = skia ? skia->getWindowFBO() : 0;
+
+    if (!id) {
+        return false;
+    }
+
+    SkISize size = skia->getCanvas()->getBaseLayerSize();
+
+    *fbo    = id;
+    *width  = size.width();
+    *height = size.height();
+
+    return true;
+}
+#endif
 
 } // namespace Frontend
 } // namespace Nidium

@@ -218,9 +218,20 @@ public:
         uint32_t changed  = 0;
         float gcMs  = 0;
         double heap = 0;
+        /* The time of the GPU for the frame (OpenGL), -1 until it's known (see m_GPUQueries) */
+        float gpuMs = -1;
         /* The parts of the window drawn : x, y, width, height... in pixels of the window */
         std::vector<float> damage;
     };
+
+#ifndef NIDIUM_METAL
+    /*
+        The image the window is drawn in (OpenGL, see
+        SkiaContext::CreateGLSurface()) : its framebuffer and its size in
+        pixels of the device. False when the window is drawn directly.
+    */
+    bool getWindowImage(uint32_t *fbo, int *width, int *height);
+#endif
 
     const std::deque<FrameRecord> &getFrameRecords() const
     {
@@ -359,6 +370,11 @@ private:
     int m_DrawnTimes             = 0;
     int m_DrawnWidth             = 0;
     int m_DrawnHeight            = 0;
+    /*
+        Every canvas of m_Drawn told what it displays : one that can't tell
+        may draw anywhere (moved vertices), the next frame draws everything
+    */
+    bool m_DrawnKnown            = false;
     bool m_ForceDraw             = true;
     uint64_t m_FrameCount        = 0;
     bool m_InFrame               = false;
@@ -367,6 +383,19 @@ private:
     uint64_t m_PixelsDrawn       = 0;
     uint64_t m_RedrawMismatches  = 0;
     std::deque<FrameRecord> m_FrameRecords;
+#ifndef NIDIUM_METAL
+    /*
+        The time the GPU spends on each frame : a GL_TIME_ELAPSED query from
+        the beginning of the frame to its end (the commands of the main
+        context), read once available, 2 or 3 frames later, and given to the
+        record of its frame. A frame starting while the 4 are pending has none.
+    */
+    void beginGPUTiming();
+    void endGPUTiming();
+    uint32_t m_GPUQueries[4]     = { 0, 0, 0, 0 };
+    uint64_t m_GPUQueryFrame[4]  = { 0, 0, 0, 0 };
+    int m_GPUQueryRunning        = -1;
+#endif
     /* NIDIUM_VERIFY_REDRAW : the whole window, drawn to compare */
     sk_sp<SkSurface> m_VerifySurface;
 

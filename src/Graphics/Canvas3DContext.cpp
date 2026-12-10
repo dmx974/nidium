@@ -132,6 +132,9 @@ void Canvas3DContext::setSize(float width, float height, bool redraw)
     m_Device.height = deviceHeight;
 
     this->createFBO(m_Device.width, m_Device.height);
+#ifndef NIDIUM_WEBGL_ANGLE
+    m_Changed = true;
+#endif
 
 #ifndef NIDIUM_WEBGL_ANGLE
     if (previous) {
@@ -153,6 +156,9 @@ void Canvas3DContext::clear(uint32_t color)
 {
     GL_CALL(ClearColor(0., 0., 0., 0.));
     GL_CALL(Clear(GL_COLOR_BUFFER_BIT));
+#ifndef NIDIUM_WEBGL_ANGLE
+    m_Changed = true;
+#endif
 }
 
 #ifdef NIDIUM_WEBGL_ANGLE
@@ -285,6 +291,19 @@ void Canvas3DContext::flush()
 uint32_t Canvas3DContext::getTextureID() const
 {
     return m_GLObjects.texture;
+}
+
+sk_sp<SkImage> Canvas3DContext::composeImage(Composed *info)
+{
+    /* Any call of the application may have changed what is displayed (as with ANGLE) */
+    if (m_Changed) {
+        m_ContentVersion++;
+        m_Changed = false;
+    }
+
+    info->content = m_ContentVersion;
+
+    return nullptr;
 }
 
 uint32_t Canvas3DContext::getResolvedFrameBufferID()

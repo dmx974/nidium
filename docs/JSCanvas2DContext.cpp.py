@@ -99,8 +99,12 @@ FunctionDoc( "CanvasRenderingContext2D.fillRect", "Fill a rectangle.",
     NO_Returns
 )
 
-FunctionDoc( "CanvasRenderingContext2D.fillText", "Put text in a textbox.",
-    SeesDocs( "CanvasRenderingContext2D.breakText|CanvasRenderingContext2D.fontSize|CanvasRenderingContext2D.strokeText|CanvasRenderingContext2D.measureText" ),
+FunctionDoc( "CanvasRenderingContext2D.fillText", """Draw a text at `x`, `y`, with the font, the baseline and the alignment of the context.
+
+The text is shaped by its font, as the paragraphs of a `TextLayout` are: pairs of letters are kerned, ligatures replace their letters (`fi`), an accent given as its own code point sits on its letter, and the scripts that need it (Arabic, the Indic ones, Thai) get their joined forms. `fontFeatureSettings` chooses the OpenType features. What the font has no glyph for is drawn with a font of the system that has it (ideographs, emojis in color: a sequence such as a family is one glyph). `strokeText()`, `textPath()`, `measureText()` and `breakText()` use the same glyphs at the same places, so a text is as wide as `measureText()` says.
+
+The text goes from left to right: right-to-left scripts are joined but not reordered. The shaping of a text is kept (the last 2048 texts drawn or measured), so a label drawn at each frame is shaped once.""",
+    SeesDocs( "CanvasRenderingContext2D.breakText|CanvasRenderingContext2D.fontSize|CanvasRenderingContext2D.fontFeatureSettings|CanvasRenderingContext2D.strokeText|CanvasRenderingContext2D.measureText|TextLayout" ),
     NO_Examples,
     IS_Dynamic, IS_Public, IS_Fast,
     [ ParamDoc( "text", "Text string", "string", NO_Default, IS_Obligated ),
@@ -299,6 +303,29 @@ FunctionDoc( "CanvasRenderingContext2D.arc", "Create an arc.",
         ParamDoc("start", "Start Angle", "float", NO_Default, IS_Obligated),
         ParamDoc("end", "End Angle", "float", NO_Default, IS_Obligated),
         ParamDoc("ccw", "cww", "boolean", "false", IS_Optional)
+    ],
+    NO_Returns
+)
+
+FunctionDoc( "CanvasRenderingContext2D.ellipse", """Add an arc of an ellipse to the path, as `Path2D.ellipse()`.
+
+The current point, if any, is joined to the start of the arc by a line. The arc is transformed by the current matrix when it's added, like the rest of the path. A sweep of 2π or more draws the whole ellipse.""",
+    SeesDocs( "CanvasRenderingContext2D.arc|CanvasRenderingContext2D.beginPath|Path2D.ellipse" ),
+    [ExampleDoc("""var ctx = new Canvas(200, 120).getContext("2d");
+ctx.beginPath();
+ctx.ellipse(100, 60, 80, 40, Math.PI / 8, 0, 2 * Math.PI);
+ctx.fillStyle = "#4fe3ff";
+ctx.fill();""")],
+    IS_Dynamic, IS_Public, IS_Fast,
+    [
+        ParamDoc("x", "X position of the center", "float", NO_Default, IS_Obligated),
+        ParamDoc("y", "Y position of the center", "float", NO_Default, IS_Obligated),
+        ParamDoc("radiusX", "Radius along the x axis of the ellipse (an error if negative)", "float", NO_Default, IS_Obligated),
+        ParamDoc("radiusY", "Radius along the y axis of the ellipse (an error if negative)", "float", NO_Default, IS_Obligated),
+        ParamDoc("rotation", "Rotation of the ellipse, in radians, clockwise", "float", NO_Default, IS_Obligated),
+        ParamDoc("startAngle", "Start angle, in radians, from the x axis of the ellipse", "float", NO_Default, IS_Obligated),
+        ParamDoc("endAngle", "End angle, in radians", "float", NO_Default, IS_Obligated),
+        ParamDoc("counterclockwise", "Draw the arc counterclockwise", "boolean", "false", IS_Optional)
     ],
     NO_Returns
 )
@@ -504,8 +531,8 @@ FunctionDoc( "CanvasRenderingContext2D.drawImage", "Draw an Image.",
     NO_Returns
 )
 
-FunctionDoc( "CanvasRenderingContext2D.measureText", "Determine the size of text.",
-    SeesDocs( "CanvasRenderingContext2D.breakText|CanvasRenderingContext2D.fontSize|CanvasRenderingContext2D.fillText|CanvasRenderingContext2D.strokeText" ),
+FunctionDoc( "CanvasRenderingContext2D.measureText", """The width of a text drawn with the font and the `fontFeatureSettings` of the context: the sum of the advances of its glyphs once shaped, which is where the next text starts when `fillText()` draws it. It doesn't depend on the pixels (no rounding): at twice the size the text is twice as wide.""",
+    SeesDocs( "CanvasRenderingContext2D.breakText|CanvasRenderingContext2D.fontSize|CanvasRenderingContext2D.fontFeatureSettings|CanvasRenderingContext2D.fillText|CanvasRenderingContext2D.strokeText" ),
     NO_Examples,
     IS_Dynamic, IS_Public, IS_Fast,
     [ ParamDoc( "text", "Text string", "string", NO_Default, IS_Obligated ) ],
@@ -720,6 +747,27 @@ ctx.fillText("Bold", 100, 40);
     IS_Static, IS_Public, IS_ReadWrite,
     "integer",
     "400",
+)
+
+FieldDoc( "CanvasRenderingContext2D.fontFeatureSettings", """Get or set the OpenType features of the text, as the CSS property of the same name: a list of four letter tags separated by commas, each one optionally followed by `0` or `off` to disable it, by `1` or `on`, or by a number for the features that have several forms. The quotes of CSS around a tag are optional. `"normal"` (the default) leaves the font do what it does by itself: kerning (`kern`) and the standard ligatures (`liga`, `clig`) for most fonts.
+
+Common features, when the font has them: `tnum` (figures of the same width, for numbers that change in place), `zero` (slashed zero), `smcp` (small capitals), `onum` (old style figures), `frac` (fractions), `ss01` to `ss20` (alternate shapes), `liga 0` and `kern 0` (no ligature, no kerning). A tag the font doesn't have changes nothing.
+
+It applies to `fillText()`, `strokeText()`, `textPath()`, `measureText()` and `breakText()`, and is saved and restored by `save()` and `restore()`. The `features` style of `TextLayout` takes the same values.""",
+    SeesDocs( "CanvasRenderingContext2D.font|CanvasRenderingContext2D.fillText|CanvasRenderingContext2D.measureText|TextLayout" ),
+    [ExampleDoc("""var ctx = new Canvas(300, 100).getContext("2d");
+
+ctx.font = "24px sans-serif";
+// A counter whose digits don't move when it changes
+ctx.fontFeatureSettings = "tnum";
+ctx.fillText("1118.07", 10, 40);
+ctx.fontFeatureSettings = "'liga' 0, 'kern' 0";
+ctx.fillText("AVATAR office", 10, 80);
+ctx.fontFeatureSettings = "normal";
+""")],
+    IS_Static, IS_Public, IS_ReadWrite,
+    "string",
+    "normal",
 )
 
 FieldDoc( "CanvasRenderingContext2D.font", """Get or set the font with the CSS shorthand: an optional style (`italic`), an optional weight (`bold`, or 100 to 900), the size (`px`, `pt` or a plain number) and one or several families separated by commas.

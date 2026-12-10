@@ -31,7 +31,7 @@ window.captureWindow("shot.png");                 // or a file, in a directory t
 - Coordinates are in the window, in CSS pixels. A mouse event reaches the canvas under it at the next frame, with bubbling and drags.
 - `simulateKey()` fires the `keydown` and `keyup` events of `window` and the legacy `_onkeydown`/`_onkeyup` callbacks. The text a key types isn't part of it: `simulateText()` gives it, as a keyboard gives both.
 - The simulated keyboard holds its modifiers: after `simulateKey("down", 16)` (Shift), the keys and the mouse events have `shiftKey` until `simulateKey("up", 16)`. A Shift+click is a Shift down, a click and a Shift up.
-- While the application is driven this way, the real mouse and the modifiers of the real keyboard are ignored until 1 s after the last simulated event, so a user passing the cursor over the window doesn't move a hover.
+- While the application is driven this way, the real mouse (its wheel included) and the real keyboard are ignored until 1 s after the last simulated event (`simulateMouse()`, `simulateKey()`, `simulateText()`), so a user passing the cursor over the window doesn't move a hover, nor scroll it: Windows gives the wheel to the window under the cursor, even behind the others.
 - `captureWindow()` reads the surface of the window back, it doesn't capture the screen: it works for a window behind others. Its size is in device pixels. With OpenGL the picture is the one the last frames drew: give a change a frame or two (`requestAnimationFrame()`).
 
 ## The control channel: --control

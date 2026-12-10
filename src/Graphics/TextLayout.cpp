@@ -78,20 +78,6 @@ static inline bool IsJamoAfter(int32_t prev, int32_t cp)
            && ((prev >= 0x1100 && prev <= 0x11FF) || (prev >= 0xAC00 && prev <= 0xD7A3));
 }
 
-/* NIDIUM_NO_TEXT_SHAPING=1 : one glyph per code point, without HarfBuzz */
-static bool ShapingEnabled()
-{
-    static int enabled = -1;
-
-    if (enabled < 0) {
-        const char *env = getenv("NIDIUM_NO_TEXT_SHAPING");
-
-        enabled = !(env && *env && *env != '0');
-    }
-
-    return enabled != 0;
-}
-
 /* Written without spaces : a line can break between any two of them */
 static inline bool IsIdeographic(int32_t cp)
 {
@@ -1183,7 +1169,7 @@ void TextLayout::shapeRun(Paragraph &para, uint32_t g0, uint32_t g1, uint16_t fo
                                              : static_cast<uint32_t>(para.text.size());
     bool done       = false;
 
-    if (ShapingEnabled()) {
+    if (TextShaper::Enabled()) {
         const CharStyle &st = m_Styles[para.styles[g0]];
         TextShaper::Options options;
         std::string features;

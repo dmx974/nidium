@@ -65,6 +65,23 @@ public:
 
         return m_ANGLE && m_ANGLE->makeCurrent();
     }
+#else
+    /*
+        The OpenGL context, for a call of the application (JSWebGL) : what
+        the canvas displays may have changed (see composeImage())
+    */
+    GLContext *useGL()
+    {
+        m_Changed = true;
+
+        return this->getGLContext();
+    }
+
+    /*
+        Draws nothing (preComposeOn() draws the canvas) : tells whether what
+        it displays changed since the last frame
+    */
+    sk_sp<SkImage> composeImage(Composed *info) override;
 #endif
 
     /* Returns the size in device pixel */
@@ -202,9 +219,12 @@ private:
     ANGLEContext *m_ANGLE = nullptr;
     /* A function of ANGLE was called since flush() */
     bool m_NeedsFlush = true;
+#else
+    /* The application called OpenGL, or the framebuffer was replaced, since composeImage() */
+    bool m_Changed = true;
+#endif
     /* Changes each time something was called since the last frame, see composeImage() */
     uint64_t m_ContentVersion = 0;
-#endif
 };
 
 } // namespace Graphics

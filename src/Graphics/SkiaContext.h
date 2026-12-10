@@ -85,6 +85,8 @@ struct _State
     std::string m_FontFamily;
     int m_FontWeight  = 400;
     bool m_FontItalic = false;
+    /* OpenType features of the text ("liga 0, tnum"), empty : the ones the font enables */
+    std::string m_FontFeatures;
     /* The weight was given by fontStyle = "bold" */
     bool m_FontBoldStyle        = false;
     enum _Baseline m_Baseline   = BASELINE_ALPHABETIC;
@@ -225,6 +227,14 @@ public:
     static sk_sp<SkTypeface> CreateTypeface(const void *data, size_t len);
 
     /*
+        The arc of the ellipse of the canvas API (radians), as a path of its
+        own starting with a moveTo() : the caller joins it to the current
+        point (Path2D.ellipse(), arc() and the ellipse() of the context).
+    */
+    static SkPath EllipseArc(double x, double y, double rx, double ry,
+                             double rotation, double start, double end, bool ccw);
+
+    /*
         Get Skia GPU context.
         It's lazy created if it's not yet created and |fctx| is set
     */
@@ -268,8 +278,23 @@ public:
                      double maxWidth,
                      int *length = NULL);
 
+    /*
+        The surface of the window. With OpenGL (|fbo| 0) it's an image that
+        keeps what is drawn in it (a texture of Skia, no stencil until Skia
+        needs one) : a frame only draws what changed, and the whole image is
+        copied to the window when it's presented (UIInterface::present()).
+        NIDIUM_NO_WINDOW_IMAGE=1 draws in the framebuffer of the window, as
+        before (every frame draws the whole window).
+    */
     static sk_sp<SkSurface> CreateGLSurface(int width, int height,
         Frontend::Context *fctx, int fbo = 0);
+#ifndef NIDIUM_METAL
+    /*
+        The context of the window (OpenGL) : the framebuffer of the image of
+        the window, 0 when it draws in the framebuffer of the window
+    */
+    uint32_t getWindowFBO();
+#endif
 #ifdef NIDIUM_METAL
     /*
         The context of the window draws in the next image of its layer.
@@ -341,6 +366,9 @@ public:
     /* 100 to 900 */
     void setFontWeight(int weight);
     int getFontWeight() const;
+    /* As CSS font-feature-settings : "normal", "tnum", "'liga' 0, 'ss01'" */
+    void setFontFeatures(const char *features);
+    std::string getFontFeatures() const;
     double getFontSize() const;
     /* What was given to setFontType() or to setFont(), "sans-serif" before */
     std::string getFontFamily() const;
@@ -388,6 +416,8 @@ public:
     void rect(double x, double y, double width, double height);
     void arc(double x, double y, double r, double startAngle, double endAngle, int CCW);
     void arcTo(double x1, double y1, double x2, double y2, double r);
+    void ellipse(double x, double y, double rx, double ry, double rotation,
+                 double startAngle, double endAngle, bool CCW);
     void quadraticCurveTo(double cpx, double cpy, double x, double y);
     void bezierCurveTo(
         double cpx, double cpy, double cpx2, double cpy2, double x, double y);
@@ -465,7 +495,8 @@ private:
     /* Start a record, with |content| already drawn */
     void beginRecording(sk_sp<SkPicture> content);
     /* Where the text given at |x|, |y| starts, with the baseline and the alignment of the state */
-    void textOrigin(const char *text, size_t len, SkScalar *x, SkScalar *y);
+    void textOrigin(const char *text, size_t len, SkScalar *x, SkScalar *y,
+                    const float *width = nullptr);
     /* The typeface of the family, the weight and the style of the state */
     void updateTypeface();
     /* Something is drawn. |cost| : what drawing it again costs, 1 for a rectangle */
@@ -538,6 +569,12 @@ private:
     const char *m_SurfaceReason = nullptr;
 
     double m_FontSkew;
+
+#ifndef NIDIUM_METAL
+    /* See getWindowFBO() : the surface it was asked for (kept, so its address isn't reused) */
+    sk_sp<SkSurface> m_WindowFBOSurface;
+    uint32_t m_WindowFBO = 0;
+#endif
 
 };
 // }}}

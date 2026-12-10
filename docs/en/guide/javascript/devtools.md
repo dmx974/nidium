@@ -157,6 +157,7 @@ The steps of the frames, the damage and the garbage collection come from `docume
 ```js
 document.getFrameRecords(last).forEach(r => {
     // r.frame, r.now (start of the frame, in the clock of performance.now()), r.t (the same in the monotonic clock of nidium), r.wait (waited for the GPU just before r.t, OpenGL builds; 0 with Metal), r.js, r.layout, r.layerize, r.comp, r.draw, r.flush, r.events (ms),
+    // r.gpu (OpenGL builds: from the first to the last command of the frame on the GPU, in ms, the moments it waits for the CPU included; absent until it's known, 2 or 3 frames later),
     // r.drawn, r.partial, r.pixels, r.damage ([x, y, width, height, ...] in pixels of the window),
     // r.composed, r.changed (canvases of the composition, and the ones whose content changed),
     // r.gcMs (garbage collection since the previous record), r.heap (bytes of the JS heap)

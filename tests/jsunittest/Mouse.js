@@ -202,3 +202,66 @@ Tests.registerAsync("Mouse window.on gets mousemove, mousedown, mouseup, wheel a
         next();
     });
 }, 3000);
+
+/*
+    While simulated input drives the application, the mouse, the wheel and the keyboard of the system are ignored
+    until 1 s after the last simulated event : a wheel turned over a window behind the others (Windows gives it
+    the wheel) or a key typed in it. window._systemEvent() gives an event as the system does.
+*/
+Tests.registerAsync("Mouse the real mouse, wheel and keyboard are ignored for 1 s after simulated input", function(next) {
+    var box = MouseCanvas(document.canvas, 20, 20, 100, 100);
+    box.overflow = false;
+    box.scrollableY = true;
+    box.add(new Canvas(100, 400));
+
+    var got = [];
+    var listeners = {
+        mousemove: function(e) { if (e.x == 60 && e.y == 61) got.push("mousemove"); },
+        wheel: function(e) { got.push("wheel"); },
+        keydown: function(e) { if (e.keyCode == 65) got.push("keydown"); },
+        keyup: function(e) { if (e.keyCode == 65) got.push("keyup"); },
+        textinput: function(e) { if (e.val == "z") got.push("textinput"); }
+    };
+    Object.keys(listeners).forEach(function(n) { window.addEventListener(n, listeners[n]); });
+
+    var system = function() {
+        window._systemEvent("move", 60, 61);
+        // A step towards the user : down
+        window._systemEvent("wheel", 50, 50, 0, -1);
+        window._systemEvent("keydown", 97);
+        window._systemEvent("keyup", 97);
+        window._systemEvent("text", "z");
+    };
+    var all = ["mousemove", "wheel", "keydown", "keyup", "textinput"];
+    var end = function(fn) {
+        Object.keys(listeners).forEach(function(n) { window.removeEventListener(n, listeners[n]); });
+        box.removeFromParent();
+        // A failure is reported by the exception (next() would count the test as passed)
+        fn();
+        next();
+    };
+
+    Assert.strictEqual(window._systemEvent("nope", 0), false, "unknown type");
+
+    MouseSteps([
+        function() { window.simulateMouse("move", 5, 5); },
+        system
+    ], function() {
+        var ignored = got.slice();
+        var scrolled = box.scrollTop;
+
+        // Past the second, the system has the application again
+        setTimeout(function() {
+            MouseSteps([system], function() {
+                end(function() {
+                    Assert.equal(ignored.join(), "", "nothing of the system while simulated input drives");
+                    Assert.equal(scrolled, 0, "the wheel of the system didn't scroll");
+                    all.forEach(function(n) {
+                        Assert.ok(got.indexOf(n) >= 0, n + " of the system after 1 s : " + got.join());
+                    });
+                    Assert.notEqual(box.scrollTop, 0, "the wheel of the system scrolls after 1 s");
+                });
+            });
+        }, 1100);
+    });
+}, 5000);

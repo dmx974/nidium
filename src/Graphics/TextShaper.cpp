@@ -5,6 +5,7 @@
 */
 #include "Graphics/TextShaper.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #include <algorithm>
@@ -150,50 +151,34 @@ void ParseFeatures(const char *str, std::vector<hb_feature_t> &out)
     }
 }
 
-} // namespace
 // }}}
 
 // {{{ Shaping
-bool TextShaper::Shape(const SkFont &font, const char16_t *text, size_t textLength,
-                       size_t offset, size_t length, std::vector<Glyph> &out,
-                       const Options &options)
+/* The buffer all the runs are shaped in, empty */
+hb_buffer_t *EmptyBuffer()
 {
-    SkTypeface *typeface = font.getTypeface();
-
-    if (!typeface || !text || offset > textLength) {
-        return false;
-    }
-
-    length = std::min(length, textLength - offset);
-
-    const ShaperFont *shaper = FontOf(typeface);
-
-    if (!shaper) {
-        return false;
-    }
-
-    if (length == 0) {
-        return true;
-    }
-
     if (!s_Buffer) {
         s_Buffer = hb_buffer_create();
     } else {
         hb_buffer_clear_contents(s_Buffer);
     }
 
-    hb_buffer_t *buffer = s_Buffer;
-
     /*
         A cluster per grapheme (a base and its marks, the emojis of a
         sequence) unless the font merges more (ligature), and no glyph for
         what shows nothing.
     */
-    hb_buffer_set_cluster_level(buffer, HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES);
-    hb_buffer_set_flags(buffer, HB_BUFFER_FLAG_REMOVE_DEFAULT_IGNORABLES);
-    hb_buffer_add_utf16(buffer, reinterpret_cast<const uint16_t *>(text),
-                        static_cast<int>(textLength), static_cast<unsigned int>(offset),
-                        static_cast<int>(length));
+    hb_buffer_set_cluster_level(s_Buffer, HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES);
+    hb_buffer_set_flags(s_Buffer, HB_BUFFER_FLAG_REMOVE_DEFAULT_IGNORABLES);
+
+    return s_Buffer;
+}
+
+/* Shapes the text that was added to |buffer|, the glyphs are appended to |out| */
+bool ShapeBuffer(const SkFont &font, const ShaperFont *shaper, hb_buffer_t *buffer,
+                 std::vector<TextShaper::Glyph> &out, const TextShaper::Options &options)
+{
+    using Glyph = TextShaper::Glyph;
 
     hb_buffer_set_direction(buffer, options.rtl ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
 
@@ -245,6 +230,143 @@ bool TextShaper::Shape(const SkFont &font, const char16_t *text, size_t textLeng
     }
 
     return true;
+}
+
+} // namespace
+
+bool TextShaper::Enabled()
+{
+    static int enabled = -1;
+
+    if (enabled < 0) {
+        const char *env = getenv("NIDIUM_NO_TEXT_SHAPING");
+
+        enabled = !(env && *env && *env != '0');
+    }
+
+    return enabled != 0;
+}
+
+bool TextShaper::Shape(const SkFont &font, const char16_t *text, size_t textLength,
+                       size_t offset, size_t length, std::vector<Glyph> &out,
+                       const Options &options)
+{
+    SkTypeface *typeface = font.getTypeface();
+
+    if (!typeface || !text || offset > textLength) {
+        return false;
+    }
+
+    length = std::min(length, textLength - offset);
+
+    const ShaperFont *shaper = FontOf(typeface);
+
+    if (!shaper) {
+        return false;
+    }
+
+    if (length == 0) {
+        return true;
+    }
+
+    hb_buffer_t *buffer = EmptyBuffer();
+
+    hb_buffer_add_utf16(buffer, reinterpret_cast<const uint16_t *>(text),
+                        static_cast<int>(textLength), static_cast<unsigned int>(offset),
+                        static_cast<int>(length));
+
+    return ShapeBuffer(font, shaper, buffer, out, options);
+}
+
+bool TextShaper::ShapeUTF8(const SkFont &font, const char *text, size_t length,
+                           std::vector<Glyph> &out, const char *features)
+{
+    SkTypeface *typeface = font.getTypeface();
+
+    if (!typeface || !text) {
+        return false;
+    }
+
+    const ShaperFont *shaper = FontOf(typeface);
+
+    if (!shaper) {
+        return false;
+    }
+
+    Options options;
+
+    options.features = features && *features ? features : nullptr;
+
+    /*
+        The runs of one script. Spaces, digits and punctuation go with the
+        script before them, and ASCII alone is one run.
+    */
+    size_t start    = 0, i = 0;
+    uint32_t script = 0;
+
+    auto shape = [&](size_t end) {
+        if (end == start) {
+            return true;
+        }
+
+        hb_buffer_t *buffer = EmptyBuffer();
+
+        hb_buffer_add_utf8(buffer, text, static_cast<int>(length),
+                           static_cast<unsigned int>(start), static_cast<int>(end - start));
+        options.scriptTag = script;
+
+        return ShapeBuffer(font, shaper, buffer, out, options);
+    };
+
+    while (i < length) {
+        unsigned char c = static_cast<unsigned char>(text[i]);
+
+        if (c < 0x80) {
+            /* Latin letters after another script start a run, the rest never does */
+            if (script != 0 && script != HB_SCRIPT_LATIN
+                && ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))) {
+                if (!shape(i)) {
+                    return false;
+                }
+                start  = i;
+                script = HB_SCRIPT_LATIN;
+            } else if (script == 0 && ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))) {
+                script = HB_SCRIPT_LATIN;
+            }
+
+            i++;
+            continue;
+        }
+
+        /* A code point of 2 to 4 bytes; what is malformed is left to HarfBuzz */
+        size_t n   = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+        int32_t cp = n == 4 ? c & 0x07 : n == 3 ? c & 0x0F : n == 2 ? c & 0x1F : 0xFFFD;
+
+        if (i + n > length) {
+            n  = length - i;
+            cp = 0xFFFD;
+        } else {
+            for (size_t k = 1; k < n; k++) {
+                cp = (cp << 6) | (static_cast<unsigned char>(text[i + k]) & 0x3F);
+            }
+        }
+
+        uint32_t other = ScriptOf(cp);
+
+        if (other != 0 && other != script) {
+            if (script != 0) {
+                if (!shape(i)) {
+                    return false;
+                }
+                start = i;
+            }
+            script = other;
+        }
+
+        i += n;
+    }
+
+    return shape(length);
 }
 
 uint32_t TextShaper::ScriptOf(int32_t cp)

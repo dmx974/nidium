@@ -25,7 +25,10 @@
 #include "Graphics/SkiaContext.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkSurface.h"
+#else
+#include "Graphics/SkiaContext.h"
 #endif
+#include "include/gpu/ganesh/GrDirectContext.h"
 #include "Binding/JSWindow.h"
 #include "SDL_keycode_translate.h"
 
@@ -78,6 +81,43 @@ int UIInterface::GetSimulatedModifiers()
 void UIInterface::SimulatedInput()
 {
     s_SimulatedInputAt = Core::Utils::GetTick(true);
+}
+
+bool UIInterface::RealInputIgnored()
+{
+    return s_SimulatedInputAt && Core::Utils::GetTick(true) - s_SimulatedInputAt < 1000;
+}
+
+bool UIInterface::systemEvent(const char *type, int a, int b, int c, int d, const char *text)
+{
+    SDL_Event ev;
+
+    memset(&ev, 0, sizeof(ev));
+
+    if (!strcmp(type, "move")) {
+        ev.type     = SDL_EVENT_MOUSE_MOTION;
+        ev.motion.x = static_cast<float>(a);
+        ev.motion.y = static_cast<float>(b + NIDIUM_TITLEBAR_HEIGHT);
+    } else if (!strcmp(type, "wheel")) {
+        ev.type          = SDL_EVENT_MOUSE_WHEEL;
+        ev.wheel.mouse_x = static_cast<float>(a);
+        ev.wheel.mouse_y = static_cast<float>(b);
+        ev.wheel.x       = static_cast<float>(c);
+        ev.wheel.y       = static_cast<float>(d);
+    } else if (!strcmp(type, "keydown") || !strcmp(type, "keyup")) {
+        ev.type     = type[3] == 'd' ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+        ev.key.key  = static_cast<SDL_Keycode>(a);
+        ev.key.down = ev.type == SDL_EVENT_KEY_DOWN;
+    } else if (!strcmp(type, "text") && text) {
+        ev.type      = SDL_EVENT_TEXT_INPUT;
+        ev.text.text = text;
+    } else {
+        return false;
+    }
+
+    this->handleEvent(&ev);
+
+    return true;
 }
 
 int UIInterface::GetKeyModifiers()
@@ -349,6 +389,9 @@ void UIInterface::handleEvent(const SDL_Event *event)
             inputHandler->pushEvent(ev);
         } break;
         case SDL_EVENT_TEXT_EDITING:
+            if (RealInputIgnored()) {
+                break;
+            }
             if (window && event->edit.text
                 && strlen(event->edit.text) > 0) {
                 window->onCompositionStart();
@@ -360,6 +403,9 @@ void UIInterface::handleEvent(const SDL_Event *event)
             }
            break;
         case SDL_EVENT_TEXT_INPUT:
+            if (RealInputIgnored()) {
+                break;
+            }
             if (window && event->text.text
                 && strlen(event->text.text) > 0) {
                 window->onKeyPress(event->text.text);
@@ -388,6 +434,11 @@ void UIInterface::handleEvent(const SDL_Event *event)
             }
             break;
         case SDL_EVENT_MOUSE_WHEEL: {
+            /* As the rest of the mouse (JSWindow::realMouseIgnored()) */
+            if (RealInputIgnored()) {
+                break;
+            }
+
             InputHandler *inputHandler = m_NidiumCtx->getInputHandler();
             int wx = event->wheel.x * this->getScrollWheelMultiplier();
             int wy = event->wheel.y * this->getScrollWheelMultiplier();
@@ -425,6 +476,10 @@ void UIInterface::handleEvent(const SDL_Event *event)
         case SDL_EVENT_KEY_UP: {
             int keyCode = 0;
             int mod     = 0;
+
+            if (RealInputIgnored()) {
+                break;
+            }
 
             if (event->key.key == SDLK_R
                 && (event->key.mod & SDL_KMOD_CTRL)
@@ -679,6 +734,7 @@ void UIInterface::present()
     static const bool fence = getenv("NIDIUM_NO_FRAME_FENCE") == nullptr;
 
     this->makeMainGLCurrent();
+    this->copyWindowImage();
     SDL_GL_SwapWindow(m_Win);
 
     /* Not before the window and its context exist (the GL functions aren't loaded) */
@@ -694,6 +750,29 @@ void UIInterface::present()
     }
 #endif
 }
+
+#ifndef NIDIUM_METAL
+void UIInterface::copyWindowImage()
+{
+    uint32_t fbo;
+    int width, height;
+
+    if (!m_NidiumCtx || !m_NidiumCtx->getWindowImage(&fbo, &width, &height)) {
+        return;
+    }
+
+    /* Skia leaves its scissor, which a blit follows */
+    glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT,
+                      GL_NEAREST);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    /* Its framebuffer and its scissor aren't the ones Skia knows */
+    Graphics::SkiaContext::GetGrContext()->resetContext();
+}
+#endif
 
 double UIInterface::waitForGPU()
 {
@@ -797,6 +876,8 @@ void UIInterface::refresh()
         this->makeMainGLCurrent();
         this->m_NidiumCtx->forceDraw();
         this->m_NidiumCtx->frame();
+        this->makeMainGLCurrent();
+        this->copyWindowImage();
     }
 
     SDL_GL_SwapWindow(this->m_Win);
@@ -1038,11 +1119,26 @@ uint8_t *UIInterface::readScreenPixel()
         this->toggleOfflineBuffer(true);
     }
 
+    /* The window is drawn in an image, which has what it shows (copyWindowImage()) */
+    uint32_t imageFBO;
+    int imageWidth, imageHeight;
+    bool image = m_NidiumCtx && m_NidiumCtx->getWindowImage(&imageFBO, &imageWidth, &imageHeight);
+
+    if (image) {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, imageFBO);
+    }
+
     glReadBuffer(GL_COLOR_ATTACHMENT0);
 
     glBindBuffer(GL_PIXEL_PACK_BUFFER, m_PBOs.pbo[m_PBOs.gpu2vram]);
 
     glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, 0);
+
+    if (image) {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+        /* Its framebuffer isn't the one Skia knows */
+        Graphics::SkiaContext::GetGrContext()->resetContext();
+    }
 
     glBindBuffer(GL_PIXEL_PACK_BUFFER, m_PBOs.pbo[m_PBOs.vram2sys]);
     uint8_t *ret = (uint8_t *)glMapBuffer(GL_PIXEL_PACK_BUFFER, GL_READ_ONLY);

@@ -1056,6 +1056,65 @@ Tests.registerAsync("WebGL texImage2D of a video : its last frame, FLIP_Y, scale
 
     video.open("AV/colors-709.mp4");
 }, 5000);
+
+/*
+    A WebGL canvas the application doesn't draw on is composed as unchanged : the frames that run (here a
+    timer) don't draw the window again. One that is drawn on at each run is drawn each time.
+*/
+Tests.registerAsync("WebGL a canvas not drawn on doesn't draw the window again", function(next) {
+    var canvas = new Canvas(32, 32);
+    canvas.position = "absolute";
+    canvas.left = 300;
+    canvas.top = 10;
+    document.canvas.add(canvas);
+    var gl = canvas.getContext("webgl2");
+    gl.clearColor(0, 1, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    // Runs |work| every 20ms, 20 times : the frames run meanwhile, and the ones of them that drew the window
+    var measure = function(work, callback) {
+        var before = document.getFrameStats(), runs = 0;
+        var timer = setInterval(function() {
+            work(runs++);
+            if (runs == 20) {
+                clearInterval(timer);
+                setTimeout(function() {
+                    var after = document.getFrameStats();
+                    callback(after.frames - before.frames, after.drawn - before.drawn);
+                }, 100);
+            }
+        }, 20);
+    };
+    var done = function(fn) {
+        try {
+            fn();
+        } catch (e) {
+            // Reported by the exception (next() would count the test as passed)
+            canvas.removeFromParent();
+            throw e;
+        }
+    };
+
+    setTimeout(function() {
+        measure(function() {}, function(frames, drawn) {
+            done(function() {
+                Assert(frames >= 10, "JS that runs has frames run : " + frames);
+                // The two buffers of the window
+                Assert(drawn <= 3, "nothing visible changed : " + drawn + " of " + frames + " frames drawn");
+            });
+            measure(function(i) {
+                gl.clearColor(i % 2, 1, 0, 1);
+                gl.clear(gl.COLOR_BUFFER_BIT);
+            }, function(frames, drawn) {
+                done(function() {
+                    Assert(drawn >= 15, "the canvas is drawn on at each run : " + drawn + " of " + frames + " frames drawn");
+                });
+                canvas.removeFromParent();
+                next();
+            });
+        });
+    }, 200);
+}, 5000);
 // }}}
 
 })();

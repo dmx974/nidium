@@ -105,6 +105,12 @@ public:
                           std::optional<double> a,
                           std::optional<double> b);
     bool JS_simulateText(JSContext *cx, JS::HandleString text);
+    bool JS__systemEvent(JSContext *cx,
+                         JS::HandleString type,
+                         JS::HandleValue a,
+                         std::optional<double> b,
+                         std::optional<double> c,
+                         std::optional<double> d);
 
 protected:
 
@@ -171,12 +177,13 @@ private:
     JS::Heap<JSObject *> m_DraggedFiles;
 
     /*
-        While an application is driven by simulateMouse(), the mouse of the
+        While an application is driven by simulated input, the mouse of the
         system is ignored (a cursor passing over the window would move the
-        hover of a test) : until 1 s after the last simulated event.
+        hover of a test) : until 1 s after the last simulated event (see
+        UIInterface::RealInputIgnored(), which also ignores the wheel and the
+        keyboard). |m_Simulating| : the event given now is the simulated one.
     */
     bool m_Simulating = false;
-    uint64_t m_SimulatedAt = 0;
     bool realMouseIgnored() const;
 };
 

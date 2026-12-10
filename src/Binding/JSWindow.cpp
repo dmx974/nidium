@@ -482,9 +482,8 @@ bool JSWindow::JS_simulateMouse(JSContext *cx,
         return false;
     }
 
-    m_Simulating  = true;
-    m_SimulatedAt = Core::Utils::GetTick(true);
-    /* Its events have the modifiers of the simulated keyboard */
+    m_Simulating = true;
+    /* Its events have the modifiers of the simulated keyboard, the real mouse is ignored */
     UIInterface::SimulatedInput();
     struct Done {
         bool &flag;
@@ -644,12 +643,53 @@ bool JSWindow::JS_simulateText(JSContext *cx, JS::HandleString text)
         return false;
     }
 
+    /* The real keyboard is ignored meanwhile */
+    UIInterface::SimulatedInput();
+
     if (ctext.ptr()[0]) {
         this->onKeyPress(ctext.ptr());
         this->textInput(ctext.ptr());
     }
 
     return true;
+}
+
+/*
+    For the tests : an event of the mouse, its wheel or the keyboard given
+    as the system gives it (UIInterface::handleEvent()), which simulated
+    input makes ignored for 1 s :
+        _systemEvent("move", x, y)
+        _systemEvent("wheel", x, y, dx, dy)      in steps of the wheel
+        _systemEvent("keydown" | "keyup", key)   a keycode of SDL ("a" is 97)
+        _systemEvent("text", "typed")
+*/
+bool JSWindow::JS__systemEvent(JSContext *cx,
+                               JS::HandleString type,
+                               JS::HandleValue a,
+                               std::optional<double> b,
+                               std::optional<double> c,
+                               std::optional<double> d)
+{
+    JSAutoByteString ctype(cx, type);
+    JSAutoByteString ctext;
+    int32_t ia = 0;
+
+    if (!ctype.ptr()) {
+        JS_ClearPendingException(cx);
+        return false;
+    }
+
+    if (a.isString()) {
+        JS::RootedString str(cx, a.toString());
+        ctext.encodeUtf8(cx, str);
+    } else if (!JS::ToInt32(cx, a, &ia)) {
+        JS_ClearPendingException(cx);
+        return false;
+    }
+
+    return Context::GetObject<Frontend::Context>(cx)->getUI()->systemEvent(
+        ctype.ptr(), ia, b ? static_cast<int>(*b) : 0, c ? static_cast<int>(*c) : 0,
+        d ? static_cast<int>(*d) : 0, ctext.ptr());
 }
 
 /*
@@ -743,11 +783,7 @@ bool JSWindow::JS_captureWindow(JSContext *cx, JS::CallArgs &args)
 
 bool JSWindow::realMouseIgnored() const
 {
-    if (m_Simulating || !m_SimulatedAt) {
-        return false;
-    }
-
-    return Core::Utils::GetTick(true) - m_SimulatedAt < 1000;
+    return !m_Simulating && UIInterface::RealInputIgnored();
 }
 
 void JSWindow::mouseClick(int x, int y, int state, int button, int clicks)
@@ -1931,6 +1967,7 @@ JSFunctionSpec *JSWindow::ListMethods()
         CLASSMAPPER_FN_TYPED(JSWindow, simulateMouse),
         CLASSMAPPER_FN(JSWindow, simulateKey, 2),
         CLASSMAPPER_FN_TYPED(JSWindow, simulateText),
+        CLASSMAPPER_FN_TYPED(JSWindow, _systemEvent),
         CLASSMAPPER_FN(JSWindow, captureWindow, 0),
         CLASSMAPPER_FN(JSWindow, openFileDialog, 2),
         CLASSMAPPER_FN(JSWindow, openDirDialog, 1),

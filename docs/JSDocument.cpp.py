@@ -42,7 +42,7 @@ FunctionDoc( "NidiumDocument.getFrameStats", """Counts the frames since the appl
 
 A frame is run when something may have changed (some JavaScript ran, an event arrived, a `requestAnimationFrame()` callback waits), but the window is only drawn if what it displays changed: `drawn` doesn't change while the JavaScript that runs changes nothing that is visible.
 
-A frame that is drawn only draws the parts of the window that changed, when the platform can do it (macOS): `partial` counts these frames and `pixels` what all the frames drew, in device pixels.""",
+A frame that is drawn only draws the parts of the window that changed: `partial` counts these frames and `pixels` what all the frames drew, in device pixels. With OpenGL the window is drawn in an image that keeps what was drawn (`windowBytes`), copied to the window at each frame drawn; `NIDIUM_NO_WINDOW_IMAGE=1` draws in the window instead, entirely each time.""",
     SeesDocs( "global.document|NidiumDocument.getScreenData|NidiumDocument.showFPS" ),
     NO_Examples,
     IS_Static, IS_Public, IS_Fast,
@@ -54,12 +54,13 @@ A frame that is drawn only draws the parts of the window that changed, when the 
                                       ("mismatches", "With `NIDIUM_VERIFY_REDRAW=1`: the frames whose window wasn't the one a full redraw gives", "integer"),
                                       ("surfaces", "The surfaces of the canvases (the ones of the canvases destroyed less than 2 seconds ago included)", "integer"),
                                       ("surfacesUsed", "The ones of them that belong to a canvas", "integer"),
-                                      ("surfaceBytes", "An estimate of their memory: 4 bytes per pixel, 40 more with multisampling", "integer")]))
+                                      ("surfaceBytes", "An estimate of their memory: 4 bytes per pixel, 40 more with multisampling", "integer"),
+                                      ("windowBytes", "OpenGL: the bytes of the image the window is drawn in (4 per pixel, no stencil until Skia needs one), 0 with Metal or `NIDIUM_NO_WINDOW_IMAGE=1`", "integer")]))
 )
 
 FunctionDoc( "NidiumDocument.getMemoryStats", """The memory of the application: the JavaScript heap, the surfaces of the canvases, and what each canvas with a context owns.
 
-A canvas of the framework records what is drawn on it, without surface (see `Canvas.ownSurface`), until something needs its pixels: `reason` tells what it was. The record of a canvas that costs to draw again is kept as an image (`cached`) while it doesn't change. The sizes of the surfaces are estimates: 4 bytes per pixel, 40 more with multisampling; a WebGL canvas gives the one of its framebuffer (color, depth and stencil per sample). The inspector shows it in its Memory view.""",
+A canvas of the framework records what is drawn on it, without surface (see `Canvas.ownSurface`), until something needs its pixels: `reason` tells what it was. The record of a canvas that costs to draw again is kept as an image (`cached`) while it doesn't change. The sizes of the surfaces are estimates: 4 bytes per pixel, 40 more with multisampling; a WebGL canvas gives the one of its framebuffer (color, depth and stencil: 8 bytes per sample, and the texture that is composed: 4 bytes per pixel). The inspector shows it in its Memory view.""",
     SeesDocs( "global.document|NidiumDocument.getFrameStats|NidiumDocument.getFrameRecords" ),
     [ExampleDoc("""var m = document.getMemoryStats();
 console.log((m.heap / 1048576).toFixed(1) + " MB of JS heap, " + m.surfaces + " surfaces");

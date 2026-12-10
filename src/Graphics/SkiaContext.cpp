@@ -15,8 +15,11 @@
 #include <math.h>
 
 #include <algorithm>
+#include <chrono>
+#include <list>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #define NIDIUM_SKIA_CACHE_MAX_BYTES (256 * 1024 * 1024)
 
@@ -44,6 +47,7 @@
 #include "include/core/SkMaskFilter.h"
 #include "include/core/SkMatrix.h"
 #include "include/core/SkPathUtils.h"
+#include "include/core/SkTextBlob.h"
 #include "include/core/SkTypeface.h"
 #include "include/effects/SkImageFilters.h"
 #include "include/gpu/ganesh/GrBackendSurface.h"
@@ -58,6 +62,7 @@
 #ifdef NIDIUM_METAL
 #include "Graphics/MetalContext.h"
 #endif
+#include "Graphics/TextShaper.h"
 #ifdef __APPLE__
 #include "include/ports/SkFontMgr_mac_ct.h"
 #elif defined(_WIN32)
@@ -663,6 +668,23 @@ sk_sp<SkSurface> SkiaContext::CreateGLSurface(int width, int height,
 
     return metal ? metal->nextSurface(gr) : nullptr;
 #else
+    static const bool noImage = getenv("NIDIUM_NO_WINDOW_IMAGE") != nullptr;
+
+    if (fbo == 0 && !noImage) {
+        /* The origin of the framebuffer of the window : the image is copied as it is */
+        sk_sp<SkSurface> image = SkSurfaces::RenderTarget(
+            gr, skgpu::Budgeted::kNo,
+            SkImageInfo::Make(width, height, kRGBA_8888_SkColorType, kPremul_SkAlphaType), 0,
+            kBottomLeft_GrSurfaceOrigin, nullptr);
+
+        if (image) {
+            return image;
+        }
+
+        ndm_log(NDM_LOG_ERROR, "SkiaContext",
+                "Can't create the image of the window : drawn in its framebuffer");
+    }
+
     GrGLFramebufferInfo info;
 
     info.fFBOID  = fbo;
@@ -673,6 +695,32 @@ sk_sp<SkSurface> SkiaContext::CreateGLSurface(int width, int height,
         kBottomLeft_GrSurfaceOrigin, kRGBA_8888_SkColorType, nullptr, nullptr);
 #endif
 }
+
+#ifndef NIDIUM_METAL
+uint32_t SkiaContext::getWindowFBO()
+{
+    if (m_CanvasBindMode != BIND_GL || !m_CSurface) {
+        return 0;
+    }
+
+    sk_sp<SkSurface> surface = m_CSurface->getSkiaSurface();
+
+    if (surface != m_WindowFBOSurface) {
+        GrBackendRenderTarget target = SkSurfaces::GetBackendRenderTarget(
+            surface.get(), SkSurfaces::BackendHandleAccess::kFlushRead);
+        GrGLFramebufferInfo info;
+
+        m_WindowFBOSurface = surface;
+        m_WindowFBO        = 0;
+
+        if (target.isValid() && GrBackendRenderTargets::GetGLFramebufferInfo(target, &info)) {
+            m_WindowFBO = info.fFBOID;
+        }
+    }
+
+    return m_WindowFBO;
+}
+#endif
 
 #ifdef NIDIUM_METAL
 bool SkiaContext::useNextWindowSurface(SkRegion *dirty)
@@ -1250,6 +1298,70 @@ void SkiaContext::arc(
     m_CurrentPath->addPath(arc.detach(), getMatrix(), SkPath::kExtend_AddPathMode);
 }
 
+static constexpr double kEllipsePi = 3.14159265358979323846;
+
+SkPath SkiaContext::EllipseArc(double x,
+                               double y,
+                               double rx,
+                               double ry,
+                               double rotation,
+                               double start,
+                               double end,
+                               bool ccw)
+{
+    const double tau = 2 * kEllipsePi;
+    double sweep;
+
+    if (!ccw && end - start >= tau) {
+        sweep = tau;
+    } else if (ccw && start - end >= tau) {
+        sweep = -tau;
+    } else if (!ccw) {
+        sweep = fmod(end - start, tau);
+        if (sweep < 0) {
+            sweep += tau;
+        }
+    } else {
+        sweep = fmod(start - end, tau);
+        if (sweep < 0) {
+            sweep += tau;
+        }
+        sweep = -sweep;
+    }
+
+    SkRect oval      = SkRect::MakeLTRB(-rx, -ry, rx, ry);
+    double startDeg  = start * 180 / kEllipsePi;
+    double sweepDeg  = sweep * 180 / kEllipsePi;
+    SkPathBuilder arc;
+
+    if (sweep == 0) {
+        arc.moveTo(rx * cos(start), ry * sin(start));
+    } else if (fabs(sweepDeg) >= 360) {
+        /* Skia draws nothing for a sweep of 360 degrees : two halves */
+        arc.arcTo(oval, startDeg, sweepDeg / 2, true);
+        arc.arcTo(oval, startDeg + sweepDeg / 2, sweepDeg / 2, false);
+    } else {
+        arc.arcTo(oval, startDeg, sweepDeg, true);
+    }
+
+    SkMatrix matrix = SkMatrix::Translate(x, y);
+    matrix.preRotate(rotation * 180 / kEllipsePi);
+
+    return arc.detach(&matrix);
+}
+
+void SkiaContext::ellipse(double x, double y, double rx, double ry, double rotation,
+                          double startAngle, double endAngle, bool CCW)
+{
+    if (!m_CurrentPath) {
+        beginPath();
+    }
+
+    /* kExtend : the current point, if any, is joined to the start of the arc */
+    m_CurrentPath->addPath(EllipseArc(x, y, rx, ry, rotation, startAngle, endAngle, CCW),
+                           getMatrix(), SkPath::kExtend_AddPathMode);
+}
+
 void SkiaContext::arcTo(double x1, double y1, double x2, double y2, double r)
 {
     if (!r) {
@@ -1798,6 +1910,20 @@ int SkiaContext::getFontWeight() const
     return m_State->m_FontWeight;
 }
 
+void SkiaContext::setFontFeatures(const char *features)
+{
+    while (*features == ' ') {
+        features++;
+    }
+
+    m_State->m_FontFeatures = strcasecmp(features, "normal") == 0 ? "" : features;
+}
+
+std::string SkiaContext::getFontFeatures() const
+{
+    return m_State->m_FontFeatures.empty() ? "normal" : m_State->m_FontFeatures;
+}
+
 double SkiaContext::getFontSize() const
 {
     return SkScalarToDouble(m_State->m_Font.getSize());
@@ -2223,7 +2349,548 @@ void SkiaContext::setLineJoin(const char *joinStyle)
 // }}}
 
 // {{{ Text
-void SkiaContext::textOrigin(const char *text, size_t len, SkScalar *x, SkScalar *y)
+namespace {
+
+/*
+    A text as its font shapes it (HarfBuzz : kerning, ligatures, marks on
+    their letter), ready to be drawn : what fillText(), strokeText(),
+    measureText(), breakText() and textPath() share, so what is measured is
+    what is drawn.
+*/
+struct ShapedText
+{
+    /* Glyphs that follow each other and have the same font */
+    struct Run
+    {
+        SkFont font;
+        size_t start;
+        size_t count;
+    };
+
+    std::string text;
+    std::string features;
+    SkFont font;
+    uint64_t hash = 0;
+    /* False : the font can't be shaped, the text is drawn glyph by glyph as before */
+    bool shaped = false;
+    float width = 0;
+    /* Some glyphs aren't on the baseline (marks the font moved up or down) */
+    bool offsets = false;
+    /* How many times it was drawn */
+    uint32_t draws = 0;
+    /* Made when it's drawn a second time, see SkiaContext::drawText() */
+    sk_sp<SkTextBlob> blob;
+    std::vector<SkGlyphID> glyphs;
+    /* From the start of the text, on its baseline */
+    std::vector<SkPoint> positions;
+    /* The byte of |text| each glyph comes from, and what it adds to the width */
+    std::vector<uint32_t> clusters;
+    std::vector<float> advances;
+    /* Empty unless some glyphs come from another font than |font| (see FallbackTypeface()) */
+    std::vector<Run> runs;
+};
+
+/* The code point that starts at |text|, and its length */
+int32_t CodePointAt(const char *text, size_t len, size_t *size)
+{
+    unsigned char c = static_cast<unsigned char>(text[0]);
+    size_t n        = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+    int32_t cp      = n == 4 ? c & 0x07 : n == 3 ? c & 0x0F : n == 2 ? c & 0x1F : c;
+
+    if (n > len || (n == 1 && c >= 0x80)) {
+        *size = 1;
+        return 0xFFFD;
+    }
+
+    for (size_t i = 1; i < n; i++) {
+        cp = (cp << 6) | (static_cast<unsigned char>(text[i]) & 0x3F);
+    }
+
+    *size = n;
+
+    return cp;
+}
+
+#if defined(_WIN32)
+#define NIDIUM_CANVAS_EMOJI_FONT "Segoe UI Emoji"
+#elif defined(__APPLE__)
+#define NIDIUM_CANVAS_EMOJI_FONT "Apple Color Emoji"
+#else
+#define NIDIUM_CANVAS_EMOJI_FONT "Noto Color Emoji"
+#endif
+
+/*
+    A font of the system that has |cp|, which |font| doesn't have (the one
+    of the emojis first for an emoji), null when there is none. As
+    TextLayout::fallbackFont() does for rich text.
+*/
+sk_sp<SkTypeface> FallbackTypeface(const SkFont &font, int32_t cp, bool emoji)
+{
+    static std::unordered_map<uint64_t, sk_sp<SkTypeface>> *known
+        = new std::unordered_map<uint64_t, sk_sp<SkTypeface>>();
+
+    SkTypeface *base  = font.getTypeface();
+    SkFontStyle style = base ? base->fontStyle() : SkFontStyle();
+    /* The style counts, not the family : any font without |cp| gets the same answer */
+    uint64_t key = (static_cast<uint64_t>(cp) << 32) | (emoji ? 1u << 31 : 0)
+                   | (static_cast<uint32_t>(style.weight()) << 8)
+                   | static_cast<uint32_t>(style.slant());
+    auto found = known->find(key);
+
+    if (found != known->end()) {
+        return found->second;
+    }
+
+    SkFontMgr *mgr = SkiaContext::GetFontMgr();
+    sk_sp<SkTypeface> tf;
+
+    if (emoji) {
+        tf = mgr->matchFamilyStyle(NIDIUM_CANVAS_EMOJI_FONT, style);
+
+        if (tf && tf->unicharToGlyph(cp) == 0) {
+            tf = nullptr;
+        }
+    }
+
+    if (!tf) {
+        tf = mgr->matchFamilyStyleCharacter(nullptr, style, nullptr, 0, cp);
+
+        if (tf && tf->unicharToGlyph(cp) == 0) {
+            tf = nullptr;
+        }
+    }
+
+    if (known->size() >= 4096) {
+        known->clear();
+    }
+
+    known->emplace(key, tf);
+
+    return tf;
+}
+
+/*
+    The clusters |font| has no glyph for (and the emojis asked as such, with
+    U+FE0F) are shaped again with a font that has them : |glyphs| gets the
+    glyphs of the whole text, |runs| which font each one is drawn with.
+    False when everything stays with |font|.
+*/
+bool ShapeFallbacks(const SkFont &font, const std::string &features, const char *text,
+                    size_t len, std::vector<TextShaper::Glyph> &glyphs,
+                    std::vector<ShapedText::Run> &runs)
+{
+    static std::vector<TextShaper::Glyph> merged, part;
+
+    size_t count = glyphs.size();
+    bool changed = false;
+
+    /* The glyphs of the cluster that starts at |i| : where it ends, and what it asks */
+    struct Cluster
+    {
+        size_t end;
+        sk_sp<SkTypeface> typeface;
+    };
+
+    auto clusterAt = [&](size_t i) {
+        Cluster cluster;
+        bool missing = false;
+        size_t j     = i;
+
+        while (j < count && glyphs[j].cluster == glyphs[i].cluster) {
+            missing = missing || glyphs[j].id == 0;
+            j++;
+        }
+
+        cluster.end = j;
+
+        size_t start = glyphs[i].cluster, end = j < count ? glyphs[j].cluster : len;
+        int32_t first = -1, lacking = -1;
+        bool emoji    = false;
+
+        for (size_t at = start, size = 1; at < end && at < len; at += size) {
+            int32_t cp = CodePointAt(text + at, len - at, &size);
+
+            if (first < 0) {
+                first = cp;
+            }
+            if (cp == 0xFE0F) {
+                emoji = true;
+            } else if (lacking < 0 && cp != 0x200D && cp != 0xFE0E
+                       && font.unicharToGlyph(cp) == 0) {
+                lacking = cp;
+            }
+        }
+
+        if (first >= 0 && (missing || emoji)) {
+            int32_t cp = missing && lacking >= 0 ? lacking : first;
+
+            cluster.typeface = FallbackTypeface(font, cp, emoji || cp >= 0x1F000);
+
+            if (cluster.typeface.get() == font.getTypeface()) {
+                cluster.typeface = nullptr;
+            }
+        }
+
+        return cluster;
+    };
+
+    SkTypeface *current = font.getTypeface();
+    SkFont runFont      = font;
+    size_t runStart     = 0;
+
+    auto useFont = [&](const SkFont &next) {
+        if (next.getTypeface() == current) {
+            return;
+        }
+        if (merged.size() > runStart) {
+            runs.push_back({ runFont, runStart, merged.size() - runStart });
+        }
+
+        runFont  = next;
+        current  = next.getTypeface();
+        runStart = merged.size();
+    };
+
+    merged.clear();
+    runs.clear();
+
+    for (size_t i = 0; i < count;) {
+        Cluster cluster = clusterAt(i);
+
+        if (cluster.typeface) {
+            /* With the next ones that ask the same font : an emoji made of several, a word */
+            size_t end = cluster.end;
+
+            while (end < count) {
+                Cluster next = clusterAt(end);
+
+                if (next.typeface != cluster.typeface) {
+                    break;
+                }
+                end = next.end;
+            }
+
+            size_t start = glyphs[i].cluster, stop = end < count ? glyphs[end].cluster : len;
+            SkFont other(font);
+
+            other.setTypeface(cluster.typeface);
+            part.clear();
+
+            if (stop > start
+                && TextShaper::ShapeUTF8(other, text + start, stop - start, part,
+                                         features.c_str())
+                && !part.empty()) {
+                useFont(other);
+
+                for (TextShaper::Glyph &glyph : part) {
+                    glyph.cluster += static_cast<uint32_t>(start);
+                    merged.push_back(glyph);
+                }
+
+                changed = true;
+                i       = end;
+                continue;
+            }
+        }
+
+        useFont(font);
+        merged.insert(merged.end(), glyphs.begin() + i, glyphs.begin() + cluster.end);
+        i = cluster.end;
+    }
+
+    if (!changed) {
+        runs.clear();
+        return false;
+    }
+
+    if (merged.size() > runStart) {
+        runs.push_back({ runFont, runStart, merged.size() - runStart });
+    }
+
+    glyphs.swap(merged);
+
+    return true;
+}
+
+/*
+    The texts shaped last, the least recently used being dropped first. An
+    application draws the same strings frame after frame (labels, titles) :
+    they are shaped once, and Skia keeps what it made of a blob it is given
+    again (the glyphs to draw, where), which drawSimpleText() builds each time.
+    The ones that change at each frame (a counter) cost a shaping each, and
+    leave when they aren't used anymore.
+
+    The entries belong to the cache : the pointer get() returns is valid until
+    its next call.
+
+    NIDIUM_TEXT_STATS=1 prints the hits and the time spent shaping.
+*/
+class ShapedTextCache
+{
+public:
+    static const size_t kMaxEntries = 2048;
+    /* A longer text is shaped each time (a whole paragraph given to breakText()) */
+    static const size_t kMaxLength = 1024;
+    /* Bytes of text kept; what is kept with them (glyphs, positions) is about 20 times that */
+    static const size_t kMaxBytes = 256 * 1024;
+
+    /* Null when the font can't be shaped */
+    ShapedText *get(const SkFont &font, const std::string &features,
+                    const char *text, size_t len)
+    {
+        uint64_t hash = Hash(font, features, text, len);
+        auto found    = m_Index.find(hash);
+
+        m_Lookups++;
+
+        if (found != m_Index.end()) {
+            ShapedText &entry = *found->second;
+
+            if (entry.text.size() == len && memcmp(entry.text.data(), text, len) == 0
+                && entry.features == features && entry.font == font) {
+                m_Entries.splice(m_Entries.begin(), m_Entries, found->second);
+                m_Hits++;
+                this->stats();
+
+                return entry.shaped ? &entry : nullptr;
+            }
+
+            /* Another text with the same hash takes its place */
+            m_Bytes -= entry.text.size();
+            m_Entries.erase(found->second);
+            m_Index.erase(found);
+        }
+
+        ShapedText *entry;
+
+        if (len > kMaxLength) {
+            entry = &m_Uncached;
+        } else {
+            while (m_Entries.size() > 1 && m_Bytes + len > kMaxBytes) {
+                m_Bytes -= m_Entries.back().text.size();
+                m_Index.erase(m_Entries.back().hash);
+                m_Entries.pop_back();
+            }
+
+            if (m_Entries.size() >= kMaxEntries) {
+                /* The oldest one gives its place, and its memory : nothing is allocated */
+                auto node = m_Index.extract(m_Entries.back().hash);
+
+                m_Bytes -= m_Entries.back().text.size();
+                m_Entries.splice(m_Entries.begin(), m_Entries, std::prev(m_Entries.end()));
+
+                if (node) {
+                    node.key()    = hash;
+                    node.mapped() = m_Entries.begin();
+                    m_Index.insert(std::move(node));
+                } else {
+                    m_Index[hash] = m_Entries.begin();
+                }
+            } else {
+                m_Entries.emplace_front();
+                m_Index[hash] = m_Entries.begin();
+            }
+
+            m_Bytes += len;
+            entry = &m_Entries.front();
+        }
+
+        auto start = std::chrono::steady_clock::now();
+
+        Fill(*entry, hash, font, features, text, len);
+
+        m_ShapeTime += std::chrono::duration<double, std::milli>(
+                           std::chrono::steady_clock::now() - start).count();
+        this->stats();
+
+        return entry->shaped ? entry : nullptr;
+    }
+
+private:
+    static uint64_t Hash(const SkFont &font, const std::string &features,
+                         const char *text, size_t len)
+    {
+        /* FNV-1a */
+        uint64_t hash = 14695981039346656037ull;
+        auto mix      = [&hash](const void *data, size_t size) {
+            const unsigned char *bytes = static_cast<const unsigned char *>(data);
+
+            for (size_t i = 0; i < size; i++) {
+                hash = (hash ^ bytes[i]) * 1099511628211ull;
+            }
+        };
+
+        float numbers[3] = { font.getSize(), font.getSkewX(), font.getScaleX() };
+        uint32_t ids[2]  = { font.getTypeface() ? font.getTypeface()->uniqueID() : 0,
+                             static_cast<uint32_t>(font.isEmbolden()) };
+
+        mix(text, len);
+        mix(numbers, sizeof(numbers));
+        mix(ids, sizeof(ids));
+        mix(features.data(), features.size());
+
+        return hash;
+    }
+
+    static void Fill(ShapedText &entry, uint64_t hash, const SkFont &font,
+                     const std::string &features, const char *text, size_t len)
+    {
+        static std::vector<TextShaper::Glyph> shaped;
+
+        entry.text.assign(text, len);
+        entry.features = features;
+        entry.font     = font;
+        entry.hash     = hash;
+        entry.width    = 0;
+        entry.offsets  = false;
+        entry.draws    = 0;
+        entry.blob     = nullptr;
+        entry.glyphs.clear();
+        entry.positions.clear();
+        entry.clusters.clear();
+        entry.advances.clear();
+
+        shaped.clear();
+        entry.shaped = TextShaper::ShapeUTF8(font, text, len, shaped, features.c_str());
+
+        entry.runs.clear();
+
+        if (!entry.shaped || shaped.empty()) {
+            return;
+        }
+
+        /* Only when the font misses something, or the text has U+FE0F (EF B8 8F) */
+        bool fallbacks = false;
+
+        for (const TextShaper::Glyph &glyph : shaped) {
+            fallbacks = fallbacks || glyph.id == 0;
+        }
+        for (size_t i = 0; !fallbacks && i + 2 < len; i++) {
+            fallbacks = static_cast<unsigned char>(text[i]) == 0xEF
+                        && static_cast<unsigned char>(text[i + 1]) == 0xB8
+                        && static_cast<unsigned char>(text[i + 2]) == 0x8F;
+        }
+
+        if (fallbacks) {
+            ShapeFallbacks(font, features, text, len, shaped, entry.runs);
+        }
+
+        size_t count = shaped.size();
+        float pen    = 0;
+
+        entry.glyphs.resize(count);
+        entry.positions.resize(count);
+        entry.clusters.resize(count);
+        entry.advances.resize(count);
+
+        for (size_t i = 0; i < count; i++) {
+            const TextShaper::Glyph &glyph = shaped[i];
+
+            entry.glyphs[i]    = glyph.id;
+            entry.positions[i] = SkPoint::Make(pen + glyph.dx, glyph.dy);
+            entry.clusters[i]  = glyph.cluster;
+            entry.advances[i]  = glyph.advance;
+
+            entry.offsets = entry.offsets || glyph.dy != 0;
+            pen += glyph.advance;
+        }
+
+        entry.width = pen;
+    }
+
+    void stats()
+    {
+        static const bool enabled = getenv("NIDIUM_TEXT_STATS") != nullptr;
+
+        if (!enabled || m_Lookups < 20000) {
+            return;
+        }
+
+        /* One write : the CRT of Windows writes an unbuffered stream byte by byte */
+        char line[256];
+        int length = snprintf(line, sizeof(line),
+                              "[text] %u texts, %.1f%% already shaped, %.3f ms shaping the %u "
+                              "others (%.2f us each), %zu kept\n",
+                              m_Lookups, 100.0 * m_Hits / m_Lookups, m_ShapeTime,
+                              m_Lookups - m_Hits,
+                              m_Lookups > m_Hits ? 1000 * m_ShapeTime / (m_Lookups - m_Hits) : 0.0,
+                              m_Entries.size());
+
+        if (length > 0) {
+            fwrite(line, 1, std::min(static_cast<size_t>(length), sizeof(line) - 1), stderr);
+        }
+
+        m_Lookups   = 0;
+        m_Hits      = 0;
+        m_ShapeTime = 0;
+    }
+
+    std::list<ShapedText> m_Entries;
+    std::unordered_map<uint64_t, std::list<ShapedText>::iterator> m_Index;
+    ShapedText m_Uncached;
+    size_t m_Bytes     = 0;
+    uint32_t m_Lookups = 0;
+    uint32_t m_Hits    = 0;
+    double m_ShapeTime = 0;
+};
+
+/* The glyphs of a shaped text as a blob, null when it has none */
+sk_sp<SkTextBlob> MakeBlob(const ShapedText &shaped)
+{
+    size_t count = shaped.glyphs.size();
+
+    if (count == 0) {
+        return nullptr;
+    }
+
+    SkTextBlobBuilder builder;
+
+    auto add = [&](const SkFont &font, size_t start, size_t length) {
+        if (shaped.offsets) {
+            const auto &run = builder.allocRunPos(font, static_cast<int>(length));
+
+            memcpy(run.glyphs, shaped.glyphs.data() + start, length * sizeof(SkGlyphID));
+            memcpy(run.pos, shaped.positions.data() + start, length * sizeof(SkPoint));
+        } else {
+            const auto &run = builder.allocRunPosH(font, static_cast<int>(length), 0);
+
+            memcpy(run.glyphs, shaped.glyphs.data() + start, length * sizeof(SkGlyphID));
+
+            for (size_t i = 0; i < length; i++) {
+                run.pos[i] = shaped.positions[start + i].x();
+            }
+        }
+    };
+
+    if (shaped.runs.empty()) {
+        add(shaped.font, 0, count);
+    } else {
+        for (const ShapedText::Run &run : shaped.runs) {
+            add(run.font, run.start, run.count);
+        }
+    }
+
+    return builder.make();
+}
+
+/* Null : the text isn't shaped (NIDIUM_NO_TEXT_SHAPING=1, a font HarfBuzz can't read) */
+ShapedText *ShapeText(const SkFont &font, const std::string &features,
+                            const char *text, size_t len)
+{
+    /* The 2D contexts all belong to the main thread */
+    static ShapedTextCache *cache = new ShapedTextCache();
+
+    if (!TextShaper::Enabled()) {
+        return nullptr;
+    }
+
+    return cache->get(font, features, text, len);
+}
+
+} // namespace
+
+void SkiaContext::textOrigin(const char *text, size_t len, SkScalar *x, SkScalar *y,
+                             const float *width)
 {
     SkFontMetrics metrics;
     FONT->getMetrics(&metrics);
@@ -2248,10 +2915,10 @@ void SkiaContext::textOrigin(const char *text, size_t len, SkScalar *x, SkScalar
 
     switch (m_State->m_TextAlign) {
         case TEXT_ALIGN_CENTER:
-            sx -= measureText(text, len) / 2;
+            sx -= (width ? *width : measureText(text, len)) / 2;
             break;
         case TEXT_ALIGN_RIGHT:
-            sx -= measureText(text, len);
+            sx -= width ? *width : measureText(text, len);
             break;
         default:
             break;
@@ -2266,8 +2933,33 @@ SkPath SkiaContext::textPath(const char *text, double x, double y)
     size_t len  = strlen(text);
     SkScalar sx = SkDoubleToScalar(x), sy = SkDoubleToScalar(y);
     SkPathBuilder builder;
+    const ShapedText *shaped = ShapeText(*FONT, m_State->m_FontFeatures, text, len);
 
-    this->textOrigin(text, len, &sx, &sy);
+    this->textOrigin(text, len, &sx, &sy, shaped ? &shaped->width : nullptr);
+
+    if (shaped) {
+        auto add = [&](const SkFont &font, size_t start, size_t count) {
+            for (size_t i = start; i < start + count; i++) {
+                /* Nothing for a space, nor for a glyph that is an image */
+                std::optional<SkPath> path = font.getPath(shaped->glyphs[i]);
+
+                if (path && !path->isEmpty()) {
+                    builder.addPath(*path, sx + shaped->positions[i].x(),
+                                    sy + shaped->positions[i].y());
+                }
+            }
+        };
+
+        if (shaped->runs.empty()) {
+            add(*FONT, 0, shaped->glyphs.size());
+        } else {
+            for (const ShapedText::Run &run : shaped->runs) {
+                add(run.font, run.start, run.count);
+            }
+        }
+
+        return builder.detach();
+    }
 
     size_t count = FONT->countText(text, len, SkTextEncoding::kUTF8);
     /* There can't be more glyphs than bytes, unless |text| isn't valid UTF-8 */
@@ -2278,7 +2970,6 @@ SkPath SkiaContext::textPath(const char *text, double x, double y)
     FONT->getWidths(glyphs, widths);
 
     for (size_t i = 0; i < glyphs.size(); i++) {
-        /* Nothing for a space, nor for a glyph that is an image */
         std::optional<SkPath> path = FONT->getPath(glyphs[i]);
 
         if (path && !path->isEmpty()) {
@@ -2295,11 +2986,40 @@ void SkiaContext::drawText(const char *text, double x, double y, bool stroke)
 {
     size_t len  = strlen(text);
     SkScalar sx = SkDoubleToScalar(x), sy = SkDoubleToScalar(y);
+    ShapedText *shaped = ShapeText(*FONT, m_State->m_FontFeatures, text, len);
 
-    this->textOrigin(text, len, &sx, &sy);
+    this->textOrigin(text, len, &sx, &sy, shaped ? &shaped->width : nullptr);
+
+    if (shaped && shaped->glyphs.empty()) {
+        /* Nothing to draw */
+        return;
+    }
+
+    /*
+        A text drawn again (the label of each frame) is a blob : Skia keeps
+        what it made of it. One drawn once (a value that changes each time)
+        is only its glyphs, a blob would cost more than it saves, unless it
+        has several fonts.
+    */
+    sk_sp<SkTextBlob> blob;
+
+    if (shaped && (++shaped->draws > 1 || !shaped->runs.empty())) {
+        if (!shaped->blob) {
+            shaped->blob = MakeBlob(*shaped);
+        }
+        /* It outlives the entry of the cache if a record keeps it */
+        blob = shaped->blob;
+    }
 
     auto draw = [&](SkCanvas *canvas, const SkPaint &paint) {
-        canvas->drawSimpleText(text, len, SkTextEncoding::kUTF8, sx, sy, *FONT, paint);
+        if (blob) {
+            canvas->drawTextBlob(blob, sx, sy, paint);
+        } else if (shaped) {
+            canvas->drawGlyphs(shaped->glyphs, shaped->positions, SkPoint::Make(sx, sy),
+                               *FONT, paint);
+        } else {
+            canvas->drawSimpleText(text, len, SkTextEncoding::kUTF8, sx, sy, *FONT, paint);
+        }
     };
 
     if (stroke) {
@@ -2387,17 +3107,28 @@ double SkiaContext::breakText(const char *str,
 
     /* Width of the glyph that starts at each byte, 0 for the next bytes of a character */
     std::vector<SkScalar> widths(len, 0);
-    size_t count = FONT->countText(str, len, SkTextEncoding::kUTF8);
-    /* There can't be more glyphs than bytes, unless |str| isn't valid UTF-8 */
-    std::vector<SkGlyphID> glyphs(count <= len ? count : 0);
-    std::vector<SkScalar> glyphsWidths(glyphs.size());
+    const ShapedText *shaped = ShapeText(*FONT, m_State->m_FontFeatures, str, len);
 
-    FONT->textToGlyphs(str, len, SkTextEncoding::kUTF8, glyphs);
-    FONT->getWidths(glyphs, glyphsWidths);
+    if (shaped) {
+        /* The glyphs of a cluster (a ligature, a letter and its marks) : at its first byte */
+        for (size_t i = 0; i < shaped->glyphs.size(); i++) {
+            if (shaped->clusters[i] < len) {
+                widths[shaped->clusters[i]] += shaped->advances[i];
+            }
+        }
+    } else {
+        size_t count = FONT->countText(str, len, SkTextEncoding::kUTF8);
+        /* There can't be more glyphs than bytes, unless |str| isn't valid UTF-8 */
+        std::vector<SkGlyphID> glyphs(count <= len ? count : 0);
+        std::vector<SkScalar> glyphsWidths(glyphs.size());
 
-    for (size_t byte = 0, glyph = 0; byte < len && glyph < glyphs.size(); byte++) {
-        if ((str[byte] & 0xC0) != 0x80) {
-            widths[byte] = glyphsWidths[glyph++];
+        FONT->textToGlyphs(str, len, SkTextEncoding::kUTF8, glyphs);
+        FONT->getWidths(glyphs, glyphsWidths);
+
+        for (size_t byte = 0, glyph = 0; byte < len && glyph < glyphs.size(); byte++) {
+            if ((str[byte] & 0xC0) != 0x80) {
+                widths[byte] = glyphsWidths[glyph++];
+            }
         }
     }
 
@@ -2457,6 +3188,12 @@ double SkiaContext::breakText(const char *str,
 
 double SkiaContext::measureText(const char *str, size_t length)
 {
+    const ShapedText *shaped = ShapeText(*FONT, m_State->m_FontFeatures, str, length);
+
+    if (shaped) {
+        return shaped->width;
+    }
+
     return FONT->measureText(str, length, SkTextEncoding::kUTF8);
 }
 

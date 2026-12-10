@@ -47,9 +47,10 @@ namespace Binding {
 #define SHADER_MAPPED_BLOCK_NAME(NAME) std::string(NAME)
 #define SHADER_ORIGINAL_NAME(NAME) std::string(NAME)
 #else
-#define GL_CALL(IFACE, FN) NIDIUM_GL_CALL((IFACE)->getGLContext(), FN);
+/* useGL() : the canvas may display something else (Canvas3DContext::composeImage()) */
+#define GL_CALL(IFACE, FN) NIDIUM_GL_CALL((IFACE)->useGL(), FN);
 #define GL_CALL_RET(IFACE, FN, RET) \
-    NIDIUM_GL_CALL_RET((IFACE)->getGLContext(), FN, RET);
+    NIDIUM_GL_CALL_RET((IFACE)->useGL(), FN, RET);
 
 #define SHADER_MAPPED_NAME(NAME) Graphics::ShaderMappedName(NAME)
 #define SHADER_MAPPED_BLOCK_NAME(NAME) Graphics::ShaderMappedBlockName(NAME)

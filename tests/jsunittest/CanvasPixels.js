@@ -351,6 +351,212 @@ Tests.register("Canvas2D fillText (fractional coordinates)", function() {
     }
 });
 
+// {{{ The text of the 2D context is shaped : kerning, ligatures, and a width that is the one drawn
+
+// What a text drawn at x = 20 covers, and its width
+function textInk(text, setup, method) {
+    var ctx = create(600, 120);
+    ctx.fontSize = 60;
+    if (setup) setup(ctx);
+    ctx[method || "fillText"](text, 20, 80);
+    var b = inkBounds(ctx, 600, 120);
+    b.width = ctx.measureText(text).width;
+    b.ctx = ctx;
+    return b;
+}
+
+// The first family whose font does |what| to |text| : fewer glyphs ("liga"), or a narrower line ("kern")
+function fontThat(what, text) {
+    var probe = new TextLayout({});
+    var names = ["sans-serif", "Calibri", "Times New Roman", "Helvetica Neue", "Hoefler Text", "Baskerville", "Georgia", "serif"];
+
+    for (var i = 0; i < names.length; i++) {
+        var r = probe.__shape(text, {font: names[i], size: 60});
+        if (what == "liga" ? r.glyphs < text.length : r.width < r.plain.width - 6) {
+            return names[i];
+        }
+    }
+}
+
+Tests.register("Canvas2D text is kerned", function() {
+    var text = "AVAVAVAVAV", family = fontThat("kern", text);
+
+    if (!family) {
+        // No font of this system kerns A and V
+        return;
+    }
+
+    var font = function(ctx) { ctx.fontFamily = family; };
+    var kerned = textInk(text, font);
+    var plain = textInk(text, function(ctx) { font(ctx); ctx.fontFeatureSettings = "'kern' 0"; });
+
+    Assert(kerned.width < plain.width - 6, "Kerned : " + kerned.width + ", and " + plain.width + " without");
+    // What is drawn follows what is measured
+    Assert(Math.abs((plain.right - kerned.right) - (plain.width - kerned.width)) < 1.5,
+        "The ink ends " + (plain.right - kerned.right) + " before, the width is " + (plain.width - kerned.width) + " less");
+    Assert(Math.abs(kerned.right - (20 + kerned.width)) < 4, "The ink ends at the width : " + kerned.right + ", " + kerned.width);
+    Assert(Math.abs(plain.right - (20 + plain.width)) < 4, "The ink ends at the width : " + plain.right + ", " + plain.width);
+
+    // The same as the layout of rich text gives
+    var shaped = new TextLayout({}).__shape(text, {font: family, size: 60});
+    Assert(Math.abs(kerned.width - shaped.width) < 0.01, "measureText : " + kerned.width + ", shaped : " + shaped.width);
+    Assert(Math.abs(plain.width - shaped.plain.width) < 0.01, "Without kerning : the advances of the glyphs");
+
+    // strokeText and textPath have the same glyphs at the same places
+    var stroked = textInk(text, font, "strokeText");
+    Assert(Math.abs(stroked.right - kerned.right) < 2 && Math.abs(stroked.left - kerned.left) < 2, "strokeText");
+    var path = kerned.ctx.textPath(text, 20, 80).getBounds();
+    Assert(Math.abs(path.right - kerned.right) < 1.5 && Math.abs(path.left - kerned.left) < 1.5,
+        "textPath : " + path.left + " to " + path.right + ", ink : " + kerned.left + " to " + kerned.right);
+
+    // Aligned to the right : the text ends at its x
+    var right = textInk(text, function(ctx) { font(ctx); ctx.textAlign = "right"; ctx.translate(500, 0); });
+    Assert(Math.abs(right.right - 520) < 4, "Right aligned : ends at " + right.right);
+});
+
+Tests.register("Canvas2D text has the ligatures of its font", function() {
+    var text = "fi fi fi", family = fontThat("liga", text);
+
+    if (!family) {
+        // No font with a "fi" ligature on this system
+        return;
+    }
+
+    var font = function(ctx) { ctx.fontFamily = family; };
+    var merged = textInk(text, font);
+    var apart = textInk(text, function(ctx) { font(ctx); ctx.fontFeatureSettings = "'liga' 0, 'clig' 0"; });
+    var asked = textInk(text, function(ctx) { font(ctx); ctx.fontFeatureSettings = "liga"; });
+
+    var differences = function(a, b) {
+        var da = a.ctx.getImageData(0, 0, 600 * RATIO, 120 * RATIO).data;
+        var db = b.ctx.getImageData(0, 0, 600 * RATIO, 120 * RATIO).data;
+        var count = 0;
+        for (var i = 3; i < da.length; i += 4) {
+            if (Math.abs(da[i] - db[i]) > 64) count++;
+        }
+        return count;
+    };
+
+    Assert(differences(merged, apart) > 30 * RATIO, "The ligature isn't the two letters : " + differences(merged, apart) + " pixels differ");
+    Assert.equal(differences(merged, asked), 0, "Ligatures are on by default");
+
+    var shaped = new TextLayout({}).__shape(text, {font: family, size: 60});
+    Assert(Math.abs(merged.width - shaped.width) < 0.01, "measureText : " + merged.width + ", shaped : " + shaped.width);
+    Assert(Math.abs(merged.right - (20 + merged.width)) < 6, "The ink ends at the width");
+});
+
+Tests.register("Canvas2D measureText is what fillText draws", function() {
+    // A text drawn in two parts, the second one where the first one ends, is the text drawn at once
+    ["sans-serif", "serif", "monospace"].forEach(function(family) {
+        [11, 13, 17, 30, 60].forEach(function(size) {
+            var half = "HHHHHHHH".slice(0, size > 20 ? 4 : 8);
+            var setup = function(ctx) { ctx.fontFamily = family; ctx.fontSize = size; };
+            var whole = textInk(half + half, setup);
+            var parts = textInk(half, setup);
+
+            parts.ctx.fillText(half, 20 + parts.width, 80);
+            parts = inkBounds(parts.ctx, 600, 120);
+
+            Assert(Math.abs(parts.right - whole.right) <= 1, family + " " + size + "px : in two parts the ink ends at "
+                + parts.right + ", at once at " + whole.right);
+            Assert(Math.abs(whole.width - 2 * textInk(half, setup).width) < 0.01, family + " " + size + "px : twice the half");
+        });
+    });
+
+    var ctx = create(300, 100);
+    ctx.fontFamily = "sans-serif";
+
+    // The widths don't depend on the pixels : twice the size, twice the width
+    ctx.fontSize = 13;
+    var small = ctx.measureText("Hamburgefontsiv 0123").width;
+    ctx.fontSize = 26;
+    Assert(Math.abs(ctx.measureText("Hamburgefontsiv 0123").width - small * 2) < 0.01, "Twice the size");
+    ctx.fontSize = 13;
+    Assert.equal(ctx.measureText("Hamburgefontsiv 0123").width, small, "The same again");
+
+    // An accent takes no room, a text is as wide as its parts when nothing is kerned between them
+    Assert(Math.abs(ctx.measureText("e\u0301").width - ctx.measureText("e").width) < 0.5, "e and its accent");
+    Assert(Math.abs(ctx.measureText("mmm nnn").width
+        - ctx.measureText("mmm").width - ctx.measureText(" ").width - ctx.measureText("nnn").width) < 0.01);
+    Assert.equal(ctx.measureText("").width, 0);
+
+    // breakText breaks with the same widths
+    var text = "AVATAR To Wave. Tomorrow we Type AVATAR Yo.";
+    var lines = ctx.breakText(text, 90).lines;
+    Assert(lines.length > 2);
+    lines.forEach(function(line) {
+        Assert(ctx.measureText(line.trim()).width <= 90.5, "\"" + line + "\" is " + ctx.measureText(line.trim()).width + " wide");
+    });
+});
+
+Tests.register("Canvas2D text : what the font doesn't have comes from another font", function() {
+    var ctx = create(300, 100);
+    ctx.fontFamily = "sans-serif";
+    ctx.fontSize = 40;
+
+    // An emoji made of three, joined : one glyph of the font of the emojis
+    var one = ctx.measureText("😀").width;
+    var family = ctx.measureText("👨‍👩‍👧").width;
+    Assert(one > 20, "An emoji is " + one + " wide");
+    Assert(family < one * 1.5, "A family is one glyph : " + family + ", an emoji is " + one);
+
+    // Drawn in its colors, not in the one of the text
+    ctx.fillStyle = "black";
+    ctx.fillText("😀", 20, 60);
+    var data = ctx.getImageData(0, 0, 300 * RATIO, 100 * RATIO).data, colored = 0;
+    for (var i = 0; i < data.length; i += 4) {
+        if (data[i + 3] > 200 && Math.abs(data[i] - data[i + 2]) > 80) colored++;
+    }
+    Assert(colored > 50, "The emoji has " + colored + " colored pixels");
+
+    // The text around keeps its font : the same width as its parts
+    var mixed = ctx.measureText("ab 温度 cd").width;
+    var parts = ctx.measureText("ab ").width + ctx.measureText("温度").width + ctx.measureText(" cd").width;
+    Assert(Math.abs(mixed - parts) < 0.01, "Mixed : " + mixed + ", its parts : " + parts);
+    // Two ideographs are as wide as each other, and wider than the box of a missing glyph would be
+    Assert(Math.abs(ctx.measureText("温").width - ctx.measureText("度").width) < 0.01);
+    Assert(ctx.measureText("温").width > 30, "An ideograph is " + ctx.measureText("温").width + " wide at 40px");
+
+    var path = ctx.textPath("a温", 20, 60).getBounds();
+    Assert(path.right - path.left > 45, "textPath has the outline of both : " + (path.right - path.left));
+});
+
+Tests.register("Canvas2D fontFeatureSettings", function() {
+    var ctx = create(300, 100);
+
+    Assert.equal(ctx.fontFeatureSettings, "normal");
+    ctx.fontFamily = "sans-serif";
+    ctx.fontSize = 30;
+
+    // Tabular figures : 1 and 8 as wide as each other
+    var one = ctx.measureText("1111").width, eight = ctx.measureText("8888").width;
+    ctx.fontFeatureSettings = "'tnum'";
+    Assert.equal(ctx.fontFeatureSettings, "'tnum'");
+    var tabular = ctx.measureText("1111").width;
+    Assert(Math.abs(tabular - ctx.measureText("8888").width) < 0.01, "Tabular figures");
+    Assert(tabular >= one - 0.01);
+
+    // Saved and restored with the state
+    ctx.save();
+    ctx.fontFeatureSettings = "tnum 0, kern 0";
+    Assert.equal(ctx.fontFeatureSettings, "tnum 0, kern 0");
+    Assert(Math.abs(ctx.measureText("1111").width - one) < 0.01 || one == eight, "No tabular figures");
+    ctx.restore();
+    Assert.equal(ctx.fontFeatureSettings, "'tnum'");
+    Assert(Math.abs(ctx.measureText("1111").width - tabular) < 0.01);
+
+    // "normal" : what the font does by itself. What isn't a feature is ignored
+    ctx.fontFeatureSettings = "normal";
+    Assert.equal(ctx.fontFeatureSettings, "normal");
+    Assert(Math.abs(ctx.measureText("1111").width - one) < 0.01);
+    ctx.fontFeatureSettings = "?, , not a feature at all";
+    Assert(Math.abs(ctx.measureText("1111").width - one) < 0.01);
+    ctx.fillText("1111", 10, 50);
+    Assert(inkBounds(ctx, 300, 100).right > 20, "Drawn");
+});
+
+// }}}
+
 Tests.register("Canvas2D putImageData", function() {
     var ctx = create();
     var img = ctx.createImageData(20, 20);
@@ -1389,6 +1595,11 @@ Tests.registerAsync("Window drawn again where it changed", function(next) {
             Assert.equal(after.mismatches, before.mismatches,
                 "Frames that aren't what drawing everything gives (NIDIUM_VERIFY_REDRAW)");
 
+            // OpenGL : the window is drawn in an image that keeps what was drawn, so in parts
+            if (after.windowBytes > 0) {
+                Assert(small[0] > 0, "No frame drew a part of the window : " + small[2] + " frames drawn");
+            }
+
             // Where parts of the window can be drawn alone, 12 small canvases aren't 12 windows
             // (each image of the window is drawn entirely the first time)
             if (small[0] > 0) {
@@ -1463,6 +1674,70 @@ Tests.register("Canvas without surface", function() {
     Assert.strictEqual(later.canvas.ownSurface, true, "A surface is kept");
 });
 
+Tests.register("Canvas2D.ellipse()", function() {
+    var c = new Canvas(120, 80), ctx = c.getContext("2d");
+    function draw(rx, ry, rotation, start, end, ccw) {
+        ctx.clearRect(0, 0, 120, 80);
+        ctx.beginPath();
+        ctx.ellipse(60, 40, rx, ry, rotation, start, end, ccw);
+        ctx.fill();
+    }
+    ctx.fillStyle = "red";
+
+    draw(50, 20, 0, 0, 2 * Math.PI);
+    assertPixel(ctx, 60, 40, RED, "the center");
+    assertPixel(ctx, 105, 40, RED, "inside, along x");
+    assertPixel(ctx, 60, 24, RED, "inside, along y");
+    assertPixel(ctx, 115, 40, TRANSPARENT, "outside, along x");
+    assertPixel(ctx, 60, 14, TRANSPARENT, "outside, along y");
+    assertPixel(ctx, 100, 25, TRANSPARENT, "outside, near a corner");
+
+    draw(35, 10, Math.PI / 2, 0, 2 * Math.PI);
+    assertPixel(ctx, 60, 10, RED, "rotated a quarter : tall");
+    assertPixel(ctx, 80, 40, TRANSPARENT, "rotated a quarter : narrow");
+
+    draw(40, 30, 0, 0, Math.PI);
+    assertPixel(ctx, 60, 60, RED, "from 0 to PI clockwise : the half below");
+    assertPixel(ctx, 60, 20, TRANSPARENT, "not the half above");
+    draw(40, 30, 0, 0, Math.PI, true);
+    assertPixel(ctx, 60, 20, RED, "counterclockwise : the half above");
+    assertPixel(ctx, 60, 60, TRANSPARENT, "not the half below");
+
+    // Transformed when added, like the rest of the path
+    ctx.clearRect(0, 0, 120, 80);
+    ctx.save();
+    ctx.translate(30, 0);
+    ctx.scale(2, 1);
+    ctx.beginPath();
+    ctx.ellipse(15, 40, 10, 10, 0, 0, 2 * Math.PI);
+    ctx.restore();
+    ctx.fill();
+    assertPixel(ctx, 77, 40, RED, "scaled along x");
+    assertPixel(ctx, 60, 53, TRANSPARENT, "not along y");
+
+    // Joined to the current point, as arc()
+    ctx.clearRect(0, 0, 120, 80);
+    ctx.strokeStyle = "blue";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(10, 70);
+    ctx.ellipse(60, 40, 30, 20, 0, 0, Math.PI / 2);
+    ctx.stroke();
+    assertPixel(ctx, 30, 63, BLUE, "the line from the current point to the start of the arc");
+
+    // The same pixels as Path2D.ellipse()
+    var d = new Canvas(120, 80), dtx = d.getContext("2d"), p = new Path2D();
+    p.ellipse(60, 40, 45, 25, 0.6, 0.3, 5.1);
+    dtx.fillStyle = "red";
+    dtx.fill(p);
+    draw(45, 25, 0.6, 0.3, 5.1);
+    var a = ctx.getImageData(0, 0, 120, 80).data, b = dtx.getImageData(0, 0, 120, 80).data, diff = 0;
+    for (var i = 0; i < a.length; i++) diff += a[i] != b[i];
+    Assert.strictEqual(diff, 0, "the same pixels as Path2D.ellipse()");
+
+    Assert.throws(function() { ctx.ellipse(10, 10, -1, 5, 0, 0, 1); }, "a negative radius throws");
+});
+
 // What the inspector shows in its Memory view
 Tests.register("document.getMemoryStats()", function() {
     var stats = document.getMemoryStats();
@@ -1511,7 +1786,7 @@ Tests.register("document.getMemoryStats()", function() {
     gl.getContext("webgl");
     e = find(gl);
     Assert.strictEqual(e.type, "webgl");
-    Assert.ok(e.surface >= e.width * e.height * 8, "the framebuffer of a WebGL canvas");
+    Assert.strictEqual(e.surface, e.width * e.height * (8 * Math.max(e.samples, 1) + 4), "the framebuffer of a WebGL canvas");
 
     Assert.strictEqual(find(new Canvas(10, 10)), undefined, "a canvas without context isn't listed");
 });

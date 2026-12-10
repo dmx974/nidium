@@ -15,6 +15,9 @@ const gl = canvas.getContext("webgl2", { antialias: true });   // null where Web
 - The context draws in a framebuffer of its own (4 samples with `antialias: true`, the default), resolved and composed
   with the rest of the window at each frame. `blitFramebuffer()` into the canvas works as in a browser with it too:
   from a framebuffer with any samples (resolved), scaled, flipped or into a part of the canvas.
+- A frame redraws the window only if something visible changed: a canvas whose context got no call since the last
+  frame is composed as unchanged, so a WebGL scene that is drawn once and then left alone costs nothing at rest. Any
+  call counts (a `getParameter()` too): an application at rest makes none.
 - Leave the viewport alone: the default is right. `gl.viewport()` takes CSS pixels, not device pixels.
 - With multisampling, a varying is interpolated at the center of the pixel, also when the triangle covers some samples
   of the pixel but not its center: the value is then extrapolated outside the triangle. On a thin triangle (a ribbon,

@@ -87,6 +87,17 @@ public:
     }
 
     /*
+        The same for a whole UTF-8 text, left to right, cut in runs of one
+        script (a font shapes each script its own way). The clusters are
+        byte offsets in |text|.
+    */
+    static bool ShapeUTF8(const SkFont &font, const char *text, size_t length,
+                          std::vector<Glyph> &out, const char *features = nullptr);
+
+    /* False with NIDIUM_NO_TEXT_SHAPING=1 : the callers then take one glyph per code point */
+    static bool Enabled();
+
+    /*
         The script of a character as an ISO 15924 tag ('Latn' as four bytes),
         0 for the ones of no script of their own (spaces, punctuation, digits,
         marks : they go with the letters around them).

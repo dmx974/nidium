@@ -358,6 +358,22 @@ JSObject *JSDocument::JS_getFrameStats(JSContext *cx)
         return nullptr;
     }
 
+    /* OpenGL : the image the window is drawn in (SkiaContext::CreateGLSurface()) */
+    double windowBytes = 0;
+#ifndef NIDIUM_METAL
+    uint32_t windowFBO;
+    int windowWidth, windowHeight;
+
+    if (nctx->getWindowImage(&windowFBO, &windowWidth, &windowHeight)) {
+        windowBytes = static_cast<double>(windowWidth) * windowHeight * 4;
+    }
+#endif
+    JS::RootedValue windowValue(cx, JS::NumberValue(windowBytes));
+
+    if (!JS_SetProperty(cx, stats, "windowBytes", windowValue)) {
+        return nullptr;
+    }
+
     return stats;
 }
 
@@ -439,8 +455,11 @@ JSObject *JSDocument::JS_getMemoryStats(JSContext *cx)
             Graphics::Canvas3DContext *gl = static_cast<Graphics::Canvas3DContext *>(context);
             double pixels  = static_cast<double>(gl->getDeviceWidth()) * gl->getDeviceHeight();
             int samples    = gl->getSamples();
-            /* Color, depth & stencil per sample, and the resolved color */
-            double bytes = pixels * 8 * (samples > 1 ? samples : 1) + (samples > 1 ? pixels * 4 : 0);
+            /*
+                Color and depth & stencil renderbuffers (8 bytes per sample),
+                and the texture that is composed (always there, 4 bytes)
+            */
+            double bytes = pixels * (8 * (samples > 1 ? samples : 1) + 4);
             JS::RootedValue rec(cx, JS::FalseValue());
             ok = ok && str(obj, "type", "webgl") && num(obj, "surface", bytes)
                  && num(obj, "samples", samples > 1 ? samples : 1) && num(obj, "record", 0)
@@ -470,8 +489,11 @@ JSObject *JSDocument::JS_getMemoryStats(JSContext *cx)
 /*
     The records of the last frames (Context::getFrameRecords()), the ones
     after the frame |since| : [{ frame, t, js, layout, layerize, comp, draw,
-    flush, events, wait, drawn, partial, pixels, composed, changed, gcMs, heap,
-    damage: [x, y, width, height, ...] }]
+    flush, events, wait, gpu, drawn, partial, pixels, composed, changed, gcMs,
+    heap, damage: [x, y, width, height, ...] }]. |gpu| : the time from the
+    first to the last command of the frame on the GPU (OpenGL, a timer query
+    read 2 or 3 frames later; it includes the moments the GPU waits for the
+    CPU), absent when it isn't known yet or can't be.
 */
 JSObject *JSDocument::JS_getFrameRecords(JSContext *cx, std::optional<double> since)
 {
@@ -523,6 +545,9 @@ JSObject *JSDocument::JS_getFrameRecords(JSContext *cx, std::optional<double> si
                   && JS_SetProperty(cx, obj, "damage", damageVal);
         for (int i = 0; ok && i < 8; i++) {
             ok = num(steps[i], r.steps[i]);
+        }
+        if (ok && r.gpuMs >= 0) {
+            ok = num("gpu", r.gpuMs);
         }
         if (!ok || !JS_SetElement(cx, list, n++, objVal)) {
             return nullptr;

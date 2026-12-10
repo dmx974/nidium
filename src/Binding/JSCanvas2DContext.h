@@ -246,6 +246,7 @@ protected:
     NIDIUM_DECL_JSCALL(clip);
     void JS_arc(double x, double y, double radius, double startAngle, double endAngle, std::optional<bool> CCW);
     void JS_arcTo(double x1, double y1, double x2, double y2, double radius);
+    NIDIUM_DECL_JSCALL(ellipse);
     void JS_rect(double x, double y, double width, double height);
     void JS_quadraticCurveTo(double cpx, double cpy, double x, double y);
     void JS_bezierCurveTo(double cpx, double cpy, double cpx2, double cpy2, double x, double y);
@@ -285,6 +286,7 @@ protected:
     NIDIUM_DECL_JSGETTERSETTER(fontFamily);
     NIDIUM_DECL_JSGETTERSETTER(fontStyle);
     NIDIUM_DECL_JSGETTERSETTER(fontWeight);
+    NIDIUM_DECL_JSGETTERSETTER(fontFeatureSettings);
     NIDIUM_DECL_JSGETTERSETTER(font);
     NIDIUM_DECL_JSGETTERSETTER(fontSkew);
     NIDIUM_DECL_JSGETTERSETTER(fontFile);
@@ -318,6 +320,8 @@ private:
 class JSGradient : public ClassMapper<JSGradient>
 {
 public:
+    /* Small and frequent : not a reason to collect (NidiumJS::maybeGC()) */
+    static constexpr bool kCountedForGC = false;
     JSGradient(Graphics::Gradient *gradient) :
         m_Gradient(gradient){}
 

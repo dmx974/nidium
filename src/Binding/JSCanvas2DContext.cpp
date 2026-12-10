@@ -10,6 +10,7 @@
 #include <strings.h>
 
 #include "include/core/SkCanvas.h"
+#include <cmath>
 #include <memory>
 #include <string>
 
@@ -641,6 +642,33 @@ void Canvas2DContext::JS_arcTo(double x1, double y1, double x2, double y2, doubl
     m_Skia->arcTo(x1, y1, x2, y2, radius);
 }
 
+/* ellipse(x, y, radiusX, radiusY, rotation, startAngle, endAngle[, counterclockwise]), as the one of Path2D */
+bool Canvas2DContext::JS_ellipse(JSContext *cx, JS::CallArgs &args)
+{
+    double x, y, rx, ry, rotation, start, end;
+    bool ccw = false;
+
+    NIDIUM_LOG_2D_CALL();
+    if (!ConvertArgs(cx, args, 7, &x, &y, &rx, &ry, &rotation, &start, &end, &ccw)) {
+        return false;
+    }
+
+    for (double v : { x, y, rx, ry, rotation, start, end }) {
+        if (!std::isfinite(v)) {
+            return true;
+        }
+    }
+
+    if (rx < 0 || ry < 0) {
+        JS_ReportErrorUTF8(cx, "ellipse() : a radius is negative");
+        return false;
+    }
+
+    m_Skia->ellipse(x, y, rx, ry, rotation, start, end, ccw);
+
+    return true;
+}
+
 void Canvas2DContext::JS_quadraticCurveTo(double cpx, double cpy, double x, double y)
 {
     m_Skia->quadraticCurveTo(cpx, cpy, x, y);
@@ -1218,6 +1246,41 @@ bool Canvas2DContext::JSGetter_fontWeight(JSContext *cx,
     JS::MutableHandleValue vp)
 {
     vp.setInt32(m_Skia->getFontWeight());
+
+    return true;
+}
+
+/* The OpenType features of the text, as CSS font-feature-settings : "normal", "tnum", "'liga' 0" */
+bool Canvas2DContext::JSSetter_fontFeatureSettings(JSContext *cx,
+    JS::MutableHandleValue vp)
+{
+    JS::RootedString vpStr(cx, JS::ToString(cx, vp));
+
+    if (!vpStr) {
+        return false;
+    }
+
+    JSAutoByteString features(cx, vpStr);
+
+    if (!features.ptr()) {
+        return false;
+    }
+
+    m_Skia->setFontFeatures(features.ptr());
+
+    return true;
+}
+
+bool Canvas2DContext::JSGetter_fontFeatureSettings(JSContext *cx,
+    JS::MutableHandleValue vp)
+{
+    JSString *str = JSUtils::NewString(cx, m_Skia->getFontFeatures().c_str());
+
+    if (!str) {
+        return false;
+    }
+
+    vp.setString(str);
 
     return true;
 }
@@ -2170,6 +2233,7 @@ JSPropertySpec *Canvas2DContext::ListProperties()
         CLASSMAPPER_PROP_GS(Canvas2DContext, fontFamily),
         CLASSMAPPER_PROP_GS(Canvas2DContext, fontStyle),
         CLASSMAPPER_PROP_GS(Canvas2DContext, fontWeight),
+        CLASSMAPPER_PROP_GS(Canvas2DContext, fontFeatureSettings),
         CLASSMAPPER_PROP_GS(Canvas2DContext, font),
         CLASSMAPPER_PROP_GS(Canvas2DContext, fontSkew),
         CLASSMAPPER_PROP_GS(Canvas2DContext, fontFile),
@@ -2208,6 +2272,7 @@ JSFunctionSpec *Canvas2DContext::ListMethods()
         CLASSMAPPER_FN(Canvas2DContext, clip, 0),
         CLASSMAPPER_FN_TYPED(Canvas2DContext, arc),
         CLASSMAPPER_FN_TYPED(Canvas2DContext, arcTo),
+        CLASSMAPPER_FN(Canvas2DContext, ellipse, 7),
         CLASSMAPPER_FN_TYPED(Canvas2DContext, rect),
         CLASSMAPPER_FN_TYPED(Canvas2DContext, quadraticCurveTo),
         CLASSMAPPER_FN_TYPED(Canvas2DContext, bezierCurveTo),
