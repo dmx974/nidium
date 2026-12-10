@@ -6,7 +6,8 @@
  *     the canvas lets the mouse through.
  *   - A carousel of live app cards turned with the native transforms (translateX, scaleX/Y, opacity): their
  *     switches and buttons work while they move.
- *   - A lens that magnifies the UI under the pointer (a shader on a snapshot) and lets the clicks through.
+ *   - A lens that magnifies the UI under the pointer and lets the clicks through: a small canvas whose shader
+ *     reads what the window shows under it (n_backdrop), live.
  */
 "use strict";
 
@@ -49,8 +50,26 @@ class Layer {
     }
 }
 
-/* What the window shows. getScreenData() gives a picture two frames old (the back buffer after the swap),
-   so the lens is turned off 3 frames before the read: otherwise it would be in its own picture. */
+/* ----------------------------------------------------------------------------------------------------- Lens */
+class Lens {
+    constructor(size) {
+        this.size = size;
+        this.canvas = new Canvas(size, size);
+        Object.assign(this.canvas, { position: "absolute", left: -size, top: -size, pointerEvents: false });
+        document.canvas.add(this.canvas);
+        // Nothing is drawn on it: the shader only reads the backdrop (a few pixels around it for the rim)
+        this.program = this.canvas.getContext("2d").attachFragmentShader(FX.lens, { backdropMargin: 8 });
+        this.program.uniform1f(this.program.getUniformLocation("u_zoom"), 1.8);
+        this.canvas.hide();
+    }
+    moveTo(x, y) {
+        this.canvas.left = Math.round(x - this.size / 2);
+        this.canvas.top = Math.round(y - this.size / 2);
+    }
+}
+
+/* What the window shows. getScreenData() can give a picture a frame or two old, so the lens is hidden
+   3 frames before the read: otherwise it would be in the picture of the transition. */
 function afterFrames(n, fn) { if (n <= 0) return fn(); requestAnimationFrame(() => afterFrames(n - 1, fn)); }
 function snapshot(done) {
     const read = () => {
@@ -60,17 +79,13 @@ function snapshot(done) {
         done(img);
     };
     if (!Morph.lensOn) return read();
-    Morph.lens.set("u_on", 0);
+    Morph.lens.canvas.hide();
     afterFrames(Morph.readDelay, () => {
         read();
-        Morph.lens.set("u_on", 1);
+        if (Morph.lensOn) Morph.lens.canvas.show();
     });
 }
 
-function refreshLens() {
-    if (!Morph.lensOn) return;
-    snapshot((img) => { Morph.lens.put(img); Morph.debug && Morph.log("lens refreshed at " + (Date.now() - Morph.t0) + " ms"); });
-}
 
 /* --------------------------------------------------------------------------------------------- Transitions */
 function navigate(to, x, y) {
@@ -116,7 +131,6 @@ function navigate(to, x, y) {
             const s = fx + " " + from + " -> " + to + ": " + frames + " frames in " + ms + " ms, " + (ms / frames).toFixed(1) + " ms/frame, max " + maxDt + " ms, snapshot " + Morph.captureMs + " ms";
             Morph.log(s);
             Morph.stats.content = fx + "  " + (ms / frames).toFixed(1) + " ms/frame  max " + maxDt;
-            refreshLens();
         };
         requestAnimationFrame(tick);
     });
@@ -224,7 +238,7 @@ const Carousel = {
             this.rot = from + (target - from) * p;
             this.v = (this.rot - prev) * 60;
             this.place();
-        }, () => { this.anim = null; this.v = 0; refreshLens(); });
+        }, () => { this.anim = null; this.v = 0; });
     },
     intro() {
         this.rot = this.front(0) + Math.PI * 1.5;
@@ -329,25 +343,21 @@ window.addEventListener("ready", () => {
 
     Morph.layers = {};
     for (const f of Morph.order) Morph.layers[f] = new Layer(FX[f]);
-    Morph.lens = new Layer(FX.lens);
-    Morph.lens.set("u_zoom", 1.8);
-    Morph.lens.set("u_on", 0);
+    Morph.lens = new Lens(300);
 
     // The ripple starts where the screen was left from: the last press
     document.canvas.on("mousedown", (e) => { Morph.lastDown = [e.x, e.y]; });
-    document.canvas.on("mouseup", () => { if (Morph.lensOn) setTimeout(refreshLens, 350); });
-    document.canvas.on("mousemove", (e) => { if (Morph.lensOn) Morph.lens.set("u_point", e.x, e.y); });
+    document.canvas.on("mousemove", (e) => { Morph.pointer = [e.x, e.y]; if (Morph.lensOn) Morph.lens.moveTo(e.x, e.y); });
     $("lens").on("input", (e) => {
         Morph.lensOn = e.checked;
         if (e.checked) {
+            if (Morph.pointer) Morph.lens.moveTo(Morph.pointer[0], Morph.pointer[1]);
             Morph.lens.canvas.show();
-            refreshLens();
         } else {
-            Morph.lens.set("u_on", 0);
             Morph.lens.canvas.hide();
         }
     });
-    window.on("resize", () => { for (const l of Object.values(Morph.layers).concat([Morph.lens])) l.resize(window.innerWidth, window.innerHeight); refreshLens(); });
+    window.on("resize", () => { for (const l of Object.values(Morph.layers)) l.resize(window.innerWidth, window.innerHeight); });
     // The first read of the window switches its reading on: do it once now
     setTimeout(() => document.getScreenData(), 300);
     setFx("auto");
@@ -409,24 +419,13 @@ function selfTest() {
         const [cx, cy] = Carousel.center(), hostR = UI.bounds(Carousel.host);
         const px = hostR.left + cx + card.translateX + (r.left + 18 - (hostR.left + cx)) * card.scaleX;
         const py = hostR.top + cy + card.translateY + (r.top + r.height / 2 - (hostR.top + cy)) * card.scaleY;
-        M("move", px, py);
+        // Held there (the mouse of the system is ignored while simulated events come)
+        for (let t = 0; t < 2400; t += 300) at(t, () => M("move", px, py));
         at(400, () => { M("down", px, py); M("up", px, py); });
-        at(700, () => log("through the lens, switch " + b + " -> " + sw.checked + " at " + (Date.now() - Morph.t0) + " ms"));
+        at(700, () => log("through the lens, switch " + b + " -> " + sw.checked));
     });
-    at(27800, () => refreshLens());
-    // Probe: is getScreenData() fresh? Read the pixel of the knob of a switch, toggle it, read again
-    at(28300, () => {
-        const card = Carousel.cards.slice().sort((a, b) => b.depth - a.depth)[0], sw = card.sw;
-        const r = UI.bounds(sw), W = window.innerWidth;
-        const px = (img, x, y) => { const i = (Math.round(y) * img.width + Math.round(x)) * 4; return [img.data[i], img.data[i + 1], img.data[i + 2]].join(","); };
-        const kx = r.left + 3 + 9 + 20, ky = r.top + 12; // where the knob is when on
-        const probe = (tag) => { const img = document.getScreenData(); log("probe " + tag + " checked=" + sw.checked + " knob-on pixel " + px(img, kx, ky) + " (" + img.width + "x" + img.height + ", W " + W + ")"); };
-        Morph.lens.canvas.hide();
-        afterFrames(Morph.readDelay, () => {
-            probe("A");
-            sw.toggle();
-            setTimeout(() => { probe("B +500ms"); sw.toggle(); setTimeout(() => { probe("C +500ms"); Morph.lens.canvas.show(); }, 500); }, 500);
-        });
-    });
+    // The carousel turned under the lens: it is magnified as it moves
+    at(28800, () => { log("carousel turning under the lens"); Carousel.animateTo(Carousel.rot + 2 * Math.PI / Carousel.cards.length, 1400); });
+    for (let t = 28800; t < 30600; t += 300) at(t, () => M("move", 760, 470));
     at(31000, () => log("frames " + JSON.stringify(document.getFrameStats())));
 }

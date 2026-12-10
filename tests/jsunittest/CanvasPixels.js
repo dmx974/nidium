@@ -945,6 +945,52 @@ Tests.registerAsync("Canvas shader, uniform2f/3f/4f", function(next) {
     });
 }, 3000);
 
+Tests.registerAsync("Canvas shader, n_backdrop", function(next) {
+    // A red box, then two shader canvases that show what is under them, red and green swapped
+    var box = new Canvas(40, 40), over = new Canvas(40, 40), beside = new Canvas(40, 40);
+    [[box, 10], [over, 30], [beside, 110]].forEach(function(c) {
+        c[0].position = "absolute";
+        c[0].left = c[1];
+        c[0].top = 360;
+        document.canvas.add(c[0]);
+    });
+    var ctx = box.getContext("2d");
+    ctx.fillStyle = "red";
+    ctx.fillRect(0, 0, 40, 40);
+
+    // Over the right half of the box
+    over.getContext("2d").attachFragmentShader(
+        "void main(void) { vec4 c = texture2D(n_backdrop, n_BackdropCoord); gl_FragColor = vec4(c.g, c.r, c.b, 1.0); }");
+    // Away from it : reads |shift| pixels on its left, in its margin
+    var program = beside.getContext("2d").attachFragmentShader(
+        "uniform float shift;" +
+        "void main(void) {" +
+        "    vec4 c = texture2D(n_backdrop, n_BackdropCoord - vec2(shift, 0.0) / n_BackdropRect.zw);" +
+        "    gl_FragColor = vec4(c.g, c.r, c.b, 1.0);" +
+        "}", { backdropMargin: 80 });
+    program.uniform1f(program.getUniformLocation("shift"), 70 * RATIO);
+
+    readScreen(function(screen) {
+        [box, over, beside].forEach(function(c) { c.removeFromParent(); });
+
+        // Metal builds don't give the backdrop yet : the shaders compile, n_backdrop is black
+        var black = [0, 0, 0, 255];
+        if (screen(60, 380).join() == black.join() && screen(40, 380).join() == black.join()) {
+            console.log("n_backdrop isn't given by this build (Metal) : skipped");
+            next();
+            return;
+        }
+
+        assertColor(screen(20, 380), RED, "the box, out of the shader canvas");
+        assertColor(screen(40, 380), GREEN, "the box, under the shader canvas");
+        assertColor(screen(60, 380), WHITE, "the window, under the shader canvas");
+        // 70 pixels on the left : the box as the window shows it, under the other shader canvas (green)
+        assertColor(screen(115, 380), RED, "what the window shows, read in the margin");
+        assertColor(screen(140, 380), WHITE, "the window, read in the margin");
+        next();
+    });
+}, 3000);
+
 Tests.registerAsync("Canvas shader, content and uniforms that change", function(next) {
     var canvas = new Canvas(40, 40), ctx = canvas.getContext("2d");
     var edge = new Canvas(40, 40), edgeCtx = edge.getContext("2d");

@@ -139,30 +139,37 @@ void main(void) {
     gl_FragColor = col;
 }`;
 
-/* The lens: the UI under the pointer, magnified, with a refracting rim and a highlight */
-FX.lens = SHADER_HEAD + `
-uniform float u_on;
+/* The lens: a small canvas under the pointer that reads what the window shows under it (n_backdrop, given
+   by nidium just before the canvas is drawn), magnified, with a frosted, refracting rim. Live: what moves
+   under it moves in it. n_TexCoord and n_Resolution are those of the canvas, in pixels of the device. */
+FX.lens = `
+#ifdef GL_ES
+precision highp float;
+#endif
 uniform float u_zoom;
 void main(void) {
-    vec2 p = pix();
-    vec2 d = p - u_point;
-    float R = 150.0;
+    vec2 d = (n_TexCoord - 0.5) * n_Resolution;            // from the center, y up
+    float R = min(n_Resolution.x, n_Resolution.y) * 0.5 - 2.0;
     float r = length(d);
-    if (u_on < 0.5 || r > R + 2.0) { gl_FragColor = vec4(0.0); return; }
+    if (r > R + 1.5) { gl_FragColor = vec4(0.0); return; }
+    vec2 px = 1.0 / n_BackdropRect.zw;
+    vec2 center = n_BackdropCoord - d * px;
     float k = r / R;
     // A flat magnification, then a thin rim that bends the light back to the outside
     float rimK = smoothstep(0.78, 1.0, k);
     float m = mix(1.0 / u_zoom, 1.0, rimK * rimK);
-    vec2 q = u_point + d * m;
-    vec3 c;
+    vec2 dir = d / max(r, 1.0);
+    vec2 q = center + d * m * px;
     float ca = 0.5 + 3.0 * rimK;
-    c.r = snap(q + d / max(r, 1.0) * ca).r;
-    c.g = snap(q).g;
-    c.b = snap(q - d / max(r, 1.0) * ca).b;
-    float rim = smoothstep(0.86, 1.0, k);
-    c = mix(c, c * 0.8 + vec3(0.18, 0.22, 0.3), rim * 0.5);
-    float hl = pow(max(0.0, 1.0 - length(d / R - vec2(-0.35, -0.45)) * 2.2), 3.0);
-    c += vec3(hl) * 0.35;
+    vec3 c;
+    c.r = texture2D(n_backdrop, q + dir * ca * px).r;
+    c.g = texture2D(n_backdrop, q).g;
+    c.b = texture2D(n_backdrop, q - dir * ca * px).b;
+    // The rim is frosted: a lower mipmap of the backdrop is a cheap blur
+    vec3 frost = texture2D(n_backdrop, q, 3.0).rgb;
+    c = mix(c, frost * 0.8 + vec3(0.14, 0.16, 0.22), rimK * 0.7);
+    float hl = pow(max(0.0, 1.0 - length(d / R - vec2(-0.35, 0.45)) * 2.2), 3.0);
+    c += vec3(hl) * 0.3;
     float a = 1.0 - smoothstep(R - 1.5, R + 1.5, r);
     gl_FragColor = vec4(c * a, a);
 }`;

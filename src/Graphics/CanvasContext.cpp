@@ -299,6 +299,13 @@ CanvasContext::~CanvasContext()
         m_Handler->m_Context = nullptr;
     }
 
+#ifndef NIDIUM_METAL
+    if (m_BackdropTexture) {
+        NIDIUM_GL_CALL_MAIN(DeleteTextures(1, &m_BackdropTexture));
+        m_BackdropTexture = 0;
+    }
+#endif
+
     if (m_GLState) {
         m_GLState->destroy();
         m_GLState = NULL;
@@ -508,12 +515,102 @@ void CanvasContext::preComposeOn(Canvas2DContext *layer,
     this->updateMatrix(left * ratio, top * ratio, layerSize.width(),
                        layerSize.height(), layer->m_GLState, matrix);
 
+#ifndef NIDIUM_METAL
+    bool backdrop = this->bindBackdrop(left * ratio, top * ratio, width, height, layerSize,
+                                       matrix);
+#endif
+
     layer->drawTexture(this->getTextureID());
+
+#ifndef NIDIUM_METAL
+    if (backdrop) {
+        NIDIUM_GL_CALL_MAIN(ActiveTexture(GL_TEXTURE1));
+        NIDIUM_GL_CALL_MAIN(BindTexture(GL_TEXTURE_2D, 0));
+        NIDIUM_GL_CALL_MAIN(ActiveTexture(GL_TEXTURE0));
+    }
+#endif
 
     if (revertScissor) {
         NIDIUM_GL_CALL(layer->m_GLState->getNidiumGLContext(),
                        Disable(GL_SCISSOR_TEST));
     }
+}
+
+bool CanvasContext::bindBackdrop(float x, float y, int width, int height, SkISize layerSize,
+                                 const SkMatrix *matrix)
+{
+#ifdef NIDIUM_METAL
+    return false;
+#else
+    int32_t sampler = m_GLState ? m_GLState->m_GLObjects.uniforms.u_backdrop : -1;
+
+    if (sampler == -1) {
+        return false;
+    }
+
+    float ratio   = SystemInterface::GetInstance()->backingStorePixelRatio();
+    float margin  = (m_BackdropMargin > 0 ? m_BackdropMargin : 0.f) * ratio;
+    SkRect area   = SkRect::MakeXYWH(x, y, width, height);
+
+    if (matrix && !matrix->isIdentity()) {
+        area = matrix->mapRect(area);
+    }
+
+    /* Pixels of the window, from its top */
+    SkIRect copy = area.makeOutset(margin, margin).roundOut();
+
+    if (!copy.intersect(SkIRect::MakeSize(layerSize))) {
+        /* Out of the window : nothing under it */
+        return false;
+    }
+
+    /* OpenGL counts from the bottom */
+    int glX = copy.left(), glY = layerSize.height() - copy.bottom();
+    int w = copy.width(), h = copy.height();
+
+    /* Skia leaves sampler objects bound : they would override the parameters of the texture */
+    NIDIUM_GL_CALL_MAIN(ActiveTexture(GL_TEXTURE1));
+    NIDIUM_GL_CALL_MAIN(BindSampler(1, 0));
+
+    if (!m_BackdropTexture) {
+        NIDIUM_GL_CALL_MAIN(GenTextures(1, &m_BackdropTexture));
+    }
+
+    NIDIUM_GL_CALL_MAIN(BindTexture(GL_TEXTURE_2D, m_BackdropTexture));
+
+    if (w != m_BackdropWidth || h != m_BackdropHeight) {
+        NIDIUM_GL_CALL_MAIN(TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA,
+                                       GL_UNSIGNED_BYTE, nullptr));
+        m_BackdropWidth  = w;
+        m_BackdropHeight = h;
+    }
+
+    /* From what the framebuffer being composed has so far : what is under the canvas */
+    GLint fbo = 0;
+    NIDIUM_GL_CALL_MAIN(GetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &fbo));
+    NIDIUM_GL_CALL_MAIN(ReadBuffer(fbo == 0 ? GL_BACK : GL_COLOR_ATTACHMENT0));
+    NIDIUM_GL_CALL_MAIN(CopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, glX, glY, w, h));
+
+    /* The mipmaps make a cheap blur : texture2D(n_backdrop, uv, bias) */
+    NIDIUM_GL_CALL_MAIN(GenerateMipmap(GL_TEXTURE_2D));
+    NIDIUM_GL_CALL_MAIN(TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR));
+    NIDIUM_GL_CALL_MAIN(TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR));
+    NIDIUM_GL_CALL_MAIN(TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE));
+    NIDIUM_GL_CALL_MAIN(TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE));
+
+    /* The program is in use (setupShader()) */
+    NIDIUM_GL_CALL_MAIN(Uniform1i(sampler, 1));
+
+    if (m_GLState->m_GLObjects.uniforms.u_backdropRect != -1) {
+        NIDIUM_GL_CALL_MAIN(Uniform4f(m_GLState->m_GLObjects.uniforms.u_backdropRect,
+                                      static_cast<float>(glX), static_cast<float>(glY),
+                                      static_cast<float>(w), static_cast<float>(h)));
+    }
+
+    NIDIUM_GL_CALL_MAIN(ActiveTexture(GL_TEXTURE0));
+
+    return true;
+#endif
 }
 
 bool CanvasContext::validateCurrentFBO()

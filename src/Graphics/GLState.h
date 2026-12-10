@@ -91,6 +91,9 @@ public:
             int32_t u_padding;
             /* n_Transform : window -> canvas before its transformation */
             int32_t u_transform;
+            /* n_backdrop, n_BackdropRect : what the window shows under the canvas */
+            int32_t u_backdrop;
+            int32_t u_backdropRect;
         } uniforms;
     } m_GLObjects;
 

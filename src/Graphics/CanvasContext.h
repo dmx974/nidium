@@ -249,7 +249,28 @@ public:
 
     virtual JSObject *getJSInstance()=0;
 
+    /*
+        A program that reads n_backdrop gets what the window shows under the
+        canvas, |m_BackdropMargin| pixels (of the window) around it included
+        (OpenGL only)
+    */
+    float m_BackdropMargin = 16;
+
 protected:
+    /* The copy of the window under the canvas (bindBackdrop()) */
+    uint32_t m_BackdropTexture = 0;
+    int m_BackdropWidth        = 0;
+    int m_BackdropHeight       = 0;
+
+    /*
+        Copies what the framebuffer being composed shows under the canvas
+        (|x|, |y|, |width|, |height| in pixels of the device, before
+        |matrix|) in m_BackdropTexture, with mipmaps, bound on the unit 1.
+        False when the program doesn't read it.
+    */
+    bool bindBackdrop(float x, float y, int width, int height, SkISize layerSize,
+                      const SkMatrix *matrix);
+
     /* Hold the current matrix (model) sent to the Vertex shader */
     SkM44 m_Transform;
     CanvasHandler *m_Handler;

@@ -11,6 +11,7 @@
 
 #include "include/core/SkCanvas.h"
 #include <memory>
+#include <string>
 
 #include "Binding/JSCanvas2DContext.h"
 #include "Binding/JSImageData.h"
@@ -582,27 +583,10 @@ void Canvas2DContext::JS_lineTo(double x, double y)
     m_Skia->lineTo(x, y);
 }
 
-void Canvas2DContext::JS_fill()
-{
-    NIDIUM_LOG_2D_CALL();
-    m_Skia->fill();
-}
-
-void Canvas2DContext::JS_stroke()
-{
-    NIDIUM_LOG_2D_CALL();
-    m_Skia->stroke();
-}
 void Canvas2DContext::JS_closePath()
 {
     NIDIUM_LOG_2D_CALL();
     m_Skia->closePath();
-}
-
-void Canvas2DContext::JS_clip()
-{
-    NIDIUM_LOG_2D_CALL();
-    m_Skia->clip();
 }
 
 void Canvas2DContext::JS_rect(double x, double y, double width, double height)
@@ -1009,13 +993,6 @@ bool Canvas2DContext::JS_measureText(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool Canvas2DContext::JS_isPointInPath(double x, double y)
-{
-    NIDIUM_LOG_2D_CALL();
-
-    return m_Skia->SkPathContainsPoint(x, y);
-}
-
 /* TODO: return undefined if the path is invalid */
 bool Canvas2DContext::JS_getPathBounds(JSContext *cx, JS::CallArgs &args)
 {
@@ -1059,8 +1036,27 @@ bool Canvas2DContext::JS_attachFragmentShader(JSContext *cx, JS::CallArgs &args)
 
     NIDIUM_LOG_2D_CALL();
     JS::RootedString glsl(cx);
-    if (!ConvertArgs(cx, args, 1, &glsl)) {
+    JS::RootedObject options(cx);
+    if (!ConvertArgs(cx, args, 1, &glsl, &options)) {
         return false;
+    }
+
+    if (options) {
+        /* { backdropMargin } : how far around the canvas n_backdrop reaches */
+        JS::RootedValue margin(cx);
+        double value;
+
+        if (!JS_GetProperty(cx, options, "backdropMargin", &margin)) {
+            return false;
+        }
+
+        if (!margin.isUndefined()) {
+            if (!JS::ToNumber(cx, margin, &value)) {
+                return false;
+            }
+
+            m_BackdropMargin = static_cast<float>(value);
+        }
     }
 
     JSAutoByteString cglsl(cx, glsl);
@@ -1640,6 +1636,15 @@ static const char *getCoopFragmentShader()
         "uniform float n_Padding;\n"
         /* The window to the canvas before its transformation (scale, rotate...) */
         "uniform mat3 n_Transform;\n"
+        /*
+            What the window shows under the canvas (and around it), copied
+            just before the canvas is drawn ; n_BackdropRect is where, in
+            pixels of the window from its bottom left. n_BackdropCoord : the
+            coordinates of the current fragment in it.
+        */
+        "uniform sampler2D n_backdrop;\n"
+        "uniform vec4 n_BackdropRect;\n"
+        "vec2 n_BackdropCoord;\n"
         "varying vec2 n_TexCoord;\n"
         "vec4 _nm_gl_FragCoord;\n"
         "void user_redefined_main(void);\n"
@@ -1655,6 +1660,7 @@ static const char *getCoopFragmentShader()
         "    _nm_gl_FragCoord.y > n_Resolution.y) {\n"
         "     gl_FragColor = texture2D(n_texture, n_TexCoord.xy);\n"
         "} else {\n"
+        "    n_BackdropCoord = (gl_FragCoord.xy - n_BackdropRect.xy) / n_BackdropRect.zw;\n"
         "    user_redefined_main();\n"
         "}\n"
         "gl_FragColor = gl_FragColor * u_opacity;"
@@ -1790,8 +1796,17 @@ bool Canvas2DContext::useShaderLayer()
 uint32_t Canvas2DContext::attachShader(const char *string)
 {
 #ifdef NIDIUM_METAL
-    /* No OpenGL : the program is run by ANGLE, see Graphics::ShaderLayer */
-    if (!this->useShaderLayer() || !m_ShaderLayer->setShader(string)) {
+    /*
+        No OpenGL : the program is run by ANGLE, see Graphics::ShaderLayer.
+        The backdrop isn't given there yet : n_backdrop is declared (and left
+        unbound) so that the shaders that read it compile.
+    */
+    std::string source = std::string("uniform sampler2D n_backdrop;\n"
+                                     "#define n_BackdropRect vec4(0.0, 0.0, 1.0, 1.0)\n"
+                                     "#define n_BackdropCoord vec2(0.0)\n")
+                         + string;
+
+    if (!this->useShaderLayer() || !m_ShaderLayer->setShader(source.c_str())) {
         return 0;
     }
 
@@ -1828,6 +1843,13 @@ uint32_t Canvas2DContext::attachShader(const char *string)
 
         NIDIUM_GL_CALL_RET(iface, GetUniformLocation(program, Graphics::ShaderMappedName("n_Transform").c_str()),
                            m_GLState->m_GLObjects.uniforms.u_transform);
+
+        /* -1 when the shader doesn't read the backdrop : nothing is copied then */
+        NIDIUM_GL_CALL_RET(iface, GetUniformLocation(program, Graphics::ShaderMappedName("n_backdrop").c_str()),
+                           m_GLState->m_GLObjects.uniforms.u_backdrop);
+
+        NIDIUM_GL_CALL_RET(iface, GetUniformLocation(program, Graphics::ShaderMappedName("n_BackdropRect").c_str()),
+                           m_GLState->m_GLObjects.uniforms.u_backdropRect);
     }
 
     return program;
@@ -2056,10 +2078,10 @@ JSFunctionSpec *Canvas2DContext::ListMethods()
         CLASSMAPPER_FN_TYPED(Canvas2DContext, beginPath),
         CLASSMAPPER_FN_TYPED(Canvas2DContext, moveTo),
         CLASSMAPPER_FN_TYPED(Canvas2DContext, lineTo),
-        CLASSMAPPER_FN_TYPED(Canvas2DContext, fill),
-        CLASSMAPPER_FN_TYPED(Canvas2DContext, stroke),
+        CLASSMAPPER_FN(Canvas2DContext, fill, 0),
+        CLASSMAPPER_FN(Canvas2DContext, stroke, 0),
         CLASSMAPPER_FN_TYPED(Canvas2DContext, closePath),
-        CLASSMAPPER_FN_TYPED(Canvas2DContext, clip),
+        CLASSMAPPER_FN(Canvas2DContext, clip, 0),
         CLASSMAPPER_FN_TYPED(Canvas2DContext, arc),
         CLASSMAPPER_FN_TYPED(Canvas2DContext, arcTo),
         CLASSMAPPER_FN_TYPED(Canvas2DContext, rect),
@@ -2081,7 +2103,8 @@ JSFunctionSpec *Canvas2DContext::ListMethods()
         CLASSMAPPER_FN(Canvas2DContext, getImageData, 4),
         CLASSMAPPER_FN(Canvas2DContext, drawImage, 3),
         CLASSMAPPER_FN(Canvas2DContext, measureText, 1),
-        CLASSMAPPER_FN_TYPED(Canvas2DContext, isPointInPath),
+        CLASSMAPPER_FN(Canvas2DContext, isPointInPath, 2),
+        CLASSMAPPER_FN(Canvas2DContext, isPointInStroke, 2),
         CLASSMAPPER_FN(Canvas2DContext, getPathBounds, 0),
         CLASSMAPPER_FN(Canvas2DContext, attachFragmentShader, 1),
         CLASSMAPPER_FN_TYPED(Canvas2DContext, detachFragmentShader),
