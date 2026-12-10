@@ -82,7 +82,8 @@ Path::Path(const char *origin, bool allowAll, bool noFilter)
 
     // Local root check if we are still in nidium Chroot.
     if (localRoot && !allowAll
-        && !Path::InDir(m_Path, m_Scheme->GetBaseDir())) {
+        && !Path::InDir(m_Path, m_Scheme->GetBaseDir())
+        && !(SCHEME_MATCH(m_Scheme, "file") && Path::InAllowedDir(m_Path))) {
         this->invalidatePath();
         return;
     }
@@ -495,6 +496,59 @@ void Path::invalidatePath()
     m_Path = nullptr;
     m_Host = nullptr;
     m_Dir  = nullptr;
+}
+
+static std::vector<std::string> g_AllowedDirs;
+
+bool Path::AllowDir(const char *dir)
+{
+    if (!dir || !*dir) {
+        return false;
+    }
+
+    std::string full;
+
+    if (!Path::IsAbsolutePath(dir) && Path::GetCwd()) {
+        full = Path::GetCwd();
+    }
+    full += dir;
+
+    char *real = realpath(full.c_str(), nullptr);
+
+    if (!real) {
+        return false;
+    }
+
+    std::string allowed(real);
+    free(real);
+
+    /* "/a/app/" doesn't allow "/a/apple" */
+    if (allowed.empty() || allowed.back() != '/') {
+        allowed += '/';
+    }
+
+    if (std::find(g_AllowedDirs.begin(), g_AllowedDirs.end(), allowed) == g_AllowedDirs.end()) {
+        g_AllowedDirs.push_back(allowed);
+    }
+
+    return true;
+}
+
+bool Path::InAllowedDir(const char *path)
+{
+    if (!path) {
+        return false;
+    }
+
+    for (const std::string &dir : g_AllowedDirs) {
+        /* The directory itself, without its slash, too */
+        if (Path::InDir(path, dir.c_str())
+            || (strlen(path) + 1 == dir.size() && strncmp(path, dir.c_str(), strlen(path)) == 0)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 bool Path::InDir(const char *path, const char *root)

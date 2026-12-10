@@ -507,6 +507,9 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   application on `WM_NCACTIVATE`/`WM_NCPAINT`/`WM_SETTEXT`, which `WindowProc` (`WindowsUIInterface.cpp`) prevents.
   SDL limits the size of the window with the frame of its style (`WM_GETMINMAXINFO`): `removeFrameFromSizes()`.
 - Don't change the text of an element from a `paint()`: post it (`setTimeout`), what it asks is lost otherwise.
+- An application only reads and writes the files of its directory (`File`, `DB`, `require()`...), and the ones of
+  the directories its `<meta>` lists with `<access>../apps</access>` (one tag each, relative to the NML or absolute;
+  `Path::AllowDir()`, checked with `Path::InAllowedDir()` for the `file` scheme).
 - `<resizable>true</resizable>` in `<meta>` lets the user resize the window (the default is a fixed size). The root canvas
   follows, the layout is computed again and a frame is drawn at each step of the resize. Elements get a `resize` event; a
   canvas created by hand (WebGL) has to be resized by the app (`canvas.width = ...`, then `gl.viewport(0, 0, w, h)`).

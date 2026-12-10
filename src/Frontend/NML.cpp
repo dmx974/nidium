@@ -604,6 +604,17 @@ NML::nidium_xml_ret_t NML::loadMeta(rapidxml::xml_node<> &node)
         } else if (MetaTagIs(child, "radius")) {
             /* <radius>10</radius> : the corners of the window are rounded */
             m_Meta.cornerRadius = atoi(std::string(child->value(), child->value_size()).c_str());
+        } else if (MetaTagIs(child, "access")) {
+            /*
+                <access>../apps</access> : a directory the application can
+                use besides its own (relative to it, or absolute). One tag
+                per directory.
+            */
+            std::string dir(child->value(), child->value_size());
+
+            if (!Core::Path::AllowDir(dir.c_str())) {
+                ndm_logf(NDM_LOG_ERROR, "NML", "<access> : no directory %s", dir.c_str());
+            }
         } else if (MetaTagIs(child, "backdrop")) {
             /*
                 <backdrop>acrylic</backdrop> or "mica" : the transparent pixels

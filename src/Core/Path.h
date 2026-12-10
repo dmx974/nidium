@@ -193,6 +193,14 @@ public:
     static void Makedirs(const char *dirWithSlashes);
     static bool InDir(const char *dir, const char *root);
 
+    /*
+        A directory of the disk the application can use besides its own
+        (<access> in the <meta> of an NML) : |dir| is absolute, or relative
+        to the directory of the application. False if it doesn't exist.
+    */
+    static bool AllowDir(const char *dir);
+    static bool InAllowedDir(const char *path);
+
 private:
     void parse(const char *path);
     void invalidatePath();
