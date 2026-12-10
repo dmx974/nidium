@@ -146,11 +146,82 @@ const GLU = {
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         return t;
     },
+    /* WebGL 2: a target of half floats (linear light, no limit at white). Options:
+         depth: a depth buffer; depthTexture: and it can be read (t.depthTex, 24 bits)
+         samples: drawn with multisampling (into t.draw), then resolve(gl, t) copies it into the texture
+         mipmaps: linear mipmap filtering (generateMipmap after drawing) */
+    hdrTarget(gl, w, h, o) {
+        o = o || {};
+        const t = { w, h, tex: gl.createTexture(), fbo: gl.createFramebuffer(), hdr: true };
+        gl.bindTexture(gl.TEXTURE_2D, t.tex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, o.mipmaps ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.tex, 0);
+        if (o.depthTexture) {
+            t.depthTex = gl.createTexture();
+            gl.bindTexture(gl.TEXTURE_2D, t.depthTex);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, w, h, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, t.depthTex, 0);
+        } else if (o.depth && !o.samples) {
+            t.rb = gl.createRenderbuffer();
+            gl.bindRenderbuffer(gl.RENDERBUFFER, t.rb);
+            gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+            gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, t.rb);
+        }
+        GLU.check(gl, "hdr");
+        t.draw = t.fbo;
+        if (o.samples) {
+            // The multisampled buffers drawn into; resolve() copies them (color, and depth if it can be read)
+            const n = Math.min(o.samples, gl.getParameter(gl.MAX_SAMPLES) || 4);
+            t.draw = gl.createFramebuffer();
+            gl.bindFramebuffer(gl.FRAMEBUFFER, t.draw);
+            t.msColor = gl.createRenderbuffer();
+            gl.bindRenderbuffer(gl.RENDERBUFFER, t.msColor);
+            gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, gl.RGBA16F, w, h);
+            gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, t.msColor);
+            if (o.depth || o.depthTexture) {
+                t.msDepth = gl.createRenderbuffer();
+                gl.bindRenderbuffer(gl.RENDERBUFFER, t.msDepth);
+                gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, gl.DEPTH_COMPONENT24, w, h);
+                gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, t.msDepth);
+            }
+            t.samples = n;
+            GLU.check(gl, "hdr " + n + "x");
+        }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        return t;
+    },
+    // The multisampled buffers of an hdrTarget into its texture (and its depth texture)
+    resolve(gl, t) {
+        if (t.draw === t.fbo) return;
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, t.draw);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, t.fbo);
+        gl.blitFramebuffer(0, 0, t.w, t.h, 0, 0, t.w, t.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+        if (t.depthTex) gl.blitFramebuffer(0, 0, t.w, t.h, 0, 0, t.w, t.h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    },
+    check(gl, name) {
+        const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+        if (status != gl.FRAMEBUFFER_COMPLETE) console.log("[city] render target " + name + " incomplete: " + status);
+    },
     free(gl, t) {
         if (!t) return;
         gl.deleteTexture(t.tex);
         gl.deleteFramebuffer(t.fbo);
         if (t.rb) gl.deleteRenderbuffer(t.rb);
+        if (t.depthTex) gl.deleteTexture(t.depthTex);
+        if (t.draw && t.draw !== t.fbo) gl.deleteFramebuffer(t.draw);
+        if (t.msColor) gl.deleteRenderbuffer(t.msColor);
+        if (t.msDepth) gl.deleteRenderbuffer(t.msDepth);
     }
 };
 

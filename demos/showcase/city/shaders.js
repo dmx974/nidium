@@ -1,6 +1,7 @@
 /*
- * Neon Bay: the shaders of the scene (GLSL of WebGL 1). The lighting is LIGHT_GLSL (pbr.js); every surface
- * is lit in linear light, fogged, then tone mapped where it is drawn (alpha keeps the light over white).
+ * Neon Bay: the shaders of the scene (GLSL ES 1.00, run by WebGL 2 and 1). The lighting is LIGHT_GLSL (pbr.js);
+ * every surface is lit in linear light and fogged. With HDR defined (WebGL 2), finish() only exposes it and the
+ * composite tone maps; otherwise it's tone mapped where it is drawn (alpha keeps the light over white).
  */
 "use strict";
 
@@ -231,6 +232,16 @@ void main() {
         // Darker and dirtier at the bottom
         s.ao *= mix(0.6, 1.0, smoothstep(0.0, 6.0, v_world.y));
     }
+    if (u_rain > 0.01 && s.rough > 0.06) {
+        // Wet: the water in the pores darkens what it covers, and runs down the walls in streaks that shine;
+        // what faces the sky gets wetter
+        float up = max(ng.y, 0.0);
+        float wu = abs(ng.y) < 0.5 ? dot(v_world.xz, vec2(-ng.z, ng.x)) : v_world.x;
+        float run = smoothstep(0.5, 0.85, noise2(vec2(wu * 2.5, v_world.y * 0.25 + u_time * 0.08))) * (1.0 - up);
+        float w = u_rain * clamp(0.6 + 0.4 * up + 0.4 * run, 0.0, 1.0);
+        s.albedo *= 1.0 - 0.5 * w;
+        s.rough = mix(s.rough, 0.1, w * (0.45 + 0.55 * max(run, up)));
+    }
     s.f0 = mix(vec3(0.04), s.albedo, s.metal);
     vec3 c = shade(s, sunShadow(v_world, ng)) + emit;
     gl_FragColor = finish(fogged(c, v_world));
@@ -327,30 +338,38 @@ void main() {
     s.albedo *= 1.0 - 0.5 * wet;
     s.rough = mix(s.rough, mix(0.22, 0.03, puddle), wet);
     tn.xy *= 1.0 - wet * (0.5 + 0.5 * puddle);
-    // Rain drops on the puddles: rings
+    // Rain drops on the water: ripples where the splashes of rain.js are (rippleDrop()), a ring that grows and a
+    // second one behind it, stronger on the puddles
     if (u_rain > 0.01) {
-        // Two layers of drops at random places and times; the rings show on the water
         for (int k = 0; k < 2; k++) {
-            vec2 qq = q * 3.0 + float(k) * 17.3;
-            vec2 cell = floor(qq), f = fract(qq) - 0.5;
-            vec2 off = vec2(hash2(cell), hash2(cell + 7.7)) - 0.5;
-            f -= off * 0.5;
-            float ph = fract(u_time * 1.6 + hash2(cell + 3.3));
-            float ring = smoothstep(0.03, 0.0, abs(length(f) - ph * 0.3)) * (1.0 - ph) * u_rain * (0.3 + 0.7 * puddle);
-            tn.xy += normalize(f + 1e-4) * ring * 0.6;
+            vec2 cell = floor(q * 3.0 + float(k) * 17.3), at;
+            float ph = rippleDrop(cell, float(k), at);
+            vec2 f = (q - at) * 3.0;
+            float r = length(f), front = ph * 0.32;
+            float wave = smoothstep(0.035, 0.0, abs(r - front)) - 0.5 * smoothstep(0.03, 0.0, abs(r - front + 0.07)) * step(0.07, front);
+            float ring = wave * (1.0 - ph) * (1.0 - ph) * u_rain * (0.3 + 0.7 * puddle);
+            tn.xy += (f / max(r, 1e-3)) * ring * 0.7;
         }
     }
     s.n = normalize(vec3(tn.x, tn.z, tn.y));
     s.f0 = vec3(0.04);
     vec3 c = shade(s, sunShadow(v_world, vec3(0.0, 1.0, 0.0)));
-    // The mirrored scene: sharp on the puddles, blurred on the asphalt
+    // The mirrored scene: sharp on the puddles; on wet asphalt the lights stretch toward the eye in streaks
+    // (the roughness spreads a reflection more across the view than along it): a few taps along the screen's y
     vec2 suv = gl_FragCoord.xy / u_res + s.n.xz * 0.06;
     float nv = max(dot(vec3(0.0, 1.0, 0.0), s.v), 0.0);
     float fres = 0.04 + 0.96 * pow(1.0 - nv, 5.0);
-    float blur = s.rough * 7.0;
-    vec4 refl = texture2D(u_reflection, suv, blur);
+    float blur = s.rough * 4.0;
+    float spread = s.rough * 0.09 * wet;
+    vec4 refl = texture2D(u_reflection, suv, blur) * 0.3;
+    refl += (texture2D(u_reflection, suv + vec2(0.0, spread * 0.33), blur) + texture2D(u_reflection, suv - vec2(0.0, spread * 0.33), blur)) * 0.22;
+    refl += (texture2D(u_reflection, suv + vec2(0.0, spread), blur) + texture2D(u_reflection, suv - vec2(0.0, spread), blur)) * 0.13;
+#ifdef HDR
+    vec3 rl = refl.rgb / max(u_exposure, 0.1);
+#else
     // The reflection holds tone mapped colors: back to linear, roughly
     vec3 rl = pow(refl.rgb, vec3(2.2)) / max(u_exposure, 0.1) * (1.0 + refl.a * 8.0);
+#endif
     float k = fres * (1.0 - smoothstep(0.05, 0.6, s.rough)) * (0.3 + 0.7 * wet) * 1.2;
     c = mix(c, rl, clamp(k, 0.0, 1.0));
     c *= 1.0 - 0.8 * carShadow(q);
@@ -422,20 +441,39 @@ attribute vec2 a_pos;
 varying vec2 v_uv;
 void main() { v_uv = a_pos * 0.5 + 0.5; gl_Position = vec4(a_pos, 0.0, 1.0); }`;
 // What is brighter than white (in alpha), at a quarter of the size
+// The tone map of the composite (HDR: the scene is in exposed linear light)
+const TONEMAP = `
+vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+vec3 toneMap(vec3 c) { return pow(aces(c), vec3(1.0 / 2.2)); }
+`;
 SHADERS.brightFS = `
-precision mediump float;
+precision highp float;
 varying vec2 v_uv;
 uniform sampler2D u_tex;
 uniform vec2 u_texel;
+` + TONEMAP + `
 void main() {
     vec3 c = vec3(0.0);
     for (int i = 0; i < 4; i++) {
         vec2 o = vec2(mod(float(i), 2.0) - 0.5, floor(float(i) / 2.0) - 0.5) * u_texel * 2.0;
         vec4 s = texture2D(u_tex, v_uv + o);
+#ifdef HDR
+        // The same weights as WebGL 1 (below), from the light itself: what is over white blooms, with a knee
+        float l = dot(s.rgb, vec3(0.2126, 0.7152, 0.0722));
+        vec3 t = toneMap(s.rgb);
+        c += t * (clamp((l - 0.9) / 12.0, 0.0, 1.0) * 6.0 + smoothstep(0.85, 1.0, dot(t, vec3(0.333))) * 0.3);
+#else
         c += s.rgb * (s.a * 6.0 + smoothstep(0.85, 1.0, dot(s.rgb, vec3(0.333))) * 0.3);
+#endif
     }
     gl_FragColor = vec4(c * 0.25, 1.0);
 }`;
+// Adds a texture (the scattered light)
+SHADERS.addFS = `
+precision highp float;
+varying vec2 v_uv;
+uniform sampler2D u_tex;
+void main() { gl_FragColor = vec4(texture2D(u_tex, v_uv).rgb, 0.0); }`;
 SHADERS.blurFS = `
 precision mediump float;
 varying vec2 v_uv;
@@ -448,7 +486,7 @@ void main() {
     gl_FragColor = vec4(c, 1.0);
 }`;
 SHADERS.compositeFS = `
-precision mediump float;
+precision highp float;
 varying vec2 v_uv;
 uniform sampler2D u_scene;
 uniform sampler2D u_bloom;
@@ -456,6 +494,7 @@ uniform sampler2D u_bloomWide;
 uniform float u_blur;
 uniform float u_bloomGain;
 uniform float u_time;
+` + TONEMAP + `
 void main() {
     vec3 c = texture2D(u_scene, v_uv).rgb;
     if (u_blur > 0.001) {
@@ -465,6 +504,9 @@ void main() {
         for (int i = 1; i < 8; i++) s += texture2D(u_scene, v_uv - d * float(i) * k).rgb;
         c = s / 8.0;
     }
+#ifdef HDR
+    c = toneMap(c);
+#endif
     vec3 b = texture2D(u_bloom, v_uv).rgb + texture2D(u_bloomWide, v_uv).rgb * 0.8;
     c += b * u_bloomGain;
     // Lens: vignette, a little grain
@@ -473,4 +515,86 @@ void main() {
     float g = fract(sin(dot(v_uv * 1000.0 + u_time, vec2(12.9898, 78.233))) * 43758.5453);
     c += (g - 0.5) * 0.015;
     gl_FragColor = vec4(c, 1.0);
+}`;
+
+/* ------------------------------------------------------------------- Light scattered by the air (WebGL 2) */
+// Ray marched from the eye to what the pixel shows (the depth of the scene), at half size: at each step, the light
+// of the street lamps (cones toward the ground) and of the local lights (headlight beams, signs) that the fog and
+// the rain scatter toward the eye. Henyey-Greenstein phase (a little forward), no occlusion.
+SHADERS.volumeFS = HEAD + `
+varying vec2 v_uv;
+uniform sampler2D u_depth;
+uniform mat4 u_invViewProj;
+uniform float u_volume;             // density over the one of the fog
+const int STEPS = 28;
+float phaseHG(float c) { const float g = 0.35; return (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c, 1.5); }
+// A lamp of the lattice (lampAt() of LIGHT_GLSL): a cone of light under it
+vec3 lampFog(vec3 p, vec3 lamp, vec3 rd) {
+    vec3 d = lamp - p;
+    float d2 = dot(d, d);
+    vec3 l = d * inversesqrt(d2);
+    float cone = smoothstep(0.35, 0.75, l.y) + 0.08;
+    return vec3(1.0, 0.62, 0.32) * 110.0 * cone / (d2 + 0.6) * phaseHG(dot(rd, -l));
+}
+vec3 lampsFog(vec3 p, vec3 rd) {
+    float P = u_city.x, R = u_city.y, S = u_city.z, X = u_city.w;
+    vec3 c = vec3(0.0);
+    float ix = floor(p.x / P + 0.5) * P;
+    float jz = floor(p.z / 30.0 + 0.5) * 30.0;
+    if (abs(ix) <= X && p.z < R + S && p.z > -u_rows - R - S) {
+        for (int k = -1; k <= 1; k++) {
+            float z = jz + float(k) * 30.0;
+            if (abs(z - floor(z / P + 0.5) * P) < R + S + 1.0 || z > -1.0 || z < -u_rows) continue;
+            c += lampFog(p, vec3(ix - (R - 0.6), 6.0, z), rd) + lampFog(p, vec3(ix + (R - 0.6), 6.0, z), rd);
+        }
+    }
+    float jzr = floor(p.z / P + 0.5) * P;
+    float ixl = floor(p.x / 30.0 + 0.5) * 30.0;
+    if (jzr <= 0.5 && jzr >= -u_rows - 0.5 && abs(p.x) < X + R + S) {
+        for (int k = -1; k <= 1; k++) {
+            float x = ixl + float(k) * 30.0;
+            if (abs(x - floor(x / P + 0.5) * P) < R + S + 1.0 || abs(x) > X) continue;
+            c += lampFog(p, vec3(x, 6.0, jzr - (R - 0.6)), rd) + lampFog(p, vec3(x, 6.0, jzr + (R - 0.6)), rd);
+        }
+    }
+    return c * u_night;
+}
+vec3 listFog(vec3 p, vec3 rd) {
+    vec3 c = vec3(0.0);
+    for (int i = 0; i < ${MAX_LIGHTS}; i++) {
+        if (float(i) >= u_lightCount) break;
+        float k = u_lightDir[i].w;
+        // The glows of the nearest lamps are in the list for the analytic fog: lampsFog() has them all
+        if (k <= 0.0 || u_lightPos[i].w < 0.1) continue;
+        vec3 d = u_lightPos[i].xyz - p;
+        float d2 = dot(d, d), r2 = u_lightPos[i].w * u_lightPos[i].w;
+        if (d2 > r2) continue;
+        vec3 l = d * inversesqrt(d2);
+        float spot = 1.0 - smoothstep(r2 * 0.3, r2, d2);
+        if (u_lightCol[i].w > -1.5) spot *= smoothstep(u_lightCol[i].w - 0.04, u_lightCol[i].w + 0.1, dot(-l, u_lightDir[i].xyz));
+        c += u_lightCol[i].rgb * k * spot / (d2 + 0.3) * phaseHG(dot(rd, -l));
+    }
+    return c;
+}
+void main() {
+    float depth = texture2D(u_depth, v_uv).r;
+    vec4 w = u_invViewProj * vec4(v_uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+    vec3 end = w.xyz / w.w;
+    vec3 rd = end - u_eye;
+    float T = min(length(rd), 110.0);
+    rd = normalize(rd);
+    // Denser steps near the eye (t = T x^2), started at a random offset per pixel (blurred after)
+    float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + u_time * 7.31);
+    vec3 c = vec3(0.0);
+    float sigma = u_fogDensity * 0.03 * u_volume;
+    for (int i = 0; i < STEPS; i++) {
+        float x = (float(i) + j) / float(STEPS);
+        float t = T * x * x, dt = T * 2.0 * x / float(STEPS);
+        vec3 p = u_eye + rd * t;
+        if (p.y < -0.2) break;
+        // The rain and the mist are uneven: slow drifting patches
+        float dens = 0.6 + 0.8 * noise2(p.xz * 0.12 + vec2(u_time * 0.25, u_time * 0.07) + p.y * 0.2);
+        c += (lampsFog(p, rd) + listFog(p, rd)) * dens * dt;
+    }
+    gl_FragColor = vec4(c * sigma * u_exposure, 1.0);
 }`;

@@ -1,9 +1,14 @@
 /*
  * Neon Bay: draws a frame.
- *   1. the sun's shadow map (a 4096 square around the car, depth packed in RGBA: WebGL 1 has no depth texture)
- *   2. the scene mirrored by the ground, for the wet roads (1024 x 512, with mipmaps for the rough parts)
- *   3. the scene: sky (HDRI), ground, buildings and palms, cars (glTF, PBR), sea, glass
- *   4. bloom (two sizes) from what is over white, then the composite (motion blur, vignette, grain)
+ *   1. the sun's shadow map (a 4096 square around the car, depth packed in RGBA)
+ *   2. the scene mirrored by the ground, for the wet roads (1024 x 512, with mipmaps for the rough parts), rain included
+ *   3. the scene: sky (HDRI), ground, buildings and palms, cars (glTF, PBR), sea, glass, rain
+ *   4. at night or in the rain, the light of the headlights and lamps scattered by the air (ray marched, half size)
+ *   5. bloom (two sizes) from what is over white, then the composite (tone mapping, motion blur, vignette, grain)
+ *
+ * WebGL 2 (the default): the scene is drawn in half floats with 4x multisampling, in linear light; the composite
+ * tone maps it. The shaders stay GLSL ES 1.00 (WebGL 2 runs them), compiled with HDR defined. WebGL 1 (--webgl1, or
+ * without WebGL 2): 8 bits targets, each shader tone maps what it draws and keeps the light over white in alpha.
  */
 "use strict";
 
@@ -19,22 +24,33 @@ class Renderer {
         this.canvas.left = 0;
         this.canvas.top = 0;
         parent.add(this.canvas);
-        const gl = this.gl = this.canvas.getContext("webgl");
+        let gl = process.argv.indexOf("--webgl1") == -1 ? this.canvas.getContext("webgl2", { antialias: false }) : null;
+        if (gl && !gl.getExtension("EXT_color_buffer_float")) { console.log("[city] no EXT_color_buffer_float: WebGL 1"); gl = null; }
+        this.gl2 = !!gl;
+        if (!gl) gl = this.canvas.getContext("webgl");
+        this.gl = gl;
+        console.log("[city] " + (this.gl2 ? "WebGL 2: HDR scene, 4x MSAA" : "WebGL 1"));
 
         const t0 = Date.now();
+        // HDR: the shaders give linear light (finish() of LIGHT_GLSL), the composite tone maps
+        const D = this.gl2 ? "#define HDR 1\n" : "";
+        const P = (vs, fs, name) => GLU.program(gl, D + vs, D + fs, name);
+        this.defines = D;
         this.progs = {
-            sky: GLU.program(gl, SHADERS.skyVS, SHADERS.skyFS, "sky"),
-            mesh: GLU.program(gl, SHADERS.meshVS, SHADERS.meshFS, "mesh"),
-            ground: GLU.program(gl, SHADERS.groundVS, SHADERS.groundFS, "ground"),
-            sea: GLU.program(gl, SHADERS.seaVS, SHADERS.seaFS, "sea"),
-            pbr: GLU.program(gl, PBR_VS, PBR_FS, "pbr"),
-            shadow: GLU.program(gl, SHADERS.shadowVS, SHADERS.shadowFS, "shadow"),
-            detail: GLU.program(gl, SHADERS.detailVS, SHADERS.meshFS, "detail"),
-            detailShadow: GLU.program(gl, SHADERS.detailShadowVS, SHADERS.shadowFS, "detail shadow"),
-            bright: GLU.program(gl, SHADERS.quadVS, SHADERS.brightFS, "bright"),
-            blur: GLU.program(gl, SHADERS.quadVS, SHADERS.blurFS, "blur"),
-            composite: GLU.program(gl, SHADERS.quadVS, SHADERS.compositeFS, "composite")
+            sky: P(SHADERS.skyVS, SHADERS.skyFS, "sky"),
+            mesh: P(SHADERS.meshVS, SHADERS.meshFS, "mesh"),
+            ground: P(SHADERS.groundVS, SHADERS.groundFS, "ground"),
+            sea: P(SHADERS.seaVS, SHADERS.seaFS, "sea"),
+            pbr: P(PBR_VS, PBR_FS, "pbr"),
+            shadow: P(SHADERS.shadowVS, SHADERS.shadowFS, "shadow"),
+            detail: P(SHADERS.detailVS, SHADERS.meshFS, "detail"),
+            detailShadow: P(SHADERS.detailShadowVS, SHADERS.shadowFS, "detail shadow"),
+            bright: P(SHADERS.quadVS, SHADERS.brightFS, "bright"),
+            blur: P(SHADERS.quadVS, SHADERS.blurFS, "blur"),
+            composite: P(SHADERS.quadVS, SHADERS.compositeFS, "composite"),
+            add: P(SHADERS.quadVS, SHADERS.addFS, "add")
         };
+        if (this.gl2) this.progs.volume = P(SHADERS.quadVS, SHADERS.volumeFS, "volume");
         console.log("[city] shaders compiled in " + (Date.now() - t0) + " ms");
         this.quad = GLU.buffer(gl, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]));
 
@@ -53,8 +69,10 @@ class Renderer {
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
 
         // The details of the facades, drawn by instancing (without the extension, the walls stay flat)
-        const inst = gl.getExtension("ANGLE_instanced_arrays");
-        if (inst) { Details.build(); this.details = new DetailRenderer(gl, inst); this.rain = new RainRenderer(gl, inst); }
+        // (WebGL 2 has it in its core: the same two functions under the names of the extension)
+        const inst = this.gl2 ? { vertexAttribDivisorANGLE: (l, d) => gl.vertexAttribDivisor(l, d),
+            drawArraysInstancedANGLE: (m, f, c, n) => gl.drawArraysInstanced(m, f, c, n) } : gl.getExtension("ANGLE_instanced_arrays");
+        if (inst) { Details.build(); this.details = new DetailRenderer(gl, inst); this.rain = new RainRenderer(gl, inst, D); }
         else console.log("[city] no ANGLE_instanced_arrays: flat facades");
         this.detailStats = { main: 0, mirror: 0, shadow: 0 };
         // Reused by every frame (no allocation in the loop)
@@ -83,9 +101,12 @@ class Renderer {
         this.shadowMap = GLU.target(gl, 4096, 4096, true);
         gl.bindTexture(gl.TEXTURE_2D, this.shadowMap.tex);
         Environment.params(gl, gl.NEAREST, gl.CLAMP_TO_EDGE, gl.CLAMP_TO_EDGE);
-        this.reflection = GLU.target(gl, 1024, 512, true);
-        gl.bindTexture(gl.TEXTURE_2D, this.reflection.tex);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+        if (this.gl2) this.reflection = GLU.hdrTarget(gl, 1024, 512, { depth: true, mipmaps: true });
+        else {
+            this.reflection = GLU.target(gl, 1024, 512, true);
+            gl.bindTexture(gl.TEXTURE_2D, this.reflection.tex);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+        }
         this.resize(w, h);
     }
 
@@ -121,13 +142,20 @@ class Renderer {
         const vp = gl.getParameter(gl.VIEWPORT);
         this.w = w; this.h = h;
         this.rw = vp[2] || w; this.rh = vp[3] || h;
-        for (const t of [this.scene, this.bloomA, this.bloomB, this.bloomC, this.bloomD]) GLU.free(gl, t);
-        this.scene = GLU.target(gl, this.rw, this.rh, true);
+        for (const t of [this.scene, this.bloomA, this.bloomB, this.bloomC, this.bloomD, this.volA, this.volB]) GLU.free(gl, t);
         const bw = Math.max(1, Math.round(this.rw / 4)), bh = Math.max(1, Math.round(this.rh / 4));
-        this.bloomA = GLU.target(gl, bw, bh, false);
-        this.bloomB = GLU.target(gl, bw, bh, false);
-        this.bloomC = GLU.target(gl, Math.max(1, bw >> 2), Math.max(1, bh >> 2), false);
-        this.bloomD = GLU.target(gl, Math.max(1, bw >> 2), Math.max(1, bh >> 2), false);
+        const T = this.gl2 ? (w, h) => GLU.hdrTarget(gl, w, h) : (w, h) => GLU.target(gl, w, h, false);
+        this.scene = this.gl2 ? GLU.hdrTarget(gl, this.rw, this.rh, { depthTexture: true, samples: 4 }) : GLU.target(gl, this.rw, this.rh, true);
+        this.bloomA = T(bw, bh);
+        this.bloomB = T(bw, bh);
+        this.bloomC = T(Math.max(1, bw >> 2), Math.max(1, bh >> 2));
+        this.bloomD = T(Math.max(1, bw >> 2), Math.max(1, bh >> 2));
+        if (this.gl2) {
+            // The scattered light: half the size of the scene
+            const vw = Math.max(1, Math.round(this.rw / 2)), vh = Math.max(1, Math.round(this.rh / 2));
+            this.volA = T(vw, vh);
+            this.volB = T(vw, vh);
+        }
     }
 
     // Uniforms of LIGHT_GLSL; the environment on units 8 to 12, the shadow map on 13
@@ -145,6 +173,7 @@ class Renderer {
         if (u.u_exposure) gl.uniform1f(u.u_exposure, env.exposure);
         if (u.u_fogDensity) gl.uniform1f(u.u_fogDensity, env.fogDensity);
         if (u.u_lightCount) gl.uniform1f(u.u_lightCount, env.lightCount);
+        if (u.u_scatter) gl.uniform1f(u.u_scatter, this.gl2 && env.volumeOn ? 0 : 1);
         if (u.u_rows) gl.uniform1f(u.u_rows, CITY.ROWS * CITY.PITCH);
         if (u.u_city) gl.uniform4f(u.u_city, CITY.PITCH, CITY.ROAD, CITY.SIDEWALK, CITY.COLS * CITY.PITCH);
         if (u.u_lightPos) { gl.uniform4fv(u.u_lightPos, env.lightPos); gl.uniform4fv(u.u_lightCol, env.lightCol); gl.uniform4fv(u.u_lightDir, env.lightDir); }
@@ -287,6 +316,43 @@ class Renderer {
         this.drawModels(p, env.models, mirrored ? "mirror" : "opaque");
     }
 
+    // The headlights and lamps in the fog and the rain: ray marched at half size over the depth of the scene,
+    // blurred, then added to the scene
+    volume(env) {
+        const gl = this.gl, P = this.progs, V = P.volume, A = this.volA, B = this.volB;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, A.fbo);
+        gl.viewport(0, 0, A.w, A.h);
+        this.common(V, env);
+        gl.uniformMatrix4fv(V.u.u_invViewProj, false, env.invViewProj);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, this.scene.depthTex);
+        gl.uniform1i(V.u.u_depth, 0);
+        gl.uniform1f(V.u.u_volume, env.volume);
+        this.quadPass(V);
+        // Blurred twice (it's noisy: few steps, jittered)
+        gl.useProgram(P.blur.p);
+        gl.uniform1i(P.blur.u.u_tex, 0);
+        for (let pass = 0; pass < 2; pass++) {
+            gl.bindFramebuffer(gl.FRAMEBUFFER, B.fbo);
+            gl.uniform2f(P.blur.u.u_step, 1 / A.w, 0);
+            gl.bindTexture(gl.TEXTURE_2D, A.tex);
+            this.quadPass(P.blur);
+            gl.bindFramebuffer(gl.FRAMEBUFFER, A.fbo);
+            gl.uniform2f(P.blur.u.u_step, 0, 1 / A.h);
+            gl.bindTexture(gl.TEXTURE_2D, B.tex);
+            this.quadPass(P.blur);
+        }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.scene.fbo);
+        gl.viewport(0, 0, this.rw, this.rh);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE);
+        gl.useProgram(P.add.p);
+        gl.uniform1i(P.add.u.u_tex, 0);
+        gl.bindTexture(gl.TEXTURE_2D, A.tex);
+        this.quadPass(P.add);
+        gl.disable(gl.BLEND);
+    }
+
     /* env: lighting (see main.js), viewProj, invViewProj, eye, models [{model, world}], objects [{mesh, model}] */
     frame(env, objects) {
         const gl = this.gl, P = this.progs;
@@ -336,11 +402,14 @@ class Renderer {
         this.quadPass(P.sky);
         gl.enable(gl.DEPTH_TEST);
         this.drawCity(env, mirror, eyeM, objects, true);
+        // The rain falls in the puddles too: the drops around the eye, seen by the mirrored eye
+        if (this.rain) this.rain.draw(this, env, env.rain, env.camVel, env.wind, mirror, true);
+        gl.depthMask(true);
         gl.bindTexture(gl.TEXTURE_2D, this.reflection.tex);
         gl.generateMipmap(gl.TEXTURE_2D);
 
-        // 3. The scene
-        gl.bindFramebuffer(gl.FRAMEBUFFER, this.scene.fbo);
+        // 3. The scene (multisampled in WebGL 2)
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.scene.draw || this.scene.fbo);
         gl.viewport(0, 0, this.rw, this.rh);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         gl.disable(gl.DEPTH_TEST);
@@ -381,10 +450,15 @@ class Renderer {
         this.common(P.pbr, env);
         this.drawModels(P.pbr, env.models, "blend");
         // The rain, over everything but in front of what hides it
-        if (this.rain) this.rain.draw(this, env, env.rain, env.camVel, env.wind);
+        if (this.rain) this.rain.draw(this, env, env.rain, env.camVel, env.wind, env.viewProj, false);
         gl.disable(gl.BLEND);
         gl.depthMask(true);
         gl.disable(gl.DEPTH_TEST);
+        if (this.gl2) {
+            GLU.resolve(gl, this.scene);
+            // 4. The light scattered by the air, added to the scene
+            if (env.volumeOn) this.volume(env);
+        }
 
         // 4. Bloom: a quarter of the size, then a sixteenth for the wide halo
         const A = this.bloomA, B = this.bloomB, C = this.bloomC, D = this.bloomD;

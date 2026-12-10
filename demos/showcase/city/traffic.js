@@ -166,7 +166,7 @@ class Traffic {
                     const j = -rel * 1.3;
                     player.vx += nx * j; player.vz += nz * j;
                     player.r *= 0.6;
-                    hardest = Math.max(hardest, j * VEHICLE.mass);
+                    if (j * VEHICLE.mass > hardest) { hardest = j * VEHICLE.mass; this.hitCar = c; }
                 }
                 c.stunned = 2.5; c.v *= 0.3;
             }

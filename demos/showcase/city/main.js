@@ -3,8 +3,15 @@
  *
  * Arguments: --time=<hour> (start time, 18 by default), --hold (the time doesn't pass),
  * --timescale=<seconds per game hour> (20 by default), --rain, --camera=<0 chase, 1 side, 2 front>, --drive (no autopilot),
- * --stunt (a scripted run, logged).
- * Keys: WASD or arrows to drive, space for the hand brake, P autopilot, T one hour later, R rain, C camera.
+ * --stunt (a scripted run, logged), --log-events, --webgl1 (the WebGL 1 renderer), --no-volume (no light scattered by the air).
+ * Keys: WASD or arrows to drive, space for the hand brake, B horn, P autopilot, T one hour later, R rain, C camera.
+ *
+ * Events for the sound (Neon.on(name, fn)), besides Neon.audio and the ones of the car (Neon.player.on()):
+ *   "rain"   {intensity 0..1, target 0|1}               the rain starts or stops (target), and at each tenth on the way
+ *   "horn"   {on, source: "player"|"traffic", id, x, y, z, duration}   on: true then false (duration: seconds, traffic)
+ *   "crash"  {intensity 0..1, x, y, z, traffic: bool, id}   the car hits something hard enough (a wall, a car)
+ *   "siren"  {on, id, kind: "police", x, y, z}             a police car of the traffic turns its siren on or off
+ * Each car of Neon.audio.traffic also has siren and horn (bool).
  */
 "use strict";
 
@@ -13,7 +20,16 @@ const arg = (name, def) => {
     return a ? parseFloat(a.split("=")[1]) : def;
 };
 const flag = (name) => process.argv.indexOf("--" + name) != -1;
-const Neon = {};
+const Neon = {
+    listeners: {},
+    on(name, fn) { (this.listeners[name] = this.listeners[name] || []).push(fn); },
+    emit(name, e) {
+        if (Neon.logEvents) console.log("[city] event " + name + " " + JSON.stringify(e));
+        const l = this.listeners[name];
+        if (l) for (let i = 0; i < l.length; i++) l[i](e);
+    },
+    logEvents: process.argv.indexOf("--log-events") != -1     // prints each event
+};
 const ss = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 window.addEventListener("ready", () => {
@@ -58,11 +74,105 @@ window.addEventListener("ready", () => {
     window.on("keydown", (e) => {
         if (DRIVE[e.keyCode]) { keys[DRIVE[e.keyCode]] = true; state.autopilot = false; }
         if (e.keyCode == 84) state.hour = (state.hour + 1) % 24;
-        if (e.keyCode == 82) state.rainTarget = 1 - state.rainTarget;
+        if (e.keyCode == 82) { state.rainTarget = 1 - state.rainTarget; Neon.emit("rain", { intensity: state.rain, target: state.rainTarget }); }
+        if (e.keyCode == 66 && !horn.on) { horn.on = true; hornEvent(true); }
         if (e.keyCode == 67) state.camera = (state.camera + 1) % 3;
         if (e.keyCode == 80) { state.autopilot = !state.autopilot; if (state.autopilot) pilot.k = 0; }
     });
-    window.on("keyup", (e) => { if (DRIVE[e.keyCode]) keys[DRIVE[e.keyCode]] = false; });
+    window.on("keyup", (e) => {
+        if (DRIVE[e.keyCode]) keys[DRIVE[e.keyCode]] = false;
+        if (e.keyCode == 66 && horn.on) { horn.on = false; hornEvent(false); }
+    });
+    // The horn of the car (B)
+    const horn = { on: false };
+    const hornEvent = (on) => Neon.emit("horn", { on, source: "player", id: -1, x: player.x, y: player.y + 0.6, z: player.z, duration: 0 });
+    // A crash: a collision of the car hard enough to be heard as one
+    player.on("collision", (e) => {
+        if (e.intensity < 0.15) return;
+        Neon.emit("crash", { intensity: e.intensity, x: e.x, y: e.y, z: e.z, traffic: !!e.traffic, id: e.id === undefined ? -1 : e.id });
+    });
+
+    // The horns of the traffic: a car hit by the player, or stopped behind it in the middle of a block (nothing
+    // else stops a car there), honks
+    const honk = (c, duration, t) => {
+        c.horn = t + duration; c.nextHonk = t + 4 + Math.random() * 3;
+        Neon.emit("horn", { on: true, source: "traffic", id: c.id, x: c.x, y: 0.6, z: c.z, duration });
+    };
+    const midBlock = (x, z) => {
+        const P = CITY.PITCH, m = CITY.ROAD + CITY.SIDEWALK + 8;
+        return Math.abs(x - Math.round(x / P) * P) > m && Math.abs(z - Math.round(z / P) * P) > m;
+    };
+    function horns(t) {
+        for (let i = 0; i < traffic.cars.length; i++) {
+            const c = traffic.cars[i];
+            if (c.horn && t > c.horn) { c.horn = 0; Neon.emit("horn", { on: false, source: "traffic", id: c.id, x: c.x, y: 0.6, z: c.z, duration: 0 }); }
+            if (c.horn || (c.nextHonk && t < c.nextHonk)) continue;
+            const dx = player.x - c.x, dz = player.z - c.z, d = Math.hypot(dx, dz);
+            if (d > 12) { c.behind = 0; continue; }
+            // Hit: a long angry one, a moment after
+            if (c.stunned > 2.2 && !c.hitHonk) { c.hitHonk = true; c.horn = 0; c.nextHonk = 0; honk(c, 1.1, t + 0.4); continue; }
+            if (c.stunned <= 0) c.hitHonk = false;
+            const behind = c.v < 0.3 && Math.abs(player.v) < 0.5 && (dx * c.fx + dz * c.fz) > d * 0.85 && midBlock(player.x, player.z);
+            c.behind = behind ? (c.behind || t) : 0;
+            if (behind && t - c.behind > 3) honk(c, 0.45, t);
+        }
+    }
+
+    // The police: now and then a car of the traffic near the player turns its lights and its siren on for 40 s
+    // (--siren: from the start). Its light bar: two boxes on its roof, lit in turn (city meshes, emissive)
+    const police = { car: null, until: 0, next: flag("siren") ? 4 : 30 + Math.random() * 30, first: flag("siren"), objects: [] };
+    {
+        const box = (x0, x1, r, g, b, style) => {
+            const v = [], y0 = 0, y1 = 0.09, z0 = -0.12, z1 = 0.12;
+            const quad = (a, b2, c, d, n) => { for (const p of [a, b2, c, a, c, d]) v.push(p[0], p[1], p[2], n[0], n[1], n[2], r, g, b, style); };
+            quad([x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1], [0, 1, 0]);
+            quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [0, 0, 1]);
+            quad([x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0], [0, 0, -1]);
+            quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [-1, 0, 0]);
+            quad([x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1], [1, 0, 0]);
+            return new Float32Array(v);
+        };
+        R.addMesh("barRedOn", box(-0.36, -0.02, 9, 0.3, 0.3, -1));
+        R.addMesh("barRedOff", box(-0.36, -0.02, 0.08, 0.01, 0.01, 0));
+        R.addMesh("barBlueOn", box(0.02, 0.36, 0.3, 0.8, 9, -1));
+        R.addMesh("barBlueOff", box(0.02, 0.36, 0.01, 0.02, 0.1, 0));
+        police.red = { mesh: null, model: new Float32Array(16) };
+        police.blue = { mesh: null, model: police.red.model };
+        police.paint = [0.02, 0.025, 0.05];
+    }
+    // Red then blue, each a double flash
+    const flash = (t, k) => { const f = (t * 1.6 + k * 0.5) % 1; return f < 0.14 || (f > 0.22 && f < 0.36) ? 1 : 0; };
+    function policeUpdate(t) {
+        const p = police;
+        if (p.car && (t > p.until || traffic.cars.indexOf(p.car) < 0)) {
+            const c = p.car;
+            c.siren = false; p.car = null; p.next = t + 50 + Math.random() * 40;
+            Neon.emit("siren", { on: false, id: c.id, kind: "police", x: c.x, y: 1.2, z: c.z });
+        }
+        if (!p.car && t > p.next) {
+            let best = null, bd = 1e9;
+            for (let i = 0; i < traffic.cars.length; i++) {
+                const c = traffic.cars[i], d = Math.hypot(c.x - player.x, c.z - player.z);
+                // Ahead of the player: it will be seen
+                const ahead = (c.x - player.x) * Math.sin(player.yaw) + (c.z - player.z) * Math.cos(player.yaw) > d * 0.5;
+                if ((ahead || p.first) && d > (p.first ? 10 : 35) && d < (p.first ? 45 : 160) && d < bd) { best = c; bd = d; }
+            }
+            if (best) {
+                p.car = best; best.siren = true; p.until = t + 40; p.first = false;
+                console.log("[city] siren: car " + best.id + " at " + bd.toFixed(0) + " m");
+                Neon.emit("siren", { on: true, id: best.id, kind: "police", x: best.x, y: 1.2, z: best.z });
+            } else p.next = t + (p.first ? 0.5 : 5);
+        }
+        p.objects.length = 0;
+        if (p.car) {
+            const c = p.car, m = c.matrix();
+            for (let i = 0; i < 16; i++) p.red.model[i] = m[i];
+            p.red.model[13] += 1.2;
+            p.red.mesh = R.meshes[flash(t, 0) ? "barRedOn" : "barRedOff"];
+            p.blue.mesh = R.meshes[flash(t, 1) ? "barBlueOn" : "barBlueOff"];
+            p.objects.push(p.red, p.blue);
+        }
+    }
     // The input of the car: one object, filled again each frame
     const input = { steer: 0, throttle: 0, brake: 0, handbrake: false, reverse: false };
     function manual() {
@@ -101,7 +211,7 @@ window.addEventListener("ready", () => {
         models: [], cars: new Float32Array(24 * 4), carCount: 0,
         lightPos: null, lightCol: null, lightDir: null, lightCount: 0
     };
-    const UP = [0, 1, 0], NO_OBJECTS = [];
+    const UP = [0, 1, 0], noVolume = flag("no-volume");
     function lighting(hour) {
         let i = 0;
         while (i < KEY_HOURS.length - 2 && hour >= KEY_HOURS[i + 1]) i++;
@@ -213,7 +323,7 @@ window.addEventListener("ready", () => {
             for (let s = -0.62; s < 1; s += 1.24) {
                 // body * (s, 0.75, 2.15)
                 addLight(body[0] * s + body[4] * 0.75 + body[8] * 2.15 + body[12], body[1] * s + body[5] * 0.75 + body[9] * 2.15 + body[13],
-                    body[2] * s + body[6] * 0.75 + body[10] * 2.15 + body[14], 60, 260 * on, 270 * on, 300 * on, 0.84, f0, -0.1, f1, 0.5);
+                    body[2] * s + body[6] * 0.75 + body[10] * 2.15 + body[14], 60, 260 * on, 270 * on, 300 * on, 0.84, f0, -0.1, f1, 0.3);
             }
             addLight(body[4] * 0.8 - body[8] * 2.2 + body[12], body[5] * 0.8 - body[9] * 2.2 + body[13], body[6] * 0.8 - body[10] * 2.2 + body[14],
                 8, 6 * on, 0.2 * on, 0.1 * on, -2, 0, -1, 0, 0.4);
@@ -234,6 +344,12 @@ window.addEventListener("ready", () => {
                 const c = nearCars[i];
                 addLight(c.x + c.fx * 2.3, 0.75, c.z + c.fz * 2.3, 55, 420 * on, 430 * on, 460 * on, 0.8, c.fx, -0.1, c.fz, 0.35);
                 nearCars[i] = null;
+            }
+            // The light bar of the police car: red and blue in turn, on the street and in the fog
+            if (police.car && Math.hypot(police.car.x - e[0], police.car.z - e[2]) < 150) {
+                const c = police.car, k = 0.3 + 0.7 * env.night;
+                if (flash(env.time, 0)) addLight(c.x - c.fz * 0.2, 1.35, c.z + c.fx * 0.2, 24, 140 * k, 5 * k, 5 * k, -2, 0, -1, 0, 0.5);
+                if (flash(env.time, 1)) addLight(c.x + c.fz * 0.2, 1.35, c.z - c.fx * 0.2, 24, 6 * k, 24 * k, 190 * k, -2, 0, -1, 0, 0.5);
             }
             // The 6 lamps nearest to the eye
             const P = CITY.PITCH, Rd = CITY.ROAD;
@@ -267,7 +383,7 @@ window.addEventListener("ready", () => {
         env.lightPos = lights.pos; env.lightCol = lights.col; env.lightDir = lights.dir; env.lightCount = lights.n;
     }
 
-    let lastHit = 0;
+    let lastHit = 0, rainTenth = Math.round(state.rain * 10);
     const camFwd = [0, 1], prevEye = [0, 0, 0];
     const hudState = { player, traffic, hour: 0, rain: 0, autopilot: false, t: 0 };
     const playerEntry = { model: car.model, world: null, overrides: null, lights: 1 };
@@ -311,6 +427,9 @@ window.addEventListener("ready", () => {
         }
         if (!state.hold) state.hour = (state.hour + dt / state.scale) % 24;
         state.rain += (state.rainTarget - state.rain) * Math.min(1, dt * 0.8);
+        // Each tenth of the way, then the end
+        const tenth = Math.abs(state.rain - state.rainTarget) < 0.005 ? Math.round(state.rain * 10) : Math.floor(state.rain * 10 + (state.rainTarget > state.rain ? 0 : 0.999));
+        if (tenth != rainTenth) { rainTenth = tenth; Neon.emit("rain", { intensity: Math.round(state.rain * 100) / 100, target: state.rainTarget }); }
 
         if (state.autopilot && !stunt && pilot.track() > 12) {
             const i = Math.max(-CITY.COLS, Math.min(CITY.COLS, Math.round(player.x / CITY.PITCH)));
@@ -331,8 +450,10 @@ window.addEventListener("ready", () => {
         const hit = traffic.collide(player);
         if (hit > 0 && t - lastHit > 0.15) {
             lastHit = t;
-            player.emit("collision", { impulse: hit, speed: hit / VEHICLE.mass, intensity: Math.min(1, hit / 25000), x: player.x, y: player.y + 0.5, z: player.z, traffic: true });
+            player.emit("collision", { impulse: hit, speed: hit / VEHICLE.mass, intensity: Math.min(1, hit / 25000), x: player.x, y: player.y + 0.5, z: player.z, traffic: true, id: traffic.hitCar ? traffic.hitCar.id : -1 });
         }
+        horns(t);
+        policeUpdate(t);
         camera(dt);
         audioState(dt);
 
@@ -345,6 +466,9 @@ window.addEventListener("ready", () => {
         env.wind = 1.2 + 1.0 * Math.sin(t * 0.21) + 0.4 * Math.sin(t * 1.3);
         env.exposure = 1.0 + 1.0 * env.night;
         env.fogDensity = 0.0012 + 0.003 * state.rain + 0.0015 * env.night;
+        // WebGL 2: the light of the lamps and headlights scattered by the air, ray marched (more in the rain)
+        env.volumeOn = !noVolume && (env.night > 0.05 || state.rain > 0.05);
+        env.volume = 4 - 1.6 * state.rain;
         // The fog: lit by the sky by day, by the city at night (more with the rain)
         const n = env.night, r = state.rain;
         // By day the fog follows the light of the sky (warmer at sunset), at night the city lights it
@@ -388,6 +512,7 @@ window.addEventListener("ready", () => {
             // One entry per car, kept on it
             const m = c.entry || (c.entry = { model: trafficCar.model, world: null, overrides: null, lights: 1, paint: c.paint, visible: true, reflect: true, shadow: true });
             m.world = p.world; m.overrides = p.overrides; m.lights = c.braking ? 2 : 1; m.visible = visible; m.reflect = dist < 70; m.shadow = shadow;
+            m.paint = c.siren ? police.paint : c.paint;
             env.models.push(m);
             if (env.carCount < 24) {
                 const o = env.carCount++ * 4;
@@ -398,13 +523,13 @@ window.addEventListener("ready", () => {
             const c = traffic.cars[i];
             if (Math.hypot(c.x - player.x, c.z - player.z) > 150) continue;
             const a = c.sound || (c.sound = { id: c.id, x: 0, y: 0.6, z: 0, vx: 0, vy: 0, vz: 0 });
-            a.x = c.x; a.z = c.z; a.vx = c.fx * c.v; a.vz = c.fz * c.v;
+            a.x = c.x; a.z = c.z; a.vx = c.fx * c.v; a.vz = c.fz * c.v; a.siren = !!c.siren; a.horn = !!c.horn;
             audio.traffic.push(a);
         }
         gatherLights(env, player.matrix());
         hudState.hour = state.hour; hudState.rain = state.rain; hudState.autopilot = state.autopilot; hudState.t = t;
         hud.update(dt, hudState);
-        R.frame(env, NO_OBJECTS);
+        R.frame(env, police.objects);
     }
     requestAnimationFrame(loop);
 });

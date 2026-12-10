@@ -200,6 +200,6 @@ class CityHUD {
         const car = s.player;
         const district = car.z > -25 ? "SEAFRONT" : Math.hypot(car.x, car.z + 270) < 200 ? "DOWNTOWN" : car.x < 0 ? "WEST HILLS" : "EAST DOCKS";
         P.text(district, w - 18, 54, 13, HUD_COL.text, "right");
-        P.text("WASD drive  P auto  R rain  T time  C cam  H hud", 18, 78, 10, HUD_COL.dim);
+        P.text("WASD drive  B horn  P auto  R rain  T time  C cam  H hud", 18, 78, 10, HUD_COL.dim);
     }
 }

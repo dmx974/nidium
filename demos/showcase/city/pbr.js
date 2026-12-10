@@ -24,6 +24,7 @@ uniform vec4 u_lightPos[${MAX_LIGHTS}];    // xyz, range
 uniform vec4 u_lightCol[${MAX_LIGHTS}];    // rgb intensity, cos of the spot cone (-2: point light)
 uniform vec4 u_lightDir[${MAX_LIGHTS}];    // spot direction, fog scattering factor
 uniform float u_lightCount;
+uniform float u_scatter;            // 1: the analytic in-scattering; 0: the volume pass of WebGL 2 does it
 uniform sampler2D u_shadow;         // depth of the sun's view, packed in RGBA
 uniform mat4 u_shadowMat;
 uniform float u_shadowOn;
@@ -33,6 +34,16 @@ float noise2(vec2 p) {
     vec2 i = floor(p), f = fract(p);
     vec2 u = f * f * (3.0 - 2.0 * f);
     return mix(mix(hash2(i), hash2(i + vec2(1.0, 0.0)), u.x), mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+// The drops of rain that hit the ground: one per cycle in each cell of a third of a meter (layer k: 0 or 1, a grid
+// shifted by 17.3 cells), somewhere new at each cycle. The ground draws its ripple, the rain its splash: both
+// call this. Returns the phase of the cycle (0: the impact), center: where it fell (x, z)
+float rippleDrop(vec2 cell, float k, out vec2 center) {
+    float t = u_time * 1.6 + hash2(cell + 3.3 + k * 5.1);
+    float n = floor(t);
+    vec2 off = vec2(hash2(cell + n * 0.731), hash2(cell + 7.7 + n * 0.519)) - 0.5;
+    center = (cell + 0.5 + off * 0.5 - k * 17.3) / 3.0;
+    return t - n;
 }
 
 float D_GGX(float nh, float a) { float a2 = a * a; float d = nh * nh * (a2 - 1.0) + 1.0; return a2 / (PI * d * d + 1e-7); }
@@ -156,7 +167,7 @@ vec3 inScatter(vec3 p) {
         }
         c += u_lightCol[i].rgb * integral * k * spot;
     }
-    return c * u_fogDensity * 0.03;
+    return c * u_fogDensity * 0.03 * u_scatter;
 }
 vec3 fogged(vec3 c, vec3 p) {
     float dist = length(p - u_eye);
@@ -167,12 +178,17 @@ vec3 fogged(vec3 c, vec3 p) {
     return mix(c, fogCol, f) + inScatter(p);
 }
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+#ifdef HDR
+// Exposed linear light, tone mapped by the composite (a half float stops at 65504)
+vec4 finish(vec3 c) { return vec4(clamp(c * u_exposure, 0.0, 30000.0), 0.0); }
+#else
 // Tone mapped color, and in alpha how far over white it goes (the bloom reads it)
 vec4 finish(vec3 c) {
     c *= u_exposure;
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
     return vec4(pow(aces(c), vec3(1.0 / 2.2)), clamp((l - 0.9) / 12.0, 0.0, 1.0));
 }
+#endif
 vec3 shade(Surface s, float shadow) {
     vec3 c = directLight(s, u_sunDir, u_sunCol) * shadow;
     float nv = max(dot(s.n, s.v), 1e-4);
