@@ -6,6 +6,7 @@
     </meta>
     <assets>
         <script src="hud.js"></script>
+        <script src="gl3d.js"></script>
         <script src="air.js"></script>
     </assets>
     <layout></layout>

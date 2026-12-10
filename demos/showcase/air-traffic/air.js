@@ -128,11 +128,66 @@ function build() {
     P.term = panel(root, m, top + 260, lw, 290, "TERMINAL AREA", "RWY 27L / 27R");
     P.alerts = panel(root, m, top + 560, lw, bottom - top - 560, "CONFLICT ALERTS", "5 NM / 1000 FT");
     const cx = m + lw + gap, cw = W - m - rw - gap - cx;
-    P.radar = panel(root, cx, top, cw, bottom - top, "RADAR  120 KM", "SSR MODE S");
+    const rh = Math.floor((bottom - top) * 0.6);
+    P.radar = panel(root, cx, top, cw, rh, "RADAR  120 KM", "SSR MODE S");
+    const ay = top + rh + gap, ah = bottom - ay;
+    P.air3 = panel(root, cx, ay, cw, ah, "AIRSPACE  3D", "ALT x6");
+    P.v3 = new GL3.View(root, cx + 4, ay + 30, cw - 8, ah - 34);
+    P.g3 = panel(root, cx + 4, ay + 30, cw - 8, ah - 34);
     P.strips = panel(root, W - m - rw, top, rw, 480, "FLIGHT STRIPS", "DRAG TO REORDER");
     P.stats = panel(root, W - m - rw, top + 490, rw, bottom - top - 490, "TRAFFIC", "LIVE");
     P.fx = panel(root, 0, 0, W, H);
     P.fx.canvas.pointerEvents = false;
+}
+
+/* ---- the 3D airspace : a terrain, a stick from the ground to each aircraft at its altitude, the sweep on the ground */
+const TH = (x, y) => { const d = Math.hypot(x, y), k = Math.max(0, (d - 22) / 100); return 1100 * k * k * (0.55 + 0.45 * Math.sin(x * 0.09 + 1.3) * Math.cos(y * 0.07 - 0.4) + 0.25 * Math.sin(x * 0.23 + y * 0.19)); };
+const VS = 0.000028, HS = 1 / 125;
+const W3 = (x, y, alt) => [x * HS, alt * VS, -y * HS];
+let T3 = null, tmesh = null, lmesh = null, camA = 0.5;
+const b3 = { L: null, P: null, T: null };
+function buildTerrain() {
+    const N = 40, S = 124, T = new GL3.Batch(N * N * 6), L = new GL3.Batch(N * N * 4);
+    const col = (h, a) => { const t = Math.min(1, h / 900); return [0.03 + 0.5 * t, 0.2 + 0.35 * t, 0.3 - 0.1 * t, a]; };
+    for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+        const x0 = -S + 2 * S * i / N, x1 = -S + 2 * S * (i + 1) / N, y0 = -S + 2 * S * j / N, y1 = -S + 2 * S * (j + 1) / N;
+        const h00 = TH(x0, y0), h10 = TH(x1, y0), h11 = TH(x1, y1), h01 = TH(x0, y1), sh = 0.8 + 0.4 * ((h10 - h00) - (h01 - h00)) / 200;
+        const p = (x, y, h) => W3(x, y, h);
+        const c = (h) => { const q = col(h, 0.5); return [q[0] * sh, q[1] * sh, q[2] * sh, q[3]]; };
+        T.tri(p(x0, y0, h00), p(x1, y0, h10), p(x1, y1, h11), c(h00), c(h10), c(h11));
+        T.tri(p(x0, y0, h00), p(x1, y1, h11), p(x0, y1, h01), c(h00), c(h11), c(h01));
+        const lc = [0.1, 0.55, 0.7, 0.35];
+        L.line(p(x0, y0, h00), p(x1, y0, h10), lc); L.line(p(x0, y0, h00), p(x0, y1, h01), lc);
+    }
+    return [T, L];
+}
+function drawAir3(now, dt) {
+    const v = P.v3, ctx = P.g3.ctx;
+    if (!T3) { const [T, L] = buildTerrain(); T3 = true; v.begin(0, 0, 0, 1); tmesh = v.upload(T); lmesh = v.upload(L); b3.L = new GL3.Batch(2400); b3.P = new GL3.Batch(1200); b3.T = new GL3.Batch(600); }
+    camA += dt * 0.07;
+    const D = 2.3, eye = [Math.sin(camA) * D, 0.8, Math.cos(camA) * D];
+    const vp = GL3.mat.mul(GL3.mat.perspective(0.62, v.w / v.h, 0.2, 14), GL3.mat.lookAt(eye, [0, 0.12, 0], [0, 1, 0]));
+    v.begin(0.01, 0.03, 0.045, 1); v.setVP(vp);
+    v.drawStatic(tmesh, "tris", false); v.drawStatic(lmesh, "lines", true);
+    const L = b3.L, Pn = b3.P, T = b3.T; L.clear(); Pn.clear(); T.clear();
+    /* range rings and the sweep, on the ground */
+    for (let k = 1; k <= 4; k++) { let prev = null; for (let q = 0; q <= 48; q++) { const a = q / 48 * 6.2832, p = W3(Math.sin(a) * 30 * k, Math.cos(a) * 30 * k, TH(Math.sin(a) * 30 * k, Math.cos(a) * 30 * k) + 5); if (prev) L.line(prev, p, [0.3, 0.9, 1, 0.3]); prev = p; } }
+    for (let i = 0; i < 12; i++) { const a0 = state.sweep - i * 0.06, a1 = a0 - 0.06, g = [0.2, 1, 0.6, 0.28 * (1 - i / 12)], q = (a, r) => W3(Math.sin(a) * r, Math.cos(a) * r, 8); T.tri(q(0, 0), q(a0, 124), q(a1, 124), g, g, g); }
+    /* the runways */
+    for (const rw of RW) L.line(W3(-3, rw.y, 12), W3(4, rw.y, 12), [1, 1, 1, 0.9]);
+    /* the aircraft */
+    const hot = new Set(); for (const c of conflicts.values()) { hot.add(c.a.id); hot.add(c.b.id); }
+    for (const a of acs) {
+        if (a.parked || a.landed) continue;
+        const gnd = TH(a.x, a.y), top = W3(a.x, a.y, a.alt + gnd + 40), foot = W3(a.x, a.y, gnd), c = hot.has(a.id) ? [1, 0.25, 0.25, 1] : a.id === state.sel ? [1, 1, 1, 1] : a.kind === 0 ? [0.31, 0.89, 1, 0.8] : a.kind === 1 ? [0.27, 0.94, 0.55, 0.9] : [1, 0.69, 0.23, 0.9];
+        L.line(foot, top, [c[0], c[1], c[2], 0.15], c);
+        Pn.point(top, c, hot.has(a.id) ? 9 : 5); Pn.point(foot, [c[0], c[1], c[2], 0.5], 3);
+    }
+    v.draw(T, "tris", true); v.draw(L, "lines", true); v.draw(Pn, "points", true);
+    ctx.clearRect(0, 0, P.g3.w, P.g3.h);
+    let nl = 0; for (const a of acs) { if (!hot.has(a.id) && a.id !== state.sel) continue; if (a.id !== state.sel && ++nl > 5) break; if (a.parked || a.landed) continue; const sp = GL3.project(vp, W3(a.x, a.y, a.alt + TH(a.x, a.y) + 40), v.w, v.h); if (sp[2] > 0) text(ctx, a.call + "  FL" + Math.round(a.alt / 30.48 / 10), sp[0] + 8, sp[1] - 8, 10, hot.has(a.id) ? C.red : C.cyan); }
+    text(ctx, "SWEEP  " + pad(Math.round(state.sweep / rad) % 360, 3), 14, P.g3.h - 17, 10, C.dim);
+    text(ctx, "VERTICAL SCALE x6   RINGS 30 KM", P.g3.w - 14, P.g3.h - 17, 10, C.dim, "right");
 }
 
 /* ---- messages flying across the room : a conflict goes from the radar to the alert panel, the clearance back */
@@ -391,7 +446,7 @@ window.addEventListener("ready", () => {
         if (nowMs - detT > 250) { detT = nowMs; detect(now); }
         if (nowMs - barT > 500) { barT = nowMs; state.bars.shift(); const mv = movements - evBase; evBase = movements; state.bars.push(clamp(0.2 + mv * 0.25 + 0.12 * Math.abs(Math.sin(now * 0.7)), 0, 1)); }
         drawBg(P.bg, state.streams); drawTop(P.top); drawWeather(P.wx, now); drawTerminal(P.term, now); drawAlerts(P.alerts, now);
-        drawRadar(P.radar, now); drawStrips(P.strips, now); drawStats(P.stats, now); drawFx(P.fx, now);
+        drawRadar(P.radar, now); frame(P.air3); drawAir3(now, dt); drawStrips(P.strips, now); drawStats(P.stats, now); drawFx(P.fx, now);
     };
     requestAnimationFrame(loop);
 });

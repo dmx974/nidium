@@ -20,3 +20,7 @@ bin\nidium.exe demos\showcase\air-traffic\index.nml
 ## Notes
 
 - One `requestAnimationFrame()` loop redraws the 9 canvases. Measured with `NIDIUM_FRAME_TIMING=1`: 166 fps (the refresh rate), about 3.5 ms of JS and 1.9 ms of flush per frame.
+
+## 3D view
+
+Each room has one WebGL element, drawn with `gl3d.js` (a small shared helper: matrices, a batch of colored points, lines and triangles, one program) until the common 3D library lands. cyber-ops: an orbiting globe with the attack arcs as great-circle arches, impact rings and the HQ beam. air-traffic: a terrain of the airspace with a stick from the ground to each aircraft at its altitude (conflicts in red, labeled) and the radar sweep on the ground. grid-ops: the network extruded, a tower per node (height = MW), the lines as arcs colored by load with pulses along the flow.

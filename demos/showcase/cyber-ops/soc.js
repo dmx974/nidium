@@ -71,21 +71,15 @@ function build() {
     P.feed = panel(root, m, top + 170, lw, bottom - top - 170, "THREAT FEED", "LIVE");
     const cx = m + lw + gap, cw = W - m - rw - gap - cx;
     P.map = panel(root, cx, top, cw, 430, "GLOBAL ATTACK MAP", "21 SENSORS");
-    P.water = panel(root, cx, top + 440, cw, 170, "PACKET WATERFALL", "PORTS / TIME");
+    P.globe = new GL3.View(root, cx + 4, top + 30, cw - 8, 430 - 34);
+    P.gfx = panel(root, cx + 4, top + 30, cw - 8, 430 - 34);
+    P.water = panel(root, cx, top + 440, cw, 170, "PACKET WATERFALL", "");
     P.chain = panel(root, cx, top + 620, cw, bottom - top - 620, "KILL CHAIN", "INCIDENT 2291");
     P.graph = panel(root, W - m - rw, top, rw, 430, "HOST GRAPH", "44 HOSTS");
     P.inc = panel(root, W - m - rw, top + 440, rw, 190, "INCIDENT RESPONSE", "");
     P.sens = panel(root, W - m - rw, top + 640, rw, bottom - top - 640, "SENSOR GRID", "");
     makeGraph(rw - 20, 430 - 40);
-    /* the land, as dots, baked once */
-    const mw = cw - 24, mh = 430 - 46, s = Math.min(mw / 360, mh / 138);
-    M = { s, ox: 12 + (mw - 360 * s) / 2, oy: 38 + (mh - 138 * s) / 2 };
-    land = new Canvas(cw, 430);
-    const lc = land.getContext("2d");
-    for (let py = 0; py < 138 * s; py += 5) for (let px = 0; px < 360 * s; px += 5) {
-        const lon = px / s - 180, lat = 80 - py / s;
-        if (window.LAND.some((p) => inPoly(lon, lat, p))) { lc.fillStyle = "rgba(79,227,255," + (0.2 + 0.25 * hash(px * 0.05 + py * 0.11)) + ")"; lc.fillRect(M.ox + px, M.oy + py, 1.8, 1.8); }
-    }
+    makeLand();
 }
 function inPoly(x, y, poly) {
     let inside = false;
@@ -137,32 +131,105 @@ function drawFeed(p, now) {
     });
 }
 
+/* ---- the 3D globe */
+const D2R = Math.PI / 180;
+const sph = (lon, lat) => [Math.cos(lat * D2R) * Math.sin(lon * D2R), Math.sin(lat * D2R), Math.cos(lat * D2R) * Math.cos(lon * D2R)];
+let LAND_PTS = [];
+function makeLand() {
+    LAND_PTS = [];
+    for (let lat = -78; lat <= 80; lat += 2.4) { const step = 2.4 / Math.max(0.15, Math.cos(lat * D2R)); for (let lon = -180; lon < 180; lon += step) if (window.LAND.some((q) => inPoly(lon, lat, q))) LAND_PTS.push(sph(lon, lat)); }
+}
+const TYPE_RGB = [[1, 0.69, 0.23], [1, 0.25, 0.25], [0.78, 0.57, 1], [0.31, 0.89, 1], [0.27, 0.94, 0.55]];
+const norm3 = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+const slerp = (a, b, u) => { const d = clamp(a[0] * b[0] + a[1] * b[1] + a[2] * b[2], -1, 1), om = Math.acos(d), so = Math.sin(om) || 1, x = Math.sin((1 - u) * om) / so, y = Math.sin(u * om) / so; return [a[0] * x + b[0] * y, a[1] * x + b[1] * y, a[2] * x + b[2] * y]; };
+const bat = { pts: null, lines: null, tris: null };
+let yaw = 0, camVP = null;
+function drawGlobe(now, dt) {
+    const v = P.globe, ctx = P.gfx.ctx;
+    if (!bat.pts) { bat.pts = new GL3.Batch(9000); bat.lines = new GL3.Batch(9000); bat.tris = new GL3.Batch(2000); }
+    const breach = st.phase > 8 && st.phase < 32;
+    const target = breach ? 0.05 : now * 0.12;
+    if (breach) yaw += (target - yaw) * Math.min(1, dt * 1.2); else { const d = ((target - yaw) % 6.2832 + 9.4248) % 6.2832 - 3.1416; yaw += d * Math.min(1, dt * 1.2); }
+    const tilt = 0.42, D = 4.3;
+    const eye = [Math.sin(yaw) * Math.cos(tilt) * D, Math.sin(tilt) * D, Math.cos(yaw) * Math.cos(tilt) * D];
+    const c = norm3(eye);
+    const proj = GL3.mat.perspective(0.62, v.w / v.h, 0.5, 10), vm = GL3.mat.lookAt(eye, [0, 0, 0], [0, 1, 0]);
+    camVP = GL3.mat.mul(proj, vm);
+    v.begin(0.012, 0.045, 0.065, 1); v.setVP(camVP);
+    const vis = (p) => { const d = p[0] * c[0] + p[1] * c[1] + p[2] * c[2]; return d > 0 || (p[0] * p[0] + p[1] * p[1] + p[2] * p[2] - d * d) > 1; };
+    /* camera facing basis */
+    const rt = norm3([c[2], 0, -c[0]]), up = [c[1] * rt[2] - c[2] * rt[1], c[2] * rt[0] - c[0] * rt[2], c[0] * rt[1] - c[1] * rt[0]];
+    const ring = (r) => (a) => [(rt[0] * Math.cos(a) + up[0] * Math.sin(a)) * r, (rt[1] * Math.cos(a) + up[1] * Math.sin(a)) * r, (rt[2] * Math.cos(a) + up[2] * Math.sin(a)) * r];
+    /* the body : a disc facing the camera, then the halo */
+    const T = bat.tris; T.clear();
+    const R1 = ring(0.992), R2 = ring(1.0), R3 = ring(1.16);
+    for (let i = 0; i < 64; i++) { const a = i / 64 * 6.2832, b = (i + 1) / 64 * 6.2832; T.tri([0, 0, 0], R1(a), R1(b), [0.02, 0.1, 0.14, 1], [0.03, 0.16, 0.22, 1], [0.03, 0.16, 0.22, 1]); }
+    v.draw(T, "tris", false);
+    T.clear();
+    for (let i = 0; i < 64; i++) { const a = i / 64 * 6.2832, b = (i + 1) / 64 * 6.2832, p = R2(a), q = R2(b), pp = R3(a), qq = R3(b), In = [0.1, 0.55, 0.75, 0.5], Out = [0, 0, 0, 0]; T.tri(p, q, pp, In, In, Out); T.tri(q, qq, pp, In, Out, Out); }
+    v.draw(T, "tris", true);
+    /* the graticule */
+    const L = bat.lines; L.clear();
+    const gc = [0.1, 0.4, 0.55, 0.32];
+    for (let lon = -180; lon < 180; lon += 20) { let prev = null; for (let lat = -80; lat <= 80; lat += 5) { const p = sph(lon, lat); if (prev && vis(p) && vis(prev)) L.line(prev, p, gc); prev = p; } }
+    for (let lat = -60; lat <= 60; lat += 20) { let prev = null; for (let lon = -180; lon <= 180; lon += 5) { const p = sph(lon, lat); if (prev && vis(p) && vis(prev)) L.line(prev, p, gc); prev = p; } }
+    v.draw(L, "lines", true);
+    /* the land, a few points twinkling */
+    const Pn = bat.pts; Pn.clear();
+    for (let i = 0; i < LAND_PTS.length; i++) {
+        const p = LAND_PTS[i], d = p[0] * c[0] + p[1] * c[1] + p[2] * c[2];
+        if (d < 0.02) continue;
+        const tw = 0.7 + 0.3 * Math.sin(now * 2 + i * 1.7), a = (0.25 + 0.55 * d) * tw;
+        Pn.point(p, [0.2, 0.75, 0.95, a], 2.4 + d * 1.6);
+    }
+    const hq = sph(HQ[1], HQ[2]);
+    for (const ct of CITIES) { const p = sph(ct[1], ct[2]); if (vis(p) && (p[0] * c[0] + p[1] * c[1] + p[2] * c[2]) > 0) Pn.point([p[0] * 1.005, p[1] * 1.005, p[2] * 1.005], [1, 0.85, 0.4, 0.9], 4); }
+    /* the arcs, with their trail and head */
+    L.clear();
+    for (const a of st.arcs) {
+        const k = (now - a.t0) / a.dur; if (k >= 1) continue;
+        const e = k * k * (3 - 2 * k), A = sph(a.a[1], a.a[2]), B = sph(a.b[1], a.b[2]), ang = Math.acos(clamp(A[0] * B[0] + A[1] * B[1] + A[2] * B[2], -1, 1)), h = 0.08 + 0.3 * ang / Math.PI, col = TYPE_RGB[a.type];
+        let prev = null;
+        for (let q = 0; q <= 40; q++) {
+            const u = e * q / 40, p = slerp(A, B, u), r = 1.005 + h * Math.sin(u * Math.PI), P3 = [p[0] * r, p[1] * r, p[2] * r];
+            if (prev && vis(P3) && vis(prev)) { const al = 0.15 + 0.7 * q / 40; L.line(prev, P3, [col[0], col[1], col[2], al]); }
+            if (q === 40 && vis(P3)) { Pn.point(P3, [col[0], col[1], col[2], 0.7], 16); Pn.point(P3, [1, 1, 1, 1], 6); }
+            prev = P3;
+        }
+        /* the full path, very faint */
+        prev = null;
+        for (let q = 0; q <= 24; q++) { const u = q / 24, p = slerp(A, B, u), r = 1.005 + h * Math.sin(u * Math.PI), P3 = [p[0] * r, p[1] * r, p[2] * r]; if (prev && vis(P3) && vis(prev)) L.line(prev, P3, [col[0], col[1], col[2], 0.07]); prev = P3; }
+    }
+    /* impacts : rings on the ground, and a beam for the breach */
+    for (const im of st.impacts) {
+        const a = (now - im.t) / (im.big ? 1.4 : 0.9), col = im.rgb || [1, 1, 1], p = im.p; if (!p) continue;
+        const t1 = norm3([-p[2], 0, p[0]]), t2 = [p[1] * t1[2] - p[2] * t1[1], p[2] * t1[0] - p[0] * t1[2], p[0] * t1[1] - p[1] * t1[0]], rr = 0.01 + a * (im.big ? 0.22 : 0.09);
+        for (let q = 0; q < 28; q++) { const th = q / 28 * 6.2832, pt = norm3([p[0] + (t1[0] * Math.cos(th) + t2[0] * Math.sin(th)) * rr, p[1] + (t1[1] * Math.cos(th) + t2[1] * Math.sin(th)) * rr, p[2] + (t1[2] * Math.cos(th) + t2[2] * Math.sin(th)) * rr]); if (vis(pt)) Pn.point([pt[0] * 1.004, pt[1] * 1.004, pt[2] * 1.004], [col[0], col[1], col[2], 1 - a], 3.5); }
+        if (im.big && vis(p)) L.line([p[0], p[1], p[2]], [p[0] * (1 + 0.5 * (1 - a)), p[1] * (1 + 0.5 * (1 - a)), p[2] * (1 + 0.5 * (1 - a))], [1, 0.3, 0.3, 1 - a]);
+    }
+    /* the HQ : a beam and pulses */
+    const ph = (now * 0.7) % 1;
+    L.line(hq, [hq[0] * 1.35, hq[1] * 1.35, hq[2] * 1.35], [1, 0.7, 0.2, 0.9], [1, 0.7, 0.2, 0]);
+    { const t1 = norm3([-hq[2], 0, hq[0]]), t2 = [hq[1] * t1[2] - hq[2] * t1[1], hq[2] * t1[0] - hq[0] * t1[2], hq[0] * t1[1] - hq[1] * t1[0]]; for (let q = 0; q < 32; q++) { const th = q / 32 * 6.2832, rr = 0.02 + ph * 0.12, pt = norm3([hq[0] + (t1[0] * Math.cos(th) + t2[0] * Math.sin(th)) * rr, hq[1] + (t1[1] * Math.cos(th) + t2[1] * Math.sin(th)) * rr, hq[2] + (t1[2] * Math.cos(th) + t2[2] * Math.sin(th)) * rr]); if (vis(pt)) Pn.point([pt[0] * 1.004, pt[1] * 1.004, pt[2] * 1.004], [1, 0.7, 0.2, 1 - ph], 3.5); } }
+    v.draw(L, "lines", true); v.draw(Pn, "points", true);
+    /* the labels */
+    ctx.clearRect(0, 0, P.gfx.w, P.gfx.h);
+    const sp = GL3.project(camVP, [hq[0] * 1.36, hq[1] * 1.36, hq[2] * 1.36], v.w, v.h);
+    if (sp[2] > 0 && vis(hq)) { text(ctx, "HQ  LONDON", sp[0] + 8, sp[1], 11, C.amber); }
+    TYPES.forEach((t, i) => { ctx.fillStyle = t.col; ctx.fillRect(14 + i * 100, P.gfx.h - 22, 8, 8); text(ctx, t.n, 28 + i * 100, P.gfx.h - 17, 10, C.dim); });
+    text(ctx, "ORBIT  " + pad(((yaw / D2R) % 360 + 360) % 360, 3) + "  TILT 24", P.gfx.w - 14, P.gfx.h - 17, 10, C.dim, "right");
+}
+
 function drawMap(p, now) {
-    const ctx = p.ctx; frame(p);
-    ctx.drawImage(land, 0, 0);
-    ctx.fillStyle = "rgba(79,227,255,0.35)";
-    for (const c of CITIES) { const q = mp(c); ctx.fillRect(q[0] - 1.5, q[1] - 1.5, 3, 3); }
-    const hq = mp(HQ), ph = (now * 0.7) % 1;
-    ctx.strokeStyle = C.amber; ctx.lineWidth = 1.5; ctx.globalAlpha = 1 - ph; ctx.beginPath(); ctx.arc(hq[0], hq[1], 5 + ph * 24, 0, 6.2832); ctx.stroke(); ctx.globalAlpha = 1;
-    ctx.beginPath(); ctx.arc(hq[0], hq[1], 5, 0, 6.2832); ctx.stroke(); text(ctx, "HQ", hq[0] + 9, hq[1] - 8, 10, C.amber);
+    frame(p);
     for (let i = st.arcs.length - 1; i >= 0; i--) {
-        const a = st.arcs[i], k = (now - a.t0) / a.dur;
-        const A = mp(a.a), B = mp(a.b), mx = (A[0] + B[0]) / 2, my = (A[1] + B[1]) / 2 - Math.hypot(B[0] - A[0], B[1] - A[1]) * 0.28, col = TYPES[a.type].col;
-        const at = (u) => { const q = 1 - u; return [q * q * A[0] + 2 * q * u * mx + u * u * B[0], q * q * A[1] + 2 * q * u * my + u * u * B[1]]; };
-        if (k >= 1) { addFeed(a.type, a.a, a.b, now); st.impacts.push({ x: B[0], y: B[1], t: now, col, big: a.breach }); st.arcs.splice(i, 1); continue; }
-        const e = k * k * (3 - 2 * k);
-        ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.globalAlpha = 0.28; ctx.beginPath();
-        for (let q = 0; q <= 24; q++) { const pt = at(e * q / 24); q ? ctx.lineTo(pt[0], pt[1]) : ctx.moveTo(pt[0], pt[1]); } ctx.stroke(); ctx.globalAlpha = 1;
-        const h = at(e); ctx.fillStyle = C.hi; ctx.fillRect(h[0] - 2, h[1] - 2, 4, 4);
-        ctx.fillStyle = col; ctx.globalAlpha = 0.5; ctx.fillRect(h[0] - 4, h[1] - 4, 8, 8); ctx.globalAlpha = 1;
+        const a = st.arcs[i];
+        if (now - a.t0 < a.dur) continue;
+        addFeed(a.type, a.a, a.b, now);
+        st.impacts.push({ t: now, big: a.breach, p: sph(a.b[1], a.b[2]), rgb: TYPE_RGB[a.type] });
+        st.arcs.splice(i, 1);
     }
-    for (let i = st.impacts.length - 1; i >= 0; i--) {
-        const q = st.impacts[i], a = (now - q.t) / (q.big ? 1.4 : 0.9);
-        if (a > 1) { st.impacts.splice(i, 1); continue; }
-        ctx.strokeStyle = q.col; ctx.globalAlpha = 1 - a; ctx.lineWidth = q.big ? 2 : 1.2; ctx.beginPath(); ctx.arc(q.x, q.y, 3 + a * (q.big ? 40 : 18), 0, 6.2832); ctx.stroke(); ctx.globalAlpha = 1;
-    }
-    /* the legend */
-    TYPES.forEach((t, i) => { ctx.fillStyle = t.col; ctx.fillRect(16 + i * 92, p.h - 22, 8, 8); text(ctx, t.n, 30 + i * 92, p.h - 17, 10, C.dim); });
+    for (let i = st.impacts.length - 1; i >= 0; i--) if (now - st.impacts[i].t > (st.impacts[i].big ? 1.4 : 0.9)) st.impacts.splice(i, 1);
 }
 
 const PORTS = [21, 22, 23, 25, 53, 80, 110, 123, 135, 139, 143, 161, 389, 443, 445, 1433, 3306, 3389, 5900, 8080];
@@ -178,7 +245,8 @@ function drawWater(p, now) {
     });
     PORTS.forEach((pt, r) => { if (r % 2 === 0) text(ctx, String(pt), x0 - 6, y0 + r * rh + rh / 2, 9, C.dim, "right"); });
     ctx.fillStyle = "rgba(185,246,255,0.5)"; ctx.fillRect(x0 + gw - 1, y0, 1.5, gh);
-    text(ctx, (st.pps || 0).toFixed(0) + " KPPS", p.w - 14, 15, 12, C.cyan, "right");
+    text(ctx, (st.pps || 0).toFixed(0) + " KPPS", p.w - 40, 15, 12, C.cyan, "right");
+    text(ctx, "PORTS / TIME", p.w - 130, 15, 11, C.dim, "right");
 }
 
 const STAGES = ["RECON", "WEAPONIZE", "DELIVER", "EXPLOIT", "INSTALL", "COMMAND", "ACTIONS"];
@@ -290,7 +358,7 @@ window.addEventListener("ready", () => {
         } else if (t >= 44) {
             spreadT += dt; if (spreadT > 0.15) { spreadT = 0; const iso = G.nodes.find((q) => q.st === 2); if (iso) { iso.st = 3; sfx("recover", { host: iso.name }); for (const e of G.edges) if (e.a === iso || e.b === iso) e.cut = false; } }
         }
-        drawBg(P.bg, st.streams); drawTop(P.top, now); drawTypes(P.types, now); drawFeed(P.feed, now); drawMap(P.map, now);
+        drawBg(P.bg, st.streams); drawTop(P.top, now); drawTypes(P.types, now); drawFeed(P.feed, now); drawMap(P.map, now); drawGlobe(now, dt);
         drawWater(P.water, now); drawChain(P.chain, now); drawGraph(P.graph, now); drawInc(P.inc, now); drawSens(P.sens, now);
     };
     requestAnimationFrame(loop);

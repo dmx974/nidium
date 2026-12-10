@@ -35,9 +35,11 @@ function build() {
     P.log = panel(root, mg, top + 552, lw, bottom - top - 552, "EVENT LOG", "LIVE");
     const cx = mg + lw + gap, cw = W - mg - rw - gap - cx;
     P.net = panel(root, cx, top, cw, bottom - top, "TRANSMISSION NETWORK", "400 KV");
-    P.fore = panel(root, W - mg - rw, top, rw, 270, "LOAD FORECAST VS ACTUAL", "24 H");
-    P.heat = panel(root, W - mg - rw, top + 280, rw, 300, "DEMAND HEAT MAP", "MW / KM2");
-    P.health = panel(root, W - mg - rw, top + 590, rw, bottom - top - 590, "SYSTEM HEALTH", "");
+    P.fore = panel(root, W - mg - rw, top, rw, 220, "LOAD FORECAST VS ACTUAL", "24 H");
+    P.heat = panel(root, W - mg - rw, top + 230, rw, 370, "GRID 3D", "HEIGHT = MW");
+    P.v3 = new GL3.View(root, W - mg - rw + 4, top + 260, rw - 8, 370 - 34);
+    P.g3 = panel(root, W - mg - rw + 4, top + 260, rw - 8, 370 - 34);
+    P.health = panel(root, W - mg - rw, top + 610, rw, bottom - top - 610, "SYSTEM HEALTH", "");
 }
 const fxs = [];
 
@@ -219,7 +221,54 @@ function drawFore(p, now) {
     const nx = Xh(m.hour);
     ctx.fillStyle = C.red; ctx.fillRect(nx - 1, y0, 2, gh);
     text(ctx, "FORECAST", x0 + 6, y0 + 12, 10, C.amber); text(ctx, "ACTUAL", x0 + 70, y0 + 12, 10, C.cyan); text(ctx, "UNSERVED", x0 + 124, y0 + 12, 10, C.red);
-    text(ctx, Math.round(m.totals.served) + " MW", p.w - 34, 15, 13, C.cyan, "right");
+    text(ctx, Math.round(m.totals.served) + " MW", p.w - 80, 15, 13, C.cyan, "right");
+}
+
+/* ---- the grid in 3D : a tower per node (height = MW), the lines as arcs colored by load, pulses along the flow */
+const G3 = { kcol: { nuclear: [0.31, 0.89, 1], gas: [1, 0.69, 0.23], hydro: [0.35, 0.66, 1], wind: [0.27, 0.94, 0.55], solar: [1, 0.88, 0.4] }, T: null, L: null, P: null, yaw: 0 };
+const w3 = (n, h) => [(n.x - 0.5) * 2.1, h, (n.y - 0.5) * 1.7];
+function box(T, cx, cz, hw, h, c) {
+    const x0 = cx - hw, x1 = cx + hw, z0 = cz - hw, z1 = cz + hw, sh = (k) => [c[0] * k, c[1] * k, c[2] * k, c[3]];
+    const A = [x0, 0, z0], B = [x1, 0, z0], Cc = [x1, 0, z1], D = [x0, 0, z1], A2 = [x0, h, z0], B2 = [x1, h, z0], C2 = [x1, h, z1], D2 = [x0, h, z1];
+    T.quad(A2, B2, C2, D2, sh(1.25)); T.quad(D, Cc, C2, D2, sh(0.85)); T.quad(B, A, A2, B2, sh(0.55)); T.quad(Cc, B, B2, C2, sh(0.7)); T.quad(A, D, D2, A2, sh(0.6));
+}
+function drawGrid3(now, dt) {
+    const v = P.v3, ctx = P.g3.ctx;
+    if (!G3.T) { G3.T = new GL3.Batch(1800); G3.L = new GL3.Batch(2400); G3.P = new GL3.Batch(600); }
+    const T = G3.T, L = G3.L, Pn = G3.P; T.clear(); L.clear(); Pn.clear();
+    G3.yaw = 0.5 * Math.sin(now * 0.12);
+    const D = 3.1, el = 0.72, eye = [Math.sin(G3.yaw) * D * Math.cos(el), D * Math.sin(el), Math.cos(G3.yaw) * D * Math.cos(el)];
+    const vp = GL3.mat.mul(GL3.mat.perspective(0.6, v.w / v.h, 0.3, 12), GL3.mat.lookAt(eye, [0, 0.1, 0.05], [0, 1, 0]));
+    v.begin(0.01, 0.03, 0.045, 1); v.setVP(vp);
+    /* the ground : a lit grid, brighter around the towers */
+    for (let i = 0; i <= 20; i++) { const x = (i / 20 - 0.5) * 2.1, z = (i / 20 - 0.5) * 1.7; L.line([x, 0, -0.85], [x, 0, 0.85], [0.1, 0.45, 0.6, 0.28]); L.line([-1.05, 0, z], [1.05, 0, z], [0.1, 0.45, 0.6, 0.28]); }
+    const hs = {};
+    for (const n of m.nodes) {
+        let h, c, hw;
+        if (n.t === "gen") { h = 0.08 + 0.55 * n.gen / 1300; c = n.tripped ? [0.5, 0.1, 0.1, 1] : [...G3.kcol[n.kind], 1]; hw = 0.07; }
+        else if (n.t === "load") { const dark = n.f < 0.05; h = 0.05 + 0.5 * n.served / 900; c = dark ? [0.12, 0.14, 0.18, 1] : [1, 0.62 + 0.2 * n.f, 0.2, 1]; if (!dark && n.served < n.demand - 1) c = [1, 0.35, 0.2, 1]; hw = 0.06; }
+        else { let tp = 0; for (const l of m.lines) if (l.closed && (l.a === n || l.b === n)) tp += Math.abs(l.flow); h = 0.04 + 0.2 * Math.min(1, tp / 2400); c = [0.35, 0.85, 1, 1]; hw = 0.035; }
+        hs[n.id] = h; box(T, (n.x - 0.5) * 2.1, (n.y - 0.5) * 1.7, hw, h, c);
+        if (n.t === "load" && n.f < 0.05) { const a = 0.5 + 0.5 * Math.sin(now * 8); Pn.point(w3(n, h + 0.04), [1, 0.2, 0.2, a], 10); }
+        else if (n.t === "gen" && n.tripped) Pn.point(w3(n, h + 0.04), [1, 0.2, 0.2, 0.5 + 0.5 * Math.sin(now * 8)], 10);
+        else Pn.point(w3(n, h + 0.01), [c[0], c[1], c[2], 0.9], 5);
+    }
+    for (const l of m.lines) {
+        const a = w3(l.a, 0), b = w3(l.b, 0), ha = hs[l.a.id] * 0.8, hb = hs[l.b.id] * 0.8, top = Math.max(ha, hb) + 0.05 + (l.a.t === "sub" && l.b.t === "sub" ? 0.1 : 0);
+        const col = !l.closed ? [1, 0.2, 0.2, 0.35] : l.u > 1 ? [1, 0.2, 0.2, 1] : l.u > 0.75 ? [1, 0.7, 0.2, 0.95] : [0.31, 0.89, 1, 0.8];
+        let prev = null; const pts = [];
+        for (let q = 0; q <= 12; q++) { const u = q / 12, y = ha + (hb - ha) * u + (top - Math.min(ha, hb)) * Math.sin(u * 3.1416) * 0.9, p = [a[0] + (b[0] - a[0]) * u, y, a[2] + (b[2] - a[2]) * u]; pts.push(p); if (prev && (l.closed || q % 2 === 0)) L.line(prev, p, col); prev = p; }
+        if (l.closed && Math.abs(l.flow) > 5) {
+            const dir = l.flow > 0 ? 1 : -1, np = 1 + Math.floor(l.u * 4);
+            for (let k = 0; k < np; k++) { const u = (((now * (0.3 + l.u * 0.8) * dir + k / np) % 1) + 1) % 1, i = Math.min(11, Math.floor(u * 12)), f = u * 12 - i, p0 = pts[i], p1 = pts[i + 1]; Pn.point([p0[0] + (p1[0] - p0[0]) * f, p0[1] + (p1[1] - p0[1]) * f, p0[2] + (p1[2] - p0[2]) * f], [1, 1, 1, 0.9], 5); }
+        }
+    }
+    v.draw(T, "tris", false); v.draw(L, "lines", true); v.draw(Pn, "points", true);
+    ctx.clearRect(0, 0, P.g3.w, P.g3.h);
+    for (const n of m.nodes) { if (n.t === "sub") continue; const sp = GL3.project(vp, w3(n, hs[n.id] + 0.07), v.w, v.h); if (sp[2] > 0) text(ctx, n.t === "gen" ? n.name.split(" ")[0] : n.name, sp[0], sp[1] - 4, 9, n.tripped || n.f < 0.05 ? C.red : C.text, "center"); }
+    text(ctx, "GEN " + Math.round(m.totals.gen) + " MW", 14, P.g3.h - 17, 10, C.amber);
+    text(ctx, "LOAD " + Math.round(m.totals.served) + " MW", 120, P.g3.h - 17, 10, C.cyan);
+    text(ctx, "SHED " + Math.round(m.totals.shed) + " MW", P.g3.w - 14, P.g3.h - 17, 10, m.totals.shed > 1 ? C.red : C.dim, "right");
 }
 
 function drawHeat(p, now) {
@@ -307,7 +356,7 @@ window.addEventListener("ready", () => {
         const idx = Math.floor(h * 4); if (idx !== st.lastIdx) { st.lastIdx = idx; st.actual[idx] = [m.totals.served, m.totals.demand]; if (idx === 0) st.actual.fill(null), st.actual[0] = [m.totals.served, m.totals.demand]; }
         else if (st.actual[idx]) st.actual[idx] = [m.totals.served, m.totals.demand];
         drawBg(P.bg, st.streams); drawTop(P.top, now); drawFreq(P.freq, now); drawMix(P.mix, now); drawLog(P.log, now);
-        drawNet(P.net, now); drawFore(P.fore, now); drawHeat(P.heat, now); drawHealth(P.health, now);
+        drawNet(P.net, now); drawFore(P.fore, now); frame(P.heat); drawGrid3(now, dt); drawHealth(P.health, now);
     };
     /* the day already started : fill the actual curve before 6 h from the profile */
     for (let i = 0; i < 24; i++) { const v = G.profile(i / 4) * peak(); st.actual[i] = [v, v]; }
