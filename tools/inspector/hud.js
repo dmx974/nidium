@@ -57,15 +57,26 @@
         return ctx.measureText(s).width;
     }
 
-    /* A panel : a canvas placed in the window, redrawn by draw(p, now) */
+    /*
+        A panel : two canvases placed in the window. Its chrome (the fill, the
+        border, the brackets, the title) is drawn once, when its size or its
+        accent change, and composed as it is (a texture) ; the canvas above
+        it is redrawn at each frame by draw(p, now) and only holds what moves.
+    */
     function panel(root, title, tag, draw) {
+        const chrome = new Canvas(10, 10);
+        chrome.position = "relative";
+        chrome.left = 0;
+        chrome.top = 0;
+        root.add(chrome);
         const c = new Canvas(10, 10);
         c.position = "relative";
         c.left = 0;
         c.top = 0;
         root.add(c);
         const ctx = c.getContext("2d");
-        const p = { x: 0, y: 0, w: 10, h: 10, ctx, title, tag, canvas: c, phase: hash(title ? title.length * 7.3 : 1), draw, mouse: null };
+        const p = { x: 0, y: 0, w: 10, h: 10, ctx, title, tag, canvas: c, chrome, chromeCtx: chrome.getContext("2d"),
+                    chromeKey: "", phase: hash(title ? title.length * 7.3 : 1), draw, mouse: null };
         return p;
     }
 
@@ -74,10 +85,15 @@
         p.y = Math.round(y);
         p.w = Math.max(10, Math.round(w));
         p.h = Math.max(10, Math.round(h));
-        p.canvas.left = p.x;
-        p.canvas.top = p.y;
-        if (p.canvas.width != p.w) p.canvas.width = p.w;
-        if (p.canvas.height != p.h) p.canvas.height = p.h;
+        for (const c of [p.chrome, p.canvas]) {
+            c.left = p.x;
+            c.top = p.y;
+            if (c.width != p.w) c.width = p.w;
+            if (c.height != p.h) c.height = p.h;
+        }
+        /* The new size is applied by the next layout, which clears the canvas : draw again for a few frames */
+        p.chromeKey = "";
+        p.chromeFrames = 3;
     }
 
     /* Three arcs turning */
@@ -127,9 +143,13 @@
         text(ctx, label, cx, cy + rr + 16, 10, C.dim, "center");
     }
 
-    /* The frame of a panel : a cut corner, the brackets, a scan line, the title */
-    function frame(p, accent, now) {
-        const ctx = p.ctx, w = p.w, h = p.h, k = 12;
+    /* The chrome of a panel : a cut corner, the brackets, the title (drawn again only when it changes) */
+    function chrome(p, accent) {
+        const key = p.w + "x" + p.h + ":" + (accent || "");
+        if (key === p.chromeKey && !p.chromeFrames) return;
+        if (p.chromeFrames) p.chromeFrames--;
+        p.chromeKey = key;
+        const ctx = p.chromeCtx, w = p.w, h = p.h, k = 12;
         ctx.clearRect(0, 0, w, h);
         ctx.beginPath();
         ctx.moveTo(k + 0.5, 0.5);
@@ -147,16 +167,6 @@
         ctx.lineWidth = 1;
         ctx.strokeStyle = accent || C.line;
         ctx.stroke();
-        const sy = ((now * 0.00018 + p.phase) % 1) * (h + 40) - 20;
-        if (sy > 40 && sy < h - 2) {
-            const sg = ctx.createLinearGradient(0, sy - 36, 0, sy);
-            sg.addColorStop(0, "rgba(79,227,255,0)");
-            sg.addColorStop(1, "rgba(79,227,255,0.07)");
-            ctx.fillStyle = sg;
-            ctx.fillRect(2, sy - 36, w - 4, 36);
-            ctx.fillStyle = "rgba(185,246,255,0.14)";
-            ctx.fillRect(2, sy, w - 4, 1);
-        }
         ctx.strokeStyle = accent || C.hi;
         ctx.lineWidth = 1.5;
         ctx.beginPath();
@@ -169,33 +179,61 @@
             ctx.fillStyle = accent || C.cyan;
             ctx.fillRect(12, 11, 3, 9);
             text(ctx, p.title, 20, 16, 12, accent || C.cyan);
-            loader(ctx, w - 17, 16, 5, now / 1000 + p.phase * 7);
-            if (p.tag) text(ctx, typeof p.tag == "function" ? p.tag() : p.tag, w - 30, 16, 10, C.dim, "right");
             ctx.fillStyle = C.dimLine;
             ctx.fillRect(10, 28, w - 20, 1);
         }
     }
 
-    /* The background : a grid, streams of data falling, a vignette */
-    function background(p, streams, now) {
-        const ctx = p.ctx, t = now / 1000;
-        ctx.fillStyle = C.bg;
-        ctx.fillRect(0, 0, p.w, p.h);
-        ctx.fillStyle = "rgba(79,227,255,0.045)";
-        for (let x = 0; x < p.w; x += 40) ctx.fillRect(x, 0, 1, p.h);
-        for (let y = 0; y < p.h; y += 40) ctx.fillRect(0, y, p.w, 1);
-        for (const st of streams) {
-            const head = (st[1] + t * st[2]) % (p.h + 200) - 100;
-            for (let k = 0; k < st[3]; k++) {
-                ctx.fillStyle = "rgba(79,227,255," + (0.4 * (1 - k / st[3])) + ")";
-                ctx.fillRect(st[0], head - k * 7, 2, 4);
-            }
+    /* The frame of a panel : its chrome (cached), then what moves : the scan line, the loader, the tag */
+    function frame(p, accent, now) {
+        chrome(p, accent);
+        const ctx = p.ctx, w = p.w, h = p.h;
+        ctx.clearRect(0, 0, w, h);
+        const sy = ((now * 0.00018 + p.phase) % 1) * (h + 40) - 20;
+        if (sy > 40 && sy < h - 2) {
+            const sg = ctx.createLinearGradient(0, sy - 36, 0, sy);
+            sg.addColorStop(0, "rgba(79,227,255,0)");
+            sg.addColorStop(1, "rgba(79,227,255,0.07)");
+            ctx.fillStyle = sg;
+            ctx.fillRect(2, sy - 36, w - 4, 36);
+            ctx.fillStyle = "rgba(185,246,255,0.14)";
+            ctx.fillRect(2, sy, w - 4, 1);
         }
-        const vg = ctx.createRadialGradient(p.w / 2, p.h / 2, p.h * 0.3, p.w / 2, p.h / 2, p.w * 0.75);
-        vg.addColorStop(0, "rgba(0,0,0,0)");
-        vg.addColorStop(1, "rgba(0,0,0,0.6)");
-        ctx.fillStyle = vg;
-        ctx.fillRect(0, 0, p.w, p.h);
+        if (p.title) {
+            loader(ctx, w - 17, 16, 5, now / 1000 + p.phase * 7);
+            if (p.tag) text(ctx, typeof p.tag == "function" ? p.tag() : p.tag, w - 30, 16, 10, C.dim, "right");
+        }
+    }
+
+    /* The background : the grid and the vignette (cached), the streams of data falling (3 segments each) */
+    function background(p, streams, now) {
+        const key = p.w + "x" + p.h;
+        if (key !== p.chromeKey || p.chromeFrames) {
+            if (p.chromeFrames) p.chromeFrames--;
+            p.chromeKey = key;
+            const c = p.chromeCtx;
+            c.fillStyle = C.bg;
+            c.fillRect(0, 0, p.w, p.h);
+            c.fillStyle = "rgba(79,227,255,0.045)";
+            for (let x = 0; x < p.w; x += 40) c.fillRect(x, 0, 1, p.h);
+            for (let y = 0; y < p.h; y += 40) c.fillRect(0, y, p.w, 1);
+            const vg = c.createRadialGradient(p.w / 2, p.h / 2, p.h * 0.3, p.w / 2, p.h / 2, p.w * 0.75);
+            vg.addColorStop(0, "rgba(0,0,0,0)");
+            vg.addColorStop(1, "rgba(0,0,0,0.6)");
+            c.fillStyle = vg;
+            c.fillRect(0, 0, p.w, p.h);
+        }
+        const ctx = p.ctx, t = now / 1000;
+        ctx.clearRect(0, 0, p.w, p.h);
+        for (const st of streams) {
+            const head = (st[1] + t * st[2]) % (p.h + 200) - 100, len = st[3] * 7;
+            ctx.fillStyle = "rgba(79,227,255,0.40)";
+            ctx.fillRect(st[0], head - 4, 2, 8);
+            ctx.fillStyle = "rgba(79,227,255,0.18)";
+            ctx.fillRect(st[0], head - len * 0.45, 2, len * 0.45 - 4);
+            ctx.fillStyle = "rgba(79,227,255,0.07)";
+            ctx.fillRect(st[0], head - len, 2, len * 0.55);
+        }
     }
 
     function streams(W, H, n) {

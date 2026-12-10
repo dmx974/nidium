@@ -1041,7 +1041,7 @@
         return null;
     }
     const posOf = (e) => [e.clientX !== undefined ? e.clientX : e.x, e.clientY !== undefined ? e.clientY : e.y];
-    const ownTarget = (e, p) => !e.target || e.target === root || e.target === p.canvas || e.target === P.bg.canvas;
+    const ownTarget = (e, p) => !e.target || e.target === root || e.target === p.canvas || e.target === p.chrome || e.target === P.bg.canvas || e.target === P.bg.chrome;
 
     function bindMouse() {
         root.addEventListener("mousedown", (e) => {
@@ -1122,8 +1122,11 @@
         build();
         bindMouse();
         requestAnimationFrame(loop);
+        /* The target : --target=ws://... (window.openInspector() of --inspect=nidium), ?ws=host:port, or the default */
+        const argv = typeof process != "undefined" && process.argv || [];
+        const target = argv.map((a) => /^--target=(.+)$/.exec(a)).find(Boolean);
         const arg = (window.location && window.location.href || "").match(/[?&]ws=([^&]+)/);
-        connect(Insp.wsURL || (arg ? "ws://" + decodeURIComponent(arg[1]) + "/" : Insp.url));
+        connect(Insp.wsURL || (target ? target[1] : arg ? "ws://" + decodeURIComponent(arg[1]) + "/" : Insp.url));
     });
 
     Insp.refreshTree = refreshTree;
