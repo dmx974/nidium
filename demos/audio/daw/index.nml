@@ -1,0 +1,20 @@
+<application>
+    <meta>
+        <title>nidium DAW</title>
+        <viewport>1600x900</viewport>
+        <identifier>com.nidium.audio.daw</identifier>
+        <resizable>true</resizable>
+    </meta>
+    <assets>
+        <script src="theme.js"></script>
+        <script src="model.js"></script>
+        <script src="gen.js"></script>
+        <script src="peaks.js"></script>
+        <script src="arrange-gl.js"></script>
+        <script src="arrange.js"></script>
+        <script src="transport.js"></script>
+        <script src="engine.js"></script>
+        <script src="main.js"></script>
+    </assets>
+    <layout></layout>
+</application>
