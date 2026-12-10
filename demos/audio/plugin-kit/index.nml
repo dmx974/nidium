@@ -2,7 +2,7 @@
 <application>
     <meta>
         <title>Plugin kit</title>
-        <viewport>1320x860</viewport>
+        <viewport>1320x920</viewport>
         <identifier>com.nidium.audio.pluginkit</identifier>
         <access>../lib</access>
         <resizable>true</resizable>
@@ -27,6 +27,7 @@
         <view id="page" class="page">
             <pk-panel id="color" theme="cream" look="module" title="Color">
                 <section class="stack">
+                    <pk-preset-bar id="presets" w="372"></pk-preset-bar>
                     <section class="row">
                         <pk-knob id="noise" label="Noise" size="58" value="0.2" mod="0.25"></pk-knob>
                         <pk-knob id="wobble" label="Wobble" size="58" value="0.45"></pk-knob>
@@ -89,6 +90,7 @@
             </pk-panel>
 
             <pk-panel id="glass" theme="glass" title="Modal">
+                <section class="stack">
                 <section class="row">
                     <pk-knob id="freq" label="Freq" size="64" min="20" max="2000" taper="log" unit="Hz" value="220"></pk-knob>
                     <pk-knob id="res" label="Res" size="42" value="0.66" mod="0.2"></pk-knob>
@@ -101,6 +103,12 @@
                         <pk-button label="Tempo" shape="key" size="22"></pk-button>
                         <pk-button label="Retrig" shape="key" size="22" checked="true"></pk-button>
                     </section>
+                </section>
+                <section class="row">
+                    <pk-scope id="scope" w="200" h="92"></pk-scope>
+                    <pk-spectrum id="spectrum" w="250" h="92" floor="-96" ceil="-6"></pk-spectrum>
+                    <pk-xy id="xy" w="92" h="78" label="Filter" x="0.6" y="0.3"></pk-xy>
+                </section>
                 </section>
             </pk-panel>
         </view>

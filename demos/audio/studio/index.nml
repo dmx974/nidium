@@ -1,0 +1,48 @@
+<!-- Studio: a modular audio studio. Sources and effects are wired with cables on a canvas that zooms; a cable back to an earlier node is a feedback loop of the audio graph. -->
+<application>
+    <meta>
+        <title>Studio</title>
+        <viewport>1500x900</viewport>
+        <identifier>com.nidium.audio.studio</identifier>
+        <access>../lib</access>
+        <access>../../../tests/jsunittest/AV</access>
+        <resizable>true</resizable>
+    </meta>
+    <nss>
+        page: { backgroundColor: "#0b0c0f", flexDirection: "column" },
+        top: { flexDirection: "row", alignItems: "center", gap: 14, flexShrink: 0 },
+        brand: { width: 120 },
+        main: { flexDirection: "row", flexGrow: 1, flexShrink: 1 },
+        palette: { flexDirection: "column", gap: 1, flexShrink: 0 },
+        viewport: { flexGrow: 1, flexShrink: 1 },
+        bottom: { flexDirection: "row", justifyContent: "center", alignItems: "center", flexShrink: 0 },
+        spacer: { flexGrow: 1 }
+    </nss>
+    <assets>
+        <script src="../lib/plugin-ui.js"></script>
+        <script src="dsp.js"></script>
+        <script src="presets.js"></script>
+        <script src="studio.js"></script>
+        <script src="selftest.js"></script>
+    </assets>
+    <layout>
+        <view id="page" class="page">
+            <pk-panel theme="black" look="rack" class="top" radius="0">
+                <pk-display class="brand" mode="lcd" chars="9" size="14" value="STUDIO"></pk-display>
+                <pk-preset-bar id="presets" w="420"></pk-preset-bar>
+                <pk-knob id="bpm" label="Tempo" min="40" max="200" step="1" value="120" default-value="120" size="26" knob="dot" readout="false"></pk-knob>
+                <pk-button id="play" label="Play" shape="key" size="24" checked="true"></pk-button>
+                <section class="spacer"></section>
+                <pk-button id="fit" label="Fit" shape="key" size="24"></pk-button>
+                <pk-button id="clear" label="Clear" shape="key" size="24"></pk-button>
+            </pk-panel>
+            <section class="main">
+                <pk-panel id="palette" theme="black" class="palette" radius="0"></pk-panel>
+                <studio-viewport id="viewport" class="viewport"></studio-viewport>
+            </section>
+            <pk-panel theme="studio" cheeks="true" class="bottom" radius="0">
+                <pk-keyboard id="keys" low="36" keys="61" key-width="17" key-height="70" computer-keys="true"></pk-keyboard>
+            </pk-panel>
+        </view>
+    </layout>
+</application>

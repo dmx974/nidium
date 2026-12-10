@@ -35,6 +35,9 @@ window.on("ready", () => {
             this.pk = [0, 0];
             this.sq = 0;
             this.n = 0;
+            this.ring = new Float32Array(2048);
+            this.ri = 0;
+            this.reports = 0;
         });
         synth.assignSetter(function(key, value) {
             if (key == "note") {
@@ -50,8 +53,8 @@ window.on("ready", () => {
                     const v = vs[best];
                     v.note = note; v.gate = 1; v.stage = 0; v.vel = vel; v.age = 0; v.fenv = 0;
                 } else {
-                    for (const v of vs) {
-                        if (v.note == note && v.gate) { v.gate = 0; v.stage = 3; }
+                    for (let i = 0; i < vs.length; i++) {
+                        if (vs[i].note == note && vs[i].gate) { vs[i].gate = 0; vs[i].stage = 3; }
                     }
                 }
             } else if (key == "param") {
@@ -71,7 +74,9 @@ window.on("ready", () => {
             for (let i = 0; i < n; i++) {
                 L[i] = 0;
             }
-            for (const v of this.v) {
+            const vs = this.v;
+            for (let vi = 0; vi < vs.length; vi++) {
+                const v = vs[vi];
                 if (v.note < 0) continue;
                 const f = 440 * Math.pow(2, (v.note - 69) / 12) / sr;
                 for (let i = 0; i < n; i++) {
@@ -108,11 +113,15 @@ window.on("ready", () => {
                 if (al > pkL) pkL = al;
                 if (ar > pkR) pkR = ar;
                 sq += (l * l + rr * rr) * 0.5;
+                this.ring[this.ri] = (l + rr) * 0.5;
+                this.ri = (this.ri + 1) & 2047;
             }
             this.pk[0] = pkL; this.pk[1] = pkR; this.sq = sq; this.n += n;
             /* About 60 reports per second */
             if (this.n >= sr / 60) {
-                this.send({ pk: [pkL, pkR], rms: Math.sqrt(sq / this.n) });
+                /* The last 2048 samples, 15 times per second, for the scope and the spectrum */
+                const wave = (this.reports++ & 3) == 0 ? this.ring : null;
+                this.send({ pk: [pkL, pkR], rms: Math.sqrt(sq / this.n), wave, wi: this.ri });
                 this.pk[0] = 0; this.pk[1] = 0; this.sq = 0; this.n = 0;
             }
         });
@@ -127,6 +136,7 @@ window.on("ready", () => {
             $("vu").input(m.rms);
             $("tube").glow = 0.25 + Math.min(0.75, m.rms * 6);
             $("clip").level = m.pk[0] > 0.98 || m.pk[1] > 0.98 ? 1 : 0;
+            if (m.wave) showWave(m.wave, m.wi);
         });
         synth.play();
         Kit.dsp = dsp;
@@ -134,7 +144,67 @@ window.on("ready", () => {
     }
     /* }}} */
 
+    /* {{{ Scope and spectrum, from the last samples */
+    const ordered = new Float32Array(2048);
+    const scope = new Float32Array(256);
+    const re = new Float32Array(2048), im = new Float32Array(2048), mags = new Float32Array(1025);
+    const hann = new Float32Array(2048).map((_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / 2047));
+    function fft(re, im) {
+        const n = re.length;
+        for (let i = 1, j = 0; i < n; i++) {
+            let bit = n >> 1;
+            for (; j & bit; bit >>= 1) j ^= bit;
+            j ^= bit;
+            if (i < j) {
+                let t = re[i]; re[i] = re[j]; re[j] = t;
+                t = im[i]; im[i] = im[j]; im[j] = t;
+            }
+        }
+        for (let len = 2; len <= n; len <<= 1) {
+            const a = -2 * Math.PI / len, wr = Math.cos(a), wi = Math.sin(a);
+            for (let i = 0; i < n; i += len) {
+                let cr = 1, ci = 0;
+                for (let k = 0; k < len / 2; k++) {
+                    const ur = re[i + k], ui = im[i + k];
+                    const vr = re[i + k + len / 2] * cr - im[i + k + len / 2] * ci;
+                    const vi = re[i + k + len / 2] * ci + im[i + k + len / 2] * cr;
+                    re[i + k] = ur + vr; im[i + k] = ui + vi;
+                    re[i + k + len / 2] = ur - vr; im[i + k + len / 2] = ui - vi;
+                    const nr = cr * wr - ci * wi;
+                    ci = cr * wi + ci * wr;
+                    cr = nr;
+                }
+            }
+        }
+    }
+    function showWave(ring, wi) {
+        for (let i = 0; i < 2048; i++) ordered[i] = ring[(wi + i) & 2047];
+        /* The scope starts on a rising zero crossing */
+        let start = 1024;
+        for (let i = 1024; i < 2048 - 256; i++) {
+            if (ordered[i - 1] < 0 && ordered[i] >= 0) { start = i; break; }
+        }
+        for (let i = 0; i < 256; i++) scope[i] = ordered[start + i];
+        $("scope").input(scope);
+        for (let i = 0; i < 2048; i++) { re[i] = ordered[i] * hann[i]; im[i] = 0; }
+        fft(re, im);
+        for (let i = 0; i <= 1024; i++) {
+            const m = Math.hypot(re[i], im[i]) / 512;
+            mags[i] = m > 1e-9 ? 20 * Math.log10(m) : -180;
+        }
+        $("spectrum").input(mags, dsp.sampleRate);
+    }
+    /* }}} */
+
     /* {{{ The controls */
+    $("xy").on("input", (e) => {
+        $("cutoff").setValue(PluginUI.fromNorm(e.x, 40, 16000, "log"));
+        $("reso").setValue(e.y * 0.95);
+    });
+    const bar = $("presets");
+    bar.presets = ["Warm Tape 1", "Dusty Vinyl", "Broken VHS", "Night Radio"];
+    bar.on("preset", (e) => { $("noise").value = [0.2, 0.6, 0.45, 0.1][e.index]; $("wobble").value = [0.45, 0.2, 0.8, 0.3][e.index]; });
+    $("noise").on("input", () => { bar.dirty = true; });
     const param = (name, value) => synth && synth.set("param", [name, value]);
     for (const id of ["cutoff", "envamt", "attack", "decay", "sustain", "release", "volume", "pan"]) {
         const k = $(id);

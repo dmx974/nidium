@@ -799,7 +799,7 @@
 
         const px = x + w / 2, py = y + h * 1.18;
         const R = h * 0.98;
-        const span = 0.42 * PI;
+        const span = 0.5 * PI;
         const angOf = (p) => -PI / 2 - span / 2 + clamp01(p) * span;
         const vToPos = (db) => Math.pow(10, db / 20) / 1.4125;
         /* The red zone */
@@ -815,8 +815,9 @@
         ctx.strokeStyle = ink;
         ctx.stroke();
         const marks = [-20, -10, -7, -5, -3, -2, -1, 0, 1, 2, 3];
-        const labelled = { "-20": "20", "-10": "10", "-7": "7", "-5": "5", "-3": "3", "0": "0", "3": "+3" };
-        font(ctx, t, Math.max(7, Math.round(h * 0.13)), true);
+        const labelled = w >= 190 ? { "-20": "20", "-10": "10", "-7": "7", "-5": "5", "-3": "3", "0": "0", "3": "+3" }
+                                  : { "-20": "20", "-10": "10", "-5": "5", "-3": "3", "0": "0", "3": "+3" };
+        font(ctx, t, Math.max(7, Math.round(h * 0.12)), true);
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         for (const db of marks) {
@@ -942,10 +943,15 @@
                     ctx.fill();
                 }
             }
-            const dp = pt(cx, dw + th * 0.9, h - th * 0.3);
+            const dp = pt(cx, dw + th * 0.95 + gap * 0.15, h - th * 0.45);
             ctx.fillStyle = dot ? color : ghost;
-            disc(ctx, dp[0], dp[1], th * 0.55);
+            if (dot) {
+                ctx.shadowColor = color;
+                ctx.shadowBlur = th * 1.4;
+            }
+            disc(ctx, dp[0], dp[1], th * 0.72);
             ctx.fill();
+            noShadow(ctx);
             if (colon) {
                 ctx.fillStyle = color;
                 for (const fy of [0.3, 0.72]) {
@@ -2406,6 +2412,718 @@
         }
     }
     PUI.define("tube", Tube);
+
+    /* }}} */
+    /* {{{ Cables and jacks */
+
+    /*
+        A cable that sags and swings: a rope of |n| points (Verlet), its two ends pinned where they are plugged.
+        rope.setEnds(ax, ay, bx, by), then rope.step(dt) at each frame while rope.moving; draw.cable() draws it.
+    */
+    class Rope {
+        constructor(n = 18, slack = 1.15) {
+            this.n = n;
+            this.slack = slack;
+            this.x = new Float32Array(n);
+            this.y = new Float32Array(n);
+            this.px = new Float32Array(n);
+            this.py = new Float32Array(n);
+            this.placed = false;
+            this.moving = true;
+            this.gravity = 1400;
+        }
+
+        /* Where it hangs at rest, roughly: a parabola under the chord */
+        place(ax, ay, bx, by) {
+            const n = this.n;
+            const d = Math.hypot(bx - ax, by - ay);
+            const sag = Math.sqrt(Math.max(0, (this.slack * this.slack - 1))) * d * 0.45 + 12;
+            for (let i = 0; i < n; i++) {
+                const s = i / (n - 1);
+                this.x[i] = this.px[i] = ax + (bx - ax) * s;
+                this.y[i] = this.py[i] = ay + (by - ay) * s + sag * 4 * s * (1 - s);
+            }
+            this.placed = true;
+            this.moving = true;
+        }
+
+        setEnds(ax, ay, bx, by) {
+            if (!this.placed) {
+                this.place(ax, ay, bx, by);
+            }
+            const n = this.n - 1;
+            if (this.x[0] != ax || this.y[0] != ay || this.x[n] != bx || this.y[n] != by) {
+                this.moving = true;
+            }
+            this.x[0] = ax;
+            this.y[0] = ay;
+            this.x[n] = bx;
+            this.y[n] = by;
+        }
+
+        /* Moves it by |dt| seconds; returns how much it moved (it is at rest under 0.05) */
+        step(dt) {
+            const n = this.n, x = this.x, y = this.y, px = this.px, py = this.py;
+            dt = Math.min(dt, 1 / 30);
+            let motion = 0;
+            const g = this.gravity * dt * dt;
+            for (let i = 1; i < n - 1; i++) {
+                const vx = (x[i] - px[i]) * 0.97, vy = (y[i] - py[i]) * 0.97;
+                px[i] = x[i];
+                py[i] = y[i];
+                x[i] += vx;
+                y[i] += vy + g;
+                motion += Math.abs(vx) + Math.abs(vy);
+            }
+            const ax = x[0], ay = y[0], bx = x[n - 1], by = y[n - 1];
+            const rest = Math.max(4, Math.hypot(bx - ax, by - ay) * this.slack + 30) / (n - 1);
+            for (let it = 0; it < 14; it++) {
+                for (let i = 0; i < n - 1; i++) {
+                    const dx = x[i + 1] - x[i], dy = y[i + 1] - y[i];
+                    const d = Math.sqrt(dx * dx + dy * dy) || 1e-6;
+                    const diff = (d - rest) / d * 0.5;
+                    const ox = dx * diff, oy = dy * diff;
+                    if (i > 0) {
+                        x[i] += ox;
+                        y[i] += oy;
+                    }
+                    if (i + 1 < n - 1) {
+                        x[i + 1] -= ox;
+                        y[i + 1] -= oy;
+                    }
+                }
+            }
+            this.moving = motion > 0.05 * n;
+            return motion;
+        }
+
+        /* Moves its middle (a pull, a pluck) */
+        kick(vx, vy) {
+            for (let i = 1; i < this.n - 1; i++) {
+                const s = Math.sin(PI * i / (this.n - 1));
+                this.px[i] -= vx * s;
+                this.py[i] -= vy * s;
+            }
+            this.moving = true;
+        }
+    }
+    PUI.Rope = Rope;
+
+    /* A cable along |xs|, |ys| (a Rope, or arrays): a smooth line with its shadow, a body and a gloss */
+    draw.cable = function(ctx, xs, ys, color, width = 5, o = {}) {
+        const n = xs.length;
+        if (n < 2) {
+            return;
+        }
+        const path = (dx, dy) => {
+            ctx.beginPath();
+            ctx.moveTo(xs[0] + dx, ys[0] + dy);
+            for (let i = 1; i < n - 1; i++) {
+                const mx = (xs[i] + xs[i + 1]) / 2, my = (ys[i] + ys[i + 1]) / 2;
+                ctx.quadraticCurveTo(xs[i] + dx, ys[i] + dy, mx + dx, my + dy);
+            }
+            ctx.lineTo(xs[n - 1] + dx, ys[n - 1] + dy);
+        };
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        if (o.shadow !== false) {
+            path(2, 5);
+            ctx.lineWidth = width + 1;
+            ctx.strokeStyle = "rgba(0,0,0,0.28)";
+            ctx.stroke();
+        }
+        path(0, 0);
+        ctx.lineWidth = width + 1.5;
+        ctx.strokeStyle = mix(color, "#000000", 0.55);
+        ctx.stroke();
+        ctx.lineWidth = width;
+        ctx.strokeStyle = color;
+        if (o.glow) {
+            ctx.shadowColor = color;
+            ctx.shadowBlur = o.glow;
+        }
+        ctx.stroke();
+        noShadow(ctx);
+        path(-width * 0.18, -width * 0.22);
+        ctx.lineWidth = Math.max(1, width * 0.28);
+        ctx.strokeStyle = alpha("#ffffff", 0.35);
+        ctx.stroke();
+        /* The signal that runs along it */
+        if (o.flow !== undefined && o.level > 0.001) {
+            const i = Math.floor(clamp01(o.flow) * (n - 1));
+            const s = clamp01(o.flow) * (n - 1) - i;
+            const fx = xs[i] + (xs[Math.min(n - 1, i + 1)] - xs[i]) * s, fy = ys[i] + (ys[Math.min(n - 1, i + 1)] - ys[i]) * s;
+            ctx.fillStyle = alpha("#ffffff", Math.min(0.9, 0.3 + o.level * 2));
+            ctx.shadowColor = color;
+            ctx.shadowBlur = 8;
+            disc(ctx, fx, fy, width * 0.45);
+            ctx.fill();
+            noShadow(ctx);
+        }
+    };
+
+    /* A jack socket of radius |r|; |lit| 0 to 1 rings it in |color| (something plugged, signal) */
+    draw.jack = function(ctx, x, y, r, color, lit = 0, t = PUI.getTheme()) {
+        ctx.fillStyle = "rgba(0,0,0,0.5)";
+        disc(ctx, x, y + 0.8, r + 1.5);
+        ctx.fill();
+        const g = ctx.createRadialGradient(x - r * 0.4, y - r * 0.5, r * 0.1, x, y, r);
+        g.addColorStop(0, "#e6e8ec");
+        g.addColorStop(0.7, "#8a8e96");
+        g.addColorStop(1, "#4a4e55");
+        ctx.fillStyle = g;
+        disc(ctx, x, y, r);
+        ctx.fill();
+        ctx.fillStyle = "#050506";
+        disc(ctx, x, y, r * 0.52);
+        ctx.fill();
+        if (lit > 0) {
+            ctx.lineWidth = 1.5;
+            ctx.strokeStyle = alpha(color, 0.35 + 0.65 * clamp01(lit));
+            ctx.shadowColor = color;
+            ctx.shadowBlur = 6 * clamp01(lit);
+            disc(ctx, x, y, r + 2.5);
+            ctx.stroke();
+            noShadow(ctx);
+        }
+    };
+
+    /* The plug at the end of a cable, pointing along |angle| */
+    draw.plug = function(ctx, x, y, angle, color, r = 6) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angle);
+        ctx.fillStyle = "rgba(0,0,0,0.35)";
+        ctx.fillRect(-r * 0.2, -r * 0.75 + 2, r * 2.6, r * 1.5, r * 0.4);
+        const g = ctx.createLinearGradient(0, -r, 0, r);
+        g.addColorStop(0, mix(color, "#ffffff", 0.35));
+        g.addColorStop(0.5, color);
+        g.addColorStop(1, mix(color, "#000000", 0.45));
+        ctx.fillStyle = g;
+        ctx.fillRect(r * 0.5, -r * 0.75, r * 2, r * 1.5, r * 0.35);
+        ctx.fillStyle = "#c9ccd2";
+        ctx.fillRect(-r * 0.3, -r * 0.35, r * 0.9, r * 0.7, 1);
+        ctx.restore();
+    };
+
+    /* }}} */
+    /* {{{ Scope, spectrum, XY */
+
+    /* A waveform (|data| from -1 to 1) on a screen in |x, y, w, h| */
+    draw.scope = function(ctx, x, y, w, h, data, o = {}, t = PUI.getTheme()) {
+        const color = o.color || t.screenInk;
+        if (o.screen !== false) {
+            draw.screen(ctx, x, y, w, h, t, 3);
+        }
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x, y, w, h);
+        ctx.clip();
+        /* The grid */
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = alpha(color, 0.08);
+        ctx.beginPath();
+        for (let i = 1; i < 4; i++) {
+            const gx = Math.round(x + w * i / 4) + 0.5;
+            ctx.moveTo(gx, y);
+            ctx.lineTo(gx, y + h);
+        }
+        ctx.moveTo(x, Math.round(y + h / 2) + 0.5);
+        ctx.lineTo(x + w, Math.round(y + h / 2) + 0.5);
+        ctx.stroke();
+        const n = data ? data.length : 0;
+        if (n > 1) {
+            const gain = o.gain || 1;
+            const mid = y + h / 2, amp = h / 2 - 2;
+            ctx.beginPath();
+            for (let i = 0; i < n; i++) {
+                const px = x + (i / (n - 1)) * w;
+                const py = mid - clamp(data[i] * gain, -1, 1) * amp;
+                if (i == 0) ctx.moveTo(px, py);
+                else ctx.lineTo(px, py);
+            }
+            ctx.lineJoin = "round";
+            ctx.lineWidth = o.width || 1.5;
+            ctx.strokeStyle = color;
+            ctx.shadowColor = color;
+            ctx.shadowBlur = o.glow === undefined ? 6 : o.glow;
+            ctx.stroke();
+            noShadow(ctx);
+        }
+        ctx.restore();
+    };
+
+    /*
+        A spectrum: |db| the level of each bin of an FFT (dB, bin i at i * sampleRate / (2 * (db.length - 1))... or
+        simply i / (length - 1) of Nyquist), drawn on a log axis from |fmin| to |fmax| in |x, y, w, h|. |peaks|, if
+        given, the same for a held line.
+    */
+    draw.spectrum = function(ctx, x, y, w, h, db, sampleRate, o = {}, t = PUI.getTheme()) {
+        const color = o.color || t.value;
+        const floor = o.floor === undefined ? -90 : o.floor, ceil = o.ceil === undefined ? 0 : o.ceil;
+        const fmin = o.fmin || 20, fmax = Math.min(o.fmax || 20000, sampleRate / 2);
+        if (o.screen !== false) {
+            draw.screen(ctx, x, y, w, h, t, 3);
+        }
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x, y, w, h);
+        ctx.clip();
+        const xOf = (f) => x + Math.log(f / fmin) / Math.log(fmax / fmin) * w;
+        const yOf = (v) => y + h - clamp01((v - floor) / (ceil - floor)) * h;
+        /* The grid: decades and every 12 dB */
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (const f of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) {
+            if (f > fmin && f < fmax) {
+                const gx = Math.round(xOf(f)) + 0.5;
+                ctx.moveTo(gx, y);
+                ctx.lineTo(gx, y + h);
+            }
+        }
+        for (let v = ceil - 12; v > floor; v -= 12) {
+            const gy = Math.round(yOf(v)) + 0.5;
+            ctx.moveTo(x, gy);
+            ctx.lineTo(x + w, gy);
+        }
+        ctx.strokeStyle = alpha(t.ink, 0.07);
+        ctx.stroke();
+        if (o.labels !== false && h > 50) {
+            font(ctx, t, 8);
+            ctx.fillStyle = alpha(t.ink, 0.35);
+            ctx.textAlign = "left";
+            ctx.textBaseline = "top";
+            for (const [f, s] of [[100, "100"], [1000, "1k"], [10000, "10k"]]) {
+                if (f > fmin && f < fmax) {
+                    ctx.fillText(s, xOf(f) + 2, y + 2);
+                }
+            }
+        }
+        const curve = (data) => {
+            const n = data.length;
+            const nyq = sampleRate / 2;
+            const cols = Math.max(2, Math.round(w / 2));
+            const pts = [];
+            for (let c = 0; c <= cols; c++) {
+                const f0 = fmin * Math.pow(fmax / fmin, (c - 0.5) / cols);
+                const f1 = fmin * Math.pow(fmax / fmin, (c + 0.5) / cols);
+                let b0 = Math.floor(f0 / nyq * (n - 1)), b1 = Math.ceil(f1 / nyq * (n - 1));
+                b0 = clamp(b0, 0, n - 1);
+                b1 = clamp(b1, b0, n - 1);
+                let v = -200;
+                if (b1 - b0 <= 1) {
+                    /* Fewer bins than columns: interpolated */
+                    const fb = Math.sqrt(f0 * f1) / nyq * (n - 1);
+                    const i = clamp(Math.floor(fb), 0, n - 2), s = fb - i;
+                    v = data[i] + (data[i + 1] - data[i]) * clamp01(s);
+                } else {
+                    for (let b = b0; b <= b1; b++) {
+                        if (data[b] > v) v = data[b];
+                    }
+                }
+                pts.push(x + (c / cols) * w, yOf(v));
+            }
+            return pts;
+        };
+        if (db && db.length > 2) {
+            const pts = curve(db);
+            ctx.beginPath();
+            ctx.moveTo(pts[0], y + h);
+            for (let i = 0; i < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1]);
+            ctx.lineTo(pts[pts.length - 2], y + h);
+            ctx.closePath();
+            const g = ctx.createLinearGradient(0, y, 0, y + h);
+            g.addColorStop(0, alpha(color, 0.45));
+            g.addColorStop(1, alpha(color, 0.03));
+            ctx.fillStyle = g;
+            ctx.fill();
+            ctx.beginPath();
+            for (let i = 0; i < pts.length; i += 2) {
+                if (i == 0) ctx.moveTo(pts[i], pts[i + 1]);
+                else ctx.lineTo(pts[i], pts[i + 1]);
+            }
+            ctx.lineWidth = 1.5;
+            ctx.lineJoin = "round";
+            ctx.strokeStyle = color;
+            ctx.shadowColor = color;
+            ctx.shadowBlur = 5;
+            ctx.stroke();
+            noShadow(ctx);
+        }
+        if (o.peaks && o.peaks.length > 2) {
+            const pts = curve(o.peaks);
+            ctx.beginPath();
+            for (let i = 0; i < pts.length; i += 2) {
+                if (i == 0) ctx.moveTo(pts[i], pts[i + 1]);
+                else ctx.lineTo(pts[i], pts[i + 1]);
+            }
+            ctx.lineWidth = 1;
+            ctx.strokeStyle = alpha(t.ink, 0.45);
+            ctx.stroke();
+        }
+        ctx.restore();
+    };
+
+    /* An XY pad in |x, y, w, h|, the point at |px|, |py| (0 to 1, y up), with an optional trail [x0, y0, x1, y1...] */
+    draw.xy = function(ctx, x, y, w, h, px, py, o = {}, t = PUI.getTheme()) {
+        const color = o.accent || t.value;
+        draw.screen(ctx, x, y, w, h, t, 4);
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = alpha(color, 0.1);
+        ctx.beginPath();
+        for (let i = 1; i < 8; i++) {
+            const gx = Math.round(x + w * i / 8) + 0.5, gy = Math.round(y + h * i / 8) + 0.5;
+            ctx.moveTo(gx, y + 2);
+            ctx.lineTo(gx, y + h - 2);
+            ctx.moveTo(x + 2, gy);
+            ctx.lineTo(x + w - 2, gy);
+        }
+        ctx.stroke();
+        const cx = x + clamp01(px) * w, cy = y + (1 - clamp01(py)) * h;
+        ctx.strokeStyle = alpha(color, 0.35);
+        ctx.beginPath();
+        ctx.moveTo(Math.round(cx) + 0.5, y + 2);
+        ctx.lineTo(Math.round(cx) + 0.5, y + h - 2);
+        ctx.moveTo(x + 2, Math.round(cy) + 0.5);
+        ctx.lineTo(x + w - 2, Math.round(cy) + 0.5);
+        ctx.stroke();
+        const trail = o.trail;
+        if (trail && trail.length >= 4) {
+            for (let i = 2; i < trail.length; i += 2) {
+                ctx.strokeStyle = alpha(color, 0.5 * i / trail.length);
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(x + trail[i - 2] * w, y + (1 - trail[i - 1]) * h);
+                ctx.lineTo(x + trail[i] * w, y + (1 - trail[i + 1]) * h);
+                ctx.stroke();
+            }
+        }
+        const halo = ctx.createRadialGradient(cx, cy, 1, cx, cy, 22);
+        halo.addColorStop(0, alpha(color, 0.55));
+        halo.addColorStop(1, alpha(color, 0));
+        ctx.fillStyle = halo;
+        ctx.fillRect(cx - 22, cy - 22, 44, 44);
+        ctx.fillStyle = "#ffffff";
+        disc(ctx, cx, cy, 5);
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = color;
+        disc(ctx, cx, cy, 7.5);
+        ctx.stroke();
+    };
+
+    /* <pk-scope w h color gain>: scope.input(Float32Array or array from -1 to 1) */
+    class Scope extends Control {
+        static get props() {
+            return {
+                w:     { type: Number, default: 200, layout: true },
+                h:     { type: Number, default: 70, layout: true },
+                color: { type: String, default: "" },
+                gain:  { type: Number, default: 1 }
+            };
+        }
+        get interactive() {
+            return false;
+        }
+        constructor(attributes) {
+            super(attributes);
+            this.data = null;
+        }
+        measure() {
+            this.style.width = this.w;
+            this.style.height = this.h;
+        }
+        input(data) {
+            this.data = data;
+            this.requestPaint();
+        }
+        paint(ctx, w, h) {
+            draw.scope(ctx, 0, 0, w, h, this.data, { color: this.color, gain: this.gain }, this.th);
+        }
+    }
+    PUI.define("scope", Scope);
+
+    /*
+        <pk-spectrum w h color floor ceil>: spectrum.input(dbArray, sampleRate) with the levels of the bins of an
+        FFT (dB, from 0 Hz to Nyquist); the peaks are held and fall at |fall| dB per second
+    */
+    class Spectrum extends Control {
+        static get props() {
+            return {
+                w:     { type: Number, default: 300, layout: true },
+                h:     { type: Number, default: 110, layout: true },
+                color: { type: String, default: "" },
+                floor: { type: Number, default: -90 },
+                ceil:  { type: Number, default: 0 },
+                fall:  { type: Number, default: 18 },
+                hold:  { type: Boolean, default: true }
+            };
+        }
+        get interactive() {
+            return false;
+        }
+        constructor(attributes) {
+            super(attributes);
+            this.db = null;
+            this.peaks = null;
+            this.sampleRate = 48000;
+            this._t = 0;
+        }
+        measure() {
+            this.style.width = this.w;
+            this.style.height = this.h;
+        }
+        input(db, sampleRate = this.sampleRate) {
+            this.sampleRate = sampleRate;
+            this.db = db;
+            if (this.hold) {
+                const t = now() / 1000, dt = this._t ? Math.min(0.5, t - this._t) : 0;
+                this._t = t;
+                if (!this.peaks || this.peaks.length != db.length) {
+                    this.peaks = Float32Array.from(db);
+                } else {
+                    const p = this.peaks, f = this.fall * dt;
+                    for (let i = 0; i < p.length; i++) {
+                        p[i] = Math.max(db[i], p[i] - f);
+                    }
+                }
+            }
+            this.requestPaint();
+        }
+        paint(ctx, w, h) {
+            draw.spectrum(ctx, 0, 0, w, h, this.db, this.sampleRate,
+                          { color: this.color, floor: this.floor, ceil: this.ceil, peaks: this.hold ? this.peaks : null }, this.th);
+        }
+    }
+    PUI.define("spectrum", Spectrum);
+
+    /* <pk-xy w h x y label>: drag the point; "input" { x, y } (0 to 1, y up), "commit" at the end */
+    class XY extends Control {
+        static get props() {
+            return {
+                w:     { type: Number, default: 140, layout: true },
+                h:     { type: Number, default: 140, layout: true },
+                x:     { type: Number, default: 0.5 },
+                y:     { type: Number, default: 0.5 },
+                trail: { type: Boolean, default: true }
+            };
+        }
+        constructor(attributes) {
+            super(attributes);
+            this._trail = [];
+            this._fade = 0;
+        }
+        measure() {
+            this.style.width = this.w;
+            this.style.height = this.h + (this.label ? 14 : 0);
+        }
+        _at(lx, ly) {
+            const x = clamp01(lx / this.w), y = clamp01(1 - ly / this.h);
+            if (x !== this.x || y !== this.y) {
+                this.x = x;
+                this.y = y;
+                if (this.trail) {
+                    this._trail.push(x, y);
+                    if (this._trail.length > 40) this._trail.splice(0, 2);
+                }
+                this.emit("input", { x, y });
+            }
+        }
+        onPointerDown(e) {
+            this._x0 = e.layerX;
+            this._y0 = e.layerY;
+            this._trail.length = 0;
+            this._at(e.layerX, e.layerY);
+        }
+        onPointerMove(dx, dy, e) {
+            const fine = s_Shift || (e && e.shiftKey) ? 0.2 : 1;
+            this._at(this._x0 + dx * fine, this._y0 + dy * fine);
+        }
+        onPointerUp() {
+            this.emit("commit", { x: this.x, y: this.y });
+            /* The trail fades */
+            const fade = () => {
+                if (this._trail.length && !this.pressed) {
+                    this._trail.splice(0, 2);
+                    this.requestPaint();
+                    setTimeout(fade, 30);
+                }
+            };
+            setTimeout(fade, 30);
+        }
+        onPress() {}
+        paint(ctx, w) {
+            const t = this.th;
+            draw.xy(ctx, 0, 0, this.w, this.h, this.x, this.y, { accent: this.accent, trail: this._trail }, t);
+            if (this.label) {
+                this.paintLabel(ctx, t, this.label.toUpperCase(), w / 2, this.h + 8, t.label);
+            }
+        }
+    }
+    PUI.define("xy", XY);
+
+    /* }}} */
+    /* {{{ <pk-preset-bar> */
+
+    /*
+        The bar on top of a plugin: the name of the preset in a screen, previous and next, then A / B (two states to
+        compare) and Save. presets: the names; index: the one shown; dirty: a "*" after the name.
+        Events: "preset" { index, name } (arrows, a click on the name opens the list), "ab" { slot: "A"|"B" },
+        "save" {}.
+    */
+    class PresetBar extends Control {
+        static get props() {
+            return {
+                presets: { type: Array, default: [] },
+                index:   { type: Number, default: 0 },
+                dirty:   { type: Boolean, default: false },
+                w:       { type: Number, default: 360, layout: true },
+                ab:      { type: Boolean, default: true, layout: true },
+                slotAB:  { type: String, default: "A" },
+                save:    { type: Boolean, default: true, layout: true }
+            };
+        }
+
+        constructor(attributes) {
+            super(attributes);
+            this._hot = null;
+            this._open = false;
+            this.on("mousemove", (e) => {
+                const hot = this._hit(e.layerX, e.layerY);
+                if (hot !== this._hot) {
+                    this._hot = hot;
+                    this.requestPaint();
+                }
+            });
+            this.on("mouseout", () => {
+                this._hot = null;
+                this.requestPaint();
+            });
+        }
+
+        get presetName() {
+            return this.presets[this.index] || "";
+        }
+
+        geometry() {
+            const h = 28, bw = 26;
+            let x = this.w;
+            const parts = {};
+            if (this.save) {
+                x -= 44;
+                parts.save = [x, 44];
+                x -= 4;
+            }
+            if (this.ab) {
+                x -= bw;
+                parts.B = [x, bw];
+                x -= bw;
+                parts.A = [x, bw];
+                x -= 6;
+            }
+            x -= bw;
+            parts.next = [x, bw];
+            x -= bw;
+            parts.prev = [x, bw];
+            x -= 4;
+            parts.name = [0, x];
+            return { h, parts };
+        }
+
+        measure() {
+            this.style.width = this.w;
+            this.style.height = 28;
+        }
+
+        _hit(x) {
+            const { parts } = this.geometry();
+            for (const k in parts) {
+                if (x >= parts[k][0] && x < parts[k][0] + parts[k][1]) return k;
+            }
+            return null;
+        }
+
+        select(i) {
+            const n = this.presets.length;
+            if (!n) return;
+            this.index = ((i % n) + n) % n;
+            this.dirty = false;
+            this.emit("preset", { index: this.index, name: this.presetName });
+        }
+
+        onPointerDown(e) {
+            this._downX = e.layerX;
+        }
+
+        onPress() {
+            const k = this._hit(this._downX);
+            if (k == "prev") this.select(this.index - 1);
+            else if (k == "next" || k == "name") this.select(this.index + 1);
+            else if (k == "A" || k == "B") {
+                this.slotAB = k;
+                this.emit("ab", { slot: k });
+            } else if (k == "save") {
+                this.dirty = false;
+                this.emit("save", {});
+            }
+        }
+
+        paint(ctx, w, h) {
+            const t = this.th;
+            const { parts } = this.geometry();
+            const accent = this.accent || t.value;
+            const [nx, nw] = parts.name;
+            draw.screen(ctx, nx, 0, nw, h, t, 4);
+            font(ctx, t, 13, false);
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillStyle = this._hot == "name" ? mix(t.screenInk, "#ffffff", 0.3) : t.screenInk;
+            ctx.fillText(this.presetName + (this.dirty ? " *" : ""), nx + nw / 2, h / 2 + 0.5);
+            font(ctx, t, 8, true);
+            ctx.textAlign = "left";
+            ctx.fillStyle = alpha(t.screenInk, 0.4);
+            if (this.presets.length) {
+                ctx.fillText((this.index + 1) + "/" + this.presets.length, nx + 7, h / 2 + 0.5);
+            }
+            const key = (k, label, on) => {
+                const [x, bw] = parts[k];
+                const hot = this._hot == k;
+                const g = ctx.createLinearGradient(0, 0, 0, h);
+                g.addColorStop(0, mix(t.cap[0], "#ffffff", hot ? 0.12 : 0.02));
+                g.addColorStop(1, t.cap[1]);
+                ctx.fillStyle = on ? mix(t.cap[1], accent, 0.55) : g;
+                ctx.fillRect(x + 1, 1, bw - 2, h - 2, 3);
+                ctx.lineWidth = 1;
+                ctx.strokeStyle = "rgba(0,0,0,0.55)";
+                ctx.strokeRect(x + 1.5, 1.5, bw - 3, h - 3, 3);
+                ctx.fillStyle = on ? "#ffffff" : (hot ? t.ink : t.label);
+                if (label == "<" || label == ">") {
+                    const cx = x + bw / 2, cy = h / 2, s = label == "<" ? -1 : 1;
+                    ctx.beginPath();
+                    ctx.moveTo(cx - 3 * s, cy - 5);
+                    ctx.lineTo(cx + 3 * s, cy);
+                    ctx.lineTo(cx - 3 * s, cy + 5);
+                    ctx.closePath();
+                    ctx.fill();
+                } else {
+                    font(ctx, t, 10, true);
+                    ctx.textAlign = "center";
+                    ctx.textBaseline = "middle";
+                    ctx.fillText(label, x + bw / 2, h / 2 + 0.5);
+                }
+            };
+            key("prev", "<", false);
+            key("next", ">", false);
+            if (parts.A) {
+                key("A", "A", this.slotAB == "A");
+                key("B", "B", this.slotAB == "B");
+            }
+            if (parts.save) {
+                key("save", "SAVE", false);
+            }
+        }
+    }
+    PUI.define("preset-bar", PresetBar);
 
     /* }}} */
 })();
