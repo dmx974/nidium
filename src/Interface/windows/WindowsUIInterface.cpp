@@ -69,6 +69,15 @@ static HWND WindowHandle(SDL_Window *win)
     return static_cast<HWND>(SDL_GetPointerProperty(
         SDL_GetWindowProperties(win), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL));
 }
+
+/* NIDIUM_BACKGROUND=1 : a window of a test or a tool, that the user doesn't see */
+static bool IsBackground()
+{
+    static const bool background = getenv("NIDIUM_BACKGROUND") != nullptr;
+
+    return background;
+}
+
 // }}}
 
 // {{{ UIWindowsInterface
@@ -128,7 +137,7 @@ void UIWindowsInterface::showWindow()
         SDL_ShowWindow(m_Win);
 
         /* NIDIUM_BACKGROUND=1 : behind the windows of the user, never active */
-        if (getenv("NIDIUM_BACKGROUND")) {
+        if (IsBackground()) {
             SetWindowPos(WindowHandle(m_Win), HWND_BOTTOM, 0, 0, 0, 0,
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
@@ -262,6 +271,34 @@ void UIWindowsInterface::onWindowCreated()
 
     if (hwnd) {
         SetWindowSubclass(hwnd, WindowProc, 1, reinterpret_cast<DWORD_PTR>(this));
+    }
+
+    /*
+        NIDIUM_BACKGROUND=1 : the window was created hidden (createWindow()).
+        The user never sees it : it's fully transparent and the mouse goes
+        through it (a layered window with an alpha of 0), and it has an
+        owner, a hidden window, so it isn't in the taskbar nor in Alt+Tab.
+        It's still drawn and composed by DWM : PrintWindow() captures its
+        content (screenshot.ps1), and simulateMouse() gives it events.
+        A window out of the screens would also be invisible, but DWM then
+        doesn't keep its content : PrintWindow() gives a white window.
+    */
+    if (hwnd && IsBackground()) {
+        static HWND owner = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"nidium",
+                                            WS_POPUP, 0, 0, 0, 0, nullptr, nullptr,
+                                            GetModuleHandleW(nullptr), nullptr);
+        if (owner) {
+            SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(owner));
+        }
+
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE,
+                          (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) | WS_EX_NOACTIVATE
+                           | WS_EX_LAYERED | WS_EX_TRANSPARENT)
+                              & ~WS_EX_APPWINDOW);
+        SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
+
+        SDL_ShowWindow(m_Win);
+        SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
 }
 

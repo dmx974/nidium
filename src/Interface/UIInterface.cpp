@@ -158,7 +158,12 @@ bool UIInterface::createWindow(int width, int height)
         m_Win = SDL_CreateWindow(
             "nidium", width, height,
             SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY
-                | (m_Transparent ? SDL_WINDOW_TRANSPARENT : 0));
+                | (m_Transparent ? SDL_WINDOW_TRANSPARENT : 0)
+#ifdef _WIN32
+                /* Made invisible, then shown, by onWindowCreated() */
+                | (getenv("NIDIUM_BACKGROUND") ? SDL_WINDOW_HIDDEN : 0)
+#endif
+                );
 #endif
 
         if (m_Win == NULL) {
