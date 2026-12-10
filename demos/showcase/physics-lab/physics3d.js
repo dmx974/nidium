@@ -21,7 +21,9 @@
 const ST = 48;
 const X = 0, Y = 1, Z = 2, QX = 3, QY = 4, QZ = 5, QW = 6, VX = 7, VY = 8, VZ = 9, WX = 10, WY = 11, WZ = 12;
 const R0 = 13, IW0 = 22, IM = 31, HX = 32, HY = 33, HZ = 34, RAD = 35, TYPE = 36, FR = 37, REST = 38, SLP = 39, COOL = 40, ASL = 41;
-const IIX = 42, IIY = 43, IIZ = 44;
+const IIX = 42, IIY = 43, IIZ = 44, NOS = 45, GRP = 46, KIND = 47;
+// The fields of a joint
+const JS = 48, JLA = 0, JLB = 3, JR1 = 6, JR2 = 9, JKI = 12, JERR = 15, JACC = 18, JAXA = 21, JAXB = 24, JP1 = 27, JP2 = 30, JAK = 33, JAE = 35, JAA = 37, JTYPE = 39, JIMA = 40, JIMB = 41;
 // The fields of a contact
 const CS = 32;
 const NX = 3, NY = 4, NZ = 5, DEP = 6, R1 = 7, R2 = 10, T1 = 13, T2 = 16, KN = 19, KT1 = 20, KT2 = 21, MU = 22, BIAS = 23, JN = 24, JT1 = 25, JT2 = 26, IMA = 27, IMB = 28;
@@ -72,6 +74,16 @@ function applyImpulse(B, oa, ob, ima, imb, r1x, r1y, r1z, r2x, r2y, r2z, jx, jy,
     }
 }
 
+function quadForm(B, o, x, y, z) {
+    const I = o + IW0;
+    return x * (B[I] * x + B[I + 1] * y + B[I + 2] * z) + y * (B[I + 3] * x + B[I + 4] * y + B[I + 5] * z) + z * (B[I + 6] * x + B[I + 7] * y + B[I + 8] * z);
+}
+// An angular impulse lam * p on b and the opposite one on a
+function angImpulse(B, oa, ob, ima, imb, x, y, z, lam) {
+    if (ima) { const I = oa + IW0; B[oa + WX] -= lam * (B[I] * x + B[I + 1] * y + B[I + 2] * z); B[oa + WY] -= lam * (B[I + 3] * x + B[I + 4] * y + B[I + 5] * z); B[oa + WZ] -= lam * (B[I + 6] * x + B[I + 7] * y + B[I + 8] * z); }
+    if (imb) { const I = ob + IW0; B[ob + WX] += lam * (B[I] * x + B[I + 1] * y + B[I + 2] * z); B[ob + WY] += lam * (B[I + 3] * x + B[I + 4] * y + B[I + 5] * z); B[ob + WZ] += lam * (B[I + 6] * x + B[I + 7] * y + B[I + 8] * z); }
+}
+
 // A handle on a body of the world
 class Body3 {
     constructor(w, i) { this.w = w; this.i = i; this.isBall = false; this.isGround = false; }
@@ -80,6 +92,7 @@ class Body3 {
     get asleep() { return this.w.B[this.i * ST + ASL] != 0; }
     set asleep(v) { this.w.B[this.i * ST + ASL] = v ? 1 : 0; this.w.version++; }
     get type() { return this.w.B[this.i * ST + TYPE]; }
+    get dead() { return this.w.B[this.i * ST + ASL] == 2; }
     updateR() { updateRot(this.w.B, this.i * ST); }
     setAngle(ax, ay, az, angle) {
         const B = this.w.B, o = this.i * ST, l = Math.hypot(ax, ay, az) || 1, s = Math.sin(angle / 2) / l;
@@ -87,7 +100,7 @@ class Body3 {
         updateRot(B, o);
     }
 }
-for (const [name, f] of [["x", X], ["y", Y], ["z", Z], ["vx", VX], ["vy", VY], ["vz", VZ], ["wx", WX], ["wy", WY], ["wz", WZ], ["hx", HX], ["hy", HY], ["hz", HZ], ["radius", RAD], ["friction", FR], ["restitution", REST], ["sleepT", SLP], ["cool", COOL], ["qx", QX], ["qy", QY], ["qz", QZ], ["qw", QW]]) {
+for (const [name, f] of [["x", X], ["y", Y], ["z", Z], ["vx", VX], ["vy", VY], ["vz", VZ], ["wx", WX], ["wy", WY], ["wz", WZ], ["hx", HX], ["hy", HY], ["hz", HZ], ["radius", RAD], ["friction", FR], ["restitution", REST], ["sleepT", SLP], ["cool", COOL], ["qx", QX], ["qy", QY], ["qz", QZ], ["qw", QW], ["kind", KIND], ["group", GRP], ["nosleep", NOS]]) {
     Object.defineProperty(Body3.prototype, name, { get() { return this.w.B[this.i * ST + f]; }, set(v) { this.w.B[this.i * ST + f] = v; } });
 }
 
@@ -104,6 +117,8 @@ class World3 {
         this.iterations = 10;
         this.margin = 0.02;
         this.awake = 0;
+        this.sleepEps = 0.05;      // speed squared (plus a quarter of the spin squared) under which a body counts as at rest
+        this.cascade = false;      // a body that wakes up wakes the sleeping ones it touches (next step)
         this.onImpact = null;      // (a, b, x, y, z, approach speed) with the handles of the two bodies
         this.ccap = 0; this.nc = 0;
         this.growContacts(24576);
@@ -115,6 +130,7 @@ class World3 {
         this.bigs = new Int32Array(256); this.nBigs = 0;
         this.P = { phase: 8, i: 0, it: 0, iters: 0, dt: 1 / 60 };
         this.nBox = 0; this.nBall = 0;
+        this.nj = 0; this.jcap = 256; this.JD = new Float64Array(JS * 256); this.JI = new Int32Array(512);
         const g = new Body3(this, 0); g.isGround = true; this.handles.push(g);
         const B = this.B; B[QW] = 1; B[TYPE] = 2; B[FR] = 0.6;
         updateRot(B, 0);
@@ -139,11 +155,15 @@ class World3 {
         const B = this.B, o = i * ST;
         B.fill(0, o, o + ST);
         B[o + QW] = 1; B[o + TYPE] = type; B[o + HX] = hx; B[o + HY] = hy; B[o + HZ] = hz;
-        const m = density * (type == 1 ? 4 / 3 * Math.PI * hx * hx * hx : 8 * hx * hy * hz);
+        // The inertia of a capsule is the one of its bounding box
+        const ex = hx, ey = type == 3 ? hy + hx : hy, ez = hz;
+        const m = density * (type == 1 ? 4 / 3 * Math.PI * hx * hx * hx : type == 3 ? Math.PI * hx * hx * 2 * hy + 4 / 3 * Math.PI * hx * hx * hx : 8 * hx * hy * hz);
         B[o + IM] = m ? 1 / m : 0;
-        if (type == 1) { const k = 1 / (0.4 * m * hx * hx); B[o + IIX] = B[o + IIY] = B[o + IIZ] = k; }
-        else { B[o + IIX] = 3 / (m * (hy * hy + hz * hz)); B[o + IIY] = 3 / (m * (hx * hx + hz * hz)); B[o + IIZ] = 3 / (m * (hx * hx + hy * hy)); }
-        B[o + RAD] = type == 1 ? hx : Math.sqrt(hx * hx + hy * hy + hz * hz);
+        if (m) {
+            if (type == 1) { const k = 1 / (0.4 * m * hx * hx); B[o + IIX] = B[o + IIY] = B[o + IIZ] = k; }
+            else { B[o + IIX] = 3 / (m * (ey * ey + ez * ez)); B[o + IIY] = 3 / (m * (ex * ex + ez * ez)); B[o + IIZ] = 3 / (m * (ex * ex + ey * ey)); }
+        }
+        B[o + RAD] = type == 1 ? hx : type == 3 ? hy + hx : Math.sqrt(hx * hx + hy * hy + hz * hz);
         B[o + FR] = 0.6;
         updateRot(B, o);
         this.col[3 * i] = this.col[3 * i + 1] = this.col[3 * i + 2] = 1;
@@ -154,8 +174,19 @@ class World3 {
     }
     addBox(hx, hy, hz, density) { return this.alloc(0, hx, hy, hz, density || 1000); }
     addSphere(r, density) { return this.alloc(1, r, r, r, density || 1000); }
+    // A capsule along its local y axis: radius r, half length of the segment hl
+    addCapsule(r, hl, density) { return this.alloc(3, r, hl, r, density || 1000); }
+    // A box that never moves (density 0)
+    addStatic(hx, hy, hz) { const h = this.alloc(0, hx, hy, hz, 0); this.B[h.i * ST + ASL] = 1; return h; }
     remove(h) { this.B[h.i * ST + ASL] = 2; this.B[h.i * ST + Y] = -1000; this.free.push(h.i); this.version++; }
-    wake(i) { const B = this.B; B[i * ST + ASL] = 0; B[i * ST + SLP] = 0; this.version++; }
+    wake(i, mark) {
+        const B = this.B, o = i * ST;
+        if (B[o + IM] == 0) return;
+        B[o + ASL] = 0; B[o + SLP] = mark || 0; this.version++;
+        // A ragdoll wakes as a whole, and then never sleeps
+        const g = B[o + GRP];
+        if (g !== 0) for (let k = 1; k < this.n; k++) { const q = k * ST; if (B[q + GRP] === g && B[q + ASL] != 2) { B[q + ASL] = 0; B[q + SLP] = 0; B[q + NOS] = 1; } }
+    }
 
     // The instances of the boxes and of the balls for the renderer: position 3, rotation 4, half sizes 3, color 3
     fillInstances(box, ball) {
@@ -174,6 +205,23 @@ class World3 {
             arr[k + 10] = col[3 * i]; arr[k + 11] = col[3 * i + 1]; arr[k + 12] = col[3 * i + 2];
         }
         this.nBox = nb; this.nBall = ns;
+    }
+
+    // The instances sorted by the kind of the bodies: arrs[kind] receives 13 floats per body, counts[kind] how many
+    fillSlots(arrs, counts) {
+        const B = this.B, col = this.col, n = this.n;
+        counts.fill(0);
+        for (let i = 1; i < n; i++) {
+            const o = i * ST;
+            if (B[o + ASL] == 2) continue;
+            const s = B[o + KIND], arr = arrs[s], k = 13 * counts[s];
+            if (k + 13 > arr.length) continue;
+            counts[s]++;
+            arr[k] = B[o]; arr[k + 1] = B[o + 1]; arr[k + 2] = B[o + 2];
+            arr[k + 3] = B[o + QX]; arr[k + 4] = B[o + QY]; arr[k + 5] = B[o + QZ]; arr[k + 6] = B[o + QW];
+            arr[k + 7] = B[o + HX]; arr[k + 8] = B[o + HY]; arr[k + 9] = B[o + HZ];
+            arr[k + 10] = col[3 * i]; arr[k + 11] = col[3 * i + 1]; arr[k + 12] = col[3 * i + 2];
+        }
     }
 
     /* ------------------------------------------------------------------ contacts */
@@ -201,42 +249,80 @@ class World3 {
             const lx = b0 * dx + b3 * dy + b6 * dz, ly = b1 * dx + b4 * dy + b7 * dz, lz = b2 * dx + b5 * dy + b8 * dz;
             const ox = bhx - Math.abs(lx), oy = bhy - Math.abs(ly), oz = bhz - Math.abs(lz);
             if (ox < -m || oy < -m || oz < -m) continue;
+            // The face the corner came through: the one it reaches first (overlap over closing speed). At rest the closing
+            // speeds are 0 and this is the face of least overlap; a fast one goes through the face it faces, not out of the side
+            const rax = px - B[oa], ray = py - B[oa + 1], raz = pz - B[oa + 2], rbx = px - bx, rby = py - by, rbz = pz - bz;
+            const vrx = B[oa + VX] + B[oa + WY] * raz - B[oa + WZ] * ray - B[ob + VX] - B[ob + WY] * rbz + B[ob + WZ] * rby;
+            const vry = B[oa + VY] + B[oa + WZ] * rax - B[oa + WX] * raz - B[ob + VY] - B[ob + WZ] * rbx + B[ob + WX] * rbz;
+            const vrz = B[oa + VZ] + B[oa + WX] * ray - B[oa + WY] * rax - B[ob + VZ] - B[ob + WX] * rby + B[ob + WY] * rbx;
+            const fx = lx < 0 ? -1 : 1, fy = ly < 0 ? -1 : 1, fz = lz < 0 ? -1 : 1;
+            const cx = -(b0 * vrx + b3 * vry + b6 * vrz) * fx, cy = -(b1 * vrx + b4 * vry + b7 * vrz) * fy, cz = -(b2 * vrx + b5 * vry + b8 * vrz) * fz;
+            const tx = ox / ((cx > 0 ? cx : 0) + 0.5), ty = oy / ((cy > 0 ? cy : 0) + 0.5), tz = oz / ((cz > 0 ? cz : 0) + 0.5);
             let nx, ny, nz, d;
-            if (ox <= oy && ox <= oz) { d = ox; const s = lx < 0 ? -1 : 1; nx = b0 * s; ny = b3 * s; nz = b6 * s; }
-            else if (oy <= oz) { d = oy; const s = ly < 0 ? -1 : 1; nx = b1 * s; ny = b4 * s; nz = b7 * s; }
-            else { d = oz; const s = lz < 0 ? -1 : 1; nx = b2 * s; ny = b5 * s; nz = b8 * s; }
+            if (tx <= ty && tx <= tz) { d = ox; nx = b0 * fx; ny = b3 * fx; nz = b6 * fx; }
+            else if (ty <= tz) { d = oy; nx = b1 * fy; ny = b4 * fy; nz = b7 * fy; }
+            else { d = oz; nx = b2 * fz; ny = b5 * fz; nz = b8 * fz; }
             this.add(ib, ia, px, py, pz, nx, ny, nz, d, k + (ia > ib ? 8 : 0));
+        }
+    }
+    sphSph(a, b, ax, ay, az, ra, bx, by, bz, rb, feat) {
+        const dx = bx - ax, dy = by - ay, dz = bz - az, d2 = dx * dx + dy * dy + dz * dz, rr = ra + rb + this.margin;
+        if (d2 > rr * rr) return;
+        const d = Math.sqrt(d2) || 1e-6, depth = ra + rb - d;
+        const nx = dx / d, ny = dy / d, nz = dz / d, h = ra - depth / 2;
+        this.add(a, b, ax + nx * h, ay + ny * h, az + nz * h, nx, ny, nz, depth, feat);
+    }
+    // The sphere (center, radius sr) of the body si against the box bi
+    sphBox(bi, si, sx, sy, sz, sr, feat) {
+        const B = this.B, obx = bi * ST, R = obx + R0;
+        const ex = sx - B[obx], ey = sy - B[obx + 1], ez = sz - B[obx + 2];
+        const lx = B[R] * ex + B[R + 3] * ey + B[R + 6] * ez, ly = B[R + 1] * ex + B[R + 4] * ey + B[R + 7] * ez, lz = B[R + 2] * ex + B[R + 5] * ey + B[R + 8] * ez;
+        const bhx = B[obx + HX], bhy = B[obx + HY], bhz = B[obx + HZ];
+        const cx = Math.max(-bhx, Math.min(bhx, lx)), cy = Math.max(-bhy, Math.min(bhy, ly)), cz = Math.max(-bhz, Math.min(bhz, lz));
+        let nx = lx - cx, ny = ly - cy, nz = lz - cz, d = Math.sqrt(nx * nx + ny * ny + nz * nz), depth;
+        if (d < 1e-6) {
+            const ox = bhx - Math.abs(lx), oy = bhy - Math.abs(ly), oz = bhz - Math.abs(lz);
+            nx = ny = nz = 0;
+            if (ox <= oy && ox <= oz) nx = lx < 0 ? -1 : 1; else if (oy <= oz) ny = ly < 0 ? -1 : 1; else nz = lz < 0 ? -1 : 1;
+            depth = sr + Math.min(ox, oy, oz);
+        } else { nx /= d; ny /= d; nz /= d; depth = sr - d; }
+        if (depth < -this.margin) return;
+        const wx = B[R] * nx + B[R + 1] * ny + B[R + 2] * nz, wy = B[R + 3] * nx + B[R + 4] * ny + B[R + 5] * nz, wz = B[R + 6] * nx + B[R + 7] * ny + B[R + 8] * nz;
+        const px = B[obx] + B[R] * cx + B[R + 1] * cy + B[R + 2] * cz, py = B[obx + 1] + B[R + 3] * cx + B[R + 4] * cy + B[R + 5] * cz, pz = B[obx + 2] + B[R + 6] * cx + B[R + 7] * cy + B[R + 8] * cz;
+        this.add(bi, si, px, py, pz, wx, wy, wz, depth, feat);
+    }
+    // A capsule is three spheres along its axis
+    capsuleNarrow(a, b, ta, tb) {
+        const B = this.B, oa = a * ST, ob = b * ST;
+        if (ta == 0 || tb == 0) {
+            const c = ta == 3 ? a : b, x = ta == 3 ? b : a, oc = c * ST, hy = B[oc + HY], r = B[oc + HX], R = oc + R0;
+            for (let i = 0; i < 3; i++) { const t = (i - 1) * hy; this.sphBox(x, c, B[oc] + B[R + 1] * t, B[oc + 1] + B[R + 4] * t, B[oc + 2] + B[R + 7] * t, r, 16 + i); }
+            return;
+        }
+        const na = ta == 3 ? 3 : 1, nb = tb == 3 ? 3 : 1, ra = B[oa + HX], rb = B[ob + HX], Ra = oa + R0, Rb = ob + R0;
+        for (let i = 0; i < na; i++) {
+            const sa = na == 3 ? (i - 1) * B[oa + HY] : 0;
+            const ax = B[oa] + B[Ra + 1] * sa, ay = B[oa + 1] + B[Ra + 4] * sa, az = B[oa + 2] + B[Ra + 7] * sa;
+            for (let j = 0; j < nb; j++) {
+                const sb = nb == 3 ? (j - 1) * B[ob + HY] : 0;
+                this.sphSph(a, b, ax, ay, az, ra, B[ob] + B[Rb + 1] * sb, B[ob + 1] + B[Rb + 4] * sb, B[ob + 2] + B[Rb + 7] * sb, rb, 16 + i * 3 + j);
+            }
         }
     }
     // a < b
     narrow(a, b) {
         const B = this.B, oa = a * ST, ob = b * ST;
+        const ga = B[oa + GRP];
+        if (ga !== 0 && ga === B[ob + GRP]) return;   // the parts of a ragdoll do not collide
         const dx = B[ob] - B[oa], dy = B[ob + 1] - B[oa + 1], dz = B[ob + 2] - B[oa + 2], rr = B[oa + RAD] + B[ob + RAD] + this.margin;
         const d2 = dx * dx + dy * dy + dz * dz;
         if (d2 > rr * rr) return;
         const ta = B[oa + TYPE], tb = B[ob + TYPE];
-        if (ta == 1 && tb == 1) {
-            const d = Math.sqrt(d2) || 1e-6, ra = B[oa + HX], depth = ra + B[ob + HX] - d;
-            if (depth < -this.margin) return;
-            const nx = dx / d, ny = dy / d, nz = dz / d, h = ra - depth / 2;
-            this.add(a, b, B[oa] + nx * h, B[oa + 1] + ny * h, B[oa + 2] + nz * h, nx, ny, nz, depth, 0);
-        } else if (ta == 1 || tb == 1) {
-            const si = ta == 1 ? a : b, bi = ta == 1 ? b : a, os = si * ST, obx = bi * ST, R = obx + R0;
-            const ex = B[os] - B[obx], ey = B[os + 1] - B[obx + 1], ez = B[os + 2] - B[obx + 2];
-            const lx = B[R] * ex + B[R + 3] * ey + B[R + 6] * ez, ly = B[R + 1] * ex + B[R + 4] * ey + B[R + 7] * ez, lz = B[R + 2] * ex + B[R + 5] * ey + B[R + 8] * ez;
-            const bhx = B[obx + HX], bhy = B[obx + HY], bhz = B[obx + HZ], sr = B[os + HX];
-            const cx = Math.max(-bhx, Math.min(bhx, lx)), cy = Math.max(-bhy, Math.min(bhy, ly)), cz = Math.max(-bhz, Math.min(bhz, lz));
-            let nx = lx - cx, ny = ly - cy, nz = lz - cz, d = Math.sqrt(nx * nx + ny * ny + nz * nz), depth;
-            if (d < 1e-6) {
-                const ox = bhx - Math.abs(lx), oy = bhy - Math.abs(ly), oz = bhz - Math.abs(lz);
-                nx = ny = nz = 0;
-                if (ox <= oy && ox <= oz) nx = lx < 0 ? -1 : 1; else if (oy <= oz) ny = ly < 0 ? -1 : 1; else nz = lz < 0 ? -1 : 1;
-                depth = sr + Math.min(ox, oy, oz);
-            } else { nx /= d; ny /= d; nz /= d; depth = sr - d; }
-            if (depth < -this.margin) return;
-            const wx = B[R] * nx + B[R + 1] * ny + B[R + 2] * nz, wy = B[R + 3] * nx + B[R + 4] * ny + B[R + 5] * nz, wz = B[R + 6] * nx + B[R + 7] * ny + B[R + 8] * nz;
-            const px = B[obx] + B[R] * cx + B[R + 1] * cy + B[R + 2] * cz, py = B[obx + 1] + B[R + 3] * cx + B[R + 4] * cy + B[R + 5] * cz, pz = B[obx + 2] + B[R + 6] * cx + B[R + 7] * cy + B[R + 8] * cz;
-            this.add(bi, si, px, py, pz, wx, wy, wz, depth, 1);
+        if (ta == 3 || tb == 3) this.capsuleNarrow(a, b, ta, tb);
+        else if (ta == 1 && tb == 1) this.sphSph(a, b, B[oa], B[oa + 1], B[oa + 2], B[oa + HX], B[ob], B[ob + 1], B[ob + 2], B[ob + HX], 0);
+        else if (ta == 1 || tb == 1) {
+            const si = ta == 1 ? a : b, bi = ta == 1 ? b : a, os = si * ST;
+            this.sphBox(bi, si, B[os], B[os + 1], B[os + 2], B[os + HX], 1);
         } else {
             // Separated along the axis between the centers: no contact
             const d = Math.sqrt(d2) || 1e-6, ux = dx / d, uy = dy / d, uz = dz / d, Ra = oa + R0, Rb = ob + R0;
@@ -251,6 +337,14 @@ class World3 {
     }
     groundContacts(i) {
         const B = this.B, o = i * ST, m = this.margin;
+        if (B[o + TYPE] == 3) {
+            const r = B[o + HX], hl = B[o + HY], R = o + R0;
+            for (let k = 0; k < 2; k++) {
+                const t = k ? hl : -hl, y = B[o + 1] + B[R + 4] * t, d = r - y;
+                if (d > -m) this.add(0, i, B[o] + B[R + 1] * t, 0, B[o + 2] + B[R + 7] * t, 0, 1, 0, d, k);
+            }
+            return;
+        }
         if (B[o + TYPE] == 1) {
             const d = B[o + HX] - B[o + 1];
             if (d > -m) this.add(0, i, B[o], 0, B[o + 2], 0, 1, 0, d, 0);
@@ -309,10 +403,11 @@ class World3 {
         case 3: this.wakePass(n); break;
         case 4: this.setupRange(n); break;
         case 5: {
-            const end = Math.min(this.nc, P.i + n);
-            this.solve(P.i, end);
+            const nc = this.nc, total = nc + this.nj, end = Math.min(total, P.i + n);
+            if (P.i < nc) this.solve(P.i, Math.min(end, nc));
+            if (end > nc) this.solveJoints(Math.max(P.i, nc) - nc, end - nc);
             P.i = end;
-            if (end >= this.nc) { P.i = 0; if (++P.it >= P.iters) { this.remember(); P.phase = 6; P.i = 1; } }
+            if (end >= total) { P.i = 0; if (++P.it >= P.iters) { this.remember(); P.phase = 6; P.i = 1; } }
             break;
         }
         case 6: {
@@ -380,13 +475,20 @@ class World3 {
         P.i = end;
         if (end >= this.n) { P.phase = 3; P.i = 0; }
     }
-    // A sleeping body that touches an awake one that moves wakes up
+    // A sleeping body that touches an awake one that moves wakes up. With |cascade|, it also wakes when the awake one has just
+    // woken up (a wall whose bottom was hit: what stands on it has to know)
     wakePass(n) {
-        const P = this.P, B = this.B, CI = this.CI, end = Math.min(this.nc, P.i + n);
+        const P = this.P, B = this.B, CI = this.CI, end = Math.min(this.nc, P.i + n), casc = this.cascade;
         for (let i = P.i; i < end; i++) {
-            const a = CI[4 * i], b = CI[4 * i + 1], oa = a * ST, ob = b * ST;
-            if (B[oa + ASL] == 1 && a != 0 && B[ob + ASL] == 0 && B[ob + VX] * B[ob + VX] + B[ob + VY] * B[ob + VY] + B[ob + VZ] * B[ob + VZ] + B[ob + WX] * B[ob + WX] * 0.25 > 0.3) this.wake(a);
-            else if (B[ob + ASL] == 1 && a != 0 && B[oa + ASL] == 0 && B[oa + VX] * B[oa + VX] + B[oa + VY] * B[oa + VY] + B[oa + VZ] * B[oa + VZ] + B[oa + WX] * B[oa + WX] * 0.25 > 0.3) this.wake(b);
+            const a = CI[4 * i], b = CI[4 * i + 1], oa = a * ST, ob = b * ST, sa = B[oa + ASL], sb = B[ob + ASL];
+            if (a == 0 || sa == sb) continue;
+            // The sleeping one s, the awake one w
+            const s = sa == 1 ? oa : ob, w = sa == 1 ? ob : oa;
+            const sp = B[w + VX] * B[w + VX] + B[w + VY] * B[w + VY] + B[w + VZ] * B[w + VZ] + B[w + WX] * B[w + WX] * 0.25;
+            // The mark of a body that just woke up (SLP < 0) grows by 0.03 at each hop of the wave, which stops at 0: what
+            // stands on the bodies that move has to know, but only a few bodies away
+            if (sp > 0.3) this.wake(s / ST, casc ? -0.3 : 0);
+            else if (casc && B[w + SLP] < -0.03) this.wake(s / ST, B[w + SLP] + 0.03);
         }
         P.i = end;
         if (end >= this.nc) { P.phase = 4; P.i = 0; P.iters = this.nc > 4000 ? 4 : this.nc > 2000 ? 6 : this.iterations; }
@@ -405,7 +507,7 @@ class World3 {
         const P = this.P, end = Math.min(this.nc, P.i + n);
         for (let i = P.i; i < end; i++) this.setup(i, P.dt);
         P.i = end;
-        if (end >= this.nc) { P.phase = 5; P.i = 0; P.it = 0; }
+        if (end >= this.nc) { this.setupJoints(P.dt); P.phase = 5; P.i = 0; P.it = 0; }
     }
     setup(ci, dt) {
         const B = this.B, C = this.C, CI = this.CI, o = ci * CS;
@@ -472,6 +574,103 @@ class World3 {
             tKey[h] = key; tVal[h] = i;
         }
     }
+
+    /* ------------------------------------------------------------------ joints */
+    newJoint(a, b, type) {
+        if (this.nj >= this.jcap) {
+            const c = this.jcap * 2, D = new Float64Array(JS * c), I = new Int32Array(2 * c);
+            D.set(this.JD); I.set(this.JI); this.JD = D; this.JI = I; this.jcap = c;
+        }
+        const j = this.nj++, o = j * JS;
+        this.JD.fill(0, o, o + JS);
+        this.JI[2 * j] = a; this.JI[2 * j + 1] = b; this.JD[o + JTYPE] = type;
+        return j * JS;
+    }
+    toLocal(o, x, y, z, out, k) {
+        const B = this.B, R = o + R0;
+        out[k] = B[R] * x + B[R + 3] * y + B[R + 6] * z; out[k + 1] = B[R + 1] * x + B[R + 4] * y + B[R + 7] * z; out[k + 2] = B[R + 2] * x + B[R + 5] * y + B[R + 8] * z;
+    }
+    // A ball joint at the world point (wx, wy, wz)
+    addBall(ha, hb, wx, wy, wz) {
+        const B = this.B, o = this.newJoint(ha.i, hb.i, 0), D = this.JD;
+        this.toLocal(ha.i * ST, wx - B[ha.i * ST], wy - B[ha.i * ST + 1], wz - B[ha.i * ST + 2], D, o + JLA);
+        this.toLocal(hb.i * ST, wx - B[hb.i * ST], wy - B[hb.i * ST + 1], wz - B[hb.i * ST + 2], D, o + JLB);
+    }
+    // A hinge: a ball joint whose world axis (ax, ay, az) stays the same for both bodies
+    addHinge(ha, hb, wx, wy, wz, ax, ay, az) {
+        this.addBall(ha, hb, wx, wy, wz);
+        const o = (this.nj - 1) * JS, D = this.JD, l = Math.hypot(ax, ay, az) || 1;
+        D[o + JTYPE] = 1;
+        this.toLocal(ha.i * ST, ax / l, ay / l, az / l, D, o + JAXA);
+        this.toLocal(hb.i * ST, ax / l, ay / l, az / l, D, o + JAXB);
+    }
+    setupJoints(dt) {
+        const B = this.B, D = this.JD, JI = this.JI;
+        for (let j = 0; j < this.nj; j++) {
+            const o = j * JS, a = JI[2 * j], b = JI[2 * j + 1], oa = a * ST, ob = b * ST, Ra = oa + R0, Rb = ob + R0;
+            const ima = B[oa + ASL] != 0 ? 0 : B[oa + IM], imb = B[ob + ASL] != 0 ? 0 : B[ob + IM];
+            D[o + JIMA] = ima; D[o + JIMB] = imb;
+            const lx = D[o + JLA], ly = D[o + JLA + 1], lz = D[o + JLA + 2], mx = D[o + JLB], my = D[o + JLB + 1], mz = D[o + JLB + 2];
+            const r1x = B[Ra] * lx + B[Ra + 1] * ly + B[Ra + 2] * lz, r1y = B[Ra + 3] * lx + B[Ra + 4] * ly + B[Ra + 5] * lz, r1z = B[Ra + 6] * lx + B[Ra + 7] * ly + B[Ra + 8] * lz;
+            const r2x = B[Rb] * mx + B[Rb + 1] * my + B[Rb + 2] * mz, r2y = B[Rb + 3] * mx + B[Rb + 4] * my + B[Rb + 5] * mz, r2z = B[Rb + 6] * mx + B[Rb + 7] * my + B[Rb + 8] * mz;
+            D[o + JR1] = r1x; D[o + JR1 + 1] = r1y; D[o + JR1 + 2] = r1z; D[o + JR2] = r2x; D[o + JR2 + 1] = r2y; D[o + JR2 + 2] = r2z;
+            D[o + JERR] = B[ob] + r2x - B[oa] - r1x; D[o + JERR + 1] = B[ob + 1] + r2y - B[oa + 1] - r1y; D[o + JERR + 2] = B[ob + 2] + r2z - B[oa + 2] - r1z;
+            for (let e = 0; e < 3; e++) {
+                const x = e == 0 ? 1 : 0, y = e == 1 ? 1 : 0, z = e == 2 ? 1 : 0;
+                let k = ima + imb;
+                if (ima) k += angEff(B, oa, r1x, r1y, r1z, x, y, z);
+                if (imb) k += angEff(B, ob, r2x, r2y, r2z, x, y, z);
+                D[o + JKI + e] = 1 / (k || 1e-9);
+                D[o + JACC + e] *= 0.95;
+            }
+            applyImpulse(B, oa, ob, ima, imb, r1x, r1y, r1z, r2x, r2y, r2z, D[o + JACC], D[o + JACC + 1], D[o + JACC + 2]);
+            if (D[o + JTYPE] == 1) {
+                const ax = B[Ra] * D[o + JAXA] + B[Ra + 1] * D[o + JAXA + 1] + B[Ra + 2] * D[o + JAXA + 2], ay = B[Ra + 3] * D[o + JAXA] + B[Ra + 4] * D[o + JAXA + 1] + B[Ra + 5] * D[o + JAXA + 2], az = B[Ra + 6] * D[o + JAXA] + B[Ra + 7] * D[o + JAXA + 1] + B[Ra + 8] * D[o + JAXA + 2];
+                const bx = B[Rb] * D[o + JAXB] + B[Rb + 1] * D[o + JAXB + 1] + B[Rb + 2] * D[o + JAXB + 2], by = B[Rb + 3] * D[o + JAXB] + B[Rb + 4] * D[o + JAXB + 1] + B[Rb + 5] * D[o + JAXB + 2], bz = B[Rb + 6] * D[o + JAXB] + B[Rb + 7] * D[o + JAXB + 1] + B[Rb + 8] * D[o + JAXB + 2];
+                // Two directions perpendicular to the axis of a
+                let ux, uy, uz;
+                if (Math.abs(ax) > 0.6) { ux = -az; uy = 0; uz = ax; } else { ux = 0; uy = az; uz = -ay; }
+                const ul = Math.sqrt(ux * ux + uy * uy + uz * uz); ux /= ul; uy /= ul; uz /= ul;
+                const vx = ay * uz - az * uy, vy = az * ux - ax * uz, vz = ax * uy - ay * ux;
+                D[o + JP1] = ux; D[o + JP1 + 1] = uy; D[o + JP1 + 2] = uz; D[o + JP2] = vx; D[o + JP2 + 1] = vy; D[o + JP2 + 2] = vz;
+                const ex = ay * bz - az * by, ey = az * bx - ax * bz, ez = ax * by - ay * bx;
+                D[o + JAE] = ex * ux + ey * uy + ez * uz; D[o + JAE + 1] = ex * vx + ey * vy + ez * vz;
+                for (let k = 0; k < 2; k++) {
+                    const px = k ? vx : ux, py = k ? vy : uy, pz = k ? vz : uz;
+                    let q = 0;
+                    if (ima) q += quadForm(B, oa, px, py, pz);
+                    if (imb) q += quadForm(B, ob, px, py, pz);
+                    D[o + JAK + k] = 1 / (q || 1e-9);
+                    D[o + JAA + k] *= 0.95;
+                    angImpulse(B, oa, ob, ima, imb, px, py, pz, D[o + JAA + k]);
+                }
+            }
+        }
+        this.P.bj = 0.2 / dt;
+    }
+    solveJoints(j0, j1) {
+        const B = this.B, D = this.JD, JI = this.JI, bj = this.P.bj;
+        for (let j = j0; j < j1; j++) {
+            const o = j * JS, oa = JI[2 * j] * ST, ob = JI[2 * j + 1] * ST, ima = D[o + JIMA], imb = D[o + JIMB];
+            const r1x = D[o + JR1], r1y = D[o + JR1 + 1], r1z = D[o + JR1 + 2], r2x = D[o + JR2], r2y = D[o + JR2 + 1], r2z = D[o + JR2 + 2];
+            for (let e = 0; e < 3; e++) {
+                const x = e == 0 ? 1 : 0, y = e == 1 ? 1 : 0, z = e == 2 ? 1 : 0;
+                const v = relVel(B, oa, ob, r1x, r1y, r1z, r2x, r2y, r2z, x, y, z);
+                const lam = (-bj * D[o + JERR + e] - v) * D[o + JKI + e];
+                D[o + JACC + e] += lam;
+                applyImpulse(B, oa, ob, ima, imb, r1x, r1y, r1z, r2x, r2y, r2z, x * lam, y * lam, z * lam);
+            }
+            if (D[o + JTYPE] == 1) {
+                for (let k = 0; k < 2; k++) {
+                    const px = D[o + JP1 + 3 * k], py = D[o + JP1 + 3 * k + 1], pz = D[o + JP1 + 3 * k + 2];
+                    const wr = (B[ob + WX] - B[oa + WX]) * px + (B[ob + WY] - B[oa + WY]) * py + (B[ob + WZ] - B[oa + WZ]) * pz;
+                    const lam = (-bj * D[o + JAE + k] - wr) * D[o + JAK + k];
+                    D[o + JAA + k] += lam;
+                    angImpulse(B, oa, ob, ima, imb, px, py, pz, lam);
+                }
+            }
+        }
+    }
     integrate(i, dt) {
         const B = this.B, o = i * ST;
         if (B[o + ASL] != 0) return;
@@ -487,7 +686,7 @@ class World3 {
         const l = 1 / Math.sqrt(nx * nx + ny * ny + nz * nz + nw * nw);
         B[o + QX] = nx * l; B[o + QY] = ny * l; B[o + QZ] = nz * l; B[o + QW] = nw * l;
         updateRot(B, o);
-        if (sp + 0.25 * (wx * wx + wy * wy + wz * wz) < 0.05) {
+        if (sp + 0.25 * (wx * wx + wy * wy + wz * wz) < this.sleepEps && B[o + NOS] == 0) {
             const t = B[o + SLP] + dt; B[o + SLP] = t;
             if (t > 0.4) { B[o + ASL] = 1; B[o + VX] = B[o + VY] = B[o + VZ] = B[o + WX] = B[o + WY] = B[o + WZ] = 0; this.version++; }
         } else B[o + SLP] = 0;
@@ -495,4 +694,5 @@ class World3 {
 }
 
 globalThis.World3 = World3;
+globalThis.PHYS3 = { ST, X, Y, Z, QX, QY, QZ, QW, VX, VY, VZ, WX, WY, WZ, R0, IW0, IM, HX, HY, HZ, RAD, TYPE, ASL, applyImpulse, angEff, relVel };
 })();

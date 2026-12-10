@@ -406,6 +406,8 @@ void main() {
         return norm([f[0] + rt[0] * nx * th * asp + up[0] * ny * th, f[1] + rt[1] * nx * th * asp + up[1] * ny * th, f[2] + rt[2] * nx * th * asp + up[2] * ny * th]);
     }
 
+    globalThis.Lab3D = { mul, perspective, ortho, norm, cross, lookAt, program, makeVAO, cubeMesh, sphereMesh, hsl, SKY_VS, SKY_FS };
+
     Lab.register({
         id: "tower", name: "3D tower",
         enter, leave, init, step, render, auto,

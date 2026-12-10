@@ -96,6 +96,22 @@ It runs in real time with the whole pyramid collapsing (1780 awake bodies, 13 00
 Drag to orbit, click to throw a ball at the clicked point, `Throw` and `Reset` buttons; the auto demo throws four balls in a 44 s cycle. `--dbg3d` prints the time of each phase of whole steps.
 Events: `impact` (kind `ball`, `crate` or `ground`, material `metal`, `wood` or `stone`, with the screen position for the pan) and `spawn` for each ball.
 
+## Stunt (`stunt.js`, `physics3d.js`)
+
+A drivable car on a ramp course, crate walls, a crate pyramid and ragdolls, all in the typed-array solver of the 3D tower, at 165 fps.
+
+The car is a chassis box with four raycast wheels (ground plane and the static ramps): spring and damper impulses at the hit point, a friction circle for grip, engine, brake and rolling resistance, gears with an rpm. The steering lock shrinks with speed so that the car does not roll over.
+
+The solver gained capsules (three spheres along the axis), static boxes (`addStatic`), ball and hinge joints (`addBall`, `addHinge`, sequential impulses with warm starting) and body groups: a ragdoll is 11 bodies and 10 joints, asleep until touched, and it wakes as a whole.
+
+A wall only breaks if the car goes through it: the contact face is picked by time of arrival (the corner closing speed), not by least overlap, and `world.cascade` wakes the sleepers that lose their support, a few hops away from the bodies that just woke (the mark in `SLP` grows by 0.03 per hop).
+
+Rendering: instanced slots (crates, ramps, car, ragdoll boxes, capsules, wheels), 4x MSAA, a shadow map that follows the car, a radial motion blur that grows with speed, a chase camera and, in the auto demo, a director camera beside the road at the walls.
+
+Keys: W/S or up/down, A/D or left/right, space brake, shift boost, R rescue. Options: `--scene=stunt`, `--statstunt` (log per second), `--slow` (quarter speed), `--startz=N`.
+
+Events for the sound: `impact` (`kind` car, ragdoll, crate, ground or ramp, `material`, `speed`, `intensity`; weak ones are limited to one per 40 ms of simulation) and `gear` (`gear`, `rpm`, `up`). `Lab.audioState` has `motion`, `rpm`, `throttle`, `speed`, `airborne`, `skid`, `gear`, `awake`.
+
 ## Particles (`particles.js`)
 
 1 048 576 particles simulated and drawn on the GPU with WebGL 2. The state (position, velocity) is a 1024x1024 RGBA32F texture updated by a fragment shader pass (ping-pong, needs `EXT_color_buffer_float`); a particle is moved by a curl noise flow field (two octaves of value noise, the curl by finite differences) and by up to 8 attractors. They are drawn as 1M additive points: the vertex shader has no attributes and reads its state with `texelFetch(gl_VertexID)`, into a half float feedback buffer that is faded and slightly blurred every frame (the motion blur), then a last pass adds a bloom and tone maps.
