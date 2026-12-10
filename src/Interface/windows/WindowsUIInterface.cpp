@@ -127,6 +127,12 @@ void UIWindowsInterface::showWindow()
         m_Hidden = false;
         SDL_ShowWindow(m_Win);
 
+        /* NIDIUM_BACKGROUND=1 : behind the windows of the user, never active */
+        if (getenv("NIDIUM_BACKGROUND")) {
+            SetWindowPos(WindowHandle(m_Win), HWND_BOTTOM, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+
         APE_timer_setlowresolution(this->m_Gnet, 0);
 
         this->startDisplayLink();

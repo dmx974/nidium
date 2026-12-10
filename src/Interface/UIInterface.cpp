@@ -117,6 +117,15 @@ bool UIInterface::createWindow(int width, int height)
         /* Ignored by SDL if it isn't initialized */
         this->setGLContextAttribute();
 
+        /*
+            NIDIUM_BACKGROUND=1 : a window for tests and tools, shown without
+            taking the focus from the user (and behind the other windows on
+            Windows). It gets the events of simulateMouse() and others.
+        */
+        if (getenv("NIDIUM_BACKGROUND")) {
+            SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
+        }
+
 #ifdef NIDIUM_METAL
         m_Win = SDL_CreateWindow(
             "nidium", width, height,
