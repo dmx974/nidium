@@ -130,3 +130,34 @@ Tests.registerAsync("Mouse events on a transformed canvas", function(next) {
         next();
     });
 }, 3000);
+
+Tests.registerAsync("Mouse click on the text of a span targets the span", function(next) {
+    const Elements = require("Elements");
+    var span = Elements.Create("span", {});
+    span.style.position = "absolute";
+    span.style.left = 20;
+    span.style.top = 120;
+    span.style.width = 200;
+    span.style.height = 40;
+    var text = Elements.Create("textnode", "Hello, text");
+    span.add(text);
+    document.canvas.add(span);
+
+    var targets = [];
+    span.on("mousedown", function(e) { targets.push(e.target); });
+
+    // Once laid out, a click in the middle of the text's own box (the text node is what is hit)
+    setTimeout(function() {
+        var d = text.getDimensions();
+        Assert.ok(d.height > 0, "the text has a box: " + JSON.stringify(d));
+        MouseSteps([
+            function() { window.simulateMouse("click", d.aleft + 10, d.atop + d.height / 2); }
+        ], function() {
+            span.removeFromParent();
+            Assert.equal(targets.length, 1, "the click reached the span");
+            Assert.strictEqual(targets[0], span, "the span is the target, not its text node");
+            Assert.notStrictEqual(targets[0], text, "a text node is never a target");
+            next();
+        });
+    }, 100);
+}, 3000);

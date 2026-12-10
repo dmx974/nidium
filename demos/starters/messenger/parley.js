@@ -77,8 +77,8 @@ store.conversations.forEach((c) => {
     c.time = m.time;
 });
 
-const pad = (n) => (n < 10 ? "0" : "") + n;
-const clock = (t) => { const d = new Date(t); return pad(d.getHours()) + ":" + pad(d.getMinutes()); };
+const twoDigits = (n) => (n < 10 ? "0" : "") + n;
+const clock = (t) => { const d = new Date(t); return twoDigits(d.getHours()) + ":" + twoDigits(d.getMinutes()); };
 const sameDay = (a, b) => new Date(a).toDateString() == new Date(b).toDateString();
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 function dayLabel(t) {

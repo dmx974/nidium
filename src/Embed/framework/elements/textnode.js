@@ -54,6 +54,12 @@
             this._measuredWidth = -1;
 
             /*
+                As in the DOM, a text node is never the target of a mouse event: the mouse goes through it
+                to the element containing it (its parent), which gets the event
+            */
+            this.pointerEvents = false;
+
+            /*
                 Another width (it was measured while hidden by display: none,
                 at 0, or its parent was resized) : the lines are broken again
             */
