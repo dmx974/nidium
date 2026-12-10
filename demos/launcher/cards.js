@@ -15,13 +15,21 @@ function clipRect(ctx, x, y, w, h) {
 /* A demo of the grid */
 class LaunchCard extends UI.Component {
     get interactive() { return true; }
+    /* Selecting repaints: a card that loses the selection would keep its frame otherwise */
+    get selected() { return this._selected; }
+    set selected(v) {
+        v = !!v;
+        if (v === this._selected) return;
+        this._selected = v;
+        this.requestPaint();
+    }
     constructor(attributes) {
         super(attributes);
         this.style.width = CARD_W;
         this.style.height = CARD_H;
         this.style.flexShrink = 0;
         this.item = null;
-        this.selected = false;
+        this._selected = false;
     }
     onPress() {
         this.emit("pick", { item: this.item });
@@ -83,13 +91,21 @@ class LaunchCard extends UI.Component {
 /* A category of the sidebar */
 class LaunchCat extends UI.Component {
     get interactive() { return true; }
+    /* Selecting repaints: a card that loses the selection would keep its frame otherwise */
+    get selected() { return this._selected; }
+    set selected(v) {
+        v = !!v;
+        if (v === this._selected) return;
+        this._selected = v;
+        this.requestPaint();
+    }
     constructor(attributes) {
         super(attributes);
         this.style.height = 36;
         this.style.flexShrink = 0;
         this.cat = null;
         this.count = 0;
-        this.selected = false;
+        this._selected = false;
     }
     onPress() {
         this.emit("pick", { cat: this.cat });
