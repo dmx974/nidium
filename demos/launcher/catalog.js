@@ -8,6 +8,7 @@ const CATEGORIES = [
     { id: "basics",   label: "Basics",   color: "#4ade80", blurb: "Small commented demos for learning the framework" },
     { id: "kit",      label: "UI kit",   color: "#a78bfa", blurb: "The ui-* components, family by family" },
     { id: "perf",     label: "Perf",     color: "#fb923c", blurb: "Benchmarks that run requestAnimationFrame non-stop" },
+    { id: "audio",    label: "Audio",    color: "#2dd4bf", blurb: "Instruments, effects and a tracker on the audio graph of nidium" },
     { id: "showcase", label: "Showcase", color: "#f472b6", blurb: "Bigger demos: shaders, WebGL, physics, a desktop" },
     { id: "starters", label: "Starters", color: "#facc15", blurb: "Complete apps to copy: mail, notes, calendar, video call" }
 ];
