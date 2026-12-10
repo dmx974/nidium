@@ -50,6 +50,8 @@ Tests.register("Keyboard simulateKey fires keydown/keyup and the legacy callback
         window.removeEventListener("keyup", up);
         window._onkeydown = prevDown;
         window._onkeyup = prevUp;
+        /* Ctrl isn't held for the next tests */
+        window.simulateKey("up", 17);
     }
 
     Assert.equal(JSON.stringify(got), JSON.stringify([
@@ -61,6 +63,52 @@ Tests.register("Keyboard simulateKey fires keydown/keyup and the legacy callback
     ]));
     Assert.equal(legacy.join(), "d65,u65,d13,u13,d17");
 });
+
+Tests.register("Keyboard simulated modifiers are held until released", function() {
+    var got = [];
+    var down = function(e) { got.push(e.keyCode + (e.shiftKey ? "s" : "") + (e.ctrlKey ? "c" : "")); };
+
+    window.addEventListener("keydown", down);
+    try {
+        window.simulateKey("down", 16);
+        window.simulateKey("press", 65);
+        window.simulateKey("down", 17);
+        window.simulateKey("press", 66);
+        window.simulateKey("up", 16);
+        window.simulateKey("press", 67);
+        window.simulateKey("up", 17);
+        window.simulateKey("press", 68);
+    } finally {
+        window.removeEventListener("keydown", down);
+    }
+
+    Assert.equal(got.join(), "16s,65s,17sc,66sc,67c,68");
+});
+
+Tests.registerAsync("Keyboard Shift+click : mouse events have the simulated modifiers", function(next) {
+    var c = new Canvas(60, 60);
+    c.position = "absolute";
+    c.left = 20;
+    c.top = 20;
+    document.canvas.add(c);
+    var got = [];
+    c.on("mousedown", function(e) {
+        got.push((e.shiftKey ? "s" : "") + (e.ctrlKey ? "c" : "") + (e.altKey ? "a" : "") + (e.metaKey ? "m" : "") || "-");
+    });
+
+    KeyboardSteps([
+        function() { window.simulateKey("down", 16); },
+        function() { window.simulateMouse("click", 40, 40); },
+        function() { window.simulateKey("down", 18); window.simulateKey("down", 91); },
+        function() { window.simulateMouse("click", 40, 40); },
+        function() { window.simulateKey("up", 16); window.simulateKey("up", 18); window.simulateKey("up", 91); },
+        function() { window.simulateMouse("click", 40, 40); }
+    ], function() {
+        c.removeFromParent();
+        Assert.equal(got.join(), "s,sam,-");
+        next();
+    });
+}, 3000);
 
 Tests.register("Keyboard simulateText goes through keypress and _ontextinput", function() {
     var got = [];

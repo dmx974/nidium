@@ -471,6 +471,8 @@ bool JSWindow::JS_simulateMouse(JSContext *cx,
 
     m_Simulating  = true;
     m_SimulatedAt = Core::Utils::GetTick(true);
+    /* Its events have the modifiers of the simulated keyboard */
+    UIInterface::SimulatedInput();
     struct Done {
         bool &flag;
         ~Done() { flag = false; }
@@ -572,12 +574,6 @@ bool JSWindow::JS_simulateKey(JSContext *cx, JS::CallArgs &args)
         repeat = JS::ToBoolean(v);
     }
 
-    /* The modifier keys set their own flag, as UIInterface does */
-    if (keyCode == 16) mod |= InputEvent::kKeyModifier_Shift;
-    if (keyCode == 18) mod |= InputEvent::kKeyModifier_Alt;
-    if (keyCode == 17) mod |= InputEvent::kKeyModifier_Control;
-    if (keyCode == 91) mod |= InputEvent::kKeyModifier_Meta;
-
     const char *name = ctype.ptr();
     bool down = !strcmp(name, "down") || !strcmp(name, "press");
     bool up   = !strcmp(name, "up") || !strcmp(name, "press");
@@ -587,6 +583,26 @@ bool JSWindow::JS_simulateKey(JSContext *cx, JS::CallArgs &args)
         return true;
     }
 
+    /*
+        The modifier keys held by the simulated keyboard : a key has them (as
+        the mouse events, see UIInterface::GetKeyModifiers()), and a modifier
+        key sets its own flag, as UIInterface does
+    */
+    int modBit = keyCode == 16   ? InputEvent::kKeyModifier_Shift
+                 : keyCode == 18 ? InputEvent::kKeyModifier_Alt
+                 : keyCode == 17 ? InputEvent::kKeyModifier_Control
+                 : keyCode == 91 ? InputEvent::kKeyModifier_Meta
+                                 : 0;
+    int held   = UIInterface::GetSimulatedModifiers();
+
+    mod |= held | modBit;
+
+    if (down) {
+        UIInterface::SetSimulatedModifiers(held | modBit);
+    } else {
+        UIInterface::SimulatedInput();
+    }
+
     if (down) {
         this->onKeyUpDown(keyCode, location, mod, repeat, false);
         this->keyupdown(keyCode, mod, 1, repeat, location);
@@ -594,6 +610,7 @@ bool JSWindow::JS_simulateKey(JSContext *cx, JS::CallArgs &args)
     if (up) {
         this->onKeyUpDown(keyCode, location, mod, false, true);
         this->keyupdown(keyCode, mod, 0, false, location);
+        UIInterface::SetSimulatedModifiers(UIInterface::GetSimulatedModifiers() & ~modBit);
     }
 
     args.rval().setBoolean(true);
@@ -976,6 +993,14 @@ bool JSWindow::JSGetter_customTitleBar(JSContext *cx, JS::MutableHandleValue vp)
 {
     vp.setBoolean(
         Context::GetObject<Frontend::Context>(cx)->getUI()->hasCustomTitleBar());
+
+    return true;
+}
+
+/* A debugger paused in JS : the system doesn't mark the window as not responding */
+bool JSWindow::JS_keepResponsive(JSContext *cx, JS::CallArgs &args)
+{
+    Context::GetObject<Frontend::Context>(cx)->getUI()->keepResponsive();
 
     return true;
 }
@@ -1852,6 +1877,7 @@ JSFunctionSpec *JSWindow::ListMethods()
         CLASSMAPPER_FN(JSWindow, openApplication, 1),
         CLASSMAPPER_FN(JSWindow, alert, 1),
         CLASSMAPPER_FN(JSWindow, minimize, 0),
+        CLASSMAPPER_FN(JSWindow, keepResponsive, 0),
         CLASSMAPPER_FN(JSWindow, maximize, 0),
         CLASSMAPPER_FN(JSWindow, restore, 0),
         CLASSMAPPER_FN(JSWindow, setTitleBarArea, 1),

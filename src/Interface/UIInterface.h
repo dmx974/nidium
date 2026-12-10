@@ -152,6 +152,17 @@ public:
     */
     static int GetKeyModifiers();
 
+    /*
+        The modifier keys held by simulated input (window.simulateKey()). While
+        the application is driven by simulated input (a simulated event less
+        than 1 s ago, or a simulated modifier held), GetKeyModifiers() gives
+        them instead of the ones of the real keyboard.
+    */
+    static void SetSimulatedModifiers(int mod);
+    static int GetSimulatedModifiers();
+    /* A simulated event (mouse or key) was given now */
+    static void SimulatedInput();
+
     enum CURSOR_TYPE
     {
         ARROW,
@@ -314,6 +325,13 @@ public:
     {
         return m_Transparent;
     }
+
+    /*
+        The loop is held (a debugger paused in JS) : tells the system the
+        application is alive, without handling any event (Windows marks a
+        window that hasn't looked at its messages for 5 s as not responding)
+    */
+    virtual void keepResponsive(){};
 
     virtual void minimizeWindow();
     virtual void maximizeWindow();

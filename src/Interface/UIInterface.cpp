@@ -61,8 +61,32 @@ UIInterface::UIInterface()
     this->setSignalHandler();
 }
 
+static int s_SimulatedModifiers    = 0;
+static uint64_t s_SimulatedInputAt = 0;
+
+void UIInterface::SetSimulatedModifiers(int mod)
+{
+    s_SimulatedModifiers = mod;
+    SimulatedInput();
+}
+
+int UIInterface::GetSimulatedModifiers()
+{
+    return s_SimulatedModifiers;
+}
+
+void UIInterface::SimulatedInput()
+{
+    s_SimulatedInputAt = Core::Utils::GetTick(true);
+}
+
 int UIInterface::GetKeyModifiers()
 {
+    if (s_SimulatedModifiers
+        || (s_SimulatedInputAt && Core::Utils::GetTick(true) - s_SimulatedInputAt < 1000)) {
+        return s_SimulatedModifiers;
+    }
+
     SDL_Keymod state = SDL_GetModState();
     int mod          = 0;
 
@@ -153,7 +177,32 @@ bool UIInterface::createWindow(int width, int height)
             return false;
         }
 #else
-        if ((m_MainGLCtx = SDL_GL_CreateContext(m_Win)) == NULL) {
+        /*
+            OpenGL 4.1 core, what macOS gives for 3.2 : some drivers give
+            exactly the version asked (NVIDIA on Windows), and WebGL 2 needs
+            3.3 (vertex divisors, samplers, timer queries). The WebGL
+            contexts are created with the same attributes
+            (createSharedContext()).
+        */
+#ifndef __APPLE__
+        static const int glVersions[][2] = { { 4, 1 }, { 3, 3 } };
+
+        for (auto &version : glVersions) {
+            SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, version[0]);
+            SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, version[1]);
+
+            if ((m_MainGLCtx = SDL_GL_CreateContext(m_Win)) != NULL) {
+                break;
+            }
+        }
+
+        if (m_MainGLCtx == NULL) {
+            SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+            SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 2);
+        }
+#endif
+        if (m_MainGLCtx == NULL
+            && (m_MainGLCtx = SDL_GL_CreateContext(m_Win)) == NULL) {
             ndm_logf(NDM_LOG_ERROR, "UIInterface", "Failed to create OpenGL context : %s", SDL_GetError());
             return false;
         }
