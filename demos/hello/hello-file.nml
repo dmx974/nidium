@@ -1,0 +1,29 @@
+<!-- hello-file.nml: write a file, read it back, and show its size and modification time. -->
+<application>
+    <meta><title>Hello file</title><viewport>420x200</viewport></meta>
+    <nss>
+        page: { flexDirection: "column", justifyContent: "center", alignItems: "center", gap: 8, backgroundColor: "#ffffff" },
+        line: { width: 380, height: 22, lineHeight: 22, fontSize: 14, color: "#111111" }
+    </nss>
+    <layout>
+        <view class="page">
+            <span id="read" class="line"></span>
+            <span id="stat" class="line"></span>
+        </view>
+    </layout>
+    <script>
+        // A file in the private folder of the application
+        const path = "private://hello-file.txt";
+        // Write: "w+" creates or truncates the file
+        const out = new File(path);
+        out.openSync("w+"); out.writeSync("Hello, file!"); out.closeSync();
+        // Read back: open for reading, read everything, close
+        const input = new File(path, { encoding: "utf8" }); input.openSync("r");
+        const content = String(input.readSync()); input.closeSync();
+        // statSync: the size in bytes and the modification time
+        const st = File.statSync(path);
+        document.getElementById("read").textContent = "Read back: " + content;
+        // mtime is in milliseconds, from an origin that depends on the system (not the Unix epoch on Windows)
+        document.getElementById("stat").textContent = "Size: " + st.size + " bytes, mtime: " + st.mtime + " ms";
+    </script>
+</application>

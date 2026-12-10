@@ -581,8 +581,7 @@ bool JSFile::JSStatic_readSync(JSContext *cx, JS::CallArgs &args)
 /*
     File.statSync(path) : { size, mtime, isDir, isFile } of a file of the
     disk, or null (no such file, or a scheme that isn't a file). |mtime|
-    is in milliseconds and changes when the file is written : compare it
-    between two calls, its origin depends on the system.
+    is the time of the last write, in milliseconds since 1970 (as Date).
 */
 bool JSFile::JSStatic_statSync(JSContext *cx, JS::CallArgs &args)
 {
@@ -618,8 +617,16 @@ bool JSFile::JSStatic_statSync(JSContext *cx, JS::CallArgs &args)
     bool isDir    = fs::is_directory(status);
     double size   = isDir ? 0 : static_cast<double>(fs::file_size(fspath, err));
     auto written  = fs::last_write_time(fspath, err);
-    double mtime  = err ? 0 : static_cast<double>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(written.time_since_epoch()).count());
+    double mtime  = 0;
+
+    if (!err) {
+        /* The clock of the files has its own origin (1601 on Windows) : to the one of Date */
+        auto sys = std::chrono::system_clock::now()
+                   + std::chrono::duration_cast<std::chrono::system_clock::duration>(
+                       written - fs::file_time_type::clock::now());
+        mtime = static_cast<double>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                        sys.time_since_epoch()).count());
+    }
 
     JS::RootedObject stat(cx, JS_NewPlainObject(cx));
     JS::RootedValue dirValue(cx, JS::BooleanValue(isDir));

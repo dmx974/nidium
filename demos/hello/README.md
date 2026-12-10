@@ -22,6 +22,11 @@ Frontend examples (a window, run from the root of the sources with `bin\nidium.e
 - [hello-component.nml](hello-component.nml): a single-file component ([hello-card.nc](hello-card.nc)) with a prop and a default slot, used twice.
   `bin\nidium.exe demos\hello\hello-component.nml`
 
+- [hello-file.nml](hello-file.nml): write a file, read it back, and show its size and mtime (`File`, `File.statSync()`).
+  `bin\nidium.exe demos\hello\hello-file.nml`
+- [hello-db.nml](hello-db.nml): a counter saved in a database (`DB`): it keeps its value across runs.
+  `bin\nidium.exe demos\hello\hello-db.nml`
+
 Server examples (no window, run with `bin\nidium-server.exe`):
 
 - [hello-server.js](hello-server.js): an HTTP server on `http://127.0.0.1:8080` that answers "hello".
@@ -29,3 +34,7 @@ Server examples (no window, run with `bin\nidium-server.exe`):
 - [hello-module.mjs](hello-module.mjs): an ES module that imports a named and a default export from
   [hello-module-lib.mjs](hello-module-lib.mjs), and prints them.
   `bin\nidium-server.exe demos\hello\hello-module.mjs`
+- [hello-http.js](hello-http.js): a client request from the server side, fetching `http://example.com/` and printing the status.
+  `bin\nidium-server.exe demos\hello\hello-http.js`
+- [hello-ws.js](hello-ws.js): a WebSocket server and client in one script, echoing a message on `ws://127.0.0.1:8090/`.
+  `bin\nidium-server.exe demos\hello\hello-ws.js`

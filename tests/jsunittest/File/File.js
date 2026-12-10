@@ -349,7 +349,7 @@ Tests.register("File.statSync", function() {
     Assert.equal(st.size, 9, "size");
     Assert.strictEqual(st.isFile, true, "a file");
     Assert.strictEqual(st.isDir, false, "not a directory");
-    Assert.ok(st.mtime > 0, "mtime");
+    Assert.ok(Math.abs(st.mtime - Date.now()) < 20 * 365 * 86400000, "mtime is a date : " + new Date(st.mtime));
     Assert.strictEqual(File.statSync("File/doesexists").isDir, true, "a directory");
     Assert.strictEqual(File.statSync("File/doesnotexist.txt"), null, "missing");
 

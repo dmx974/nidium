@@ -281,7 +281,7 @@ FunctionDoc("File.readSync", "Reads entire file in a synchronous way.",
 
 FunctionDoc("File.statSync", """Information about a file of the disk, without opening it.
 
-`mtime` changes each time the file is written: compare it between two calls (its origin depends on the system).""",
+`mtime` is the time of the last write, in milliseconds since 1970: `new Date(st.mtime)`.""",
     [SeeDoc("File.readSync")],
     [ExampleDoc("""var st = File.statSync("index.nml");
 if (st && st.isFile) {
@@ -291,7 +291,7 @@ if (st && st.isFile) {
     [ParamDoc("path", "File path relative to the NML (Frontend) or the current working directory (Server)", 'string', NO_Default, IS_Obligated)],
     ReturnDoc("null when there is no such file (or the path isn't a file of the disk)", ObjectDoc([
         ("size", "size in bytes (0 for a directory)", "integer"),
-        ("mtime", "time of the last write, in milliseconds", "number"),
+        ("mtime", "time of the last write, in milliseconds since 1970", "number"),
         ("isDir", "a directory", "boolean"),
         ("isFile", "a regular file", "boolean")
     ]), nullable=True)

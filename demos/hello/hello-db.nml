@@ -1,0 +1,29 @@
+<!-- hello-db.nml: a counter saved in a database, so it keeps its value when the application starts again. -->
+<application>
+    <meta><title>Hello DB</title><viewport>320x160</viewport></meta>
+    <nss>
+        page: { flexDirection: "column", justifyContent: "center", alignItems: "center", gap: 12, backgroundColor: "#ffffff" }
+    </nss>
+    <layout>
+        <view class="page">
+            <ui-button id="button">Clicks: 0</ui-button>
+        </view>
+    </layout>
+    <script>
+        // The DB module is required (not a global); the database lives in the private folder (created the first time)
+        const DB = require("DB");
+        const db = new DB("private://hello-db");
+
+        // Read the saved value: nothing saved yet gives null, so the count starts at 0
+        const count = ref(Number(db.get("count")) || 0);
+
+        const button = document.getElementById("button");
+        button.label = computed(() => "Clicks: " + count.value);
+
+        // Each press adds one and saves it: the next start reads this value back
+        button.on("press", () => {
+            count.value++;
+            db.set("count", count.value);
+        });
+    </script>
+</application>
