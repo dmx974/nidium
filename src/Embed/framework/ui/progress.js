@@ -32,7 +32,7 @@
 
         paint(ctx, w, h) {
             const t = UI.theme;
-            ctx.fillStyle = t.secondary;
+            ctx.fillStyle = t.track || t.secondary;
             ctx.fillRect(0, 0, w, h, h / 2);
             ctx.fillStyle = t.primary;
             if (this.indeterminate) {

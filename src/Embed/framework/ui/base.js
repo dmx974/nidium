@@ -53,6 +53,8 @@
             primary: "#8b5cf6",
             primaryForeground: "#ffffff",
             secondary: "#27272a",
+            /* The empty part of a switch, a slider, a progress bar, a skeleton */
+            track: "#27272a",
             secondaryForeground: "#fafafa",
             muted: "#1c1c1f",
             mutedForeground: "#a1a1aa",
@@ -84,6 +86,8 @@
             primary: "#7c3aed",
             primaryForeground: "#ffffff",
             secondary: "#f4f4f5",
+            /* Darker than secondary : visible on a white page */
+            track: "#e4e4e7",
             secondaryForeground: "#18181b",
             muted: "#f4f4f5",
             mutedForeground: "#71717a",

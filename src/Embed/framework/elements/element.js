@@ -192,9 +192,20 @@
             if (nss[0] != "{") {
                 nss = "{" + nss.replace(/;\s*$/, "").replace(/;/g, ",") + "}";
             }
-            var style = VM.run("(" + nss + ")", {
-                scope: this[s_ShadowRoot].getJSScope()
-            });
+            /* "height: 200px" as in CSS : nidium's sizes are pixels */
+            nss = nss.replace(/(\d)px\b/g, "$1");
+
+            var style;
+
+            try {
+                style = VM.run("(" + nss + ")", {
+                    scope: this[s_ShadowRoot].getJSScope()
+                });
+            } catch (e) {
+                /* The rest of the application is still created */
+                console.error("Invalid style=\"" + nss + "\" on <" + this.nodeName + "> : " + e.message);
+                return;
+            }
 
             Object.assign(this.style, style);
         }

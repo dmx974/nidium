@@ -46,7 +46,7 @@
             const tw = 44, th = 24;
             ctx.globalAlpha = this.disabled ? 0.5 : 1;
 
-            ctx.fillStyle = UI.mix(t.secondary, t.primary, on);
+            ctx.fillStyle = UI.mix(t.track || t.secondary, t.primary, on);
             ctx.fillRect(0, 0, tw, th, th / 2);
             if (hover > 0) {
                 ctx.globalAlpha = (this.disabled ? 0.5 : 1) * hover * 0.1;

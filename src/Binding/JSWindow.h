@@ -23,7 +23,7 @@ class JSWindow : public ClassMapperWithEvents<JSWindow>
 public:
 
     JSWindow(NidiumJS *njs)
-        : m_RequestedFrame(NULL),
+        : m_RequestedFrame(NULL), m_RunningFrame(NULL), m_LastFrameId(0),
           m_Dragging(false){};
 
     virtual ~JSWindow();
@@ -74,12 +74,20 @@ public:
     void onCompositionUpdate(const char *data);
     void onCompositionEnd();
 
-    void addFrameCallback(JS::MutableHandleValue cb);
+    /* The id cancelFrameCallback() takes, as cancelAnimationFrame() */
+    uint32_t addFrameCallback(JS::MutableHandleValue cb);
+    void cancelFrameCallback(uint32_t id);
     void callFrameCallbacks(double ts, bool garbage = false);
     /* A callback of requestAnimationFrame() waits for the next frame */
     bool hasFrameCallbacks() const
     {
-        return m_RequestedFrame != NULL;
+        for (struct _requestedFrame *frame = m_RequestedFrame; frame; frame = frame->m_Next) {
+            if (!frame->m_Cancelled) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     void initDataBase();
@@ -100,6 +108,7 @@ public:
 protected:
 
     NIDIUM_DECL_JSCALL(requestAnimationFrame);
+    NIDIUM_DECL_JSCALL(cancelAnimationFrame);
     NIDIUM_DECL_JSCALL(openFileDialog);
     NIDIUM_DECL_JSCALL(openDirDialog);
     NIDIUM_DECL_JSCALL(setSize);
@@ -138,11 +147,18 @@ private:
     {
         JS::PersistentRootedValue m_Cb;
         struct _requestedFrame *m_Next;
+        uint32_t m_Id;
+        bool m_Cancelled;
         _requestedFrame(JSContext *cx) : m_Cb(cx)
         {
-            m_Next = NULL;
+            m_Next      = NULL;
+            m_Id        = 0;
+            m_Cancelled = false;
         }
     } * m_RequestedFrame;
+    /* The callbacks of the frame being run (a callback can cancel the next ones) */
+    struct _requestedFrame *m_RunningFrame;
+    uint32_t m_LastFrameId;
 
     bool m_Dragging;
     JS::Heap<JSObject *> m_DraggedFiles;

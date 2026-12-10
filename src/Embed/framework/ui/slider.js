@@ -110,7 +110,7 @@
             ctx.globalAlpha = this.disabled ? 0.5 : 1;
 
             const cy = h / 2;
-            ctx.fillStyle = t.secondary;
+            ctx.fillStyle = t.track || t.secondary;
             ctx.fillRect(PAD, cy - 2, w - PAD * 2, 4, 2);
             ctx.fillStyle = t.primary;
             ctx.fillRect(lo, cy - 2, Math.max(0, hi - lo), 4, 2);

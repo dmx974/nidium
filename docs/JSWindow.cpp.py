@@ -217,6 +217,14 @@ Frames follow the refresh rate of the display. An application that has nothing t
     NO_Examples,
     IS_Static, IS_Public, IS_Fast,
     [ CallbackDoc( "fn", "The callback function", [ParamDoc( "timestamp", "Time of the frame in milliseconds (monotonic, with decimals). On macOS it is the time the frame will be displayed at, with regular steps (8.33ms at 120Hz); a longer step means that a refresh of the display was missed", "float", NO_Default, IS_Obligated ) ] ) ],
+    ReturnDoc( "An id for Window.cancelAnimationFrame. The callbacks of a frame are called in the order they were asked", "integer" )
+)
+
+FunctionDoc( "Window.cancelAnimationFrame", "Cancels a callback given to Window.requestAnimationFrame, also from another callback of the same frame.",
+    SeesDocs( "global.window|Window|Window.requestAnimationFrame" ),
+    NO_Examples,
+    IS_Static, IS_Public, IS_Fast,
+    [ ParamDoc( "id", "What Window.requestAnimationFrame returned", "integer", NO_Default, IS_Obligated ) ],
     NO_Returns
 )
 

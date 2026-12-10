@@ -31,7 +31,7 @@
         paint(ctx, w, h) {
             const t = UI.theme;
             const r = this.radius >= 0 ? this.radius : t.radius;
-            ctx.fillStyle = t.muted;
+            ctx.fillStyle = t.track || t.muted;
             ctx.fillRect(0, 0, w, h, r);
             /* A soft band sweeping across, in 3 slices of alpha to fake a gradient */
             const p = (Date.now() % 1800) / 1800;

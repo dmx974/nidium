@@ -150,7 +150,7 @@ Every component has `disabled`. Interactive components also have `hovered`, `pre
 
 ## Theming
 
-`UI.theme` is a reactive object of tokens: `background`, `foreground`, `card`, `cardForeground`, `popover`, `popoverForeground`, `primary`, `primaryForeground`, `secondary`, `secondaryForeground`, `muted`, `mutedForeground`, `accent`, `accentForeground`, `destructive`, `destructiveForeground`, `success`, `warning`, `info`, `border`, `input`, `ring`, `shadow`, `radius`, `fontSize`, `fontFamily`, `fontFamilyStrong` and `fontFamilyMono`. There are two themes, `UI.themes.dark` (the default) and `UI.themes.light`.
+`UI.theme` is a reactive object of tokens: `background`, `foreground`, `card`, `cardForeground`, `popover`, `popoverForeground`, `primary`, `primaryForeground`, `secondary`, `secondaryForeground`, `track` (the empty part of a switch, slider, progress bar or skeleton), `muted`, `mutedForeground`, `accent`, `accentForeground`, `destructive`, `destructiveForeground`, `success`, `warning`, `info`, `border`, `input`, `ring`, `shadow`, `radius`, `fontSize`, `fontFamily`, `fontFamilyStrong` and `fontFamilyMono`. There are two themes, `UI.themes.dark` (the default) and `UI.themes.light`.
 
 `UI.setTheme("light")` switches to a theme of `UI.themes`, or applies an object of tokens on top of the current one: `UI.setTheme({ primary: "#10b981", radius: 12 })`. Every component paints again.
 

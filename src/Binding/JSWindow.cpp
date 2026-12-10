@@ -1215,7 +1215,22 @@ bool JSWindow::JS_requestAnimationFrame(JSContext *cx, JS::CallArgs &args)
         return false;
     }
 
-    this->addFrameCallback(args[0]);
+    args.rval().setNumber(this->addFrameCallback(args[0]));
+
+    return true;
+}
+
+bool JSWindow::JS_cancelAnimationFrame(JSContext *cx, JS::CallArgs &args)
+{
+    double id = 0;
+
+    if (args.length() > 0 && args[0].isNumber()) {
+        id = args[0].toNumber();
+    }
+
+    if (id >= 1 && id <= UINT32_MAX) {
+        this->cancelFrameCallback(static_cast<uint32_t>(id));
+    }
 
     return true;
 }
@@ -1451,13 +1466,36 @@ bool JSWindow::JS_setFrame(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-void JSWindow::addFrameCallback(JS::MutableHandleValue cb)
+uint32_t JSWindow::addFrameCallback(JS::MutableHandleValue cb)
 {
     struct _requestedFrame *frame = new struct _requestedFrame(m_Cx);
-    frame->m_Next                 = m_RequestedFrame;
     frame->m_Cb                   = cb;
+    frame->m_Id                   = ++m_LastFrameId;
 
-    m_RequestedFrame = frame;
+    if (frame->m_Id == 0) {
+        frame->m_Id = m_LastFrameId = 1;
+    }
+
+    /* Called in the order they were asked */
+    struct _requestedFrame **last = &m_RequestedFrame;
+    while (*last) {
+        last = &(*last)->m_Next;
+    }
+    *last = frame;
+
+    return frame->m_Id;
+}
+
+void JSWindow::cancelFrameCallback(uint32_t id)
+{
+    for (struct _requestedFrame *list : { m_RequestedFrame, m_RunningFrame }) {
+        for (struct _requestedFrame *frame = list; frame; frame = frame->m_Next) {
+            if (frame->m_Id == id) {
+                frame->m_Cancelled = true;
+                return;
+            }
+        }
+    }
 }
 
 void JSWindow::callFrameCallbacks(double ts, bool garbage)
@@ -1466,21 +1504,25 @@ void JSWindow::callFrameCallbacks(double ts, bool garbage)
 
     /* Set to NULL so that callbacks can "fork" the new chain */
     m_RequestedFrame = NULL;
+    m_RunningFrame   = frame;
 
     JS::RootedValueArray<1> arg(m_Cx);
     arg[0].setNumber(ts / 1000000L);
 
     while (frame != NULL) {
-        if (!garbage) {
+        if (!garbage && !frame->m_Cancelled) {
             JS::RootedObject global(m_Cx, JS::CurrentGlobalOrNull(m_Cx));
             JS::RootedValue cb(m_Cx, frame->m_Cb);
             JS::RootedValue rval(m_Cx);
             JSUtils::CallFunctionValue(m_Cx, global, cb, arg, &rval);
         }
         struct _requestedFrame *tmp = frame->m_Next;
+        m_RunningFrame              = tmp;
         delete frame;
         frame = tmp;
     }
+
+    m_RunningFrame = NULL;
 }
 
 JSWindow *JSWindow::GetObject(JSContext *cx)
@@ -1533,6 +1575,7 @@ JSFunctionSpec *JSWindow::ListMethods()
 {
     static JSFunctionSpec funcs[] = {
         CLASSMAPPER_FN(JSWindow, requestAnimationFrame, 1),
+        CLASSMAPPER_FN(JSWindow, cancelAnimationFrame, 1),
         CLASSMAPPER_FN_TYPED(JSWindow, simulateMouse),
         CLASSMAPPER_FN(JSWindow, openFileDialog, 2),
         CLASSMAPPER_FN(JSWindow, openDirDialog, 1),

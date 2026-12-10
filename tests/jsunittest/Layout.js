@@ -268,6 +268,21 @@ Tests.register("NML parse error line", function() {
     Assert.strictEqual(NML.parse("<section>"), null, "without the error object");
 });
 
+// requestAnimationFrame() : an id, the order of the calls, cancelAnimationFrame()
+Tests.registerAsync("requestAnimationFrame order and cancel", function(next) {
+    var calls = [];
+    var a = requestAnimationFrame(function() { calls.push("a"); cancelAnimationFrame(c); });
+    var b = requestAnimationFrame(function() { calls.push("b"); });
+    var c = requestAnimationFrame(function() { calls.push("c"); });
+    var d = requestAnimationFrame(function() { calls.push("d"); });
+    cancelAnimationFrame(b);
+    Assert.ok(a > 0 && b > a && c > b, "ids");
+    setTimeout(function() {
+        Assert.equal(calls.join(","), "a,d", "a and d, in order");
+        next();
+    }, 300);
+}, 2000);
+
 })();
 
 Tests.registerAsync("Layout insertBefore puts the child at its place in the flow", function(next) {
