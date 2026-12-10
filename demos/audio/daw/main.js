@@ -1014,18 +1014,22 @@ async function selftest(app) {
             app.locate(66 * bar);
             app.command("play");
             await sleep(250);
-            const wait = capture(0.5);
-            await sleep(150);
-            app.commit(Edits.automation(low, quiet, "Automation"));
-            await sleep(150);
-            app.undo();
+            // Six times: whatever the sound is doing when each change comes, some come on a loud sample
+            const wait = capture(0.9);
+            await sleep(100);
+            for (let i = 0; i < 6; i++) {
+                app.commit(Edits.automation(low, quiet, "Automation"));
+                await sleep(50);
+                app.undo();
+                await sleep(50);
+            }
             const s = steps(await wait, [2]);
             app.command("stop");
             await sleep(120);
             return s;
         };
         let s2 = await replaced(engine.fade);
-        check(s2.marks == 2 && s2.peak > 0.005 && s2.ratio <= 1, "the automation of \"" + low.name + "\" replaced while it plays, and back: "
+        check(s2.marks == 12 && s2.peak > 0.005 && s2.ratio <= 1, "the automation of \"" + low.name + "\" replaced while it plays and put back, 6 times: "
             + s2.ratio.toFixed(2) + " of what a fade allows");
         s2 = await replaced(1 / sr);
         check(s2.ratio > 2, "without the fade it's a step " + s2.ratio.toFixed(0) + " times that: the test sees it");
@@ -1151,10 +1155,141 @@ async function selftest(app) {
         check(share > lo && share < hi, "waveform drawn from the " + what + " at " + spp + " samples per pixel: " + (share * 100).toFixed(1) + "% of the clip");
     }
 
+    // {{{ The mixer: sends, inserts, the master, by numbers
+    async function mixChecks() {
+        if (!engine.ok) return;
+        const from = 66 * bar, to = from + 24000, g = engine.masterGain;
+        const dB = (ratio) => (10 * Math.log10(ratio)).toFixed(1) + " dB";
+        // What the master and the buses get between two positions, from a little before
+        const run = async () => {
+            const wait = measure(from, to);
+            app.locate(from - 9600);
+            app.command("play");
+            const got = await wait;
+            app.command("stop");
+            await sleep(150);
+            return got;
+        };
+        const audio = project.tracks.filter((t) => t.kind == "audio");
+        const track = audio.find((t) => t.name == "Sub" && expected(t, from, to).left > 1e-6) || mostTonal(audio, from).track;
+        track.solo = true;
+        app.trackChanged(track);
+        const dry = await run();
+
+        // Sends: after the fader, a level of 1 is the level of the track in the master
+        track.sends[0] = 1;
+        track.sends[1] = 0.5;
+        app.trackChanged(track);
+        const sent = await run();
+        const a = sent.sendA * g * g / sent.left, b = sent.sendB * g * g / sent.left;
+        check(dry.sendA == 0 && dry.sendB == 0 && Math.abs(a - 1) < 1e-5 && Math.abs(b - 1 / 16) < 1e-5 && Math.abs(sent.left / dry.left - 1) < 1e-6,
+            "\"" + track.name + "\" sent to the two buses: " + dB(a) + " of its level with the send at 1, " + dB(b) + " at one half, nothing before");
+
+        // Through the reverb of the first bus: it still rings when the song has stopped
+        if (engine.fx) {
+            const scope = new Float32Array(1024);
+            const ringing = async () => {
+                app.locate(from);
+                app.command("play");
+                await sleep(500);
+                app.command("stop");
+                await sleep(250);
+                engine.fx.analyser.getScope(scope, 0, false);
+                let sum = 0;
+                for (const v of scope) sum += v * v;
+                return Math.sqrt(sum / scope.length);
+            };
+            const tail = await ringing();
+            track.sends[0] = track.sends[1] = 0;
+            app.trackChanged(track);
+            await sleep(3500);
+            const none = await ringing();
+            check(tail > 1e-5 && none < tail / 100, "a quarter of a second after the stop the output still has the reverb of the send: "
+                + (20 * Math.log10(tail)).toFixed(1) + " dBFS, against " + (none > 0 ? (20 * Math.log10(none)).toFixed(1) + " dBFS" : "silence") + " without the send");
+        } else {
+            console.log("selftest: no native effects in this build, the sends go nowhere");
+        }
+        track.sends[0] = track.sends[1] = 0;
+        app.trackChanged(track);
+
+        // Inserts, one at a time
+        const insert = async (type, amount) => {
+            for (const fx of track.inserts) {
+                fx.on = fx.type == type;
+                if (fx.on) fx.amount = amount;
+            }
+            app.trackChanged(track);
+            return run();
+        };
+        const open = await insert("filter", 0), cut = await insert("filter", 1);
+        check(Math.abs(open.left / dry.left - 1) < 0.25 && cut.left < dry.left / 10, "the low cut on \"" + track.name + "\": " + dB(open.left / dry.left)
+            + " at 20 Hz, " + dB(cut.left / dry.left) + " at 2 kHz");
+        const squeezed = await insert("comp", 1);
+        check(squeezed.left < dry.left * 0.7, "its compressor with the threshold at -40 dB: " + dB(squeezed.left / dry.left));
+        const driven = await insert("drive", 1);
+        check(driven.left != dry.left && isFinite(driven.left), "its saturation with 24 dB of drive: " + dB(driven.left / dry.left));
+        const off = await insert("", 0);
+        check(off.left == dry.left, "the inserts off, the track gives exactly what it gave");
+
+        // An insert put on and off while it plays is a fade too
+        const toggled = async (fade) => {
+            engine.setFade(fade);
+            track.inserts[0].amount = 1;
+            app.locate(from);
+            app.command("play");
+            await sleep(250);
+            const wait = capture(0.9);
+            await sleep(100);
+            for (let i = 0; i < 12; i++) {
+                track.inserts[0].on = !track.inserts[0].on;
+                app.trackChanged(track);
+                await sleep(50);
+            }
+            const s = steps(await wait, [2]);
+            app.command("stop");
+            await sleep(120);
+            return s;
+        };
+        let s = await toggled(engine.fade);
+        check(s.marks == 12 && s.peak > 0.005 && s.ratio <= 1, "the low cut put on and off 6 times while it plays: " + s.ratio.toFixed(2) + " of what a fade allows");
+        s = await toggled(1 / sr);
+        check(s.ratio > 2, "without the fade it's a step " + s.ratio.toFixed(0) + " times that: the test sees it");
+        engine.setFade(engine.fade);
+
+        // The fader of the master
+        engine.setMaster(g / 2);
+        const half = await run();
+        engine.setMaster(g);
+        check(Math.abs(half.left / dry.left - 0.25) < 1e-6, "the master 6 dB down: " + dB(half.left / dry.left));
+
+        // The levels the mixer shows: only the track that is alone has one
+        app.locate(from);
+        app.command("play");
+        await sleep(300);
+        const levels = Array.from(engine.levels), mine = track.channel * 4;
+        const others = levels.filter((v, i) => (i < mine || i >= mine + 4) && v > -190).length;
+        check(levels[mine] > -60 && levels[mine + 2] > -70 && levels[mine + 2] <= levels[mine] && others == 0, "the meter of \"" + track.name + "\" alone: peak "
+            + levels[mine].toFixed(1) + " dBFS, RMS " + levels[mine + 2].toFixed(1) + ", and " + others + " other levels");
+        const out = engine.analysis;
+        if (out) {
+            check(out.peak > -80 && out.peak < 0 && isFinite(out.lufsM), "the output, after the effects of the master: peak " + out.peak.toFixed(1)
+                + " dBFS, " + out.lufsM.toFixed(1) + " LUFS momentary, compressor " + engine.fx.compressor.meter("reduction").toFixed(2)
+                + " dB, limiter " + engine.fx.limiter.meter("reduction").toFixed(2) + " dB");
+        }
+        app.command("stop");
+        track.solo = false;
+        app.trackChanged(track);
+        // Until the meters are down: what follows measures the frames at rest
+        await sleep(200);
+        for (let i = 0; i < 40 && app.sounding; i++) await sleep(100);
+    }
+    // }}}
+
     await audioChecks();
     await clickChecks();
     await mouseChecks();
     await editChecks();
+    await mixChecks();
 
     app.driver = (now, dt) => {
         if (index < 0 || now - started >= phases[index].seconds * 1000) {

@@ -85,6 +85,9 @@ class Track {
         // Index among the tracks that make sound (the meters of the engine)
         this.channel = -1;
         this.row = -1;
+        // The mixer: what goes to the two send buses (0 to 1), and the inserts, each one on or off with an amount (0 to 1)
+        this.sends = [0, 0];
+        this.inserts = [{ type: "filter", on: false, amount: 0.3 }, { type: "comp", on: false, amount: 0.5 }, { type: "drive", on: false, amount: 0.3 }];
         // The volume over time: { points: [[position, value 0..1]...] sorted, shown: its lane is open }. See DAW.autoGain()
         this.automation = null;
     }

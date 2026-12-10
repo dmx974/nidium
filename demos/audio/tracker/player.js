@@ -4,7 +4,8 @@
  * TrackerCore and the formats (engine/*.js) are sent as text to a custom-source node, which mixes the module block
  * by block. The same functions run here, on the main thread, to read the file: the interface shows and edits its
  * own copy of the song, and each change is sent to the audio thread (a cell, a pattern, a sample), which never
- * waits for anything.
+ * waits for anything. The audio thread reads no file and builds no sample: it gets the song ready, its samples
+ * in parts of 256 kB sent one every few milliseconds, so the work of a block stays the mix.
  *
  * After each block the audio thread reports the rows that started in it (with their frame), the state of each
  * channel and its last samples. The graph is computed ahead of what is heard (dsp.latency): the reports wait in a
@@ -28,6 +29,11 @@ function audioSetter(key, value) {
         this.sr = value.sampleRate;
         this.serial = 0;
         this.failed = 0;
+        this.arrays = new Map();        // the arrays that are arriving, by key
+        // the longest block and the longest batch of messages since they were last asked (peek), in ms
+        this.now = typeof performance !== "undefined" && performance.now ? () => performance.now() : () => Date.now();
+        this.worstBlock = 0;
+        this.worstSet = 0;
         this.ch = new Float32Array(0);
         this.scope = new Float32Array(0);
         this.points = 0;
@@ -36,13 +42,28 @@ function audioSetter(key, value) {
     }
     const core = this.core;
     if (key !== "q" || !core) return;
+    const t0 = this.now();
     for (const c of value) {
         try {
             const song = core.song;
             switch (c.op) {
-                case "load": {
-                    const s = core.load(c.bytes);
-                    s.samples.forEach((x, i) => { if (x) x.id = i; });
+                // A song arrives in pieces, so that no block waits for it: "begin" (what plays stops), the arrays
+                // of its samples by parts ("part"), then the song itself ("song"), which names them by their key
+                case "begin":
+                    core.stop();
+                    this.arrays.clear();
+                    break;
+                case "part": {
+                    let a = this.arrays.get(c.key);
+                    if (!a) this.arrays.set(c.key, a = new Float32Array(c.length));
+                    a.set(c.data, c.at);
+                    break;
+                }
+                case "song": {
+                    const s = c.song;
+                    for (const x of s.samples) if (x) x.data = this.arrays.get(x.data);
+                    this.arrays.clear();
+                    core.adopt(s);
                     for (const n in c.options) core[n] = c.options[n];
                     const N = s.channels;
                     // 512 frames of each channel, the last ones: 256 points, or 128 when there are many channels
@@ -80,12 +101,16 @@ function audioSetter(key, value) {
                     if (!song || c.serial !== this.serial) break;
                     const s = song.samples[c.id];
                     if (!s) break;
-                    for (const n in c.props) s[n] = c.props[n];
-                    if (c.rebuild) {
-                        // the voices that play it would read the old array with the new limits
+                    if (c.data) {
+                        // its loop changed: the array it's played from was made again by the main thread. The
+                        // voices that play it would read the new array with the old position.
+                        const d = this.arrays.get(c.data);
+                        this.arrays.delete(c.data);
+                        if (!d) break;
                         for (const v of core.voices) if (v.sample === s) { v.on = false; v.ghost.on = false; }
-                        core.buildSample(s);
+                        s.data = d;
                     }
+                    for (const n in c.props) s[n] = c.props[n];
                     break;
                 }
                 case "instrument": {
@@ -101,8 +126,11 @@ function audioSetter(key, value) {
                         envelope: ins ? ins.volume.points.map((p) => [p.x, p.y]) : null,
                         peek: song ? Array.from(song.patterns[c.pattern].data.subarray(c.at, c.at + 5)) : null, orders: song ? song.orders.length : 0,
                         patterns: song ? song.patterns.length : 0, loop: s ? [s.loopType, s.loopStart, s.loopLength, s.wrapAt, s.unit] : null,
-                        options: [core.interpolation, core.separation, core.amiga, core.led, core.ramp, core.gain]
+                        options: [core.interpolation, core.separation, core.amiga, core.led, core.ramp, core.gain],
+                        worstBlock: this.worstBlock, worstSet: Math.max(this.worstSet, this.now() - t0)
                     });
+                    this.worstBlock = 0;
+                    this.worstSet = -1;
                     break;
                 }
                 case "jam": if (core.player) core.player.jam(c.ch, c.ins, c.key, c.volume); break;
@@ -117,7 +145,7 @@ function audioSetter(key, value) {
 function audioProcessor(frames) {
     const L = frames.data[0], R = frames.data[1], n = frames.size, core = this.core;
     if (!core || !core.player || this.failed) { L.fill(0); R.fill(0); return; }
-    const clock = core.clock;
+    const clock = core.clock, t0 = this.now();
     try {
         core.process(L, R, n);
     } catch (e) {
@@ -146,9 +174,16 @@ function audioProcessor(frames) {
     });
     core.peakL = 0;
     core.peakR = 0;
+    const t = this.now() - t0;
+    if (t > this.worstBlock) this.worstBlock = t;
 }
 
 /* }}} */
+
+// A part of an array sent to the audio thread: 65 536 samples (256 kB), one every PACE milliseconds
+const PART = 65536, PACE = 4;
+// What a song has that stays on the main thread
+const LOCAL = new Set(["format", "name", "seconds", "loops", "rowsPlayed", "timeline", "scanMs", "samples", "instruments"]);
 
 const FORMATS = () => [globalThis.TrackerMOD, globalThis.TrackerXM, globalThis.TrackerS3M].filter((f) => typeof f === "function");
 
@@ -184,12 +219,17 @@ class TrackerAudio {
         this.dsp = null; this.node = null; this.analyser = null;
         this.pending = [];
         this.flushing = false;
+        this.jobs = [];             // arrays on their way to the audio thread, each followed by the message that uses them
+        this.held = [];             // what was asked while a song is on its way: sent behind it
+        this.loading = false;
+        this.pumping = false;
+        this.nextKey = 1;
 
         let dsp = null;
         try {
             dsp = Audio.getContext(bufferSize || 512, 2, this.sampleRate);
         } catch (e) {
-            console.log("[tracker] no audio: " + e);
+            if (typeof Audio !== "undefined") console.log("[tracker] no audio: " + e);
         }
         if (!dsp || typeof dsp.createNode !== "function") return;
         this.dsp = dsp;
@@ -212,6 +252,12 @@ class TrackerAudio {
 
     send(c) {
         if (!this.node) return;
+        // in order: what is asked of a song must not reach the audio thread before the song
+        if (this.loading) this.held.push(c);
+        else this.post(c);
+    }
+
+    post(c) {
         this.pending.push(c);
         if (this.flushing) return;
         this.flushing = true;
@@ -221,9 +267,66 @@ class TrackerAudio {
         });
     }
 
-    /* {{{ The song */
+    // Sends arrays ([key, Float32Array]) then the message that names them by their key. The arrays cross by
+    // parts, one every few milliseconds: the audio thread copies each one between two blocks, and a block
+    // never has more than one to take.
+    ship(arrays, message, song, sampleId) {
+        if (!this.node) return;
+        this.jobs.push({ arrays: arrays, index: 0, at: 0, message: message, song: !!song, sampleId: sampleId || 0 });
+        if (!this.pumping) { this.pumping = true; this.pump(); }
+    }
 
-    // Reads a module (Uint8Array). Returns the song or throws; the audio thread gets its own copy of the bytes.
+    pump() {
+        let room = PART;
+        while (this.jobs.length && room > 0) {
+            const j = this.jobs[0];
+            if (j.index < j.arrays.length) {
+                const key = j.arrays[j.index][0], a = j.arrays[j.index][1], n = Math.min(room, a.length - j.at);
+                // a copy: a view would cross with the whole buffer behind it
+                this.post({ op: "part", key: key, length: a.length, at: j.at, data: a.slice(j.at, j.at + n) });
+                j.at += n;
+                room -= n;
+                if (j.at >= a.length) { j.index++; j.at = 0; }
+                continue;
+            }
+            this.jobs.shift();
+            this.post(j.message);
+            if (j.song) {
+                this.loading = false;
+                for (const c of this.held.splice(0)) this.post(c);
+            }
+            break;
+        }
+        if (this.jobs.length) setTimeout(() => this.pump(), PACE);
+        else this.pumping = false;
+    }
+
+    get busy() { return this.pumping; }
+
+    // The song as it crosses: without what the audio thread has no use for (the file's own copy of each sample,
+    // the scan), its samples naming their array by a key. An instrument and the list share their samples.
+    wire(song) {
+        const arrays = [], seen = new Map();
+        const sample = (x) => {
+            if (!x) return x;
+            let w = seen.get(x);
+            if (!w) {
+                w = Object.assign({}, x);
+                delete w.pcm;
+                w.data = this.nextKey++;
+                arrays.push([w.data, x.data]);
+                seen.set(x, w);
+            }
+            return w;
+        };
+        const w = {};
+        for (const n in song) if (!LOCAL.has(n)) w[n] = song[n];
+        w.samples = song.samples.map(sample);
+        if (song.instruments) w.instruments = song.instruments.map((i) => (i ? Object.assign({}, i, { samples: i.samples.map(sample) }) : i));
+        return [w, arrays];
+    }
+
+    // Reads a module (Uint8Array). Returns the song or throws; the audio thread gets it ready to play.
     load(bytes, name) {
         const reader = this.reader;
         const song = reader.load(bytes);
@@ -239,7 +342,12 @@ class TrackerAudio {
         this.events.length = 0;
         this.report = null;
         this.error = null;
-        this.send({ op: "load", bytes: bytes, serial: this.serial, options: this.options });
+        // what was on its way belongs to the song that is replaced
+        this.jobs.length = 0;
+        this.loading = true;
+        this.post({ op: "begin", serial: this.serial });
+        const [w, arrays] = this.wire(song);
+        this.ship(arrays, { op: "song", song: w, serial: this.serial, options: this.options }, true);
         return song;
     }
 
@@ -308,8 +416,13 @@ class TrackerAudio {
         const s = this.song.samples[id];
         if (!s) return;
         Object.assign(s, props);
-        if (rebuild) this.reader.buildSample(s);
-        this.send({ op: "sample", id: id, props: props, rebuild: !!rebuild, serial: this.serial });
+        if (!rebuild) { this.send({ op: "sample", id: id, props: props, serial: this.serial }); return; }
+        this.reader.buildSample(s);
+        // a handle that is dragged: only the last array that didn't leave yet is worth sending
+        this.jobs = this.jobs.filter((j) => j.sampleId !== id || j.index > 0 || j.at > 0);
+        const key = this.nextKey++;
+        const all = Object.assign({}, props, { length: s.length, loopType: s.loopType, loopStart: s.loopStart, loopLength: s.loopLength, attack: s.attack, unit: s.unit, wrapAt: s.wrapAt });
+        this.ship([[key, s.data]], { op: "sample", id: id, props: all, data: key, serial: this.serial }, false, id);
     }
 
     instrument(id, props) {
@@ -398,6 +511,8 @@ class TrackerAudio {
     /* }}} */
 }
 
+// (for tools/check.js, which runs the audio thread's side in node)
+TrackerAudio.audioSetter = audioSetter;
 globalThis.TrackerAudio = TrackerAudio;
 
 })();

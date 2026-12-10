@@ -12,8 +12,11 @@
  *   null     no interpolation at the rate of the sample gives the sample itself; the channels rendered one by
  *            one add up to the mix; a ping-pong loop is the sample forward then backward
  *   quality  the signal to noise ratio of each interpolator on a sine, across the loop
+ *   wire     the song as the window sends it to the audio thread (player.js: read on the main thread, its
+ *            samples sent in parts, nothing built on the other side) plays the same samples as the file read
+ *            in place; a loop that is edited arrives as the main thread built it
  *
- *   node demos/audio/tracker/tools/check.js [tables pitch timing clock null quality] [--mods dir]
+ *   node demos/audio/tracker/tools/check.js [tables pitch timing clock null quality wire] [--mods dir]
  *
  * Exits with 1 when a check fails.
  */
@@ -562,15 +565,78 @@ function quality() {
 
 /* }}} */
 
+/* {{{ wire */
+
+async function wire(dir) {
+    console.log("wire: the song sent to the audio thread by player.js");
+    const TrackerCore = require("../engine/core.js");
+    globalThis.TrackerCore = TrackerCore;
+    for (const n of ["mod", "xm", "s3m"]) globalThis["Tracker" + n.toUpperCase()] = require("../engine/" + n + ".js");
+    require("../player.js");
+    const TrackerAudio = globalThis.TrackerAudio, rate = 48000;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const files = ["enigma.mod", "2nd_pm.s3m", "dead_lock.xm"].map((f) => path.join(dir, f)).filter((f) => fs.existsSync(f));
+    const songs = [["copper dreams (chip.js)", require("../chip.js")()]].concat(files.map((f) => [path.basename(f), new Uint8Array(fs.readFileSync(f))]));
+    for (const [name, bytes] of songs) {
+        // the window's side, without a device, and the audio thread's side: its setter, which gets the engine
+        // as text and each message as a structured clone, as in nidium
+        const main = new TrackerAudio(rate, 256), thread = { replies: [], send(m) { this.replies.push(m); } };
+        let messages = 0, parts = 0, largest = 0, floats = 0;
+        TrackerAudio.audioSetter.call(thread, "boot", { core: TrackerCore.toString(), formats: ["MOD", "XM", "S3M"].map((n) => globalThis["Tracker" + n].toString()), sampleRate: rate });
+        main.node = { set(key, q) {
+            messages++;
+            let size = 0;
+            for (const c of q) if (c.op === "part") { parts++; size += c.data.length; floats += c.data.length; }
+            largest = Math.max(largest, size);
+            TrackerAudio.audioSetter.call(thread, key, structuredClone(q));
+        } };
+        const song = main.load(bytes, name);
+        // asked at once, as the window does: it must wait behind the song
+        main.play(0, 0, "song");
+        while (main.busy || !thread.replies.some((m) => m.loaded === main.serial)) await sleep(2);
+        await sleep(2);
+        const there = thread.core;
+        check(there.song && there.song !== song && there.playing, `${name}: the audio thread has its own song, and plays it as asked before it arrived`);
+        check(there.song.samples.every((x, i) => !x || (!x.pcm && x.data instanceof Float32Array && x.data.length === song.samples[i].data.length)), `${name}: every sample arrived whole, and only the array that is played`);
+        check(largest <= 65536, `${name}: no message carries more than 65 536 samples (${largest})`);
+
+        const ref = engine.create(rate);
+        ref.load(bytes);
+        for (const n in main.options) ref[n] = main.options[n];
+        const frames = rate * 20, a = renderCore(ref, frames, 256), b = renderCore(there, frames, 256);
+        const dl = difference(a.L, b.L, frames), dr = difference(a.R, b.R, frames);
+        check(dl.max === 0 && dr.max === 0 && dl.ref > 0.01, `${name}: 20 s played from the song that was sent, against the file read in place: ${dl.max === 0 && dr.max === 0 ? "the same samples" : dl.db.toFixed(1) + " dB apart"}`);
+
+        // a loop that is edited: the array is made again here and sent
+        const id = song.samples.findIndex((x) => x && x.length > 600);
+        if (id > 0) {
+            const before = there.song.samples[id].data;
+            main.sample(id, { loopType: 2, loopStart: 100, loopLength: 400 }, true);
+            while (main.busy) await sleep(2);
+            await sleep(2);
+            const x = song.samples[id], y = there.song.samples[id];
+            let same = y.data !== before && y.data.length === x.data.length;
+            for (let i = 0; same && i < x.data.length; i++) same = x.data[i] === y.data[i];
+            check(same && y.loopType === 2 && y.loopStart === 100 && y.loopLength === 400 && y.attack === x.attack && y.unit === x.unit && y.wrapAt === x.wrapAt && thread.arrays.size === 0,
+                `${name}: sample ${id} with a ping-pong loop of 400 frames arrives as built (${x.data.length} samples, unrolled by ${x.unit})`);
+        }
+        console.log(`  ${name}: ${song.samples.filter((x) => x).length} samples, ${(floats * 4 / 1048576).toFixed(2)} MB in ${parts} parts and ${messages} messages, the same 20 s`);
+    }
+}
+
+/* }}} */
+
 const args = process.argv.slice(2);
 let dir = path.join(os.homedir(), "nidium-assets", "mods");
 const at = args.indexOf("--mods");
 if (at >= 0) { dir = path.resolve(args[at + 1]); args.splice(at, 2); }
-const all = { tables, pitch, timing, clock: () => clock(dir), null: () => nulls(dir), quality };
+const all = { tables, pitch, timing, clock: () => clock(dir), null: () => nulls(dir), quality, wire: () => wire(dir) };
 const names = args.length ? args : Object.keys(all);
-for (const n of names) {
-    if (!all[n]) { console.error(`Unknown check: ${n} (${Object.keys(all).join(", ")})`); process.exit(1); }
-    all[n]();
-}
-console.log(`${checks} checks, ${failures} failed`);
-process.exit(failures ? 1 : 0);
+(async () => {
+    for (const n of names) {
+        if (!all[n]) { console.error(`Unknown check: ${n} (${Object.keys(all).join(", ")})`); process.exit(1); }
+        await all[n]();
+    }
+    console.log(`${checks} checks, ${failures} failed`);
+    process.exit(failures ? 1 : 0);
+})();

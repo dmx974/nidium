@@ -1,0 +1,109 @@
+<!-- Piano: a concert grand computed from its physics, string by string (waveguide strings with stiffness, a felt hammer, a bridge the strings share, dampers, three pedals, a soundboard). No samples, no images. See README. -->
+<application>
+    <meta>
+        <title>Piano</title>
+        <viewport>1440x900</viewport>
+        <identifier>com.nidium.audio.piano</identifier>
+        <access>../lib</access>
+        <resizable>true</resizable>
+    </meta>
+    <nss>
+        page: { backgroundColor: "#050506" },
+        case: { width: "100%", height: "100%", flexDirection: "column", alignItems: "center", padding: "12 18 10 18", gap: 8 },
+        head: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", width: "100%", height: 56, gap: 16 },
+        groups: { flexDirection: "row", alignItems: "stretch", justifyContent: "center", width: "100%", gap: 8 },
+        kr: { flexDirection: "row", alignItems: "flex-end", justifyContent: "center", gap: 6 },
+        col: { flexDirection: "column", alignItems: "center", gap: 3 },
+        gt: { color: "#b5a98c", fontSize: 9, height: 12, lineHeight: 12, width: 70, textAlign: "center" },
+        stage: { width: "100%", flexGrow: 1, flexShrink: 1 },
+        harp: { width: "100%", height: "100%" },
+        live: { position: "relative", left: 0, top: 0, width: "100%", height: "100%" },
+        foot: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", width: "100%" },
+        hints: { flexDirection: "column", width: 500, gap: 2 },
+        hint: { color: "#7d745f", fontSize: 10, height: 14, lineHeight: 14, width: 500 },
+        hintr: { color: "#7d745f", fontSize: 10, height: 14, lineHeight: 14, width: 500, textAlign: "right" }
+    </nss>
+    <assets>
+        <script src="../lib/plugin-ui.js"></script>
+        <script src="core.js"></script>
+        <script src="performance.js"></script>
+        <script src="engine.js"></script>
+        <script src="ui.js"></script>
+        <script src="app.js"></script>
+        <script src="selftest.js"></script>
+    </assets>
+    <layout>
+        <view id="page" class="page">
+            <pn-case id="case" class="case">
+                <section class="head">
+                    <pn-select id="preset" w="210" size="12"></pn-select>
+                    <pk-button id="perform" label="Perform" shape="led"></pk-button>
+                    <pk-display id="lcd" mode="lcd" chars="26" size="12" value="Starting"></pk-display>
+                    <section class="col"><pk-led id="midiLed" size="7"></pk-led><span class="gt">MIDI</span></section>
+                    <section class="col"><pk-display id="voices" value=" 0" digits="2" size="17"></pk-display><span class="gt">KEYS</span></section>
+                    <section class="col"><pk-display id="cpu" value="  0" digits="3" size="17"></pk-display><span class="gt">CPU %</span></section>
+                    <section class="col"><pk-display id="latency" value="00.0" digits="4" size="17"></pk-display><span class="gt">LATENCY ms</span></section>
+                    <pk-knob id="volume" label="Volume" size="34" min="-30" max="6" unit="dB" value="0" default-value="0"></pk-knob>
+                    <pk-meter id="meter" channels="2" segments="30" horizontal="true" length="170" thickness="6" label="Out"></pk-meter>
+                </section>
+                <section class="groups">
+                    <pn-group title="Hammers">
+                        <section class="kr">
+                            <pk-knob id="hardness" label="Hardness" size="42" value="0.5" default-value="0.5"></pk-knob>
+                            <pk-knob id="action" label="Action noise" size="42" min="0" max="2" value="1" default-value="1"></pk-knob>
+                            <pn-curve id="curve" label="Linear" w="76" h="48"></pn-curve>
+                        </section>
+                    </pn-group>
+                    <pn-group title="Strings">
+                        <section class="kr">
+                            <pk-knob id="detune" label="Unison" size="42" min="0" max="3" value="1" default-value="1"></pk-knob>
+                            <pk-knob id="sympathy" label="Sympathy" size="42" min="0" max="2" value="1" default-value="1"></pk-knob>
+                            <pk-knob id="duplex" label="Duplex" size="42" min="0" max="2" value="1" default-value="1"></pk-knob>
+                            <pk-knob id="sustain" label="Decay" size="42" min="0.5" max="2" value="1" default-value="1"></pk-knob>
+                        </section>
+                    </pn-group>
+                    <pn-group title="Tuning">
+                        <section class="kr">
+                            <pk-knob id="a4" label="A4" size="42" min="415" max="466" step="0.5" unit="Hz" decimals="1" value="440" default-value="440" readout="true"></pk-knob>
+                            <pk-knob id="stretch" label="Stretch" size="42" min="0" max="1.5" value="1" default-value="1"></pk-knob>
+                            <pn-select id="temperament" label="Temperament" w="150" size="11"></pn-select>
+                        </section>
+                    </pn-group>
+                    <pn-group title="Lid and microphones">
+                        <section class="kr">
+                            <pk-knob id="lid" label="Lid" size="42" value="1" default-value="1"></pk-knob>
+                            <pk-knob id="distance" label="Distance" size="42" value="0.45" default-value="0.3"></pk-knob>
+                            <pk-knob id="width" label="Width" size="42" min="0" max="1.5" value="1" default-value="1"></pk-knob>
+                            <pk-button id="audience" label="Audience" shape="led"></pk-button>
+                        </section>
+                    </pn-group>
+                    <pn-group title="Room">
+                        <section class="kr">
+                            <pk-knob id="reverb" label="Reverb" size="42" min="0" max="0.6" value="0.2" default-value="0.2"></pk-knob>
+                            <pk-knob id="time" label="Time" size="42" min="0.3" max="6" taper="log" unit="s" value="2.4" default-value="2.4"></pk-knob>
+                            <pk-knob id="size" label="Size" size="42" value="0.8" default-value="0.8"></pk-knob>
+                        </section>
+                    </pn-group>
+                </section>
+                <section class="stage">
+                    <pn-harp id="harp" class="harp"></pn-harp>
+                    <pn-strings id="strings" class="live"></pn-strings>
+                </section>
+                <pn-keybed id="keybed">
+                    <pk-keyboard id="keys" low="21" keys="88" key-width="25" key-height="128"></pk-keyboard>
+                </pn-keybed>
+                <section class="foot">
+                    <section class="hints">
+                        <span class="hint">Z S X D C V G B H N J M , and Q 2 W 3 E R 5 T 6 Y 7 U I: the keys.  [ ] the octave,  - = how hard</span>
+                        <span class="hint">Space: sustain.  Shift: una corda.  Ctrl: sostenuto.  Enter: the performance.  Esc: all off</span>
+                    </section>
+                    <pn-pedals id="pedals" size="76"></pn-pedals>
+                    <section class="hints">
+                        <span class="hintr">A key struck near its front edge is struck harder.  Drag the right pedal for a half pedal</span>
+                        <span class="hintr">Double click a knob to reset it, Shift to move it finely.  MIDI: notes, controllers 64, 66, 67</span>
+                    </section>
+                </section>
+            </pn-case>
+        </view>
+    </layout>
+</application>

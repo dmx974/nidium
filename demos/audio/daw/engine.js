@@ -34,6 +34,8 @@ function core() {
         peakL: 0, peakR: 0, measure: null, capture: null, quiet: 0, done: 0,
         // Fades, in samples: the length of all of them, where the last jump landed, the fade out before a stop or a jump
         fade: 192, jump: -1, fading: false, fadeLeft: 0, pending: -1, stopAt: -1, serial: 0,
+        // The soft ceiling of the master: only when no limiter follows this node
+        ceiling: true,
     };
 
     // {{{ Loudness (ITU-R BS.1770): two filters, then the mean square of 400 ms and 3 s windows
@@ -160,6 +162,14 @@ function core() {
             gain: 1, left: 0.7, right: 0.7, mute: false, solo: false, clips: d.clips, notes: d.notes, longest: d.longest, cursor: 0, note: 0, voices, peak: 0,
             // The gains of the two sides now, where they go, and the samples left to get there
             gl: 0, gr: 0, tl: 0, tr: 0, ramp: 0, swap: null,
+            // What goes to the two send buses, after the fader: now, and where it goes
+            sendA: 0, sendB: 0, sa: 0, sb: 0, tsa: 0, tsb: 0,
+            // Its inserts, before the fader: each has a |mix| that goes to |on| in the time of a fade
+            filter: { on: 0, mix: 0, amount: 0.3, g: 0, glide: 0, ic1: 0, ic2: 0 },
+            comp: { on: 0, mix: 0, amount: 0.5, env: 0 },
+            drive: { on: 0, mix: 0, amount: 0.3, d: 1 },
+            // For the meters: the sum of the squares and the number of samples since the last report
+            square: 0, counted: 0,
             // The automation of its volume: [position, value] each, and the last point before the song
             auto: d.auto, autoAt: -1, autoOld: d.auto, autoFade: 0,
         };
@@ -172,6 +182,14 @@ function core() {
         t.right = Math.sin(angle);
         t.mute = d.mute;
         t.solo = d.solo;
+        // A send level of 1 is the level of the track: the gain is its square
+        t.sendA = d.sends[0] * d.sends[0];
+        t.sendB = d.sends[1] * d.sends[1];
+        for (const fx of d.inserts) {
+            const to = t[fx.type];
+            to.on = fx.on ? 1 : 0;
+            to.amount = fx.amount;
+        }
     }
 
     // Where the gains of the tracks go, after a mute, a solo, a fader: they get there in the time of a fade
@@ -180,14 +198,18 @@ function core() {
         for (const t of S.tracks) {
             const on = !t.mute && (!S.anySolo || t.solo) && !t.swap;
             const tl = on ? t.gain * t.left : 0, tr = on ? t.gain * t.right : 0;
-            if (tl == t.tl && tr == t.tr) continue;
+            if (tl == t.tl && tr == t.tr && t.sendA == t.tsa && t.sendB == t.tsb) continue;
             t.tl = tl;
             t.tr = tr;
+            t.tsa = t.sendA;
+            t.tsb = t.sendB;
             if (S.playing) {
                 t.ramp = S.fade;
             } else {
                 t.gl = tl;
                 t.gr = tr;
+                t.sa = t.tsa;
+                t.sb = t.tsb;
                 t.ramp = 0;
             }
         }
@@ -201,6 +223,69 @@ function core() {
         t.swap = null;
         seekTrack(t, pos);
         retarget();
+    }
+
+    /*
+        The inserts of a track on its samples, in this order: a low cut (12 dB per octave), a
+        compressor (4:1) and a saturation. Each one is mixed with what it gets by its |mix|, which
+        goes to 0 or 1 in the time of a fade when it's put off or on.
+    */
+    function inserts(t, buf, count) {
+        const step = 1 / S.fade;
+
+        const f = t.filter;
+        if (f.on || f.mix > 0) {
+            // From 20 Hz to 2 kHz; the coefficient glides to where the knob is
+            const want = Math.tan(Math.PI * 20 * Math.pow(100, f.amount) / S.sr), k = 1.4142;
+            let g = f.g || want, ic1 = f.ic1, ic2 = f.ic2, mix = f.mix;
+            const on = f.on, dg = (want - g) / count;
+            for (let i = 0; i < count; i++) {
+                g += dg;
+                const a1 = 1 / (1 + g * (g + k)), a2 = g * a1, x = buf[i];
+                const v3 = x - ic2, v1 = a1 * ic1 + a2 * v3, v2 = ic2 + a2 * ic1 + g * a2 * v3;
+                ic1 = 2 * v1 - ic1;
+                ic2 = 2 * v2 - ic2;
+                if (mix != on) mix = on ? Math.min(1, mix + step) : Math.max(0, mix - step);
+                buf[i] = x + (x - k * v1 - v2 - x) * mix;
+            }
+            f.g = want;
+            f.ic1 = Math.abs(ic1) < 1e-20 ? 0 : ic1;
+            f.ic2 = Math.abs(ic2) < 1e-20 ? 0 : ic2;
+            f.mix = mix;
+        }
+
+        const c = t.comp;
+        if (c.on || c.mix > 0) {
+            // The threshold from -6 to -40 dB; 5 ms to come down, 120 ms to come back
+            const threshold = Math.pow(10, (-6 - 34 * c.amount) / 20), attack = 1 - Math.exp(-1 / (0.005 * S.sr)), release = 1 - Math.exp(-1 / (0.12 * S.sr));
+            let env = c.env, mix = c.mix;
+            const on = c.on;
+            for (let i = 0; i < count; i++) {
+                const x = buf[i], a = x < 0 ? -x : x;
+                env += (a - env) * (a > env ? attack : release);
+                if (mix != on) mix = on ? Math.min(1, mix + step) : Math.max(0, mix - step);
+                // Over the threshold, 4 dB in give 1 dB out
+                if (env > threshold) buf[i] = x + (x * Math.pow(threshold / env, 0.75) - x) * mix;
+            }
+            c.env = env < 1e-20 ? 0 : env;
+            c.mix = mix;
+        }
+
+        const d = t.drive;
+        if (d.on || d.mix > 0) {
+            // Up to 24 dB into the curve, which ends at 1 whatever comes
+            const want = Math.pow(10, d.amount * 24 / 20), on = d.on;
+            let gain = d.d, mix = d.mix;
+            const dg = (want - gain) / count;
+            for (let i = 0; i < count; i++) {
+                gain += dg;
+                const x = buf[i];
+                if (mix != on) mix = on ? Math.min(1, mix + step) : Math.max(0, mix - step);
+                buf[i] = x + (Math.tanh(x * gain) - x) * mix;
+            }
+            d.d = want;
+            d.mix = mix;
+        }
     }
 
     /*
@@ -365,6 +450,7 @@ function core() {
                 }
             }
 
+            if (any) inserts(t, mono, count);
             if (any && (t.auto.length || t.autoFade > 0)) automate(t, mono, pos, count);
 
             if (!any) {
@@ -372,41 +458,56 @@ function core() {
                 t.autoFade = 0;
                 t.gl = t.tl;
                 t.gr = t.tr;
+                t.sa = t.tsa;
+                t.sb = t.tsb;
                 t.ramp = 0;
+                t.counted += count;
                 if (t.swap) swapClips(t, end);
                 continue;
             }
 
-            let gl = t.gl, gr = t.gr, peak = 0;
-            if (t.ramp > 0) {
-                const tl = t.tl, tr = t.tr;
-                let ramp = t.ramp;
+            let gl = t.gl, gr = t.gr, peak = 0, square = 0;
+            if (t.ramp > 0 || t.sa != 0 || t.sb != 0) {
+                // The gains on their way, and the two send buses, which take the track after its fader
+                const tl = t.tl, tr = t.tr, tsa = t.tsa, tsb = t.tsb, aL = S.busAL, aR = S.busAR, bL = S.busBL, bR = S.busBR;
+                let ramp = t.ramp, sa = t.sa, sb = t.sb;
                 for (let i = 0; i < count; i++) {
                     if (ramp > 0) {
                         gl += (tl - gl) / ramp;
                         gr += (tr - gr) / ramp;
+                        sa += (tsa - sa) / ramp;
+                        sb += (tsb - sb) / ramp;
                         ramp--;
                     }
-                    const v = mono[i];
+                    const v = mono[i], l = v * gl, r = v * gr;
                     if (v > peak) peak = v; else if (-v > peak) peak = -v;
-                    left[offset + i] += v * gl;
-                    right[offset + i] += v * gr;
+                    square += v * v;
+                    left[offset + i] += l;
+                    right[offset + i] += r;
+                    aL[offset + i] += l * sa;
+                    aR[offset + i] += r * sa;
+                    bL[offset + i] += l * sb;
+                    bR[offset + i] += r * sb;
                 }
                 t.ramp = ramp;
                 t.gl = ramp ? gl : tl;
                 t.gr = ramp ? gr : tr;
+                t.sa = ramp ? sa : tsa;
+                t.sb = ramp ? sb : tsb;
                 if (!ramp && t.swap) swapClips(t, end);
             } else {
                 for (let i = 0; i < count; i++) {
                     const v = mono[i];
                     if (v > peak) peak = v; else if (-v > peak) peak = -v;
+                    square += v * v;
                     left[offset + i] += v * gl;
                     right[offset + i] += v * gr;
                 }
             }
-            // After the fader, before the pan
-            peak *= Math.hypot(t.gl, t.gr);
+            // Before the fader: the report applies the gains of the two sides
             if (peak > t.peak) t.peak = peak;
+            t.square += square;
+            t.counted += count;
         }
     }
 
@@ -426,11 +527,39 @@ function core() {
         }
     }
 
+    /*
+        Three nodes give the graph what the timeline computes: the master (0), the bus of the first
+        send (1) and the bus of the second (2), two channels each. The block of a round is computed
+        once, for the three: a node that is called and already gave its part starts a new round,
+        so the order the graph calls them in doesn't matter.
+    */
+    function give(frames, node, which) {
+        const n = frames.size, bit = 1 << which;
+        if (which == 0) S.node = node;
+        if (!S.block || S.block.size != n) {
+            S.block = { size: n, data: [0, 1, 2, 3, 4, 5].map(() => new Float32Array(n)) };
+            S.given = 7;
+        }
+        if (S.given & bit) {
+            // Only the master node sends the reports: nothing is computed before it's known
+            if (S.node) process(S.block, S.node);
+            S.given = 0;
+        }
+        S.given |= bit;
+        frames.data[0].set(S.block.data[which * 2]);
+        frames.data[1].set(S.block.data[which * 2 + 1]);
+    }
+
+    // A block of six channels: the master, then the two send buses
     function process(frames, node) {
         const n = frames.size, left = frames.data[0], right = frames.data[1];
+        const sends = true;
 
-        left.fill(0);
-        right.fill(0);
+        S.busAL = frames.data[2];
+        S.busAR = frames.data[3];
+        S.busBL = frames.data[4];
+        S.busBR = frames.data[5];
+        for (let c = 0; c < 6; c++) frames.data[c].fill(0);
 
         const before = S.pos;
         let done = 0;
@@ -474,17 +603,27 @@ function core() {
         S.done = 0;
 
         // The master: its gain, a soft ceiling, the meters
-        const g = S.masterGain, m = S.measure;
-        let peakL = S.peakL, peakR = S.peakR;
+        // The gain of the master glides to where its fader is
+        const m = S.measure, ceiling = S.ceiling, dg = (S.masterGain - S.masterNow) / n;
+        let peakL = S.peakL, peakR = S.peakR, g = S.masterNow;
         for (let i = 0; i < n; i++) {
+            g += dg;
             let l = left[i] * g, r = right[i] * g;
             if (m) {
                 const p = before + i;
-                if (p >= m.from && p < m.to) { m.left += l * l; m.right += r * r; m.count++; }
+                if (p >= m.from && p < m.to) {
+                    m.left += l * l;
+                    m.right += r * r;
+                    m.sendA += S.busAL[i] * S.busAL[i];
+                    m.sendB += S.busBL[i] * S.busBL[i];
+                    m.count++;
+                }
             }
-            // Over 0.8 the curve bends, and never reaches 1
-            if (l > 0.8) l = 0.8 + 0.2 * Math.tanh((l - 0.8) * 5); else if (l < -0.8) l = -0.8 - 0.2 * Math.tanh((-l - 0.8) * 5);
-            if (r > 0.8) r = 0.8 + 0.2 * Math.tanh((r - 0.8) * 5); else if (r < -0.8) r = -0.8 - 0.2 * Math.tanh((-r - 0.8) * 5);
+            if (ceiling) {
+                // Over 0.8 the curve bends, and never reaches 1
+                if (l > 0.8) l = 0.8 + 0.2 * Math.tanh((l - 0.8) * 5); else if (l < -0.8) l = -0.8 - 0.2 * Math.tanh((-l - 0.8) * 5);
+                if (r > 0.8) r = 0.8 + 0.2 * Math.tanh((r - 0.8) * 5); else if (r < -0.8) r = -0.8 - 0.2 * Math.tanh((-r - 0.8) * 5);
+            }
             left[i] = l;
             right[i] = r;
             const al = l < 0 ? -l : l, ar = r < 0 ? -r : r;
@@ -493,10 +632,18 @@ function core() {
         }
         S.peakL = peakL;
         S.peakR = peakR;
+        S.masterNow = S.masterGain;
+        if (sends) {
+            // The buses follow the master fader too
+            for (let c = 2; c < 6; c++) {
+                const bus = frames.data[c];
+                for (let i = 0; i < n; i++) bus[i] *= g;
+            }
+        }
         loudness(left, right, n);
 
         if (m && (S.pos >= m.to || !S.playing) && m.count > 0) {
-            node.send({ measure: { id: m.id, left: m.left, right: m.right, count: m.count } });
+            node.send({ measure: { id: m.id, left: m.left, right: m.right, sendA: m.sendA, sendB: m.sendB, count: m.count } });
             S.measure = null;
         }
 
@@ -517,10 +664,15 @@ function core() {
         S.blocks++;
         S.quiet = S.playing ? 0 : S.quiet + 1;
         if (S.blocks % S.reportEvery == 0 && S.quiet <= S.reportEvery * 2) {
-            const peaks = new Float32Array(S.tracks.length);
-            for (let i = 0; i < peaks.length; i++) {
-                peaks[i] = S.tracks[i].peak;
-                S.tracks[i].peak = 0;
+            // For each track: its peak on the left and on the right, then its RMS on both, after the fader and the pan
+            const peaks = new Float32Array(S.tracks.length * 4);
+            for (let i = 0; i < S.tracks.length; i++) {
+                const t = S.tracks[i], rms = t.counted ? Math.sqrt(t.square / t.counted) : 0, gl = Math.abs(t.gl), gr = Math.abs(t.gr);
+                peaks[i * 4] = t.peak * gl;
+                peaks[i * 4 + 1] = t.peak * gr;
+                peaks[i * 4 + 2] = rms * gl;
+                peaks[i * 4 + 3] = rms * gr;
+                t.peak = t.square = t.counted = 0;
             }
             node.send({
                 pos: S.pos, playing: S.playing, peaks, peakL: S.peakL, peakR: S.peakR,
@@ -537,9 +689,15 @@ function core() {
             case "boot":
                 S.sr = value.sr;
                 S.length = value.length;
-                S.masterGain = value.masterGain;
+                S.masterGain = S.masterNow = value.masterGain;
+                S.ceiling = value.ceiling;
+                S.block = null;
+                S.node = null;
                 S.fade = Math.max(1, Math.round(value.fade * value.sr));
                 L.hop = Math.round(value.sr / 10);
+                break;
+            case "master":
+                S.masterGain = value;
                 break;
             case "fade":
                 S.fade = Math.max(1, Math.round(value * S.sr));
@@ -611,7 +769,7 @@ function core() {
                 S.loop = { start: Math.round(value.start), end: Math.round(value.end), on: value.on && value.end > value.start };
                 break;
             case "measure":
-                S.measure = { id: value.id, from: value.from, to: value.to, left: 0, right: 0, count: 0 };
+                S.measure = { id: value.id, from: value.from, to: value.to, left: 0, right: 0, sendA: 0, sendB: 0, count: 0 };
                 break;
             case "capture":
                 S.capture = { id: value.id, left: new Float32Array(value.samples), right: new Float32Array(value.samples), at: 0, marks: [] };
@@ -619,27 +777,37 @@ function core() {
         }
     }
 
-    return { set, process };
+    return { set, give };
 }
 
 // These two are sent as text too
 function audioSetter(key, value, scope) {
     try {
-        if (key == "boot") scope.daw = (0, eval)("(" + value.source + ")")();
-        if (scope.daw) scope.daw.set(key, value);
+        // In the global of the audio thread: the nodes of the two buses read it too
+        if (key == "boot") globalThis.dawCore = (0, eval)("(" + value.source + ")")();
+        if (globalThis.dawCore) globalThis.dawCore.set(key, value);
     } catch (e) {
         this.send({ error: "DAW engine: " + e + "\n" + (e && e.stack) });
     }
 }
 
 function audioProcessor(frames, scope) {
-    if (!scope.daw) return;
+    if (!globalThis.dawCore) return;
     try {
-        scope.daw.process(frames, this);
+        globalThis.dawCore.give(frames, this, 0);
     } catch (e) {
-        scope.daw = null;
+        globalThis.dawCore = null;
         this.send({ error: "DAW engine: " + e + "\n" + (e && e.stack) });
     }
+}
+
+// The two send buses: what the timeline computed for them in this round
+function audioBusA(frames, scope) {
+    if (globalThis.dawCore) globalThis.dawCore.give(frames, this, 1);
+}
+
+function audioBusB(frames, scope) {
+    if (globalThis.dawCore) globalThis.dawCore.give(frames, this, 2);
 }
 // }}}
 
@@ -648,8 +816,13 @@ class Engine {
         this.project = project;
         this.ok = false;
         this.playing = false;
+        // The peak of each track since the last report, after its fader; and for the meters of the mixer, in dBFS: peak left, peak right, RMS left, RMS right
         this.meters = new Float32Array(project.channels);
+        this.levels = new Float32Array(project.channels * 4).fill(-200);
+        // What the master gives: from the analyser at the end of the graph when there is one (after the effects), else from the audio thread
         this.master = { peakL: 0, peakR: 0, momentary: -100, shortTerm: -100, integrated: -100, blocks: 0 };
+        // The effects of the master and of the two sends: native nodes, null when nidium doesn't have them
+        this.fx = null;
         this.masterGain = 0.25;
         // Seconds: a stop, a jump of the song, a mute or a solo take this long, so nothing clicks
         this.fade = 0.004;
@@ -678,11 +851,66 @@ class Engine {
     start() {
         const project = this.project;
         const dsp = this.dsp = Audio.getContext(512, 2, project.sampleRate);
-        const node = this.node = dsp.createNode("custom-source", 0, 2);
         const target = this.target = dsp.createNode("target", 2, 0);
+        let node;
 
-        dsp.connect(node.output[0], target.input[0]);
-        dsp.connect(node.output[1], target.input[1]);
+        /*
+            The graph: the timeline gives the master and two send buses, each through a node of two
+            channels (see give(), on the audio thread). The buses go through a reverb and a delay,
+            then everything goes through the effects of the master and the analyser that measures it:
+
+                master ──────────────┐
+                bus A ── reverb ─────┼── eq ── compressor ── limiter ── analyser ── output
+                bus B ── delay ──────┘
+
+            One node with six outputs would do, but a wire from output 2 to input 0 of a node of
+            two channels crashes when the nodes are destroyed (AudioNode::updateWiresFrame()
+            follows a wire with the channel of its start, not of its end).
+        */
+        try {
+            const make = (type, set) => {
+                const n = dsp.createNode(type, 2, 2);
+                n.set(set);
+                return n;
+            };
+            const wire = (from, to) => {
+                dsp.connect(from.output[0], to.input[0]);
+                dsp.connect(from.output[1], to.input[1]);
+            };
+            const bus = (processor) => {
+                const n = dsp.createNode("custom-source", 0, 2);
+                n.assignProcessor(processor);
+                return n;
+            };
+            const fx = {
+                reverb: make("fdn-reverb", { decay: 2.4, size: 0.7, damping: 6000, predelay: 20, mix: 1 }),
+                delay: make("stereo-delay", { time: 60000 / project.tempo * 0.75, feedback: 0.42, pingpong: 1, tone: 5000, lowcut: 250, mix: 1 }),
+                eq: make("eq", { "b0.on": 1, "b0.type": "highpass", "b0.freq": 28, "b0.q": 0.7, bypass: 0 }),
+                compressor: make("compressor", { threshold: -14, ratio: 2, attack: 20, release: 200, knee: 6, makeup: 1, bypass: 0 }),
+                limiter: make("limiter", { threshold: -1, release: 80, lookahead: 5, bypass: 0 }),
+                analyser: dsp.createNode("analyser", 2, 2),
+            };
+            node = dsp.createNode("custom-source", 0, 2);
+            this.buses = [bus(audioBusA), bus(audioBusB)];
+            wire(node, fx.eq);
+            wire(this.buses[0], fx.reverb);
+            wire(this.buses[1], fx.delay);
+            wire(fx.reverb, fx.eq);
+            wire(fx.delay, fx.eq);
+            wire(fx.eq, fx.compressor);
+            wire(fx.compressor, fx.limiter);
+            wire(fx.limiter, fx.analyser);
+            wire(fx.analyser, target);
+            this.fx = fx;
+        } catch (e) {
+            console.log("DAW engine: no native effects (" + e + "), the master goes straight to the output");
+            this.fx = null;
+            this.buses = [];
+            node = dsp.createNode("custom-source", 0, 2);
+            dsp.connect(node.output[0], target.input[0]);
+            dsp.connect(node.output[1], target.input[1]);
+        }
+        this.node = node;
 
         node.assignSetter(audioSetter);
         node.assignProcessor(audioProcessor);
@@ -691,7 +919,11 @@ class Engine {
         // Samples between the one the graph computes and the one that is heard
         this.latency = (typeof dsp.latency == "number" && dsp.latency > 0 ? dsp.latency : 0.043) * project.sampleRate;
 
-        node.set("boot", { source: String(core), sr: project.sampleRate, length: project.length, masterGain: this.masterGain, fade: this.fade });
+        node.set("boot", {
+            source: String(core), sr: project.sampleRate, length: project.length, masterGain: this.masterGain, fade: this.fade,
+            // The limiter is the ceiling when it's there
+            ceiling: !this.fx,
+        });
         project.sources.forEach((s, index) => {
             s.index = index;
             node.set("source", { index, data: s.data });
@@ -699,6 +931,7 @@ class Engine {
         node.set("tracks", this.channels().map((t) => Object.assign(this.clipsOf(t), this.paramsOf(t), { auto: this.autoOf(t).points })));
         node.set("loop", project.loop);
         node.play();
+        for (const b of this.buses) b.play();
     }
 
     channels() {
@@ -706,7 +939,10 @@ class Engine {
     }
 
     paramsOf(track) {
-        return { index: track.channel, gain: track.gain, pan: track.pan, mute: track.mute, solo: track.solo };
+        return {
+            index: track.channel, gain: track.gain, pan: track.pan, mute: track.mute, solo: track.solo,
+            sends: track.sends, inserts: track.inserts.map((fx) => ({ type: fx.type, on: fx.on, amount: fx.amount })),
+        };
     }
 
     // The clips of a track as numbers: [start, length, offset, source, gain] each, and its notes [start, length, pitch, velocity]
@@ -777,6 +1013,17 @@ class Engine {
     setLoop(loop) { this.send("loop", loop); }
     setTrack(track) { this.send("track", this.paramsOf(track)); }
     setClips(track) { this.send("clips", this.clipsOf(track)); }
+    // The fader of the master, as a gain
+    setMaster(gain) {
+        this.masterGain = gain;
+        this.send("master", gain);
+    }
+
+    /*
+        What the master gives after its effects, from the analyser: { peakL, peakR (dBFS), lufsM,
+        lufsS, lufsI, correlation... }, or null without the native nodes.
+    */
+    get analysis() { return this.fx ? this.fx.analyser.meters : null; }
     setAutomation(track) { this.send("auto", this.autoOf(track)); }
 
     // The sample heard at |now|: the clock of the system, kept on the reports of the audio thread
@@ -811,7 +1058,15 @@ class Engine {
         const now = performance.now(), m = this.master, sr = this.project.sampleRate;
         this.reports++;
         this.reportedPos = data.pos;
-        this.meters.set(data.peaks);
+        // One level for the meters of the arrange, and decibels for those of the mixer
+        const peaks = data.peaks, levels = this.levels;
+        for (let i = 0, n = this.meters.length; i < n; i++) {
+            this.meters[i] = Math.hypot(peaks[i * 4], peaks[i * 4 + 1]);
+            for (let k = 0; k < 4; k++) {
+                const v = peaks[i * 4 + k];
+                levels[i * 4 + k] = v > 1e-10 ? 20 * Math.log10(v) : -200;
+            }
+        }
         m.peakL = data.peakL;
         m.peakR = data.peakR;
         m.momentary = data.momentary;

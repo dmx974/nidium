@@ -4,8 +4,10 @@
         <viewport>1600x900</viewport>
         <identifier>com.nidium.audio.daw</identifier>
         <resizable>true</resizable>
+        <access>../lib</access>
     </meta>
     <assets>
+        <script src="../lib/plugin-ui.js"></script>
         <script src="theme.js"></script>
         <script src="model.js"></script>
         <script src="gen.js"></script>

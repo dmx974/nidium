@@ -11,6 +11,11 @@
 
         <assets><script src="../lib/plugin-ui.js"></script></assets>
 
+    The directory of the script must be readable by the application: <access>../lib</access> (the path from the NML
+    to demos/audio/lib) in its <meta>, else the script is refused silently and "<pk-knob> is not implemented".
+    UI.windowRect() ignores the transformation (scale) of a parent: a test that clicks in a scaled panel scales its
+    coordinates itself.
+
     Elements (UI components: props from the NML attributes or from JS, bound to refs, repainted only when they change):
 
         <pk-knob label="Cutoff" min="20" max="20000" taper="log" unit="Hz" value="1200" size="52">
@@ -92,7 +97,7 @@
             screen: "#04060b", screenInk: "#47a0ff", screenDim: "rgba(71, 160, 255, 0.07)",
             groove: "#050506", cap: ["#3a3d43", "#16171a"], capLine: "#eceef2",
             meter: ["#2f7dff", "#2f7dff", "#9cc7ff"],
-            vuFace: ["#0f2a52", "#071a36"], vuInk: "#bcd8ff", vuRed: "#ff5a4a",
+            vuFace: ["#0f2a52", "#071a36"], vuInk: "#bcd8ff", vuRed: "#ff5a4a", vuNeedle: "#f2f6ff",
             shadow: "rgba(0, 0, 0, 0.7)"
         }),
         /* A black synth panel, skirted knobs with a white scale, red LED buttons and display */
@@ -121,7 +126,7 @@
             screen: "#0b0f19", screenInk: "#7ff3ec", screenDim: "rgba(127, 243, 236, 0.07)",
             groove: "#0a0d15", cap: ["#3e4866", "#1d2335"], capLine: "#5ee8e1",
             meter: ["#4fe3c9", "#b8e65a", "#ff6a7a"],
-            vuFace: ["#1b2640", "#101828"], vuInk: "#cfe0ff", vuRed: "#ff6a7a",
+            vuFace: ["#1b2640", "#101828"], vuInk: "#cfe0ff", vuRed: "#ff6a7a", vuNeedle: "#f2f6ff",
             shadow: "rgba(0, 0, 0, 0.6)"
         })
     };
@@ -860,7 +865,7 @@
         ctx.shadowBlur = 2;
         ctx.shadowOffsetX = 1.5;
         ctx.shadowOffsetY = 1.5;
-        line(ctx, px + c * R * 0.3, py + s * R * 0.3, px + c * R * 0.95, py + s * R * 0.95, 1.3, o.needle || "#151515", "round");
+        line(ctx, px + c * R * 0.3, py + s * R * 0.3, px + c * R * 0.95, py + s * R * 0.95, 1.3, o.needle || t.vuNeedle || "#151515", "round");
         noShadow(ctx);
         /* The cover of the pivot, and the glass */
         ctx.fillStyle = "#121212";

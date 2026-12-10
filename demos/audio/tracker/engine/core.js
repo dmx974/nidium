@@ -115,10 +115,11 @@ function TrackerCore(sampleRate) {
     // ProTracker "invert loop" (EFx): one byte of the loop is inverted, in every copy of it
     core.invertLoopSample = function(s, offset) {
         if (!s.unit || s.loopType === 2 || offset < 0 || offset >= s.loopLength) return;
-        const v = -s.pcm[s.loopStart + offset] - 1 / 128;
-        s.pcm[s.loopStart + offset] = v;
-        const d = s.data;
-        if (s.loopStart + offset < s.attack) d[PAD + s.loopStart + offset] = v;
+        // read from the array that is played (the loop is in its attack): a player that got the song from
+        // another thread has no other copy of the sample
+        const d = s.data, v = -d[PAD + s.loopStart + offset] - 1 / 128;
+        if (s.pcm) s.pcm[s.loopStart + offset] = v;
+        d[PAD + s.loopStart + offset] = v;
         for (let i = PAD + s.attack + offset; i < d.length; i += s.unit) d[i] = v;
         s.dirty = true;
     };
@@ -519,6 +520,17 @@ function TrackerCore(sampleRate) {
         const song = f.load(bytes);
         song.format = f;
         for (const s of song.samples) if (s && s.pcm) core.buildSample(s);
+        core.use(song);
+        return song;
+    };
+
+    // Takes a song that was read by another core (on another thread: a copy, its samples already built and
+    // without its format, which doesn't cross). Nothing is read nor built here.
+    core.adopt = function(song) {
+        const f = core.formats.find((x) => x.name === song.type);
+        if (!f) throw new Error("No player for a song of type " + song.type);
+        core.stop();
+        song.format = f;
         core.use(song);
         return song;
     };
