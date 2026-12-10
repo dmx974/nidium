@@ -516,6 +516,36 @@ double Audio::getOutputLatency()
            + (double)m_QueueFrames / m_OutputParameters->m_SampleRate;
 }
 
+/*
+    The gain applied to everything sent to the device, whatever the
+    application does : NIDIUM_AUDIO_VOLUME=<0..1> sets it. A nidium started
+    by a tool or a test (NIDIUM_BACKGROUND=1) is silent, unless
+    NIDIUM_AUDIO_SOUND=1 : someone may be working on the machine. The graph
+    runs as usual, only the samples given to the system are scaled.
+*/
+static float OutputGain()
+{
+    static const float gain = []() {
+        const char *volume = getenv("NIDIUM_AUDIO_VOLUME");
+        const char *sound  = getenv("NIDIUM_AUDIO_SOUND");
+        const char *bg     = getenv("NIDIUM_BACKGROUND");
+
+        if (volume && *volume) {
+            float v = strtof(volume, nullptr);
+            return v < 0 ? 0.0f : (v > 1 ? 1.0f : v);
+        }
+        if (sound && strcmp(sound, "0") != 0 && *sound) {
+            return 1.0f;
+        }
+        if (bg && strcmp(bg, "0") != 0 && *bg) {
+            return 0.0f;
+        }
+        return 1.0f;
+    }();
+
+    return gain;
+}
+
 int Audio::paOutputCallbackMethod(const void *inputBuffer,
                                   void *outputBuffer,
                                   unsigned long framesPerBuffer,
@@ -547,6 +577,14 @@ int Audio::paOutputCallbackMethod(const void *inputBuffer,
     }
 
     PaUtil_ReadRingBuffer(m_rBufferOut, out, avail * channels);
+
+    float gain = OutputGain();
+    if (gain != 1.0f) {
+        for (ring_buffer_size_t i = 0; i < avail * channels; i++) {
+            out[i] *= gain;
+        }
+    }
+    out += avail * channels;
 
     /*
         A gap : the output wanted more than what the graph had ready, while it
