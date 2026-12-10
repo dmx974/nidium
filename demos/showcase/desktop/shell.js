@@ -251,6 +251,8 @@ class ShellWindow extends UI.Component {
         Object.assign(this.body.style, { flexGrow: 1, flexDirection: "column" });
         this.add(this.body);
         app.create(this.body, this);
+        // A press anywhere in the window raises it, also when a component of its app takes the press
+        this.on("mousedown", () => { if (!this.isFront && !this.minimized) focusWindow(this); });
         this.on("mouseleave", () => { this.hoverButton = -1; this.requestPaint(); });
         this.on("mousemove", (e) => {
             const b = this.buttonAt(e.x - this.style.left, e.y - this.style.top);
@@ -442,6 +444,8 @@ function openApp(id) {
 }
 
 function closeWindow(win) {
+    // A hosted application is unloaded: its timers, frame callbacks and listeners go away
+    if (win.hosted) console.log("[desktop] unloaded " + win.app.id + ": " + win.hosted.unload() + " timers/callbacks/listeners removed");
     animateScale(win, 1, 0.9, win.style.opacity === undefined ? 1 : win.style.opacity, 0, 180, () => {
         win.removeFromParent();
         Shell.windows.splice(Shell.windows.indexOf(win), 1);
@@ -514,7 +518,7 @@ function toggleMaximize(win) {
 }
 
 /* --------------------------------------------------------------------------------------------- Dock */
-const DOCK_IDS = ["launcher", "notes", "terminal", "calculator", "photos", "settings"];
+const DOCK_IDS = ["launcher", "notes", "terminal", "calculator", "photos", "settings", "relay", "tempo", "inkwell", "skyline", "forge", "pulse"];
 const ICON = 54, GAP = 12, PAD = 12, MAG = 0.85, SPREAD = 110;
 
 class Dock extends UI.Component {
@@ -677,6 +681,8 @@ window.addEventListener("ready", () => {
     setTimeout(() => notify("New message from Ada", "\"The glass panels look unreal. Ship it.\"", "info"), 9000);
 
     if (process.argv.indexOf("--selftest") != -1) selfTest();
+    const appsArg = process.argv.find((a) => a.startsWith("--apps="));
+    if (appsArg) appsTest(appsArg.split("=")[1].split(","));
 });
 
 /* Drives the shell with simulated mouse events, for the screenshots (times from the start, in ms) */
@@ -726,4 +732,38 @@ function selfTest() {
     // The wallpaper stops 20 s after the last input (8.7 s): nothing should run after 29 s
     at(31000, () => { log("at 31 s " + JSON.stringify(document.getFrameStats())); });
     at(36000, () => { log("at 36 s " + JSON.stringify(document.getFrameStats())); });
+}
+
+/* Opens hosted apps side by side (--apps=relay,skyline,pulse), then closes the first one */
+function appsTest(ids) {
+    const log = (m) => console.log("[desktop] " + m);
+    const n = ids.length, top = Shell.BAR + 6, h = Shell.H - top - 96, w = (Shell.W - 6 * (n + 1)) / n;
+    setTimeout(() => {
+        ids.forEach((id, i) => {
+            const win = openApp(id);
+            setTimeout(() => win.setRect({ x: 6 + i * (w + 6), y: top, w, h }), 300);
+            log("opened " + id + (win.hosted && win.hosted.error ? " ERROR " + win.hosted.error : ""));
+        });
+    }, 1000);
+    let s0 = null;
+    setTimeout(() => { s0 = document.getFrameStats(); s0.t = Date.now(); }, 3000);
+    setTimeout(() => {
+        const s = document.getFrameStats();
+        log("frames " + JSON.stringify(s) + ", " + Math.round((s.frames - s0.frames) * 1000 / (Date.now() - s0.t)) + " fps from 3 to 6 s");
+        for (const win of Shell.windows) if (win.hosted) {
+            const st = win.hosted.state;
+            log(win.app.id + ": timeouts " + st.timeouts.size + ", intervals " + st.intervals.size + ", frames " + st.frames.size + ", listeners " + st.listeners.length);
+        }
+    }, 6000);
+    // A click in the list of Relay opens the conversation, in its own window
+    if (ids[0] == "relay") setTimeout(() => {
+        const relay = Shell.windows.find((w) => w.app.id == "relay");
+        const r = UI.bounds(relay.hosted.byId("list"));
+        const x = r.left + 120, y = r.top + 64 * 2 + 32;
+        log("subject before: '" + relay.hosted.byId("subject").textContent + "'");
+        log("list at " + JSON.stringify(r) + ", click at " + x + "," + y);
+        window.simulateMouse("move", x, y); window.simulateMouse("down", x, y); window.simulateMouse("up", x, y);
+        setTimeout(() => log("after a click on the third row: current " + relay.hosted.state.own.Relay.store.current + ", subject '" + relay.hosted.byId("subject").textContent + "', front window " + Shell.windows[Shell.windows.length - 1].app.id), 300);
+    }, 4000);
+    if (process.argv.indexOf("--close") != -1) setTimeout(() => closeWindow(Shell.windows.find((w) => w.app.id == ids[0])), 9000);
 }

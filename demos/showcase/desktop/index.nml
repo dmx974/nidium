@@ -8,6 +8,7 @@
     <assets>
         <script src="shell.js"></script>
         <script src="apps.js"></script>
+        <script src="apphost.js"></script>
     </assets>
     <layout></layout>
 </application>

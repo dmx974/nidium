@@ -1,0 +1,32 @@
+<!-- The dev mode: run this, then edit greeting.nc, the nss below or app.js (see README.md) -->
+<application>
+    <meta>
+        <title>Hot reload</title>
+        <viewport>480x360</viewport>
+        <dev>true</dev>
+    </meta>
+
+    <nss>
+        page: { flexDirection: "column", alignItems: "center", gap: 16, paddingTop: 28, backgroundColor: "#0f172a" },
+        title: { width: 400, height: 32, lineHeight: 32, fontSize: 24, color: "#f8fafc" },
+        hint: { width: 400, height: 60, lineHeight: 20, fontSize: 13, color: "#94a3b8" }
+    </nss>
+
+    <component src="greeting.nc"></component>
+
+    <script setup>
+        const total = ref(0);
+    </script>
+
+    <layout>
+        <view class="page">
+            <span class="title">Hot reload</span>
+            <x-greeting name="nidium" @hello="total++"></x-greeting>
+            <span class="hint">Edit greeting.nc (the count stays), the nss of index.nml, or app.js (a reload). Hellos: {{ total }}</span>
+        </view>
+    </layout>
+
+    <assets>
+        <script src="app.js"></script>
+    </assets>
+</application>

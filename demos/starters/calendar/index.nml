@@ -64,7 +64,7 @@
             if (mini.value != iso) mini.value = iso;
             if (!isMonth && !scrolled) {
                 scrolled = true;
-                setTimeout(() => scroll.scrollTo(8 * 52), 80);
+                setTimeout(() => scroll.scrollTo(8 * 52 - 12), 80);
             }
         }
 

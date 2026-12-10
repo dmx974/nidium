@@ -80,6 +80,10 @@ HTTP server and an ES module. See [hello/README.md](hello/README.md).
   `bin\nidium.exe demos\hello\hello-shader.nml`
 - [hello-transform.nml](hello/hello-transform.nml): a button turned by 15 degrees that still counts its clicks.
   `bin\nidium.exe demos\hello\hello-transform.nml`
+- [hello-nml2.nml](hello/hello-nml2.nml): a counter with NML 2 templates (`{{ count }}`, `@press`, `n-if`).
+  `bin\nidium.exe demos\hello\hello-nml2.nml`
+- [hello-component.nml](hello/hello-component.nml): a single-file component (`hello-card.nc`) with a prop and a slot, used twice.
+  `bin\nidium.exe demos\hello\hello-component.nml`
 - [hello-server.js](hello/hello-server.js): an HTTP server answering "hello" (run with `bin\nidium-server.exe`).
   `bin\nidium-server.exe demos\hello\hello-server.js`
 - [hello-module.mjs](hello/hello-module.mjs): an ES module with an import (run with `bin\nidium-server.exe`).

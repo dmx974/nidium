@@ -210,10 +210,10 @@
         ctx.fillText(who, tx, h / 2 - 17);
         font(m.unread, 13);
         ctx.fillStyle = m.unread ? t.foreground : t.mutedForeground;
-        ctx.fillText(fit(ctx, m.subject, tw + 40), tx, h / 2 + 0.5);
+        ctx.fillText(fit(ctx, m.subject, tw + 12), tx, h / 2 + 0.5);
         font(false, 12);
         ctx.fillStyle = t.mutedForeground;
-        ctx.fillText(fit(ctx, m.snippet, tw + 40), tx, h / 2 + 17);
+        ctx.fillText(fit(ctx, m.snippet, tw + 12), tx, h / 2 + 17);
         /* Time, label dots, star */
         font(m.unread, 12);
         ctx.fillStyle = m.unread ? t.foreground : t.mutedForeground;

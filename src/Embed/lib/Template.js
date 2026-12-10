@@ -264,18 +264,18 @@ function runSetup(node, scope) {
 const s_EffectScope = Symbol("TemplateEffectScope");
 const s_Instance = Symbol("TemplateInstance");      /* The instance of a component, on its element */
 const s_Emit = Symbol("TemplateEmit");              /* Marks the events of emit() */
+const s_Owner = Symbol("TemplateOwner");            /* The component whose template has the element */
 
 /* Stops the bindings of |el| and of its subtree (only the elements that have or contain some) */
 function dispose(el) {
     const inst = el[s_Instance];
     if (inst && !inst.unmounted) {
         inst.unmounted = true;
-        for (const fn of inst.onUnmounted) {
-            try {
-                fn.call(el);
-            } catch (e) {
-                console.error(`Template: onUnmounted() of <${inst.def.name}> : ${e}\n${e.stack || ""}`);
-            }
+        inst.def.instances.delete(inst);
+        callHooks(inst, inst.onUnmounted, "onUnmounted");
+        if (inst.effects) {
+            inst.effects.stop();
+            inst.effects = null;
         }
     }
     if (el[s_EffectScope]) {
@@ -469,6 +469,7 @@ function create(node, shadowRoot, scope) {
     /* The <nss> of the component whose template has this element */
     if (attributes.class && el._mergeStyle) {
         const owner = ownerOf(scope);
+        el[s_Owner] = owner;
         if (owner && owner.def.styles) {
             const styles = owner.def.styles;
             el._mergeStyle(String(attributes.class).split(/\s+/).map(c => styles[c]).filter(Boolean));
@@ -828,39 +829,45 @@ function compileSetup(code, name) {
     }
 }
 
-/* Defines the component of a <component name="..."> node; returns its class */
-function defineComponent(node, scope) {
-    const a = node.attributes || {};
-    const name = String(a.name || "").toLowerCase();
-    if (!name) {
-        console.error("Template: <component> needs a name");
-        return null;
+/* The parts of a <component> node : its texts (compared by the hot reload) and what they give */
+function parseComponent(node, scope) {
+    const name = String((node.attributes || {}).name || "").toLowerCase();
+    const source = { template: "", setup: "", nss: "" };
+    for (const c of node.children || []) {
+        if (c.type == "template") source.template += textOf(c);
+        else if (c.type == "script") source.setup += textOf(c) + "\n";
+        else if (c.type == "nss") source.nss += textOf(c) + "\n";
     }
 
-    let template = [], setup = "", styles = null;
-    for (const c of node.children || []) {
-        if (c.type == "template") {
-            const text = textOf(c);
-            template = text.trim() ? (NML.parse(text) || []) : [];
-        } else if (c.type == "script") {
-            setup += textOf(c) + "\n";
-        } else if (c.type == "nss") {
-            try {
-                styles = Object.assign(styles || {}, new Function(`return {${textOf(c)}\n};`)());
-            } catch (e) {
-                console.error(`Template: <nss> of <${name}> : ${e}`);
-            }
+    let styles = null;
+    if (source.nss.trim()) {
+        try {
+            styles = new Function(`return {${source.nss}\n};`)();
+        } catch (e) {
+            console.error(`Template: <nss> of <${name}> : ${e}`);
         }
     }
 
     /* defineProps() is read once (like the compiler of Vue does) : the props exist before the
        bindings of the parent are given, and before the setup runs */
-    const arg = macroArgument(setup, "defineProps");
-    const def = {
-        name, template, styles, scope,
+    const arg = macroArgument(source.setup, "defineProps");
+    return {
+        name, source, styles, scope,
+        template: source.template.trim() ? (NML.parse(source.template) || []) : [],
         props: normalizeProps(arg ? evaluate(arg, scope) : null),
-        setup: compileSetup(setup, name)
+        setup: compileSetup(source.setup, name)
     };
+}
+
+/* Defines the component of a <component name="..."> node; returns its class */
+function defineComponent(node, scope, file) {
+    const def = parseComponent(node, scope);
+    if (!def.name) {
+        console.error("Template: <component> needs a name");
+        return null;
+    }
+    def.file = file || null;
+    def.instances = new Set();      /* The live instances (the hot reload swaps them) */
 
     const cls = class extends Elements.Element {
         constructor(attributes = {}) {
@@ -872,61 +879,74 @@ function defineComponent(node, scope) {
             renderInstance(this, children);
         }
     };
-    Object.defineProperty(cls, "name", { value: name.replace(/(^|-)([a-z])/g, (_, d, c) => c.toUpperCase()) });
+    Object.defineProperty(cls, "name", { value: def.name.replace(/(^|-)([a-z])/g, (_, d, c) => c.toUpperCase()) });
     cls.definition = def;
-    Elements[name] = cls;
+    Elements[def.name] = cls;
     ElementStyle.Inherit(cls);
     return cls;
 }
 Template.defineComponent = (node, vars) => defineComponent(node, vars ? s_Root.child(vars) : (s_Current || s_Root));
 
+/* The definition of the component |name|, if it is one of NML 2 */
+Template.definitionOf = function(name) {
+    const cls = Elements[String(name).toLowerCase()];
+    return cls && Object.prototype.hasOwnProperty.call(cls, "definition") ? cls.definition : null;
+};
+
+function defineProp(el, inst, key) {
+    if (RESERVED.has(key)) {
+        console.error(`Template: <${inst.def.name}> : the prop "${key}" is a property of the elements, rename it`);
+        return;
+    }
+    Object.defineProperty(el, key, {
+        configurable: true,
+        enumerable: true,
+        get: () => inst.props[key],
+        set: (v) => {
+            const p = inst.def.props[key];
+            const type = p && p.type;
+            if (!typeMatches(v, type)) {
+                v = fromAttribute(String(v), type);
+            }
+            inst.props[key] = v;
+        }
+    });
+}
+
+function propValue(def, key, attributes) {
+    const p = def.props[key];
+    const kebab = key.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
+    const v = attributes[key] !== undefined ? attributes[key] : attributes[kebab];
+    return v === undefined ? defaultOf(p) : fromAttribute(v, p.type);
+}
+
 function initInstance(el, def, attributes) {
     const values = {};
     for (const key in def.props) {
-        const p = def.props[key];
-        const kebab = key.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
-        let v = attributes[key] !== undefined ? attributes[key] : attributes[kebab];
-        v = v === undefined ? defaultOf(p) : fromAttribute(v, p.type);
-        values[key] = v;
+        values[key] = propValue(def, key, attributes);
     }
-    const props = R.reactive(values);
 
     const inst = {
-        def, props, el,
+        def, el, attributes,
+        props: R.reactive(values),
         slots: {},
         onMounted: [],
         onUnmounted: [],
+        effects: null,
+        vars: {},
         rendered: false,
         unmounted: false
     };
     el[s_Instance] = inst;
     el[s_Template] = true;
+    def.instances.add(inst);
 
     for (const key in def.props) {
-        if (RESERVED.has(key)) {
-            console.error(`Template: <${def.name}> : the prop "${key}" is a property of the elements, rename it`);
-            continue;
-        }
-        const type = def.props[key].type;
-        Object.defineProperty(el, key, {
-            configurable: true,
-            enumerable: true,
-            get: () => props[key],
-            set: (v) => {
-                if (!typeMatches(v, type)) {
-                    v = fromAttribute(String(v), type);
-                }
-                props[key] = v;
-            }
-        });
+        defineProp(el, inst, key);
     }
 
     /* ":host" : the style of the element of the component, before the class and the style of the parent */
-    if (def.styles && def.styles[":host"]) {
-        el._mergeStyle([def.styles[":host"]]);
-        attributes.class && el.processClasses(attributes.class);
-        attributes.style && el.processInlineStyle(attributes.style);
-    }
+    applyHostStyle(inst);
 
     /* Created from JS (Elements.Create()) : nobody calls createTree() */
     Promise.resolve().then(() => {
@@ -934,6 +954,15 @@ function initInstance(el, def, attributes) {
             renderInstance(el, null);
         }
     });
+}
+
+function applyHostStyle(inst) {
+    const def = inst.def, el = inst.el, attributes = inst.attributes;
+    if (def.styles && def.styles[":host"]) {
+        el._mergeStyle([def.styles[":host"]]);
+        attributes.class && el.processClasses(attributes.class);
+        attributes.style && el.processInlineStyle(attributes.style);
+    }
 }
 
 /* The children given to the element of a component : its slots */
@@ -971,14 +1000,34 @@ function renderInstance(el, children) {
         return;
     }
     inst.rendered = true;
-    const def = inst.def;
     inst.slots = collectSlots(children, s_Current || s_Root);
+    mountInstance(inst, null);
+}
 
+function callHooks(inst, hooks, what) {
+    for (const fn of hooks) {
+        try {
+            fn.call(inst.el);
+        } catch (e) {
+            console.error(`Template: ${what}() of <${inst.def.name}> : ${e}\n${e.stack || ""}`);
+        }
+    }
+}
+
+/*
+    Runs the setup of |inst| and creates its template. |previous| : the variables of the setup
+    it replaces (hot reload) : the refs of the same name keep their value, the reactive objects
+    are kept.
+*/
+function mountInstance(inst, previous) {
+    const el = inst.el, def = inst.def;
     const emit = (name, ...args) => {
         const ev = { detail: args[0], args };
         ev[s_Emit] = true;
         el.emit(name, ev);
     };
+    inst.onMounted = [];
+    inst.onUnmounted = [];
     const macros = Object.create(null);
     Object.assign(macros, {
         defineProps: () => inst.props,
@@ -988,7 +1037,7 @@ function renderInstance(el, children) {
         onUnmounted: (fn) => inst.onUnmounted.push(fn),
         defineExpose: (o) => {
             for (const k of Object.keys(o || {})) {
-                Object.defineProperty(el, k, Object.getOwnPropertyDescriptor(o, k));
+                Object.defineProperty(el, k, Object.assign({ configurable: true }, Object.getOwnPropertyDescriptor(o, k)));
             }
         },
         $el: el
@@ -1000,15 +1049,32 @@ function renderInstance(el, children) {
         }
     }
 
-    /* The effects of the setup belong to the element : stopped when it's removed */
+    /* The effects of the setup : stopped when the element is removed, or by a hot reload */
     let vars = {};
-    own(el, () => {
+    inst.effects = R.effectScope();
+    inst.effects.run(() => {
         try {
             vars = def.setup(def.scope.raw, macros) || {};
         } catch (e) {
             console.error(`Template: <script setup> of <${def.name}> : ${e}\n${e.stack || ""}`);
         }
     });
+    if (previous) {
+        for (const k in vars) {
+            const old = previous[k];
+            if (old === undefined) continue;
+            if (R.isRef(vars[k]) && R.isRef(old)) {
+                try {
+                    vars[k].value = old.peek ? old.peek() : old.value;
+                } catch (e) {
+                    /* A computed : it follows what it reads */
+                }
+            } else if (R.isReactive && R.isReactive(vars[k]) && R.isReactive(old)) {
+                vars[k] = old;
+            }
+        }
+    }
+    inst.vars = vars;
 
     const $slots = {};
     for (const k in inst.slots) $slots[k] = true;
@@ -1018,25 +1084,126 @@ function renderInstance(el, children) {
     scope.component = inst;
     inst.scope = scope;
 
-    const previous = s_Current;
+    const current = s_Current;
     s_Current = scope;
     try {
         Template.walk(def.template, el, undefined);
     } finally {
-        s_Current = previous;
+        s_Current = current;
     }
 
     Promise.resolve().then(() => {
-        if (inst.unmounted) return;
-        for (const fn of inst.onMounted) {
-            try {
-                fn.call(el);
-            } catch (e) {
-                console.error(`Template: onMounted() of <${def.name}> : ${e}\n${e.stack || ""}`);
-            }
-        }
+        if (!inst.unmounted) callHooks(inst, inst.onMounted, "onMounted");
     });
 }
+
+/* Removes what the setup and the template of |inst| made (the element and its props stay) */
+function unmountTemplate(inst) {
+    callHooks(inst, inst.onUnmounted, "onUnmounted");
+    if (inst.effects) {
+        inst.effects.stop();
+        inst.effects = null;
+    }
+    for (const child of inst.el.getChildren()) {
+        child.removeFromParent();
+    }
+}
+
+/* {{{ Hot reload (lib/HotReload.js) */
+
+/*
+    A new version of a component : the definition is updated in place (the class, so
+    Elements[name] and instanceof, stay), then each live instance is :
+    - restyled, when only its <nss> changed : nothing is created again;
+    - created again otherwise : its props stay (the new ones get their attribute or default), its
+      setup runs again (refs and reactive objects of the same name keep their value), its
+      template is created again with the same slots.
+    Returns { name, instances, kind : "style" | "remount" | "none" }, or null if |node| isn't
+    a known component.
+*/
+Template.redefine = function(node) {
+    const name = String((node.attributes || {}).name || "").toLowerCase();
+    const def = Template.definitionOf(name);
+    if (!def) {
+        return null;
+    }
+    const next = parseComponent(node, def.scope);
+    const same = (k) => next.source[k].trim() == def.source[k].trim();
+    const kind = same("template") && same("setup") ? (same("nss") ? "none" : "style") : "remount";
+    const instances = Array.from(def.instances);
+
+    def.source = next.source;
+    def.styles = next.styles;
+    if (kind == "remount") {
+        def.template = next.template;
+        def.setup = next.setup;
+        def.props = next.props;
+    }
+
+    for (const inst of instances) {
+        if (inst.unmounted) {
+            continue;
+        }
+        applyHostStyle(inst);
+        if (kind == "style") {
+            restyleTree(inst.el);
+        } else if (kind == "remount" && inst.rendered) {
+            for (const key in def.props) {
+                if (!(key in inst.props)) {
+                    inst.props[key] = propValue(def, key, inst.attributes);
+                    defineProp(inst.el, inst, key);
+                }
+            }
+            const previous = inst.vars;
+            unmountTemplate(inst);
+            mountInstance(inst, previous);
+        }
+    }
+    return { name, kind, instances: instances.length };
+};
+
+/* The classes of |el| again, from the NSS of its shadow root and the one of its component */
+function restyle(el) {
+    const a = el.attributes;
+    if (!a || !el._mergeStyle) {
+        return;
+    }
+    if (a.class && el.processClasses) {
+        el.processClasses(String(a.class));
+        const owner = el[s_Owner];
+        if (owner && owner.def.styles) {
+            const styles = owner.def.styles;
+            el._mergeStyle(String(a.class).split(/\s+/).map(c => styles[c]).filter(Boolean));
+        }
+    }
+    if (el[s_Instance]) {
+        applyHostStyle(el[s_Instance]);
+    } else if (a.style && el.processInlineStyle && typeof a.style == "string") {
+        el.processInlineStyle(a.style);
+    }
+}
+
+function restyleTree(root) {
+    (function walk(el) {
+        restyle(el);
+        for (const child of el.getChildren ? el.getChildren() : []) {
+            walk(child);
+        }
+    })(root);
+}
+Template.restyleTree = restyleTree;
+
+/* The components a .nc file defined (its path as given to <component src>) */
+Template.componentsOf = function(file) {
+    const out = [];
+    for (const k in Elements) {
+        const def = Template.definitionOf(k);
+        if (def && def.file == file) out.push(def);
+    }
+    return out;
+};
+
+/* }}} */
 
 /* <slot name="x"> in the template of a component : what the parent gave, or its children */
 function mountSlot(node, parent, shadowRoot, scope, out) {
@@ -1096,7 +1263,7 @@ function loadComponents(node, scope) {
     const lst = text ? NML.parse(text) : null;
     const classes = [];
     for (const n of lst || []) {
-        if (isComponent(n)) classes.push(defineComponent(n, scope));
+        if (isComponent(n)) classes.push(defineComponent(n, scope, node.attributes.src));
     }
     return classes;
 }

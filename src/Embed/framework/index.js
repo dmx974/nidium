@@ -83,3 +83,6 @@ for (var i in ionicons) {
 }
 
 load("embed://framework/fonts/default.js");
+
+/* The dev mode (--dev, or <dev>true</dev> in <meta>) : lib/HotReload.js */
+require("HotReload").autoStart();

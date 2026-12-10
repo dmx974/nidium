@@ -1,0 +1,120 @@
+<application>
+    <meta>
+        <title>Atlas</title>
+        <viewport>1300x840</viewport>
+        <resizable>true</resizable>
+    </meta>
+    <assets>
+        <script src="atlas.js"></script>
+    </assets>
+    <nss>
+        app: { flexDirection: "column", backgroundColor: "#0c1a2b" },
+        panel: { flexDirection: "column", position: "absolute", width: 360, left: 16, top: 16 },
+        top: { flexDirection: "row", position: "absolute", width: 110, height: 40, left: 1100, top: 16, alignItems: "center", justifyContent: "flex-end" },
+        card: { flexDirection: "column", position: "absolute", width: 440, height: 168, left: 400, top: 600, backgroundColor: "#18181b", borderWidth: 1, borderColor: "#2e2e33", borderRadius: 16, padding: 18, gap: 4, display: "none" },
+        rp: { flexDirection: "column", position: "absolute", width: 330, height: 130, left: 940, top: 70, backgroundColor: "#18181b", borderWidth: 1, borderColor: "#2e2e33", borderRadius: 16, padding: 16, gap: 4, display: "none" },
+        cname: { color: "#fafafa", fontSize: 20, fontFamily: "Roboto Medium", height: 28, lineHeight: 28, width: 380 },
+        csub: { color: "#a1a1aa", fontSize: 13, height: 20, lineHeight: 20, width: 380 },
+        rtitle: { color: "#fafafa", fontSize: 14, fontFamily: "Roboto Medium", height: 22, lineHeight: 22, width: 290 },
+        rstat: { color: "#60a5fa", fontSize: 18, fontFamily: "Roboto Medium", height: 28, lineHeight: 28, width: 290 },
+        btns: { flexDirection: "row", gap: 8, height: 40, alignItems: "center", marginTop: 8 }
+    </nss>
+    <layout>
+        <view class="app">
+            <ui-atlas-map id="map"></ui-atlas-map>
+            <section id="sp" class="panel">
+                <ui-input id="q" placeholder="Search places" icon="ion-search" clearable="true"></ui-input>
+                <ui-atlas-suggest id="sug"></ui-atlas-suggest>
+            </section>
+            <section id="top" class="top">
+                <ui-toggle id="dark" icon="ion-ios-sunny">Dark</ui-toggle>
+            </section>
+            <section id="rp" class="rp">
+                <span id="rtitle" class="rtitle"></span>
+                <span id="rstat" class="rstat"></span>
+                <section class="btns">
+                    <ui-button id="rstart" icon="ion-play">Start</ui-button>
+                    <ui-button id="rclear" variant="ghost">Clear</ui-button>
+                </section>
+            </section>
+            <section id="card" class="card">
+                <span id="cname" class="cname"></span>
+                <span id="csub" class="csub"></span>
+                <span id="cpos" class="csub"></span>
+                <section class="btns">
+                    <ui-button id="cfrom" variant="outline" size="sm" icon="ion-flag">Route from here</ui-button>
+                    <ui-button id="cto" size="sm" icon="ion-navigate">Route to here</ui-button>
+                    <ui-button id="cclose" variant="ghost" size="icon" icon="ion-close"></ui-button>
+                </section>
+            </section>
+        </view>
+    </layout>
+    <script>
+        const byId = (id) => document.getElementById(id);
+        const A = window.Atlas, map = byId("map"), q = byId("q"), sug = byId("sug");
+        const card = byId("card"), rp = byId("rp");
+        q.style.width = 360;
+
+        const kindName = (p) => p.kind[0].toUpperCase() + p.kind.slice(1);
+        function showCard(p) {
+            card.style.display = p ? "flex" : "none";
+            if (!p) return;
+            byId("cname").textContent = p.name;
+            byId("csub").textContent = kindName(p) + "  -  population " + p.pop.toLocaleString("en-US") + "  -  " + p.elev + " m";
+            byId("cpos").textContent = "x " + Math.round(p.x * A.KM * 10) / 10 + " km, y " + Math.round(p.y * A.KM * 10) / 10 + " km";
+        }
+        map.on("select", (e) => showCard(e.place));
+
+        function updateRoute() {
+            if (!map.from || !map.to) { rp.style.display = "none"; map.setRoute(null); return; }
+            const r = A.route(map.from.id, map.to.id);
+            rp.style.display = "flex";
+            byId("rtitle").textContent = map.from.name + "  to  " + map.to.name;
+            if (!r) { byId("rstat").textContent = "No route (another island)"; map.setRoute(null); return; }
+            const m = Math.round(r.minutes), t = m >= 60 ? Math.floor(m / 60) + " h " + (m % 60) + " min" : m + " min";
+            byId("rstat").textContent = r.dist.toFixed(1) + " km  -  " + t;
+            map.setRoute(r);
+            const xs = r.pts.map((p) => p[0]), ys = r.pts.map((p) => p[1]);
+            map.fit([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], 150);
+        }
+        byId("cfrom").on("press", () => { if (map.selected) { map.from = map.selected; updateRoute(); } });
+        byId("cto").on("press", () => { if (map.selected) { map.to = map.selected; updateRoute(); } });
+        byId("cclose").on("press", () => map.select(null, false));
+        byId("rstart").on("press", () => map.startDot());
+        byId("rclear").on("press", () => { map.from = map.to = null; updateRoute(); });
+        byId("dark").on("input", (e) => { map.mapStyle = e.active ? "dark" : "light"; map.requestPaint(); });
+
+        /* Search with autocomplete */
+        function pick(p) {
+            q.value = p.name;
+            sug.setItems([]);
+            map.select(p, true);
+            UI.focus(map);
+        }
+        let setting = false;
+        q.on("input", () => { if (!setting) sug.setItems(A.search(q.value)); });
+        sug.on("pick", (e) => { setting = true; pick(e.place); setting = false; });
+        const baseKey = q.onKeyDown.bind(q);
+        q.onKeyDown = (e) => {
+            if (sug.items.length) {
+                if (e.keyCode == 40) return sug.move(1);
+                if (e.keyCode == 38) return sug.move(-1);
+                if (e.keyCode == 13) { setting = true; pick(sug.items[sug.index]); setting = false; return; }
+            }
+            if (e.keyCode == 27) { sug.setItems([]); }
+            return baseKey(e);
+        };
+
+        function relayout() {
+            const w = window.innerWidth, h = window.innerHeight;
+            byId("top").style.left = w - 126;
+            card.style.left = Math.max(16, (w - 440) / 2);
+            card.style.top = h - 168 - 24;
+            rp.style.left = w - 330 - 16;
+            rp.style.top = 70;
+        }
+        window.on("resize", relayout);
+        setTimeout(relayout, 30);
+        window.openPlace = (name) => { const p = A.places.find((x) => x.name == name); if (p) pick(p); };
+    </script>
+</application>

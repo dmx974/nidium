@@ -237,8 +237,8 @@ function durationBadge(ctx, x, y, text) {
             const sf = { fontSize: 12.5, fontFamily: t.fontFamily };
             UI.setFont(ctx, sf);
             ctx.fillStyle = t.mutedForeground;
-            ctx.fillText(v.channel, 46, th + 22 + 2 * 19 + 1);
-            ctx.fillText(fmtViews(v.views) + "  ·  " + v.age, 46, th + 22 + 2 * 19 + 19);
+            ctx.fillText(v.channel, 46, th + 22 + lines.length * 19 + 1);
+            ctx.fillText(fmtViews(v.views) + "  ·  " + v.age, 46, th + 22 + lines.length * 19 + 19);
         }
     }
     UI.define("video-card", VideoCard);

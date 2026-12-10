@@ -1,0 +1,210 @@
+<application>
+    <meta>
+        <title>Infinite</title>
+        <viewport>1440x900</viewport>
+        <resizable>true</resizable>
+    </meta>
+    <assets>
+        <script src="infinite.js"></script>
+    </assets>
+    <nss>
+        app: { backgroundColor: "#0e0f13" },
+        bar: { position: "absolute", left: 0, top: 12, width: "100%", height: 46, flexDirection: "row", justifyContent: "center" },
+        pill: { flexDirection: "row", alignItems: "center", height: 46, paddingLeft: 8, paddingRight: 8, gap: 2,
+                backgroundColor: "rgba(24,24,27,0.94)", borderColor: "#2e2e33", borderWidth: 1, radius: 12,
+                shadowBlur: 24, shadowColor: "rgba(0,0,0,0.45)", shadowOffsetY: 6 },
+        sep: { width: 1, height: 22, backgroundColor: "#3f3f46", marginLeft: 6, marginRight: 6 },
+        rail: { position: "absolute", left: 12, top: 140, width: 46, flexDirection: "column", alignItems: "center", paddingTop: 6, paddingBottom: 6, gap: 2,
+                backgroundColor: "rgba(24,24,27,0.94)", borderColor: "#2e2e33", borderWidth: 1, radius: 12,
+                shadowBlur: 24, shadowColor: "rgba(0,0,0,0.45)", shadowOffsetY: 6 },
+        stats: { position: "absolute", left: 16, height: 26, lineHeight: 26, width: 520, color: "#71717a", fontSize: 12, fontFamily: "Consolas" },
+        snapLabel: { color: "#a1a1aa", fontSize: 12, height: 16, lineHeight: 16, width: 34, marginLeft: 6 }
+    </nss>
+    <layout>
+        <view id="app" class="app">
+            <ui-inf-board id="board"></ui-inf-board>
+            <section id="bar" class="bar">
+                <section class="pill">
+                    <ui-inf-icon id="undo" glyph="undo"></ui-inf-icon>
+                    <ui-inf-icon id="redo" glyph="redo"></ui-inf-icon>
+                    <section class="sep"></section>
+                    <ui-inf-icon id="al-left" glyph="left"></ui-inf-icon>
+                    <ui-inf-icon id="al-center" glyph="center"></ui-inf-icon>
+                    <ui-inf-icon id="al-right" glyph="right"></ui-inf-icon>
+                    <ui-inf-icon id="al-top" glyph="top"></ui-inf-icon>
+                    <ui-inf-icon id="al-middle" glyph="middle"></ui-inf-icon>
+                    <ui-inf-icon id="al-bottom" glyph="bottom"></ui-inf-icon>
+                    <section class="sep"></section>
+                    <ui-inf-icon id="or-front" glyph="front"></ui-inf-icon>
+                    <ui-inf-icon id="or-forward" glyph="forward"></ui-inf-icon>
+                    <ui-inf-icon id="or-backward" glyph="backward"></ui-inf-icon>
+                    <ui-inf-icon id="or-back" glyph="back"></ui-inf-icon>
+                    <ui-inf-icon id="delete" glyph="trash"></ui-inf-icon>
+                    <section class="sep"></section>
+                    <ui-inf-swatches id="swatches"></ui-inf-swatches>
+                    <section class="sep"></section>
+                    <ui-inf-chip id="w-button" kind="button">Button</ui-inf-chip>
+                    <ui-inf-chip id="w-switch" kind="switch">Switch</ui-inf-chip>
+                    <ui-inf-chip id="w-slider" kind="slider">Slider</ui-inf-chip>
+                    <ui-inf-chip id="w-card" kind="card">Card</ui-inf-chip>
+                    <section class="sep"></section>
+                    <ui-switch id="snap" checked="true"></ui-switch>
+                    <span class="snapLabel">Snap</span>
+                    <section class="sep"></section>
+                    <ui-button id="stress" size="sm" variant="secondary">+20 000</ui-button>
+                    <ui-inf-icon id="fit" glyph="fit"></ui-inf-icon>
+                    <ui-inf-zoom id="zoom"></ui-inf-zoom>
+                </section>
+            </section>
+            <section id="rail" class="rail">
+                <ui-inf-icon id="t-select" glyph="select" active="true"></ui-inf-icon>
+                <ui-inf-icon id="t-hand" glyph="hand"></ui-inf-icon>
+                <ui-inf-icon id="t-rect" glyph="rect"></ui-inf-icon>
+                <ui-inf-icon id="t-ellipse" glyph="ellipse"></ui-inf-icon>
+                <ui-inf-icon id="t-text" glyph="text"></ui-inf-icon>
+                <ui-inf-icon id="t-sticky" glyph="sticky"></ui-inf-icon>
+                <ui-inf-icon id="t-pen" glyph="pen"></ui-inf-icon>
+                <ui-inf-icon id="t-arrow" glyph="arrow"></ui-inf-icon>
+            </section>
+            <span id="stats" class="stats"></span>
+            <ui-inf-minimap id="minimap"></ui-inf-minimap>
+        </view>
+    </layout>
+    <script>
+    {
+        const byId = (id) => document.getElementById(id);
+        const board = byId("board"), minimap = byId("minimap"), stats = byId("stats"), zoom = byId("zoom");
+        byId("bar").pointerEvents = false;
+
+        /* {{{ Tools */
+
+        const TOOLS = [
+            ["select", "Select  V"], ["hand", "Hand  H (or Space + drag)"], ["rect", "Rectangle  R"], ["ellipse", "Ellipse  O"],
+            ["text", "Text  T"], ["sticky", "Sticky note  S"], ["pen", "Pen  P"], ["arrow", "Arrow  A (from a shape to a shape)"]
+        ];
+        for (const [tool, tip] of TOOLS) {
+            const b = byId("t-" + tool);
+            b.on("press", () => board.setTool(tool));
+            UI.tooltip(b, tip, { side: "right" });
+        }
+        board.on("tool", (e) => {
+            for (const [tool] of TOOLS) byId("t-" + tool).active = tool == e.tool;
+        });
+
+        /* }}} */
+        /* {{{ The top bar */
+
+        const actions = {
+            "undo": ["Undo  Ctrl+Z", () => board.undo()],
+            "redo": ["Redo  Ctrl+Y", () => board.redo()],
+            "al-left": ["Align left", () => board.align("left")],
+            "al-center": ["Align centers", () => board.align("center")],
+            "al-right": ["Align right", () => board.align("right")],
+            "al-top": ["Align top", () => board.align("top")],
+            "al-middle": ["Align middles", () => board.align("middle")],
+            "al-bottom": ["Align bottom", () => board.align("bottom")],
+            "or-front": ["Bring to front", () => board.arrange("front")],
+            "or-forward": ["Bring forward", () => board.arrange("forward")],
+            "or-backward": ["Send backward", () => board.arrange("backward")],
+            "or-back": ["Send to back", () => board.arrange("back")],
+            "delete": ["Delete  Del", () => board.deleteSelection()],
+            "fit": ["Zoom to fit  Shift+1", () => board.fit()]
+        };
+        for (const id in actions) {
+            const [tip, fn] = actions[id];
+            byId(id).on("press", fn);
+            UI.tooltip(byId(id), tip);
+        }
+        byId("swatches").on("pick", (e) => board.setFill(e.color));
+        for (const kind of ["button", "switch", "slider", "card"]) {
+            const chip = byId("w-" + kind);
+            chip.board = board;
+            UI.tooltip(chip, "A live <ui-" + kind + "> : click, or drag it on the board");
+        }
+        byId("snap").on("input", (e) => { board.snap = e.checked; });
+        byId("stress").on("press", () => {
+            const t0 = Date.now();
+            board.stress(20000);
+            console.log("stress : 20000 shapes added in " + (Date.now() - t0) + " ms");
+            board.fit();
+        });
+        UI.tooltip(byId("stress"), "Adds 20 000 shapes (undo removes them)");
+        zoom.on("press", () => {
+            const o = board.origin();
+            board.zoomAt(1 / board.cam.z, o.x + o.w / 2, o.y + o.h / 2);
+        });
+        UI.tooltip(zoom, "Back to 100%  Ctrl+0");
+
+        /* }}} */
+        /* {{{ Layout of the floating parts, stats */
+
+        function place() {
+            const d = byId("app").getDimensions();
+            if (!d.width) return;
+            minimap.style.left = d.width - 236;
+            minimap.style.top = d.height - 166;
+            stats.style.top = d.height - 38;
+        }
+        byId("app").on("resize", place);
+
+        let frames = [], last = 0;
+        function updateStats() {
+            const t = Date.now();
+            if (last) frames.push(t - last);
+            last = t;
+            if (frames.length > 60) frames.shift();
+        }
+        board.on("camera", (e) => zoom.set(e.zoom));
+        setInterval(() => {
+            const n = board.shapes.length;
+            const label = "Infinite  ·  " + n.toLocaleString("en-US") + " shapes  ·  " + board.drawn.toLocaleString("en-US") + " drawn  ·  paint " +
+                board.paintTime.toFixed(1) + " ms  ·  " + board.selection.size + " selected";
+            if (stats._label != label) {
+                stats._label = label;
+                stats.textContent = label;
+            }
+        }, 250);
+
+        /* }}} */
+        /* {{{ A first board */
+
+        function sample() {
+            const S = (p) => board.create(p);
+            const title = S({ type: "text", x: 80, y: 40, w: 10, h: 10, text: "Product launch", fontSize: 44, fill: "#fafafa" });
+            const sub = S({ type: "text", x: 82, y: 104, w: 10, h: 10, text: "An infinite canvas : zoom from 2% to 6400%", fontSize: 18, fill: "#a1a1aa" });
+            const a = S({ type: "sticky", x: 80, y: 170, w: 220, h: 220, fill: "#fde68a", text: "Research\n\nInterview 5 users about the onboarding" });
+            const b = S({ type: "sticky", x: 380, y: 170, w: 220, h: 220, fill: "#bfdbfe", text: "Design\n\nNew empty states and the first run" });
+            const c = S({ type: "sticky", x: 680, y: 170, w: 220, h: 220, fill: "#bbf7d0", text: "Build\n\nShip behind a flag, then measure" });
+            const r = S({ type: "rect", x: 80, y: 470, w: 260, h: 150, fill: "#2563eb" });
+            const e = S({ type: "ellipse", x: 420, y: 460, w: 170, h: 170, fill: "#7c3aed" });
+            const r2 = S({ type: "rect", x: 660, y: 480, w: 200, h: 130, fill: "#db2777", rot: 0.12 });
+            const pen = S({ type: "pen", x: 960, y: 200, w: 220, h: 120, width: 4, fill: "#f472b6",
+                points: [[0, 0.8], [0.1, 0.5], [0.22, 0.2], [0.35, 0.15], [0.45, 0.45], [0.55, 0.85], [0.68, 0.9], [0.8, 0.55], [0.9, 0.2], [1, 0.05]] });
+            const list = [title, sub, a, b, c, r, e, r2, pen];
+            list.push(S({ type: "arrow", fill: "#e4e4e7", from: { id: a.id }, to: { id: b.id } }));
+            list.push(S({ type: "arrow", fill: "#e4e4e7", from: { id: b.id }, to: { id: c.id } }));
+            list.push(S({ type: "arrow", fill: "#a1a1aa", from: { id: r.id }, to: { id: e.id } }));
+            board.insert(list);
+            for (const s of [title, sub]) board.textChanged(s);
+            board.addWidget("button", 1060, 470);
+            board.addWidget("switch", 1320, 470);
+            board.addWidget("card", 1190, 740);
+            board.undoStack = [];
+            board.select([]);
+        }
+
+        window.on("ready", () => {
+            setTimeout(() => {
+                place();
+                board.setCamera(60, 90, 0.9);
+                minimap.attach(board);
+                sample();
+                UI.focus(board);
+            }, 0);
+        });
+        window.InfiniteApp = { board, minimap };
+
+        /* }}} */
+    }
+    </script>
+</application>

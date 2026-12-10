@@ -35,6 +35,31 @@ cd bin
   - Photos: generative landscapes, previous / next.
   - Settings: theme switch (`UI.setTheme`), live wallpaper, wallpaper color, Do not disturb.
 
+## Real applications in the windows (prototype)
+
+Relay, Tempo, Inkwell, Skyline, Forge and Pulse (the starters of `demos/starters`) open from the dock and the
+launcher, each in its own window, several at once. `apphost.js` runs an `.nml` file inside a window without any
+change to the engine:
+
+- the file is parsed with `NML.parse()`; its `<nss>` and `<layout>` are created in the body of the window under
+  a `ShadowRoot` of their own, so classes and ids don't meet the ones of other apps;
+- all its scripts (`<assets>`, then the layout, then the inline `<script>`s) become the body of one function
+  run with `VM.run()`. Its parameters shadow `window`, `document` and the timers; top level declarations stay
+  in the app, and what it puts on `window` is in its own object, which is also the scope of its code;
+- `document.canvas` is the body of the window, `window.innerWidth/Height` its size, `window.on("resize")` the
+  resize of the body, and keys only go to the app of the front window;
+- closing the window unloads the app: its timeouts, intervals, frame callbacks and window listeners are removed.
+
+nidium confines `File` to the folder of the application that runs, so the shell can't read `demos/starters`:
+run `sync-apps.ps1` once, it copies them into `apps/` (ignored by git).
+
+```
+powershell -File sync-apps.ps1
+.\nidium.exe ..\demos\showcase\desktop\index.nml --apps=relay,skyline,pulse   # side by side (--close closes the first)
+```
+
+The starters are made for 1280 px and more: in a third of the screen their layouts are cramped.
+
 ## Rendering
 
 Everything is drawn by the elements themselves: windows, dock and status bar are `UI.Component`s that paint.

@@ -118,6 +118,7 @@ if (args["file"]) {
             'UIKit.js',
             'Mouse.js',
             'Template.js',
+            'HotReload.js',
             'DB.js', // Only for frontend, because server does not support "cache://"
         ]);
     }
