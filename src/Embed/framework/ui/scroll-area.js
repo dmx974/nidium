@@ -222,6 +222,7 @@
                 this._lastScroll = Date.now();
                 this._stuck = this.scroller.target >= this.scroller.max - 4;
                 this.bar.requestPaint();
+                UI.contentMoved(this.viewport);
                 this.emit("scroll", { top: pos });
             });
         }

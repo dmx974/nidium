@@ -325,7 +325,6 @@
     /* -- click, dblclick, mousehold -- */
 
     const pointerHoldTreshold = 1200;
-    const doubleClickTreshold = 250;
 
     const timer = function(fn, ms, loop, execFirst){
         var t = {
@@ -356,9 +355,7 @@
     };
 
     Elements.Node.prototype.onmousedown = function(e){
-        var self = this,
-            o = this.__lastmouseevent__ || {x:0, y:0},
-            dist = distance(o.x, o.y, e.x, e.y) || 0;
+        var self = this;
 
         e.time = +new Date();
         e.duration = null;
@@ -377,12 +374,13 @@
             this.remove();
         }, pointerHoldTreshold);
 
+        /*
+            No "dblclick" from here : nidium gives one when the second click
+            is released, as the system counts the clicks. This one came on
+            top of it (every double click was seen twice).
+        */
         if (this.__lastmouseevent__){
             e.duration = e.time - this.__lastmouseevent__.time;
-
-            if (dist<4 && e.duration <= doubleClickTreshold) {
-                this.fireEvent("dblclick", e);
-            }
         }
 
         this.__lastmouseevent__ = e;

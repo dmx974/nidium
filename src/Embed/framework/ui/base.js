@@ -257,6 +257,8 @@
     let s_Installed = false;
     let s_Hovered   = new Set();
     let s_Drag      = null;
+    let s_Mouse     = null;    /* where the mouse is, null out of the window */
+    let s_Rehover   = new Set();
 
     function isInside(parent, el) {
         for (let node = el; node; node = node.getParent && node.getParent()) {
@@ -290,6 +292,56 @@
         s_Hovered = now;
     }
 
+    /* The deepest displayed canvas of |node| under (x, y), the last child first (it's on top) */
+    function hitIn(node, x, y) {
+        if (node.visible === false || node.hidden) {
+            return null;
+        }
+        const r = UI.windowRect(node);
+        if (!(x >= r.left && x < r.left + r.width && y >= r.top && y < r.top + r.height)) {
+            return null;
+        }
+        const children = node.getChildren ? node.getChildren() : [];
+        for (let i = children.length - 1; i >= 0; i--) {
+            const hit = hitIn(children[i], x, y);
+            if (hit) {
+                return hit;
+            }
+        }
+        return node.pointerEvents === false ? null : node;
+    }
+
+    /*
+        The content of |container| moved under a mouse that didn't (a scroll) :
+        what is hovered there is found again, once the frame has placed it.
+        Without it the component that was under the mouse stays hovered, and
+        the one that comes under it isn't.
+    */
+    UI.contentMoved = function(container) {
+        if (!s_Mouse || s_Drag) {
+            return;
+        }
+        const first = s_Rehover.size == 0;
+        s_Rehover.add(container);
+        if (!first) {
+            return;
+        }
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            const list = [...s_Rehover];
+            s_Rehover.clear();
+            if (!s_Mouse || s_Drag) {
+                return;
+            }
+            for (const c of list) {
+                const target = hitIn(c, s_Mouse.x, s_Mouse.y);
+                if (target) {
+                    updateHover(target);
+                    return;
+                }
+            }
+        }));
+    };
+
     function install() {
         if (s_Installed) {
             return;
@@ -302,6 +354,7 @@
             if (s_Drag) {
                 s_Drag.move(e.x - s_Drag.x, e.y - s_Drag.y, e);
             }
+            s_Mouse = { x: e.x, y: e.y };
             updateHover(e.target);
         });
 
@@ -322,6 +375,7 @@
 
         const previousLeave = window._onmouseleave;
         window._onmouseleave = function(e) {
+            s_Mouse = null;
             updateHover(null);
             previousLeave && previousLeave.call(this, e);
         };
