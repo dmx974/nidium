@@ -30,6 +30,12 @@ extern "C" {
 
 unsigned int sleep(unsigned int seconds);
 int usleep(unsigned int usec);
+/*
+    POSIX puts it in <time.h> (struct timespec is there). Precise to about 0.5 ms
+    (a high resolution waitable timer), where Sleep() waits up to 15.6 ms
+*/
+struct timespec;
+int nanosleep(const struct timespec *req, struct timespec *rem);
 /* There is no user id : always 0 */
 unsigned int getuid(void);
 

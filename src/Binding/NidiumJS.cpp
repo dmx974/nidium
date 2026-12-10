@@ -41,6 +41,7 @@
 #include "Binding/JSDB.h"
 #include "Binding/JSOS.h"
 #include "Binding/JSVM.h"
+#include "Binding/JSProfiler.h"
 #include "Binding/JSEvents.h"
 
 
@@ -651,6 +652,9 @@ NidiumJS::~NidiumJS()
 
     JSThread::StopAll();
 
+    /* Its thread asks this context for interrupts */
+    JSProfiler::Shutdown();
+
     /* It has roots */
     delete m_ModuleLoader;
     m_ModuleLoader = nullptr;
@@ -916,6 +920,7 @@ void NidiumJS::loadGlobalObjects()
     JSDB::RegisterObject(m_Cx);
     JSOS::RegisterObject(m_Cx);
     JSVM::RegisterObject(m_Cx);
+    JSProfiler::RegisterObject(m_Cx);
     JSEvent::RegisterObject(m_Cx);
 
     m_Modules = new JSModules(m_Cx);

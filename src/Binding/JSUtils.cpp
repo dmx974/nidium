@@ -15,6 +15,7 @@
 #include <mozilla/Utf8.h>
 
 #include "Binding/NidiumJS.h"
+#include "Binding/JSProfiler.h"
 #include "Binding/ThreadLocalContext.h"
 #include "Core/Context.h"
 
@@ -39,6 +40,7 @@ JSAutoEntry::JSAutoEntry(JSContext *cx) : m_Cx(cx)
         JSUtils::ReportPendingException(cx);
 
         g_EntryCount++;
+        JSProfiler::SetInJS(cx, true);
     }
 
     g_EntryDepth++;
@@ -54,6 +56,7 @@ JSAutoEntry::~JSAutoEntry()
 
         JSUtils::ReportPendingException(m_Cx);
         NidiumJS::ReportUnhandledRejections(m_Cx);
+        JSProfiler::SetInJS(m_Cx, false);
     }
 
     g_EntryDepth--;

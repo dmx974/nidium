@@ -92,7 +92,8 @@ if (args["file"]) {
         'Socket/websocket-client.js',
         'Socket/websocket-server.js',
         // Starts the DevTools server of RemoteDebug.js (port 9231) for the rest of the run
-        'Debugger.js'
+        'Debugger.js',
+        'Profiler.js'
     ];
 
     /* Not in a build without NIDIUM_AUDIO */

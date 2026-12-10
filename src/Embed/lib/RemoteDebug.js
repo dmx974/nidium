@@ -1755,6 +1755,29 @@ class RemoteDebug {
                     introductionType: function(source) {
                         return source.introductionType || "";
                     },
+                    /*
+                        The function that contains a place (from 1) of |url| : the innermost
+                        script that starts before it. {name, line, column} of its start.
+                    */
+                    functionAt: function(url, line, column) {
+                        var scripts;
+                        try {
+                            scripts = dbg.findScripts({ url: url, line: line });
+                        } catch (e) {
+                            return null;
+                        }
+                        var best = null;
+                        for (var i = 0; i < scripts.length; i++) {
+                            var s = scripts[i];
+                            if (s.startLine > line || (s.startLine == line && s.startColumn > column)) continue;
+                            if (!best || s.startLine > best.startLine ||
+                                (s.startLine == best.startLine && s.startColumn > best.startColumn)) {
+                                best = s;
+                            }
+                        }
+                        if (!best) return null;
+                        return { name: best.displayName || "", line: best.startLine, column: best.startColumn };
+                    },
                     functionLocation: function(fn) {
                         try {
                             var g = dbg.getDebuggees()[0];
@@ -3423,5 +3446,177 @@ remoteDebug.handle("Rendering.setShowFPSCounter", (params) => {
     return {};
 });
 // }}}
+
+// {{{ Profiler (the JavaScript Profiler panel, console.profile())
+/*
+    The samples are taken by require("Profiler") (Binding/JSProfiler.cpp) : each
+    one is the stack of SavedFrames where the JavaScript was, or "(program)",
+    "(idle)", "(garbage collector)" when none ran. Their frames are the places
+    where each function was : the function that contains it is found here, with
+    the Debugger API, once the profile ends.
+*/
+let nativeProfiler;
+function profilerModule() {
+    if (nativeProfiler === undefined) {
+        try {
+            nativeProfiler = require("Profiler");
+        } catch (e) {
+            nativeProfiler = null;
+        }
+    }
+    return nativeProfiler;
+}
+
+let samplingInterval = 1000;
+
+/* The code of the debugger itself isn't in the profiles : its time goes to the caller */
+const OWN_SCRIPT = /\/lib\/Remote(Debug|Input)\.js$/;
+
+/* A raw profile of the native profiler -> a Profile of the protocol */
+RemoteDebug.prototype.cpuProfile = function(raw) {
+    this.drainDebugger();
+
+    const api = this.debuggerApi;
+    /* Kept from one take() to the next of a rolling profile */
+    if (!this.profileFunctions) this.profileFunctions = new Map();
+    const functions = this.profileFunctions;
+    const functionOf = (frame) => {
+        const key = `${frame.url}:${frame.lineNumber}:${frame.columnNumber}`;
+        let fn = functions.get(key);
+        if (fn) return fn;
+
+        let start = null;
+        if (api && api.functionAt && frame.url) {
+            try {
+                start = api.functionAt(frame.url, frame.lineNumber, frame.columnNumber);
+            } catch (e) {
+                start = null;
+            }
+        }
+        const url = toURL(frame.url);
+        const line = start ? start.line : frame.lineNumber;
+        const column = start ? start.column : frame.columnNumber;
+        fn = {
+            key: `${url}:${line}:${column}`,
+            functionName: frame.functionName || (start && start.name) || "",
+            url,
+            scriptId: this.scriptIdByURL.get(url) || "0",
+            lineNumber: Math.max(0, line - 1),
+            columnNumber: Math.max(0, column - 1)
+        };
+        functions.set(key, fn);
+        return fn;
+    };
+
+    const nodes = [];
+    const children = new Map();
+    const newNode = (parent, callFrame, key) => {
+        const node = { id: nodes.length + 1, callFrame, hitCount: 0, children: [], positionTicks: new Map() };
+        nodes.push(node);
+        if (parent) {
+            parent.children.push(node.id);
+            children.set(parent.id + "|" + key, node);
+        }
+        return node;
+    };
+    const special = (name) => ({ functionName: name, scriptId: "0", url: "", lineNumber: -1, columnNumber: -1 });
+    const root = newNode(null, special("(root)"), "");
+    const child = (parent, callFrame, key) => children.get(parent.id + "|" + key) || newNode(parent, callFrame, key);
+
+    /* The nodes of the native profiler come after their parent */
+    const out = new Array(raw.parents.length);
+    out[0] = root;
+    const leafLine = new Array(raw.parents.length).fill(0);
+    for (let i = 1; i < raw.parents.length; i++) {
+        const parent = out[raw.parents[i]];
+        const frame = raw.frames[raw.nodeFrames[i]];
+        if (raw.nodeFrames[i] < 4) {
+            out[i] = child(parent, special(frame.functionName), frame.functionName);
+            continue;
+        }
+        if (OWN_SCRIPT.test(frame.url)) {
+            out[i] = parent;
+            leafLine[i] = leafLine[raw.parents[i]];
+            continue;
+        }
+        const fn = functionOf(frame);
+        const { key, ...callFrame } = fn;
+        out[i] = child(parent, callFrame, key);
+        leafLine[i] = frame.lineNumber;
+    }
+
+    const program = child(root, special("(program)"), "(program)");
+    const samples = [];
+    const timeDeltas = [];
+    let last = raw.startTime;
+    for (let i = 0; i < raw.samples.length; i++) {
+        let node = out[raw.samples[i]];
+        /* Only the debugger ran */
+        if (node === root) node = program;
+        node.hitCount++;
+        const line = leafLine[raw.samples[i]];
+        if (line > 0) node.positionTicks.set(line, (node.positionTicks.get(line) || 0) + 1);
+        samples.push(node.id);
+        timeDeltas.push(Math.max(0, raw.timestamps[i] - last));
+        last = raw.timestamps[i];
+    }
+
+    for (const node of nodes) {
+        if (node.positionTicks.size) {
+            node.positionTicks = [...node.positionTicks].map(([line, ticks]) => ({ line, ticks }));
+        } else {
+            delete node.positionTicks;
+        }
+        if (!node.children.length) delete node.children;
+    }
+
+    return { nodes, startTime: raw.startTime, endTime: raw.endTime, samples, timeDeltas };
+};
+
+remoteDebug.handle(["Profiler.enable", "Profiler.disable"], () => ({}));
+remoteDebug.handle("Profiler.setSamplingInterval", (params) => {
+    samplingInterval = Math.max(100, Number(params.interval) || 1000);
+    return {};
+});
+remoteDebug.handle("Profiler.start", function() {
+    const profiler = profilerModule();
+    if (!profiler) throw new Error("This nidium has no profiler");
+    if (!profiler.start(samplingInterval)) throw new Error("A profile is already being recorded");
+    this.profileFunctions = null;
+    return {};
+});
+remoteDebug.handle("Profiler.stop", function() {
+    const profiler = profilerModule();
+    const raw = profiler && profiler.stop();
+    if (!raw) throw new Error("No recording has been started");
+    const profile = this.cpuProfile(raw);
+    this.profileFunctions = null;
+    return { profile };
+});
+
+/*
+    A rolling profile, for the inspector of nidium : {interval (µs), ring (s)}
+    starts one that keeps the samples of the last |ring| seconds, and
+    profilerTake {since (µs)} gives a Profile of the samples after |since|
+    without stopping it (Profiler.stop ends it). The times are the ones of
+    performance.now(), in µs.
+*/
+remoteDebug.handle("Nidium.profilerStart", function(params = {}) {
+    const profiler = profilerModule();
+    if (!profiler) throw new Error("This nidium has no profiler");
+    const interval = Math.max(100, Number(params.interval) || samplingInterval);
+    const ring = Math.max(1, Number(params.ring) || 10);
+    if (!profiler.start(interval, { ring })) throw new Error("A profile is already being recorded");
+    this.profileFunctions = null;
+    return {};
+});
+remoteDebug.handle("Nidium.profilerTake", function(params = {}) {
+    const profiler = profilerModule();
+    const raw = profiler && profiler.take(Number(params.since) || 0);
+    if (!raw) throw new Error("No recording has been started");
+    return { profile: this.cpuProfile(raw) };
+});
+// }}}
+
 
 module.exports = remoteDebug;

@@ -14,6 +14,7 @@
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 #include <string>
 #include <unordered_map>
 
@@ -146,6 +147,58 @@ extern "C" unsigned int sleep(unsigned int seconds)
 extern "C" int usleep(unsigned int usec)
 {
     Sleep((usec + 999) / 1000);
+
+    return 0;
+}
+
+namespace {
+/* One timer per thread that sleeps, closed when it ends */
+struct SleepTimer
+{
+    HANDLE handle = nullptr;
+    ~SleepTimer()
+    {
+        if (handle) {
+            CloseHandle(handle);
+        }
+    }
+};
+thread_local SleepTimer g_SleepTimer;
+} // namespace
+
+extern "C" int nanosleep(const struct timespec *req, struct timespec *rem)
+{
+    if (!req || req->tv_sec < 0 || req->tv_nsec < 0 || req->tv_nsec >= 1000000000) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    if (!g_SleepTimer.handle) {
+        g_SleepTimer.handle = CreateWaitableTimerExW(
+            nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+        if (!g_SleepTimer.handle) {
+            /* Before Windows 10 1803 */
+            g_SleepTimer.handle = CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS);
+        }
+    }
+
+    /* In units of 100 ns, negative : relative */
+    LARGE_INTEGER due;
+    due.QuadPart = -(static_cast<LONGLONG>(req->tv_sec) * 10000000 + req->tv_nsec / 100);
+    if (due.QuadPart == 0) {
+        due.QuadPart = -1;
+    }
+
+    if (!g_SleepTimer.handle || !SetWaitableTimer(g_SleepTimer.handle, &due, 0, nullptr, nullptr, FALSE)) {
+        Sleep(static_cast<DWORD>(req->tv_sec * 1000 + (req->tv_nsec + 999999) / 1000000));
+    } else {
+        WaitForSingleObject(g_SleepTimer.handle, INFINITE);
+    }
+
+    if (rem) {
+        rem->tv_sec  = 0;
+        rem->tv_nsec = 0;
+    }
 
     return 0;
 }

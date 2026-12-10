@@ -77,13 +77,34 @@ The **Sources** panel lists the scripts the application loaded, in their folders
 
 While paused, nidium only answers DevTools: the window isn't drawn and gets no events, timers wait (they don't run all at once afterwards), and the title of the window says `(paused in the debugger)`. On Windows the window isn't marked as not responding. A pause in a frame (in a `requestAnimationFrame()` callback, the layout or a `paint()`) prints a warning in the console: changing the elements from the console then may break the frame; `document.inFrame` tells it. The highlight of the Elements panel and the edits of the tree and of the styles are refused until the application resumes. Closing DevTools resumes the application.
 
+## Profiling the JavaScript
+
+nidium samples the stack of the JavaScript of the main thread, and gives what it saw as a CPU profile (the format of V8, `.cpuprofile`): the Profiler domain of the protocol (`Profiler.start`/`stop`, `setSamplingInterval`). The Performance panel of the DevTools of a JavaScript target (`js_app.html`, the one of Node) records with it: the flame chart, Bottom-up and Call tree, with the time of each function and of each of its lines. The Performance panel of the default window (`devtools_app.html`) asks for a trace (the Tracing domain) and shows nothing yet.
+
+A thread wakes up at each interval (1 ms by default, 100 µs at least; Windows doesn't wake a thread up more often than every 0.5 ms) and asks the engine to stop the JavaScript at its next check (a loop, a call), where the stack is recorded. A sample taken while no JavaScript runs is `(garbage collector)` during a collection, `(program)` during a frame of nidium (layout, drawing) or when JavaScript ran but ended before it could be stopped, and `(idle)` when the loop waits. A long native call made by the JavaScript (a big `readFileSync()`) is counted in the function that called it. The functions are the ones of SpiderMonkey's stack: a function compiled inline in another one still has its own frame. Only the main thread is profiled (not the `Thread`s nor the audio thread), and the scripts of the debugger (`RemoteDebug.js`, `RemoteInput.js`) are left out: their time goes to their caller.
+
+What it costs: nothing while it doesn't record (no thread; the engine never stops). Recording at 1 kHz, about 5 to 10 µs per sample for a stack of 20 functions, 30 µs for 120: 0.5 to 1 % of the time of a busy loop of 22 nested calls, 3 % with 120. Mission Control (`demos/showcase/mission-control`, 2.4 ms of JavaScript per frame) and Reel (0.5 ms) run their frames in the same time with and without it (within the noise of the measure, 2 %).
+
+The same profiler is a module for the applications and the tests, in both products:
+
+```javascript
+const Profiler = require("Profiler");
+Profiler.start(1000);           // the interval, in µs. false if a profile is already being recorded
+work();
+const profile = Profiler.stop(); // null if nothing was recorded
+// {startTime, endTime, interval, frames: [{functionName, url, lineNumber, columnNumber}],
+//  parents, nodeFrames, samples, timestamps}: times in µs, lines and columns from 1
+```
+
+`frames` are the places the samples saw (where each function was, not where it starts), `parents[node]` and `nodeFrames[node]` describe the tree of the stacks (the node 0 is the root), and each sample is a node, with its time. `RemoteDebug.cpuProfile()` makes a profile of the protocol of it.
+
 ## What doesn't work
 
 - Changing a variable from the Scope panel, restarting a frame, and editing a script live.
 - The JS run by DevTools itself (an evaluation in the console, a getter expanded) never pauses, and neither do the scripts of the debugger (`RemoteDebug.js`, `RemoteInput.js`).
 - Stepping goes from statement to statement; a step out stops at the next statement of the caller, not right after the call.
 - Debugging threads (`Thread`) and the audio thread.
-- The Network, Performance, Memory and Application panels show nothing.
+- The Network, Memory and Application panels show nothing, and the Performance panel only with `js_app.html` (see Profiling).
 - The NSS classes can't be edited from the Styles panel: edit the element's own style, or the NSS file with the [dev mode](../ui/dev-mode.md) on.
 - The inline `<script>` of an NML are named after the NML and their order (`index.nml#script-1`), and the ones of a component `component:<name>`: their lines count from the start of the script, not of the file.
 - Units: nidium's sizes are numbers of pixels. `200px` is read as `200`; other units (`em`, `%` for a width...) are given as they are, as text.

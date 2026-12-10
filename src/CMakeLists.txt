@@ -82,6 +82,7 @@ set(core_sources
     Binding/JSThread.cpp
     Binding/JSUtils.cpp
     Binding/JSVM.cpp
+    Binding/JSProfiler.cpp
     Binding/JSWebSocket.cpp
     Binding/JSWebSocketClient.cpp
     Binding/NidiumJS.cpp

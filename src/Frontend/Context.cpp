@@ -17,6 +17,7 @@
 #include "Interface/SystemInterface.h"
 #include "Binding/JSCanvas2DContext.h"
 #include "Binding/JSDocument.h"
+#include "Binding/JSProfiler.h"
 #include "Binding/JSCanvas.h"
 #include "Binding/JSWindow.h"
 #include "Binding/JSProcess.h"
@@ -551,10 +552,13 @@ bool Context::frame(bool draw)
         explicit InFrame(bool &flag) : m_Flag(flag), m_Prev(flag)
         {
             m_Flag = true;
+            /* Read by the thread of the profiler */
+            Binding::JSProfiler::SetInFrame(true);
         }
         ~InFrame()
         {
             m_Flag = m_Prev;
+            Binding::JSProfiler::SetInFrame(m_Prev);
         }
     } inFrame(m_InFrame);
 
