@@ -12,6 +12,16 @@
 #include "SystemInterface.h"
 
 #include "Graphics/GLHeader.h"
+#include "Graphics/SkiaContext.h"
+
+#include "include/core/SkCanvas.h"
+#include "include/core/SkPaint.h"
+#include "include/gpu/ganesh/GrBackendSurface.h"
+#include "include/gpu/ganesh/GrDirectContext.h"
+#include "include/gpu/ganesh/SkImageGanesh.h"
+#include "include/gpu/ganesh/SkSurfaceGanesh.h"
+#include "include/gpu/ganesh/gl/GrGLBackendSurface.h"
+#include "include/gpu/ganesh/gl/GrGLTypes.h"
 
 #ifdef NIDIUM_WEBGL_ANGLE
 #include <angle_entry_points.h>
@@ -46,6 +56,9 @@ Canvas3DContext::~Canvas3DContext()
 #else
     if (m_GLObjects.vao) {
         GL_CALL(DeleteVertexArrays(1, &m_GLObjects.vao));
+    }
+    if (m_UploadFBO[0]) {
+        GL_CALL(DeleteFramebuffers(2, m_UploadFBO));
     }
 #endif
 
@@ -249,6 +262,125 @@ uint32_t Canvas3DContext::getResolvedFrameBufferID()
     this->flush();
 
     return m_GLObjects.fbo;
+}
+
+bool Canvas3DContext::copyImageToTexture(const sk_sp<SkImage> &image, uint32_t target, int level,
+                                         int x, int y, int width, int height, bool flipY)
+{
+    GrDirectContext *gr = SkiaContext::GetGrContext();
+    GLuint destination  = 0;
+
+    if (!image || !gr || width <= 0 || height <= 0) {
+        return false;
+    }
+
+    if (target == GL_TEXTURE_2D) {
+        GL_CALL(GetIntegerv(GL_TEXTURE_BINDING_2D, reinterpret_cast<GLint *>(&destination)));
+    } else if (target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X && target <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z) {
+        GL_CALL(GetIntegerv(GL_TEXTURE_BINDING_CUBE_MAP, reinterpret_cast<GLint *>(&destination)));
+    }
+
+    if (!destination) {
+        return false;
+    }
+
+    /* The texture of the image, in the main context (shared with this one) */
+    GrBackendTexture backend;
+    GrSurfaceOrigin origin = kTopLeft_GrSurfaceOrigin;
+    GrGLTextureInfo info;
+
+    if (!image->isTextureBacked() || !SkImages::GetBackendTextureFromImage(image, &backend, true, &origin)
+        || !GrBackendTextures::GetGLTextureInfo(backend, &info) || info.fTarget != GL_TEXTURE_2D) {
+
+        /* Several textures (YUV), or another kind : drawn by the GPU in one */
+        if (!m_UploadSurface || m_UploadSurface->width() != image->width()
+            || m_UploadSurface->height() != image->height()) {
+            m_UploadSurface = SkSurfaces::RenderTarget(
+                gr, skgpu::Budgeted::kYes,
+                SkImageInfo::Make(image->width(), image->height(), kRGBA_8888_SkColorType,
+                                  kPremul_SkAlphaType),
+                0, kTopLeft_GrSurfaceOrigin, nullptr);
+            if (!m_UploadSurface) {
+                return false;
+            }
+        }
+
+        SkPaint paint;
+        paint.setBlendMode(SkBlendMode::kSrc);
+        m_UploadSurface->getCanvas()->drawImage(image, 0, 0, SkSamplingOptions(), &paint);
+
+        backend = SkSurfaces::GetBackendTexture(m_UploadSurface.get(),
+                                                SkSurfaces::BackendHandleAccess::kFlushRead);
+        origin  = kTopLeft_GrSurfaceOrigin;
+
+        if (!backend.isValid() || !GrBackendTextures::GetGLTextureInfo(backend, &info)
+            || info.fTarget != GL_TEXTURE_2D) {
+            return false;
+        }
+    }
+
+    /* What Skia drew is given to the GPU before this context reads it */
+    gr->flushAndSubmit();
+
+    GLint read = 0, draw = 0;
+    GLboolean scissor = GL_FALSE, discard = GL_FALSE;
+
+    GL_CALL(GetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read));
+    GL_CALL(GetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw));
+    GL_CALL(GetBooleanv(GL_SCISSOR_TEST, &scissor));
+    GL_CALL(GetBooleanv(GL_RASTERIZER_DISCARD, &discard));
+
+    if (!m_UploadFBO[0]) {
+        GL_CALL(GenFramebuffers(2, m_UploadFBO));
+    }
+
+    GL_CALL(BindFramebuffer(GL_READ_FRAMEBUFFER, m_UploadFBO[0]));
+    GL_CALL(FramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, info.fID, 0));
+    GL_CALL(BindFramebuffer(GL_DRAW_FRAMEBUFFER, m_UploadFBO[1]));
+    GL_CALL(FramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, target, destination, level));
+
+    GLenum readStatus = 0, drawStatus = 0;
+    GL_CALL_RET(CheckFramebufferStatus(GL_READ_FRAMEBUFFER), readStatus);
+    GL_CALL_RET(CheckFramebufferStatus(GL_DRAW_FRAMEBUFFER), drawStatus);
+
+    bool ok = readStatus == GL_FRAMEBUFFER_COMPLETE && drawStatus == GL_FRAMEBUFFER_COMPLETE;
+
+    if (ok) {
+        if (scissor) {
+            GL_CALL(Disable(GL_SCISSOR_TEST));
+        }
+        if (discard) {
+            GL_CALL(Disable(GL_RASTERIZER_DISCARD));
+        }
+
+        /*
+            The first row of the texture is the top of the image, or its
+            bottom with UNPACK_FLIP_Y_WEBGL. The first row of a texture of
+            Skia is its top, or its bottom for kBottomLeft (the canvases).
+        */
+        bool flip  = (origin == kBottomLeft_GrSurfaceOrigin) != flipY;
+        int top    = flip ? y + height : y;
+        int bottom = flip ? y : y + height;
+        bool same  = image->width() == width && image->height() == height;
+
+        GL_CALL(BlitFramebuffer(0, 0, image->width(), image->height(), x, top, x + width, bottom,
+                                GL_COLOR_BUFFER_BIT, same ? GL_NEAREST : GL_LINEAR));
+
+        if (scissor) {
+            GL_CALL(Enable(GL_SCISSOR_TEST));
+        }
+        if (discard) {
+            GL_CALL(Enable(GL_RASTERIZER_DISCARD));
+        }
+    }
+
+    /* Nothing keeps the textures (Skia's is released when it wants) */
+    GL_CALL(FramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0));
+    GL_CALL(FramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0));
+    GL_CALL(BindFramebuffer(GL_READ_FRAMEBUFFER, read));
+    GL_CALL(BindFramebuffer(GL_DRAW_FRAMEBUFFER, draw));
+
+    return ok;
 }
 
 void Canvas3DContext::cleanUp()

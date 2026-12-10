@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #include "Graphics/CanvasContext.h"
+#include "include/core/SkSurface.h"
 #ifdef NIDIUM_WEBGL_ANGLE
 #include "Graphics/ANGLEContext.h"
 #endif
@@ -91,6 +92,20 @@ public:
     */
     uint32_t getResolvedFrameBufferID();
 
+#ifndef NIDIUM_WEBGL_ANGLE
+    /*
+        texImage2D() of a video or a canvas without leaving the GPU (OpenGL) :
+        copies |image| (an image of Skia on the GPU of the main context) into
+        the level of the texture bound to |target| (2D or a face of a cube),
+        at |x|, |y|, scaled to |width| x |height|. An image of several
+        textures (YUV) is first drawn by Skia in a RGBA texture. Upside down
+        with |flipY| (UNPACK_FLIP_Y_WEBGL), the pixels stay premultiplied.
+        False if it can't, the caller reads the pixels instead.
+    */
+    bool copyImageToTexture(const sk_sp<SkImage> &image, uint32_t target, int level,
+                            int x, int y, int width, int height, bool flipY);
+#endif
+
     /*
         The vertex array bound when the application binds none : the core
         profile of OpenGL has no default one. 0 with ANGLE.
@@ -156,6 +171,12 @@ private:
 
         uint32_t fbo_sampled;
     } m_GLObjects;
+
+#ifndef NIDIUM_WEBGL_ANGLE
+    /* copyImageToTexture() : the framebuffers read and drawn, and the RGBA texture of a YUV image */
+    uint32_t m_UploadFBO[2] = { 0, 0 };
+    sk_sp<SkSurface> m_UploadSurface;
+#endif
 
     struct
     {

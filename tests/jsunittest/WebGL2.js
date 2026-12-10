@@ -816,6 +816,62 @@ Tests.register("WebGL2 blitFramebuffer into an antialiased canvas", function() {
     noError(gl, "end");
 });
 
+Tests.register("WebGL texImage2D of a 2D canvas : on the GPU when premultiplied, the same pixels", function() {
+    var canvas = new Canvas(16, 16);
+    var ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ff0000";
+    ctx.fillRect(0, 0, 16, 8);
+    ctx.fillStyle = "#0000ff";
+    ctx.fillRect(0, 8, 16, 8);
+
+    var gl = context(2, 16, 16);
+    var fb = gl.createFramebuffer();
+
+    // The texture as the framebuffer read : row 0 is the first row given
+    function upload(premultiply, flip, sub) {
+        var tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, premultiply);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flip);
+        if (sub) {
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 32, 32, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(32 * 32 * 4));
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, 8, 8, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+        } else {
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+        }
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        noError(gl, "upload " + premultiply + " " + flip + " " + sub);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+        return tex;
+    }
+
+    var red = [255, 0, 0, 255], blue = [0, 0, 255, 255];
+
+    upload(false, false);
+    assertColor(readPixel(gl, 4, 2), red, "read by the CPU : row 0 is the top");
+    assertColor(readPixel(gl, 4, 13), blue, "read by the CPU : the bottom");
+
+    upload(true, false);
+    assertColor(readPixel(gl, 4, 2), red, "GPU : row 0 is the top");
+    assertColor(readPixel(gl, 4, 13), blue, "GPU : the bottom");
+
+    upload(true, true);
+    assertColor(readPixel(gl, 4, 2), blue, "GPU, UNPACK_FLIP_Y_WEBGL : row 0 is the bottom");
+    assertColor(readPixel(gl, 4, 13), red, "GPU, UNPACK_FLIP_Y_WEBGL : the top");
+
+    upload(true, false, true);
+    assertColor(readPixel(gl, 2, 2), [0, 0, 0, 0], "GPU, texSubImage2D : around");
+    assertColor(readPixel(gl, 12, 10), red, "GPU, texSubImage2D : the top at 8, 8");
+    assertColor(readPixel(gl, 12, 20), blue, "GPU, texSubImage2D : the bottom");
+
+    // The bindings of the application are kept
+    Assert.strictEqual(gl.getParameter(gl.FRAMEBUFFER_BINDING), fb, "FRAMEBUFFER_BINDING");
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    noError(gl, "end");
+});
+
 Tests.registerAsync("WebGL2 the framebuffers bound for reading and drawing stay bound across frames", function(next) {
     var canvas = new Canvas(16, 16);
     document.canvas.add(canvas);

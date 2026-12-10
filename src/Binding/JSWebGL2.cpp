@@ -20,8 +20,10 @@
     default vertex array.
 */
 #include "Binding/JSWebGLPrivate.h"
+#include "SystemInterface.h"
 
 #include <math.h>
+#include <cmath>
 #include <string.h>
 
 #include <algorithm>
@@ -566,6 +568,42 @@ bool JSWebGLRenderingContext::texImage(JSContext *cx, JS::CallArgs &args, int di
     /* The pixels of an Image or of a Canvas */
     uint8_t *imagePixels = nullptr;
 
+#ifndef NIDIUM_WEBGL_ANGLE
+    /*
+        An image of the GPU (a canvas, a video) copied without leaving it,
+        when it gives what the pixels would : RGB(A) 8 bits in a 2D texture or
+        a face of a cube, premultiplied (a video is opaque)
+    */
+    auto copyFromGPU = [&](const sk_sp<SkImage> &image, bool opaque) {
+        GLint unpackBuffer = 0;
+
+        if (!image || dims != 2 || (format != GL_RGBA && format != GL_RGB) || type != GL_UNSIGNED_BYTE
+            || (!opaque && !this->hasFlag(Canvas3DContext::kUNPACK_PREMULTIPLY_ALPHA_WEBGL_Flag))) {
+            return false;
+        }
+        if (target != GL_TEXTURE_2D
+            && (target < GL_TEXTURE_CUBE_MAP_POSITIVE_X || target > GL_TEXTURE_CUBE_MAP_NEGATIVE_Z)) {
+            return false;
+        }
+        if (m_Version >= 2) {
+            GL_CALL(this, GetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &unpackBuffer));
+            if (unpackBuffer) {
+                return false;
+            }
+        }
+
+        if (!sub) {
+            GLint internal = internalFormat;
+            GLenum f = format, t = type;
+            this->convertTexFormat(target, &internal, &f, &t);
+            GL_CALL(this, TexImage2D(target, level, internal, width, height, 0, f, t, nullptr));
+        }
+
+        return this->copyImageToTexture(image, target, level, xoffset, yoffset, width, height,
+                                        this->hasFlag(Canvas3DContext::kUNPACK_FLIP_Y_WEBGL_Flag));
+    };
+#endif
+
     if (source.isObject()) {
         JS::RootedObject obj(cx, &source.toObject());
 
@@ -607,7 +645,26 @@ bool JSWebGLRenderingContext::texImage(JSContext *cx, JS::CallArgs &args, int di
             if (!sized) {
                 width  = handler->getComputedWidth();
                 height = handler->getComputedHeight();
+
+                if (!std::isfinite(handler->getComputedWidth()) || !std::isfinite(handler->getComputedHeight())) {
+                    /* Not laid out (not in the document) : the size of its surface */
+                    int w = 0, h = 0;
+                    float ratio = Interface::SystemInterface::GetInstance()->backingStorePixelRatio();
+                    ctx->getSize(&w, &h);
+                    width  = static_cast<GLint>(w / ratio);
+                    height = static_cast<GLint>(h / ratio);
+                }
             }
+
+#ifndef NIDIUM_WEBGL_ANGLE
+            {
+                Graphics::SkiaContext *skia = static_cast<Canvas2DContext *>(ctx)->getSkiaContext();
+                sk_sp<SkSurface> surface = skia->getSurface();
+                if (surface && copyFromGPU(surface->makeImageSnapshot(), false)) {
+                    return true;
+                }
+            }
+#endif
 
             imagePixels = static_cast<uint8_t *>(malloc(width * height * 4));
             if (!imagePixels) {
