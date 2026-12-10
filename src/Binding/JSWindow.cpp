@@ -10,6 +10,9 @@
 #include <stdbool.h>
 #include <string.h>
 #include <strings.h>
+#include <math.h>
+
+#include <vector>
 
 #include "Binding/JSFile.h"
 #include "Binding/JSUtils.h"
@@ -157,6 +160,19 @@ void JSWindow::windowBlur()
         && JS::IsCallable(&onblur.toObject())) {
         JS::RootedValue rval(m_Cx);
         JSUtils::CallFunctionValue(m_Cx, nullptr, onblur,
+                             JS::HandleValueArray::empty(), &rval);
+    }
+}
+
+/* The mouse left the window, or went to the part of the title bar that drags it */
+void JSWindow::windowMouseLeave()
+{
+    JS::RootedValue cb(m_Cx);
+    JS::RootedObject obj(m_Cx, m_Instance);
+    if (JS_GetProperty(m_Cx, obj, "_onmouseleave", &cb) && cb.isObject()
+        && JS::IsCallable(&cb.toObject())) {
+        JS::RootedValue rval(m_Cx);
+        JSUtils::CallFunctionValue(m_Cx, nullptr, cb,
                              JS::HandleValueArray::empty(), &rval);
     }
 }
@@ -634,6 +650,107 @@ bool JSWindow::JSGetter_devicePixelRatio(JSContext *cx,
     JS::MutableHandleValue vp)
 {
     vp.setInt32(1);
+
+    return true;
+}
+
+bool JSWindow::JSGetter_maximized(JSContext *cx, JS::MutableHandleValue vp)
+{
+    vp.setBoolean(
+        Context::GetObject<Frontend::Context>(cx)->getUI()->isWindowMaximized());
+
+    return true;
+}
+
+/* <titlebar>custom</titlebar> : the application draws the title bar */
+bool JSWindow::JSGetter_customTitleBar(JSContext *cx, JS::MutableHandleValue vp)
+{
+    vp.setBoolean(
+        Context::GetObject<Frontend::Context>(cx)->getUI()->hasCustomTitleBar());
+
+    return true;
+}
+
+bool JSWindow::JS_minimize(JSContext *cx, JS::CallArgs &args)
+{
+    Context::GetObject<Frontend::Context>(cx)->getUI()->minimizeWindow();
+
+    return true;
+}
+
+bool JSWindow::JS_maximize(JSContext *cx, JS::CallArgs &args)
+{
+    Context::GetObject<Frontend::Context>(cx)->getUI()->maximizeWindow();
+
+    return true;
+}
+
+bool JSWindow::JS_restore(JSContext *cx, JS::CallArgs &args)
+{
+    Context::GetObject<Frontend::Context>(cx)->getUI()->restoreWindow();
+
+    return true;
+}
+
+/*
+    window.setTitleBarArea(height, [{left, top, width, height}, ...]) : the top
+    |height| pixels of the window drag it, but the rectangles (the buttons of
+    the title bar), which get the mouse events. Only with a custom title bar.
+*/
+bool JSWindow::JS_setTitleBarArea(JSContext *cx, JS::CallArgs &args)
+{
+    int32_t height = 0;
+    std::vector<UIInterface::WindowRect> exclude;
+
+    if (args.length() < 1 || !JS::ToInt32(cx, args[0], &height)) {
+        if (!JS_IsExceptionPending(cx)) {
+            JS_ReportErrorUTF8(cx, "setTitleBarArea() needs a height");
+        }
+        return false;
+    }
+
+    if (args.length() > 1 && args[1].isObject()) {
+        JS::RootedObject list(cx, &args[1].toObject());
+        bool isArray;
+        uint32_t len = 0;
+
+        if (!JS::IsArrayObject(cx, list, &isArray) || !isArray
+            || !JS::GetArrayLength(cx, list, &len)) {
+            if (!JS_IsExceptionPending(cx)) {
+                JS_ReportErrorUTF8(cx, "setTitleBarArea() : the second argument is an array of rectangles");
+            }
+            return false;
+        }
+
+        for (uint32_t i = 0; i < len; i++) {
+            JS::RootedValue item(cx);
+            if (!JS_GetElement(cx, list, i, &item)) {
+                return false;
+            }
+            if (!item.isObject()) {
+                continue;
+            }
+
+            JS::RootedObject rect(cx, &item.toObject());
+            double values[4] = { 0, 0, 0, 0 };
+            const char *names[4] = { "left", "top", "width", "height" };
+
+            for (int j = 0; j < 4; j++) {
+                JS::RootedValue v(cx);
+                if (!JS_GetProperty(cx, rect, names[j], &v)
+                    || !JS::ToNumber(cx, v, &values[j])) {
+                    return false;
+                }
+            }
+
+            exclude.push_back({ static_cast<int>(floor(values[0])),
+                                static_cast<int>(floor(values[1])),
+                                static_cast<int>(ceil(values[2])),
+                                static_cast<int>(ceil(values[3])) });
+        }
+    }
+
+    Context::GetObject<Frontend::Context>(cx)->getUI()->setTitleBarArea(height, exclude);
 
     return true;
 }
@@ -1251,6 +1368,8 @@ JSPropertySpec *JSWindow::ListProperties()
 {
     static JSPropertySpec props[] = {
         CLASSMAPPER_PROP_G(JSWindow, devicePixelRatio),
+        CLASSMAPPER_PROP_G(JSWindow, maximized),
+        CLASSMAPPER_PROP_G(JSWindow, customTitleBar),
         CLASSMAPPER_PROP_GS(JSWindow, top),
         CLASSMAPPER_PROP_GS(JSWindow, left),
         CLASSMAPPER_PROP_GS(JSWindow, innerWidth),
@@ -1282,6 +1401,10 @@ JSFunctionSpec *JSWindow::ListMethods()
         CLASSMAPPER_FN(JSWindow, openURL, 1),
         CLASSMAPPER_FN(JSWindow, exec, 1),
         CLASSMAPPER_FN(JSWindow, alert, 1),
+        CLASSMAPPER_FN(JSWindow, minimize, 0),
+        CLASSMAPPER_FN(JSWindow, maximize, 0),
+        CLASSMAPPER_FN(JSWindow, restore, 0),
+        CLASSMAPPER_FN(JSWindow, setTitleBarArea, 1),
         JS_FS_END
     };
 

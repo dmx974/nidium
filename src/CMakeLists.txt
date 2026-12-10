@@ -369,7 +369,7 @@ elseif(WIN32)
     # A console application : the logs and the results of the tests are on stdout
     add_executable(nidium ${app_sources})
     target_include_directories(nidium PRIVATE Interface/windows)
-    target_link_libraries(nidium PRIVATE nidiumfrontend dxgi ole32 shell32)
+    target_link_libraries(nidium PRIVATE nidiumfrontend dxgi dwmapi comctl32 ole32 shell32)
     # A stack of 8 MB for the main thread, as the others
     target_link_options(nidium PRIVATE /STACK:8388608)
 else()

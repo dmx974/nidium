@@ -12,6 +12,8 @@
 #include <strings.h>
 #include <unistd.h>
 
+#include <algorithm>
+
 #include "Binding/JSUtils.h"
 
 #include "Interface/SystemInterface.h"
@@ -523,6 +525,15 @@ static void NML_onAssetsReady(Assets *assets, void *arg)
 // }}}
 
 // {{{ xml
+/* The name of the tag is |name| (not only starts with it : <title>, <titlebar>) */
+static bool MetaTagIs(rapidxml::xml_node<> *node, const char *name)
+{
+    size_t len = strlen(name);
+
+    return node->name_size() == len
+           && strncasecmp(node->name(), name, len) == 0;
+}
+
 NML::nidium_xml_ret_t NML::loadMeta(rapidxml::xml_node<> &node)
 {
     using namespace rapidxml;
@@ -533,7 +544,7 @@ NML::nidium_xml_ret_t NML::loadMeta(rapidxml::xml_node<> &node)
 
     for (xml_node<> *child = node.first_node(); child != NULL;
          child = child->next_sibling()) {
-        if (strncasecmp(child->name(), "title", 5) == 0) {
+        if (MetaTagIs(child, "title")) {
             if (m_Meta.title) free(m_Meta.title);
 
             m_Meta.title = static_cast<char *>(
@@ -542,7 +553,7 @@ NML::nidium_xml_ret_t NML::loadMeta(rapidxml::xml_node<> &node)
             memcpy(m_Meta.title, child->value(), child->value_size());
             m_Meta.title[child->value_size()] = '\0';
 
-        } else if (strncasecmp(child->name(), "viewport", 8) == 0) {
+        } else if (MetaTagIs(child, "viewport")) {
             char *pos;
             if ((pos = static_cast<char *>(
                      memchr(child->value(), 'x', child->value_size())))
@@ -564,7 +575,7 @@ NML::nidium_xml_ret_t NML::loadMeta(rapidxml::xml_node<> &node)
                 return NIDIUM_XML_ERR_VIEWPORT_SIZE;
             }
             m_Meta.size.height = height;
-        } else if (strncasecmp(child->name(), "identifier", 10) == 0) {
+        } else if (MetaTagIs(child, "identifier")) {
             if (child->value_size() > 128) {
                 return NIDIUM_XML_ERR_IDENTIFIER_TOOLONG;
             }
@@ -575,12 +586,27 @@ NML::nidium_xml_ret_t NML::loadMeta(rapidxml::xml_node<> &node)
 
             memcpy(m_Meta.identifier, child->value(), child->value_size());
             m_Meta.identifier[child->value_size()] = '\0';
-        } else if (strncasecmp(child->name(), "resizable", 9) == 0) {
+        } else if (MetaTagIs(child, "resizable")) {
             /*
                 <resizable>true</resizable> : the user can resize the window
             */
             m_Meta.resizable = !(child->value_size() == 5
                 && strncasecmp(child->value(), "false", 5) == 0);
+        } else if (MetaTagIs(child, "titlebar")) {
+            /*
+                <titlebar>custom</titlebar> : no title bar of the system, the
+                application draws its own (see window.setTitleBarArea())
+            */
+            m_Meta.customTitleBar = child->value_size() == 6
+                && strncasecmp(child->value(), "custom", 6) == 0;
+        } else if (MetaTagIs(child, "backdrop")) {
+            /*
+                <backdrop>acrylic</backdrop> or "mica" : the transparent pixels
+                of the window show the blurred desktop (Windows)
+            */
+            size_t len = std::min(child->value_size(), sizeof(m_Meta.backdrop) - 1);
+            memcpy(m_Meta.backdrop, child->value(), len);
+            m_Meta.backdrop[len] = '\0';
         }
     }
 

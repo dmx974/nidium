@@ -7,6 +7,9 @@
 /* COM dialogs and DXGI use the types of GDI */
 #undef NOGDI
 #include <windows.h>
+#include <windowsx.h>
+#include <commctrl.h>
+#include <dwmapi.h>
 #include <shobjidl.h>
 #include <dxgi.h>
 
@@ -25,6 +28,7 @@
 
 #include "Core/Utils.h"
 #include "System.h"
+#include "Frontend/NML.h"
 
 namespace Nidium {
 namespace Interface {
@@ -127,6 +131,237 @@ void UIWindowsInterface::showWindow()
         this->startDisplayLink();
     }
 }
+
+// {{{ Title bar and backdrop
+/* The frame on a side of a resizable window, at the DPI of the window */
+static int FrameThickness(HWND hwnd, bool vertical)
+{
+    UINT dpi = GetDpiForWindow(hwnd);
+
+    return GetSystemMetricsForDpi(vertical ? SM_CYFRAME : SM_CXFRAME, dpi)
+           + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+}
+
+/*
+    Called before the window procedure of SDL. The client area covers the
+    title bar of the system (WM_NCCALCSIZE), the frame on the other sides is
+    kept, and so are the behaviors of a window with a caption (snap, shadow,
+    animations, menu of the system). WM_NCHITTEST tells which part of the
+    client area drags the window (HTCAPTION) or resizes it from the top.
+*/
+static LRESULT CALLBACK TitleBarProc(HWND hwnd,
+                                     UINT msg,
+                                     WPARAM wParam,
+                                     LPARAM lParam,
+                                     UINT_PTR id,
+                                     DWORD_PTR data)
+{
+    UIWindowsInterface *ui = reinterpret_cast<UIWindowsInterface *>(data);
+
+    switch (msg) {
+        case WM_NCCALCSIZE:
+            if (wParam == TRUE) {
+                NCCALCSIZE_PARAMS *params
+                    = reinterpret_cast<NCCALCSIZE_PARAMS *>(lParam);
+                LONG top = params->rgrc[0].top;
+
+                /* The frame of the system, then the top is given back */
+                LRESULT ret = DefSubclassProc(hwnd, msg, wParam, lParam);
+                if (ret != 0) {
+                    return ret;
+                }
+                params->rgrc[0].top = top;
+
+                /* Maximized, the frame is out of the screen */
+                if (IsZoomed(hwnd)) {
+                    params->rgrc[0].top += FrameThickness(hwnd, true);
+                }
+
+                return 0;
+            }
+            break;
+        case WM_NCHITTEST: {
+            /* The frame on the left, right and bottom */
+            LRESULT ret = DefSubclassProc(hwnd, msg, wParam, lParam);
+            if (ret != HTCLIENT) {
+                return ret;
+            }
+
+            POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+            ScreenToClient(hwnd, &pt);
+
+            /* The top of the window resizes it, as the frame it doesn't have */
+            if (!IsZoomed(hwnd)
+                && (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_THICKFRAME)
+                && pt.y < FrameThickness(hwnd, true)) {
+                RECT rc;
+                int corner = FrameThickness(hwnd, false) * 2;
+
+                GetClientRect(hwnd, &rc);
+                if (pt.x < corner) {
+                    return HTTOPLEFT;
+                }
+                if (pt.x >= rc.right - corner) {
+                    return HTTOPRIGHT;
+                }
+                return HTTOP;
+            }
+
+            return ui->inTitleBarDragArea(pt.x, pt.y) ? HTCAPTION : HTCLIENT;
+        }
+        case WM_NCDESTROY:
+            RemoveWindowSubclass(hwnd, TitleBarProc, id);
+            break;
+    }
+
+    return DefSubclassProc(hwnd, msg, wParam, lParam);
+}
+
+void UIWindowsInterface::onNMLLoaded()
+{
+    const char *backdrop = m_Nml->getMetaBackdrop();
+
+    /* The window needs an alpha channel from its creation */
+    m_Transparent = backdrop && strcmp(backdrop, "none") != 0;
+
+    UIInterface::onNMLLoaded();
+
+    if (m_Transparent && !this->setWindowBackdrop(backdrop)) {
+        ndm_logf(NDM_LOG_ERROR, "UIInterface", "The backdrop %s isn't supported", backdrop);
+    }
+    if (m_Nml->getMetaCustomTitleBar()) {
+        this->setCustomTitleBar(true);
+    }
+}
+
+void UIWindowsInterface::setCustomTitleBar(bool custom)
+{
+    HWND hwnd = WindowHandle(m_Win);
+
+    if (!hwnd || custom == m_CustomTitleBar) {
+        return;
+    }
+
+    if (custom) {
+        if (!SetWindowSubclass(hwnd, TitleBarProc, 1,
+                               reinterpret_cast<DWORD_PTR>(this))) {
+            return;
+        }
+    } else {
+        RemoveWindowSubclass(hwnd, TitleBarProc, 1);
+    }
+
+    m_CustomTitleBar = custom;
+
+    /*
+        The click that activates the window is given to the application too,
+        as the system does for its title bar : a button works at once.
+    */
+    SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, custom ? "1" : "0");
+
+    /* The size of the application : the resize below changes m_Width/m_Height */
+    int width = m_Width, height = m_Height;
+
+    /* The frame is computed again (WM_NCCALCSIZE) */
+    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER
+                     | SWP_NOACTIVATE);
+
+    /*
+        The client area grew of the title bar : back to the size of the
+        application. windowResized() follows the client area.
+    */
+    this->resizeClientArea(width, height);
+}
+
+/* The size of the client area, whatever frame the window has */
+void UIWindowsInterface::resizeClientArea(int w, int h)
+{
+    HWND hwnd = WindowHandle(m_Win);
+    RECT window, client;
+
+    GetWindowRect(hwnd, &window);
+    GetClientRect(hwnd, &client);
+
+    SetWindowPos(hwnd, nullptr, 0, 0,
+                 w + (window.right - window.left) - client.right,
+                 h + (window.bottom - window.top) - client.bottom,
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+void UIWindowsInterface::setWindowSize(int w, int h)
+{
+    HWND hwnd = m_Win ? WindowHandle(m_Win) : nullptr;
+
+    if (!m_CustomTitleBar || !hwnd || IsZoomed(hwnd)) {
+        UIInterface::setWindowSize(w, h);
+        return;
+    }
+
+    /* As UIInterface::setWindowSize() : the caller resizes the root canvas */
+    m_Width  = w;
+    m_Height = h;
+
+    /* SDL would add a title bar to the size : the frame is what the window has */
+    this->resizeClientArea(w, h);
+}
+
+/* SetWindowCompositionAttribute() of user32 : undocumented, used by the shell */
+struct AccentPolicy
+{
+    int state;
+    int flags;
+    DWORD gradientColor; /* AABBGGRR */
+    int animationId;
+};
+
+struct WindowCompositionAttributeData
+{
+    int attribute;
+    void *data;
+    SIZE_T size;
+};
+
+bool UIWindowsInterface::setWindowBackdrop(const char *backdrop)
+{
+    HWND hwnd = m_Win ? WindowHandle(m_Win) : nullptr;
+
+    if (!hwnd || !m_Transparent) {
+        return false;
+    }
+
+    bool mica = strcmp(backdrop, "mica") == 0;
+    if (!mica && strcmp(backdrop, "acrylic") != 0) {
+        return false;
+    }
+
+    /* Windows 11 (22H2) : DWMWA_SYSTEMBACKDROP_TYPE, behind the whole window */
+    int type = mica ? 2 /* DWMSBT_MAINWINDOW */ : 3 /* DWMSBT_TRANSIENTWINDOW */;
+    if (SUCCEEDED(DwmSetWindowAttribute(hwnd, 38, &type, sizeof(type)))) {
+        MARGINS margins = { -1, -1, -1, -1 };
+        DwmExtendFrameIntoClientArea(hwnd, &margins);
+        return true;
+    }
+
+    /* Windows 10 : the accent of the window, acrylic (no mica there) */
+    typedef BOOL(WINAPI * SetWindowCompositionAttributeFn)(
+        HWND, WindowCompositionAttributeData *);
+    SetWindowCompositionAttributeFn setAttribute
+        = reinterpret_cast<SetWindowCompositionAttributeFn>(GetProcAddress(
+            GetModuleHandleW(L"user32.dll"), "SetWindowCompositionAttribute"));
+
+    if (!setAttribute) {
+        return false;
+    }
+
+    /* ACCENT_ENABLE_ACRYLICBLURBEHIND, nearly no tint : the application gives it */
+    AccentPolicy accent = { 4, 2, 0x01000000, 0 };
+    WindowCompositionAttributeData data
+        = { 19 /* WCA_ACCENT_POLICY */, &accent, sizeof(accent) };
+
+    return setAttribute(hwnd, &data) != FALSE;
+}
+// }}}
 
 void UIWindowsInterface::startDisplayLink()
 {

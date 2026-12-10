@@ -332,3 +332,44 @@ FieldDoc("Window.__nidium__", "Details for this browser's framework.",
     NO_Default
 )
 
+FunctionDoc( "Window.setTitleBarArea", """Set the part of a custom title bar that drags the window.
+
+Only for an application with `<titlebar>custom</titlebar>` in its `<meta>`: the window keeps its frame and the behaviors of the system (shadow, snap, double click, menu), but has no title bar, the application draws its own.
+The top `height` pixels of the window drag it, but the rectangles of `exclude` (the buttons of the bar), which get the mouse events as the rest of the window.
+Give it again when the layout changes (a resize).""",
+    SeesDocs( "Window.customTitleBar|Window.minimize|Window.maximize|Window.restore|Window.maximized" ),
+    [ExampleDoc( """// A bar of 44 pixels, with a close button on its right
+var close = { left: window.innerWidth - 40, top: 7, width: 30, height: 30 };
+window.setTitleBarArea(44, [close]);""" )],
+    IS_Static, IS_Public, IS_Fast,
+    [ParamDoc( "height", "Height of the title bar, from the top of the window", "integer", NO_Default, IS_Obligated ),
+     ParamDoc( "exclude", "Rectangles of the bar that don't drag the window: `{left, top, width, height}`, in pixels of the window", "array", "[]", IS_Optional ) ],
+    NO_Returns
+)
+
+for name, what in [("minimize", "Minimize the window."),
+                   ("maximize", "Maximize the window."),
+                   ("restore", "Restore the window, maximized or minimized, to its size.")]:
+    FunctionDoc( "Window." + name, what,
+        SeesDocs( "Window.minimize|Window.maximize|Window.restore|Window.maximized" ),
+        NO_Examples,
+        IS_Static, IS_Public, IS_Fast,
+        NO_Params,
+        NO_Returns
+    )
+
+FieldDoc( "Window.maximized", "Whether the window is maximized.",
+    SeesDocs( "Window.maximize|Window.restore" ),
+    NO_Examples,
+    IS_Static, IS_Public, IS_Readonly,
+    "boolean",
+    NO_Default
+)
+
+FieldDoc( "Window.customTitleBar", "Whether the application draws the title bar (`<titlebar>custom</titlebar>` in its `<meta>`, Windows only for now).",
+    SeesDocs( "Window.setTitleBarArea" ),
+    NO_Examples,
+    IS_Static, IS_Public, IS_Readonly,
+    "boolean",
+    NO_Default
+)

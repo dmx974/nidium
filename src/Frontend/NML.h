@@ -89,6 +89,16 @@ public:
     {
         return m_Meta.resizable;
     }
+    /* <titlebar>custom</titlebar> : the application draws the title bar */
+    bool getMetaCustomTitleBar() const
+    {
+        return m_Meta.customTitleBar;
+    }
+    /* <backdrop>acrylic</backdrop> (or "mica") : what is behind the transparent pixels */
+    const char *getMetaBackdrop() const
+    {
+        return m_Meta.backdrop[0] ? m_Meta.backdrop : nullptr;
+    }
 
     rapidxml::xml_node<> *getLST() const
     {
@@ -137,6 +147,8 @@ private:
         char *title;
         bool loaded;
         bool resizable;
+        bool customTitleBar;
+        char backdrop[16];
         struct
         {
             int width;

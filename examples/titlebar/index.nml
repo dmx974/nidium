@@ -1,0 +1,145 @@
+<application>
+    <meta>
+        <title>nidium</title>
+        <viewport>960x600</viewport>
+        <identifier>com.nidium.titlebar</identifier>
+        <resizable>true</resizable>
+        <!-- The application draws the title bar, over the blurred desktop -->
+        <titlebar>custom</titlebar>
+        <backdrop>acrylic</backdrop>
+    </meta>
+
+    <assets>
+        <script src="titlebar.js"></script>
+    </assets>
+
+    <nss>
+        app: {
+            flexDirection: "column",
+            backgroundColor: "rgba(14, 16, 26, 0.62)"
+        },
+
+        content: {
+            flexGrow: 1,
+            flexDirection: "row",
+            paddingLeft: 28, paddingRight: 28, paddingTop: 28, paddingBottom: 28,
+            gap: 20
+        },
+
+        side: {
+            width: 220,
+            flexShrink: 0,
+            flexDirection: "column",
+            gap: 6,
+            paddingLeft: 14, paddingRight: 14, paddingTop: 14, paddingBottom: 14,
+            radius: 14,
+            backgroundColor: "rgba(255, 255, 255, 0.05)"
+        },
+
+        item: {
+            height: 36,
+            lineHeight: 36,
+            paddingLeft: 12,
+            fontSize: 14,
+            radius: 9,
+            color: "rgba(255, 255, 255, 0.75)"
+        },
+
+        current: {
+            backgroundColor: "rgba(124, 92, 255, 0.35)",
+            color: "#ffffff"
+        },
+
+        main: {
+            flexGrow: 1,
+            flexDirection: "column",
+            gap: 20
+        },
+
+        heading: {
+            height: 52,
+            lineHeight: 52,
+            fontSize: 38,
+            color: "#ffffff"
+        },
+
+        sub: {
+            height: 24,
+            lineHeight: 24,
+            fontSize: 15,
+            color: "rgba(255, 255, 255, 0.55)"
+        },
+
+        cards: {
+            flexDirection: "row",
+            gap: 16,
+            marginTop: 12
+        },
+
+        card: {
+            flexGrow: 1,
+            height: 150,
+            paddingLeft: 18, paddingRight: 18, paddingTop: 18, paddingBottom: 18,
+            radius: 16,
+            flexDirection: "column",
+            backgroundColor: "rgba(255, 255, 255, 0.07)",
+            borderWidth: 1,
+            borderColor: "rgba(255, 255, 255, 0.10)"
+        },
+
+        value: {
+            height: 50,
+            lineHeight: 50,
+            fontSize: 36,
+            color: "#ffffff"
+        },
+
+        label: {
+            height: 22,
+            lineHeight: 22,
+            fontSize: 13,
+            color: "rgba(255, 255, 255, 0.55)"
+        }
+    </nss>
+
+    <layout>
+        <view id="app" class="app">
+            <windowbar id="bar" title="nidium" />
+            <section class="content">
+                <section class="side">
+                    <span class="item current">Overview</span>
+                    <span class="item">Canvas</span>
+                    <span class="item">WebGL</span>
+                    <span class="item">Audio</span>
+                    <span class="item">Settings</span>
+                </section>
+                <section class="main">
+                    <span class="heading">Custom title bar</span>
+                    <span class="sub">Drawn by the application, with the frame, the snap and the shadow of Windows.</span>
+                    <section class="cards">
+                        <section class="card">
+                            <span id="fps" class="value">Acrylic</span>
+                            <span class="label">backdrop of the window</span>
+                        </section>
+                        <section class="card">
+                            <span id="size" class="value">960×600</span>
+                            <span class="label">size of the window</span>
+                        </section>
+                        <section class="card">
+                            <span class="value">Skia</span>
+                            <span class="label">on OpenGL, RTX 4090</span>
+                        </section>
+                    </section>
+                </section>
+            </section>
+        </view>
+    </layout>
+
+    <script>
+        const size = document.getElementById("size");
+
+        document.getElementById("bar").on("windowsize", (e) => {
+            size.textContent = e.width + "×" + e.height;
+        });
+    </script>
+</application>

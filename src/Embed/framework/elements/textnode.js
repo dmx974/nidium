@@ -52,6 +52,9 @@
 
                 ctx.restore();
 
+                /* The lines changed : the paint asked by nodeValue had the old ones */
+                this.requestPaint();
+
             }, 1);
         }
 

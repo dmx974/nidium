@@ -37,6 +37,11 @@ public:
     void hideWindow() override;
     void showWindow() override;
 
+    void setCustomTitleBar(bool custom) override;
+    bool setWindowBackdrop(const char *backdrop) override;
+    /* The size of the client area, also without the title bar of the system */
+    void setWindowSize(int w, int h) override;
+
 protected:
     void setSystemCursor(CURSOR_TYPE cursor) override;
     int getScrollWheelMultiplier() override
@@ -45,6 +50,8 @@ protected:
     }
     void hitRefresh() override;
     void onDisplayChanged() override;
+    void onNMLLoaded() override;
+    void resizeClientArea(int w, int h);
 
 private:
     /*

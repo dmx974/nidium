@@ -68,6 +68,8 @@ void UIInterface::setGLContextAttribute()
     SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);
     SDL_GL_SetAttribute(SDL_GL_BUFFER_SIZE, 32);
+    /* The transparent pixels show what is behind the window */
+    SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, m_Transparent ? 8 : 0);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
 
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
@@ -93,7 +95,8 @@ bool UIInterface::createWindow(int width, int height)
 #else
         m_Win = SDL_CreateWindow(
             "nidium", width, height,
-            SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+            SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY
+                | (m_Transparent ? SDL_WINDOW_TRANSPARENT : 0));
 #endif
 
         if (m_Win == NULL) {
@@ -186,6 +189,12 @@ void UIInterface::handleEvent(const SDL_Event *event)
         case SDL_EVENT_WINDOW_FOCUS_LOST:
             if (window) {
                 window->windowBlur();
+            }
+            break;
+        case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+            /* Also when the mouse goes to the title bar of the system */
+            if (window) {
+                window->windowMouseLeave();
             }
             break;
         case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
@@ -724,6 +733,49 @@ void UIInterface::setWindowSize(int w, int h)
     this->m_Height = h;
 
     SDL_SetWindowSize(this->m_Win, w, h);
+}
+
+void UIInterface::setTitleBarArea(int height,
+                                  const std::vector<WindowRect> &exclude)
+{
+    m_TitleBarHeight  = height;
+    m_TitleBarExclude = exclude;
+}
+
+bool UIInterface::inTitleBarDragArea(int x, int y) const
+{
+    if (y < 0 || y >= m_TitleBarHeight) {
+        return false;
+    }
+
+    for (const WindowRect &rect : m_TitleBarExclude) {
+        if (x >= rect.x && x < rect.x + rect.width && y >= rect.y
+            && y < rect.y + rect.height) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+void UIInterface::minimizeWindow()
+{
+    SDL_MinimizeWindow(m_Win);
+}
+
+void UIInterface::maximizeWindow()
+{
+    SDL_MaximizeWindow(m_Win);
+}
+
+void UIInterface::restoreWindow()
+{
+    SDL_RestoreWindow(m_Win);
+}
+
+bool UIInterface::isWindowMaximized() const
+{
+    return m_Win && (SDL_GetWindowFlags(m_Win) & SDL_WINDOW_MAXIMIZED);
 }
 
 void UIInterface::setWindowResizable(bool resizable)

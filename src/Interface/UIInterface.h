@@ -259,6 +259,45 @@ public:
     */
     void windowResized(int w, int h);
 
+    /*
+        A title bar drawn by the application (<titlebar>custom</titlebar>).
+        The window keeps its frame and the behaviors of the system (shadow,
+        snap, double click, menu) : setTitleBarArea() gives the part of the
+        window that drags it, in pixels of the window, without the rectangles
+        of |exclude| (the buttons of the application).
+    */
+    struct WindowRect
+    {
+        int x, y, width, height;
+    };
+    virtual void setCustomTitleBar(bool custom)
+    {
+    }
+    bool hasCustomTitleBar() const
+    {
+        return m_CustomTitleBar;
+    }
+    void setTitleBarArea(int height, const std::vector<WindowRect> &exclude);
+    bool inTitleBarDragArea(int x, int y) const;
+
+    /*
+        What the transparent pixels of the window show (<backdrop>) : "acrylic"
+        or "mica", the blurred desktop. False if the system can't.
+    */
+    virtual bool setWindowBackdrop(const char *backdrop)
+    {
+        return false;
+    }
+    bool isWindowTransparent() const
+    {
+        return m_Transparent;
+    }
+
+    virtual void minimizeWindow();
+    virtual void maximizeWindow();
+    virtual void restoreWindow();
+    virtual bool isWindowMaximized() const;
+
     virtual void
     setTitleBarRGBAColor(uint8_t r, uint8_t g, uint8_t b, uint8_t a){};
     virtual void setWindowControlsOffset(double x, double y){};
@@ -428,6 +467,11 @@ protected:
     bool m_IsOffscreen;
     bool m_ReadPixelInBuffer;
     bool m_Hidden;
+    /* The window has an alpha channel (a backdrop) : set before it's created */
+    bool m_Transparent    = false;
+    bool m_CustomTitleBar = false;
+    int m_TitleBarHeight  = 0;
+    std::vector<WindowRect> m_TitleBarExclude;
 
     /* Events, then a frame if needed. |frameTime| : 0 if it's not known */
     void tick(uint64_t frameTime);

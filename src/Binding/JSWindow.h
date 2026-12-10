@@ -50,6 +50,7 @@ public:
     void assetReady(const Frontend::NMLTag &tag);
     void windowFocus();
     void windowBlur();
+    void windowMouseLeave();
     void resized(int width, int height);
     void mouseWheel(int xrel, int yrel, int x, int y);
     void mouseMove(int x, int y, int xrel, int yrel);
@@ -106,8 +107,14 @@ protected:
     NIDIUM_DECL_JSCALL(openURL);
     NIDIUM_DECL_JSCALL(exec);
     NIDIUM_DECL_JSCALL(alert);
+    NIDIUM_DECL_JSCALL(minimize);
+    NIDIUM_DECL_JSCALL(maximize);
+    NIDIUM_DECL_JSCALL(restore);
+    NIDIUM_DECL_JSCALL(setTitleBarArea);
 
     NIDIUM_DECL_JSGETTER(devicePixelRatio);
+    NIDIUM_DECL_JSGETTER(maximized);
+    NIDIUM_DECL_JSGETTER(customTitleBar);
 
     NIDIUM_DECL_JSGETTERSETTER(left);
     NIDIUM_DECL_JSGETTERSETTER(top);

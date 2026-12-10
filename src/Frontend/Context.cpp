@@ -873,7 +873,9 @@ bool Context::frame(bool draw)
                 canvas->clipIRect(*area);
             }
 
-            canvas->clear(SK_ColorWHITE);
+            /* A window with a backdrop shows it where nothing is drawn */
+            canvas->clear(m_UI->isWindowTransparent() ? SK_ColorTRANSPARENT
+                                                      : SK_ColorWHITE);
 
             for (size_t i = 0; i < compList.size(); i++) {
                 const ComposeContext &com = compList[i];
