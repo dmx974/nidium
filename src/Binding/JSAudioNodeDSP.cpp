@@ -19,7 +19,8 @@ namespace Binding {
 
 static const char *kTypes[] = { "eq",      "filter",     "svf",       "biquad",   "ladder",
                                 "compressor", "limiter", "chorus",    "flanger",  "ensemble",
-                                "phaser",  "fdn-reverb", "convolver", "analyser", nullptr };
+                                "phaser",  "fdn-reverb", "convolver", "analyser", "stereo-delay",
+                                "tape-delay", "saturator", "bitcrusher", nullptr };
 
 bool JSAudioNodeDSP::IsType(const char *type)
 {
@@ -65,11 +66,7 @@ bool JSAudioNodeDSP::value(JSContext *cx, int param, JS::HandleValue v, float *o
         JS::RootedString str(cx, v.toString());
         JSAutoByteString cstr(cx, str);
         const char *pname = this->dsp()->getParam(param).name;
-        size_t len        = strlen(pname);
-        int type          = -1;
-        if (len >= 4 && strcmp(pname + len - 4, "type") == 0) {
-            type = DSP::FilterTypeFromName(cstr.ptr());
-        }
+        int type          = this->dsp()->valueFromName(param, cstr.ptr());
         if (type < 0) {
             JS_ReportErrorUTF8(cx, "Invalid value \"%s\" for %s", cstr.ptr(), pname);
             return false;

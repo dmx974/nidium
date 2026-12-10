@@ -340,6 +340,137 @@ private:
 };
 // }}}
 
+// {{{ Effects
+/*
+    "stereo-delay" : a stereo delay. pingpong (0 to 1) sends what each side repeats
+    to the other one (1 : the repeats alternate, the input summed in the
+    left line). The repeats go through a low cut and a high cut (lowcut,
+    tone). A change of time glides (smoothing of 50 ms) : a pitch bend, as
+    a tape would.
+*/
+class DSPDelay : public AudioNodeDSP
+{
+public:
+    DSPDelay(int in, int out, Audio *audio);
+    ~DSPDelay();
+
+protected:
+    void render(int offset, int count) override;
+    void paramChanged(int idx) override;
+
+private:
+    int m_Channels;
+    int m_PTime, m_PFeedback, m_PPingPong, m_PTone, m_PLowCut, m_PMix;
+    float *m_Line[2];
+    int m_LineSize;
+    int m_Pos = 0;
+    bool m_Dirty = true;
+    float m_LpA = 0, m_HpA = 0;
+    float m_Lp[2] = { 0, 0 }, m_Hp[2] = { 0, 0 };
+};
+
+/*
+    "tape-delay" : a delay whose time moves like a tape : wow (slow, ±2.5 ms
+    at 1) and flutter (fast, ±0.2 ms at 1), with a saturation (drive), a
+    low cut and a high cut (tone) in the loop : the repeats darken and
+    stay bounded, even with feedback over 1.
+*/
+class DSPTapeDelay : public AudioNodeDSP
+{
+public:
+    DSPTapeDelay(int in, int out, Audio *audio);
+    ~DSPTapeDelay();
+
+protected:
+    void render(int offset, int count) override;
+    void paramChanged(int idx) override;
+
+private:
+    int m_Channels;
+    int m_PTime, m_PFeedback, m_PWow, m_PFlutter, m_PDrive, m_PTone, m_PLowCut, m_PSpread,
+        m_PMix;
+    float *m_Line[NIDIUM_DSP_MAX_CHANNELS];
+    int m_LineSize;
+    int m_Pos = 0;
+    bool m_Dirty = true;
+    float m_LpA = 0, m_HpA = 0;
+    float m_Lp[NIDIUM_DSP_MAX_CHANNELS], m_Hp[NIDIUM_DSP_MAX_CHANNELS];
+    float m_Fb[NIDIUM_DSP_MAX_CHANNELS];
+    double m_WowPhase = 0, m_FlutterPhase = 0;
+    /* The random part of the wow : a slow walk */
+    float m_Drift = 0, m_DriftTarget = 0;
+    uint32_t m_Seed = 0x12345678;
+};
+
+/*
+    "saturator" : a waveshaper run at 1, 2, 4 or 8 times the sample rate
+    (oversample, 4 by default) : the harmonics over the Nyquist frequency are
+    filtered before they fold back. Shapes : "soft" (tanh), "tube"
+    (asymmetric : even harmonics), "tape" (atan), "hard" (clip), "fold"
+    (sine folder). bias adds even harmonics to any shape (a DC blocker
+    follows). The mix is done at the high rate, so dry and wet are aligned :
+    the node delays everything by the "latency" meter (samples, 31 at 2x).
+*/
+class DSPSaturator : public AudioNodeDSP
+{
+public:
+    DSPSaturator(int in, int out, Audio *audio);
+    ~DSPSaturator();
+
+    int valueFromName(int param, const char *name) const override;
+
+    /* A half-band FIR stage : 2x up or down */
+    struct HalfBand
+    {
+        const float *coefs = nullptr; /* the odd taps, (taps + 1) / 2 of them */
+        int half           = 0;       /* number of odd taps */
+        int center         = 0;       /* delay of the center tap */
+        float *hist        = nullptr; /* history, twice its size (no wrap) */
+        int histSize       = 0;
+        int pos            = 0;
+    };
+
+protected:
+    void render(int offset, int count) override;
+
+private:
+    int m_Channels;
+    int m_PDrive, m_PShape, m_PBias, m_POutput, m_PMix, m_POversample;
+    int m_MLatency;
+    int m_Factor = 0;
+    static const int kMaxStages = 3;
+    /* [channel][stage] : up then down */
+    HalfBand m_Up[NIDIUM_DSP_MAX_CHANNELS][kMaxStages];
+    HalfBand m_Down[NIDIUM_DSP_MAX_CHANNELS][kMaxStages];
+    float m_Dc[NIDIUM_DSP_MAX_CHANNELS][2];
+    std::vector<float> m_Coefs[kMaxStages];
+    float *m_Work = nullptr;
+    float *m_Work2 = nullptr;
+    void setFactor(int factor);
+};
+
+/*
+    "bitcrusher" : the samples quantized to |bits| (fractions accepted), held
+    at |rate| Hz (no filter : the aliasing is the point), with an optional
+    TPDF dither.
+*/
+class DSPBitcrusher : public AudioNodeDSP
+{
+public:
+    DSPBitcrusher(int in, int out, Audio *audio);
+
+protected:
+    void render(int offset, int count) override;
+
+private:
+    int m_Channels;
+    int m_PBits, m_PRate, m_PDither, m_PMix;
+    double m_Phase = 1;
+    float m_Held[NIDIUM_DSP_MAX_CHANNELS];
+    uint32_t m_Seed = 0x9E3779B9;
+};
+// }}}
+
 } // namespace AV
 } // namespace Nidium
 

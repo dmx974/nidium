@@ -319,6 +319,7 @@ if(NIDIUM_AUDIO)
         AV/dsp/FilterNodes.cpp
         AV/dsp/Modulation.cpp
         AV/dsp/Reverb.cpp
+        AV/dsp/Effects.cpp
         AV/MIDI.cpp
 
         Binding/JSAudio.cpp

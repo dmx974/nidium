@@ -138,6 +138,12 @@ public:
 
     bool process() override;
 
+    /*
+        The value of a parameter given by a name ("lowpass" for a filter
+        type, "tube" for the shape of a saturator), -1 if it has no such name.
+    */
+    virtual int valueFromName(int param, const char *name) const;
+
 protected:
     AudioNodeDSP(const char *type, int inCount, int outCount, Audio *audio);
 

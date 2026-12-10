@@ -115,6 +115,20 @@ function dspGainAt(h, freq) {
     return 10 * Math.log10(re * re + im * im);
 }
 
+/* Level of |freq| in |x| (from |from|, 16384 samples), dB of the amplitude : Blackman-Harris window */
+function dspLevelAt(x, freq, from) {
+    var n = 16384, re = 0, im = 0, sw = 0, w = 2 * Math.PI * freq / dspCtx.sampleRate;
+    for (var i = 0; i < n; i++) {
+        var t = 2 * Math.PI * i / (n - 1);
+        var win = 0.35875 - 0.48829 * Math.cos(t) + 0.14128 * Math.cos(2 * t) - 0.01168 * Math.cos(3 * t);
+        var v = x[from + i] * win;
+        re += v * Math.cos(w * i);
+        im -= v * Math.sin(w * i);
+        sw += win;
+    }
+    return 20 * Math.log10(2 * Math.sqrt(re * re + im * im) / sw + 1e-20);
+}
+
 function dspPeak(a, from) {
     var p = 0;
     for (var i = from || 0; i < a.length; i++) p = Math.max(p, Math.abs(a[i]));
@@ -135,7 +149,7 @@ function dspImpulseResponse(input, output, len) {
 Tests.register("DSP createNode : every type, its parameters", function() {
     var ctx = dspSetup();
     ["eq", "filter", "ladder", "compressor", "limiter", "chorus", "flanger", "ensemble",
-     "phaser", "convolver", "analyser"].forEach(function(type) {
+     "phaser", "convolver", "analyser", "stereo-delay", "tape-delay", "saturator", "bitcrusher"].forEach(function(type) {
         var node = ctx.createNode(type, 2, 2);
         Assert(node instanceof AudioNodeDSP, type);
         Assert.equal(node.type, type);
@@ -161,7 +175,8 @@ Tests.register("DSP createNode : every type, its parameters", function() {
 });
 
 /* Bypassed, or at mix 0 : the input, exactly */
-["eq", "filter", "ladder", "compressor", "chorus", "flanger", "phaser", "fdn-reverb"].forEach(function(type) {
+["eq", "filter", "ladder", "compressor", "chorus", "flanger", "phaser", "fdn-reverb",
+ "stereo-delay", "tape-delay", "saturator", "bitcrusher"].forEach(function(type) {
     Tests.registerAsync("DSP null test : " + type, function(next) {
         dspSetup();
         var node = dspCtx.createNode(type, 2, 2);
@@ -178,7 +193,7 @@ Tests.register("DSP createNode : every type, its parameters", function() {
     }, 5000);
 });
 
-["chorus", "flanger", "phaser", "fdn-reverb", "filter"].forEach(function(type) {
+["chorus", "flanger", "phaser", "fdn-reverb", "filter", "stereo-delay", "tape-delay", "bitcrusher"].forEach(function(type) {
     Tests.registerAsync("DSP mix 0 : " + type, function(next) {
         dspSetup();
         var node = dspCtx.createNode(type, 2, 2);
@@ -394,5 +409,131 @@ Tests.registerAsync("DSP automation : a linear ramp", function(next) {
     }, function(eq) {
         var t = dspCtx.currentTime + 0.1;
         eq.rampTo("output", dbLow, t + 0.05, t);
+    });
+}, 5000);
+
+Tests.registerAsync("DSP stereo-delay : echoes, ping-pong", function(next) {
+    dspSetup();
+    var d = dspCtx.createNode("stereo-delay", 2, 2);
+    var sr = dspCtx.sampleRate;
+    var T = Math.round(0.05 * sr);
+    dspRun(dspSignal("impulse"), d, Math.ceil(3.5 * T / 512) + 2, function(input, output) {
+        var start = input.l.indexOf(1);
+        /* The first echo on the left, exactly, nothing on the right */
+        dspClose(output.l[start + T], 1, 1e-5, "First echo, left");
+        dspClose(output.r[start + T], 0, 1e-5, "First echo, right");
+        /* The second one on the right, through the loop filters */
+        var r2 = dspPeak(output.r.slice(start + 2 * T - 2, start + 2 * T + 8));
+        dspClose(r2, 0.5, 0.06, "Second echo, right");
+        dspClose(dspPeak(output.l.slice(start + 2 * T - 2, start + 2 * T + 8)), 0, 1e-4, "Second echo, left");
+        Assert(dspPeak(output.l.slice(start + 3 * T - 2, start + 3 * T + 8)) > 0.15, "Third echo, left");
+        next();
+    }, function(d) {
+        d.set({ time: 50, feedback: 0.5, pingpong: 1, mix: 1, tone: 20000, lowcut: 10 });
+    });
+}, 5000);
+
+Tests.registerAsync("DSP tape-delay : bounded with feedback over 1", function(next) {
+    dspSetup();
+    var d = dspCtx.createNode("tape-delay", 2, 2);
+    dspRun(dspSignal("noise", 0, 0.5), d, 200, function(input, output) {
+        var peak = dspPeak(output.l), late = dspPeak(output.l, output.l.length - 4096);
+        Assert(peak < 1.5, "Peak : " + peak.toFixed(3));
+        Assert(late > 0.05, "Still repeating : " + late.toFixed(3));
+        for (var i = 0; i < output.l.length; i++) {
+            if (!isFinite(output.l[i])) throw new Error("Not finite at " + i);
+        }
+        next();
+    }, function(d) {
+        d.set({ time: 80, feedback: 1.2, drive: 0.5, wow: 1, flutter: 1, mix: 0.5 });
+    });
+}, 8000);
+
+/* The 7th harmonic of a 5 kHz sine folds back : at 13 kHz with 48 kHz, 9.1 kHz with 44.1 */
+function dspAliasRun(factor, done) {
+    dspSetup();
+    var s = dspCtx.createNode("saturator", 2, 2);
+    var sr = dspCtx.sampleRate;
+    dspRun(dspSignal("sine", 5000, 0.5), s, Math.ceil(20000 / dspCtx.bufferSize) + 2, function(input, output) {
+        var from = output.l.length - 16384 - 16;
+        done(dspLevelAt(output.l, 5000, from), dspLevelAt(output.l, Math.abs(sr - 35000), from));
+    }, function(s) {
+        s.set({ shape: "soft", drive: 12, oversample: factor });
+    });
+}
+
+Tests.registerAsync("DSP saturator : oversampling removes the aliasing", function(next) {
+    dspAliasRun(1, function(f1, a1) {
+        dspAliasRun(4, function(f4, a4) {
+            dspAliasRun(8, function(f8, a8) {
+                Assert(a1 - f1 > -60, "Aliasing without oversampling : " + (a1 - f1).toFixed(1) + " dB");
+                Assert(a4 - f4 < -85, "Aliasing at 4x : " + (a4 - f4).toFixed(1) + " dB");
+                Assert(a8 - f8 < -85, "Aliasing at 8x : " + (a8 - f8).toFixed(1) + " dB");
+                dspClose(f4, f1, 0.5, "The fundamental at 4x");
+                next();
+            });
+        });
+    });
+}, 15000);
+
+Tests.registerAsync("DSP saturator : latency, dry aligned", function(next) {
+    dspSetup();
+    var s = dspCtx.createNode("saturator", 2, 2);
+    dspRun(dspSignal("sine", 1000, 0.5), s, 20, function(input, output) {
+        var lat = s.meter("latency");
+        Assert.equal(lat, 31, "Latency at 2x");
+        var diff = 0;
+        for (var i = 4096; i < output.l.length; i++) {
+            diff = Math.max(diff, Math.abs(output.l[i] - input.l[i - lat]));
+        }
+        Assert(diff < 1e-3, "Mix 0 : the input " + lat + " samples later, off by " + diff);
+        next();
+    }, function(s) {
+        s.set({ oversample: 2, mix: 0, drive: 24 });
+    });
+}, 5000);
+
+Tests.registerAsync("DSP saturator : tube and bias, even harmonics, no DC", function(next) {
+    dspSetup();
+    var s = dspCtx.createNode("saturator", 2, 2);
+    dspRun(dspSignal("sine", 1000, 0.5), s, 50, function(input, output) {
+        var from = output.l.length - 16384 - 16;
+        var f = dspLevelAt(output.l, 1000, from), h2 = dspLevelAt(output.l, 2000, from);
+        Assert(h2 - f > -40, "Second harmonic : " + (h2 - f).toFixed(1) + " dB");
+        var mean = 0;
+        for (var i = from; i < from + 16384; i++) mean += output.l[i];
+        mean /= 16384;
+        Assert(Math.abs(mean) < 0.01, "DC : " + mean);
+        var threw = false;
+        try { s.set("shape", "nothing"); } catch (e) { threw = true; }
+        Assert(threw, "An unknown shape");
+        next();
+    }, function(s) {
+        s.set({ shape: "tube", drive: 12, bias: 0.3 });
+    });
+}, 5000);
+
+Tests.registerAsync("DSP bitcrusher : levels and hold", function(next) {
+    dspSetup();
+    var b = dspCtx.createNode("bitcrusher", 2, 2);
+    var sr = dspCtx.sampleRate;
+    dspRun(dspSignal("noise", 0, 0.9), b, 10, function(input, output) {
+        var runs = 0, len = 1, off = 0;
+        for (var i = 1000; i < output.l.length; i++) {
+            var q = output.l[i] / 0.125;
+            off = Math.max(off, Math.abs(q - Math.round(q)));
+            if (output.l[i] == output.l[i - 1]) {
+                len++;
+            } else {
+                /* Two holds can give the same step : a multiple of 4 */
+                if (len % 4 != 0 && i - len > 1000) runs++;
+                len = 1;
+            }
+        }
+        Assert(off < 1e-5, "Not on the 4 bit steps : " + off);
+        Assert.equal(runs, 0, "Holds that aren't 4 samples");
+        next();
+    }, function(b) {
+        b.set({ bits: 4, rate: sr / 4 });
     });
 }, 5000);

@@ -237,6 +237,16 @@ bool AudioNodeDSP::process()
     return true;
 }
 
+int AudioNodeDSP::valueFromName(int param, const char *name) const
+{
+    const char *pname = m_Params[param].name;
+    size_t len        = strlen(pname);
+    if (len >= 4 && strcmp(pname + len - 4, "type") == 0) {
+        return DSP::FilterTypeFromName(name);
+    }
+    return -1;
+}
+
 AudioNodeDSP *AudioNodeDSP::Create(const char *type, int in, int out, Audio *audio)
 {
     if (strcmp(type, "eq") == 0) {
@@ -264,6 +274,14 @@ AudioNodeDSP *AudioNodeDSP::Create(const char *type, int in, int out, Audio *aud
         return new DSPConvolver(in, out, audio);
     } else if (strcmp(type, "analyser") == 0) {
         return new DSPAnalyser(in, out, audio);
+    } else if (strcmp(type, "stereo-delay") == 0) {
+        return new DSPDelay(in, out, audio);
+    } else if (strcmp(type, "tape-delay") == 0) {
+        return new DSPTapeDelay(in, out, audio);
+    } else if (strcmp(type, "saturator") == 0) {
+        return new DSPSaturator(in, out, audio);
+    } else if (strcmp(type, "bitcrusher") == 0) {
+        return new DSPBitcrusher(in, out, audio);
     }
     return nullptr;
 }

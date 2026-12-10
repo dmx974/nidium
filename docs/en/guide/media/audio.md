@@ -90,6 +90,10 @@ console.log(comp.meter("reduction"));                  // dB, measured by the au
 | `fdn-reverb` | 1 or 2, 2 | `decay` (RT60, s), `size` (0 to 1), `damping` (Hz), `predelay` (ms), `diffusion`, `modulation`, `width`, `mix` | |
 | `convolver` | n, n or 1, 2 | `mix`, `gain` (dB); the impulse: `setImpulse()` | |
 | `analyser` | n, n | | `peak`, `rms`, `peakL`, `peakR` (dBFS), `lufsM`, `lufsS`, `lufsI`, `correlation` |
+| `stereo-delay` | 1 or 2, same | `time` (ms, up to 4000), `feedback`, `pingpong` (0 to 1), `tone` (Hz), `lowcut` (Hz), `mix` | |
+| `tape-delay` | n, n | `time` (ms, up to 2000), `feedback` (up to 1.2), `wow`, `flutter`, `drive`, `tone`, `lowcut` (Hz), `spread`, `mix` | |
+| `saturator` | n, n | `drive` (dB), `shape`, `bias`, `output` (dB), `mix`, `oversample` (1, 2, 4, 8) | `latency` |
+| `bitcrusher` | n, n | `bits` (1 to 24, fractions too), `rate` (Hz), `dither` (0 to 1), `mix` | |
 
 Filter types (`type`, `bN.type`): `"lowpass"`, `"highpass"`, `"bandpass"`, `"notch"`, `"peak"`, `"allpass"`, `"bell"`,
 `"lowshelf"`, `"highshelf"` (or their number, 0 to 8). The filters are the state variable filter of Andrew Simper
@@ -98,6 +102,23 @@ Filter types (`type`, `bN.type`): `"lowpass"`, `"highpass"`, `"bandpass"`, `"not
 Every node also has the parameter `bypass` (1: its input goes through untouched) and the meter `cpu`, the time it
 takes per block in microseconds. `node.params()` lists the parameters (`name`, `min`, `max`, `default`, `value`),
 `node.meters` gives all the meters at once.
+
+`stereo-delay` with `pingpong` at 1 sends the input, summed, to the left and each repeat to the other side; the
+repeats go through `lowcut` and `tone` (one pole filters) in the loop, and a change of `time` glides (50 ms), as a
+tape would. (`"delay"` is the older delay node, without these.) `tape-delay` moves its time like a tape: `wow` (a
+slow drift, ±2.5 ms at 1) and `flutter` (6.5 Hz, ±0.2 ms at 1), with a saturation in the loop (`drive`): the
+repeats darken and stay bounded, even with `feedback` over 1.
+
+`saturator` shapes (`shape`): `"soft"` (tanh), `"tube"` (asymmetric: even harmonics), `"tape"` (atan), `"hard"`
+(clip), `"fold"` (sine folder); `bias` adds even harmonics to any of them, and a DC blocker removes what it leaves.
+It runs at `oversample` times the sample rate (4 by default) with half-band filters of about 80 dB, so the
+harmonics over the Nyquist frequency don't fold back: a 5 kHz sine at +12 dB of `"soft"` gives an alias of its 7th
+harmonic at -43 dB under the fundamental without oversampling, under -135 dB with it. The dry signal is mixed at
+the high rate, so `mix` doesn't comb filter, and everything is late by the `latency` meter (samples): 31 at 2x,
+36.5 at 4x, 39.25 at 8x, 0 at 1x. The graph doesn't compensate it: delay the parallel paths by as much.
+
+`bitcrusher` holds a sample at `rate` Hz (no filter: the aliasing is the sound) quantized to `bits`, with a
+triangular dither of `dither` steps.
 
 A compressor or a limiter created with twice as many inputs as outputs reads its level on the second half
 (`sidechain`: 1 by default then, 0 to use the signal itself). Its detector follows the loudest channel, so the
@@ -166,6 +187,9 @@ Measured per node at 44.1 kHz and 512 samples (11.6 ms per block), stereo, on on
 | `chorus` (2 voices) | 41 | 0.35 |
 | `ensemble` | 69 | 0.6 |
 | `convolver` (3 s stereo) | 224 | 1.9 |
+
+At 48 kHz and 512 samples (10.7 ms): `bitcrusher` 5 µs, `stereo-delay` 11, `tape-delay` 31, `saturator` 4 (1x),
+22 (2x), 44 (4x), 88 (8x).
 
 `dsp.cpuLoad` is the time the whole graph takes per block over the duration of a block (averaged), `dsp.cpuPeak`
 its peak.
