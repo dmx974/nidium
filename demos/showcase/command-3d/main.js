@@ -6,9 +6,9 @@
 
 const STATIONS = [
     { id: "earth", name: "ORBITAL", sub: "EARTH // SAT-NET", center: [0, 0, 0], dist: 36, min: 17, max: 70, yaw: -0.62, pitch: 0.2, range: 7, fall: 55 },
-    { id: "terrain", name: "TACTICAL", sub: "SECTOR KILO-7", center: [84, -4, -30], dist: 64, min: 24, max: 95, yaw: -0.5, pitch: 0.6, range: 9, fall: 60 },
-    { id: "graph", name: "NETWORK", sub: "MESH TOPOLOGY", center: [-84, 2, -30], dist: 52, min: 22, max: 90, yaw: 0.4, pitch: 0.18, range: 12, fall: 70 },
-    { id: "bridge", name: "BRIDGE", sub: "ALL STATIONS", center: [0, -2, -22], dist: 185, min: 120, max: 240, yaw: 0, pitch: 0.34, range: 90, fall: 200 }
+    { id: "terrain", name: "TACTICAL", sub: "SECTOR KILO-7", center: [64, -9, -26], at: [64, -4, -26], dist: 64, min: 24, max: 95, yaw: -0.5, pitch: 0.6, range: 9, fall: 60 },
+    { id: "graph", name: "NETWORK", sub: "MESH TOPOLOGY", center: [-64, 0, -26], at: [-64, 2, -26], dist: 52, min: 22, max: 90, yaw: 0.4, pitch: 0.18, range: 12, fall: 70 },
+    { id: "bridge", name: "BRIDGE", sub: "ALL STATIONS", center: [0, -6, -14], dist: 158, min: 110, max: 220, yaw: 0, pitch: 0.42, range: 80, fall: 200 }
 ];
 
 window.addEventListener("ready", () => {
@@ -25,8 +25,10 @@ window.addEventListener("ready", () => {
     const cam = new Camera();
     const post = new Post(gl);
     const space = new Space(gl);
+    space.buildDeck(STATIONS);
     const earth = new Earth(gl, STATIONS[0].center, 10);
-    const terrain = new Terrain(gl, STATIONS[1].center);
+    const terrain = new Terrain(gl, STATIONS[1].at);
+    const graph = new Graph(gl, STATIONS[2].at);
     const frame = { cam, time: 0, dt: 0, res: [W, H] };
 
     function resize() {
@@ -60,9 +62,14 @@ window.addEventListener("ready", () => {
     Helios.flyTo = flyTo;
     Helios.station = () => view.station.id;
 
+    const room = { cam, post, earth, terrain, graph, view, stations: STATIONS, flyTo, time: 0, fps: 0 };
+    const deck = new Deck(root, room);
+    Helios.room = room;
+
     let drag = null;
     root.addEventListener("mousedown", (e) => { drag = { x: e.x, y: e.y, moved: 0 }; });
     root.addEventListener("mousemove", (e) => {
+        if (!drag) deck.onMove(e.x, e.y);
         if (!drag || view.flight) return;
         const dx = e.x - drag.x, dy = e.y - drag.y;
         drag.x = e.x;
@@ -72,7 +79,10 @@ window.addEventListener("ready", () => {
         goal.pitch = clamp(goal.pitch + dy * 0.005, -0.2, 1.35);
         view.idle = 0;
     });
-    root.addEventListener("mouseup", () => { drag = null; });
+    root.addEventListener("mouseup", (e) => {
+        if (drag && drag.moved < 5) deck.onClick(e.x, e.y);
+        drag = null;
+    });
     window.addEventListener("wheel", (e) => {
         if (view.flight) return;
         const s = view.station;
@@ -85,11 +95,27 @@ window.addEventListener("ready", () => {
         if (k >= 49 && k <= 52) flyTo(STATIONS[k - 49].id);
     });
 
-    let frames = 0, fpsStart = 0, last = 0, fps = 0;
+    let frames = 0, fpsStart = 0, last = 0, fps = 0, count = 0;
     const t0 = Date.now();
     // --station=terrain starts on a station
     const arg = (name) => { const a = process.argv.find((s) => s.startsWith("--" + name + "=")); return a ? a.slice(name.length + 3) : ""; };
     if (arg("station")) setTimeout(() => flyTo(arg("station")), 300);
+    // --selftest: clicks through the room with simulated mouse events and prints what the bus says
+    if (process.argv.indexOf("--selftest") != -1) {
+        Helios.on("*", (e) => { if (e.type != "hover" && e.type != "link:open") console.log("[helios] event " + e.type + " " + JSON.stringify(e)); });
+        const click = (x, y) => { window.simulateMouse("move", x, y); window.simulateMouse("down", x, y, 0); window.simulateMouse("up", x, y, 0); };
+        const onObject = (kind) => {
+            const o = deck.targets(view.station.id).find((q) => q.kind == kind && cam.project(q.pos));
+            const p = o && cam.project(o.pos);
+            if (p) click(Math.round(p[0]), Math.round(p[1]));
+            console.log("[helios] selftest click on " + kind + " " + (o ? o.name + " at " + Math.round(p[0]) + "," + Math.round(p[1]) : "none"));
+        };
+        const steps = [[1500, () => onObject("satellite")], [3000, () => click(deck.bar.buttons[2].x + 40, deck.bar.buttons[2].y + 20)],
+            [7000, () => onObject("cluster")], [9000, () => click(deck.bar.buttons[1].x + 40, deck.bar.buttons[1].y + 20)],
+            [13000, () => onObject("unit")], [14500, () => click(deck.bar.buttons[3].x + 40, deck.bar.buttons[3].y + 20)],
+            [18500, () => onObject("station")], [23000, () => console.log("[helios] selftest done on " + view.station.id)]];
+        for (const s of steps) setTimeout(s[1], s[0]);
+    }
 
     function loop() {
         requestAnimationFrame(loop);
@@ -99,6 +125,7 @@ window.addEventListener("ready", () => {
         frames++;
         if (t - fpsStart >= 1) {
             fps = Math.round(frames / (t - fpsStart));
+            room.fps = fps;
             console.log("[helios] fps " + fps);
             frames = 0;
             fpsStart = t;
@@ -144,6 +171,7 @@ window.addEventListener("ready", () => {
             cam.fov = 42 * Math.PI / 180;
         }
         cam.update();
+        room.time = t;
         const focusStation = fl ? fl.to : view.station;
         const fk = 1 - Math.exp(-dt * 5);
         post.focus += (V3.dist(cam.eye, cam.target) - post.focus) * fk;
@@ -152,25 +180,34 @@ window.addEventListener("ready", () => {
 
         frame.time = t;
         frame.dt = dt;
+        // A station that is out of the picture isn't drawn, and its GPU passes (fog of war, forces) run 6 times slower
+        const see = { earth: cam.sees(earth.center, 30), terrain: cam.sees(terrain.center, 34), graph: cam.sees(graph.center, 30) };
+        const slow = ++count % 6 == 0;
         earth.update(t, dt);
         terrain.update(t, dt);
-        terrain.prepare(frame);
+        if (see.terrain || slow) terrain.prepare(frame);
+        graph.update(t, dt);
+        if (see.graph || slow) graph.step(1 / 60);
 
         post.begin();
         space.draw(frame);
-        earth.drawOpaque(frame);
-        terrain.drawOpaque(frame);
+        if (see.earth) earth.drawOpaque(frame);
+        if (see.terrain) terrain.drawOpaque(frame);
 
         gl.enable(gl.DEPTH_TEST);
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE, gl.ONE);
         gl.depthMask(false);
-        earth.drawGlow(frame);
-        terrain.drawGlow(frame);
+        space.drawDeck(frame);
+        if (see.earth) earth.drawGlow(frame);
+        if (see.terrain) terrain.drawGlow(frame);
+        if (see.graph) graph.drawGlow(frame);
         gl.depthMask(true);
         gl.disable(gl.BLEND);
 
+        post.flash = Math.max(0, post.flash - dt * 1.6);
         post.end(cam, t);
+        deck.update(t, dt);
     }
     Helios.emit("boot", {});
     requestAnimationFrame(loop);

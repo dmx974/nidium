@@ -131,6 +131,15 @@ class Camera {
         const y = (m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13]) / w;
         return [(x * 0.5 + 0.5) * this.w, (0.5 - y * 0.5) * this.h, w];
     }
+    // Can a sphere be in the picture
+    sees(c, radius) {
+        const m = this.viewProj;
+        const w = m[3] * c[0] + m[7] * c[1] + m[11] * c[2] + m[15];
+        if (w < -radius) return false;
+        if (w < radius) return true;
+        const x = (m[0] * c[0] + m[4] * c[1] + m[8] * c[2] + m[12]) / w, y = (m[1] * c[0] + m[5] * c[1] + m[9] * c[2] + m[13]) / w;
+        return Math.abs(x) < 1 + radius * this.proj[0] / w && Math.abs(y) < 1 + radius * this.proj[5] / w;
+    }
     // The ray of a pixel of the window: [origin, direction]
     ray(x, y) {
         const k = Math.tan(this.fov / 2);

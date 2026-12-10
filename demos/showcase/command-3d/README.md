@@ -1,0 +1,73 @@
+# HELIOS COMMAND // 3D command center
+
+Three stations floating in the same space, a camera that flies from one to the other, and the nidium UI in and
+around the scene. Full window (1600x900, resizable).
+
+```
+bin\nidium.exe demos\showcase\command-3d\index.nml
+bin\nidium.exe demos\showcase\command-3d\index.nml --station=terrain     (earth, terrain, graph, bridge)
+bin\nidium.exe demos\showcase\command-3d\index.nml --selftest            (clicks through the room, prints the events)
+```
+
+Drag to orbit, wheel to zoom, click an object to select it, click a station of the bar (or keys 1 to 4) to fly.
+
+## The stations
+
+- **01 ORBITAL** (`earth.js`, `geo.js`): the Earth. The land is rasterized at startup from coast outlines written
+  by hand (2048x1024: land, city lights, shelf); the shader breaks the coasts with noise, adds biomes, drifting
+  clouds, the sun on the ocean, the lights of 66 cities and 15 000 towns on the night side, and a holographic layer
+  (coasts, graticule). The atmosphere is single scattering marched in a fragment shader. 34 satellites on three
+  shells: their trails are ribbons computed in the vertex shader from the orbit and the time. 38 great-circle arcs
+  of data between hubs, each with its life: the head grows, packets flow, the tail erases.
+- **02 TACTICAL** (`terrain.js`): a region as a physical model (a height field in a float texture, displaced in the
+  vertex shader, cut by a skirt). **Line of sight and fog of war run on the GPU**: a pass marches from each unit
+  to each texel of the fog texture over the height field, so a ridge really hides what is behind it. Rovers with a
+  cone, drones that see all around, a radar that sweeps; hostile contacts only show while a unit sees them. 140
+  hexagonal columns of glass whose height is a live value.
+- **03 NETWORK** (`graph.js`): 4096 nodes and 4700 links, **laid out by forces on the GPU**. Positions and
+  velocities are 64x64 float textures; a step sums the repulsion of all the pairs in a fragment shader (16.7
+  million per step), adds the springs (each link drawn as two points blended into an accumulation texture), and
+  integrates. Nodes and links only carry the coordinates of their texel. Clusters light up in cascades that run
+  along the links between them; a click on a cluster makes it burst, the forces bring it back.
+- **04 BRIDGE**: the three of them from far, on their deck. Click a station to fly there.
+
+## The frame
+
+`post.js`: the scene is drawn in a 16 bits float texture with a depth texture, then a 32 taps depth of field (the
+plane in focus follows the station), a 6 levels bloom, and the composite: chromatic aberration, a radial streak
+and a wider field of view while the camera flies, ACES tone mapping, vignette, grain. A station that is out of
+the picture isn't drawn and its GPU passes run 6 times slower.
+
+## The UI (`hud.js`, `panels.js`)
+
+- **Glass panels**: 2D canvases with a fragment shader that reads the window under them (`n_backdrop`, its low
+  mipmaps are the blur): the 3D scene shows through, blurred and tinted, with the content of the canvas (text,
+  charts, gauges drawn by the 2D context a few times per second) over it.
+- **Cards** that float next to an object of the scene (the selected satellite, a data arc, a unit, a hostile, a
+  cluster) with a leader line. They follow their anchor with a spring, scale with its distance and tilt with their
+  speed: only `translateX`, `translateY`, `scale` and `rotate` of the canvas change, nothing is laid out again.
+- **The overlay**: labels, reticles and leader lines, `Path2D` shapes built once from SVG path strings; the
+  leaders are drawn progressively with `trimmed()`.
+
+## Sounds and other listeners (`bus.js`)
+
+Everything that happens goes through one hook:
+
+```js
+Helios.on("station:depart", (e) => whoosh(e.from, e.to, e.duration));
+Helios.on("alert", (e) => beep(e.level));          // "info", "warn", "critical"
+Helios.on("*", (e) => console.log(e.type, e));
+```
+
+`boot`, `station:depart`, `station:arrive`, `click`, `select`, `hover`, `alert`, `link:open`, `contact`,
+`cascade`, `zoom`: the list and the fields are at the top of `bus.js`. `Helios.flyTo(id)` and `Helios.station()`
+drive the camera from outside.
+
+## Notes
+
+- 165 fps (the refresh rate of the display) on an RTX 4090 at 1600x900, flights included, when the GPU isn't
+  shared with other programs.
+- WebGL 1 as nidium has it on OpenGL (Windows, Linux): float render targets, depth textures and vertex texture
+  fetch are used through their OpenGL constants, and `n_backdrop` is only given by the OpenGL builds. On Metal
+  the panels are plain dark glass, and the float formats need the extensions that `getExtension()` doesn't
+  expose yet.

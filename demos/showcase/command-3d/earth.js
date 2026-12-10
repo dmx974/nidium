@@ -48,8 +48,8 @@ void main() {
     float lat = abs(l.y);
     float elev = fbm3(l * 7.0 + 3.0);
     float arid = smoothstep(0.16, 0.34, lat + (rough - 0.5) * 0.2) * (1.0 - smoothstep(0.45, 0.62, lat + (rough - 0.5) * 0.2));
-    vec3 forest = mix(vec3(0.035, 0.10, 0.03), vec3(0.07, 0.13, 0.045), fine);
-    vec3 desert = mix(vec3(0.30, 0.22, 0.12), vec3(0.22, 0.14, 0.08), elev);
+    vec3 forest = mix(vec3(0.03, 0.11, 0.035), vec3(0.06, 0.15, 0.05), fine);
+    vec3 desert = mix(vec3(0.27, 0.21, 0.12), vec3(0.19, 0.14, 0.08), elev);
     vec3 ground = mix(forest, desert, arid * smoothstep(0.35, 0.6, elev + 0.12));
     ground = mix(ground, vec3(0.13, 0.11, 0.09), smoothstep(0.58, 0.75, elev) * 0.7);
     ground = mix(ground, vec3(0.10, 0.13, 0.10), smoothstep(0.62, 0.8, lat));
@@ -70,7 +70,7 @@ void main() {
     float spec = pow(max(dot(n, h), 0.0), 260.0) * (1.0 - land) * (1.0 - cloud) * 1.6;
     vec3 lit = mix(surf, vec3(0.92), cloud * 0.92) * (diff * 1.25 + 0.006) + vec3(1.0, 0.85, 0.62) * spec * day;
     // The last light before the night is red
-    lit += vec3(0.9, 0.28, 0.06) * surf * 3.0 * smoothstep(-0.12, 0.05, ndl) * (1.0 - smoothstep(0.05, 0.3, ndl)) * (0.3 + cloud);
+    lit += vec3(0.9, 0.28, 0.06) * surf * 1.6 * smoothstep(-0.12, 0.03, ndl) * (1.0 - smoothstep(0.03, 0.2, ndl)) * (0.3 + cloud);
 
     // Night: the cities, and the hologram
     float night = 1.0 - day;

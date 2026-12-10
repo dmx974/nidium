@@ -534,14 +534,19 @@ class Terrain {
                 seer.uv = u.uv; seer.range = u.range; seer.half = u.half; seer.dir = u.look; seer.eyeH = u.eyeH;
                 if (this.sees(seer, h.uv[0], h.uv[1])) { by = u; break; }
             }
-            if (by && h.vis < 0.05 && !h.tracked) {
+            // A contact is announced when a unit finds it, not each time it goes behind a ridge for a second
+            if (by && !h.tracked) {
                 h.tracked = true;
-                Helios.emit("contact", { name: h.name, hostile: true, by: by.name });
-                Helios.emit("alert", { level: "warn", station: "terrain", text: by.name + " HAS EYES ON " + h.name });
+                if (t > (h.quiet || 0)) {
+                    Helios.emit("contact", { name: h.name, hostile: true, by: by.name });
+                    Helios.emit("alert", { level: "warn", station: "terrain", text: by.name + " HAS EYES ON " + h.name });
+                }
+                h.quiet = t + 30;
             }
-            if (!by && h.vis < 0.02 && h.tracked) {
+            if (!by && h.vis <= 0 && h.tracked) {
                 h.tracked = false;
-                Helios.emit("alert", { level: "info", station: "terrain", text: "CONTACT LOST  " + h.name });
+                if (t > (h.lostQuiet || 0)) Helios.emit("alert", { level: "info", station: "terrain", text: "CONTACT LOST  " + h.name });
+                h.lostQuiet = t + 45;
             }
             h.by = by;
             h.vis = clamp(h.vis + (by ? dt * 3 : -dt * 0.35), 0, 1);

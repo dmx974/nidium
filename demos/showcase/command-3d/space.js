@@ -92,6 +92,44 @@ class Space {
         this.sky = GX.program(gl, SKY_VS, SKY_FS, "sky");
         this.quad = GX.buffer(gl, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]));
     }
+    // What ties the stations together: rings on a floor far under them, and beams of data from one to the next
+    buildDeck(stations) {
+        const b = this.deck = new LineBatch(this.gl), y = -30, cy = [0.10, 0.6, 0.9];
+        const real = stations.filter((s) => s.id != "bridge");
+        for (const s of real) {
+            const c = [(s.at || s.center)[0], y, (s.at || s.center)[2]];
+            b.circle(c, [34, 0, 0], [0, 0, 34], [...cy, 0.14], 160);
+            b.circle(c, [38, 0, 0], [0, 0, 38], [...cy, -0.22], 160, 72);
+            b.circle(c, [22, 0, 0], [0, 0, 22], [...cy, 0.06], 128);
+            // Ticks around the ring
+            for (let i = 0; i < 36; i++) {
+                const a = i / 36 * Math.PI * 2, r0 = 34, r1 = i % 3 ? 35.2 : 36.6;
+                b.add([[c[0] + Math.cos(a) * r0, y, c[2] + Math.sin(a) * r0], [c[0] + Math.cos(a) * r1, y, c[2] + Math.sin(a) * r1]], [...cy, 0.25]);
+            }
+        }
+        // The floor: a grid that fades with the distance to the stations
+        for (let i = -9; i <= 9; i++) {
+            const k = 0.05 * (1 - Math.abs(i) / 11);
+            b.add([[i * 16, y, -150], [i * 16, y, 100]], [...cy, k]);
+            b.add([[-150, y, i * 14 - 24], [150, y, i * 14 - 24]], [...cy, k]);
+        }
+        // The beams: an arc between each pair of stations, with dashes that run along it
+        for (let i = 0; i < real.length; i++) {
+            const a = real[i].at || real[i].center, c = real[(i + 1) % real.length].at || real[(i + 1) % real.length].center;
+            const pts = [], d = V3.dist(a, c);
+            for (let k = 0; k <= 48; k++) {
+                const t = 0.16 + 0.68 * k / 48, p = V3.lerp(a, c, t);
+                p[1] += Math.sin(t * Math.PI) * d * 0.2 - 6;
+                p[2] -= Math.sin(t * Math.PI) * 14;
+                pts.push(p);
+            }
+            b.add(pts, [1.0, 0.62, 0.15, -0.3], 0, 26);
+            b.add(pts, [...cy, 0.07]);
+        }
+        b.build();
+    }
+    drawDeck(f) { this.deck.draw(f, 2.4, 1); }
+
     draw(f) {
         const gl = this.gl;
         gl.disable(gl.DEPTH_TEST);

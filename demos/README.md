@@ -153,6 +153,8 @@ full window, resizable.
   `bin\nidium.exe demos\showcase\vector\index.nml`
 - [typeset](showcase/typeset/README.md) (The Shape of Text): a magazine page whose text flows around shapes you drag, with selection and editing.
   `bin\nidium.exe demos\showcase\typeset\index.nml`
+- [command-3d](showcase/command-3d/README.md) (Helios Command): a 3D command center: the Earth with its satellites, a tactical terrain table, a network of 4096 nodes laid out on the GPU, glass panels and a camera that flies between them.
+  `bin\nidium.exe demos\showcase\command-3d\index.nml`
 
 ## Starters
 
