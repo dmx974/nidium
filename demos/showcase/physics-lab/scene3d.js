@@ -8,7 +8,7 @@
 "use strict";
 
 (() => {
-    const LAYERS = 17, SMAP = 4096, MAXB = 2600, BUDGET = 3, DT = 1 / 45;
+    const LAYERS = 17, SMAP = 4096, MAXB = 2600, BUDGET = 5, DT = 1 / 45;
     const st = { w: 0, h: 0, canvas: null, gl: null, ready: false, yaw: 0.6, pitch: 0.32, dist: 44, orbit: true, t: 0, shots: 0, did: {}, down: null, moved: 0, tick: 0, balls: 0 };
     let world = null, prog = null, shadowProg = null, skyProg = null, fbo = null, shadowTex = null;
     let eye = [0, 0, 0], viewProj = null, lightVP = null, crates = [], balls = [];
@@ -192,10 +192,10 @@ void main() {
         Lab.emit("spawn", { x: st.w * 0.5, y: st.h * 0.5, kind: "ball" });
         return b;
     }
-    function onImpact(a, b, c, speed) {
+    function onImpact(a, b, px, py, pz, speed) {
         if (a.cool > 0 || b.cool > 0 || speed < 2) return;
         a.cool = b.cool = 0.12;
-        const sp = project(c.px, c.py, c.pz);
+        const sp = project(px, py, pz);
         const kind = a.isBall || b.isBall ? "ball" : a.isGround ? "ground" : "crate";
         Lab.emit("impact", { x: sp[0], y: sp[1], speed: speed * 60, kind, material: kind == "ball" ? "metal" : kind == "ground" ? "stone" : "wood" });
     }
@@ -295,13 +295,8 @@ void main() {
         let timing = null;
         if (st.timer && queries.length == 0) { timing = gl.createQuery(); gl.beginQuery(st.timer.TIME_ELAPSED_EXT, timing); }
         // Instances of this frame
-        let nBox = 0, nBall = 0;
-        const bodies = world.bodies;
-        for (let i = 0; i < bodies.length; i++) {
-            const b = bodies[i];
-            if (b.type == 0) { if (nBox < MAXB) writeInst(boxData, 13 * nBox++, b, b.hx, b.hy, b.hz); }
-            else if (nBall < 16) writeInst(ballData, 13 * nBall++, b, b.hx, b.hx, b.hx);
-        }
+        world.fillInstances(boxData, ballData);
+        const nBox = world.nBox, nBall = world.nBall;
         gl.bindBuffer(gl.ARRAY_BUFFER, boxInst); gl.bufferSubData(gl.ARRAY_BUFFER, 0, boxData.subarray(0, 13 * nBox));
         gl.bindBuffer(gl.ARRAY_BUFFER, ballInst); gl.bufferSubData(gl.ARRAY_BUFFER, 0, ballData.subarray(0, 13 * nBall));
         st.drawn = nBox + nBall;
@@ -353,7 +348,7 @@ void main() {
 
     // The physics runs at 60 Hz in slices with a time budget per call (see World3.stepGen): when the pile is heavy a step
     // takes several frames and the simulation slows down instead of the frame rate
-    const DBG = process.argv.indexOf("--dbg3d") != -1;
+    const DBG = process.argv.indexOf("--dbg3d") != -1, STAT = process.argv.indexOf("--stat3d") != -1;
     let pending = false, owed = 0, toRemove = [];
     function step(dt) {
         if (!st.ready) return;
@@ -365,13 +360,13 @@ void main() {
             owed -= DT; world.begin(DT);
             const P = st.prof || (st.prof = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
             let done = false;
-            while (!done) { const ph = world.S.phase, a = Date.now(); done = world.advance(1e9); P[ph] += Date.now() - a; }
-            P[8]++; P[9] += world.contacts.length;
+            while (!done) { const ph = world.P.phase, a = performance.now(); done = world.advance(1e9); P[ph] += performance.now() - a; }
+            P[8]++; P[9] += world.nc;
             st.steps = (st.steps || 0) + 1;
-            if (P[8] >= 20) { console.log("[3d] ms/step broad " + (P[0] / P[8]).toFixed(1) + " bigs " + (P[1] / P[8]).toFixed(1) + " ground " + (P[2] / P[8]).toFixed(1) + " wake " + (P[3] / P[8]).toFixed(1) + " setup " + (P[4] / P[8]).toFixed(1) + " solve " + (P[5] / P[8]).toFixed(1) + " prev " + (P[6] / P[8]).toFixed(1) + " integ " + (P[7] / P[8]).toFixed(1) + " contacts " + (P[9] / P[8]).toFixed(0) + " awake " + world.awake); st.prof = null; }
+            if (P[8] >= 20) { console.log("[3d] ms/step broad " + (P[0] / P[8]).toFixed(2) + " bigs " + (P[1] / P[8]).toFixed(2) + " ground " + (P[2] / P[8]).toFixed(2) + " wake " + (P[3] / P[8]).toFixed(2) + " setup " + (P[4] / P[8]).toFixed(2) + " solve " + (P[5] / P[8]).toFixed(2) + " integ " + (P[6] / P[8]).toFixed(2) + " total " + ((P[0] + P[1] + P[2] + P[3] + P[4] + P[5] + P[6]) / P[8]).toFixed(2) + " contacts " + (P[9] / P[8]).toFixed(0) + " awake " + world.awake); st.prof = null; }
             return;
         }
-        const t0 = Date.now();
+        const t0 = performance.now();
         do {
             if (!pending) {
                 for (const b of toRemove) world.remove(b);
@@ -382,7 +377,7 @@ void main() {
                 world.begin(DT); pending = true;
             }
             if (world.advance(1500)) { pending = false; st.steps = (st.steps || 0) + 1; }
-        } while (Date.now() - t0 < BUDGET);
+        } while (performance.now() - t0 < BUDGET);
     }
 
     // The scene throws a ball at the tower now and then, from where the camera is
@@ -416,10 +411,10 @@ void main() {
         enter, leave, init, step, render, auto,
         state: st,
         audio() { let m = 0; for (const b of balls) m = Math.max(m, Math.hypot(b.vx, b.vy, b.vz) / 30); return { motion: Math.min(1, m), awake: world ? world.awake : 0 }; },
-        count: () => world ? world.bodies.length : 0,
+        count: () => world ? world.n - 1 : 0,
         info: () => {
             const now = Date.now();
-            if (!st.sT || now - st.sT > 1000) { if (st.sT) st.rate = ((st.steps || 0) - st.s0) / ((now - st.sT) / 1000) * DT; st.sT = now; st.s0 = st.steps || 0; }
+            if (!st.sT || now - st.sT > 1000) { if (st.sT) { st.rate = ((st.steps || 0) - st.s0) / ((now - st.sT) / 1000) * DT; if (STAT) console.log("[3d] t " + st.t.toFixed(1) + " fps " + Math.round(Lab.stat.fps) + " sim " + Math.round(st.rate * 100) + "% awake " + world.awake + " contacts " + world.nc); } st.sT = now; st.s0 = st.steps || 0; }
             return (world ? world.awake : 0) + " awake, sim " + Math.round((st.rate == null ? 1 : st.rate) * 100) + "%, gpu " + gpuMs.toFixed(2);
         },
         down(x, y) { st.down = { x, y }; st.moved = 0; },
