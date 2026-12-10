@@ -1,18 +1,17 @@
-# Now — status on 2026-12-10 (end of the day)
+# Now — status on 2026-12-10
 
 See [[MasterRoadmap]] · [[Architecture]]
 
 ## Where we are
 
-- The macOS code is unchanged by the port (SpiderMonkey 153, Skia m159 on Metal, partial redraw).
-- **Windows: `nidium-server.exe` and `nidium.exe` work** (branch `windows`). Phases 0 to 4 of [[MasterRoadmap]], without audio:
-  - 117 / 121 JS server tests (the 4 others can't pass on Windows: 2 symlinks, 2 `process.setOwner()`)
-  - 183 / 189 frontend tests without the AV suites (the same 4, `Canvas.fillRect`/`Canvas.left` as on macOS)
+- The macOS code builds as before (SpiderMonkey 153, Skia m159 on Metal, partial redraw). WebGL 2 isn't built there yet (only with OpenGL): guarded out of the ANGLE build.
+- **Windows: `nidium-server.exe` and `nidium.exe` work, audio and video included** (branch `windows`, nothing pushed since `dc13b2b`):
+  - server tests: all but the 4 that need symlinks or `process.setOwner()`
+  - frontend tests (about 470 with the AV suites): all but those 4, `Canvas.fillRect`/`Canvas.left` and the 2 `SourceNode open in*` (as on macOS)
   - `network-unittests` 67 / 67, `libnidiumcore-unittests` 108 / 108
-- The frontend draws with Skia on the OpenGL of the NVIDIA driver, fonts by DirectWrite, images by WIC.
-- Submodule `src/libapenetwork`: branch `windows` (commits `76cf84d`, `959b440`), pushed to `nidium/libapenetwork` as the branch **`windows-native`** (the remote branch `windows` is an old one of 2015, left untouched).
-- Custom title bar on Windows (Phase 4b): done, `examples/titlebar` (`bin\nidium.exe ..\examples\titlebar\index.nml`).
-- The user wants next: WebGPU through Dawn (Phases 5-6); audio is still to port.
+- Added in December 2026 by a team of agents (lead: Claude Opus 5.5): WebGL extensions and WebGL 2, SVG images, Path2D, `TextLayout` and `<ui-rich-text>` (text around moving shapes, selection, editing), PortAudio (WASAPI) + FFmpeg 9.1, DevTools over CDP (`--inspect`, a secret URL), the nidium inspector (`tools/inspector`), automation (`--control`, `tools/nidium-mcp`, virtual mouse and keyboard), `document.getFrameRecords()`, a disk cache of Skia programs, `performance.now()`, NML 2 (stores, templates, imports of `.nc`/`.nss`), `<titlebar>nidium</titlebar>`, `NIDIUM_BACKGROUND=1`.
+- Demos (`demos/README.md`): control rooms with 3D (mission control, air traffic, grid, SENTINEL), Helios Command (3D command center), the physics lab (cloth, soft bodies, GPU fluid, destruction, a 3D tower), Reel (a 78 s animated piece), the photoreal showroom (glTF PBR with IBL), Neon Bay (a city at night with a driveable car), the vector editor, The Shape of Text.
+- Building while agents run nidium: `tools\windows\link.ps1` (compiles, then renames the executables in use and links).
 
 ## Development machine
 
@@ -33,16 +32,17 @@ See [[MasterRoadmap]] · [[Architecture]]
 - No debugger on the machine: `src/Port/windows/Port.cpp` prints the stack of a crash (`[crash]` on stderr). `0xC0000409` without it = an invalid argument given to the CRT (`close(-1)`, `setvbuf(_IOLBF, 0)`...).
 - Windows-only behaviors hit: `SO_ERROR` must be read in an `int`, an open or read-only file can't be removed, C++ globals used from C need `extern "C"` (MSVC decorates them).
 - Build commands used by Claude: a `.cmd` in the scratchpad that calls `devenv.cmd`, then `cmake --build --preset server -- -k 0 > build\build-server.log`.
-- `nidium.exe` from PowerShell: `& .\nidium.exe app.nml` gives the exit code (`0xC0000374` = heap corruption, no stack printed). Its stdout is buffered when redirected: a process killed by a timeout prints nothing.
+- `nidium.exe` from PowerShell: `& .\nidium.exe app.nml` gives the exit code (`0xC0000374` = heap corruption, no stack printed). Its stdout is no longer buffered when redirected (December 2026).
 - An NML can only read files of its own directory: `img.src = "C:/elsewhere/x.png"` throws "Invalid path", and the rest of the script doesn't run (a test that then never calls `window.quit()` looks hung).
 - The tests server is started by `tests\tests-server\.venv\Scripts\python.exe server.py --ssl` (venv not in git).
 
 ## Next session (Claude)
 
-- Ask the user: audio (PortAudio WASAPI, FFmpeg with clang-cl) or Phase 5 (Dawn). The title bar on macOS needs a Mac.
+- In progress with agents: the photoreal demos (scan, atelier, night city, forest), the procedural sound engine (`require("Sound")`) wired into the demos, breakpoints in the DevTools, D3D11VA video decoding, the webgl2 benchmark.
+- Engine tickets: the switch of a 2D canvas to multisampling (`SkiaContext::updateMultisampling()`) costs a frame of about 22 ms in the middle of an animation (an application can't ask for it up front); setting `canvas.width` then drawing in the same tick loses the drawing; `ctx.font` ignores italic and weights (`SkiaContext::setFontType()`); WebGL 2 on ANGLE (macOS).
 - Small things: `HTTPStream` commits its 1 GB of address space; native modules (`LoadLibrary`) untested; TLS without the certificate store of Windows; `backingStorePixelRatio()` is 1.
 
 ## Running nidium
 
 - macOS (today): `./bin/nidium.app/Contents/MacOS/nidium app.nml`, `./bin/nidium-server script.js`
-- Windows, from `cmd.exe` after `tools\windows\devenv.cmd`: `bin\nidium-server.exe script.js`, `bin\nidium-server.exe -i` (REPL). Build: `cmake --preset server` then `cmake --build --preset server` (README, section Windows). Frontend: `cmake --preset release -DNIDIUM_AUDIO=OFF`, `cmake --build --preset release`, `bin\nidium.exe [app.nml]`.
+- Windows, from `cmd.exe` after `tools\windows\devenv.cmd`: `bin\nidium-server.exe script.js`, `bin\nidium-server.exe -i` (REPL). Build: `cmake --preset server` then `cmake --build --preset server` (README, section Windows). Frontend: `cmake --preset release`, `cmake --build --preset release` (or `tools\\windows\\link.ps1`), `bin\nidium.exe [app.nml]`.
