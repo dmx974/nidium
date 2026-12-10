@@ -194,6 +194,32 @@ const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
     check("sequencer: 16 steps run", seen.size === 16, seen.size + " steps seen");
 }
 
+/* 5b. MIDI : velocity, pitch bend (+2 semitones at full scale), the mod wheel, all notes off */
+{
+    const mk = () => { const s = PolySynth(SR); s.cmd({ op: "set", p: { levA: 0.5, levB: 0, cutoff: 12000, res: 0, drive: 0, envAmt: 0, keytrack: 0, drift: 0, chorus: 0, aA: 0.001, aS: 1, fS: 1, vol: 1, waveA: 2 } }); return s; };
+    const peakOf = (x) => { let p = 0; for (let i = x.length >> 1; i < x.length; i++) p = Math.max(p, Math.abs(x[i])); return p; };
+    const lo = mk(); lo.cmd({ op: "midi", d: [0x90, 60, 30] }); const hi = mk(); hi.cmd({ op: "midi", d: [0x90, 60, 127] });
+    const pl = peakOf(render(lo, 0.5, 256).L), ph = peakOf(render(hi, 0.5, 256).L);
+    check("MIDI velocity 30 against 127", ph > pl * 1.5, "peak " + pl.toFixed(3) + " -> " + ph.toFixed(3));
+    const freqOf = (x) => { const N = 32768, m = spectrum(x, x.length - N - 64, N); let kb = 2; for (let k = 2; k < N / 2; k++) if (m[k] > m[kb]) kb = k; const a = Math.log(m[kb - 1]), b = Math.log(m[kb]), c = Math.log(m[kb + 1]); return (kb + 0.5 * (a - c) / (a - 2 * b + c)) * SR / N; };
+    const bs = mk(); bs.cmd({ op: "midi", d: [0x90, 60, 100] });
+    const f0 = freqOf(render(bs, 1.2, 256).L);
+    bs.cmd({ op: "midi", d: [0xE0, 0x7F, 0x7F] });                    // the top of the wheel : 16383
+    const f1 = freqOf(render(bs, 1.2, 256).L);
+    check("MIDI pitch bend +2 semitones", Math.abs(12 * Math.log2(f1 / f0) - 2) < 0.03, f0.toFixed(1) + " Hz -> " + f1.toFixed(1) + " Hz = " + (12 * Math.log2(f1 / f0)).toFixed(3) + " semitones");
+    const mw = mk(); mw.cmd({ op: "set", p: { lfoShape: 0, lfoRate: 5 } }); mw.cmd({ op: "midi", d: [0x90, 60, 100] });
+    const still = render(mw, 1.0, 256).L;
+    // the mod wheel opens the vibrato : the pitch moves, so the spectral line widens
+    const width = (x) => { const N = 16384, m = spectrum(x, x.length - N - 64, N); let kb = 2; for (let k = 2; k < N / 2; k++) if (m[k] > m[kb]) kb = k; let e = 0, tot = 0; for (let k = 2; k < N / 2; k++) { tot += m[k] * m[k]; if (Math.abs(k - kb) <= 3) e += m[k] * m[k]; } return 1 - e / tot; };
+    const w0 = width(still);
+    mw.cmd({ op: "midi", d: [0xB0, 1, 127] });
+    const w1 = width(render(mw, 1.5, 256).L);
+    check("MIDI mod wheel opens the vibrato", w1 > w0 * 3, "energy outside the line " + w0.toFixed(4) + " -> " + w1.toFixed(4));
+    const an = mk(); an.cmd({ op: "midi", d: [0x90, 60, 100] }); an.cmd({ op: "midi", d: [0x90, 64, 100] }); render(an, 0.3, 256);
+    an.cmd({ op: "midi", d: [0xB0, 123, 0] }); const tail = render(an, 1.5, 256).L;
+    check("MIDI all notes off", peakOf(tail) < 0.005, "level after the release " + peakOf(tail).toExponential(1));
+}
+
 /* 6. the cost of 8 voices, per block of 256 samples (5.3 ms at 48 kHz) */
 {
     const s = PolySynth(SR);

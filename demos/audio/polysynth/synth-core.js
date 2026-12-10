@@ -48,7 +48,7 @@ function PolySynth(sampleRate, options) {
         // poly-mod : the filter envelope and oscillator B to oscillator A (frequency, pulse width) and to the filter
         pmEnvFreq: [0, 0, 24], pmEnvPwm: [0, 0, 0.45], pmBFreq: [0, 0, 1], pmBCut: [0, 0, 4],
         // voices
-        glide: [0, 0, 2], unison: [1, 1, 4], uniDetune: [12, 0, 60], uniSpread: [0.7, 0, 1], drift: [0.35, 0, 1], velSens: [0.6, 0, 1], tune: [0, -100, 100],
+        glide: [0, 0, 2], unison: [1, 1, 4], uniDetune: [12, 0, 60], uniSpread: [0.7, 0, 1], drift: [0.35, 0, 1], velSens: [0.6, 0, 1], tune: [0, -100, 100], bendRange: [2, 0, 12],
         // arpeggiator and sequencer : arpMode 0 up, 1 down, 2 up and down, 3 random, 4 as played
         arpOn: [0, 0, 1], arpMode: [0, 0, 4], arpRate: [2, 0, 3], arpOct: [1, 1, 4], arpGate: [0.55, 0.1, 1], arpLatch: [0, 0, 1], swing: [0, 0, 1], seqOn: [0, 0, 1], bpm: [118, 40, 240],
         // output
@@ -122,6 +122,8 @@ function PolySynth(sampleRate, options) {
     let physical = 0;
     for (let v = 0; v < NV; v++) { vTolP[v] = srnd(); vTolC[v] = srnd(); vTolT[v] = srnd(); vDt1[v] = srnd(); vDt2[v] = srnd(); vPa[v] = rnd(); vPb[v] = rnd(); }
 
+    // wheels : the pitch bend (-1..1) and the mod wheel (0..1), smoothed
+    let bendT = 0, bendC = 0, modT = 0, modC = 0;
     // LFO
     let lfoPh = 0, lfoVal = 0, lfoSH = 0, lfoFade = 1, lfoSince = 0;
     // noise
@@ -334,6 +336,15 @@ function PolySynth(sampleRate, options) {
         // a preset plays on its own tempo
         return pr;
     }
+    // a MIDI message as bytes : notes with their velocity, the pitch bend, the mod wheel (CC 1), all notes off (CC 123)
+    function midi(d) {
+        if (!d || d.length < 1) return;
+        const st = d[0] & 0xF0, a = d[1] | 0, b = d[2] | 0;
+        if (st === 0x90 && b > 0) keyOn(a, clamp(b / 127, 0.01, 1));
+        else if (st === 0x80 || st === 0x90) keyOff(a);
+        else if (st === 0xE0) bendT = clamp(((b << 7 | a) - 8192) / 8192, -1, 1);
+        else if (st === 0xB0) { if (a === 1) modT = b / 127; else if (a === 123 || a === 120) { allOff(); held.length = 0; physical = 0; } }
+    }
     function cmd(c) {
         switch (c.op) {
             case "on": keyOn(c.note | 0, c.vel === undefined ? 0.8 : clamp(+c.vel, 0.01, 1)); break;
@@ -341,6 +352,9 @@ function PolySynth(sampleRate, options) {
             case "set": { const p = c.p || {}; for (const k in p) setParam(k, p[k]); break; }
             case "preset": loadPreset(c.n, !!c.instant); break;
             case "step": { const i = c.i & 15, s = steps[i]; if (c.n !== undefined) s[0] = clamp(c.n | 0, -24, 24); if (c.gate !== undefined) s[1] = c.gate ? 1 : 0; if (c.tie !== undefined) s[2] = c.tie ? 1 : 0; if (c.acc !== undefined) s[3] = c.acc ? 1 : 0; break; }
+            case "bend": bendT = clamp(+c.v, -1, 1); break;
+            case "mod": modT = clamp(+c.v, 0, 1); break;
+            case "midi": midi(c.d); break;
             case "panic": allOff(); for (let v = 0; v < NV; v++) vOn[v] = 0; held.length = 0; physical = 0; stopClock(); break;
             case "release": allOff(); held.length = 0; physical = 0; if (arpNote >= 0 || seqNote >= 0 || clockOn) stopClock(); break;
         }
@@ -389,7 +403,9 @@ function PolySynth(sampleRate, options) {
         const levA = CUR[I.levA], levB = CUR[I.levB], levSub = CUR[I.levSub], levN = CUR[I.levNoise];
         const res = CUR[I.res], kRes = res * 4.35, drv = 1 + CUR[I.drive] * 3.5;
         const keytrack = CUR[I.keytrack], envAmt = CUR[I.envAmt], cutBase = CUR[I.cutoff];
-        const lfoPitch = lfoVal * CUR[I.lfoPitch], lfoCut = lfoVal * CUR[I.lfoCut], lfoPwm = lfoVal * CUR[I.lfoPwm];
+        bendC += (bendT - bendC) * cs * 2; modC += (modT - modC) * cs * 2;
+        const bendSemi = bendC * CUR[I.bendRange];
+        const lfoPitch = lfoVal * (CUR[I.lfoPitch] + modC * 0.7), lfoCut = lfoVal * (CUR[I.lfoCut] + modC * 1.2), lfoPwm = lfoVal * CUR[I.lfoPwm];
         const lfoAmpG = 1 - CUR[I.lfoAmp] * (0.5 - 0.5 * lfoVal);
         const pmEF = CUR[I.pmEnvFreq], pmEP = CUR[I.pmEnvPwm], pmBF = CUR[I.pmBFreq], pmBC = CUR[I.pmBCut];
         const tune = CUR[I.tune] / 100, drift = CUR[I.drift], velSens = CUR[I.velSens];
@@ -427,7 +443,7 @@ function PolySynth(sampleRate, options) {
 
             // pitch
             vPitch[v] += (vTgt[v] - vPitch[v]) * gcoef;
-            const base = vPitch[v] + vDet[v] + tune + driftSemi;
+            const base = vPitch[v] + vDet[v] + tune + driftSemi + bendSemi;
             const incA0 = note2inc(base + rangeA + lfoPitch + pmEF * ef);
             let incB = note2inc(base + rangeB + lfoPitch);
             const pwA = clamp(pwA0 + lfoPwm * 1 + pmEP * ef, 0.04, 0.96), pwB = clamp(pwB0 + lfoPwm * 0.7, 0.04, 0.96);

@@ -16,6 +16,8 @@ A black panel with wood cheeks, red LED buttons and a keyboard, in front of a sy
 
 The keyboard answers the mouse (the velocity grows toward the front of a key) and the computer keys `A W S E D F T G Y H U J K O L P`. The knobs: drag, `Shift` for fine, double click for the default, wheel. `Prev` / `Next` change the preset. `Arp` and `Run` start the arpeggiator and the sequencer from the keys held, and `Latch` holds them.
 
+MIDI: every input of the system is opened (and a virtual one for tests, `Poly.virtual.inject([0x90, 60, 100])`). Notes with their velocity, the pitch bend (range set by `Bend range`, 2 semitones by default), the mod wheel (CC 1: vibrato and filter wobble from the LFO) and all notes off (CC 123) reach the synth at their sample; the keys, the `Bend` and `Mod` faders and the MIDI LED show what arrives.
+
 The panel shows the voices in use, the level, and the load of the audio thread per block (the CPU LED and its readout).
 
 ## Files
@@ -29,4 +31,6 @@ The panel shows the voices in use, the level, and the load of the audio thread p
 
 `node selftest.js` checks the 16 presets (no NaN, a sane level), the alias floor of a saw and of a pulse up to 5 kHz and with a sweeping PWM, hard sync with a saw and a pulse slave up to one octave, the self oscillation on 7 octaves, the clock of the arpeggiator and of the sequencer, and the time per block with 8 voices.
 
-`nidium index.nml --selftest` drives the panel with the simulated mouse and reads what the audio thread reports: the controls, the preset buttons, a knob, 8 voices (level, CPU per block, underruns) and the sequencer.
+`selftest.js` also checks MIDI: the velocity, a bend of +2.001 semitones for the top of the wheel, the mod wheel widening the vibrato, and all notes off.
+
+`nidium index.nml --selftest` drives the panel with the simulated mouse and reads what the audio thread reports: the controls, the chorus switch, MIDI through the virtual input, the preset buttons, a knob, 8 voices (level, CPU per block, underruns) and the sequencer.

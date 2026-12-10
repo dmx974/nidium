@@ -62,7 +62,19 @@ window.on("ready", () => {
             const L = frames.data[0], R = frames.data[1], n = frames.size, s = this.synth;
             if (!s) { L.fill(0); R.fill(0); return; }
             try {
-                s.process(L, R, n);
+                // the MIDI messages of the block play at their sample: the block is rendered in pieces between them
+                const mid = frames.midi;
+                if (mid && mid.length) {
+                    let pos = 0;
+                    for (const m of mid) {
+                        const off = Math.min(n, Math.max(pos, m.offset | 0));
+                        if (off > pos) { s.process(L.subarray(pos, off), R.subarray(pos, off), off - pos); pos = off; }
+                        s.cmd({ op: "midi", d: m.data });
+                    }
+                    if (pos < n) s.process(L.subarray(pos), R.subarray(pos), n - pos);
+                } else {
+                    s.process(L, R, n);
+                }
             } catch (e) {
                 L.fill(0); R.fill(0);
                 if (!this.err) { this.err = 1; this.send({ error: String(e && e.stack || e) }); }
@@ -108,8 +120,9 @@ window.on("ready", () => {
     let litStep = -1;
     /* }}} */
 
+
     /* {{{ The panel */
-    const ui = { meter: $("meter"), voices: $("voices"), cpuLed: $("cpuLed"), latency: $("latency"), cpuNum: $("cpuNum"), preset: $("preset"), keys: $("keys") };
+    const ui = { meter: $("meter"), voices: $("voices"), cpuLed: $("cpuLed"), midiLed: $("midiLed"), latency: $("latency"), cpuNum: $("cpuNum"), preset: $("preset"), keys: $("keys") };
     const setUI = (name, v) => {
         const el = $(name);
         if (!el) return;
@@ -142,6 +155,8 @@ window.on("ready", () => {
         $("st" + i).on("toggle", (e) => send({ op: "step", i, tie: e.on ? 1 : 0 }));
     }
     $("ens").on("toggle", applyChorus);
+    $("bend").on("input", (e) => send({ op: "bend", v: e.value }));
+    $("mod").on("input", (e) => send({ op: "mod", v: e.value }));
     ui.keys.on("noteon", (e) => send({ op: "on", note: e.note, vel: e.velocity }));
     ui.keys.on("noteoff", (e) => send({ op: "off", note: e.note }));
 
@@ -169,6 +184,40 @@ window.on("ready", () => {
         Poly.dsp = dsp; Poly.node = node; Poly.ens = ens;
     }
     loadPreset(1);
+
+    /* {{{ MIDI: every input the system has, and a virtual one. The messages go to the synth at their sample (frames.midi);
+       the main thread only reads them to show them (the keys, the wheels, the MIDI LED). */
+    Poly.midiNames = [];
+    Poly.midiMessages = 0;
+    let midiFade = 0;
+    const midiSeen = (ev) => {
+        Poly.midiMessages++;
+        ui.midiLed.level = 1;
+        clearTimeout(midiFade);
+        midiFade = setTimeout(() => { ui.midiLed.level = 0; }, 120);
+        const d = ev.data, cmd = ev.command, note = d[1], vel = d[2];
+        if (cmd === 0x90 && vel > 0) ui.keys.show(note, true);
+        else if (cmd === 0x80 || cmd === 0x90) ui.keys.show(note, false);
+        else if (cmd === 0xE0) $("bend").value = Math.max(-1, Math.min(1, ((vel << 7 | note) - 8192) / 8192));
+        else if (cmd === 0xB0 && note === 1) $("mod").value = vel / 127;
+        else if (cmd === 0xB0 && (note === 123 || note === 120)) ui.keys.allOff();
+    };
+    if (node && typeof MIDI !== "undefined") {
+        const attach = (input, name) => {
+            if (!input) return;
+            input.connect(node);
+            input.addEventListener("message", midiSeen);
+            Poly.midiNames.push(name);
+        };
+        try {
+            for (const i of MIDI.inputs()) attach(MIDI.open(i.id), i.name);
+            Poly.virtual = MIDI.open("virtual");
+            attach(Poly.virtual, "virtual");
+        } catch (e) {
+            console.log("[polysynth] no MIDI: " + e);
+        }
+    }
+    /* }}} */
     /* }}} */
 
     /* {{{ A smaller window shows the whole panel smaller (it is laid out at 1440x880 at least, then scaled) */
@@ -231,6 +280,20 @@ window.on("ready", () => {
         say("ensemble switch", classicMix < 0.01 && Math.abs(ensMix - amount) < 0.02 && $("ens").checked, "mix " + classicMix.toFixed(2) + " (classic) -> " + ensMix.toFixed(2) + " (ensemble, chorus knob " + amount.toFixed(2) + ")");
         mouse("move", x, y); mouse("down", x, y, 1); await wait(60); mouse("up", x, y, 1); await wait(200);
         say("ensemble off", ens.get("mix") < 0.01 && !$("ens").checked, "mix " + ens.get("mix").toFixed(2));
+        // MIDI, through the virtual input: a note with its velocity, the wheels, all notes off
+        const vi = Poly.virtual;
+        say("midi input", !!vi, "inputs: " + (Poly.midiNames.join(", ") || "none"));
+        if (vi) {
+            loadPreset(0);
+            await wait(200);
+            vi.inject([0x90, 60, 100]); await wait(500);
+            const heard = Poly.voices, pk = Poly.peak;
+            say("midi note", heard >= 1 && pk > 0.01 && Poly.midiMessages >= 1, heard + " voice, peak " + pk.toFixed(3) + ", " + Poly.midiMessages + " message(s) seen by the panel");
+            vi.inject([0xE0, 0x7F, 0x7F]); vi.inject([0xB0, 1, 127]); await wait(300);
+            say("midi wheels", $("bend").value > 0.99 && $("mod").value > 0.99, "bend " + $("bend").value.toFixed(2) + ", mod " + $("mod").value.toFixed(2));
+            vi.inject([0xE0, 0x00, 0x40]); vi.inject([0xB0, 1, 0]); vi.inject([0xB0, 123, 0]); await wait(1500);
+            say("midi all notes off", Poly.voices === 0, Poly.voices + " voices after the release");
+        }
         // 8 voices on the keyboard
         loadPreset(9);
         for (const n of [36, 43, 48, 52, 55, 60, 64, 67]) ui.keys.noteOn(n);
