@@ -639,6 +639,26 @@ Tests.registerAsync("WebGL contexts", function(next) {
     });
 }, 3000);
 
+Tests.register("WebGL checkFramebufferStatus and null uniform locations", function() {
+    var gl = new Canvas(10, 10).getContext("webgl");
+    var fb = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    Assert.notEqual(gl.checkFramebufferStatus(gl.FRAMEBUFFER), gl.FRAMEBUFFER_COMPLETE, "empty framebuffer");
+
+    var tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 4, 4, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    Assert.equal(gl.checkFramebufferStatus(gl.FRAMEBUFFER), gl.FRAMEBUFFER_COMPLETE, "with a color texture");
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+    /* A uniform the program doesn't use has a null location : ignored */
+    gl.uniform1f(null, 1);
+    gl.uniform4f(null, 1, 2, 3, 4);
+    gl.uniformMatrix4fv(null, false, new Float32Array(16));
+    Assert.equal(gl.getError(), 0, "Unexpected GL error");
+});
+
 Tests.register("WebGL getParameter", function() {
     var gl = new Canvas(10, 10).getContext("webgl");
 

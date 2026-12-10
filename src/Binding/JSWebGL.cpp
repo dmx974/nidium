@@ -93,6 +93,7 @@ JSFunctionSpec *JSWebGLRenderingContext::ListMethods()
 {
     static JSFunctionSpec funcs[] = {
         CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, isContextLost),
+        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, checkFramebufferStatus),
         CLASSMAPPER_FN(JSWebGLRenderingContext, getExtension, 1),
         CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, activeTexture),
         CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, attachShader),
@@ -675,6 +676,14 @@ bool JSWebGLRenderingContext::JS_isContextLost()
     return false;
 }
 
+uint32_t JSWebGLRenderingContext::JS_checkFramebufferStatus(GLenum target)
+{
+    GLenum status;
+    GL_CALL_RET(this, CheckFramebufferStatus(target), status);
+
+    return status;
+}
+
 bool JSWebGLRenderingContext::JS_getExtension(JSContext *cx, JS::CallArgs &args)
 {
     args.rval().setNull();
@@ -1241,22 +1250,10 @@ bool JSWebGLRenderingContext::JS_framebufferTexture2D(JSContext *cx,
         return false;
     }
 
+    /* As WebGL : a framebuffer can be incomplete while its attachments are
+       given, checkFramebufferStatus() tells */
     GL_CALL(this, FramebufferTexture2D(target, attachement, textarget,
                                        webglTexture->id(), level));
-
-    GLenum status;
-    GL_CALL_RET(this, CheckFramebufferStatus(GL_FRAMEBUFFER), status);
-
-    switch (status) {
-        case GL_FRAMEBUFFER_COMPLETE:
-            break;
-        case GL_FRAMEBUFFER_UNSUPPORTED:
-            JS_ReportErrorUTF8(cx, "FBO unsupported");
-            return false;
-        default:
-            JS_ReportErrorUTF8(cx, "FBO fatal error wat %d\n", status);
-            return false;
-    }
 
     return true;
 }

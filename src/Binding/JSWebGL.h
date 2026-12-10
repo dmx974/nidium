@@ -54,6 +54,7 @@ public:
 
 protected:
 	bool JS_isContextLost();
+	uint32_t JS_checkFramebufferStatus(GLenum target);
 	NIDIUM_DECL_JSCALL(getExtension);
 	void JS_activeTexture(GLuint texture);
 	void JS_attachShader(JSWebGLProgram &program, JSWebGLShader &shader);
