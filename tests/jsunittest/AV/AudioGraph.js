@@ -11,13 +11,23 @@
 
     The source plays an impulse (1 on the first sample of its first block),
     "probe" reports the first samples it outputs, block after block.
+
+    Each test takes the context of the moment, and creates its target there :
+    the suites before may have created another context (getContext() with
+    other parameters), which deletes the nodes of the previous one.
 */
-var dsp = Audio.getContext();
-dsp.volume = 0;
-var target = dsp.createNode("target", 2, 0);
+var graphDsp = null;
+var graphTarget = null;
+
+function graphSetup() {
+    graphDsp = Audio.getContext();
+    graphDsp.volume = 0;
+    graphTarget = graphDsp.createNode("target", 2, 0);
+    return graphDsp;
+}
 
 function impulseSource() {
-    var source = dsp.createNode("custom-source", 0, 1);
+    var source = graphDsp.createNode("custom-source", 0, 1);
     source.assignProcessor(function(frames, scope) {
         var out = frames.data[0];
         out.fill(0);
@@ -31,7 +41,7 @@ function impulseSource() {
 
 /* A node that passes its input through, and sends its first |count| blocks */
 function probeNode(count) {
-    var probe = dsp.createNode("custom", 1, 1);
+    var probe = graphDsp.createNode("custom", 1, 1);
     probe.assignProcessor(function(frames, scope) {
         this.blocks = this.blocks || 0;
         if (this.blocks < this.get("count")) {
@@ -52,7 +62,7 @@ function probeNode(count) {
 }
 
 function scaleNode(factor) {
-    var node = dsp.createNode("custom", 1, 1);
+    var node = graphDsp.createNode("custom", 1, 1);
     node.assignProcessor(function(frames, scope) {
         var data = frames.data[0];
         var factor = this.get("factor");
@@ -77,6 +87,8 @@ function collect(probe, count, done) {
 }
 
 Tests.registerAsync("AudioGraph loop without delay node : one block of delay", function(next) {
+    var dsp = graphSetup();
+    var target = graphTarget;
     var source = impulseSource();
     var probe = probeNode(4);
     var half = scaleNode(0.5);
@@ -108,6 +120,8 @@ Tests.registerAsync("AudioGraph loop without delay node : one block of delay", f
 }, 5000);
 
 Tests.registerAsync("AudioGraph loop with a delay node", function(next) {
+    var dsp = graphSetup();
+    var target = graphTarget;
     var source = impulseSource();
     var probe = probeNode(40);
     var delay = dsp.createNode("delay", 1, 1);
@@ -150,6 +164,8 @@ Tests.registerAsync("AudioGraph loop with a delay node", function(next) {
 
 Tests.registerAsync("AudioGraph a node mixing two branches runs once per block", function(next) {
     // source -> a -> mix, source -> b -> mix : mix gets both, once
+    var dsp = graphSetup();
+    var target = graphTarget;
     var source = impulseSource();
     var a = scaleNode(0.25);
     var b = scaleNode(0.5);
