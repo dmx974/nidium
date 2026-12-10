@@ -829,7 +829,8 @@ void main() {
                 const sat = Paper.fn.sat, low = sat((S.el + 4) / 5) * (1 - sat((S.el - 6) / 14)) * (1 - S.night);
                 const ahead = sw > 0.05 ? sat(2.2 - Math.max(Math.abs(sx / sw), Math.abs(sy / sw))) : 0;
                 const top = Math.max(S.sunCol[0], S.sunCol[1], S.sunCol[2], 0.001);
-                gl.uniform1f(p.loc("u_rays"), sw > 0.05 ? low * ahead : 0);
+                // (less in the evening, when the camera is high over the city)
+                gl.uniform1f(p.loc("u_rays"), sw > 0.05 ? low * ahead * (t > 20 ? 0.5 : 1) : 0);
                 gl.uniform2f(p.loc("u_sunUv"), sw > 0.05 ? sx / sw * 0.5 + 0.5 : 0, sw > 0.05 ? sy / sw * 0.5 + 0.5 : 0);
                 gl.uniform3f(p.loc("u_rayCol"), 1.5 * S.sunCol[0] / top, 1.5 * S.sunCol[1] / top, 1.5 * S.sunCol[2] / top);
                 gl.drawArrays(gl.TRIANGLES, 0, 3);

@@ -86,6 +86,8 @@
         // --size=<width>x<height>: the window takes this size once the piece is ready (the picture follows)
         const size = process.argv.find((s) => s.startsWith("--size="));
         if (size) { const [sw, sh] = size.slice(7).split("x").map(Number); if (sw > 0 && sh > 0) setTimeout(() => window.setSize(sw, sh), 1200); }
+        if (size) setTimeout(() => Paper.log("size: window " + window.innerWidth + "x" + window.innerHeight + ", root " + document.canvas.width + "x" + document.canvas.height +
+            ", gl " + Paper.gfx.canvas.width + "x" + Paper.gfx.canvas.height + " (" + Paper.gfx.w + "x" + Paper.gfx.h + "), stage " + Paper.stage.width + "x" + Paper.stage.height), 2500);
         if (flag("selftest")) selftest();
         Paper.log("ready, " + Paper.duration + " s, " + Paper.scenes.length + " scenes, fonts " + JSON.stringify(Paper.font));
     });

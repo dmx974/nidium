@@ -39,7 +39,7 @@
        spreads sideways, then one that leaves the plaza in a circle; around the first house, a ripple */
     Paper.openTime = (x, z) => {
         const run = runTime(z - 45) + Math.abs(x) * 0.018;
-        const ring = T.arrive - 0.2 + Math.hypot(x, z) / 50;
+        const ring = T.tower + 0.5 + Math.max(Math.hypot(x, z) - 46, 0) / 42;
         const d = Math.hypot(x - FIRST[0], z - FIRST[1]);
         const ripple = d < 48 ? 2.5 + d * 0.055 : 99;
         return Math.min(run, ring, ripple);
@@ -128,7 +128,7 @@
             fogK: lerp(0.0009, 0.00042, high) * (1 - 0.5 * night),
             exposure: key(t, [0, 2.6], [4, 1.8], [9, 1.0], [15, 0.72], [26, 0.78], [30, 1.0], [34, 1.1], [37.5, 0.74], [40.5, 0.85], [43, 1.15], [45, 1.25]),
             // What is sharp, and how much the rest is not
-            focus: key(t, [0, M.len(M.sub(cam.eye, [FIRST[0], 2.5, FIRST[1]]))], [4.6, 22], [6.5, 60], [14, 70], [16, M.len(M.sub(cam.eye, [0, 40, 0]))],
+            focus: key(t, [0, M.len(M.sub(cam.eye, [FIRST[0], 2.5, FIRST[1]]))], [4.7, M.len(M.sub(cam.eye, [FIRST[0], 2.5, FIRST[1]]))], [6.5, 60], [14, 70], [16, M.len(M.sub(cam.eye, [0, 40, 0]))],
                 [27, 240], [31, 90], [36, 70], [39, 500], [45, 820]),
             aperture: key(t, [0, 1], [4.6, 1], [6.5, 0.12], [14, 0.12], [18, 0.3], [27, 0.3], [30, 0.85], [36, 0.85], [39, 0.25]),
             fold: seg(t, T.fold[0], T.fold[1]),
@@ -154,13 +154,13 @@
         cues: [
             [0, "start", { dur: 1.5, intensity: 0.6, note: "the camera swings onto the avenue and sets off" }],
             [0, "wave", { dur: 9.3, intensity: 0.9, peak: 4.6, note: "hundreds of paper buildings and trees swing up, left and right, ahead of the camera: a continuous rattle of paper, fastest around 10.1 s of the piece" }],
+            [T.tower + 0.5 - 5.5, "ring", { dur: 8.4, intensity: 0.6, note: "a second wave leaves the plaza in a circle, around the tower, and reaches the corners of the pages around 21.3 s" }],
             [T.tower - 5.5, "tower", { dur: 3.1, intensity: 0.8, note: "ahead, the tower stacks itself, a tier every 0.55 s (12.4, 12.95, 13.5, 14.05, 14.6)" }]
         ] });
     Paper.scene({ num: "III", name: "TOWER", dur: 11.5,
         mood: "The reveal. The camera spirals up around the tower while the wave reaches the edges: it is a city, then it is a book on a table. Wide, bright, generous; cranes take off",
         cues: [
             [T.spire - 15, "spire", { intensity: 1, note: "the red spire snaps up on top of the tower: the top of the first half" }],
-            [0, "ring", { dur: 8, intensity: 0.6, note: "the wave leaves the plaza in a circle and reaches the corners of the pages around 22.6 s" }],
             [T.cranes - 15, "cranes", { dur: 6, intensity: 0.7, note: "thousands of paper cranes take off from the roofs and turn around the tower" }],
             [7, "wide", { dur: 4.5, intensity: 0.5, note: "high up: the whole city, the river, the edges of the book" }]
         ],

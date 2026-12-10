@@ -16,7 +16,7 @@ starts again. Other arguments: `--hud` (the transport stays on screen), `--no-wa
 window at the end), `--end=<seconds>` (closes it at that time), `--no-dof` and `--samples=<n>` (the picture
 without depth of field, with another multisampling than 4), `--selftest` (scrubs, jumps and pauses with
 simulated mouse events, logs `[paper] selftest:` lines and quits), `--bench --hold` (what a frame costs, see
-the measurements).
+the measurements), `--size=<width>x<height>` (resizes the window once the piece is ready).
 
 ## The story
 
@@ -90,15 +90,15 @@ The same interface as Reel, on `Paper` (a global):
 
 Windows 10, RTX 4090, 165 Hz, a window of 1600x900.
 
-- **A frame costs 1 to 2.5 ms** (`--bench --hold`: every 3 s of the piece, the same frame is drawn 24 times
-  and the GPU waited for with `gl.finish()`, best of 4 rounds; the worst is 2.47 ms, at 40.5 s, when the 9 000
-  lanterns are over the folding city). The budget of a frame at 165 Hz is 6.06 ms. Measured while other
-  programs used 80 % of the GPU; an idle machine was not measured.
-- **Played** (`--stats --quit`): JS takes 0.2 to 0.7 ms a frame. The frame rate of a whole play was not
-  measured on an idle machine: in the runs made, a dozen other nidium windows kept the GPU at 60 to 80 %, and
-  the windows of 2 s gave 128 to 165 fps, with late frames at different places from one run to the next
-  (165 fps from 16 s to 40 s in one, from 26 s to 28 s in another). Run it again on a quiet machine before
-  quoting a number.
+- **Played** (`--stats --quit`, the whole piece, 9 other nidium windows open, the GPU at 20 to 47 %): 165 fps
+  in each of the 22 windows of 2 s, 2 frames over 12 ms (14.9 ms around 19 s, 12.1 ms around 35 s), JS 0.2 to
+  0.6 ms a frame. Two earlier plays, with the GPU at 64 to 81 % from other programs, gave 121 to 165 fps and
+  hundreds of late frames, at different places each time.
+- **A frame costs 0.5 to 1.1 ms** in that same quiet moment (`--bench --hold`: every 3 s of the piece, the
+  same frame is drawn 24 times and the GPU waited for with `gl.finish()`, best of 4 rounds), and 1 to 2.5 ms
+  with the GPU at 80 % from other programs. The budget of a frame at 165 Hz is 6.06 ms.
 - The warm-up draws the piece at 22 times before it starts behind the slate, so that each
   program is compiled and used once before the play starts.
 - `--selftest`: scrub to 24 s, drag to 36 s, click on chapter III (15 s), pause: all as expected.
+- The window can be resized (`--size=2200x800` does it from the command line): the picture follows, paused
+  or playing. Checked at 2200x800, 1000x900 and 1280x720.

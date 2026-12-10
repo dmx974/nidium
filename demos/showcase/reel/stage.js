@@ -233,7 +233,9 @@ Reel.setup = function() {
         }
         S.emit("frame", S.t, S.t - lastT, S.playing);
         lastT = S.t;
-        if (window.innerWidth != S.vw || window.innerHeight != S.vh) { S.fit(); S.dirty = true; }
+        // (a canvas that changed size shows what is drawn in it from the next frame on: the picture is drawn again)
+        if (window.innerWidth != S.vw || window.innerHeight != S.vh) { S.fit(); S.again = 3; }
+        if (S.again > 0) { S.again--; S.dirty = true; }
         if (S.playing || S.dirty) {
             S.dirty = false;
             S.render(S.t);
@@ -271,10 +273,12 @@ Reel.setup = function() {
             }
         }
         // At rest (paused, the transport settled) nothing asks for another frame
-        if (S.playing || moving || S.dirty) requestAnimationFrame(frame);
+        if (S.playing || moving || S.dirty || S.again > 0) requestAnimationFrame(frame);
         else running = false;
     };
     S.kick = () => { if (!running) { running = true; requestAnimationFrame(frame); } };
+    // A window resized while the piece is at rest: a frame, which fits the picture to it
+    document.canvas.on("resize", () => { S.dirty = true; S.kick(); });
 
     S.jsMs = 0; S.jsFrames = 0;
     S.render = (t) => {
