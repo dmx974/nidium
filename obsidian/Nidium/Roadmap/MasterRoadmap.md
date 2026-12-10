@@ -4,16 +4,14 @@ See also: [[now]] (where we are, next action) · [[Architecture]] (map of the co
 
 ## Context
 
-- C++ rendering engine for JS apps without a browser (2016-2018), ported in December 2026 to arm64 macOS:
-  SpiderMonkey 153 ESR, Skia m159 (Metal), ANGLE, Yoga 3, SDL3, FFmpeg 9, OpenSSL 4, CMake + Ninja.
+- C++ rendering engine for JS apps without a browser (2016-2018), ported in December 2026 to arm64 macOS: SpiderMonkey 153 ESR, Skia m159 (Metal), ANGLE, Yoga 3, SDL3, FFmpeg 9, OpenSSL 4, CMake + Ninja.
 - Two products: `nidium.app` (frontend, `.nml` files) and `nidium-server` (headless, `.js`).
 - **Only tested on macOS.** Linux: CMake written but never built. Android: removed.
 - **Windows: the server works** (2026-12-10, branch `windows`), the frontend isn't ported yet.
 
 ## Main goal: native nidium on Windows 10 x64 (RTX 4090)
 
-Decision (2026-12-10): **native, no WSL, no Docker.** Toolchain: clang-cl + CMake + Ninja.
-OpenGL rendering first (the Linux path, NVIDIA OpenGL 4.6 driver), Direct3D later through ANGLE.
+Decision (2026-12-10): **native, no WSL, no Docker.** Toolchain: clang-cl + CMake + Ninja. OpenGL rendering first (the Linux path, NVIDIA OpenGL 4.6 driver), Direct3D later through ANGLE.
 
 ### Phase 0 — Toolchain ✅ (2026-12-10, no admin rights needed)
 
@@ -68,57 +66,39 @@ Everything in `C:\Users\Admin\nidium-tools` (added to the user PATH, backup of t
 - [ ] TLS: the certificates of the system aren't found (`[SSL] ... set SSL_CERT_FILE`): read the store of Windows
 - [ ] Demos of `~/dev/nidium-demo`
 
-Bugs found by the port, on every system: the GL coop shader didn't make `gl_FragCoord` relative to the canvas,
-`JSImage` deleted its path twice when the stream couldn't be created, new surfaces weren't cleared.
+Bugs found by the port, on every system: the GL coop shader didn't make `gl_FragCoord` relative to the canvas, `JSImage` deleted its path twice when the stream couldn't be created, new surfaces weren't cleared.
 
 ### Phase 4b — Title bar drawn by the application ✅ on Windows (2026-12-10)
 
-Done: `<titlebar>custom</titlebar>`, `<backdrop>` and `<radius>` in `<meta>`; `window.backdrop`,
-`window.cornerRadius`, `window.setTitleBarArea()`, `minimize()`/`maximize()`/`restore()`/`maximized`,
-`window._onmouseleave`; the `<windowbar>` element of the framework, styled by NSS. The window has no frame at all
-(the first version kept the frame: the acrylic overflowed on its invisible borders, and a white line stayed on the
-top). Demo: `examples/titlebar`, every option is a button.
+Done: `<titlebar>custom</titlebar>`, `<backdrop>` and `<radius>` in `<meta>`; `window.backdrop`, `window.cornerRadius`, `window.setTitleBarArea()`, `minimize()`/`maximize()`/`restore()`/`maximized`, `window._onmouseleave`; the `<windowbar>` element of the framework, styled by NSS. The window has no frame at all (the first version kept the frame: the acrylic overflowed on its invisible borders, and a white line stayed on the top). Demo: `examples/titlebar`, every option is a button.
 
-Windows 10 limits: the acrylic lags behind the mouse while the window moves (a plain blur meanwhile, measured: the
-window follows the cursor), and the rounded corners are a region (aliased, no shadow). Windows 11 does both natively
-(`DWMWA_WINDOW_CORNER_PREFERENCE`, Mica), untested. Left: macOS, snap layouts (`HTMAXBUTTON`), a shadow on Windows 10
-with rounded corners (a layered shadow window, as some applications do).
+Windows 10 limits: the acrylic lags behind the mouse while the window moves (a plain blur meanwhile, measured: the window follows the cursor), and the rounded corners are a region (aliased, no shadow). Windows 11 does both natively (`DWMWA_WINDOW_CORNER_PREFERENCE`, Mica), untested. Left: macOS, snap layouts (`HTMAXBUTTON`), a shadow on Windows 10 with rounded corners (a layered shadow window, as some applications do).
 
 What was planned:
 
 What the user asked for: a custom title bar, translucent, with custom buttons ("like macOS, but better").
 
-- Keep the real window (`WS_OVERLAPPEDWINDOW`) and extend the client area over the bar (`WM_NCCALCSIZE`): shadow,
-  Aero Snap, Win+arrows, animations, double click, system menu stay native. A borderless window loses them.
-- `WM_NCHITTEST` (window subclass, `SetWindowSubclass`): drag area, buttons, resize edges, from the layout. On Windows
-  11, `HTMAXBUTTON` gives the snap layouts on hover.
+- Keep the real window (`WS_OVERLAPPEDWINDOW`) and extend the client area over the bar (`WM_NCCALCSIZE`): shadow, Aero Snap, Win+arrows, animations, double click, system menu stay native. A borderless window loses them.
+- `WM_NCHITTEST` (window subclass, `SetWindowSubclass`): drag area, buttons, resize edges, from the layout. On Windows 11, `HTMAXBUTTON` gives the snap layouts on hover.
 - The bar and its buttons are nidium elements (NML/NSS, shaders, animations).
-- Translucency: acrylic on Windows 10 (`SetWindowCompositionAttribute`, undocumented), Mica/Acrylic on Windows 11
-  (`DWMWA_SYSTEMBACKDROP_TYPE`). The OpenGL framebuffer needs alpha.
-- API: `<titlebar>custom</titlebar>` in `<meta>`, a property of the elements for the drag area and the buttons. One
-  API for Windows and macOS (`UIInterface::setTitleBarRGBAColor()`/`setWindowControlsOffset()` exist but aren't
-  exposed to JS).
+- Translucency: acrylic on Windows 10 (`SetWindowCompositionAttribute`, undocumented), Mica/Acrylic on Windows 11 (`DWMWA_SYSTEMBACKDROP_TYPE`). The OpenGL framebuffer needs alpha.
+- API: `<titlebar>custom</titlebar>` in `<meta>`, a property of the elements for the drag area and the buttons. One API for Windows and macOS (`UIInterface::setTitleBarRGBAColor()`/`setWindowControlsOffset()` exist but aren't exposed to JS).
 
 ### Phase 4c — Native element engine and reactive platform (in progress)
 
 - [x] NSS/NML phase 0: bugs of the ShadowRoot, repaints, regression tests (`tests/jsunittest/NSS.js`)
-- [ ] NSS/NML phases 1-6: native box painting, incremental frames, compiled styles, native text, NSS 2, compiled NML.
-  See [[NSS-NML-Engine]]
-- [ ] Reactive platform: MCP + virtual pointers, native signals, NML 2 templates (Vue syntax), stores (Pinia),
-  `nidium dev` (HMR), TypeScript, `nidium pack`. See [[Reactive-Platform]]
+- [ ] NSS/NML phases 1-6: native box painting, incremental frames, compiled styles, native text, NSS 2, compiled NML. See [[NSS-NML-Engine]]
+- [ ] Reactive platform: MCP + virtual pointers, native signals, NML 2 templates (Vue syntax), stores (Pinia), `nidium dev` (HMR), TypeScript, `nidium pack`. See [[Reactive-Platform]]
 
 ### Phase 5 — WebGPU (Dawn)
 
 - [ ] Dawn as a dependency (it builds with CMake; its third parties: abseil, SPIRV-Tools, Tint...)
-- [ ] WebGPU exposed to JS: `navigator.gpu`, a `"webgpu"` context of `Canvas`, bound to `webgpu.h` with `ClassMapper`.
-  Compute shaders: what would really use the GPU from JS (inference, physics, DSP)
+- [ ] WebGPU exposed to JS: `navigator.gpu`, a `"webgpu"` context of `Canvas`, bound to `webgpu.h` with `ClassMapper`. Compute shaders: what would really use the GPU from JS (inference, physics, DSP)
 - [ ] The WebGPU canvas composed without copy (same device as the renderer, see Phase 6)
 
 ### Phase 6 — Skia Graphite on Dawn
 
-- [ ] One renderer for the three systems: D3D12 on Windows, Vulkan on Linux, Metal on macOS (replaces OpenGL, then
-  the Ganesh/Metal path). `SkiaContext`, `CanvasSurface` and the composition move from `GrDirectContext` to
-  `skgpu::graphite::Context`/`Recorder`
+- [ ] One renderer for the three systems: D3D12 on Windows, Vulkan on Linux, Metal on macOS (replaces OpenGL, then the Ganesh/Metal path). `SkiaContext`, `CanvasSurface` and the composition move from `GrDirectContext` to `skgpu::graphite::Context`/`Recorder`
 - [ ] MSAA for every canvas (24 GB of VRAM): no path drawn by the CPU
 - [ ] Presentation: DXGI flip model (VRR/G-Sync, HDR, low latency) + partial redraw (as with Metal)
 - [ ] WebGL on ANGLE (Direct3D 11 on Windows), video by D3D11VA / Vulkan Video without leaving the GPU
