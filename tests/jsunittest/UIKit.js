@@ -808,4 +808,216 @@ Tests.registerAsync("UIKit textarea makes two lines on a newline and wheel scrol
     });
 }, 4000);
 
+// Carousel, hover card, scroll area
+
+Tests.registerAsync("UIKit carousel index, drag flick and Right key", function(next) {
+    overlayRoot(function(container) {
+        var id = name("car");
+        NML.CreateTree(`<ui-carousel id="${id}" index="1" style="{width: 240, height: 120}">` +
+                       `<section>A</section><section>B</section><section>C</section></ui-carousel>`,
+                       container, document.canvas.shadowRoot);
+        setTimeout(function() {
+            var car = find(container, id);
+            var finish = function() { container.removeFromParent(); next(); };
+            try {
+                Assert.equal(car.index, 1, "index from the attribute");
+                var b = UI.bounds(car);
+                var y = b.top + b.height / 2, x0 = b.left + 180;
+                var selected = null;
+                car.on("select", function(e) { selected = e.index; });
+
+                // A flick to the left : three moves 50 ms apart, then the release
+                window.simulateMouse("down", x0, y);
+                setTimeout(function() { window.simulateMouse("move", x0 - 40, y); }, 50);
+                setTimeout(function() { window.simulateMouse("move", x0 - 80, y); }, 100);
+                setTimeout(function() { window.simulateMouse("move", x0 - 120, y); }, 150);
+                setTimeout(function() {
+                    window.simulateMouse("up", x0 - 120, y);
+                    setTimeout(function() {
+                        try {
+                            Assert.equal(car.index, 2, "the flick went to the next slide");
+                            Assert.equal(selected, 2, "select event");
+                        } catch (e) {
+                            finish();
+                            throw e;
+                        }
+                        // Right key : next slide (the carousel is focused by the press)
+                        car.onKeyDown({ keyCode: 39, shiftKey: false, ctrlKey: false, metaKey: false });
+                        try {
+                            Assert.equal(car.index, 2, "no slide after the last one without loop");
+                            car.onKeyDown({ keyCode: 37, shiftKey: false, ctrlKey: false, metaKey: false });
+                            Assert.equal(car.index, 1, "Left goes to the previous slide");
+                        } finally {
+                            finish();
+                        }
+                    }, 800);
+                }, 200);
+            } catch (e) {
+                finish();
+                throw e;
+            }
+        }, 150);
+    });
+}, 5000);
+
+Tests.registerAsync("UIKit hover card opens after its delay, stays on the card, closes", function(next) {
+    overlayRoot(function(container) {
+        var id = name("hc");
+        NML.CreateTree(`<ui-hover-card id="${id}" open-delay="300" close-delay="150">` +
+                       `<ui-button>Hover me</ui-button><section>Card text</section></ui-hover-card>`,
+                       container, document.canvas.shadowRoot);
+        var hc = find(container, id);
+        var finish = function() {
+            hc.close();
+            container.removeFromParent();
+            next();
+        };
+        setTimeout(function() {
+            try {
+                var tb = UI.bounds(hc.getChildren()[0]);
+                window.simulateMouse("move", tb.left + tb.width / 2, tb.top + tb.height / 2);
+                setTimeout(function() {
+                    try {
+                        Assert(!hc.isOpen, "not open before the open delay");
+                    } catch (e) { finish(); throw e; }
+                    setTimeout(function() {
+                        try {
+                            Assert(hc.isOpen, "open after the open delay");
+                            var cb = UI.bounds(hc._content);
+                            window.simulateMouse("move", cb.left + 10, cb.top + 10);
+                        } catch (e) { finish(); throw e; }
+                        setTimeout(function() {
+                            try {
+                                Assert(hc.isOpen, "stays open while the pointer is on the card");
+                                window.simulateMouse("move", 290, 190);
+                            } catch (e) { finish(); throw e; }
+                            setTimeout(function() {
+                                try {
+                                    Assert(!hc.isOpen, "closed after leaving the trigger and the card");
+                                } finally {
+                                    finish();
+                                }
+                            }, 400);
+                        }, 250);
+                    }, 400);
+                }, 100);
+            } catch (e) {
+                finish();
+                throw e;
+            }
+        }, 150);
+    });
+}, 5000);
+
+Tests.registerAsync("UIKit scroll area sticks to the bottom and scrollToBottom reaches max", function(next) {
+    overlayRoot(function(container) {
+        var sa = Elements.Create("ui-scroll-area", { stickToBottom: true });
+        sa.style.width = 200;
+        sa.style.height = 100;
+        container.add(sa);
+        var finish = function() { container.removeFromParent(); next(); };
+        var row = function() {
+            var r = Elements.Create("section", {});
+            r.style.height = 30;
+            r.style.width = 180;
+            return r;
+        };
+        setTimeout(function() {
+            try {
+                for (var i = 0; i < 10; i++) sa.viewport.add(row());
+                setTimeout(function() {
+                    try {
+                        Assert(sa.maxScroll > 0, "content taller than the view : " + sa.maxScroll);
+                        Assert(Math.abs(sa.scrollPosition - sa.maxScroll) < 2,
+                               "stuck to the bottom : " + sa.scrollPosition + " / " + sa.maxScroll);
+                        var before = sa.maxScroll;
+                        sa.viewport.add(row());
+                        setTimeout(function() {
+                            try {
+                                Assert(sa.maxScroll > before, "the max grew with the new child");
+                                Assert(Math.abs(sa.scrollPosition - sa.maxScroll) < 2,
+                                       "followed the new child : " + sa.scrollPosition + " / " + sa.maxScroll);
+
+                                sa.scrollTo(0, { smooth: false });
+                                sa.scrollToBottom();
+                                setTimeout(function() {
+                                    try {
+                                        Assert(Math.abs(sa.scrollPosition - sa.maxScroll) < 2,
+                                               "scrollToBottom reached the max : " + sa.scrollPosition);
+                                        Assert(sa.scrollPosition > 0, "moved down");
+                                    } finally {
+                                        finish();
+                                    }
+                                }, 800);
+                            } catch (e) { finish(); throw e; }
+                        }, 800);
+                    } catch (e) { finish(); throw e; }
+                }, 800);
+            } catch (e) { finish(); throw e; }
+        }, 100);
+    });
+}, 6000);
+
+// Smoke test : every ui-* element of the kit can be created, laid out and themed
+// Smoke test : every ui-* element of the kit can be created, laid out and themed.
+// One tag after the other (each one alone in the window for a frame) : the first
+// exception thrown by a frame stops the test, and the log names the tag.
+Tests.registerAsync("UIKit smoke test, every ui-* element", function(next) {
+    var tags = Object.keys(Elements).filter(function(k) { return k.startsWith("ui-"); });
+    var failures = [];
+    var container = Elements.Create("section", {});
+    container.style.position = "absolute";
+    container.style.left = 0;
+    container.style.top = 0;
+    container.style.width = 300;
+    container.style.height = 200;
+    document.canvas.add(container);
+
+    var i = 0;
+    var finish = function() {
+        container.removeFromParent();
+        Assert.equal(failures.length, 0, tags.length + " tags, failing: " + failures.join(" | "));
+        next();
+    };
+    var step = function() {
+        if (i == tags.length) {
+            try {
+                UI.setTheme("light");
+                UI.setTheme("dark");
+            } catch (e) {
+                failures.push("setTheme: " + e);
+            }
+            finish();
+            return;
+        }
+        var tag = tags[i++];
+        console.log("smoke " + tag);
+        var el = null;
+        try {
+            el = Elements.Create(tag, {});
+            container.add(el);
+        } catch (e) {
+            failures.push(tag + " (create): " + e);
+            step();
+            return;
+        }
+        setTimeout(function() {
+            try {
+                var d = el.getDimensions();
+                var bad = ["left", "top", "width", "height"].filter(function(k) {
+                    return typeof d[k] == "number" && isNaN(d[k]);
+                });
+                if (bad.length) {
+                    failures.push(tag + " (layout): NaN in " + bad.join(", "));
+                }
+            } catch (e) {
+                failures.push(tag + " (layout): " + e);
+            }
+            el.getParent() && el.removeFromParent();
+            step();
+        }, 50);
+    };
+    step();
+}, 60000);
+
 })();

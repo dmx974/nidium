@@ -1,0 +1,70 @@
+<!-- Images: an <img> element, and an image drawn on a canvas (whole, scaled, cropped and rotated). -->
+<application>
+    <meta>
+        <title>Images</title>
+        <viewport>480x390</viewport>
+    </meta>
+
+    <nss>
+        page: {
+            flexDirection: "column",
+            alignItems: "center",
+            gap: 16,
+            paddingTop: 20,
+            backgroundColor: "#0f172a"
+        },
+
+        heading: { width: 440, height: 26, lineHeight: 26, fontSize: 18, color: "#f8fafc" },
+        caption: { width: 440, height: 18, lineHeight: 18, fontSize: 12, color: "#94a3b8" },
+
+        /* A row of images, each one a box of its own size */
+        row: { width: 440, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+
+        /* The image of the <img> element: its width and height are its size on screen */
+        photo: { width: 128, height: 128, radius: 12 }
+    </nss>
+
+    <layout>
+        <view class="page">
+            <span class="heading">&lt;img&gt;: the file, at its size and scaled</span>
+            <section class="row">
+                <!-- src is relative to the .nml file -->
+                <img id="logo" class="photo" src="logo.png" />
+                <img class="photo" src="logo.png" style='{width: 64, height: 64}' />
+            </section>
+            <span class="caption">The file is loaded once, the width and height of the element are the size on screen</span>
+        </view>
+    </layout>
+
+    <script>
+        /* The canvas is created by the script, once the layout exists */
+        window.on("ready", () => {
+            const canvas = new Canvas(440, 150);
+            document.canvas.add(canvas);
+            canvas.left = 20;
+            canvas.top = 0;  /* relative to the end of the layout, which is above the canvas */
+
+            const ctx = canvas.getContext("2d");
+            ctx.fillStyle = "#1e293b";
+            ctx.fillRect(0, 0, 440, 150);
+
+            /* An Image is loaded from its src: draw it when onload says it's ready */
+            const img = new Image();
+            img.onload = () => {
+                /* drawImage(image, x, y, width, height): the whole image, scaled */
+                ctx.drawImage(img, 20, 11, 128, 128);
+
+                /* drawImage(image, sx, sy, sw, sh, x, y, width, height): a part of the image (its top left quarter) */
+                ctx.drawImage(img, 0, 0, 64, 64, 170, 11, 128, 128);
+
+                /* A rotated copy: the transform moves the drawing, then it's restored */
+                ctx.save();
+                ctx.translate(360, 75);
+                ctx.rotate(Math.PI / 8);
+                ctx.drawImage(img, -40, -40, 80, 80);
+                ctx.restore();
+            };
+            img.src = "logo.png";
+        });
+    </script>
+</application>

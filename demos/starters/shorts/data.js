@@ -33,7 +33,7 @@ const store = reactive((() => {
         "Rainy day plasma. Turn the sound up and watch it breathe #shader #generative",
         "I asked for one more ring and the tunnel never ended",
         "Metaballs are just distances being friendly to each other",
-        "Northern lights from my desk. Made with sines, a palette and the wrong amount of coffee #aurora",
+        "Northern lights from my desk. Made with five sines, one cosine palette and the wrong amount of coffee. The stars are a hash of the pixel grid, nothing more. #aurora #shader #loop",
         "Cells dividing at the speed of a loop. Day 31 of making one loop a day",
         "Kaleidoscope study, six folds. Which color should I try next?",
         "This one took four hours and I still don't know why it works"

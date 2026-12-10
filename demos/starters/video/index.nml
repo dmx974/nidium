@@ -29,7 +29,7 @@
         chname: { color: "#fafafa", fontSize: 15, height: 20, lineHeight: 20, width: 220 },
         chsubs: { color: "#a1a1aa", fontSize: 12, height: 16, lineHeight: 16, width: 220 },
         desctext: { color: "#d4d4d8", fontSize: 14, width: 600, height: 60, lineHeight: 20 },
-        ctitle: { color: "#fafafa", fontSize: 17, fontFamily: "Roboto Medium", height: 28, lineHeight: 28, marginTop: 8, width: 300 }
+        ctitle: { color: "#fafafa", fontSize: 17, fontFamily: "Roboto Medium", height: 28, lineHeight: 28 }
     </nss>
     <layout>
         <view class="app">
@@ -89,7 +89,7 @@
                                     <ui-collapsible id="desc" label="Description" bordered="true" content-height="80">
                                         <span id="wdesc" class="desctext"></span>
                                     </ui-collapsible>
-                                    <span id="ctitle" class="ctitle">6 comments</span>
+                                    <span id="ctitle" class="ctitle">Comments</span>
                                     <section id="comments"></section>
                                 </section>
                                 <section id="wright" class="wright"></section>
@@ -167,7 +167,8 @@
             byId("seek").trackWidth = Math.max(120, wl - 354);
             byId("wtitle").style.width = wl;
             byId("desc").style.width = wl;
-            byId("wdesc").style.width = wl - 32;
+            byId("wdesc").style.width = wl - 48;
+            byId("ctitle").style.width = wl;
             commentEls.forEach((c) => c.setWidth(wl));
             const total = 12 + 38 + 12 + pl.style.height + 12 + 44 + 12 + 30 + 12 + 48 + 12 + 44 + 12 + 36 +
                 commentEls.reduce((s, c) => s + c.style.height + 12, 0) + 60;
@@ -205,6 +206,7 @@
             relayout();
             byId("wscroll").scrollTo(0, false);
             togglePlay(true);
+            setTimeout(relayout, 80);
         };
 
         function syncButtons() {
@@ -271,5 +273,6 @@
 
         setDisplay(watchEl, false);
         rebuildGrid();
+        setTimeout(relayout, 100);
     </script>
 </application>

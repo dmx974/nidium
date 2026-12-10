@@ -10,3 +10,7 @@ sources with `bin\nidium.exe demos\basics\<name>\index.nml`, or double click the
 - [animation](animation/README.md): elements moved and faded with `requestAnimationFrame`, stopped at the end.
 - [keyboard](keyboard/README.md): the keys pressed (`keydown`) and the text typed (`_ontextinput`).
 - [window](window/README.md): a frameless window with its own title bar (`<titlebar>custom</titlebar>`).
+- [todo](todo/README.md): a todo list with a reactive array, a computed count, a filter and `<ui-*>` components.
+- [theme](theme/README.md): the same form in the dark and light themes, switched by a `<ui-switch>`.
+- [images](images/README.md): an `<img>` element, and an image drawn on a canvas (whole, cropped, rotated).
+- [mouse](mouse/README.md): the pointer position, the element under it, and a box dragged with the mouse.

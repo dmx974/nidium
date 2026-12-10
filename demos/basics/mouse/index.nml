@@ -1,0 +1,80 @@
+<!-- Mouse: the position under the pointer, the element under it, and a box dragged with the mouse. -->
+<application>
+    <meta>
+        <title>Mouse</title>
+        <viewport>480x320</viewport>
+    </meta>
+
+    <nss>
+        page: {
+            flexDirection: "column",
+            alignItems: "center",
+            gap: 14,
+            paddingTop: 20,
+            backgroundColor: "#0f172a"
+        },
+
+        heading: { width: 440, height: 26, lineHeight: 26, fontSize: 18, color: "#f8fafc" },
+        readout: { width: 440, height: 20, lineHeight: 20, fontSize: 13, color: "#94a3b8" },
+
+        /* The area where the box can be dragged */
+        area: {
+            width: 440,
+            height: 180,
+            radius: 10,
+            backgroundColor: "#1e293b"
+        },
+
+        /* position "relative": left and top place the box in the area, and the drag changes them */
+        box: {
+            position: "relative",
+            width: 70,
+            height: 70,
+            radius: 10,
+            backgroundColor: "#38bdf8"
+        }
+    </nss>
+
+    <layout>
+        <view class="page">
+            <span class="heading">Move the pointer, then drag the box</span>
+            <span id="position" class="readout">Pointer: none</span>
+            <span id="under" class="readout">Under the pointer: none</span>
+            <section id="area" class="area">
+                <span id="box" class="box"></span>
+            </section>
+        </view>
+    </layout>
+
+    <script>
+        const position = document.getElementById("position");
+        const under = document.getElementById("under");
+        const box = document.getElementById("box");
+
+        /* mousemove on the canvas of the window: e.x and e.y are the pointer, e.target the element under it */
+        document.canvas.on("mousemove", (e) => {
+            position.textContent = "Pointer: x " + Math.round(e.x) + ", y " + Math.round(e.y);
+            const target = e.target;
+            under.textContent = "Under the pointer: " + (target && target.id ? target.id : "nothing named");
+        });
+
+        /* The position of the box in the area, kept here */
+        let boxX = 20;
+        let boxY = 20;
+        box.left = boxX;
+        box.top = boxY;
+
+        /* mousedown on the box: remember where the box was, then follow the mouse until it is released */
+        box.on("mousedown", (e) => {
+            const startX = boxX;
+            const startY = boxY;
+            UI.drag(e, (dx, dy) => {
+                /* dx and dy are the distance moved since the press */
+                boxX = startX + dx;
+                boxY = startY + dy;
+                box.left = boxX;
+                box.top = boxY;
+            });
+        });
+    </script>
+</application>

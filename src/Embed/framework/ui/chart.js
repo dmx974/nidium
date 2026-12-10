@@ -80,6 +80,7 @@
             this.measure();
             this.load(this.data, true);
             this.on("mousemove", (e) => {
+                if (e.target !== this) return;
                 const i = this.hitIndex(e.layerX, e.layerY);
                 if (i !== this._hover) { this._hover = i; this.requestPaint(); }
                 this._mx = e.layerX; this._my = e.layerY;
@@ -217,13 +218,17 @@
         /* {{{ Painting */
         paint(ctx, w, h) {
             if (!this._to) return;
-            const d = this.displayed();
+            this._pc = (this._pc || 0) + 1;
+            let d;
+            try { d = this.displayed(); } catch (e) { console.log('CHART displayed ' + e + e.stack); return; }
             ctx.textBaseline = "middle";
+            try {
             switch (this.type) {
                 case "donut":     this.paintDonut(ctx, w, h, d); break;
                 case "sparkline": this.paintSparkline(ctx, w, h, d); break;
                 default:          this.paintCartesian(ctx, w, h, d);
             }
+            } catch (e) { console.log('CHART ' + e + ' ' + e.stack); }
         }
         /* A path through the points: horizontal bezier curves (no overshoot) or straight segments */
         trace(ctx, pts) {
@@ -334,6 +339,7 @@
                 }
             }
             if (this._hover >= 0) {
+                console.log('TT ' + this.type + ' ' + this._hover + ' w=' + w + ' h=' + h + ' dim=' + JSON.stringify(this.getDimensions()));
                 const x = xOf(this._hover);
                 this.paintTooltip(ctx, w, h, x, p.y + 8, this.labelAt(this._hover),
                     this._to.series.map((s) => [s.color, s.name, s.values[this._hover]]));

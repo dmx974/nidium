@@ -13,12 +13,13 @@
             gap: 14
         },
 
+        heading: { width: 320, height: 40 },
         note: { width: 320, height: 20, lineHeight: 20, textAlign: "center", fontSize: 13 }
     </nss>
 
     <layout>
         <view id="page" class="page">
-            <ui-text id="heading" variant="h2" align="center">Theme</ui-text>
+            <ui-text id="heading" class="heading" variant="h2" align="center">Theme</ui-text>
             <ui-input placeholder="Your name"></ui-input>
             <ui-checkbox label="Remember me"></ui-checkbox>
             <ui-button>Sign in</ui-button>

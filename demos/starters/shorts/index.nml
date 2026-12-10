@@ -1,0 +1,18 @@
+<application>
+    <meta>
+        <title>Loop</title>
+        <viewport>420x860</viewport>
+        <resizable>true</resizable>
+        <identifier>com.nidium.starters.loop</identifier>
+    </meta>
+    <nss>
+        page: { backgroundColor: "#000000" }
+    </nss>
+    <assets>
+        <script src="data.js"></script>
+        <script src="scene.js"></script>
+        <script src="components.js"></script>
+        <script src="app.js"></script>
+    </assets>
+    <layout></layout>
+</application>

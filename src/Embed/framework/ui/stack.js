@@ -32,7 +32,7 @@
             s.alignItems = ALIGN[this.align] || this.align;
             s.justifyContent = ALIGN[this.justify] || this.justify;
             s.flexWrap = this.wrap ? "wrap" : "nowrap";
-            s.padding = this.padding;
+            s.paddingLeft = s.paddingRight = s.paddingTop = s.paddingBottom = this.padding;
             s.rowGap = this.gap;
             s.columnGap = this.gap;
         }

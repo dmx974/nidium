@@ -17,6 +17,10 @@ Small, commented demos for discovering the framework. See [basics/README.md](bas
 - [animation](basics/animation/README.md): elements moved and faded with `requestAnimationFrame`.
 - [keyboard](basics/keyboard/README.md): the keys pressed (`keydown`) and the text typed (`_ontextinput`).
 - [window](basics/window/README.md): a frameless window with its own title bar.
+- [todo](basics/todo/README.md): a todo list with a reactive array, a computed count, a filter and `<ui-*>` components.
+- [theme](basics/theme/README.md): the same form in the dark and light themes, switched by a `<ui-switch>`.
+- [images](basics/images/README.md): an `<img>` element, and an image drawn on a canvas (whole, cropped, rotated).
+- [mouse](basics/mouse/README.md): the pointer position, the element under it, and a box dragged with the mouse.
 
 ## Kit
 

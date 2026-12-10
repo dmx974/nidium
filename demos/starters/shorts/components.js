@@ -179,6 +179,11 @@
         }
 
         paint(ctx, w, h) {
+            /* Its height follows its width (known after the first layout) */
+            if (w !== this._measuredWidth) {
+                this._measuredWidth = w;
+                setTimeout(() => this.measure(), 0);
+            }
             let lines = this.lines();
             const more = !this.expanded && lines.length > 2;
             UI.setFont(ctx, CAPTION_FONT);
