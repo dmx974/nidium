@@ -122,6 +122,7 @@ protected:
     NIDIUM_DECL_JSCALL(setSystemTray);
     NIDIUM_DECL_JSCALL(openURL);
     NIDIUM_DECL_JSCALL(exec);
+    NIDIUM_DECL_JSCALL(openApplication);
     NIDIUM_DECL_JSCALL(alert);
     NIDIUM_DECL_JSCALL(minimize);
     NIDIUM_DECL_JSCALL(maximize);

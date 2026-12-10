@@ -2,6 +2,12 @@
 
 Runnable examples of nidium. Each `.nml` file is a complete application (markup, styles and script).
 
+## Start here: the launcher
+
+    bin\nidium.exe demos\index.nml
+
+A launcher that lists every demo (hello, basics, kit, perf, showcase, starters) as cards, with a search box, a filter per category and a preview pane (description, file, line count). Run opens the demo in a new window; Open in this window replaces the launcher with it. See [launcher/README.md](launcher/README.md).
+
 To run a demo, either double click its `.nml` file, or from the `bin` folder of the sources, pass the file
 from the root of the sources, for example:
 
@@ -33,6 +39,10 @@ Small, commented demos for discovering the framework. See [basics/README.md](bas
   `bin\nidium.exe demos\basics\images\index.nml`
 - [mouse](basics/mouse/README.md): the pointer position, the element under it, and a box dragged with the mouse.
   `bin\nidium.exe demos\basics\mouse\index.nml`
+- [components-nml2](basics/components-nml2/README.md): an app built from three single-file components (`.nc`): a card with slots, a counter with events, a list item with props.
+  `bin\nidium.exe demos\basics\components-nml2\index.nml`
+- [hot-reload](basics/hot-reload/README.md): the dev mode: edit the files of a running application and see the change at once.
+  `bin\nidium.exe demos\basics\hot-reload\index.nml`
 - [todo-nml2](basics/todo-nml2/README.md): the todo list of `todo`, written with the NML 2 templates (no `getElementById()` nor `watchEffect()`).
   `bin\nidium.exe demos\basics\todo-nml2\index.nml`
 - [transform](basics/transform.nml): transforms on any element: `scale`, `rotate`, `translateX/Y` and `originX/Y`, applied when the window is composed.
@@ -56,6 +66,8 @@ Screens that show the components of the UI kit (`src/Embed/framework/ui`).
   `bin\nidium.exe demos\kit\overlays.nml`
 - [carousel.nml](kit/carousel.nml): the carousel and the hover card.
   `bin\nidium.exe demos\kit\carousel.nml`
+- [rich2.nml](kit/rich2.nml): more components: drawer, input OTP, rating, slider, stepper, text, timeline and tree.
+  `bin\nidium.exe demos\kit\rich2.nml`
 - [advanced.nml](kit/advanced.nml): sortable lists, a kanban board and a node editor.
   `bin\nidium.exe demos\kit\advanced.nml`
 - [rich.nml](kit/rich.nml): rich components: aspect ratio, chat, code block and markdown.
@@ -66,7 +78,8 @@ Screens that show the components of the UI kit (`src/Embed/framework/ui`).
 ## Hello
 
 The smallest examples, one feature each: a text, a button, a 2D canvas, a WebGL triangle, a shader, a transform, an
-HTTP server and an ES module. See [hello/README.md](hello/README.md).
+HTTP server, an ES module, a file, a database, a clipboard copy, a client request, a WebSocket echo and a thread.
+See [hello/README.md](hello/README.md).
 
 - [hello.nml](hello/hello.nml): a text in a window.
   `bin\nidium.exe demos\hello\hello.nml`
@@ -88,12 +101,28 @@ HTTP server and an ES module. See [hello/README.md](hello/README.md).
   `bin\nidium-server.exe demos\hello\hello-server.js`
 - [hello-module.mjs](hello/hello-module.mjs): an ES module with an import (run with `bin\nidium-server.exe`).
   `bin\nidium-server.exe demos\hello\hello-module.mjs`
+- [hello-file.nml](hello/hello-file.nml): write a file, read it back, and show its size and mtime.
+  `bin\nidium.exe demos\hello\hello-file.nml`
+- [hello-db.nml](hello/hello-db.nml): a counter saved in a database: it keeps its value across runs.
+  `bin\nidium.exe demos\hello\hello-db.nml`
+- [hello-clipboard.nml](hello/hello-clipboard.nml): a text and a button that copies it with `document.setPasteBuffer()`.
+  `bin\nidium.exe demos\hello\hello-clipboard.nml`
+- [hello-http.js](hello/hello-http.js): a server-side HTTP client fetching a URL (run with `bin\nidium-server.exe`).
+  `bin\nidium-server.exe demos\hello\hello-http.js`
+- [hello-ws.js](hello/hello-ws.js): a WebSocket server and client in one script, echoing a message (run with `bin\nidium-server.exe`).
+  `bin\nidium-server.exe demos\hello\hello-ws.js`
+- [hello-thread.js](hello/hello-thread.js): counts primes in a `Thread` while the main thread keeps a timer running (run with `bin\nidium-server.exe`).
+  `bin\nidium-server.exe demos\hello\hello-thread.js`
 
 ## Showcase
 
 Larger applications that combine several features (WebGL, canvas, shaders, many components). Each one is a
 full window, resizable.
 
+- [canvas](showcase/canvas/README.md) (Infinite): a whiteboard and design tool on an infinite canvas, with generic names.
+  `bin\nidium.exe demos\showcase\canvas\index.nml`
+- [morph](showcase/morph/README.md) (Morph): GPU effects on live UI: four screens switched by shader transitions.
+  `bin\nidium.exe demos\showcase\morph\index.nml`
 - [physics](showcase/physics/README.md) (Gravity UI): real components of the UI kit as rigid bodies that fall, stack and collide.
   `bin\nidium.exe demos\showcase\physics\index.nml`
 - [control-room](showcase/control-room/README.md): NIGHTGLASS, a spy-movie control screen with a raymarched WebGL background.
@@ -106,7 +135,7 @@ full window, resizable.
 ## Starters
 
 Complete applications with generic names, to start your own from. Each one has an `index.nml` and its own files;
-most have a README too (mail and weather don't yet). Several of them draw generated pictures where the video or the audio is missing on Windows
+each has a README too. Several of them draw generated pictures where the video or the audio is missing on Windows
 (see each README).
 
 - [calendar](starters/calendar/README.md) (Agenda): a calendar with generated events around the current week.
@@ -115,10 +144,26 @@ most have a README too (mail and weather don't yet). Several of them draw genera
   `bin\nidium.exe demos\starters\notes\index.nml`
 - [shop](starters/shop/README.md) (Shopfront): a storefront with a product grid, a detail page, a cart and a checkout dialog. No payment is made.
   `bin\nidium.exe demos\starters\shop\index.nml`
-- [mail](starters/mail/index.nml) (Relay): a mail app, with no README yet.
+- [mail](starters/mail/README.md) (Relay): a three pane mail client with 5 000 generated messages.
   `bin\nidium.exe demos\starters\mail\index.nml`
-- [weather](starters/weather/index.nml) (Skyline): a weather app, with no README yet.
+- [weather](starters/weather/README.md) (Skyline): a weather app with six cities and 10 days of forecast, with generic, fake data.
   `bin\nidium.exe demos\starters\weather\index.nml`
+- [assistant](starters/assistant/README.md) (Muse): a chat UI for an AI assistant; the replies are canned, streamed word by word.
+  `bin\nidium.exe demos\starters\assistant\index.nml`
+- [fitness](starters/fitness/README.md) (Stride): a fitness tracker with generic, fake data, two screens and a light/dark switch.
+  `bin\nidium.exe demos\starters\fitness\index.nml`
+- [ide](starters/ide/README.md) (Forge): a small code editor built on the UI kit's `<ui-code-editor>`.
+  `bin\nidium.exe demos\starters\ide\index.nml`
+- [maps](starters/maps/README.md) (Atlas): a maps app without tiles: a generated world drawn by one canvas.
+  `bin\nidium.exe demos\starters\maps\index.nml`
+- [meet](starters/meet/README.md) (Huddle): a video call UI; there is no camera or microphone, the pictures are generated.
+  `bin\nidium.exe demos\starters\meet\index.nml`
+- [photos](starters/photos/README.md) (Darkroom): a photo editor; the four photos are drawn at startup.
+  `bin\nidium.exe demos\starters\photos\index.nml`
+- [sheet](starters/sheet/README.md) (Ledger): a spreadsheet of 100 000 rows by 26 columns, painted as one canvas.
+  `bin\nidium.exe demos\starters\sheet\index.nml`
+- [wallet](starters/wallet/README.md) (Vault): a phone-like wallet app with a card deck and a send money flow.
+  `bin\nidium.exe demos\starters\wallet\index.nml`
 - [social](starters/social/README.md) (Chirp): a social feed with navigation, a compose box, a feed and a right column.
   `bin\nidium.exe demos\starters\social\index.nml`
 - [messenger](starters/messenger/README.md) (Parley): a chat application with conversations and messages.

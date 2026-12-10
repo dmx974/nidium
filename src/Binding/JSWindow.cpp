@@ -20,6 +20,7 @@
 #include "Interface/SystemInterface.h"
 #include "Interface/UIInterface.h"
 
+#include "Core/Path.h"
 #include "Core/Utils.h"
 #include "Frontend/Context.h"
 #include "Frontend/InputHandler.h"
@@ -1111,6 +1112,36 @@ bool JSWindow::JS_exec(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
+/*
+    window.openApplication(path) : another nidium, in its own window, runs
+    the NML at |path| (relative to the application, as File). This one
+    goes on.
+*/
+bool JSWindow::JS_openApplication(JSContext *cx, JS::CallArgs &args)
+{
+    JS::RootedString path(cx);
+    if (!ConvertArgs(cx, args, 1, &path)) {
+        return false;
+    }
+
+    JSAutoByteString cpath(cx, path);
+    Core::Path resolved(cpath.ptr());
+    const char *file = resolved.path();
+
+    if (!file || !resolved.GetScheme()->AllowSyncStream()) {
+        JS_ReportErrorUTF8(cx, "openApplication() : invalid path %s", cpath.ptr());
+        return false;
+    }
+
+    if (strncmp(file, "file://", 7) == 0) {
+        file += 7;
+    }
+
+    args.rval().setBoolean(SystemInterface::GetInstance()->launchApplication(file));
+
+    return true;
+}
+
 bool JSWindow::JS_alert(JSContext *cx, JS::CallArgs &args)
 {
 
@@ -1590,6 +1621,7 @@ JSFunctionSpec *JSWindow::ListMethods()
         CLASSMAPPER_FN(JSWindow, setSystemTray, 1),
         CLASSMAPPER_FN(JSWindow, openURL, 1),
         CLASSMAPPER_FN(JSWindow, exec, 1),
+        CLASSMAPPER_FN(JSWindow, openApplication, 1),
         CLASSMAPPER_FN(JSWindow, alert, 1),
         CLASSMAPPER_FN(JSWindow, minimize, 0),
         CLASSMAPPER_FN(JSWindow, maximize, 0),

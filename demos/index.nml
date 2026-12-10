@@ -1,0 +1,181 @@
+<application>
+    <meta>
+        <title>nidium demos</title>
+        <viewport>1400x840</viewport>
+        <resizable>true</resizable>
+    </meta>
+    <assets>
+        <script src="launcher/catalog.js"></script>
+        <script src="launcher/cards.js"></script>
+    </assets>
+    <nss>
+        app: { flexDirection: "row", backgroundColor: "#09090b" },
+        side: { flexDirection: "column", width: 240, backgroundColor: "#0c0c0e", flexShrink: 0, padding: "22 14", gap: 6 },
+        brand: { flexDirection: "row", alignItems: "center", gap: 12, height: 44, paddingLeft: 6 },
+        bname: { width: 140 },
+        slabel: { color: "#71717a", fontSize: 11, height: 28, lineHeight: 28, width: 200, paddingTop: 14, paddingLeft: 8 },
+        main: { flexDirection: "column", flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        head: { flexDirection: "row", height: 76, alignItems: "center", paddingLeft: 28, paddingRight: 28, gap: 16, flexShrink: 0 },
+        count: { width: 120 },
+        grow: { flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        grid: { flexDirection: "row", flexWrap: "wrap", gap: 14, paddingLeft: 28, paddingRight: 28, paddingTop: 4, paddingBottom: 32 },
+        pv: { flexDirection: "column", width: 340, flexShrink: 0, backgroundColor: "#0c0c0e", padding: "22 20", gap: 12 },
+        pvfill: { flexDirection: "column", gap: 12 },
+        stats: { flexDirection: "row", gap: 24 },
+        stat: { flexDirection: "column", gap: 2, width: 96 },
+        actions: { flexDirection: "column", gap: 8, paddingTop: 6 },
+        empty: { flexDirection: "column", paddingTop: 140, width: 300 }
+    </nss>
+    <layout>
+        <view class="app">
+            <section class="side">
+                <section class="brand">
+                    <ui-avatar name="nidium" size="36"></ui-avatar>
+                    <ui-text variant="h3" class="bname">nidium</ui-text>
+                </section>
+                <span class="slabel">CATEGORIES</span>
+                <section id="cats"></section>
+            </section>
+            <section class="main">
+                <section class="head">
+                    <ui-input id="search" icon="ion-search" placeholder="Search demos by name, feature or file" clearable="true" style="width: 420"></ui-input>
+                    <ui-text id="count" class="count" variant="muted"></ui-text>
+                </section>
+                <ui-scroll-area id="scroll" class="grow">
+                    <section id="grid" class="grid"></section>
+                </ui-scroll-area>
+            </section>
+            <section class="pv">
+                <section id="pvempty" class="empty">
+                    <ui-text variant="muted" align="center">Pick a demo to see what it does, then run it.</ui-text>
+                </section>
+                <section id="pvfill" class="pvfill">
+                    <ui-launch-hero id="hero"></ui-launch-hero>
+                    <ui-text id="ptitle" variant="h2"></ui-text>
+                    <ui-text id="ptag" variant="muted"></ui-text>
+                    <ui-text id="pdesc" variant="body"></ui-text>
+                    <ui-text variant="small">FILE</ui-text>
+                    <ui-text id="ppath" variant="code"></ui-text>
+                    <section class="stats">
+                        <section class="stat"><ui-text variant="small">LINES</ui-text><ui-text id="plines" variant="body"></ui-text></section>
+                        <section class="stat"><ui-text variant="small">FILES</ui-text><ui-text id="pfiles" variant="body"></ui-text></section>
+                        <section class="stat"><ui-text variant="small">KIND</ui-text><ui-text id="pkind" variant="body"></ui-text></section>
+                    </section>
+                    <section class="actions">
+                        <ui-button id="run" size="lg" icon="ion-play" style="width: 300">Run</ui-button>
+                        <ui-button id="here" variant="outline" style="width: 300">Open in this window</ui-button>
+                        <ui-button id="copy" variant="ghost" style="width: 300">Copy the command</ui-button>
+                    </section>
+                    <ui-text id="phint" variant="small"></ui-text>
+                </section>
+            </section>
+        </view>
+    </layout>
+    <script>
+        const byId = (id) => document.getElementById(id);
+        const gridEl = byId("grid"), catsEl = byId("cats"), scroll = byId("scroll");
+        const pvfill = byId("pvfill"), pvempty = byId("pvempty"), pvEl = pvfill.getParent();
+        let items = [], cards = [], catRows = [], cat = "all", query = "", selected = null;
+
+        function visible() {
+            const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+            return items.filter((it) => (cat == "all" || it.cat == cat) &&
+                words.every((w) => (it.title + " " + it.desc + " " + it.path + " " + it.cat + " " + it.tagline).toLowerCase().includes(w)));
+        }
+
+        function refresh() {
+            const list = visible();
+            for (const c of cards) c.getParent() && c.removeFromParent();
+            for (const it of list) {
+                const c = it.card;
+                c.selected = it === selected;
+                gridEl.add(c);
+            }
+            byId("count").content = list.length + (list.length == 1 ? " demo" : " demos");
+            for (const r of catRows) r.selected = r.cat.id == cat;
+            for (const r of catRows) r.requestPaint();
+        }
+
+        function select(it) {
+            selected = it;
+            for (const c of cards) c.selected = c.item === it;
+            if (!it) return;
+            pvempty.getParent() && pvempty.removeFromParent();
+            pvfill.getParent() || pvEl.add(pvfill);
+            byId("hero").item = it;
+            byId("hero").requestPaint();
+            byId("ptitle").content = it.title;
+            byId("ptag").content = it.tagline || CATEGORIES.find((c) => c.id == it.cat).blurb;
+            byId("pdesc").content = it.desc;
+            byId("ppath").content = it.path;
+            byId("plines").content = String(it.lines);
+            byId("pfiles").content = String(it.files.length);
+            byId("pkind").content = it.server ? "Server script" : it.isDir ? "App" : "Single file";
+            byId("run").label = it.server ? "Run in a console" : "Run";
+            byId("here").style.opacity = it.server ? 0.4 : 1;
+            byId("phint").content = it.server ? "Runs with nidium-server in a new console window." : "Opens in a new window: close it to come back here.";
+        }
+
+        function command(it) {
+            return it.server ? '"' + exePath(true) + '" "' + winPath(it.rel) + '"' : '"' + exePath(false) + '" "' + winPath(it.rel) + '"';
+        }
+
+        function run(it, here) {
+            if (!it) return;
+            if (here) {
+                if (!it.runnable) return;
+                /* document.run() replaces this application by the demo: there is no way back but starting the launcher again */
+                document.run(winPath(it.rel));
+                return;
+            }
+            /* An application: another nidium in its own window */
+            if (!it.server && window.openApplication) {
+                globalThis.LAST_COMMAND = "openApplication " + it.rel;
+                if (!globalThis.LAUNCHER_DRY) window.openApplication(it.rel);
+                return;
+            }
+            /* A server script, in a console: Start-Process uses ShellExecute, the new window doesn't inherit the pipe of window.exec(), which would wait for it to end */
+            const ps = it.server
+                ? "Start-Process -FilePath 'cmd.exe' -ArgumentList '/k \"\"" + exePath(true) + "\" \"" + winPath(it.rel) + "\"\"'"
+                : "Start-Process -FilePath '" + exePath(false) + "' -ArgumentList '\"" + winPath(it.rel) + "\"'";
+            const start = 'powershell -NoProfile -WindowStyle Hidden -Command "' + ps.replace(/"/g, '\\"') + '"';
+            globalThis.LAST_COMMAND = start;
+            if (!globalThis.LAUNCHER_DRY) window.exec(start);
+        }
+
+        window.on("ready", async () => {
+            items = await loadCatalog();
+            const all = { id: "all", label: "All demos", color: "#e4e4e7", blurb: "" };
+            for (const c of [all].concat(CATEGORIES)) {
+                const row = UI.create("launch-cat");
+                row.cat = c;
+                row.count = c.id == "all" ? items.length : items.filter((i) => i.cat == c.id).length;
+                row.on("pick", () => { cat = c.id; refresh(); });
+                catsEl.add(row);
+                catRows.push(row);
+            }
+            for (const it of items) {
+                const card = UI.create("launch-card");
+                card.item = it;
+                it.card = card;
+                card.on("pick", () => { select(it); refresh(); });
+                card.on("dblclick", () => run(it, false));
+                cards.push(card);
+            }
+            byId("search").on("input", (e) => { query = e.value; refresh(); scroll.scrollTo(0, { smooth: false }); });
+            byId("search").on("submit", () => { const l = visible(); l.length && run(l[0], false); });
+            byId("run").on("press", () => run(selected, false));
+            byId("here").on("press", () => run(selected, true));
+            byId("copy").on("press", () => { selected && document.setPasteBuffer(command(selected)); });
+            pvfill.removeFromParent();
+            const fit = () => { const w = scroll.getDimensions().width; if (w && !isNaN(w)) gridEl.style.width = Math.floor(w); };
+            fit();
+            window.on("resize", fit);
+            setTimeout(fit, 100);
+            refresh();
+            const start = items.find((i) => i.path == "demos/starters/notes/index.nml") || items[0]; select(start); refresh();
+            if (globalThis.LAUNCHER_PICK) { const it = items.find((i) => i.path.includes(globalThis.LAUNCHER_PICK)); it && (select(it), refresh()); }
+            console.log("launcher ready", items.length);
+        });
+    </script>
+</application>

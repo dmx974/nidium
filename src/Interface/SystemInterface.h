@@ -34,6 +34,14 @@ public:
     {
         return NULL;
     }
+    /*
+        Starts another nidium (a new process, its own window) running the NML
+        at |path| (absolute). False when it can't, or isn't implemented here.
+    */
+    virtual bool launchApplication(const char *path)
+    {
+        return false;
+    }
     virtual const char *getCacheDirectory() = 0;
     virtual const char *getEmbedDirectory() = 0;
     virtual const char *getUserDirectory()

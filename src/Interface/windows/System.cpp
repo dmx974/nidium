@@ -194,6 +194,33 @@ const char *System::execute(const char *cmd)
     // FIXME : Memory leak, as on Linux : the caller doesn't free the result
     return result->c_str();
 }
+
+bool System::launchApplication(const char *path)
+{
+    wchar_t exe[MAX_PATH];
+    DWORD len = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+
+    if (len == 0 || len >= MAX_PATH || !path) {
+        return false;
+    }
+
+    std::wstring cmd = L"\"" + std::wstring(exe) + L"\" \"" + Widen(path) + L"\"";
+    STARTUPINFOW si   = {};
+    PROCESS_INFORMATION pi;
+
+    si.cb = sizeof(si);
+
+    /* nidium.exe is a console application : no console for the new window, nothing inherited */
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS,
+                        nullptr, nullptr, &si, &pi)) {
+        return false;
+    }
+
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+
+    return true;
+}
 // }}}
 
 } // namespace Interface

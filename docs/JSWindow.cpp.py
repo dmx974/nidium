@@ -193,6 +193,16 @@ FunctionDoc( "Window.exec", "Executes a command in the background.",
     NO_Returns
 )
 
+FunctionDoc( "Window.openApplication", """Starts another nidium, in its own window, running an NML. This application goes on.
+
+Implemented on Windows for now (false elsewhere).""",
+    SeesDocs( "global.window|Window|Window.exec|Window.openURL" ),
+    [ ExampleDoc( """window.openApplication("demos/hello/hello.nml");""" ) ],
+    IS_Static, IS_Public, IS_Fast,
+    [ParamDoc( "path", "The NML, relative to the application (as File)", "string", NO_Default, IS_Obligated ) ],
+    ReturnDoc( "true if the process was started", "boolean" )
+)
+
 FunctionDoc( "Window.openDirDialog", "Opens a directory selection dialog.",
     SeesDocs( "global.window|Window|Window.exec|Window.openURL|Window.open|Window.close|Window.quit" ),
     NO_Examples,
