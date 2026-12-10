@@ -2,35 +2,49 @@
     <meta>
         <title>Gravity UI</title>
         <viewport>1600x900</viewport>
-        <identifier>com.nidium.showcase.gravity</identifier>
+        <identifier>com.nidium.showcase.gravity3d</identifier>
         <resizable>true</resizable>
     </meta>
     <nss>
-        page: { backgroundColor: "#0b0b12" },
+        page: { },
         panel: {
-            position: "absolute", left: 24, top: 24, width: 340, height: 190,
-            flexDirection: "column", gap: 12, padding: 18,
-            backgroundColor: "rgba(24, 24, 32, 0.92)", radius: 16,
-            borderColor: "rgba(255, 255, 255, 0.1)", borderWidth: 1
+            position: "absolute", left: 24, top: 24, width: 330,
+            flexDirection: "column", gap: 12, padding: 18
         },
-        row: { flexDirection: "row", gap: 10, alignItems: "center" }
+        row: { flexDirection: "row", gap: 14, alignItems: "center" },
+        name: { width: 56 }
     </nss>
     <assets>
-        <script src="physics.js"></script>
-        <script src="main.js"></script>
+        <script src="gpu.js"></script>
+        <script src="sim.js"></script>
+        <script src="faces.js"></script>
+        <script src="scene.js"></script>
+        <script src="app.js"></script>
+        <script src="selftest.js"></script>
     </assets>
     <layout>
-        <view class="page">
-            <section class="panel">
-                <ui-text variant="h4">Gravity UI</ui-text>
-                <ui-text variant="muted">Real components, rigid bodies. Throw them; a click still works.</ui-text>
+        <view id="page" class="page">
+            <ui-card id="panel" class="panel">
+                <ui-text variant="h3">Gravity UI</ui-text>
+                <ui-text variant="muted">15 000 components of the UI kit, as rigid bodies solved on the GPU. Each one still works.</ui-text>
                 <section class="row">
                     <ui-switch id="gravity" checked="true">Gravity</ui-switch>
-                    <ui-button id="add" size="sm" variant="secondary">Add 10</ui-button>
-                    <ui-button id="blast" size="sm" variant="destructive">Blast</ui-button>
+                    <ui-switch id="theme">Light</ui-switch>
                 </section>
-                <ui-text id="fps" variant="muted">...</ui-text>
-            </section>
+                <section class="row">
+                    <ui-button id="add" size="sm" variant="secondary">Add 500</ui-button>
+                    <ui-button id="blast" size="sm" variant="destructive">Blast</ui-button>
+                    <ui-button id="reset" size="sm" variant="outline">Again</ui-button>
+                </section>
+                <section class="row">
+                    <ui-text class="name" variant="small">Tilt</ui-text>
+                    <ui-slider id="tiltx" value="50" trackWidth="110"></ui-slider>
+                    <ui-slider id="tiltz" value="50" trackWidth="110"></ui-slider>
+                </section>
+                <ui-text id="fps" variant="body">...</ui-text>
+                <ui-text id="gpu" variant="small">...</ui-text>
+                <ui-text variant="small">Left drag orbits, right drag pans, the wheel zooms. Click a component to use it; hold one, or Shift and drag, to grab and throw it. B blasts, G is gravity, R the view.</ui-text>
+            </ui-card>
         </view>
     </layout>
 </application>

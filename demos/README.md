@@ -129,8 +129,8 @@ full window, resizable.
   `bin\nidium.exe demos\showcase\canvas\index.nml`
 - [morph](showcase/morph/README.md) (Morph): GPU effects on live UI: four screens switched by shader transitions.
   `bin\nidium.exe demos\showcase\morph\index.nml`
-- [physics](showcase/physics/README.md) (Gravity UI): real components of the UI kit as rigid bodies that fall, stack and collide.
-  `bin\nidium.exe demos\showcase\physics\index.nml`
+- [physics](showcase/physics/README.md) (Gravity UI): 15 000 components of the UI kit as 3D rigid bodies solved on the GPU, each one still clickable.
+  `bin\nidium.exe demos\showcase\physics\index.nml` (the 2D version with 60 bodies: `index-2d.nml`)
 - [control-room](showcase/control-room/README.md): NIGHTGLASS, a spy-movie control screen with a raymarched WebGL background.
   `bin\nidium.exe demos\showcase\control-room\index.nml`
 - [liquid-glass](showcase/liquid-glass/README.md): floating panels of refractive glass over a live 3D scene, in one WebGL context.

@@ -52,7 +52,8 @@ $demos = @(
     @("Infinite canvas", "showcase/canvas/index.nml"),
     @("Liquid glass", "showcase/liquid-glass/index.nml"),
     @("Morph", "showcase/morph/index.nml"),
-    @("Physics (2D)", "showcase/physics/index.nml"),
+    @("Gravity UI 3D (15 000 bodies)", "showcase/physics/index.nml"),
+    @("Gravity UI 2D", "showcase/physics/index-2d.nml"),
     @("nidium OS desktop", "showcase/desktop/index.nml"),
     # Starters
     @("Analytics", "starters/analytics/index.nml"),

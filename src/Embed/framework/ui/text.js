@@ -42,6 +42,8 @@
             const s = this.spec();
             this.style.height = s.lineHeight;
             this._lines = null;
+            /* paint() has to ask for its height again, also when it's the same as before */
+            this._need = null;
             /* In a row nothing gives the width : the text takes its own (one line) */
             const parent = this.getParent && this.getParent();
             const row = parent && parent.style && String(parent.style.flexDirection).indexOf("row") == 0;

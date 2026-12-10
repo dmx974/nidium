@@ -23,6 +23,11 @@ const gl = canvas.getContext("webgl2", { antialias: true });   // null where Web
   spreads it as black or white squares. Declare the varyings `centroid` (`centroid out` in the vertex shader,
   `centroid in` in the fragment one, WebGL 2): they are interpolated inside the triangle. Helios Command
   (`demos/showcase/command-3d`, 4 samples on an RGBA16F target) had 311 such pixels per frame without it, none with.
+- A value that is the same for a whole instance or triangle (an index, a material, the place of a tile in an atlas)
+  is a `flat` varying (`flat out` in the vertex shader, `flat in` in the fragment one, WebGL 2). Interpolated, it is
+  only almost the same at each pixel (the three equal values are weighted and summed, and extrapolated on the edges
+  with multisampling): a test such as `v_id == u_selected` or a `floor(v_material)` then fails on a few pixels, which
+  flicker. Integers (`flat out int`) must be flat anyway.
 - `getSupportedExtensions()` lists what the driver allows, among: `ANGLE_instanced_arrays`, `OES_vertex_array_object`,
   `WEBGL_draw_buffers`, `OES_texture_float`/`half_float` (and `_linear`), `EXT_color_buffer_float`,
   `EXT_disjoint_timer_query_webgl2`, `EXT_texture_filter_anisotropic`, `WEBGL_compressed_texture_s3tc`,
