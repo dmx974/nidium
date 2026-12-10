@@ -131,6 +131,8 @@ public:
         val ==  90   returns false and set out to 90.00
     */
     static bool ValuePercent(JSContext *cx, JS::HandleValue val, double *out);
+    /* The string "auto" : no size of its own (CSS), unset for Yoga */
+    static bool ValueIsAuto(JSContext *cx, JS::HandleValue val);
 
     static JSString *NewStringWithEncoding(JSContext *cx,
                                            const char *buf,

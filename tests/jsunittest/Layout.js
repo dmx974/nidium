@@ -194,6 +194,39 @@ Tests.registerAsync("setAnimation (one after the other)", function(next) {
     };
 }, 3000);
 
+// "auto" is CSS : no size of its own (unset), not the number 0
+Tests.registerAsync("Layout : auto sizes are unset", function(next) {
+    var box = document.createElement("section");
+    var child = document.createElement("section");
+    box.style.position = "absolute";
+    box.style.left = 0;
+    box.style.top = 0;
+    box.style.width = 90;
+    box.style.height = 80;
+    child.style.width = 40;
+    child.style.height = 30;
+    box.add(child);
+    document.canvas.add(box);
+
+    setTimeout(function() {
+        Assert.equal(Math.round(box.getDimensions().height), 80, "the height that was set");
+
+        box.style.height = "auto";
+        box.style.width = "auto";
+        Assert.equal(box.style.height, undefined, "style.height = auto is unset, not 0");
+        Assert.equal(box.style.width, undefined, "style.width = auto is unset, not 0");
+        Assert.equal(box.height, undefined, "the height of the canvas is unset");
+
+        setTimeout(function() {
+            var d = box.getDimensions();
+            Assert.equal(Math.round(d.height), 30, "auto height : the height of its children (" + d.height + ")");
+            Assert.ok(d.width > 0, "auto width is not 0 (" + d.width + ")");
+            box.removeFromParent();
+            next();
+        }, 100);
+    }, 100);
+}, 3000);
+
 // A framework element only has a 2D context (a surface on the GPU) once it has something to paint
 Tests.registerAsync("Element context (created when there is something to paint)", function(next) {
     var plain = document.createElement("section");

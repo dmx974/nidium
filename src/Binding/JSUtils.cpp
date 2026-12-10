@@ -414,6 +414,18 @@ bool JSUtils::ValuePercent(JSContext *cx, JS::HandleValue val, double *out)
     return false;
 }
 
+bool JSUtils::ValueIsAuto(JSContext *cx, JS::HandleValue val)
+{
+    if (!val.isString()) {
+        return false;
+    }
+
+    JS::RootedString str(cx, val.toString());
+    JSAutoByteString s(cx, str);
+
+    return s.ptr() && strcmp(s.ptr(), "auto") == 0;
+}
+
 // }}}
 
 // {{{ JSTransferable

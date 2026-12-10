@@ -41,7 +41,7 @@ namespace Binding {
     bool JSCanvas::JSSetter_##prop(JSContext *cx, JS::MutableHandleValue vp) \
     { \
         double dval; \
-        if (vp.isNullOrUndefined()) { \
+        if (vp.isNullOrUndefined() || JSUtils::ValueIsAuto(cx, vp)) { \
             m_CanvasHandler->setProp##name(NAN); \
             return true; \
         } \

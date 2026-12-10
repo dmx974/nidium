@@ -22,6 +22,9 @@ class StyleContainer {
 
 StyleContainer.protoStyle = new WeakMap();
 
+const AutoSizes = new Set(["width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight",
+    "top", "left", "right", "bottom"]);
+
 class ElementStyle {
     constructor(name, options) {
         this.name = name;
@@ -93,6 +96,11 @@ class ElementStyle {
     writeNative(element, value) {
         if (this.repaint) {
             element.requestPaint();
+        }
+        /* "auto" is CSS for "no size of its own" : unset (undefined) for Yoga,
+           not the number 0 that parsing the text gives */
+        if (value === "auto" && AutoSizes.has(this.name)) {
+            value = undefined;
         }
         element[this.name] = value;
     }
