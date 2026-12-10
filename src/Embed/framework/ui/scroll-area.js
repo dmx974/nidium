@@ -21,6 +21,7 @@
 */
 {
     const Elements = require("Elements");
+    const s_ShadowRoot = require("../../Symbols.js").ElementShadowRoot;
 
     class Scroller {
         constructor(viewport, onScroll) {
@@ -227,7 +228,8 @@
 
         /* The children go in the viewport */
         createTree(children) {
-            NML.CreateTree(children, this.viewport, this.shadowRoot);
+            /* In the shadow root the element is in (an application, a component) */
+            NML.CreateTree(children, this.viewport, this.shadowRoot || this[s_ShadowRoot]);
         }
 
         get maxScroll() {

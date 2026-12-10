@@ -280,6 +280,24 @@ Tests.register("Canvas2D breakText", function() {
     Assert.equal(lines.join(""), "héhé été naïve déjà");
 });
 
+Tests.register("Canvas2D breakText, no line wider than the width", function() {
+    var ctx = create();
+    ctx.fontSize = 13;
+
+    var text = "Edit greeting.nc (the count stays), the nss of index.nml, or app.js (a reload). Hellos: 0";
+    [400, 300, 120, 60].forEach(function(width) {
+        var lines = ctx.breakText(text, width).lines;
+        Assert.equal(lines.join(""), text, "nothing lost at " + width);
+        lines.forEach(function(line) {
+            Assert(ctx.measureText(line.trim()).width <= width, width + " : \"" + line + "\" is too wide");
+        });
+    });
+    // A word longer than the width stays on its line
+    var lines = ctx.breakText("a unbreakablewordthatislong b", 40).lines;
+    Assert.equal(lines.length, 3);
+    Assert.equal(lines[1].trim(), "unbreakablewordthatislong");
+});
+
 Tests.register("Canvas2D drawImage (Canvas)", function() {
     var canvas = new Canvas(20, 20), source = canvas.getContext("2d"), ctx = create();
 

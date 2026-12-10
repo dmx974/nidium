@@ -395,7 +395,10 @@
 
             this._ctx.save();
             this.clear();
-            this.paint(this._ctx, dimensions.width, dimensions.height);
+            /* Nothing to paint in an element without size (display: none...) */
+            if (dimensions.width >= 1 && dimensions.height >= 1) {
+                this.paint(this._ctx, dimensions.width, dimensions.height);
+            }
             this._ctx.restore();
         }
 

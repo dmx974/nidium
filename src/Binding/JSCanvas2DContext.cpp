@@ -1657,8 +1657,11 @@ sk_sp<SkPicture> Canvas2DContext::composePicture(double opacity)
     Graphics::CanvasHandler *handler = this->getHandler();
     bool transformed = handler && handler->m_Transformed
                        && handler->m_Matrix.getMaxScale() <= 1.01f;
+    /* Enlarged : the record is always drawn again (an image at 1x would be stretched) */
+    bool enlarged = handler && handler->m_Transformed
+                    && handler->m_Matrix.getMaxScale() > 1.01f;
 
-    if (picture && m_Skia->cachePicture(opacity < 1.0, transformed)) {
+    if (picture && !enlarged && m_Skia->cachePicture(opacity < 1.0, transformed)) {
         /* composeImage() has it */
         return nullptr;
     }
