@@ -298,6 +298,13 @@ Path::schemeInfo *Path::GetScheme(const char *url, const char **pURL)
             bool prefix = Path::g_m_Schemes[i].keepPrefix;
             if (pURL) {
                 *pURL = (prefix ? url : &url[len]);
+#ifdef _WIN32
+                /* file:///C:/dir : the path is C:/dir */
+                if (!prefix && strcmp(Path::g_m_Schemes[i].str, "file://") == 0
+                    && (*pURL)[0] == '/' && Path::HasDrive(&(*pURL)[1])) {
+                    (*pURL)++;
+                }
+#endif
             }
             return &Path::g_m_Schemes[i];
         }

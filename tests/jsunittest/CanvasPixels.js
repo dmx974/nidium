@@ -521,7 +521,8 @@ Tests.registerAsync("WebGL texture formats", function(next) {
 Tests.registerAsync("WebGL points & lines", function(next) {
     var ctx = createWebGL(10, "precision mediump float;" +
         "void main() { gl_FragColor = vec4(gl_PointCoord.x < 0.5 ? 1.0 : 0.0, 0.0, 1.0, 1.0); }",
-        "attribute vec2 pos; void main() { gl_PointSize = 40.0; gl_Position = vec4(pos * 0.0, 0.0, 1.0); }");
+        // Not "pos * 0.0" : compilers (NVIDIA) remove the attribute, enableVertexAttribArray(-1) fails
+        "attribute vec2 pos; void main() { gl_PointSize = 40.0; gl_Position = vec4(pos * 0.001, 0.0, 1.0); }");
     var gl = ctx.gl;
 
     gl.drawArrays(gl.POINTS, 0, 1);
@@ -631,7 +632,8 @@ Tests.registerAsync("WebGL contexts", function(next) {
         assertColor(screen(220, 60), GREEN, "resized, triangle");
         assertColor(screen(285, 15), WHITE, "resized, cleared by the new size");
         assertColor(screen(285, 60), WHITE, "resized, out of the triangle");
-        assertColor(screen(215, 14), GREEN, "resized, top of the triangle");
+        // Not on the edge : what covers its samples depends on the GPU
+        assertColor(screen(213, 16), GREEN, "resized, top of the triangle");
         assertColor(screen(340, 40), [127, 127, 255, 255], "opacity");
         next();
     });
@@ -773,7 +775,8 @@ Tests.registerAsync("WebGL names of the shader variables", function(next) {
         "float round(float v) { return v * 2.0; }" +
         "void main() {" +
         "    vec3 color = lights[0].color * lights[1].power * weights[2] * round(smooth) * noperspective;" +
-        "    gl_FragColor = vec4(color, 1.0) + texture2D(texture, vec2(0.5)) * 0.0;" +
+        // The texture is black : this adds nothing, but compilers (NVIDIA) remove what is multiplied by 0.0
+        "    gl_FragColor = vec4(color, 1.0) + texture2D(texture, vec2(0.5)) * vec4(1.0, 1.0, 1.0, 0.0);" +
         "}",
         "attribute vec2 pos; attribute float centroid; varying float noperspective;" +
         "void main() { noperspective = centroid; gl_Position = vec4(pos, 0.0, 1.0); }");

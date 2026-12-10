@@ -116,6 +116,13 @@ bool UIInterface::createWindow(int width, int height)
             ndm_logf(NDM_LOG_ERROR, "UIInterface", "Failed to create OpenGL context : %s", SDL_GetError());
             return false;
         }
+#ifdef _WIN32
+        /* What opengl32.dll doesn't export, see Graphics/GLHeader.h */
+        if (!Graphics::LoadGLFunctions()) {
+            ndm_log(NDM_LOG_ERROR, "UIInterface", "OpenGL 3.2 isn't supported by the driver");
+            return false;
+        }
+#endif
 #endif
 
         this->initControls();
@@ -663,15 +670,19 @@ static void SignalHandler(int sig)
 
 void UIInterface::setSignalHandler()
 {
+#ifdef SIGHUP
     signal(SIGHUP, SignalHandler);
+#endif
 }
 
 void UIInterface::signalHandler(int sig)
 {
     switch(sig) {
+#ifdef SIGHUP
         case SIGHUP:
             this->m_DoRefresh = true;;
             break;
+#endif
     }
 }
 

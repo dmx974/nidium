@@ -21,6 +21,9 @@
 
 #include "Binding/JSApi.h"
 
+/* <windows.h> (included by the headers above) : CanvasHandler::MOUSE_EVENT */
+#undef MOUSE_EVENT
+
 using Nidium::Core::SharedMessages;
 using Nidium::Interface::UIInterface;
 using Nidium::Graphics::CanvasContext;

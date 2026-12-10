@@ -133,6 +133,7 @@ bool JSImage::JSSetter_src(JSContext *cx, JS::MutableHandleValue vp)
 {
     if (m_Path) {
         delete(m_Path);
+        m_Path = nullptr;
     }
     if (vp.isString()) {
         JS::RootedString vpStr(cx, JS::ToString(cx, vp));
@@ -145,7 +146,10 @@ bool JSImage::JSSetter_src(JSContext *cx, JS::MutableHandleValue vp)
 
         if (stream == NULL) {
             JS_ReportErrorUTF8(cx, "Invalid path");
+            /* The destructor would delete it again */
             delete(m_Path);
+            m_Path = nullptr;
+            this->unroot();
             return false;
         }
 

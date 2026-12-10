@@ -34,6 +34,7 @@ namespace Binding {
 class JSDocument;
 class JSCanvasPattern;
 class Canvas2DContext;
+class JSCanvas;
 }
 namespace Graphics {
 
@@ -381,7 +382,11 @@ public:
     ~SkiaContext();
 
     friend class CanvasHandler;
-    friend class JSCanvas;
+    /*
+        Qualified : with clang-cl (MSVC compatibility) a friend declaration
+        declares a class that ordinary lookup finds
+    */
+    friend class Binding::JSCanvas;
 
 
 private:

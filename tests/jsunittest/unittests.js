@@ -93,7 +93,8 @@ if (args["file"]) {
         'Socket/websocket-server.js'
     ];
 
-    if (args["frontend"]) {
+    /* Not in a build without NIDIUM_AUDIO */
+    if (args["frontend"] && typeof Audio != "undefined") {
         Suites = Suites.concat([
             'AV/AudioContext.js',
             'AV/SourceNode.js',
@@ -102,6 +103,11 @@ if (args["file"]) {
             'AV/AudioThread.js',
             'AV/GainNode.js',
             'AV/Video.js',
+        ]);
+    }
+
+    if (args["frontend"]) {
+        Suites = Suites.concat([
             'OS.js',
             'Image.js',
             'Canvas.js',

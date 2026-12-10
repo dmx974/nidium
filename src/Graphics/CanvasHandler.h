@@ -267,6 +267,7 @@ public:
 
     enum Events
     {
+#undef MOUSE_EVENT /* <windows.h> */
         RESIZE_EVENT = 1,
         LOADED_EVENT,
         CHANGE_EVENT,

@@ -259,7 +259,12 @@ add_library(nidiumfrontend STATIC EXCLUDE_FROM_ALL
 set_source_files_properties(Binding/JSWindow.cpp PROPERTIES
     COMPILE_DEFINITIONS NIDIUM_BUILD="${revision}")
 target_include_directories(nidiumfrontend PUBLIC Interface libapenetwork AV)
-target_compile_definitions(nidiumfrontend PUBLIC GL_GLEXT_PROTOTYPES)
+if(WIN32)
+    # opengl32.dll only has OpenGL 1.1, see Graphics/GLHeader.h
+    target_sources(nidiumfrontend PRIVATE Graphics/GLLoader_win.cpp)
+elseif(NOT NIDIUM_METAL)
+    target_compile_definitions(nidiumfrontend PUBLIC GL_GLEXT_PROTOTYPES)
+endif()
 target_link_libraries(nidiumfrontend PUBLIC
     nidiumcore-frontend
     dep::skia dep::yoga dep::angle dep::SDL3 dep::libzip dep::rapidxml)
@@ -354,6 +359,19 @@ if(APPLE)
         COMMENT "Finishing nidium.app"
         VERBATIM)
     add_custom_target(nidium-app ALL DEPENDS nidium.app.stamp)
+elseif(WIN32)
+    list(APPEND app_sources
+        Frontend/app/windows/main.cpp
+        Interface/windows/System.cpp
+        Interface/windows/WindowsUIInterface.cpp
+        # UTF-8 as code page
+        Port/windows/nidium.manifest)
+    # A console application : the logs and the results of the tests are on stdout
+    add_executable(nidium ${app_sources})
+    target_include_directories(nidium PRIVATE Interface/windows)
+    target_link_libraries(nidium PRIVATE nidiumfrontend dxgi ole32 shell32)
+    # A stack of 8 MB for the main thread, as the others
+    target_link_options(nidium PRIVATE /STACK:8388608)
 else()
     # Not built since the port to SDL3
     list(APPEND app_sources
@@ -374,5 +392,7 @@ set_source_files_properties(Frontend/app/osx/AppDelegate.mm PROPERTIES
 if(NOT NIDIUM_UI_CONSOLE)
     target_compile_definitions(nidium PRIVATE NIDIUM_DISABLE_UI_CONSOLE)
 endif()
-# The symbols of the executable are used by the native modules
-target_link_options(nidium PRIVATE -rdynamic)
+if(NOT WIN32)
+    # The symbols of the executable are used by the native modules
+    target_link_options(nidium PRIVATE -rdynamic)
+endif()

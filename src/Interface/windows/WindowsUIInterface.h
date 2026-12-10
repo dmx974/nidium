@@ -1,0 +1,70 @@
+/*
+   Copyright 2016 Nidium Inc. All rights reserved.
+   Use of this source code is governed by a MIT license
+   that can be found in the LICENSE file.
+*/
+#ifndef interface_windows_windowsuiinterface_h__
+#define interface_windows_windowsuiinterface_h__
+
+#include <atomic>
+#include <thread>
+
+#include "UIInterface.h"
+
+namespace Nidium {
+namespace Interface {
+
+// {{{ UIWindowsInterface
+class UIWindowsInterface : public UIInterface
+{
+public:
+    UIWindowsInterface();
+
+    void runLoop() override;
+    void quitApplication() override;
+    void quit() override;
+    void openFileDialog(const char *files[],
+                        void (*cb)(void *nof, const char *lst[], uint32_t len),
+                        void *arg,
+                        int flags = 0) override;
+
+    /* The console is the one of the process (stdout) */
+    UIConsole *getConsole(bool create = false, bool *created = NULL) override
+    {
+        return nullptr;
+    }
+
+    void hideWindow() override;
+    void showWindow() override;
+
+protected:
+    void setSystemCursor(CURSOR_TYPE cursor) override;
+    int getScrollWheelMultiplier() override
+    {
+        return -64;
+    }
+    void hitRefresh() override;
+    void onDisplayChanged() override;
+
+private:
+    /*
+        The display link of Windows : a thread waits for the vertical blank of
+        the display the window is on (IDXGIOutput::WaitForVBlank()) and calls
+        UIInterface::displayTick()
+    */
+    void startDisplayLink();
+    void stopDisplayLink();
+    void displayLinkThread();
+
+    std::thread m_DisplayLink;
+    std::atomic<bool> m_DisplayLinkRunning{ false };
+    /* HMONITOR of the window, and the duration of a refresh in ns */
+    std::atomic<void *> m_Monitor{ nullptr };
+    std::atomic<uint64_t> m_RefreshPeriod{ 16666667 };
+};
+// }}}
+
+} // namespace Interface
+} // namespace Nidium
+
+#endif

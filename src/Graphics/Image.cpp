@@ -11,6 +11,9 @@
 #include "include/encode/SkPngEncoder.h"
 #ifdef __APPLE__
 #include "include/ports/SkImageGeneratorCG.h"
+#elif defined(_WIN32)
+#include <objbase.h>
+#include "include/ports/SkImageGeneratorWIC.h"
 #endif
 
 #include "Core/Utils.h"
@@ -27,6 +30,22 @@ Image *Image::CreateFromEncoded(void *data, size_t len)
     /* Skia is built without image codecs, see cmake/skia/CMakeLists.txt */
     std::unique_ptr<SkImageGenerator> generator
         = SkImageGeneratorCG::MakeFromEncodedCG(skdata);
+
+    return generator ? CreateFromSkImage(
+                           SkImages::DeferredFromGenerator(std::move(generator)))
+                     : nullptr;
+#elif defined(_WIN32)
+    /*
+        Decoded by the Windows Imaging Component, as CoreGraphics does on macOS.
+        WIC is created through COM, which must be initialized on each thread
+        (once, until the thread ends). A thread already initialized in
+        another mode (RPC_E_CHANGED_MODE) can use it too.
+    */
+    thread_local HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    (void)com;
+
+    std::unique_ptr<SkImageGenerator> generator
+        = SkImageGeneratorWIC::MakeFromEncodedWIC(skdata);
 
     return generator ? CreateFromSkImage(
                            SkImages::DeferredFromGenerator(std::move(generator)))

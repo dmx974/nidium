@@ -26,9 +26,20 @@ static sk_sp<SkSurface> CreateSurface(GrRecordingContext *gr, int width, int hei
                          kUnknown_SkPixelGeometry);
 
     /* The vertices of the compositor expect textures with the OpenGL origin */
-    return SkSurfaces::RenderTarget(
+    sk_sp<SkSurface> surface = SkSurfaces::RenderTarget(
         gr, skgpu::Budgeted::kNo, SkImageInfo::MakeN32Premul(width, height), 0,
         kBottomLeft_GrSurfaceOrigin, &props);
+
+    /*
+        The content of a new texture is undefined : the drivers of Apple give
+        zeros, the one of NVIDIA what the memory had. The clear is the load
+        action of the first pass, it costs nothing more.
+    */
+    if (surface) {
+        surface->getCanvas()->clear(0x00000000);
+    }
+
+    return surface;
 }
 
 std::shared_ptr<CanvasSurface> CanvasSurface::Create(int width,

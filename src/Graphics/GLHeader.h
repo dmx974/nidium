@@ -11,6 +11,32 @@
 /* Only what exists in the core profile */
 #include <OpenGL/gl3.h>
 #include <OpenGL/gl3ext.h>
+#elif defined(_WIN32)
+/*
+    opengl32.dll only exports OpenGL 1.1. The functions that came after are
+    pointers given by the driver, of the same name (GLFunctions_win.inc), set by
+    LoadGLFunctions() once the first context exists. APIENTRY is defined first :
+    SDL_opengl.h includes <windows.h> otherwise.
+*/
+#ifndef APIENTRY
+#define APIENTRY __stdcall
+#endif
+#include <SDL3/SDL_opengl.h>
+
+/* Declared by SDL_opengl.h (OpenGL 1.2 and 1.3), not exported by opengl32.dll */
+#define glActiveTexture nidium_glActiveTexture
+#define glBlendEquation nidium_glBlendEquation
+
+#define NIDIUM_GL_FUNCTION(type, name) extern type name;
+#include "Graphics/GLFunctions_win.inc"
+#undef NIDIUM_GL_FUNCTION
+
+namespace Nidium {
+namespace Graphics {
+/* Needs a current context. False if one of the functions is missing */
+bool LoadGLFunctions();
+} // namespace Graphics
+} // namespace Nidium
 #else
 #include <GL/gl.h>
 #include <GL/glext.h>

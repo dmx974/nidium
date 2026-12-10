@@ -10,8 +10,10 @@
 #include <windows.h>
 
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string>
 #include <unordered_map>
 
@@ -24,6 +26,13 @@
 #include <unistd.h>
 
 // {{{ libc
+/*
+    Files are opened in binary mode, as on POSIX : the text mode of the CRT
+    changes "\r\n" to "\n" and stops reading at 0x1A (the header of a PNG
+    has both). Set before main() : nothing is opened before.
+*/
+static const int s_BinaryMode = (_set_fmode(_O_BINARY), 0);
+
 extern "C" char *strndup(const char *str, size_t len)
 {
     size_t n = strnlen(str, len);
@@ -35,6 +44,19 @@ extern "C" char *strndup(const char *str, size_t len)
     }
 
     return ret;
+}
+
+extern "C" char *strcasestr(const char *haystack, const char *needle)
+{
+    size_t len = strlen(needle);
+
+    for (; *haystack; haystack++) {
+        if (_strnicmp(haystack, needle, len) == 0) {
+            return const_cast<char *>(haystack);
+        }
+    }
+
+    return len == 0 ? const_cast<char *>(haystack) : nullptr;
 }
 
 #undef getcwd

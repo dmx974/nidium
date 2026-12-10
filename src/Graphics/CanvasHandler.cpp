@@ -15,6 +15,9 @@
 #include "Interface/SystemInterface.h"
 #include "Binding/JSCanvas2DContext.h"
 
+/* <windows.h> (included by the headers above) : CanvasHandler::MOUSE_EVENT */
+#undef MOUSE_EVENT
+
 using Nidium::Core::Args;
 using Nidium::Frontend::Context;
 using Nidium::Frontend::InputEvent;

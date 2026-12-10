@@ -66,7 +66,8 @@ using namespace Nidium::IO;
 namespace Nidium {
 namespace Frontend {
 
-enum
+/* The tags are above INT32_MAX : MSVC gives an int to an enum without type */
+enum : uint32_t
 {
     NIDIUM_SCTAG_IMAGEDATA = NidiumJS::kSctag_Max,
 };

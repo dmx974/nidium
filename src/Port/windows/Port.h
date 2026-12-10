@@ -80,6 +80,7 @@ char *nidium_getcwd(char *buf, int size);
 
 char *strndup(const char *str, size_t len);
 char *strsep(char **stringp, const char *delim);
+char *strcasestr(const char *haystack, const char *needle);
 /* *strp is allocated, freed with free(). vasprintf() is in libapenetwork */
 int asprintf(char **strp, const char *fmt, ...);
 int vasprintf(char **strp, const char *fmt, va_list ap);

@@ -58,6 +58,8 @@
 #endif
 #ifdef __APPLE__
 #include "include/ports/SkFontMgr_mac_ct.h"
+#elif defined(_WIN32)
+#include "include/ports/SkTypeface_win.h"
 #else
 #include "include/ports/SkFontMgr_fontconfig.h"
 #include "include/ports/SkFontScanner_FreeType.h"
@@ -542,6 +544,8 @@ SkFontMgr *SkiaContext::GetFontMgr()
 {
 #ifdef __APPLE__
     static sk_sp<SkFontMgr> fontMgr = SkFontMgr_New_CoreText(nullptr);
+#elif defined(_WIN32)
+    static sk_sp<SkFontMgr> fontMgr = SkFontMgr_New_DirectWrite();
 #else
     static sk_sp<SkFontMgr> fontMgr
         = SkFontMgr_New_FontConfig(nullptr, SkFontScanner_Make_FreeType());

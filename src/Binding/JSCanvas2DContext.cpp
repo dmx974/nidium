@@ -1590,7 +1590,9 @@ static const char *getCoopFragmentShader()
         "    user_redefined_main();\n"
         "}\n"
         "gl_FragColor = gl_FragColor * u_opacity;"
-        "}\n#define main user_redefined_main\n";
+        "}\n#define main user_redefined_main\n"
+        /* For the shader of the user, gl_FragCoord is relative to the canvas (as ShaderLayer) */
+        "#define gl_FragCoord _nm_gl_FragCoord\n";
 }
 
 uint32_t Canvas2DContext::compileCoopFragmentShader(const char *glslversion)
@@ -1602,6 +1604,13 @@ uint32_t Canvas2DContext::compileCoopFragmentShader(const char *glslversion)
 
 void Canvas2DContext::drawTexture(uint32_t textureID)
 {
+    /*
+        Skia uses sampler objects (OpenGL 3.3) : one left bound to the unit
+        overrides the parameters of the texture below. Skia's state is reset
+        after the composition.
+    */
+    NIDIUM_GL_CALL_MAIN(ActiveTexture(GL_TEXTURE0));
+    NIDIUM_GL_CALL_MAIN(BindSampler(0, 0));
     NIDIUM_GL_CALL_MAIN(BindTexture(GL_TEXTURE_2D, textureID));
 
     // FIXME : OpenGLES2 does not define GL_CLAMP_TO_BORDER
