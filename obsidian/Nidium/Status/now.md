@@ -4,7 +4,7 @@ See [[MasterRoadmap]] · [[Architecture]]
 
 ## Where we are
 
-- The macOS code builds as before (SpiderMonkey 153, Skia m159 on Metal, partial redraw). WebGL 2 exists only with OpenGL so far: it is being guarded out of the ANGLE build (opus-webgl2), which is untested since.
+- The macOS code builds as before (SpiderMonkey 153, Skia m159 on Metal, partial redraw). WebGL 2 exists only with OpenGL so far: the ANGLE build guards it out (5ecfb8d), and that build hasn't been run since.
 - **Windows: `nidium-server.exe` and `nidium.exe` work, audio and video included** (branch `windows`, nothing pushed since `dc13b2b`):
   - server tests: all but the 4 that need symlinks or `process.setOwner()`
   - frontend tests (about 470 with the AV suites): all but those 4, `Canvas.fillRect`/`Canvas.left` and the 2 `SourceNode open in*` (as on macOS)

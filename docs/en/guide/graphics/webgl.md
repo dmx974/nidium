@@ -13,7 +13,8 @@ const gl = canvas.getContext("webgl2", { antialias: true });   // null where Web
   with `-DNIDIUM_WEBGL_ANGLE=OFF`). In the default macOS build, WebGL runs on ANGLE (GLES 2 on Metal):
   `getContext("webgl2")` returns null there, so an application that wants both falls back to `"webgl"`.
 - The context draws in a framebuffer of its own (4 samples with `antialias: true`, the default), resolved and composed
-  with the rest of the window at each frame.
+  with the rest of the window at each frame. `blitFramebuffer()` into the canvas works as in a browser with it too:
+  from a framebuffer with any samples (resolved), scaled, flipped or into a part of the canvas.
 - Leave the viewport alone: the default is right. `gl.viewport()` takes CSS pixels, not device pixels.
 - `getSupportedExtensions()` lists what the driver allows, among: `ANGLE_instanced_arrays`, `OES_vertex_array_object`,
   `WEBGL_draw_buffers`, `OES_texture_float`/`half_float` (and `_linear`), `EXT_color_buffer_float`,

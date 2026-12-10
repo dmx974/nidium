@@ -100,6 +100,16 @@ public:
         return m_GLObjects.vao;
     }
 
+    /* The size of the framebuffer, in device pixels */
+    int getDeviceWidth() const
+    {
+        return m_Device.width;
+    }
+    int getDeviceHeight() const
+    {
+        return m_Device.height;
+    }
+
     int getSamples() const
     {
         return m_Samples;

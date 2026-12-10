@@ -58,6 +58,7 @@ public:
                             int samples = 4) :
         Graphics::Canvas3DContext(handler, cx, width, height, ui, samples),
         m_Version(version) {}
+    ~JSWebGLRenderingContext();
     static void RegisterObject(JSContext *cx);
     static void RegisterAllObjects(JSContext *cx);
 	static JSFunctionSpec *ListMethods();
@@ -367,10 +368,23 @@ public:
 	/* getAttachedShaders() : the program keeps the shaders attached to it */
 	void trackAttachedShader(JSWebGLProgram &program, JSWebGLShader &shader, bool attached);
 
+	/*
+	    blitFramebuffer() into the canvas when it's multisampled : OpenGL only
+	    copies between framebuffers with the same samples and rectangles
+	    there, so the colors go through single sampled framebuffers (|i| 0 :
+	    the source resolved, 1 : the destination scaled)
+	*/
+	uint32_t blitTarget(int i, int width, int height);
+
 private:
 	int m_Version;
 	/* The unit of activeTexture(), from 0 */
 	GLuint m_ActiveUnit = 0;
+	struct
+	{
+	    uint32_t fbo = 0, renderbuffer = 0;
+	    int width = 0, height = 0;
+	} m_BlitTargets[2];
 	bool m_PreserveDrawingBuffer = true;
 	bool m_Antialias = true;
 };

@@ -741,6 +741,114 @@ Tests.register("WebGL2 shaders : errors, non square matrices, antialias false", 
     noError(gl, "blit to the canvas");
     assertColor(readPixel(gl, 2, 2), [0, 0, 255, 255], "blit to the canvas");
 });
+
+Tests.register("WebGL2 blitFramebuffer into an antialiased canvas", function() {
+    var gl = context(2, 16, 16);
+    Assert.strictEqual(gl.getContextAttributes().antialias, true);
+    Assert.equal(gl.getParameter(gl.SAMPLES), 4, "the canvas is multisampled");
+
+    function target(samples, color, size) {
+        size = size || 16;
+        var fb = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+        var rb = gl.createRenderbuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+        if (samples) {
+            gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.RGBA8, size, size);
+        } else {
+            gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, size, size);
+        }
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, rb);
+        Assert.equal(gl.checkFramebufferStatus(gl.FRAMEBUFFER), gl.FRAMEBUFFER_COMPLETE, "framebuffer " + samples);
+        gl.clearBufferfv(gl.COLOR, 0, color);
+        return fb;
+    }
+
+    function blit(fb, src, dst, filter, msg) {
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fb);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+        gl.blitFramebuffer(src[0], src[1], src[2], src[3], dst[0], dst[1], dst[2], dst[3],
+                           gl.COLOR_BUFFER_BIT, filter || gl.NEAREST);
+        noError(gl, msg);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+
+    // A texture rendered apart, then copied to the canvas (post-processing)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    blit(target(0, [1, 0, 0, 1]), [0, 0, 16, 16], [0, 0, 16, 16], gl.NEAREST, "single sampled, same size");
+    assertColor(readPixel(gl, 4, 4), [255, 0, 0, 255], "single sampled, same size");
+
+    // Scaled, into a part of the canvas : the rest is kept
+    blit(target(0, [0, 1, 0, 1]), [0, 0, 16, 16], [0, 0, 8, 8], gl.LINEAR, "single sampled, scaled");
+    assertColor(readPixel(gl, 2, 2), [0, 255, 0, 255], "single sampled, scaled");
+    assertColor(readPixel(gl, 12, 12), [255, 0, 0, 255], "outside of the blit");
+
+    // Multisampled (the common way to antialias a render target) : resolved into the canvas
+    blit(target(4, [0, 0, 1, 1]), [0, 0, 16, 16], [0, 0, 16, 16], gl.NEAREST, "multisampled");
+    assertColor(readPixel(gl, 4, 4), [0, 0, 255, 255], "multisampled");
+
+    // Other samples, bigger and scaled down (supersampling), flipped
+    blit(target(2, [1, 0, 1, 1]), [0, 0, 16, 16], [0, 0, 16, 16], gl.NEAREST, "2 samples");
+    assertColor(readPixel(gl, 4, 4), [255, 0, 255, 255], "2 samples");
+    var big = target(4, [0, 0, 0, 1], 64);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(0, 0, 32, 64);
+    gl.clearBufferfv(gl.COLOR, 0, [1, 1, 1, 1]);
+    gl.disable(gl.SCISSOR_TEST);
+    blit(big, [0, 0, 64, 64], [16, 0, 0, 16], gl.LINEAR, "4 samples, scaled down and flipped");
+    assertColor(readPixel(gl, 12, 8), [255, 255, 255, 255], "flipped : the white half is on the right");
+    assertColor(readPixel(gl, 3, 8), [0, 0, 0, 255], "flipped : the black half is on the left");
+    blit(target(4, [0, 0, 1, 1]), [0, 0, 16, 16], [0, 0, 16, 16], gl.NEAREST, "4 samples again");
+
+    // Drawing on the canvas after the blit draws over it
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(0, 0, 4, 4);
+    gl.clearColor(1, 1, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.disable(gl.SCISSOR_TEST);
+    assertColor(readPixel(gl, 1, 1), [255, 255, 0, 255], "drawn after the blit");
+    assertColor(readPixel(gl, 8, 8), [0, 0, 255, 255], "the blit is kept");
+
+    // The bindings are the ones of the application
+    Assert.strictEqual(gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), null, "DRAW_FRAMEBUFFER_BINDING");
+    noError(gl, "end");
+});
+
+Tests.registerAsync("WebGL2 the framebuffers bound for reading and drawing stay bound across frames", function(next) {
+    var canvas = new Canvas(16, 16);
+    document.canvas.add(canvas);
+    var gl = canvas.getContext("webgl2");
+
+    var fb = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    var rb = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, 16, 16);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, rb);
+    gl.clearBufferfv(gl.COLOR, 0, [0, 1, 1, 1]);
+
+    // Reading from it, drawing on the canvas
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    gl.clearColor(1, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    var frames = 0;
+    requestAnimationFrame(function step() {
+        if (++frames < 3) {
+            requestAnimationFrame(step);
+            return;
+        }
+        Assert.strictEqual(gl.getParameter(gl.READ_FRAMEBUFFER_BINDING), fb, "READ_FRAMEBUFFER_BINDING");
+        Assert.strictEqual(gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), null, "DRAW_FRAMEBUFFER_BINDING");
+        assertColor(readPixel(gl, 2, 2), [0, 255, 255, 255], "read from the framebuffer bound");
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        assertColor(readPixel(gl, 2, 2), [255, 0, 0, 255], "the canvas");
+        canvas.removeFromParent();
+        next();
+    });
+});
 // }}}
 
 })();

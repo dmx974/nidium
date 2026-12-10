@@ -220,10 +220,11 @@ bool Canvas3DContext::createFBO(int width, int height)
 // {{{ OpenGL
 void Canvas3DContext::flush()
 {
-    GLint current;
+    GLint draw = 0, read = 0;
 
     GL_CALL(Flush());
-    GL_CALL(GetIntegerv(GL_FRAMEBUFFER_BINDING, &current));
+    GL_CALL(GetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw));
+    GL_CALL(GetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read));
 
     GL_CALL(BindFramebuffer(GL_READ_FRAMEBUFFER, m_GLObjects.fbo_sampled));
     GL_CALL(BindFramebuffer(GL_DRAW_FRAMEBUFFER, m_GLObjects.fbo));
@@ -232,8 +233,9 @@ void Canvas3DContext::flush()
                             m_Device.width, m_Device.height,
                             GL_COLOR_BUFFER_BIT, GL_NEAREST));
 
-    /* Could be one created by the application */
-    GL_CALL(BindFramebuffer(GL_FRAMEBUFFER, current));
+    /* Could be ones created by the application, not the same for reading and drawing */
+    GL_CALL(BindFramebuffer(GL_READ_FRAMEBUFFER, read));
+    GL_CALL(BindFramebuffer(GL_DRAW_FRAMEBUFFER, draw));
 }
 
 uint32_t Canvas3DContext::getTextureID() const

@@ -24,6 +24,7 @@
 #include <math.h>
 #include <string.h>
 
+#include <algorithm>
 #include <mutex>
 #include <vector>
 
@@ -894,6 +895,18 @@ JS::Value JSWebGLRenderingContext::JS_getTexParameter(GLenum target, GLenum pnam
 // }}}
 
 // {{{ Framebuffers
+JSWebGLRenderingContext::~JSWebGLRenderingContext()
+{
+#ifndef NIDIUM_WEBGL_ANGLE
+    for (auto &target : m_BlitTargets) {
+        if (target.fbo) {
+            GL_CALL(this, DeleteFramebuffers(1, &target.fbo));
+            GL_CALL(this, DeleteRenderbuffers(1, &target.renderbuffer));
+        }
+    }
+#endif
+}
+
 GLuint JSWebGLRenderingContext::bindReadFramebuffer(GLint *previous)
 {
 #ifdef NIDIUM_WEBGL_ANGLE
@@ -976,9 +989,115 @@ bool JSWebGLRenderingContext::JS_readPixels(JSContext *cx, JS::CallArgs &args)
 
 /* WebGL 2 : only with OpenGL so far (the context of ANGLE is a GLES 2 one) */
 #ifndef NIDIUM_WEBGL_ANGLE
+uint32_t JSWebGLRenderingContext::blitTarget(int i, int width, int height)
+{
+    auto &target = m_BlitTargets[i];
+
+    if (target.fbo && target.width >= width && target.height >= height) {
+        return target.fbo;
+    }
+
+    width  = std::max({ width, target.width, 1 });
+    height = std::max({ height, target.height, 1 });
+
+    if (!target.fbo) {
+        GL_CALL(this, GenFramebuffers(1, &target.fbo));
+        GL_CALL(this, GenRenderbuffers(1, &target.renderbuffer));
+    }
+
+    GLint renderbuffer = 0;
+    GL_CALL(this, GetIntegerv(GL_RENDERBUFFER_BINDING, &renderbuffer));
+    GL_CALL(this, BindRenderbuffer(GL_RENDERBUFFER, target.renderbuffer));
+    GL_CALL(this, RenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, width, height));
+    GL_CALL(this, BindRenderbuffer(GL_RENDERBUFFER, renderbuffer));
+
+    /* Bound as draw framebuffer : the caller binds what it needs after */
+    GL_CALL(this, BindFramebuffer(GL_DRAW_FRAMEBUFFER, target.fbo));
+    GL_CALL(this, FramebufferRenderbuffer(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER,
+                                          target.renderbuffer));
+
+    target.width  = width;
+    target.height = height;
+
+    return target.fbo;
+}
+
+/*
+    The canvas, when it's antialiased, is a multisampled framebuffer : OpenGL
+    only copies into it from a framebuffer with the same rectangles, and with
+    the same samples if it has some. A browser resolves and scales what is
+    copied into the canvas : the colors go through single sampled framebuffers
+    (the source resolved where it is, then scaled where it goes), then are
+    copied at the same place in the canvas. Depth and stencil are copied as
+    they are (an error if OpenGL can't).
+*/
 void JSWebGLRenderingContext::JS_blitFramebuffer(GLint srcX0, GLint srcY0, GLint srcX1, GLint srcY1, GLint dstX0, GLint dstY0, GLint dstX1, GLint dstY1, GLbitfield mask, GLenum filter)
 {
-    GL_CALL(this, BlitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter));
+    GLint draw = 0, read = 0;
+    const GLuint canvas = this->getFrameBufferID();
+
+    GL_CALL(this, GetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw));
+    GL_CALL(this, GetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read));
+
+    if (this->getSamples() == 0 || static_cast<GLuint>(draw) != canvas
+        || static_cast<GLuint>(read) == canvas || !(mask & GL_COLOR_BUFFER_BIT)) {
+        GL_CALL(this, BlitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter));
+        return;
+    }
+
+    /* The samples of the source (a property of the draw framebuffer) */
+    GLint samples = 0;
+    GL_CALL(this, BindFramebuffer(GL_DRAW_FRAMEBUFFER, read));
+    GL_CALL(this, GetIntegerv(GL_SAMPLES, &samples));
+    GL_CALL(this, BindFramebuffer(GL_DRAW_FRAMEBUFFER, canvas));
+
+    const bool sameRect = srcX0 == dstX0 && srcY0 == dstY0 && srcX1 == dstX1 && srcY1 == dstY1;
+
+    if (sameRect && (samples == 0 || samples == this->getSamples())) {
+        GL_CALL(this, BlitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter));
+        return;
+    }
+
+    if (mask & ~GL_COLOR_BUFFER_BIT) {
+        GL_CALL(this, BlitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1,
+                                      mask & ~GL_COLOR_BUFFER_BIT, GL_NEAREST));
+    }
+
+    /* The scissor applies to the canvas, not to the framebuffers in between */
+    GLboolean scissor = GL_FALSE;
+    GL_CALL(this, GetBooleanv(GL_SCISSOR_TEST, &scissor));
+
+    GLuint source = read;
+    if (samples > 0) {
+        /* Resolved where it is (the rectangles of a resolve are the same) */
+        GLuint resolved = this->blitTarget(0, std::max(srcX0, srcX1), std::max(srcY0, srcY1));
+        GL_CALL(this, BindFramebuffer(GL_DRAW_FRAMEBUFFER, resolved));
+        GL_CALL(this, Disable(GL_SCISSOR_TEST));
+        GL_CALL(this, BlitFramebuffer(srcX0, srcY0, srcX1, srcY1, srcX0, srcY0, srcX1, srcY1,
+                                      GL_COLOR_BUFFER_BIT, GL_NEAREST));
+        if (scissor) {
+            GL_CALL(this, Enable(GL_SCISSOR_TEST));
+        }
+        source = resolved;
+    }
+
+    if (!sameRect) {
+        /* Scaled (or moved) where it goes, in a framebuffer of the size of the canvas */
+        GLuint scaled = this->blitTarget(1, this->getDeviceWidth(), this->getDeviceHeight());
+        GL_CALL(this, BindFramebuffer(GL_READ_FRAMEBUFFER, source));
+        GL_CALL(this, BindFramebuffer(GL_DRAW_FRAMEBUFFER, scaled));
+        GL_CALL(this, BlitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1,
+                                      GL_COLOR_BUFFER_BIT, filter));
+        source = scaled;
+    }
+
+    /* Then at the same place in the canvas */
+    GL_CALL(this, BindFramebuffer(GL_READ_FRAMEBUFFER, source));
+    GL_CALL(this, BindFramebuffer(GL_DRAW_FRAMEBUFFER, canvas));
+    GL_CALL(this, BlitFramebuffer(dstX0, dstY0, dstX1, dstY1, dstX0, dstY0, dstX1, dstY1,
+                                  GL_COLOR_BUFFER_BIT, GL_NEAREST));
+
+    GL_CALL(this, BindFramebuffer(GL_READ_FRAMEBUFFER, read));
 }
 
 void JSWebGLRenderingContext::JS_framebufferTextureLayer(GLenum target, GLenum attachment, JSWebGLTexture *texture, GLint level, GLint layer)
