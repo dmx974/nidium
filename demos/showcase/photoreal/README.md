@@ -1,6 +1,6 @@
 # Photoreal
 
-Five demos of real-time photorealistic rendering in nidium, in WebGL 2. They use scanned and modelled assets from
+Six demos of real-time photorealistic rendering in nidium, in WebGL 2. They use scanned and modelled assets from
 Poly Haven (CC0) and the Khronos glTF sample assets (CC0 / CC-BY 4.0).
 
 | Demo | What it shows | Scene |
@@ -10,10 +10,11 @@ Poly Haven (CC0) and the Khronos glTF sample assets (CC0 / CC-BY 4.0).
 | `night-city/` | a street at night in the rain: modular facades (thousands of instances), lit rooms behind the windows, wet asphalt with a mirror reflection, sodium lamps, neon, volumetric fog | 5.5 M |
 | `forest/` | a misty clearing at dawn: trees of 1 M triangles each, 8 000 instanced plants that move in the wind, sun shafts through the leaves | 22 M (28 to 60 M drawn with the shadows) |
 | `atelier/` | an artist's studio: steel windows, the sun on a herringbone parquet, light shafts in the dust, a time of day you can change | 4 to 7 M |
+| `cathedral/` | a gothic nave at sunset: the sun through a rose window throws its colors on the floor and in the incense haze, 250 candles (clustered lights), a polished marble floor that reflects the nave; the architecture is procedural | 5 to 7 M |
 
 ## Running
 
-The assets are not in the repository. Download them first (about 820 MB in total, into `~/nidium-assets`):
+The assets are not in the repository. Download them first (about 920 MB in total, into `~/nidium-assets`):
 
 ```sh
 node tools/fetch-assets.js                  # all the demos
@@ -47,6 +48,7 @@ Specific keys:
 | night-city | R rain, F lightning |
 | forest | W gust of wind |
 | atelier | T time-lapse, L pendant lamps |
+| cathedral | T time-lapse (the sun goes down and up), K the clusters as a heat map |
 
 ## Arguments
 
@@ -58,7 +60,9 @@ Specific keys:
 | `--scale=0.5` | render resolution, relative to the window |
 | `--seconds=N` | quits after N seconds |
 | `--set=key:value,...` | renderer settings, e.g. `--set=volumetric:0.1,bloom:0` (use 0 for false) |
-| `--product=N` (showroom), `--specimen=N`, `--view=N`, `--scan` (scan), `--sun=A`, `--lamps` (atelier) | the initial state |
+| `--product=N` (showroom), `--specimen=N`, `--view=N`, `--scan` (scan), `--sun=A`, `--lamps` (atelier), `--sun=E` (cathedral, elevation in radians), `--heat` (cathedral) | the initial state |
+| `--lights=N` (cathedral) | a stress test of the clusters: tea lights on the floor up to N lights in all, and the GPU time of the shading |
+| `--gpu-timing` | the GPU time of the main pass (`settings.gpuTiming`, a timer query), shown in the overlay of the cathedral |
 
 The fps, CPU time, triangles and draws are logged every few seconds (`[forest] fps ...`). Run with
 `NIDIUM_FRAME_TIMING=1` to also get the timing of each step of the frames.
@@ -100,6 +104,11 @@ All the demos send:
 | atelier | `time` | `{ angle }` (the sun, -1.2 to 1.2 around the windows) |
 | | `lamps` | `{ on }` |
 | | `timelapse` | `{ on }` |
+| cathedral | `sun` | `{ elevation }` (radians, 0.15 to 0.85) |
+| | `candles` | `{ level }` (0 to 3, 1 by default) |
+| | `haze` | `{ density }` |
+| | `timelapse` | `{ on }` |
+| | `bell` | `{}` (the crane shot starts) |
 
 ## The renderer (`lib/`)
 
@@ -107,7 +116,14 @@ All the demos send:
 
 - Lighting: image-based lighting from HDRIs (prefiltered), 4 cascades of sun shadows, a spot shadow, and up to 16
   point and spot lights chosen per frame. A light can be `diffuse: true`, which gives no highlights; the demos use
-  these as fill lights that stand in for indirect light.
+  these as fill lights that stand in for indirect light (`halo: false` also keeps it out of the volumetric light).
+- Clustered lights (`settings.clustered`, off by default, `clusters.js`): `renderer.smallLights` can hold
+  hundreds of small point lights without shadows (`{ position, color, intensity, range, radius }`). Each frame
+  the CPU bins them in 16 x 9 x 24 froxels of the view (log slices up to `clusterFar`), into three float
+  textures, without allocating; each pixel loops only on the lights of its cluster.
+- A cookie for the sun (`settings.sunCookie = { texture, origin, u, v }`): the sunlight that reaches a point
+  went through that rectangle and takes its colors, in the lighting and in the volumetric pass (the rose of the
+  cathedral).
 - Materials: glTF materials with the extensions for clearcoat, sheen, transmission, volume, iridescence and
   specular.
 - Screen effects: SSAO, TAA, depth of field, bloom and AgX tone mapping.

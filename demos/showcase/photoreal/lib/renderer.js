@@ -13,6 +13,7 @@ import { Context, GL, LOC, halton, FULLSCREEN_VS } from "./gl.js";
 import { m4, v3, box } from "./math.js";
 import { MESH_VS, MESH_FS, SKY_VS, SKY_FS } from "./shaders.js";
 import * as POST from "./post.js";
+import { Clusters } from "./clusters.js";
 
 // --------------------------------------------------------------------------------------------- materials
 
@@ -386,6 +387,8 @@ export class Renderer {
         this.gl = gl;
         this.settings = Object.assign({}, DEFAULTS, options);
         this.models = [];
+        this.smallLights = [];  // { position, color, intensity, range, radius }: clustered, no shadow (settings.clustered)
+        this.clusters = null;
         this.lights = [];       // { type: "point"|"spot", position, direction, color, intensity (candela), range, radius, inner, outer (radians), castShadow }
         this.env = null;
         this.camera = new Camera();
@@ -543,9 +546,14 @@ export class Renderer {
     // --------------------------------------------------------------------- drawing
 
     _program(item, pass) {
-        let p = item.programs[pass];
+        // The features of the scene (not of the material) that the main pass compiles in
+        const s = this.settings;
+        const scene = pass === "main" ? (s.clustered ? "c" : "") + (s.sunCookie ? "k" : "") : "";
+        let p = item.programs[pass + scene];
         if (p) return p;
         const d = Object.assign(item.material.defines(), pass === "shadow" ? { SHADOW: 1 } : pass === "prepass" ? { PREPASS: 1 } : {});
+        if (scene.includes("c")) d.CLUSTERED = 1;
+        if (scene.includes("k")) d.COOKIE = 1;
         if (pass !== "main") {
             // Only what changes the coverage and the normals
             for (const k of ["EMISSIVE_MAP", "OCCLUSION_MAP", "CLEARCOAT", "SHEEN", "TRANSMISSION", "VOLUME", "SPECULAR_EXT", "IRIDESCENCE", "ALPHA_BLEND", "UNLIT"]) delete d[k];
@@ -555,7 +563,7 @@ export class Renderer {
         if (item.geometry.instanceData) d.INSTANCE_DATA = 1;
         if (item.model.wind) d.WIND = 1;
         if (item.geometry.hasColor) d.VERTEX_COLOR = 1;
-        p = item.programs[pass] = this.ctx.program(MESH_VS, MESH_FS, d);
+        p = item.programs[pass + scene] = this.ctx.program(MESH_VS, MESH_FS, d);
         return p;
     }
 
@@ -607,7 +615,39 @@ export class Renderer {
 
     // --------------------------------------------------------------------- frame
 
+    // settings.gpuTiming: the GPU time of some passes (EXT_disjoint_timer_query_webgl2), in this.gpuTimings (ms, smoothed)
+    _gpuTimer(name, begin) {
+        if (!this.settings.gpuTiming) return;
+        const gl = this.ctx.gl;
+        if (this._timerExt === undefined) this._timerExt = gl.getExtension("EXT_disjoint_timer_query_webgl2") || null;
+        const ext = this._timerExt;
+        if (!ext) return;
+        if (!this.gpuTimings) { this.gpuTimings = {}; this._queries = []; this._freeQueries = []; }
+        if (begin) {
+            const q = this._freeQueries.pop() || gl.createQuery();
+            gl.beginQuery(ext.TIME_ELAPSED_EXT, q);
+            this._queries.push({ name, q });
+        } else {
+            gl.endQuery(ext.TIME_ELAPSED_EXT);
+        }
+    }
+    _pollGpuTimers() {
+        if (!this._queries || !this._queries.length) return;
+        const gl = this.ctx.gl, disjoint = gl.getParameter(this._timerExt.GPU_DISJOINT_EXT);
+        while (this._queries.length) {
+            const { name, q } = this._queries[0];
+            if (!gl.getQueryParameter(q, 0x8867 /* QUERY_RESULT_AVAILABLE */)) break;
+            const ms = gl.getQueryParameter(q, 0x8866 /* QUERY_RESULT */) / 1e6;
+            this._queries.shift();
+            this._freeQueries.push(q);
+            if (disjoint) continue;
+            const old = this.gpuTimings[name];
+            this.gpuTimings[name] = old === undefined ? ms : old + (ms - old) * 0.05;
+        }
+    }
+
     render(dt) {
+        this._pollGpuTimers();
         const gl = this.gl, ctx = this.ctx, s = this.settings, cam = this.camera;
         const W = this.width, H = this.height;
         if (!W || !this.env) return;
@@ -738,7 +778,7 @@ export class Renderer {
             lp.push(...l.position, l.type === "spot" ? 1 : 0);
             lc.push(c[0] * i, c[1] * i, c[2] * i, l.range || 0);
             ld.push(...(l.direction ? v3.norm(l.direction) : [0, -1, 0]), l.radius || 0.02);
-            lk.push(Math.cos(l.inner || 0.3), Math.cos(l.outer || 0.5), l === spot ? 1 : 0, l.diffuse ? 1 : 0);
+            lk.push(Math.cos(l.inner || 0.3), Math.cos(l.outer || 0.5), l === spot ? 1 : 0, l.diffuse ? (l.halo === false ? 2 : 1) : 0);
         }
         while (lp.length < 64) { lp.push(0, 0, 0, 0); lc.push(0, 0, 0, 0); ld.push(0, -1, 0, 0); lk.push(1, 1, 0, 0); }
         const fogOn = s.fog > 0;
@@ -757,7 +797,21 @@ export class Renderer {
             uFog: fogOn ? [...s.fogColor, s.fog] : [0, 0, 0, 0], uFogHeight: [s.fogHeight, s.fogFalloff],
             uSpecularOcclusion: s.specularOcclusion, uDebugView: s.debugView,
             uScanLine: s.scanLine || [0, 0, 0, 0], uScanColor: s.scanColor || [0.2, 0.9, 1.0],
+            uClusterOn: 0,
         };
+        // The small lights, binned in clusters
+        if (s.clustered && this.smallLights.length) {
+            const tc = performance.now();
+            if (!this.clusters) this.clusters = new Clusters(ctx);
+            Object.assign(globals, this.clusters.update(this.smallLights, view, projBase, cam.near, Math.min(cam.far, s.clusterFar || 150)));
+            T.clusters = performance.now() - tc;
+        }
+        // The sun through a textured rectangle (stained glass)
+        const cookie = s.sunCookie ? (() => {
+            const c = s.sunCookie, u2 = v3.dot(c.u, c.u), w2 = v3.dot(c.v, c.v);
+            return { uCookie: c.texture, uCookieOrigin: c.origin, uCookieU: v3.scale(c.u, 1 / u2), uCookieV: v3.scale(c.v, 1 / w2), uCookieN: v3.norm(v3.cross(c.u, c.v)) };
+        })() : null;
+        if (cookie) Object.assign(globals, cookie);
         const drawSky = (vp, eye) => {
             gl.disable(gl.CULL_FACE);
             const sky = ctx.program(SKY_VS, SKY_FS).use();
@@ -798,7 +852,7 @@ export class Renderer {
             gl.depthMask(true);
             gl.frontFace(gl.CW);
             const eye = [cam.position[0], 2 * h - cam.position[1], cam.position[2]];
-            this._draw(items, "main", Object.assign({}, globals, { uViewProj: rvp, uView: rview, uHasSSAO: 0, uCameraPos: eye, uViewport: [this.reflect.width, this.reflect.height] }));
+            this._draw(items, "main", Object.assign({}, globals, { uViewProj: rvp, uView: rview, uHasSSAO: 0, uClusterOn: 0, uCameraPos: eye, uViewport: [this.reflect.width, this.reflect.height] }));
             gl.depthMask(false);
             drawSky(rvp, eye);
             gl.frontFace(gl.CCW);
@@ -813,7 +867,9 @@ export class Renderer {
         gl.enable(gl.DEPTH_TEST);
         gl.depthFunc(gl.LEQUAL);
         gl.depthMask(false);
+        this._gpuTimer("main", true);
         this._draw(opaque, "main", globals);
+        this._gpuTimer("main", false);
 
         // Sky
         drawSky(m4.multiply(proj, view), cam.position);
@@ -846,6 +902,7 @@ export class Renderer {
                 uDepth: this.depthTex, uInvProj: invProj, uInvView: m4.invert(view), uCameraPos: cam.position,
                 uShadowMap: this.shadowArray, uShadowMatrix: globals.uShadowMatrix, uCascadeSplits: globals.uCascadeSplits, uSunShadow: cascades ? 1 : 0,
                 uLightCount: lights.length, uLightPos: lp, uLightColor: lc, uLightDir: ld, uLightCone: lk, uLightScatter: s.volumetricLights === undefined ? 1 : s.volumetricLights,
+                uHasCookie: cookie ? 1 : 0, ...(cookie || {}),
                 uSunDir: sunDir, uSunColor: sunColor, uAmbient: (s.volumetricAmbientColor || this.env.sun.color.map(() => 1)).map((c) => c * s.volumetricAmbient),
                 uDensity: s.volumetric, uFogHeight: [s.fogHeight, s.fogFalloff], uAnisotropy: s.volumetricAnisotropy, uFrame: this.frame % 64,
                 uMaxDistance: s.volumetricDistance, uNoise: [this.time * s.volumetricNoise[0], this.time * s.volumetricNoise[1], s.volumetricNoise[2], s.volumetricNoise[3]],

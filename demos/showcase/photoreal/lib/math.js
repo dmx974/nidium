@@ -92,6 +92,8 @@ export const m4 = {
     translation: (x, y, z) => m4.compose([x, y, z], [0, 0, 0, 1], [1, 1, 1]),
     scaling: (x, y, z) => m4.compose([0, 0, 0], [0, 0, 0, 1], [x, y, z]),
     rotationY(a) { const m = m4.identity(), c = Math.cos(a), s = Math.sin(a); m[0] = c; m[2] = -s; m[8] = s; m[10] = c; return m; },
+    rotationX(a) { const m = m4.identity(), c = Math.cos(a), s = Math.sin(a); m[5] = c; m[6] = s; m[9] = -s; m[10] = c; return m; },
+    rotationZ(a) { const m = m4.identity(), c = Math.cos(a), s = Math.sin(a); m[0] = c; m[1] = s; m[4] = -s; m[5] = c; return m; },
     transformPoint(m, p) {
         const x = p[0], y = p[1], z = p[2], w = m[3] * x + m[7] * y + m[11] * z + m[15] || 1;
         return [(m[0] * x + m[4] * y + m[8] * z + m[12]) / w, (m[1] * x + m[5] * y + m[9] * z + m[13]) / w, (m[2] * x + m[6] * y + m[10] * z + m[14]) / w];

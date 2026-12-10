@@ -229,7 +229,34 @@ uniform vec2 uFogHeight;         // base height, falloff
 uniform float uSpecularOcclusion;
 uniform vec4 uScanLine;          // height of the scanning plane, width, intensity, grid density
 uniform vec3 uScanColor;
-uniform int uDebugView;          // 0 lit, 1 albedo, 2 normals, 3 roughness, 4 AO, 5 cavity (clay)
+uniform int uDebugView;          // 0 lit, 1 albedo, 2 normals, 3 roughness, 4 AO, 5 clay, 6 cavity, 7 clusters (heat)
+#ifdef COOKIE
+// A projector for the sun (stained glass): the light that reaches a point went through this rectangle
+uniform sampler2D uCookie;
+uniform vec3 uCookieOrigin;      // a corner of the rectangle
+uniform vec3 uCookieU;           // its sides, divided by their squared length (uv = dot(q, U))
+uniform vec3 uCookieV;
+uniform vec3 uCookieN;           // its normal
+vec3 sunCookie(vec3 p, vec3 l) {
+    float dn = dot(uCookieN, l);
+    if (abs(dn) < 1e-4) return vec3(1.0);
+    float t = dot(uCookieOrigin - p, uCookieN) / dn;
+    if (t <= 0.0) return vec3(1.0);
+    vec3 q = p + l * t - uCookieOrigin;
+    vec2 uv = vec2(dot(q, uCookieU), dot(q, uCookieV));
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return vec3(1.0);
+    return texture(uCookie, uv).rgb;
+}
+#endif
+#ifdef CLUSTERED
+// The small lights (candles...): binned by the CPU in froxels (x and y tiles of the screen, z slices of the depth)
+uniform highp sampler2D uClusterLights;  // 2 texels per light: position, range / color * intensity, radius
+uniform highp sampler2D uClusterGrid;    // per cluster (x + y * X, z): first index, count
+uniform highp sampler2D uClusterIndex;   // the lists, 1024 per row
+uniform vec3 uClusterDims;               // X, Y, Z
+uniform vec2 uClusterZ;                  // near, Z / log(far / near)
+uniform int uClusterOn;
+#endif
 #ifdef PLANAR
 uniform sampler2D uPlanar;       // the scene mirrored by the plane (half resolution, mipmaps)
 uniform float uPlanarStrength;
@@ -656,7 +683,11 @@ void main() {
                 lobe = lobe * (1.0 - Fc) + Fc * D_GGX(cnh, ca) * V_SmithGGXCorrelated(ccNV, cnl, ca) * cnl / max(nl, 1e-4);
             }
 #endif
+#ifdef COOKIE
+            direct += lobe * uSunColor * nl * sh * sunCookie(vWorld, l);
+#else
             direct += lobe * uSunColor * nl * sh;
+#endif
         }
     }
     // Points and spots (spheres of a radius: energy conserving widening of the lobe, Karis)
@@ -703,6 +734,44 @@ void main() {
 #endif
         direct += lobe * uLightColor[i].rgb * att * nl;
     }
+#ifdef CLUSTERED
+    if (uClusterOn == 1) {
+        float vz = -(uView * vec4(vWorld, 1.0)).z;
+        ivec3 dims = ivec3(uClusterDims);
+        int cx = clamp(int(gl_FragCoord.x / uViewport.x * uClusterDims.x), 0, dims.x - 1);
+        int cy = clamp(int(gl_FragCoord.y / uViewport.y * uClusterDims.y), 0, dims.y - 1);
+        int cz = clamp(int(log(max(vz, uClusterZ.x) / uClusterZ.x) * uClusterZ.y), 0, dims.z - 1);
+        vec2 oc = texelFetch(uClusterGrid, ivec2(cx + cy * dims.x, cz), 0).xy;
+        int first = int(oc.x), count = min(int(oc.y), 96);
+        for (int k = 0; k < count; k++) {
+            int e = first + k;
+            int li = int(texelFetch(uClusterIndex, ivec2(e % 1024, e / 1024), 0).r);
+            vec4 lp = texelFetch(uClusterLights, ivec2(li * 2, 0), 0);
+            vec3 toL = lp.xyz - vWorld;
+            float d2 = dot(toL, toL), r2 = lp.w * lp.w;
+            if (d2 >= r2) continue;
+            vec3 l = toL * inversesqrt(d2);
+            float nl = dot(n, l);
+            if (nl <= 0.0) continue;
+            vec4 lc = texelFetch(uClusterLights, ivec2(li * 2 + 1, 0), 0);
+            float w = 1.0 - d2 / r2;
+            float att = w * w / (d2 + 0.02);   // a flame is not a point: no hot spot on what is under it
+            float aL = clamp(a + lc.w / (2.0 * sqrt(d2)), 0.0, 1.0);
+            vec3 h = normalize(v + l);
+            float nh = max(dot(n, h), 0.0), vh = max(dot(v, h), 0.0);
+            vec3 F = F_Schlick(f0, f90, vh);
+            vec3 spec = F * D_GGX(nh, aL) * ((a / aL) * (a / aL)) * V_SmithGGXCorrelated(nv, nl, a);
+            direct += (diffuseLobe * (1.0 - F) + spec) * lc.rgb * att * nl;
+        }
+        // The heat map of the clusters: how many lights each pixel loops on (blue 1, green 8, red 24 and more)
+        if (uDebugView == 7) {
+            float h = clamp(float(count) / 24.0, 0.0, 1.0);
+            vec3 heat = count == 0 ? vec3(0.02) : mix(mix(vec3(0.05, 0.15, 1.0), vec3(0.1, 1.0, 0.2), smoothstep(0.0, 0.33, h)), vec3(1.0, 0.1, 0.05), smoothstep(0.33, 1.0, h));
+            oColor = vec4(heat * 0.6 + 0.4 * heat * dot(n, vec3(0.3, 0.8, 0.5)), 1.0);
+            return;
+        }
+    }
+#endif
     color += direct;
 
     // Emission

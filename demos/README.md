@@ -168,7 +168,7 @@ full window, resizable.
 - [city](showcase/city/README.md) (Neon Bay): a city at night, wet and lit by its neon signs, with traffic and a car to drive. Assets: `node tools\fetch-assets.js` (plain look without them).
   `bin\nidium.exe demos\showcase\city\index.nml`
 - [photoreal](showcase/photoreal/README.md) (Photoreal): six scenes on a glTF PBR renderer with image based lighting: a showroom, photogrammetry scans, a rainy night street, a forest at dawn, an artist's studio, a gothic cathedral (rose window light, 250 clustered candles). Assets: `node tools\fetch-assets.js`.
-  `bin\nidium.exe demos\showcase\photoreal\showroom\index.nml` (also `scan`, `night-city`, `forest`, `atelier`)
+  `bin\nidium.exe demos\showcase\photoreal\showroom\index.nml` (also `scan`, `night-city`, `forest`, `atelier`, `cathedral`)
 - [paper-city](showcase/paper-city/README.md) (Paper City): a 45 second film in WebGL 2: a pop-up book unfolds into a city of 15 658 paper pieces, lives a day and closes. Scrubbable timeline.
   `bin\nidium.exe demos\showcase\paper-city\index.nml`
 

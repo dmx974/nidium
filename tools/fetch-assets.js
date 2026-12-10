@@ -88,6 +88,16 @@ const MANIFEST = {
         { ph: "asphalt_02", type: "texture", res: "2k" },
         { ph: "brick_wall_10", type: "texture", res: "2k" },
     ],
+    cathedral: [
+        { ph: "belfast_sunset_puresky", type: "hdri", res: "4k" },
+        { ph: "large_sandstone_blocks", type: "texture", res: "2k" },
+        { ph: "marble_01", type: "texture", res: "2k" },
+        { ph: "dark_wooden_planks", type: "texture", res: "2k" },
+        { ph: "brass_candleholders", type: "model", res: "2k" },
+        { ph: "Chandelier_03", type: "model", res: "2k" },
+        { ph: "gothic_statue", type: "model", res: "2k" },
+        { ph: "large_castle_door", type: "model", res: "2k" },
+    ],
     // demos/showcase/city (Neon Bay)
     city: [
         { khronos: "CarConcept", variant: "glTF-JPG" },

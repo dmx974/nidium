@@ -101,7 +101,20 @@ uniform vec4 uLightColor[16];
 uniform vec4 uLightDir[16];
 uniform vec4 uLightCone[16];
 uniform float uLightScatter;  // how much of the points and spots the medium scatters
+uniform int uHasCookie;       // the sun through stained glass (see sunCookie() of the mesh shader)
+uniform sampler2D uCookie;
+uniform vec3 uCookieOrigin, uCookieU, uCookieV, uCookieN;
 const float PI = 3.14159265;
+vec3 sunCookie(vec3 p, vec3 l) {
+    float dn = dot(uCookieN, l);
+    if (abs(dn) < 1e-4) return vec3(1.0);
+    float t = dot(uCookieOrigin - p, uCookieN) / dn;
+    if (t <= 0.0) return vec3(1.0);
+    vec3 q = p + l * t - uCookieOrigin;
+    vec2 uv = vec2(dot(q, uCookieU), dot(q, uCookieV));
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return vec3(1.0);
+    return textureLod(uCookie, uv, 1.5).rgb;
+}
 float hg(float c, float g) { float g2 = g * g; return (1.0 - g2) / (4.0 * PI * pow(1.0 + g2 - 2.0 * g * c, 1.5)); }
 float noise3(vec3 p) {
     vec3 i = floor(p), f = fract(p);
@@ -135,10 +148,13 @@ void main() {
             s.xyz = s.xyz * 0.5 + 0.5;
             lit = texture(uShadowMap, vec4(s.xy, float(c), s.z - 0.001));
         }
-        vec3 inscatter = uSunColor * phase * lit + uAmbient / (4.0 * PI);
+        vec3 sunC = uSunColor;
+        if (uHasCookie == 1 && lit > 0.0) sunC *= sunCookie(p, normalize(uSunDir));
+        vec3 inscatter = sunC * phase * lit + uAmbient / (4.0 * PI);
         // The halos of the lamps and the beams of the spots (no shadow)
         for (int k = 0; k < 16; k++) {
             if (k >= uLightCount || uLightScatter <= 0.0) break;
+            if (uLightCone[k].w > 1.5) continue;  // a fill (diffuse, halo: false): a bounce of light, not a lamp
             vec3 toL = uLightPos[k].xyz - p;
             float d2 = dot(toL, toL);
             float range = uLightColor[k].w;
