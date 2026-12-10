@@ -112,6 +112,7 @@ if (args["file"]) {
             'Image.js',
             'Canvas.js',
             'CanvasPixels.js',
+            'Vector.js',
             'Layout.js',
             'NSS.js',
             'Reactive.js',

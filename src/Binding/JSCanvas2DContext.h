@@ -239,10 +239,11 @@ protected:
     void JS_beginPath();
     void JS_moveTo(double x, double y);
     void JS_lineTo(double x, double y);
-    void JS_fill();
-    void JS_stroke();
+    /* fill(), stroke(), clip(), isPointInPath(), isPointInStroke() : JSPath2D.cpp */
+    NIDIUM_DECL_JSCALL(fill);
+    NIDIUM_DECL_JSCALL(stroke);
     void JS_closePath();
-    void JS_clip();
+    NIDIUM_DECL_JSCALL(clip);
     void JS_arc(double x, double y, double radius, double startAngle, double endAngle, std::optional<bool> CCW);
     void JS_arcTo(double x1, double y1, double x2, double y2, double radius);
     void JS_rect(double x, double y, double width, double height);
@@ -264,7 +265,8 @@ protected:
     NIDIUM_DECL_JSCALL(getImageData);
     NIDIUM_DECL_JSCALL(drawImage);
     NIDIUM_DECL_JSCALL(measureText);
-    bool JS_isPointInPath(double x, double y);
+    NIDIUM_DECL_JSCALL(isPointInPath);
+    NIDIUM_DECL_JSCALL(isPointInStroke);
     NIDIUM_DECL_JSCALL(getPathBounds);
     NIDIUM_DECL_JSCALL(attachFragmentShader);
     void JS_detachFragmentShader();

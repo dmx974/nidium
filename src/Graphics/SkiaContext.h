@@ -366,6 +366,21 @@ public:
                     double translatey);
     double measureText(const char *str, size_t length);
     bool SkPathContainsPoint(double x, double y);
+
+    /*
+        A path of its own (Path2D), in the coordinates of the application :
+        drawn with the current matrix, unlike |m_CurrentPath|. Its fill type
+        is the fill rule.
+    */
+    void fillPath(const SkPath &path);
+    void strokePath(const SkPath &path);
+    void clipPath(const SkPath &path);
+    /*
+        |x|, |y| : pixels of the canvas, without the current matrix (as for
+        the current path, and as the browsers do with the pixels of theirs)
+    */
+    bool pathContains(const SkPath &path, double x, double y);
+    bool strokeContains(const SkPath &path, double x, double y);
     void
     getPathBounds(double *left, double *right, double *top, double *bottom);
     void textAlign(const char *mode);
@@ -438,6 +453,10 @@ private:
     template <typename F>
     void drawWithShadow(const SkPaint &paint, F draw);
     void drawCurrentPath(const SkPaint &paint, bool shadow);
+    /* What drawing |path| with the current matrix costs, see willDraw() */
+    void willDrawPath(const SkPath &path, const SkMatrix &matrix);
+    /* The pixel (|x|, |y|) of the canvas in the coordinates of the application */
+    std::optional<SkPoint> toUserSpace(double x, double y) const;
     template <typename F>
     void drawImageWithShadow(Image *image, F draw);
 

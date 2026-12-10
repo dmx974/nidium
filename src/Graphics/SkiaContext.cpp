@@ -42,6 +42,7 @@
 #include "include/core/SkImage.h"
 #include "include/core/SkMaskFilter.h"
 #include "include/core/SkMatrix.h"
+#include "include/core/SkPathUtils.h"
 #include "include/core/SkTypeface.h"
 #include "include/effects/SkImageFilters.h"
 #include "include/gpu/ganesh/GrBackendSurface.h"
@@ -928,15 +929,7 @@ void SkiaContext::drawCurrentPath(const SkPaint &paint, bool shadow)
     SkPath path      = m_CurrentPath->snapshot();
     SkPaint devicePaint(paint);
 
-    /* Simple shapes have their own shaders, the others are drawn by the CPU */
-    this->willDraw(path.isRect(nullptr) || path.isOval(nullptr) ? 1 : NIDIUM_RECORD_COST_PATH);
-
-    /* Simple shapes have their own shaders */
-    SkRect bounds = path.getBounds();
-    if (bounds.width() * bounds.height() > NIDIUM_BIG_PATH_AREA
-        && !path.isRect(nullptr) && !path.isOval(nullptr)) {
-        m_BigPaths++;
-    }
+    this->willDrawPath(path, SkMatrix::I());
 
     if (paint.getShader()) {
         devicePaint.setShader(paint.getShader()->makeWithLocalMatrix(getMatrix()));
@@ -959,6 +952,19 @@ void SkiaContext::drawCurrentPath(const SkPaint &paint, bool shadow)
     canvas->restore();
 }
 
+void SkiaContext::willDrawPath(const SkPath &path, const SkMatrix &matrix)
+{
+    bool simple = path.isRect(nullptr) || path.isOval(nullptr);
+
+    /* Simple shapes have their own shaders, the others are drawn by the CPU */
+    this->willDraw(simple ? 1 : NIDIUM_RECORD_COST_PATH);
+
+    SkRect bounds = matrix.mapRect(path.getBounds());
+    if (bounds.width() * bounds.height() > NIDIUM_BIG_PATH_AREA && !simple) {
+        m_BigPaths++;
+    }
+}
+
 void SkiaContext::fill()
 {
     if (!m_CurrentPath) {
@@ -966,6 +972,67 @@ void SkiaContext::fill()
     }
 
     drawCurrentPath(*PAINT, true);
+}
+
+void SkiaContext::fillPath(const SkPath &path)
+{
+    this->willDrawPath(path, getMatrix());
+
+    drawWithShadow(*PAINT, [&path](SkCanvas *canvas, const SkPaint &paint) {
+        canvas->drawPath(path, paint);
+    });
+}
+
+void SkiaContext::strokePath(const SkPath &path)
+{
+    SkCanvas *canvas = getCanvas();
+
+    this->willDrawPath(path, getMatrix());
+
+    /* The width is transformed by the matrix, as the path is */
+    canvas->drawPath(path, *PAINT_STROKE);
+}
+
+void SkiaContext::clipPath(const SkPath &path)
+{
+    SkPath devicePath = path.makeTransform(getMatrix());
+
+    getCanvas()->clipPath(path, true);
+
+    /* restoreCanvasState() gives the clips in the coordinates of the surface */
+    m_State->m_Clips.push_back(std::move(devicePath));
+}
+
+std::optional<SkPoint> SkiaContext::toUserSpace(double x, double y) const
+{
+    std::optional<SkMatrix> toUser = getMatrix().invert();
+
+    if (!toUser) {
+        return std::nullopt;
+    }
+
+    return toUser->mapPoint(SkPoint::Make(x, y));
+}
+
+bool SkiaContext::pathContains(const SkPath &path, double x, double y)
+{
+    std::optional<SkPoint> pt = this->toUserSpace(x, y);
+
+    return pt && path.contains(*pt);
+}
+
+bool SkiaContext::strokeContains(const SkPath &path, double x, double y)
+{
+    std::optional<SkPoint> pt = this->toUserSpace(x, y);
+
+    if (!pt) {
+        return false;
+    }
+
+    /* The outline of the stroke, as it would be drawn */
+    SkPath outline = skpathutils::FillPathWithPaint(path, *PAINT_STROKE);
+
+    return outline.contains(*pt);
 }
 
 void SkiaContext::stroke()

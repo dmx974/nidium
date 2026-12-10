@@ -204,19 +204,21 @@ ctx.stroke();
     returns=NO_Returns
 )
 
-FunctionDoc( "CanvasRenderingContext2D.fill", "Fill a path.",
-    SeesDocs( "CanvasRenderingContext2D.fill|CanvasRenderingContext2D.stroke|CanvasRenderingContext2D.clip" ),
-    NO_Examples,
+FunctionDoc( "CanvasRenderingContext2D.fill", "Fill the current path, or a `Path2D` (transformed by the current matrix).",
+    SeesDocs( "CanvasRenderingContext2D.fill|CanvasRenderingContext2D.stroke|CanvasRenderingContext2D.clip|Path2D" ),
+    [ExampleDoc( """ctx.fill(new Path2D("M10 10 L90 10 L50 80 Z"));
+ctx.fill(ringPath, "evenodd");""")],
     IS_Dynamic, IS_Public, IS_Fast,
-    NO_Params,
+    [ ParamDoc( "path", "The path to fill, the current path if it's left out", "Path2D", NO_Default, IS_Optional ),
+      ParamDoc( "fillRule", "`nonzero` or `evenodd`", "string", "nonzero", IS_Optional ) ],
     NO_Returns
 )
 
-FunctionDoc( "CanvasRenderingContext2D.stroke", "Actually draw a path",
-    SeesDocs( "CanvasRenderingContext2D.fill|CanvasRenderingContext2D.stroke|CanvasRenderingContext2D.clip" ),
+FunctionDoc( "CanvasRenderingContext2D.stroke", "Stroke the current path, or a `Path2D` (the path and the width of the line are transformed by the current matrix).",
+    SeesDocs( "CanvasRenderingContext2D.fill|CanvasRenderingContext2D.stroke|CanvasRenderingContext2D.clip|Path2D" ),
     NO_Examples,
     IS_Dynamic, IS_Public, IS_Fast,
-    NO_Params,
+    [ ParamDoc( "path", "The path to stroke, the current path if it's left out", "Path2D", NO_Default, IS_Optional ) ],
     NO_Returns
 )
 
@@ -228,11 +230,12 @@ FunctionDoc( "CanvasRenderingContext2D.closePath", "Close the path.",
     NO_Returns
 )
 
-FunctionDoc( "CanvasRenderingContext2D.clip", "Clip a region of any shape or size.",
-    SeesDocs( "CanvasRenderingContext2D.fill|CanvasRenderingContext2D.stroke|CanvasRenderingContext2D.clip" ),
+FunctionDoc( "CanvasRenderingContext2D.clip", "Restrict what is drawn next to the current path, or to a `Path2D`, until `restore()`.",
+    SeesDocs( "CanvasRenderingContext2D.fill|CanvasRenderingContext2D.stroke|CanvasRenderingContext2D.clip|Path2D" ),
     NO_Examples,
     IS_Dynamic, IS_Public, IS_Fast,
-    NO_Params,
+    [ ParamDoc( "path", "The clip, the current path if it's left out", "Path2D", NO_Default, IS_Optional ),
+      ParamDoc( "fillRule", "`nonzero` or `evenodd`", "string", "nonzero", IS_Optional ) ],
     NO_Returns
 )
 
@@ -487,13 +490,25 @@ FunctionDoc( "CanvasRenderingContext2D.measureText", "Determine the size of text
     ReturnDoc( "dimensions", ObjectDoc([("width", "the width of the bounding box", "float")]) )
 )
 
-FunctionDoc( "CanvasRenderingContext2D.isPointPath", "Determine if the path consists out of points.",
-    SeesDocs( "CanvasRenderingContext2D.isPointPath|CanvasRenderingContext2D.getPathBounds" ),
+FunctionDoc( "CanvasRenderingContext2D.isPointInPath", "Whether a point is inside the current path, or inside a `Path2D` drawn with the current matrix. The point is in the pixels of the canvas, without the current matrix (as in a browser): multiply logical coordinates by the pixel ratio of the screen.",
+    SeesDocs( "CanvasRenderingContext2D.isPointInStroke|CanvasRenderingContext2D.getPathBounds|Path2D.isPointInPath" ),
     NO_Examples,
     IS_Dynamic, IS_Public, IS_Fast,
-    [ ParamDoc( "x", "X position", "float", NO_Default, IS_Obligated ),
-     ParamDoc( "y", "Y position", "float", NO_Default, IS_Obligated ) ],
-    ReturnDoc( "is it a point path", "boolean" )
+    [ ParamDoc( "path", "The path, the current path if it's left out", "Path2D", NO_Default, IS_Optional ),
+      ParamDoc( "x", "X position", "float", NO_Default, IS_Obligated ),
+      ParamDoc( "y", "Y position", "float", NO_Default, IS_Obligated ),
+      ParamDoc( "fillRule", "`nonzero` or `evenodd`", "string", "nonzero", IS_Optional ) ],
+    ReturnDoc( "true if the point is inside", "boolean" )
+)
+
+FunctionDoc( "CanvasRenderingContext2D.isPointInStroke", "Whether a point is on the stroke of the current path, or of a `Path2D`, with the current `lineWidth`, `lineCap` and `lineJoin`. The point is in the pixels of the canvas, as for `isPointInPath()`.",
+    SeesDocs( "CanvasRenderingContext2D.isPointInPath|Path2D.isPointInStroke" ),
+    NO_Examples,
+    IS_Dynamic, IS_Public, IS_Fast,
+    [ ParamDoc( "path", "The path, the current path if it's left out", "Path2D", NO_Default, IS_Optional ),
+      ParamDoc( "x", "X position", "float", NO_Default, IS_Obligated ),
+      ParamDoc( "y", "Y position", "float", NO_Default, IS_Obligated ) ],
+    ReturnDoc( "true if the point is on the stroke", "boolean" )
 )
 
 FunctionDoc( "CanvasRenderingContext2D.getPathBounds", "Get the outer bounds of a path.",

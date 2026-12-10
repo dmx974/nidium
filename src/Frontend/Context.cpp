@@ -20,6 +20,7 @@
 #include "Binding/JSProcess.h"
 #include "Binding/JSImageData.h"
 #include "Binding/JSNML.h"
+#include "Binding/JSPath2D.h"
 
 #include "Graphics/CanvasHandler.h"
 #include "Graphics/SkiaContext.h"
@@ -232,6 +233,7 @@ void Context::loadNativeObjects(int width, int height)
     Canvas2DContext::RegisterObject(cx);
     JSCanvas::RegisterObject(cx);
     JSImage::RegisterObject(cx);
+    JSPath2D::RegisterObject(cx);
     JSImageData::RegisterObject(cx);
     JSNML::RegisterObject(cx);
 #ifdef NIDIUM_AUDIO_ENABLED
