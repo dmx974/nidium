@@ -226,6 +226,44 @@ function on the audio thread.
 
 Each call copies the buffers into new arrays: a few custom nodes that do a lot cost less than many small ones.
 
+### The DSP library
+
+`require("DSP")` gives the blocks of an instrument or an effect written in JS (`src/Embed/lib/DSP.js`).
+`DSP.inject(node)` puts the library in `scope.DSP` on the audio thread, at the rate of the context, before the
+first block; `DSP.create(sampleRate)` gives the same one on the main thread (or offline: nidium-server requires
+the file by its path), and the same calls give the same samples.
+
+```javascript
+const DSP = require("DSP");
+const synth = dsp.createNode("custom-source", 0, 2);
+DSP.inject(synth);
+MIDI.open(0)?.connect(synth);
+synth.assignProcessor(function (frames, scope) {
+    const D = scope.DSP;
+    if (!this.voices) {                                 // created once: nothing is allocated after
+        this.voices = D.voices(8, () => {
+            const v = { osc: D.osc("saw"), env: D.adsr(0.005, 0.3, 0.5, 0.4), lp: D.svf("lowpass", 2000, 1.2) };
+            v.active = () => v.env.active;              // the voice sounds until its release ends
+            return v;
+        });
+    }
+    // frames.midi: see "MIDI input". Then for each sample: osc.next() * env.next(), through lp.next()...
+});
+```
+
+| | |
+|---|---|
+| `osc(shape, freq)` | band limited (polyBLEP): `"sine"`, `"saw"`, `"square"` (`pw`), `"triangle"`; `next()`, `process(buf, n, add)` |
+| `adsr(a, d, s, r)` | analog-like curves; `gate(on, velocity)`, `next()`, `apply(buf)`, `stage`, `active`. The release time is from the full level |
+| `svf(type, freq, q, gain)` | the filter of the native `filter` node; `set(freq, q, gain)`, `next(x)`, `process(buf)` |
+| `onePole(freq, highpass)` | `set(freq)`, `next(x)` |
+| `delay(maxSeconds)` | `write(x)`, `read(samples)` (cubic between samples), `readMs(ms)`, `process(x, samples)` |
+| `allpass(samples, g)`, `allpass1(coef)` | Schroeder all-pass (diffusion), first order all-pass (`setFreq()`, phasers) |
+| `fft(n)` | `forward(re, im)`, `inverse(re, im)`, `real(input, re, im)`, `magnitudes()`, `window("hann" \| "blackman-harris")` |
+| `voices(count, make)` | `noteOn(note, velocity)` gives a voice (free, else the oldest released, else the oldest: `stolen`), `noteOff(note)`, `active()` |
+| `midi(data)` | `{ type: "noteon" \| "noteoff" \| "cc" \| "pitchbend"..., channel, note, velocity, controller, value, bend }` |
+| `noise(seed)`, `smoother(ms)`, `mtof()`, `ftom()`, `dbToGain()`, `gainToDb()` | |
+
 ## MIDI input
 
 ```javascript

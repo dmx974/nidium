@@ -106,6 +106,7 @@ if (args["file"]) {
             'AV/AudioGraph.js',
             'AV/DSP.js',
             'AV/MIDI.js',
+            'AV/DSPLib.js',
             'AV/AudioThread.js',
             'AV/GainNode.js',
             'AV/Sound.js',
