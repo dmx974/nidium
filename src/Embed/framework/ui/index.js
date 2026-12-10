@@ -35,7 +35,7 @@ for (const file of [
     "grid", "list", "virtual-list", "sortable", "kanban",
     "tree",
     /* Rich */
-    "chart", "calendar", "chat", "video-player", "code-block", "code-editor", "markdown", "node-editor",
+    "gl3d", "chart3d", "globe", "chart", "calendar", "chat", "video-player", "code-block", "code-editor", "markdown", "node-editor",
     "rich-text"
 ]) {
     try {

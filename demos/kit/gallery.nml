@@ -25,6 +25,7 @@
                     <ui-sidebar-item icon="ion-speedometer" label="Display"></ui-sidebar-item>
                     <ui-sidebar-item icon="ion-navicon" label="Navigation"></ui-sidebar-item>
                     <ui-sidebar-item icon="ion-chatbox" label="Overlays"></ui-sidebar-item>
+                    <ui-sidebar-item icon="ion-cube" label="3D"></ui-sidebar-item>
                 </ui-sidebar>
                 <ui-scroll-area id="scroller" style="flexGrow: 1"></ui-scroll-area>
             </section>
@@ -134,6 +135,35 @@
                     group("ui-list", sized(mk("list", { selected: "a" }, undefined, [
                         mk("list-item", { value: "a", icon: "ion-email", title: "Inbox", subtitle: "12 unread" }),
                         mk("list-item", { value: "b", icon: "ion-paper-airplane", title: "Sent" })]), { width: 320 }))
+                ];
+            },
+            "3D": () => {
+                const wave = [], cities = [
+                    { lat: 48.85, lon: 2.35, label: "Paris", value: 30 }, { lat: 40.71, lon: -74.0, label: "New York", value: 80 },
+                    { lat: 35.68, lon: 139.69, label: "Tokyo", value: 60 }, { lat: -33.87, lon: 151.21, label: "Sydney", value: 25 },
+                    { lat: -23.55, lon: -46.63, label: "Sao Paulo", value: 40 }, { lat: 28.61, lon: 77.21, label: "Delhi", value: 50 }];
+                for (let r = 0; r < 14; r++) {
+                    wave.push([]);
+                    for (let c = 0; c < 14; c++) wave[r].push(Math.round(50 + 40 * Math.sin(r / 2.2) * Math.cos(c / 2.2)));
+                }
+                const scatter = [];
+                for (let i = 0; i < 60; i++) {
+                    const a = i * 0.7, rad = 1 + (i % 12) * 0.4;
+                    scatter.push({ x: Math.cos(a) * rad, y: i / 6, z: Math.sin(a) * rad, size: 0.7 + (i % 5) * 0.2, label: "Point " + i });
+                }
+                return [
+                    group("ui-chart3d bars (drag to orbit, wheel to zoom, hover a bar)",
+                        sized(mk("chart3d", { type: "bars", canvasHeight: 380, wheelZoom: true, prefix: "$",
+                            data: [[12, 40, 22, 35, 18, 50], [25, 8, 45, 15, 30, 22], [35, 30, 10, 50, 28, 40], [18, 42, 36, 12, 48, 20]],
+                            labels: { x: ["Jan", "Feb", "Mar", "Apr", "May", "Jun"], z: ["North", "South", "East", "West"] } }), { width: 620 })),
+                    group("surface, scatter",
+                        sized(mk("chart3d", { type: "surface", canvasHeight: 300, data: wave }), { width: 420 }),
+                        sized(mk("chart3d", { type: "scatter", canvasHeight: 300, data: scatter, autoRotate: false }), { width: 420 })),
+                    group("ui-globe (click for the coordinates)",
+                        sized(mk("globe", { canvasHeight: 420, wheelZoom: true, points: cities,
+                            arcs: [{ from: cities[0], to: cities[1] }, { from: cities[1], to: cities[2] }, { from: cities[0], to: cities[3] },
+                                   { from: cities[4], to: cities[1] }, { from: cities[2], to: cities[5] }],
+                            rotation: { lat: 25, lon: 10 } }), { width: 620 }))
                 ];
             },
             Overlays: () => [

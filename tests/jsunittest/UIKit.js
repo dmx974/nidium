@@ -2533,4 +2533,287 @@ Tests.registerAsync("UIKit toggle group single : selected, n-model and required"
 
 // }}}
 
+// {{{ 3D components
+
+function glPixels(el) {
+    var gl = el._gl, c = el._canvas;
+    el.render();
+    var out = new Uint8Array(c.width * c.height * 4);
+    gl.readPixels(0, 0, c.width, c.height, gl.RGBA, gl.UNSIGNED_BYTE, out);
+    return out;
+}
+
+function litPixels(px) {
+    var n = 0;
+    for (var i = 3; i < px.length; i += 4) {
+        if (px[i] > 0) n++;
+    }
+    return n;
+}
+
+function chartCreate(attrs, callback) {
+    const id = name("c3");
+    wideCreate(`<ui-chart3d id="${id}" ${attrs} style="width: 600"></ui-chart3d>`, function(container) {
+        const chart = find(container, id);
+        setTimeout(function() { callback(container, chart); }, 900);
+    });
+}
+
+var GRID = [[10, 40, 20, 30], [25, 5, 45, 15], [35, 30, 10, 50]];
+
+Tests.registerAsync("UIKit chart3d : draws bars, picks them, and describes the hovered one", function(next) {
+    chartCreate(`type="bars" :data="[[10, 40, 20, 30], [25, 5, 45, 15], [35, 30, 10, 50]]" prefix="$" labels='{"x": ["a", "b", "c", "d"], "z": ["x", "y", "z"]}'`, function(container, chart) {
+        try {
+            Assert.equal(chart.settled, true, "the transition ended");
+            Assert.ok(chart._gl, "a WebGL 2 context");
+            Assert.ok(litPixels(glPixels(chart)) > 2000, "something is drawn");
+
+            var b = UI.bounds(chart), cam = chart._camState, g = chart._geom, L = g.L;
+            // the top of the bar of row 1, column 2 (45)
+            var p = UI.GL3D.project(cam.vp, [L.cx(2), L.hy(45) - 0.1, L.cz(1)], cam.w, cam.h);
+            var hovers = [];
+            chart.on("hover", function(e) { hovers.push(e); });
+            MouseSteps([
+                function() { window.simulateMouse("move", b.left + 5, b.top + 5); },
+                function() { window.simulateMouse("move", b.left + p[0], b.top + p[1]); },
+                function() { window.simulateMouse("move", b.left + p[0] + 1, b.top + p[1]); },
+                function() {},
+                function() {}
+            ], function() {
+                try {
+                    var hit = hovers.filter(function(e) { return e.index >= 0; })[0];
+                    Assert.ok(hit, "hovering a bar fires hover : " + JSON.stringify(hovers));
+                    Assert.equal(hit.row + "," + hit.col, "1,2", "the bar under the mouse");
+                    Assert.equal(hit.value, 45, "its value");
+                    Assert.equal(chart.overlay.tip.title, "y / c", "the tooltip names it");
+                    Assert.equal(chart.overlay.tip.sub, "$45", "and gives its value");
+                    Assert.ok(chart._hl[hit.index] > 0.5, "the bar is lifted");
+                } finally {
+                    done(container, next);
+                }
+            });
+        } catch (e) {
+            done(container, next);
+            throw e;
+        }
+    });
+}, 6000);
+
+Tests.registerAsync("UIKit chart3d : drag orbits, click selects, the wheel zooms", function(next) {
+    chartCreate(`type="bars" wheel-zoom="true" :data="[[10, 40, 20, 30], [25, 5, 45, 15], [35, 30, 10, 50]]"`, function(container, chart) {
+        var b = UI.bounds(chart), yaw0 = chart.yaw, zoom0 = chart.zoom, selects = [];
+        chart.on("select", function(e) { selects.push(e); });
+        var cx = b.left + 100, cy = b.top + 60;
+        MouseSteps([
+            function() { window.simulateMouse("move", cx, cy); },
+            function() { window.simulateMouse("down", cx, cy); },
+            function() { window.simulateMouse("move", cx + 30, cy); },
+            function() { window.simulateMouse("move", cx + 80, cy); },
+            function() { window.simulateMouse("up", cx + 80, cy); },
+            function() {},
+            function() { window.simulateMouse("wheel", cx + 80, cy, 0, -120); },
+            function() {},
+            function() {}
+        ], function() {
+            try {
+                Assert.ok(Math.abs(chart.yaw - yaw0) > 0.3 || Math.abs(chart._cam.tyaw - yaw0) > 0.3, "the drag turned the camera (" + yaw0 + " -> " + chart._cam.tyaw + ")");
+                Assert.equal(selects.length, 0, "a drag is not a click");
+                Assert.ok(chart.zoom > zoom0, "the wheel zoomed in (" + chart.zoom + ")");
+            } finally {
+                done(container, next);
+            }
+        });
+    });
+}, 6000);
+
+Tests.registerAsync("UIKit chart3d : new data animates, then nothing renders", function(next) {
+    chartCreate(`type="bars" :data="[[10, 40, 20, 30], [25, 5, 45, 15], [35, 30, 10, 50]]" duration="400"`, function(container, chart) {
+        try {
+            chart.data = [[50, 10, 20, 30], [25, 25, 25, 25]];
+            Assert.equal(chart.settled, false, "a transition starts");
+            Assert.equal(chart._dims.R + "x" + chart._dims.C, "3x4", "the rows that go away are still there");
+            setTimeout(function() {
+                try {
+                    Assert.equal(chart.settled, true, "the transition ended");
+                    Assert.equal(chart._dims.R + "x" + chart._dims.C, "2x4", "then the grid has the size of the data");
+                    Assert.equal(chart._cur[0], 50, "the value reached");
+                    Assert.equal(chart._ax.y.max, 60, "the axis follows");
+                    var frames = chart._frames;
+                    setTimeout(function() {
+                        try {
+                            Assert.equal(chart._frames, frames, "an idle chart renders nothing");
+                        } finally {
+                            done(container, next);
+                        }
+                    }, 400);
+                } catch (e) {
+                    done(container, next);
+                    throw e;
+                }
+            }, 700);
+        } catch (e) {
+            done(container, next);
+            throw e;
+        }
+    });
+}, 6000);
+
+Tests.registerAsync("UIKit chart3d : a surface and a scatter", function(next) {
+    var rows = [], i, j;
+    for (i = 0; i < 12; i++) {
+        rows.push([]);
+        for (j = 0; j < 12; j++) rows[i].push(Math.round(50 + 40 * Math.sin(i / 2) * Math.cos(j / 2)));
+    }
+    chartCreate(`type="surface"`, function(container, chart) {
+        try {
+            chart.data = rows;
+            setTimeout(function() {
+                try {
+                    Assert.ok(litPixels(glPixels(chart)) > 3000, "the surface is drawn");
+                    var cam = chart._camState, L = chart._geom.L, top = 0;
+                    for (i = 0; i < 144; i++) if (chart._cur[i] > chart._cur[top]) top = i;
+                    var tr = Math.min(10, Math.floor(top / 12)), tc = Math.min(10, top % 12);
+                    var yv = function(r, c) { return L.hy(chart._cur[r * 12 + c]); };
+                    // the middle of a triangle of the mesh, not one of its vertices
+                    var p = UI.GL3D.project(cam.vp, [(L.cx(tc) * 2 + L.cx(tc + 1)) / 3, (yv(tr, tc) + yv(tr, tc + 1) + yv(tr + 1, tc)) / 3, (L.cz(tr) * 2 + L.cz(tr + 1)) / 3], cam.w, cam.h), b = UI.bounds(chart);
+                    var hit = null;
+                    chart.on("hover", function(e) { if (e.index >= 0) hit = e; });
+                    MouseSteps([
+                        function() { window.simulateMouse("move", b.left + 3, b.top + 3); },
+                        function() { window.simulateMouse("move", b.left + p[0], b.top + p[1]); },
+                        function() { window.simulateMouse("move", b.left + p[0] + 1, b.top + p[1]); },
+                        function() {}
+                    ], function() {
+                        try {
+                            Assert.ok(hit && Math.abs(hit.row - tr) <= 1 && Math.abs(hit.col - tc) <= 1, "the surface is picked near the cell : " + JSON.stringify(hit));
+                            Assert.equal(hit.value, rows[hit.row][hit.col], "with its value");
+                        } finally {
+                            chart.type = "scatter";
+                            chart.data = [{ x: 0, y: 0, z: 0, label: "A" }, { x: 10, y: 5, z: 3 }, { x: 4, y: 9, z: 8, color: "#ff0000" }];
+                            setTimeout(function() {
+                                try {
+                                    Assert.equal(chart.settled, true, "settled");
+                                    Assert.ok(litPixels(glPixels(chart)) > 500, "the points are drawn");
+                                    Assert.equal(chart._cur.length, 12, "three points");
+                                } finally {
+                                    done(container, next);
+                                }
+                            }, 900);
+                        }
+                    });
+                } catch (e) {
+                    done(container, next);
+                    throw e;
+                }
+            }, 900);
+        } catch (e) {
+            done(container, next);
+            throw e;
+        }
+    });
+}, 9000);
+
+function centerPixel(el) {
+    var px = glPixels(el), c = el._canvas, i = ((c.height >> 1) * c.width + (c.width >> 1)) * 4;
+    return [px[i], px[i + 1], px[i + 2]];
+}
+
+function globeCreate(attrs, callback) {
+    const id = name("gl");
+    wideCreate(`<ui-globe id="${id}" ${attrs} style="width: 600"></ui-globe>`, function(container) {
+        const globe = find(container, id);
+        setTimeout(function() { callback(container, globe); }, 1000);
+    });
+}
+
+Tests.registerAsync("UIKit globe : the land is a distance field, sharp at any zoom", function(next) {
+    globeCreate(`canvas-height="360"`, function(container, globe) {
+        try {
+            globe.rotation = { lat: 5, lon: 20 };
+            globe._cam.yaw = globe._cam.tyaw; globe._cam.pitch = globe._cam.tpitch;
+            Assert.ok(globe._landLoaded, "the land texture loaded");
+            var africa = centerPixel(globe);
+            globe.rotation = { lat: 0, lon: -25 };
+            setTimeout(function() {
+                try {
+                    var atlantic = centerPixel(globe);
+                    var diff = Math.abs(africa[0] - atlantic[0]) + Math.abs(africa[1] - atlantic[1]) + Math.abs(africa[2] - atlantic[2]);
+                    Assert.ok(diff > 40, "land and sea have other colors : " + africa + " / " + atlantic);
+                    Assert.ok(litPixels(glPixels(globe)) > 20000, "the Earth is drawn");
+                    var v = globe.getView();
+                    Assert.ok(Math.abs(v.lon + 25) < 1 && Math.abs(v.lat) < 1, "the view follows rotation : " + JSON.stringify(v));
+                } finally {
+                    done(container, next);
+                }
+            }, 700);
+        } catch (e) {
+            done(container, next);
+            throw e;
+        }
+    });
+}, 6000);
+
+Tests.registerAsync("UIKit globe : markers hover, a click gives lat/lon, flyTo, idle", function(next) {
+    var pts = [{ lat: 20, lon: 10, label: "Center", value: 3 }, { lat: 40, lon: 30, label: "Far" }];
+    globeCreate(`canvas-height="360"`, function(container, globe) {
+        globe.points = pts;
+        globe.arcs = [{ from: pts[0], to: pts[1] }];
+        setTimeout(function() {
+            try {
+                Assert.ok(litPixels(glPixels(globe)) > 20000, "drawn with its markers and arcs");
+                var b = UI.bounds(globe), cam = globe._camState, hovers = [], clicks = [];
+                globe.on("hover", function(e) { hovers.push(e); });
+                globe.on("select", function(e) { clicks.push(e); });
+                var cx = b.left + cam.w / 2, cy = b.top + cam.h / 2;
+                var m = globe._markers[1].u, p = UI.GL3D.project(cam.vp, [m[0] * 1.006, m[1] * 1.006, m[2] * 1.006], cam.w, cam.h);
+                MouseSteps([
+                    function() { window.simulateMouse("move", b.left + 4, b.top + 4); },
+                    function() { window.simulateMouse("move", b.left + p[0], b.top + p[1]); },
+                    function() { window.simulateMouse("move", b.left + p[0] + 1, b.top + p[1]); },
+                    function() {},
+                    function() { window.simulateMouse("move", cx, cy + 40); },
+                    function() { window.simulateMouse("move", cx, cy); },
+                    function() { window.simulateMouse("click", cx, cy); },
+                    function() {}
+                ], function() {
+                    try {
+                        var over = hovers.filter(function(e) { return e.index == 1; })[0];
+                        Assert.ok(over && over.point.label == "Far", "hovering a marker gives it : " + JSON.stringify(hovers));
+                        Assert.ok(hovers.some(function(e) { return e.index == -1; }), "leaving it fires index -1");
+                        Assert.ok(clicks.length >= 1, "a click on the Earth fires select");
+                        var c = clicks[clicks.length - 1];
+                        Assert.ok(Math.abs(c.lat - 20) < 3 && Math.abs(c.lon - 10) < 3, "the center of the view is the rotation : " + c.lat + ", " + c.lon);
+                        globe.flyTo(-30, 100, 300);
+                        setTimeout(function() {
+                            try {
+                                var v = globe.getView();
+                                Assert.ok(Math.abs(v.lat + 30) < 1 && Math.abs(v.lon - 100) < 1, "flyTo arrived : " + JSON.stringify(v));
+                                var frames = globe._frames;
+                                setTimeout(function() {
+                                    try {
+                                        Assert.equal(globe._frames, frames, "an idle globe renders nothing");
+                                    } finally {
+                                        done(container, next);
+                                    }
+                                }, 400);
+                            } catch (e) {
+                                done(container, next);
+                                throw e;
+                            }
+                        }, 700);
+                    } catch (e) {
+                        done(container, next);
+                        throw e;
+                    }
+                });
+            } catch (e) {
+                done(container, next);
+                throw e;
+            }
+        }, 300);
+    });
+}, 9000);
+
+// }}}
+
 })();

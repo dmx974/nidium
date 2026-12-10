@@ -46,6 +46,7 @@ The sources are in `src/Embed/framework/ui`, one file per family of components. 
 | [`<ui-table>`](#ui-table) | Rows and columns, sortable by their headers |
 | [`<ui-data-table>`](#ui-data-table) | A table of any size: typed columns, sort, filters, selection, CSV |
 | [`<ui-chart>`](#ui-chart) | Line, area, bar, donut and sparkline charts |
+| `<ui-chart3d>`, `<ui-globe>` | 3D bars, surface and scatter; the Earth with markers and arcs, see [3D components](3d.md) |
 | [`<ui-timeline>`](#ui-timeline) | Events along a line (`<ui-timeline-item>`) |
 | [`<ui-accordion>`](#ui-accordion) | Collapsible sections (`<ui-accordion-item>`) |
 | [`<ui-collapsible>`](#ui-collapsible) | A header that shows or hides its children |

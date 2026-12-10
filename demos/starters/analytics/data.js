@@ -10,6 +10,14 @@ const COUNTRIES = [
     ["Kenya", "Africa"], ["Egypt", "Africa"]
 ];
 
+/* Where each one is, for the globe (the capital, or a big city) */
+const PLACES = [
+    [38.9, -77.0], [45.4, -75.7], [-15.8, -47.9], [19.4, -99.1], [-34.6, -58.4], [4.7, -74.1],
+    [51.5, -0.1], [52.5, 13.4], [48.9, 2.35], [40.4, -3.7], [41.9, 12.5], [59.3, 18.1],
+    [35.7, 139.7], [28.6, 77.2], [37.6, 127.0], [1.35, 103.8], [-6.2, 106.8], [21.0, 105.8],
+    [-35.3, 149.1], [-41.3, 174.8], [-25.7, 28.2], [9.1, 7.5], [-1.3, 36.8], [30.0, 31.2]
+];
+
 /* The ranges: label, number of points of the charts, and how much a country sells in it */
 const RANGES = {
     "24h": { points: 24, scale: 1, unit: "hour" },
@@ -43,7 +51,7 @@ function makeRows(range) {
         const revenue = Math.round(size * 1900 * r.scale);
         const orders = Math.round(revenue / (38 + rand() * 40));
         rows.push({
-            id: i, country, region, revenue, orders,
+            id: i, country, region, lat: PLACES[i][0], lon: PLACES[i][1], revenue, orders,
             conversion: +(1.2 + rand() * 4.6).toFixed(1),
             growth: +((rand() - 0.32) * 36).toFixed(1),
             trend: series(rand, 12, size * 100, 0.5)

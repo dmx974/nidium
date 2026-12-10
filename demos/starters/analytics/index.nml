@@ -31,12 +31,26 @@
         const ranges = Object.keys(RANGES);
         const orbit = ref(false);
         const table = ref(null);
+        const bars = ref(null);
+        const globe = ref(null);
+
+        /* 24 countries: the bars are a grid of 4 rows of 6 */
+        const grid = computed(() => [0, 1, 2, 3].map((r) => store.rows.slice(r * 6, r * 6 + 6).map((c) => c.revenue)));
+        const names = computed(() => store.rows.map((c) => c.country));
+        const places = computed(() => store.rows.map((c) => ({ lat: c.lat, lon: c.lon, label: c.country, value: c.revenue })));
+        /* The routes of the orders: from the biggest market to the next ones */
+        const routes = computed(() => {
+            const top = places.value.slice().sort((a, b) => b.value - a.value);
+            return top.slice(1, 9).map((p) => ({ from: top[0], to: p }));
+        });
 
         /* The table owns its copies of the rows, so a sort or a filter never touches the store */
         const tableRows = computed(() => store.rows.map((r) => ({ ...r })));
         watchEffect(() => { if (table.value) table.value.rows = tableRows.value; });
-        /* What the landscape hovers shows in the table, and the other way round (an id, -1 for none) */
+        /* What the bars or the globe hover shows in the table, and the other way round (an id, -1 for none) */
         watchEffect(() => { if (table.value) table.value.highlight(store.hover >= 0 ? tableRows.value[store.hover] : null); });
+        watchEffect(() => { if (bars.value) bars.value.highlight(store.hover); });
+        watchEffect(() => { if (globe.value) globe.value.highlight(store.hover); });
         const onTableHover = (e) => { store.hover = e.row ? e.row.id : -1; };
 
         const gray = (ctx, t) => (ctx.fillStyle = t.mutedForeground);
@@ -108,9 +122,9 @@
 
                     <section class="row">
                         <ui-card class="wide">
-                            <ui-card-header title="Revenue by country" description="One bar per country. Drag to turn it, hover a bar or a row of the table."></ui-card-header>
+                            <ui-card-header title="Revenue by country" description="One bar per country. Drag to turn it, hover a bar, a marker or a row of the table."></ui-card-header>
                             <ui-card-content>
-                                <ui-an-landscape class="fill" :rows="store.rows" :highlight="store.hover" :orbit="orbit" @hover="store.hover = $event.index"></ui-an-landscape>
+                                <ui-chart3d ref="bars" class="fill" type="bars" canvas-height="340" prefix="$" :data="grid" :names="names" :auto-rotate="orbit" @hover="store.hover = $event.index"></ui-chart3d>
                             </ui-card-content>
                         </ui-card>
                         <ui-card class="narrow">
@@ -123,9 +137,9 @@
 
                     <section class="row">
                         <ui-card class="wide">
-                            <ui-card-header title="Countries" description="Sort with the headers, filter with the row under them."></ui-card-header>
+                            <ui-card-header title="Where it sells" description="The routes of the orders from the biggest market. Drag the Earth, hover a marker."></ui-card-header>
                             <ui-card-content>
-                                <ui-data-table ref="table" filters="true" style='width: "100%", height: 340' @hover="onTableHover($event)"></ui-data-table>
+                                <ui-globe ref="globe" class="fill" canvas-height="340" :points="places" :arcs="routes" :auto-rotate="orbit" @hover="store.hover = $event.index"></ui-globe>
                             </ui-card-content>
                         </ui-card>
                         <ui-card class="narrow">
@@ -141,6 +155,15 @@
                                         <ui-text class="evamount">{{ amount(e) }}</ui-text>
                                     </section>
                                 </ui-scroll-area>
+                            </ui-card-content>
+                        </ui-card>
+                    </section>
+
+                    <section class="row">
+                        <ui-card class="cell">
+                            <ui-card-header title="Countries" description="Sort with the headers, filter with the row under them."></ui-card-header>
+                            <ui-card-content>
+                                <ui-data-table ref="table" filters="true" style='width: "100%", height: 340' @hover="onTableHover($event)"></ui-data-table>
                             </ui-card-content>
                         </ui-card>
                     </section>

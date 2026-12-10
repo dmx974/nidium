@@ -1,6 +1,6 @@
 /*
  * Meridian: the state of the dashboard. The range changes the numbers, the table filters and sorts its own rows,
- * `hover` (a country id) is shared by the table and the 3D landscape, and the feed grows while `live` is on.
+ * `hover` (a country id) is shared by the table, the 3D bars and the globe, and the feed grows while `live` is on.
  */
 const { defineStore } = require("Store");
 const { makeRows, makeCurve, labelsFor, makeEvent, money, compact } = require("./data.js");
