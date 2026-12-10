@@ -76,9 +76,23 @@ engine, so the old applications get the speed too. NSS 2 is opt-in: `<nss versio
 ### 1. Native box painting (hotspots 1, 2) — biggest win
 
 A declarative element (background, border, radius, shadow, text, image, opacity) is painted by C++ from its
-resolved style, straight into the display list of its layer: no 2D context, no recorder, no JS event. Only an
-element with its own `paint()` (or `getContext("2d")`, a shader, WebGL) keeps today's path. Same split as the
-render objects of Flutter or the display items of Chromium; the paint code moves from element.js to C++.
+resolved style, straight into the display list of its layer: no 2D context, no recorder, no JS event. Same split
+as the render objects of Flutter or the display items of Chromium.
+
+Painting by hand stays a first class feature, at every level (the user's requirement):
+
+- Native painting is only the default of an element that doesn't paint itself. A `paint()` anywhere in the chain
+  of its class (its class, a base class, or `Elements.Element.prototype.paint` replaced for the whole application)
+  gives it the JS path, with the full 2D context, as today.
+- Hooks around the native box: `paintBefore(ctx, w, h)` (under the background) and `paintAfter(ctx, w, h)` (over the
+  text), for an element that only adds something.
+- `ctx.drawBox(style, w, h)` gives the native box painter to a custom `paint()`: draw the standard box, then
+  anything on top, without rewriting it in JS.
+- Opt out: `nativePaint: false` in the style of an element or a class, `Elements.nativePaint = false` for the
+  application (everything painted by element.js as today).
+- The JS path gets cheaper too: what `paint()` draws is recorded by a recorder shared by the frame into a picture
+  per element (no 2D context, SkiaContext and recorder per element: the 50-75 KB), and replayed until
+  `requestPaint()`.
 
 ### 2. Incremental frames (hotspots 3, 4)
 
