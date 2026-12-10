@@ -17,6 +17,8 @@ set(third_party ${CMAKE_SOURCE_DIR}/third-party)
 
 if(APPLE)
     set(platform mac)
+elseif(WIN32)
+    set(platform windows)
 else()
     set(platform linux)
 endif()
@@ -44,6 +46,12 @@ endif()
 
 add_library(apenetwork-deps INTERFACE)
 target_link_libraries(apenetwork-deps INTERFACE dep::c-ares dep::zlib dep::openssl dep::lz4)
+if(WIN32)
+    # windows.h without min() and max() macros, nor the old winsock.h,
+    # nor the macros of GDI (GetObject(), ERROR...)
+    target_compile_definitions(nidium-options INTERFACE NOMINMAX WIN32_LEAN_AND_MEAN NOGDI
+        _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_DEPRECATE)
+endif()
 if(NIDIUM_UNIT_TESTS)
     set(APENETWORK_UNIT_TESTS ON)
     add_library(GTest::gtest_main ALIAS dep::gtest)
@@ -113,14 +121,20 @@ function(nidium_core target product)
     target_link_libraries(${target} PUBLIC
         nidium-options apenetwork dep::spidermonkey dep::leveldb dep::llhttp dep::jsoncpp)
 
-    target_compile_definitions(${target} PUBLIC
-        ${product}
-        __STDC_LIMIT_MACROS
-        # The platform, for the headers of SpiderMonkey
-        XP_UNIX)
+    target_compile_definitions(${target} PUBLIC ${product} __STDC_LIMIT_MACROS)
+    # The platform, for the headers of SpiderMonkey
     if(APPLE)
-        target_compile_definitions(${target} PUBLIC XP_DARWIN XP_MACOSX PRIVATE DSO_EXTENSION=".dylib")
+        target_compile_definitions(${target} PUBLIC XP_UNIX XP_DARWIN XP_MACOSX PRIVATE DSO_EXTENSION=".dylib")
+    elseif(WIN32)
+        target_compile_definitions(${target} PUBLIC XP_WIN PRIVATE DSO_EXTENSION=".dll")
+        # What POSIX has (pthreads, dirent, mmap...), on Win32
+        target_sources(${target} PRIVATE Port/windows/Port.cpp)
+        target_link_libraries(${target} PUBLIC dbghelp)
+        target_include_directories(${target} BEFORE PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/Port/windows/include)
+        target_compile_options(${target} PUBLIC
+            "$<$<COMPILE_LANGUAGE:CXX>:SHELL:/FI ${CMAKE_CURRENT_SOURCE_DIR}/Port/windows/Port.h>")
     else()
+        target_compile_definitions(${target} PUBLIC XP_UNIX)
         target_compile_definitions(${target} PUBLIC XP_LINUX PRIVATE DSO_EXTENSION=".so")
         target_compile_options(${target} PUBLIC -ffunction-sections -fdata-sections)
         target_link_options(${target} PUBLIC -Wl,--gc-sections)
@@ -129,12 +143,23 @@ function(nidium_core target product)
     # What uses SpiderMonkey must be built like it : no RTTI, and with the js-config.h
     # of its build, which has the defines its public headers depend on
     set(cxx "$<COMPILE_LANGUAGE:CXX,OBJCXX>")
-    target_compile_options(${target} PUBLIC
-        "$<${cxx}:-fno-rtti>"
-        "$<${cxx}:-Wno-invalid-offsetof>"
-        "$<${cxx}:-Wno-mismatched-tags>"
-        "$<${cxx}:SHELL:-include ${NIDIUM_JS_CONFIG_H}>"
-        "$<${cxx}:SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/Macros.h>")
+    if(MSVC)
+        # clang-cl. No sized deallocation either, as SpiderMonkey
+        target_compile_options(${target} PUBLIC
+            "$<${cxx}:/GR->"
+            "$<${cxx}:/Zc:sizedDealloc->"
+            "$<${cxx}:-Wno-invalid-offsetof>"
+            "$<${cxx}:-Wno-mismatched-tags>"
+            "$<${cxx}:SHELL:/FI ${NIDIUM_JS_CONFIG_H}>"
+            "$<${cxx}:SHELL:/FI ${CMAKE_CURRENT_SOURCE_DIR}/Macros.h>")
+    else()
+        target_compile_options(${target} PUBLIC
+            "$<${cxx}:-fno-rtti>"
+            "$<${cxx}:-Wno-invalid-offsetof>"
+            "$<${cxx}:-Wno-mismatched-tags>"
+            "$<${cxx}:SHELL:-include ${NIDIUM_JS_CONFIG_H}>"
+            "$<${cxx}:SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/Macros.h>")
+    endif()
 endfunction()
 
 # For nidium-server and the tools : no "window" global
@@ -148,17 +173,27 @@ if(NIDIUM_SERVER)
         Server/app/main.cpp
         Server/Context.cpp
         Server/REPL.cpp
-        Server/Server.cpp
-        ${third_party}/linenoise/linenoise.c
-        ${third_party}/setproctitle/setproctitle.c)
-    target_include_directories(nidium-server PRIVATE ${third_party}/linenoise)
-    target_compile_definitions(nidium-server PRIVATE LINENOISE_INTERRUPTIBLE)
-    if(NIDIUM_SERVER_NO_FORK)
+        Server/Server.cpp)
+    if(NOT WIN32)
+        target_sources(nidium-server PRIVATE
+            ${third_party}/linenoise/linenoise.c
+            ${third_party}/setproctitle/setproctitle.c)
+        target_include_directories(nidium-server PRIVATE ${third_party}/linenoise)
+        target_compile_definitions(nidium-server PRIVATE LINENOISE_INTERRUPTIBLE)
+    endif()
+    # Windows has no fork() : the JS always runs in the main process
+    if(NIDIUM_SERVER_NO_FORK OR WIN32)
         target_compile_definitions(nidium-server PRIVATE NIDIUM_NO_FORK)
     endif()
     target_link_libraries(nidium-server PRIVATE nidiumcore-server)
-    # The symbols of the executable are used by the native modules
-    target_link_options(nidium-server PRIVATE -rdynamic)
+    if(WIN32)
+        # UTF-8 as code page. A stack of 8 MB for the main thread, as the others
+        target_sources(nidium-server PRIVATE Port/windows/nidium.manifest)
+        target_link_options(nidium-server PRIVATE /STACK:8388608)
+    else()
+        # The symbols of the executable are used by the native modules
+        target_link_options(nidium-server PRIVATE -rdynamic)
+    endif()
 endif()
 
 # --- Frontend --------------------------------------------------------------------------

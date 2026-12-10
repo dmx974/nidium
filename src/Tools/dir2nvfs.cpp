@@ -32,7 +32,10 @@ using Nidium::IO::Stream;
 using Nidium::IO::FileStream;
 using Nidium::Binding::JSNFS;
 
+/* Declared by libapenetwork (C) */
+extern "C" {
 unsigned long _ape_seed;
+}
 
 namespace Nidium {
 namespace Tools {

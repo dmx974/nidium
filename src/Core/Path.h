@@ -143,6 +143,32 @@ public:
 
     static char *GetDir(const char *fullpath);
 
+    /*
+        A path of the disk that starts at its root : /dir, or on Windows
+        C:/dir (paths use '/' there too)
+    */
+    static bool IsAbsolutePath(const char *path)
+    {
+        if (path[0] == '/') {
+            return true;
+        }
+#ifdef _WIN32
+        return HasDrive(path);
+#else
+        return false;
+#endif
+    }
+
+#ifdef _WIN32
+    // C:/ or C:\ ...
+    static bool HasDrive(const char *path)
+    {
+        return ((path[0] >= 'A' && path[0] <= 'Z')
+                || (path[0] >= 'a' && path[0] <= 'z'))
+               && path[1] == ':' && (path[2] == '/' || path[2] == '\\');
+    }
+#endif
+
     static const char *GetRoot()
     {
         return g_m_Root;

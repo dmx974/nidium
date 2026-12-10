@@ -342,7 +342,7 @@ bool JSModuleLoader::resolvePackage(const std::string &name,
         return sub.empty() && ProbeFile(base + package, out);
     };
 
-    if (!fromDir.empty() && fromDir[0] == '/') {
+    if (!fromDir.empty() && Core::Path::IsAbsolutePath(fromDir.c_str())) {
         std::string dir = fromDir;
 
         while (true) {
@@ -406,7 +406,7 @@ bool JSModuleLoader::resolve(JSContext *cx,
         || specifier == "." || specifier == "..") {
         target = dir + specifier;
     } else if (!specifier.empty()
-               && (specifier[0] == '/'
+               && (Core::Path::IsAbsolutePath(specifier.c_str())
                    || specifier.find("://") != std::string::npos)) {
         target = specifier;
     } else if (!specifier.empty() && IsRequireName(specifier)) {
@@ -918,7 +918,7 @@ bool JSModuleLoader::MetadataHook(JSContext *cx,
     /* A file of the disk has no scheme */
     std::string url = filename.ptr();
 
-    if (url[0] == '/') {
+    if (Core::Path::IsAbsolutePath(url.c_str())) {
         url = "file://" + url;
     }
 

@@ -242,7 +242,11 @@ JSObject *JSVMSandbox::CreateGlobal(JSContext *cx,
 
     JSAutoRealm ar(cx, gbl);
 
-    if (!JS::InitRealmStandardClasses(cx) || !JS::InitCTypesClass(cx, gbl)
+    if (!JS::InitRealmStandardClasses(cx)
+#ifdef JS_HAS_CTYPES
+        // Not built on Windows (it needs the dlopen() of NSPR)
+        || !JS::InitCTypesClass(cx, gbl)
+#endif
         || (debugger && !JS_DefineDebuggerObject(cx, gbl))) {
         return nullptr;
     }

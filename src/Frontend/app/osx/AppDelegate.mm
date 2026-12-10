@@ -14,7 +14,10 @@
 
 #define NIDIUM_DISPATCH_MAINTHREAD 0
 
+/* Declared by libapenetwork (C) */
+extern "C" {
 unsigned long _ape_seed;
+}
 
 namespace Nidium {
     namespace Interface {

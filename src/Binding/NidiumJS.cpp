@@ -417,7 +417,10 @@ JSObject *NidiumJS::CreateJSGlobal(JSContext *cx, NidiumJS *njs)
     JSAutoRealm ac(cx, glob);
 
     JS::InitRealmStandardClasses(cx);
+#ifdef JS_HAS_CTYPES
+    // Not built on Windows (it needs the dlopen() of NSPR)
     JS::InitCTypesClass(cx, glob);
+#endif
 
     JSGlobal::RegisterObject(cx, glob, njs);
 

@@ -10,7 +10,12 @@
 #include <string.h>
 #include <unistd.h>
 
+#ifdef _WIN32
+#define linenoisePause()
+#define linenoiseResume()
+#else
 #include <linenoise.h>
+#endif
 
 #include "IO/FileStream.h"
 #include "Net/HTTPStream.h"

@@ -8,15 +8,41 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
-#include <pwd.h>
 #include <errno.h>
 #include <signal.h>
+#include <string.h>
 #include <unistd.h>
 #include <pthread.h>
 #include <semaphore.h>
 #include <sys/types.h>
 
+#ifdef _WIN32
+/*
+    No linenoise (it needs a terminal of POSIX) : the console of Windows edits
+    the line and keeps the history (arrows, F7)
+*/
+static char *linenoise(const char *prompt)
+{
+    char line[4096];
+
+    fputs(prompt, stdout);
+    fflush(stdout);
+    if (!fgets(line, sizeof(line), stdin)) {
+        clearerr(stdin);
+        return NULL;
+    }
+    line[strcspn(line, "\r\n")] = '\0';
+
+    return strdup(line);
+}
+#define linenoiseInit()
+#define linenoiseHistoryLoad(path)
+#define linenoiseHistoryAdd(line)
+#define linenoiseHistorySave(path)
+#else
+#include <pwd.h>
 #include <linenoise.h>
+#endif
 
 #include "Binding/NidiumJS.h"
 
@@ -39,7 +65,11 @@ static void *nidium_repl_thread(void *arg)
     char historyPath[PATH_MAX];
 
     if ((homedir = getenv("HOME")) == NULL) {
+#ifdef _WIN32
+        homedir = getenv("USERPROFILE");
+#else
         homedir = getpwuid(getuid())->pw_dir;
+#endif
     }
 
     sprintf(historyPath, "%s/%s", homedir, ".nidium-repl-history");
@@ -73,7 +103,11 @@ repl:
         goto repl;
     }
 
+#ifdef _WIN32
+    raise(SIGINT);
+#else
     kill(getppid(), SIGINT);
+#endif
 
     return NULL;
 }

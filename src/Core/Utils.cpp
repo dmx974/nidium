@@ -36,6 +36,24 @@ static __inline uint64_t monotonic_time_ns()
     */
     return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 }
+#elif defined(_WIN32)
+#include <windows.h>
+
+static __inline uint64_t monotonic_time_ns()
+{
+    static LARGE_INTEGER freq;
+    LARGE_INTEGER now;
+
+    if (freq.QuadPart == 0) {
+        QueryPerformanceFrequency(&freq);
+    }
+    QueryPerformanceCounter(&now);
+
+    // In two parts : now * 10^9 overflows after a few days
+    return static_cast<uint64_t>(now.QuadPart / freq.QuadPart) * 1000000000
+           + static_cast<uint64_t>(now.QuadPart % freq.QuadPart) * 1000000000
+                 / freq.QuadPart;
+}
 #else
 #include <time.h>
 #include <arpa/inet.h>

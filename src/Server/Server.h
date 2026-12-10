@@ -30,6 +30,13 @@ void setproctitle(const char *fmt, ...);
 #endif
 #endif
 
+#ifndef USE_SETPROCTITLE
+/* Windows : the title of the process can't be changed */
+static inline void setproctitle(const char *, ...)
+{
+}
+#endif
+
 namespace Nidium {
 namespace Server {
 

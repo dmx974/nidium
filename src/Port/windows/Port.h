@@ -1,0 +1,78 @@
+/*
+   Copyright 2016 Nidium Inc. All rights reserved.
+   Use of this source code is governed by a MIT license
+   that can be found in the LICENSE file.
+*/
+/*
+    Force-included in every C++ file of nidium on Windows : what POSIX has and
+    the CRT names differently. It never includes <windows.h> (its macros would
+    reach every file) : what needs it is in Port.cpp.
+
+    The process uses UTF-8 as its code page (see nidium.manifest) : the
+    functions of the CRT and the "A" functions of Win32 take UTF-8 paths.
+*/
+#ifndef port_windows_port_h__
+#define port_windows_port_h__
+
+#include <direct.h>
+#include <io.h>
+#include <process.h>
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#ifndef _SSIZE_T_DEFINED
+#define _SSIZE_T_DEFINED
+typedef intptr_t ssize_t;
+#endif
+
+typedef int pid_t;
+typedef unsigned int uid_t;
+typedef unsigned short mode_t;
+
+#ifndef PATH_MAX
+#define PATH_MAX 4096
+#endif
+#ifndef MAXPATHLEN
+#define MAXPATHLEN PATH_MAX
+#endif
+
+#define strcasecmp _stricmp
+#define strncasecmp _strnicmp
+
+#ifndef S_ISDIR
+#define S_ISDIR(m) (((m) & _S_IFMT) == _S_IFDIR)
+#endif
+#ifndef S_ISREG
+#define S_ISREG(m) (((m) & _S_IFMT) == _S_IFREG)
+#endif
+
+/* mkdir() of the CRT has no mode */
+#define mkdir(path, mode) _mkdir(path)
+
+/* The current directory, with '/' as separator */
+char *nidium_getcwd(char *buf, int size);
+#define getcwd(buf, size) nidium_getcwd((buf), (size))
+
+char *strndup(const char *str, size_t len);
+char *strsep(char **stringp, const char *delim);
+/* *strp is allocated, freed with free(). vasprintf() is in libapenetwork */
+int asprintf(char **strp, const char *fmt, ...);
+int vasprintf(char **strp, const char *fmt, va_list ap);
+int setenv(const char *name, const char *value, int overwrite);
+/* The absolute path, with '/' as separator. NULL if it doesn't exist */
+char *realpath(const char *path, char *resolved);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

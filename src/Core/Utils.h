@@ -14,8 +14,9 @@
 #include <unistd.h>
 #include <pthread.h>
 #include <sys/types.h>
-#include <sys/syscall.h>
 #include <array>
+
+#include <openssl/rand.h>
 
 #if defined(DEBUG) && defined(NDEBUG)
    #error "NDEBUG and DEBUG"
@@ -98,19 +99,12 @@ public:
     template <typename T>
     static T RandInt()
     {
-        int random;
         T ret = 0;
 
-        /* TODO: keep open */
-        random = open("/dev/urandom", O_RDONLY);
-
-        if (!random) {
-            ndm_log(NDM_LOG_ERROR, "Utils", "Can't open /dev/urandom");
+        if (RAND_bytes(reinterpret_cast<unsigned char *>(&ret), sizeof(T)) != 1) {
+            ndm_log(NDM_LOG_ERROR, "Utils", "Can't get random bytes");
             return 0;
         }
-
-        read(random, &ret, sizeof(T));
-        close(random);
 
         return ret;
     }
@@ -118,19 +112,12 @@ public:
     template <int size>
     static std::array<unsigned char, size> RandBytes()
     {
-        int random;
-        std::array<unsigned char, size> data;
+        std::array<unsigned char, size> data{};
 
-        /* TODO: keep open from ape->urandom_fd */
-        random = open("/dev/urandom", O_RDONLY);
-
-        if (!random) {
-            ndm_log(NDM_LOG_ERROR, "Utils", "Can't open /dev/urandom");
-            return data;
+        // The generator of OpenSSL : the one of the system, on every system
+        if (RAND_bytes(&data[0], size) != 1) {
+            ndm_log(NDM_LOG_ERROR, "Utils", "Can't get random bytes");
         }
-
-        read(random, &data[0], size);
-        close(random);
 
         return data;
     }

@@ -198,6 +198,10 @@ public:
         return m_CertificateError;
     }
 
+#ifdef ERROR_TIMEOUT
+    // A code of <winerror.h>
+#undef ERROR_TIMEOUT
+#endif
     enum HTTPError
     {
         ERROR_NOERR,

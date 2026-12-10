@@ -13,6 +13,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -222,7 +223,7 @@ bool Path::IsRelative(const char *path)
 
     /* We are matching a local file scheme (either from file:// or simple path)
      */
-    return pPath[0] != '/';
+    return !Path::IsAbsolutePath(pPath);
 }
 
 char *Path::GetDir(const char *fullpath)
@@ -368,6 +369,23 @@ char *Path::Sanitize(const char *path, bool *external)
         return strdup("");
     }
 
+#ifdef _WIN32
+    // C:/dir : the drive is kept as it is, the rest is a path from the root
+    std::string drive;
+    std::string slashed;
+
+    if (Path::HasDrive(path)) {
+        drive.assign(path, 2);
+        path += 2;
+        pathlen -= 2;
+    }
+    if (strchr(path, '\\')) {
+        slashed = path;
+        std::replace(slashed.begin(), slashed.end(), '\\', '/');
+        path = slashed.c_str();
+    }
+#endif
+
     int counter = 0, minCounter = 0, counterPos = 0;
     bool outsideRoot = false;
     bool isRelative  = Path::IsRelative(path);
@@ -429,6 +447,9 @@ char *Path::Sanitize(const char *path, bool *external)
     }
 
     std::string finalPath;
+#ifdef _WIN32
+    finalPath = drive;
+#endif
     if (outsideRoot) {
         for (int i = minCounter; i != 0; i++) {
             finalPath += "../";
@@ -471,7 +492,8 @@ void Path::invalidatePath()
 
 bool Path::InDir(const char *path, const char *root)
 {
-    if (!root) {
+    // "/" has every path, C:/... included on Windows
+    if (!root || strcmp(root, "/") == 0) {
         return true;
     }
 

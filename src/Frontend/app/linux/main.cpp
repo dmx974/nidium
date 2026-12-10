@@ -18,7 +18,10 @@
 #include "X11UIInterface.h"
 #include "System.h"
 
+/* Declared by libapenetwork (C) */
+extern "C" {
 unsigned long _ape_seed;
+}
 
 namespace Nidium {
 namespace Interface {

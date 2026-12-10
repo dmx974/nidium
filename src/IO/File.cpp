@@ -10,7 +10,11 @@
 #include <string.h>
 #include <stdbool.h>
 #include <unistd.h>
+#ifdef _WIN32
+#include <filesystem>
+#else
 #include <fts.h>
+#endif
 #include <dirent.h>
 #include <sys/mman.h>
 #include <sys/types.h>
@@ -46,10 +50,12 @@ enum FileTask
     kFileTask_Listfiles
 };
 
+#ifndef _WIN32
 static int File_compare(const FTSENT **one, const FTSENT **two)
 {
     return (strcmp((*one)->fts_name, (*two)->fts_name));
 }
+#endif
 
 // }}}
 
@@ -93,15 +99,24 @@ void File::checkRead(bool async, void *arg)
 
 int File::rm()
 {
-    int ret = unlink(m_Path);
-
+    // Closed first : Windows doesn't remove a file that is open
     closeFd();
 
-    return ret;
+    return unlink(m_Path);
 }
 
 void File::rmrf()
 {
+#ifdef _WIN32
+    std::error_code err;
+
+    closeFd();
+    std::filesystem::remove_all(std::filesystem::path(m_Path), err);
+    if (err) {
+        ndm_logf(NDM_LOG_ERROR, "File", "Failed to remove %s : %s", m_Path,
+                err.message().c_str());
+    }
+#else
     FTS *tree;
     FTSENT *f;
 
@@ -132,6 +147,7 @@ void File::rmrf()
     fts_close(tree);
 
     closeFd();
+#endif
 }
 
 File::~File()

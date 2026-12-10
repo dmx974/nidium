@@ -48,7 +48,7 @@ public:
     explicit NidiumJS(ape_global *net, Core::Context *context);
     ~NidiumJS();
 
-    enum Sctag
+    enum Sctag : uint32_t
     {
         kSctag_Function = JS_SCTAG_USER_MIN + 1,
         kSctag_Hidden,

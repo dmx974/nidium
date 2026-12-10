@@ -32,7 +32,10 @@
 using Nidium::Binding::NidiumJS;
 using Nidium::Binding::JSProcess;
 
+/* Declared by libapenetwork (C) */
+extern "C" {
 unsigned long _ape_seed;
+}
 
 namespace Nidium {
 namespace Server {
@@ -49,21 +52,29 @@ static void signal_handler(int sign)
     g_Stopping = 1;
 
     APE_loop_stop();
+#ifndef _WIN32
     for (auto it : pidList) {
         kill(it, sign);
     }
+#endif
 }
 
 static int inc_rlimit(int nofile)
 {
+#ifdef _WIN32
+    // No limit of the sockets that select() doesn't use
+    return 0;
+#else
     struct rlimit rl;
 
     rl.rlim_cur = nofile;
     rl.rlim_max = nofile;
 
     return setrlimit(RLIMIT_NOFILE, &rl);
+#endif
 }
 
+#ifndef NIDIUM_NO_FORK
 static int NidiumCheckParentAlive_ping(void *arg)
 {
     pid_t ppid = getppid();
@@ -76,12 +87,17 @@ static int NidiumCheckParentAlive_ping(void *arg)
 
     return 1000;
 }
+#endif
 // }}}
 
 
 // {{{ Server
 void Server::daemonize(int pidfile)
 {
+#ifdef _WIN32
+    fprintf(stderr, "--daemon isn't supported on Windows\n");
+    exit(1);
+#else
     if (0 != fork()) {
         exit(0);
     }
@@ -100,10 +116,12 @@ void Server::daemonize(int pidfile)
         write(pidfile, pidstring, len);
         close(pidfile);
     }
+#endif
 }
 
 void Server::wait()
 {
+#ifndef NIDIUM_NO_FORK
     int pid;
     int state;
 
@@ -163,6 +181,7 @@ void Server::wait()
             }
         }
     }
+#endif
 }
 
 void Server::displayVersion()
@@ -255,11 +274,18 @@ int Server::init()
     _ape_seed = time(NULL) ^ (getpid() << 16);
 
     /* Don't lose what was logged by a worker that crashes, even if it's not a TTY */
+#ifdef _WIN32
+    // The CRT has no line buffering (_IOLBF is _IOFBF, and needs a size)
+    setvbuf(stdout, NULL, _IONBF, 0);
+#else
     setvbuf(stdout, NULL, _IOLBF, 0);
+#endif
 
     signal(SIGINT, &signal_handler);
     signal(SIGTERM, &signal_handler);
+#ifdef SIGQUIT
     signal(SIGQUIT, &signal_handler);
+#endif
     // signal(SIGCHLD, SIG_IGN);
 
     int ch;
@@ -367,7 +393,9 @@ int Worker::run(int argc, char **argv, bool jsstrict)
 
     inc_rlimit(64000);
 
+#ifdef SIGPIPE
     signal(SIGPIPE, SIG_IGN);
+#endif
 
     Nidium::Server::Context ctx(net, this, jsstrict, m_RunREPL);
 
@@ -404,7 +432,9 @@ int Worker::run(int argc, char **argv, bool jsstrict)
         repl = new REPL(ctx.getNJS());
     }
 
+#ifndef NIDIUM_NO_FORK
     APE_timer_create(net, 1, NidiumCheckParentAlive_ping, NULL);
+#endif
     APE_loop_run(net);
 
     if (repl) {

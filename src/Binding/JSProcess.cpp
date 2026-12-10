@@ -7,8 +7,10 @@
 
 #include <ape_netlib.h>
 
+#ifndef _WIN32
 #include <pwd.h>
 #include <grp.h>
+#endif
 
 #include "Core/Path.h"
 #include "Binding/JSUtils.h"
@@ -46,6 +48,41 @@ static int ape_kill_handler(int code, ape_global *ape)
 // }}}
 
 // {{{ Implementation
+#ifdef _WIN32
+// No user and group ids : the name of the user, and ids of 0
+bool JSProcess::JS_getOwner(JSContext *cx, JS::CallArgs &args)
+{
+    const char *user = getenv("USERNAME");
+
+    JS::RootedObject obj(cx, JS_NewPlainObject(cx));
+    JS::RootedString userStr(cx, JSUtils::NewString(cx, user ? user : ""));
+    JS::RootedString groupStr(cx, JSUtils::NewString(cx, ""));
+
+    if (!obj || !userStr || !groupStr) {
+        return false;
+    }
+
+    JS_DefineProperty(cx, obj, "uid", 0,
+                      JSPROP_PERMANENT | JSPROP_READONLY | JSPROP_ENUMERATE);
+    JS_DefineProperty(cx, obj, "gid", 0,
+                      JSPROP_PERMANENT | JSPROP_READONLY | JSPROP_ENUMERATE);
+    JS_DefineProperty(cx, obj, "user", userStr,
+                      JSPROP_PERMANENT | JSPROP_READONLY | JSPROP_ENUMERATE);
+    JS_DefineProperty(cx, obj, "group", groupStr,
+                      JSPROP_PERMANENT | JSPROP_READONLY | JSPROP_ENUMERATE);
+
+    args.rval().setObject(*obj);
+
+    return true;
+}
+
+bool JSProcess::JS_setOwner(JSContext *cx, JS::CallArgs &args)
+{
+    JS_ReportErrorUTF8(cx, "setOwner() isn't supported on Windows");
+
+    return false;
+}
+#else
 bool JSProcess::JS_getOwner(JSContext *cx, JS::CallArgs &args)
 {
     int uid                 = getuid();
@@ -191,6 +228,7 @@ bool JSProcess::JS_setOwner(JSContext *cx, JS::CallArgs &args)
 
     return true;
 }
+#endif
 
 bool JSProcess::JS_setSignalHandler(JSContext *cx, JS::CallArgs &args)
 {
