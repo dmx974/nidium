@@ -80,8 +80,16 @@ class Vehicle {
         const ratio = E.gears[this.gear - 1] * E.final;
         const wheelRpm = Math.abs(vlong) / V.radius * 60 / (2 * Math.PI);
         this.rpm = Math.max(E.idle, wheelRpm * ratio);
-        if (this.rpm > E.redline * 0.92 && this.gear < E.gears.length) { this.gear++; this.emit("gear", { gear: this.gear }); }
-        else if (this.gear > 1 && wheelRpm * E.gears[this.gear - 2] * E.final < E.redline * 0.55) { this.gear--; this.emit("gear", { gear: this.gear }); }
+        // Shifts up early when cruising, late at full throttle (the load smoothed over half a second), down when the
+        // engine labors or for a kick down; 0.6 s at least between two shifts
+        this.load = (this.load || 0) + (input.throttle - (this.load || 0)) * Math.min(1, dt * 2);
+        this.shiftWait = Math.max(0, (this.shiftWait || 0) - dt);
+        const up = Math.min(E.redline * 0.92, 2400 + 4000 * this.load), down = 1100 + 1800 * this.load * this.load;
+        const lower = this.gear > 1 ? wheelRpm * E.gears[this.gear - 2] * E.final : Infinity;
+        if (this.shiftWait == 0 && this.rpm > up && this.gear < E.gears.length) { this.gear++; this.shiftWait = 0.6; this.emit("gear", { gear: this.gear }); }
+        else if (this.shiftWait == 0 && this.gear > 1 && (this.rpm < down || (input.throttle > 0.9 && lower < E.redline * 0.7))) {
+            this.gear--; this.shiftWait = 0.6; this.emit("gear", { gear: this.gear });
+        }
         this.rpm = Math.min(this.rpm, E.redline);
         const torqueCurve = 0.75 + 0.25 * Math.sin(Math.PI * Math.min(1, this.rpm / E.redline));
         let drive = input.throttle * E.torque * torqueCurve * ratio / V.radius;     // at the rear axle, N

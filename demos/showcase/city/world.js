@@ -20,6 +20,24 @@ const PALETTE = {
     neon: ["#ff2bd6", "#22e5ff", "#ff7a1a", "#7cff4a", "#a04bff", "#ff2a3a", "#2a6bff", "#ffd21a"]
 };
 
+// The traffic signals: every crossing of 3 roads or more. A cycle of 26 s, shifted from one crossing to the next;
+// the shader (style under -9.5 in meshFS) computes the same thing from u_time
+const Signals = {
+    CYCLE: 26,
+    has(i, j) {
+        if (!CITY.validNode(i, j)) return false;
+        let n = 0;
+        for (const d of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (CITY.validNode(i + d[0], j + d[1])) n++;
+        return n >= 3;
+    },
+    // 0 red, 1 yellow, 2 green, for the cars that go east-west (ew) or north-south
+    state(i, j, ew, t) {
+        const off = (((i * 7 + j * 13) % 26) + 26) % 26, p = (t + off) % this.CYCLE;
+        if (ew) return p >= 0.5 && p < 10.5 ? 2 : p >= 10.5 && p < 12.5 ? 1 : 0;
+        return p >= 13.5 && p < 23.5 ? 2 : p >= 23.5 && p < 25.5 ? 1 : 0;
+    }
+};
+
 // The words of the signs (original: generic shop and hotel names)
 const SIGN_WORDS = {
     shop: ["BAR", "DINER", "TACOS", "NOODLES", "PIZZA", "LIVE", "OPEN", "CLUB", "SURF", "JAZZ", "CAFE", "24H", "ARCADE",
@@ -90,6 +108,7 @@ const World = {
             }
         }
         this.streetLights(city);
+        this.trafficLights(city);
         this.hills(nature, rnd);
         let letters = 0;
         for (const sg of this.signs) letters += sg.letters;
@@ -317,6 +336,40 @@ const World = {
     },
 
     // Poles every 30 m on both sides of the roads, where the ground shader puts the pools of light
+    // A pole with an arm over the road for each road that arrives at a crossing with signals. The lamps are
+    // emissive with a code (style -10 - code: 3 * east-west + red 0 / yellow 1 / green 2) that the shader turns on
+    // and off with Signals (the same timing as the traffic)
+    trafficLights(m) {
+        const R = CITY.ROAD, dark = [0.05, 0.05, 0.055], pole = [0.2, 0.21, 0.22];
+        const colors = [[1.0, 0.02, 0.01], [1.0, 0.45, 0.0], [0.05, 1.0, 0.4]].map((c) => c.map((v) => v * 0.9));
+        for (let i = -CITY.COLS; i <= CITY.COLS; i++) for (let j = 0; j <= CITY.ROWS; j++) {
+            if (!Signals.has(i, j)) continue;
+            const n = CITY.node(i, j);
+            for (const din of Lanes.dirs) {
+                if (!CITY.validNode(i - din[0], j - din[1])) continue;
+                const w = Lanes.world(din), r = Lanes.right(din), ew = din[0] != 0 ? 1 : 0;
+                const at = (back, side, y) => [n[0] - w[0] * back + r[0] * side, y, n[1] - w[1] * back + r[1] * side];
+                const base = at(R + 2.2, R + 1.0, 0);
+                m.box(base[0] - 0.1, 0, base[2] - 0.1, base[0] + 0.1, 6.0, base[2] + 0.1, pole, 0);
+                // The arm, over the lanes, then the head above the middle of the two lanes
+                const a0 = at(R + 2.2, R + 1.0, 5.75), a1 = at(R + 2.2, 1.0, 5.75);
+                m.box(Math.min(a0[0], a1[0]) - 0.07, 5.68, Math.min(a0[2], a1[2]) - 0.07, Math.max(a0[0], a1[0]) + 0.07, 5.82, Math.max(a0[2], a1[2]) + 0.07, pole, 0);
+                const h = at(R + 2.2, 3.5, 0);
+                const hw = 0.22, hd = 0.17;
+                const ex = Math.abs(w[0]) > 0 ? hd : hw, ez = Math.abs(w[0]) > 0 ? hw : hd;
+                m.box(h[0] - ex, 4.45, h[2] - ez, h[0] + ex, 5.68, h[2] + ez, dark, 0);
+                // The lamps face the cars that come (toward -w)
+                const f = [-w[0] * (hd + 0.01), -w[1] * (hd + 0.01)], s = [r[0], r[1]], q = 0.13;
+                for (let c = 0; c < 3; c++) {
+                    const y = 5.42 - c * 0.38;
+                    const P = (u, v) => [h[0] + f[0] + s[0] * u, y + v, h[2] + f[1] + s[1] * u];
+                    m.quad(P(q, -q), P(-q, -q), P(-q, q), P(q, q), colors[c], -10 - (3 * ew + c));
+                    m.quad(P(-q, -q), P(q, -q), P(q, q), P(-q, q), colors[c], -10 - (3 * ew + c));
+                }
+            }
+        }
+    },
+
     streetLights(m) {
         const P = CITY.PITCH, R = CITY.ROAD, off = R + 1, pole = [0.22, 0.23, 0.25], lamp = [2.2, 1.5, 0.8];
         const near = (v) => Math.abs(v - Math.round(v / P) * P) < R + CITY.SIDEWALK + 1;
@@ -392,6 +445,7 @@ const Lanes = {
         const start = [n[0] - wi[0] * (P / 2) + ri[0] * lane, n[1] - wi[1] * (P / 2) + ri[1] * lane];
         const line = (a, b) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]), k = Math.max(1, Math.round(l)); for (let s = 0; s < k; s++) pts.push([a[0] + (b[0] - a[0]) * s / k, a[1] + (b[1] - a[1]) * s / k]); };
         line(start, entry);
+        const entryIndex = pts.length;
         const straight = din[0] == dout[0] && din[1] == dout[1];
         const c = straight ? [(entry[0] + exit[0]) / 2, (entry[1] + exit[1]) / 2]
             : [n[0] + ri[0] * lane + ro[0] * lane, n[1] + ri[1] * lane + ro[1] * lane];
@@ -402,7 +456,7 @@ const Lanes = {
         }
         const end = [n[0] + wo[0] * (P / 2) + ro[0] * lane, n[1] + wo[1] * (P / 2) + ro[1] * lane];
         line(exit, end);
-        return { pts, turn: !straight, node: n };
+        return { pts, turn: !straight, node: n, entryIndex };
     }
 };
 
@@ -410,7 +464,7 @@ const Lanes = {
 class Route {
     constructor(i, j, d, lane, seed, bias) {
         this.i = i; this.j = j; this.d = d; this.lane = lane; this.rnd = rng(seed); this.bias = bias;
-        this.pts = []; this.turns = [];
+        this.pts = []; this.turns = []; this.stops = [];   // stops: { k, i, j, ew }: where to wait for the signal
         // Start in the middle of the road that arrives at (i, j)
         while (this.pts.length < 300) this.extend();
     }
@@ -418,6 +472,7 @@ class Route {
         const dout = Lanes.choose(this.i, this.j, this.d, this.rnd, this.bias);
         const seg = Lanes.segment(this.i, this.j, this.d, dout, this.lane);
         if (seg.turn) this.turns.push(this.pts.length + seg.pts.length / 2);
+        if (Signals.has(this.i, this.j)) this.stops.push({ k: this.pts.length + seg.entryIndex - 4, i: this.i, j: this.j, ew: this.d[0] != 0 });
         for (const p of seg.pts) this.pts.push(p);
         this.i += dout[0]; this.j += dout[1]; this.d = dout;
     }
@@ -427,6 +482,8 @@ class Route {
         const cut = k - 20;
         this.pts.splice(0, cut);
         this.turns = this.turns.map((t) => t - cut).filter((t) => t > -50);
+        for (const s of this.stops) s.k -= cut;
+        this.stops = this.stops.filter((s) => s.k > -50);
         return k - cut;
     }
 }

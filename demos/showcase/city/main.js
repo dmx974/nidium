@@ -38,6 +38,11 @@ window.addEventListener("ready", () => {
     // The car (Khronos glTF sample, CC BY 4.0)
     const car = new CarModel(gl, ASSETS + "khronos/CarConcept/glTF-JPG/", "CarConcept.gltf", "Carmine Candy");
     car.fit(VEHICLE);
+    // The traffic: the same car, merged by material (few draws), in other colors
+    const trafficCar = new CarModel(gl, { model: GLTF.merge(gl, car.model, (n) => /^Wheel(Front|Rear)(L|R)$/.test(n.name)) });
+    const traffic = new Traffic(4242);
+    Neon.traffic = traffic;
+    const hud = new CityHUD(document.canvas);
 
     const state = {
         hour: arg("time", 18), hold: flag("hold"), scale: arg("timescale", 20),
@@ -189,6 +194,14 @@ window.addEventListener("ready", () => {
             }
             const tail = M4.transform(body, [0, 0.8, -2.2]);
             addLight(tail, 8, [6 * on, 0.2 * on, 0.1 * on], -2, null, 0.4);
+            // The headlights of the 4 cars of the traffic nearest to the eye (one spot each, between its two lamps)
+            const ec = cam.pos;
+            const near4 = traffic.cars.map((c) => [c, (c.x - ec[0]) ** 2 + (c.z - ec[2]) ** 2]).filter((a) => a[1] < 90 * 90)
+                .sort((a, b) => a[1] - b[1]).slice(0, 4);
+            for (const [c] of near4) {
+                const cf = c.forward();
+                addLight([c.x + cf[0] * 2.3, 0.75, c.z + cf[1] * 2.3], 55, [420 * on, 430 * on, 460 * on], 0.8, [cf[0], -0.1, cf[1]], 0.35);
+            }
             // The 8 lamps nearest to the eye
             const P = CITY.PITCH, Rd = CITY.ROAD, near = [];
             const e = cam.pos;
@@ -201,7 +214,7 @@ window.addEventListener("ready", () => {
             }
             near.sort((a, b) => ((a[0] - e[0]) ** 2 + (a[2] - e[2]) ** 2) - ((b[0] - e[0]) ** 2 + (b[2] - e[2]) ** 2));
             // Only their glow in the fog: the lamps already light the surfaces (streetLights() in the shader)
-            for (const p of near.slice(0, 8)) addLight(p, 0.01, [160 * env.night, 100 * env.night, 50 * env.night], -2, null, 1);
+            for (const p of near.slice(0, 6)) addLight(p, 0.01, [160 * env.night, 100 * env.night, 50 * env.night], -2, null, 1);
             // The neon signs nearest to the eye: colored light on the walls and the wet road, a glow in the fog
             // (sorted again when the eye has moved 5 m)
             if (!nearSigns || Math.hypot(e[0] - nearSigns.at[0], e[2] - nearSigns.at[2]) > 5) {
@@ -217,6 +230,12 @@ window.addEventListener("ready", () => {
         env.lightPos = lights.pos; env.lightCol = lights.col; env.lightDir = lights.dir; env.lightCount = lights.n;
     }
 
+    let lastHit = 0;
+    // The signal of the next crossing of the autopilot, for the log
+    const signalLog = () => {
+        const s = pilot.route.stops.find((s) => s.k - pilot.k > -0.5);
+        return s ? "  next signal " + ["red", "yellow", "green"][Signals.state(s.i, s.j, s.ew, (Date.now() - t0) / 1000)] + " in " + (s.k - pilot.k) + " m" : "";
+    };
     const t0 = Date.now();
     let last = 0, frames = 0, fpsStart = 0, worst = 0, prev = 0;
     function loop() {
@@ -228,7 +247,9 @@ window.addEventListener("ready", () => {
         prev = t;
         if (t - fpsStart >= 2) {
             console.log("[city] fps " + Math.round(frames / (t - fpsStart)) + "  worst " + (worst * 1000).toFixed(1) +
-                " ms  hour " + state.hour.toFixed(2) + "  speed " + (player.v * 3.6).toFixed(0) + " km/h  textures " + car.model.pending);
+                " ms  hour " + state.hour.toFixed(2) + "  speed " + (player.v * 3.6).toFixed(0) + " km/h  textures " + car.model.pending +
+                "  traffic " + traffic.cars.length + " (" + traffic.cars.filter((c) => c.v < 0.3).length + " stopped)  autopilot limit " +
+                (isFinite(pilot.limit) ? pilot.limit.toFixed(1) : "-") + signalLog());
             frames = 0; fpsStart = t; worst = 0;
         }
         if (window.innerWidth != W || window.innerHeight != H) {
@@ -246,7 +267,16 @@ window.addEventListener("ready", () => {
             const p = pilot.route.pts[0];
             player.x = p[0]; player.z = p[1]; player.vx = player.vz = player.r = 0;
         }
+        // The autopilot obeys the signals and keeps its distance, like the traffic
+        pilot.limit = traffic.limit(pilot.route, pilot.k, player.x, player.z, player.forward(), Math.max(0, player.v), t, player, null);
         player.step(stunt ? stunt(t) : state.autopilot ? pilot.control(dt) : manual(), dt);
+        const camF = cam.pos ? [cam.look[0] - cam.pos[0], cam.look[2] - cam.pos[2]] : player.forward(), cl = Math.hypot(camF[0], camF[1]) || 1;
+        traffic.update(dt, t, player, [camF[0] / cl, camF[1] / cl]);
+        const hit = traffic.collide(player);
+        if (hit > 0 && t - lastHit > 0.15) {
+            lastHit = t;
+            player.emit("collision", { impulse: hit, speed: hit / VEHICLE.mass, intensity: Math.min(1, hit / 25000), x: player.x, y: player.y + 0.5, z: player.z, traffic: true });
+        }
         camera(dt);
         audioState(dt);
 
@@ -280,7 +310,29 @@ window.addEventListener("ready", () => {
         env.carCount = 1;
         const f = player.forward();
         env.cars.set([player.x, player.z, f[0], f[1]], 0);
+        // The traffic: drawn when in view, in the reflection and the shadows when near
+        const vp = env.viewProj;
+        audio.traffic.length = 0;
+        for (const c of traffic.cars) {
+            const dx = c.x - cam.pos[0], dz = c.z - cam.pos[2], dist = Math.hypot(dx, dz);
+            if (dist > 240) continue;
+            const cw = vp[3] * c.x + vp[7] * 0.7 + vp[11] * c.z + vp[15];
+            const cx = vp[0] * c.x + vp[4] * 0.7 + vp[8] * c.z + vp[12], cy = vp[1] * c.x + vp[5] * 0.7 + vp[9] * c.z + vp[13];
+            const visible = cw > -4 && Math.abs(cx) < cw * 1.05 + 4 && Math.abs(cy) < cw * 1.05 + 4;
+            const shadow = env.shadowOn && Math.hypot(c.x - player.x, c.z - player.z) < 90;
+            if (!visible && !shadow) continue;
+            const p = trafficCar.pose(c);
+            env.models.push({ model: trafficCar.model, world: p.world, overrides: p.overrides, lights: c.braking ? 2 : 1, paint: c.paint,
+                visible, reflect: dist < 70, shadow });
+            if (env.carCount < 24) { const cf = c.forward(); env.cars.set([c.x, c.z, cf[0], cf[1]], env.carCount++ * 4); }
+        }
+        for (const c of traffic.cars) {
+            if (Math.hypot(c.x - player.x, c.z - player.z) > 150) continue;
+            const cf = c.forward();
+            audio.traffic.push({ id: c.id, x: c.x, y: 0.6, z: c.z, vx: cf[0] * c.v, vy: 0, vz: cf[1] * c.v });
+        }
         gatherLights(env, player.matrix());
+        hud.update(dt, { player, traffic, hour: state.hour, rain: state.rain, autopilot: state.autopilot, t });
         R.frame(env, []);
     }
     requestAnimationFrame(loop);

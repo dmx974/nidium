@@ -14,7 +14,9 @@
         <script src="shaders.js"></script>
         <script src="gltf.js"></script>
         <script src="physics.js"></script>
+        <script src="traffic.js"></script>
         <script src="renderer.js"></script>
+        <script src="hud.js"></script>
         <script src="main.js"></script>
     </assets>
     <layout></layout>

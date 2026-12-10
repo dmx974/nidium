@@ -68,7 +68,15 @@ void main() {
     if (v_style < -0.5) {
         // Emissive: neon tubes, lamps. Much brighter at night. Under -1.5, a tired sign that flickers now and then
         float on = 1.0;
-        if (v_style < -1.5) {
+        if (v_style < -9.5) {
+            // A lamp of a traffic signal: Signals.state() of world.js
+            float code = floor(-v_style - 10.0 + 0.5), ew = step(2.5, code), lamp = code - 3.0 * ew;
+            vec2 node = floor(vec2(v_world.x, -v_world.z) / 80.0 + 0.5);
+            float p = mod(u_time + mod(node.x * 7.0 + node.y * 13.0, 26.0), 26.0);
+            float state = ew > 0.5 ? (p >= 0.5 && p < 10.5 ? 2.0 : (p >= 10.5 && p < 12.5 ? 1.0 : 0.0))
+                                   : (p >= 13.5 && p < 23.5 ? 2.0 : (p >= 23.5 && p < 25.5 ? 1.0 : 0.0));
+            on = abs(state - lamp) < 0.5 ? 1.0 : 0.006;
+        } else if (v_style < -1.5) {
             float seed = fract(-v_style);
             float burst = step(0.7, hash2(vec2(floor(u_time * 0.8 + seed * 13.0), seed * 7.0)));
             on = 1.0 - burst * step(hash2(vec2(floor(u_time * 15.0), seed * 91.0)), 0.55) * 0.92;

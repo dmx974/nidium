@@ -159,7 +159,8 @@ class Renderer {
         gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
     }
 
-    // The glTF models: pass "opaque", "blend" or "shadow"
+    // The glTF models: pass "opaque", "blend", "mirror" (opaque, in the reflection) or "shadow". An entry can leave
+    // a pass with visible: false (out of the view: main passes), reflect: false or shadow: false
     drawModels(p, models, pass) {
         const gl = this.gl, a = p.a;
         const attr = (name, loc, size) => (prim) => {
@@ -179,7 +180,11 @@ class Renderer {
             if (p.u[tr]) gl.uniformMatrix3fv(p.u[tr], false, ok && info.transform ? info.transform : I3);
             return ok ? 1 : 0;
         };
-        for (const { model, world, lights, overrides, paint } of models) {
+        const mirror = pass == "mirror";
+        if (mirror) pass = "opaque";
+        for (const e of models) {
+            if (pass == "shadow" ? e.shadow === false : e.visible === false || (mirror && e.reflect === false)) continue;
+            const { model, world, lights, overrides, paint } = e;
             if (p.u.u_lightsOn) gl.uniform1f(p.u.u_lightsOn, lights === undefined ? 1 : lights);
             model.traverse(world, (prim, mat, m) => {
                 const blend = mat.transmission > 0 || mat.blend;
@@ -223,7 +228,7 @@ class Renderer {
         gl.disableVertexAttribArray(p.a.a_pos);
     }
 
-    drawCity(env, viewProj, eye, objects) {
+    drawCity(env, viewProj, eye, objects, mirrored) {
         const gl = this.gl, m = this.progs.mesh;
         this.common(m, env, viewProj, eye);
         this.bindTextures(m, [["u_wallD", this.tex.wallD], ["u_wallN", this.tex.wallN], ["u_wallARM", this.tex.wallARM]], 0);
@@ -235,7 +240,7 @@ class Renderer {
         for (const k of ["a_pos", "a_normal", "a_color", "a_style"]) gl.disableVertexAttribArray(m.a[k]);
         const p = this.progs.pbr;
         this.common(p, env, viewProj, eye);
-        this.drawModels(p, env.models, "opaque");
+        this.drawModels(p, env.models, mirrored ? "mirror" : "opaque");
     }
 
     /* env: lighting (see main.js), viewProj, invViewProj, eye, models [{model, world}], objects [{mesh, model}] */
@@ -277,7 +282,7 @@ class Renderer {
         gl.uniform1f(P.sky.u.u_mirrored, 1);
         this.quadPass(P.sky);
         gl.enable(gl.DEPTH_TEST);
-        this.drawCity(env, mirror, eyeM, objects);
+        this.drawCity(env, mirror, eyeM, objects, true);
         gl.bindTexture(gl.TEXTURE_2D, this.reflection.tex);
         gl.generateMipmap(gl.TEXTURE_2D);
 
