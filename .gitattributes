@@ -1,0 +1,8 @@
+# Shell scripts and patches are used by bash and patch, also on Windows (MozillaBuild):
+# keep them with LF whatever core.autocrlf says. The scripts of cmd.exe need CRLF.
+*.sh    text eol=lf
+*.patch text eol=lf
+*.cmd   text eol=crlf
+*.bat   text eol=crlf
+# Patches a file with CRLF line terminators: kept as it is
+patch/rapidxml.patch -text
