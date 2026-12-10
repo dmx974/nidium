@@ -9,8 +9,12 @@
     <assets>
         <script src="core.js"></script>
         <script src="stage.js"></script>
+        <script src="word.js"></script>
         <script src="point.js"></script>
         <script src="line.js"></script>
+        <script src="fold.js"></script>
+        <script src="walk.js"></script>
+        <script src="sky.js"></script>
         <script src="main.js"></script>
     </assets>
     <layout></layout>

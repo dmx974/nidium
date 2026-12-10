@@ -42,7 +42,7 @@
         { word: "ease", a: 2.5, b: 5.1, fn: E.inOutQuint, m0: 2.7, m1: 4.9 },
         { word: "bounce", a: 5.2, b: 7.9, fn: E.outBounce, m0: 5.75, m1: 7.5 },
         { word: "anticipate", a: 8.0, b: 10.5, fn: E.inOutBack, m0: 8.5, m1: 9.9 },
-        { word: "follow through", a: 10.6, b: 12.5, fn: E.softSpring, m0: 10.9, m1: 12.3 }
+        { word: "follow through", a: 10.6, b: 12.0, fn: E.softSpring, m0: 10.9, m1: 12.3 }
     ];
 
     /* The whole state of the shape at a time: which path, where, how it is deformed */
@@ -199,6 +199,9 @@
             const len = s.path.getLength();
             const along = t < 1.3 ? 0.25 : (0.25 + (t - 1.3) * 0.21 + 0.1 * Math.sin(t * 1.3)) % 1;
             const p = s.path.getPointAtLength(len * (t < 1.3 ? 0.25 : along));
+            // At the end it goes to the middle of the top edge, where the next chapter finds it
+            const home = E.inOutCubic(seg(t, 12.2, 13));
+            if (home > 0) { p.x = lerp(p.x, 0, home); p.y = lerp(p.y, s.path.getBounds().top, home); }
             c.fillStyle = fill > 0 ? rgba(Reel.red, 1) : Reel.red;
             c.beginPath(); c.arc(p.x, p.y, 9, 0, Math.PI * 2); c.fill();
             c.restore();
@@ -214,7 +217,7 @@
                 type(c, "0" + (i + 1), 1040, 340, { font: Reel.font.sans, size: 13, align: 0, tracking: 4, color: Reel.red, alpha: win(t, l.a, l.b, 0.4) * 0.9 });
                 graph(c, l, t);
             });
-            return { glow: 0.6 };
+            return { glow: lerp(0.6, 0.2, seg(t, 12.3, 13)) };
         }
     });
 })();

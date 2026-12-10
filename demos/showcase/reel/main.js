@@ -2,7 +2,7 @@
  * Reel: a self-running animated piece, drawn live. See README.md.
  *
  * Arguments: --t=<seconds> starts there, --hold stays there (for screenshots), --loop plays again at the
- * end, --stats logs the frame rate every 2 s, --no-post removes the film look.
+ * end, --stats logs the frame rate every 2 s, --no-post removes the film look, --hud keeps the transport on screen.
  */
 "use strict";
 
@@ -17,6 +17,8 @@
     Reel.loop = flag("loop");
     Reel.stats = flag("stats");
     Reel.noPost = flag("no-post");
+    Reel.showHud = flag("hud");
+    Reel.noWarm = flag("no-warmup");
 
     /* The faces of the piece are files of Windows; elsewhere the families of the system stand in */
     const face = (key, file, name) => {

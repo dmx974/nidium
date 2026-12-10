@@ -43,6 +43,7 @@ Reel.setup = function() {
         document.canvas.add(c);
         return c;
     };
+    if (S.sky) S.sky.init(make(w, h));
     S.stage = make(w, h);
     S.stage.pointerEvents = true;
     S.ctx = S.stage.getContext("2d");
@@ -53,6 +54,16 @@ Reel.setup = function() {
         S.uTime = S.postProgram.getUniformLocation("u_time");
         S.uGlow = S.postProgram.getUniformLocation("u_glow");
     }
+    // Shown while the piece warms up, see frame()
+    S.cover = make(w, h);
+    const slate = (u) => {
+        const c = S.cover.getContext("2d"), cw = window.innerWidth, ch = window.innerHeight;
+        c.fillStyle = S.ink; c.fillRect(0, 0, cw, ch);
+        type(c, "REEL", cw / 2, ch / 2, { font: S.font.sans, size: 15, tracking: 14, alpha: 0.75 * Math.min(1, u * 6) * Math.min(1, (1 - u) * 5) });
+        c.fillStyle = rgba(S.paper, 0.25 * Math.min(1, (1 - u) * 5)); c.fillRect(cw / 2 - 60, ch / 2 + 22, 120, 1);
+        c.fillStyle = rgba(S.red, Math.min(1, (1 - u) * 5)); c.fillRect(cw / 2 - 60, ch / 2 + 22, 120 * u, 1);
+    };
+    slate(0);
     S.hud = make(w, 120);
     S.hud.top = h - 120;
     S.hudCtx = S.hud.getContext("2d");
@@ -167,7 +178,20 @@ Reel.setup = function() {
 
     /* ------------------------------------------------------------------------------------------ Frames */
     let frames = 0, statT = Date.now(), worst = 0, prev = 0, running = false;
+    /* Before the first frame the whole piece is drawn once, a frame every 0.3 s of it, behind a slate:
+       Skia compiles a program the first time it draws each kind of thing, and rasterizes each glyph the
+       first time it is set, which would be a hitch of 20 to 60 ms each time during the piece */
+    const warm = [];
+    if (!S.hold && !S.noWarm) for (let t = S.duration - 0.15; t > 0; t -= 0.3) warm.push(t);
+    const warmCount = warm.length;
+    if (!warm.length) S.cover.hide();
     const frame = () => {
+        if (warm.length) {
+            S.render(warm.pop());
+            slate(1 - warm.length / warmCount);
+            if (!warm.length) { S.cover.hide(); S.origin = Date.now() - S.t * 1000; S.dirty = true; statT = Date.now(); }
+            return requestAnimationFrame(frame);
+        }
         const now = Date.now();
         if (S.playing) {
             S.t = (now - S.origin) / 1000;
@@ -181,7 +205,7 @@ Reel.setup = function() {
             S.render(S.t);
         }
         // The transport fades in when the mouse moves, out 2.5 s after it stopped (never while paused over it)
-        if (T.target && !T.drag && now - T.last > 2500 && S.playing) T.target = 0;
+        if (T.target && !T.drag && now - T.last > 2500 && S.playing && !S.showHud) T.target = 0;
         const d = T.target - T.show;
         const moving = Math.abs(d) > 0.004;
         if (moving) T.show += d * 0.16; else T.show = T.target;
@@ -236,6 +260,7 @@ Reel.setup = function() {
         }
         if (S.stats) { S.jsMs += Date.now() - t0; S.jsFrames++; }
     };
+    if (S.showHud) { T.target = 1; T.show = 1; }
     S.dirty = true;
     S.kick();
 };
