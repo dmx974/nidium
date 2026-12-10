@@ -12,6 +12,8 @@
 #include <unistd.h>
 #include <math.h>
 
+#include <algorithm>
+
 #include "Interface/SystemInterface.h"
 #include "Binding/JSCanvas2DContext.h"
 #include "Binding/JSDocument.h"
@@ -1325,11 +1327,22 @@ bool Context::frame(bool draw)
     }
 
     if (timing && ++timeFrames == 120) {
-        fprintf(stdout, "[frame] %d frames, ms : wait %.2f js %.2f layout %.2f layerize %.2f composition %.2f "
-                        "draw %.2f flush %.2f events %.2f\n",
-                timeFrames, timeSums[7] / timeFrames, timeSums[0] / timeFrames, timeSums[1] / timeFrames,
-                timeSums[2] / timeFrames, timeSums[3] / timeFrames, timeSums[4] / timeFrames,
-                timeSums[5] / timeFrames, timeSums[6] / timeFrames);
+        /*
+            One write : stdout is unbuffered (see Frontend/app/windows/main.cpp),
+            and fprintf() on an unbuffered stream of the CRT of Windows writes
+            each character apart, a system call each (4 ms for this line, more
+            when the disk is busy), which delayed the next frame
+        */
+        char line[256];
+        int len = snprintf(line, sizeof(line),
+                           "[frame] %d frames, ms : wait %.2f js %.2f layout %.2f layerize %.2f composition %.2f "
+                           "draw %.2f flush %.2f events %.2f\n",
+                           timeFrames, timeSums[7] / timeFrames, timeSums[0] / timeFrames, timeSums[1] / timeFrames,
+                           timeSums[2] / timeFrames, timeSums[3] / timeFrames, timeSums[4] / timeFrames,
+                           timeSums[5] / timeFrames, timeSums[6] / timeFrames);
+        if (len > 0) {
+            fwrite(line, 1, std::min(static_cast<size_t>(len), sizeof(line) - 1), stdout);
+        }
         fflush(stdout);
         memset(timeSums, 0, sizeof(timeSums));
         timeFrames = 0;
