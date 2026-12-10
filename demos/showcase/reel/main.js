@@ -44,9 +44,15 @@
             [4200, () => { window.simulateMouse("move", bar(25), y - 22); window.simulateMouse("down", bar(25), y - 22, 0); window.simulateMouse("up", bar(25), y - 22, 0); },
                 () => "click on the name of chapter III (starts at 22): t = " + S.t.toFixed(2)],
             [4800, () => { window.simulateMouse("move", 800, 300); window.simulateMouse("down", 800, 300, 0); window.simulateMouse("up", 800, 300, 0); }, () => "click on the stage, playing: " + S.playing + " at " + S.t.toFixed(2)],
-            [5600, () => {}, () => "still at " + S.t.toFixed(2) + ", transport " + S.transport.show.toFixed(2)]
+            [5600, () => {}, () => "still at " + S.t.toFixed(2) + ", transport " + S.transport.show.toFixed(2)],
+            // The keys: the listener of the stage is called as a key of the system would call it
+            [5800, () => window.emit("keydown", { keyCode: 39 }), () => "right (next chapter: IV, 36): t = " + S.t.toFixed(2)],
+            [6000, () => window.emit("keydown", { keyCode: 38 }), () => "up (one second more): t = " + S.t.toFixed(2)],
+            [6200, () => window.emit("keydown", { keyCode: 37 }), () => "left (previous chapter): t = " + S.t.toFixed(2)],
+            [6400, () => window.emit("keydown", { keyCode: 36 }), () => "home: t = " + S.t.toFixed(2)],
+            [6600, () => window.emit("keydown", { keyCode: 32 }), () => "space, playing: " + S.playing + " at " + S.t.toFixed(2)]
         ];
-        setTimeout(() => window.quit(), 6400);
+        setTimeout(() => window.quit(), 7400);
         for (const [at, act, say] of steps) setTimeout(() => { act(); setTimeout(() => S.log("selftest: " + say()), 150); }, at);
     };
 

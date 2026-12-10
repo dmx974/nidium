@@ -125,7 +125,8 @@
         const closing = seg(t, T.close[0], T.close[1]);
         return {
             t, cam, sun, sunCol, zenith, horizon, amb, bounce, night, el,
-            fogK: lerp(0.0009, 0.00042, high) * (1 - 0.5 * night),
+            // (thick at sunrise, seen from the street; the evening is seen from above, through much more air)
+            fogK: lerp(lerp(0.0009, 0.00042, high), 0.00034, smooth(t, 18, 24)) * (1 - 0.5 * night),
             exposure: key(t, [0, 2.6], [4, 1.8], [9, 1.0], [15, 0.72], [26, 0.78], [30, 1.0], [34, 1.1], [37.5, 0.74], [40.5, 0.85], [43, 1.15], [45, 1.25]),
             // What is sharp, and how much the rest is not
             focus: key(t, [0, M.len(M.sub(cam.eye, [FIRST[0], 2.5, FIRST[1]]))], [4.7, M.len(M.sub(cam.eye, [FIRST[0], 2.5, FIRST[1]]))], [6.5, 60], [14, 70], [16, M.len(M.sub(cam.eye, [0, 40, 0]))],
