@@ -212,8 +212,8 @@ class App {
         const m = this.engine.master;
         this.transport.setStats(
             Math.round(drawn / seconds) + " fps    " + (cpu / records.length).toFixed(2) + " ms per frame    " + a.instances + " rectangles",
-            !this.engine.ok ? "no audio output" : m.blocks == 0 ? "audio ready" :
-            "audio " + m.blockMs.toFixed(2) + " ms per block (" + (m.load * 100).toFixed(0) + "%)    "
+            !this.engine.ok ? "no audio output" :
+            "audio " + (this.engine.load * 100).toFixed(1) + "%  peak " + (this.engine.loadPeak * 100).toFixed(1) + "%    "
             + (m.momentary > -99 ? m.momentary.toFixed(1) : "-inf") + " LUFS");
         // Once more, to show what was measured when everything stops
         if (busy) setTimeout(() => this.requestFrame(), 260);
@@ -340,15 +340,25 @@ async function selftest(app) {
     // {{{ The sound, by numbers: the engine runs in a silent window as in any other
     const measure = (from, to) => new Promise((done) => engine.measure(from, to, done));
     // What a track alone must give between two positions: the sum of the squares of each side
-    const expected = (track, from, to) => {
+    const F = Math.round(engine.fade * sr);
+    // The samples a track gives before its fader: a clip cut in its sound fades at that end
+    const samplesOf = (track, from, to) => {
         const buf = new Float32Array(to - from);
         for (const c of track.clips) {
             if (!c.source || c.muted || c.end <= from || c.start >= to) continue;
+            const cutEnd = c.offset + c.length < c.source.data.length;
             for (let p = Math.max(c.start, from), e = Math.min(c.end, to); p < e; p++) {
                 const at = c.offset + (p - c.start);
-                if (at < c.source.data.length) buf[p - from] += c.source.data[at] * c.gain;
+                let g = c.gain;
+                if (c.offset > 0 && p < c.start + F) g *= (p - c.start) / F;
+                if (cutEnd && p > c.end - F) g *= (c.end - p) / F;
+                if (at < c.source.data.length) buf[p - from] += c.source.data[at] * g;
             }
         }
+        return buf;
+    };
+    const expected = (track, from, to) => {
+        const buf = samplesOf(track, from, to);
         const angle = (track.pan + 1) * Math.PI / 4;
         const gl = track.gain * Math.cos(angle) * engine.masterGain, gr = track.gain * Math.sin(angle) * engine.masterGain;
         let left = 0, right = 0;
@@ -407,8 +417,9 @@ async function selftest(app) {
         check(sounding.size >= 12, sounding.size + " tracks have a level at bar " + (app.pos / bar + 1).toFixed(1));
         check(Math.max(m.peakL, m.peakR) < 1 && m.momentary > -40 && m.momentary < -5, "master: " + m.momentary.toFixed(1) + " LUFS momentary, "
             + m.shortTerm.toFixed(1) + " short term, " + m.integrated.toFixed(1) + " integrated");
-        check(m.load < 0.5, "the audio thread needs " + m.blockMs.toFixed(3) + " ms per block of " + (512000 / sr).toFixed(1) + " ms ("
-            + (m.load * 100).toFixed(1) + "%), " + (engine.dsp.underruns - underruns) + " gaps");
+        check(typeof engine.dsp.cpuLoad == "number" && engine.load > 0 && engine.loadPeak < 0.5, "the graph takes " + (engine.load * 100).toFixed(2)
+            + "% of the time of a block of " + engine.dsp.bufferSize + " samples (" + (engine.dsp.bufferSize / sr * 1000).toFixed(1) + " ms), "
+            + (engine.loadPeak * 100).toFixed(2) + "% at its peak, " + (engine.dsp.underruns - underruns) + " gaps");
 
         // A loop of half a bar
         const loop = project.loop, saved = { start: loop.start, end: loop.end, on: loop.on };
@@ -426,6 +437,138 @@ async function selftest(app) {
         const reports = engine.reports;
         await sleep(400);
         check(engine.reports == reports, "stopped, the engine says nothing more (" + (engine.reports - reports) + " reports)");
+    }
+    // }}}
+
+    // {{{ No click: the output, sample by sample, around a stop, a jump of the loop, a mute
+    const capture = (seconds) => new Promise((done) => engine.capture(Math.round(seconds * sr), done));
+    /*
+        The biggest step from a sample to the next around the marks of a capture (from a fade
+        before to two fades after), against what a fade allows: the biggest step of the rest of the
+        capture, which is the music, and what a gain going from 1 to 0 in a fade adds to it, the
+        peak over the length of the fade. A cut is a step of about the level of the music.
+    */
+    const steps = (cap, kinds) => {
+        const n = cap.left.length, near = new Uint8Array(n);
+        let marks = 0;
+        for (let m = 0; m < cap.marks.length; m += 2) {
+            if (kinds.indexOf(cap.marks[m + 1]) == -1) continue;
+            marks++;
+            for (let i = Math.max(1, cap.marks[m] - F - 8), e = Math.min(n, cap.marks[m] + 2 * F + 8); i < e; i++) near[i] = 1;
+        }
+        let at = 0, music = 0, peak = 0;
+        for (let i = 1; i < n; i++) {
+            const d = Math.max(Math.abs(cap.left[i] - cap.left[i - 1]), Math.abs(cap.right[i] - cap.right[i - 1]));
+            if (near[i]) at = Math.max(at, d); else music = Math.max(music, d);
+            peak = Math.max(peak, Math.abs(cap.left[i]), Math.abs(cap.right[i]));
+        }
+        return { at, music, peak, marks, ratio: at / (music + 1.1 * peak / F) };
+    };
+    const markOf = (cap, kind) => {
+        for (let m = 0; m < cap.marks.length; m += 2) {
+            if (cap.marks[m + 1] == kind) return cap.marks[m];
+        }
+        return -1;
+    };
+    const silentFrom = (cap, index) => {
+        for (let i = index; i < cap.left.length; i++) {
+            if (cap.left[i] !== 0 || cap.right[i] !== 0) return false;
+        }
+        return true;
+    };
+
+    async function clickChecks() {
+        if (!engine.ok) return;
+
+        /*
+            A low and loud track alone: its steps are small, so a cut is seen at once. The song is
+            stopped on a given sample, where the track is far from zero.
+        */
+        const from = 65 * bar;
+        const track = project.tracks.filter((t) => t.kind == "audio").map((t) => {
+            const buf = samplesOf(t, from, from + bar);
+            let step = 0, peak = 0, where = 0;
+            for (let i = 1; i < buf.length; i++) {
+                step = Math.max(step, Math.abs(buf[i] - buf[i - 1]));
+                if (i > bar / 2 && Math.abs(buf[i]) > peak) { peak = Math.abs(buf[i]); where = i; }
+            }
+            return { track: t, score: peak / (step + 1e-9), where: from + where };
+        }).sort((x, y) => y.score - x.score)[0];
+        const quiet = async () => { await sleep(120); };
+
+        track.track.solo = true;
+        app.trackChanged(track.track);
+
+        const stopOnPeak = async (fade) => {
+            engine.setFade(fade);
+            const wait = capture(2.2);
+            // It starts in the middle of a clip, which is a jump too
+            app.locate(from + 1000);
+            app.command("play");
+            engine.stopAt(track.where);
+            const cap = await wait;
+            await quiet();
+            const s = steps(cap, [0, 1]), mark = markOf(cap, 0);
+            return { s, cap, mark };
+        };
+
+        let r = await stopOnPeak(engine.fade);
+        const last = Math.abs(r.cap.left[r.mark + F - 1]) / r.s.peak;
+        check(r.s.marks == 2 && r.s.ratio <= 1 && silentFrom(r.cap, r.mark + F) && last < 0.02,
+            "\"" + track.track.name + "\" started in a clip and stopped on a sample at " + (Math.abs(r.cap.left[r.mark]) / r.s.peak * 100).toFixed(0) + "% of its peak: "
+            + "the biggest step of the stop is " + r.s.at.toExponential(2) + ", " + r.s.ratio.toFixed(2) + " of what a fade of " + F
+            + " samples allows (the music steps by " + r.s.music.toExponential(2) + "), then silence");
+
+        // The same without the fade, to know that a click would be seen
+        r = await stopOnPeak(1 / sr);
+        check(r.s.ratio > 5, "without the fade, the same start and stop are a step of " + r.s.at.toExponential(2) + ", " + r.s.ratio.toFixed(0) + " times that: the test sees a click");
+        engine.setFade(engine.fade);
+
+        // The loop jumps from the peak back to the middle of a clip
+        const loop = project.loop, saved = { start: loop.start, end: loop.end, on: loop.on };
+        Object.assign(loop, { start: track.where - Math.round(0.21 * sr), end: track.where, on: true });
+        engine.setLoop(loop);
+        app.locate(loop.start);
+        app.command("play");
+        await sleep(100);
+        let cap = await capture(1);
+        let s = steps(cap, [1]);
+        check(s.marks >= 3 && s.ratio <= 1, "the loop jumps " + s.marks + " times in a second: the biggest step there is " + s.ratio.toFixed(2)
+            + " of what a fade allows");
+        Object.assign(loop, saved);
+        engine.setLoop(loop);
+
+        // Mute, and back; then a jump of the song while it plays
+        app.locate(from);
+        await sleep(200);
+        let wait = capture(0.8);
+        await sleep(150);
+        track.track.mute = true;
+        app.trackChanged(track.track);
+        await sleep(200);
+        track.track.mute = false;
+        app.trackChanged(track.track);
+        await sleep(150);
+        app.locate(from + bar / 3);
+        cap = await wait;
+        s = steps(cap, [0, 1, 2]);
+        check(s.marks == 4 && s.ratio <= 1, "mute, back, and a jump of the song while it plays (" + s.marks + " marks): " + s.ratio.toFixed(2)
+            + " of what a fade allows");
+
+        // Everything, stopped at any time
+        track.track.solo = false;
+        app.trackChanged(track.track);
+        app.locate(from);
+        await sleep(400);
+        wait = capture(0.8);
+        await sleep(450);
+        app.command("stop");
+        cap = await wait;
+        s = steps(cap, [0]);
+        const mark = markOf(cap, 0);
+        check(s.marks == 1 && s.ratio <= 1 && silentFrom(cap, mark + F), "the whole song stopped: a step of " + s.at.toExponential(2) + " at most, "
+            + s.ratio.toFixed(2) + " of what a fade allows (the music steps by " + s.music.toExponential(2) + "), then silence");
+        await quiet();
     }
     // }}}
 
@@ -537,6 +680,7 @@ async function selftest(app) {
     }
 
     await audioChecks();
+    await clickChecks();
     await mouseChecks();
 
     app.driver = (now, dt) => {

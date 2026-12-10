@@ -32,7 +32,7 @@ function core() {
         mono: new Float32Array(16384), blocks: 0, reportEvery: 2,
         peakL: 0, peakR: 0, measure: null, capture: null, quiet: 0, done: 0,
         // Fades, in samples: the length of all of them, where the last jump landed, the fade out before a stop or a jump
-        fade: 192, jump: -1, fading: false, fadeLeft: 0, pending: -1, stopAt: -1,
+        fade: 192, jump: -1, fading: false, fadeLeft: 0, pending: -1, stopAt: -1, serial: 0,
     };
 
     // {{{ Loudness (ITU-R BS.1770): two filters, then the mean square of 400 ms and 3 s windows
@@ -459,7 +459,7 @@ function core() {
             }
             node.send({
                 pos: S.pos, playing: S.playing, peaks, peakL: S.peakL, peakR: S.peakR,
-                momentary: L.momentary, shortTerm: L.shortTerm, integrated: L.integrated, blocks: S.blocks,
+                momentary: L.momentary, shortTerm: L.shortTerm, integrated: L.integrated, blocks: S.blocks, serial: S.serial,
             });
             S.peakL = S.peakR = 0;
         }
@@ -505,12 +505,13 @@ function core() {
             case "play":
                 loudnessReset();
                 S.stopAt = -1;
+                S.serial = value.serial;
                 if (S.playing) {
-                    S.pending = clamp(value);
+                    S.pending = clamp(value.pos);
                     fadeOut();
                 } else {
                     S.playing = true;
-                    jumpTo(clamp(value));
+                    jumpTo(clamp(value.pos));
                 }
                 break;
             case "stop":
@@ -586,6 +587,7 @@ class Engine {
         this.latency = 0;
         this.measures = new Map();
         this.asked = 0;
+        this.serial = 0;
         this.onreport = null;
         this.error = null;
 
@@ -665,7 +667,8 @@ class Engine {
         this.base = pos;
         // What is computed now is heard a latency later
         this.baseAt = performance.now() + this.latency / this.project.sampleRate * 1000;
-        this.send("play", pos);
+        // The reports say which play they are about: one of the stop before isn't the end of this one
+        this.send("play", { pos, serial: ++this.serial });
     }
 
     stop() {
@@ -739,7 +742,7 @@ class Engine {
                 this.base = expected + error * 0.04;
                 this.baseAt = now;
             }
-            if (!data.playing) {
+            if (!data.playing && data.serial == this.serial) {
                 // The end of the song
                 this.playing = false;
                 this.base = data.pos;
