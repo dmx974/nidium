@@ -44,6 +44,10 @@ $files = Get-ChildItem -Path (Join-Path $root 'demos') -Recurse -Filter '*.nml' 
     Where-Object { -not $_.Name.StartsWith('_') -and $_.Name -ne 'test.nml' } |
     Sort-Object FullName
 
+# NIDIUM_BACKGROUND=1: each window is shown behind the windows of the user and never takes focus
+# (inherited by the processes started below). Set it in this process only.
+$env:NIDIUM_BACKGROUND = "1"
+
 $results = @()
 $index = 0
 
