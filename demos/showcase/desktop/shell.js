@@ -6,6 +6,8 @@
  */
 "use strict";
 
+const Elements = require("Elements");
+
 const Shell = {
     apps: {},          // id -> { id, name, icon, colors: [a, b], width, height, create(win) }
     windows: [],       // open windows, from the back to the front
@@ -652,14 +654,16 @@ function selfTest() {
         const w = Shell.windows.find((w) => w.app.id == "notes"), r = w.rect;
         const x0 = r.x + r.w / 2, y0 = r.y + 18;
         M("move", x0, y0); M("down", x0, y0);
-        for (let i = 1; i <= 10; i++) at(2600 + i * 50, () => M("move", x0 - i * (x0 - 2) / 10, y0 + i * 20));
-        at(3200, () => M("up", 2, y0 + 200));
+        for (let i = 1; i <= 10; i++) at(i * 50, () => { M("move", x0 - i * (x0 - 2) / 10, y0 + i * 20); if (i == 5) log("mid " + JSON.stringify(w.rect)); });
+        at(600, () => { log("before up " + JSON.stringify(w.rect)); M("up", 2, y0 + 200); });
+        at(1100, () => log("after snap " + JSON.stringify(w.rect)));
     });
     // 3. Launch the calculator from the dock (bounce)
     at(4000, () => { log("launch calculator"); const [x, y] = icon("calculator"); M("move", x, y); M("click", x, y); });
     // 4. The control center
     at(5200, () => { log("control center"); M("move", Shell.W - 100, 15); M("click", Shell.W - 100, 15); });
-    at(6600, () => { M("move", 700, 500); M("click", 700, 500); });
+    at(6600, () => { log("control center open: " + (s_CC && s_CC.isOpen)); M("move", 1300, 600); M("click", 1300, 600); });
+    at(6900, () => { log("control center open after a click outside: " + (s_CC && s_CC.isOpen)); });
     // 5. The launcher
     at(7000, () => { log("launcher"); Shell.launcher = openLauncher(); Shell.launcher.type("ca"); });
     at(8400, () => { Shell.launcher.close(); });
@@ -672,5 +676,7 @@ function selfTest() {
         M("move", r.x + 40, r.y + 19); M("down", r.x + 40, r.y + 19); M("up", r.x + 40, r.y + 19);
     });
     at(10500, () => { log("frames " + JSON.stringify(document.getFrameStats ? document.getFrameStats() : {})); });
-    at(16000, () => { log("idle frames " + JSON.stringify(document.getFrameStats ? document.getFrameStats() : {})); });
+    // The wallpaper stops 20 s after the last input (8.7 s): nothing should run after 29 s
+    at(31000, () => { log("at 31 s " + JSON.stringify(document.getFrameStats())); });
+    at(36000, () => { log("at 36 s " + JSON.stringify(document.getFrameStats())); });
 }

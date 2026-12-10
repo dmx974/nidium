@@ -10,11 +10,11 @@
     </assets>
     <nss>
         page: { flexDirection: "row", backgroundColor: "#09090b" },
-        main: { flexGrow: 1, flexDirection: "column" },
+        main: { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "column" },
         top: { height: 64, flexShrink: 0, flexDirection: "row", alignItems: "center", paddingLeft: 24, paddingRight: 24, columnGap: 16 },
         grow: { flexGrow: 1 },
         w320: { width: 320 },
-        body: { flexGrow: 1 },
+        body: { flexGrow: 1, flexShrink: 1, flexBasis: 0 },
         stats: { flexDirection: "row", columnGap: 16, alignSelf: "stretch", flexShrink: 0 },
         statCell: { flexGrow: 1, flexBasis: 0 },
         row: { flexDirection: "row", columnGap: 16, alignSelf: "stretch", flexShrink: 0, alignItems: "flex-start" },
@@ -41,7 +41,7 @@
                     <ui-input id="search" class="w320" icon="ion-search" placeholder="Search orders, customers" clearable="true"></ui-input>
                     <ui-avatar name="Ada Quill" size="36" status="online"></ui-avatar>
                 </section>
-                <ui-scroll-area class="body">
+                <ui-scroll-area id="scroller" class="body">
                     <ui-stack gap="16" padding="24">
                         <section class="stats">
                             <ui-pulse-stat id="s0" class="statCell"><ui-chart id="sp0" type="sparkline"></ui-chart></ui-pulse-stat>

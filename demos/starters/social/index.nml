@@ -88,8 +88,7 @@
             const elements = new Map();
             const makePost = (post) => { const el = UI.create("chirp-post", { pid: post.id }); elements.set(post.id, el); return el; };
             for (const post of store.posts) viewport.add(makePost(post));
-            /* A post at the top: every post is added again in order (insertBefore() puts the layout node last) */
-            const renderFeed = () => { for (const post of store.posts) viewport.add(elements.get(post.id) || makePost(post)); };
+
 
             /* Compose */
             const draft = ref("");
@@ -101,7 +100,7 @@
                 const text = draft.value.trim();
                 if (!text) return;
                 chirpAdd(text);
-                renderFeed();
+                viewport.insertBefore(makePost(store.posts[0]), viewport.getChildren()[0]);
                 textarea.value = "";
                 draft.value = "";
             });

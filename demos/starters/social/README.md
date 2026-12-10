@@ -26,6 +26,6 @@ A press on a like changes `store.posts[i].liked/likes`; the post of that id repa
 ## Notes
 
 - The feed is built in the `ready` event of `window`, as the framework requires for canvases created by scripts.
-- A post added at the top re-adds every post in order (`renderFeed()`): `insertBefore()` of the engine puts the Yoga node last (`CanvasHandler::insertBefore()` passes `m_nChildren` as index), so the order of the layout would be wrong.
+- A post added at the top uses `insertBefore()` on the viewport of the scroll area.
 - Posts are one canvas each with no surface (recorded and drawn by the window), so 50 posts are cheap. For thousands, use `<ui-virtual-list>`.
 - Mouse tests: `window.simulateMouse("click", x, y)`, with `UI.bounds(post)` for the coordinates.

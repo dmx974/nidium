@@ -3,7 +3,7 @@
     test.nml loads the app and this file. Prints "[loop] PASS/FAIL ..." lines.
     LOOP_TEST_STOP : the step after which it stops (to take a screenshot there).
 */
-const LOOP_TEST_STOP = globalThis.LOOP_TEST_STOP || "caption";
+const LOOP_TEST_STOP = globalThis.LOOP_TEST_STOP || "end";
 
 window.addEventListener("ready", () => {
     const M = (...a) => window.simulateMouse(...a);
@@ -41,7 +41,7 @@ window.addEventListener("ready", () => {
         [500, () => check("a click plays again", store.paused === false, store.paused)],
         /* Double click : like and a heart */
         [0,   () => { memo.likesBefore = clip().likes; M("dblclick", 180, 380); }],
-        [120, () => check("double click likes with a heart burst", clip().liked && ui().fx.hearts.length > 0, clip().liked)],
+        [60, () => check("double click likes with a heart burst", clip().liked && ui().fx.hearts.length > 0, clip().liked)],
         ["heart"],
         [600, () => M("click", ...center(ui().like))],
         [300, () => check("the heart of the rail unlikes", !clip().liked, clip().liked)],
@@ -49,9 +49,9 @@ window.addEventListener("ready", () => {
         [0,   () => { const b = UI.bounds(ui().author); M("click", b.left + 54 + UI.measureText("@" + clip().handle, { fontSize: 15, fontFamily: "Segoe UI Semibold" }) + 30, b.top + 22); }],
         [300, () => check("the Follow pill follows", store.following[clip().handle] === true, store.following[clip().handle])],
         /* Caption : more */
-        [0,   () => { loopGo(4); }],
+        [0,   () => { loopGo(3); }   /* a caption of more than two lines */],
         [900, () => M("click", ...center(ui().caption))],
-        [300, () => check("a click on the caption expands it", ui().caption.expanded, ui().caption.expanded + " lines=" + ui().caption.lines().length + " idx=" + store.index + " " + JSON.stringify(UI.bounds(ui().caption)) + " " + ui().caption.caption)],
+        [300, () => check("a click on the caption expands it", ui().caption.expanded, ui().caption.expanded)],
         ["caption"],
         /* Progress : seek */
         [400, () => { const b = UI.bounds(ui().progress); M("click", b.left + b.width * 0.75, b.top + 10); }],
@@ -70,6 +70,12 @@ window.addEventListener("ready", () => {
         [300, () => check("a click on the heart of a comment likes it", clip().comments[0].liked, clip().comments[0].liked)],
         ["end"]
     ];
+
+    /* "drag" : stops in the middle of a drag, two clips on screen */
+    if (LOOP_TEST_STOP == "drag") {
+        steps.splice(1, steps.length, [0, () => M("down", 210, 700)], [30, () => M("move", 210, 600)],
+                     [30, () => M("move", 210, 380)], ["drag"]);
+    }
 
     let i = 0;
     const next = () => {

@@ -1,0 +1,257 @@
+<application>
+    <meta>
+        <title>Tempo</title>
+        <viewport>1400x860</viewport>
+        <resizable>true</resizable>
+    </meta>
+    <assets>
+        <script src="tempo.js"></script>
+    </assets>
+    <nss>
+        app: { flexDirection: "column", backgroundColor: "#09090b" },
+        body: { flexDirection: "row", flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        brand: { color: "#fafafa", fontSize: 22, fontFamily: "Roboto Medium", height: 30, lineHeight: 30, marginLeft: 20, marginTop: 18, marginBottom: 8 },
+        side: { flexDirection: "column", width: 240, backgroundColor: "#0c0c0e", flexShrink: 0 },
+        center: { flexDirection: "column", flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        grow: { flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        hero: { flexDirection: "row", height: 260, paddingLeft: 24, paddingRight: 24, paddingBottom: 24, alignItems: "flex-end", gap: 24, flexShrink: 0 },
+        herotext: { flexDirection: "column", gap: 6, flexShrink: 1 },
+        tag: { color: "#d4d4d8", fontSize: 12, height: 16, lineHeight: 16, width: 200 },
+        htitle: { color: "#ffffff", fontSize: 52, fontFamily: "Roboto Medium", height: 64, lineHeight: 64, width: 600 },
+        hmeta: { color: "#d4d4d8", fontSize: 14, height: 20, lineHeight: 20, width: 600 },
+        actions: { flexDirection: "row", height: 76, alignItems: "center", gap: 12, paddingLeft: 24, flexShrink: 0 },
+        right: { flexDirection: "column", width: 340, backgroundColor: "#111113", paddingLeft: 20, paddingRight: 20, paddingTop: 20, paddingBottom: 12, gap: 12, flexShrink: 0 },
+        rhead: { color: "#a1a1aa", fontSize: 12, height: 16, lineHeight: 16, width: 200 },
+        ntitle: { color: "#fafafa", fontSize: 20, fontFamily: "Roboto Medium", height: 28, lineHeight: 28, width: 300, marginTop: 6 },
+        nartist: { color: "#a1a1aa", fontSize: 14, height: 20, lineHeight: 20, width: 300 },
+        bar: { flexDirection: "row", height: 88, backgroundColor: "#111113", alignItems: "center", paddingLeft: 16, paddingRight: 16, flexShrink: 0 },
+        bleft: { flexDirection: "row", width: 320, alignItems: "center", gap: 12, flexShrink: 0 },
+        btext: { flexDirection: "column", gap: 2, width: 170 },
+        btitle: { color: "#fafafa", fontSize: 14, height: 20, lineHeight: 20, width: 170 },
+        bartist: { color: "#a1a1aa", fontSize: 12, height: 16, lineHeight: 16, width: 170 },
+        bcenter: { flexDirection: "column", flexGrow: 1, flexShrink: 1, flexBasis: 0, alignItems: "center", gap: 4 },
+        ctrl: { flexDirection: "row", alignItems: "center", gap: 8, height: 44 },
+        seekrow: { flexDirection: "row", alignItems: "center", gap: 8, height: 26 },
+        time: { color: "#a1a1aa", fontSize: 12, width: 40, height: 18, lineHeight: 18 },
+        bright: { flexDirection: "row", width: 220, alignItems: "center", gap: 8, flexShrink: 0, justifyContent: "flex-end" }
+    </nss>
+    <layout>
+        <view class="app">
+            <section class="body">
+                <section class="side">
+                    <span class="brand">Tempo</span>
+                    <ui-sidebar id="side">
+                        <ui-sidebar-item icon="ion-home" label="Home"></ui-sidebar-item>
+                        <ui-sidebar-item icon="ion-search" label="Search"></ui-sidebar-item>
+                        <ui-sidebar-item icon="ion-ios-albums" label="Your Library"></ui-sidebar-item>
+                        <ui-sidebar-group label="Playlists"></ui-sidebar-group>
+                        <ui-sidebar-item icon="ion-ios-musical-notes" label="Daily Mix" active="true"></ui-sidebar-item>
+                        <ui-sidebar-item icon="ion-ios-musical-notes" label="Late Night Drive"></ui-sidebar-item>
+                        <ui-sidebar-item icon="ion-ios-musical-notes" label="Focus Flow"></ui-sidebar-item>
+                        <ui-sidebar-item icon="ion-ios-musical-notes" label="Sunday Morning"></ui-sidebar-item>
+                        <ui-sidebar-item icon="ion-ios-musical-notes" label="Workout Energy"></ui-sidebar-item>
+                        <ui-sidebar-item icon="ion-heart" label="Liked Songs"></ui-sidebar-item>
+                    </ui-sidebar>
+                </section>
+                <section class="center">
+                    <ui-scroll-area id="plist" class="grow">
+                        <section id="hero" class="hero">
+                            <ui-cover id="hcover" size="200" round="10"></ui-cover>
+                            <section class="herotext">
+                                <span class="tag">PLAYLIST</span>
+                                <span id="htitle" class="htitle"></span>
+                                <span id="hmeta" class="hmeta"></span>
+                            </section>
+                        </section>
+                        <section class="actions">
+                            <ui-button id="playall" size="lg" icon="ion-play">Play</ui-button>
+                            <ui-button id="shuf" size="lg" variant="outline" icon="ion-shuffle">Shuffle</ui-button>
+                        </section>
+                        <ui-track-head></ui-track-head>
+                        <section id="rows"></section>
+                    </ui-scroll-area>
+                </section>
+                <section id="right" class="right">
+                    <span class="rhead">NOW PLAYING</span>
+                    <ui-cover id="ncover" size="300" round="14"></ui-cover>
+                    <span id="ntitle" class="ntitle"></span>
+                    <span id="nartist" class="nartist"></span>
+                    <ui-spectrum id="spec"></ui-spectrum>
+                    <ui-lyrics id="lyr"></ui-lyrics>
+                </section>
+            </section>
+            <section class="bar">
+                <section class="bleft">
+                    <ui-cover id="bcover" size="56" round="6"></ui-cover>
+                    <section class="btext">
+                        <span id="btitle" class="btitle"></span>
+                        <span id="bartist" class="bartist"></span>
+                    </section>
+                    <ui-toggle id="like" icon="ion-heart"></ui-toggle>
+                </section>
+                <section class="bcenter">
+                    <section class="ctrl">
+                        <ui-toggle id="bshuf" icon="ion-shuffle"></ui-toggle>
+                        <ui-button id="prev" variant="ghost" size="icon" icon="ion-skip-backward"></ui-button>
+                        <ui-button id="play" size="icon" icon="ion-play"></ui-button>
+                        <ui-button id="next" variant="ghost" size="icon" icon="ion-skip-forward"></ui-button>
+                        <ui-toggle id="rep" icon="ion-loop"></ui-toggle>
+                    </section>
+                    <section class="seekrow">
+                        <span id="tcur" class="time">0:00</span>
+                        <ui-slider id="seek" min="0" max="1000" value="0" track-width="460"></ui-slider>
+                        <span id="tdur" class="time">0:00</span>
+                    </section>
+                </section>
+                <section class="bright">
+                    <ui-button id="mute" variant="ghost" size="icon" icon="ion-volume-high"></ui-button>
+                    <ui-slider id="vol" min="0" max="100" value="70" track-width="110"></ui-slider>
+                </section>
+            </section>
+        </view>
+    </layout>
+    <script>
+        const byId = (id) => document.getElementById(id);
+        const side = byId("side"), plist = byId("plist"), seek = byId("seek");
+
+        /* The 14 rows of the table */
+        const rowEls = [];
+        for (let i = 0; i < 14; i++) { const r = new UI.TrackRow({}); rowEls.push(r); byId("rows").add(r); }
+
+        function openPlaylist(id) {
+            store.playlist = id;
+            const p = PLAYLISTS[id];
+            byId("hero").style.backgroundColor = hsl(p.hue, 45, 24);
+            byId("hcover").setTrack(TRACKS[p.tracks[0]]);
+            byId("htitle").textContent = p.name;
+            const total = p.tracks.reduce((s, t) => s + TRACKS[t].duration, 0);
+            byId("hmeta").textContent = p.desc + "  \u00b7  " + p.tracks.length + " songs, " + Math.round(total / 60) + " min";
+            rowEls.forEach((r, i) => r.setTrack(TRACKS[p.tracks[i]], i));
+            plist.scroller.content = 260 + 76 + 36 + 14 * 56 + 24;
+            plist.scrollTo(0, false);
+        }
+
+        /* Playback: no audio yet, a clock that only runs while playing */
+        function updateNow() {
+            const tr = currentTrack();
+            byId("play").icon = store.playing ? "ion-pause" : "ion-play";
+            if (tr) {
+                byId("ncover").setTrack(tr); byId("bcover").setTrack(tr);
+                byId("ntitle").textContent = tr.title; byId("nartist").textContent = tr.artist;
+                byId("btitle").textContent = tr.title; byId("bartist").textContent = tr.artist;
+                byId("tdur").textContent = fmtTime(tr.duration);
+                byId("like").active = !!store.liked[tr.id];
+            }
+            byId("lyr").requestPaint(); byId("spec").requestPaint();
+            UI.refreshRows();
+        }
+
+        function updatePosition() {
+            const tr = currentTrack();
+            if (!tr) return;
+            byId("tcur").textContent = fmtTime(store.position);
+            seek.value = Math.round(store.position / tr.duration * 1000);
+        }
+
+        let last = 0, lastLine = -1;
+        function tick() {
+            if (!store.playing) return;
+            const now = Date.now();
+            store.position += (now - last) / 1000;
+            last = now;
+            const tr = currentTrack();
+            if (store.position >= tr.duration) { advance(true); return; }
+            updatePosition();
+            const li = byId("lyr").index();
+            if (li != lastLine) { lastLine = li; byId("lyr").requestPaint(); }
+            requestAnimationFrame(tick);
+        }
+
+        function setPlaying(on) {
+            store.playing = on;
+            if (on) { last = Date.now(); requestAnimationFrame(tick); }
+            updateNow();
+        }
+
+        window.playTrack = function(id, fromList) {
+            if (fromList || store.queue.indexOf(id) < 0) store.queue = PLAYLISTS[store.playlist].tracks.slice();
+            store.current = id;
+            store.selected = id;
+            store.position = 0;
+            lastLine = -1;
+            updatePosition();
+            setPlaying(true);
+        };
+
+        function advance(auto) {
+            const q = store.queue, i = q.indexOf(store.current);
+            if (auto && store.repeat == "one") { store.position = 0; setPlaying(true); return; }
+            let n;
+            if (store.shuffle && q.length > 1) {
+                do { n = q[Math.floor(Math.random() * q.length)]; } while (n == store.current);
+            } else if (i + 1 < q.length) {
+                n = q[i + 1];
+            } else if (store.repeat == "all" || !auto) {
+                n = q[0];
+            } else {
+                store.position = 0; updatePosition(); setPlaying(false); return;
+            }
+            window.playTrack(n, false);
+        }
+
+        function previous() {
+            const q = store.queue, i = q.indexOf(store.current);
+            if (store.position > 3 || i <= 0) { store.position = 0; updatePosition(); return; }
+            window.playTrack(q[i - 1], false);
+        }
+
+        function togglePlay() {
+            if (store.current < 0) { window.playTrack(PLAYLISTS[store.playlist].tracks[0], true); return; }
+            setPlaying(!store.playing);
+        }
+        window.togglePlay = togglePlay;
+
+        byId("play").on("press", togglePlay);
+        byId("next").on("press", () => advance(false));
+        byId("prev").on("press", previous);
+        byId("playall").on("press", () => window.playTrack(PLAYLISTS[store.playlist].tracks[0], true));
+        byId("shuf").on("press", () => { store.shuffle = true; byId("bshuf").active = true; const t = PLAYLISTS[store.playlist].tracks; window.playTrack(t[Math.floor(Math.random() * t.length)], true); });
+        byId("bshuf").on("input", (e) => { store.shuffle = e.active; });
+        byId("rep").on("input", (e) => { store.repeat = e.active ? "all" : "off"; });
+        byId("like").on("input", (e) => { const tr = currentTrack(); if (tr) { store.liked[tr.id] = e.active; UI.refreshRows(); } });
+        seek.on("input", (e) => {
+            const tr = currentTrack();
+            if (!tr) return;
+            store.position = e.value / 1000 * tr.duration;
+            byId("tcur").textContent = fmtTime(store.position);
+            byId("lyr").requestPaint();
+        });
+        byId("vol").on("input", (e) => { store.volume = e.value; byId("mute").icon = e.value ? "ion-volume-high" : "ion-volume-low"; });
+        byId("mute").on("press", () => { byId("vol").value = store.volume ? 0 : 70; store.volume = byId("vol").value; byId("mute").icon = store.volume ? "ion-volume-high" : "ion-volume-low"; });
+
+        side.on("select", (e) => {
+            const i = PLAYLISTS.findIndex((p) => p.name == e.label);
+            if (i >= 0) openPlaylist(i);
+        });
+
+        /* Space toggles play (unless a button has the focus: it handles space itself) */
+        window.handleKey = function(e) {
+            const f = UI.focused();
+            if (e.keyCode == 32 && !(f && (f instanceof UI.Button || f instanceof UI.Toggle))) togglePlay();
+        };
+        window.on("keydown", window.handleKey);
+
+        function relayout() {
+            const w = window.innerWidth;
+            const showRight = w >= 1100;
+            byId("right").style.display = showRight ? "flex" : "none";
+            const centerW = w - 320 - 220 - 32;
+            seek.trackWidth = Math.max(160, Math.min(560, centerW - 120));
+        }
+        byId("plist").on("resize", relayout);
+
+        openPlaylist(0);
+        relayout();
+        updateNow();
+    </script>
+</application>

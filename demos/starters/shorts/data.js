@@ -28,16 +28,21 @@ const store = reactive((() => {
         ["Kenji Watanabe", "kenji_loops"], ["Lou Bernard", "loubernard"], ["Sam Rivers", "samrivers"],
         ["Noor Haddad", "noor.glow"], ["Ivo Petrov", "ivo.dots"]
     ];
-    const captions = [
-        "Sixty lines of GLSL and a lot of patience. Every frame is computed live, nothing is a video.",
-        "Rainy day plasma. Turn the sound up and watch it breathe #shader #generative",
-        "I asked for one more ring and the tunnel never ended",
-        "Metaballs are just distances being friendly to each other",
-        "Northern lights from my desk. Made with five sines, one cosine palette and the wrong amount of coffee. The stars are a hash of the pixel grid, nothing more. #aurora #shader #loop",
-        "Cells dividing at the speed of a loop. Day 31 of making one loop a day",
-        "Kaleidoscope study, six folds. Which color should I try next?",
-        "This one took four hours and I still don't know why it works"
-    ];
+    /* Two captions per scene */
+    const captions = {
+        plasma: ["Rainy day plasma. Turn the sound up and watch it breathe #shader #generative",
+                 "Four sines added together and a cosine palette. That's the whole trick, I promise. Every frame is computed live on the GPU, nothing here is a video file. #plasma #glsl"],
+        tunnel: ["I asked for one more ring and the tunnel never ended",
+                 "One over the distance, plus time. Infinite tunnel in three lines #shader"],
+        metaballs: ["Metaballs are just distances being friendly to each other",
+                    "Seven blobs, one threshold, zero physics. They still look alive #generative"],
+        aurora: ["Northern lights from my desk. Made with five sines, one cosine palette and the wrong amount of coffee. The stars are a hash of the pixel grid, nothing more. #aurora #shader #loop",
+                 "Aurora study number two, slower and greener"],
+        cells: ["Cells dividing at the speed of a loop. Day 31 of making one loop a day",
+                "Voronoi, but make it stained glass #cells"],
+        kaleidoscope: ["Kaleidoscope study, six folds. Which color should I try next?",
+                       "This one took four hours and I still don't know why it works"]
+    };
     const music = [
         "Midnight Static - Neon Harbor", "original sound - {handle}", "Slow Orbit - The Quiet Satellites",
         "Glass Garden - Ivy & Wire", "Paper Moons - Lo Tide", "Hyperloop Lullaby - Kite Theory"
@@ -61,7 +66,7 @@ const store = reactive((() => {
         clips.push({
             id: i,
             name, handle,
-            caption: captions[i % captions.length],
+            caption: captions[LOOP_SCENES[i % LOOP_SCENES.length]][Math.floor(i / LOOP_SCENES.length) % 2],
             music: pick(music).replace("{handle}", handle),
             scene: LOOP_SCENES[i % LOOP_SCENES.length],
             hue: rnd(),

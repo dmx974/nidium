@@ -145,7 +145,7 @@
                 () => check("double click selects a word", email.selectedText == "hello", JSON.stringify(email.selectedText)),
                 () => { const b = UI.bounds(email); window.simulateMouse("click", b.left + 70, b.top + 18); },
                 () => check("triple click selects all", email.selectedText == email.value, JSON.stringify(email.selectedText)),
-                () => bio.emit("scroll", { relY: 60 }),  /* simulateMouse("wheel") crashes nidium, see the report */
+                () => window.simulateMouse("wheel", ...center(bio), 0, 60),
                 () => check("the wheel scrolls the text area", bio._scrollY > 0, bio._scrollY),
                 () => window.simulateMouse("click", ...center(country, -60)),
                 () => { country.onText("ja"); },

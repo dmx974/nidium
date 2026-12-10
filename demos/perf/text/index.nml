@@ -1,0 +1,74 @@
+<!-- Benchmark: 2 000 text labels, each one changing its text every frame. The fps is logged after 5 s. -->
+<application>
+    <meta>
+        <title>Perf: text</title>
+        <viewport>640x480</viewport>
+    </meta>
+
+    <nss>
+        page: { flexDirection: "column", alignItems: "center", gap: 8, paddingTop: 10, backgroundColor: "#0f172a" },
+        info: { width: 600, height: 20, lineHeight: 20, fontSize: 13, color: "#e2e8f0" },
+
+        field: { width: 600, height: 400, flexDirection: "row", flexWrap: "wrap", gap: 2, alignContent: "flex-start" },
+
+        /* One label: a fixed size, so changing its text repaints it without a new layout */
+        label: { width: 90, height: 16, lineHeight: 16, fontSize: 11, color: "#a5b4fc" }
+    </nss>
+
+    <layout>
+        <view class="page">
+            <span id="info" class="info">2000 labels</span>
+            <section id="field" class="field"></section>
+        </view>
+    </layout>
+
+    <script>
+        const E = require("Elements");
+        const COUNT = 2000;
+        const MEASURE_FROM = 1000;
+        const MEASURE_FOR = 5000;
+
+        const info = document.getElementById("info");
+        const field = document.getElementById("field");
+
+        const labels = [];
+        for (let i = 0; i < COUNT; i++) {
+            const label = E.Create("span", { class: "label" });
+            label.textContent = "label " + i;
+            field.add(label);
+            labels.push(label);
+        }
+
+        let start = null, frames = 0, measureStart = null, measureFrames = 0, lastShown = 0;
+
+        const frame = (now) => {
+            if (start === null) start = now;
+            const elapsed = now - start;
+            frames++;
+
+            /* Every label shows a new number each frame */
+            for (let i = 0; i < COUNT; i++) {
+                labels[i].textContent = "v" + ((i * 7 + frames) % 1000) + " #" + i;
+            }
+
+            if (measureStart === null && elapsed >= MEASURE_FROM) {
+                measureStart = now;
+                measureFrames = frames;
+            }
+            if (measureStart !== null && now - measureStart >= MEASURE_FOR) {
+                const fps = (frames - measureFrames) * 1000 / (now - measureStart);
+                console.log("text: " + COUNT + " labels, fps " + fps.toFixed(1) + " over " + (MEASURE_FOR / 1000) + " s");
+                info.textContent = COUNT + " labels   fps " + fps.toFixed(1) + " (done)";
+                return;
+            }
+            if (elapsed - lastShown >= 500) {
+                lastShown = elapsed;
+                if (measureStart !== null) {
+                    info.textContent = COUNT + " labels   fps " + ((frames - measureFrames) * 1000 / (now - measureStart)).toFixed(1);
+                }
+            }
+            requestAnimationFrame(frame);
+        };
+        requestAnimationFrame(frame);
+    </script>
+</application>

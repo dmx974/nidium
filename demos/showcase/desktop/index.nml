@@ -1,0 +1,13 @@
+<application>
+    <meta>
+        <title>nidium OS</title>
+        <viewport>1600x900</viewport>
+        <identifier>com.nidium.showcase.desktop</identifier>
+        <resizable>true</resizable>
+    </meta>
+    <assets>
+        <script src="shell.js"></script>
+        <script src="apps.js"></script>
+    </assets>
+    <layout></layout>
+</application>

@@ -80,7 +80,6 @@
             this.measure();
             this.load(this.data, true);
             this.on("mousemove", (e) => {
-                console.log('MM ' + this.type + ' target=' + (e.target && e.target.constructor && e.target.constructor.name) + ' same=' + (e.target === this) + ' lx=' + e.layerX + ' ly=' + e.layerY);
                 const i = this.hitIndex(e.layerX, e.layerY);
                 if (i !== this._hover) { this._hover = i; this.requestPaint(); }
                 this._mx = e.layerX; this._my = e.layerY;
@@ -218,17 +217,13 @@
         /* {{{ Painting */
         paint(ctx, w, h) {
             if (!this._to) return;
-            this._pc = (this._pc || 0) + 1;
-            let d;
-            try { d = this.displayed(); } catch (e) { console.log('CHART displayed ' + e + e.stack); return; }
+            const d = this.displayed();
             ctx.textBaseline = "middle";
-            try {
             switch (this.type) {
                 case "donut":     this.paintDonut(ctx, w, h, d); break;
                 case "sparkline": this.paintSparkline(ctx, w, h, d); break;
                 default:          this.paintCartesian(ctx, w, h, d);
             }
-            } catch (e) { console.log('CHART ' + e + ' ' + e.stack); }
         }
         /* A path through the points: horizontal bezier curves (no overshoot) or straight segments */
         trace(ctx, pts) {
@@ -282,7 +277,7 @@
             /* x labels, thinned out to fit */
             let widest = 0;
             for (let i = 0; i < n; i++) widest = Math.max(widest, UI.measureText(this.labelAt(i), small));
-            const every = Math.max(1, Math.ceil((widest + 12) / (type == "bar" ? slot : (n < 2 ? p.w : p.w / (n - 1)))));
+            const every = Math.max(1, Math.ceil((widest + 6) / (type == "bar" ? slot : (n < 2 ? p.w : p.w / (n - 1)))));
             for (let i = 0; i < n; i += every) {
                 const l = this.labelAt(i);
                 ctx.fillStyle = this._hover === i ? t.foreground : t.mutedForeground;
@@ -339,7 +334,6 @@
                 }
             }
             if (this._hover >= 0) {
-                console.log('TT ' + this.type + ' ' + this._hover + ' w=' + w + ' h=' + h + ' dim=' + JSON.stringify(this.getDimensions()));
                 const x = xOf(this._hover);
                 this.paintTooltip(ctx, w, h, x, p.y + 8, this.labelAt(this._hover),
                     this._to.series.map((s) => [s.color, s.name, s.values[this._hover]]));

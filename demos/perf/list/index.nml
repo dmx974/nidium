@@ -1,0 +1,71 @@
+<!-- Benchmark: a ui-virtual-list of 1 000 000 rows, scrolled every frame. The fps is logged after 5 s. -->
+<application>
+    <meta>
+        <title>Perf: list</title>
+        <viewport>640x480</viewport>
+    </meta>
+
+    <nss>
+        page: { flexDirection: "column", alignItems: "center", gap: 8, paddingTop: 10, backgroundColor: "#0f172a" },
+        info: { width: 600, height: 20, lineHeight: 20, fontSize: 13, color: "#e2e8f0" },
+        list: { width: 600, height: 400 }
+    </nss>
+
+    <layout>
+        <view class="page">
+            <span id="info" class="info">1 000 000 rows</span>
+            <ui-virtual-list id="list" class="list" count="1000000" row-height="40"></ui-virtual-list>
+        </view>
+    </layout>
+
+    <script>
+        const COUNT = 1000000;
+        const ROW_HEIGHT = 40;
+        const VIEW_HEIGHT = 400;
+        const MEASURE_FROM = 1000;
+        const MEASURE_FOR = 5000;
+        /* The scroll speed, in pixels per frame */
+        const SPEED = 6;
+
+        const info = document.getElementById("info");
+        const list = document.getElementById("list");
+
+        /* Only the rows in view are created: each one gets the text of its index */
+        list.renderRow = (index, row) => {
+            row.title = "Row " + index;
+            row.subtitle = "The rows in view are recycled while scrolling";
+        };
+
+        const maxY = COUNT * ROW_HEIGHT - VIEW_HEIGHT;
+        let start = null, frames = 0, measureStart = null, measureFrames = 0, lastShown = 0, y = 0;
+
+        const frame = (now) => {
+            if (start === null) start = now;
+            const elapsed = now - start;
+            frames++;
+
+            /* Scroll down, and start again at the top when the end is reached */
+            y = (y + SPEED) % maxY;
+            list.scrollTo(y, false);
+
+            if (measureStart === null && elapsed >= MEASURE_FROM) {
+                measureStart = now;
+                measureFrames = frames;
+            }
+            if (measureStart !== null && now - measureStart >= MEASURE_FOR) {
+                const fps = (frames - measureFrames) * 1000 / (now - measureStart);
+                console.log("list: " + COUNT + " rows, fps " + fps.toFixed(1) + " over " + (MEASURE_FOR / 1000) + " s");
+                info.textContent = COUNT + " rows   fps " + fps.toFixed(1) + " (done)";
+                return;
+            }
+            if (elapsed - lastShown >= 500) {
+                lastShown = elapsed;
+                if (measureStart !== null) {
+                    info.textContent = COUNT + " rows   fps " + ((frames - measureFrames) * 1000 / (now - measureStart)).toFixed(1);
+                }
+            }
+            requestAnimationFrame(frame);
+        };
+        requestAnimationFrame(frame);
+    </script>
+</application>
