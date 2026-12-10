@@ -42,6 +42,7 @@ class AudioSource;
 class AudioNode;
 class AudioNodeTarget;
 class NodeLink;
+class WasapiOutput;
 typedef void (*AudioMessageCallback)(void *custom);
 
 class Audio
@@ -121,7 +122,25 @@ public:
         keeps ready, and the latency of the system.
     */
     double getOutputLatency();
-    /* The gaps in the output since it was opened, see paOutputCallbackMethod() */
+    /*
+        What the output is : "wasapi" or "portaudio", the mode ("shared",
+        "shared-low-latency", "exclusive"), the period of the device and its
+        buffer (frames), the latency the driver reports, and the one measured
+        (written and not played yet), in seconds.
+    */
+    struct OutputInfo
+    {
+        const char *backend;
+        const char *mode;
+        int periodFrames;
+        int bufferFrames;
+        int queueFrames;
+        double streamLatency;
+        double measuredLatency;
+        uint32_t deviceGlitches;
+    };
+    OutputInfo getOutputInfo();
+    /* The gaps in the output since it was opened, see renderOutput() */
     uint32_t getUnderruns()
     {
         return m_Underruns;
@@ -196,6 +215,11 @@ private:
 
     PaStream *m_InputStream;
     PaStream *m_OutputStream;
+    /* The output of Windows, when PortAudio isn't used (see openOutput()) */
+    WasapiOutput *m_Wasapi = nullptr;
+    /* Gives the output |frames| frames from the queue (on the thread of the output) */
+    void renderOutput(float *out, unsigned long frames, bool systemUnderflow);
+    static void WasapiRender(void *user, float *out, int frames);
     float *m_rBufferOutData;
     float m_volume;
     pthread_t m_ThreadQueue;
@@ -213,7 +237,9 @@ private:
     void buildOrder();
     void visitNode(AudioNode *node);
     /* Samples (per channel) the queue thread keeps ready in m_rBufferOut */
-    unsigned int m_QueueFrames = 0;
+    std::atomic<unsigned int> m_QueueFrames{ 0 };
+    /* What m_rBufferOut can hold, in frames */
+    unsigned int m_RingFrames = 0;
     double m_OutputLatency     = 0;
     std::atomic<uint32_t> m_Underruns{ 0 };
     std::atomic<int64_t> m_SampleTime{ 0 };

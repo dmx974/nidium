@@ -579,8 +579,9 @@ The certificate of the tests server is self-signed, so its tests use this option
 ## Windows
 
 Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers and libraries of Visual Studio 2022
-(Build Tools). The `server` and `release` presets build (the frontend draws with OpenGL; audio through PortAudio on
-WASAPI, video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
+(Build Tools). The `server` and `release` presets build (the frontend draws with OpenGL; audio through WASAPI,
+`src/AV/WasapiOutput`: event driven, the low latency periods of IAudioClient3 under 512 samples, PortAudio
+as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
 - Results: 117 of the 121 server tests (the symbolic link ones, and `process.setOwner()`), all the C++ tests, and 183 of

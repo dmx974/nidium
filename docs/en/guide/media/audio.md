@@ -242,20 +242,37 @@ ready for the output, and the latency of the system. `dsp.latency` gives it in s
 the times the output had to play silence because the graph was late (a click): that happens when the nodes need
 more time than the duration of a buffer.
 
-On Windows the output is WASAPI in shared mode: it reads a period of its mixer (10 ms) at once, and has a latency
-of about 22 ms of its own. The graph keeps a period and a buffer ready. Measured at 48 kHz:
+On Windows the output is WASAPI, driven by the events of the device, and the thread of the graph has the
+"Pro Audio" priority of the system (MMCSS). Without a sample rate, `Audio.getContext()` takes the one of the mixer
+of the system (48 kHz usually): with it, and a `bufferSize` under 512, the period of the mixer is lowered to the
+block (Windows 10: 128 samples, 2.7 ms, instead of 10 ms). Another rate works too, converted by Windows, with the
+10 ms period. Measured at 48 kHz (`dsp.latency`: what the graph keeps ready, plus what the device was given and
+hasn't played yet, from its clock):
 
-| `bufferSize` | latency | time for the graph per buffer |
-|---|---|---|
-| 128 | 35 ms | 2.7 ms |
-| 256 | 37 ms | 5.3 ms |
-| 512 (default) | 43 ms | 10.7 ms |
-| 1024 | 53 ms | 21.3 ms |
+| `bufferSize` | period of the device | latency | time for the graph per buffer |
+|---|---|---|---|
+| 128 | 128 | 16 ms | 2.7 ms |
+| 256 | 256 | 32 ms | 5.3 ms |
+| 512 (default) | 480 | 51 ms | 10.7 ms |
+| 1024 | 480 | 62 ms | 21.3 ms |
 
-Below 256 the latency hardly changes, and the JS of the nodes runs every few milliseconds: with JS that does
-2 ms of work per buffer, 128 samples gave 60 gaps in 5 seconds, 256 none. 256 is the right size for an
-instrument played live, 512 or more for music that plays by itself. The sample rate doesn't have to be the one of
-the device: WASAPI converts.
+No gap in 20 s at 128 samples with a JS source, an equalizer, a compressor, a chorus, a reverb and an analyser while
+the main thread fills the heap, nor with a JS node that takes 2 ms of the 2.7 ms of each block. 128 is the size for
+an instrument played live, 512 or more for music that plays by itself.
+
+The period of the mixer is the same for every application: the first one that lowers it chooses it, and the
+others get that period (nidium too, when it's smaller than the default) or the default one. `dsp.output` tells what
+the output is:
+
+```javascript
+dsp.output; // { backend: "wasapi", mode: "shared-low-latency", period: 128, buffer: 280, queue: 256,
+            //   streamLatency: 0, measuredLatency: 0.0106, glitches: 0 }
+```
+
+`mode` is `"shared-low-latency"`, `"shared"` (the default period) or `"exclusive"`. `NIDIUM_AUDIO_EXCLUSIVE=1`
+asks for the exclusive mode: the device is for nidium alone (the other applications are silent meanwhile), with its
+smallest period (not tested yet: it would have silenced the machine of the tests). `NIDIUM_AUDIO_PORTAUDIO=1` uses PortAudio instead, as the other systems do (its latency is about
+35 ms at any size).
 
 The demo `demos/basics/audio-graph` is a synthesizer, a filter and an analyser written as custom nodes, with the
 spectrum drawn live.

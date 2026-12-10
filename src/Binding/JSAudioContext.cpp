@@ -399,6 +399,44 @@ bool JSAudioContext::JSGetter_underruns(JSContext *cx,
     return true;
 }
 
+/*
+    { backend, mode, period, buffer, queue (frames), streamLatency,
+      measuredLatency (seconds), glitches } : see Audio::getOutputInfo()
+*/
+bool JSAudioContext::JSGetter_output(JSContext *cx, JS::MutableHandleValue vp)
+{
+    Audio::OutputInfo info = m_Audio->getOutputInfo();
+
+    JS::RootedObject obj(cx, JS_NewPlainObject(cx));
+    if (!obj) {
+        return false;
+    }
+    JS::RootedValue v(cx);
+    JS::RootedString str(cx, JS_NewStringCopyZ(cx, info.backend));
+    if (!str) return false;
+    v.setString(str);
+    if (!JS_SetProperty(cx, obj, "backend", v)) return false;
+    str = JS_NewStringCopyZ(cx, info.mode);
+    if (!str) return false;
+    v.setString(str);
+    if (!JS_SetProperty(cx, obj, "mode", v)) return false;
+    v.setInt32(info.periodFrames);
+    if (!JS_SetProperty(cx, obj, "period", v)) return false;
+    v.setInt32(info.bufferFrames);
+    if (!JS_SetProperty(cx, obj, "buffer", v)) return false;
+    v.setInt32(info.queueFrames);
+    if (!JS_SetProperty(cx, obj, "queue", v)) return false;
+    v.setNumber(info.streamLatency);
+    if (!JS_SetProperty(cx, obj, "streamLatency", v)) return false;
+    v.setNumber(info.measuredLatency);
+    if (!JS_SetProperty(cx, obj, "measuredLatency", v)) return false;
+    v.setNumber(static_cast<double>(info.deviceGlitches));
+    if (!JS_SetProperty(cx, obj, "glitches", v)) return false;
+
+    vp.setObject(*obj);
+    return true;
+}
+
 bool JSAudioContext::JSGetter_volume(JSContext *cx, JS::MutableHandleValue vp)
 {
     vp.setNumber(m_Audio->getVolume());
@@ -614,6 +652,7 @@ JSPropertySpec *JSAudioContext::ListProperties()
             CLASSMAPPER_PROP_G(JSAudioContext, cpuLoad),
             CLASSMAPPER_PROP_G(JSAudioContext, cpuPeak),
             CLASSMAPPER_PROP_G(JSAudioContext, underruns),
+            CLASSMAPPER_PROP_G(JSAudioContext, output),
 
             JS_PS_END };
 

@@ -15,6 +15,9 @@
 #include <math.h>
 
 #include "AV/MIDI.h"
+#ifdef _WIN32
+#include "AV/WasapiOutput.h"
+#endif
 #include <unistd.h>
 #include <pthread.h>
 #include <sys/stat.h>
@@ -59,7 +62,29 @@ static uint32_t upperPow2(uint32_t num)
 // }}}
 
 static PaDeviceIndex OutputDevice();
-static unsigned int HostBurstFrames(unsigned int sampleRate);
+static unsigned int HostBurstFrames(unsigned int sampleRate, unsigned int channels,
+                                    unsigned int frames);
+
+/*
+    Windows : the output is WASAPI, without PortAudio (see WasapiOutput),
+    unless NIDIUM_AUDIO_PORTAUDIO=1. NIDIUM_AUDIO_EXCLUSIVE=1 asks for the
+    exclusive mode.
+*/
+static bool UseWasapi()
+{
+#ifdef _WIN32
+    const char *pa = getenv("NIDIUM_AUDIO_PORTAUDIO");
+    return !(pa && *pa && strcmp(pa, "0") != 0);
+#else
+    return false;
+#endif
+}
+
+static bool WasapiExclusive()
+{
+    const char *ex = getenv("NIDIUM_AUDIO_EXCLUSIVE");
+    return ex && *ex && strcmp(ex, "0") != 0;
+}
 
 // {{{ Audio
 Audio::Audio(ape_global *n,
@@ -89,6 +114,18 @@ Audio::Audio(ape_global *n,
     m_SharedMsg = new SharedMessages();
 
     if (channels == 0) channels = 2;
+#ifdef _WIN32
+    /*
+        The rate of the mixer of the system : no conversion, and the period of
+        the device can be its smallest (WasapiOutput).
+    */
+    if (sampleRate == 0 && UseWasapi()) {
+        int mix = WasapiOutput::MixSampleRate();
+        if (mix >= 22050 && mix <= 96000) {
+            sampleRate = mix;
+        }
+    }
+#endif
     if (sampleRate == 0) sampleRate = 44100;
 
     /*
@@ -96,7 +133,8 @@ Audio::Audio(ape_global *n,
         or 48 kHz) : smaller buffers don't lower the latency much (see
         HostBurstFrames()), and they cost more to the JS nodes.
     */
-    unsigned int burst   = HostBurstFrames(sampleRate);
+    unsigned int burst   = HostBurstFrames(sampleRate, channels,
+                                         bufferSize ? bufferSize / Audio::FLOAT32 : 512);
     int actualBufferSize = bufferSize;
     if (bufferSize == 0 && burst > 0) {
         actualBufferSize = upperPow2(burst) * Audio::FLOAT32;
@@ -134,7 +172,12 @@ Audio::Audio(ape_global *n,
         m_QueueFrames = burst + frames;
     }
 
-    uint32_t count = upperPow2(m_QueueFrames * channels);
+    /*
+        Room for the period the output really gets (it's known once it's
+        opened, see openOutput()) : up to 2048 frames more.
+    */
+    uint32_t count = upperPow2(std::max<unsigned int>(m_QueueFrames, frames + 2048) * channels);
+    m_RingFrames   = count / channels;
 
     m_rBufferOut     = new PaUtilRingBuffer();
     m_rBufferOutData = static_cast<float *>(calloc(count, Audio::FLOAT32));
@@ -150,6 +193,10 @@ void *Audio::queueThread(void *args)
     Audio *audio = static_cast<Audio *>(args);
     bool wrote;
     bool needSpace;
+#ifdef _WIN32
+    /* The graph has a deadline of a block : the priority of the audio threads */
+    void *priority = WasapiOutput::BoostThreadPriority();
+#endif
 
     while (true) {
         bool msgFlush = audio->m_SharedMsgFlush;
@@ -242,6 +289,9 @@ void *Audio::queueThread(void *args)
     audio->readMessages(true);
 
     SPAM(("Exiting queueThread\n"));
+#ifdef _WIN32
+    WasapiOutput::RevertThreadPriority(priority);
+#endif
 
     return NULL;
 }
@@ -499,9 +549,16 @@ static PaDeviceIndex OutputDevice()
     must have a period and a buffer ready when one arrives, or it plays
     silence. 0 when the output reads one buffer at a time.
 */
-static unsigned int HostBurstFrames(unsigned int sampleRate)
+static unsigned int HostBurstFrames(unsigned int sampleRate, unsigned int channels,
+                                    unsigned int frames)
 {
 #ifdef _WIN32
+    if (UseWasapi()) {
+        int period = WasapiOutput::ProbePeriod(sampleRate, channels, frames, WasapiExclusive());
+        if (period > 0) {
+            return static_cast<unsigned int>(period);
+        }
+    }
     PaDeviceIndex device = OutputDevice();
     if (device == paNoDevice) {
         return 0;
@@ -516,6 +573,8 @@ static unsigned int HostBurstFrames(unsigned int sampleRate)
     return (unsigned int)(period * sampleRate + 0.5);
 #else
     (void)sampleRate;
+    (void)channels;
+    (void)frames;
     return 0;
 #endif
 }
@@ -624,6 +683,34 @@ int Audio::GetOutputBufferSize(AudioParameters *params)
 
 int Audio::openOutput()
 {
+#ifdef _WIN32
+    if (m_Wasapi) {
+        return 0;
+    }
+    if (UseWasapi()) {
+        std::string error;
+        m_Wasapi = WasapiOutput::Open(
+            m_OutputParameters->m_SampleRate, m_OutputParameters->m_Channels,
+            m_OutputParameters->m_FramesPerBuffer, WasapiExclusive(),
+            &Audio::WasapiRender, this, &error);
+        if (m_Wasapi) {
+            const WasapiOutput::Info &info = m_Wasapi->info();
+            m_OutputLatency = info.streamLatency;
+            /*
+                The period can differ from the one expected (another
+                application chose the period of the engine) : the queue
+                needs a period and a block.
+            */
+            unsigned int need = info.periodFrames + m_OutputParameters->m_FramesPerBuffer;
+            if (need > m_QueueFrames) {
+                m_QueueFrames = std::min(need, m_RingFrames);
+            }
+            return 0;
+        }
+        ndm_logf(NDM_LOG_ERROR, "Audio", "WASAPI output : %s, using PortAudio",
+                 error.c_str());
+    }
+#endif
     int ret = Audio::InitPortAudioOutput(m_OutputParameters, &m_OutputStream,
                                          &Audio::paOutputCallback, (void *)this);
     if (ret == 0 && m_OutputStream) {
@@ -636,8 +723,49 @@ int Audio::openOutput()
 
 double Audio::getOutputLatency()
 {
-    return m_OutputLatency
-           + (double)m_QueueFrames / m_OutputParameters->m_SampleRate;
+    double queue = (double)m_QueueFrames.load() / m_OutputParameters->m_SampleRate;
+#ifdef _WIN32
+    if (m_Wasapi) {
+        /* What the device has and didn't play, measured once it runs */
+        double device = m_Wasapi->measuredBufferLatency();
+        if (device <= 0) {
+            device = (double)m_Wasapi->info().bufferFrames
+                     / m_OutputParameters->m_SampleRate;
+        }
+        return queue + device;
+    }
+#endif
+    return m_OutputLatency + queue;
+}
+
+Audio::OutputInfo Audio::getOutputInfo()
+{
+    OutputInfo info;
+    info.backend         = "portaudio";
+    info.mode            = "shared";
+    info.periodFrames    = 0;
+    info.bufferFrames    = 0;
+    info.queueFrames     = static_cast<int>(m_QueueFrames);
+    info.streamLatency   = m_OutputLatency;
+    info.measuredLatency = 0;
+    info.deviceGlitches  = 0;
+#ifdef _WIN32
+    if (m_Wasapi) {
+        const WasapiOutput::Info &w = m_Wasapi->info();
+        info.backend      = "wasapi";
+        info.mode         = w.mode == WasapiOutput::kExclusive
+                                ? "exclusive"
+                                : (w.mode == WasapiOutput::kSharedLowLatency
+                                       ? "shared-low-latency"
+                                       : "shared");
+        info.periodFrames    = w.periodFrames;
+        info.bufferFrames    = w.bufferFrames;
+        info.streamLatency   = w.streamLatency;
+        info.measuredLatency = m_Wasapi->measuredBufferLatency();
+        info.deviceGlitches  = m_Wasapi->deviceGlitches();
+    }
+#endif
+    return info;
 }
 
 /*
@@ -677,17 +805,27 @@ int Audio::paOutputCallbackMethod(const void *inputBuffer,
                                   PaStreamCallbackFlags statusFlags)
 {
     (void)timeInfo;
-    (void)statusFlags;
     (void)inputBuffer;
 
-    float *out   = static_cast<float *>(outputBuffer);
+    this->renderOutput(static_cast<float *>(outputBuffer), framesPerBuffer,
+                       (statusFlags & paOutputUnderflow) != 0);
+    return paContinue;
+}
+
+void Audio::WasapiRender(void *user, float *out, int frames)
+{
+    static_cast<Audio *>(user)->renderOutput(out, frames, false);
+}
+
+void Audio::renderOutput(float *out, unsigned long framesPerBuffer, bool systemUnderflow)
+{
     int channels = m_OutputParameters->m_Channels;
     ring_buffer_size_t avail
         = PaUtil_GetRingBufferReadAvailable(m_rBufferOut) / channels;
     avail    = framesPerBuffer > avail ? avail : framesPerBuffer;
     int left = framesPerBuffer - avail;
 
-    if (m_PlaybackStartTime == 0 || (statusFlags & paOutputUnderflow)) {
+    if (m_PlaybackStartTime == 0 || systemUnderflow) {
         /*
          * Reset in case of underflow, since it will
          * break the calculation  of the buffer size
@@ -716,7 +854,7 @@ int Audio::paOutputCallbackMethod(const void *inputBuffer,
         out of data.
     */
     bool full = left == 0;
-    if ((!full && m_LastCallbackFull) || (statusFlags & paOutputUnderflow)) {
+    if ((!full && m_LastCallbackFull) || systemUnderflow) {
         m_Underruns++;
     }
     m_LastCallbackFull = full;
@@ -727,8 +865,6 @@ int Audio::paOutputCallbackMethod(const void *inputBuffer,
     }
 
     NIDIUM_PTHREAD_SIGNAL(&m_QueueHaveSpace);
-
-    return paContinue;
 }
 
 int Audio::paOutputCallback(const void *inputBuffer,
@@ -1002,6 +1138,11 @@ Audio::~Audio()
     if (m_ThreadShutdown == false) {
         this->shutdown();
     }
+
+#ifdef _WIN32
+    delete m_Wasapi;
+    m_Wasapi = nullptr;
+#endif
 
     if (m_OutputStream != NULL) {
         Pa_StopStream(m_OutputStream);
