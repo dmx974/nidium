@@ -39,6 +39,19 @@ function readText(path) {
 
 const countLines = (text) => (text ? text.split("\n").length : 0);
 
+/*
+ * The catalog is read while the intro of the launcher plays: reading every source file at once took 60 ms in one
+ * frame. The work gives the loop a turn (a frame) once it has run for 4 ms.
+ */
+let sliceStart = 0;
+async function breathe() {
+    const now = performance.now();
+    if (!sliceStart) sliceStart = now;
+    if (now - sliceStart < 4) return;
+    await new Promise((r) => setTimeout(r, 0));
+    sliceStart = performance.now();
+}
+
 /* Plain text of a line of markdown */
 function plain(s) {
     return s.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[`*_]/g, "").replace(/\s+/g, " ").trim();
@@ -95,7 +108,9 @@ async function entryOf(cat, name, isDir) {
         const rt = files.includes("README.md") ? readText("./" + rel + "/README.md") : "";
         if (rt) rd = readme(rt);
         for (const f of files) {
-            if (/\.(nml|js|mjs)$/.test(f)) lines += countLines(readText("./" + rel + "/" + f));
+            if (!/\.(nml|js|mjs)$/.test(f)) continue;
+            await breathe();
+            lines += countLines(readText("./" + rel + "/" + f));
         }
     } else {
         server = /\.(js|mjs)$/.test(name) && !name.endsWith("-lib.mjs");
@@ -131,11 +146,13 @@ async function loadCatalog() {
     for (const cat of CATEGORIES) {
         const items = (await listDir("./" + cat.id)).filter((e) => !e.name.startsWith(".") && !e.name.startsWith("_"));
         items.sort((a, b) => a.name.localeCompare(b.name));
-        const entries = await Promise.all(items.map((e) => {
-            if (e.type == "dir") return entryOf(cat, e.name, true);
-            return /\.(nml|js|mjs)$/.test(e.name) && !/-lib\.mjs$/.test(e.name) ? entryOf(cat, e.name, false) : null;
-        }));
-        for (const e of entries) e && out.push(e);
+        /* One after the other, so that breathe() can split the work */
+        for (const e of items) {
+            await breathe();
+            const entry = e.type == "dir" ? await entryOf(cat, e.name, true)
+                : /\.(nml|js|mjs)$/.test(e.name) && !/-lib\.mjs$/.test(e.name) ? await entryOf(cat, e.name, false) : null;
+            entry && out.push(entry);
+        }
     }
     return out;
 }
