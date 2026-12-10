@@ -421,8 +421,14 @@ bool JSCanvas::JS_getContext(JSContext *cx, JS::CallArgs &args)
     if (strncmp(cmode.ptr(), "2d", 2) == 0) {
         ctxmode = CanvasContext::CONTEXT_2D;
     } else if (strcmp(cmode.ptr(), "webgl2") == 0) {
+#ifdef NIDIUM_WEBGL_ANGLE
+        /* WebGL 2 needs a GLES 3 context of ANGLE (TODO) : not available */
+        args.rval().setNull();
+        return true;
+#else
         ctxmode      = CanvasContext::CONTEXT_WEBGL;
         webglVersion = 2;
+#endif
     } else if (strncmp(cmode.ptr(), "webgl", 5) == 0
                || strcmp(cmode.ptr(), "experimental-webgl") == 0) {
         ctxmode      = CanvasContext::CONTEXT_WEBGL;

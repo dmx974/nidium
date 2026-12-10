@@ -564,6 +564,8 @@ void WebGLResource::release()
         case kBuffer:
             GL_CALL(m_WebGLCtx, DeleteBuffers(1, &m_GlIdentifier));
             break;
+#ifndef NIDIUM_WEBGL_ANGLE
+        /* WebGL 2 : only with OpenGL so far (the context of ANGLE is a GLES 2 one) */
         case kVertexArray:
             GL_CALL(m_WebGLCtx, DeleteVertexArrays(1, &m_GlIdentifier));
             break;
@@ -576,6 +578,7 @@ void WebGLResource::release()
         case kTransformFeedback:
             GL_CALL(m_WebGLCtx, DeleteTransformFeedbacks(1, &m_GlIdentifier));
             break;
+#endif
         case kFramebuffer:
             GL_CALL(m_WebGLCtx, DeleteFramebuffers(1, &m_GlIdentifier));
             break;
@@ -603,7 +606,7 @@ void WebGLResource::bindTo(GLenum target)
     JS::RootedValue slot(m_JSCx, JSUtils::GetSlot(webglObj, m_Type));
     if (slot.isUndefined()) slot.setNull();
 
-    JSUtils::SetSlot(webglObj, m_Type, JS::NullValue());
+    /* An object per type : the objects bound, by target */
     JS::RootedObject bindObject(m_JSCx, slot.toObjectOrNull());
 
     if (!bindObject) {
@@ -780,11 +783,13 @@ bool JSWebGLRenderingContext::JS_getExtension(JSContext *cx, JS::CallArgs &args)
 
 void JSWebGLRenderingContext::JS_activeTexture(GLuint texture)
 {
+    m_ActiveUnit = texture - NGL_TEXTURE0;
     GL_CALL(this, ActiveTexture(texture));
 }
 
 void JSWebGLRenderingContext::JS_attachShader(JSWebGLProgram &program, JSWebGLShader &shader)
 {
+    this->trackAttachedShader(program, shader, true);
     GL_CALL(this, AttachShader(program.id(), shader.id()));
 }
 
@@ -853,11 +858,11 @@ void JSWebGLRenderingContext::JS_bindTexture(JSContext *cx, GLenum target, JSWeb
         JS::RootedObject thisobj(cx, this->getJSObject());
         GL_CALL(this, BindTexture(target, 0));
         JSWebGLTexture::UnbindFrom(cx, thisobj, WebGLResource::kTexture,
-                                   target);
+                                   this->textureKey(target));
         return;
     }
 
-    texture->bindTo(target);
+    texture->bindTo(this->textureKey(target));
 
     GL_CALL(this, BindTexture(target, texture->id()));
 }
@@ -873,7 +878,7 @@ void JSWebGLRenderingContext::JS_copyTexImage2D(GLenum target, GLint level, GLen
     this->bindReadFramebuffer(&previous);
     GL_CALL(this, CopyTexImage2D(target, level, internal, x, y, width, height,
                                  border));
-    GL_CALL(this, BindFramebuffer(GL_READ_FRAMEBUFFER, previous));
+    this->restoreReadFramebuffer(previous);
 }
 
 void JSWebGLRenderingContext::JS_copyTexSubImage2D(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint x, GLint y, GLsizei width, GLsizei height)
@@ -883,7 +888,7 @@ void JSWebGLRenderingContext::JS_copyTexSubImage2D(GLenum target, GLint level, G
     this->bindReadFramebuffer(&previous);
     GL_CALL(this, CopyTexSubImage2D(target, level, xoffset, yoffset, x, y,
                                     width, height));
-    GL_CALL(this, BindFramebuffer(GL_READ_FRAMEBUFFER, previous));
+    this->restoreReadFramebuffer(previous);
 }
 
 void JSWebGLRenderingContext::JS_blendEquation(GLuint mode)
@@ -1017,7 +1022,11 @@ void JSWebGLRenderingContext::JS_clear(GLbitfield bits)
     */
     if (m_Version == 1) {
         GLint fbo = 0;
+#ifdef NIDIUM_WEBGL_ANGLE
+        GL_CALL(this, GetIntegerv(GL_FRAMEBUFFER_BINDING, &fbo));
+#else
         GL_CALL(this, GetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fbo));
+#endif
         if (static_cast<GLuint>(fbo) == this->getFrameBufferID()) {
             bits |= GL_DEPTH_BUFFER_BIT;
         }
@@ -1252,6 +1261,7 @@ bool JSWebGLRenderingContext::JS_depthRange(JSContext *cx, JS::CallArgs &args)
 
 void JSWebGLRenderingContext::JS_detachShader(JSWebGLProgram &program, JSWebGLShader &shader)
 {
+    this->trackAttachedShader(program, shader, false);
     GL_CALL(this, DetachShader(program.id(), shader.id()));
 }
 
@@ -1883,12 +1893,24 @@ bool JSWebGLRenderingContext::JS_getParameter(JSContext *cx, JS::CallArgs &args)
 
         // TODO
         case NGL_ARRAY_BUFFER_BINDING:
+            value = this->boundObject(cx, WebGLResource::kBuffer, name, NGL_ARRAY_BUFFER);
+            break;
         case NGL_ELEMENT_ARRAY_BUFFER_BINDING:
+            value = this->boundObject(cx, WebGLResource::kBuffer, name, NGL_ELEMENT_ARRAY_BUFFER);
+            break;
         case NGL_RENDERBUFFER_BINDING:
+            value = this->boundObject(cx, WebGLResource::kRenderbuffer, name, NGL_RENDERBUFFER);
+            break;
         case NGL_FRAMEBUFFER_BINDING:
+            value = this->boundObject(cx, WebGLResource::kFramebuffer, name, NGL_FRAMEBUFFER);
+            break;
         case NGL_TEXTURE_BINDING_2D:
+            value = this->boundObject(cx, WebGLResource::kTexture, name,
+                                      this->textureKey(NGL_TEXTURE_2D));
+            break;
         case NGL_TEXTURE_BINDING_CUBE_MAP:
-            value.setNull();
+            value = this->boundObject(cx, WebGLResource::kTexture, name,
+                                      this->textureKey(NGL_TEXTURE_CUBE_MAP));
             break;
 
         default:
@@ -2511,6 +2533,7 @@ bool NGL_vertexAttribxfv(Canvas3DContext *glctx,
 // }}}
 
 // {{{ WebGL 2 : unsigned uniforms, matrices that aren't square, integer attributes
+#ifndef NIDIUM_WEBGL_ANGLE
 static bool NGL_uintArray(JSContext *cx, JS::HandleValue val,
                           JS::MutableHandleObject holder, GLuint **data,
                           GLsizei *length)
@@ -2697,6 +2720,7 @@ bool JSWebGLRenderingContext::JS_vertexAttribI4uiv(JSContext *cx, JS::CallArgs &
 
     return true;
 }
+#endif
 // }}}
 
 bool JSWebGLRenderingContext::JS_uniform1f(JSContext *cx, JS::CallArgs &args)
@@ -2908,6 +2932,7 @@ void JSWebGLRenderingContext::JS_swapBuffer()
 {
 }
 
+#ifndef NIDIUM_WEBGL_ANGLE
 /* Key of the prototype of WebGL2RenderingContext in the cache of the prototypes */
 static JSClass g_WebGL2ProtoKey = { "WebGL2RenderingContext" };
 
@@ -2916,6 +2941,7 @@ static bool WebGLIllegalConstructor(JSContext *cx, unsigned argc, JS::Value *vp)
     JS_ReportErrorUTF8(cx, "Illegal constructor");
     return false;
 }
+#endif
 
 void JSWebGLRenderingContext::RegisterObject(JSContext *cx)
 {
@@ -2934,6 +2960,7 @@ void JSWebGLRenderingContext::RegisterObject(JSContext *cx)
     JSUtils::DefineConstDoubles(cx, ctor,
                           JSWebGLRenderingContext::ListConstDoubles());
 
+#ifndef NIDIUM_WEBGL_ANGLE
     /*
         WebGL2RenderingContext : the same native class (and JSClass), with
         the methods and the constants of both versions on its prototype.
@@ -2966,6 +2993,7 @@ void JSWebGLRenderingContext::RegisterObject(JSContext *cx)
     JSUtils::DefineConstDoubles(cx, ctor, ListConstDoubles2());
 
     NidiumLocalContext::Get()->addProtoCache(&g_WebGL2ProtoKey, proto2);
+#endif
 }
 
 JSObject *JSWebGLRenderingContext::CreateContext(JSContext *cx,
@@ -2996,6 +3024,10 @@ JSObject *JSWebGLRenderingContext::CreateContext(JSContext *cx,
 
     handler->setContext(static_cast<Canvas3DContext *>(ctx));
 
+#ifdef NIDIUM_WEBGL_ANGLE
+    /* WebGL 2 needs a GLES 3 context of ANGLE (TODO) : JSCanvas doesn't ask for it */
+    return JSWebGLRenderingContext::CreateObject(cx, ctx);
+#else
     if (version == 1) {
         return JSWebGLRenderingContext::CreateObject(cx, ctx);
     }
@@ -3011,6 +3043,7 @@ JSObject *JSWebGLRenderingContext::CreateContext(JSContext *cx,
     ClassMapper<JSWebGLRenderingContext>::AssociateObject(cx, ctx, ret);
 
     return ret;
+#endif
 }
 
 void JSWebGLRenderingContext::RegisterAllObjects(JSContext *cx)

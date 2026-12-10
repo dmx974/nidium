@@ -336,6 +336,8 @@ public:
 	    resolved (it's multisampled). Rebind |previous| after.
 	*/
 	GLuint bindReadFramebuffer(GLint *previous);
+	/* Binds again what bindReadFramebuffer() replaced */
+	void restoreReadFramebuffer(GLint previous);
 
 	/* Texture formats of WebGL that OpenGL doesn't have, see texImage2D() */
 	void convertTexFormat(GLenum target, GLint *internalFormat, GLenum *format, GLenum *type);
@@ -349,8 +351,26 @@ public:
 	/* Uploads |pixels|, or a TexImageSource (Image, Canvas) */
 	bool texImage(JSContext *cx, JS::CallArgs &args, int dims, bool sub);
 
+	/*
+	    The object bound (getParameter(ARRAY_BUFFER_BINDING)...) : the one
+	    whose id OpenGL gives for |binding|, among the ones bound to a target
+	    (bindTo()). |key| is the target looked at first. Null if none.
+	*/
+	JS::Value boundObject(JSContext *cx, int type, GLenum binding, GLenum key);
+
+	/* The key of a texture bound to |target| : the target and the unit */
+	GLenum textureKey(GLenum target) const
+	{
+	    return target + (m_ActiveUnit << 16);
+	}
+
+	/* getAttachedShaders() : the program keeps the shaders attached to it */
+	void trackAttachedShader(JSWebGLProgram &program, JSWebGLShader &shader, bool attached);
+
 private:
 	int m_Version;
+	/* The unit of activeTexture(), from 0 */
+	GLuint m_ActiveUnit = 0;
 	bool m_PreserveDrawingBuffer = true;
 	bool m_Antialias = true;
 };
@@ -436,7 +456,8 @@ public:
         JS##NAME(GLuint id, JSWebGLRenderingContext *webglCtx) : \
             WebGLResource(id, TYPE, webglCtx) {} \
         static void RegisterObject(JSContext *cx) { \
-            JS##NAME::ExposeClass<0>(cx, #NAME);    \
+            JS##NAME::ExposeClass<0>(cx, #NAME,     \
+                NIDIUM_JSCLASS_HAS_SLOTS(1));       \
         }                                           \
         virtual JSObject *getJSObject() override { \
             return ClassMapper<JS##NAME>::getJSObject(); \

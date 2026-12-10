@@ -56,6 +56,20 @@ namespace Binding {
 #define SHADER_ORIGINAL_NAME(NAME) Graphics::ShaderOriginalName(NAME)
 #endif
 
+/* Enums of GLES 3 that came with OpenGL 4.2 and later : macOS stops at 4.1 */
+#ifndef GL_TEXTURE_IMMUTABLE_FORMAT
+#define GL_TEXTURE_IMMUTABLE_FORMAT 0x912F
+#endif
+#ifndef GL_ANY_SAMPLES_PASSED_CONSERVATIVE
+#define GL_ANY_SAMPLES_PASSED_CONSERVATIVE 0x8D6A
+#endif
+#ifndef GL_MAX_ELEMENT_INDEX
+#define GL_MAX_ELEMENT_INDEX 0x8D6B
+#endif
+#ifndef GL_TEXTURE_IMMUTABLE_LEVELS
+#define GL_TEXTURE_IMMUTABLE_LEVELS 0x82DF
+#endif
+
 /* Enums of the WebGL extensions that OpenGL names otherwise, or doesn't have */
 #define NGL_HALF_FLOAT_OES 0x8D61
 #define NGL_SRGB_EXT 0x8C40

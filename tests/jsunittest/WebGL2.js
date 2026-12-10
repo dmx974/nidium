@@ -141,10 +141,10 @@ Tests.register("WebGL OES_vertex_array_object", function() {
     var vao = ext.createVertexArrayOES();
     Assert.equal(ext.isVertexArrayOES(vao), true);
     ext.bindVertexArrayOES(vao);
-    Assert.strictEqual(gl.getParameter(ext.VERTEX_ARRAY_BINDING_OES), vao);
+    Assert.strictEqual(gl.getParameter(ext.VERTEX_ARRAY_BINDING_OES), vao, "VERTEX_ARRAY_BINDING_OES");
     quad(gl, p);
     ext.bindVertexArrayOES(null);
-    Assert.strictEqual(gl.getParameter(ext.VERTEX_ARRAY_BINDING_OES), null);
+    Assert.strictEqual(gl.getParameter(ext.VERTEX_ARRAY_BINDING_OES), null, "VERTEX_ARRAY_BINDING_OES");
 
     // The default one has no attribute enabled : the VAO has them
     gl.uniform4f(gl.getUniformLocation(p, "color"), 0, 1, 0, 1);
@@ -355,6 +355,50 @@ Tests.register("WebGL state : stencil, polygon offset, blend color, readPixels, 
     noError(gl);
 });
 
+Tests.register("WebGL getParameter of the objects bound, getAttachedShaders", function() {
+    var gl = context(1);
+
+    var buffer = gl.createBuffer(), elements = gl.createBuffer();
+    Assert.strictEqual(gl.getParameter(gl.ARRAY_BUFFER_BINDING), null, "ARRAY_BUFFER_BINDING");
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, elements);
+    Assert.strictEqual(gl.getParameter(gl.ARRAY_BUFFER_BINDING), buffer, "ARRAY_BUFFER_BINDING");
+    Assert.strictEqual(gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING), elements, "ELEMENT_ARRAY_BUFFER_BINDING");
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    Assert.strictEqual(gl.getParameter(gl.ARRAY_BUFFER_BINDING), null, "ARRAY_BUFFER_BINDING");
+
+    // Textures : one per unit
+    var t0 = gl.createTexture(), t1 = gl.createTexture(), cube = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, t1);
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, cube);
+    Assert.strictEqual(gl.getParameter(gl.TEXTURE_BINDING_2D), t1, "TEXTURE_BINDING_2D");
+    Assert.strictEqual(gl.getParameter(gl.TEXTURE_BINDING_CUBE_MAP), cube, "TEXTURE_BINDING_CUBE_MAP");
+    gl.activeTexture(gl.TEXTURE0);
+    Assert.strictEqual(gl.getParameter(gl.TEXTURE_BINDING_2D), t0, "TEXTURE_BINDING_2D");
+    Assert.strictEqual(gl.getParameter(gl.TEXTURE_BINDING_CUBE_MAP), null, "TEXTURE_BINDING_CUBE_MAP");
+
+    var fb = gl.createFramebuffer(), rb = gl.createRenderbuffer();
+    Assert.strictEqual(gl.getParameter(gl.FRAMEBUFFER_BINDING), null, "the canvas");
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+    Assert.strictEqual(gl.getParameter(gl.FRAMEBUFFER_BINDING), fb, "FRAMEBUFFER_BINDING");
+    Assert.strictEqual(gl.getParameter(gl.RENDERBUFFER_BINDING), rb, "RENDERBUFFER_BINDING");
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    Assert.strictEqual(gl.getParameter(gl.FRAMEBUFFER_BINDING), null, "FRAMEBUFFER_BINDING");
+
+    var p = program(gl, "attribute vec2 pos; void main() { gl_Position = vec4(pos, 0.0, 1.0); }",
+        "precision mediump float; void main() { gl_FragColor = vec4(1.0); }");
+    var shaders = gl.getAttachedShaders(p);
+    Assert.equal(shaders.length, 2);
+    Assert.equal(gl.getShaderParameter(shaders[0], gl.SHADER_TYPE), gl.VERTEX_SHADER);
+    gl.detachShader(p, shaders[0]);
+    Assert.equal(gl.getAttachedShaders(p).length, 1);
+    Assert.strictEqual(gl.getAttachedShaders(p)[0], shaders[1]);
+    noError(gl);
+});
+
 Tests.register("WebGL shader errors are in the log", function() {
     var gl = context(1);
     var shader = gl.createShader(gl.FRAGMENT_SHADER);
@@ -407,7 +451,7 @@ Tests.register("WebGL2 GLSL ES 3.00, VAO, instancing", function() {
 
     var vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
-    Assert.strictEqual(gl.getParameter(gl.VERTEX_ARRAY_BINDING), vao);
+    Assert.strictEqual(gl.getParameter(gl.VERTEX_ARRAY_BINDING), vao, "VERTEX_ARRAY_BINDING");
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0);
@@ -463,6 +507,7 @@ Tests.register("WebGL2 uniform buffer objects", function() {
     gl.bindBuffer(gl.UNIFORM_BUFFER, ubo);
     gl.bufferData(gl.UNIFORM_BUFFER, new Float32Array([0, 1, 0.5, 1, 0.5, 0, 0, 0]), gl.DYNAMIC_DRAW);
     gl.bindBufferBase(gl.UNIFORM_BUFFER, 2, ubo);
+    Assert.strictEqual(gl.getParameter(gl.UNIFORM_BUFFER_BINDING), ubo, "UNIFORM_BUFFER_BINDING");
     Assert.equal(gl.getIndexedParameter(gl.UNIFORM_BUFFER_SIZE, 2), 0, "bound without a range");
 
     quad(gl);
@@ -511,9 +556,12 @@ Tests.register("WebGL2 textures : storage, 3D, arrays, float render targets, MRT
     gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
 
+    Assert.strictEqual(gl.getParameter(gl.TEXTURE_BINDING_3D), tex3d, "TEXTURE_BINDING_3D");
     var array = gl.createTexture();
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, array);
+    Assert.strictEqual(gl.getParameter(gl.TEXTURE_BINDING_2D_ARRAY), array, "TEXTURE_BINDING_2D_ARRAY");
+    Assert.strictEqual(gl.getParameter(gl.TEXTURE_BINDING_3D), null, "unit 1");
     gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, 1, 1, 3);
     gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, 2, 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 255, 255]));
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
@@ -541,6 +589,8 @@ Tests.register("WebGL2 textures : storage, 3D, arrays, float render targets, MRT
     // blitFramebuffer of the float target to an RGBA8 one
     var dst = gl.createFramebuffer();
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, dst);
+    Assert.strictEqual(gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), dst, "DRAW_FRAMEBUFFER_BINDING");
+    Assert.strictEqual(gl.getParameter(gl.READ_FRAMEBUFFER_BINDING), fb, "READ_FRAMEBUFFER_BINDING");
     var rb = gl.createRenderbuffer();
     gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
     gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, 8, 8);
@@ -604,9 +654,11 @@ Tests.register("WebGL2 integers, samplers, queries, sync", function() {
         gl.endQuery(timer.TIME_ELAPSED_EXT);
         gl.finish();
         Assert(gl.getQueryParameter(q, gl.QUERY_RESULT) >= 0, "time elapsed");
-        Assert.strictEqual(gl.getParameter(timer.GPU_DISJOINT_EXT), false);
+        Assert.strictEqual(gl.getParameter(timer.GPU_DISJOINT_EXT), false, "GPU_DISJOINT_EXT");
     }
+    Assert.strictEqual(gl.getParameter(gl.SAMPLER_BINDING), sampler, "SAMPLER_BINDING");
     gl.bindSampler(0, null);
+    Assert.strictEqual(gl.getParameter(gl.SAMPLER_BINDING), null, "SAMPLER_BINDING");
     gl.deleteSampler(sampler);
     Assert.strictEqual(gl.isSampler(sampler), false);
     noError(gl);
