@@ -8,3 +8,6 @@ tests/jsautotest/autotests.js
 **.venv
 **.DS_Store
 .ctags
+
+# The state of the Obsidian window (open notes, panes) changes all the time
+obsidian/*/.obsidian/workspace.json

@@ -43,7 +43,7 @@ By the way, it uses SpiderMonkey as its JavaScript engine, and we believe that M
 nidium is still a **work in progress** and several key features are missing:
 
 * App distribution (create actual app out of nidium)
-* Microsoft Windows support
+* Microsoft Windows support (not started, see [Windows](#windows) below)
 * Good documentation
 
 ## Layout engine
@@ -95,7 +95,7 @@ Options (`cmake --preset release -DNIDIUM_EMBED=ON`):
 | `NIDIUM_EMBED` | `OFF` | Package the framework (`src/Embed`) in the executable. It is read from the sources otherwise |
 | `NIDIUM_GL_DEBUG` | `ON` in debug | Check the errors of OpenGL after each call |
 | `NIDIUM_SERVER_NO_FORK` | `OFF` | Run the JS in the main process of the server, to debug it |
-| `NIDIUM_ASAN` | `OFF` | Address sanitizer |
+| `NIDIUM_SANITIZE` | empty | Sanitizers, e.g. `address,undefined` or `thread` (`NIDIUM_ASAN=ON` is `address`) |
 | `NIDIUM_UNIT_TESTS` | `OFF` | Build the C++ unit tests (`libnidiumcore-unittests`, `network-unittests`) |
 | `NIDIUM_DEPS_DIR` | `build/deps` | Where the dependencies are downloaded and built |
 
@@ -107,6 +107,40 @@ but expect some work. On a Debian based system the dependencies should be:
 ```
 $ apt-get install git cmake ninja-build clang make patch curl python3 pkg-config cargo cbindgen nasm libgtk-3-dev libnotify-dev libx11-dev libgl-dev libfontconfig1-dev libfreetype-dev libasound2-dev
 ```
+
+### Windows
+
+nidium does **not** build on Windows yet, natively or otherwise: there is no Windows code at all. libapenetwork's old
+Windows code never built and was removed, the event loop only has kqueue (macOS) and epoll (Linux) backends, and the
+rest of the code uses POSIX directly (`fork()` in the server, `mmap()` in `HTTPStream`, pthreads in about 25 files,
+`<unistd.h>` in about 30). Every dependency is built with `sh`, `make` and `configure`, and produces `.a` files.
+
+A native port is planned (x64, clang-cl, CMake + Ninja). In this order:
+
+1. **Toolchain** (ready): Visual Studio 2022 or its Build Tools with *Desktop development with C++* (the headers and
+   libraries of MSVC and of the Windows SDK), CMake 3.25+, Ninja, Python 3, Rust (rustup, MSVC target) and
+   `cargo install cbindgen`. The rest needs no administrator rights, in `%USERPROFILE%\nidium-tools`:
+   - `llvm`: the [LLVM release](https://github.com/llvm/llvm-project/releases) for `x86_64-pc-windows-msvc`
+     (clang-cl, lld-link: SpiderMonkey and Skia need clang-cl, MSVC alone isn't enough)
+   - `mozilla-build`: [MozillaBuild](https://wiki.mozilla.org/MozillaBuild), the shell `mach` needs to build SpiderMonkey.
+     Its installer asks for administrator rights: `7z x MozillaBuildSetup-4.2.1.exe -omozilla-build` gives the same
+     files, then create `msys2\tmp` and `msys2\dev`
+   - `strawberry-perl` (the portable zip) and `nasm`: OpenSSL, FFmpeg
+
+   `tools\windows\devenv.cmd` sets the environment of a build in `cmd.exe` (Visual Studio x64, then these tools).
+2. **Dependencies**: a Windows variant of each recipe of `cmake/Dependencies.cmake` (their CMake builds where they
+   have one, `perl Configure VC-WIN64A` for OpenSSL, MozillaBuild's bash for SpiderMonkey) and `.lib` names.
+3. **libapenetwork**: an event backend on Windows ([wepoll](https://github.com/piscisaureus/wepoll) gives the epoll API
+   on top of AFD, so `ape_event_epoll.c` can mostly be reused), Winsock (`WSAStartup()`, `closesocket()`,
+   `WSAGetLastError()`, no `writev()` nor `TCP_CORK`), a socket for `APE_loop_wakeup()`. Goal: `network-unittests`.
+4. **nidium-server**: shims for what POSIX gives (`VirtualAlloc()` for `HTTPStream`, threads, files, paths with drive
+   letters), no `fork()` (the JS runs in the main process, as with `NIDIUM_SERVER_NO_FORK`). Goal: the 121 server tests.
+5. **Frontend**: `cmake/skia` for Windows (DirectWrite fonts, WIC images, Ganesh on OpenGL through WGL),
+   `src/Interface/windows` (SDL3 does most of it), PortAudio on WASAPI, FFmpeg. Drawing with OpenGL, as on Linux.
+   Goal: the frontend tests.
+6. Later: ANGLE on Direct3D 11 for WebGL and the canvas shaders (as Metal on macOS), D3D11VA video decoding.
+
+Until then, nidium is only tested on macOS (Apple Silicon).
 
 ## Documentation
 
