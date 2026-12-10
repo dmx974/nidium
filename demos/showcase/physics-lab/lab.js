@@ -141,7 +141,7 @@ function startLab() {
     // --log-events prints the events of the scenes (what a sound designer hooks on)
     if (process.argv.indexOf("--log-events") != -1) {
         const seen = {};
-        for (const type of ["impact", "tear", "splash", "break", "spawn"]) Lab.on(type, (e) => { seen[type] = (seen[type] || 0) + 1; if (seen[type] <= 5) console.log("[event] " + type + " " + JSON.stringify(e)); });
+        for (const type of ["impact", "tear", "splash", "break", "spawn", "gear", "charge", "collapse", "replay"]) Lab.on(type, (e) => { seen[type] = (seen[type] || 0) + 1; if (seen[type] <= 5) console.log("[event] " + type + " " + JSON.stringify(e)); });
         setInterval(() => console.log("[events] " + JSON.stringify(seen)), 4000);
     }
     let last = null, acc = 0;

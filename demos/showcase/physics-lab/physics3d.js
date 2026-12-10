@@ -23,7 +23,7 @@ const X = 0, Y = 1, Z = 2, QX = 3, QY = 4, QZ = 5, QW = 6, VX = 7, VY = 8, VZ = 
 const R0 = 13, IW0 = 22, IM = 31, HX = 32, HY = 33, HZ = 34, RAD = 35, TYPE = 36, FR = 37, REST = 38, SLP = 39, COOL = 40, ASL = 41;
 const IIX = 42, IIY = 43, IIZ = 44, NOS = 45, GRP = 46, KIND = 47;
 // The fields of a joint
-const JS = 48, JLA = 0, JLB = 3, JR1 = 6, JR2 = 9, JKI = 12, JERR = 15, JACC = 18, JAXA = 21, JAXB = 24, JP1 = 27, JP2 = 30, JAK = 33, JAE = 35, JAA = 37, JTYPE = 39, JIMA = 40, JIMB = 41;
+const JS = 64, JLA = 0, JLB = 3, JR1 = 6, JR2 = 9, JKI = 12, JERR = 15, JACC = 18, JAXA = 21, JAXB = 24, JP1 = 27, JP2 = 30, JAK = 33, JAE = 35, JAA = 37, JTYPE = 39, JIMA = 40, JIMB = 41, JWE = 48, JWK = 51, JWA = 54, JQR = 57, JBRK = 61;
 // The fields of a contact
 const CS = 32;
 const NX = 3, NY = 4, NZ = 5, DEP = 6, R1 = 7, R2 = 10, T1 = 13, T2 = 16, KN = 19, KT1 = 20, KT2 = 21, MU = 22, BIAS = 23, JN = 24, JT1 = 25, JT2 = 26, IMA = 27, IMB = 28;
@@ -118,6 +118,7 @@ class World3 {
         this.margin = 0.02;
         this.awake = 0;
         this.sleepEps = 0.05;      // speed squared (plus a quarter of the spin squared) under which a body counts as at rest
+        this.hasWelds = false;
         this.cascade = false;      // a body that wakes up wakes the sleeping ones it touches (next step)
         this.onImpact = null;      // (a, b, x, y, z, approach speed) with the handles of the two bodies
         this.ccap = 0; this.nc = 0;
@@ -604,11 +605,60 @@ class World3 {
         this.toLocal(ha.i * ST, ax / l, ay / l, az / l, D, o + JAXA);
         this.toLocal(hb.i * ST, ax / l, ay / l, az / l, D, o + JAXB);
     }
+    // A weld: a ball joint that also keeps the relative orientation. It breaks when the load it carries in a step (an impulse in N.s) goes over `strength`
+    addWeld(ha, hb, wx, wy, wz, strength) {
+        this.addBall(ha, hb, wx, wy, wz);
+        const B = this.B, o = (this.nj - 1) * JS, D = this.JD, oa = ha.i * ST, ob = hb.i * ST;
+        D[o + JTYPE] = 2; D[o + JBRK] = strength; this.hasWelds = true;
+        // qrel = conj(qa) * qb
+        const ax = -B[oa + QX], ay = -B[oa + QY], az = -B[oa + QZ], aw = B[oa + QW], bx = B[ob + QX], by = B[ob + QY], bz = B[ob + QZ], bw = B[ob + QW];
+        D[o + JQR] = aw * bx + ax * bw + ay * bz - az * by; D[o + JQR + 1] = aw * by - ax * bz + ay * bw + az * bx; D[o + JQR + 2] = aw * bz + ax * by - ay * bx + az * bw; D[o + JQR + 3] = aw * bw - ax * bx - ay * by - az * bz;
+    }
+    // Removes joint j (the last one takes its place)
+    removeJoint(j) {
+        const last = --this.nj;
+        if (j != last) { this.JD.copyWithin(j * JS, last * JS, last * JS + JS); this.JI[2 * j] = this.JI[2 * last]; this.JI[2 * j + 1] = this.JI[2 * last + 1]; }
+    }
+    // The world position of the anchor of a joint
+    jointPos(j, out) {
+        const B = this.B, a = this.JI[2 * j] * ST, o = j * JS, D = this.JD, R = a + R0;
+        out[0] = B[a] + B[R] * D[o + JLA] + B[R + 1] * D[o + JLA + 1] + B[R + 2] * D[o + JLA + 2];
+        out[1] = B[a + 1] + B[R + 3] * D[o + JLA] + B[R + 4] * D[o + JLA + 1] + B[R + 5] * D[o + JLA + 2];
+        out[2] = B[a + 2] + B[R + 6] * D[o + JLA] + B[R + 7] * D[o + JLA + 1] + B[R + 8] * D[o + JLA + 2];
+    }
+    // Breaks the welds that carry too much (called before the joints are set up), or every one of them within r of a point
+    breakWelds(x, y, z, r) {
+        const D = this.JD, JI = this.JI, p = this.tmp3 || (this.tmp3 = new Float64Array(3));
+        for (let j = this.nj - 1; j >= 0; j--) {
+            const o = j * JS;
+            if (D[o + JTYPE] != 2) continue;
+            let broke = false;
+            if (r > 0) { this.jointPos(j, p); const dx = p[0] - x, dy = p[1] - y, dz = p[2] - z; broke = dx * dx + dy * dy + dz * dz < r * r; }
+            else {
+                const load = Math.hypot(D[o + JACC], D[o + JACC + 1], D[o + JACC + 2]) + 1.2 * Math.hypot(D[o + JWA], D[o + JWA + 1], D[o + JWA + 2]);
+                broke = load > D[o + JBRK];
+                if (broke) D[o + JERR] = load;
+            }
+            if (!broke) continue;
+            const a = JI[2 * j], b = JI[2 * j + 1];
+            this.wake(a); this.wake(b);
+            if (this.onBreak) { this.jointPos(j, p); this.onBreak(a, b, p[0], p[1], p[2], r > 0 ? 0 : D[o + JERR]); }
+            this.removeJoint(j);
+        }
+        this.version++;
+    }
     setupJoints(dt) {
+        if (this.hasWelds) this.breakWelds(0, 0, 0, 0);
         const B = this.B, D = this.JD, JI = this.JI;
         for (let j = 0; j < this.nj; j++) {
             const o = j * JS, a = JI[2 * j], b = JI[2 * j + 1], oa = a * ST, ob = b * ST, Ra = oa + R0, Rb = ob + R0;
-            const ima = B[oa + ASL] != 0 ? 0 : B[oa + IM], imb = B[ob + ASL] != 0 ? 0 : B[ob + IM];
+            let ima = B[oa + ASL] != 0 ? 0 : B[oa + IM], imb = B[ob + ASL] != 0 ? 0 : B[ob + IM];
+            if (ima == 0 && imb == 0) { D[o + JIMA] = -1; D[o + JACC] = D[o + JACC + 1] = D[o + JACC + 2] = D[o + JWA] = D[o + JWA + 1] = D[o + JWA + 2] = 0; continue; }
+            if (D[o + JTYPE] == 2) {
+                // A weld carries the movement: a body that moves wakes the one it is welded to
+                if (ima == 0 && B[oa + IM] > 0 && B[ob + VX] * B[ob + VX] + B[ob + VY] * B[ob + VY] + B[ob + VZ] * B[ob + VZ] > 0.05) { this.wake(a); ima = B[oa + IM]; }
+                else if (imb == 0 && B[ob + IM] > 0 && B[oa + VX] * B[oa + VX] + B[oa + VY] * B[oa + VY] + B[oa + VZ] * B[oa + VZ] > 0.05) { this.wake(b); imb = B[ob + IM]; }
+            }
             D[o + JIMA] = ima; D[o + JIMB] = imb;
             const lx = D[o + JLA], ly = D[o + JLA + 1], lz = D[o + JLA + 2], mx = D[o + JLB], my = D[o + JLB + 1], mz = D[o + JLB + 2];
             const r1x = B[Ra] * lx + B[Ra + 1] * ly + B[Ra + 2] * lz, r1y = B[Ra + 3] * lx + B[Ra + 4] * ly + B[Ra + 5] * lz, r1z = B[Ra + 6] * lx + B[Ra + 7] * ly + B[Ra + 8] * lz;
@@ -644,6 +694,24 @@ class World3 {
                     D[o + JAA + k] *= 0.95;
                     angImpulse(B, oa, ob, ima, imb, px, py, pz, D[o + JAA + k]);
                 }
+            } else if (D[o + JTYPE] == 2) {
+                // The orientation error: dq = qb * conj(qa * qrel), as a rotation vector
+                const qx = B[oa + QX], qy = B[oa + QY], qz = B[oa + QZ], qw = B[oa + QW], rx = D[o + JQR], ry = D[o + JQR + 1], rz = D[o + JQR + 2], rw = D[o + JQR + 3];
+                const tw = qw * rw - qx * rx - qy * ry - qz * rz, tx = qw * rx + qx * rw + qy * rz - qz * ry, ty = qw * ry - qx * rz + qy * rw + qz * rx, tz = qw * rz + qx * ry - qy * rx + qz * rw;
+                const cx = B[ob + QX], cy = B[ob + QY], cz = B[ob + QZ], cw = B[ob + QW];
+                // qb * conj(t)
+                const ex = -cw * tx + cx * tw - cy * tz + cz * ty, ey = -cw * ty + cx * tz + cy * tw - cz * tx, ez = -cw * tz - cx * ty + cy * tx + cz * tw, ew = cw * tw + cx * tx + cy * ty + cz * tz;
+                const sg = ew < 0 ? -2 : 2;
+                D[o + JWE] = sg * ex; D[o + JWE + 1] = sg * ey; D[o + JWE + 2] = sg * ez;
+                for (let k = 0; k < 3; k++) {
+                    const px = k == 0 ? 1 : 0, py = k == 1 ? 1 : 0, pz = k == 2 ? 1 : 0;
+                    let q = 0;
+                    if (ima) q += quadForm(B, oa, px, py, pz);
+                    if (imb) q += quadForm(B, ob, px, py, pz);
+                    D[o + JWK + k] = 1 / (q || 1e-9);
+                    D[o + JWA + k] *= 0.95;
+                    angImpulse(B, oa, ob, ima, imb, px, py, pz, D[o + JWA + k]);
+                }
             }
         }
         this.P.bj = 0.2 / dt;
@@ -652,6 +720,7 @@ class World3 {
         const B = this.B, D = this.JD, JI = this.JI, bj = this.P.bj;
         for (let j = j0; j < j1; j++) {
             const o = j * JS, oa = JI[2 * j] * ST, ob = JI[2 * j + 1] * ST, ima = D[o + JIMA], imb = D[o + JIMB];
+            if (ima < 0) continue;
             const r1x = D[o + JR1], r1y = D[o + JR1 + 1], r1z = D[o + JR1 + 2], r2x = D[o + JR2], r2y = D[o + JR2 + 1], r2z = D[o + JR2 + 2];
             for (let e = 0; e < 3; e++) {
                 const x = e == 0 ? 1 : 0, y = e == 1 ? 1 : 0, z = e == 2 ? 1 : 0;
@@ -666,6 +735,14 @@ class World3 {
                     const wr = (B[ob + WX] - B[oa + WX]) * px + (B[ob + WY] - B[oa + WY]) * py + (B[ob + WZ] - B[oa + WZ]) * pz;
                     const lam = (-bj * D[o + JAE + k] - wr) * D[o + JAK + k];
                     D[o + JAA + k] += lam;
+                    angImpulse(B, oa, ob, ima, imb, px, py, pz, lam);
+                }
+            } else if (D[o + JTYPE] == 2) {
+                for (let k = 0; k < 3; k++) {
+                    const px = k == 0 ? 1 : 0, py = k == 1 ? 1 : 0, pz = k == 2 ? 1 : 0;
+                    const wr = (B[ob + WX] - B[oa + WX]) * px + (B[ob + WY] - B[oa + WY]) * py + (B[ob + WZ] - B[oa + WZ]) * pz;
+                    const lam = (-bj * D[o + JWE + k] - wr) * D[o + JWK + k];
+                    D[o + JWA + k] += lam;
                     angImpulse(B, oa, ob, ima, imb, px, py, pz, lam);
                 }
             }

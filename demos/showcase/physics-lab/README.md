@@ -114,6 +114,20 @@ Keys: W/S or up/down, A/D or left/right, space brake, shift boost, R rescue (a c
 
 Events for the sound: `impact` (`kind` car, ragdoll, crate, ground or ramp, `material`, `speed`, `intensity`; weak ones are limited to one per 40 ms of simulation) and `gear` (`gear`, `rpm`, `up`). `Lab.audioState` has `motion`, `rpm`, `throttle`, `speed`, `airborne`, `skid`, `gear`, `awake`.
 
+## Demolition (`demolition.js`, `physics3d.js`)
+
+A 6-floor building of 1300 concrete pieces (slabs cut in 1.2 m pieces, columns cut in three) held by 2284 welds, brought down by charges or a wrecking ball, at 165 fps.
+
+`World3.addWeld()` is a ball joint that also keeps the relative orientation (three angular rows). It breaks when the load it carries in a step (the linear impulse plus the angular one) goes over its strength, which is a multiple of the weight of the lighter piece: a column blown out lets the slab above fall, and the fall breaks the other welds. `world.breakWelds(x, y, z, r)` breaks the ones within r (a charge), `world.onBreak` tells each one. Welds between sleeping bodies are skipped, and a moving body wakes the one it is welded to. Measured in node: the full collapse costs 6 to 10 ms per step at peak (about 1300 bodies awake, 10-15k contacts), 2.5 ms on average, and an untouched building sleeps (0.2 ms).
+
+Charges: click a piece to place one (a click is a pointer up that moved less than 6 px; drag orbits the camera), "Detonate" fires them in order 0.12 s apart. "Wrecking ball" releases a ball of 10 t on a chain of three capsules and ball joints from the crane. The auto demo places 10 charges and detonates them, then the next cycle swings the ball, and loops (`--demo-cycle=1` starts with the ball).
+
+Dust and fire are GPU particles: the CPU writes where and when each one is born into a ring of 32768 (`spawn()`), and the vertex shader computes the position from the age (drag, a little lift), so nothing is updated. Breaks and impacts spawn dust, charges fire and a cloud.
+
+The replay keeps the last 5 s of the simulation (300 steps): the pose of the bodies that were awake (7 floats, Float32; 12 MB in all) and `base`, the pose of everyone before the oldest frame (a frame dropped from the ring is folded into it), so sleeping pieces cost nothing. "Replay" plays it at 0.25x with interpolation, a low camera going the other way and a colder picture; the dust is replayed too, because it is a function of time. The auto demo starts it 2.2 s after the collapse begins, and builds the next building when it ends.
+
+Events: `charge` (`phase` placed, fired or ball), `break` (`size`, `speed`, material concrete; 5 per frame at most), `impact` (kind slab, ground or ball), `collapse` (`phase` start or done, `mass`, `floors`) and `replay` (`phase` start or end). `Lab.audioState`: `motion`, `awake`, `dust`, `collapse`, `replay`, `charges`. Options: `--scene=demolition`, `--statdemo`, `--demo-cycle=N`, `--demo-click=x,y,t`.
+
 ## Particles (`particles.js`)
 
 1 048 576 particles simulated and drawn on the GPU with WebGL 2. The state (position, velocity) is a 1024x1024 RGBA32F texture updated by a fragment shader pass (ping-pong, needs `EXT_color_buffer_float`); a particle is moved by a curl noise flow field (two octaves of value noise, the curl by finite differences) and by up to 8 attractors. They are drawn as 1M additive points: the vertex shader has no attributes and reads its state with `texelFetch(gl_VertexID)`, into a half float feedback buffer that is faded and slightly blurred every frame (the motion blur), then a last pass adds a bloom and tone maps.
