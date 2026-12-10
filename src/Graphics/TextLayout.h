@@ -39,14 +39,22 @@ class SkiaContext;
 
     Three levels, each one kept until what it depends on changes :
      - the shape of a paragraph (glyphs, advances, fonts with the fallback
-       ones, break units), which depends on its text and styles only
+       ones, break units), which depends on its text and styles only.
+       The glyphs come from HarfBuzz (TextShaper) : kerning, ligatures,
+       marks on their base, sequences of emojis
      - the lines, which depend on the frames and the exclusions : a change
        lays the lines out again from the first one concerned, and stops at
        the first paragraph found where it was (see layout())
      - the text blobs, built when a piece of line is first drawn
 
-    No shaping engine : one glyph per code point, left to right. Scripts
-    that need more (Arabic, Indic) would need HarfBuzz and ICU.
+    Everything but the glyphs is per code point (a "slot", what the code
+    calls g : the caret, the styles, the line breaks, the advances), so a
+    ligature is as many slots as it has letters, each with its part of the
+    width, and the glyphs of a cluster belong to its first slot.
+
+    Left to right only : the letters of Arabic or Hebrew are joined but not
+    reordered (no bidi yet). NIDIUM_NO_TEXT_SHAPING=1 gives one glyph per
+    code point, as before HarfBuzz.
 */
 class TextLayout
 {
@@ -99,6 +107,7 @@ public:
         kChar_LetterSpacing = 1 << 8,
         kChar_Link          = 1 << 9,
         kChar_Rise          = 1 << 10,
+        kChar_Features      = 1 << 11,
         kChar_All           = 0xffffffff
     };
 
@@ -129,6 +138,8 @@ public:
         /* Moves the baseline up (superscript) */
         float rise = 0;
         std::string link;
+        /* OpenType features, as font-feature-settings : "liga 0, tnum, ss01" */
+        std::string features;
         /* An inline box : a place kept in the line for what the application draws */
         float boxWidth  = 0;
         float boxHeight = 0;
@@ -408,7 +419,7 @@ private:
         float spaceWidth;
     };
 
-    enum GlyphFlags : uint8_t
+    enum GlyphFlags : uint16_t
     {
         kGlyph_Space     = 1 << 0, /* a break opportunity that hangs at the end of a line */
         kGlyph_Stretch   = 1 << 1, /* takes the extra width of a justified line */
@@ -417,7 +428,17 @@ private:
         kGlyph_Box       = 1 << 4,
         kGlyph_LineBreak = 1 << 5,
         kGlyph_BreakAfter = 1 << 6,
-        kGlyph_SoftHyphen = 1 << 7
+        kGlyph_SoftHyphen = 1 << 7,
+        kGlyph_Joined     = 1 << 8, /* not the first of its cluster : no line break before it */
+        kGlyph_Unshaped   = 1 << 9  /* not given to the shaper : no glyph, a width of its own */
+    };
+
+    /* A glyph to draw : where it is from the x of its slot and from the baseline */
+    struct Glyph
+    {
+        SkGlyphID id;
+        float x;
+        float y;
     };
 
     enum UnitFlags : uint8_t
@@ -444,15 +465,23 @@ private:
         /* Position of its first character in the text */
         uint32_t start = 0;
 
-        /* Shape, one entry per code point */
+        /* Shape, one entry per code point (slot) */
         bool shaped = false;
         bool decorated = false;
-        std::vector<SkGlyphID> glyphs;
+        /* Some glyphs aren't on the baseline (marks placed by the font) */
+        bool offsets = false;
         std::vector<float> advances;
         std::vector<uint32_t> chars; /* index in |text| */
         std::vector<uint16_t> fonts;
         std::vector<uint16_t> styles;
-        std::vector<uint8_t> flags;
+        std::vector<uint16_t> flags;
+        /*
+            The glyphs, in the order of the slots. The ones of the slot g :
+            from glyphStart[g] to glyphStart[g + 1], none when it's inside
+            a cluster or shows nothing.
+        */
+        std::vector<Glyph> glyphs;
+        std::vector<uint32_t> glyphStart;
         std::vector<Unit> units;
         /* Ascent and descent of a line without text */
         float emptyAscent  = 0;
@@ -596,6 +625,12 @@ private:
                      float size);
     uint16_t fallbackFont(uint16_t base, uint16_t style, int32_t cp, bool emoji);
     void shape(Paragraph &para);
+    void shapeRun(Paragraph &para, uint32_t g0, uint32_t g1, uint16_t font,
+                  uint32_t script, bool fallback);
+    void shapePlain(Paragraph &para, uint32_t g0, uint32_t g1, uint16_t font,
+                    bool fallback);
+    void setCluster(Paragraph &para, uint32_t g0, uint32_t g1, uint16_t font,
+                    float advance);
     void buildUnits(Paragraph &para);
     void lineMetrics(const Paragraph &para, uint16_t font, uint16_t style,
                      float &ascent, float &descent) const;
@@ -684,6 +719,14 @@ private:
     std::vector<int32_t> m_CodePoints;
     std::vector<SkGlyphID> m_TmpGlyphs;
     std::vector<float> m_TmpWidths;
+    /* The glyphs of the paragraph being shaped, with their slot */
+    struct SlotGlyph
+    {
+        uint32_t slot;
+        Glyph glyph;
+    };
+    std::vector<SlotGlyph> m_SlotGlyphs;
+    bool m_SlotGlyphsSorted = true;
 };
 
 } // namespace Graphics

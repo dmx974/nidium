@@ -158,6 +158,14 @@ static bool ParseCharStyle(JSContext *cx, JS::HandleObject obj,
     NIDIUM_TEXT_NUMBER("letterSpacing", style.letterSpacing, TextLayout::kChar_LetterSpacing)
     NIDIUM_TEXT_NUMBER("rise", style.rise, TextLayout::kChar_Rise)
 
+    for (const char *name : { "features", "fontFeatureSettings" }) {
+        if (!GetString(cx, obj, name, str, &given)) return false;
+        if (given) {
+            style.features = str;
+            *fields |= TextLayout::kChar_Features;
+        }
+    }
+
     for (const char *name : { "weight", "fontWeight" }) {
         if (!GetGiven(cx, obj, name, &value, &given)) return false;
         if (!given) {
@@ -725,6 +733,7 @@ JSObject *JSTextLayout::JS_styleAt(JSContext *cx, double pos)
     builder.set("underline", st.underline);
     builder.set("strike", st.strike);
     builder.set("letterSpacing", static_cast<double>(st.letterSpacing));
+    builder.set("features", st.features.c_str());
 
     SkiaContext::GetStringColor(st.color, color);
     builder.set("color", color);

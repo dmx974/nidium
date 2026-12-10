@@ -84,6 +84,7 @@
         if (a.color) out.color = a.color;
         if (a.background) out.background = a.background;
         if (a.link || a.href) out.link = a.link || a.href;
+        if (a.features !== undefined) out.features = a.features;
         for (const [name, key] of [["size", "size"], ["weight", "weight"], ["spacing", "letterSpacing"],
             ["letterspacing", "letterSpacing"], ["rise", "rise"], ["indent", "indent"],
             ["lineheight", "lineHeight"], ["spacebefore", "spaceBefore"], ["spaceafter", "spaceAfter"],

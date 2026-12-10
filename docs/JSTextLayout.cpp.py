@@ -12,7 +12,7 @@ The layout is cached at three levels: the glyphs of each paragraph (computed aga
 
 The `<ui-rich-text>` element of the UI kit is built on it: use the class directly to draw text in your own `paint()`.
 
-Limits: scripts that read left to right and need no shaping (no Arabic nor Indic scripts yet, no kerning pairs, emoji sequences aren't joined); words are only cut at soft hyphens (U+00AD), or anywhere when a word is longer than its line.""",
+Limits: left to right only (the letters of Arabic and Hebrew are joined but not reordered: no bidirectional text yet); words are only cut at soft hyphens (U+00AD), or anywhere when a word is longer than its line.""",
     [ SeeDoc( "CanvasRenderingContext2D" ), SeeDoc( "Path2D" ) ],
     [ExampleDoc( """var layout = new TextLayout({font: "Georgia", size: 16, lineHeight: 1.5, align: "justify", width: 400});
 
@@ -40,11 +40,13 @@ layout.updateExclusion(id, {x: 180});""")],
 
 ConstructorDoc( "TextLayout", """Create a layout. The options are the default styles of the text and of the paragraphs, and the width.
 
-Styles of the text (also on a run): `font` (a family: one loaded by the application, one of the system, or `serif`, `sans-serif`, `monospace`), `size`, `weight` (100 to 900; `bold: true` is 700), `italic`, `underline`, `strike`, `color`, `background`, `letterSpacing`, `rise` (moves the text up), `link` (any string, given back by `hitTest()`).
+Styles of the text (also on a run): `font` (a family: one loaded by the application, one of the system, or `serif`, `sans-serif`, `monospace`), `size`, `weight` (100 to 900; `bold: true` is 700), `italic`, `underline`, `strike`, `color`, `background`, `letterSpacing`, `features` (OpenType features as in CSS `font-feature-settings`: `"tnum"`, `"liga 0, kern 0"`, `"ss01, smcp"`), `rise` (moves the text up), `link` (any string, given back by `hitTest()`).
+
+The text is shaped by HarfBuzz with the tables of the font: kerning, ligatures, marks placed on their letter, sequences of emojis. Positions stay offsets in the text: the caret stops between the letters of a ligature, and takes a letter with its marks or a sequence of emojis as one. Letter spacing turns the ligatures off unless `features` asks for them. Left to right only.
 
 Styles of a paragraph: `align` (`left`, `center`, `right`, `justify`), `lineHeight` (a multiple of the font size; 0: the height of the font), `indent` (first line), `spaceBefore`, `spaceAfter`, `marginLeft`, `marginRight`, `dropCap` (the first letter takes this number of lines).
 
-`fontFamily`, `fontSize`, `fontWeight`, `backgroundColor` and `textAlign` are accepted too.""",
+`fontFamily`, `fontSize`, `fontWeight`, `fontFeatureSettings`, `backgroundColor` and `textAlign` are accepted too.""",
     NO_Sees,
     NO_Examples,
     [ ParamDoc( "options", "Default styles and `width`", "Object", NO_Default, IS_Optional ) ],
@@ -317,7 +319,7 @@ layout.format(0, layout.length, {align: "justify"});""")],
     NO_Returns
 )
 
-FunctionDoc( "TextLayout.styleAt", "The styles of the character at a position and of its paragraph: `{font, size, weight, italic, underline, strike, letterSpacing, color, background, link, box, align, lineHeight, indent, spaceBefore, spaceAfter, dropCap}`.",
+FunctionDoc( "TextLayout.styleAt", "The styles of the character at a position and of its paragraph: `{font, size, weight, italic, underline, strike, letterSpacing, features, color, background, link, box, align, lineHeight, indent, spaceBefore, spaceAfter, dropCap}`.",
     SeesDocs( "TextLayout.format" ),
     NO_Examples,
     IS_Dynamic, IS_Public, IS_Fast,

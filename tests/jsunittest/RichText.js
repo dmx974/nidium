@@ -1190,6 +1190,210 @@ Tests.register("TextShaper features, and a font without tables for them", functi
 
 // }}}
 
+// {{{ The layout shapes its paragraphs with it
+
+// A family of the system whose "fi" is one glyph, undefined when there is none
+function ligatureFont() {
+    var probe = new TextLayout({});
+    var names = ["Calibri", "Times New Roman", "Hoefler Text", "Baskerville", "Georgia", "serif", "sans-serif"];
+
+    for (var i = 0; i < names.length; i++) {
+        if (probe.__shape("fi", {font: names[i], size: 20}).glyphs == 1) {
+            return names[i];
+        }
+    }
+}
+
+Tests.register("TextLayout shapes its text : kerning, and the features style", function() {
+    var text = "AVAVAV To Wa Ty";
+    var shaped = create(text, {size: 40, width: 2000});
+    var unkerned = create(text, {size: 40, width: 2000, features: "kern 0"});
+    var hook = shaped.__shape(text, {font: "sans-serif", size: 40});
+
+    near(shaped.lineInfo(0).width, hook.width, 0.01, "The line is as wide as the shaped text");
+    near(unkerned.lineInfo(0).width, hook.plain.width, 0.01, "Without kerning : the advances of the glyphs");
+    Assert(shaped.lineInfo(0).width < unkerned.lineInfo(0).width - 2, "Kerned");
+    Assert.equal(unkerned.styleAt(3).features, "kern 0");
+    Assert.equal(shaped.styleAt(3).features, "");
+
+    // The caret before a letter is where its glyph starts
+    var x = 0;
+    for (var i = 0; i <= 6; i++) {
+        near(shaped.caretRect(i).x, x, 0.01, "caret " + i);
+        x += hook.advances[i];
+    }
+
+    // A color or a link in a word doesn't move its letters : the runs of one font are shaped together
+    var colored = create([{runs: ["AV", {text: "AV", color: "#c00"}, {text: "AV To", link: "x"}, " Wa Ty"]}],
+        {size: 40, width: 2000});
+    near(colored.lineInfo(0).width, shaped.lineInfo(0).width, 0.01, "Kerning between runs");
+    Assert.equal(colored.styleAt(3).color, "#cc0000");
+
+    // Features on a part of the text
+    shaped.format(0, 6, {features: "kern 0"});
+    var width = shaped.lineInfo(0).width;
+    Assert(width > hook.width + 1 && width < hook.plain.width - 0.5, "Only AVAVAV lost its kerning : " + width);
+    Assert.equal(shaped.styleAt(2).features, "kern 0");
+    Assert.equal(shaped.styleAt(8).features, "");
+    shaped.format(0, 6, {features: ""});
+    near(shaped.lineInfo(0).width, hook.width, 0.01, "Kerned again");
+
+    // fontFeatureSettings is the same style
+    near(create(text, {size: 40, width: 2000, fontFeatureSettings: "kern 0"}).lineInfo(0).width, hook.plain.width, 0.01);
+});
+
+Tests.register("TextLayout ligatures : the caret stops between their letters", function() {
+    var font = ligatureFont();
+
+    if (!font) {
+        // No font with a "fi" ligature on this system
+        return;
+    }
+
+    var text = "fig find";
+    var options = {font: font, size: 40, width: 2000};
+    var layout = create(text, options);
+    var hook = layout.__shape(text, options);
+
+    Assert(hook.glyphs < text.length, "Two ligatures : " + hook.glyphs + " glyphs");
+    near(layout.lineInfo(0).width, hook.width, 0.01);
+
+    // One glyph for two letters : each has half of its width
+    var c0 = layout.caretRect(0).x, c1 = layout.caretRect(1).x, c2 = layout.caretRect(2).x;
+    near(c2 - c0, hook.advances[0], 0.01, "The ligature");
+    near(c1 - c0, (c2 - c0) / 2, 0.01, "The caret in the middle of the ligature");
+    Assert.equal(layout.moveCaret(0, "right").pos, 1);
+    Assert.equal(layout.moveCaret(2, "left").pos, 1);
+    Assert.equal(layout.hitTest(c1 + 1, 5).pos, 1);
+    near(layout.selectionRects(1, 2)[0].width, (c2 - c0) / 2, 0.01, "Half of it selected");
+
+    // Spaced letters aren't merged, as in CSS
+    var apart = create(text, Object.assign({features: "liga 0, clig 0"}, options));
+    var spaced = create(text, Object.assign({letterSpacing: 2}, options));
+    Assert.equal(layout.__shape(text, Object.assign({features: "liga 0, clig 0"}, options)).glyphs, text.length,
+        "No ligature with liga 0");
+    near(spaced.lineInfo(0).width, apart.lineInfo(0).width + 2 * text.length, 0.01, "Letter spacing");
+    near(spaced.caretRect(1).x, apart.caretRect(1).x + 2, 0.01);
+
+    // unless the style asks for them
+    var both = create(text, Object.assign({letterSpacing: 2, features: "liga"}, options));
+    near(both.lineInfo(0).width, layout.lineInfo(0).width + 2 * text.length, 0.01, "Ligatures asked with spacing");
+
+    // A word wider than its column is never cut inside a ligature
+    var narrow = create("fififififififififififi", {font: font, size: 40, width: 100});
+    Assert(narrow.lineCount > 2);
+    lines(narrow).forEach(function(line) {
+        Assert.equal(line.start % 2, 0, "A line starts with a ligature");
+        Assert(line.width <= 100.01);
+    });
+
+    // A soft hyphen in it : the line breaks there, each part with its glyphs
+    var word = "of\u00adfi\u00adcial";
+    var whole = create(word, options);
+    var cut = create(word, Object.assign({}, options, {width: whole.lineInfo(0).width - 10}));
+    Assert.equal(whole.lineCount, 1);
+    Assert.equal(cut.lineCount, 2);
+    Assert.equal(cut.lineInfo(0).end, 6);
+});
+
+Tests.register("TextLayout graphemes : the caret takes a letter with its marks, a sequence of emojis", function() {
+    var stops = function(text) {
+        var layout = create(text, {width: 2000, size: 30});
+        var out = [0], pos = 0;
+
+        while (pos < text.length && out.length < 50) {
+            pos = layout.moveCaret(pos, "right").pos;
+            out.push(pos);
+        }
+
+        var back = [pos];
+
+        while (pos > 0 && back.length < 50) {
+            pos = layout.moveCaret(pos, "left").pos;
+            back.push(pos);
+        }
+
+        Assert.equal(back.reverse().join(","), out.join(","), "The same stops backwards");
+
+        // The caret never goes back
+        for (var i = 1; i < out.length; i++) {
+            Assert(layout.caretRect(out[i]).x >= layout.caretRect(out[i - 1]).x, "caret of " + out[i]);
+        }
+
+        return out.join(",");
+    };
+
+    // e + acute, a + diaeresis + macron, x
+    Assert.equal(stops("e\u0301a\u0308\u0304x"), "0,2,5,6");
+    // Man, woman, girl joined in a family, then x
+    Assert.equal(stops("\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67x"), "0,8,9");
+    // Thumbs up with a skin tone
+    Assert.equal(stops("\ud83d\udc4d\ud83c\udffd!"), "0,4,5");
+    // Two flags : pairs of regional indicators
+    Assert.equal(stops("\ud83c\uddeb\ud83c\uddf7\ud83c\uddef\ud83c\uddf5."), "0,4,8,9");
+    // Devanagari : a consonant and its vowel sign
+    Assert.equal(stops("\u0915\u093f\u0924\u093e\u092c"), "0,2,4,5");
+    // Thai : the vowels written above
+    Assert.equal(stops("\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35"), "0,1,3,4,6");
+    // A Hangul syllable written with its three jamos
+    Assert.equal(stops("\u1112\u1161\u11ab\u1100"), "0,3,4");
+    // A heart asked as an emoji (U+FE0F)
+    Assert.equal(stops("\u2764\ufe0fa"), "0,2,3");
+
+    // An accent takes no room : the font puts it on its letter
+    var size = {width: 2000, size: 30};
+    near(create("e\u0301e\u0301", size).lineInfo(0).width, create("ee", size).lineInfo(0).width, 0.5);
+    near(create("e\u0301", size).caretRect(1).x, create("e\u0301", size).caretRect(2).x, 0.01,
+        "Nothing between a letter and its accent");
+
+    // The emojis of a sequence are one glyph, a skin tone changes the emoji it follows
+    var one = create("\ud83d\udc68", size).lineInfo(0).width;
+    Assert(one > 20, "An emoji : " + one);
+    var family = create("\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67", size).lineInfo(0).width;
+    Assert(family < one * 2, "A family is one glyph, not three : " + family + " and " + one);
+    near(create("\ud83d\udc4d\ud83c\udffd", size).lineInfo(0).width, create("\ud83d\udc4d", size).lineInfo(0).width, 1);
+
+    // The text of a script the font doesn't have : another font, shaped too
+    var hindi = create("\u0928\u092e\u0938\u094d\u0924\u0947 abc", size);
+    Assert(hindi.caretRect(6).x > 30, "Devanagari has a width : " + hindi.caretRect(6).x);
+    var x = -1;
+    for (var i = 0; i <= 10; i++) {
+        Assert(hindi.caretRect(i).x >= x, "caret " + i);
+        x = hindi.caretRect(i).x;
+    }
+});
+
+Tests.register("TextLayout draws the marks on their letters", function() {
+    var canvas = new Canvas(200, 120);
+    var ctx = canvas.getContext("2d");
+    var draw = function(text) {
+        var layout = create(text, {size: 60, width: 190, color: "#000"});
+        ctx.clearRect(0, 0, 200, 120);
+        layout.draw(ctx, 10, 10);
+        return layout;
+    };
+
+    var plain = draw("o");
+    var width = plain.lineInfo(0).width;
+    var letter = ink(ctx, 0, 0, 200, 120);
+    Assert(letter > 200, "The letter is drawn : " + letter);
+
+    // o with a circumflex and a tilde above it : more ink, all of it over the letter
+    var marked = draw("o\u0302\u0303");
+    near(marked.lineInfo(0).width, width, 0.5, "The marks take no room");
+    Assert(ink(ctx, 0, 0, 200, 120) > letter * 1.15, "The marks are drawn");
+    Assert.equal(ink(ctx, 10 + Math.ceil(width) + 6, 0, 100, 120), 0, "Nothing beside the letter");
+    Assert.equal(ink(ctx, 0, 0, 4, 120), 0, "Nothing before the letter");
+
+    // The outline has them too
+    var bounds = marked.outline().getBounds();
+    var plainBounds = create("o", {size: 60, width: 190}).outline().getBounds();
+    Assert(bounds.top < plainBounds.top - 4, "The outline of the marks is above the letter : " + bounds.top + " and " + plainBounds.top);
+    near(bounds.left, plainBounds.left, 3);
+});
+
+// }}}
+
 // {{{ <ui-rich-text> (src/Embed/framework/ui/rich-text.js), driven by window.simulateMouse() and simulateKey()
 
 const Elements = require("Elements");
@@ -1281,6 +1485,7 @@ Tests.registerAsync("RichText element reads its markup", function(next) {
             Assert.equal(L.styleAt(text.indexOf("and") + 1).weight, 400);
             Assert.equal(L.styleAt(text.indexOf("italic") + 1).italic, true);
             Assert.equal(L.styleAt(text.indexOf("Some")).align, "justify");
+            Assert.equal(L.styleAt(text.indexOf("Loose")).features, "");
 
             var p = point(el, text.indexOf("link") + 2);
             Assert.equal(L.hitTest(p.x - INSET, p.y - INSET).link, "https://example.org/x");

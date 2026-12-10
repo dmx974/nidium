@@ -184,8 +184,13 @@ bool TextShaper::Shape(const SkFont &font, const char16_t *text, size_t textLeng
 
     hb_buffer_t *buffer = s_Buffer;
 
-    /* A glyph keeps the index of its character unless the font merges them (ligature, marks) */
-    hb_buffer_set_cluster_level(buffer, HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS);
+    /*
+        A cluster per grapheme (a base and its marks, the emojis of a
+        sequence) unless the font merges more (ligature), and no glyph for
+        what shows nothing.
+    */
+    hb_buffer_set_cluster_level(buffer, HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES);
+    hb_buffer_set_flags(buffer, HB_BUFFER_FLAG_REMOVE_DEFAULT_IGNORABLES);
     hb_buffer_add_utf16(buffer, reinterpret_cast<const uint16_t *>(text),
                         static_cast<int>(textLength), static_cast<unsigned int>(offset),
                         static_cast<int>(length));
@@ -194,6 +199,8 @@ bool TextShaper::Shape(const SkFont &font, const char16_t *text, size_t textLeng
 
     if (options.script) {
         hb_buffer_set_script(buffer, hb_script_from_string(options.script, -1));
+    } else if (options.scriptTag) {
+        hb_buffer_set_script(buffer, hb_script_from_iso15924_tag(options.scriptTag));
     }
     if (options.language) {
         hb_buffer_set_language(buffer, hb_language_from_string(options.language, -1));
@@ -238,6 +245,38 @@ bool TextShaper::Shape(const SkFont &font, const char16_t *text, size_t textLeng
     }
 
     return true;
+}
+
+uint32_t TextShaper::ScriptOf(int32_t cp)
+{
+    if (cp < 0x80) {
+        return ((cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z')) ? HB_SCRIPT_LATIN : 0;
+    }
+
+    hb_script_t script = hb_unicode_script(hb_unicode_funcs_get_default(), cp);
+
+    if (script == HB_SCRIPT_COMMON || script == HB_SCRIPT_INHERITED
+        || script == HB_SCRIPT_UNKNOWN || script == HB_SCRIPT_INVALID) {
+        return 0;
+    }
+
+    return hb_script_to_iso15924_tag(script);
+}
+
+bool TextShaper::IsMark(int32_t cp)
+{
+    if (cp < 0x300) {
+        return false;
+    }
+
+    switch (hb_unicode_general_category(hb_unicode_funcs_get_default(), cp)) {
+        case HB_UNICODE_GENERAL_CATEGORY_NON_SPACING_MARK:
+        case HB_UNICODE_GENERAL_CATEGORY_SPACING_MARK:
+        case HB_UNICODE_GENERAL_CATEGORY_ENCLOSING_MARK:
+            return true;
+        default:
+            return false;
+    }
 }
 
 void TextShaper::PurgeCaches()

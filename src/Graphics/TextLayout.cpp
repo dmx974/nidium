@@ -6,6 +6,7 @@
 #include "Graphics/TextLayout.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <algorithm>
@@ -14,6 +15,7 @@
 
 #include "Binding/JSDocument.h"
 #include "Graphics/SkiaContext.h"
+#include "Graphics/TextShaper.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkFontMetrics.h"
@@ -47,13 +49,47 @@ static inline bool IsLowSurrogate(char16_t c)
     return c >= 0xDC00 && c <= 0xDFFF;
 }
 
+/* Part of the grapheme of what is before it : a mark, a skin tone of an emoji */
 static inline bool IsCombining(int32_t cp)
 {
-    return (cp >= 0x0300 && cp <= 0x036F) || (cp >= 0x1AB0 && cp <= 0x1AFF)
-           || (cp >= 0x1DC0 && cp <= 0x1DFF) || (cp >= 0x20D0 && cp <= 0x20FF)
-           || (cp >= 0xFE20 && cp <= 0xFE2F)
-           /* The skin tones of the emojis */
-           || (cp >= 0x1F3FB && cp <= 0x1F3FF);
+    return TextShaper::IsMark(cp) || (cp >= 0x1F3FB && cp <= 0x1F3FF)
+           /* Halfwidth katakana voiced marks */
+           || cp == 0xFF9E || cp == 0xFF9F;
+}
+
+/* Shows nothing, and changes what is around it : joiners, variation selectors, tags */
+static inline bool IsFormat(int32_t cp)
+{
+    return cp == 0x200C || cp == 0x200D || cp == 0x2060 || cp == 0xFEFF
+           || (cp >= 0xFE00 && cp <= 0xFE0F) || (cp >= 0xE0100 && cp <= 0xE01EF)
+           || (cp >= 0xE0020 && cp <= 0xE007F);
+}
+
+/* The two letters of a flag */
+static inline bool IsRegional(int32_t cp)
+{
+    return cp >= 0x1F1E6 && cp <= 0x1F1FF;
+}
+
+/* A vowel or a final consonant of Hangul, after the jamo or the syllable it completes */
+static inline bool IsJamoAfter(int32_t prev, int32_t cp)
+{
+    return cp >= 0x1160 && cp <= 0x11FF
+           && ((prev >= 0x1100 && prev <= 0x11FF) || (prev >= 0xAC00 && prev <= 0xD7A3));
+}
+
+/* NIDIUM_NO_TEXT_SHAPING=1 : one glyph per code point, without HarfBuzz */
+static bool ShapingEnabled()
+{
+    static int enabled = -1;
+
+    if (enabled < 0) {
+        const char *env = getenv("NIDIUM_NO_TEXT_SHAPING");
+
+        enabled = !(env && *env && *env != '0');
+    }
+
+    return enabled != 0;
 }
 
 /* Written without spaces : a line can break between any two of them */
@@ -406,7 +442,8 @@ bool TextLayout::CharStyle::operator==(const CharStyle &o) const
            && underline == o.underline && strike == o.strike && color == o.color
            && background == o.background && letterSpacing == o.letterSpacing
            && rise == o.rise && boxWidth == o.boxWidth && boxHeight == o.boxHeight
-           && family == o.family && link == o.link && box == o.box;
+           && family == o.family && link == o.link && box == o.box
+           && features == o.features;
 }
 
 void TextLayout::CharStyle::merge(const CharStyle &from, uint32_t fields)
@@ -422,6 +459,7 @@ void TextLayout::CharStyle::merge(const CharStyle &from, uint32_t fields)
     if (fields & kChar_LetterSpacing) letterSpacing = from.letterSpacing;
     if (fields & kChar_Link) link = from.link;
     if (fields & kChar_Rise) rise = from.rise;
+    if (fields & kChar_Features) features = from.features;
 }
 
 void TextLayout::ParaStyle::merge(const ParaStyle &from, uint32_t fields)
@@ -1042,8 +1080,258 @@ void TextLayout::lineMetrics(const Paragraph &para, uint16_t font, uint16_t styl
 }
 
 /*
-    One glyph per code point, from the font of its style or from one that
-    has it. The advances don't depend on the lines, the units neither.
+    The advance of a cluster goes to its slots : in equal parts to the ones
+    a caret stops at (the letters of a ligature), nothing to the others (the
+    marks of a letter).
+*/
+void TextLayout::setCluster(Paragraph &para, uint32_t g0, uint32_t g1, uint16_t font,
+                            float advance)
+{
+    uint32_t stops = 0;
+
+    for (uint32_t g = g0; g < g1; g++) {
+        if (!(para.flags[g] & kGlyph_NoStop)) {
+            stops++;
+        }
+    }
+
+    for (uint32_t g = g0; g < g1; g++) {
+        bool stop = !(para.flags[g] & kGlyph_NoStop);
+        float a   = 0;
+
+        if (stops > 0) {
+            a = stop ? advance / stops : 0;
+        } else if (g == g0) {
+            a = advance;
+        }
+
+        if (stop) {
+            a += m_Styles[para.styles[g]].letterSpacing;
+        }
+
+        para.advances[g] = a;
+        para.fonts[g]    = font;
+
+        if (g > g0) {
+            para.flags[g] |= kGlyph_Joined;
+        }
+    }
+}
+
+/*
+    Without the shaper (a font it can't read, NIDIUM_NO_TEXT_SHAPING) : one
+    glyph per code point, from |font| or from one that has it.
+*/
+void TextLayout::shapePlain(Paragraph &para, uint32_t g0, uint32_t g1, uint16_t font,
+                            bool fallback)
+{
+    uint32_t count = static_cast<uint32_t>(m_CodePoints.size());
+
+    for (uint32_t g = g0; g < g1; g++) {
+        int32_t cp = m_CodePoints[g];
+
+        para.fonts[g] = font;
+
+        if (para.flags[g] & kGlyph_Invisible) {
+            para.advances[g] = 0;
+            continue;
+        }
+
+        uint16_t used   = font;
+        SkGlyphID glyph = m_Fonts[font].font.unicharToGlyph(cp);
+        bool emoji      = g + 1 < count && m_CodePoints[g + 1] == 0xFE0F;
+
+        if (!fallback && (glyph == 0 || emoji)) {
+            uint16_t other = this->fallbackFont(font, para.styles[g], cp,
+                                                emoji || cp >= 0x1F000);
+
+            if (other != font) {
+                SkGlyphID otherGlyph = m_Fonts[other].font.unicharToGlyph(cp);
+
+                if (otherGlyph != 0) {
+                    glyph = otherGlyph;
+                    used  = other;
+                }
+            }
+        }
+
+        float advance = m_Fonts[used].font.getWidth(glyph);
+
+        if (!(para.flags[g] & kGlyph_NoStop)) {
+            advance += m_Styles[para.styles[g]].letterSpacing;
+        }
+
+        para.advances[g] = advance;
+        para.fonts[g]    = used;
+
+        m_SlotGlyphs.push_back(SlotGlyph{ g, Glyph{ glyph, 0, 0 } });
+    }
+}
+
+/*
+    The glyphs of the slots from |g0| to |g1| : one style of shaping (font,
+    features), one script. A cluster the font has no glyph for is shaped
+    again with a font that has its characters, with the clusters next to it
+    that go to the same font (the emojis of a sequence, a run of ideographs).
+*/
+void TextLayout::shapeRun(Paragraph &para, uint32_t g0, uint32_t g1, uint16_t font,
+                          uint32_t script, bool fallback)
+{
+    static std::vector<TextShaper::Glyph> shaped;
+    uint32_t offset = para.chars[g0];
+    uint32_t end    = g1 < para.chars.size() ? para.chars[g1]
+                                             : static_cast<uint32_t>(para.text.size());
+    bool done       = false;
+
+    if (ShapingEnabled()) {
+        const CharStyle &st = m_Styles[para.styles[g0]];
+        TextShaper::Options options;
+        std::string features;
+
+        if (st.letterSpacing != 0) {
+            /* Spaced letters aren't merged, as in CSS. What the style asks comes after : it wins */
+            features = "liga 0, clig 0";
+
+            if (!st.features.empty()) {
+                features += ", " + st.features;
+            }
+
+            options.features = features.c_str();
+        } else if (!st.features.empty()) {
+            options.features = st.features.c_str();
+        }
+
+        options.scriptTag = script;
+
+        shaped.clear();
+        done = TextShaper::Shape(m_Fonts[font].font, para.text.data(), para.text.size(),
+                                 offset, end - offset, shaped, options);
+    }
+
+    if (!done) {
+        this->shapePlain(para, g0, g1, font, fallback);
+        return;
+    }
+
+    struct Pending
+    {
+        uint32_t g0;
+        uint32_t g1;
+        uint16_t font;
+    };
+
+    std::vector<Pending> pending;
+    size_t count = shaped.size();
+    uint32_t c0  = g0;
+    /* A run has letter spacing or not; with it, each style has its own */
+    bool spaced = m_Styles[para.styles[g0]].letterSpacing != 0;
+
+    m_SlotGlyphs.reserve(m_SlotGlyphs.size() + count);
+
+    for (size_t h = 0; h < count;) {
+        uint32_t cluster = shaped[h].cluster;
+        size_t h1        = h + 1;
+        bool missing     = shaped[h].id == 0;
+
+        while (h1 < count && shaped[h1].cluster == cluster) {
+            missing = missing || shaped[h1].id == 0;
+            h1++;
+        }
+
+        /* The slots of the cluster : up to the character of the next one */
+        uint32_t next = h1 < count ? shaped[h1].cluster : end;
+
+        if (c0 >= g1) {
+            c0 = g1 - 1;
+        }
+
+        uint32_t c1 = c0 + 1;
+
+        while (c1 < g1 && para.chars[c1] < next) {
+            c1++;
+        }
+
+        if (!fallback && (missing || c1 > c0 + 1)) {
+            /* An emoji asked as such (U+FE0F) is drawn by the font of the emojis */
+            bool emoji = false;
+
+            for (uint32_t g = c0 + 1; g < c1; g++) {
+                if (m_CodePoints[g] == 0xFE0F) {
+                    emoji = true;
+                }
+            }
+
+            if (missing || emoji) {
+                int32_t cp = m_CodePoints[c0];
+
+                if (missing) {
+                    for (uint32_t g = c0; g < c1; g++) {
+                        if (!(para.flags[g] & kGlyph_Invisible)
+                            && m_Fonts[font].font.unicharToGlyph(m_CodePoints[g]) == 0) {
+                            cp = m_CodePoints[g];
+                            break;
+                        }
+                    }
+                }
+
+                uint16_t other = this->fallbackFont(font, para.styles[c0], cp,
+                                                    emoji || cp >= 0x1F000);
+
+                if (other != font) {
+                    if (!pending.empty() && pending.back().g1 == c0
+                        && pending.back().font == other) {
+                        pending.back().g1 = c1;
+                    } else {
+                        pending.push_back(Pending{ c0, c1, other });
+                    }
+
+                    c0 = c1;
+                    h  = h1;
+                    continue;
+                }
+            }
+        }
+
+        float pen = 0;
+
+        for (size_t i = h; i < h1; i++) {
+            const TextShaper::Glyph &glyph = shaped[i];
+
+            m_SlotGlyphs.push_back(SlotGlyph{ c0, Glyph{ glyph.id, pen + glyph.dx, glyph.dy } });
+
+            if (glyph.dy != 0) {
+                para.offsets = true;
+            }
+
+            pen += glyph.advance;
+        }
+
+        if (c1 == c0 + 1 && !(para.flags[c0] & kGlyph_NoStop)) {
+            /* One character, the usual case */
+            para.advances[c0] = spaced ? pen + m_Styles[para.styles[c0]].letterSpacing : pen;
+            para.fonts[c0]    = font;
+        } else {
+            this->setCluster(para, c0, c1, font, pen);
+        }
+
+        c0 = c1;
+        h  = h1;
+    }
+
+    /* |shaped| is used again from here */
+    if (!pending.empty()) {
+        m_SlotGlyphsSorted = false;
+
+        for (const Pending &range : pending) {
+            this->shapeRun(para, range.g0, range.g1, range.font, script, true);
+        }
+    }
+}
+
+/*
+    What each code point is (a slot : its style, what a caret and a line
+    break can do there), then the glyphs, shaped by runs of one font. The
+    advances don't depend on the lines, the units neither.
 */
 void TextLayout::shape(Paragraph &para)
 {
@@ -1051,6 +1339,7 @@ void TextLayout::shape(Paragraph &para)
     uint32_t len         = static_cast<uint32_t>(para.text.size());
 
     para.glyphs.clear();
+    para.glyphStart.clear();
     para.advances.clear();
     para.chars.clear();
     para.fonts.clear();
@@ -1058,9 +1347,12 @@ void TextLayout::shape(Paragraph &para)
     para.flags.clear();
     para.units.clear();
     para.decorated = false;
+    para.offsets   = false;
     para.capFont   = NIDIUM_TEXT_NO_FONT;
 
     m_CodePoints.clear();
+    m_SlotGlyphs.clear();
+    m_SlotGlyphsSorted = true;
 
     for (uint32_t i = 0; i < len;) {
         int32_t cp = text[i];
@@ -1078,18 +1370,17 @@ void TextLayout::shape(Paragraph &para)
         m_CodePoints.push_back(cp);
     }
 
-    size_t count = m_CodePoints.size();
+    uint32_t count = static_cast<uint32_t>(m_CodePoints.size());
 
-    para.glyphs.resize(count);
-    para.advances.resize(count);
+    para.advances.assign(count, 0);
     para.fonts.resize(count);
     para.styles.resize(count);
     para.flags.resize(count);
 
-    size_t k = 0;
+    uint32_t k = 0;
 
     for (const Run &run : para.runs) {
-        size_t first = k;
+        uint32_t first = k;
 
         while (k < count && para.chars[k] < run.end) {
             k++;
@@ -1107,86 +1398,56 @@ void TextLayout::shape(Paragraph &para)
             continue;
         }
 
-        size_t n = k - first;
-
         if (st.isBox()) {
-            for (size_t i = first; i < k; i++) {
-                para.glyphs[i]   = 0;
+            for (uint32_t i = first; i < k; i++) {
                 para.advances[i] = st.boxWidth;
                 para.fonts[i]    = base;
                 para.styles[i]   = run.style;
-                para.flags[i]    = kGlyph_Box | kGlyph_Invisible;
+                para.flags[i]    = kGlyph_Box | kGlyph_Invisible | kGlyph_Unshaped;
             }
             continue;
         }
 
-        {
-            const SkFont &font = m_Fonts[base].font;
-
-            font.unicharsToGlyphs(SkSpan<const SkUnichar>(&m_CodePoints[first], n),
-                                  SkSpan<SkGlyphID>(&para.glyphs[first], n));
-            font.getWidths(SkSpan<const SkGlyphID>(&para.glyphs[first], n),
-                           SkSpan<SkScalar>(&para.advances[first], n));
-        }
-
         float spaceWidth = m_Fonts[base].spaceWidth;
-        float spacing    = st.letterSpacing;
 
-        for (size_t i = first; i < k; i++) {
-            int32_t cp    = m_CodePoints[i];
-            uint8_t flags = 0;
+        for (uint32_t i = first; i < k; i++) {
+            int32_t cp     = m_CodePoints[i];
+            uint16_t flags = 0;
 
             para.fonts[i]  = base;
             para.styles[i] = run.style;
 
             if (cp == ' ') {
                 flags = kGlyph_Space | kGlyph_Stretch;
-                para.advances[i] += spacing;
             } else if (cp == '\t') {
-                flags            = kGlyph_Space | kGlyph_Invisible;
+                flags            = kGlyph_Space | kGlyph_Invisible | kGlyph_Unshaped;
                 para.advances[i] = spaceWidth * 4;
             } else if (cp == 0x2028 || cp == 0x0B) {
-                flags            = kGlyph_LineBreak | kGlyph_Invisible;
-                para.advances[i] = 0;
+                flags = kGlyph_LineBreak | kGlyph_Invisible | kGlyph_Unshaped;
             } else if (cp == 0xAD) {
-                flags            = kGlyph_SoftHyphen | kGlyph_Invisible | kGlyph_NoStop;
-                para.advances[i] = 0;
+                /*
+                    Not given to the shaper : nothing is merged over a soft
+                    hyphen, the line that breaks there shows what it has
+                */
+                flags = kGlyph_SoftHyphen | kGlyph_Invisible | kGlyph_NoStop | kGlyph_Unshaped;
             } else if (cp == 0x200B) {
-                flags            = kGlyph_BreakAfter | kGlyph_Invisible | kGlyph_NoStop;
-                para.advances[i] = 0;
-            } else if (cp == 0x200C || cp == 0x200D || cp == 0x2060 || cp == 0xFEFF
-                       || (cp >= 0xFE00 && cp <= 0xFE0F)) {
-                flags            = kGlyph_Invisible | kGlyph_NoStop;
-                para.advances[i] = 0;
+                flags = kGlyph_BreakAfter | kGlyph_Invisible | kGlyph_NoStop | kGlyph_Unshaped;
+            } else if (IsFormat(cp)) {
+                /* The shaper sees them (a joiner changes the letters around it) and draws nothing */
+                flags = kGlyph_Invisible | kGlyph_NoStop;
             } else if (cp < 0x20 || cp == 0x7F) {
-                flags            = kGlyph_Invisible;
-                para.advances[i] = 0;
+                flags = kGlyph_Invisible | kGlyph_Unshaped;
             } else if (cp == 0x3000 || cp == 0x1680
                        || (cp >= 0x2000 && cp <= 0x200A && cp != 0x2007)) {
                 flags = kGlyph_Space;
             } else {
-                bool emoji = i + 1 < count && m_CodePoints[i + 1] == 0xFE0F;
+                int32_t prev = i > 0 ? m_CodePoints[i - 1] : 0;
 
-                if (para.glyphs[i] == 0 || emoji) {
-                    uint16_t other = this->fallbackFont(base, run.style, cp,
-                                                        emoji || cp >= 0x1F000);
-
-                    if (other != base) {
-                        const SkFont &font = m_Fonts[other].font;
-                        SkGlyphID glyph    = font.unicharToGlyph(cp);
-
-                        if (glyph != 0) {
-                            para.glyphs[i]   = glyph;
-                            para.advances[i] = font.getWidth(glyph);
-                            para.fonts[i]    = other;
-                        }
-                    }
-                }
-
-                if (IsCombining(cp) || (i > first && m_CodePoints[i - 1] == 0x200D)) {
+                /* What a caret doesn't stop before : the rest of a grapheme */
+                if (IsCombining(cp) || prev == 0x200D || IsJamoAfter(prev, cp)
+                    || (IsRegional(cp) && IsRegional(prev)
+                        && !(para.flags[i - 1] & kGlyph_NoStop))) {
                     flags = kGlyph_NoStop;
-                } else {
-                    para.advances[i] += spacing;
                 }
 
                 if (cp == 0x2010 || cp == 0x2013 || cp == 0x2014) {
@@ -1199,6 +1460,69 @@ void TextLayout::shape(Paragraph &para)
             }
 
             para.flags[i] = flags;
+        }
+    }
+
+    /* The first letter of a drop cap is shaped alone : it is drawn in another size */
+    bool cap = para.style.dropCap > 1 && count > 1 && para.flags[0] == 0
+               && !m_Styles[para.styles[0]].isBox();
+
+    for (uint32_t i = 0; i < count;) {
+        if (para.flags[i] & kGlyph_Unshaped) {
+            i++;
+            continue;
+        }
+
+        uint32_t j      = i + 1;
+        uint32_t script = TextShaper::ScriptOf(m_CodePoints[i]);
+        uint16_t font   = para.fonts[i];
+
+        while (j < count && !(para.flags[j] & kGlyph_Unshaped) && !(cap && i == 0)) {
+            if (para.styles[j] != para.styles[j - 1]) {
+                /* Another color or a link doesn't end the run : the kerning stays */
+                const CharStyle &a = m_Styles[para.styles[i]];
+                const CharStyle &b = m_Styles[para.styles[j]];
+
+                if (para.fonts[j] != font || a.features != b.features
+                    || (a.letterSpacing != 0) != (b.letterSpacing != 0)) {
+                    break;
+                }
+            }
+
+            /* Spaces, digits and punctuation go with the script before them */
+            uint32_t other = TextShaper::ScriptOf(m_CodePoints[j]);
+
+            if (other != 0 && other != script) {
+                if (script != 0) {
+                    break;
+                }
+                script = other;
+            }
+
+            j++;
+        }
+
+        this->shapeRun(para, i, j, font, script, false);
+        i = j;
+    }
+
+    if (!m_SlotGlyphsSorted) {
+        std::stable_sort(m_SlotGlyphs.begin(), m_SlotGlyphs.end(),
+                         [](const SlotGlyph &a, const SlotGlyph &b) { return a.slot < b.slot; });
+    }
+
+    size_t glyphCount = m_SlotGlyphs.size();
+    size_t next       = 0;
+
+    para.glyphs.resize(glyphCount);
+    para.glyphStart.resize(count + 1);
+
+    for (uint32_t g = 0; g <= count; g++) {
+        para.glyphStart[g] = static_cast<uint32_t>(next);
+
+        while (next < glyphCount && m_SlotGlyphs[next].slot == g) {
+            para.glyphs[next] = m_SlotGlyphs[next].glyph;
+            next++;
         }
     }
 
@@ -1218,8 +1542,7 @@ void TextLayout::shape(Paragraph &para)
         top is where the capitals of the first line are, its baseline is the
         one of the last of these lines.
     */
-    if (para.style.dropCap > 1 && count > 1 && para.flags[0] == 0
-        && !m_Styles[para.styles[0]].isBox()) {
+    if (cap) {
         float ascent, descent;
         uint16_t font = para.fonts[0];
 
@@ -1234,7 +1557,8 @@ void TextLayout::shape(Paragraph &para)
         sk_sp<SkTypeface> tf = m_Fonts[font].font.refTypeface();
 
         para.capFont       = this->fontFor(tf, st, size * scale);
-        para.capAdvance    = m_Fonts[para.capFont].font.getWidth(para.glyphs[0]);
+        /* The advances don't depend on the size (linear metrics) */
+        para.capAdvance    = (para.advances[0] - st.letterSpacing) * scale;
         para.capGap        = size * 0.35f;
         para.capLineHeight = lineHeight;
         para.capAscent     = ascent;
@@ -1249,9 +1573,9 @@ void TextLayout::shape(Paragraph &para)
 
 void TextLayout::buildUnits(Paragraph &para)
 {
-    uint32_t count = static_cast<uint32_t>(para.glyphs.size());
+    uint32_t count = static_cast<uint32_t>(para.chars.size());
     uint32_t g     = 0;
-    const std::vector<uint8_t> &flags = para.flags;
+    const std::vector<uint16_t> &flags = para.flags;
 
     while (g < count) {
         Unit unit;
@@ -1264,7 +1588,7 @@ void TextLayout::buildUnits(Paragraph &para)
         } else {
             while (g < count
                    && !(flags[g] & (kGlyph_Space | kGlyph_Box | kGlyph_LineBreak))) {
-                uint8_t f  = flags[g];
+                uint16_t f = flags[g];
                 int32_t cp = m_CodePoints[g];
 
                 g++;
@@ -1276,6 +1600,11 @@ void TextLayout::buildUnits(Paragraph &para)
 
                 if (g >= count) {
                     break;
+                }
+
+                /* Never inside a cluster : its glyphs are in one line */
+                if (flags[g] & kGlyph_Joined) {
+                    continue;
                 }
 
                 if (f & kGlyph_BreakAfter) {
@@ -1860,7 +2189,7 @@ bool TextLayout::fillPiece(const Paragraph &para, uint32_t &unit, uint32_t &glyp
                     float a    = para.advances[i];
                     uint32_t j = i + 1;
 
-                    while (j < un.gEnd && (para.flags[j] & kGlyph_NoStop)) {
+                    while (j < un.gEnd && (para.flags[j] & (kGlyph_NoStop | kGlyph_Joined))) {
                         a += para.advances[j++];
                     }
 
@@ -2413,7 +2742,7 @@ void TextLayout::layout()
         const Line &line      = m_Lines.back();
         const Paragraph &para = m_Paras[line.para];
 
-        if (line.para + 1 < m_Paras.size() || line.g1 < para.glyphs.size()) {
+        if (line.para + 1 < m_Paras.size() || line.g1 < para.chars.size()) {
             m_Overflow = para.start + this->charOf(para, line.g1);
         }
     }
@@ -2493,7 +2822,7 @@ bool TextLayout::locate(uint32_t pos, bool upstream, Loc &out)
         return false;
     }
 
-    if (g == m_Pieces[lo].g1 && g < para.glyphs.size() && lo + 1 == end) {
+    if (g == m_Pieces[lo].g1 && g < para.chars.size() && lo + 1 == end) {
         return false;
     }
 
@@ -2605,7 +2934,7 @@ void TextLayout::selectionRects(uint32_t start, uint32_t end, std::vector<SkRect
             break;
         }
 
-        uint32_t count = static_cast<uint32_t>(para.glyphs.size());
+        uint32_t count = static_cast<uint32_t>(para.chars.size());
         uint32_t ga    = pi == ia ? this->glyphOf(para, start - para.start) : 0;
         uint32_t gb    = pi == ib ? this->glyphOf(para, end - para.start) : count;
         /* The end of the paragraph is selected too */
@@ -2675,7 +3004,7 @@ TextLayout::Position TextLayout::positionInLine(uint32_t lineIndex, float x,
     float local        = x - piece.x;
     uint32_t g         = piece.g0;
     uint32_t under     = piece.g0;
-    uint32_t count     = static_cast<uint32_t>(para.glyphs.size());
+    uint32_t count     = static_cast<uint32_t>(para.chars.size());
 
     if (piece.dropCap) {
         g = local < piece.width / 2 ? piece.g0 : piece.g1;
@@ -2959,7 +3288,7 @@ TextLayout::Position TextLayout::move(uint32_t pos, bool upstream, Move how)
             this->ensureShaped(para);
 
             uint32_t g     = this->glyphOf(para, offset) + 1;
-            uint32_t count = static_cast<uint32_t>(para.glyphs.size());
+            uint32_t count = static_cast<uint32_t>(para.chars.size());
 
             while (g < count && !this->isStop(para, g)) {
                 g++;
@@ -3042,7 +3371,7 @@ TextLayout::Position TextLayout::move(uint32_t pos, bool upstream, Move how)
                 uint32_t g         = piece.hardBreak ? piece.g1 - 1 : piece.g1;
 
                 out.pos      = para.start + this->charOf(para, g);
-                out.upstream = !piece.hardBreak && g < para.glyphs.size() && g > line.g0;
+                out.upstream = !piece.hardBreak && g < para.chars.size() && g > line.g0;
             }
             break;
         }
@@ -3179,24 +3508,35 @@ void TextLayout::buildBlobs(const Paragraph &para, Piece &piece)
         return;
     }
 
+    const std::vector<uint32_t> &glyphStart = para.glyphStart;
+
     if (piece.dropCap) {
-        SkTextBlobBuilder builder;
-        const auto &run = builder.allocRunPosH(m_Fonts[para.capFont].font, 1, 0);
+        /* The glyphs of the letter, bigger */
+        uint32_t h0 = glyphStart[piece.g0], h1 = glyphStart[piece.g0 + 1];
 
-        run.glyphs[0] = para.glyphs[piece.g0];
-        run.pos[0]    = 0;
+        if (h1 > h0) {
+            SkTextBlobBuilder builder;
+            const Font &font = m_Fonts[para.capFont];
+            float scale      = font.size / m_Fonts[para.fonts[piece.g0]].size;
+            const auto &run  = builder.allocRunPos(font.font, h1 - h0);
 
-        piece.blobs.push_back(BlobPaint{ builder.make(), m_Styles[para.styles[piece.g0]].color });
+            for (uint32_t h = h0; h < h1; h++) {
+                run.glyphs[h - h0]        = para.glyphs[h].id;
+                run.pos[(h - h0) * 2]     = para.glyphs[h].x * scale;
+                run.pos[(h - h0) * 2 + 1] = para.glyphs[h].y * scale;
+            }
+
+            piece.blobs.push_back(BlobPaint{ builder.make(), m_Styles[para.styles[piece.g0]].color });
+        }
         return;
     }
 
-    const uint8_t skip = kGlyph_Invisible | kGlyph_Box;
     SkColor colors[8];
     int colorCount    = 0;
     uint16_t lastStyle = UINT16_MAX;
 
     for (uint32_t g = piece.g0; g < piece.gText; g++) {
-        if (para.styles[g] == lastStyle || (para.flags[g] & skip)) {
+        if (para.styles[g] == lastStyle || glyphStart[g] == glyphStart[g + 1]) {
             continue;
         }
 
@@ -3227,27 +3567,47 @@ void TextLayout::buildBlobs(const Paragraph &para, Piece &piece)
         while (g < piece.gText) {
             const CharStyle &st = m_Styles[para.styles[g]];
 
-            if ((para.flags[g] & skip) || (st.color != colors[c] && !rest)) {
+            if (glyphStart[g] == glyphStart[g + 1] || (st.color != colors[c] && !rest)) {
                 g++;
                 continue;
             }
 
+            /* The slots of one font, color and baseline : one run of the blob */
             uint32_t start = g;
             uint16_t font  = para.fonts[g];
             uint16_t style = para.styles[g];
 
-            while (g < piece.gText && !(para.flags[g] & skip) && para.fonts[g] == font
+            while (g < piece.gText && para.fonts[g] == font
                    && (para.styles[g] == style
                        || (m_Styles[para.styles[g]].color == st.color
                            && m_Styles[para.styles[g]].rise == st.rise))) {
                 g++;
             }
 
-            uint32_t n      = g - start;
-            const auto &run = builder.allocRunPosH(m_Fonts[font].font, n, -st.rise);
+            uint32_t n = glyphStart[g] - glyphStart[start];
+            uint32_t k = 0;
 
-            memcpy(run.glyphs, &para.glyphs[start], n * sizeof(SkGlyphID));
-            memcpy(run.pos, &para.xs[start], n * sizeof(float));
+            if (!para.offsets) {
+                const auto &run = builder.allocRunPosH(m_Fonts[font].font, n, -st.rise);
+
+                for (uint32_t i = start; i < g; i++) {
+                    for (uint32_t h = glyphStart[i]; h < glyphStart[i + 1]; h++, k++) {
+                        run.glyphs[k] = para.glyphs[h].id;
+                        run.pos[k]    = para.xs[i] + para.glyphs[h].x;
+                    }
+                }
+            } else {
+                const auto &run = builder.allocRunPos(m_Fonts[font].font, n);
+
+                for (uint32_t i = start; i < g; i++) {
+                    for (uint32_t h = glyphStart[i]; h < glyphStart[i + 1]; h++, k++) {
+                        run.glyphs[k]      = para.glyphs[h].id;
+                        run.pos[k * 2]     = para.xs[i] + para.glyphs[h].x;
+                        run.pos[k * 2 + 1] = para.glyphs[h].y - st.rise;
+                    }
+                }
+            }
+
             any = true;
         }
 
@@ -3287,9 +3647,8 @@ SkPath TextLayout::outline(uint32_t start, uint32_t end)
         return builder.detach();
     }
 
-    const uint8_t skip = kGlyph_Invisible | kGlyph_Box;
-    uint32_t ia        = this->paraIndexAt(start);
-    uint32_t ib        = this->paraIndexAt(end);
+    uint32_t ia = this->paraIndexAt(start);
+    uint32_t ib = this->paraIndexAt(end);
 
     auto add = [&](const SkFont &font, SkGlyphID glyph, float x, float y) {
         std::optional<SkPath> path = font.getPath(glyph);
@@ -3306,7 +3665,7 @@ SkPath TextLayout::outline(uint32_t start, uint32_t end)
             break;
         }
 
-        uint32_t count = static_cast<uint32_t>(para.glyphs.size());
+        uint32_t count = static_cast<uint32_t>(para.chars.size());
         uint32_t ga    = pi == ia ? this->glyphOf(para, start - para.start) : 0;
         uint32_t gb    = pi == ib ? this->glyphOf(para, end - para.start) : count;
 
@@ -3323,17 +3682,24 @@ SkPath TextLayout::outline(uint32_t start, uint32_t end)
                 }
 
                 if (piece.dropCap) {
-                    add(m_Fonts[para.capFont].font, para.glyphs[piece.g0], piece.x, piece.capBaseline);
+                    const Font &font = m_Fonts[para.capFont];
+                    float scale      = font.size / m_Fonts[para.fonts[piece.g0]].size;
+
+                    for (uint32_t h = para.glyphStart[piece.g0]; h < para.glyphStart[piece.g0 + 1]; h++) {
+                        add(font.font, para.glyphs[h].id, piece.x + para.glyphs[h].x * scale,
+                            piece.capBaseline + para.glyphs[h].y * scale);
+                    }
                     continue;
                 }
 
+                /* The glyphs of a cluster are the ones of its first slot */
                 for (uint32_t g = s; g < e; g++) {
-                    if (para.flags[g] & skip) {
-                        continue;
-                    }
+                    float y = line.baseline - m_Styles[para.styles[g]].rise;
 
-                    add(m_Fonts[para.fonts[g]].font, para.glyphs[g], piece.x + para.xs[g],
-                        line.baseline - m_Styles[para.styles[g]].rise);
+                    for (uint32_t h = para.glyphStart[g]; h < para.glyphStart[g + 1]; h++) {
+                        add(m_Fonts[para.fonts[g]].font, para.glyphs[h].id,
+                            piece.x + para.xs[g] + para.glyphs[h].x, y + para.glyphs[h].y);
+                    }
                 }
 
                 /* The hyphen of a word cut at the end of the line */

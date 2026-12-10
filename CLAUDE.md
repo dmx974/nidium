@@ -326,7 +326,7 @@ as URL of a GitHub archive, only a commit.
 | zlib | 1.4 | SpiderMonkey has its own copy |
 | LZ4 | 1.10.0 | only for the `"tcp-lz4"` sockets (libapenetwork had a copy of 1.7.1) |
 | Yoga | v3.2.2 | built by `cmake/yoga` (upstream uses `-Werror`) |
-| HarfBuzz | 15.2.0 | text shaping. Built by `cmake/harfbuzz` from its amalgamation (`src/harfbuzz.cc`), the shaper alone: no FreeType, ICU nor text API of the system. Used by `Graphics::TextShaper`, which `TextLayout` doesn't call yet |
+| HarfBuzz | 15.2.0 | text shaping. Built by `cmake/harfbuzz` from its amalgamation (`src/harfbuzz.cc`), the shaper alone: no FreeType, ICU nor text API of the system. Used by `Graphics::TextShaper`, which shapes the paragraphs of `TextLayout` |
 | SDL | 3.4.22 | |
 | FFmpeg | 9.1 | installed in `build/deps/ffmpeg/out`: its root has a `VERSION` file that `#include <version>` would pick |
 | ANGLE | chromium/8154 | the branch of Chrome 159, like Skia (both from their GitHub mirrors, pinned to a commit). The translator (ESSL and GLSL outputs), and on macOS `libangle_metal.a`: GLES on Metal, for WebGL |
@@ -430,7 +430,12 @@ The sources are the unmodified `chrome/m159` branch. Include its headers from it
 - `Graphics::TextLayout` (`Binding/JSTextLayout.cpp`, used by `<ui-rich-text>`) lays out paragraphs of styled runs
   in frames (columns) around exclusions (rectangles, ellipses, paths) and draws them on a `SkiaContext` (a friend:
   it calls `willDraw()`). Moving an exclusion lays out again only the lines it touches; `RichText.js` checks that an
-  incremental layout gives the same lines as a full one. No shaping (one glyph per code point, left to right).
+  incremental layout gives the same lines as a full one. A paragraph is shaped by HarfBuzz (`Graphics::TextShaper`,
+  `TextLayout::shape()`: runs of one font, one script and the same `features`; a cluster without glyph is shaped
+  again with a fallback font). Everything but the glyphs stays per code point (a "slot": styles, carets, line
+  breaks, advances), the glyphs of a cluster belong to its first slot (`glyphStart`) and its advance is shared by
+  the slots a caret stops at. Left to right only, no bidi; `NIDIUM_NO_TEXT_SHAPING=1` gives one glyph per code
+  point, to compare.
 
 OpenGL (compositor & WebGL):
 

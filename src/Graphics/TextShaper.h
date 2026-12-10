@@ -27,8 +27,8 @@ namespace Graphics {
     by Skia as they are. Nothing of the text API of the system is used : the
     same text gives the same glyphs everywhere, for the same font file.
 
-    Not used by TextLayout yet (which has one glyph per code point). Main
-    thread only.
+    Used by TextLayout, which gives it runs of one font and one script.
+    Main thread only.
 */
 class TextShaper
 {
@@ -39,7 +39,11 @@ public:
         /*
             Index, in the text, of the first character of what this glyph
             stands for. A ligature has the one of its first character, the
-            glyphs of one cluster (a base and its marks) share theirs.
+            glyphs of one cluster share theirs. A cluster is a grapheme at
+            least (a base and its marks, the emojis of a sequence), and the
+            clusters follow the text : left to right they never decrease.
+            Characters that show nothing (joiners, variation selectors) have
+            no glyph.
         */
         uint32_t cluster;
         /* What it adds to the pen position, and where it is drawn from there (y down) */
@@ -55,6 +59,8 @@ public:
         bool rtl = false;
         /* ISO 15924 tag ("Latn", "Arab"), null : guessed from the text */
         const char *script = nullptr;
+        /* The same as what ScriptOf() returns, used when |script| is null and it isn't 0 */
+        uint32_t scriptTag = 0;
         /* BCP 47 ("en", "tr"), null : none */
         const char *language = nullptr;
         /* OpenType features, as in CSS font-feature-settings : "liga 0, tnum, ss01" */
@@ -79,6 +85,15 @@ public:
     {
         return Shape(font, text, textLength, offset, length, out, Options());
     }
+
+    /*
+        The script of a character as an ISO 15924 tag ('Latn' as four bytes),
+        0 for the ones of no script of their own (spaces, punctuation, digits,
+        marks : they go with the letters around them).
+    */
+    static uint32_t ScriptOf(int32_t cp);
+    /* A combining mark (general categories Mn, Mc, Me) : part of the cluster of its base */
+    static bool IsMark(int32_t cp);
 
     /* The fonts HarfBuzz keeps (one per typeface used) */
     static void PurgeCaches();

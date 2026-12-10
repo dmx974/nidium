@@ -52,7 +52,7 @@ With one column the text scrolls (wheel, and by itself when the caret or a selec
 
 Three ways, the last one given wins:
 
-- **Markup**, the children of the element. Blocks: `<p>`, `<h1>` to `<h3>`, `<blockquote>`; text outside of them makes paragraphs too, separated by empty lines. Inline: `<b>`/`<strong>`, `<i>`/`<em>`, `<u>`, `<s>`/`<del>`, `<a href>`, `<mark>`, `<code>`, `<span>`, `<br/>`. Attributes give styles: on any tag `font`, `size`, `weight`, `color`, `background`, `italic`, `underline`, `strike`, `spacing` (letter spacing), `rise`, `link`; on a block also `align`, `dropcap` (the first letter takes this number of lines), `indent`, `lineheight`, `spacebefore`, `spaceafter`, `marginleft`, `marginright`.
+- **Markup**, the children of the element. Blocks: `<p>`, `<h1>` to `<h3>`, `<blockquote>`; text outside of them makes paragraphs too, separated by empty lines. Inline: `<b>`/`<strong>`, `<i>`/`<em>`, `<u>`, `<s>`/`<del>`, `<a href>`, `<mark>`, `<code>`, `<span>`, `<br/>`. Attributes give styles: on any tag `font`, `size`, `weight`, `color`, `background`, `italic`, `underline`, `strike`, `spacing` (letter spacing), `features` (OpenType features, see [Shaping](#shaping)), `rise`, `link`; on a block also `align`, `dropcap` (the first letter takes this number of lines), `indent`, `lineheight`, `spacebefore`, `spaceafter`, `marginleft`, `marginright`.
 - **`value`**: plain text.
 - **`content`** (a property): the paragraphs `TextLayout.setContent()` takes.
 
@@ -164,14 +164,40 @@ In an element, call `draw()` from `paint()`: what an element paints is recorded 
 - **Inline boxes**: a run `{ box: "name", width, height }` keeps a place in the line; `boxes()` tells where each one is, for the application to draw something there.
 - **Measures**: `layoutTime` (ms) and `layoutLines` (the lines broken again) of the last layout, `lineCount`, `height`, `overflow`.
 
+### Shaping
+
+The glyphs of a paragraph come from HarfBuzz, which reads the OpenType tables of the font Skia draws with: the same text and the same font file give the same glyphs on every system.
+
+- **Kerning and ligatures** of the font are applied (`AV`, `fi`, `ffl`). A ligature is one glyph for several letters: the caret still stops between them, each letter having its part of the width, and a selection can cover half of it.
+- **Marks** are placed on their letter by the font (`e` + U+0301, the vowels of Thai, several marks stacked), and the **conjuncts** of the Indic scripts are formed.
+- **Emojis** made of several code points are one glyph: a family joined by U+200D, a skin tone, a flag (when the font of the system has it).
+- **The caret moves by grapheme**: a letter with its marks, a sequence of emojis, the two letters of a flag are one stop, forwards and backwards, and are deleted as one.
+- **What the font doesn't have** is taken from another font of the system, a grapheme at a time: a letter and its marks always come from the same font, so the marks stay on it.
+- **Runs** that only differ by their color, their decoration or their link are shaped together: coloring a part of a word doesn't move its letters.
+
+The `features` style gives OpenType features to a run, written as CSS `font-feature-settings` without the quotes: a tag enables a feature, `0` disables it.
+
+```js
+layout.setContent([{ runs: [
+    { text: "0123456789 ", features: "tnum" },          // figures of the same width
+    { text: "Small Caps ", features: "smcp" },
+    { text: "office", features: "liga 0, kern 0" }       // no ligature, no kerning
+] }]);
+
+layout.format(0, 10, { features: "zero, ss01" });         // on a range, as any style
+```
+
+Letter spacing (`letterSpacing`) turns the ligatures off, as in CSS (`features: "liga"` asks for them anyway). `NIDIUM_NO_TEXT_SHAPING=1` in the environment gives one glyph per code point, as nidium did before: use it to compare.
+
 ### How it stays fast
 
-1. **Glyphs** are found once per paragraph (the font of each character, with the fallback fonts of the system for what the font doesn't have: CJK, emoji...), with their advances and the places where a line may break. Editing a paragraph measures that paragraph again, not the others.
+1. **Glyphs** are shaped once per paragraph, by runs of one font and one script (with the fallback fonts of the system for what the font doesn't have: CJK, emoji...), with their advances and the places where a line may break. Editing a paragraph shapes that paragraph again, not the others: a key typed in a paragraph of 100 words costs 0.03 to 0.05 ms, and shaping then breaking 5 000 words in one paragraph 1.5 to 2.7 ms depending on the font.
 2. **Lines** are broken word by word. For each line the engine asks the exclusions what they take between the top and the bottom of the line (a chord for an ellipse, the rows of the rasterized outline for a path), and fills what is left. Each line remembers where it started; when something changes in a rectangle (an exclusion moved, a paragraph edited), the layout starts again at the first line that touches it and stops as soon as a paragraph starts where it did before: the rest is moved, not broken again.
 3. **Runs** of glyphs (a Skia text blob per stretch of line and per color) are built when a line is first drawn and kept until it changes. Drawing only looks at the lines inside the clip.
 
 ### Limits
 
-- Scripts that read left to right and need no shaping. Arabic, Hebrew and the Indic scripts need a shaper and the bidirectional algorithm (HarfBuzz and ICU, or SkParagraph: not built in nidium yet); kerning pairs and ligatures come with it, as do emoji made of several code points.
+- Left to right only. The letters of Arabic and Hebrew are shaped (joined) but not reordered: the bidirectional algorithm isn't there yet.
+- A line is broken where the paragraph was shaped as a whole: the glyphs on each side of a break are the ones they had side by side (the kerning between a hyphen and the letter after it stays in the width of the hyphen). Nothing is merged over a soft hyphen (U+00AD), so that both parts can be shown apart.
 - Words are cut at soft hyphens (U+00AD) only, or anywhere when a word is longer than its line: there are no hyphenation dictionaries.
 - A float follows a shape that is given (rectangle, ellipse, path); the outline of an image isn't traced from its alpha channel.
