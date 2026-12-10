@@ -12,6 +12,7 @@
     - wobble: the pitch of a 1 kHz sine moves by the depth asked (cents, from the zero crossings)
     - master: the EQ in linear phase has the magnitude of the minimum phase one, and a symmetric impulse; the
       crossover of the 3 bands sums flat; the limiter keeps the true peak under its ceiling (8x interpolation)
+    - the split around native nodes (front, back) gives what the whole rack gives
     - loudness match: A and B within 0.5 LU
     - the time per block of 512 samples, everything on
 */
@@ -165,6 +166,42 @@ function AnalogRackSelftest(AnalogRackDSP, log) {
         }
         const tpdb = dB(Math.max(tp, spk));
         check("limiter: true peak under the ceiling of -1 dBTP (+12 dB into it)", tpdb <= -0.95, "true peak " + tpdb.toFixed(2) + " dBTP, sample peak " + dB(spk).toFixed(2));
+    }
+
+    /* The split around native nodes: front + back (JS master in the back) = the whole rack, sample for sample;
+       with "ext.latency" (what native nodes add, simulated by a delay) the bypass still gives the input exactly */
+    {
+        const P0 = { "source": 1, "lim.gain": 6, "space.amount": 0.3, "meq.3.gain": 4 };
+        const whole = AnalogRackDSP(SR), front = AnalogRackDSP(SR), back = AnalogRackDSP(SR, { role: "back" });
+        for (const k in P0) { whole.set(k, P0[k]); front.set(k, P0[k]); back.set(k, P0[k]); }
+        back.set("master.js", 1);
+        const L = new Float32Array(N), R = new Float32Array(N), L2 = new Float32Array(N), R2 = new Float32Array(N), dL = new Float32Array(N), dR = new Float32Array(N);
+        let e = 0;
+        for (let b = 0; b < 200; b++) {
+            L.fill(0); R.fill(0); L2.fill(0); R2.fill(0);
+            whole.process(L, R, N);
+            front.processFront(L2, R2, N, dL, dR, null, null);
+            back.processBack(L2, R2, dL, dR, N);
+            for (let i = 0; i < N; i++) e = Math.max(e, Math.abs(L[i] - L2[i]), Math.abs(R[i] - R2[i]));
+        }
+        const ok1 = e < 1e-6 && whole.latency == front.frontLatency + back.backLatency;
+        // bypass with 300 samples of native latency between the two halves
+        const f2 = AnalogRackDSP(SR), b2 = AnalogRackDSP(SR, { role: "back" });
+        f2.set("source", 0); b2.set("ext.latency", 300); b2.set("bypass", 1); b2.set("match", 0);
+        const X = 300, ring = [new Float32Array(N + X), new Float32Array(N + X)], inL = [];
+        let seed = 7, e2 = 0;
+        const rnd = () => { seed = (Math.imul(seed, 1103515245) + 12345) | 0; return (seed >>> 8) / 8388608 - 1; };
+        const lat = f2.frontLatency + b2.backLatency;
+        for (let b = 0; b < 60; b++) {
+            for (let i = 0; i < N; i++) { L[i] = R[i] = rnd() * 0.3; inL.push(L[i]); }
+            f2.processFront(L, R, N, dL, dR, null, null);
+            // the wet through a delay of X (the native nodes)
+            for (let c = 0; c < 2; c++) { const r = ring[c], src = c ? R : L; r.copyWithin(0, N); r.set(src, X); src.set(r.subarray(0, N)); }
+            b2.processBack(L, R, dL, dR, N);
+            if (b > 10) for (let i = 0; i < N; i++) e2 = Math.max(e2, Math.abs(L[i] - inL[b * N + i - lat]));
+        }
+        check("split: front + back = the whole rack; bypass exact over native latency", ok1 && e2 < 1e-6,
+            "max difference " + e.toExponential(1) + ", latency " + front.frontLatency + " + " + back.backLatency + " = " + whole.latency + "; bypass with 300 more: " + e2.toExponential(1) + " (latency " + lat + ")");
     }
 
     /* Loudness match: the output in A and in B */

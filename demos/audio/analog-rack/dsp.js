@@ -317,10 +317,12 @@ function AnalogRackDSP(sampleRate, options) {
         "wobble.on": [1, 0, 1], "wobble.amount": [0.3, 0, 1], "wobble.balance": [0.3, 0, 1], "wobble.wowRate": [0.6, 0.1, 4], "wobble.flutterRate": [9, 3, 25], "wobble.stereo": [0.3, 0, 1], "wobble.mix": [1, 0, 1], "wobble.flux": [0, 0, 1],
         "distort.on": [1, 0, 1], "distort.amount": [0.3, 0, 1], "distort.type": [0, 0, 1], "distort.focus": [0, -1, 1], "distort.mix": [1, 0, 1], "distort.flux": [0, 0, 1],
         "digital.on": [0, 0, 1], "digital.amount": [0.3, 0, 1], "digital.balance": [0.5, 0, 1], "digital.smooth": [1, 0, 1], "digital.mix": [1, 0, 1], "digital.flux": [0, 0, 1],
-        "space.on": [1, 0, 1], "space.amount": [0.2, 0, 1], "space.decay": [0.4, 0, 1], "space.predelay": [12, 0, 120], "space.focus": [0.5, 0, 1], "space.stereo": [0.8, 0, 1], "space.flux": [0, 0, 1],
+        "space.on": [1, 0, 1], "space.type": [0, 0, 4], "space.amount": [0.2, 0, 1], "space.decay": [0.4, 0, 1], "space.predelay": [12, 0, 120], "space.focus": [0.5, 0, 1], "space.stereo": [0.8, 0, 1], "space.flux": [0, 0, 1],
         "magnetic.on": [1, 0, 1], "magnetic.amount": [0.3, 0, 1], "magnetic.balance": [0.3, 0, 1], "magnetic.rate": [0.6, 0.05, 4], "magnetic.dropouts": [0.3, 0, 1], "magnetic.stereo": [0.3, 0, 1], "magnetic.flux": [0, 0, 1],
         "eq.lowcut": [20, 20, 1000], "eq.highcut": [20000, 1000, 20000], "eq.tone": [0, -1, 1], "eq.width": [1, 0, 2], "eq.gain": [0, -18, 18], "eq.in": [0, -18, 18],
-        "bypass": [0, 0, 1], "match": [1, 0, 1], "out.gain": [0, -24, 12]
+        "bypass": [0, 0, 1], "match": [1, 0, 1], "out.gain": [0, -24, 12],
+        "ext.latency": [0, 0, 6000], "gate": [1, 0, 1],          // processBack(): set by the host
+        "master.js": [0, 0, 1]   // processBack(): the EQ and the multiband in JS (else the host's native nodes do them)
     };
     for (const c of ["m", "s"]) {
         PARAMS["tube." + c + ".on"] = [1, 0, 1];
@@ -744,7 +746,19 @@ function AnalogRackDSP(sampleRate, options) {
 
         /* Space: predelay, then 8 delay lines mixed by a Householder matrix, damped */
         const sa = amt.space;
-        if (sa > 0 || col.spaceTail > 0) {
+        // a convolution (space.type >= 1) when the host gives a send (processFront): the predelayed signal goes out
+        // to its convolver, the reverb comes back after the rack
+        if (col.sendL && P["space.type"] >= 1) {
+            const pd = Math.min(16383, Math.round(P["space.predelay"] * 0.001 * SR)), sL = col.sendL, sR = col.sendR, g = sa * 0.6;
+            for (let i = 0; i < n; i++) {
+                col.pd[col.pdPos] = (L[i] + R[i]) * 0.5;
+                const v = col.pd[(col.pdPos - pd + 16384) & 16383] * g;
+                col.pdPos = (col.pdPos + 1) & 16383;
+                sL[i] = v; sR[i] = v;
+                L[i] *= 1 - sa * 0.4; R[i] *= 1 - sa * 0.4;
+            }
+            col.spaceTail = 0;
+        } else if (sa > 0 || col.spaceTail > 0) {
             col.spaceTail = sa > 0 ? SR * 5 : col.spaceTail - n;
             const pd = Math.min(16383, Math.round(P["space.predelay"] * 0.001 * SR)), st = P["space.stereo"], damp = col.damp;
             const fdn = col.fdn, len = col.fdnLen, pos = col.fdnPos, g = col.fdnG, lp = col.fdnLP, o = col.fdnOut;
@@ -1088,6 +1102,11 @@ function AnalogRackDSP(sampleRate, options) {
     }
     const mbT = new Float64Array(3), mbS = new Float64Array(3), mbA = new Float64Array(3), mbR = new Float64Array(3), mbG = new Float64Array(3), mbOn = new Float64Array(3);
     function masterProcess(L, R, n) {
+        masterEqMb(L, R, n);
+        if (P["lim.on"] > 0.5) limiterProcess(L, R, n); else mst.limGr = 0;
+    }
+    // The EQ and the multiband (what the native nodes replace: see processFront/processBack)
+    function masterEqMb(L, R, n) {
         if (mst.firDirty && P["meq.linear"] > 0.5 && mst.firWait <= 0 && mst.fade == 0) { designFIR(); mst.firDirty = false; mst.firWait = 3; }
         if (mst.firWait > 0) mst.firWait--;
         const meqOn = P["meq.on"] > 0.5;
@@ -1144,10 +1163,12 @@ function AnalogRackDSP(sampleRate, options) {
             mst.mbGr[0] = g0m; mst.mbGr[1] = g1m; mst.mbGr[2] = g2m;
             for (let b = 0; b < 3; b++) if (mst.mbGr[b] > mst.mbGrMax[b]) mst.mbGrMax[b] = mst.mbGr[b];
         } else { mst.mbGr[0] = mst.mbGr[1] = mst.mbGr[2] = 0; }
+    }
         /* Limiter: the gain each sample needs (its 4x true peak), the minimum over the lookahead, released, then
            averaged over the lookahead: the average of values all under the need of a peak is under it too. The
            signal is delayed by the lookahead and by the 6 samples of the true peak interpolator. */
-        if (P["lim.on"] > 0.5) {
+    function limiterProcess(L, R, n) {
+        {
             const D = mst.look, size = 1024, ceil = db(P["lim.ceiling"] - 0.05), pre = db(P["lim.gain"]), tp = P["lim.tp"] > 0.5;
             const need = mst.need, q = mst.mq, avg = mst.avg, relK = mst.relK;
             const dl0 = mst.limDelay[0], dl1 = mst.limDelay[1], T0 = mst.limTp[0], T1 = mst.limTp[1];
@@ -1183,7 +1204,7 @@ function AnalogRackDSP(sampleRate, options) {
             mst.mh = mh; mst.mt = mt; mst.idx = idx; mst.rel = rl; mst.avgSum = sum; mst.avgPos = ap; mst.limPos = pos;
             mst.limGr = grMax > 0 ? -20 * Math.log10(Math.max(1e-6, 1 - grMax)) : 0;
             if (mst.limGr > mst.limGrMax) mst.limGrMax = mst.limGr;
-        } else mst.limGr = 0;
+        }
     }
     function masterLatency() {
         if (P["master.on"] < 0.5) return 0;
@@ -1307,7 +1328,8 @@ function AnalogRackDSP(sampleRate, options) {
         dirty = false;
     }
 
-    function processBlock(L, R, n) {
+    // The input, the tube, the colour (in place)
+    function frontBlock(L, R, n) {
         // what changes the latency waits for the output to be silent
         if (st.npending > 0) {
             if (st.gate <= 0) {
@@ -1336,9 +1358,16 @@ function AnalogRackDSP(sampleRate, options) {
         }
         tubeProcess(L, R, n);
         if (P["colour.on"] > 0.5) colourProcess(L, R, n); else colourDelay(L, R, n);
-        if (P["master.on"] > 0.5) masterProcess(L, R, n);
+        st.t0 = t0;
+    }
+    // The input of processBack(): the dry signal comes from the front, into the ring of this instance
+    function dryIn(dL, dR, n) {
+        for (let i = 0; i < n; i++) { st.dryL[st.dw] = dL[i]; st.dryR[st.dw] = dR[i]; st.dw = (st.dw + 1) & (DRY - 1); }
+    }
+    // Match and bypass against the dry signal |lat| samples back, the output meters
+    function matchBlock(L, R, n, lat) {
+        const t0 = st.t0;
         // Match: the processed sound at the loudness of the dry one (short term), slowly
-        const lat = latency();
         const want = P["bypass"] > 0.5 ? 1 : 0, bstep = 1 / (0.03 * SR);
         let mg = st.match;
         const target = P["match"] > 0.5 && st.ldDry.S > -60 && st.ldWet.S > -60 ? clamp(st.ldDry.S - st.ldWet.S, -24, 24) : 0;
@@ -1370,8 +1399,58 @@ function AnalogRackDSP(sampleRate, options) {
         }
         st.bypassMix = bm; st.gate = gate;
         st.cnt += n;
+        cpuEnd(t0);
+    }
+    function cpuEnd(t0) {
         const dt = now() - t0;
         st.cpu += dt; st.cpuN++; if (dt > st.cpuMax) st.cpuMax = dt; st.blocks++;
+    }
+    // Everything in JS: front, master, match
+    function processBlock(L, R, n) {
+        frontBlock(L, R, n);
+        if (P["master.on"] > 0.5) masterProcess(L, R, n);
+        matchBlock(L, R, n, latency());
+    }
+    /* Split around native nodes (the host's graph): front, then [EQ, bands... native] then back.
+       processFront(): L, R processed; dryL, dryR get the input delayed by FRONT_LATENCY; sendL, sendR the send of
+       a convolution space (zeros otherwise). */
+    const FRONT_LATENCY = OS_LATENCY + DIST_LATENCY;
+    function processFront(L, R, n, dryL, dryR, sendL, sendR) {
+        st.gate = 0;             // nothing of the front waits for a fade: what changes the latency is the back's
+        col.sendL = sendL; col.sendR = sendR;
+        if (sendL) for (let i = 0; i < n; i++) sendL[i] = sendR[i] = 0;
+        frontBlock(L, R, n);
+        for (let i = 0; i < n; i++) {
+            const p = (st.dw - n + i - FRONT_LATENCY + 2 * DRY) & (DRY - 1);
+            dryL[i] = st.dryL[p]; dryR[i] = st.dryR[p];
+        }
+        st.cnt += n;
+        cpuEnd(st.t0);
+        col.sendL = col.sendR = null;
+    }
+    /* processBack(): the true peak limiter, then the match and the bypass against dry (as processFront gave it),
+       delayed by "ext.latency" (the native nodes between the two) and the lookahead of the limiter */
+    function backLatency() {
+        const js = P["master.js"] > 0.5 && P["master.on"] > 0.5;
+        return (js ? 0 : P["ext.latency"] | 0) + (js && mst.mode == 1 && P["meq.on"] > 0.5 ? LIN_LATENCY : 0) +
+            (P["master.on"] > 0.5 && P["lim.on"] > 0.5 ? mst.look + 6 : 0);
+    }
+    function processBack(L, R, dL, dR, n) {
+        if (st.npending > 0) {
+            if (st.gate <= 0) {
+                for (let k = 0; k < st.npending; k++) P[st.pendingK[k]] = st.pendingV[k];
+                st.npending = 0; dirty = true;
+            }
+        }
+        st.gateWant = st.npending > 0 || P["gate"] < 0.5 ? 0 : 1;
+        if (dirty) update();
+        st.t0 = now();
+        dryIn(dL, dR, n);
+        if (P["master.on"] > 0.5) {
+            if (P["master.js"] > 0.5) masterEqMb(L, R, n); else mst.mbGr[0] = mst.mbGr[1] = mst.mbGr[2] = 0;
+            if (P["lim.on"] > 0.5) limiterProcess(L, R, n); else mst.limGr = 0;
+        } else mst.limGr = 0;
+        matchBlock(L, R, n, backLatency());
     }
 
     function process(L, R, n) {
@@ -1384,6 +1463,77 @@ function AnalogRackDSP(sampleRate, options) {
             }
         }
     }
+
+    /* {{{ Impulses of the space, for a convolver (space.type 1 to 4): room, plate, hall, spring. Made from the
+       params of the space (decay, bright, stereo), the same each time (a seeded noise). [L, R] Float32Arrays. */
+    const SPACE_TYPES = ["fdn", "room", "plate", "hall", "spring"];
+    function impulse(type) {
+        type = type === undefined ? Math.round(P["space.type"]) : type;
+        const decay = P["space.decay"], focus = P["space.focus"], stereo = P["space.stereo"];
+        let seed = 0x9e3779b9 ^ (type * 7919);
+        const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) | 0; return ((seed >>> 8) / 16777216) * 2 - 1; };
+        const rt = [0, 0.25 + 1.1 * decay, 0.7 + 3.2 * decay * decay + 0.6 * decay, 1.1 + 4.4 * decay * decay + 0.8 * decay, 0.9 + 2.6 * decay][type] || 1;
+        const len = Math.min(Math.round(SR * Math.min(6, rt * 1.15 + 0.05)), SR * 6);
+        const out = [new Float32Array(len), new Float32Array(len)];
+        const fc0 = Math.min(18000, (1500 + 14000 * focus * focus) * (type == 2 ? 1.4 : 1));
+        if (type == 4) {
+            /* Spring: echoes of a period of 30-40 ms that lose their highs, each one dispersed into a falling chirp by
+               a chain of first order allpasses (the spring delays the low frequencies less than the high ones) */
+            for (let c = 0; c < 2; c++) {
+                const h = out[c], T = Math.round(SR * (c == 0 ? 0.0313 : 0.0371));
+                const g = Math.exp(-6.9078 * T / (SR * rt));
+                for (let k = 0, a = 1; k * T < len; k++, a *= -g) h[k * T] = a;
+                for (let stage = 0; stage < 80; stage++) {
+                    const ap = 0.62; let x1 = 0, y1 = 0;
+                    for (let i = 0; i < len; i++) { const x = h[i], y = -ap * x + x1 + ap * y1; x1 = x; y1 = y; h[i] = y; }
+                }
+                // its band: 120 Hz to 4.5 kHz (two one-poles each), a little noise of the coil
+                let lp1 = 0, lp2 = 0, hpS = 0;
+                const kl = 1 - Math.exp(-TAU * Math.min(4500, fc0) / SR), kh = 1 - Math.exp(-TAU * 120 / SR);
+                for (let i = 0; i < len; i++) {
+                    let x = h[i] + rnd() * 0.002 * Math.exp(-6.9078 * i / (SR * rt));
+                    lp1 += (x - lp1) * kl; lp2 += (lp1 - lp2) * kl;
+                    hpS += (lp2 - hpS) * kh;
+                    h[i] = lp2 - hpS;
+                }
+            }
+        } else {
+            /* Noise decaying by 60 dB in rt, darker as it decays (a lowpass that closes), with early reflections
+               (room, hall) and a build-up (hall) */
+            const nL = new Float32Array(len), nR = new Float32Array(len);
+            for (let i = 0; i < len; i++) { nL[i] = rnd(); nR[i] = rnd(); }
+            const er = type == 1 ? [3, 45, 14] : (type == 3 ? [9, 85, 18] : null);   // first (ms), last, count
+            if (er) for (let c = 0; c < 2; c++) {
+                const n = c == 0 ? nL : nR;
+                for (let k = 0; k < er[2]; k++) {
+                    const t = er[0] + (er[1] - er[0]) * Math.pow((k + 0.5 + 0.4 * rnd()) / er[2], 1.4);
+                    const i = Math.round(t * 0.001 * SR);
+                    if (i < len) n[i] += (rnd() > 0 ? 1 : -1) * 9 * Math.exp(-t / 70);
+                }
+            }
+            const a = (1 + stereo) * 0.5, b = (1 - stereo) * 0.5;
+            const build = type == 3 ? 0.035 : (type == 2 ? 0.004 : 0.008);
+            let lpL = 0, lpR = 0;
+            for (let i = 0; i < len; i++) {
+                const t = i / SR;
+                const env = Math.exp(-6.9078 * t / rt) * (1 - Math.exp(-t / build));
+                const fc = Math.max(350, fc0 * Math.exp(-1.6 * t / rt)), k = 1 - Math.exp(-TAU * fc / SR);
+                lpL += (nL[i] - lpL) * k; lpR += (nR[i] - lpR) * k;
+                out[0][i] = (a * lpL + b * lpR) * env; out[1][i] = (b * lpL + a * lpR) * env;
+            }
+        }
+        // the energy of the FDN's impulse (measured: its level for the same amount)
+        for (let c = 0; c < 2; c++) {
+            const h = out[c];
+            let e = 0;
+            for (let i = 0; i < len; i++) e += h[i] * h[i];
+            const k = Math.sqrt(IR_ENERGY * rt / Math.max(1e-12, e));
+            for (let i = 0; i < len; i++) h[i] *= k;
+        }
+        return out;
+    }
+    const IR_ENERGY = 0.18;      // Σh² per second of RT60: the level of the FDN (measured on noise, the 4 types agree)
+    /* }}} */
 
     // The levels since the last call (and resets them)
     const meterOut = {
@@ -1405,7 +1555,7 @@ function AnalogRackDSP(sampleRate, options) {
         M.gr = tube.gr; M.match = st.match;
         M.lufs.m = st.ldOut.M; M.lufs.s = st.ldOut.S; M.lufs.i = st.ldOut.I; M.lufs.inS = st.ldIn.S;
         M.cpu = st.cpuN ? st.cpu / st.cpuN : 0; M.cpuMax = st.cpuMax; st.cpu = 0; st.cpuN = 0; st.cpuMax = 0;
-        M.latency = latency();
+        M.latency = opt.role == "back" ? FRONT_LATENCY + backLatency() : latency();
         const keys = ["noise", "wobble", "distort", "digital", "space", "magnetic"];
         for (let i = 0; i < 6; i++) M.colour[i] = col.amt[keys[i]];
         M.bypass = st.bypassMix;
@@ -1422,7 +1572,7 @@ function AnalogRackDSP(sampleRate, options) {
     }
     /* }}} */
 
-    const LATENCY_KEYS = { "meq.linear": 1, "meq.on": 1, "lim.on": 1, "lim.look": 1, "master.on": 1 };
+    const LATENCY_KEYS = { "meq.linear": 1, "meq.on": 1, "lim.on": 1, "lim.look": 1, "master.on": 1, "ext.latency": 1, "master.js": 1 };
     function set(key, value) {
         if (!(key in P)) return false;
         // nothing played yet: nothing to fade
@@ -1458,7 +1608,13 @@ function AnalogRackDSP(sampleRate, options) {
     // The master EQ at f (dB), for the display
     function masterEqResponse(f) { if (dirty) update(); return 20 * Math.log10(meqMag(f) + 1e-12); }
     return {
-        params: PARAMS, P, set, process, meter, scope, curve, eqResponse, masterEqResponse, fft,
+        params: PARAMS, P, set, process, processFront, processBack, meter, scope, curve, eqResponse, masterEqResponse, fft,
+        frontLatency: FRONT_LATENCY, get backLatency() { if (dirty) update(); return backLatency(); },
+        // the FIR of the linear phase EQ (its taps, centered at FIR / 2), for a native convolver
+        linearFIR() { if (dirty) update(); designFIR(); mst.kCur = 1 - mst.kCur; mst.fade = 0; const h = new Float32Array(FIR); for (let i = 0; i < FIR; i++) h[i] = mst.firIm[i]; return h; },
+        linearLatency: FIR / 2, jsLinearLatency: LIN_LATENCY,
+        masterEqMb(L, R, n) { if (dirty) update(); masterEqMb(L, R, n); },
+        impulse, spaceTypes: SPACE_TYPES,
         get latency() { if (dirty) update(); return latency(); },
         resetLoudness() { st.ldOut.resetIntegrated(); },
         get(key) { for (let k = 0; k < st.npending; k++) if (st.pendingK[k] == key) return st.pendingV[k]; return P[key]; },

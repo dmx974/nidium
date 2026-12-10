@@ -28,66 +28,269 @@ const Rack = globalThis.Rack = { ui, meter: null, spectrum: null, scope: null, s
 
 const clockNode = dsp.createNode("custom-source", 0, 2);
 const fileNode = dsp.createNode("source", 0, 2);
-const rackNode = dsp.createNode("custom", 2, 2);
+const frontNode = dsp.createNode("custom", 2, 6);    // out: wet L R, dry L R (delayed by its latency), space send L R
+const backNode = dsp.createNode("custom", 4, 2);     // in: wet L R (through the native nodes), dry L R
 const target = dsp.createNode("target", 2, 0);
-/* The native analyser (C++, opus-audio's nodes) after the rack, when the build has it: it measures what leaves the
-   rack independently of the JS meters (the selftest compares their loudness), and is where the native mastering
-   nodes will go */
-let analyser = null;
-try { analyser = dsp.createNode("analyser", 2, 2); } catch (e) { analyser = null; }
+const tryNode = (type, i, o) => { try { return dsp.createNode(type, i, o); } catch (e) { return null; } };
+/* The native nodes (C++, opus-audio's): the analyser after the rack (it measures what leaves it independently of
+   the JS meters), and the master's EQ, multiband and the space's convolver. The true peak limiter stays in JS (the
+   native one has no true peak detection), in the back half. */
+const analyser = tryNode("analyser", 2, 2);
+const N = {
+    eq: tryNode("eq", 2, 2),
+    lin: tryNode("convolver", 2, 2),      // the linear phase EQ: the FIR of the JS design, centered (FIR / 2 of latency)
+    space: tryNode("convolver", 2, 2),    // the space's impulses (room, plate, hall, spring)
+    // LR4 crossovers: low = LP x1 then the allpass of x2 (the phase of the other split), mid = HP x1, LP x2, high = HP x1, HP x2
+    xlo: tryNode("filter", 2, 2), xap: tryNode("filter", 2, 2), xhi: tryNode("filter", 2, 2), xmid: tryNode("filter", 2, 2), xtop: tryNode("filter", 2, 2),
+    comp: [tryNode("compressor", 2, 2), tryNode("compressor", 2, 2), tryNode("compressor", 2, 2)]
+};
+const NATIVE = !!(N.eq && N.lin && N.space && N.xlo && N.xap && N.xhi && N.xmid && N.xtop && N.comp.every((c) => c));
+if (NATIVE) {
+    // the switches: the direct way (no bands) and each band, summed into the back
+    N.direct = tryNode("gain", 2, 2);
+    N.band = [tryNode("gain", 2, 2), tryNode("gain", 2, 2), tryNode("gain", 2, 2)];
+}
+/*
+    The graph is built once and never rewired: what changes the chain are the bypasses of the nodes and the gains of
+    the ways, behind the gate of the back (a fade of 10 ms). Where an output feeds several nodes, its first reader is
+    a node that is never processed (a "tap"): the engine shares the frame of an output with its first reader, which
+    processes it in place, and the other readers then read what that one made of it instead of the output.
+*/
+const taps = [];
+function fanOut(from, readers) {
+    const tap = dsp.createNode("analyser", 2, 2);         // no way to the target: never processed
+    taps.push(tap);
+    for (let c = 0; c < 2; c++) dsp.connect(from.output[c], tap.input[c]);
+    for (const r of readers) for (let c = 0; c < 2; c++) dsp.connect(from.output[c], r.input[c]);
+}
+const probeNode = flag("selftest") && NATIVE ? dsp.createNode("custom", 4, 2) : null;    // see nullTest()
 for (let c = 0; c < 2; c++) {
-    dsp.connect(clockNode.output[c], rackNode.input[c]);
-    dsp.connect(fileNode.output[c], rackNode.input[c]);
+    dsp.connect(clockNode.output[c], frontNode.input[c]);
+    dsp.connect(fileNode.output[c], frontNode.input[c]);
+    dsp.connect(frontNode.output[2 + c], backNode.input[2 + c]);
+}
+if (NATIVE) {
+    // front (wet) and the space -> EQ -> linear EQ -> direct, or the 3 bands -> back
+    if (probeNode) {
+        const tap = dsp.createNode("analyser", 2, 2); taps.push(tap);
+        for (let c = 0; c < 2; c++) { dsp.connect(frontNode.output[c], tap.input[c]); dsp.connect(frontNode.output[c], N.eq.input[c]); dsp.connect(frontNode.output[c], probeNode.input[2 + c]); }
+    } else for (let c = 0; c < 2; c++) dsp.connect(frontNode.output[c], N.eq.input[c]);
+    for (let c = 0; c < 2; c++) {
+        dsp.connect(frontNode.output[4 + c], N.space.input[c]);
+        dsp.connect(N.space.output[c], N.eq.input[c]);
+        dsp.connect(N.eq.output[c], N.lin.input[c]);
+    }
+    fanOut(N.lin, [N.direct, N.xlo, N.xhi]);
+    fanOut(N.xhi, [N.xmid, N.xtop]);
+    for (let c = 0; c < 2; c++) {
+        dsp.connect(N.xlo.output[c], N.xap.input[c]);
+        dsp.connect(N.xap.output[c], N.comp[0].input[c]);
+        dsp.connect(N.xmid.output[c], N.comp[1].input[c]);
+        dsp.connect(N.xtop.output[c], N.comp[2].input[c]);
+        for (let b = 0; b < 3; b++) dsp.connect(N.comp[b].output[c], N.band[b].input[c]);
+    }
+    for (const g of [N.direct, ...N.band]) {
+        if (probeNode) fanOut(g, [backNode, probeNode]);
+        else for (let c = 0; c < 2; c++) dsp.connect(g.output[c], backNode.input[c]);
+    }
+} else for (let c = 0; c < 2; c++) dsp.connect(frontNode.output[c], backNode.input[c]);
+for (let c = 0; c < 2; c++) {
     if (analyser) {
-        dsp.connect(rackNode.output[c], analyser.input[c]);
+        dsp.connect(backNode.output[c], analyser.input[c]);
         dsp.connect(analyser.output[c], target.input[c]);
-    } else dsp.connect(rackNode.output[c], target.input[c]);
+    } else dsp.connect(backNode.output[c], target.input[c]);
+    if (probeNode) dsp.connect(probeNode.output[c], target.input[c]);
 }
 clockNode.assignProcessor(function(frames) {
     for (let c = 0; c < frames.data.length; c++) frames.data[c].fill(0);
 });
 
-rackNode.assignSetter(function(key, value, scope) {
+/* The two halves run each their instance of the DSP, with the same params */
+const rackSetter = function(key, value, scope) {
     if (key === "boot") {
         try {
             const make = (0, eval)("(" + value.source + ")");
-            scope.__rack = make(value.sampleRate, value.options);
-            scope.__every = value.every; scope.__n = 0; scope.__k = 0;
-            scope.__scope = new Float32Array(4096);
-            this.send({ ready: true, latency: scope.__rack.latency, perf: typeof performance !== "undefined" && !!performance.now });
+            this.__rack = make(value.sampleRate, value.options);
+            this.__every = value.every; this.__n = 0; this.__k = 0; this.__send = !!value.send;
+            this.__scope = new Float32Array(4096);
+            this.send({ ready: true, perf: typeof performance !== "undefined" && !!performance.now });
         } catch (e) {
             this.send({ error: "boot: " + e + "\n" + (e && e.stack) });
         }
     } else if (key === "p") {
-        const r = scope.__rack;
+        const r = this.__rack;
         if (r) for (let i = 0; i < value.length; i += 2) r.set(value[i], value[i + 1]);
     } else if (key === "watch") {
-        scope.__watch = value;           // params reported with the meters (the selftest)
+        this.__watch = value;           // params reported with the meters (the selftest)
     } else if (key === "resetLoudness") {
-        if (scope.__rack) scope.__rack.resetLoudness();
+        if (this.__rack) this.__rack.resetLoudness();
     }
-});
-rackNode.assignProcessor(function(frames, scope) {
-    const r = scope.__rack;
+};
+frontNode.assignSetter(rackSetter);
+backNode.assignSetter(rackSetter);
+frontNode.assignProcessor(function(frames, scope) {
+    const r = this.__rack;
     if (!r) return;
     try {
-        const l = frames.data[0], rr = frames.data[1] || l, n = Math.min(frames.size, l.length);
-        r.process(l, rr, n);
-        scope.__n += n;
-        if (scope.__n >= scope.__every) {
-            scope.__n = 0;
+        const d = frames.data, n = Math.min(frames.size, d[0].length);
+        if (this.__send) r.processFront(d[0], d[1], n, d[2], d[3], d[4], d[5]);
+        else { r.processFront(d[0], d[1], n, d[2], d[3], null, null); d[4].fill(0); d[5].fill(0); }
+        this.__n += n;
+        if (this.__n >= this.__every) { this.__n = 0; this.send({ front: r.meter() }); }
+    } catch (e) {
+        this.__rack = null;
+        this.send({ error: "front: " + e + "\n" + (e && e.stack) });
+    }
+});
+backNode.assignProcessor(function(frames, scope) {
+    const r = this.__rack;
+    if (!r) return;
+    try {
+        const d = frames.data, n = Math.min(frames.size, d[0].length);
+        r.processBack(d[0], d[1], d[2], d[3], n);
+        this.__n += n;
+        if (this.__n >= this.__every) {
+            this.__n = 0;
             const m = r.meter();
-            m.latency = r.latency;
-            if (scope.__watch) { const w = []; for (let i = 0; i < scope.__watch.length; i++) w.push(r.get(scope.__watch[i])); m.watch = w; }
+            if (this.__watch) { const w = []; for (let i = 0; i < this.__watch.length; i++) w.push(r.get(this.__watch[i])); m.watch = w; }
             // the samples for the spectrum and the scope, every other report
-            if ((++scope.__k & 1) == 0) this.send({ meter: m, scope: r.scope(scope.__scope) });
+            if ((++this.__k & 1) == 0) this.send({ meter: m, scope: r.scope(this.__scope) });
             else this.send({ meter: m });
         }
     } catch (e) {
-        scope.__rack = null;
-        this.send({ error: "process: " + e + "\n" + (e && e.stack) });
+        this.__rack = null;
+        this.send({ error: "back: " + e + "\n" + (e && e.stack) });
     }
 });
+function rackSet(key, value) { frontNode.set(key, value); backNode.set(key, value); }
+
+/* {{{ The native master: its params follow the rack's, the wires follow the switches */
+const MEQ_NATIVE_TYPES = [1, 7, 6, 6, 6, 8];       // highpass, lowshelf, bell x3, highshelf (the JS hp, ls, peak, hs)
+let engine = NATIVE && arg("engine", "native") != "js" ? "native" : "js";
+/* A param of a native filter or EQ, sent again once its glide (20 ms) is over: the filters compute their
+   coefficients at the start of a step of 16 samples, the last step of a glide with the value before its end, and
+   don't compute them again after it (they'd keep 1.7 % of the move undone). A glide from the value to itself ends right. */
+const settle = new Map();
+let settleTimer = 0;
+function nset(node, name, value) {
+    node.set(name, value);
+    if (node === N.eq || node.__filter) {
+        settle.set(node.__key + name, [node, name, value]);
+        clearTimeout(settleTimer);
+        settleTimer = setTimeout(() => { for (const [n, k, v] of settle.values()) n.set(k, v); settle.clear(); }, 60);
+    }
+}
+if (NATIVE) { let i = 0; for (const n of [N.eq, N.xlo, N.xap, N.xhi, N.xmid, N.xtop]) { n.__key = "n" + (i++) + ":"; n.__filter = n !== N.eq; } }
+function nativeParam(key) {
+    if (!NATIVE) return;
+    const P = ui.P;
+    let m;
+    if ((m = /^meq\.(\d)\.(on|freq|gain|q)$/.exec(key))) {
+        nset(N.eq, "b" + m[1] + "." + m[2], P[key]);
+        if (P["meq.linear"] > 0.5) linearSoon();
+    } else if (key == "mb.x1" || key == "mb.x2") {
+        const x1 = P["mb.x1"], x2 = Math.max(P["mb.x2"], x1 * 1.5);
+        nset(N.xlo, "freq", x1); nset(N.xhi, "freq", x1); nset(N.xap, "freq", x2); nset(N.xmid, "freq", x2); nset(N.xtop, "freq", x2);
+    } else if ((m = /^mb\.(\d)\.(thr|ratio|att|rel|gain)$/.exec(key))) {
+        N.comp[+m[1]].set({ thr: "threshold", ratio: "ratio", att: "attack", rel: "release", gain: "makeup" }[m[2]], P[key]);
+    } else if (key == "mb.mix") {
+        for (const c of N.comp) c.set("mix", P[key]);
+    } else if (/^space\.(type|decay|focus|stereo)$/.test(key)) {
+        impulseSoon();
+    }
+    if (/^(master\.on|meq\.on|meq\.linear|mb\.on|mb\.\d\.solo|space\.type|master\.js)$/.test(key)) rewireSoon();
+}
+function nativeInit() {
+    if (!NATIVE) return;
+    const eq = { output: 0 };
+    for (let b = 0; b < 8; b++) eq["b" + b + ".on"] = 0;
+    for (let b = 0; b < 6; b++) eq["b" + b + ".type"] = MEQ_NATIVE_TYPES[b];
+    N.eq.set(eq);
+    N.xlo.set({ type: 0, slope: 2, q: 0.7071 }); N.xhi.set({ type: 1, slope: 2, q: 0.7071 });
+    N.xap.set({ type: 5, slope: 1, q: 0.7071 });
+    N.xmid.set({ type: 0, slope: 2, q: 0.7071 }); N.xtop.set({ type: 1, slope: 2, q: 0.7071 });
+    for (const c of N.comp) c.set({ knee: 6, lookahead: 0, sidechain: 0 });
+    for (const key in ui.params) if (/^(meq\.|mb\.)/.test(key)) nativeParam(key);
+}
+// The FIR of the linear phase EQ, designed here by the same code (the mirror), given to the convolver
+let linTimer = 0;
+function linearSoon() {
+    if (linTimer) return;
+    linTimer = setTimeout(() => { linTimer = 0; const h = ui.linearFIR(); N.lin.setImpulse([h, h]); }, 50);
+}
+// The impulse of the space, when its type or shape changes (a hall takes ~10 ms to make, the spring ~50)
+let irTimer = 0, irType = -1;
+function impulseSoon() {
+    if (irTimer || ui.P["space.type"] < 1) return;
+    irTimer = setTimeout(impulseNow, 120);
+}
+/* The switches of the chain: what the params ask, applied behind the gate of the back when the sound changes */
+function chainState() {
+    const P = ui.P, on = NATIVE && engine == "native" && P["master.on"] > 0.5;
+    const eqOn = on && P["meq.on"] > 0.5, lin = eqOn && P["meq.linear"] > 0.5, mb = on && P["mb.on"] > 0.5;
+    const solo = [0, 1, 2].filter((b) => P["mb." + b + ".solo"] > 0.5);
+    return {
+        eq: eqOn && !lin ? 0 : 1, lin: lin ? 0 : 1, mb: mb ? 0 : 1, direct: mb ? 0 : 1,
+        bands: [0, 1, 2].map((b) => mb && (!solo.length || solo.indexOf(b) != -1) ? 1 : 0),
+        space: P["space.type"] >= 1 ? 0 : 1, ext: lin ? ui.linearLatency : 0
+    };
+}
+let chain = null;
+function applyChain(st) {
+    if (!NATIVE) return;
+    N.eq.set("bypass", st.eq); N.lin.set("bypass", st.lin); N.space.set("bypass", st.space);
+    for (const c of N.comp) c.set("bypass", st.mb);
+    N.direct.set("gain", st.direct);
+    for (let b = 0; b < 3; b++) N.band[b].set("gain", st.bands[b]);
+    chain = st;
+}
+let rewireTimer = 0, rewired = false;
+function rewireSoon() {
+    if (rewireTimer || !rewired) return;
+    rewireTimer = setTimeout(() => {
+        const st = chainState(), cur = JSON.stringify(chain);
+        if (JSON.stringify(st) == cur) { rewireTimer = 0; return; }
+        if (JSON.stringify(Object.assign({}, st, { space: chain.space })) == cur) {
+            // the space alone: its convolver is a send, no fade
+            if (st.space == 0) impulseNow();
+            applyChain(st); rewireTimer = 0; return;
+        }
+        backNode.set("p", ["gate", 0]);
+        setTimeout(() => {
+            rewireTimer = 0;
+            const st2 = chainState();
+            if (st2.space == 0 && irType != Math.round(ui.P["space.type"])) impulseNow();
+            if (st2.lin == 0) { clearTimeout(linTimer); linTimer = 0; const h = ui.linearFIR(); N.lin.setImpulse([h, h]); }
+            applyChain(st2);
+            ui.P["ext.latency"] = st2.ext;
+            backNode.set("p", ["ext.latency", st2.ext, "gate", 1]);
+        }, 30);
+    }, 0);
+}
+function impulseNow() {
+    clearTimeout(irTimer); irTimer = 0;
+    const t0 = performance.now();
+    N.space.setImpulse(ui.impulse());
+    irType = Math.round(ui.P["space.type"]);
+    Rack.irTime = performance.now() - t0;
+}
+function rewireNow() {
+    const st = chainState();
+    if (NATIVE) {
+        if (st.space == 0) impulseNow();
+        const h = ui.linearFIR(); N.lin.setImpulse([h, h]);
+    }
+    applyChain(st);
+    ui.P["ext.latency"] = st.ext;
+    backNode.set("p", ["ext.latency", st.ext]);
+    rewired = true;
+}
+function setEngine(e) {
+    engine = NATIVE ? e : "js";
+    setParam("master.js", engine == "js" ? 1 : 0);
+    if (controls._engine) controls._engine.checked = engine == "native";
+}
+/* }}} */
 
 /* Params: the mirror at once, the audio thread at the next microtask (one message for all that changed) */
 let pending = [];
@@ -95,14 +298,16 @@ function sendParams() {
     if (!pending.length) return;
     const p = pending;
     pending = [];
-    rackNode.set("p", p);
+    rackSet("p", p);
 }
+const HOST_KEYS = { "ext.latency": 1, "gate": 1, "master.js": 1 };      // set by the app, not by presets
 function setParam(key, value, fromControl) {
     ui.set(key, value);
     // the mirror never plays: apply what waits for a fade at once
     ui.P[key] = +value;
     if (!pending.length) Promise.resolve().then(sendParams);
     pending.push(key, +value);
+    nativeParam(key);
     if (!fromControl) syncControl(key);
     paintViews();
 }
@@ -191,7 +396,8 @@ function syncControl(key) {
     const c = controls[key];
     if (!c) return;
     const v = ui.get(key);
-    if ("checked" in c && !("min" in c)) c.checked = v > 0.5;
+    if ("options" in c && "index" in c) c.index = Math.round(v);
+    else if ("checked" in c && !("min" in c)) c.checked = v > 0.5;
     else c.value = v;
 }
 function grow(el, g, style) {
@@ -367,6 +573,13 @@ root.add(colourUnit);
         knob(head, key + ".flux", { label: "FLUX", size: 26, format: (v) => Math.round(v * 100) + " %" });
         m.add(head);
         views.amounts[key] = knob(m, key + ".amount", { label: "AMOUNT", size: 54, accent: CREAM_ACC, format: (v) => Math.round(v * 100) + " %" });
+        if (key == "space") {
+            // the FDN (JS), or an impulse through the native convolver
+            const sel = PluginUI.create("selector", { options: NATIVE ? "FDN|ROOM|PLATE|HALL|SPRING" : "FDN", index: ui.P["space.type"], w: 104, size: 18 });
+            sel.on("input", (e) => setParam("space.type", e.value, true));
+            controls["space.type"] = sel;
+            m.add(sel);
+        }
         const ex = rowOf({ gap: 4 });
         for (const [k, o] of extra) knob(ex, k, Object.assign({ size: 28 }, o));
         m.add(ex);
@@ -400,6 +613,13 @@ root.add(masterUnit);
     toggle(eqHead, "master.on", { label: "MASTER" });
     toggle(eqHead, "meq.on", { label: "EQ" });
     toggle(eqHead, "meq.linear", { label: "LINEAR PHASE" });
+    if (NATIVE) {
+        // the EQ and the 3 bands: C++ nodes (on) or the JS of the rack (off), the same sound (see the selftest)
+        const eb = PluginUI.create("button", { label: "C++", shape: "led", size: 18, checked: engine == "native" });
+        eb.on("toggle", (e) => setEngine(e.on ? "native" : "js"));
+        controls._engine = eb;
+        eqHead.add(eb);
+    }
     eqHead.add(label("drag a band, wheel: Q, double click: on / off", { size: 9, strong: false, color: "#7d88a6" }));
     eqCol.add(eqHead);
     views.eq = grow(PluginUI.create("rack-eq", { color: GLASS }), 1, { minHeight: 140 });
@@ -450,11 +670,11 @@ root.add(masterUnit);
 function applyPreset(name) {
     const p = PRESETS[name] || {};
     for (const key in ui.params) {
-        if (key == "source" || key == "loop.play" || key == "bypass" || key == "match" || key == "out.gain" || key == "loop.level") continue;
+        if (key == "source" || key == "loop.play" || key == "bypass" || key == "match" || key == "out.gain" || key == "loop.level" || HOST_KEYS[key]) continue;
         const v = key in p ? p[key] : ui.params[key][0];
         if (ui.get(key) !== v) setParam(key, v);
     }
-    rackNode.set("resetLoudness", 1);
+    rackSet("resetLoudness", 1);
 }
 /* }}} */
 
@@ -539,30 +759,44 @@ function spectrumOf(samples) {
     }
     return out;
 }
-const stats = { reports: 0, cpu: [], cpuMax: 0, lastReport: 0, stoppedAt: 0 };
+const stats = { reports: 0, cpu: [], back: [], cpuMax: 0, lastReport: 0, stoppedAt: 0 };
 let animating = false;
-rackNode.addEventListener("message", (ev) => {
+let readyCount = 0;
+function onRackMessage(ev) {
     const d = ev.data;
     if (!d) return;
     if (d.error) { Rack.error = d.error; console.log("[analog-rack] " + d.error); return; }
     if (d.ready) {
-        Rack.ready = true; Rack.latency = d.latency; Rack.perf = d.perf;
-        if (onReady) onReady();
+        Rack.perf = d.perf;
+        if (++readyCount == 2) { Rack.ready = true; if (onReady) onReady(); }
         return;
     }
+    if (d.front) { Rack.front = d.front; return; }
     if (d.meter) {
-        Rack.meter = d.meter;
-        if (d.meter.watch) Rack.watch = d.meter.watch;
+        // the back's report (output, loudness, limiter, match), with the front's (input, tubes, colour)
+        const M = d.meter, F = Rack.front;
+        if (F) {
+            M.inPk = F.inPk; M.inRms = F.inRms; M.glow = F.glow; M.curve = F.curve; M.gr = F.gr; M.colour = F.colour;
+            M.lufs.inS = F.lufs.inS;
+            M.cpu += F.cpu; M.cpuMax += F.cpuMax;
+            M.cpuFront = F.cpu;
+        }
+        if (NATIVE && engine == "native") for (let b = 0; b < 3; b++) M.mbGr[b] = ui.P["mb.on"] > 0.5 && ui.P["master.on"] > 0.5 ? Math.max(0, N.comp[b].meter("reduction") || 0) : 0;
+        Rack.meter = M; Rack.latency = M.latency;
+        if (M.watch) Rack.watch = M.watch;
         stats.reports++;
         stats.lastReport = performance.now();
-        stats.cpu.push(d.meter.cpu);
+        stats.cpu.push(M.cpu);
+        stats.back.push(M.cpu - (M.cpuFront || 0));
         if (stats.cpu.length > 400) stats.cpu.shift();
-        if (d.meter.cpuMax > stats.cpuMax) stats.cpuMax = d.meter.cpuMax;
+        if (M.cpuMax > stats.cpuMax) stats.cpuMax = M.cpuMax;
         if (d.scope) { Rack.scope = d.scope; Rack.spectrum = spectrumOf(d.scope); }
         newReport = true;
         wake();
     }
-});
+}
+frontNode.addEventListener("message", onRackMessage);
+backNode.addEventListener("message", onRackMessage);
 let newReport = false, lastCpuText = 0;
 function wake() {
     if (animating) return;
@@ -593,7 +827,7 @@ function frame() {
             lastCpuText = t;
             views.lufs.value = M.lufs.s <= -69 ? "-----" : M.lufs.s.toFixed(1);
             const avg = stats.cpu.slice(-30).reduce((a, b) => a + b, 0) / Math.max(1, Math.min(30, stats.cpu.length));
-            views.cpu.value = (avg / (BLOCK / SR * 1000) * 100).toFixed(1);
+            views.cpu.value = dsp.cpuLoad !== undefined ? (dsp.cpuLoad * 100).toFixed(1) : (avg / (BLOCK / SR * 1000) * 100).toFixed(1);
             const lat = (dsp.latency || 0) * 1000 + M.latency / SR * 1000;
             views.lat.value = lat.toFixed(1);
         }
@@ -619,9 +853,14 @@ function paintViews() {
 /* {{{ Start */
 let onReady = null;
 function start() {
-    rackNode.set("boot", { source: String(AnalogRackDSP), sampleRate: dsp.sampleRate, every: METER_EVERY, options: {} });
+    const boot = { source: String(AnalogRackDSP), sampleRate: dsp.sampleRate, every: METER_EVERY };
+    frontNode.set("boot", Object.assign({ options: { role: "front" }, send: NATIVE }, boot));
+    backNode.set("boot", Object.assign({ options: { role: "back" } }, boot));
+    nativeInit();
     const preset = arg("preset", "warm bus").replace(/[-_]/g, " ");     // --preset=tape-dream
     if (PRESETS[preset]) applyPreset(preset);
+    setEngine(engine);
+    rewireNow();
     if (fileName) { loadFile(fileName); useSource("file"); } else useSource("loop");
     clockNode.play();
     wake();
@@ -668,16 +907,135 @@ function selftest() {
         for (let i = 1; i <= 5; i++) { mouse("move", x + i * 6, y - i * 8); await wait(30); }
         mouse("up", x + 30, y - 40); await wait(100);
         check("ui: dragging EQ band 2 up and right", ui.P["meq.3.gain"] > g0 + 2 && ui.P["meq.3.freq"] > 1200, "gain " + g0 + " -> " + ui.P["meq.3.gain"].toFixed(1) + " dB, freq " + ui.P["meq.3.freq"].toFixed(0) + " Hz");
-        rackNode.set("watch", ["tube.m.pentode", "meq.3.gain", "bypass"]);
+        backNode.set("watch", ["tube.m.pentode", "meq.3.gain", "bypass"]);
         await wait(300);
         const w = Rack.watch || [];
         check("ui: the audio thread has the same values", w.length == 3 && Math.abs(w[0] - ui.P["tube.m.pentode"]) < 1e-6 && Math.abs(w[1] - ui.P["meq.3.gain"]) < 1e-6 && w[2] == 0,
               "pentode " + (w[0] !== undefined ? w[0].toFixed(2) : "?") + ", band 2 " + (w[1] !== undefined ? w[1].toFixed(1) : "?") + " dB");
     }
+    /* The native master against the JS one, on the same signal: a probe node gets what enters the chain (the front's
+       wet) and what leaves it, runs the JS EQ and 3 bands (masterEqMb) on the first, and sums the difference */
+    let probeListener = null;
+    // the probe: the native chain's output (in 0, 1) and its input (2, 3); asleep (silent) between two tests
+    const probe = probeNode;
+    if (probe) {
+        probe.assignSetter(function(key, value, scope) {
+            if (key == "sleep") { this.r = null; return; }
+            if (key != "boot") return;
+            const r = (0, eval)("(" + value.source + ")")(value.sampleRate, {});
+            for (let i = 0; i < value.p.length; i += 2) r.set(value.p[i], value.p[i + 1]);
+            this.r = r; this.align = value.align; this.skip = value.skip;
+            this.ring = [new Float32Array(8192), new Float32Array(8192)]; this.qing = [new Float32Array(8192), new Float32Array(8192)]; this.w = 0;
+            this.a = new Float32Array(4096); this.b = new Float32Array(4096);
+            this.lags = value.lags; this.res = new Float64Array(value.lags.length); this.ref = 0; this.n = 0; this.k = 0;
+        });
+        probe.assignProcessor(function(frames, scope) {
+            const r = this.r;
+            const d = frames.data, n = frames.size;
+            if (!r) { d[0].fill(0); d[1].fill(0); return; }
+            const a = this.a.subarray(0, n), b = this.b.subarray(0, n);
+            a.set(d[2].subarray(0, n)); b.set(d[3].subarray(0, n));
+            r.masterEqMb(a, b, n);
+            const RL = this.ring[0], RR = this.ring[1], QL = this.qing[0], QR = this.qing[1], lags = this.lags, res = this.res;
+            let w = this.w;
+            for (let i = 0; i < n; i++) {
+                RL[w] = d[0][i]; RR[w] = d[1][i]; QL[w] = a[i]; QR[w] = b[i];
+                if (this.n + i >= this.skip) {
+                    for (let j = 0; j < lags.length; j++) {
+                        const g = lags[j], pn = (w - (g > 0 ? g : 0) + 8192) & 8191, pr = (w - (g < 0 ? -g : 0) + 8192) & 8191;
+                        const el = RL[pn] - QL[pr], er = RR[pn] - QR[pr];
+                        res[j] += el * el + er * er;
+                    }
+                    this.ref += a[i] * a[i] + b[i] * b[i];
+                }
+                w = (w + 1) & 8191;
+            }
+            this.w = w; this.n += n;
+            if (++this.k % 16 == 0) this.send({ res: Array.from(res), ref: this.ref, n: this.n });
+            d[0].fill(0); d[1].fill(0);
+        });
+    }
+    if (probeNode) probeNode.addEventListener("message", (ev) => { if (probeListener) probeListener(ev.data); });
+    async function nullTest(align, seconds) {
+        const probe = probeNode;
+        let last = null;
+        probeListener = (d) => { last = d; };
+        const p = [];
+        for (const k in ui.P) if (/^(meq|mb)\./.test(k)) p.push(k, ui.P[k]);
+        p.push("master.on", 1);
+        const lags = [align, align + 1];      // the second one sample off: what a null that means something loses
+        probe.set("boot", { source: String(AnalogRackDSP), sampleRate: dsp.sampleRate, p, lags, skip: dsp.sampleRate });
+        await wait(seconds * 1000);
+        probe.set("sleep", 1);
+        if (!last || !(last.ref > 0)) return NaN;
+        const dbs = last.res.map((r) => 10 * Math.log10(r / last.ref + 1e-30));
+        return { db: dbs[0], off: dbs[1] };
+    }
+    /* The CPU of the master: the native nodes' own meter (µs per block), the time of the back half (the JS master
+       when it runs there), and dsp.cpuLoad (the whole graph, noisy on a busy machine: the engines alternate) */
+    const nativeNodes = NATIVE ? [N.eq, N.lin, N.xlo, N.xap, N.xhi, N.xmid, N.xtop, ...N.comp] : [];
+    async function cpuOf(seconds) {
+        await wait(1200);
+        const load = [], us = [], b0 = stats.back.length;
+        for (let t = 0; t < seconds * 10; t++) {
+            await wait(100);
+            load.push(dsp.cpuLoad * 100);
+            us.push(nativeNodes.reduce((a, n) => a + (n.meter("cpu") || 0), 0));
+        }
+        const back = stats.back.slice(b0), mean = (v) => v.reduce((a, b) => a + b, 0) / Math.max(1, v.length);
+        return { load: mean(load), native: mean(us), back: mean(back) * 1000 };
+    }
+    async function nativeChecks() {
+        if (!NATIVE) { log("      no native nodes in this build: the master runs in JS"); return; }
+        applyPreset("warm bus");
+        setParam("meq.0.on", 1); setParam("meq.1.gain", 3); setParam("meq.3.gain", -4); setParam("meq.3.q", 2); setParam("meq.5.gain", 2.5);
+        setParam("mb.0.thr", -30); setParam("mb.1.thr", -28); setParam("mb.2.thr", -32);
+        await wait(1000);
+        let nl = await nullTest(0, 3);
+        const gr = Rack.meter ? Rack.meter.mbGr.map((g) => g.toFixed(1)).join(" / ") : "?";
+        check("native EQ + 3 band compressors null against the JS ones (minimum phase)", nl.db < -60,
+              nl.db.toFixed(1) + " dB (one sample off: " + nl.off.toFixed(1) + "), reduction " + gr + " dB");
+        setParam("meq.linear", 1);
+        await wait(1000);
+        nl = await nullTest(ui.jsLinearLatency - ui.linearLatency, 3);
+        check("native linear phase EQ (convolver, the JS FIR) + bands null against the JS ones", nl.db < -60,
+              nl.db.toFixed(1) + " dB (one sample off: " + nl.off.toFixed(1) + "), latency " + ui.linearLatency + " samples (JS " + ui.jsLinearLatency + ")");
+        setParam("meq.linear", 0);
+        // the C++ master and the JS one, in turn (3 rounds), minimum then linear phase
+        const cpu = {};
+        for (const lin of [0, 1]) for (let round = 0; round < 3; round++) for (const eng of ["native", "js"]) {
+            setEngine(eng); setParam("meq.linear", lin);
+            const c = await cpuOf(2), k = eng + (lin ? " linear" : "");
+            const acc = cpu[k] || (cpu[k] = { load: 0, native: 0, back: 0, n: 0 });
+            acc.load += c.load; acc.native += c.native; acc.back += c.back; acc.n++;
+        }
+        setEngine("native"); setParam("meq.linear", 0);
+        for (const k in cpu) { const c = cpu[k]; c.load /= c.n; c.native /= c.n; c.back /= c.n; }
+        Rack.cpuCompare = cpu;
+        const f = (k) => { const c = cpu[k]; return "cpuLoad " + c.load.toFixed(1) + " %, native nodes " + c.native.toFixed(0) + " us, back half (JS) " + c.back.toFixed(0) + " us"; };
+        for (const k of ["native", "js", "native linear", "js linear"]) log("      " + (k + ":").padEnd(15) + f(k));
+        // what the master costs: the native nodes, or what the JS master adds to the back half
+        const cNat = cpu.native.native + cpu.native.back, cJs = cpu.js.back + cpu.js.native;
+        const lNat = cpu["native linear"].native + cpu["native linear"].back, lJs = cpu["js linear"].back + cpu["js linear"].native;
+        check("CPU: the C++ master costs less than the JS one (us per block of 512)", cNat < cJs && lNat < lJs,
+              "minimum phase " + cNat.toFixed(0) + " vs " + cJs.toFixed(0) + " us, linear " + lNat.toFixed(0) + " vs " + lJs.toFixed(0) + " us (back half and native nodes)");
+        // the space through the convolver: a hall rings on after the loop stops
+        setParam("space.on", 1); setParam("space.amount", 0.6); setParam("space.type", 3);
+        await wait(3000);
+        setParam("loop.play", 0);
+        await wait(450);
+        const M = Rack.meter, tail = 20 * Math.log10(Math.max(M.outRms[0], M.outRms[1]) + 1e-9);
+        check("space: the hall (native convolver) rings after the loop stops", tail > -60, "output " + tail.toFixed(1) + " dBFS 0.45 s after, impulse made in " + (Rack.irTime || 0).toFixed(0) + " ms");
+        setParam("loop.play", 1);
+        applyPreset("warm bus");
+        await wait(500);
+    }
     onReady = async () => {
         check("audio thread: the DSP boots", true, (performance.now() - t0).toFixed(0) + " ms, performance.now " + (Rack.perf ? "yes" : "no"));
         await wait(800);
         await uiChecks();
+        await nativeChecks();
+        if (flag("native-only")) { log(failures ? failures + " failure(s)" : "all ok"); if (!flag("hold")) setTimeout(() => window.quit(), 200); return; }
         // what came before: the compilation of the DSP by the engine, the first blocks
         log("      warm-up: worst block " + stats.cpuMax.toFixed(0) + " ms in the first " + ((performance.now() - t0) / 1000).toFixed(1) + " s (the audio thread has no performance.now(): times are Date.now(), 1 ms steps, averaged)");
         stats.cpuMax = 0;
@@ -708,7 +1066,8 @@ function selftest() {
                 setParam("meq.linear", 0);
             }],
             [5, () => setParam("bypass", 0), () => { stats.la = Rack.meter.lufs.s; }],
-            [5, () => setParam("bypass", 1), () => {
+            // One full 4-bar loop (90 BPM = 10.67 s) later so A and B measure the same bars
+            [10.67, () => setParam("bypass", 1), () => {
                 const lb = Rack.meter.lufs.s;
                 check("A/B: the same short term loudness, live", Math.abs(stats.la - lb) < 1, "A " + stats.la.toFixed(2) + ", B " + lb.toFixed(2) + " LUFS");
                 setParam("bypass", 0);
