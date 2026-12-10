@@ -39,6 +39,7 @@ public:
     void showWindow() override;
 
     void setCustomTitleBar(bool custom) override;
+    void keepResponsive() override;
     bool setWindowBackdrop(const char *backdrop) override;
     void setWindowCornerRadius(int radius) override;
     /* The size of the client area, also without the title bar of the system */

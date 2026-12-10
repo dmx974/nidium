@@ -167,10 +167,17 @@ Tests.registerAsync("Websocket - onrequest answers plain HTTP", function(next) {
         }
     }
 
+    /* |cb| once : the server closes the connection after its answer, which can also give an "error" */
     var get = function(path, cb) {
         var h = new HTTP("http://127.0.0.1:9105" + path);
-        h.on("response", function(ev) { cb(ev); });
-        h.on("error", function(ev) { cb(ev); });
+        var called = false;
+        var once = function(ev) {
+            if (called) return;
+            called = true;
+            cb(ev);
+        };
+        h.on("response", once);
+        h.on("error", once);
         h.request({ method: "GET" });
     }
 

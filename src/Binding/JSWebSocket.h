@@ -34,9 +34,17 @@ public:
         m_Clients.erase(client);
     }
     static JSFunctionSpec *ListStaticMethods();
+    static JSFunctionSpec *ListMethods();
 protected:
     /* A random UUID (version 4), from the generator of the system */
     NIDIUM_DECL_JSCALL_STATIC(randomUUID);
+    /*
+        pump(timeoutMs) : handles the events of this server only (its
+        connections, its messages) for at most |timeoutMs|, then the jobs of
+        the Promises. A nested loop : what a debugger paused in JS uses to
+        talk with its client, while the timers and the other sockets wait.
+    */
+    NIDIUM_DECL_JSCALL(pump);
 private:
     /* { method, url, headers } of the request of |con| (a WebSocket if |handshake|) */
     JSObject *requestObject(Net::HTTPClientConnection *con, bool handshake = false);

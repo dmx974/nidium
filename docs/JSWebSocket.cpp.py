@@ -78,6 +78,24 @@ FunctionDoc("WebSocketServer.randomUUID", "A random UUID (version 4), from the g
     ReturnDoc("The UUID, such as `\"0b1f4e9c-3a5d-4c2e-9f7a-6d8e1b2c3a4f\"`", "string")
 )
 
+FunctionDoc("WebSocketServer.pump", """Handles the sockets of this server (the listening one and its clients) without returning to the event loop: nothing else runs meanwhile, neither timers nor the other sockets. The events of the server (`onopen`, `onmessage`, `onclose`...) are fired from it, and the jobs of the Promises they create are run before it returns.
+
+This is what a debugger paused in JavaScript uses to keep talking with its client: a nested loop that only knows its own connections.""",
+    SeesDocs( "WebSocketServer.onmessage|Window.keepResponsive" ),
+    [ExampleDoc("""var server = new WebSocketServer("ws://127.0.0.1:9100/");
+var resumed = false;
+server.onmessage = function(client, message) {
+    if (message.data == "resume") resumed = true;
+};
+// Called from somewhere that must not return before a client says so
+while (!resumed) {
+    server.pump(100);
+}""")],
+    IS_Dynamic, IS_Public, IS_Slow,
+    [ParamDoc("timeout", "How long to wait for something to happen, in milliseconds (`-1`: until something happens)", "integer", 0, IS_Optional)],
+    ReturnDoc("The number of sockets that had something to handle (0 when the time ran out), -1 on error", "integer")
+)
+
 FunctionDoc("WebSocketServerClient.send", "Send an message over a WebSocket connection.",
     SeesDocs( "WebSocketServerClient|WebSocketServer|WebSocket"),
     NO_Examples,

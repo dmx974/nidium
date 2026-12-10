@@ -52,15 +52,26 @@ load("embed://additions/document.js");
 function __nidiumPreload(options, lst) {
     if (options.html5) load("embed://html5.js");
     /*
-        DevTools (lib/RemoteDebug.js) : --inspect[=port] serves them and opens the window,
-        <application debug="true"> only serves them
+        DevTools (lib/RemoteDebug.js) : --inspect[=port][,edge|nidium|noopen] serves them and
+        opens a window (Edge by default, or the inspector of nidium), <application debug="true">
+        only serves them. NIDIUM_INSPECT_OPEN=edge|nidium|none overrides what opens.
     */
     const inspect = (typeof process != "undefined" && process.argv || [])
                         .find(a => /^--inspect(=|$)/.test(a));
     if (options.debug || inspect) {
-        const port = inspect && inspect.indexOf("=") > 0 ? parseInt(inspect.slice(inspect.indexOf("=") + 1)) : undefined;
+        let port;
+        let open = inspect ? "edge" : false;
+        if (inspect && inspect.indexOf("=") > 0) {
+            for (const part of inspect.slice(inspect.indexOf("=") + 1).split(",")) {
+                if (/^\d+$/.test(part)) port = parseInt(part);
+                else if (part == "edge" || part == "nidium") open = part;
+                else if (part == "noopen" || part == "none") open = false;
+            }
+        }
+        const env = typeof process != "undefined" && process.env ? process.env.NIDIUM_INSPECT_OPEN : undefined;
+        if (inspect && env) open = (env == "none" || env == "noopen") ? false : env;
         try {
-            require("RemoteDebug").start({ port, open: !!inspect });
+            require("RemoteDebug").start({ port, open });
         } catch (e) {
             console.error("[DevTools] can't start : " + e.message);
         }

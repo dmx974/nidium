@@ -318,6 +318,15 @@ class RemoteDebug {
         this.exceptionId = 1;
         /* Scripts : scriptId -> {source, url} (Debugger.Source of the debugger compartment) */
         this.scripts = new Map();
+        /* Breakpoints : id -> what the client asked */
+        this.breakpoints = new Map();
+        this.nextBreakpointId = 1;
+        /* {frames, action} while the application is paused */
+        this.paused = null;
+        this.dispatching = false;
+        this.continueBreakpoint = null;
+        /* [client, message] received after a step : see dispatch() */
+        this.deferred = [];
         this.scriptIdBySource = new Map();
         this.scriptIdByURL = new Map();
         this.nextScriptId = 1;
@@ -384,9 +393,20 @@ class RemoteDebug {
             if (this.clients.size == 0) this.onLastClientGone();
         };
 
+        /*
+            Nothing pauses while a message is handled (the hook would read this socket again,
+            from its own callback) : neither the handler, nor what it calls
+        */
         this.server.onmessage = (client, message) => {
             const c = this.clientFor(client);
-            if (c) this.dispatch(c, message.data);
+            if (!c) return;
+            const dispatching = this.dispatching;
+            this.dispatching = true;
+            try {
+                this.dispatch(c, message.data);
+            } finally {
+                this.dispatching = dispatching;
+            }
         };
 
         appBase = this.appURL().replace(/[^\/]*$/, "");
@@ -397,8 +417,25 @@ class RemoteDebug {
 
         nativeConsole.log(`[DevTools] listening on ${this.webSocketURL()} : open ${this.frontendURL()}`);
 
-        /* Opens the window, or reconnects the one of an earlier run (Page.reload, document.run()) */
-        this.openFrontend(this.frontendPort, null, !!options.open);
+        /*
+            |open| : "edge" (or true) opens DevTools in Edge, or reconnects the window of an earlier
+            run (Page.reload, document.run()); "nidium" the inspector of nidium (tools/inspector),
+            Edge when this nidium can't; false only reconnects an Edge window that exists
+        */
+        let open = options.open === true ? "edge" : (options.open || false);
+        if (open == "nidium") {
+            if (typeof window != "undefined" && typeof window.openInspector == "function") {
+                try {
+                    window.openInspector(this.webSocketURL());
+                } catch (e) {
+                    nativeConsole.log("[DevTools] can't open the inspector : " + e.message);
+                    open = "edge";
+                }
+            } else {
+                open = "edge";
+            }
+        }
+        if (open != "nidium") this.openFrontend(this.frontendPort, null, open == "edge");
 
         return this;
     }
@@ -698,6 +735,10 @@ class RemoteDebug {
         input.register((method, fn) => {
             if (!this.methods.has(method)) this.handle(method, fn);
         });
+        /* The virtual cursor of a client goes with it */
+        if (typeof input.dropPointer == "function") {
+            this.onSessionClosed(session => input.dropPointer("client-" + session.id));
+        }
     }
 
     /* fn(session) when a connection closes */
@@ -727,12 +768,28 @@ class RemoteDebug {
             return;
         }
 
+        /* After resume or a step, in the same read of the socket : for the pause that comes, or after it */
+        if (this.paused && this.paused.action) {
+            this.deferred.push([client, data]);
+            return;
+        }
+
+        if (this.paused && this.refusedWhilePaused(msg.method)) {
+            this.replyError(client, msg.id, new Error("nidium is paused in the debugger"));
+            return;
+        }
+
+        /* What the handler runs doesn't pause : the hook would handle this socket again */
         let result;
+        const dispatching = this.dispatching;
+        this.dispatching = true;
         try {
             result = handler.call(this, params, client);
         } catch (e) {
             this.replyError(client, msg.id, e);
             return;
+        } finally {
+            this.dispatching = dispatching;
         }
 
         if (result && typeof result.then == "function") {
@@ -770,6 +827,8 @@ class RemoteDebug {
     }
 
     onLastClientGone() {
+        if (this.debuggerApi && this.debuggerApi.setActive) this.debuggerApi.setActive(false);
+        this.breakpoints.clear();
         this.setInspectMode(false);
         this.hideHighlight();
         if (this.pollTimer) {
@@ -786,8 +845,14 @@ class RemoteDebug {
     drainDebugger() {
         if (!this.debuggerApi) return;
 
-        const { sources, exceptions } = this.debuggerApi.drain();
+        const { sources, exceptions, resolved } = this.debuggerApi.drain();
         for (const source of sources) this.onNewSource(source);
+
+        /* Breakpoints set before their script was loaded */
+        for (const r of resolved) {
+            const [location] = this.breakpointLocations([r]);
+            if (location) this.emit("Debugger.breakpointResolved", { breakpointId: r.id, location });
+        }
 
         for (const e of exceptions) {
             const entry = { kind: "exception", error: e.error, url: e.url, line: e.line, column: e.column,
@@ -1259,52 +1324,417 @@ class RemoteDebug {
             const dbgctx = new DebuggerCompartment();
             this.debuggerCompartment = dbgctx;
 
-            /* A hook can't call the debuggee (SpiderMonkey warns that it "would run") :
-               the hooks only queue, drain() is called by the main side */
+            /*
+                The hooks run in that compartment, the protocol in the one of the application.
+                A hook can't call the application directly (SpiderMonkey warns that the debuggee
+                "would run") : it queues what it saw, and drain() is called by the main side.
+                Pausing is the exception : the hook calls pauseLoop() of the main side through
+                Debugger.Object.prototype.call(), which is allowed to run the debuggee, and
+                doesn't return before the client resumes.
+            */
             dbgctx.run(function(dbg, remote) {
                 var newSources = [];
                 var exceptions = [];
+                var resolved = [];
+
+                /* The pause : the main side sets them */
+                var pump = null;
+                var active = false;
+                var breakpointsActive = true;
+                var skipAll = false;
+                var pauseOnExceptions = "none";
+                /* In pauseLoop() : what runs meanwhile (the protocol, an evaluation) never pauses */
+                var pausing = false;
+                var pausedFrames = null;
+                /* The frames given an onStep/onPop by the last step */
+                var steppedFrames = [];
+                /* Paused by a step at this place : its breakpoint, hit right after, is the same pause */
+                var steppedAt = null;
+                var lastException = undefined;
+                var breakpoints = {};
+                /* The directory of the application : toURL() of the main side */
+                var appBase = "";
+
+                function resolveURL(path) {
+                    if (!path) return "";
+                    path = String(path).replace(/\\/g, "/");
+                    if (/^[a-zA-Z]:\//.test(path)) return "file:///" + path;
+                    if (path[0] == "/") return "file://" + path;
+                    if (appBase && !/^[a-z][a-z0-9+.-]*:/i.test(path) && /^[\w.-]+(\/[\w.-]+)*(#[\w-]+)?$/.test(path) &&
+                        /[\/.]/.test(path)) {
+                        return appBase + path.replace(/^\.\//, "");
+                    }
+                    return path;
+                }
 
                 dbg.uncaughtExceptionHook = function(e) {
                     return undefined;
                 };
 
+                function deref(v) {
+                    return v !== null && typeof v == "object" && typeof v.unsafeDereference == "function"
+                        ? v.unsafeDereference() : v;
+                }
+
+                /* The code of the debugger itself (and of the agents) never pauses */
+                function isOwnScript(script) {
+                    return !script || /\/lib\/Remote(Debug|Input)\.js$/.test(script.url || "");
+                }
+
+                function clearSteps() {
+                    for (var i = 0; i < steppedFrames.length; i++) {
+                        try {
+                            if (steppedFrames[i].onStack) {
+                                steppedFrames[i].onStep = undefined;
+                                steppedFrames[i].onPop = undefined;
+                            }
+                        } catch (e) {}
+                    }
+                    steppedFrames = [];
+                    dbg.onEnterFrame = undefined;
+                }
+
+                function stepStart(frame) {
+                    try {
+                        return frame.script.getOffsetMetadata(frame.offset).isStepStart;
+                    } catch (e) {
+                        return true;
+                    }
+                }
+
+                /*
+                    Doesn't return before the client resumes : |action| tells what to do then
+                    ("resume", "stepOver", "stepInto", "stepOut")
+                */
+                function pause(frame, reason, hits, data, hasData) {
+                    if (pausing || !pump || !active || skipAll || isOwnScript(frame.script)) return undefined;
+                    /* A breakpoint hit while the protocol is handled would pump its own socket again */
+                    if (remote.dispatching) return undefined;
+
+                    clearSteps();
+                    pausedFrames = [];
+                    for (var f = frame; f; f = f.older) {
+                        if (f.script) pausedFrames.push(f);
+                    }
+
+                    var action = "resume";
+                    pausing = true;
+                    try {
+                        var c = pump.call(undefined, reason, hits || "", hasData ? data : undefined, !!hasData);
+                        if (c && "return" in c && typeof c.return == "string") action = c.return;
+                    } finally {
+                        pausing = false;
+                        pausedFrames = null;
+                    }
+
+                    try {
+                        if (!frame.onStack) return undefined;
+                    } catch (e) {
+                        return undefined;
+                    }
+
+                    if (action == "stepOver" || action == "stepInto") {
+                        stepFrom(frame, action == "stepInto");
+                    } else if (action == "stepOut") {
+                        stepOut(frame);
+                    }
+                    return undefined;
+                }
+
+                function pauseOnStep(frame) {
+                    steppedAt = { frame: frame, offset: frame.offset };
+                    return pause(frame, "other");
+                }
+
+                /* The caller of a frame that returns : the next statement after the call */
+                function stepInCaller(frame) {
+                    var older = frame.older;
+                    while (older && isOwnScript(older.script)) older = older.older;
+                    if (!older) return;
+                    older.onStep = function() {
+                        if (!stepStart(this)) return undefined;
+                        return pauseOnStep(this);
+                    };
+                    steppedFrames.push(older);
+                }
+
+                function stepFrom(frame, into) {
+                    var line = frame.script.getOffsetLocation(frame.offset).lineNumber;
+
+                    frame.onStep = function() {
+                        if (!stepStart(this)) return undefined;
+                        if (this.script.getOffsetLocation(this.offset).lineNumber == line) return undefined;
+                        return pauseOnStep(this);
+                    };
+                    frame.onPop = function() {
+                        stepInCaller(this);
+                        return undefined;
+                    };
+                    steppedFrames.push(frame);
+
+                    if (into) {
+                        dbg.onEnterFrame = function(entered) {
+                            if (pausing || isOwnScript(entered.script)) return undefined;
+                            dbg.onEnterFrame = undefined;
+                            entered.onStep = function() {
+                                if (!stepStart(this)) return undefined;
+                                return pauseOnStep(this);
+                            };
+                            entered.onPop = function() {
+                                stepInCaller(this);
+                                return undefined;
+                            };
+                            steppedFrames.push(entered);
+                            return undefined;
+                        };
+                    }
+                }
+
+                function stepOut(frame) {
+                    frame.onPop = function() {
+                        stepInCaller(this);
+                        return undefined;
+                    };
+                    steppedFrames.push(frame);
+                }
+
+                // {{{ Breakpoints
+                function truthy(v) {
+                    return v !== null && typeof v == "object" ? true : !!v;
+                }
+
+                /* |url| : the one of a script, as the engine knows it */
+                function matches(bp, url) {
+                    if (!url) return false;
+                    var full = resolveURL(url);
+                    if (bp.url != null) return url == bp.url || full == bp.url;
+                    try {
+                        return new RegExp(bp.urlRegex).test(full);
+                    } catch (e) {
+                        return false;
+                    }
+                }
+
+                /* The first place to stop at, from the line of |bp| (or the lines below), in |scripts| */
+                function locate(bp, scripts) {
+                    for (var line = bp.line; line < bp.line + 100; line++) {
+                        var candidates = [];
+                        for (var i = 0; i < scripts.length; i++) {
+                            var s = scripts[i];
+                            if (line < s.startLine || line > s.startLine + s.lineCount) continue;
+                            var places = s.getPossibleBreakpoints({ line: line });
+                            for (var j = 0; j < places.length; j++) {
+                                candidates.push({ script: s, offset: places[j].offset, line: line,
+                                                  column: places[j].columnNumber });
+                            }
+                        }
+                        if (!candidates.length) continue;
+                        candidates.sort(function(a, b) { return a.column - b.column; });
+                        if (bp.column != null && line == bp.line) {
+                            for (var k = 0; k < candidates.length; k++) {
+                                if (candidates[k].column >= bp.column) return candidates[k];
+                            }
+                        }
+                        return candidates[0];
+                    }
+                    return null;
+                }
+
+                /* |scripts| : the ones of one source */
+                function applyBreakpoint(bp, scripts) {
+                    var place = locate(bp, scripts);
+                    if (!place) return null;
+                    for (var i = 0; i < bp.places.length; i++) {
+                        if (bp.places[i].script === place.script && bp.places[i].offset == place.offset) return null;
+                    }
+                    place.script.setBreakpoint(place.offset, bp.handler);
+                    bp.places.push(place);
+                    return { source: place.script.source, line: place.line, column: place.column };
+                }
+
+                function scriptsBySource(scripts) {
+                    var sources = [];
+                    var lists = [];
+                    for (var i = 0; i < scripts.length; i++) {
+                        var k = sources.indexOf(scripts[i].source);
+                        if (k == -1) {
+                            sources.push(scripts[i].source);
+                            lists.push([scripts[i]]);
+                        } else {
+                            lists[k].push(scripts[i]);
+                        }
+                    }
+                    return lists;
+                }
+
+                function makeHandler(bp) {
+                    return {
+                        hit: function(frame) {
+                            if (steppedAt && steppedAt.frame === frame && steppedAt.offset == frame.offset) {
+                                steppedAt = null;
+                                return undefined;
+                            }
+                            if (pausing || !breakpointsActive) return undefined;
+                            if (bp.condition) {
+                                var c = frame.eval(bp.condition);
+                                if (!c || !("return" in c) || !truthy(c.return)) return undefined;
+                            }
+                            return pause(frame, "other", bp.id);
+                        }
+                    };
+                }
+                // }}}
+
                 dbg.onNewScript = function(script) {
                     if (script.source) newSources.push(script.source);
+
+                    var ids = Object.keys(breakpoints);
+                    if (!ids.length || !script.url) return;
+                    var scripts = null;
+                    for (var i = 0; i < ids.length; i++) {
+                        var bp = breakpoints[ids[i]];
+                        if (!matches(bp, script.url)) continue;
+                        if (!scripts) scripts = dbg.findScripts({ source: script.source });
+                        var place = applyBreakpoint(bp, scripts);
+                        if (place) resolved.push({ id: bp.id, source: place.source, line: place.line, column: place.column });
+                    }
+                };
+
+                dbg.onDebuggerStatement = function(frame) {
+                    if (!breakpointsActive) return undefined;
+                    return pause(frame, "other");
                 };
 
                 dbg.onExceptionUnwind = function(frame, value) {
+                    if (!frame.script) return undefined;
+
                     /* Only when the exception leaves the outermost frame : nobody caught it.
                        Async functions and generators turn it into a rejection. */
-                    if (frame.older !== null || !frame.script) return undefined;
-                    if (frame.script.isAsyncFunction || frame.script.isGeneratorFunction) return undefined;
-                    if (exceptions.length >= 100) exceptions.shift();
+                    var uncaught = frame.older === null && !frame.script.isAsyncFunction &&
+                                   !frame.script.isGeneratorFunction;
 
-                    var loc = frame.script.getOffsetLocation(frame.offset);
-                    exceptions.push({
-                        value: value,
-                        url: frame.script.url,
-                        line: loc.lineNumber,
-                        column: loc.columnNumber,
-                        timestamp: Date.now()
-                    });
+                    if (uncaught && !pausing) {
+                        if (exceptions.length >= 100) exceptions.shift();
+                        var loc = frame.script.getOffsetLocation(frame.offset);
+                        exceptions.push({
+                            value: value,
+                            url: frame.script.url,
+                            line: loc.lineNumber,
+                            column: loc.columnNumber,
+                            timestamp: Date.now()
+                        });
+                    }
+
+                    /* "all" : where it's thrown, not again in each frame it leaves */
+                    if (pauseOnExceptions == "all" && value !== lastException) {
+                        lastException = value;
+                        return pause(frame, "exception", "", value, true);
+                    }
+                    if (pauseOnExceptions == "uncaught" && uncaught) {
+                        return pause(frame, "exception", "", value, true);
+                    }
                     return undefined;
                 };
 
+                // {{{ Scopes of a paused frame
+                function variables(env, rec) {
+                    var names = [];
+                    try {
+                        names = env.names();
+                    } catch (e) {}
+                    for (var i = 0; i < names.length; i++) {
+                        /* An inner scope shadows the outer ones. DevTools doesn't show |arguments|. */
+                        if (rec.names.indexOf(names[i]) != -1 || (names[i] == "arguments" && env.calleeScript)) continue;
+                        var v;
+                        try {
+                            v = env.getVariable(names[i]);
+                        } catch (e) {
+                            v = undefined;
+                        }
+                        /* {optimizedOut}, {uninitialized}, {missingArguments} : no value */
+                        if (v !== null && typeof v == "object" && typeof v.unsafeDereference != "function") {
+                            v = undefined;
+                        }
+                        rec.names.push(names[i]);
+                        rec.values.push(deref(v));
+                    }
+                }
+
+                /*
+                    The scopes as DevTools shows them : the lexical scope of a function body and
+                    the one of its vars are part of its "Local" scope, its own name isn't shown
+                */
+                function scopesOf(frame) {
+                    var out = [];
+                    var env;
+                    try {
+                        env = frame.environment;
+                    } catch (e) {
+                        return out;
+                    }
+                    var sawFunction = false;
+                    var carry = null;
+                    for (; env; env = env.parent) {
+                        var kind = "";
+                        try {
+                            kind = env.scopeKind || "";
+                        } catch (e) {}
+
+                        if (kind == "named lambda" || kind == "strict named lambda") continue;
+
+                        var rec = carry || { type: "block", name: "", names: [], values: [], object: undefined };
+                        carry = null;
+
+                        if (env.type == "object" || env.type == "with") {
+                            if (rec.names.length) out.push(rec);
+                            out.push({ type: env.parent === null ? "global" : "with", name: "", names: [], values: [],
+                                       object: deref(env.object) });
+                            continue;
+                        }
+
+                        variables(env, rec);
+
+                        if (kind == "function lexical" || kind == "function body var") {
+                            /* With the function scope that follows */
+                            carry = rec;
+                            continue;
+                        }
+                        if (env.calleeScript) {
+                            rec.type = sawFunction ? "closure" : "local";
+                            rec.name = env.calleeScript.displayName || "";
+                            sawFunction = true;
+                        } else if (kind == "catch") {
+                            rec.type = "catch";
+                        } else if (kind == "module") {
+                            rec.type = "module";
+                        } else if (kind == "eval" || kind == "strict eval") {
+                            rec.type = "eval";
+                        } else if (env.parent && env.parent.parent === null && env.parent.type == "object") {
+                            rec.type = "script";
+                        } else if (sawFunction) {
+                            rec.type = "closure";
+                        }
+                        out.push(rec);
+                    }
+                    if (carry && carry.names.length) out.push(carry);
+                    return out;
+                }
+                // }}}
+
                 var api = {
-                    /* What the hooks queued : {sources, exceptions} */
+                    /* What the hooks queued : {sources, exceptions, resolved} */
                     drain: function() {
-                        var ret = { sources: newSources, exceptions: [] };
+                        var ret = { sources: newSources, exceptions: [], resolved: resolved };
                         for (var i = 0; i < exceptions.length; i++) {
                             var e = exceptions[i];
-                            var v = e.value;
                             ret.exceptions.push({
-                                error: v && typeof v == "object" && v.unsafeDereference ? v.unsafeDereference() : v,
+                                error: deref(e.value),
                                 url: e.url, line: e.line, column: e.column, timestamp: e.timestamp
                             });
                         }
                         newSources = [];
                         exceptions = [];
+                        resolved = [];
                         return ret;
                     },
                     allSources: function() {
@@ -1334,7 +1764,146 @@ class RemoteDebug {
                         } catch (e) {
                             return null;
                         }
+                    },
+
+                    // {{{ Pause
+                    /* fn(reason, hitBreakpoints, data, hasData) -> action : the loop of a pause */
+                    setPump: function(fn, base) {
+                        pump = dbg.getDebuggees()[0].makeDebuggeeValue(fn);
+                        appBase = base || "";
+                    },
+                    setActive: function(on) {
+                        active = !!on;
+                        if (!active) {
+                            for (var id in breakpoints) api.removeBreakpoint(id);
+                            pauseOnExceptions = "none";
+                            breakpointsActive = true;
+                            skipAll = false;
+                            clearSteps();
+                        }
+                    },
+                    setBreakpointsActive: function(on) {
+                        breakpointsActive = !!on;
+                    },
+                    setSkipAllPauses: function(on) {
+                        skipAll = !!on;
+                    },
+                    setPauseOnExceptions: function(state) {
+                        pauseOnExceptions = state;
+                        lastException = undefined;
+                    },
+                    /* At the next JS that runs */
+                    requestPause: function() {
+                        dbg.onEnterFrame = function(frame) {
+                            if (pausing || remote.dispatching || isOwnScript(frame.script)) return undefined;
+                            dbg.onEnterFrame = undefined;
+                            return pause(frame, "other");
+                        };
+                    },
+                    cancelPauseRequest: function() {
+                        if (!pausing) dbg.onEnterFrame = undefined;
+                    },
+                    /* The frames of the pause, the youngest first */
+                    frames: function() {
+                        var out = [];
+                        if (!pausedFrames) return out;
+                        for (var i = 0; i < pausedFrames.length; i++) {
+                            var f = pausedFrames[i];
+                            var loc = f.script.getOffsetLocation(f.offset);
+                            var callee = null;
+                            try {
+                                callee = f.callee;
+                            } catch (e) {}
+                            var thisValue;
+                            try {
+                                thisValue = deref(f.this);
+                            } catch (e) {}
+                            out.push({
+                                name: callee ? (callee.displayName || callee.name || "") : "",
+                                source: f.script.source,
+                                url: f.script.url || "",
+                                line: loc.lineNumber,
+                                column: loc.columnNumber,
+                                startLine: f.script.startLine,
+                                startColumn: f.script.startColumn,
+                                thisValue: thisValue,
+                                scopes: scopesOf(f)
+                            });
+                        }
+                        return out;
+                    },
+                    /* {value} or {exception} : |bindings| (the command line API) are visible to it */
+                    evalInFrame: function(index, expression, bindings) {
+                        var f = pausedFrames && pausedFrames[index];
+                        if (!f || !f.onStack) return { exception: new Error("The frame isn't paused anymore") };
+                        var c;
+                        if (bindings) {
+                            var g = dbg.getDebuggees()[0];
+                            var b = {};
+                            var keys = Object.keys(bindings);
+                            for (var i = 0; i < keys.length; i++) b[keys[i]] = g.makeDebuggeeValue(bindings[keys[i]]);
+                            c = f.evalWithBindings(expression, b);
+                        } else {
+                            c = f.eval(expression);
+                        }
+                        if (!c) return { exception: new Error("Terminated") };
+                        if ("throw" in c) return { exception: deref(c.throw), threw: true };
+                        return { value: deref(c.return) };
+                    },
+                    // }}}
+
+                    // {{{ Breakpoints
+                    /* {id, url | urlRegex, line, column, condition} (lines and columns from 1) -> [places] */
+                    setBreakpoint: function(spec) {
+                        var bp = {
+                            id: spec.id, url: spec.url != null ? String(spec.url) : null,
+                            urlRegex: spec.urlRegex != null ? String(spec.urlRegex) : null,
+                            line: spec.line, column: spec.column != null ? spec.column : null,
+                            condition: spec.condition ? String(spec.condition) : "",
+                            places: []
+                        };
+                        bp.handler = makeHandler(bp);
+                        breakpoints[bp.id] = bp;
+
+                        var scripts = [];
+                        var all = dbg.findScripts();
+                        for (var i = 0; i < all.length; i++) {
+                            if (matches(bp, all[i].url)) scripts.push(all[i]);
+                        }
+                        var places = [];
+                        var lists = scriptsBySource(scripts);
+                        for (var j = 0; j < lists.length; j++) {
+                            var place = applyBreakpoint(bp, lists[j]);
+                            if (place) places.push(place);
+                        }
+                        return places;
+                    },
+                    removeBreakpoint: function(id) {
+                        var bp = breakpoints[id];
+                        if (!bp) return;
+                        for (var i = 0; i < bp.places.length; i++) {
+                            try {
+                                bp.places[i].script.clearBreakpoint(bp.handler, bp.places[i].offset);
+                            } catch (e) {}
+                        }
+                        delete breakpoints[id];
+                    },
+                    /* [{line, column}] of |source| between two lines (from 1) */
+                    possibleBreakpoints: function(source, startLine, endLine) {
+                        var out = [];
+                        var scripts = dbg.findScripts({ source: source });
+                        for (var i = 0; i < scripts.length; i++) {
+                            var s = scripts[i];
+                            if (s.startLine + s.lineCount < startLine || s.startLine > endLine) continue;
+                            var places = s.getPossibleBreakpoints({ minLine: startLine, maxLine: endLine + 1 });
+                            for (var j = 0; j < places.length; j++) {
+                                if (places[j].lineNumber > endLine) continue;
+                                out.push({ line: places[j].lineNumber, column: places[j].columnNumber });
+                            }
+                        }
+                        return out;
                     }
+                    // }}}
                 };
 
                 remote.setDebuggerApi(api);
@@ -1346,7 +1915,170 @@ class RemoteDebug {
 
     setDebuggerApi(api) {
         this.debuggerApi = api;
+        /* Pausing needs to handle the protocol without the loop (WebSocketServer.pump()) */
+        if (this.server && typeof this.server.pump == "function") {
+            api.setPump((reason, hits, data, hasData) => this.pauseLoop(reason, hits, data, hasData), appBase);
+        }
     }
+
+    // {{{ Pause
+    /*
+        Called by a hook of the debugger (breakpoint, step, debugger statement,
+        exception) : the application stays where it is, in the middle of its JS,
+        and only the sockets of the clients are handled until one of them
+        resumes. Returns what to do then : "resume", "stepOver", "stepInto" or
+        "stepOut".
+    */
+    pauseLoop(reason, hits, data, hasData) {
+        if (this.paused || !this.clients.size) return "resume";
+
+        const debuggers = [...this.clients].filter(c => c.enabled.has("Debugger"));
+        if (!debuggers.length) return "resume";
+
+        /* continueToLocation : reached, or not */
+        if (this.continueBreakpoint) {
+            this.debuggerApi.removeBreakpoint(this.continueBreakpoint);
+            this.continueBreakpoint = null;
+        }
+
+        /* The script of the frame may be new */
+        this.drainDebugger();
+
+        const frames = this.debuggerApi.frames();
+        const paused = { frames, action: null };
+        this.paused = paused;
+
+        const params = {
+            callFrames: frames.map((f, i) => this.pausedFrame(f, i)).filter(f => f),
+            reason: reason || "other",
+            hitBreakpoints: hits ? [hits] : []
+        };
+        if (hasData) {
+            params.data = this.remote(data, "backtrace", true);
+            params.reason = "exception";
+        }
+        this.emit("Debugger.paused", params, "Debugger");
+
+        /* What the client sent after its last step, before this pause */
+        this.flushDeferred();
+
+        if (typeof document != "undefined" && document.inFrame) {
+            this.reportLog("Paused during a frame of nidium (a requestAnimationFrame callback, the layout or a paint) : " +
+                           "the window isn't drawn until it resumes, and adding or removing canvases from here may break the frame",
+                           "warning");
+        }
+
+        const title = this.setPausedTitle(true);
+        try {
+            /* A client that goes resumes the application, as with Chrome */
+            while (!paused.action && this.clients.size &&
+                   [...this.clients].some(c => c.enabled.has("Debugger"))) {
+                this.server.pump(100);
+                if (typeof window != "undefined" && typeof window.keepResponsive == "function") {
+                    window.keepResponsive();
+                }
+            }
+        } finally {
+            this.setPausedTitle(false, title);
+            this.paused = null;
+            this.objects.releaseGroup("backtrace");
+            this.emit("Debugger.resumed", {}, "Debugger");
+            /* Not paused again by then : handled by the loop */
+            if (this.deferred.length) setTimeout(() => this.flushDeferred(), 0);
+        }
+
+        return paused.action || "resume";
+    }
+
+    flushDeferred() {
+        while (this.deferred.length && !(this.paused && this.paused.action)) {
+            const [client, data] = this.deferred.shift();
+            if (this.clients.has(client)) this.dispatch(client, data);
+        }
+    }
+
+    /* The title of the window tells the application is paused (the window isn't drawn meanwhile) */
+    setPausedTitle(paused, previous) {
+        if (typeof window == "undefined" || typeof window.keepResponsive != "function") return undefined;
+        try {
+            if (paused) {
+                const title = window.title;
+                window.title = (title ? title + " " : "") + "(paused in the debugger)";
+                return title;
+            }
+            window.title = previous || "";
+        } catch (e) {
+            /* No window */
+        }
+        return undefined;
+    }
+
+    /* A CallFrame of the protocol, from what the debugger gives */
+    pausedFrame(f, index) {
+        if (f.source) this.onNewSource(f.source);
+        const scriptId = f.source ? this.scriptIdBySource.get(f.source) : undefined;
+        if (!scriptId) return null;
+
+        const location = { scriptId, lineNumber: f.line - 1, columnNumber: Math.max(0, f.column - 1) };
+        const scopeChain = f.scopes.map(scope => {
+            let object = scope.object;
+            if (scope.type != "global" && scope.type != "with") {
+                object = Object.create(null);
+                scope.names.forEach((name, i) => { object[name] = scope.values[i]; });
+            }
+            const ret = { type: scope.type, object: this.remote(object, "backtrace") };
+            if (scope.name) ret.name = scope.name;
+            /* Only the description : "Global", "Local"... are shown by DevTools */
+            if (scope.type != "global") ret.object.description = "Object";
+            return ret;
+        });
+
+        return {
+            callFrameId: "nidium-frame:" + index,
+            functionName: f.name || "",
+            functionLocation: { scriptId, lineNumber: f.startLine - 1, columnNumber: Math.max(0, f.startColumn - 1) },
+            location,
+            url: this.scripts.get(scriptId).url,
+            scopeChain,
+            this: this.remote(f.thisValue, "backtrace"),
+            canBeRestarted: false
+        };
+    }
+
+    frameIndex(callFrameId) {
+        const m = /^nidium-frame:(\d+)$/.exec(String(callFrameId));
+        if (!this.paused || !m || +m[1] >= this.paused.frames.length) throw new Error("Invalid call frame id");
+        return +m[1];
+    }
+
+    /* Ends the pause with |action| (resume, stepOver...) */
+    resumeWith(action) {
+        if (!this.paused) throw new Error("Can only perform operation while paused.");
+        this.paused.action = action;
+        return {};
+    }
+
+    /* [{id, ...}] -> the locations of the protocol */
+    breakpointLocations(places) {
+        const locations = [];
+        for (const place of places) {
+            this.onNewSource(place.source);
+            const scriptId = this.scriptIdBySource.get(place.source);
+            if (!scriptId) continue;
+            locations.push({ scriptId, lineNumber: place.line - 1, columnNumber: Math.max(0, place.column - 1) });
+        }
+        return locations;
+    }
+
+    /* While paused, the tree of the canvases may be in the middle of a frame : only reading it is safe */
+    refusedWhilePaused(method) {
+        return /^(Overlay|Input|Emulation)\./.test(method) ||
+               /^DOM\.(set|remove|move|copy|undo|redo|focus)/.test(method) ||
+               /^CSS\.(set|add|create)/.test(method) ||
+               /^Page\.(reload|navigate)/.test(method) ||
+               /^Nidium\./.test(method);
+    }
+    // }}}
 
     onNewSource(source) {
         if (this.scriptIdBySource.has(source)) return;
@@ -1354,7 +2086,8 @@ class RemoteDebug {
         const rawURL = this.debuggerApi ? this.debuggerApi.url(source) : "";
         const intro = this.debuggerApi ? this.debuggerApi.introductionType(source) : "";
         /* Code given to eval() and VM.run() : not a file */
-        if (!rawURL || intro == "eval" || / > eval$/.test(rawURL) || rawURL == "VM.run()" ||
+        if (!rawURL || intro == "eval" || intro == "debugger eval" || rawURL == "debugger eval code" ||
+            / > eval$/.test(rawURL) || rawURL == "VM.run()" ||
             rawURL.startsWith("Debugger.run")) {
             return;
         }
@@ -1860,8 +2593,10 @@ class RemoteDebug {
     appURL() {
         let path = "";
         try {
-            /* The first argument that isn't an option (--inspect can come before it) */
-            path = (process.argv || []).slice(1).find(a => a && a[0] != "-");
+            /* The first argument that isn't an option (--inspect can come before it). The
+               server gives the script first, the frontend the executable. */
+            const args = process.argv || [];
+            path = (typeof window == "undefined" ? args : args.slice(1)).find(a => a && a[0] != "-");
         } catch (e) {}
         if (!path) return "embed://default.nml";
         if (/^[a-z]+:\/\//.test(path)) return path;
@@ -2273,6 +3008,7 @@ remoteDebug.handle("Debugger.enable", function(params, client) {
             for (const source of this.debuggerApi.allSources()) this.onNewSource(source);
         }
         for (const scriptId of this.scripts.keys()) this.sendScriptParsed(client, scriptId);
+        if (this.debuggerApi.setActive) this.debuggerApi.setActive(true);
     }
     this.startPolling();
     return { debuggerId: "nidium-debugger" };
@@ -2284,10 +3020,141 @@ remoteDebug.handle("Debugger.getScriptSource", function(params) {
     return { scriptSource: script.text || String(this.debuggerApi.text(script.source) || "") };
 });
 
-let breakpointId = 1;
-remoteDebug.handle(["Debugger.setBreakpointByUrl", "Debugger.setBreakpoint"], () =>
-    ({ breakpointId: "nidium-bp-" + breakpointId++, locations: [] }));
-remoteDebug.handle("Debugger.getPossibleBreakpoints", () => ({ locations: [] }));
+remoteDebug.handle("Debugger.disable", function(params, client) {
+    client.enabled.delete("Debugger");
+    if (![...this.clients].some(c => c.enabled.has("Debugger"))) {
+        if (this.paused) this.paused.action = "resume";
+        if (this.debuggerApi && this.debuggerApi.setActive) this.debuggerApi.setActive(false);
+        this.breakpoints.clear();
+    }
+    return {};
+});
+
+/* Lines and columns : from 0 in the protocol, from 1 for the engine */
+remoteDebug.handle(["Debugger.setBreakpointByUrl", "Debugger.setBreakpoint"], function(params) {
+    if (!this.debuggerApi || !this.debuggerApi.setBreakpoint) throw new Error("Breakpoints aren't supported by this nidium");
+
+    let spec;
+    let breakpointId;
+    if (params.location) {
+        const script = this.scripts.get(params.location.scriptId);
+        if (!script) throw new Error("No script for id: " + params.location.scriptId);
+        spec = { url: script.url, line: params.location.lineNumber + 1,
+                 column: params.location.columnNumber != null ? params.location.columnNumber + 1 : null };
+        breakpointId = "nidium-bp:" + this.nextBreakpointId++;
+    } else {
+        if (params.url == null && params.urlRegex == null) throw new Error("Either url or urlRegex must be specified.");
+        spec = { url: params.url != null ? params.url : null, urlRegex: params.urlRegex != null ? params.urlRegex : null,
+                 line: params.lineNumber + 1, column: params.columnNumber != null ? params.columnNumber + 1 : null };
+        /* The id of Chrome : the same breakpoint twice is an error */
+        breakpointId = `${params.lineNumber}:${params.columnNumber || 0}:${params.url != null ? params.url : params.urlRegex}`;
+        if (this.breakpoints.has(breakpointId)) throw new Error("Breakpoint at specified location already exists.");
+    }
+    spec.id = breakpointId;
+    spec.condition = params.condition || "";
+
+    this.breakpoints.set(breakpointId, spec);
+    const locations = this.breakpointLocations(this.debuggerApi.setBreakpoint(spec));
+    return params.location ? { breakpointId, actualLocation: locations[0] || params.location } : { breakpointId, locations };
+});
+
+remoteDebug.handle("Debugger.removeBreakpoint", function(params) {
+    if (this.debuggerApi && this.debuggerApi.removeBreakpoint) this.debuggerApi.removeBreakpoint(params.breakpointId);
+    this.breakpoints.delete(params.breakpointId);
+    return {};
+});
+
+remoteDebug.handle("Debugger.getPossibleBreakpoints", function(params) {
+    const start = params.start;
+    const script = start && this.scripts.get(start.scriptId);
+    if (!script || !this.debuggerApi.possibleBreakpoints) return { locations: [] };
+
+    const end = params.end && params.end.scriptId == start.scriptId ? params.end : null;
+    const lastLine = end ? end.lineNumber : start.lineNumber;
+    const locations = [];
+    for (const p of this.debuggerApi.possibleBreakpoints(script.source, start.lineNumber + 1, lastLine + 1)) {
+        const loc = { scriptId: start.scriptId, lineNumber: p.line - 1, columnNumber: Math.max(0, p.column - 1) };
+        if (loc.lineNumber == start.lineNumber && loc.columnNumber < (start.columnNumber || 0)) continue;
+        /* |end| is excluded */
+        if (end && loc.lineNumber == end.lineNumber && loc.columnNumber >= (end.columnNumber || 0)) continue;
+        if (!locations.some(l => l.lineNumber == loc.lineNumber && l.columnNumber == loc.columnNumber)) locations.push(loc);
+    }
+    locations.sort((a, b) => a.lineNumber - b.lineNumber || a.columnNumber - b.columnNumber);
+    return { locations };
+});
+
+remoteDebug.handle("Debugger.setBreakpointsActive", function(params) {
+    if (this.debuggerApi && this.debuggerApi.setBreakpointsActive) this.debuggerApi.setBreakpointsActive(!!params.active);
+    return {};
+});
+
+remoteDebug.handle("Debugger.setSkipAllPauses", function(params) {
+    if (this.debuggerApi && this.debuggerApi.setSkipAllPauses) this.debuggerApi.setSkipAllPauses(!!params.skip);
+    return {};
+});
+
+remoteDebug.handle("Debugger.setPauseOnExceptions", function(params) {
+    const state = ["none", "caught", "uncaught", "all"].includes(params.state) ? params.state : "none";
+    /* "caught" alone (only the caught ones) : all of them */
+    if (this.debuggerApi && this.debuggerApi.setPauseOnExceptions) {
+        this.debuggerApi.setPauseOnExceptions(state == "caught" ? "all" : state);
+    }
+    return {};
+});
+
+remoteDebug.handle("Debugger.pause", function() {
+    if (!this.debuggerApi || !this.debuggerApi.requestPause) throw new Error("Pausing isn't supported by this nidium");
+    /* At the next JS that runs : nidium is waiting in its loop now */
+    if (!this.paused) this.debuggerApi.requestPause();
+    return {};
+});
+
+remoteDebug.handle("Debugger.resume", function() {
+    return this.resumeWith("resume");
+});
+remoteDebug.handle("Debugger.stepOver", function() {
+    return this.resumeWith("stepOver");
+});
+remoteDebug.handle("Debugger.stepInto", function() {
+    return this.resumeWith("stepInto");
+});
+remoteDebug.handle("Debugger.stepOut", function() {
+    return this.resumeWith("stepOut");
+});
+
+remoteDebug.handle("Debugger.continueToLocation", function(params) {
+    if (!this.paused) throw new Error("Can only perform operation while paused.");
+    const script = this.scripts.get(params.location.scriptId);
+    if (!script) throw new Error("No script for id: " + params.location.scriptId);
+    const id = "nidium-continue:" + this.nextBreakpointId++;
+    this.debuggerApi.setBreakpoint({ id, url: script.url, line: params.location.lineNumber + 1,
+                                     column: params.location.columnNumber != null ? params.location.columnNumber + 1 : null });
+    this.continueBreakpoint = id;
+    return this.resumeWith("resume");
+});
+
+remoteDebug.handle("Debugger.evaluateOnCallFrame", function(params) {
+    const index = this.frameIndex(params.callFrameId);
+    const group = params.objectGroup || "default";
+    const expression = String(params.expression || "");
+
+    if (params.throwOnSideEffect && !looksSideEffectFree(expression)) {
+        const e = new EvalError("Possible side-effect in debug-evaluate");
+        return { result: this.remote(e, group), exceptionDetails: this.exceptionDetails(e, group) };
+    }
+
+    const run = () => this.debuggerApi.evalInFrame(index, expression, null);
+    const completion = params.includeCommandLineAPI ? this.withCommandLineAPI(run) : run();
+    if ("exception" in completion) {
+        const e = completion.exception;
+        return { result: this.remote(e, group), exceptionDetails: this.exceptionDetails(e, group) };
+    }
+    return this.result(completion.value, params, group, false);
+});
+
+remoteDebug.handle(["Debugger.setVariableValue", "Debugger.restartFrame", "Debugger.setScriptSource"], () => {
+    throw new Error("Not supported by nidium");
+});
 remoteDebug.handle("Debugger.searchInContent", function(params) {
     const script = this.scripts.get(params.scriptId);
     const result = [];

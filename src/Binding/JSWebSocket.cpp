@@ -11,9 +11,14 @@
 #include <strings.h>
 #include <unistd.h>
 
+#include <vector>
+
+#include <ape_events_loop.h>
+
 #include "Net/HTTP.h"
 #include "Core/Utils.h"
 #include "Binding/JSUtils.h"
+#include "Binding/NidiumJS.h"
 
 using Nidium::Net::WebSocketServer;
 using Nidium::Net::WebSocketClientConnection;
@@ -583,6 +588,51 @@ bool JSWebSocketServer::JSStatic_randomUUID(JSContext *cx, JS::CallArgs &args)
     args.rval().setString(str);
 
     return true;
+}
+
+bool JSWebSocketServer::JS_pump(JSContext *cx, JS::CallArgs &args)
+{
+    int32_t timeout = 0;
+
+    if (args.length() > 0 && !JS::ToInt32(cx, args[0], &timeout)) {
+        return false;
+    }
+
+    std::vector<ape_socket *> sockets;
+    if (m_WebSocketServer->getSocket()) {
+        sockets.push_back(m_WebSocketServer->getSocket());
+    }
+    for (auto &it : m_WebSocketServer->m_ClientConnections) {
+        if (it.first->getSocket()) {
+            sockets.push_back(it.first->getSocket());
+        }
+    }
+
+    /* The events are fired synchronously : onopen, onmessage, onclose run now */
+    int handled = APE_loop_run_sockets(NidiumJS::GetNet(), sockets.data(),
+                                       static_cast<int>(sockets.size()),
+                                       timeout < 0 ? -1 : timeout);
+
+    /* Called from JS, the jobs would only run once the outermost call ends :
+       the replies a handler sends from a Promise go now */
+    js::RunJobs(cx);
+    if (JS_IsExceptionPending(cx)) {
+        JSUtils::ReportPendingException(cx);
+    }
+
+    args.rval().setInt32(handled);
+
+    return true;
+}
+
+JSFunctionSpec *JSWebSocketServer::ListMethods()
+{
+    static JSFunctionSpec funcs[] = {
+        CLASSMAPPER_FN(JSWebSocketServer, pump, 0),
+        JS_FS_END
+    };
+
+    return funcs;
 }
 
 JSFunctionSpec *JSWebSocketServer::ListStaticMethods()

@@ -359,6 +359,18 @@ intptr_t UIWindowsInterface::hitTest(int x, int y)
     return this->inTitleBarDragArea(x, y) ? HTCAPTION : HTCLIENT;
 }
 
+void UIWindowsInterface::keepResponsive()
+{
+    /*
+        Looking at the queue is enough for the system (IsHungAppWindow()) :
+        nothing is removed, so SDL gets every event once the loop runs again.
+        The messages sent by other threads are still delivered to the window
+        by PeekMessage(), as they are by any wait for messages.
+    */
+    MSG msg;
+    PeekMessageW(&msg, NULL, 0, 0, PM_NOREMOVE);
+}
+
 void UIWindowsInterface::setCustomTitleBar(bool custom)
 {
     HWND hwnd = m_Win ? WindowHandle(m_Win) : nullptr;
