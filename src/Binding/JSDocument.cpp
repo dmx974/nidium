@@ -354,7 +354,7 @@ JSObject *JSDocument::JS_getFrameStats(JSContext *cx)
 /*
     The records of the last frames (Context::getFrameRecords()), the ones
     after the frame |since| : [{ frame, t, js, layout, layerize, comp, draw,
-    flush, events, drawn, partial, pixels, composed, changed, gcMs, heap,
+    flush, events, wait, drawn, partial, pixels, composed, changed, gcMs, heap,
     damage: [x, y, width, height, ...] }]
 */
 JSObject *JSDocument::JS_getFrameRecords(JSContext *cx, std::optional<double> since)
@@ -362,7 +362,7 @@ JSObject *JSDocument::JS_getFrameRecords(JSContext *cx, std::optional<double> si
     Context *nctx = Context::GetObject<Frontend::Context>(cx);
     const auto &records = nctx->getFrameRecords();
     double after = since.value_or(-1);
-    static const char *steps[] = { "js", "layout", "layerize", "comp", "draw", "flush", "events" };
+    static const char *steps[] = { "js", "layout", "layerize", "comp", "draw", "flush", "events", "wait" };
 
     JS::RootedObject list(cx, JS::NewArrayObject(cx, 0));
     if (!list) {
@@ -404,7 +404,7 @@ JSObject *JSDocument::JS_getFrameRecords(JSContext *cx, std::optional<double> si
                   && num("pixels", static_cast<double>(r.pixels)) && num("composed", r.composed)
                   && num("changed", r.changed) && num("gcMs", r.gcMs) && num("heap", r.heap)
                   && JS_SetProperty(cx, obj, "damage", damageVal);
-        for (int i = 0; ok && i < 7; i++) {
+        for (int i = 0; ok && i < 8; i++) {
             ok = num(steps[i], r.steps[i]);
         }
         if (!ok || !JS_SetElement(cx, list, n++, objVal)) {

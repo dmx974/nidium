@@ -558,6 +558,11 @@ void UIInterface::tick(uint64_t frameTime)
     SDL_Event event;
     bool gotEvents = false;
 
+    /* The GPU is done with the frame before last (before reading the events : they are displayed sooner) */
+    if (uii->isContextReady()) {
+        uii->m_NidiumCtx->addGPUWait(uii->waitForGPU());
+    }
+
     while (SDL_PollEvent(&event)) {
         uii->handleEvent(&event);
         gotEvents = true;
@@ -666,8 +671,43 @@ void UIInterface::present()
         m_Metal->present(Graphics::SkiaContext::GetGrContext());
     }
 #else
+    static const bool fence = getenv("NIDIUM_NO_FRAME_FENCE") == nullptr;
+
     this->makeMainGLCurrent();
     SDL_GL_SwapWindow(m_Win);
+
+    /* Not before the window and its context exist (the GL functions aren't loaded) */
+    if (fence && m_MainGLCtx && isContextReady()) {
+        GLsync &slot = reinterpret_cast<GLsync &>(m_FrameFences[m_FrameFenceIdx]);
+        if (slot) {
+            /* A frame presented without a tick (refresh()) */
+            glDeleteSync(slot);
+        }
+        slot = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        glFlush();
+        m_FrameFenceIdx = (m_FrameFenceIdx + 1) % 2;
+    }
+#endif
+}
+
+double UIInterface::waitForGPU()
+{
+#ifdef NIDIUM_METAL
+    return 0;
+#else
+    GLsync &oldest = reinterpret_cast<GLsync &>(m_FrameFences[m_FrameFenceIdx]);
+
+    if (!oldest) {
+        return 0;
+    }
+
+    uint64_t start = Core::Utils::GetTick();
+    /* 100 ms at most : a frame that never ends doesn't freeze the loop */
+    glClientWaitSync(oldest, GL_SYNC_FLUSH_COMMANDS_BIT, 100000000);
+    glDeleteSync(oldest);
+    oldest = nullptr;
+
+    return (Core::Utils::GetTick() - start) / 1000000.;
 #endif
 }
 

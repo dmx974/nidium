@@ -188,7 +188,10 @@ Other tools:
   snapshot of the surface (Skia changes it when something is drawn), a counter for WebGL through ANGLE (any call) and
   for a `ShaderLayer` (the program ran again). A context that can't tell leaves `Composed::content` to 0 and the window
   is always drawn: the canvases drawn with `preComposeOn()` (shaders and WebGL of the OpenGL builds). With OpenGL the
-  same picture is drawn twice before frames are skipped (two buffers). What makes the window lose its content calls
+  same picture is drawn twice before frames are skipped (two buffers). With OpenGL at most 2 frames are in flight: a fence follows each
+  frame presented (`UIInterface::present()`), and `tick()` waits for the one of the frame before last before reading
+  the events (`waitForGPU()`, the `wait` step of the frame records and of `NIDIUM_FRAME_TIMING`); otherwise the
+  driver stops the CPU 3 frames ahead in any GL call, in the JS of a frame. `NIDIUM_NO_FRAME_FENCE=1` disables it. What makes the window lose its content calls
   `Context::forceDraw()`. `document.getFrameStats()` counts the frames run and the ones drawn (used by the tests).
   `NIDIUM_NO_FRAME_SKIP=1` draws every frame that is run (what was done before, to compare), and
   `NIDIUM_CONTINUOUS_FRAMES=1` runs and draws a frame at every refresh, as in 2018.

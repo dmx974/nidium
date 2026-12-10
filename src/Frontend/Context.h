@@ -204,8 +204,12 @@ public:
         uint64_t frame = 0;
         /* When it started, in milliseconds (Utils::GetTick()) */
         double time = 0;
-        /* Milliseconds : JS, layout, layerize, composition list, draw, flush, events */
-        float steps[7] = { 0, 0, 0, 0, 0, 0, 0 };
+        /*
+            Milliseconds : JS, layout, layerize, composition list, draw, flush,
+            events, and the wait for the GPU before the frame (OpenGL,
+            UIInterface::waitForGPU(), it ends at |time|)
+        */
+        float steps[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
         bool drawn   = false;
         bool partial = false;
         uint64_t pixels = 0;
@@ -242,6 +246,11 @@ public:
     void setFrameTime(uint64_t time)
     {
         m_FrameTime = time;
+    }
+    /* The milliseconds waited for the GPU since the last frame (the "wait" step of the next one) */
+    void addGPUWait(double ms)
+    {
+        m_GPUWaitMs += ms;
     }
     bool needsFrame();
 
@@ -358,6 +367,7 @@ private:
     /* See needsFrame() */
     int m_FramesNeeded           = 0;
     uint64_t m_FrameTime         = 0;
+    double m_GPUWaitMs           = 0;
     uint64_t m_FrameEntryCount   = 0;
     uint64_t m_FrameMessageCount = 0;
 

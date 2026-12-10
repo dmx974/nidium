@@ -414,6 +414,18 @@ public:
     /* Show the frame that was drawn */
     void present();
 
+    /*
+        OpenGL : at most 2 frames in flight. A fence follows each frame
+        presented, and the loop waits for the one of the frame before last at
+        the start of each tick, before reading the events of the system
+        (the "wait" step of the next frame record). Without it, the driver
+        lets the CPU get a few frames ahead of a busy GPU and stops it in
+        whatever GL call fills its queue (in the JS of a frame), and the
+        input of a frame is displayed later. NIDIUM_NO_FRAME_FENCE=1 disables
+        it. Returns the milliseconds waited (0 with Metal).
+    */
+    double waitForGPU();
+
     SDL_GLContext createSharedContext(bool webgl = false);
 
 
@@ -556,6 +568,10 @@ protected:
 
 private:
     bool m_DoRefresh = false;
+
+    /* waitForGPU() : the fences (GLsync) of the last 2 frames presented */
+    void *m_FrameFences[2]   = { nullptr, nullptr };
+    unsigned m_FrameFenceIdx = 0;
 };
 // }}}
 

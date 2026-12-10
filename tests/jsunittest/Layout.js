@@ -329,7 +329,7 @@ Tests.registerAsync("document.getFrameRecords() gives the steps and the damage o
             list.forEach(function(r) {
                 Assert.ok(r.frame > since && r.frame > last, "after |since|, in order");
                 last = r.frame;
-                ["js", "layout", "layerize", "comp", "draw", "flush", "events"].forEach(function(k) {
+                ["js", "layout", "layerize", "comp", "draw", "flush", "events", "wait"].forEach(function(k) {
                     Assert.ok(typeof r[k] == "number" && r[k] >= 0, "the step " + k);
                 });
                 Assert.ok(r.composed >= 1 && r.changed <= r.composed, "composed / changed");

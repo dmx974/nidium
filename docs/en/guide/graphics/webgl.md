@@ -28,22 +28,35 @@ and timer queries.
 ## Where the CPU waits for the GPU
 
 The GL calls of a frame don't run when JS makes them: the driver queues them, and the GPU runs them later, while the
-CPU prepares the next frames. The queue has a limit, a few frames. When the GPU takes longer than a frame (a heavy
-scene, or other applications using the GPU), the queue fills up, and the driver makes the CPU wait in **the next GL
-call that has to submit commands**: often the first call of a frame (`bindFramebuffer()`, `clear()`), or a call that
-reads something back (`getQueryParameter()`, `getError()`, `readPixels()`).
+CPU prepares the next frames. When the GPU takes longer than a frame (a heavy scene, or other applications using the
+GPU), the CPU has to wait for it somewhere.
 
-That wait is counted in the time of the JS of the frame, and in the `js` step of `NIDIUM_FRAME_TIMING=1`. A frame
-whose JS takes 20 ms in a single cheap call is limited by the GPU, not by the JS. Measured with the instances scene
-of the bench (Windows, RTX 4090):
+With OpenGL, nidium keeps at most 2 frames in flight: each frame presented is followed by a fence, and the loop waits
+for the one of the frame before last before it reads the events of the system and runs the next frame. The wait is
+the `wait` step of `NIDIUM_FRAME_TIMING=1` and of `document.getFrameRecords()`, not a part of the JS. Without it
+(`NIDIUM_NO_FRAME_FENCE=1`, or before December 2026), the driver lets the CPU get several frames ahead and makes it
+wait in **the next GL call that has to submit commands**: often the first call of a frame (`bindFramebuffer()`,
+`clear()`), or a call that reads something back (`getQueryParameter()`, `getError()`, `readPixels()`), so the JS of
+a frame seemed to take 20 ms in a single cheap call. The events read before that wait were displayed 3 or 4 frames
+later.
 
-| instances | GPU time of the scene | frames per second | JS of a frame | where it waits |
-|---|---|---|---|---|
-| 1 000 000 | 5 ms | 125 | 0.15 ms | nowhere |
-| 4 000 000 | 18 to 20 ms | 40 | 22 to 25 ms | the first GL call of the frame (`bindFramebuffer()`), or `getQueryParameter()` with the timer queries |
+Measured with the instances scene of the bench (Windows, RTX 4090, other applications using the GPU too). The
+latency is the time from the start of the JS of a frame to the GPU done drawing it:
 
-Moving the wait elsewhere doesn't make the frames faster: draw less, or make the shaders cheaper. To know which,
-measure the GPU time of a frame with `EXT_disjoint_timer_query_webgl2`, and read the queries a few frames later,
+| instances | GPU time of the scene | | frames per second | JS of a frame | wait | latency |
+|---|---|---|---|---|---|---|
+| 100 000 | 0.4 ms | fence | 165 | 0.25 ms | 0 | 1 ms |
+| | | no fence | 161 to 165 | 0.2 ms | | 1 to 5 ms |
+| 1 000 000 | 3.8 ms | fence | 122 to 165 | 0.2 to 0.4 ms | 0 to 8 ms | 4 to 16 ms |
+| | | no fence | 165 | 0.25 ms to 2 ms | | 4 to 19 ms |
+| 4 000 000 | 14.5 ms | fence | 45 to 57 | 0.3 ms | 16 to 18 ms | 33 to 47 ms |
+| | | no fence | 31 to 43 | 7 to 25 ms | | 74 to 99 ms |
+
+A scene that the GPU draws in time doesn't wait. One limited by the GPU waits as long either way, but before the
+frame rather than in the middle of its JS, and what the user does is on screen twice as soon.
+
+A long `wait` means the GPU is the limit, and only less work makes the frames faster: draw less, or make the shaders
+cheaper. To know which, measure the GPU time of a frame with `EXT_disjoint_timer_query_webgl2`, and read the queries a few frames later,
 once they are available, as the bench does:
 
 ```javascript

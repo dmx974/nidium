@@ -571,13 +571,13 @@ bool Context::frame(bool draw)
         commands given to the GPU), events
     */
     static const bool timing = getenv("NIDIUM_FRAME_TIMING") != nullptr;
-    static double timeSums[7];
+    static double timeSums[8];
     static int timeFrames = 0;
     /* The steps are also kept in the record of the frame (getFrameRecords()) */
     uint64_t frameStart = Utils::GetTick();
     uint64_t timeMark   = frameStart;
     uint64_t pixelsBefore = m_PixelsDrawn;
-    float stepMs[7]     = { 0, 0, 0, 0, 0, 0, 0 };
+    float stepMs[8]     = { 0, 0, 0, 0, 0, 0, 0, 0 };
     auto timeStep = [&](int step) {
         uint64_t now = Utils::GetTick();
         double ms    = (now - timeMark) / 1000000.;
@@ -588,6 +588,13 @@ bool Context::frame(bool draw)
         }
         timeMark = now;
     };
+
+    /* The wait for the GPU, before the tick (UIInterface::waitForGPU()) */
+    stepMs[7]   = static_cast<float>(m_GPUWaitMs);
+    if (timing) {
+        timeSums[7] += m_GPUWaitMs;
+    }
+    m_GPUWaitMs = 0;
 
     /* Call requestAnimationFrame */
     this->callFrame();
@@ -1318,11 +1325,11 @@ bool Context::frame(bool draw)
     }
 
     if (timing && ++timeFrames == 120) {
-        fprintf(stdout, "[frame] %d frames, ms : js %.2f layout %.2f layerize %.2f composition %.2f "
+        fprintf(stdout, "[frame] %d frames, ms : wait %.2f js %.2f layout %.2f layerize %.2f composition %.2f "
                         "draw %.2f flush %.2f events %.2f\n",
-                timeFrames, timeSums[0] / timeFrames, timeSums[1] / timeFrames, timeSums[2] / timeFrames,
-                timeSums[3] / timeFrames, timeSums[4] / timeFrames, timeSums[5] / timeFrames,
-                timeSums[6] / timeFrames);
+                timeFrames, timeSums[7] / timeFrames, timeSums[0] / timeFrames, timeSums[1] / timeFrames,
+                timeSums[2] / timeFrames, timeSums[3] / timeFrames, timeSums[4] / timeFrames,
+                timeSums[5] / timeFrames, timeSums[6] / timeFrames);
         fflush(stdout);
         memset(timeSums, 0, sizeof(timeSums));
         timeFrames = 0;
