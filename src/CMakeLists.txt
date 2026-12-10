@@ -314,6 +314,8 @@ if(NIDIUM_AUDIO)
         AV/dsp/Analyser.cpp
         AV/dsp/Convolver.cpp
         AV/dsp/DSPNode.cpp
+        AV/AudioInput.cpp
+        AV/AudioNodeInput.cpp
         AV/dsp/Dynamics.cpp
         AV/dsp/FFT.cpp
         AV/dsp/FilterNodes.cpp
@@ -326,6 +328,7 @@ if(NIDIUM_AUDIO)
         Binding/JSAudioContext.cpp
         Binding/JSAudioNode.cpp
         Binding/JSAudioNodeDSP.cpp
+        Binding/JSAudioNodeInput.cpp
         Binding/JSMIDI.cpp
         Binding/JSAV.cpp
         Binding/JSVideo.cpp
@@ -337,7 +340,7 @@ if(NIDIUM_AUDIO)
         # The frames of D3D11VA drawn by OpenGL (WGL_NV_DX_interop2)
         target_sources(nidiumfrontend PRIVATE Graphics/VideoFrameImage_win.cpp)
         # MIDI input (winmm), and the output without PortAudio (WASAPI, MMCSS)
-        target_sources(nidiumfrontend PRIVATE AV/MIDI_win.cpp AV/WasapiOutput.cpp)
+        target_sources(nidiumfrontend PRIVATE AV/MIDI_win.cpp AV/WasapiOutput.cpp AV/AudioInput_win.cpp)
         target_link_libraries(nidiumfrontend PUBLIC winmm avrt ole32)
     endif()
     target_compile_definitions(nidiumfrontend PRIVATE NIDIUM_AUDIO_ENABLED)

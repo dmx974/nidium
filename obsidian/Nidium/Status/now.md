@@ -20,8 +20,8 @@ See [[MasterRoadmap]] · [[Architecture]] · [[Audio2]]
 - **Audio & DSP** (December 2026):
   - Native WASAPI low-latency output (`IAudioClient3`, MMCSS, 16 ms at 128 samples; PortAudio fallback) + output device clock
   - 17 native C++ DSP nodes (`src/AV/dsp`): `eq`, `filter`/`svf`/`biquad`, `ladder`, `compressor`, `limiter` (true peak), `chorus`, `flanger`, `ensemble`, `phaser`, `fdn-reverb`, `convolver` (click-free swaps + 2-level head/tail non-uniform partitioning), `analyser` (true peak/loudness/spectrum), `stereo-delay`, `tape-delay`, `saturator` (8× oversampled), `bitcrusher`
+  - Native `"input"` capture node (`AudioInput` WASAPI/loopback/virtual + 48-tap sinc resampler & hardware output clock drift loop, 7/7 tests passing)
   - MIDI input (`winmm` + `"virtual"`), feedback loops in the audio graph, `require("Sound")` procedural engine, `require("DSP")` audio-thread helpers
-  - In progress (WIP): native `"input"` capture node (`AudioInput` WASAPI/loopback/virtual + sinc resampler & clock-drift loop)
 - **Demos** (`demos/README.md`): NML 2 launcher (`demos/index.nml`), ~24 starters, photoreal PBR suite (6 scenes: showroom, scan, night-city, forest, atelier, cathedral), Neon Bay, Paper City, Imprint, Reel, Physics Lab (1945 crates, 1M GPU particles, Gravity UI 3D), Control Rooms / Situation Wall / Helios / Meridian / Kessler Watch / Orbital Foundry, Vector, Typeset, and the Audio suite (`plugin-kit`, `polysynth`, `analog-rack`, `studio`, `daw`, `spectral`, `tracker`, `piano`).
 - Building while agents run nidium: `tools\windows\link.ps1` (compiles, then renames the executables in use and links).
 
@@ -50,7 +50,7 @@ See [[MasterRoadmap]] · [[Architecture]] · [[Audio2]]
 
 ## Next up
 
-- **Audio**: finish and fix `"input"` capture node (`AV/AudioInput.js`), then move into [[Audio2]] Phase 1 completion (plain kernel classes + `ParamSet`, native file decode & peak mipmaps for the DAW) and Phase 2 (lock-free real-time core in the device callback behind `NIDIUM_AUDIO_ENGINE=2`).
+- **Audio**: finish [[Audio2]] Phase 1 (plain kernel classes + `ParamSet`, native file decode & peak mipmaps for the DAW), then start Phase 2 (lock-free real-time core in the device callback behind `NIDIUM_AUDIO_ENGINE=2`).
 - **NSS/NML & Reactive platform**: [[NSS-NML-Engine]] Phases 2–6 (incremental frames, compiled shared styles, native text in Yoga, NSS 2, compiled templates) and [[Reactive-Platform]] native signals/stores/`nidium pack`.
 - **Launcher**: expose nested `demos/showcase/photoreal/*` scenes in `demos/launcher/catalog.js`.
 - **Upstream (`nidium/Nidium:master`)**: 42 commits ahead of the fork base (`3b8a56ee`) implementing a Web DOM, `SkParagraph` + HarfBuzz 13.1, `ada` URL parser, `TextEncoder`/`TextDecoder`, npm package loading, IME/focus, and scrollbars. Dry-run merge reports **20 conflicting files** (notably HarfBuzz/Skia CMake, `CanvasHandler`, `SkiaContext`, `Context.cpp`, `UIInterface.cpp`, `JSWindow`/`JSCanvas`/`JSGlobal`/`JSModules`).

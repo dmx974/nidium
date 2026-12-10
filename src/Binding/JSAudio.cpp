@@ -18,6 +18,7 @@ JSFunctionSpec *JSAudio::ListMethods()
 {
     static JSFunctionSpec funcs[] = {
         CLASSMAPPER_FN(JSAudio, getContext, 0),
+        CLASSMAPPER_FN(JSAudio, inputs, 0),
         JS_FS_END
     };
 

@@ -23,6 +23,8 @@ public:
 
 protected:
     NIDIUM_DECL_JSCALL(getContext);
+    /* The capture devices (JSAudioNodeInput.cpp) */
+    NIDIUM_DECL_JSCALL(inputs);
 };
 
 } // namespace Binding

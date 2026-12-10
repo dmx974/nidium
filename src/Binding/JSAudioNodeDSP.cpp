@@ -20,7 +20,7 @@ namespace Binding {
 static const char *kTypes[] = { "eq",      "filter",     "svf",       "biquad",   "ladder",
                                 "compressor", "limiter", "chorus",    "flanger",  "ensemble",
                                 "phaser",  "fdn-reverb", "convolver", "analyser", "stereo-delay",
-                                "tape-delay", "saturator", "bitcrusher", nullptr };
+                                "tape-delay", "saturator", "bitcrusher", "input", nullptr };
 
 bool JSAudioNodeDSP::IsType(const char *type)
 {
@@ -514,6 +514,11 @@ JSFunctionSpec *JSAudioNodeDSP::ListMethods()
         CLASSMAPPER_FN(JSAudioNodeDSP, getSpectrum, 1),
         CLASSMAPPER_FN(JSAudioNodeDSP, getScope, 1),
         CLASSMAPPER_FN(JSAudioNodeDSP, resetLoudness, 0),
+        /* The input node : JSAudioNodeInput.cpp */
+        CLASSMAPPER_FN(JSAudioNodeDSP, open, 0),
+        CLASSMAPPER_FN(JSAudioNodeDSP, close, 0),
+        CLASSMAPPER_FN(JSAudioNodeDSP, device, 0),
+        CLASSMAPPER_FN(JSAudioNodeDSP, inject, 1),
         JS_FS_END
     };
     return funcs;

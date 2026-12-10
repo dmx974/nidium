@@ -45,6 +45,11 @@ protected:
     NIDIUM_DECL_JSCALL(getSpectrum);
     NIDIUM_DECL_JSCALL(getScope);
     NIDIUM_DECL_JSCALL(resetLoudness);
+    /* "input" (JSAudioNodeInput.cpp) */
+    NIDIUM_DECL_JSCALL(open);
+    NIDIUM_DECL_JSCALL(close);
+    NIDIUM_DECL_JSCALL(device);
+    NIDIUM_DECL_JSCALL(inject);
 
     NIDIUM_DECL_JSGETTER(type);
     NIDIUM_DECL_JSGETTER(meters);

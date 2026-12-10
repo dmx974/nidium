@@ -5,6 +5,7 @@
 */
 #include "AV/dsp/DSPNode.h"
 #include "AV/dsp/Nodes.h"
+#include "AV/AudioNodeInput.h"
 
 #include <string.h>
 #include <cmath>
@@ -282,6 +283,8 @@ AudioNodeDSP *AudioNodeDSP::Create(const char *type, int in, int out, Audio *aud
         return new DSPSaturator(in, out, audio);
     } else if (strcmp(type, "bitcrusher") == 0) {
         return new DSPBitcrusher(in, out, audio);
+    } else if (strcmp(type, "input") == 0) {
+        return new AudioNodeInput(in, out, audio);
     }
     return nullptr;
 }

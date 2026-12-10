@@ -84,8 +84,8 @@ Windows 10 limits: the acrylic lags behind the mouse while the window moves (a p
 
 See [[Audio2]] for the full architecture, latency targets, and benchmarks.
 
-- [x] Phase 1 (mostly done): native DSP nodes (`src/AV/dsp`), MIDI input, WASAPI low-latency output + device clock, click-free & 2-level non-uniform convolver, true peak, `require("DSP")`, `require("Sound")`, audio demos (`daw`, `analog-rack`, `spectral`, `tracker`, `polysynth`, `studio`, `piano`)
-- [ ] Phase 1 remaining: finish `"input"` capture node, extract plain kernel classes + `ParamSet`, native file decoding & peak mipmaps for the DAW
+- [x] Phase 1 (mostly done): native DSP nodes (`src/AV/dsp`), native `"input"` capture node (WASAPI/loopback/virtual + sinc resampler), MIDI input, WASAPI low-latency output + device clock, click-free & 2-level non-uniform convolver, true peak, `require("DSP")`, `require("Sound")`, audio demos (`daw`, `analog-rack`, `spectral`, `tracker`, `polysynth`, `studio`, `piano`)
+- [ ] Phase 1 remaining: extract plain kernel classes + `ParamSet`, native file decoding & peak mipmaps for the DAW
 - [ ] Phase 2: lock-free real-time core running in the device callback (`Program`, SPSC command/state rings, decoupled JS nodes with PDC) behind `NIDIUM_AUDIO_ENGINE=2`
 - [ ] Phases 3–6: multi-core live + prefetch (ASIO-Guard style), DAW timeline/disk streaming/recording, ASIO/CoreAudio/PipeWire/JACK/ALSA, CLAP/VST3/AU plugins
 

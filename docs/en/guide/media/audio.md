@@ -230,7 +230,8 @@ synth.play();
 
 `frames.data` has a `Float32Array` per channel, `frames.size` samples each. A `custom` node reads its inputs there
 and writes its outputs in place. `this.send()` takes anything a structured clone copies. `dsp.run(fn)` runs a
-function on the audio thread.
+function on the audio thread. `performance.now()` there is the clock of the main thread (the same `timeOrigin`), so
+a time measured by a node compares with the ones of the application; it allocates nothing.
 
 Each call copies the buffers into new arrays: a few custom nodes that do a lot cost less than many small ones.
 
@@ -304,6 +305,51 @@ same timeline: `node.setAt(name, value, ev.time + 0.02)` plays a parameter with 
 The `"virtual"` input has no device: `input.inject([0x90, 60, 100][, timestamp])` gives it a message, as a device
 would (any input takes `inject()`). Windows reads the inputs with winmm (any driver; SysEx isn't read). On macOS and
 Linux, `MIDI.inputs()` is empty for now: CoreMIDI and ALSA will be added behind the same interface (`AV::MIDIInput`).
+
+## Audio input
+
+```javascript
+Audio.inputs();          // [{ id, name, channels, sampleRate, isDefault }], the default device first, then
+                         // "loopback" (Windows: what the default output plays) and "virtual"
+const mic = dsp.createNode("input", 0, 2);              // a source: 0 inputs, 1 or 2 outputs
+mic.open();                                             // "default", an id of Audio.inputs(), "loopback", "virtual..."
+// -> { id, name, backend: "wasapi", sampleRate: 48000, channels: 1, period: 480, latency: 0.013 }
+dsp.connect(mic.output[0], fx.input[0]);
+dsp.connect(mic.output[1], fx.input[1]);
+mic.set("gain", 6);                                     // dB, -60 to +24
+mic.set("mode", 3);                                     // 0 stereo, 1 left, 2 right, 3 mono (the sum)
+mic.meters.latency;                                     // ms, from the sound to the graph
+mic.close();
+```
+
+`open()` throws if the device can't be opened, `device()` tells what plays (or `null`). A mono device gives its
+channel to both outputs. A device is opened once, whatever the number of nodes that play it. Every parameter of the
+DSP nodes works (`set`, `setAt`, `rampTo`); `bypass` gives silence.
+
+The device has its own clock: 48 000 Hz for it isn't exactly 48 000 Hz for the output. The node reads the ring of
+the device with a resampler (windowed sinc, 48 taps) whose ratio follows the two clocks: a loop keeps the frames
+waiting in the ring at a target (a period of the device, a block and half a burst of the graph, plus 4 ms), within 0.5 % of the
+nominal ratio. The same resampler converts the rate of the device (a microphone at 44.1 kHz in a graph at 48 kHz).
+A sine through it keeps its level (within 0.05 dB) and the rest stays more than 80 dB under it.
+
+| meter | |
+|---|---|
+| `latency` | ms, the latency of the device (its buffer and its period) and the target of the ring. Recording code subtracts it (plus `dsp.latency` for what was played meanwhile) |
+| `drift` | ppm, the correction of the clocks (positive: the device runs fast) |
+| `fill` | ms waiting in the ring (averaged) |
+| `underruns` | the device was late: a block of silence, then the node waits for the target and fades in (5 ms) |
+| `resyncs` | the ring was far over the target (the device paused): the node jumps to the target and fades in |
+| `overruns`, `glitches` | frames the ring had no room for, discontinuities reported by the device |
+| `rate` | of the device |
+
+On Windows the devices are read with WASAPI (shared mode, the smallest period of the engine when the driver has it,
+a thread with the "Pro Audio" priority), elsewhere with PortAudio. The graph runs while an input is open, even if
+nothing else plays.
+
+The `"virtual"` device has no hardware, for the tests: `mic.inject(samples[, channels = 1[, loop]])` gives it
+samples (a `Float32Array`, interleaved), played once after what it had or in a loop, silence otherwise. Its clock is
+a thread that delivers whole periods; options go after a colon: `"virtual:rate=44100,ppm=300,period=441,channels=1"`
+(a device at 44.1 kHz whose clock is 300 ppm fast). See `tests/jsunittest/AV/AudioInput.js`.
 
 ## Latency
 
