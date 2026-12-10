@@ -527,6 +527,9 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
 - `getDimensions()` gives NaN after `bringToFront()` (or before the first layout), until the next frame: read it first.
 - Some names are taken on elements: `text` (read-only), `id`, `shader()`, `show()`, `hide()`, `clear()`...
 - `fontFamily` also accepts the fonts installed on the system ("Menlo", "Hiragino Sans").
+- `fontWeight` (100 to 900, `"bold"`) and `fontStyle` (`"italic"`) of elements, and `ctx.font` (`"italic 300 24px Georgia, serif"`),
+  `ctx.fontWeight`, `ctx.fontStyle`, pick the real face of the family (`SkiaContext::updateTypeface()`): bold and italic are
+  only faked when the family has no such face.
 - A canvas shader reads what was drawn on its canvas in `n_texture` and can output transparent pixels (premultiplied).
 - A `new Canvas()` with a WebGL context can be added in an element. Leave its viewport alone: the default is right, and
   `gl.viewport()` with the size in device pixels (what `gl.getParameter(gl.VIEWPORT)` and `gl_FragCoord` use) draws twice too big.
