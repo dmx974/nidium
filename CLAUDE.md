@@ -193,7 +193,8 @@ Other tools:
   `NIDIUM_NO_FRAME_SKIP=1` draws every frame that is run (what was done before, to compare), and
   `NIDIUM_CONTINUOUS_FRAMES=1` runs and draws a frame at every refresh, as in 2018.
   `NIDIUM_FRAME_TIMING=1` prints the time of each step of the frames (JS, layout, layerize, composition list,
-  drawing, flush of Skia), averaged over 120 frames. A box that is only a background is drawn without
+  drawing, flush of Skia), averaged over 120 frames. "layerize" includes drawing the canvases that have a surface
+  (their `paint()` record is played into it there), "draw" the records played on the window. A box that is only a background is drawn without
   `save()`/clip/transformation (`CanvasHandler::drawPlainBox()`): 10 000 moving boxes cost ~0.5 µs each to draw (Skia).
   A frame that is drawn only draws the parts of the window that changed (Metal only): the difference between the
   two lists gives the damage (`damageBetween()` in `Context::frame()`: where each canvas that changed, came or went
