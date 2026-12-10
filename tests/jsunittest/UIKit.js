@@ -2213,4 +2213,172 @@ Tests.registerAsync("UIKit data-table : export to CSV", function(next) {
 
 // }}}
 
+// {{{ ui-icon src
+
+// An SVG twice as wide as high (red | blue) in a 40x40 icon : drawn as vectors, centered, ratio kept
+Tests.registerAsync("UIKit icon from an SVG file", function(next) {
+    var file = new File("uikit_icon.svg");
+    file.openSync("w+");
+    file.writeSync('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10">' +
+                   '<rect width="10" height="10" fill="#ff0000"/><rect x="10" width="10" height="10" fill="#0000ff"/></svg>');
+    file.closeSync();
+
+    var icon = Elements.Create("ui-icon", { src: "uikit_icon.svg", size: 40 });
+    icon.style.position = "absolute";
+    icon.style.left = 20;
+    icon.style.top = 20;
+    document.canvas.add(icon);
+
+    var finish = function(msg) {
+        icon.removeFromParent();
+        file.rm();
+        if (msg) Assert(false, msg);
+        next();
+    };
+    icon.on("imageerror", function(e) { finish("the SVG wasn't loaded : " + e.error); });
+    icon.on("imageload", function(e) {
+        Assert.equal(e.width, 20, "width of the image");
+        Assert.equal(e.height, 10, "height of the image");
+        Assert(icon.image, "the image is kept");
+        var ratio = window.devicePixelRatio || 1;
+        document.getScreenData();
+        setTimeout(function() {
+            var screen = document.getScreenData();
+            var px = function(x, y) {
+                var i = (Math.round(y * ratio) * screen.width + Math.round(x * ratio)) * 4;
+                return Array.from(screen.data.slice(i, i + 4));
+            };
+            var d = icon.getDimensions(), x = d.aleft, y = d.atop;
+            var left = px(x + 6, y + 20), right = px(x + 34, y + 20), above = px(x + 20, y + 5);
+            icon.removeFromParent();
+            file.rm();
+            Assert(left[0] > 240 && left[1] < 15 && left[2] < 15, "red on the left : " + left);
+            Assert(right[2] > 240 && right[0] < 15 && right[1] < 15, "blue on the right : " + right);
+            Assert(!(above[0] > 240 && above[2] < 15) && !(above[2] > 240 && above[0] < 15),
+                   "nothing above the image (ratio kept) : " + above);
+            next();
+        }, 150);
+    });
+}, 3000);
+
+// }}}
+
+// {{{ Measured content, wrapping stacks, single toggle groups
+
+Tests.registerAsync("UIKit scroll area measures its rows, follows them and stays inside a shorter content", function(next) {
+    overlayRoot(function(container) {
+        var sa = Elements.Create("ui-scroll-area", {});
+        sa.style.width = 200;
+        sa.style.height = 100;
+        container.add(sa);
+        var rows = [];
+        var add = function(n) {
+            for (var i = 0; i < n; i++) {
+                var r = Elements.Create("section", {});
+                r.style.height = 30;
+                r.style.width = 180;
+                r.style.flexShrink = 0;
+                sa.viewport.add(r);
+                rows.push(r);
+            }
+        };
+        var finish = function(e) { container.removeFromParent(); e && Assert(false, String(e)); next(); };
+        setTimeout(function() {
+            try {
+                add(10);
+                setTimeout(function() {
+                    try {
+                        Assert(sa.scroller.content === undefined, "content is not given");
+                        Assert(Math.abs(sa.maxScroll - 200) < 2, "10 rows of 30 in 100 : " + sa.maxScroll);
+                        add(5);
+                        setTimeout(function() {
+                            try {
+                                Assert(Math.abs(sa.maxScroll - 350) < 2, "15 rows : " + sa.maxScroll);
+                                sa.scrollTo(350, false);
+                                rows.splice(3).forEach(function(r) { r.removeFromParent(); });
+                                setTimeout(function() {
+                                    try {
+                                        Assert(Math.abs(sa.maxScroll - 0) < 2, "3 rows fit : " + sa.maxScroll);
+                                        Assert(sa.scrollPosition <= sa.maxScroll + 1, "the position follows : " + sa.scrollPosition);
+                                        finish();
+                                    } catch (e) { finish(e); }
+                                }, 300);
+                            } catch (e) { finish(e); }
+                        }, 300);
+                    } catch (e) { finish(e); }
+                }, 300);
+            } catch (e) { finish(e); }
+        }, 150);
+    });
+}, 4000);
+
+Tests.registerAsync("UIKit wrapping stack is as high as its lines, also in a scroll area", function(next) {
+    overlayRoot(function(container) {
+        var sa = Elements.Create("ui-scroll-area", {});
+        sa.style.width = 460;
+        sa.style.height = 150;
+        container.add(sa);
+        var stack = Elements.Create("ui-stack", { direction: "row", wrap: true, gap: 10, padding: 10, align: "start" });
+        sa.viewport.add(stack);
+        for (var i = 0; i < 9; i++) {
+            var c = Elements.Create("section", {});
+            c.style.width = 100;
+            c.style.height = 40;
+            c.style.flexShrink = 0;
+            stack.add(c);
+        }
+        var finish = function(e) { container.removeFromParent(); e && Assert(false, String(e)); next(); };
+        setTimeout(function() {
+            try {
+                /* 460 - 20 = 440 : 4 per line (4 * 100 + 3 * 10 = 430), 3 lines : 10 + 3 * 40 + 2 * 10 + 10 */
+                Assert.equal(stack.getDimensions().height, 160, "3 lines");
+                sa.style.width = 240;
+                setTimeout(function() {
+                    try {
+                        /* 2 per line, 5 lines : 10 + 5 * 40 + 4 * 10 + 10 */
+                        Assert.equal(stack.getDimensions().height, 260, "5 lines after a resize");
+                        Assert(sa.maxScroll > 100, "the scroll area can scroll to the last line : " + sa.maxScroll);
+                        finish();
+                    } catch (e) { finish(e); }
+                }, 400);
+            } catch (e) { finish(e); }
+        }, 400);
+    });
+}, 4000);
+
+Tests.registerAsync("UIKit toggle group single : selected, n-model and required", function(next) {
+    overlayRoot(function(container) {
+        var g = Elements.Create("ui-toggle-group", { mode: "single", required: true, selected: "b" });
+        ["a", "b", "c"].forEach(function(v) {
+            var t = Elements.Create("ui-toggle", { value: v });
+            t.content = v;
+            g.add(t);
+        });
+        container.add(g);
+        var finish = function(e) { container.removeFromParent(); e && Assert(false, String(e)); next(); };
+        var got = null;
+        g.on("input", function(e) { got = e; });
+        setTimeout(function() {
+            try {
+                var ts = g.getChildren();
+                Assert(!ts[0].active && ts[1].active && !ts[2].active, "selected=b is on at start");
+                g.selected = "c";
+                Assert(!ts[1].active && ts[2].active, "setting selected moves it : " + ts.map(function(t) { return t.active; }));
+                ts[0].active = true;
+                ts[0].emit("input", { active: true });
+                Assert.equal(g.selected, "a", "pressing a toggle writes selected");
+                Assert.equal(got.value, "a", "the event has value");
+                Assert.deepEqual(got.values, ["a"], "and values");
+                ts[0].active = false;
+                ts[0].emit("input", { active: false });
+                Assert.equal(g.selected, "a", "required : the one on stays on");
+                Assert(ts[0].active, "and stays pressed");
+                finish();
+            } catch (e) { finish(e); }
+        }, 300);
+    });
+}, 3000);
+
+// }}}
+
 })();

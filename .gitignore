@@ -11,3 +11,9 @@ tests/jsautotest/autotests.js
 
 # The state of the Obsidian window (open notes, panes) changes all the time
 obsidian/*/.obsidian/workspace.json
+
+# The assets of the photoreal showcases: downloaded by tools/fetch-assets.js, linked here
+demos/showcase/photoreal/assets
+
+# Downloaded assets (tools/fetch-assets.js): a link to a directory outside the repository
+demos/showcase/photoreal/assets
