@@ -184,13 +184,8 @@ void JSWindow::mouseWheel(int xrel, int yrel, int x, int y)
                       JSPROP_PERMANENT | JSPROP_ENUMERATE | JSPROP_READONLY)
 
 
-    Context *nctx  = Context::GetObject<Frontend::Context>(m_Cx);
-    InputEvent ev(InputEvent::kMouseWheel_Type, x, y);
-    ev.setData(0, xrel);
-    ev.setData(1, yrel);
-
-    nctx->getInputHandler()->pushEvent(ev);
-
+    /* Only the "wheel" event of the window : the canvases get the wheel as
+       "scroll" events (kScroll_type, see UIInterface) */
     JS::RootedObject event(m_Cx, JS_NewObject(m_Cx, &MouseEvent_class));
     JS::RootedValue xrelv(m_Cx, JS::Int32Value(xrel));
     JS::RootedValue yrelv(m_Cx, JS::Int32Value(yrel));
@@ -437,7 +432,9 @@ bool JSWindow::onHardwareKey(InputEvent::Type evType)
     (tests, agents driving the application) :
         simulateMouse("move", x, y)
         simulateMouse("down" | "up" | "click" | "dblclick", x, y, button = 1)
-        simulateMouse("wheel", x, y, deltaX, deltaY)
+        simulateMouse("wheel", x, y, deltaX, deltaY) : pixels, as in the DOM
+            (a positive deltaY scrolls the content down); the scrollable
+            canvas under (x, y) gets a "scroll" event
     x and y are in the window. The canvas under (x, y) gets it at the next frame.
     Returns false for an unknown type.
 */
@@ -475,7 +472,18 @@ bool JSWindow::JS_simulateMouse(JSContext *cx,
         this->mouseClick(ix, iy, 1, button, 2);
         this->mouseClick(ix, iy, 0, button, 2);
     } else if (!strcmp(name, "wheel")) {
-        this->mouseWheel(a ? static_cast<int>(*a) : 0, b ? static_cast<int>(*b) : 0, ix, iy);
+        /* What UIInterface does with SDL_EVENT_MOUSE_WHEEL */
+        Context *nctx = Context::GetObject<Frontend::Context>(m_Cx);
+        InputEvent ev(InputEvent::kScroll_type, ix, iy);
+
+        ev.m_data[0] = a ? static_cast<int>(*a) : 0;
+        ev.m_data[1] = b ? static_cast<int>(*b) : 0;
+        ev.m_data[2] = 0; // velocityX
+        ev.m_data[3] = 0; // velocityY
+        ev.m_data[4] = InputEvent::kScrollState_move;
+        ev.m_data[5] = 0; // consumed
+
+        nctx->getInputHandler()->pushEvent(ev);
     } else {
         return false;
     }

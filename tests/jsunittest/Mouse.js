@@ -79,3 +79,25 @@ Tests.registerAsync("Mouse goes through a canvas without pointerEvents", functio
         next();
     });
 }, 3000);
+
+Tests.registerAsync("Mouse simulated wheel scrolls a scrollable canvas", function(next) {
+    var root = document.canvas;
+    var box = MouseCanvas(root, 20, 20, 100, 100);
+    box.overflow = false;
+    box.scrollableY = true;
+    var content = new Canvas(100, 400);
+    box.add(content);
+
+    var got = [];
+    box.on("scroll", function(e) { got.push(e); });
+
+    MouseSteps([
+        function() { window.simulateMouse("wheel", 50, 50, 0, 30); }
+    ], function() {
+        Assert.equal(got.length, 1, "one scroll event");
+        Assert.equal(got[0].relY, 30, "relY of the event");
+        Assert.equal(box.scrollTop, 30, "scrolled down by 30");
+        box.removeFromParent();
+        next();
+    });
+}, 3000);
