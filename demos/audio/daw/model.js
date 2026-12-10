@@ -35,7 +35,7 @@ class Clip {
         // Audio: the source and where the clip starts in it
         this.source = null;
         this.offset = 0;
-        // MIDI: [start (samples from the clip), length, pitch, velocity] * n
+        // MIDI: [start, length, pitch, velocity] * n. A note is at clip.start - clip.offset + its start, and only those inside the clip play
         this.notes = null;
         this.noteLo = 0;
         this.noteHi = 0;
@@ -46,6 +46,20 @@ class Clip {
     }
 
     get end() { return this.start + this.length; }
+
+    // Another clip of the same sound, or of the same notes
+    clone() {
+        const c = new Clip(this.track, this.start, this.length);
+        c.source = this.source;
+        c.offset = this.offset;
+        c.notes = this.notes;
+        c.noteLo = this.noteLo;
+        c.noteHi = this.noteHi;
+        c.name = this.name;
+        c.gain = this.gain;
+        c.muted = this.muted;
+        return c;
+    }
 }
 
 class Track {
@@ -59,7 +73,10 @@ class Track {
         this.depth = 0;
         this.collapsed = false;
         this.height = 0;
+        // Sorted by their start; they can overlap
         this.clips = [];
+        // The length of the longest one: how far back a clip that is still playing can start
+        this.maxLength = 0;
         this.gain = 1;
         this.pan = 0;
         this.mute = false;
@@ -67,21 +84,39 @@ class Track {
         this.arm = false;
         // Index among the tracks that make sound (the meters of the engine)
         this.channel = -1;
+        this.row = -1;
     }
 
-    // First clip that ends after |pos| (the clips don't overlap, so their ends are sorted too)
+    /*
+        Index of the first clip that can end after |pos|: the ones before it all end before. Clips
+        can overlap, so the ones from there on still have to be checked (clip.end > pos).
+    */
     firstClipAfter(pos) {
-        const clips = this.clips;
+        const clips = this.clips, from = pos - this.maxLength;
         let lo = 0, hi = clips.length;
         while (lo < hi) {
             const mid = (lo + hi) >> 1;
-            if (clips[mid].start + clips[mid].length > pos) hi = mid; else lo = mid + 1;
+            if (clips[mid].start > from) hi = mid; else lo = mid + 1;
         }
         return lo;
     }
 
+    // The clip at |pos|: the one drawn over the others, which is the last one
+    clipAt(pos) {
+        const clips = this.clips;
+        let found = null;
+        for (let c = this.firstClipAfter(pos); c < clips.length && clips[c].start <= pos; c++) {
+            if (clips[c].start + clips[c].length > pos) found = clips[c];
+        }
+        return found;
+    }
+
+    // To call after the clips changed
     sortClips() {
-        this.clips.sort((a, b) => a.start - b.start);
+        this.clips.sort((a, b) => a.start - b.start || a.id - b.id);
+        let max = 0;
+        for (const c of this.clips) max = Math.max(max, c.length);
+        this.maxLength = max;
     }
 }
 
@@ -148,6 +183,8 @@ class Project {
 
             let hidden = false;
             for (let p = track.parent; p; p = p.parent) hidden = hidden || p.collapsed;
+            // Its row, -1 when a folder hides it
+            track.row = hidden ? -1 : rows.length;
             if (hidden) continue;
 
             const h = track.height || (track.kind == "folder" ? heights.folder : heights.track);

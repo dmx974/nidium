@@ -106,12 +106,12 @@ function core() {
     // }}}
 
     function seekTrack(t, pos) {
-        // First clip, and first note, that end after the position
-        const c = t.clips;
+        // First clip that can end after the position (they are sorted by their start and can overlap), and first note from it on
+        const c = t.clips, back = pos - t.longest;
         let lo = 0, hi = c.length / 5;
         while (lo < hi) {
             const mid = (lo + hi) >> 1;
-            if (c[mid * 5] + c[mid * 5 + 1] > pos) hi = mid; else lo = mid + 1;
+            if (c[mid * 5] > back) hi = mid; else lo = mid + 1;
         }
         t.cursor = lo;
 
@@ -156,7 +156,7 @@ function core() {
         const voices = [];
         for (let i = 0; i < 12; i++) voices.push({ on: false, phase: 0, inc: 0, env: 0, level: 0, hold: 0, low: 0, cut: 0, wait: 0 });
         return {
-            gain: 1, left: 0.7, right: 0.7, mute: false, solo: false, clips: d.clips, notes: d.notes, cursor: 0, note: 0, voices, peak: 0,
+            gain: 1, left: 0.7, right: 0.7, mute: false, solo: false, clips: d.clips, notes: d.notes, longest: d.longest, cursor: 0, note: 0, voices, peak: 0,
             // The gains of the two sides now, where they go, and the samples left to get there
             gl: 0, gr: 0, tl: 0, tr: 0, ramp: 0, swap: null,
         };
@@ -194,6 +194,7 @@ function core() {
     function swapClips(t, pos) {
         t.clips = t.swap.clips;
         t.notes = t.swap.notes;
+        t.longest = t.swap.longest;
         t.swap = null;
         seekTrack(t, pos);
         retarget();
@@ -255,14 +256,14 @@ function core() {
             const clips = t.clips, total = clips.length / 5;
             let any = false, cleared = false;
 
-            while (t.cursor < total && clips[t.cursor * 5] + clips[t.cursor * 5 + 1] <= pos) t.cursor++;
+            while (t.cursor < total && clips[t.cursor * 5] + t.longest <= pos) t.cursor++;
 
             const active = t.gl != 0 || t.gr != 0 || t.ramp > 0;
 
             for (let c = t.cursor; c < total && clips[c * 5] < end; c++) {
                 if (!active) break;
                 const o = c * 5, cs = clips[o], ce = cs + clips[o + 1], off = clips[o + 2], source = sources[clips[o + 3]], gain = clips[o + 4];
-                if (!source) continue;
+                if (!source || ce <= pos) continue;
                 if (!cleared) { mono.fill(0, 0, count); cleared = true; }
 
                 const from = Math.max(cs, pos), to = Math.min(ce, end);
@@ -499,6 +500,7 @@ function core() {
             case "clips": {
                 const t = S.tracks[value.index];
                 t.swap = value;
+                mark(2);
                 if (S.playing && (t.gl != 0 || t.gr != 0 || t.ramp > 0)) retarget(); else swapClips(t, S.pos);
                 break;
             }
@@ -647,15 +649,25 @@ class Engine {
         let o = 0;
         for (const c of midi) {
             for (let n = 0; n < c.notes.length; n += 4) {
-                // A note that starts after the end of its clip isn't played
-                if (c.notes[n] >= c.length) continue;
-                notes[o++] = Math.round(c.start + c.notes[n]);
-                notes[o++] = Math.round(Math.min(c.notes[n + 1], c.length - c.notes[n]));
+                // Only the notes that start inside the clip are played, and they end with it
+                const at = c.notes[n] - c.offset;
+                if (at < 0 || at >= c.length) continue;
+                notes[o++] = Math.round(c.start + at);
+                notes[o++] = Math.round(Math.min(c.notes[n + 1], c.length - at));
                 notes[o++] = c.notes[n + 2];
                 notes[o++] = c.notes[n + 3];
             }
         }
-        return { index: track.channel, clips, notes: notes.subarray(0, o) };
+        // By their start, whatever the order of the clips they come from
+        if (midi.length > 1) {
+            const order = Array.from({ length: o / 4 }, (v, i) => i).sort((x, y) => notes[x * 4] - notes[y * 4]);
+            const sorted = new Float64Array(o);
+            order.forEach((from, to) => sorted.set(notes.subarray(from * 4, from * 4 + 4), to * 4));
+            notes.set(sorted);
+        }
+        let longest = 0;
+        for (const c of audio) longest = Math.max(longest, Math.round(c.length));
+        return { index: track.channel, clips, longest, notes: notes.subarray(0, o) };
     }
 
     send(key, value) {

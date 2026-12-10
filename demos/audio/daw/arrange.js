@@ -73,7 +73,10 @@ class Arrange {
         this.target = null;
         this.dirty = ALL;
         this.playPos = 0;
+        // What the mouse is doing between a press and a release: { kind, ... }
         this.drag = null;
+        this.cursor = "default";
+        this.scratch = {};
         this.selection = new Set();
         this.nameWidths = new Map();
         this.stats = { instances: 0, clips: 0, names: 0, buildMs: 0, draws: 0 };
@@ -244,11 +247,14 @@ class Arrange {
             gl.rect(x0, 0, x1 - x0, h, T.loop, loop.on ? 0.09 : 0.035);
         }
 
-        // Clips
+        // Clips. The ones the mouse drags are drawn where they would go, over the others
         this.names.clear();
         ctx.fontFamily = T.font;
         ctx.fontSize = 10;
         ctx.fillStyle = "rgba(0,0,0,0.85)";
+
+        const drag = this.drag, preview = drag && drag.preview, hide = preview && !drag.copy;
+        const g = this.g = { start, end, spp, w, level, scale, clips: 0, names: 0 };
 
         for (let r = first; r < last; r++) {
             const row = rows[r], track = row.track, y = row.y - this.scrollY;
@@ -258,41 +264,38 @@ class Arrange {
                 continue;
             }
 
-            const clips = track.clips, bodyY = y + 1, bodyH = row.h - 3;
+            const clips = track.clips;
             for (let c = track.firstClipAfter(start); c < clips.length; c++) {
                 const clip = clips[c];
                 if (clip.start >= end) break;
+                if (clip.start + clip.length <= start || (hide && clip.selected)) continue;
+                this.drawClip(clip, clip, track, y, row.h, clip.selected && !preview);
+            }
+        }
 
-                const x0 = (clip.start - start) / spp, x1 = (clip.start + clip.length - start) / spp;
-                // What is out of the view is cut, so the numbers given to the GPU stay small
-                const cx0 = Math.max(x0, -8), cx1 = Math.min(x1, w + 8);
-                const cw = Math.max(1, cx1 - cx0 - (x1 - x0 > 3 ? 1 : 0));
-                const flags = (clip.selected ? 1 : 0) | (clip.muted || track.mute ? 2 : 0);
-                const titled = bodyH > 26 ? head : 0;
-
-                if (clip.source) {
-                    const info = clip.source.levels[level];
-                    const offset = (clip.offset + (cx0 - x0) * spp) / scale;
-                    gl.clip(cx0, bodyY, cw, bodyH, track.color, 1, clip.gain, flags, info.base, offset, info.count, titled);
-                } else {
-                    gl.clip(cx0, bodyY, cw, bodyH, track.color, 2, 1, flags, 0, 0, 0, titled);
-                    this.drawNotes(clip, x0, bodyY + titled, bodyH - titled, track.color);
-                }
-                clipCount++;
-
-                // Its name, if there is room for a few letters
-                if (titled && cx1 - Math.max(cx0, 0) > 30) {
-                    const room = cx1 - Math.max(cx0, 0) - 9;
-                    let name = clip.name, width = this.nameWidths.get(name);
-                    if (width === undefined) {
-                        width = ctx.measureText(name).width;
-                        this.nameWidths.set(name, width);
-                    }
-                    if (width > room) name = name.slice(0, Math.max(1, Math.floor(name.length * room / width)));
-                    ctx.fillText(name, Math.max(cx0, 0) + 4, bodyY + 10);
-                    nameCount++;
+        if (preview) {
+            // One state for all: it's only read by drawClip()
+            const s = this.scratch;
+            for (const clip of this.selection) {
+                preview(clip, s);
+                const r = s.track.row;
+                if (r >= first && r < last && s.start < end && s.start + s.length > start) {
+                    this.drawClip(clip, s, s.track, rows[r].y - this.scrollY, rows[r].h, true);
                 }
             }
+        }
+        clipCount = g.clips;
+        nameCount = g.names;
+
+        // The rectangle that selects
+        if (drag && drag.kind == "band" && drag.moved) {
+            const x0 = Math.max(-2, (Math.min(drag.p0, drag.p1) - start) / spp), x1 = Math.min(w + 2, (Math.max(drag.p0, drag.p1) - start) / spp);
+            const y0 = Math.min(drag.y0, drag.y1) - this.scrollY, y1 = Math.max(drag.y0, drag.y1) - this.scrollY;
+            gl.rect(x0, y0, x1 - x0, y1 - y0, T.accent, 0.12);
+            gl.rect(x0, y0, x1 - x0, 1, T.accent, 0.8);
+            gl.rect(x0, y1 - 1, x1 - x0, 1, T.accent, 0.8);
+            gl.rect(x0, y0, 1, y1 - y0, T.accent, 0.8);
+            gl.rect(x1 - 1, y0, 1, y1 - y0, T.accent, 0.8);
         }
 
         // Markers
@@ -325,6 +328,7 @@ class Arrange {
             if (ly + lineH > y + h - 2) break;
             let runStart = -1, runEnd = -1;
             for (let c = track.firstClipAfter(start); c < clips.length && clips[c].start < end; c++) {
+                if (clips[c].start + clips[c].length <= start) continue;
                 // Clips that touch are one line
                 const x0 = Math.max(-1, (clips[c].start - start) / spp), x1 = Math.min(this.cw + 1, (clips[c].start + clips[c].length - start) / spp);
                 if (runEnd >= 0 && x0 - runEnd < 1.5) {
@@ -339,16 +343,56 @@ class Arrange {
         }
     }
 
-    drawNotes(clip, x0, y, h, color) {
+    /*
+        A clip in the lane at |y|. |s| says where it is (start, length, offset, muted): the clip
+        itself, or the state it would have at the end of a drag.
+    */
+    drawClip(clip, s, track, y, rowH, selected) {
+        const g = this.g, gl = this.gl, spp = g.spp, bodyY = y + 1, bodyH = rowH - 3;
+        const x0 = (s.start - g.start) / spp, x1 = (s.start + s.length - g.start) / spp;
+        // What is out of the view is cut, so the numbers given to the GPU stay small
+        const cx0 = Math.max(x0, -8), cx1 = Math.min(x1, g.w + 8);
+        const cw = Math.max(1, cx1 - cx0 - (x1 - x0 > 3 ? 1 : 0));
+        const flags = (selected ? 1 : 0) | (s.muted || track.mute ? 2 : 0);
+        const titled = bodyH > 26 ? T.clipHead : 0;
+
+        if (clip.source) {
+            const info = clip.source.levels[g.level];
+            const offset = (s.offset + (cx0 - x0) * spp) / g.scale;
+            gl.clip(cx0, bodyY, cw, bodyH, track.color, 1, clip.gain, flags, info.base, offset, info.count, titled);
+        } else {
+            gl.clip(cx0, bodyY, cw, bodyH, track.color, 2, 1, flags, 0, 0, 0, titled);
+            this.drawNotes(clip, s, x0, bodyY + titled, bodyH - titled, track.color);
+        }
+        g.clips++;
+
+        // Its name, if there is room for a few letters
+        if (titled && cx1 - Math.max(cx0, 0) > 30) {
+            const ctx = this.namesCtx, room = cx1 - Math.max(cx0, 0) - 9;
+            let name = clip.name, width = this.nameWidths.get(name);
+            if (width === undefined) {
+                width = ctx.measureText(name).width;
+                this.nameWidths.set(name, width);
+            }
+            if (width > room) name = name.slice(0, Math.max(1, Math.floor(name.length * room / width)));
+            ctx.fillText(name, Math.max(cx0, 0) + 4, bodyY + 10);
+            g.names++;
+        }
+    }
+
+    drawNotes(clip, s, x0, y, h, color) {
         const gl = this.gl, notes = clip.notes, spp = this.spp, w = this.cw;
         const range = Math.max(12, clip.noteHi - clip.noteLo + 1), noteH = Math.max(1.5, Math.min(5, (h - 4) / range));
         const ink = T.mix(color, [1, 1, 1], 0.6);
 
         // Notes shorter than a pixel are not worth an instance each when thousands are in view
-        if (clip.length / spp < 12) return;
+        if (s.length / spp < 12) return;
 
         for (let n = 0; n < notes.length; n += 4) {
-            const nx = x0 + notes[n] / spp, nw = Math.max(1.5, notes[n + 1] / spp - 0.5);
+            // Only the notes that start inside the clip, and they end with it
+            const at = notes[n] - s.offset;
+            if (at < 0 || at >= s.length) continue;
+            const nx = x0 + at / spp, nw = Math.max(1.5, Math.min(notes[n + 1], s.length - at) / spp - 0.5);
             if (nx > w || nx + nw < 0) continue;
             const ny = y + 2 + (h - 4 - noteH) * (1 - (notes[n + 2] - clip.noteLo) / range);
             gl.rect(Math.max(-2, nx), ny, Math.min(nw, w + 4), noteH, ink, 0.5 + notes[n + 3] / 254);
@@ -541,6 +585,16 @@ class Arrange {
         ctx.fillText("bars", w - 10, 29);
         ctx.fillText("time", w - 10, top - 7);
         ctx.textAlign = "left";
+        // The tool, the snap, and what undo would undo
+        ctx.fillStyle = T.css(T.accent);
+        ctx.fillText(this.app.tool, 10, top - 12);
+        ctx.fillStyle = T.css(this.app.snap ? T.textDim : T.textFaint);
+        ctx.fillText(this.app.snap ? "snap" : "no snap", 52, top - 12);
+        const last = this.app.history.done[this.app.history.done.length - 1];
+        if (last) {
+            ctx.fillStyle = T.css(T.textFaint);
+            ctx.fillText("undo: " + last.label.toLowerCase(), 104, top - 12);
+        }
     }
 
     /*
@@ -598,8 +652,7 @@ class Arrange {
             out.track = track;
             out.rowY = ly + this.scrollY - row.y;
             if (out.zone == "lanes" && track.kind != "folder") {
-                const c = track.firstClipAfter(out.pos);
-                if (c < track.clips.length && track.clips[c].start <= out.pos) out.clip = track.clips[c];
+                out.clip = track.clipAt(out.pos);
             }
         }
         return out;
@@ -622,14 +675,65 @@ class Arrange {
         this.invalidate(CONTENT);
     }
 
+    // The selection becomes |clips|
+    selectAll(clips) {
+        for (const c of this.selection) c.selected = false;
+        this.selection.clear();
+        for (const c of clips) {
+            c.selected = true;
+            this.selection.add(c);
+        }
+        this.invalidate(CONTENT);
+    }
+
+    // {{{ Snap: to the lines of the grid that are drawn
+    snapUnit() {
+        const project = this.project, six = project.beatSamples / 4;
+        // Off, or so close that the lines are far apart: to the sample
+        if (!this.app.snap || six / this.spp > 320) return 1;
+        if (six / this.spp >= 9) return six;
+        if (project.beatSamples / this.spp >= 9) return project.beatSamples;
+        let unit = project.barSamples;
+        while (unit / this.spp < 9) unit *= 2;
+        return unit;
+    }
+
+    snap(pos) {
+        const unit = this.snapUnit();
+        return Math.round(Math.round(pos / unit) * unit);
+    }
+    // }}}
+
+    markerAt(x) {
+        const markers = this.project.markers;
+        for (let i = markers.length - 1; i >= 0; i--) {
+            const mx = this.xOf(markers[i].pos);
+            if (x >= mx - 2 && x <= mx + 9) return markers[i];
+        }
+        return null;
+    }
+
     mouseDown(e, mods) {
         const hit = this.hit(e.x, e.y);
         if (!hit) return false;
 
         if (hit.zone == "ruler") {
-            // The playhead follows the mouse until the button is released
-            this.drag = "locate";
-            this.app.locate(Math.max(0, hit.pos));
+            if (e.y - this.y < 14) {
+                // The row of the markers and of the loop
+                const marker = this.markerAt(hit.x);
+                if (marker && this.app.tool == "erase") {
+                    this.app.commit(DAW.Edits.markers(this.project, this.project.markers.filter((m) => m != marker), "Delete marker"));
+                } else if (marker) {
+                    this.drag = { kind: "marker", marker, from: marker.pos, mx: e.x, my: e.y, moved: false };
+                } else {
+                    const loop = this.project.loop;
+                    this.drag = { kind: "loop", p0: this.snap(hit.pos), saved: [loop.start, loop.end, loop.on], mx: e.x, my: e.y, moved: false };
+                }
+            } else {
+                // The playhead follows the mouse until the button is released
+                this.drag = { kind: "locate" };
+                this.app.locate(Math.max(0, hit.pos));
+            }
         } else if (hit.zone == "headers" && hit.track) {
             const track = hit.track, indent = 8 + track.depth * 12, hx = e.x - this.x;
             if (track.kind == "folder") {
@@ -645,24 +749,200 @@ class Arrange {
                 this.invalidate(CONTENT | HEADERS);
             }
         } else if (hit.zone == "lanes") {
-            this.select(hit.clip, mods.shift || mods.ctrl);
+            this.lanesDown(hit, e, mods);
         }
         return true;
     }
 
-    mouseMove(e) {
-        if (this.drag == "locate") {
-            const x = Math.max(0, Math.min(this.cw - 1, e.x - this.x - T.headerW));
-            this.app.locate(Math.max(0, this.posAt(x)));
+    lanesDown(hit, e, mods) {
+        const app = this.app, project = this.project, clip = hit.clip, Edits = DAW.Edits;
+
+        if (app.tool != "select") {
+            // The other tools act on the clip under them, or on the selection when it's part of it
+            if (!clip) return;
+            const clips = clip.selected ? Array.from(this.selection) : [clip];
+            if (app.tool == "split") app.commit(Edits.split(project, clips, this.snap(hit.pos)));
+            else if (app.tool == "erase") app.commit(Edits.remove(project, clips));
+            else if (app.tool == "mute") app.commit(Edits.mute(project, clips));
+            return;
+        }
+
+        if (!clip) {
+            // A rectangle: what it touches is selected, added to the selection with shift
+            if (!mods.shift && !mods.ctrl) this.select(null, false);
+            const y = hit.y + this.scrollY;
+            this.drag = { kind: "band", p0: hit.pos, p1: hit.pos, y0: y, y1: y, base: new Set(this.selection), mx: e.x, my: e.y, moved: false };
+            return;
+        }
+        if (mods.shift || mods.ctrl) {
+            this.select(clip, true);
+            return;
+        }
+
+        const wasSelected = clip.selected;
+        if (!wasSelected) this.select(clip, false);
+
+        // Its ends resize it, the rest moves it; alt leaves it there and moves a copy
+        const x0 = this.xOf(clip.start), x1 = this.xOf(clip.end), edge = Math.min(6, (x1 - x0) / 4);
+        const kind = hit.x - x0 < edge ? "trim-start" : x1 - hit.x < edge ? "trim-end" : "move";
+        this.drag = {
+            kind, clip, pos0: hit.pos, row0: hit.row, mx: e.x, my: e.y, moved: false, copy: kind == "move" && mods.alt, wasSelected,
+            // While it moves: what gives the state of a clip of the selection, and the edit that would do it
+            preview: null, edit: null,
+        };
+    }
+
+    mouseMove(e, mods) {
+        const d = this.drag;
+        if (!d) {
+            this.hover(e);
+            return false;
+        }
+
+        const lx = Math.max(0, Math.min(this.cw - 1, e.x - this.x - T.headerW));
+        const ly = Math.max(0, Math.min(this.ch - 1, e.y - this.y - T.rulerH)), pos = this.posAt(lx);
+
+        if (d.kind == "locate") {
+            this.app.locate(Math.max(0, pos));
             return true;
         }
-        return false;
+        // A click that slips by a pixel or two isn't a drag
+        if (!d.moved && Math.abs(e.x - d.mx) < 3 && Math.abs(e.y - d.my) < 3) return true;
+        d.moved = true;
+
+        const project = this.project, Edits = DAW.Edits;
+        switch (d.kind) {
+            case "move": {
+                // The clip that is held snaps, the others follow it
+                const row = Math.min(project.rows.length - 1, project.rowAt(ly + this.scrollY));
+                const want = this.snap(d.clip.start + pos - d.pos0) - d.clip.start;
+                if (!d.fit || want != d.want || row != d.row) {
+                    d.want = want;
+                    d.row = row;
+                    d.fit = Edits.fitMove(project, this.selection, want, row - d.row0);
+                }
+                const dPos = d.fit.dPos, dRows = d.fit.dRows;
+                d.preview = (clip, out) => Edits.moveState(project, clip, dPos, dRows, out);
+                d.edit = () => Edits.move(project, this.selection, dPos, dRows, d.copy);
+                break;
+            }
+            case "trim-start":
+            case "trim-end": {
+                const side = d.kind == "trim-start" ? "start" : "end", edge = side == "start" ? d.clip.start : d.clip.end;
+                const by = this.snap(edge + pos - d.pos0) - edge;
+                d.preview = (clip, out) => Edits.trimState(project, clip, side, by, out);
+                d.edit = () => Edits.trim(project, this.selection, side, by);
+                break;
+            }
+            case "band":
+                d.p1 = pos;
+                d.y1 = ly + this.scrollY;
+                this.bandSelect(d);
+                break;
+            case "loop": {
+                // Shown as it's dragged; the project gets it when the button is released
+                const p = this.snap(pos), loop = project.loop;
+                loop.start = Math.min(d.p0, p);
+                loop.end = Math.max(d.p0, p);
+                loop.on = true;
+                this.invalidate(RULER);
+                break;
+            }
+            case "marker":
+                d.marker.pos = Math.max(0, this.snap(pos));
+                this.invalidate(RULER);
+                break;
+        }
+
+        this.invalidate(CONTENT);
+        return true;
     }
 
     mouseUp(e) {
-        const was = this.drag;
+        const d = this.drag, app = this.app, project = this.project, Edits = DAW.Edits;
         this.drag = null;
-        return !!was;
+        if (!d) return false;
+
+        switch (d.kind) {
+            case "move":
+            case "trim-start":
+            case "trim-end":
+                if (d.moved && d.edit) {
+                    const edit = d.edit();
+                    if (app.commit(edit) && d.copy) this.selectAll(edit.added);
+                } else if (!d.moved && d.wasSelected && this.selection.size > 1) {
+                    // A click on one of several selected clips: only this one
+                    this.select(d.clip, false);
+                }
+                break;
+            case "loop": {
+                const loop = project.loop, to = [loop.start, loop.end];
+                [loop.start, loop.end, loop.on] = d.saved;
+                if (!d.moved) {
+                    // A click on the loop puts it on and off
+                    if (d.p0 >= loop.start - this.snapUnit() && d.p0 <= loop.end) app.commit(Edits.loop(project, loop.start, loop.end, !loop.on));
+                } else if (to[1] > to[0]) {
+                    app.commit(Edits.loop(project, to[0], to[1], true));
+                }
+                break;
+            }
+            case "marker": {
+                const to = d.marker.pos;
+                d.marker.pos = d.from;
+                if (d.moved && to != d.from) {
+                    app.commit(Edits.markers(project, project.markers.map((m) => m == d.marker ? { pos: to, name: m.name } : m), "Move marker"));
+                }
+                break;
+            }
+        }
+        this.invalidate(CONTENT | RULER);
+        return true;
+    }
+
+    // What the rectangle of the mouse touches, added to what was selected before it
+    bandSelect(d) {
+        const project = this.project, rows = project.rows;
+        const p0 = Math.min(d.p0, d.p1), p1 = Math.max(d.p0, d.p1), y0 = Math.min(d.y0, d.y1), y1 = Math.max(d.y0, d.y1);
+        const now = new Set(d.base);
+
+        for (let r = project.rowAt(y0); r < rows.length && rows[r].y < y1; r++) {
+            const track = rows[r].track, clips = track.clips;
+            if (track.kind == "folder") continue;
+            for (let c = track.firstClipAfter(p0); c < clips.length && clips[c].start < p1; c++) {
+                if (clips[c].start + clips[c].length > p0) now.add(clips[c]);
+            }
+        }
+        for (const c of this.selection) if (!now.has(c)) c.selected = false;
+        for (const c of now) c.selected = true;
+        this.selection = now;
+    }
+
+    // The cursor says what a press would do
+    hover(e) {
+        const hit = this.hit(e.x, e.y);
+        let cursor = "default";
+        if (hit && hit.zone == "lanes" && hit.clip && this.app.tool == "select") {
+            const x0 = this.xOf(hit.clip.start), x1 = this.xOf(hit.clip.end), edge = Math.min(6, (x1 - x0) / 4);
+            if (hit.x - x0 < edge || x1 - hit.x < edge) cursor = "col-resize";
+        } else if (hit && hit.zone == "lanes" && hit.clip) {
+            cursor = "pointer";
+        }
+        if (cursor != this.cursor) {
+            this.cursor = cursor;
+            this.content.cursor = cursor;
+        }
+    }
+
+    // Stops what the mouse was doing, as if it never started
+    cancelDrag() {
+        const d = this.drag;
+        if (!d) return false;
+        this.drag = null;
+        if (d.kind == "loop") [this.project.loop.start, this.project.loop.end, this.project.loop.on] = d.saved;
+        if (d.kind == "marker") d.marker.pos = d.from;
+        if (d.kind == "band") this.selectAll(d.base);
+        this.invalidate(CONTENT | RULER);
+        return true;
     }
 
     wheel(e, mods) {

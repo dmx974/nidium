@@ -47,6 +47,10 @@ class App {
         this.playing = false;
         this.pos = 0;
         this.follow = true;
+        // "select", "split", "erase" or "mute": what a click on a clip does
+        this.tool = "select";
+        this.snap = true;
+        this.history = new DAW.History(this);
         this.mods = { ctrl: false, shift: false, alt: false };
         this.pending = false;
         this.last = performance.now();
@@ -77,33 +81,125 @@ class App {
     }
 
     listen() {
-        const mods = (e) => {
+        // The mouse events don't say which modifiers are held: the keys do
+        const mods = (e, down) => {
             this.mods.ctrl = !!(e.ctrlKey || e.metaKey);
             this.mods.shift = !!e.shiftKey;
             this.mods.alt = !!e.altKey;
+            // The event of a modifier itself may tell its state before it
+            if (e.keyCode == 17 || e.keyCode == 91) this.mods.ctrl = down;
+            if (e.keyCode == 16) this.mods.shift = down;
+            if (e.keyCode == 18) this.mods.alt = down;
         };
 
         window.addEventListener("resize", () => this.layout());
         window.on("mousedown", (e) => {
             if (!this.transport.mouseDown(e)) this.arrange.mouseDown(e, this.mods);
         });
-        window.on("mousemove", (e) => this.arrange.mouseMove(e));
+        window.on("mousemove", (e) => this.arrange.mouseMove(e, this.mods));
         window.on("mouseup", (e) => this.arrange.mouseUp(e));
         window.on("wheel", (e) => this.arrange.wheel(e, this.mods));
-        window.on("keyup", mods);
+        window.on("keyup", (e) => mods(e, false));
         window.on("keydown", (e) => {
-            mods(e);
-            switch (e.keyCode) {
-                case 32: this.command(this.playing ? "stop" : "play"); break;
-                // G and H zoom out and in, as in Cubase
-                case 71: this.arrange.zoomBy(1.6, this.arrange.cw / 2); break;
-                case 72: this.arrange.zoomBy(1 / 1.6, this.arrange.cw / 2); break;
-                case 36: this.locate(0); this.arrange.setView(0); break;
-                case 76: this.command("loop"); break;
-                case 70: this.follow = !this.follow; break;
-            }
+            mods(e, true);
+            this.key(e);
         });
     }
+
+    // The shortcuts: those of Cubase where it has one
+    key(e) {
+        const a = this.arrange, Edits = DAW.Edits, project = this.project, selection = a.selection;
+        const ctrl = !!(e.ctrlKey || e.metaKey), shift = !!e.shiftKey, alt = !!e.altKey;
+        const tools = { 49: "select", 51: "split", 53: "erase", 55: "mute" };
+
+        if (ctrl) {
+            switch (e.keyCode) {
+                case 90: if (shift) this.redo(); else this.undo(); break;
+                case 89: this.redo(); break;
+                case 65: {
+                    const all = [];
+                    for (const t of project.tracks) for (const c of t.clips) all.push(c);
+                    a.selectAll(all);
+                    break;
+                }
+                case 68: {
+                    const edit = Edits.duplicate(project, selection);
+                    if (selection.size && this.commit(edit)) a.selectAll(edit.added);
+                    break;
+                }
+                // The selection moves by a step of the grid
+                case 37: if (selection.size) this.commit(Edits.move(project, selection, -a.snapUnit(), 0, false)); break;
+                case 39: if (selection.size) this.commit(Edits.move(project, selection, a.snapUnit(), 0, false)); break;
+            }
+            return;
+        }
+
+        switch (e.keyCode) {
+            case 32: this.command(this.playing ? "stop" : "play"); break;
+            // G and H zoom out and in
+            case 71: a.zoomBy(1.6, a.cw / 2); break;
+            case 72: a.zoomBy(1 / 1.6, a.cw / 2); break;
+            case 36: this.locate(0); a.setView(0); break;
+            case 76: this.command("loop"); break;
+            case 70: this.follow = !this.follow; break;
+            case 74: this.snap = !this.snap; a.invalidate(DAW.Arrange.HEADERS); break;
+            case 8:
+            case 46: if (selection.size) this.commit(Edits.remove(project, selection)); break;
+            // Alt+X cuts the selection at the playhead; without a selection, everything that is there
+            case 88:
+                if (alt) {
+                    let clips = Array.from(selection);
+                    if (!clips.length) for (const t of project.tracks) for (const c of t.clips) if (c.start < this.pos && c.end > this.pos) clips.push(c);
+                    this.commit(Edits.split(project, clips, this.pos));
+                }
+                break;
+            case 77: if (shift && selection.size) this.commit(Edits.mute(project, selection)); break;
+            // P puts the loop around the selection
+            case 80:
+                if (selection.size) {
+                    let first = Infinity, last = 0;
+                    for (const c of selection) { first = Math.min(first, c.start); last = Math.max(last, c.end); }
+                    this.commit(Edits.loop(project, first, last, true));
+                }
+                break;
+            case 45: {
+                const n = project.markers.length + 1;
+                this.commit(Edits.markers(project, project.markers.concat([{ pos: Math.round(this.pos), name: "Marker " + n }]), "Add marker"));
+                break;
+            }
+            case 27: if (!a.cancelDrag()) a.select(null, false); break;
+            default:
+                if (tools[e.keyCode]) {
+                    this.tool = tools[e.keyCode];
+                    a.invalidate(DAW.Arrange.HEADERS);
+                }
+        }
+    }
+
+    // {{{ Edits
+    commit(edit) {
+        return this.history.commit(edit);
+    }
+
+    undo() { return this.history.undo(); }
+    redo() { return this.history.redo(); }
+
+    // An edit was applied, or undone: |tracks| have other clips, |gone| left the project, |back| came
+    edited(edit, tracks, gone, back) {
+        const a = this.arrange;
+        for (const clip of gone) {
+            clip.selected = false;
+            a.selection.delete(clip);
+        }
+        for (const clip of back) {
+            if (clip.selected) a.selection.add(clip);
+        }
+        for (const track of tracks) this.engine.setClips(track);
+        if (edit.sets && edit.sets.length) this.engine.setLoop(this.project.loop);
+        a.invalidate();
+        this.transport.invalidate();
+    }
+    // }}}
 
     requestFrame() {
         if (!this.pending) {
@@ -122,9 +218,8 @@ class App {
             this.playing = false;
             this.engine.stop();
         } else if (name == "loop") {
-            this.project.loop.on = !this.project.loop.on;
-            this.engine.setLoop(this.project.loop);
-            this.arrange.invalidate(DAW.Arrange.CONTENT | DAW.Arrange.RULER);
+            const loop = this.project.loop;
+            this.commit(DAW.Edits.loop(this.project, loop.start, loop.end, !loop.on));
         }
         this.transport.invalidate();
         this.requestFrame();
@@ -228,6 +323,12 @@ function percentile(sorted, p) {
 async function selftest(app) {
     const a = app.arrange, project = app.project, bar = project.barSamples, engine = app.engine, sr = project.sampleRate;
     const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+    // --shots : pictures of the window at a few moments of the test, in the private directory of the application
+    const shot = async (name) => {
+        if (!flag("shots")) return;
+        await sleep(80);
+        window.captureWindow("private://" + name + ".png");
+    };
     const log = (s) => console.log("selftest: " + s);
     const budget = 1000 / 165;
     let failed = 0;
@@ -274,7 +375,25 @@ async function selftest(app) {
         const spp = Math.exp(Math.log(a.maxSpp) + (Math.log(a.minSpp) - Math.log(a.maxSpp)) * k);
         a.setView(anchor - a.cw * 0.4 * spp, spp);
     });
+    // The whole project held by the mouse: every clip is drawn where it would go, the project doesn't change
+    let held = null;
+    phase("dragging the 2000 clips at once", 3, 3, () => {
+        a.setView(56 * bar, 2500, 0);
+        const all = [];
+        for (const t of project.tracks) for (const c of t.clips) all.push(c);
+        a.selectAll(all);
+        const row = project.rows.find((r) => r.track.kind == "audio" && r.track.clips.some((c) => a.xOf(c.start) > 300 && a.xOf(c.end) < a.cw - 300));
+        const c = row.track.clips.find((c) => a.xOf(c.start) > 300 && a.xOf(c.end) < a.cw - 300);
+        held = { x: a.x + T.headerW + (a.xOf(c.start) + a.xOf(c.end)) / 2, y: a.y + T.rulerH + row.y + row.h / 2 + 4 };
+        a.mouseDown({ x: held.x, y: held.y, which: 1 }, { ctrl: false, shift: false, alt: false });
+    }, (t) => {
+        a.mouseMove({ x: held.x + Math.sin(t * 20) * 250, y: held.y + Math.sin(t * 9) * 120 }, app.mods);
+    });
     phase("all the song in view, all the tracks", 2, 3, () => {
+        check(a.drag && a.drag.kind == "move" && a.drag.moved && a.selection.size == 2000 && app.history.done.length == edits,
+            "2000 clips were held, and nothing changed in the project");
+        a.cancelDrag();
+        a.select(null, false);
         project.tracks.forEach((t) => { t.height = t.kind == "folder" ? 12 : 13; });
         project.layout({ track: T.trackH, folder: T.folderH });
         a.setView(0, a.maxSpp, 0);
@@ -284,6 +403,7 @@ async function selftest(app) {
         a.invalidate(DAW.Arrange.CONTENT);
     });
 
+    const edits = app.history.done.length;
     let index = -1, started = 0, records = [], lastFrame = 0, most = 0, calls = 0, waiting = false;
     let jitter = { max: 0, back: 0, last: -1 };
     const collect = () => {
@@ -307,6 +427,14 @@ async function selftest(app) {
             + "CPU median " + percentile(cpu, 0.5).toFixed(2) + " ms, 99% " + percentile(cpu, 0.99).toFixed(2) + ", max " + (cpu[cpu.length - 1] || 0).toFixed(2)
             + " (js " + percentile(js, 0.5).toFixed(2) + "), GPU median " + percentile(gpu, 0.5).toFixed(2) + " ms, "
             + over + " over " + budget.toFixed(2) + " ms; " + most + " rectangles at most");
+        // Where the time of the slowest frame went
+        const total = (r) => r.js + r.layout + r.layerize + r.comp + r.draw + r.flush;
+        const worst = records.reduce((w, r) => !w || total(r) > total(w) ? r : w, null);
+        if (worst && total(worst) > budget) {
+            log("    the slowest frame (" + total(worst).toFixed(2) + " ms, " + ((worst.now - records[0].now) / 1000).toFixed(2) + " s in): "
+                + ["js", "layout", "layerize", "comp", "draw", "flush", "wait", "gcMs", "heap"].filter((k) => worst[k] !== undefined)
+                    .map((k) => k + " " + worst[k].toFixed(2)).join(", "));
+        }
         if (p.still) {
             // The playhead, the position and the meters move: the WebGL canvas of the arrange must be left alone
             check(share < 0.05, p.name + ": the frames draw " + (share * 100).toFixed(1) + "% of the window");
@@ -572,6 +700,242 @@ async function selftest(app) {
     }
     // }}}
 
+    // {{{ Editing, with the mouse and the keys
+    async function editChecks() {
+        const mouse = (...args) => window.simulateMouse(...args), Edits = DAW.Edits;
+        const ax = a.x + T.headerW, ay = a.y + T.rulerH, six = project.beatSamples / 4;
+        const key = async (code, held) => {
+            // A modifier is a key too: down, the key, up
+            if (held) window.simulateKey("down", held);
+            window.simulateKey("press", code);
+            if (held) window.simulateKey("up", held);
+            await sleep(60);
+        };
+        const CTRL = 17, ALT = 18;
+        const drag = async (x0, y0, x1, y1) => {
+            mouse("move", x0, y0);
+            mouse("down", x0, y0, 1);
+            await sleep(40);
+            for (let i = 1; i <= 6; i++) {
+                mouse("move", x0 + (x1 - x0) * i / 6, y0 + (y1 - y0) * i / 6);
+                await sleep(25);
+            }
+            mouse("up", x1, y1, 1);
+            await sleep(80);
+        };
+        const total = () => project.tracks.reduce((n, t) => n + t.clips.length, 0);
+        const sorted = () => project.tracks.every((t) => t.clips.every((c, i) => c.track == t && (i == 0 || t.clips[i - 1].start <= c.start)));
+
+        a.setView(60 * bar, 600, 0);
+        a.select(null, false);
+        await sleep(200);
+        check(a.snapUnit() == six, "at 600 samples per pixel the grid is in sixteenths (" + a.snapUnit() + " samples)");
+
+        // A clip with room around it, on a track whose next row is a track of the same kind
+        let row = null, clip = null;
+        for (let r = 1; r < project.rows.length - 1 && !clip; r++) {
+            row = project.rows[r];
+            const y = row.y - a.scrollY, next = project.rows[r + 1].track;
+            if (y < 10 || y + 2 * row.h > a.ch - 10 || row.track.kind != "audio" || next.kind != "audio") continue;
+            clip = row.track.clips.find((c) => a.xOf(c.start) > 150 && a.xOf(c.end) < a.cw - 250 && c.length / a.spp > 60
+                && c.start % six == 0 && c.end % six == 0) || null;
+        }
+        check(!!clip, "a clip to edit is in view");
+        if (!clip) return;
+
+        const before = { start: clip.start, length: clip.length, offset: clip.offset, track: clip.track };
+        const cx = () => ax + (a.xOf(clip.start) + a.xOf(clip.end)) / 2, cy = () => ay + project.rows[clip.track.row].y - a.scrollY + row.h / 2 + 4;
+        const same = () => clip.start == before.start && clip.length == before.length && clip.offset == before.offset && clip.track == before.track;
+        const undone = app.history.done.length;
+
+        // Move: 28 pixels are 16800 samples, the clip goes to the third sixteenth (16875)
+        await drag(cx(), cy(), cx() + 28, cy());
+        check(clip.start == before.start + 3 * six && clip.track == before.track && app.history.done.length == undone + 1 && sorted(),
+            "dragged by 28 pixels, \"" + clip.name + "\" moves by 3 sixteenths (" + (clip.start - before.start) + " samples)");
+        await key(90, CTRL);
+        check(same(), "ctrl+Z puts it back");
+        await key(89, CTRL);
+        check(clip.start == before.start + 3 * six, "ctrl+Y moves it again");
+        await key(90, CTRL);
+
+        // To the next track
+        await drag(cx(), cy(), cx(), cy() + row.h);
+        check(clip.track == project.rows[before.track.row + 1].track && clip.start == before.start && sorted(),
+            "dragged down by a row, it goes to \"" + clip.track.name + "\"");
+        await key(90, CTRL);
+        check(same(), "and comes back");
+
+        // Without the snap, to the sample
+        await key(74);
+        await drag(cx(), cy(), cx() + 28, cy());
+        check(!app.snap && clip.start == before.start + Math.round(28 * a.spp), "without the snap (J) it moves by " + (clip.start - before.start) + " samples");
+        await key(90, CTRL);
+        await key(74);
+
+        // Its ends
+        let x = ax + a.xOf(clip.end) - 2;
+        await drag(x, cy(), x - 19, cy());
+        check(clip.length == before.length - 2 * six && clip.start == before.start, "its end dragged by -19 pixels: 2 sixteenths shorter");
+        await key(90, CTRL);
+        x = ax + a.xOf(clip.start) + 2;
+        await drag(x, cy(), x + 10, cy());
+        check(clip.start == before.start + six && clip.offset == before.offset + six && clip.end == before.start + before.length,
+            "its start dragged by 10 pixels: it starts a sixteenth later, in its sound too");
+        await key(90, CTRL);
+        check(same() && app.history.done.length == undone, "all undone: the clip is as it was");
+
+        // A copy (alt), a duplicate (ctrl+D), delete
+        window.simulateKey("down", ALT);
+        await drag(cx(), cy(), cx() + 75, cy());
+        window.simulateKey("up", ALT);
+        await sleep(60);
+        let twin = Array.from(a.selection)[0];
+        check(total() == 2001 && project.clipCount == 2001 && same() && twin && twin != clip && twin.start == before.start + 8 * six && twin.source == clip.source,
+            "dragged with alt, a copy goes 8 sixteenths later and is selected");
+        await key(68, CTRL);
+        const second = Array.from(a.selection)[0];
+        check(total() == 2002 && second.start == twin.end, "ctrl+D puts another one right after it");
+        await key(46);
+        check(total() == 2001 && a.selection.size == 0, "delete removes it");
+        await key(90, CTRL);
+        await key(90, CTRL);
+        await key(90, CTRL);
+        check(total() == 2000 && project.clipCount == 2000 && same(), "three undos: 2000 clips again");
+
+        // The tools: 3 cuts, 7 mutes, 5 erases, 1 selects
+        await key(51);
+        mouse("click", cx(), cy());
+        await sleep(120);
+        const right = clip.track.clips[clip.track.clips.indexOf(clip) + 1];
+        check(app.tool == "split" && total() == 2001 && clip.length + right.length == before.length && right.start == clip.end
+            && right.offset == clip.offset + clip.length && clip.end % six == 0,
+            "the split tool cuts it on the grid: " + clip.length + " and " + right.length + " samples");
+        await key(55);
+        mouse("click", cx(), cy());
+        await sleep(120);
+        check(clip.muted && !right.muted, "the mute tool mutes the left part");
+        await key(53);
+        mouse("click", cx(), cy());
+        await sleep(120);
+        check(total() == 2000 && clip.track.clips.indexOf(clip) == -1, "the erase tool removes it");
+        await key(49);
+        for (let i = 0; i < 3; i++) await key(90, CTRL);
+        check(app.tool == "select" && total() == 2000 && same() && !clip.muted, "three undos: one clip again, heard");
+
+        // A rectangle from an empty place: what it touches, counted apart
+        let from = null;
+        for (let y = 20; y < a.ch - 200 && !from; y += 23) {
+            for (let px = 40; px < a.cw - 500 && !from; px += 37) {
+                const h = a.hit(ax + px, ay + y);
+                if (h && h.track && h.track.kind != "folder" && !h.clip) from = { x: px, y };
+            }
+        }
+        check(!!from, "an empty place is in view");
+        if (from) {
+            const to = { x: from.x + 420, y: from.y + 170 };
+            await drag(ax + from.x, ay + from.y, ax + to.x, ay + to.y);
+            let touched = 0;
+            const p0 = a.posAt(from.x), p1 = a.posAt(to.x), y0 = from.y + a.scrollY, y1 = to.y + a.scrollY;
+            for (const r of project.rows) {
+                if (r.track.kind == "folder" || r.y >= y1 || r.y + r.h <= y0) continue;
+                for (const c of r.track.clips) if (c.start < p1 && c.end > p0) touched++;
+            }
+            check(touched > 3 && a.selection.size == touched, "a rectangle of 420 by 170 pixels selects the " + touched + " clips it touches");
+            await shot("selection");
+            if (flag("shots")) {
+                // The selection held by the mouse, and the rectangle while it's drawn
+                const c = Array.from(a.selection)[0], hx = ax + (a.xOf(c.start) + a.xOf(c.end)) / 2, hy = ay + project.rows[c.track.row].y - a.scrollY + 30;
+                mouse("down", hx, hy, 1);
+                mouse("move", hx + 90, hy + 46);
+                await shot("drag");
+                window.simulateKey("press", 27);
+                mouse("up", hx + 90, hy + 46, 1);
+                await sleep(60);
+                mouse("down", ax + from.x, ay + from.y, 1);
+                mouse("move", ax + from.x + 300, ay + from.y + 120);
+                await shot("band");
+                mouse("up", ax + from.x + 300, ay + from.y + 120, 1);
+                await sleep(60);
+                await drag(ax + from.x, ay + from.y, ax + to.x, ay + to.y);
+            }
+
+            // All of them at once
+            const starts = new Map(Array.from(a.selection).map((c) => [c, c.start]));
+            await key(39, CTRL);
+            check(Array.from(a.selection).every((c) => c.start == starts.get(c) + six) && sorted(), "ctrl+right moves them all by a sixteenth");
+            await key(46);
+            check(total() == 2000 - touched && a.selection.size == 0, "delete removes them");
+            await key(90, CTRL);
+            await key(90, CTRL);
+            check(total() == 2000 && Array.from(starts).every(([c, s]) => c.start == s && c.track.clips.indexOf(c) != -1), "two undos: all back where they were");
+        }
+
+        await key(65, CTRL);
+        check(a.selection.size == 2000, "ctrl+A selects the 2000 clips");
+        await key(27);
+        check(a.selection.size == 0, "escape selects nothing");
+
+        // The loop, in the top row of the ruler
+        const loop = project.loop, saved = [loop.start, loop.end, loop.on];
+        await drag(ax + 100, a.y + 6, ax + 400, a.y + 6);
+        check(loop.start == a.snap(a.posAt(100)) && loop.end == a.snap(a.posAt(400)) && loop.on,
+            "a drag in the top of the ruler sets the loop: bars " + (loop.start / bar + 1).toFixed(2) + " to " + (loop.end / bar + 1).toFixed(2));
+        mouse("click", ax + 250, a.y + 6);
+        await sleep(120);
+        check(!loop.on, "a click on it puts it off");
+        await key(90, CTRL);
+        await key(90, CTRL);
+        check(loop.start == saved[0] && loop.end == saved[1] && loop.on == saved[2], "two undos: the loop is as it was");
+
+        // A marker
+        const markers = project.markers.length;
+        app.locate(62 * bar);
+        await key(45);
+        check(project.markers.length == markers + 1 && project.markers.some((m) => m.pos == 62 * bar), "insert adds a marker at the playhead");
+        await key(90, CTRL);
+        check(project.markers.length == markers, "undone");
+
+        // What the engine plays after edits: clips moved over each other on a track, against the same sum made here
+        const kick = project.tracks.find((t) => t.name == "Kick"), from2 = 65 * bar, to2 = from2 + bar / 2;
+        const moved = kick.clips.filter((c) => c.start >= from2 - 2 * bar && c.start < to2).slice(0, 2);
+        app.commit(Edits.move(project, [moved[0]], 3 * six, 0, false));
+        app.commit(Edits.trim(project, [moved[1] || moved[0]], "start", 2 * six));
+        const want = expected(kick, from2, to2);
+        kick.solo = true;
+        app.trackChanged(kick);
+        let wait = measure(from2, to2);
+        app.locate(from2 - 9600);
+        app.command("play");
+        let got = await wait;
+        let off = Math.abs(got.left - want.left) / want.left;
+        check(off < 1e-4, "after a move and a resize on \"Kick\", the engine plays what the project says (off by " + off.toExponential(1) + ")");
+
+        // An edit while it plays: no click, and the new clips are the ones heard
+        wait = capture(0.6);
+        await sleep(200);
+        app.undo();
+        await sleep(100);
+        app.undo();
+        const cap = await wait, s = steps(cap, [2]);
+        check(s.marks == 2 && s.ratio <= 1, "two undos while it plays: " + s.ratio.toFixed(2) + " of what a fade allows");
+        // The next place where the track plays, far enough for the song not to be there yet
+        let later = 3;
+        while (later < 12 && expected(kick, from2 + later * bar, to2 + later * bar).left < 1e-3) later++;
+        const again = expected(kick, from2 + later * bar, to2 + later * bar);
+        app.locate(from2 + later * bar - 9600);
+        got = await measure(from2 + later * bar, to2 + later * bar);
+        off = Math.abs(got.left - again.left) / again.left;
+        check(off < 1e-4, "and what follows is the project as it was (off by " + off.toExponential(1) + ")");
+        app.command("stop");
+        kick.solo = false;
+        app.trackChanged(kick);
+        check(app.history.done.length == undone && total() == 2000, "the project is the one of the start: " + app.history.undone.length + " edits can be done again");
+        for (let i = 0; i < 40 && app.sounding; i++) await sleep(100);
+        // The keys of the system count again a second after the last simulated one
+        await sleep(300);
+    }
+    // }}}
+
     // {{{ The mouse, as the user has it. The keys aren't simulated: the modifiers are set here
     async function mouseChecks() {
         const mouse = (...args) => window.simulateMouse(...args);
@@ -682,6 +1046,7 @@ async function selftest(app) {
     await audioChecks();
     await clickChecks();
     await mouseChecks();
+    await editChecks();
 
     app.driver = (now, dt) => {
         if (index < 0 || now - started >= phases[index].seconds * 1000) {
