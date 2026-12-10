@@ -236,3 +236,4 @@ class Sky {
         gl.disableVertexAttribArray(this.prog.pos);
     }
 }
+module.exports = { Sky };

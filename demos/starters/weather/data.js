@@ -1,4 +1,5 @@
-/* Fake weather data: a few cities, each with a condition, a time of day, 24 hours and 10 days (all generated). */
+/* Fake weather data (a module: require("./data.js"))
+   Fake weather data: a few cities, each with a condition, a time of day, 24 hours and 10 days (all generated). */
 "use strict";
 
 const WX_LABELS = {
@@ -53,7 +54,8 @@ const WX_CITIES = [
     wxCity({ id: "rain", name: "Willow Creek", region: "Wetlands", condition: "rain", alt: "cloudy", hour: 11, temp: 13, feels: 11, swing: 3, wind: 19, dir: 250, gust: 31, uv: 2, humidity: 88, pressure: 1001, vis: 7, rise: 7.1, set: 18.7, seed: 89 })
 ];
 
-const store = reactive({ index: 0, unit: "C" });
-const wxTemp = (c) => store.unit == "C" ? Math.round(c) : Math.round(c * 9 / 5 + 32);
+const wxTemp = (c, unit) => unit == "F" ? Math.round(c * 9 / 5 + 32) : Math.round(c);
 const wxHour = (h) => (h % 12 == 0 ? 12 : h % 12) + (h < 12 ? "am" : "pm");
 const wxClock = (h) => { const m = Math.round((h % 1) * 60); const hh = Math.floor(h) + (m == 60 ? 1 : 0); return hh + ":" + String(m % 60).padStart(2, "0"); };
+
+module.exports = { WX_LABELS, WX_ICONS, WX_CITIES, wxIcon, wxTemp, wxHour, wxClock };

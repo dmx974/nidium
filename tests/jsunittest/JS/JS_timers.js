@@ -87,8 +87,8 @@ Tests.register("performance.now() and performance.timeOrigin", function() {
     var a = performance.now();
     var b = performance.now();
     Assert.equal(typeof a, "number");
-    Assert(a >= 0, "positive");
-    Assert(b >= a, "monotonic");
+    Assert.strictEqual(a >= 0, true, "positive");
+    Assert.strictEqual(b >= a, true, "monotonic");
     var drift = Math.abs(performance.timeOrigin + performance.now() - Date.now());
-    Assert(drift < 50, "timeOrigin + now() is Date.now() (" + drift + " ms)");
+    Assert.strictEqual(drift < 50, true, "timeOrigin + now() is Date.now() (" + drift + " ms)");
 });

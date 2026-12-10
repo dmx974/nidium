@@ -3,6 +3,7 @@
  * (the city, the hour...). A model change restarts an entry animation (this._anim()), nothing else repaints.
  */
 "use strict";
+const { WX_LABELS, wxIcon, wxTemp, wxHour, wxClock } = require("./data.js");
 {
     const FG = "#ffffff", DIM = "rgba(255,255,255,0.68)", LINE = "rgba(255,255,255,0.16)";
     const ICON_COLOR = { clear: "#ffd65c", partly: "#ffe08a", cloudy: "#e6ecf5", rain: "#8cc8ff", storm: "#ffd65c", snow: "#ffffff", fog: "#d5dbe5" };
@@ -13,21 +14,33 @@
         const w = UI.measureText(text, { fontSize: size, fontFamily: strong ? UI.theme.fontFamilyStrong : UI.theme.fontFamily });
         ctx.fillText(text, x - w, y);
     };
-    window.wxIconColor = (cond) => ICON_COLOR[cond];
 
     class Panel extends UI.Component {
+        /* city: the model; hour: the time of day (only the panels that show it are given it); unit: "C" or "F".
+           A new city restarts the entry animation, the other props only repaint. */
+        static get props() {
+            return {
+                city: { type: Object, default: null },
+                hour: { type: Number, default: -1 },
+                unit: { type: String, default: "C" }
+            };
+        }
         get interactive() { return false; }
         constructor(attributes) {
             super(attributes);
-            this.style.flexShrink = 0;
             this.t0 = Date.now();
-            this._m = null;
         }
-        setModel(m) {
-            this._m = m;
-            this.t0 = Date.now();
-            this.requestPaint();
+        propChanged(name, value, old, initial) {
+            super.propChanged(name, value, old, initial);
+            if (name == "city") {
+                this.t0 = Date.now();
+                this.cityChanged(value, old);
+            }
         }
+        cityChanged() {}
+        /* The hour shown: the one of the slider, or the one of the city */
+        hourOf(c) { return this.hour >= 0 ? this.hour : c.hour; }
+        temp(v) { return wxTemp(v, this.unit); }
         /* 0..1 since the last model change, painting goes on until it reaches 1 */
         _anim(ms, delay = 0) {
             const p = Math.min(1, Math.max(0, (Date.now() - this.t0 - delay) / ms));
@@ -55,7 +68,7 @@
         }
         paint(ctx, w, h) {
             this._glass(ctx, w, h);
-            if (this._m) this._body(ctx, w, h, this._m);
+            if (this.city) this._body(ctx, w, h, this.city);
         }
         _body() {}
     }
@@ -73,9 +86,9 @@
             ctx.fillText(c.name, 54, 34.5);
             font(ctx, 13);
             ctx.fillStyle = DIM;
-            ctx.fillText(c.region + "  -  " + wxClock(this.hour == null ? c.hour : this.hour), 54, 56);
+            ctx.fillText(c.region + "  -  " + wxClock(this.hourOf(c)), 54, 56);
 
-            const temp = Math.round(wxTemp(c.temp) * p);
+            const temp = Math.round(this.temp(c.temp) * p);
             font(ctx, 92, true);
             ctx.fillStyle = FG;
             ctx.fillText(temp + "°", 30, 128);
@@ -84,9 +97,9 @@
             font(ctx, 13);
             ctx.fillStyle = DIM;
             const d = c.days[0];
-            ctx.fillText("H " + wxTemp(d.hi) + "°   L " + wxTemp(d.lo) + "°   Feels like " + wxTemp(c.feels) + "°", 34 + UI.measureText(WX_LABELS[c.condition], { fontSize: 16, fontFamily: UI.theme.fontFamilyStrong }) + 18, 184.5);
+            ctx.fillText("H " + this.temp(d.hi) + "°   L " + this.temp(d.lo) + "°   Feels like " + this.temp(c.feels) + "°", 34 + UI.measureText(WX_LABELS[c.condition], { fontSize: 16, fontFamily: UI.theme.fontFamilyStrong }) + 18, 184.5);
 
-            const night = !((this.hour == null ? c.hour : this.hour) >= 6 && (this.hour == null ? c.hour : this.hour) < 20);
+            const hour = this.hourOf(c), night = !(hour >= 6 && hour < 20);
             const s = outBack(this._anim(800));
             ctx.globalAlpha = Math.min(1, s);
             UI.drawIcon(ctx, wxIcon(c.condition, night ? 0 : 12), w - 96, 100, 96 * Math.max(0.2, s), ICON_COLOR[c.condition]);
@@ -165,7 +178,7 @@
                 ctx.fillStyle = FG;
                 ctx.fill();
                 font(ctx, 14, true);
-                const t = wxTemp(e.temp) + "°";
+                const t = this.temp(e.temp) + "°";
                 ctx.fillText(t, x - UI.measureText(t, { fontSize: 14, fontFamily: UI.theme.fontFamilyStrong }) / 2, y - 14 < 128 ? y + 17 : y - 14);
                 ctx.globalAlpha = 1;
             });
@@ -193,7 +206,7 @@
                 UI.drawIcon(ctx, wxIcon(d.cond, 12), 112, y, 24, ICON_COLOR[d.cond]);
                 font(ctx, 14);
                 ctx.fillStyle = DIM;
-                right(ctx, wxTemp(d.lo) + "°", bx - 12, y + 0.5, 14);
+                right(ctx, this.temp(d.lo) + "°", bx - 12, y + 0.5, 14);
                 // Range
                 ctx.fillStyle = "rgba(255,255,255,0.16)";
                 ctx.fillRect(bx, y - 3, bw, 6, 3);
@@ -216,7 +229,7 @@
                 }
                 font(ctx, 14, true);
                 ctx.fillStyle = FG;
-                ctx.fillText(wxTemp(d.hi) + "°", bx + bw + 16, y + 0.5);
+                ctx.fillText(this.temp(d.hi) + "°", bx + bw + 16, y + 0.5);
                 ctx.globalAlpha = 1;
             });
         }
@@ -224,9 +237,8 @@
 
     /* Wind: a compass whose needle swings to the direction */
     class Wind extends Panel {
-        setModel(m) {
-            this.from = this._m ? this._m.dir : m.dir - 120;
-            super.setModel(m);
+        cityChanged(c, old) {
+            this.from = old ? old.dir : c.dir - 120;
         }
         _body(ctx, w, h, c) {
             this._title(ctx, "ion-ios-flag", "Wind");
@@ -297,7 +309,7 @@
     class Sun extends Panel {
         _body(ctx, w, h, c) {
             this._title(ctx, "ion-ios-sunny", "Sunrise and sunset");
-            const hour = this.hour == null ? c.hour : this.hour;
+            const hour = this.hourOf(c);
             const x0 = 36, x1 = w - 36, base = 168, rad = (x1 - x0) / 2, hgt = 84;
             const cx = (x0 + x1) / 2;
             const k = c.set - c.rise;
@@ -402,7 +414,7 @@
             const dew = Math.round(c.temp - (100 - c.humidity) / 5);
             font(ctx, 12);
             ctx.fillStyle = DIM;
-            ctx.fillText("Dew point " + wxTemp(dew) + "°", 26, 104);
+            ctx.fillText("Dew point " + this.temp(dew) + "°", 26, 104);
             ctx.fillText(c.pressure + " hPa   -   " + c.vis + " km", 26, 128);
             // The drop, filled to the level
             const dx = w - 38, dy = 88, dr = 15;
@@ -438,8 +450,12 @@
             this.style.width = "100%";
             this.style.height = 64;
             this.style.flexShrink = 0;
-            this.city = null;
         }
+        /* city, selected, unit. Event: pick ({ city }) */
+        static get props() {
+            return { city: { type: Object, default: null }, selected: { type: Boolean }, unit: { type: String, default: "C" } };
+        }
+        temp(v) { return wxTemp(v, this.unit); }
         onPress() { this.emit("pick", { city: this.city }); }
         paint(ctx, w, h) {
             const c = this.city, t = UI.theme;
@@ -458,7 +474,7 @@
             ctx.fillText(WX_LABELS[c.condition] + "  -  " + c.region, 58, h / 2 + 11);
             font(ctx, 22, true);
             ctx.fillStyle = t.foreground;
-            right(ctx, wxTemp(c.temp) + "°", w - 14, h / 2 + 0.5, 22, true);
+            right(ctx, this.temp(c.temp) + "°", w - 14, h / 2 + 0.5, 22, true);
         }
     }
 
