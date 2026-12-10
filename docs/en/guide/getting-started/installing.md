@@ -2,14 +2,16 @@
 description: Get and install nidium
 ---
 
->Important: Please note that we are actively working on nidium and some key features are still a work in progress:
->* Microsoft Windows support
->* Mobile support
->* App distribution  
->For these reasons, nidium is **not ready** for production apps yet
+# Installing
+
+nidium currently builds and runs natively on **macOS (Apple Silicon)** and **Windows 10 / 11 (x64)** — both the headless server (`nidium-server`) and the full graphical frontend (`nidium`) with 2D/WebGL 2 graphics, audio/DSP, and hardware-accelerated video.
+
+> **Status**: Linux CMake rules are written but not yet fully tested since the SpiderMonkey 153 / Skia m159 / SDL3 update. Mobile targets (Android/iOS) are not currently supported.
 
 ## Getting nidium
 
-There are no binaries to download anymore: build nidium from its sources, as the [README](https://github.com/nidium/Nidium#building-nidium) of the repository explains.
+Prebuilt binaries are not currently distributed: build nidium from source using CMake and Ninja.
+
+See [Building from the sources](../misc/building.md) (or the root `README.md`) for full macOS, Windows, and Linux setup instructions.
 
 `nidium.com` doesn't belong to the project anymore: don't download anything from it.

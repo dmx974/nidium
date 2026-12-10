@@ -153,11 +153,13 @@ const conv = dsp.createNode("convolver", 2, 2);
 conv.setImpulse([left, right]);                         // Float32Arrays, or one for every channel
 ```
 
-Uniformly partitioned, with partitions of one block: no latency added. The partitions are computed when
-`setImpulse()` is called (on the main thread), the audio thread takes them at its next block: the tail of what
-was already heard goes on through the new impulse, and the output of the old one fades into the new one over that
-block. An impulse can be changed at every block (a filter moved by a knob) without a click. A 3 s stereo impulse
-costs about 2 % of a core at 512 samples; the cost grows as the blocks get smaller.
+Two-level non-uniform partitioned overlap-save convolution, with zero latency added: the head uses partitions of one
+block (for immediate output) and impulses longer than two tail periods split the rest into larger partitions whose FFT
+work is spread evenly across the blocks of each period (5 to 11 times faster than uniform partitioning on a 3 s
+impulse). The partitions are computed when `setImpulse()` is called (on the main thread), and the audio thread swaps
+them in at its next block: the tail of what was already heard goes on through the new impulse, and the output of the
+old one fades into the new one over that block. An impulse can be changed at every block (a filter moved by a knob)
+without a click.
 
 ### Analyser
 
