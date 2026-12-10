@@ -43,7 +43,7 @@ By the way, it uses SpiderMonkey as its JavaScript engine, and we believe that M
 nidium is still a **work in progress** and several key features are missing:
 
 * App distribution (create actual app out of nidium)
-* Microsoft Windows support (the server and the frontend work, without audio yet: see [Windows](#windows) below)
+* Microsoft Windows support (the server and the frontend work, audio and video included: see [Windows](#windows) below)
 * Good documentation
 
 ## Layout engine
@@ -111,9 +111,9 @@ $ apt-get install git cmake ninja-build clang make patch curl python3 pkg-config
 ### Windows
 
 `nidium-server` and the frontend `nidium.exe` build and run natively on Windows 10/11 x64 (clang-cl, CMake + Ninja,
-no WSL): 117 of the 121 server tests pass, 183 of the 189 frontend tests (without audio), and all the C++ tests
-(`network-unittests`, `libnidiumcore-unittests`). The frontend draws with OpenGL, as on Linux; audio and video
-(PortAudio, FFmpeg) aren't ported yet.
+no WSL): the server tests pass but the 4 that need symbolic links or `setOwner()`, the frontend ones but the same 4 and
+those that fail on macOS too, and all the C++ tests (`network-unittests`, `libnidiumcore-unittests`). The frontend
+draws with OpenGL, as on Linux; audio goes through PortAudio (WASAPI) and FFmpeg decodes on the CPU.
 
 **Tools.** Visual Studio 2022 or its Build Tools with *Desktop development with C++* (MSVC headers and libraries, Windows
 SDK), CMake 3.25+, Ninja, Python 3, Rust (rustup, MSVC target) and `cargo install cbindgen`. The rest needs no
@@ -126,7 +126,8 @@ administrator rights, in `%USERPROFILE%\nidium-tools` (or `%NIDIUM_TOOLS%`):
   gives the same files, then create `msys2\tmp`, `msys2\dev\shm` and `msys2\dev\mqueue`. If `fork()` fails in its bash
   ("Loaded to different address"), rebase its DLLs once: in `msys2`, list `usr\bin\*.dll` (all but `msys-2.0.dll`)
   in a file and run `usr\bin\rebase.exe -s -b 0x2000000000 -T <file>`
-- `make`: a GNU make named `mozmake.exe` (the `mingw32-make.exe` of Strawberry Perl, with its two DLLs)
+- `make`: a GNU make named `mozmake.exe` (the `mingw32-make.exe` of Strawberry Perl, with its two DLLs), and the
+  `make.exe` of the msys2 `make` package in `mozilla-build\msys2\usr\bin` (FFmpeg needs it)
 - `strawberry-perl` (the portable zip: only `perl\bin` goes in the `PATH`) and `nasm`: OpenSSL
 
 **Build and run**, in `cmd.exe`: `devenv.cmd` sets the environment (Visual Studio x64, then the tools above), the
@@ -141,10 +142,10 @@ bin\nidium-server.exe script.js
 bin\nidium-server.exe -i
 ```
 
-The frontend (the `release` preset, without audio until PortAudio and FFmpeg are ported):
+The frontend (the `release` preset):
 
 ```bat
-cmake --preset release -DNIDIUM_AUDIO=OFF
+cmake --preset release
 cmake --build --preset release
 bin\nidium.exe
 bin\nidium.exe path\to\app.nml

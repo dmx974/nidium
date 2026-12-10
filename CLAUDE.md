@@ -18,7 +18,7 @@ Skia m159. Intel macs and Linux were **not** tested since: the Linux parts of th
 with GN) were written without being run.
 Android isn't supported anymore: SpiderMonkey 153 wasn't ported to it, and its sources were removed (git has them, before
 December 2026). The old Windows code of libapenetwork, which never built, was removed too; in December 2026 the server
-and the frontend (OpenGL, no audio yet) were ported to Windows (see the Windows section).
+and the frontend (OpenGL, with audio and video) were ported to Windows (see the Windows section).
 
 ## Build
 
@@ -537,12 +537,14 @@ The certificate of the tests server is self-signed, so its tests use this option
 ## Windows
 
 Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers and libraries of Visual Studio 2022
-(Build Tools). The `server` preset builds, and `release` with `-DNIDIUM_AUDIO=OFF` (the frontend, on OpenGL; PortAudio
-and FFmpeg aren't ported yet). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
+(Build Tools). The `server` and `release` presets build (the frontend draws with OpenGL; audio through PortAudio on
+WASAPI, FFmpeg decoding on the CPU: no D3D11VA, no AV1). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
 - Results: 117 of the 121 server tests (the symbolic link ones, and `process.setOwner()`), all the C++ tests, and 183 of
-  the 189 frontend tests without audio (the same 4, and `Canvas.fillRect`/`Canvas.left` as on macOS).
+  the frontend tests (the same 4, `Canvas.fillRect`/`Canvas.left` and the 2 `SourceNode open in*` as on macOS).
+- FFmpeg's configure and make need GNU make: the `make.exe` of msys2 in MozillaBuild's `msys2\usr\bin` (`mozmake`
+  doesn't work for it).
 - The shell steps of `nidium_dependency()` run in the bash of MozillaBuild (`NIDIUM_SHELL`). Give it MSYS paths
   (`cygpath -u`) where a tool reads `C:` as a host (tar). Dependencies are built with `/MD` and produce `.lib` files
   (`lib_prefix`/`lib_suffix` in `cmake/Dependencies.cmake`).
