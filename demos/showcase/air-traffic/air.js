@@ -185,6 +185,17 @@ function drawAir3(now, dt) {
         SI.add(foot[0], foot[1], foot[2], 0.0022, top[1] - foot[1], 0.0022, c[0], c[1], c[2], 1, 0.5);
         HI.add(top[0], top[1], top[2], hot.has(a.id) ? 0.016 : 0.009, hot.has(a.id) ? 0.016 : 0.009, hot.has(a.id) ? 0.016 : 0.009, c[0], c[1], c[2], 1, 1.2);
     }
+    /* the conflicts : a link between the two aircraft, a warning cone from the ground to their closest point, a ring on the terrain */
+    let nc = 0;
+    for (const c of conflicts.values()) {
+        if (++nc > 8 || c.a.parked || c.a.landed || c.b.parked || c.b.landed) continue;
+        const fa = G3W(c.a.x, c.a.y), fb = G3W(c.b.x, c.b.y), ta = [fa[0], fa[1] + c.a.alt * VS + 0.004, fa[2]], tb = [fb[0], fb[1] + c.b.alt * VS + 0.004, fb[2]];
+        const mid = [(ta[0] + tb[0]) / 2, (ta[1] + tb[1]) / 2, (ta[2] + tb[2]) / 2], gy = (fa[1] + fb[1]) / 2, pl = 0.5 + 0.5 * Math.sin(now * 8 + c.a.id), rad = 0.09 + 0.02 * pl;
+        L.line(ta, tb, [1, 0.25, 0.25, 0.5 + 0.5 * pl]);
+        const base = (q) => [mid[0] + Math.cos(q) * rad, mid[1], mid[2] + Math.sin(q) * rad], apex = [mid[0], gy, mid[2]], fill = [1, 0.2, 0.2, 0.18 + 0.2 * pl];
+        for (let q = 0; q < 16; q++) { const q0 = q / 16 * 6.2832, q1 = (q + 1) / 16 * 6.2832; T.tri(apex, base(q0), base(q1), [1, 0.2, 0.2, 0], fill, fill); L.line(base(q0), base(q1), [1, 0.3, 0.25, 0.8]); if (q % 2 == 0) L.line(apex, base(q0), [1, 0.25, 0.2, 0.1], [1, 0.3, 0.25, 0.9]); }
+        for (let q = 0; q < 24; q++) { const q0 = q / 24 * 6.2832, q1 = (q + 1) / 24 * 6.2832, rr = 0.03 + 0.03 * ((now * 1.2 + c.a.id * 0.3) % 1); L.line([mid[0] + Math.cos(q0) * rr, gy + 0.003, mid[2] + Math.sin(q0) * rr], [mid[0] + Math.cos(q1) * rr, gy + 0.003, mid[2] + Math.sin(q1) * rr], [1, 0.25, 0.2, 0.7]); }
+    }
     v.shadow([["box", SI], ["sphere", HI]]);
     v.lit(tmesh);
     v.instances("box", SI); v.instances("sphere", HI);

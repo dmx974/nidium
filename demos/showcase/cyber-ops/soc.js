@@ -212,6 +212,28 @@ function drawGlobe(now, dt) {
     const ph = (now * 0.7) % 1;
     L.line(hq, [hq[0] * 1.35, hq[1] * 1.35, hq[2] * 1.35], [1, 0.7, 0.2, 0.9], [1, 0.7, 0.2, 0]);
     { const t1 = norm3([-hq[2], 0, hq[0]]), t2 = [hq[1] * t1[2] - hq[2] * t1[1], hq[2] * t1[0] - hq[0] * t1[2], hq[0] * t1[1] - hq[1] * t1[0]]; for (let q = 0; q < 32; q++) { const th = q / 32 * 6.2832, rr = 0.02 + ph * 0.12, pt = norm3([hq[0] + (t1[0] * Math.cos(th) + t2[0] * Math.sin(th)) * rr, hq[1] + (t1[1] * Math.cos(th) + t2[1] * Math.sin(th)) * rr, hq[2] + (t1[2] * Math.cos(th) + t2[2] * Math.sin(th)) * rr]); if (vis(pt)) Pn.point([pt[0] * 1.004, pt[1] * 1.004, pt[2] * 1.004], [1, 0.7, 0.2, 1 - ph], 3.5); } }
+    /* the breach in 3D : a steady path from each source to the HQ, pulses running along it, and shock rings that grow with the kill chain */
+    if (breach) {
+        const stage = STEP.filter((q) => st.phase >= q).length, pulse = 0.55 + 0.4 * Math.sin(now * 9);
+        for (let k = 1; k <= 3; k++) {
+            const A = sph(CITIES[k][1], CITIES[k][2]), B = hq, ang = Math.acos(clamp(A[0] * B[0] + A[1] * B[1] + A[2] * B[2], -1, 1)), h = 0.1 + 0.3 * ang / Math.PI;
+            const pts = [];
+            for (let q = 0; q <= 40; q++) { const u = q / 40, p = slerp(A, B, u), r = 1.005 + h * Math.sin(u * Math.PI); pts.push([p[0] * r, p[1] * r, p[2] * r]); }
+            for (let q = 1; q <= 40; q++) {
+                if (vis(pts[q]) && vis(pts[q - 1])) {
+                    L.line(pts[q - 1], pts[q], [1, 0.2, 0.2, pulse]);
+                    const o = 1.0035; L.line([pts[q - 1][0] * o, pts[q - 1][1] * o, pts[q - 1][2] * o], [pts[q][0] * o, pts[q][1] * o, pts[q][2] * o], [1, 0.45, 0.2, pulse * 0.6]);
+                }
+            }
+            for (let j = 0; j < 3; j++) { const u = ((now * (0.35 + 0.1 * stage) + j / 3 + k * 0.17) % 1), i = Math.min(39, Math.floor(u * 40)), f = u * 40 - i, p0 = pts[i], p1 = pts[i + 1], p = [p0[0] + (p1[0] - p0[0]) * f, p0[1] + (p1[1] - p0[1]) * f, p0[2] + (p1[2] - p0[2]) * f]; if (vis(p)) { Pn.point(p, [1, 0.3, 0.2, 0.9], 14); Pn.point(p, [1, 1, 1, 1], 5); } }
+        }
+        const t1 = norm3([-hq[2], 0, hq[0]]), t2 = [hq[1] * t1[2] - hq[2] * t1[1], hq[2] * t1[0] - hq[0] * t1[2], hq[0] * t1[1] - hq[1] * t1[0]];
+        for (let k = 0; k < 3; k++) {
+            const ph2 = (now * 0.6 + k / 3) % 1, rr = 0.03 + ph2 * (0.22 + 0.05 * stage);
+            for (let q = 0; q < 48; q++) { const th = q / 48 * 6.2832, pt = norm3([hq[0] + (t1[0] * Math.cos(th) + t2[0] * Math.sin(th)) * rr, hq[1] + (t1[1] * Math.cos(th) + t2[1] * Math.sin(th)) * rr, hq[2] + (t1[2] * Math.cos(th) + t2[2] * Math.sin(th)) * rr]); if (vis(pt)) Pn.point([pt[0] * 1.004, pt[1] * 1.004, pt[2] * 1.004], [1, 0.25, 0.2, 1 - ph2], 4); }
+        }
+        const bl = 1.3 + 0.12 * stage; L.line(hq, [hq[0] * bl, hq[1] * bl, hq[2] * bl], [1, 0.2, 0.2, 1], [1, 0.2, 0.2, 0]);
+    }
     v.draw(L, "lines", true); v.draw(Pn, "points", true);
     v.end();
     /* the labels */

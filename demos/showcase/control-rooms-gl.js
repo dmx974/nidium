@@ -209,7 +209,7 @@ function mesh(kind) {
             idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
         }
     } else {
-        const A = kind === "planet" ? 48 : 16, B = kind === "planet" ? 32 : 12;
+        const A = kind === "planet" ? 96 : 16, B = kind === "planet" ? 64 : 12;
         for (let j = 0; j <= B; j++) for (let i = 0; i <= A; i++) {
             const th = j / B * Math.PI, ph = i / A * 6.2832, x = Math.sin(th) * Math.cos(ph), y = Math.cos(th), z = Math.sin(th) * Math.sin(ph);
             v.push(x, y, z, x, y, z);
