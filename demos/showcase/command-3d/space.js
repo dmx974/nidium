@@ -81,7 +81,11 @@ void main() {
     float core = exp(-v_edge * v_edge * 5.0);
     // a_col.a < 0: a dashed line that moves
     float a = v_col.a;
-    if (a < 0.0) a = -a * step(0.5, fract(v_t - u_time * 0.25));
+    if (a < 0.0) {
+        // Soft ends: a step would be cut along the pixels, which multisampling doesn't smooth inside a triangle
+        float q = fract(v_t - u_time * 0.25);
+        a = -a * smoothstep(0.47, 0.53, q) * (1.0 - smoothstep(0.94, 1.0, q));
+    }
     gl_FragColor = vec4(v_col.rgb * a * core * u_gain, 1.0);
 }
 `;

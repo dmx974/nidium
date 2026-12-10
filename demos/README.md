@@ -159,13 +159,15 @@ full window, resizable.
   `bin\nidium.exe demos\showcase\command-3d\index.nml`
 - [market-3d](showcase/market-3d/README.md) (Meridian Exchange): a 3D trading floor: the order book as a landscape, glass candles, a sphere of 1024 tickers, news as flying glass cards. Shares code with command-3d.
   `bin\nidium.exe demos\showcase\market-3d\index.nml`
+- [orbit-3d](showcase/orbit-3d/README.md) (Kessler Watch): an orbital debris room: 23 000 objects on their orbits around a hologram of the Earth, propagated by the vertex shader, screened for close approaches, with breakups whose clouds spread at up to 3600 times the real rate. Shares code with command-3d.
+  `bin\nidium.exe demos\showcase\orbit-3d\index.nml`
 - [extrude](showcase/extrude/README.md) (Extrude): Path2D to 3D: a logo whose nodes you drag, SVG files in relief and a word you type, extruded in chrome, glass or gold.
   `bin\nidium.exe demos\showcase\extrude\index.nml`
 - [webgl2-bench](showcase/webgl2-bench/README.md) (WebGL 2 bench): a million instanced cubes, a terrain of 10 M triangles and deferred shading with 1000 lights, with the GPU time of each frame.
   `bin\nidium.exe demos\showcase\webgl2-bench\index.nml`
 - [city](showcase/city/README.md) (Neon Bay): a city at night, wet and lit by its neon signs, with traffic and a car to drive. Assets: `node tools\fetch-assets.js` (plain look without them).
   `bin\nidium.exe demos\showcase\city\index.nml`
-- [photoreal](showcase/photoreal/README.md) (Photoreal): five scenes on a glTF PBR renderer with image based lighting: a showroom, photogrammetry scans, a rainy night street, a forest at dawn, an artist's studio. Assets: `node tools\fetch-assets.js`.
+- [photoreal](showcase/photoreal/README.md) (Photoreal): six scenes on a glTF PBR renderer with image based lighting: a showroom, photogrammetry scans, a rainy night street, a forest at dawn, an artist's studio, a gothic cathedral (rose window light, 250 clustered candles). Assets: `node tools\fetch-assets.js`.
   `bin\nidium.exe demos\showcase\photoreal\showroom\index.nml` (also `scan`, `night-city`, `forest`, `atelier`)
 - [paper-city](showcase/paper-city/README.md) (Paper City): a 45 second film in WebGL 2: a pop-up book unfolds into a city of 15 658 paper pieces, lives a day and closes. Scrubbable timeline.
   `bin\nidium.exe demos\showcase\paper-city\index.nml`

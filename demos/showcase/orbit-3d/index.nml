@@ -1,0 +1,24 @@
+<application>
+    <meta>
+        <title>KESSLER WATCH</title>
+        <viewport>1600x900</viewport>
+        <identifier>com.nidium.showcase.orbit3d</identifier>
+        <resizable>true</resizable>
+        <access>../command-3d</access>
+        <access>../photoreal/assets</access>
+    </meta>
+    <assets>
+        <script src="../command-3d/bus.js"></script>
+        <script src="../command-3d/gl.js"></script>
+        <script src="../command-3d/geo.js"></script>
+        <script src="../command-3d/space.js"></script>
+        <script src="../command-3d/post.js"></script>
+        <script src="../command-3d/rig.js"></script>
+        <script src="../command-3d/hud.js"></script>
+        <script src="catalog.js"></script>
+        <script src="field.js"></script>
+        <script src="watch.js"></script>
+        <script src="main.js"></script>
+    </assets>
+    <layout></layout>
+</application>

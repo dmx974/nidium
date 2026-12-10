@@ -16,6 +16,13 @@ const gl = canvas.getContext("webgl2", { antialias: true });   // null where Web
   with the rest of the window at each frame. `blitFramebuffer()` into the canvas works as in a browser with it too:
   from a framebuffer with any samples (resolved), scaled, flipped or into a part of the canvas.
 - Leave the viewport alone: the default is right. `gl.viewport()` takes CSS pixels, not device pixels.
+- With multisampling, a varying is interpolated at the center of the pixel, also when the triangle covers some samples
+  of the pixel but not its center: the value is then extrapolated outside the triangle. On a thin triangle (a ribbon,
+  a line made of quads) it can be far from what the vertices give: a negative number under a `sqrt()` or a `pow()`, a
+  division by almost zero. An 8-bit target clamps the result; a float one keeps the infinity or the NaN, and a bloom
+  spreads it as black or white squares. Declare the varyings `centroid` (`centroid out` in the vertex shader,
+  `centroid in` in the fragment one, WebGL 2): they are interpolated inside the triangle. Helios Command
+  (`demos/showcase/command-3d`, 4 samples on an RGBA16F target) had 311 such pixels per frame without it, none with.
 - `getSupportedExtensions()` lists what the driver allows, among: `ANGLE_instanced_arrays`, `OES_vertex_array_object`,
   `WEBGL_draw_buffers`, `OES_texture_float`/`half_float` (and `_linear`), `EXT_color_buffer_float`,
   `EXT_disjoint_timer_query_webgl2`, `EXT_texture_filter_anisotropic`, `WEBGL_compressed_texture_s3tc`,
