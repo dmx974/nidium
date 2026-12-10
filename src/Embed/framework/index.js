@@ -34,6 +34,7 @@ load("embed://framework/elements/section.js");
 
 load("embed://framework/elements/radio.js");
 load("embed://framework/elements/checkbox.js");
+load("embed://framework/elements/windowbar.js");
 
 
 /*

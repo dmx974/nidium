@@ -94,6 +94,11 @@ public:
     {
         return m_Meta.customTitleBar;
     }
+    /* <radius>10</radius> : rounded corners of the window, -1 if not given */
+    int getMetaCornerRadius() const
+    {
+        return m_Meta.cornerRadius;
+    }
     /* <backdrop>acrylic</backdrop> (or "mica") : what is behind the transparent pixels */
     const char *getMetaBackdrop() const
     {
@@ -148,6 +153,7 @@ private:
         bool loaded;
         bool resizable;
         bool customTitleBar;
+        int cornerRadius;
         char backdrop[16];
         struct
         {

@@ -4,14 +4,13 @@
         <viewport>960x600</viewport>
         <identifier>com.nidium.titlebar</identifier>
         <resizable>true</resizable>
-        <!-- The application draws the title bar, over the blurred desktop -->
+        <!-- No title bar of the system : the <windowbar> of the layout -->
         <titlebar>custom</titlebar>
+        <!-- What the translucent pixels show : acrylic, mica, blur, transparent or none -->
         <backdrop>acrylic</backdrop>
+        <!-- Rounded corners of the window -->
+        <radius>10</radius>
     </meta>
-
-    <assets>
-        <script src="titlebar.js"></script>
-    </assets>
 
     <nss>
         app: {
@@ -19,29 +18,33 @@
             backgroundColor: "rgba(14, 16, 26, 0.62)"
         },
 
+        bar: {
+            backgroundColor: "rgba(255, 255, 255, 0.04)"
+        },
+
         content: {
             flexGrow: 1,
             flexDirection: "row",
-            paddingLeft: 28, paddingRight: 28, paddingTop: 28, paddingBottom: 28,
+            paddingLeft: 24, paddingRight: 24, paddingTop: 20, paddingBottom: 24,
             gap: 20
         },
 
         side: {
-            width: 220,
+            width: 200,
             flexShrink: 0,
             flexDirection: "column",
-            gap: 6,
-            paddingLeft: 14, paddingRight: 14, paddingTop: 14, paddingBottom: 14,
-            radius: 14,
+            gap: 4,
+            paddingLeft: 10, paddingRight: 10, paddingTop: 10, paddingBottom: 10,
+            radius: 12,
             backgroundColor: "rgba(255, 255, 255, 0.05)"
         },
 
         item: {
-            height: 36,
-            lineHeight: 36,
+            height: 32,
+            lineHeight: 32,
             paddingLeft: 12,
-            fontSize: 14,
-            radius: 9,
+            fontSize: 13,
+            radius: 8,
             color: "rgba(255, 255, 255, 0.75)"
         },
 
@@ -53,61 +56,66 @@
         main: {
             flexGrow: 1,
             flexDirection: "column",
-            gap: 20
+            gap: 14
         },
 
         heading: {
-            height: 52,
-            lineHeight: 52,
-            fontSize: 38,
+            height: 44,
+            lineHeight: 44,
+            fontSize: 30,
             color: "#ffffff"
         },
 
         sub: {
-            height: 24,
-            lineHeight: 24,
-            fontSize: 15,
-            color: "rgba(255, 255, 255, 0.55)"
-        },
-
-        cards: {
-            flexDirection: "row",
-            gap: 16,
-            marginTop: 12
-        },
-
-        card: {
-            flexGrow: 1,
-            height: 150,
-            paddingLeft: 18, paddingRight: 18, paddingTop: 18, paddingBottom: 18,
-            radius: 16,
-            flexDirection: "column",
-            backgroundColor: "rgba(255, 255, 255, 0.07)",
-            borderWidth: 1,
-            borderColor: "rgba(255, 255, 255, 0.10)"
-        },
-
-        value: {
-            height: 50,
-            lineHeight: 50,
-            fontSize: 36,
-            color: "#ffffff"
-        },
-
-        label: {
             height: 22,
             lineHeight: 22,
             fontSize: 13,
+            color: "rgba(255, 255, 255, 0.55)",
+            marginBottom: 8
+        },
+
+        row: {
+            flexDirection: "row",
+            alignItems: "center",
+            height: 34,
+            gap: 8
+        },
+
+        label: {
+            width: 110,
+            height: 34,
+            lineHeight: 34,
+            fontSize: 13,
             color: "rgba(255, 255, 255, 0.55)"
+        },
+
+        chip: {
+            width: 92,
+            height: 28,
+            lineHeight: 28,
+            textAlign: "center",
+            fontSize: 12,
+            radius: 14,
+            cursor: "pointer",
+            color: "rgba(255, 255, 255, 0.85)",
+            backgroundColor: "rgba(255, 255, 255, 0.07)"
+        },
+
+        size: {
+            marginTop: 10,
+            height: 22,
+            lineHeight: 22,
+            fontSize: 12,
+            color: "rgba(255, 255, 255, 0.4)"
         }
     </nss>
 
     <layout>
         <view id="app" class="app">
-            <windowbar id="bar" title="nidium" />
+            <windowbar id="bar" class="bar" />
             <section class="content">
                 <section class="side">
-                    <span class="item current">Overview</span>
+                    <span class="item current">Window</span>
                     <span class="item">Canvas</span>
                     <span class="item">WebGL</span>
                     <span class="item">Audio</span>
@@ -115,31 +123,92 @@
                 </section>
                 <section class="main">
                     <span class="heading">Custom title bar</span>
-                    <span class="sub">Drawn by the application, with the frame, the snap and the shadow of Windows.</span>
-                    <section class="cards">
-                        <section class="card">
-                            <span id="fps" class="value">Acrylic</span>
-                            <span class="label">backdrop of the window</span>
-                        </section>
-                        <section class="card">
-                            <span id="size" class="value">960×600</span>
-                            <span class="label">size of the window</span>
-                        </section>
-                        <section class="card">
-                            <span class="value">Skia</span>
-                            <span class="label">on OpenGL, RTX 4090</span>
-                        </section>
+                    <span class="sub">Everything below is an option of the meta, of the NSS, or of window in JS.</span>
+
+                    <section class="row">
+                        <span class="label">Backdrop</span>
+                        <span id="backdrop-acrylic" class="chip">acrylic</span>
+                        <span id="backdrop-blur" class="chip">blur</span>
+                        <span id="backdrop-transparent" class="chip">transparent</span>
+                        <span id="backdrop-none" class="chip">none</span>
                     </section>
+                    <section class="row">
+                        <span class="label">Background</span>
+                        <span id="bg-0.35" class="chip">35 %</span>
+                        <span id="bg-0.62" class="chip">62 %</span>
+                        <span id="bg-0.85" class="chip">85 %</span>
+                        <span id="bg-1" class="chip">opaque</span>
+                    </section>
+                    <section class="row">
+                        <span class="label">Title bar</span>
+                        <span id="barbg-translucent" class="chip">translucent</span>
+                        <span id="barbg-opaque" class="chip">opaque</span>
+                        <span id="barbg-none" class="chip">none</span>
+                    </section>
+                    <section class="row">
+                        <span class="label">Corners</span>
+                        <span id="radius-0" class="chip">0</span>
+                        <span id="radius-6" class="chip">6</span>
+                        <span id="radius-10" class="chip">10</span>
+                        <span id="radius-16" class="chip">16</span>
+                    </section>
+                    <section class="row">
+                        <span class="label">Buttons</span>
+                        <span id="buttons-left" class="chip">left</span>
+                        <span id="buttons-right" class="chip">right</span>
+                    </section>
+
+                    <span id="size" class="size">960×600</span>
                 </section>
             </section>
         </view>
     </layout>
 
     <script>
+        const app = document.getElementById("app");
+        const bar = document.getElementById("bar");
         const size = document.getElementById("size");
 
-        document.getElementById("bar").on("windowsize", (e) => {
+        bar.on("windowsize", (e) => {
             size.textContent = e.width + "×" + e.height;
         });
+
+        /* A row of chips : one is selected, a click applies its value */
+        function options(prefix, values, current, apply) {
+            const select = (value) => {
+                for (const v of values) {
+                    document.getElementById(prefix + "-" + v).style.backgroundColor =
+                        v == value ? "rgba(124, 92, 255, 0.55)" : "rgba(255, 255, 255, 0.07)";
+                }
+            };
+
+            for (const v of values) {
+                document.getElementById(prefix + "-" + v).on("click", () => {
+                    apply(v);
+                    select(v);
+                });
+            }
+            select(current);
+        }
+
+        options("backdrop", ["acrylic", "blur", "transparent", "none"], window.backdrop,
+            (v) => { window.backdrop = v; });
+
+        options("bg", ["0.35", "0.62", "0.85", "1"], "0.62",
+            (v) => { app.style.backgroundColor = "rgba(14, 16, 26, " + v + ")"; });
+
+        const barColors = {
+            translucent: "rgba(255, 255, 255, 0.04)",
+            opaque: "rgb(22, 24, 34)",
+            none: ""
+        };
+        options("barbg", ["translucent", "opaque", "none"], "translucent",
+            (v) => { bar.style.backgroundColor = barColors[v]; bar.requestPaint(); });
+
+        options("radius", ["0", "6", "10", "16"], String(window.cornerRadius),
+            (v) => { window.cornerRadius = parseInt(v); });
+
+        options("buttons", ["left", "right"], bar.style.buttons,
+            (v) => { bar.style.buttons = v; bar.requestPaint(); });
     </script>
 </application>

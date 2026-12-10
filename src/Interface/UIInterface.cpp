@@ -68,8 +68,16 @@ void UIInterface::setGLContextAttribute()
     SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);
     SDL_GL_SetAttribute(SDL_GL_BUFFER_SIZE, 32);
-    /* The transparent pixels show what is behind the window */
+    /*
+        The transparent pixels show what is behind the window. Windows can
+        make a window transparent at any time (window.backdrop) : it always
+        has an alpha channel there.
+    */
+#ifdef _WIN32
+    SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
+#else
     SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, m_Transparent ? 8 : 0);
+#endif
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
 
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);

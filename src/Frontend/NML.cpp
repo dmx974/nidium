@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <string>
 
 #include "Binding/JSUtils.h"
 
@@ -53,6 +54,7 @@ NML::NML(ape_global *net)
     m_Meta.resizable   = false;
 
     memset(&m_Meta, 0, sizeof(m_Meta));
+    m_Meta.cornerRadius = -1;
 }
 
 void NML::setNJS(NidiumJS *js)
@@ -599,6 +601,9 @@ NML::nidium_xml_ret_t NML::loadMeta(rapidxml::xml_node<> &node)
             */
             m_Meta.customTitleBar = child->value_size() == 6
                 && strncasecmp(child->value(), "custom", 6) == 0;
+        } else if (MetaTagIs(child, "radius")) {
+            /* <radius>10</radius> : the corners of the window are rounded */
+            m_Meta.cornerRadius = atoi(std::string(child->value(), child->value_size()).c_str());
         } else if (MetaTagIs(child, "backdrop")) {
             /*
                 <backdrop>acrylic</backdrop> or "mica" : the transparent pixels

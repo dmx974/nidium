@@ -29,6 +29,7 @@
 #include "Core/Utils.h"
 #include "System.h"
 #include "Frontend/NML.h"
+#include "Frontend/Context.h"
 
 namespace Nidium {
 namespace Interface {
@@ -132,7 +133,7 @@ void UIWindowsInterface::showWindow()
     }
 }
 
-// {{{ Title bar and backdrop
+// {{{ Title bar, backdrop and corners
 /* The frame on a side of a resizable window, at the DPI of the window */
 static int FrameThickness(HWND hwnd, bool vertical)
 {
@@ -143,113 +144,145 @@ static int FrameThickness(HWND hwnd, bool vertical)
 }
 
 /*
-    Called before the window procedure of SDL. The client area covers the
-    title bar of the system (WM_NCCALCSIZE), the frame on the other sides is
-    kept, and so are the behaviors of a window with a caption (snap, shadow,
-    animations, menu of the system). WM_NCHITTEST tells which part of the
-    client area drags the window (HTCAPTION) or resizes it from the top.
+    Called before the window procedure of SDL, for every window of nidium.
+
+    With a custom title bar, the client area is the whole window
+    (WM_NCCALCSIZE) : no frame, no line of the system on the top, a backdrop
+    exactly under the window. The style of the window is still the one of a
+    window with a caption (snap, animations, menu of the system).
+    WM_NCHITTEST gives the edges that resize the window and the part of the
+    title bar that drags it.
 */
-static LRESULT CALLBACK TitleBarProc(HWND hwnd,
-                                     UINT msg,
-                                     WPARAM wParam,
-                                     LPARAM lParam,
-                                     UINT_PTR id,
-                                     DWORD_PTR data)
+static LRESULT CALLBACK WindowProc(HWND hwnd,
+                                   UINT msg,
+                                   WPARAM wParam,
+                                   LPARAM lParam,
+                                   UINT_PTR id,
+                                   DWORD_PTR data)
 {
     UIWindowsInterface *ui = reinterpret_cast<UIWindowsInterface *>(data);
 
     switch (msg) {
         case WM_NCCALCSIZE:
-            if (wParam == TRUE) {
-                NCCALCSIZE_PARAMS *params
-                    = reinterpret_cast<NCCALCSIZE_PARAMS *>(lParam);
-                LONG top = params->rgrc[0].top;
-
-                /* The frame of the system, then the top is given back */
-                LRESULT ret = DefSubclassProc(hwnd, msg, wParam, lParam);
-                if (ret != 0) {
-                    return ret;
-                }
-                params->rgrc[0].top = top;
-
-                /* Maximized, the frame is out of the screen */
+            if (wParam == TRUE && ui->hasCustomTitleBar()) {
+                /* Maximized, the window is bigger than the screen by its frame */
                 if (IsZoomed(hwnd)) {
-                    params->rgrc[0].top += FrameThickness(hwnd, true);
+                    NCCALCSIZE_PARAMS *params
+                        = reinterpret_cast<NCCALCSIZE_PARAMS *>(lParam);
+                    int fx = FrameThickness(hwnd, false);
+                    int fy = FrameThickness(hwnd, true);
+
+                    params->rgrc[0].left += fx;
+                    params->rgrc[0].right -= fx;
+                    params->rgrc[0].top += fy;
+                    params->rgrc[0].bottom -= fy;
                 }
 
                 return 0;
             }
             break;
-        case WM_NCHITTEST: {
-            /* The frame on the left, right and bottom */
-            LRESULT ret = DefSubclassProc(hwnd, msg, wParam, lParam);
-            if (ret != HTCLIENT) {
-                return ret;
+        case WM_NCHITTEST:
+            if (ui->hasCustomTitleBar()) {
+                POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+                ScreenToClient(hwnd, &pt);
+
+                return ui->hitTest(pt.x, pt.y);
             }
-
-            POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
-            ScreenToClient(hwnd, &pt);
-
-            /* The top of the window resizes it, as the frame it doesn't have */
-            if (!IsZoomed(hwnd)
-                && (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_THICKFRAME)
-                && pt.y < FrameThickness(hwnd, true)) {
-                RECT rc;
-                int corner = FrameThickness(hwnd, false) * 2;
-
-                GetClientRect(hwnd, &rc);
-                if (pt.x < corner) {
-                    return HTTOPLEFT;
-                }
-                if (pt.x >= rc.right - corner) {
-                    return HTTOPRIGHT;
-                }
-                return HTTOP;
-            }
-
-            return ui->inTitleBarDragArea(pt.x, pt.y) ? HTCAPTION : HTCLIENT;
-        }
+            break;
+        /*
+            The acrylic of Windows 10 makes the window follow the mouse late
+            when it's moved or resized : a plain blur meanwhile.
+        */
+        case WM_ENTERSIZEMOVE:
+            ui->onSizeMove(true);
+            break;
+        case WM_EXITSIZEMOVE:
+            ui->onSizeMove(false);
+            break;
+        case WM_SIZE:
+            ui->updateCorners();
+            break;
         case WM_NCDESTROY:
-            RemoveWindowSubclass(hwnd, TitleBarProc, id);
+            RemoveWindowSubclass(hwnd, WindowProc, id);
             break;
     }
 
     return DefSubclassProc(hwnd, msg, wParam, lParam);
 }
 
+void UIWindowsInterface::onWindowCreated()
+{
+    HWND hwnd = WindowHandle(m_Win);
+
+    if (hwnd) {
+        SetWindowSubclass(hwnd, WindowProc, 1, reinterpret_cast<DWORD_PTR>(this));
+    }
+}
+
 void UIWindowsInterface::onNMLLoaded()
 {
-    const char *backdrop = m_Nml->getMetaBackdrop();
-
-    /* The window needs an alpha channel from its creation */
-    m_Transparent = backdrop && strcmp(backdrop, "none") != 0;
-
     UIInterface::onNMLLoaded();
 
-    if (m_Transparent && !this->setWindowBackdrop(backdrop)) {
-        ndm_logf(NDM_LOG_ERROR, "UIInterface", "The backdrop %s isn't supported", backdrop);
-    }
+    const char *backdrop = m_Nml->getMetaBackdrop();
+
     if (m_Nml->getMetaCustomTitleBar()) {
         this->setCustomTitleBar(true);
     }
+    if (m_Nml->getMetaCornerRadius() >= 0) {
+        this->setWindowCornerRadius(m_Nml->getMetaCornerRadius());
+    }
+    if (backdrop && !this->setWindowBackdrop(backdrop)) {
+        ndm_logf(NDM_LOG_ERROR, "UIInterface",
+                 "The backdrop \"%s\" isn't supported", backdrop);
+    }
+}
+
+intptr_t UIWindowsInterface::hitTest(int x, int y)
+{
+    HWND hwnd = WindowHandle(m_Win);
+    RECT rc;
+
+    GetClientRect(hwnd, &rc);
+
+    /* The edges resize the window, as the frame it doesn't have */
+    if (!IsZoomed(hwnd) && (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_THICKFRAME)) {
+        UINT dpi   = GetDpiForWindow(hwnd);
+        int edge   = MulDiv(6, dpi, 96);
+        /* A corner is easier to catch, and the rounded ones have nothing there */
+        int corner = MulDiv(14, dpi, 96) + m_CornerRadius / 2;
+
+        bool left   = x < edge;
+        bool right  = x >= rc.right - edge;
+        bool top    = y < edge;
+        bool bottom = y >= rc.bottom - edge;
+        bool nearLeft   = x < corner;
+        bool nearRight  = x >= rc.right - corner;
+        bool nearTop    = y < corner;
+        bool nearBottom = y >= rc.bottom - corner;
+
+        if ((top && nearLeft) || (left && nearTop)) return HTTOPLEFT;
+        if ((top && nearRight) || (right && nearTop)) return HTTOPRIGHT;
+        if ((bottom && nearLeft) || (left && nearBottom)) return HTBOTTOMLEFT;
+        if ((bottom && nearRight) || (right && nearBottom)) return HTBOTTOMRIGHT;
+        if (top) return HTTOP;
+        if (bottom) return HTBOTTOM;
+        if (left) return HTLEFT;
+        if (right) return HTRIGHT;
+    }
+
+    return this->inTitleBarDragArea(x, y) ? HTCAPTION : HTCLIENT;
 }
 
 void UIWindowsInterface::setCustomTitleBar(bool custom)
 {
-    HWND hwnd = WindowHandle(m_Win);
+    HWND hwnd = m_Win ? WindowHandle(m_Win) : nullptr;
 
     if (!hwnd || custom == m_CustomTitleBar) {
         return;
     }
 
-    if (custom) {
-        if (!SetWindowSubclass(hwnd, TitleBarProc, 1,
-                               reinterpret_cast<DWORD_PTR>(this))) {
-            return;
-        }
-    } else {
-        RemoveWindowSubclass(hwnd, TitleBarProc, 1);
-    }
+    /* The size of the application : the resize below changes m_Width/m_Height */
+    int width = m_Width, height = m_Height;
 
     m_CustomTitleBar = custom;
 
@@ -259,19 +292,21 @@ void UIWindowsInterface::setCustomTitleBar(bool custom)
     */
     SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, custom ? "1" : "0");
 
-    /* The size of the application : the resize below changes m_Width/m_Height */
-    int width = m_Width, height = m_Height;
+    /*
+        The shadow of the system stays around a window without frame when the
+        frame is extended into the client area, by a pixel is enough.
+    */
+    MARGINS margins = { 0, 0, custom ? 1 : 0, 0 };
+    DwmExtendFrameIntoClientArea(hwnd, &margins);
 
     /* The frame is computed again (WM_NCCALCSIZE) */
     SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
                  SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER
                      | SWP_NOACTIVATE);
 
-    /*
-        The client area grew of the title bar : back to the size of the
-        application. windowResized() follows the client area.
-    */
+    /* Back to the size of the application, windowResized() follows */
     this->resizeClientArea(width, height);
+    this->updateCorners();
 }
 
 /* The size of the client area, whatever frame the window has */
@@ -306,6 +341,53 @@ void UIWindowsInterface::setWindowSize(int w, int h)
     this->resizeClientArea(w, h);
 }
 
+/*
+    Rounded corners. Windows 11 rounds the window itself (antialiased, with
+    its shadow). Windows 10 can't : a region cuts the corners (the edge isn't
+    antialiased and the system draws no shadow around a window with a region).
+*/
+void UIWindowsInterface::setWindowCornerRadius(int radius)
+{
+    m_CornerRadius = radius < 0 ? 0 : radius;
+    this->updateCorners();
+}
+
+void UIWindowsInterface::updateCorners()
+{
+    HWND hwnd = m_Win ? WindowHandle(m_Win) : nullptr;
+
+    if (!hwnd) {
+        return;
+    }
+
+    /* DWMWA_WINDOW_CORNER_PREFERENCE (33) : DWMWCP_DONOTROUND, DWMWCP_ROUND */
+    int pref = m_CornerRadius > 0 ? 2 : 1;
+    m_NativeCorners
+        = SUCCEEDED(DwmSetWindowAttribute(hwnd, 33, &pref, sizeof(pref)));
+
+    bool cut = !m_NativeCorners && m_CustomTitleBar && m_CornerRadius > 0
+               && !IsZoomed(hwnd);
+
+    if (!cut) {
+        if (m_HasRegion) {
+            SetWindowRgn(hwnd, nullptr, TRUE);
+            m_HasRegion = false;
+        }
+        return;
+    }
+
+    RECT rc;
+    GetWindowRect(hwnd, &rc);
+
+    int d = m_CornerRadius * 2;
+    /* The window owns the region once it's given */
+    SetWindowRgn(hwnd,
+                 CreateRoundRectRgn(0, 0, rc.right - rc.left + 1,
+                                    rc.bottom - rc.top + 1, d, d),
+                 TRUE);
+    m_HasRegion = true;
+}
+
 /* SetWindowCompositionAttribute() of user32 : undocumented, used by the shell */
 struct AccentPolicy
 {
@@ -322,31 +404,18 @@ struct WindowCompositionAttributeData
     SIZE_T size;
 };
 
-bool UIWindowsInterface::setWindowBackdrop(const char *backdrop)
+enum
 {
-    HWND hwnd = m_Win ? WindowHandle(m_Win) : nullptr;
+    ACCENT_DISABLED                   = 0,
+    ACCENT_ENABLE_BLURBEHIND          = 3,
+    ACCENT_ENABLE_ACRYLICBLURBEHIND   = 4
+};
 
-    if (!hwnd || !m_Transparent) {
-        return false;
-    }
-
-    bool mica = strcmp(backdrop, "mica") == 0;
-    if (!mica && strcmp(backdrop, "acrylic") != 0) {
-        return false;
-    }
-
-    /* Windows 11 (22H2) : DWMWA_SYSTEMBACKDROP_TYPE, behind the whole window */
-    int type = mica ? 2 /* DWMSBT_MAINWINDOW */ : 3 /* DWMSBT_TRANSIENTWINDOW */;
-    if (SUCCEEDED(DwmSetWindowAttribute(hwnd, 38, &type, sizeof(type)))) {
-        MARGINS margins = { -1, -1, -1, -1 };
-        DwmExtendFrameIntoClientArea(hwnd, &margins);
-        return true;
-    }
-
-    /* Windows 10 : the accent of the window, acrylic (no mica there) */
+static bool SetAccent(HWND hwnd, int state)
+{
     typedef BOOL(WINAPI * SetWindowCompositionAttributeFn)(
         HWND, WindowCompositionAttributeData *);
-    SetWindowCompositionAttributeFn setAttribute
+    static SetWindowCompositionAttributeFn setAttribute
         = reinterpret_cast<SetWindowCompositionAttributeFn>(GetProcAddress(
             GetModuleHandleW(L"user32.dll"), "SetWindowCompositionAttribute"));
 
@@ -354,12 +423,92 @@ bool UIWindowsInterface::setWindowBackdrop(const char *backdrop)
         return false;
     }
 
-    /* ACCENT_ENABLE_ACRYLICBLURBEHIND, nearly no tint : the application gives it */
-    AccentPolicy accent = { 4, 2, 0x01000000, 0 };
+    /* Nearly no tint : the application gives it with its own colors */
+    AccentPolicy accent = { state, 2, 0x01000000, 0 };
     WindowCompositionAttributeData data
         = { 19 /* WCA_ACCENT_POLICY */, &accent, sizeof(accent) };
 
     return setAttribute(hwnd, &data) != FALSE;
+}
+
+void UIWindowsInterface::onSizeMove(bool started)
+{
+    HWND hwnd = WindowHandle(m_Win);
+
+    if (m_Accent == ACCENT_ENABLE_ACRYLICBLURBEHIND) {
+        SetAccent(hwnd, started ? ACCENT_ENABLE_BLURBEHIND
+                                : ACCENT_ENABLE_ACRYLICBLURBEHIND);
+    }
+}
+
+/*
+    "acrylic", "mica", "blur", "transparent" or "none". Any but "none" makes
+    the window transparent where the application draws nothing (per pixel
+    alpha, enabled by DwmEnableBlurBehindWindow(), which blurs nothing since
+    Windows 8), then the system blurs what is behind.
+*/
+bool UIWindowsInterface::setWindowBackdrop(const char *backdrop)
+{
+    HWND hwnd = m_Win ? WindowHandle(m_Win) : nullptr;
+
+    if (!hwnd || !backdrop) {
+        return false;
+    }
+
+    bool none    = strcmp(backdrop, "none") == 0;
+    bool acrylic = strcmp(backdrop, "acrylic") == 0;
+    bool mica    = strcmp(backdrop, "mica") == 0;
+    bool blur    = strcmp(backdrop, "blur") == 0;
+
+    if (!none && !acrylic && !mica && !blur
+        && strcmp(backdrop, "transparent") != 0) {
+        return false;
+    }
+
+    /* Per pixel alpha */
+    DWM_BLURBEHIND bb = {};
+    HRGN region       = none ? nullptr : CreateRectRgn(0, 0, -1, -1);
+    bb.dwFlags        = DWM_BB_ENABLE | DWM_BB_BLURREGION;
+    bb.fEnable        = !none;
+    bb.hRgnBlur       = region;
+    DwmEnableBlurBehindWindow(hwnd, &bb);
+    if (region) {
+        DeleteObject(region);
+    }
+
+    /* Windows 11 (22H2) : DWMWA_SYSTEMBACKDROP_TYPE (38), DWMSBT_NONE */
+    int type = 1;
+    if (mica) {
+        type = 2; /* DWMSBT_MAINWINDOW */
+    } else if (acrylic) {
+        type = 3; /* DWMSBT_TRANSIENTWINDOW */
+    }
+    bool system = (acrylic || mica)
+                  && SUCCEEDED(DwmSetWindowAttribute(hwnd, 38, &type, sizeof(type)));
+    if (!system) {
+        DwmSetWindowAttribute(hwnd, 38, &type, sizeof(type));
+    }
+
+    /* Windows 10 : the accent of the window (mica is acrylic there) */
+    m_Accent = ACCENT_DISABLED;
+    if (!system && (acrylic || mica)) {
+        m_Accent = ACCENT_ENABLE_ACRYLICBLURBEHIND;
+    } else if (blur) {
+        m_Accent = ACCENT_ENABLE_BLURBEHIND;
+    }
+    if (!SetAccent(hwnd, m_Accent) && m_Accent != ACCENT_DISABLED) {
+        return false;
+    }
+
+    m_Transparent = !none;
+    m_Backdrop    = backdrop;
+
+    /* Cleared transparent or white from now on */
+    if (m_NidiumCtx) {
+        m_NidiumCtx->forceDraw();
+    }
+
+    return true;
 }
 // }}}
 

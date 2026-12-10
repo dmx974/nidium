@@ -12,6 +12,7 @@
 #include <string.h>
 #include <stdlib.h>
 
+#include <string>
 #include <vector>
 
 #define NIDIUM_WINDOWPOS_UNDEFINED_MASK 0xFFFFFFF0
@@ -281,12 +282,27 @@ public:
     bool inTitleBarDragArea(int x, int y) const;
 
     /*
-        What the transparent pixels of the window show (<backdrop>) : "acrylic"
-        or "mica", the blurred desktop. False if the system can't.
+        What the transparent pixels of the window show (<backdrop>, also
+        window.backdrop) : "acrylic", "mica" or "blur" (the blurred desktop),
+        "transparent" (the desktop) or "none". False if the system can't.
     */
     virtual bool setWindowBackdrop(const char *backdrop)
     {
         return false;
+    }
+    const char *getWindowBackdrop() const
+    {
+        return m_Backdrop.c_str();
+    }
+
+    /* Rounded corners of the window (<radius>, window.cornerRadius) */
+    virtual void setWindowCornerRadius(int radius)
+    {
+        m_CornerRadius = radius;
+    }
+    int getWindowCornerRadius() const
+    {
+        return m_CornerRadius;
     }
     bool isWindowTransparent() const
     {
@@ -470,6 +486,8 @@ protected:
     /* The window has an alpha channel (a backdrop) : set before it's created */
     bool m_Transparent    = false;
     bool m_CustomTitleBar = false;
+    std::string m_Backdrop = "none";
+    int m_CornerRadius     = 0;
     int m_TitleBarHeight  = 0;
     std::vector<WindowRect> m_TitleBarExclude;
 

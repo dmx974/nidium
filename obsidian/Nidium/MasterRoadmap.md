@@ -73,11 +73,16 @@ Bugs found by the port, on every system: the GL coop shader didn't make `gl_Frag
 
 ### Phase 4b — Title bar drawn by the application ✅ on Windows (2026-12-10)
 
-Done: `<titlebar>custom</titlebar>` and `<backdrop>acrylic|mica</backdrop>` in `<meta>`, `window.setTitleBarArea()`,
-`minimize()`/`maximize()`/`restore()`/`maximized`, `window._onmouseleave`. Demo: `examples/titlebar` (a bar drawn in
-JS, round buttons with hover animations, acrylic). Tested on Windows 10: drag, maximize/restore, close, the first click
-on an inactive window (`SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH`). Left: the same on macOS, Mica on Windows 11, snap layouts
-(`HTMAXBUTTON`), a component of the framework (`<windowbar>` in `src/Embed`) instead of the demo's.
+Done: `<titlebar>custom</titlebar>`, `<backdrop>` and `<radius>` in `<meta>`; `window.backdrop`,
+`window.cornerRadius`, `window.setTitleBarArea()`, `minimize()`/`maximize()`/`restore()`/`maximized`,
+`window._onmouseleave`; the `<windowbar>` element of the framework, styled by NSS. The window has no frame at all
+(the first version kept the frame: the acrylic overflowed on its invisible borders, and a white line stayed on the
+top). Demo: `examples/titlebar`, every option is a button.
+
+Windows 10 limits: the acrylic lags behind the mouse while the window moves (a plain blur meanwhile, measured: the
+window follows the cursor), and the rounded corners are a region (aliased, no shadow). Windows 11 does both natively
+(`DWMWA_WINDOW_CORNER_PREFERENCE`, Mica), untested. Left: macOS, snap layouts (`HTMAXBUTTON`), a shadow on Windows 10
+with rounded corners (a layered shadow window, as some applications do).
 
 What was planned:
 

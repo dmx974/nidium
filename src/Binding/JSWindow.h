@@ -121,6 +121,8 @@ protected:
     NIDIUM_DECL_JSGETTERSETTER(innerWidth);
     NIDIUM_DECL_JSGETTERSETTER(innerHeight);
     NIDIUM_DECL_JSGETTERSETTER(title);
+    NIDIUM_DECL_JSGETTERSETTER(backdrop);
+    NIDIUM_DECL_JSGETTERSETTER(cornerRadius);
 
 private:
     bool dragEvent(const char *name, int x, int y);

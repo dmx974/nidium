@@ -373,3 +373,22 @@ FieldDoc( "Window.customTitleBar", "Whether the application draws the title bar 
     "boolean",
     NO_Default
 )
+
+FieldDoc( "Window.backdrop", """What the pixels the application leaves transparent show (Windows): "acrylic", "mica" (Windows 11, acrylic on Windows 10), "blur", "transparent" (the desktop) or "none".
+Also `<backdrop>` in the `<meta>` of the application. Throws if the system doesn't support it.""",
+    SeesDocs( "Window.cornerRadius|Window.customTitleBar" ),
+    [ExampleDoc( """window.backdrop = "acrylic";
+document.getElementById("app").style.backgroundColor = "rgba(14, 16, 26, 0.6)";""" )],
+    IS_Static, IS_Public, IS_ReadWrite,
+    "string",
+    "none"
+)
+
+FieldDoc( "Window.cornerRadius", """Radius of the rounded corners of the window, in pixels (Windows). Also `<radius>` in the `<meta>` of the application.
+Windows 11 rounds the window itself; on Windows 10 the corners are cut, without antialiasing, and the window has no shadow.""",
+    SeesDocs( "Window.backdrop|Window.customTitleBar" ),
+    NO_Examples,
+    IS_Static, IS_Public, IS_ReadWrite,
+    "integer",
+    "0"
+)

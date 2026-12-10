@@ -460,14 +460,19 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
 - Mouse events go from the canvas under the mouse up to its parents. `e.target` is that first canvas for all of them,
   `e.layerX`/`e.layerY` are relative to it.
 - Typed text arrives in `window._ontextinput` (`e.val`), keys in the `keydown` event of `window` (`keyCode` 13, 8, 9, 27...).
-- `<titlebar>custom</titlebar>` in `<meta>` (Windows only for now): the window has no title bar, the application
-  draws its own and tells which part drags the window with `window.setTitleBarArea(height, [rects of its buttons])`.
-  The frame stays (`WM_NCCALCSIZE`/`WM_NCHITTEST` in `WindowsUIInterface.cpp`): shadow, snap, double click and the
-  resize from the top are the ones of the system. The drag area gets no mouse events (the system has them);
-  `window._onmouseleave` is called when the mouse goes there. `window.minimize()`, `maximize()`, `restore()`,
-  `window.maximized`. `<backdrop>acrylic</backdrop>` (or `mica`, Windows 11): the window has an alpha channel, it's
-  cleared transparent and shows the blurred desktop where the application draws nothing or a translucent color.
-  Example: `examples/titlebar`.
+- `<titlebar>custom</titlebar>` in `<meta>` (Windows only for now): the window has no frame nor title bar, the
+  application draws its own, usually with the `<windowbar>` element (`framework/elements/windowbar.js`, styled by
+  NSS: `height`, `backgroundColor`, `color`, `borderColor`, `buttons: "left"|"right"`, `buttonSize`, `textAlign`).
+  `window.setTitleBarArea(height, [rects of its buttons])` tells which part drags the window; the edges resize it
+  (6 px inside the window, `UIWindowsInterface::hitTest()`). Snap and double click are the ones of the system. The
+  drag area gets no mouse events (the system has them); `window._onmouseleave` is called when the mouse goes there.
+  `window.minimize()`, `maximize()`, `restore()`, `window.maximized`.
+- `<backdrop>` in `<meta>`, also `window.backdrop` at any time (Windows): `acrylic`, `mica` (Windows 11, acrylic on
+  10), `blur`, `transparent` or `none`. Any but `none` makes the window transparent where the application draws
+  nothing or a translucent color (it's cleared transparent instead of white). The acrylic of Windows 10 lags behind
+  the mouse while the window is moved or resized (a bug of the system): it's a plain blur meanwhile
+  (`WM_ENTERSIZEMOVE`). `<radius>10</radius>`, also `window.cornerRadius`: rounded corners, by the system on Windows
+  11, by a region on Windows 10 (not antialiased, and no shadow there). Example: `examples/titlebar`.
 - Don't change the text of an element from a `paint()`: post it (`setTimeout`), what it asks is lost otherwise.
 - `<resizable>true</resizable>` in `<meta>` lets the user resize the window (the default is a fixed size). The root canvas
   follows, the layout is computed again and a frame is drawn at each step of the resize. Elements get a `resize` event; a

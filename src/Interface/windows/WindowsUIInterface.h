@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <thread>
+#include <stdint.h>
 
 #include "UIInterface.h"
 
@@ -39,8 +40,15 @@ public:
 
     void setCustomTitleBar(bool custom) override;
     bool setWindowBackdrop(const char *backdrop) override;
+    void setWindowCornerRadius(int radius) override;
     /* The size of the client area, also without the title bar of the system */
     void setWindowSize(int w, int h) override;
+
+    /* Called by the procedure of the window */
+    /* A HTxxx value of WM_NCHITTEST */
+    intptr_t hitTest(int x, int y);
+    void onSizeMove(bool started);
+    void updateCorners();
 
 protected:
     void setSystemCursor(CURSOR_TYPE cursor) override;
@@ -51,6 +59,7 @@ protected:
     void hitRefresh() override;
     void onDisplayChanged() override;
     void onNMLLoaded() override;
+    void onWindowCreated() override;
     void resizeClientArea(int w, int h);
 
 private:
@@ -68,6 +77,12 @@ private:
     /* HMONITOR of the window, and the duration of a refresh in ns */
     std::atomic<void *> m_Monitor{ nullptr };
     std::atomic<uint64_t> m_RefreshPeriod{ 16666667 };
+
+    /* The accent of Windows 10 at rest (ACCENT_xxx) */
+    int m_Accent         = 0;
+    /* Windows 11 rounds the window, Windows 10 needs a region */
+    bool m_NativeCorners = false;
+    bool m_HasRegion     = false;
 };
 // }}}
 

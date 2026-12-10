@@ -895,6 +895,66 @@ bool JSWindow::JSSetter_title(JSContext *cx,
     return true;
 }
 
+/*
+    window.backdrop : "acrylic", "mica", "blur", "transparent" or "none", what
+    the pixels the application leaves transparent show. Throws if the system
+    can't.
+*/
+bool JSWindow::JSGetter_backdrop(JSContext *cx, JS::MutableHandleValue vp)
+{
+    UIInterface *NUI = Context::GetObject<Frontend::Context>(cx)->getUI();
+
+    JSString *str = JS_NewStringCopyZ(cx, NUI->getWindowBackdrop());
+    if (!str) {
+        return false;
+    }
+    vp.setString(str);
+
+    return true;
+}
+
+bool JSWindow::JSSetter_backdrop(JSContext *cx, JS::MutableHandleValue vp)
+{
+    UIInterface *NUI = Context::GetObject<Frontend::Context>(cx)->getUI();
+
+    JS::RootedString str(cx, JS::ToString(cx, vp));
+    if (!str) {
+        return false;
+    }
+
+    JSAutoByteString backdrop(cx, str);
+    if (!backdrop.ptr()) {
+        return false;
+    }
+    if (!NUI->setWindowBackdrop(backdrop.ptr())) {
+        JS_ReportErrorUTF8(cx, "The backdrop \"%s\" isn't supported", backdrop.ptr());
+        return false;
+    }
+
+    return true;
+}
+
+/* window.cornerRadius : the rounded corners of the window, in pixels */
+bool JSWindow::JSGetter_cornerRadius(JSContext *cx, JS::MutableHandleValue vp)
+{
+    vp.setInt32(Context::GetObject<Frontend::Context>(cx)->getUI()->getWindowCornerRadius());
+
+    return true;
+}
+
+bool JSWindow::JSSetter_cornerRadius(JSContext *cx, JS::MutableHandleValue vp)
+{
+    int32_t radius;
+
+    if (!JS::ToInt32(cx, vp, &radius)) {
+        return false;
+    }
+
+    Context::GetObject<Frontend::Context>(cx)->getUI()->setWindowCornerRadius(radius);
+
+    return true;
+}
+
 struct _nidiumopenfile
 {
     JSContext *m_Cx;
@@ -1370,6 +1430,8 @@ JSPropertySpec *JSWindow::ListProperties()
         CLASSMAPPER_PROP_G(JSWindow, devicePixelRatio),
         CLASSMAPPER_PROP_G(JSWindow, maximized),
         CLASSMAPPER_PROP_G(JSWindow, customTitleBar),
+        CLASSMAPPER_PROP_GS(JSWindow, backdrop),
+        CLASSMAPPER_PROP_GS(JSWindow, cornerRadius),
         CLASSMAPPER_PROP_GS(JSWindow, top),
         CLASSMAPPER_PROP_GS(JSWindow, left),
         CLASSMAPPER_PROP_GS(JSWindow, innerWidth),
