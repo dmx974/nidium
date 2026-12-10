@@ -13,6 +13,38 @@
     document.canvas.inherit._Style_fontFamily = "Roboto Regular";
     document.canvas.inherit._Style_fontSize = 15;
 
+    /* Text nodes waiting to be measured, see computeSelfSize() */
+    const s_PendingMeasure = new Set();
+    let s_MeasureTimer = null;
+
+    function MeasurePending() {
+        s_MeasureTimer = null;
+
+        let nodes = Array.from(s_PendingMeasure);
+        s_PendingMeasure.clear();
+
+        /* Use document context as the nodes don't have a context yet */
+        var ctx = document.canvas.getContext("2d");
+
+        let error = null;
+
+        ctx.save();
+        ctx.textBaseline = "middle";
+        for (let node of nodes) {
+            /* A node that fails doesn't prevent the others */
+            try {
+                node.measure(ctx);
+            } catch (e) {
+                error = error || e;
+            }
+        }
+        ctx.restore();
+
+        if (error) {
+            throw error;
+        }
+    }
+
     Elements.textnode = class extends Elements.Element {
         constructor(textValue) {
             super();
@@ -35,27 +67,30 @@
         computeSelfSize() {
             if (!this.nodeValue) return;
 
-            setTimeout(() => {
+            /*
+                Measured after the layout gives the node its width : the
+                nodes changed meanwhile are measured together, by one timer
+            */
+            s_PendingMeasure.add(this);
 
-                let {width, height} = this.getDimensions(true);
+            if (!s_MeasureTimer) {
+                s_MeasureTimer = setTimeout(MeasurePending, 1);
+            }
+        }
 
-                /* Use document context as we don't have a self context yet */
-                var ctx = document.canvas.getContext("2d");
-                let fontSize    = this.style.fontSize || 20;
-                let lineHeight  = this.style.lineHeight || 20;
+        measure(ctx) {
+            if (!this.nodeValue) return;
 
-                ctx.save();
-                    ctx.fontSize     = fontSize;
-                    ctx.textBaseline = "middle";
-                    this._textData   = ctx.breakText(this.nodeValue, width);
-                    this.height      = lineHeight * this._textData.lines.length;
+            let {width, height} = this.getDimensions(true);
+            let fontSize    = this.style.fontSize || 20;
+            let lineHeight  = this.style.lineHeight || 20;
 
-                ctx.restore();
+            ctx.fontSize   = fontSize;
+            this._textData = ctx.breakText(this.nodeValue, width);
+            this.height    = lineHeight * this._textData.lines.length;
 
-                /* The lines changed : the paint asked by nodeValue had the old ones */
-                this.requestPaint();
-
-            }, 1);
+            /* The lines changed : the paint asked by nodeValue had the old ones */
+            this.requestPaint();
         }
 
         set textContent(value) {

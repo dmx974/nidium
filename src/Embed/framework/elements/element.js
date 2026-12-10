@@ -427,6 +427,14 @@
         fontSize :          { inherit:true,     repaint:true},
         fontWeight :        { inherit:true,     repaint:true},
         textAlign :         { inherit:true,     repaint:true},
+        /* Painted by paint() : a change paints the element again */
+        borderColor :       { inherit:false,    repaint:true},
+        borderWidth :       { inherit:false,    repaint:true},
+        radius :            { inherit:false,    repaint:true},
+        shadowBlur :        { inherit:false,    repaint:true},
+        shadowColor :       { inherit:false,    repaint:true},
+        shadowOffsetX :     { inherit:false,    repaint:true},
+        shadowOffsetY :     { inherit:false,    repaint:true},
     };
 
     for (var k in properties) {

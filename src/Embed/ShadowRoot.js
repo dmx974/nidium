@@ -13,6 +13,7 @@ class ShadowRoot {
         // FIXME : Storing association with node instance will
         // prevent any node instance to be garbage collected
         this.idAssociation = {};
+        /* Tag name -> Set of the elements */
         this.tagAssociation = {};
         this.unique = {};
         this.name = options.name || undefined;
@@ -42,17 +43,20 @@ class ShadowRoot {
 
     addTag(name, instance) {
         if (!this.tagAssociation[name]) {
-            this.tagAssociation[name] = [];
+            this.tagAssociation[name] = new Set();
         }
 
-        this.tagAssociation[name].push(instance);
+        this.tagAssociation[name].add(instance);
     }
 
     addNSS(nss) {
         this.nssList.push(nss);
         if (this.nss) {
-            // If the NSS was already generated, refresh them with the new NSS
-            this.computeNSS();
+            /*
+                The NSS was already computed : the new block is merged over it,
+                as computeNSS() would do, without evaluating the others again
+            */
+            this.nss = Object.freeze(Object.assign({}, this.nss, nss.eval()));
         }
     }
 
@@ -63,9 +67,9 @@ class ShadowRoot {
         this.idAssociation[id] = instance;
     }
 
-    rmTag(id) {
-        if (this.tagAssociation[id]) {
-            this.tagAssociation[id].splice(this.tagAssociation[id].indexOf(id), 1);
+    rmTag(name, instance) {
+        if (this.tagAssociation[name]) {
+            this.tagAssociation[name].delete(instance);
         }
     }
 
@@ -89,7 +93,7 @@ class ShadowRoot {
             this.rmID(el.id);
         }
 
-        this.rmTag(this.tagName);
+        this.rmTag(ShadowRoot.TagOf(el), el);
 
         if (el instanceof Elements.nss) {
             this.rmNSS(el.nss);
@@ -123,12 +127,7 @@ class ShadowRoot {
             this.addID(el.id, el);
         }
 
-        let name = "canvas";
-        if (el instanceof Elements.Node) {
-            name = this.tagName;
-        }
-
-        this.addTag(name, el);
+        this.addTag(ShadowRoot.TagOf(el), el);
 
         if (el instanceof Elements.nss) {
             this.addNSS(el.nss);
@@ -139,11 +138,16 @@ class ShadowRoot {
         return this.idAssociation[id];
     }
 
-    findNodesByTag(id) {
-        let ret = this.tagAssociation[id];
+    findNodesByTag(name) {
+        let ret = this.tagAssociation[name];
         if (!ret) return [];
 
-        return ret;
+        return Array.from(ret);
+    }
+
+    /* The name an element is registered with */
+    static TagOf(el) {
+        return el instanceof Elements.Node ? el.tagName : "canvas";
     }
 
     getElementById(id) {
@@ -175,7 +179,7 @@ class ShadowRoot {
     }
 
     nodeExists(name) {
-        return findNodesByTag(name) ? true : false;
+        return this.findNodesByTag(name).length > 0;
     }
 }
 

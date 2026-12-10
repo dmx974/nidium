@@ -33,7 +33,7 @@ Elements.Create = function(tag, attributes, shadowRoot=document.canvas.shadowRoo
             return;
         }
 
-        if (!Elements[tag].tagName) {
+        if (!Object.prototype.hasOwnProperty.call(Elements[tag], "_tagName")) {
             Object.defineProperty(Elements[tag], '_tagName', {
                 enumerable: false,
                 configurable: false,
