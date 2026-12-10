@@ -17,6 +17,67 @@
     };
     const s_ShadowRoot  = require("../../Symbols.js").ElementShadowRoot;
 
+    /*
+        Native painting : an element that doesn't paint itself (no paint(),
+        onpaint(), paintBefore() nor paintAfter() of its own) gives its box
+        (background, border, radius, shadow) to nidium, which draws it
+        without a 2D context nor a paint event (Canvas.setBox()). The boxes
+        that changed are given once, after the script that changed them.
+
+        Painting by hand is unchanged : a paint() anywhere in the class of
+        the element (or assigned to the element) takes the JS path, as do
+        getContext(), the |_ctx| of the element, "nativePaint: false" in its
+        style and Elements.nativePaint = false for the elements created after.
+    */
+    Elements.nativePaint = true;
+
+    const s_PendingBoxes = new Set();
+    let s_BoxesScheduled = false;
+
+    function FlushBoxes() {
+        s_BoxesScheduled = false;
+
+        let elements = Array.from(s_PendingBoxes);
+        s_PendingBoxes.clear();
+
+        let error = null;
+        for (let el of elements) {
+            try {
+                el._syncBox();
+            } catch (e) {
+                error = error || e;
+            }
+        }
+
+        if (error) {
+            throw error;
+        }
+    }
+
+    function ScheduleBox(el) {
+        s_PendingBoxes.add(el);
+
+        if (!s_BoxesScheduled) {
+            s_BoxesScheduled = true;
+            Promise.resolve().then(FlushBoxes);
+        }
+    }
+
+    /* A color nidium can parse : the other values (a gradient...) are painted by JS */
+    function IsColor(value) {
+        return value === undefined || value === null || value === "" || typeof value == "string";
+    }
+
+    function ToNumber(value, none) {
+        if (value === undefined || value === null || value === "") {
+            return none;
+        }
+
+        value = +value;
+
+        return isNaN(value) ? none : value;
+    }
+
     Elements.Element = class extends Elements.Node {
         constructor(attributes = {}) {
             super(attributes);
@@ -37,8 +98,71 @@
             let self = Object.getPrototypeOf(this);
             this.style = new (StyleContainer.Create(self))(this);
 
+            this.__nativeBox = Elements.nativePaint !== false
+                               && this.paint === s_BoxPaint
+                               && this.onpaint === s_BoxOnPaint
+                               && !this.paintBefore && !this.paintAfter;
+
             attributes.class && this.processClasses(attributes.class);
             attributes.style && this.processInlineStyle(attributes.style);
+
+            if (this.__nativeBox) {
+                /* Even without box : no paint event */
+                ScheduleBox(this);
+            }
+        }
+
+        requestPaint() {
+            if (this.__nativeBox) {
+                ScheduleBox(this);
+                return;
+            }
+
+            super.requestPaint();
+        }
+
+        /* Gives the box of the element to nidium (see Elements.nativePaint) */
+        _syncBox() {
+            if (!this.__nativeBox) {
+                return;
+            }
+
+            let s = this.style;
+            let background = s.backgroundColor, borderColor = s.borderColor;
+
+            if (s.nativePaint === false || !IsColor(background) || !IsColor(borderColor)
+                || !IsColor(s.shadowColor)) {
+                this._leaveNativeBox();
+                return;
+            }
+
+            let borderWidth = ToNumber(s.borderWidth, 0);
+            let border      = !!(borderColor && borderWidth);
+            let shadowBlur  = ToNumber(s.shadowBlur, 0);
+            let shadow      = !!(background && shadowBlur && s.shadowColor);
+
+            this.setBox(
+                background || "",
+                border ? borderColor : "",
+                border ? borderWidth : 0,
+                ToNumber(s.radius, -1),
+                shadow ? s.shadowColor : "",
+                shadow ? shadowBlur : 0,
+                ToNumber(s.shadowOffsetX, 0),
+                ToNumber(s.shadowOffsetY, 0)
+            );
+        }
+
+        /* Painted by JS from now on */
+        _leaveNativeBox() {
+            if (!this.__nativeBox) {
+                return;
+            }
+
+            this.__nativeBox = false;
+            s_PendingBoxes.delete(this);
+            /* Also asks for a paint event */
+            this.clearBox();
         }
 
         processClasses(classes) {
@@ -245,8 +369,8 @@
         hasSomethingToPaint() {
             let s = this.style;
 
-            /* Elements with their own paint() */
-            if (this.paint !== Elements.Element.prototype.paint) {
+            /* Elements with their own paint(), or that add to it */
+            if (this.paint !== s_BoxPaint || this.paintBefore || this.paintAfter) {
                 return true;
             }
 
@@ -272,6 +396,8 @@
 
         paint(ctx, w, h) {
             let s = this.style;
+
+            this.paintBefore && this.paintBefore(ctx, w, h);
 
             if (s.fontSize) {
                 ctx.fontSize = s.fontSize;
@@ -303,6 +429,8 @@
                     s.radius + s.borderWidth*0.5
                 );
             }
+
+            this.paintAfter && this.paintAfter(ctx, w, h);
         }
 
         shader(file) {
@@ -351,9 +479,42 @@
 
         /* This is needed because Elements.Node forbids getContext() */
         getContext(type="2d") {
+            /* What is drawn on the context is the element */
+            this._leaveNativeBox();
+
             return Canvas.prototype.getContext.call(this, type);
         }
     }
+
+    const s_BoxPaint   = Elements.Element.prototype.paint;
+    const s_BoxOnPaint = Elements.Element.prototype.onpaint;
+
+    /*
+        paint() assigned to an element (el.paint = function...) : it's
+        painted by JS from then on. A class keeps its own paint() method, and
+        super.paint() is still the painting of the box.
+    */
+    Object.defineProperty(Elements.Element.prototype, "paint", {
+        configurable: true,
+        get() {
+            return s_BoxPaint;
+        },
+        set(fn) {
+            if (this === Elements.Element.prototype) {
+                /* For every element created from now on */
+                Object.defineProperty(this, "paint", {
+                    value: fn, writable: true, configurable: true
+                });
+                return;
+            }
+
+            Object.defineProperty(this, "paint", {
+                value: fn, writable: true, configurable: true, enumerable: true
+            });
+
+            this._leaveNativeBox && this._leaveNativeBox();
+        }
+    });
 
     Object.defineProperty(Elements.Element.prototype, "_mergeStyle", {
         value: function(stylesArray) {
@@ -435,6 +596,8 @@
         shadowColor :       { inherit:false,    repaint:true},
         shadowOffsetX :     { inherit:false,    repaint:true},
         shadowOffsetY :     { inherit:false,    repaint:true},
+        /* false : painted by JS (see Elements.nativePaint) */
+        nativePaint :       { inherit:false,    repaint:true},
     };
 
     for (var k in properties) {

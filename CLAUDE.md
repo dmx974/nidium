@@ -158,6 +158,10 @@ Other tools:
   by one is ten times slower, Skia tries to merge each draw with the previous ones). A canvas with its own OpenGL
   program (a shader, deformed vertices, WebGL) is drawn directly (`preComposeOn()`): Skia is flushed before, and
   its state reset after.
+  A canvas without context but with a box (`CanvasHandler::setBox()`: background, border, radius, shadow, given by
+  the elements that don't paint themselves) gets no `paint` event: the frame draws its box
+  (`CanvasHandler::drawBox()`, the same Skia calls as `Elements.Element.paint()` on a record), identified in the
+  composition by a hash of the box and of its size (`boxArea()`).
   A 2D canvas with `ownSurface = false` (every element of the framework but `<canvas>`) has no surface: its
   `SkiaContext` records what is drawn (`CreateRecording()`), and the frame draws the record on the window
   (`composePicture()`), clipped to the size the surface would have. Repainting it costs no render pass, and it has no
@@ -430,8 +434,14 @@ compare the rendering of a few apps, not only the tests.
 Read from disk at run time (`embed://` is `src/Embed/`), no rebuild needed. Examples: `~/dev/nidium-demo/` (`kitchen/` and `hud/` are UIs
 built with NML, NSS and custom elements (`hud/` also has shaders on canvases and a WebGL globe); `showcase/` uses WebGL, canvas shaders and the audio thread).
 
-- An element only gets its 2D context (`this._ctx`) once it has something to paint: a background, a border or its own
-  `paint()`. Read `this._ctx` after `onload()` (call `super.onload()`), not before.
+- An element that doesn't paint itself is painted by nidium (`Elements.nativePaint`, `element.js`): its background,
+  border, radius and shadow are given to `Canvas.setBox()` once per script that changed them (a microtask), and it
+  has no 2D context nor `paint` event (10 000 boxes: 4 to 5x faster frames and memory than the JS painting).
+  Painting by hand is unchanged: a `paint()`, `onpaint()`, `paintBefore()` or `paintAfter()` of its class (or a
+  `paint` assigned to it), `getContext()`/`this._ctx`, `nativePaint: false` in its style, or
+  `Elements.nativePaint = false` (for the elements created after) take the JS path, where `paint()` draws on
+  `this._ctx`. Such an element only gets its 2D context once it has something to paint: read `this._ctx` after
+  `onload()` (call `super.onload()`), not before.
 - An element has no surface (`ownSurface` is false, but for `<canvas>`): what `paint()` draws is recorded and drawn on
   the window at each frame, so draw everything in `paint()` and call `requestPaint()` when it changes. Drawing on
   `this._ctx` from elsewhere, frame after frame, works but ends up giving the element a surface.

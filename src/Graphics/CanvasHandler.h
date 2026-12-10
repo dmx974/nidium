@@ -20,6 +20,8 @@
 
 #include <yoga/Yoga.h>
 
+class SkCanvas;
+
 #ifndef NAN
 static const unsigned long __nan[2] = {0xffffffff, 0x7fffffff};
 #define NAN (*(const float *) __nan)
@@ -611,6 +613,62 @@ public:
     void layerize(LayerizeContext &layerContext,
         std::vector<ComposeContext> &compList, bool draw, uint64_t frame);
 
+    /*
+        A box painted by nidium : a background, a border and a shadow (the
+        native painting of Elements.Element, see element.js). A canvas with a
+        box and no context gets no paint event : the box is composed as a
+        box drawn by the frame (drawBox()). Once the canvas has a context, the
+        box is ignored.
+    */
+    struct Box
+    {
+        uint32_t background  = 0;
+        uint32_t borderColor = 0;
+        float borderWidth    = 0;
+        /* < 0 : none (the border then has square corners too) */
+        float radius         = -1;
+        uint32_t shadowColor = 0;
+        float shadowBlur     = 0;
+        float shadowX        = 0;
+        float shadowY        = 0;
+
+        bool operator==(const Box &) const = default;
+
+        bool fills() const
+        {
+            return (background >> 24) != 0;
+        }
+        bool strokes() const
+        {
+            return (borderColor >> 24) != 0 && borderWidth > 0;
+        }
+    };
+
+    void setBox(const Box &box);
+    void clearBox();
+    bool hasBox() const
+    {
+        return m_HasBox;
+    }
+    /* Composed as a box : no context */
+    bool composesBox() const
+    {
+        return m_HasBox && !m_Context;
+    }
+    /* The box draws something */
+    bool boxDraws() const
+    {
+        return m_HasBox && (m_Box.fills() || m_Box.strokes());
+    }
+    /*
+        What the box draws : the pixels of the window it can change (the
+        size the surface of a context would have, from 0, 0) and an id that
+        changes with them
+    */
+    void boxArea(float ratio, float *width, float *height, uint64_t *content) const;
+    /* Draws the box on |canvas|, whose origin is the one of the area */
+    void drawBox(SkCanvas *canvas, float ratio, float opacity) const;
+
     CanvasHandler *m_Parent;
     CanvasHandler *m_Children;
 
@@ -679,6 +737,9 @@ private:
     bool m_NeedPaint = true;
     /* false : the 2D context records what is drawn, see SkiaContext::CreateRecording() */
     bool m_OwnSurface = true;
+
+    bool m_HasBox = false;
+    Box m_Box;
 
 
     /* Reference to the Yoga node */

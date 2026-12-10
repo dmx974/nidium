@@ -185,4 +185,124 @@ Tests.registerAsync("NSS changes that repaint", function(next) {
     });
 }, 3000);
 
+// Native painting (see Elements.nativePaint) : the same pixels as the painting by JS
+
+function readScreen(callback) {
+    // The first call only enables the readback
+    document.getScreenData();
+    setTimeout(function() {
+        var screen = document.getScreenData();
+        var ratio = screen.width / window.innerWidth;
+        callback(function(x, y) {
+            var i = (Math.round(y * ratio) * screen.width + Math.round(x * ratio)) * 4;
+            return Array.from(screen.data.slice(i, i + 4));
+        });
+    }, 150);
+}
+
+const BOXES = [
+    "{backgroundColor: '#3388ee'}",
+    "{backgroundColor: '#3388ee', radius: 8}",
+    "{backgroundColor: 'rgba(255, 0, 0, 0.5)', borderColor: '#000', borderWidth: 2, radius: 6, coating: 4}",
+    "{backgroundColor: '#ffffff', radius: 4, shadowBlur: 6, shadowColor: 'rgba(0, 0, 0, 0.5)', shadowOffsetY: 3, coating: 12}",
+    "{borderColor: 'red', borderWidth: 3, coating: 3}",
+    "{backgroundColor: '#22aa55', borderColor: '#ffff00', borderWidth: 2, radius: 0, coating: 2}",
+    "{backgroundColor: '#ff8800', borderColor: '#0000ff', borderWidth: 3, radius: 5, coating: 3, opacity: 0.5}",
+];
+
+Tests.registerAsync("NSS native painting, the same pixels as JS", function(next) {
+    var ids = BOXES.map(() => [name("native"), name("js")]);
+    var nml = BOXES.map(function(box, i) {
+        var style = box.slice(0, -1) + ", width: 60, height: 40, position: 'relative', top: 20, left: " + (20 + i * 95);
+        return `<section id="${ids[i][0]}" style="${style}}"></section>` +
+               `<section id="${ids[i][1]}" style="${style.replace("top: 20", "top: 120")}, nativePaint: false}"></section>`;
+    }).join("");
+
+    create(`<section style="{position: 'relative', left: 0, top: 0, width: 700, height: 200, backgroundColor: '#808080'}">${nml}</section>`,
+           function(container) {
+        readScreen(function(screen) {
+            try {
+                ids.forEach(function(pair, i) {
+                    var native = find(container, pair[0]), js = find(container, pair[1]);
+                    Assert(native.__nativeBox && !native.__ctx, "box " + i + " painted by nidium");
+                    Assert(!js.__nativeBox && js.__ctx, "box " + i + " painted by JS");
+                    var center = screen(50 + i * 95, 40);
+                    Assert(center.join(",") != "128,128,128,255" || i == 4, "box " + i + " drawn : " + center);
+
+                    var differ = 0, first = null;
+                    for (var y = 5; y < 75; y++) {
+                        for (var x = 5 + i * 95; x < 95 + i * 95; x++) {
+                            var a = screen(x, y), b = screen(x, y + 100);
+                            for (var c = 0; c < 4; c++) {
+                                if (Math.abs(a[c] - b[c]) > 2) {
+                                    differ++;
+                                    first = first || [x, y, a, b];
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    Assert(differ == 0, "box " + i + " (" + BOXES[i] + ") : " + differ + " pixels differ, first " +
+                           JSON.stringify(first));
+                });
+            } finally {
+                done(container, next);
+            }
+        });
+    });
+}, 3000);
+
+Tests.registerAsync("NSS native painting follows the style", function(next) {
+    var id = name("el");
+    create(`<section style="{position: 'relative', left: 0, top: 0, width: 200, height: 100, backgroundColor: '#000000'}">` +
+           `<section id="${id}" style="{position: 'relative', left: 10, top: 10, width: 50, height: 50, backgroundColor: 'red'}"></section>` +
+           `</section>`, function(container) {
+        var el = find(container, id);
+        el.style.backgroundColor = "#00ff00";
+        el.style.width = 80;
+        readScreen(function(screen) {
+            try {
+                Assert.equal(screen(30, 30).join(","), "0,255,0,255", "new color");
+                Assert.equal(screen(80, 30).join(","), "0,255,0,255", "new width");
+                Assert.equal(screen(100, 30).join(","), "0,0,0,255", "out of the element");
+            } finally {
+                done(container, next);
+            }
+        });
+    });
+}, 3000);
+
+Tests.registerAsync("NSS painting by hand", function(next) {
+    var a = name("el"), b = name("el"), c = name("el");
+    create(`<section id="${a}" style="{width: 20, height: 20, backgroundColor: 'red'}"></section>` +
+           `<section id="${b}" style="{width: 20, height: 20, backgroundColor: 'red'}"></section>` +
+           `<section id="${c}" style="{width: 20, height: 20, backgroundColor: 'red'}"></section>`,
+           function(container) {
+        var painted = 0;
+        var elA = find(container, a), elB = find(container, b), elC = find(container, c);
+
+        // A paint() given to the element, a context asked for
+        elA.paint = function(ctx, w, h) { painted |= 1; };
+        elB.getContext("2d");
+        // A class with paintAfter()
+        class Marked extends Elements.Element {
+            paintAfter(ctx, w, h) { painted |= 2; }
+        }
+        require("ElementsStyles").ElementStyle.Inherit(Marked);
+        var marked = new Marked({});
+        marked.style.height = 20;
+        container.add(marked);
+
+        setTimeout(function() {
+            try {
+                Assert(!elA.__nativeBox && !elB.__nativeBox && !marked.__nativeBox, "painted by JS");
+                Assert(find(container, c).__nativeBox, "the others still painted by nidium");
+                Assert.equal(painted, 3, "paint() (1) and paintAfter() (2) called");
+            } finally {
+                done(container, next);
+            }
+        }, 100);
+    });
+}, 3000);
+
 })();

@@ -99,6 +99,14 @@ What the user asked for: a custom title bar, translucent, with custom buttons ("
   API for Windows and macOS (`UIInterface::setTitleBarRGBAColor()`/`setWindowControlsOffset()` exist but aren't
   exposed to JS).
 
+### Phase 4c — Native element engine and reactive platform (in progress)
+
+- [x] NSS/NML phase 0: bugs of the ShadowRoot, repaints, regression tests (`tests/jsunittest/NSS.js`)
+- [ ] NSS/NML phases 1-6: native box painting, incremental frames, compiled styles, native text, NSS 2, compiled NML.
+  See [[NSS-NML-Engine]]
+- [ ] Reactive platform: MCP + virtual pointers, native signals, NML 2 templates (Vue syntax), stores (Pinia),
+  `nidium dev` (HMR), TypeScript, `nidium pack`. See [[Reactive-Platform]]
+
 ### Phase 5 — WebGPU (Dawn)
 
 - [ ] Dawn as a dependency (it builds with CMake; its third parties: abseil, SPIRV-Tools, Tint...)

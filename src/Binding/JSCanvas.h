@@ -79,6 +79,16 @@ public:
 protected:
 
     bool JS_requestPaint();
+    void JS_setBox(JSContext *cx,
+                   JS::HandleString background,
+                   JS::HandleString borderColor,
+                   double borderWidth,
+                   double radius,
+                   JS::HandleString shadowColor,
+                   double shadowBlur,
+                   double shadowX,
+                   double shadowY);
+    void JS_clearBox();
     NIDIUM_DECL_JSCALL(getContext);
     NIDIUM_DECL_JSCALL(setContext);
     NIDIUM_DECL_JSCALL(addSubCanvas);

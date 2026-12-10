@@ -553,6 +553,9 @@ bool Context::frame(bool draw)
         SkIRect bounds = SkIRect::MakeEmpty();
         /* Nothing of it is in its clip */
         bool hidden = false;
+        /* A box (CanvasHandler::drawBox()) : the size of its area */
+        bool box = false;
+        SkRect boxArea = SkRect::MakeEmpty();
     };
 
     float ratio = Interface::SystemInterface::GetInstance()->backingStorePixelRatio();
@@ -570,7 +573,10 @@ bool Context::frame(bool draw)
         Composed &item            = composed[i];
         SkRect area               = SkRect::MakeEmpty();
 
-        Composition key = { canvasctx, 0, 0, com.left, com.top,
+        /* A box (see CanvasHandler::setBox()) has no context : its canvas identifies it */
+        Composition key = { canvasctx ? static_cast<const void *>(canvasctx)
+                                      : static_cast<const void *>(com.handler),
+                            0, 0, com.left, com.top,
                             static_cast<float>(com.opacity), { 0, 0, 0, 0 }, 0, 0, 0, 0,
                             { 0, 0, 0, 0 } };
 
@@ -587,7 +593,22 @@ bool Context::frame(bool draw)
                 roundf(com.clip.m_fRight * ratio), roundf(com.clip.m_fBottom * ratio));
         }
 
-        if ((item.picture = canvasctx->composePicture(com.opacity))) {
+        if (!canvasctx) {
+            /* A box, drawn by nidium (CanvasHandler::drawBox()) */
+            float width, height;
+
+            com.handler->boxArea(ratio, &width, &height, &key.content);
+            key.kind |= 8;
+
+            item.box     = true;
+            item.boxArea = SkRect::MakeWH(width, height);
+
+            area = item.boxArea.makeOffset(com.left * ratio, com.top * ratio);
+
+            if (com.needClip && !area.intersect(item.clip)) {
+                area.setEmpty();
+            }
+        } else if ((item.picture = canvasctx->composePicture(com.opacity))) {
             /* Another record each time something is drawn */
             key.kind |= 2;
             key.content = item.picture->uniqueID();
@@ -888,6 +909,26 @@ bool Context::frame(bool draw)
                 }
 
                 m_Stats.composed++;
+
+                if (item.box) {
+                    drawImages();
+
+                    canvas->save();
+
+                    if (com.needClip) {
+                        canvas->clipRect(item.clip);
+                    }
+
+                    canvas->translate(com.left * ratio, com.top * ratio);
+                    /* Nothing out of the surface a context would have */
+                    canvas->clipRect(item.boxArea);
+
+                    com.handler->drawBox(canvas, ratio, com.opacity);
+
+                    canvas->restore();
+
+                    continue;
+                }
 
                 if (item.picture) {
                     /* A canvas without surface : what was drawn on it is drawn here */

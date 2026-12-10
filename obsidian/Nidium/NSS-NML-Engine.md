@@ -87,12 +87,30 @@ Painting by hand stays a first class feature, at every level (the user's require
 - Hooks around the native box: `paintBefore(ctx, w, h)` (under the background) and `paintAfter(ctx, w, h)` (over the
   text), for an element that only adds something.
 - `ctx.drawBox(style, w, h)` gives the native box painter to a custom `paint()`: draw the standard box, then
-  anything on top, without rewriting it in JS.
+  anything on top, without rewriting it in JS (not done yet: `super.paint(ctx, w, h)` does it in JS).
 - Opt out: `nativePaint: false` in the style of an element or a class, `Elements.nativePaint = false` for the
   application (everything painted by element.js as today).
 - The JS path gets cheaper too: what `paint()` draws is recorded by a recorder shared by the frame into a picture
   per element (no 2D context, SkiaContext and recorder per element: the 50-75 KB), and replayed until
-  `requestPaint()`.
+  `requestPaint()` (not done yet).
+
+Done (2026-12-10): `Canvas.setBox()`/`clearBox()`, `CanvasHandler::drawBox()` called by the frame (no picture, no
+paint event), `element.js` gives the box once per script (microtask). The pixels are the ones of the JS painting
+(`tests/jsunittest/NSS.js` compares both, translucent and shadowed boxes included). 10 000 painted divs
+(`c_div_10000`, OpenGL, RTX 4090):
+
+| | JS painting | native box |
+|---|---|---|
+| First frames | 89 ms | 19 ms |
+| Change the background of all | 53 ms/frame | 11.9 ms/frame |
+| Change the width of all | 72 ms/frame | 20 ms/frame |
+| `requestPaint()` of all | 53 ms/frame | no frame drawn (nothing changed) |
+| Change one element | 10.9 ms/frame | 8.7 ms/frame |
+| Peak memory | 915 MB | 205 MB |
+| Create + add | 45 ms | 48 ms |
+
+What is left per frame is O(n): the layout walk, the composition list and the whole window drawn again on OpenGL
+(phase 2), and the `resize` event fired in JS for each element whose size changes.
 
 ### 2. Incremental frames (hotspots 3, 4)
 
@@ -154,7 +172,7 @@ an element. Bindings `{{expr}}` later, on signals.
 | Phase | Content | Expected |
 |---|---|---|
 | 0 | Bugs above, missing repaints, `addNSS` incremental, inline style cache, text nodes measured in one batch, cheap fixes of `Create`/`Node`. No API change | correctness, 1.5-3x on creation and text |
-| 1 | Native box painting | 10x repaint, 50x memory |
+| 1 | Native box painting (done for boxes, 4-5x) | 10x repaint, 50x memory |
 | 2 | Incremental frames, damage on OpenGL | one change O(changed) |
 | 3 | Compiled shared styles, native inheritance | 10-100x class application |
 | 4 | Native text | text no longer the bottleneck |

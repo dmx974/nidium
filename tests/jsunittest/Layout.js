@@ -149,6 +149,8 @@ Tests.registerAsync("Element context (created when there is something to paint)"
         el.style.top = 0;
         el.style.width = 50;
         el.style.height = 50;
+        // Painted by JS : the native painting has no context (see NSS.js)
+        el.style.nativePaint = false;
     }
 
     painted.style.backgroundColor = "#ff0000";

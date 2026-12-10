@@ -9,6 +9,7 @@
 #include <stdbool.h>
 #include <string.h>
 #include <strings.h>
+#include <cmath>
 
 #include "Graphics/SkiaContext.h"
 #include "Graphics/Canvas3DContext.h"
@@ -358,6 +359,51 @@ bool JSCanvas::JS_requestPaint()
     m_CanvasHandler->invalidate();
 
     return true;
+}
+
+/*
+    The box painted by nidium (see CanvasHandler::setBox()) : colors as CSS
+    strings ("" for none), a radius < 0 for none
+*/
+void JSCanvas::JS_setBox(JSContext *cx,
+                         JS::HandleString background,
+                         JS::HandleString borderColor,
+                         double borderWidth,
+                         double radius,
+                         JS::HandleString shadowColor,
+                         double shadowBlur,
+                         double shadowX,
+                         double shadowY)
+{
+    auto color = [cx](JS::HandleString str) -> uint32_t {
+        if (!str || JS_GetStringLength(str) == 0) {
+            return 0;
+        }
+
+        JSAutoByteString cstr(cx, str);
+
+        return cstr.ptr() ? Graphics::SkiaContext::ParseColor(cstr.ptr()) : 0;
+    };
+
+    CanvasHandler::Box box;
+
+    box.background  = color(background);
+    box.borderColor = color(borderColor);
+    box.borderWidth = std::isfinite(borderWidth) ? borderWidth : 0;
+    box.radius      = std::isfinite(radius) ? radius : -1;
+    box.shadowColor = color(shadowColor);
+    box.shadowBlur  = std::isfinite(shadowBlur) ? shadowBlur : 0;
+    box.shadowX     = std::isfinite(shadowX) ? shadowX : 0;
+    box.shadowY     = std::isfinite(shadowY) ? shadowY : 0;
+
+    m_CanvasHandler->setBox(box);
+}
+
+void JSCanvas::JS_clearBox()
+{
+    m_CanvasHandler->clearBox();
+    /* Painted by its context from now on */
+    m_CanvasHandler->invalidate();
 }
 
 bool JSCanvas::JS_getContext(JSContext *cx, JS::CallArgs &args)
@@ -1400,6 +1446,8 @@ JSFunctionSpec *JSCanvas::ListMethods()
 {
     static JSFunctionSpec funcs[] = {
         CLASSMAPPER_FN_TYPED(JSCanvas, requestPaint),
+        CLASSMAPPER_FN_TYPED(JSCanvas, setBox),
+        CLASSMAPPER_FN_TYPED(JSCanvas, clearBox),
         CLASSMAPPER_FN(JSCanvas, getContext, 1),
         CLASSMAPPER_FN(JSCanvas, setContext, 1),
         CLASSMAPPER_FN(JSCanvas, addSubCanvas, 1),

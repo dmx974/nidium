@@ -15,6 +15,11 @@
 #include "Interface/SystemInterface.h"
 #include "Binding/JSCanvas2DContext.h"
 
+#include "include/core/SkBlurTypes.h"
+#include "include/core/SkCanvas.h"
+#include "include/core/SkMaskFilter.h"
+#include "include/core/SkPaint.h"
+
 /* <windows.h> (included by the headers above) : CanvasHandler::MOUSE_EVENT */
 #undef MOUSE_EVENT
 
@@ -607,7 +612,10 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
 
             if (m_NeedPaint) {
                 m_NeedPaint = false;
-                this->paint();
+                /* A box is painted by nidium : no JS */
+                if (!this->composesBox()) {
+                    this->paint();
+                }
             }
 
             /*
@@ -618,10 +626,12 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
                 return;
             }
 
-            /* Nothing to compose without a context */
+            /* Nothing to compose without a context, but a box */
             if (m_Context) {
                 m_Context->markFrame(frame);
 
+                compList.push_back(std::move(compctx));
+            } else if (this->boxDraws()) {
                 compList.push_back(std::move(compctx));
             }
         }
@@ -1001,6 +1011,144 @@ bool CanvasHandler::checkLoaded(bool async)
     }
 
     return false;
+}
+
+void CanvasHandler::setBox(const Box &box)
+{
+    m_HasBox = true;
+    m_Box    = box;
+}
+
+void CanvasHandler::clearBox()
+{
+    m_HasBox = false;
+}
+
+/* As SkiaContext : the blur of a shadow as the standard deviation of Skia */
+static inline SkScalar BoxBlurToSigma(double blur)
+{
+    return blur > 0 ? 0.57735f * blur + 0.5f : 0;
+}
+
+void CanvasHandler::boxArea(float ratio, float *width, float *height, uint64_t *content) const
+{
+    float w = this->getComputedWidth(), h = this->getComputedHeight(), c = p_Coating;
+
+    /* As SkiaContext::CreateRecording() */
+    *width  = ceilf(nidium_max(w + c * 2, 1) * ratio);
+    *height = ceilf(nidium_max(h + c * 2, 1) * ratio);
+
+    /* FNV-1a of what is drawn */
+    float size[4]  = { w, h, c, ratio };
+    uint64_t hash  = 0xcbf29ce484222325ULL;
+    auto add = [&hash](const void *data, size_t len) {
+        const uint8_t *bytes = static_cast<const uint8_t *>(data);
+        for (size_t i = 0; i < len; i++) {
+            hash = (hash ^ bytes[i]) * 0x100000001b3ULL;
+        }
+    };
+
+    add(&m_Box, sizeof(m_Box));
+    add(size, sizeof(size));
+
+    /* 0 means "unknown" for the composition */
+    *content = hash | 1;
+}
+
+void CanvasHandler::drawBox(SkCanvas *canvas, float ratio, float opacity) const
+{
+    const Box &box = m_Box;
+    float width    = this->getComputedWidth();
+    float height   = this->getComputedHeight();
+    float coating  = p_Coating;
+    bool fill      = box.fills();
+    bool stroke    = box.strokes();
+    bool shadow    = fill && box.shadowBlur > 0 && SkColorGetA(box.shadowColor) != 0;
+
+    /*
+        Drawn as Elements.Element.paint() draws on the record of a 2D
+        context : the same transformation and the same paints, so both give
+        the same pixels.
+    */
+    canvas->save();
+    canvas->scale(ratio, ratio);
+    canvas->translate(coating, coating);
+
+    /*
+        Translucent : as a whole, as a record is drawn, when its shapes can
+        overlap. One shape takes the opacity in its paint.
+    */
+    bool layer   = opacity < 1.0f && (shadow || (fill && stroke));
+    float alpha  = layer ? 1.0f : opacity;
+
+    if (layer) {
+        canvas->saveLayerAlphaf(nullptr, opacity);
+    }
+
+    if (fill) {
+        SkRect rect = SkRect::MakeWH(width, height);
+        SkPaint paint;
+
+        paint.setAntiAlias(true);
+        paint.setDither(true);
+        paint.setColor(box.background);
+        paint.setAlphaf(paint.getAlphaf() * alpha);
+
+        auto draw = [&](const SkPaint &p) {
+            if (box.radius > 0) {
+                canvas->drawRoundRect(rect, box.radius, box.radius, p);
+            } else {
+                canvas->drawRect(rect, p);
+            }
+        };
+
+        if (shadow) {
+            SkPaint shadowPaint(paint);
+
+            shadowPaint.setColor(box.shadowColor);
+            shadowPaint.setAlphaf(shadowPaint.getAlphaf() * paint.getAlphaf());
+            shadowPaint.setMaskFilter(SkMaskFilter::MakeBlur(
+                kNormal_SkBlurStyle, BoxBlurToSigma(box.shadowBlur), false));
+
+            canvas->save();
+            /* Neither the offset nor the blur are affected by the transformation */
+            canvas->setMatrix(canvas->getLocalToDeviceAs3x3().postTranslate(
+                box.shadowX, box.shadowY));
+            draw(shadowPaint);
+            canvas->restore();
+        }
+
+        draw(paint);
+    }
+
+    if (stroke) {
+        /* Around the box */
+        float half  = box.borderWidth * 0.5f;
+        SkRect rect = SkRect::MakeXYWH(-half, -half, width + box.borderWidth,
+                                       height + box.borderWidth);
+        float radius = box.radius >= 0 ? box.radius + half : 0;
+        SkPaint paint;
+
+        paint.setAntiAlias(true);
+        paint.setDither(true);
+        paint.setStyle(SkPaint::kStroke_Style);
+        paint.setStrokeWidth(box.borderWidth);
+        paint.setStrokeMiter(10);
+        paint.setColor(box.borderColor);
+        paint.setAlphaf(paint.getAlphaf() * alpha);
+
+        if (radius > 0) {
+            canvas->drawRoundRect(rect, radius, radius, paint);
+        } else {
+            canvas->drawRect(rect, paint);
+        }
+    }
+
+    if (layer) {
+        canvas->restore();
+    }
+
+    canvas->restore();
 }
 
 void CanvasHandler::paint()
