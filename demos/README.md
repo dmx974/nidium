@@ -159,6 +159,8 @@ full window, resizable.
   `bin\nidium.exe demos\showcase\extrude\index.nml`
 - [webgl2-bench](showcase/webgl2-bench/README.md) (WebGL 2 bench): a million instanced cubes, a terrain of 10 M triangles and deferred shading with 1000 lights, with the GPU time of each frame.
   `bin\nidium.exe demos\showcase\webgl2-bench\index.nml`
+- [city](showcase/city/README.md) (Neon Bay): a city at night, wet and lit by its neon signs, with traffic and a car to drive. Assets: `node tools\fetch-assets.js` (plain look without them).
+  `bin\nidium.exe demos\showcase\city\index.nml`
 
 ## Starters
 
