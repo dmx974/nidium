@@ -147,6 +147,8 @@ full window, resizable.
   `bin\nidium.exe demos\showcase\grid-ops\index.nml`
 - [cyber-ops](showcase/cyber-ops/README.md) (SENTINEL): a security operations center: attacks on a 3D globe, a packet waterfall, a breach that spreads and is contained.
   `bin\nidium.exe demos\showcase\cyber-ops\index.nml`
+- [situation-wall](showcase/situation-wall/README.md) (Situation wall): the 3D scenes of the four control rooms as tiles of one window (one WebGL 2 context, one loop), a shared alert ticker, a click or 1 to 4 maximises a tile.
+  `bin\nidium.exe demos\showcase\situation-wall\index.nml`
 - [physics-lab](showcase/physics-lab/README.md) (Physics lab): cloth, soft bodies, a GPU fluid and a wrecking ball, each with an automatic demo.
   `bin\nidium.exe demos\showcase\physics-lab\index.nml`
 - [vector](showcase/vector/README.md) (Vector): a Bezier editor on Path2D: pen, shapes, boolean operations, gradients, morphs, SVG import and export.

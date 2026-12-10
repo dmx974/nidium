@@ -42,7 +42,7 @@ function draw(v, ctx, cw, ch, d, now, dt) {
     const breach = st.phase > 8 && st.phase < 32;
     const target = breach ? 0.05 : now * 0.12;
     if (breach) yaw += (target - yaw) * Math.min(1, dt * 1.2); else { const d = ((target - yaw) % 6.2832 + 9.4248) % 6.2832 - 3.1416; yaw += d * Math.min(1, dt * 1.2); }
-    const tilt = 0.62, D = 3.35;
+    const tilt = 0.62, D = d.D || 3.35;
     const eye = [Math.sin(yaw) * Math.cos(tilt) * D, Math.sin(tilt) * D, Math.cos(yaw) * Math.cos(tilt) * D];
     const c = norm3(eye);
     const proj = CRGL.mat.perspective(0.62, v.w / v.h, 0.5, 10), vm = CRGL.mat.lookAt(eye, [0, 0, 0], [0, 1, 0]);

@@ -1,0 +1,22 @@
+<application>
+    <meta>
+        <title>Situation wall // four control rooms</title>
+        <viewport>1600x900</viewport>
+        <identifier>com.nidium.showcase.situationwall</identifier>
+        <resizable>true</resizable>
+        <access>..</access>
+    </meta>
+    <assets>
+        <script src="../air-traffic/hud.js"></script>
+        <script src="../control-rooms-gl.js"></script>
+        <script src="../mission-control/scene3d.js"></script>
+        <script src="../air-traffic/scene3d.js"></script>
+        <script src="../grid-ops/model.js"></script>
+        <script src="../grid-ops/scene3d.js"></script>
+        <script src="../cyber-ops/land.js"></script>
+        <script src="../cyber-ops/scene3d.js"></script>
+        <script src="sims.js"></script>
+        <script src="wall.js"></script>
+    </assets>
+    <layout></layout>
+</application>

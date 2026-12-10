@@ -227,7 +227,7 @@ class Scene {
            own targets and composed in the rectangle |rect| of the canvas (place() moves it). opts.share : a Scene whose
            programs and meshes are reused */
         const sh = opts.share;
-        if (opts.canvas) { this.canvas = opts.canvas; this.tile = true; this.rect = { x, y, w, h }; }
+        if (opts.canvas) { this.canvas = opts.canvas; this.tile = true; this.rect = { x, y, w, h }; this.ch = opts.canvasH || this.canvas.height; }
         else { const c = this.canvas = new Canvas(w, h); c.position = "relative"; c.left = x; c.top = y; parent.add(c); }
         const gl = this.gl = opts.gl || this.canvas.getContext("webgl2", { antialias: false });
         this.samples = opts.samples === undefined ? 4 : opts.samples;
@@ -303,6 +303,8 @@ class Scene {
         for (const rb of this.rbs) gl.deleteRenderbuffer(rb);
         this.w = w; this.h = h; this.targets();
     }
+    /* the shadow map can be added later (a tile that is maximised) */
+    enableShadow(n) { if (!this.smap) { this.smap = n; this.shadowTarget(); } }
     /* where a tile is composed in the shared canvas (any size) */
     place(x, y, w, h) { this.rect.x = x; this.rect.y = y; this.rect.w = w; this.rect.h = h; }
     targets() {
@@ -491,7 +493,7 @@ class Scene {
                 pass(P.blur, this.fboA, this.hw, this.hh); bind(0, this.bloomB, P.blur.u.u_tex); gl.uniform2f(P.blur.u.u_dir, 0, k / this.hh); gl.drawArrays(gl.TRIANGLES, 0, 3);
             }
         }
-        if (this.tile) { const R = this.rect; pass(P.comp, null, R.w, R.h); gl.viewport(R.x, this.canvas.height - R.y - R.h, R.w, R.h); }
+        if (this.tile) { const R = this.rect; pass(P.comp, null, R.w, R.h); gl.viewport(R.x, this.ch - R.y - R.h, R.w, R.h); }
         else pass(P.comp, null, w, h);
         bind(0, this.resTex, P.comp.u.u_scene); bind(1, this.bloomA, P.comp.u.u_bloom); gl.uniform1f(P.comp.u.u_k, this.bloomK);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
