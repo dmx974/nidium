@@ -30,10 +30,18 @@ const clockNode = dsp.createNode("custom-source", 0, 2);
 const fileNode = dsp.createNode("source", 0, 2);
 const rackNode = dsp.createNode("custom", 2, 2);
 const target = dsp.createNode("target", 2, 0);
+/* The native analyser (C++, opus-audio's nodes) after the rack, when the build has it: it measures what leaves the
+   rack independently of the JS meters (the selftest compares their loudness), and is where the native mastering
+   nodes will go */
+let analyser = null;
+try { analyser = dsp.createNode("analyser", 2, 2); } catch (e) { analyser = null; }
 for (let c = 0; c < 2; c++) {
     dsp.connect(clockNode.output[c], rackNode.input[c]);
     dsp.connect(fileNode.output[c], rackNode.input[c]);
-    dsp.connect(rackNode.output[c], target.input[c]);
+    if (analyser) {
+        dsp.connect(rackNode.output[c], analyser.input[c]);
+        dsp.connect(analyser.output[c], target.input[c]);
+    } else dsp.connect(rackNode.output[c], target.input[c]);
 }
 clockNode.assignProcessor(function(frames) {
     for (let c = 0; c < frames.data.length; c++) frames.data[c].fill(0);
@@ -691,6 +699,12 @@ function selftest() {
                 const M = Rack.meter;
                 check("latency, linear phase EQ", M.latency > 2000, M.latency + " samples in the rack, " + ((dsp.latency || 0) * 1000).toFixed(1) + " ms of output: " + ((dsp.latency || 0) * 1000 + M.latency / dsp.sampleRate * 1000).toFixed(1) + " ms");
                 check("limiter: true peak under -1 dBTP", 20 * Math.log10(M.tp) <= -0.9, (20 * Math.log10(M.tp)).toFixed(2) + " dBTP, LUFS short term " + M.lufs.s.toFixed(1));
+                if (analyser) {
+                    const nm = analyser.meters;
+                    check("loudness: the JS meter agrees with the native analyser (within 0.5 LU)", Math.abs(nm.lufsS - M.lufs.s) < 0.5,
+                          "JS " + M.lufs.s.toFixed(2) + ", native " + nm.lufsS.toFixed(2) + " LUFS short term");
+                } else log("      no native analyser in this build");
+                if (dsp.cpuLoad !== undefined) log("      whole graph: cpuLoad " + (dsp.cpuLoad * 100).toFixed(1) + " %, cpuPeak " + ((dsp.cpuPeak || 0) * 100).toFixed(1) + " %");
                 setParam("meq.linear", 0);
             }],
             [5, () => setParam("bypass", 0), () => { stats.la = Rack.meter.lufs.s; }],
@@ -702,7 +716,8 @@ function selftest() {
                 check("no underrun", u == 0, u + " in " + ((performance.now() - t0) / 1000).toFixed(0) + " s, " + stats.reports + " reports");
             }],
             [4, () => applyPreset("warm bus"), () => {}],
-            [3, () => setPlaying(false), () => { stats.r0 = stats.reports; stats.f0 = document.getFrameStats ? document.getFrameStats() : null; }],
+            // stopped: 1.5 s of tail, then the meters fall (the PPM holds its peaks 1.5 s), then nothing
+            [5, () => setPlaying(false), () => { stats.r0 = stats.reports; stats.f0 = document.getFrameStats ? document.getFrameStats() : null; }],
             [1.5, () => {}, () => {
                 const f1 = document.getFrameStats ? document.getFrameStats() : null;
                 const drawn = f1 && stats.f0 ? (f1.drawn !== undefined ? f1.drawn - stats.f0.drawn : 0) : 0;

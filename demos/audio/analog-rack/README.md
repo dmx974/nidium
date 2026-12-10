@@ -76,6 +76,7 @@ Measured by `--selftest` on Windows, blocks of 512 at 48 kHz:
 - the oversampler alone nulls at -78 dB; the bypass is the input delayed by the latency, to the bit; the 3 bands sum
   flat within 0.006 dB; the linear phase EQ matches its curve within 0.013 dB; the limiter holds -1.04 dBTP with
   12 dB into it
+- the short-term loudness of the JS meter is the one of the native `analyser` placed after the rack (within 0.01 LU)
 
 ## Files
 
