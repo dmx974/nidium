@@ -258,11 +258,35 @@ void main() {
         }
         makeCar();
     }
+    // The keyboard path: the window events and --drive-script both end here
+    function keyInput(code, down) {
+        if (!Lab.cur || Lab.cur.id != "stunt") return;
+        st.keys[code] = down;
+        if (!down) return;
+        if ([65, 68, 83, 87, 37, 38, 39, 40, 32].indexOf(code) >= 0 && Lab.auto) { Lab.auto = false; if (Lab.autoSwitch) Lab.autoSwitch.checked = false; }
+        if (code == 82 && car) rescue();
+    }
+    // --drive-script="0.5:W+,6:A+,6.4:A-,12:R": keys from a timeline (seconds of simulation), W A S D SPACE SHIFT R, + press, - release, none for a tap
+    const KEYCODES = { W: 87, A: 65, S: 83, D: 68, SPACE: 32, SHIFT: 16, R: 82 };
+    const DRIVE = (() => {
+        const a = process.argv.find((x) => x.startsWith("--drive-script="));
+        if (!a) return null;
+        return a.slice(15).split(",").map((tok) => { const m = /^([\d.]+):([A-Z]+)([+-]?)$/.exec(tok.trim()); return m ? { t: +m[1], code: KEYCODES[m[2]], act: m[3] } : null; }).filter((x) => x && x.code).sort((p, q) => p.t - q.t);
+    })();
+    let driveI = 0;
+    function driveScript() {
+        while (DRIVE && driveI < DRIVE.length && DRIVE[driveI].t <= st.t) {
+            const e = DRIVE[driveI++];
+            if (e.act == "+") keyInput(e.code, true); else if (e.act == "-") keyInput(e.code, false); else { keyInput(e.code, true); keyInput(e.code, false); }
+            if (STAT) console.log("[stunt] drive t " + st.t.toFixed(2) + " key " + e.code + " " + (e.act || "tap"));
+        }
+    }
+
     function rescue() {
         const B = world.B, o = car.body.i * ST, R = o + R0;
         const yaw = Math.atan2(B[R + 2], B[R + 8]);
         car.body.setAngle(0, 1, 0, yaw);
-        B[o + Y] += 1.5; B[o + VY] = 0; B[o + WX] = B[o + WY] = B[o + WZ] = 0;
+        B[o + Y] += 1.5; B[o + VX] *= 0.3; B[o + VY] = 0; B[o + VZ] *= 0.3; B[o + WX] = B[o + WY] = B[o + WZ] = 0;
     }
 
     /* ----------------------------------------------------------------------- rays and the car */
@@ -301,7 +325,9 @@ void main() {
         car.steer += (steerIn * Math.min(0.5, 8 * 2.65 / (spd * spd + 1)) - car.steer) * Math.min(1, dt * 8);
         const sa = Math.sin(car.steer), ca = Math.cos(car.steer);
         let grounded = 0, skid = 0;
-        for (const wh of car.wheels) {
+        car.odd = !car.odd;      // the wheels are solved one after the other: alternate the order so that neither side is favoured
+        for (let wi = 0; wi < 4; wi++) {
+            const wh = car.wheels[car.odd ? 3 - wi : wi];
             const mx = B[o] + B[R] * wh.x + B[R + 1] * wh.y + B[R + 2] * wh.z, my = B[o + 1] + B[R + 3] * wh.x + B[R + 4] * wh.y + B[R + 5] * wh.z, mz = B[o + 2] + B[R + 6] * wh.x + B[R + 7] * wh.y + B[R + 8] * wh.z;
             const t = raycast(mx, my, mz, -ux, -uy, -uz, MAXLEN + WR);
             if (t < 0) { wh.s += (MAXLEN - wh.s) * Math.min(1, dt * 10); wh.on = false; wh.spin += wh.vspin * dt; continue; }
@@ -446,8 +472,8 @@ void main() {
             gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE);
             gl.bindFramebuffer(gl.FRAMEBUFFER, null);
             st.timer = gl.getExtension("EXT_disjoint_timer_query_webgl2");
-            window.on("keydown", (e) => { if (Lab.cur && Lab.cur.id == "stunt") { st.keys[e.keyCode] = true; if ([65, 68, 83, 87, 37, 38, 39, 40, 32].indexOf(e.keyCode) >= 0 && Lab.auto) { Lab.auto = false; if (Lab.autoSwitch) Lab.autoSwitch.checked = false; } if (e.keyCode == 82 && car) rescue(); } });
-            window.on("keyup", (e) => { st.keys[e.keyCode] = false; });
+            window.on("keydown", (e) => keyInput(e.keyCode, true));
+            window.on("keyup", (e) => keyInput(e.keyCode, false));
             console.log("[stunt] webgl2, depth shadow map " + SMAP + ", gpu timer " + (st.timer ? "yes" : "no"));
         }
         view.add(st.canvas);
@@ -476,7 +502,9 @@ void main() {
         // The cabin sits on the chassis
         const cx = B[o] + B[R + 1] * 0.5 - B[R + 2] * 0.2, cy = B[o + 1] + B[R + 4] * 0.5 - B[R + 5] * 0.2, cz = B[o + 2] + B[R + 7] * 0.5 - B[R + 8] * 0.2;
         put(2, cx, cy, cz, qc[0], qc[1], qc[2], qc[3], 0.78, 0.25, 1.0, DARK);
-        for (const wh of car.wheels) {
+        car.odd = !car.odd;      // the wheels are solved one after the other: alternate the order so that neither side is favoured
+        for (let wi = 0; wi < 4; wi++) {
+            const wh = car.wheels[car.odd ? 3 - wi : wi];
             const mx = B[o] + B[R] * wh.x + B[R + 1] * wh.y + B[R + 2] * wh.z, my = B[o + 1] + B[R + 3] * wh.x + B[R + 4] * wh.y + B[R + 5] * wh.z, mz = B[o + 2] + B[R + 6] * wh.x + B[R + 7] * wh.y + B[R + 8] * wh.z;
             const x = mx - B[R + 1] * wh.s, y = my - B[R + 4] * wh.s, z = mz - B[R + 7] * wh.s;
             let q = qc;
@@ -595,11 +623,18 @@ void main() {
         do {
             if (!pending) {
                 if (owed < DT) break;
-                owed -= DT; st.t += DT;
+                owed -= DT; st.t += DT; driveScript();
                 world.begin(DT); control(DT); pending = true;
             }
             if (world.advance(1500)) { pending = false; st.steps++; }
         } while (performance.now() - t0 < BUDGET);
+        if (STAT) {
+            const now = performance.now(), el = now - t0, gap = st.lastStep ? now - st.lastStep : 0;
+            st.lastStep = now;
+            if (st.worst == null || el > st.worst) st.worst = el;
+            if (gap > st.worstGap || st.worstGap == null) st.worstGap = gap;
+            if (el > 6 || gap > 40) console.log("[stunt] spike t " + st.t.toFixed(2) + " step " + el.toFixed(1) + " ms, gap " + gap.toFixed(1) + " ms, awake " + world.awake + " nc " + world.nc + " phase " + world.P.phase + " owed " + owed.toFixed(3));
+        }
     }
     // The scene starts again every 40 s
     function auto(t) {
@@ -624,7 +659,7 @@ void main() {
             if (!st.sT || now - st.sT > 1000) {
                 if (st.sT) {
                     st.rate = (st.steps - st.s0) / ((now - st.sT) / 1000) * DT;
-                    if (STAT) console.log("[stunt] t " + st.t.toFixed(1) + " fps " + Math.round(Lab.stat.fps) + " sim " + Math.round(st.rate * 100) + "% speed " + (car ? Math.round(Math.abs(car.speed) * 3.6) : 0) + "km/h z " + (car ? world.B[car.body.i * ST + 2].toFixed(0) : 0) + " awake " + world.awake + " contacts " + world.nc + " grounded " + (car ? car.grounded : 0));
+                    if (STAT) console.log("[stunt] t " + st.t.toFixed(1) + " fps " + Math.round(Lab.stat.fps) + " sim " + Math.round(st.rate * 100) + "% speed " + (car ? Math.round(Math.abs(car.speed) * 3.6) : 0) + "km/h z " + (car ? world.B[car.body.i * ST + 2].toFixed(0) : 0) + " awake " + world.awake + " contacts " + world.nc + " grounded " + (car ? car.grounded : 0) + " up " + (car ? world.B[car.body.i * ST + R0 + 4].toFixed(2) : 0) + " worstStep " + (st.worst || 0).toFixed(1) + " worstGap " + (st.worstGap || 0).toFixed(0)); st.worst = 0; st.worstGap = 0;
                 }
                 st.sT = now; st.s0 = st.steps;
             }

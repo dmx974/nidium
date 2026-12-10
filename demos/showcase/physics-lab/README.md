@@ -108,7 +108,9 @@ A wall only breaks if the car goes through it: the contact face is picked by tim
 
 Rendering: instanced slots (crates, ramps, car, ragdoll boxes, capsules, wheels), 4x MSAA, a shadow map that follows the car, a radial motion blur that grows with speed, a chase camera and, in the auto demo, a director camera beside the road at the walls.
 
-Keys: W/S or up/down, A/D or left/right, space brake, shift boost, R rescue. Options: `--scene=stunt`, `--statstunt` (log per second), `--slow` (quarter speed), `--startz=N`.
+Keys: W/S or up/down, A/D or left/right, space brake, shift boost, R rescue (a car on its roof for 2.5 s is put back by itself). Options: `--scene=stunt`, `--statstunt` (log per second, with the worst step and frame gap, and `spike` lines for a step over 6 ms or a gap over 40 ms), `--slow` (quarter speed), `--startz=N`.
+
+`--drive-script="0.3:W+,12:D+,12.4:D-,20:R"` presses keys from a timeline in seconds of simulation (W A S D SPACE SHIFT R; `+` press, `-` release, nothing is a tap). It goes through `keyInput()`, the function the window `keydown`/`keyup` events call, so it is the keyboard path without a real key.
 
 Events for the sound: `impact` (`kind` car, ragdoll, crate, ground or ramp, `material`, `speed`, `intensity`; weak ones are limited to one per 40 ms of simulation) and `gear` (`gear`, `rpm`, `up`). `Lab.audioState` has `motion`, `rpm`, `throttle`, `speed`, `airborne`, `skid`, `gear`, `awake`.
 
