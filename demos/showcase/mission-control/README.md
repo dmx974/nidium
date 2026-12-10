@@ -21,3 +21,7 @@ The telemetry is a function of the mission time (`Flight` in `mission.js`), so a
 ## Notes
 
 - One `requestAnimationFrame()` loop redraws the 13 panels (each one a canvas). Measured with `NIDIUM_FRAME_TIMING=1`: 166 fps (the refresh rate), about 0.7 ms of JS and 0.5 ms of flush per frame.
+
+## The globe (WebGL 2)
+
+The trajectory panel draws a procedural Earth with the shared `../control-rooms-gl.js` (`Scene.planet()`): continents, ice, drifting clouds, day and night (city lights on the dark side, a warm terminator, a specular sea), an atmosphere shell, three inclined orbits with satellites, the planned arc (dashed) and the part flown, the launch sites and the vehicle as emissive spheres, MSAA and bloom. The Earth turns slowly; the rings, the labels and the readouts are a 2D layer above it. The meta lists `<access>..</access>` so the shared script loads.

@@ -3,8 +3,10 @@
         <title>ORBITAL // Mission Control</title>
         <viewport>1600x900</viewport>
         <identifier>com.nidium.showcase.missioncontrol</identifier>
+        <access>..</access>
     </meta>
     <assets>
+        <script src="../control-rooms-gl.js"></script>
         <script src="mission.js"></script>
         <script src="audio.js"></script>
     </assets>

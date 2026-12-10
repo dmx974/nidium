@@ -133,6 +133,52 @@ void main() {
     if (u_round > 0.5) { float r = length(gl_PointCoord - 0.5) * 2.0; if (r > 1.0) discard; c.a *= 1.0 - r * r * 0.8; }
     o_col = vec4(c.rgb * c.a, c.a);
 }`;
+/* a planet : a procedural Earth (continents, ice, clouds), day and night (city lights, warm terminator), a specular sea, and an atmosphere shell */
+const PLANET_VS = `#version 300 es
+layout(location = 0) in vec3 a_pos; layout(location = 1) in vec3 a_nrm;
+uniform mat4 u_vp; uniform vec3 u_center; uniform float u_radius;
+out vec3 v_n; out vec3 v_pos;
+void main() { v_n = a_nrm; v_pos = u_center + a_pos * u_radius; gl_Position = u_vp * vec4(v_pos, 1.0); }`;
+const PLANET_FS = `#version 300 es
+precision highp float;
+in vec3 v_n; in vec3 v_pos; out vec4 o_col;
+uniform vec3 u_m0; uniform vec3 u_m1; uniform vec3 u_m2; uniform vec3 u_sun; uniform vec3 u_eye; uniform float u_time; uniform float u_atmo;
+float h3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float n3(vec3 x) {
+    vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(mix(h3(i), h3(i + vec3(1, 0, 0)), f.x), mix(h3(i + vec3(0, 1, 0)), h3(i + vec3(1, 1, 0)), f.x), f.y),
+               mix(mix(h3(i + vec3(0, 0, 1)), h3(i + vec3(1, 0, 1)), f.x), mix(h3(i + vec3(0, 1, 1)), h3(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+void main() {
+    vec3 n = normalize(v_n), view = normalize(u_eye - v_pos);
+    float ndv = max(dot(n, view), 0.0), ndl = dot(n, u_sun);
+    if (u_atmo > 0.5) {
+        float rim = pow(1.0 - ndv, 3.0), lit = 0.25 + 0.75 * smoothstep(-0.35, 0.45, ndl);
+        o_col = vec4(vec3(0.16, 0.5, 1.0) * rim * lit * 0.55, 1.0); return;
+    }
+    vec3 b = vec3(dot(n, u_m0), dot(n, u_m1), dot(n, u_m2));
+    float c = n3(b * 2.2) * 0.62 + n3(b * 5.0) * 0.28 + n3(b * 11.0) * 0.1;
+    float land = smoothstep(0.52, 0.56, c);
+    float ice = smoothstep(0.86, 0.96, abs(b.z) + (n3(b * 9.0) - 0.5) * 0.2);
+    float elev = clamp((c - 0.55) * 4.0, 0.0, 1.0);
+    vec3 sea = mix(vec3(0.02, 0.1, 0.26), vec3(0.06, 0.3, 0.5), smoothstep(0.35, 0.55, c));
+    vec3 ground = mix(vec3(0.12, 0.34, 0.13), vec3(0.5, 0.4, 0.22), elev);
+    ground = mix(ground, vec3(0.55, 0.5, 0.42), smoothstep(0.6, 1.0, elev) * 0.6);
+    vec3 col = mix(sea, ground, land);
+    col = mix(col, vec3(0.85, 0.92, 0.96), ice);
+    float cl = smoothstep(0.55, 0.8, n3(b * 4.0 + vec3(u_time * 0.02, 0.0, 0.0)) * 0.7 + n3(b * 9.0 + vec3(0.0, u_time * 0.03, 0.0)) * 0.3);
+    col = mix(col, vec3(0.9), cl * 0.55);
+    float day = smoothstep(-0.08, 0.25, ndl);
+    vec3 lit = col * (0.05 + 1.5 * max(ndl, 0.0));
+    vec3 spec = vec3(1.0, 0.95, 0.85) * pow(max(dot(reflect(-u_sun, n), view), 0.0), 60.0) * (1.0 - land) * (1.0 - cl) * 0.7;
+    vec3 night = col * 0.06 * (1.0 - cl * 0.5);
+    float city = step(0.86, n3(b * 38.0)) * smoothstep(0.5, 0.7, n3(b * 7.0)) * land * (1.0 - ice);
+    night += vec3(1.0, 0.72, 0.35) * city * 1.5 * (1.0 - cl * 0.7);
+    vec3 outc = mix(night, lit + spec, day);
+    outc += vec3(1.0, 0.45, 0.2) * exp(-abs(ndl) * 9.0) * 0.1 * (0.5 + 0.5 * ndv);
+    outc += vec3(0.2, 0.55, 1.0) * pow(1.0 - ndv, 4.0) * (0.15 + 0.85 * day) * 0.45;
+    o_col = vec4(outc, 1.0);
+}`;
 /* the post processing, on a triangle that covers the screen */
 const POST_VS = `#version 300 es
 out vec2 v_uv;
@@ -163,7 +209,7 @@ function mesh(kind) {
             idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
         }
     } else {
-        const A = 16, B = 12;
+        const A = kind === "planet" ? 48 : 16, B = kind === "planet" ? 32 : 12;
         for (let j = 0; j <= B; j++) for (let i = 0; i <= A; i++) {
             const th = j / B * Math.PI, ph = i / A * 6.2832, x = Math.sin(th) * Math.cos(ph), y = Math.cos(th), z = Math.sin(th) * Math.sin(ph);
             v.push(x, y, z, x, y, z);
@@ -189,12 +235,13 @@ class Scene {
             tri: this.program(TRI_VS, TRI_FS, ["u_vp", "u_lvp", "u_shadow", "u_eye", "u_light", "u_texel", "u_useShadow", "u_rim"], "tri"),
             shadow: this.program(SHADOW_VS, SHADOW_FS, ["u_lvp"], "shadow"),
             flat: this.program(FLAT_VS, FLAT_FS, ["u_vp", "u_round"], "flat"),
+            planet: this.program(PLANET_VS, PLANET_FS, ["u_vp", "u_center", "u_radius", "u_m0", "u_m1", "u_m2", "u_sun", "u_eye", "u_time", "u_atmo"], "planet"),
             bright: this.program(POST_VS, BRIGHT_FS, ["u_tex", "u_thr"], "bright"),
             blur: this.program(POST_VS, BLUR_FS, ["u_tex", "u_dir"], "blur"),
             comp: this.program(POST_VS, COMP_FS, ["u_scene", "u_bloom", "u_k"], "comp"),
         };
         this.meshes = {};
-        for (const k of ["box", "sphere"]) {
+        for (const k of ["box", "sphere", "planet"]) {
             const m = mesh(k), vao = gl.createVertexArray();
             gl.bindVertexArray(vao);
             const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, m.v, gl.STATIC_DRAW);
@@ -367,6 +414,23 @@ class Scene {
         this.lightUniforms(this.prog.tri, null);
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         gl.bindVertexArray(m.vao); gl.drawArrays(gl.TRIANGLES, 0, m.n); gl.bindVertexArray(null);
+    }
+    /* the Earth. |m| : the 9 floats (column-major) of the matrix body -> world, |sun| : direction to the sun (world) */
+    planet(center, radius, m, sun, time) {
+        const gl = this.gl, P = this.prog.planet, u = P.u, mesh = this.meshes.planet;
+        gl.useProgram(P.p);
+        gl.uniformMatrix4fv(u.u_vp, false, this.vp); gl.uniform3f(u.u_center, center[0], center[1], center[2]); gl.uniform1f(u.u_radius, radius);
+        gl.uniform3f(u.u_m0, m[0], m[1], m[2]); gl.uniform3f(u.u_m1, m[3], m[4], m[5]); gl.uniform3f(u.u_m2, m[6], m[7], m[8]);
+        const l = Math.hypot(sun[0], sun[1], sun[2]); gl.uniform3f(u.u_sun, sun[0] / l, sun[1] / l, sun[2] / l);
+        gl.uniform3f(u.u_eye, this.eye[0], this.eye[1], this.eye[2]); gl.uniform1f(u.u_time, time || 0);
+        gl.bindVertexArray(mesh.vao);
+        gl.uniform1f(u.u_atmo, 0); gl.disable(gl.BLEND); gl.depthMask(true);
+        gl.drawElementsInstanced(gl.TRIANGLES, mesh.n, gl.UNSIGNED_SHORT, 0, 1);
+        /* the atmosphere : a slightly bigger shell, additive, only its limb shows */
+        gl.uniform1f(u.u_atmo, 1); gl.uniform1f(u.u_radius, radius * 1.045);
+        gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false);
+        gl.drawElementsInstanced(gl.TRIANGLES, mesh.n, gl.UNSIGNED_SHORT, 0, 1);
+        gl.depthMask(true); gl.bindVertexArray(null);
     }
     /* unlit : "points", "lines" or "tris" of a Batch, or of an uploaded mesh (drawStatic), additive or not. Tests the depth, doesn't write it */
     setFlat(mode, additive) {

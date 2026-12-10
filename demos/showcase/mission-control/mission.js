@@ -127,59 +127,19 @@ function frame(p, accent) {
     }
 }
 
-/* ---- the globe : the land is baked once as dots, the flight is drawn over it */
-const GLOBE = { lat: 34, lon: -48, R: 280 };
-function project(lat, lon, cx, cy) {
-    const la = lat * rad, lo = lon * rad, la0 = GLOBE.lat * rad, lo0 = GLOBE.lon * rad;
-    const x = Math.cos(la) * Math.sin(lo - lo0);
-    const y = Math.cos(la0) * Math.sin(la) - Math.sin(la0) * Math.cos(la) * Math.cos(lo - lo0);
-    const z = Math.sin(la0) * Math.sin(la) + Math.cos(la0) * Math.cos(la) * Math.cos(lo - lo0);
-    return [cx + x * GLOBE.R, cy - y * GLOBE.R, z];
-}
-function noise3(x, y, z) {
-    const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z), fx = x - xi, fy = y - yi, fz = z - zi;
-    const u = (f) => f * f * (3 - 2 * f), ux = u(fx), uy = u(fy), uz = u(fz);
-    const h = (a, b, c) => hash(a * 12.9898 + b * 78.233 + c * 37.719);
-    const l = (a, b, t) => a + (b - a) * t;
-    return l(l(l(h(xi, yi, zi), h(xi + 1, yi, zi), ux), l(h(xi, yi + 1, zi), h(xi + 1, yi + 1, zi), ux), uy),
-             l(l(h(xi, yi, zi + 1), h(xi + 1, yi, zi + 1), ux), l(h(xi, yi + 1, zi + 1), h(xi + 1, yi + 1, zi + 1), ux), uy), uz);
-}
-const land = (lat, lon) => {
-    const la = lat * rad, lo = lon * rad, x = Math.cos(la) * Math.cos(lo), y = Math.cos(la) * Math.sin(lo), z = Math.sin(la);
-    return noise3(x * 2.2, y * 2.2, z * 2.2) * 0.65 + noise3(x * 5, y * 5, z * 5) * 0.35 > 0.55;
-};
+/* ---- the globe : WebGL 2 (the shared control-rooms-gl.js), a procedural Earth with day and night, city lights and an atmosphere.
+   The trajectory, the orbits, the launch sites and the vehicle are drawn in 3D on it, the labels and the rings in a 2D layer above */
+const GLOBE = { lat: 34, lon: -48, D: 4.1, fov: 0.62, R: 280 };
 const SITES = [["CAPE", 28.5, -80.6], ["BERMUDA", 32.3, -64.7], ["AZORES", 38.7, -27.2], ["CANARIES", 28.3, -15.4]];
-
-function bakeGlobe(w, h, tw) {
-    const c = new Canvas(w, h), ctx = c.getContext("2d");
-    const cx = w / 2, cy = h / 2 + 8, R = GLOBE.R;
-    const g = ctx.createRadialGradient(cx - 60, cy - 80, 20, cx, cy, R);
-    g.addColorStop(0, "rgba(14,56,78,0.95)"); g.addColorStop(1, "rgba(3,14,22,0.95)");
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 6.2832); ctx.fill();
-    ctx.strokeStyle = "rgba(79,227,255,0.12)"; ctx.lineWidth = 1;
-    for (let lat = -60; lat <= 60; lat += 15) {
-        ctx.beginPath(); let on = false;
-        for (let lon = -180; lon <= 180; lon += 4) { const q = project(lat, lon, cx, cy); if (q[2] > 0) { on ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); on = true; } else on = false; }
-        ctx.stroke();
-    }
-    for (let lon = -180; lon < 180; lon += 15) {
-        ctx.beginPath(); let on = false;
-        for (let lat = -80; lat <= 80; lat += 4) { const q = project(lat, lon, cx, cy); if (q[2] > 0) { on ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); on = true; } else on = false; }
-        ctx.stroke();
-    }
-    /* the land : points on a spiral over the sphere */
-    const N = 9000, ga = Math.PI * (3 - Math.sqrt(5));
-    ctx.fillStyle = "rgba(79,227,255,0.55)";
-    for (let i = 0; i < N; i++) {
-        const la = Math.asin(1 - 2 * (i + 0.5) / N) / rad, lo = ((i * ga) / rad) % 360 - 180;
-        const q = project(la, lo, cx, cy);
-        if (q[2] < 0.05 || !land(la, lo)) continue;
-        const s = 1.2 + q[2] * 1.2;
-        if (i % 9 === 0) tw.push([q[0], q[1], 1 + hash(i) * 3, hash(i + 7) * 6]);
-        ctx.fillRect(q[0] - s / 2, q[1] - s / 2, s, s);
-    }
-    ctx.strokeStyle = C.line; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 6.2832); ctx.stroke();
-    return c;
+const gb = { t0: Date.now() / 1000 };
+/* the rows of the matrix body -> world : the view is centered on (lat, lon), the Earth turns slowly */
+function earthMatrix(now) {
+    const la0 = GLOBE.lat * rad, lo0 = (GLOBE.lon + (now - gb.t0) * 0.3) * rad, sl = Math.sin(la0), cl = Math.cos(la0), so = Math.sin(lo0), co = Math.cos(lo0);
+    return [[-so, co, 0], [-sl * co, -sl * so, cl], [cl * co, cl * so, sl]];
+}
+function wv(M, lat, lon, r) {
+    const la = lat * rad, lo = lon * rad, b0 = Math.cos(la) * Math.cos(lo), b1 = Math.cos(la) * Math.sin(lo), b2 = Math.sin(la);
+    return [r * (M[0][0] * b0 + M[0][1] * b1 + M[0][2] * b2), r * (M[1][0] * b0 + M[1][1] * b1 + M[1][2] * b2), r * (M[2][0] * b0 + M[2][1] * b1 + M[2][2] * b2)];
 }
 
 /* ---- the scene */
@@ -201,8 +161,9 @@ function build() {
     const tlh = 170;
     P.globe = panel(root, cx, top, cw, bottom - top - tlh - gap, "TRAJECTORY", "NORTH ATLANTIC");
     P.time = panel(root, cx, bottom - tlh, cw, tlh, "MISSION TIMELINE", "DRAG TO SCRUB");
-    P.twinkle = [];
-    P.globeBase = bakeGlobe(cw, bottom - top - tlh - gap, P.twinkle);
+    const gh2 = bottom - top - tlh - gap - 34;
+    P.g3 = new CRGL.Scene(root, cx + 4, top + 30, cw - 8, gh2, { bloom: 0.85, threshold: 0.62, samples: 4 });
+    P.gfx = panel(root, cx + 4, top + 30, cw - 8, gh2);
 }
 
 function drawBg(p) {
@@ -348,11 +309,42 @@ function drawAlarms(p) {
 }
 
 function drawGlobe(p) {
-    const ctx = p.ctx, t = state.t, cx = p.w / 2, cy = p.h / 2 + 8;
+    const v = P.g3, ctx = P.gfx.ctx, t = state.t, now = Date.now() / 1000, D = GLOBE.D;
     frame(p);
-    ctx.drawImage(P.globeBase, 0, 0);
-    const now = Date.now() / 1000, R = GLOBE.R;
-    /* rotating rings, a sweep and a crosshair around the globe */
+    if (!gb.L) { gb.L = new CRGL.Batch(2000); gb.P = new CRGL.Batch(300); gb.I = new CRGL.Instances(32); }
+    const eye = [0, 0, D], vp = CRGL.mat.mul(CRGL.mat.perspective(GLOBE.fov, v.w / v.h, 0.5, 12), CRGL.mat.lookAt(eye, [0, 0, 0], [0, 1, 0]));
+    const R = GLOBE.R = (v.h / 2) * Math.tan(Math.asin(1 / D)) / Math.tan(GLOBE.fov / 2), cx = v.w / 2, cy = v.h / 2;
+    const M = earthMatrix(now), mg = new Float32Array([M[0][0], M[1][0], M[2][0], M[0][1], M[1][1], M[2][1], M[0][2], M[1][2], M[2][2]]);
+    const sa = now * 0.04, sun = [0.85, 0.3, 0.45 + 0.3 * Math.sin((now - gb.t0) * 0.05)];
+    v.begin(0.01, 0.03, 0.045, 1); v.setVP(vp, eye); v.setLight(sun, [0, 0, 0], 2);
+    v.planet([0, 0, 0], 1, mg, sun, now - gb.t0);
+    const L = gb.L, Pn = gb.P, I = gb.I; L.clear(); Pn.clear(); I.clear();
+    const rk = (alt) => 1.004 + Math.min(0.3, alt / 6371 * 5);
+    /* the planned arc, dashed, and the part flown */
+    const km = Flight.range(t);
+    let prev = null;
+    for (let i = 0; i <= 90; i++) {
+        const tt = i / 90 * 480, pp = Flight.pos(Flight.range(tt)), q = wv(M, pp[0], pp[1], rk(Flight.alt(tt)));
+        if (prev) { const fl = tt < t; if (fl) L.line(prev, q, [0.4, 1, 0.8, 1]); else if (i % 2) L.line(prev, q, [1, 0.69, 0.23, 0.85]); }
+        prev = q;
+    }
+    /* orbits : three inclined rings, a satellite on each */
+    [[0.5, 0.3, 1.17, 0.35], [-0.9, 1.4, 1.26, -0.25], [1.2, 2.4, 1.36, 0.18]].forEach((o, k) => {
+        const inc = o[0], node = o[1], r = o[2], sp = o[3], ci = Math.cos(inc), si = Math.sin(inc), cn = Math.cos(node), sn = Math.sin(node);
+        const at = (a) => { const x = Math.cos(a) * r, y = Math.sin(a) * r, y2 = y * ci, z2 = y * si; return [x * cn - y2 * sn, x * sn + y2 * cn, z2]; };
+        let pv = at(0);
+        for (let i = 1; i <= 64; i++) { const q = at(i / 64 * 6.2832); L.line([pv[0], pv[2], pv[1]], [q[0], q[2], q[1]], [0.31, 0.89, 1, 0.22]); pv = q; }
+        const a = now * sp + k * 2, q = at(a);
+        I.add(q[0], q[2], q[1], 0.012, 0.012, 0.012, 0.8, 1, 1, 1, 1.4);
+    });
+    for (const s of SITES) { const q = wv(M, s[1], s[2], 1.004); I.add(q[0], q[1], q[2], 0.012, 0.012, 0.012, 1, 0.69, 0.23, 1, 1.6); }
+    const [la, lo] = Flight.pos(km), ship = wv(M, la, lo, rk(Flight.alt(t)));
+    if (t > -2) { I.add(ship[0], ship[1], ship[2], 0.02, 0.02, 0.02, 0.3, 1, 0.55, 1, 1.8); Pn.point(ship, [0.3, 1, 0.55, 0.8], 22); }
+    v.instances("sphere", I);
+    v.draw(L, "lines", true); v.draw(Pn, "points", true);
+    v.end();
+    /* the 2D layer : rotating rings, a sweep and a crosshair around the globe, the labels */
+    ctx.clearRect(0, 0, P.gfx.w, P.gfx.h);
     ctx.lineWidth = 1;
     ctx.strokeStyle = "rgba(79,227,255,0.5)"; ctx.beginPath();
     for (let k = 0; k < 120; k++) { const a = now * 0.15 + k * 6.2832 / 120, l = k % 10 ? 5 : 11; ctx.moveTo(cx + Math.cos(a) * (R + 14), cy + Math.sin(a) * (R + 14)); ctx.lineTo(cx + Math.cos(a) * (R + 14 + l), cy + Math.sin(a) * (R + 14 + l)); }
@@ -360,37 +352,22 @@ function drawGlobe(p) {
     ctx.strokeStyle = C.cyan; ctx.lineWidth = 2;
     for (let k = 0; k < 4; k++) { const a = -now * 0.4 + k * 1.5708; ctx.beginPath(); ctx.arc(cx, cy, R + 36, a, a + 0.6); ctx.stroke(); }
     ctx.strokeStyle = "rgba(255,177,59,0.6)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(cx, cy, R + 50, now * 0.7, now * 0.7 + 2.2); ctx.stroke();
-    const sw = now * 1.1;
-    for (let k = 0; k < 14; k++) { ctx.strokeStyle = "rgba(79,227,255," + (0.22 * (1 - k / 14)) + ")"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(sw - k * 0.03) * R, cy + Math.sin(sw - k * 0.03) * R); ctx.stroke(); }
     ctx.strokeStyle = "rgba(79,227,255,0.25)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(cx - R - 60, cy); ctx.lineTo(cx + R + 60, cy); ctx.moveTo(cx, cy - R - 60); ctx.lineTo(cx, cy + R + 60); ctx.stroke();
-    for (const tw of P.twinkle) { const al = 0.3 + 0.7 * Math.abs(Math.sin(now * tw[2] + tw[3])); ctx.fillStyle = "rgba(185,246,255," + al + ")"; ctx.fillRect(tw[0] - 1, tw[1] - 1, 2.5, 2.5); }
+    const front = (w) => w[2] > 1 / D + 0.02;
     for (const s of SITES) {
-        const q = project(s[1], s[2], cx, cy);
-        if (q[2] < 0.1) continue;
-        ctx.fillStyle = C.amber; ctx.fillRect(q[0] - 2, q[1] - 2, 4, 4); const pp = (now * 0.8 + q[0]) % 1; ctx.strokeStyle = "rgba(255,177,59," + (1 - pp) + ")"; ctx.beginPath(); ctx.arc(q[0], q[1], 3 + pp * 9, 0, 6.2832); ctx.stroke();
+        const w = wv(M, s[1], s[2], 1.004);
+        if (!front(w)) continue;
+        const q = CRGL.project(vp, w, v.w, v.h), pp = (now * 0.8 + q[0]) % 1;
+        ctx.strokeStyle = "rgba(255,177,59," + (1 - pp) + ")"; ctx.beginPath(); ctx.arc(q[0], q[1], 3 + pp * 9, 0, 6.2832); ctx.stroke();
         text(ctx, s[0], q[0] + 7, q[1], 10, C.amber);
     }
-    /* the planned arc, dashed, and the part flown */
-    const km = Flight.range(t);
-    const pts = [];
-    for (let i = 0; i <= 90; i++) pts.push(project.apply(null, Flight.pos(Flight.range(i / 90 * 480)).concat([cx, cy])));
-    ctx.lineWidth = 1.4;
-    for (let i = 0; i < 90; i++) {
-        const a = pts[i], b = pts[i + 1], fl = i / 90 * 480 < t;
-        if (a[2] < 0 || b[2] < 0) continue;
-        if (!fl && i % 2) continue;
-        ctx.strokeStyle = fl ? C.hi : "rgba(255,177,59,0.7)"; ctx.lineWidth = fl ? 2.4 : 1.2;
-        ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
-    }
-    const [la, lo] = Flight.pos(km), q = project(la, lo, cx, cy);
-    if (t > -2) {
-        const r = 6 + 2 * Math.sin(Date.now() / 150);
+    if (t > -2 && front(ship)) {
+        const q = CRGL.project(vp, ship, v.w, v.h), r = 8 + 2 * Math.sin(Date.now() / 150);
         ctx.strokeStyle = C.green; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(q[0], q[1], r, 0, 6.2832); ctx.stroke();
-        ctx.fillStyle = C.green; ctx.beginPath(); ctx.arc(q[0], q[1], 3, 0, 6.2832); ctx.fill();
         ctx.fillStyle = C.green; ctx.fillRect(q[0] + 12, q[1] - 14, 1, 14);
         text(ctx, "VEGA-7", q[0] + 16, q[1] - 14, 11, C.green);
     }
-    const x = 20, y = p.h - 74;
+    const x = 20, y = v.h - 74;
     text(ctx, "LAT  " + la.toFixed(2), x, y, 12, C.text); text(ctx, "LON  " + lo.toFixed(2), x, y + 18, 12, C.text);
     text(ctx, "DOWNRANGE " + Math.round(km) + " KM", x, y + 36, 12, C.text); text(ctx, "ALT " + Flight.alt(t).toFixed(1) + " KM", x, y + 54, 12, C.text);
 }
@@ -442,7 +419,7 @@ function mouse(root) {
     root.addEventListener("mousedown", (e) => {
         const [x, y] = pos(e);
         if (inTrack(x, y)) { dragging = true; sfx("ui", { name: "grab" }); state.auto = false; set(x); return; }
-        for (const b of TL.buttons) if (x >= P.time.x + b.x && x <= P.time.x + b.x + b.w && y >= P.time.y + b.y && y <= P.time.y + b.y + b.h) sfx("ui", { name: "click" }); b.fn();
+        for (const b of TL.buttons) if (x >= P.time.x + b.x && x <= P.time.x + b.x + b.w && y >= P.time.y + b.y && y <= P.time.y + b.y + b.h) { sfx("ui", { name: "click" }); b.fn(); }
     });
     root.addEventListener("mousemove", (e) => { if (dragging) set(pos(e)[0]); });
     root.addEventListener("mouseup", () => { dragging = false; });
