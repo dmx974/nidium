@@ -12,10 +12,13 @@
 #include <unistd.h>
 
 #include "Net/HTTP.h"
+#include "Core/Utils.h"
 #include "Binding/JSUtils.h"
 
 using Nidium::Net::WebSocketServer;
 using Nidium::Net::WebSocketClientConnection;
+using Nidium::Net::HTTPClientConnection;
+using Nidium::Net::HTTPResponse;
 
 namespace Nidium {
 namespace Binding {
@@ -51,6 +54,219 @@ JSWebSocketClientConnection *
     client->setData(wscc);
 
     return wscc;
+}
+
+JSObject *JSWebSocketServer::requestObject(HTTPClientConnection *con,
+                                           bool handshake)
+{
+    JSContext *cx = m_Cx;
+    HTTPClientConnection::HTTPData *state = con->getHTTPState();
+
+    JS::RootedObject request(cx, JS_NewPlainObject(cx));
+    JS::RootedObject headers(cx, JS_NewPlainObject(cx));
+    if (!request || !headers) {
+        return nullptr;
+    }
+
+    /* The names are in lower case, the values end with a 0 */
+    if (state->headers.list) {
+        buffer *k, *v;
+        APE_A_FOREACH(state->headers.list, k, v)
+        {
+            size_t len = v->used;
+            if (len && v->data[len - 1] == '\0') len--;
+
+            JS::RootedString str(
+                cx, JS_NewStringCopyN(cx, reinterpret_cast<char *>(v->data), len));
+            if (!str) {
+                return nullptr;
+            }
+            JS::RootedValue val(cx, JS::StringValue(str));
+            if (!JS_DefineProperty(cx, headers,
+                                   reinterpret_cast<const char *>(k->data), val,
+                                   JSPROP_ENUMERATE)) {
+                return nullptr;
+            }
+        }
+    }
+
+    /* A handshake : its URL was saved before the HTTP state was reset */
+    std::string target;
+    if (handshake) {
+        target = static_cast<WebSocketClientConnection *>(con)->getRequestURL();
+    } else if (state->url && state->url->used) {
+        target.assign(reinterpret_cast<char *>(state->url->data), state->url->used);
+    }
+    if (target.empty()) {
+        target = "/";
+    }
+    JS::RootedString jurl(cx, JS_NewStringCopyN(cx, target.c_str(), target.size()));
+    JS::RootedString method(cx, JS_NewStringCopyZ(cx,
+        llhttp_method_name(static_cast<llhttp_method_t>(state->parser.method))));
+    if (!jurl || !method) {
+        return nullptr;
+    }
+
+    JS::RootedValue val(cx, JS::StringValue(method));
+    if (!JS_DefineProperty(cx, request, "method", val, JSPROP_ENUMERATE)) {
+        return nullptr;
+    }
+    val.setString(jurl);
+    if (!JS_DefineProperty(cx, request, "url", val, JSPROP_ENUMERATE)) {
+        return nullptr;
+    }
+    val.setObject(*headers);
+    if (!JS_DefineProperty(cx, request, "headers", val, JSPROP_ENUMERATE)) {
+        return nullptr;
+    }
+
+    return request;
+}
+
+bool JSWebSocketServer::acceptUpgrade(HTTPClientConnection *con)
+{
+    JSContext *cx = m_Cx;
+    JSAutoEntry entry(cx);
+
+    JS::RootedObject obj(cx, this->getJSObject());
+    JS::RootedValue callback(cx);
+    if (!obj) {
+        return false;
+    }
+    if (!JS_GetProperty(cx, obj, "onupgrade", &callback)) {
+        return false;
+    }
+    if (JS_TypeOfValue(cx, callback) != JSTYPE_FUNCTION) {
+        return true;
+    }
+
+    JS::RootedObject request(cx, this->requestObject(con, true));
+    if (!request) {
+        return false;
+    }
+
+    JS::RootedValueArray<1> arg(cx);
+    JS::RootedValue rval(cx);
+    arg[0].setObject(*request);
+
+    /* What throws refuses too */
+    if (!JSUtils::CallFunctionValue(cx, obj, callback, arg, &rval)) {
+        return false;
+    }
+
+    return !(rval.isBoolean() && !rval.toBoolean());
+}
+
+bool JSWebSocketServer::answerRequest(HTTPClientConnection *con)
+{
+    JSContext *cx = m_Cx;
+    JSAutoEntry entry(cx);
+    HTTPResponse *resp = con->getResponse();
+
+    JS::RootedObject obj(cx, this->getJSObject());
+    JS::RootedValue callback(cx);
+    if (!obj || !resp || resp->isHeadersAlreadySent()) {
+        return false;
+    }
+    if (!JS_GetProperty(cx, obj, "onrequest", &callback)
+        || JS_TypeOfValue(cx, callback) != JSTYPE_FUNCTION) {
+        return false;
+    }
+
+    JS::RootedObject request(cx, this->requestObject(con));
+    JS::RootedValueArray<1> arg(cx);
+    JS::RootedValue rval(cx);
+    JS::RootedValue body(cx);
+    uint16_t status = 200;
+
+    if (!request) {
+        return false;
+    }
+    arg[0].setObject(*request);
+
+    if (!JSUtils::CallFunctionValue(cx, obj, callback, arg, &rval)) {
+        status = 500;
+    } else if (rval.isString()) {
+        /* A string : the body, as text */
+        body.set(rval);
+        resp->setHeader("Content-Type", "text/plain; charset=utf-8");
+    } else if (rval.isObject()) {
+        /* { status, headers, body } */
+        JS::RootedObject res(cx, &rval.toObject());
+        JS::RootedValue v(cx);
+
+        if (!JS_GetProperty(cx, res, "status", &v)) {
+            return false;
+        }
+        if (v.isNumber()) {
+            double code = v.toNumber();
+            status = code >= 100 && code < 600 ? static_cast<uint16_t>(code) : 500;
+        }
+
+        if (!JS_GetProperty(cx, res, "headers", &v)) {
+            return false;
+        }
+        if (v.isObject()) {
+            JS::RootedObject headers(cx, &v.toObject());
+            JS::Rooted<JS::IdVector> ids(cx, JS::IdVector(cx));
+
+            if (!JS_Enumerate(cx, headers, &ids)) {
+                return false;
+            }
+            for (size_t i = 0; i < ids.length(); i++) {
+                JS::RootedId id(cx, ids[i]);
+                JS::RootedValue name(cx);
+                JS::RootedValue value(cx);
+
+                if (!JS_IdToValue(cx, id, &name)
+                    || !JS_GetPropertyById(cx, headers, id, &value)) {
+                    return false;
+                }
+                JS::RootedString jname(cx, JS::ToString(cx, name));
+                JS::RootedString jvalue(cx, jname ? JS::ToString(cx, value) : nullptr);
+                if (!jvalue) {
+                    return false;
+                }
+                JSAutoByteString cname(cx, jname);
+                JSAutoByteString cvalue(cx, jvalue);
+                if (!cname || !cvalue) {
+                    return false;
+                }
+                /* A header can't end the headers */
+                if (strpbrk(cname.ptr(), "\r\n:") || strpbrk(cvalue.ptr(), "\r\n")) {
+                    continue;
+                }
+                resp->setHeader(cname.ptr(), cvalue.ptr());
+            }
+        }
+
+        if (!JS_GetProperty(cx, res, "body", &body)) {
+            return false;
+        }
+    } else {
+        /* Nothing : not found */
+        return false;
+    }
+
+    if (body.isString()) {
+        JS::RootedString str(cx, body.toString());
+        JSAutoByteString cbody;
+        if (!cbody.encodeUtf8(cx, str)) {
+            return false;
+        }
+        size_t len = cbody.length();
+        if (len) {
+            char *data = static_cast<char *>(malloc(len));
+            memcpy(data, cbody.ptr(), len);
+            resp->setData(data, len);
+        }
+    }
+
+    resp->setStatusCode(status);
+    resp->setHeader("Connection", "close");
+    resp->send();
+
+    return true;
 }
 
 void JSWebSocketServer::onMessage(const Core::SharedMessages::Message &msg)
@@ -99,14 +315,40 @@ void JSWebSocketServer::onMessage(const Core::SharedMessages::Message &msg)
             break;
         }
         case NIDIUM_EVENT(WebSocketServer,
+                          WebSocketServer::kEvents_ServerUpgrade): {
+            /* Synchronous : the answer is the state of the message */
+            if (!this->acceptUpgrade(static_cast<HTTPClientConnection *>(
+                    msg.m_Args[1].toPtr()))) {
+                const_cast<Core::SharedMessages::Message &>(msg).m_Priv
+                    |= Core::Events::kEventStateFlag_prevented;
+            }
+            break;
+        }
+        case NIDIUM_EVENT(WebSocketServer,
+                          WebSocketServer::kEvents_ServerRequest): {
+            if (this->answerRequest(static_cast<HTTPClientConnection *>(
+                    msg.m_Args[1].toPtr()))) {
+                const_cast<Core::SharedMessages::Message &>(msg).m_Priv
+                    |= Core::Events::kEventStateFlag_prevented;
+            }
+            break;
+        }
+        case NIDIUM_EVENT(WebSocketServer,
                           WebSocketServer::kEvents_ServerConnect): {
-            JS::RootedValueArray<1> arg(cx);
+            JS::RootedValueArray<2> arg(cx);
 
-            JSWebSocketClientConnection *wscc
-                = this->createClient(static_cast<WebSocketClientConnection *>(
-                    msg.m_Args[1].toPtr()));
+            WebSocketClientConnection *con
+                = static_cast<WebSocketClientConnection *>(msg.m_Args[1].toPtr());
+            JSWebSocketClientConnection *wscc = this->createClient(con);
 
             arg[0].setObjectOrNull(wscc->getJSObject());
+            /* onopen(client, request) : the URL and the headers of the handshake */
+            JSObject *request = this->requestObject(con, true);
+            if (request) {
+                arg[1].setObject(*request);
+            } else {
+                JSUtils::ReportPendingException(cx);
+            }
 
             JS::RootedObject obj(cx, this->getJSObject());
 
@@ -308,6 +550,49 @@ JSWebSocketServer *JSWebSocketServer::Constructor(JSContext *cx,
     wss->root();
 
     return wss;
+}
+
+bool JSWebSocketServer::JSStatic_randomUUID(JSContext *cx, JS::CallArgs &args)
+{
+    std::array<unsigned char, 16> bytes = Core::Utils::RandBytes<16>();
+    char uuid[37];
+
+    /* RandBytes() leaves zeros when the generator fails : not a secret */
+    bool zero = true;
+    for (unsigned char b : bytes) zero = zero && b == 0;
+    if (zero) {
+        JS_ReportErrorUTF8(cx, "randomUUID() : no random bytes");
+        return false;
+    }
+
+    /* Version 4, variant 10 (RFC 9562) */
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+
+    snprintf(uuid, sizeof(uuid),
+             "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-"
+             "%02x%02x%02x%02x%02x%02x",
+             bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5],
+             bytes[6], bytes[7], bytes[8], bytes[9], bytes[10], bytes[11],
+             bytes[12], bytes[13], bytes[14], bytes[15]);
+
+    JSString *str = JS_NewStringCopyZ(cx, uuid);
+    if (!str) {
+        return false;
+    }
+    args.rval().setString(str);
+
+    return true;
+}
+
+JSFunctionSpec *JSWebSocketServer::ListStaticMethods()
+{
+    static JSFunctionSpec funcs[] = {
+        CLASSMAPPER_FN_STATIC(JSWebSocketServer, randomUUID, 0),
+        JS_FS_END
+    };
+
+    return funcs;
 }
 
 JSFunctionSpec * JSWebSocketClientConnection::ListMethods()

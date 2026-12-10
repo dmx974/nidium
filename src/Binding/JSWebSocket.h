@@ -33,8 +33,18 @@ public:
     {
         m_Clients.erase(client);
     }
+    static JSFunctionSpec *ListStaticMethods();
 protected:
+    /* A random UUID (version 4), from the generator of the system */
+    NIDIUM_DECL_JSCALL_STATIC(randomUUID);
 private:
+    /* { method, url, headers } of the request of |con| (a WebSocket if |handshake|) */
+    JSObject *requestObject(Net::HTTPClientConnection *con, bool handshake = false);
+    /* onupgrade(request) : false refuses the connection */
+    bool acceptUpgrade(Net::HTTPClientConnection *con);
+    /* onrequest(request) : true once the answer is sent */
+    bool answerRequest(Net::HTTPClientConnection *con);
+
     Net::WebSocketServer *m_WebSocketServer;
     /* The connected clients : the objects given to "onopen" */
     std::unordered_set<JSWebSocketClientConnection *> m_Clients;

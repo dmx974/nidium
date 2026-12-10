@@ -34,6 +34,36 @@ HTTPClientConnection *WebSocketServer::onClientConnect(ape_socket *client,
 {
     return new WebSocketClientConnection(this, client);
 }
+
+bool WebSocketServer::onEnd(HTTPClientConnection *client)
+{
+    /* llhttp ends the request asking for the upgrade too : onUpgrade() follows */
+    if (client->getHTTPState()->parser.upgrade) {
+        buffer *url = client->getURL();
+        if (url && url->used) {
+            static_cast<WebSocketClientConnection *>(client)->setRequestURL(
+                reinterpret_cast<const char *>(url->data), url->used);
+        }
+        return false;
+    }
+
+    Args args;
+    args[0].set(client);
+
+    if (this->fireEventSync<WebSocketServer>(
+            WebSocketServer::kEvents_ServerRequest, args)) {
+        /* Nobody answered */
+        HTTPResponse *resp = client->getResponse();
+        if (resp && !resp->isHeadersAlreadySent()) {
+            resp->setStatusCode(404);
+            resp->setHeader("Connection", "close");
+            resp->send();
+        }
+    }
+
+    /* One request per connection */
+    return true;
+}
 // }}}
 
 // {{{ WebSocketClientConnection Implementation
@@ -61,7 +91,7 @@ static void nidium_on_ws_frame(websocket_state *state,
 WebSocketClientConnection::WebSocketClientConnection(HTTPServer *httpserver,
                                                      ape_socket *socket)
     : HTTPClientConnection(httpserver, socket), m_Handshaked(false),
-      m_PingTimer(0), m_Data(NULL)
+      m_Refused(false), m_PingTimer(0), m_Data(NULL)
 {
     m_ClientTimeoutMs = 0; /* Disable HTTP timeout */
     ape_ws_init(&m_WSState, 0);
@@ -99,7 +129,8 @@ void WebSocketClientConnection::write(unsigned char *data,
 void WebSocketClientConnection::close()
 {
     if (!m_Handshaked) {
-        APE_socket_shutdown_now(m_SocketClient);
+        /* After what was written (an HTTP answer, a refusal) */
+        HTTPClientConnection::close();
         return;
     }
     ape_ws_close(&m_WSState);
@@ -160,6 +191,21 @@ void WebSocketClientConnection::onUpgrade(const char *to)
         return;
     }
 
+    /* The application can refuse it (an origin, a path...) */
+    Args check;
+    check[0].set(this);
+    if (!m_HTTPServer->fireEventSync<WebSocketServer>(
+            WebSocketServer::kEvents_ServerUpgrade, check)) {
+        m_Refused = true;
+        APE_socket_write(m_SocketClient,
+                         (void *)CONST_STR_LEN("HTTP/1.1 403 Forbidden\r\n"
+                                               "Content-Length: 0\r\n"
+                                               "Connection: close\r\n\r\n"),
+                         APE_DATA_STATIC);
+        this->close();
+        return;
+    }
+
     char *ws_computed_key = ape_ws_compute_key(
         reinterpret_cast<const char *>(ws_key->data), ws_key->used - 1);
 
@@ -195,6 +241,10 @@ void WebSocketClientConnection::onUpgrade(const char *to)
 void WebSocketClientConnection::onContent(const char *data, size_t len)
 {
     m_LastAcitivty = Core::Utils::GetTick(true);
+
+    if (!m_Handshaked) {
+        return;
+    }
 
     ape_ws_process_frame(&m_WSState, data, len);
 }

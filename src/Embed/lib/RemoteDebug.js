@@ -4,668 +4,2557 @@
  * that can be found in the LICENSE file.
  */
 
+/*
+    RemoteDebug : the Chrome DevTools Protocol for a nidium application.
 
-const cssParse = require("../modules/css-parse.js");
-const Elements = require("Elements");
+    Started by <application debug="true"> or by `nidium app.nml --inspect[=port]`.
+    A WebSocketServer (127.0.0.1:9223 by default) speaks the protocol of the
+    DevTools of Chrome and Edge :
+
+    - Console : console.*() (Runtime.consoleAPICalled), uncaught exceptions,
+      evaluation, objects that expand, the command line API ($0, $_, copy()...)
+    - Elements : the tree of the canvases, the highlight of a node on the
+      window, the picker, the styles (NSS classes, inline styles that can be
+      edited live), computed values and box model
+    - Sources : the scripts the application loaded (read only, no breakpoints :
+      pausing would need a nested event loop)
+
+    Nothing here runs unless the debugger is enabled : an application that
+    doesn't use it doesn't load this file.
+*/
+
+const DEFAULT_PORT      = 9223;
+const DEFAULT_HOST      = "127.0.0.1";
+/* The browser that shows DevTools serves its frontend there (see openFrontend()) */
+const FRONTEND_PORT     = 9322;
+const FRAME_ID          = "nidium-main";
+const LOADER_ID         = "nidium-loader";
+const CONTEXT_ID        = 1;
+const DOCUMENT_NODE_ID  = 1;
+const NODE_ID_OFFSET    = 100;
+const MAX_MESSAGES      = 1000;
+const PREVIEW_PROPS     = 5;
+const PREVIEW_INDEXES   = 100;
+
+/* Evaluation at the global scope (indirect eval) */
+const globalEval = eval;
+
+/* The console as it was, for what this file prints itself */
+const nativeConsole = {};
+for (const name of ["log", "info", "warn", "error", "debug"]) {
+    if (typeof console[name] == "function") {
+        nativeConsole[name] = console[name].bind(console);
+    }
+}
+nativeConsole.log = nativeConsole.log || function() {};
+
+/* Base64 of the UTF-16LE bytes of |str| (powershell -EncodedCommand) */
+function utf16Base64(str) {
+    const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const bytes = [];
+    for (let i = 0; i < str.length; i++) {
+        const c = str.charCodeAt(i);
+        bytes.push(c & 0xff, c >> 8);
+    }
+    let out = "";
+    for (let i = 0; i < bytes.length; i += 3) {
+        const n = (bytes[i] << 16) | ((bytes[i + 1] || 0) << 8) | (bytes[i + 2] || 0);
+        out += chars[(n >> 18) & 63] + chars[(n >> 12) & 63] +
+               (i + 1 < bytes.length ? chars[(n >> 6) & 63] : "=") +
+               (i + 2 < bytes.length ? chars[n & 63] : "=");
+    }
+    return out;
+}
 
 function camelCase(input) {
-    return input.toLowerCase().replace(/-(.)/g, function(match, group1) {
-        return group1.toUpperCase();
-    });
+    return input.trim().toLowerCase().replace(/-(.)/g, (m, c) => c.toUpperCase());
 }
 
 function hyphen(input) {
-    return input.replace(/([a-zA-Z])(?=[A-Z])/g, '$1-').toLowerCase(); 
+    return input.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
 }
 
-class RemoteDebug {
+/* "C:/dir/file.js" -> "file:///C:/dir/file.js", "/dir/f.js" -> "file:///dir/f.js" */
+/* The directory of the application, as a URL ("file:///C:/app/") : set by start() */
+let appBase = "";
 
+function toURL(path) {
+    if (!path) return "";
+    path = String(path).replace(/\\/g, "/");
+    if (/^[a-zA-Z]:\//.test(path)) return "file:///" + path;
+    if (path[0] == "/") return "file://" + path;
+    /* <script src="js/app.js"> : relative to the application ("inline", "VM.run()" aren't paths) */
+    if (appBase && !/^[a-z][a-z0-9+.-]*:/i.test(path) && /^[\w.-]+(\/[\w.-]+)*(#[\w-]+)?$/.test(path) &&
+        /[\/.]/.test(path)) {
+        return appBase + path.replace(/^\.\//, "");
+    }
+    return path;
+}
+
+function fromURL(url) {
+    if (url.startsWith("file:///")) {
+        const p = url.substr(8);
+        return /^[a-zA-Z]:\//.test(p) ? p : "/" + p;
+    }
+    return url;
+}
+
+/* SpiderMonkey's "fn@url:line:col" lines -> call frames (0-based lines) */
+function parseStack(stack, skip = 0) {
+    const frames = [];
+    if (typeof stack != "string") return frames;
+
+    for (const line of stack.split("\n")) {
+        const m = /^(.*)@(.*):(\d+):(\d+)$/.exec(line.trim());
+        if (!m) continue;
+        frames.push({
+            functionName: m[1].replace(/[<\/*]+$/, ""),
+            url: toURL(m[2]),
+            lineNumber: Math.max(0, parseInt(m[3]) - 1),
+            columnNumber: Math.max(0, parseInt(m[4]) - 1)
+        });
+    }
+
+    return frames.slice(skip);
+}
+
+/* The stack of an error in the format of V8, so that DevTools makes links of it */
+function v8Stack(error) {
+    let head;
+    try {
+        head = String(error);
+    } catch (e) {
+        head = "Error";
+    }
+    const frames = parseStack(error && error.stack);
+    if (!frames.length) return head;
+
+    return head + "\n" + frames.map(f =>
+        `    at ${f.functionName || "<anonymous>"} (${f.url}:${f.lineNumber + 1}:${f.columnNumber + 1})`
+    ).join("\n");
+}
+
+function isElement(value) {
+    return typeof Canvas == "function" && value instanceof Canvas;
+}
+
+function className(value) {
+    try {
+        const proto = Object.getPrototypeOf(value);
+        if (proto && proto.constructor && proto.constructor.name) {
+            return proto.constructor.name;
+        }
+    } catch (e) {}
+    return "Object";
+}
+
+/* What can't be in JSON : NaN, Infinity, -0, bigints */
+function unserializable(value) {
+    if (typeof value == "bigint") return value + "n";
+    if (typeof value != "number") return null;
+    if (Number.isNaN(value)) return "NaN";
+    if (value === Infinity) return "Infinity";
+    if (value === -Infinity) return "-Infinity";
+    if (value === 0 && 1 / value < 0) return "-0";
+    return null;
+}
+
+function parseUnserializable(str) {
+    switch (str) {
+        case "NaN": return NaN;
+        case "Infinity": return Infinity;
+        case "-Infinity": return -Infinity;
+        case "-0": return -0;
+    }
+    if (/^-?\d+n$/.test(str)) return BigInt(str.slice(0, -1));
+    return undefined;
+}
+
+/* A plain copy of |value| (returnByValue) */
+function cloneValue(value) {
+    if (value === undefined || typeof value == "function" || typeof value == "symbol") {
+        return undefined;
+    }
+    try {
+        return JSON.parse(JSON.stringify(value, (k, v) => typeof v == "bigint" ? v.toString() : v));
+    } catch (e) {
+        return undefined;
+    }
+}
+
+/* Expressions DevTools evaluates while typing (throwOnSideEffect) : only paths, no calls */
+function looksSideEffectFree(expr) {
+    if (!/^[\w$\s.\[\]'"!?:,+\-*\/%<>&|]*$/.test(expr)) return false;
+    if (/\+\+|--/.test(expr)) return false;
+    if (/(^|[^=!<>])=($|[^=])/.test(expr)) return false;
+    return true;
+}
+
+/* "a: 1; b: url(x;y); /* c: 2; *\/" -> [["a", "1"], ["b", "url(x;y)"]] */
+function parseDeclarations(text) {
+    const out = [];
+    text = String(text).replace(/\/\*[\s\S]*?\*\//g, "");
+    let cur = "", depth = 0, quote = null;
+
+    const flush = () => {
+        const i = cur.indexOf(":");
+        if (i > 0) {
+            const name = cur.substr(0, i).trim();
+            const value = cur.substr(i + 1).trim().replace(/\s*!important$/, "");
+            if (name) out.push([name, value]);
+        }
+        cur = "";
+    };
+
+    for (const ch of text) {
+        if (quote) {
+            if (ch == quote) quote = null;
+        } else if (ch == '"' || ch == "'") {
+            quote = ch;
+        } else if (ch == "(") {
+            depth++;
+        } else if (ch == ")") {
+            depth--;
+        } else if (ch == ";" && depth <= 0) {
+            flush();
+            continue;
+        }
+        cur += ch;
+    }
+    flush();
+
+    return out;
+}
+
+/* A CSS value -> the value of a style of nidium (sizes are numbers of pixels) */
+function styleValue(value) {
+    value = String(value).trim();
+    if (/^-?[\d.]+(px)?$/.test(value) && !isNaN(parseFloat(value))) return parseFloat(value);
+    if (value == "true") return true;
+    if (value == "false") return false;
+    const m = /^(["'])(.*)\1$/.exec(value);
+    if (m) return m[2];
+    return value;
+}
+
+function formatStyleValue(value) {
+    if (value === undefined || value === null) return "";
+    if (Array.isArray(value) && value.every(v => typeof v != "object")) {
+        /* padding: [4, 8, 4, 8] -> "4 8 4 8", as written in NSS */
+        return value.every(v => v === value[0]) ? String(value[0]) : value.join(" ");
+    }
+    if (typeof value == "object") {
+        try {
+            return JSON.stringify(value);
+        } catch (e) {
+            return String(value);
+        }
+    }
+    return String(value);
+}
+
+// {{{ ObjectRegistry
+/* The objects DevTools refers to (objectId), by group */
+class ObjectRegistry {
     constructor() {
-        this.methods = new Map();
-        this.client = undefined;
-
-        this.reset();
-
-        var dbgctx = new DebuggerCompartment();
-
-        dbgctx.run(function(dbg, remote) {
-
-            function parseFrame(frame) {
-                var frameName = frame.callee && frame.callee.displayName ? frame.callee.displayName : "anonymous";
-                return {
-                    "callee": frameName,
-                    "script": frame.script.url,
-                    "line": frame.script.getOffsetLocation(frame.offset).lineNumber
-                }
-            }
-
-            dbg.onExceptionUnwind = function(frame, value) {
-                console.log("Error", value.unsafeDereference(),JSON.stringify( parseFrame(frame)));
-                if (frame.older == null) {
-                    var info = parseFrame(frame);
-                    remote.reportError({text: value.unsafeDereference(), frame: info});
-                }
-            }
-        }, this);
+        this.byId = new Map();
+        this.ids = new WeakMap();
+        this.groupOf = new Map();
+        this.next = 1;
     }
 
-    monkeyPatch() {
-        //console.log = this.log.bind(this);
-    }
-
-    reset() {
-        this.objectList = new WeakMap();
-        this.objectById = new Map();
-
-        this.currentObjectId = 1;        
-    }
-
-    run(port = 9223, ip = "0.0.0.0") {
-        // Nidium Instance Discovery (UDP broadcast server)
-        this.udpClient = new Socket("0.0.0.0", 1234).listen("udp");
-
-        this.udpClient.onmessage = (data, info) => {
-            console.log(`Discovery, got ${data} from ${info.ip}:${info.port}`);
-            this.udpClient.sendTo(info.ip, info.port, window.title.substr(0, 512) + "\n");
-        };
-
-        // Chrome DevTools WS server
-        this.wsServer = new WebSocketServer(`ws://${ip}:${port}`);
-
-        this.wsServer.onopen = (client) => {
-            this.reset();
-            this.client = client;
-            this.onClient();
+    id(obj, group = "default") {
+        let id = (typeof obj == "object" || typeof obj == "function") ? this.ids.get(obj) : undefined;
+        if (id && this.byId.has(id)) {
+            return id;
         }
 
-        this.wsServer.onmessage = (client, message) => {
-            var obj = JSON.parse(message.data);
-            var call = this.methods.get(obj.method);
+        id = "nidium-obj:" + this.next++;
+        this.byId.set(id, obj);
+        this.groupOf.set(id, group);
+        if (typeof obj == "object" || typeof obj == "function") {
+            this.ids.set(obj, id);
+        }
 
-            console.log("got", obj.method, (call !== undefined));
+        return id;
+    }
 
-            obj.params = obj.params || {};
+    get(id) {
+        if (!this.byId.has(id)) {
+            throw new Error("Could not find object with given id");
+        }
+        return this.byId.get(id);
+    }
 
-            if (call === undefined) {
-                //console.log("No handler for", obj.method);
-                this.reply(client, obj.id);
+    release(id) {
+        this.byId.delete(id);
+        this.groupOf.delete(id);
+    }
+
+    releaseGroup(group) {
+        for (const [id, g] of this.groupOf) {
+            if (g == group) this.release(id);
+        }
+    }
+
+    clear() {
+        this.byId.clear();
+        this.groupOf.clear();
+        this.ids = new WeakMap();
+    }
+}
+// }}}
+
+class RemoteDebug {
+    constructor() {
+        this.methods = new Map();
+        this.clients = new Set();
+        this.nextSessionId = 1;
+        this.sessionClosedListeners = [];
+        this.server = null;
+        this.objects = new ObjectRegistry();
+        /* Console messages and exceptions, given again to each client (Runtime.enable) */
+        this.messages = [];
+        this.exceptionId = 1;
+        /* Scripts : scriptId -> {source, url} (Debugger.Source of the debugger compartment) */
+        this.scripts = new Map();
+        this.scriptIdBySource = new Map();
+        this.scriptIdByURL = new Map();
+        this.nextScriptId = 1;
+        this.debuggerApi = null;
+        this.inspectedNodes = [];
+        this.lastResult = undefined;
+        this.overlay = null;
+        this.inspectMode = false;
+        this.inlineStyles = new Map();
+        this.searches = new Map();
+        this.nextSearchId = 1;
+        this.dirtyParents = new Set();
+        this.flushTimer = null;
+        this.mutationsInstalled = false;
+        this.watchedTextNodes = new WeakSet();
+        this.timers = new Map();
+        this.counters = new Map();
+        this.port = DEFAULT_PORT;
+        this.host = DEFAULT_HOST;
+    }
+
+    // {{{ Server
+    /*
+        options : {port, host, open, frontendPort}. Throws if the port is taken.
+
+        The WebSocket is ws://host:port/devtools/page/<token>, a random UUID of this
+        run (as Node does) : a web page can't guess it, and /json/list only answers
+        requests made to a local address. The handshake is also refused to the
+        origins of the web (http, https), but for the frontend served by the browser
+        of the DevTools window.
+    */
+    start(options = {}) {
+        if (this.server) return this;
+
+        this.port = parseInt(options.port) || DEFAULT_PORT;
+        this.host = options.host || DEFAULT_HOST;
+        this.frontendPort = parseInt(options.frontendPort) || FRONTEND_PORT;
+        this.token = typeof WebSocketServer.randomUUID == "function"
+            ? WebSocketServer.randomUUID()
+            : FRAME_ID;
+
+        this.server = new WebSocketServer(`ws://${this.host}:${this.port}/`);
+
+        this.server.onupgrade = (request) => this.acceptConnection(request);
+        this.server.onrequest = (request) => this.answerHTTP(request);
+
+        this.server.onopen = (client) => {
+            /* |id| : one per connection, for the handlers of other files (RemoteInput.js) */
+            this.clients.add({ id: "session-" + this.nextSessionId++, conn: client, enabled: new Set(), known: new Map() });
+        };
+
+        this.server.onclose = (client) => {
+            for (const c of this.clients) {
+                if (c.conn !== client) continue;
+                this.clients.delete(c);
+                for (const fn of this.sessionClosedListeners) {
+                    try {
+                        fn(c);
+                    } catch (e) {
+                        nativeConsole.log("[DevTools] " + e);
+                    }
+                }
+            }
+            if (this.clients.size == 0) this.onLastClientGone();
+        };
+
+        this.server.onmessage = (client, message) => {
+            const c = this.clientFor(client);
+            if (c) this.dispatch(c, message.data);
+        };
+
+        appBase = this.appURL().replace(/[^\/]*$/, "");
+
+        this.installConsole();
+        this.installDebugger();
+        this.installRemoteInput();
+
+        nativeConsole.log(`[DevTools] listening on ${this.webSocketURL()} : open ${this.frontendURL()}`);
+
+        /* Opens the window, or reconnects the one of an earlier run (Page.reload, document.run()) */
+        this.openFrontend(this.frontendPort, null, !!options.open);
+
+        return this;
+    }
+
+    webSocketURL() {
+        return `ws://${this.wsTarget()}`;
+    }
+
+    /* The Host header names this machine : not a name of the web that resolves to it (DNS rebinding) */
+    isLocalHost(host) {
+        if (!/^(127\.0\.0\.1|localhost)$/.test(this.host)) return true;
+        const name = String(host || "").replace(/:\d+$/, "").toLowerCase();
+        return name == "127.0.0.1" || name == "localhost" || name == "[::1]";
+    }
+
+    /* Which pages may open the WebSocket : no Origin (a program), a file, DevTools */
+    isAllowedOrigin(origin) {
+        if (!origin || origin == "null") return true;
+        if (/^file:/i.test(origin) || /^devtools:\/\/devtools$/i.test(origin)) return true;
+        /* The frontend served by the browser of the DevTools window (--remote-debugging-port) */
+        return origin == `http://127.0.0.1:${this.frontendPort}` || origin == `http://localhost:${this.frontendPort}`;
+    }
+
+    /* onupgrade of the server : false refuses the handshake (403) */
+    acceptConnection(request) {
+        const path = String(request.url || "").split("?")[0];
+        const origin = request.headers.origin;
+
+        if (path != `/devtools/page/${this.token}` && path != `/${this.token}`) {
+            nativeConsole.log(`[DevTools] refused a connection to ${path} : the URL is in /json/list`);
+            return false;
+        }
+        if (!this.isLocalHost(request.headers.host)) {
+            nativeConsole.log(`[DevTools] refused a connection for the host ${request.headers.host}`);
+            return false;
+        }
+        if (!this.isAllowedOrigin(origin)) {
+            nativeConsole.log(`[DevTools] refused a connection from ${origin}`);
+            return false;
+        }
+        return true;
+    }
+
+    /* onrequest of the server : the HTTP endpoints of the protocol (edge://inspect, chrome://inspect) */
+    answerHTTP(request) {
+        const path = String(request.url || "").split("?")[0].replace(/\/+$/, "");
+        if (request.method != "GET" || !this.isLocalHost(request.headers.host)) {
+            return { status: 403, body: "" };
+        }
+        const json = (data) => ({
+            status: 200,
+            headers: { "Content-Type": "application/json; charset=UTF-8" },
+            body: JSON.stringify(data, null, 2)
+        });
+
+        switch (path) {
+            case "/json/version":
+                return json({
+                    "Browser": "nidium",
+                    "Protocol-Version": "1.3",
+                    "User-Agent": "nidium",
+                    "webSocketDebuggerUrl": this.webSocketURL()
+                });
+            case "/json":
+            case "/json/list":
+                return json([{
+                    description: "nidium application",
+                    devtoolsFrontendUrl: this.frontendURL(),
+                    devtoolsFrontendUrlCompat: this.frontendURL().replace("devtools_app.html", "inspector.html"),
+                    id: this.token,
+                    title: this.appTitle(),
+                    type: "page",
+                    url: this.appURL(),
+                    webSocketDebuggerUrl: this.webSocketURL()
+                }]);
+            default:
+                return null;
+        }
+    }
+
+    appTitle() {
+        try {
+            return (typeof window != "undefined" && window.title) || document.title || "nidium";
+        } catch (e) {
+            return "nidium";
+        }
+    }
+
+    /* The API of 2017 : run(port, ip) */
+    run(port, host) {
+        return this.start({ port, host });
+    }
+
+    clientFor(conn) {
+        for (const c of this.clients) {
+            if (c.conn === conn) return c;
+        }
+        return null;
+    }
+
+    wsTarget() {
+        return `${this.host}:${this.port}/devtools/page/${this.token}`;
+    }
+
+    /* What to paste in the address bar of Chrome or Edge */
+    frontendURL() {
+        return `devtools://devtools/bundled/devtools_app.html?ws=${this.wsTarget()}`;
+    }
+
+    /*
+        Opens the DevTools of Edge or Chrome in a window of their own (app mode).
+
+        A browser doesn't open devtools:// given on its command line. With
+        --remote-debugging-port, it serves the same frontend over HTTP, which
+        --app opens : that browser runs on a profile of its own
+        (nidium/devtools), so the one of the user is never touched, and the
+        port only exists while that window is open.
+    */
+    openFrontend(frontendPort = FRONTEND_PORT, profileDir = null, launch = true) {
+        /* The window of an earlier run of the application (it lost its connection) is
+           replaced, so that they don't pile up */
+        const base = `http://127.0.0.1:${frontendPort}/json`;
+        /* Not HTTP.get() : additions/HTTP.js isn't loaded yet when preload.js starts this */
+        const get = (url) => new Promise(resolve => {
+            try {
+                const h = new HTTP(url);
+                h.on("error", () => resolve(null));
+                h.on("response", (ev) => resolve(ev));
+                h.request({ method: "GET" });
+            } catch (e) {
+                resolve(null);
+            }
+        });
+
+        const page = this.frontendPage(frontendPort);
+
+        return get(`${base}/list`).then(ev => {
+            const list = ev && Array.isArray(ev.data) ? ev.data : [];
+            /* The token changes at each run : the window of this port, whatever its token */
+            const mine = `ws=${this.host}:${this.port}/devtools/page/`;
+            const old = list.filter(t => t.type == "page" && String(t.url).indexOf(mine) != -1);
+
+            /* The window of an earlier run (a reload, the application started again) loads
+               the frontend again : it connects to this run, where it was */
+            const reuse = old.length ? this.navigateFrontend(old[0], page) : Promise.resolve(false);
+
+            return reuse.then(reused => {
+                if (reused) {
+                    old.slice(1).forEach(t => get(`${base}/close/${t.id}`));
+                    return true;
+                }
+                if (!launch) return false;
+
+                const opened = this.launchFrontend(frontendPort, profileDir);
+                /* After the new window exists : the browser quits with its last window */
+                if (opened && old.length) {
+                    setTimeout(() => old.forEach(t => get(`${base}/close/${t.id}`)), 2000);
+                }
+                return opened;
+            });
+        });
+    }
+
+    frontendPage(frontendPort) {
+        return `http://127.0.0.1:${frontendPort}/devtools/devtools_app.html?ws=${this.wsTarget()}`;
+    }
+
+    /* Page.navigate on the window of DevTools |target| (a target of the browser) */
+    navigateFrontend(target, page) {
+        return new Promise(resolve => {
+            let ws = null;
+            let done = false;
+            const finish = (ok) => {
+                if (done) return;
+                done = true;
+                resolve(ok);
+                try {
+                    ws.close();
+                } catch (e) {}
+            };
+
+            try {
+                ws = new WebSocket(target.webSocketDebuggerUrl);
+            } catch (e) {
+                resolve(false);
                 return;
             }
 
-            call((result) => {
-                this.reply(client, obj.id, result);
-            }, obj.params);
+            ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: "Page.navigate", params: { url: page } }));
+            ws.onmessage = (ev) => {
+                try {
+                    const m = JSON.parse(ev.data);
+                    if (m.id == 1) finish(!m.error);
+                } catch (e) {}
+            };
+            ws.onerror = () => finish(false);
+            ws.onclose = () => finish(false);
+            setTimeout(() => finish(false), 3000);
+        });
+    }
+
+    launchFrontend(frontendPort, profileDir) {
+        const page = this.frontendPage(frontendPort);
+        /* --remote-allow-origins : nidium's WebSocket says "Origin: file://" (navigateFrontend()) */
+        const args = ["--no-first-run", "--no-default-browser-check", `--remote-debugging-port=${frontendPort}`,
+                      "--remote-allow-origins=file://", "--window-size=1200,800", `--app=${page}`];
+        let platform = "";
+        try {
+            platform = require("OS").platform;
+        } catch (e) {}
+
+        let opened = false;
+        try {
+            if (platform == "windows") {
+                opened = this.openOnWindows(args, profileDir);
+            } else {
+                const quoted = args.map(a => `'${a}'`).join(" ");
+                const profile = profileDir ? `"${profileDir}"` : platform == "mac" ? `"$HOME/Library/Application Support/nidium/devtools"`
+                                                  : `"\${XDG_CONFIG_HOME:-$HOME/.config}/nidium/devtools"`;
+                const browsers = platform == "mac"
+                    ? [`open -na "Microsoft Edge" --args --user-data-dir=${profile} ${quoted}`,
+                       `open -na "Google Chrome" --args --user-data-dir=${profile} ${quoted}`]
+                    : ["microsoft-edge", "google-chrome", "chromium", "chromium-browser"].map(b =>
+                       `command -v ${b} >/dev/null && (${b} --user-data-dir=${profile} ${quoted} >/dev/null 2>&1 &)`);
+
+                for (const cmd of browsers) {
+                    const out = window.exec(`${cmd} && echo nidium-ok`);
+                    if (out && out.indexOf("nidium-ok") != -1) {
+                        opened = true;
+                        break;
+                    }
+                }
+            }
+        } catch (e) {
+            nativeConsole.log("[DevTools] can't open a browser : " + e.message);
         }
-    }
 
-    getObjectId(obj) {
-        var data = this.objectList.get(obj);
-        if (!data) {
-            this.objectList.set(obj, {id: this.currentObjectId});
-            this.objectById.set(this.currentObjectId, obj);
-
-            return this.currentObjectId++;
-        } else {
-            return data.id;
+        if (!opened) {
+            nativeConsole.log(`[DevTools] no Edge nor Chrome found : open ${this.frontendURL()} in one of them`);
         }
+        return opened;
     }
 
-    getObjectById(id) {
-        return this.objectById.get(id);
+    /*
+        window.exec() waits until nothing holds the output of the command : a
+        browser started by "start" would inherit it, and block the application.
+        PowerShell's Start-Process doesn't give it (ShellExecute).
+    */
+    openOnWindows(args, profileDir) {
+        const ps = (s) => "'" + String(s).replace(/'/g, "''") + "'";
+        const script = [
+            "$ErrorActionPreference = 'SilentlyContinue'",
+            "$exe = $null",
+            "foreach ($name in 'msedge.exe', 'chrome.exe') {",
+            "  foreach ($root in 'HKCU:', 'HKLM:') {",
+            "    if (-not $exe) { $exe = (Get-ItemProperty \"$root\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\$name\").'(default)' }",
+            "  }",
+            "}",
+            "if (-not $exe) { 'nidium-none'; exit }",
+            profileDir ? `$dir = ${ps(profileDir)}` : "$dir = Join-Path $env:LOCALAPPDATA 'nidium\\devtools'",
+            `$list = @('--user-data-dir=\"' + $dir + '\"', ${args.map(ps).join(", ")})`,
+            "Start-Process -FilePath $exe -ArgumentList $list",
+            "'nidium-ok'"
+        ].join("\n");
+
+        const out = window.exec(`powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${utf16Base64(script)} 2>NUL`);
+        return !!out && out.indexOf("nidium-ok") != -1;
     }
 
+    /*
+        The API for other files (RemoteInput.js...) :
+        handle("Domain.method", function(params, session) {...}) : |this| is the
+        RemoteDebug, |session| {id, enabled (Set of domains), conn}. Returns the
+        result, a Promise of it, or throws (an error reply). A later handle() of
+        the same method replaces the earlier one.
+        this.emit(method, params) / this.emitTo(session, method, params) send events.
+    */
     handle(method, callback) {
-        if (!Array.isArray(method)) {
-            method = [method];
-        }
-
-        for (let m of method) {
-            this.methods.set(m, callback);
-        }
+        if (!Array.isArray(method)) method = [method];
+        for (const m of method) this.methods.set(m, callback);
     }
 
-    onClient() {}
-
-    reply(client, id, result = {}) {
-        client.send(JSON.stringify({id: id, result: result}));
+    /*
+        The automation of lib/RemoteInput.js (Input.*, Page.captureScreenshot, Nidium.*) on the
+        same port : one server for DevTools and the agents. What this file already answers
+        (Runtime.evaluate) stays its own.
+    */
+    installRemoteInput() {
+        let input;
+        try {
+            input = require("RemoteInput");
+        } catch (e) {
+            /* nidium-server has no RemoteInput */
+            return;
+        }
+        if (!input || typeof input.register != "function") return;
+        input.register((method, fn) => {
+            if (!this.methods.has(method)) this.handle(method, fn);
+        });
     }
 
-    call(method, params) {
-        if (this.client === undefined) {
+    /* fn(session) when a connection closes */
+    onSessionClosed(fn) {
+        this.sessionClosedListeners.push(fn);
+    }
+
+    dispatch(client, data) {
+        let msg;
+        try {
+            msg = JSON.parse(data);
+        } catch (e) {
             return;
         }
 
-        this.client.send(JSON.stringify({method: method, params: params}));
+        const params = msg.params || {};
+        const handler = this.methods.get(msg.method);
+        const domain = String(msg.method).split(".")[0];
+
+        /* After the handler of X.enable : it sends what happened before itself */
+        if (/\.enable$/.test(msg.method)) Promise.resolve().then(() => client.enabled.add(domain));
+        if (/\.disable$/.test(msg.method)) client.enabled.delete(domain);
+
+        if (!handler) {
+            /* Unknown : an empty result, DevTools goes on */
+            this.reply(client, msg.id, {});
+            return;
+        }
+
+        let result;
+        try {
+            result = handler.call(this, params, client);
+        } catch (e) {
+            this.replyError(client, msg.id, e);
+            return;
+        }
+
+        if (result && typeof result.then == "function") {
+            result.then(r => this.reply(client, msg.id, r || {}), e => this.replyError(client, msg.id, e));
+        } else if (result !== RemoteDebug.NO_REPLY) {
+            this.reply(client, msg.id, result || {});
+        }
     }
 
-    getObjectInfoString(obj) {
-        return JSON.stringify({injectedScriptId: 1, id: this.getObjectId(obj)});
+    send(client, obj) {
+        try {
+            client.conn.send(JSON.stringify(obj));
+        } catch (e) {
+            nativeConsole.log("[DevTools] can't send " + (obj.method || obj.id) + " : " + e);
+        }
     }
 
-    getObjectDescription(obj, accessorOnly = false) {
+    reply(client, id, result) {
+        this.send(client, { id, result });
+    }
 
-        var ret = [];
-        var own = Object.getOwnPropertyNames(obj);
+    replyError(client, id, e) {
+        this.send(client, { id, error: { code: -32000, message: e && e.message ? e.message : String(e) } });
+    }
 
-        for (let prop of own) {
-            let desc = Object.getOwnPropertyDescriptor(obj, prop);
+    /* An event to the clients that enabled its domain */
+    emit(method, params, domain = method.split(".")[0]) {
+        for (const c of this.clients) {
+            if (c.enabled.has(domain)) this.send(c, { method, params });
+        }
+    }
 
-            if (accessorOnly && (!desc.get && !desc.set)) {
-                continue;
-            }
+    emitTo(client, method, params) {
+        this.send(client, { method, params });
+    }
 
-            let descRet = {
-                writable: desc.writable,
-                enumerable: desc.enumerable,
-                configurable: desc.configurable,
-                name: prop,
-                isOwn: true
-            };
+    onLastClientGone() {
+        this.setInspectMode(false);
+        this.hideHighlight();
+        if (this.pollTimer) {
+            clearInterval(this.pollTimer);
+            this.pollTimer = null;
+        }
+    }
 
-            let hasValue = !desc.get;
+    /* While a client is connected : what the hooks of the debugger queued */
+    startPolling() {
+        if (!this.pollTimer) this.pollTimer = setInterval(() => this.drainDebugger(), 250);
+    }
 
-            if (hasValue) {
-                descRet.value = this.getValueDescription(obj[prop]);
+    drainDebugger() {
+        if (!this.debuggerApi) return;
+
+        const { sources, exceptions } = this.debuggerApi.drain();
+        for (const source of sources) this.onNewSource(source);
+
+        for (const e of exceptions) {
+            const entry = { kind: "exception", error: e.error, url: e.url, line: e.line, column: e.column,
+                            timestamp: e.timestamp };
+            /* In the order of time, among the console messages */
+            let i = this.messages.length;
+            while (i > 0 && this.messages[i - 1].timestamp > entry.timestamp) i--;
+            if (i == this.messages.length) {
+                this.addMessage(entry);
             } else {
-                descRet.get = this.getValueDescription(desc.get);
+                this.messages.splice(i, 0, entry);
             }
+        }
+    }
+    // }}}
 
-            if (desc.set) {
-                descRet.set = this.getValueDescription(desc.set);
+    // {{{ Remote objects
+    /* A RemoteObject. |group| null : only a description (previews), no objectId */
+    remote(value, group = "default", preview = false) {
+        const type = typeof value;
+        const objectId = () => group === null ? undefined : this.objects.id(value, group);
+        const unser = unserializable(value);
+
+        if (value === null) return { type: "object", subtype: "null", value: null };
+        if (type == "undefined") return { type: "undefined" };
+        if (unser !== null) return { type, unserializableValue: unser, description: unser };
+        if (type == "number" || type == "boolean" || type == "string") {
+            return { type, value, description: type == "string" ? undefined : String(value) };
+        }
+        if (type == "symbol") {
+            return { type, description: value.toString(), objectId: objectId() };
+        }
+
+        const ret = { type, objectId: objectId() };
+
+        if (type == "function") {
+            ret.className = "Function";
+            try {
+                ret.description = Function.prototype.toString.call(value);
+            } catch (e) {
+                ret.description = "function " + (value.name || "") + "() { [native code] }";
             }
+            return ret;
+        }
 
-            ret.push(descRet);
+        ret.className = className(value);
+        ret.description = ret.className;
+
+        try {
+            if (Array.isArray(value)) {
+                ret.subtype = "array";
+                ret.description = `Array(${value.length})`;
+            } else if (value instanceof Error) {
+                ret.subtype = "error";
+                ret.description = v8Stack(value);
+            } else if (isElement(value)) {
+                ret.subtype = "node";
+                ret.description = this.nodeLabel(value);
+            } else if (value instanceof Date) {
+                ret.subtype = "date";
+                ret.description = value.toString();
+            } else if (value instanceof RegExp) {
+                ret.subtype = "regexp";
+                ret.description = value.toString();
+            } else if (value instanceof Map || value instanceof WeakMap) {
+                ret.subtype = value instanceof Map ? "map" : "weakmap";
+                ret.description = value instanceof Map ? `Map(${value.size})` : "WeakMap";
+            } else if (value instanceof Set || value instanceof WeakSet) {
+                ret.subtype = value instanceof Set ? "set" : "weakset";
+                ret.description = value instanceof Set ? `Set(${value.size})` : "WeakSet";
+            } else if (value instanceof Promise) {
+                ret.subtype = "promise";
+                ret.description = "Promise";
+            } else if (ArrayBuffer.isView(value) && !(value instanceof DataView)) {
+                ret.subtype = "typedarray";
+                ret.description = `${ret.className}(${value.length})`;
+            } else if (value instanceof ArrayBuffer) {
+                ret.subtype = "arraybuffer";
+                ret.description = `ArrayBuffer(${value.byteLength})`;
+            } else if (value instanceof DataView) {
+                ret.subtype = "dataview";
+            }
+        } catch (e) {}
+
+        if (preview) {
+            ret.preview = this.preview(value, ret);
         }
 
         return ret;
     }
 
-    getStringValueDescription(value) {
-        let description;
+    /* The short form of a value, inside a preview */
+    previewValue(name, value) {
+        const type = typeof value;
+        const p = { name: String(name), type };
 
-        if (value === undefined) {
-            description = "undefined";
-        } else if (value === null) {
-            description = "null";
+        if (value === null) {
+            p.type = "object";
+            p.subtype = "null";
+            p.value = "null";
+        } else if (type == "object") {
+            const r = this.remote(value, null);
+            if (r.subtype) p.subtype = r.subtype;
+            p.value = r.subtype == "error" ? r.className : r.description;
+        } else if (type == "function") {
+            p.value = "";
+        } else if (type == "symbol") {
+            p.value = value.toString();
+        } else if (type == "undefined") {
+            p.value = "undefined";
         } else {
-            description = value.toString();
+            const s = String(value);
+            p.value = s.length > 100 ? s.substr(0, 100) + "…" : s;
+            if (type == "bigint") p.value += "n";
         }
 
-        return description;
+        return p;
     }
 
-    getValueDescription(value) {
-        if (typeof value == "object" && value !== null) {
-            return {
-                type: "object",
-                className: "Object",
-                description: "Object",
-                objectId: this.getObjectInfoString(value)
+    preview(value, remote) {
+        const preview = {
+            type: "object",
+            subtype: remote.subtype,
+            description: remote.description,
+            overflow: false,
+            properties: []
+        };
+
+        if (remote.subtype == "node") return preview;
+
+        try {
+            if (value instanceof Map || value instanceof Set) {
+                preview.entries = [];
+                let n = 0;
+                for (const entry of value.entries()) {
+                    if (n++ >= PREVIEW_PROPS) {
+                        preview.overflow = true;
+                        break;
+                    }
+                    const e = { value: this.entryPreview(value instanceof Map ? entry[1] : entry[0]) };
+                    if (value instanceof Map) e.key = this.entryPreview(entry[0]);
+                    preview.entries.push(e);
+                }
+                return preview;
+            }
+
+            const isArray = Array.isArray(value) || remote.subtype == "typedarray";
+            const max = isArray ? PREVIEW_INDEXES : PREVIEW_PROPS;
+            const keys = isArray ? Object.keys(value) : Object.getOwnPropertyNames(value);
+
+            for (const key of keys) {
+                const desc = Object.getOwnPropertyDescriptor(value, key);
+                if (!desc || (!isArray && !desc.enumerable)) continue;
+                if (preview.properties.length >= max) {
+                    preview.overflow = true;
+                    break;
+                }
+                if (desc.get || desc.set) {
+                    preview.properties.push({ name: key, type: "accessor" });
+                } else {
+                    preview.properties.push(this.previewValue(key, desc.value));
+                }
+            }
+        } catch (e) {}
+
+        return preview;
+    }
+
+    entryPreview(value) {
+        if (value === null || (typeof value != "object" && typeof value != "function")) {
+            const p = this.previewValue("", value);
+            return { type: p.type, subtype: p.subtype, description: p.value, overflow: false, properties: [] };
+        }
+        const r = this.remote(value, null, true);
+        return r.preview || { type: r.type, description: r.description, overflow: false, properties: [] };
+    }
+
+    byValue(value) {
+        const unser = unserializable(value);
+        if (unser !== null) return { type: typeof value, unserializableValue: unser, description: unser };
+        if (value === null) return { type: "object", subtype: "null", value: null };
+        return { type: typeof value, value: cloneValue(value) };
+    }
+
+    exceptionDetails(error, group, text = "Uncaught") {
+        const frames = error && typeof error == "object" ? parseStack(error.stack) : [];
+        const top = frames[0] || {};
+        const details = {
+            exceptionId: this.exceptionId++,
+            text,
+            lineNumber: top.lineNumber || 0,
+            columnNumber: top.columnNumber || 0,
+            exception: this.remote(error, group, true),
+            executionContextId: CONTEXT_ID
+        };
+        if (top.url) {
+            details.url = top.url;
+            details.scriptId = this.scriptIdByURL.get(top.url);
+        }
+        if (frames.length) details.stackTrace = { callFrames: this.callFrames(frames) };
+
+        return details;
+    }
+
+    callFrames(frames) {
+        return frames.map(f => ({
+            functionName: f.functionName,
+            scriptId: this.scriptIdByURL.get(f.url) || "0",
+            url: f.url,
+            lineNumber: f.lineNumber,
+            columnNumber: f.columnNumber
+        }));
+    }
+
+    /* The descriptors of the properties of |obj|, for Runtime.getProperties */
+    properties(obj, params) {
+        const group = params.objectGroup || "default";
+        const preview = !!params.generatePreview;
+        const result = [];
+        const internal = [];
+
+        const describe = (holder, key, isOwn) => {
+            let desc;
+            try {
+                desc = Object.getOwnPropertyDescriptor(holder, key);
+            } catch (e) {
+                return null;
+            }
+            if (!desc) return null;
+
+            const name = typeof key == "symbol" ? key.toString() : String(key);
+            const ret = {
+                name,
+                configurable: !!desc.configurable,
+                enumerable: !!desc.enumerable,
+                isOwn
             };
-        } else if (typeof value == "function") {
-            return {
-                type: "function",
-                className: "Function",
-                description: value.toString(),
-                objectId: this.getObjectInfoString(value)
-            };        
+            if (typeof key == "symbol") ret.symbol = this.remote(key, group);
+
+            if (desc.get || desc.set) {
+                ret.get = desc.get ? this.remote(desc.get, group) : { type: "undefined" };
+                ret.set = desc.set ? this.remote(desc.set, group) : { type: "undefined" };
+            } else {
+                ret.value = this.remote(desc.value, group, preview);
+                ret.writable = !!desc.writable;
+            }
+            return ret;
+        };
+
+        const ownKeys = (o) => {
+            try {
+                return Reflect.ownKeys(o);
+            } catch (e) {
+                return [];
+            }
+        };
+
+        if (params.accessorPropertiesOnly) {
+            /* The getters of the prototypes : DevTools shows them as "(...)" on the object */
+            const seen = new Set(ownKeys(obj));
+            let proto = Object.getPrototypeOf(obj);
+            while (proto && proto !== Object.prototype && proto !== Function.prototype) {
+                for (const key of ownKeys(proto)) {
+                    if (seen.has(key) || key == "constructor" || key == "__proto__") continue;
+                    const d = Object.getOwnPropertyDescriptor(proto, key);
+                    if (d && d.get) {
+                        seen.add(key);
+                        const r = describe(proto, key, false);
+                        if (r) result.push(r);
+                    }
+                }
+                proto = Object.getPrototypeOf(proto);
+            }
+            return { result };
         }
 
+        for (const key of ownKeys(obj)) {
+            if (params.nonIndexedPropertiesOnly && typeof key == "string" && /^\d+$/.test(key)) continue;
+            const r = describe(obj, key, true);
+            if (r) result.push(r);
+        }
+
+        if (!params.ownProperties) {
+            let proto = Object.getPrototypeOf(obj);
+            const seen = new Set(ownKeys(obj));
+            while (proto) {
+                for (const key of ownKeys(proto)) {
+                    if (seen.has(key)) continue;
+                    seen.add(key);
+                    const r = describe(proto, key, false);
+                    if (r) result.push(r);
+                }
+                proto = Object.getPrototypeOf(proto);
+            }
+        }
+
+        try {
+            if (obj instanceof Map || obj instanceof Set) {
+                const entries = [];
+                for (const [k, v] of obj.entries()) {
+                    entries.push(obj instanceof Map ? { key: k, value: v } : { value: v });
+                }
+                internal.push({ name: "[[Entries]]", value: this.remote(entries, group) });
+            }
+            if (obj instanceof Promise) {
+                internal.push({ name: "[[PromiseState]]", value: this.remote("unknown", group) });
+            }
+            if (typeof obj == "function") {
+                const loc = this.functionLocation(obj);
+                if (loc) internal.push({ name: "[[FunctionLocation]]", value: loc });
+            }
+            if (isElement(obj)) {
+                internal.push({ name: "[[Dimensions]]", value: this.remote(obj.getDimensions(), group, true) });
+            }
+        } catch (e) {}
+
+        const proto = Object.getPrototypeOf(obj);
+        if (proto !== undefined) {
+            internal.push({ name: "[[Prototype]]", value: this.remote(proto, group) });
+        }
+
+        return { result, internalProperties: internal };
+    }
+
+    functionLocation(fn) {
+        if (!this.debuggerApi) return null;
+        const loc = this.debuggerApi.functionLocation(fn);
+        if (!loc || !loc.url) return null;
+        const url = toURL(loc.url);
+        const scriptId = this.scriptIdByURL.get(url);
+        if (!scriptId) return null;
         return {
-            type: typeof value,
-            value: value,
-            description: this.getStringValueDescription(value)
+            type: "object",
+            subtype: "internal#location",
+            description: "Object",
+            value: { scriptId, lineNumber: loc.line - 1, columnNumber: Math.max(0, loc.column - 1) }
+        };
+    }
+    // }}}
+
+    // {{{ Console
+    installConsole() {
+        const types = {
+            log: "log", info: "info", warn: "warning", error: "error", debug: "debug",
+            dir: "dir", dirxml: "dirxml", table: "table", trace: "trace", clear: "clear"
+        };
+
+        for (const name of Object.keys(types)) {
+            const original = console[name];
+            const type = types[name];
+
+            console[name] = (...args) => {
+                this.consoleCalled(type, args.length || type == "clear" ? args : [""]);
+                if (typeof original == "function") return original.apply(console, args);
+                if (type != "clear") nativeConsole.log(...args);
+            };
+        }
+
+        const originalAssert = console.assert;
+        console.assert = (cond, ...args) => {
+            if (cond) return;
+            this.consoleCalled("assert", ["Assertion failed:", ...args]);
+            if (typeof originalAssert == "function") originalAssert.call(console, cond, ...args);
+            else nativeConsole.log("Assertion failed:", ...args);
+        };
+
+        for (const [name, type] of [["group", "startGroup"], ["groupCollapsed", "startGroupCollapsed"], ["groupEnd", "endGroup"]]) {
+            console[name] = (...args) => {
+                this.consoleCalled(type, type == "endGroup" ? [] : (args.length ? args : ["console.group"]));
+            };
+        }
+
+        console.count = (label = "default") => {
+            const n = (this.counters.get(label) || 0) + 1;
+            this.counters.set(label, n);
+            this.consoleCalled("count", [`${label}: ${n}`]);
+            nativeConsole.log(`${label}: ${n}`);
+        };
+        console.countReset = (label = "default") => this.counters.delete(label);
+
+        const now = () => typeof performance == "object" && performance.now ? performance.now() : Date.now();
+        console.time = (label = "default") => this.timers.set(label, now());
+        const timeLog = (end) => (label = "default", ...rest) => {
+            if (!this.timers.has(label)) return;
+            const text = `${label}: ${(now() - this.timers.get(label)).toFixed(3)} ms`;
+            if (end) this.timers.delete(label);
+            this.consoleCalled("timeEnd", [text, ...rest]);
+            nativeConsole.log(text, ...rest);
+        };
+        console.timeLog = timeLog(false);
+        console.timeEnd = timeLog(true);
+    }
+
+    consoleCalled(type, args) {
+        let stack;
+        try {
+            stack = parseStack(new Error().stack, 2);
+        } catch (e) {
+            stack = [];
+        }
+
+        this.addMessage({ kind: "console", type, args, timestamp: Date.now(), stack });
+    }
+
+    addMessage(entry) {
+        this.messages.push(entry);
+        if (this.messages.length > MAX_MESSAGES) this.messages.shift();
+
+        for (const c of this.clients) {
+            if (c.enabled.has("Runtime")) this.sendMessage(c, entry);
+        }
+    }
+
+    sendMessage(client, entry) {
+        if (entry.kind == "console") {
+            if (!entry.remoteArgs) {
+                entry.remoteArgs = entry.args.map(a => this.remote(a, "console", true));
+                entry.args = null;
+            }
+            const params = {
+                type: entry.type,
+                args: entry.remoteArgs,
+                executionContextId: CONTEXT_ID,
+                timestamp: entry.timestamp
+            };
+            if (entry.stack.length) params.stackTrace = { callFrames: this.callFrames(entry.stack) };
+            this.emitTo(client, "Runtime.consoleAPICalled", params);
+        } else if (entry.kind == "exception") {
+            if (!entry.details) {
+                entry.details = this.exceptionDetails(entry.error, "console");
+                if (entry.url && !entry.details.url) {
+                    entry.details.url = toURL(entry.url);
+                    entry.details.lineNumber = Math.max(0, entry.line - 1);
+                    entry.details.columnNumber = Math.max(0, entry.column - 1);
+                }
+                entry.error = null;
+            }
+            this.emitTo(client, "Runtime.exceptionThrown", { timestamp: entry.timestamp, exceptionDetails: entry.details });
+        } else if (entry.kind == "log") {
+            this.emitTo(client, "Log.entryAdded", { entry: entry.entry });
+        }
+    }
+
+    /* An exception nobody caught (from the debugger compartment, or the native side) */
+    reportException(error, url, line, column) {
+        this.addMessage({ kind: "exception", error, url, line, column, timestamp: Date.now() });
+    }
+
+    /* A line of the native log (warnings, errors of nidium) */
+    reportLog(text, level = "info") {
+        this.addMessage({
+            kind: "log",
+            timestamp: Date.now(),
+            entry: { source: "other", level, text: String(text), timestamp: Date.now() }
+        });
+    }
+    // }}}
+
+    // {{{ Debugger compartment
+    /*
+        The Debugger API of SpiderMonkey lives in a compartment of its own : the
+        function given to run() is compiled again there, it can only use its
+        arguments.
+    */
+    installDebugger() {
+        if (typeof DebuggerCompartment != "function") return;
+
+        try {
+            const dbgctx = new DebuggerCompartment();
+            this.debuggerCompartment = dbgctx;
+
+            /* A hook can't call the debuggee (SpiderMonkey warns that it "would run") :
+               the hooks only queue, drain() is called by the main side */
+            dbgctx.run(function(dbg, remote) {
+                var newSources = [];
+                var exceptions = [];
+
+                dbg.uncaughtExceptionHook = function(e) {
+                    return undefined;
+                };
+
+                dbg.onNewScript = function(script) {
+                    if (script.source) newSources.push(script.source);
+                };
+
+                dbg.onExceptionUnwind = function(frame, value) {
+                    /* Only when the exception leaves the outermost frame : nobody caught it.
+                       Async functions and generators turn it into a rejection. */
+                    if (frame.older !== null || !frame.script) return undefined;
+                    if (frame.script.isAsyncFunction || frame.script.isGeneratorFunction) return undefined;
+                    if (exceptions.length >= 100) exceptions.shift();
+
+                    var loc = frame.script.getOffsetLocation(frame.offset);
+                    exceptions.push({
+                        value: value,
+                        url: frame.script.url,
+                        line: loc.lineNumber,
+                        column: loc.columnNumber,
+                        timestamp: Date.now()
+                    });
+                    return undefined;
+                };
+
+                var api = {
+                    /* What the hooks queued : {sources, exceptions} */
+                    drain: function() {
+                        var ret = { sources: newSources, exceptions: [] };
+                        for (var i = 0; i < exceptions.length; i++) {
+                            var e = exceptions[i];
+                            var v = e.value;
+                            ret.exceptions.push({
+                                error: v && typeof v == "object" && v.unsafeDereference ? v.unsafeDereference() : v,
+                                url: e.url, line: e.line, column: e.column, timestamp: e.timestamp
+                            });
+                        }
+                        newSources = [];
+                        exceptions = [];
+                        return ret;
+                    },
+                    allSources: function() {
+                        if (typeof dbg.findSources == "function") return dbg.findSources();
+                        var all = [];
+                        var scripts = dbg.findScripts();
+                        for (var i = 0; i < scripts.length; i++) {
+                            if (all.indexOf(scripts[i].source) == -1) all.push(scripts[i].source);
+                        }
+                        return all;
+                    },
+                    text: function(source) {
+                        return source.text;
+                    },
+                    url: function(source) {
+                        return source.url || "";
+                    },
+                    introductionType: function(source) {
+                        return source.introductionType || "";
+                    },
+                    functionLocation: function(fn) {
+                        try {
+                            var g = dbg.getDebuggees()[0];
+                            var s = g.makeDebuggeeValue(fn).script;
+                            if (!s) return null;
+                            return { url: s.url, line: s.startLine, column: s.startColumn || 0 };
+                        } catch (e) {
+                            return null;
+                        }
+                    }
+                };
+
+                remote.setDebuggerApi(api);
+            }, this);
+        } catch (e) {
+            nativeConsole.log("[DevTools] the Debugger API isn't available : " + e);
+        }
+    }
+
+    setDebuggerApi(api) {
+        this.debuggerApi = api;
+    }
+
+    onNewSource(source) {
+        if (this.scriptIdBySource.has(source)) return;
+
+        const rawURL = this.debuggerApi ? this.debuggerApi.url(source) : "";
+        const intro = this.debuggerApi ? this.debuggerApi.introductionType(source) : "";
+        /* Code given to eval() and VM.run() : not a file */
+        if (!rawURL || intro == "eval" || / > eval$/.test(rawURL) || rawURL == "VM.run()" ||
+            rawURL.startsWith("Debugger.run")) {
+            return;
+        }
+
+        const url = toURL(rawURL);
+        const scriptId = String(this.nextScriptId++);
+
+        this.scriptIdBySource.set(source, scriptId);
+        this.scripts.set(scriptId, { source, url });
+        if (!this.scriptIdByURL.has(url)) this.scriptIdByURL.set(url, scriptId);
+
+        for (const c of this.clients) {
+            if (c.enabled.has("Debugger")) this.sendScriptParsed(c, scriptId);
+        }
+    }
+
+    sendScriptParsed(client, scriptId) {
+        const script = this.scripts.get(scriptId);
+        if (!script.text) {
+            script.text = String(this.debuggerApi.text(script.source) || "");
+            const lines = script.text.split("\n");
+            script.endLine = lines.length - 1;
+            script.endColumn = lines[lines.length - 1].length;
+        }
+
+        this.emitTo(client, "Debugger.scriptParsed", {
+            scriptId,
+            url: script.url,
+            startLine: 0,
+            startColumn: 0,
+            endLine: script.endLine,
+            endColumn: script.endColumn,
+            executionContextId: CONTEXT_ID,
+            hash: "",
+            executionContextAuxData: { isDefault: true, type: "default", frameId: FRAME_ID },
+            isLiveEdit: false,
+            sourceMapURL: "",
+            hasSourceURL: false,
+            isModule: /\.mjs$/.test(script.url),
+            length: script.text.length,
+            scriptLanguage: "JavaScript",
+            embedderName: script.url
+        });
+    }
+    // }}}
+
+    // {{{ Command line API
+    /* $0, $_, $(), copy()... : defined on the global for the time of an evaluation */
+    withCommandLineAPI(fn) {
+        const api = {
+            $0: this.inspectedNodes[0],
+            $1: this.inspectedNodes[1],
+            $2: this.inspectedNodes[2],
+            $3: this.inspectedNodes[3],
+            $4: this.inspectedNodes[4],
+            $_: this.lastResult,
+            $: (id) => document.getElementById(String(id).replace(/^#/, "")),
+            $$: (tag) => Array.from(document.getElementsByTagName(String(tag)) || []),
+            copy: (value) => document.setPasteBuffer(typeof value == "string" ? value : JSON.stringify(value, null, 2)),
+            inspect: (value) => this.inspect(value),
+            keys: (o) => Object.keys(o),
+            values: (o) => Object.values(o),
+            clear: () => console.clear(),
+            dir: (...a) => console.dir(...a),
+            table: (...a) => console.table(...a)
+        };
+
+        const installed = [];
+        for (const name of Object.keys(api)) {
+            if (name in globalThis) continue;
+            try {
+                Object.defineProperty(globalThis, name, { value: api[name], configurable: true, writable: true });
+                installed.push(name);
+            } catch (e) {}
+        }
+
+        try {
+            return fn();
+        } finally {
+            for (const name of installed) delete globalThis[name];
+        }
+    }
+
+    inspect(value) {
+        if (isElement(value)) {
+            const id = this.nodeId(value);
+            this.emit("Overlay.inspectNodeRequested", { backendNodeId: id });
+            return;
+        }
+        this.emit("Runtime.inspectRequested", { object: this.remote(value, "console", true), hints: {} });
+    }
+    // }}}
+
+    // {{{ Evaluation
+    evaluate(params) {
+        const group = params.objectGroup || "default";
+        const expression = String(params.expression || "");
+
+        if (params.throwOnSideEffect && !looksSideEffectFree(expression)) {
+            const e = new EvalError("Possible side-effect in debug-evaluate");
+            return { result: this.remote(e, group), exceptionDetails: this.exceptionDetails(e, group) };
+        }
+
+        let value;
+        let awaitPromise = !!params.awaitPromise;
+        try {
+            const run = () => {
+                try {
+                    return globalEval(expression);
+                } catch (e) {
+                    /* Top level await */
+                    if (e instanceof SyntaxError && /\bawait\b/.test(expression)) {
+                        awaitPromise = true;
+                        return globalEval(`(async () => (${expression}))()`);
+                    }
+                    throw e;
+                }
+            };
+            value = params.includeCommandLineAPI ? this.withCommandLineAPI(run) : run();
+        } catch (e) {
+            return { result: this.remote(e, group), exceptionDetails: this.exceptionDetails(e, group) };
+        }
+
+        return this.result(value, params, group, awaitPromise);
+    }
+
+    result(value, params, group, awaitPromise) {
+        const wrap = (v) => {
+            if (group == "console" && !params.silent) this.lastResult = v;
+            return { result: params.returnByValue ? this.byValue(v) : this.remote(v, group, !!params.generatePreview) };
+        };
+
+        if (awaitPromise && value && typeof value.then == "function") {
+            return Promise.resolve(value).then(wrap,
+                e => ({ result: this.remote(e, group), exceptionDetails: this.exceptionDetails(e, group, "Uncaught (in promise)") }));
+        }
+
+        return wrap(value);
+    }
+
+    callFunctionOn(params) {
+        const group = params.objectGroup || "default";
+        const target = params.objectId ? this.objects.get(params.objectId) : globalThis;
+        const args = (params.arguments || []).map(a => {
+            if ("objectId" in a) return this.objects.get(a.objectId);
+            if ("unserializableValue" in a) return parseUnserializable(a.unserializableValue);
+            return a.value;
+        });
+
+        let value;
+        try {
+            const fn = globalEval("(" + params.functionDeclaration + ")");
+            value = fn.apply(target, args);
+        } catch (e) {
+            return { result: this.remote(e, group), exceptionDetails: this.exceptionDetails(e, group) };
+        }
+
+        return this.result(value, params, group, !!params.awaitPromise);
+    }
+    // }}}
+
+    // {{{ DOM
+    nodeId(canvas) {
+        return canvas.idx + NODE_ID_OFFSET;
+    }
+
+    canvasFor(params) {
+        if (params.objectId) {
+            const obj = this.objects.get(params.objectId);
+            if (!isElement(obj)) throw new Error("Not a node");
+            return obj;
+        }
+        const id = params.nodeId || params.backendNodeId;
+        if (id == DOCUMENT_NODE_ID) return document.canvas;
+        const canvas = document.getCanvasByIdx(id - NODE_ID_OFFSET);
+        if (!canvas) throw new Error("No node with given id found");
+        return canvas;
+    }
+
+    children(canvas) {
+        let list;
+        try {
+            list = canvas.getChildren() || [];
+        } catch (e) {
+            return [];
+        }
+        return list.filter(c => !c.__devtoolsOverlay);
+    }
+
+    nodeType(canvas) {
+        const t = canvas.nodeType;
+        return typeof t == "number" ? t : 1;
+    }
+
+    nodeName(canvas) {
+        if (canvas === document.canvas) return "application";
+        let name = canvas.tagName;
+        if (typeof name != "string" || !name) name = "canvas";
+        return name.toLowerCase();
+    }
+
+    nodeLabel(canvas) {
+        const type = this.nodeType(canvas);
+        if (type == 3) return "#text";
+        let label = this.nodeName(canvas);
+        const id = canvas.id;
+        if (id && typeof id == "string") label += "#" + id;
+        const cls = canvas.attributes && canvas.attributes.class;
+        if (cls && typeof cls == "string") label += "." + cls.trim().split(/\s+/).join(".");
+        return label;
+    }
+
+    attributesOf(canvas) {
+        const out = [];
+        const seen = new Set();
+        const attrs = canvas.attributes;
+
+        if (attrs && typeof attrs == "object") {
+            for (const name of Object.keys(attrs)) {
+                const v = attrs[name];
+                if (v === undefined || v === null || typeof v == "function") continue;
+                seen.add(name);
+                out.push(name, typeof v == "object" ? formatStyleValue(v) : String(v));
+            }
+        }
+
+        if (!seen.has("id") && canvas.id && typeof canvas.id == "string") {
+            out.push("id", canvas.id);
+        }
+
+        return out;
+    }
+
+    describeNode(client, canvas, depth) {
+        const nodeId = this.nodeId(canvas);
+        const type = this.nodeType(canvas);
+        const kids = type == 1 ? this.children(canvas) : [];
+        const name = this.nodeName(canvas);
+
+        const node = {
+            nodeId,
+            backendNodeId: nodeId,
+            nodeType: type,
+            nodeName: type == 3 ? "#text" : type == 8 ? "#comment" : name.toUpperCase(),
+            localName: type == 1 ? name : "",
+            nodeValue: type == 3 || type == 8 ? String(canvas.nodeValue || "") : "",
+            childNodeCount: kids.length
+        };
+
+        if (type == 1) node.attributes = this.attributesOf(canvas);
+
+        if (type == 3) this.watchTextNode(canvas);
+
+        if (client && !client.known.has(nodeId)) client.known.set(nodeId, null);
+
+        if (type == 1 && (depth == -1 || depth > 0 || (kids.length == 1 && this.nodeType(kids[0]) == 3))) {
+            node.children = kids.map(k => this.describeNode(client, k, depth == -1 ? -1 : Math.max(0, depth - 1)));
+            if (client) client.known.set(nodeId, kids.map(k => this.nodeId(k)));
+        }
+
+        return node;
+    }
+
+    getDocument(client, depth) {
+        client.known = new Map();
+        client.known.set(DOCUMENT_NODE_ID, [this.nodeId(document.canvas)]);
+        this.installMutations();
+
+        return {
+            nodeId: DOCUMENT_NODE_ID,
+            backendNodeId: DOCUMENT_NODE_ID,
+            nodeType: 9,
+            nodeName: "#document",
+            localName: "",
+            nodeValue: "",
+            childNodeCount: 1,
+            children: [this.describeNode(client, document.canvas, depth == -1 ? -1 : Math.max(0, depth - 1))],
+            documentURL: this.appURL(),
+            baseURL: this.appURL(),
+            xmlVersion: "",
+            compatibilityMode: "NoQuirksMode",
+            frameId: FRAME_ID
         };
     }
 
-    getCSS(node) {
-        /*let stylesProps = [
-            "width","height","top","left",
-            ].sort();*/
+    /* Sends the children of |canvas| to |client| (DOM.setChildNodes) */
+    pushChildren(client, canvas, depth = 1) {
+        const nodeId = this.nodeId(canvas);
+        const kids = this.children(canvas);
+        const nodes = kids.map(k => this.describeNode(client, k, depth == -1 ? -1 : Math.max(0, depth - 1)));
+        client.known.set(nodeId, kids.map(k => this.nodeId(k)));
+        this.emitTo(client, "DOM.setChildNodes", { parentId: nodeId, nodes });
+    }
 
-        var canvas = document.getCanvasByIdx(node);
+    /* Makes |canvas| known to |client| : the children of each of its ancestors */
+    pushPath(client, canvas) {
+        if (!client.known.has(DOCUMENT_NODE_ID)) return 0;
 
-        if (!canvas || !canvas.style) {
-            return null;
+        const path = [];
+        for (let c = canvas; c; c = c.getParent()) {
+            path.unshift(c);
+            if (c === document.canvas) break;
+        }
+        if (path[0] !== document.canvas) return 0;
+
+        for (let i = 0; i < path.length - 1; i++) {
+            if (!client.known.get(this.nodeId(path[i]))) this.pushChildren(client, path[i]);
         }
 
-        let stylesProps = [];
-        for (let prop in canvas.style) {
-            stylesProps.push(prop);
-        }
+        return this.nodeId(canvas);
+    }
 
-        stylesProps.sort();
+    watchTextNode(canvas) {
+        if (this.watchedTextNodes.has(canvas) || typeof canvas.on != "function") return;
+        this.watchedTextNodes.add(canvas);
 
-        let returnedProps = [];
-        let curcol = 0;
-        let cumulText = '';
-
-        for (let style of stylesProps) {
-            let val = canvas.style[style];
-            if (val == undefined) {
-                continue;
-            }
-
-            style = hyphen(style);
-
-            let text = `${style}: ${val};`;
-            cumulText += text + ' ';
-
-            returnedProps.push({
-                name: style,
-                value: val + '',
-                text: text,
-                disabled: false,
-                implicit: false,
-                range: {
-                    startLine: 0,
-                    startColumn: curcol,
-                    endLine: 0,
-                    endColumn: curcol + text.length
+        canvas.on("nodeValueChanged", () => {
+            const nodeId = this.nodeId(canvas);
+            for (const c of this.clients) {
+                if (c.known.has(nodeId)) {
+                    this.emitTo(c, "DOM.characterDataModified", { nodeId, characterData: String(canvas.nodeValue || "") });
                 }
-            });
-
-            curcol += text.length + 1;
-        }
-
-        cumulText = cumulText.trim();
-
-        return {
-                /*
-                    set the styleSheetId to the canvas idx.
-                    When editing the css, the debugger
-                    is sending us the styleSheedId rather than the nodeID
-                */
-                styleSheetId: node + "",
-                cssProperties: returnedProps,
-                shorthandEntries: [],
-                cssText: cumulText,
-                range: {
-                    startLine: 0,
-                    startColumn: 0,
-                    endLine: 0,
-                    endColumn: cumulText.length
-                }            
-            }
-    }
-
-    onReady(){};
-
-    log(...args) {
-        let text = args.join(' ');
-
-        let params = args.map(arg => this.getValueDescription(arg))
-
-        this.call("Console.messageAdded", {
-            message: {
-                source: "console-api",
-                level: "log",
-                text: text,
-                timestamp: +new Date(),
-                type: "log",
-                line: 1,
-                column: 1,
-                url: "file://",
-                executionContextId: 1,
-                parameters: params
             }
         });
     }
 
-    reportError(error) {
+    /* Canvases added and removed : DevTools updates its tree */
+    installMutations() {
+        if (this.mutationsInstalled) return;
+        this.mutationsInstalled = true;
 
+        const self = this;
+        const proto = Canvas.prototype;
 
-        this.call("Console.messageAdded", {
-            message: {
-                source: "javascript",
-                level: "error",
-                text: error.text.toString(),
-                timestamp: +new Date(),
-                type: "log",
-                line: error.frame.line,
-                column: 1,
-                url: error.frame.script,
-                executionContextId: 1,
-            }
-        });
-    }
-}
+        for (const name of ["add", "insertBefore", "insertAfter", "removeFromParent"]) {
+            const original = proto[name];
+            if (typeof original != "function") continue;
 
-
-var _remotedebug = new RemoteDebug();
-
-_remotedebug.handle('Runtime.enable', function(reply, params) {
-    this.call("Runtime.executionContextCreated", {
-        context: {
-            id: 1,
-            name: "",
-            origin: "",
-            frameId: "32617.2"
-        }
-    });
-
-    reply({});
-
-    this.monkeyPatch();
-
-    console.log("       _     _ _                 \n _ __ (_) __| (_)_   _ _ __ ___  \n| '_ \\| |/ _` | | | | | '_ ` _ \\ \n| | | | | (_| | | |_| | | | | | |\n|_| |_|_|\\__,_|_|\\__,_|_| |_| |_|\n\n   Remote debugging activated\n\n");
-
-    this.onReady();
-}.bind(_remotedebug));
-
-_remotedebug.handle('Page.canScreencast', function(reply, params) {
-    reply({"result":false});
-});
-
-_remotedebug.handle('Network.canEmulateNetworkConditions', function(reply, params) {
-    reply({"result":false});
-});
-
-_remotedebug.handle('Emulation.canEmulate', function(reply, params) {
-    reply({"result":false});
-});
-
-_remotedebug.handle('Page.getResourceTree', function(reply, params) {
-    reply({"frameTree":{"frame":{"id":"22514.2","loaderId":"22514.5","url":"file://","mimeType":"text/html","securityOrigin":"file://"},"resources":[]}});
-});
-
-_remotedebug.handle("Rendering.setShowFPSCounter", function(reply, params) {
-    document.showFPS(params.show);
-    reply({});
-});
-
-_remotedebug.handle('Runtime.getProperties', function(reply, params) {
-    if (params.ownProperties || params.accessorPropertiesOnly) {
-        let getObjInfo = JSON.parse(params.objectId);
-
-        let objectDescription = this.getObjectDescription(this.getObjectById(getObjInfo.id),
-                                    params.accessorPropertiesOnly);
-
-        reply({result: objectDescription});
-    } else {
-        reply({});
-    }
-}.bind(_remotedebug));
-
-
-/*
-    The debugger asks to run some Javascript function with some specific parameters
-    This is used for the autocompletion
-*/
-_remotedebug.handle('Runtime.callFunctionOn', function(reply, params) {
-    let getObjInfo = JSON.parse(params.objectId);
-    let target = this.getObjectById(getObjInfo.id);
-
-    let func = eval('(' + params.functionDeclaration + ')');
-
-    let args = [];
-    let wasThrown = false;
-
-    for (let arg of params.arguments) {
-        if (arg.value) {
-            args.push(arg.value);
-        } else if (arg.type) {
-            args.push(arg.type);
-        } else if (arg.objectId) {
-            args.push(this.getObjectById(arg.objectId));
-        } else {
-            args.push(undefined);
+            proto[name] = function(child, ...rest) {
+                if (self.clients.size) {
+                    if (name == "removeFromParent") {
+                        self.markDirty(this.getParent());
+                    } else {
+                        self.markDirty(name == "add" ? this : this.getParent());
+                        if (child && typeof child.getParent == "function") self.markDirty(child.getParent());
+                    }
+                }
+                return original.call(this, child, ...rest);
+            };
         }
     }
 
-    try {
-        var ret = func.apply(target, args);
-    } catch(e) {
-        wasThrown = true;
-        var ret = e.toString();
-    }
-
-    reply({
-        result: {
-            type: "object",
-            wasThrown: wasThrown,
-            value: ret
+    markDirty(canvas) {
+        if (!canvas || canvas.__devtoolsOverlay) return;
+        this.dirtyParents.add(canvas);
+        if (!this.flushTimer) {
+            this.flushTimer = setTimeout(() => this.flushMutations(), 30);
         }
-    });
-
-}.bind(_remotedebug));
-
-
-/*
-    The debugger asks to run some Javascript
-    This is used for the REPL
-*/
-_remotedebug.handle('Runtime.evaluate', function(reply, params) {
-    let code = params.expression;
-    var error = false;
-    try {
-        var ret = eval.call(this, code);
-    } catch(e) {
-        error = true;
     }
 
-    reply({result: _remotedebug.getValueDescription(ret), wasThrown: error});
+    flushMutations() {
+        this.flushTimer = null;
+        const parents = Array.from(this.dirtyParents);
+        this.dirtyParents.clear();
 
-}.bind(global));
+        for (const client of this.clients) {
+            for (const parent of parents) {
+                const parentId = this.nodeId(parent);
+                if (!client.known.has(parentId)) continue;
 
+                const old = client.known.get(parentId);
+                const kids = this.children(parent);
 
-/*
-    Handle highlighting.
-    This is called when the user hover on an element in the DOM view.
-*/
-_remotedebug.handle('DOM.hideHighlight', function(reply, params) {
+                if (!old) {
+                    this.emitTo(client, "DOM.childNodeCountUpdated", { nodeId: parentId, childNodeCount: kids.length });
+                    continue;
+                }
 
-    Elements.Node.hideHighlight();
-    
-    return reply({});
-});
+                const cur = kids.map(k => this.nodeId(k));
+                const curSet = new Set(cur);
+                const oldSet = new Set(old);
 
-_remotedebug.handle('DOM.highlightNode', function(reply, params) {
-    var canvas = document.getCanvasByIdx(params.nodeId);
-    if (!canvas) {
-        console.log("Node not found");
-        return reply({});
-    }
-    try {
-        canvas.highlight();
-    } catch(e){};
-    
-    return reply({});
-});
+                for (const id of old) {
+                    if (!curSet.has(id)) {
+                        this.emitTo(client, "DOM.childNodeRemoved", { parentNodeId: parentId, nodeId: id });
+                        client.known.delete(id);
+                    }
+                }
 
-
-_remotedebug.handle('DOM.setNodeValue', function(reply, params) {
-    var canvas = document.getCanvasByIdx(params.nodeId);
-    if (!canvas) {
-        console.log("Node not found");
-        return reply({});
-    }
-
-    canvas.nodeValue = params.value;
-
-    return reply({});
-});
-
-_remotedebug.handle('CSS.getComputedStyleForNode', function(reply, params) {
-    console.log("Get conputedstyle")
-    var canvas = document.getCanvasByIdx(params.nodeId);
-
-    if (!canvas) {
-        console.log("Not found");
-        return reply({});
-    }
-
-    var ret = [];
-    [
-        "width",
-        "height",
-        "marginTop",
-        "marginRight",
-        "marginBottom",
-        "marginLeft",
-        "paddingTop",
-        "paddingRight",
-        "paddingBottom",
-        "paddingLeft"
-    ].forEach(function(prop) {
-        ret.push({
-            name: hyphen(prop),
-            value: "10px"
-        })
-    });
-
-    console.log("send computed style");
-
-    return reply({
-        computedStyle: ret
-    });
-});
-
-/*
-    Send "styles" for a specific elements
-    (usually called when a user click an element).
-
-    We're currently only sending "inline css"
-*/
-_remotedebug.handle('CSS.getMatchedStylesForNode', function(reply, params) {
-
-    let styles = _remotedebug.getCSS(params.nodeId)
-    if (!styles) {
-        return reply({});
-    }
-
-    reply({
-        inlineStyle: styles
-    });
-
-});
-
-_remotedebug.handle('CSS.getInlineStylesForNode', function(reply, params) {
-
-    let styles = _remotedebug.getCSS(params.nodeId)
-    if (!styles) {
-        return reply({});
-    }
-
-    reply({
-        inlineStyle: styles
-    });
-
-});
-
-/*
-    The debugger asks for the DOM tree.
-    This is used to construct the "Elements" tab
-*/
-_remotedebug.handle('DOM.getDocument', function(reply, params) {
-
-    if (!document || !document.canvas) {
-        return reply({});
-    }
-
-    function getTree(root, genesis = false) {
-        let children = root.getChildren();
-        let nodeName = root.tagName || "unknown";
-
-        let tree = {
-            nodeId: parseInt(root.idx),
-            nodeType: root.nodeType || 1,
-            nodeValue: "",
-            nodeName: nodeName.toUpperCase(),
-            localName: nodeName,
-            attributes: [],
-            childNodeCount: children.length,
-            children: [],
-            nodeValue: root.nodeValue
-        }
-
-        switch(tree.nodeType) {
-            case 3: /* text node */
-                root.on("nodeValueChanged", (value) => {
-                    _remotedebug.call("DOM.characterDataModified", {
-                        nodeId: tree.nodeId,
-                        characterData: value
+                cur.forEach((id, i) => {
+                    if (oldSet.has(id)) return;
+                    this.emitTo(client, "DOM.childNodeInserted", {
+                        parentNodeId: parentId,
+                        previousNodeId: i > 0 ? cur[i - 1] : 0,
+                        node: this.describeNode(client, kids[i], 0)
                     });
                 });
-                break;
-            case 1:
-                break;
+
+                client.known.set(parentId, cur);
+            }
+        }
+    }
+
+    boxModel(canvas) {
+        const d = canvas.getDimensions();
+        if (!d || isNaN(d.width)) throw new Error("Could not compute box model.");
+
+        const n = (v) => Number(v) || 0;
+        const x = d.aleft, y = d.atop, w = d.width, h = d.height;
+        const pad = [n(canvas.paddingTop), n(canvas.paddingRight), n(canvas.paddingBottom), n(canvas.paddingLeft)];
+        const mar = [n(canvas.marginTop), n(canvas.marginRight), n(canvas.marginBottom), n(canvas.marginLeft)];
+        const quad = (l, t, r, b) => [l, t, r, t, r, b, l, b];
+
+        return {
+            x, y, w, h, pad, mar,
+            model: {
+                content: quad(x + pad[3], y + pad[0], x + w - pad[1], y + h - pad[2]),
+                padding: quad(x, y, x + w, y + h),
+                border: quad(x, y, x + w, y + h),
+                margin: quad(x - mar[3], y - mar[0], x + w + mar[1], y + h + mar[2]),
+                width: w,
+                height: h
+            }
+        };
+    }
+
+    /* The deepest canvas under (x, y), in window coordinates */
+    nodeAt(x, y) {
+        const hit = (canvas) => {
+            if (canvas.__devtoolsOverlay || canvas.visible === false) return null;
+            let d;
+            try {
+                d = canvas.getDimensions();
+            } catch (e) {
+                return null;
+            }
+            if (!d || isNaN(d.width)) return null;
+
+            const kids = this.children(canvas);
+            for (let i = kids.length - 1; i >= 0; i--) {
+                const r = hit(kids[i]);
+                if (r) return r;
+            }
+
+            const inside = x >= d.aleft && y >= d.atop && x < d.aleft + d.width && y < d.atop + d.height;
+            return inside && this.nodeType(canvas) == 1 ? canvas : null;
+        };
+
+        return hit(document.canvas) || document.canvas;
+    }
+
+    search(query) {
+        query = String(query || "").trim().toLowerCase();
+        const results = [];
+        if (!query) return results;
+
+        const walk = (canvas) => {
+            const type = this.nodeType(canvas);
+            let text = type == 3 ? String(canvas.nodeValue || "") : "<" + this.nodeName(canvas) + " " + this.attributesOf(canvas).join(" ");
+            if (text.toLowerCase().indexOf(query.replace(/^[<#.]/, "")) != -1) results.push(canvas);
+            for (const k of this.children(canvas)) walk(k);
+        };
+        walk(document.canvas);
+
+        return results;
+    }
+
+    setAttribute(canvas, name, value) {
+        if (!canvas.attributes || typeof canvas.attributes != "object") canvas.attributes = {};
+
+        if (name == "style" && typeof canvas.processInlineStyle == "function") {
+            canvas.processInlineStyle(value);
+            this.inlineStyles.delete(this.nodeId(canvas));
+        } else if (name == "class" && typeof canvas.processClasses == "function") {
+            canvas.processClasses(value);
+        } else if (name == "id") {
+            canvas.id = value;
+        } else if (typeof canvas.setAttribute == "function") {
+            canvas.setAttribute(name, value);
+        } else {
+            canvas[name] = value;
         }
 
-        if (genesis) {
-            tree.nodeType = 9;
-            tree.nodeName = "document";
-            tree.localName = "document";
-            tree.documentURL = "file://";
-            tree.baseURL = "file://";
-            tree.xmlVersion = "";
-        } else if (root.attributes) {
-            for (let attr in root.attributes) {
-                tree.attributes.push(attr, root.attributes[attr] + '')
+        canvas.attributes[name] = value;
+        this.emit("DOM.attributeModified", { nodeId: this.nodeId(canvas), name, value: String(value) }, "DOM");
+    }
+
+    outerNML(canvas, depth = 0) {
+        const type = this.nodeType(canvas);
+        if (type == 3) return String(canvas.nodeValue || "");
+        if (type == 8) return `<!--${canvas.nodeValue || ""}-->`;
+
+        const name = this.nodeName(canvas);
+        const attrs = this.attributesOf(canvas);
+        let s = "<" + name;
+        for (let i = 0; i < attrs.length; i += 2) s += ` ${attrs[i]}="${attrs[i + 1].replace(/"/g, "&quot;")}"`;
+        const kids = this.children(canvas);
+        if (!kids.length) return s + "></" + name + ">";
+
+        return s + ">" + kids.map(k => this.outerNML(k, depth + 1)).join("") + "</" + name + ">";
+    }
+
+    appURL() {
+        let path = "";
+        try {
+            /* The first argument that isn't an option (--inspect can come before it) */
+            path = (process.argv || []).slice(1).find(a => a && a[0] != "-");
+        } catch (e) {}
+        if (!path) return "embed://default.nml";
+        if (/^[a-z]+:\/\//.test(path)) return path;
+        if (!/^([a-zA-Z]:)?[\/\\]/.test(path)) {
+            try {
+                path = process.cwd().replace(/\/?$/, "/") + path;
+            } catch (e) {}
+        }
+        return toURL(path);
+    }
+    // }}}
+
+    // {{{ Overlay
+    overlayCanvas() {
+        const root = document.canvas;
+        const d = root.getDimensions(true);
+        const w = Math.max(1, Math.round(d.width || root.width || 1));
+        const h = Math.max(1, Math.round(d.height || root.height || 1));
+
+        if (!this.overlay) {
+            const ov = new Canvas(w, h);
+            ov.__devtoolsOverlay = true;
+            ov.position = "absolute";
+            ov.left = 0;
+            ov.top = 0;
+            ov.pointerEvents = false;
+            ov.onmousemove = (e) => {
+                if (!this.inspectMode) return;
+                const node = this.nodeAt(e.x, e.y);
+                this.drawHighlight(node, this.inspectConfig);
+                this.emit("Overlay.nodeHighlightRequested", { nodeId: this.nodeId(node) }, "Overlay");
+            };
+            ov.onmousedown = (e) => {
+                if (!this.inspectMode) return;
+                const node = this.nodeAt(e.x, e.y);
+                this.emit("Overlay.inspectNodeRequested", { backendNodeId: this.nodeId(node) }, "Overlay");
+                this.setInspectMode(false);
+            };
+            root.add(ov);
+            this.overlay = ov;
+        } else if (this.overlay.width != w || this.overlay.height != h) {
+            this.overlay.width = w;
+            this.overlay.height = h;
+        }
+
+        this.overlay.bringToFront();
+        return this.overlay;
+    }
+
+    hideHighlight() {
+        if (!this.overlay) return;
+        this.overlay.getContext("2d").clearRect(0, 0, this.overlay.width, this.overlay.height);
+        if (!this.inspectMode) this.overlay.hide();
+    }
+
+    drawHighlight(canvas, config = {}) {
+        const ov = this.overlayCanvas();
+        const ctx = ov.getContext("2d");
+        ctx.clearRect(0, 0, ov.width, ov.height);
+        ov.show();
+
+        if (!canvas || canvas === document.canvas && this.inspectMode && false) return;
+
+        let box;
+        try {
+            box = this.boxModel(canvas);
+        } catch (e) {
+            return;
+        }
+
+        const color = (c, def) => c ? `rgba(${c.r}, ${c.g}, ${c.b}, ${c.a === undefined ? 1 : c.a})` : def;
+        const { x, y, w, h, pad, mar } = box;
+
+        /* Margin, padding, then content (the colors of Chrome) */
+        ctx.fillStyle = color(config.marginColor, "rgba(246, 178, 107, 0.66)");
+        ctx.fillRect(x - mar[3], y - mar[0], w + mar[3] + mar[1], mar[0]);
+        ctx.fillRect(x - mar[3], y + h, w + mar[3] + mar[1], mar[2]);
+        ctx.fillRect(x - mar[3], y, mar[3], h);
+        ctx.fillRect(x + w, y, mar[1], h);
+
+        ctx.fillStyle = color(config.paddingColor, "rgba(147, 196, 125, 0.55)");
+        ctx.fillRect(x, y, w, pad[0]);
+        ctx.fillRect(x, y + h - pad[2], w, pad[2]);
+        ctx.fillRect(x, y + pad[0], pad[3], h - pad[0] - pad[2]);
+        ctx.fillRect(x + w - pad[1], y + pad[0], pad[1], h - pad[0] - pad[2]);
+
+        ctx.fillStyle = color(config.contentColor, "rgba(111, 168, 220, 0.66)");
+        ctx.fillRect(x + pad[3], y + pad[0], Math.max(0, w - pad[3] - pad[1]), Math.max(0, h - pad[0] - pad[2]));
+
+        if (config.showInfo === false) return;
+
+        /* The label : tag#id.class  width × height */
+        const label = this.nodeLabel(canvas);
+        const size = `${Math.round(w * 100) / 100} × ${Math.round(h * 100) / 100}`;
+        ctx.fontSize = 12;
+        const lw = ctx.measureText(label).width;
+        const sw = ctx.measureText(size).width;
+        const bw = lw + sw + 22, bh = 22;
+        let bx = Math.max(2, Math.min(x, ov.width - bw - 2));
+        let by = y + h + mar[2] + 6;
+        if (by + bh > ov.height) by = Math.max(2, y - mar[0] - bh - 6);
+
+        ctx.fillStyle = "rgba(255, 255, 255, 0.97)";
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.25)";
+        ctx.fillRect(bx, by, bw, bh);
+        ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "#881280";
+        ctx.fillText(label, bx + 8, by + bh / 2);
+        ctx.fillStyle = "#555555";
+        ctx.fillText(size, bx + 14 + lw, by + bh / 2);
+    }
+
+    setInspectMode(on, config) {
+        this.inspectMode = !!on;
+        this.inspectConfig = config || {};
+        if (!this.overlay && !on) return;
+
+        const ov = this.overlayCanvas();
+        /* The overlay takes the mouse : the application doesn't get the clicks of the picker */
+        ov.pointerEvents = this.inspectMode;
+        if (this.inspectMode) {
+            ov.show();
+        } else {
+            this.hideHighlight();
+        }
+    }
+    // }}}
+
+    // {{{ CSS
+    styleNames(canvas) {
+        const names = [];
+        if (canvas.style && typeof canvas.style == "object") {
+            for (const k in canvas.style) names.push(k);
+        }
+        return names.sort();
+    }
+
+    /* The names of the inline style of a node : style="..." and what DevTools set */
+    inlineNames(canvas) {
+        const nodeId = this.nodeId(canvas);
+        if (!this.inlineStyles.has(nodeId)) {
+            const names = [];
+            const style = canvas.attributes && canvas.attributes.style;
+            if (typeof style == "string") {
+                const re = /([A-Za-z-]+)\s*:/g;
+                let m;
+                while ((m = re.exec(style))) {
+                    const n = camelCase(m[1]);
+                    if (names.indexOf(n) == -1) names.push(n);
+                }
+            }
+            this.inlineStyles.set(nodeId, names);
+        }
+        return this.inlineStyles.get(nodeId);
+    }
+
+    cssStyle(props, styleSheetId) {
+        let text = "";
+        const cssProperties = [];
+
+        for (const [name, value] of props) {
+            const decl = `${name}: ${value};`;
+            const p = { name, value, text: decl, disabled: false, implicit: false, parsedOk: true };
+            if (styleSheetId) {
+                p.range = { startLine: 0, startColumn: text.length, endLine: 0, endColumn: text.length + decl.length };
+            }
+            cssProperties.push(p);
+            text += decl + " ";
+        }
+        text = text.trim();
+
+        const style = { cssProperties, shorthandEntries: [] };
+        if (styleSheetId) {
+            style.styleSheetId = styleSheetId;
+            style.cssText = text;
+            style.range = { startLine: 0, startColumn: 0, endLine: 0, endColumn: text.length };
+        }
+        return style;
+    }
+
+    inlineStyle(client, canvas) {
+        if (!canvas.style) return undefined;
+        const nodeId = this.nodeId(canvas);
+        const styleSheetId = "inline-" + nodeId;
+        const props = this.inlineNames(canvas).map(n => [hyphen(n), formatStyleValue(canvas.style[n])]);
+
+        if (client && !client.styleSheets) client.styleSheets = new Set();
+        if (client && !client.styleSheets.has(styleSheetId)) {
+            client.styleSheets.add(styleSheetId);
+            this.emitTo(client, "CSS.styleSheetAdded", {
+                header: {
+                    styleSheetId, frameId: FRAME_ID, sourceURL: "", origin: "regular", title: "",
+                    ownerNode: nodeId, disabled: false, isInline: true, isMutable: true, isConstructed: false,
+                    startLine: 0, startColumn: 0, length: 0, endLine: 0, endColumn: 0, loadingFailed: false
+                }
+            });
+        }
+
+        return this.cssStyle(props, styleSheetId);
+    }
+
+    /* The NSS classes of the node, as rules that can't be edited */
+    nssRules(canvas) {
+        const rules = [];
+        const cls = canvas.attributes && canvas.attributes.class;
+        if (typeof cls != "string" || !cls.trim()) return rules;
+
+        let nss = null;
+        try {
+            const s_ShadowRoot = require("../Symbols.js").ElementShadowRoot;
+            const root = canvas.shadowRoot && canvas.getParent() ? canvas.getParent()[s_ShadowRoot] : canvas[s_ShadowRoot];
+            nss = root && root.getNSS();
+        } catch (e) {}
+        if (!nss) return rules;
+
+        for (const c of cls.trim().split(/\s+/)) {
+            const def = nss[c];
+            if (!def || typeof def != "object") continue;
+            const props = Object.keys(def).map(k => [hyphen(k), formatStyleValue(def[k])]);
+            rules.push({
+                rule: {
+                    selectorList: { selectors: [{ text: c }], text: c },
+                    origin: "regular",
+                    style: this.cssStyle(props, null)
+                },
+                matchingSelectors: [0]
+            });
+        }
+
+        /* The last class wins : DevTools lists the strongest first */
+        return rules;
+    }
+
+    computedStyle(canvas) {
+        const out = [];
+        const seen = new Set();
+        const add = (name, value) => {
+            if (seen.has(name)) return;
+            seen.add(name);
+            out.push({ name, value: String(value) });
+        };
+
+        try {
+            const { w, h, pad, mar } = this.boxModel(canvas);
+            add("width", w + "px");
+            add("height", h + "px");
+            ["top", "right", "bottom", "left"].forEach((side, i) => {
+                add(`padding-${side}`, pad[i] + "px");
+                add(`margin-${side}`, mar[i] + "px");
+                add(`border-${side}-width`, "0px");
+                add(`border-${side}-style`, "none");
+            });
+            add("box-sizing", "border-box");
+            add("display", canvas.visible === false ? "none" : "flex");
+        } catch (e) {}
+
+        for (const n of this.styleNames(canvas)) {
+            let v;
+            try {
+                v = canvas.style[n];
+            } catch (e) {
+                continue;
+            }
+            if (v === undefined || v === null || typeof v == "function") continue;
+            add(hyphen(n), formatStyleValue(v));
+        }
+
+        return out;
+    }
+
+    setStyleText(client, styleSheetId, text) {
+        const m = /^inline-(\d+)$/.exec(styleSheetId);
+        if (!m) throw new Error("This style can't be edited");
+
+        const canvas = this.canvasFor({ nodeId: parseInt(m[1]) });
+        const names = [];
+        for (const [name, value] of parseDeclarations(text)) {
+            const prop = camelCase(name);
+            if (names.indexOf(prop) == -1) names.push(prop);
+            try {
+                canvas.style[prop] = styleValue(value);
+            } catch (e) {
+                nativeConsole.log(`[DevTools] ${name}: ${value} : ${e.message}`);
             }
         }
 
-        //console.log(tree.attributes);
+        this.inlineStyles.set(this.nodeId(canvas), names);
+        if (typeof canvas.requestPaint == "function") canvas.requestPaint();
 
-        for (let child of children) {
-            tree.children.push(getTree(child));
-        }
-
-        return tree;
+        return this.inlineStyle(client, canvas);
     }
+    // }}}
+}
 
-    reply({
-        root: {"nodeId":1,"nodeType":9,"nodeName":"#document","localName":"","nodeValue":"","childNodeCount":2,"children":[
-                {"nodeId":2,"nodeType":10,"nodeName":"nml","localName":"","nodeValue":"","publicId":"","systemId":""},
-                {"nodeId":3,"nodeType":1,"nodeName":"APPLICATION","localName":"application","nodeValue":"","childNodeCount":1,"children":[getTree(document.canvas, true)],"attributes":[]}
-            ],"documentURL":"","baseURL":"","xmlVersion":""}
-    });
+RemoteDebug.NO_REPLY = {};
 
-});
+const remoteDebug = new RemoteDebug();
 
-_remotedebug.handle('CSS.setStyleTexts', function(reply, params) {
+// {{{ Protocol
+const empty = () => ({});
 
-    if (params.edits.length > 1) {
-        console.log("[CSS.setStyleTexts] (warning) received multi edit")
-    }
+function frameInfo() {
+    const url = remoteDebug.appURL();
+    return {
+        id: FRAME_ID,
+        loaderId: LOADER_ID,
+        url,
+        domainAndRegistry: "",
+        securityOrigin: url.replace(/^(\w+:\/\/[^\/]*).*$/, "$1"),
+        mimeType: "text/html",
+        secureContextType: "Secure",
+        crossOriginIsolatedContextType: "NotIsolated",
+        gatedAPIFeatures: [],
+        adFrameStatus: { adFrameType: "none" }
+    };
+}
 
-    /*
-        We're making styleSheetId (see CSS.getMatchedStylesForNode) 
-        matches the canvas idx.
-    */
-    var canvas = document.getCanvasByIdx(parseInt(params.edits[0].styleSheetId));
-    if (!canvas) {
-        console.log("Node not found");
-        return reply({});
-    }
-
-
-    var css = params.edits[0].text;
-
+function targetInfo() {
+    let title = "nidium";
     try {
-        var ret = cssParse(`element.style { ${css} }`);
-    } catch(e) {
-        console.log("[CSS.setStyleTexts] (error) Failed to parse CSS");
-        return reply({});
-    }
+        title = window.title || title;
+    } catch (e) {}
+    return {
+        targetId: FRAME_ID,
+        type: "page",
+        title,
+        url: remoteDebug.appURL(),
+        attached: true,
+        canAccessOpener: false,
+        browserContextId: "nidium"
+    };
+}
 
-    for (let declaration of ret.stylesheet.rules[0].declarations) {
-        canvas.style[camelCase(declaration.property)] = declaration.value;
-    }
-
-    return reply({
-        styles: _remotedebug.getCSS(parseInt(params.edits[0].styleSheetId))
+remoteDebug.handle("Runtime.enable", function(params, client) {
+    const url = this.appURL();
+    this.emitTo(client, "Runtime.executionContextCreated", {
+        context: {
+            id: CONTEXT_ID,
+            origin: url,
+            name: "",
+            uniqueId: "nidium-context-1",
+            auxData: { isDefault: true, type: "default", frameId: FRAME_ID }
+        }
     });
+
+    this.drainDebugger();
+    for (const entry of this.messages) this.sendMessage(client, entry);
+    this.startPolling();
+
+    return {};
 });
 
-_remotedebug.onClient = function() {
+remoteDebug.handle("Runtime.evaluate", function(params) {
+    return this.evaluate(params);
+});
 
+remoteDebug.handle("Runtime.callFunctionOn", function(params) {
+    return this.callFunctionOn(params);
+});
 
-}
+remoteDebug.handle("Runtime.getProperties", function(params) {
+    return this.properties(this.objects.get(params.objectId), params);
+});
 
-_remotedebug.onReady = function()
-{
-    //console.foo();
-}
+remoteDebug.handle("Runtime.releaseObject", function(params) {
+    this.objects.release(params.objectId);
+    return {};
+});
 
-module.exports = _remotedebug;
+remoteDebug.handle("Runtime.releaseObjectGroup", function(params) {
+    this.objects.releaseGroup(params.objectGroup);
+    return {};
+});
+
+remoteDebug.handle("Runtime.discardConsoleEntries", function() {
+    this.messages = [];
+    this.objects.releaseGroup("console");
+    return {};
+});
+
+remoteDebug.handle("Runtime.compileScript", function(params) {
+    try {
+        new Function(params.expression);
+    } catch (e) {
+        if (e instanceof SyntaxError && !/\bawait\b/.test(params.expression)) {
+            return { exceptionDetails: this.exceptionDetails(e, "default") };
+        }
+    }
+    return {};
+});
+
+remoteDebug.handle("Runtime.awaitPromise", function(params) {
+    const p = this.objects.get(params.promiseObjectId);
+    return this.result(p, params, "default", true);
+});
+
+remoteDebug.handle("Runtime.globalLexicalScopeNames", () => ({ names: [] }));
+remoteDebug.handle("Runtime.getIsolateId", () => ({ id: "nidium" }));
+remoteDebug.handle("Runtime.getHeapUsage", () => ({ usedSize: 0, totalSize: 0, embedderHeapUsedSize: 0, backingStorageSize: 0 }));
+remoteDebug.handle("Runtime.queryObjects", () => { throw new Error("Not supported by nidium"); });
+
+remoteDebug.handle("Debugger.enable", function(params, client) {
+    if (this.debuggerApi) {
+        this.drainDebugger();
+        if (!this.allSourcesFound) {
+            /* The scripts that ran before the debugger existed (preload.js...) */
+            this.allSourcesFound = true;
+            for (const source of this.debuggerApi.allSources()) this.onNewSource(source);
+        }
+        for (const scriptId of this.scripts.keys()) this.sendScriptParsed(client, scriptId);
+    }
+    this.startPolling();
+    return { debuggerId: "nidium-debugger" };
+});
+
+remoteDebug.handle("Debugger.getScriptSource", function(params) {
+    const script = this.scripts.get(params.scriptId);
+    if (!script) throw new Error("No script for id: " + params.scriptId);
+    return { scriptSource: script.text || String(this.debuggerApi.text(script.source) || "") };
+});
+
+let breakpointId = 1;
+remoteDebug.handle(["Debugger.setBreakpointByUrl", "Debugger.setBreakpoint"], () =>
+    ({ breakpointId: "nidium-bp-" + breakpointId++, locations: [] }));
+remoteDebug.handle("Debugger.getPossibleBreakpoints", () => ({ locations: [] }));
+remoteDebug.handle("Debugger.searchInContent", function(params) {
+    const script = this.scripts.get(params.scriptId);
+    const result = [];
+    if (!script) return { result };
+    const text = script.text || String(this.debuggerApi.text(script.source) || "");
+    const query = params.isRegex ? new RegExp(params.query, params.caseSensitive ? "" : "i")
+                                 : null;
+    text.split("\n").forEach((line, i) => {
+        const found = query ? query.test(line)
+                            : (params.caseSensitive ? line.indexOf(params.query) != -1
+                                                    : line.toLowerCase().indexOf(String(params.query).toLowerCase()) != -1);
+        if (found) result.push({ lineNumber: i, lineContent: line });
+    });
+    return { result };
+});
+
+remoteDebug.handle("DOM.getDocument", function(params, client) {
+    const depth = params.depth === undefined ? 2 : params.depth;
+    return { root: this.getDocument(client, depth) };
+});
+
+remoteDebug.handle("DOM.getFlattenedDocument", function(params, client) {
+    const nodes = [];
+    const flat = (n) => {
+        nodes.push(n);
+        (n.children || []).forEach(flat);
+    };
+    flat(this.getDocument(client, -1));
+    return { nodes };
+});
+
+remoteDebug.handle("DOM.requestChildNodes", function(params, client) {
+    const canvas = params.nodeId == DOCUMENT_NODE_ID ? null : this.canvasFor(params);
+    if (canvas) this.pushChildren(client, canvas, params.depth || 1);
+    return {};
+});
+
+remoteDebug.handle("DOM.describeNode", function(params, client) {
+    return { node: this.describeNode(null, this.canvasFor(params), params.depth || 0) };
+});
+
+remoteDebug.handle("DOM.resolveNode", function(params) {
+    return { object: this.remote(this.canvasFor(params), params.objectGroup || "default") };
+});
+
+remoteDebug.handle("DOM.requestNode", function(params, client) {
+    return { nodeId: this.pushPath(client, this.canvasFor(params)) };
+});
+
+remoteDebug.handle("DOM.pushNodesByBackendIdsToFrontend", function(params, client) {
+    const nodeIds = (params.backendNodeIds || []).map(id => {
+        try {
+            return this.pushPath(client, this.canvasFor({ nodeId: id }));
+        } catch (e) {
+            return 0;
+        }
+    });
+    return { nodeIds };
+});
+
+remoteDebug.handle("DOM.pushNodeByPathToFrontend", () => { throw new Error("Not supported"); });
+
+remoteDebug.handle("DOM.setInspectedNode", function(params) {
+    try {
+        const canvas = this.canvasFor(params);
+        this.inspectedNodes = [canvas, ...this.inspectedNodes.filter(c => c !== canvas)].slice(0, 5);
+    } catch (e) {}
+    return {};
+});
+
+remoteDebug.handle("DOM.getOuterHTML", function(params) {
+    return { outerHTML: this.outerNML(this.canvasFor(params)) };
+});
+
+remoteDebug.handle("DOM.getBoxModel", function(params) {
+    return { model: this.boxModel(this.canvasFor(params)).model };
+});
+
+remoteDebug.handle("DOM.getContentQuads", function(params) {
+    return { quads: [this.boxModel(this.canvasFor(params)).model.border] };
+});
+
+remoteDebug.handle("DOM.getNodeForLocation", function(params, client) {
+    const canvas = this.nodeAt(params.x, params.y);
+    const id = this.nodeId(canvas);
+    return { backendNodeId: id, frameId: FRAME_ID, nodeId: this.pushPath(client, canvas) || undefined };
+});
+
+remoteDebug.handle("DOM.setAttributeValue", function(params) {
+    this.setAttribute(this.canvasFor(params), params.name, params.value);
+    return {};
+});
+
+remoteDebug.handle("DOM.setAttributesAsText", function(params) {
+    const canvas = this.canvasFor(params);
+    const re = /([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|(\S+)))?/g;
+    let m, found = false;
+    while ((m = re.exec(params.text || ""))) {
+        found = true;
+        this.setAttribute(canvas, m[1], m[2] !== undefined ? m[2] : m[3] !== undefined ? m[3] : m[4] || "");
+    }
+    if (!found && params.name && canvas.attributes) {
+        delete canvas.attributes[params.name];
+        this.emit("DOM.attributeRemoved", { nodeId: this.nodeId(canvas), name: params.name }, "DOM");
+    }
+    return {};
+});
+
+remoteDebug.handle("DOM.removeAttribute", function(params) {
+    const canvas = this.canvasFor(params);
+    if (canvas.attributes) delete canvas.attributes[params.name];
+    this.emit("DOM.attributeRemoved", { nodeId: this.nodeId(canvas), name: params.name }, "DOM");
+    return {};
+});
+
+remoteDebug.handle("DOM.setNodeValue", function(params) {
+    this.canvasFor(params).nodeValue = params.value;
+    return {};
+});
+
+remoteDebug.handle("DOM.removeNode", function(params) {
+    const canvas = this.canvasFor(params);
+    if (canvas === document.canvas) throw new Error("Can't remove the root");
+    canvas.removeFromParent();
+    return {};
+});
+
+remoteDebug.handle("DOM.performSearch", function(params) {
+    const results = this.search(params.query);
+    const searchId = "search-" + this.nextSearchId++;
+    this.searches.set(searchId, results);
+    return { searchId, resultCount: results.length };
+});
+
+remoteDebug.handle("DOM.getSearchResults", function(params, client) {
+    const results = this.searches.get(params.searchId) || [];
+    return { nodeIds: results.slice(params.fromIndex, params.toIndex).map(c => this.pushPath(client, c)) };
+});
+
+remoteDebug.handle("DOM.discardSearchResults", function(params) {
+    this.searches.delete(params.searchId);
+    return {};
+});
+
+remoteDebug.handle(["DOM.highlightNode", "Overlay.highlightNode"], function(params) {
+    const config = params.highlightConfig || {};
+    this.drawHighlight(this.canvasFor(params), config);
+    return {};
+});
+
+remoteDebug.handle(["DOM.hideHighlight", "Overlay.hideHighlight"], function() {
+    this.hideHighlight();
+    return {};
+});
+
+remoteDebug.handle("Overlay.highlightRect", function(params) {
+    const ov = this.overlayCanvas();
+    const ctx = ov.getContext("2d");
+    const c = params.color;
+    ctx.clearRect(0, 0, ov.width, ov.height);
+    ctx.fillStyle = c ? `rgba(${c.r}, ${c.g}, ${c.b}, ${c.a === undefined ? 1 : c.a})` : "rgba(111, 168, 220, 0.66)";
+    ctx.fillRect(params.x, params.y, params.width, params.height);
+    ov.show();
+    return {};
+});
+
+remoteDebug.handle("Overlay.setInspectMode", function(params) {
+    this.setInspectMode(params.mode && params.mode != "none", params.highlightConfig);
+    return {};
+});
+
+remoteDebug.handle("CSS.getMatchedStylesForNode", function(params, client) {
+    const canvas = this.canvasFor(params);
+    return {
+        inlineStyle: this.inlineStyle(client, canvas),
+        matchedCSSRules: this.nssRules(canvas),
+        inherited: [],
+        pseudoElements: [],
+        cssKeyframesRules: [],
+        cssPositionTryRules: [],
+        cssPropertyRules: [],
+        cssPropertyRegistrations: [],
+        cssFunctionRules: [],
+        parentLayoutNodeId: undefined
+    };
+});
+
+remoteDebug.handle("CSS.getInlineStylesForNode", function(params, client) {
+    return { inlineStyle: this.inlineStyle(client, this.canvasFor(params)) };
+});
+
+remoteDebug.handle("CSS.getComputedStyleForNode", function(params) {
+    return { computedStyle: this.computedStyle(this.canvasFor(params)), extraFields: { isAppearanceSuppressed: false } };
+});
+
+remoteDebug.handle("CSS.setStyleTexts", function(params, client) {
+    return { styles: (params.edits || []).map(e => this.setStyleText(client, e.styleSheetId, e.text)) };
+});
+
+remoteDebug.handle("CSS.getStyleSheetText", function(params, client) {
+    const m = /^inline-(\d+)$/.exec(params.styleSheetId);
+    if (!m) throw new Error("No style sheet with given id found");
+    return { text: this.inlineStyle(client, this.canvasFor({ nodeId: parseInt(m[1]) })).cssText };
+});
+
+remoteDebug.handle("CSS.getPlatformFontsForNode", () => ({ fonts: [] }));
+remoteDebug.handle("CSS.getBackgroundColors", () => ({ backgroundColors: [] }));
+remoteDebug.handle("CSS.getEnvironmentVariables", () => ({ environmentVariables: {} }));
+remoteDebug.handle("CSS.getLonghandProperties", () => ({ longhandProperties: [] }));
+remoteDebug.handle("CSS.getMediaQueries", () => ({ medias: [] }));
+remoteDebug.handle("CSS.getLayersForNode", () => ({ rootLayer: { name: "implicit outer layer", order: 0, subLayers: [] } }));
+remoteDebug.handle("CSS.getAnimatedStylesForNode", () => ({ animationStyles: [], transitionsStyle: undefined, inherited: [] }));
+/* Long polling in Chrome : answered when something changes, never here */
+remoteDebug.handle("CSS.takeComputedStyleUpdates", () => RemoteDebug.NO_REPLY);
+
+remoteDebug.handle("Page.getResourceTree", () => ({ frameTree: { frame: frameInfo(), resources: [] } }));
+remoteDebug.handle("Page.getFrameTree", () => ({ frameTree: { frame: frameInfo() } }));
+remoteDebug.handle("Page.getNavigationHistory", () => {
+    const url = remoteDebug.appURL();
+    return { currentIndex: 0, entries: [{ id: 0, url, userTypedURL: url, title: targetInfo().title, transitionType: "typed" }] };
+});
+remoteDebug.handle("Page.getResourceContent", function(params) {
+    const path = fromURL(params.url);
+    let content = "";
+    try {
+        content = File.readSync(path, { encoding: "utf-8" });
+    } catch (e) {
+        throw new Error("No resource with given URL found");
+    }
+    return { content, base64Encoded: false };
+});
+remoteDebug.handle("Page.getLayoutMetrics", () => {
+    const d = document.canvas.getDimensions(true);
+    const viewport = { pageX: 0, pageY: 0, clientWidth: d.width, clientHeight: d.height };
+    const visual = { offsetX: 0, offsetY: 0, pageX: 0, pageY: 0, clientWidth: d.width, clientHeight: d.height, scale: 1, zoom: 1 };
+    const content = { x: 0, y: 0, width: d.width, height: d.height };
+    return {
+        layoutViewport: viewport, visualViewport: visual, contentSize: content,
+        cssLayoutViewport: viewport, cssVisualViewport: visual, cssContentSize: content
+    };
+});
+remoteDebug.handle("Page.addScriptToEvaluateOnNewDocument", () => ({ identifier: "1" }));
+remoteDebug.handle("Page.getAppManifest", () => ({ url: "", errors: [] }));
+remoteDebug.handle("Page.getInstallabilityErrors", () => ({ installabilityErrors: [] }));
+remoteDebug.handle("Page.getPermissionsPolicyState", () => ({ states: [] }));
+remoteDebug.handle("Page.getOriginTrials", () => ({ originTrials: [] }));
+remoteDebug.handle("Page.reload", () => {
+    /* The same application, from its file : DevTools reconnects */
+    setTimeout(() => document.run(fromURL(remoteDebug.appURL())), 0);
+    return {};
+});
+
+remoteDebug.handle("Target.getTargetInfo", () => ({ targetInfo: targetInfo() }));
+remoteDebug.handle("Target.getTargets", () => ({ targetInfos: [targetInfo()] }));
+remoteDebug.handle("Browser.getVersion", () => ({
+    protocolVersion: "1.3", product: "nidium", revision: "", userAgent: "nidium", jsVersion: "SpiderMonkey"
+}));
+
+remoteDebug.handle("Storage.getStorageKeyForFrame", () => ({ storageKey: remoteDebug.appURL() }));
+remoteDebug.handle("Storage.getStorageKey", () => ({ storageKey: remoteDebug.appURL() }));
+remoteDebug.handle("Network.getResponseBody", () => { throw new Error("No resource with given identifier found"); });
+remoteDebug.handle("Profiler.takePreciseCoverage", () => ({ result: [], timestamp: 0 }));
+remoteDebug.handle("HeapProfiler.getSamplingProfile", () => ({ profile: { head: { callFrame: {}, selfSize: 0, id: 1, children: [] }, samples: [] } }));
+remoteDebug.handle("Rendering.setShowFPSCounter", (params) => {
+    document.showFPS(!!params.show);
+    return {};
+});
+// }}}
+
+module.exports = remoteDebug;

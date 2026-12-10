@@ -40,7 +40,42 @@ EventDoc( "WebSocketServer.onmessage", "Event triggered when a message arrives."
 EventDoc( "WebSocketServer.onopen", "Event triggered when a client connects.",
     SeesDocs( "WebSocketServerClient|WebSocketServer|WebSocket"),
     NO_Examples,
-    [ParamDoc( "client", "The connected client", "WebSocketServerClient", NO_Default, IS_Obligated ) ]
+    [ParamDoc( "client", "The connected client", "WebSocketServerClient", NO_Default, IS_Obligated ),
+    ParamDoc( "request", "The request of the handshake : `{method, url, headers}`, the names of the headers in lower case", ObjectDoc([]), NO_Default, IS_Obligated ) ]
+)
+
+EventDoc( "WebSocketServer.onupgrade", """Called before the handshake of a connection, to accept or refuse it (its path, its `origin` header...).
+
+Returning `false`, or throwing, refuses it : the client gets a `403` and the connection is closed. Anything else accepts it.""",
+    SeesDocs( "WebSocketServer.onopen|WebSocketServer.onrequest"),
+    [ExampleDoc("""var server = new WebSocketServer("ws://127.0.0.1:9100/");
+var token = WebSocketServer.randomUUID();
+server.onupgrade = function(request) {
+    // Only the clients that know the token, and no web page
+    return request.url == "/" + token && !/^https?:/.test(request.headers.origin || "");
+};""")],
+    [ParamDoc( "request", "`{method, url, headers}`, the names of the headers in lower case", ObjectDoc([]), NO_Default, IS_Obligated ) ]
+)
+
+EventDoc( "WebSocketServer.onrequest", """Called for an HTTP request that doesn't ask for a WebSocket. One request per connection.
+
+Return a string (a `200`, as text), or `{status, headers, body}` (`body` is a string). Nothing (no `onrequest`, or `undefined`) answers `404`, and an exception `500`.""",
+    SeesDocs( "WebSocketServer.onupgrade|WebSocketServer.onopen"),
+    [ExampleDoc("""var server = new WebSocketServer("ws://127.0.0.1:9100/");
+server.onrequest = function(request) {
+    if (request.url == "/status") {
+        return { status: 200, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ clients: 2 }) };
+    }
+};""")],
+    [ParamDoc( "request", "`{method, url, headers}`, the names of the headers in lower case", ObjectDoc([]), NO_Default, IS_Obligated ) ]
+)
+
+FunctionDoc("WebSocketServer.randomUUID", "A random UUID (version 4), from the generator of the system : a secret that can't be guessed (a token in the path of the server).",
+    SeesDocs( "WebSocketServer.onupgrade"),
+    NO_Examples,
+    IS_Static, IS_Public, IS_Fast,
+    NO_Params,
+    ReturnDoc("The UUID, such as `\"0b1f4e9c-3a5d-4c2e-9f7a-6d8e1b2c3a4f\"`", "string")
 )
 
 FunctionDoc("WebSocketServerClient.send", "Send an message over a WebSocket connection.",

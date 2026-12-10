@@ -29,7 +29,8 @@
     "title": "JavaScript",
     "folder": "javascript",
     "pages": [
-        {"file": "modules", "title": "Modules"}
+        {"file": "modules", "title": "Modules"},
+        {"file": "devtools", "title": "Debugging with DevTools"}
     ]
 },
 {

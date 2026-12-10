@@ -6,6 +6,8 @@
 #ifndef net_websocket_h__
 #define net_websocket_h__
 
+#include <string>
+
 #include <ape_websocket.h>
 
 #include "Net/HTTPServer.h"
@@ -24,7 +26,19 @@ public:
     {
         kEvents_ServerConnect = 1,
         kEvents_ServerFrame,
-        kEvents_ServerClose
+        kEvents_ServerClose,
+        /*
+            Fired synchronously before the handshake ([0] the connection) :
+            a listener that prevents it refuses the connection (403)
+        */
+        kEvents_ServerUpgrade,
+        /*
+            A request that doesn't ask for a WebSocket ([0] the connection),
+            fired synchronously : the listener that answers it (with the
+            HTTPResponse of the connection) prevents it, the server answers
+            404 otherwise
+        */
+        kEvents_ServerRequest
     };
 
     WebSocketServer(uint16_t port, const char *ip = "0.0.0.0");
@@ -32,10 +46,8 @@ public:
     virtual HTTPClientConnection *onClientConnect(ape_socket *client,
         ape_global *ape) override;
 
-    virtual bool onEnd(HTTPClientConnection *client) override
-    {
-        return false;
-    };
+    /* The end of a request : an upgrade goes on, anything else gets its answer */
+    virtual bool onEnd(HTTPClientConnection *client) override;
 };
 
 class WebSocketClientConnection : public HTTPClientConnection
@@ -72,9 +84,30 @@ public:
 
     static int PingTimer(void *arg);
 
+    /*
+        The URL of the request of the handshake (the one of the HTTP state is
+        reset once the request ends, before onUpgrade())
+    */
+    const std::string &getRequestURL() const
+    {
+        return m_RequestURL;
+    }
+    void setRequestURL(const char *url, size_t len)
+    {
+        m_RequestURL.assign(url, len);
+    }
+
+    /* The handshake was refused : the data that follows is ignored */
+    bool isRefused() const
+    {
+        return m_Refused;
+    }
+
 private:
     websocket_state m_WSState;
     bool m_Handshaked;
+    bool m_Refused;
+    std::string m_RequestURL;
     uint64_t m_PingTimer;
 
     void *m_Data;

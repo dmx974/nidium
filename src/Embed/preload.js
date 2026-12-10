@@ -51,10 +51,19 @@ load("embed://additions/document.js");
  */
 function __nidiumPreload(options, lst) {
     if (options.html5) load("embed://html5.js");
-    if (options.debug) {
-        console.log("[Remote Debug] loading");
-        const rdebug = require("RemoteDebug");
-        rdebug.run();
+    /*
+        DevTools (lib/RemoteDebug.js) : --inspect[=port] serves them and opens the window,
+        <application debug="true"> only serves them
+    */
+    const inspect = (typeof process != "undefined" && process.argv || [])
+                        .find(a => /^--inspect(=|$)/.test(a));
+    if (options.debug || inspect) {
+        const port = inspect && inspect.indexOf("=") > 0 ? parseInt(inspect.slice(inspect.indexOf("=") + 1)) : undefined;
+        try {
+            require("RemoteDebug").start({ port, open: !!inspect });
+        } catch (e) {
+            console.error("[DevTools] can't start : " + e.message);
+        }
     }
 
     /**
