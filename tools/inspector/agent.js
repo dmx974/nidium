@@ -27,7 +27,7 @@
     elementAt(x, y)         the deepest element under a point of the window
 */
 (function() {
-    const VERSION = 18;
+    const VERSION = 19;
     if (globalThis.__nidiumAgent && globalThis.__nidiumAgent.version === VERSION) {
         return "already";
     }
@@ -673,7 +673,10 @@
             const t0 = pnow();
             try {
                 return span(kind, fn.name || "anonymous", whereOf.get(fn) || "", 0, fn, this, arguments);
-            } finally { jsAcc += pnow() - t0; }
+            } finally {
+                jsAcc += pnow() - t0;
+                if (gpuState.active.length) glEndActive();
+            }
         };
     };
     const rawRAF = globalThis.requestAnimationFrame;
@@ -746,6 +749,239 @@
             return send.apply(this, arguments);
         };
         restorers.push(() => { WebSocket.prototype.send = send; });
+    }
+
+    /* }}} */
+    /* {{{ Sound : the calls of require("Sound") and the reports of its engine (meter) */
+
+    /*
+        The module is the one of the application (the same cache) : its calls
+        are wrapped, so what plays is known from now on. Loading it starts
+        nothing : the engine starts at the first sound.
+    */
+    const snd = { mod: null, meters: [], events: [], loops: new Map(), amb: null, score: null, level: null, buses: {} };
+    const pparams = (p) => {
+        if (!p || typeof p != "object") return "";
+        const out = [];
+        for (const k of Object.keys(p)) {
+            const v = p[k];
+            if (typeof v == "number") out.push(k + " " + (Math.abs(v) >= 100 ? Math.round(v) : +v.toFixed(2)));
+            else if (typeof v == "string" || typeof v == "boolean") out.push(k + " " + v);
+            if (out.length >= 6) break;
+        }
+        return out.join("  ");
+    };
+    function soundEvent(op, name, p, bus) {
+        snd.events.push({ t: pnow(), op, name: String(name === null || name === undefined ? "none" : name),
+                          bus: bus || (p && p.bus) || (op == "ui" ? "ui" : op == "amb" ? "amb" : op == "score" || op == "note" ? "music" : "sfx"),
+                          detail: pparams(p) });
+        if (snd.events.length > 600) snd.events.splice(0, 100);
+    }
+    (function hookSound() {
+        let S = null;
+        try { S = typeof require == "function" ? require("Sound") : null; } catch (e) { S = null; }
+        if (!S || typeof S.hit != "function") return;
+        snd.mod = S;
+        const orig = {};
+        const wrap = (name, fn) => { orig[name] = S[name]; S[name] = fn(S[name]); };
+        wrap("hit", (f) => function(name, p) { soundEvent("hit", name, p); return f.apply(this, arguments); });
+        wrap("ui", (f) => function(name, p) { soundEvent("ui", name, p, "ui"); return f.apply(this, arguments); });
+        wrap("note", (f) => function(patch, note, p) { soundEvent("note", patch + " " + note, p); return f.apply(this, arguments); });
+        wrap("ambience", (f) => function(name, p) { snd.amb = name || null; soundEvent("amb", name, p, "amb"); return f.apply(this, arguments); });
+        wrap("score", (f) => function(name, level, p) {
+            if (name !== undefined) snd.score = name || null;
+            if (level !== undefined) snd.level = level;
+            soundEvent("score", name, Object.assign({ level }, p || {}), "music");
+            return f.apply(this, arguments);
+        });
+        wrap("bus", (f) => function(name, gain) { snd.buses[name] = +gain; return f.apply(this, arguments); });
+        wrap("stopAll", (f) => function() { snd.loops.clear(); soundEvent("stopAll", "all"); return f.apply(this, arguments); });
+        wrap("loop", (f) => function(name, p) {
+            const h = f.apply(this, arguments);
+            if (!h || !h.id) return h;
+            const info = { id: h.id, name: String(name), p: Object.assign({}, p || {}), t0: pnow(), sets: 0, bus: (p && p.bus) || "sfx" };
+            snd.loops.set(h.id, info);
+            soundEvent("loop", name, p, info.bus);
+            const set = h.set, stop = h.stop;
+            h.set = function(q) { if (q && typeof q == "object") { Object.assign(info.p, q); info.sets++; } return set.apply(this, arguments); };
+            h.stop = function() { if (snd.loops.delete(h.id)) soundEvent("stop", name, null, info.bus); return stop.apply(this, arguments); };
+            return h;
+        });
+        const off = typeof S.onmeter == "function" ? S.onmeter((m) => {
+            const r = Object.assign({}, m);
+            r.t = pnow();
+            snd.meters.push(r);
+            if (snd.meters.length > 400) snd.meters.splice(0, 100);
+        }) : null;
+        restorers.push(() => {
+            for (const k of Object.keys(orig)) S[k] = orig[k];
+            if (typeof off == "function") off();
+        });
+    })();
+
+    /* What played and the reports after |since| (the clock of the agent) */
+    function sound(since) {
+        const S = snd.mod, now = pnow();
+        since = since || 0;
+        if (!S) return { loaded: false, now };
+        return {
+            loaded: true, now, available: !!S.available, ready: !!S.ready, error: S.error ? String(S.error) : null,
+            sampleRate: S.sampleRate || 0, bufferSize: S.bufferSize || 0, latency: S.latency || 0,
+            meters: snd.meters.filter((m) => m.t > since),
+            events: snd.events.filter((e) => e.t > since),
+            loops: Array.from(snd.loops.values()).map((l) => ({ id: l.id, name: l.name, bus: l.bus, age: (now - l.t0) / 1000, sets: l.sets, detail: pparams(l.p) })),
+            amb: snd.amb, score: snd.score, level: snd.level, buses: snd.buses,
+            names: S.names ? Object.keys(S.names).reduce((o, k) => (o[k] = (S.names[k] || []).length, o), {}) : {}
+        };
+    }
+
+    /* }}} */
+    /* {{{ GPU : the calls of the WebGL contexts, and their time on the GPU (WebGL 2), while asked */
+
+    /*
+        Installed only while the inspector shows its GPU view (gpu(true)) : the
+        draw calls, vertices, uploads and compilations of each context. A
+        WebGL 2 context also gets a TIME_ELAPSED query (EXT_disjoint_timer_query_webgl2)
+        from its first call in a callback to the end of that callback ; the
+        results are read later, when available, so nothing waits for the GPU.
+    */
+    const gpuState = { restore: null, list: [], active: [] };
+    const GL2 = () => typeof WebGL2RenderingContext == "function" ? WebGL2RenderingContext.prototype : null;
+    function glStat(gl) {
+        let st = gl.__inspGpu;
+        if (st) return st;
+        let canvas = null;
+        try { canvas = gl.canvas; } catch (e) {}
+        st = {
+            ctx: new WeakRef(gl), id: canvas ? idOf(canvas) : 0, label: canvas ? describeTarget(canvas) : "context",
+            webgl2: !!(GL2() && Object.getPrototypeOf(gl) === GL2()),
+            acc: { draws: 0, verts: 0, clears: 0, tex: 0, texBytes: 0, bufBytes: 0, compiles: 0, links: 0, programs: 0, calls: 0 },
+            ext: undefined, query: null, pending: [], gpu: []
+        };
+        Object.defineProperty(gl, "__inspGpu", { value: st, configurable: true });
+        gpuState.list.push(st);
+        return st;
+    }
+    /* A query from the first call of a callback to its end (WebGL 2 only) */
+    function glBegin(gl, st) {
+        if (st.query || !st.webgl2) return;
+        if (st.ext === undefined) {
+            try { st.ext = gl.getExtension("EXT_disjoint_timer_query_webgl2") || null; } catch (e) { st.ext = null; }
+        }
+        if (!st.ext) return;
+        try {
+            const q = gl.createQuery();
+            gl.beginQuery(st.ext.TIME_ELAPSED_EXT, q);
+            st.query = { q, t: pnow() };
+            gpuState.active.push(st);
+        } catch (e) { st.ext = null; }
+    }
+    function glEndActive() {
+        for (const st of gpuState.active) {
+            const gl = st.ctx.deref();
+            if (!gl || !st.query) continue;
+            try {
+                gl.endQuery(st.ext.TIME_ELAPSED_EXT);
+                st.pending.push(st.query);
+            } catch (e) {}
+            st.query = null;
+        }
+        gpuState.active.length = 0;
+    }
+    function glCollect(st) {
+        const gl = st.ctx.deref();
+        if (!gl || !st.ext) return;
+        let disjoint = false;
+        try { disjoint = !!gl.getParameter(st.ext.GPU_DISJOINT_EXT); } catch (e) {}
+        while (st.pending.length) {
+            const { q, t } = st.pending[0];
+            let ready = false;
+            try { ready = gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE); } catch (e) { ready = true; }
+            if (!ready) break;
+            st.pending.shift();
+            try {
+                if (!disjoint) st.gpu.push([t, gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6]);
+                gl.deleteQuery(q);
+            } catch (e) {}
+        }
+        if (st.pending.length > 120) st.pending.splice(0, st.pending.length - 120);
+        if (st.gpu.length > 2000) st.gpu.splice(0, 500);
+    }
+    function gpuHooks(on) {
+        if (!on) {
+            if (gpuState.restore) {
+                glEndActive();
+                gpuState.restore();
+                gpuState.restore = null;
+            }
+            return false;
+        }
+        if (gpuState.restore) return true;
+        const protos = [typeof WebGLRenderingContext == "function" ? WebGLRenderingContext.prototype : null, GL2()].filter(Boolean);
+        const saved = [];
+        const bytesOf = (d) => d && d.byteLength !== undefined ? d.byteLength : typeof d == "number" ? d : 0;
+        const COUNT = {
+            drawArrays: (a, st) => { st.acc.draws++; st.acc.verts += a[2] || 0; },
+            drawElements: (a, st) => { st.acc.draws++; st.acc.verts += a[1] || 0; },
+            drawArraysInstanced: (a, st) => { st.acc.draws++; st.acc.verts += (a[2] || 0) * (a[3] || 1); },
+            drawElementsInstanced: (a, st) => { st.acc.draws++; st.acc.verts += (a[1] || 0) * (a[4] || 1); },
+            drawRangeElements: (a, st) => { st.acc.draws++; st.acc.verts += a[3] || 0; },
+            clear: (a, st) => { st.acc.clears++; },
+            texImage2D: (a, st) => {
+                st.acc.tex++;
+                const src = a[a.length - 1];
+                st.acc.texBytes += a.length >= 9 ? (a[3] || 0) * (a[4] || 0) * 4 : src && src.width ? src.width * src.height * 4 : 0;
+            },
+            texSubImage2D: (a, st) => {
+                st.acc.tex++;
+                const src = a[a.length - 1];
+                st.acc.texBytes += a.length >= 9 ? (a[4] || 0) * (a[5] || 0) * 4 : src && src.width ? src.width * src.height * 4 : 0;
+            },
+            bufferData: (a, st) => { st.acc.bufBytes += bytesOf(a[1]); },
+            bufferSubData: (a, st) => { st.acc.bufBytes += bytesOf(a[2]); },
+            compileShader: (a, st) => { st.acc.compiles++; },
+            linkProgram: (a, st) => { st.acc.links++; },
+            useProgram: (a, st) => { st.acc.programs++; }
+        };
+        for (const proto of protos) {
+            for (const name of Object.keys(COUNT)) {
+                const fn = proto[name];
+                if (typeof fn != "function") continue;
+                const count = COUNT[name];
+                saved.push([proto, name, fn]);
+                proto[name] = function() {
+                    const st = glStat(this);
+                    st.acc.calls++;
+                    if (name.startsWith("draw") || name == "clear") glBegin(this, st);
+                    count(arguments, st);
+                    return fn.apply(this, arguments);
+                };
+            }
+        }
+        gpuState.restore = () => { for (const [proto, name, fn] of saved) proto[name] = fn; };
+        restorers.push(() => gpuHooks(false));
+        return true;
+    }
+
+    /* The counts of each context since the last call, and its GPU times ; the renderer once */
+    let gpuRenderer = null;
+    function gpu(on) {
+        const enabled = gpuHooks(on !== false);
+        const now = pnow(), out = [];
+        gpuState.list = gpuState.list.filter((st) => st.ctx.deref());
+        for (const st of gpuState.list) {
+            const gl = st.ctx.deref();
+            glCollect(st);
+            if (!gpuRenderer) {
+                try { gpuRenderer = { renderer: String(gl.getParameter(gl.RENDERER)), version: String(gl.getParameter(gl.VERSION)), vendor: String(gl.getParameter(gl.VENDOR)) }; } catch (e) {}
+            }
+            let w = 0, h = 0;
+            try { w = gl.drawingBufferWidth; h = gl.drawingBufferHeight; } catch (e) {}
+            out.push({ id: st.id, label: st.label, webgl2: st.webgl2, timer: !!st.ext, w, h, acc: st.acc, gpu: st.gpu });
+            st.acc = { draws: 0, verts: 0, clears: 0, tex: 0, texBytes: 0, bufBytes: 0, compiles: 0, links: 0, programs: 0, calls: 0 };
+            st.gpu = [];
+        }
+        return { enabled, now, contexts: out, renderer: gpuRenderer };
     }
 
     /* }}} */
@@ -935,7 +1171,7 @@
     }
 
     const api = { version: VERSION, setHeat, setPick, stateAt, memory, tree: () => { walkWrap(); return tree(root, 0); }, node, setStyle, setProp, highlight, hideHighlight, layers,
-                  evalRepl, expand, complete, drain, record, spans, stores, restore, elementAt, dispose,
+                  evalRepl, expand, complete, drain, record, spans, sound, gpu, stores, restore, elementAt, dispose,
                   info: () => ({ title: window.title || "", width: Math.round(dims(root).w), height: Math.round(dims(root).h),
                                  url: (window.location && window.location.href) || "", pid: (typeof process != "undefined" && process.pid) || 0 }) };
     /* The calls of the inspector : the result as JSON */

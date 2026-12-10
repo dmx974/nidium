@@ -144,7 +144,7 @@
 
     /* The chrome of a panel : a cut corner, the brackets, the title (drawn again only when it changes) */
     function chrome(p, accent) {
-        const key = p.w + "x" + p.h + ":" + (accent || "");
+        const key = p.w + "x" + p.h + ":" + (accent || "") + ":" + (p.title || "");
         if (key === p.chromeKey) return;
         p.chromeKey = key;
         const ctx = p.chromeCtx, w = p.w, h = p.h, k = 12;

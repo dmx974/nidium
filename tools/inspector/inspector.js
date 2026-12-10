@@ -44,6 +44,8 @@
             if (Insp.heat) cdp.agent("setHeat", true).catch(() => {});
             refreshTree(true);
             refreshStores();
+            if (P.holo && P.holo.sound) P.holo.sound.reset();
+            if (P.holo && P.holo.gpu) P.holo.gpu.reset();
         });
         cdp.on("agent-error", (e) => { Insp.link = "AGENT FAILED"; addLog({ level: "error", time: Date.now(), args: [{ type: "error", text: e.error }] }); });
         cdp.on("close", () => { Insp.link = "LOST"; });
@@ -92,6 +94,15 @@
             }
         }, () => { Insp.draining = false; });
     }, 50);
+
+    /* The view shown in the panel of the hologram : what it needs, every 100 ms */
+    let viewTick = 0;
+    setInterval(() => {
+        viewTick++;
+        if (!ready() || !P.holo || P.holo.xray.open) return;
+        if (Insp.view == "sound") P.holo.sound.poll(agent);
+        if (Insp.view == "gpu" && viewTick % 3 == 0) P.holo.gpu.poll(agent);
+    }, 100);
 
     /* The layers (the hologram), the selected node, the memory : slower */
     setInterval(() => {
@@ -965,6 +976,73 @@
     /* }}} */
     /* {{{ Building the window */
 
+    /*
+        The panel in the middle shows one view at a time : the hologram, the
+        sound, the GPU or the profiler (tabs in its title, Ctrl+1 to 4). The
+        x-ray of a frame takes it while open.
+    */
+    const VIEWS = [
+        { key: "holo", label: "HOLOGRAM", title: "HOLOGRAM // CANVAS STACK", tag: () => Insp.layers ? Insp.layers.layers.length + " CANVASES" : "" },
+        { key: "sound", label: "SOUND", title: "SOUND // ENGINE", tag: () => "require(\"Sound\")" },
+        { key: "gpu", label: "GPU", title: "GPU // WEBGL", tag: () => P.holo && P.holo.gpu ? P.holo.gpu.ctxs.size + " WEBGL CANVASES" : "" },
+        { key: "profile", label: "PROFILER", title: "PROFILER // JS SAMPLES", tag: () => "" }
+    ];
+    Insp.view = "holo";
+
+    function setView(key) {
+        if (!VIEWS.find((v) => v.key == key)) return;
+        if (P.holo.xray.open) P.holo.xray.close();
+        if (key != "gpu" && ready()) P.holo.gpu.leave(agent);
+        Insp.view = key;
+    }
+
+    function drawCenter(p, now) {
+        const view = VIEWS.find((v) => v.key == Insp.view);
+        if (p.xray.open) {
+            p.title = "FRAME X-RAY // WHAT RAN";
+            p.tag = "";
+            p.xray.draw(now);
+            return;
+        }
+        p.title = view.title;
+        p.tag = view.tag;
+        if (view.key == "holo") p.holo.draw(now);
+        else {
+            HUD.frame(p, null, now);
+            if (view.key == "sound") p.sound.draw(now, targetNow());
+            else if (view.key == "gpu") p.gpu.draw(now, targetNow(), Insp.frames);
+            else text(p.ctx, "COMING", p.w / 2, p.h / 2, 13, C.dim, "center");
+        }
+        /* The tabs, after the title */
+        const ctx = p.ctx;
+        let x = 20 + HUD.textWidth(ctx, view.title, 12) + 22;
+        p.tabs = [];
+        for (const v of VIEWS) {
+            const w = HUD.textWidth(ctx, v.label, 9) + 14, on = v.key == Insp.view;
+            ctx.fillStyle = on ? hexA(C.cyan, 0.2) : "rgba(79,227,255,0.04)";
+            ctx.fillRect(x, 7, w, 16);
+            ctx.strokeStyle = on ? C.cyan : C.dimLine;
+            ctx.lineWidth = 1;
+            ctx.strokeRect(x + 0.5, 7.5, w - 1, 15);
+            text(ctx, v.label, x + w / 2, 18, 9, on ? C.hi : C.dim, "center");
+            p.tabs.push({ x, y: 7, w, h: 16, key: v.key });
+            x += w + 4;
+        }
+    }
+
+    function mouseCenter(type, x, y, e) {
+        const p = P.holo;
+        if (!p.xray.open && type == "down") {
+            const tab = (p.tabs || []).find((t) => HUD.inRect(t, x, y));
+            if (tab) { setView(tab.key); return true; }
+        }
+        if (p.xray.open) return p.xray.mouse(type, x, y, e);
+        if (Insp.view == "holo") return p.holo.mouse(type, x, y, e);
+        if (Insp.view == "sound") return p.sound.mouse(type, x, y, e);
+        if (Insp.view == "gpu") return p.gpu.mouse(type, x, y, e);
+        return true;
+    }
+
     function build() {
         root = document.canvas;
         root.style.backgroundColor = C.bg;
@@ -975,8 +1053,11 @@
         P.holo = HUD.panel(root, "HOLOGRAM // CANVAS STACK", () => Insp.layers ? Insp.layers.layers.length + " CANVASES" : "", null);
         P.holo.holo = new Holo(P.holo);
         P.holo.xray = new XRay(P.holo);
-        P.holo.draw = (p, now) => p.xray.open ? p.xray.draw(now) : p.holo.draw(now);
-        P.holo.mouse = (type, x, y, e) => P.holo.xray.open ? P.holo.xray.mouse(type, x, y, e) : P.holo.holo.mouse(type, x, y, e);
+        P.holo.sound = new SoundView(P.holo);
+        P.holo.gpu = new GPUView(P.holo);
+        P.holo.gpu.onPick = (id) => selectElement(id);
+        P.holo.draw = drawCenter;
+        P.holo.mouse = mouseCenter;
         P.holo.xray.onClose = () => { setPaused(false); };
         P.holo.xray.onPick = (id) => selectElement(id);
         P.holo.xray.onFrame = (f, dir) => {
@@ -1155,7 +1236,8 @@
                 return;
             }
             if (P.holo.xray.open && !(UI.focused && UI.focused()) && P.holo.xray.key(e)) return;
-            if (e.ctrlKey && e.keyCode == 75) openRadial(window.innerWidth / 2, window.innerHeight / 2);
+            if (e.ctrlKey && e.keyCode >= 49 && e.keyCode <= 52) setView(VIEWS[e.keyCode - 49].key);
+            else if (e.ctrlKey && e.keyCode == 75) openRadial(window.innerWidth / 2, window.innerHeight / 2);
             else if (e.ctrlKey && e.keyCode == 80) findElement();
             else if (e.keyCode == 27 && Insp.pick) setPick(false);
         });
@@ -1196,6 +1278,7 @@
     });
 
     Insp.openXRay = openXRay;
+    Insp.setView = setView;
     Insp.setPaused = setPaused;
     Insp.refreshTree = refreshTree;
     Insp.selectElement = selectElement;
