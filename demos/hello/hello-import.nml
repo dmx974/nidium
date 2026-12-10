@@ -1,0 +1,21 @@
+<!-- hello-import.nml: a <script setup> imports a component (.nc) and JSON (.json) from the hello-import folder. -->
+<application>
+    <meta><title>Hello import</title><viewport>380x260</viewport></meta>
+    <nss>
+        page: { flexDirection: "column", justifyContent: "center", alignItems: "center", gap: 10, backgroundColor: "#ffffff" },
+        heading: { width: 320, height: 24, lineHeight: 24, fontSize: 16, color: "#111111" },
+        note: { width: 320, height: 20, lineHeight: 20, fontSize: 13, color: "#555555" }
+    </nss>
+    <script setup>
+        // Relative to this file: a component and its data, in the hello-import folder
+        import Badge from "./hello-import/badge.nc";
+        import info from "./hello-import/info.json";
+    </script>
+    <layout>
+        <view class="page">
+            <span class="heading">{{ info.title }}</span>
+            <hello-badge n-for="item in info.items" :key="item" :label="item" :value="info.items.length"></hello-badge>
+            <span class="note">The component class is {{ Badge.name }}, from badge.nc.</span>
+        </view>
+    </layout>
+</application>

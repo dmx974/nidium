@@ -107,6 +107,12 @@ See [hello/README.md](hello/README.md).
   `bin\nidium.exe demos\hello\hello-db.nml`
 - [hello-clipboard.nml](hello/hello-clipboard.nml): a text and a button that copies it with `document.setPasteBuffer()`.
   `bin\nidium.exe demos\hello\hello-clipboard.nml`
+- [hello-raf.nml](hello/hello-raf.nml): a ball moved by `requestAnimationFrame()`, stopped and started with `cancelAnimationFrame()` by a button.
+  `bin\nidium.exe demos\hello\hello-raf.nml`
+- [hello-transform-hover.nml](hello/hello-transform-hover.nml): a card that turns and grows under the mouse (`scale`, `rotate`, `originX`), found by `mousemove` on its parent.
+  `bin\nidium.exe demos\hello\hello-transform-hover.nml`
+- [hello-import.nml](hello/hello-import.nml): a `<script setup>` that imports a component (`hello-import/badge.nc`) and JSON (`hello-import/info.json`).
+  `bin\nidium.exe demos\hello\hello-import.nml`
 - [hello-http.js](hello/hello-http.js): a server-side HTTP client fetching a URL (run with `bin\nidium-server.exe`).
   `bin\nidium-server.exe demos\hello\hello-http.js`
 - [hello-ws.js](hello/hello-ws.js): a WebSocket server and client in one script, echoing a message (run with `bin\nidium-server.exe`).

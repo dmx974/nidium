@@ -335,7 +335,7 @@
                     for (const word of part.t.split(/(\s+)/)) {
                         if (!word) continue;
                         const wd = UI.measureText(word, { fontSize: 14, fontFamily: f });
-                        if (x + wd > maxW && x > 0) { lines.push([]); x = 0; if (!word.trim()) continue; }
+                        if (x + wd > maxW && x > 0) { if (!word.trim()) continue; lines.push([]); x = 0; }
                         lines[lines.length - 1].push({ w: word, x });
                         x += wd;
                     }

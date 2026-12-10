@@ -7,24 +7,42 @@
 # reported as warnings only (they need a look, not always a fix).
 
 param(
-    [string]$Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+    [string]$Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path,
+    # Files or directories to check instead of the default set (directories are searched recursively)
+    [string[]]$Paths
 )
 
 $ErrorActionPreference = "Stop"
 
 # The Markdown files to check
 $files = @()
-$guide = Join-Path $Root "docs\en\guide"
-$demos = Join-Path $Root "demos"
-if (Test-Path $guide) { $files += Get-ChildItem -Path $guide -Recurse -Filter *.md -File }
-if (Test-Path $demos) { $files += Get-ChildItem -Path $demos -Recurse -Filter *.md -File }
-$readme = Join-Path $Root "README.md"
-if (Test-Path $readme) { $files += Get-Item $readme }
+if ($Paths) {
+    foreach ($p in $Paths) {
+        $item = Get-Item -LiteralPath $p
+        if ($item.PSIsContainer) { $files += Get-ChildItem -LiteralPath $item.FullName -Recurse -Filter *.md -File }
+        else { $files += $item }
+    }
+} else {
+    $guide = Join-Path $Root "docs\en\guide"
+    $demos = Join-Path $Root "demos"
+    if (Test-Path $guide) { $files += Get-ChildItem -Path $guide -Recurse -Filter *.md -File }
+    if (Test-Path $demos) { $files += Get-ChildItem -Path $demos -Recurse -Filter *.md -File }
+    $readme = Join-Path $Root "README.md"
+    if (Test-Path $readme) { $files += Get-Item $readme }
+}
 
 $linkPattern = '\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)'
 $frenchPattern = '(?<![\p{L}])(le|la|les|des|est)(?![\p{L}])|[éè]'
 
 $anchorCache = @{}
+
+# A path shown relative to the root of the repository (or as it is, outside it)
+function RelPath([string]$path) {
+    if ($path.StartsWith($Root + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+        return $path.Substring($Root.Length + 1)
+    }
+    return $path
+}
 
 # The anchors of a Markdown file, as GitHub builds them from its headings
 function Get-Anchors([string]$path) {
@@ -58,7 +76,7 @@ $french = New-Object System.Collections.Generic.List[string]
 $linkCount = 0
 
 foreach ($file in $files) {
-    $rel = $file.FullName.Substring($Root.Length + 1)
+    $rel = RelPath $file.FullName
     $dir = Split-Path -Parent $file.FullName
     $fenced = $false
     $lineNo = 0
@@ -99,7 +117,7 @@ foreach ($file in $files) {
 
             if ($anchor -and $full -like "*.md") {
                 if (-not (Get-Anchors $full).ContainsKey($anchor)) {
-                    $shown = $full.Substring($Root.Length + 1)
+                    $shown = RelPath $full
                     $broken.Add("${rel}:${lineNo}: no heading '#$anchor' in $shown")
                 }
             }

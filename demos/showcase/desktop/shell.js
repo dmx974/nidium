@@ -392,8 +392,8 @@ let s_Snap = null;
 function showSnap(zone) {
     if (!s_Snap) {
         s_Snap = new Elements.element({});
-        Object.assign(s_Snap.style, { position: "absolute", radius: 14, backgroundColor: "rgba(140, 180, 255, 0.18)",
-            borderColor: "rgba(170, 200, 255, 0.55)", borderWidth: 1, opacity: 0 });
+        Object.assign(s_Snap.style, { position: "absolute", radius: 14, backgroundColor: "rgba(120, 170, 255, 0.26)",
+            borderColor: "rgba(190, 215, 255, 0.8)", borderWidth: 2, opacity: 0 });
         Shell.desktop.add(s_Snap);
     }
     if (zone == s_Snap.zone) return;
@@ -518,7 +518,7 @@ function toggleMaximize(win) {
 }
 
 /* --------------------------------------------------------------------------------------------- Dock */
-const DOCK_IDS = ["launcher", "notes", "terminal", "calculator", "photos", "settings", "relay", "tempo", "inkwell", "skyline", "forge", "pulse"];
+const DOCK_IDS = ["launcher", "notes", "terminal", "calculator", "photos", "settings", "relay", "tempo", "inkwell", "skyline", "forge", "pulse", "atlas", "huddle", "vault", "stride", "beam", "ledger", "darkroom", "muse"];
 const ICON = 54, GAP = 12, PAD = 12, MAG = 0.85, SPREAD = 110;
 
 class Dock extends UI.Component {
@@ -534,7 +534,7 @@ class Dock extends UI.Component {
         Object.assign(this.style, { position: "absolute", height: this.H });
     }
     layoutDock() {
-        const w = 760;
+        const w = Math.min(Shell.W - 20, DOCK_IDS.length * (ICON + GAP) + 220);
         Object.assign(this.style, { left: Math.round((Shell.W - w) / 2), top: Shell.H - this.H, width: w });
     }
     // Where each icon is, for the current scales (x of the left side, size)
@@ -601,17 +601,29 @@ class Dock extends UI.Component {
                 ctx.fillStyle = dark ? "rgba(255, 255, 255, 0.85)" : "rgba(0, 0, 0, 0.7)";
                 ctx.beginPath(); ctx.arc(p.x + s / 2, h - 11, 2.2, 0, Math.PI * 2); ctx.fill();
             }
-            // Label above the icon under the pointer
-            if (this.mouseX !== null && this.mouseX >= p.x && this.mouseX <= p.x + s) {
+            // Label above the icon under the pointer: after a short dwell, faded in, and never over a window
+            const under = this.mouseX !== null && this.mouseX >= p.x && this.mouseX <= p.x + s;
+            if (under && this.tipId !== id) { this.tipId = id; this.tipSince = now; }
+            if (under) {
                 UI.setFont(ctx, { fontSize: 12 });
                 const tw = UI.measureText(app.name, { fontSize: 12 }) + 18;
-                ctx.fillStyle = dark ? "rgba(30, 30, 38, 0.9)" : "rgba(255, 255, 255, 0.92)";
-                ctx.fillRect(p.x + s / 2 - tw / 2, y - 34, tw, 24, 7);
-                ctx.fillStyle = t.foreground;
-                ctx.textAlign = "center"; ctx.textBaseline = "middle";
-                ctx.fillText(app.name, p.x + s / 2, y - 22 + 0.5);
+                const lx = p.x + s / 2 - tw / 2, ly = y - 34;
+                const gx = this.style.left + lx, gy = this.style.top + ly;
+                const covered = Shell.windows.some((w) => !w.minimized && w.style.opacity !== 0 && w.rect.x < gx + tw + 6 && w.rect.x + w.rect.w > gx - 6 && w.rect.y < gy + 30 && w.rect.y + w.rect.h > gy - 6);
+                const a = covered ? 0 : Math.min(1, Math.max(0, (now - this.tipSince - 350) / 150));
+                if (!covered && a < 1) moving = true;
+                if (a > 0) {
+                    ctx.globalAlpha = a;
+                    ctx.fillStyle = dark ? "rgba(30, 30, 38, 0.9)" : "rgba(255, 255, 255, 0.92)";
+                    ctx.fillRect(lx, ly, tw, 24, 7);
+                    ctx.fillStyle = t.foreground;
+                    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+                    ctx.fillText(app.name, p.x + s / 2, y - 22 + 0.5);
+                    ctx.globalAlpha = 1;
+                }
             }
         });
+        if (this.mouseX === null) this.tipId = null;
         if (moving) this._uiRepaintSoon();
     }
     onPress(e) {

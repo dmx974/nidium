@@ -29,6 +29,12 @@ Frontend examples (a window, run from the root of the sources with `bin\nidium.e
 
 - [hello-clipboard.nml](hello-clipboard.nml): a text and a button that copies it with `document.setPasteBuffer()`.
   `bin\nidium.exe demos\hello\hello-clipboard.nml`
+- [hello-raf.nml](hello-raf.nml): a ball moved by `requestAnimationFrame()`, stopped and started with `cancelAnimationFrame()` by a button.
+  `bin\nidium.exe demos\hello\hello-raf.nml`
+- [hello-transform-hover.nml](hello-transform-hover.nml): a card that turns and grows under the mouse (`scale`, `rotate`, `originX`), found by `mousemove` on its parent.
+  `bin\nidium.exe demos\hello\hello-transform-hover.nml`
+- [hello-import.nml](hello-import.nml): a `<script setup>` that imports a component (`hello-import/badge.nc`) and JSON (`hello-import/info.json`).
+  `bin\nidium.exe demos\hello\hello-import.nml`
 
 Server examples (no window, run with `bin\nidium-server.exe`):
 

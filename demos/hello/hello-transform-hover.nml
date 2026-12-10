@@ -1,0 +1,46 @@
+<!-- hello-transform-hover.nml: a card that turns and grows when the mouse is over it (scale, rotate, originX). -->
+<application>
+    <meta><title>Hello hover transform</title><viewport>420x290</viewport></meta>
+    <nss>
+        stage: { flexDirection: "column", justifyContent: "center", alignItems: "center", gap: 24, backgroundColor: "#ffffff" },
+        card: { width: 220, height: 90, lineHeight: 90, fontSize: 18, textAlign: "center", color: "#ffffff", backgroundColor: "#7c3aed", radius: 14 },
+        hint: { width: 380, height: 20, lineHeight: 20, fontSize: 13, color: "#555555" }
+    </nss>
+    <layout>
+        <view id="stage" class="stage">
+            <span class="hint">The card turns and grows under the mouse: scale, rotate, originX.</span>
+            <span id="card" class="card">Hover me</span>
+        </view>
+    </layout>
+    <script>
+        const card = document.getElementById("card");
+        const stage = document.getElementById("stage");
+
+        // The card turns around its left edge (originX is a fraction of its width)
+        card.originX = 0;
+
+        // The values move towards the target one step per frame; the loop stops once they have arrived
+        const target = { scale: 1, rotate: 0 }, now = { scale: 1, rotate: 0 };
+        let id = null;
+
+        function step() {
+            id = null;
+            now.scale += (target.scale - now.scale) * 0.2;
+            now.rotate += (target.rotate - now.rotate) * 0.2;
+            card.scale = now.scale;
+            card.rotate = now.rotate;
+            if (Math.abs(target.scale - now.scale) > 0.001 || Math.abs(target.rotate - now.rotate) > 0.05) {
+                id = requestAnimationFrame(step);
+            }
+        }
+
+        // There is no hover event: mousemove on the parent, and a test of the card's rectangle (layout, not scaled)
+        stage.on("mousemove", (e) => {
+            const d = card.getDimensions();
+            const over = e.x >= d.aleft && e.x <= d.aleft + d.width && e.y >= d.atop && e.y <= d.atop + d.height;
+            target.scale = over ? 1.2 : 1;
+            target.rotate = over ? 10 : 0;
+            if (id === null) id = requestAnimationFrame(step);
+        });
+    </script>
+</application>

@@ -96,6 +96,8 @@ const AppHost = (() => {
                     case "setTimeout": return appSetTimeout;
                     case "setInterval": return appSetInterval;
                     case "requestAnimationFrame": return appRAF;
+                    // An app that quits (Huddle's Leave) closes its window, not the shell
+                    case "quit": case "close": return () => setTimeout(() => closeWindow(win), 0);
                 }
                 if (key in state.own) return state.own[key];
                 const v = target[key];
@@ -217,7 +219,15 @@ for (const [id, dir, name, icon, colors, w, h] of [
     ["inkwell", "notes", "Inkwell", "ion-edit", ["#a78bfa", "#5b21b6"], 980, 620],
     ["skyline", "weather", "Skyline", "ion-ios-partlysunny", ["#7dd3fc", "#0369a1"], 960, 640],
     ["forge", "ide", "Forge", "ion-code-working", ["#4ade80", "#166534"], 980, 620],
-    ["pulse", "dashboard", "Pulse", "ion-stats-bars", ["#fb923c", "#9a3412"], 1000, 640]
+    ["pulse", "dashboard", "Pulse", "ion-stats-bars", ["#fb923c", "#9a3412"], 1000, 640],
+    ["atlas", "maps", "Atlas", "ion-map", ["#34d399", "#047857"], 1100, 680],
+    ["huddle", "meet", "Huddle", "ion-videocamera", ["#38bdf8", "#1e40af"], 1100, 680],
+    ["vault", "wallet", "Vault", "ion-card", ["#fbbf24", "#92400e"], 400, 700],
+    ["stride", "fitness", "Stride", "ion-heart", ["#fb7185", "#9f1239"], 1040, 680],
+    ["beam", "stream", "Beam", "ion-radio-waves", ["#c084fc", "#6b21a8"], 1200, 700],
+    ["ledger", "sheet", "Ledger", "ion-calculator", ["#2dd4bf", "#115e59"], 1200, 700],
+    ["darkroom", "photos", "Darkroom", "ion-camera", ["#94a3b8", "#1e293b"], 1180, 700],
+    ["muse", "assistant", "Muse", "ion-chatbubbles", ["#f0abfc", "#86198f"], 1100, 680]
 ]) {
     Shell.apps[id] = {
         id, name, icon, colors, width: w, height: h, keywords: "app starter " + dir,

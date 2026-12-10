@@ -36,7 +36,7 @@ bin\nidium.exe demos\showcase\desktop\index.nml --selftest    # drives the mouse
 
 ## Real applications in the windows (prototype)
 
-Relay, Tempo, Inkwell, Skyline, Forge and Pulse (the starters of `demos/starters`) open from the dock and the
+Relay, Tempo, Inkwell, Skyline, Forge, Pulse, Atlas, Huddle, Vault, Stride, Beam, Ledger, Darkroom and Muse (the starters of `demos/starters`) open from the dock and the
 launcher, each in its own window, several at once. `apphost.js` runs an `.nml` file inside a window without any
 change to the engine:
 

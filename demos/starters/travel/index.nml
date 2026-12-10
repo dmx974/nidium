@@ -1,0 +1,166 @@
+<application>
+    <meta>
+        <title>Wander</title>
+        <viewport>1200x800</viewport>
+    </meta>
+    <assets>
+        <script src="wander.js"></script>
+    </assets>
+    <nss>
+        app: { flexDirection: "column", backgroundColor: "#f6f7f9" },
+        head: { flexDirection: "row", height: 64, alignItems: "center", paddingLeft: 24, paddingRight: 24, gap: 12, backgroundColor: "#ffffff", borderBottomWidth: 1, borderColor: "#e4e4e7", flexShrink: 0 },
+        brand: { color: "#0f766e", fontSize: 24, fontFamily: "Roboto Medium", width: 120, height: 32, lineHeight: 32 },
+        bar: { flexDirection: "row", gap: 10, alignItems: "center", height: 56, paddingLeft: 24, paddingRight: 24, flexShrink: 0 },
+        page: { flexDirection: "column", flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        body: { flexDirection: "row", flexGrow: 1, flexShrink: 1, flexBasis: 0, gap: 14, paddingLeft: 24, paddingRight: 24, paddingBottom: 18 },
+        filters: { flexDirection: "column", width: 250, flexShrink: 0, gap: 10, paddingTop: 6 },
+        label: { color: "#52525b", fontSize: 13, height: 20, lineHeight: 20, width: 230 },
+        big: { color: "#18181b", fontSize: 22, fontFamily: "Roboto Medium", height: 34, lineHeight: 34, width: 600 },
+        hint: { color: "#71717a", fontSize: 13, height: 22, lineHeight: 22, width: 600 },
+        col: { flexDirection: "column", gap: 12, flexShrink: 0 },
+        pad: { flexDirection: "column", gap: 14, paddingLeft: 24, paddingTop: 14, flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        row: { flexDirection: "row", gap: 10, alignItems: "center", height: 40, flexShrink: 0 },
+        form: { flexDirection: "column", gap: 12, width: 420, flexShrink: 0 }
+    </nss>
+    <layout>
+        <view class="app">
+            <section class="head">
+                <span class="brand">Wander</span>
+                <ui-button id="gostay" variant="ghost">Stays</ui-button>
+                <ui-button id="goseats" variant="ghost">Seats</ui-button>
+                <ui-button id="gopay" variant="ghost">Checkout</ui-button>
+            </section>
+
+            <section id="p1" class="page">
+                <section class="bar">
+                    <ui-combobox id="dest" placeholder="Where to?" options='["Lisbon","Kyoto","Reykjavik","Marrakesh","Valparaiso","Copenhagen","Hanoi","Cape Town"]' style="width: 220"></ui-combobox>
+                    <ui-button id="dates" variant="outline" icon="ion-calendar">Add dates</ui-button>
+                    <ui-button id="guests" variant="outline" icon="ion-person-stalker">2 guests, 1 room</ui-button>
+                    <ui-button id="search">Search</ui-button>
+                </section>
+                <section class="body">
+                    <section class="filters">
+                        <span class="label">Price per night</span>
+                        <ui-slider id="price" range="true" min="0" max="400" step="5" value="0" high="400" track-width="216"></ui-slider>
+                        <span id="pricetext" class="label">$0 - $400</span>
+                        <ui-checkbox id="free" label="Free cancellation"></ui-checkbox>
+                        <span id="count" class="label">24 stays</span>
+                    </section>
+                    <ui-wander-results id="results"></ui-wander-results>
+                    <ui-wander-map id="map"></ui-wander-map>
+                </section>
+                <section class="bar">
+                    <span id="picked" class="hint" style="flexGrow: 1">Pick a stay on the list or on the map</span>
+                    <ui-button id="tocheckseats">Choose seats</ui-button>
+                </section>
+            </section>
+
+            <section id="p2" class="page" style="display: 'none'">
+                <section class="pad" style="flexDirection: 'row'">
+                    <section class="col" style="width: 420">
+                        <span class="big">Choose your seats</span>
+                        <span id="seathint" class="hint">Green rows are exit rows, with more legroom.</span>
+                        <ui-wander-fare id="fare"></ui-wander-fare>
+                        <ui-button id="toPay">Continue to checkout</ui-button>
+                    </section>
+                    <ui-wander-seats id="seats"></ui-wander-seats>
+                </section>
+            </section>
+
+            <section id="p3" class="page" style="display: 'none'">
+                <section class="pad">
+                    <ui-stepper id="stepper" steps="Review, Payment, Verify" current="0" style="width: 700"></ui-stepper>
+                    <section id="s0" class="form">
+                        <span class="big">Review your trip</span>
+                        <span id="review" class="hint" style="width: 420"></span>
+                        <ui-button id="next0">Continue</ui-button>
+                    </section>
+                    <section id="s1" class="form" style="display: 'none'">
+                        <span class="big">Payment</span>
+                        <ui-input id="cardname" placeholder="Name on the card"></ui-input>
+                        <ui-input id="cardnum" placeholder="Card number"></ui-input>
+                        <ui-button id="next1">Pay</ui-button>
+                    </section>
+                    <section id="s2" class="form" style="display: 'none'">
+                        <span class="big">Verification</span>
+                        <span class="hint" style="width: 420">We sent a 6 digit code. Use 424242.</span>
+                        <ui-input-otp id="otp" length="6" separator="3"></ui-input-otp>
+                        <span id="otpmsg" class="hint" style="width: 420"></span>
+                    </section>
+                    <section id="s3" class="form" style="display: 'none'">
+                        <span class="big">Booked. Pack your bags!</span>
+                        <span id="done" class="hint" style="width: 420"></span>
+                    </section>
+                </section>
+            </section>
+        </view>
+    </layout>
+    <script>
+        const byId = (id) => document.getElementById(id) || window.document.getElementById(id);
+        UI.setTheme("light");
+        const W = window.Wander;
+        const pages = ["p1", "p2", "p3"];
+        function show(i) { pages.forEach((p, k) => byId(p).style.display = k === i ? "flex" : "none"); }
+        byId("gostay").on("press", () => show(0));
+        byId("goseats").on("press", () => show(1));
+        byId("gopay").on("press", () => { fillReview(); show(2); });
+
+        const dest = byId("dest");
+        dest.value = W.city.name;
+        function setCity(name) {
+            const c = W.CITIES.find((x) => x.name === name);
+            if (c) { W.city = c; W.hotel = null; W.changed("city"); }
+        }
+        dest.on("select", (e) => setCity(e.value));
+        dest.on("submit", () => setCity(dest.value));
+        byId("search").on("press", () => { setCity(dest.value); W.changed("filters"); });
+
+        /* dates and guests in popovers */
+        let datePop = null, guestPop = null;
+        const range = new UI.WanderRange({}), counter = new UI.WanderCounter({});
+        byId("dates").on("press", () => { datePop = UI.popover(byId("dates"), range, { side: "bottom", align: "start", padding: 8 }); });
+        range.on("done", () => setTimeout(() => datePop && datePop.close(), 120));
+        byId("guests").on("press", () => { guestPop = UI.popover(byId("guests"), counter, { side: "bottom", align: "start", padding: 8 }); });
+        W.on((what) => {
+            if (what === "dates") byId("dates").label = W.start ? W.short(W.start) + (W.end ? " - " + W.short(W.end) : " - ?") : "Add dates";
+            if (what === "guests") byId("guests").label = W.guests() + " guest" + (W.guests() > 1 ? "s" : "") + ", " + W.rooms + " room" + (W.rooms > 1 ? "s" : "");
+            if (what === "hotel") byId("picked").textContent = W.hotel ? W.hotel.name + "  -  " + W.money(W.hotel.price) + " per night" : "Pick a stay on the list or on the map";
+            if (what === "guests" || what === "seats") byId("seathint").textContent = "Choose " + W.guests() + " seat" + (W.guests() > 1 ? "s" : "") + ". Green rows are exit rows, with more legroom.";
+            byId("count").textContent = W.visible().length + " stays";
+        });
+
+        /* the price filter */
+        const price = byId("price");
+        price.on("input", (e) => {
+            W.minPrice = e.value; W.maxPrice = e.high;
+            byId("pricetext").textContent = W.money(e.value) + " - " + W.money(e.high);
+            W.changed("filters");
+        });
+        byId("free").on("input", (e) => { W.free = !!e.checked; W.changed("filters"); });
+
+        byId("tocheckseats").on("press", () => show(1));
+        byId("toPay").on("press", () => { fillReview(); show(2); });
+
+        /* checkout */
+        const stepper = byId("stepper");
+        function fillReview() {
+            byId("review").textContent = W.city.name + (W.start ? ", " + W.short(W.start) + " to " + (W.end ? W.short(W.end) : "?") : "") + ". " + (W.hotel ? W.hotel.name : "No stay") + ". " + W.guests() + " guests. Total " + W.money(W.total()) + ".";
+        }
+        function step(i) {
+            stepper.current = i;
+            ["s0", "s1", "s2", "s3"].forEach((s, k) => byId(s).style.display = k === i ? "flex" : "none");
+        }
+        byId("next0").on("press", () => step(1));
+        byId("next1").on("press", () => step(2));
+        stepper.on("input", (e) => step(e.index));
+        byId("otp").on("complete", (e) => {
+            if (e.value === "424242") {
+                stepper.complete(); step(3);
+                byId("stepper").current = 3;
+                byId("done").textContent = "Confirmation WND-" + W.city.seed + W.guests() + ". Total paid " + W.money(W.total()) + ".";
+                UI.toast("Booking confirmed", { description: W.city.name });
+            } else byId("otpmsg").textContent = "That code is wrong, try again.";
+        });
+        window.Wander.show = show; window.Wander.step = step;
+    </script>
+</application>
