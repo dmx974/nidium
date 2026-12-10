@@ -1,0 +1,18 @@
+<application>
+    <meta>
+        <title>Paper City</title>
+        <viewport>1600x900</viewport>
+        <identifier>com.nidium.showcase.papercity</identifier>
+        <resizable>true</resizable>
+        <access>C:/Windows/Fonts</access>
+    </meta>
+    <assets>
+        <script src="core.js"></script>
+        <script src="film.js"></script>
+        <script src="city.js"></script>
+        <script src="render.js"></script>
+        <script src="stage.js"></script>
+        <script src="main.js"></script>
+    </assets>
+    <layout></layout>
+</application>
