@@ -426,6 +426,15 @@
                 ctx.fontFamily = s.fontFamily;
             }
 
+            /* The face of the family : 100 to 900 or "bold", "italic" */
+            if (s.fontWeight) {
+                ctx.fontWeight = s.fontWeight;
+            }
+
+            if (s.fontStyle) {
+                ctx.fontStyle = s.fontStyle;
+            }
+
             if (s.backgroundColor) {
                 s.shadowBlur && drawer.setShadow(ctx, s);
                 ctx.fillStyle = s.backgroundColor;
@@ -615,6 +624,7 @@
         fontFamily :        { inherit:true,     repaint:true},
         fontSize :          { inherit:true,     repaint:true},
         fontWeight :        { inherit:true,     repaint:true},
+        fontStyle :         { inherit:true,     repaint:true},
         textAlign :         { inherit:true,     repaint:true},
         /* Painted by paint() : a change paints the element again */
         borderColor :       { inherit:false,    repaint:true},

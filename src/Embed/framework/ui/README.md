@@ -9,6 +9,7 @@ Not limited by the browser: a component can use shaders, blur, physics, 120 Hz a
 - `base.js`: `UI` (theme, `UI.Component`, pointer, focus, layers, text, tweens). Read it first.
 - `button.js`: the reference component. Copy its structure.
 - `index.js`: the list of the components, loaded in order. A component not written yet is an empty file.
+- `rich-text.js`: `<ui-rich-text>`, rich text on the native `TextLayout` (flows around shapes, selection, editing). Guide: `docs/en/guide/ui/rich-text.md`.
 - `demos/kit/*.nml`: one page per family of components, the test bench of the kit.
 
 ## Writing a component

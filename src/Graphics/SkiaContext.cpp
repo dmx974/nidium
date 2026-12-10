@@ -14,6 +14,7 @@
 #include <unistd.h>
 #include <math.h>
 
+#include <algorithm>
 #include <string>
 #include <unordered_map>
 
@@ -74,6 +75,7 @@
 #include "Graphics/GLContext.h"
 #include "Binding/JSDocument.h"
 #include "Binding/JSCanvas2DContext.h"
+#include "Graphics/TextLayout.h"
 
 using Nidium::Core::PtrAutoDelete;
 using Nidium::Core::Path;
@@ -1726,19 +1728,208 @@ void SkiaContext::setFontSize(double size)
 
 void SkiaContext::setFontStyle(const char *style)
 {
-    FONT->setEmbolden(strcasestr(style, "bold") != nullptr);
-    FONT->setSkewX(strcasestr(style, "italic") ? m_FontSkew : 0);
+    bool bold   = strcasestr(style, "bold") != nullptr;
+    bool italic = strcasestr(style, "italic") != nullptr || strcasestr(style, "oblique") != nullptr;
+    int weight  = m_State->m_FontWeight;
+
+    /* "normal" only takes back the weight "bold" gave, not the one of fontWeight */
+    if (bold) {
+        weight = 700;
+    } else if (m_State->m_FontBoldStyle) {
+        weight = 400;
+    }
+
+    m_State->m_FontBoldStyle = bold;
+
+    if (weight == m_State->m_FontWeight && italic == m_State->m_FontItalic) {
+        return;
+    }
+
+    m_State->m_FontWeight = weight;
+    m_State->m_FontItalic = italic;
+
+    this->updateTypeface();
+}
+
+void SkiaContext::setFontWeight(int weight)
+{
+    weight = std::max(1, std::min(1000, weight));
+
+    m_State->m_FontBoldStyle = false;
+
+    if (weight != m_State->m_FontWeight) {
+        m_State->m_FontWeight = weight;
+        this->updateTypeface();
+    }
+}
+
+int SkiaContext::getFontWeight() const
+{
+    return m_State->m_FontWeight;
+}
+
+/* "italic small-caps 300 condensed 24px/1.2 Georgia, serif" : what comes before the size is optional */
+bool SkiaContext::setFont(const char *font)
+{
+    int weight   = 400;
+    bool italic  = false;
+    double size  = 0;
+    const char *p = font;
+
+    while (*p) {
+        while (*p == ' ') {
+            p++;
+        }
+
+        const char *start = p;
+
+        while (*p && *p != ' ') {
+            p++;
+        }
+
+        std::string token(start, p - start);
+
+        if (token.empty()) {
+            break;
+        }
+
+        char *end    = nullptr;
+        double value = strtod(token.c_str(), &end);
+
+        if (end != token.c_str()) {
+            std::string unit(end);
+            size_t slash = unit.find('/');
+
+            /* The height of the lines isn't a property of the context */
+            if (slash != std::string::npos) {
+                unit.resize(slash);
+            }
+
+            if (unit.empty() && value >= 1 && value <= 1000 && *p) {
+                /* A number alone is a weight, as long as a size follows */
+                const char *next = p;
+
+                while (*next == ' ') {
+                    next++;
+                }
+
+                if (*next >= '0' && *next <= '9') {
+                    weight = static_cast<int>(value);
+                    continue;
+                }
+            }
+
+            if (unit.empty() || unit == "px") {
+                size = value;
+            } else if (unit == "pt") {
+                size = value * 4 / 3;
+            } else if (unit == "em" || unit == "rem") {
+                size = value * 16;
+            } else if (unit == "%") {
+                size = value * 16 / 100;
+            } else {
+                return false;
+            }
+
+            break;
+        }
+
+        if (strcasecmp(token.c_str(), "italic") == 0 || strcasecmp(token.c_str(), "oblique") == 0) {
+            italic = true;
+        } else if (strcasecmp(token.c_str(), "bold") == 0 || strcasecmp(token.c_str(), "bolder") == 0) {
+            weight = 700;
+        } else if (strcasecmp(token.c_str(), "lighter") == 0) {
+            weight = 300;
+        }
+        /* normal, small-caps, condensed... : nothing to do */
+    }
+
+    while (*p == ' ') {
+        p++;
+    }
+
+    if (size <= 0 || !*p) {
+        return false;
+    }
+
+    m_State->m_FontFamily    = p;
+    m_State->m_FontWeight    = std::max(1, std::min(1000, weight));
+    m_State->m_FontItalic    = italic;
+    m_State->m_FontBoldStyle = false;
+
+    FONT->setSize(SkDoubleToScalar(size));
+
+    this->updateTypeface();
+
+    return true;
+}
+
+std::string SkiaContext::getFont() const
+{
+    char size[32];
+    std::string font;
+
+    if (m_State->m_FontItalic) {
+        font += "italic ";
+    }
+    if (m_State->m_FontWeight != 400) {
+        font += std::to_string(m_State->m_FontWeight) + " ";
+    }
+
+    snprintf(size, sizeof(size), "%gpx ", static_cast<double>(m_State->m_Font.getSize()));
+
+    return font + size + (m_State->m_FontFamily.empty() ? "sans-serif" : m_State->m_FontFamily);
 }
 
 void SkiaContext::setFontType(const char *str, JSDocument *doc)
 {
+    /* Always looked up again : a font of the document can be loaded after its name was used */
+    m_State->m_FontFamily = str;
+
+    this->updateTypeface();
+}
+
+/* |families| without what follows its first family, nor its quotes */
+static std::string FirstFamily(const std::string &families)
+{
+    size_t end = families.find(',');
+    size_t a = 0, b = end == std::string::npos ? families.size() : end;
+
+    while (a < b && (families[a] == ' ' || families[a] == '"' || families[a] == '\'')) {
+        a++;
+    }
+    while (b > a && (families[b - 1] == ' ' || families[b - 1] == '"' || families[b - 1] == '\'')) {
+        b--;
+    }
+
+    return families.substr(a, b - a);
+}
+
+void SkiaContext::updateTypeface()
+{
+    const std::string families = m_State->m_FontFamily.empty() ? "sans-serif" : m_State->m_FontFamily;
+    int weight                 = m_State->m_FontWeight;
+    bool italic                = m_State->m_FontItalic;
+    JSDocument *doc            = JSDocument::GetInstanceSingleton();
     sk_sp<SkTypeface> tf;
 
-    if (doc) {
+    if (weight != 400 || italic || families.find(',') != std::string::npos) {
+        /*
+            The face of the family that has this weight and this style, in
+            the first family of the list that exists.
+        */
+        tf = TextLayout::ResolveTypeface(families, weight, italic, false);
+    }
+
+    std::string first = FirstFamily(families);
+    const char *str   = first.c_str();
+
+    /* The name alone, as before the weights : it can be the name of a face ("Segoe UI Semibold") */
+    if (!tf && doc && !first.empty()) {
         tf = doc->getFont(str);
     }
 
-    if (!tf) {
+    if (!tf && !first.empty()) {
         /*
             Asking the system for a font by its name takes 0.1 ms on macOS,
             and applications set the font before each text they draw.
@@ -1765,6 +1956,13 @@ void SkiaContext::setFontType(const char *str, JSDocument *doc)
     if (tf) {
         FONT->setTypeface(tf);
     }
+
+    /* What the family doesn't have is faked */
+    sk_sp<SkTypeface> current = FONT->refTypeface();
+    SkFontStyle has           = current ? current->fontStyle() : SkFontStyle();
+
+    FONT->setEmbolden(weight >= 600 && has.weight() < 600);
+    FONT->setSkewX(italic && has.slant() == SkFontStyle::kUpright_Slant ? m_FontSkew : 0);
 }
 
 bool SkiaContext::setFontFile(const char *str)

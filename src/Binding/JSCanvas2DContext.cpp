@@ -1146,6 +1146,88 @@ bool Canvas2DContext::JSSetter_fontStyle(JSContext *cx,
     return true;
 }
 
+/* A number (100 to 900), "normal" or "bold" : the face of the family that has this weight */
+bool Canvas2DContext::JSSetter_fontWeight(JSContext *cx,
+    JS::MutableHandleValue vp)
+{
+    double weight = 0;
+
+    if (vp.isString()) {
+        JS::RootedString vpStr(cx, vp.toString());
+        JSAutoByteString name(cx, vpStr);
+
+        if (!name.ptr()) {
+            return false;
+        }
+
+        if (strcasecmp(name.ptr(), "bold") == 0 || strcasecmp(name.ptr(), "bolder") == 0) {
+            weight = 700;
+        } else if (strcasecmp(name.ptr(), "normal") == 0) {
+            weight = 400;
+        } else if (strcasecmp(name.ptr(), "lighter") == 0) {
+            weight = 300;
+        } else {
+            weight = atof(name.ptr());
+        }
+    } else if (!JS::ToNumber(cx, vp, &weight)) {
+        return false;
+    }
+
+    /* Anything else is ignored, as an invalid value is in CSS */
+    if (weight >= 1 && weight <= 1000) {
+        m_Skia->setFontWeight(static_cast<int>(weight));
+    }
+
+    return true;
+}
+
+bool Canvas2DContext::JSGetter_fontWeight(JSContext *cx,
+    JS::MutableHandleValue vp)
+{
+    vp.setInt32(m_Skia->getFontWeight());
+
+    return true;
+}
+
+/*
+    The CSS shorthand : "italic 300 24px Georgia, serif". Style and weight
+    are optional (normal without them), the families are tried in order. A
+    value without size is ignored.
+*/
+bool Canvas2DContext::JSSetter_font(JSContext *cx,
+    JS::MutableHandleValue vp)
+{
+    JS::RootedString vpStr(cx, JS::ToString(cx, vp));
+
+    if (!vpStr) {
+        return false;
+    }
+
+    JSAutoByteString font(cx, vpStr);
+
+    if (!font.ptr()) {
+        return false;
+    }
+
+    m_Skia->setFont(font.ptr());
+
+    return true;
+}
+
+bool Canvas2DContext::JSGetter_font(JSContext *cx,
+    JS::MutableHandleValue vp)
+{
+    JSString *font = JSUtils::NewString(cx, m_Skia->getFont().c_str());
+
+    if (!font) {
+        return false;
+    }
+
+    vp.setString(font);
+
+    return true;
+}
+
 bool Canvas2DContext::JSSetter_fontSkew(JSContext *cx,
     JS::MutableHandleValue vp)
 {
@@ -2047,6 +2129,8 @@ JSPropertySpec *Canvas2DContext::ListProperties()
         CLASSMAPPER_PROP_GS(Canvas2DContext, textBaseline),
         CLASSMAPPER_PROP_GS(Canvas2DContext, fontFamily),
         CLASSMAPPER_PROP_GS(Canvas2DContext, fontStyle),
+        CLASSMAPPER_PROP_GS(Canvas2DContext, fontWeight),
+        CLASSMAPPER_PROP_GS(Canvas2DContext, font),
         CLASSMAPPER_PROP_GS(Canvas2DContext, fontSkew),
         CLASSMAPPER_PROP_GS(Canvas2DContext, fontFile),
         CLASSMAPPER_PROP_GS(Canvas2DContext, lineCap),

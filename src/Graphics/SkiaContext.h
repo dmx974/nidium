@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "Graphics/CanvasHandler.h"
@@ -80,6 +81,12 @@ struct _State
     SkPaint m_Paint;
     SkPaint m_PaintStroke;
     SkFont m_Font;
+    /* What the typeface of m_Font was chosen from, see SkiaContext::updateTypeface() */
+    std::string m_FontFamily;
+    int m_FontWeight  = 400;
+    bool m_FontItalic = false;
+    /* The weight was given by fontStyle = "bold" */
+    bool m_FontBoldStyle        = false;
     enum _Baseline m_Baseline   = BASELINE_ALPHABETIC;
     enum _TextAlign m_TextAlign = TEXT_ALIGN_LEFT;
     Shadow_t m_Shadow           = { 0, 0, 0, 0 };
@@ -311,7 +318,17 @@ public:
     void setShadowColor(const char *str);
     void setSmooth(bool val, const int quality = 2);
     void setFontSize(double size);
+    /* "normal", "italic", "bold" or "bold italic" */
     void setFontStyle(const char *style);
+    /* 100 to 900 */
+    void setFontWeight(int weight);
+    int getFontWeight() const;
+    /*
+        The CSS shorthand : "italic 300 24px Georgia, serif" (style, weight,
+        size, families). False, and nothing changes, if it has no size.
+    */
+    bool setFont(const char *font);
+    std::string getFont() const;
     void setFontSkew(double val) {
         m_FontSkew = val;
     }
@@ -416,6 +433,8 @@ private:
 
     /* Start a record, with |content| already drawn */
     void beginRecording(sk_sp<SkPicture> content);
+    /* The typeface of the family, the weight and the style of the state */
+    void updateTypeface();
     /* Something is drawn. |cost| : what drawing it again costs, 1 for a rectangle */
     void willDraw(int cost = 1)
     {

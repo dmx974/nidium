@@ -753,6 +753,185 @@ Tests.register("TextLayout drop cap, fallback fonts and soft hyphens", function(
     lines(long).forEach(function(line) { Assert(line.width <= 100.01); });
 });
 
+// {{{ The fonts of the 2D context : ctx.font, fontWeight and fontStyle pick the face of the family
+
+// Where the ink of what |draw| draws is, at the top and at the bottom of its box (mean x of each)
+function lean(draw) {
+    var size = 120;
+    var ctx = new Canvas(size, size).getContext("2d");
+    draw(ctx);
+
+    var n = size * RATIO, data = ctx.getImageData(0, 0, n, n).data;
+    var top = n, bottom = 0, rows = [];
+
+    for (var y = 0; y < n; y++) {
+        var sum = 0, count = 0;
+        for (var x = 0; x < n; x++) {
+            if (data[(y * n + x) * 4 + 3] > 128) {
+                sum += x;
+                count++;
+            }
+        }
+        rows.push(count ? sum / count : -1);
+        if (count) {
+            top = Math.min(top, y);
+            bottom = Math.max(bottom, y);
+        }
+    }
+
+    Assert(bottom - top > 30 * RATIO, "Something was drawn");
+
+    var mean = function(from, to) {
+        var sum = 0, count = 0;
+        for (var y = Math.round(from); y <= Math.round(to); y++) {
+            if (rows[y] >= 0) {
+                sum += rows[y];
+                count++;
+            }
+        }
+        return sum / count;
+    };
+    var quarter = (bottom - top) / 4;
+
+    return (mean(top, top + quarter) - mean(bottom - quarter, bottom)) / RATIO;
+}
+
+Tests.register("Canvas2D font shorthand picks the face of the family", function() {
+    var ctx = new Canvas(10, 10).getContext("2d");
+    var text = "Hamburgefonstiv 0123";
+    var width = function(font) {
+        if (font) ctx.font = font;
+        return ctx.measureText(text).width;
+    };
+
+    var regular = width("24px Georgia");
+    Assert.equal(ctx.font, "24px Georgia");
+    Assert.equal(ctx.fontWeight, 400);
+
+    // The size of the shorthand is the one of fontSize
+    ctx.fontSize = 12;
+    ctx.fontFamily = "Georgia";
+    near(width() * 2, regular, 1.5, "Half the size");
+
+    var bold = width("bold 24px Georgia");
+    Assert.equal(ctx.font, "700 24px Georgia");
+    Assert.equal(ctx.fontWeight, 700);
+    Assert(bold > regular * 1.03, "Bold is wider : " + bold + " and " + regular);
+    near(width("700 24px Georgia"), bold, 0.01, "A weight as a number");
+
+    // A true italic has its own widths; a slanted regular would have the ones of the regular
+    var italic = width("italic 24px Georgia");
+    Assert.equal(ctx.font, "italic 24px Georgia");
+    Assert.equal(ctx.fontWeight, 400, "The shorthand resets what it doesn't give");
+    Assert(Math.abs(italic - regular) > regular * 0.005, "Italic is another face : " + italic + " and " + regular);
+
+    var both = width("italic bold 24px Georgia");
+    Assert.equal(ctx.font, "italic 700 24px Georgia");
+    Assert(both > italic * 1.03, "Bold italic is wider than italic");
+    Assert(Math.abs(both - bold) > 0.5, "And isn't the bold");
+
+    // Lists of families, quotes, units, and what CSS has that the context doesn't
+    near(width("24px NoSuchFamilyAtAll, Georgia, serif"), regular, 0.01, "The first family that exists");
+    near(width("24px 'Georgia'"), regular, 0.01, "Quotes");
+    near(width("18pt Georgia"), regular, 0.01, "Points");
+    near(width("normal small-caps 400 24px/1.5 Georgia"), regular, 0.01, "Variant and line height are skipped");
+    near(width("oblique 24px Georgia"), italic, 0.01, "Oblique");
+
+    // Without a size, nothing changes
+    ctx.font = "24px Georgia";
+    ctx.font = "Georgia";
+    ctx.font = "bold";
+    Assert.equal(ctx.font, "24px Georgia");
+    near(width(), regular, 0.01);
+
+    // The weights of a family of the system
+    var light = width("300 24px sans-serif"), normal = width("24px sans-serif"), heavy = width("700 24px sans-serif");
+    Assert(light < normal && normal < heavy, "300, 400, 700 : " + light + ", " + normal + ", " + heavy);
+});
+
+Tests.register("Canvas2D fontWeight, fontStyle and save()", function() {
+    var ctx = new Canvas(10, 10).getContext("2d");
+    var text = "Hamburgefonstiv 0123";
+    var width = function() { return ctx.measureText(text).width; };
+
+    ctx.font = "24px Georgia";
+    var regular = width();
+    ctx.font = "bold 24px Georgia";
+    var bold = width();
+    ctx.font = "italic 24px Georgia";
+    var italic = width();
+    ctx.font = "24px Georgia";
+
+    ctx.fontWeight = 700;
+    near(width(), bold, 0.01, "fontWeight = 700");
+    ctx.fontWeight = "normal";
+    near(width(), regular, 0.01, "fontWeight = normal");
+    ctx.fontWeight = "bold";
+    near(width(), bold, 0.01, "fontWeight = bold");
+    ctx.fontWeight = "nothing";
+    ctx.fontWeight = 5000;
+    Assert.equal(ctx.fontWeight, 700, "An invalid weight is ignored");
+    ctx.fontWeight = 400;
+
+    ctx.fontStyle = "italic";
+    near(width(), italic, 0.01, "fontStyle = italic");
+    ctx.fontStyle = "bold";
+    near(width(), bold, 0.01, "fontStyle = bold");
+    Assert.equal(ctx.fontWeight, 700);
+    ctx.fontStyle = "normal";
+    near(width(), regular, 0.01, "fontStyle = normal");
+    Assert.equal(ctx.fontWeight, 400);
+
+    // fontStyle only takes back the weight it gave
+    ctx.fontWeight = 300;
+    ctx.fontStyle = "italic";
+    Assert.equal(ctx.fontWeight, 300);
+    ctx.fontStyle = "normal";
+    Assert.equal(ctx.fontWeight, 300);
+    ctx.fontWeight = 400;
+
+    // The family can be given after the weight
+    ctx.fontWeight = 700;
+    ctx.fontFamily = "sans-serif";
+    ctx.fontFamily = "Georgia";
+    near(width(), bold, 0.01, "The weight is kept when the family changes");
+    ctx.fontWeight = 400;
+
+    ctx.save();
+    ctx.font = "italic bold 40px sans-serif";
+    ctx.restore();
+    Assert.equal(ctx.font, "24px Georgia", "restore() gives the font back");
+    near(width(), regular, 0.01);
+});
+
+Tests.register("Canvas2D italic is slanted, in a real face and in a faked one", function() {
+    var draw = function(font, family, style) {
+        return lean(function(ctx) {
+            ctx.fillStyle = "#000000";
+            if (font) {
+                ctx.font = font;
+            } else {
+                ctx.fontSize = 100;
+                ctx.fontFamily = family;
+                ctx.fontStyle = style;
+            }
+            ctx.fillText("l", 40, 100);
+        });
+    };
+
+    var upright = draw("100px Georgia");
+    var italic = draw("italic 100px Georgia");
+
+    Assert(Math.abs(upright) < 1.5, "An upright letter : " + upright);
+    Assert(italic > 4, "The top of an italic letter is to the right of its foot : " + italic);
+
+    // A font of the application has one face : it's slanted by the context
+    Assert(Math.abs(draw(null, "Roboto Regular", "normal")) < 1.5);
+    Assert(draw(null, "Roboto Regular", "italic") > 4, "A faked italic");
+});
+
+// }}}
+
 // {{{ <ui-rich-text> (src/Embed/framework/ui/rich-text.js), driven by window.simulateMouse() and simulateKey()
 
 const Elements = require("Elements");

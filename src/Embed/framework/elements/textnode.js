@@ -106,6 +106,8 @@
             ctx.fontSize   = fontSize;
             /* The font paint() uses : the context of the document may have another */
             ctx.fontFamily = this.style.fontFamily || "Roboto Regular";
+            ctx.fontWeight = this.style.fontWeight || 400;
+            ctx.fontStyle  = this.style.fontStyle || "normal";
             this._measuredWidth = width;
             this._textData = ctx.breakText(this.nodeValue, width);
             this.height    = lineHeight * this._textData.lines.length;

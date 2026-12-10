@@ -80,6 +80,7 @@ The sources are in `src/Embed/framework/ui`, one file per family of components. 
 | [`<ui-code-editor>`](#ui-code-editor) | An editor of code, fast on large files |
 | [`<ui-kanban>`](#ui-kanban) | Columns of cards dragged between them |
 | [`<ui-node-editor>`](#ui-node-editor) | Nodes and wires on an infinite canvas |
+| [`<ui-rich-text>`](#ui-rich-text) | Rich text set natively: it flows around shapes, is selected and edited |
 | `UI.toast()`, `UI.command()` | [Toasts and the command palette](#command-palette-and-toasts), functions without a tag |
 
 ## Getting started
@@ -1664,6 +1665,37 @@ Methods: `addNode({ id, x, y, title, color, inputs, outputs })`, `connect(fromId
     graph.addNode({ id: "b", x: 280, y: 90, title: "Sink", inputs: ["in"] });
     graph.connect("a", 0, "b", 0);
 </script>
+```
+
+#### `<ui-rich-text>`
+
+Rich text laid out by the native engine (`TextLayout`) and drawn by the GPU: paragraphs with styles, a drop cap, columns, and text that flows on both sides of the shapes of its floats (a rectangle, an ellipse, any path), laid out again at each move of a float. Selection with the mouse (drag in any direction, double and triple click, Shift + click) and the keyboard (arrows, Ctrl by word, Home / End, with Shift), and with `editable` typing, deleting by word, undo and redo. It has its own page: [Rich text](rich-text.md).
+
+| Prop | Type | Default |
+|---|---|---|
+| `value` | String | - |
+| `editable` | Boolean | `false` |
+| `selectable` | Boolean | `true` |
+| `columns` | Number | `1` |
+| `gutter` | Number | `28` |
+| `inset` | Number | `0` |
+| `align` | String | `"left"` |
+| `leading` | Number | `1.45` |
+| `paragraphSpacing` | Number | `0.6` |
+| `fit` | Boolean | `false` |
+| `selectionColor` | String | - |
+| `caretColor` | String | - |
+
+Events: `input { value }`, `select { start, end, anchor, focus }`, `link { href }`, `floatmove { float, x, y }`.
+
+Methods: `select(anchor, focus)`, `selectAll()`, `insert(text)`, `format(style)`, `undo()`, `redo()`, `copy()`, `addFloat(element, options)`, `moveFloat(element, x, y)`, `exclude(shape)`, `scrollTo(y)`; `layout` is the `TextLayout`, `plainText` the text, `selection` and `selectedText` the selection.
+
+```xml
+<ui-rich-text editable columns="2" align="justify" style="width: 640, height: 360, fontFamily: 'Georgia', fontSize: 16">
+    <h2>A title</h2>
+    <p dropcap="3">Text with <b>bold</b>, <i>italic</i> and <a href="https://example.org">a link</a>...</p>
+    <section float="ellipse" margin="10" draggable style="left: 250, top: 80, width: 140, height: 140, backgroundColor: '#d5432a', radius: 70"></section>
+</ui-rich-text>
 ```
 
 ### Not written yet

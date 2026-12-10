@@ -171,10 +171,12 @@ static SkFontStyle FontStyleOf(int weight, bool italic)
 
 /*
     The first family of the list ("Georgia, serif") that exists : a font of
-    the document (document.loadFont()), then one of the system.
+    the document (document.loadFont()), then one of the system, in the face
+    closest to |weight| and |italic|. Without any : the default font, or
+    null if |orDefault| is false.
 */
-static sk_sp<SkTypeface>
-ResolveTypeface(const std::string &families, int weight, bool italic)
+sk_sp<SkTypeface> TextLayout::ResolveTypeface(const std::string &families, int weight,
+                                              bool italic, bool orDefault)
 {
     static std::unordered_map<std::string, sk_sp<SkTypeface>> systemFonts;
     SkFontMgr *mgr           = SkiaContext::GetFontMgr();
@@ -244,6 +246,10 @@ ResolveTypeface(const std::string &families, int weight, bool italic)
         if (tf) {
             return tf;
         }
+    }
+
+    if (!orDefault) {
+        return nullptr;
     }
 
     static sk_sp<SkTypeface> defaults[4];

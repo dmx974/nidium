@@ -3,11 +3,11 @@ const drawer = require("./framework/core/drawer.js");
 
 const inheritedProperties = [
     "color", "textAlign", "lineHeight",
-    "fontFamily", "fontSize", "fontWeight"
+    "fontFamily", "fontSize", "fontWeight", "fontStyle"
 ];
 
 const redrawingProperties = [
-    "backgroundColor", "color", "fontFamily", "fontSize", "fontWeight"
+    "backgroundColor", "color", "fontFamily", "fontSize", "fontWeight", "fontStyle"
 ];
 
 class ElementStyles {

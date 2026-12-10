@@ -364,6 +364,9 @@ public:
     // }}}
 
     static Move MoveFromName(const char *name);
+    /* The typeface of a list of families ("Georgia, serif"), also used by the 2D context */
+    static sk_sp<SkTypeface> ResolveTypeface(const std::string &families, int weight,
+                                             bool italic, bool orDefault = true);
 
 private:
     struct Run

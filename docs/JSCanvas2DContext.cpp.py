@@ -672,9 +672,46 @@ FieldDoc( "CanvasRenderingContext2D.fontSize", "Get or set the fontSize.",
     NO_Default,
 )
 
-FieldDoc( "CanvasRenderingContext2D.fontStyle", "Get or set the fontStyle.",
-    SeesDocs( "CanvasRenderingContext2D.fillStyle|CanvasRenderingContext2D.strokeStyle|CanvasRenderingContext2D.fontStyle|CanvasRenderingContext2D.fontSize|CanvasRenderingContext2D.fontFamily|CanvasRenderingContext2D.fontSkew|CanvasRenderingContext2D.fontFile" ),
+FieldDoc( "CanvasRenderingContext2D.fontStyle", """Set the style of the font: `"normal"`, `"italic"`, `"bold"` or `"bold italic"`.
+
+The context uses the italic or bold face of the family when it has one (Georgia Italic, Segoe UI Bold). A family without it (a font loaded from one file) is slanted by `fontSkew` or thickened instead. `"bold"` is the weight 700; `"normal"` takes it back, but leaves a weight given by `fontWeight`.""",
+    SeesDocs( "CanvasRenderingContext2D.font|CanvasRenderingContext2D.fontWeight|CanvasRenderingContext2D.fontSize|CanvasRenderingContext2D.fontFamily|CanvasRenderingContext2D.fontSkew|CanvasRenderingContext2D.fontFile" ),
     NO_Examples,
+    IS_Static, IS_Public, IS_ReadWrite,
+    "string",
+    NO_Default,
+)
+
+FieldDoc( "CanvasRenderingContext2D.fontWeight", """Get or set the weight of the font: a number from 100 to 900, `"normal"` (400) or `"bold"` (700).
+
+The context uses the face of the family closest to it (300 is Segoe UI Light, 600 Segoe UI Semibold). A family that has no bold face is thickened from 600. Any other value is ignored.""",
+    SeesDocs( "CanvasRenderingContext2D.font|CanvasRenderingContext2D.fontStyle|CanvasRenderingContext2D.fontSize|CanvasRenderingContext2D.fontFamily" ),
+    [ExampleDoc("""var ctx = new Canvas(300, 100).getContext("2d");
+
+ctx.fontFamily = "Segoe UI";
+ctx.fontSize = 24;
+ctx.fontWeight = 300;
+ctx.fillText("Light", 10, 40);
+ctx.fontWeight = 700;
+ctx.fillText("Bold", 100, 40);
+""")],
+    IS_Static, IS_Public, IS_ReadWrite,
+    "integer",
+    "400",
+)
+
+FieldDoc( "CanvasRenderingContext2D.font", """Get or set the font with the CSS shorthand: an optional style (`italic`), an optional weight (`bold`, or 100 to 900), the size (`px`, `pt` or a plain number) and one or several families separated by commas.
+
+It sets `fontStyle`, `fontWeight`, `fontSize` and `fontFamily` at once: what the shorthand leaves out is normal. The families are tried in order, the fonts of the document (`document.loadFont()`) before the ones of the system; `serif`, `sans-serif` and `monospace` are the ones of the system. The variant, the stretch and the line height of CSS are read and ignored. A value without a size or without a family is ignored.""",
+    SeesDocs( "CanvasRenderingContext2D.fontStyle|CanvasRenderingContext2D.fontWeight|CanvasRenderingContext2D.fontSize|CanvasRenderingContext2D.fontFamily|CanvasRenderingContext2D.fillText|CanvasRenderingContext2D.measureText" ),
+    [ExampleDoc("""var ctx = new Canvas(400, 100).getContext("2d");
+
+ctx.font = "italic 300 24px Georgia, serif";
+ctx.fillText("A light italic", 10, 40);
+
+console.log(ctx.font);          // "italic 300 24px Georgia, serif"
+console.log(ctx.fontWeight);    // 300
+""")],
     IS_Static, IS_Public, IS_ReadWrite,
     "string",
     NO_Default,
