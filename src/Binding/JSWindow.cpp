@@ -28,6 +28,13 @@
 #include "Graphics/SkiaContext.h"
 #include "Binding/JSCanvas.h"
 #include "Binding/JSImage.h"
+#include "Binding/JSCanvas2DContext.h"
+
+#include "include/core/SkBitmap.h"
+#include "include/core/SkData.h"
+#include "include/core/SkStream.h"
+#include "include/core/SkSurface.h"
+#include "include/encode/SkPngEncoder.h"
 
 using Nidium::Frontend::NML;
 using Nidium::Frontend::NMLTag;
@@ -505,6 +512,209 @@ bool JSWindow::JS_simulateMouse(JSContext *cx,
     return true;
 }
 
+/*
+    A key given to the application as if it came from the keyboard (tests,
+    agents) : the "keydown"/"keyup" events of window and the legacy
+    _onkeydown/_onkeyup callbacks, as UIInterface gives them.
+        simulateKey("down" | "up" | "press", keyCode,
+                    { shift, ctrl, alt, meta, location, repeat })
+    keyCode is the DOM one (13 Enter, 8 Backspace, 37 Left, 65 "A"...).
+    "press" is a down then an up. The text a key types isn't part of it :
+    simulateText() gives it. Returns false for an unknown type.
+*/
+bool JSWindow::JS_simulateKey(JSContext *cx, JS::CallArgs &args)
+{
+    if (args.length() < 2 || !args[0].isString()) {
+        JS_ReportErrorUTF8(cx, "simulateKey(type, keyCode, options) : invalid arguments");
+        return false;
+    }
+
+    JSAutoByteString ctype(cx, args[0].toString());
+    int32_t keyCode = 0;
+    int32_t location = 0;
+    bool repeat = false;
+    int mod = 0;
+
+    if (!ctype.ptr() || !JS::ToInt32(cx, args[1], &keyCode)) {
+        return false;
+    }
+
+    if (args.length() > 2 && args[2].isObject()) {
+        JS::RootedObject opts(cx, &args[2].toObject());
+        JS::RootedValue v(cx);
+        static const struct {
+            const char *name;
+            int bit;
+        } flags[] = { { "shift", InputEvent::kKeyModifier_Shift },
+                      { "alt", InputEvent::kKeyModifier_Alt },
+                      { "ctrl", InputEvent::kKeyModifier_Control },
+                      { "meta", InputEvent::kKeyModifier_Meta } };
+
+        for (const auto &flag : flags) {
+            if (!JS_GetProperty(cx, opts, flag.name, &v)) {
+                return false;
+            }
+            if (JS::ToBoolean(v)) {
+                mod |= flag.bit;
+            }
+        }
+
+        if (!JS_GetProperty(cx, opts, "location", &v)) {
+            return false;
+        }
+        if (!v.isUndefined() && !JS::ToInt32(cx, v, &location)) {
+            return false;
+        }
+
+        if (!JS_GetProperty(cx, opts, "repeat", &v)) {
+            return false;
+        }
+        repeat = JS::ToBoolean(v);
+    }
+
+    /* The modifier keys set their own flag, as UIInterface does */
+    if (keyCode == 16) mod |= InputEvent::kKeyModifier_Shift;
+    if (keyCode == 18) mod |= InputEvent::kKeyModifier_Alt;
+    if (keyCode == 17) mod |= InputEvent::kKeyModifier_Control;
+    if (keyCode == 91) mod |= InputEvent::kKeyModifier_Meta;
+
+    const char *name = ctype.ptr();
+    bool down = !strcmp(name, "down") || !strcmp(name, "press");
+    bool up   = !strcmp(name, "up") || !strcmp(name, "press");
+
+    if (!down && !up) {
+        args.rval().setBoolean(false);
+        return true;
+    }
+
+    if (down) {
+        this->onKeyUpDown(keyCode, location, mod, repeat, false);
+        this->keyupdown(keyCode, mod, 1, repeat, location);
+    }
+    if (up) {
+        this->onKeyUpDown(keyCode, location, mod, false, true);
+        this->keyupdown(keyCode, mod, 0, false, location);
+    }
+
+    args.rval().setBoolean(true);
+
+    return true;
+}
+
+/*
+    Text given to the application as if it was typed (the "keypress" event
+    and _ontextinput, as UIInterface gives SDL_EVENT_TEXT_INPUT)
+*/
+bool JSWindow::JS_simulateText(JSContext *cx, JS::HandleString text)
+{
+    JSAutoByteString ctext(cx, text);
+
+    if (!ctext.ptr()) {
+        return false;
+    }
+
+    if (ctext.ptr()[0]) {
+        this->onKeyPress(ctext.ptr());
+        this->textInput(ctext.ptr());
+    }
+
+    return true;
+}
+
+/*
+    What the window shows, read back from its surface (no capture of the
+    screen : it works for a window behind the others) :
+        captureWindow()       an ArrayBuffer with a PNG
+        captureWindow(path)   writes the PNG there (a file the application can
+                              write), returns true
+    The size is the one of the surface, in device pixels. With OpenGL it's
+    the back buffer : what the last frames drew (the same picture is drawn
+    twice before frames are skipped), so give a change a frame or two.
+*/
+bool JSWindow::JS_captureWindow(JSContext *cx, JS::CallArgs &args)
+{
+    Context *nctx = Context::GetObject<Frontend::Context>(cx);
+    CanvasHandler *root = nctx ? nctx->getRootHandler() : nullptr;
+    Canvas2DContext *ctx = root ? static_cast<Canvas2DContext *>(root->getContext()) : nullptr;
+
+    if (!ctx || !ctx->getSkiaContext()) {
+        JS_ReportErrorUTF8(cx, "captureWindow() : the window has no surface");
+        return false;
+    }
+
+    nctx->getUI()->makeMainGLCurrent();
+
+    sk_sp<SkSurface> surface = ctx->getSkiaContext()->getSurface();
+
+    if (!surface) {
+        JS_ReportErrorUTF8(cx, "captureWindow() : the window has no surface");
+        return false;
+    }
+
+    SkBitmap bitmap;
+    SkImageInfo info = SkImageInfo::Make(surface->width(), surface->height(),
+                                         kRGBA_8888_SkColorType, kPremul_SkAlphaType);
+
+    if (!bitmap.tryAllocPixels(info) || !surface->readPixels(bitmap.pixmap(), 0, 0)) {
+        JS_ReportErrorUTF8(cx, "captureWindow() : failed to read the window");
+        return false;
+    }
+
+    SkDynamicMemoryWStream png;
+
+    if (!SkPngEncoder::Encode(&png, bitmap.pixmap(), {})) {
+        JS_ReportErrorUTF8(cx, "captureWindow() : failed to encode the PNG");
+        return false;
+    }
+
+    sk_sp<SkData> data = png.detachAsData();
+
+    if (args.length() > 0 && args[0].isString()) {
+        JSAutoByteString cpath(cx, args[0].toString());
+        Core::Path resolved(cpath.ptr());
+        const char *file = resolved.path();
+
+        if (!file || !resolved.GetScheme()->AllowSyncStream()) {
+            JS_ReportErrorUTF8(cx, "captureWindow() : invalid path %s", cpath.ptr());
+            return false;
+        }
+
+        if (strncmp(file, "file://", 7) == 0) {
+            file += 7;
+        }
+
+        if (!Core::Path::InAllowedDir(file)) {
+            JS_ReportErrorUTF8(cx, "captureWindow() : %s is out of the directories of the application",
+                               cpath.ptr());
+            return false;
+        }
+
+        FILE *fd = fopen(file, "wb");
+
+        if (!fd) {
+            JS_ReportErrorUTF8(cx, "captureWindow() : can't write %s", cpath.ptr());
+            return false;
+        }
+
+        size_t written = fwrite(data->data(), 1, data->size(), fd);
+        fclose(fd);
+
+        args.rval().setBoolean(written == data->size());
+
+        return true;
+    }
+
+    JSObject *buffer = JSUtils::NewArrayBufferWithCopiedContents(cx, data->size(), data->data());
+
+    if (!buffer) {
+        return false;
+    }
+
+    args.rval().setObject(*buffer);
+
+    return true;
+}
+
 bool JSWindow::realMouseIgnored() const
 {
     if (m_Simulating || !m_SimulatedAt) {
@@ -748,6 +958,20 @@ bool JSWindow::JSGetter_maximized(JSContext *cx, JS::MutableHandleValue vp)
 {
     vp.setBoolean(
         Context::GetObject<Frontend::Context>(cx)->getUI()->isWindowMaximized());
+
+    return true;
+}
+
+/* <titlebar> : "system", "custom" or "nidium" */
+bool JSWindow::JSGetter_titleBarStyle(JSContext *cx, JS::MutableHandleValue vp)
+{
+    Frontend::NML *nml = Context::GetObject<Frontend::Context>(cx)->getNML();
+    JS::RootedString str(cx, JS_NewStringCopyZ(cx, nml ? nml->getMetaTitleBarStyle() : "system"));
+
+    if (!str) {
+        return false;
+    }
+    vp.setString(str);
 
     return true;
 }
@@ -1592,6 +1816,7 @@ JSPropertySpec *JSWindow::ListProperties()
         CLASSMAPPER_PROP_G(JSWindow, devicePixelRatio),
         CLASSMAPPER_PROP_G(JSWindow, maximized),
         CLASSMAPPER_PROP_G(JSWindow, customTitleBar),
+        CLASSMAPPER_PROP_G(JSWindow, titleBarStyle),
         CLASSMAPPER_PROP_GS(JSWindow, backdrop),
         CLASSMAPPER_PROP_GS(JSWindow, cornerRadius),
         CLASSMAPPER_PROP_GS(JSWindow, top),
@@ -1613,6 +1838,9 @@ JSFunctionSpec *JSWindow::ListMethods()
         CLASSMAPPER_FN(JSWindow, requestAnimationFrame, 1),
         CLASSMAPPER_FN(JSWindow, cancelAnimationFrame, 1),
         CLASSMAPPER_FN_TYPED(JSWindow, simulateMouse),
+        CLASSMAPPER_FN(JSWindow, simulateKey, 2),
+        CLASSMAPPER_FN_TYPED(JSWindow, simulateText),
+        CLASSMAPPER_FN(JSWindow, captureWindow, 0),
         CLASSMAPPER_FN(JSWindow, openFileDialog, 2),
         CLASSMAPPER_FN(JSWindow, openDirDialog, 1),
         CLASSMAPPER_FN(JSWindow, setSize, 2),

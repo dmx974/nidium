@@ -104,6 +104,7 @@ public:
                           double y,
                           std::optional<double> a,
                           std::optional<double> b);
+    bool JS_simulateText(JSContext *cx, JS::HandleString text);
 
 protected:
 
@@ -123,6 +124,8 @@ protected:
     NIDIUM_DECL_JSCALL(openURL);
     NIDIUM_DECL_JSCALL(exec);
     NIDIUM_DECL_JSCALL(openApplication);
+    NIDIUM_DECL_JSCALL(simulateKey);
+    NIDIUM_DECL_JSCALL(captureWindow);
     NIDIUM_DECL_JSCALL(alert);
     NIDIUM_DECL_JSCALL(minimize);
     NIDIUM_DECL_JSCALL(maximize);
@@ -132,6 +135,7 @@ protected:
     NIDIUM_DECL_JSGETTER(devicePixelRatio);
     NIDIUM_DECL_JSGETTER(maximized);
     NIDIUM_DECL_JSGETTER(customTitleBar);
+    NIDIUM_DECL_JSGETTER(titleBarStyle);
 
     NIDIUM_DECL_JSGETTERSETTER(left);
     NIDIUM_DECL_JSGETTERSETTER(top);

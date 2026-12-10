@@ -13,6 +13,29 @@ Object.defineProperty(window, "_onready", {
     writable: false,
     value: function(lst) {
         document.canvas.inject(lst);
+
+        /*
+            <titlebar>nidium</titlebar> : the framework adds a translucent title
+            bar (the acrylic backdrop and the rounded corners come from the meta),
+            unless the application has its own <windowbar>
+        */
+        if (window.titleBarStyle == "nidium" && window.customTitleBar
+                && document.getElementsByTagName("windowbar").length == 0) {
+            try {
+                const bar = require("Elements").Create("windowbar", { id: "nidium-windowbar" });
+                bar.style.backgroundColor = "rgba(30, 32, 44, 0.55)";
+                bar.style.borderColor = "rgba(255, 255, 255, 0.08)";
+                /* Over the layout (a <view> is absolute and would cover it), which is moved down by its height */
+                bar.style.position = "absolute";
+                bar.style.left = 0;
+                bar.style.top = 0;
+                bar.style.right = 0;
+                document.canvas.style.paddingTop = bar.style.height;
+                document.canvas.add(bar);
+            } catch (e) {
+                console.error("<titlebar>nidium</titlebar> : " + e.message);
+            }
+        }
         document.readyState = "complete";
         window.emit("ready", {});
     }

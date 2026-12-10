@@ -55,6 +55,7 @@ NML::NML(ape_global *net)
 
     memset(&m_Meta, 0, sizeof(m_Meta));
     m_Meta.cornerRadius = -1;
+    m_Meta.titleBarStyle = "system";
 }
 
 void NML::setNJS(NidiumJS *js)
@@ -606,8 +607,21 @@ NML::nidium_xml_ret_t NML::loadMeta(rapidxml::xml_node<> &node)
                 <titlebar>custom</titlebar> : no title bar of the system, the
                 application draws its own (see window.setTitleBarArea())
             */
-            m_Meta.customTitleBar = child->value_size() == 6
-                && strncasecmp(child->value(), "custom", 6) == 0;
+            std::string style(child->value(), child->value_size());
+
+            if (strcasecmp(style.c_str(), "custom") == 0) {
+                m_Meta.titleBarStyle = "custom";
+            } else if (strcasecmp(style.c_str(), "nidium") == 0) {
+                /*
+                    <titlebar>nidium</titlebar> : a custom title bar that the
+                    framework draws, translucent over an acrylic backdrop,
+                    with rounded corners (unless the meta says otherwise)
+                */
+                m_Meta.titleBarStyle = "nidium";
+            } else {
+                m_Meta.titleBarStyle = "system";
+            }
+            m_Meta.customTitleBar = strcmp(m_Meta.titleBarStyle, "system") != 0;
         } else if (MetaTagIs(child, "radius")) {
             /* <radius>10</radius> : the corners of the window are rounded */
             m_Meta.cornerRadius = atoi(std::string(child->value(), child->value_size()).c_str());
@@ -630,6 +644,15 @@ NML::nidium_xml_ret_t NML::loadMeta(rapidxml::xml_node<> &node)
             size_t len = std::min(child->value_size(), sizeof(m_Meta.backdrop) - 1);
             memcpy(m_Meta.backdrop, child->value(), len);
             m_Meta.backdrop[len] = '\0';
+        }
+    }
+
+    if (strcmp(m_Meta.titleBarStyle, "nidium") == 0) {
+        if (m_Meta.cornerRadius < 0) {
+            m_Meta.cornerRadius = 10;
+        }
+        if (!m_Meta.backdrop[0]) {
+            strcpy(m_Meta.backdrop, "acrylic");
         }
     }
 

@@ -96,6 +96,14 @@ public:
         return m_Meta.customTitleBar;
     }
     /* <radius>10</radius> : rounded corners of the window, -1 if not given */
+    /*
+        <titlebar> : "system" (the default), "custom" (the application draws
+        its title bar) or "nidium" (the framework adds its own, see preload.js)
+    */
+    const char *getMetaTitleBarStyle() const
+    {
+        return m_Meta.titleBarStyle;
+    }
     int getMetaCornerRadius() const
     {
         return m_Meta.cornerRadius;
@@ -160,6 +168,8 @@ private:
         bool loaded;
         bool resizable;
         bool customTitleBar;
+        /* "system", "custom" or "nidium" (<titlebar>) */
+        const char *titleBarStyle;
         int cornerRadius;
         char backdrop[16];
         struct

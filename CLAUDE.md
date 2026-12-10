@@ -490,6 +490,7 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   `e.layerX`/`e.layerY` are relative to it.
 - Typed text arrives in `window._ontextinput` (`e.val`), keys in the `keydown` event of `window` (`keyCode` 13, 8, 9, 27...).
 - The clipboard of the system: `document.setPasteBuffer(text)` and `document.getPasteBuffer()` (text only, SDL).
+- `<titlebar>nidium</titlebar>` in `<meta>`: the title bar of the framework (`preload.js` adds a translucent `<windowbar>` over the layout and moves it down by its height, unless the application has its own), with an acrylic backdrop and corners of 10 unless the meta gives others; `window.titleBarStyle` tells `"system"`, `"custom"` or `"nidium"`.
 - `<titlebar>custom</titlebar>` in `<meta>` (Windows only for now): the window has no frame nor title bar, the
   application draws its own, usually with the `<windowbar>` element (`framework/elements/windowbar.js`, styled by
   NSS: `height`, `backgroundColor`, `color`, `borderColor`, `buttons: "left"|"right"`, `buttonSize`, `textAlign`).
