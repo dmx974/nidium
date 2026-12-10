@@ -1,4 +1,2 @@
-# Copies of demos/starters made by sync-apps.ps1
-apps/
 # The database Inkwell creates (DB is relative to the folder of the shell)
 inkwell/

@@ -1,0 +1,160 @@
+<application>
+    <meta>
+        <title>Morph</title>
+        <viewport>1600x900</viewport>
+        <resizable>true</resizable>
+    </meta>
+    <assets>
+        <script src="shaders.js"></script>
+        <script src="morph.js"></script>
+    </assets>
+    <nss>
+        page: { flexDirection: "column", backgroundColor: "#0b0b10" },
+        bar: { flexDirection: "row", height: 64, alignItems: "center", paddingLeft: 24, paddingRight: 20, gap: 8, flexShrink: 0, backgroundColor: "#111118", borderColor: "#1f1f2a", borderBottomWidth: 1 },
+        brand: { color: "#fafafa", fontSize: 20, fontFamily: "Roboto Medium", height: 28, lineHeight: 28, width: 110 },
+        sep: { width: 1, height: 28, backgroundColor: "#2a2a35", marginLeft: 10, marginRight: 10 },
+        spacer: { flexGrow: 1, height: 10 },
+        stage: { flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        screen: { position: "relative", left: 0, top: 0, width: "100%", height: "100%", flexDirection: "row", padding: 32, gap: 28 },
+        hero: { width: 560, flexShrink: 0, radius: 24, backgroundColor: "#5b3df5", padding: 40, flexDirection: "column", gap: 14, overflow: false },
+        blob1: { position: "relative", left: 300, top: 360, width: 340, height: 340, radius: 170, backgroundColor: "#ff6a3d" },
+        blob2: { position: "relative", left: -80, top: 470, width: 260, height: 260, radius: 130, backgroundColor: "#19c3a6" },
+        blob3: { position: "relative", left: 380, top: -60, width: 200, height: 200, radius: 100, backgroundColor: "#ffd23f" },
+        heroTitle: { color: "#ffffff", fontSize: 52, fontFamily: "Roboto Medium", height: 128, lineHeight: 62, width: 480 },
+        heroText: { color: "#e9e5ff", fontSize: 18, height: 54, lineHeight: 26, width: 460 },
+        panel: { flexGrow: 1, flexDirection: "column", gap: 16, radius: 20, backgroundColor: "#14141c", borderColor: "#262633", borderWidth: 1, padding: 32 },
+        row: { flexDirection: "row", gap: 12, alignItems: "center" },
+        h: { color: "#fafafa", fontSize: 24, fontFamily: "Roboto Medium", height: 32, lineHeight: 32, width: 500 },
+        muted: { color: "#9a9aab", fontSize: 14, height: 20, lineHeight: 20, width: 500 },
+        label: { color: "#d4d4dc", fontSize: 14, height: 20, lineHeight: 20, width: 140 },
+        list: { width: 620, flexShrink: 0, flexDirection: "column", gap: 8 },
+        item: { flexDirection: "row", height: 76, alignItems: "center", gap: 14, paddingLeft: 16, paddingRight: 16, radius: 14, backgroundColor: "#15151d", borderColor: "#23232e", borderWidth: 1 },
+        itemText: { flexDirection: "column", flexGrow: 1, gap: 2 },
+        name: { color: "#fafafa", fontSize: 15, fontFamily: "Roboto Medium", height: 20, lineHeight: 20, width: 300 },
+        sub: { color: "#9a9aab", fontSize: 13, height: 18, lineHeight: 18, width: 380 },
+        cols: { flexDirection: "row", gap: 24, flexGrow: 1 },
+        group: { flexGrow: 1, flexBasis: 0, flexDirection: "column", gap: 18, radius: 20, backgroundColor: "#14141c", borderColor: "#262633", borderWidth: 1, padding: 28 },
+        setting: { flexDirection: "row", height: 40, alignItems: "center", gap: 12 },
+        swatch: { width: 44, height: 44, radius: 12 },
+        carousel: { position: "relative", left: 0, top: 0, width: "100%", height: "100%" }
+    </nss>
+    <layout>
+        <view class="page">
+            <section class="bar">
+                <span class="brand">Morph</span>
+                <ui-button id="nav-form" size="sm" variant="secondary" icon="ion-person-add">Sign up</ui-button>
+                <ui-button id="nav-inbox" size="sm" variant="ghost" icon="ion-email">Inbox</ui-button>
+                <ui-button id="nav-settings" size="sm" variant="ghost" icon="ion-gear-a">Settings</ui-button>
+                <ui-button id="nav-apps" size="sm" variant="ghost" icon="ion-grid">Apps</ui-button>
+                <section class="sep"></section>
+                <ui-button id="fx-auto" size="sm" variant="outline">Auto</ui-button>
+                <ui-button id="fx-dissolve" size="sm" variant="ghost">Dissolve</ui-button>
+                <ui-button id="fx-ripple" size="sm" variant="ghost">Ripple</ui-button>
+                <ui-button id="fx-glitch" size="sm" variant="ghost">Pixel sort</ui-button>
+                <ui-button id="fx-curl" size="sm" variant="ghost">Page curl</ui-button>
+                <section class="spacer"></section>
+                <ui-text id="stats" variant="muted" style="width: 230">idle</ui-text>
+                <ui-switch id="lens">Lens</ui-switch>
+            </section>
+            <section id="stage" class="stage">
+
+                <!-- Sign up -->
+                <section id="screen-form" class="screen">
+                    <section id="hero" class="hero">
+                        <section class="blob1"></section>
+                        <section class="blob2"></section>
+                        <section class="blob3"></section>
+                        <ui-badge variant="secondary">Live UI, GPU transitions</ui-badge>
+                        <span class="heroTitle">Every pixel is still a button.</span>
+                        <span class="heroText">These screens are real components. The transitions run shaders over them while the next screen already answers the mouse.</span>
+                    </section>
+                    <section class="panel">
+                        <span class="h">Create your account</span>
+                        <span class="muted">Fill the form while the screen dissolves: it already works.</span>
+                        <ui-input id="f-name" placeholder="Full name" icon="ion-person"></ui-input>
+                        <ui-input id="f-email" placeholder="Email" icon="ion-email"></ui-input>
+                        <ui-input id="f-pass" placeholder="Password" type="password" icon="ion-locked"></ui-input>
+                        <section class="row">
+                            <span class="label">Plan</span>
+                            <ui-radio-group id="f-plan" value="pro">
+                                <ui-radio value="free" label="Free"></ui-radio>
+                                <ui-radio value="pro" label="Pro"></ui-radio>
+                                <ui-radio value="team" label="Team"></ui-radio>
+                            </ui-radio-group>
+                        </section>
+                        <section class="row">
+                            <span class="label">Monthly budget</span>
+                            <ui-slider id="f-budget" value="40" track-width="300"></ui-slider>
+                        </section>
+                        <ui-checkbox id="f-terms">I accept the terms and the shaders</ui-checkbox>
+                        <section class="row">
+                            <ui-button id="f-submit" icon="ion-checkmark">Create account</ui-button>
+                            <ui-button variant="outline">Cancel</ui-button>
+                        </section>
+                    </section>
+                </section>
+
+                <!-- Inbox -->
+                <section id="screen-inbox" class="screen">
+                    <section id="inbox-list" class="list"></section>
+                    <section class="panel">
+                        <section class="row">
+                            <ui-avatar name="Ada Lovelace" size="48" status="online"></ui-avatar>
+                            <section class="itemText">
+                                <span class="name">Ada Lovelace</span>
+                                <span class="sub">Notes on the analytical engine</span>
+                            </section>
+                        </section>
+                        <ui-separator></ui-separator>
+                        <span class="h">The engine weaves algebraic patterns</span>
+                        <span id="inbox-body" class="muted" style="height: 120, lineHeight: 24">Just as the Jacquard loom weaves flowers and leaves. Pick a message on the left: the list is live during the ripple.</span>
+                        <section class="row">
+                            <ui-button icon="ion-reply">Reply</ui-button>
+                            <ui-button variant="secondary" icon="ion-forward">Forward</ui-button>
+                            <ui-button variant="ghost" icon="ion-trash-a">Delete</ui-button>
+                        </section>
+                        <ui-progress value="64"></ui-progress>
+                    </section>
+                </section>
+
+                <!-- Settings -->
+                <section id="screen-settings" class="screen">
+                    <section class="cols">
+                        <section class="group">
+                            <span class="h">Display</span>
+                            <section class="setting"><ui-switch id="s-dark" checked="true">Dark mode</ui-switch></section>
+                            <section class="setting"><ui-switch checked="true">High refresh rate</ui-switch></section>
+                            <section class="setting"><ui-switch>Reduce motion</ui-switch></section>
+                            <section class="setting"><span class="label">Brightness</span><ui-slider value="70" track-width="260"></ui-slider></section>
+                            <section class="setting"><span class="label">Contrast</span><ui-slider value="50" track-width="260"></ui-slider></section>
+                            <span class="muted">Accent</span>
+                            <section class="row">
+                                <section class="swatch" style="backgroundColor: '#5b3df5'"></section>
+                                <section class="swatch" style="backgroundColor: '#ff6a3d'"></section>
+                                <section class="swatch" style="backgroundColor: '#19c3a6'"></section>
+                                <section class="swatch" style="backgroundColor: '#ffd23f'"></section>
+                                <section class="swatch" style="backgroundColor: '#ef4f8f'"></section>
+                            </section>
+                        </section>
+                        <section class="group">
+                            <span class="h">Notifications</span>
+                            <section class="setting"><ui-switch checked="true">Messages</ui-switch></section>
+                            <section class="setting"><ui-switch>Mentions only</ui-switch></section>
+                            <section class="setting"><ui-switch checked="true">Sounds</ui-switch></section>
+                            <section class="setting"><span class="label">Volume</span><ui-slider value="35" track-width="260"></ui-slider></section>
+                            <ui-separator label="privacy"></ui-separator>
+                            <ui-checkbox checked="true">Share usage data</ui-checkbox>
+                            <ui-checkbox>Show my status</ui-checkbox>
+                            <section class="row"><ui-button variant="destructive" icon="ion-trash-a">Delete account</ui-button></section>
+                        </section>
+                    </section>
+                </section>
+
+                <!-- Apps: a carousel of live cards -->
+                <section id="screen-apps" class="screen">
+                    <section id="carousel" class="carousel"></section>
+                </section>
+            </section>
+        </view>
+    </layout>
+</application>

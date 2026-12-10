@@ -19,9 +19,9 @@
 
 const AppHost = (() => {
     const VM = require("VM");
-    // File is confined to the folder of the shell (demos/showcase/desktop): it reads the copies of the starters
-    // made by sync-apps.ps1, in apps/
-    const STARTERS = "apps/";
+    // The starters are read where they are: <access>../../starters</access> in the meta of index.nml lets the
+    // shell use this folder (File is otherwise confined to the folder of the shell)
+    const STARTERS = "../../starters/";
     const PARAMS = ["window", "document", "setTimeout", "setInterval", "clearTimeout", "clearInterval",
         "requestAnimationFrame", "cancelAnimationFrame", "__nidiumOSBuild"];
 
@@ -173,16 +173,7 @@ const AppHost = (() => {
 
             const build = () => {
                 // NSS first: the classes of the layout read it when they are created
-                // Components that build their children themselves (ui-scroll-area) call NML.CreateTree() with
-                // `this.shadowRoot`, undefined for an element that isn't a host: the children would go to the
-                // ShadowRoot of the document and miss the NSS of the app. Meanwhile, that means this app.
-                const createTree = NML.CreateTree;
-                NML.CreateTree = (nml, parent, root) => createTree(nml, parent, root || shadow);
-                try {
-                    NML.CreateTree(nss.concat(layout), host, shadow);
-                } finally {
-                    NML.CreateTree = createTree;
-                }
+                NML.CreateTree(nss.concat(layout), host, shadow);
                 // A <view> fills the window (absolute): here it fills the body of its window
                 for (const c of host.getChildren()) {
                     if (c.tagName == "view") Object.assign(c.style, { position: "relative", left: 0, top: 0, right: undefined, bottom: undefined, width: "100%", height: "100%" });

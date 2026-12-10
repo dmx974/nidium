@@ -4,6 +4,7 @@
         <viewport>1600x900</viewport>
         <identifier>com.nidium.showcase.desktop</identifier>
         <resizable>true</resizable>
+        <access>../../starters</access>
     </meta>
     <assets>
         <script src="shell.js"></script>

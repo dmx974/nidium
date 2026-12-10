@@ -50,11 +50,10 @@ change to the engine:
   resize of the body, and keys only go to the app of the front window;
 - closing the window unloads the app: its timeouts, intervals, frame callbacks and window listeners are removed.
 
-nidium confines `File` to the folder of the application that runs, so the shell can't read `demos/starters`:
-run `sync-apps.ps1` once, it copies them into `apps/` (ignored by git).
+nidium confines `File` to the folder of the application that runs: `<access>../../starters</access>` in the
+`<meta>` of `index.nml` lets the shell read the starters where they are.
 
 ```
-powershell -File sync-apps.ps1
 .\nidium.exe ..\demos\showcase\desktop\index.nml --apps=relay,skyline,pulse   # side by side (--close closes the first)
 ```
 
