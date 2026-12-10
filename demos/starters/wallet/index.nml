@@ -1,0 +1,153 @@
+<application>
+    <meta>
+        <title>Vault</title>
+        <viewport>430x900</viewport>
+    </meta>
+    <assets>
+        <script src="vault.js"></script>
+    </assets>
+    <nss>
+        app: { flexDirection: "column" },
+        screen: { flexDirection: "column", flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        top: { flexDirection: "row", height: 64, alignItems: "center", paddingLeft: 20, paddingRight: 16, flexShrink: 0 },
+        hello: { fontSize: 20, fontFamily: "Roboto Medium", height: 28, lineHeight: 28, width: 240 },
+        spacer: { flexGrow: 1, flexShrink: 1, flexBasis: 0, height: 10 },
+        bal: { flexDirection: "column", paddingLeft: 24, flexShrink: 0, height: 96 },
+        small: { fontSize: 13, height: 20, lineHeight: 20, width: 380 },
+        big: { fontSize: 40, fontFamily: "Roboto Medium", height: 52, lineHeight: 52, width: 380 },
+        actions: { flexDirection: "row", gap: 10, height: 56, alignItems: "center", paddingLeft: 24, flexShrink: 0 },
+        secH: { fontSize: 15, fontFamily: "Roboto Medium", height: 24, lineHeight: 24, width: 380 },
+        chartBox: { flexDirection: "column", paddingLeft: 24, paddingRight: 24, paddingTop: 8, flexShrink: 0 },
+        actHead: { fontSize: 26, fontFamily: "Roboto Medium", height: 36, lineHeight: 36, width: 300 },
+        tabs: { flexDirection: "row", height: 64, alignItems: "center", justifyContent: "space-evenly", flexShrink: 0 },
+        wrap: { flexDirection: "column", flexGrow: 1, flexShrink: 1, flexBasis: 0 }
+    </nss>
+    <layout>
+        <view id="root" class="app">
+            <section id="home" class="screen">
+                <section class="top">
+                    <span id="hello" class="hello">Hi, Sam</span>
+                    <section class="spacer"></section>
+                    <ui-toggle id="theme" icon="ion-ios-sunny">Light</ui-toggle>
+                </section>
+                <section class="bal">
+                    <span id="blabel" class="small">Everyday balance</span>
+                    <span id="bal" class="big">$0.00</span>
+                </section>
+                <ui-vault-deck id="deck"></ui-vault-deck>
+                <section class="actions">
+                    <ui-button id="send" icon="ion-ios-paperplane">Send</ui-button>
+                    <ui-button id="request" variant="outline" icon="ion-arrow-down-a">Request</ui-button>
+                    <ui-button id="topup" variant="outline" icon="ion-plus-round">Top up</ui-button>
+                </section>
+                <section class="chartBox">
+                    <span id="chtitle" class="secH">Spending per week</span>
+                    <ui-chart id="chart" type="bar" chartHeight="190"></ui-chart>
+                </section>
+            </section>
+            <section id="act" class="screen" style="display: 'none'">
+                <section class="top">
+                    <span id="acthead" class="actHead">Activity</span>
+                </section>
+                <section class="wrap">
+                    <ui-virtual-list id="list" class="wrap" row-height="56"></ui-virtual-list>
+                    <ui-vault-sticky id="sticky"></ui-vault-sticky>
+                </section>
+            </section>
+            <section id="tabs" class="tabs">
+                <ui-button id="thome" variant="ghost" icon="ion-home">Home</ui-button>
+                <ui-button id="tact" variant="ghost" icon="ion-android-list">Activity</ui-button>
+            </section>
+            <ui-vault-send id="sendflow"></ui-vault-send>
+        </view>
+    </layout>
+    <script>
+        const byId = (id) => document.getElementById(id);
+        const V = window.Vault;
+        const deck = byId("deck"), list = byId("list"), sticky = byId("sticky"), flow = byId("sendflow");
+        let cardIdx = 0, shown = V.CARDS[0].balance, tab = "home";
+
+        deck.setCards(V.CARDS);
+
+        /* ---- theme */
+        function applyTheme(name) {
+            UI.setTheme(name);
+            const t = UI.theme;
+            byId("root").style.backgroundColor = t.background;
+            for (const id of ["hello", "bal", "chtitle", "acthead"]) byId(id).style.color = t.foreground;
+            byId("blabel").style.color = t.mutedForeground;
+            byId("tabs").style.backgroundColor = name == "dark" ? "#0c0c0e" : "#f4f4f5";
+            list.rebind();
+            list.requestPaint();
+            flow.requestPaint();
+            syncSticky();
+        }
+        byId("theme").on("input", (e) => { applyTheme(e.active ? "light" : "dark"); byId("theme").label = e.active ? "Dark" : "Light"; });
+
+        /* ---- balance count-up and chart */
+        const fmt = (v) => "$" + v.toFixed(2).replace(/\B(?=(\d{3})+(?!\d)\.)/g, ",");
+        let countTimer = null;
+        function countTo(target, ms) {
+            const from = shown, t0 = Date.now();
+            countTimer = t0;
+            const step = () => {
+                if (countTimer !== t0) return;
+                const k = Math.min(1, (Date.now() - t0) / ms), e = 1 - Math.pow(1 - k, 3);
+                shown = from + (target - from) * e;
+                byId("bal").textContent = fmt(shown);
+                if (k < 1) requestAnimationFrame(step);
+            };
+            requestAnimationFrame(step);
+        }
+        const LABELS = ["Oct 19", "Oct 26", "Nov 2", "Nov 9", "Nov 16", "Nov 23", "Nov 30", "Dec 7"];
+        function showCard(i) {
+            const c = V.CARDS[i];
+            byId("blabel").textContent = c.name + " balance";
+            countTo(c.balance, 900);
+            byId("chart").labels = LABELS;
+            byId("chart").data = [{ name: "Spent", values: c.spend }];
+        }
+        deck.on("cardchange", (e) => { cardIdx = e.index; showCard(cardIdx); });
+
+        /* ---- activity list with sticky day headers */
+        V.bindList(list);
+        list.count = V.rows.length;
+        function syncSticky() {
+            const rh = 56, pos = Math.min(list.scroller.pos, list.scroller.max);
+            const i = Math.max(0, Math.min(V.rows.length - 1, Math.floor(pos / rh)));
+            const frac = pos / rh - i;
+            const h = V.dayOf[i];
+            const nextIsHeader = V.rows[i + 1] && V.rows[i + 1].header;
+            if (sticky.row !== V.rows[h]) { sticky.row = V.rows[h]; sticky.requestPaint(); }
+            sticky.style.top = nextIsHeader ? -Math.round(frac * rh) : 0;
+            sticky.style.display = pos < 1 && V.rows[0].header ? "flex" : "flex";
+        }
+        const baseLayout = list.layoutRows.bind(list);
+        list.layoutRows = () => { baseLayout(); syncSticky(); };
+
+        function setTab(name) {
+            tab = name;
+            byId("home").style.display = name == "home" ? "flex" : "none";
+            byId("act").style.display = name == "act" ? "flex" : "none";
+            if (name == "act") setTimeout(() => { list.layoutRows(); }, 40);
+        }
+        byId("thome").on("press", () => setTab("home"));
+        byId("tact").on("press", () => setTab("act"));
+
+        /* ---- send money */
+        byId("send").on("press", () => flow.open(V.CARDS[cardIdx]));
+        flow.on("done", (e) => {
+            e.card.balance -= e.amount;
+            V.txs.unshift({ id: V.txs.length, name: e.to.name, cat: "transfer", amount: -e.amount, time: Date.now() });
+            V.rebuild();
+            list.count = V.rows.length;
+            list.rebind();
+            showCard(cardIdx);
+        });
+        byId("request").on("press", () => UI.toast("Request link copied", { variant: "success" }));
+        byId("topup").on("press", () => UI.toast("Top up is not part of this demo", {}));
+
+        setTimeout(() => { showCard(0); syncSticky(); applyTheme("dark"); }, 80);
+        window.vaultState = () => ({ cardIdx, tab });
+    </script>
+</application>

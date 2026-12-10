@@ -27,6 +27,9 @@ Frontend examples (a window, run from the root of the sources with `bin\nidium.e
 - [hello-db.nml](hello-db.nml): a counter saved in a database (`DB`): it keeps its value across runs.
   `bin\nidium.exe demos\hello\hello-db.nml`
 
+- [hello-clipboard.nml](hello-clipboard.nml): a text and a button that copies it with `document.setPasteBuffer()`.
+  `bin\nidium.exe demos\hello\hello-clipboard.nml`
+
 Server examples (no window, run with `bin\nidium-server.exe`):
 
 - [hello-server.js](hello-server.js): an HTTP server on `http://127.0.0.1:8080` that answers "hello".
@@ -38,3 +41,5 @@ Server examples (no window, run with `bin\nidium-server.exe`):
   `bin\nidium-server.exe demos\hello\hello-http.js`
 - [hello-ws.js](hello-ws.js): a WebSocket server and client in one script, echoing a message on `ws://127.0.0.1:8090/`.
   `bin\nidium-server.exe demos\hello\hello-ws.js`
+- [hello-thread.js](hello-thread.js) is server-side: it counts primes in a `Thread` (progress messages, result in `oncomplete`) while the main thread keeps a timer running.
+  `bin\nidium-server.exe demos\hello\hello-thread.js` (it keeps running after the result: stop it with Ctrl+C).

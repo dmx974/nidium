@@ -1,0 +1,232 @@
+<application>
+    <meta>
+        <title>Stride</title>
+        <viewport>1100x780</viewport>
+        <resizable>true</resizable>
+    </meta>
+    <assets>
+        <script src="data.js"></script>
+        <script src="components.js"></script>
+    </assets>
+    <nss>
+        page: { flexDirection: "column" },
+        top: { height: 60, flexShrink: 0, flexDirection: "row", alignItems: "center", paddingLeft: 28, paddingRight: 28, columnGap: 10 },
+        grow: { flexGrow: 1 },
+        w120: { width: 120 },
+        w70: { width: 70 },
+        screen: { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "column" },
+        scroller: { flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        tbody: { width: "100%", flexDirection: "column", padding: 28, rowGap: 20 },
+        row: { flexDirection: "row", columnGap: 20, width: "100%" },
+        col: { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "column", rowGap: 20 },
+        stats: { flexDirection: "row", columnGap: 16 },
+        rcard: { width: 440, height: 300, flexShrink: 0, flexDirection: "row", alignItems: "center", paddingLeft: 20, columnGap: 14 },
+        legend: { flexDirection: "column", rowGap: 14, width: 90 },
+        ccard: { flexDirection: "column", padding: 18, rowGap: 6, height: 196 },
+        lcard: { flexDirection: "column", padding: 18, rowGap: 4 },
+        wbody: { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "row", padding: 28, columnGap: 20 },
+        wleft: { width: 440, flexShrink: 0, flexDirection: "column", rowGap: 16 },
+        wcard: { flexDirection: "column", alignItems: "center", padding: 18, rowGap: 4, height: 392 },
+        wright: { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "column", padding: 18, rowGap: 8 },
+        btns: { flexDirection: "row", columnGap: 10 },
+        full: { width: "100%" },
+        hrow: { flexDirection: "row", alignItems: "center", columnGap: 10, height: 140 }
+    </nss>
+    <layout>
+        <view class="page" id="page">
+            <section class="top">
+                <ui-icon name="ion-ios-pulse" size="26" color="#ff2d55"></ui-icon>
+                <ui-text variant="h3" class="w120">Stride</ui-text>
+                <ui-button id="navToday" variant="secondary" icon="ion-stats-bars">Today</ui-button>
+                <ui-button id="navWork" variant="ghost" icon="ion-ios-stopwatch">Workout</ui-button>
+                <section class="grow"></section>
+                <ui-text variant="small" class="w70">Dark mode</ui-text>
+                <ui-switch id="dark" checked="true"></ui-switch>
+            </section>
+            <ui-separator></ui-separator>
+
+            <section id="today" class="screen">
+                <ui-scroll-area class="scroller">
+                    <section class="tbody">
+                        <section class="row">
+                            <ui-card id="rcard" class="rcard">
+                                <ui-stride-rings id="rings"></ui-stride-rings>
+                                <section id="legend" class="legend"></section>
+                            </ui-card>
+                            <section class="col">
+                                <section id="stats" class="stats"></section>
+                                <ui-card class="ccard">
+                                    <ui-text variant="small">Heart rate this week (bpm)</ui-text>
+                                    <ui-chart id="week" type="line" chart-height="120"></ui-chart>
+                                </ui-card>
+                            </section>
+                        </section>
+                        <ui-card class="lcard">
+                            <ui-text variant="h3">Workouts</ui-text>
+                            <section id="rows" class="full"></section>
+                        </ui-card>
+                    </section>
+                </ui-scroll-area>
+            </section>
+
+            <section id="work" class="screen">
+                <section class="wbody">
+                    <section class="wleft">
+                        <ui-card class="wcard">
+                            <ui-text id="wname" variant="h3">Morning run</ui-text>
+                            <section class="hrow">
+                                <ui-stride-heart id="heart"></ui-stride-heart>
+                                <ui-text id="bpm" variant="h2">72 bpm</ui-text>
+                            </section>
+                            <ui-stride-clock id="clock"></ui-stride-clock>
+                            <section class="btns">
+                                <ui-button id="start" icon="ion-ios-play">Start</ui-button>
+                                <ui-button id="lap" variant="secondary" icon="ion-ios-flag">Lap</ui-button>
+                                <ui-button id="reset" variant="outline" icon="ion-refresh">Reset</ui-button>
+                            </section>
+                        </ui-card>
+                        <ui-stride-live id="live"></ui-stride-live>
+                    </section>
+                    <ui-card class="wright">
+                        <ui-text variant="h3">Laps</ui-text>
+                        <ui-text id="nolaps" variant="muted">Press Start, then Lap at each turn.</ui-text>
+                        <ui-scroll-area id="laps" class="scroller"></ui-scroll-area>
+                    </ui-card>
+                </section>
+            </section>
+        </view>
+    </layout>
+    <script>
+        UI.bind(document.getElementById("page"), { backgroundColor: "background" });
+        const $ = (id) => document.getElementById(id);
+        const clear = (el) => { for (const c of el.getChildren().slice()) c.removeFromParent(); };
+
+        window.on("ready", () => {
+            /* Sizes of the components (only the first class of an element is read) */
+            const size = (id, w, h) => { const e = $(id); e.style.width = w; e.style.height = h; return e; };
+            Object.assign($("rcard").style, { flexDirection: "row", alignItems: "center", paddingLeft: 24, columnGap: 18 });
+            size("rings", 260, 260);
+            $("wname").style.width = 380; $("bpm").style.width = 150;
+            Object.assign($("heart").getParent().style, { width: 330 });
+            Object.assign($("clock").getParent().style, { alignItems: "center" });
+            size("heart", 150, 140);
+            size("clock", 380, 100);
+            size("live", 440, 160);
+            $("laps").style.flexGrow = 1;
+
+            /* Today: rings, legend, stats, week, workouts */
+            $("rings").rings = RING_DEFS;
+            for (const r of RING_DEFS) {
+                const l = UI.create("stack", { direction: "column", gap: 2 }); l.style.width = 90; l.style.height = 76;
+                const a = UI.create("text", { variant: "small" }, r.label);
+                a.style.width = 90;
+                const b = UI.create("text", { variant: "h3" }, r.value + "/" + r.goal);
+                b.style.width = 90;
+                const c = UI.create("text", { variant: "muted" }, r.unit);
+                c.style.width = 90;
+                l.add(a); l.add(b); l.add(c);
+                $("legend").add(l);
+            }
+            [["Steps", "9,482", "+8%"], ["Distance", "7.2 km", "+3%"], ["Resting HR", "58 bpm", "-2%"]].forEach(([label, value, delta]) => {
+                const s = UI.create("stat", { label, value, delta });
+                s.style.width = 176;
+                $("stats").add(s);
+            });
+            const week = $("week");
+            week.style.width = 540;
+            week.labels = WEEK.map((w) => w.day);
+            week.data = [{ name: "Average", values: WEEK.map((w) => w.avg), color: "#ff2d55" }, { name: "Max", values: WEEK.map((w) => w.max), color: "#f59e0b" }];
+            WEEK.forEach((w, i) => {
+                const row = UI.create("stride-row", {});
+                row.item = w;
+                row.style.width = "100%";
+                row.style.height = 60;
+                row.on("pick", () => openWorkout(i));
+                $("rows").add(row);
+            });
+
+            /* Screens */
+            function show(name) {
+                store.screen = name;
+                $("today").style.display = name == "today" ? "flex" : "none";
+                $("work").style.display = name == "work" ? "flex" : "none";
+                $("navToday").variant = name == "today" ? "secondary" : "ghost";
+                $("navWork").variant = name == "work" ? "secondary" : "ghost";
+                if (name == "today") $("rings").restart();
+            }
+            window.showScreen = show;
+            $("navToday").on("press", () => show("today"));
+            $("navWork").on("press", () => show("work"));
+            $("dark").on("input", (e) => { UI.setTheme(e.checked ? "dark" : "light"); });
+
+            /* The workout: timer, laps, simulated heart rate */
+            let running = false, elapsed = 0, last = Date.now(), lapStart = 0, laps = [], bpm = 74, sinceSample = 0;
+            const samples = [];
+            $("live").samples = samples;
+            function drawLaps() {
+                const lapsEl = $("laps").viewport;
+                clear(lapsEl);
+                $("nolaps").style.display = laps.length ? "none" : "flex";
+                const splits = laps.map((l) => l.split), best = Math.min(...splits), worst = Math.max(...splits);
+                laps.slice().reverse().forEach((l) => {
+                    l.best = laps.length > 1 && l.split == best;
+                    l.worst = laps.length > 1 && l.split == worst;
+                    const r = UI.create("stride-lap", {});
+                    r.lap = l;
+                    r.style.width = "100%";
+                    r.style.height = 40;
+                    lapsEl.add(r);
+                });
+            }
+            function openWorkout(i) {
+                store.workout = i;
+                $("wname").content = WEEK[i].name + " - " + WEEK[i].day;
+                reset();
+                show("work");
+            }
+            function reset() {
+                running = false; elapsed = 0; lapStart = 0; laps = [];
+                $("start").label = "Start";
+                $("start").icon = "ion-ios-play";
+                $("clock").ms = 0; $("clock").requestPaint();
+                drawLaps();
+            }
+            $("start").on("press", () => {
+                running = !running;
+                last = Date.now();
+                $("start").label = running ? "Pause" : "Start";
+                $("start").icon = running ? "ion-ios-pause" : "ion-ios-play";
+            });
+            $("lap").on("press", () => {
+                if (!running && !elapsed) return;
+                laps.push({ n: laps.length + 1, split: elapsed - lapStart, total: elapsed });
+                lapStart = elapsed;
+                drawLaps();
+            });
+            $("reset").on("press", reset);
+            window.workout = { start: () => $("start").emit("press", {}), lap: () => $("lap").emit("press", {}), open: openWorkout };
+
+            setInterval(() => {
+                const now = Date.now(), dt = now - last;
+                last = now;
+                if (running) elapsed += dt;
+                if (store.screen != "work") return;
+                if (running) { $("clock").ms = elapsed; $("clock").requestPaint(); }
+                sinceSample += dt;
+                if (sinceSample >= 1000) {
+                    sinceSample = 0;
+                    const target = running ? 128 + 26 * (0.5 + 0.5 * Math.sin(elapsed / 12000)) + Math.random() * 8 : 72 + Math.random() * 3;
+                    bpm += (target - bpm) * 0.35;
+                    samples.push(Math.round(bpm));
+                    if (samples.length > 60) samples.shift();
+                    $("heart").bpm = Math.round(bpm);
+                    $("bpm").content = Math.round(bpm) + " bpm";
+                    $("live").requestPaint();
+                }
+            }, 100);
+            for (let i = 0; i < 20; i++) samples.push(72);
+
+            show("today");
+        });
+    </script>
+</application>

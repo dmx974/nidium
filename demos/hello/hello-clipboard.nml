@@ -1,0 +1,29 @@
+<!-- hello-clipboard.nml: a text and a button that copies it to the system clipboard. -->
+<application>
+    <meta><title>Hello clipboard</title><viewport>380x180</viewport></meta>
+    <nss>
+        page: { flexDirection: "column", justifyContent: "center", alignItems: "center", gap: 12, backgroundColor: "#ffffff" },
+        line: { width: 340, height: 22, lineHeight: 22, fontSize: 14, color: "#111111" }
+    </nss>
+    <layout>
+        <view class="page">
+            <span id="text" class="line">Nidium says hello.</span>
+            <ui-button id="copy">Copy text</ui-button>
+            <span id="status" class="line"></span>
+        </view>
+    </layout>
+    <script>
+        // Kept in a variable: the textContent of a span can't be read back
+        const text = "Nidium says hello.";
+        const status = document.getElementById("status");
+        // document.setPasteBuffer() puts the text on the system clipboard (not available everywhere)
+        document.getElementById("copy").on("press", () => {
+            if (document.setPasteBuffer) {
+                document.setPasteBuffer(text);
+                status.textContent = "Copied: " + text;
+            } else {
+                status.textContent = "Clipboard not available";
+            }
+        });
+    </script>
+</application>

@@ -23,7 +23,7 @@
         // statSync: the size in bytes and the modification time
         const st = File.statSync(path);
         document.getElementById("read").textContent = "Read back: " + content;
-        // mtime is in milliseconds, from an origin that depends on the system (not the Unix epoch on Windows)
-        document.getElementById("stat").textContent = "Size: " + st.size + " bytes, mtime: " + st.mtime + " ms";
+        // mtime is in milliseconds since 1970: a Date shows when the file was written
+        document.getElementById("stat").textContent = "Size: " + st.size + " bytes, mtime: " + new Date(st.mtime).toLocaleString();
     </script>
 </application>
