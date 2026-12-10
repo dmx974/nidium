@@ -37,43 +37,99 @@ vec3 pageRot(vec3 p, float side) { float a = u_page * side, c = cos(a), s = sin(
 `;
     const LIGHT = `
 uniform vec3 u_eye, u_sunDir, u_sunCol, u_skyCol, u_bounceCol, u_fogCol;
-uniform float u_night, u_fogK;
+uniform float u_night, u_fogK, u_shadowTexel;
 uniform mat4 u_shadowVp;
 uniform highp sampler2DShadow u_shadow;
-uniform sampler2D u_height;
+uniform highp sampler2D u_shadowZ;
+uniform sampler2D u_height, u_paper;
 float hash21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+/* The shadow of the sun, soft: sharp where a thing touches what it shades, wider the further its shadow
+   falls. 8 looks at the map for how far the things that hide the sun are, then 16 around the point, in a
+   circle of that size. The depth compared is the one of the surface itself at each of these places (its
+   slope in the map), or a slanted one would shade itself. */
 float shadowAt(vec3 wp, vec3 n) {
-    vec4 sp = u_shadowVp * vec4(wp + n * 0.22 + u_sunDir * 0.08, 1.0);
+    vec3 nl = dot(n, u_sunDir) < 0.0 ? -n : n;
+    vec4 sp = u_shadowVp * vec4(wp + nl * (0.05 + u_shadowTexel * 1.6), 1.0);
     vec3 c = sp.xyz * 0.5 + 0.5;
     if (c.x < 0.0 || c.x > 1.0 || c.y < 0.0 || c.y > 1.0 || c.z > 1.0) return 1.0;
+    vec3 dx = dFdx(c), dy = dFdy(c);
+    float det = dx.x * dy.y - dx.y * dy.x;
+    vec2 slope = abs(det) > 1e-14 ? clamp(vec2(dy.y * dx.z - dx.y * dy.z, dx.x * dy.z - dy.x * dx.z) / det, -6.0, 6.0) : vec2(0.0);
+    float rot = ign(gl_FragCoord.xy) * 6.2832;
+    float reach = clamp(2.4 / u_shadowTexel, 2.0, 44.0) / ${SHADOW}.0;
+    float gap = 0.0, hid = 0.0;
+    for (int i = 0; i < 8; i++) {
+        float a = float(i) * 2.39996 + rot;
+        vec2 o = vec2(cos(a), sin(a)) * sqrt((float(i) + 0.5) / 8.0) * reach;
+        float z = texture(u_shadowZ, c.xy + o).r, ref = c.z + dot(slope, o) - 0.00016;
+        if (z < ref) { gap += ref - z; hid += 1.0; }
+    }
+    if (hid < 0.5) return 1.0;
+    // (the map covers 1400 units of depth)
+    float wide = clamp(gap / hid * 1400.0 * 0.05, u_shadowTexel * 1.3, 2.4) / u_shadowTexel / ${SHADOW}.0;
     float s = 0.0;
-    for (int i = 0; i < 9; i++) s += texture(u_shadow, vec3(c.xy + vec2(float(i % 3) - 1.0, float(i / 3) - 1.0) * (1.25 / ${SHADOW}.0), c.z - 0.00014));
-    return s / 9.0;
+    for (int i = 0; i < 16; i++) {
+        float a = float(i) * 2.39996 + rot;
+        vec2 o = vec2(cos(a), sin(a)) * sqrt((float(i) + 0.5) / 16.0) * wide;
+        s += texture(u_shadow, vec3(c.xy + o, c.z + dot(slope, o) - 0.00016));
+    }
+    return s / 16.0;
 }
 vec2 heightUv(vec2 xz) { return (xz + vec2(336.0, 232.0)) / vec2(672.0, 464.0); }
-// How much of the sky the city around hides: 16 looks at the map of its heights
+/* How much of the sky the city around hides: 24 looks at the map of its heights, close (where a piece touches
+   the page), across the street and further. A wall only looks at what is in front of it */
 float cityAO(vec3 bp, vec3 n) {
-    float occ = 0.0;
-    vec2 base = bp.xz + n.xz * 0.8;
-    float gone = 1.0 - foldAt(base.x);
+    float occ = 0.0, gone = 1.0 - foldAt(bp.x);
+    bool wall = abs(n.y) < 0.5;
+    vec2 f = wall ? normalize(n.xz) : vec2(1.0, 0.0), s = vec2(-f.y, f.x);
+    vec2 base = bp.xz + n.xz * 0.3;
     for (int i = 0; i < 8; i++) {
-        float a = float(i) * 0.7854 + 0.3;
-        vec2 d = vec2(cos(a), sin(a));
-        for (int j = 0; j < 2; j++) {
-            float r = j == 0 ? 2.2 : 6.5;
+        float a = wall ? (float(i) - 3.5) * 0.37 : float(i) * 0.7854 + 0.3;
+        vec2 d = f * cos(a) + s * sin(a);
+        for (int j = 0; j < 3; j++) {
+            float r = j == 0 ? 0.8 : j == 1 ? 2.4 : 6.5;
             vec4 hg = texture(u_height, heightUv(base + d * r));
             float h = hg.r * clamp((u_time - hg.g) / 0.9, 0.0, 1.0) * gone - bp.y;
-            occ += clamp(h / r, 0.0, 1.6) * (j == 0 ? 0.6 : 1.0);
+            occ += clamp(h / r, 0.0, 1.6) * (j == 0 ? 0.45 : j == 1 ? 0.6 : 1.0);
         }
     }
-    return 1.0 - clamp(occ * 0.05, 0.0, 0.72);
+    return 1.0 - clamp(occ * 0.05, 0.0, 0.76);
 }
-// Paper: it takes the light on one side, and lets some through from the other
-vec3 lit(vec3 albedo, vec3 n, float ao, float sh, float thin) {
+/* The paper, at a place of a sheet (in units of the book): how its surface leans (xy), its tone around 1 (z:
+   fibers, lighter or darker than the pulp), and how dense it is there, which shows against the light (w).
+   The sheet is read twice at two sizes, or its pattern would be seen to repeat on a large wall */
+vec4 paperAt(vec2 uv) {
+    vec4 a = texture(u_paper, uv / 4.6), b = texture(u_paper, uv.yx / 12.7 + 0.37);
+    return vec4((a.xy - 0.5) * 2.0 + (b.yx - 0.5) * 0.7, 1.0 + (a.z - 0.5) * 0.24 + (b.z - 0.5) * 0.16, 0.6 * a.w + 0.4 * b.w);
+}
+// A surface that leans by t along the two directions of uv
+vec3 bump(vec3 n, vec3 P, vec3 Q, vec2 uv, vec2 t) {
+    vec2 d1 = dFdx(uv), d2 = dFdy(uv);
+    vec3 a = cross(Q, n), b = cross(n, P);
+    vec3 T = a * d1.x + b * d2.x, B = a * d1.y + b * d2.y;
+    return normalize(n + (T * t.x + B * t.y) * inversesqrt(max(max(dot(T, T), dot(B, B)), 1e-20)));
+}
+/* A tint as it is printed: a screen of dots, each as big as the tint is strong. fw is the size of a pixel on
+   the sheet: when the dots are smaller than that, what they are worth together */
+float screen(vec2 uv, float cov, float fw) {
+    vec2 q = mat2(0.7071, -0.7071, 0.7071, 0.7071) * uv / 0.062;
+    float w = fw / 0.062, r = sqrt(cov / 3.14159);
+    // (the ink spreads a little in the paper: the dots are not all of the tint)
+    return mix(cov, mix(1.0 - smoothstep(r - w, r + w, length(fract(q) - 0.5)), cov, smoothstep(0.2, 0.5, w)), 0.6);
+}
+// A line of ink of half width w, d away; px is the size of a pixel there
+float inkLine(float d, float w, float px) { return (1.0 - smoothstep(w - px, w + px, abs(d))) * min(1.0, 2.0 * w / max(px, 1e-5)); }
+/* Paper in the light: it takes it on one side and lets some through from the other, warmer, where the fibers
+   are few (thin, and dense for how dense the sheet is there); the sky and the room all around, less in the
+   folds (ao); and the light the page sends back up when the sun is on it, on what is h over it */
+vec3 lit(vec3 albedo, vec3 n, float ao, float sh, float thin, float dense, float h) {
     float nl = dot(n, u_sunDir);
-    vec3 direct = u_sunCol * (max(nl, 0.0) * sh + thin * max(-nl, 0.0) * 0.26 * mix(sh, 1.0, 0.5));
+    vec3 direct = u_sunCol * max(nl, 0.0) * sh;
+    vec3 through = u_sunCol * vec3(1.0, 0.84, 0.62) * max(-nl, 0.0) * thin * (1.45 - 0.9 * dense) * mix(sh, 1.0, 0.2);
     vec3 amb = mix(u_bounceCol, u_skyCol, n.y * 0.5 + 0.5) * ao;
-    return albedo * (direct + amb);
+    amb += u_sunCol * vec3(0.88, 0.79, 0.66) * max(u_sunDir.y, 0.0) * 0.17 * (0.5 - 0.5 * n.y) * exp(-max(h, 0.0) / 18.0) * (0.3 + 0.7 * ao);
+    return albedo * (direct + through + amb);
 }
 vec3 fogged(vec3 col, vec3 wp) { return mix(col, u_fogCol, 1.0 - exp(-length(wp - u_eye) * u_fogK)); }
 `;
@@ -85,12 +141,19 @@ layout(location=2) in vec4 a_uvm;
 layout(location=3) in vec4 i_a;
 layout(location=4) in vec4 i_b;
 layout(location=5) in vec4 i_c;
+layout(location=6) in vec4 a_cut;
+layout(location=7) in vec4 a_fold;
 uniform mat4 u_vp;
 ${BOOK}
+// (the same place whatever the program that draws it: the scene is drawn after its depth)
+invariant gl_Position;
 out vec3 v_wp;
 out vec3 v_bp;
 out vec3 v_n;
 out vec2 v_uv;
+out vec2 v_tuv;
+out vec4 v_cut;
+out vec4 v_fold;
 flat out vec4 v_face;
 flat out vec4 v_misc;
 void main() {
@@ -116,6 +179,11 @@ void main() {
     v_n = pageRot(nb, side);
     // Along the wall and up it; then what the whole face shares (not interpolated: a hash of it would be noise)
     v_uv = vec2(a_uvm.x * along, local.y);
+    // Where the point is on its sheet of paper: each piece cut from another place of it
+    vec3 an = abs(ln);
+    v_tuv = (an.y > 0.7 ? local.xz : an.x > an.z ? local.zy : local.xy) + vec2(i_a.w * 37.1, i_a.w * 91.7);
+    v_cut = a_cut;
+    v_fold = a_fold;
     v_face = vec4(a_uvm.y * along, sc.y, floor(ln.x * 2.0 + 0.5) + floor(ln.z * 2.0 + 0.5) * 3.0, length(i_a.xz));
     v_misc = vec4(a_uvm.z, i_c.z, i_a.w, floor(flags / 2.0));
     gl_Position = u_vp * vec4(v_wp, 1.0);
@@ -131,57 +199,154 @@ in vec3 v_wp;
 in vec3 v_bp;
 in vec3 v_n;
 in vec2 v_uv;
+in vec2 v_tuv;
+in vec4 v_cut;
+in vec4 v_fold;
 flat in vec4 v_face;
 flat in vec4 v_misc;
 uniform float u_windows;
 ${BOOK}
 ${LIGHT}
 out vec4 o_col;
+const vec3 KEY = vec3(0.19, 0.21, 0.29);       // the dark ink of the lines
+const float CARD = 0.075, FOLD = 0.12;          // how thick the card is, and how round its folds
 vec3 tintOf(float t) {
     if (t < 1.5) return vec3(0.93, 0.25, 0.14);
     if (t < 2.5) return vec3(0.16, 0.66, 0.60);
     if (t < 3.5) return vec3(0.96, 0.70, 0.24);
     return vec3(0.20, 0.27, 0.52);
 }
+/* How far the point is from the nearest of the edges of c (see city.js), on the face, in units of the book;
+   the direction that goes away from that edge, and the size of a pixel across it. P and Q are what a pixel
+   to the right and a pixel up move on the face */
+float edgeAt(vec4 c, vec3 P, vec3 Q, out vec3 inward, out float px) {
+    float PP = dot(P, P), PQ = dot(P, Q), QQ = dot(Q, Q), det = max(PP * QQ - PQ * PQ, 1e-16);
+    vec4 cx = dFdx(c), cy = dFdy(c);
+    vec4 a = (cx * QQ - cy * PQ) / det, b = (cy * PP - cx * PQ) / det;
+    vec4 g2 = a * a * PP + 2.0 * a * b * PQ + b * b * QQ;
+    vec4 d = c * inversesqrt(max(g2, vec4(1e-10)));
+    float m = min(min(d.x, d.y), min(d.z, d.w));
+    vec4 pick = step(d, vec4(m));
+    float k = dot(pick, vec4(1.0));
+    vec3 g = (P * dot(a, pick) + Q * dot(b, pick)) / k;
+    float len = length(g);
+    inward = len > 1e-6 ? g / len : vec3(0.0);
+    px = dot(sqrt(cx * cx + cy * cy), pick) / k / max(len, 1e-6);
+    return m;
+}
 void main() {
-    vec3 n = normalize(v_n), V = normalize(u_eye - v_wp);
-    if (dot(n, V) < 0.0) n = -n;
+    vec3 n0 = normalize(v_n), V = normalize(u_eye - v_wp);
+    if (dot(n0, V) < 0.0) n0 = -n0;
     float mat = v_misc.x, tint = v_misc.y, seed = v_misc.z;
-    vec3 paper = vec3(0.88, 0.86, 0.81) * (0.93 + 0.09 * fract(seed * 13.7));
+    bool wall = mat < 0.5, house = mat > 0.1 && mat < 0.5;
+    vec3 P = dFdx(v_wp), Q = dFdy(v_wp), fin, cin;
+    float fpx, cpx;
+    float df = edgeAt(v_fold, P, Q, fin, fpx), dc = edgeAt(v_cut, P, Q, cin, cpx);
+    float px = sqrt(max(dot(P, P), dot(Q, Q)));
+
+    vec4 pp = paperAt(v_tuv);
+    vec3 paper = vec3(0.89, 0.865, 0.81) * (0.93 + 0.09 * fract(seed * 13.7)) * pp.z;
     vec3 albedo = paper, glow = vec3(0.0);
-    if (mat > 2.5) albedo = paper * 0.9;
-    else if (mat > 1.5) albedo = mix(vec3(0.33, 0.58, 0.46), vec3(0.72, 0.78, 0.48), fract(seed * 5.3)) * (0.8 + 0.25 * v_uv.y / v_face.y);
-    else if (mat > 0.5) albedo = tint > 0.5 ? tintOf(tint) : paper * 0.86;
-    else {
-        if (tint > 0.5) albedo = mix(paper, tintOf(tint), 0.16);
-        // Windows: cut out of the wall in rows, and lit from inside at night
-        float W = v_face.x, H = v_face.y;
+    // (ink does not take the same everywhere on the sheet)
+    float take = clamp(1.0 + (pp.z - 1.0) * 2.2, 0.0, 1.0), thin = 0.3, ao = 1.0;
+    if (mat > 2.5) albedo = paper * 0.92;
+    else if (mat > 1.5) {
+        // Leaves: thin green paper, rows of darker green printed along the cut
+        albedo = mix(vec3(0.33, 0.58, 0.46), vec3(0.72, 0.78, 0.48), fract(seed * 5.3)) * (0.8 + 0.25 * v_uv.y / v_face.y) * pp.z;
+        albedo *= 1.0 - 0.09 * take * inkLine(fract(dc / 0.26) - 0.5, 0.16, cpx / 0.26) * (1.0 - smoothstep(0.08, 0.2, cpx));
+        thin = 0.75;
+    } else if (mat > 0.5) {
+        // Roofs: a solid ink, or the paper, and lines in a darker one
+        vec3 inkc = tint > 0.5 ? tintOf(tint) : vec3(0.80, 0.78, 0.75);
+        albedo = mix(paper, inkc * (0.94 + 0.3 * (pp.z - 1.0)), 0.9 * take + 0.06);
+        float lines = 0.0;
+        if (mat > 1.3) lines = inkLine(fract(dc / 0.62) - 0.5, 0.045, cpx / 0.62) * (1.0 - smoothstep(0.2, 0.5, cpx));
+        else if (mat > 1.1) {
+            // (tiles: rows, and the joints of a row between the ones of the row under it)
+            float fy = fwidth(v_uv.y), fx = fwidth(v_uv.x), row = v_uv.y / 0.34;
+            lines = inkLine(fract(row) - 0.5, 0.08, fy / 0.34) * (1.0 - smoothstep(0.1, 0.24, fy));
+            lines = max(lines, inkLine(fract(v_uv.x / 0.62 + 0.5 * floor(row + 0.5)) - 0.5, 0.045, fx / 0.62) * (1.0 - smoothstep(0.12, 0.3, max(fx, fy))));
+            // (and the shade each row gives the next)
+            albedo *= 1.0 - 0.1 * fract(row + 0.5) * (1.0 - smoothstep(0.1, 0.24, fy));
+        } else {
+            // (a flat roof: a line around it, where its edge stands a little higher, and a light screen inside)
+            lines = inkLine(df - 0.34, 0.035, fpx) * (1.0 - smoothstep(0.12, 0.3, fpx));
+            albedo = mix(albedo, albedo * vec3(0.62, 0.64, 0.70), screen(v_tuv, 0.16, px) * step(0.34, df) * take);
+        }
+        albedo *= mix(vec3(1.0), tint > 0.5 ? vec3(0.50, 0.46, 0.52) : vec3(0.55, 0.57, 0.64), lines * take);
+        thin = 0.22;
+    } else {
+        // (the walls of a house stop under its roof)
+        float W = v_face.x, H = house ? v_face.y * 0.6 : v_face.y;
+        float fx = fwidth(v_uv.x), fy = fwidth(v_uv.y), fw = max(fx, fy);
+        if (tint > 0.5) albedo = mix(albedo, tintOf(tint) * pp.z, 0.82 * take * screen(v_tuv, 0.27, px));
+        // Windows: printed on the wall in rows, a dark pane in its frame, and lit from inside at night
         float cols = floor((W - 0.5) / 1.7), rows = floor((H - 0.9) / 1.6);
         if (cols >= 1.0 && rows >= 1.0 && v_misc.w < 0.5) {
-            vec2 c = vec2((v_uv.x - (W - cols * 1.7) * 0.5) / 1.7, (v_uv.y - 0.7) / 1.6);
-            vec2 cell = floor(c), f = fract(c), fw = fwidth(c);
+            float x0 = (W - cols * 1.7) * 0.5;
+            vec2 c = vec2((v_uv.x - x0) / 1.7, (v_uv.y - 0.7) / 1.6);
+            vec2 cell = floor(c), f = fract(c), fc = vec2(fx / 1.7, fy / 1.6);
             float inside = step(0.0, c.x) * step(c.x, cols) * step(0.0, c.y) * step(c.y, rows);
-            float w = smoothstep(0.2 - fw.x, 0.2 + fw.x, f.x) * (1.0 - smoothstep(0.8 - fw.x, 0.8 + fw.x, f.x)) *
-                      smoothstep(0.22 - fw.y, 0.22 + fw.y, f.y) * (1.0 - smoothstep(0.78 - fw.y, 0.78 + fw.y, f.y));
+            // A house has a door, in the place of a window of its long sides
+            float dcol = floor(cols * 0.5), door = 0.0;
+            if (house && abs(abs(v_face.z) - 6.0) < 0.5 && H > 2.1) {
+                vec2 dq = vec2(abs(v_uv.x - x0 - (dcol + 0.5) * 1.7), v_uv.y);
+                float dd = max(dq.x - 0.46, dq.y - 1.72);
+                door = 1.0 - smoothstep(-fw, fw, dd);
+                vec3 dink = mix(vec3(0.58, 0.20, 0.13), vec3(0.17, 0.30, 0.40), step(0.5, fract(seed * 3.3)));
+                albedo = mix(albedo, dink * pp.z, door * take * 0.92);
+                // (its frame, a panel, a knob)
+                float marks = max(inkLine(dd - 0.06, 0.028, fw), inkLine(max(dq.x - 0.27, abs(dq.y - 0.95) - 0.5), 0.02, fw) * door);
+                marks = max(marks, 1.0 - smoothstep(0.045 - fw, 0.045 + fw, length(vec2(v_uv.x - x0 - (dcol + 0.5) * 1.7 - 0.3, v_uv.y - 0.82))));
+                albedo = mix(albedo, albedo * KEY * 1.6, marks * take * (1.0 - smoothstep(0.06, 0.16, fw)));
+                if (cell.x == dcol && cell.y == 0.0) inside = 0.0;
+            }
+            vec2 q = abs(f - 0.5) - vec2(0.3, 0.28);
+            float dp = max(q.x * 1.7, q.y * 1.6);
+            float w = 1.0 - smoothstep(-fw, fw, dp);
             // Too small to tell them apart: what they are worth together
-            float far = smoothstep(0.3, 0.9, max(fw.x, fw.y));
+            float far = smoothstep(0.3, 0.9, max(fc.x, fc.y)), near = 1.0 - smoothstep(0.05, 0.14, fw);
             w = mix(w, 0.34, far) * inside;
             float id = hash21(cell + vec2(floor(seed * 4096.0), v_face.z));
             float id2 = fract(id * 17.3);
             float on = mix(step(id, 0.6), 0.6, far) * smoothstep(0.0, 0.5, u_time - (u_windows + v_face.w / 130.0 + id2 * 3.0));
-            albedo = mix(albedo, albedo * vec3(0.40, 0.46, 0.56), w);
-            glow = w * on * mix(vec3(1.0, 0.62, 0.26), vec3(1.0, 0.85, 0.6), id2) * (1.3 + 2.6 * id2);
+            // (the bars of the window are paper left without ink; its frame, a line of the dark ink)
+            float bars = max(inkLine((f.x - 0.5) * 1.7, 0.032, fx), inkLine((f.y - 0.56) * 1.6, 0.032, fy)) * near;
+            float frame = inkLine(dp - 0.075, 0.03, fw) * inside * near;
+            albedo = mix(albedo, albedo * vec3(0.27, 0.32, 0.44), w * (1.0 - 0.7 * bars) * (0.85 + 0.15 * take));
+            albedo = mix(albedo, albedo * KEY * 1.5, frame * take);
+            glow = w * on * mix(vec3(1.0, 0.62, 0.26), vec3(1.0, 0.85, 0.6), id2) * (1.3 + 2.6 * id2) * (1.0 - 0.45 * bars) * (1.15 - 0.3 * pp.w);
+            // (the wall around a lit window is paper too: a little of the light comes through it)
+            glow += (1.0 - w) * inside * on * vec3(1.0, 0.55, 0.22) * 0.055 * (1.4 - 0.8 * pp.w) * (1.0 - far);
         }
+        if (!house && H > 5.0 && v_misc.w < 0.5) {
+            // A line under the roof and one over the street, all around the building
+            float l = max(inkLine(H - 0.36 - v_uv.y, 0.035, fy), inkLine(v_uv.y - 0.48, 0.03, fy)) * (1.0 - smoothstep(0.08, 0.2, fy));
+            albedo = mix(albedo, albedo * KEY * 1.7, l * take * 0.8);
+        }
+        // Darker at the foot, where it meets the page, and under the roof of a house
+        ao = mix(0.72, 1.0, smoothstep(0.0, 2.6, v_uv.y));
+        if (house && v_uv.y < H + 0.01) ao *= mix(0.7, 1.0, smoothstep(0.0, 0.55, H - v_uv.y));
     }
-    float ao = cityAO(v_bp, n);
-    // Darker at the foot, where it meets the page, and along the folds
-    if (mat < 0.5 || mat > 2.5) {
-        ao *= mix(0.74, 1.0, smoothstep(0.0, 2.6, v_uv.y));
-        float edge = min(min(v_uv.x, v_face.x - v_uv.x), v_face.y - v_uv.y);
-        if (mat < 0.5) albedo *= mix(0.8, 1.0, smoothstep(0.0, 0.16 + fwidth(v_uv.x) * 2.0, edge));
-    }
-    vec3 col = lit(albedo, n, ao, shadowAt(v_wp, n), 1.0) + glow;
-    o_col = vec4(fogged(col, v_wp), 1.0);
+    if (mat > 2.5) ao = mix(0.74, 1.0, smoothstep(0.0, 2.6, v_uv.y));
+
+    // The surface: the grain of the paper, and the fold, which is round and where the paper shows a little
+    float folded = (1.0 - smoothstep(0.0, FOLD, df)) * (1.0 - smoothstep(FOLD * 0.5, FOLD * 1.6, fpx));
+    vec3 n = bump(n0, P, Q, v_tuv, pp.xy * 0.3 * (1.0 - smoothstep(0.03, 0.12, px)));
+    n = normalize(n - fin * folded * 0.85);
+    albedo = mix(albedo, paper * 1.04, 0.3 * (1.0 - smoothstep(0.012, 0.03 + fpx, df)) * (1.0 - smoothstep(0.02, 0.07, fpx)));
+
+    ao *= cityAO(v_bp, n0);
+    float sh = shadowAt(v_wp, n0);
+    vec3 col = lit(albedo, n, ao, sh, thin, pp.w, v_bp.y);
+    // (paper shines a little, where the light skims it)
+    col += u_sunCol * pow(max(dot(n, normalize(u_sunDir + V)), 0.0), 22.0) * 0.045 * sh * step(0.0, dot(n0, u_sunDir));
+    /* Where the card is cut, its thickness: a white edge that faces away from the face. It is seen from the
+       side it faces, as wide as the card is thick; a hair of it from the front */
+    float wide = CARD * (0.22 + clamp(max(dot(V, -cin), 0.0) / max(dot(V, n0), 0.12), 0.0, 2.6));
+    float edge = (1.0 - smoothstep(wide - cpx * 0.6 - 1e-4, wide + cpx * 0.6 + 1e-4, dc)) * min(1.0, wide / max(cpx, 1e-5));
+    if (edge > 0.001) col = mix(col, lit(vec3(0.93, 0.915, 0.87), -cin, ao, sh, 0.0, 0.5, v_bp.y), edge);
+    o_col = vec4(fogged(col + glow, v_wp), 1.0);
 }`;
     const GROUND_VS = `#version 300 es
 precision highp float;
@@ -190,6 +355,7 @@ layout(location=1) in vec4 a_nk;
 layout(location=2) in float a_side;
 uniform mat4 u_vp;
 ${BOOK}
+invariant gl_Position;
 out vec3 v_wp;
 out vec3 v_bp;
 out vec3 v_n;
@@ -215,18 +381,25 @@ float riverZ(float x) { return 84.0 + 16.0 * sin(x * 0.011 + 0.6) + 7.0 * sin(x 
 void main() {
     vec3 n = normalize(v_n), V = normalize(u_eye - v_wp);
     vec3 paper = vec3(0.88, 0.86, 0.81), albedo = paper, glow = vec3(0.0);
-    float ao = 1.0, sh = 1.0;
+    float ao = 1.0, sh = shadowAt(v_wp, n);
     if (v_kind < 0.5) {
         // A page: what is printed on it shows when the wave passes
         vec2 p = v_bp.xz;
-        float fw = fwidth(p.x) + fwidth(p.y);
+        float fw = fwidth(p.x) + fwidth(p.y), side = sign(p.x);
+        vec4 pp = paperAt(p);
+        paper *= pp.z;
+        float take = clamp(1.0 + (pp.z - 1.0) * 2.2, 0.0, 1.0);
+        // (its grain; and it bends down into the fold of the book, where it is darker)
+        float gut = 1.0 - smoothstep(0.0, 1.1, abs(p.x));
+        n = normalize(n + pageRot(vec3(pp.x * 0.22 * (1.0 - smoothstep(0.06, 0.24, fw)) - side * gut * 0.5, 0.0, pp.y * 0.22 * (1.0 - smoothstep(0.06, 0.24, fw))), side));
         vec4 hg = texture(u_height, heightUv(p));
         float ink = smoothstep(-0.9, 0.2, u_time - hg.g);
         float ax = abs(p.x) - 4.0;
         vec2 q = abs(vec2(mod(ax, 15.0) - 7.5, mod(p.y + 225.0, 15.0) - 7.5));
         float e = max(q.x, q.y);
         float block = (1.0 - smoothstep(5.25 - fw, 5.25 + fw, e)) * step(0.0, ax);
-        vec3 street = vec3(0.66, 0.67, 0.71);
+        // (the grey of the streets is a screen of dots of a darker ink)
+        vec3 street = mix(paper, vec3(0.46, 0.48, 0.57), 0.94 * take * screen(p, 0.5, fw * 0.5));
         vec3 printed = mix(street, paper, block);
         // The edge of the blocks, the dashes in the middle of the streets
         printed = mix(printed, vec3(0.46, 0.47, 0.52), (1.0 - smoothstep(0.05, 0.12 + fw, abs(e - 5.25))) * step(0.0, ax) * 0.7);
@@ -246,14 +419,13 @@ void main() {
         float fres = 0.08 + 0.92 * pow(1.0 - max(dot(V, wn), 0.0), 4.0);
         vec3 sea = mix(vec3(0.05, 0.22, 0.30), vec3(0.10, 0.40, 0.46), 0.5 + 0.5 * wn.x * 8.0);
         albedo = mix(paper, printed, ink);
-        ao = cityAO(v_bp, vec3(0.0, 1.0, 0.0));
-        sh = shadowAt(v_wp, n);
+        ao = cityAO(v_bp, vec3(0.0, 1.0, 0.0)) * (1.0 - 0.3 * gut * gut);
         if (water * ink > 0.001) {
             vec3 sky = mix(u_fogCol, u_skyCol * 1.6, clamp(R.y, 0.0, 1.0));
-            vec3 wcol = lit(sea, n, ao, sh, 0.0) * (1.0 - fres) + sky * fres + u_sunCol * pow(max(dot(R, u_sunDir), 0.0), 220.0) * 6.0 * sh;
+            vec3 wcol = lit(sea, n, ao, sh, 0.0, 0.5, 0.0) * (1.0 - fres) + sky * fres + u_sunCol * pow(max(dot(R, u_sunDir), 0.0), 220.0) * 6.0 * sh;
             // The lights of the night in it
             wcol += vec3(1.0, 0.55, 0.22) * 0.5 * u_night * smoothstep(0.0, 4.0, u_time - u_windows - 2.0) * (0.5 + 0.5 * sin(p.x * 3.1 + u_time * 2.0) * sin(p.y * 2.7 - u_time * 1.6));
-            o_col = vec4(fogged(mix(lit(albedo, n, ao, sh, 0.0), wcol, water * ink), v_wp), 1.0);
+            o_col = vec4(fogged(mix(lit(albedo, n, ao, sh, 0.0, 0.5, 0.0), wcol, water * ink), v_wp), 1.0);
             return;
         }
         // The streets at night: the light of the windows and of the lanterns on the page
@@ -261,7 +433,6 @@ void main() {
     } else if (v_kind < 1.5) {
         // The edge of the pages
         albedo = paper * (0.78 + 0.14 * step(0.5, fract(v_bp.y * 1.7)));
-        sh = shadowAt(v_wp, n);
     } else if (v_kind < 2.5) {
         // The table, darker around the book
         vec2 d = max(abs(v_wp.xz) - vec2(338.0, 233.0), 0.0);
@@ -273,7 +444,6 @@ void main() {
         float tone = 0.72 + 0.4 * hash21(vec2(board, floor(bx)));
         float grain = mix(hash21(floor(vec2(v_wp.x * 0.35, v_wp.z * 7.0))) * 0.3 + 0.85, 1.0, smoothstep(0.03, 0.2, fz));
         albedo = vec3(0.20, 0.115, 0.07) * tone * grain * mix(0.35, 1.0, smoothstep(0.0, 0.7 + fz * 2.0, joint));
-        sh = shadowAt(v_wp, n);
     } else {
         // The cover: red cloth, a gold frame on its outside
         albedo = vec3(0.56, 0.09, 0.06) * (0.85 + 0.15 * hash21(floor(v_bp.xz * 2.0 + v_bp.y)));
@@ -281,10 +451,9 @@ void main() {
         float frame = min(min(abs(f.x - 22.0), abs(f.y - 22.0)), min(abs(f.x - 28.0), abs(f.y - 28.0)));
         float inFrame = step(21.0, min(f.x, f.y));
         if (v_bp.y < -6.9) albedo = mix(albedo, vec3(0.95, 0.72, 0.30), (1.0 - smoothstep(0.7, 1.1, frame)) * inFrame);
-        sh = shadowAt(v_wp, n);
         if (dot(n, V) < 0.0) n = -n;
     }
-    o_col = vec4(fogged(lit(albedo, n, ao, sh, 0.0) + glow, v_wp), 1.0);
+    o_col = vec4(fogged(lit(albedo, n, ao, sh, 0.0, 0.5, 0.0) + glow, v_wp), 1.0);
 }`;
     const SCREEN_VS = `#version 300 es
 out vec2 v_uv;
@@ -346,7 +515,10 @@ uniform float u_time, u_fogK;
 uniform vec3 u_fogCol;
 out vec3 v_col;
 out vec3 v_wp;
+out vec3 v_sheet;
 void main() {
+    // (where the point is on the paper of its side, and which lantern it is)
+    v_sheet = vec3(a_uvm.x / max(a_uvm.y, 1e-4), a_pos.y + 0.5, i_a.z);
     // x, z, a seed, the time it leaves the street
     float age = u_time - i_a.w, seed = i_a.z;
     float speed = 5.0 + 9.0 * fract(seed * 7.31);
@@ -368,10 +540,18 @@ void main() {
 precision highp float;
 in vec3 v_col;
 in vec3 v_wp;
+in vec3 v_sheet;
 uniform vec3 u_eye, u_fogCol;
 uniform float u_fogK;
+uniform sampler2D u_paper;
 out vec4 o_col;
-void main() { o_col = vec4(mix(v_col, u_fogCol, 1.0 - exp(-length(v_wp - u_eye) * u_fogK * 0.5)), 1.0); }`;
+void main() {
+    // Thin paper with a flame behind it: its fibers show, and the folds between its sides are darker
+    vec4 pp = texture(u_paper, v_sheet.xy * vec2(0.23, 0.29) + v_sheet.z * 7.0);
+    float folds = smoothstep(0.0, 0.11, min(v_sheet.x, 1.0 - v_sheet.x)) * smoothstep(0.0, 0.07, min(v_sheet.y, 1.0 - v_sheet.y));
+    vec3 col = v_col * (1.5 - pp.w) * (0.8 + 0.4 * pp.z) * mix(0.5, 1.0, folds);
+    o_col = vec4(mix(col, u_fogCol, 1.0 - exp(-length(v_wp - u_eye) * u_fogK * 0.5)), 1.0);
+}`;
     const CRANE_VS = `#version 300 es
 precision highp float;
 layout(location=0) in vec3 a_pos;
@@ -541,9 +721,13 @@ void main() {
                 const vao = gl.createVertexArray();
                 gl.bindVertexArray(vao);
                 buffer(gl.ARRAY_BUFFER, new Float32Array(model.v));
-                gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 40, 0);
-                gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 40, 12);
-                gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 40, 24);
+                const stride = Paper.STRIDE * 4;
+                gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0);
+                gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, stride, 12);
+                gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, stride, 24);
+                // (where the card is cut, where it is folded)
+                gl.enableVertexAttribArray(6); gl.vertexAttribPointer(6, 4, gl.FLOAT, false, stride, 40);
+                gl.enableVertexAttribArray(7); gl.vertexAttribPointer(7, 4, gl.FLOAT, false, stride, 56);
                 buffer(gl.ARRAY_BUFFER, copies);
                 for (let k = 0; k < per / 4; k++) {
                     gl.enableVertexAttribArray(3 + k); gl.vertexAttribPointer(3 + k, 4, gl.FLOAT, false, per * 4, k * 16);
@@ -609,7 +793,65 @@ void main() {
             for (const [k, val] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]])
                 gl.texParameteri(gl.TEXTURE_2D, k, val);
 
-            // The shadows
+            /* The paper: one sheet of 512 texels, that repeats. Its fibers are drawn one by one (2600 strokes,
+               most of them lighter than the pulp), over a grain; what leans is read from it, and how dense the
+               sheet is from slower noise. Smaller copies of it are made for what is far (no grain flickers) */
+            {
+                const N = 512, h = new Float32Array(N * N), tone = new Float32Array(N * N), t0 = Date.now();
+                let seed = 20261210;
+                const rnd = () => { seed = (seed + 0x6d2b79f5) | 0; let x = Math.imul(seed ^ (seed >>> 15), 1 | seed); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
+                const at = (x, y) => ((y & (N - 1)) * N + (x & (N - 1)));
+                for (let k = 0; k < 2600; k++) {
+                    let x = rnd() * N, y = rnd() * N, a = rnd() * Math.PI * 2;
+                    const len = 12 + 80 * rnd() * rnd(), bend = (rnd() - 0.5) * 0.07, amp = (rnd() < 0.82 ? 1 : -0.7) * (0.3 + 0.7 * rnd());
+                    for (let q = 0; q < len; q += 0.5) {
+                        const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy, v = amp * Math.sin(Math.PI * q / len) * 0.5;
+                        h[at(ix, iy)] += v * (1 - fx) * (1 - fy); h[at(ix + 1, iy)] += v * fx * (1 - fy);
+                        h[at(ix, iy + 1)] += v * (1 - fx) * fy; h[at(ix + 1, iy + 1)] += v * fx * fy;
+                        x += Math.cos(a) * 0.5; y += Math.sin(a) * 0.5; a += bend;
+                    }
+                }
+                // (noise that repeats with the sheet: the values of a grid of p cells, smoothed between them)
+                const lattice = (p, salt) => { const g = new Float32Array(p * p); for (let i = 0; i < p * p; i++) g[i] = hash(i * 0.731 + salt); return g; };
+                const noise = (g, p, x, y) => {
+                    const u = x * p / N, v = y * p / N, i = Math.floor(u), j = Math.floor(v);
+                    let fu = u - i, fv = v - j; fu = fu * fu * (3 - 2 * fu); fv = fv * fv * (3 - 2 * fv);
+                    const i1 = (i + 1) % p, j1 = (j + 1) % p;
+                    return (g[j * p + i] * (1 - fu) + g[j * p + i1] * fu) * (1 - fv) + (g[j1 * p + i] * (1 - fu) + g[j1 * p + i1] * fu) * fv;
+                };
+                const g1 = lattice(96, 1.5), g2 = lattice(200, 7.3), c1 = lattice(5, 3.1), c2 = lattice(11, 9.7), c3 = lattice(23, 5.9);
+                const px = new Uint8Array(N * N * 4), dense = new Float32Array(N * N);
+                for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+                    const o = y * N + x;
+                    // (a fiber is a little wider than a texel)
+                    const f = (h[o] * 2 + h[at(x - 1, y)] + h[at(x + 1, y)] + h[at(x, y - 1)] + h[at(x, y + 1)]) / 6;
+                    const grain = (noise(g1, 96, x, y) - 0.5) * 0.5 + (noise(g2, 200, x, y) - 0.5) * 0.35 + (hash(o * 0.618 + 2.2) - 0.5) * 0.2;
+                    tone[o] = f * 1.7 + grain * 0.8;
+                    dense[o] = 0.5 * noise(c1, 5, x, y) + 0.3 * noise(c2, 11, x, y) + 0.2 * noise(c3, 23, x, y) + f * 0.25;
+                }
+                for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+                    const o = y * N + x, clamp = (v) => Math.max(0, Math.min(255, Math.round(v)));
+                    px[o * 4] = clamp(127.5 + (tone[at(x - 1, y)] - tone[at(x + 1, y)]) * 150);
+                    px[o * 4 + 1] = clamp(127.5 + (tone[at(x, y - 1)] - tone[at(x, y + 1)]) * 150);
+                    px[o * 4 + 2] = clamp(127.5 + tone[o] * 190);
+                    px[o * 4 + 3] = clamp(255 * Math.max(0, Math.min(1, (dense[o] - 0.5) * 1.9 + 0.5)));
+                }
+                this.paperTex = gl.createTexture();
+                gl.bindTexture(gl.TEXTURE_2D, this.paperTex);
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, N, N, 0, gl.RGBA, gl.UNSIGNED_BYTE, px);
+                gl.generateMipmap(gl.TEXTURE_2D);
+                for (const [k, val] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.REPEAT], [gl.TEXTURE_WRAP_T, gl.REPEAT]])
+                    gl.texParameteri(gl.TEXTURE_2D, k, val);
+                // (sharp on what is seen at a low angle, the page from the street)
+                const aniso = gl.getExtension("EXT_texture_filter_anisotropic");
+                if (aniso) gl.texParameterf(gl.TEXTURE_2D, 0x84fe, 8);
+                Paper.log("paper: a sheet of " + N + " texels made in " + (Date.now() - t0) + " ms" + (aniso ? ", read 8 times along a slope" : ""));
+            }
+
+            // The shadows: one map, read in two ways (compared by the GPU, 4 texels at once; and as depths)
+            this.depths = gl.createSampler();
+            for (const [k, val] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE],
+                [G.TEXTURE_COMPARE_MODE, 0]]) gl.samplerParameteri(this.depths, k, val);
             this.shadowTex = gl.createTexture();
             gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
             gl.texStorage2D(gl.TEXTURE_2D, 1, G.DEPTH_COMPONENT24, SHADOW, SHADOW);
@@ -682,7 +924,10 @@ void main() {
         frame(t) {
             const gl = this.gl;
             if (!gl) return;
-            const S = Paper.state(t), cam = S.cam, w = this.w, h = this.h, P = this.P;
+            const S = Paper.state(t);
+            // (the viewer may hold the camera, see stage.js)
+            if (Paper.orbit) Paper.orbit.apply(S);
+            const cam = S.cam, w = this.w, h = this.h, P = this.P;
             const sh = Paper.shake(t);
             const u3 = (p, n, a) => gl.uniform3f(p.loc(n), a[0], a[1], a[2]);
             const near = 0.4, far = 9000;
@@ -724,11 +969,21 @@ void main() {
             gl.drawArrays(gl.TRIANGLES, 0, this.groundCount - 6);
             gl.colorMask(true, true, true, true);
 
-            /* 2. The scene */
+            /* 2. The scene. First how far each pixel is (the same pieces, without color): then only what is seen
+               is shaded, once, however many pieces stand behind each other */
             gl.bindFramebuffer(gl.FRAMEBUFFER, this.msaa.fbo);
             gl.viewport(0, 0, w, h);
             gl.clearColor(0, 0, 0, 1);
             gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+            gl.colorMask(false, false, false, false);
+            gl.useProgram(P.groundDepth.p);
+            gl.uniformMatrix4fv(P.groundDepth.loc("u_vp"), false, vp);
+            gl.bindVertexArray(this.groundVao);
+            gl.drawArrays(gl.TRIANGLES, 0, this.groundCount);
+            gl.useProgram(P.pieceDepth.p);
+            gl.uniformMatrix4fv(P.pieceDepth.loc("u_vp"), false, vp);
+            drawPieces();
+            gl.colorMask(true, true, true, true);
             const fogCol = [0, 1, 2].map((i) => (S.horizon[i] * 0.65 + S.zenith[i] * 0.35) * 0.75);
             const lightOf = (p) => {
                 u3(p, "u_eye", cam.eye); u3(p, "u_sunDir", S.sun); u3(p, "u_sunCol", S.sunCol);
@@ -741,8 +996,11 @@ void main() {
                 gl.uniformMatrix4fv(p.loc("u_shadowVp"), false, svp);
                 book(p); lightOf(p);
                 gl.uniform1f(p.loc("u_windows"), Paper.T.windows);
+                gl.uniform1f(p.loc("u_shadowTexel"), texel);
                 gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.shadowTex); gl.uniform1i(p.loc("u_shadow"), 0);
                 gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.heightTex); gl.uniform1i(p.loc("u_height"), 1);
+                gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.shadowTex); gl.bindSampler(2, this.depths); gl.uniform1i(p.loc("u_shadowZ"), 2);
+                gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.paperTex); gl.uniform1i(p.loc("u_paper"), 3);
             };
             // The sky, behind everything
             {
@@ -778,10 +1036,12 @@ void main() {
                 gl.uniformMatrix4fv(p.loc("u_vp"), false, vp);
                 gl.uniform1f(p.loc("u_time"), t);
                 u3(p, "u_eye", cam.eye); u3(p, "u_fogCol", fogCol); gl.uniform1f(p.loc("u_fogK"), S.fogK);
+                gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.paperTex); gl.uniform1i(p.loc("u_paper"), 3);
                 gl.bindVertexArray(this.lanterns.vao);
                 gl.drawElementsInstanced(gl.TRIANGLES, this.lanterns.count, gl.UNSIGNED_SHORT, 0, this.lanterns.copies);
             }
             gl.bindVertexArray(this.emptyVao);
+            gl.bindSampler(2, null);
 
             /* 3. The film */
             gl.bindFramebuffer(G.READ_FRAMEBUFFER, this.msaa.fbo);

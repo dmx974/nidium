@@ -3,9 +3,12 @@
  * pyramid) and where each copy of them stands, how big it is, and when it unfolds: the layout is drawn from
  * hashes, so it is the same city at every run.
  *
- * A model is a list of vertices of 10 numbers: position (3), normal (3), then the place along its wall and
- * the width of that wall (for the windows), the kind of paper (0 a wall, 1 a roof, 2 leaves, 3 plain), and
- * its layer, which keeps the pieces apart while they lie flat on the page.
+ * A model is a list of vertices of 18 numbers: position (3), normal (3), then the place along its wall and
+ * the width of that wall (for the windows), the kind of paper (0 a wall, 0.2 the wall of a house, 1 a flat
+ * roof, 1.2 a slope, 1.4 a pyramid, 2 leaves, 3 plain), and its layer, which keeps the pieces apart while
+ * they lie flat on the page. Then what the card does at the edges of the face, 4 numbers for the edges where
+ * it is cut and 4 for the ones where it is folded: each is 0 on its edge and 1 on the vertices that are not
+ * on it (1 everywhere when the edge is neither), so the shader knows how far a point is from each.
  * A copy is 12 numbers: x, the height it stands on, z, a seed; its size on x, y and z and the time it
  * unfolds; the direction it lies in before (x, z), its color and its flags (1 turned, 2 no windows).
  */
@@ -15,28 +18,40 @@
     const { hash, hash2, lerp, sat } = Paper.fn;
 
     /* --------------------------------------------------------------------------------------- Models */
+    const STRIDE = Paper.STRIDE = 18;
     const model = () => ({ v: [], i: [], n: 0 });
-    const vert = (m, p, n, u, w, mat, layer) => { m.v.push(p[0], p[1], p[2], n[0], n[1], n[2], u, w, mat, layer); return m.n++; };
-    // p0, p1 at the foot, p2 over p1, p3 over p0
-    const quad = (m, p0, p1, p2, p3, n, mat, layer) => {
+    /* The edges of a face, in the order of its vertices (the first one from the first vertex to the second):
+       "c" where the card is cut, "f" where it is folded, "-" elsewhere. For the vertex j of a face of k
+       vertices, the 8 numbers */
+    const edgesOf = (spec, j, k) => {
+        const out = [1, 1, 1, 1, 1, 1, 1, 1];
+        for (let e = 0; e < k; e++) if (spec[e] != "-" && (j == e || j == (e + 1) % k)) out[(spec[e] == "f" ? 4 : 0) + e] = 0;
+        return out;
+    };
+    const vert = (m, p, n, u, w, mat, layer, edges) => { m.v.push(p[0], p[1], p[2], n[0], n[1], n[2], u, w, mat, layer, ...edges); return m.n++; };
+    // p0, p1 at the foot, p2 over p1, p3 over p0. Its edges: the foot, the right side, the top, the left side
+    const quad = (m, p0, p1, p2, p3, n, mat, layer, spec = "----") => {
         const w = Math.hypot(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]);
-        const a = vert(m, p0, n, 0, w, mat, layer), b = vert(m, p1, n, w, w, mat, layer), c = vert(m, p2, n, w, w, mat, layer), d = vert(m, p3, n, 0, w, mat, layer);
+        const a = vert(m, p0, n, 0, w, mat, layer, edgesOf(spec, 0, 4)), b = vert(m, p1, n, w, w, mat, layer, edgesOf(spec, 1, 4)),
+            c = vert(m, p2, n, w, w, mat, layer, edgesOf(spec, 2, 4)), d = vert(m, p3, n, 0, w, mat, layer, edgesOf(spec, 3, 4));
         m.i.push(a, b, c, a, c, d);
     };
-    const tri = (m, p0, p1, p2, mat, layer) => {
+    const tri = (m, p0, p1, p2, mat, layer, spec = "---") => {
         const e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]], e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
         let n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
         const l = Math.hypot(n[0], n[1], n[2]) || 1;
         n = [n[0] / l, n[1] / l, n[2] / l];
-        const a = vert(m, p0, n, 0, 1, mat, layer), b = vert(m, p1, n, 0, 1, mat, layer), c = vert(m, p2, n, 0, 1, mat, layer);
+        const a = vert(m, p0, n, 0, 1, mat, layer, edgesOf(spec, 0, 3)), b = vert(m, p1, n, 0, 1, mat, layer, edgesOf(spec, 1, 3)), c = vert(m, p2, n, 0, 1, mat, layer, edgesOf(spec, 2, 3));
         m.i.push(a, b, c);
     };
+    // Four walls folded from one strip, and the roof folded from them when there is one
     const walls = (m, x0, x1, y0, y1, z0, z1, mat, roof, layer) => {
-        quad(m, [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [0, 0, 1], mat, layer + 1);
-        quad(m, [x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [0, 0, -1], mat, layer + 2);
-        quad(m, [x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [1, 0, 0], mat, layer + 3);
-        quad(m, [x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [-1, 0, 0], mat, layer + 4);
-        if (roof >= 0) quad(m, [x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], [0, 1, 0], roof, layer + 5);
+        const spec = roof >= 0 ? "-fff" : "-f-f";
+        quad(m, [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [0, 0, 1], mat, layer + 1, spec);
+        quad(m, [x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [0, 0, -1], mat, layer + 2, spec);
+        quad(m, [x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [1, 0, 0], mat, layer + 3, spec);
+        quad(m, [x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [-1, 0, 0], mat, layer + 4, spec);
+        if (roof >= 0) quad(m, [x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], [0, 1, 0], roof, layer + 5, "ffff");
     };
     const models = Paper.models = {};
     {
@@ -44,13 +59,14 @@
         walls(m, -0.5, 0.5, 0, 1, -0.5, 0.5, 0, 1, 0);
     }
     {
-        // Walls up to 0.6, a roof of two slopes whose ridge runs along x
+        // Walls up to 0.6, a roof of two slopes whose ridge runs along x: one card folded at the ridge, cut at
+        // the eaves and at both ends, where it is wider than the house
         const m = models.house = model();
-        walls(m, -0.5, 0.5, 0, 0.6, -0.5, 0.5, 0, -1, 0);
-        quad(m, [-0.56, 0.56, 0.56], [0.56, 0.56, 0.56], [0.56, 1, 0], [-0.56, 1, 0], [0, 0.786, 0.618], 1, 5);
-        quad(m, [0.56, 0.56, -0.56], [-0.56, 0.56, -0.56], [-0.56, 1, 0], [0.56, 1, 0], [0, 0.786, -0.618], 1, 6);
-        tri(m, [0.5, 0.6, 0.5], [0.5, 0.6, -0.5], [0.5, 1, 0], 3, 7);
-        tri(m, [-0.5, 0.6, -0.5], [-0.5, 0.6, 0.5], [-0.5, 1, 0], 3, 8);
+        walls(m, -0.5, 0.5, 0, 0.6, -0.5, 0.5, 0.2, -1, 0);
+        quad(m, [-0.56, 0.56, 0.56], [0.56, 0.56, 0.56], [0.56, 1, 0], [-0.56, 1, 0], [0, 0.786, 0.618], 1.2, 5, "ccfc");
+        quad(m, [0.56, 0.56, -0.56], [-0.56, 0.56, -0.56], [-0.56, 1, 0], [0.56, 1, 0], [0, 0.786, -0.618], 1.2, 6, "ccfc");
+        tri(m, [0.5, 0.6, 0.5], [0.5, 0.6, -0.5], [0.5, 1, 0], 0.2, 7);
+        tri(m, [-0.5, 0.6, -0.5], [-0.5, 0.6, 0.5], [-0.5, 1, 0], 0.2, 8);
     }
     {
         // Three tiers, each set back from the one under it
@@ -62,7 +78,7 @@
     {
         const m = models.pyramid = model();
         const c = [[-0.5, 0, 0.5], [0.5, 0, 0.5], [0.5, 0, -0.5], [-0.5, 0, -0.5]];
-        for (let k = 0; k < 4; k++) tri(m, c[k], c[(k + 1) % 4], [0, 1, 0], 1, k + 1);
+        for (let k = 0; k < 4; k++) tri(m, c[k], c[(k + 1) % 4], [0, 1, 0], 1.4, k + 1, "cff");
     }
     {
         // A trunk and a cone of six folds
@@ -71,7 +87,7 @@
         for (let k = 0; k < 6; k++) {
             const a = k * Math.PI / 3, b = (k + 1) * Math.PI / 3, r = k % 2 ? 0.5 : 0.36;
             const r2 = k % 2 ? 0.36 : 0.5;
-            tri(m, [Math.cos(a) * r, 0.24, -Math.sin(a) * r], [Math.cos(b) * r2, 0.24, -Math.sin(b) * r2], [0, 1, 0], 2, k + 5);
+            tri(m, [Math.cos(a) * r, 0.24, -Math.sin(a) * r], [Math.cos(b) * r2, 0.24, -Math.sin(b) * r2], [0, 1, 0], 2, k + 5, "cff");
         }
     }
     {
@@ -88,7 +104,7 @@
         const t3 = (p0, p1, p2, w0 = 0, w1 = 0, w2 = 0) => {
             const k = m.n;
             tri(m, p0, p1, p2, 0, 0);
-            m.v[k * 10 + 7] = w0; m.v[(k + 1) * 10 + 7] = w1; m.v[(k + 2) * 10 + 7] = w2;
+            m.v[k * STRIDE + 7] = w0; m.v[(k + 1) * STRIDE + 7] = w1; m.v[(k + 2) * STRIDE + 7] = w2;
         };
         const F = [0.42, 0.08, 0], R = [-0.4, 0.08, 0], K = [0, -0.2, 0];
         for (const s of [1, -1]) {
@@ -108,11 +124,12 @@
         const roofs = [];                       // where the cranes take off from: x, y, z
         const lots = [];                        // the streets the lanterns leave from: x, z
         // The height of what stands at each place, and when it unfolds: what the shading knows of the city
-        const MW = 672, MH = 464, map = new Float32Array(MW * MH * 4);
-        for (let j = 0; j < MH; j++) for (let i = 0; i < MW; i++) { map[(j * MW + i) * 4 + 1] = open(i - 336 + 0.5, j - 232 + 0.5); }
+        // (two texels a unit: what stands on the page darkens it where it touches it)
+        const MW = 1344, MH = 928, map = new Float32Array(MW * MH * 4);
+        for (let j = 0; j < MH; j++) for (let i = 0; i < MW; i++) { map[(j * MW + i) * 4 + 1] = open((i + 0.5) / 2 - 336, (j + 0.5) / 2 - 232); }
         const stamp = (x, z, sx, sz, h, t0) => {
-            const i0 = Math.max(0, Math.round(x - sx / 2 + 336)), i1 = Math.min(MW, Math.round(x + sx / 2 + 336));
-            const j0 = Math.max(0, Math.round(z - sz / 2 + 232)), j1 = Math.min(MH, Math.round(z + sz / 2 + 232));
+            const i0 = Math.max(0, Math.round((x - sx / 2 + 336) * 2)), i1 = Math.min(MW, Math.round((x + sx / 2 + 336) * 2));
+            const j0 = Math.max(0, Math.round((z - sz / 2 + 232) * 2)), j1 = Math.min(MH, Math.round((z + sz / 2 + 232) * 2));
             for (let j = j0; j < j1; j++) for (let i = i0; i < i1; i++) {
                 const o = (j * MW + i) * 4;
                 if (h > map[o]) { map[o] = h; map[o + 1] = t0; }
@@ -126,7 +143,7 @@
             // It lies along the avenue, towards where the camera goes, or away from the spine
             const d = o.dir || (hash(count * 5.7) < 0.55 ? [0, 1] : [Math.sign(x) || 1, 0]);
             list[kind].push(x, y0, z, seed, sx, sy, sz, t0, d[0], d[1], o.tint || 0, (o.turn ? 1 : 0) + (o.plain ? 2 : 0));
-            if (kind != "tree" && y0 == 0) stamp(x, z, sx, sz, sy * (kind == "house" ? 0.8 : kind == "pyramid" ? 0.5 : 1), t0);
+            if (kind != "tree") stamp(x, z, sx, sz, y0 + sy * (kind == "house" ? 0.8 : kind == "pyramid" ? 0.5 : 1), t0);
             if (kind != "tree" && kind != "pyramid" && sy > 6) roofs.push(x, y0 + sy, z);
             return t0;
         };

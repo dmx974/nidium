@@ -4,6 +4,9 @@
  * Layers, from the bottom: the WebGL canvas of the film, a 2D canvas for the few words of the piece (it also
  * gets the mouse), a slate while the piece gets ready, and the transport (timeline, chapters), which only
  * shows when the mouse moves.
+ *
+ * The mouse on the picture is the camera of the viewer (Paper.orbit): a drag turns it around what the film
+ * looks at, the wheel moves it closer or away, and the film goes on, seen from there. The bar alone scrubs.
  */
 "use strict";
 
@@ -80,6 +83,66 @@ Paper.setup = function() {
         S.seek(S.t - S.scenes[i].start > 1.5 || i == 0 ? S.scenes[i].start : S.scenes[i - 1].start);
     };
 
+    /* ------------------------------------------------------------------------- The camera of the viewer
+       The film has its camera (Paper.camera(t)). The viewer can take it: their camera looks at the same point
+       as the one of the film, from the direction and the distance they chose, so the film goes on in front
+       of them. w is how much of the picture is theirs: 1 while they hold it, back to 0 in 1.4 s after a
+       double click, or after 3.5 s without input while the film plays (paused, the camera stays where it
+       was put). With w at 0 the picture is the one of the film, a function of the time alone. */
+    const M = Paper.M;
+    const O = S.orbit = { w: 0, yaw: 0, pitch: 0, dist: 1, drag: false, back: true, last: 0, mx: 0, my: 0, downAt: 0, dx: 0, dy: 0 };
+    const HOLD = 3500, BACK = 1400, PITCH0 = -0.5, PITCH1 = 1.55;
+    const polar = (cam) => {
+        const d = M.sub(cam.eye, cam.target), dist = Math.max(M.len(d), 1e-3);
+        return { dist, yaw: Math.atan2(d[0], d[2]), pitch: Math.asin(Math.max(-1, Math.min(1, d[1] / dist))) };
+    };
+    const turn = (a) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
+    // What the picture is seen from now: the camera of the film, the one of the viewer, or between the two
+    const blend = (cam) => {
+        const f = polar(cam), e = O.w * O.w * (3 - 2 * O.w);
+        return { f, e, yaw: f.yaw + e * turn(O.yaw - f.yaw), pitch: f.pitch + e * (O.pitch - f.pitch), dist: f.dist * Math.pow(O.dist / f.dist, e) };
+    };
+    O.take = () => {
+        // (from where the picture is seen at this moment: nothing jumps)
+        const b = blend(Paper.camera(S.t));
+        O.yaw = b.yaw; O.pitch = Math.max(PITCH0, Math.min(PITCH1, b.pitch)); O.dist = b.dist;
+        O.w = 1; O.back = false; O.last = S.now();
+    };
+    O.release = () => { O.back = true; O.drag = false; S.kick(); };
+    O.turn = (dx, dy) => {
+        if (O.back || O.w < 1) O.take();
+        O.yaw -= dx * 0.0052; O.pitch = Math.max(PITCH0, Math.min(PITCH1, O.pitch + dy * 0.0042));
+        O.last = S.now(); S.dirty = true; S.kick();
+    };
+    O.zoom = (steps) => {
+        if (O.back || O.w < 1) O.take();
+        O.dist = Math.max(2.5, Math.min(1600, O.dist * Math.pow(1.12, steps)));
+        O.last = S.now(); S.dirty = true; S.kick();
+    };
+    // Called at each frame of the stage: the camera goes back to the film when nobody holds it
+    O.step = (now, dt) => {
+        if (O.w <= 0) return false;
+        if (!O.back && !O.drag && S.playing && now - O.last > HOLD) O.back = true;
+        if (!O.back) return false;
+        O.w = Math.max(0, O.w - dt / BACK);
+        S.dirty = true;
+        return O.w > 0;
+    };
+    // Called by the renderer with the state of the film at the time it draws
+    O.apply = (st) => {
+        if (O.w <= 0) return;
+        const cam = st.cam, b = blend(cam), cp = Math.cos(b.pitch);
+        const eye = [cam.target[0] + b.dist * cp * Math.sin(b.yaw), cam.target[1] + b.dist * Math.sin(b.pitch), cam.target[2] + b.dist * cp * Math.cos(b.yaw)];
+        // (not under the page)
+        eye[1] = Math.max(eye[1], 0.7);
+        cam.eye = eye;
+        // What was sharp stays sharp, and the shadows cover what is seen from further away
+        st.focus *= b.dist / b.f.dist;
+        const R = Math.max(st.shadowR, Math.min(420, b.dist * 1.3)), far = sat((R - 150) / 270) * b.e;
+        st.shadowAt = [st.shadowAt[0] * (1 - far), 0, st.shadowAt[2] * (1 - far)];
+        st.shadowR = st.shadowR + (R - st.shadowR) * b.e;
+    };
+
     /* -------------------------------------------------------------------------------------- Transport */
     const T = S.transport = { show: 0, target: 0, last: 0, drag: false, mx: -1, my: -1 };
     const barX0 = () => 150, barX1 = () => S.vw - 80, barY = 76;
@@ -122,13 +185,15 @@ Paper.setup = function() {
         c.beginPath(); c.arc(px, barY, T.drag ? 7 : 5, 0, Math.PI * 2); c.fill();
         const mm = (t) => Math.floor(t / 60) + ":" + ("0" + Math.floor(t % 60)).slice(-2);
         type(c, mm(S.t) + " / " + mm(S.duration), x0, barY + 26, { font: S.font.sans, size: 12, align: 0, tracking: 1, alpha: a * 0.6 });
-        type(c, "space  pause      ← →  chapters      ↑ ↓  one second      click the bar to scrub", x1, barY + 26,
-            { font: S.font.sans, size: 12, align: 1, tracking: 0.6, alpha: a * 0.38 });
+        type(c, cw < 1250 ? "space  pause      drag  turn      wheel  zoom      the bar scrubs"
+            : "space  pause      ← →  chapters      ↑ ↓  one second      drag  turn around      wheel  zoom      double click  the camera of the film      the bar scrubs",
+            x1, barY + 26, { font: S.font.sans, size: 12, align: 1, tracking: 0.6, alpha: a * 0.38 });
     };
     const timeAt = (x) => sat((x - barX0()) / (barX1() - barX0())) * S.duration;
     S.stage.on("mousemove", (e) => {
         T.mx = e.x; T.my = e.y; T.last = S.now(); T.target = 1;
         if (T.drag) S.seek(timeAt(e.x));
+        else if (O.drag) { O.turn(e.x - O.mx, e.y - O.my); O.dx += Math.abs(e.x - O.mx); O.dy += Math.abs(e.y - O.my); O.mx = e.x; O.my = e.y; }
         S.kick();
     });
     S.stage.on("mousedown", (e) => {
@@ -143,10 +208,17 @@ Paper.setup = function() {
             T.drag = true;
             return S.seek(timeAt(e.x));
         }
-        S.toggle();
+        // On the picture: the camera. A second press within 0.35 s, at the same place, gives it back to the film
+        const now = S.now();
+        if (now - O.downAt < 350 && O.dx + O.dy < 8 && Math.abs(e.x - O.mx) + Math.abs(e.y - O.my) < 8) { O.downAt = 0; return O.release(); }
+        O.downAt = now; O.dx = 0; O.dy = 0;
+        O.drag = true; O.mx = e.x; O.my = e.y;
+        if (O.w > 0) { O.take(); S.kick(); }
     });
-    const up = () => { T.drag = false; };
+    const up = () => { T.drag = false; if (O.drag) { O.drag = false; O.last = S.now(); } };
     S.stage.on("mouseup", up);
+    // (the wheel of the window, 64 for a step towards the viewer, which moves the camera away)
+    window.on("wheel", (e) => { T.last = S.now(); if (e.yrel) O.zoom(Math.max(-3, Math.min(3, e.yrel / 64))); });
     window.on("keydown", (e) => {
         T.last = S.now();
         if (e.keyCode == 32) S.toggle();
@@ -158,7 +230,7 @@ Paper.setup = function() {
     });
 
     /* ------------------------------------------------------------------------------------------ Frames */
-    let frames = 0, statT = S.now(), worst = 0, prev = 0, running = false, lastT = S.t, lastRecord = 0;
+    let frames = 0, statT = S.now(), worst = 0, prev = 0, running = false, lastT = S.t, lastRecord = 0, lastNow = 0;
     S.cueAt = S.t;
     S.cues.sort((a, b) => a.t - b.t);
     /* Before the first frame a few moments of the piece are drawn behind a slate: the first use of each program,
@@ -189,6 +261,8 @@ Paper.setup = function() {
         }
         S.emit("frame", S.t, S.t - lastT, S.playing);
         lastT = S.t;
+        const back = O.step(now, Math.min(50, now - (lastNow || now)));
+        lastNow = now;
         // (a canvas that changed size shows what is drawn in it from the next frame on: the picture is drawn again)
         if (window.innerWidth != S.vw || window.innerHeight != S.vh) { S.fit(); S.again = 3; }
         if (S.again > 0) { S.again--; S.dirty = true; }
@@ -229,8 +303,8 @@ Paper.setup = function() {
             }
         }
         // At rest (paused, the transport settled) nothing asks for another frame
-        if (S.playing || moving || S.dirty || S.again > 0) requestAnimationFrame(frame);
-        else running = false;
+        if (S.playing || moving || back || S.dirty || S.again > 0) requestAnimationFrame(frame);
+        else { running = false; lastNow = 0; }
     };
     S.kick = () => { if (!running) { running = true; requestAnimationFrame(frame); } };
     // A window resized while the piece is at rest: a frame, which fits the picture to it

@@ -5,7 +5,9 @@
  * end, --stats logs the frame rate every 2 s, --hud keeps the transport on screen, --no-warmup starts at once
  * (see stage.js), --quit closes the window at the end, --end=<seconds> at that time, --no-dof and --samples=<n> change the
  * picture, --selftest drives the transport and quits, --bench logs what a frame costs (use it with --hold),
- * --size=<w>x<h> resizes the window.
+ * --size=<w>x<h> resizes the window, --shots=<t1>,<t2>... --save holds each time in turn and saves the picture
+ * as private://shot-<t>.png (with --orbit=<degrees around>,<degrees up>,<distance factor>, from the camera of
+ * the viewer).
  */
 "use strict";
 
@@ -49,16 +51,36 @@
             [3600, () => window.simulateMouse("up", bar(36), y, 0), () => "released, playing: " + S.playing],
             [4200, () => { window.simulateMouse("move", bar(17), y - 22); window.simulateMouse("down", bar(17), y - 22, 0); window.simulateMouse("up", bar(17), y - 22, 0); },
                 () => "click on the name of chapter III (starts at 15): t = " + S.t.toFixed(2)],
-            [4800, () => { window.simulateMouse("move", 800, 300); window.simulateMouse("down", 800, 300, 0); window.simulateMouse("up", 800, 300, 0); }, () => "click on the stage, playing: " + S.playing + " at " + S.t.toFixed(2)],
-            [5600, () => {}, () => "still at " + S.t.toFixed(2) + ", transport " + S.transport.show.toFixed(2)],
-            // The keys: the listener of the stage is called as a key of the system would call it
-            [5800, () => window.emit("keydown", { keyCode: 39 }), () => "right (next chapter: IV, 26.5): t = " + S.t.toFixed(2)],
-            [6000, () => window.emit("keydown", { keyCode: 38 }), () => "up (one second more): t = " + S.t.toFixed(2)],
-            [6200, () => window.emit("keydown", { keyCode: 37 }), () => "left (previous chapter): t = " + S.t.toFixed(2)],
-            [6400, () => window.emit("keydown", { keyCode: 36 }), () => "home: t = " + S.t.toFixed(2)],
-            [6600, () => window.emit("keydown", { keyCode: 32 }), () => "space, playing: " + S.playing + " at " + S.t.toFixed(2)]
+            // The picture: a click does nothing, a drag turns the camera of the viewer, the wheel moves it, and the film plays on
+            [4800, () => { window.simulateMouse("move", 800, 300); window.simulateMouse("down", 800, 300, 0); window.simulateMouse("up", 800, 300, 0); },
+                () => "click on the picture, playing: " + S.playing + ", camera of the viewer: " + S.orbit.w.toFixed(2)],
+            [5400, () => { yaw0 = Math.atan2(S.camera(S.t).eye[0] - S.camera(S.t).target[0], S.camera(S.t).eye[2] - S.camera(S.t).target[2]); t0 = S.t;
+                window.simulateMouse("down", 800, 300, 0); window.simulateMouse("move", 900, 320); window.simulateMouse("move", 1000, 340); },
+                () => "drag of 200 px: camera of the viewer " + S.orbit.w.toFixed(2) + ", turned by " + ((S.orbit.yaw - yaw0) * 180 / Math.PI).toFixed(1) + " degrees, playing: " + S.playing],
+            [5700, () => { window.simulateMouse("up", 1000, 340, 0); d0 = S.orbit.dist; window.simulateMouse("wheel", 1000, 340, 0, 128); },
+                () => "wheel, two steps towards the viewer: distance " + d0.toFixed(0) + " to " + S.orbit.dist.toFixed(0) + ", film went on: " + (S.t - t0).toFixed(2) + " s"],
+            [6000, () => { for (let i = 0; i < 4; i++) window.simulateMouse("wheel", 1000, 340, 0, -64); }, () => "wheel, four steps away: distance " + S.orbit.dist.toFixed(0)],
+            [6300, () => { for (let i = 0; i < 2; i++) { window.simulateMouse("down", 1000, 340, 0); window.simulateMouse("up", 1000, 340, 0); } },
+                () => "double click: going back " + S.orbit.back + ", " + S.orbit.w.toFixed(2)],
+            [8000, () => {}, () => "1.7 s later, camera of the viewer: " + S.orbit.w.toFixed(2)],
+            // Space, as the keyboard of the system gives it; the other keys through the listener of the stage
+            [8200, () => { window._systemEvent("keydown", 32); window._systemEvent("keyup", 32); }, () => "space (a key of the system), playing: " + S.playing + " at " + S.t.toFixed(2)],
+            [8700, () => {}, () => "still at " + S.t.toFixed(2) + ", transport " + S.transport.show.toFixed(2)],
+            [8900, () => { window.simulateMouse("down", 700, 300, 0); window.simulateMouse("move", 760, 300); window.simulateMouse("up", 760, 300, 0); },
+                () => "drag while paused: camera of the viewer " + S.orbit.w.toFixed(2) + ", playing: " + S.playing],
+            [9100, () => window.emit("keydown", { keyCode: 39 }), () => "right (next chapter): t = " + S.t.toFixed(2)],
+            [9300, () => window.emit("keydown", { keyCode: 38 }), () => "up (one second more): t = " + S.t.toFixed(2)],
+            [9500, () => window.emit("keydown", { keyCode: 37 }), () => "left (previous chapter): t = " + S.t.toFixed(2)],
+            [9700, () => window.emit("keydown", { keyCode: 36 }), () => "home: t = " + S.t.toFixed(2)],
+            [9900, () => { window._systemEvent("keydown", 32); window._systemEvent("keyup", 32); }, () => "space, playing: " + S.playing + " at " + S.t.toFixed(2)],
+            // Left alone while the film plays, the view goes back by itself
+            [10100, () => { window.simulateMouse("down", 700, 300, 0); window.simulateMouse("move", 780, 320); window.simulateMouse("up", 780, 320, 0); },
+                () => "drag while playing: camera of the viewer " + S.orbit.w.toFixed(2)],
+            [12600, () => {}, () => "2.5 s without input: " + S.orbit.w.toFixed(2)],
+            [15300, () => {}, () => "5.2 s without input: " + S.orbit.w.toFixed(2) + ", playing: " + S.playing]
         ];
-        setTimeout(() => window.quit(), 7400);
+        let yaw0 = 0, t0 = 0, d0 = 0;
+        setTimeout(() => window.quit(), 15800);
         for (const [at, act, say] of steps) setTimeout(() => { act(); setTimeout(() => S.log("selftest: " + say()), 150); }, at);
     };
 
@@ -95,6 +117,31 @@
         if (size) setTimeout(() => Paper.log("size: window " + window.innerWidth + "x" + window.innerHeight + ", root " + document.canvas.width + "x" + document.canvas.height +
             ", gl " + Paper.gfx.canvas.width + "x" + Paper.gfx.canvas.height + " (" + Paper.gfx.w + "x" + Paper.gfx.h + "), stage " + Paper.stage.width + "x" + Paper.stage.height), 2500);
         if (flag("selftest")) selftest();
+        // --shots=<t1>,<t2>...: holds each time in turn; with --save each picture is saved as private://shot-<t>.png
+        const shots = process.argv.find((s) => s.startsWith("--shots="));
+        if (shots) {
+            const ts = shots.slice(8).split(",").map(Number);
+            ts.forEach((t, i) => {
+                setTimeout(() => {
+                    if (Paper.playing) Paper.toggle();
+                    Paper.seek(t);
+                    // --orbit=<degrees around>,<degrees up>,<distance, 1 for the one of the film>: the camera of the viewer
+                    const orbit = process.argv.find((s) => s.startsWith("--orbit="));
+                    if (orbit) {
+                        const [yaw, pitch, dist] = orbit.slice(8).split(",").map(Number), O = Paper.orbit;
+                        O.w = 0; O.take(); O.yaw += yaw * Math.PI / 180; O.pitch = pitch * Math.PI / 180; O.dist *= dist || 1; Paper.dirty = true;
+                    }
+                }, 900 + i * 900);
+                setTimeout(() => {
+                    if (flag("save")) {
+                        const png = document.toDataArray(), f = new File("private://shot-" + t + ".png");
+                        f.openSync("w+"); f.writeSync(png.data.buffer); f.close();
+                    }
+                    Paper.log("shot " + i + " " + t);
+                }, 900 + i * 900 + 450);
+            });
+            setTimeout(() => window.quit(), 900 + ts.length * 900 + 300);
+        }
         Paper.log("ready, " + Paper.duration + " s, " + Paper.scenes.length + " scenes, fonts " + JSON.stringify(Paper.font));
     });
 })();

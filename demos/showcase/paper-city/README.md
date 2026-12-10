@@ -10,12 +10,22 @@ bin\nidium.exe demos\showcase\paper-city\index.nml --t=30.6 --hold     # a given
 bin\nidium.exe demos\showcase\paper-city\index.nml --loop --stats      # plays again at the end, logs the frame rate
 ```
 
-Move the mouse to see the transport: click a chapter or drag along the bar to scrub, click anywhere else to
-pause. Keys: `space` pauses, `←` `→` go to the previous or next chapter, `↑` `↓` move one second, `Home`
-starts again. Other arguments: `--hud` (the transport stays on screen), `--no-warmup`, `--quit` (closes the
+**The mouse.** Drag on the picture to turn around the scene, and use the wheel to come closer or move away:
+the film keeps playing, seen from where you are (the camera of the viewer looks at what the camera of the film
+looks at). A double click, or 3.5 s without touching anything while the film plays, gives the picture back to
+the camera of the film, in 1.4 s. Paused, the view stays yours for as long as you want. Move the mouse to see
+the transport: click a chapter or drag along the bar to scrub. Only the bar scrubs, and nothing but `space`
+pauses.
+
+**The keys.** `space` pauses and resumes, `←` `→` go to the previous or next chapter, `↑` `↓` move one
+second, `Home` starts again.
+
+Other arguments: `--shots=<t1>,<t2>... --save` (saves the picture at each of these times as
+`private://shot-<t>.png` and quits; with `--orbit=<degrees around>,<degrees up>,<distance factor>`, seen by
+the camera of the viewer), `--hud` (the transport stays on screen), `--no-warmup`, `--quit` (closes the
 window at the end), `--end=<seconds>` (closes it at that time), `--no-dof` and `--samples=<n>` (the picture
-without depth of field, with another multisampling than 4), `--selftest` (scrubs, jumps and pauses with
-simulated mouse events, logs `[paper] selftest:` lines and quits), `--bench --hold` (what a frame costs, see
+without depth of field, with another multisampling than 4), `--selftest` (scrubs, jumps, turns, zooms and
+pauses with simulated mouse events and keys, logs `[paper] selftest:` lines and quits), `--bench --hold` (what a frame costs, see
 the measurements), `--size=<width>x<height>` (resizes the window once the piece is ready).
 
 ## The story
@@ -46,18 +56,41 @@ the time they leave and a seed; the wings of a crane flap in its vertex shader.
 
 **The city is a function of a seed.** `city.js` lays out the blocks from hashes: parks, blocks of four, two
 or one lot, heights that fall with the distance to the plaza, a river with its trees and bridges, the first
-house alone with its garden, and the tower. It also fills a small map of the heights and of the times
-the pieces open at, which the shaders read for the occlusion between buildings (16 taps around a point, so
-the streets are darker than the roofs and the shade follows the pieces as they stand up).
+house alone with its garden, and the tower. It also fills a map of the heights (two texels for a unit of the
+book, every piece that stands on another included) and of the times the pieces open at, which the shaders
+read for the occlusion between buildings: 24 taps around a point, at three distances, the closest one where a
+piece touches the page or the roof under it. The streets are darker than the roofs, a wall is darker at its
+foot, and the shade follows the pieces as they stand up.
+
+**The paper.** One sheet of 512 texels is made when the piece starts (41 to 45 ms): 2 600 fibers drawn one by one
+over a grain, most of them lighter than the pulp. It gives how the surface leans, its tone, and how dense the
+sheet is at each place. Every piece is cut from another place of it, and it is read at two sizes so that no
+pattern repeats on a large wall. On it:
+
+- *the card has a thickness*: each vertex of a model knows which of its edges are cut and which are folded
+  (`city.js`), and the fragment shader computes how far it is from them, in units of the book, from the
+  derivatives of these numbers. A cut edge shows the white side of the card, as wide as the card is thick
+  from where it is seen and lit as the side it is; a fold is round over a tenth of a unit, with the hair of
+  bare paper a crease leaves in a printed sheet;
+- *what is printed*: tints are screens of dots that fade into a flat tint with the distance, windows have a
+  frame and bars left without ink, houses have a door, sloped roofs rows of tiles, flat roofs a line along
+  their edge, pyramids stripes, the streets of the page a screen of grey. The ink doesn't take the same
+  everywhere on the sheet;
+- *light through the sheet*: a face turned away from the sun gets a part of it, warmer, more where the sheet
+  is less dense, and most on the leaves of the trees. At night the wall around a lit window glows a little,
+  and the paper of a lantern shows its fibers and the folds between its sides.
 
 **A frame** (`render.js`):
 
 1. the shadows of the sun: the depth of the pieces in a 4096² map, seen from the sun, which moves by whole
-   texels so that the shadows don't shimmer (9 taps to soften them);
-2. the scene in a multisampled (4x) half float buffer: the sky (a gradient, the sun or the moon, stars, and
-   clouds that are sheets of paper stacked on each other), the table and the book, the pieces (paper that
-   lets the light of a low sun through, darker folds, windows drawn by the fragment shader, each with its own
-   hour to light up), the cranes and the lanterns;
+   texels so that the shadows don't shimmer. They are soft, and softer far from what casts them: 8 taps look
+   at the map for the distance to what hides the sun, then 16 taps are compared around the point in a circle
+   of that size (each tap filtered by the GPU), turned by a different angle at each pixel;
+2. the scene in a multisampled (4x) half float buffer, its depth first, so that only what is seen is shaded:
+   the sky (a gradient, the sun or the moon, stars, and
+   clouds that are sheets of paper stacked on each other), the table and the book, the pieces (see the paper,
+   above; each window has its own hour to light up), the cranes and the lanterns. Besides the sun and the
+   sky, what is over the page gets the light the page sends back when the sun is on it, warmer than the sky;
 3. the film: depth of field from two smaller, blurred pictures, light shafts from a low sun (28 steps
    through the depth buffer towards it), bloom (6 levels down, 5 up), the ACES curve, a print grade, a
    vignette, grain, and colors that part for a moment at each blow of the piece (`Paper.shake()`).
@@ -69,7 +102,7 @@ The title and the transport are 2D canvases over the WebGL one.
   that holds it), the light, the chapters with their cues.
 - `city.js`: the models and the layout.
 - `render.js`: the shaders and the frame.
-- `stage.js`: the clock, the transport, the warm-up.
+- `stage.js`: the clock, the transport, the camera of the viewer (`Paper.orbit`), the warm-up.
 - `main.js`: the arguments, the fonts.
 
 ## For the score
@@ -111,18 +144,31 @@ The moods of the chapters: **FOLD** (0 s): Before dawn, a blank page in a dark r
 
 ## Measurements
 
-Windows 10, RTX 4090, 165 Hz, a window of 1600x900.
+Windows 10, RTX 4090, 165 Hz, a window of 1600x900, in the background (`NIDIUM_BACKGROUND=1`), no or one
+other nidium window open, the GPU between 5 and 66 % when each run ended.
 
-- **Played** (`--stats --quit`, the whole piece, 9 other nidium windows open, the GPU at 20 to 47 %): 165 fps
-  in each of the 22 windows of 2 s, 2 frames over 12 ms (14.9 ms around 19 s, 12.1 ms around 35 s), JS 0.2 to
-  0.6 ms a frame. Two earlier plays, with the GPU at 64 to 81 % from other programs, gave 121 to 165 fps and
-  hundreds of late frames, at different places each time.
-- **A frame costs 0.5 to 1.1 ms** in that same quiet moment (`--bench --hold`: every 3 s of the piece, the
-  same frame is drawn 24 times and the GPU waited for with `gl.finish()`, best of 4 rounds), and 1 to 2.5 ms
-  with the GPU at 80 % from other programs. The budget of a frame at 165 Hz is 6.06 ms.
+- **Played** (`--stats --quit`, the whole piece, three times): 165 fps in 14 to 18 of the 22 windows of 2 s
+  and 164 in the others, JS 0.2 to 0.4 ms a frame, and 6, 13 and 9 frames over 12 ms (12.1 to 27.8 ms). The
+  piece as it was before the paper and the soft shadows, twice in the same conditions: 165 fps in 19 and 21
+  windows, 164 in the others, 4 and 9 late frames.
+  The late frames are not the picture. In every run, before and after, most of them come once a second of
+  the clock of the machine, at the same fraction of a second through the run, and the record of the engine
+  shows 0.2 to 0.4 ms of script and under 1 ms of drawing for these frames: what stops the loop there was not
+  found. The score adds its own: 7.3 to 8.1 ms of script every 2 s (none in a run without `score.js`, which
+  had 19 late frames of the first kind).
+- **A frame costs 0.46 to 0.62 ms** from the avenue on, and 1.2 to 1.4 ms in the first chapter, close to the
+  house (`--bench --hold`: every 3 s of the piece, the same frame is drawn 24 times and the GPU waited for
+  with `gl.finish()`, best of 4 rounds). Before: 0.40 to 0.57 ms from 10 s on, and 0.9 to 1.3 ms
+  until then (at 7.5 s a frame went from 0.90 to 0.62 ms). The budget of a frame
+  at 165 Hz is 6.06 ms.
 - The warm-up draws the piece at 22 times before it starts behind the slate, so that each
   program is compiled and used once before the play starts.
-- `--selftest`: scrub to 24 s, drag to 36 s, click on chapter III (15 s), pause, then the keys (right, up, left,
-  `Home`, space, given to the listener of the stage): all as expected.
+- `--selftest`: scrub to 24 s, drag to 36 s, click on chapter III (15 s); a click on the picture changes
+  nothing; a drag of 200 px turns the view by 60 degrees while the film plays; two steps of the wheel towards
+  the viewer move away (49 to 61 units), four the other way come closer (39); a double click gives the view
+  back (0 after 1.7 s); space, as a key of the system, pauses and resumes; a drag while paused turns the
+  view and stays paused; then right, up, left and `Home`; and a view left alone while the film plays is
+  still the viewer's after 2.5 s and the film's after 5.2 s. All as expected.
 - The window can be resized (`--size=2200x800` does it from the command line): the picture follows, paused
-  or playing. Checked at 2200x800, 1000x900 and 1280x720.
+  or playing. Checked at 2200x800, 1000x900 and 1280x720 before the camera of the viewer and the paper were
+  added; since, one picture at 1000x900 from the camera of the viewer.
