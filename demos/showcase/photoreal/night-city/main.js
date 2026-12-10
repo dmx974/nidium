@@ -51,7 +51,7 @@ async function main() {
         orbit: { target: [0, 3, -20], distance: 18, yaw: 0.2, pitch: 0.2, min: 2, max: 80, fov: 42, minPitch: -0.1 },
         shots,
         settings: {
-            exposure: 0.6, bloom: 0.07, bloomRadius: 0.85, envIntensity: 0.1, skyIntensity: 1.5, skyBlur: 0, sun: false,
+            exposure: 0.85, bloom: 0.07, bloomRadius: 0.85, envIntensity: 0.2, skyIntensity: 1.5, skyBlur: 0, sun: false,
             fog: 0.012, fogColor: [0.04, 0.05, 0.08], fogHeight: 0, fogFalloff: 0.06,
             volumetric: 0.02, volumetricLights: 0.25, volumetricAmbient: 0.02, volumetricAnisotropy: 0.5, volumetricDistance: 70, volumetricNoise: [0.4, 0.1, 0.12, 0.6],
             ssaoRadius: 0.5, ssaoIntensity: 1.0, vignette: 0.5, grain: 0.025, contrast: 1.08, saturation: 1.1, planeHeight: 0,
@@ -203,13 +203,21 @@ async function main() {
         const x = side * (STREET.road + 0.45);
         const l = R.add(lampModel.clone());
         l.matrix = m4.translation(x, 0.15, z);
-        const light = { type: "point", position: [x, 3.42, z], color: [1.0, 0.58, 0.26], intensity: 22, range: 18, radius: 0.12 };
+        const light = { type: "point", position: [x, 3.42, z], color: [1.0, 0.6, 0.3], intensity: 30, range: 22, radius: 0.12 };
         R.lights.push(light);
         lamps.push(light);
     }
 
+    // The light of the lit windows on the facades: soft warm fills along each side (no highlights)
+    for (let k = 0; k < 10; k++) {
+        const side = k % 2 ? 1 : -1, z = 2 - Math.floor(k / 2) * 11;
+        R.lights.push({ type: "point", position: [side * (FACADE_X - 2.2), 7, z], color: [1.0, 0.75, 0.5], intensity: 5, range: 11, radius: 2, diffuse: true });
+    }
+
     // Props
     const car = Model.fromGLTF(ctx, carG);
+    // A tarp soaked by the rain: a wet coat that catches the neon
+    for (const mt of car.materials) mt.clearcoat = { factor: 1, roughness: 0.06 };
     for (const [x, z, a] of [[-3.4, -9, 0.02], [3.4, -31, Math.PI - 0.03], [-3.45, -40, -0.02]]) {
         const c = R.add(car.clone());
         c.matrix = m4.multiply(m4.translation(x, 0, z), m4.rotationY(a));
@@ -306,12 +314,12 @@ async function main() {
     R.add(neonB.build("neon-flicker"));
 
     // Rain: thin streaks around the camera (the vertex shader makes them fall and wrap)
-    const rainMat = new Material({ name: "rain", baseColor: [0.5, 0.55, 0.6, 0.16], roughness: 0.1, emissive: [0.09, 0.1, 0.11], alphaMode: "BLEND", unlit: true, castShadow: false, rain: [11, 14, 16, 1.2] });
+    const rainMat = new Material({ name: "rain", baseColor: [0.5, 0.55, 0.6, 0.16], roughness: 0.1, emissive: [0.09, 0.1, 0.11], alphaMode: "BLEND", unlit: true, castShadow: false, afterTAA: true, rain: [11, 12, 12, 1.2] });
     const rain = Model.fromPrimitive(ctx, geo.cube(0.005, 0.4, 0.005), rainMat);
     {
-        const N = 9000, mats = new Float32Array(N * 16);
+        const N = 8000, mats = new Float32Array(N * 16);
         for (let i = 0; i < N; i++) {
-            const m = m4.multiply(m4.translation((rand() - 0.5) * 32, rand() * 14, (rand() - 0.5) * 32), m4.rotationY(rand() * 3));
+            const m = m4.multiply(m4.translation((rand() - 0.5) * 24, rand() * 12, (rand() - 0.5) * 24), m4.rotationY(rand() * 3));
             // A slight slant along the drift
             m[4] = 0.08;
             mats.set(m, i * 16);

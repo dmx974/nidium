@@ -381,6 +381,7 @@ uniform float uGrain;
 uniform float uTime;
 uniform vec3 uLift;
 uniform vec3 uGain;
+uniform float uSharpen;       // after the temporal filter, which softens a little
 
 // AgX (Troy Sobotka), the fitted version of the Blender look by bwrensch, "punchy" look
 vec3 agxContrast(vec3 x) {
@@ -428,6 +429,17 @@ void main() {
         c = vec3(texture(uScene, uv - o).r, texture(uScene, uv).g, texture(uScene, uv + o).b);
     } else {
         c = texture(uScene, uv).rgb;
+    }
+    if (uSharpen > 0.0) {
+        // Unsharp mask in a compressed space (x / (1 + max)), so the highlights don't ring
+        vec2 t = 1.0 / vec2(textureSize(uScene, 0));
+        vec3 n = texture(uScene, uv + vec2(0.0, t.y)).rgb, s = texture(uScene, uv - vec2(0.0, t.y)).rgb;
+        vec3 e = texture(uScene, uv + vec2(t.x, 0.0)).rgb, w = texture(uScene, uv - vec2(t.x, 0.0)).rgb;
+        #define K(x) ((x) / (1.0 + max(max((x).r, (x).g), (x).b)))
+        vec3 k = K(c), kn = K(n), ks = K(s), ke = K(e), kw = K(w);
+        vec3 mn = min(min(kn, ks), min(ke, kw)), mx = max(max(kn, ks), max(ke, kw));
+        vec3 sharp = clamp(k + (k - (kn + ks + ke + kw) * 0.25) * uSharpen * 2.0, min(mn, k) * 0.85, min(max(mx, k) * 1.15, vec3(0.995)));
+        c = sharp / (1.0 - max(max(sharp.r, sharp.g), sharp.b));
     }
     c += texture(uBloom, uv).rgb * uBloomStrength;
     c *= exp2(uExposure) * uWhiteBalance;

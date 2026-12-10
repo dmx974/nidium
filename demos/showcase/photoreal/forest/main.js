@@ -149,7 +149,7 @@ async function main() {
     ground.castShadow = false;
 
     // Pollen in the light: slow motes (the rain shader with a slow fall)
-    const moteMat = new Material({ name: "motes", baseColor: [1, 0.95, 0.8, 0.3], emissive: [0.35, 0.3, 0.22], alphaMode: "BLEND", unlit: true, castShadow: false, rain: [0.05, 6, 9, 0.12] });
+    const moteMat = new Material({ name: "motes", baseColor: [1, 0.95, 0.8, 0.3], emissive: [0.35, 0.3, 0.22], alphaMode: "BLEND", unlit: true, castShadow: false, afterTAA: true, rain: [0.05, 6, 9, 0.12] });
     const motes = Model.fromPrimitive(ctx, geo.sphere(0.004, 6), moteMat);
     {
         const N = 1200, mats = new Float32Array(N * 16);

@@ -63,7 +63,7 @@ void main() {
     nm = mat3(model);
 #endif
     vec4 wp = model * vec4(aPosition, 1.0);
-    float rainWiden = 1.0;
+    float rainWiden = 1.0, rainFade = 1.0;
 #ifdef RAIN
     {
         // The drops fill a box that follows the camera: each one falls and wraps around
@@ -79,6 +79,8 @@ void main() {
         vec3 off = wp.xyz - o;
         rainWiden = max(1.0, length(q - uCameraPos) * 0.0016 / max(length(off.xz) * 2.0, 1e-4));
         off.xz *= rainWiden;
+        // The far drops fade out: behind them, the temporal filter would draw their paths as streaks on the walls
+        rainFade = 1.0 - smoothstep(uRainBox.z * 0.45, uRainBox.z, length(q.xz - uCameraPos.xz));
         wp.xyz = q + off;
     }
 #endif
@@ -102,7 +104,7 @@ void main() {
 #else
     vColor = vec4(1.0);
 #endif
-    vColor.a /= rainWiden;
+    vColor.a *= rainFade / rainWiden;
     vViewZ = -(uView * wp).z;
     vClip = uViewProj * wp;
     gl_Position = vClip;

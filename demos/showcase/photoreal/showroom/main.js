@@ -68,11 +68,11 @@ async function main() {
 
     const app = new App({
         name: "showroom", title: "PHOTOREAL // SHOWROOM", subtitle: "glTF 2.0 / IBL / clearcoat / transmission", accent: "#4fe3ff",
-        orbit: { target: [0, 0.6, 0], distance: 7, yaw: 0.7, pitch: 0.18, min: 1.5, max: 20, fov: 35 },
+        orbit: { target: [0, 0.6, 0], distance: 7, yaw: 0.7, pitch: 0.18, min: 1.5, max: 8.5, fov: 35 },
         shots,
         settings: {
             exposure: 0.0, bloom: 0.035, envIntensity: 1.0, skyBlur: 4.5, skyIntensity: 0.22, shadowDistance: 18,
-            shadowSoftness: 3.0, ssaoRadius: 0.35, planeHeight: 0.06, vignette: 0.35, grain: 0.01, contrast: 1.04, saturation: 1.02,
+            shadowSoftness: 3.0, ssaoRadius: 0.35, planeHeight: 0.06, vignette: 0.35, sharpen: 0.4, grain: 0.01, contrast: 1.04, saturation: 1.02,
         },
         info: [() => ["PRODUCT", PRODUCTS[state.product].name]],
     });
@@ -107,6 +107,41 @@ async function main() {
     const ring = R.add(new Model("ring"));
     ring.add(new Geometry(ctx, geo.cylinder(1, 0.012, 128, false)), ringMat);
     ring.castShadow = false;
+
+    // The cyclorama: a curved cove (floor to wall without a corner) around the stage, open on the side of the
+    // cameras, so the studio has a horizon the light fades on. And three softboxes above, the bands of light
+    // the floor reflects.
+    {
+        const RIN = 9, COVE = 3, TOP = 10, A0 = Math.PI * 0.25 - Math.PI * 0.75, A1 = Math.PI * 0.25 + Math.PI * 0.75;
+        const profile = [];
+        for (let i = 0; i <= 12; i++) { const a = i / 12 * Math.PI / 2; profile.push([RIN + COVE * Math.sin(a), COVE * (1 - Math.cos(a)), -Math.sin(a), Math.cos(a)]); }
+        for (let i = 1; i <= 6; i++) profile.push([RIN + COVE, COVE + (TOP - COVE) * i / 6, -1, 0]);
+        const SEG = 96, pos = [], nrm = [], uv = [], idx = [];
+        for (let j = 0; j <= SEG; j++) {
+            // around the stage, centered behind it (-x -z)
+            const t = A0 + (A1 - A0) * j / SEG + Math.PI;
+            const rx = Math.cos(t), rz = Math.sin(t);
+            profile.forEach(([r, y, nr, ny], i) => {
+                pos.push(rx * r, y, rz * r);
+                nrm.push(rx * nr, ny, rz * nr);
+                uv.push(j / SEG * 8, i / profile.length * 2);
+            });
+        }
+        const P = profile.length;
+        for (let j = 0; j < SEG; j++) for (let i = 0; i < P - 1; i++) {
+            const a = j * P + i, b = a + P;
+            idx.push(a, a + 1, b, b, a + 1, b + 1);
+        }
+        const cycMat = new Material({ name: "cyclorama", baseColor: [0.16, 0.165, 0.17, 1], roughness: 0.92, doubleSided: true });
+        const cyc = R.add(Model.fromPrimitive(ctx, geo.mesh(pos, nrm, uv, idx), cycMat));
+        cyc.castShadow = false;
+        const boxMat = new Material({ name: "softbox", baseColor: [0, 0, 0, 1], emissive: [5, 5, 5.2], unlit: true, castShadow: false });
+        for (const x of [-2.6, 0, 2.6]) {
+            const sb = R.add(Model.fromPrimitive(ctx, geo.cube(0.7, 0.04, 7), boxMat));
+            sb.matrix = m4.multiply(m4.translation(x, 6.5, -0.5), m4.rotationY(0.6));
+            sb.castShadow = false;
+        }
+    }
 
     // The key light: a soft spot from above, in front
     const key = { type: "spot", position: [3, 7, 4], direction: [-3, -7, -4], color: [1, 0.96, 0.9], intensity: 60, range: 30, radius: 0.6, inner: 0.25, outer: 0.6, castShadow: true, softness: 4 };

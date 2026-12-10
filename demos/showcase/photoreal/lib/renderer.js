@@ -28,6 +28,7 @@ export class Material {
             uvSets: [0, 0, 0, 0], emissiveUV: 0, uvTransform: null, triplanar: 0,
             clearcoat: null, sheen: null, transmission: null, volume: null, specular: null, iridescence: null, dispersion: 0,
             unlit: false, wet: null, castShadow: true, planar: 0,
+            afterTAA: false,    // drawn after the temporal filter (fast thin particles: rain), without jitter nor history
         }, o);
     }
 
@@ -699,7 +700,8 @@ export class Renderer {
         // Prepass
         const visible = this._visibleItems(viewProj);
         const opaque = visible.filter((it) => !it.material.transmissive);
-        const transparent = visible.filter((it) => it.material.transmissive);
+        const late = visible.filter((it) => it.material.transmissive && it.material.afterTAA && s.taa);
+        const transparent = visible.filter((it) => it.material.transmissive && !late.includes(it));
         ctx.bind(this.prepass);
         gl.clearColor(0, 0, 1, 1);
         gl.clearDepth(1);
@@ -863,6 +865,21 @@ export class Renderer {
             color = dst.colors[0];
             this.historyValid = true;
             this.cut = false;
+            // What moves too fast for the history (rain): drawn on the filtered image, tested against the depth
+            if (late.length) {
+                ctx.pass(POST.COPY_FS, this.hdr, { uSource: color });
+                ctx.bind(this.hdr);
+                gl.enable(gl.DEPTH_TEST);
+                gl.depthFunc(gl.LEQUAL);
+                gl.depthMask(false);
+                gl.enable(gl.BLEND);
+                gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+                const g3 = Object.assign({}, globals, { uViewProj: viewProjBase, uSceneColor: this.sceneCopy.colors[0], uSceneLevels: this.sceneCopy.colors[0].levels });
+                for (const it of late) this._draw([it], "main", g3);
+                gl.disable(gl.BLEND);
+                gl.depthMask(true);
+                color = this.hdr.colors[0];
+            }
         }
         this.prevViewProj = viewProjBase;
 
@@ -904,6 +921,7 @@ export class Renderer {
             uScene: color, uBloom: bloomTex, uBloomStrength: s.bloom, uExposure: s.exposure, uTonemap: s.tonemap,
             uContrast: s.contrast, uSaturation: s.saturation, uWhiteBalance: s.whiteBalance, uVignette: s.vignette,
             uAberration: s.aberration, uGrain: s.grain, uTime: this.time, uLift: s.lift, uGain: s.gain,
+            uSharpen: s.taa ? (s.sharpen === undefined ? 0.2 : s.sharpen) : 0,
         });
         T.total = performance.now() - tStart;
         this.stats = { drawCalls: ctx.stats.drawCalls, triangles: ctx.stats.triangles, visible: visible.length };
