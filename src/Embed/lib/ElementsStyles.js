@@ -107,11 +107,23 @@ class ElementStyle {
     }
 
     writeInherit(element, value) {
-        if (this.repaint) {
-            element.requestPaint();
-        }
+        const key = `_Style_${this.name}`;
 
-        element.inherit[`_Style_${this.name}`] = value;
+        element.inherit[key] = value;
+
+        if (this.repaint) {
+            /* The children that don't set it read it from |element| (their
+               text nodes) : they paint again too */
+            (function repaint(el) {
+                el.requestPaint();
+                const children = el.getChildren ? el.getChildren() : [];
+                for (const child of children) {
+                    if (!child.inherit || !Object.prototype.hasOwnProperty.call(child.inherit, key)) {
+                        repaint(child);
+                    }
+                }
+            })(element);
+        }
     }
 }
 

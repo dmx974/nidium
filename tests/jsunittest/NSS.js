@@ -305,4 +305,24 @@ Tests.registerAsync("NSS painting by hand", function(next) {
     });
 }, 3000);
 
+Tests.registerAsync("NSS inherited color repaints the text of the children", function(next) {
+    var id = name("el");
+    create(`<span id="${id}" style="{width: 200, height: 20, color: 'red'}">Hello</span>`, function(container) {
+        var span = find(container, id);
+        var text = span.getChildren()[0];
+        var painted = 0;
+        var requestPaint = text.requestPaint;
+        text.requestPaint = function() {
+            painted++;
+            return requestPaint.apply(this, arguments);
+        };
+
+        span.style.color = "blue";
+
+        Assert.equal(text.style.color, "blue", "the text node reads the color of its parent");
+        Assert(painted > 0, "the text node paints again");
+        done(container, next);
+    });
+}, 2000);
+
 })();
