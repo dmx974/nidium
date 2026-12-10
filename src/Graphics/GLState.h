@@ -89,6 +89,8 @@ public:
             int32_t u_resolution;
             int32_t u_position;
             int32_t u_padding;
+            /* n_Transform : window -> canvas before its transformation */
+            int32_t u_transform;
         } uniforms;
     } m_GLObjects;
 

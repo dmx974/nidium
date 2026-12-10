@@ -313,8 +313,12 @@ void CanvasContext::traceHandler(class JSTracer *trc)
     }
 }
 
-void CanvasContext::updateMatrix(
-    float left, float top, float layerWidth, float layerHeight, GLState *glstate)
+void CanvasContext::updateMatrix(float left,
+                                 float top,
+                                 float layerWidth,
+                                 float layerHeight,
+                                 GLState *glstate,
+                                 const SkMatrix *matrix)
 {
 
     if (!m_GLState) {
@@ -357,6 +361,14 @@ void CanvasContext::updateMatrix(
 
     m_Transform.preScale((ratioX), (ratioY), 1);
 
+    if (matrix && !matrix->isIdentity()) {
+        /* From the coordinates of OpenGL to pixels, transformed, and back */
+        SkM44 toDevice = SkM44::Scale(px / 2, -py / 2).preTranslate(1, -1);
+        SkM44 toGL     = SkM44::Translate(-1, 1).preScale(2 / px, -2 / py);
+
+        m_Transform = toGL * SkM44(*matrix) * toDevice * m_Transform;
+    }
+
     if (m_GLState->m_GLObjects.uniforms.u_projectionMatrix != -1) {
         GLfloat mat4[16];
         m_Transform.getColMajor(mat4);
@@ -380,7 +392,9 @@ void CanvasContext::setupShader(float opacity,
                                 float left,
                                 float top,
                                 float wWidth,
-                                float wHeight)
+                                float wHeight,
+                                const SkMatrix *matrix,
+                                float layerHeight)
 {
     uint32_t program = this->getProgram();
     NIDIUM_GL_CALL_MAIN(UseProgram(program));
@@ -405,6 +419,31 @@ void CanvasContext::setupShader(float opacity,
         if (m_GLState->m_GLObjects.uniforms.u_padding != -1)
             NIDIUM_GL_CALL_MAIN(
                 Uniform1f(m_GLState->m_GLObjects.uniforms.u_padding, padding));
+        if (m_GLState->m_GLObjects.uniforms.u_transform != -1) {
+            /*
+                gl_FragCoord (y up) back to where it would be without the
+                transformation : the program tells the canvas from the rest
+                of the window, and gives gl_FragCoord relative to it
+            */
+            SkMatrix toCanvas;
+            SkMatrix inverse;
+
+            if (matrix && !matrix->isIdentity() && matrix->invert(&inverse)) {
+                SkMatrix flip = SkMatrix::MakeAll(1, 0, 0, 0, -1, layerHeight, 0, 0, 1);
+
+                toCanvas = SkMatrix::Concat(flip, SkMatrix::Concat(inverse, flip));
+            }
+
+            /* Column major */
+            GLfloat mat3[9] = { toCanvas[SkMatrix::kMScaleX], toCanvas[SkMatrix::kMSkewY],
+                                toCanvas[SkMatrix::kMPersp0], toCanvas[SkMatrix::kMSkewX],
+                                toCanvas[SkMatrix::kMScaleY], toCanvas[SkMatrix::kMPersp1],
+                                toCanvas[SkMatrix::kMTransX], toCanvas[SkMatrix::kMTransY],
+                                toCanvas[SkMatrix::kMPersp2] };
+
+            NIDIUM_GL_CALL_MAIN(UniformMatrix3fv(m_GLState->m_GLObjects.uniforms.u_transform,
+                                                 1, GL_FALSE, mat3));
+        }
     }
 }
 
@@ -413,7 +452,9 @@ void CanvasContext::preComposeOn(Canvas2DContext *layer,
                                  float top,
                                  double opacity,
                                  double zoom,
-                                 const Rect *rclip)
+                                 const Rect *rclip,
+                                 const SkMatrix *matrix,
+                                 const SkRect *deviceClip)
 {
     bool revertScissor = false;
     float ratio        = SystemInterface::GetInstance()->backingStorePixelRatio();
@@ -442,6 +483,14 @@ void CanvasContext::preComposeOn(Canvas2DContext *layer,
                                layerSize.height() - (r.top() + r.height()),
                                r.width(), r.height()));
         revertScissor = true;
+    } else if (deviceClip != NULL) {
+        /* The clip of a transformed canvas : what contains it, in pixels of the device */
+        SkIRect r = deviceClip->roundOut();
+        NIDIUM_GL_CALL(layer->m_GLState->getNidiumGLContext(),
+                       Enable(GL_SCISSOR_TEST));
+        NIDIUM_GL_CALL(layer->m_GLState->getNidiumGLContext(),
+                       Scissor(r.left(), layerSize.height() - r.bottom(), r.width(), r.height()));
+        revertScissor = true;
     }
 
     this->flush();
@@ -453,10 +502,11 @@ void CanvasContext::preComposeOn(Canvas2DContext *layer,
 
     this->setupShader(static_cast<float>(opacity), width, height, left, top,
                       layer->getHandler()->getComputedWidth(),
-                      layer->getHandler()->getComputedHeight());
+                      layer->getHandler()->getComputedHeight(), matrix,
+                      static_cast<float>(layerSize.height()));
 
     this->updateMatrix(left * ratio, top * ratio, layerSize.width(),
-                       layerSize.height(), layer->m_GLState);
+                       layerSize.height(), layer->m_GLState, matrix);
 
     layer->drawTexture(this->getTextureID());
 

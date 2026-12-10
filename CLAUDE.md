@@ -479,7 +479,9 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   window is composed, nothing is laid out again. The children follow their parent, the mouse hits the transformed
   shape and `layerX`/`layerY` are on the canvas (`CanvasHandler::m_Transform`, the matrix of each canvas is computed
   by `layerize()` and is part of its `Composition`). A rotated parent doesn't clip its children (a scaled or moved
-  one does), and the canvases with their own OpenGL program (WebGL, shaders of the OpenGL builds) aren't transformed.
+  one does). The canvases with their own OpenGL program (WebGL, shaders of the OpenGL builds) get the matrix in
+  their projection, and a shader of a 2D canvas the inverse in `n_Transform` (its `gl_FragCoord` stays relative to
+  the canvas); the clip of a transformed one is the rectangle that contains it (scissor).
 - Layout: the flexbox properties of Yoga, including `gap`/`rowGap`/`columnGap` (a number or `"10%"`),
   `justifyContent: "space-evenly"` and `alignContent` for wrapped lines. `padding` and `margin` take one to four
   values as in CSS (`padding: "8 16"`, or an array); inline styles are written with or without braces

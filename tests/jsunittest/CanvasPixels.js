@@ -1771,6 +1771,12 @@ Tests.registerAsync("Canvas transform (scale, rotate, translate)", function(next
     cctx.fillStyle = "#00ff00";
     cctx.fillRect(0, 0, 20, 20);
 
+    // A canvas with a shader (drawn by OpenGL on its own, or as an image), twice as big : 600..680, 0..80
+    var shaded = at(620, 20, "red");
+    shaded.getContext("2d").attachFragmentShader(
+        "void main(void) { gl_FragColor = texture2D(n_texture, n_TexCoord).grba; }");
+    shaded.scale = 2;
+
     Assert.equal(scaled.scale, 2, "scale");
     Assert.equal(scaled.scaleY, 2, "scale sets both axes");
 
@@ -1781,9 +1787,11 @@ Tests.registerAsync("Canvas transform (scale, rotate, translate)", function(next
             assertColor(screen(440, 15), BLUE, "turned : a tip out of the canvas");
             Assert.notEqual(JSON.stringify(screen(423, 23)), JSON.stringify(BLUE), "turned : not its corner");
             assertColor(screen(560, 30), GREEN, "translated with its parent");
+            assertColor(screen(604, 4), GREEN, "shader : a corner out of the canvas");
+            Assert.notEqual(JSON.stringify(screen(686, 40)), JSON.stringify(GREEN), "shader : not further");
             Assert.notEqual(JSON.stringify(screen(510, 30)), JSON.stringify(GREEN), "moved away");
         } finally {
-            [scaled, turned, parent].forEach(function(c) { c.removeFromParent(); });
+            [scaled, turned, parent, shaded].forEach(function(c) { c.removeFromParent(); });
         }
         next();
     });

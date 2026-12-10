@@ -1573,13 +1573,16 @@ static const char *getCoopFragmentShader()
         "uniform vec2 n_Resolution;\n"
         "uniform float u_opacity;\n"
         "uniform float n_Padding;\n"
+        /* The window to the canvas before its transformation (scale, rotate...) */
+        "uniform mat3 n_Transform;\n"
         "varying vec2 n_TexCoord;\n"
         "vec4 _nm_gl_FragCoord;\n"
         "void user_redefined_main(void);\n"
 
         "void main(void) {\n"
-        "_nm_gl_FragCoord = vec4(gl_FragCoord.x-n_Position.x-n_Padding, "
-        "gl_FragCoord.y-n_Position.y-n_Padding, gl_FragCoord.wz);\n"
+        "vec2 _nm_xy = (n_Transform * vec3(gl_FragCoord.xy, 1.0)).xy;\n"
+        "_nm_gl_FragCoord = vec4(_nm_xy.x-n_Position.x-n_Padding, "
+        "_nm_xy.y-n_Position.y-n_Padding, gl_FragCoord.wz);\n"
 
         "if (_nm_gl_FragCoord.x+n_Padding < n_Padding ||\n"
         "    _nm_gl_FragCoord.x > n_Resolution.x ||\n"
@@ -1754,6 +1757,9 @@ uint32_t Canvas2DContext::attachShader(const char *string)
 
         NIDIUM_GL_CALL_RET(iface, GetUniformLocation(program, Graphics::ShaderMappedName("n_Padding").c_str()),
                            m_GLState->m_GLObjects.uniforms.u_padding);
+
+        NIDIUM_GL_CALL_RET(iface, GetUniformLocation(program, Graphics::ShaderMappedName("n_Transform").c_str()),
+                           m_GLState->m_GLObjects.uniforms.u_transform);
     }
 
     return program;

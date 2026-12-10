@@ -1068,8 +1068,17 @@ bool Context::frame(bool draw)
                     /* We draw on the UI fbo */
                     glBindFramebuffer(GL_FRAMEBUFFER, m_UI->getFBO());
 
-                    canvasctx->preComposeOn(rootctx, com.left, com.top, com.opacity,
-                                            com.zoom, needClip ? &com.clip : nullptr);
+                    if (item.transformed) {
+                        /* Its clip and its matrix are given to OpenGL : Skia's state isn't used */
+                        SkRect clip = item.clipMatrix.mapRect(item.clip);
+
+                        canvasctx->preComposeOn(rootctx, com.left, com.top, com.opacity,
+                                                com.zoom, nullptr, &item.matrix,
+                                                com.needClip ? &clip : nullptr);
+                    } else {
+                        canvasctx->preComposeOn(rootctx, com.left, com.top, com.opacity,
+                                                com.zoom, needClip ? &com.clip : nullptr);
+                    }
 
                     /* The state of OpenGL isn't the one Skia left */
                     rootctx->getSkiaContext()->resetGrBackendContext();

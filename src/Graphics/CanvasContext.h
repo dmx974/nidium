@@ -243,7 +243,9 @@ public:
                       float top,
                       double opacity,
                       double zoom,
-                      const Rect *rclip);
+                      const Rect *rclip,
+                      const SkMatrix *matrix  = nullptr,
+                      const SkRect *deviceClip = nullptr);
 
     virtual JSObject *getJSInstance()=0;
 
@@ -254,15 +256,24 @@ protected:
     GLState *m_GLState;
     GLResources m_Resources;
 
+    /*
+        |matrix| : the transformation of the canvas (CanvasHandler::m_Transform),
+        in pixels of the device
+    */
     void updateMatrix(float left,
                       float top,
                       float layerWidth,
                       float layerHeight,
-                      GLState *glstate);
+                      GLState *glstate,
+                      const SkMatrix *matrix = nullptr);
 
     /*
         Set various uniform values
         to the attached canvas shader
+    */
+    /*
+        |matrix| : the transformation of the canvas, in pixels of the device
+        (a layer |layerHeight| pixels high)
     */
     void setupShader(float opacity,
                      int width,
@@ -270,7 +281,9 @@ protected:
                      float left,
                      float top,
                      float wWidth,
-                     float wHeight);
+                     float wHeight,
+                     const SkMatrix *matrix = nullptr,
+                     float layerHeight      = 0);
 };
 
 } // namespace Graphics
