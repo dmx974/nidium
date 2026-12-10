@@ -1,0 +1,40 @@
+# Windows: ATL is optional (the Build Tools of Visual Studio don't have it, the JS engine doesn't use it)
+--- mozilla-central/build/moz.configure/windows.configure
++++ mozilla-central/build/moz.configure/windows.configure
+@@ -205,12 +205,11 @@
+ def include_path(vc_path, windows_sdk_dir, ucrt_sdk_dir):
+     if not vc_path:
+         return
++    # nidium: only the JS engine is built, which doesn't use ATL (not installed
++    # with the Build Tools of Visual Studio by default)
+     atlmfc_dir = os.path.join(vc_path, "atlmfc", "include")
+     if not os.path.isdir(atlmfc_dir):
+-        die(
+-            "Cannot find the ATL/MFC headers in the Visual C++ directory (%s). "
+-            "Please install them." % vc_path
+-        )
++        atlmfc_dir = None
+ 
+     winrt_dir = os.path.join(windows_sdk_dir.include, "winrt")
+     if not os.path.isdir(winrt_dir):
+@@ -233,7 +232,7 @@
+     includes.extend(
+         (
+             os.path.join(vc_path, "include"),
+-            atlmfc_dir,
++            atlmfc_dir or os.path.join(vc_path, "include"),
+             os.path.join(windows_sdk_dir.include, "shared"),
+             os.path.join(windows_sdk_dir.include, "um"),
+             winrt_dir,
+@@ -277,10 +276,7 @@
+         # MSVC2017 switched to use the same target naming as the sdk.
+         atlmfc_dir = os.path.join(vc_path, "atlmfc", "lib", sdk_target)
+         if not os.path.isdir(atlmfc_dir):
+-            die(
+-                "Cannot find the ATL/MFC libraries in the Visual C++ directory "
+-                "(%s). Please install them." % vc_path
+-            )
++            atlmfc_dir = os.path.join(vc_path, "lib", sdk_target)
+ 
+         libs = []
+         lib_env = os.environ.get("LIB")

@@ -17,6 +17,10 @@ ARCHIVE=firefox-$VERSION.source.tar.xz
 URL=https://ftp.mozilla.org/pub/firefox/releases/$VERSION/source/$ARCHIVE
 # The archive (800 MB) is kept, by default next to the current directory
 CACHE=${3:-$(dirname "$(pwd -P)")}/$ARCHIVE
+# Windows (MozillaBuild) : GNU tar reads "C:/..." as the file "/..." of the host "C"
+if command -v cygpath > /dev/null; then
+    CACHE=$(cygpath -u "$CACHE")
+fi
 
 check() {
     echo "$SHA256  $CACHE" | shasum -a 256 -c - > /dev/null 2>&1

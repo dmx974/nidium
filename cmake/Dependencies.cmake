@@ -14,10 +14,16 @@ set(patches ${CMAKE_SOURCE_DIR}/patch)
 
 find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
 
-set(programs sh make patch curl tar cargo cbindgen)
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$" AND NIDIUM_FRONTEND)
-    # Assembler of FFmpeg
-    list(APPEND programs nasm)
+if(WIN32)
+    # sh, make, patch... are the ones of MozillaBuild (NIDIUM_SHELL). Perl must be a
+    # native one (Strawberry Perl) for OpenSSL, the one of MSYS gives paths it can't use.
+    set(programs cargo cbindgen perl nasm nmake llvm-lib)
+else()
+    set(programs sh make patch curl tar cargo cbindgen)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$" AND NIDIUM_FRONTEND)
+        # Assembler of FFmpeg
+        list(APPEND programs nasm)
+    endif()
 endif()
 set(missing "")
 foreach(program ${programs})
@@ -31,7 +37,17 @@ if(missing)
     list(JOIN missing ", " missing)
     message(FATAL_ERROR
         "Needed to build the dependencies of nidium, and not found: ${missing}\n"
-        "cargo and cbindgen are used by SpiderMonkey (macOS: brew install rust cbindgen)\n")
+        "cargo and cbindgen are used by SpiderMonkey (macOS: brew install rust cbindgen)\n"
+        "On Windows, run cmake from the environment of tools\\windows\\devenv.cmd\n")
+endif()
+
+# The names of the static libraries
+if(WIN32)
+    set(lib_prefix "")
+    set(lib_suffix .lib)
+else()
+    set(lib_prefix lib)
+    set(lib_suffix .a)
 endif()
 
 # --- Environment & commands ----------------------------------------------------------
@@ -50,6 +66,11 @@ set(cmake_configure "'${CMAKE_COMMAND}' -G '${CMAKE_GENERATOR}' -DCMAKE_BUILD_TY
 if(CMAKE_MAKE_PROGRAM)
     string(APPEND cmake_configure " -DCMAKE_MAKE_PROGRAM='${CMAKE_MAKE_PROGRAM}'")
 endif()
+if(WIN32)
+    # The C library of SpiderMonkey (the DLL one, also in debug), used by everything
+    string(APPEND cmake_configure
+        " -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL")
+endif()
 set(cmake_build "'${CMAKE_COMMAND}' --build . --parallel ${NIDIUM_JOBS}")
 
 function(cmake_options out value)
@@ -62,45 +83,112 @@ endfunction()
 
 # --- Network (src/libapenetwork) -----------------------------------------------------
 
-nidium_dependency(zlib VERSION 1.4
-    URL https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.gz
-    SHA256 02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584
-    BUILD "./configure --static"
-          "${make}"
-    INCLUDES .
-    LIBRARIES libz.a)
+set(zlib_url https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.gz)
+set(zlib_sha256 02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584)
+if(WIN32)
+    set(zlib_library out/libzs.lib)
+    nidium_dependency(zlib VERSION 1.4
+        URL ${zlib_url}
+        SHA256 ${zlib_sha256}
+        BUILD_DIR out
+        BUILD "${cmake_configure} -DZLIB_BUILD_SHARED=OFF -DZLIB_BUILD_TESTING=OFF -DZLIB_INSTALL=OFF .."
+              "${cmake_build}"
+        INCLUDES .
+        LIBRARIES ${zlib_library})
+else()
+    set(zlib_library libz.a)
+    nidium_dependency(zlib VERSION 1.4
+        URL ${zlib_url}
+        SHA256 ${zlib_sha256}
+        BUILD "./configure --static"
+              "${make}"
+        INCLUDES .
+        LIBRARIES ${zlib_library})
+endif()
 
 # Compression of the "tcp-lz4" sockets
-nidium_dependency(lz4 VERSION 1.10.0
-    URL https://github.com/lz4/lz4/releases/download/v1.10.0/lz4-1.10.0.tar.gz
-    SHA256 537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b
-    BUILD "${make} -C lib liblz4.a"
-    INCLUDES lib
-    LIBRARIES lib/liblz4.a)
+set(lz4_url https://github.com/lz4/lz4/releases/download/v1.10.0/lz4-1.10.0.tar.gz)
+set(lz4_sha256 537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b)
+if(WIN32)
+    nidium_dependency(lz4 VERSION 1.10.0
+        URL ${lz4_url}
+        SHA256 ${lz4_sha256}
+        BUILD_DIR out
+        BUILD "${cmake_configure} -DLZ4_BUILD_CLI=OFF -DBUILD_SHARED_LIBS=OFF -DBUILD_STATIC_LIBS=ON ../build/cmake"
+              "${cmake_build}"
+        INCLUDES lib
+        LIBRARIES out/lz4.lib)
+else()
+    nidium_dependency(lz4 VERSION 1.10.0
+        URL ${lz4_url}
+        SHA256 ${lz4_sha256}
+        BUILD "${make} -C lib liblz4.a"
+        INCLUDES lib
+        LIBRARIES lib/liblz4.a)
+endif()
 
-nidium_dependency(c-ares VERSION 1.34.9
-    URL https://github.com/c-ares/c-ares/releases/download/v1.34.9/c-ares-1.34.9.tar.gz
-    SHA256 9364b70a12eb59a06830fb488d9357f90100dff0d98b23ea3593a183d43e6f2f
-    BUILD "./configure --enable-shared=no --disable-tests"
-          "${make}"
-    INCLUDES include
-    LIBRARIES src/lib/.libs/libcares.a)
+set(cares_url https://github.com/c-ares/c-ares/releases/download/v1.34.9/c-ares-1.34.9.tar.gz)
+set(cares_sha256 9364b70a12eb59a06830fb488d9357f90100dff0d98b23ea3593a183d43e6f2f)
+if(WIN32)
+    nidium_dependency(c-ares VERSION 1.34.9
+        URL ${cares_url}
+        SHA256 ${cares_sha256}
+        BUILD_DIR out
+        BUILD "${cmake_configure} -DCARES_STATIC=ON -DCARES_SHARED=OFF -DCARES_BUILD_TOOLS=OFF -DCARES_INSTALL=OFF .."
+              "${cmake_build}"
+        INCLUDES include out
+        LIBRARIES out/lib/cares.lib
+        LINK ws2_32 advapi32 iphlpapi)
+    target_compile_definitions(dep::c-ares INTERFACE CARES_STATICLIB)
+else()
+    nidium_dependency(c-ares VERSION 1.34.9
+        URL ${cares_url}
+        SHA256 ${cares_sha256}
+        BUILD "./configure --enable-shared=no --disable-tests"
+              "${make}"
+        INCLUDES include
+        LIBRARIES src/lib/.libs/libcares.a)
+endif()
 if(APPLE)
     target_link_libraries(dep::c-ares INTERFACE -lresolv)
 endif()
 
+# The API of epoll on Windows, compiled in libapenetwork (APENETWORK_WEPOLL_DIR)
+if(WIN32)
+    nidium_dependency(wepoll VERSION 1.5.8
+        URL https://github.com/piscisaureus/wepoll/archive/0598a791bf9cbbf480793d778930fc635b044980.tar.gz
+        SHA256 9998a17bac4a60ce16c2052c9f2e0d22689ca57d7db03a4e44412b28cddb22eb
+        INCLUDES .
+        FILES wepoll.c)
+    set(APENETWORK_WEPOLL_DIR ${NIDIUM_DEPS_DIR}/wepoll CACHE PATH "" FORCE)
+endif()
+
 # no-deprecated : only the current API is built, see OPENSSL_NO_DEPRECATED
 set(openssl_options "no-shared no-tests no-docs no-deprecated")
-if(NOT APPLE)
-    string(APPEND openssl_options " -fPIC")
+set(openssl_url https://github.com/openssl/openssl/releases/download/openssl-4.1.1/openssl-4.1.1.tar.gz)
+set(openssl_sha256 cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62)
+if(WIN32)
+    # The perl of Windows (not the one of MozillaBuild) and the makefile of nmake
+    nidium_dependency(openssl VERSION 4.1.1
+        URL ${openssl_url}
+        SHA256 ${openssl_sha256}
+        BUILD "'${NIDIUM_PROGRAM_perl}' Configure VC-WIN64A ${openssl_options}"
+              "nmake -nologo build_libs"
+        INCLUDES include
+        LIBRARIES libssl.lib libcrypto.lib
+        LINK ws2_32 crypt32 user32 advapi32)
+else()
+    if(NOT APPLE)
+        string(APPEND openssl_options " -fPIC")
+    endif()
+    nidium_dependency(openssl VERSION 4.1.1
+        URL ${openssl_url}
+        SHA256 ${openssl_sha256}
+        BUILD "./Configure ${openssl_options}"
+              "${make} build_libs"
+        INCLUDES include
+        LIBRARIES libssl.a libcrypto.a)
 endif()
-nidium_dependency(openssl VERSION 4.1.1
-    URL https://github.com/openssl/openssl/releases/download/openssl-4.1.1/openssl-4.1.1.tar.gz
-    SHA256 cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62
-    BUILD "./Configure ${openssl_options}"
-          "${make} build_libs"
-    INCLUDES include
-    LIBRARIES libssl.a libcrypto.a)
 
 # --- Core ----------------------------------------------------------------------------
 
@@ -116,21 +204,31 @@ else()
     set(mozjs_variant release)
 endif()
 set(mozjs_out obj-${mozjs_variant}/nidium)
+if(WIN32)
+    set(mozjs_libraries ${mozjs_out}/js_static.lib ${mozjs_out}/jsrust.lib ${mozjs_out}/mozglue.lib)
+else()
+    set(mozjs_libraries ${mozjs_out}/libjs_static.a ${mozjs_out}/libjsrust.a ${mozjs_out}/libmozglue.a)
+endif()
 nidium_dependency(spidermonkey VERSION ${MOZJS_VERSION}
     FETCH "'${mozjs}/fetch.sh' ${MOZJS_VERSION} ${MOZJS_SHA256} '${NIDIUM_DEPS_DIR}/.download'"
     FETCH_WATCH ${mozjs}/fetch.sh
-    PATCHES ${patches}/mozilla_macos.patch
+    PATCHES ${patches}/mozilla_macos.patch ${patches}/mozilla_windows.patch
     VARIANT ${mozjs_variant}
     BUILD "'${mozjs}/build.sh' ${mozjs_variant}"
     WATCH ${mozjs}/build.sh ${mozjs}/prerror.h ${mozjs}/prlink.h
     INCLUDES obj-${mozjs_variant}/dist/include
     # js-config.h must be included first by everything that uses the engine
     FILES ${mozjs_out}/js-config.h
-    LIBRARIES ${mozjs_out}/libjs_static.a ${mozjs_out}/libjsrust.a ${mozjs_out}/libmozglue.a)
+    LIBRARIES ${mozjs_libraries})
 set(NIDIUM_JS_CONFIG_H ${NIDIUM_DEPS_DIR}/spidermonkey/${mozjs_out}/js-config.h)
 if(APPLE)
     # js-ctypes
     target_link_libraries(dep::spidermonkey INTERFACE -lffi)
+elseif(WIN32)
+    # What the JS shell is linked with (OS_LIBS of obj-*/js/src/shell/backend.mk)
+    target_link_libraries(dep::spidermonkey INTERFACE
+        dbghelp oleaut32 ole32 mincore advapi32 user32 winmm uuid delayimp bcrypt ntdll
+        synchronization shell32 userenv ws2_32)
 else()
     target_link_libraries(dep::spidermonkey INTERFACE -lpthread -lrt -ldl)
 endif()
@@ -145,7 +243,7 @@ nidium_dependency(leveldb VERSION 1.23
     BUILD "${cmake_configure} -DCMAKE_POLICY_VERSION_MINIMUM=3.5 ${leveldb_options} .."
           "${cmake_build} --target leveldb"
     INCLUDES include
-    LIBRARIES out/libleveldb.a)
+    LIBRARIES out/${lib_prefix}leveldb${lib_suffix})
 
 # The parser of HTTP : its release branch has the generated sources, which are
 # compiled in libnidiumcore
@@ -179,10 +277,10 @@ if(NIDIUM_UNIT_TESTS)
         SHA256 65fab701d9829d38cb77c14acdc431d2108bfdbf8979e40eb8ae567edf10b27c
         ${gtest_variant}
         BUILD_DIR ${gtest_out}
-        BUILD "${cmake_configure}${gtest_flags} -DBUILD_GMOCK=OFF -DINSTALL_GTEST=OFF .."
+        BUILD "${cmake_configure}${gtest_flags} -DBUILD_GMOCK=OFF -DINSTALL_GTEST=OFF -Dgtest_force_shared_crt=ON .."
               "${cmake_build}"
         INCLUDES googletest/include
-        LIBRARIES ${gtest_out}/lib/libgtest_main.a ${gtest_out}/lib/libgtest.a)
+        LIBRARIES ${gtest_out}/lib/${lib_prefix}gtest_main${lib_suffix} ${gtest_out}/lib/${lib_prefix}gtest${lib_suffix})
 endif()
 
 if(NOT NIDIUM_FRONTEND)
@@ -311,7 +409,7 @@ nidium_dependency(libzip VERSION 1.12.1
     SHA256 3b66fe92cbc768d8d4d16e1427bfb7399e15d9c2795c2fc482e7b30a6332a422
     DEPENDS zlib
     BUILD_DIR out
-    BUILD "${cmake_configure} ${libzip_options} -DZLIB_INCLUDE_DIR='${zlib}' -DZLIB_LIBRARY='${zlib}/libz.a' .."
+    BUILD "${cmake_configure} ${libzip_options} -DZLIB_INCLUDE_DIR='${zlib}' -DZLIB_LIBRARY='${zlib}/${zlib_library}' .."
           "${cmake_build} --target zip"
     INCLUDES lib out
     LIBRARIES out/lib/libzip.a)

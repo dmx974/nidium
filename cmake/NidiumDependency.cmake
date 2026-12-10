@@ -39,6 +39,21 @@ set(NIDIUM_DEPS_DIR "${CMAKE_SOURCE_DIR}/build/deps" CACHE PATH
     "Where the dependencies are downloaded and built")
 get_filename_component(NIDIUM_DEPS_DIR "${NIDIUM_DEPS_DIR}" ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}")
 
+# The shell that executes the commands of the dependencies. On Windows : the bash of
+# MozillaBuild (needed by SpiderMonkey anyway), with the PATH of Windows behind its
+# own (clang-cl, link.exe, perl...), see tools/windows/devenv.cmd.
+if(WIN32)
+    if(NOT DEFINED ENV{MOZILLABUILD} OR NOT EXISTS "$ENV{MOZILLABUILD}/msys2/usr/bin/bash.exe")
+        message(FATAL_ERROR "MozillaBuild not found : run cmake from the environment of "
+            "tools\\windows\\devenv.cmd (MOZILLABUILD=$ENV{MOZILLABUILD})")
+    endif()
+    file(TO_CMAKE_PATH "$ENV{MOZILLABUILD}" mozillabuild)
+    set(NIDIUM_SHELL "${CMAKE_COMMAND}" -E env MSYSTEM=MSYS MSYS2_PATH_TYPE=inherit
+        CHERE_INVOKING=1 "${mozillabuild}/msys2/usr/bin/bash.exe" -l)
+else()
+    set(NIDIUM_SHELL sh)
+endif()
+
 include(ProcessorCount)
 ProcessorCount(NIDIUM_JOBS)
 if(NIDIUM_JOBS EQUAL 0)
@@ -94,7 +109,7 @@ function(_nidium_dep_run label dir script log)
     endforeach()
     file(WRITE "${script}" "${content}")
     file(MAKE_DIRECTORY "${dir}")
-    execute_process(COMMAND sh "${script}"
+    execute_process(COMMAND ${NIDIUM_SHELL} "${script}"
         RESULT_VARIABLE result OUTPUT_FILE "${log}" ERROR_FILE "${log}")
     if(NOT result EQUAL 0)
         _nidium_dep_fail("${label}" "${log}")
@@ -157,7 +172,7 @@ function(_nidium_dep_fetch label name dir)
     endif()
 
     foreach(patch ${DEP_PATCHES})
-        execute_process(COMMAND patch -p1 -N -i "${patch}" WORKING_DIRECTORY "${dir}"
+        execute_process(COMMAND ${NIDIUM_SHELL} -c "patch -p1 -N -i '${patch}'" WORKING_DIRECTORY "${dir}"
             RESULT_VARIABLE result OUTPUT_FILE "${log}" ERROR_FILE "${log}")
         if(NOT result EQUAL 0)
             _nidium_dep_fail("${label}: ${patch}" "${log}")

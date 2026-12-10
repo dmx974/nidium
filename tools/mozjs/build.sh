@@ -17,17 +17,29 @@ TOOLS=$(cd "$(dirname "$0")" && pwd -P)
 SRC=$(pwd -P)
 OBJ=obj-${1:-release}
 
+# Windows: run by the bash of MozillaBuild (tools/windows/mozbash.cmd), with clang-cl
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) WINDOWS=1 ;;
+    *) WINDOWS= ;;
+esac
+
 {
-    echo "mk_add_options MOZ_OBJDIR=$SRC/$OBJ"
+    echo "mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/$OBJ"
     echo "ac_add_options --enable-project=js"
     echo "ac_add_options --disable-shared-js"
     echo "ac_add_options --disable-jemalloc"
     echo "ac_add_options --disable-tests"
     # Don't download any toolchain
     echo "ac_add_options --disable-bootstrap"
-    echo "ac_add_options --enable-ctypes"
-    # ctypes needs NSPR to load libraries, prlink.h replaces it
-    echo "export CXXFLAGS=\"-I$TOOLS\""
+    if [ -n "$WINDOWS" ]; then
+        # prlink.h only has dlopen() : no js-ctypes on Windows for now
+        echo "ac_add_options --disable-ctypes"
+        echo "ac_add_options --target=x86_64-pc-windows-msvc"
+    else
+        echo "ac_add_options --enable-ctypes"
+        # ctypes needs NSPR to load libraries, prlink.h replaces it
+        echo "export CXXFLAGS=\"-I$TOOLS\""
+    fi
 
     if [ "$1" = "debug" ]; then
         echo "ac_add_options --enable-debug"
@@ -61,14 +73,24 @@ python3 ./mach --no-interactive build
 OUT=$SRC/$OBJ/nidium
 rm -rf "$OUT" && mkdir -p "$OUT"
 
-cp "$OBJ/js/src/build/libjs_static.a" "$OUT"
-# The name of the directory depends on the target and on the kind of build
-cp "$OBJ"/*/{release,debug}/libjsrust.a "$OUT" 2> /dev/null || true
-test -f "$OUT/libjsrust.a"
+if [ -n "$WINDOWS" ]; then
+    cp "$OBJ/js/src/build/js_static.lib" "$OUT"
+    cp "$OBJ"/*/{release,debug}/jsrust.lib "$OUT" 2> /dev/null || true
+    test -f "$OUT/jsrust.lib"
+    # As below : the objects of the shell from outside of js/, listed one per line
+    # with backslashes
+    (cd "$OBJ/js/src/shell" && tr -d '\r' < js_exe.list | grep '^\.\.[\\/]\.\.[\\/]\.\.[\\/]' \
+        > nidium-mozglue.list && llvm-lib -nologo -out:"$(cygpath -m "$OUT/mozglue.lib")" @nidium-mozglue.list)
+else
+    cp "$OBJ/js/src/build/libjs_static.a" "$OUT"
+    # The name of the directory depends on the target and on the kind of build
+    cp "$OBJ"/*/{release,debug}/libjsrust.a "$OUT" 2> /dev/null || true
+    test -f "$OUT/libjsrust.a"
 
-# There is no library for the support code of mozilla (mozglue, mfbt, ...) : use the
-# objects linked with the JS shell
-(cd "$OBJ/js/src/shell" && grep '^\.\./\.\./\.\./' js.list | xargs ar rcs "$OUT/libmozglue.a")
+    # There is no library for the support code of mozilla (mozglue, mfbt, ...) : use the
+    # objects linked with the JS shell
+    (cd "$OBJ/js/src/shell" && grep '^\.\./\.\./\.\./' js.list | xargs ar rcs "$OUT/libmozglue.a")
+fi
 
 # js-config.h is supposed to contain everything that has an effect on the public
 # headers, but some defines are missing. Without them, the layout of some classes
@@ -76,6 +98,10 @@ test -f "$OUT/libjsrust.a"
 {
     echo '#ifndef nidium_js_config_h__'
     echo '#define nidium_js_config_h__'
+    if [ -n "$WINDOWS" ]; then
+        # The engine is a static library : its API isn't imported from a DLL
+        echo '#define STATIC_JS_API'
+    fi
     cat "$OBJ/js/src/js-config.h"
     grep -E '^#define (ENABLE_[A-Z0-9_]+|JS_JITSPEW|MOZ_DIAGNOSTIC_ASSERT_ENABLED)\b' \
         "$OBJ/js/src/js-confdefs.h" | while read -r define name value; do
