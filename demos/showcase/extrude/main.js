@@ -264,7 +264,8 @@ async function main() {
         state.logo = i;
         state.grow = 0;
         reshape();
-        app.events.emit("logo", { name: LOGOS[i].name });
+        /* meshes : one per layer (or letter), for the sound */
+        app.events.emit("logo", { name: LOGOS[i].name, meshes: layers.length });
     }
 
     function setMaterial(i) {

@@ -38,7 +38,8 @@ function makeSound(label) {
     let seq = 1;
     const S = {
         E, count, available: true, ready: true, names, meter: null, error: null, latency: 0.05,
-        start: () => true,
+        start: (o) => { if (o && o.muteKey) S.muteKey(o.muteKey); return true; }, muted: false,
+        muteKey(k) { if (k !== "M") bad(label + ": mute key " + k); S.muteKeys = (S.muteKeys || 0) + 1; },
         hit(name, p) { if (!names.hits.includes(name)) bad(label + ": hit " + name); mix(p, "hit " + name); if (name == "note" && !patches.has(p.patch)) bad(label + ": patch " + p.patch); send({ op: "hit", name, p: p || {} }); },
         ui(name, p) { p = p || {}; p.bus = "ui"; S.hit(name, p); },
         loop(name, p) {
@@ -70,7 +71,7 @@ function render(S, seconds, label) {
         for (let i = 0; i < 512; i++) { if (!Number.isFinite(l[i]) || !Number.isFinite(r[i])) invalid++; peak = Math.max(peak, Math.abs(l[i]), Math.abs(r[i])); }
     }
     if (invalid) bad(label + ": " + invalid + " invalid samples");
-    if (peak > 0.8913) bad(label + ": peak " + peak);
+    if (peak > 0.4457) bad(label + ": peak " + peak);      // -7 dBFS: the limiter, then the level of the master
     if (S.E.meter().panics) bad(label + ": panics");
     return peak;
 }
@@ -94,13 +95,16 @@ function run(label, file, globals, drive) {
         drive(g, { S, tick, keys, play: (s) => { peak = Math.max(peak, render(S, s, label)); } });
         peak = Math.max(peak, render(S, 2, label));
     } catch (e) { bad(label + ": " + e.stack.split("\n").slice(0, 3).join(" | ")); }
+    if (S.muteKeys !== 1 && !/extrude/.test(label)) bad(label + ": " + (S.muteKeys || 0) + " mute keys");
     console.log(label.padEnd(26) + " peak " + peak.toFixed(3) + "  commands " + JSON.stringify(S.count));
 }
 
 /* city */
 {
     const handlers = {};
-    const Neon = { player: { on: (n, fn) => { (handlers[n] = handlers[n] || []).push(fn); } } };
+    const city = {};
+    const Neon = { player: { on: (n, fn) => { (handlers[n] = handlers[n] || []).push(fn); } }, on: (n, fn) => { (city[n] = city[n] || []).push(fn); } };
+    const emit = (n, d) => { if (!city[n]) bad("city: nobody listens to " + n); for (const fn of city[n] || []) fn(d); };
     run("city", "demos/showcase/city/audio.js", { Neon, flag: () => false, arg: (n, d) => d }, (g, T) => {
         const a = { player: { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, speed: 0, rpm: 900, gear: 1, throttle: 0, slip: 0, brake: 0, handbrake: false, onGround: true },
             listener: { x: 0, y: 3, z: 8, vx: 0, vy: 0, vz: 0, fx: 0, fy: -0.2, fz: -1 }, traffic: [], env: { hour: 12, night: 0, rain: 0, wind: 0.3, tunnel: false } };
@@ -114,7 +118,13 @@ function run(label, file, globals, drive) {
             if (f == 120) for (const fn of handlers.collision) fn({ impulse: 20000, speed: 15, intensity: 0.8, x: 2, y: 0.5, z: P.z });
             if (f == 130) for (const fn of handlers.collision) fn({ impulse: 2000, speed: 1, intensity: 0.08, x: 2, y: 0.5, z: P.z });
             if (f % 90 == 0) for (const fn of handlers.gear) fn({ gear: 2 });
-            if (f == 350) for (const fn of T.keys) fn({ keyCode: 77 });
+            if (f == 350) for (const fn of T.keys) fn({ keyCode: 78 });
+            // the events of the city: with their data, then with none
+            if (f == 160) { emit("horn", { on: true, source: "player", id: -1, x: P.x, y: 0.6, z: P.z, duration: 0 }); emit("horn", { on: true, source: "traffic", id: 3, x: 4, y: 0.6, z: P.z - 20, duration: 1.1 }); emit("siren", { on: true, id: 2, kind: "police", x: -4, y: 1.2, z: P.z - 40 }); }
+            if (f == 200) { emit("horn", { on: false, source: "player", id: -1, x: P.x, y: 0.6, z: P.z, duration: 0 }); emit("horn", { on: false, source: "traffic", id: 3, x: 4, y: 0.6, z: 0, duration: 0 }); emit("horn", { on: true, source: "traffic", id: "bus", x: 300, y: 0.6, z: 0, duration: 0.45 }); }
+            if (f == 210) { emit("crash", { intensity: 0.9, x: 2, y: 0.5, z: P.z, traffic: true, id: 3 }); emit("crash", { intensity: 0.3, x: 2, y: 0.5, z: P.z, traffic: false, id: -1 }); emit("rain", { intensity: 0, target: 1 }); emit("rain", { intensity: 0.5, target: 1 }); }
+            if (f == 215) T.tick(1);
+            if (f == 400) { emit("siren", { on: false, id: 2, kind: "police", x: 0, y: 1.2, z: 0 }); emit("rain", { intensity: 0.5, target: 0 }); for (const n of ["horn", "siren", "crash", "rain"]) emit(n, {}); emit("horn", { on: false }); emit("siren", { on: false }); }
             if (f % 6 == 0) T.play(0.1);
         }
     });
@@ -150,7 +160,7 @@ const ROOMS = {
     "grid-ops": [["ui", { name: "click" }], ["log", { severity: 0, text: "x" }], ["alarm", { severity: 2, text: "y" }], ["breaker", { closed: true }], ["breaker", { closed: false }], ["close", { line: "A-B" }], ["trip", { line: "A-B", mw: 900 }], ["trip", { line: "C-D" }],
         ["blackout", { city: "X" }], ["restored", { city: "X" }], ["grid", { freq: 50, gen: 1000, demand: 1000, shed: 0, hour: 3 }], ["grid", { freq: 49.6, gen: 800, demand: 1000, shed: 200, hour: 3 }], ["grid", { freq: 50.1, gen: 0, demand: 0, shed: 0, hour: 4 }]],
     "cyber-ops": [["attack", { type: "DDoS", severity: 0 }], ["attack-high", { type: "RCE", severity: 2 }], ["stage", { index: 1, name: "RECON" }], ["timeline", { name: "x" }], ["level", { level: 0, rate: 1 }], ["level", { level: 2, rate: 5 }], ["level", { level: 4, rate: 9 }],
-        ["level", { level: 4, rate: 9 }], ["level", { level: 1, rate: 2 }], ["breach", { host: "db-1" }], ["infect", { host: "db-2" }], ["isolate", { host: "db-2" }]]
+        ["level", { level: 4, rate: 9 }], ["level", { level: 1, rate: 2 }], ["breach", { host: "db-1" }], ["infect", { host: "db-2" }], ["isolate", { host: "db-2" }], ["recover", { host: "db-2" }]]
 };
 for (const room in ROOMS) {
     run(room, "demos/showcase/" + room + "/audio.js", {}, (g, T) => {
@@ -169,7 +179,8 @@ const PHOTO = {
     "PHOTOREAL // Forest": [["gust", { strength: 1 }], ["gust", {}], ["time", { hour: 7 }]],
     "PHOTOREAL // Night City": [["rain", { on: false }], ["rain", { on: true }], ["lightning", { strength: 1 }], ["flicker", { sign: "BAR", on: true }], ["flicker", { sign: "BAR", on: false }]],
     "PHOTOREAL // Scan": [["specimen", { name: "bust", triangles: 5 }], ["scanner", { on: true }], ["scan", { pass: 1 }], ["scan", { pass: 6 }], ["scanner", { on: false }], ["light", { yaw: 1, pitch: 0.5 }]],
-    "PHOTOREAL // Showroom": [["product", { name: "car" }], ["variant", { name: "red" }], ["variant", { name: "blue" }], ["environment", { name: "studio" }], ["turntable", { speed: 0.3 }], ["turntable", { speed: 0 }]]
+    "PHOTOREAL // Showroom": [["product", { name: "car" }], ["variant", { name: "red" }], ["variant", { name: "blue" }], ["environment", { name: "studio" }], ["turntable", { speed: 0.3 }], ["turntable", { speed: 0 }]],
+    "Extrude": [["logo", { name: "BOLT" }], ["material", { name: "GOLD" }], ["logo", { name: "WORD" }], ["logo", { name: "ROCKET" }], ["material", { name: "OBSIDIAN" }], ["material", {}], ["logo", {}], ["environment", { name: "studio" }]]
 };
 for (const title in PHOTO) {
     const handlers = {};
@@ -183,6 +194,43 @@ for (const title in PHOTO) {
         g.Date.now = () => now;
         const all = PHOTO[title].concat([["cut", { name: "wide", time: 3 }], ["control", { panel: "p", label: "SUN", value: 1 }], ["control", { label: "x" }], ["hud", { visible: false }], ["mode", { cinematic: true }]]);
         for (const [name, data] of all) { now += 300; if (!handlers[name] && name != "time" && name != "light") bad(title + ": nobody listens to " + name); for (const fn of handlers[name] || []) fn(data); T.tick(1); T.play(0.15); }
+        g.Date.now = real;
+    });
+}
+/* Helios Command and Meridian Exchange : the same script on the same bus */
+const HELIOS = {
+    "helios": [["boot", {}], ["station:depart", { from: "earth", to: "terrain", duration: 2.6 }], ["station:arrive", { id: "terrain" }], ["click", { x: 300, y: 200, target: "station", name: "graph" }],
+        ["click", { x: 900, y: 500, target: "object", name: "SAT-12" }], ["click", { x: 1500, y: 80, target: "void" }], ["select", { station: "earth", kind: "satellite", name: "SAT-12", user: true }],
+        ["select", { station: "graph", kind: "cluster", name: "ORION" }], ["hover", { station: "earth", kind: "satellite", name: "SAT-3" }], ["alert", { level: "info", station: "earth", text: "x" }],
+        ["alert", { level: "warn", station: "terrain", text: "y" }], ["alert", { level: "critical", station: "graph", text: "z" }], ["link:open", { from: "PARIS", to: "TOKYO", color: 0 }],
+        ["link:open", { from: "PARIS", to: "LIMA", color: 2 }], ["contact", { name: "H-3", hostile: true, by: "A-1" }], ["contact", { name: "N-1", hostile: false, by: "A-2" }],
+        ["cascade", { cluster: "ORION", size: 40 }], ["cascade", { cluster: "VEGA", size: 12, user: true }], ["zoom", { station: "earth", distance: 30 }], ["zoom", { station: "bridge", distance: 200 }],
+        ["station:depart", { from: "terrain", to: "bridge", duration: 2.6 }], ["station:arrive", { id: "bridge" }], ["panel:open", { id: "p" }]],
+    "meridian": [["boot", {}], ["news", { sym: "ACME", sector: "TECH", wide: false, impact: 0.05, text: "x" }], ["news", { sym: "ENERGY", sector: "ENERGY", wide: true, impact: -0.07, text: "y" }],
+        ["trade", { side: "buy", size: 8, price: 101.2 }], ["trade", { side: "sell", size: 30, price: 101.1 }], ["wall", { side: "bid", price: 100, size: 14 }], ["wall", { side: "ask", price: 103, size: 7 }],
+        ["wall:break", { side: "bid", price: 100, size: 14 }], ["candle", { up: true, open: 100, close: 101, volume: 12 }], ["candle", { up: false, open: 101, close: 100, volume: 0.3 }],
+        ["focus", { sym: "ACME", sector: "TECH", price: 101 }], ["station:depart", { from: "book", to: "globe", duration: 2.6 }], ["station:arrive", { id: "globe" }],
+        ["select", { station: "globe", kind: "ticker", name: "ACME", user: true }], ["hover", { station: "globe", kind: "ticker", name: "ZED" }], ["click", { x: 10, y: 10, target: "void" }], ["zoom", { station: "globe", distance: 40 }]]
+};
+for (const room in HELIOS) {
+    const handlers = {};
+    const Helios = { on: (n, fn) => { (handlers[n] = handlers[n] || []).push(fn); return fn; } };
+    if (room == "meridian") Helios.market = {};
+    run(room, "demos/showcase/command-3d/audio.js", { Helios }, (g, T) => {
+        g.window.innerWidth = 1600;
+        const real = Date.now; let now = real();
+        g.Date.now = () => now;
+        // every event with its data, then with none
+        for (let pass = 0; pass < 2; pass++) {
+            for (const [name, data] of HELIOS[room]) {
+                now += 400;
+                if (!handlers[name] && name != "panel:open") bad(room + ": nobody listens to " + name);
+                for (const fn of handlers[name] || []) fn(pass ? {} : Object.assign({}, data));
+                T.tick(1); T.play(0.15);
+            }
+        }
+        // a busy second: the bus says many things at once
+        for (let i = 0; i < 60; i++) { now += 16; for (const name of room == "meridian" ? ["trade", "candle", "wall", "wall:break", "news"] : ["link:open", "hover", "alert", "cascade", "contact"]) for (const fn of handlers[name]) fn(Object.assign({}, (HELIOS[room].find((e) => e[0] == name) || [0, {}])[1])); T.tick(1); T.play(0.016); }
         g.Date.now = real;
     });
 }

@@ -1,15 +1,17 @@
 /*
  * Neon Bay: the sound. Nothing is recorded: the engine, the tires, the wind, the rain, the city and the music are
  * computed by the procedural engine of nidium (require("Sound")) from what the simulation says at each frame
- * (Neon.audio, filled by main.js) and from the events of the car (collision, gear).
+ * (Neon.audio, filled by main.js), from the events of the car (collision, gear) and from the ones of the city
+ * (horn, siren, crash, rain).
  *
- * Arguments: --no-music, and the ones of Sound: --volume=<0 to 1>, --mute. Key: M (music on and off).
+ * Keys: M mutes, N turns the music on and off. Arguments: --no-music, and the ones of Sound: --volume=<0 to 1>,
+ * --mute.
  */
 "use strict";
 
 (function() {
     const Sound = require("Sound");
-    if (!Sound.start()) return;         // false: a build without audio, or no device
+    if (!Sound.start({ muteKey: "M" })) return;         // false: a build without audio, or no device
     Sound.bus("music", 0.45);           // under the engine
 
     // 1 unit is 1 meter. The chase camera is 6 to 9 m from the car: no attenuation up to there.
@@ -101,9 +103,64 @@
         for (const [id, t] of traffic) {
             if (t.seen !== clock) { t.loop.stop(0.4); traffic.delete(id); }
         }
+
+        // the horns and the sirens follow their car (the one of the player has the id -1)
+        if (horns.size || sirens.size) {
+            const now = Date.now();
+            for (const c of a.traffic) {
+                const h = horns.get(c.id), s = sirens.get(c.id);
+                if (h) h.loop.set({ x: c.x, y: c.y, z: c.z });
+                if (s) s.loop.set({ x: c.x, y: c.y + 0.6, z: c.z });
+            }
+            const mine = horns.get(-1);
+            if (mine) mine.loop.set({ x: P.x, y: P.y + 0.6, z: P.z });
+            // an "off" that never came (the car left the city)
+            for (const [id, h] of horns) if (now > h.until) { h.loop.stop(0.08); horns.delete(id); }
+            for (const [id, s] of sirens) if (now > s.until) { s.loop.stop(1); sirens.delete(id); }
+        }
     };
 
+    /* The events of the city (Neon.on, main.js) */
+    const horns = new Map(), sirens = new Map();        // id -> { loop, until }
+    if (Neon.on) {
+        // each car has its horn: lower for the big ones, always the same for a car
+        Neon.on("horn", (e) => {
+            const id = e.id === undefined ? -1 : e.id, old = horns.get(id);
+            if (old) { old.loop.stop(0.06); horns.delete(id); }
+            if (!e.on) return;
+            const mine = e.source == "player";
+            horns.set(id, {
+                loop: Sound.loop("horn", { pitch: mine || typeof id !== "number" ? 1 : 0.8 + ((id * 7) % 10) * 0.045, level: 0.7, gain: mine ? 0.5 : 0.6, fade: 0.02,
+                    doppler: !mine, maxDistance: 200, rev: 0.25, x: e.x, y: e.y, z: e.z }),
+                until: Date.now() + (e.duration > 0 ? e.duration * 1000 + 300 : 8000)
+            });
+        });
+        Neon.on("siren", (e) => {
+            const old = sirens.get(e.id);
+            if (old) { old.loop.stop(1.5); sirens.delete(e.id); }
+            if (!e.on) return;
+            sirens.set(e.id, {
+                loop: Sound.loop("siren", { mode: 0, level: 0.7, gain: 0.55, fade: 0.6, maxDistance: 260, rev: 0.35, x: e.x, y: e.y, z: e.z }),
+                until: Date.now() + 60000
+            });
+        });
+        // the other car of a crash: its bodywork, a moment after the one of the player (the "collision" above)
+        Neon.on("crash", (e) => {
+            if (!e.traffic) return;
+            const k = Math.min(1, (e.intensity || 0) * 1.2 + 0.1), at = { x: e.x, y: e.y, z: e.z };
+            setTimeout(() => Sound.hit("impact", Object.assign({ intensity: k * 0.8, material: "plastic", size: 0.7, rev: 0.2 }, at)), 50);
+            if (k > 0.6) setTimeout(() => Sound.hit("glass", Object.assign({ intensity: k * 0.4 }, at)), 140);
+        });
+        // the rain comes with a thunder far away
+        let raining = false;
+        Neon.on("rain", (e) => {
+            const on = e.target > 0.5;
+            if (on && !raining) Sound.hit("thunder", { intensity: 0.5, pan: -0.4, rev: 0.8, gain: 0.7 });
+            raining = on;
+        });
+    }
+
     window.on("keydown", (e) => {
-        if (e.keyCode == 77) { music = !music; clock = 0; }
+        if (e.keyCode == 78) { music = !music; clock = 0; }         // N
     });
 })();

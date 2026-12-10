@@ -3,13 +3,13 @@
  * are computed by the procedural engine of nidium (require("Sound")) from what mission.js says through
  * window.sfx(name, data).
  *
- * Arguments: --no-music, and the ones of Sound: --volume=<0 to 1>, --mute.
+ * Key: M mutes. Arguments: --no-music, and the ones of Sound: --volume=<0 to 1>, --mute.
  */
 "use strict";
 
 (function() {
     const Sound = require("Sound");
-    if (!Sound.start()) return;         // a build without audio, or no device
+    if (!Sound.start({ muteKey: "M" })) return;         // a build without audio, or no device
     const music = process.argv.indexOf("--no-music") == -1;
 
     Sound.bus("music", 0.4);            // a bed under the room

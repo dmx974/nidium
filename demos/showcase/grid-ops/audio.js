@@ -3,13 +3,13 @@
  * so a sag is heard before it is read), the breakers, the lines that trip and the cities that go dark are computed
  * by the procedural engine of nidium (require("Sound")) from what grid.js says through window.sfx(name, data).
  *
- * Arguments: --no-music, and the ones of Sound: --volume=<0 to 1>, --mute.
+ * Key: M mutes. Arguments: --no-music, and the ones of Sound: --volume=<0 to 1>, --mute.
  */
 "use strict";
 
 (function() {
     const Sound = require("Sound");
-    if (!Sound.start()) return;         // a build without audio, or no device
+    if (!Sound.start({ muteKey: "M" })) return;         // a build without audio, or no device
 
     Sound.bus("music", 0.35);           // a bed under the room
     Sound.ambience("control-room", { level: 1 });

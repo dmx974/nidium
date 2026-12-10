@@ -34,8 +34,9 @@ Tests.register("SoundCore renders without audio, under the ceiling of the limite
     engine.cmd({ op: "score", name: "action", level: 1 });
     var out = soundRender(engine, 2);
     Assert.equal(out.invalid, 0, "No invalid sample");
-    Assert(out.peak > 0.3, "It should be loud, the peak is " + out.peak);
-    Assert(out.peak <= 0.8913, "The peak is over -1 dBFS: " + out.peak);
+    // the limiter stops at -1 dBFS, then the output level of the master is -6 dB
+    Assert(out.peak > 0.2, "It should be loud, the peak is " + out.peak);
+    Assert(out.peak <= 0.4457, "The peak is over -7 dBFS: " + out.peak);
     Assert.equal(engine.meter().panics, 0);
 });
 
@@ -61,6 +62,20 @@ Tests.register("SoundCore holds no note for ever", function() {
     Assert.equal(engine.meter().voices, 12);
     soundRender(engine, 5);
     Assert.equal(engine.meter().voices, 0, "Notes are still held after 5 s");
+});
+
+Tests.register("SoundCore ends a loop stopped as it starts", function() {
+    var engine = SoundCore(44100, { seed: 7 });
+    engine.cmd({ op: "loop", id: "a", name: "wind", p: { speed: 0.5, fade: 2 } });
+    engine.cmd({ op: "stop", id: "a", fade: 2 });
+    // two places asked by the same script: the first one never played
+    engine.cmd({ op: "amb", name: "room", p: { fade: 2 } });
+    engine.cmd({ op: "amb", name: "ocean", p: { fade: 2 } });
+    soundRender(engine, 3);
+    Assert.equal(engine.meter().loops, 2, "Only the two loops of the ocean should be left");
+    engine.cmd({ op: "amb", name: null, p: { fade: 0.5 } });
+    soundRender(engine, 1);
+    Assert.equal(engine.meter().loops, 0);
 });
 
 Tests.registerAsync("Sound.start", function(next) {
@@ -100,6 +115,41 @@ Tests.registerAsync("Sound.loop, set and stop", function(next) {
         }
     });
 }, 5000);
+
+Tests.registerAsync("Sound.mute silences the output, the engine goes on", function(next) {
+    var loop = Sound.loop("hum", { level: 1 }), start = Date.now();
+    Sound.mute(true);
+    Assert(Sound.muted);
+    var off = Sound.onmeter(function(m) {
+        // the volume is smoothed over one block, and a report covers 50 ms
+        if (Date.now() - start < 300) return;
+        off();
+        loop.stop(0.05);
+        Sound.mute(false);
+        Assert(!Sound.muted);
+        Assert.equal(m.loops, 1, "The loop should still run");
+        Assert.equal(m.peak, 0, "Nothing should be heard");
+        next();
+    });
+}, 5000);
+
+Tests.register("Sound.muteKey mutes and unmutes with a key", function() {
+    Sound.muteKey("m");
+    window.simulateKey("down", 77);
+    Assert(Sound.muted, "M should mute");
+    window.simulateKey("up", 77);
+    window.simulateKey("down", 77, { repeat: true });
+    Assert(Sound.muted, "A key that repeats isn't pressed again");
+    window.simulateKey("down", 77, { ctrl: true });
+    Assert(Sound.muted, "Ctrl+M is another key");
+    window.simulateKey("down", 78);
+    Assert(Sound.muted, "N is another key");
+    window.simulateKey("press", 77);
+    Assert(!Sound.muted, "M should unmute");
+    Sound.muteKey(0);
+    window.simulateKey("press", 77);
+    Assert(!Sound.muted, "No key anymore");
+});
 
 Tests.registerAsync("Sound.timeline follows Sound.sync", function(next) {
     var start = Date.now(), done = false;

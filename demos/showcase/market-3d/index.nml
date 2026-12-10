@@ -8,6 +8,7 @@
     </meta>
     <assets>
         <script src="../command-3d/bus.js"></script>
+        <script src="../command-3d/audio.js"></script>
         <script src="../command-3d/gl.js"></script>
         <script src="../command-3d/space.js"></script>
         <script src="../command-3d/post.js"></script>

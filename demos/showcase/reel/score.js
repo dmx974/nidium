@@ -10,7 +10,7 @@
  *
  * The key is D. The point is one note, the A above (81): born with it, it lands on it as the dot of the i.
  *
- * Arguments: the ones of Sound, --volume=<0 to 1> and --mute.
+ * Key: M mutes. Arguments: the ones of Sound, --volume=<0 to 1> and --mute.
  */
 "use strict";
 
@@ -384,7 +384,7 @@ Reel.patches = {
 (function() {
     const Sound = require("Sound");
     // the burst and the landing are more than 40 notes at once
-    if (!Sound.start({ voices: 64 })) return;         // false: a build without audio, or no device
+    if (!Sound.start({ voices: 64, muteKey: "M" })) return;         // false: a build without audio, or no device
     for (const name in Reel.patches) Sound.patch(name, Reel.patches[name]);
     Sound.fx("reverb", { time: 2.8, mix: 1 });
 

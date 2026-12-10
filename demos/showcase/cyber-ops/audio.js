@@ -3,13 +3,13 @@
  * hosts that fall and the music that follows the threat level are computed by the procedural engine of nidium
  * (require("Sound")) from what soc.js says through window.sfx(name, data).
  *
- * Arguments: --no-music, and the ones of Sound: --volume=<0 to 1>, --mute.
+ * Key: M mutes. Arguments: --no-music, and the ones of Sound: --volume=<0 to 1>, --mute.
  */
 "use strict";
 
 (function() {
     const Sound = require("Sound");
-    if (!Sound.start()) return;         // a build without audio, or no device
+    if (!Sound.start({ muteKey: "M" })) return;         // a build without audio, or no device
     const music = process.argv.indexOf("--no-music") == -1;
 
     Sound.bus("music", 0.4);            // a bed under the room
@@ -58,7 +58,9 @@
         isolate() {
             Sound.hit("impact", { material: "metal", size: 0.3, intensity: 0.45, rev: 0.3, bus: "ui" });
             Sound.ui("blip", { note: 88, intensity: 0.4 });
-        }
+        },
+        // a host is clean again
+        recover() { Sound.ui("confirm"); }
     };
 
     window.sfx = function(name, data) {

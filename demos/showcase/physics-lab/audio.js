@@ -3,13 +3,13 @@
  * nidium (require("Sound")), by its material, its size and the speed of the contact, where it happens in the view.
  * The cloth, the fluid and what rolls are loops that follow what the scenes say at each frame (Lab.audioState).
  *
- * Arguments: --volume=<0 to 1>, --mute (the ones of Sound).
+ * Key: M mutes. Arguments: --volume=<0 to 1>, --mute (the ones of Sound).
  */
 "use strict";
 
 (function() {
     const Sound = require("Sound");
-    if (!Sound.start()) return;         // a build without audio, or no device
+    if (!Sound.start({ muteKey: "M" })) return;         // a build without audio, or no device
 
     // cloth that tears: a noise chopped by a fast saw, which falls as the fibers give
     Sound.patch("rip", {

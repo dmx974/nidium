@@ -8,6 +8,7 @@
     </meta>
     <assets>
         <script src="../vector/paths.js"></script>
+        <script src="../photoreal/audio.js"></script>
         <script type="module" src="main.js"></script>
     </assets>
     <layout></layout>

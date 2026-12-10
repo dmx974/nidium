@@ -10,7 +10,7 @@ Checks the WAV files written by tools/sound/render.js (32 bits float, stereo) :
 
 For each file : peak and RMS level (dBFS), DC offset, invalid samples, samples at or over full scale, the
 biggest jump between two samples (a click), the spectral centroid, the energy per band and the correlation
-between left and right. A file fails when it has an invalid sample, a peak over 0 dBFS, a DC offset over
+between left and right. A file fails when it has an invalid sample, a peak over -6 dBFS, a DC offset over
 -60 dB or (but for the scene named "silence") no sound at all.
 
 --png writes a spectrogram next to each file, --segments prints the level of each part of the scenes that
@@ -88,6 +88,8 @@ def analyze(path, name):
         problems.append("%d invalid samples" % bad)
     if peak > 1.0:
         problems.append("peak over full scale")
+    elif peak > 0.5012:
+        problems.append("peak over -6 dBFS : %.1f dB" % db(peak))
     if dc > 1e-3:
         problems.append("DC offset %.1f dB" % db(dc))
     if name != "silence" and peak < 1e-4:

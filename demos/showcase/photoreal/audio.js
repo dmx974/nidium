@@ -1,10 +1,12 @@
 /*
- * Photoreal: the sound of the five demos, in one file (each loads it with <script src="../audio.js">). Nothing is
- * recorded: the places, the weather and the music are computed by the procedural engine of nidium
- * (require("Sound")), from the events of the demos (globalThis.Photoreal.on(name, fn), see lib/app.js).
+ * Photoreal: the sound of the five demos, in one file (each loads it with <script src="../audio.js">), and of
+ * Extrude, which is built on the same application. Nothing is recorded: the places, the weather and the music are
+ * computed by the procedural engine of nidium (require("Sound")), from the events of the demos
+ * (globalThis.Photoreal.on(name, fn), see lib/app.js).
  *
- * The demo is known by the title of its window. Arguments: --no-music, and the ones of Sound: --volume=<0 to 1>,
- * --mute.
+ * The demo is known by the title of its window. Key: M mutes (not in Extrude, where M is the next material and
+ * the letters are typed in the word).
+ * Arguments: --no-music, and the ones of Sound: --volume=<0 to 1>, --mute.
  */
 "use strict";
 
@@ -104,6 +106,43 @@
             let step = 0;
             on("variant", () => Sound.hit("note", { patch: "bell", note: [74, 78, 81, 86][step++ & 3], vel: 0.4, bus: "ui", rev: 0.5 }));
             on("environment", () => { Sound.hit("whoosh", { dur: 1, intensity: 0.2 }); Sound.ui("select"); });
+        },
+
+        /*
+            A workshop: a shape is pressed out of a sheet of metal in 1.4 s (the mesh grows from flat), piece after
+            piece, and rings in what it is made of once it stands.
+        */
+        extrude(on) {
+            const RING = { CHROME: ["metal", 620], GLASS: ["glass", 1250], GOLD: ["bell", 520], PAINT: ["plastic", 700], OBSIDIAN: ["stone", 420] };
+            let material = "CHROME", timers = [];
+            const ring = (gain) => {
+                const r = RING[material] || RING.CHROME;
+                Sound.hit("ring", { material: r[0], pitch: r[1], intensity: 0.5 * gain, decay: 1.6, rev: 0.5 });
+            };
+            Sound.ambience("room", { level: 0.8 });
+            score("calm", 0.3);
+            on("logo", (e) => {
+                for (const t of timers) clearTimeout(t);
+                timers = [];
+                // the press: the servo that pushes, the pieces that lock one after the other, then the piece rings
+                const servo = Sound.loop("emotor", { rpm: 700, load: 0.5, gain: 0.12, doppler: false, fade: 0.1 });
+                Sound.hit("riser", { dur: 1.4, note: 43, intensity: 0.22, rev: 0.3 });
+                const pieces = e.name == "WORD" ? 7 : e.name == "BOLT" ? 3 : 5;
+                for (let i = 0; i < pieces; i++) {
+                    const k = (i + 1) / pieces;
+                    timers.push(setTimeout(() => {
+                        servo.set({ rpm: 700 + 1900 * k });
+                        Sound.hit("impact", { material: "metal", size: 0.45 - 0.3 * k, intensity: 0.3 + 0.25 * k, pan: -0.5 + k, rev: 0.35 });
+                    }, 180 + 1150 * k * k));
+                }
+                timers.push(setTimeout(() => { servo.stop(0.25); ring(1); }, 1420));
+            });
+            on("material", (e) => {
+                material = String(e.name || "").toUpperCase();
+                Sound.hit("whoosh", { dur: 0.35, intensity: 0.2 });
+                ring(0.8);
+            });
+            on("environment", () => { Sound.hit("whoosh", { dur: 1, intensity: 0.2 }); Sound.ui("select"); });
         }
     };
 
@@ -131,6 +170,7 @@
         if (!P) return;
         const title = String(window.title || "").toLowerCase();
         const on = (name, fn) => P.on(name, fn);
+        if (title.indexOf("extrude") == -1) Sound.muteKey("M");
         common(on);
         for (const name in SCENES) if (title.indexOf(name) != -1) SCENES[name](on);
     }, 50);

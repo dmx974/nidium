@@ -147,6 +147,7 @@ function send(c) {
 /*
     Opens the audio output and starts the engine. options :
         volume (1), voices (40), seed, meter (reports per second, 20; 0 for none),
+        muteKey (a letter or a key code : the key that mutes and unmutes, none by default),
         bufferSize and sampleRate (those of the device by default)
     Returns false when there is no audio.
 */
@@ -197,6 +198,7 @@ Sound.start = function(options) {
         Sound.available = true;
         Sound.volume(typeof options.volume === "number" ? options.volume : volume);
         node.play();
+        if (options.muteKey) Sound.muteKey(options.muteKey);
     } catch (e) {
         Sound.error = String(e);
         state = -1;
@@ -267,6 +269,18 @@ Sound.volume = function(v) {
 };
 Sound.bus = function(name, gain) { send({ op: "bus", name: name, gain: Math.max(0, +gain) }); };
 Sound.mute = function(on) { muted = on !== false; Sound.volume(volume); };
+Object.defineProperty(Sound, "muted", { get: () => muted, enumerable: true });
+
+/* The key (a letter or a key code) that mutes and unmutes : Sound.muteKey("M"), or the muteKey option of start() */
+let muteKeyCode = 0;
+Sound.muteKey = function(key) {
+    const listen = muteKeyCode === 0;
+    muteKeyCode = typeof key === "string" ? key.toUpperCase().charCodeAt(0) : key | 0;
+    if (!listen || !muteKeyCode || typeof window === "undefined" || !window.on) return;
+    window.on("keydown", (e) => {
+        if (e.keyCode === muteKeyCode && !e.repeat && !e.ctrlKey && !e.altKey) Sound.mute(!muted);
+    });
+};
 /* "reverb" (time, size, damp, mix), "delay" (time, fb, tone, mix), "chorus", "master" (threshold, ratio, ceiling...) */
 Sound.fx = function(name, p) { send({ op: "fx", name: name, p: p }); };
 Sound.stopAll = function(fade) { send({ op: "stopAll", fade: fade }); };

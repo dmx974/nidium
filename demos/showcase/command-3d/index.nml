@@ -8,6 +8,7 @@
     </meta>
     <assets>
         <script src="bus.js"></script>
+        <script src="audio.js"></script>
         <script src="gl.js"></script>
         <script src="geo.js"></script>
         <script src="space.js"></script>

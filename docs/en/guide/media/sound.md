@@ -77,6 +77,7 @@ Returns a handle: `set(p)` changes the parameters (they are smoothed, so it can 
 | `fluid` | `flow`, `splash` (0 to 1) |
 | `alarm` | `kind` (0 two tones, 1 sweep, 2 pulses, 3 fast pulses), `level`, `pitch` |
 | `siren` | `mode` (0 wail, 1 yelp, 2 two tones), `level` |
+| `horn` | a horn that is held: `pitch` (1 a car, 0.6 a truck), `level` |
 | `radar` | `period` (seconds), `level` |
 | `static` | `level`, `tone` (Hz) |
 | `grains` | a cloud of grains: `table` (`metal`, `glass`, `water`, `paper`, `voice`, `strings`), `density`, `size`, `pitch`, `jitter`, `pos`, `spread`, `level` |
@@ -84,7 +85,7 @@ Returns a handle: `set(p)` changes the parameters (they are smoothed, so it can 
 ## Space
 
 A sound with `x, y, z` is placed from the listener: panned by its direction, quieter and duller with the distance,
-duller behind, and sent to the reverb as it gets far. The loops of vehicles (`engine`, `emotor`, `siren`) get
+duller behind, and sent to the reverb as it gets far. The loops of vehicles (`engine`, `emotor`, `siren`, `horn`) get
 the Doppler effect when they move; `doppler: false` removes it (the car the camera follows).
 
 ```javascript
@@ -106,12 +107,15 @@ The level, 0 to 1, brings instruments in and out; the notes are chosen as it pla
 ## The mix
 
 Four buses: `sfx`, `ui`, `music`, `amb`, then a chorus, a ping-pong delay and a reverb (8 delay lines) as sends,
-and on the master a DC filter, a compressor, a soft saturation and a look-ahead limiter (ceiling -1 dBFS). The
-effects of the `sfx` bus duck the music and the ambience.
+and on the master a DC filter, a compressor, a soft saturation and a look-ahead limiter (ceiling -1 dBFS), then
+the output level: -6 dB. Whatever plays, the output of an application stays under -7 dBFS at full volume, so
+several of them can play together (`Sound.fx("master", { level: 1 })` for one that plays alone). The effects of
+the `sfx` bus duck the music and the ambience.
 
 ```javascript
 Sound.volume(0.8);                      // applied after the limiter: the mix is the same at any volume
-Sound.mute(true);
+Sound.mute(true);                       // Sound.muted tells
+Sound.muteKey("M");                     // the key that mutes and unmutes (also Sound.start({ muteKey: "M" }))
 Sound.bus("music", 0.4);                // defaults: sfx 1, ui 0.8, music 0.7, amb 0.35
 Sound.fx("reverb", { time: 3.6, mix: 1.3 });     // also size, damp
 Sound.fx("delay", { time: 0.375, fb: 0.38 });    // also tone, mix
@@ -182,7 +186,15 @@ python tools/sound/analyze.py out --segments --png     # numpy, matplotlib for -
 `render.js` renders every hit, loop, engine, ambience and score, a Doppler pass-by and a stress scene, and prints
 the time per block. `analyze.py` gives the peak, RMS, DC offset, biggest jump, spectrum by band and stereo
 correlation of each file (and of each sound with `--segments`), and fails on an invalid sample, a peak over
-0 dBFS, a DC offset over -60 dB or a silent file.
+-6 dBFS, a DC offset over -60 dB or a silent file. `node tools/sound/check-demos.js` loads the sound script of
+each demo, fires every event it listens to, with and without data, and checks what it asks of the engine.
+
+## Examples
+
+The sound of each demo of `demos/showcase` is one script next to it, driven by the events the demo already has:
+`city/audio.js` (an engine, tires, traffic with the Doppler effect, a score that follows the speed),
+`physics-lab/audio.js` (impacts by material and speed), `command-3d/audio.js` (two rooms on one event bus),
+`photoreal/audio.js` (six places), the four control rooms, and `reel/score.js` (a timeline).
 
 ## How it is made
 

@@ -1430,7 +1430,9 @@ function SoundCore(sampleRate, options) {
             gain: 1,
             threshold: -16, ratio: 3, knee: 8, makeup: 3, attack: 0.008, release: 0.16,
             soft: 0.6,                  // level where the saturation starts
-            ceiling: 0.89,              // -1 dBFS
+            ceiling: 0.89,              // of the limiter : -1 dBFS before the level below
+            level: 0.5,                 // what the volume 1 gives : the output never goes over -7 dBFS, since
+                                        // several applications may play at once (1 for an application alone)
             reduction: 0, limiting: 0   // what the meters read, in dB
         };
         const LOOK = Math.max(8, Math.round(SR * 0.005)), LN = pow2(LOOK + 1), LM = LN - 1;
@@ -1451,7 +1453,7 @@ function SoundCore(sampleRate, options) {
             const cg1 = Math.pow(10, (fx.makeup - red) / 20), cgStep = (cg1 - cg) / n;
             const knee = clamp(fx.soft, 0.1, 0.99), kr1 = 1 - knee, ceil = fx.ceiling;
             const relK = 1 - Math.exp(-ISR / 0.12), smK = 1 - Math.exp(-ISR / (LOOK * ISR * 0.22));
-            const g1 = fx.gain, gStep = (g1 - gcur) / n;
+            const g1 = fx.gain * clamp(fx.level, 0, 1), gStep = (g1 - gcur) / n;
             let minG = 1;
             for (let i = 0; i < n; i++) {
                 // DC
@@ -1519,8 +1521,9 @@ function SoundCore(sampleRate, options) {
             const step = n * ISR / Math.max(0.003, s.fadeTime);
             f = s.fadeTo > f ? Math.min(s.fadeTo, f + step) : Math.max(s.fadeTo, f - step);
             s.fade = f;
-            if (f <= 0 && s.dying) s.alive = false;
         }
+        // also a loop stopped at the sample it started : its fade never moved
+        if (f <= 0 && s.dying) s.alive = false;
         let g = s.gain * f * (s.grp ? s.grp.g : 1), pan = s.pan + (s.panMod || 0), rev = s.rev;
         if (s.sp) {
             if (kind === 2) for (let i = 0; i < n; i++) M[i] = (SL[i] + SR_[i]) * 0.6;
@@ -2237,6 +2240,17 @@ function SoundCore(sampleRate, options) {
                 t.of[1] = f * 1.006; t.f[1] = 2700; t.q[1] = 2; t.a[1] = 0.25 * c.level;
             }
         },
+        /* the horn of a vehicle, held : two tones a third apart. pitch : 1 a car, 0.6 a truck */
+        horn: {
+            params: { pitch: 1, level: 0.6 }, tau: 0.01,
+            layers: [{ src: "saw", mode: "bp" }, { src: "saw", mode: "bp" }, { src: "sin" }],
+            update(t, c) {
+                const f = 410 * clamp(c.pitch, 0.3, 3);
+                t.of[0] = f; t.f[0] = f * 4; t.q[0] = 1.3; t.a[0] = 0.4 * c.level;
+                t.of[1] = f * 1.26; t.f[1] = f * 4.6; t.q[1] = 1.3; t.a[1] = 0.34 * c.level;
+                t.of[2] = f; t.a[2] = 0.12 * c.level;
+            }
+        },
         /* an electric motor : rpm, load */
         emotor: {
             params: { rpm: 0, load: 0 }, tau: 0.08,
@@ -2290,7 +2304,7 @@ function SoundCore(sampleRate, options) {
             s = new Cloud(p.table || "strings", seed);
         } else if (TEX[name]) {
             s = new Tex(TEX[name], seed);
-            s.wantsDoppler = name === "siren" || name === "emotor";
+            s.wantsDoppler = name === "siren" || name === "emotor" || name === "horn";
         }
         return s;
     }
