@@ -41,6 +41,7 @@ $demos = @(
     @("Air traffic", "showcase/air-traffic/index.nml"),
     @("Grid operations", "showcase/grid-ops/index.nml"),
     @("Cyber ops (SENTINEL)", "showcase/cyber-ops/index.nml"),
+    @("Situation wall", "showcase/situation-wall/index.nml"),
     @("Control room", "showcase/control-room/index.nml"),
     @("The Shape of Text (typeset)", "showcase/typeset/index.nml"),
     @("Vector editor", "showcase/vector/index.nml"),
@@ -128,7 +129,6 @@ $demos = @(
 $wip = @(
     @("WIP Imprint (2 of 5 chapters)", "showcase/imprint/index.nml"),
     @("WIP Photoreal: Cathedral", "showcase/photoreal/cathedral/index.nml"),
-    @("WIP Situation wall", "showcase/situation-wall/index.nml"),
     @("WIP Orbit 3D", "showcase/orbit-3d/index.nml")
 )
 
