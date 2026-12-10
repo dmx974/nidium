@@ -155,6 +155,10 @@ full window, resizable.
   `bin\nidium.exe demos\showcase\typeset\index.nml`
 - [command-3d](showcase/command-3d/README.md) (Helios Command): a 3D command center: the Earth with its satellites, a tactical terrain table, a network of 4096 nodes laid out on the GPU, glass panels and a camera that flies between them.
   `bin\nidium.exe demos\showcase\command-3d\index.nml`
+- [extrude](showcase/extrude/README.md) (Extrude): Path2D to 3D: a logo whose nodes you drag, SVG files in relief and a word you type, extruded in chrome, glass or gold.
+  `bin\nidium.exe demos\showcase\extrude\index.nml`
+- [webgl2-bench](showcase/webgl2-bench/README.md) (WebGL 2 bench): a million instanced cubes, a terrain of 10 M triangles and deferred shading with 1000 lights, with the GPU time of each frame.
+  `bin\nidium.exe demos\showcase\webgl2-bench\index.nml`
 
 ## Starters
 
@@ -166,6 +170,8 @@ each has a README too. Several of them draw generated pictures where the video o
   `bin\nidium.exe demos\starters\calendar\index.nml`
 - [notes](starters/notes/README.md) (Inkwell): a block based notes app.
   `bin\nidium.exe demos\starters\notes\index.nml`
+- [analytics](starters/analytics/README.md) (Meridian): a SaaS analytics dashboard with a 3D WebGL landscape of the data (it turns to the row you hover in the table), Path2D charts, a sortable table, a live feed.
+  `bin\nidium.exe demos\starters\analytics\index.nml`
 - [shop](starters/shop/README.md) (Shopfront): a storefront with a product grid, a detail page, a cart and a checkout dialog. No payment is made.
   `bin\nidium.exe demos\starters\shop\index.nml`
 - [mail](starters/mail/README.md) (Relay): a three pane mail client with 5 000 generated messages.

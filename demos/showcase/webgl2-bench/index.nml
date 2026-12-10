@@ -1,0 +1,12 @@
+<application>
+    <meta>
+        <title>WebGL 2 bench</title>
+        <viewport>1600x900</viewport>
+        <identifier>com.nidium.showcase.webgl2bench</identifier>
+        <resizable>true</resizable>
+    </meta>
+    <assets>
+        <script src="bench.js"></script>
+    </assets>
+    <layout></layout>
+</application>
