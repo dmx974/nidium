@@ -15,7 +15,26 @@ const Lab = {
     t: 0,
     // Measures: ms per step (average over the last 120 frames), fps
     stat: { stepMs: 0, fps: 0, acc: 0, n: 0, frames: 0, since: 0 },
-    register(scene) { Lab.scenes.push(scene); }
+    register(scene) { Lab.scenes.push(scene); },
+    /*
+     * Events for the sound: Lab.on("impact", (e) => ...). Every event has { scene, x, y } (pixels in the view) and:
+     *   "impact"  { speed, kind }   something hit something: speed in px/s, kind "floor", "wall", "peg", "blob", "brick", "ball"...
+     *   "tear"    { count }          links of the cloth that broke in a step
+     *   "splash"  { speed, amount }  fluid hitting a wall or the pool
+     *   "break"   { speed }          a brick separated from the wall
+     *   "spawn"   { kind }           a new body
+     * Events are rate limited by the scenes (a few per second and body): a handler can play a sound for each one.
+     */
+    handlers: {},
+    on(type, fn) { (Lab.handlers[type] = Lab.handlers[type] || []).push(fn); return fn; },
+    off(type, fn) { const l = Lab.handlers[type]; if (l) { const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); } },
+    emit(type, detail) {
+        const l = Lab.handlers[type];
+        if (!l) return;
+        detail.scene = Lab.cur ? Lab.cur.id : "";
+        detail.type = type;
+        for (const fn of l.slice()) fn(detail);
+    }
 };
 const STEP = 1 / 120;
 
@@ -47,31 +66,42 @@ class LabView extends UI.Component {
             this.w = w; this.h = h;
             Lab.cur.init(w, h);
         }
-        Lab.cur.draw(ctx, w, h);
-        overlay(ctx, w, h);
+        Lab.cur.draw && Lab.cur.draw(ctx, w, h);
     }
 }
 UI.define("lab-view", LabView);
 
-/* The statistics: bodies, ms per step, frames per second */
-function overlay(ctx, w, h) {
-    const s = Lab.stat, c = Lab.cur;
-    const lines = [c.name, c.count() + " bodies", s.stepMs.toFixed(2) + " ms per step", Math.round(s.fps) + " fps"];
-    const extra = c.info && c.info();
-    if (extra) lines.push(extra);
-    const bw = 190, bh = 14 + lines.length * 18;
-    ctx.fillStyle = "rgba(10, 10, 16, 0.72)";
-    ctx.fillRect(14, 14, bw, bh, 10);
-    UI.setFont(ctx, { fontSize: 12, fontFamily: UI.theme.fontFamilyMono });
-    ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
-    lines.forEach((l, i) => {
-        ctx.fillStyle = i == 0 ? "#ffffff" : "#9aa4b2";
-        ctx.fillText(l, 26, 36 + i * 18);
-    });
+/* The statistics: bodies, ms per step, frames per second. A component of its own, above the view: a scene can put a
+   WebGL canvas in the view, which would hide what the view draws */
+class LabStats extends UI.Component {
+    get interactive() { return false; }
+    constructor(a) {
+        super(a);
+        Object.assign(this.style, { position: "absolute", left: 14, top: 70, width: 210, height: 112, pointerEvents: false });
+        this.pointerEvents = false;
+    }
+    paint(ctx, w, h) {
+        const s = Lab.stat, c = Lab.cur;
+        if (!c) return;
+        const lines = [c.name, c.count() + " bodies", s.stepMs.toFixed(2) + " ms per step", Math.round(s.fps) + " fps"];
+        const extra = c.info && c.info();
+        if (extra) lines.push(extra);
+        ctx.fillStyle = "rgba(10, 10, 16, 0.72)";
+        ctx.fillRect(0, 0, w, 14 + lines.length * 18, 10);
+        UI.setFont(ctx, { fontSize: 12, fontFamily: UI.theme.fontFamilyMono });
+        ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+        lines.forEach((l, i) => {
+            ctx.fillStyle = i == 0 ? "#ffffff" : "#9aa4b2";
+            ctx.fillText(l, 12, 22 + i * 18);
+        });
+    }
 }
+UI.define("lab-stats", LabStats);
 
 function selectScene(scene) {
+    if (Lab.cur && Lab.cur.leave) Lab.cur.leave();
     Lab.cur = scene;
+    if (scene.enter) scene.enter(Lab.view);
     Lab.t = 0;
     Lab.view.w = 0; Lab.view.h = 0;
     const row = document.getElementById("controls");
@@ -87,6 +117,7 @@ function selectScene(scene) {
 
 function startLab() {
     Lab.view = document.getElementById("view");
+    Lab.statsView = document.getElementById("stats");
     const tabs = document.getElementById("tabs");
     Lab.tabButtons = Lab.scenes.map((s) => {
         const b = UI.create("button", { variant: "ghost", size: "sm" }, s.name);
@@ -99,6 +130,12 @@ function startLab() {
     selectScene((want && Lab.scenes.find((s) => s.id == want.split("=")[1])) || Lab.scenes[0]);
     if (process.argv.indexOf("--manual") != -1) Lab.auto = false, Lab.autoSwitch.checked = false;
 
+    // --log-events prints the events of the scenes (what a sound designer hooks on)
+    if (process.argv.indexOf("--log-events") != -1) {
+        const seen = {};
+        for (const type of ["impact", "tear", "splash", "break", "spawn"]) Lab.on(type, (e) => { seen[type] = (seen[type] || 0) + 1; if (seen[type] <= 5) console.log("[event] " + type + " " + JSON.stringify(e)); });
+        setInterval(() => console.log("[events] " + JSON.stringify(seen)), 4000);
+    }
     let last = null, acc = 0;
     const loop = (ts) => {
         requestAnimationFrame(loop);
@@ -131,7 +168,9 @@ function startLab() {
             st.stepMs = st.n ? st.acc / st.n : 0;
             st.frames = 0; st.acc = 0; st.n = 0; st.since = ts;
         }
+        if (sc.render && Lab.view.w) sc.render(dt);
         Lab.view.requestPaint();
+        Lab.statsView.requestPaint();
     };
     requestAnimationFrame(loop);
 }

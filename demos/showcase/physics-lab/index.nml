@@ -18,6 +18,7 @@
     <assets>
         <script src="lab.js"></script>
         <script src="cloth.js"></script>
+        <script src="soft.js"></script>
     </assets>
     <layout>
         <view class="page">
@@ -27,6 +28,7 @@
                 <section id="controls" class="controls"></section>
             </section>
             <ui-lab-view id="view"></ui-lab-view>
+            <ui-lab-stats id="stats"></ui-lab-stats>
         </view>
     </layout>
     <script>window.on("ready", startLab);</script>

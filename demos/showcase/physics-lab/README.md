@@ -25,3 +25,30 @@ The auto demo sways the bar in a breeze, pulls the lower corner until the cloth 
 Performance: ~1.4 ms per step. The drawing was the cost: 4800 quads in one path took 26 ms (the CPU rasterizer), but one
 polygon per row of quads (top edge, then bottom edge back) takes 3 to 4 ms. Frames: about 165 fps with
 `NIDIUM_FRAME_TIMING=1` showing js 1.1, draw 3 to 4 ms.
+
+## Soft bodies (`soft.js`)
+
+Jelly blobs: each is a ring of 26 points held by rim and bending springs and inflated by a gas pressure (a force on
+every edge along its normal, from the ratio of the rest area to the current one), so they squash and rebound. Points
+collide with the floor, the walls, three glass pegs and the other blobs (a point inside another body is pushed to its
+nearest edge and the edge gives way). Drag a blob to throw it, click on an empty place to drop a new one; the bar has
+gravity, pressure, **Add blob** and **Reset**.
+
+Looks: a glow (shadow blur) in the color of each jelly, a lit gradient, a rim, a specular spot, eyes that follow the
+motion and blink, trails (the shape of a few steps ago, for the fast ones) and rings at every impact.
+The auto demo rains blobs, throws the biggest one against the wall and switches gravity off for a moment.
+About 0.3 ms per step with 17 blobs, 1 ms with 27, 165 fps.
+
+## Events for the sound
+
+`Lab.on(type, fn)`, `Lab.off(type, fn)`; every event has `scene`, `type`, `x`, `y` (pixels in the view):
+
+| type | extra fields | from |
+|---|---|---|
+| `impact` | `speed` (px/s), `kind`: `floor`, `wall`, `peg`, `blob` | soft bodies (more to come) |
+| `tear` | `count` of links broken | cloth |
+| `spawn` | `kind` | soft bodies |
+| `splash`, `break` | `speed`, `amount` | fluid, destruction (to come) |
+
+Scenes rate limit them (a body gives at most 10 impacts a second). `--log-events` prints the first five of each type
+and the totals every 4 s.

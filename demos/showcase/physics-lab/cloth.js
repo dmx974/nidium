@@ -12,7 +12,7 @@
     const im = new Float32Array(N);               // inverse mass: 0 for pinned points
     const ca = new Int32Array(N * 2), cb = new Int32Array(N * 2), rest = new Float32Array(N * 2), alive = new Uint8Array(N * 2);
     let nc = 0, living = 0, torn = 0;
-    const st = { w: 0, h: 0, barX: 0, barY: 90, barW: 0, wind: 0.6, windOn: true, cut: false, move: true, grab: -1, mx: 0, my: 0, pmx: 0, pmy: 0, down: false, t: 0, hook: [] };
+    const st = { tornSeen: 0, tornAt: 0,  w: 0, h: 0, barX: 0, barY: 90, barW: 0, wind: 0.6, windOn: true, cut: false, move: true, grab: -1, mx: 0, my: 0, pmx: 0, pmy: 0, down: false, t: 0, hook: [] };
     const pinned = [];
 
     function build(w, h) {
@@ -21,7 +21,7 @@
         st.barW = width + 60;
         st.barX = w / 2;
         st.barY = 96;
-        nc = 0; living = 0; torn = 0;
+        nc = 0; living = 0; torn = 0; st.tornSeen = 0;
         for (let j = 0; j < ROWS; j++) for (let i = 0; i < COLS; i++) {
             const k = j * COLS + i;
             px[k] = ox[k] = st.barX - width / 2 + i * GAP;
@@ -87,7 +87,7 @@
                 const a = ca[c], b = cb[c];
                 const dx = px[b] - px[a], dy = py[b] - py[a];
                 const d = Math.sqrt(dx * dx + dy * dy) || 1e-6;
-                if (last && d > rest[c] * TEAR) { alive[c] = 0; living--; torn++; continue; }
+                if (last && d > rest[c] * TEAR) { alive[c] = 0; living--; torn++; st.tx = px[a]; st.ty = py[a]; continue; }
                 const diff = (d - rest[c]) / d;
                 const wa = im[a], wb = im[b], ws = wa + wb;
                 if (ws == 0) continue;
@@ -96,6 +96,11 @@
                 px[b] -= dx * fb; py[b] -= dy * fb;
             }
             if (gk >= 0) { px[gk] = st.mx; py[gk] = st.my; }
+        }
+        if (torn > st.tornSeen) {
+            // The sound: the links that broke in this step, where the middle one was
+            const n = torn - st.tornSeen; st.tornSeen = torn;
+            if (t - st.tornAt > 0.08) { st.tornAt = t; Lab.emit("tear", { x: st.tx, y: st.ty, count: n }); }
         }
         // Cut: every link with an end near the pointer (and near its last position)
         if (st.cut && st.down) cutAlong(st.pmx, st.pmy, st.mx, st.my);
@@ -115,7 +120,7 @@
             if (x < minx || x > maxx || y < miny || y > maxy) continue;
             let t = sl > 0 ? ((x - x0) * sx + (y - y0) * sy) / sl : 0;
             t = Math.max(0, Math.min(1, t));
-            if (Math.hypot(x0 + sx * t - x, y0 + sy * t - y) < R) { alive[c] = 0; living--; torn++; }
+            if (Math.hypot(x0 + sx * t - x, y0 + sy * t - y) < R) { alive[c] = 0; living--; torn++; st.tx = x; st.ty = y; }
         }
     }
 
