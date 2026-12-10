@@ -1,0 +1,28 @@
+<!-- Tracker: a sound tracker for MOD, XM and S3M modules. The replayer runs on the audio thread, sample accurate; every pixel is drawn with the 2D context. See README. -->
+<application>
+    <meta>
+        <title>Tracker</title>
+        <viewport>1600x940</viewport>
+        <identifier>com.nidium.audio.tracker</identifier>
+        <access>../lib</access>
+        <access>../assets</access>
+        <resizable>true</resizable>
+    </meta>
+    <assets>
+        <script src="../lib/plugin-ui.js"></script>
+        <script src="engine/core.js"></script>
+        <script src="engine/mod.js"></script>
+        <script src="engine/xm.js"></script>
+        <script src="engine/s3m.js"></script>
+        <script src="chip.js"></script>
+        <script src="player.js"></script>
+        <script src="theme.js"></script>
+        <script src="demo.js"></script>
+        <script src="pattern.js"></script>
+        <script src="views.js"></script>
+        <script src="sample.js"></script>
+        <script src="selftest.js"></script>
+        <script src="app.js"></script>
+    </assets>
+    <layout></layout>
+</application>
