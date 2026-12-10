@@ -63,7 +63,8 @@ foreach ($file in $files) {
     $errFile = Join-Path $tmp "$index.err.txt"
 
     Write-Host "[$index/$($files.Count)] $name"
-    $proc = Start-Process -FilePath $exe -ArgumentList "`"$($file.FullName)`"" -WorkingDirectory $bin `
+    # --no-intro: the launcher (demos/index.nml) shows its 3D intro otherwise, the other demos ignore it
+    $proc = Start-Process -FilePath $exe -ArgumentList "`"$($file.FullName)`"", "--no-intro" -WorkingDirectory $bin `
         -PassThru -RedirectStandardOutput $outFile -RedirectStandardError $errFile
 
     Start-Sleep -Seconds $Seconds

@@ -16,12 +16,14 @@ bin\nidium.exe demos\index.nml
 - The category, the search and the selected demo are remembered between runs (`DB` `private://launcher`).
 - Open in this window calls `document.run(path)`. It stops the current application and starts the other one in the same window: the launcher is gone, and there is no way back except starting `demos\index.nml` again (a demo can't know it was started by the launcher).
 - Copy the command puts the command line in the clipboard.
+- An intro plays at start: the nidium mark (`resources/icons/nidium.svg`) and the word "nidium" as 3D metal that assembles itself in 2 s, then fades out over the launcher. Each shape of the SVG and each letter is a mesh made from its `Path2D` by `Extrude` (`src/Embed/lib/Extrude.js`), drawn by WebGL 2 with a studio light computed in the shader. A click or a key skips it; `--no-intro` (given by `tools\windows\demos-smoke.ps1`) and `globalThis.LAUNCHER_DRY` turn it off.
 
 ## Files
 
 - `../index.nml`: layout and logic (filters, preview, run).
 - `catalog.js`: reads the folders and builds the entries.
 - `cards.js`: `ui-launch-card`, `ui-launch-cat`, `ui-launch-hero`.
+- `intro.js`: the 3D intro (`LauncherIntro.play()`); it needs `../showcase/vector/paths.js` (SVG to `Path2D`).
 
 ## Notes
 

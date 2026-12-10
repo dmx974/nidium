@@ -120,8 +120,9 @@ function svgLayers(text) {
 const MATERIALS = {
     CHROME: () => new Material({ name: "chrome", baseColor: [0.96, 0.96, 0.97, 1], metallic: 1, roughness: 0.035 }),
     GLASS: () => new Material({
-        name: "glass", baseColor: [0.85, 0.95, 1, 1], metallic: 0, roughness: 0.0, ior: 1.45,
-        transmission: { factor: 1 }, volume: { thickness: 0.05, attenuationColor: [0.6, 0.85, 1.0], attenuationDistance: 0.5 },
+        // A solid: thickness is the depth of the logo (30 units * SCALE), in meters
+        name: "glass", baseColor: [1, 1, 1, 1], metallic: 0, roughness: 0.0, ior: 1.5, dispersion: 1,
+        transmission: { factor: 1 }, volume: { thickness: 0.3, attenuationColor: [0.8, 0.93, 1.0], attenuationDistance: 0.8 },
     }),
     GOLD: () => new Material({ name: "gold", baseColor: [1.0, 0.77, 0.34, 1], metallic: 1, roughness: 0.12 }),
     /* The colors of the shapes, as a lacquer (clearcoat) */
@@ -280,13 +281,14 @@ async function main() {
     // }}}
     // {{{ The editor : the shape seen from the front, the nodes of the bolt can be dragged
 
-    const editor = { size: 300, dirty: true, drag: -1, hover: -1 };
+    const editor = { size: 240, dirty: true, drag: -1, hover: -1 };
     {
         const c = editor.canvas = new Canvas(editor.size, editor.size);
         c.position = "relative";
         const place = () => {
+            /* Above the letterbox of the cinematic mode (its caption is on the right), see hud.js */
             c.left = window.innerWidth - editor.size - 20;
-            c.top = window.innerHeight - editor.size - 20;
+            c.top = window.innerHeight - editor.size - Math.round(Math.min(window.innerHeight * 0.075, 66)) - 12;
         };
         place();
         window.addEventListener("resize", place);
@@ -408,7 +410,7 @@ async function main() {
     panel.toggle("CURVED BOLT", state.curves, (v) => { state.curves = v; reshape(); });
     panel.slider("TURNTABLE", { min: 0, max: 1.5, step: 0.01, value: state.spin, format: (v) => v.toFixed(2) + " rad/s", onChange: (v) => (state.spin = v) });
     panel.stat("REBUILD", () => state.rebuildMs.toFixed(2) + " ms");
-    const light = app.hud.panel("light", { title: "LIGHT", anchor: "tr", x: 20, y: 470, w: 300 });
+    const light = app.hud.panel("light", { title: "LIGHT", anchor: "tr", x: 20, y: 446, w: 300 });
     light.choice("HDRI", ENVS.map((e) => e.name), args.num("env", 0) | 0, (i) => setEnv(i));
     light.slider("HDRI ROTATION", { min: -3.14, max: 3.14, step: 0.01, value: S.envRotation, format: (v) => (v * 180 / Math.PI).toFixed(0) + " deg", onChange: (v) => (S.envRotation = v) });
 

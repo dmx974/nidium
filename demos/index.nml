@@ -3,10 +3,13 @@
         <title>nidium demos</title>
         <viewport>1400x840</viewport>
         <resizable>true</resizable>
+        <access>../resources/icons</access>
     </meta>
     <assets>
         <script src="launcher/catalog.js"></script>
         <script src="launcher/cards.js"></script>
+        <script src="showcase/vector/paths.js"></script>
+        <script src="launcher/intro.js"></script>
     </assets>
     <nss>
         app: { flexDirection: "row", backgroundColor: "#09090b" },
@@ -169,6 +172,8 @@
         }
 
         window.on("ready", async () => {
+            /* The 3D mark over the window while the catalog loads (click or key to skip, --no-intro) */
+            LauncherIntro.play();
             items = await loadCatalog();
             const all = { id: "all", label: "All demos", color: "#e4e4e7", blurb: "" };
             for (const c of [all].concat(CATEGORIES)) {
@@ -207,6 +212,7 @@
             const start = items.find((i) => i.path == last) || items.find((i) => i.path == "demos/starters/notes/index.nml") || items[0];
             select(start); refresh(); reveal(start);
             window.on("keydown", (e) => {
+                if (LauncherIntro.active) return;
                 const inSearch = UI.focused() === byId("search");
                 if (e.keyCode == 27) {
                     if (inSearch || query) { byId("search").value = ""; query = ""; UI.blur(); refresh(); save(); }
