@@ -15,6 +15,7 @@
         <script src="fold.js"></script>
         <script src="walk.js"></script>
         <script src="sky.js"></script>
+        <script src="score.js"></script>
         <script src="main.js"></script>
     </assets>
     <layout></layout>

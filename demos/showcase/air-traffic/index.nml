@@ -9,6 +9,7 @@
         <script src="hud.js"></script>
         <script src="../control-rooms-gl.js"></script>
         <script src="air.js"></script>
+        <script src="audio.js"></script>
     </assets>
     <layout></layout>
 </application>

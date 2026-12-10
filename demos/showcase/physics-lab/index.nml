@@ -25,6 +25,7 @@
         <script src="physics3d.js"></script>
         <script src="scene3d.js"></script>
         <script src="particles.js"></script>
+        <script src="audio.js"></script>
     </assets>
     <layout>
         <view class="page">

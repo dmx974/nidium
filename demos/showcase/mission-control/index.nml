@@ -6,6 +6,7 @@
     </meta>
     <assets>
         <script src="mission.js"></script>
+        <script src="audio.js"></script>
     </assets>
     <layout></layout>
 </application>
