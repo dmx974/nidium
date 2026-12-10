@@ -172,7 +172,9 @@ Sound.start = function(options) {
             if (!d) return;
             if (d.meter) {
                 Sound.meter = d.meter;
-                for (let i = 0; i < listeners.length; i++) listeners[i](d.meter);
+                // a copy : a listener can remove itself
+                const l = listeners.slice();
+                for (let i = 0; i < l.length; i++) l[i](d.meter);
             } else if (d.ready) {
                 Sound.ready = true;
                 Sound.names = d.names;
@@ -271,8 +273,14 @@ Sound.stopAll = function(fade) { send({ op: "stopAll", fade: fade }); };
 /* The same seed gives the same random choices (which note, when) from then on */
 Sound.seed = function(n) { send({ op: "seed", seed: n | 0 }); };
 
-/* fn(meter) at each report : { peak, rms, bands[16], voices, loops, blockMs, blockMaxMs, ... } */
-Sound.onmeter = function(fn) { listeners.push(fn); };
+/*
+    fn(meter) at each report : { peak, rms, bands[16], voices, loops, blockMs, blockMaxMs, ... }.
+    Returns a function that removes it.
+*/
+Sound.onmeter = function(fn) {
+    listeners.push(fn);
+    return () => { const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1); };
+};
 
 /* }}} */
 

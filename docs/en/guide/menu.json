@@ -21,7 +21,8 @@
     "title": "Media",
     "folder": "media",
     "pages": [
-        {"file": "audio", "title": "Audio: the graph, custom nodes, latency"}
+        {"file": "audio", "title": "Audio: the graph, custom nodes, latency"},
+        {"file": "sound", "title": "Sound: procedural effects, ambiences and music"}
     ]
 },
 {

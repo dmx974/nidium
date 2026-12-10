@@ -69,8 +69,9 @@
         nogo() { Sound.ui("deny"); },
         // every frame: level 0 to 1, t the time of the mission
         thrust(d) {
+            if (typeof d.t !== "number") return;
             const away = d.t < 0 ? 1 : Math.max(0.22, 1 - d.t / 140);
-            rumble.set({ level: d.level * away });
+            rumble.set({ level: (d.level || 0) * away });
             const now = Date.now();
             if (now - scoreAt < 400) return;
             scoreAt = now;

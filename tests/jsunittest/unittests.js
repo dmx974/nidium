@@ -104,6 +104,7 @@ if (args["file"]) {
             'AV/CustomSourceNode.js',
             'AV/AudioThread.js',
             'AV/GainNode.js',
+            'AV/Sound.js',
             'AV/Video.js',
         ]);
     }

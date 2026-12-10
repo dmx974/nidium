@@ -2751,7 +2751,16 @@ function SoundCore(sampleRate, options) {
         score(null, 0, { fade: fade });
     }
 
+    // a NaN given by the application would go through every filter after it, and end in a reset of everything :
+    // a number that isn't finite is as if it was not given
+    const finite = (v) => v - v === 0;
+    function clean(p) {
+        for (const k in p) if (typeof p[k] === "number" && !finite(p[k])) delete p[k];
+    }
+
     function cmd(c) {
+        if (c.p) clean(c.p);
+        if (c.ov) clean(c.ov);
         switch (c.op) {
             case "hit": hit(c.name, c.p); break;
             case "loop": loop(c.id, c.name, c.p); break;
@@ -2760,10 +2769,12 @@ function SoundCore(sampleRate, options) {
             case "amb": ambience(c.name, c.p); break;
             case "score": score(c.name, c.level, c.p); break;
             case "listener": setListener(c.p); break;
-            case "note": fire(c.patch, c.note, num(c.vel, 0.7), num(c.dur, 0), c.ov, c.p || { bus: 2 }); break;
-            case "bus": if (BUS_NAMES[c.name] !== undefined) busGain[BUS_NAMES[c.name]] = c.gain; break;
+            case "note":
+                if (typeof c.note === "number" ? finite(c.note) : (c.note && finite(c.note.f))) fire(c.patch, c.note, num(c.vel, 0.7), num(c.dur, 0), c.ov, c.p || { bus: 2 });
+                break;
+            case "bus": if (BUS_NAMES[c.name] !== undefined && finite(c.gain)) busGain[BUS_NAMES[c.name]] = Math.max(0, c.gain); break;
             case "master": master.gain = clamp(+c.gain || 0, 0, 1); break;
-            case "duck": duck = c.amount; break;
+            case "duck": if (finite(c.amount)) duck = c.amount; break;
             case "fx": {
                 const f = FX[c.name];
                 if (f) for (const k in c.p) if (typeof f[k] === "number" && typeof c.p[k] === "number") f[k] = c.p[k];
@@ -2775,6 +2786,7 @@ function SoundCore(sampleRate, options) {
                 tl.idx = 0; tl.pos = 0; tl.playing = false;
                 break;
             case "sync":
+                if (!finite(c.t)) break;
                 if (c.playing === false) {
                     // a pause : what lasts stops with the picture, and comes back when it plays again
                     if (tl.playing) stopAll(0.25);
