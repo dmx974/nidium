@@ -1,0 +1,108 @@
+<!-- PluginUI: every piece of the vector kit of the audio demos (demos/audio/lib/plugin-ui.js), in its four themes, wired to a small synthesizer. -->
+<application>
+    <meta>
+        <title>Plugin kit</title>
+        <viewport>1320x860</viewport>
+        <identifier>com.nidium.audio.pluginkit</identifier>
+        <access>../lib</access>
+        <resizable>true</resizable>
+    </meta>
+    <nss>
+        page: {
+            backgroundColor: "#0b0c0f", flexDirection: "row", flexWrap: "wrap",
+            justifyContent: "center", alignContent: "flex-start", alignItems: "flex-start",
+            padding: 18, gap: 18
+        },
+        row: { flexDirection: "row", alignItems: "flex-end", gap: 10 },
+        col: { flexDirection: "column", alignItems: "center", gap: 8 },
+        stack: { flexDirection: "column", gap: 12 },
+        wide: { width: "100%", alignItems: "center", flexDirection: "column" }
+    </nss>
+    <assets>
+        <script src="../lib/plugin-ui.js"></script>
+        <script src="app.js"></script>
+        <script src="selftest.js"></script>
+    </assets>
+    <layout>
+        <view id="page" class="page">
+            <pk-panel id="color" theme="cream" look="module" title="Color">
+                <section class="stack">
+                    <section class="row">
+                        <pk-knob id="noise" label="Noise" size="58" value="0.2" mod="0.25"></pk-knob>
+                        <pk-knob id="wobble" label="Wobble" size="58" value="0.45"></pk-knob>
+                        <pk-knob id="drive" label="Distort" size="58" value="0.3" mod="-0.2"></pk-knob>
+                        <pk-knob id="pan" label="Pan" size="58" min="-1" max="1" value="0" bipolar="true" default-value="0"></pk-knob>
+                    </section>
+                    <section class="row">
+                        <pk-display id="preset" mode="lcd" chars="14" size="14" value="Warm Tape 1"></pk-display>
+                        <pk-fader id="magnitude" label="Magnitude" horizontal="true" length="170" thickness="26" value="0.8"></pk-fader>
+                        <pk-button label="Hold" shape="led" checked="true"></pk-button>
+                    </section>
+                </section>
+            </pk-panel>
+
+            <pk-panel id="rack" theme="black" look="rack" screws="true" title="Tube stage">
+                <section class="stack">
+                    <section class="row">
+                        <pk-knob id="sat" label="Saturation" size="54" value="0.35"></pk-knob>
+                        <pk-tube id="tube" size="96" glow="0.3"></pk-tube>
+                        <pk-knob id="pentode" label="Pentode" size="46" value="0.6" min="-12" max="12" unit="dB" bipolar="true" default-value="0"></pk-knob>
+                        <section class="col">
+                            <pk-button id="air" label="Air" shape="round" size="24" checked="true"></pk-button>
+                            <pk-button label="Bypass" shape="round" size="24"></pk-button>
+                        </section>
+                    </section>
+                    <section class="row">
+                        <section class="col">
+                            <pk-meter id="inMeter" horizontal="true" length="150" thickness="5" segments="30" label="Input"></pk-meter>
+                        </section>
+                        <pk-display id="seg" value="04.05" digits="4" size="24"></pk-display>
+                        <pk-vu id="vu" size="150"></pk-vu>
+                    </section>
+                </section>
+            </pk-panel>
+
+            <pk-panel id="studio" theme="studio" cheeks="true" title="Poly synth">
+                <section class="stack">
+                    <section class="row">
+                        <pk-knob id="cutoff" label="Cutoff" size="40" min="40" max="16000" taper="log" unit="Hz" value="2400" marks='["0","","","","","5","","","","","10"]'></pk-knob>
+                        <pk-knob id="reso" label="Resonance" size="40" value="0.3" marks='["0","","","","","5","","","","","10"]'></pk-knob>
+                        <pk-knob id="envamt" label="Env amount" size="40" value="0.5" marks='["0","","","","","5","","","","","10"]'></pk-knob>
+                        <pk-knob id="attack" label="Attack" size="40" min="1" max="2000" taper="log" unit="ms" value="4" marks='["0","","","","","5","","","","","10"]'></pk-knob>
+                        <pk-knob id="decay" label="Decay" size="40" min="10" max="4000" taper="log" unit="ms" value="380" marks='["0","","","","","5","","","","","10"]'></pk-knob>
+                        <pk-knob id="sustain" label="Sustain" size="40" value="0.4" marks='["0","","","","","5","","","","","10"]'></pk-knob>
+                        <pk-knob id="release" label="Release" size="40" min="10" max="4000" taper="log" unit="ms" value="420" marks='["0","","","","","5","","","","","10"]'></pk-knob>
+                        <section class="col">
+                            <pk-display id="patch" value="P-02" digits="4" size="18"></pk-display>
+                            <section class="row">
+                                <pk-button id="saw" label="Saw" checked="true"></pk-button>
+                                <pk-button id="square" label="Pulse"></pk-button>
+                                <pk-button id="sub" label="Sub" checked="true"></pk-button>
+                            </section>
+                        </section>
+                        <pk-knob id="volume" label="Volume" size="52" min="-40" max="6" unit="dB" value="-8" default-value="-8"></pk-knob>
+                    </section>
+                    <section class="wide">
+                        <pk-keyboard id="keys" low="36" keys="49" key-width="20" key-height="92" computer-keys="true"></pk-keyboard>
+                    </section>
+                </section>
+            </pk-panel>
+
+            <pk-panel id="glass" theme="glass" title="Modal">
+                <section class="row">
+                    <pk-knob id="freq" label="Freq" size="64" min="20" max="2000" taper="log" unit="Hz" value="220"></pk-knob>
+                    <pk-knob id="res" label="Res" size="42" value="0.66" mod="0.2"></pk-knob>
+                    <pk-knob id="decayG" label="Decay" size="42" min="0" max="100" value="71.9"></pk-knob>
+                    <pk-fader id="damping" label="Damping" length="110" value="0.4" readout="true"></pk-fader>
+                    <pk-fader id="partials" label="Partials" length="110" min="0" max="10" step="1" value="6" readout="true"></pk-fader>
+                    <pk-meter id="outMeter" length="128" thickness="6" segments="26" label="Out"></pk-meter>
+                    <section class="col">
+                        <pk-led id="clip" color="#ff4b5c" size="9"></pk-led>
+                        <pk-button label="Tempo" shape="key" size="22"></pk-button>
+                        <pk-button label="Retrig" shape="key" size="22" checked="true"></pk-button>
+                    </section>
+                </section>
+            </pk-panel>
+        </view>
+    </layout>
+</application>
