@@ -668,6 +668,12 @@ public:
     void boxArea(float ratio, float *width, float *height, uint64_t *content) const;
     /* Draws the box on |canvas|, whose origin is the one of the area */
     void drawBox(SkCanvas *canvas, float ratio, float opacity) const;
+    /*
+        A box that is only a background (no border, no shadow) is drawn
+        directly at |x, y| (pixels of the window) : no save(), no clip, no
+        transformation. Returns false for the other boxes (drawBox()).
+    */
+    bool drawPlainBox(SkCanvas *canvas, float ratio, float opacity, float x, float y) const;
 
     CanvasHandler *m_Parent;
     CanvasHandler *m_Children;

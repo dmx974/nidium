@@ -519,6 +519,24 @@ bool Context::frame(bool draw)
 
     m_FrameCount++;
 
+    /*
+        NIDIUM_FRAME_TIMING=1 prints the time of each step of the frames
+        (averages over 120 frames) : JS (requestAnimationFrame), layout,
+        layerize (paint), composition list, drawing, flush of Skia (the
+        commands given to the GPU), events
+    */
+    static const bool timing = getenv("NIDIUM_FRAME_TIMING") != nullptr;
+    static double timeSums[7];
+    static int timeFrames = 0;
+    uint64_t timeMark = timing ? Utils::GetTick() : 0;
+    auto timeStep = [&](int step) {
+        if (timing) {
+            uint64_t now = Utils::GetTick();
+            timeSums[step] += (now - timeMark) / 1000000.;
+            timeMark = now;
+        }
+    };
+
     /* Call requestAnimationFrame */
     this->callFrame();
     if (draw) {
@@ -531,9 +549,12 @@ bool Context::frame(bool draw)
     */
     m_CanvasOrderedEvents.clear();
 
+    timeStep(0);
     m_RootHandler->computeLayoutPositions();
+    timeStep(1);
     /* Build the composition list */
     m_RootHandler->layerize(ctx, compList, draw, getCurrentFrame());
+    timeStep(2);
 
     /*
         What each canvas displays, asked before anything is drawn on the
@@ -770,6 +791,7 @@ bool Context::frame(bool draw)
         JS code that changes nothing of what is displayed (a timer, drawing on
         a hidden canvas) costs the layout and this list, not a frame.
     */
+    timeStep(3);
     SkISize windowSize = rootctx->getSkiaContext()->getCanvas()->getBaseLayerSize();
     bool sameSize = windowSize.width() == m_DrawnWidth && windowSize.height() == m_DrawnHeight;
     bool same     = known && !m_ForceDraw && draw && sameSize && composition == m_Drawn;
@@ -913,6 +935,12 @@ bool Context::frame(bool draw)
                 if (item.box) {
                     drawImages();
 
+                    if (!com.needClip
+                        && com.handler->drawPlainBox(canvas, ratio, com.opacity,
+                                                     com.left * ratio, com.top * ratio)) {
+                        continue;
+                    }
+
                     canvas->save();
 
                     if (com.needClip) {
@@ -1016,7 +1044,9 @@ bool Context::frame(bool draw)
             m_PartialFrameCount++;
         }
 
+        timeStep(4);
         rootctx->flush();
+        timeStep(5);
 
 #ifdef NIDIUM_METAL
         /*
@@ -1105,6 +1135,18 @@ bool Context::frame(bool draw)
 
     this->triggerEvents();
     m_InputHandler.clear();
+
+    timeStep(6);
+    if (timing && ++timeFrames == 120) {
+        fprintf(stdout, "[frame] %d frames, ms : js %.2f layout %.2f layerize %.2f composition %.2f "
+                        "draw %.2f flush %.2f events %.2f\n",
+                timeFrames, timeSums[0] / timeFrames, timeSums[1] / timeFrames, timeSums[2] / timeFrames,
+                timeSums[3] / timeFrames, timeSums[4] / timeFrames, timeSums[5] / timeFrames,
+                timeSums[6] / timeFrames);
+        fflush(stdout);
+        memset(timeSums, 0, sizeof(timeSums));
+        timeFrames = 0;
+    }
 
     m_UI->makeMainGLCurrent();
     /* Skia context is dirty after a call to layerize */

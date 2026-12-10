@@ -1033,4 +1033,139 @@ Tests.registerAsync("UIKit smoke test, every ui-* element", function(next) {
     });
 }, 60000);
 
+// Chart (framework/ui/chart.js)
+
+Tests.registerAsync("UIKit chart each type creates and paints with data", function(next) {
+    var types = {
+        line: [3, 5, 4, 8], area: [3, 5, 4, 8], bar: [3, 5, 4, 8], sparkline: [3, 5, 4, 8],
+        donut: [{ name: "a", value: 3 }, { name: "b", value: 5 }, { name: "c", value: 2 }]
+    };
+    var names = Object.keys(types);
+    var failures = [];
+    overlayRoot(function(container) {
+        var i = 0;
+        var finish = function() {
+            container.removeFromParent();
+            Assert.equal(failures.length, 0, names.length + " types, failing: " + failures.join(" | "));
+            next();
+        };
+        var one = function() {
+            if (i == names.length) {
+                finish();
+                return;
+            }
+            var type = names[i++];
+            var data = types[type];
+            var chart = null;
+            try {
+                chart = Elements.Create("ui-chart", {
+                    type: type,
+                    data: type == "donut" ? data : [{ name: "s", values: data }],
+                    labels: ["Mon", "Tue", "Wed", "Thu"]
+                });
+                chart.style.width = 280;
+                container.add(chart);
+            } catch (e) {
+                failures.push(type + " (create): " + e);
+                one();
+                return;
+            }
+            setTimeout(function() {
+                try {
+                    if (chart.count() != (type == "donut" ? 1 : data.length)) {
+                        failures.push(type + " (count): " + chart.count());
+                    }
+                    var d = chart.getDimensions();
+                    if (isNaN(d.width) || isNaN(d.height)) {
+                        failures.push(type + " (layout): NaN");
+                    }
+                    var canvas = new Canvas(280, 240);
+                    chart.paint(canvas.getContext("2d"), 280, 240);
+                } catch (e) {
+                    failures.push(type + " (paint): " + e);
+                }
+                chart.removeFromParent();
+                one();
+            }, 900);
+        };
+        one();
+    });
+}, 20000);
+
+Tests.registerAsync("UIKit chart changing data keeps it working", function(next) {
+    overlayRoot(function(container) {
+        var chart = Elements.Create("ui-chart", { type: "line", data: [{ name: "s", values: [1, 2, 3] }] });
+        chart.style.width = 280;
+        container.add(chart);
+        setTimeout(function() {
+            var finish = function() {
+                chart.removeFromParent();
+                container.removeFromParent();
+                next();
+            };
+            try {
+                chart.data = [{ name: "s", values: [5, 1, 9, 4, 7] }];
+                setTimeout(function() {
+                    try {
+                        Assert.equal(chart.count(), 5, "count after the new data");
+                        Assert.equal(chart._to.series[0].values.join(","), "5,1,9,4,7", "values after the new data");
+                        var canvas = new Canvas(280, 240);
+                        chart.paint(canvas.getContext("2d"), 280, 240);
+                        Assert(chart._to.axis.max >= 9 || chart._to.axis.ticks.some(function(t) { return t >= 9; }),
+                               "the axis follows the new maximum");
+                    } finally {
+                        finish();
+                    }
+                }, 900);
+            } catch (e) {
+                finish();
+                throw e;
+            }
+        }, 150);
+    });
+}, 5000);
+
+Tests.registerAsync("UIKit chart hover over the plot shows the hovered index", function(next) {
+    overlayRoot(function(container) {
+        var chart = Elements.Create("ui-chart", { type: "line", data: [{ name: "s", values: [3, 5, 4, 8] }] });
+        chart.style.width = 280;
+        container.add(chart);
+        setTimeout(function() {
+            var finish = function() {
+                chart.removeFromParent();
+                container.removeFromParent();
+                next();
+            };
+            try {
+                var b = UI.bounds(chart);
+                var d = chart.getDimensions();
+                var p = chart.plot(d.width, d.height);
+                // The middle of the plot : between the 2nd and 3rd of the 4 values
+                var x = b.left + p.x + p.w / 2, y = b.top + p.y + p.h / 2;
+                Assert.equal(chart._hover, -1, "nothing hovered at first");
+                window.simulateMouse("move", x, y);
+                setTimeout(function() {
+                    try {
+                        Assert.equal(chart._hover, 2, "the hovered index is the middle point : " + chart._hover);
+                        window.simulateMouse("move", 290, 190);
+                        setTimeout(function() {
+                            try {
+                                Assert.equal(chart._hover, -1, "no hovered index after leaving the chart");
+                            } finally {
+                                finish();
+                            }
+                        }, 150);
+                    } catch (e) {
+                        finish();
+                        throw e;
+                    }
+                }, 150);
+            } catch (e) {
+                finish();
+                throw e;
+            }
+        }, 150);
+    });
+}, 5000);
+
 })();

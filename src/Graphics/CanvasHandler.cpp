@@ -1161,6 +1161,40 @@ void CanvasHandler::drawBox(SkCanvas *canvas, float ratio, float opacity) const
     canvas->restore();
 }
 
+bool CanvasHandler::drawPlainBox(SkCanvas *canvas, float ratio, float opacity,
+                                 float x, float y) const
+{
+    const Box &box = m_Box;
+
+    if (box.strokes() || (box.shadowBlur > 0 && SkColorGetA(box.shadowColor) != 0)) {
+        return false;
+    }
+
+    if (!box.fills()) {
+        return true;
+    }
+
+    float coating = p_Coating;
+    SkRect rect   = SkRect::MakeXYWH(x + coating * ratio, y + coating * ratio,
+                                     this->getComputedWidth() * ratio,
+                                     this->getComputedHeight() * ratio);
+    SkPaint paint;
+
+    paint.setAntiAlias(true);
+    paint.setDither(true);
+    paint.setColor(box.background);
+    paint.setAlphaf(paint.getAlphaf() * opacity);
+
+    if (box.radius > 0) {
+        float r = box.radius * ratio;
+        canvas->drawRoundRect(rect, r, r, paint);
+    } else {
+        canvas->drawRect(rect, paint);
+    }
+
+    return true;
+}
+
 void CanvasHandler::paint()
 {
     Args arg;
