@@ -26,9 +26,8 @@ const Signals = {
     CYCLE: 26,
     has(i, j) {
         if (!CITY.validNode(i, j)) return false;
-        let n = 0;
-        for (const d of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (CITY.validNode(i + d[0], j + d[1])) n++;
-        return n >= 3;
+        return (CITY.validNode(i + 1, j) ? 1 : 0) + (CITY.validNode(i - 1, j) ? 1 : 0) + (CITY.validNode(i, j + 1) ? 1 : 0) +
+            (CITY.validNode(i, j - 1) ? 1 : 0) >= 3;
     },
     // 0 red, 1 yellow, 2 green, for the cars that go east-west (ew) or north-south
     state(i, j, ew, t) {
@@ -68,6 +67,8 @@ const World = {
         const rnd = rng(20261210);
         const city = new MeshBuilder(), nature = new MeshBuilder();
         this.colliders = [];
+        this.tiers = [];                // the boxes of the buildings, for details.js
+        this.blades = [];               // the blade signs: { x, z, y0, y1 }
         this.signs = [];                // { p: [x, y, z] in front of it, col: [r, g, b], power }: the light they give
         this.srnd = rng(1985);          // the signs have their own numbers: they don't change the city
         const P = CITY.PITCH, inset = CITY.ROAD + CITY.SIDEWALK;
@@ -146,6 +147,7 @@ const World = {
         for (let t = 0; t < tiers; t++) {
             const top = t == tiers - 1 ? h : y + h * (0.45 + rnd() * 0.25) / tiers * (tiers - t);
             m.box(ax0, y, az0, ax1, top, az1, col, 1 + seed, roof);
+            this.tiers.push({ id: this.colliders.length, x0: ax0, z0: az0, x1: ax1, z1: az1, y0: y, y1: top, seed, col, tower, front, base: t == 0 });
             y = top;
             const s = Math.min(ax1 - ax0, az1 - az0) * (0.12 + rnd() * 0.1);
             ax0 += s; az0 += s; ax1 -= s; az1 -= s;
@@ -219,6 +221,7 @@ const World = {
                     }
                 }
                 this.signs.push({ p: at(u, y0 + bh / 2, 2.2), col, power: bh * 5, letters: word.length * 2 });
+                this.blades.push({ x: base[0], z: base[2], y0, y1: y0 + bh });
             }
         }
         // On the roof of the hotels of the sea front and of some low towers: big letters facing the street

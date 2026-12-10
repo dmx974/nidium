@@ -302,7 +302,7 @@ class CarModel {
             const b = m.bounds(n), c = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
             const world = M4.transform(M4.multiply(root.local, n.local), c);
             return { node: n, center: c, parentCenter: M4.transform(n.local, c), pos: world, radius: (b.max[1] - b.min[1]) / 2,
-                front: /Front/.test(n.name), left: /L$/.test(n.name) };
+                front: /Front/.test(n.name), left: /L$/.test(n.name), slot: ["WheelFrontL", "WheelFrontR", "WheelRearL", "WheelRearR"].indexOf(n.name) };
         });
         const bottom = Math.min(...this.wheels.map((w) => w.pos[1] - w.radius));
         this.lift = -bottom;
@@ -393,19 +393,26 @@ class CarModel {
     }
     // Sets the wheel matrices (spin, steering, suspension) and returns the world matrix of the root
     // car: { matrix(), steer (positive right), spin[4], hang[4] (optional) }. Returns { world, overrides }: the matrix
-    // of the model and the matrices of its wheel nodes, for this car only (the model can be drawn for several cars)
+    // of the model and the matrices of its wheel nodes, for this car only (the model can be drawn for several cars),
+    // kept on the car and updated in place
     pose(car) {
-        const overrides = {};
-        for (const w of this.wheels) {
-            const i = ["WheelFrontL", "WheelFrontR", "WheelRearL", "WheelRearR"].indexOf(w.node.name);
+        let P = car.poseCache;
+        if (!P || P.model !== this) P = car.poseCache = { model: this, world: new Float32Array(16), overrides: {} };
+        const S1 = CarModel.S1, S2 = CarModel.S2;
+        for (let k = 0; k < this.wheels.length; k++) {
+            const w = this.wheels[k], i = w.slot;
             // In the space of the parent (Z up, the front toward -y, the left toward +x): the axle is x, the
             // steering axis z. The wheel node has its own rotation, so the turns are made around its center there
             const c = w.parentCenter, drop = (car.hang ? car.hang[i] - VEHICLE.radius : 0);
-            let m = M4.translation(c[0], c[1], c[2] + drop);
-            if (w.front) m = M4.multiply(m, M4.rotationZ(-car.steer));
-            m = M4.multiply(m, M4.rotationX(car.spin[i]));
-            overrides[w.node.index] = M4.multiply(M4.multiply(m, M4.translation(-c[0], -c[1], -c[2])), w.node.local);
+            const m = M4.translation(c[0], c[1], c[2] + drop, S1);
+            if (w.front) M4.multiply(m, M4.rotationZ(-car.steer, S2), m);
+            M4.multiply(m, M4.rotationX(car.spin[i], S2), m);
+            M4.multiply(m, M4.translation(-c[0], -c[1], -c[2], S2), m);
+            M4.multiply(m, w.node.local, P.overrides[w.node.index] || (P.overrides[w.node.index] = new Float32Array(16)));
         }
-        return { world: M4.multiply(car.matrix(), M4.translation(0, this.lift, 0)), overrides };
+        M4.multiply(car.matrix(), M4.translation(0, this.lift, 0, S2), P.world);
+        return P;
     }
 }
+CarModel.S1 = new Float32Array(16);
+CarModel.S2 = new Float32Array(16);

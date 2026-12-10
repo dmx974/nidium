@@ -215,19 +215,21 @@ class Environment {
     // Binds the maps on units first..first+4 and sets the uniforms of a program using ENV_GLSL
     bind(p, first, yaw, gain) {
         const gl = this.gl, u = p.u;
-        const units = [["u_envSrc", this.src], ["u_env1", this.levels[0].tex], ["u_env2", this.levels[1].tex], ["u_env3", this.levels[2].tex], ["u_env4", this.levels[3].tex]];
-        units.forEach(([name, tex], i) => {
-            if (!u[name]) return;
+        for (let i = 0; i < 5; i++) {
+            const name = Environment.UNITS[i];
+            if (!u[name]) continue;
             gl.activeTexture(gl.TEXTURE0 + first + i);
-            gl.bindTexture(gl.TEXTURE_2D, tex);
+            gl.bindTexture(gl.TEXTURE_2D, i == 0 ? this.src : this.levels[i - 1].tex);
             gl.uniform1i(u[name], first + i);
-        });
+        }
         gl.activeTexture(gl.TEXTURE0);
         if (u.u_envSrcSize) gl.uniform2f(u.u_envSrcSize, this.width, this.height);
         if (u.u_envYaw) gl.uniform1f(u.u_envYaw, yaw || 0);
         if (u.u_envGain) gl.uniform1f(u.u_envGain, gain === undefined ? 1 : gain);
     }
 }
+
+Environment.UNITS = ["u_envSrc", "u_env1", "u_env2", "u_env3", "u_env4"];
 
 /* Two environments mixed into a third (same sizes): the day goes from one HDRI to the next */
 const ENV_MIX_FS = `
@@ -263,13 +265,14 @@ class EnvMixer {
         this.srcT = make(a.width, a.height, gl.NEAREST);
         this.src = this.srcT.tex;
         this.levels = a.levels.map((l) => make(l.w, l.h, gl.LINEAR));
-        this.key = "";
     }
     // Mixes a (rotated by yawA, times ga) and b: the result is in the space of the world (yaw 0)
     mix(a, b, t, ga, gb, yawA, yawB) {
-        const key = [a.path, b.path, t.toFixed(3), ga.toFixed(3), gb.toFixed(3), yawA.toFixed(3), yawB.toFixed(3)].join();
-        if (key == this.key) return;
-        this.key = key;
+        // Only when something changed (compared without building a string: no allocation)
+        const k = this.last || (this.last = { a: null, b: null, t: 0, ga: 0, gb: 0, yawA: 0, yawB: 0 });
+        const d = Math.max(Math.abs(k.t - t), Math.abs(k.ga - ga), Math.abs(k.gb - gb), Math.abs(k.yawA - yawA), Math.abs(k.yawB - yawB));
+        if (k.a === a && k.b === b && d < 5e-4) return;
+        k.a = a; k.b = b; k.t = t; k.ga = ga; k.gb = gb; k.yawA = yawA; k.yawB = yawB;
         const gl = this.gl, p = this.prog;
         gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
         gl.useProgram(p.p);
@@ -277,21 +280,22 @@ class EnvMixer {
         gl.uniform1f(p.u.u_t, t);
         gl.uniform2f(p.u.u_gain, ga, gb);
         gl.uniform2f(p.u.u_off, yawA / (2 * Math.PI), yawB / (2 * Math.PI));
-        const pass = (dst, ta, tb, rgbe) => {
-            gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
-            gl.viewport(0, 0, dst.w, dst.h);
-            gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tb);
-            gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, ta);
-            gl.uniform1f(p.u.u_rgbe, rgbe ? 1 : 0);
-            gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
-            gl.enableVertexAttribArray(p.a.a_pos);
-            gl.vertexAttribPointer(p.a.a_pos, 2, gl.FLOAT, false, 0, 0);
-            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-            gl.disableVertexAttribArray(p.a.a_pos);
-        };
-        pass(this.srcT, a.src, b.src, true);
-        this.levels.forEach((l, i) => pass(l, a.levels[i].tex, b.levels[i].tex, false));
+        this.pass(this.srcT, a.src, b.src, true);
+        for (let i = 0; i < this.levels.length; i++) this.pass(this.levels[i], a.levels[i].tex, b.levels[i].tex, false);
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+    pass(dst, ta, tb, rgbe) {
+        const gl = this.gl, p = this.prog;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
+        gl.viewport(0, 0, dst.w, dst.h);
+        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tb);
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, ta);
+        gl.uniform1f(p.u.u_rgbe, rgbe ? 1 : 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
+        gl.enableVertexAttribArray(p.a.a_pos);
+        gl.vertexAttribPointer(p.a.a_pos, 2, gl.FLOAT, false, 0, 0);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        gl.disableVertexAttribArray(p.a.a_pos);
     }
 }
 EnvMixer.prototype.bind = Environment.prototype.bind;

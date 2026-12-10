@@ -56,6 +56,45 @@ void main() {
     v_style = a_style;
     gl_Position = u_viewProj * w;
 }`;
+// The pieces of details.js: a unit mesh placed on a wall by each instance
+SHADERS.detailVS = `
+attribute vec3 a_pos;
+attribute vec3 a_normal;
+attribute vec3 i_origin;
+attribute vec2 i_axis;
+attribute vec3 i_size;
+attribute vec3 i_color;
+attribute float i_style;
+uniform mat4 u_viewProj;
+varying vec3 v_world;
+varying vec3 v_normal;
+varying vec3 v_color;
+varying float v_style;
+void main() {
+    vec3 R = vec3(i_axis.x, 0.0, i_axis.y), N = vec3(-i_axis.y, 0.0, i_axis.x);
+    vec3 w = i_origin + R * (a_pos.x * i_size.x) + vec3(0.0, a_pos.y * i_size.y, 0.0) + N * (a_pos.z * i_size.z);
+    v_world = w;
+    // The normal of a scaled mesh: divided by the scale
+    vec3 n = a_normal / i_size;
+    v_normal = normalize(R * n.x + vec3(0.0, n.y, 0.0) + N * n.z);
+    v_color = pow(i_color, vec3(2.2));
+    v_style = i_style;
+    gl_Position = u_viewProj * vec4(w, 1.0);
+}`;
+SHADERS.detailShadowVS = `
+attribute vec3 a_pos;
+attribute vec3 i_origin;
+attribute vec2 i_axis;
+attribute vec3 i_size;
+uniform mat4 u_viewProj;
+varying float v_depth;
+void main() {
+    vec3 R = vec3(i_axis.x, 0.0, i_axis.y), N = vec3(-i_axis.y, 0.0, i_axis.x);
+    vec3 w = i_origin + R * (a_pos.x * i_size.x) + vec3(0.0, a_pos.y * i_size.y, 0.0) + N * (a_pos.z * i_size.z);
+    vec4 p = u_viewProj * vec4(w, 1.0);
+    v_depth = p.z / p.w * 0.5 + 0.5;
+    gl_Position = p;
+}`;
 SHADERS.meshFS = HEAD + `
 varying vec3 v_world;
 varying vec3 v_normal;
@@ -94,8 +133,12 @@ void main() {
     Surface s;
     s.p = v_world; s.v = V; s.n = n; s.albedo = v_color; s.metal = 0.0; s.rough = 0.8; s.ao = 1.0;
     vec3 emit = vec3(0.0);
-    if (v_style > 0.5) {
-        // A wall: concrete texture in world space, tinted by the paint of the building
+    if (v_style > 0.05 && v_style < 0.2) {
+        // Metal (the mullions of details.js): dark, a bit glossy, more when wet
+        s.metal = 0.8; s.rough = mix(0.38, 0.18, u_rain); s.albedo = v_color * 2.5;
+    }
+    if (v_style > 0.2) {
+        // A wall: concrete texture in world space, tinted by the paint of the building. Over 0.5, it has windows
         float seed = floor(fract(v_style) * 64.0 + 0.5) / 64.0;
         vec2 t = abs(n.y) < 0.5 ? vec2(-n.z, n.x) : vec2(1.0, 0.0);
         float u = abs(n.y) < 0.5 ? dot(v_world.xz, t) : v_world.x;
@@ -109,7 +152,7 @@ void main() {
         s.albedo = v_color * tex * 2.2;
         s.rough = mix(arm.g, 0.25, u_rain * 0.6);
         s.ao = arm.r;
-        if (abs(n.y) < 0.5) {
+        if (v_style > 0.5 && abs(n.y) < 0.5) {
             float colW = 2.6 + seed * 1.6, floorH = 3.6;
             vec2 cell = vec2(u / colW, (v_world.y - 0.4) / floorH);
             vec2 id = floor(cell), f = fract(cell);
@@ -118,7 +161,20 @@ void main() {
             // Frames: a darker band around each window, the recess shadowed
             float frame = (step(0.1, f.x) * step(f.x, 0.9) * step(0.18, f.y) * step(f.y, 0.9) * step(1.0, id.y)) - win;
             s.albedo *= 1.0 - 0.55 * frame;
-            if (max(win, shop) > 0.0) {
+            float shopRnd = hash2(vec2(floor(u / 7.0), seed * 17.0));
+            if (shop > 0.0 && shopRnd < 0.3) {
+                // A closed shop (the same ones stay dark at night): a rolling shutter of ribbed metal, grey or
+                // painted, dirtier at the bottom, its box at the top
+                float rib = fract(v_world.y / 0.12), sx = fract(u / 7.0) * 7.0;
+                vec3 paint = shopRnd < 0.12 ? mix(vec3(0.2, 0.32, 0.3), vec3(0.45, 0.16, 0.12), step(0.06, shopRnd)) : vec3(0.42, 0.43, 0.45);
+                s.n = normalize(ng + vec3(0.0, (rib - 0.5) * 0.8, 0.0));
+                s.albedo = pow(paint, vec3(2.2)) * (0.7 + 0.3 * smoothstep(0.0, 0.25, rib)) * mix(0.55, 1.0, smoothstep(0.4, 1.4, v_world.y));
+                if (v_world.y > 2.95) { s.albedo = pow(vec3(0.25), vec3(2.2)); s.n = ng; }
+                s.metal = 0.55; s.rough = mix(0.5, 0.22, u_rain); s.ao = 1.0;
+                // A painted tag on some
+                float tag = step(0.2, shopRnd) * step(abs(v_world.y - 1.3 - 0.3 * sin(sx * 2.1 + shopRnd * 40.0)), 0.18) * step(abs(sx - 3.5), 2.2);
+                s.albedo = mix(s.albedo, pow(0.5 + 0.5 * cos(6.2832 * (shopRnd * 3.0 + vec3(0.0, 0.33, 0.67))), vec3(2.2)) * 0.6, tag);
+            } else if (max(win, shop) > 0.0) {
                 // Glass, and the room behind it (interior mapping: the ray of the eye inside a box)
                 s.n = normalize(ng + vec3(hash2(id) - 0.5, 0.0, hash2(id + 3.1) - 0.5) * 0.02);
                 s.albedo = vec3(0.0); s.rough = 0.03; s.metal = 0.0; s.ao = 1.0;
@@ -141,7 +197,16 @@ void main() {
                     roomC *= 1.0 - 0.6 * step(h.y, 0.9) * step(0.2, h.x / W) * step(h.x / W, 0.8);
                     roomC = mix(roomC, vec3(0.1, 0.2, 0.3), step(abs(h.x / W - 0.5), 0.12) * step(abs(h.y - 1.7), 0.35) * step(0.6, rs));
                 }
-                if (shop > 0.0 && th == tt.z) roomC *= 0.55 + 0.45 * smoothstep(0.1, 0.2, abs(fract(h.y * 0.9) - 0.5));   // shelves
+                if (shop > 0.0 && th != tt.y) {
+                    // A shop: shelves on the back and side walls, and the colors of what is on them; a counter
+                    float along = th == tt.z ? h.x : h.z, band = fract(h.y * 0.9);
+                    roomC = vec3(0.32, 0.3, 0.28) * (0.55 + 0.45 * smoothstep(0.1, 0.2, abs(band - 0.5)));
+                    float ph = hash2(vec2(floor(along / 0.36), floor(h.y * 0.9)) + rid * 1.7 + (th == tt.z ? 0.0 : 9.1));
+                    float item = step(0.6, band) * step(band, 0.94) * step(0.15, ph) * step(0.12, fract(along / 0.36)) * step(h.y, 2.4);
+                    roomC = mix(roomC, mix(vec3(0.45), 0.5 + 0.5 * cos(6.2832 * (ph * 2.0 + vec3(0.0, 0.33, 0.67))), 0.5) * (0.5 + 0.4 * fract(ph * 13.0)), item);
+                    if (th == tt.z) roomC = mix(roomC, vec3(0.12, 0.1, 0.09), step(h.y, 1.0) * step(abs(h.x / W - 0.5), 0.3));
+                }
+                if (shop > 0.0 && th == tt.y && d.y > 0.0) roomC = vec3(0.35);
                 float lit = step(0.55 + 0.3 * (1.0 - u_night), hash2(id + seed * 97.0)) * smoothstep(0.15, 0.7, u_night + 0.12);
                 float sh = hash2(vec2(floor(u / 7.0), seed * 17.0));
                 if (shop > 0.0) lit = step(0.3, sh) * u_night;

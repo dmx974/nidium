@@ -7,6 +7,8 @@
 "use strict";
 
 const HUD_COL = { neon: "#ff3fd2", cyan: "#3fe8ff", text: "rgba(240, 246, 255, 0.95)", dim: "rgba(210, 225, 240, 0.55)", font: "Bahnschrift" };
+const HUD_SIGNAL = ["#ff3030", "#ffb020", "#30ff90"];
+const HUD_NUMBERS = Array.from({ length: 400 }, (_, i) => String(i));      // the strings of the speeds: none made per frame
 
 // The glass: the backdrop blurred, darkened, tinted toward the neon of the city, a sheen at the top and a thin
 // lit edge; what the 2D context drew goes over it, and its alpha gives the shape of the panel
@@ -127,21 +129,22 @@ class CityHUD {
         for (let j = 0; j <= CITY.ROWS; j++) ctx.fillRect(-wE - Rd, -j * Pc - Rd, 2 * wE + 2 * Rd, 2 * Rd);
         // The buildings
         ctx.fillStyle = "rgba(160, 200, 255, 0.18)";
-        for (const b of World.colliders) {
+        for (let i = 0; i < World.colliders.length; i++) {
+            const b = World.colliders[i];
             if (b[2] < x0 || b[0] > x1 || b[3] < z0 || b[1] > z1) continue;
             ctx.fillRect(b[0], b[1], b[2] - b[0], b[3] - b[1]);
         }
         // The signals of the crossings near, in the color the car sees, and the traffic
+        const ew = Math.abs(Math.sin(car.yaw)) > Math.abs(Math.cos(car.yaw));
         for (let i = -CITY.COLS; i <= CITY.COLS; i++) for (let j = 0; j <= CITY.ROWS; j++) {
-            const n = CITY.node(i, j);
-            if (Math.abs(n[0] - car.x) > view || Math.abs(n[1] - car.z) > view || !Signals.has(i, j)) continue;
-            const f = car.forward(), ew = Math.abs(f[0]) > Math.abs(f[1]);
-            const st = Signals.state(i, j, ew, s.t);
-            ctx.fillStyle = ["#ff3030", "#ffb020", "#30ff90"][st];
-            ctx.beginPath(); ctx.arc(n[0], n[1], 5, 0, Math.PI * 2); ctx.fill();
+            const nx = i * Pc, nz = -j * Pc;
+            if (Math.abs(nx - car.x) > view || Math.abs(nz - car.z) > view || !Signals.has(i, j)) continue;
+            ctx.fillStyle = HUD_SIGNAL[Signals.state(i, j, ew, s.t)];
+            ctx.beginPath(); ctx.arc(nx, nz, 5, 0, Math.PI * 2); ctx.fill();
         }
         ctx.fillStyle = HUD_COL.cyan;
-        for (const c of s.traffic.cars) {
+        for (let i = 0; i < s.traffic.cars.length; i++) {
+            const c = s.traffic.cars[i];
             if (Math.abs(c.x - car.x) > view || Math.abs(c.z - car.z) > view) continue;
             ctx.beginPath(); ctx.arc(c.x, c.z, 3.5, 0, Math.PI * 2); ctx.fill();
         }
@@ -173,10 +176,10 @@ class CityHUD {
             ctx.lineWidth = 2; ctx.strokeStyle = "rgba(255, 255, 255, 0.4)";
             ctx.beginPath(); ctx.moveTo(cx + c * (r - 13), cy + sn * (r - 13)); ctx.lineTo(cx + c * (r - 7), cy + sn * (r - 7)); ctx.stroke();
         }
-        P.text(car.v < -0.3 ? "R" : String(car.gear), cx, cy + 14, 40, HUD_COL.text, "center");
+        P.text(car.v < -0.3 ? "R" : HUD_NUMBERS[car.gear], cx, cy + 14, 40, HUD_COL.text, "center");
         P.text("x1000 RPM", cx, cy + 46, 10, HUD_COL.dim, "center");
         // The speed
-        P.text(String(Math.round(kmh)), w - 22, 88, 58, HUD_COL.text, "right");
+        P.text(HUD_NUMBERS[Math.min(399, Math.round(kmh))], w - 22, 88, 58, HUD_COL.text, "right");
         P.text("KM/H", w - 24, 110, 13, HUD_COL.dim, "right");
         // Throttle and brake
         const bx = 150, bw = w - 22 - bx;

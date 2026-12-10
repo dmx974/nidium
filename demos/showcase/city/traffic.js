@@ -22,23 +22,29 @@ class TrafficCar {
         this.steer = 0;
         this.braking = false;
         this.stunned = 0;                    // seconds left standing after a crash
+        this.fx = 0; this.fz = 1;            // forward(), kept up to date by place()
+        this.mat = new Float32Array(16);
         this.place();
     }
-    point(k) {
+    // The point at |k| of the route, in |out| ([x, z])
+    point(k, out) {
         const p = this.route.pts, i = Math.max(0, Math.min(p.length - 2, Math.floor(k))), f = Math.min(1, Math.max(0, k - i));
-        return [p[i][0] + (p[i + 1][0] - p[i][0]) * f, p[i][1] + (p[i + 1][1] - p[i][1]) * f];
+        out[0] = p[i][0] + (p[i + 1][0] - p[i][0]) * f; out[1] = p[i][1] + (p[i + 1][1] - p[i][1]) * f;
+        return out;
     }
     place() {
-        const a = this.point(this.k - 1.5), b = this.point(this.k + 1.5), c = this.point(this.k + 4);
-        [this.x, this.z] = this.point(this.k);
+        const a = this.point(this.k - 1.5, TrafficCar.A), b = this.point(this.k + 1.5, TrafficCar.B), c = this.point(this.k + 4, TrafficCar.C);
         const yaw = Math.atan2(b[0] - a[0], b[1] - a[1]), ahead = Math.atan2(c[0] - b[0], c[1] - b[1]);
-        this.yaw = yaw;
+        this.point(this.k, a);
+        this.x = a[0]; this.z = a[1];
+        this.yaw = yaw; this.fx = Math.sin(yaw); this.fz = Math.cos(yaw);
         let d = ahead - yaw;
         d = Math.atan2(Math.sin(d), Math.cos(d));
         this.steer += (Math.max(-0.5, Math.min(0.5, -d * 2.2)) - this.steer) * 0.2;
     }
     forward() { return [Math.sin(this.yaw), Math.cos(this.yaw)]; }
-    matrix() { return M4.multiply(M4.translation(this.x, 0, this.z), M4.rotationY(this.yaw)); }
+    // In a matrix of the car, overwritten by the next call
+    matrix() { return M4.basisXYZ(this.fz, 0, -this.fx, 0, 1, 0, this.fx, 0, this.fz, this.x, 0, this.z, this.mat); }
     // Moves |d| meters along the route
     advance(d) {
         const p = this.route.pts;
@@ -53,6 +59,8 @@ class TrafficCar {
         if (this.k > 220) { const i = Math.floor(this.k), f = this.k - i; this.k = this.route.trim(i) + f; }
     }
 }
+
+TrafficCar.A = [0, 0]; TrafficCar.B = [0, 0]; TrafficCar.C = [0, 0];
 
 class Traffic {
     constructor(seed) {
@@ -80,6 +88,7 @@ class Traffic {
         }
         return null;
     }
+    // camFwd: [x, z] of the camera (null: anywhere)
     update(dt, t, player, camFwd) {
         while (this.cars.length < TRAFFIC.COUNT) {
             const c = this.spawn(player, this.cars.length ? camFwd : null, this.cars);
@@ -98,35 +107,37 @@ class Traffic {
     }
     // The speed not to exceed for a car at |k| on |route|: the signal of the next crossing (stop before the line
     // when it's red, or yellow and there is room) and the car ahead (of the traffic, or |player| unless it's self)
-    limit(route, k, x, z, f, v, t, self, player) {
+    limit(route, k, x, z, fx, fz, v, t, self, player) {
         let target = Infinity;
-        for (const s of route.stops) {
-            const d = s.k - k;
+        const stops = route.stops;
+        for (let i = 0; i < stops.length; i++) {
+            const s = stops[i], d = s.k - k;
             if (d < -0.5 || d > 60) continue;
             const st = Signals.state(s.i, s.j, s.ew, t);
             if (st == 0 || (st == 1 && d > v * v / (2 * TRAFFIC.BRAKE) + 1.5)) target = Math.min(target, Math.sqrt(Math.max(0, 2 * 2.8 * (d - 0.5))));
             break;
         }
         // Only the cars that go the same way: two cars face to face in a crossing would wait for each other forever
-        const ahead = (o) => {
-            const rx = o.x - x, rz = o.z - z, along = rx * f[0] + rz * f[1], lat = Math.abs(rx * f[1] - rz * f[0]);
-            if (along <= 0 || along > 35 || lat > 2.2) return;
-            const of = o.forward();
-            if (of[0] * f[0] + of[1] * f[1] < 0.3) return;
-            target = Math.min(target, Math.max(0, along - 7) * 0.7 + Math.max(0, o.v) * 0.5);
-        };
-        for (const o of this.cars) if (o !== self) ahead(o);
-        if (player && player !== self) ahead(player);
+        for (let i = 0; i < this.cars.length; i++) if (this.cars[i] !== self) target = Math.min(target, this.ahead(this.cars[i], x, z, fx, fz));
+        if (player && player !== self) target = Math.min(target, this.ahead(player, x, z, fx, fz));
         return target;
+    }
+    // The speed not to exceed behind |o| (Infinity if it isn't ahead, in the lane, the same way)
+    ahead(o, x, z, fx, fz) {
+        const rx = o.x - x, rz = o.z - z, along = rx * fx + rz * fz, lat = Math.abs(rx * fz - rz * fx);
+        if (along <= 0 || along > 35 || lat > 2.2) return Infinity;
+        if (Math.sin(o.yaw) * fx + Math.cos(o.yaw) * fz < 0.3) return Infinity;
+        return Math.max(0, along - 7) * 0.7 + Math.max(0, o.v) * 0.5;
     }
     drive(c, dt, t, player) {
         let target = c.vmax;
         // Slower in the turns
-        for (const tk of c.route.turns) {
-            const d = tk - c.k;
+        const turns = c.route.turns;
+        for (let i = 0; i < turns.length; i++) {
+            const d = turns[i] - c.k;
             if (d > -8 && d < 32) target = Math.min(target, 6 + Math.max(0, d - 12) * 0.45);
         }
-        target = Math.min(target, this.limit(c.route, c.k, c.x, c.z, c.forward(), c.v, t, c, player));
+        target = Math.min(target, this.limit(c.route, c.k, c.x, c.z, c.fx, c.fz, c.v, t, c, player));
         if (c.stunned > 0) { c.stunned -= dt; target = 0; }
         c.v = c.v < target ? Math.min(target, c.v + TRAFFIC.ACCEL * dt) : Math.max(target, c.v - TRAFFIC.BRAKE * dt);
         c.braking = target < c.v - 0.2 || c.v < 0.3;
@@ -138,17 +149,19 @@ class Traffic {
     // slowed, the other car stopped for a while. Returns the impulse of the hardest hit (0 if none)
     collide(player) {
         let hardest = 0;
-        const circles = (x, z, f) => [[x + f[0] * 1.3, z + f[1] * 1.3], [x - f[0] * 1.3, z - f[1] * 1.3]];
-        const pc = circles(player.x, player.z, player.forward());
-        for (const c of this.cars) {
+        const pfx = Math.sin(player.yaw) * 1.3, pfz = Math.cos(player.yaw) * 1.3;
+        for (let n = 0; n < this.cars.length; n++) {
+            const c = this.cars[n];
             if (Math.abs(c.x - player.x) > 6 || Math.abs(c.z - player.z) > 6) continue;
-            const cc = circles(c.x, c.z, c.forward());
-            for (const a of pc) for (const b of cc) {
-                const dx = a[0] - b[0], dz = a[1] - b[1], d = Math.hypot(dx, dz), min = 2.0;
+            // Two circles each, at 1.3 m in front of and behind the center
+            for (let q = 0; q < 4; q++) {
+                const sa = q & 1 ? -1 : 1, sb = q & 2 ? -1 : 1;
+                const dx = (player.x + sa * pfx) - (c.x + sb * c.fx * 1.3), dz = (player.z + sa * pfz) - (c.z + sb * c.fz * 1.3);
+                const d = Math.hypot(dx, dz), min = 2.0;
                 if (d >= min || d < 1e-4) continue;
                 const nx = dx / d, nz = dz / d, push = min - d;
                 player.x += nx * push; player.z += nz * push;
-                const cf = c.forward(), rel = (player.vx - cf[0] * c.v) * nx + (player.vz - cf[1] * c.v) * nz;
+                const rel = (player.vx - c.fx * c.v) * nx + (player.vz - c.fz * c.v) * nz;
                 if (rel < 0) {
                     const j = -rel * 1.3;
                     player.vx += nx * j; player.vz += nz * j;

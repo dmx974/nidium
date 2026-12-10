@@ -12,6 +12,8 @@
         <script src="env.js"></script>
         <script src="pbr.js"></script>
         <script src="shaders.js"></script>
+        <script src="details.js"></script>
+        <script src="rain.js"></script>
         <script src="gltf.js"></script>
         <script src="physics.js"></script>
         <script src="traffic.js"></script>

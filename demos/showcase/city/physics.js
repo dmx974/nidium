@@ -35,21 +35,27 @@ class Vehicle {
         this.wheelbase = 2.8;
         this.listeners = {};
         this.lastHit = 0;
+        // Reused every frame: no allocation in the loop
+        this.loads = [0, 0, 0, 0];
+        this.tick = { speed: 0, rpm: 0, gear: 1, throttle: 0, slip: 0 };
+        this.skidEvent = { amount: 0 };
+        this.mat = new Float32Array(16);
     }
     on(name, fn) { (this.listeners[name] = this.listeners[name] || []).push(fn); }
-    emit(name, e) { for (const fn of this.listeners[name] || []) fn(e); }
+    emit(name, e) { const l = this.listeners[name]; if (l) for (let i = 0; i < l.length; i++) l[i](e); }
 
-    get v() { const f = this.forward(); return this.vx * f[0] + this.vz * f[1]; }
+    get v() { return this.vx * Math.sin(this.yaw) + this.vz * Math.cos(this.yaw); }
     forward() { return [Math.sin(this.yaw), Math.cos(this.yaw)]; }
     left() { return [Math.cos(this.yaw), -Math.sin(this.yaw)]; }
 
-    matrix() {
-        const f = this.forward(), cp = Math.cos(this.pitch), sp = Math.sin(this.pitch), cr = Math.cos(this.roll), sr = Math.sin(this.roll);
-        const fw = [f[0] * cp, sp, f[1] * cp], left0 = [f[1], 0, -f[0]];
-        const up0 = [fw[1] * left0[2] - fw[2] * left0[1], fw[2] * left0[0] - fw[0] * left0[2], fw[0] * left0[1] - fw[1] * left0[0]];
-        const left = [left0[0] * cr + up0[0] * sr, left0[1] * cr + up0[1] * sr, left0[2] * cr + up0[2] * sr];
-        const up = [up0[0] * cr - left0[0] * sr, up0[1] * cr - left0[1] * sr, up0[2] * cr - left0[2] * sr];
-        return M4.basis(left, up, fw, [this.x, this.y, this.z]);
+    // The frame of the body; in |out|, else in a matrix of the car that the next call overwrites
+    matrix(out) {
+        const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw), cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
+        const cr = Math.cos(this.roll), sr = Math.sin(this.roll);
+        const wx = fx * cp, wy = sp, wz = fz * cp, lx = fz, lz = -fx;          // forward, and the level left
+        const ux = wy * lz, uy = wz * lx - wx * lz, uz = -wy * lx;             // up = forward x left
+        return M4.basisXYZ(lx * cr + ux * sr, uy * sr, lz * cr + uz * sr, ux * cr - lx * sr, uy * cr, uz * cr - lz * sr,
+            wx, wy, wz, this.x, this.y, this.z, out || this.mat);
     }
     // The wheels: local position of their center (it follows the suspension), steered or not
     wheels() {
@@ -62,21 +68,23 @@ class Vehicle {
         let skid = 0;
         for (let i = 0; i < n; i++) skid = Math.max(skid, this.substep(input, dt / n));
         this.slip = skid;
-        const speed = Math.abs(this.v);
-        this.emit("tick", { speed, rpm: this.rpm, gear: this.gear, throttle: this.throttle, slip: skid });
-        if (skid > 0.25) this.emit("skid", { amount: Math.min(1, (skid - 0.25) * 2) });
+        // The events reuse their object: read it in the listener, don't keep it
+        const e = this.tick;
+        e.speed = Math.abs(this.v); e.rpm = this.rpm; e.gear = this.gear; e.throttle = this.throttle; e.slip = skid;
+        this.emit("tick", e);
+        if (skid > 0.25) { this.skidEvent.amount = Math.min(1, (skid - 0.25) * 2); this.emit("skid", this.skidEvent); }
     }
 
     substep(input, dt) {
         const V = VEHICLE, E = V.engine;
-        const f = this.forward(), l = this.left();
+        const f0 = Math.sin(this.yaw), f1 = Math.cos(this.yaw), l0 = f1, l1 = -f0;
         // The steering follows the input at a finite speed, and less at speed
         const maxSteer = V.maxSteer / (1 + Math.abs(this.v) * 0.045);
         const want = -input.steer * maxSteer;      // positive steer input is to the right: negative angle around y
         this.steer += Math.max(-V.steerSpeed * dt, Math.min(V.steerSpeed * dt, want - this.steer));
 
         // Engine: automatic gearbox
-        const vlong = this.vx * f[0] + this.vz * f[1];
+        const vlong = this.vx * f0 + this.vz * f1;
         const ratio = E.gears[this.gear - 1] * E.final;
         const wheelRpm = Math.abs(vlong) / V.radius * 60 / (2 * Math.PI);
         this.rpm = Math.max(E.idle, wheelRpm * ratio);
@@ -100,12 +108,12 @@ class Vehicle {
 
         // Suspension: a ray down from each corner
         let Fy = 0, Tp = 0, Tr = 0;
-        const loads = [0, 0, 0, 0], A = V.radius + V.rest;     // local height of the attachment points
+        const loads = this.loads, A = V.radius + V.rest;     // local height of the attachment points
         for (let i = 0; i < 4; i++) {
-            const [wx, wz] = V.wheels[i];
+            const wx = V.wheels[i][0], wz = V.wheels[i][1];
             // Height of the attachment point (small angles)
             const ay = this.y + A + wz * Math.sin(this.pitch) + wx * Math.sin(this.roll);
-            const px = this.x + l[0] * wx + f[0] * wz, pz = this.z + l[1] * wx + f[1] * wz;
+            const pz = this.z + l1 * wx + f1 * wz;
             const ground = CITY.groundY(pz);
             const len = ay - ground - V.radius;          // spring length
             let comp = V.rest - len;
@@ -123,25 +131,25 @@ class Vehicle {
         }
         // Anti-roll bars move some load from the inner to the outer wheels
         const arb = 9000;
-        for (const [a, b] of [[0, 1], [2, 3]]) {
-            const d = (this.compression[a] - this.compression[b]) * arb;
-            loads[a] += d; loads[b] -= d; Tr += d * V.wheels[a][0] * 2;
+        for (let a = 0; a < 4; a += 2) {
+            const d = (this.compression[a] - this.compression[a + 1]) * arb;
+            loads[a] += d; loads[a + 1] -= d; Tr += d * V.wheels[a][0] * 2;
         }
 
         // Tires: forces in the plane, from the velocity of each contact patch
         let Fx = 0, Fz = 0, Tyaw = 0, skid = 0;
         for (let i = 0; i < 4; i++) {
-            const [wx, wz, front] = V.wheels[i];
+            const wx = V.wheels[i][0], wz = V.wheels[i][1], front = V.wheels[i][2];
             const load = Math.max(0, loads[i]);
             if (load <= 0) continue;
             // Velocity of the patch: v + r x p (yaw rate r around y)
-            const ox = l[0] * wx + f[0] * wz, oz = l[1] * wx + f[1] * wz;
+            const ox = l0 * wx + f0 * wz, oz = l1 * wx + f1 * wz;
             const cvx = this.vx + this.r * oz, cvz = this.vz - this.r * ox;
             const a = front ? this.steer : 0;
             // Wheel axes: forward and left rotated by the steering (around y)
             const ca = Math.cos(a), sa = Math.sin(a);
-            const wf = [f[0] * ca + l[0] * sa, f[1] * ca + l[1] * sa], wl = [l[0] * ca - f[0] * sa, l[1] * ca - f[1] * sa];
-            const vf = cvx * wf[0] + cvz * wf[1], vl = cvx * wl[0] + cvz * wl[1];
+            const wf0 = f0 * ca + l0 * sa, wf1 = f1 * ca + l1 * sa, wl0 = l0 * ca - f0 * sa, wl1 = l1 * ca - f1 * sa;
+            const vf = cvx * wf0 + cvz * wf1, vl = cvx * wl0 + cvz * wl1;
             // Grip falls a little with the load, and the hand brake locks the rear
             let mu = V.mu * (1 - 0.08 * load / 4000);
             const hand = !front && input.handbrake;
@@ -159,7 +167,7 @@ class Vehicle {
             if (total > max) { lat *= max / total; lon *= max / total; s = Math.min(1, (total - max) / max + 0.3); }
             s = Math.max(s, Math.min(1, Math.abs(slipAngle) * 3 - 0.3));
             skid = Math.max(skid, s * Math.min(1, Math.abs(vf) / 5 + Math.abs(vl) / 3));
-            const gx = wf[0] * lon + wl[0] * lat, gz = wf[1] * lon + wl[1] * lat;
+            const gx = wf0 * lon + wl0 * lat, gz = wf1 * lon + wl1 * lat;
             Fx += gx; Fz += gz;
             Tyaw += ox * gz - oz * gx;
             this.spin[i] += (hand && Math.abs(vf) > 1 ? 0 : vf / V.radius) * dt;
@@ -177,7 +185,7 @@ class Vehicle {
         this.x += this.vx * dt; this.z += this.vz * dt;
 
         // Heave, pitch, roll. The accelerations move the load: the body pitches back when it speeds up
-        const along = (Fx * f[0] + Fz * f[1]) / V.mass, side = (Fx * l[0] + Fz * l[1]) / V.mass;
+        const along = (Fx * f0 + Fz * f1) / V.mass, side = (Fx * l0 + Fz * l1) / V.mass;
         Tp += V.mass * along * V.cgHeight;
         Tr += V.mass * side * V.cgHeight;
         this.vy += (Fy / V.mass - 9.81) * dt;
@@ -192,32 +200,32 @@ class Vehicle {
 
     // The corners and the middle of the sides against the buildings: pushed out, bounced, turned
     collide() {
-        const V = VEHICLE, f = this.forward(), l = this.left();
-        const pts = [];
-        for (const sx of [-1, 0, 1]) for (const sz of [-1, 0, 1]) if (sx || sz) pts.push([sx * V.halfWidth, sz * V.halfLength]);
-        for (const [px, pz] of pts) {
-            const ox = l[0] * px + f[0] * pz, oz = l[1] * px + f[1] * pz;
+        const V = VEHICLE, f0 = Math.sin(this.yaw), f1 = Math.cos(this.yaw), l0 = f1, l1 = -f0;
+        for (let q = 0; q < 9; q++) {
+            if (q == 4) continue;
+            const px = (q % 3 - 1) * V.halfWidth, pz = (Math.floor(q / 3) - 1) * V.halfLength;
+            const ox = l0 * px + f0 * pz, oz = l1 * px + f1 * pz;
             const x = this.x + ox, z = this.z + oz;
             const b = World.hit(x, z, 0);
             if (!b) continue;
             // The shortest way out
-            const d = [x - b[0], b[2] - x, z - b[1], b[3] - z];
-            const m = Math.min(...d);
-            const n = m == d[0] ? [-1, 0] : m == d[1] ? [1, 0] : m == d[2] ? [0, -1] : [0, 1];
-            this.x += n[0] * (m + 0.01); this.z += n[1] * (m + 0.01);
+            const d0 = x - b[0], d1 = b[2] - x, d2 = z - b[1], d3 = b[3] - z;
+            const m = Math.min(d0, d1, d2, d3);
+            const n0 = m == d0 ? -1 : m == d1 ? 1 : 0, n1 = m == d0 || m == d1 ? 0 : m == d2 ? -1 : 1;
+            this.x += n0 * (m + 0.01); this.z += n1 * (m + 0.01);
             // Velocity of that point along the normal
             const vpx = this.vx + this.r * oz, vpz = this.vz - this.r * ox;
-            const vn = vpx * n[0] + vpz * n[1];
+            const vn = vpx * n0 + vpz * n1;
             if (vn >= 0) continue;
             // Impulse with restitution 0.3, on a body that can turn
-            const rxn = ox * n[1] - oz * n[0];
+            const rxn = ox * n1 - oz * n0;
             const j = -(1.3 * vn) / (1 / V.mass + rxn * rxn / V.inertiaYaw);
-            this.vx += j * n[0] / V.mass; this.vz += j * n[1] / V.mass;
+            this.vx += j * n0 / V.mass; this.vz += j * n1 / V.mass;
             this.r -= j * rxn / V.inertiaYaw;
             // Friction along the wall
-            const t = [-n[1], n[0]], vt = vpx * t[0] + vpz * t[1];
+            const t0 = -n1, t1 = n0, vt = vpx * t0 + vpz * t1;
             const jt = Math.max(-Math.abs(j) * 0.4, Math.min(Math.abs(j) * 0.4, -vt * V.mass * 0.5));
-            this.vx += jt * t[0] / V.mass; this.vz += jt * t[1] / V.mass;
+            this.vx += jt * t0 / V.mass; this.vz += jt * t1 / V.mass;
             const now = Date.now();
             if (j > 1500 && now - this.lastHit > 150) {
                 this.lastHit = now;
@@ -234,6 +242,7 @@ class Driver {
         const p = route.pts[0], q = route.pts[3];
         car.x = p[0]; car.z = p[1]; car.yaw = Math.atan2(q[0] - p[0], q[1] - p[1]);
         this.limit = Infinity;     // set by the traffic (lights, the car ahead)
+        this.out = { steer: 0, throttle: 0, brake: 0, handbrake: false, reverse: false, offTrack: 0 };
     }
     // The point of the route the car is at, and the route ahead
     track() {
@@ -254,9 +263,8 @@ class Driver {
         const v = car.v;
         const look = Math.round(4 + Math.abs(v) * 0.4);
         const t = r.pts[Math.min(r.pts.length - 1, k + look)];
-        const f = car.forward(), right = [-f[1], f[0]];
         const dx = t[0] - car.x, dz = t[1] - car.z;
-        const lx = dx * right[0] + dz * right[1];
+        const lx = -dx * Math.cos(car.yaw) + dz * Math.sin(car.yaw);       // along the right of the car
         const L2 = dx * dx + dz * dz;
         const angle = Math.atan(2 * car.wheelbase * lx / Math.max(L2, 1));
         const maxSteer = VEHICLE.maxSteer / (1 + Math.abs(v) * 0.045);
@@ -271,9 +279,9 @@ class Driver {
         const e = speed - v;
         this.integral = Math.max(-3, Math.min(3, this.integral + e * dt));
         const u = e * 0.35 + this.integral * 0.1;
-        return {
-            steer, throttle: Math.max(0, Math.min(1, u)), brake: Math.max(0, Math.min(1, -u * 0.8 + (speed < 0.3 ? 1 : 0))),
-            handbrake: false, reverse: false, offTrack: off
-        };
+        const o = this.out;      // reused
+        o.steer = steer; o.throttle = Math.max(0, Math.min(1, u)); o.brake = Math.max(0, Math.min(1, -u * 0.8 + (speed < 0.3 ? 1 : 0)));
+        o.offTrack = off;
+        return o;
     }
 }

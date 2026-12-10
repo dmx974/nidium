@@ -29,6 +29,8 @@ class Renderer {
             sea: GLU.program(gl, SHADERS.seaVS, SHADERS.seaFS, "sea"),
             pbr: GLU.program(gl, PBR_VS, PBR_FS, "pbr"),
             shadow: GLU.program(gl, SHADERS.shadowVS, SHADERS.shadowFS, "shadow"),
+            detail: GLU.program(gl, SHADERS.detailVS, SHADERS.meshFS, "detail"),
+            detailShadow: GLU.program(gl, SHADERS.detailShadowVS, SHADERS.shadowFS, "detail shadow"),
             bright: GLU.program(gl, SHADERS.quadVS, SHADERS.brightFS, "bright"),
             blur: GLU.program(gl, SHADERS.quadVS, SHADERS.blurFS, "blur"),
             composite: GLU.program(gl, SHADERS.quadVS, SHADERS.compositeFS, "composite")
@@ -50,6 +52,22 @@ class Renderer {
         gl.bindTexture(gl.TEXTURE_2D, this.white);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
 
+        // The details of the facades, drawn by instancing (without the extension, the walls stay flat)
+        const inst = gl.getExtension("ANGLE_instanced_arrays");
+        if (inst) { Details.build(); this.details = new DetailRenderer(gl, inst); this.rain = new RainRenderer(gl, inst); }
+        else console.log("[city] no ANGLE_instanced_arrays: flat facades");
+        this.detailStats = { main: 0, mirror: 0, shadow: 0 };
+        // Reused by every frame (no allocation in the loop)
+        this.I = M4.identity();
+        this.I3 = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+        this.flipY = M4.scale(1, -1, 1);
+        this.mirrorMat = new Float32Array(16);
+        this.eyeM = [0, 0, 0];
+        this.dm = { p: null, pass: "", paint: null };
+        this.drawPrimitive = (prim, mat, m) => this.primitive(prim, mat, m);
+        this.wallTex = [["u_wallD", this.tex.wallD], ["u_wallN", this.tex.wallN], ["u_wallARM", this.tex.wallARM]];
+        this.groundTex = [["u_asphaltD", this.tex.asphaltD], ["u_asphaltN", this.tex.asphaltN], ["u_asphaltARM", this.tex.asphaltARM],
+            ["u_walkD", this.tex.walkD], ["u_walkARM", this.tex.walkARM], ["u_sandD", this.tex.sandD], ["u_reflection", null]];
         this.meshes = {};
         this.addMesh("city", World.city);
         this.addMesh("nature", World.nature);
@@ -116,11 +134,18 @@ class Renderer {
     common(p, env, viewProj, eye) {
         const gl = this.gl, u = p.u;
         gl.useProgram(p.p);
-        const set3 = (n, v) => { if (u[n]) gl.uniform3f(u[n], v[0], v[1], v[2]); };
-        const set1 = (n, v) => { if (u[n]) gl.uniform1f(u[n], v); };
-        set3("u_sunDir", env.sunDir); set3("u_sunCol", env.sunCol); set3("u_eye", eye || env.eye); set3("u_fogColor", env.fogColor);
-        set1("u_time", env.time); set1("u_night", env.night); set1("u_rain", env.rain); set1("u_exposure", env.exposure);
-        set1("u_fogDensity", env.fogDensity); set1("u_lightCount", env.lightCount); set1("u_rows", CITY.ROWS * CITY.PITCH);
+        const e = eye || env.eye;
+        if (u.u_sunDir) gl.uniform3f(u.u_sunDir, env.sunDir[0], env.sunDir[1], env.sunDir[2]);
+        if (u.u_sunCol) gl.uniform3f(u.u_sunCol, env.sunCol[0], env.sunCol[1], env.sunCol[2]);
+        if (u.u_eye) gl.uniform3f(u.u_eye, e[0], e[1], e[2]);
+        if (u.u_fogColor) gl.uniform3f(u.u_fogColor, env.fogColor[0], env.fogColor[1], env.fogColor[2]);
+        if (u.u_time) gl.uniform1f(u.u_time, env.time);
+        if (u.u_night) gl.uniform1f(u.u_night, env.night);
+        if (u.u_rain) gl.uniform1f(u.u_rain, env.rain);
+        if (u.u_exposure) gl.uniform1f(u.u_exposure, env.exposure);
+        if (u.u_fogDensity) gl.uniform1f(u.u_fogDensity, env.fogDensity);
+        if (u.u_lightCount) gl.uniform1f(u.u_lightCount, env.lightCount);
+        if (u.u_rows) gl.uniform1f(u.u_rows, CITY.ROWS * CITY.PITCH);
         if (u.u_city) gl.uniform4f(u.u_city, CITY.PITCH, CITY.ROAD, CITY.SIDEWALK, CITY.COLS * CITY.PITCH);
         if (u.u_lightPos) { gl.uniform4fv(u.u_lightPos, env.lightPos); gl.uniform4fv(u.u_lightCol, env.lightCol); gl.uniform4fv(u.u_lightDir, env.lightDir); }
         if (u.u_viewProj) gl.uniformMatrix4fv(u.u_viewProj, false, viewProj || env.viewProj);
@@ -131,18 +156,19 @@ class Renderer {
             gl.uniform1i(u.u_shadow, 13);
             gl.activeTexture(gl.TEXTURE0);
             gl.uniformMatrix4fv(u.u_shadowMat, false, env.shadowMat);
-            set1("u_shadowOn", env.shadowOn ? 1 : 0);
+            if (u.u_shadowOn) gl.uniform1f(u.u_shadowOn, env.shadowOn ? 1 : 0);
         }
     }
 
     bindTextures(p, list, first) {
         const gl = this.gl;
-        list.forEach(([name, tex], i) => {
-            if (!p.u[name]) return;
+        for (let i = 0; i < list.length; i++) {
+            const name = list[i][0];
+            if (!p.u[name]) continue;
             gl.activeTexture(gl.TEXTURE0 + first + i);
-            gl.bindTexture(gl.TEXTURE_2D, tex);
+            gl.bindTexture(gl.TEXTURE_2D, list[i][1]);
             gl.uniform1i(p.u[name], first + i);
-        });
+        }
         gl.activeTexture(gl.TEXTURE0);
     }
 
@@ -162,61 +188,70 @@ class Renderer {
     // The glTF models: pass "opaque", "blend", "mirror" (opaque, in the reflection) or "shadow". An entry can leave
     // a pass with visible: false (out of the view: main passes), reflect: false or shadow: false
     drawModels(p, models, pass) {
-        const gl = this.gl, a = p.a;
-        const attr = (name, loc, size) => (prim) => {
-            if (loc === undefined) return;
-            const at = prim.attributes[name];
-            if (at) { gl.enableVertexAttribArray(loc); gl.bindBuffer(gl.ARRAY_BUFFER, at.buffer); gl.vertexAttribPointer(loc, at.size, gl.FLOAT, false, 0, 0); }
-            else { gl.disableVertexAttribArray(loc); if (size == 4) gl.vertexAttrib4f(loc, 1, 0, 0, 1); else gl.vertexAttrib4f(loc, 0, 0, 1, 0); }
-        };
-        const binds = [attr("POSITION", a.a_pos, 3), attr("NORMAL", a.a_normal, 3), attr("TANGENT", a.a_tangent, 4),
-            attr("TEXCOORD_0", a.a_uv0, 2), attr("TEXCOORD_1", a.a_uv1, 2)];
-        const I3 = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);
-        const tex = (info, unit, sampler, tr, flag) => {
-            const ok = info && info.image.tex;
-            gl.activeTexture(gl.TEXTURE0 + unit);
-            gl.bindTexture(gl.TEXTURE_2D, ok ? info.image.tex : this.white);
-            if (p.u[sampler]) gl.uniform1i(p.u[sampler], unit);
-            if (p.u[tr]) gl.uniformMatrix3fv(p.u[tr], false, ok && info.transform ? info.transform : I3);
-            return ok ? 1 : 0;
-        };
+        const gl = this.gl, a = p.a, dm = this.dm;
         const mirror = pass == "mirror";
-        if (mirror) pass = "opaque";
-        for (const e of models) {
+        dm.p = p; dm.pass = mirror ? "opaque" : pass;
+        for (let i = 0; i < models.length; i++) {
+            const e = models[i];
             if (pass == "shadow" ? e.shadow === false : e.visible === false || (mirror && e.reflect === false)) continue;
-            const { model, world, lights, overrides, paint } = e;
-            if (p.u.u_lightsOn) gl.uniform1f(p.u.u_lightsOn, lights === undefined ? 1 : lights);
-            model.traverse(world, (prim, mat, m) => {
-                const blend = mat.transmission > 0 || mat.blend;
-                if (pass == "opaque" && blend) return;
-                if (pass == "blend" && !blend) return;
-                if (pass == "shadow" && mat.transmission > 0) return;
-                gl.uniformMatrix4fv(p.u.u_model, false, m);
-                if (pass != "shadow") {
-                    const has = [tex(mat.baseColorTexture, 0, "u_texBase", "u_trBase"), tex(mat.metallicRoughnessTexture, 1, "u_texMR", "u_trMR"),
-                        tex(mat.normalTexture, 2, "u_texNormal", "u_trNormal"), tex(mat.occlusionTexture, 3, "u_texAO", "u_trAO")];
-                    const he = tex(mat.emissiveTexture, 4, "u_texEmissive", "u_trEmissive");
-                    gl.activeTexture(gl.TEXTURE0);
-                    gl.uniform4f(p.u.u_has, has[0], has[1], has[2], has[3]);
-                    gl.uniform1f(p.u.u_hasEmissive, he);
-                    gl.uniform1f(p.u.u_hasTangent, prim.attributes.TANGENT ? 1 : 0);
-                    const set = (t) => t ? t.texCoord : 0;
-                    gl.uniform4f(p.u.u_uvSet, set(mat.baseColorTexture), set(mat.metallicRoughnessTexture), set(mat.normalTexture), set(mat.occlusionTexture));
-                    gl.uniform1f(p.u.u_aoStrength, mat.occlusionTexture && mat.occlusionTexture.strength !== undefined ? mat.occlusionTexture.strength : 1);
-                    const bc = paint && mat.paint ? paint : mat.baseColor;
-                    gl.uniform4f(p.u.u_baseColor, bc[0], bc[1], bc[2], bc[3]);
-                    gl.uniform3f(p.u.u_mr, mat.metallic, mat.roughness, mat.normalTexture && mat.normalTexture.scale !== undefined ? mat.normalTexture.scale : 1);
-                    gl.uniform3f(p.u.u_emissive, mat.emissive[0], mat.emissive[1], mat.emissive[2]);
-                    gl.uniform3f(p.u.u_coat, mat.clearcoat, mat.clearcoatRoughness, mat.transmission);
-                    for (const b of binds) b(prim);
-                } else binds[0](prim);
-                if (prim.indices) {
-                    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, prim.indices);
-                    gl.drawElements(gl.TRIANGLES, prim.indexCount, gl.UNSIGNED_SHORT, 0);
-                } else gl.drawArrays(gl.TRIANGLES, 0, prim.count);
-            }, overrides);
+            if (p.u.u_lightsOn) gl.uniform1f(p.u.u_lightsOn, e.lights === undefined ? 1 : e.lights);
+            dm.paint = e.paint;
+            e.model.traverse(e.world, this.drawPrimitive, e.overrides);
         }
-        for (const loc of [a.a_pos, a.a_normal, a.a_tangent, a.a_uv0, a.a_uv1]) if (loc !== undefined) gl.disableVertexAttribArray(loc);
+        if (a.a_pos !== undefined) gl.disableVertexAttribArray(a.a_pos);
+        if (a.a_normal !== undefined) gl.disableVertexAttribArray(a.a_normal);
+        if (a.a_tangent !== undefined) gl.disableVertexAttribArray(a.a_tangent);
+        if (a.a_uv0 !== undefined) gl.disableVertexAttribArray(a.a_uv0);
+        if (a.a_uv1 !== undefined) gl.disableVertexAttribArray(a.a_uv1);
+    }
+
+    // One primitive of drawModels() (this.dm: its program, pass and paint)
+    primitive(prim, mat, m) {
+        const gl = this.gl, dm = this.dm, p = dm.p, a = p.a, pass = dm.pass;
+        const blend = mat.transmission > 0 || mat.blend;
+        if (pass == "opaque" && blend) return;
+        if (pass == "blend" && !blend) return;
+        if (pass == "shadow" && mat.transmission > 0) return;
+        gl.uniformMatrix4fv(p.u.u_model, false, m);
+        if (pass != "shadow") {
+            const h0 = this.bindTex(p, mat.baseColorTexture, 0, "u_texBase", "u_trBase"), h1 = this.bindTex(p, mat.metallicRoughnessTexture, 1, "u_texMR", "u_trMR");
+            const h2 = this.bindTex(p, mat.normalTexture, 2, "u_texNormal", "u_trNormal"), h3 = this.bindTex(p, mat.occlusionTexture, 3, "u_texAO", "u_trAO");
+            const he = this.bindTex(p, mat.emissiveTexture, 4, "u_texEmissive", "u_trEmissive");
+            gl.activeTexture(gl.TEXTURE0);
+            gl.uniform4f(p.u.u_has, h0, h1, h2, h3);
+            gl.uniform1f(p.u.u_hasEmissive, he);
+            gl.uniform1f(p.u.u_hasTangent, prim.attributes.TANGENT ? 1 : 0);
+            gl.uniform4f(p.u.u_uvSet, mat.baseColorTexture ? mat.baseColorTexture.texCoord : 0, mat.metallicRoughnessTexture ? mat.metallicRoughnessTexture.texCoord : 0,
+                mat.normalTexture ? mat.normalTexture.texCoord : 0, mat.occlusionTexture ? mat.occlusionTexture.texCoord : 0);
+            gl.uniform1f(p.u.u_aoStrength, mat.occlusionTexture && mat.occlusionTexture.strength !== undefined ? mat.occlusionTexture.strength : 1);
+            const bc = dm.paint && mat.paint ? dm.paint : mat.baseColor;
+            gl.uniform4f(p.u.u_baseColor, bc[0], bc[1], bc[2], bc[3]);
+            gl.uniform3f(p.u.u_mr, mat.metallic, mat.roughness, mat.normalTexture && mat.normalTexture.scale !== undefined ? mat.normalTexture.scale : 1);
+            gl.uniform3f(p.u.u_emissive, mat.emissive[0], mat.emissive[1], mat.emissive[2]);
+            gl.uniform3f(p.u.u_coat, mat.clearcoat, mat.clearcoatRoughness, mat.transmission);
+            this.bindAttr(prim, "POSITION", a.a_pos, 3); this.bindAttr(prim, "NORMAL", a.a_normal, 3); this.bindAttr(prim, "TANGENT", a.a_tangent, 4);
+            this.bindAttr(prim, "TEXCOORD_0", a.a_uv0, 2); this.bindAttr(prim, "TEXCOORD_1", a.a_uv1, 2);
+        } else this.bindAttr(prim, "POSITION", a.a_pos, 3);
+        if (prim.indices) {
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, prim.indices);
+            gl.drawElements(gl.TRIANGLES, prim.indexCount, gl.UNSIGNED_SHORT, 0);
+        } else gl.drawArrays(gl.TRIANGLES, 0, prim.count);
+    }
+
+    bindAttr(prim, name, loc, size) {
+        if (loc === undefined) return;
+        const gl = this.gl, at = prim.attributes[name];
+        if (at) { gl.enableVertexAttribArray(loc); gl.bindBuffer(gl.ARRAY_BUFFER, at.buffer); gl.vertexAttribPointer(loc, at.size, gl.FLOAT, false, 0, 0); }
+        else { gl.disableVertexAttribArray(loc); if (size == 4) gl.vertexAttrib4f(loc, 1, 0, 0, 1); else gl.vertexAttrib4f(loc, 0, 0, 1, 0); }
+    }
+
+    bindTex(p, info, unit, sampler, tr) {
+        const gl = this.gl, ok = info && info.image.tex;
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D, ok ? info.image.tex : this.white);
+        if (p.u[sampler]) gl.uniform1i(p.u[sampler], unit);
+        if (p.u[tr]) gl.uniformMatrix3fv(p.u[tr], false, ok && info.transform ? info.transform : this.I3);
+        return ok ? 1 : 0;
     }
 
     quadPass(p) {
@@ -231,13 +266,22 @@ class Renderer {
     drawCity(env, viewProj, eye, objects, mirrored) {
         const gl = this.gl, m = this.progs.mesh;
         this.common(m, env, viewProj, eye);
-        this.bindTextures(m, [["u_wallD", this.tex.wallD], ["u_wallN", this.tex.wallN], ["u_wallARM", this.tex.wallARM]], 0);
-        for (const k of ["a_pos", "a_normal", "a_color", "a_style"]) gl.enableVertexAttribArray(m.a[k]);
-        const id = M4.identity();
-        this.drawMesh(m, this.meshes.city, id);
-        this.drawMesh(m, this.meshes.nature, id);
-        for (const o of objects) this.drawMesh(m, o.mesh, o.model);
-        for (const k of ["a_pos", "a_normal", "a_color", "a_style"]) gl.disableVertexAttribArray(m.a[k]);
+        this.bindTextures(m, this.wallTex, 0);
+        gl.enableVertexAttribArray(m.a.a_pos); gl.enableVertexAttribArray(m.a.a_normal);
+        gl.enableVertexAttribArray(m.a.a_color); gl.enableVertexAttribArray(m.a.a_style);
+        this.drawMesh(m, this.meshes.city, this.I);
+        this.drawMesh(m, this.meshes.nature, this.I);
+        for (let i = 0; i < objects.length; i++) this.drawMesh(m, objects[i].mesh, objects[i].model);
+        gl.disableVertexAttribArray(m.a.a_pos); gl.disableVertexAttribArray(m.a.a_normal);
+        gl.disableVertexAttribArray(m.a.a_color); gl.disableVertexAttribArray(m.a.a_style);
+        if (this.details) {
+            // Near enough to see the depth: the whole city in the view, less in the (small) reflection
+            const d = this.progs.detail;
+            this.common(d, env, viewProj, eye);
+            this.bindTextures(d, this.wallTex, 0);
+            const e = eye || env.eye;
+            this.detailStats[mirrored ? "mirror" : "main"] = this.details.draw(d, viewProj || env.viewProj, e[0], e[2], mirrored ? 260 : 900);
+        }
         const p = this.progs.pbr;
         this.common(p, env, viewProj, eye);
         this.drawModels(p, env.models, mirrored ? "mirror" : "opaque");
@@ -263,9 +307,17 @@ class Renderer {
             gl.useProgram(p.p);
             gl.uniformMatrix4fv(p.u.u_viewProj, false, env.shadowMat);
             gl.enableVertexAttribArray(p.a.a_pos);
-            const id = M4.identity();
-            this.drawMesh(p, this.meshes.city, id);
-            this.drawMesh(p, this.meshes.nature, id);
+            this.drawMesh(p, this.meshes.city, this.I);
+            this.drawMesh(p, this.meshes.nature, this.I);
+            gl.disableVertexAttribArray(p.a.a_pos);
+            if (this.details) {
+                const d = P.detailShadow;
+                gl.useProgram(d.p);
+                gl.uniformMatrix4fv(d.u.u_viewProj, false, env.shadowMat);
+                this.detailStats.shadow = this.details.draw(d, env.shadowMat, env.eye[0], env.eye[2], 1e9);
+                gl.useProgram(p.p);
+            }
+            gl.enableVertexAttribArray(p.a.a_pos);
             this.drawModels(p, env.models, "shadow");
         }
 
@@ -274,8 +326,9 @@ class Renderer {
         gl.viewport(0, 0, this.reflection.w, this.reflection.h);
         gl.clearColor(0, 0, 0, 1);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-        const mirror = M4.multiply(env.viewProj, M4.scale(1, -1, 1));
-        const eyeM = [env.eye[0], -env.eye[1], env.eye[2]];
+        const mirror = M4.multiply(env.viewProj, this.flipY, this.mirrorMat);
+        const eyeM = this.eyeM;
+        eyeM[0] = env.eye[0]; eyeM[1] = -env.eye[1]; eyeM[2] = env.eye[2];
         gl.disable(gl.DEPTH_TEST);
         this.common(P.sky, env, mirror, eyeM);
         gl.uniformMatrix4fv(P.sky.u.u_invViewProj, false, env.invViewProj);
@@ -303,8 +356,8 @@ class Renderer {
         gl.uniform4fv(G.u.u_cars, env.cars);
         gl.uniform1f(G.u.u_carCount, env.carCount);
         gl.uniform2f(G.u.u_res, this.rw, this.rh);
-        this.bindTextures(G, [["u_asphaltD", this.tex.asphaltD], ["u_asphaltN", this.tex.asphaltN], ["u_asphaltARM", this.tex.asphaltARM],
-            ["u_walkD", this.tex.walkD], ["u_walkARM", this.tex.walkARM], ["u_sandD", this.tex.sandD], ["u_reflection", this.reflection.tex]], 0);
+        this.groundTex[6][1] = this.reflection.tex;
+        this.bindTextures(G, this.groundTex, 0);
         gl.bindBuffer(gl.ARRAY_BUFFER, this.ground.buf);
         gl.enableVertexAttribArray(G.a.a_pos);
         gl.vertexAttribPointer(G.a.a_pos, 3, gl.FLOAT, false, 0, 0);
@@ -327,13 +380,15 @@ class Renderer {
         gl.disableVertexAttribArray(P.sea.a.a_pos);
         this.common(P.pbr, env);
         this.drawModels(P.pbr, env.models, "blend");
+        // The rain, over everything but in front of what hides it
+        if (this.rain) this.rain.draw(this, env, env.rain, env.camVel, env.wind);
         gl.disable(gl.BLEND);
         gl.depthMask(true);
         gl.disable(gl.DEPTH_TEST);
 
         // 4. Bloom: a quarter of the size, then a sixteenth for the wide halo
         const A = this.bloomA, B = this.bloomB, C = this.bloomC, D = this.bloomD;
-        const blur = (src, tmp, steps) => {
+        const blur = this.blurFn || (this.blurFn = (src, tmp, steps) => {
             gl.useProgram(P.blur.p);
             gl.uniform1i(P.blur.u.u_tex, 0);
             for (let pass = 0; pass < steps; pass++) {
@@ -347,7 +402,7 @@ class Renderer {
                 gl.bindTexture(gl.TEXTURE_2D, tmp.tex);
                 this.quadPass(P.blur);
             }
-        };
+        });
         gl.activeTexture(gl.TEXTURE0);
         gl.bindFramebuffer(gl.FRAMEBUFFER, A.fbo);
         gl.viewport(0, 0, A.w, A.h);

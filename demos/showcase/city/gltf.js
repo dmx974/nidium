@@ -246,13 +246,19 @@ class GLTFModel {
     }
     // Calls fn(primitive, material, worldMatrix) for each primitive. overrides[node index] (or node.override)
     // replaces the local matrix of a node: one model drawn several times with its own wheels
+    // The matrix given to fn is only valid during the call (one per depth, reused: no allocation)
     traverse(world, fn, overrides) {
-        const visit = (n, parent) => {
-            const m = M4.multiply(parent, (overrides && overrides[n.index]) || n.override || n.local);
-            if (n.mesh !== undefined) for (const p of this.meshes[n.mesh]) fn(p, this.materials[p.material] || GLTFModel.DEFAULT, m, n);
-            for (const c of n.children) visit(this.nodes[c], m);
-        };
-        for (const r of this.roots) visit(this.nodes[r], world);
+        for (let i = 0; i < this.roots.length; i++) this.visitNode(this.nodes[this.roots[i]], world, fn, overrides, 0);
+    }
+    visitNode(n, parent, fn, overrides, depth) {
+        const stack = this.stack || (this.stack = []);
+        const m = stack[depth] || (stack[depth] = new Float32Array(16));
+        M4.multiply(parent, (overrides && overrides[n.index]) || n.override || n.local, m);
+        if (n.mesh !== undefined) {
+            const prims = this.meshes[n.mesh];
+            for (let i = 0; i < prims.length; i++) fn(prims[i], this.materials[prims[i].material] || GLTFModel.DEFAULT, m, n);
+        }
+        for (let i = 0; i < n.children.length; i++) this.visitNode(this.nodes[n.children[i]], m, fn, overrides, depth + 1);
     }
 }
 GLTFModel.DEFAULT = { name: "default", baseColor: [0.8, 0.8, 0.8, 1], metallic: 0, roughness: 0.6, emissive: [0, 0, 0], clearcoat: 0, transmission: 0 };
