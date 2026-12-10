@@ -602,4 +602,4 @@ Already hit once, worth checking first when something behaves differently than o
 - The custom title bar on macOS (`<titlebar>custom</titlebar>`: a full size content view, the traffic lights hidden or
   moved), and on Linux. Windows: Mica on Windows 11 isn't tested (the machine has Windows 10).
 - Windows: WebGPU: Dawn, exposed to JS (`navigator.gpu`, a `"webgpu"` context) and later Skia Graphite on Dawn as the
-  renderer of the three systems (D3D12, Vulkan, Metal). See `obsidian/Nidium/MasterRoadmap.md`.
+  renderer of the three systems (D3D12, Vulkan, Metal). See `obsidian/Nidium/Roadmap/MasterRoadmap.md` (index of the vault: `obsidian/Nidium/Home.md`).
