@@ -28,6 +28,7 @@ $demos = @(
     @("Neon Bay (city)", "showcase/city/index.nml"),
     @("Helios Command", "showcase/command-3d/index.nml"),
     @("Meridian Exchange", "showcase/market-3d/index.nml"),
+    @("Kessler Watch (orbits)", "showcase/orbit-3d/index.nml"),
     @("Paper City", "showcase/paper-city/index.nml"),
     @("Reel", "showcase/reel/index.nml"),
     @("Photoreal: Showroom", "showcase/photoreal/showroom/index.nml"),
@@ -128,8 +129,7 @@ $demos = @(
 
 $wip = @(
     @("WIP Imprint (2 of 5 chapters)", "showcase/imprint/index.nml"),
-    @("WIP Photoreal: Cathedral", "showcase/photoreal/cathedral/index.nml"),
-    @("WIP Orbit 3D", "showcase/orbit-3d/index.nml")
+    @("WIP Photoreal: Cathedral", "showcase/photoreal/cathedral/index.nml")
 )
 
 if ($IncludeWip) {
