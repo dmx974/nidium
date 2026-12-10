@@ -163,6 +163,8 @@ full window, resizable.
   `bin\nidium.exe demos\showcase\webgl2-bench\index.nml`
 - [city](showcase/city/README.md) (Neon Bay): a city at night, wet and lit by its neon signs, with traffic and a car to drive. Assets: `node tools\fetch-assets.js` (plain look without them).
   `bin\nidium.exe demos\showcase\city\index.nml`
+- [photoreal](showcase/photoreal/README.md) (Photoreal): five scenes on a glTF PBR renderer with image based lighting: a showroom, photogrammetry scans, a rainy night street, a forest at dawn, an artist's studio. Assets: `node tools\fetch-assets.js`.
+  `bin\nidium.exe demos\showcase\photoreal\showroom\index.nml` (also `scan`, `night-city`, `forest`, `atelier`)
 
 ## Starters
 
