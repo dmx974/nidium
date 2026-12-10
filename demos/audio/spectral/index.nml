@@ -1,0 +1,105 @@
+<!-- Spectral: an additive instrument. Up to 16 384 partials on the audio thread, by inverse FFT; the resynthesis of an analysed sound; a spectrogram landscape in WebGL 2 whose partials can be grabbed. See README.md. -->
+<application>
+    <meta>
+        <title>Spectral</title>
+        <viewport>1400x900</viewport>
+        <identifier>com.nidium.audio.spectral</identifier>
+        <access>../lib</access>
+        <resizable>true</resizable>
+    </meta>
+    <nss>
+        page: { backgroundColor: "#0a0d16", flexDirection: "column", alignItems: "stretch", justifyContent: "flex-start" },
+        top: { flexDirection: "row", alignItems: "center", justifyContent: "flex-start", gap: 16, height: 54, paddingLeft: 18, paddingRight: 18, backgroundColor: "#111627", flexShrink: 0 },
+        brand: { color: "#e9eefc", fontSize: 20, fontWeight: 600, width: 104 },
+        tag: { color: "#5a6684", fontSize: 11, width: 250 },
+        grow: { flexGrow: 1, flexShrink: 1, height: 10 },
+        stat: { flexDirection: "column", alignItems: "center", gap: 2 },
+        cap: { color: "#5a6684", fontSize: 9, fontWeight: 600, alignSelf: "stretch", textAlign: "center", height: 12 },
+        stage: { flexGrow: 1, flexShrink: 1, minHeight: 140, overflow: false },
+        hint: { position: "relative", left: 18, top: 12, width: 760, color: "#8ea0c8", fontSize: 12 },
+        info: { position: "relative", left: 18, top: 32, width: 760, color: "#7ff3ec", fontSize: 13 },
+        deck: { flexDirection: "row", flexWrap: "wrap", alignItems: "stretch", justifyContent: "center", gap: 8, marginBottom: 8 },
+        grp: { flexDirection: "column", alignItems: "center", gap: 5, padding: "7 10", backgroundColor: "rgba(150,170,220,0.045)", borderRadius: 8, borderColor: "rgba(150,170,220,0.10)", borderWidth: 1 },
+        gt: { color: "#8ea0c8", fontSize: 10, fontWeight: 600, alignSelf: "stretch", textAlign: "center", height: 14 },
+        kr: { flexDirection: "row", alignItems: "center", gap: 6 },
+        col: { flexDirection: "column", alignItems: "center", gap: 7 },
+        keysrow: { flexDirection: "row", justifyContent: "center", paddingTop: 6, paddingBottom: 8, backgroundColor: "#0a0d16", flexShrink: 0 }
+    </nss>
+    <assets>
+        <script src="../lib/plugin-ui.js"></script>
+        <script src="core.js"></script>
+        <script src="analysis.js"></script>
+        <script src="engine.js"></script>
+        <script src="view.js"></script>
+        <script src="gpu.js"></script>
+        <script src="app.js"></script>
+        <script src="perform.js"></script>
+        <script src="selftest.js"></script>
+    </assets>
+    <layout>
+        <view id="page" class="page">
+            <section id="top" class="top">
+                <span class="brand">SPECTRAL</span>
+                <pk-preset-bar id="presets" theme="glass" w="330" ab="false" save="false"></pk-preset-bar>
+                <pk-button id="perform" theme="glass" label="Perform" shape="key" size="24"></pk-button>
+                <pk-button id="hold" theme="glass" label="Hold" shape="key" size="24"></pk-button>
+                <pk-button id="draw" theme="glass" label="Draw" shape="key" size="24" accent="#c38bff"></pk-button>
+                <pk-button id="clear" theme="glass" label="Clear" shape="key" size="24" momentary="true"></pk-button>
+                <section class="grow"></section>
+                <section class="stat"><pk-display id="rVoices" theme="glass" mode="lcd" chars="2" size="13" value="0"></pk-display><span class="cap">VOICES</span></section>
+                <section class="stat"><pk-display id="rParts" theme="glass" mode="lcd" chars="5" size="13" value="0"></pk-display><span class="cap">PARTIALS</span></section>
+                <section class="stat"><pk-display id="rCpu" theme="glass" mode="lcd" chars="12" size="13" value="-"></pk-display><span class="cap">AUDIO THREAD</span></section>
+                <section class="stat"><pk-display id="rLat" theme="glass" mode="lcd" chars="6" size="13" value="-"></pk-display><span class="cap">LATENCY</span></section>
+                <section class="stat"><pk-display id="rFps" theme="glass" mode="lcd" chars="7" size="13" value="-"></pk-display><span class="cap">VIEW</span></section>
+                <pk-meter id="meter" theme="glass" channels="2" segments="26" horizontal="true" length="150" thickness="6"></pk-meter>
+            </section>
+            <section id="stage" class="stage">
+                <span id="hint" class="hint">Grab the head of a partial and pull it: up and down is its level, sideways its pitch. Drag the scene to turn it, the wheel zooms.</span>
+                <span id="info" class="info"></span>
+            </section>
+            <pk-panel id="panel" theme="glass" look="flat" radius="0">
+                <section class="deck">
+                    <section class="grp"><span class="gt">SOURCES</span><section class="kr">
+                        <pk-knob id="srcA" label="A" size="40" min="0" max="3" step="1" decimals="0" value="0" default-value="0"></pk-knob>
+                        <pk-knob id="morph" label="Morph" size="66" min="0" max="1" value="0" default-value="0" decimals="2" accent="#c38bff"></pk-knob>
+                        <pk-knob id="srcB" label="B" size="40" min="0" max="3" step="1" decimals="0" value="1" default-value="1"></pk-knob>
+                    </section></section>
+                    <section class="grp"><span class="gt">VOICE</span><section class="kr">
+                        <pk-knob id="vowel" label="Vowel" size="40" min="0" max="4" value="0" default-value="0" decimals="2"></pk-knob>
+                        <pk-knob id="formant" label="Formant" size="40" min="-12" max="12" value="0" default-value="0" bipolar="true" decimals="1" unit="st"></pk-knob>
+                        <pk-knob id="vibrato" label="Vibrato" size="40" min="0" max="60" value="12" default-value="12" decimals="0" unit="ct"></pk-knob>
+                    </section></section>
+                    <section class="grp"><span class="gt">PARTIALS</span><section class="kr">
+                        <pk-knob id="partials" label="Count" size="40" min="16" max="2048" taper="log" value="512" default-value="512" decimals="0" step="1"></pk-knob>
+                        <pk-knob id="unison" label="Unison" size="40" min="1" max="8" step="1" decimals="0" value="2" default-value="2"></pk-knob>
+                        <pk-knob id="detune" label="Detune" size="40" min="0" max="50" value="7" default-value="7" decimals="0" unit="ct"></pk-knob>
+                        <pk-knob id="spread" label="Width" size="40" min="0" max="1" value="0.7" default-value="0.7" decimals="2"></pk-knob>
+                        <pk-knob id="inharm" label="Stretch" size="40" min="-3" max="3" value="0" default-value="0" bipolar="true" decimals="2"></pk-knob>
+                        <pk-knob id="tilt" label="Tilt" size="40" min="-2" max="2" value="0" default-value="0" bipolar="true" decimals="2"></pk-knob>
+                        <pk-knob id="decay" label="Ring" size="40" min="0.1" max="6" taper="log" value="1" default-value="1" decimals="2"></pk-knob>
+                    </section></section>
+                </section>
+                <section class="deck">
+                    <section class="grp"><span class="gt">RESYNTHESIS</span><section class="kr">
+                        <pk-knob id="sound" label="Sound" size="40" min="0" max="2" step="1" decimals="0" value="0" default-value="0"></pk-knob>
+                        <pk-knob id="position" label="Position" size="40" min="0" max="1" value="0" default-value="0" decimals="2"></pk-knob>
+                        <pk-knob id="speed" label="Speed" size="40" min="-2" max="2" value="1" default-value="1" bipolar="true" decimals="2" unit="x"></pk-knob>
+                        <pk-button id="freeze" label="Freeze" shape="led" size="20"></pk-button>
+                        <pk-knob id="blur" label="Blur" size="40" min="0" max="48" value="0" default-value="0" decimals="0"></pk-knob>
+                        <pk-knob id="smear" label="Smear" size="40" min="0" max="1" value="0" default-value="0" decimals="2"></pk-knob>
+                    </section></section>
+                    <section class="grp"><span class="gt">AMP AND ROOM</span><section class="kr">
+                        <pk-knob id="attack" label="Attack" size="40" min="1" max="3000" taper="log" value="30" default-value="30" decimals="0" unit="ms"></pk-knob>
+                        <pk-knob id="release" label="Release" size="40" min="10" max="6000" taper="log" value="500" default-value="500" decimals="0" unit="ms"></pk-knob>
+                        <pk-knob id="space" label="Room" size="40" min="0" max="1" value="0.25" default-value="0.25" decimals="2"></pk-knob>
+                        <pk-knob id="size" label="Size" size="40" min="0.3" max="8" taper="log" value="2.8" default-value="2.8" decimals="1" unit="s"></pk-knob>
+                        <pk-knob id="gain" label="Volume" size="40" min="0" max="0.6" value="0.2" default-value="0.2" decimals="2"></pk-knob>
+                    </section></section>
+                </section>
+            </pk-panel>
+            <section class="keysrow">
+                <pk-keyboard id="keys" theme="glass" low="36" keys="61" key-width="21" key-height="78" computer-keys="true"></pk-keyboard>
+            </section>
+        </view>
+    </layout>
+</application>

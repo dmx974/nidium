@@ -227,6 +227,8 @@ each has a README too. Several of them draw generated pictures where the video o
 
 - [polysynth](audio/polysynth/README.md) (Polysynth): an eight voice analog polysynth, with a ladder filter that self oscillates, hard sync, poly-mod, an arpeggiator and a step sequencer, on a vector panel of the plugin kit.
   `bin\nidium.exe demos\audio\polysynth\index.nml`
+- [spectral](audio/spectral/README.md) (Spectral): an additive instrument, up to 16 384 partials computed on the audio thread by inverse FFT. It morphs between a voice, a bell, a spectrum drawn with the mouse and a sound that was analysed (freeze, stretch, formants, blur), and shows what it plays as a landscape in WebGL 2 whose partials can be grabbed.
+  `bin\nidium.exe demos\audio\spectral\index.nml`
 
 ## Perf
 
