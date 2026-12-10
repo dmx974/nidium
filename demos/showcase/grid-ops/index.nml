@@ -9,6 +9,7 @@
         <script src="hud.js"></script>
         <script src="../control-rooms-gl.js"></script>
         <script src="model.js"></script>
+        <script src="scene3d.js"></script>
         <script src="grid.js"></script>
         <script src="audio.js"></script>
     </assets>

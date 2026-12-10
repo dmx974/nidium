@@ -223,14 +223,17 @@ class Scene {
     constructor(parent, x, y, w, h, opts) {
         opts = opts || {};
         this.w = w; this.h = h;
-        const c = this.canvas = new Canvas(w, h);
-        c.position = "relative"; c.left = x; c.top = y;
-        parent.add(c);
-        const gl = this.gl = c.getContext("webgl2", { antialias: false });
+        /* a tile of a shared canvas (the situation wall) : opts.canvas and opts.gl are given, the scene is drawn in its
+           own targets and composed in the rectangle |rect| of the canvas (place() moves it). opts.share : a Scene whose
+           programs and meshes are reused */
+        const sh = opts.share;
+        if (opts.canvas) { this.canvas = opts.canvas; this.tile = true; this.rect = { x, y, w, h }; }
+        else { const c = this.canvas = new Canvas(w, h); c.position = "relative"; c.left = x; c.top = y; parent.add(c); }
+        const gl = this.gl = opts.gl || this.canvas.getContext("webgl2", { antialias: false });
         this.samples = opts.samples === undefined ? 4 : opts.samples;
         this.bloomK = opts.bloom === undefined ? 0.9 : opts.bloom; this.thr = opts.threshold === undefined ? 0.6 : opts.threshold;
         this.smap = opts.shadow === undefined ? 0 : opts.shadow;
-        this.prog = {
+        this.prog = sh ? sh.prog : {
             inst: this.program(INST_VS, INST_FS, ["u_vp", "u_lvp", "u_shadow", "u_eye", "u_light", "u_texel", "u_useShadow", "u_rim"], "inst"),
             tri: this.program(TRI_VS, TRI_FS, ["u_vp", "u_lvp", "u_shadow", "u_eye", "u_light", "u_texel", "u_useShadow", "u_rim"], "tri"),
             shadow: this.program(SHADOW_VS, SHADOW_FS, ["u_lvp"], "shadow"),
@@ -240,8 +243,8 @@ class Scene {
             blur: this.program(POST_VS, BLUR_FS, ["u_tex", "u_dir"], "blur"),
             comp: this.program(POST_VS, COMP_FS, ["u_scene", "u_bloom", "u_k"], "comp"),
         };
-        this.meshes = {};
-        for (const k of ["box", "sphere", "planet"]) {
+        this.meshes = sh ? sh.meshes : {};
+        for (const k of sh ? [] : ["box", "sphere", "planet"]) {
             const m = mesh(k), vao = gl.createVertexArray();
             gl.bindVertexArray(vao);
             const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, m.v, gl.STATIC_DRAW);
@@ -251,12 +254,15 @@ class Scene {
             gl.bindVertexArray(null);
             this.meshes[k] = { vao, vbuf: vb, ibuf: ib, n: m.idx.length, inst: new Map() };
         }
-        this.emptyVao = gl.createVertexArray();
-        /* dynamic batch buffer */
-        this.dynVao = gl.createVertexArray(); gl.bindVertexArray(this.dynVao);
-        this.dynBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.dynBuf);
-        this.attribs8();
-        gl.bindVertexArray(null);
+        if (sh) { this.emptyVao = sh.emptyVao; this.dynVao = sh.dynVao; this.dynBuf = sh.dynBuf; }
+        else {
+            this.emptyVao = gl.createVertexArray();
+            /* dynamic batch buffer */
+            this.dynVao = gl.createVertexArray(); gl.bindVertexArray(this.dynVao);
+            this.dynBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.dynBuf);
+            this.attribs8();
+            gl.bindVertexArray(null);
+        }
         this.targets();
         if (this.smap) this.shadowTarget();
         this.lvp = mat.ortho(-1, 1, -1, 1, 0, 1); this.light = [0.4, 0.8, 0.45]; this.vp = mat.perspective(1, 1, 1, 2); this.eye = [0, 0, 3];
@@ -288,14 +294,25 @@ class Scene {
         return t;
     }
     fboTex(t) { const gl = this.gl, f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return f; }
+    /* the render size changes (a tile that is maximised) : the targets are made again */
+    resize(w, h) {
+        if (w === this.w && h === this.h) return;
+        const gl = this.gl;
+        for (const f of [this.msFbo, this.resFbo, this.fboA, this.fboB]) gl.deleteFramebuffer(f);
+        for (const t of [this.resTex, this.bloomA, this.bloomB]) gl.deleteTexture(t);
+        for (const rb of this.rbs) gl.deleteRenderbuffer(rb);
+        this.w = w; this.h = h; this.targets();
+    }
+    /* where a tile is composed in the shared canvas (any size) */
+    place(x, y, w, h) { this.rect.x = x; this.rect.y = y; this.rect.w = w; this.rect.h = h; }
     targets() {
         const gl = this.gl, w = this.w, h = this.h;
         /* the multisampled framebuffer the scene is drawn in */
         this.msFbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, this.msFbo);
-        const cr = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, cr);
+        const cr = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, cr); this.rbs = [cr];
         gl.renderbufferStorageMultisample(gl.RENDERBUFFER, this.samples, gl.RGBA8, w, h);
         gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, cr);
-        const dr = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, dr);
+        const dr = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, dr); this.rbs.push(dr);
         gl.renderbufferStorageMultisample(gl.RENDERBUFFER, this.samples, gl.DEPTH_COMPONENT24, w, h);
         gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, dr);
         const st = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
@@ -474,7 +491,8 @@ class Scene {
                 pass(P.blur, this.fboA, this.hw, this.hh); bind(0, this.bloomB, P.blur.u.u_tex); gl.uniform2f(P.blur.u.u_dir, 0, k / this.hh); gl.drawArrays(gl.TRIANGLES, 0, 3);
             }
         }
-        pass(P.comp, null, w, h);
+        if (this.tile) { const R = this.rect; pass(P.comp, null, R.w, R.h); gl.viewport(R.x, this.canvas.height - R.y - R.h, R.w, R.h); }
+        else pass(P.comp, null, w, h);
         bind(0, this.resTex, P.comp.u.u_scene); bind(1, this.bloomA, P.comp.u.u_bloom); gl.uniform1f(P.comp.u.u_k, this.bloomK);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         gl.bindVertexArray(null);
