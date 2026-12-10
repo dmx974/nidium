@@ -57,6 +57,7 @@ out vec3 v_world, v_nrm;
 out vec2 v_uv;
 flat out vec4 v_tile;
 flat out vec3 v_what;
+flat out vec2 v_size;
 void main() {
     ivec2 t = ivec2(gl_InstanceID % BT, gl_InstanceID / BT);
     vec4 P = texelFetch(u_pos, t, 0), Q = texelFetch(u_quat, t, 0), info = texelFetch(u_info, t, 0);
@@ -69,6 +70,7 @@ void main() {
     // The top of the component is up in its body. The back has the face too, read from the other side
     v_uv = vec2((a_ring.z > 1.5 ? -l.x : l.x) / size.x + 0.5, 0.5 - l.y / size.y);
     v_tile = a_tile;
+    v_size = size;
     v_what = vec3(a_ring.z, a_layer, float(gl_InstanceID));
     gl_Position = u_viewProj * vec4(v_world, 1.0);
 }
@@ -93,6 +95,7 @@ in vec3 v_world, v_nrm;
 in vec2 v_uv;
 flat in vec4 v_tile;
 flat in vec3 v_what;
+flat in vec2 v_size;
 uniform sampler2D u_atlas, u_live;
 uniform vec3 u_sun, u_eye, u_edge, u_glow;
 uniform float u_selected, u_sheen;
@@ -109,7 +112,12 @@ void main() {
     // A sheen at grazing angles and a highlight: what tells a dark plate from the dark around it
     float fres = pow(1.0 - max(dot(N, V), 0.0), 4.0);
     col += u_sheen * (0.10 * fres + 0.35 * pow(max(dot(N, normalize(V + u_sun)), 0.0), 60.0) * sun);
-    if (v_what.z == u_selected) col = mix(col, u_glow, 0.22) + u_glow * 0.10;
+    if (v_what.z == u_selected) {
+        // The body that is held: a ring of the color of the kit around its faces, and its side
+        vec2 in_ = (0.5 - abs(v_uv - 0.5)) * v_size;
+        float d = min(in_.x, in_.y), ring = 1.0 - smoothstep(0.03, 0.03 + fwidth(d) * 1.5, d);
+        col = mix(col + u_glow * 0.06, u_glow, abs(v_what.x - 1.0) > 0.5 ? ring : 0.9);
+    }
     o_color = vec4(col, 1.0);
 }
 `;
@@ -236,7 +244,7 @@ class GravityScene {
         const G = UI.GL3D, t = UI.theme, dark = t.name != "light";
         const card = G.rgb(t.card), fg = G.rgb(t.foreground);
         this.colors = {
-            edge: G.mixRgb(card, fg, dark ? 0.24 : 0.12), glow: G.rgb(t.primary), sheen: dark ? 1 : 0.35,
+            edge: G.mixRgb(card, fg, dark ? 0.24 : 0.12), glow: G.rgb(t.primary).slice(0, 3), sheen: dark ? 1 : 0.35,
             floor: dark ? [0.072, 0.072, 0.095] : [0.86, 0.86, 0.885], line: dark ? [0.30, 0.30, 0.42] : [0.62, 0.62, 0.70],
             back: dark ? [0.030, 0.030, 0.045] : [0.80, 0.80, 0.83], back2: dark ? [0.075, 0.075, 0.115] : [0.95, 0.95, 0.97]
         };

@@ -5,7 +5,8 @@
 "use strict";
 
 window.addEventListener("ready", () => {
-    if (process.argv.indexOf("--selftest") == -1 || !Gravity3D.sim || GPU.failed) return;
+    const pose = process.argv.indexOf("--pose") != -1;
+    if ((process.argv.indexOf("--selftest") == -1 && !pose) || !Gravity3D.sim || GPU.failed) return;
     const G = UI.GL3D, T = Gravity3D, sim = T.sim, faces = T.faces, cam = T.cam;
     const wait = (ms) => new Promise((done) => setTimeout(done, ms));
     const mouse = (...a) => window.simulateMouse(...a);
@@ -52,6 +53,27 @@ window.addEventListener("ready", () => {
     }
     const click = async (x, y) => { mouse("move", x, y); mouse("down", x, y, 1); await wait(90); mouse("up", x, y, 1); };
 
+    // --pose, for pictures: once the pile rests, the camera goes to a slider, which is dragged to 80 and held
+    if (pose) {
+        (async () => {
+            while (sim.time < T.state().rainEnd + 4.5 && T.state().running) await wait(250);
+            let f = find("slider", [[30, 11], [116, 11]]);
+            if (!f) return console.log("[gravity] pose: no slider found");
+            const o = f.body * 4, P = sim.cpu.pos;
+            Object.assign(cam.goal, { target: [P[o], P[o + 1], P[o + 2]], dist: 7, pitch: 0.95 });
+            T.touched();
+            await wait(1200);
+            f = find("slider", [[30, 11], [116, 11]]);
+            if (!f) return console.log("[gravity] pose: no slider found near the camera");
+            const [p0, p1] = f.points;
+            mouse("move", p0[0], p0[1]); mouse("down", p0[0], p0[1], 1);
+            await wait(100);
+            for (let k = 1; k <= 8; k++) { mouse("move", Math.round(p0[0] + (p1[0] - p0[0]) * k / 8), Math.round(p0[1] + (p1[1] - p0[1]) * k / 8)); await wait(30); }
+            await wait(300);
+            console.log("[gravity] pose: slider " + f.body + " held at " + T.value[f.body] + ", mouse at " + p1[0] + ", " + p1[1]);
+        })();
+        return;
+    }
     (async () => {
         // The fall: the frame rate while every body moves
         while (sim.time < T.state().rainEnd + 0.5) await wait(250);
@@ -195,6 +217,17 @@ window.addEventListener("ready", () => {
         document.getElementById("add").emit("press", {});
         await wait(300);
         say("add", sim.count == 15500 && last.rain.count == 500, sim.count + " bodies, " + sim.particles + " spheres");
+
+        // The worst case: a blast in the full pile and 500 more at once, everything drawn. Nothing is read back
+        // meanwhile (a readback waits for the GPU)
+        await wait(2500);
+        const w0 = fps.length;
+        T.blast();
+        document.getElementById("add").emit("press", {});
+        await wait(4300);
+        const worst = fps.slice(w0, w0 + 4), low = Math.min(...worst.map((e) => e.fps));
+        say("blast and add", sim.count == 16000 && worst.length >= 3 && low >= 150, sim.count + " bodies, per second: " + worst.map((e) => e.fps + " fps (physics " + e.physics.toFixed(2) + " ms, drawing " +
+            e.draw.toFixed(2) + " ms, longest frame " + e.longest + " ms)").join(", "));
 
         // The other theme: every face is painted again by the kit
         const theme = document.getElementById("theme");

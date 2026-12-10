@@ -409,7 +409,7 @@ window.addEventListener("ready", () => {
 
     /* ------------------------------------------------------------------------------------------- Frames */
     const fixedSteps = parseInt(arg("steps", "0"));
-    let last = Date.now(), frames = 0, t0 = last, steps = 0, running = false, restAt = 0, fps = 0;
+    let last = Date.now(), frames = 0, t0 = last, steps = 0, running = false, fps = 0, longest = 0;
     // How many bodies are awake: their velocities are read back (once a second, when nothing else happens)
     function awake() {
         sim.read();
@@ -420,6 +420,7 @@ window.addEventListener("ready", () => {
     }
     function frame() {
         const now = Date.now(), dt = Math.min(0.05, (now - last) / 1000);
+        if (frames) longest = Math.max(longest, now - last);
         last = now;
         if (window.innerWidth != W || window.innerHeight != H) {
             W = window.innerWidth; H = window.innerHeight;
@@ -439,7 +440,8 @@ window.addEventListener("ready", () => {
             console.log("[gravity] " + line + "   " + gpu);
             fpsText.content = line;
             gpuText.content = gpu;
-            Gravity3D.emit("second", { fps, physics: ms.physics || 0, draw: ms.draw || 0, steps: steps / frames });
+            Gravity3D.emit("second", { fps, physics: ms.physics || 0, draw: ms.draw || 0, steps: steps / frames, longest });
+            longest = 0;
             Gravity3D.fps = fps;
             frames = 0; steps = 0; t0 = now;
             if (has("stats")) stats();

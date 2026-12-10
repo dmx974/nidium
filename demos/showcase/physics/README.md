@@ -20,7 +20,7 @@ bin\nidium.exe demos\showcase\physics\index-2d.nml           # the first version
   painted again), **Add 500**, **Blast** (B), **Again** (the rain from the start), and two **Tilt** sliders that
   lean the tray up to 24 degrees each way.
 - `--bodies=<n>` (15 000 by default, 16 384 at most), `--light`, `--view=yaw,pitch,distance[,x,y,z]`, `--stats`
-  (the state of the pile each second), `--events` (logs the events below), `--always` (never stops the frames).
+  (the state of the pile each second), `--events` (logs the events below), `--always` (never stops the frames), `--pose` (for pictures: a slider held mid-drag).
 
 ## The physics, on the GPU
 
@@ -75,6 +75,8 @@ frame at 165 Hz), not because a spring is.
 
 - 161 to 165 fps from the first wave of the rain to the pile at rest, and at least 156 over the whole test
   (orbit, zoom, grab, blast, zero gravity, tilt, 500 more, the other theme, a resize).
+- The worst case, a blast in the full pile and 500 more bodies at once (16 000, everything drawn): 165 fps in
+  each of the 4 seconds that follow, physics 1.6 to 1.8 ms, drawing 1.3 ms, the longest frame 8 to 11 ms.
 - GPU time per frame (timer queries): physics 0.6 ms while the bodies fall, 1.3 to 1.7 ms once the 15 000 are
   packed and still moving (4.4 steps), drawing 1.3 to 1.4 ms with the shadows. With 10 steps per frame
   (`--steps=10`): 3.4 ms of physics, still 165 fps.
@@ -101,7 +103,7 @@ the simulation, in seconds).
 | `zoom` | the wheel | `distance` |
 | `reset` | Again | `bodies` |
 | `rest`, `wake` | the frames stop, and start again | `bodies` (rest) |
-| `second` | each second while frames run | `fps`, `physics`, `draw` (GPU ms per frame), `steps` |
+| `second` | each second while frames run | `fps`, `physics`, `draw` (GPU ms per frame), `steps`, `longest` (frame, ms) |
 
 The contacts stay on the GPU: there is no event per collision.
 
