@@ -4,7 +4,7 @@ See [[MasterRoadmap]] · [[Architecture]]
 
 ## Where we are
 
-- The macOS code builds as before (SpiderMonkey 153, Skia m159 on Metal, partial redraw). WebGL 2 isn't built there yet (only with OpenGL): guarded out of the ANGLE build.
+- The macOS code builds as before (SpiderMonkey 153, Skia m159 on Metal, partial redraw). WebGL 2 exists only with OpenGL so far: it is being guarded out of the ANGLE build (opus-webgl2), which is untested since.
 - **Windows: `nidium-server.exe` and `nidium.exe` work, audio and video included** (branch `windows`, nothing pushed since `dc13b2b`):
   - server tests: all but the 4 that need symlinks or `process.setOwner()`
   - frontend tests (about 470 with the AV suites): all but those 4, `Canvas.fillRect`/`Canvas.left` and the 2 `SourceNode open in*` (as on macOS)
@@ -45,4 +45,4 @@ See [[MasterRoadmap]] · [[Architecture]]
 ## Running nidium
 
 - macOS (today): `./bin/nidium.app/Contents/MacOS/nidium app.nml`, `./bin/nidium-server script.js`
-- Windows, from `cmd.exe` after `tools\windows\devenv.cmd`: `bin\nidium-server.exe script.js`, `bin\nidium-server.exe -i` (REPL). Build: `cmake --preset server` then `cmake --build --preset server` (README, section Windows). Frontend: `cmake --preset release`, `cmake --build --preset release` (or `tools\\windows\\link.ps1`), `bin\nidium.exe [app.nml]`.
+- Windows, from `cmd.exe` after `tools\windows\devenv.cmd`: `bin\nidium-server.exe script.js`, `bin\nidium-server.exe -i` (REPL). Build: `cmake --preset server` then `cmake --build --preset server` (README, section Windows). Frontend: `cmake --preset release`, `cmake --build --preset release` (or `tools\windows\link.ps1`), `bin\nidium.exe [app.nml]`.
