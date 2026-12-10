@@ -418,6 +418,10 @@ The sources are the unmodified `chrome/m159` branch. Include its headers from it
 - The path of a canvas (`m_CurrentPath`) is in device pixels: points are transformed when they are added. Reset the matrix
   before using it.
 - What `save()` must preserve goes in `_State`.
+- `Graphics::TextLayout` (`Binding/JSTextLayout.cpp`, used by `<ui-rich-text>`) lays out paragraphs of styled runs
+  in frames (columns) around exclusions (rectangles, ellipses, paths) and draws them on a `SkiaContext` (a friend:
+  it calls `willDraw()`). Moving an exclusion lays out again only the lines it touches; `RichText.js` checks that an
+  incremental layout gives the same lines as a full one. No shaping (one glyph per code point, left to right).
 
 OpenGL (compositor & WebGL):
 
