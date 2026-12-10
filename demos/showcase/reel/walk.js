@@ -143,11 +143,46 @@
         }
     };
 
+    /* What happens when, for the score: the steps, what grows along the way and the lamps come from the
+       functions that draw them */
+    const CUES = [
+        [0.3, "text", { dur: 0.7, intensity: 0.3, note: "Stand it up," }],
+        [1.2, "rise", { dur: 2.6, intensity: 0.6, note: "day: the sky lights up, hills rise" }],
+        [1.6, "start", { dur: 1.0, intensity: 0.5, x: 0.57, note: "the walker sets off; the camera lets it come to the left third" }],
+        [2.7, "text", { dur: 0.7, intensity: 0.3, note: "and it walks." }],
+        [5.8, "text", { dur: 0.8, intensity: 0.3, note: "Through a day," }],
+        [6.0, "sunset", { dur: 4.2, intensity: 0.7, x: 0.75, note: "the sky turns red, strongest at 8.0; the sun is down at 9.4" }],
+        [6.8, "night", { dur: 3.8, intensity: 0.6, note: "night falls, the stars come out one by one" }],
+        [8.6, "text", { dur: 0.7, intensity: 0.3, note: "into a night." }],
+        [11.2, "slow", { dur: 1.0, intensity: 0.4, note: "the walker slows down" }],
+        [12.2, "stop", { intensity: 0.5, note: "it stops. Stillness" }],
+        [12.2, "text", { dur: 0.5, intensity: 0.4, note: "Look up." }],
+        [12.4, "gesture", { dur: 0.9, intensity: 0.6, note: "it leans back and raises an arm to the sky" }],
+        [14.0, "camera", { dur: 2.3, intensity: 0.7, note: "the camera tilts up: the ground sinks out of the stage (first 2.3 s of the next chapter)" }]
+    ];
+    {
+        // A step each time the distance walked passes a multiple of the length of a step
+        let k = 1;
+        for (let t = 1.6; t < 12.3; t += 0.001) {
+            if (dist(t) >= k * STEP - STEP / 2) { CUES.push([+t.toFixed(3), "step", { intensity: +(0.25 + 0.25 * sat(speed(t) / 150)).toFixed(2), x: +(screenX(t) / 1600).toFixed(2), foot: k % 2 ? "near" : "far" }]); k++; }
+        }
+        for (const o of THINGS) {
+            let grown = false, lit = false;
+            for (let t = 0; t < 14; t += 0.01) {
+                const d = o.x - worldX(t), sx = +((o.x - Reel.walkCam(t)) / 1600).toFixed(2);
+                if (!grown && d < 620) { grown = true; if (t > 0.05) CUES.push([+t.toFixed(2), "grow", { dur: 1.9, intensity: 0.3, x: sx, note: "a " + o.kind + " draws itself ahead of the walker" }]); }
+                if (!lit && d < 240 && nightAt(t) > 0.15 && (o.kind == "lamp" || o.kind == "house")) { lit = true; CUES.push([+t.toFixed(2), "light", { dur: 1.2, intensity: o.kind == "lamp" ? 0.6 : 0.35, x: sx, note: o.kind == "lamp" ? "a lamp lights up as the walker comes" : "a window lights up" }]); }
+            }
+        }
+    }
+
     Reel.scene({
         num: "IV", name: "WALK", dur: 14, post: 2.4,
+        mood: "A walk with a pulse: the steps are the rhythm (about 2.6 a second). Bright and open by day, golden and wistful at sunset (peak at 8), hushed and wide at night. It ends on stillness and a question: Look up",
+        cues: CUES,
         draw(c, t) {
             // After its end the camera tilts up to the sky: the ground goes down, out of the stage
-            if (t >= 14) c.translate(0, 560 * E.inOutCubic(seg(t, 14, 16.3)));
+            if (t >= 14) c.translate(0, 820 * E.inOutCubic(seg(t, 14, 16.4)));
             const cam = Reel.walkCam(t), night = nightAt(t), wx = worldX(t);
             // The sky: a day that warms up, burns out and goes dark
             const day = win(t, 1.2, 10.8, 2.6, 3.4), sunset = win(t, 6.0, 10.2, 2.0, 2.0);

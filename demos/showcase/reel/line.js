@@ -143,8 +143,44 @@
         }
     ];
 
+    /* What happens when, for the score. The landings of the ball come from the same function that moves it */
+    const CUES = [
+        [0, "move", { dur: 1.2, intensity: 0.3, note: "the line shortens and slides to the left" }],
+        [0.4, "text", { dur: 0.8, intensity: 0.3, note: "A line can learn." }],
+        [1.3, "morph", { dur: 1.2, intensity: 0.6, x: 0.35, note: "the line opens into a circle, with a spring" }],
+        [2.5, "word", { dur: 1.1, intensity: 0.5, x: 0.72, note: "ease: the letters glide in from the right" }],
+        [2.7, "glide", { dur: 1.05, intensity: 0.4, x: 0.48, note: "the circle glides right, slow in and out" }],
+        [3.75, "glide", { dur: 1.15, intensity: 0.4, x: 0.26, note: "and back left" }],
+        [5.05, "draw", { dur: 0.55, intensity: 0.3, x: 0.35, note: "the ground draws itself" }],
+        [5.2, "word", { dur: 1.2, intensity: 0.5, x: 0.72, note: "bounce: six letters fall and bounce, 70 ms apart" }],
+        [5.2, "tension", { dur: 0.35, intensity: 0.4, x: 0.35, note: "the circle crouches" }],
+        [5.5, "jump", { dur: 0.45, intensity: 0.5, x: 0.35 }],
+        [7.9, "morph", { dur: 0.7, intensity: 0.6, x: 0.35, note: "circle into square" }],
+        [8.0, "word", { dur: 0.8, intensity: 0.5, x: 0.72, note: "anticipate" }],
+        [8.5, "tension", { dur: 0.75, intensity: 0.7, x: 0.33, note: "the square leans back, slowly" }],
+        [9.25, "whoosh", { dur: 0.3, intensity: 1, x: 0.42, note: "and throws itself forward" }],
+        [9.55, "settle", { dur: 0.4, intensity: 0.5, x: 0.45, note: "it overshoots and wobbles back upright" }],
+        [9.9, "glide", { dur: 0.6, intensity: 0.2, x: 0.35 }],
+        [10.5, "morph", { dur: 0.7, intensity: 0.6, x: 0.35, note: "square into triangle" }],
+        [10.6, "word", { dur: 0.8, intensity: 0.5, x: 0.72, note: "follow through" }],
+        [10.95, "spin", { dur: 0.95, intensity: 0.8, x: 0.35, note: "the triangle hops and turns 480 degrees, echoes trailing behind it" }],
+        [11.0, "swing", { dur: 1.2, intensity: 0.4, x: 0.72, note: "the letters swing one after the other, 45 ms apart, and settle" }],
+        [12.2, "morph", { dur: 0.8, intensity: 0.7, note: "triangle into a square sheet, moving to the middle" }],
+        [12.45, "fill", { dur: 0.55, intensity: 0.6, note: "the sheet fills with paper: it is a surface now" }]
+    ];
+    {
+        let last = -9;
+        for (let t = 5.95; t < 7.5; t += 0.002) {
+            const b = bounce(t - 5.95, 270);
+            if (b.hit > last + 0.01 && b.power > 0.12) { CUES.push([+(5.95 + b.hit).toFixed(3), "impact", { intensity: +b.power.toFixed(2), x: 0.35, note: "the ball lands" }]); last = b.hit; }
+        }
+    }
+
     Reel.scene({
         num: "II", name: "LINE", dur: 13,
+        mood: "Playful and precise, a lesson with a smile. Four short movements (ease, bounce, anticipate, follow through), each with its own character; light, rhythmic, never heavy",
+        cues: CUES,
+        kicks: CUES.filter((q) => q[1] == "impact").map((q) => [q[0], q[2].intensity * 0.45]).concat([[9.5, 0.35]]),
         draw(c, t) {
             mark(c, "II", "LINE", t, 13);
             caption(c, "A line can learn.", t, 0.4, 2.7);

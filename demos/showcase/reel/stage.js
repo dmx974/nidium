@@ -14,6 +14,8 @@ precision highp float;
 #endif
 uniform float u_time;
 uniform float u_glow;
+uniform float u_kick;
+uniform float u_streak;
 float rnd(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 void main(void) {
     vec2 uv = n_BackdropCoord;
@@ -21,12 +23,20 @@ void main(void) {
     c.x *= n_Resolution.x / n_Resolution.y;
     float r2 = dot(c, c);
     // The lens: colors part towards the corners
-    vec2 off = (uv - 0.5) * r2 * 0.004;
+    vec2 off = (uv - 0.5) * (r2 * 0.004 + u_kick * 0.014);
     vec3 col = vec3(texture2D(n_backdrop, uv + off).r, texture2D(n_backdrop, uv).g, texture2D(n_backdrop, uv - off).b);
     // Glow: the lower mipmaps of the backdrop are blurs that cost nothing
     vec3 g = texture2D(n_backdrop, uv, 2.5).rgb * 0.30 + texture2D(n_backdrop, uv, 4.0).rgb * 0.38 +
              texture2D(n_backdrop, uv, 5.5).rgb * 0.32;
     col += g * u_glow;
+    // What is bright bleeds sideways, as through an anamorphic lens
+    vec3 st = vec3(0.0);
+    for (int i = 1; i <= 10; i++) {
+        float o = float(i) * float(i) * 0.0022 + 0.004, w = exp(-float(i * i) / 30.0);
+        st += (max(texture2D(n_backdrop, uv + vec2(o, 0.0), 3.0).rgb - 0.4, 0.0) + max(texture2D(n_backdrop, uv - vec2(o, 0.0), 3.0).rgb - 0.4, 0.0)) * w;
+    }
+    col += st * 0.16 * vec3(0.5, 0.78, 1.0) * u_streak;
+    col *= 1.0 + 0.3 * u_kick;
     col *= 1.0 - smoothstep(0.15, 1.2, r2) * 0.7;
     float n = rnd(gl_FragCoord.xy + fract(u_time * 7.31) * 61.0) - 0.5;
     col += n * 0.045 * (0.35 + 0.65 * (1.0 - dot(col, vec3(0.33))));
@@ -53,6 +63,8 @@ Reel.setup = function() {
         S.postProgram = S.post.getContext("2d").attachFragmentShader(S.POST, { backdropMargin: 0 });
         S.uTime = S.postProgram.getUniformLocation("u_time");
         S.uGlow = S.postProgram.getUniformLocation("u_glow");
+        S.uKick = S.postProgram.getUniformLocation("u_kick");
+        S.uStreak = S.postProgram.getUniformLocation("u_streak");
     }
     // Shown while the piece warms up, see frame()
     S.cover = make(w, h);
@@ -81,20 +93,27 @@ Reel.setup = function() {
     };
     S.fit();
 
-    /* ---------------------------------------------------------------------------------------- The clock */
+    /* ---------------------------------------------------------------------------------------- The clock
+       The time of the piece is S.t, in seconds. What follows it from outside (the score) listens:
+       Reel.on("frame", (t, dt, playing) => ...) at each frame, "seek" when the time jumps (scrub, chapter, loop),
+       "play" and "pause", and "cue" for each entry of Reel.cues the time passes while playing. */
+    S.now = typeof performance != "undefined" && performance.now ? () => performance.now() : () => Date.now();
     S.playing = !S.hold;
     S.t = S.t0 || 0;
-    S.origin = Date.now() - S.t * 1000;
+    S.origin = S.now() - S.t * 1000;
     S.seek = (t) => {
         S.t = Math.max(0, Math.min(S.duration - 0.001, t));
-        S.origin = Date.now() - S.t * 1000;
+        S.origin = S.now() - S.t * 1000;
         S.dirty = true;
+        S.cueAt = S.t;
+        S.emit("seek", S.t);
         S.kick();
     };
     S.toggle = () => {
         S.playing = !S.playing;
-        S.origin = Date.now() - S.t * 1000;
+        S.origin = S.now() - S.t * 1000;
         S.dirty = true;
+        S.emit(S.playing ? "play" : "pause", S.t);
         S.kick();
     };
     S.chapter = (d) => {
@@ -151,12 +170,12 @@ Reel.setup = function() {
     };
     const timeAt = (x) => sat((x - barX0()) / (barX1() - barX0())) * S.duration;
     S.stage.on("mousemove", (e) => {
-        T.mx = e.x; T.my = e.y; T.last = Date.now(); T.target = 1;
+        T.mx = e.x; T.my = e.y; T.last = S.now(); T.target = 1;
         if (T.drag) S.seek(timeAt(e.x));
         S.kick();
     });
     S.stage.on("mousedown", (e) => {
-        T.last = Date.now(); T.target = 1;
+        T.last = S.now(); T.target = 1;
         if (e.y > S.vh - 90 && T.show > 0.3) {
             if (e.x < 120) return S.toggle();
             // The name of a chapter starts it; the bar goes anywhere
@@ -172,7 +191,7 @@ Reel.setup = function() {
     const up = () => { T.drag = false; };
     S.stage.on("mouseup", up);
     window.on("keydown", (e) => {
-        T.last = Date.now();
+        T.last = S.now();
         if (e.keyCode == 32) S.toggle();
         else if (e.keyCode == 39) S.chapter(1);
         else if (e.keyCode == 37) S.chapter(-1);
@@ -182,28 +201,38 @@ Reel.setup = function() {
     });
 
     /* ------------------------------------------------------------------------------------------ Frames */
-    let frames = 0, statT = Date.now(), worst = 0, prev = 0, running = false;
+    let frames = 0, statT = S.now(), worst = 0, prev = 0, running = false, lastT = S.t, lastRecord = 0;
+    S.cueAt = S.t;
+    S.cues.sort((a, b) => a.t - b.t);
     /* Before the first frame the whole piece is drawn once, a frame every 0.3 s of it, behind a slate:
        Skia compiles a program the first time it draws each kind of thing, and rasterizes each glyph the
        first time it is set, which would be a hitch of 20 to 60 ms each time during the piece */
     const warm = [];
     if (!S.hold && !S.noWarm) for (let t = S.duration - 0.15; t > 0; t -= 0.3) warm.push(t);
+    // (then a few frames of the beginning, while the GPU ends what the warm-up asked)
+    if (warm.length) for (let i = 0; i < 45; i++) warm.unshift(S.t);
     const warmCount = warm.length;
     if (!warm.length) S.cover.hide();
     const frame = () => {
         if (warm.length) {
             S.render(warm.pop());
             slate(1 - warm.length / warmCount);
-            if (!warm.length) { S.cover.hide(); S.origin = Date.now() - S.t * 1000; S.dirty = true; statT = Date.now(); }
+            if (!warm.length) { S.cover.hide(); S.origin = S.now() - S.t * 1000; S.dirty = true; statT = S.now(); S.emit("seek", S.t); if (S.playing) S.emit("play", S.t); }
             return requestAnimationFrame(frame);
         }
-        const now = Date.now();
+        const now = S.now();
         if (S.playing) {
             S.t = (now - S.origin) / 1000;
             if (S.t >= S.duration) {
-                if (S.loop) { S.origin = now; S.t = 0; } else { S.t = S.duration - 0.001; S.playing = false; T.target = 1; T.last = now; }
+                if (S.loop) { S.origin = now; S.t = 0; S.cueAt = 0; S.emit("seek", 0); }
+                else { S.t = S.duration - 0.001; S.playing = false; T.target = 1; T.last = now; S.emit("pause", S.t); }
             }
+            // The cues the time went over since the last frame
+            if (S.listeners.cue) for (const q of S.cues) { if (q.t > S.t) break; if (q.t > S.cueAt) S.emit("cue", q); }
+            S.cueAt = S.t;
         }
+        S.emit("frame", S.t, S.t - lastT, S.playing);
+        lastT = S.t;
         if (window.innerWidth != S.vw || window.innerHeight != S.vh) { S.fit(); S.dirty = true; }
         if (S.playing || S.dirty) {
             S.dirty = false;
@@ -218,10 +247,25 @@ Reel.setup = function() {
 
         if (S.stats) {
             frames++;
-            if (prev) worst = Math.max(worst, now - prev);
+            const dt = prev ? now - prev : 0;
+            worst = Math.max(worst, dt);
             prev = now;
+            // A late frame, with what the engine measured for the frames since the last one that was looked at
+            if (dt > 12 && S.playing) {
+                let what = "";
+                if (document.getFrameRecords) {
+                    const rs = document.getFrameRecords(lastRecord);
+                    let top = null, cost = (r) => r.js + r.layout + r.layerize + r.comp + r.draw + r.flush + r.events + r.gcMs;
+                    for (const r of rs) { if (!top || cost(r) > cost(top)) top = r; lastRecord = r.frame; }
+                    if (top) what = "  engine: js " + top.js.toFixed(1) + " draw " + top.draw.toFixed(1) + " flush " + top.flush.toFixed(1) + " gc " + top.gcMs.toFixed(1) + " (of " + rs.length + " frames)";
+                }
+                S.log("hitch t " + S.t.toFixed(2) + "  " + dt.toFixed(1) + " ms" + what);
+            } else if (document.getFrameRecords && frames % 60 == 0) {
+                const rs = document.getFrameRecords(lastRecord);
+                if (rs.length) lastRecord = rs[rs.length - 1].frame;
+            }
             if (now - statT >= 2000) {
-                S.log("t " + S.t.toFixed(1) + "  " + (frames * 1000 / (now - statT)).toFixed(0) + " fps  worst " + worst + " ms  js " +
+                S.log("t " + S.t.toFixed(1) + "  " + (frames * 1000 / (now - statT)).toFixed(0) + " fps  worst " + worst.toFixed(1) + " ms  js " +
                     (S.jsMs / Math.max(1, S.jsFrames)).toFixed(2) + " ms");
                 frames = 0; statT = now; worst = 0; S.jsMs = 0; S.jsFrames = 0;
             }
@@ -234,23 +278,24 @@ Reel.setup = function() {
 
     S.jsMs = 0; S.jsFrames = 0;
     S.render = (t) => {
-        const t0 = S.stats ? Date.now() : 0;
+        const t0 = S.stats ? S.now() : 0;
         const c = S.ctx;
         let gl = false;
         for (const s of S.scenes) if (t >= s.start - s.pre && t < s.end + s.post && s.gl) gl = true;
         c.clearRect(0, 0, S.vw, S.vh);
         if (!gl) { c.fillStyle = S.ink; c.fillRect(0, 0, S.vw, S.vh); }
-        if (S.sky) S.sky.frame(t, gl);
+        const sh = S.shake(t);
+        if (S.sky) S.sky.frame(t, gl, sh);
         c.save();
-        c.translate(S.ox, S.oy);
+        c.translate(S.ox + sh.x * S.k, S.oy + sh.y * S.k);
         c.scale(S.k, S.k);
-        let glow = 0.55;
+        let glow = 0.55, streak = 0.5;
         for (const s of S.scenes) {
             if (t < s.start - s.pre || t >= s.end + s.post) continue;
             c.save();
             const r = s.draw(c, t - s.start, t);
             c.restore();
-            if (t >= s.start && t < s.end && r && r.glow !== undefined) glow = r.glow;
+            if (t >= s.start && t < s.end && r && r.glow !== undefined) { glow = r.glow; if (r.streak !== undefined) streak = r.streak; }
         }
         c.restore();
         // What the stage doesn't cover in a window of another shape
@@ -262,8 +307,10 @@ Reel.setup = function() {
         if (S.post) {
             S.postProgram.uniform1f(S.uTime, t);
             S.postProgram.uniform1f(S.uGlow, glow);
+            S.postProgram.uniform1f(S.uKick, sh.k);
+            S.postProgram.uniform1f(S.uStreak, streak);
         }
-        if (S.stats) { S.jsMs += Date.now() - t0; S.jsFrames++; }
+        if (S.stats) { S.jsMs += S.now() - t0; S.jsFrames++; }
     };
     if (S.showHud) { T.target = 1; T.show = 1; }
     S.dirty = true;

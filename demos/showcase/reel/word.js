@@ -21,7 +21,7 @@ Reel.word = (() => {
         p.lineTo(X(lx + 2 * r), Y(0));
         return p;
     };
-    const add = (strokes, w, dot) => { letters.push({ strokes, dot: dot === undefined ? null : [X(dot), Y(-H - 62)] }); x += w + GAP; };
+    const add = (strokes, w, dot) => { letters.push({ strokes, lens: strokes.map((s) => s.getLength()), dot: dot === undefined ? null : [X(dot), Y(-H - 62)] }); x += w + GAP; };
 
     add([stem(x, -H, 0), arch(x, R)], 2 * R);                                   // n
     add([stem(x, -H, 0)], 0, x);                                                // i
@@ -57,10 +57,11 @@ Reel.word = (() => {
             }
             return [ox, oy];
         },
-        /* Draws the name: each letter starts 0.16 after the one before and takes 0.42 of the progress */
-        draw(c, progress, color, alpha) {
+        /* Draws the name: each letter starts 0.116 after the one before and takes 0.42 of the progress.
+           `heads` receives where the line is being drawn right now: [x, y, letter]. The color can be a gradient */
+        draw(c, progress, color, alpha, heads) {
             c.lineWidth = WIDTH; c.lineCap = "round"; c.lineJoin = "round";
-            c.strokeStyle = Reel.fn.rgba(color, alpha);
+            c.strokeStyle = typeof color == "string" ? Reel.fn.rgba(color, alpha) : color;
             letters.forEach((l, i) => {
                 const u = Reel.fn.sat((progress * (0.42 + 5 * 0.116) - i * 0.116) / 0.42);
                 if (u <= 0) return;
@@ -69,6 +70,7 @@ Reel.word = (() => {
                     const v = Reel.fn.E.inOutCubic(Reel.fn.sat(u * n - j * 0.75));
                     if (v <= 0) return;
                     c.stroke(v >= 1 ? s : s.trimmed(0, v));
+                    if (heads && v < 1) { const p = s.getPointAtLength(l.lens[j] * v); heads.push([p.x, p.y, i]); }
                 });
             });
         }

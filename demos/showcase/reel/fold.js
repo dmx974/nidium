@@ -120,6 +120,28 @@
 
     Reel.scene({
         num: "III", name: "FOLD", dur: 14, post: 2.6,
+        mood: "Paper, then open air. The folds are dry, close and tactile (0 to 5.5); then the world opens: a wide, calm sea at sunrise, wonder, a slow swell, gulls. Warm and hopeful",
+        cues: [
+            [0.5, "text", { dur: 0.6, intensity: 0.3, note: "Fold it," }],
+            [0.7, "fold", { dur: 1.0, intensity: 0.7, note: "the sheet folds in two, top onto bottom; it lands at 1.7" }],
+            [1.7, "crease", { intensity: 0.5 }],
+            [2.0, "fold", { dur: 0.9, intensity: 0.5, x: 0.44, note: "left corner down" }], [2.9, "crease", { intensity: 0.4, x: 0.44 }],
+            [2.2, "fold", { dur: 0.9, intensity: 0.5, x: 0.56, note: "right corner down" }], [3.1, "crease", { intensity: 0.4, x: 0.56 }],
+            [3.3, "fold", { dur: 0.9, intensity: 0.6, note: "the brim comes up" }], [4.2, "crease", { intensity: 0.5 }],
+            [4.5, "pop", { dur: 1.0, intensity: 0.9, note: "the hat is pulled open and springs into a boat" }],
+            [5.3, "swell", { dur: 1.6, intensity: 0.8, note: "the sea rises from under the stage, five lines; the boat shrinks into the scene" }],
+            [5.3, "bed", { dur: 11.3, intensity: 0.5, note: "sea ambience until the scene has left the stage (2.6 s into the next chapter)" }],
+            [5.6, "text", { dur: 0.9, intensity: 0.3, note: "and it holds the wind." }],
+            [6.0, "rise", { dur: 3.5, intensity: 0.6, x: 0.75, note: "the sun comes up behind the horizon" }],
+            [6.6, "pop", { dur: 0.8, intensity: 0.4, x: 0.39, note: "an island stands up, like a page of a pop-up book" }],
+            [7.0, "pop", { dur: 0.8, intensity: 0.5, x: 0.85, note: "another island" }],
+            [7.2, "gulls", { dur: 6, intensity: 0.3, x: 0.9, note: "four gulls cross from the right" }],
+            [8.6, "pop", { dur: 0.8, intensity: 0.3, x: 0.9 }], [9.6, "pop", { dur: 0.8, intensity: 0.4, x: 0.95 }],
+            [9.0, "text", { dur: 1.1, intensity: 0.3, note: "The sea is only more lines." }],
+            [11.2, "approach", { dur: 1.8, intensity: 0.5, x: 0.6, note: "a shore comes from the right" }],
+            [13.0, "land", { intensity: 0.6, x: 0.57, note: "the hull touches the beach" }],
+            [13.2, "morph", { dur: 0.8, intensity: 0.6, x: 0.57, note: "the boat closes up into a standing line" }]
+        ],
         draw(c, t) {
             // After its end the scene is still there, leaving to the left as the walker sets off
             const cam = t > 14 && Reel.walkCam ? Reel.walkCam(t - 14) : 0;

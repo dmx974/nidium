@@ -13,14 +13,42 @@ const Reel = {
     log: (m) => console.log("[reel] " + m)
 };
 
-/* A scene draws itself from its local time. `pre` and `post` let it overlap its neighbours (match cuts) */
+/* A scene draws itself from its local time. `pre` and `post` let it overlap its neighbours (match cuts).
+   Its cues are the moments something happens, for whoever follows the piece (the score): [time in the scene,
+   type, { dur, intensity (0..1), x (0 left .. 1 right), note }]. They are listed in Reel.cues with the time
+   of the piece, and Reel.timeline gives them by chapter. */
+Reel.cues = [];
+Reel.timeline = [];
 Reel.scene = function(def) {
     def.start = Reel.duration;
     def.end = def.start + def.dur;
     def.pre = def.pre || 0; def.post = def.post || 0;
     Reel.duration = def.end;
     Reel.scenes.push(def);
+    const cues = (def.cues || []).map(([t, type, o]) => Object.assign({ t: +(def.start + t).toFixed(3), type, chapter: def.num, dur: 0, intensity: 0.5, x: 0.5 }, o || {}));
+    cues.sort((a, b) => a.t - b.t);
+    cues.unshift({ t: def.start, type: "chapter", chapter: def.num, dur: def.dur, intensity: 1, x: 0.5, note: def.name });
+    Reel.cues.push(...cues);
+    Reel.timeline.push({ num: def.num, name: def.name, t: def.start, dur: def.dur, mood: def.mood || "", cues });
+    for (const [t, amp] of def.kicks || []) Reel.kicks.push([def.start + t, amp]);
 };
+/* The blows of the piece (a scene lists its own: kicks: [[time, strength]]): each one shakes the camera for a
+   second, a damped swing that only depends on the time since the blow, and opens the lens (k, for the shader) */
+Reel.kicks = [];
+Reel.shake = (t) => {
+    let x = 0, y = 0, k = 0;
+    for (const [t0, a] of Reel.kicks) {
+        const d = t - t0;
+        if (d < 0 || d > 1.4) continue;
+        const e = Math.exp(-7 * d) * a;
+        x += e * Math.sin(d * 61 + t0 * 3); y += e * Math.cos(d * 47 + t0 * 7); k += Math.exp(-4.5 * d) * a;
+    }
+    return { x: x * 13, y: y * 9, k };
+};
+Reel.listeners = {};
+Reel.on = (type, fn) => { (Reel.listeners[type] = Reel.listeners[type] || []).push(fn); };
+Reel.emit = (type, a, b, c) => { const l = Reel.listeners[type]; if (l) for (const fn of l) fn(a, b, c); };
+Object.defineProperty(Reel, "time", { get: () => Reel.t || 0 });
 
 Reel.fn = (() => {
     const clamp = (x, a, b) => x < a ? a : x > b ? b : x;

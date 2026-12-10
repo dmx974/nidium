@@ -13,6 +13,23 @@
 
     Reel.scene({
         num: "I", name: "POINT", dur: 9,
+        kicks: [[6.2, 0.7]],
+        mood: "Near silence. One small presence in a large dark room: intimate, curious, a held breath until the line is let go at 6.2",
+        cues: [
+            [0.7, "appear", { dur: 0.8, intensity: 0.4, note: "the point is born, with a small overshoot" }],
+            [1.5, "text", { dur: 0.8, intensity: 0.3, note: "This is a point." }],
+            [2.05, "blink", { intensity: 0.2 }], [2.42, "blink", { intensity: 0.2 }],
+            [3.0, "move", { dur: 0.4, intensity: 0.25, x: 0.47, note: "a glance to the left" }],
+            [3.85, "move", { dur: 0.55, intensity: 0.3, x: 0.54, note: "a glance to the right" }],
+            [4.8, "move", { dur: 0.5, intensity: 0.2, note: "back to the middle" }],
+            [4.9, "text", { dur: 0.6, intensity: 0.3, note: "Give it time," }],
+            [4.9, "ticks", { dur: 1.05, intensity: 0.5, count: 48, note: "48 ticks of a clock set one after the other around the point, every 4th stronger" }],
+            [5.3, "tension", { dur: 0.9, intensity: 0.7, note: "the point gathers itself" }],
+            [5.95, "swallow", { dur: 0.25, intensity: 0.6, note: "the ticks fall into the point" }],
+            [6.2, "release", { dur: 0.5, intensity: 1, note: "the point lets go: a line shoots out to both sides (the first big moment)" }],
+            [6.3, "ring", { dur: 2.2, intensity: 0.8, freq: 2.6, decay: 2.4, note: "the line rings like a plucked string: 2.6 swings a second, amplitude e^(-2.4 t)" }],
+            [7.0, "text", { dur: 0.9, intensity: 0.3, note: "and it draws a line." }]
+        ],
         draw(c, t) {
             mark(c, "I", "POINT", t, 9);
             caption(c, "This is a point.", t, 1.5, 4.5);

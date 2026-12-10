@@ -20,6 +20,10 @@
     Reel.noPost = flag("no-post");
     Reel.showHud = flag("hud");
     Reel.noWarm = flag("no-warmup");
+    // --quit: leaves at the end of the piece (measures: the log is only complete when the process ends by itself)
+    if (flag("quit")) Reel.on("pause", (t) => { if (t > Reel.duration - 0.1) setTimeout(() => window.quit(), 300); });
+    // --quit: leaves at the end of the piece (measures: the log is only complete when the process ends by itself)
+    if (flag("quit")) Reel.on("pause", (t) => { if (t > Reel.duration - 0.1) setTimeout(() => window.quit(), 300); });
 
     /* The faces of the piece are files of Windows; elsewhere the families of the system stand in */
     const face = (key, file, name) => {
