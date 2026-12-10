@@ -1,0 +1,245 @@
+<application>
+    <meta>
+        <title>Darkroom</title>
+        <viewport>1280x820</viewport>
+        <resizable>true</resizable>
+    </meta>
+    <assets>
+        <script src="photos.js"></script>
+        <script src="editor.js"></script>
+    </assets>
+    <nss>
+        page: { flexDirection: "column", backgroundColor: "#09090b" },
+        top: { height: 56, flexShrink: 0, flexDirection: "row", alignItems: "center", paddingLeft: 20, paddingRight: 20, columnGap: 10 },
+        grow: { flexGrow: 1 },
+        w140: { width: 140 },
+        body: { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "row" },
+        film: { width: 168, flexShrink: 0, flexDirection: "column", alignItems: "center", paddingTop: 16, rowGap: 6, backgroundColor: "#0e0e11" },
+        stage: { flexGrow: 1, flexShrink: 1, flexBasis: 0, justifyContent: "center", alignItems: "center", backgroundColor: "#050507" },
+        panel: { width: 340, flexShrink: 0, flexDirection: "column", backgroundColor: "#0e0e11" },
+        scroller: { flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        pcol: { flexDirection: "column", paddingLeft: 20, paddingRight: 20, paddingTop: 16, paddingBottom: 24, rowGap: 12 },
+        grid: { flexDirection: "row", flexWrap: "wrap", rowGap: 10, columnGap: 12 }
+    </nss>
+    <layout>
+        <view class="page">
+            <section class="top">
+                <ui-icon name="ion-ios-camera" size="24" color="primary"></ui-icon>
+                <ui-text variant="h3" class="w140">Darkroom</ui-text>
+                <section class="grow"></section>
+                <ui-button id="undo" variant="outline" icon="ion-ios-undo">Undo</ui-button>
+                <ui-button id="reset" variant="outline" icon="ion-refresh">Reset</ui-button>
+                <ui-button id="rotate" variant="outline" icon="ion-loop">Rotate</ui-button>
+                <ui-button id="compare" variant="outline" icon="ion-contrast">Compare</ui-button>
+                <ui-button id="zoom" variant="ghost">100%</ui-button>
+            </section>
+            <ui-separator></ui-separator>
+            <section class="body">
+                <section id="film" class="film"></section>
+                <section id="stage" class="stage"></section>
+                <section class="panel">
+                    <ui-scroll-area class="scroller">
+                        <section id="pcol" class="pcol"></section>
+                    </ui-scroll-area>
+                </section>
+            </section>
+        </view>
+    </layout>
+    <script>
+        window.on("ready", () => {
+            const $ = (id) => document.getElementById(id);
+            const W = PHOTO_W, H = PHOTO_H;
+
+            /* The photos, drawn once */
+            const sources = PHOTOS.map((ph) => {
+                const c = new Canvas(W, H);
+                ph.draw(c.getContext("2d"), W, H);
+                return c;
+            });
+
+            /* The big canvas, with the edit shader */
+            const main = new Canvas(W, H);
+            const mctx = main.getContext("2d");
+            const edit = attachEdit(mctx);
+            $("stage").add(main);
+
+            const view = { zoom: 1, ox: 0.5, oy: 0.5, rot: 0 };
+            let current = 0, params = Object.assign({}, NEUTRAL), split = 0, history = [];
+            const sliders = {};
+
+            function apply() {
+                edit.set(params, split, view);
+                                scheduleHistogram();
+            }
+
+            /* The histogram of the edited image: a downscaled copy edited on the CPU with the same maths */
+            const histCanvas = new Canvas(300, 96);
+            const hctx = histCanvas.getContext("2d");
+            const small = new Canvas(96, 64);
+            const sctx = small.getContext("2d");
+            let base = null, histTimer = 0;
+            function loadBase() {
+                sctx.drawImage(sources[current], 0, 0, 96, 64);
+                base = sctx.getImageData(0, 0, 96, 64).data;
+            }
+            function scheduleHistogram() {
+                if (histTimer) return;
+                histTimer = setTimeout(() => { histTimer = 0; drawHistogram(); }, 90);
+            }
+            function drawHistogram() {
+                if (!base) return;
+                const bins = [new Float32Array(64), new Float32Array(64), new Float32Array(64)];
+                for (let i = 0; i < base.length; i += 4) {
+                    const px = editPixel(base[i] / 255, base[i + 1] / 255, base[i + 2] / 255, params);
+                    for (let k = 0; k < 3; k++) bins[k][Math.min(63, Math.max(0, Math.floor(px[k] * 64)))]++;
+                }
+                let max = 1;
+                for (const b of bins) for (let i = 1; i < 63; i++) max = Math.max(max, b[i]);
+                hctx.clearRect(0, 0, 300, 96);
+                hctx.fillStyle = "#16161a";
+                hctx.fillRect(0, 0, 300, 96, 10);
+                const cols = ["rgba(255,80,80,0.55)", "rgba(80,230,120,0.55)", "rgba(90,150,255,0.55)"];
+                bins.forEach((b, k) => {
+                    hctx.beginPath();
+                    hctx.moveTo(6, 90);
+                    for (let i = 0; i < 64; i++) hctx.lineTo(6 + (i / 63) * 288, 90 - Math.min(1, b[i] / max) * 78);
+                    hctx.lineTo(294, 90);
+                    hctx.closePath();
+                    hctx.fillStyle = cols[k];
+                    hctx.fill();
+                });
+            }
+
+            /* Photos filmstrip */
+            const thumbs = PHOTOS.map((ph, i) => {
+                const c = new Canvas(132, 88);
+                c.on("mousedown", () => select(i));
+                $("film").add(c);
+                const label = UI.create("text", { variant: "small" }, ph.name);
+                label.style.width = 132;
+                $("film").add(label);
+                return c;
+            });
+            function drawThumbs() {
+                thumbs.forEach((c, i) => {
+                    const g = c.getContext("2d");
+                    g.drawImage(sources[i], 0, 0, 132, 88);
+                    g.lineWidth = 3;
+                    g.strokeStyle = i == current ? "#7c3aed" : "rgba(255,255,255,0.12)";
+                    g.strokeRect(1.5, 1.5, 129, 85, 6);
+                });
+            }
+
+            /* Presets: each thumbnail is a small canvas with the same shader */
+            const pcol = $("pcol");
+            pcol.add(histCanvas);
+            pcol.add(UI.create("text", { variant: "small" }, "Presets"));
+            const presetGrid = UI.create("stack", { direction: "row", gap: 10, wrap: true, align: "start" });
+            presetGrid.style.width = 300;
+            const presetCanvases = PRESETS.map((pr) => {
+                const cell = UI.create("stack", { direction: "column", gap: 4, align: "start" });
+                cell.style.width = 92;
+                const c = new Canvas(92, 61);
+                const e = attachEdit(c.getContext("2d"));
+                c.on("mousedown", () => { pushHistory(); params = Object.assign({}, NEUTRAL, pr.p); syncSliders(); apply(); });
+                const l = UI.create("text", { variant: "small" }, pr.name);
+                l.style.width = 92;
+                cell.add(c);
+                cell.add(l);
+                presetGrid.add(cell);
+                return { c, e, pr };
+            });
+            presetGrid.style.height = Math.ceil(PRESETS.length / 3) * 92;
+            pcol.add(presetGrid);
+            function drawPresets() {
+                for (const { c, e, pr } of presetCanvases) {
+                    c.getContext("2d").drawImage(sources[current], 0, 0, 92, 61);
+                    e.set(Object.assign({}, NEUTRAL, pr.p), 0);
+                }
+            }
+
+            /* The sliders, in accordion sections */
+            const acc = UI.create("accordion", { multiple: true });
+            for (const grp of PARAMS) {
+                const item = UI.create("accordion-item", { label: grp.group, open: true, contentHeight: grp.items.length * 40 + 8 });
+                for (const [key, label, min, max] of grp.items) {
+                    const row = UI.create("stack", { direction: "row", gap: 8, align: "center" });
+                    const t = UI.create("text", { variant: "small" }, label);
+                    t.style.width = 78;
+                    const s = UI.create("slider", { min, max, step: 0.01, value: 0, trackWidth: 134 });
+                    const v = UI.create("text", { variant: "small" }, "0.00");
+                    v.style.width = 40;
+                    s.on("input", (e) => { params[key] = e.value; v.content = e.value.toFixed(2); apply(); });
+                    s.on("commit", () => pushHistory(true));
+                    row.add(t); row.add(s); row.add(v);
+                    item.add(row);
+                    sliders[key] = { s, v };
+                }
+                acc.add(item);
+            }
+            pcol.add(acc);
+            function syncSliders() {
+                for (const k in sliders) { sliders[k].s.value = params[k]; sliders[k].v.content = params[k].toFixed(2); }
+            }
+
+            /* Undo: a snapshot before each change (a slider drag counts for one) */
+            let last = JSON.stringify(params);
+            function pushHistory(afterDrag) {
+                if (afterDrag) { return; }
+                history.push(JSON.stringify(params));
+                if (history.length > 50) history.shift();
+            }
+            // A drag starts from the value before it: remember it when the pointer goes down on a slider
+            for (const k in sliders) {
+                sliders[k].s.on("mousedown", () => { history.push(JSON.stringify(params)); });
+            }
+            $("undo").on("click", () => {
+                if (!history.length) return;
+                params = JSON.parse(history.pop());
+                syncSliders(); apply();
+            });
+            $("reset").on("click", () => { pushHistory(); params = Object.assign({}, NEUTRAL); syncSliders(); apply(); });
+
+            /* Before / after: drag the divider */
+            $("compare").on("click", () => { split = split > 0 ? 0 : 0.5; apply(); });
+            const drag = (e) => { if (split > 0 && e.layerX !== undefined) { split = Math.min(0.98, Math.max(0.02, e.layerX / W)); apply(); } };
+            let down = false;
+            main.on("mousedown", (e) => { down = true; drag(e); });
+            main.on("mousemove", (e) => { if (down) drag(e); });
+            main.on("mouseup", () => { down = false; });
+            main.on("mouseleave", () => { down = false; });
+
+            /* Zoom (ctrl + wheel, around the pointer) and rotation (native transforms of the canvas) */
+            let ctrl = false, zoom = 1;
+            window.on("keydown", (e) => { ctrl = !!e.ctrlKey; });
+            window.on("keyup", (e) => { ctrl = !!e.ctrlKey; });
+            main.scrollableY = true;
+            function setZoom(z, px, py) {
+                zoom = Math.min(6, Math.max(1, z));
+                if (px !== undefined) { view.ox = px; view.oy = py; }
+                view.zoom = zoom;
+                $("zoom").label = Math.round(zoom * 100) + "%";
+                apply();
+            }
+            window.setZoom = setZoom;
+            main.on("scroll", (e) => {
+                if (!ctrl) return;
+                const d = main.getDimensions();
+                setZoom(zoom * (e.relY > 0 ? 0.9 : 1.1), Math.min(1, Math.max(0, (e.x - d.aleft) / W)), Math.min(1, Math.max(0, (e.y - d.atop) / H)));
+            });
+            $("zoom").on("click", () => setZoom(1, 0.5, 0.5));
+            $("rotate").on("click", () => { view.rot = (view.rot + 90) % 360; apply(); });
+
+            function select(i) {
+                current = i;
+                mctx.drawImage(sources[i], 0, 0);
+                loadBase();
+                drawThumbs();
+                drawPresets();
+                apply();
+            }
+            window.darkroom = { select, params: () => params, setParam: (k, v) => { params[k] = v; syncSliders(); apply(); }, setSplit: (s) => { split = s; apply(); } };
+            select(0);
+        });
+    </script>
+</application>

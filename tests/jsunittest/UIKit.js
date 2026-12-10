@@ -1478,8 +1478,6 @@ Tests.registerAsync("UIKit slider translated 100 px : a click on its moved middl
     });
 }, 4000);
 
-})();
-
 Tests.registerAsync("UIKit windowRect counts the scroll of the parents", function(next) {
     var box = new Canvas(100, 100);
     box.position = "absolute";
@@ -1508,3 +1506,72 @@ Tests.registerAsync("UIKit windowRect counts the scroll of the parents", functio
         }, 100);
     }, 100);
 }, 2000);
+
+// Text rewrap on resize, and a text in a card shown after being hidden
+
+Tests.registerAsync("UIKit text rewraps when its parent gets wider", function(next) {
+    overlayRoot(function(container) {
+        var id = name("wrap"), sid = name("sec");
+        var long = new Array(40).join("lorem ipsum ");
+        NML.CreateTree(`<section id="${sid}" style="{width: 300}"><span id="${id}">${long}</span></section>`,
+                       container, document.canvas.shadowRoot);
+        setTimeout(function() {
+            var finish = function() {
+                container.removeFromParent();
+                next();
+            };
+            try {
+                var span = find(container, id), section = find(container, sid);
+                var text = span.getChildren()[0];
+                Assert(text && text.nodeValue, "the span has its text node");
+                var before = text._textData.lines.length;
+                Assert(before > 1, "wrapped on 300 px : " + before + " lines");
+                section.style.width = 600;
+                setTimeout(function() {
+                    try {
+                        var after = text._textData.lines.length;
+                        Assert(after < before, "fewer lines on 600 px : " + before + " -> " + after);
+                        Assert(after >= 1, "still some lines");
+                    } finally {
+                        finish();
+                    }
+                }, 250);
+            } catch (e) {
+                finish();
+                throw e;
+            }
+        }, 150);
+    });
+}, 4000);
+
+Tests.registerAsync("UIKit ui-text in a hidden card has a size once shown", function(next) {
+    overlayRoot(function(container) {
+        var id = name("card"), tid = name("txt");
+        NML.CreateTree(`<ui-card id="${id}" style="{display: 'none'}"><ui-text id="${tid}">Some text in a card</ui-text></ui-card>`,
+                       container, document.canvas.shadowRoot);
+        setTimeout(function() {
+            var finish = function() {
+                container.removeFromParent();
+                next();
+            };
+            try {
+                var card = find(container, id), txt = find(container, tid);
+                card.style.display = "flex";
+                setTimeout(function() {
+                    try {
+                        var d = txt.getDimensions();
+                        Assert(d.width > 0, "the text has a width once the card is shown : " + d.width);
+                        Assert(d.height > 0, "the text has a height once the card is shown : " + d.height);
+                    } finally {
+                        finish();
+                    }
+                }, 200);
+            } catch (e) {
+                finish();
+                throw e;
+            }
+        }, 150);
+    });
+}, 4000);
+
+})();

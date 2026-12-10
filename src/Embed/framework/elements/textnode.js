@@ -50,6 +50,18 @@
             super();
             this.nodeValue = textValue;
             this._textData = null;
+            /* The width the lines were broken for */
+            this._measuredWidth = -1;
+
+            /*
+                Another width (it was measured while hidden by display: none,
+                at 0, or its parent was resized) : the lines are broken again
+            */
+            this.on("resize", () => {
+                if (this.nodeValue && this.getDimensions(true).width != this._measuredWidth) {
+                    this.computeSelfSize();
+                }
+            });
         }
 
         cloneNode(deep = true, shadowRoot=this[s_ShadowRoot]) {
@@ -86,6 +98,7 @@
             let lineHeight  = this.style.lineHeight || 20;
 
             ctx.fontSize   = fontSize;
+            this._measuredWidth = width;
             this._textData = ctx.breakText(this.nodeValue, width);
             this.height    = lineHeight * this._textData.lines.length;
 

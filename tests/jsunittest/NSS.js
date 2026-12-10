@@ -353,4 +353,20 @@ Tests.registerAsync("NSS several classes", function(next) {
     });
 }, 2000);
 
+Tests.registerAsync("NSS text shown after display none is broken for its width", function(next) {
+    var id = name("box"), tid = name("text");
+    create(`<section id="${id}" style='display: "none", width: 300, lineHeight: 20'><span id="${tid}">Hello wide world</span></section>`, function(container) {
+        var box = find(container, id);
+        setTimeout(function() {
+            box.style.display = "flex";
+            setTimeout(function() {
+                var span = find(container, tid);
+                var text = span.getChildren()[0];
+                Assert.equal(text.getDimensions(true).height, 20, "one line once shown");
+                done(container, next);
+            }, 200);
+        }, 100);
+    });
+}, 2000);
+
 })();

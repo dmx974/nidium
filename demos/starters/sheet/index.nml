@@ -1,0 +1,106 @@
+<application>
+    <meta>
+        <title>Ledger</title>
+        <viewport>1300x820</viewport>
+        <resizable>true</resizable>
+    </meta>
+    <assets>
+        <script src="ledger.js"></script>
+    </assets>
+    <nss>
+        app: { flexDirection: "column", backgroundColor: "#09090b" },
+        toolbar: { flexDirection: "row", height: 52, alignItems: "center", paddingLeft: 14, paddingRight: 14, gap: 6, flexShrink: 0, backgroundColor: "#0c0c0e" },
+        brand: { color: "#fafafa", fontSize: 18, fontFamily: "Roboto Medium", height: 26, lineHeight: 26, width: 80, flexShrink: 0 },
+        sep: { width: 1, height: 24, backgroundColor: "#2e2e33", flexShrink: 0, marginLeft: 6, marginRight: 6 },
+        spacer: { flexGrow: 1, flexShrink: 1, flexBasis: 0, height: 10 },
+        fbar: { flexDirection: "row", height: 40, alignItems: "center", paddingLeft: 14, paddingRight: 14, gap: 10, flexShrink: 0, backgroundColor: "#0c0c0e" },
+        name: { color: "#fafafa", fontSize: 13, fontFamily: "Roboto Medium", height: 20, lineHeight: 20, width: 52, flexShrink: 0 },
+        fx: { color: "#71717a", fontSize: 13, height: 20, lineHeight: 20, width: 20, flexShrink: 0 },
+        status: { flexDirection: "row", height: 30, alignItems: "center", paddingLeft: 14, paddingRight: 14, flexShrink: 0, backgroundColor: "#0c0c0e" },
+        stat: { color: "#a1a1aa", fontSize: 12, height: 18, lineHeight: 18, width: 700 }
+    </nss>
+    <layout>
+        <view class="app">
+            <section class="toolbar">
+                <span class="brand">Ledger</span>
+                <ui-button id="undo" variant="ghost" size="icon" icon="ion-ios-undo"></ui-button>
+                <section class="sep"></section>
+                <ui-toggle id="bold" label="B"></ui-toggle>
+                <ui-button id="fgen" variant="ghost" size="sm">General</ui-button>
+                <ui-button id="fnum" variant="ghost" size="sm">1,234.00</ui-button>
+                <ui-button id="fcur" variant="ghost" size="sm">$</ui-button>
+                <ui-button id="fpct" variant="ghost" size="sm">%</ui-button>
+                <section class="sep"></section>
+                <ui-ledger-swatches id="fill"></ui-ledger-swatches>
+                <section class="spacer"></section>
+                <ui-button id="chart" variant="outline" size="sm" icon="ion-stats-bars">Chart</ui-button>
+            </section>
+            <section class="fbar">
+                <span id="name" class="name">A1</span>
+                <span class="fx">fx</span>
+                <ui-input id="bar" placeholder=""></ui-input>
+            </section>
+            <ui-ledger-grid id="grid"></ui-ledger-grid>
+            <section class="status">
+                <span id="stat" class="stat"></span>
+            </section>
+        </view>
+    </layout>
+    <script>
+        const byId = (id) => document.getElementById(id);
+        const L = window.Ledger, store = L.store, model = L.model;
+        const grid = byId("grid"), bar = byId("bar");
+        let editing = false, syncing = false;
+
+        bar.style.flexGrow = 1; bar.style.flexShrink = 1; bar.style.width = 100;
+
+        const syncBar = () => {
+            byId("name").textContent = store.active;
+            byId("stat").textContent = store.stats;
+            if (!editing) { syncing = true; bar.value = store.raw; syncing = false; }
+            const cell = model.get(grid.ar, grid.ac);
+            byId("bold").active = !!(cell && cell.bold);
+        };
+        grid.on("select", syncBar);
+        grid.on("edit", (e) => {
+            editing = e.text !== null;
+            if (editing) { syncing = true; bar.value = e.text; syncing = false; } else syncBar();
+        });
+        bar.on("submit", () => {
+            /* Enter in the formula bar sets the cell and gives the focus back to the grid */
+            grid.commit(bar.value, 1, 0);
+            UI.focus(grid);
+        });
+        bar.on("input", () => { if (syncing) return; if (!editing) { editing = true; grid.edit = { text: bar.value, caret: bar.value.length, typed: true, fromBar: true }; } else if (grid.edit && grid.edit.fromBar) { grid.edit.text = bar.value; grid.requestPaint(); } });
+
+        byId("undo").on("press", () => { grid.doUndo(); UI.focus(grid); });
+        byId("bold").on("input", (e) => { grid.toggleBold(); UI.focus(grid); });
+        for (const [id, f] of [["fgen", ""], ["fnum", "num"], ["fcur", "cur"], ["fpct", "pct"]]) {
+            byId(id).on("press", () => { grid.setFormat(f); UI.focus(grid); });
+        }
+        byId("fill").on("pick", (e) => { grid.setFill(e.color); UI.focus(grid); });
+
+        byId("chart").on("press", () => {
+            const g = grid.range();
+            const cols = Math.min(6, g[3] - g[1] + 1), rows = Math.min(40, g[2] - g[0] + 1);
+            const data = [], labels = [];
+            for (let r = 0; r < rows; r++) labels.push(String(g[0] + r + 1));
+            for (let c = 0; c < cols; c++) {
+                const values = [];
+                for (let r = 0; r < rows; r++) {
+                    const v = model.value(L.KEY(g[0] + r, g[1] + c));
+                    values.push(typeof v == "number" ? v : 0);
+                }
+                data.push({ name: L.colName(g[1] + c), values });
+            }
+            const Elements = require("Elements");
+            const body = new Elements.element({});
+            body.style.padding = 24;
+            const chart = new UI.Chart({ type: rows <= 12 && cols == 1 ? "bar" : "line", data, labels, chartHeight: 280 });
+            body.add(chart);
+            UI.sheet({ side: "right", title: "Chart " + L.addr(g[0], g[1]) + ":" + L.addr(g[2], g[3]), description: rows + " rows, " + cols + " series", size: 460, body });
+        });
+
+        setTimeout(() => { UI.focus(grid); syncBar(); }, 50);
+    </script>
+</application>

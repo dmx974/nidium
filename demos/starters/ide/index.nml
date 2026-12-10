@@ -1,0 +1,352 @@
+<application>
+    <meta>
+        <title>Forge</title>
+        <viewport>1280x800</viewport>
+        <resizable>true</resizable>
+    </meta>
+    <assets>
+        <script src="files.js"></script>
+        <script src="forge.js"></script>
+    </assets>
+    <nss>
+        app: { flexDirection: "column", backgroundColor: "#09090b" },
+        top: { flexDirection: "row", height: 46, alignItems: "center", paddingLeft: 16, paddingRight: 12, flexShrink: 0, backgroundColor: "#0c0c0e", borderColor: "#1f1f23" },
+        brand: { color: "#fafafa", fontSize: 16, fontFamily: "Roboto Medium", height: 22, lineHeight: 22, width: 64 },
+        project: { color: "#71717a", fontSize: 13, height: 18, lineHeight: 18, width: 120 },
+        spacer: { flexGrow: 1, flexShrink: 1, flexBasis: 0, height: 10 },
+        main: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minHeight: 0 },
+        side: { flexDirection: "column", backgroundColor: "#0c0c0e", minWidth: 0 },
+        shead: { color: "#71717a", fontSize: 11, height: 34, lineHeight: 34, paddingLeft: 18, width: 200, flexShrink: 0 },
+        col: { flexDirection: "column", minWidth: 0, minHeight: 0 },
+        host: { flexDirection: "column", flexGrow: 1, flexShrink: 1, flexBasis: 0, minHeight: 0, backgroundColor: "#0d0d10" },
+        welcome: { flexGrow: 1, alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 8 },
+        wtitle: { color: "#3f3f46", fontSize: 44, fontFamily: "Roboto Medium", height: 56, lineHeight: 56, width: 200, textAlign: "center" },
+        wtext: { color: "#71717a", fontSize: 13, height: 20, lineHeight: 20, width: 360, textAlign: "center" },
+        panel: { flexDirection: "column", backgroundColor: "#09090b", minHeight: 0 },
+        phead: { flexDirection: "row", height: 32, alignItems: "center", paddingLeft: 16, flexShrink: 0, gap: 18 },
+        ptab: { color: "#e4e4e7", fontSize: 11, height: 16, lineHeight: 16, width: 70 },
+        ptabMuted: { color: "#52525b", fontSize: 11, height: 16, lineHeight: 16, width: 70 }
+    </nss>
+    <layout>
+        <view class="app">
+            <section class="top">
+                <span class="brand">Forge</span>
+                <span class="project">orbit</span>
+                <section class="spacer"></section>
+                <ui-forge-search id="search"></ui-forge-search>
+                <section class="spacer"></section>
+                <ui-button id="runbtn" size="sm" icon="ion-play">Run</ui-button>
+            </section>
+            <ui-resizable id="split" ratio="0.19" min="0.12" class="main">
+                <section class="side">
+                    <span class="shead">EXPLORER</span>
+                    <ui-forge-tree id="tree"></ui-forge-tree>
+                </section>
+                <ui-resizable id="vsplit" direction="vertical" ratio="0.72" min="0.15">
+                    <section class="col">
+                        <ui-forge-tabs id="tabs"></ui-forge-tabs>
+                        <section id="host" class="host">
+                            <section id="welcome" class="welcome">
+                                <span class="wtitle">Forge</span>
+                                <span class="wtext">Ctrl+P to open a file, or pick one on the left</span>
+                            </section>
+                        </section>
+                    </section>
+                    <section class="panel">
+                        <section class="phead">
+                            <span class="ptab">TERMINAL</span>
+                            <span class="ptabMuted">OUTPUT</span>
+                        </section>
+                        <ui-forge-terminal id="term"></ui-forge-terminal>
+                    </section>
+                </ui-resizable>
+            </ui-resizable>
+            <ui-forge-status id="status"></ui-forge-status>
+        </view>
+    </layout>
+    <script>
+    {
+        const byId = (id) => document.getElementById(id);
+        const tree = byId("tree"), tabs = byId("tabs"), host = byId("host"), welcome = byId("welcome");
+        const term = byId("term"), status = byId("status");
+        const files = Object.assign({}, window.ForgeFiles);
+        const open = [];        /* [{ path, editor, dirty }] */
+        let active = null;
+
+        const doc = (path) => open.find((d) => d.path == path);
+        const current = () => doc(active);
+
+        /* {{{ Files and tabs */
+
+        function openFile(path) {
+            if (!(path in files)) {
+                return false;
+            }
+            let d = doc(path);
+            if (!d) {
+                const editor = UI.create("code-editor", { language: ForgeExt(path).language });
+                editor.style.flexGrow = 1;
+                editor.style.flexBasis = 0;
+                editor.style.minHeight = 0;
+                editor.style.display = "none";
+                editor.value = files[path];
+                d = { path, editor, dirty: false };
+                editor.on("input", () => {
+                    if (!d.dirty) {
+                        d.dirty = true;
+                        syncTabs();
+                    }
+                    updateStatus();
+                });
+                editor.on("cursor", updateStatus);
+                host.add(editor);
+                open.push(d);
+            }
+            activate(path);
+            return true;
+        }
+
+        function activate(path) {
+            active = path;
+            for (const d of open) {
+                d.editor.style.display = d.path == path ? "flex" : "none";
+            }
+            welcome.style.display = path ? "none" : "flex";
+            tree.setActive(path || "");
+            syncTabs();
+            updateStatus();
+            if (path) {
+                UI.focus(current().editor);
+            }
+        }
+
+        function closeFile(path) {
+            const i = open.findIndex((d) => d.path == path);
+            if (i < 0) return;
+            const [d] = open.splice(i, 1);
+            host.removeChild(d.editor);
+            if (active == path) {
+                const next = open[Math.min(i, open.length - 1)];
+                activate(next ? next.path : null);
+            } else {
+                syncTabs();
+            }
+        }
+
+        function save() {
+            const d = current();
+            if (!d) return;
+            files[d.path] = d.editor.value;
+            d.dirty = false;
+            syncTabs();
+            term.print("Saved " + d.path + " (" + d.editor.lineCount + " lines)", "muted");
+        }
+
+        function syncTabs() {
+            tabs.set(open.map((d) => ({ path: d.path, dirty: d.dirty })), active);
+        }
+
+        function updateStatus() {
+            const d = current();
+            const left = [{ text: "main", color: "#d4d4d8" }, { text: "0 problems" }];
+            if (!d) {
+                return status.set(left, [{ text: "Forge" }]);
+            }
+            const c = d.editor.cursor;
+            const sel = d.editor.hasSelection ? d.editor.selectedText.length : 0;
+            left.push({ text: d.path + (d.dirty ? "  (modified)" : ""), color: "#a1a1aa" });
+            status.set(left, [
+                { text: "Ln " + c.line + ", Col " + c.column + (sel ? "  (" + sel + " selected)" : ""), color: "#e4e4e7" },
+                { text: d.editor.lineCount + " lines" },
+                { text: "Spaces: 4" },
+                { text: "UTF-8" },
+                { text: ForgeExt(d.path).name, color: ForgeExt(d.path).color }
+            ]);
+        }
+
+        /* }}} */
+        /* {{{ Palette (Ctrl+P) */
+
+        let paletteOpen = null;
+        function palette() {
+            if (paletteOpen) {
+                return paletteOpen;
+            }
+            const items = Object.keys(files).sort().map((p) => {
+                const dir = p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "project";
+                return { label: p.split("/").pop(), group: dir, keywords: p, value: p };
+            });
+            paletteOpen = UI.command(items, {
+                placeholder: "Go to file",
+                emptyText: "No file matches",
+                onSelect: (item) => setTimeout(() => openFile(item.value), 0)
+            });
+            paletteOpen.result.then(() => { paletteOpen = null; });
+            return paletteOpen;
+        }
+
+        window.on("keydown", (e) => {
+            if (!e.ctrlKey) return;
+            switch (e.keyCode) {
+                case 80: return palette();                         /* P */
+                case 83: return save();                            /* S */
+                case 87: return active && closeFile(active);       /* W */
+                case 192: return UI.focus(term);                   /* ` */
+                case 9: {                                          /* Ctrl+Tab */
+                    if (open.length < 2) return;
+                    const i = open.findIndex((d) => d.path == active);
+                    return activate(open[(i + (e.shiftKey ? open.length - 1 : 1)) % open.length].path);
+                }
+            }
+        });
+
+        /* }}} */
+        /* {{{ Terminal : ls, cat, open, run, grep, wc, bench */
+
+        /* Runs a module of the project : imports and exports rewritten for new Function() */
+        function runModule(path, cache, out) {
+            if (cache[path]) return cache[path];
+            const exports = cache[path] = {};
+            const names = [];
+            const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+            const resolve = (from) => {
+                const parts = dir ? dir.split("/") : [];
+                for (const p of from.split("/")) {
+                    if (p == "..") parts.pop();
+                    else if (p != ".") parts.push(p);
+                }
+                return parts.join("/");
+            };
+            let code = files[path]
+                .replace(/^import\s*\{([^}]*)\}\s*from\s*"([^"]+)";?/gm, (m, list, from) =>
+                    "const {" + list + "} = __import(" + JSON.stringify(resolve(from)) + ");")
+                .replace(/^export\s+(function|class|const|let)\s+([A-Za-z_$][\w$]*)/gm, (m, kw, name) => {
+                    names.push(name);
+                    return kw + " " + name;
+                });
+            code += "\n" + names.map((n) => "__exports." + n + " = " + n + ";").join("\n");
+            const fn = new Function("__import", "__exports", "console", code);
+            fn((p) => {
+                if (!(p in files)) throw new Error("Cannot find module '" + p + "'");
+                return runModule(p, cache, out);
+            }, exports, out);
+            return exports;
+        }
+
+        function run(path) {
+            path = path || active;
+            if (!path || !(path in files)) {
+                return term.print("run: no such file: " + (path || "(none)"), "error");
+            }
+            const d = doc(path);
+            if (d && d.dirty) save();
+            if (!/\.js$/.test(path)) {
+                return term.print("run: only JavaScript files run", "error");
+            }
+            const fmt = (args) => args.map((a) => typeof a == "string" ? a : JSON.stringify(a)).join(" ");
+            const out = {
+                log: (...a) => term.print(fmt(a)),
+                info: (...a) => term.print(fmt(a), "info"),
+                warn: (...a) => term.print(fmt(a), "accent"),
+                error: (...a) => term.print(fmt(a), "error")
+            };
+            term.print("> node " + path, "muted");
+            const t0 = Date.now();
+            try {
+                runModule(path, {}, out);
+                term.print("Done in " + (Date.now() - t0) + " ms", "ok");
+            } catch (e) {
+                term.print(String(e), "error");
+            }
+        }
+
+        term.onCommand = (name, args) => {
+            const arg = args[0];
+            switch (name) {
+                case "help":
+                    term.print("Commands :", "accent");
+                    term.print("  ls [dir]        files of the project");
+                    term.print("  cat <file>      prints a file");
+                    term.print("  open <file>     opens a file in the editor");
+                    term.print("  run [file]      runs a JavaScript file (the current one by default)");
+                    term.print("  grep <text>     searches the project");
+                    term.print("  wc <file>       lines, words, characters");
+                    term.print("  bench [lines]   opens a generated file (10000 lines by default)");
+                    term.print("  clear, echo, history, date");
+                    term.print("Keys : Ctrl+P go to file, Ctrl+S save, Ctrl+W close, Ctrl+Tab next tab, Ctrl+` terminal", "muted");
+                    return;
+                case "ls": {
+                    const prefix = arg ? arg.replace(/\/$/, "") + "/" : "";
+                    const seen = new Set();
+                    for (const p of Object.keys(files).sort()) {
+                        if (!p.startsWith(prefix)) continue;
+                        const rest = p.slice(prefix.length);
+                        const name = rest.includes("/") ? rest.split("/")[0] + "/" : rest;
+                        if (!seen.has(name)) {
+                            seen.add(name);
+                            term.print("  " + name, name.endsWith("/") ? "info" : undefined);
+                        }
+                    }
+                    if (!seen.size) term.print("ls: " + arg + ": no such directory", "error");
+                    return;
+                }
+                case "cat":
+                    if (!(arg in files)) return term.print("cat: " + arg + ": no such file", "error");
+                    return term.print(files[arg].replace(/\n$/, ""));
+                case "open":
+                    if (!openFile(arg)) term.print("open: " + arg + ": no such file", "error");
+                    return;
+                case "run":
+                    return run(arg);
+                case "wc": {
+                    if (!(arg in files)) return term.print("wc: " + arg + ": no such file", "error");
+                    const s = files[arg];
+                    return term.print("  " + s.split("\n").length + " lines  " + (s.match(/\S+/g) || []).length + " words  " + s.length + " chars  " + arg);
+                }
+                case "grep": {
+                    const q = args.join(" ");
+                    if (!q) return term.print("grep: what ?", "error");
+                    let count = 0;
+                    for (const p of Object.keys(files).sort()) {
+                        if (p.startsWith("bench/")) continue;
+                        files[p].split("\n").forEach((line, i) => {
+                            if (line.includes(q) && count++ < 40) term.print(p + ":" + (i + 1) + ":  " + line.trim());
+                        });
+                    }
+                    return term.print(count + " match" + (count == 1 ? "" : "es"), "muted");
+                }
+                case "bench": {
+                    const n = parseInt(arg) || 10000;
+                    const path = "bench/generated-" + n + ".js";
+                    if (!(path in files)) {
+                        const t0 = Date.now();
+                        files[path] = ForgeGenerate(n);
+                        tree.setFiles(Object.keys(files));
+                        term.print("Generated " + path + " in " + (Date.now() - t0) + " ms", "muted");
+                    }
+                    openFile(path);
+                    return;
+                }
+            }
+            return false;
+        };
+
+        /* }}} */
+
+        tree.setFiles(Object.keys(files));
+        tree.on("open", (e) => openFile(e.path));
+        tabs.on("select", (e) => activate(e.path));
+        tabs.on("close", (e) => closeFile(e.path));
+        byId("search").on("press", () => palette());
+        byId("runbtn").on("press", () => { UI.focus(term); run(); });
+
+        term.print("Forge terminal. Type help for the commands.", "muted");
+        openFile("src/store.js");
+        openFile("src/main.js");
+
+        /* For the tests and the console */
+        window.Forge = { files, open, openFile, activate, closeFile, save, run, palette, term, tree, tabs, status,
+            editor: () => current() && current().editor };
+    }
+    </script>
+</application>

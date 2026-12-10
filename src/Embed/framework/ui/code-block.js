@@ -10,8 +10,8 @@
     language     : js, json, css, html, cpp, sh (the code is plain text for another one)
     code         : the source (the text of the element, or code="...")
     lineNumbers  : a gutter with the numbers of the lines
-    copyButton   : a "Copy" label on the top right while the mouse is over it (default true).
-                   nidium has no clipboard API yet : it only flashes "Copied".
+    copyButton   : a "Copy" label on the top right while the mouse is over it (default true) :
+                   a click puts the code in the clipboard (document.setPasteBuffer()) and flashes "Copied".
     The long lines scroll horizontally (the wheel, with Shift or a horizontal wheel).
     Events : copy { code }
 
@@ -264,6 +264,7 @@
             const w = this.getDimensions().width;
             if (e.layerX > w - 80 && e.layerY < 30) {
                 this._copied = Date.now();
+                document.setPasteBuffer && document.setPasteBuffer(this.source);
                 this.emit("copy", { code: this.source });
                 this.requestPaint();
                 setTimeout(() => this.requestPaint(), 1600);

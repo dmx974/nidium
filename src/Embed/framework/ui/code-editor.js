@@ -26,8 +26,9 @@
     Shift+Tab (indent, outdent the lines of a selection), Enter (keeps the
     indentation, one more after an opening bracket), brackets and quotes go by
     pairs, Backspace between a pair removes both, Ctrl+Backspace / Delete (word),
-    Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z), Ctrl+A, Ctrl+C / X / V (a clipboard of
-    the editor : nidium has no clipboard API yet), Ctrl+D (duplicate the line),
+    Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z), Ctrl+A, Ctrl+C / X / V (the clipboard of
+    the system : document.setPasteBuffer() / getPasteBuffer(), without a selection
+    the line), Ctrl+D (duplicate the line),
     Ctrl+F (find : Enter / Shift+Enter, F3 / Shift+F3, Escape), Ctrl+G (next match).
     Mouse : click, drag, Shift+click, double click (word), triple click (line),
     a click in the gutter selects the line, the wheel scrolls (Shift : sideways),
@@ -44,8 +45,21 @@
     const STATEFUL = { js: true, css: true, cpp: true };
     const now = () => (typeof performance != "undefined" && performance.now) ? performance.now() : Date.now();
 
-    /* Shared by the editors : nidium has no clipboard API */
+    /* The clipboard of the system (a variable when the document has none : the server) */
     let s_Clipboard = "";
+    function setClipboard(text) {
+        s_Clipboard = text;
+        if (typeof document != "undefined" && document.setPasteBuffer) {
+            document.setPasteBuffer(text);
+        }
+    }
+    function getClipboard() {
+        if (typeof document != "undefined" && document.getPasteBuffer) {
+            const text = document.getPasteBuffer();
+            return text == null ? "" : String(text);
+        }
+        return s_Clipboard;
+    }
     const s_Keys = { shift: false, ctrl: false };
 
     function palette() {
@@ -89,6 +103,8 @@
 
         get focusable() { return true; }
         get acceptsText() { return !this.readOnly; }
+        /* Tab indents (base.js doesn't move the focus) */
+        get wantsTab() { return !this.readOnly; }
         cursorStyle() { return "text"; }
 
         constructor(attributes) {
@@ -516,6 +532,9 @@
                     case 40: return this.findNext(1);
                     case 38: return this.findNext(-1);
                     case 27: return this.closeFind();
+                    case 9:
+                        f.focus = false;
+                        return this.requestPaint();
                     case 8:
                         f.query = ctrl ? f.query.replace(/\w*\W?$/, "") : f.query.slice(0, -1);
                         f.dirty = true;
@@ -582,7 +601,7 @@
                 case 65: return this.selectAll(); /* A */
                 case 67: return this.copy(); /* C */
                 case 88: return this.cut(); /* X */
-                case 86: return this.insert(s_Clipboard); /* V */
+                case 86: return this.paste(); /* V */
                 case 68: return this.duplicate(); /* D */
             }
         }
@@ -684,7 +703,14 @@
         }
 
         copy() {
-            s_Clipboard = this.hasSelection ? this.selectedText : this._lines[this._caret.line] + "\n";
+            setClipboard(this.hasSelection ? this.selectedText : this._lines[this._caret.line] + "\n");
+        }
+
+        paste() {
+            const text = getClipboard();
+            if (text) {
+                this.insert(text);
+            }
         }
 
         cut() {
@@ -976,7 +1002,9 @@
         /* The states of the lines up to |last| */
         _states(last) {
             for (let i = this._stValid - 1; i < last && i < this._lines.length - 1; i++) {
-                this._st[i + 1] = this._tokens(i).end;
+                const s = this._st[i] || 0, text = this._lines[i];
+                /* Only a comment or a template opens a state : most lines need no tokens */
+                this._st[i + 1] = s == 0 && text.indexOf("/*") < 0 && text.indexOf("`") < 0 ? 0 : this._tokens(i).end;
                 this._stValid = i + 2;
             }
         }
@@ -1221,22 +1249,4 @@
         if (e.keyCode == 16) s_Keys.shift = false;
         if (e.keyCode == 17) s_Keys.ctrl = false;
     });
-
-    /*
-        Tab moves the focus before the focused component gets the key (base.js) :
-        an editor keeps it to indent.
-    */
-    const focusNext = UI.focusNext;
-    UI.focusNext = function(direction = 1) {
-        const f = UI.focused();
-        if (f instanceof CodeEditor && !f.readOnly) {
-            if (f._find.open && f._find.focus) {
-                f._find.focus = false;
-                f.requestPaint();
-                return;
-            }
-            return f.tab(direction < 0);
-        }
-        return focusNext.apply(this, arguments);
-    };
 }
