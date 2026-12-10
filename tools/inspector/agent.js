@@ -27,7 +27,7 @@
     elementAt(x, y)         the deepest element under a point of the window
 */
 (function() {
-    const VERSION = 19;
+    const VERSION = 20;
     if (globalThis.__nidiumAgent && globalThis.__nidiumAgent.version === VERSION) {
         return "already";
     }
@@ -219,9 +219,14 @@
     /* }}} */
     /* {{{ Highlight : a canvas of its own over the application */
 
+    /* Kept when it's hidden : a new one would be a new surface each time */
     let overlay = null;
     function ensureOverlay() {
         if (overlay && overlay.getParent()) return overlay;
+        if (overlay) {
+            root.add(overlay);
+            return overlay;
+        }
         const w = Math.round(dims(root).w) || 1, h = Math.round(dims(root).h) || 1;
         overlay = new Canvas(w, h);
         overlay.__inspectorOwned = true;
@@ -239,7 +244,6 @@
     function redrawOverlay() {
         if (!heatOn && !hlId && !pickOn) {
             if (overlay && overlay.getParent()) overlay.removeFromParent();
-            overlay = null;
             return true;
         }
         const o = ensureOverlay();
@@ -985,6 +989,225 @@
     }
 
     /* }}} */
+    /* {{{ Memory : the canvases and their surfaces (document.getMemoryStats()), the textures of WebGL */
+
+    /*
+        The textures and renderbuffers of each WebGL context, with their size
+        and format : what the calls made since the agent was installed
+        allocated (texImage2D, texStorage2D, renderbufferStorage...). These
+        hooks stay while the inspector is linked : a texture created before
+        is found when it's bound and uploaded again, one never touched since
+        isn't seen (the view says so).
+    */
+    const SIZED = {
+        0x8229: ["R8", 1], 0x822B: ["RG8", 2], 0x8051: ["RGB8", 3], 0x8058: ["RGBA8", 4], 0x8C43: ["SRGB8_A8", 4],
+        0x822D: ["R16F", 2], 0x822F: ["RG16F", 4], 0x881B: ["RGB16F", 6], 0x881A: ["RGBA16F", 8],
+        0x822E: ["R32F", 4], 0x8230: ["RG32F", 8], 0x8815: ["RGB32F", 12], 0x8814: ["RGBA32F", 16],
+        0x8C3A: ["R11G11B10F", 4], 0x8059: ["RGB10_A2", 4], 0x8056: ["RGBA4", 2], 0x8057: ["RGB5_A1", 2], 0x8D62: ["RGB565", 2],
+        0x8232: ["R8UI", 1], 0x8234: ["R16UI", 2], 0x8236: ["R32UI", 4], 0x8235: ["R32I", 4], 0x8D7C: ["RGBA8UI", 4],
+        0x81A5: ["DEPTH16", 2], 0x81A6: ["DEPTH24", 4], 0x8CAC: ["DEPTH32F", 4], 0x88F0: ["DEPTH24_STENCIL8", 4],
+        0x8CAD: ["DEPTH32F_STENCIL8", 8], 0x8D48: ["STENCIL8", 1]
+    };
+    const UNSIZED = { 0x1908: ["RGBA", 4], 0x1907: ["RGB", 3], 0x1906: ["ALPHA", 1], 0x1909: ["LUMINANCE", 1], 0x190A: ["LUMINANCE_ALPHA", 2],
+                      0x1902: ["DEPTH", 1], 0x84F9: ["DEPTH_STENCIL", 1], 0x1903: ["RED", 1], 0x8227: ["RG", 2] };
+    const TYPES = { 0x1401: ["", 1], 0x1406: ["/F32", 4], 0x140B: ["/F16", 2], 0x8D61: ["/F16", 2], 0x1403: ["/U16", 2], 0x1405: ["/U32", 4],
+                    0x8363: ["/565", 0], 0x8033: ["/4444", 0], 0x8034: ["/5551", 0], 0x84FA: ["/24_8", 0] };
+    /* [name, bytes per pixel] */
+    function texFormat(ifmt, type) {
+        if (SIZED[ifmt]) return SIZED[ifmt];
+        const u = UNSIZED[ifmt], t = TYPES[type] || ["", 1];
+        if (!u) return ["0x" + Number(ifmt || 0).toString(16), 4];
+        return [u[0] + t[0], t[1] ? u[1] * t[1] : (type == 0x84FA ? 4 : 2)];
+    }
+    const TEX_TARGETS = { 0x0DE1: "2D", 0x8513: "CUBE", 0x806F: "3D", 0x8C1A: "2D ARRAY" };
+    const bindTarget = (t) => t >= 0x8515 && t <= 0x851A ? 0x8513 : t;
+    const memInfo = new WeakMap();
+    const texState = { list: [], restore: null };
+    function memStat(gl) {
+        let st = gl.__inspMem;
+        if (st) return st;
+        let canvas = null;
+        try { canvas = gl.canvas; } catch (e) {}
+        st = { ctx: new WeakRef(gl), canvas: canvas ? new WeakRef(canvas) : null, unit: 0, bound: new Map(), rb: null, items: new Map() };
+        Object.defineProperty(gl, "__inspMem", { value: st, configurable: true });
+        texState.list.push(st);
+        return st;
+    }
+    function memTrack(st, obj, kind, target) {
+        if (!obj || typeof obj != "object") return null;
+        let info = memInfo.get(obj);
+        if (!info) {
+            info = { kind, target: TEX_TARGETS[target] || (kind == "rb" ? "RENDERBUFFER" : "?"), w: 0, h: 0, d: 1, fmt: "", levels: new Map(), samples: 0, mips: false };
+            memInfo.set(obj, info);
+            st.items.set(info, new WeakRef(obj));
+        }
+        return info;
+    }
+    function memBound(gl, target) {
+        const st = memStat(gl);
+        const tex = st.bound.get(st.unit + ":" + bindTarget(target));
+        return tex ? memTrack(st, tex, "tex", bindTarget(target)) : null;
+    }
+    function memSet(info, key, w, h, d, ifmt, type) {
+        if (!info) return;
+        const [fmt, bpp] = texFormat(ifmt, type);
+        if (key == 0 || key.startsWith && key.startsWith("0:")) { info.w = w; info.h = h; info.d = d; info.fmt = fmt; }
+        info.levels.set(String(key), Math.max(0, w * h * d * bpp));
+    }
+    function texHooks(on) {
+        if (!on) {
+            if (texState.restore) { texState.restore(); texState.restore = null; }
+            return;
+        }
+        if (texState.restore) return;
+        const protos = [typeof WebGLRenderingContext == "function" ? WebGLRenderingContext.prototype : null, GL2()].filter(Boolean);
+        const saved = [];
+        const size = (src) => {
+            if (!src) return [0, 0];
+            const w = src.videoWidth || src.naturalWidth || src.width || 0, h = src.videoHeight || src.naturalHeight || src.height || 0;
+            return [w, h];
+        };
+        const face = (t) => t >= 0x8515 && t <= 0x851A ? ":" + (t - 0x8515) : "";
+        const HOOK = {
+            activeTexture(gl, a) { memStat(gl).unit = (a[0] || 0x84C0) - 0x84C0; },
+            bindTexture(gl, a) {
+                const st = memStat(gl);
+                st.bound.set(st.unit + ":" + a[0], a[1] || null);
+                if (a[1]) memTrack(st, a[1], "tex", a[0]);
+            },
+            deleteTexture(gl, a) { const info = a[0] && memInfo.get(a[0]); if (info) memStat(gl).items.delete(info); },
+            texImage2D(gl, a) {
+                const info = memBound(gl, a[0]), key = (a[1] || 0) + face(a[0]);
+                if (a.length >= 8) memSet(info, key, a[3] || 0, a[4] || 0, 1, a[2], a[7]);
+                else { const [w, h] = size(a[5]); memSet(info, key, w, h, 1, a[2], a[4]); }
+            },
+            texImage3D(gl, a) { memSet(memBound(gl, a[0]), String(a[1] || 0), a[3] || 0, a[4] || 0, a[5] || 1, a[2], a[8]); },
+            copyTexImage2D(gl, a) { memSet(memBound(gl, a[0]), (a[1] || 0) + face(a[0]), a[5] || 0, a[6] || 0, 1, a[2], 0x1401); },
+            compressedTexImage2D(gl, a) {
+                const info = memBound(gl, a[0]);
+                if (!info) return;
+                const data = a[6];
+                if ((a[1] || 0) == 0) { info.w = a[3] || 0; info.h = a[4] || 0; info.d = 1; info.fmt = "COMPRESSED"; }
+                info.levels.set((a[1] || 0) + face(a[0]), data && data.byteLength ? data.byteLength : 0);
+            },
+            texStorage2D(gl, a) {
+                const info = memBound(gl, a[0]);
+                if (!info) return;
+                const faces = bindTarget(a[0]) == 0x8513 ? 6 : 1;
+                for (let l = 0, w = a[3], h = a[4]; l < (a[1] || 1); l++, w = Math.max(1, w >> 1), h = Math.max(1, h >> 1)) {
+                    for (let f = 0; f < faces; f++) memSet(info, l + (faces > 1 ? ":" + f : ""), w, h, 1, a[2], 0);
+                }
+            },
+            texStorage3D(gl, a) {
+                const info = memBound(gl, a[0]);
+                if (!info) return;
+                const is3d = a[0] == 0x806F;
+                for (let l = 0, w = a[3], h = a[4], d = a[5]; l < (a[1] || 1); l++, w = Math.max(1, w >> 1), h = Math.max(1, h >> 1), d = is3d ? Math.max(1, d >> 1) : d) {
+                    memSet(info, String(l), w, h, d, a[2], 0);
+                }
+            },
+            generateMipmap(gl, a) { const info = memBound(gl, a[0]); if (info) info.mips = true; },
+            bindRenderbuffer(gl, a) {
+                const st = memStat(gl);
+                st.rb = a[1] || null;
+                if (a[1]) memTrack(st, a[1], "rb", a[0]);
+            },
+            deleteRenderbuffer(gl, a) { const info = a[0] && memInfo.get(a[0]); if (info) memStat(gl).items.delete(info); },
+            renderbufferStorage(gl, a) {
+                const st = memStat(gl), info = st.rb && memTrack(st, st.rb, "rb", a[0]);
+                memSet(info, "0", a[2] || 0, a[3] || 0, 1, a[1], 0x1401);
+                if (info) info.samples = 0;
+            },
+            renderbufferStorageMultisample(gl, a) {
+                const st = memStat(gl), info = st.rb && memTrack(st, st.rb, "rb", a[0]);
+                memSet(info, "0", a[3] || 0, a[4] || 0, Math.max(1, a[1] || 1), a[2], 0x1401);
+                if (info) { info.samples = a[1] || 0; info.d = 1; }
+            }
+        };
+        for (const proto of protos) {
+            for (const name of Object.keys(HOOK)) {
+                const fn = proto[name];
+                if (typeof fn != "function") continue;
+                const hook = HOOK[name];
+                saved.push([proto, name, fn]);
+                proto[name] = function() {
+                    try { hook(this, arguments); } catch (e) {}
+                    return fn.apply(this, arguments);
+                };
+            }
+        }
+        texState.restore = () => { for (const [proto, name, fn] of saved) proto[name] = fn; };
+        restorers.push(() => texHooks(false));
+    }
+    texHooks(true);
+
+    /* The textures of each context, grouped by size and format */
+    function textures() {
+        const out = [];
+        texState.list = texState.list.filter((st) => st.ctx.deref());
+        for (const st of texState.list) {
+            const canvas = st.canvas && st.canvas.deref();
+            const groups = new Map();
+            let count = 0, total = 0;
+            for (const [info, ref] of st.items) {
+                if (!ref.deref()) { st.items.delete(info); continue; }
+                let b = 0;
+                for (const v of info.levels.values()) b += v;
+                const levels = new Set(Array.from(info.levels.keys(), (k) => k.split(":")[0])).size;
+                if (info.mips && levels == 1) b = Math.round(b * 4 / 3);
+                const key = info.kind + " " + info.target + " " + info.w + "x" + info.h + (info.d > 1 ? "x" + info.d : "") + " " + info.fmt + (info.samples ? " " + info.samples + "X" : "");
+                let g = groups.get(key);
+                if (!g) groups.set(key, g = { kind: info.kind, target: info.target, w: info.w, h: info.h, d: info.d, fmt: info.fmt || "EMPTY", samples: info.samples, mips: info.mips || levels > 1, count: 0, bytes: 0 });
+                g.count++;
+                g.bytes += b;
+                count++;
+                total += b;
+            }
+            out.push({ id: canvas ? idOf(canvas) : 0, label: canvas ? describeTarget(canvas) : "context", count, bytes: total,
+                       groups: Array.from(groups.values()).sort((a, b) => b.bytes - a.bytes) });
+        }
+        return out;
+    }
+
+    /* The canvases, their surfaces and records (native), the JS heap and the textures */
+    function memstats() {
+        const now = pnow();
+        let st = null;
+        try { st = document.getMemoryStats ? document.getMemoryStats() : null; } catch (e) {}
+        const out = { now, native: !!st, heap: 0, gcNumber: 0, surfaces: 0, surfacesUsed: 0, surfaceBytes: 0, canvases: [], textures: textures() };
+        if (!st) {
+            const m = memory();
+            out.heap = m ? (m.heapUsed || 0) : 0;
+            return out;
+        }
+        /* The elements by their canvas identifier : the ones of the tree, and the ones of the agent (null) */
+        const byIdx = new Map();
+        const walk = (el, mine) => {
+            mine = mine || isMine(el);
+            try { byIdx.set(el.idx, mine ? null : el); } catch (e) {}
+            let kids = [];
+            try { kids = el.getChildren(); } catch (e) {}
+            for (const c of kids) walk(c, mine);
+        };
+        walk(root, false);
+        Object.assign(out, { heap: st.heap, gcNumber: st.gcNumber, surfaces: st.surfaces, surfacesUsed: st.surfacesUsed, surfaceBytes: st.surfaceBytes });
+        for (const c of st.canvases) {
+            let el = byIdx.get(c.idx);
+            if (el === null) continue;
+            if (el === undefined) {
+                /* Out of the tree : removed, or never added */
+                try { el = document.getCanvasByIdx(c.idx); } catch (e) {}
+                if (isMine(el)) continue;
+                c.detached = true;
+            }
+            c.id = el && !c.detached ? idOf(el) : 0;
+            c.label = c.reason == "window" ? "window" : (el ? describeTarget(el) : "canvas #" + c.idx) + (c.detached ? " (not in the tree)" : "");
+            out.canvases.push(c);
+        }
+        return out;
+    }
+
+    /* }}} */
     /* {{{ Frames : the records of nidium (document.getFrameRecords()), or sampled */
 
     let recording = false, lastFrame = 0, lastStats = null, lastRecord = -1;
@@ -1165,13 +1388,14 @@
     function dispose() {
         recording = false;
         hideHighlight();
-        for (const r of restorers) {
-            try { r(); } catch (e) {}
+        /* The last hooks first : a wrapper restores the function it wrapped */
+        for (let i = restorers.length - 1; i >= 0; i--) {
+            try { restorers[i](); } catch (e) {}
         }
     }
 
     const api = { version: VERSION, setHeat, setPick, stateAt, memory, tree: () => { walkWrap(); return tree(root, 0); }, node, setStyle, setProp, highlight, hideHighlight, layers,
-                  evalRepl, expand, complete, drain, record, spans, sound, gpu, stores, restore, elementAt, dispose,
+                  evalRepl, expand, complete, drain, record, spans, sound, gpu, memstats, stores, restore, elementAt, dispose,
                   info: () => ({ title: window.title || "", width: Math.round(dims(root).w), height: Math.round(dims(root).h),
                                  url: (window.location && window.location.href) || "", pid: (typeof process != "undefined" && process.pid) || 0 }) };
     /* The calls of the inspector : the result as JSON */

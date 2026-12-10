@@ -1846,7 +1846,7 @@ sk_sp<SkPicture> Canvas2DContext::composePicture(double opacity)
 {
     /* A shader or deformed vertices need the texture of a surface */
     if (this->hasProgram()) {
-        m_Skia->useSurface();
+        m_Skia->useSurface("shader");
 
         return nullptr;
     }

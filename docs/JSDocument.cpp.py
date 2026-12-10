@@ -57,6 +57,25 @@ A frame that is drawn only draws the parts of the window that changed, when the 
                                       ("surfaceBytes", "An estimate of their memory: 4 bytes per pixel, 40 more with multisampling", "integer")]))
 )
 
+FunctionDoc( "NidiumDocument.getMemoryStats", """The memory of the application: the JavaScript heap, the surfaces of the canvases, and what each canvas with a context owns.
+
+A canvas of the framework records what is drawn on it, without surface (see `Canvas.ownSurface`), until something needs its pixels: `reason` tells what it was. The record of a canvas that costs to draw again is kept as an image (`cached`) while it doesn't change. The sizes of the surfaces are estimates: 4 bytes per pixel, 40 more with multisampling; a WebGL canvas gives the one of its framebuffer (color, depth and stencil per sample). The inspector shows it in its Memory view.""",
+    SeesDocs( "global.document|NidiumDocument.getFrameStats|NidiumDocument.getFrameRecords" ),
+    [ExampleDoc("""var m = document.getMemoryStats();
+console.log((m.heap / 1048576).toFixed(1) + " MB of JS heap, " + m.surfaces + " surfaces");
+m.canvases.forEach(function(c) {
+    console.log(c.idx, c.type, c.width + "x" + c.height, c.recording ? "records" : c.reason, c.surface + c.record + c.cached);
+});""")],
+    IS_Static, IS_Public, IS_Fast,
+    NO_Params,
+    ReturnDoc( "memory", ObjectDoc([("heap", "The bytes of the JavaScript heap", "integer"),
+                                    ("gcNumber", "The garbage collections since the start", "integer"),
+                                    ("surfaces", "The surfaces of the canvases (the ones of the canvases destroyed less than 2 seconds ago included)", "integer"),
+                                    ("surfacesUsed", "The ones of them that belong to a canvas", "integer"),
+                                    ("surfaceBytes", "An estimate of their memory", "integer"),
+                                    ("canvases", "Each canvas with a context: `idx` (`Canvas.idx`), `type` (`\"2d\"` or `\"webgl\"`), `width` and `height` (device pixels), `surface` (bytes, 0 while it records), `samples`, `recording`, `record` (bytes of what it recorded, once composed), `cached` (bytes of the image of its record) and `reason`: why it has a surface (`\"own surface\"`, `\"window\"`, `\"pixels read\"`, `\"pixels written\"`, `\"blend mode\"`, `\"shader\"`, `\"clear() of a clipped part\"`, `\"clearRect() of a part\"`, `\"drawn over without clear()\"`, `\"used as an image\"`, `\"ownSurface = true\"`, `\"framebuffer\"` for WebGL, `\"\"` while it records)", "Array")]))
+)
+
 FunctionDoc( "NidiumDocument.getPasteBuffer", "Get the content of the paste buffer.",
     SeesDocs( "global.document|NidiumDocument.getPasteBuffer|NidiumDocument.setPasteBuffer" ),
     NO_Examples,

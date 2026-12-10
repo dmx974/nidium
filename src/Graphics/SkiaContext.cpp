@@ -336,7 +336,7 @@ sk_sp<SkPicture> SkiaContext::picture()
 
     if (m_RecordDirty || !m_Picture) {
         if (m_Picture && ++m_RecordAppends > NIDIUM_MAX_RECORD_APPENDS) {
-            this->useSurface();
+            this->useSurface("drawn over without clear()");
 
             return nullptr;
         }
@@ -397,7 +397,35 @@ sk_sp<SkImage> SkiaContext::cachePicture(bool translucent, bool any)
     return m_PictureImage;
 }
 
-bool SkiaContext::useSurface()
+size_t SkiaContext::surfaceBytes() const
+{
+    if (!m_CSurface) {
+        return 0;
+    }
+
+    size_t pixels = static_cast<size_t>(m_CSurface->width()) * m_CSurface->height();
+
+    return pixels * (m_CSurface->hasMultisampling() ? 44 : 4);
+}
+
+bool SkiaContext::surfaceMultisampled() const
+{
+    return m_CSurface && m_CSurface->hasMultisampling();
+}
+
+size_t SkiaContext::recordBytes() const
+{
+    return m_Picture ? m_Picture->approximateBytesUsed() : 0;
+}
+
+size_t SkiaContext::cachedPictureBytes() const
+{
+    return m_PictureImage
+               ? static_cast<size_t>(m_PictureImage->width()) * m_PictureImage->height() * 4
+               : 0;
+}
+
+bool SkiaContext::useSurface(const char *reason)
 {
     if (!m_Recorder) {
         return true;
@@ -427,6 +455,7 @@ bool SkiaContext::useSurface()
 
     m_CSurface       = surface;
     m_CanvasBindMode = BIND_ONSCREEN;
+    m_SurfaceReason  = reason;
 
     SkCanvas *canvas = getCanvas();
 
@@ -443,7 +472,7 @@ void SkiaContext::clear(uint32_t color)
     if (m_Recorder) {
         if (this->hasClip()) {
             /* Only a part is cleared */
-            this->useSurface();
+            this->useSurface("clear() of a clipped part");
         } else {
             /* What was drawn is forgotten */
             SkM44 matrix = m_RecordCanvas->getLocalToDevice();
@@ -926,7 +955,7 @@ void SkiaContext::clearRect(double x, double y, double width, double height)
             return;
         }
 
-        this->useSurface();
+        this->useSurface("clearRect() of a part");
     }
 
     getCanvas()->drawRect(r, clearPaint);
@@ -1386,7 +1415,7 @@ int SkiaContext::readPixels(
 
     if (m_Recorder) {
         /* There are no pixels to read without surface */
-        this->useSurface();
+        this->useSurface("pixels read");
     }
 
     if (!getCanvas()->readPixels(info, pixels, width * 4, left, top)) {
@@ -1689,7 +1718,7 @@ void SkiaContext::drawPixels(
 {
     if (m_Recorder) {
         /* The pixels replace what was drawn */
-        this->useSurface();
+        this->useSurface("pixels written");
     }
 
     getCanvas()->writePixels(SkImageInfo::Make(width, height, kRGBA_8888_SkColorType,
@@ -2154,7 +2183,7 @@ void SkiaContext::setGlobalComposite(const char *str)
 
             if (m_Recorder && mode != SkBlendMode::kSrcOver) {
                 /* What is drawn changes what was : not the window under it */
-                this->useSurface();
+                this->useSurface("blend mode");
             }
 
             PAINT->setBlendMode(mode);

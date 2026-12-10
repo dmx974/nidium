@@ -13,6 +13,7 @@
         <script src="xray.js"></script>
         <script src="sound.js"></script>
         <script src="gpu.js"></script>
+        <script src="memory.js"></script>
         <script src="radial.js"></script>
         <script src="inspector.js"></script>
     </assets>

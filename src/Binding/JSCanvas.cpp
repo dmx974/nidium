@@ -862,7 +862,7 @@ bool JSCanvas::JSSetter_ownSurface(JSContext *cx, JS::MutableHandleValue vp)
         Graphics::SkiaContext *skia = static_cast<Canvas2DContext *>(context)->getSkiaContext();
 
         if (skia) {
-            skia->useSurface();
+            skia->useSurface("ownSurface = true");
         }
     }
 

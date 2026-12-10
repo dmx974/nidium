@@ -46,6 +46,7 @@
             refreshStores();
             if (P.holo && P.holo.sound) P.holo.sound.reset();
             if (P.holo && P.holo.gpu) P.holo.gpu.reset();
+            if (P.holo && P.holo.memory) P.holo.memory.reset();
         });
         cdp.on("agent-error", (e) => { Insp.link = "AGENT FAILED"; addLog({ level: "error", time: Date.now(), args: [{ type: "error", text: e.error }] }); });
         cdp.on("close", () => { Insp.link = "LOST"; });
@@ -102,6 +103,7 @@
         if (!ready() || !P.holo || P.holo.xray.open) return;
         if (Insp.view == "sound") P.holo.sound.poll(agent);
         if (Insp.view == "gpu" && viewTick % 3 == 0) P.holo.gpu.poll(agent);
+        if (Insp.view == "memory" && viewTick % 5 == 0) P.holo.memory.poll(agent);
     }, 100);
 
     /* The layers (the hologram), the selected node, the memory : slower */
@@ -978,13 +980,18 @@
 
     /*
         The panel in the middle shows one view at a time : the hologram, the
-        sound, the GPU or the profiler (tabs in its title, Ctrl+1 to 4). The
+        sound, the GPU, the memory or the profiler (tabs in its title, Ctrl+1
+        to 5). The
         x-ray of a frame takes it while open.
     */
     const VIEWS = [
         { key: "holo", label: "HOLOGRAM", title: "HOLOGRAM // CANVAS STACK", tag: () => Insp.layers ? Insp.layers.layers.length + " CANVASES" : "" },
         { key: "sound", label: "SOUND", title: "SOUND // ENGINE", tag: () => "require(\"Sound\")" },
         { key: "gpu", label: "GPU", title: "GPU // WEBGL", tag: () => P.holo && P.holo.gpu ? P.holo.gpu.ctxs.size + " WEBGL CANVASES" : "" },
+        { key: "memory", label: "MEMORY", title: "MEMORY // HEAP AND SURFACES", tag: () => {
+            const m = P.holo && P.holo.memory && P.holo.memory.info;
+            return m ? m.canvases.length + " CANVASES" : "";
+        } },
         { key: "profile", label: "PROFILER", title: "PROFILER // JS SAMPLES", tag: () => "" }
     ];
     Insp.view = "holo";
@@ -1011,6 +1018,7 @@
             HUD.frame(p, null, now);
             if (view.key == "sound") p.sound.draw(now, targetNow());
             else if (view.key == "gpu") p.gpu.draw(now, targetNow(), Insp.frames);
+            else if (view.key == "memory") p.memory.draw(now, targetNow(), Insp.frames);
             else text(p.ctx, "COMING", p.w / 2, p.h / 2, 13, C.dim, "center");
         }
         /* The tabs, after the title */
@@ -1040,6 +1048,7 @@
         if (Insp.view == "holo") return p.holo.mouse(type, x, y, e);
         if (Insp.view == "sound") return p.sound.mouse(type, x, y, e);
         if (Insp.view == "gpu") return p.gpu.mouse(type, x, y, e);
+        if (Insp.view == "memory") return p.memory.mouse(type, x, y, e);
         return true;
     }
 
@@ -1056,6 +1065,9 @@
         P.holo.sound = new SoundView(P.holo);
         P.holo.gpu = new GPUView(P.holo);
         P.holo.gpu.onPick = (id) => selectElement(id);
+        P.holo.memory = new MemoryView(P.holo);
+        P.holo.memory.onPick = (id) => selectElement(id);
+        P.holo.memory.onHover = (id) => highlight(id);
         P.holo.draw = drawCenter;
         P.holo.mouse = mouseCenter;
         P.holo.xray.onClose = () => { setPaused(false); };
@@ -1226,7 +1238,8 @@
         hc.scrollableY = true;
         hc.on("scroll", (e) => {
             const dy = e.relY !== undefined ? e.relY : e.deltaY || 0;
-            if (dy) P.holo.holo.mouse("wheel", 0, 0, { deltaY: dy, shiftKey: Insp.shift });
+            if (dy && Insp.view == "memory" && !P.holo.xray.open) P.holo.memory.mouse("wheel", 0, 0, { deltaY: dy });
+            else if (dy) P.holo.holo.mouse("wheel", 0, 0, { deltaY: dy, shiftKey: Insp.shift });
             hc.scrollTop = 0;
         });
         window.addEventListener("keydown", (e) => {
@@ -1236,7 +1249,7 @@
                 return;
             }
             if (P.holo.xray.open && !(UI.focused && UI.focused()) && P.holo.xray.key(e)) return;
-            if (e.ctrlKey && e.keyCode >= 49 && e.keyCode <= 52) setView(VIEWS[e.keyCode - 49].key);
+            if (e.ctrlKey && e.keyCode >= 49 && e.keyCode < 49 + VIEWS.length) setView(VIEWS[e.keyCode - 49].key);
             else if (e.ctrlKey && e.keyCode == 75) openRadial(window.innerWidth / 2, window.innerHeight / 2);
             else if (e.ctrlKey && e.keyCode == 80) findElement();
             else if (e.keyCode == 27 && Insp.pick) setPick(false);

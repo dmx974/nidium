@@ -283,6 +283,12 @@ public:
         return m_CanvasList.get(str);
     }
 
+    /* Every canvas, by its identifier (document.getMemoryStats()) */
+    const std::unordered_map<uint64_t, Graphics::CanvasHandler *> &getCanvases() const
+    {
+        return m_CanvasListIdx;
+    }
+
     Graphics::CanvasHandler *getCanvasByIdx(uint64_t idx)
     {
         if (m_CanvasListIdx.count(idx)) {

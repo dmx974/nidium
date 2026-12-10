@@ -171,9 +171,25 @@ public:
 
     /*
         Stop recording : the context gets a surface with what was drawn, and
-        the same state.
+        the same state. |reason| : what needed the pixels, kept for the
+        inspector (surfaceReason()).
     */
-    bool useSurface();
+    bool useSurface(const char *reason = "pixels");
+
+    /*
+        For document.getMemoryStats() : why a context that recorded got a
+        surface (nullptr if it had one from the start), the memory of its
+        surface (4 bytes per pixel, 40 more with multisampling, as
+        SurfaceCache::stats()), of its record and of the image of the record.
+    */
+    const char *surfaceReason() const
+    {
+        return m_SurfaceReason;
+    }
+    size_t surfaceBytes() const;
+    bool surfaceMultisampled() const;
+    size_t recordBytes() const;
+    size_t cachedPictureBytes() const;
 
     void clear(uint32_t color);
 
@@ -235,7 +251,7 @@ public:
     sk_sp<SkSurface> getSurface()
     {
         if (m_Recorder) {
-            this->useSurface();
+            this->useSurface("used as an image");
         }
 
         if (!m_CSurface) {
@@ -518,6 +534,8 @@ private:
     /* |m_Picture| drawn in a texture, and the frames it was composed without */
     sk_sp<SkImage> m_PictureImage;
     int m_PictureFrames = 0;
+    /* See surfaceReason() */
+    const char *m_SurfaceReason = nullptr;
 
     double m_FontSkew;
 

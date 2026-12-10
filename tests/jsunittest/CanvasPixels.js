@@ -1463,6 +1463,59 @@ Tests.register("Canvas without surface", function() {
     Assert.strictEqual(later.canvas.ownSurface, true, "A surface is kept");
 });
 
+// What the inspector shows in its Memory view
+Tests.register("document.getMemoryStats()", function() {
+    var stats = document.getMemoryStats();
+    Assert.ok(stats.heap > 0, "the JS heap");
+    Assert.ok(stats.gcNumber >= 0, "the number of collections");
+    Assert.ok(stats.surfaces >= stats.surfacesUsed && stats.surfaceBytes > 0, "the surfaces of the cache");
+
+    function find(canvas) {
+        return document.getMemoryStats().canvases.find(function(e) { return e.idx == canvas.idx; });
+    }
+    function bytes(e) {
+        return e.width * e.height * (e.samples > 1 ? 44 : 4);
+    }
+
+    var rec = createRecorded(64, 32);
+    rec.fillStyle = "red";
+    rec.fillRect(0, 0, 10, 10);
+    var e = find(rec.canvas);
+    Assert.ok(e, "a canvas with a context is listed");
+    Assert.strictEqual(e.type, "2d");
+    Assert.strictEqual(e.recording, true, "it records");
+    Assert.strictEqual(e.surface, 0, "a canvas that records has no surface");
+    Assert.strictEqual(e.reason, "");
+
+    assertPixel(rec, 5, 5, RED);
+    e = find(rec.canvas);
+    Assert.strictEqual(e.recording, false, "reading pixels gives a surface");
+    Assert.strictEqual(e.reason, "pixels read", "and says why");
+    Assert.ok(e.width >= 64 && e.height >= 32, "the size in device pixels");
+    Assert.strictEqual(e.surface, bytes(e), "the bytes of the surface");
+
+    var blend = createRecorded(20, 20);
+    blend.globalCompositeOperation = "destination-out";
+    Assert.strictEqual(find(blend.canvas).reason, "blend mode");
+
+    var own = new Canvas(30, 20);
+    own.getContext("2d");
+    e = find(own);
+    Assert.strictEqual(e.reason, "own surface", "a <canvas> has a surface from the start");
+    Assert.strictEqual(e.surface, bytes(e));
+
+    // The root of the window, under document.canvas
+    Assert.ok(document.getMemoryStats().canvases.some(function(c) { return c.reason == "window"; }), "the window");
+
+    var gl = new Canvas(16, 16);
+    gl.getContext("webgl");
+    e = find(gl);
+    Assert.strictEqual(e.type, "webgl");
+    Assert.ok(e.surface >= e.width * e.height * 8, "the framebuffer of a WebGL canvas");
+
+    Assert.strictEqual(find(new Canvas(10, 10)), undefined, "a canvas without context isn't listed");
+});
+
 // The same drawing on a canvas with a surface and on one that gets its surface while it's drawn
 Tests.register("Canvas without surface, state kept when it gets one", function() {
     var draw = function(ctx, promote) {

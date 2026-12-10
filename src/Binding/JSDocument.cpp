@@ -22,6 +22,7 @@
 #include "Graphics/SkiaContext.h"
 #include "Binding/JSCanvas.h"
 #include "Binding/JSCanvas2DContext.h"
+#include "Graphics/Canvas3DContext.h"
 #include "Binding/JSImageData.h"
 
 using Nidium::Core::Path;
@@ -361,6 +362,112 @@ JSObject *JSDocument::JS_getFrameStats(JSContext *cx)
 }
 
 /*
+    The memory of the application : { heap, gcNumber, surfaces, surfacesUsed,
+    surfaceBytes, canvases: [{ idx, type, width, height, surface, samples,
+    recording, record, cached, reason }] }, sizes in device pixels. |heap| is the JS heap (bytes of
+    the GC). The surfaces are the ones of SurfaceCache (canvases destroyed
+    less than 2 s ago included). Each canvas with a context : the bytes of its
+    surface (|samples| > 1 : multisampled; a WebGL canvas : its framebuffer,
+    estimated), of its record and of the image of its record (|cached|), and
+    why a 2D canvas has a surface (|reason|, "" if it records).
+*/
+JSObject *JSDocument::JS_getMemoryStats(JSContext *cx)
+{
+    Context *nctx = Context::GetObject<Frontend::Context>(cx);
+    Graphics::SurfaceCache::Stats surf = nctx->m_ContextCache.stats();
+
+    JS::RootedObject stats(cx, JS_NewPlainObject(cx));
+    JS::RootedObject list(cx, JS::NewArrayObject(cx, 0));
+    if (!stats || !list) {
+        return nullptr;
+    }
+
+    auto num = [&](JS::HandleObject obj, const char *name, double value) {
+        JS::RootedValue v(cx, JS::NumberValue(value));
+        return JS_SetProperty(cx, obj, name, v);
+    };
+    auto str = [&](JS::HandleObject obj, const char *name, const char *value) {
+        JS::RootedString s(cx, JS_NewStringCopyZ(cx, value));
+        if (!s) {
+            return false;
+        }
+        JS::RootedValue v(cx, JS::StringValue(s));
+        return JS_SetProperty(cx, obj, name, v);
+    };
+
+    uint32_t n = 0;
+    for (const auto &entry : nctx->getCanvases()) {
+        CanvasHandler *handler = entry.second;
+        Graphics::CanvasContext *context = handler ? handler->getContext() : nullptr;
+        if (!context) {
+            continue;
+        }
+
+        JS::RootedObject obj(cx, JS_NewPlainObject(cx));
+        if (!obj) {
+            return nullptr;
+        }
+
+        /* In device pixels */
+        int width = 0, height = 0;
+        context->getSize(&width, &height);
+
+        bool ok = num(obj, "idx", static_cast<double>(entry.first))
+                  && num(obj, "width", width) && num(obj, "height", height);
+
+        if (context->getContextType() == Graphics::CanvasContext::CONTEXT_2D) {
+            Graphics::SkiaContext *skia
+                = static_cast<Canvas2DContext *>(context)->getSkiaContext();
+            if (!skia) {
+                continue;
+            }
+            const char *reason = "";
+            if (!skia->isRecording()) {
+                reason = handler == nctx->getRootHandler() ? "window"
+                         : skia->surfaceReason()          ? skia->surfaceReason()
+                                                          : "own surface";
+            }
+            ok = ok && str(obj, "type", "2d")
+                 && num(obj, "surface", static_cast<double>(skia->surfaceBytes()))
+                 && num(obj, "samples", skia->surfaceMultisampled() ? 4 : 1)
+                 && num(obj, "record", static_cast<double>(skia->recordBytes()))
+                 && num(obj, "cached", static_cast<double>(skia->cachedPictureBytes()))
+                 && str(obj, "reason", reason);
+            JS::RootedValue rec(cx, JS::BooleanValue(skia->isRecording()));
+            ok = ok && JS_SetProperty(cx, obj, "recording", rec);
+        } else {
+            Graphics::Canvas3DContext *gl = static_cast<Graphics::Canvas3DContext *>(context);
+            double pixels  = static_cast<double>(gl->getDeviceWidth()) * gl->getDeviceHeight();
+            int samples    = gl->getSamples();
+            /* Color, depth & stencil per sample, and the resolved color */
+            double bytes = pixels * 8 * (samples > 1 ? samples : 1) + (samples > 1 ? pixels * 4 : 0);
+            JS::RootedValue rec(cx, JS::FalseValue());
+            ok = ok && str(obj, "type", "webgl") && num(obj, "surface", bytes)
+                 && num(obj, "samples", samples > 1 ? samples : 1) && num(obj, "record", 0)
+                 && num(obj, "cached", 0) && str(obj, "reason", "framebuffer")
+                 && JS_SetProperty(cx, obj, "recording", rec);
+        }
+
+        JS::RootedValue objVal(cx, JS::ObjectValue(*obj));
+        if (!ok || !JS_SetElement(cx, list, n++, objVal)) {
+            return nullptr;
+        }
+    }
+
+    JS::RootedValue listVal(cx, JS::ObjectValue(*list));
+    if (!num(stats, "heap", static_cast<double>(JS_GetGCParameter(cx, JSGC_BYTES)))
+        || !num(stats, "gcNumber", static_cast<double>(JS_GetGCParameter(cx, JSGC_NUMBER)))
+        || !num(stats, "surfaces", static_cast<double>(surf.count))
+        || !num(stats, "surfacesUsed", static_cast<double>(surf.used))
+        || !num(stats, "surfaceBytes", static_cast<double>(surf.bytes))
+        || !JS_SetProperty(cx, stats, "canvases", listVal)) {
+        return nullptr;
+    }
+
+    return stats;
+}
+
+/*
     The records of the last frames (Context::getFrameRecords()), the ones
     after the frame |since| : [{ frame, t, js, layout, layerize, comp, draw,
     flush, events, wait, drawn, partial, pixels, composed, changed, gcMs, heap,
@@ -603,6 +710,7 @@ JSFunctionSpec *JSDocument::ListMethods()
         CLASSMAPPER_FN(JSDocument, getScreenData, 0),
         CLASSMAPPER_FN_TYPED(JSDocument, getFrameStats),
         CLASSMAPPER_FN_TYPED(JSDocument, getFrameRecords),
+        CLASSMAPPER_FN_TYPED(JSDocument, getMemoryStats),
         CLASSMAPPER_FN(JSDocument, toDataArray, 0),
         CLASSMAPPER_FN(JSDocument, parseNML, 1),
         CLASSMAPPER_FN(JSDocument, addToRootCanvas, 1),
