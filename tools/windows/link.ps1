@@ -21,6 +21,7 @@ Get-ChildItem $bin -Filter "*.old-*.exe" -ErrorAction SilentlyContinue | ForEach
 }
 
 # The executables in use: renamed out of the way
+$renamed = @{}
 foreach ($name in "nidium", "nidium-server") {
     $exe = Join-Path $bin "$name.exe"
     if (-not (Test-Path $exe)) { continue }
@@ -35,6 +36,7 @@ foreach ($name in "nidium", "nidium-server") {
         $n = 0
         while (Test-Path (Join-Path $bin "$name.old-$n.exe")) { $n++ }
         Rename-Item $exe "$name.old-$n.exe"
+        $renamed[$exe] = Join-Path $bin "$name.old-$n.exe"
         # The debug information goes with it, the linker rewrites the .pdb too
         $pdb = Join-Path $bin "$name.pdb"
         if (Test-Path $pdb) {
@@ -49,4 +51,10 @@ if ($Target) {
 } else {
     cmd /c "CALL `"$devenv`" >NUL 2>&1 && cd /d `"$root`" && cmake --build --preset $Preset"
 }
-exit $LASTEXITCODE
+$code = $LASTEXITCODE
+
+# A build that failed leaves the previous executables in place
+foreach ($exe in $renamed.Keys) {
+    if (-not (Test-Path $exe)) { Copy-Item $renamed[$exe] $exe }
+}
+exit $code
