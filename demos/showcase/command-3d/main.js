@@ -6,7 +6,7 @@
 
 const STATIONS = [
     { id: "earth", name: "ORBITAL", sub: "EARTH // SAT-NET", center: [0, 0, 0], dist: 36, min: 17, max: 70, yaw: -0.62, pitch: 0.2, range: 7, fall: 55 },
-    { id: "terrain", name: "TACTICAL", sub: "SECTOR KILO-7", center: [84, -5, -30], dist: 46, min: 20, max: 80, yaw: -0.5, pitch: 0.62, range: 9, fall: 60 },
+    { id: "terrain", name: "TACTICAL", sub: "SECTOR KILO-7", center: [84, -4, -30], dist: 64, min: 24, max: 95, yaw: -0.5, pitch: 0.6, range: 9, fall: 60 },
     { id: "graph", name: "NETWORK", sub: "MESH TOPOLOGY", center: [-84, 2, -30], dist: 52, min: 22, max: 90, yaw: 0.4, pitch: 0.18, range: 12, fall: 70 },
     { id: "bridge", name: "BRIDGE", sub: "ALL STATIONS", center: [0, -2, -22], dist: 185, min: 120, max: 240, yaw: 0, pitch: 0.34, range: 90, fall: 200 }
 ];
@@ -26,6 +26,7 @@ window.addEventListener("ready", () => {
     const post = new Post(gl);
     const space = new Space(gl);
     const earth = new Earth(gl, STATIONS[0].center, 10);
+    const terrain = new Terrain(gl, STATIONS[1].center);
     const frame = { cam, time: 0, dt: 0, res: [W, H] };
 
     function resize() {
@@ -86,7 +87,9 @@ window.addEventListener("ready", () => {
 
     let frames = 0, fpsStart = 0, last = 0, fps = 0;
     const t0 = Date.now();
-    const auto = (typeof process != "undefined" && process.env && process.env.HELIOS_TOUR) || "";
+    // --station=terrain starts on a station
+    const arg = (name) => { const a = process.argv.find((s) => s.startsWith("--" + name + "=")); return a ? a.slice(name.length + 3) : ""; };
+    if (arg("station")) setTimeout(() => flyTo(arg("station")), 300);
 
     function loop() {
         requestAnimationFrame(loop);
@@ -150,16 +153,20 @@ window.addEventListener("ready", () => {
         frame.time = t;
         frame.dt = dt;
         earth.update(t, dt);
+        terrain.update(t, dt);
+        terrain.prepare(frame);
 
         post.begin();
         space.draw(frame);
         earth.drawOpaque(frame);
+        terrain.drawOpaque(frame);
 
         gl.enable(gl.DEPTH_TEST);
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE, gl.ONE);
         gl.depthMask(false);
         earth.drawGlow(frame);
+        terrain.drawGlow(frame);
         gl.depthMask(true);
         gl.disable(gl.BLEND);
 
