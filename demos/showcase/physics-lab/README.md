@@ -45,10 +45,11 @@ About 0.3 ms per step with 17 blobs, 1 ms with 27, 165 fps.
 
 | type | extra fields | from |
 |---|---|---|
-| `impact` | `speed` (px/s), `kind`: `floor`, `wall`, `peg`, `blob` | soft bodies (more to come) |
+| `impact` | `speed` (px/s), `kind`: `floor`, `wall`, `peg`, `blob` (soft bodies); `ball`, `brick`, `ground` (destruction) | soft bodies, destruction |
 | `tear` | `count` of links broken | cloth |
 | `spawn` | `kind` | soft bodies |
-| `splash`, `break` | `speed`, `amount` | fluid, destruction (to come) |
+| `splash` | `speed`, `amount` (0 to 1) | fluid, on fast injections |
+| `break` | `speed` | destruction, a brick broke into pieces |
 
 Scenes rate limit them (a body gives at most 10 impacts a second). `--log-events` prints the first five of each type
 and the totals every 4 s.
@@ -64,3 +65,17 @@ gradient of the dye, a vignette and a glass ball that the flow goes around.
 Drag to stir and leave dye (the color turns with the move); the bar has **Ball**, the vorticity slider and **Clear**.
 The auto demo moves three emitters on curves, shoots jets from both sides and from below, and moves the ball through the flow.
 It fires `splash` events when something is injected fast. About 0.3 ms of JS per frame (the rest is the GPU), 165 fps.
+
+## Destruction (`destroy.js`, `rigid.js`)
+
+A wall of 125 bricks (62 x 28 px, staggered) and a wrecking ball on a rope hanging from a crane. `rigid.js` is the engine of
+`demos/showcase/physics` (boxes, contacts by clipping, sequential impulses, friction, sleeping) with discs added
+(disc-box and disc-disc contacts), a rope that only pulls (a rod from a pivot, solved with the contacts) and a hook that
+reports each new hit with its approach speed.
+
+A hit of the ball above 600 px/s shatters the bricks around the contact; any brick hit above 380 px/s by the ball (or
+1200 px/s by a piece) breaks in four, twice at most (up to 560 bodies). Hits throw sparks (added light) and dust, and
+shake the view. The ball leaves a trail when it's fast. Drag anything (the ball included) to throw it; the bar has
+**Fracture**, **Swing** (pull the ball back and let it go) and **Reset**.
+The auto demo swings the ball three times, from 70, 78 and 86 degrees, and rebuilds the wall every 36 s.
+Bricks are drawn as one path per shade, with the edges lit from above: 0.7 ms per step with 190 bodies, 165 fps.

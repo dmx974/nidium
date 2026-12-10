@@ -20,6 +20,8 @@
         <script src="cloth.js"></script>
         <script src="soft.js"></script>
         <script src="fluid.js"></script>
+        <script src="rigid.js"></script>
+        <script src="destroy.js"></script>
     </assets>
     <layout>
         <view class="page">
