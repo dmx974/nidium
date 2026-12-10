@@ -288,13 +288,19 @@ void JSWindow::keyupdown(
 #define EVENT_PROP(name, val)                 \
     JS_DefineProperty(m_Cx, event, name, val, \
                       JSPROP_PERMANENT | JSPROP_READONLY | JSPROP_ENUMERATE)
-void JSWindow::textEdit(const char *data)
+/*
+    The text being composed : |start| is where its caret is and |length| what
+    is selected after it, in characters (-1 when the system doesn't tell)
+*/
+void JSWindow::textEdit(const char *data, int start, int length)
 {
 
     JS::RootedObject event(m_Cx, JS_NewObject(m_Cx, &TextEvent_class));
     JS::RootedString str(
         m_Cx, JSUtils::NewStringWithEncoding(m_Cx, data, strlen(data), "utf8"));
     EVENT_PROP("val", str);
+    EVENT_PROP("start", start);
+    EVENT_PROP("length", length);
 
     JS::RootedValueArray<1> jevent(m_Cx);
     jevent[0].setObjectOrNull(event);
@@ -1892,6 +1898,17 @@ bool JSWindow::JS_setSystemTray(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
+/*
+    setTextInputArea(x, y, width, height) : where the caret of the text being
+    typed is in the window. The system puts what an input method shows (the
+    candidates of a composition, the emojis) next to it.
+*/
+void JSWindow::JS_setTextInputArea(JSContext *cx, double x, double y, double width, double height)
+{
+    Context::GetObject<Frontend::Context>(cx)->getUI()->setTextInputArea(
+        static_cast<int>(x), static_cast<int>(y), static_cast<int>(width), static_cast<int>(height));
+}
+
 bool JSWindow::JS_setFrame(JSContext *cx, JS::CallArgs &args)
 {
     int32_t x = 0, y = 0;
@@ -1955,30 +1972,30 @@ bool JSWindow::JS_setFrame(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-uint32_t JSWindow::addFrameCallback(JS::MutableHandleValue cb)
+uint32_t JSWindow::addFrameCallback(JS::HandleValue cb)
 {
-    struct _requestedFrame *frame = new struct _requestedFrame(m_Cx);
-    frame->m_Cb                   = cb;
-    frame->m_Id                   = ++m_LastFrameId;
-
-    if (frame->m_Id == 0) {
-        frame->m_Id = m_LastFrameId = 1;
+    if (++m_LastFrameCallbackId == 0) {
+        m_LastFrameCallbackId = 1;
     }
 
-    /* Called in the order they were asked */
-    struct _requestedFrame **last = &m_RequestedFrame;
-    while (*last) {
-        last = &(*last)->m_Next;
-    }
-    *last = frame;
+    m_FrameCallbacks.push_back(
+        std::make_unique<FrameCallback>(m_Cx, m_LastFrameCallbackId, cb));
 
-    return frame->m_Id;
+    return m_LastFrameCallbackId;
 }
 
 void JSWindow::cancelFrameCallback(uint32_t id)
 {
-    for (struct _requestedFrame *list : { m_RequestedFrame, m_RunningFrame }) {
-        for (struct _requestedFrame *frame = list; frame; frame = frame->m_Next) {
+    for (auto it = m_FrameCallbacks.begin(); it != m_FrameCallbacks.end(); ++it) {
+        if ((*it)->m_Id == id) {
+            m_FrameCallbacks.erase(it);
+            return;
+        }
+    }
+
+    /* Cancelled by a callback of the same frame */
+    if (m_RunningFrameCallbacks) {
+        for (auto &frame : *m_RunningFrameCallbacks) {
             if (frame->m_Id == id) {
                 frame->m_Cancelled = true;
                 return;
@@ -1989,29 +2006,62 @@ void JSWindow::cancelFrameCallback(uint32_t id)
 
 void JSWindow::callFrameCallbacks(double ts, bool garbage)
 {
-    struct _requestedFrame *frame = m_RequestedFrame;
+    /* The callbacks registered from now on are for the next frame */
+    std::vector<std::unique_ptr<FrameCallback>> frames;
+    frames.swap(m_FrameCallbacks);
 
-    /* Set to NULL so that callbacks can "fork" the new chain */
-    m_RequestedFrame = NULL;
-    m_RunningFrame   = frame;
-
-    JS::RootedValueArray<1> arg(m_Cx);
-    arg[0].setNumber(ts / 1000000L);
-
-    while (frame != NULL) {
-        if (!garbage && !frame->m_Cancelled) {
-            JS::RootedObject global(m_Cx, JS::CurrentGlobalOrNull(m_Cx));
-            JS::RootedValue cb(m_Cx, frame->m_Cb);
-            JS::RootedValue rval(m_Cx);
-            JSUtils::CallFunctionValue(m_Cx, global, cb, arg, &rval);
-        }
-        struct _requestedFrame *tmp = frame->m_Next;
-        m_RunningFrame              = tmp;
-        delete frame;
-        frame = tmp;
+    if (garbage || frames.empty()) {
+        return;
     }
 
-    m_RunningFrame = NULL;
+    JS::RootedValueArray<1> arg(m_Cx);
+    /* The same clock as performance.now() */
+    arg[0].setNumber(JSGlobal::TimeSinceOrigin(static_cast<uint64_t>(ts)));
+
+    m_RunningFrameCallbacks = &frames;
+
+    for (auto &frame : frames) {
+        if (frame->m_Cancelled) {
+            continue;
+        }
+
+        JS::RootedObject global(m_Cx, JS::CurrentGlobalOrNull(m_Cx));
+        JS::RootedValue cb(m_Cx, frame->m_Cb);
+        JS::RootedValue rval(m_Cx);
+        JSUtils::CallFunctionValue(m_Cx, global, cb, arg, &rval);
+    }
+
+    m_RunningFrameCallbacks = nullptr;
+}
+
+void JSWindow::callBeforeLayout()
+{
+    JS::RootedObject obj(m_Cx, m_Instance);
+    JS::RootedValue hook(m_Cx);
+
+    if (obj && JS_GetProperty(m_Cx, obj, "_onbeforelayout", &hook) && hook.isObject()
+        && JS::IsCallable(&hook.toObject())) {
+        JS::RootedValue rval(m_Cx);
+
+        JSUtils::CallFunctionValue(m_Cx, obj, hook, JS::HandleValueArray::empty(), &rval);
+    }
+}
+
+/* True when the hook changed what was laid out : the layout is computed again */
+bool JSWindow::callAfterLayout()
+{
+    JS::RootedObject obj(m_Cx, m_Instance);
+    JS::RootedValue hook(m_Cx);
+
+    if (obj && JS_GetProperty(m_Cx, obj, "_onafterlayout", &hook) && hook.isObject()
+        && JS::IsCallable(&hook.toObject())) {
+        JS::RootedValue rval(m_Cx);
+
+        return JSUtils::CallFunctionValue(m_Cx, obj, hook, JS::HandleValueArray::empty(), &rval)
+               && JS::ToBoolean(rval);
+    }
+
+    return false;
 }
 
 JSWindow *JSWindow::GetObject(JSContext *cx)
@@ -2084,6 +2134,7 @@ JSFunctionSpec *JSWindow::ListMethods()
         CLASSMAPPER_FN(JSWindow, open, 0),
         CLASSMAPPER_FN(JSWindow, setSystemTray, 1),
         CLASSMAPPER_FN(JSWindow, openURL, 1),
+        CLASSMAPPER_FN_TYPED(JSWindow, setTextInputArea),
         CLASSMAPPER_FN(JSWindow, exec, 1),
         CLASSMAPPER_FN(JSWindow, openApplication, 1),
         CLASSMAPPER_FN(JSWindow, openInspector, 1),

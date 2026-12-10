@@ -16,7 +16,9 @@
 #include "Graphics/CanvasHandler.h"
 #include "Interface/UIInterface.h"
 #include "Graphics/YogaEnums.h"
+#include "Interface/SystemInterface.h"
 #include "Binding/JSCanvas2DContext.h"
+#include "Binding/JSParagraph.h"
 #include "Binding/JSWebGL.h"
 #include "Binding/JSEvents.h"
 #include "Binding/JSUtils.h"
@@ -46,14 +48,25 @@ static struct nidium_cursors
 } nidium_cursors_list[] = {
     { "default", UIInterface::ARROW },
     { "arrow", UIInterface::ARROW },
-    { "beam", UIInterface::BEAM },
+    /* The names of CSS first : they are what the cursor is read as */
     { "text", UIInterface::BEAM },
+    { "beam", UIInterface::BEAM },
     { "pointer", UIInterface::POINTING },
+    /* A name is found by its beginning : "grabbing" before "grab" */
     { "grabbing", UIInterface::CLOSEDHAND },
+    { "grab", UIInterface::OPENHAND },
     { "drag", UIInterface::CLOSEDHAND },
-    { "hidden", UIInterface::HIDDEN },
     { "none", UIInterface::HIDDEN },
+    { "hidden", UIInterface::HIDDEN },
+    { "crosshair", UIInterface::CROSS },
     { "col-resize", UIInterface::RESIZELEFTRIGHT },
+    { "ew-resize", UIInterface::RESIZELEFTRIGHT },
+    { "row-resize", UIInterface::RESIZEUPDOWN },
+    { "ns-resize", UIInterface::RESIZEUPDOWN },
+    { "w-resize", UIInterface::RESIZELEFT },
+    { "e-resize", UIInterface::RESIZERIGHT },
+    { "n-resize", UIInterface::RESIZEUP },
+    { "s-resize", UIInterface::RESIZEDOWN },
     { NULL, UIInterface::ARROW },
 };
 
@@ -89,6 +102,497 @@ void JSCanvas::JS_setScale(double x, double y)
 {
     m_CanvasHandler->setScale(x, y);
 }
+
+// {{{ setLayout()
+namespace {
+
+/* A length of CSS : a number of pixels, "50%", "auto", or nothing */
+struct LayoutLength
+{
+    enum Kind { kUndefined, kPoints, kPercent, kAuto } kind = kUndefined;
+    float value = 0;
+};
+
+bool ToLayoutLength(JSContext *cx, JS::HandleValue val, LayoutLength *out);
+
+bool ReadLayoutLength(JSContext *cx, JS::HandleObject style, const char *name, LayoutLength *out)
+{
+    JS::RootedValue val(cx);
+
+    *out = LayoutLength();
+
+    if (!JS_GetProperty(cx, style, name, &val)) {
+        return false;
+    }
+
+    return ToLayoutLength(cx, val, out);
+}
+
+bool ToLayoutLength(JSContext *cx, JS::HandleValue val, LayoutLength *out)
+{
+    *out = LayoutLength();
+
+    if (val.isNumber()) {
+        if (!std::isnan(val.toNumber())) {
+            out->kind  = LayoutLength::kPoints;
+            out->value = static_cast<float>(val.toNumber());
+        }
+    } else if (val.isString()) {
+        JS::RootedString str(cx, val.toString());
+        JSAutoByteString text(cx, str);
+
+        if (!text.ptr()) {
+            return false;
+        }
+
+        if (strcmp(text.ptr(), "auto") == 0) {
+            out->kind = LayoutLength::kAuto;
+        } else {
+            char *end   = nullptr;
+            double number = strtod(text.ptr(), &end);
+
+            if (end != text.ptr() && !std::isnan(number)) {
+                out->kind  = *end == '%' ? LayoutLength::kPercent : LayoutLength::kPoints;
+                out->value = static_cast<float>(number);
+            }
+        }
+    }
+
+    return true;
+}
+
+/* A keyword : an empty string when the property isn't one */
+bool ReadLayoutKeyword(JSContext *cx, JS::HandleObject style, const char *name, std::string *out)
+{
+    JS::RootedValue val(cx);
+
+    out->clear();
+
+    if (!JS_GetProperty(cx, style, name, &val)) {
+        return false;
+    }
+
+    if (val.isString()) {
+        JS::RootedString str(cx, val.toString());
+        JSAutoByteString text(cx, str);
+
+        if (!text.ptr()) {
+            return false;
+        }
+
+        *out = text.ptr();
+    }
+
+    return true;
+}
+
+bool ReadLayoutNumber(JSContext *cx, JS::HandleObject style, const char *name, float fallback, float *out)
+{
+    JS::RootedValue val(cx);
+
+    if (!JS_GetProperty(cx, style, name, &val)) {
+        return false;
+    }
+
+    *out = val.isNumber() && !std::isnan(val.toNumber()) ? static_cast<float>(val.toNumber()) : fallback;
+
+    return true;
+}
+
+YGAlign LayoutAlign(const std::string &value, YGAlign fallback)
+{
+    if (value == "flex-start" || value == "start") return YGAlignFlexStart;
+    if (value == "flex-end" || value == "end") return YGAlignFlexEnd;
+    if (value == "center") return YGAlignCenter;
+    if (value == "stretch") return YGAlignStretch;
+    if (value == "baseline") return YGAlignBaseline;
+    if (value == "space-between") return YGAlignSpaceBetween;
+    if (value == "space-around") return YGAlignSpaceAround;
+    if (value == "space-evenly") return YGAlignSpaceEvenly;
+    if (value == "auto") return YGAlignAuto;
+
+    return fallback;
+}
+
+} // namespace
+
+/*
+    The style of the box of the canvas for Yoga, with the names, the values
+    and the meanings of CSS : what the DOM gives its boxes. Every property is
+    set : one that isn't in |style| goes back to its initial value. Unlike
+    the properties of the canvas ("position", "left"...), nothing here is
+    kept by the canvas nor changed by what it knows of positions.
+*/
+/*
+    setMeasure(paragraph) : the canvas gets the size of this text, for the
+    width its parent gives it. Called again when the text changed. null :
+    the canvas is sized by its style again.
+*/
+void JSCanvas::JS_setMeasure(JSParagraph *paragraph)
+{
+    m_CanvasHandler->setMeasure(paragraph ? paragraph->paragraph() : nullptr);
+}
+
+/*
+    setLayoutPosition(left, top) : the "left" and "top" of the style given by
+    setLayout(), alone (setLayout() replaces the whole style)
+*/
+void JSCanvas::JS_setLayoutPosition(double left, double top)
+{
+    YGNodeStyleSetPosition(m_CanvasHandler->m_YogaRef, YGEdgeLeft, left);
+    YGNodeStyleSetPosition(m_CanvasHandler->m_YogaRef, YGEdgeTop, top);
+}
+
+/*
+    setLayoutLength(which, value) : one length of the style given by
+    setLayout(), alone, with the same values (a number of pixels, "50%",
+    "auto", undefined). |which| : 0 to 3 for "top", "right", "bottom" and
+    "left", 4 "width", 5 "height", 6 "minWidth", 7 "minHeight", 8 "maxWidth",
+    9 "maxHeight". What an animation changes at each frame : setLayout()
+    reads some forty properties.
+*/
+void JSCanvas::JS_setLayoutLength(JSContext *cx, int32_t which, JS::HandleValue value)
+{
+    static const YGEdge edges[] = { YGEdgeTop, YGEdgeRight, YGEdgeBottom, YGEdgeLeft };
+    YGNodeRef node = m_CanvasHandler->m_YogaRef;
+    LayoutLength length;
+
+    if (!ToLayoutLength(cx, value, &length)) {
+        JS_ClearPendingException(cx);
+        return;
+    }
+
+    const bool points = length.kind == LayoutLength::kPoints, percent = length.kind == LayoutLength::kPercent;
+
+    switch (which) {
+        case 0: case 1: case 2: case 3:
+            if (points) {
+                YGNodeStyleSetPosition(node, edges[which], length.value);
+            } else if (percent) {
+                YGNodeStyleSetPositionPercent(node, edges[which], length.value);
+            } else {
+                YGNodeStyleSetPositionAuto(node, edges[which]);
+            }
+            break;
+        case 4:
+            if (points) {
+                YGNodeStyleSetWidth(node, length.value);
+            } else if (percent) {
+                YGNodeStyleSetWidthPercent(node, length.value);
+            } else {
+                YGNodeStyleSetWidthAuto(node);
+            }
+            break;
+        case 5:
+            if (points) {
+                YGNodeStyleSetHeight(node, length.value);
+            } else if (percent) {
+                YGNodeStyleSetHeightPercent(node, length.value);
+            } else {
+                YGNodeStyleSetHeightAuto(node);
+            }
+            break;
+#define LAYOUT_LIMIT(index, setter) \
+        case index: \
+            if (percent) { \
+                setter##Percent(node, length.value); \
+            } else { \
+                setter(node, points ? length.value : YGUndefined); \
+            } \
+            break;
+        LAYOUT_LIMIT(6, YGNodeStyleSetMinWidth)
+        LAYOUT_LIMIT(7, YGNodeStyleSetMinHeight)
+        LAYOUT_LIMIT(8, YGNodeStyleSetMaxWidth)
+        LAYOUT_LIMIT(9, YGNodeStyleSetMaxHeight)
+#undef LAYOUT_LIMIT
+        default:
+            break;
+    }
+}
+
+/*
+    layoutWidth, layoutHeight, layoutLeft, layoutTop : what the last layout
+    gave the canvas, in its parent (getDimensions() without an object). NaN
+    before the first layout.
+*/
+#define LAYOUT_GETTER(name, function)                                        \
+    bool JSCanvas::JSGetter_##name(JSContext *cx, JS::MutableHandleValue vp) \
+    {                                                                        \
+        vp.setNumber(static_cast<double>(function(m_CanvasHandler->m_YogaRef))); \
+                                                                             \
+        return true;                                                         \
+    }
+
+LAYOUT_GETTER(layoutWidth, YGNodeLayoutGetWidth)
+LAYOUT_GETTER(layoutHeight, YGNodeLayoutGetHeight)
+LAYOUT_GETTER(layoutLeft, YGNodeLayoutGetLeft)
+LAYOUT_GETTER(layoutTop, YGNodeLayoutGetTop)
+#undef LAYOUT_GETTER
+
+bool JSCanvas::JS_setLayout(JSContext *cx, JS::CallArgs &args)
+{
+    if (!args[0].isObject()) {
+        JS_ReportErrorUTF8(cx, "setLayout() expects an object");
+        return false;
+    }
+
+    static const struct { const char *suffix; YGEdge edge; } edges[] = {
+        { "Top", YGEdgeTop }, { "Right", YGEdgeRight }, { "Bottom", YGEdgeBottom }, { "Left", YGEdgeLeft }
+    };
+
+    JS::RootedObject style(cx, &args[0].toObject());
+    YGNodeRef node = m_CanvasHandler->m_YogaRef;
+
+    /*
+        The boxes of CSS are laid out as the specification says : without
+        what the configuration of the other canvases keeps of the old Yoga
+    */
+    static YGConfigRef standard = nullptr;
+
+    if (standard == nullptr) {
+        standard = YGConfigNew();
+        YGConfigSetPointScaleFactor(standard,
+            Interface::SystemInterface::GetInstance()->backingStorePixelRatio());
+    }
+
+    if (YGNodeGetConfig(node) != standard) {
+        YGNodeSetConfig(node, standard);
+    }
+
+    /*
+        Another canvas : its style is copied. Many boxes have the same
+        style, which is then read once, on a canvas kept for that.
+    */
+    if (JSCanvas::InstanceOf(style)) {
+        Graphics::CanvasHandler *from = JSCanvas::GetInstanceUnsafe(style)->getHandler();
+
+        if (from != nullptr && from != m_CanvasHandler) {
+            YGNodeCopyStyle(node, from->m_YogaRef);
+            m_CanvasHandler->setFixedInParent(false);
+            m_CanvasHandler->setClipsContent(!from->canOverflow());
+            m_CanvasHandler->m_ContentHasEdges = true;
+        }
+
+        return true;
+    }
+
+    LayoutLength length;
+    std::string keyword;
+    float number;
+    char name[32];
+
+    if (!ReadLayoutKeyword(cx, style, "position", &keyword)) {
+        return false;
+    }
+
+    YGNodeStyleSetPositionType(node, keyword == "absolute" || keyword == "fixed" ? YGPositionTypeAbsolute
+                                     : keyword == "relative" || keyword == "sticky" ? YGPositionTypeRelative
+                                     : YGPositionTypeStatic);
+    /* Not scrolled with what its parent has */
+    m_CanvasHandler->setFixedInParent(keyword == "fixed");
+
+    if (!ReadLayoutKeyword(cx, style, "display", &keyword)) {
+        return false;
+    }
+
+    YGNodeStyleSetDisplay(node, keyword == "none" ? YGDisplayNone
+                                : keyword == "contents" ? YGDisplayContents : YGDisplayFlex);
+
+    if (!ReadLayoutKeyword(cx, style, "boxSizing", &keyword)) {
+        return false;
+    }
+
+    YGNodeStyleSetBoxSizing(node, keyword == "content-box" ? YGBoxSizingContentBox : YGBoxSizingBorderBox);
+
+    if (!ReadLayoutKeyword(cx, style, "overflow", &keyword)) {
+        return false;
+    }
+
+    /* What is out of the box is drawn unless the canvas clips its content */
+    m_CanvasHandler->setClipsContent(keyword == "hidden" || keyword == "scroll");
+    m_CanvasHandler->m_ContentHasEdges = true;
+    YGNodeStyleSetOverflow(node, keyword == "hidden" ? YGOverflowHidden
+                                 : keyword == "scroll" ? YGOverflowScroll : YGOverflowVisible);
+
+    if (!ReadLayoutKeyword(cx, style, "flexDirection", &keyword)) {
+        return false;
+    }
+
+    YGNodeStyleSetFlexDirection(node, keyword == "row" ? YGFlexDirectionRow
+                                      : keyword == "row-reverse" ? YGFlexDirectionRowReverse
+                                      : keyword == "column-reverse" ? YGFlexDirectionColumnReverse
+                                      : YGFlexDirectionColumn);
+
+    if (!ReadLayoutKeyword(cx, style, "flexWrap", &keyword)) {
+        return false;
+    }
+
+    YGNodeStyleSetFlexWrap(node, keyword == "wrap" ? YGWrapWrap
+                                 : keyword == "wrap-reverse" ? YGWrapWrapReverse : YGWrapNoWrap);
+
+    if (!ReadLayoutKeyword(cx, style, "justifyContent", &keyword)) {
+        return false;
+    }
+
+    YGNodeStyleSetJustifyContent(node, keyword == "center" ? YGJustifyCenter
+                                       : keyword == "flex-end" || keyword == "end" ? YGJustifyFlexEnd
+                                       : keyword == "space-between" ? YGJustifySpaceBetween
+                                       : keyword == "space-around" ? YGJustifySpaceAround
+                                       : keyword == "space-evenly" ? YGJustifySpaceEvenly : YGJustifyFlexStart);
+
+    if (!ReadLayoutKeyword(cx, style, "alignItems", &keyword)) {
+        return false;
+    }
+
+    YGNodeStyleSetAlignItems(node, LayoutAlign(keyword, YGAlignStretch));
+
+    if (!ReadLayoutKeyword(cx, style, "alignSelf", &keyword)) {
+        return false;
+    }
+
+    YGNodeStyleSetAlignSelf(node, LayoutAlign(keyword, YGAlignAuto));
+
+    if (!ReadLayoutKeyword(cx, style, "alignContent", &keyword)) {
+        return false;
+    }
+
+    YGNodeStyleSetAlignContent(node, LayoutAlign(keyword, YGAlignFlexStart));
+
+    if (!ReadLayoutNumber(cx, style, "flexGrow", 0, &number)) {
+        return false;
+    }
+
+    YGNodeStyleSetFlexGrow(node, number);
+
+    if (!ReadLayoutNumber(cx, style, "flexShrink", 1, &number)) {
+        return false;
+    }
+
+    YGNodeStyleSetFlexShrink(node, number);
+
+    if (!ReadLayoutNumber(cx, style, "aspectRatio", YGUndefined, &number)) {
+        return false;
+    }
+
+    YGNodeStyleSetAspectRatio(node, number);
+
+    if (!ReadLayoutLength(cx, style, "flexBasis", &length)) {
+        return false;
+    }
+
+    switch (length.kind) {
+        case LayoutLength::kPoints: YGNodeStyleSetFlexBasis(node, length.value); break;
+        case LayoutLength::kPercent: YGNodeStyleSetFlexBasisPercent(node, length.value); break;
+        default: YGNodeStyleSetFlexBasisAuto(node); break;
+    }
+
+    if (!ReadLayoutLength(cx, style, "width", &length)) {
+        return false;
+    }
+
+    switch (length.kind) {
+        case LayoutLength::kPoints: YGNodeStyleSetWidth(node, length.value); break;
+        case LayoutLength::kPercent: YGNodeStyleSetWidthPercent(node, length.value); break;
+        default: YGNodeStyleSetWidthAuto(node); break;
+    }
+
+    if (!ReadLayoutLength(cx, style, "height", &length)) {
+        return false;
+    }
+
+    switch (length.kind) {
+        case LayoutLength::kPoints: YGNodeStyleSetHeight(node, length.value); break;
+        case LayoutLength::kPercent: YGNodeStyleSetHeightPercent(node, length.value); break;
+        default: YGNodeStyleSetHeightAuto(node); break;
+    }
+
+#define LAYOUT_LIMIT(property, setter) \
+    if (!ReadLayoutLength(cx, style, property, &length)) { \
+        return false; \
+    } \
+    if (length.kind == LayoutLength::kPercent) { \
+        setter##Percent(node, length.value); \
+    } else { \
+        setter(node, length.kind == LayoutLength::kPoints ? length.value : YGUndefined); \
+    }
+
+    LAYOUT_LIMIT("minWidth", YGNodeStyleSetMinWidth)
+    LAYOUT_LIMIT("minHeight", YGNodeStyleSetMinHeight)
+    LAYOUT_LIMIT("maxWidth", YGNodeStyleSetMaxWidth)
+    LAYOUT_LIMIT("maxHeight", YGNodeStyleSetMaxHeight)
+#undef LAYOUT_LIMIT
+
+    if (!ReadLayoutLength(cx, style, "rowGap", &length)) {
+        return false;
+    }
+
+    if (length.kind == LayoutLength::kPercent) {
+        YGNodeStyleSetGapPercent(node, YGGutterRow, length.value);
+    } else {
+        YGNodeStyleSetGap(node, YGGutterRow, length.kind == LayoutLength::kPoints ? length.value : 0);
+    }
+
+    if (!ReadLayoutLength(cx, style, "columnGap", &length)) {
+        return false;
+    }
+
+    if (length.kind == LayoutLength::kPercent) {
+        YGNodeStyleSetGapPercent(node, YGGutterColumn, length.value);
+    } else {
+        YGNodeStyleSetGap(node, YGGutterColumn, length.kind == LayoutLength::kPoints ? length.value : 0);
+    }
+
+    for (const auto &edge : edges) {
+        /* "top", "right"... : where the box is, or how far it's moved */
+        snprintf(name, sizeof(name), "%c%s", tolower(edge.suffix[0]), edge.suffix + 1);
+
+        if (!ReadLayoutLength(cx, style, name, &length)) {
+            return false;
+        }
+
+        switch (length.kind) {
+            case LayoutLength::kPoints: YGNodeStyleSetPosition(node, edge.edge, length.value); break;
+            case LayoutLength::kPercent: YGNodeStyleSetPositionPercent(node, edge.edge, length.value); break;
+            default: YGNodeStyleSetPositionAuto(node, edge.edge); break;
+        }
+
+        snprintf(name, sizeof(name), "margin%s", edge.suffix);
+
+        if (!ReadLayoutLength(cx, style, name, &length)) {
+            return false;
+        }
+
+        switch (length.kind) {
+            case LayoutLength::kPoints: YGNodeStyleSetMargin(node, edge.edge, length.value); break;
+            case LayoutLength::kPercent: YGNodeStyleSetMarginPercent(node, edge.edge, length.value); break;
+            case LayoutLength::kAuto: YGNodeStyleSetMarginAuto(node, edge.edge); break;
+            default: YGNodeStyleSetMargin(node, edge.edge, 0); break;
+        }
+
+        snprintf(name, sizeof(name), "padding%s", edge.suffix);
+
+        if (!ReadLayoutLength(cx, style, name, &length)) {
+            return false;
+        }
+
+        if (length.kind == LayoutLength::kPercent) {
+            YGNodeStyleSetPaddingPercent(node, edge.edge, length.value);
+        } else {
+            YGNodeStyleSetPadding(node, edge.edge, length.kind == LayoutLength::kPoints ? length.value : 0);
+        }
+
+        snprintf(name, sizeof(name), "border%sWidth", edge.suffix);
+
+        if (!ReadLayoutLength(cx, style, name, &length)) {
+            return false;
+        }
+
+        YGNodeStyleSetBorder(node, edge.edge, length.kind == LayoutLength::kPoints ? length.value : 0);
+    }
+
+    return true;
+}
+// }}}
 
 bool JSCanvas::JS_getDimensions(JSContext *cx, JS::CallArgs &args)
 {
@@ -1669,6 +2173,10 @@ JSFunctionSpec *JSCanvas::ListMethods()
         CLASSMAPPER_FN_TYPED(JSCanvas, setZoom),
         CLASSMAPPER_FN_TYPED(JSCanvas, setScale),
         CLASSMAPPER_FN(JSCanvas, getDimensions, 0),
+        CLASSMAPPER_FN(JSCanvas, setLayout, 1),
+        CLASSMAPPER_FN_TYPED(JSCanvas, setMeasure),
+        CLASSMAPPER_FN_TYPED(JSCanvas, setLayoutPosition),
+        CLASSMAPPER_FN_TYPED(JSCanvas, setLayoutLength),
         JS_FS_END
     };
 
@@ -1739,6 +2247,10 @@ JSPropertySpec *JSCanvas::ListProperties()
         CLASSMAPPER_PROP_GS(JSCanvas, aspectRatio),
 
         CLASSMAPPER_PROP_G(JSCanvas, idx),
+        CLASSMAPPER_PROP_G(JSCanvas, layoutWidth),
+        CLASSMAPPER_PROP_G(JSCanvas, layoutHeight),
+        CLASSMAPPER_PROP_G(JSCanvas, layoutLeft),
+        CLASSMAPPER_PROP_G(JSCanvas, layoutTop),
         CLASSMAPPER_PROP_G(JSCanvas, clientWidth),
         CLASSMAPPER_PROP_G(JSCanvas, clientHeight),
         CLASSMAPPER_PROP_G(JSCanvas, clientTop),
@@ -1919,9 +2431,15 @@ void JSCanvas::onMessage(const SharedMessages::Message &msg)
 
             int evtype = (InputEvent::Type)msg.m_Args[1].toInt();
 
-            /* The properties are read-only : each one is set once */
-            if (evtype != InputEvent::kMouseDragOver_Type
-                    && evtype != InputEvent::kMouseDrop_Type) {
+            /*
+                Something dragged over this canvas, or dropped on it : the canvas
+                is the target, and what is dragged the source. A property of an
+                event is defined once (it can't be changed).
+            */
+            if (evtype == InputEvent::kMouseDragOver_Type || evtype == InputEvent::kMouseDrop_Type) {
+                obj.set("source", target->m_JsObj);
+                obj.set("target", self);
+            } else {
                 obj.set("target", target->m_JsObj);
             }
 
@@ -1947,11 +2465,6 @@ void JSCanvas::onMessage(const SharedMessages::Message &msg)
                 case InputEvent::kMouseDragStart_Type:
                 case InputEvent::kMouseDragEnd_Type:
                     obj.set("source", self);
-                    break;
-                case InputEvent::kMouseDragOver_Type:
-                case InputEvent::kMouseDrop_Type:
-                    obj.set("source", target->m_JsObj);
-                    obj.set("target", self);
                     break;
                 default:
                     break;

@@ -2085,6 +2085,144 @@ Tests.registerAsync("Canvas without surface, record kept as an image", function(
 }, 8000);
 
 // The surface of a canvas is replaced when it draws a lot of big paths
+Tests.register("Canvas.roundRect", function() {
+    var ctx = create();
+
+    // A path
+    ctx.fillStyle = "#ff0000";
+    ctx.beginPath();
+    ctx.roundRect(10, 10, 80, 80, 30);
+    ctx.fill();
+
+    assertPixel(ctx, 50, 50, RED, "Inside");
+    assertPixel(ctx, 12, 12, TRANSPARENT, "The corner is round");
+    assertPixel(ctx, 50, 12, RED, "The side isn't");
+
+    // A clip
+    ctx = create();
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(10, 10, 80, 80, 30);
+    ctx.clip();
+    ctx.fillStyle = "#0000ff";
+    ctx.fillRect(0, 0, 100, 100);
+    ctx.restore();
+
+    assertPixel(ctx, 50, 50, BLUE, "Inside the clip");
+    assertPixel(ctx, 12, 12, TRANSPARENT, "The corner of the clip");
+    assertPixel(ctx, 5, 50, TRANSPARENT, "Outside the clip");
+
+    // The color is the one of before save() too
+    ctx.fillRect(0, 0, 5, 5);
+    assertPixel(ctx, 2, 2, BLACK, "The clip is gone after restore()");
+});
+
+Tests.register("Canvas.boxShadow", function() {
+    var ctx = create();
+
+    // Around the box only
+    ctx.boxShadow(20, 20, 40, 40, 0, 10, 10, 0, 0, "#00ff00");
+
+    assertPixel(ctx, 65, 65, GREEN, "The shadow, moved");
+    assertPixel(ctx, 65, 40, GREEN, "On the side");
+    assertPixel(ctx, 40, 40, TRANSPARENT, "Nothing under the box");
+    assertPixel(ctx, 15, 15, TRANSPARENT, "Nothing where it isn't");
+    assertPixel(ctx, 75, 75, TRANSPARENT, "Not further");
+
+    // Bigger than the box
+    ctx = create();
+    ctx.boxShadow(20, 20, 40, 40, 0, 0, 0, 0, 5, "rgba(255, 0, 0, 1)");
+
+    assertPixel(ctx, 17, 40, RED, "Spread on the left");
+    assertPixel(ctx, 62, 40, RED, "And on the right");
+    assertPixel(ctx, 40, 40, TRANSPARENT, "Not under the box");
+    assertPixel(ctx, 12, 40, TRANSPARENT, "Not further than the spread");
+
+    // Blurred : it fades
+    ctx = create();
+    ctx.boxShadow(30, 30, 40, 40, 0, 0, 0, 16, 0, "#000000");
+
+    var near = pixel(ctx, 27, 50)[3], far = pixel(ctx, 20, 50)[3];
+
+    Assert(near > far && far > 0 && near < 255, "A blurred shadow fades : " + near + ", " + far);
+    assertPixel(ctx, 50, 50, TRANSPARENT, "Nothing under the box");
+
+    // Inside the box only
+    ctx = create();
+    ctx.boxShadow(20, 20, 60, 60, 0, 10, 10, 0, 0, "#0000ff", true);
+
+    assertPixel(ctx, 25, 50, BLUE, "The inner shadow, on the left");
+    assertPixel(ctx, 50, 25, BLUE, "And at the top");
+    assertPixel(ctx, 50, 50, TRANSPARENT, "Not in the middle");
+    assertPixel(ctx, 75, 75, TRANSPARENT, "Nor at the other end");
+    assertPixel(ctx, 15, 50, TRANSPARENT, "Nor outside");
+
+    // Round corners
+    ctx = create();
+    ctx.boxShadow(20, 20, 60, 60, 30, 0, 0, 0, 4, "#ff0000");
+
+    assertPixel(ctx, 18, 50, RED, "Around a round box");
+    assertPixel(ctx, 21, 21, TRANSPARENT, "Its corner is round too");
+});
+
+Tests.register("Canvas.boxBorders", function() {
+    var ctx = create();
+    var YELLOW = [255, 255, 0, 255];
+
+    // Four sides, each with its width and its color
+    ctx.boxBorders(10, 10, 80, 80, 0, [10, 20, 10, 20], ["#ff0000", "#00ff00", "#0000ff", "#ffff00"]);
+
+    assertPixel(ctx, 50, 15, RED, "Top");
+    assertPixel(ctx, 80, 50, GREEN, "Right");
+    assertPixel(ctx, 50, 85, BLUE, "Bottom");
+    assertPixel(ctx, 20, 50, YELLOW, "Left");
+    assertPixel(ctx, 50, 50, TRANSPARENT, "Nothing inside");
+    assertPixel(ctx, 5, 50, TRANSPARENT, "Nor outside");
+
+    // They meet on the diagonal of the corner
+    assertPixel(ctx, 24, 13, RED, "The top side, over the diagonal");
+    assertPixel(ctx, 14, 17, YELLOW, "The left side, under it");
+    assertPixel(ctx, 76, 13, RED, "The top side, at its other end");
+    assertPixel(ctx, 86, 17, GREEN, "The right side, under it");
+
+    // A side without color
+    ctx = create();
+    ctx.boxBorders(10, 10, 80, 80, 0, [10, 10, 10, 10], ["#ff0000", null, "#ff0000", "#ff0000"]);
+
+    assertPixel(ctx, 50, 15, RED, "A side with a color");
+    assertPixel(ctx, 85, 50, TRANSPARENT, "The side without color");
+    assertPixel(ctx, 88, 13, TRANSPARENT, "Its half of the corner");
+
+    // Borders of a box without size : triangles
+    ctx = create();
+    ctx.boxBorders(10, 10, 80, 80, 0, [40, 40, 40, 40], [null, null, "#0000ff", null]);
+
+    assertPixel(ctx, 50, 80, BLUE, "The triangle of the bottom side");
+    assertPixel(ctx, 50, 55, BLUE, "Up to the middle");
+    assertPixel(ctx, 50, 40, TRANSPARENT, "Not over the middle");
+    assertPixel(ctx, 20, 60, TRANSPARENT, "Nor on the left side");
+
+    // Round corners, with sides that differ
+    ctx = create();
+    ctx.boxBorders(10, 10, 80, 80, 20, [4, 4, 4, 12], ["#ff0000", "#ff0000", "#ff0000", "#0000ff"]);
+
+    assertPixel(ctx, 12, 12, TRANSPARENT, "The corner is round");
+    assertPixel(ctx, 16, 50, BLUE, "The thick side");
+    assertPixel(ctx, 50, 12, RED, "A thin side");
+    assertPixel(ctx, 50, 50, TRANSPARENT, "Nothing inside");
+    assertPixel(ctx, 24, 24, TRANSPARENT, "The inside has a round corner too");
+    assertPixel(ctx, 20, 30, BLUE, "The thick side, in the corner");
+
+    // One color : one shape
+    ctx = create();
+    ctx.boxBorders(10, 10, 80, 80, 20, [4, 4, 4, 12], ["#ff0000", "#ff0000", "#ff0000", "#ff0000"]);
+
+    assertPixel(ctx, 16, 50, RED, "A side");
+    assertPixel(ctx, 17, 20, RED, "In the corner");
+    assertPixel(ctx, 12, 12, TRANSPARENT, "Out of the round corner");
+    assertPixel(ctx, 50, 50, TRANSPARENT, "Nothing inside");
+});
+
 Tests.registerAsync("Canvas with a lot of big paths", function(next) {
     var canvases = [false, true].map(function(withClip, i) {
         var canvas = new Canvas(300, 300), ctx = canvas.getContext("2d"), frame = 0;

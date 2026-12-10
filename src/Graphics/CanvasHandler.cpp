@@ -14,6 +14,7 @@
 
 #include "Interface/SystemInterface.h"
 #include "Binding/JSCanvas2DContext.h"
+#include "Graphics/Paragraph.h"
 
 #include "include/core/SkBlurTypes.h"
 #include "include/core/SkCanvas.h"
@@ -97,6 +98,73 @@ CanvasHandler::CanvasHandler(float width,
 
     m_Content.scrollLeft = 0;
     m_Content.scrollTop  = 0;
+}
+
+/* What Yoga calls for a canvas measured by its text */
+static YGSize MeasureParagraph(YGNodeConstRef node, float width, YGMeasureMode widthMode,
+                               float height, YGMeasureMode heightMode)
+{
+    CanvasHandler *handler = static_cast<CanvasHandler *>(YGNodeGetContext(node));
+    Paragraph *paragraph   = handler ? handler->getMeasure() : nullptr;
+
+    if (!paragraph) {
+        return { 0, 0 };
+    }
+
+    Paragraph::Fit fit = widthMode == YGMeasureModeExactly ? Paragraph::Fit::kExactly
+                         : widthMode == YGMeasureModeAtMost ? Paragraph::Fit::kAtMost
+                         : Paragraph::Fit::kUnbounded;
+
+    /*
+        Yoga applies a maximal width to the size it is given, but doesn't
+        ask again for the height of the text at that width when nothing else
+        bounds it (an absolute canvas)
+    */
+    const YGValue maxWidth = YGNodeStyleGetMaxWidth(node);
+
+    if (maxWidth.unit == YGUnitPoint && fit != Paragraph::Fit::kExactly
+        && (fit == Paragraph::Fit::kUnbounded || maxWidth.value < width)) {
+        width = maxWidth.value;
+        fit   = Paragraph::Fit::kAtMost;
+    }
+
+    const SkSize size = paragraph->measure(width, fit);
+
+    return { size.width(), size.height() };
+}
+
+/* The baseline of its first line, for what is aligned on baselines */
+static float BaselineOfParagraph(YGNodeConstRef node, float width, float height)
+{
+    CanvasHandler *handler = static_cast<CanvasHandler *>(YGNodeGetContext(node));
+    Paragraph *paragraph   = handler ? handler->getMeasure() : nullptr;
+    skia::textlayout::Paragraph *text = paragraph ? paragraph->get() : nullptr;
+
+    return text ? text->getAlphabeticBaseline() : height;
+}
+
+void CanvasHandler::setMeasure(std::shared_ptr<Paragraph> paragraph)
+{
+    if (paragraph && m_nChildren != 0) {
+        /* Yoga only measures leaves */
+        return;
+    }
+
+    m_Measure = std::move(paragraph);
+
+    if (m_Measure) {
+        YGNodeSetMeasureFunc(m_YogaRef, MeasureParagraph);
+        YGNodeSetBaselineFunc(m_YogaRef, BaselineOfParagraph);
+        /* The sizes it is given are rounded up : a narrower box would break its last word */
+        YGNodeSetNodeType(m_YogaRef, YGNodeTypeText);
+        /* Its text changed : the sizes Yoga remembers are the ones of the old one */
+        YGNodeMarkDirty(m_YogaRef);
+    } else if (YGNodeHasMeasureFunc(m_YogaRef)) {
+        YGNodeMarkDirty(m_YogaRef);
+        YGNodeSetMeasureFunc(m_YogaRef, nullptr);
+        YGNodeSetBaselineFunc(m_YogaRef, nullptr);
+        YGNodeSetNodeType(m_YogaRef, YGNodeTypeDefault);
+    }
 }
 
 void CanvasHandler::computeLayoutPositions()
@@ -301,10 +369,16 @@ void CanvasHandler::setPropCoating(float coating)
     p_Coating = nidium_max(coating, 0);
 
     if (m_Context) {
+        /* The size the layout gave : a canvas whose style has no size has no other */
+        float width  = p_Width.getCachedValue();
+        float height = p_Height.getCachedValue();
+
         m_Context->translate(-tmppadding, -tmppadding);
 
-        m_Context->setSize(p_Width + (p_Coating * 2),
-                           p_Height + (p_Coating * 2));
+        if (!std::isnan(width) && !std::isnan(height)) {
+            m_Context->setSize(width + (p_Coating * 2),
+                               height + (p_Coating * 2));
+        }
 
         m_Context->translate(p_Coating, p_Coating);
 
@@ -427,8 +501,8 @@ void CanvasHandler::addChild(CanvasHandler *insert,
             break;
     }
 
-    YGNodeInsertChild(m_YogaRef, insert->m_YogaRef,
-                      position == POSITION_BACK ? 0 : m_nChildren);
+    /* The first child of Yoga too, when it's the first canvas */
+    YGNodeInsertChild(m_YogaRef, insert->m_YogaRef, position == POSITION_BACK ? 0 : m_nChildren);
 
     insert->m_Parent = this;
     m_nChildren++;
@@ -623,6 +697,13 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
 
     int maxChildrenWidth  = p_Width.getCachedValue(),
         maxChildrenHeight = p_Height.getCachedValue();
+    /* What follows the children of a box of CSS, in what it scrolls : its padding and its border */
+    int edgeRight = 0, edgeBottom = 0;
+
+    if (m_ContentHasEdges) {
+        edgeRight  = lroundf(YGNodeLayoutGetPadding(m_YogaRef, YGEdgeRight) + YGNodeLayoutGetBorder(m_YogaRef, YGEdgeRight));
+        edgeBottom = lroundf(YGNodeLayoutGetPadding(m_YogaRef, YGEdgeBottom) + YGNodeLayoutGetBorder(m_YogaRef, YGEdgeBottom));
+    }
 
 
     /*
@@ -833,6 +914,7 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
                 in order to compute the contentHeight/Width
             */
             if (cur->m_CoordPosition != COORD_ABSOLUTE
+                && cur->m_CoordPosition != COORD_FIXED
                 && cur->m_Visibility == CANVAS_VISIBILITY_VISIBLE) {
 
                 int actualChildrenHeightPlusTop
@@ -844,11 +926,11 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
                                                         ? cur->m_Content._width
                                                         : cur->getComputedWidth());
 
-                if (actualChildrenHeightPlusTop > maxChildrenHeight) {
-                    maxChildrenHeight = actualChildrenHeightPlusTop;
+                if (actualChildrenHeightPlusTop + edgeBottom > maxChildrenHeight) {
+                    maxChildrenHeight = actualChildrenHeightPlusTop + edgeBottom;
                 }
-                if (actualChildrenWidthPlusLeft > maxChildrenWidth) {
-                    maxChildrenWidth = actualChildrenWidthPlusLeft;
+                if (actualChildrenWidthPlusLeft + edgeRight > maxChildrenWidth) {
+                    maxChildrenWidth = actualChildrenWidthPlusLeft + edgeRight;
                 }
             }
             /* restore the old clip (layerize could have altered it) */

@@ -11,6 +11,17 @@ Tests.register("VM.run", function() {
     VM.run("1 + 1");
 });
 
+// Code that has no file of its own : reading them was a crash when no directory could be told
+Tests.register("VM.run (__dirname and __filename without a file)", function() {
+    for (const options of [{}, {scope: {}}, {filename: "not a file"}]) {
+        Assert(["string", "undefined"].includes(VM.run("typeof __dirname", options)));
+        Assert(["string", "undefined"].includes(VM.run("typeof __filename", options)));
+    }
+
+    Assert(["string", "undefined"].includes(new Function("return typeof __dirname")()));
+    Assert.equal(typeof __dirname, "string");
+});
+
 Tests.register("VM.run (capture args from current env)", function() {
     VM.run("Assert(VM_TEST_GLOBAL_VAR, 'VM_TEST_GLOBAL_VAR should be defined')");
 });

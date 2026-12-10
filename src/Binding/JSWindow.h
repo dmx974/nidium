@@ -14,6 +14,9 @@
 #include "Frontend/InputHandler.h"
 #include "Binding/JSGlobal.h"
 
+#include <memory>
+#include <vector>
+
 namespace Nidium {
 namespace Graphics {
   class CanvasHandler;
@@ -26,8 +29,7 @@ class JSWindow : public ClassMapperWithEvents<JSWindow>
 public:
 
     JSWindow(NidiumJS *njs)
-        : m_RequestedFrame(NULL), m_RunningFrame(NULL), m_LastFrameId(0),
-          m_Dragging(false){};
+        : m_Dragging(false){};
 
     virtual ~JSWindow();
 
@@ -68,7 +70,7 @@ public:
     void dragEnd();
 
     void textInput(const char *data);
-    void textEdit(const char *data);
+    void textEdit(const char *data, int start = -1, int length = -1);
     void keyupdown(int keycode, int mod, int state, int repeat, int location);
 
     void onKeyUpDown(int keyCode, int location, int mod, bool repeat, bool isUpKey);
@@ -78,19 +80,21 @@ public:
     void onCompositionEnd();
 
     /* The id cancelFrameCallback() takes, as cancelAnimationFrame() */
-    uint32_t addFrameCallback(JS::MutableHandleValue cb);
+    uint32_t addFrameCallback(JS::HandleValue cb);
     void cancelFrameCallback(uint32_t id);
     void callFrameCallbacks(double ts, bool garbage = false);
+    /*
+        Calls the "_onbeforelayout" function of the window, if it has one :
+        in each frame, after the requestAnimationFrame() callbacks and
+        before the layout is computed. What displays a document applies
+        there what changed since the last frame.
+    */
+    void callBeforeLayout();
+    bool callAfterLayout();
     /* A callback of requestAnimationFrame() waits for the next frame */
     bool hasFrameCallbacks() const
     {
-        for (struct _requestedFrame *frame = m_RequestedFrame; frame; frame = frame->m_Next) {
-            if (!frame->m_Cancelled) {
-                return true;
-            }
-        }
-
-        return false;
+        return !m_FrameCallbacks.empty();
     }
 
     void initDataBase();
@@ -132,6 +136,7 @@ protected:
     NIDIUM_DECL_JSCALL(open);
     NIDIUM_DECL_JSCALL(setSystemTray);
     NIDIUM_DECL_JSCALL(openURL);
+    void JS_setTextInputArea(JSContext *cx, double x, double y, double width, double height);
     NIDIUM_DECL_JSCALL(exec);
     NIDIUM_DECL_JSCALL(openApplication);
     NIDIUM_DECL_JSCALL(openInspector);
@@ -160,22 +165,26 @@ protected:
 private:
     bool dragEvent(const char *name, int x, int y);
 
-    struct _requestedFrame
+    /*
+        What requestAnimationFrame() registered : called in order by the
+        next frame, unless cancelAnimationFrame() was given its id
+    */
+    struct FrameCallback
     {
-        JS::PersistentRootedValue m_Cb;
-        struct _requestedFrame *m_Next;
         uint32_t m_Id;
-        bool m_Cancelled;
-        _requestedFrame(JSContext *cx) : m_Cb(cx)
+        bool m_Cancelled = false;
+        JS::PersistentRootedValue m_Cb;
+
+        FrameCallback(JSContext *cx, uint32_t id, JS::HandleValue cb)
+            : m_Id(id), m_Cb(cx, cb)
         {
-            m_Next      = NULL;
-            m_Id        = 0;
-            m_Cancelled = false;
         }
-    } * m_RequestedFrame;
-    /* The callbacks of the frame being run (a callback can cancel the next ones) */
-    struct _requestedFrame *m_RunningFrame;
-    uint32_t m_LastFrameId;
+    };
+
+    std::vector<std::unique_ptr<FrameCallback>> m_FrameCallbacks;
+    /* The ones of the frame that is running */
+    std::vector<std::unique_ptr<FrameCallback>> *m_RunningFrameCallbacks = nullptr;
+    uint32_t m_LastFrameCallbackId = 0;
 
     bool m_Dragging;
     JS::Heap<JSObject *> m_DraggedFiles;

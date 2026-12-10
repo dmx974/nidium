@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 nidium is a C++ rendering engine/runtime for apps written in JavaScript, without a browser: SpiderMonkey 153 ESR (JS),
-Skia m159 (2D: on Metal on macOS, on OpenGL 3.2 core otherwise), ANGLE (WebGL: GLES on Metal on macOS, shader translation otherwise), Yoga 3 (layout), SDL3 (window/input), FFmpeg 9 + PortAudio
+Skia m159 (2D: on Metal on macOS, on OpenGL 3.2 core otherwise), ANGLE (WebGL: GLES on Metal on macOS, shader translation otherwise), Yoga 3 (layout), HarfBuzz 13 (text, through the paragraphs of Skia), SDL3 (window/input), FFmpeg 9 + PortAudio
 (audio/video) and libapenetwork (event loop, sockets, TLS with OpenSSL 4, DNS with c-ares).
 
 Two products share the same core:
@@ -78,7 +78,7 @@ cd tests/jsunittest
 cd ../../bin && ./nidium.app/Contents/MacOS/nidium ../tests/jsunittest/unittests.nml --frontend
 ```
 
-Expected on macOS: the 121 server tests pass, and 240 of the 244 frontend ones, with Metal as with the two OpenGL builds (see `NIDIUM_METAL` in the Skia section). Known frontend failures:
+Expected on macOS: the 133 server tests pass, and 268 of the 272 frontend ones, with Metal as with the two OpenGL builds (see `NIDIUM_METAL` in the Skia section). Known frontend failures:
 
 - `Canvas.fillRect` and `Canvas.left` compare screenshots with `skdiff`, which isn't built (the references are also 1x
   screenshots). Add new graphical tests to `CanvasPixels.js`, which checks the color of some pixels, and layout tests to
@@ -166,7 +166,10 @@ Other tools:
   `SkiaContext` records what is drawn (`CreateRecording()`), and the frame draws the record on the window
   (`composePicture()`), clipped to the size the surface would have. Repainting it costs no render pass, and it has no
   texture. A record that costs to draw again (a path, a shadow: `willDraw(cost)`) and wasn't changed for 3 frames is
-  drawn once in a texture (`cachePicture()`), dropped when the canvas is drawn again. What needs pixels gives the
+  drawn once in a texture (`cachePicture()`), dropped when the canvas is drawn again. A translucent canvas
+  is drawn as a whole (in a layer, 20 us each) unless its record is one shape (`willDraw(cost, flat)`,
+  `recordNeedsLayer()`): the frame then plays it with paints that have its opacity (`OpacityCanvas` in
+  `Context.cpp`), which is what hundreds of translucent elements that move need. What needs pixels gives the
   context a surface for good (`useSurface()`: reading or writing pixels, `clearRect()` of a part, another blend mode,
   a shader, 5 frames drawn over each other without `clear()`). The state of the SkCanvas is rebuilt on the new canvas
   each time (`restoreCanvasState()`: `_State` keeps the clips and the matrix of each `save()`), so add what changes
@@ -175,7 +178,10 @@ Other tools:
   it's destroyed (`CanvasHandler::detachContext()`), `CanvasContext::getHandler()` can be null.
   A canvas without context has no surface: it's laid out, gets the mouse events and the `paint` event, but isn't
   composed. The surfaces are kept by `SurfaceCache`: the one of a destroyed canvas is given to the next canvas of the
-  same size, or released after 1 to 2s (`SurfaceCache::sweep()`).
+  same size, or released after 1 to 2s (`SurfaceCache::sweep()`). What a context does to the SkCanvas of its
+  surface is above a `save()` the surface makes (`CanvasSurface::Guard()`): the first clips of a context have no
+  `save()` before them, and a clip can't be made bigger, so `reset()` drops everything down to this one for the
+  next canvas. Don't `restoreToCount(1)` such a canvas elsewhere.
 - `src/Frontend`: NML loading (`NML`), assets, frame & input handling.
   A frame is only drawn when something may have changed (`Context::needsFrame()`): some JS ran, a message was
   delivered, an event of the window arrived or a `requestAnimationFrame()` callback waits. Native code changing what is
@@ -214,7 +220,11 @@ Other tools:
   stays wrong on screen. `NIDIUM_VERIFY_REDRAW=1` checks it: each frame that drew a part of the window is compared,
   pixel by pixel, with the whole window drawn apart, and a difference prints a `[redraw] MISMATCH` line (also
   counted in `document.getFrameStats().mismatches`). Run the frontend tests and a few applications with it after
-  changing the composition; `NIDIUM_NO_PARTIAL_REDRAW=1` draws the whole window, to compare. With OpenGL the
+  changing the composition; `NIDIUM_NO_PARTIAL_REDRAW=1` draws the whole window, to compare. Known
+  differences, which aren't forgotten parts: a background with round corners that is a gradient or an image
+  (`dom/paint.js` clips to the round shape, then fills a rectangle) is smoothed differently by Skia when
+  another clip is there, so the pixels of such corners differ a little (`dom-showcase`, Animation page).
+  With OpenGL the
   image of the window is only one (see above), it already shows the last frame: only what changed since is drawn in
   it, and the canvases with their own OpenGL program (`preComposeOn()`) get the part drawn as their scissor.
   On macOS the frames are paced by the display: a `CVDisplayLink` thread calls `UIInterface::displayTick()` at each
@@ -339,11 +349,12 @@ as URL of a GitHub archive, only a commit.
 | zlib | 1.4 | SpiderMonkey has its own copy |
 | LZ4 | 1.10.0 | only for the `"tcp-lz4"` sockets (libapenetwork had a copy of 1.7.1) |
 | Yoga | v3.2.2 | built by `cmake/yoga` (upstream uses `-Werror`) |
-| HarfBuzz | 15.2.0 | text shaping. Built by `cmake/harfbuzz` from its amalgamation (`src/harfbuzz.cc`), the shaper alone: no FreeType, ICU nor text API of the system. Used by `Graphics::TextShaper`, which shapes the paragraphs of `TextLayout` |
+| HarfBuzz | 15.2.0 | text shaping. Built by `cmake/harfbuzz` from its amalgamation (`src/harfbuzz.cc`), the shaper alone: no FreeType, ICU nor text API of the system. Shared by both `Graphics::TextShaper` (`TextLayout`) and Skia's `skshaper`/`skparagraph` |
 | SDL | 3.4.22 | |
 | FFmpeg | 9.1 | installed in `build/deps/ffmpeg/out`: its root has a `VERSION` file that `#include <version>` would pick |
 | ANGLE | chromium/8154 | the branch of Chrome 159, like Skia (both from their GitHub mirrors, pinned to a commit). The translator (ESSL and GLSL outputs), and on macOS `libangle_metal.a`: GLES on Metal, for WebGL |
 | llhttp | v9.5.0 | replaces http-parser, compiled in libnidiumcore |
+| ada | 4.1.1 | the URL parser of the `URL` class (the two files of its release), compiled in libnidiumcore |
 | leveldb, jsoncpp, libzip | 1.23, 1.9.8, 1.12.1 | leveldb and libzip are built with cmake |
 | PortAudio | v19.7.0 | |
 | googletest | 1.17.0 | only with `NIDIUM_UNIT_TESTS` |
@@ -360,8 +371,10 @@ anymore (unused or dead recipes), libnotify is the one of the system (Linux).
   ends with an error after about 10s. `APE_socket_connect()` returns -1 when the resolution fails synchronously.
 - llhttp stays in error after a parse error: `HTTPServer` closes the connection. An upgrade (WebSocket) is reported as
   `HPE_PAUSED_UPGRADE`, the rest of the data starts at `llhttp_get_error_pos()`.
-- Yoga 3 follows the W3C behaviors (no errata set). The size in percents of an out of flow child (`position: "relative"`
-  or `"absolute"` in nidium) is relative to the padding box of its parent, it was the content box with the old Yoga.
+- Yoga 3 follows the W3C behaviors but for one errata (`Frontend::Context`): an out of flow child (`position: "relative"`
+  or `"absolute"` in nidium) without `left` (or `top`) starts at the edge of its parent, not after its padding, as
+  with the Yoga of 2017 (the framework relies on it: the layer of a pressed button). Its size in percents is relative
+  to the padding box of its parent, it was the content box with the old Yoga.
 - SDL3 doesn't enable text input by default: `UIInterface` calls `SDL_StartTextInput()`. Native handles come from the
   properties of the window (`SDL_PROP_WINDOW_COCOA_WINDOW_POINTER`...). The X11 part was ported but never compiled (no Linux build yet).
 - FFmpeg: `src/AV` uses `avcodec_send_packet()`/`avcodec_receive_frame()` and owns its `AVCodecContext`. At the end of a
@@ -383,7 +396,8 @@ anymore (unused or dead recipes), libnotify is the one of the system (Linux).
 
 ## Skia
 
-The sources are the unmodified `chrome/m159` branch. Include its headers from its root (`"include/core/SkCanvas.h"`).
+The sources are the `chrome/m159` branch with one patch (`patch/skia_tokenizer.patch`, see the text below). Include its
+headers from its root (`"include/core/SkCanvas.h"`).
 
 - `cmake/skia/config/include/config/SkUserConfig.h` replaces the file of the same name of Skia, for both Skia and nidium: an
   option that changes the public headers goes there, not in the `CMakeLists.txt` files.
@@ -417,6 +431,31 @@ The sources are the unmodified `chrome/m159` branch. Include its headers from it
   The images of the window keep what was drawn in them: a frame only draws what changed (see the frames, in
   Architecture).
 - Images are decoded by CoreGraphics (`Image::CreateFromEncoded`) and PNG are encoded by it (`cmake/skia/SkPngEncoder_CG.cpp`).
+- Text: `Graphics::Paragraph` is the rich text of Skia (skparagraph: styles, line breaking, bidi, fonts with fallback,
+  placeholders, shaped by HarfBuzz), exposed to JS as `Paragraph` and `TextStyle` (`Binding/JSParagraph.cpp`,
+  documented in `docs/JSParagraph.cpp.py`, tested by `tests/jsunittest/Paragraph.js`). `ctx.drawParagraph()` draws
+  one, and `canvas.setMeasure(paragraph)` makes it the measure function of the Yoga node of a canvas, which must be a
+  leaf: the height of a text is known during the layout, and its first baseline is the one of the canvas.
+  The 2D context keeps its own text functions (`fillText()`, `measureText()`: one font, no shaping).
+  - Offsets are UTF-16 code units, as in JS. Skia only gives the geometry of whole characters (grapheme clusters: an
+    emoji made of several, a letter and its accent): a range that cuts one has no rectangle. `Paragraph::cluster()`
+    gives the character of a code unit, `caret()` uses it, and `offsetAt()` (the offset at a point) gives a side
+    of the character there: Skia answers with code units (between an emoji and its variation selector).
+  - The lines Skia gives are wrong after a last line break (the empty line that follows has the range of the
+    one before): use `Paragraph::lines()`, which `caret()` and the `lines()` of JS do.
+  - A paragraph that was laid out, drawn or asked for something is built: what is added after is ignored until
+    `begin()`. `layout(width)` does nothing for the width it already has, so call it before reading any geometry
+    (the measure function may have laid it out for another width since).
+  - On macOS the boundaries (lines, words, graphemes) come from CoreFoundation (`SK_UNICODE_APPLE_IMPLEMENTATION`)
+    and only the bidi files of ICU are compiled, from the sources that come with SpiderMonkey: the SDK has no ICU
+    headers, and the data of the ICU of SpiderMonkey has no break rules. The patch: Skia created a
+    `CFStringTokenizer` for each paragraph, which loads these rules each time (20 us, three quarters of the layout
+    of a short text); each thread now keeps one per kind of boundary.
+  - The fonts are one `FontCollection` for all the paragraphs (`Paragraph::Fonts()`): the ones loaded with
+    `document.loadFont()` first, by their name, then the ones of the system, which also give the characters a font
+    doesn't have. A style that names no family gets "Helvetica Neue" on macOS: CoreText knows no "sans-serif", and
+    without a default each character would get the font the system finds for it alone.
+  - Linux (never built): the GN build has these modules as libraries of their own, with ICU (`SkUnicodes::ICU`).
 - WebGL has two implementations, chosen when building (`NIDIUM_WEBGL_ANGLE`, on by default on macOS and only there).
   Both must keep working: Linux only has the second one, so build and test it too after changing WebGL
   (the `build/gl` directory above).
@@ -523,6 +562,9 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
 - Mouse events go from the canvas under the mouse up to its parents. `e.target` is that first canvas for all of them,
   `e.layerX`/`e.layerY` are relative to it.
 - Typed text arrives in `window._ontextinput` (`e.val`), keys in the `keydown` event of `window` (`keyCode` 13, 8, 9, 27...).
+  A text being composed (the accent of a dead key, an input method) comes in `window._ontextedit` (`e.val`, and
+  `e.start`: its caret) until it's typed; an empty one ends it. `window.setTextInputArea(x, y, w, h)` tells the
+  system where the caret is, for what it shows next to it.
 - The clipboard of the system: `document.setPasteBuffer(text)` and `document.getPasteBuffer()` (text only, SDL).
 - `<titlebar>nidium</titlebar>` in `<meta>`: the title bar of the framework (`preload.js` adds a translucent `<windowbar>` over the layout and moves it down by its height, unless the application has its own), with an acrylic backdrop and corners of 10 unless the meta gives others; `window.titleBarStyle` tells `"system"`, `"custom"` or `"nidium"`.
 - `<titlebar>custom</titlebar>` in `<meta>` (Windows only for now): the window has no frame nor title bar, the
@@ -571,6 +613,240 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
 - A canvas shader reads what was drawn on its canvas in `n_texture` and can output transparent pixels (premultiplied).
 - A `new Canvas()` with a WebGL context can be added in an element. Leave its viewport alone: the default is right, and
   `gl.viewport()` with the size in device pixels (what `gl.getParameter(gl.VIEWPORT)` and `gl_FragCoord` use) draws twice too big.
+
+## DOM (work in progress, December 2026)
+
+Goal: run unmodified React 19 and Vue 3 (`react-dom`, the DOM runtime of Vue) on a standard DOM, in place of the
+elements of the framework (where every node, text included, is a canvas). Plan: 1. tests and targets, 2. globals of
+the window, 3. nodes, 4. events, 5. `querySelector` and markup, 6. styles (stylesheets, cascade, on the
+flexbox of Yoga), 7. text and inline layout, 8. focus and text fields; then, not started and not to be started
+without asking: geometry and observers, the other form controls (`<select>`, validation, submission), migration of
+NML and the components. Steps 1 to 8 are done.
+The DOM and CSS are **what React and Vue need, not the ones of a browser**: simple and fast come first, nothing
+is added for compatibility with the pages of the web, and the web-platform-tests only catch regressions (their
+count isn't a goal). Ask before adding what no target application uses.
+
+- Standard applications to try by hand, both with the look of macOS (only CSS: `system-ui`, borders, shadows):
+  `~/dev/nidium-demo/dom-showcase` (pages in a sidebar: text fields and a rich text editor, form controls, a
+  long document that scrolls and is zoomed, elements animated at each frame, thousands of elements, what a
+  box paints; `app.js` has what the pages share, a slider, a switch and a segmented control made of elements)
+  and `~/dev/nidium-demo/dom-form` (one window: the rich text editor and a form).
+- `tests/dom` measures it (see its README): a subset of web-platform-tests with its own harness (`run.sh wpt`,
+  compared to `wpt.expected`: a file that passes fewer tests fails the run, `--update` records progress), two todo
+  applications driven through 8 stages (`run.sh targets`), a benchmark with the numbers of Chrome (`run.sh bench`).
+  `setup.sh` fetches the tests and the npm packages (not in the repository).
+- The new code is in `src/Embed/dom` (plain JS), next to the old framework, which keeps working until the
+  migration. An application asks for it with `<application dom="standard">`: `preload.js` then loads neither the
+  elements of the framework nor its components, and `dom/standard.js` replaces `document` by a `Document`
+  (`install()`, before the scripts of `<assets>`), then fills its `<body>` with the `<layout>` (`ready()`). The
+  functions of the document of nidium (`loadFont()`, `getFrameStats()`...) are copied on it.
+- `dom/tree.js` has the nodes (`Node`, `Text`, `Element`, attributes, lists, what changes the tree), `dom/html.js`
+  the classes of the HTML elements (reflected attributes, state of the form controls, `<template>`),
+  `dom/document.js` `Document` and `DOMImplementation`, `dom/style.js` `CSSStyleDeclaration` (`element.style`,
+  kept in the `style` attribute). The state of a node is behind symbols exported by `tree.js` (`symbols`), and the
+  functions the other files need are in its `internals`. Children are a linked list; `childNodes`, `children` and
+  the `getElementsBy...` lists are proxies filled when they are read, again once a version counter changed.
+  Attributes are plain records (`{ns, prefix, local, name, value, owner, node}`), their `Attr` node only exists
+  once a script asks for it. A class reacts to its attributes and to the tree by overriding `s_AttrChanged`,
+  `s_Inserted`, `s_Removed`, `s_ChildrenChanged`, `s_Cloned`; what displays the document registers an observer
+  on it (`s_Observer`: `inserted`, `removed`, `text`, `attribute`, `control`).
+  A node is only created by the DOM (`construct()`, `createText()`...): the constructors throw otherwise.
+- `src/Embed/dom/events.js` has `Event`, `EventTarget` and the dispatch: the path of an event is built by calling
+  the `s_GetParent` method of each target, that nodes override. Every class of the web is finished with
+  `finishInterface()` (enumerable members, `Symbol.toStringTag`). `dom/uievents.js` has the other event classes
+  (`MouseEvent`, `KeyboardEvent`...), which only hold what their constructor is given. What a click does (a
+  checkbox, a submit button, a label) is the `s_Activation` method of the element, with `s_PreActivation` and
+  `s_CanceledActivation` for what changes before the listeners run; only a `MouseEvent` does it.
+- `dom/selectors.js` parses selectors (cached by their text) and matches them from right to left; it's what
+  `querySelector()`, `matches()` and `closest()` use (`dom/markup.js`) and what the stylesheets will. The states it
+  can't know (`:hover`, `:focus`, `:checked`...) are asked to its `hooks`.
+- There is no HTML parser, on purpose. `innerHTML`, `outerHTML` and `insertAdjacentHTML()` (`dom/markup.js`)
+  read markup with the XML parser of nidium (`NML.parse()`, rapidxml, also what reads the `<layout>` of an
+  application): it must be well formed (`<br/>`, quoted attributes with a value, `&amp;` `&lt;` `&gt;` `&quot;`
+  `&apos;` `&#...;` only), a `SyntaxError` is thrown otherwise, and text made of spaces only between two tags
+  is dropped. React and Vue create their nodes one by one: markup is for `v-html` and `dangerouslySetInnerHTML`.
+  The compiler of Vue writes the static parts of a template as HTML strings (`<br>`, `<input disabled>`) given
+  to `innerHTML`: build Vue applications with `compilerOptions: { hoistStatic: false }`. What is written
+  (`innerHTML` read) is XML too. The `dom-web-spec` branch has what was removed in December 2026: the HTML
+  parser of the specification, an XML parser in JS, `DOMParser` and `XMLSerializer`.
+- Styles: `dom/css.js` parses stylesheets (nested rules, `@media`, `@supports`, `@layer`, `@import` of local
+  files, `@property`, `@keyframes` and `@font-face` kept for later) into the objects scripts see (`CSSStyleSheet`,
+  `CSSStyleRule`..., `insertRule()`, `document.styleSheets`, `adoptedStyleSheets`), and evaluates media queries
+  (`matchMedia()`) and `@supports` conditions. `dom/cssvalues.js` knows the properties (initial value, inherited
+  or not, shorthands and logical names) and the values (colors up to `oklch()` and `color-mix()`, lengths,
+  `calc()`), without the DOM. `dom/cascade.js` has one `StyleEngine` per document: the rules indexed by the id,
+  class or tag of their subject, the cascade (origins, layers, specificity, `!important`), `var()`, inheritance,
+  computed values, the default stylesheet of HTML, and `getComputedStyle()`. Computed styles are shared objects:
+  elements that match the same rules with the same `style` attribute, under parents that let them inherit the
+  same values (`style.inh`), get the same object, so a style that changed is one that isn't the same object.
+  The engine is the observer of its document: for each change it finds what may be styled differently from
+  what the selectors read (`Index.*Features`: the element, its subtree, its siblings, everything for `:has()`)
+  and queues it (`pending`, each element once per level: every child added under a rule like `:first-child`
+  asks for all of them, and what displays the document takes the queue with `take()`).
+  An element whose `style` attribute alone changes (an animation: `el.style.left = ...` at each frame) isn't
+  computed again: the engine remembers what the last style of each element came from (`s_Last`: the rules it
+  matched, its parent context, its declarations), and `derive()` makes the next one from it when the same
+  declarations have other values, for properties nothing else depends on (not inherited, no shorthand, no
+  `var()`, no `!important` rule, not `display`, `position`, the borders: see `derivableProperty()`). Such a
+  style is a copy with these values, says what it was made from (`style.delta`: the style before and the names
+  that differ) and is kept in no cache. `engine.shape` changes with anything that can change what an element
+  matches (the tree, an attribute that isn't `style`, a state): until then the rules of an element aren't
+  matched again. The styles of elements with a `style` attribute are in a cache of their own
+  (`context.inlined`), emptied when it has 2048 of them. Not there: pseudo-elements are only computed
+  (`getComputedStyle(e, "::before")`), no `@scope`, `@container`, animations nor transitions, and a declaration
+  is kept as written (`el.style.margin` isn't normalized).
+- Display: `dom/display.js` gives a canvas to each element that has a box (none for `display: none`, nor for
+  the inline boxes that are only text). `canvas.setLayout(style)` (native) gives Yoga the style of a box with the names and the
+  meanings of CSS (static, relative and absolute positions, borders, `auto` margins, `box-sizing`), without the
+  errata of the other canvases; given another canvas it copies its style, so boxes with the same computed style
+  share one template canvas (`style.layouts`). A canvas only paints (a `paint` listener, so a context) when its
+  box has a background, a border or text. Changes are applied once per frame, in `Display.flush()`, called by
+  the `_onbeforelayout` hook of the window (`JSWindow::callBeforeLayout()`, after the `requestAnimationFrame()`
+  callbacks, before the layout): the elements the style engine queued get their style again (a style that is
+  the same object changes nothing; children are computed again only if their parent's changed), then the boxes
+  whose children changed (`structure`) get their canvases in the order of the document. A style derived from
+  the one a box had (`style.delta`, see the styles) that only changes `left`, `top`, `right`, `bottom`, the
+  sizes, `opacity` or what is painted isn't looked at as a whole (`Display.adjust()`): what was worked out of
+  the style before is kept, each length is given alone to Yoga (`canvas.setLayoutLength(which, value)`,
+  native) and the box is only painted again if what it paints changed. 1,000 elements moved at each frame
+  cost 4 ms of JS (33 ms when each one got a new style, a template canvas and a `paint`). `align-content`
+  (`center`, `end`) on a block moves what it has when it's higher than it, as in CSS: it's how a `<button>`
+  has its label in its middle (default stylesheet). This is the flexbox of
+  Yoga, not the layout of CSS: a flex container is one; a block is a column; grids, floats and tables aren't
+  laid out, `position: fixed` is `absolute`, no `z-index`, transforms.
+  `<select>` only shows its value. The mouse events the canvases get become the ones of the DOM
+  (`pointer*`, `mouse*`, `click`, `dblclick`, `contextmenu`, `wheel`), with `:hover` and `:active`. Clicks
+  in a row (`detail`: a word, a line) are presses at the same place, 4 pixels at most from the one before.
+  The cursor is the `cursor` of the element under the mouse (`Display.updateCursor()`, after the styles of
+  what is hovered): `canvas.cursor` of the canvas that is there, which takes the names of CSS (`default`,
+  `pointer`, `text`, `grab`, `grabbing`, `crosshair`, `col-resize`, `row-resize`..., `none`). A canvas
+  without cursor has the one of its parent, so only the canvas under the mouse has one. On macOS a cursor is
+  one of SDL (`UICocoaInterface::setSystemCursor()`): its view has a cursor rectangle, what is given to
+  AppKit directly doesn't last.
+  `tests/dom/run.sh display` checks all this by reading pixels and the geometry of the canvases.
+- Scrolling: a box with `overflow: auto` or `scroll` is scrolled by its canvas (`scrollableX/Y`, what the old
+  framework uses: the wheel and its inertia are native, and what is out of the box isn't drawn), and so is
+  the window when the document is higher than it. `display.js` keeps the position in its limits after each
+  layout (`clampScroll()`), fires `scroll` once per frame (on the element; on the document for the window),
+  and shows a bar while it's scrolled (a canvas over the right side of the box, `showBar()`). The bar is
+  used with the mouse (`barMouse()`, before anything else in `Display.mouse()`): it comes when the mouse is
+  over the side where it is (`laneAt()`, from the place of the boxes: a bar that isn't shown gets no event),
+  wider and on a track as long as the mouse stays, its thumb is dragged, a press above or under it scrolls
+  by nearly what is seen. The document gets none of these events (no focus, no click), only the hover. The
+  window tells when the mouse leaves it (`_onmouseleave`, `Display.leave()`): nothing is hovered anymore. Elements have
+  `scrollTop`, `scrollLeft`, `scrollHeight`, `scrollWidth`, `clientHeight`, `clientWidth`, `scrollTo()` and
+  `scrollBy()`: the sizes are the ones of the last layout (nothing forces one), and a position that is set is
+  clamped after the next, so `scrollTop = scrollHeight` goes to the end of what was just added. A box that
+  scrolls isn't the canvas of its text (its text has its own), and what it scrolls ends after its padding
+  (`CanvasHandler::m_ContentHasEdges`). The wheel stops where the native code says what is scrolled ends
+  (`CanvasHandler::scroll()`: the children of the canvas), which has to be what `contentOf()` finds: a canvas
+  added over a box that isn't a part of what it has (its bar) is `position: "fixed"` for `setLayout()`, which
+  is neither scrolled nor counted. A box with `position: fixed` in CSS is given as `absolute`. It's also where the absolutely positioned boxes it has are placed
+  (`relative` for Yoga, even when it's `static` in CSS): its canvas scrolls and clips them anyway, and its bar
+  is one of them. Not done: `scrollIntoView()`, `window.scrollY` and `scrollTo()`,
+  smooth scrolling, a bar for what is scrolled sideways, `position: sticky`, the horizontal scrolling of a text that
+  doesn't wrap (its canvas is as wide as its box), and the clip follows the box, not its round corners.
+- Text is laid out by paragraphs (see Text in the Skia section). What a box has of text and inline boxes between
+  two blocks is a run: one `Paragraph`, drawn by one canvas that Yoga measures with it. `collect()` goes through
+  the children and writes what the paragraph is made of in a list (`ops`: a `TextStyle` to push, `POP`, a string,
+  the box of an atom); the paragraph is only built again when this list changed, so looking at a box again is
+  cheap. White space is collapsed there, as `white-space` says, across the text nodes of the run.
+  - A box that only has text is the canvas of its run (`box.own`): its paddings are added by Yoga. Otherwise a
+    run has its own canvas, in the order of the document among the blocks.
+  - An inline box without padding, border nor margin is a span: no canvas, a style pushed in the paragraph of
+    the box it's in, through any number of spans (`TextStyle` objects are shared: `nativeStyle()`). Its
+    `text-decoration` goes to the text of its children, its `background-color` is the one of its text. The mouse
+    finds it from the place of its characters (`spanAt()`), so `:hover` and the events of a link work. An inline
+    box that has a block inside is displayed as a block (`collect()` takes back what it added).
+  - The other inline boxes (`inline-block`, `inline-flex`, the controls, a span with a padding) are atoms: a
+    placeholder in the paragraph, and their canvas next to the one of the text in a canvas for both (the one
+    Yoga measures can't have children), placed out of the flow. A placeholder needs the size of its atom, which
+    the layout gives: after the layout, the `_onafterlayout` hook of the window (`Display.place()`) gives the
+    paragraph the sizes that changed and puts the atoms where the lines have them; when something moved it
+    returns true and the layout is computed again (`Frontend::Context`, 4 times at most per frame). An atom
+    doesn't break in lines.
+  - `system-ui`, `-apple-system`, `ui-sans-serif` are the font of macOS (San Francisco, `.AppleSystemUIFont`
+    for CoreText: it has no family that is listed) and `ui-monospace` its monospaced one; `sans-serif` stays
+    Helvetica Neue. The form controls use `system-ui` by default.
+  - The text properties that are applied: `font-family` (the whole list), `font-size`, `font-weight`,
+    `font-style`, `color`, `line-height`, `letter-spacing`, `word-spacing`, `text-align` (`justify` too),
+    `direction`, `white-space`, `text-transform`, `text-decoration-*` (but the thickness), `text-shadow`,
+    `vertical-align` (`sub`, `super` and lengths on spans; `middle`, `top`, `bottom` on atoms),
+    `text-overflow: ellipsis` (with `white-space: nowrap` and a hidden overflow) and `line-clamp`.
+    `<br>` is a line feed. Not done: `text-indent`, `word-break`, `hyphens`, tabs, floats, `::first-line`.
+- Paint (`dom/paint.js`): what a box draws behind its content, parsed once per computed style (`paintOf()` in
+  `display.js`) and drawn in this order: the shadows around it, its color, the layers of `background-image`
+  (the last one first), the shadows inside it, its borders.
+  - A layer is a tile (a `linear-gradient()`, a `radial-gradient()`, a `url()`) with its `background-size`
+    (`cover`, `contain`, lengths, `auto`), `background-position`, `background-repeat` (repeated or not, on each
+    axis), `background-origin` and `background-clip`, clipped to the round corners of the box
+    (`ctx.roundRect()`, native). A gradient is made once per size of tile and kept on the layer; a radial one
+    is a circle of radius 1 that is scaled when it's drawn, which gives the ellipses.
+  - The background of the root element, or of the body, is the one of the window: its color and its layers
+    are drawn by the viewport, at the size of the window (`Display.updateBackground()`).
+  - `box-shadow`: any number of them, with spread, blur and `inset`. `ctx.boxShadow()` (native) draws one as
+    CSS has it: around the box only (nothing under it, a transparent box stays so) or inside it only. The
+    canvas of the box has a `coating` as wide as what its shadows and its outline need (`paint.reach`).
+  - Borders that are the same on the four sides are one stroke. The others are drawn by `ctx.boxBorders()`
+    (native): what is between the round shape of the box and the one of what is inside, each side with its
+    color up to the diagonals of its corners (so borders of a box without size draw a triangle). Only
+    `solid` : the other styles (`dashed`, `dotted`, `double`...) are drawn as it.
+  - Images (`dom/images.js`): each URL is loaded once with the `Image` of nidium and shared by what uses it;
+    a box that waits for one is painted again when it comes. `<img>` is a leaf box that has the size of its
+    image, or the one its `width`/`height` attributes give (one of them alone, or one CSS size alone, keeps
+    the proportions through `aspectRatio`), drawn where `object-fit` and `object-position` put it. It has
+    `naturalWidth`, `naturalHeight`, `complete`, `currentSrc`, `decode()`, and fires `load` or `error`.
+  - Not done: `conic-gradient()`, gradients that repeat (drawn once), `background-attachment`, `border-image`,
+    `srcset`/`<picture>`, `loading="lazy"`, one radius per corner, `filter`, `mask`, `clip-path`.
+- Focus (`dom/focus.js`): `focus()`, `blur()` and `document.activeElement`, the events (`blur`, `focusout`,
+  `focus`, `focusin`), `:focus`, `:focus-within` and `:focus-visible` (after a key, and always for a text field).
+  What can have it: form controls that aren't disabled, links with a `href`, anything with a `tabindex`. A press
+  of the mouse gives it to the closest such parent (to nothing otherwise), the Tab key to the next one in the
+  document (positive `tabindex` first), a label to its control, `autofocus` when the layout is ready. Enter and
+  the space bar click what has it (buttons, checkboxes, links). `outline` is drawn around the box: its canvas
+  has a `coating` as wide (`Display.around()`), and an inline box with an outline isn't a span anymore.
+- Text fields (`dom/editing.js`): `<input>` of the text types and `<textarea>` are edited. The value and the
+  selection are on the element (`selectionStart`, `setSelectionRange()`, `setRangeText()`, `select()` in
+  `html.js`); editing changes them as the user does, through `html.internals.setText()` and never through the
+  `value` property, which React replaces on the element to know what it wrote itself. Each change fires
+  `beforeinput` (cancelable) and `input` with its `inputType`; `change` comes when the field loses the focus
+  or on Enter, which also submits the form of an `<input>`.
+  - The caret stops between grapheme clusters (`Intl.Segmenter`, also for the words): an emoji is deleted at
+    once. Keys are the ones of macOS there (alt: words, cmd: lines and commands, the ctrl keys of Cocoa) and the
+    ones of the others elsewhere (ctrl). Copy, cut and paste use `document.setPasteBuffer()`/`getPasteBuffer()`
+    and fire `copy`, `cut`, `paste` (`ClipboardEvent`, text only). Undo keeps the value and the selection before
+    each group of edits (typing in a row, until a space).
+  - Composition (`window._ontextedit`): the text being composed is in the value, underlined, between
+    `compositionstart` and `compositionend`; SDL ends it (an empty text) before it sends what was typed.
+  - `display.js` draws a field from a `Paragraph` of its value (`Display.fieldOf()`: the placeholder when it's
+    empty, a bullet per code unit for a password, so that offsets are the ones of the value), scrolled to its
+    caret, with the selection and a caret that blinks (one timer, only while a field has the focus). What
+    depends on the lines (up, down, the ends of a line, the place of the mouse) is asked to this paragraph
+    through `editing.hooks`. A click puts the caret, the second selects the word, the third the line.
+  - `textFormats` (of nidium, not of the web) is what a rich text editor needs of a field: a list of
+    `{start, end, bold, italic, underline, strike, color, background, size}` (offsets in the value, the later
+    ones win over the ones before) that the paragraph of the field is built with, so the caret, the selection
+    and the mouse follow. The field stays a plain one: editing doesn't know the formats, who sets them moves
+    them when the value changes (in its `input` listener). `~/dev/nidium-demo/dom-form/rich.js` is such an
+    editor (and `dom-showcase/text.js`): a number per code unit for its look, and what was replaced found from the caret.
+  - Tests give keys as nidium does: `window.fireEvent("keydown", { keyCode, shiftKey, metaKey... })`,
+    `window.fireEvent("keypress", { char })`, `window._ontextedit({ val, start })`. One that copies or pastes
+    replaces `document.setPasteBuffer` and `getPasteBuffer` first: they are the clipboard of who runs it.
+  - Not done: `<select>`, `contenteditable`, the selection of the text of the page, `type="number"` as more
+    than text, scrollbars, drag and drop of text, spell checking.
+- In a standard application the global object becomes a `Window` (`dom/window.js`: its prototype is replaced, it's
+  the last target of the events of the document) and the events of nidium's window are fired again as DOM events:
+  `ready` (also named `load`), keys on `document.activeElement`. An exception nobody caught is first given to the `_onuncaught(error, promise)` function of the
+  global object (`JSUtils::ReportPendingException()`), which fires `error` or `unhandledrejection` on the
+  window: it's only written on the console if no listener cancels the event.
+- Natives for every context (`JSGlobal.cpp`, `JSWeb.cpp`): `queueMicrotask`, `structuredClone`, `atob`/`btoa`,
+  `performance`, `self`, `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder` (UTF-8 only). The classes of
+  `JSWeb.cpp` are JS over a few natives (`JSWebScript.h`), also registered in the threads.
+  `JSGlobal::ThrowDOMException()` throws a `DOMException` when the class exists (frontend), a `TypeError` otherwise.
+- npm packages: `require()` and `import` read `package.json` (`exports`, `main`), look in the `node_modules` of the
+  parent directories, and `import` takes CommonJS files (React). `process.env.NODE_ENV` is `"development"` unless set.
+- `requestAnimationFrame()` callbacks run in the order they were registered and get a time on the clock of
+  `performance.now()`.
 
 ## TLS
 

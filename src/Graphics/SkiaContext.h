@@ -172,6 +172,16 @@ public:
     }
 
     /*
+        What was recorded draws things over each other : translucent, it
+        has to be drawn as a whole (in a layer). One shape doesn't : its
+        opacity is the one of its paint.
+    */
+    bool recordNeedsLayer() const
+    {
+        return m_RecordDraws > 1 || m_RecordLayered;
+    }
+
+    /*
         Stop recording : the context gets a surface with what was drawn, and
         the same state. |reason| : what needed the pixels, kept for the
         inspector (surfaceReason()).
@@ -414,6 +424,21 @@ public:
     void closePath();
     void clip();
     void rect(double x, double y, double width, double height);
+    void roundRect(double x, double y, double width, double height, double radius);
+    /*
+        The shadow of a box with round corners, as box-shadow of CSS has it :
+        around the box only (nothing under it), or inside it only with |inset|
+    */
+    void drawBoxShadow(double x, double y, double width, double height, double radius,
+                       double offsetX, double offsetY, double blur, double spread,
+                       uint32_t color, bool inset);
+    /*
+        The borders of a box with round corners : |widths| and |colors| are
+        the ones of its top, right, bottom and left sides, which meet on the
+        line from the corner of the box to the one of what is inside
+    */
+    void drawBoxBorders(double x, double y, double width, double height, double radius,
+                        const double widths[4], const uint32_t colors[4]);
     void arc(double x, double y, double r, double startAngle, double endAngle, int CCW);
     void arcTo(double x1, double y1, double x2, double y2, double r);
     void ellipse(double x, double y, double rx, double ry, double rotation,
@@ -499,11 +524,20 @@ private:
                     const float *width = nullptr);
     /* The typeface of the family, the weight and the style of the state */
     void updateTypeface();
-    /* Something is drawn. |cost| : what drawing it again costs, 1 for a rectangle */
-    void willDraw(int cost = 1)
+    /*
+        Something is drawn. |cost| : what drawing it again costs, 1 for a
+        rectangle. |flat| : nothing of it is drawn over something else of
+        it (one shape, an image; not a text with its background).
+    */
+    void willDraw(int cost = 1, bool flat = true)
     {
         m_RecordDirty = true;
         m_RecordCost += cost;
+        m_RecordDraws++;
+
+        if (!flat) {
+            m_RecordLayered = true;
+        }
     }
     /* No clip at all : what is cleared is the whole canvas */
     bool hasClip() const
@@ -562,6 +596,8 @@ private:
     int m_RecordAppends = 0;
     /* What was drawn since the canvas was cleared, see willDraw() */
     int m_RecordCost = 0;
+    int m_RecordDraws = 0;
+    bool m_RecordLayered = false;
     /* |m_Picture| drawn in a texture, and the frames it was composed without */
     sk_sp<SkImage> m_PictureImage;
     int m_PictureFrames = 0;

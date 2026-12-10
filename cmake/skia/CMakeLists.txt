@@ -9,11 +9,13 @@
 #   - CoreText (macOS) or DirectWrite (Windows) for the fonts
 #   - CoreGraphics (macOS) or WIC (Windows) to decode & encode images (no libpng,
 #     libjpeg-turbo, libwebp, ...)
-#   - SVG (modules/svg, drawn by SkSVGDOM) with the primitive shaper for its text and
-#     SkXMLParser_nidium.cpp instead of expat as XML parser
-#   - no PDF, skottie, paragraph, ...
+#   - SVG (modules/svg, drawn by SkSVGDOM) with SkXMLParser_nidium.cpp instead of expat
+#   - Text modules : skparagraph, skshaper (HarfBuzz, linked from dep::harfbuzz) and
+#     skunicode (CoreFoundation + ICU bidi on macOS, system icu.dll on Windows)
+#   - no PDF, skottie, ...
 #
-# usage: cmake -G Ninja -DSKIA_SRC=path/to/skia path/to/this/dir
+# usage: cmake -G Ninja -DSKIA_SRC=path/to/skia -DHARFBUZZ_SRC=path/to/harfbuzz
+#              -DICU_SRC=path/to/icu/source path/to/this/dir
 
 cmake_minimum_required(VERSION 3.20)
 if(APPLE)
@@ -27,6 +29,8 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 set(SKIA_SRC "" CACHE PATH "Root of the skia sources")
+set(HARFBUZZ_SRC "" CACHE PATH "Root of the HarfBuzz sources")
+set(ICU_SRC "" CACHE PATH "The source directory of ICU (only its bidi files are built)")
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
@@ -164,3 +168,72 @@ target_compile_definitions(skia PRIVATE
 target_include_directories(skia PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/config
     ${SKIA_SRC})
+
+# Text : skparagraph, skshaper (HarfBuzz linked externally via dep::harfbuzz),
+# and skunicode (CoreFoundation + ICU bidi on macOS, system icu.dll on Windows).
+# Note: skia_shaper_primitive_sources is already included in SVG_SOURCES above.
+gni_sources(TEXT_SOURCES
+    modules/skparagraph/skparagraph.gni:skparagraph_core_sources
+    modules/skshaper/skshaper.gni:skia_shaper_harfbuzz_sources
+    modules/skshaper/skshaper.gni:skia_shaper_skunicode_sources
+    modules/skunicode/skunicode.gni:skia_unicode_sources
+    modules/skunicode/skunicode.gni:skia_unicode_icu_bidi_sources)
+if(APPLE)
+    gni_sources(UNICODE_SOURCES
+        modules/skunicode/skunicode.gni:skia_unicode_apple_sources
+        modules/skunicode/skunicode.gni:skia_unicode_bidi_subset_sources)
+    # The names of ICU get a suffix : SpiderMonkey has a whole ICU of its own
+    set(ICU_DEFINES
+        U_USING_ICU_NAMESPACE=0
+        U_DISABLE_RENAMING=0
+        U_DISABLE_VERSION_SUFFIX=1
+        U_HAVE_LIB_SUFFIX=1
+        U_LIB_SUFFIX_C_NAME=_skia)
+elseif(WIN32)
+    gni_sources(UNICODE_SOURCES
+        modules/skunicode/skunicode.gni:skia_unicode_icu_sources
+        modules/skunicode/skunicode.gni:skia_unicode_bidi_full_sources)
+    list(APPEND UNICODE_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/SkUnicode_icu_win.cpp)
+    set(ICU_DEFINES U_USING_ICU_NAMESPACE=0 U_DISABLE_RENAMING=1)
+else()
+    message(FATAL_ERROR "No skunicode implementation chosen for this platform")
+endif()
+
+add_library(skiatext OBJECT ${TEXT_SOURCES} ${UNICODE_SOURCES})
+target_compile_features(skiatext PRIVATE cxx_std_20)
+if(MSVC)
+    target_compile_options(skiatext PRIVATE /w /GR- /EHs-c- /clang:-ffp-contract=off)
+    target_compile_definitions(skiatext PRIVATE
+        _CRT_SECURE_NO_WARNINGS _HAS_EXCEPTIONS=0 WIN32_LEAN_AND_MEAN NOMINMAX)
+else()
+    target_compile_options(skiatext PRIVATE -w -ffp-contract=off -fno-exceptions -fno-rtti
+        -fvisibility=hidden -fvisibility-inlines-hidden)
+endif()
+target_compile_definitions(skiatext PRIVATE
+    SKSHAPER_IMPLEMENTATION=1
+    SKUNICODE_IMPLEMENTATION=1
+    ${ICU_DEFINES})
+target_include_directories(skiatext PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/config
+    ${SKIA_SRC}
+    ${SKIA_SRC}/third_party/harfbuzz
+    ${HARFBUZZ_SRC}/src
+    ${ICU_SRC}/common)
+
+if(APPLE)
+    # third_party("icu_bidi") of skia/third_party/icu_bidi/BUILD.gn
+    set(ICU_BIDI_SOURCES cmemory.cpp cstring.cpp ubidi.cpp ubidi_props.cpp ubidiln.cpp
+        ubidiwrt.cpp uchar.cpp ucptrie.cpp udataswp.cpp uinvchar.cpp ustring.cpp
+        ustrtrns.cpp utf_impl.cpp utrie2.cpp utypes.cpp)
+    list(TRANSFORM ICU_BIDI_SOURCES PREPEND ${ICU_SRC}/common/)
+    add_library(icu_bidi OBJECT ${ICU_BIDI_SOURCES})
+    target_compile_features(icu_bidi PRIVATE cxx_std_17)
+    target_compile_options(icu_bidi PRIVATE -w -fvisibility=hidden -fvisibility-inlines-hidden)
+    target_compile_definitions(icu_bidi PRIVATE
+        U_COMMON_IMPLEMENTATION U_STATIC_IMPLEMENTATION U_I18N_IMPLEMENTATION
+        ${ICU_DEFINES})
+    target_include_directories(icu_bidi PRIVATE ${ICU_SRC}/common ${ICU_SRC}/i18n)
+    target_sources(skia PRIVATE $<TARGET_OBJECTS:skiatext> $<TARGET_OBJECTS:icu_bidi>)
+else()
+    target_sources(skia PRIVATE $<TARGET_OBJECTS:skiatext>)
+endif()

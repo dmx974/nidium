@@ -174,7 +174,7 @@ public:
 
     void drawTexture(uint32_t textureID);
     sk_sp<SkImage> composeImage(Composed *info) override;
-    sk_sp<SkPicture> composePicture(double opacity) override;
+    sk_sp<SkPicture> composePicture(double opacity, bool *flat) override;
 
 
     Canvas2DContextState *getCurrentState() const
@@ -233,6 +233,7 @@ protected:
     void JS_onerror();
     void JS_fillRect(double x, double y, double width, double height, std::optional<double> rx, std::optional<double> ry);
     NIDIUM_DECL_JSCALL(fillText);
+    void JS_drawParagraph(class JSParagraph &paragraph, double x, double y);
     NIDIUM_DECL_JSCALL(strokeText);
     void JS_strokeRect(double x, double y, double width, double height, std::optional<double> rx, std::optional<double> ry);
     void JS_clearRect(double x, double y, double width, double height);
@@ -248,6 +249,12 @@ protected:
     void JS_arcTo(double x1, double y1, double x2, double y2, double radius);
     NIDIUM_DECL_JSCALL(ellipse);
     void JS_rect(double x, double y, double width, double height);
+    void JS_roundRect(double x, double y, double width, double height, std::optional<double> radius);
+    void JS_boxShadow(JSContext *cx, double x, double y, double width, double height, double radius,
+                      double offsetX, double offsetY, double blur, double spread, JS::HandleString color,
+                      std::optional<bool> inset);
+    void JS_boxBorders(JSContext *cx, double x, double y, double width, double height, double radius,
+                       JS::HandleObject widths, JS::HandleObject colors);
     void JS_quadraticCurveTo(double cpx, double cpy, double x, double y);
     void JS_bezierCurveTo(double cpx, double cpy, double cpx2, double cpy2, double x, double y);
     void JS_rotate(double angle);

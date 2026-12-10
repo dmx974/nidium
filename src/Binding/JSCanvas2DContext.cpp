@@ -27,6 +27,7 @@
 #include "Binding/JSCanvas.h"
 #include "Binding/JSDocument.h"
 #include "Binding/JSImage.h"
+#include "Binding/JSParagraph.h"
 #include "Binding/JSPath2D.h"
 
 #ifdef NIDIUM_METAL
@@ -576,6 +577,14 @@ bool Canvas2DContext::JS_textPath(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
+/* drawParagraph(paragraph, x, y) : the text as it was laid out, its top left corner at this point */
+void Canvas2DContext::JS_drawParagraph(JSParagraph &paragraph, double x, double y)
+{
+    /* Backgrounds and lines under the letters */
+    m_Skia->willDraw(1, false);
+    paragraph.paragraph()->paint(m_Skia->getCanvas(), x, y);
+}
+
 bool Canvas2DContext::JS_strokeText(JSContext *cx, JS::CallArgs &args)
 {
     double x, y, maxwidth;
@@ -627,6 +636,71 @@ void Canvas2DContext::JS_rect(double x, double y, double width, double height)
 {
     NIDIUM_LOG_2D_CALL();
     m_Skia->rect(x, y, width, height);
+}
+
+void Canvas2DContext::JS_roundRect(double x, double y, double width, double height, std::optional<double> radius)
+{
+    NIDIUM_LOG_2D_CALL();
+    m_Skia->roundRect(x, y, width, height, radius.value_or(0));
+}
+
+void Canvas2DContext::JS_boxShadow(JSContext *cx, double x, double y, double width, double height, double radius,
+                                   double offsetX, double offsetY, double blur, double spread,
+                                   JS::HandleString color, std::optional<bool> inset)
+{
+    NIDIUM_LOG_2D_CALL();
+
+    JS::UniqueChars text = JS_EncodeStringToUTF8(cx, color);
+
+    if (!text) {
+        JS_ClearPendingException(cx);
+        return;
+    }
+
+    m_Skia->drawBoxShadow(x, y, width, height, radius, offsetX, offsetY, blur, spread,
+                          SkiaContext::ParseColor(text.get()), inset.value_or(false));
+}
+
+void Canvas2DContext::JS_boxBorders(JSContext *cx, double x, double y, double width, double height, double radius,
+                                    JS::HandleObject widths, JS::HandleObject colors)
+{
+    NIDIUM_LOG_2D_CALL();
+
+    double lines[4];
+    uint32_t paints[4];
+
+    if (!widths || !colors) {
+        return;
+    }
+
+    /* Top, right, bottom, left */
+    for (uint32_t side = 0; side < 4; side++) {
+        JS::RootedValue line(cx), color(cx);
+
+        if (!JS_GetElement(cx, widths, side, &line) || !JS::ToNumber(cx, line, &lines[side])
+            || !JS_GetElement(cx, colors, side, &color)) {
+            /* A typed native that returns nothing can't fail */
+            JS_ClearPendingException(cx);
+            return;
+        }
+
+        /* No color : nothing is drawn on this side */
+        paints[side] = 0;
+
+        if (color.isString()) {
+            JS::RootedString str(cx, color.toString());
+            JS::UniqueChars text = JS_EncodeStringToUTF8(cx, str);
+
+            if (!text) {
+                JS_ClearPendingException(cx);
+                return;
+            }
+
+            paints[side] = SkiaContext::ParseColor(text.get());
+        }
+    }
+
+    m_Skia->drawBoxBorders(x, y, width, height, radius, lines, paints);
 }
 
 void Canvas2DContext::JS_arc(double x, double y, double radius, double startAngle, double endAngle, std::optional<bool> CCW)
@@ -1905,7 +1979,7 @@ void Canvas2DContext::drawTexture(uint32_t textureID)
     NIDIUM_GL_CALL_MAIN(BindVertexArray(0));
 }
 
-sk_sp<SkPicture> Canvas2DContext::composePicture(double opacity)
+sk_sp<SkPicture> Canvas2DContext::composePicture(double opacity, bool *flat)
 {
     /* A shader or deformed vertices need the texture of a surface */
     if (this->hasProgram()) {
@@ -1915,6 +1989,10 @@ sk_sp<SkPicture> Canvas2DContext::composePicture(double opacity)
     }
 
     sk_sp<SkPicture> picture = m_Skia->picture();
+
+    if (flat) {
+        *flat = !m_Skia->recordNeedsLayer();
+    }
 
     /*
         Transformed (turned, moved) but not enlarged : its image is drawn at
@@ -2260,6 +2338,7 @@ JSFunctionSpec *Canvas2DContext::ListMethods()
         CLASSMAPPER_FN_TYPED(Canvas2DContext, onerror),
         CLASSMAPPER_FN_TYPED(Canvas2DContext, fillRect),
         CLASSMAPPER_FN(Canvas2DContext, fillText, 3),
+        CLASSMAPPER_FN_TYPED(Canvas2DContext, drawParagraph),
         CLASSMAPPER_FN(Canvas2DContext, strokeText, 3),
         CLASSMAPPER_FN_TYPED(Canvas2DContext, strokeRect),
         CLASSMAPPER_FN_TYPED(Canvas2DContext, clearRect),
@@ -2274,6 +2353,9 @@ JSFunctionSpec *Canvas2DContext::ListMethods()
         CLASSMAPPER_FN_TYPED(Canvas2DContext, arcTo),
         CLASSMAPPER_FN(Canvas2DContext, ellipse, 7),
         CLASSMAPPER_FN_TYPED(Canvas2DContext, rect),
+        CLASSMAPPER_FN_TYPED(Canvas2DContext, roundRect),
+        CLASSMAPPER_FN_TYPED(Canvas2DContext, boxShadow),
+        CLASSMAPPER_FN_TYPED(Canvas2DContext, boxBorders),
         CLASSMAPPER_FN_TYPED(Canvas2DContext, quadraticCurveTo),
         CLASSMAPPER_FN_TYPED(Canvas2DContext, bezierCurveTo),
         CLASSMAPPER_FN_TYPED(Canvas2DContext, rotate),

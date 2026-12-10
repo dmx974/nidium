@@ -19,6 +19,7 @@
 #include "Binding/JSDocument.h"
 #include "Binding/JSProfiler.h"
 #include "Binding/JSCanvas.h"
+#include "Binding/JSParagraph.h"
 #include "Binding/JSWindow.h"
 #include "Binding/JSProcess.h"
 #include "Binding/JSImageData.h"
@@ -53,6 +54,8 @@
 #include "Interface/UIInterface.h"
 #include "include/core/SkRegion.h"
 #include "include/core/SkSurface.h"
+#include "include/core/SkPicture.h"
+#include "include/utils/SkPaintFilterCanvas.h"
 #ifdef NIDIUM_METAL
 #include "Graphics/MetalContext.h"
 #else
@@ -71,6 +74,43 @@ using Nidium::Graphics::GLState;
 using namespace Nidium::Graphics;
 using namespace Nidium::Binding;
 using namespace Nidium::IO;
+
+namespace {
+
+/*
+    Draws on another canvas with paints that are more transparent : how a
+    record that draws one shape gets the opacity of its canvas without
+    being drawn in a layer first.
+*/
+class OpacityCanvas : public SkPaintFilterCanvas
+{
+public:
+    explicit OpacityCanvas(SkCanvas *canvas) : SkPaintFilterCanvas(canvas)
+    {
+    }
+
+    float m_Opacity = 1;
+
+protected:
+    bool onFilter(SkPaint &paint) const override
+    {
+        paint.setAlphaf(paint.getAlphaf() * m_Opacity);
+
+        return true;
+    }
+
+    void onDrawPicture(const SkPicture *picture, const SkMatrix *matrix, const SkPaint *paint) override
+    {
+        if (!matrix && !paint) {
+            /* A record inside the record (what was drawn before it was read) : not as a layer either */
+            picture->playback(this);
+        } else {
+            SkPaintFilterCanvas::onDrawPicture(picture, matrix, paint);
+        }
+    }
+};
+
+} // namespace
 
 namespace Nidium {
 namespace Frontend {
@@ -187,6 +227,13 @@ Context::Context(ape_global *net)
     this->requestFrame();
 
     m_YogaConfig = YGConfigNew();
+    /*
+        A child out of the flow that has no left (or top) starts at the edge
+        of its parent, not after its padding : what Yoga did until its
+        version 2, and what the applications and the framework expect (the
+        layer of a pressed button covers the button).
+    */
+    YGConfigSetErrata(m_YogaConfig, YGErrataAbsolutePositionWithoutInsetsExcludesPadding);
     YGConfigSetPointScaleFactor(m_YogaConfig,
         Interface::SystemInterface::GetInstance()->backingStorePixelRatio());
 
@@ -243,6 +290,8 @@ void Context::loadNativeObjects(int width, int height)
     JSImage::RegisterObject(cx);
     JSPath2D::RegisterObject(cx);
     JSTextLayout::RegisterObject(cx);
+    JSTextStyle::RegisterObject(cx);
+    JSParagraph::RegisterObject(cx);
     JSImageData::RegisterObject(cx);
     JSNML::RegisterObject(cx);
 #ifdef NIDIUM_AUDIO_ENABLED
@@ -614,6 +663,8 @@ bool Context::frame(bool draw)
 
     /* Call requestAnimationFrame */
     this->callFrame();
+    /* Then what has something to prepare for the layout (the boxes of a document) */
+    m_JSWindow->callBeforeLayout();
     if (draw) {
         this->postDraw();
     }
@@ -626,6 +677,13 @@ bool Context::frame(bool draw)
 
     timeStep(0);
     m_RootHandler->computeLayoutPositions();
+    /*
+        What is placed from the result of the layout (the boxes inside the
+        lines of a text) : laid out again, until nothing moves
+    */
+    for (int pass = 0; pass < 4 && m_JSWindow->callAfterLayout(); pass++) {
+        m_RootHandler->computeLayoutPositions();
+    }
     timeStep(1);
     /* Build the composition list */
     m_RootHandler->layerize(ctx, compList, draw, getCurrentFrame());
@@ -652,6 +710,8 @@ bool Context::frame(bool draw)
         /* A box (CanvasHandler::drawBox()) : the size of its area */
         bool box = false;
         SkRect boxArea = SkRect::MakeEmpty();
+        /* A record that draws nothing over itself */
+        bool flat = false;
         /*
             Transformed (it or a parent, CanvasHandler::m_Transform) : its
             matrix and the one of its clip, in pixels of the device. Its clip
@@ -730,7 +790,7 @@ bool Context::frame(bool draw)
             if (clipHere && !area.intersect(item.clip)) {
                 area.setEmpty();
             }
-        } else if ((item.picture = canvasctx->composePicture(com.opacity))) {
+        } else if ((item.picture = canvasctx->composePicture(com.opacity, &item.flat))) {
             /* Another record each time something is drawn */
             key.kind |= 2;
             key.content = item.picture->uniqueID();
@@ -1055,6 +1115,8 @@ bool Context::frame(bool draw)
         auto compose = [&](SkCanvas *canvas, const SkIRect *area, uint32_t fbo) {
             std::vector<SkCanvas::ImageSetEntry> images;
             images.reserve(compList.size());
+            /* Made when a translucent record is drawn, see below */
+            std::unique_ptr<OpacityCanvas> translucent;
 
             auto drawImages = [&]() {
                 if (images.empty()) {
@@ -1119,6 +1181,34 @@ bool Context::frame(bool draw)
                         com.handler->drawBox(canvas, ratio, com.opacity);
 
                         canvas->restore();
+
+                        return;
+                    }
+
+                    if (item.picture && com.opacity < 1.0 && item.flat && !item.transformed) {
+                        /*
+                            One shape of a translucent canvas : its opacity is given
+                            to its paint. A layer for each such canvas is what costs
+                            the most when hundreds of them move (20 us each).
+                        */
+                        drawImages();
+
+                        if (!translucent) {
+                            /* It takes the clip and the matrix |canvas| has now, and follows what it's told */
+                            translucent = std::make_unique<OpacityCanvas>(canvas);
+                        }
+
+                        translucent->m_Opacity = static_cast<float>(com.opacity);
+                        translucent->save();
+
+                        if (needClip) {
+                            translucent->clipRect(item.clip);
+                        }
+
+                        translucent->translate(com.left * ratio, com.top * ratio);
+                        translucent->clipRect(item.picture->cullRect());
+                        item.picture->playback(translucent.get());
+                        translucent->restore();
 
                         return;
                     }

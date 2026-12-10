@@ -82,6 +82,7 @@ if (args["file"]) {
         'Thread.js',
 
         'JS/JS_btoa.js',
+        'JS/JS_web.js',
         'JS/JS_timers.js',
         'JS/JS_async.js',
         'JS/JS_events.js',
@@ -133,6 +134,7 @@ if (args["file"]) {
             'HotReload.js',
             'Imports.js',
             'Store.js',
+            'Paragraph.js',
             'DB.js', // Only for frontend, because server does not support "cache://"
         ]);
     }

@@ -47,6 +47,7 @@
 #include "include/core/SkMaskFilter.h"
 #include "include/core/SkMatrix.h"
 #include "include/core/SkPathUtils.h"
+#include "include/core/SkRRect.h"
 #include "include/core/SkTextBlob.h"
 #include "include/core/SkTypeface.h"
 #include "include/effects/SkImageFilters.h"
@@ -376,7 +377,7 @@ sk_sp<SkImage> SkiaContext::cachePicture(bool translucent, bool any)
     }
 
     /* Translucent, it's drawn in a layer at each frame unless it's one shape */
-    if (!any && m_RecordCost < NIDIUM_RECORD_CACHE_COST && !(translucent && m_RecordCost > 1)) {
+    if (!any && m_RecordCost < NIDIUM_RECORD_CACHE_COST && !(translucent && this->recordNeedsLayer())) {
         return nullptr;
     }
 
@@ -489,6 +490,8 @@ void SkiaContext::clear(uint32_t color)
             m_PictureImage.reset();
             m_RecordAppends = 0;
             m_RecordCost    = 0;
+            m_RecordDraws   = 0;
+            m_RecordLayered = false;
             m_RecordDirty   = true;
 
             if (color == 0x00000000) {
@@ -1266,6 +1269,153 @@ void SkiaContext::rect(double x, double y, double width, double height)
         SkPath::Rect(SkRect::MakeXYWH(x, y, width, height)), getMatrix());
 }
 
+void SkiaContext::roundRect(double x, double y, double width, double height, double radius)
+{
+    if (!m_CurrentPath) {
+        beginPath();
+    }
+
+    radius = std::max(std::min({ radius, width / 2, height / 2 }), 0.0);
+
+    m_CurrentPath->addPath(
+        SkPath::RRect(SkRect::MakeXYWH(x, y, width, height), radius, radius), getMatrix());
+}
+
+void SkiaContext::drawBoxShadow(double x, double y, double width, double height, double radius,
+                                double offsetX, double offsetY, double blur, double spread,
+                                uint32_t color, bool inset)
+{
+    SkRect box = SkRect::MakeXYWH(x, y, width, height);
+    SkRRect shape = SkRRect::MakeRectXY(box, radius, radius);
+    SkPaint paint;
+
+    paint.setAntiAlias(true);
+    paint.setColor(color);
+
+    if (blur > 0) {
+        /* The blur radius of CSS is twice the standard deviation */
+        paint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, blur / 2));
+    }
+
+    this->willDraw(blur > 0 ? NIDIUM_RECORD_COST_SHADOW : 1);
+
+    SkCanvas *canvas = getCanvas();
+
+    canvas->save();
+
+    if (inset) {
+        /* What is between the box and a hole of its shape, seen through the box */
+        SkRRect hole = shape;
+        SkScalar reach = blur * 2 + fabs(offsetX) + fabs(offsetY) + fabs(spread) + 1;
+
+        hole.inset(spread, spread);
+        hole.offset(offsetX, offsetY);
+
+        canvas->clipRRect(shape, SkClipOp::kIntersect, true);
+        canvas->drawDRRect(SkRRect::MakeRect(box.makeOutset(reach, reach)), hole, paint);
+    } else {
+        /* The shape, bigger and moved, seen around the box */
+        SkRRect shadow = shape;
+
+        shadow.outset(spread, spread);
+        shadow.offset(offsetX, offsetY);
+
+        canvas->clipRRect(shape, SkClipOp::kDifference, true);
+        canvas->drawRRect(shadow, paint);
+    }
+
+    canvas->restore();
+}
+
+void SkiaContext::drawBoxBorders(double x, double y, double width, double height, double radius,
+                                 const double widths[4], const uint32_t colors[4])
+{
+    const SkScalar top = std::max(widths[0], 0.0), right = std::max(widths[1], 0.0);
+    const SkScalar bottom = std::max(widths[2], 0.0), left = std::max(widths[3], 0.0);
+    const SkRect box   = SkRect::MakeXYWH(x, y, width, height);
+    const SkRect inner = SkRect::MakeLTRB(box.fLeft + left, box.fTop + top,
+                                          std::max(box.fRight - right, box.fLeft + left),
+                                          std::max(box.fBottom - bottom, box.fTop + top));
+    const SkScalar r = std::max(radius, 0.0);
+    /* What is left of each corner inside the borders : top left, top right, bottom right, bottom left */
+    SkVector radii[4] = { { r - left, r - top }, { r - right, r - top }, { r - right, r - bottom }, { r - left, r - bottom } };
+
+    for (SkVector &corner : radii) {
+        if (corner.fX <= 0 || corner.fY <= 0) {
+            corner.set(0, 0);
+        }
+    }
+
+    SkRRect outside = SkRRect::MakeRectXY(box, r, r), inside;
+
+    inside.setRectRadii(inner, radii);
+
+    SkPaint paint;
+    paint.setAntiAlias(true);
+
+    const bool same = colors[0] == colors[1] && colors[0] == colors[2] && colors[0] == colors[3];
+
+    /* Before the canvas is asked for : it may be another one after */
+    this->willDraw(r > 0 || !same ? NIDIUM_RECORD_COST_PATH : 1, same);
+
+    SkCanvas *canvas = getCanvas();
+
+    if (same) {
+        paint.setColor(colors[0]);
+        canvas->drawDRRect(outside, inside, paint);
+        return;
+    }
+
+    /*
+        Where the sides of a corner meet inside the box : on the line from the corner of the box
+        to the one of the inside, far enough to be past the curve of the inside
+    */
+    auto meet = [&](int corner, SkScalar horizontal, SkScalar vertical, SkScalar dx, SkScalar dy) {
+        SkPoint at = { dx > 0 ? inner.fLeft : inner.fRight, dy > 0 ? inner.fTop : inner.fBottom };
+        const SkVector curve = inside.radii(static_cast<SkRRect::Corner>(corner));
+
+        if (curve.fX > 0 && curve.fY > 0 && (horizontal > 0 || vertical > 0)) {
+            const SkScalar scale = 1 / (horizontal / curve.fX + vertical / curve.fY);
+
+            at.offset(dx * horizontal * scale, dy * vertical * scale);
+        }
+
+        return at;
+    };
+
+    const SkPoint in[4]  = { meet(SkRRect::kUpperLeft_Corner, left, top, 1, 1), meet(SkRRect::kUpperRight_Corner, right, top, -1, 1),
+                             meet(SkRRect::kLowerRight_Corner, right, bottom, -1, -1),
+                             meet(SkRRect::kLowerLeft_Corner, left, bottom, 1, -1) };
+    const SkPoint out[4] = { { box.fLeft, box.fTop }, { box.fRight, box.fTop }, { box.fRight, box.fBottom }, { box.fLeft, box.fBottom } };
+    bool opaque = true;
+
+    for (int side = 0; side < 4; side++) {
+        opaque = opaque && (widths[side] <= 0 || SkColorGetA(colors[side]) == 255);
+    }
+
+    canvas->save();
+    /* Between the two shapes */
+    canvas->clipRRect(outside, SkClipOp::kIntersect, true);
+    canvas->clipRRect(inside, SkClipOp::kDifference, true);
+
+    /* Sides that are all opaque touch without a seam ; next to nothing, their end is smooth */
+    paint.setAntiAlias(!opaque);
+
+    for (int side = 0; side < 4; side++) {
+        if (widths[side] <= 0 || SkColorGetA(colors[side]) == 0) {
+            continue;
+        }
+
+        const int next = (side + 1) % 4;
+        const SkPoint points[4] = { out[side], out[next], in[next], in[side] };
+
+        paint.setColor(colors[side]);
+        canvas->drawPath(SkPath::Polygon(points, true), paint);
+    }
+
+    canvas->restore();
+}
+
 void SkiaContext::arc(
     double x, double y, double r, double startAngle, double endAngle, int CCW)
 {
@@ -1453,15 +1603,18 @@ void SkiaContext::save()
 
 void SkiaContext::restore()
 {
-    if (m_State->next) {
-        struct _State *dstate = m_State->next;
-
-        delete m_State;
-
-        m_State = dstate;
-    } else {
+    if (!m_State->next) {
         ndm_logf(NDM_LOG_ERROR, "SkiaContext", "restore() without matching save()");
+
+        /* Nothing of this context to give back : what is under belongs to the surface */
+        return;
     }
+
+    struct _State *dstate = m_State->next;
+
+    delete m_State;
+
+    m_State = dstate;
 
     getCanvas()->restore();
 }

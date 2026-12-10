@@ -84,7 +84,9 @@ public:
         Log, and clear, the pending exception.
         Returns false if there was nothing to report.
     */
-    static bool ReportPendingException(JSContext *cx);
+    // |promise| : the exception is the reason of this promise, that nobody handled
+    static bool ReportPendingException(JSContext *cx,
+                                       JS::HandleObject promise = nullptr);
 
     /*
         Compile the body of a function, without arguments, encoded in UTF-8.
@@ -95,6 +97,9 @@ public:
                                        const char *body,
                                        size_t len,
                                        JS::HandleObject scope = nullptr);
+
+    /* Throws a TypeError with this message (UTF-8). Always returns false */
+    static bool ThrowTypeError(JSContext *cx, const char *message);
 
     /*
         Structured clone algorithm, see NidiumJS::m_JsScc.

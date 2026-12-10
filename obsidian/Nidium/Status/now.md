@@ -53,7 +53,7 @@ See [[MasterRoadmap]] · [[Architecture]] · [[Audio2]]
 - **Audio**: finish [[Audio2]] Phase 1 (plain kernel classes + `ParamSet`, native file decode & peak mipmaps for the DAW), then start Phase 2 (lock-free real-time core in the device callback behind `NIDIUM_AUDIO_ENGINE=2`).
 - **NSS/NML & Reactive platform**: [[NSS-NML-Engine]] Phases 2–6 (incremental frames, compiled shared styles, native text in Yoga, NSS 2, compiled templates) and [[Reactive-Platform]] native signals/stores/`nidium pack`.
 - **Launcher**: expose nested `demos/showcase/photoreal/*` scenes in `demos/launcher/catalog.js`.
-- **Upstream (`nidium/Nidium:master`)**: 42 commits ahead of the fork base (`3b8a56ee`) implementing a Web DOM, `SkParagraph` + HarfBuzz 13.1, `ada` URL parser, `TextEncoder`/`TextDecoder`, npm package loading, IME/focus, and scrollbars. Dry-run merge reports **20 conflicting files** (notably HarfBuzz/Skia CMake, `CanvasHandler`, `SkiaContext`, `Context.cpp`, `UIInterface.cpp`, `JSWindow`/`JSCanvas`/`JSGlobal`/`JSModules`).
+- **Upstream (`nidium/Nidium:master`)**: merged (42 commits from `3b8a56ee` to `65e212bd`): Web DOM, `SkParagraph` + `Paragraph` (backed by Windows system `icu.dll` via `SkUnicode_icu_win.cpp` and our shared HarfBuzz 15.2.0), `ada` 4.1.1 URL parser, `TextEncoder`/`TextDecoder`, npm package loading, IME/focus, scrollbars, and WPT DOM tests.
 - **Engine tickets**: `SkiaContext::updateMultisampling()` costs ~22 ms mid-animation (an application can't ask for it up front); WebGL 2 on ANGLE (macOS); `HTTPStream` commits its 1 GB of address space; native modules (`LoadLibrary`) untested; TLS without the Windows certificate store; HiDPI (`backingStorePixelRatio()` is 1); `Video` rooted forever; Linux build.
 
 ## Running nidium

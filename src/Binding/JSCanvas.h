@@ -90,6 +90,13 @@ protected:
                    double shadowY);
     void JS_clearBox();
     NIDIUM_DECL_JSCALL(getContext);
+    void JS_setMeasure(class JSParagraph *paragraph);
+    void JS_setLayoutPosition(double left, double top);
+    void JS_setLayoutLength(JSContext *cx, int32_t which, JS::HandleValue value);
+    NIDIUM_DECL_JSGETTER(layoutWidth);
+    NIDIUM_DECL_JSGETTER(layoutHeight);
+    NIDIUM_DECL_JSGETTER(layoutLeft);
+    NIDIUM_DECL_JSGETTER(layoutTop);
     NIDIUM_DECL_JSCALL(setContext);
     NIDIUM_DECL_JSCALL(addSubCanvas);
     NIDIUM_DECL_JSCALL(insertBefore);
@@ -112,6 +119,7 @@ protected:
     void JS_setZoom(double zoom);
     void JS_setScale(double x, double y);
     NIDIUM_DECL_JSCALL(getDimensions);
+    NIDIUM_DECL_JSCALL(setLayout);
 
     NIDIUM_DECL_JSGETTERSETTER(opacity);
     NIDIUM_DECL_JSGETTERSETTER(overflow);

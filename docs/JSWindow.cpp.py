@@ -75,6 +75,12 @@ EventDoc( "Window._onblur", "Function that is called when the window looses the 
     NO_Params
 )
 
+EventDoc( "Window._onmouseleave", "Function that is called when the mouse leaves the window : no mouse event comes until it's back.",
+    SeesDocs( "global.window|Window|Window._onassetready|Window._onready|Window._onbeforeclose|Window._onfocus|Window._onblur|Window._onmousewheel|Window._onkeydown|Window._onkeyup|Window._ontextinput|Window._onsystemtrayclick|Window._onmousedown|Window._onmouseup|Window._onFileDragEnter|Window.onFileDragLeave|Window._onFileDrag|Window._onFileDrop|Window._onmousemove"),
+    NO_Examples,
+    NO_Params
+)
+
 EventDoc( "Window._onmousewheel", """Function that is called when the window gets an mouse wheel event.""",
     SeesDocs( "global.window|Window|Window._onassetready|Window._onready|Window._onbeforeclose|Window._onfocus|Window._onblur|Window._onmousewheel|Window._onkeydown|Window._onkeyup|Window._ontextinput|Window._onsystemtrayclick|Window._onmousedown|Window._onmouseup|Window._onFileDragEnter|Window.onFileDragLeave|Window._onFileDrag|Window._onFileDrop|Window._onmousemove"),
     NO_Examples,
@@ -103,6 +109,16 @@ EventDoc( "Window._ontextinput", """function that is called when the window gets
     SeesDocs( "global.window|Window|Window._onassetready|Window._onready|Window._onbeforeclose|Window._onfocus|Window._onblur|Window._onmousewheel|Window._onkeydown|Window._onkeyup|Window._ontextinput|Window._onsystemtrayclick|Window._onmousedown|Window._onmouseup|Window._onFileDragEnter|Window.onFileDragLeave|Window._onFileDrag|Window._onFileDrop|Window._onmousemove"),
     NO_Examples,
     [ ParamDoc( "event", "EventMessage", ObjectDoc([("val", "value (utf8)", "string")]), NO_Default, IS_Obligated ) ]
+)
+
+EventDoc( "Window._ontextedit", """Function that is called while a text is composed : after a dead key (the accent that waits for its letter), or with an input method (Japanese, Chinese...).
+
+The text isn't typed yet : it replaces the one of the previous call, and an empty text ends the composition. What is typed in the end comes in `_ontextinput`.""",
+    SeesDocs( "Window._ontextinput|Window.setTextInputArea" ),
+    NO_Examples,
+    [ ParamDoc( "event", "EventMessage", ObjectDoc([("val", "The text being composed, empty when the composition ends", "string"),
+                                                    ("start", "Where the caret is in this text, in characters", "integer"),
+                                                    ("length", "How many characters are selected after it", "integer")]), NO_Default, IS_Obligated ) ]
 )
 
 EventDoc( "Window._onsystemtrayclick", """Function that is called when the window gets an  " + i + " event.""",
@@ -177,6 +193,17 @@ FunctionDoc( "Window.setSize", "Set the size of the window.",
     NO_Returns
 )
 
+FunctionDoc( "Window.setTextInputArea", "Tells the system where the caret of the text being typed is : what an input method shows (the candidates of a composition, the emojis) is put next to it.",
+    SeesDocs( "Window._ontextinput|Window._ontextedit" ),
+    NO_Examples,
+    IS_Static, IS_Public, IS_Fast,
+    [ParamDoc( "x", "Left of the caret in the window", "integer", NO_Default, IS_Obligated ),
+    ParamDoc( "y", "Top of the caret in the window", "integer", NO_Default, IS_Obligated ),
+    ParamDoc( "width", "Width of the caret", "integer", NO_Default, IS_Obligated ),
+    ParamDoc( "height", "Height of the caret", "integer", NO_Default, IS_Obligated ) ],
+    NO_Returns
+)
+
 FunctionDoc( "Window.openURL", "Open an url in a new browser session.",
     SeesDocs( "global.window|Window|Window.exec|Window.openURL|Window.open|Window.close|Window.quit" ),
     NO_Examples,
@@ -222,11 +249,11 @@ FunctionDoc( "Window.openFileDialog", "Opens a file selection dialog.",
 
 FunctionDoc( "Window.requestAnimationFrame", """Execute a callback for the next frame.
 
-Frames follow the refresh rate of the display. An application that has nothing to draw doesn't get any: a callback that always asks for the next frame keeps the application drawing.""",
-    SeesDocs( "global.window|Window|Window.requestAnimationFrame|Window.setFrame" ),
+Frames follow the refresh rate of the display. An application that has nothing to draw doesn't get any: a callback that always asks for the next frame keeps the application drawing. The callbacks of a frame are called in the order they were registered.""",
+    SeesDocs( "global.window|Window|Window.cancelAnimationFrame|Window.setFrame|global.performance" ),
     NO_Examples,
     IS_Static, IS_Public, IS_Fast,
-    [ CallbackDoc( "fn", "The callback function", [ParamDoc( "timestamp", "Time of the frame in milliseconds (monotonic, with decimals). On macOS it is the time the frame will be displayed at, with regular steps (8.33ms at 120Hz); a longer step means that a refresh of the display was missed", "float", NO_Default, IS_Obligated ) ] ) ],
+    [ CallbackDoc( "fn", "The callback function", [ParamDoc( "timestamp", "Time of the frame in milliseconds (with decimals), on the clock of `performance.now()`. On macOS it is the time the frame will be displayed at, with regular steps (8.33ms at 120Hz); a longer step means that a refresh of the display was missed", "float", NO_Default, IS_Obligated ) ] ) ],
     ReturnDoc( "An id for Window.cancelAnimationFrame. The callbacks of a frame are called in the order they were asked", "integer" )
 )
 

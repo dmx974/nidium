@@ -253,6 +253,14 @@ nidium_dependency(llhttp VERSION 9.5.0
     INCLUDES include
     FILES src/api.c src/http.c src/llhttp.c)
 
+# The parser of URLs (the one of Node, https://github.com/ada-url/ada) : the
+# two files of its releases, also compiled in libnidiumcore
+nidium_dependency(ada VERSION 4.1.1
+    URL https://github.com/ada-url/ada/releases/download/v4.1.1/singleheader.zip
+    SHA256 d87de673260243306f2a20d3a761de7cca8119b9491ac6b4ccdb3c88d731ef5c
+    INCLUDES .
+    FILES ada.cpp)
+
 # Also compiled in libnidiumcore
 nidium_dependency(jsoncpp VERSION 1.9.8
     URL https://github.com/open-source-parsers/jsoncpp/archive/8519b8381f3c741ad1421f88237b1deda0b11412.tar.gz
@@ -295,6 +303,18 @@ nidium_dependency(rapidxml VERSION 1.13
     PATCHES ${patches}/rapidxml.patch ${patches}/rapidxml_nml2.patch
     INCLUDES .)
 
+# cmake/harfbuzz : the shaper alone, from its amalgamation (used by both Graphics/TextShaper.cpp
+# and Skia's skshaper/skparagraph)
+nidium_dependency(harfbuzz VERSION 15.2.0
+    URL https://github.com/harfbuzz/harfbuzz/releases/download/15.2.0/harfbuzz-15.2.0.tar.xz
+    SHA256 e2ec49090744383cdbe7df808c1cedaafba06a97be8dc4211fe546ba585f12cb
+    BUILD_DIR out
+    BUILD "${cmake_configure} -DHARFBUZZ_SRC='${NIDIUM_DEPS_DIR}/harfbuzz' '${CMAKE_SOURCE_DIR}/cmake/harfbuzz'"
+          "${cmake_build}"
+    WATCH ${CMAKE_SOURCE_DIR}/cmake/harfbuzz
+    INCLUDES src
+    LIBRARIES out/${lib_prefix}harfbuzz${lib_suffix})
+
 # Skia and ANGLE : the same branch of Chrome (m159 is chromium/8154), from their mirrors
 # on GitHub because the archives of googlesource.com aren't stable.
 set(skia_url https://github.com/google/skia/archive/0cd6a16081498b2188f2ddb680e7d17f2e951fe5.tar.gz)
@@ -313,28 +333,38 @@ if(APPLE OR WIN32)
             string(APPEND skia_flags " -DCMAKE_${lang}_FLAGS=-fsanitize=address")
         endforeach()
     endif()
+    set(skia_patches ${patches}/skia_tokenizer.patch)
     if(APPLE)
         set(skia_link LINK "-framework Metal" "-framework Foundation")
     else()
         # DirectWrite is loaded at run time, WIC is created by COM
-        set(skia_link LINK opengl32 ole32 oleaut32 user32 usp10
-            PATCHES ${CMAKE_SOURCE_DIR}/patch/skia_windows.patch)
+        set(skia_link LINK opengl32 ole32 oleaut32 user32 usp10)
+        list(APPEND skia_patches ${patches}/skia_windows.patch)
     endif()
-    # cmake/skia replaces GN : no depot_tools, no third party sources
+    # cmake/skia replaces GN : no depot_tools, no third party sources.
+    # HarfBuzz headers come from our harfbuzz 15.2 dependency (linked via dep::harfbuzz);
+    # ICU headers/bidi files come from SpiderMonkey (fetched above).
+    string(CONCAT skia_text " -DHARFBUZZ_SRC='${NIDIUM_DEPS_DIR}/harfbuzz'"
+        " -DICU_SRC='${NIDIUM_DEPS_DIR}/spidermonkey/intl/icu/source'")
     nidium_dependency(skia VERSION m159
         URL ${skia_url}
         SHA256 ${skia_sha256}
+        PATCHES ${skia_patches}
         ${skia_variant}
         BUILD_DIR ${skia_out}
-        BUILD "${cmake_configure}${skia_flags} -DSKIA_SRC='${NIDIUM_DEPS_DIR}/skia' '${CMAKE_SOURCE_DIR}/cmake/skia'"
+        BUILD "${cmake_configure}${skia_flags} -DSKIA_SRC='${NIDIUM_DEPS_DIR}/skia'${skia_text} '${CMAKE_SOURCE_DIR}/cmake/skia'"
               "${cmake_build}"
+        DEPENDS harfbuzz
         WATCH ${CMAKE_SOURCE_DIR}/cmake/skia
         ${skia_link}
         LIBRARIES ${skia_out}/${lib_prefix}skia${lib_suffix})
 else()
-    # Never built since Skia was updated
+    # Never built since Skia was updated. The text modules (skparagraph, skshaper,
+    # skunicode with ICU) are libraries of their own with GN.
     string(JOIN " " skia_args
         "is_official_build=true" "skia_enable_pdf=false"
+        "skia_enable_skparagraph=true" "skia_enable_skshaper=true"
+        "skia_use_harfbuzz=true" "skia_use_icu=true"
         "skia_use_system_expat=false" "skia_use_system_icu=false" "skia_use_system_harfbuzz=false"
         "skia_use_system_libjpeg_turbo=false" "skia_use_system_libpng=false"
         "skia_use_system_libwebp=false" "skia_use_system_zlib=false"
@@ -345,8 +375,10 @@ else()
         BUILD "'${Python3_EXECUTABLE}' tools/git-sync-deps"
               "'${Python3_EXECUTABLE}' bin/fetch-gn"
               "bin/gn gen out/Static --args='${skia_args}'"
-              "ninja -C out/Static skia"
-        LIBRARIES out/Static/libskia.a)
+              "ninja -C out/Static skia skparagraph skshaper skunicode_core skunicode_icu"
+        LIBRARIES out/Static/libskparagraph.a out/Static/libskshaper.a out/Static/libskunicode_icu.a
+                  out/Static/libskunicode_core.a out/Static/libskia.a out/Static/libharfbuzz.a
+                  out/Static/libicu.a)
     target_link_libraries(dep::skia INTERFACE -lfreetype -lfontconfig)
 endif()
 # The first directory has the SkUserConfig.h of nidium, which replaces the one of Skia
@@ -405,17 +437,6 @@ nidium_dependency(yoga VERSION 3.2.2
     WATCH ${CMAKE_SOURCE_DIR}/cmake/yoga
     INCLUDES .
     LIBRARIES out/${lib_prefix}yogacore${lib_suffix})
-
-# cmake/harfbuzz : the shaper alone, from its amalgamation (text shaping, Graphics/TextShaper.cpp)
-nidium_dependency(harfbuzz VERSION 15.2.0
-    URL https://github.com/harfbuzz/harfbuzz/releases/download/15.2.0/harfbuzz-15.2.0.tar.xz
-    SHA256 e2ec49090744383cdbe7df808c1cedaafba06a97be8dc4211fe546ba585f12cb
-    BUILD_DIR out
-    BUILD "${cmake_configure} -DHARFBUZZ_SRC='${NIDIUM_DEPS_DIR}/harfbuzz' '${CMAKE_SOURCE_DIR}/cmake/harfbuzz'"
-          "${cmake_build}"
-    WATCH ${CMAKE_SOURCE_DIR}/cmake/harfbuzz
-    INCLUDES src
-    LIBRARIES out/${lib_prefix}harfbuzz${lib_suffix})
 
 cmake_options(libzip_options OFF
     BUILD_SHARED_LIBS BUILD_TOOLS BUILD_REGRESS BUILD_OSSFUZZ BUILD_EXAMPLES BUILD_DOC

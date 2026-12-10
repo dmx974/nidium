@@ -113,7 +113,57 @@ bool JSUtils::DefineConstDoubles(JSContext *cx,
     return true;
 }
 
-bool JSUtils::ReportPendingException(JSContext *cx)
+/*
+    Gives an exception nobody caught to the application : the "_onuncaught"
+    function of the global object (what fires the "error" event of a window).
+    Returns true if it says the error is handled.
+*/
+static bool notifyUncaught(JSContext *cx,
+                           JS::HandleValue exception,
+                           JS::HandleObject promise)
+{
+    static thread_local bool notifying = false;
+
+    JS::RootedObject global(cx, JS::CurrentGlobalOrNull(cx));
+    if (!global || notifying) {
+        return false;
+    }
+
+    JS::RootedValue hook(cx);
+    if (!JS_GetProperty(cx, global, "_onuncaught", &hook)) {
+        JS_ClearPendingException(cx);
+        return false;
+    }
+
+    if (!hook.isObject() || !JS::IsCallable(&hook.toObject())) {
+        return false;
+    }
+
+    JS::RootedValueArray<2> args(cx);
+    JS::RootedValue rval(cx);
+
+    args[0].set(exception);
+    args[1].setObjectOrNull(promise);
+
+    if (!JS_WrapValue(cx, args[0]) || !JS_WrapValue(cx, args[1])) {
+        JS_ClearPendingException(cx);
+        return false;
+    }
+
+    notifying = true;
+    // Not JSUtils::CallFunctionValue() : this is what its end calls
+    bool ok = JS_CallFunctionValue(cx, global, hook, args, &rval);
+    notifying = false;
+
+    if (!ok) {
+        JS_ClearPendingException(cx);
+        return false;
+    }
+
+    return rval.isBoolean() && rval.toBoolean();
+}
+
+bool JSUtils::ReportPendingException(JSContext *cx, JS::HandleObject promise)
 {
     if (!JS_IsExceptionPending(cx)) {
         return false;
@@ -123,6 +173,10 @@ bool JSUtils::ReportPendingException(JSContext *cx)
     if (!JS::StealPendingExceptionStack(cx, &stack)) {
         JS_ClearPendingException(cx);
         return false;
+    }
+
+    if (notifyUncaught(cx, stack.exception(), promise)) {
+        return true;
     }
 
     JS::ErrorReportBuilder builder(cx);
@@ -179,6 +233,21 @@ JSFunction *JSUtils::CompileFunction(JSContext *cx,
 
     return JS::CompileFunction(cx, envChain, options, nullptr, 0, nullptr,
                                source);
+}
+
+static const JSErrorFormatString g_TypeErrorFormat
+    = { "TypeError", "{0}", 1, JSEXN_TYPEERR };
+
+static const JSErrorFormatString *TypeErrorFormat(void *, const unsigned)
+{
+    return &g_TypeErrorFormat;
+}
+
+bool JSUtils::ThrowTypeError(JSContext *cx, const char *message)
+{
+    JS_ReportErrorNumberUTF8(cx, TypeErrorFormat, nullptr, 0, message);
+
+    return false;
 }
 
 bool JSUtils::WriteStructuredClone(JSContext *cx,

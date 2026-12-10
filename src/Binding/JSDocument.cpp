@@ -19,6 +19,7 @@
 #include "Frontend/NML.h"
 #include "Graphics/CanvasHandler.h"
 #include "Graphics/Image.h"
+#include "Graphics/Paragraph.h"
 #include "Graphics/SkiaContext.h"
 #include "Binding/JSCanvas.h"
 #include "Binding/JSCanvas2DContext.h"
@@ -633,6 +634,8 @@ bool JSDocument::loadFont(const char *path,
     newfont->m_Next = oldfont;
 
     m_Fonts.set(name, newfont);
+    /* Also one of the fonts of the paragraphs */
+    Graphics::Paragraph::RegisterTypeface(tf, name);
 
     return true;
 }

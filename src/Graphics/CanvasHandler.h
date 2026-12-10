@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <memory>
 #include <vector>
 
 #include "Binding/JSApi.h"
@@ -47,6 +48,7 @@ class Canvas2DContext;
 namespace Graphics {
 
 class CanvasHandler;
+class Paragraph;
 class SkiaContext;
 class CanvasContext;
 
@@ -496,8 +498,24 @@ public:
         YGNodeStyleSetOverflow(m_YogaRef, state ? YGOverflowScroll : YGOverflowHidden);
     }
 
+    /* What is out of the canvas isn't drawn : unlike setOverflow(), the style given to Yoga is left as it is */
+    void setClipsContent(bool clips) {
+        m_Overflow = !clips;
+    }
+
     bool canOverflow() const {
         return m_Overflow;
+    }
+
+    /*
+        The size of the canvas is the one its text needs, for the width the
+        layout gives it : Yoga asks while it lays the tree out (a canvas
+        measured this way can't have children). Null : sized by its style.
+    */
+    void setMeasure(std::shared_ptr<Paragraph> paragraph);
+
+    Paragraph *getMeasure() const {
+        return m_Measure.get();
     }
 
     void setPropCoating(float value) override;
@@ -595,6 +613,20 @@ public:
 
     void setCursor(int cursor);
     int getCursor();
+
+    /*
+        What setLayout() says of a canvas placed by Yoga alone : fixed, it
+        stays where it is when what its parent has is scrolled, and isn't a
+        part of what is scrolled (the bar of a box that scrolls)
+    */
+    void setFixedInParent(bool fixed)
+    {
+        if (fixed) {
+            m_CoordPosition = COORD_FIXED;
+        } else if (m_CoordPosition == COORD_FIXED) {
+            m_CoordPosition = COORD_DEFAULT;
+        }
+    }
 
     bool isScrollable() {
         // XXX : Broken with yoga update, needs to be updated once ready
@@ -810,9 +842,16 @@ private:
 
     /* Where |x, y| (pixels of the window) is on the canvas, transformed or not */
     void layerPoint(double x, double y, double *lx, double *ly) const;
+
+    /*
+        A box of CSS (laid out with setLayout()) : what it scrolls ends
+        after its padding and its border, as its content starts after them
+    */
+    bool m_ContentHasEdges = false;
     bool m_Loaded;
     int m_Cursor;
     bool m_NeedPaint = true;
+    std::shared_ptr<Paragraph> m_Measure;
     /* false : the 2D context records what is drawn, see SkiaContext::CreateRecording() */
     bool m_OwnSurface = true;
 
