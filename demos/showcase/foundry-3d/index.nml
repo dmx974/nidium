@@ -1,0 +1,24 @@
+<application>
+    <meta>
+        <title>ORBITAL FOUNDRY</title>
+        <viewport>1600x900</viewport>
+        <identifier>com.nidium.showcase.foundry3d</identifier>
+        <resizable>true</resizable>
+        <access>../command-3d</access>
+    </meta>
+    <assets>
+        <script src="../command-3d/bus.js"></script>
+        <script src="../command-3d/gl.js"></script>
+        <script src="../command-3d/post.js"></script>
+        <script src="../command-3d/hud.js"></script>
+        <script src="sky.js"></script>
+        <script src="yard.js"></script>
+        <script src="parts.js"></script>
+        <script src="drones.js"></script>
+        <script src="shuttles.js"></script>
+        <script src="board.js"></script>
+        <script src="film.js"></script>
+        <script src="main.js"></script>
+    </assets>
+    <layout></layout>
+</application>

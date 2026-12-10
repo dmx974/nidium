@@ -211,7 +211,9 @@ class Post {
 
     end(cam, time) {
         const gl = this.gl, L = this.levels;
-        GX.resolve(gl, this.scene);
+        // resolved: somebody already did it, and drew in the texture of the scene since (the shafts of Orbital Foundry)
+        if (!this.resolved) GX.resolve(gl, this.scene);
+        this.resolved = false;
         gl.disable(gl.DEPTH_TEST);
         gl.disable(gl.BLEND);
         gl.disable(gl.CULL_FACE);

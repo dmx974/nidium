@@ -161,6 +161,8 @@ full window, resizable.
   `bin\nidium.exe demos\showcase\market-3d\index.nml`
 - [orbit-3d](showcase/orbit-3d/README.md) (Kessler Watch): an orbital debris room: 23 000 objects on their orbits around a hologram of the Earth, propagated by the vertex shader, screened for close approaches, with breakups whose clouds spread at up to 3600 times the real rate. Shares code with command-3d.
   `bin\nidium.exe demos\showcase\orbit-3d\index.nml`
+- [foundry-3d](showcase/foundry-3d/README.md) (Orbital Foundry): a ring station being built around a gas giant: 3840 hull plates flown, welded and coated by 2000 instanced drones, sparks, cargo shuttles, a sun that rises over the planet every three minutes, and a camera that cuts between seven shots like a film. Physically based, WebGL 2, nothing loaded. Shares code with command-3d.
+  `bin\nidium.exe demos\showcase\foundry-3d\index.nml`
 - [extrude](showcase/extrude/README.md) (Extrude): Path2D to 3D: a logo whose nodes you drag, SVG files in relief and a word you type, extruded in chrome, glass or gold.
   `bin\nidium.exe demos\showcase\extrude\index.nml`
 - [webgl2-bench](showcase/webgl2-bench/README.md) (WebGL 2 bench): a million instanced cubes, a terrain of 10 M triangles and deferred shading with 1000 lights, with the GPU time of each frame.

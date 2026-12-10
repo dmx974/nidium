@@ -197,7 +197,9 @@ const GX = {
     // whose center is outside a thin triangle (a ribbon seen edge-on) otherwise gets values extrapolated far beyond
     // the ones of the vertices, up to infinity, which the bloom then spreads as black squares
     es3(src, fragment) {
+        // "flat varying" (not WebGL 1): what is the same for a whole instance, not interpolated at all
         src = src.replace(/^\s*#extension.*$/gm, "").replace(/\btexture(2D|Cube)\b/g, "texture")
+            .replace(/\bflat\s+varying\b/g, "flat " + (fragment ? "in" : "out"))
             .replace(/\battribute\b/g, "in").replace(/\bvarying\b/g, (GX.samples ? "centroid " : "") + (fragment ? "in" : "out"));
         if (fragment) {
             src = src.replace(/\bgl_FragColor\b/g, "n_color");
