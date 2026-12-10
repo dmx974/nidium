@@ -8,7 +8,7 @@
     </meta>
     <assets>
         <script src="../air-traffic/hud.js"></script>
-        <script src="../control-rooms-gl.js"></script>
+        <script src="../lib/control-rooms-gl.js"></script>
         <script src="../mission-control/scene3d.js"></script>
         <script src="../air-traffic/scene3d.js"></script>
         <script src="../grid-ops/model.js"></script>

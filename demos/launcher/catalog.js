@@ -114,9 +114,7 @@ async function entryOf(cat, name, isDir) {
             lines += countLines(readText("./" + rel + "/" + f));
         }
     } else {
-        server = /\.(js|mjs)$/.test(name) && !name.endsWith("-lib.mjs");
-        /* A loose script is a demo when it starts with "// <its name>: what it does", else a library of its folder (control-rooms-gl.js) */
-        if (server && !new RegExp("^//\\s*" + name.replace(/[.\-]/g, "\\$&") + "\\s*:").test(readText("./" + rel))) return null;
+        server = name.endsWith(".js") || name.endsWith(".mjs");
         files = [name];
         lines = countLines(readText("./" + rel));
     }
