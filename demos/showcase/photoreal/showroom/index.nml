@@ -9,6 +9,7 @@
     </meta>
     <assets>
         <script type="module" src="main.js"></script>
+        <script src="../audio.js"></script>
     </assets>
     <layout></layout>
 </application>

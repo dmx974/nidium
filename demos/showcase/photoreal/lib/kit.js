@@ -8,6 +8,8 @@
  *   renderer.add(k.build());                               // one model, one draw per piece and primitive
  *
  * A piece is a node of the file, known by its name, without the translation it has in the file (the catalog).
+ * new Kit(ctx, gltf, { keepTranslation: true }) keeps it: an object made of several nodes (a set of books) is placed
+ * by placing all its pieces with the same matrix (k.placeAll()).
  * Other pieces can be added with k.define(name, geometry primitive, material).
  */
 
@@ -24,7 +26,7 @@ export class Kit {
             this.materials = src.materials;
             for (const it of src.items) {
                 const local = Float32Array.from(it.local);
-                local[12] = local[13] = local[14] = 0;
+                if (!options.keepTranslation) local[12] = local[13] = local[14] = 0;
                 this._piece(it.nodeName).push({ geometry: it.geometry, material: it.material, local });
             }
         }
@@ -61,31 +63,47 @@ export class Kit {
         if (data) p.tinted = true;
     }
 
+    placeAll(matrix, data) {
+        for (const name of this.pieces.keys()) this.place(name, matrix, data);
+    }
+
     count() {
         let n = 0;
         for (const p of this.placed.values()) n += p.matrices.length;
         return n;
     }
 
-    build(name = "kit") {
+    // One model. options.cell: the instances are grouped in cells of this size (x, z), each culled on its own
+    build(name = "kit", options = {}) {
         const model = new Model(name);
         let all = null;
         for (const [pname, p] of this.placed) {
+            // The groups of instances (all of them without cells)
+            const groups = new Map();
+            p.matrices.forEach((m, i) => {
+                const key = options.cell ? Math.floor(m[12] / options.cell) + "," + Math.floor(m[14] / options.cell) : "all";
+                if (!groups.has(key)) groups.set(key, []);
+                groups.get(key).push(i);
+            });
             for (const piece of this.pieces.get(pname)) {
-                const n = p.matrices.length;
-                const mats = new Float32Array(n * 16);
-                let b = null;
-                p.matrices.forEach((m, i) => {
-                    const w = m4.multiply(m, piece.local);
-                    mats.set(w, i * 16);
-                    const wb = box.transform(piece.geometry.box, w);
-                    b = b ? box.union(b, wb) : wb;
-                });
-                piece.geometry.setInstances(mats, p.tinted ? Float32Array.from(p.data.flat()) : undefined);
-                const it = model.add(piece.geometry, piece.material);
-                it.instanceBox = b;
-                it.nodeName = pname;
-                all = all ? box.union(all, b) : b;
+                let first = true;
+                for (const list of groups.values()) {
+                    const mats = new Float32Array(list.length * 16);
+                    let b = null;
+                    list.forEach((index, i) => {
+                        const w = m4.multiply(p.matrices[index], piece.local);
+                        mats.set(w, i * 16);
+                        const wb = box.transform(piece.geometry.box, w);
+                        b = b ? box.union(b, wb) : wb;
+                    });
+                    const g = first ? piece.geometry : piece.geometry.share();
+                    first = false;
+                    g.setInstances(mats, p.tinted ? Float32Array.from(list.flatMap((index) => p.data[index])) : undefined);
+                    const it = model.add(g, piece.material);
+                    it.instanceBox = b;
+                    it.nodeName = pname;
+                    all = all ? box.union(all, b) : b;
+                }
             }
         }
         model.instanceBox = all;

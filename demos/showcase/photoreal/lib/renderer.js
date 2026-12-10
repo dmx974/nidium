@@ -113,6 +113,7 @@ export class Geometry {
         this.vao = gl.createVertexArray();
         gl.bindVertexArray(this.vao);
         this.buffers = [];
+        this.attribs = [];
         const bind = (name, data, size) => {
             const b = gl.createBuffer();
             gl.bindBuffer(gl.ARRAY_BUFFER, b);
@@ -120,6 +121,7 @@ export class Geometry {
             gl.enableVertexAttribArray(LOC[name]);
             gl.vertexAttribPointer(LOC[name], size, gl.FLOAT, false, 0, 0);
             this.buffers.push(b);
+            this.attribs.push([LOC[name], b, size]);
         };
         const a = prim.attributes;
         bind("aPosition", a.POSITION, 3);
@@ -133,12 +135,30 @@ export class Geometry {
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
         gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, prim.indices, gl.STATIC_DRAW);
         this.buffers.push(ib);
+        this.indexBuffer = ib;
         this.count = prim.indices.length;
         this.indexType = prim.indices instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
         this.mode = prim.mode;
         this.box = prim.box;
         this.instances = 0;
         gl.bindVertexArray(null);
+    }
+
+    // Another geometry on the same vertices (nothing is uploaded), for another set of instances
+    share() {
+        const gl = this.ctx.gl, g = Object.create(Geometry.prototype);
+        Object.assign(g, { ctx: this.ctx, count: this.count, indexType: this.indexType, mode: this.mode, box: this.box, hasColor: this.hasColor,
+            attribs: this.attribs, indexBuffer: this.indexBuffer, buffers: [], instances: 0 });
+        g.vao = gl.createVertexArray();
+        gl.bindVertexArray(g.vao);
+        for (const [loc, buf, size] of this.attribs) {
+            gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+            gl.enableVertexAttribArray(loc);
+            gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
+        }
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.indexBuffer);
+        gl.bindVertexArray(null);
+        return g;
     }
 
     // Instances: a Float32Array of 4x4 matrices (16 floats each), and optionally 4 floats each (emissive tint)
@@ -632,11 +652,21 @@ export class Renderer {
             gl.colorMask(false, false, false, false);
             gl.enable(gl.POLYGON_OFFSET_FILL);
             gl.polygonOffset(1.5, 2.0);
+            // shadowStagger: the two far cascades are drawn on alternate frames (they keep the matrix they were drawn with)
+            const sunKey = sunDir.map((v) => v.toFixed(4)).join();
+            const all = !s.shadowStagger || !this._cascadeKeep || this._cascadeSun !== sunKey;
+            if (all) this._cascadeKeep = cascades.matrices.slice();
+            this._cascadeSun = sunKey;
             for (let c = 0; c < 4; c++) {
+                if (!all && c >= 2 && (this.frame & 1) !== c - 2) {
+                    cascades.matrices[c] = this._cascadeKeep[c];
+                    continue;
+                }
+                this._cascadeKeep[c] = cascades.matrices[c];
                 gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFBs[c]);
                 gl.viewport(0, 0, s.shadowSize, s.shadowSize);
                 gl.clear(gl.DEPTH_BUFFER_BIT);
-                const items = this._visibleItems(cascades.matrices[c], (it) => it.model.castShadow && it.material.castShadow && !it.material.transmissive);
+                const items = this._visibleItems(cascades.matrices[c], (it) => it.model.castShadow && it.material.castShadow && !it.material.transmissive && !(c >= (it.model.shadowCascades || 4)));
                 this._draw(items, "shadow", { uViewProj: cascades.matrices[c], uView: view, uTime: this.time });
             }
             gl.disable(gl.POLYGON_OFFSET_FILL);
@@ -705,7 +735,7 @@ export class Renderer {
             lp.push(...l.position, l.type === "spot" ? 1 : 0);
             lc.push(c[0] * i, c[1] * i, c[2] * i, l.range || 0);
             ld.push(...(l.direction ? v3.norm(l.direction) : [0, -1, 0]), l.radius || 0.02);
-            lk.push(Math.cos(l.inner || 0.3), Math.cos(l.outer || 0.5), l === spot ? 1 : 0, 0);
+            lk.push(Math.cos(l.inner || 0.3), Math.cos(l.outer || 0.5), l === spot ? 1 : 0, l.diffuse ? 1 : 0);
         }
         while (lp.length < 64) { lp.push(0, 0, 0, 0); lc.push(0, 0, 0, 0); ld.push(0, -1, 0, 0); lk.push(1, 1, 0, 0); }
         const fogOn = s.fog > 0;

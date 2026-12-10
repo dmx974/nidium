@@ -662,13 +662,15 @@ void main() {
 #ifdef IRIDESCENCE
             F = mix(F, iridF, uIridescence);
 #endif
-        vec3 spec = F * D_GGX(nh, aL) * norm * V_SmithGGXCorrelated(nv, nl, a);
+        // A diffuse light (uLightCone.w: a fill or a bounce that stands for indirect light) has no highlight
+        bool diffuseOnly = uLightCone[i].w > 0.5;
+        vec3 spec = diffuseOnly ? vec3(0.0) : F * D_GGX(nh, aL) * norm * V_SmithGGXCorrelated(nv, nl, a);
         vec3 lobe = (diffuseLobe * (1.0 - F) + spec) * sheenScale;
 #ifdef SHEEN
         lobe += sheenColor * D_Charlie(sheenRough, nh) * V_Neubelt(nv, nl);
 #endif
 #ifdef CLEARCOAT
-        {
+        if (!diffuseOnly) {
             float cnl = max(dot(ccN, l), 0.0), cnh = max(dot(ccN, h), 0.0);
             float ca = ccRough * ccRough;
             float Fc = F_Schlick1(0.04, vh) * cc;

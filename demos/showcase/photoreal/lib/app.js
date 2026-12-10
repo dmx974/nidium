@@ -5,7 +5,7 @@
  *
  *   globalThis.Photoreal.on("cut", ({ name }) => ...)        a camera cut of the cinematic mode
  *   globalThis.Photoreal.on("control", ({ label, value }) => ...)   a control of the HUD
- *   globalThis.Photoreal.on(<demo specific>, ...)            see each demo's README
+ *   globalThis.Photoreal.on(<demo specific>, ...)            see ../README.md
  *
  * Arguments of the demos: --orbit (starts in the orbit mode instead of the cinematic one), --shot=N (holds that
  * shot), --hide-ui, --scale=0.5 (render resolution), --seconds=N (quits after N seconds, logging the timings).

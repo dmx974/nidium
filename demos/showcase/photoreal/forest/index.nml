@@ -1,0 +1,15 @@
+<application>
+    <meta>
+        <title>PHOTOREAL // Forest</title>
+        <viewport>1600x900</viewport>
+        <identifier>com.nidium.showcase.photoreal.forest</identifier>
+        <resizable>true</resizable>
+        <access>..</access>
+        <access>../assets</access>
+    </meta>
+    <assets>
+        <script type="module" src="main.js"></script>
+        <script src="../audio.js"></script>
+    </assets>
+    <layout></layout>
+</application>
