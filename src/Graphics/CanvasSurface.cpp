@@ -12,6 +12,7 @@
 #include "include/core/SkSurfaceProps.h"
 #include "include/gpu/ganesh/GrDirectContext.h"
 #include "include/gpu/ganesh/SkSurfaceGanesh.h"
+#include "src/core/SkCanvasPriv.h"
 
 #define CANVAS_FRAME_THRESHOLD 3
 
@@ -158,8 +159,13 @@ void CanvasSurface::reset()
 
     SkCanvas *canvas = m_SkiaSurface.get()->getCanvas();
 
-    /* Also drops the clip of the previous user */
+    /*
+        Also drops the clip of the previous user : the ones of its save()s,
+        and the one it set without save() (the clear and every draw of the
+        next user would be clipped by it, the rest keeping its pixels)
+    */
     canvas->restoreToCount(1);
+    SkCanvasPriv::ResetClip(canvas);
     canvas->resetMatrix();
     canvas->clear(0x00000000);
 }

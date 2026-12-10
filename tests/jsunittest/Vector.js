@@ -563,6 +563,38 @@ Tests.register("Path2D clip() pixels", function() {
     assertPixel(ctx, 70, 10, TRANSPARENT, "clip kept, outside");
 });
 
+/*
+    A canvas gets the surface of a canvas of the same size that was destroyed
+    (SurfaceCache): the clip that one set without save() must not follow, or
+    the clear and the draws of the new canvas are clipped (old pixels stay).
+*/
+Tests.registerAsync("Path2D clip doesn't follow a recycled surface", function(next) {
+    var N = 77, tries = 0;
+    function count(ctx) {
+        var d = ctx.getImageData(0, 0, N * RATIO, N * RATIO).data, blue = 0;
+        for (var i = 0; i < d.length; i += 4) {
+            if (d[i + 2] > 200 && d[i] < 50 && d[i + 3] > 200) blue++;
+        }
+        return blue;
+    }
+    (function() {
+        var old = create(N, N);
+        old.beginPath();
+        old.rect(0, 0, 10, 10);
+        old.clip();
+        old.fillRect(0, 0, N, N);
+    })();
+    // The surface is free once the old canvas is collected : try a few times
+    function attempt() {
+        var ctx = create(N, N);
+        ctx.fillStyle = "blue";
+        ctx.fillRect(0, 0, N, N);
+        Assert.equal(count(ctx), N * N * RATIO * RATIO, "a new canvas filled entirely (try " + tries + ")");
+        if (++tries < 4) setTimeout(attempt, 400); else next();
+    }
+    setTimeout(attempt, 200);
+}, 10000);
+
 Tests.register("Path2D gradient fill", function() {
     var ctx = create();
     var grad = ctx.createLinearGradient(0, 0, 100, 0);
