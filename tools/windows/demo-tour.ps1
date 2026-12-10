@@ -29,6 +29,7 @@ $demos = @(
     @("Helios Command", "showcase/command-3d/index.nml"),
     @("Meridian Exchange", "showcase/market-3d/index.nml"),
     @("Kessler Watch (orbits)", "showcase/orbit-3d/index.nml"),
+    @("Orbital Foundry", "showcase/foundry-3d/index.nml"),
     @("Paper City", "showcase/paper-city/index.nml"),
     @("Reel", "showcase/reel/index.nml"),
     @("Imprint", "showcase/imprint/index.nml"),
