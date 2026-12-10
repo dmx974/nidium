@@ -80,7 +80,7 @@
             this.measure();
             this.load(this.data, true);
             this.on("mousemove", (e) => {
-                if (e.target !== this) return;
+                console.log('MM ' + this.type + ' target=' + (e.target && e.target.constructor && e.target.constructor.name) + ' same=' + (e.target === this) + ' lx=' + e.layerX + ' ly=' + e.layerY);
                 const i = this.hitIndex(e.layerX, e.layerY);
                 if (i !== this._hover) { this._hover = i; this.requestPaint(); }
                 this._mx = e.layerX; this._my = e.layerY;

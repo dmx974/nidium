@@ -107,6 +107,23 @@
             this._thumb = { y: 0, h: 0 };
         }
 
+        /* On the right edge of its parent : the width is known after the layout */
+        syncEdge() {
+            const parent = this.getParent();
+            const pw = parent && parent.getDimensions().width;
+            if (pw && !isNaN(pw) && pw !== this._pw) {
+                this._pw = pw;
+                this.style.left = pw - 12;
+            }
+        }
+
+        onload() {
+            super.onload();
+            setTimeout(() => this.syncEdge(), 0);
+            const parent = this.getParent();
+            parent && parent.on("resize", () => this.syncEdge());
+        }
+
         /* The thumb in the bar : { y, h } or null when nothing scrolls */
         thumb() {
             const o = this.owner;
@@ -143,6 +160,7 @@
         }
 
         paint(ctx, w, h) {
+            this.syncEdge();
             const th = this.thumb();
             const o = this.owner;
             if (!th) {

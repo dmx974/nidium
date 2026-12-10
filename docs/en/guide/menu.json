@@ -15,6 +15,13 @@
     ]
 },
 {
+    "title": "User interface",
+    "folder": "ui",
+    "pages": [
+        {"file": "ui-kit", "title": "The UI kit"}
+    ]
+},
+{
     "title": "JavaScript",
     "folder": "javascript",
     "pages": [

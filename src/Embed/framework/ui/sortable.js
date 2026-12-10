@@ -114,7 +114,7 @@
             if (e.which == 3 || state.drag) {
                 return;
             }
-            const item = childOf(state.itemsParent ? state.itemsParent() : container, e.target);
+            const item = childOf(parentOf(state), e.target);
             if (!item || item._sortPlaceholder || pressTakenBy(item, e.target)
                 || (options.handle && !options.handle(item, e.target))
                 || (options.canDrag && !options.canDrag(item))) {
@@ -167,6 +167,7 @@
             native.insertBefore.call(parent, ph, item);
             drag.ph = ph;
             drag.phParent = parent;
+            drag.phState = state;
 
             /* The item floats above everything (its JS bookkeeping stays : native moves) */
             const s = item.style;
@@ -225,7 +226,8 @@
             placeIn(drag, target, ev);
         }
 
-        /* Moves the placeholder where the pointer is, the others slide (FLIP) */
+        /* Moves the placeholder where the pointer is : the others slide (their
+           layout jumps, an offset makes up for it and springs back to 0) */
         function placeIn(drag, target, ev) {
             const parent = parentOf(target);
             const axis = axisOf(parent, target.options);
@@ -241,21 +243,46 @@
                     break;
                 }
             }
-            const current = parent === drag.phParent ? parent.getChildren().filter(c => c !== drag.ph).indexOf(nextOf(drag.ph)) : -2;
-            const currentIndex = parent === drag.phParent ? (current < 0 ? items.length : current) : -2;
-            if (currentIndex == index) {
+
+            const oldParent = drag.phParent;
+            const oldList = oldParent.getChildren();
+            const phIndex = oldList.indexOf(drag.ph);
+            if (oldParent === parent && phIndex == index) {
                 return;
             }
 
-            /* Where everything is before the move */
-            const before = new Map();
-            const affected = new Set([...items, ...drag.phParent.getChildren().filter(c => c !== drag.ph)]);
-            for (const el of affected) {
-                before.set(el, UI.bounds(el));
+            const slide = (el, ax, delta) => {
+                const prop = ax == "y" ? "top" : "left";
+                const cur = +el.style[prop] || 0;
+                const sp = s_Springs.get(el);
+                spring(el, el, prop, cur + delta, 0, sp ? sp.v : 0);
+            };
+            const sizeIn = (p, ax) => (ax == "y" ? drag.h : drag.w) + (+p.style.gap || 0);
+
+            if (oldParent === parent) {
+                /* |index| counts the items without the placeholder, like |phIndex| */
+                const size = sizeIn(parent, axis);
+                if (index < phIndex) {
+                    for (let i = index; i < phIndex; i++) {
+                        slide(items[i], axis, -size);
+                    }
+                } else {
+                    for (let i = phIndex; i < index; i++) {
+                        slide(items[i], axis, +size);
+                    }
+                }
+            } else {
+                /* The old list closes the gap, the new one opens it */
+                const oldAxis = axisOf(oldParent, drag.phState.options);
+                const oldSize = sizeIn(oldParent, oldAxis);
+                for (let i = phIndex + 1; i < oldList.length; i++) {
+                    slide(oldList[i], oldAxis, +oldSize);
+                }
+                const size = sizeIn(parent, axis);
+                for (let i = index; i < items.length; i++) {
+                    slide(items[i], axis, -size);
+                }
             }
-            const gap = +parent.style.gap || 0;
-            const size = (axis == "y" ? drag.h : drag.w) + gap;
-            const oldParent = drag.phParent;
 
             native.removeFromParent.call(drag.ph);
             if (index < items.length) {
@@ -264,59 +291,7 @@
                 native.add.call(parent, drag.ph);
             }
             drag.phParent = parent;
-
-            /* The new places : computed (the layout comes at the next frame) */
-            const shift = (list, from, sign, ax) => {
-                for (let i = from; i < list.length; i++) {
-                    const el = list[i];
-                    const prop = ax == "y" ? "top" : "left";
-                    const cur = +el.style[prop] || 0;
-                    /* It was drawn at (layout + cur) : the layout moves by sign * size,
-                       the offset makes up for it, then springs to 0 */
-                    const s = s_Springs.get(el);
-                    spring(el, el, prop, cur - sign * size, 0, s ? s.v : 0);
-                }
-            };
-            if (oldParent === parent) {
-                const oldIdx = currentIndex;
-                const ax = axis;
-                if (index < oldIdx) {
-                    /* Items [index, oldIdx) move by +size */
-                    for (let i = index; i < oldIdx; i++) {
-                        shift([items[i]], 0, +1, ax);
-                    }
-                } else {
-                    for (let i = oldIdx; i < index; i++) {
-                        shift([items[i]], 0, -1, ax);
-                    }
-                }
-            } else {
-                const oldItems = oldParent.getChildren();
-                const oldAxis = axisOf(oldParent, {});
-                const oldSize = (oldAxis == "y" ? drag.h : drag.w) + (+oldParent.style.gap || 0);
-                /* The ones after the placeholder in the old list close the gap */
-                const k = before.has(drag.ph) ? -1 : 0;
-                for (const el of oldItems) {
-                    const b = before.get(el), prop = oldAxis == "y" ? "top" : "left";
-                    if (b && el !== drag.ph && (oldAxis == "y" ? b.top : b.left) > (oldAxis == "y" ? drag.lastPh || 0 : drag.lastPh || 0)) {
-                        const cur = +el.style[prop] || 0;
-                        spring(el, el, prop, cur + oldSize, 0);
-                    }
-                }
-                void k;
-                for (let i = index; i < items.length; i++) {
-                    shift([items[i]], 0, +1, axis);
-                }
-            }
-            requestAnimationFrame(() => {
-                const r = UI.bounds(drag.ph);
-                drag.lastPh = axisOf(drag.phParent, {}) == "y" ? r.top : r.left;
-            });
-        }
-
-        function nextOf(el) {
-            const siblings = el.getParent().getChildren();
-            return siblings[siblings.indexOf(el) + 1] || null;
+            drag.phState = target;
         }
 
         function drop(drag) {
@@ -334,24 +309,22 @@
                 native.removeFromParent.call(item);
                 native.insertBefore.call(parent, item, drag.ph);
                 native.removeFromParent.call(drag.ph);
-                Object.assign(item.style, drag.saved);
-                for (const k in drag.saved) {
-                    if (drag.saved[k] === undefined) {
-                        item.style[k] = k == "position" ? "" : (k.startsWith("shadow") ? 0 : item.style[k]);
-                    }
-                }
-                if (drag.saved.position === undefined) {
-                    item.style.position = "relative";
-                    item.style.position = undefined;
-                }
-                item.style.left = drag.saved.left || 0;
-                item.style.top = drag.saved.top || 0;
+                const sv = drag.saved;
+                const s = item.style;
+                s.position = sv.position || "default";
+                s.width = sv.width === undefined || sv.width === null || sv.width === "" ? NaN : sv.width;
+                s.height = sv.height === undefined || sv.height === null || sv.height === "" ? NaN : sv.height;
+                s.left = sv.left || 0;
+                s.top = sv.top || 0;
+                s.shadowBlur = sv.shadowBlur || 0;
+                s.shadowColor = sv.shadowColor || "";
+                s.shadowOffsetY = sv.shadowOffsetY || 0;
                 item._sortLift = 0;
                 item._sortTilt = 0;
                 item.requestPaint && item.requestPaint();
 
                 const to = parent.getChildren().indexOf(item);
-                const toState = others().find(s => parentOf(s) === parent) || state;
+                const toState = drag.phState;
                 if (to != drag.from || parent !== drag.fromParent) {
                     const detail = { item, from: drag.from, to, fromContainer: drag.home.container, toContainer: toState.container };
                     drag.home.options.onReorder && drag.home.options.onReorder(detail);
@@ -360,11 +333,11 @@
                     }
                 }
             };
-            /* Flies to its place, the tilt goes back with it */
+            /* Flies to its place, the tilt and the lift go back with it */
             spring(item.__sortKeyX || (item.__sortKeyX = {}), item, "left", fromX, r.left, 0, 300, 30, land);
             spring(item.__sortKeyY || (item.__sortKeyY = {}), item, "top", fromY, r.top, 0, 300, 30, land);
             const t0 = item._sortTilt || 0;
-            O_animate(220, (p) => {
+            animate(220, (p) => {
                 item._sortTilt = t0 * (1 - p);
                 item._sortLift = 1 - p;
                 item.requestPaint && item.requestPaint();
@@ -379,7 +352,7 @@
         };
     };
 
-    function O_animate(ms, step) {
+    function animate(ms, step) {
         const start = Date.now();
         const tick = () => {
             const p = Math.min(1, (Date.now() - start) / ms);
