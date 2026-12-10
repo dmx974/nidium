@@ -222,15 +222,17 @@ Methods: none.
 
 #### `<ui-toggle-group>`
 
-A group of `<ui-toggle value="...">`. In `single` mode one toggle is pressed at a time, in `multiple` mode any number. `value` is the array of the values pressed.
+A group of `<ui-toggle value="...">`. In `single` mode one toggle is pressed at a time, in `multiple` mode any number. `value` is the array of the values pressed. In `single` mode `selected` is the value pressed as a string (`""` for none), what `n-model` binds to in a template (`<ui-toggle-group n-model="size">`); with `mode="multiple"` `n-model` binds to the array. With `required`, the toggle that is on stays on.
 
 | Prop | Type | Default |
 |---|---|---|
 | `mode` | String | `"single"` |
 | `value` | Array | `[]` |
+| `selected` | String | `""` |
+| `required` | Boolean | `false` |
 
 
-Events: `input { values }`.
+Events: `input { values, value }`.
 
 Methods: none.
 
@@ -975,7 +977,7 @@ Containers.
 
 #### `<ui-stack>`
 
-A flex container (Yoga).
+A flex container (Yoga). With `wrap` and `direction="row"` it is as high as its lines, also in a scroll area (Yoga alone would stop at the room of the parent): the height follows where the last child ends.
 
 | Prop | Type | Default |
 |---|---|---|
@@ -1015,7 +1017,7 @@ Methods: none.
 
 #### `<ui-scroll-area>`
 
-Scrolls its children with the wheel: smooth, with inertia, and an overlay scrollbar that shows while it moves and can be dragged. The children are in `scrollArea.viewport`. In a column it has `flexShrink: 1` and `minHeight: 0` by default, so it takes the room it is given and scrolls, instead of growing to the height of its content (give a parent with a definite height, or a `height` of its own). With `stick-to-bottom` the view follows the content while it is at the bottom (chat style) and stops following when the user scrolls up.
+Scrolls its children with the wheel: smooth, with inertia, and an overlay scrollbar that shows while it moves and can be dragged. The children are in `scrollArea.viewport`. It measures its children: no content height to give, `maxScroll` follows rows added or removed, and the position stays inside a shorter content. In a column it has `flexShrink: 1` and `minHeight: 0` by default, so it takes the room it is given and scrolls, instead of growing to the height of its content (give a parent with a definite height, or a `height` of its own). With `stick-to-bottom` the view follows the content while it is at the bottom (chat style) and stops following when the user scrolls up.
 
 | Prop | Type | Default |
 |---|---|---|

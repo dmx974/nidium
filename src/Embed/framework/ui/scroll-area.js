@@ -266,6 +266,10 @@
 
         /* Chat-style : the content grows while the view is at the bottom, the view follows */
         _contentChanged() {
+            /* The content got shorter (a filter, a conversation closed): stay inside it */
+            if (this.scroller.target > this.scroller.max) {
+                this.scroller.to(this.scroller.max, false);
+            }
             if (this.stickToBottom && this._stuck) {
                 this.scroller.to(this.scroller.max, true);
             }

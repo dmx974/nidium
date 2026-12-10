@@ -28,19 +28,6 @@
         const shop = useShop();
         const cats = Object.keys(SHOP_CATS);
 
-        /* The grid: a wrapping container has no height of its own here, it gets the height of its rows */
-        const grid = ref(null);
-        function fitGrid() {
-            if (!grid.value) return;
-            const w = grid.value.getDimensions().width;
-            if (!(w > 0)) return;
-            const cols = Math.max(1, Math.floor((w - 48 + 20) / 244));
-            grid.value.style.height = Math.ceil(shop.filtered.length / cols) * 332 + 28;
-        }
-        window.on("resize", () => setTimeout(fitGrid, 50));
-        window.on("ready", () => setTimeout(fitGrid, 0));
-        watch(() => shop.filtered.length, () => nextRender(fitGrid));
-
         /* The detail page of a product: what is picked is local to the page */
         const viewed = ref(0);
         const product = computed(() => viewed.value ? shop.product(viewed.value) : null);
@@ -53,7 +40,6 @@
             pick.qty = 1;
             viewed.value = id;
         }
-        const setPick = (key, values) => { if (values.length) pick[key] = values[0]; };
 
         /* The cart is a sheet of the template; its footer buttons are the actions */
         const cartSheet = ref(null);
@@ -121,7 +107,7 @@
                                        options='[{"value": "featured", "label": "Featured"}, {"value": "price-asc", "label": "Price: low to high"}, {"value": "price-desc", "label": "Price: high to low"}, {"value": "rating", "label": "Top rated"}]'></ui-select>
                         </section>
                         <ui-scroll-area class="scroller">
-                            <ui-stack ref="grid" direction="row" gap="20" wrap="true" align="start" padding="24">
+                            <ui-stack direction="row" gap="20" wrap="true" align="start" padding="24">
                                 <ui-shop-card n-for="p in shop.filtered" :key="p.id" :pid="p.id" @press="openProduct(p.id)"></ui-shop-card>
                             </ui-stack>
                         </ui-scroll-area>
@@ -141,11 +127,11 @@
                                 <ui-text variant="muted">{{ "$" + product.price + "  \u00b7  " + product.rating + " stars (" + product.reviews + " reviews)" }}</ui-text>
                                 <ui-text variant="body">{{ product.blurb }}</ui-text>
                                 <ui-text variant="small">Color</ui-text>
-                                <ui-toggle-group mode="single" :value="[pick.color]" @input="setPick('color', $event.values)">
+                                <ui-toggle-group mode="single" required="true" n-model="pick.color">
                                     <ui-toggle n-for="c in SHOP_COLORS" :key="c" :value="c">{{ c }}</ui-toggle>
                                 </ui-toggle-group>
                                 <ui-text variant="small">Size</ui-text>
-                                <ui-toggle-group mode="single" :value="[pick.size]" @input="setPick('size', $event.values)">
+                                <ui-toggle-group mode="single" required="true" n-model="pick.size">
                                     <ui-toggle n-for="s in sizes" :key="s" :value="s">{{ s }}</ui-toggle>
                                 </ui-toggle-group>
                                 <ui-text variant="small">Quantity</ui-text>

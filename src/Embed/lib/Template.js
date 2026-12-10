@@ -382,6 +382,9 @@ function setProp(el, name, value) {
 
 /* n-model : the property and the event of each kind of control */
 function modelOf(el) {
+    if (typeof el.nModel == "function") {
+        return el.nModel();
+    }
     if (el._uiValues && "checked" in el._uiValues) {
         return { prop: "checked", events: ["input"], read: (e) => e.checked };
     }

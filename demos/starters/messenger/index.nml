@@ -27,20 +27,14 @@
         const draft = ref("");
         const box = ref(null), listArea = ref(null), msgArea = ref(null);
 
-        /* The scroll areas want the height of their rows (the rows size themselves) */
-        const heightOf = (area) => area.value.viewport.getChildren().reduce((n, c) => n + ((c.style && c.style.height) || 0), 0);
-        function updateContents() {
-            if (listArea.value) listArea.value.scroller.content = chats.filtered.length * 68 + 8;
-            if (msgArea.value) msgArea.value.scroller.content = heightOf(msgArea) + 24;
-        }
-        /* The engine lays the new rows out on the next frame: scroll once it knows their height */
-        const scrollBottom = (animate) => nextRender(() => { updateContents(); setTimeout(() => msgArea.value.scrollTo(1e6, animate), 40); });
+        /* The scroll areas measure their rows; the engine lays new rows out on the next frame: scroll once it did */
+        const scrollBottom = (animate) => nextRender(() => setTimeout(() => msgArea.value.scrollTo(1e6, animate), 40));
 
-        watch(() => chats.search, () => nextRender(() => { updateContents(); listArea.value.scrollTo(0, false); }));
+        watch(() => chats.search, () => nextRender(() => listArea.value.scrollTo(0, false)));
         watch(() => chats.items.length, () => scrollBottom(true));
         watch(() => chats.selectedId, () => { scrollBottom(false); UI.focus(box.value); });
         watch(() => chats.typing, (typing) => typing && scrollBottom(true));
-        window.on("ready", () => { updateContents(); scrollBottom(false); UI.focus(box.value); });
+        window.on("ready", () => { scrollBottom(false); UI.focus(box.value); });
 
         function send() {
             chats.send(draft.value);
