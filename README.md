@@ -148,8 +148,10 @@ cmake --preset release -DNIDIUM_AUDIO=OFF
 cmake --build --preset release
 bin\nidium.exe
 bin\nidium.exe path\to\app.nml
-cd bin && nidium.exe ..\tests\jsunittest\unittests.nml --frontend
+cd bin && start /wait nidium.exe ..\tests\jsunittest\unittests.nml --frontend
 ```
+
+`nidium.exe` has no console window, also when a `.nml` is opened from the desktop (`tools\windows\register.ps1`). Its logs go to the terminal that started it, or to the pipe or file it is given; `--console` opens a console for them. An interactive `cmd` doesn't wait for it to end: `start /wait` does (bash and PowerShell with a pipe wait too).
 
 Add `-DNIDIUM_UNIT_TESTS=ON` to the configure for the C++ tests. The JS tests run as on macOS, with the tests server
 in a virtualenv (`python -m venv .venv`, `.venv\Scripts\python server.py --ssl`).

@@ -3,7 +3,7 @@
 #
 #   powershell -ExecutionPolicy Bypass -File tools\windows\register.ps1 [-Bin C:\path\to\bin] [-Unregister]
 #
-# nidiumw.exe (the same program as nidium.exe, without console) opens them, with the icon of nidium.
+# nidium.exe opens them, with the icon of nidium (it has no console window).
 
 param(
     [string]$Bin = (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) "bin"),
@@ -21,7 +21,7 @@ if ($Unregister) {
     }
     Write-Output "The .nml files aren't opened by nidium anymore"
 } else {
-    $exe = Join-Path (Resolve-Path $Bin) "nidiumw.exe"
+    $exe = Join-Path (Resolve-Path $Bin) "nidium.exe"
     if (-not (Test-Path $exe)) {
         throw "$exe doesn't exist: build the frontend first"
     }

@@ -7,6 +7,9 @@
 #include <string.h>
 #include <time.h>
 #include <process.h>
+#include <stdlib.h>
+
+#include <windows.h>
 
 #include "WindowsUIInterface.h"
 #include "System.h"
@@ -26,8 +29,57 @@ UIInterface *__NidiumUI;
 } // namespace Interface
 } // namespace Nidium
 
+/* A handle given by the parent : a pipe, a file, a console */
+static bool HasStdHandle(DWORD which)
+{
+    HANDLE handle = GetStdHandle(which);
+
+    return handle && handle != INVALID_HANDLE_VALUE
+           && GetFileType(handle) != FILE_TYPE_UNKNOWN;
+}
+
+/*
+    nidium.exe is a Windows application : opened from the desktop, it has no
+    console. Its logs go where the parent sends them (a pipe, a file), else to the
+    console of the parent (a terminal), else nowhere. --console (or
+    NIDIUM_CONSOLE=1) opens a console for them when there is none.
+*/
+static void SetupConsole(int argc, char **argv)
+{
+    bool hasOut = HasStdHandle(STD_OUTPUT_HANDLE);
+    bool hasErr = HasStdHandle(STD_ERROR_HANDLE);
+
+    if (hasOut && hasErr) {
+        return;
+    }
+
+    bool wanted = getenv("NIDIUM_CONSOLE") != nullptr;
+
+    for (int i = 1; i < argc && !wanted; i++) {
+        wanted = strcmp(argv[i], "--console") == 0;
+    }
+
+    if (!AttachConsole(ATTACH_PARENT_PROCESS)) {
+        if (!wanted || !AllocConsole()) {
+            return;
+        }
+        SetConsoleTitleW(L"nidium");
+    }
+
+    SetConsoleOutputCP(CP_UTF8);
+
+    if (!hasOut && freopen("CONOUT$", "w", stdout)) {
+        setvbuf(stdout, nullptr, _IONBF, 0);
+    }
+    if (!hasErr && freopen("CONOUT$", "w", stderr)) {
+        setvbuf(stderr, nullptr, _IONBF, 0);
+    }
+}
+
 int main(int argc, char **argv)
 {
+    SetupConsole(argc, argv);
+
     Nidium::Interface::UIWindowsInterface UI;
 
     Nidium::Interface::__NidiumUI = &UI;

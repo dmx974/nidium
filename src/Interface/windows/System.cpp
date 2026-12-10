@@ -175,21 +175,55 @@ void System::openURLInBrowser(const char *url)
 
 const char *System::execute(const char *cmd)
 {
-    char buffer[128];
-    FILE *fp;
-    std::string *result = new std::string();
+    /*
+        cmd.exe /c, as _popen(), but without the console window that _popen()
+        opens for an application that has none
+    */
+    SECURITY_ATTRIBUTES sa = { sizeof(sa), nullptr, TRUE };
+    HANDLE readPipe = nullptr, writePipe = nullptr;
 
-    fp = _popen(cmd, "r");
-    if (fp == nullptr) {
-        delete result;
+    if (!CreatePipe(&readPipe, &writePipe, &sa, 0)) {
+        return nullptr;
+    }
+    SetHandleInformation(readPipe, HANDLE_FLAG_INHERIT, 0);
+
+    HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                             &sa, OPEN_EXISTING, 0, nullptr);
+
+    STARTUPINFOW si = {};
+    si.cb         = sizeof(si);
+    si.dwFlags    = STARTF_USESTDHANDLES;
+    si.hStdInput  = nul;
+    si.hStdOutput = writePipe;
+    si.hStdError  = GetStdHandle(STD_ERROR_HANDLE);
+
+    PROCESS_INFORMATION pi = {};
+    std::wstring line      = L"cmd.exe /c " + Widen(cmd);
+    BOOL started = CreateProcessW(nullptr, line.data(), nullptr, nullptr, TRUE,
+                                  CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+
+    CloseHandle(writePipe);
+    if (nul != INVALID_HANDLE_VALUE) {
+        CloseHandle(nul);
+    }
+
+    if (!started) {
+        CloseHandle(readPipe);
         return nullptr;
     }
 
-    while (fgets(buffer, sizeof(buffer), fp) != nullptr) {
-        result->append(buffer);
+    std::string *result = new std::string();
+    char buffer[4096];
+    DWORD got = 0;
+
+    while (ReadFile(readPipe, buffer, sizeof(buffer), &got, nullptr) && got > 0) {
+        result->append(buffer, got);
     }
 
-    _pclose(fp);
+    CloseHandle(readPipe);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
 
     // FIXME : Memory leak, as on Linux : the caller doesn't free the result
     return result->c_str();
