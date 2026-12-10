@@ -7,6 +7,8 @@
 
 #include <stdio.h>
 
+#include <string>
+
 #include <ape_netlib.h>
 
 #include "Binding/JSFile.h"
@@ -46,10 +48,94 @@ static int delete_stream(void *arg)
     return 0;
 }
 
+/* The bytes given to |src| (a std::string), decoded when the message arrives */
+static const int kImageMessage_Bytes = (1 << 22) | 1;
+
+void JSImage::onMessageLost(const SharedMessages::Message &msg)
+{
+    if (msg.event() == kImageMessage_Bytes) {
+        delete static_cast<std::string *>(msg.dataPtr());
+    }
+}
+
+/* Forget what a previous |src| was loading: its stream, its bytes */
+void JSImage::cancelLoad()
+{
+    if (m_Stream) {
+        ape_global *ape = (ape_global *)NidiumJS::GetContextPrivate(m_Cx);
+        m_Stream->setListener(nullptr);
+        timer_dispatch_async(delete_stream, m_Stream);
+        m_Stream = nullptr;
+    }
+    this->delMessages();
+}
+
+/*
+    src = ArrayBuffer or view (Uint8Array, DataView...) : the encoded image
+    (PNG, JPEG, BMP, WebP, GIF, SVG...). The bytes are copied, |load| or
+    |error| is fired later, as for a path.
+*/
+bool JSImage::setupWithBytes(JS::HandleObject obj)
+{
+    std::string *bytes = new std::string();
+    {
+        JS::AutoCheckCannotGC nogc;
+        bool shared;
+        uint8_t *data = nullptr;
+        size_t len    = 0;
+
+        if (JS::IsArrayBufferObject(obj)) {
+            JS::GetArrayBufferLengthAndData(obj, &len, &shared, &data);
+        } else {
+            data = static_cast<uint8_t *>(
+                JS_GetArrayBufferViewData(obj, &shared, nogc));
+            len = JS_GetArrayBufferViewByteLength(obj);
+        }
+        if (data && len) {
+            bytes->assign(reinterpret_cast<const char *>(data), len);
+        }
+    }
+
+    this->cancelLoad();
+    this->root();
+
+    if (!this->postMessage(bytes, kImageMessage_Bytes, true)) {
+        delete bytes;
+        this->unroot();
+    }
+
+    return true;
+}
+
 void JSImage::onMessage(const SharedMessages::Message &msg)
 {
 
     switch (msg.event()) {
+        case kImageMessage_Bytes: {
+            std::string *bytes = static_cast<std::string *>(msg.dataPtr());
+            Image *image = bytes->empty() ? nullptr
+                : Image::CreateFromEncoded(bytes->data(), bytes->size());
+            delete bytes;
+
+            JS::RootedObject eventObj(m_Cx, JSEvents::CreateEventObject(m_Cx));
+            JS::RootedValue eventValue(m_Cx, JS::ObjectOrNullValue(eventObj));
+            JSObjectBuilder obj(m_Cx, eventObj);
+
+            if (!image) {
+                obj.set("error", "Invalid data");
+            }
+            /* Before the event: its listener may give another |src| */
+            this->unroot();
+            if (image) {
+                delete m_Image;
+                m_Image = image;
+                this->fireJSEvent("load", &eventValue);
+            } else {
+                this->fireJSEvent("error", &eventValue);
+            }
+
+            break;
+        }
         case Stream::kEvents_Error: {
             JS::RootedObject eventObj(m_Cx, JSEvents::CreateEventObject(m_Cx));
             JS::RootedValue eventValue(m_Cx);
@@ -62,6 +148,7 @@ void JSImage::onMessage(const SharedMessages::Message &msg)
                      msg.m_Args[0].toInt());
             obj.set("error", err);
 
+            this->unroot();
             this->fireJSEvent("error", &eventValue);
 
             // XXX : Should we delete the stream here ?
@@ -107,6 +194,7 @@ bool JSImage::setupWithBuffer(buffer *buf)
         return false;
     }
 
+    delete m_Image;
     m_Image = ImageObject;
 
     this->unroot();
@@ -135,10 +223,18 @@ bool JSImage::JSSetter_src(JSContext *cx, JS::MutableHandleValue vp)
         delete(m_Path);
         m_Path = nullptr;
     }
+    if (vp.isObject()) {
+        JS::RootedObject bytesObj(cx, &vp.toObject());
+        if (JS::IsArrayBufferObject(bytesObj)
+            || JS_IsArrayBufferViewObject(bytesObj)) {
+            return this->setupWithBytes(bytesObj);
+        }
+    }
     if (vp.isString()) {
         JS::RootedString vpStr(cx, JS::ToString(cx, vp));
         JSAutoByteString imgPath(cx, vpStr);
 
+        this->cancelLoad();
         this->root();
         m_Path = new Path(imgPath.ptr());
 
@@ -173,6 +269,7 @@ bool JSImage::JSSetter_src(JSContext *cx, JS::MutableHandleValue vp)
         if (stream == NULL) {
             return true;
         }
+        this->cancelLoad();
         m_Stream = stream;
         stream->setListener(this);
         stream->getContent();
@@ -232,6 +329,9 @@ JSImage::JSImage()
 
 JSImage::~JSImage()
 {
+    /* The bytes of a pending |src| are released by onMessageLost() */
+    this->cleanupMessages();
+
     if (m_Path) {
         delete(m_Path);
     }

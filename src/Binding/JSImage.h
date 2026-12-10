@@ -34,7 +34,8 @@ public:
                                       Graphics::Image *image,
                                       const char name[] = NULL);
 
-    void onMessage(const Core::SharedMessages::Message &msg);
+    void onMessage(const Core::SharedMessages::Message &msg) override;
+    void onMessageLost(const Core::SharedMessages::Message &msg) override;
 
     Graphics::Image *getImage() const {
         return m_Image;
@@ -46,6 +47,8 @@ protected:
     NIDIUM_DECL_JSGETTER(height);
 private:
     bool setupWithBuffer(buffer *buf);
+    bool setupWithBytes(JS::HandleObject obj);
+    void cancelLoad();
 
     Graphics::Image *m_Image;
     IO::Stream *m_Stream;

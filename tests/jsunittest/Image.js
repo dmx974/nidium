@@ -67,3 +67,102 @@ Tests.registerAsync("Image.src (invalid file)", function(next) {
 
     img.src = HTTP_TEST_URL + "/hello";
 }, 2000);
+
+// A BMP of |width| x |height| pixels of one color [r, g, b], |offset| bytes into its ArrayBuffer
+function solidBMP(width, height, rgb, offset) {
+    var stride = (width * 3 + 3) & ~3, size = 54 + stride * height;
+    var bmp = new DataView(new ArrayBuffer(offset + size), offset, size);
+    bmp.setUint16(0, 0x424D);
+    bmp.setUint32(2, size, true);
+    bmp.setUint32(10, 54, true);
+    bmp.setUint32(14, 40, true);
+    bmp.setInt32(18, width, true);
+    bmp.setInt32(22, height, true);
+    bmp.setUint16(26, 1, true);
+    bmp.setUint16(28, 24, true);
+    for (var y = 0; y < height; y++) {
+        for (var x = 0; x < width; x++) {
+            for (var c = 0; c < 3; c++) {
+                bmp.setUint8(54 + y * stride + x * 3 + c, rgb[2 - c]);
+            }
+        }
+    }
+    return bmp;
+}
+
+Tests.registerAsync("Image.src (ArrayBuffer)", function(next) {
+    var img = new Image();
+    var sync = true;
+
+    img.onload = function() {
+        Assert(!sync, "load is fired after src is set, not during");
+        Assert.equal(img.width, 5);
+        Assert.equal(img.height, 3);
+
+        var canvas = new Canvas(5, 3);
+        var ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0);
+        // In device pixels: (2, 1) is in the image whatever the ratio
+        var px = Array.from(ctx.getImageData(2, 1, 1, 1).data);
+        [20, 140, 250, 255].forEach(function(v, i) {
+            Assert(Math.abs(px[i] - v) <= 3, "the color of the bytes, got " + px);
+        });
+        next();
+    };
+    img.onerror = function(ev) {
+        throw new Error("Failed to decode the bytes : " + ev.error);
+    };
+
+    img.src = solidBMP(5, 3, [20, 140, 250], 0).buffer;
+    sync = false;
+}, 2000);
+
+Tests.registerAsync("Image.src (typed array with an offset)", function(next) {
+    var img = new Image();
+    var bmp = solidBMP(4, 2, [200, 10, 10], 7);
+
+    img.onload = function() {
+        Assert.equal(img.width, 4);
+        Assert.equal(img.height, 2);
+        next();
+    };
+    img.onerror = function(ev) {
+        throw new Error("Failed to decode the bytes : " + ev.error);
+    };
+
+    img.src = new Uint8Array(bmp.buffer, bmp.byteOffset, bmp.byteLength);
+}, 2000);
+
+Tests.registerAsync("Image.src (invalid bytes)", function(next) {
+    var img = new Image();
+
+    img.onload = function() {
+        throw new Error("Got load event but the bytes aren't an image");
+    };
+    img.onerror = function(ev) {
+        Assert.equal(img.width, 0);
+        next();
+    };
+
+    img.src = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+}, 2000);
+
+Tests.registerAsync("Image.src (bytes replace a pending load)", function(next) {
+    var img = new Image();
+    var loads = 0;
+
+    img.onload = function() {
+        loads++;
+        Assert.equal(img.width, 2, "only the last src is loaded");
+        setTimeout(function() {
+            Assert.equal(loads, 1);
+            next();
+        }, 100);
+    };
+    img.onerror = function(ev) {
+        throw new Error("Error happened during image loading : " + ev.error);
+    };
+
+    img.src = solidBMP(9, 9, [0, 0, 0], 0).buffer;
+    img.src = solidBMP(2, 2, [0, 0, 0], 0);
+}, 2000);

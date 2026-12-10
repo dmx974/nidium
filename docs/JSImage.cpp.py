@@ -42,11 +42,20 @@ FieldDoc( "Image.width", "Width of the image in pixels.",
     NO_Default
 )
 
-FieldDoc( "Image.src", "Path to the image files.",
+FieldDoc( "Image.src", """What to load: the path or the URL of an image file, a `File`, or the encoded bytes of an image (an `ArrayBuffer`, a typed array or a `DataView`: PNG, JPEG, WebP, GIF, BMP, SVG...).
+
+The bytes are copied, and the `load` or `error` event is fired later, as for a path. Giving another value before the event replaces what was being loaded.
+
+Reading `src` gives the path, or `undefined` for bytes.""",
     SeesDocs( "Image.src|Image.heigth|Image.width" ),
-    NO_Examples,
+    [ExampleDoc( """var bytes = File.readSync("logo.png");   // an ArrayBuffer
+var img = new Image();
+img.onload = function() {
+    console.log(img.width + "x" + img.height);
+};
+img.src = bytes;""")],
     IS_Dynamic, IS_Public, IS_ReadWrite,
-    "string",
+    "string|File|ArrayBuffer|ArrayBufferView",
     "unknown"
 )
 
