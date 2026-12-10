@@ -13,7 +13,102 @@ const CATEGORIES = [
     { id: "starters", label: "Starters", color: "#facc15", blurb: "Complete apps to copy: mail, notes, calendar, video call" }
 ];
 
-const ROOT = process.cwd().replace(/\\/g, "/").replace(/\/+$/, "");
+/* Text helpers */
+
+const capitalize = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+const isSpace = (c) => " \t\r\n".includes(c);
+
+/* The text between two markers, or "" when one is missing */
+function between(text, open, close) {
+    const start = text.indexOf(open);
+    if (start < 0) return "";
+    const end = text.indexOf(close, start + open.length);
+    return end < 0 ? "" : text.slice(start + open.length, end);
+}
+
+/* Any run of spaces and line breaks becomes one space */
+function squeeze(text) {
+    let out = "", pendingSpace = false;
+    for (const c of text) {
+        if (isSpace(c)) { pendingSpace = out.length > 0; continue; }
+        if (pendingSpace) out += " ";
+        pendingSpace = false;
+        out += c;
+    }
+    return out;
+}
+
+/* A line of markdown as plain text: [label](url) keeps the label, `*_ marks go */
+function plainText(markdown) {
+    let out = "", i = 0;
+    while (i < markdown.length) {
+        if (markdown[i] === "[") {
+            const labelEnd = markdown.indexOf("](", i);
+            const urlEnd = labelEnd < 0 ? -1 : markdown.indexOf(")", labelEnd);
+            if (urlEnd >= 0) {
+                out += markdown.slice(i + 1, labelEnd);
+                i = urlEnd + 1;
+                continue;
+            }
+        }
+        if (!"`*_".includes(markdown[i])) out += markdown[i];
+        i++;
+    }
+    return squeeze(out);
+}
+
+/* The text cut to at most |max| characters, at the end of a word, with "..." when something was cut */
+function clip(text, max) {
+    if (text.length <= max) return text;
+    const cut = text.slice(0, max - 1);
+    const lastSpace = cut.lastIndexOf(" ");
+    let kept = lastSpace > 0 ? cut.slice(0, lastSpace) : cut;
+    while (kept.length && ",.;: ".includes(kept[kept.length - 1])) kept = kept.slice(0, -1);
+    return kept + "...";
+}
+
+/* "name.ext: what it does" gives "what it does"; any other text is returned as it is */
+function afterFileLabel(text) {
+    const colon = text.indexOf(":");
+    const label = colon < 0 ? "" : text.slice(0, colon).trim();
+    const looksLikeFile = label.includes(".") && !label.includes(" ");
+    return looksLikeFile ? text.slice(colon + 1).trim() : text;
+}
+
+/* The position of the first of |chars| in |text|, or -1 */
+function firstOf(text, chars) {
+    for (let i = 0; i < text.length; i++) {
+        if (chars.includes(text[i])) return i;
+    }
+    return -1;
+}
+
+const isTagChar = (c) => (c >= "a" && c <= "z") || (c >= "0" && c <= "9") || c === "-";
+
+/* The names of the ui-* elements a source uses, each once, in order of appearance */
+function uiTags(source) {
+    const names = [];
+    let from = 0;
+    for (;;) {
+        const start = source.indexOf("<ui-", from);
+        if (start < 0) break;
+        let end = start + 1;
+        while (end < source.length && isTagChar(source[end])) end++;
+        const name = source.slice(start + 1, end);
+        if (!names.includes(name)) names.push(name);
+        from = end;
+    }
+    return names;
+}
+
+/* Files */
+
+const SOURCE_EXTENSIONS = [".nml", ".js", ".mjs"];
+const isSource = (name) => SOURCE_EXTENSIONS.some((ext) => name.endsWith(ext));
+
+/* The folder of the process, with forward slashes and no trailing one */
+let ROOT = process.cwd().split("\\").join("/");
+while (ROOT.endsWith("/")) ROOT = ROOT.slice(0, -1);
 
 function listDir(path) {
     return new Promise((resolve) => {
@@ -53,114 +148,135 @@ async function breathe() {
     sliceStart = performance.now();
 }
 
-/* Plain text of a line of markdown */
-function plain(s) {
-    return s.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[`*_]/g, "").replace(/\s+/g, " ").trim();
-}
-
-function clip(s, n) {
-    return s.length > n ? s.slice(0, n - 1).replace(/[\s,.;:]+\S*$/, "") + "..." : s;
-}
+/* What a demo says about itself */
 
 /* The title and the first paragraph of a README */
-function readme(text) {
-    const lines = text.split("\n");
-    let title = "", para = [], fence = false;
-    for (const raw of lines) {
+function parseReadme(text) {
+    let title = "", paragraph = [], inCode = false;
+    for (const raw of text.split("\n")) {
         const line = raw.trim();
-        if (line.startsWith("```")) { fence = !fence; continue; }
-        if (fence) continue;
-        if (!title && line.startsWith("# ")) { title = plain(line.slice(2)); continue; }
-        if (line.startsWith("#") || line.startsWith("-") || line.startsWith("|")) {
-            if (para.length) break;
+        if (line.startsWith("```")) { inCode = !inCode; continue; }
+        if (inCode) continue;
+        if (!title && line.startsWith("# ")) { title = plainText(line.slice(2)); continue; }
+        const isHeadingOrList = line.startsWith("#") || line.startsWith("-") || line.startsWith("|");
+        if (isHeadingOrList || !line) {
+            if (paragraph.length) break;
             continue;
         }
-        if (!line) { if (para.length) break; continue; }
-        if (title) para.push(line);
+        if (title) paragraph.push(line);
     }
-    return { title, text: plain(para.join(" ")) };
+    return { title, text: plainText(paragraph.join(" ")) };
 }
 
-/* The <title>, a leading comment and the components of a .nml file */
-function nmlInfo(text) {
-    const t = /<title>([^<]*)<\/title>/.exec(text);
-    let comment = "";
-    const c = /^\s*<!--\s*([\s\S]*?)-->/.exec(text);
-    if (c) comment = c[1].replace(/^[\w.-]+\.nml\s*:\s*/, "").replace(/\s+/g, " ").trim();
-    const tags = [], seen = {};
-    for (const m of text.matchAll(/<(ui-[a-z0-9-]+)/g)) {
-        if (!seen[m[1]]) { seen[m[1]] = 1; tags.push(m[1]); }
-    }
-    return { title: t ? t[1].trim() : "", comment, tags };
+/* The <title>, the leading <!-- comment --> and the ui-* elements of an .nml file */
+function parseNml(source) {
+    const title = between(source, "<title>", "</title>").trim();
+    const hasLeadingComment = source.trimStart().startsWith("<!--");
+    const comment = hasLeadingComment ? afterFileLabel(squeeze(between(source, "<!--", "-->"))) : "";
+    return { title, comment, tags: uiTags(source) };
 }
 
-const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
-const humanize = (s) => cap(s.replace(/\.[a-z]+$/, "").replace(/[-_]/g, " "));
+/* The first "// name.js: what it does" line of a script */
+function parseScript(source) {
+    for (const line of source.split("\n")) {
+        if (!line.startsWith("//")) continue;
+        const text = line.slice(2).trim();
+        if (afterFileLabel(text) !== text) return { title: "", comment: afterFileLabel(text), tags: [] };
+    }
+    return { title: "", comment: "", tags: [] };
+}
 
-async function entryOf(cat, name, isDir) {
-    const rel = cat.id + "/" + name;
-    let main = rel, server = false, files = [], lines = 0, rd = null;
+/* "Water, a river of particles" gives the title "Water" and the tagline "A river of particles" */
+function splitTitle(readmeTitle) {
+    const at = firstOf(readmeTitle, ",:");
+    if (at < 0) return { title: readmeTitle, tagline: "" };
+    return { title: readmeTitle.slice(0, at).trim(), tagline: capitalize(readmeTitle.slice(at + 1).trim()) };
+}
+
+/* "ripple-tank.nml" gives "Ripple tank" */
+function humanize(fileName) {
+    const dot = fileName.lastIndexOf(".");
+    const stem = dot > 0 ? fileName.slice(0, dot) : fileName;
+    return capitalize(stem.split("-").join(" ").split("_").join(" "));
+}
+
+function describeUsage(tags) {
+    const shown = tags.slice(0, 7).join(", ");
+    const more = tags.length > 7 ? " and " + (tags.length - 7) + " more" : "";
+    return "Uses " + shown + more + ".";
+}
+
+/* One demo: a folder with an index.nml, or a single .nml/.js/.mjs file. null when it isn't one */
+async function readDemo(category, name, isDir) {
+    const rel = category.id + "/" + name;
+    let main = rel, files = [name], lines = 0, readme = null;
+    const server = !isDir && !name.endsWith(".nml");
 
     if (isDir) {
-        const list = await listDir("./" + rel);
-        files = list.filter((e) => e.type == "file").map((e) => e.name).sort();
+        const entries = await listDir("./" + rel);
+        files = entries.filter((e) => e.type == "file").map((e) => e.name).sort();
         if (!files.includes("index.nml")) return null;
         main = rel + "/index.nml";
-        const rt = files.includes("README.md") ? readText("./" + rel + "/README.md") : "";
-        if (rt) rd = readme(rt);
-        for (const f of files) {
-            if (!/\.(nml|js|mjs)$/.test(f)) continue;
+        if (files.includes("README.md")) readme = parseReadme(readText("./" + rel + "/README.md"));
+        for (const file of files.filter(isSource)) {
             await breathe();
-            lines += countLines(readText("./" + rel + "/" + f));
+            lines += countLines(readText("./" + rel + "/" + file));
         }
     } else {
-        server = name.endsWith(".js") || name.endsWith(".mjs");
-        files = [name];
         lines = countLines(readText("./" + rel));
     }
 
-    const src = readText("./" + main);
-    const info = main.endsWith(".nml") ? nmlInfo(src) : { title: "", comment: (/^\/\/\s*[\w.-]+\.\w+:\s*(.*)$/m.exec(src) || [])[1] || "", tags: [] };
-    let title = (rd && rd.title) || info.title || humanize(name);
-    let tagline = "";
-    const split = rd ? /[,:]/.exec(rd.title) : null;
-    if (split) {
-        title = rd.title.slice(0, split.index).trim();
-        tagline = cap(rd.title.slice(split.index + 1).trim());
-    }
-    let desc = (rd && rd.text) || info.comment;
-    if (!desc && info.tags.length) {
-        desc = "Uses " + info.tags.slice(0, 7).join(", ") + (info.tags.length > 7 ? " and " + (info.tags.length - 7) + " more" : "") + ".";
-    }
-    desc = cap(desc || cat.blurb);
+    const source = readText("./" + main);
+    const info = main.endsWith(".nml") ? parseNml(source) : parseScript(source);
+    const named = splitTitle((readme && readme.title) || "");
+    const title = named.title || info.title || humanize(name);
+    let desc = (readme && readme.text) || info.comment;
+    if (!desc && info.tags.length) desc = describeUsage(info.tags);
+    desc = capitalize(desc || category.blurb);
 
     return {
-        id: main, cat: cat.id, color: cat.color, name, title, tagline,
+        id: main, cat: category.id, color: category.color, name, title, tagline: named.tagline,
         desc: clip(desc, 400), short: clip(desc, 92), path: "demos/" + main,
-        rel: main, lines, files, server, isDir, runnable: !server
+        rel: main, lines, files, server, isDir, runnable: !server,
+        /* what the search looks in */
+        search: [title, desc, "demos/" + main, category.id, named.tagline].join(" ").toLowerCase()
     };
 }
 
 /* Every demo of every category, in a stable order */
 async function loadCatalog() {
-    const out = [];
-    for (const cat of CATEGORIES) {
-        const items = (await listDir("./" + cat.id)).filter((e) => !e.name.startsWith(".") && !e.name.startsWith("_"));
-        items.sort((a, b) => a.name.localeCompare(b.name));
+    const demos = [];
+    for (const category of CATEGORIES) {
+        const entries = (await listDir("./" + category.id)).filter((e) => !e.name.startsWith(".") && !e.name.startsWith("_"));
+        entries.sort((a, b) => a.name.localeCompare(b.name));
         /* One after the other, so that breathe() can split the work */
-        for (const e of items) {
+        for (const e of entries) {
             await breathe();
-            const entry = e.type == "dir" ? await entryOf(cat, e.name, true)
-                : /\.(nml|js|mjs)$/.test(e.name) && !/-lib\.mjs$/.test(e.name) ? await entryOf(cat, e.name, false) : null;
-            entry && out.push(entry);
+            const isDemoFile = isSource(e.name) && !e.name.endsWith("-lib.mjs");
+            const demo = e.type == "dir" ? await readDemo(category, e.name, true) : isDemoFile ? await readDemo(category, e.name, false) : null;
+            if (demo) demos.push(demo);
         }
     }
-    return out;
+    return demos;
 }
 
 /* Windows path of a demo, and the commands that open it */
-const winPath = (rel) => (ROOT + "/" + rel).replace(/\//g, "\\");
+const winPath = (rel) => (ROOT + "/" + rel).split("/").join("\\");
+
+/* The executable that runs a demo: this one, or nidium-server.exe next to it for a server script */
 function exePath(server) {
-    const exe = String(process.argv[0] || "").replace(/\//g, "\\");
-    return server ? exe.replace(/nidiumw?\.exe$/i, "nidium-server.exe") : exe;
+    const exe = String(process.argv[0] || "").split("/").join("\\");
+    if (!server) return exe;
+    return exe.slice(0, exe.lastIndexOf("\\") + 1) + "nidium-server.exe";
 }
+
+const commandOf = (demo) => '"' + exePath(demo.server) + '" "' + winPath(demo.rel) + '"';
+
+/* A server script runs in a console that stays open: Start-Process uses ShellExecute, so the new window doesn't
+   inherit the pipe of window.exec(), which would wait for it to end */
+function consoleCommandOf(demo) {
+    const start = "Start-Process -FilePath 'cmd.exe' -ArgumentList '/k \"\"" + exePath(true) + "\" \"" + winPath(demo.rel) + "\"\"'";
+    return 'powershell -NoProfile -WindowStyle Hidden -Command "' + start.split('"').join('\\"') + '"';
+}
+
+module.exports = { CATEGORIES, loadCatalog, commandOf, consoleCommandOf, winPath };

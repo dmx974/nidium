@@ -12,27 +12,37 @@ function clipRect(ctx, x, y, w, h) {
     ctx.clip();
 }
 
+/* The line without its last word, nor the punctuation before it */
+function withoutLastWord(line) {
+    const space = line.lastIndexOf(" ");
+    let kept = space > 0 ? line.slice(0, space) : line;
+    while (kept.length && ",.;: ".includes(kept[kept.length - 1])) kept = kept.slice(0, -1);
+    return kept;
+}
+
+const isLetterOrDigit = (c) => (c.toLowerCase() !== c.toUpperCase() && c < "\u0080") || "0123456789".includes(c);
+
+/* "Ripple tank" gives "RT", "Notes" gives "NO" */
+function initials(title) {
+    const words = title.split(" ").map((w) => [...w].filter(isLetterOrDigit).join("")).filter(Boolean);
+    return (words.length > 1 ? words[0][0] + words[1][0] : (words[0] || "N").slice(0, 2)).toUpperCase();
+}
+
 /* A demo of the grid */
 class LaunchCard extends UI.Component {
-    get interactive() { return true; }
-    /* Selecting repaints: a card that loses the selection would keep its frame otherwise */
-    get selected() { return this._selected; }
-    set selected(v) {
-        v = !!v;
-        if (v === this._selected) return;
-        this._selected = v;
-        this.requestPaint();
+    /* A prop that changes repaints the card by itself */
+    static get props() {
+        return { item: { type: Object, default: null }, selected: { type: Boolean, default: false } };
     }
+    get interactive() { return true; }
     constructor(attributes) {
         super(attributes);
         this.style.width = CARD_W;
         this.style.height = CARD_H;
         this.style.flexShrink = 0;
-        this.item = null;
-        this._selected = false;
     }
     onPress() {
-        this.emit("pick", { item: this.item });
+        this.emit("pick", {});
     }
     paint(ctx, w, h) {
         const t = UI.theme, it = this.item;
@@ -69,7 +79,7 @@ class LaunchCard extends UI.Component {
         ctx.fillStyle = t.mutedForeground;
         const all = UI.wrapText(it.short, w - 32, { fontSize: 12, fontFamily: t.fontFamily });
         const lines = all.slice(0, 2);
-        if (all.length > 2) lines[1] = lines[1].replace(/[\s,.;:]+\S*$/, "") + "...";
+        if (all.length > 2) lines[1] = withoutLastWord(lines[1]) + "...";
         lines.forEach((l, i) => ctx.fillText(l, 16, 72 + i * 17));
 
         UI.setFont(ctx, { fontSize: 11, fontFamily: t.fontFamily });
@@ -90,25 +100,17 @@ class LaunchCard extends UI.Component {
 
 /* A category of the sidebar */
 class LaunchCat extends UI.Component {
-    get interactive() { return true; }
-    /* Selecting repaints: a card that loses the selection would keep its frame otherwise */
-    get selected() { return this._selected; }
-    set selected(v) {
-        v = !!v;
-        if (v === this._selected) return;
-        this._selected = v;
-        this.requestPaint();
+    static get props() {
+        return { cat: { type: Object, default: null }, count: { type: Number, default: 0 }, selected: { type: Boolean, default: false } };
     }
+    get interactive() { return true; }
     constructor(attributes) {
         super(attributes);
         this.style.height = 36;
         this.style.flexShrink = 0;
-        this.cat = null;
-        this.count = 0;
-        this._selected = false;
     }
     onPress() {
-        this.emit("pick", { cat: this.cat });
+        this.emit("pick", {});
     }
     paint(ctx, w, h) {
         const t = UI.theme, c = this.cat;
@@ -133,12 +135,14 @@ class LaunchCat extends UI.Component {
 
 /* The picture of the preview pane: a gradient of the category and the initials of the demo */
 class LaunchHero extends UI.Component {
+    static get props() {
+        return { item: { type: Object, default: null } };
+    }
     get interactive() { return false; }
     constructor(attributes) {
         super(attributes);
         this.style.height = 120;
         this.style.flexShrink = 0;
-        this.item = null;
     }
     paint(ctx, w, h) {
         const it = this.item, t = UI.theme;
@@ -153,8 +157,7 @@ class LaunchHero extends UI.Component {
         ctx.strokeRect(0.5, 0.5, w - 1, h - 1, 12);
         UI.setFont(ctx, { fontSize: 54, fontFamily: t.fontFamily, fontStyle: "bold" });
         ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
-        const words = it.title.replace(/[^A-Za-z0-9 ]/g, "").split(/\s+/).filter(Boolean);
-        const ini = (words.length > 1 ? words[0][0] + words[1][0] : (words[0] || "N").slice(0, 2)).toUpperCase();
+        const ini = initials(it.title);
         ctx.fillText(ini, w / 2 - ctx.measureText(ini).width / 2, h / 2 + 18);
     }
 }
