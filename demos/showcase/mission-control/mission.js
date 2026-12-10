@@ -70,12 +70,29 @@ function panel(root, x, y, w, h, title, tag) {
     root.add(c);
     const ctx = c.getContext("2d");
     ctx.fontFamily = C.font;
-    const p = { x, y, w, h, ctx, title, tag, canvas: c };
+    const p = { x, y, w, h, ctx, title, tag, canvas: c, phase: Math.random() };
     PANELS.push(p);
     return p;
 }
 function text(ctx, s, x, y, size, color, align) {
     ctx.fontSize = size; ctx.fillStyle = color; ctx.textAlign = align || "left"; ctx.textBaseline = "middle"; ctx.fillText(s, x, y);
+}
+/* A small animated loader : three arcs turning */
+function loader(ctx, x, y, r, a) {
+    ctx.lineWidth = 1.5;
+    for (let k = 0; k < 3; k++) { ctx.strokeStyle = k === 0 ? C.hi : k === 1 ? C.cyan : C.line; ctx.beginPath(); ctx.arc(x, y, r + k * 0.01, a * (k % 2 ? -3 : 3) + k * 2.09, a * (k % 2 ? -3 : 3) + k * 2.09 + 1.1); ctx.stroke(); }
+}
+/* A ring gauge : a track, the value and the ticks around */
+function ring(ctx, cx, cy, rr, frac, val, label, col) {
+    const a0 = Math.PI * 0.75, sweep = Math.PI * 1.5;
+    ctx.lineWidth = 6; ctx.strokeStyle = "rgba(79,227,255,0.12)"; ctx.beginPath(); ctx.arc(cx, cy, rr, a0, a0 + sweep); ctx.stroke();
+    ctx.strokeStyle = col; ctx.beginPath(); ctx.arc(cx, cy, rr, a0, a0 + sweep * clamp(frac, 0.003, 1)); ctx.stroke();
+    ctx.lineWidth = 1; ctx.strokeStyle = C.line; ctx.beginPath();
+    for (let k = 0; k <= 20; k++) { const a = a0 + sweep * k / 20, c = Math.cos(a), s = Math.sin(a); ctx.moveTo(cx + c * (rr + 6), cy + s * (rr + 6)); ctx.lineTo(cx + c * (rr + (k % 5 ? 8 : 11)), cy + s * (rr + (k % 5 ? 8 : 11))); }
+    ctx.stroke();
+    const ha = a0 + sweep * clamp(frac, 0, 1);
+    ctx.fillStyle = C.hi; ctx.beginPath(); ctx.arc(cx + Math.cos(ha) * rr, cy + Math.sin(ha) * rr, 3, 0, 6.2832); ctx.fill();
+    text(ctx, val, cx, cy - 2, 15, col, "center"); text(ctx, label, cx, cy + rr + 16, 10, C.dim, "center");
 }
 function frame(p, accent) {
     const ctx = p.ctx, w = p.w, h = p.h, k = 12;
@@ -84,12 +101,26 @@ function frame(p, accent) {
     ctx.moveTo(k + 0.5, 0.5); ctx.lineTo(w - 0.5, 0.5); ctx.lineTo(w - 0.5, h - k - 0.5); ctx.lineTo(w - k - 0.5, h - 0.5);
     ctx.lineTo(0.5, h - 0.5); ctx.lineTo(0.5, k + 0.5); ctx.closePath();
     const g = ctx.createLinearGradient(0, 0, 0, h);
-    g.addColorStop(0, "rgba(6,22,30,0.92)"); g.addColorStop(1, "rgba(2,8,12,0.9)");
+    g.addColorStop(0, "rgba(6,22,30,0.8)"); g.addColorStop(1, "rgba(2,8,12,0.74)");
     ctx.fillStyle = g; ctx.fill();
     ctx.lineWidth = 1; ctx.strokeStyle = accent || C.line; ctx.stroke();
+    const now = Date.now() / 1000;
+    /* a scan line sweeping the panel */
+    const sy = ((now * 0.22 + p.phase) % 1) * (h + 40) - 20;
+    const sg = ctx.createLinearGradient(0, sy - 36, 0, sy);
+    sg.addColorStop(0, "rgba(79,227,255,0)"); sg.addColorStop(1, "rgba(79,227,255,0.09)");
+    ctx.fillStyle = sg; ctx.fillRect(2, Math.max(2, sy - 36), w - 4, Math.min(36, sy - 2, h - 4 - (sy - 36)) > 0 ? 36 : 0);
+    ctx.fillStyle = "rgba(185,246,255,0.18)"; if (sy > 2 && sy < h - 2) ctx.fillRect(2, sy, w - 4, 1);
+    /* bracket frame on the square corners */
+    ctx.strokeStyle = C.hi; ctx.lineWidth = 1.5; ctx.beginPath();
+    ctx.moveTo(w - 20, 3.5); ctx.lineTo(w - 3.5, 3.5); ctx.lineTo(w - 3.5, 20);
+    ctx.moveTo(3.5, h - 20); ctx.lineTo(3.5, h - 3.5); ctx.lineTo(20, h - 3.5);
+    ctx.moveTo(3.5, 20); ctx.lineTo(3.5, 14); ctx.moveTo(w - 3.5, h - 20); ctx.lineTo(w - 3.5, h - 14);
+    ctx.stroke();
     if (p.title) {
         text(ctx, p.title, 14, 15, 12, C.cyan);
-        if (p.tag) text(ctx, p.tag, w - 14, 15, 11, C.dim, "right");
+        loader(ctx, w - 18, 15, 5, now + p.phase * 7);
+        if (p.tag) text(ctx, p.tag, w - 32, 15, 11, C.dim, "right");
         ctx.fillStyle = C.dimLine; ctx.fillRect(10, 27, w - 20, 1);
     }
 }
@@ -117,7 +148,7 @@ const land = (lat, lon) => {
 };
 const SITES = [["CAPE", 28.5, -80.6], ["BERMUDA", 32.3, -64.7], ["AZORES", 38.7, -27.2], ["CANARIES", 28.3, -15.4]];
 
-function bakeGlobe(w, h) {
+function bakeGlobe(w, h, tw) {
     const c = new Canvas(w, h), ctx = c.getContext("2d");
     const cx = w / 2, cy = h / 2 + 8, R = GLOBE.R;
     const g = ctx.createRadialGradient(cx - 60, cy - 80, 20, cx, cy, R);
@@ -142,6 +173,7 @@ function bakeGlobe(w, h) {
         const q = project(la, lo, cx, cy);
         if (q[2] < 0.05 || !land(la, lo)) continue;
         const s = 1.2 + q[2] * 1.2;
+        if (i % 9 === 0) tw.push([q[0], q[1], 1 + hash(i) * 3, hash(i + 7) * 6]);
         ctx.fillRect(q[0] - s / 2, q[1] - s / 2, s, s);
     }
     ctx.strokeStyle = C.line; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 6.2832); ctx.stroke();
@@ -152,6 +184,9 @@ function bakeGlobe(w, h) {
 let root, P = {};
 function build() {
     const W = window.innerWidth, H = window.innerHeight, m = 16, gap = 10;
+    P.bg = panel(root, 0, 0, W, H);
+    P.streams = [];
+    for (let i = 0; i < 70; i++) P.streams.push([hash(i) * W, hash(i + 40) * H, 40 + hash(i + 80) * 160, 6 + Math.floor(hash(i + 3) * 12)]);
     const lw = 360, rw = 480, top = 62, bottom = H - m;
     const cx = m + lw + gap, cw = W - m - rw - gap - cx;
     P.top = panel(root, m, 10, W - 2 * m, 44);
@@ -164,16 +199,38 @@ function build() {
     const tlh = 170;
     P.globe = panel(root, cx, top, cw, bottom - top - tlh - gap, "TRAJECTORY", "NORTH ATLANTIC");
     P.time = panel(root, cx, bottom - tlh, cw, tlh, "MISSION TIMELINE", "DRAG TO SCRUB");
-    P.globeBase = bakeGlobe(cw, bottom - top - tlh - gap);
+    P.twinkle = [];
+    P.globeBase = bakeGlobe(cw, bottom - top - tlh - gap, P.twinkle);
+}
+
+function drawBg(p) {
+    const ctx = p.ctx, now = Date.now() / 1000;
+    ctx.clearRect(0, 0, p.w, p.h);
+    ctx.fillStyle = "#03080c"; ctx.fillRect(0, 0, p.w, p.h);
+    ctx.fillStyle = "rgba(79,227,255,0.05)";
+    for (let x = 0; x < p.w; x += 40) ctx.fillRect(x, 0, 1, p.h);
+    for (let y = 0; y < p.h; y += 40) ctx.fillRect(0, y, p.w, 1);
+    for (const st of P.streams) {
+        const head = (st[1] + now * st[2]) % (p.h + 200) - 100;
+        for (let k = 0; k < st[3]; k++) {
+            ctx.fillStyle = "rgba(79,227,255," + (0.5 * (1 - k / st[3])) + ")";
+            ctx.fillRect(st[0], head - k * 7, 3, 4);
+        }
+    }
+    const vg = ctx.createRadialGradient(p.w / 2, p.h / 2, p.h * 0.3, p.w / 2, p.h / 2, p.w * 0.7);
+    vg.addColorStop(0, "rgba(0,0,0,0)"); vg.addColorStop(1, "rgba(0,0,0,0.55)");
+    ctx.fillStyle = vg; ctx.fillRect(0, 0, p.w, p.h);
 }
 
 function drawTop(p) {
     const ctx = p.ctx, t = state.t;
     frame(p);
-    text(ctx, "ORBITAL // MISSION CONTROL", 16, 22, 20, C.hi);
-    text(ctx, "VEGA-7 / DEMO FLIGHT 12", 360, 22, 13, C.dim);
+    loader(ctx, 26, 22, 11, Date.now() / 1000);
+    text(ctx, "ORBITAL // MISSION CONTROL", 48, 22, 20, C.hi);
+    text(ctx, "VEGA-7 / DEMO FLIGHT 12", 380, 22, 13, C.dim);
     const ph = phase(t);
     text(ctx, ph, p.w / 2, 22, 16, t >= 0 ? C.green : C.amber, "center");
+    for (let k = 0; k < 8; k++) { const hgt = 4 + 14 * Math.abs(Math.sin(Date.now() / 300 + k * 0.9)); ctx.fillStyle = k < 6 ? C.cyan : C.amber; ctx.fillRect(p.w - 230 + k * 7, 30 - hgt, 4, hgt); }
     text(ctx, state.fps + " FPS   x" + state.speed + (state.playing ? "" : "  PAUSED"), p.w - 16, 22, 13, C.dim, "right");
 }
 
@@ -213,16 +270,23 @@ function drawPolls(p) {
     const colw = (p.w - 20) / 2;
     let allGo = t >= pollAt(POLLS.length - 1) && POLLS.every((_, i) => pollState(i, t) === 1 || pollState(i, t) === 3);
     POLLS.forEach((n, i) => {
-        const x = 10 + (i % 2) * colw, y = 44 + Math.floor(i / 2) * 44;
+        const x = 10 + (i % 2) * colw, y = 44 + Math.floor(i / 2) * 34;
         const st = t >= 0 ? 1 : pollState(i, t);
         const col = st === 0 ? C.dim : st === 2 ? C.red : st === 3 ? C.amber : C.green;
         const flash = st === 2 && Math.floor(Date.now() / 250) % 2 === 0;
-        ctx.fillStyle = flash ? "rgba(255,64,64,0.3)" : "rgba(79,227,255,0.06)"; ctx.fillRect(x, y - 17, colw - 8, 36);
-        ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y - 16.5, colw - 9, 35);
+        ctx.fillStyle = flash ? "rgba(255,64,64,0.3)" : "rgba(79,227,255,0.06)"; ctx.fillRect(x, y - 14, colw - 8, 28);
+        ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y - 13.5, colw - 9, 27);
         text(ctx, n, x + 8, y, 11, C.text);
         text(ctx, t >= 0 ? "NOMINAL" : st === 0 ? "POLL..." : st === 2 ? "NO-GO" : st === 3 ? "GO*" : "GO", x + colw - 16, y, 11, col, "right");
     });
-    if (t < 0) text(ctx, allGo ? "ALL STATIONS GO FOR LAUNCH" : "POLLING STATIONS", p.w / 2, p.h - 20, 12, allGo ? C.green : C.amber, "center");
+    const thrust = t < 0 ? (t > -3 ? 100 * (t + 3) / 3 : 0) : t < 70 ? 100 : t < 82 ? 72 : t < 162 ? 100 : t < 168 ? 0 : 100;
+    const g = t <= 0 ? 1 : 1 + (Flight.vel(t + 1) - Flight.vel(t)) / 9.81;
+    const pitch = t <= 0 ? 90 : 90 * (1 - Math.pow(clamp(t, 0, 480) / 480, 0.6));
+    const jit = 1 + 0.01 * Math.sin(Date.now() / 90);
+    ring(ctx, 56, p.h - 66, 30, thrust / 100, Math.round(thrust * jit) + "%", "THRUST", C.amber);
+    ring(ctx, p.w / 2, p.h - 66, 30, (g - 1) / 5, g.toFixed(1) + "G", "G-LOAD", C.green);
+    ring(ctx, p.w - 56, p.h - 66, 30, pitch / 90, Math.round(pitch) + "\u00b0", "PITCH", C.cyan);
+    if (t < 0) text(ctx, allGo ? "ALL STATIONS GO FOR LAUNCH" : "POLLING STATIONS", p.w / 2, 40 + 5 * 34 + 6, 11, allGo ? C.green : C.amber, "center");
 }
 
 const RANGES = [[0, 200, "KM"], [0, 8000, "M/S"], [0, 40, "KPA"], [0, 100, "PCT"]];
@@ -250,10 +314,10 @@ function drawGraph(p, i) {
     ctx.fillStyle = i === 0 ? "rgba(79,227,255,0.12)" : i === 1 ? "rgba(70,240,140,0.12)" : i === 2 ? "rgba(255,177,59,0.12)" : "rgba(199,146,255,0.12)"; ctx.fill();
     const v = fn(t);
     text(ctx, "0 - " + r[1], 150, 15, 10, C.dim);
-    text(ctx, (i === 1 ? Math.round(v) : v.toFixed(1)) + " " + r[2], p.w - 14, 15, 14, col, "right");
+    text(ctx, (i === 1 ? Math.round(v) : v.toFixed(1)) + " " + r[2], p.w - 34, 15, 14, col, "right");
     if (i === 2 && t > 55 && t < 95) text(ctx, "MAX Q", x0 + gw - 60, y0 + 12, 11, C.amber);
     /* the cursor : now */
-    ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x0 + gw, y0 + gh - clamp((v - r[0]) / (r[1] - r[0]), 0, 1) * gh, 3.5, 0, 6.2832); ctx.fill();
+    { const cy2 = y0 + gh - clamp((v - r[0]) / (r[1] - r[0]), 0, 1) * gh, ph = (Date.now() / 700) % 1; ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x0 + gw, cy2, 3.5, 0, 6.2832); ctx.fill(); ctx.strokeStyle = col; ctx.globalAlpha = 1 - ph; ctx.beginPath(); ctx.arc(x0 + gw, cy2, 4 + ph * 10, 0, 6.2832); ctx.stroke(); ctx.globalAlpha = 1; }
     text(ctx, "T-90", x0, y0 + gh + 10, 10, C.dim); text(ctx, "NOW", x0 + gw, y0 + gh + 10, 10, C.dim, "right");
 }
 
@@ -263,7 +327,7 @@ function drawAlarms(p) {
     const active = ALARMS.filter((a) => t >= a.a && t < a.b);
     const past = ALARMS.filter((a) => t >= a.b).reverse();
     const warn = active.filter((a) => a.lvl === 2).length, caut = active.filter((a) => a.lvl === 1).length;
-    text(ctx, "WARN " + warn + "   CAUT " + caut, p.w - 14, 15, 11, warn ? C.red : caut ? C.amber : C.dim, "right");
+    text(ctx, "WARN " + warn + "   CAUT " + caut, p.w - 34, 15, 11, warn ? C.red : caut ? C.amber : C.dim, "right");
     let y = 46;
     for (const a of active) {
         const col = a.lvl === 2 ? C.red : a.lvl === 1 ? C.amber : C.cyan;
@@ -277,6 +341,7 @@ function drawAlarms(p) {
     for (const a of past.slice(0, Math.max(0, Math.floor((p.h - y - 10) / 22)))) {
         text(ctx, "T+" + pad(a.b, 3) + "  CLEARED  " + a.n, 16, y, 11, C.dim); y += 22;
     }
+    for (let k = 0; k < 4; k++) { const hx = Math.floor(now / 90 + k * 977).toString(16).toUpperCase(); text(ctx, "RX " + hx + " " + Math.floor(hash(now / 0.4 + k) * 65535).toString(16).toUpperCase() + " OK", 16, p.h - 14 - k * 13, 9, "rgba(79,227,255,0.3)"); }
     if (!active.length && !past.length) text(ctx, "NO ALARMS", p.w / 2, p.h / 2 + 10, 13, C.dim, "center");
 }
 
@@ -284,10 +349,23 @@ function drawGlobe(p) {
     const ctx = p.ctx, t = state.t, cx = p.w / 2, cy = p.h / 2 + 8;
     frame(p);
     ctx.drawImage(P.globeBase, 0, 0);
+    const now = Date.now() / 1000, R = GLOBE.R;
+    /* rotating rings, a sweep and a crosshair around the globe */
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = "rgba(79,227,255,0.5)"; ctx.beginPath();
+    for (let k = 0; k < 120; k++) { const a = now * 0.15 + k * 6.2832 / 120, l = k % 10 ? 5 : 11; ctx.moveTo(cx + Math.cos(a) * (R + 14), cy + Math.sin(a) * (R + 14)); ctx.lineTo(cx + Math.cos(a) * (R + 14 + l), cy + Math.sin(a) * (R + 14 + l)); }
+    ctx.stroke();
+    ctx.strokeStyle = C.cyan; ctx.lineWidth = 2;
+    for (let k = 0; k < 4; k++) { const a = -now * 0.4 + k * 1.5708; ctx.beginPath(); ctx.arc(cx, cy, R + 36, a, a + 0.6); ctx.stroke(); }
+    ctx.strokeStyle = "rgba(255,177,59,0.6)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(cx, cy, R + 50, now * 0.7, now * 0.7 + 2.2); ctx.stroke();
+    const sw = now * 1.1;
+    for (let k = 0; k < 14; k++) { ctx.strokeStyle = "rgba(79,227,255," + (0.22 * (1 - k / 14)) + ")"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(sw - k * 0.03) * R, cy + Math.sin(sw - k * 0.03) * R); ctx.stroke(); }
+    ctx.strokeStyle = "rgba(79,227,255,0.25)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(cx - R - 60, cy); ctx.lineTo(cx + R + 60, cy); ctx.moveTo(cx, cy - R - 60); ctx.lineTo(cx, cy + R + 60); ctx.stroke();
+    for (const tw of P.twinkle) { const al = 0.3 + 0.7 * Math.abs(Math.sin(now * tw[2] + tw[3])); ctx.fillStyle = "rgba(185,246,255," + al + ")"; ctx.fillRect(tw[0] - 1, tw[1] - 1, 2.5, 2.5); }
     for (const s of SITES) {
         const q = project(s[1], s[2], cx, cy);
         if (q[2] < 0.1) continue;
-        ctx.fillStyle = C.amber; ctx.fillRect(q[0] - 2, q[1] - 2, 4, 4);
+        ctx.fillStyle = C.amber; ctx.fillRect(q[0] - 2, q[1] - 2, 4, 4); const pp = (now * 0.8 + q[0]) % 1; ctx.strokeStyle = "rgba(255,177,59," + (1 - pp) + ")"; ctx.beginPath(); ctx.arc(q[0], q[1], 3 + pp * 9, 0, 6.2832); ctx.stroke();
         text(ctx, s[0], q[0] + 7, q[1], 10, C.amber);
     }
     /* the planned arc, dashed, and the part flown */
@@ -386,7 +464,7 @@ window.addEventListener("ready", () => {
             state.t += dt * state.speed;
             if (state.t >= T1) { state.hold += dt; state.t = T1; if (state.hold > 4) { state.t = T0; state.hold = 0; } }
         }
-        drawTop(P.top); drawCount(P.count); drawEvents(P.events); drawPolls(P.polls);
+        drawBg(P.bg); drawTop(P.top); drawCount(P.count); drawEvents(P.events); drawPolls(P.polls);
         P.graphs.forEach((g, i) => drawGraph(g, i));
         drawAlarms(P.alarms); drawGlobe(P.globe); drawTime(P.time);
     };

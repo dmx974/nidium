@@ -17,12 +17,15 @@ bin\nidium.exe demos\starters\notes\index.nml
 - Toolbar: a breadcrumb and a Preview toggle that renders the page as markdown (`<ui-markdown>`).
 - Right: the outline of the headings, a click scrolls to the block. It hides under 1000 px.
 - Ctrl+K opens the command palette (`UI.command.bind`) to jump to a page, grouped by folder.
-- The state is a `reactive()` store, saved after each change (400 ms debounce) in the `DB` of nidium (LevelDB, name `inkwell`; set `window.INKWELL_DB` before the assets to use another one). Delete the DB folder to get the sample pages back.
+- The state is a store (`defineStore`, `store.js`), saved by the store itself (`persist`, in the shared `private://stores` database, key `inkwell`) after each change. Reset it with `new DB("private://stores").delete("inkwell")`.
 
 ## Files
 
-- `index.nml`: layout (NSS) and the editor logic (blocks, actions, preview, palette).
-- `inkwell.js`: the data (sample pages, persistence) and the components `ui-ink-block`, `ui-ink-tree`, `ui-ink-outline`, in an `<assets>` script.
+This is the reference port of an imperative starter to NML 2 (templates, a store, imported components).
+
+- `index.nml`: the template (`{{ }}`, `n-for`, `n-model`, `n-if`, `@event`) and the `<script setup>`: what the window decides (columns, outline), the focus and the menus. No `getElementById()` for the structure, no `watchEffect()` written to keep the elements up to date.
+- `store.js`: the data (sample pages), its getters (the rows of the tree, the outline, the markdown, the breadcrumb) and its actions (split, merge, convert, move...), as a Pinia style store.
+- `blocks.js`: `ui-ink-block` (a subclass of `UI.Textarea` that paints itself), `ui-ink-tree` and `ui-ink-outline`. They draw themselves (the right tool for an editor and a tree with drag), take their data as props and tell what the user did with events (`blockaction`, `open`, `toggle`, `move`, `jump`).
 
 ## Notes
 

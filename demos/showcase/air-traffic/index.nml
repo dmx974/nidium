@@ -1,0 +1,12 @@
+<application>
+    <meta>
+        <title>SKYWATCH // Air Traffic Control</title>
+        <viewport>1600x900</viewport>
+        <identifier>com.nidium.showcase.airtraffic</identifier>
+    </meta>
+    <assets>
+        <script src="hud.js"></script>
+        <script src="air.js"></script>
+    </assets>
+    <layout></layout>
+</application>

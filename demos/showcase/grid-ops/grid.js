@@ -1,0 +1,282 @@
+/*
+ * Grid operations room : a schematic network with animated flows and clickable breakers, a load forecast against
+ * the actual demand, a heat map of the demand, the generation mix, the frequency. A scripted day (120 s) runs a
+ * heat wave that overloads the lines until they trip one after the other, then the operators restore the grid.
+ */
+(function() {
+"use strict";
+const { C, pad, clamp, hash, panel, text, loader, ring, frame, drawBg, makeStreams } = window.HUD;
+const G = window.GridModel;
+const DAY = 120;                        // seconds of a simulated day
+const m = G.create();
+const st = { auto: true, heatForce: false, fps: 0, freq: 50, freqHist: new Array(180).fill(50), actual: new Array(96).fill(null), hits: [], buttons: [], restoreT: 0, lastIdx: -1, sel: null, day: 1, load: [] };
+const P = {};
+const KINDS = { nuclear: ["N", C.cyan], gas: ["G", C.amber], hydro: ["H", "#5aa9ff"], wind: ["W", C.green], solar: ["S", "#ffe066"] };
+const CAP = { nuclear: 1200, gas: 900, hydro: 600, wind: 500, solar: 400 };
+const peak = () => m.nodes.filter((n) => n.t === "load").reduce((a, n) => a + n.base, 0);
+
+function log(s, lvl) { m.events.unshift({ h: m.hour, s, lvl: lvl || 0 }); if (m.events.length > 40) m.events.pop(); }
+function reset() {
+    for (const n of m.nodes) n.tripped = false;
+    for (const l of m.lines) { l.closed = true; l.tripped = false; l.ot = 0; }
+    st.actual.fill(null);
+}
+
+function build() {
+    const W = window.innerWidth, H = window.innerHeight, mg = 16, gap = 10, top = 62, bottom = H - mg, lw = 330, rw = 420;
+    const root = document.canvas;
+    P.bg = panel(root, 0, 0, W, H);
+    st.streams = makeStreams(W, H, 60);
+    P.top = panel(root, mg, 10, W - 2 * mg, 44);
+    P.freq = panel(root, mg, top, lw, 262, "FREQUENCY AND BALANCE", "50 HZ");
+    P.mix = panel(root, mg, top + 272, lw, 270, "GENERATION MIX", "MERIT ORDER");
+    P.log = panel(root, mg, top + 552, lw, bottom - top - 552, "EVENT LOG", "LIVE");
+    const cx = mg + lw + gap, cw = W - mg - rw - gap - cx;
+    P.net = panel(root, cx, top, cw, bottom - top, "TRANSMISSION NETWORK", "400 KV");
+    P.fore = panel(root, W - mg - rw, top, rw, 270, "LOAD FORECAST VS ACTUAL", "24 H");
+    P.heat = panel(root, W - mg - rw, top + 280, rw, 300, "DEMAND HEAT MAP", "MW / KM2");
+    P.health = panel(root, W - mg - rw, top + 590, rw, bottom - top - 590, "SYSTEM HEALTH", "");
+}
+
+const state = () => m.totals.shed > 1 ? ["EMERGENCY", C.red] : (m.lines.some((l) => !l.closed) || m.lines.some((l) => l.u > 0.9)) ? ["ALERT", C.amber] : ["NORMAL", C.green];
+const hh = (h) => pad(Math.floor(h) % 24, 2) + ":" + pad((h % 1) * 60, 2);
+
+function drawTop(p, now) {
+    const ctx = p.ctx;
+    frame(p);
+    loader(ctx, 26, 22, 11, now);
+    text(ctx, "MERIDIAN // GRID OPERATIONS", 48, 22, 20, C.hi);
+    text(ctx, "DAY " + st.day + "  " + hh(m.hour), 520, 22, 16, C.cyan);
+    const s = state();
+    text(ctx, s[0], p.w / 2 + 120, 22, 16, s[1], "center");
+    for (let k = 0; k < 8; k++) { const h = 4 + 14 * Math.abs(Math.sin(now * 3.3 + k * 0.9)); ctx.fillStyle = k < 6 ? C.cyan : C.amber; ctx.fillRect(p.w - 230 + k * 7, 30 - h, 4, h); }
+    text(ctx, st.fps + " FPS", p.w - 16, 22, 13, C.dim, "right");
+}
+
+const lerpCol = (u) => u > 1 ? C.red : u > 0.85 ? "#ff8a3d" : u > 0.65 ? C.amber : C.cyan;
+function drawNet(p, now) {
+    const ctx = p.ctx, X0 = 50, Y0 = 70, gw = p.w - 100, gh = p.h - 170;
+    const gx = (n) => X0 + n.x * gw, gy = (n) => Y0 + n.y * gh;
+    frame(p, state()[0] === "EMERGENCY" ? "rgba(255,64,64,0.55)" : undefined);
+    /* a faint terrain grid */
+    ctx.fillStyle = "rgba(79,227,255,0.05)";
+    for (let x = X0 - 30; x < X0 + gw + 30; x += 30) ctx.fillRect(x, Y0 - 30, 1, gh + 60);
+    for (let y = Y0 - 30; y < Y0 + gh + 30; y += 30) ctx.fillRect(X0 - 30, y, gw + 60, 1);
+    st.hits = [];
+    for (const l of m.lines) {
+        const ax = gx(l.a), ay = gy(l.a), bx = gx(l.b), by = gy(l.b), len = Math.hypot(bx - ax, by - ay);
+        if (!l.closed) {
+            ctx.strokeStyle = "rgba(255,64,64,0.4)"; ctx.lineWidth = 1.5; ctx.setLineDash && ctx.setLineDash([4, 6]);
+            ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke(); ctx.setLineDash && ctx.setLineDash([]);
+        } else {
+            const col = lerpCol(l.u), w = 1.5 + 4 * clamp(l.u, 0, 1.2);
+            ctx.strokeStyle = col; ctx.globalAlpha = 0.18; ctx.lineWidth = w + 6; ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+            ctx.globalAlpha = l.u > 1 ? 0.6 + 0.4 * Math.sin(now * 14) : 0.85; ctx.lineWidth = w; ctx.stroke(); ctx.globalAlpha = 1;
+            if (Math.abs(l.flow) > 5) {
+                const dirx = (bx - ax) / len, diry = (by - ay) / len, sgn = l.flow > 0 ? 1 : -1, sp = 30 + 90 * l.u, gap = 18;
+                ctx.fillStyle = C.hi;
+                for (let d = ((now * sp * sgn) % gap + gap) % gap; d < len; d += gap) ctx.fillRect(ax + dirx * d - 1.5, ay + diry * d - 1.5, 3, 3);
+            }
+        }
+        const mx = (ax + bx) / 2, my = (ay + by) / 2;
+        ctx.fillStyle = l.closed ? "rgba(70,240,140,0.9)" : "rgba(8,16,22,1)"; ctx.fillRect(mx - 5, my - 5, 10, 10);
+        ctx.strokeStyle = l.closed ? C.green : C.red; ctx.lineWidth = 1.5; ctx.strokeRect(mx - 5, my - 5, 10, 10);
+        if (!l.closed) { ctx.beginPath(); ctx.moveTo(mx - 3, my - 3); ctx.lineTo(mx + 3, my + 3); ctx.moveTo(mx + 3, my - 3); ctx.lineTo(mx - 3, my + 3); ctx.stroke(); }
+        else if (l.u > 0.5) text(ctx, Math.round(Math.abs(l.flow)), mx + 9, my - 8, 9, "rgba(185,236,248,0.7)");
+        st.hits.push({ x: mx, y: my, r: 11, line: l });
+    }
+    for (const n of m.nodes) {
+        const x = gx(n), y = gy(n);
+        if (n.t === "sub") {
+            const pu = 0.5 + 0.5 * Math.sin(now * 2 + x);
+            ctx.fillStyle = "rgba(10,30,40,1)"; ctx.fillRect(x - 8, y - 8, 16, 16); ctx.strokeStyle = C.cyan; ctx.lineWidth = 1.5; ctx.strokeRect(x - 8, y - 8, 16, 16);
+            ctx.fillStyle = "rgba(79,227,255," + (0.3 + 0.5 * pu) + ")"; ctx.fillRect(x - 3, y - 3, 6, 6);
+            text(ctx, n.name, x + 12, y - 12, 9, C.dim);
+        } else if (n.t === "gen") {
+            const k = KINDS[n.kind], dead = n.tripped, col = dead ? C.red : k[1];
+            ctx.fillStyle = "rgba(6,20,28,1)"; ctx.beginPath(); ctx.arc(x, y, 17, 0, 6.2832); ctx.fill();
+            ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 17, 0, 6.2832); ctx.stroke();
+            if (!dead) for (let q = 0; q < 3; q++) { ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, 23, now * (n.kind === "wind" ? 2.5 : 1) + q * 2.09, now * (n.kind === "wind" ? 2.5 : 1) + q * 2.09 + 1.1); ctx.stroke(); }
+            text(ctx, dead ? "X" : k[0], x, y, 16, col, "center");
+            text(ctx, n.name, x, y + 34, 10, C.text, "center");
+            text(ctx, dead ? "TRIPPED" : Math.round(n.gen) + " MW", x, y + 47, 10, dead ? C.red : col, "center");
+            st.hits.push({ x, y, r: 20, gen: n });
+        } else {
+            const f = n.f, dark = f < 0.05, col = dark ? C.red : f < 0.98 ? C.amber : C.green;
+            const flick = dark && Math.floor(now * 6 + x) % 2;
+            ctx.beginPath(); for (let q = 0; q < 6; q++) { const a = q * 1.0472 + 0.5236; ctx.lineTo(x + Math.cos(a) * 16, y + Math.sin(a) * 16); } ctx.closePath();
+            ctx.fillStyle = dark ? (flick ? "rgba(255,64,64,0.3)" : "rgba(4,10,14,1)") : "rgba(8,36,30,1)"; ctx.fill();
+            ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.stroke();
+            ctx.fillStyle = col; const bh = 14 * clamp(n.served / Math.max(1, n.base * 1.3), 0, 1); ctx.fillRect(x - 3, y + 7 - bh, 6, bh);
+            text(ctx, n.name, x, y + 28, 10, dark ? C.red : C.text, "center");
+            text(ctx, dark ? "NO POWER" : Math.round(n.served) + " MW", x, y + 41, 10, col, "center");
+        }
+    }
+    /* the buttons */
+    st.buttons = [];
+    const btn = (label, bx, bw, on, fn) => {
+        const by = p.h - 46;
+        ctx.fillStyle = on ? "rgba(79,227,255,0.3)" : "rgba(79,227,255,0.08)"; ctx.fillRect(bx, by, bw, 28);
+        ctx.strokeStyle = C.line; ctx.lineWidth = 1; ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, 27);
+        text(ctx, label, bx + bw / 2, by + 14, 12, on ? C.hi : C.text, "center");
+        st.buttons.push({ x: bx, y: by, w: bw, h: 28, fn });
+    };
+    btn("AUTO SCENARIO", 24, 140, st.auto, () => { st.auto = !st.auto; });
+    btn("HEAT WAVE", 174, 110, st.heatForce, () => { st.heatForce = !st.heatForce; log(st.heatForce ? "HEAT WAVE FORCED" : "HEAT WAVE CLEARED", 1); });
+    btn("RESTORE ALL", 294, 130, false, () => { st.restoreT = 0.01; log("RESTORATION ORDERED", 0); });
+    text(ctx, "CLICK A BREAKER OR A GENERATOR", p.w - 24, p.h - 32, 10, C.dim, "right");
+}
+
+function drawFreq(p, now) {
+    const ctx = p.ctx, t = m.totals;
+    frame(p);
+    const f = st.freq;
+    ring(ctx, 60, 96, 34, (f - 49) / 2, f.toFixed(2), "HZ", Math.abs(f - 50) > 0.4 ? C.red : Math.abs(f - 50) > 0.15 ? C.amber : C.green);
+    ring(ctx, 165, 96, 34, t.gen / 3600, String(Math.round(t.gen)), "GEN MW", C.cyan);
+    ring(ctx, 270, 96, 34, t.demand / 3600, String(Math.round(t.demand)), "DEMAND MW", t.shed > 1 ? C.red : C.amber);
+    /* the frequency trend */
+    const x0 = 14, y0 = 160, gw = p.w - 28, gh = 70;
+    ctx.strokeStyle = C.dimLine; ctx.beginPath(); ctx.moveTo(x0, y0 + gh / 2 + 0.5); ctx.lineTo(x0 + gw, y0 + gh / 2 + 0.5); ctx.moveTo(x0, y0 + 0.5); ctx.lineTo(x0 + gw, y0 + 0.5); ctx.moveTo(x0, y0 + gh + 0.5); ctx.lineTo(x0 + gw, y0 + gh + 0.5); ctx.stroke();
+    ctx.strokeStyle = C.green; ctx.lineWidth = 1.5; ctx.beginPath();
+    st.freqHist.forEach((v, i) => { const x = x0 + gw * i / 179, y = y0 + gh / 2 - clamp((v - 50) / 1.2, -1, 1) * gh / 2; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+    ctx.stroke();
+    text(ctx, "50.6", x0, y0 - 6, 9, C.dim); text(ctx, "49.4", x0, y0 + gh + 10, 9, C.dim);
+    text(ctx, "SHED " + Math.round(t.shed) + " MW", x0 + gw, y0 + gh + 12, 11, t.shed > 1 ? C.red : C.dim, "right");
+}
+
+function drawMix(p, now) {
+    const ctx = p.ctx, t = m.totals;
+    frame(p);
+    const kinds = ["nuclear", "hydro", "gas", "wind", "solar"], total = Math.max(1, t.gen);
+    let x = 14; const bw = p.w - 28;
+    for (const k of kinds) { const mw = m.nodes.filter((n) => n.kind === k).reduce((a, n) => a + n.gen, 0); ctx.fillStyle = KINDS[k][1]; ctx.globalAlpha = 0.85; ctx.fillRect(x, 40, bw * mw / total, 14); ctx.globalAlpha = 1; x += bw * mw / total; }
+    kinds.forEach((k, i) => {
+        const mw = m.nodes.filter((n) => n.kind === k).reduce((a, n) => a + n.gen, 0), y = 82 + i * 34, cap = k === "wind" ? t.wind : k === "solar" ? t.solar : CAP[k];
+        text(ctx, k.toUpperCase(), 14, y, 11, KINDS[k][1]);
+        ctx.fillStyle = C.dimLine; ctx.fillRect(100, y - 5, 150, 10); ctx.fillStyle = KINDS[k][1]; ctx.fillRect(100, y - 5, 150 * clamp(mw / Math.max(1, CAP[k]), 0, 1), 10);
+        text(ctx, Math.round(mw) + " MW", p.w - 14, y, 12, C.text, "right");
+    });
+    const res = (m.nodes.filter((n) => n.t === "gen" && !n.tripped).reduce((a, n) => a + CAP[n.kind], 0) - t.demand);
+    text(ctx, "RESERVE " + Math.round(res) + " MW", 14, p.h - 16, 11, res < 300 ? C.red : C.green);
+}
+
+function drawLog(p, now) {
+    const ctx = p.ctx;
+    frame(p);
+    let y = 44;
+    for (const e of m.events) {
+        if (y > p.h - 14) break;
+        const col = e.lvl === 2 ? C.red : e.lvl === 1 ? C.amber : C.dim;
+        text(ctx, hh(e.h), 14, y, 10, C.cyan); text(ctx, e.s, 62, y, 10, col);
+        y += 17;
+    }
+}
+
+function drawFore(p, now) {
+    const ctx = p.ctx, x0 = 38, y0 = 40, gw = p.w - 56, gh = p.h - 88, pk = peak() * 1.3;
+    frame(p);
+    ctx.strokeStyle = C.dimLine; ctx.lineWidth = 1; ctx.beginPath();
+    for (let k = 0; k <= 4; k++) { ctx.moveTo(x0, y0 + gh * k / 4 + 0.5); ctx.lineTo(x0 + gw, y0 + gh * k / 4 + 0.5); }
+    for (let k = 0; k <= 6; k++) { ctx.moveTo(x0 + gw * k / 6 + 0.5, y0); ctx.lineTo(x0 + gw * k / 6 + 0.5, y0 + gh); text(ctx, pad(k * 4, 2), x0 + gw * k / 6, y0 + gh + 12, 9, C.dim, "center"); }
+    ctx.stroke();
+    for (let k = 0; k <= 4; k++) text(ctx, String(Math.round(pk * (4 - k) / 4 / 100) * 100), x0 - 4, y0 + gh * k / 4, 9, C.dim, "right");
+    const Y = (v) => y0 + gh - clamp(v / pk, 0, 1) * gh, Xh = (h) => x0 + gw * h / 24;
+    /* the forecast and its band */
+    ctx.fillStyle = "rgba(255,177,59,0.12)"; ctx.beginPath();
+    for (let i = 0; i <= 48; i++) { const h = i / 2, v = G.profile(h) * peak() * 1.05; i ? ctx.lineTo(Xh(h), Y(v)) : ctx.moveTo(Xh(h), Y(v)); }
+    for (let i = 48; i >= 0; i--) { const h = i / 2, v = G.profile(h) * peak() * 0.95; ctx.lineTo(Xh(h), Y(v)); }
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = C.amber; ctx.lineWidth = 1.5; ctx.beginPath();
+    for (let i = 0; i <= 48; i++) { const h = i / 2, v = G.profile(h) * peak(); i ? ctx.lineTo(Xh(h), Y(v)) : ctx.moveTo(Xh(h), Y(v)); }
+    ctx.stroke();
+    /* the actual demand served, and the unserved demand */
+    ctx.strokeStyle = C.cyan; ctx.lineWidth = 2; ctx.beginPath(); let first = true;
+    st.actual.forEach((a, i) => { if (!a) return; const x = Xh(i / 4), y = Y(a[0]); first ? ctx.moveTo(x, y) : ctx.lineTo(x, y); first = false; });
+    ctx.stroke();
+    ctx.strokeStyle = C.red; ctx.lineWidth = 1.2; ctx.beginPath(); first = true;
+    st.actual.forEach((a, i) => { if (!a || a[1] - a[0] < 20) { first = true; return; } const x = Xh(i / 4), y = Y(a[1]); first ? ctx.moveTo(x, y) : ctx.lineTo(x, y); first = false; });
+    ctx.stroke();
+    const nx = Xh(m.hour);
+    ctx.fillStyle = C.red; ctx.fillRect(nx - 1, y0, 2, gh);
+    text(ctx, "FORECAST", x0 + 6, y0 + 12, 10, C.amber); text(ctx, "ACTUAL", x0 + 70, y0 + 12, 10, C.cyan); text(ctx, "UNSERVED", x0 + 124, y0 + 12, 10, C.red);
+    text(ctx, Math.round(m.totals.served) + " MW", p.w - 34, 15, 13, C.cyan, "right");
+}
+
+function drawHeat(p, now) {
+    const ctx = p.ctx, x0 = 14, y0 = 38, gw = p.w - 28, gh = p.h - 56, cols = 42, rows = 20, cw = gw / cols, ch = gh / rows;
+    frame(p);
+    const loads = m.nodes.filter((n) => n.t === "load");
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+        const px = (i + 0.5) / cols, py = (j + 0.5) / rows;
+        let v = 0, f = 1, wsum = 0;
+        for (const n of loads) { const d2 = (px - n.x) * (px - n.x) * 1.9 + (py - n.y) * (py - n.y); const w = Math.exp(-d2 / 0.018); v += n.demand * w / 900; f = (f * wsum + n.f * w) / (wsum + w || 1); wsum += w; }
+        v = clamp(v * 0.9 + 0.04 * Math.sin(now * 3 + i * 0.7 + j * 1.3), 0, 1);
+        if (f < 0.05) { ctx.fillStyle = "rgba(4,10,14,1)"; v = 0; if (v === 0 && Math.floor(now * 4 + i + j) % 9 === 0) ctx.fillStyle = "rgba(255,64,64,0.25)"; }
+        else ctx.fillStyle = "hsl(" + Math.round(230 - 230 * v) + ", 85, " + Math.round(18 + 36 * v * f) + ")";
+        ctx.fillRect(x0 + i * cw, y0 + j * ch, cw - 1, ch - 1);
+    }
+    for (const n of loads) { const x = x0 + n.x * gw, y = y0 + n.y * gh; ctx.strokeStyle = "rgba(255,255,255,0.7)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(x, y, 3, 0, 6.2832); ctx.stroke(); text(ctx, n.name, x + 6, y - 7, 8, "rgba(255,255,255,0.8)"); }
+}
+
+function drawHealth(p, now) {
+    const ctx = p.ctx, t = m.totals;
+    frame(p);
+    const mu = m.lines.reduce((a, l) => Math.max(a, l.u), 0), ren = (t.wind + t.solar) > 0 ? m.nodes.filter((n) => n.kind === "wind" || n.kind === "solar").reduce((a, n) => a + n.gen, 0) / Math.max(1, t.gen) : 0;
+    const res = m.nodes.filter((n) => n.t === "gen" && !n.tripped).reduce((a, n) => a + CAP[n.kind], 0) - t.demand;
+    ring(ctx, 62, p.h / 2 - 4, 30, clamp(res / 1200, 0, 1), String(Math.round(res)), "RESERVE MW", res < 300 ? C.red : C.green);
+    ring(ctx, 160, p.h / 2 - 4, 30, mu / 1.2, Math.round(mu * 100) + "%", "MAX LINE", mu > 1 ? C.red : mu > 0.85 ? C.amber : C.cyan);
+    ring(ctx, 258, p.h / 2 - 4, 30, ren, Math.round(ren * 100) + "%", "RENEWABLE", C.green);
+    const open = m.lines.filter((l) => !l.closed).length;
+    text(ctx, open + " OPEN", 346, p.h / 2 - 12, 14, open ? C.red : C.green, "center");
+    text(ctx, m.trips + " TRIPS", 346, p.h / 2 + 8, 11, C.dim, "center");
+}
+
+window.addEventListener("ready", () => {
+    const root = document.canvas;
+    root.style.backgroundColor = "#03080c";
+    build();
+    log("GRID OPERATIONS ONLINE", 0);
+    const pos = (e) => [e.clientX !== undefined ? e.clientX : e.x, e.clientY !== undefined ? e.clientY : e.y];
+    root.addEventListener("mousedown", (e) => {
+        const [x, y] = pos(e), p = P.net, lx = x - p.x, ly = y - p.y;
+        for (const b of st.buttons) if (lx >= b.x && lx <= b.x + b.w && ly >= b.y && ly <= b.y + b.h) { b.fn(); return; }
+        for (const h of st.hits) if (Math.hypot(lx - h.x, ly - h.y) < h.r) {
+            if (h.line) { h.line.closed = !h.line.closed; h.line.tripped = false; h.line.ot = 0; log("BREAKER " + h.line.a.id + "-" + h.line.b.id + (h.line.closed ? " CLOSED" : " OPENED") + " BY OPERATOR", 1); }
+            else { h.gen.tripped = !h.gen.tripped; log(h.gen.name + (h.gen.tripped ? " TRIPPED BY OPERATOR" : " RESTARTED"), 1); }
+            return;
+        }
+    });
+    window.GRID = { m, st, G };
+    m.hour = 6;
+    let last = Date.now(), frames = 0, fpsT = last, hist = 0;
+    const loop = () => {
+        requestAnimationFrame(loop);
+        const nowMs = Date.now(), dt = Math.min(0.05, (nowMs - last) / 1000), now = nowMs / 1000; last = nowMs; frames++;
+        if (nowMs - fpsT >= 1000) { st.fps = frames; frames = 0; fpsT = nowMs; console.log("[grid] fps " + st.fps); }
+        const prev = m.hour;
+        m.hour += dt * 24 / DAY;
+        if (m.hour >= 24) { m.hour -= 24; st.day++; reset(); log("NEW DAY", 0); }
+        const h = m.hour;
+        m.heat = st.heatForce ? 1.22 : st.auto ? 1 + 0.22 * Math.exp(-Math.pow((h - 18.4) / 1.5, 2)) : 1;
+        if (st.auto && prev < 20.4 && h >= 20.4) { st.restoreT = 0.01; log("RESTORATION ORDERED", 0); }
+        G.solve(m, now);
+        let n = 0; while (G.protect(m, dt, log) && n++ < 6) G.solve(m, now);
+        if (st.restoreT > 0) {
+            st.restoreT += dt;
+            if (st.restoreT > 0.9) { st.restoreT = 0.01; const l = m.lines.find((q) => !q.closed); const g = m.nodes.find((q) => q.t === "gen" && q.tripped); if (l) { l.closed = true; l.tripped = false; l.ot = 0; log("BREAKER " + l.a.id + "-" + l.b.id + " CLOSED", 0); } else if (g) { g.tripped = false; log(g.name + " RESTARTED", 0); } else { st.restoreT = 0; log("GRID RESTORED", 0); } }
+        }
+        m.freqDip *= Math.exp(-dt / 3);
+        const shedF = m.totals.demand > 0 ? m.totals.shed / m.totals.demand : 0;
+        const target = 50 - 2.4 * shedF - m.freqDip + 0.03 * Math.sin(now * 3.1) + 0.02 * Math.sin(now * 7.7);
+        st.freq += (target - st.freq) * Math.min(1, dt * 6);
+        if (nowMs - hist > 60) { hist = nowMs; st.freqHist.shift(); st.freqHist.push(st.freq); }
+        const idx = Math.floor(h * 4); if (idx !== st.lastIdx) { st.lastIdx = idx; st.actual[idx] = [m.totals.served, m.totals.demand]; if (idx === 0) st.actual.fill(null), st.actual[0] = [m.totals.served, m.totals.demand]; }
+        else if (st.actual[idx]) st.actual[idx] = [m.totals.served, m.totals.demand];
+        drawBg(P.bg, st.streams); drawTop(P.top, now); drawFreq(P.freq, now); drawMix(P.mix, now); drawLog(P.log, now);
+        drawNet(P.net, now); drawFore(P.fore, now); drawHeat(P.heat, now); drawHealth(P.health, now);
+    };
+    /* the day already started : fill the actual curve before 6 h from the profile */
+    for (let i = 0; i < 24; i++) { const v = G.profile(i / 4) * peak(); st.actual[i] = [v, v]; }
+    requestAnimationFrame(loop);
+});
+})();

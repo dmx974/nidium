@@ -1,101 +1,9 @@
 /*
- * Inkwell: the data and the components of the notes starter.
- * Defined in an <assets> script: it runs before the layout is created.
+ * Inkwell: the components that paint themselves, the right tool for a text editor and a tree.
+ * They are given their data by props and tell what the user did by events: the state is the store.
+ * Imported by the setup of index.nml (they register <ui-ink-block>, <ui-ink-tree>, <ui-ink-outline>).
  */
-
-/* ---------------------------------------------------------------- Data */
-
-const KINDS = {
-    p:      { label: "Text",         hint: "" },
-    h1:     { label: "Heading 1",    hint: "#" },
-    h2:     { label: "Heading 2",    hint: "##" },
-    h3:     { label: "Heading 3",    hint: "###" },
-    todo:   { label: "To-do list",   hint: "[]" },
-    bullet: { label: "Bulleted list", hint: "-" },
-    quote:  { label: "Quote",        hint: ">" },
-    code:   { label: "Code",         hint: "```" }
-};
-const SHORTCUTS = { "#": "h1", "##": "h2", "###": "h3", "-": "bullet", "*": "bullet", "[]": "todo", ">": "quote" };
-
-let s_Id = 1;
-const uid = () => "n" + (s_Id++) + Math.floor(Math.random() * 1e6).toString(36);
-const B = (type, text, done) => ({ id: uid(), type, text, done: !!done });
-
-function seed() {
-    const nodes = [], pages = {};
-    const add = (kind, title, parent, blocks, open) => {
-        const n = { id: uid(), kind, title, parent, open: !!open };
-        nodes.push(n);
-        if (kind == "page") pages[n.id] = blocks || [B("p", "")];
-        return n;
-    };
-    const welcome = add("page", "Welcome to Inkwell", null, [
-        B("h1", "Write anything"),
-        B("p", "Inkwell is a small notes app built on the nidium UI kit. Every block is an editable text field that paints itself."),
-        B("h2", "Try it"),
-        B("todo", "Press Enter to create a block", true),
-        B("todo", "Type / on an empty line for the block menu"),
-        B("todo", "Press Backspace on an empty block to remove it"),
-        B("todo", "Press Ctrl+K to jump to another page"),
-        B("quote", "A good note is one you can find again."),
-        B("h2", "Markdown shortcuts"),
-        B("bullet", "# then a space makes a heading, - a bullet, [] a to-do, > a quote"),
-        B("bullet", "Toggle Preview to read the page as rendered markdown"),
-        B("code", "const note = { title: \"Hello\", blocks: [] };\nconsole.log(note.title);")
-    ]);
-    const projects = add("folder", "Projects", null, null, true);
-    add("page", "Roadmap", projects.id, [
-        B("h1", "Roadmap"), B("p", "What we ship next, in order."),
-        B("h3", "Q1"), B("todo", "Collapsible folders", true), B("todo", "Drag to reorder pages", true),
-        B("h3", "Q2"), B("todo", "Search inside pages"), B("todo", "Sync")
-    ]);
-    add("page", "Meeting notes", projects.id, [
-        B("h1", "Meeting notes"), B("p", "Weekly sync, Tuesday."), B("bullet", "Review the open issues"),
-        B("bullet", "Plan the release"), B("quote", "Ship small, ship often.")
-    ]);
-    const personal = add("folder", "Personal", null, null, true);
-    add("page", "Reading list", personal.id, [
-        B("h1", "Reading list"), B("todo", "The Pragmatic Programmer", true), B("todo", "Designing Data-Intensive Applications"),
-        B("todo", "A Philosophy of Software Design")
-    ]);
-    add("page", "Recipes", personal.id, [
-        B("h1", "Recipes"), B("h2", "Slow bread"), B("p", "Flour, water, salt, yeast, and a lot of patience."),
-        B("code", "500 g flour\n350 g water\n10 g salt\n1 g yeast")
-    ]);
-    add("page", "Quick capture", null, [B("p", "")]);
-    return { nodes, pages, pageId: welcome.id };
-}
-
-/* Persistence: the DB of nidium (LevelDB), in memory when it can't be opened */
-let s_DB = null;
-try { const DB = require("DB"); s_DB = new DB(window.INKWELL_DB || "inkwell"); } catch (e) { s_DB = null; }
-
-function load() {
-    try {
-        const raw = s_DB && s_DB.get("state");
-        if (raw) {
-            const d = JSON.parse(raw);
-            if (d && d.nodes && d.pages) return d;
-        }
-    } catch (e) { /* a corrupted state: start again */ }
-    return seed();
-}
-
-const store = reactive(Object.assign(load(), { previewing: false, selected: null }));
-if (!store.nodes.some((n) => n.id == store.pageId)) store.pageId = store.nodes.find((n) => n.kind == "page").id;
-
-let s_SaveTimer = null;
-function saveSoon() {
-    clearTimeout(s_SaveTimer);
-    s_SaveTimer = setTimeout(() => {
-        try { s_DB && s_DB.set("state", JSON.stringify({ nodes: store.nodes, pages: store.pages, pageId: store.pageId })); } catch (e) { /* in memory only */ }
-    }, 400);
-}
-
-const pageNode = (id) => store.nodes.find((n) => n.id == id);
-const currentBlocks = () => store.pages[store.pageId];
-
-/* ---------------------------------------------------------- Components */
+const { SHORTCUTS } = require("./store.js");
 
 {
     const FONTS = {
@@ -114,14 +22,17 @@ const currentBlocks = () => store.pages[store.pageId];
     /* One block of a page: an editable, wrapped text with the look of its kind */
     class InkBlock extends UI.Textarea {
         static get props() {
-            return { kind: { type: String, default: "p", layout: true }, done: { type: Boolean } };
+            return {
+                kind: { type: String, default: "p", layout: true },
+                done: { type: Boolean },
+                boxWidth: { type: Number, default: 700, layout: true }
+            };
         }
 
         constructor(attributes) {
             super(attributes);
             this.scrollableY = false;   /* the wheel scrolls the page, not the block */
             this.coating = 0;
-            this.boxWidth = 700;
             this.style.flexShrink = 0;
             this.measure();
         }
@@ -134,15 +45,9 @@ const currentBlocks = () => store.pages[store.pageId];
         get lineHeight() { return Math.round(this.spec.size * (this.spec.mono ? 1.55 : 1.5)); }
         innerWidth() { return Math.max(40, this.boxWidth - this.spec.x - (this.kind == "code" ? 16 : 6)); }
 
-        setBoxWidth(w) {
-            this.boxWidth = w;
-            this.style.width = w;
-            this._layout = null;
-            this.measure();
-        }
-
         measure() {
             if (!this.boxWidth) return;
+            if (this.style.width != this.boxWidth) { this.style.width = this.boxWidth; this._layout = null; }
             const s = this.spec;
             this.style.height = this.lines().length * this.lineHeight + s.y * 2;
             InkBlock.onResize && InkBlock.onResize(this);
@@ -171,7 +76,7 @@ const currentBlocks = () => store.pages[store.pageId];
 
         /* {{{ Editing events */
 
-        action(name, extra) { this.emit("blockaction", Object.assign({ action: name }, extra || {})); }
+        action(name, extra) { this.emit("blockaction", Object.assign({ action: name, el: this }, extra || {})); }
 
         onText(text) {
             if (text == "/" && !this.value && this.kind != "title" && this.kind != "code") {
@@ -183,7 +88,7 @@ const currentBlocks = () => store.pages[store.pageId];
                 const kind = SHORTCUTS[this.value];
                 this.value = "";
                 this._caret = this._anchor = 0;
-                this.action("convert", { kind });
+                this.action("convert", { kind, clear: true });
                 return;
             }
             super.onText(text);
@@ -218,7 +123,7 @@ const currentBlocks = () => store.pages[store.pageId];
             if (this.kind == "todo" && e.layerX < 28) {
                 this._skip = true;
                 this.done = !this.done;
-                this.action("todo");
+                this.action("todo", { done: this.done });
                 return;
             }
             this._skip = false;
@@ -293,27 +198,24 @@ const currentBlocks = () => store.pages[store.pageId];
     /* The tree of pages: folders open and close, pages open, rows drag to reorder */
     const ROW = 32;
     class InkTree extends UI.Component {
+        /* rows: [{ id, kind, title, open, depth }]. Events: open and toggle ({ id }), move ({ id, targetId, down }) */
+        static get props() {
+            return { rows: { type: Array, default: [], layout: true }, selected: { type: String, default: "" } };
+        }
         constructor(attributes) {
             super(attributes);
             this.style.flexShrink = 0;
-            this.rows = [];
             this.drag = null;
+            this.measure();
         }
 
-        visible() {
-            const out = [];
-            const kids = (id) => store.nodes.filter((n) => n.parent == id);
-            store.nodes.filter((n) => n.parent == null).forEach((n) => {
-                out.push({ node: n, depth: 0 });
-                if (n.kind == "folder" && n.open) kids(n.id).forEach((c) => out.push({ node: c, depth: 1 }));
-            });
-            return out;
-        }
-
-        refresh() {
-            this.rows = this.visible();
+        measure() {
             this.style.height = this.rows.length * ROW + 8;
             this.requestPaint();
+        }
+        propChanged(name, value, old, initial) {
+            super.propChanged && super.propChanged(name, value, old, initial);
+            if (name == "selected") this.requestPaint();
         }
 
         rowAt(y) { return Math.floor((y - 4) / ROW); }
@@ -342,41 +244,25 @@ const currentBlocks = () => store.pages[store.pageId];
 
         moveRow(from, to) {
             if (from == to || !this.rows[from] || !this.rows[to]) return;
-            const node = this.rows[from].node, target = this.rows[to].node;
-            if (node === target) return;
-            const down = to > from;
-            let parent = null;
-            if (node.kind == "page") {
-                if (target.kind == "page") parent = target.parent;
-                else parent = down && target.open ? target.id : null;
-            }
-            const arr = store.nodes.slice();
-            arr.splice(arr.indexOf(node), 1);
-            let idx = arr.indexOf(target);
-            if (target.kind == "folder" && node.kind == "page" && parent == target.id) idx += 1;
-            else if (down) idx += 1;
-            arr.splice(idx, 0, node);
-            node.parent = parent;
-            store.nodes = arr;
-            this.refresh();
-            saveSoon();
+            const node = this.rows[from], target = this.rows[to];
+            if (node.id == target.id) return;
+            this.emit("move", { id: node.id, targetId: target.id, down: to > from });
         }
 
         onPress(e) {
             if (this._moved) { this._moved = false; return; }
             const r = this.rows[this.rowAt(e.layerY)];
             if (!r) return;
-            if (r.node.kind == "folder") { r.node.open = !r.node.open; this.refresh(); saveSoon(); }
-            else window.openPage(r.node.id);
+            this.emit(r.kind == "folder" ? "toggle" : "open", { id: r.id });
         }
 
         paint(ctx, w, h) {
             const t = UI.theme, d = this.drag;
             ctx.textBaseline = "middle";
             this.rows.forEach((r, i) => {
-                const n = r.node, dragging = d && d.active && d.row == i;
+                const n = r, dragging = d && d.active && d.row == i;
                 let y = 4 + i * ROW;
-                const sel = n.kind == "page" && n.id == store.pageId;
+                const sel = n.kind == "page" && n.id == this.selected;
                 const rowHover = this.hovered && !d ? 0 : 0;
                 if (sel) {
                     ctx.fillStyle = t.accent;
@@ -417,15 +303,18 @@ const currentBlocks = () => store.pages[store.pageId];
 
     /* The outline: the headings of the page, a click scrolls to them */
     class InkOutline extends UI.Component {
-        constructor(attributes) { super(attributes); this.items = []; this.style.flexShrink = 0; }
-        refresh() {
-            this.items = (currentBlocks() || []).filter((b) => /^h[123]$/.test(b.type) && b.text.trim());
+        /* items: [{ id, type, text }] the headings. Event: jump ({ id }) */
+        static get props() {
+            return { items: { type: Array, default: [], layout: true } };
+        }
+        constructor(attributes) { super(attributes); this.style.flexShrink = 0; this.measure(); }
+        measure() {
             this.style.height = Math.max(40, this.items.length * 28 + 8);
             this.requestPaint();
         }
         onPress(e) {
             const it = this.items[Math.floor((e.layerY - 4) / 28)];
-            if (it) window.scrollToBlock(it.id);
+            if (it) this.emit("jump", { id: it.id });
         }
         paint(ctx, w, h) {
             const t = UI.theme;
