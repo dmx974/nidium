@@ -39,7 +39,7 @@ const sun = (h) => Math.max(0, Math.sin(Math.PI * (h - 6) / 12));
 function solve(m, now) {
     const { nodes, lines } = m;
     const wind = 500 * (0.45 + 0.4 * Math.sin(now / 9) + 0.1 * Math.sin(now / 2.3)), solar = 400 * sun(m.hour);
-    const factor = profile(m.hour) * m.heat;
+    const factor = profile(m.hour) * m.heat * (m.scale === undefined ? 1 : m.scale);
     for (const n of nodes) { n.gen = 0; n.island = -1; if (n.t === "load") { n.demand = n.base * factor; n.served = 0; } }
     for (const l of lines) l.flow = 0;
     /* the islands */
@@ -102,8 +102,9 @@ function solve(m, now) {
 function protect(m, dt, log) {
     for (const l of m.lines) {
         if (!l.closed) continue;
+        if (l.grace > 0) { l.grace -= dt; continue; }
         if (l.u > 1.04) l.ot += dt * Math.min(3, (l.u - 1) * 7); else l.ot = Math.max(0, l.ot - dt);
-        if (l.ot > 1) { l.closed = false; l.tripped = true; l.ot = 0; m.trips++; m.freqDip += 0.12; log("LINE " + l.a.id + "-" + l.b.id + " TRIPPED  " + Math.round(Math.abs(l.flow)) + " MW / " + l.rating, 2); return true; }
+        if (l.ot > 1) { l.closed = false; l.tripped = true; l.ot = 0; m.trips++; l.seq = m.trips; m.freqDip += 0.12; log("LINE " + l.a.id + "-" + l.b.id + " TRIPPED  " + Math.round(Math.abs(l.flow)) + " MW / " + l.rating, 2); return true; }
     }
     return false;
 }

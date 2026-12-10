@@ -1,0 +1,13 @@
+<application>
+    <meta>
+        <title>SENTINEL // Security Operations Center</title>
+        <viewport>1600x900</viewport>
+        <identifier>com.nidium.showcase.cyberops</identifier>
+    </meta>
+    <assets>
+        <script src="hud.js"></script>
+        <script src="land.js"></script>
+        <script src="soc.js"></script>
+    </assets>
+    <layout></layout>
+</application>

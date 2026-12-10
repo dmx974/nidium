@@ -8,9 +8,10 @@
 const { C, pad, clamp, hash, panel, text, loader, ring, frame, drawBg, makeStreams } = window.HUD;
 const G = window.GridModel;
 const DAY = 120;                        // seconds of a simulated day
-const m = G.create();
+const m = G.create(); m.scale = 1;
 const st = { auto: true, heatForce: false, fps: 0, freq: 50, freqHist: new Array(180).fill(50), actual: new Array(96).fill(null), hits: [], buttons: [], restoreT: 0, lastIdx: -1, sel: null, day: 1, load: [] };
 const P = {};
+const nowSec = () => Date.now() / 1000;
 const KINDS = { nuclear: ["N", C.cyan], gas: ["G", C.amber], hydro: ["H", "#5aa9ff"], wind: ["W", C.green], solar: ["S", "#ffe066"] };
 const CAP = { nuclear: 1200, gas: 900, hydro: 600, wind: 500, solar: 400 };
 const peak = () => m.nodes.filter((n) => n.t === "load").reduce((a, n) => a + n.base, 0);
@@ -37,6 +38,7 @@ function build() {
     P.heat = panel(root, W - mg - rw, top + 280, rw, 300, "DEMAND HEAT MAP", "MW / KM2");
     P.health = panel(root, W - mg - rw, top + 590, rw, bottom - top - 590, "SYSTEM HEALTH", "");
 }
+const fxs = [];
 
 const state = () => m.totals.shed > 1 ? ["EMERGENCY", C.red] : (m.lines.some((l) => !l.closed) || m.lines.some((l) => l.u > 0.9)) ? ["ALERT", C.amber] : ["NORMAL", C.green];
 const hh = (h) => pad(Math.floor(h) % 24, 2) + ":" + pad((h % 1) * 60, 2);
@@ -110,6 +112,23 @@ function drawNet(p, now) {
             ctx.fillStyle = col; const bh = 14 * clamp(n.served / Math.max(1, n.base * 1.3), 0, 1); ctx.fillRect(x - 3, y + 7 - bh, 6, bh);
             text(ctx, n.name, x, y + 28, 10, dark ? C.red : C.text, "center");
             text(ctx, dark ? "NO POWER" : Math.round(n.served) + " MW", x, y + 41, 10, col, "center");
+        }
+    }
+    /* effects : the line is energized by a wave, a trip bursts, a city that gets its power back flashes */
+    for (let i = fxs.length - 1; i >= 0; i--) {
+        const f = fxs[i], a = now - f.t;
+        if (a > 2.2) { fxs.splice(i, 1); continue; }
+        if (f.k === "wave") {
+            const A = f.l.a, B = f.l.b, ax = gx(A), ay = gy(A), bx = gx(B), by = gy(B), k = a / 1.1;
+            if (k < 1) for (let q = 0; q < 10; q++) { const u = clamp(k - q * 0.025, 0, 1); ctx.fillStyle = C.hi; ctx.globalAlpha = 1 - q / 10; ctx.fillRect(ax + (bx - ax) * u - 4, ay + (by - ay) * u - 4, 8 - q * 0.6, 8 - q * 0.6); }
+            ctx.globalAlpha = 1;
+            if (k > 0.9) { const g = (k - 0.9) / 1.1; ctx.strokeStyle = C.green; ctx.globalAlpha = 1 - g; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(bx, by, 10 + g * 50, 0, 6.2832); ctx.stroke(); ctx.globalAlpha = 1; }
+        } else if (f.k === "burst") {
+            const mx = (gx(f.l.a) + gx(f.l.b)) / 2, my = (gy(f.l.a) + gy(f.l.b)) / 2, g = a / 1.2;
+            if (g < 1) { ctx.strokeStyle = C.red; ctx.globalAlpha = 1 - g; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(mx, my, 6 + g * 70, 0, 6.2832); ctx.stroke(); ctx.beginPath(); ctx.arc(mx, my, 6 + g * 40, 0, 6.2832); ctx.stroke(); ctx.globalAlpha = 1; }
+        } else {
+            const x = gx(f.n), y = gy(f.n), g = a / 1.6;
+            if (g < 1) { ctx.strokeStyle = C.green; ctx.globalAlpha = 1 - g; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, 14 + g * 60, 0, 6.2832); ctx.stroke(); ctx.globalAlpha = 1; text(ctx, "POWER RESTORED", x, y - 30 - g * 14, 10, C.green, "center"); }
         }
     }
     /* the buttons */
@@ -241,7 +260,7 @@ window.addEventListener("ready", () => {
         const [x, y] = pos(e), p = P.net, lx = x - p.x, ly = y - p.y;
         for (const b of st.buttons) if (lx >= b.x && lx <= b.x + b.w && ly >= b.y && ly <= b.y + b.h) { b.fn(); return; }
         for (const h of st.hits) if (Math.hypot(lx - h.x, ly - h.y) < h.r) {
-            if (h.line) { h.line.closed = !h.line.closed; h.line.tripped = false; h.line.ot = 0; log("BREAKER " + h.line.a.id + "-" + h.line.b.id + (h.line.closed ? " CLOSED" : " OPENED") + " BY OPERATOR", 1); }
+            if (h.line) { h.line.closed = !h.line.closed; if (h.line.closed) fxs.push({ k: "wave", l: h.line, t: nowSec() }); h.line.tripped = false; h.line.ot = 0; log("BREAKER " + h.line.a.id + "-" + h.line.b.id + (h.line.closed ? " CLOSED" : " OPENED") + " BY OPERATOR", 1); }
             else { h.gen.tripped = !h.gen.tripped; log(h.gen.name + (h.gen.tripped ? " TRIPPED BY OPERATOR" : " RESTARTED"), 1); }
             return;
         }
@@ -257,14 +276,26 @@ window.addEventListener("ready", () => {
         m.hour += dt * 24 / DAY;
         if (m.hour >= 24) { m.hour -= 24; st.day++; reset(); log("NEW DAY", 0); }
         const h = m.hour;
-        m.heat = st.heatForce ? 1.22 : st.auto ? 1 + 0.22 * Math.exp(-Math.pow((h - 18.4) / 1.5, 2)) : 1;
+        m.heat = st.heatForce ? 1.3 : st.auto ? 1 + 0.3 * Math.exp(-Math.pow((h - 18.4) / 1.5, 2)) : 1;
         if (st.auto && prev < 20.4 && h >= 20.4) { st.restoreT = 0.01; log("RESTORATION ORDERED", 0); }
         G.solve(m, now);
         let n = 0; while (G.protect(m, dt, log) && n++ < 6) G.solve(m, now);
+        const openN = m.lines.filter((q) => !q.closed).length;
+        if (st.restoreT > 0) {
+            if (!st.openAtStart) st.openAtStart = Math.max(1, openN);
+            m.scale = 0.5 + 0.5 * (1 - openN / st.openAtStart);
+        } else { st.openAtStart = 0; m.scale += (1 - m.scale) * Math.min(1, dt * 0.8); }
         if (st.restoreT > 0) {
             st.restoreT += dt;
-            if (st.restoreT > 0.9) { st.restoreT = 0.01; const l = m.lines.find((q) => !q.closed); const g = m.nodes.find((q) => q.t === "gen" && q.tripped); if (l) { l.closed = true; l.tripped = false; l.ot = 0; log("BREAKER " + l.a.id + "-" + l.b.id + " CLOSED", 0); } else if (g) { g.tripped = false; log(g.name + " RESTARTED", 0); } else { st.restoreT = 0; log("GRID RESTORED", 0); } }
+            if (st.restoreT > 0.9) { st.restoreT = 0.01; let l = null, best = 1e9;
+            for (const q of m.lines) if (!q.closed) {   // the operators close the line that keeps every other one the least loaded
+                q.closed = true; G.solve(m, now); const mu = m.lines.reduce((x, y) => Math.max(x, y.u), 0); q.closed = false;
+                if (mu < best) { best = mu; l = q; }
+            }
+            G.solve(m, now); const g = m.nodes.find((q) => q.t === "gen" && q.tripped); if (l) { l.closed = true; l.tripped = false; l.ot = 0; l.grace = 2.5; fxs.push({ k: "wave", l, t: now }); log("BREAKER " + l.a.id + "-" + l.b.id + " CLOSED", 0); } else if (g) { g.tripped = false; log(g.name + " RESTARTED", 0); } else { st.restoreT = 0; log("GRID RESTORED", 0); } }
         }
+        for (const l of m.lines) { if (!l.closed && l.tripped && !l.fxDone) { l.fxDone = true; fxs.push({ k: "burst", l, t: now }); } if (l.closed) l.fxDone = false; }
+        for (const n of m.nodes) if (n.t === "load") { const dark = n.f < 0.05; if (n.wasDark && !dark) fxs.push({ k: "lit", n, t: now }); n.wasDark = dark; }
         m.freqDip *= Math.exp(-dt / 3);
         const shedF = m.totals.demand > 0 ? m.totals.shed / m.totals.demand : 0;
         const target = 50 - 2.4 * shedF - m.freqDip + 0.03 * Math.sin(now * 3.1) + 0.02 * Math.sin(now * 7.7);

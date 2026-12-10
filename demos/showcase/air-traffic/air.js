@@ -102,11 +102,12 @@ function detect(now) {
             if (dmin < SEP_KM && dalt < SEP_ALT) found.set(a.id + "-" + b.id, { a, b, tc, dmin });
         }
     }
-    for (const [k, c] of found) { const o = conflicts.get(k); c.since = o ? o.since : now; conflicts.set(k, c); if (!o) c.fresh = now; }
+    for (const [k, c] of found) { const o = conflicts.get(k); c.since = o ? o.since : now; conflicts.set(k, c); if (!o) { c.fresh = now; if (P.radar.s) flyMsg(radarPt((c.a.x + c.b.x) / 2, (c.a.y + c.b.y) / 2), alertPt(), "CONFLICT " + c.a.call + " / " + c.b.call, C.red); } }
     for (const k of [...conflicts.keys()]) if (!found.has(k)) conflicts.delete(k);
     /* the controller gives the higher one a new level after a moment */
     for (const c of conflicts.values()) if (now - c.since > 6) {
         const up = c.a.alt >= c.b.alt ? c.a : c.b;
+        if (P.radar.s) flyMsg(alertPt(), radarPt(up.x, up.y), "CLIMB " + up.call, C.green);
         up.tAlt = up.alt > 14500 ? up.alt - 610 : up.alt + 610; history.unshift({ t: now, s: c.a.call + " / " + c.b.call + "  " + up.call + " CLIMB FL" + pad((up.tAlt) / 30.48 / 1, 3).slice(0, 3) }); history.length = Math.min(history.length, 6);
         conflicts.delete(c.a.id + "-" + c.b.id);
     }
@@ -129,6 +130,35 @@ function build() {
     P.radar = panel(root, cx, top, cw, bottom - top, "RADAR  120 KM", "SSR MODE S");
     P.strips = panel(root, W - m - rw, top, rw, 480, "FLIGHT STRIPS", "DRAG TO REORDER");
     P.stats = panel(root, W - m - rw, top + 490, rw, bottom - top - 490, "TRAFFIC", "LIVE");
+    P.fx = panel(root, 0, 0, W, H);
+    P.fx.canvas.pointerEvents = false;
+}
+
+/* ---- messages flying across the room : a conflict goes from the radar to the alert panel, the clearance back */
+const fly = [];
+function flyMsg(from, to, label, col, dur) { fly.push({ from, to, label, col, t0: Date.now() / 1000, dur: dur || 0.9 }); }
+const radarPt = (x, y) => [P.radar.x + P.radar.cx + x * P.radar.s, P.radar.y + P.radar.cy - y * P.radar.s];
+const alertPt = () => [P.alerts.x + P.alerts.w / 2, P.alerts.y + 70];
+function drawFx(p, now) {
+    const ctx = p.ctx;
+    if (!fly.length && !p.dirty) return;
+    ctx.clearRect(0, 0, p.w, p.h); p.dirty = fly.length > 0;
+    for (let i = fly.length - 1; i >= 0; i--) {
+        const f = fly[i], k = (now - f.t0) / f.dur;
+        if (k > 1.5) { fly.splice(i, 1); continue; }
+        const mx = (f.from[0] + f.to[0]) / 2, my = Math.min(f.from[1], f.to[1]) - 110;
+        const at = (u) => { const a = 1 - u; return [a * a * f.from[0] + 2 * a * u * mx + u * u * f.to[0], a * a * f.from[1] + 2 * a * u * my + u * u * f.to[1]]; };
+        if (k <= 1) {
+            const e = k * k * (3 - 2 * k);
+            for (let q = 0; q < 18; q++) { const u = clamp(e - q * 0.012, 0, 1), pt = at(u); ctx.fillStyle = f.col; ctx.globalAlpha = (1 - q / 18) * 0.8; ctx.fillRect(pt[0] - 2.5, pt[1] - 2.5, 5 - q * 0.18, 5 - q * 0.18); }
+            ctx.globalAlpha = 1;
+            const h = at(e); ctx.strokeStyle = f.col; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(h[0], h[1], 9, 0, 6.2832); ctx.stroke();
+            text(ctx, f.label, h[0] + 14, h[1] - 12, 11, f.col);
+        } else {
+            const pt = at(1), a = k - 1;
+            ctx.strokeStyle = f.col; ctx.globalAlpha = 1 - a / 0.5; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(pt[0], pt[1], 8 + a * 80, 0, 6.2832); ctx.stroke(); ctx.globalAlpha = 1;
+        }
+    }
 }
 
 function drawTop(p) {
@@ -359,7 +389,7 @@ window.addEventListener("ready", () => {
         if (nowMs - detT > 250) { detT = nowMs; detect(now); }
         if (nowMs - barT > 500) { barT = nowMs; state.bars.shift(); const mv = movements - evBase; evBase = movements; state.bars.push(clamp(0.2 + mv * 0.25 + 0.12 * Math.abs(Math.sin(now * 0.7)), 0, 1)); }
         drawBg(P.bg, state.streams); drawTop(P.top); drawWeather(P.wx, now); drawTerminal(P.term, now); drawAlerts(P.alerts, now);
-        drawRadar(P.radar, now); drawStrips(P.strips, now); drawStats(P.stats, now);
+        drawRadar(P.radar, now); drawStrips(P.strips, now); drawStats(P.stats, now); drawFx(P.fx, now);
     };
     requestAnimationFrame(loop);
 });
