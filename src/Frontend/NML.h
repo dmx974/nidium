@@ -13,6 +13,7 @@
 #include "Frontend/Assets.h"
 #include "Binding/JSStream.h"
 #include "Binding/NidiumJS.h"
+#include <string>
 #include <vector>
 #include <utility>
 
@@ -123,7 +124,13 @@ public:
         str must be null-terminated.
         str is going to be modified
     */
-    static JSObject *BuildLST(JSContext *cx, char *str);
+    /*
+        Null when |str| isn't valid NML : |errorLine| and |error| (if given)
+        get where and why
+    */
+    static JSObject *BuildLST(JSContext *cx, char *str,
+                              int *errorLine = nullptr,
+                              std::string *error = nullptr);
 
 private:
     static JSObject *BuildLSTFromNode(JSContext *cx,

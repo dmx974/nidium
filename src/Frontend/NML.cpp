@@ -208,7 +208,7 @@ bool NML::loadData(char *data, size_t len, rapidxml::xml_document<> &doc)
     return true;
 }
 
-JSObject *NML::BuildLST(JSContext *cx, char *str)
+JSObject *NML::BuildLST(JSContext *cx, char *str, int *errorLine, std::string *error)
 {
     using namespace rapidxml;
     char *originalStr = strdup(str);
@@ -221,7 +221,14 @@ JSObject *NML::BuildLST(JSContext *cx, char *str)
         doc.parse<0>(str);
     } catch (rapidxml::parse_error &err) {
         int line = findLine(str, originalStr, err.where<char>());
-        printf("NML parse error at line %d %s\n", line, err.what());
+        if (errorLine) {
+            *errorLine = line;
+        }
+        if (error) {
+            *error = err.what();
+        } else {
+            printf("NML parse error at line %d %s\n", line, err.what());
+        }
         return NULL;
     }
 

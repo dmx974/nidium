@@ -259,6 +259,15 @@ Tests.register("NML script with attributes", function() {
     Assert.equal(children[2].type, "span", "what follows it");
 });
 
+// An NML that can't be parsed : null, and the line and message of the error
+Tests.register("NML parse error line", function() {
+    var error = {};
+    Assert.strictEqual(NML.parse("<section>\n<span>a</span>\n<span>b</section>", error), null, "null");
+    Assert.equal(error.line, 3, "line");
+    Assert.ok(error.message.length > 0, "message");
+    Assert.strictEqual(NML.parse("<section>"), null, "without the error object");
+});
+
 })();
 
 Tests.registerAsync("Layout insertBefore puts the child at its place in the flow", function(next) {
