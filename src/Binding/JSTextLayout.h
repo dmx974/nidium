@@ -47,6 +47,7 @@ protected:
     void JS_clearExclusions();
     double JS_layout();
     NIDIUM_DECL_JSCALL(draw);
+    NIDIUM_DECL_JSCALL(shapeRun);
     JSObject *JS_hitTest(JSContext *cx, double x, double y);
     JSObject *JS_caretRect(JSContext *cx, double pos, std::optional<bool> upstream);
     JSObject *JS_selectionRects(JSContext *cx, double start, double end);

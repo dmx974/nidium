@@ -9,12 +9,14 @@
 #include <string.h>
 
 #include <algorithm>
+#include <chrono>
 #include <string>
 #include <vector>
 
 #include "Binding/JSArgs.h"
 #include "Binding/JSCanvas2DContext.h"
 #include "Binding/JSPath2D.h"
+#include "Graphics/TextShaper.h"
 #include "Binding/JSUtils.h"
 #include "Graphics/SkiaContext.h"
 
@@ -24,6 +26,7 @@
 
 using Nidium::Graphics::SkiaContext;
 using Nidium::Graphics::TextLayout;
+using Nidium::Graphics::TextShaper;
 
 namespace Nidium {
 namespace Binding {
@@ -978,6 +981,208 @@ JSObject *JSTextLayout::JS_caretRect(JSContext *cx, double pos,
     return NewRect(cx, rect);
 }
 
+/*
+    __shape(text, style) : what HarfBuzz gives for |text| in the font of
+    |style|, next to what the layout uses today (one glyph per code point).
+    The layout doesn't shape yet : this measures and tests Graphics::TextShaper.
+
+    |style| has the properties of a run (font, size, weight, italic), and
+    features ("liga 0, tnum"), script ("Arab"), language ("tr"), rtl, words
+    (each word shaped alone, as a cache of words would) and repeat (the
+    shaping is done that many times : |time| is the first one, |best| the
+    fastest).
+
+    Returns { glyphs, width, time, best, plain: { glyphs, width, time } } in
+    pixels and milliseconds, and for a text of 4096 characters at most the
+    arrays ids, clusters, advances, offsets ([dx, dy] of each glyph) and unsafe.
+*/
+bool JSTextLayout::JS_shapeRun(JSContext *cx, JS::CallArgs &args)
+{
+    std::u16string text;
+    TextLayout::CharStyle style;
+    std::string features, script, language;
+    bool rtl = false, words = false, given = false;
+    float repeat = 1;
+
+    if (!ToU16(cx, args[0], text)) {
+        return false;
+    }
+
+    if (args.length() > 1 && args[1].isObject()) {
+        JS::RootedObject obj(cx, &args[1].toObject());
+        JS::RootedValue value(cx);
+        uint32_t fields = 0;
+
+        if (!ParseCharStyle(cx, obj, style, &fields)
+            || !GetString(cx, obj, "features", features, &given)
+            || !GetString(cx, obj, "script", script, &given)
+            || !GetString(cx, obj, "language", language, &given)
+            || !GetNumber(cx, obj, "repeat", &repeat, &given)) {
+            return false;
+        }
+
+        if (!JS_GetProperty(cx, obj, "rtl", &value)) return false;
+        rtl = JS::ToBoolean(value);
+        if (!JS_GetProperty(cx, obj, "words", &value)) return false;
+        words = JS::ToBoolean(value);
+    }
+
+    /* The font the layout would use for this style */
+    SkFont font(TextLayout::ResolveTypeface(style.family, style.weight, style.italic), style.size);
+
+    font.setSubpixel(true);
+    font.setLinearMetrics(true);
+
+    TextShaper::Options options;
+
+    options.rtl      = rtl;
+    options.features = features.empty() ? nullptr : features.c_str();
+    options.script   = script.empty() ? nullptr : script.c_str();
+    options.language = language.empty() ? nullptr : language.c_str();
+
+    auto now = [] { return std::chrono::steady_clock::now(); };
+    auto ms  = [](std::chrono::steady_clock::time_point from, std::chrono::steady_clock::time_point to) {
+        return std::chrono::duration<double, std::milli>(to - from).count();
+    };
+
+    std::vector<TextShaper::Glyph> glyphs;
+    double first = 0, best = 0;
+    int passes   = std::min(std::max(static_cast<int>(repeat), 1), 1000);
+    bool shaped  = true;
+
+    for (int pass = 0; pass < passes && shaped; pass++) {
+        glyphs.clear();
+
+        auto t0 = now();
+
+        if (words) {
+            /* A word and the spaces that follow it, alone : no context */
+            size_t start = 0;
+
+            while (start < text.size() && shaped) {
+                size_t end = start;
+
+                while (end < text.size() && text[end] != ' ') end++;
+                while (end < text.size() && text[end] == ' ') end++;
+
+                size_t before = glyphs.size();
+
+                shaped = TextShaper::Shape(font, text.data() + start, end - start, 0,
+                                           end - start, glyphs, options);
+
+                for (size_t i = before; i < glyphs.size(); i++) {
+                    glyphs[i].cluster += static_cast<uint32_t>(start);
+                }
+
+                start = end;
+            }
+        } else {
+            shaped = TextShaper::Shape(font, text.data(), text.size(), 0, text.size(),
+                                       glyphs, options);
+        }
+
+        double elapsed = ms(t0, now());
+
+        if (pass == 0) {
+            first = best = elapsed;
+        } else {
+            best = std::min(best, elapsed);
+        }
+    }
+
+    if (!shaped) {
+        JS_ReportErrorUTF8(cx, "__shape() : the font can't be shaped");
+        return false;
+    }
+
+    /* What the layout does today */
+    auto p0 = now();
+    std::vector<SkGlyphID> plain(text.size());
+    size_t plainCount = font.textToGlyphs(text.data(), text.size() * sizeof(char16_t),
+                                          SkTextEncoding::kUTF16, plain);
+
+    plain.resize(std::min(plainCount, plain.size()));
+
+    std::vector<SkScalar> plainWidths(plain.size());
+
+    font.getWidths(plain, plainWidths);
+
+    double plainTime  = ms(p0, now());
+    double plainWidth = 0, width = 0;
+
+    for (SkScalar w : plainWidths) {
+        plainWidth += w;
+    }
+    for (const TextShaper::Glyph &glyph : glyphs) {
+        width += glyph.advance;
+    }
+
+    JS::RootedObject obj(cx, JS_NewPlainObject(cx));
+    JS::RootedObject plainObj(cx, JS_NewPlainObject(cx));
+
+    if (!obj || !plainObj) {
+        return false;
+    }
+
+    {
+        JSObjectBuilder builder(cx, plainObj);
+
+        builder.set("glyphs", static_cast<double>(plain.size()));
+        builder.set("width", plainWidth);
+        builder.set("time", plainTime);
+    }
+
+    JSObjectBuilder builder(cx, obj);
+
+    builder.set("glyphs", static_cast<double>(glyphs.size()));
+    builder.set("width", width);
+    builder.set("time", first);
+    builder.set("best", best);
+    builder.set("plain", plainObj);
+
+    if (text.size() <= 4096) {
+        uint32_t count = static_cast<uint32_t>(glyphs.size());
+        JS::RootedObject ids(cx, JS::NewArrayObject(cx, count));
+        JS::RootedObject clusters(cx, JS::NewArrayObject(cx, count));
+        JS::RootedObject advances(cx, JS::NewArrayObject(cx, count));
+        JS::RootedObject offsets(cx, JS::NewArrayObject(cx, count));
+        JS::RootedObject unsafe(cx, JS::NewArrayObject(cx, count));
+        JS::RootedObject offset(cx);
+
+        if (!ids || !clusters || !advances || !offsets || !unsafe) {
+            return false;
+        }
+
+        for (uint32_t i = 0; i < count; i++) {
+            const TextShaper::Glyph &glyph = glyphs[i];
+
+            offset = JS::NewArrayObject(cx, 2);
+
+            if (!offset || !JS_DefineElement(cx, offset, 0, static_cast<double>(glyph.dx), JSPROP_ENUMERATE)
+                || !JS_DefineElement(cx, offset, 1, static_cast<double>(glyph.dy), JSPROP_ENUMERATE)
+                || !JS_DefineElement(cx, ids, i, static_cast<uint32_t>(glyph.id), JSPROP_ENUMERATE)
+                || !JS_DefineElement(cx, clusters, i, glyph.cluster, JSPROP_ENUMERATE)
+                || !JS_DefineElement(cx, advances, i, static_cast<double>(glyph.advance), JSPROP_ENUMERATE)
+                || !JS_DefineElement(cx, offsets, i, offset, JSPROP_ENUMERATE)
+                || !JS_DefineElement(cx, unsafe, i,
+                                     glyph.unsafeToBreak ? JS::TrueHandleValue : JS::FalseHandleValue,
+                                     JSPROP_ENUMERATE)) {
+                return false;
+            }
+        }
+
+        builder.set("ids", ids);
+        builder.set("clusters", clusters);
+        builder.set("advances", advances);
+        builder.set("offsets", offsets);
+        builder.set("unsafe", unsafe);
+    }
+
+    args.rval().setObject(*obj);
+
+    return true;
+}
+
 /* The glyphs as a Path2D, in the coordinates of the layout. Without arguments : all the text */
 JSObject *JSTextLayout::JS_outline(JSContext *cx, std::optional<double> start, std::optional<double> end)
 {
@@ -1308,6 +1513,7 @@ JSFunctionSpec *JSTextLayout::ListMethods()
         CLASSMAPPER_FN_TYPED(JSTextLayout, caretRect),
         CLASSMAPPER_FN_TYPED(JSTextLayout, selectionRects),
         CLASSMAPPER_FN_TYPED(JSTextLayout, outline),
+        CLASSMAPPER_FN_ALIAS(JSTextLayout, __shape, 1, shapeRun),
         CLASSMAPPER_FN(JSTextLayout, moveCaret, 2),
         CLASSMAPPER_FN_TYPED(JSTextLayout, wordAt),
         CLASSMAPPER_FN_TYPED(JSTextLayout, lineAt),

@@ -406,6 +406,17 @@ nidium_dependency(yoga VERSION 3.2.2
     INCLUDES .
     LIBRARIES out/${lib_prefix}yogacore${lib_suffix})
 
+# cmake/harfbuzz : the shaper alone, from its amalgamation (text shaping, Graphics/TextShaper.cpp)
+nidium_dependency(harfbuzz VERSION 15.2.0
+    URL https://github.com/harfbuzz/harfbuzz/releases/download/15.2.0/harfbuzz-15.2.0.tar.xz
+    SHA256 e2ec49090744383cdbe7df808c1cedaafba06a97be8dc4211fe546ba585f12cb
+    BUILD_DIR out
+    BUILD "${cmake_configure} -DHARFBUZZ_SRC='${NIDIUM_DEPS_DIR}/harfbuzz' '${CMAKE_SOURCE_DIR}/cmake/harfbuzz'"
+          "${cmake_build}"
+    WATCH ${CMAKE_SOURCE_DIR}/cmake/harfbuzz
+    INCLUDES src
+    LIBRARIES out/${lib_prefix}harfbuzz${lib_suffix})
+
 cmake_options(libzip_options OFF
     BUILD_SHARED_LIBS BUILD_TOOLS BUILD_REGRESS BUILD_OSSFUZZ BUILD_EXAMPLES BUILD_DOC
     ENABLE_BZIP2 ENABLE_LZMA ENABLE_ZSTD

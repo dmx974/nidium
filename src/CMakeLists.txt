@@ -257,6 +257,7 @@ add_library(nidiumfrontend STATIC EXCLUDE_FROM_ALL
     Graphics/SkiaContext.cpp
     Graphics/SurfaceCache.cpp
     Graphics/TextLayout.cpp
+    Graphics/TextShaper.cpp
 
     IO/SystemStream.cpp)
 set_source_files_properties(Binding/JSWindow.cpp PROPERTIES
@@ -272,7 +273,7 @@ elseif(NOT NIDIUM_METAL)
 endif()
 target_link_libraries(nidiumfrontend PUBLIC
     nidiumcore-frontend
-    dep::skia dep::yoga dep::angle dep::SDL3 dep::libzip dep::rapidxml)
+    dep::skia dep::yoga dep::angle dep::SDL3 dep::libzip dep::rapidxml dep::harfbuzz)
 
 if(NIDIUM_WEBGL)
     target_sources(nidiumfrontend PRIVATE Binding/JSWebGL.cpp Binding/JSWebGL2.cpp)

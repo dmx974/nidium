@@ -1090,6 +1090,106 @@ Tests.register("TextLayout outline of the lines", function() {
 
 // }}}
 
+// {{{ The shaper (HarfBuzz). The layout doesn't use it yet : __shape() gives what it returns
+
+Tests.register("TextShaper without features gives the glyphs of the font, one per character", function() {
+    var layout = new TextLayout({});
+    var text = "The quick brown fox, AVATAR Tomorrow: 0123456789";
+    var r = layout.__shape(text, {font: "sans-serif", size: 20, features: "kern 0, liga 0, clig 0, calt 0"});
+
+    Assert.equal(r.glyphs, text.length);
+    Assert.equal(r.plain.glyphs, text.length);
+    near(r.width, r.plain.width, 0.01, "The advances of HarfBuzz are the ones of Skia");
+    Assert.equal(r.clusters.join(","), Array.from(text, function(c, i) { return i; }).join(","), "A cluster per character");
+    Assert(r.ids.every(function(id) { return id > 0; }), "No missing glyph");
+    Assert.equal(r.advances.length, text.length);
+    Assert.equal(r.offsets.length, text.length);
+    Assert.equal(r.unsafe.length, text.length);
+
+    // The size scales the advances, nothing else
+    var big = layout.__shape(text, {font: "sans-serif", size: 40, features: "kern 0, liga 0, clig 0, calt 0"});
+    near(big.width, r.width * 2, 0.02, "Twice the size");
+    Assert.equal(big.ids.join(","), r.ids.join(","));
+
+    Assert.equal(layout.__shape("", {font: "sans-serif", size: 20}).glyphs, 0);
+});
+
+Tests.register("TextShaper kerns", function() {
+    var layout = new TextLayout({});
+    var text = "AVAVAV To Wa Ty LT";
+    var kerned = layout.__shape(text, {font: "sans-serif", size: 40});
+    var plain = layout.__shape(text, {font: "sans-serif", size: 40, features: "kern 0"});
+
+    Assert.equal(kerned.glyphs, text.length);
+    near(plain.width, plain.plain.width, 0.01, "Without kerning : the plain advances");
+    Assert(kerned.width < plain.width - 2, "Kerned pairs are closer : " + kerned.width + " and " + plain.width);
+
+    // Shaping word by word gives the same glyphs here (what a cache of words would do)
+    var words = layout.__shape(text, {font: "sans-serif", size: 40, words: true});
+    Assert.equal(words.ids.join(","), kerned.ids.join(","));
+    Assert.equal(words.clusters.join(","), kerned.clusters.join(","));
+});
+
+Tests.register("TextShaper clusters : a letter and its accent", function() {
+    var layout = new TextLayout({});
+    // e + combining acute accent, twice, around an x
+    var r = layout.__shape("e\u0301xe\u0301", {font: "sans-serif", size: 30});
+    var e = layout.__shape("e", {font: "sans-serif", size: 30});
+    var x = layout.__shape("x", {font: "sans-serif", size: 30});
+
+    // Composed in one glyph, or a mark placed on its base : one cluster either way
+    Assert(r.glyphs >= 3 && r.glyphs <= 5, "3 to 5 glyphs : " + r.glyphs);
+    var clusters = r.clusters.filter(function(c, i) { return i == 0 || c != r.clusters[i - 1]; });
+    Assert.equal(clusters.join(","), "0,2,3", "Three clusters, at the letters : " + r.clusters);
+    near(r.width, e.width * 2 + x.width, 0.5, "The accents take no room");
+    Assert(r.width < r.plain.width || r.glyphs < r.plain.glyphs || r.offsets.some(function(o) { return o[0] != 0 || o[1] != 0; })
+        || r.plain.width == r.width, "Shaped");
+});
+
+Tests.register("TextShaper right to left : Arabic letters are joined, in visual order", function() {
+    var layout = new TextLayout({});
+    var word = "\u0633\u0644\u0627\u0645";
+    var r = layout.__shape(word, {font: "sans-serif", size: 30, rtl: true, script: "Arab"});
+
+    if (r.ids.some(function(id) { return id == 0; })) {
+        // The font of the system has no Arabic : nothing to check (no font fallback in the shaper yet)
+        return;
+    }
+
+    Assert(r.glyphs >= 2 && r.glyphs <= 4, "4 letters, the last two can be one ligature : " + r.glyphs);
+    for (var i = 1; i < r.clusters.length; i++) {
+        Assert(r.clusters[i] < r.clusters[i - 1], "Visual order : the last letter first, " + r.clusters);
+    }
+
+    // The first letter alone has its isolated form, another glyph than the one that joins the next letter
+    var alone = layout.__shape(word[0], {font: "sans-serif", size: 30, rtl: true, script: "Arab"});
+    Assert.equal(alone.glyphs, 1);
+    Assert.notEqual(r.ids[r.ids.length - 1], alone.ids[0], "Initial form in the word");
+    Assert(r.width > 10 && r.width < r.plain.width * 1.5, "A width : " + r.width);
+});
+
+Tests.register("TextShaper features, and a font without tables for them", function() {
+    var layout = new TextLayout({});
+    var digits = "1111 8888";
+    var normal = layout.__shape(digits, {font: "sans-serif", size: 30});
+    var tabular = layout.__shape(digits, {font: "sans-serif", size: 30, features: "tnum"});
+
+    // Tabular figures : every digit has the same advance
+    near(tabular.advances[0], tabular.advances[5], 0.01, "1 and 8 have the same advance with tnum");
+    Assert(tabular.width >= normal.width - 0.01, "Not narrower");
+
+    // An invalid feature is ignored
+    var bad = layout.__shape(digits, {font: "sans-serif", size: 30, features: "?!, ,tnum"});
+    near(bad.width, tabular.width, 0.01);
+
+    // A font of the application (one file, loaded by the document) is shaped from its tables too
+    var roboto = layout.__shape("Tomorrow AV", {font: "Roboto Regular", size: 30});
+    Assert.equal(roboto.glyphs, 11);
+    Assert(roboto.width > 50 && roboto.width <= roboto.plain.width + 0.01, "Kerned or not : " + roboto.width);
+});
+
+// }}}
+
 // {{{ <ui-rich-text> (src/Embed/framework/ui/rich-text.js), driven by window.simulateMouse() and simulateKey()
 
 const Elements = require("Elements");
