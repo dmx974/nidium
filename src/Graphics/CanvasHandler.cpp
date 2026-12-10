@@ -240,12 +240,13 @@ void CanvasHandler::setPropHeight(float height)
     clipped to the old size (the context only grows at the layout, keeping
     what was drawn), so a canvas resized then drawn once stays cut. The
     layout can still give another size (flex, min/max): it resizes the
-    context again, as before. Neither the root canvas (the window) nor WebGL.
+    context again, as before. Not the root canvas (the window).
+    WebGL too : its framebuffer is replaced by a new size (cleared, as on the
+    web), what was drawn before the layout was lost.
 */
 void CanvasHandler::resizeContextNow()
 {
-    if (!m_Context || m_Context->m_Mode != CanvasContext::CONTEXT_2D
-        || this == m_NidiumContext->getRootHandler()) {
+    if (!m_Context || this == m_NidiumContext->getRootHandler()) {
         return;
     }
 

@@ -866,6 +866,15 @@ Tests.register("WebGL texImage2D of a 2D canvas : on the GPU when premultiplied,
     assertColor(readPixel(gl, 12, 10), red, "GPU, texSubImage2D : the top at 8, 8");
     assertColor(readPixel(gl, 12, 20), blue, "GPU, texSubImage2D : the bottom");
 
+    // Translucent : premultiplied on the GPU, as the pixels read by the CPU are not
+    ctx.clearRect(0, 0, 16, 16);
+    ctx.fillStyle = "rgba(255, 0, 0, 0.5)";
+    ctx.fillRect(0, 0, 16, 16);
+    upload(true, false);
+    assertColor(readPixel(gl, 4, 4), [128, 0, 0, 128], "GPU, UNPACK_PREMULTIPLY_ALPHA_WEBGL : premultiplied", 2);
+    upload(false, false);
+    assertColor(readPixel(gl, 4, 4), [255, 0, 0, 128], "read by the CPU : not premultiplied", 2);
+
     // The bindings of the application are kept
     Assert.strictEqual(gl.getParameter(gl.FRAMEBUFFER_BINDING), fb, "FRAMEBUFFER_BINDING");
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -905,6 +914,148 @@ Tests.registerAsync("WebGL2 the framebuffers bound for reading and drawing stay 
         next();
     });
 });
+
+Tests.registerAsync("WebGL2 a canvas resized then drawn once shows that drawing, and keeps the state", function(next) {
+    var canvas = new Canvas(32, 32);
+    canvas.position = "absolute";
+    canvas.left = 0;
+    canvas.top = 0;
+    document.canvas.add(canvas);
+    var gl = canvas.getContext("webgl2");
+
+    gl.clearColor(1, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    // State of the application that a resize must keep
+    var tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    var rb = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+    gl.enable(gl.CULL_FACE);
+    gl.frontFace(gl.CW);
+
+    var frames = 0;
+    requestAnimationFrame(function step() {
+        if (++frames < 3) {
+            requestAnimationFrame(step);
+            return;
+        }
+
+        // In one frame : a new size, then one drawing, nothing after
+        canvas.width = 64;
+        canvas.height = 48;
+        Assert.equal(gl.drawingBufferWidth, 64 * RATIO, "drawingBufferWidth at once");
+        Assert.equal(gl.drawingBufferHeight, 48 * RATIO, "drawingBufferHeight at once");
+        gl.clearColor(0, 1, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+
+        Assert.strictEqual(gl.getParameter(gl.TEXTURE_BINDING_2D), tex, "TEXTURE_BINDING_2D kept");
+        Assert.strictEqual(gl.getParameter(gl.RENDERBUFFER_BINDING), rb, "RENDERBUFFER_BINDING kept");
+        Assert.strictEqual(gl.getParameter(gl.CULL_FACE), true, "CULL_FACE kept");
+        Assert.equal(gl.getParameter(gl.FRONT_FACE), gl.CW, "FRONT_FACE kept");
+        Assert.deepEqual(Array.from(gl.getParameter(gl.COLOR_CLEAR_VALUE)), [0, 1, 0, 1], "COLOR_CLEAR_VALUE kept");
+
+        // The window, a few frames later
+        document.getScreenData();
+        setTimeout(function() {
+            var screen = document.getScreenData();
+            function at(x, y) {
+                var i = (y * RATIO * screen.width + x * RATIO) * 4;
+                return Array.from(screen.data.slice(i, i + 4));
+            }
+            try {
+                assertColor(readPixel(gl, 60 * RATIO, 44 * RATIO), [0, 255, 0, 255], "readPixels in the new part");
+                assertColor(at(10, 10), [0, 255, 0, 255], "on the window, where it was");
+                assertColor(at(60, 44), [0, 255, 0, 255], "on the window, in the new part");
+            } finally {
+                canvas.removeFromParent();
+            }
+            noError(gl, "end");
+            next();
+        }, 200);
+    });
+});
+
+/*
+    A frame of a video in a texture, without leaving the GPU (D3D11VA, VideoToolbox) or drawn by it from
+    its planes (YUV decoded by the CPU). AV/colors-709.mp4 : 320x240, red, green, blue and gray quadrants.
+*/
+Tests.registerAsync("WebGL texImage2D of a video : its last frame, FLIP_Y, scaled", function(next) {
+    if (typeof Video == "undefined") {
+        next();
+        return;
+    }
+    var holder = new Canvas(320, 240);
+    holder.getContext("2d");
+    var video = new Video(holder);
+    var gl = context(2, 16, 16);
+    var fb = gl.createFramebuffer();
+    var done = false;
+
+    Assert.throws(function() {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+    }, "no frame yet");
+
+    function check(flip, w, h) {
+        var tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flip);
+        if (w) {
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, video);
+        } else {
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+        }
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        noError(gl, "upload of the frame, flip " + flip);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+        return function(x, y, expected, msg) {
+            var got = readPixel(gl, x, y);
+            for (var i = 0; i < 3; i++) {
+                Assert(Math.abs(got[i] - expected[i]) <= 6,
+                    msg + " (" + video.decoder + ", flip " + flip + ") at " + x + "x" + y +
+                    " : expected " + expected + " but got " + got);
+            }
+        };
+    }
+
+    video.addEventListener("error", function(ev) {
+        Assert(false, "Failed to open the video : " + ev.error);
+    });
+    video.addEventListener("ready", function() {
+        video.play();
+    });
+    video.addEventListener("frame", function() {
+        if (done) return;
+        done = true;
+        try {
+            // Row 0 is the top of the picture
+            var at = check(false);
+            at(80, 60, [255, 0, 0], "red, top left");
+            at(240, 60, [0, 255, 0], "green, top right");
+            at(80, 180, [0, 0, 255], "blue, bottom left");
+            at(240, 180, [128, 128, 128], "gray, bottom right");
+
+            // Row 0 is its bottom
+            at = check(true);
+            at(80, 60, [0, 0, 255], "blue, now first");
+            at(240, 180, [0, 255, 0], "green, now last");
+
+            // In the size of the texture (texSubImage2D of the whole texture)
+            at = check(false, 320, 240);
+            at(80, 60, [255, 0, 0], "texSubImage2D : red");
+        } finally {
+            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+            setTimeout(function() {
+                video.close();
+                next();
+            }, 0);
+        }
+    });
+
+    video.open("AV/colors-709.mp4");
+}, 5000);
 // }}}
 
 })();

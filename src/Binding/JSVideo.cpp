@@ -76,6 +76,8 @@ void JSVideo::frameCallback(AVFrame *avFrame)
     sk_sp<SkImage> frame = Graphics::VideoFrameImage(
         surface->getCanvas()->recordingContext(), avFrame);
 
+    m_FrameImage = frame;
+
     if (frame) {
         surface->getCanvas()->drawImageRect(
             frame, SkRect::MakeXYWH(m_Left, m_Top, m_Video->m_Width, m_Video->m_Height),
@@ -331,6 +333,7 @@ bool JSVideo::JS_open(JSContext *cx, JS::CallArgs &args)
     // the node of the previous one can't be used anymore
     delete m_AudioNode;
     m_AudioNode = nullptr;
+    m_FrameImage.reset();
 
     return JSAVSourceBase::JS__open(cx, args);
 }
@@ -340,6 +343,7 @@ bool JSVideo::JS_close(JSContext *cx, JS::CallArgs &args)
     // The audio node needs to be released too
     delete m_AudioNode;
     m_AudioNode = nullptr;
+    m_FrameImage.reset();
 
     return JSAVSourceBase::JS__close(cx, args);
 }

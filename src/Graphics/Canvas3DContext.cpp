@@ -100,18 +100,49 @@ void Canvas3DContext::translate(double x, double y)
 
 void Canvas3DContext::setSize(float width, float height, bool redraw)
 {
-    if (width == m_Device.width && height == m_Device.height) {
+    float ratio = SystemInterface::GetInstance()->backingStorePixelRatio();
+    int deviceWidth  = static_cast<int>(ceilf(width * ratio));
+    int deviceHeight = static_cast<int>(ceilf(height * ratio));
+
+    /* |width| and |height| are logical pixels : the same size isn't allocated again */
+    if (deviceWidth == m_Device.width && deviceHeight == m_Device.height) {
         return;
     }
 
+#ifndef NIDIUM_WEBGL_ANGLE
+    /*
+        A new size replaces the framebuffer of the canvas (a canvas of the web
+        is cleared as well) : the bindings of the application are kept, the
+        ones of the canvas become the new framebuffer
+    */
+    GLint draw = 0, read = 0, texture = 0, renderbuffer = 0;
+    const GLuint previous = m_GLObjects.fbo_sampled;
+
+    if (previous) {
+        GL_CALL(GetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw));
+        GL_CALL(GetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read));
+        GL_CALL(GetIntegerv(GL_TEXTURE_BINDING_2D, &texture));
+        GL_CALL(GetIntegerv(GL_RENDERBUFFER_BINDING, &renderbuffer));
+    }
+#endif
+
     this->cleanUp();
 
-    float ratio = SystemInterface::GetInstance()->backingStorePixelRatio();
-
-    m_Device.width  = ceilf(width * ratio);
-    m_Device.height = ceilf(height * ratio);
+    m_Device.width  = deviceWidth;
+    m_Device.height = deviceHeight;
 
     this->createFBO(m_Device.width, m_Device.height);
+
+#ifndef NIDIUM_WEBGL_ANGLE
+    if (previous) {
+        GL_CALL(BindFramebuffer(GL_DRAW_FRAMEBUFFER,
+                                static_cast<GLuint>(draw) == previous ? m_GLObjects.fbo_sampled : draw));
+        GL_CALL(BindFramebuffer(GL_READ_FRAMEBUFFER,
+                                static_cast<GLuint>(read) == previous ? m_GLObjects.fbo_sampled : read));
+        GL_CALL(BindTexture(GL_TEXTURE_2D, texture));
+        GL_CALL(BindRenderbuffer(GL_RENDERBUFFER, renderbuffer));
+    }
+#endif
 }
 
 void Canvas3DContext::setScale(double x, double y, double px, double py)
@@ -520,33 +551,68 @@ bool Canvas3DContext::createFBO(int width, int height)
     }
 
     GL_CALL(BindRenderbuffer(GL_RENDERBUFFER, 0));
-    GL_CALL(ClearColor(0., 0., 0., 0.));
-
-    GL_CALL(Viewport(0, 0, width, height));
-
-    GL_CALL(Enable(GL_PROGRAM_POINT_SIZE));
 
     /*
-        As GLES 3 : the cube maps are filtered across their faces, and what
-        is drawn in an sRGB texture is encoded (the framebuffer of the
-        canvas isn't one, it's not affected)
+        The new framebuffer starts cleared (the driver doesn't clear new
+        buffers), whatever the masks and the scissor of the application
     */
-    GL_CALL(Enable(GL_TEXTURE_CUBE_MAP_SEAMLESS));
-    GL_CALL(Enable(GL_FRAMEBUFFER_SRGB));
+    {
+        GLboolean scissor = GL_FALSE, colorMask[4] = { GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE };
+        GLboolean depthMask = GL_TRUE;
+        GLint stencilMask = ~0, stencilBackMask = ~0;
+        static const GLfloat transparent[4] = { 0, 0, 0, 0 };
+
+        GL_CALL(GetBooleanv(GL_SCISSOR_TEST, &scissor));
+        GL_CALL(GetBooleanv(GL_COLOR_WRITEMASK, colorMask));
+        GL_CALL(GetBooleanv(GL_DEPTH_WRITEMASK, &depthMask));
+        GL_CALL(GetIntegerv(GL_STENCIL_WRITEMASK, &stencilMask));
+        GL_CALL(GetIntegerv(GL_STENCIL_BACK_WRITEMASK, &stencilBackMask));
+
+        GL_CALL(Disable(GL_SCISSOR_TEST));
+        GL_CALL(ColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE));
+        GL_CALL(DepthMask(GL_TRUE));
+        GL_CALL(StencilMask(~0u));
+
+        GL_CALL(ClearBufferfv(GL_COLOR, 0, transparent));
+        GL_CALL(ClearBufferfi(GL_DEPTH_STENCIL, 0, 1.0f, 0));
+
+        if (scissor) {
+            GL_CALL(Enable(GL_SCISSOR_TEST));
+        }
+        GL_CALL(ColorMask(colorMask[0], colorMask[1], colorMask[2], colorMask[3]));
+        GL_CALL(DepthMask(depthMask));
+        GL_CALL(StencilMaskSeparate(GL_FRONT, stencilMask));
+        GL_CALL(StencilMaskSeparate(GL_BACK, stencilBackMask));
+    }
+
+    /* The whole canvas (an application that wants another viewport sets it after the size) */
+    GL_CALL(Viewport(0, 0, width, height));
 
     /*
         Vertex Array Buffer are required in GL3.0+. It has the vertex
-        attributes of the application : it's kept when the size changes.
+        attributes of the application : it's kept when the size changes, as
+        the state below, set once : what the application changed stays
     */
     if (!m_GLObjects.vao) {
         GL_CALL(GenVertexArrays(1, &m_GLObjects.vao));
         GL_CALL(BindVertexArray(m_GLObjects.vao));
+
+        GL_CALL(ClearColor(0., 0., 0., 0.));
+        GL_CALL(Enable(GL_PROGRAM_POINT_SIZE));
+
+        /*
+            As GLES 3 : the cube maps are filtered across their faces, and what
+            is drawn in an sRGB texture is encoded (the framebuffer of the
+            canvas isn't one, it's not affected)
+        */
+        GL_CALL(Enable(GL_TEXTURE_CUBE_MAP_SEAMLESS));
+        GL_CALL(Enable(GL_FRAMEBUFFER_SRGB));
+
+        GL_CALL(FrontFace(GL_CCW));
+
+        // Cull face is disable by default on WebGL
+        GL_CALL(Disable(GL_CULL_FACE));
     }
-
-    GL_CALL(FrontFace(GL_CCW));
-
-    // Cull face is disable by default on WebGL
-    GL_CALL(Disable(GL_CULL_FACE));
 
     return true;
 }

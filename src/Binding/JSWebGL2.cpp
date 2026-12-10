@@ -36,6 +36,9 @@
 #include "Binding/JSCanvas.h"
 #include "Binding/JSCanvas2DContext.h"
 #include "Binding/JSImage.h"
+#ifdef NIDIUM_AUDIO_ENABLED
+#include "Binding/JSVideo.h"
+#endif
 
 using Nidium::Graphics::CanvasHandler;
 using Nidium::Graphics::Canvas3DContext;
@@ -632,6 +635,45 @@ bool JSWebGLRenderingContext::texImage(JSContext *cx, JS::CallArgs &args, int di
                 JS_ReportErrorUTF8(cx, "Failed to read image data");
                 return false;
             }
+#ifdef NIDIUM_AUDIO_ENABLED
+        } else if (JSVideo::InstanceOf(obj)) {
+            /* The last frame displayed, at the size of the video */
+            JSVideo *video = JSVideo::GetInstance(obj);
+            sk_sp<SkImage> frame = video ? video->frameImage() : nullptr;
+
+            if (!frame) {
+                JS_ReportErrorUTF8(cx, "No frame of the video yet (wait for its \"frame\" event)");
+                return false;
+            }
+
+            if (!sized) {
+                width  = frame->width();
+                height = frame->height();
+            }
+
+#ifndef NIDIUM_WEBGL_ANGLE
+            if (copyFromGPU(frame, true)) {
+                return true;
+            }
+#endif
+
+            /* Read back (a format the GPU copy doesn't give) : RGBA, opaque, at its size */
+            imagePixels = static_cast<uint8_t *>(malloc(static_cast<size_t>(frame->width()) * frame->height() * 4));
+            SkImageInfo info = SkImageInfo::Make(frame->width(), frame->height(), kRGBA_8888_SkColorType,
+                                                 kUnpremul_SkAlphaType);
+            if (!imagePixels
+                || !frame->readPixels(Graphics::SkiaContext::GetGrContext(), info, imagePixels,
+                                      static_cast<size_t>(frame->width()) * 4, 0, 0)) {
+                free(imagePixels);
+                JS_ReportErrorUTF8(cx, "Failed to read the frame of the video");
+                return false;
+            }
+            if (width != frame->width() || height != frame->height()) {
+                free(imagePixels);
+                JS_ReportErrorUTF8(cx, "The frame of the video is %dx%d", frame->width(), frame->height());
+                return false;
+            }
+#endif
         } else if (JSCanvas::InstanceOf(obj)) {
             JSCanvas *jsCanvas = JSCanvas::GetInstance(obj);
             CanvasHandler *handler = static_cast<CanvasHandler *>(jsCanvas->getHandler());

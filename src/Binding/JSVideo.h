@@ -10,6 +10,7 @@
 #include "Binding/ClassMapperWithEvents.h"
 #include "Binding/JSAudioNode.h"
 
+#include "include/core/SkImage.h"
 #include "include/core/SkImageInfo.h"
 
 namespace Nidium {
@@ -35,6 +36,22 @@ public:
 
     void releaseAudioNode();
     void setSize(int width, int height);
+
+    /*
+        The image of the last frame displayed, at the size of the video,
+        nullptr before the first one and after close(). For WebGL
+        (texImage2D(video)). What it is depends on how the frame was decoded:
+        - D3D11VA (Windows) : one RGBA texture of the main OpenGL context,
+          owned by Skia (a copy : no texture of D3D11 stays locked)
+        - VideoToolbox (macOS) : a YUV image of 2 textures, which keeps the
+          IOSurface of the frame
+        - CPU 8 bits YUV : a YUV image of 3 textures
+        - converted to RGBA by the CPU (10 bits, alpha...) : a raster image
+    */
+    sk_sp<SkImage> frameImage() const
+    {
+        return m_FrameImage;
+    }
 
     static void RegisterObject(JSContext *cx);
     static void RegisterAllObjects(JSContext *cx);
@@ -103,6 +120,7 @@ private:
     Canvas2DContext *m_CanvasCtx;
     JS::Heap<JSObject *> m_CanvasObj;
     bool m_IsReleased = false;
+    sk_sp<SkImage> m_FrameImage;
 };
 // }}}
 
