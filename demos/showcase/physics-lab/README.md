@@ -80,6 +80,14 @@ shake the view. The ball leaves a trail when it's fast. Drag anything (the ball 
 The auto demo swings the ball three times, from 70, 78 and 86 degrees, and rebuilds the wall every 36 s.
 Bricks are drawn as one path per shade, with the edges lit from above: 0.7 ms per step with 190 bodies, 165 fps.
 
+## 3D tower (`scene3d.js`, `physics3d.js`)
+
+A round tower of 238 crates (17 layers of 14, staggered) plus 18 loose ones, knocked down by steel balls, in WebGL with a shadow map and an orbiting camera.
+`physics3d.js` is a small 3D rigid solver: boxes and spheres over a ground plane, sequential impulses with warm starting, two friction tangents, sleeping, a grid broadphase. Box against box uses the corners of each box inside the other, which gives the four contacts a stack needs but misses two crossing edges.
+Rendering is plain WebGL: one vertex buffer refilled by the CPU every frame (no instancing), a shadow map stored as packed depth in an RGBA8 texture (no depth textures), 3x3 PCF, procedural crate texture, sky, fog. No extensions are needed.
+Drag to orbit, click to throw a ball at the clicked point, `Throw` and `Reset` buttons; the auto demo throws four balls in a 44 s cycle.
+Events: `impact` (kind `ball`, `crate` or `ground`, material `metal`, `wood` or `stone`, with the screen position for the pan) and `spawn` for each ball. Measured: 165 fps, 0.4 ms per step at rest and 1.5 to 2.2 ms while the tower falls (about 1100 contacts), 0.6 ms of draw.
+
 ## For the sound
 
 Besides the events, `Lab.audioState` is a plain object refreshed every frame: `{ scene, motion 0..1, ... }` (cloth: `torn`,

@@ -22,6 +22,8 @@
         <script src="fluid.js"></script>
         <script src="rigid.js"></script>
         <script src="destroy.js"></script>
+        <script src="physics3d.js"></script>
+        <script src="scene3d.js"></script>
     </assets>
     <layout>
         <view class="page">

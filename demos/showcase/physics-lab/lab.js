@@ -179,7 +179,7 @@ function startLab() {
         if (sc.render && Lab.view.w) { const r0 = Date.now(); sc.render(dt); st.accR += Date.now() - r0; }
         Lab.audioState = Object.assign({ scene: sc.id, motion: 0 }, sc.audio ? sc.audio() : {});
         Lab.view.requestPaint();
-        Lab.statsView.requestPaint();
+        Lab.statsView && Lab.statsView.requestPaint();
     };
     requestAnimationFrame(loop);
 }
