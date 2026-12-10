@@ -1,6 +1,6 @@
 /*
  * The panels of Skyline. Each one is a UI.Component drawing a glass card over the sky and a model set by setModel()
- * (the city, the hour...). A model change restarts an entry animation (this.anim()), nothing else repaints.
+ * (the city, the hour...). A model change restarts an entry animation (this._anim()), nothing else repaints.
  */
 "use strict";
 {
@@ -16,26 +16,25 @@
     window.wxIconColor = (cond) => ICON_COLOR[cond];
 
     class Panel extends UI.Component {
-        static get props() { return {}; }
         get interactive() { return false; }
         constructor(attributes) {
             super(attributes);
             this.style.flexShrink = 0;
             this.t0 = Date.now();
-            this.model = null;
+            this._m = null;
         }
         setModel(m) {
-            this.model = m;
+            this._m = m;
             this.t0 = Date.now();
             this.requestPaint();
         }
         /* 0..1 since the last model change, painting goes on until it reaches 1 */
-        anim(ms, delay = 0) {
+        _anim(ms, delay = 0) {
             const p = Math.min(1, Math.max(0, (Date.now() - this.t0 - delay) / ms));
             if (Date.now() - this.t0 < ms + delay) this._uiRepaintSoon();
             return p;
         }
-        glass(ctx, w, h) {
+        _glass(ctx, w, h) {
             ctx.fillStyle = "rgba(14,22,42,0.34)";
             ctx.fillRect(0, 0, w, h, 22);
             const g = ctx.createLinearGradient(0, 0, 0, h);
@@ -47,7 +46,7 @@
             ctx.strokeStyle = "rgba(255,255,255,0.22)";
             ctx.strokeRect(0.5, 0.5, w - 1, h - 1, 22);
         }
-        title(ctx, icon, text) {
+        _title(ctx, icon, text) {
             UI.drawIcon(ctx, icon, 30, 28, 14, DIM);
             font(ctx, 12, true);
             ctx.fillStyle = DIM;
@@ -55,17 +54,18 @@
             ctx.fillText(text.toUpperCase(), 46, 28.5);
         }
         paint(ctx, w, h) {
-            this.glass(ctx, w, h);
-            if (this.model) this.body(ctx, w, h, this.model);
+            this._glass(ctx, w, h);
+            if (this._m) this._body(ctx, w, h, this._m);
         }
-        body() {}
+        _body() {}
     }
+
+    require("ElementsStyles").ElementStyle.Inherit(Panel);
 
     /* The current weather */
     class Now extends Panel {
-        static get height() { return 214; }
-        body(ctx, w, h, c) {
-            const p = outCubic(this.anim(700));
+        _body(ctx, w, h, c) {
+            const p = outCubic(this._anim(700));
             ctx.textBaseline = "middle";
             UI.drawIcon(ctx, "ion-ios-location", 36, 34, 18, FG);
             font(ctx, 20, true);
@@ -87,7 +87,7 @@
             ctx.fillText("H " + wxTemp(d.hi) + "°   L " + wxTemp(d.lo) + "°   Feels like " + wxTemp(c.feels) + "°", 34 + UI.measureText(WX_LABELS[c.condition], { fontSize: 16, fontFamily: UI.theme.fontFamilyStrong }) + 18, 184.5);
 
             const night = !((this.hour == null ? c.hour : this.hour) >= 6 && (this.hour == null ? c.hour : this.hour) < 20);
-            const s = outBack(this.anim(800));
+            const s = outBack(this._anim(800));
             ctx.globalAlpha = Math.min(1, s);
             UI.drawIcon(ctx, wxIcon(c.condition, night ? 0 : 12), w - 96, 100, 96 * Math.max(0.2, s), ICON_COLOR[c.condition]);
             ctx.globalAlpha = 1;
@@ -96,7 +96,6 @@
 
     /* Next 24 hours: icons, a temperature curve, drag or wheel to scroll */
     class Hourly extends Panel {
-        static get height() { return 196; }
         constructor(a) {
             super(a);
             this.off = 0;
@@ -119,11 +118,11 @@
             this.target = Math.min(max, Math.max(0, x));
             this._uiRepaintSoon();
         }
-        body(ctx, w, h, c) {
-            this.title(ctx, "ion-clock", "Hourly forecast");
+        _body(ctx, w, h, c) {
+            this._title(ctx, "ion-clock", "Hourly forecast");
             this.off += (this.target - this.off) * 0.3;
             if (Math.abs(this.target - this.off) > 0.4) this._uiRepaintSoon(); else this.off = this.target;
-            const intro = this.anim(900);
+            const intro = this._anim(900);
             const hs = c.hourly;
             let lo = 1e9, hi = -1e9;
             for (const e of hs) { lo = Math.min(lo, e.temp); hi = Math.max(hi, e.temp); }
@@ -176,15 +175,14 @@
 
     /* Ten days, with the range of the day inside the range of the period */
     class Days extends Panel {
-        static get height() { return 76 + 10 * 44; }
-        body(ctx, w, h, c) {
-            this.title(ctx, "ion-calendar", "10-day forecast");
+        _body(ctx, w, h, c) {
+            this._title(ctx, "ion-calendar", "10-day forecast");
             let lo = 1e9, hi = -1e9;
             for (const d of c.days) { lo = Math.min(lo, d.lo); hi = Math.max(hi, d.hi); }
             const bx = 190, bw = w - bx - 112;
             c.days.forEach((d, i) => {
                 const y = 64 + i * 44 + 22;
-                const k = outCubic(this.anim(500, i * 50));
+                const k = outCubic(this._anim(500, i * 50));
                 ctx.globalAlpha = k;
                 ctx.fillStyle = LINE;
                 ctx.fillRect(24, y - 22, w - 48, 1);
@@ -226,15 +224,14 @@
 
     /* Wind: a compass whose needle swings to the direction */
     class Wind extends Panel {
-        static get height() { return 232; }
         setModel(m) {
-            this.from = this.model ? this.model.dir : m.dir - 120;
+            this.from = this._m ? this._m.dir : m.dir - 120;
             super.setModel(m);
         }
-        body(ctx, w, h, c) {
-            this.title(ctx, "ion-ios-flag", "Wind");
+        _body(ctx, w, h, c) {
+            this._title(ctx, "ion-ios-flag", "Wind");
             const cx = 96, cy = 138, r = 66;
-            const p = outBack(this.anim(1100));
+            const p = outBack(this._anim(1100));
             ctx.beginPath();
             ctx.arc(cx, cy, r, 0, Math.PI * 2);
             ctx.lineWidth = 1.5;
@@ -298,16 +295,15 @@
 
     /* Sunrise and sunset: an arc and the sun */
     class Sun extends Panel {
-        static get height() { return 232; }
-        body(ctx, w, h, c) {
-            this.title(ctx, "ion-ios-sunny", "Sunrise and sunset");
+        _body(ctx, w, h, c) {
+            this._title(ctx, "ion-ios-sunny", "Sunrise and sunset");
             const hour = this.hour == null ? c.hour : this.hour;
             const x0 = 36, x1 = w - 36, base = 168, rad = (x1 - x0) / 2, hgt = 84;
             const cx = (x0 + x1) / 2;
             const k = c.set - c.rise;
             const frac = Math.min(1, Math.max(0, (hour - c.rise) / k));
             const day = hour >= c.rise && hour <= c.set;
-            const p = this.anim(1100);
+            const p = this._anim(1100);
             const f = frac * outCubic(p);
             const pt = (u) => ({ x: x0 + (x1 - x0) * u, y: base - Math.sin(u * Math.PI) * hgt });
             // Horizon and the arc (dashed by segments)
@@ -361,10 +357,9 @@
 
     /* UV index, with a gradient scale */
     class UV extends Panel {
-        static get height() { return 150; }
-        body(ctx, w, h, c) {
-            this.title(ctx, "ion-ios-flame", "UV index");
-            const p = outCubic(this.anim(800));
+        _body(ctx, w, h, c) {
+            this._title(ctx, "ion-ios-flame", "UV index");
+            const p = outCubic(this._anim(800));
             const uv = c.uv;
             const label = uv < 3 ? "Low" : uv < 6 ? "Moderate" : uv < 8 ? "High" : uv < 11 ? "Very high" : "Extreme";
             ctx.textBaseline = "middle";
@@ -397,10 +392,9 @@
 
     /* Humidity as a glass filling up, with pressure and visibility under it */
     class Humidity extends Panel {
-        static get height() { return 150; }
-        body(ctx, w, h, c) {
-            this.title(ctx, "ion-waterdrop", "Humidity");
-            const p = outCubic(this.anim(900));
+        _body(ctx, w, h, c) {
+            this._title(ctx, "ion-waterdrop", "Humidity");
+            const p = outCubic(this._anim(900));
             ctx.textBaseline = "middle";
             font(ctx, 38, true);
             ctx.fillStyle = FG;
@@ -411,7 +405,7 @@
             ctx.fillText("Dew point " + wxTemp(dew) + "°", 26, 104);
             ctx.fillText(c.pressure + " hPa   -   " + c.vis + " km", 26, 128);
             // The drop, filled to the level
-            const dx = w - 54, dy = 84, dr = 22;
+            const dx = w - 38, dy = 88, dr = 15;
             const drop = () => {
                 ctx.beginPath();
                 ctx.moveTo(dx, dy - dr * 1.9);
@@ -438,7 +432,6 @@
 
     /* A line of the city list of the switcher */
     class CityRow extends UI.Component {
-        static get props() { return {}; }
         get interactive() { return true; }
         constructor(attributes) {
             super(attributes);

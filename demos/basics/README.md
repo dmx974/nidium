@@ -14,4 +14,6 @@ demos is [../README.md](../README.md).
 - [todo](todo/README.md): a todo list with a reactive array, a computed count, a filter and `<ui-*>` components.
 - [theme](theme/README.md): the same form in the dark and light themes, switched by a `<ui-switch>`.
 - [images](images/README.md): an `<img>` element, and an image drawn on a canvas (whole, cropped, rotated).
+- [todo-nml2](todo-nml2/README.md): the todo list of `todo`, written with the NML 2 templates (no `getElementById()` nor `watchEffect()`).
+- [transform](transform.nml): transforms on any element: `scale`, `rotate`, `translateX/Y` and `originX/Y`.
 - [mouse](mouse/README.md): the pointer position, the element under it, and a box dragged with the mouse.

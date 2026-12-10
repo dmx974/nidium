@@ -14,6 +14,8 @@ Frontend examples (a window, run from the root of the sources with `bin\nidium.e
   `bin\nidium.exe demos\hello\hello-webgl.nml`
 - [hello-shader.nml](hello-shader.nml): a shader that swaps the colors of what an element draws.
   `bin\nidium.exe demos\hello\hello-shader.nml`
+- [hello-transform.nml](hello-transform.nml): a `<ui-button>` turned by 15 degrees (`rotate = 15`) that still counts its clicks.
+  `bin\nidium.exe demos\hello\hello-transform.nml`
 
 Server examples (no window, run with `bin\nidium-server.exe`):
 

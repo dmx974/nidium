@@ -86,7 +86,7 @@ void main() {
     col = mix(col, vec3(gray) * 0.85, u_cloud * 0.65);
     col *= 1.0 - 0.45 * u_storm;
 
-    float clear = 1.0 - u_cloud * 0.92;
+    float clear = 1.0 - u_cloud * 0.92; clear *= clear;
 
     // Stars and moon
     vec2 cell = floor(gl_FragCoord.xy / 3.0);
@@ -130,7 +130,7 @@ void main() {
 
     // Snow
     float s = snow(p, 16.0, 0.55, 1.0) + snow(p, 28.0, 0.9, 2.0) * 0.8 + snow(p, 46.0, 1.3, 3.0) * 0.6;
-    col += u_snow * s * vec3(0.95, 0.97, 1.0);
+    col += u_snow * s * 0.8 * vec3(0.95, 0.97, 1.0);
 
     // Lightning: a flash over the clouds and a jagged bolt
     float bx = u_boltX + sin(uv.y * 38.0) * 0.012 + sin(uv.y * 11.0 + u_boltX * 20.0) * 0.03;

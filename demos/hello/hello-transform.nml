@@ -1,0 +1,18 @@
+<!-- hello-transform.nml: a button turned by 15 degrees, which still counts its clicks. -->
+<application>
+    <meta><title>Hello transform</title><viewport>320x160</viewport></meta>
+    <nss>
+        page: { flexDirection: "column", justifyContent: "center", alignItems: "center", backgroundColor: "#ffffff" }
+    </nss>
+    <layout>
+        <view class="page">
+            <ui-button id="button">Clicked 0 times</ui-button>
+        </view>
+    </layout>
+    <script>
+        const clicks = ref(0); const button = document.getElementById("button");
+        // A transform on any element: the button is drawn turned, and its clicks follow the turned shape
+        button.rotate = 15;
+        button.label = computed(() => "Clicked " + clicks.value + " times"); button.on("press", () => clicks.value++);
+    </script>
+</application>
