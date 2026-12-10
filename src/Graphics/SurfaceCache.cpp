@@ -28,12 +28,16 @@ std::shared_ptr<CanvasSurface> SurfaceCache::getCachedSurface(int width, int hei
     for (auto &surface : store) {
         CanvasSurface *cs = surface.get();
 
-        /* Only the cache has it : its canvas was destroyed */
+        /*
+            Only the cache has it : its canvas was destroyed. The surface of a
+            canvas that exists is never given to another one, even if it
+            wasn't composed for a while : that canvas can still draw, and read
+            what it drew.
+        */
         bool unused = surface.use_count() == 1 && cs->width() == width
                       && cs->height() == height;
 
-        if (unused || cs->canBeClaimed(width, height)) {
-            cs->reclaim();
+        if (unused) {
             cs->m_UnusedAtLastSweep = false;
 
             return surface;
@@ -41,6 +45,23 @@ std::shared_ptr<CanvasSurface> SurfaceCache::getCachedSurface(int width, int hei
     }
 
     return nullptr;
+}
+
+SurfaceCache::Stats SurfaceCache::stats() const
+{
+    Stats st;
+
+    for (auto &entry : m_Store) {
+        for (auto &surface : entry.second) {
+            size_t pixels = static_cast<size_t>(surface->width()) * surface->height();
+
+            st.count++;
+            st.used += surface.use_count() > 1;
+            st.bytes += pixels * (surface->hasMultisampling() ? 44 : 4);
+        }
+    }
+
+    return st;
 }
 
 #define NIDIUM_SURFACE_SWEEP_PERIOD_MS 1000

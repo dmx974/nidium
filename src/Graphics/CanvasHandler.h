@@ -724,6 +724,12 @@ private:
         JSCanvas will fire a "paint" event immediatly.
     */
     void paint();
+    /*
+        The context lost its surface : it's dropped, and a "contextlost" event
+        is fired (the context is created again by the next paint). Nothing
+        calls it since the surface of a canvas that exists is never given to
+        another one (SurfaceCache::getCachedSurface()).
+    */
     void contextLost();
 
     void onTouch(Frontend::InputEvent *ev, Core::Args &args, CanvasHandler *handler);

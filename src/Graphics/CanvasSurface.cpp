@@ -14,8 +14,6 @@
 #include "include/gpu/ganesh/SkSurfaceGanesh.h"
 #include "src/core/SkCanvasPriv.h"
 
-#define CANVAS_FRAME_THRESHOLD 3
-
 namespace Nidium {
 namespace Graphics {
 
@@ -135,22 +133,6 @@ void CanvasSurface::setSurface(sk_sp<SkSurface> newSurface)
     m_SkiaSurface = newSurface;
 }
 
-bool CanvasSurface::canBeClaimed(int width, int height)
-{
-    if (m_Width == width && m_Height == height) {
-        Frontend::Context *nctx = Frontend::Context::GetObject<Frontend::Context>();
-        return m_LastMarkedFrame > 0 && (m_LastMarkedFrame + CANVAS_FRAME_THRESHOLD) < nctx->getCurrentFrame();
-    }
-
-    return false;
-}
-
-void CanvasSurface::touch()
-{
-    Frontend::Context *nctx = Frontend::Context::GetObject<Frontend::Context>();
-    m_LastMarkedFrame = nctx->getCurrentFrame();
-}
-
 void CanvasSurface::reset()
 {
     if (!m_SkiaSurface) {
@@ -168,21 +150,6 @@ void CanvasSurface::reset()
     SkCanvasPriv::ResetClip(canvas);
     canvas->resetMatrix();
     canvas->clear(0x00000000);
-}
-
-CanvasSurface *CanvasSurface::reclaim()
-{
-    /* Mark it to the current frame so it can't be reclaimed right away */
-    this->touch();
-
-    if (m_CurrentSkiaContext) {
-        SkiaContext *tmp = m_CurrentSkiaContext;
-        m_CurrentSkiaContext = nullptr;
-        /* Tell the old SkiaContext that its surface is gone */
-        tmp->surfaceIsGone();
-    }
-
-    return this;
 }
 
 }}

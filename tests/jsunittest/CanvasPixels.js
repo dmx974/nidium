@@ -1932,4 +1932,48 @@ Tests.registerAsync("Canvas2D resized, then drawn once, on screen", function(nex
     });
 }, 3000);
 
+Tests.registerAsync("Canvas2D kept out of the window keeps its surface", function(next) {
+    // A size no other test uses : the surfaces of the cache are per size
+    var W = 67, H = 59, lost = 0;
+    function frames(n, cb) {
+        if (n <= 0) return cb();
+        requestAnimationFrame(function() { frames(n - 1, cb); });
+    }
+    var canvasA = new Canvas(W, H);
+    canvasA.position = "absolute";
+    canvasA.top = 400;
+    canvasA.addEventListener("contextlost", function() { lost++; });
+    document.canvas.add(canvasA);
+    var a = canvasA.getContext("2d");
+    a.fillStyle = "#ff0000";
+    a.fillRect(0, 0, W, H);
+    // Composed a few times, then kept out of the window (a hidden panel)
+    frames(3, function() {
+        canvasA.removeFromParent();
+        frames(8, function() {
+            var canvasB = new Canvas(W, H);
+            var b = canvasB.getContext("2d");
+            b.fillStyle = "#0000ff";
+            b.fillRect(0, 0, W, H);
+            try {
+                // Once, the surface of A was given to B, and A drew on B
+                assertPixel(a, 30, 30, RED, "A keeps what it drew");
+                assertPixel(b, 30, 30, BLUE, "B");
+                Assert.equal(lost, 0, "no contextlost on A");
+                Assert(canvasA.getContext("2d") === a, "A keeps its context");
+                a.fillStyle = "#00ff00";
+                a.fillRect(0, 0, 10, 10);
+                assertPixel(a, 5, 5, GREEN, "A drawn again");
+                assertPixel(b, 5, 5, BLUE, "B after drawing on A");
+                var c = create(W, H + 1);
+                c.drawImage(canvasA, 0, 0);
+                assertPixel(c, 30, 30, RED, "drawImage(A)");
+            } finally {
+                canvasA.removeFromParent();
+            }
+            next();
+        });
+    });
+}, 5000);
+
 })();

@@ -244,8 +244,6 @@ SkiaContext::SkiaContext(std::shared_ptr<CanvasSurface> surface)
       m_CSurface(surface), m_FontSkew(-0.25)
 {
     this->init();
-
-    surface.get()->attachToSkiaContext(this);
 }
 
 SkiaContext::SkiaContext(SkISize size)
@@ -429,7 +427,6 @@ bool SkiaContext::useSurface()
 
     m_CSurface       = surface;
     m_CanvasBindMode = BIND_ONSCREEN;
-    surface->attachToSkiaContext(this);
 
     SkCanvas *canvas = getCanvas();
 
@@ -1003,8 +1000,6 @@ void SkiaContext::mark(uint64_t frame)
     if (!m_CSurface) {
         return;
     }
-
-    m_CSurface->mark(frame);
 
     this->updateMultisampling();
 }
@@ -2436,13 +2431,6 @@ double SkiaContext::measureText(const char *str, size_t length)
     return FONT->measureText(str, length, SkTextEncoding::kUTF8);
 }
 
-void SkiaContext::surfaceIsGone()
-{
-    if (m_Attached2DContext) {
-        m_Attached2DContext->contextIsGone();
-    }
-}
-
 
 SkiaContext::~SkiaContext()
 {
@@ -2450,7 +2438,6 @@ SkiaContext::~SkiaContext()
         /* The surface stays in the cache, but not with that much memory */
         m_CSurface->setMultisampling(false);
         this->flush();
-        m_CSurface.get()->dettachSkiaContext(this);
     }
 
     while (m_State) {

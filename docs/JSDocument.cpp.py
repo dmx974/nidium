@@ -51,7 +51,10 @@ A frame that is drawn only draws the parts of the window that changed, when the 
                                       ("drawn", "The ones of them that drew the window", "integer"),
                                       ("partial", "The ones of them that only drew a part of the window", "integer"),
                                       ("pixels", "The pixels drawn by all the frames", "integer"),
-                                      ("mismatches", "With `NIDIUM_VERIFY_REDRAW=1`: the frames whose window wasn't the one a full redraw gives", "integer")]))
+                                      ("mismatches", "With `NIDIUM_VERIFY_REDRAW=1`: the frames whose window wasn't the one a full redraw gives", "integer"),
+                                      ("surfaces", "The surfaces of the canvases (the ones of the canvases destroyed less than 2 seconds ago included)", "integer"),
+                                      ("surfacesUsed", "The ones of them that belong to a canvas", "integer"),
+                                      ("surfaceBytes", "An estimate of their memory: 4 bytes per pixel, 40 more with multisampling", "integer")]))
 )
 
 FunctionDoc( "NidiumDocument.getPasteBuffer", "Get the content of the paste buffer.",

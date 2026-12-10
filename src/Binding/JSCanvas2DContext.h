@@ -308,7 +308,6 @@ private:
     Canvas2DContextState *m_CurrentState;
     bool m_CanBeRecycled = true;
 
-    void contextIsGone();
     void initCopyTex();
     uint32_t compileCoopFragmentShader(const char *glslversion);
     char *genModifiedFragmentShader(const char *data, const char *glslversion);

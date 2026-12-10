@@ -2075,8 +2075,6 @@ Canvas2DContext::Canvas2DContext(CanvasHandler *handler,
         return;
     }
 
-    m_Skia->set2dContext(this);
-
     if (ownSurface) {
         /* Vertex buffers were unbound by parent constructor */
         m_Skia->resetGrBackendContext();
@@ -2105,8 +2103,6 @@ Canvas2DContext::Canvas2DContext(
         return;
     }
 
-    m_Skia->set2dContext(this);
-
     assert(m_Skia != nullptr);
     if (m_Skia == nullptr) {
         nlogf("ERROR");
@@ -2126,13 +2122,6 @@ void Canvas2DContext::markFrame(uint64_t frame)
 {
     if (m_Skia) {
         m_Skia->mark(frame);
-    }
-}
-
-void Canvas2DContext::contextIsGone()
-{
-    if (m_Handler) {
-        m_Handler->contextLost();
     }
 }
 

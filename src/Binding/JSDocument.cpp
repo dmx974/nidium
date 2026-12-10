@@ -341,11 +341,19 @@ JSObject *JSDocument::JS_getFrameStats(JSContext *cx)
     JS::RootedValue mismatches(cx,
                                JS::NumberValue(static_cast<double>(nctx->getRedrawMismatches())));
 
+    Graphics::SurfaceCache::Stats surf = nctx->m_ContextCache.stats();
+    JS::RootedValue surfaces(cx, JS::NumberValue(static_cast<double>(surf.count)));
+    JS::RootedValue surfacesUsed(cx, JS::NumberValue(static_cast<double>(surf.used)));
+    JS::RootedValue surfaceBytes(cx, JS::NumberValue(static_cast<double>(surf.bytes)));
+
     if (!JS_SetProperty(cx, stats, "frames", frames)
         || !JS_SetProperty(cx, stats, "drawn", drawn)
         || !JS_SetProperty(cx, stats, "partial", partial)
         || !JS_SetProperty(cx, stats, "pixels", pixels)
-        || !JS_SetProperty(cx, stats, "mismatches", mismatches)) {
+        || !JS_SetProperty(cx, stats, "mismatches", mismatches)
+        || !JS_SetProperty(cx, stats, "surfaces", surfaces)
+        || !JS_SetProperty(cx, stats, "surfacesUsed", surfacesUsed)
+        || !JS_SetProperty(cx, stats, "surfaceBytes", surfaceBytes)) {
         return nullptr;
     }
 

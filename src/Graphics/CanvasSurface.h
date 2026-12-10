@@ -64,9 +64,6 @@ public:
     /* Reset the state of the underlying SkCanvas object */
     void reset();
 
-    /* Check whether this surface can be reused */
-    bool canBeClaimed(int width, int height);
-
     sk_sp<SkSurface> getSkiaSurface() {
         return m_SkiaSurface;
     }
@@ -79,37 +76,12 @@ public:
         return m_Height;
     }
 
-    void mark(uint64_t frame) {
-        m_LastMarkedFrame = frame;
-    }
-
-    uint64_t getMark() {
-        return m_LastMarkedFrame;
-    }
-
-    void attachToSkiaContext(SkiaContext *sc) {
-        m_CurrentSkiaContext = sc;
-    }
-
-    void dettachSkiaContext(SkiaContext *onlyif) {
-        if (m_CurrentSkiaContext == onlyif) {
-            m_CurrentSkiaContext = nullptr;
-        }
-    }
-
-    CanvasSurface *reclaim();
-
 private:
-    void touch();
-
-    uint64_t m_LastMarkedFrame = 0;
     /* See SurfaceCache::sweep() */
     bool m_UnusedAtLastSweep = false;
     sk_sp<SkSurface> m_SkiaSurface;
     int m_Width = 0, m_Height = 0;
     bool m_Multisampling = false;
-
-    SkiaContext *m_CurrentSkiaContext = nullptr;
 };
 
 }}

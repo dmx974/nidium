@@ -469,11 +469,6 @@ private:
     */
     void restoreCanvasState(SkCanvas *canvas, const SkM44 &matrix);
 
-    void set2dContext(Binding::Canvas2DContext *ctx) {
-        m_Attached2DContext = ctx;
-
-    }
-
     static sk_sp<GrDirectContext> CreateGrContext(Frontend::Context *fctx);
 
     void initPaints();
@@ -497,8 +492,6 @@ private:
     std::optional<SkPoint> toUserSpace(double x, double y) const;
     template <typename F>
     void drawImageWithShadow(Image *image, F draw);
-
-    void surfaceIsGone();
 
     /* Use multisampling if it's worth it, see CanvasSurface::setMultisampling() */
     void updateMultisampling();
@@ -527,8 +520,6 @@ private:
     int m_PictureFrames = 0;
 
     double m_FontSkew;
-
-    Binding::Canvas2DContext *m_Attached2DContext = nullptr;
 
 };
 // }}}

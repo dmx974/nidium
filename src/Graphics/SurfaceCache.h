@@ -40,6 +40,15 @@ public:
         return m_Counter;
     }
 
+    /*
+        The surfaces of the cache : how many, how many have a canvas, and an
+        estimate of their memory (4 bytes per pixel, 40 more with multisampling)
+    */
+    struct Stats {
+        size_t count = 0, used = 0, bytes = 0;
+    };
+    Stats stats() const;
+
     void addToCache(int width, int height, std::shared_ptr<CanvasSurface> cs);
     std::shared_ptr<CanvasSurface> getCachedSurface(int width, int height);
 
