@@ -154,3 +154,31 @@ Tests.registerAsync("Imports : the hot reload watches what <script setup> import
     Assert.equal(errors.length ? errors[0].line : 0, 3, "the line of the error in the setup");
     next();
 }, 3000);
+
+Tests.registerAsync("Imports in ES modules : import() of a .nc, a .nss and a .json; twice gives the same value", function(next) {
+    Promise.all([
+        import("./Imports/cards.nc"),
+        import("./Imports/cards.nc"),
+        import("./Imports/theme.nss"),
+        import("./Imports/data.json"),
+        import("./Imports/data.json")
+    ]).then(function(m) {
+        Assert.equal(m[0], m[1], "the same module");
+        Assert.equal(m[0].default.XImpA, IMP_EL["x-imp-a"], "the components of the .nc, registered");
+        Assert.equal(m[0].default, IMP.load("./Imports/cards.nc").default, "the value <script setup> gets");
+        Assert.equal(m[2].default.impbig.height >= 17, true, "the NSS object");
+        Assert.equal(m[2].default, IMP.load("./Imports/theme.nss").default);
+        Assert.equal(m[3].default.title, "From JSON");
+        Assert.equal(m[3], m[4]);
+        return import("./Imports/module.mjs");
+    }).then(function(mod) {
+        Assert.equal(mod.Card, IMP_EL["x-imp-card"], "a static import of a .nc in a module");
+        Assert.equal(mod.Card, IMP.load("./Imports/card.nc").default, "the same class as from <script setup>");
+        Assert.equal(mod.styles, IMP.load("./Imports/theme.nss").default, "a static import of a .nss");
+        Assert.equal(mod.data.items.length, 3, "a static import of a .json");
+        next();
+    }).catch(function(e) {
+        Assert.ok(false, "import failed : " + e);
+        next();
+    });
+}, 3000);

@@ -120,6 +120,7 @@ if (args["file"]) {
             'Template.js',
             'HotReload.js',
             'Imports.js',
+            'Store.js',
             'DB.js', // Only for frontend, because server does not support "cache://"
         ]);
     }

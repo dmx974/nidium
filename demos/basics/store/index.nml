@@ -1,0 +1,31 @@
+<!-- A store shared by components, and saved between two runs (see README.md) -->
+<application>
+    <meta>
+        <title>Store</title>
+        <viewport>520x360</viewport>
+    </meta>
+
+    <nss>
+        page: { flexDirection: "column", alignItems: "center", gap: 10, paddingTop: 24, backgroundColor: "#0f172a" },
+        title: { width: 440, height: 32, lineHeight: 32, fontSize: 22, color: "#f8fafc" }
+    </nss>
+
+    <script setup>
+        import "./components/product.nc";
+        import "./components/summary.nc";
+
+        const products = [
+            { name: "Espresso", price: 2.5 },
+            { name: "Flat white", price: 3.8 },
+            { name: "Filter", price: 3 }
+        ];
+    </script>
+
+    <layout>
+        <view class="page">
+            <span class="title">Coffee shop</span>
+            <x-product n-for="p in products" :key="p.name" :name="p.name" :price="p.price"></x-product>
+            <x-summary></x-summary>
+        </view>
+    </layout>
+</application>

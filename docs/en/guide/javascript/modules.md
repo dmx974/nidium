@@ -35,6 +35,15 @@ HTTP are fetched in parallel, the scripts that follow don't wait for them.
 | `"/file.js"`, `"http://..."`, `"embed://..."` | a location, like the ones `load()` and `File` take |
 | `"name"`, `"name/sub/path"`, `"@scope/name"` | a package, see below |
 | `"./data.json"` | a JSON module: its content is the default export. `with { type: "json" }` does the same for any file |
+| `"./card.nc"`, `"./theme.nss"`, any other extension | given to the framework (`require.ImportLoader()`, `lib/Imports.js`): a `.nc` gives its component, registered, a `.nss` its NSS object, applied to the application |
+
+A file that isn't `.js`, `.mjs`, `.cjs` or `.json` is read by the framework, and what it returns is the default export of the module, loaded once: `import Card from "./card.nc"` in two modules, or in a module and a `<script setup>`, gives the same class. See [Importing files](../ui/nml2.md#importing-files).
+
+```javascript
+import Card from "./components/card.nc";      // the class of <x-card>, registered
+import theme from "./theme.nss";              // { title: {...}, ... }, and its styles apply to the application
+import catalog from "./catalog.json";
+```
 
 A file that doesn't exist is also tried with the `.js` and `.mjs` extensions, and a directory is imported through its
 `package.json` or its `index.js`. Like `require()`, `import` is not confined to the directory of the application.

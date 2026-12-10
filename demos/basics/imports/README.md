@@ -12,4 +12,4 @@ cd bin
 
 The dev mode is on (`<dev>true</dev>`): the imported files are watched. While it runs, edit `components/product.nss` or `theme.nss` (the styles are applied again, nothing is reloaded), `components/product.nc` (the products are swapped), or `catalog.json` (the application is loaded again).
 
-In an ES module (`<script type="module">`), importing a `.nc` or a `.nss` needs a hook of the module loader that nidium doesn't have yet; JSON works there already.
+The same imports work in ES modules (`<script type="module">`, `import()`), with the same values.

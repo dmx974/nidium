@@ -321,7 +321,66 @@ import "./extra.nss";                              // only applied
 
 The example is `demos/basics/imports`.
 
-In an ES module (`<script type="module">`, a `.mjs`), `import Card from "./card.nc"` and `import styles from "./theme.nss"` need a hook of the module loader that isn't in nidium yet: the loader compiles any file that isn't `.json` as JavaScript. The JavaScript side is ready (`require.ImportLoader(path)` gives the default export of such a file, see `lib/Imports.js`); JSON works in modules already.
+The same imports work in ES modules (`<script type="module">`, a `.mjs`, `import()`): the module loader gives the files that aren't `.js`, `.mjs`, `.cjs` or `.json` to `lib/Imports.js` (`require.ImportLoader()`), and what it returns is the default export. The values are the same as in `<script setup>` (one class per component), and a `.nss` imported by a module applies to the application. See [Modules](../javascript/modules.md).
+
+## Stores
+
+A store holds state shared by the components and the scripts of an application, as Pinia does for Vue (`src/Embed/lib/Store.js`). Define it once, in a file the components import:
+
+```js
+// cart.js
+const { defineStore } = require("Store");
+
+const useCart = defineStore("cart", {
+    state: () => ({ items: [], coupon: "" }),
+    getters: {
+        count: (state) => state.items.length,
+        total() { return this.items.reduce((t, i) => t + i.price, 0); }
+    },
+    actions: {
+        add(item) { this.items.push(item); },
+        async checkout() { /* ... */ }
+    },
+    persist: "cart"
+});
+
+module.exports = { useCart };
+```
+
+```xml
+<component name="x-cart-summary">
+    <template>
+        <span>{{ cart.count }} item(s), {{ cart.total }}</span>
+        <ui-button @press="cart.add({ name: 'Tea', price: 3 })">Add tea</ui-button>
+    </template>
+    <script setup>
+        import { useCart } from "./cart.js";
+        defineProps([]);
+        const cart = useCart();
+    </script>
+</component>
+```
+
+- `useCart()` gives the same store everywhere, created the first time: every component that calls it, and plain scripts (`require("./cart.js").useCart()`), share it.
+- The state, the getters and the actions are properties of the store: `cart.items`, `cart.count`, `cart.add()`. They are reactive: a template, a `computed` or a `watch` that reads them follows them. Declare every key of the state in `state()`.
+- A getter gets the state, and the store as `this` (a normal function, not an arrow). An action is a method: `this` is the store; it can be `async`.
+- `defineStore(id, () => { ... })` is the setup form: the refs it returns are the state, its computed the getters, its functions the actions.
+- `storeToRefs(store)` (from `require("Store")`) gives refs of the state and the getters, to destructure them: `const { count, total } = storeToRefs(cart)`.
+
+| Member | What it does |
+|---|---|
+| `$id`, `$state` | the id, and the reactive state (setting it patches it) |
+| `$patch({ ... })`, `$patch((state) => { ... })` | several changes as one mutation; objects are merged key by key |
+| `$reset()` | the initial state again (stores with `state()`) |
+| `$subscribe((mutation, state) => {}, { detached, immediate })` | called after the changes of a tick, once. `mutation`: `{ storeId, type, changes: [{ key, old, value }], payload, action }`, `type` being `"direct"`, `"patch object"`, `"patch function"` or `"reset"`. In the setup of a component, it stops with the component, unless `detached`. Returns the function that stops it. |
+| `$onAction(({ name, store, args, after, onError }) => {})` | around each action: `after(fn)` gets its result (awaited when it's a promise), `onError(fn)` its error |
+| `$dispose()` | stops the store; the next `useCart()` creates a new one |
+
+`persist: "key"` (or `true` for the id) saves the state in a database when it changes, and reads it back when the store is created, at the next start of the application. `persist: { key, paths: ["items"] }` saves only some keys. The database is `new DB("private://stores")`; `Store.useDB(db)` gives another one.
+
+For devtools: `Store.all()` (the stores by id), `Store.snapshot()` (a copy of every state) and `Store.onEvent((event) => {})`, which gets every mutation and every action of every store (`{ kind: "mutation" | "action", storeId, time, ... }`).
+
+The example is `demos/basics/store`: two components share a cart that is saved between two runs.
 
 ## With NML 1 and NSS
 

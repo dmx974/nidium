@@ -16,8 +16,9 @@
 
     - In <script setup> : Template.js turns the static imports into Imports.load() calls
       (Imports.rewrite()), the lines stay where they are.
-    - In ES modules : the loader of nidium (JSModuleLoader) asks require.ImportLoader(path) for
-      the files that aren't JavaScript nor JSON, and makes its result the default export.
+    - In ES modules (static imports and import()) : the loader of nidium (JSModuleLoader) asks
+      require.ImportLoader(url) for the files that aren't .js, .mjs, .cjs nor .json, and makes its
+      result the default export (once per file). JSON is the engine's own JSON modules.
 
     A file is loaded once (by its path, relative to the directory of the application) : importing
     it again, from anywhere, gives the same value. Imports.update(path, text) gives a file its new
@@ -161,8 +162,8 @@ function record(path) {
     }
     rec = { path, kind: kindOf(path), text: null, value: undefined, exports: null, roots: new Set(), sheets: [] };
     if (rec.kind == "js") {
-        /* require("/x") is relative to the directory of the application ("./x" would be relative to this file) */
-        rec.value = require(isAbsolute(path) ? path : "/" + path);
+        /* An absolute location : "./x" would be relative to this file */
+        rec.value = require(isAbsolute(path) ? path : appDir() + path);
         rec.exports = Object.assign({}, rec.value, { default: rec.value });
     } else {
         try {
