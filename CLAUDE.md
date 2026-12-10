@@ -228,8 +228,12 @@ Other tools:
   (`Video::display()`). It also decodes the audio of the video: what it shares with the main thread (the audio source,
   the queue of audio packets) is used under `m_AudioLock`.
   The graph is run by the queue thread (`Audio::processQueue()`), one block per round, and only when every source that
-  plays has a block (`isReady()`): a source that doesn't play gives silence. A node is processed once per round, when
-  all its connected inputs are. `m_IsConnected` (a way to a source and a way to the target) is computed again for all
+  plays has a block (`isReady()`): a source that doesn't play gives silence. Each node is processed once per round, in
+  an order computed when the wires change (`Audio::buildOrder()`, a depth-first walk from the sources, rebuilt at the
+  next round after `graphChanged()`), so that a node comes after its inputs. A wire that closes a loop (to a node of
+  the walk not done yet) is a feedback: its reader gets the block its writer gave in the round before, from a copy
+  (`NodeIO::m_Delay`, filled by the writer after its `process()`), a delay of one block as in the Web Audio API, and
+  the reader mixes into a frame of its own (`ownFrame()`). `m_IsConnected` (a way to a source and a way to the target) is computed again for all
   the nodes concerned each time a wire or a node is removed (`updateIsConnected()`), and a wire reads the current
   frame of its node (`NodeIO::frame()`): don't keep a frame pointer, they change with the graph.
   swresample converts the samples to what the graph uses (float, stereo, sample rate of the output)
@@ -662,9 +666,8 @@ Already hit once, worth checking first when something behaves differently than o
   missing `<script src>` of an application served over HTTP is executed as a script.
 - Video: 10 bits frames are converted to RGBA by the CPU (they could be 16 bits textures), HDR isn't tone mapped, and
   a seek in the last frame of a file reports "Failed to seek".
-- Audio graph: feedback loops (a node wired back to a node before it) are never processed, each node waits for the
-  other. A list of the nodes in processing order, rebuilt when the wires change, would replace the recursive
-  `AudioNode::processQueue()` and fix it. The output has no slack (one block), a late round is a gap.
+- Audio graph: the output has no slack (one block), a late round is a gap. The delay of a feedback loop is one
+  block (512 frames on Windows), not one sample: a short delay inside a loop needs a custom node.
 - A `Video` is rooted for ever (`JSVideo::Constructor`): it's never collected, nor is its canvas.
 - `Json::Reader` (jsoncpp) is deprecated upstream, `Json::CharReaderBuilder` replaces it.
 - The custom title bar on macOS (`<titlebar>custom</titlebar>`: a full size content view, the traffic lights hidden or

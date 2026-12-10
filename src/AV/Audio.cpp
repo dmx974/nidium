@@ -9,6 +9,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
+
+#include <algorithm>
 #include <unistd.h>
 #include <pthread.h>
 #include <sys/stat.h>
@@ -322,29 +324,122 @@ void Audio::processQueue()
         return;
     }
 
-    /*
-        Every node starts the round as not processed : a node mixing
-        several sources then waits for all of them, and runs once.
-    */
-    m_Round++;
-
-    for (sources = m_Sources; sources != NULL; sources = sources->next) {
-        if (sources->curr != NULL && sources->curr->m_IsConnected) {
-            sources->curr->resetProcessed(m_Round);
-        }
+    if (m_GraphChanged) {
+        this->buildOrder();
     }
 
-    sources = m_Sources;
-
-    while (sources != NULL) {
-        SPAM(("curr=%p connected=%d\n", m_Sources->curr,
-              m_Sources->curr->m_IsConnected));
-        if (sources->curr != NULL && sources->curr->m_IsConnected) {
-            sources->curr->processQueue();
-        }
-        sources = sources->next;
+    /* Each node after the ones it reads (but for the feedbacks), once */
+    for (AudioNode *node : m_Order) {
+        node->processBlock();
     }
     SPAM(("-------------------------- finished\n"));
+}
+
+/*
+    The order of the nodes : a depth first search from the sources, along
+    the wires, gives each node after all the ones it reads (the reverse of
+    the order the search leaves them). A wire to a node that the search is
+    still in closes a loop : it's a feedback, read one round later (see
+    NodeIO), so the loop runs. As the DelayNode of the Web Audio API, but
+    any loop gets it : a delay node in the loop adds its own delay.
+    Computed again before the round that follows a change of the graph.
+*/
+void Audio::buildOrder()
+{
+    m_Order.clear();
+    m_Visit++;
+
+    for (AudioSources *sources = m_Sources; sources != NULL;
+         sources = sources->next) {
+        if (sources->curr != NULL && sources->curr->m_Visit != m_Visit) {
+            this->visitNode(sources->curr);
+        }
+    }
+
+    std::reverse(m_Order.begin(), m_Order.end());
+
+    /*
+        The buffers of the feedbacks, and the frames they're mixed in : the
+        reader of a feedback mixes its inputs in its own frame (it would
+        erase the one of the node before, which is processed after it).
+    */
+    int frameSamples = m_OutputParameters->m_FramesPerBuffer;
+
+    for (AudioNode *node : m_Order) {
+        for (int i = 0; i < node->m_InCount; i++) {
+            NodeLink *link = node->m_Input[i];
+
+            for (int j = 0; j < NIDIUM_AUDIO_NODE_WIRE_SIZE; j++) {
+                NodeIO *wire = link->wire[j];
+                if (wire == NULL) {
+                    continue;
+                }
+                if (wire->m_Feedback && wire->m_Delay == NULL) {
+                    wire->m_Delay
+                        = static_cast<float *>(calloc(frameSamples, sizeof(float)));
+                } else if (!wire->m_Feedback && wire->m_Delay != NULL) {
+                    free(wire->m_Delay);
+                    wire->m_Delay = NULL;
+                }
+            }
+
+            if (link->m_HaveFeedback) {
+                node->ownFrame(i);
+            }
+        }
+    }
+
+    m_GraphChanged = false;
+}
+
+void Audio::visitNode(AudioNode *node)
+{
+    node->m_Visit   = m_Visit;
+    node->m_OnStack = true;
+
+    /* What the wires to this node were : they're classified again */
+    for (int i = 0; i < node->m_InCount; i++) {
+        node->m_Input[i]->m_HaveFeedback = false;
+        for (int j = 0; j < NIDIUM_AUDIO_NODE_WIRE_SIZE; j++) {
+            if (node->m_Input[i]->wire[j] != NULL) {
+                node->m_Input[i]->wire[j]->m_Feedback = false;
+            }
+        }
+    }
+
+    for (int i = 0; i < node->m_OutCount; i++) {
+        for (int j = 0; j < NIDIUM_AUDIO_NODE_WIRE_SIZE; j++) {
+            NodeIO *wire = node->m_Output[i]->wire[j];
+            if (wire == NULL) {
+                continue;
+            }
+
+            AudioNode *next = wire->m_Node;
+            wire->m_Feedback = false;
+            wire->m_Peer     = NULL;
+
+            if (next->m_Visit == m_Visit && next->m_OnStack) {
+                /* A loop : the end of the wire on the side of |next| */
+                NodeLink *in = next->m_Input[wire->m_Channel];
+                for (int k = 0; k < NIDIUM_AUDIO_NODE_WIRE_SIZE; k++) {
+                    NodeIO *peer = in->wire[k];
+                    if (peer != NULL && peer->m_Node == node
+                        && peer->m_Channel == i && !peer->m_Feedback) {
+                        peer->m_Feedback   = true;
+                        in->m_HaveFeedback = true;
+                        wire->m_Feedback   = true;
+                        wire->m_Peer       = peer;
+                        break;
+                    }
+                }
+            } else if (next->m_Visit != m_Visit) {
+                this->visitNode(next);
+            }
+        }
+    }
+
+    node->m_OnStack = false;
+    m_Order.push_back(node);
 }
 
 /*
@@ -682,6 +777,7 @@ AudioNode *Audio::addSource(AudioNode *source, bool externallyManaged)
 
     m_Sources = sources;
     m_SourcesCount++;
+    m_GraphChanged = true;
 
     this->unlockSources();
     this->unlockQueue();
@@ -709,6 +805,7 @@ void Audio::removeSource(AudioSource *source)
             }
 
             delete sources;
+            m_GraphChanged = true;
 
             this->unlockSources();
             this->unlockQueue();

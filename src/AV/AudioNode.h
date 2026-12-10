@@ -47,14 +47,26 @@ enum ArgType
     One end of a wire : the node at the other end and its channel. The frame
     of that channel is read from the node each time (frame()) : it changes
     when the graph does.
+
+    A wire that closes a loop is a feedback (see Audio::buildOrder()) : its
+    reader runs before its writer, so it reads the block the writer gave at
+    the round before, kept in m_Delay (one block of delay, as the DelayNode
+    of the Web Audio API). The end of the reader owns the buffer, the end of
+    the writer reaches it through m_Peer.
 */
 struct NodeIO
 {
     AudioNode *m_Node;
     bool m_Feedback;
     int m_Channel;
+    float *m_Delay = nullptr;
+    NodeIO *m_Peer = nullptr;
     NodeIO(AudioNode *node, int channel)
         : m_Node(node), m_Feedback(false), m_Channel(channel){};
+    ~NodeIO()
+    {
+        free(m_Delay);
+    }
 
     inline float *frame() const;
 };
@@ -185,13 +197,23 @@ public:
     void callback(NodeMessageCallback cbk, void *custom, bool block);
     bool set(const char *name, ArgType type, void *value, unsigned long size);
     void get(const char *name);
-    void updateFeedback(AudioNode *nOut);
     void updateWiresFrame(int channel, float *frame);
     void updateWiresFrame(int channel, float *frame, float *discardFrame);
+    void updateWiresFrame(int channel,
+                          float *frame,
+                          float *discardFrame,
+                          std::vector<AudioNode *> &seen);
     bool queue(NodeLink *in, NodeLink *out);
     bool unqueue(NodeLink *in, NodeLink *out);
     bool recurseGetData(int *sourceFailed);
-    void processQueue();
+    /*
+        Process one block : mix the inputs, process(), give the result to the
+        outputs. The nodes before this one were processed already, see
+        Audio::buildOrder().
+    */
+    void processBlock();
+    /* The frame of |channel| is the node's own (not the one of the node before) */
+    void ownFrame(int channel);
     /*
         Compute m_IsConnected again for this node and every node wired to
         it, directly or not. Call it, with the queue locked, each time a
@@ -217,9 +239,6 @@ public:
         return true;
     }
 
-    /* Mark this node and the ones after it as not processed, once per round */
-    void resetProcessed(uint64_t round);
-
     virtual ~AudioNode() = 0;
 
 protected:
@@ -237,7 +256,10 @@ private:
                sizeof(void *));
         return owner == static_cast<void *>(this);
     }
-    uint64_t m_Round = 0;
+    /* Audio::buildOrder() : last search that reached it, and on its stack */
+    friend class Audio;
+    uint64_t m_Visit = 0;
+    bool m_OnStack   = false;
     void collectWired(std::vector<AudioNode *> &nodes);
     bool reaches(bool source, std::vector<AudioNode *> &seen);
     NodeIO **getWire(NodeLink *link)

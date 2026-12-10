@@ -103,6 +103,7 @@ if (args["file"]) {
             'AV/SourceNode.js',
             'AV/CustomeNode.js',
             'AV/CustomSourceNode.js',
+            'AV/AudioGraph.js',
             'AV/AudioThread.js',
             'AV/GainNode.js',
             'AV/Sound.js',

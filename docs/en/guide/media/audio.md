@@ -47,8 +47,18 @@ src.open("music.ogg");
 | `reverb`, `stereo-enhancer` | | `width` for the second one |
 | `target` | the output | |
 
-A node is processed once per buffer, when all its connected inputs are. A wire back to an earlier node (a feedback
-loop) is never processed: do the feedback inside a custom node. The sound of a video is a source node too:
+A node is processed once per buffer, after all its connected inputs. A wire back to an earlier node (a feedback
+loop) gives the buffer of the round before: the loop works, with a delay of one buffer (as the `DelayNode` of the Web
+Audio API), so put a `gain` under 1 in it or it grows for ever:
+
+```javascript
+dsp.connect(src.output[0], echo.input[0]);
+dsp.connect(echo.output[0], out.input[0]);
+dsp.connect(echo.output[0], fade.input[0]);           // fade: a gain of 0.5
+dsp.connect(fade.output[0], echo.input[0]);           // back: one buffer later
+```
+
+A delay shorter than one buffer (a comb filter, a flanger) is done inside a custom node. The sound of a video is a source node too:
 `video.getAudioNode()`.
 
 Formats: MP3, AAC, Vorbis, Opus, FLAC, WAV and PCM, AC-3 and WMA, in MP3, Ogg, Matroska/WebM, MP4/MOV, WAV, FLAC,

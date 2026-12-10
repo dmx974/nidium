@@ -7,6 +7,8 @@
 #define av_audio_h__
 
 #include <stdint.h>
+
+#include <vector>
 #include <pthread.h>
 
 #include <ape_netlib.h>
@@ -130,6 +132,14 @@ public:
     void unlockSources();
     void lockQueue();
     void unlockQueue();
+    /*
+        A wire, a node or a source was added or removed : the order of the
+        nodes is computed again before the next round. With the queue locked.
+    */
+    void graphChanged()
+    {
+        m_GraphChanged = true;
+    }
     void postMessage(AudioMessageCallback cbk, void *custom);
     void postMessage(AudioMessageCallback cbk, void *custom, bool block);
 
@@ -157,7 +167,12 @@ private:
     PaUtilRingBuffer *m_rBufferOut;
     bool m_HaveData, m_NotEmpty;
     bool m_QueueFreeLock;
-    uint64_t m_Round = 0;
+    /* The nodes in the order they are processed, see buildOrder() */
+    std::vector<AudioNode *> m_Order;
+    bool m_GraphChanged = true;
+    uint64_t m_Visit    = 0;
+    void buildOrder();
+    void visitNode(AudioNode *node);
     /* Samples (per channel) the queue thread keeps ready in m_rBufferOut */
     unsigned int m_QueueFrames = 0;
     double m_OutputLatency     = 0;

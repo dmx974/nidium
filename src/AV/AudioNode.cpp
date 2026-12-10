@@ -161,37 +161,27 @@ bool AudioNode::set(const char *name,
     return false;
 }
 
-void AudioNode::updateFeedback(AudioNode *nOut)
-{
-    // SPAM(("updateFeedback called\n"));
-    for (int i = 0; i < m_InCount; i++) {
-        for (int j = 0; j < m_Input[i]->m_Count; j++) {
-            // SPAM(("checking input #%d wire %d; node = %p/%p\n", i, j,
-            // m_Input[i]->wire[j]->m_Node, nOut));
-            if (!m_Input[i]->wire[j]->m_Feedback
-                && m_Input[i]->wire[j]->m_Node == nOut) {
-                // SPAM(("= = = = = = = = = = Its a feedback\n"));
-                // It's a feedback
-                m_Input[i]->wire[j]->m_Feedback = true;
-                m_Input[i]->m_HaveFeedback      = true;
-                return;
-            } else if (!m_Input[i]->wire[j]->m_Feedback) {
-                // SPAM(("Go back\n"));
-                // Go back a node, and check
-                m_Input[i]->wire[j]->m_Node->updateFeedback(nOut);
-            }
-        }
-    }
-
-    return;
-}
-
 void AudioNode::updateWiresFrame(int channel, float *frame)
 {
     this->updateWiresFrame(channel, frame, NULL);
 }
 void AudioNode::updateWiresFrame(int channel, float *frame, float *discardFrame)
 {
+    std::vector<AudioNode *> seen;
+    this->updateWiresFrame(channel, frame, discardFrame, seen);
+}
+
+void AudioNode::updateWiresFrame(int channel,
+                                 float *frame,
+                                 float *discardFrame,
+                                 std::vector<AudioNode *> &seen)
+{
+    /* Around a loop, back to a node already updated */
+    if (std::find(seen.begin(), seen.end(), this) != seen.end()) {
+        return;
+    }
+    seen.push_back(this);
+
     // Stop updating wire when a framed owned by the node is met
     // Note : If the frame owned is the one that need to be updated
     // (dicardFrame) do not stop and update it
@@ -202,17 +192,17 @@ void AudioNode::updateWiresFrame(int channel, float *frame, float *discardFrame)
 
     m_Frames[channel] = frame;
 
-    if (!m_Output[channel]) {
+    if (channel >= m_OutCount || !m_Output[channel]) {
         return;
     }
 
-    int count = m_Output[channel]->m_Count;
-    for (int i = 0; i < count; i++) {
-        m_Output[channel]->wire[i]->m_Node->updateWiresFrame(channel, frame,
-                                                             discardFrame);
+    /* The wires removed leave holes */
+    for (int i = 0; i < NIDIUM_AUDIO_NODE_WIRE_SIZE; i++) {
+        NodeIO *wire = m_Output[channel]->wire[i];
+        if (wire != NULL) {
+            wire->m_Node->updateWiresFrame(channel, frame, discardFrame, seen);
+        }
     }
-
-    return;
 }
 
 bool AudioNode::queue(NodeLink *in, NodeLink *out)
@@ -274,8 +264,8 @@ bool AudioNode::queue(NodeLink *in, NodeLink *out)
     in->m_Count++;
     out->m_Count++;
 
-    // Check if wire created a feedback somewhere
-    this->updateFeedback(out->m_Node);
+    /* The order of the nodes and the loops are found again, see Audio::buildOrder() */
+    m_Audio->graphChanged();
 
     // Go trought all the node connected to this one,
     // and update "isConnected" for each one.
@@ -342,52 +332,36 @@ bool AudioNode::unqueue(NodeLink *input, NodeLink *output)
     /* The two nodes may not be wired together anymore */
     this->updateIsConnected();
     input->m_Node->updateIsConnected();
+    m_Audio->graphChanged();
 
     m_Audio->unlockQueue();
     return true;
 }
 
-void AudioNode::processQueue()
+void AudioNode::ownFrame(int channel)
 {
-    SPAM(("Process queue on %p\n", this));
+    if (m_Frames[channel] != NULL && this->isFrameOwner(m_Frames[channel])) {
+        return;
+    }
+
+    /* The nodes after this one that shared the frame share the new one */
+    float *frame      = this->newFrame();
+    m_Frames[channel] = NULL;
+    this->updateWiresFrame(channel, frame);
+}
+
+void AudioNode::processBlock()
+{
+    SPAM(("Process block on %p\n", this));
 
     if (!m_IsConnected) {
         SPAM(("    Node is not connected %p\n", this));
         return;
     }
 
-    // Let's go for a new round.
-    // First mark all output as unprocessed
-    for (int i = 0; i < m_OutCount; i++) {
-        int j = 0;
-        NODE_IO_FOR(j, m_Output[i])
-        SPAM(("    Marking output at %p as unprocessed (%p)\n",
-              m_Output[i]->wire[j]->m_Node, this));
-        m_Output[i]->wire[j]->m_Node->m_Processed = false;
-        NODE_IO_FOR_END(j)
-    }
-
-    // Do we have all data we need to process this node?
-    for (int i = 0; i < m_InCount; i++) {
-        int j = 0;
-        NODE_IO_FOR(j, m_Input[i])
-        if (!m_Input[i]->wire[j]->m_Node->m_Processed
-            && m_Input[i]->wire[j]->m_Node->m_IsConnected) {
-            SPAM(("    Input %p havn't been processed, return\n",
-                  m_Input[i]->wire[j]->m_Node));
-            // Needed data havn't been processed yet. Return.
-            return;
-        } else {
-            if (!m_Input[i]->wire[j]->m_Node->m_IsConnected) {
-                SPAM(("    Input %p isn't connected. No need to process\n",
-                      m_Input[i]->wire[j]->m_Node));
-            } else {
-                SPAM(("    Input at %p is already processed\n",
-                      m_Input[i]->wire[j]->m_Node));
-            }
-        }
-        NODE_IO_FOR_END(j)
-    }
+    /* m_BufferSize is the size in bytes of one channel */
+    size_t frameBytes = m_Audio->m_OutputParameters->m_BufferSize;
+    int frameSamples  = m_Audio->m_OutputParameters->m_FramesPerBuffer;
 
     // Some sanity check and merge input if needed
     for (int i = 0; i < m_InCount; i++) {
@@ -402,9 +376,10 @@ void AudioNode::processQueue()
             With one input, the frame of the channel is usually the one of
             the node before : nothing to do. Else it's the sum of the
             inputs. That includes a lone input with its own frame, which is
-            what is left when the other inputs were disconnected.
+            what is left when the other inputs were disconnected, and a
+            feedback (its block is the one of the round before).
         */
-        bool mix = m_Input[i]->m_Count > 1;
+        bool mix = m_Input[i]->m_Count > 1 || m_Input[i]->m_HaveFeedback;
 
         if (m_Input[i]->m_Count == 1 && !m_Input[i]->m_HaveFeedback) {
             int j = 0;
@@ -414,26 +389,19 @@ void AudioNode::processQueue()
         }
 
         if (mix) {
-            // Reset buffer
-            if (!m_Input[i]->m_HaveFeedback) {
-                /* m_BufferSize is the size in bytes of one channel */
-                memset(m_Frames[i], 0,
-                       m_Audio->m_OutputParameters->m_BufferSize);
-            }
+            memset(m_Frames[i], 0, frameBytes);
 
             // Merge all input
             int j = 0;
             NODE_IO_FOR(j, m_Input[i])
+            NodeIO *wire = m_Input[i]->wire[j];
             /* A node that isn't fed anymore has no frame, or an old one */
-            float *inFrame = m_Input[i]->wire[j]->frame();
+            float *inFrame = wire->m_Feedback ? wire->m_Delay : wire->frame();
             if (inFrame != NULL && m_Frames[i] != inFrame
-                && m_Input[i]->wire[j]->m_Node->m_IsConnected) {
+                && wire->m_Node->m_IsConnected) {
                 SPAM(("    Merging input #%d from %p to %p\n",
-                      m_Input[i]->m_Channel, m_Input[i]->wire[j]->m_Node,
-                      this));
-                SPAM(("    frames=%p from %p\n", m_Frames[i], inFrame));
-                for (int k = 0;
-                     k < m_Audio->m_OutputParameters->m_FramesPerBuffer; k++) {
+                      m_Input[i]->m_Channel, wire->m_Node, this));
+                for (int k = 0; k < frameSamples; k++) {
                     m_Frames[i][k] += inFrame[k];
                 }
             }
@@ -452,40 +420,32 @@ void AudioNode::processQueue()
     }
 
     for (int i = 0; i < m_OutCount; i++) {
-        // Have multiple data on one output.
-        // Copy output data to next bloc
-        if (m_Output[i]->m_Count > 1) {
-            int j = 0;
-            NODE_IO_FOR(j, m_Output[i])
-            float *outFrame = m_Output[i]->wire[j]->frame();
-            if (outFrame != NULL && outFrame != m_Frames[i]) {
-                for (int k = 0;
-                     k < m_Audio->m_OutputParameters->m_FramesPerBuffer; k++) {
-                    outFrame[k] = m_Frames[i][k];
-                }
-            }
-            NODE_IO_FOR_END(j)
-        }
-    }
-
-    SPAM(("Marking node %p as processed\n", this));
-    m_Processed = true;
-
-    // Go process next outputs
-    int count = 0;
-    for (int i = 0; i < m_OutCount; i++) {
         int j = 0;
         NODE_IO_FOR(j, m_Output[i])
-        if (!m_Output[i]->wire[j]->m_Node->m_Processed) {
-            m_Output[i]->wire[j]->m_Node->processQueue();
-        }
-        if (m_Output[i]->wire[j]->m_Node->m_Processed) {
-            count++;
+        NodeIO *wire = m_Output[i]->wire[j];
+        if (wire->m_Feedback) {
+            /* Read by the next round, see NodeIO */
+            if (wire->m_Peer && wire->m_Peer->m_Delay) {
+                if (m_Frames[i] != NULL) {
+                    memcpy(wire->m_Peer->m_Delay, m_Frames[i], frameBytes);
+                } else {
+                    memset(wire->m_Peer->m_Delay, 0, frameBytes);
+                }
+            }
+        } else if (m_Output[i]->m_Count > 1) {
+            // Have multiple data on one output.
+            // Copy output data to next bloc
+            float *outFrame = wire->frame();
+            if (outFrame != NULL && m_Frames[i] != NULL
+                && outFrame != m_Frames[i]) {
+                memcpy(outFrame, m_Frames[i], frameBytes);
+            }
         }
         NODE_IO_FOR_END(j)
     }
 
-    SPAM(("----- processQueue on node %p finished\n", this));
+    SPAM(("Marking node %p as processed\n", this));
+    m_Processed = true;
 }
 
 float *AudioNode::newFrame()
@@ -639,6 +599,9 @@ AudioNode::~AudioNode()
         node->updateIsConnected();
     }
 
+    /* Before the next round, see Audio::buildOrder() */
+    m_Audio->graphChanged();
+
     free(m_Frames);
 
     for (int i = 0; i < m_InCount; i++) {
@@ -740,23 +703,6 @@ bool AudioNode::updateIsConnected()
     }
 
     return m_IsConnected;
-}
-
-void AudioNode::resetProcessed(uint64_t round)
-{
-    if (m_Round == round) {
-        return;
-    }
-
-    m_Round     = round;
-    m_Processed = false;
-
-    for (int i = 0; i < m_OutCount; i++) {
-        int j = 0;
-        NODE_IO_FOR(j, m_Output[i])
-        m_Output[i]->wire[j]->m_Node->resetProcessed(round);
-        NODE_IO_FOR_END(j)
-    }
 }
 
 /*
