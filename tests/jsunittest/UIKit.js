@@ -2419,6 +2419,85 @@ Tests.registerAsync("UIKit stack created by a script after the layout is as high
     });
 }, 3000);
 
+Tests.registerAsync("UIKit data-table takes a percentage width and flexGrow", function(next) {
+    overlayRoot(function(container) {
+        container.style.width = 400;
+        container.style.flexDirection = "column";
+        var pct = Elements.Create("ui-data-table", {});
+        pct.style.width = "50%";
+        pct.style.height = 100;
+        var stretch = Elements.Create("ui-data-table", {});
+        stretch.style.alignSelf = "stretch";
+        stretch.style.height = 100;
+        var plain = Elements.Create("ui-data-table", {});
+        plain.style.height = 100;
+        var row = Elements.Create("section", {});
+        row.style.flexDirection = "row";
+        row.style.width = 400;
+        var grow = Elements.Create("ui-data-table", {});
+        grow.style.flexGrow = 1;
+        grow.style.height = 100;
+        row.add(grow);
+        [pct, stretch, plain, row].forEach(function(e) { container.add(e); });
+        var finish = function(e) { container.removeFromParent(); e && Assert(false, String(e)); next(); };
+        setTimeout(function() {
+            try {
+                Assert.equal(pct.getDimensions().width, 200, "50% of 400");
+                Assert.equal(stretch.getDimensions().width, 400, "alignSelf: stretch");
+                Assert.equal(grow.getDimensions().width, 400, "flexGrow in a row");
+                Assert.equal(plain.getDimensions().width, 800, "no size: the default");
+                finish();
+            } catch (e) { finish(e); }
+        }, 300);
+    });
+}, 3000);
+
+Tests.registerAsync("UIKit tabs size to their tabs and follow them when they come and go", function(next) {
+    overlayRoot(function(container) {
+        container.style.flexDirection = "row";
+        var tabs = Elements.Create("ui-tabs", { variant: "pills" });
+        var mk = function(v) { var t = Elements.Create("ui-tab", { value: v, label: "Tab " + v }); return t; };
+        container.add(tabs);
+        var finish = function(e) { container.removeFromParent(); e && Assert(false, String(e)); next(); };
+        var w = function() { return tabs.getDimensions().width; };
+        setTimeout(function() {
+            try {
+                var a = mk("a"), b = mk("b");
+                tabs.add(a);
+                tabs.add(b);
+                setTimeout(function() {
+                    try {
+                        var two = w();
+                        Assert(two > 100, "two tabs give a width : " + two);
+                        Assert.equal(tabs.value, "a", "the first tab is selected");
+                        var c = mk("c");
+                        tabs.add(c);
+                        setTimeout(function() {
+                            try {
+                                Assert(w() > two + 40, "a third tab widens it : " + w() + " vs " + two);
+                                a.label = "A much longer label";
+                                setTimeout(function() {
+                                    try {
+                                        Assert(w() > two + 100, "a longer label widens it : " + w());
+                                        var wide = w();
+                                        tabs.removeChild(c);
+                                        setTimeout(function() {
+                                            try {
+                                                Assert(w() < wide - 40, "removing a tab narrows it : " + w());
+                                                finish();
+                                            } catch (e) { finish(e); }
+                                        }, 150);
+                                    } catch (e) { finish(e); }
+                                }, 150);
+                            } catch (e) { finish(e); }
+                        }, 150);
+                    } catch (e) { finish(e); }
+                }, 150);
+            } catch (e) { finish(e); }
+        }, 100);
+    });
+}, 4000);
+
 Tests.registerAsync("UIKit toggle group single : selected, n-model and required", function(next) {
     overlayRoot(function(container) {
         var g = Elements.Create("ui-toggle-group", { mode: "single", required: true, selected: "b" });

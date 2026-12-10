@@ -20,7 +20,7 @@ bin\nidium.exe demos\starters\analytics\index.nml
 
 ## Idle cost
 
-Nothing runs while nothing moves. The landscape renders from `requestAnimationFrame` only while it is easing (heights, rotation, highlight), the chart and the cards paint on demand, and the only timer is the feed's. With Live off the app is at about one frame a second (the engine's own timers), with Live on a push costs about three frames. The Orbit switch is the one thing that keeps frames coming, by design.
+Nothing runs while nothing moves. The landscape renders from `requestAnimationFrame` only while it is easing (heights, rotation, highlight), the chart and the cards paint on demand, and the only timer is the feed's. With Live off the feed timer is cleared, and the app draws nothing (a few frames after the last change, then none: `document.getFrameRecords()` shows it). With Live on a push costs about three frames. The Orbit switch is the one thing that keeps frames coming, by design.
 
 ## Files
 
@@ -32,5 +32,5 @@ Nothing runs while nothing moves. The landscape renders from `requestAnimationFr
 ## For your own app
 
 - `<ui-data-table>` has an event `hover { row }` and `highlight(row)`, for what is shown next to it.
-- A page of cards can sit on `<ui-scroll-area>`, which measures its content, and the table takes its width from its card in a script (a percentage is not a size for it).
+- A page of cards can sit on `<ui-scroll-area>`, which measures its content. `<ui-data-table>` takes a percentage width (or `flexGrow`), and `<ui-tabs>` sizes itself to its tabs and follows them (`n-for`).
 - `store.hover` is the pattern for linking two views: each one writes it from its own mouse events and reads it to show the highlight.

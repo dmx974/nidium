@@ -37,6 +37,11 @@
             super(attributes);
             this.style.display = "none";
         }
+        /* A label, a value or an icon changed: the header and the width follow */
+        propChanged() {
+            const parent = this.getParent();
+            parent && parent.childrenChanged && parent.childrenChanged(this);
+        }
     }
 
     class TabPanel extends UI.Component {
@@ -90,16 +95,52 @@
 
         onload() {
             super.onload();
-            if (!this.value) {
-                const first = this.tabs()[0];
-                first && (this.value = first.value);
+            this.syncTabs();
+        }
+
+        /* The tabs and the panels are children that come and go (n-for, scripts): follow them */
+        add(child) {
+            const r = super.add(child);
+            this.childrenChanged(child);
+            return r;
+        }
+        insertBefore(child, ref) {
+            const r = super.insertBefore(child, ref);
+            this.childrenChanged(child);
+            return r;
+        }
+        removeChild(child) {
+            const r = super.removeChild(child);
+            this.childrenChanged(child);
+            return r;
+        }
+        childrenChanged(child) {
+            if (child instanceof Tab || child instanceof TabPanel) {
+                /* Once the rows of an n-for are all in */
+                clearTimeout(this._syncTimer);
+                this._syncTimer = setTimeout(() => this.syncTabs(), 0);
+            }
+        }
+
+        /* The first tab is selected when none is, the panels follow, and the width is what the tabs need */
+        syncTabs() {
+            const tabs = this.tabs();
+            if (!this.value && tabs.length) {
+                this.value = tabs[0].value;
             }
             this.syncPanels();
+            const rects = this.layoutTabs();
+            const last = rects[rects.length - 1];
+            this.style.minWidth = last ? last.x + last.w + 4 : 0;
+            this.style.paddingTop = HEADER + (this.panels().length ? 8 : 0);
+            this.requestPaint();
         }
 
         propChanged(name) {
             if (name == "value") {
                 this.syncPanels();
+            } else if (name == "variant") {
+                this._uiValues && this.syncTabs();
             }
         }
 

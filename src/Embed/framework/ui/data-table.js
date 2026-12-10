@@ -194,9 +194,24 @@
             }
         }
 
-        measure() {
-            if (!this.style.width || isNaN(this.style.width)) this.style.width = 800;
-            if (!this.style.height || isNaN(this.style.height)) this.style.height = 420;
+        /* A size left out gets a default once the table is in the tree (a script sets its style after creating it), unless it is sized otherwise: a percentage ("100%"), flexGrow, alignSelf: "stretch" */
+        onload() {
+            super.onload();
+            this.applyDefaultSize();
+        }
+        measure() {}
+        applyDefaultSize() {
+            const s = this.style, grows = s.flexGrow > 0, stretch = s.alignSelf == "stretch";
+            if (s.width === undefined || s.width === null || s.width === 0) {
+                if (!grows && !stretch) s.width = 800;
+            } else if (typeof s.width == "number" && isNaN(s.width)) {
+                s.width = 800;
+            }
+            if (s.height === undefined || s.height === null || s.height === 0) {
+                if (!grows) s.height = 420;
+            } else if (typeof s.height == "number" && isNaN(s.height)) {
+                s.height = 420;
+            }
         }
 
         propChanged(name) {

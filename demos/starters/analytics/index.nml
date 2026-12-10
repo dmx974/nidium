@@ -24,10 +24,11 @@
 
     <script setup>
         import { useAnalytics } from "./store.js";
-        import { makeEvent, money } from "./data.js";
+        import { RANGES, makeEvent, money } from "./data.js";
         import "./components.js";
 
         const store = useAnalytics();
+        const ranges = Object.keys(RANGES);
         const orbit = ref(false);
         const table = ref(null);
 
@@ -66,22 +67,20 @@
                   ctx.stroke(p);
               } }
         ];
-        /* The table takes the width of its card (a percentage is not a size for it) */
-        const fitTable = () => {
-            const d = table.value && table.value.getParent().getDimensions();
-            if (d && d.width > 100) table.value.style.width = Math.floor(d.width - 48);
-        };
         window.on("ready", () => {
             table.value.columns = columns;
             table.value.setSort([{ key: "revenue", dir: "desc" }]);
             table.value.rows = tableRows.value;
-            [0, 150, 600].forEach((ms) => setTimeout(fitTable, ms));
         });
-        window.on("resize", () => setTimeout(fitTable, 60));
 
         /* The feed: a few events at start, then one every two seconds while it is live (nothing when it is paused) */
         for (let i = 0; i < 8; i++) store.feed.push(makeEvent());
-        setInterval(() => { if (store.live) store.push(makeEvent()); }, 2200);
+        /* The timer only exists while the feed is live: a timer that does nothing still wakes the engine up */
+        let feedTimer = null;
+        watchEffect(() => {
+            clearInterval(feedTimer);
+            feedTimer = store.live ? setInterval(() => store.push(makeEvent()), 2200) : null;
+        });
         const badge = (e) => ({ order: "default", signup: "secondary", upgrade: "success", refund: "destructive" }[e.type]);
         const amount = (e) => (e.amount ? (e.amount > 0 ? "+" : "-") + money(Math.abs(e.amount)) : "");
         const clock = (e) => new Date(e.time).toTimeString().slice(0, 8);
@@ -92,11 +91,8 @@
             <section class="top">
                 <ui-icon name="ion-planet" size="26" color="primary"></ui-icon>
                 <ui-text variant="h3">Meridian</ui-text>
-                <ui-tabs variant="pills" style="width: 250, height: 40" :value="store.range" @input="store.setRange($event.value)">
-                    <ui-tab value="24h" label="24h"></ui-tab>
-                    <ui-tab value="7d" label="7d"></ui-tab>
-                    <ui-tab value="30d" label="30d"></ui-tab>
-                    <ui-tab value="90d" label="90d"></ui-tab>
+                <ui-tabs variant="pills" :value="store.range" @input="store.setRange($event.value)">
+                    <ui-tab n-for="r in ranges" :key="r" :value="r" :label="r"></ui-tab>
                 </ui-tabs>
                 <section class="grow"></section>
                 <ui-switch label="Orbit" :checked="orbit" @input="orbit = $event.checked"></ui-switch>
@@ -129,7 +125,7 @@
                         <ui-card class="wide">
                             <ui-card-header title="Countries" description="Sort with the headers, filter with the row under them."></ui-card-header>
                             <ui-card-content>
-                                <ui-data-table ref="table" filters="true" style="height: 340" @hover="onTableHover($event)"></ui-data-table>
+                                <ui-data-table ref="table" filters="true" style='width: "100%", height: 340' @hover="onTableHover($event)"></ui-data-table>
                             </ui-card-content>
                         </ui-card>
                         <ui-card class="narrow">
