@@ -36,6 +36,7 @@ $demos = @(
     @("Photoreal: Scan", "showcase/photoreal/scan/index.nml"),
     @("Photoreal: Forest", "showcase/photoreal/forest/index.nml"),
     @("Photoreal: Atelier", "showcase/photoreal/atelier/index.nml"),
+    @("Photoreal: Cathedral", "showcase/photoreal/cathedral/index.nml"),
     @("Extrude", "showcase/extrude/index.nml"),
     @("WebGL 2 bench", "showcase/webgl2-bench/index.nml"),
     @("Mission control", "showcase/mission-control/index.nml"),
@@ -128,8 +129,7 @@ $demos = @(
 )
 
 $wip = @(
-    @("WIP Imprint (2 of 5 chapters)", "showcase/imprint/index.nml"),
-    @("WIP Photoreal: Cathedral", "showcase/photoreal/cathedral/index.nml")
+    @("WIP Imprint (2 of 5 chapters)", "showcase/imprint/index.nml")
 )
 
 if ($IncludeWip) {
