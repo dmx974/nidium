@@ -39,9 +39,7 @@ class Layer {
         if (Morph.debug && !this.logged) { this.logged = {}; }
         if (Morph.debug && !this.logged[name]) { this.logged[name] = 1; Morph.log("uniform " + name + " = " + l); }
         if (l === null || l === undefined || l < 0) return;
-        // The programs of 2D canvases have uniform1f() and the vector forms (uniform2fv...) only
-        if (v.length == 1) this.program.uniform1f(l, v[0]);
-        else this.program["uniform" + v.length + "fv"](l, v);
+        this.program["uniform" + v.length + "f"](l, ...v);
     }
     put(img) { this.ctx.putImageData(img, 0, 0); }
     resize(w, h) {

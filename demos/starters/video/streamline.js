@@ -138,13 +138,21 @@ function drawThumb(ctx, x, y, w, h, v, t, radius) {
     }
     ctx.globalAlpha = 1;
 
-    /* The headline: the first words of the title */
-    const words = v.title.split(" ").slice(0, 2).join(" ").toUpperCase();
-    const f = { fontSize: Math.max(11, Math.round(h * 0.17)), fontFamily: UI.theme.fontFamilyStrong };
+    /* The headline: the whole title, in at most 2 lines (the font shrinks until it fits) */
+    const text = v.title.toUpperCase(), maxW = w * 0.86;
+    let size = Math.max(11, Math.round(h * 0.17)), f, lines;
+    for (;;) {
+        f = { fontSize: size, fontFamily: UI.theme.fontFamilyStrong };
+        lines = UI.wrapText(text, maxW, f);
+        if (lines.length <= 2 || size <= 9) break;
+        size--;
+    }
+    lines = ellipsizeLines(text, maxW, f, 2);
+    const lh = size * 1.15;
     UI.setFont(ctx, f);
     ctx.fillStyle = "rgba(255,255,255,0.92)";
     ctx.textBaseline = "middle";
-    ctx.fillText(words, x + w * 0.07, y + h * 0.5);
+    lines.forEach((l, i) => ctx.fillText(l, x + w * 0.07, y + h * 0.5 + (i - (lines.length - 1) / 2) * lh));
     ctx.restore();
 }
 

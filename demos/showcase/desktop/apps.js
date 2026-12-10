@@ -60,7 +60,7 @@ class TerminalView extends UI.Component {
         ctx.textBaseline = "alphabetic";
         ctx.textAlign = "left";
         const lh = 18, rows = Math.floor((h - 16) / lh) - 1;
-        const shown = this.lines.slice(-rows);
+        const shown = this.wrap(w - 28).slice(-rows);
         shown.forEach((l, i) => {
             ctx.fillStyle = l.startsWith("$") ? "#8be9fd" : l.startsWith("!") ? "#ff6e6e" : "#c9d1d9";
             ctx.fillText(l, 14, 22 + i * lh);
@@ -75,6 +75,25 @@ class TerminalView extends UI.Component {
             ctx.fillStyle = "rgba(248, 248, 242, 0.8)";
             ctx.fillRect(x + 1, y - 12, 8, 15);
         }
+    }
+    /* The lines as they are drawn: a line wider than maxW is cut in pieces that fit it */
+    wrap(maxW) {
+        const font = { fontSize: 13, fontFamily: UI.theme.fontFamilyMono };
+        const out = [];
+        for (const line of this.lines) {
+            if (UI.measureText(line, font) <= maxW) { out.push(line); continue; }
+            let rest = line;
+            while (rest.length) {
+                let n = rest.length;
+                while (n > 1 && UI.measureText(rest.slice(0, n), font) > maxW) n--;
+                // Break after the last space that fits, a word is only cut when it's longer than the line
+                const space = rest.lastIndexOf(" ", n - 1);
+                if (n < rest.length && space > 0) n = space + 1;
+                out.push(rest.slice(0, n));
+                rest = rest.slice(n);
+            }
+        }
+        return out;
     }
     onText(text) { this.input += text; this.requestPaint(); }
     onKeyDown(e) {

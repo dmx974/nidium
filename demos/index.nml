@@ -76,6 +76,33 @@
         const gridEl = byId("grid"), catsEl = byId("cats"), scroll = byId("scroll");
         const pvfill = byId("pvfill"), pvempty = byId("pvempty"), pvEl = pvfill.getParent();
         let items = [], cards = [], catRows = [], cat = "all", query = "", selected = null;
+        const DBM = require("DB");
+        const db = new DBM("private://launcher");
+        const dbGet = (k) => { try { const v = db.get(k); return v == null ? "" : String(v); } catch (e) { return ""; } };
+        const save = () => { try { db.set("cat", cat); db.set("query", query); db.set("sel", selected ? selected.path : ""); } catch (e) {} };
+
+        /* The columns of the grid, to move with the arrows */
+        function columns() {
+            const w = gridEl.getDimensions().width;
+            return Math.max(1, Math.floor((w - 56 + 14) / (CARD_W + 14)));
+        }
+
+        function reveal(it) {
+            const top = UI.bounds(it.card).top - UI.bounds(scroll).top, h = scroll.getDimensions().height, pos = scroll.scrollPosition;
+            if (top < pos) scroll.scrollTo(Math.max(0, top - 8), { smooth: true });
+            else if (top + CARD_H > pos + h) scroll.scrollTo(top + CARD_H - h + 16, { smooth: true });
+        }
+
+        function move(dx, dy) {
+            const list = visible();
+            if (!list.length) return;
+            let i = list.indexOf(selected);
+            if (i < 0) i = 0;
+            else i = Math.max(0, Math.min(list.length - 1, i + dx + dy * columns()));
+            select(list[i]);
+            refresh();
+            reveal(list[i]);
+        }
 
         function visible() {
             const words = query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -117,7 +144,7 @@
         }
 
         function command(it) {
-            return it.server ? '"' + exePath(true) + '" "' + winPath(it.rel) + '"' : '"' + exePath(false) + '" "' + winPath(it.rel) + '"';
+            return '"' + exePath(it.server) + '" "' + winPath(it.rel) + '"';
         }
 
         function run(it, here) {
@@ -129,15 +156,13 @@
                 return;
             }
             /* An application: another nidium in its own window */
-            if (!it.server && window.openApplication) {
+            if (!it.server) {
                 globalThis.LAST_COMMAND = "openApplication " + it.rel;
                 if (!globalThis.LAUNCHER_DRY) window.openApplication(it.rel);
                 return;
             }
             /* A server script, in a console: Start-Process uses ShellExecute, the new window doesn't inherit the pipe of window.exec(), which would wait for it to end */
-            const ps = it.server
-                ? "Start-Process -FilePath 'cmd.exe' -ArgumentList '/k \"\"" + exePath(true) + "\" \"" + winPath(it.rel) + "\"\"'"
-                : "Start-Process -FilePath '" + exePath(false) + "' -ArgumentList '\"" + winPath(it.rel) + "\"'";
+            const ps = "Start-Process -FilePath 'cmd.exe' -ArgumentList '/k \"\"" + exePath(true) + "\" \"" + winPath(it.rel) + "\"\"'";
             const start = 'powershell -NoProfile -WindowStyle Hidden -Command "' + ps.replace(/"/g, '\\"') + '"';
             globalThis.LAST_COMMAND = start;
             if (!globalThis.LAUNCHER_DRY) window.exec(start);
@@ -150,7 +175,7 @@
                 const row = UI.create("launch-cat");
                 row.cat = c;
                 row.count = c.id == "all" ? items.length : items.filter((i) => i.cat == c.id).length;
-                row.on("pick", () => { cat = c.id; refresh(); });
+                row.on("pick", () => { cat = c.id; refresh(); save(); });
                 catsEl.add(row);
                 catRows.push(row);
             }
@@ -158,11 +183,11 @@
                 const card = UI.create("launch-card");
                 card.item = it;
                 it.card = card;
-                card.on("pick", () => { select(it); refresh(); });
+                card.on("pick", () => { select(it); refresh(); save(); });
                 card.on("dblclick", () => run(it, false));
                 cards.push(card);
             }
-            byId("search").on("input", (e) => { query = e.value; refresh(); scroll.scrollTo(0, { smooth: false }); });
+            byId("search").on("input", (e) => { query = e.value; refresh(); scroll.scrollTo(0, { smooth: false }); save(); });
             byId("search").on("submit", () => { const l = visible(); l.length && run(l[0], false); });
             byId("run").on("press", () => run(selected, false));
             byId("here").on("press", () => run(selected, true));
@@ -173,7 +198,32 @@
             window.on("resize", fit);
             setTimeout(fit, 100);
             refresh();
-            const start = items.find((i) => i.path == "demos/starters/notes/index.nml") || items[0]; select(start); refresh();
+            /* what was open last time */
+            cat = dbGet("cat") || "all";
+            if (cat != "all" && !CATEGORIES.some((c) => c.id == cat)) cat = "all";
+            query = dbGet("query");
+            byId("search").value = query;
+            const last = dbGet("sel");
+            const start = items.find((i) => i.path == last) || items.find((i) => i.path == "demos/starters/notes/index.nml") || items[0];
+            select(start); refresh(); reveal(start);
+            window.on("keydown", (e) => {
+                const inSearch = UI.focused() === byId("search");
+                if (e.keyCode == 27) {
+                    if (inSearch || query) { byId("search").value = ""; query = ""; UI.blur(); refresh(); save(); }
+                    return;
+                }
+                if (inSearch) {
+                    if (e.keyCode == 40) { UI.blur(); const l = visible(); l.length && (select(l[0]), refresh()); }
+                    return;
+                }
+                if (e.keyCode == 191 || e.keyCode == 111) { UI.focus(byId("search")); setTimeout(() => { const se = byId("search"); if (se.value.endsWith("/")) se.value = se.value.slice(0, -1); }, 40); return; }
+                if (e.keyCode == 37) move(-1, 0);
+                else if (e.keyCode == 39) move(1, 0);
+                else if (e.keyCode == 38) move(0, -1);
+                else if (e.keyCode == 40) move(0, 1);
+                else if (e.keyCode == 13) run(selected, false);
+                save();
+            });
             if (globalThis.LAUNCHER_PICK) { const it = items.find((i) => i.path.includes(globalThis.LAUNCHER_PICK)); it && (select(it), refresh()); }
             console.log("launcher ready", items.length);
         });

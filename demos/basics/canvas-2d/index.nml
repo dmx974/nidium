@@ -5,7 +5,13 @@
         <viewport>640x420</viewport>
     </meta>
 
+    <nss>
+        /* The page fills the window with a dark background: the canvas is centered in it */
+        page: { width: 640, height: 420, backgroundColor: "#0b0d12" }
+    </nss>
+
     <layout>
+        <view class="page"></view>
     </layout>
 
     <script>
@@ -15,7 +21,7 @@
             const canvas = new Canvas(600, 340);
             document.canvas.add(canvas);
             canvas.left = 20;
-            canvas.top = 0;
+            canvas.top = -40;  // centered: placed from the bottom of the 640x420 window
 
             const ctx = canvas.getContext("2d");
 

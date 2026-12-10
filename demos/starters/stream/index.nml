@@ -1,0 +1,162 @@
+<application>
+    <meta>
+        <title>Beam</title>
+        <viewport>1400x860</viewport>
+        <resizable>true</resizable>
+    </meta>
+    <assets>
+        <script src="beam.js"></script>
+    </assets>
+    <nss>
+        app: { flexDirection: "row", backgroundColor: "#0e0e10" },
+        side: { flexDirection: "column", width: 240, flexShrink: 0, backgroundColor: "#18181b" },
+        brand: { color: "#fafafa", fontSize: 22, fontFamily: "Roboto Medium", height: 32, lineHeight: 32, width: 180, marginLeft: 18, marginTop: 14, marginBottom: 6 },
+        center: { flexDirection: "column", flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        info: { flexDirection: "column", height: 100, paddingLeft: 20, paddingRight: 20, paddingTop: 12, flexShrink: 0 },
+        title: { color: "#fafafa", fontSize: 20, fontFamily: "Roboto Medium", height: 28, lineHeight: 28, width: 700 },
+        sub: { color: "#a1a1aa", fontSize: 13, height: 20, lineHeight: 20, width: 700 },
+        btns: { flexDirection: "row", gap: 8, height: 40, alignItems: "center", marginTop: 6 },
+        spacer: { flexGrow: 1, flexShrink: 1, flexBasis: 0, height: 10 },
+        chatcol: { flexDirection: "column", width: 340, flexShrink: 0, backgroundColor: "#18181b", borderLeftWidth: 1, borderColor: "#26262b" },
+        chead: { flexDirection: "row", height: 50, alignItems: "center", justifyContent: "center", borderBottomWidth: 1, borderColor: "#26262b", flexShrink: 0 },
+        ctitle: { color: "#a1a1aa", fontSize: 12, fontFamily: "Roboto Medium", height: 18, lineHeight: 18, width: 120 },
+        cinput: { flexDirection: "column", height: 70, paddingLeft: 12, paddingRight: 12, justifyContent: "center", flexShrink: 0 }
+    </nss>
+    <layout>
+        <view class="app">
+            <section id="side" class="side">
+                <span class="brand">Beam</span>
+                <ui-beam-channels id="channels"></ui-beam-channels>
+            </section>
+            <section id="center" class="center">
+                <ui-beam-video id="video"></ui-beam-video>
+                <section id="info" class="info">
+                    <span id="title" class="title">Sunset Sprint</span>
+                    <span id="sub" class="sub">Pixelwave  -  Runner Quest  -  12,840 viewers</span>
+                    <section class="btns">
+                        <ui-button id="follow" icon="ion-heart">Follow</ui-button>
+                        <ui-button id="clip" variant="outline" icon="ion-ios-videocam">Clip</ui-button>
+                        <ui-button id="raid" variant="outline" icon="ion-flash">Raid</ui-button>
+                        <section class="spacer"></section>
+                        <ui-button id="theater" variant="outline" icon="ion-arrow-expand">Theater</ui-button>
+                    </section>
+                </section>
+                <ui-beam-clips id="clips"></ui-beam-clips>
+            </section>
+            <section class="chatcol">
+                <section class="chead"><span class="ctitle">STREAM CHAT</span></section>
+                <ui-beam-chat id="chat"></ui-beam-chat>
+                <section class="cinput">
+                    <ui-input id="say" placeholder="Send a message"></ui-input>
+                </section>
+            </section>
+        </view>
+    </layout>
+    <script>
+        const byId = (id) => document.getElementById(id);
+        const B = window.Beam;
+        const video = byId("video"), chat = byId("chat"), clips = byId("clips"), chans = byId("channels"), side = byId("side"), info = byId("info");
+        byId("say").style.width = 316;
+        let theater = false, clipN = 0;
+
+        /* ---- the generated chat: about 20 messages a second */
+        window.chatRate = 20;
+        let acc = 0, last = Date.now(), nextSystem = Date.now() + 5000, sent = 0;
+        setInterval(() => {
+            const now = Date.now(), dt = (now - last) / 1000;
+            last = now;
+            acc += window.chatRate * dt;
+            while (acc >= 1) { acc -= 1; chat.add(B.makeMessage()); sent++; }
+            if (now > nextSystem) {
+                nextSystem = now + 5000 + Math.random() * 6000;
+                chat.add({ user: "", badges: [], color: "#a970ff", system: true, parts: [{ t: B.pick(B.NAMES) + " subscribed for " + (1 + Math.floor(Math.random() * 12)) + " months!" }] });
+            }
+        }, 30);
+        window.chatSent = () => sent;
+
+        /* ---- viewers move a little */
+        setInterval(() => {
+            for (const c of B.CHANNELS) c.viewers = Math.max(50, Math.round(c.viewers * (1 + (Math.random() - 0.48) * 0.012)));
+            byId("sub").textContent = video.ch.name + "  -  " + video.ch.game + "  -  " + B.fmtN(video.ch.viewers) + " viewers";
+            chans.requestPaint();
+        }, 1000);
+
+        /* ---- channels */
+        function setChannel(c) {
+            video.ch = c; video.t0 = Date.now();
+            byId("title").textContent = c.title;
+            byId("sub").textContent = c.name + "  -  " + c.game + "  -  " + B.fmtN(c.viewers) + " viewers";
+            chat.add({ user: "", badges: [], color: "#9146ff", system: true, parts: [{ t: "Welcome to the chat room of " + c.name + "!" }] });
+        }
+        chans.on("pick", (e) => setChannel(e.channel));
+
+        /* ---- chat input */
+        byId("say").on("submit", () => {
+            const v = byId("say").value.trim();
+            if (!v) return;
+            chat.add({ user: "You", badges: ["sub"], color: "#9146ff", parts: v.split(" ").flatMap((w) => { const m = /^:(\w+):$/.exec(w); return m ? [{ e: m[1] }, { t: " " }] : [{ t: w + " " }]; }) });
+            byId("say").value = "";
+        });
+
+        /* ---- clip: the times of the last 6 seconds, the strip redraws the scene at those times */
+        byId("clip").on("press", () => {
+            const t = video.time();
+            clipN++;
+            const times = [];
+            for (let i = 5; i >= 0; i--) times.push(t - i);
+            clips.add({ times, theme: video.ch.theme, label: "Clip " + clipN + "  -  " + video.ch.name + "  -  last 6 seconds" });
+            video.flash = Date.now();
+        });
+
+        /* ---- raid */
+        byId("raid").on("press", () => {
+            if (video.raid) return;
+            const other = B.CHANNELS.filter((c) => c !== video.ch);
+            video.raid = { t0: Date.now(), name: other[Math.floor(Math.random() * other.length)].name, count: 800 + Math.floor(Math.random() * 1400) };
+        });
+        video.on("raidend", (e) => {
+            video.ch.viewers += e.count;
+            chat.add({ user: "", badges: [], color: "#e91916", system: true, parts: [{ t: e.name + " raided with " + B.fmtN(e.count) + " viewers!" }] });
+            for (let i = 0; i < 24; i++) chat.add({ user: B.pick(B.NAMES), color: B.pick(B.COLORS), badges: [], parts: [{ t: "raid " }, { e: "heart" }, { t: " " }, { e: "fire" }] });
+        });
+
+        /* ---- theater mode: the video grows over the sidebar with native transforms */
+        let theaterT = 0;
+        function applyTheater(t) {
+            const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+            const dims = video.getDimensions(), W = dims.width, H = dims.height;
+            const s = (W + 240) / W;
+            side.translateX = -240 * e;
+            side.opacity = 1 - e;
+            video.originX = 0.5; video.originY = 0.5;
+            video.scale = 1 + (s - 1) * e;
+            video.translateX = -120 * e;
+            video.translateY = H * (s - 1) / 2 * e;
+            info.opacity = 1 - e; clips.opacity = 1 - e;
+            info.translateY = H * (s - 1) * e; clips.translateY = H * (s - 1) * e;
+        }
+        function setTheater(on) {
+            theater = on;
+            byId("theater").label = on ? "Exit theater" : "Theater";
+            const from = theaterT, to = on ? 1 : 0, t0 = Date.now(), ms = 480;
+            const step = () => {
+                const k = Math.min(1, (Date.now() - t0) / ms);
+                theaterT = from + (to - from) * k;
+                applyTheater(theaterT);
+                if (k < 1) requestAnimationFrame(step);
+            };
+            requestAnimationFrame(step);
+        }
+        byId("theater").on("press", () => setTheater(!theater));
+
+        /* ---- layout: the video keeps 16:9 */
+        function relayout() {
+            const w = window.innerWidth - 240 - 340;
+            video.style.width = w; video.style.height = Math.round(w * 9 / 16);
+            if (theater) applyTheater(theaterT);
+        }
+        window.on("resize", relayout);
+        setTimeout(relayout, 30);
+        window.setTheaterMode = setTheater;
+    </script>
+</application>

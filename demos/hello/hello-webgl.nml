@@ -1,11 +1,17 @@
 <!-- hello-webgl.nml: one triangle, drawn with WebGL. -->
 <application>
     <meta><title>Hello WebGL</title><viewport>320x240</viewport></meta>
-    <layout></layout>
+    <nss>
+        /* The page fills the window with a dark background: the canvas is centered in it */
+        page: { width: 320, height: 240, backgroundColor: "#0b0d12" }
+    </nss>
+    <layout>
+        <view class="page"></view>
+    </layout>
     <script>
         window.on("ready", () => {
             // A canvas with a WebGL context, added above the layout
-            const canvas = new Canvas(300, 200); document.canvas.add(canvas); canvas.left = 10;
+            const canvas = new Canvas(300, 200); document.canvas.add(canvas); canvas.left = 10; canvas.top = -20;  // centered: placed from the bottom of the 320x240 window
             const gl = canvas.getContext("webgl");
 
             // Compile a shader; the vertex one places the points (clip space), the fragment one colors them
