@@ -1,17 +1,17 @@
 /*
- * 3D: a round tower of crates knocked down by heavy balls, in WebGL with a shadow map and an orbiting camera.
- * The physics is physics3d.js (boxes and spheres, sequential impulses). All the crates are in one vertex buffer that the
- * CPU fills every frame (no instancing extension): the position, normal, uv and color of the 24 corners of each box.
- * The shadow map is a color texture (no depth textures in nidium's WebGL) that stores the depth packed in 4 bytes.
+ * 3D: a stepped pyramid of 1785 crates (plus 160 loose ones) knocked down by heavy balls, in WebGL 2.
+ * The physics is physics3d.js (boxes and spheres, sequential impulses). All the crates are drawn with one instanced draw
+ * call (position, rotation, size and color per instance, a cube mesh shared), the shadow map is a real depth texture
+ * compared by the hardware (sampler2DShadow), and EXT_disjoint_timer_query_webgl2 gives the GPU time.
  * Drag to orbit, click to throw a ball where you click.
  */
 "use strict";
 
 (() => {
-    const LAYERS = 17, PER = 14, SMAP = 2048, MAXV = 24 * 700;
-    const st = { w: 0, h: 0, canvas: null, gl: null, ready: false, yaw: 0.6, pitch: 0.32, dist: 30, orbit: true, t: 0, shots: 0, did: {}, down: null, moved: 0, tick: 0, balls: 0 };
-    let world = null, prog = null, shadowProg = null, skyProg = null, vbo = null, ibo = null, groundBuf = null, sphereBuf = null, fbo = null, shadowTex = null, quad = null;
-    let verts = null, eye = [0, 0, 0], viewProj = null, lightVP = null, crates = [], balls = [], sphereMesh = null, nIdx = 0;
+    const LAYERS = 17, SMAP = 4096, MAXB = 2600, BUDGET = 3, DT = 1 / 45;
+    const st = { w: 0, h: 0, canvas: null, gl: null, ready: false, yaw: 0.6, pitch: 0.32, dist: 44, orbit: true, t: 0, shots: 0, did: {}, down: null, moved: 0, tick: 0, balls: 0 };
+    let world = null, prog = null, shadowProg = null, skyProg = null, fbo = null, shadowTex = null;
+    let eye = [0, 0, 0], viewProj = null, lightVP = null, crates = [], balls = [];
 
     /* ----------------------------------------------------------------------- matrices (column major) */
     const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s; } return o; };
@@ -26,46 +26,43 @@
         return o;
     };
 
-    /* ----------------------------------------------------------------------- shaders */
-    const VS = `
-attribute vec3 a_pos; attribute vec3 a_nrm; attribute vec2 a_uv; attribute vec3 a_col;
+    /* ----------------------------------------------------------------------- shaders (GLSL ES 3.00) */
+    const VS = `#version 300 es
+layout(location = 0) in vec3 a_pos; layout(location = 1) in vec3 a_nrm; layout(location = 2) in vec2 a_uv;
+layout(location = 3) in vec3 i_pos; layout(location = 4) in vec4 i_rot; layout(location = 5) in vec3 i_half; layout(location = 6) in vec3 i_col;
 uniform mat4 u_vp; uniform mat4 u_lvp;
-varying vec3 v_nrm; varying vec2 v_uv; varying vec3 v_col; varying vec4 v_ls; varying vec3 v_pos;
+out vec3 v_nrm; out vec2 v_uv; out vec3 v_col; out vec4 v_ls; out vec3 v_pos;
+vec3 rot(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 void main() {
-    v_nrm = a_nrm; v_uv = a_uv; v_col = a_col; v_pos = a_pos;
-    v_ls = u_lvp * vec4(a_pos, 1.0);
-    gl_Position = u_vp * vec4(a_pos, 1.0);
+    vec3 p = i_pos + rot(i_rot, a_pos * i_half);
+    v_nrm = rot(i_rot, a_nrm); v_uv = a_uv; v_col = i_col; v_pos = p;
+    v_ls = u_lvp * vec4(p, 1.0);
+    gl_Position = u_vp * vec4(p, 1.0);
 }`;
-    const PACK = `
-float unpackD(vec4 c) { return dot(c, vec4(1.0, 1.0 / 255.0, 1.0 / 65025.0, 1.0 / 16581375.0)); }
-vec4 packD(float d) { vec4 e = fract(d * vec4(1.0, 255.0, 65025.0, 16581375.0)); e -= e.yzww * vec4(1.0 / 255.0, 1.0 / 255.0, 1.0 / 255.0, 0.0); return e; }
-`;
-    const FS = `
-precision highp float;
-varying vec3 v_nrm; varying vec2 v_uv; varying vec3 v_col; varying vec4 v_ls; varying vec3 v_pos;
-uniform sampler2D u_shadow; uniform vec3 u_eye; uniform vec3 u_light; uniform float u_mode; uniform float u_texel;
-` + PACK + `
+    const FS = `#version 300 es
+precision highp float; precision highp sampler2DShadow;
+in vec3 v_nrm; in vec2 v_uv; in vec3 v_col; in vec4 v_ls; in vec3 v_pos;
+uniform sampler2DShadow u_shadow; uniform vec3 u_eye; uniform vec3 u_light; uniform float u_mode; uniform float u_texel;
+out vec4 o_col;
 float shadowAt(vec3 n) {
     vec3 p = v_ls.xyz * 0.5 + 0.5;
     if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) return 1.0;
-    float bias = 0.0035 + 0.004 * (1.0 - max(dot(n, u_light), 0.0));
+    float bias = 0.0012 + 0.0016 * (1.0 - max(dot(n, u_light), 0.0));
     float s = 0.0;
     for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) {
-        float d = unpackD(texture2D(u_shadow, p.xy + vec2(float(i), float(j)) * u_texel));
-        s += (p.z - bias > d) ? 0.0 : 1.0;
+        s += texture(u_shadow, vec3(p.xy + vec2(float(i), float(j)) * u_texel * 0.8, p.z - bias));
     }
     return s / 9.0;
 }
 void main() {
     vec3 n = normalize(v_nrm);
     vec3 col = v_col;
-    float spec = 0.0, rough = 0.0;
+    float spec = 0.0;
     if (u_mode < 0.5) {
-        // A crate: a frame, planks and a cross brace, from the uv of the face
         vec2 uv = v_uv;
         float e = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
         float frame = 1.0 - smoothstep(0.09, 0.11, e);
-        float plank = smoothstep(0.0, 0.02, abs(fract(uv.y * 4.0) - 0.5) - 0.46 + 0.04);
+        float plank = smoothstep(0.0, 0.02, abs(fract(uv.y * 4.0) - 0.5) - 0.42);
         float brace = 1.0 - smoothstep(0.045, 0.06, abs(uv.x - uv.y) * 0.7071);
         float grain = 0.5 + 0.5 * sin(uv.x * 70.0 + sin(uv.y * 9.0) * 3.0);
         col *= 0.82 + 0.1 * grain;
@@ -74,15 +71,12 @@ void main() {
         col = mix(col, col * 0.5, (1.0 - smoothstep(0.0, 0.03, e)) * 0.7);
         spec = 0.06;
     } else if (u_mode < 1.5) {
-        // The ground: a faint grid on a dark floor
         vec2 g = abs(fract(v_pos.xz / 2.0 - 0.5) - 0.5) * 2.0;
         float line = 1.0 - smoothstep(0.0, 0.03 + length(u_eye - v_pos) * 0.0006, min(g.x, g.y));
         float r = length(v_pos.xz);
         col = mix(vec3(0.13, 0.12, 0.17), vec3(0.2, 0.19, 0.27), line * 0.7);
-        col = mix(col, vec3(0.05, 0.05, 0.08), smoothstep(30.0, 90.0, r));
-        spec = 0.0;
+        col = mix(col, vec3(0.05, 0.05, 0.08), smoothstep(40.0, 110.0, r));
     } else {
-        // A steel ball
         spec = 1.0;
     }
     float sh = shadowAt(n);
@@ -93,21 +87,21 @@ void main() {
     float sp = pow(max(dot(n, hv), 0.0), u_mode > 1.5 ? 80.0 : 24.0) * spec;
     vec3 lit = col * (hemi + vec3(1.0, 0.9, 0.75) * diff * sh * 1.05) + vec3(1.0, 0.95, 0.85) * sp * sh;
     if (u_mode > 1.5) lit += vec3(0.25, 0.35, 0.6) * pow(1.0 - max(dot(n, view), 0.0), 3.0) * 0.6;
-    // Fog toward the horizon color
     float d = length(u_eye - v_pos);
-    lit = mix(lit, vec3(0.16, 0.12, 0.24), smoothstep(40.0, 120.0, d));
-    gl_FragColor = vec4(pow(lit, vec3(0.9)), 1.0);
+    lit = mix(lit, vec3(0.16, 0.12, 0.24), smoothstep(50.0, 140.0, d));
+    o_col = vec4(pow(lit, vec3(0.9)), 1.0);
 }`;
-    const SVS = `
-attribute vec3 a_pos; uniform mat4 u_lvp; varying float v_d;
-void main() { vec4 p = u_lvp * vec4(a_pos, 1.0); v_d = p.z * 0.5 + 0.5; gl_Position = p; }`;
-    const SFS = `
-precision highp float; varying float v_d;
-` + PACK + `
-void main() { gl_FragColor = packD(clamp(v_d, 0.0, 0.99999)); }`;
-    const SKY_VS = `attribute vec2 a_pos; varying vec2 v_p; void main() { v_p = a_pos; gl_Position = vec4(a_pos, 0.9999, 1.0); }`;
-    const SKY_FS = `
-precision highp float; varying vec2 v_p; uniform vec3 u_fwd; uniform vec3 u_right; uniform vec3 u_up; uniform vec2 u_scale;
+    const SVS = `#version 300 es
+layout(location = 0) in vec3 a_pos; layout(location = 3) in vec3 i_pos; layout(location = 4) in vec4 i_rot; layout(location = 5) in vec3 i_half;
+uniform mat4 u_lvp;
+vec3 rot(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+void main() { gl_Position = u_lvp * vec4(i_pos + rot(i_rot, a_pos * i_half), 1.0); }`;
+    const SFS = `#version 300 es
+precision highp float; out vec4 o; void main() { o = vec4(1.0); }`;
+    const SKY_VS = `#version 300 es
+layout(location = 0) in vec2 a_pos; out vec2 v_p; void main() { v_p = a_pos; gl_Position = vec4(a_pos, 0.9999, 1.0); }`;
+    const SKY_FS = `#version 300 es
+precision highp float; in vec2 v_p; uniform vec3 u_fwd; uniform vec3 u_right; uniform vec3 u_up; uniform vec2 u_scale; out vec4 o;
 void main() {
     vec3 d = normalize(u_fwd + u_right * v_p.x * u_scale.x + u_up * v_p.y * u_scale.y);
     float y = d.y;
@@ -117,17 +111,16 @@ void main() {
     float s = max(dot(d, sun), 0.0);
     col += vec3(1.0, 0.6, 0.35) * pow(s, 24.0) * 0.55 + vec3(1.0, 0.9, 0.7) * smoothstep(0.9985, 0.9995, s);
     col = mix(col, vec3(0.16, 0.12, 0.24), smoothstep(0.0, -0.25, y));
-    gl_FragColor = vec4(col, 1.0);
+    o = vec4(col, 1.0);
 }`;
 
-    function program(gl, vs, fs, attrs, uniforms, name) {
+    function program(gl, vs, fs, uniforms, name) {
         const p = gl.createProgram();
         for (const [t, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
             const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s);
             if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.log("[3d] " + name + " shader: " + gl.getShaderInfoLog(s));
             gl.attachShader(p, s);
         }
-        attrs.forEach((a, i) => gl.bindAttribLocation(p, i, a));
         gl.linkProgram(p);
         if (!gl.getProgramParameter(p, gl.LINK_STATUS)) console.log("[3d] " + name + " link: " + gl.getProgramInfoLog(p));
         const u = {};
@@ -136,57 +129,50 @@ void main() {
     }
 
     /* ----------------------------------------------------------------------- the geometry */
-    // 24 corners of a unit box: position (-1 or 1), normal, uv
     const FACES = [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
-    const CUBE = [];
-    for (const n of FACES) {
-        const a = Math.abs(n[0]) > 0 ? [0, 1, 0] : Math.abs(n[1]) > 0 ? [0, 0, 1] : [1, 0, 0], b = cross(n, a);
-        for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) CUBE.push([n[0] + a[0] * u + b[0] * v, n[1] + a[1] * u + b[1] * v, n[2] + a[2] * u + b[2] * v, n[0], n[1], n[2], (u + 1) / 2, (v + 1) / 2]);
-    }
-    // The vertices of a body, written at |o| in |verts|: 11 floats each
-    function writeBox(b, o) {
-        const R = b.R, hx = b.hx, hy = b.hy, hz = b.hz, c = b.color;
-        for (let i = 0; i < 24; i++) {
-            const q = CUBE[i], sx = q[0] * hx, sy = q[1] * hy, sz = q[2] * hz;
-            verts[o] = b.x + R[0] * sx + R[1] * sy + R[2] * sz; verts[o + 1] = b.y + R[3] * sx + R[4] * sy + R[5] * sz; verts[o + 2] = b.z + R[6] * sx + R[7] * sy + R[8] * sz;
-            verts[o + 3] = R[0] * q[3] + R[1] * q[4] + R[2] * q[5]; verts[o + 4] = R[3] * q[3] + R[4] * q[4] + R[5] * q[5]; verts[o + 5] = R[6] * q[3] + R[7] * q[4] + R[8] * q[5];
-            verts[o + 6] = q[6]; verts[o + 7] = q[7]; verts[o + 8] = c[0]; verts[o + 9] = c[1]; verts[o + 10] = c[2];
-            o += 11;
+    function cubeMesh() {
+        const v = [], idx = [];
+        for (const n of FACES) {
+            const a = Math.abs(n[0]) > 0 ? [0, 1, 0] : Math.abs(n[1]) > 0 ? [0, 0, 1] : [1, 0, 0], b = cross(n, a), base = v.length / 8;
+            for (const [u, w] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) v.push(n[0] + a[0] * u + b[0] * w, n[1] + a[1] * u + b[1] * w, n[2] + a[2] * u + b[2] * w, n[0], n[1], n[2], (u + 1) / 2, (w + 1) / 2);
+            idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
         }
-        return o;
+        return { v: new Float32Array(v), idx: new Uint16Array(idx) };
     }
-    function makeSphere(seg) {
+    function sphereMesh(seg) {
         const v = [], idx = [];
         for (let i = 0; i <= seg; i++) for (let j = 0; j <= seg * 2; j++) {
             const th = i / seg * Math.PI, ph = j / (seg * 2) * Math.PI * 2, x = Math.sin(th) * Math.cos(ph), y = Math.cos(th), z = Math.sin(th) * Math.sin(ph);
-            v.push([x, y, z]);
+            v.push(x, y, z, x, y, z, 0, 0);
         }
         for (let i = 0; i < seg; i++) for (let j = 0; j < seg * 2; j++) { const a = i * (seg * 2 + 1) + j, b = a + seg * 2 + 1; idx.push(a, b, a + 1, a + 1, b, b + 1); }
-        return { v, idx };
+        return { v: new Float32Array(v), idx: new Uint16Array(idx) };
     }
 
     /* ----------------------------------------------------------------------- the world */
+    function hsl(h, s, l) {
+        const f = (n) => { const k = (n + h * 12) % 12, a = s * Math.min(l, 1 - l); return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+        return [f(0), f(8), f(4)];
+    }
     function build() {
         world = new World3();
         world.onImpact = onImpact;
-        crates = []; balls = []; st.did = {}; st.t = 0; st.shots = 0;
-        const half = 0.5, chord = 1.04, R = chord / (2 * Math.sin(Math.PI / PER));
+        crates = []; balls = []; st.did = {}; st.t = 0; st.shots = 0; pending = false; toRemove = [];
+        // A stepped pyramid: each layer is a square one crate smaller, centered on the one under it
+        const hh = 0.49, step = 0.98 + 0.04;
         for (let l = 0; l < LAYERS; l++) {
-            const off = (l % 2) * Math.PI / PER;
-            for (let i = 0; i < PER; i++) {
-                const a = off + i / PER * Math.PI * 2;
-                const b = world.addBox(half, half * 0.98, half * 0.98 * 1.0, 700);
-                b.x = Math.cos(a) * R; b.z = Math.sin(a) * R; b.y = half * 0.98 + l * half * 1.96 + 0.002;
-                b.setAngle(0, 1, 0, -a);
-                const h = 0.07 + 0.05 * ((i * 7 + l * 3) % 5) / 5;
-                b.color = hsl(h, 0.55, 0.52 + 0.1 * ((i + l) % 3) / 3);
+            const n = LAYERS - l;
+            for (let i = 0; i < n; i++) for (let k = 0; k < n; k++) {
+                const b = world.addBox(0.5, hh, 0.5, 700);
+                b.x = (i - (n - 1) / 2) * 1.04; b.z = (k - (n - 1) / 2) * 1.04; b.y = hh + l * 2 * hh + 0.002; b.updateR();
+                b.color = hsl(0.07 + 0.05 * ((i * 7 + k * 3 + l) % 5) / 5, 0.55, 0.5 + 0.1 * ((i + k + l) % 3) / 3);
                 b.asleep = true; b.sleepT = 1;
                 crates.push(b);
             }
         }
-        // A few loose crates around, as scenery
-        for (let i = 0; i < 18; i++) {
-            const a = i * 2.4, r = 8 + (i % 5) * 1.6;
+        // Loose crates around, as scenery
+        for (let i = 0; i < 160; i++) {
+            const a = i * 2.4, r = 13 + (i % 11) * 1.5 + i * 0.03;
             const b = world.addBox(0.5, 0.5, 0.5, 700);
             b.x = Math.cos(a) * r; b.z = Math.sin(a) * r; b.y = 0.5; b.setAngle(0, 1, 0, a * 3.1);
             b.color = hsl(0.09 + 0.04 * (i % 3) / 3, 0.5, 0.5);
@@ -194,18 +180,14 @@ void main() {
             crates.push(b);
         }
     }
-    function hsl(h, s, l) {
-        const f = (n) => { const k = (n + h * 12) % 12, a = s * Math.min(l, 1 - l); return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
-        return [f(0), f(8), f(4)];
-    }
     function shoot(from, dir, speed, r) {
-        const b = world.addSphere(r || 1.0, 3500);
+        const b = world.addSphere(r || 1.0, 6000);
         b.x = from[0]; b.y = from[1]; b.z = from[2];
         b.vx = dir[0] * speed; b.vy = dir[1] * speed; b.vz = dir[2] * speed;
         b.friction = 0.4; b.restitution = 0.15; b.isBall = true;
         b.color = [0.78, 0.82, 0.92];
         balls.push(b);
-        if (balls.length > 6) world.remove(balls.shift());
+        if (balls.length > 6) toRemove.push(balls.shift());
         st.shots++;
         Lab.emit("spawn", { x: st.w * 0.5, y: st.h * 0.5, kind: "ball" });
         return b;
@@ -213,7 +195,6 @@ void main() {
     function onImpact(a, b, c, speed) {
         if (a.cool > 0 || b.cool > 0 || speed < 2) return;
         a.cool = b.cool = 0.12;
-        // Where it is on the screen, for the pan
         const sp = project(c.px, c.py, c.pz);
         const kind = a.isBall || b.isBall ? "ball" : a.isGround ? "ground" : "crate";
         Lab.emit("impact", { x: sp[0], y: sp[1], speed: speed * 60, kind, material: kind == "ball" ? "metal" : kind == "ground" ? "stone" : "wood" });
@@ -226,43 +207,62 @@ void main() {
     }
 
     /* ----------------------------------------------------------------------- GL */
+    // A vertex array for |mesh| plus the per-instance buffer |inst| (pos 3, rot 4, half 3, color 3 = 13 floats)
+    function makeVAO(gl, mesh, inst, withAll) {
+        const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+        const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, mesh.v, gl.STATIC_DRAW);
+        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);
+        gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 32, 12);
+        gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 32, 24);
+        const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.idx, gl.STATIC_DRAW);
+        gl.bindBuffer(gl.ARRAY_BUFFER, inst);
+        const S = 52;
+        gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 3, gl.FLOAT, false, S, 0); gl.vertexAttribDivisor(3, 1);
+        gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.FLOAT, false, S, 12); gl.vertexAttribDivisor(4, 1);
+        gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 3, gl.FLOAT, false, S, 28); gl.vertexAttribDivisor(5, 1);
+        gl.enableVertexAttribArray(6); gl.vertexAttribPointer(6, 3, gl.FLOAT, false, S, 40); gl.vertexAttribDivisor(6, 1);
+        gl.bindVertexArray(null);
+        return { vao, n: mesh.idx.length };
+    }
+    let ground = null, cubeVAO = null, ballVAO = null, skyVAO = null, boxInst = null, ballInst = null, boxData = null, ballData = new Float32Array(13 * 16), queries = [], gpuMs = 0;
     function enter(view) {
         if (!st.canvas) {
             const c = new Canvas(800, 600);
             c.position = "relative"; c.left = 0; c.top = 0;
             st.canvas = c;
-            const gl = st.gl = c.getContext("webgl");
-            prog = program(gl, VS, FS, ["a_pos", "a_nrm", "a_uv", "a_col"], ["u_vp", "u_lvp", "u_shadow", "u_eye", "u_light", "u_mode", "u_texel"], "main");
-            shadowProg = program(gl, SVS, SFS, ["a_pos"], ["u_lvp"], "shadow");
-            skyProg = program(gl, SKY_VS, SKY_FS, ["a_pos"], ["u_fwd", "u_right", "u_up", "u_scale"], "sky");
-            quad = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, quad);
-            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-            vbo = gl.createBuffer();
-            verts = new Float32Array(MAXV * 11);
-            ibo = gl.createBuffer();
-            const idx = new Uint16Array(MAXV / 4 * 6);
-            for (let i = 0; i < MAXV / 4; i++) { const o = i * 6, v = i * 4; idx[o] = v; idx[o + 1] = v + 1; idx[o + 2] = v + 2; idx[o + 3] = v; idx[o + 4] = v + 2; idx[o + 5] = v + 3; }
-            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
-            // The ground: one big quad, the sphere: a mesh drawn by drawElements of its own
-            groundBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, groundBuf);
-            const G = 400, gv = [[-G, 0, -G], [G, 0, -G], [G, 0, G], [-G, 0, G]], gd = [];
-            for (const p of gv) gd.push(p[0], p[1], p[2], 0, 1, 0, 0, 0, 1, 1, 1);
-            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(gd), gl.STATIC_DRAW);
-            sphereMesh = makeSphere(20);
-            sphereBuf = { vb: gl.createBuffer(), ib: gl.createBuffer(), data: new Float32Array(sphereMesh.v.length * 11) };
-            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, sphereBuf.ib);
-            gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(sphereMesh.idx), gl.STATIC_DRAW);
-            // The shadow map: a color texture with a depth renderbuffer
+            const gl = st.gl = c.getContext("webgl2");
+            prog = program(gl, VS, FS, ["u_vp", "u_lvp", "u_shadow", "u_eye", "u_light", "u_mode", "u_texel"], "main");
+            shadowProg = program(gl, SVS, SFS, ["u_lvp"], "shadow");
+            skyProg = program(gl, SKY_VS, SKY_FS, ["u_fwd", "u_right", "u_up", "u_scale"], "sky");
+            boxInst = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, boxInst);
+            boxData = new Float32Array(13 * MAXB);
+            gl.bufferData(gl.ARRAY_BUFFER, boxData.byteLength, gl.DYNAMIC_DRAW);
+            ballInst = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, ballInst);
+            gl.bufferData(gl.ARRAY_BUFFER, ballData.byteLength, gl.DYNAMIC_DRAW);
+            cubeVAO = makeVAO(gl, cubeMesh(), boxInst);
+            ballVAO = makeVAO(gl, sphereMesh(24), ballInst);
+            // The ground: a big quad as one instance of a flat box
+            const gq = { v: new Float32Array([-1, 0, -1, 0, 1, 0, 0, 0, 1, 0, -1, 0, 1, 0, 0, 1, 1, 0, 1, 0, 1, 0, 1, 1, -1, 0, 1, 0, 1, 0, 0, 1]), idx: new Uint16Array([0, 2, 1, 0, 3, 2]) };
+            const gi = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, gi);
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 0, 0, 0, 0, 1, 400, 1, 400, 1, 1, 1]), gl.STATIC_DRAW);
+            ground = makeVAO(gl, gq, gi);
+            // Instance attributes with a divisor: every vertex of the quad reads the same one
+            const q = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, q); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+            skyVAO = gl.createVertexArray(); gl.bindVertexArray(skyVAO);
+            gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+            gl.bindVertexArray(null);
+            // The shadow map: a real depth texture, compared by the hardware
             shadowTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, shadowTex);
-            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, SMAP, SMAP, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-            for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, SMAP, SMAP, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+            for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE], [gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
             fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, shadowTex, 0);
-            const rb = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
-            gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, SMAP, SMAP);
-            gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rb);
-            if (gl.checkFramebufferStatus) { const s = gl.checkFramebufferStatus(gl.FRAMEBUFFER); if (s != gl.FRAMEBUFFER_COMPLETE) console.log("[3d] shadow framebuffer status " + s); }
+            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shadowTex, 0);
+            gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE);
+            const fs = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+            if (fs != gl.FRAMEBUFFER_COMPLETE) console.log("[3d] shadow framebuffer status " + fs);
             gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+            st.timer = gl.getExtension("EXT_disjoint_timer_query_webgl2");
+            console.log("[3d] webgl2, depth shadow map " + SMAP + ", gpu timer " + (st.timer ? "yes" : "no"));
         }
         view.add(st.canvas);
     }
@@ -274,86 +274,66 @@ void main() {
         st.ready = true;
     }
 
-    function attribs(gl, withAll) {
-        const S = 44;
-        gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, S, 0);
-        if (withAll) {
-            gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, S, 12);
-            gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, S, 24);
-            gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 3, gl.FLOAT, false, S, 32);
-        }
-    }
-    function setAttribs(gl, buf, withAll) {
-        const S = 44;
-        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, S, 0);
-        if (withAll) {
-            gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, S, 12);
-            gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, S, 24);
-            gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 3, gl.FLOAT, false, S, 32);
-        } else { gl.disableVertexAttribArray(1); gl.disableVertexAttribArray(2); gl.disableVertexAttribArray(3); }
+    function writeInst(arr, o, b, hx, hy, hz) {
+        arr[o] = b.x; arr[o + 1] = b.y; arr[o + 2] = b.z;
+        arr[o + 3] = b.qx; arr[o + 4] = b.qy; arr[o + 5] = b.qz; arr[o + 6] = b.qw;
+        arr[o + 7] = hx; arr[o + 8] = hy; arr[o + 9] = hz;
+        arr[o + 10] = b.color[0]; arr[o + 11] = b.color[1]; arr[o + 12] = b.color[2];
     }
 
     function render(dt) {
         if (!st.ready) return;
         const gl = st.gl, w = st.w, h = st.h;
-        // The geometry of this frame
-        let o = 0, nBox = 0;
-        for (const b of world.bodies) { if (b.type == 0) { if (nBox >= MAXV / 24) break; o = writeBox(b, o); nBox++; } }
-        nIdx = nBox * 36;
-        gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-        gl.bufferData(gl.ARRAY_BUFFER, verts.subarray(0, o), gl.DYNAMIC_DRAW);
-        // The balls: the mesh of the sphere scaled and moved
-        const sd = sphereBuf.data, sv = sphereMesh.v;
-        const ballList = world.bodies.filter((b) => b.type == 1);
+        // GPU time of the previous frame (EXT_disjoint_timer_query_webgl2), read when it is available
+        if (st.timer) {
+            const q = queries[0];
+            if (q && gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) {
+                if (!gl.getParameter(st.timer.GPU_DISJOINT_EXT)) { const ms = gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6; gpuMs = gpuMs ? gpuMs * 0.95 + ms * 0.05 : ms; }
+                gl.deleteQuery(q); queries.shift();
+            }
+        }
+        let timing = null;
+        if (st.timer && queries.length == 0) { timing = gl.createQuery(); gl.beginQuery(st.timer.TIME_ELAPSED_EXT, timing); }
+        // Instances of this frame
+        let nBox = 0, nBall = 0;
+        const bodies = world.bodies;
+        for (let i = 0; i < bodies.length; i++) {
+            const b = bodies[i];
+            if (b.type == 0) { if (nBox < MAXB) writeInst(boxData, 13 * nBox++, b, b.hx, b.hy, b.hz); }
+            else if (nBall < 16) writeInst(ballData, 13 * nBall++, b, b.hx, b.hx, b.hx);
+        }
+        gl.bindBuffer(gl.ARRAY_BUFFER, boxInst); gl.bufferSubData(gl.ARRAY_BUFFER, 0, boxData.subarray(0, 13 * nBox));
+        gl.bindBuffer(gl.ARRAY_BUFFER, ballInst); gl.bufferSubData(gl.ARRAY_BUFFER, 0, ballData.subarray(0, 13 * nBall));
+        st.drawn = nBox + nBall;
         // Camera
-        const cy = Math.cos(st.pitch), target = [0, 6, 0];
+        const cy = Math.cos(st.pitch), target = [0, 7, 0];
         eye = [target[0] + Math.sin(st.yaw) * cy * st.dist, target[1] + Math.sin(st.pitch) * st.dist, target[2] + Math.cos(st.yaw) * cy * st.dist];
         const asp = w / h, fov = 0.9;
-        const view = lookAt(eye, target, [0, 1, 0]);
-        viewProj = mul(perspective(fov, asp, 0.5, 400), view);
-        // The light and its map
+        viewProj = mul(perspective(fov, asp, 0.5, 500), lookAt(eye, target, [0, 1, 0]));
         const L = norm([0.5, 0.78, 0.38]);
-        const lview = lookAt([target[0] + L[0] * 60, target[1] + L[1] * 60, target[2] + L[2] * 60], target, [0, 1, 0]);
-        lightVP = mul(ortho(-26, 26, -26, 26, 10, 130), lview);
-        // 1. The shadow pass
+        lightVP = mul(ortho(-30, 30, -30, 30, 10, 150), lookAt([target[0] + L[0] * 70, target[1] + L[1] * 70, target[2] + L[2] * 70], target, [0, 1, 0]));
+        // 1. The shadow pass: one instanced draw for the crates, one for the balls
         gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
         gl.viewport(0, 0, SMAP, SMAP);
-        gl.clearColor(1, 1, 1, 1); gl.clearDepth(1);
-        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT);
         gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
-        gl.disable(gl.CULL_FACE);
+        gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT);
+        gl.colorMask(false, false, false, false);
         gl.useProgram(shadowProg.p);
         gl.uniformMatrix4fv(shadowProg.u.u_lvp, false, lightVP);
-        setAttribs(gl, vbo, false);
-        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
-        gl.drawElements(gl.TRIANGLES, nIdx, gl.UNSIGNED_SHORT, 0);
-        const drawBalls = (shadow, prg) => {
-            for (const b of ballList) {
-                for (let i = 0; i < sv.length; i++) { const k = i * 11; sd[k] = b.x + sv[i][0] * b.hx; sd[k + 1] = b.y + sv[i][1] * b.hx; sd[k + 2] = b.z + sv[i][2] * b.hx; sd[k + 3] = sv[i][0]; sd[k + 4] = sv[i][1]; sd[k + 5] = sv[i][2]; sd[k + 6] = 0; sd[k + 7] = 0; sd[k + 8] = b.color[0]; sd[k + 9] = b.color[1]; sd[k + 10] = b.color[2]; }
-                gl.bindBuffer(gl.ARRAY_BUFFER, sphereBuf.vb);
-                gl.bufferData(gl.ARRAY_BUFFER, sd, gl.DYNAMIC_DRAW);
-                setAttribs(gl, sphereBuf.vb, !shadow);
-                gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, sphereBuf.ib);
-                if (!shadow) gl.uniform1f(prg.u.u_mode, 2);
-                gl.drawElements(gl.TRIANGLES, sphereMesh.idx.length, gl.UNSIGNED_SHORT, 0);
-            }
-        };
-        drawBalls(true, shadowProg);
+        gl.bindVertexArray(cubeVAO.vao); gl.drawElementsInstanced(gl.TRIANGLES, cubeVAO.n, gl.UNSIGNED_SHORT, 0, nBox);
+        if (nBall) { gl.bindVertexArray(ballVAO.vao); gl.drawElementsInstanced(gl.TRIANGLES, ballVAO.n, gl.UNSIGNED_SHORT, 0, nBall); }
+        gl.colorMask(true, true, true, true);
+        gl.disable(gl.CULL_FACE);
         // 2. The scene
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.viewport(0, 0, w, h);
         gl.clearColor(0.1, 0.08, 0.16, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-        // The sky
         gl.disable(gl.DEPTH_TEST);
         gl.useProgram(skyProg.p);
         const f = norm([target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]]), rt = norm(cross(f, [0, 1, 0])), up = cross(rt, f), th = Math.tan(fov / 2);
         gl.uniform3f(skyProg.u.u_fwd, f[0], f[1], f[2]); gl.uniform3f(skyProg.u.u_right, rt[0], rt[1], rt[2]); gl.uniform3f(skyProg.u.u_up, up[0], up[1], up[2]); gl.uniform2f(skyProg.u.u_scale, th * asp, th);
-        gl.bindBuffer(gl.ARRAY_BUFFER, quad);
-        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-        gl.disableVertexAttribArray(1); gl.disableVertexAttribArray(2); gl.disableVertexAttribArray(3);
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        gl.bindVertexArray(skyVAO); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         gl.enable(gl.DEPTH_TEST);
         gl.useProgram(prog.p);
         gl.uniformMatrix4fv(prog.u.u_vp, false, viewProj);
@@ -362,28 +342,47 @@ void main() {
         gl.uniform3f(prog.u.u_light, L[0], L[1], L[2]);
         gl.uniform1f(prog.u.u_texel, 1 / SMAP);
         gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, shadowTex); gl.uniform1i(prog.u.u_shadow, 0);
-        // The ground
         gl.uniform1f(prog.u.u_mode, 1);
-        setAttribs(gl, groundBuf, true);
-        gl.disable(gl.CULL_FACE);
-        gl.drawArrays(gl.TRIANGLE_FAN, 0, 4);
-        // The crates
+        gl.bindVertexArray(ground.vao); gl.drawElementsInstanced(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0, 1);
         gl.uniform1f(prog.u.u_mode, 0);
-        setAttribs(gl, vbo, true);
-        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
-        gl.drawElements(gl.TRIANGLES, nIdx, gl.UNSIGNED_SHORT, 0);
-        drawBalls(false, prog);
+        gl.bindVertexArray(cubeVAO.vao); gl.drawElementsInstanced(gl.TRIANGLES, cubeVAO.n, gl.UNSIGNED_SHORT, 0, nBox);
+        if (nBall) { gl.uniform1f(prog.u.u_mode, 2); gl.bindVertexArray(ballVAO.vao); gl.drawElementsInstanced(gl.TRIANGLES, ballVAO.n, gl.UNSIGNED_SHORT, 0, nBall); }
+        gl.bindVertexArray(null);
+        if (timing) { gl.endQuery(st.timer.TIME_ELAPSED_EXT); queries.push(timing); }
     }
 
+    // The physics runs at 60 Hz in slices with a time budget per call (see World3.stepGen): when the pile is heavy a step
+    // takes several frames and the simulation slows down instead of the frame rate
+    const DBG = process.argv.indexOf("--dbg3d") != -1;
+    let pending = false, owed = 0, toRemove = [];
     function step(dt) {
         if (!st.ready) return;
-        // The physics at 60 Hz, one call in two
         st.tick++;
-        if (st.tick & 1) return;
-        st.t += 1 / 60;
-        if (st.orbit && !st.down) st.yaw += 0.0035;
-        world.step(1 / 60);
-        for (const b of balls.slice()) if (b.y < -20 || Math.abs(b.x) > 150 || Math.abs(b.z) > 150) { world.remove(b); balls.splice(balls.indexOf(b), 1); }
+        if (st.orbit && !st.down) st.yaw += 0.21 * dt;
+        owed = Math.min(owed + dt, 0.1);
+        if (DBG && owed >= DT) {
+            // Whole steps, timed by phase
+            owed -= DT; world.begin(DT);
+            const P = st.prof || (st.prof = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            let done = false;
+            while (!done) { const ph = world.S.phase, a = Date.now(); done = world.advance(1e9); P[ph] += Date.now() - a; }
+            P[8]++; P[9] += world.contacts.length;
+            st.steps = (st.steps || 0) + 1;
+            if (P[8] >= 20) { console.log("[3d] ms/step broad " + (P[0] / P[8]).toFixed(1) + " bigs " + (P[1] / P[8]).toFixed(1) + " ground " + (P[2] / P[8]).toFixed(1) + " wake " + (P[3] / P[8]).toFixed(1) + " setup " + (P[4] / P[8]).toFixed(1) + " solve " + (P[5] / P[8]).toFixed(1) + " prev " + (P[6] / P[8]).toFixed(1) + " integ " + (P[7] / P[8]).toFixed(1) + " contacts " + (P[9] / P[8]).toFixed(0) + " awake " + world.awake); st.prof = null; }
+            return;
+        }
+        const t0 = Date.now();
+        do {
+            if (!pending) {
+                for (const b of toRemove) world.remove(b);
+                toRemove.length = 0;
+                for (const b of balls.slice()) if (b.y < -20 || Math.abs(b.x) > 150 || Math.abs(b.z) > 150) { world.remove(b); balls.splice(balls.indexOf(b), 1); }
+                if (owed < DT) break;
+                owed -= DT; st.t += DT;
+                world.begin(DT); pending = true;
+            }
+            if (world.advance(1500)) { pending = false; st.steps = (st.steps || 0) + 1; }
+        } while (Date.now() - t0 < BUDGET);
     }
 
     // The scene throws a ball at the tower now and then, from where the camera is
@@ -395,17 +394,18 @@ void main() {
         const once = (k, when, fn) => { if (T >= when && !st.did[k]) { st.did[k] = true; fn(); } };
         const aim = (spread, speed, r, hgt) => {
             const from = [eye[0] * 0.8, hgt, eye[2] * 0.8];
-            const d = norm([-from[0] + spread, 6 + spread * 0.2 - from[1] + 1.5, -from[2]]);
+            const dist = Math.hypot(from[0], from[2]), tt = dist / speed, drop = 0.5 * world.gravity * tt * tt;
+            const d = norm([-from[0] + spread, 3.5 + drop - from[1], -from[2]]);
             shoot(from, d, speed, r);
         };
-        once("a", 3.5, () => aim(0, 30, 1.1, 3));
-        once("b", 16, () => aim(0.8, 34, 1.3, 5));
-        once("c", 27, () => { aim(-0.6, 32, 1.2, 2); });
-        once("d", 28.2, () => { aim(0.4, 36, 1.5, 7); });
+        once("a", 3.5, () => aim(0, 34, 2.0, 4));
+        once("b", 16, () => aim(1.5, 38, 2.3, 6));
+        once("c", 27, () => { aim(-1.5, 36, 2.1, 3); });
+        once("d", 28.2, () => { aim(0.8, 40, 2.6, 8); });
     }
 
     function clickRay(x, y) {
-        const th = Math.tan(0.9 / 2), asp = st.w / st.h, target = [0, 6, 0];
+        const th = Math.tan(0.9 / 2), asp = st.w / st.h, target = [0, 7, 0];
         const f = norm([target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]]), rt = norm(cross(f, [0, 1, 0])), up = cross(rt, f);
         const nx = x / st.w * 2 - 1, ny = 1 - y / st.h * 2;
         return norm([f[0] + rt[0] * nx * th * asp + up[0] * ny * th, f[1] + rt[1] * nx * th * asp + up[1] * ny * th, f[2] + rt[2] * nx * th * asp + up[2] * ny * th]);
@@ -417,7 +417,11 @@ void main() {
         state: st,
         audio() { let m = 0; for (const b of balls) m = Math.max(m, Math.hypot(b.vx, b.vy, b.vz) / 30); return { motion: Math.min(1, m), awake: world ? world.awake : 0 }; },
         count: () => world ? world.bodies.length : 0,
-        info: () => (world ? world.awake : 0) + " awake, " + (world ? world.contacts.length : 0) + " contacts",
+        info: () => {
+            const now = Date.now();
+            if (!st.sT || now - st.sT > 1000) { if (st.sT) st.rate = ((st.steps || 0) - st.s0) / ((now - st.sT) / 1000) * DT; st.sT = now; st.s0 = st.steps || 0; }
+            return (world ? world.awake : 0) + " awake, sim " + Math.round((st.rate == null ? 1 : st.rate) * 100) + "%, gpu " + gpuMs.toFixed(2);
+        },
         down(x, y) { st.down = { x, y }; st.moved = 0; },
         move(x, y) {
             if (!st.down) return;

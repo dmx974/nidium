@@ -24,6 +24,7 @@
         <script src="destroy.js"></script>
         <script src="physics3d.js"></script>
         <script src="scene3d.js"></script>
+        <script src="particles.js"></script>
     </assets>
     <layout>
         <view class="page">

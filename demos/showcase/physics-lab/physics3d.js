@@ -10,6 +10,8 @@
  */
 "use strict";
 
+const cellKey = (x, y, z) => (x + 512) * 1048576 + (y + 512) * 1024 + (z + 512);
+
 class Body3 {
     constructor(id, type, hx, hy, hz, density) {
         this.id = id; this.type = type;     // 0 box, 1 sphere (hx is the radius)
@@ -64,12 +66,14 @@ class World3 {
         this.nextId = 1;
         this.ground = new Body3(0, 0, 1, 1, 1, 0);
         this.ground.invMass = 0; this.ground.ii = [0, 0, 0]; this.ground.updateR(); this.ground.isGround = true;
-        this.prev = new Map();     // key -> [jn, jt1, jt2], the impulses of the last step
+        this.prev = new Map();     // key -> index of its impulses in pj, from the last step
+        this.prevNext = new Map();
+        this.pj = new Float64Array(3 * 4096); this.pjNext = new Float64Array(3 * 4096);
         this.contacts = [];
         this.pool = [];
         this.onImpact = null;      // (a, b, point, approach speed)
         this.margin = 0.02;
-        this.awake = 0;
+        this.awake = 0; this.nn = 0;
     }
     addBox(hx, hy, hz, density) { const b = new Body3(this.nextId++, 0, hx, hy, hz, density || 1000); this.bodies.push(b); return b; }
     addSphere(r, density) { const b = new Body3(this.nextId++, 1, r, r, r, density || 1000); this.bodies.push(b); return b; }
@@ -79,6 +83,16 @@ class World3 {
     newContact() {
         const c = this.pool.pop() || { r1: [0, 0, 0], r2: [0, 0, 0], t1: [0, 0, 0], t2: [0, 0, 0] };
         return c;
+    }
+    sleepSignature() { let n = 0, h = 0; for (const b of this.bodies) if (b.asleep) { n++; h = (h * 31 + b.id) % 1000003; } return n * 1000003 + h; }
+    insertUnused(grid, b, cell, key3) {
+        const x0 = Math.floor(b.minx / cell), x1 = Math.floor(b.maxx / cell), y0 = Math.floor(b.miny / cell), y1 = Math.floor(b.maxy / cell), z0 = Math.floor(b.minz / cell), z1 = Math.floor(b.maxz / cell);
+        for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) {
+            const key = key3(x, y, z);
+            let l = grid.get(key);
+            if (!l) grid.set(key, l = []);
+            l.push(b);
+        }
     }
     add(b1, b2, px, py, pz, nx, ny, nz, depth, feature) {
         const c = this.newContact();
@@ -133,8 +147,15 @@ class World3 {
             const px = bx.x + R[0] * cx + R[1] * cy + R[2] * cz, py = bx.y + R[3] * cx + R[4] * cy + R[5] * cz, pz = bx.z + R[6] * cx + R[7] * cy + R[8] * cz;
             this.add(bx, s, px, py, pz, wx, wy, wz, depth, 1);
         } else {
+            // Separated along the axis between the centers: no contact
+            const d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-6, ux = dx / d, uy = dy / d, uz = dz / d, Ra = a.R, Rb = b.R;
+            const ea = a.hx * Math.abs(Ra[0] * ux + Ra[3] * uy + Ra[6] * uz) + a.hy * Math.abs(Ra[1] * ux + Ra[4] * uy + Ra[7] * uz) + a.hz * Math.abs(Ra[2] * ux + Ra[5] * uy + Ra[8] * uz);
+            const eb = b.hx * Math.abs(Rb[0] * ux + Rb[3] * uy + Rb[6] * uz) + b.hy * Math.abs(Rb[1] * ux + Rb[4] * uy + Rb[7] * uz) + b.hz * Math.abs(Rb[2] * ux + Rb[5] * uy + Rb[8] * uz);
+            if (d > ea + eb + this.margin) return;
+            // A face lying on a face is found by the corners of either box: when four are in, the other box adds nothing
+            const n0 = this.contacts.length;
             this.cornersInside(a, b);
-            this.cornersInside(b, a);
+            if (this.contacts.length - n0 < 4) this.cornersInside(b, a);
         }
     }
 
@@ -155,9 +176,11 @@ class World3 {
         }
     }
 
-    step(dt) {
+    // A step is a state machine so that a caller with a time budget can spread a heavy step over several frames
+    // (generators are not compiled by Ion, so they are no option here): begin(dt), then advance(n) until it returns true.
+    step(dt) { this.begin(dt); while (!this.advance(1e9)); }
+    begin(dt) {
         const bodies = this.bodies, g = this.gravity * dt;
-        // Forces, then the world form of each awake body
         let awake = 0;
         for (const b of bodies) {
             if (b.cool > 0) b.cool -= dt;
@@ -167,102 +190,157 @@ class World3 {
             const k = 1 - 0.05 * dt; b.vx *= k; b.vy *= k; b.vz *= k; b.wx *= 1 - 0.3 * dt; b.wy *= 1 - 0.3 * dt; b.wz *= 1 - 0.3 * dt;
         }
         this.awake = awake;
-        // Broadphase: a grid of cells holding the bodies that touch them
-        const cell = 2.4, grid = new Map(), pairs = new Set(), cs = this.contacts;
+        // Broadphase: small bodies go in a grid by the cell of their center (a cell is wider than two radii, so
+        // neighbors are in the 27 cells around), the big ones (balls) are tested against everything. The sleeping
+        // bodies are in a grid kept between steps, rebuilt when one falls asleep or wakes.
+        const C = 1.8, BIG = 1.2, cs = this.contacts;
         for (const c of cs) this.pool.push(c);
         cs.length = 0;
-        for (const b of bodies) {
-            const x0 = Math.floor(b.minx / cell), x1 = Math.floor(b.maxx / cell), y0 = Math.floor(b.miny / cell), y1 = Math.floor(b.maxy / cell), z0 = Math.floor(b.minz / cell), z1 = Math.floor(b.maxz / cell);
-            for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) {
-                const key = (x + 512) * 1048576 + (y + 512) * 1024 + (z + 512);
-                let l = grid.get(key);
-                if (!l) grid.set(key, l = []);
-                for (const o of l) {
-                    if (o.asleep && b.asleep) continue;
-                    const pk = o.id < b.id ? o.id * 4096 + b.id : b.id * 4096 + o.id;
-                    if (pairs.has(pk)) continue;
-                    pairs.add(pk);
-                    if (o.minx > b.maxx || b.minx > o.maxx || o.miny > b.maxy || b.miny > o.maxy || o.minz > b.maxz || b.minz > o.maxz) continue;
-                    if (o.id < b.id) this.narrow(o, b); else this.narrow(b, o);
+        const sig = this.sleepSignature();
+        if (this.sleepVersion !== sig) {
+            this.sleepGrid = new Map();
+            for (const b of bodies) if (b.asleep && b.radius <= BIG) { const k = cellKey(Math.floor(b.x / C), Math.floor(b.y / C), Math.floor(b.z / C)); let l = this.sleepGrid.get(k); if (!l) this.sleepGrid.set(k, l = []); l.push(b); }
+            this.sleepVersion = sig;
+        }
+        this.S = { dt, phase: 0, i: 0, it: 0, grid: new Map(), bigs: [], iters: 0, C, BIG };
+    }
+    // Does up to |n| units of work (a body or a contact each). True when the step is done.
+    advance(n) {
+        const S = this.S, bodies = this.bodies, cs = this.contacts;
+        let end;
+        switch (S.phase) {
+        case 0: {   // the grid and the pairs of the small bodies
+            const C = S.C, BIG = S.BIG, grid = S.grid, sg = this.sleepGrid;
+            end = Math.min(bodies.length, S.i + n);
+            for (; S.i < end; S.i++) {
+                const b = bodies[S.i];
+                if (b.asleep) continue;
+                if (b.radius > BIG) { S.bigs.push(b); continue; }
+                const cx = Math.floor(b.x / C), cy = Math.floor(b.y / C), cz = Math.floor(b.z / C);
+                for (let x = cx - 1; x <= cx + 1; x++) for (let y = cy - 1; y <= cy + 1; y++) for (let z = cz - 1; z <= cz + 1; z++) {
+                    const k = cellKey(x, y, z), l = grid.get(k), sl = sg.get(k);
+                    if (l) for (let i = 0; i < l.length; i++) { const o = l[i]; if (Math.abs(o.x - b.x) < C && Math.abs(o.y - b.y) < C && Math.abs(o.z - b.z) < C) this.pair(o, b); }
+                    if (sl) for (let i = 0; i < sl.length; i++) { const o = sl[i]; if (Math.abs(o.x - b.x) < C && Math.abs(o.y - b.y) < C && Math.abs(o.z - b.z) < C) this.pair(o, b); }
                 }
-                l.push(b);
+                const k = cellKey(cx, cy, cz); let l = grid.get(k); if (!l) grid.set(k, l = []); l.push(b);
             }
+            if (S.i >= bodies.length) { S.phase = 1; S.i = 0; }
+            return false;
         }
-        for (const b of bodies) if (!b.asleep) this.groundContacts(b);
-        // A sleeping body that touches an awake one moving: wake it (it'll be solved next step)
-        for (const c of cs) {
-            const a = c.b1, b = c.b2;
-            if (a.asleep && !b.asleep && !b.isGround && b.vx * b.vx + b.vy * b.vy + b.vz * b.vz + b.wx * b.wx * 0.25 > 0.01) this.wake(a);
-            else if (b.asleep && !a.asleep && !a.isGround && a.vx * a.vx + a.vy * a.vy + a.vz * a.vz + a.wx * a.wx * 0.25 > 0.01) this.wake(b);
+        case 1: {   // the big bodies against everything
+            const bigs = S.bigs;
+            end = Math.min(bigs.length, S.i + Math.max(1, n >> 8));
+            for (; S.i < end; S.i++) {
+                const b = bigs[S.i];
+                for (const o of bodies) {
+                    if (o === b || (o.radius > S.BIG && o.id < b.id && !o.asleep)) continue;
+                    if (o.maxx < b.minx || b.maxx < o.minx || o.maxy < b.miny || b.maxy < o.miny || o.maxz < b.minz || b.maxz < o.minz) continue;
+                    this.pair(o, b);
+                }
+            }
+            if (S.i >= bigs.length) { S.phase = 2; S.i = 0; }
+            return false;
         }
-        // Set up the constraints
+        case 2: {   // the ground
+            end = Math.min(bodies.length, S.i + n);
+            for (; S.i < end; S.i++) if (!bodies[S.i].asleep) this.groundContacts(bodies[S.i]);
+            if (S.i >= bodies.length) { S.phase = 3; S.i = 0; }
+            return false;
+        }
+        case 3: {   // a sleeping body that touches an awake one moving wakes up
+            end = Math.min(cs.length, S.i + n);
+            for (; S.i < end; S.i++) {
+                const c = cs[S.i], a = c.b1, b = c.b2;
+                if (a.asleep && !b.asleep && !b.isGround && b.vx * b.vx + b.vy * b.vy + b.vz * b.vz + b.wx * b.wx * 0.25 > 0.01) this.wake(a);
+                else if (b.asleep && !a.asleep && !a.isGround && a.vx * a.vx + a.vy * a.vy + a.vz * a.vz + a.wx * a.wx * 0.25 > 0.01) this.wake(b);
+            }
+            if (S.i >= cs.length) { S.phase = 4; S.i = 0; S.iters = cs.length > 4000 ? 5 : cs.length > 2000 ? 7 : this.iterations; }
+            return false;
+        }
+        case 4: {   // the constraints
+            end = Math.min(cs.length, S.i + n);
+            for (; S.i < end; S.i++) this.setup(cs[S.i], S.dt);
+            if (S.i >= cs.length) { S.phase = 5; S.i = 0; S.it = 0; }
+            return false;
+        }
+        case 5: {   // the iterations
+            end = Math.min(cs.length, S.i + n);
+            for (; S.i < end; S.i++) this.solve(cs[S.i]);
+            if (S.i >= cs.length) { S.i = 0; if (++S.it >= S.iters) { S.phase = 6; this.prevNext.clear(); if (this.pjNext.length < 3 * cs.length) this.pjNext = new Float64Array(3 * cs.length * 2); } }
+            return false;
+        }
+        case 6: {   // the impulses are remembered for the next step
+            const prev = this.prevNext, pn = this.pjNext;
+            end = Math.min(cs.length, S.i + n);
+            for (; S.i < end; S.i++) { const c = cs[S.i]; pn[3 * S.i] = c.jn; pn[3 * S.i + 1] = c.jt1; pn[3 * S.i + 2] = c.jt2; prev.set(c.key, 3 * S.i); }
+            if (S.i >= cs.length) { const p = this.prev; this.prev = prev; this.prevNext = p; const t = this.pj; this.pj = pn; this.pjNext = t; S.phase = 7; S.i = 0; }
+            return false;
+        }
+        default: {  // the bodies move
+            end = Math.min(bodies.length, S.i + n);
+            for (; S.i < end; S.i++) this.integrate(bodies[S.i], S.dt);
+            if (S.i >= bodies.length) { S.phase = 8; return true; }
+            return false;
+        }
+        }
+    }
+    pair(o, b) { this.nn++; if (o.id < b.id) this.narrow(o, b); else this.narrow(b, o); }
+    setup(c, dt) {
         const inv = 1 / dt, slop = 0.004, beta = 0.18;
-        for (const c of cs) {
-            const a = c.b1, b = c.b2;
-            const ima = a.asleep || a.isGround ? 0 : a.invMass, imb = b.asleep ? 0 : b.invMass;
-            c.ima = ima; c.imb = imb;
-            c.ra = a.asleep || a.isGround ? null : a.IW; c.rb = b.asleep ? null : b.IW;
-            c.r1[0] = c.px - a.x; c.r1[1] = c.py - a.y; c.r1[2] = c.pz - a.z;
-            c.r2[0] = c.px - b.x; c.r2[1] = c.py - b.y; c.r2[2] = c.pz - b.z;
-            // Tangents
-            const nx = c.nx, ny = c.ny, nz = c.nz;
-            let tx, ty, tz;
-            if (Math.abs(nx) > 0.6) { tx = -nz; ty = 0; tz = nx; } else { tx = 0; ty = nz; tz = -ny; }
-            let l = Math.hypot(tx, ty, tz); tx /= l; ty /= l; tz /= l;
-            c.t1[0] = tx; c.t1[1] = ty; c.t1[2] = tz;
-            c.t2[0] = ny * tz - nz * ty; c.t2[1] = nz * tx - nx * tz; c.t2[2] = nx * ty - ny * tx;
-            c.kn = 1 / this.eff(c, nx, ny, nz);
-            c.kt1 = 1 / this.eff(c, c.t1[0], c.t1[1], c.t1[2]);
-            c.kt2 = 1 / this.eff(c, c.t2[0], c.t2[1], c.t2[2]);
-            c.mu = Math.sqrt(a.friction * b.friction);
-            // The speed of approach, for the restitution and the sound
-            const rv = this.relVel(c, nx, ny, nz);
-            c.vn0 = rv;
-            const e = Math.max(a.restitution, b.restitution);
-            c.bias = c.depth > slop ? beta * (c.depth - slop) * inv : (c.depth < 0 ? c.depth * inv : 0);
-            if (e > 0 && rv < -1.5) c.bias = Math.max(c.bias, -e * rv);
-            const p = this.prev.get(c.key);
-            if (p) { c.jn = p[0] * 0.9; c.jt1 = p[1] * 0.9; c.jt2 = p[2] * 0.9; } else { c.jn = c.jt1 = c.jt2 = 0; }
-            if (rv < -1.2 && this.onImpact && !p) this.onImpact(a, b, c, -rv);
-            this.applyImpulse(c, nx * c.jn + c.t1[0] * c.jt1 + c.t2[0] * c.jt2, ny * c.jn + c.t1[1] * c.jt1 + c.t2[1] * c.jt2, nz * c.jn + c.t1[2] * c.jt1 + c.t2[2] * c.jt2);
-        }
-        for (let it = 0; it < this.iterations; it++) {
-            for (const c of cs) {
-                // Friction first, bounded by the normal impulse, then the normal
-                const mj = c.mu * c.jn;
-                let v = this.relVel(c, c.t1[0], c.t1[1], c.t1[2]);
-                let d = -v * c.kt1, o = c.jt1, n = Math.max(-mj, Math.min(mj, o + d)); d = n - o; c.jt1 = n;
-                if (d) this.applyImpulse(c, c.t1[0] * d, c.t1[1] * d, c.t1[2] * d);
-                v = this.relVel(c, c.t2[0], c.t2[1], c.t2[2]);
-                d = -v * c.kt2; o = c.jt2; n = Math.max(-mj, Math.min(mj, o + d)); d = n - o; c.jt2 = n;
-                if (d) this.applyImpulse(c, c.t2[0] * d, c.t2[1] * d, c.t2[2] * d);
-                v = this.relVel(c, c.nx, c.ny, c.nz);
-                d = (c.bias - v) * c.kn; o = c.jn; n = Math.max(0, o + d); d = n - o; c.jn = n;
-                if (d) this.applyImpulse(c, c.nx * d, c.ny * d, c.nz * d);
-            }
-        }
-        // Remember the impulses
-        const prev = new Map();
-        for (const c of cs) prev.set(c.key, [c.jn, c.jt1, c.jt2]);
-        this.prev = prev;
-        // Move the bodies
-        for (const b of bodies) {
-            if (b.asleep) continue;
-            const sp = b.vx * b.vx + b.vy * b.vy + b.vz * b.vz;
-            if (sp > 2500) { const k = 50 / Math.sqrt(sp); b.vx *= k; b.vy *= k; b.vz *= k; }
-            b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
-            const w = Math.hypot(b.wx, b.wy, b.wz);
-            if (w > 40) { const k = 40 / w; b.wx *= k; b.wy *= k; b.wz *= k; }
-            const hx = 0.5 * dt * b.wx, hy = 0.5 * dt * b.wy, hz = 0.5 * dt * b.wz;
-            const qx = b.qx, qy = b.qy, qz = b.qz, qw = b.qw;
-            b.qx += hx * qw + hy * qz - hz * qy; b.qy += -hx * qz + hy * qw + hz * qx; b.qz += hx * qy - hy * qx + hz * qw; b.qw += -hx * qx - hy * qy - hz * qz;
-            const l = 1 / Math.hypot(b.qx, b.qy, b.qz, b.qw);
-            b.qx *= l; b.qy *= l; b.qz *= l; b.qw *= l;
-            b.updateR();
-            // Sleep
-            if (sp + 0.25 * (b.wx * b.wx + b.wy * b.wy + b.wz * b.wz) < 0.012) { b.sleepT += dt; if (b.sleepT > 0.5) { b.asleep = true; b.vx = b.vy = b.vz = b.wx = b.wy = b.wz = 0; } }
-            else b.sleepT = 0;
-        }
+        const a = c.b1, b = c.b2;
+        const ima = a.asleep || a.isGround ? 0 : a.invMass, imb = b.asleep ? 0 : b.invMass;
+        c.ima = ima; c.imb = imb;
+        c.ra = a.asleep || a.isGround ? null : a.IW; c.rb = b.asleep ? null : b.IW;
+        c.r1[0] = c.px - a.x; c.r1[1] = c.py - a.y; c.r1[2] = c.pz - a.z;
+        c.r2[0] = c.px - b.x; c.r2[1] = c.py - b.y; c.r2[2] = c.pz - b.z;
+        const nx = c.nx, ny = c.ny, nz = c.nz;
+        let tx, ty, tz;
+        if (Math.abs(nx) > 0.6) { tx = -nz; ty = 0; tz = nx; } else { tx = 0; ty = nz; tz = -ny; }
+        const l = Math.hypot(tx, ty, tz); tx /= l; ty /= l; tz /= l;
+        c.t1[0] = tx; c.t1[1] = ty; c.t1[2] = tz;
+        c.t2[0] = ny * tz - nz * ty; c.t2[1] = nz * tx - nx * tz; c.t2[2] = nx * ty - ny * tx;
+        c.kn = 1 / this.eff(c, nx, ny, nz);
+        c.kt1 = 1 / this.eff(c, c.t1[0], c.t1[1], c.t1[2]);
+        c.kt2 = 1 / this.eff(c, c.t2[0], c.t2[1], c.t2[2]);
+        c.mu = Math.sqrt(a.friction * b.friction);
+        const rv = this.relVel(c, nx, ny, nz);
+        c.vn0 = rv;
+        const e = Math.max(a.restitution, b.restitution);
+        c.bias = c.depth > slop ? beta * (c.depth - slop) * inv : (c.depth < 0 ? c.depth * inv : 0);
+        if (e > 0 && rv < -1.5) c.bias = Math.max(c.bias, -e * rv);
+        const p = this.prev.get(c.key);
+        if (p !== undefined) { const pj = this.pj; c.jn = pj[p] * 0.9; c.jt1 = pj[p + 1] * 0.9; c.jt2 = pj[p + 2] * 0.9; } else { c.jn = c.jt1 = c.jt2 = 0; }
+        if (rv < -1.2 && this.onImpact && p === undefined) this.onImpact(a, b, c, -rv);
+        this.applyImpulse(c, nx * c.jn + c.t1[0] * c.jt1 + c.t2[0] * c.jt2, ny * c.jn + c.t1[1] * c.jt1 + c.t2[1] * c.jt2, nz * c.jn + c.t1[2] * c.jt1 + c.t2[2] * c.jt2);
+    }
+    solve(c) {
+        // Friction first, bounded by the normal impulse, then the normal
+        const mj = c.mu * c.jn;
+        let v = this.relVel(c, c.t1[0], c.t1[1], c.t1[2]);
+        let d = -v * c.kt1, o = c.jt1, n = Math.max(-mj, Math.min(mj, o + d)); d = n - o; c.jt1 = n;
+        if (d) this.applyImpulse(c, c.t1[0] * d, c.t1[1] * d, c.t1[2] * d);
+        v = this.relVel(c, c.t2[0], c.t2[1], c.t2[2]);
+        d = -v * c.kt2; o = c.jt2; n = Math.max(-mj, Math.min(mj, o + d)); d = n - o; c.jt2 = n;
+        if (d) this.applyImpulse(c, c.t2[0] * d, c.t2[1] * d, c.t2[2] * d);
+        v = this.relVel(c, c.nx, c.ny, c.nz);
+        d = (c.bias - v) * c.kn; o = c.jn; n = Math.max(0, o + d); d = n - o; c.jn = n;
+        if (d) this.applyImpulse(c, c.nx * d, c.ny * d, c.nz * d);
+    }
+    integrate(b, dt) {
+        if (b.asleep) return;
+        const sp = b.vx * b.vx + b.vy * b.vy + b.vz * b.vz;
+        if (sp > 2500) { const k = 50 / Math.sqrt(sp); b.vx *= k; b.vy *= k; b.vz *= k; }
+        b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
+        const w = Math.hypot(b.wx, b.wy, b.wz);
+        if (w > 40) { const k = 40 / w; b.wx *= k; b.wy *= k; b.wz *= k; }
+        const hx = 0.5 * dt * b.wx, hy = 0.5 * dt * b.wy, hz = 0.5 * dt * b.wz;
+        const qx = b.qx, qy = b.qy, qz = b.qz, qw = b.qw;
+        b.qx += hx * qw + hy * qz - hz * qy; b.qy += -hx * qz + hy * qw + hz * qx; b.qz += hx * qy - hy * qx + hz * qw; b.qw += -hx * qx - hy * qy - hz * qz;
+        const l = 1 / Math.hypot(b.qx, b.qy, b.qz, b.qw);
+        b.qx *= l; b.qy *= l; b.qz *= l; b.qw *= l;
+        b.updateR();
+        if (sp + 0.25 * (b.wx * b.wx + b.wy * b.wy + b.wz * b.wz) < 0.05) { b.sleepT += dt; if (b.sleepT > 0.4) { b.asleep = true; b.vx = b.vy = b.vz = b.wx = b.wy = b.wz = 0; } }
+        else b.sleepT = 0;
     }
     // Inverse effective mass along a direction
     eff(c, x, y, z) {

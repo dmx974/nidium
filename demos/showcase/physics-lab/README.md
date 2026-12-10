@@ -84,11 +84,12 @@ Bricks are drawn as one path per shade, with the edges lit from above: 0.7 ms pe
 
 ## 3D tower (`scene3d.js`, `physics3d.js`)
 
-A round tower of 238 crates (17 layers of 14, staggered) plus 18 loose ones, knocked down by steel balls, in WebGL with a shadow map and an orbiting camera.
-`physics3d.js` is a small 3D rigid solver: boxes and spheres over a ground plane, sequential impulses with warm starting, two friction tangents, sleeping, a grid broadphase. Box against box uses the corners of each box inside the other, which gives the four contacts a stack needs but misses two crossing edges.
-Rendering is plain WebGL: one vertex buffer refilled by the CPU every frame (no instancing), a shadow map stored as packed depth in an RGBA8 texture (no depth textures), 3x3 PCF, procedural crate texture, sky, fog. No extensions are needed.
-Drag to orbit, click to throw a ball at the clicked point, `Throw` and `Reset` buttons; the auto demo throws four balls in a 44 s cycle.
-Events: `impact` (kind `ball`, `crate` or `ground`, material `metal`, `wood` or `stone`, with the screen position for the pan) and `spawn` for each ball. Measured: 165 fps, 0.4 ms per step at rest and 1.5 to 2.2 ms while the tower falls (about 1100 contacts), 0.6 ms of draw.
+A stepped pyramid of 1785 crates (17 layers, 17x17 at the base) plus 160 loose ones, knocked down by heavy steel balls, in WebGL 2 with a shadow map and an orbiting camera. 1945 bodies.
+Rendering: all the crates are one instanced draw call (position, rotation, half sizes and color per instance, a shared cube mesh, GLSL ES 3.00), the shadow map is a real 4096 depth texture compared by the hardware (`sampler2DShadow`, 3x3 taps), the balls are a second instanced draw, procedural crate texture, sky and fog. The GPU time of each frame is read with `EXT_disjoint_timer_query_webgl2` and shown in the overlay (0.15 ms).
+`physics3d.js` is a small 3D rigid solver: boxes and spheres over a ground plane, sequential impulses with warm starting (typed arrays), two friction tangents, sleeping, a grid broadphase with a persistent grid for the sleeping bodies. Box against box uses the corners of each box inside the other one (a face on a face gives four contacts) after a separating axis test on the line between the centers.
+The solver is the limit, not the GPU. A full step of the collapsing pile (1780 awake, 13 000 contacts, 5 iterations) costs about 17 ms: 6 ms for the pairs, 3.5 for the constraints, 7 for the iterations. Rather than let the frame rate fall, the step is a state machine (`begin()`, `advance(n)`) and the scene gives the physics 3 ms per frame, so the frame stays at 165 fps and the simulation runs at 50 to 80% of real time while the whole pile is awake, and at full speed when it settles (the overlay shows `sim %`). The step is 1/45 s. A generator would have been simpler but SpiderMonkey does not compile them with Ion (2.4 times slower), and `Date.now()` is expensive enough to be checked once per 1500 contacts, not per 200.
+Drag to orbit, click to throw a ball at the clicked point, `Throw` and `Reset` buttons; the auto demo throws four balls in a 44 s cycle. `--dbg3d` prints the time of each phase of whole steps.
+Events: `impact` (kind `ball`, `crate` or `ground`, material `metal`, `wood` or `stone`, with the screen position for the pan) and `spawn` for each ball.
 
 ## For the sound
 
