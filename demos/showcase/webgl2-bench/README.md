@@ -37,9 +37,15 @@ Windows 10, RTX 4090 (driver 621.01), OpenGL 4.1 core, 1600 x 900 window, Decemb
 
 | scene | frames per second | GPU time of the scene | JS of a frame |
 |---|---|---|---|
-| 1 000 000 instanced cubes (12 M triangles) | 76 to 122 | 4.8 to 8.9 ms | 0.1 to 13 ms (waits for the GPU) |
+| 1 000 000 instanced cubes (12 M triangles) | 76 to 125 | 4.8 to 8.9 ms | 0.1 to 13 ms (waits for the GPU) |
 | 10 M triangles, 32-bit indices | 152 to 165 | 1.3 to 1.7 ms | 0.2 to 1.4 ms |
 | deferred, 3 targets, 1000 lights | 155 to 165 | 0.2 to 0.8 ms | 0.2 to 0.3 ms |
+
+The JS time of scene 1 is the driver making the CPU wait when the GPU is late (other applications used the GPU
+during these runs: the GPU time of the scene goes up at the same time). With its timer queries the wait is in
+`getQueryParameter(QUERY_RESULT_AVAILABLE)`, without them (`EXT_disjoint_timer_query_webgl2` left out) in the first GL
+call of the frame, `bindFramebuffer()`; the frames per second are the same. Nothing in nidium waits for the GPU (no
+`glFinish()` nor fence in the frame), see the WebGL guide (`docs/en/guide/graphics/webgl.md`).
 
 The display runs at 165 Hz, so scenes 2 and 3 run at the refresh rate. The frames of nidium itself take
 0.2 to 0.4 ms (`draw` and `flush` of `NIDIUM_FRAME_TIMING`).
