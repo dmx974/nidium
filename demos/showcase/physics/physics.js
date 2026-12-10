@@ -116,6 +116,7 @@ class PWorld {
     remove(b) { this.bodies.splice(this.bodies.indexOf(b), 1); }
 
     step(dt) {
+        if (!(dt > 0)) return;
         const bodies = this.bodies;
         for (const b of bodies) {
             if (!b.invMass) continue;
@@ -170,6 +171,10 @@ class PWorld {
         let energy = 0;
         for (const b of bodies) {
             if (!b.invMass) continue;
+            // A body pushed out of a deep overlap must not leave the world
+            const v = Math.hypot(b.vx, b.vy);
+            if (v > 6000) { b.vx *= 6000 / v; b.vy *= 6000 / v; }
+            b.av = Math.max(-40, Math.min(40, b.av));
             b.x += b.vx * dt; b.y += b.vy * dt; b.angle += b.av * dt;
             b.update();
             energy = Math.max(energy, Math.abs(b.vx) + Math.abs(b.vy) + Math.abs(b.av) * 60);

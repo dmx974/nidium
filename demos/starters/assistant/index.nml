@@ -1,0 +1,350 @@
+<application>
+    <meta>
+        <title>Muse</title>
+        <viewport>1240x800</viewport>
+        <resizable>true</resizable>
+    </meta>
+    <assets>
+        <script src="muse.js"></script>
+    </assets>
+    <nss>
+        app: { flexDirection: "row", backgroundColor: "#09090b" },
+        side: { flexDirection: "column", width: 280, backgroundColor: "#0c0c0e", flexShrink: 0, padding: "18 14", gap: 12 },
+        sbrand: { flexDirection: "row", alignItems: "center", gap: 10, height: 36 },
+        brand: { color: "#fafafa", fontSize: 20, fontFamily: "Segoe UI Semibold", height: 28, lineHeight: 28, width: 160 },
+        glabel: { color: "#71717a", fontSize: 11, height: 28, lineHeight: 28, width: 200, paddingLeft: 12 },
+        convs: { flexDirection: "column", paddingBottom: 12 },
+        main: { flexDirection: "column", flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        head: { flexDirection: "row", height: 56, alignItems: "center", paddingLeft: 28, paddingRight: 28, flexShrink: 0 },
+        ctitle: { width: 600 },
+        stage: { flexDirection: "column", flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        grow: { flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        thread: { flexDirection: "column", alignSelf: "center", width: 760, paddingTop: 12, paddingBottom: 24, gap: 22 },
+        empty: { flexDirection: "column", alignItems: "center", gap: 18, paddingTop: 120 },
+        etitle: { width: 600 },
+        esub: { width: 600 },
+        chips: { flexDirection: "column", alignItems: "center", gap: 10, paddingTop: 12 },
+        chiprow: { flexDirection: "row", gap: 10 },
+        jumprow: { flexDirection: "row", justifyContent: "center", height: 40, alignItems: "center", flexShrink: 0 },
+        dock: { flexDirection: "column", alignItems: "center", paddingLeft: 24, paddingRight: 24, paddingBottom: 20, flexShrink: 0 },
+        composer: { flexDirection: "column", width: 760, backgroundColor: "#111114", borderWidth: 1, borderColor: "#27272a", radius: 16, padding: 12, gap: 8 },
+        tools: { flexDirection: "row", alignItems: "center", gap: 8, height: 38 },
+        spacer: { flexGrow: 1, flexShrink: 1, flexBasis: 0, height: 10 },
+        note: { color: "#71717a", fontSize: 11, height: 16, lineHeight: 16, width: 760, textAlign: "center", paddingTop: 8 }
+    </nss>
+    <layout>
+        <view class="app">
+            <section class="side">
+                <section class="sbrand">
+                    <ui-avatar name="Muse" size="32"></ui-avatar>
+                    <span class="brand">Muse</span>
+                </section>
+                <ui-button id="newchat" variant="outline" icon="ion-plus-round">New chat</ui-button>
+                <ui-input id="search" icon="ion-search" placeholder="Search chats" clearable="true"></ui-input>
+                <ui-scroll-area class="grow">
+                    <section id="convs" class="convs"></section>
+                </ui-scroll-area>
+            </section>
+            <section class="main">
+                <section class="head">
+                    <ui-text id="ctitle" class="ctitle" variant="h3"></ui-text>
+                </section>
+                <section id="stage" class="stage">
+                    <ui-scroll-area id="scroll" class="grow">
+                        <section id="empty" class="empty">
+                            <ui-text class="etitle" variant="h1" align="center">How can I help today?</ui-text>
+                            <ui-text class="esub" variant="muted" align="center">Ask anything, or start from one of these.</ui-text>
+                            <section id="chips" class="chips"></section>
+                        </section>
+                        <section id="thread" class="thread"></section>
+                    </ui-scroll-area>
+                                    </section>
+                <section id="jumprow" class="jumprow">
+                    <ui-button id="jump" variant="outline" size="sm" icon="ion-arrow-down-c">Jump to bottom</ui-button>
+                </section>
+                <section class="dock">
+                    <section class="composer">
+                        <section id="files" class="tools"></section>
+                        <ui-muse-composer id="input" rows="1" placeholder="Message Muse" style='width: "100%"'></ui-muse-composer>
+                        <section class="tools">
+                            <ui-button id="attach" variant="ghost" size="icon" icon="ion-paperclip"></ui-button>
+                            <section class="spacer"></section>
+                            <ui-select id="model" value="Muse Pro" options='["Muse Fast", "Muse Pro", "Muse Think"]' style="width: 150"></ui-select>
+                            <ui-button id="send" size="icon" icon="ion-paper-airplane"></ui-button>
+                        </section>
+                    </section>
+                    <span class="note">Muse is a demo: replies are canned and nothing leaves this window.</span>
+                </section>
+            </section>
+        </view>
+    </layout>
+    <script>
+        const byId = (id) => document.getElementById(id);
+        const scroll = byId("scroll"), thread = byId("thread"), input = byId("input"), emptyEl = byId("empty");
+        const sendBtn = byId("send"), jump = byId("jump"), convsEl = byId("convs");
+        const TICK = { "Muse Fast": 22, "Muse Pro": 38, "Muse Think": 60 };
+        let current = null, streaming = null, nextConv = 100, rows = [], files = [];
+
+        /* ------------------------------------------------ Messages */
+
+        function flash(btn, icon, ms) {
+            const old = btn.icon;
+            btn.icon = "ion-checkmark";
+            setTimeout(() => { btn.icon = old; }, ms || 1300);
+        }
+
+        function addMessage(msg) {
+            const mb = box();
+            mb.style.flexDirection = "column";
+            mb.style.gap = 6;
+            mb.style.flexShrink = 0;
+            let md = null, actions = null;
+            if (msg.role == "user") {
+                const row = box();
+                row.style.flexDirection = "row";
+                row.style.justifyContent = "flex-end";
+                const bubble = box();
+                bubble.style.backgroundColor = UI.theme.accent;
+                bubble.style.radius = 16;
+                bubble.style.padding = "10 16";
+                bubble.style.width = Math.min(520, Math.ceil(UI.measureText(msg.text, { fontSize: 14 })) + 34);
+                bubble.add(UI.create("text", { variant: "body" }, msg.text));
+                row.add(bubble);
+                mb.add(row);
+            } else {
+                const row = box();
+                row.style.flexDirection = "row";
+                row.style.gap = 14;
+                row.style.alignItems = "flex-start";
+                const av = UI.create("avatar", { name: "Muse", size: 30 });
+                av.style.flexShrink = 0;
+                const col = box();
+                col.style.flexDirection = "column";
+                col.style.gap = 4;
+                col.style.flexGrow = 1;
+                col.style.flexShrink = 1;
+                col.style.flexBasis = 0;
+                md = UI.create("markdown", {});
+                md.source = msg.text || " ";
+                actions = box();
+                actions.style.flexDirection = "row";
+                actions.style.gap = 2;
+                actions.style.opacity = 0;
+                const mk = (icon) => { const b = UI.create("button", { variant: "ghost", size: "icon", icon }); b.style.width = 32; b.style.height = 32; return b; };
+                const copy = mk("ion-clipboard"), retry = mk("ion-refresh"), up = mk("ion-thumbsup"), down = mk("ion-thumbsdown");
+                copy.on("press", () => { document.setPasteBuffer(msg.text); flash(copy); });
+                retry.on("press", () => regenerate(msg));
+                up.on("press", () => { msg.vote = msg.vote == 1 ? 0 : 1; up.variant = msg.vote == 1 ? "secondary" : "ghost"; down.variant = "ghost"; });
+                down.on("press", () => { msg.vote = msg.vote == -1 ? 0 : -1; down.variant = msg.vote == -1 ? "secondary" : "ghost"; up.variant = "ghost"; });
+                for (const b of [copy, retry, up, down]) actions.add(b);
+                col.add(md);
+                col.add(actions);
+                row.add(av);
+                row.add(col);
+                mb.add(row);
+            }
+            mb._muse = { actions, msg };
+            thread.add(mb);
+            return { box: mb, md, actions };
+        }
+
+        /* The actions of the message under the mouse show up */
+        let hot = null;
+        thread.on("mousemove", (e) => {
+            let n = e.target;
+            while (n && n !== thread && !n._muse) n = n.getParent();
+            const next = n && n._muse && n._muse.actions && !(n._muse.msg.streaming) ? n : null;
+            if (next === hot) return;
+            if (hot) hot._muse.actions.style.opacity = 0;
+            hot = next;
+            if (hot) hot._muse.actions.style.opacity = 1;
+        });
+
+        function showThread() {
+            const has = current && current.messages.length > 0;
+            if (has) {
+                emptyEl.getParent() && emptyEl.removeFromParent();
+                thread.getParent() || scroll.add(thread);
+            } else {
+                thread.getParent() && thread.removeFromParent();
+                emptyEl.getParent() || scroll.add(emptyEl);
+            }
+            byId("ctitle").content = current ? current.title : "New chat";
+        }
+
+        function openConversation(conv) {
+            stopStream(true);
+            current = conv;
+            for (const c of thread.getChildren().slice()) c.removeFromParent();
+            hot = null;
+            for (const m of conv.messages) addMessage(m);
+            showThread();
+            renderList();
+            setTimeout(() => scroll.scrollToBottom({ smooth: false }), 30);
+        }
+
+        /* ------------------------------------------------ Streaming */
+
+        function stream(msg, prompt, retry) {
+            const { md } = addMessage({ role: "assistant", text: "" });
+            const tokens = replyFor(prompt, retry).split(/(\s+)/).filter((t) => t.length);
+            const speed = TICK[byId("model").value] || 38;
+            msg.streaming = true;
+            let shown = 0, text = "", dot = true, last = 0;
+            streaming = { msg, timer: null };
+            setSendMode(true);
+            const render = () => { md.source = text + (dot ? " ●" : ""); };
+            render();
+            streaming.timer = setInterval(() => {
+                /* a word or two each tick, a little irregular */
+                const n = 1 + Math.floor(Math.random() * 3);
+                for (let i = 0; i < n && shown < tokens.length; i++) text += tokens[shown++];
+                msg.text = text;
+                dot = (Date.now() >> 8) % 2 == 0;
+                render();
+                if (shown >= tokens.length) finishStream();
+            }, speed * 2);
+            return md;
+        }
+
+        function finishStream() {
+            if (!streaming) return;
+            clearInterval(streaming.timer);
+            const msg = streaming.msg;
+            msg.streaming = false;
+            streaming = null;
+            const kids = thread.getChildren();
+            const box = kids[kids.length - 1];
+            const md = box && box.getChildren()[0].getChildren()[1].getChildren()[0];
+            if (md) md.source = msg.text;
+            setSendMode(false);
+        }
+
+        function stopStream(silent) {
+            if (!streaming) return;
+            finishStream();
+        }
+
+        function setSendMode(busy) {
+            sendBtn.icon = busy ? "ion-stop" : "ion-paper-airplane";
+            sendBtn.variant = busy ? "secondary" : "default";
+        }
+
+        function submit(text) {
+            text = (text || "").trim();
+            if (!text || streaming) return;
+            if (!current || !conversations.includes(current)) {
+                current = { id: nextConv++, title: text.length > 28 ? text.slice(0, 26) + "..." : text, group: "Today", messages: [] };
+                conversations.unshift(current);
+            }
+            const user = { role: "user", text };
+            const bot = { role: "assistant", text: "" };
+            current.messages.push(user, bot);
+            showThread();
+            addMessage(user);
+            input.reset();
+            files = []; renderFiles();
+            stream(bot, text, false);
+            renderList();
+            scroll.scrollToBottom();
+        }
+
+        function regenerate(msg) {
+            if (streaming || !current) return;
+            const i = current.messages.indexOf(msg);
+            if (i < 1 || i != current.messages.length - 1) return;
+            const prompt = current.messages[i - 1].text;
+            const kids = thread.getChildren();
+            kids[i].removeFromParent();
+            msg.text = "";
+            stream(msg, prompt, true);
+            /* the new message goes last : move it to its place */
+            scroll.scrollToBottom();
+        }
+
+        /* ------------------------------------------------ Sidebar */
+
+        const conversations = CONVERSATIONS.slice();
+
+        function renderList() {
+            for (const r of rows) r.removeFromParent();
+            rows = [];
+            const q = byId("search").value.trim().toLowerCase();
+            for (const group of ["Today", "Yesterday", "Last week"]) {
+                const items = conversations.filter((c) => c.group == group &&
+                    (!q || c.title.toLowerCase().includes(q) || c.messages.some((m) => m.text.toLowerCase().includes(q))));
+                if (!items.length) continue;
+                const label = UI.create("text", { variant: "small" }, group.toUpperCase());
+                label.style.paddingLeft = 12;
+                label.style.paddingTop = 8;
+                convsEl.add(label);
+                rows.push(label);
+                for (const c of items) {
+                    const row = UI.create("muse-conv-row");
+                    row.item = c;
+                    row.selected = c === current;
+                    row.on("choose", () => openConversation(c));
+                    convsEl.add(row);
+                    rows.push(row);
+                }
+            }
+        }
+
+        /* ------------------------------------------------ Composer */
+
+        function renderFiles() {
+            const mb = byId("files");
+            for (const c of mb.getChildren().slice()) c.removeFromParent();
+            mb.style.display = files.length ? "flex" : "none";
+            for (const f of files) {
+                const b = UI.create("button", { variant: "secondary", size: "sm", icon: "ion-document" }, f);
+                b.on("press", () => { files = files.filter((x) => x !== f); renderFiles(); });
+                mb.add(b);
+            }
+        }
+
+        let jumpShown = true;
+        function setJump(on) {
+            if (on === jumpShown) return;
+            jumpShown = on;
+            on ? byId("jumprow").add(jump) : jump.removeFromParent();
+        }
+
+        function scrollState() {
+
+            const away = scroll.maxScroll - scroll.scrollPosition > 90;
+            setJump(away);
+        }
+
+        window.on("ready", () => {
+            const chips = byId("chips"); byId("files").style.display = "none";
+            for (let i = 0; i < SUGGESTIONS.length; i += 2) {
+                const line = box();
+                line.style.flexDirection = "row";
+                line.style.gap = 10;
+                for (const s of SUGGESTIONS.slice(i, i + 2)) {
+                    const b = UI.create("button", { variant: "outline" }, s);
+                    b.on("press", () => submit(s));
+                    line.add(b);
+                }
+                chips.add(line);
+            }
+            input.on("send", (e) => submit(e.value));
+            sendBtn.on("press", () => (streaming ? stopStream() : submit(input.value)));
+            byId("newchat").on("press", () => { stopStream(); current = null; for (const c of thread.getChildren().slice()) c.removeFromParent(); showThread(); renderList(); UI.focus(input); });
+            byId("search").on("input", renderList);
+            byId("attach").on("press", () => {
+                const names = ["report.pdf", "notes.txt", "budget.csv"];
+                const n = names[files.length % names.length];
+                if (!files.includes(n)) { files.push(n); renderFiles(); }
+            });
+            setJump(false);
+            scroll.on("scroll", scrollState);
+            jump.on("press", () => { scroll.scrollToBottom(); setJump(false); });
+            scroll.stickToBottom = true;
+            setInterval(scrollState, 300);
+            openConversation(conversations[0]);
+            if (globalThis.MUSE_EMPTY) { current = null; for (const c of thread.getChildren().slice()) c.removeFromParent(); showThread(); renderList(); }
+        });
+    </script>
+</application>

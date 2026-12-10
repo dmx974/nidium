@@ -1,0 +1,93 @@
+<!-- An application built from three single-file components (.nc): a card with slots, a counter
+     with events and a list item with props. The <script setup> of <application> is the scope of
+     the whole layout. -->
+<application>
+    <meta>
+        <title>Components (NML 2)</title>
+        <viewport>520x660</viewport>
+    </meta>
+
+    <nss>
+        page: { flexDirection: "column", alignItems: "center", gap: 14, paddingTop: 18, backgroundColor: "#0b1120" },
+        title: { width: 460, height: 30, lineHeight: 30, fontSize: 22, color: "#f8fafc" },
+        heading: { width: 200, height: 28, lineHeight: 28, fontSize: 16, color: "#f8fafc" },
+        badge: { width: 140, height: 24, lineHeight: 24, fontSize: 12, color: "#0b1120", backgroundColor: "#38bdf8", radius: 12, textAlign: "center" },
+        muted: { width: 260, height: 32, lineHeight: 32, fontSize: 13, color: "#94a3b8" },
+        actions: { flexDirection: "row", gap: 6 }
+    </nss>
+
+    <component src="card.nc"></component>
+    <component src="counter.nc"></component>
+    <component src="list-item.nc"></component>
+
+    <script setup>
+        /* Counters */
+        const total = ref(0);
+        const coffee = ref(null);
+        const water = ref(null);
+
+        function resetAll() {
+            coffee.value.reset();
+            water.value.reset();
+            total.value = 0;
+        }
+
+        /* Groceries */
+        const items = reactive([
+            { id: 1, label: "Apples", qty: 6, done: false },
+            { id: 2, label: "Bread", qty: 1, done: true },
+            { id: 3, label: "Coffee beans", qty: 2, done: false }
+        ]);
+        const more = ["Milk", "Rice", "Lemons", "Tea", "Butter"];
+        let nextId = 4;
+        const left = computed(() => items.filter((i) => !i.done).length);
+
+        function addItem() {
+            const label = more[(nextId - 4) % more.length];
+            items.push({ id: nextId++, label, qty: 1 + (nextId % 4), done: false });
+        }
+
+        function remove(item) {
+            items.splice(items.indexOf(item), 1);
+        }
+
+        /* What is left first: the rows move, the components stay the same */
+        function sortItems() {
+            items.sort((a, b) => (a.done - b.done) || a.label.localeCompare(b.label));
+        }
+    </script>
+
+    <layout>
+        <view class="page">
+            <span class="title">Components</span>
+
+            <x-card>
+                <template n-slot:header>
+                    <span class="heading">Counters</span>
+                    <span class="badge">net change {{ total }}</span>
+                </template>
+
+                <x-counter ref="coffee" label="Coffee (cups)" :start="2" @update="total += $event"></x-counter>
+                <x-counter ref="water" label="Water (ml)" :step="250" @update="total += $event"></x-counter>
+
+                <template n-slot:footer>
+                    <span class="muted">Each counter emits its steps</span>
+                    <ui-button size="sm" variant="ghost" @press="resetAll()">Reset</ui-button>
+                </template>
+            </x-card>
+
+            <x-card title="Groceries">
+                <x-list-item n-for="item in items" :key="item.id" :label="item.label" :qty="item.qty"
+                             :done="item.done" @toggle="item.done = $event" @remove="remove(item)"></x-list-item>
+
+                <template n-slot:footer>
+                    <span class="muted">{{ left }} of {{ items.length }} left</span>
+                    <section class="actions">
+                        <ui-button size="sm" variant="outline" @press="sortItems()">Sort</ui-button>
+                        <ui-button size="sm" @press="addItem()">Add</ui-button>
+                    </section>
+                </template>
+            </x-card>
+        </view>
+    </layout>
+</application>

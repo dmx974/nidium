@@ -435,16 +435,14 @@ function openApp(id) {
     win.style.opacity = 0;
     Shell.desktop.add(win);
     focusWindow(win);
-    // Opens from a slightly smaller rect
-    win.setRect({ x: x + app.width * 0.04, y: y + app.height * 0.04 + 10, w: app.width * 0.92, h: app.height * 0.92 });
-    animateRect(win, { x, y, w: app.width, h: app.height }, 240, null, 1);
+    // Opens from a slightly smaller scale (a transform: nothing is laid out again)
+    animateScale(win, 0.92, 1, 0, 1, 240);
     Shell.dock.requestPaint();
     return win;
 }
 
 function closeWindow(win) {
-    const r = win.rect;
-    animateRect(win, { x: r.x + r.w * 0.05, y: r.y + r.h * 0.05 + 8, w: r.w * 0.9, h: r.h * 0.9 }, 180, () => {
+    animateScale(win, 1, 0.9, win.style.opacity === undefined ? 1 : win.style.opacity, 0, 180, () => {
         win.removeFromParent();
         Shell.windows.splice(Shell.windows.indexOf(win), 1);
         const top = Shell.windows.filter((w) => !w.minimized).pop();
@@ -453,20 +451,62 @@ function closeWindow(win) {
     }, 0);
 }
 
-/* Minimize: the window shrinks into its icon of the dock, which takes it back */
+/* Scale and opacity of a window around its center, from s0/o0 to s1/o1 */
+function animateScale(win, s0, s1, o0, o1, ms, done) {
+    win.anim && win.anim.stop();
+    win.originX = win.originY = 0.5;
+    win.translateX = win.translateY = 0;
+    win.anim = UI.Overlays.animate(ms, UI.ease.out, (p) => {
+        win.scale = s0 + (s1 - s0) * p;
+        win.style.opacity = o0 + (o1 - o0) * p;
+    }, () => { win.anim = null; done && done(); });
+}
+
+/*
+ * Minimize: the window is sucked into its icon of the dock, a genie made of an affine transform (no mesh): it
+ * narrows first toward the column of the icon, then falls into it and gets short, faster and faster. Only the
+ * transform changes at each step (translateX/Y, scaleX/Y from the top left corner), the window keeps its size.
+ */
+const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+function genie(win, r, icon, p) {
+    const ex = smooth(0, 0.6, p), ey = Math.pow(smooth(0.12, 1, p), 1.6), eh = smooth(0.3, 1, p);
+    const sx = 1 + (icon.w / r.w - 1) * ex, sy = 1 + (icon.h / r.h - 1) * eh;
+    const cx = r.x + r.w / 2 + (icon.x + icon.w / 2 - r.x - r.w / 2) * ex;
+    win.originX = win.originY = 0;
+    win.scaleX = sx; win.scaleY = sy;
+    win.translateX = cx - r.w * sx / 2 - r.x;
+    win.translateY = (icon.y - r.y) * ey;
+    win.style.opacity = 1 - smooth(0.6, 1, p);
+}
+function resetTransform(win) {
+    win.scaleX = win.scaleY = 1;
+    win.translateX = win.translateY = 0;
+    win.originX = win.originY = 0.5;
+}
 function minimizeWindow(win) {
-    win.restoreRect = win.rect;
+    win.anim && win.anim.stop();
     win.minimized = true;
-    const icon = Shell.dock.iconRect(win.app.id);
-    animateRect(win, { x: icon.x, y: icon.y, w: icon.w, h: icon.h }, 380, () => { win.hide(); }, 0);
+    const r = win.rect, icon = Shell.dock.iconRect(win.app.id);
+    win.anim = UI.Overlays.animate(520, (t) => t, (p) => genie(win, r, icon, p), () => {
+        win.anim = null;
+        win.hide();
+        resetTransform(win);
+    });
     const top = Shell.windows.filter((w) => !w.minimized).pop();
     if (top) focusWindow(top);
 }
 function restoreWindow(win) {
+    win.anim && win.anim.stop();
     win.minimized = false;
+    const r = win.rect, icon = Shell.dock.iconRect(win.app.id);
+    genie(win, r, icon, 1);
     win.show();
     focusWindow(win);
-    animateRect(win, win.restoreRect, 340, null, 1);
+    win.anim = UI.Overlays.animate(440, (t) => t, (p) => genie(win, r, icon, 1 - p), () => {
+        win.anim = null;
+        resetTransform(win);
+        win.style.opacity = 1;
+    });
 }
 function toggleMaximize(win) {
     if (win.maximized) { const r = win.maximized; win.maximized = null; animateRect(win, r, 260); }
@@ -675,7 +715,14 @@ function selfTest() {
         const r = w.rect;
         M("move", r.x + 40, r.y + 19); M("down", r.x + 40, r.y + 19); M("up", r.x + 40, r.y + 19);
     });
-    at(10500, () => { log("frames " + JSON.stringify(document.getFrameStats ? document.getFrameStats() : {})); });
+    at(9500, () => { const w = Shell.windows.find((w) => w.app.id == "photos"); log("photos minimized " + w.minimized + ", hidden " + !w.visible + ", scale " + w.scaleX + "," + w.scaleY); });
+    // 7. The dock icon takes it back
+    at(9700, () => { log("restore photos"); const [x, y] = icon("photos"); M("move", x, y); M("click", x, y); });
+    at(10500, () => {
+        const w = Shell.windows.find((w) => w.app.id == "photos");
+        log("photos restored: minimized " + w.minimized + ", rect " + JSON.stringify(w.rect) + ", scale " + w.scaleX + "," + w.scaleY + ", translate " + w.translateX + "," + w.translateY + ", opacity " + w.style.opacity);
+        log("frames " + JSON.stringify(document.getFrameStats ? document.getFrameStats() : {}));
+    });
     // The wallpaper stops 20 s after the last input (8.7 s): nothing should run after 29 s
     at(31000, () => { log("at 31 s " + JSON.stringify(document.getFrameStats())); });
     at(36000, () => { log("at 36 s " + JSON.stringify(document.getFrameStats())); });

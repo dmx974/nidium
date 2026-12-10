@@ -15,8 +15,11 @@ cd bin
 - **Status bar**: the active app, menus, and volume, Wi-Fi, battery and clock glyphs (the clock repaints once a
   minute). A click on the right side opens the **control center**: a `UI.popover` with `<ui-switch>`es (Wi-Fi,
   Do not disturb, Dark mode, Live wallpaper) and `<ui-slider>`s (Brightness of the wallpaper, Volume).
-- **Windows**: drag by the title bar, resize from the corner, raise on click. Close (shrinks and fades),
-  minimize (shrinks into its dock icon; the icon brings it back), maximize. Drop a window on the left or right
+- **Windows**: drag by the title bar, resize from the corner, raise on click. Open and close (scale and fade),
+  minimize (a genie into its dock icon: the window narrows toward the column of the icon, then falls into it and
+  gets short; the icon brings it back the same way), maximize. Open, close and minimize only change the native
+  transform of the window (`scaleX/Y`, `translateX/Y`, `originX/Y`): nothing is laid out again, the window keeps
+  its size. The genie is affine, so the window stays a rectangle (a real genie bends it: that needs a mesh). Drop a window on the left or right
   edge to snap it to that half, or on the top to maximize it; a preview shows the zone while you drag. Dragging a
   snapped window gives it back its size.
 - **Dock**: icons magnify under the pointer with a gaussian falloff, a label shows above the hovered icon, an icon

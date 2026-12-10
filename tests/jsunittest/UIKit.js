@@ -1351,6 +1351,133 @@ Tests.registerAsync("UIKit chat addMessage three times stays at the bottom", fun
     });
 }, 5000);
 
+// Transforms (scale, rotate, translate, origin) : the mouse goes through them
+
+Tests.registerAsync("UIKit switch rotated 90 degrees : the click follows the rotated box", function(next) {
+    overlayRoot(function(container) {
+        var sw = Elements.Create("ui-switch", {});
+        sw.style.position = "absolute";
+        sw.style.left = 100;
+        sw.style.top = 80;
+        container.add(sw);
+        sw.rotate = 90;
+        setTimeout(function() {
+            var finish = function() {
+                container.removeFromParent();
+                next();
+            };
+            try {
+                var r = UI.windowRect(sw);
+                var cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+                Assert.equal(sw.checked, false, "unchecked at first");
+                // Rotated, the switch is vertical : its right end (unrotated) is now outside it
+                var outX = r.left + r.width - 2;
+                window.simulateMouse("click", outX, cy);
+                setTimeout(function() {
+                    try {
+                        Assert.equal(sw.checked, false, "a click where the unrotated right end is doesn't toggle");
+                        window.simulateMouse("click", cx, cy);
+                        setTimeout(function() {
+                            try {
+                                Assert.equal(sw.checked, true, "a click at the rotated center toggles it");
+                            } finally {
+                                finish();
+                            }
+                        }, 150);
+                    } catch (e) {
+                        finish();
+                        throw e;
+                    }
+                }, 150);
+            } catch (e) {
+                finish();
+                throw e;
+            }
+        }, 150);
+    });
+}, 4000);
+
+Tests.registerAsync("UIKit button under a parent scaled by 2 gets the press at twice its coordinates", function(next) {
+    overlayRoot(function(container) {
+        var btn = Elements.Create("ui-button", { label: "Go" });
+        btn.style.position = "relative";
+        btn.style.left = 30;
+        btn.style.top = 20;
+        container.add(btn);
+        container.scale = 2;
+        container.originX = 0;
+        container.originY = 0;
+        var presses = 0;
+        btn.on("press", function() { presses++; });
+        setTimeout(function() {
+            var finish = function() {
+                container.removeFromParent();
+                next();
+            };
+            try {
+                var r = UI.windowRect(btn);
+                // The window point of the button's center, scaled by 2 from the origin (0, 0)
+                var x = 2 * (r.left + r.width / 2), y = 2 * (r.top + r.height / 2);
+                window.simulateMouse("click", x, y);
+                setTimeout(function() {
+                    try {
+                        Assert(presses >= 1, "the press reached the button : " + presses);
+                    } finally {
+                        finish();
+                    }
+                }, 150);
+            } catch (e) {
+                finish();
+                throw e;
+            }
+        }, 150);
+    });
+}, 4000);
+
+Tests.registerAsync("UIKit style.rotate sets the rotate property", function(next) {
+    var el = Elements.Create("section", {});
+    el.style.rotate = 30;
+    Assert.equal(el.rotate, 30, "rotate read back");
+    el.rotate = 45;
+    Assert.equal(el.style.rotate, 45, "rotate set on the element reads back from the style");
+    next();
+}, 2000);
+
+Tests.registerAsync("UIKit slider translated 100 px : a click on its moved middle sets the middle", function(next) {
+    overlayRoot(function(container) {
+        var sl = Elements.Create("ui-slider", { min: 0, max: 100, value: 0 });
+        sl.style.position = "absolute";
+        sl.style.left = 20;
+        sl.style.top = 60;
+        container.add(sl);
+        setTimeout(function() {
+            var finish = function() {
+                sl.translateX = 0;
+                container.removeFromParent();
+                next();
+            };
+            try {
+                sl.translateX = 100;
+                var r = UI.windowRect(sl);
+                var cy = r.top + r.height / 2;
+                // 100 px right of the unmoved middle : the middle of the moved slider
+                var x = r.left + r.width / 2 + 100;
+                window.simulateMouse("click", x, cy);
+                setTimeout(function() {
+                    try {
+                        Assert(Math.abs(sl.value - 50) < 5, "value near the middle : " + sl.value);
+                    } finally {
+                        finish();
+                    }
+                }, 150);
+            } catch (e) {
+                finish();
+                throw e;
+            }
+        }, 150);
+    });
+}, 4000);
+
 })();
 
 Tests.registerAsync("UIKit windowRect counts the scroll of the parents", function(next) {

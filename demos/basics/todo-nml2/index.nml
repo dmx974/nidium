@@ -18,7 +18,7 @@
 
     <layout>
         <!-- Its top-level names (todos, draft, filter, add...) are the scope of the template -->
-        <script setup="">
+        <script setup>
             const todos = reactive([
                 { id: 1, text: "Try the NML 2 templates", done: true },
                 { id: 2, text: "Write a todo with n-for", done: false }

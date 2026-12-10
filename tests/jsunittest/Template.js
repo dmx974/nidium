@@ -84,7 +84,7 @@ Tests.registerAsync("Template @event : expression, handler, $event, .once", func
 Tests.registerAsync("Template n-if / n-else-if / n-else, n-show", function(next) {
     var n = TR.ref(0);
     var visible = TR.ref(true);
-    var box = TplMount('<span n-if="n == 0">zero</span><span n-else-if="n == 1">one</span><span n-else="">many {{ n }}</span>' +
+    var box = TplMount('<span n-if="n == 0">zero</span><span n-else-if="n == 1">one</span><span n-else>many {{ n }}</span>' +
                        '<section n-show="visible"></section>', { n: n, visible: visible });
     Assert.equal(JSON.stringify(TplText(box).slice(0, 1)), JSON.stringify(["zero"]));
     var shown = TplKids(box)[1];
@@ -186,7 +186,7 @@ Tests.registerAsync("Template n-model on <ui-input> and <ui-switch>", function(n
 
 Tests.registerAsync("Template <script setup> gives its names to the template", function(next) {
     var box = TplMount(
-        '<script setup="">\n' +
+        '<script setup>\n' +
         '    const count = ref(1);\n' +
         '    let label = "n";\n' +
         '    function inc(by) { count.value += by || 1; }\n' +
@@ -247,11 +247,26 @@ Tests.registerAsync("Template n-for of 10 000 rows : create, reverse, remove hal
     var tFrame = Date.now() - t0;
 
     t0 = Date.now();
+    var moves0 = TPL.stats.moves;
     list.value = items.slice().reverse();
     TplLater(function() {
         var tReverse = Date.now() - t0;
+        var movesReverse = TPL.stats.moves - moves0;
         var kids = TplKids(box);
         Assert.equal(kids[0].getChildren()[0].nodeValue, "row 9999");
+        Assert.equal(movesReverse, 9999, "a reverse moves n - 1 rows");
+
+        /* The last row first : one move */
+        var arr = list.value.slice();
+        arr.unshift(arr.pop());
+        moves0 = TPL.stats.moves;
+        t0 = Date.now();
+        list.value = arr;
+        TplLater(function() {
+        var tMove = Date.now() - t0;
+        var movesOne = TPL.stats.moves - moves0;
+        Assert.equal(movesOne, 1, "one row moved");
+        Assert.equal(TplKids(box)[0].getChildren()[0].nodeValue, "row 0");
         t0 = Date.now();
         list.value = list.value.filter(function(it) { return it.id % 2 == 0; });
         TplLater(function() {
@@ -261,9 +276,222 @@ Tests.registerAsync("Template n-for of 10 000 rows : create, reverse, remove hal
             box.removeFromParent();
             var tRemove = Date.now() - t0;
             console.log("[Template perf] 10000 rows : create " + tCreate + " ms (first frame after " + tFrame +
-                        " ms), reverse " + tReverse + " ms, remove half " + tHalf + " ms, remove all " + tRemove + " ms");
+                        " ms), reverse " + tReverse + " ms (" + movesReverse + " moves), last row first " + tMove +
+                        " ms (" + movesOne + " move), remove half " + tHalf + " ms, remove all " + tRemove + " ms");
             next();
+        });
         });
     });
     });
 }, 30000);
+
+/* {{{ Components (<component name="x-...">, .nc) */
+
+Tests.registerAsync("Template component : props from attributes and :prop, typed and reactive", function(next) {
+    var name = TR.ref("x");
+    var n = TR.ref(5);
+    var box = TplMount(
+        '<component name="x-t-badge">' +
+        '  <template><span>{{ label }}:{{ twice }}:{{ big ? "B" : "s" }}</span></template>' +
+        '  <script setup>' +
+        '    const props = defineProps({ label: String, count: { type: Number, default: 1 }, big: Boolean });' +
+        '    const twice = computed(() => props.count * 2);' +
+        '  </script>' +
+        '</component>' +
+        '<x-t-badge label="a" count="3" big></x-t-badge>' +
+        '<x-t-badge :label="name" :count="n"></x-t-badge>', { name: name, n: n });
+    var hosts = TplKids(box);
+    Assert.equal(hosts.length, 2);
+    Assert.equal(hosts[0].count, 3, "attribute converted to a Number");
+    Assert.equal(hosts[0].big, true, "a Boolean attribute");
+    Assert.equal(TplText(hosts[0])[0], "a:6:B");
+    Assert.equal(TplText(hosts[1])[0], "x:10:s");
+    n.value = 7;
+    TplLater(function() {
+        Assert.equal(TplText(hosts[1])[0], "x:14:s", ":count follows the parent");
+        hosts[0].count = 10;
+        TplLater(function() {
+            Assert.equal(TplText(hosts[0])[0], "a:20:B", "a prop set on the element");
+            /* Created from JS : rendered after the constructor */
+            var js = require("Elements").Create("x-t-badge", { label: "js" });
+            box.add(js);
+            TplLater(function() {
+                Assert.equal(TplText(js)[0], "js:2:s");
+                box.removeFromParent();
+                next();
+            });
+        });
+    });
+}, 3000);
+
+Tests.registerAsync("Template component : emit() and @event, setup reads the bound props", function(next) {
+    var last = TR.ref(null);
+    var box = TplMount(
+        '<component name="x-t-counter">' +
+        '  <template><ui-button @press="inc()">{{ value }}</ui-button></template>' +
+        '  <script setup>' +
+        '    const props = defineProps({ start: { type: Number, default: 0 } });' +
+        '    const emit = defineEmits(["bump"]);' +
+        '    const value = ref(props.start);' +
+        '    function inc() { value.value++; emit("bump", value.value); }' +
+        '  </script>' +
+        '</component>' +
+        '<x-t-counter :start="5" @bump="last = $event"></x-t-counter>', { last: last });
+    var host = TplKids(box)[0];
+    var button = TplKids(host)[0];
+    Assert.equal(button.label, "5", "the setup saw :start");
+    button.emit("press", {});
+    TplLater(function() {
+        Assert.equal(last.value, 6, "$event is the payload");
+        Assert.equal(button.label, "6");
+        box.removeFromParent();
+        next();
+    });
+}, 3000);
+
+Tests.registerAsync("Template component : onMounted, onUnmounted, the effects stop", function(next) {
+    var log = [];
+    var on = TR.ref(true);
+    var tick = TR.ref(0);
+    var box = TplMount(
+        '<component name="x-t-life">' +
+        '  <template><span>life</span></template>' +
+        '  <script setup>' +
+        '    onMounted(() => log.push("mounted " + $el.tagName));' +
+        '    onUnmounted(() => log.push("unmounted"));' +
+        '    watchEffect(() => log.push("tick " + tick.value));' +
+        '  </script>' +
+        '</component>' +
+        '<x-t-life n-if="on"></x-t-life>', { log: log, on: on, tick: tick });
+    TplLater(function() {
+        Assert.equal(log.join(","), "tick 0,mounted x-t-life");
+        tick.value = 1;
+        TplLater(function() {
+            on.value = false;
+            TplLater(function() {
+                Assert.equal(log.join(","), "tick 0,mounted x-t-life,tick 1,unmounted");
+                tick.value = 2;
+                TplLater(function() {
+                    Assert.equal(log.length, 4, "no effect after the unmount");
+                    box.removeFromParent();
+                    next();
+                });
+            });
+        });
+    });
+}, 3000);
+
+Tests.registerAsync("Template component : default, named, fallback and scoped slots", function(next) {
+    var who = TR.ref("Ada");
+    var items = TR.reactive(["a", "b"]);
+    var box = TplMount(
+        '<component name="x-t-card">' +
+        '  <template>' +
+        '    <section><slot name="header"><span>no header</span></slot></section>' +
+        '    <section><slot></slot></section>' +
+        '    <section n-if="$slots.footer"><slot name="footer"></slot></section>' +
+        '    <section><span n-for="it in items" :key="it"><slot name="row" :item="it" :up="it.toUpperCase()"></slot></span></section>' +
+        '  </template>' +
+        '  <script setup>const props = defineProps({ items: { type: Array, default: () => [] } });</script>' +
+        '</component>' +
+        '<x-t-card :items="items">' +
+        '  <span n-slot:header>Title {{ who }}</span>' +
+        '  <span>body {{ who }}</span>' +
+        '  <template n-slot:row="{ item, up }"><span>{{ item }}-{{ up }}</span></template>' +
+        '</x-t-card>' +
+        '<x-t-card></x-t-card>', { who: who, items: items });
+    var cards = TplKids(box);
+    var s1 = TplKids(cards[0]), s2 = TplKids(cards[1]);
+    Assert.equal(s1.length, 3, "no footer section");
+    Assert.equal(TplText(s1[0])[0], "Title Ada");
+    Assert.equal(TplText(s1[1])[0], "body Ada");
+    Assert.equal(TplKids(s1[2]).map(function(r) { return TplText(r)[0]; }).join(","), "a-A,b-B");
+    Assert.equal(TplText(s2[0])[0], "no header", "fallback");
+    Assert.equal(TplKids(s2[1]).length, 0);
+    who.value = "Bob";
+    items.push("c");
+    TplLater(function() {
+        Assert.equal(TplText(s1[0])[0], "Title Bob", "slot content follows the scope of the parent");
+        Assert.equal(TplKids(s1[2]).map(function(r) { return TplText(r)[0]; }).join(","), "a-A,b-B,c-C");
+        box.removeFromParent();
+        next();
+    });
+}, 3000);
+
+Tests.register("Template component : scoped <nss> and :host", function() {
+    var box = TplMount(
+        '<component name="x-t-styled">' +
+        '  <nss>":host": { width: 77 }, tpill: { height: 33 }</nss>' +
+        '  <template><section class="tpill"></section></template>' +
+        '  <script setup></script>' +
+        '</component>' +
+        '<x-t-styled></x-t-styled><section class="tpill"></section>');
+    var kids = TplKids(box);
+    Assert.equal(kids[0].style.width, 77, ":host");
+    Assert.equal(TplKids(kids[0])[0].style.height, 33, "a class of the component");
+    Assert.notEqual(kids[1].style.height, 33, "not outside the component");
+    box.removeFromParent();
+});
+
+Tests.registerAsync("Template n-for moves the fewest rows (longest increasing subsequence)", function(next) {
+    var list = TR.ref([1, 2, 3, 4, 5, 6]);
+    var box = TplMount('<span n-for="n in list" :key="n">{{ n }}</span>', { list: list });
+    var m = TPL.stats.moves;
+    list.value = [6, 1, 2, 3, 4, 5];
+    TplLater(function() {
+        Assert.equal(TplText(box).join(""), "612345");
+        Assert.equal(TPL.stats.moves - m, 1, "last to first : 1 move");
+        m = TPL.stats.moves;
+        list.value = [6, 4, 2, 3, 1, 5];
+        TplLater(function() {
+            Assert.equal(TplText(box).join(""), "642315");
+            Assert.equal(TPL.stats.moves - m, 2, "a swap : 2 moves");
+            m = TPL.stats.moves;
+            list.value = [1, 2, 3, 4, 5, 6];
+            TplLater(function() {
+                Assert.equal(TplText(box).join(""), "123456");
+                Assert.equal(TPL.stats.moves - m, 3, "642315 to 123456 : 3 moves (2 3 5 stay)");
+                m = TPL.stats.moves;
+                list.value = [6, 5, 4, 3, 2, 1];
+                TplLater(function() {
+                    Assert.equal(TplText(box).join(""), "654321");
+                    Assert.equal(TPL.stats.moves - m, 5, "a reverse : n - 1 moves");
+                    box.removeFromParent();
+                    next();
+                });
+            });
+        });
+    });
+}, 3000);
+
+Tests.register("Template <script setup> after the elements of its level (as in <application>)", function() {
+    var box = TplMount('<span>{{ greet }}</span><script setup>const greet = (1 < 2 && who) ? "hi " + who : "no";</script>', { who: "x" });
+    Assert.equal(TplText(TplKids(box)[0])[0], "hi x");
+    box.removeFromParent();
+});
+
+Tests.register("Template component in a .nc file : <component src> and require()", function() {
+    var box = TplMount('<component src="Template/x-t-item.nc"></component><x-t-item label="file" :done="true"></x-t-item>');
+    var host = TplKids(box)[0];
+    Assert.equal(host.tagName, "x-t-item");
+    Assert.equal(TplText(TplKids(host)[0]).join(""), "[x] file");
+    var cls = require("./Template/x-t-item.nc");
+    Assert.equal(cls, require("Elements")["x-t-item"]);
+    box.removeFromParent();
+});
+
+/* }}} */
+
+/* The forms with an empty value, from before the attributes without value */
+Tests.registerAsync("Template attributes with an empty value : setup=\"\", n-else=\"\", n-slot:x=\"\"", function(next) {
+    var box = TplMount(
+        '<component name="x-t-compat"><template><slot name="x"><span>none</span></slot></template><script setup=""></script></component>' +
+        '<script setup="">const flag = ref(false);</script>' +
+        '<span n-if="flag">yes</span><span n-else="">no</span>' +
+        '<x-t-compat><span n-slot:x="">given</span></x-t-compat>');
+    var kids = TplKids(box);
+    Assert.equal(TplText(kids[0])[0], "no");
+    Assert.equal(TplText(kids[1])[0], "given");
+    box.removeFromParent();
+    next();
+}, 2000);

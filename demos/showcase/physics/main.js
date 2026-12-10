@@ -12,6 +12,7 @@ const world = new PWorld();
 const views = [];      // { body, el, comp, kind, w, h }
 let running = false;
 const PAD = 9;
+const SURF = process.argv.indexOf("--records") == -1;
 
 /* ------------------------------------------------------------------------------------------- Making the bodies */
 function plate(w, h) {
@@ -21,7 +22,7 @@ function plate(w, h) {
         position: "absolute", left: 0, top: 0, width: w, height: h,
         flexDirection: "column", justifyContent: "center", alignItems: "center",
         backgroundColor: t.card, borderColor: t.border, borderWidth: 1, radius: 12,
-        shadowColor: "rgba(0, 0, 0, 0.45)", shadowBlur: 14, shadowOffsetY: 5
+        shadowColor: "rgba(0, 0, 0, 0.4)", shadowBlur: 14, shadowOffsetY: 5
     });
     return el;
 }
@@ -58,6 +59,10 @@ function spawn(kind, x, y) {
         el = plate(w, h);
         el.add(comp);
     }
+    // Each component draws once in its own surface, which the frame draws turned, as an image. Drawn again from
+    // their records at every new angle (text and paths turned), 60 bodies cost 2 to 8 ms per frame instead of
+    // 0.25 (80 to 120 fps instead of 165). --records compares
+    if (SURF) for (const c of kind == "card" ? el.getChildren() : [comp]) c.ownSurface = true;
     const body = world.add(new PBody(x, y, w, h, (Math.random() - 0.5) * 0.8));
     body.av = (Math.random() - 0.5) * 3;
     const view = { body, el, comp, kind, w, h };
@@ -93,14 +98,22 @@ function makeWalls() {
         new PBody(W / 2, -T / 2 - 600, W + 2 * T, T, 0, true),
         new PBody(-T / 2, H / 2, T, H * 3, 0, true),
         new PBody(W + T / 2, H / 2, T, H * 3, 0, true),
-        // The panel is an obstacle too
-        new PBody(24 + 170, 24 + 95, 340, 190, 0, true)
+        // The panel is an obstacle too, up to the ceiling: nothing stays on top of it, half out of the window
+        new PBody(24 + 170, (24 + 190 - 1200) / 2, 340, 1200 + 24 + 190, 0, true)
     ];
     for (const w of walls) { w.friction = 0.6; world.add(w); }
 }
 
+function wakeBody(b) {
+    if (!b.sleeping) return;
+    [b.invMass, b.invI] = b.sleeping;
+    b.sleeping = null;
+}
+
 function wake() {
     world.restTime = 0;
+    Gravity.lastWake = Date.now();
+    for (const v of views) wakeBody(v.body);
     if (running) return;
     running = true;
     let last = Date.now();
@@ -109,7 +122,25 @@ function wake() {
         const dt = Math.min(1 / 30, (now - last) / 1000);
         last = now;
         const t0 = Date.now();
-        for (let i = 0; i < 2; i++) world.step(dt / 2);
+        if (dt > 0) for (let i = 0; i < 2; i++) world.step(dt / 2);
+        // Boxes stacked on boxes keep trembling a little: 3 s after the last input, the slow ones fall asleep (they
+        // become static until the next input), so the loop can stop
+        if (now - Gravity.lastWake > 3000 && world.maxSpeed < 150) {
+            for (const v of views) {
+                const b = v.body;
+                if (b.invMass && Math.abs(b.vx) + Math.abs(b.vy) + Math.abs(b.av) * 60 < 40) {
+                    b.sleeping = [b.invMass, b.invI];
+                    b.invMass = b.invI = 0; b.vx = b.vy = b.av = 0;
+                }
+            }
+        }
+        // A body that escaped anyway falls again from the top
+        for (const v of views) {
+            const b = v.body;
+            if (b.y > H + 300 || b.y < -1500 || b.x < -300 || b.x > W + 300) {
+                b.x = 380 + v.w / 2 + Math.random() * Math.max(10, W - 400 - v.w); b.y = -200; b.vx = b.vy = 0; b.update();
+            }
+        }
         for (const v of views) place(v);
         const st = Gravity.stats;
         st.physMs += Date.now() - t0;
@@ -170,7 +201,7 @@ window.addEventListener("ready", () => {
     const n = parseInt((process.argv.find((a) => a.startsWith("--bodies=")) || "--bodies=60").split("=")[1]);
     for (let i = 0; i < n; i++) {
         const k = i < 6 ? "card" : kinds[i % kinds.length];
-        spawn(k, 420 + Math.random() * (W - 500), -500 + Math.random() * 900);
+        spawn(k, 540 + Math.random() * (W - 680), -500 + Math.random() * 900);
     }
 
     Gravity.gravitySwitch = document.getElementById("gravity");
@@ -184,7 +215,7 @@ window.addEventListener("ready", () => {
     });
     document.getElementById("add").on("press", () => {
         const k = ["button", "switch", "slider", "badge", "checkbox"];
-        for (let i = 0; i < 10; i++) spawn(k[i % k.length], 420 + Math.random() * (W - 500), -300 + Math.random() * 200);
+        for (let i = 0; i < 10; i++) spawn(k[i % k.length], 540 + Math.random() * (W - 680), -300 + Math.random() * 200);
         wake();
     });
     document.getElementById("blast").on("press", () => {
@@ -248,9 +279,9 @@ function selfTest() {
         M("move", r.left + 20, r.top + r.height / 2); M("click", r.left + 20, r.top + r.height / 2);
         at(150, () => log("gravity switch: " + Gravity.gravitySwitch.checked + ", world gravity " + world.gravity));
     });
-    at(9000, () => {
+    for (let k = 0; k < 4; k++) at(9000 + k * 300, () => {
         // A switch while weightless
-        const v = views.find((v) => v.kind == "switch" && free(v, (PAD + 12) / v.w, 0.5));
+        const v = views.filter((v) => v.kind == "switch" && free(v, (PAD + 12) / v.w, 0.5))[k];
         if (!v) return;
         const before = v.comp.checked, [x, y] = point(v, (PAD + 12) / v.w, 0.5);
         M("move", x, y); M("down", x, y); M("up", x, y);
