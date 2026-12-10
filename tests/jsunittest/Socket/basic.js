@@ -174,3 +174,15 @@ Tests.registerAsync("Socket ssl (untrusted certificate)", function(next) {
         });
     });
 }, 5000);
+
+Tests.register("Socket listen twice on the same port fails", function() {
+    var first = new Socket("127.0.0.1", 9043).listen();
+    var failed = false;
+    try {
+        new Socket("127.0.0.1", 9043).listen();
+    } catch (e) {
+        failed = true;
+    }
+    first.disconnect();
+    Assert.strictEqual(failed, true, "the second listen() throws");
+});
