@@ -8,6 +8,7 @@
 
 #include "include/core/SkData.h"
 #include "include/core/SkImage.h"
+#include "include/core/SkPicture.h"
 #include "include/core/SkRefCnt.h"
 #include "include/core/SkSurface.h"
 
@@ -23,9 +24,17 @@ class Image
 {
 public:
     /*
-        Create from encoded data source (png, jpeg, ...)
+        Create from encoded data source (png, jpeg, ..., or an SVG document)
     */
     static Image *CreateFromEncoded(void *data, size_t len);
+
+    /*
+        An SVG document : a vector image, see m_Picture. Its size is the one
+        of the root <svg> (width and height, else its viewBox, else 300x150).
+    */
+    static Image *CreateFromSVG(const void *data, size_t len);
+    /* Whether |data| looks like an SVG document rather than a bitmap */
+    static bool IsSVG(const void *data, size_t len);
     /*
         Create from a copy of pixels (not premultiplied)
     */
@@ -60,6 +69,19 @@ public:
     int      getHeight();
 
     sk_sp<SkImage> m_Image;
+
+    /*
+        The drawing of a vector image, in a rectangle of its size : drawn as
+        it is (drawImage()), it stays sharp at any scale. |m_Image| is then
+        the same drawing in pixels, made when they are needed (patterns,
+        getImageData(), WebGL textures...).
+    */
+    sk_sp<SkPicture> m_Picture;
+
+    bool isVector() const
+    {
+        return m_Picture != nullptr;
+    }
 private:
     Image() = default;
 };

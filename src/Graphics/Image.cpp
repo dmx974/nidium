@@ -6,14 +6,28 @@
 #include "Graphics/Image.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 
+#include "include/core/SkCanvas.h"
+#include "include/core/SkColorSpace.h"
+#include "include/core/SkFontMgr.h"
+#include "include/core/SkPictureRecorder.h"
 #include "include/core/SkPixmap.h"
+#include "include/core/SkStream.h"
 #include "include/encode/SkPngEncoder.h"
 #ifdef __APPLE__
 #include "include/ports/SkImageGeneratorCG.h"
 #elif defined(_WIN32)
 #include <objbase.h>
 #include "include/ports/SkImageGeneratorWIC.h"
+#endif
+
+/* NIDIUM_SVG : Skia is built with its SVG module (cmake/skia) */
+#ifdef NIDIUM_SVG
+#include "modules/skshaper/include/SkShaper_factory.h"
+#include "modules/svg/include/SkSVGDOM.h"
+#include "modules/svg/include/SkSVGSVG.h"
 #endif
 
 #include "Core/Utils.h"
@@ -24,6 +38,10 @@ namespace Graphics {
 
 Image *Image::CreateFromEncoded(void *data, size_t len)
 {
+    if (IsSVG(data, len)) {
+        return CreateFromSVG(data, len);
+    }
+
     sk_sp<SkData> skdata = SkData::MakeWithCopy(data, len);
 
 #ifdef __APPLE__
@@ -62,6 +80,98 @@ Image *Image::CreateFromRGBA(const void *data, int width, int height)
                     data, width * 4);
 
     return CreateFromSkImage(SkImages::RasterFromPixmapCopy(pixmap));
+}
+
+bool Image::IsSVG(const void *data, size_t len)
+{
+    const char *str = static_cast<const char *>(data);
+    size_t i        = 0;
+
+    if (len >= 3 && memcmp(str, "\xEF\xBB\xBF", 3) == 0) {
+        i = 3;
+    }
+
+    while (i < len && (str[i] == ' ' || str[i] == '\t' || str[i] == '\r' || str[i] == '\n')) {
+        i++;
+    }
+
+    /* XML (<?xml, <!--, <!DOCTYPE, <svg) : no bitmap format starts with '<' */
+    if (i >= len || str[i] != '<') {
+        return false;
+    }
+
+    /* "<svg" in the first kilobytes, after the prolog and the comments */
+    size_t end = std::min(len, i + 4096);
+    for (; i + 4 <= end; i++) {
+        if (memcmp(str + i, "<svg", 4) == 0) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Image *Image::CreateFromSVG(const void *data, size_t len)
+{
+#ifndef NIDIUM_SVG
+    return nullptr;
+#else
+    SkMemoryStream stream(data, len, false);
+    SkFontMgr *fontMgr = SkiaContext::GetFontMgr();
+
+    sk_sp<SkSVGDOM> dom = SkSVGDOM::Builder()
+                              .setFontManager(sk_ref_sp(fontMgr))
+                              .setTextShapingFactory(SkShapers::Primitive::Factory())
+                              .make(stream);
+
+    if (!dom || !dom->getRoot()) {
+        return nullptr;
+    }
+
+    /* As a browser : width and height, else the viewBox, else 300x150 */
+    SkSize size = dom->getRoot()->intrinsicSize(SkSVGLengthContext(SkSize::Make(0, 0)));
+    const auto &viewBox = dom->getRoot()->getViewBox();
+
+    if (size.isEmpty() && viewBox.has_value() && !viewBox->isEmpty()) {
+        SkSize box = SkSize::Make(viewBox->width(), viewBox->height());
+
+        if (size.width() > 0) {
+            size.set(size.width(), size.width() * box.height() / box.width());
+        } else if (size.height() > 0) {
+            size.set(size.height() * box.width() / box.height(), size.height());
+        } else {
+            size = box;
+        }
+    }
+    if (size.width() <= 0 || size.height() <= 0 || !std::isfinite(size.width())
+        || !std::isfinite(size.height())) {
+        size = SkSize::Make(300, 150);
+    }
+
+    dom->setContainerSize(size);
+
+    SkPictureRecorder recorder;
+    SkCanvas *canvas = recorder.beginRecording(SkRect::MakeSize(size));
+
+    dom->render(canvas);
+
+    sk_sp<SkPicture> picture = recorder.finishRecordingAsPicture();
+    SkISize pixels = SkISize::Make(ceilf(size.width()), ceilf(size.height()));
+    sk_sp<SkImage> raster = SkImages::DeferredFromPicture(
+        picture, pixels, nullptr, nullptr, SkImages::BitDepth::kU8,
+        SkColorSpace::MakeSRGB());
+
+    if (!raster) {
+        return nullptr;
+    }
+
+    Image *img = new Image();
+
+    img->m_Image   = raster;
+    img->m_Picture = picture;
+
+    return img;
+#endif
 }
 
 Image *Image::CreateFromSurface(sk_sp<SkSurface> surface)

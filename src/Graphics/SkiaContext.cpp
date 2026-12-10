@@ -1475,7 +1475,8 @@ void SkiaContext::drawImageWithShadow(Image *image, F draw)
         return;
     }
 
-    this->willDraw();
+    /* A vector image : its paths are drawn again, as fill() does */
+    this->willDraw(image->isVector() ? NIDIUM_RECORD_COST_PATH : 1);
 
     /* DrawImage must not takes the paint alpha, nor its gradient or pattern */
     paint.setColor(SK_ColorBLACK);
@@ -1502,8 +1503,35 @@ void SkiaContext::drawImageWithShadow(Image *image, F draw)
     draw(canvas, paint);
 }
 
+/*
+    The part |src| of a vector image (in the units of its size) drawn in |dst|
+    : its record, at the scale of the canvas, not its pixels.
+*/
+static void DrawVectorImage(SkCanvas *canvas,
+                            Image *image,
+                            const SkRect &src,
+                            const SkRect &dst,
+                            const SkPaint &paint)
+{
+    /* What changes the result as a whole (global alpha, blend mode) needs a layer */
+    bool layer = paint.getColorFilter() || paint.getImageFilter()
+                 || paint.getAlpha() != 255
+                 || !paint.isSrcOver();
+
+    canvas->save();
+    canvas->clipRect(dst, true);
+    canvas->concat(SkMatrix::RectToRect(src, dst));
+    canvas->drawPicture(image->m_Picture, nullptr, layer ? &paint : nullptr);
+    canvas->restore();
+}
+
 void SkiaContext::drawImage(Image *image, double x, double y)
 {
+    if (image->isVector()) {
+        this->drawImage(image, x, y, image->getWidth(), image->getHeight());
+        return;
+    }
+
     drawImageWithShadow(image, [&](SkCanvas *canvas, const SkPaint &paint) {
         canvas->drawImage(image->m_Image, x, y, getSampling(), &paint);
     });
@@ -1513,6 +1541,15 @@ void SkiaContext::drawImage(
     Image *image, double x, double y, double width, double height)
 {
     SkRect dst = SkRect::MakeXYWH(x, y, width, height);
+
+    if (image->isVector()) {
+        SkRect src = SkRect::MakeIWH(image->getWidth(), image->getHeight());
+
+        drawImageWithShadow(image, [&](SkCanvas *canvas, const SkPaint &paint) {
+            DrawVectorImage(canvas, image, src, dst, paint);
+        });
+        return;
+    }
 
     drawImageWithShadow(image, [&](SkCanvas *canvas, const SkPaint &paint) {
         canvas->drawImageRect(image->m_Image, dst, getSampling(), &paint);
@@ -1531,6 +1568,13 @@ void SkiaContext::drawImage(Image *image,
 {
     SkRect src = SkRect::MakeXYWH(sx, sy, swidth, sheight);
     SkRect dst = SkRect::MakeXYWH(dx, dy, dwidth, dheight);
+
+    if (image->isVector()) {
+        drawImageWithShadow(image, [&](SkCanvas *canvas, const SkPaint &paint) {
+            DrawVectorImage(canvas, image, src, dst, paint);
+        });
+        return;
+    }
 
     drawImageWithShadow(image, [&](SkCanvas *canvas, const SkPaint &paint) {
         canvas->drawImageRect(image->m_Image, src, dst, getSampling(), &paint,

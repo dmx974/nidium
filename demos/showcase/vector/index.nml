@@ -1,0 +1,54 @@
+<application>
+    <meta>
+        <title>Bezier</title>
+        <viewport>1440x900</viewport>
+        <resizable>true</resizable>
+    </meta>
+    <assets>
+        <script src="paths.js"></script>
+        <script src="editor.js"></script>
+    </assets>
+    <nss>
+        page: { flexDirection: "column", backgroundColor: "#0b0d12" },
+        bar: { flexDirection: "row", height: 56, alignItems: "center", paddingLeft: 18, paddingRight: 14, gap: 4, flexShrink: 0,
+               backgroundColor: "#12141b", borderColor: "#1f2230", borderBottomWidth: 1 },
+        brand: { color: "#fafafa", fontSize: 19, fontFamily: "Roboto Medium", height: 28, lineHeight: 28, width: 86 },
+        sep: { width: 1, height: 26, backgroundColor: "#2a2d3a", marginLeft: 8, marginRight: 8 },
+        spacer: { flexGrow: 1, height: 10 },
+        stage: { flexGrow: 1, flexShrink: 1, flexBasis: 0 }
+    </nss>
+    <layout>
+        <view class="page">
+            <section class="bar">
+                <span class="brand">Bezier</span>
+                <ui-bz-tool id="tool-select" glyph="select" title="Select and move (V)"></ui-bz-tool>
+                <ui-bz-tool id="tool-pen" glyph="pen" title="Pen (P)"></ui-bz-tool>
+                <ui-bz-tool id="tool-rect" glyph="rect" title="Rectangle (R)"></ui-bz-tool>
+                <ui-bz-tool id="tool-ellipse" glyph="ellipse" title="Ellipse (E)"></ui-bz-tool>
+                <ui-bz-tool id="tool-star" glyph="star" title="Star (S)"></ui-bz-tool>
+                <section class="sep"></section>
+                <ui-bz-tool id="op-union" glyph="union" title="Union"></ui-bz-tool>
+                <ui-bz-tool id="op-difference" glyph="difference" title="Subtract"></ui-bz-tool>
+                <ui-bz-tool id="op-intersect" glyph="intersect" title="Intersect"></ui-bz-tool>
+                <ui-bz-tool id="op-xor" glyph="xor" title="Exclude"></ui-bz-tool>
+                <section class="sep"></section>
+                <ui-bz-tool id="fill-solid" glyph="solid" title="Solid fill"></ui-bz-tool>
+                <ui-bz-tool id="fill-linear" glyph="linear" title="Linear gradient"></ui-bz-tool>
+                <ui-bz-tool id="fill-radial" glyph="radial" title="Radial gradient"></ui-bz-tool>
+                <ui-bz-tool id="stroke" glyph="stroke" title="Outline"></ui-bz-tool>
+                <ui-bz-swatches id="swatches"></ui-bz-swatches>
+                <section class="sep"></section>
+                <ui-button id="anim-draw" size="sm" variant="ghost" icon="ion-edit">Draw</ui-button>
+                <ui-button id="anim-morph" size="sm" variant="ghost" icon="ion-shuffle">Morph</ui-button>
+                <ui-button id="anim-spin" size="sm" variant="ghost" icon="ion-refresh">Spin</ui-button>
+                <ui-button id="stress" size="sm" variant="ghost" icon="ion-plus">200</ui-button>
+                <section class="spacer"></section>
+                <ui-button id="import" size="sm" variant="ghost" icon="ion-archive">Import</ui-button>
+                <ui-button id="export" size="sm" variant="secondary" icon="ion-code-download">Export SVG</ui-button>
+            </section>
+            <section class="stage">
+                <ui-bz-board id="board"></ui-bz-board>
+            </section>
+        </view>
+    </layout>
+</application>

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">
+  <!-- A leaf : cubic curves, a stroked vein, an ellipse -->
+  <g fill="#16a34a">
+    <path d="M120 20 C190 60 210 150 120 220 C30 150 50 60 120 20 Z"/>
+  </g>
+  <path d="M120 40 C125 100 125 160 120 210" fill="none" stroke="#bbf7d0" stroke-width="5"/>
+  <path d="M120 90 L160 70 M120 130 L170 105 M120 170 L160 150 M120 90 L80 70 M120 130 L70 105 M120 170 L80 150"
+        fill="none" stroke="#bbf7d0" stroke-width="3"/>
+  <ellipse cx="200" cy="40" rx="22" ry="12" transform="rotate(-30 200 40)" style="fill: #facc15"/>
+</svg>
