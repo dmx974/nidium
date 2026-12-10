@@ -9,6 +9,9 @@
 #include <string.h>
 
 #include <algorithm>
+#include <type_traits>
+#include <unordered_map>
+#include <vector>
 
 #include "include/core/SkMatrix.h"
 #include "include/core/SkPaint.h"
@@ -17,6 +20,12 @@
 #include "include/core/SkString.h"
 #include "include/pathops/SkPathOps.h"
 #include "include/utils/SkParsePath.h"
+#include "js/experimental/TypedData.h"
+
+#include "src/core/SkGeometry.h"
+/* The triangulator of Ganesh (CPU, the one of its path renderer) */
+#include "src/gpu/ganesh/GrEagerVertexAllocator.h"
+#include "src/gpu/ganesh/geometry/GrTriangulator.h"
 
 #include "Binding/JSCanvas2DContext.h"
 #include "Binding/JSUtils.h"
@@ -694,6 +703,52 @@ bool JSPath2D::JS_isPointInStroke(double x,
     return outline.contains(SkPoint::Make(x, y));
 }
 
+bool JSPath2D::JS_stroked(JSContext *cx, JS::CallArgs &args)
+{
+    double width, miterLimit = 10;
+    JS::RootedString join(cx), cap(cx);
+
+    if (!ConvertArgs(cx, args, 1, &width, &join, &cap, &miterLimit)) {
+        return false;
+    }
+
+    SkPaint paint;
+    paint.setStyle(SkPaint::kStroke_Style);
+    paint.setStrokeWidth(std::isfinite(width) && width > 0 ? width : 1);
+    paint.setStrokeMiter(std::isfinite(miterLimit) ? miterLimit : 10);
+
+    if (join) {
+        JSAutoByteString str(cx, join);
+        if (str.ptr() && strcmp(str.ptr(), "round") == 0) {
+            paint.setStrokeJoin(SkPaint::kRound_Join);
+        } else if (str.ptr() && strcmp(str.ptr(), "bevel") == 0) {
+            paint.setStrokeJoin(SkPaint::kBevel_Join);
+        }
+    }
+    if (cap) {
+        JSAutoByteString str(cx, cap);
+        if (str.ptr() && strcmp(str.ptr(), "round") == 0) {
+            paint.setStrokeCap(SkPaint::kRound_Cap);
+        } else if (str.ptr() && strcmp(str.ptr(), "square") == 0) {
+            paint.setStrokeCap(SkPaint::kSquare_Cap);
+        }
+    }
+
+    SkPath outline = skpathutils::FillPathWithPaint(this->path(), paint);
+
+    /* The outline overlaps itself (joins, loops) : one area, nonzero */
+    std::optional<SkPath> simple = Simplify(outline);
+    std::optional<SkPath> winding = simple ? AsWinding(*simple) : std::nullopt;
+
+    JSObject *obj = CreatePath(cx, winding ? *winding : (simple ? *simple : outline));
+    if (!obj) {
+        return false;
+    }
+    args.rval().setObject(*obj);
+
+    return true;
+}
+
 void JSPath2D::measure()
 {
     if (m_Measured) {
@@ -863,6 +918,323 @@ bool JSPath2D::JS_isEmpty()
     return m_Builder.isEmpty();
 }
 
+// {{{ Polygons & triangles
+
+/*
+    The number of lines for a curve whose control points deviate by |dd| from
+    a line, so that the lines stay within |tolerance| (Wang's formula)
+*/
+static int SegmentsFor(float dd, float k, float tolerance)
+{
+    float n = ceilf(sqrtf(k * dd / tolerance));
+
+    return std::clamp(static_cast<int>(std::isfinite(n) ? n : 1), 1, 256);
+}
+
+static SkPath FlattenPath(const SkPath &path, float tolerance)
+{
+    SkPathBuilder out(path.getFillType());
+    SkPathIter iter = path.iter();
+
+    auto quad = [&](const SkPoint *p) {
+        int n = SegmentsFor((p[0] - p[1] * 2 + p[2]).length(), 0.25f, tolerance);
+        for (int i = 1; i <= n; i++) {
+            float t = static_cast<float>(i) / n, u = 1 - t;
+            out.lineTo(p[0] * (u * u) + p[1] * (2 * u * t) + p[2] * (t * t));
+        }
+    };
+
+    while (std::optional<SkPathIter::Rec> rec = iter.next()) {
+        const SkPoint *p = rec->fPoints.data();
+
+        switch (rec->fVerb) {
+            case SkPathVerb::kMove:
+                out.moveTo(p[0]);
+                break;
+            case SkPathVerb::kLine:
+                out.lineTo(p[1]);
+                break;
+            case SkPathVerb::kQuad:
+                quad(p);
+                break;
+            case SkPathVerb::kConic: {
+                SkAutoConicToQuads quadder;
+                const SkPoint *quads = quadder.computeQuads(p, rec->fConicWeight, tolerance);
+                for (int i = 0; quads && i < quadder.countQuads(); i++) {
+                    quad(quads + i * 2);
+                }
+            } break;
+            case SkPathVerb::kCubic: {
+                float dd = std::max((p[0] - p[1] * 2 + p[2]).length(), (p[1] - p[2] * 2 + p[3]).length());
+                int n = SegmentsFor(dd, 0.75f, tolerance);
+                for (int i = 1; i <= n; i++) {
+                    float t = static_cast<float>(i) / n, u = 1 - t;
+                    out.lineTo(p[0] * (u * u * u) + p[1] * (3 * u * u * t) + p[2] * (3 * u * t * t)
+                               + p[3] * (t * t * t));
+                }
+            } break;
+            case SkPathVerb::kClose:
+                out.close();
+                break;
+        }
+    }
+
+    return out.detach();
+}
+
+/* Twice the signed area : positive for a contour clockwise on screen (y down) */
+static double SignedArea(const SkPoint *pts, size_t count)
+{
+    double area = 0;
+
+    for (size_t i = 0, j = count - 1; i < count; j = i++) {
+        area += static_cast<double>(pts[j].fX) * pts[i].fY - static_cast<double>(pts[i].fX) * pts[j].fY;
+    }
+
+    return area;
+}
+
+static bool InPolygon(const SkPoint *pts, size_t count, SkPoint p)
+{
+    bool in = false;
+
+    for (size_t i = 0, j = count - 1; i < count; j = i++) {
+        if ((pts[i].fY > p.fY) != (pts[j].fY > p.fY)
+            && p.fX < (pts[j].fX - pts[i].fX) * (p.fY - pts[i].fY) / (pts[j].fY - pts[i].fY) + pts[i].fX) {
+            in = !in;
+        }
+    }
+
+    return in;
+}
+
+/* The vertices given by the triangulator, kept in memory */
+class CpuVertices : public GrEagerVertexAllocator
+{
+public:
+    void *lock(size_t stride, int eagerCount) override
+    {
+        m_Stride = stride;
+        m_Data.resize(stride * eagerCount);
+        return m_Data.data();
+    }
+    void unlock(int actualCount) override
+    {
+        m_Data.resize(m_Stride * actualCount);
+    }
+    const SkPoint *points() const
+    {
+        return reinterpret_cast<const SkPoint *>(m_Data.data());
+    }
+    size_t count() const
+    {
+        return m_Stride ? m_Data.size() / m_Stride : 0;
+    }
+
+private:
+    std::vector<uint8_t> m_Data;
+    size_t m_Stride = 0;
+};
+
+template <typename T>
+static JSObject *NewTypedArray(JSContext *cx, const std::vector<T> &values)
+{
+    static_assert(std::is_same_v<T, float> || std::is_same_v<T, uint32_t>);
+    JS::RootedObject array(cx, std::is_same_v<T, float> ? JS_NewFloat32Array(cx, values.size())
+                                                        : JS_NewUint32Array(cx, values.size()));
+
+    if (!array) {
+        return nullptr;
+    }
+
+    bool shared;
+    JS::AutoCheckCannotGC nogc;
+    void *data;
+
+    if constexpr (std::is_same_v<T, float>) {
+        data = JS_GetFloat32ArrayData(array, &shared, nogc);
+    } else {
+        data = JS_GetUint32ArrayData(array, &shared, nogc);
+    }
+    if (!values.empty()) {
+        memcpy(data, values.data(), values.size() * sizeof(T));
+    }
+
+    return array;
+}
+
+JSObject *JSPath2D::JS_flattened(JSContext *cx, std::optional<double> tolerance)
+{
+    float tol = tolerance.value_or(0.25);
+
+    if (!(tol > 0.001f)) {
+        tol = 0.001f;
+    }
+
+    return CreatePath(cx, FlattenPath(this->path(), tol));
+}
+
+JSObject *JSPath2D::JS_tessellate(JSContext *cx, std::optional<double> tolerance)
+{
+    float tol = tolerance.value_or(0.25);
+
+    if (!(tol > 0.001f)) {
+        tol = 0.001f;
+    }
+
+    /* Lines, then the same area without overlap nor self-intersection */
+    SkPath flat = FlattenPath(this->path(), tol);
+    std::optional<SkPath> simple = Simplify(flat);
+    SkPath shape = simple ? *simple : flat;
+
+    /* The contours */
+    std::vector<SkPoint> points;
+    std::vector<uint32_t> contours;
+    SkPathIter iter = shape.iter();
+    size_t start = 0;
+
+    auto endContour = [&]() {
+        /* Without the point that closes it, nor repeated points */
+        size_t count = points.size() - start;
+        if (count > 1 && points.back() == points[start]) {
+            points.pop_back();
+            count--;
+        }
+        if (count < 3) {
+            points.resize(start);
+        } else {
+            contours.push_back(start);
+            contours.push_back(count);
+        }
+        start = points.size();
+    };
+
+    while (std::optional<SkPathIter::Rec> rec = iter.next()) {
+        const SkPoint *p = rec->fPoints.data();
+
+        switch (rec->fVerb) {
+            case SkPathVerb::kMove:
+                endContour();
+                points.push_back(p[0]);
+                break;
+            case SkPathVerb::kLine:
+                if (points.size() == start || points.back() != p[1]) {
+                    points.push_back(p[1]);
+                }
+                break;
+            case SkPathVerb::kClose:
+                break;
+            default:
+                /* Simplify() of lines only gives lines */
+                break;
+        }
+    }
+    endContour();
+
+    /* Fill on the right : clockwise on screen for the outer ones, the holes the other way */
+    size_t contourCount = contours.size() / 2;
+
+    for (size_t c = 0; c < contourCount; c++) {
+        SkPoint *pts  = points.data() + contours[c * 2];
+        size_t count  = contours[c * 2 + 1];
+        int depth     = 0;
+        /* A point inside, next to the middle of the first edge */
+        SkPoint mid   = (pts[0] + pts[1]) * 0.5f;
+
+        for (size_t o = 0; o < contourCount; o++) {
+            if (o != c && InPolygon(points.data() + contours[o * 2], contours[o * 2 + 1], mid)) {
+                depth++;
+            }
+        }
+        bool hole = depth % 2 == 1;
+        if ((SignedArea(pts, count) > 0) == hole) {
+            std::reverse(pts, pts + count);
+        }
+    }
+
+    /* The triangles of the same lines, as indices of the points */
+    std::vector<uint32_t> indices;
+    CpuVertices vertices;
+    bool isLinear;
+    int vertexCount = 0;
+
+    if (!shape.isEmpty()
+        && GrTriangulator::PathToTriangles(shape, tol, shape.getBounds(), &vertices, &isLinear,
+                                           &vertexCount)) {
+        std::unordered_map<uint64_t, uint32_t> byPosition;
+        auto key = [](SkPoint p) {
+            uint32_t x, y;
+            memcpy(&x, &p.fX, 4);
+            memcpy(&y, &p.fY, 4);
+            return (static_cast<uint64_t>(x) << 32) | y;
+        };
+        for (size_t i = 0; i < points.size(); i++) {
+            byPosition.emplace(key(points[i]), static_cast<uint32_t>(i));
+        }
+
+        const SkPoint *tri = vertices.points();
+        size_t count       = std::min<size_t>(vertices.count(), vertexCount);
+
+        for (size_t i = 0; i + 2 < count; i += 3) {
+            uint32_t idx[3];
+            for (int k = 0; k < 3; k++) {
+                auto found = byPosition.find(key(tri[i + k]));
+                if (found == byPosition.end()) {
+                    /* A vertex of the triangulator only (it shouldn't happen) */
+                    idx[k] = static_cast<uint32_t>(points.size());
+                    byPosition.emplace(key(tri[i + k]), idx[k]);
+                    points.push_back(tri[i + k]);
+                } else {
+                    idx[k] = found->second;
+                }
+            }
+            SkPoint t[3] = { points[idx[0]], points[idx[1]], points[idx[2]] };
+            double area = SignedArea(t, 3);
+            if (area == 0) {
+                continue;
+            }
+            if (area < 0) {
+                std::swap(idx[1], idx[2]);
+            }
+            indices.insert(indices.end(), idx, idx + 3);
+        }
+    }
+
+    std::vector<float> coords;
+    coords.reserve(points.size() * 2);
+    for (const SkPoint &p : points) {
+        coords.push_back(p.fX);
+        coords.push_back(p.fY);
+    }
+
+    JS::RootedObject obj(cx, JS_NewPlainObject(cx));
+    JS::RootedObject arr(cx);
+    JS::RootedValue val(cx);
+
+    if (!obj) {
+        return nullptr;
+    }
+
+    arr = NewTypedArray(cx, coords);
+    val.setObjectOrNull(arr);
+    if (!arr || !JS_DefineProperty(cx, obj, "points", val, JSPROP_ENUMERATE)) {
+        return nullptr;
+    }
+    arr = NewTypedArray(cx, contours);
+    val.setObjectOrNull(arr);
+    if (!arr || !JS_DefineProperty(cx, obj, "contours", val, JSPROP_ENUMERATE)) {
+        return nullptr;
+    }
+    arr = NewTypedArray(cx, indices);
+    val.setObjectOrNull(arr);
+    if (!arr || !JS_DefineProperty(cx, obj, "indices", val, JSPROP_ENUMERATE)) {
+        return nullptr;
+    }
+
+    return obj;
+}
+// }}}
+
 JSFunctionSpec *JSPath2D::ListMethods()
 {
     static JSFunctionSpec funcs[] = {
@@ -891,6 +1263,9 @@ JSFunctionSpec *JSPath2D::ListMethods()
         CLASSMAPPER_FN_TYPED(JSPath2D, interpolate),
         CLASSMAPPER_FN_TYPED(JSPath2D, transformed),
         CLASSMAPPER_FN_TYPED(JSPath2D, isEmpty),
+        CLASSMAPPER_FN(JSPath2D, stroked, 1),
+        CLASSMAPPER_FN_TYPED(JSPath2D, flattened),
+        CLASSMAPPER_FN_TYPED(JSPath2D, tessellate),
         JS_FS_END
     };
 

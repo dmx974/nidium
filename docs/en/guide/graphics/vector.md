@@ -170,6 +170,49 @@ icon.src = "icons/logo.svg";
 - What needs pixels (`createPattern()`, `getImageData()` of a canvas it was drawn on) works as with any image.
 - The XML parser (`cmake/skia/SkXMLParser_nidium.cpp`) refuses a document that declares entities.
 
+## Polygons, triangles and 3D meshes
+
+A path becomes geometry for the GPU or for 3D:
+
+```js
+const line = new Path2D("M0 0 C50 -40 100 40 150 0");
+const band = line.stroked(12, "round", "round");    // the outline of the stroke, a shape to fill
+const poly = band.flattened(0.1);                   // only lines, within 0.1 of the curves
+
+const t = band.tessellate(0.25);
+// t.points   Float32Array  x, y, x, y...
+// t.contours Uint32Array   first point, count, first point, count...
+// t.indices  Uint32Array   three points per triangle
+```
+
+`tessellate()` flattens the curves, merges the overlaps with the fill rule of the path, then triangulates (the
+CPU triangulator of Skia). The fill is on the right of each contour on screen: outer contours are clockwise
+(y down), holes counterclockwise, and triangles are clockwise too.
+
+`Extrude` (`src/Embed/lib/Extrude.js`) turns a path into a 3D mesh: the front and back faces from the triangles,
+the sides from the contours, an optional rounded bevel, and the normals (smooth across the corners flatter than
+`crease` degrees, sharp otherwise):
+
+```js
+const Extrude = require("Extrude");          // import Extrude from "Extrude" in a module
+
+const m = Extrude.mesh(path, { depth: 20, bevel: 3, bevelSegments: 4, tolerance: 0.25, center: true });
+// m.positions, m.normals (Float32Array, 3 per vertex), m.uvs (2 per vertex), m.indices (Uint32Array)
+// m.vertexCount, m.triangleCount, m.bounds {min, max}
+```
+
+- y points up in the mesh (the path is flipped), z towards the viewer: the front face is at `+depth / 2`.
+  Triangles are counterclockwise seen from outside, as WebGL expects with `gl.CULL_FACE`.
+- `scale` multiplies the coordinates of the path, `center: true` puts the center of its bounds at the origin.
+  `front`, `back` and `sides` (true by default) leave out a part.
+- `Extrude.prepare(path, options)` keeps the tessellation: `Extrude.mesh(prepared, {depth, bevel...})` then only
+  builds the vertices (a word or a logo of 3000 vertices: under 1 ms). `Extrude.merge([m1, m2...])` makes one mesh.
+- Text: `TextLayout.outline(start, end)` gives the glyphs as a `Path2D`. SVG: the shapes of
+  `BezierPaths.fromSVG()` (`demos/showcase/vector/paths.js`), with `stroked()` for the strokes.
+
+`demos/showcase/extrude` extrudes a logo you edit, SVG files (a mesh per layer) and a word you type, in chrome,
+glass, gold or paint, at 165 fps.
+
 ## Performance
 
 - Build a path once and keep it: Skia caches the work of the GPU for a path that doesn't change, a new path costs

@@ -300,6 +300,161 @@ Tests.register("Path2D interpolate", function() {
 // }}}
 
 // {{{ Pixels
+// Twice the signed area of the contour |c| (or of the triangles) of a tessellation
+function tessArea(t, c) {
+    var pts = t.points, a = 0;
+    if (c === undefined) {
+        for (var i = 0; i < t.indices.length; i += 3) {
+            var p = t.indices[i] * 2, q = t.indices[i + 1] * 2, r = t.indices[i + 2] * 2;
+            a += (pts[q] - pts[p]) * (pts[r + 1] - pts[p + 1]) - (pts[r] - pts[p]) * (pts[q + 1] - pts[p + 1]);
+        }
+        return a;
+    }
+    var start = t.contours[c * 2], count = t.contours[c * 2 + 1];
+    for (var k = 0, j = count - 1; k < count; j = k++) {
+        var u = (start + j) * 2, v = (start + k) * 2;
+        a += pts[u] * pts[v + 1] - pts[v] * pts[u + 1];
+    }
+    return a;
+}
+
+Tests.register("Path2D flattened and tessellate", function() {
+    // A square : 4 points, 2 triangles, clockwise on screen (positive area)
+    var t = new Path2D("M0 0 L10 0 L10 10 L0 10 Z").tessellate();
+    Assert(t.points instanceof Float32Array && t.indices instanceof Uint32Array && t.contours instanceof Uint32Array);
+    Assert.equal(t.points.length, 8, "4 points");
+    Assert.deepEqual(Array.from(t.contours), [0, 4]);
+    Assert.equal(t.indices.length, 6, "2 triangles");
+    assertClose(tessArea(t, 0), 200, 0.001, "contour area");
+    assertClose(tessArea(t), 200, 0.001, "triangles area");
+
+    // The same square drawn the other way : still clockwise
+    t = new Path2D("M0 0 L0 10 L10 10 L10 0 Z").tessellate();
+    assertClose(tessArea(t, 0), 200, 0.001, "reversed contour area");
+
+    // A hole : the outer contour clockwise, the hole counterclockwise, no triangle in the hole
+    t = new Path2D("M0 0 H10 V10 H0 Z M3 3 V7 H7 V3 Z").tessellate();
+    Assert.equal(t.contours.length, 4, "2 contours");
+    var areas = [tessArea(t, 0), tessArea(t, 1)].sort(function(a, b) { return a - b; });
+    assertClose(areas[0], -32, 0.001, "hole");
+    assertClose(areas[1], 200, 0.001, "outer");
+    assertClose(tessArea(t), 168, 0.001, "triangles of the ring");
+
+    // Overlapping contours (nonzero) : their union, the even-odd rule : the overlap is out
+    var two = "M0 0 H10 V10 H0 Z M5 0 H15 V10 H5 Z";
+    assertClose(tessArea(new Path2D(two).tessellate()), 300, 0.001, "union");
+    var p = new Path2D(two);
+    t = p.op(new Path2D(), "union").tessellate();
+    assertClose(tessArea(t), 300, 0.001, "union after op()");
+
+    // A circle : close to pi r^2, within the tolerance
+    var c = new Path2D();
+    c.arc(0, 0, 50, 0, Math.PI * 2);
+    t = c.tessellate(0.1);
+    var exact = 2 * Math.PI * 2500;
+    Assert(Math.abs(tessArea(t) - exact) / exact < 0.005, "circle area " + tessArea(t) / 2);
+    Assert(t.points.length / 2 > 40, "enough points : " + t.points.length / 2);
+    var coarse = c.tessellate(5);
+    Assert(coarse.points.length < t.points.length, "a bigger tolerance gives fewer points");
+
+    // flattened() : lines only, the same shape
+    var flat = c.flattened(0.1);
+    Assert(!/[CQA]/.test(flat.toSVGString()), "no curve left");
+    assertClose(flat.getBounds().width, 100, 0.01, "width of the flattened circle");
+
+    // Nothing to fill
+    t = new Path2D("M0 0 L10 10").tessellate();
+    Assert.equal(t.indices.length, 0, "a line has no triangle");
+
+    // stroked() : the outline of the stroke, as a shape
+    var line = new Path2D("M0 0 L100 0");
+    assertClose(tessArea(line.stroked(10).tessellate()), 2000, 0.01, "butt stroke");
+    var round = tessArea(line.stroked(10, "round", "round").tessellate(0.01)) / 2;
+    assertClose(round, 1000 + Math.PI * 25, 0.5, "round caps");
+    var square = tessArea(line.stroked(10, "miter", "square").tessellate()) / 2;
+    assertClose(square, 1100, 0.01, "square caps");
+    // A closed stroke that overlaps itself is one area
+    var ring = new Path2D("M0 0 H40 V40 H0 Z").stroked(4);
+    assertClose(tessArea(ring.tessellate()) / 2, 44 * 44 - 36 * 36, 0.01, "stroke of a square");
+});
+
+// Volume of a closed mesh (divergence theorem), and the triangles whose winding disagrees with their normals
+function meshCheck(m) {
+    var P = m.positions, N = m.normals, I = m.indices, volume = 0, wrong = 0;
+    for (var i = 0; i < I.length; i += 3) {
+        var a = I[i] * 3, b = I[i + 1] * 3, c = I[i + 2] * 3;
+        var ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2];
+        var vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+        var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        volume += (P[a] * (P[b + 1] * P[c + 2] - P[b + 2] * P[c + 1]) -
+                   P[a + 1] * (P[b] * P[c + 2] - P[b + 2] * P[c]) +
+                   P[a + 2] * (P[b] * P[c + 1] - P[b + 1] * P[c])) / 6;
+        var sx = N[a] + N[b] + N[c], sy = N[a + 1] + N[b + 1] + N[c + 1], sz = N[a + 2] + N[b + 2] + N[c + 2];
+        if (nx * sx + ny * sy + nz * sz <= 0 && Math.hypot(nx, ny, nz) > 1e-6) wrong++;
+    }
+    return { volume: volume, wrong: wrong };
+}
+
+Tests.register("Extrude a Path2D", function() {
+    var Extrude = require("Extrude");
+
+    // A square without bevel : 2 faces of 4 points, 4 sides of 2 x 2 points
+    var m = Extrude.mesh(new Path2D("M0 0 H10 V10 H0 Z"), { depth: 4 });
+    Assert.equal(m.vertexCount, 24, "vertices");
+    Assert.equal(m.triangleCount, 12, "triangles");
+    Assert.equal(m.positions.length, 72);
+    Assert.equal(m.uvs.length, 48);
+    var c = meshCheck(m);
+    assertClose(c.volume, 400, 1e-3, "volume");
+    Assert.equal(c.wrong, 0, "windings follow the normals");
+    // y up : the path from y 0 to 10 goes from 0 to -10
+    assertClose(m.bounds.min[1], -10, 1e-6, "min y");
+    assertClose(m.bounds.max[2], 2, 1e-6, "front face");
+
+    // Centered
+    m = Extrude.mesh("M0 0 H10 V10 H0 Z", { depth: 4, center: true, scale: 2 });
+    assertClose(m.bounds.min[0], -10, 1e-6, "centered and scaled x");
+    assertClose(m.bounds.max[1], 10, 1e-6, "centered and scaled y");
+
+    // A hole
+    c = meshCheck(Extrude.mesh(new Path2D("M0 0 H10 V10 H0 Z M3 3 V7 H7 V3 Z"), { depth: 4 }));
+    assertClose(c.volume, 84 * 4, 1e-3, "volume of the ring");
+    Assert.equal(c.wrong, 0, "windings of the ring");
+
+    // A bevel : the same depth, a little less volume, the normals still right
+    m = Extrude.mesh(new Path2D("M0 0 H10 V10 H0 Z"), { depth: 4, bevel: 1, bevelSegments: 4 });
+    c = meshCheck(m);
+    Assert(c.volume < 400 && c.volume > 340, "volume with a bevel : " + c.volume);
+    Assert.equal(c.wrong, 0, "windings with a bevel");
+    var maxZ = -Infinity, minZ = Infinity;
+    for (var i = 2; i < m.positions.length; i += 3) {
+        maxZ = Math.max(maxZ, m.positions[i]);
+        minZ = Math.min(minZ, m.positions[i]);
+    }
+    assertClose(maxZ, 2, 1e-6, "front with a bevel");
+    assertClose(minZ, -2, 1e-6, "back with a bevel");
+
+    // A disc : close to pi r^2 h, smooth sides (normals along the radius)
+    var disc = new Path2D();
+    disc.arc(0, 0, 50, 0, Math.PI * 2);
+    m = Extrude.mesh(disc, { depth: 10, tolerance: 0.05 });
+    c = meshCheck(m);
+    var exact = Math.PI * 2500 * 10;
+    Assert(Math.abs(c.volume - exact) / exact < 0.005, "volume of the cylinder " + c.volume);
+    Assert.equal(c.wrong, 0, "windings of the cylinder");
+    // A vertex of the side : its normal is along the radius
+    var last = m.vertexCount - 1;
+    var px = m.positions[last * 3], py = m.positions[last * 3 + 1];
+    var nx = m.normals[last * 3], ny = m.normals[last * 3 + 1];
+    assertClose((px * nx + py * ny) / Math.hypot(px, py), 1, 0.01, "radial normal");
+
+    // merge()
+    var both = Extrude.merge([Extrude.mesh("M0 0 H10 V10 H0 Z", { depth: 4 }), Extrude.mesh("M20 0 H30 V10 H20 Z", { depth: 4 })]);
+    Assert.equal(both.vertexCount, 48);
+    assertClose(meshCheck(both).volume, 800, 1e-3, "volume of the two");
+    assertClose(both.bounds.max[0], 30, 1e-6, "bounds of the two");
+});
+
 Tests.register("Path2D fill() pixels", function() {
     var ctx = create();
     var p = square(10, 10, 30);

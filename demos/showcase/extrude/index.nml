@@ -1,0 +1,14 @@
+<application>
+    <meta>
+        <title>Extrude</title>
+        <viewport>1600x900</viewport>
+        <identifier>com.nidium.showcase.extrude</identifier>
+        <resizable>true</resizable>
+        <access>..</access>
+    </meta>
+    <assets>
+        <script src="../vector/paths.js"></script>
+        <script type="module" src="main.js"></script>
+    </assets>
+    <layout></layout>
+</application>

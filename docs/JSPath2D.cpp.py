@@ -187,6 +187,45 @@ FunctionDoc( "Path2D.simplify", "The same area without overlapping or self-inter
     ReturnDoc( "A new path", "Path2D" )
 )
 
+FunctionDoc( "Path2D.stroked", "The outline of the stroke of the path, as a shape to fill: what `stroke()` would paint with this width, joins and caps. Overlaps of the stroke with itself are merged.",
+    SeesDocs( "Path2D.isPointInStroke|Path2D.tessellate" ),
+    [ExampleDoc( """var line = new Path2D("M0 0 C50 -40 100 40 150 0");
+var outline = line.stroked(12, "round", "round");
+ctx.fill(outline);""")],
+    IS_Dynamic, IS_Public, IS_Slow,
+    [ ParamDoc( "width", "Width of the stroke", "float", NO_Default, IS_Obligated ),
+      ParamDoc( "lineJoin", "`miter`, `round` or `bevel`", "string", "miter", IS_Optional ),
+      ParamDoc( "lineCap", "`butt`, `round` or `square`", "string", "butt", IS_Optional ),
+      ParamDoc( "miterLimit", "Limit of the miter joins", "float", "10", IS_Optional ) ],
+    ReturnDoc( "A new path", "Path2D" )
+)
+
+FunctionDoc( "Path2D.flattened", "The same path with its curves replaced by lines, close to them within `tolerance`.",
+    SeesDocs( "Path2D.tessellate" ),
+    NO_Examples,
+    IS_Dynamic, IS_Public, IS_Fast,
+    [ ParamDoc( "tolerance", "The largest distance between the lines and the curves", "float", "0.25", IS_Optional ) ],
+    ReturnDoc( "A new path", "Path2D" )
+)
+
+FunctionDoc( "Path2D.tessellate", """The area of the path as polygons and triangles, for 3D meshes and the GPU. The curves are flattened within `tolerance`, the overlaps merged (with the fill rule of the path: nonzero unless the path says otherwise), then the shape is triangulated (the triangulator of Skia).
+
+The result is `{points, contours, indices}`:
+
+- `points`: a `Float32Array` of x, y pairs.
+- `contours`: a `Uint32Array` of (first point, count) pairs. The fill is on the right of each contour on screen (y down): the outer contours are clockwise, the holes counterclockwise. A contour isn't closed by a copy of its first point.
+- `indices`: a `Uint32Array` of triangles, clockwise on screen like the outer contours, as indices of `points`.
+
+The `Extrude` module (`require("Extrude")`) builds the 3D mesh of a path from it.""",
+    SeesDocs( "Path2D.flattened|Path2D.simplify" ),
+    [ExampleDoc( """var p = new Path2D("M0 0 H100 V100 H0 Z M30 30 V70 H70 V30 Z");
+var t = p.tessellate();
+console.log(t.contours.length / 2, "contours,", t.indices.length / 3, "triangles");""")],
+    IS_Dynamic, IS_Public, IS_Slow,
+    [ ParamDoc( "tolerance", "The largest distance between the polygons and the curves", "float", "0.25", IS_Optional ) ],
+    ReturnDoc( "The polygons and their triangles", "Object" )
+)
+
 FunctionDoc( "Path2D.getBounds", "The tight bounds of the path: the area its curves cover, without their control points.",
     NO_Sees,
     NO_Examples,

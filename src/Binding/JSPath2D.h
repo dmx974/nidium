@@ -86,6 +86,17 @@ protected:
                              double e,
                              double f);
     bool JS_isEmpty();
+    /* The outline of the stroke : stroked(width, [lineJoin], [lineCap], [miterLimit]) */
+    NIDIUM_DECL_JSCALL(stroked);
+    /* Curves made of lines (tolerance : the largest distance to the curve) */
+    JSObject *JS_flattened(JSContext *cx, std::optional<double> tolerance);
+    /*
+        { points, contours, indices } : the shape as polygons without overlap
+        (the fill is on the right of each contour in a y-down space : outer
+        contours are clockwise on screen, holes counterclockwise) and their
+        triangles (clockwise on screen too, indices in points)
+    */
+    JSObject *JS_tessellate(JSContext *cx, std::optional<double> tolerance);
 
 private:
     /* The path changed : what was computed from it is gone */
