@@ -285,9 +285,13 @@ bool AudioNode::unqueue(NodeLink *input, NodeLink *output)
     wiresIn  = m_Input[output->m_Channel];
     wiresOut = input->m_Node->m_Output[input->m_Channel];
 
-    // Find connecting wires and delete them
-    count = wiresIn->m_Count;
-    for (int i = 0; i < count; i++) {
+    /*
+        Find connecting wires and delete them. The wires removed leave holes
+        (getWire() takes the first free slot) : every slot is looked at, not
+        the m_Count first ones.
+    */
+    (void)count;
+    for (int i = 0; i < NIDIUM_AUDIO_NODE_WIRE_SIZE; i++) {
         if (wiresIn->wire[i] != NULL
             && wiresIn->wire[i]->m_Node == input->m_Node) {
             delete wiresIn->wire[i];
@@ -297,8 +301,7 @@ bool AudioNode::unqueue(NodeLink *input, NodeLink *output)
         }
     }
 
-    count = wiresOut->m_Count;
-    for (int i = 0; i < count; i++) {
+    for (int i = 0; i < NIDIUM_AUDIO_NODE_WIRE_SIZE; i++) {
         if (wiresOut->wire[i] != NULL
             && wiresOut->wire[i]->m_Node == output->m_Node) {
             delete wiresOut->wire[i];
@@ -310,7 +313,7 @@ bool AudioNode::unqueue(NodeLink *input, NodeLink *output)
 
     // Check if no remaning wire exist on the node channel
     bool empty = true;
-    for (int i = 0; i < wiresIn->m_Count; i++) {
+    for (int i = 0; i < NIDIUM_AUDIO_NODE_WIRE_SIZE; i++) {
         if (wiresIn->wire[i] != NULL) {
             empty = false;
         }
@@ -519,8 +522,8 @@ AudioNode::~AudioNode()
                 m_Frames[i] = NULL;
             }
         }
-        // Find all connected inputs
-        for (int j = 0; j < count; j++) {
+        // Find all connected inputs (the wires removed leave holes : every slot)
+        for (int j = 0; j < NIDIUM_AUDIO_NODE_WIRE_SIZE; j++) {
             if (m_Input[i]->wire[j] != NULL) { // Got a wire to a node
                 AudioNode *outNode = m_Input[i]->wire[j]->m_Node;
                 SPAM(("    found a wire to node %p\n", outNode));
@@ -529,7 +532,7 @@ AudioNode::~AudioNode()
                      k++) { // Go trought each output and wire
                     int wireCount = outNode->m_Output[k]->m_Count;
                     SPAM(("      #%d wire = %d\n", k, wireCount));
-                    for (int l = 0; l < wireCount; l++) {
+                    for (int l = 0; l < NIDIUM_AUDIO_NODE_WIRE_SIZE; l++) {
                         if (outNode->m_Output[k]->wire[l] != NULL) {
                             SPAM(("      wire=%d node=%p\n", l,
                                   outNode->m_Output[k]->wire[l]->m_Node));
@@ -566,7 +569,7 @@ AudioNode::~AudioNode()
             this->updateWiresFrame(i, m_Frames[i]);
             free(frame);
         }
-        for (int j = 0; j < count; j++) {
+        for (int j = 0; j < NIDIUM_AUDIO_NODE_WIRE_SIZE; j++) {
             if (m_Output[i]->wire[j] != NULL) {
                 AudioNode *inNode = m_Output[i]->wire[j]->m_Node;
                 SPAM(("    found a wire to node %p\n", inNode));
@@ -574,7 +577,7 @@ AudioNode::~AudioNode()
                 for (int k = 0; k < inNode->m_InCount; k++) {
                     int wireCount = inNode->m_Input[k]->m_Count;
                     SPAM(("      #%d wire = %d\n", k, wireCount));
-                    for (int l = 0; l < wireCount; l++) {
+                    for (int l = 0; l < NIDIUM_AUDIO_NODE_WIRE_SIZE; l++) {
                         if (inNode->m_Input[k]->wire[l] != NULL) {
                             SPAM(("      wire=%d node=%p\n", l,
                                   inNode->m_Input[k]->wire[l]->m_Node));

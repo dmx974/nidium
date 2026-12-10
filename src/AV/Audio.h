@@ -109,7 +109,7 @@ public:
     int openOutput();
     int openInput();
     AudioNode *addSource(AudioNode *source, bool externallyManaged);
-    void removeSource(AudioSource *source);
+    void removeSource(AudioNode *source);
     AudioNode *createNode(Audio::Node node, int input, int ouput);
     bool connect(NodeLink *input, NodeLink *output);
     bool disconnect(NodeLink *input, NodeLink *output);
@@ -177,8 +177,8 @@ public:
     /*
         The sample of the graph that corresponds to |wall|, a time of
         MIDIClock::Now() (seconds) : the time the graph computes it, from a
-        line that follows the rounds (each one pulls it by 2 %, so the bursts
-        of the device are averaged). -1 before the first round.
+        line that follows the rounds (the earliest the graph computes a
+        sample, see processQueue()). -1 before the first round.
     */
     double sampleTimeAt(double wall) const
     {

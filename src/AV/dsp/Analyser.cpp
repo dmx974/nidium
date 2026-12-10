@@ -30,9 +30,11 @@ DSPAnalyser::DSPAnalyser(int in, int out, Audio *audio)
     m_MLufsS       = this->addMeter("lufsS");
     m_MLufsI       = this->addMeter("lufsI");
     m_MCorrelation = this->addMeter("correlation");
+    m_MTruePeak    = this->addMeter("truePeak");
     for (int i = m_MPeak; i <= m_MLufsI; i++) {
         this->setMeter(i, -200.f);
     }
+    this->setMeter(m_MTruePeak, -200.f);
 
     for (int ch = 0; ch < NIDIUM_DSP_MAX_CHANNELS; ch++) {
         m_History[ch] = ch < m_Channels ? static_cast<float *>(calloc(kHistory, sizeof(float)))
@@ -86,7 +88,7 @@ void DSPAnalyser::beginBlock()
         this->setMeter(m_MLufsI, -200.f);
     }
 
-    float peak = 0, peaks[2] = { 0, 0 };
+    float peak = 0, peaks[2] = { 0, 0 }, truePeak = 0;
     double sumSq = 0, lr = 0, ll = 0, rr = 0;
 
     for (int ch = 0; ch < m_Channels; ch++) {
@@ -100,12 +102,15 @@ void DSPAnalyser::beginBlock()
             memcpy(hist, buf + first, (n - first) * sizeof(float));
         }
 
-        float p   = 0;
+        float p   = 0, tp = 0;
         double sq = 0;
+        DSP::TruePeak &tpd = m_TP[ch];
         for (int i = 0; i < n; i++) {
             p = std::max(p, fabsf(buf[i]));
             sq += buf[i] * buf[i];
+            tp = std::max(tp, tpd.push(buf[i]));
         }
+        truePeak = std::max(truePeak, tp);
         peak = std::max(peak, p);
         if (ch < 2) {
             peaks[ch] = p;
@@ -129,6 +134,7 @@ void DSPAnalyser::beginBlock()
     }
 
     this->setMeter(m_MPeak, DSP::GainToDb(peak));
+    this->setMeter(m_MTruePeak, DSP::GainToDb(truePeak));
     this->setMeter(m_MRms, sumSq > 0 ? static_cast<float>(10 * log10(sumSq)) : -200.f);
     this->setMeter(m_MPeakL, DSP::GainToDb(peaks[0]));
     this->setMeter(m_MPeakR, DSP::GainToDb(peaks[1]));

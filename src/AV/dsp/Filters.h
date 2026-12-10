@@ -185,6 +185,83 @@ struct Ladder
     }
 };
 
+/*
+    True peak (ITU-R BS.1770-4, annex 2) : the signal oversampled 4 times by a
+    polyphase FIR of 12 taps per phase, the largest magnitude of the 4 phases.
+    push() gives the one of the sample 6 samples ago (the delay of the FIR).
+*/
+struct TruePeak
+{
+    static const int kTaps   = 12;
+    static const int kPhases = 4;
+    static const int kDelay  = 6;
+
+    float hist[2 * kTaps] = { 0 };
+    int pos               = 0;
+
+    static const float (*Coefs())[kTaps]
+    {
+        struct Table
+        {
+            float c[kPhases][kTaps];
+            Table()
+            {
+                const double pi = 3.14159265358979323846;
+                for (int p = 0; p < kPhases; p++) {
+                    double sum = 0;
+                    for (int j = 0; j < kTaps; j++) {
+                        /* x[n - j] weighs at the position n - kDelay + p / 4 */
+                        const double t = j - kDelay + p / static_cast<double>(kPhases);
+                        const double s = t == 0 ? 1 : sin(pi * t) / (pi * t);
+                        const double u = t / (kDelay + 0.5);
+                        /* Kaiser window, beta 5 */
+                        double a = 5 * sqrt(std::max(0.0, 1 - u * u)), i0a = 1, i05 = 1, ta = 1,
+                               t5 = 1;
+                        for (int k = 1; k < 30; k++) {
+                            ta *= (a / (2 * k)) * (a / (2 * k));
+                            t5 *= (5.0 / (2 * k)) * (5.0 / (2 * k));
+                            i0a += ta;
+                            i05 += t5;
+                        }
+                        c[p][j] = static_cast<float>(s * i0a / i05);
+                        sum += c[p][j];
+                    }
+                    for (int j = 0; j < kTaps; j++) {
+                        c[p][j] = static_cast<float>(c[p][j] / sum);
+                    }
+                }
+            }
+        };
+        static const Table table;
+        return table.c;
+    }
+
+    inline float push(float x)
+    {
+        hist[pos]         = x;
+        hist[pos + kTaps] = x;
+        if (++pos == kTaps) pos = 0;
+        /* hist[pos + kTaps - 1 - j] is x[n - j] */
+        const float *h = hist + pos + kTaps - 1;
+        const float(*c)[kTaps] = Coefs();
+        float m = 0;
+        for (int p = 0; p < kPhases; p++) {
+            float acc = 0;
+            for (int j = 0; j < kTaps; j++) {
+                acc += c[p][j] * h[-j];
+            }
+            m = std::max(m, fabsf(acc));
+        }
+        return m;
+    }
+
+    void reset()
+    {
+        for (int i = 0; i < 2 * kTaps; i++) hist[i] = 0;
+        pos = 0;
+    }
+};
+
 /* Decibels <-> gain */
 static inline float DbToGain(float db)
 {

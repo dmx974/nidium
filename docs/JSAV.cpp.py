@@ -287,7 +287,7 @@ If an argument is 0 or none arguments are providen, the best values are selected
 
 The buffer size is the number of samples (per channel) the graph processes at once: each node, and each JS function of the custom nodes, runs once per buffer. A smaller buffer lowers the latency, and calls the JS of the nodes more often: 128 samples at 48 kHz leave 2.7 ms to the whole graph. `AudioContext.latency` tells the result, `AudioContext.underruns` counts the buffers the graph was late for (heard as clicks).
 
-On Windows the output is WASAPI (shared mode), which reads 10 ms at once: its own latency is about 22 ms, and the graph keeps 10 ms plus one buffer ready. With 128 samples at 48 kHz the latency is about 35 ms, 37 ms with 256, 43 ms with 512 (the default), 53 ms with 1024. The sample rate can be another one than the one of the device (WASAPI converts).""",
+On Windows the output is WASAPI: at the rate of the device (the default) and with buffers under 512 samples, the period of the mixer is lowered to the buffer. Measured at 48 kHz: 16 ms with 128 samples, 32 ms with 256, 51 ms with 512 (the default), 62 ms with 1024. Another sample rate works too (Windows converts, with its 10 ms period).""",
     SeesDocs( "Audio|AudioContext|AudioContext.latency|AudioContext.underruns" ),
     [ExampleDoc("""// A small buffer, for a graph that reacts at once (an instrument played with the keyboard)
 var dsp = Audio.getContext(256, 2, 48000);
@@ -295,7 +295,7 @@ console.log("buffers of " + dsp.bufferSize + " samples, latency " + (dsp.latency
     IS_Static, IS_Public, IS_Fast,
     [ParamDoc( "buffersize", "Samples per buffer: 0 (chosen for the system: 512 on Windows), or 128, 256, 512, 1024, 2048, 4096, 8192, 16384", "integer", "0", IS_Optional ) ,
      ParamDoc( "channels", "Number of channels to use, 1 to 32", "integer", "2", IS_Optional ) ,
-     ParamDoc( "sampleRate", "Sample rate, 22050 to 96000", "integer", "44100", IS_Optional ) ],
+     ParamDoc( "sampleRate", "Sample rate, 22050 to 96000. By default the rate of the device (its mixer on Windows), else 44100", "integer", "0", IS_Optional ) ],
     ReturnDoc( "AudioContext instance", "AudioContext" )
 )
 

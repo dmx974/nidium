@@ -36,8 +36,14 @@ DSPDynamics::DSPDynamics(bool limiter, int in, int out, Audio *audio)
     m_PCeiling = m_PThreshold;
 
     m_MReduction = this->addMeter("reduction");
+    if (limiter) {
+        m_PTruePeak = this->addParam("truePeak", 0, 0, 1, 0);
+        m_MTruePeak = this->addMeter("truePeak");
+        this->setMeter(m_MTruePeak, -200.f);
+    }
 
-    m_DelaySize = static_cast<int>(kMaxLookahead * this->sampleRate()) + 2;
+    /* The lookahead, and the delay of the true peak detection */
+    m_DelaySize = static_cast<int>(kMaxLookahead * this->sampleRate()) + 2 + DSP::TruePeak::kDelay;
     for (int ch = 0; ch < NIDIUM_DSP_MAX_CHANNELS; ch++) {
         m_Delay[ch] = ch < m_Channels
                           ? static_cast<float *>(calloc(m_DelaySize, sizeof(float)))
@@ -66,12 +72,13 @@ DSPDynamics::~DSPDynamics()
 int DSPDynamics::lookahead() const
 {
     int n = static_cast<int>(m_Params[m_PLookahead].cur * 0.001 * this->sampleRate() + 0.5);
-    return std::min(std::max(n, 0), m_DelaySize - 2);
+    return std::min(std::max(n, 0), m_DelaySize - 2 - DSP::TruePeak::kDelay);
 }
 
 void DSPDynamics::render(int offset, int count)
 {
     m_MaxReduction = 0;
+    m_MaxTruePeak  = 0;
     if (m_Limiter) {
         this->renderLimiter(offset, count);
     } else {
@@ -81,6 +88,10 @@ void DSPDynamics::render(int offset, int count)
         this->setMeter(m_MReduction, m_MaxReduction);
     } else {
         this->setMeter(m_MReduction, std::max(this->getMeter(m_MReduction), m_MaxReduction));
+    }
+    if (m_MTruePeak >= 0) {
+        const float tp = DSP::GainToDb(m_MaxTruePeak);
+        this->setMeter(m_MTruePeak, offset == 0 ? tp : std::max(this->getMeter(m_MTruePeak), tp));
     }
 }
 
@@ -175,6 +186,9 @@ void DSPDynamics::renderLimiter(int offset, int count)
     const int size  = m_DelaySize;
     const bool sidechain = m_InCount == m_Channels * 2 && m_Params[m_PSidechain].cur >= 0.5f;
     const int detect     = sidechain ? m_Channels : 0;
+    /* True peak : the detection is late by the FIR, the audio is delayed as much more */
+    const bool tp    = m_Params[m_PTruePeak].cur >= 0.5f;
+    const int delay  = la + (tp ? DSP::TruePeak::kDelay : 0);
 
     Param &ceiling = m_Params[m_PCeiling], &makeup = m_Params[m_PMakeup], &mix = m_Params[m_PMix];
     const float rel = PoleCoef(m_Params[m_PRelease].cur, sr);
@@ -195,8 +209,14 @@ void DSPDynamics::renderLimiter(int offset, int count)
         const float ceil = DSP::DbToGain(ceiling.next());
 
         float level = 0;
-        for (int ch = 0; ch < m_Channels; ch++) {
-            level = std::max(level, fabsf(m_Frames[detect + ch][offset + i]) * mk);
+        if (tp) {
+            for (int ch = 0; ch < m_Channels; ch++) {
+                level = std::max(level, m_TPIn[ch].push(m_Frames[detect + ch][offset + i] * mk));
+            }
+        } else {
+            for (int ch = 0; ch < m_Channels; ch++) {
+                level = std::max(level, fabsf(m_Frames[detect + ch][offset + i]) * mk);
+            }
         }
         const float need = level > ceil ? ceil / level : 1.f;
 
@@ -251,13 +271,16 @@ void DSPDynamics::renderLimiter(int offset, int count)
         for (int ch = 0; ch < m_Channels; ch++) {
             float *d      = m_Delay[ch];
             d[m_DelayPos] = m_Frames[ch][offset + i];
-            int rpos      = m_DelayPos - la;
+            int rpos      = m_DelayPos - delay;
             if (rpos < 0) rpos += size;
             const float x = d[rpos] * mk;
             float y       = x * gain;
             /* Rounding of the average : never over the ceiling */
             y                         = std::min(std::max(y, -ceil), ceil);
-            m_Frames[ch][offset + i] = x + (y - x) * m;
+            const float o             = x + (y - x) * m;
+            m_Frames[ch][offset + i] = o;
+            /* The meter : the true peak of the output, in both modes */
+            m_MaxTruePeak = std::max(m_MaxTruePeak, m_TPOut[ch].push(o));
         }
         if (++m_DelayPos >= size) {
             m_DelayPos = 0;

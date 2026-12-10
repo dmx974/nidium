@@ -34,7 +34,7 @@ function dspSignal(kind, freq, amp) {
             if (kind == "impulse") {
                 v = this.n == 0 ? amp : 0;
             } else if (kind == "sine") {
-                v = amp * Math.sin(2 * Math.PI * freq * this.n / sr);
+                v = amp * Math.sin(2 * Math.PI * freq * this.n / sr + (this.get("phase") || 0));
             } else if (kind == "noise") {
                 this.seed = (this.seed * 1103515245 + 12345) & 0x7fffffff;
                 v = amp * (this.seed / 0x40000000 - 1);
@@ -535,5 +535,43 @@ Tests.registerAsync("DSP bitcrusher : levels and hold", function(next) {
         next();
     }, function(b) {
         b.set({ bits: 4, rate: sr / 4 });
+    });
+}, 5000);
+
+/* A sine at a quarter of the rate, 45 degrees off : its samples are at -3 dB of its true peak */
+function dspInterSample(node, done, before) {
+    var src = dspSignal("sine", dspCtx.sampleRate / 4, 1);
+    src.set("phase", Math.PI / 4);
+    dspRun(src, node, 20, done, before);
+}
+
+Tests.registerAsync("DSP limiter : true peak", function(next) {
+    dspSetup();
+    var off = dspCtx.createNode("limiter", 2, 2);
+    dspInterSample(off, function(input, output) {
+        dspClose(dspPeak(output.l, 4096), Math.SQRT1_2, 1e-3, "Sample peak mode : the samples untouched");
+        dspClose(off.meter("truePeak"), 0, 0.2, "Its output true peak (dBTP)");
+        dspSetup();
+        var on = dspCtx.createNode("limiter", 2, 2);
+        dspInterSample(on, function(input, output) {
+            var tp = on.meter("truePeak");
+            Assert(tp <= -0.9 && tp > -1.5, "True peak mode : output at " + tp.toFixed(2) + " dBTP, ceiling -1");
+            dspClose(on.meter("reduction"), 1, 0.3, "Reduction");
+            next();
+        }, function(on) {
+            on.set({ threshold: -1, truePeak: 1 });
+        });
+    }, function(off) {
+        off.set({ threshold: -1 });
+    });
+}, 8000);
+
+Tests.registerAsync("DSP analyser : true peak", function(next) {
+    dspSetup();
+    var a = dspCtx.createNode("analyser", 2, 2);
+    dspInterSample(a, function() {
+        dspClose(a.meter("peak"), -3.01, 0.05, "Sample peak");
+        dspClose(a.meter("truePeak"), 0, 0.2, "True peak");
+        next();
     });
 }, 5000);

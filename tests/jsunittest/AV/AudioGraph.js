@@ -192,3 +192,46 @@ Tests.registerAsync("AudioGraph a node mixing two branches runs once per block",
 
     source.play();
 }, 5000);
+
+/*
+    Wires removed leave holes in the slots of a node : a node destroyed must
+    still unlink every wire to it, or the others keep a pointer to it (a
+    crash at the teardown of the context, after many nodes were created,
+    wired and unwired).
+*/
+Tests.registerAsync("AudioGraph many nodes wired and unwired, then the context destroyed", function(next) {
+    var dsp = Audio.getContext(1024, 2);
+    dsp.volume = 0;
+    var target = dsp.createNode("target", 2, 0);
+    var types = ["gain", "eq", "filter", "chorus"];
+    var nodes = [], wires = [], seed = 7;
+    function rnd(n) {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+        return seed % n;
+    }
+    for (var i = 0; i < 200; i++) {
+        nodes.push(dsp.createNode(types[i % types.length], 2, 2));
+    }
+    /* Several inputs per node, so that removing some leaves holes before the others */
+    for (var i = 0; i < 600; i++) {
+        var a = nodes[rnd(nodes.length)], b = nodes[rnd(nodes.length)], ch = rnd(2);
+        if (a === b) continue;
+        try {
+            dsp.connect(a.output[ch], b.input[ch]);
+            wires.push([a.output[ch], b.input[ch]]);
+        } catch (e) {
+            /* A full input */
+        }
+    }
+    dsp.connect(nodes[0].output[0], target.input[0]);
+    dsp.connect(nodes[0].output[1], target.input[1]);
+    for (var i = 0; i < wires.length; i += 2) {
+        dsp.disconnect(wires[i][0], wires[i][1]);
+    }
+    setTimeout(function() {
+        /* Other parameters : the context and all its nodes are destroyed */
+        graphSetup();
+        Assert(typeof graphDsp.createNode === "function", "A new context");
+        next();
+    }, 200);
+}, 10000);

@@ -14,7 +14,7 @@ const dsp = Audio.getContext(bufferSize, channels, sampleRate);   // all optiona
 |---|---|---|
 | `bufferSize` | 0, or 128, 256, 512, 1024, 2048, 4096, 8192, 16384 samples | 0: chosen for the system (512 on Windows) |
 | `channels` | 1 to 32 | 2 |
-| `sampleRate` | 22050 to 96000 | 44100 |
+| `sampleRate` | 22050 to 96000 | the rate of the device (its mixer on Windows: 48000 usually), else 44100 |
 
 There is one context: `getContext()` with other values replaces it (its nodes stop working), with the same ones it
 returns it. The context has `bufferSize`, `channels`, `sampleRate`, `volume` (read and write), `latency` and
@@ -84,12 +84,12 @@ console.log(comp.meter("reduction"));                  // dB, measured by the au
 | `filter` (`svf`, `biquad`) | n, n | `type`, `freq`, `q`, `gain` (dB), `slope` (1: 12 dB/octave, 2: 24), `mix` | |
 | `ladder` | n, n | `freq`, `resonance` (0 to 1, self-oscillates at 1), `drive`, `mix` | |
 | `compressor` | n, n or 2n, n | `threshold` (dB), `ratio`, `attack`, `release` (ms), `knee` (dB), `makeup` (dB), `lookahead` (ms, up to 20), `sidechain`, `mix` | `reduction` |
-| `limiter` | n, n or 2n, n | `threshold` (the ceiling, dB), `release` (ms), `lookahead` (ms), `makeup` (dB), `mix` | `reduction` |
+| `limiter` | n, n or 2n, n | `threshold` (the ceiling, dB), `release` (ms), `lookahead` (ms), `makeup` (dB), `truePeak` (1: detects the true peak), `mix` | `reduction`, `truePeak` (dBTP of the output) |
 | `chorus`, `flanger`, `ensemble` | n, n | `rate` (Hz), `depth`, `delay` (ms), `voices` (1 to 4), `feedback`, `spread`, `mix` | |
 | `phaser` | n, n | `rate` (Hz), `depth`, `freq` (Hz), `stages` (2 to 12), `feedback`, `spread`, `mix` | |
 | `fdn-reverb` | 1 or 2, 2 | `decay` (RT60, s), `size` (0 to 1), `damping` (Hz), `predelay` (ms), `diffusion`, `modulation`, `width`, `mix` | |
 | `convolver` | n, n or 1, 2 | `mix`, `gain` (dB); the impulse: `setImpulse()` | |
-| `analyser` | n, n | | `peak`, `rms`, `peakL`, `peakR` (dBFS), `lufsM`, `lufsS`, `lufsI`, `correlation` |
+| `analyser` | n, n | | `peak`, `rms`, `peakL`, `peakR` (dBFS), `truePeak` (dBTP), `lufsM`, `lufsS`, `lufsI`, `correlation` |
 | `stereo-delay` | 1 or 2, same | `time` (ms, up to 4000), `feedback`, `pingpong` (0 to 1), `tone` (Hz), `lowcut` (Hz), `mix` | |
 | `tape-delay` | n, n | `time` (ms, up to 2000), `feedback` (up to 1.2), `wow`, `flutter`, `drive`, `tone`, `lowcut` (Hz), `spread`, `mix` | |
 | `saturator` | n, n | `drive` (dB), `shape`, `bias`, `output` (dB), `mix`, `oversample` (1, 2, 4, 8) | `latency` |
@@ -119,6 +119,11 @@ the high rate, so `mix` doesn't comb filter, and everything is late by the `late
 
 `bitcrusher` holds a sample at `rate` Hz (no filter: the aliasing is the sound) quantized to `bits`, with a
 triangular dither of `dither` steps.
+
+The true peak (`truePeak` meters, the `truePeak` mode of the limiter) is the one of ITU-R BS.1770: the signal
+oversampled 4 times (a FIR of 12 taps per phase), so the peaks between the samples count. A sine at a quarter of the
+rate whose samples are at -3 dBFS reads 0 dBTP. With `truePeak: 1` the limiter keeps them under its ceiling, and
+delays its output by 6 more samples.
 
 A compressor or a limiter created with twice as many inputs as outputs reads its level on the second half
 (`sidechain`: 1 by default then, 0 to use the signal itself). Its detector follows the loudest channel, so the
@@ -177,8 +182,9 @@ Measured per node at 44.1 kHz and 512 samples (11.6 ms per block), stereo, on on
 | type | µs per block | % of a block |
 |---|---|---|
 | `filter` | 5 | 0.04 |
-| `analyser` | 8 | 0.07 |
-| `compressor`, `limiter` | 13 | 0.11 |
+| `analyser` (true peak included) | 18 | 0.15 |
+| `compressor` | 13 | 0.11 |
+| `limiter` (with `truePeak`) | 23 (38) | 0.2 (0.33) |
 | `phaser` | 17 | 0.14 |
 | `ladder` | 24 | 0.2 |
 | `eq` (8 bands on) | 29 | 0.25 |

@@ -383,16 +383,25 @@ void Audio::processQueue()
     }
 
     {
-        /* The line between the clock and the samples */
+        /*
+            The line between the clock and the samples. The rounds come by
+            bursts (the output asks for a period at once), so now - at
+            jumps by up to a burst : the line follows its lower bound (the
+            graph the most ahead), which is stable to a few microseconds,
+            and rises by 100 ppm at most (the drift of the clocks). Two
+            messages then keep their spacing to the sample, whatever round
+            reads them. A pause of the graph (now - at 100 ms over the line)
+            starts it again.
+        */
         const double now  = MIDIClock::Now();
         const double sr   = m_OutputParameters->m_SampleRate;
         const double at   = static_cast<double>(m_SampleTime.load()) / sr;
+        const double here = now - at;
         double origin     = m_ClockOrigin.load(std::memory_order_relaxed);
-        const double pred = origin + at;
-        if (origin == 0 || fabs(now - pred) > 0.1) {
-            origin = now - at;
+        if (origin == 0 || here > origin + 0.1) {
+            origin = here;
         } else {
-            origin += (now - pred) * 0.02;
+            origin = std::min(here, origin + m_OutputParameters->m_FramesPerBuffer / sr * 1e-4);
         }
         m_ClockOrigin.store(origin, std::memory_order_relaxed);
     }
@@ -950,7 +959,7 @@ AudioNode *Audio::addSource(AudioNode *source, bool externallyManaged)
     return sources->curr;
 }
 
-void Audio::removeSource(AudioSource *source)
+void Audio::removeSource(AudioNode *source)
 {
     this->lockSources();
     this->lockQueue();

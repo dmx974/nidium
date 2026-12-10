@@ -110,6 +110,10 @@ private:
     int m_PThreshold, m_PRatio, m_PAttack, m_PRelease, m_PKnee, m_PMakeup,
         m_PLookahead, m_PMix, m_PSidechain, m_PCeiling;
     int m_MReduction;
+    /* Limiter : detection on the true peak (truePeak = 1), and the true peak of the output */
+    int m_PTruePeak = -1, m_MTruePeak = -1;
+    DSP::TruePeak m_TPIn[NIDIUM_DSP_MAX_CHANNELS], m_TPOut[NIDIUM_DSP_MAX_CHANNELS];
+    float m_MaxTruePeak = 0;
 
     /* Delay of the lookahead, per channel */
     float *m_Delay[NIDIUM_DSP_MAX_CHANNELS];
@@ -319,6 +323,8 @@ private:
     std::atomic<uint64_t> m_Written{ 0 };
 
     int m_MPeak, m_MRms, m_MPeakL, m_MPeakR, m_MLufsM, m_MLufsS, m_MLufsI, m_MCorrelation;
+    int m_MTruePeak;
+    DSP::TruePeak m_TP[NIDIUM_DSP_MAX_CHANNELS];
 
     /* K weighting, per channel */
     DSP::SVFCoefs m_KShelf, m_KHigh;
