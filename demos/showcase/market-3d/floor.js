@@ -39,11 +39,11 @@ window.addEventListener("ready", () => {
     const canvas = new Canvas(W, H);
     Object.assign(canvas, { position: "relative", left: 0, top: 0 });
     root.add(canvas);
-    const gl = canvas.getContext("webgl");
-    GX.caps(gl);
+    const gl = GX.context(canvas);
 
     const market = new Market(11);
     const cam = new Camera();
+    console.log("[market] " + (GX.gl2 ? "WebGL 2" : "WebGL 1") + (GX.samples ? ", " + GX.samples + " samples" : "") + (GX.instancing ? "" : ", no instances"));
     const post = new Post(gl);
     const space = new Space(gl);
     space.buildDeck(DESKS.filter((d) => d.id != "floor"));
@@ -86,9 +86,11 @@ window.addEventListener("ready", () => {
         const click = (x, y) => { window.simulateMouse("move", x, y); window.simulateMouse("down", x, y, 0); window.simulateMouse("up", x, y, 0); };
         const button = (i) => click(desk.bar.buttons[i].x + 40, desk.bar.buttons[i].y + 20);
         const on = (pos) => { const p = cam.project(pos); click(Math.round(p[0]), Math.round(p[1])); };
-        const steps = [[1500, () => button(1)], [5500, () => on(candles.world(40, market.candles[40].c, 0))], [7000, () => button(2)],
-            [11000, () => click(Math.round(W / 2 + 20), Math.round(H / 2))], [13000, () => button(3)], [17000, () => on(DESKS[0].at)],
-            [21500, () => console.log("[market] selftest done on " + rig.station.id + ", focus " + market.focus.sym)]];
+        const sizes = () => [["scene", canvas.width, canvas.height], ["overlay", desk.overlay.canvas.width, desk.overlay.canvas.height],
+            ["camera", cam.w, cam.h], ["post", Math.round(post.w * W / frame.res[0]), Math.round(post.h * H / frame.res[1])]];
+        const steps = [[1500, () => rig.exercise("market", sizes)], [5500, () => button(1)], [9500, () => on(candles.world(40, market.candles[40].c, 0))],
+            [11000, () => button(2)], [15000, () => click(Math.round(W / 2 + 20), Math.round(H / 2))], [17000, () => button(3)],
+            [21000, () => on(DESKS[0].at)], [25500, () => console.log("[market] selftest done on " + rig.station.id + ", focus " + market.focus.sym)]];
         for (const s of steps) setTimeout(s[1], s[0]);
     }
 

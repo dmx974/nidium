@@ -173,7 +173,7 @@ class Post {
         for (const l of this.levels) GX.free(gl, l);
         this.w = w;
         this.h = h;
-        this.scene = GX.target(gl, w, h, { float: true, depth: true });
+        this.scene = GX.target(gl, w, h, { float: true, depth: true, samples: GX.samples });
         this.half = GX.target(gl, Math.max(1, w >> 1), Math.max(1, h >> 1), { float: true });
         this.levels = [];
         let lw = w >> 1, lh = h >> 1;
@@ -211,6 +211,7 @@ class Post {
 
     end(cam, time) {
         const gl = this.gl, L = this.levels;
+        GX.resolve(gl, this.scene);
         gl.disable(gl.DEPTH_TEST);
         gl.disable(gl.BLEND);
         gl.disable(gl.CULL_FACE);

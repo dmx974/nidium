@@ -7,7 +7,8 @@ A market of 1024 tickers, simulated 20 times per second, shown as three desks in
 ```
 bin\nidium.exe demos\showcase\market-3d\index.nml
 bin\nidium.exe demos\showcase\market-3d\index.nml --station=globe      (book, tape, globe, floor)
-bin\nidium.exe demos\showcase\market-3d\index.nml --selftest           (clicks through the floor, prints the events)
+bin\nidium.exe demos\showcase\market-3d\index.nml --selftest           (drags, zooms, resizes and clicks through the floor; prints what happened)
+bin\nidium.exe demos\showcase\market-3d\index.nml --no-msaa            (WebGL 2 without multisampling), --webgl1 (a WebGL 1 context)
 ```
 
 Drag to orbit, wheel to zoom, keys 1 to 4 or the bar to fly to a desk. Click a tile of the sphere to put its
@@ -22,11 +23,12 @@ ticker in focus (the book and the candles become its own), click a candle to rea
   numbers and is displaced in the vertex shader, shifted between two ticks so the flow is continuous. The front is
   the classic depth chart, with the size of each level as bars under it.
 - **02 CANDLES** (`candles.js`): 73 candles as blocks of glass (body, wick, volume), mirrored in the floor, with
-  two moving averages and the line of the last price. The boxes are unit cubes placed by the vertex shader from a
-  texture of one texel per candle. A new candle every 1.2 s: the row slides.
+  two moving averages and the line of the last price. One unit cube is drawn 73 times per kind of box: each instance
+  reads the 8 numbers of its candle from a buffer written at each tick. A new candle every 1.2 s: the row slides.
 - **03 HEAT MAP** (`sphere.js`): the 1024 tickers as hexagonal tiles on a sphere, grouped in 12 sectors around the
   vertices of an icosahedron. Color: the change of the day. Height: how much it trades. Size: the capitalization.
-  A tile flashes when it prints; a piece of news sends a wave around the sphere from its ticker.
+  A tile flashes when it prints; a piece of news sends a wave around the sphere from its ticker. One prism of 54
+  vertices drawn 1024 times: an instance has its place and size, and 4 numbers written at each tick.
 - **04 FLOOR**: the three of them. Click a desk to fly there.
 
 ## The UI (`desk.js`)
@@ -61,5 +63,7 @@ and are eaten, prints, and candles. Nothing there draws. What happens is said on
 ## Notes
 
 - 165 fps (the refresh rate of the display) on an RTX 4090 at 1600x900 when the GPU isn't shared; the JS of a
-  frame takes 0.9 ms (the market, three uploads of textures, the panels).
-- Like Helios Command, this uses the float texture extensions of WebGL 1 and vertex texture fetch.
+  frame takes 0.9 ms (the market, the uploads of the book and of the instances, the panels).
+- Like Helios Command, this is WebGL 2 (float textures, 4 samples, see its README), with instances for the tiles
+  and the candles (`GX.drawInstanced()`); the book is a float texture read by the vertex shader. On WebGL 1
+  (`--webgl1`) the instances are the ones of `ANGLE_instanced_arrays`.

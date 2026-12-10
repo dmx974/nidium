@@ -6,8 +6,9 @@ around the scene. Full window (1600x900, resizable).
 ```
 bin\nidium.exe demos\showcase\command-3d\index.nml
 bin\nidium.exe demos\showcase\command-3d\index.nml --station=terrain     (earth, terrain, graph, bridge)
-bin\nidium.exe demos\showcase\command-3d\index.nml --selftest            (clicks through the room, prints the events)
+bin\nidium.exe demos\showcase\command-3d\index.nml --selftest            (drags, zooms, resizes and clicks through the room; prints what happened)
 bin\nidium.exe demos\showcase\command-3d\index.nml --procedural          (the continents drawn by hand, without the assets)
+bin\nidium.exe demos\showcase\command-3d\index.nml --no-msaa             (WebGL 2 without multisampling), --webgl1 (a WebGL 1 context)
 node tools\fetch-assets.js helios                                         (the real coastlines, 2.5 MB: see ASSETS.md)
 ```
 
@@ -39,8 +40,9 @@ Drag to orbit, wheel to zoom, click an object to select it, click a station of t
 
 ## The frame
 
-`rig.js` is the camera: an orbit around the station, and the flights. `post.js`: the scene is drawn in a 16 bits float texture with a depth texture, then a 32 taps depth of field (the
-plane in focus follows the station), a 6 levels bloom, and the composite: chromatic aberration, a radial streak
+`rig.js` is the camera: an orbit around the station, and the flights. `post.js`: the scene is drawn in 16 bits
+float buffers of 4 samples (WebGL 2), resolved into a float texture and a depth texture, then a 32 taps depth of
+field (the plane in focus follows the station), a 6 levels bloom, and the composite: chromatic aberration, a radial streak
 and a wider field of view while the camera flies, ACES tone mapping, vignette, grain. A station that is out of
 the picture isn't drawn and its GPU passes run 6 times slower.
 
@@ -52,8 +54,10 @@ the picture isn't drawn and its GPU passes run 6 times slower.
 - **Cards** that float next to an object of the scene (the selected satellite, a data arc, a unit, a hostile, a
   cluster) with a leader line. They follow their anchor with a spring, scale with its distance and tilt with their
   speed: only `translateX`, `translateY`, `scale` and `rotate` of the canvas change, nothing is laid out again.
+  Cards that would overlap push each other apart, and move off the anchor of another card (`Card.declutter()`).
 - **The overlay**: labels, reticles and leader lines, `Path2D` shapes built once from SVG path strings; the
-  leaders are drawn progressively with `trimmed()`.
+  leaders are drawn progressively with `trimmed()`. A name (`Overlay.name()`) is written where no card and no
+  name written before it is: right of its anchor, else below, else left; faint when nothing is free.
 
 ## Sounds and other listeners (`bus.js`)
 
@@ -75,6 +79,10 @@ drive the camera from outside.
 
 - 165 fps (the refresh rate of the display) on an RTX 4090 at 1600x900, flights included, when the GPU isn't
   shared with other programs.
-- WebGL 1 with its extensions (`GX.caps()` in `gl.js`): float and half float textures that are rendered into
-  and filtered, depth textures, derivatives; and vertex texture fetch. `n_backdrop` is only given by the OpenGL
+- WebGL 2 (`GX.context()` in `gl.js`): float textures that are rendered into (`EXT_color_buffer_float`) and
+  filtered, depth textures, multisampled float renderbuffers resolved with `blitFramebuffer()`, vertex texture
+  fetch. The shaders are written in the GLSL of WebGL 1 and rewritten in GLSL ES 3.00 by `GX.program()`; with
+  multisampling their varyings are `centroid` (extrapolated ones gave infinite values on the edge of thin ribbons,
+  which the bloom turned into black squares). Without WebGL 2, or with `--webgl1`: the same with the extensions
+  of WebGL 1, without multisampling. `n_backdrop` is only given by the OpenGL
   builds: on Metal the panels are plain dark glass.

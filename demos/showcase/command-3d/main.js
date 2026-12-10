@@ -20,8 +20,7 @@ window.addEventListener("ready", () => {
     canvas.left = 0;
     canvas.top = 0;
     root.add(canvas);
-    const gl = canvas.getContext("webgl");
-    GX.caps(gl);
+    const gl = GX.context(canvas);
 
     const cam = new Camera();
     const post = new Post(gl);
@@ -29,6 +28,7 @@ window.addEventListener("ready", () => {
     space.buildDeck(STATIONS);
     const mapStart = Date.now();
     const earth = new Earth(gl, STATIONS[0].center, 10);
+    console.log("[helios] " + (GX.gl2 ? "WebGL 2" : "WebGL 1") + (GX.samples ? ", " + GX.samples + " samples" : "") + (GX.instancing ? "" : ", no instances"));
     console.log("[helios] map: " + (GEO.real ? "Natural Earth" : "outlines by hand") + ", " + (Date.now() - mapStart) + " ms");
     const terrain = new Terrain(gl, STATIONS[1].at);
     const graph = new Graph(gl, STATIONS[2].at);
@@ -70,9 +70,11 @@ window.addEventListener("ready", () => {
             console.log("[helios] selftest click on " + kind + " " + (o ? o.name + " at " + Math.round(p[0]) + "," + Math.round(p[1]) : "none"));
         };
         const button = (i) => click(deck.bar.buttons[i].x + 40, deck.bar.buttons[i].y + 20);
-        const steps = [[1500, () => onObject("satellite")], [3000, () => button(2)], [7000, () => onObject("cluster")], [9000, () => button(1)],
-            [13000, () => onObject("unit")], [14500, () => button(3)], [18500, () => onObject("station")],
-            [23000, () => console.log("[helios] selftest done on " + rig.station.id)]];
+        const sizes = () => [["scene", canvas.width, canvas.height], ["overlay", deck.overlay.canvas.width, deck.overlay.canvas.height],
+            ["camera", cam.w, cam.h], ["post", Math.round(post.w * W / frame.res[0]), Math.round(post.h * H / frame.res[1])]];
+        const steps = [[1500, () => rig.exercise("helios", sizes)], [5500, () => onObject("satellite")], [7000, () => button(2)],
+            [11000, () => onObject("cluster")], [13000, () => button(1)], [17000, () => onObject("unit")], [18500, () => button(3)],
+            [22500, () => onObject("station")], [27000, () => console.log("[helios] selftest done on " + rig.station.id)]];
         for (const s of steps) setTimeout(s[1], s[0]);
     }
 

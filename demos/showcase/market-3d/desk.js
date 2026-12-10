@@ -429,7 +429,7 @@ class Desk {
 
         O.begin();
         if (!flying) this.drawLabels(id, t);
-        for (const c of this.cards) c.follow(O, cam, t, dt, !flying && c.station == id, [372, 76, this.W - 372, this.H - 90]);
+        Card.followAll(this.cards, O, cam, t, dt, (c) => !flying && c.station == id, [372, 76, this.W - 372, this.H - 90]);
         // The latest news is tied to its ticker for a few seconds, when the sphere is in view
         const n = this.news.newest();
         if (n && t - n.born < 5 && !flying && (id == "globe" || id == "floor")) {

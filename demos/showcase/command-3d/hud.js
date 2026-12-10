@@ -213,22 +213,69 @@ class Card {
             if (d.draw) d.draw(ctx, w, h);
         });
     }
-    // Each frame. bounds: [left, top, right, bottom] of where cards may go
-    follow(overlay, cam, t, dt, active, bounds) {
-        const P = this.panel;
+    /*
+     * Each frame, for all the cards: where each one wants to be (next to its anchor), then the ones that overlap
+     * push each other apart, then each goes where that leaves it. active(card) tells the ones to show, bounds is
+     * [left, top, right, bottom] of where cards may go.
+     */
+    static followAll(cards, overlay, cam, t, dt, active, bounds) {
+        for (const c of cards) c.aim(cam, active(c), bounds);
+        Card.declutter(cards, bounds);
+        for (const c of cards) c.settle(overlay, t, dt);
+    }
+    /*
+     * Keeps the cards apart. Two cards closer than the gap push each other, half the way each, along the axis where
+     * they overlap less; a card also moves off the anchor of another one (what it shows would be under it). A few
+     * rounds, inside the bounds: cards that can't all fit there stay as near as the last round left them.
+     */
+    static declutter(cards, bounds) {
+        const live = cards.filter((c) => c.anchor), gap = 10, keep = 16;
+        for (let round = 0; round < 8; round++) {
+            let moved = false;
+            for (let i = 0; i < live.length; i++) {
+                const a = live[i], w = a.panel.w, h = a.panel.h;
+                for (let j = i + 1; j < live.length; j++) {
+                    const b = live[j];
+                    const ox = Math.min(a.gx + w, b.gx + b.panel.w) - Math.max(a.gx, b.gx) + gap;
+                    const oy = Math.min(a.gy + h, b.gy + b.panel.h) - Math.max(a.gy, b.gy) + gap;
+                    if (ox <= 0 || oy <= 0) continue;
+                    moved = true;
+                    if (ox < oy) {
+                        const s = a.gx + w / 2 <= b.gx + b.panel.w / 2 ? 1 : -1;
+                        a.gx -= s * ox / 2;
+                        b.gx += s * ox / 2;
+                    } else {
+                        const s = a.gy + h / 2 <= b.gy + b.panel.h / 2 ? 1 : -1;
+                        a.gy -= s * oy / 2;
+                        b.gy += s * oy / 2;
+                    }
+                }
+                for (const b of live) {
+                    if (b == a) continue;
+                    const px = b.anchor[0], py = b.anchor[1];
+                    if (px < a.gx - keep || px > a.gx + w + keep || py < a.gy - keep || py > a.gy + h + keep) continue;
+                    // Out by the nearest side
+                    const left = px - (a.gx - keep), right = a.gx + w + keep - px, up = py - (a.gy - keep), down = a.gy + h + keep - py;
+                    const m = Math.min(left, right, up, down);
+                    if (m == left) a.gx += left; else if (m == right) a.gx -= right; else if (m == up) a.gy += up; else a.gy -= down;
+                    moved = true;
+                }
+                a.gx = clamp(a.gx, bounds[0], bounds[2] - w);
+                a.gy = clamp(a.gy, bounds[1], bounds[3] - h);
+            }
+            if (!moved) break;
+        }
+    }
+    // Where the card wants to be: gx, gy, and its anchor on screen (null when it has nothing to show)
+    aim(cam, active, bounds) {
         let d = null, p = null;
         if (active) {
             d = this.source();
             p = d && cam.project(d.pos);
             if (p && (p[0] < -50 || p[0] > cam.w + 50 || p[1] < -50 || p[1] > cam.h + 50)) p = null;
         }
-        if (!d || !p) {
-            P.fadeGoal = 0;
-            this.grow = Math.max(0, this.grow - dt * 4);
-            P.tick(t, dt);
-            if (P.fade < 0.02) this.placed = false;
-            return;
-        }
+        this.anchor = d && p ? p : null;
+        if (!this.anchor) return;
         if (d.key != this.key) {
             // Another object: the card goes there at once and its line grows again
             this.key = d.key;
@@ -237,8 +284,20 @@ class Card {
             this.paint();
         }
         this.info = d;
-        const w = P.w, h = P.h;
-        const tx = clamp(p[0] + this.dx, bounds[0], bounds[2] - w), ty = clamp(p[1] + this.dy, bounds[1], bounds[3] - h);
+        this.gx = clamp(p[0] + this.dx, bounds[0], bounds[2] - this.panel.w);
+        this.gy = clamp(p[1] + this.dy, bounds[1], bounds[3] - this.panel.h);
+    }
+    // The card goes where it's wanted (gx, gy), and its line is drawn
+    settle(overlay, t, dt) {
+        const P = this.panel, p = this.anchor, d = this.info;
+        if (!p) {
+            P.fadeGoal = 0;
+            this.grow = Math.max(0, this.grow - dt * 4);
+            P.tick(t, dt);
+            if (P.fade < 0.02) this.placed = false;
+            return;
+        }
+        const w = P.w, h = P.h, tx = this.gx, ty = this.gy;
         if (!this.placed) { this.x = tx; this.y = ty; this.vx = this.vy = 0; this.placed = true; }
         // A damped spring: the card lags behind its anchor, then settles
         const k = 60, damp = 15;
@@ -258,6 +317,8 @@ class Card {
         // The leader goes to the nearest corner of the card
         const cx = this.x + (p[0] < this.x + w / 2 ? 0 : w), cy = this.y + (p[1] < this.y + h / 2 ? 0 : h);
         overlay.leader(p[0], p[1], cx, cy, this.grow, d.hot ? HC.amber : HC.cyan, P.fade * 0.85);
+        // The labels of the next frame keep off the card
+        overlay.block(this.x - 4, this.y - 4, w + 8, h + 8);
     }
 }
 
@@ -387,7 +448,41 @@ class Overlay {
         this.h = h;
     }
     resize(w, h) { this.w = w; this.h = h; this.canvas.width = w; this.canvas.height = h; }
-    begin() { this.ctx.clearRect(0, 0, this.w, this.h); }
+    // taken: the rectangles the labels of this frame keep off (the cards, as the last frame left them, then each label)
+    begin() {
+        this.ctx.clearRect(0, 0, this.w, this.h);
+        this.taken = this.blocked || [];
+        this.fixed = this.taken.length;
+        this.blocked = [];
+    }
+    block(x, y, w, h) { this.blocked.push([x, y, w, h]); }
+    free(x, y, w, h) {
+        for (const r of this.taken) if (x < r[0] + r[2] && x + w > r[0] && y < r[1] + r[3] && y + h > r[1]) return false;
+        return true;
+    }
+    /*
+     * The name of something at (ax, ay), kept off the cards and off the names written before it (so write the ones
+     * that matter first): right of the anchor and above, else below, else left of it; when no place is free it's
+     * written faint if only names are in the way, and not at all under a card. gap: how far from the anchor.
+     */
+    name(s, ax, ay, color, size, gap) {
+        size = size || 10;
+        gap = gap || 8;
+        const w = s.length * size * 0.66 + 4, h = size + 4;
+        for (const [sx, sy] of [[1, -1], [1, 1], [-1, -1], [-1, 1]]) {
+            const x = sx > 0 ? ax + gap : ax - gap - w, y = ay + sy * (gap - 1) - h / 2;
+            if (!this.free(x, y, w, h)) continue;
+            this.taken.push([x, y, w, h]);
+            htext(this.ctx, s, sx > 0 ? x + 2 : x + w - 2, y + h / 2, size, color, sx > 0 ? "left" : "right");
+            return true;
+        }
+        const x = ax + gap, y = ay - gap + 1 - h / 2;
+        for (let i = 0; i < this.fixed; i++) { const r = this.taken[i]; if (x < r[0] + r[2] && x + w > r[0] && y < r[1] + r[3] && y + h > r[1]) return false; }
+        this.ctx.globalAlpha = 0.28;
+        htext(this.ctx, s, x + 2, y + h / 2, size, color);
+        this.ctx.globalAlpha = 1;
+        return false;
+    }
     shape(path, x, y, size, rot, color, width, alpha) {
         const ctx = this.ctx;
         ctx.save();

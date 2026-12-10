@@ -522,7 +522,7 @@ class Deck {
         // The overlay: labels, reticles, leader lines
         O.begin();
         if (!flying) this.drawLabels(id, t);
-        for (const c of this.cards) this.updateCard(c, t, dt, !flying && c.station == id);
+        Card.followAll(this.cards, O, cam, t, dt, (c) => !flying && c.station == id, [372, 60, this.W - 372, this.H - 90]);
         const s = this.selected[id];
         if (s && !flying) {
             const pos = s.kind == "satellite" ? R.earth.satPos(s.ref, t) : s.kind == "city" ? R.earth.cityPos(s.ref) : s.kind == "cluster" ? V3.add(R.graph.center, s.ref.home) : s.ref.pos;
@@ -559,25 +559,28 @@ class Deck {
     drawLabels(id, t) {
         const R = this.room, cam = R.cam, O = this.overlay;
         if (id == "earth") {
-            const E = R.earth;
+            // The hubs that face the eye, the ones in front first: they get the place when two names meet
+            const E = R.earth, seen = [];
             for (const c of E.cities) {
                 if (!c.hub) continue;
                 const pos = E.cityPos(c), n = V3.norm(V3.sub(pos, E.center)), facing = V3.dot(n, V3.norm(V3.sub(cam.eye, pos)));
                 if (facing < 0.25) continue;
                 const p = cam.project(pos);
-                if (p) O.label(c.name, p[0] + 8, p[1] - 7, "rgba(185,246,255," + clamp((facing - 0.25) * 1.6, 0, 0.8).toFixed(2) + ")", 9);
+                if (p) seen.push([facing, c.name, p]);
             }
+            seen.sort((a, b) => b[0] - a[0]);
+            for (const [facing, name, p] of seen) O.name(name, p[0], p[1], "rgba(185,246,255," + clamp((facing - 0.25) * 1.6, 0, 0.8).toFixed(2) + ")", 9);
         } else if (id == "terrain") {
             const T = R.terrain;
             for (const u of T.units) {
                 const p = cam.project(u.pos);
-                if (p) O.label(u.name, p[0] + 13, p[1] - 11, "rgba(185,246,255,0.85)", 10);
+                if (p) O.name(u.name, p[0], p[1], "rgba(185,246,255,0.85)", 10, 12);
             }
             for (const h of T.hostiles) {
                 if (h.vis < 0.3) continue;
                 const p = cam.project(h.pos);
                 if (!p) continue;
-                O.label(h.name, p[0] + 13, p[1] - 11, "rgba(255,90,80," + h.vis.toFixed(2) + ")", 10);
+                O.name(h.name, p[0], p[1], "rgba(255,90,80," + h.vis.toFixed(2) + ")", 10, 12);
                 O.shape(SHAPES.brackets, p[0], p[1], 15 + 3 * Math.sin(t * 10), 0, HC.red, 1.5, h.vis);
             }
         } else if (id == "bridge") {
@@ -601,9 +604,5 @@ class Deck {
                 if (hot) O.shape(SHAPES.chevron, p[0], p[1] - clamp(700 / p[2], 18, 60) + 12, 6, 0, HC.amber, 1.5, 1);
             }
         }
-    }
-
-    updateCard(c, t, dt, active) {
-        c.follow(this.overlay, this.room.cam, t, dt, active, [372, 60, this.W - 372, this.H - 90]);
     }
 }

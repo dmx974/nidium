@@ -1,24 +1,23 @@
 /*
  * Meridian Exchange: the candles, as blocks of glass. Each one is three boxes (the body from the open to the
- * close, the wick from the low to the high, the volume under it) made of unit cubes that the vertex shader
- * places from a small float texture (one texel per candle), so a tick only writes a few numbers. A new candle
- * comes in from the right and the row slides. Over them: two moving averages and the line of the last price.
+ * close, the wick from the low to the high, the volume under it): one unit cube drawn 73 times per kind of box,
+ * each instance reading the 8 numbers of its candle, so a tick only writes a small buffer. A new candle comes in
+ * from the right and the row slides. Over them: two moving averages and the line of the last price.
  */
 "use strict";
 
 const CANDLE_VS = `
 attribute vec3 a_box, a_nrm;
-attribute vec2 a_id;
+// Per instance: open, high, low, close (heights), then volume, up or down, glow, index of the candle
+attribute vec4 a_ohlc, a_more;
 uniform mat4 u_viewProj;
-uniform sampler2D u_data;
 uniform vec3 u_center;
-uniform float u_scroll, u_mirror;
+uniform float u_scroll, u_mirror, u_part;
 varying vec3 v_box, v_n, v_world, v_ext;
 varying vec4 v_info;
 void main() {
-    float id = a_id.x, part = a_id.y;
-    vec4 c = texture2D(u_data, vec2((id + 0.5) / 128.0, 0.25));
-    vec4 e = texture2D(u_data, vec2((id + 0.5) / 128.0, 0.75));
+    float id = a_more.w, part = u_part;
+    vec4 c = a_ohlc, e = a_more;
     float fade = id < 0.5 ? u_scroll : (id > 71.5 ? 1.0 - u_scroll : 1.0);
     vec3 ext, mid;
     float x = id - 36.0 + u_scroll;
@@ -85,24 +84,22 @@ class CandleView {
         this.market = market;
         this.center = center;
         this.prog = GX.program(gl, CANDLE_VS, CANDLE_FS, "candles");
-        // 73 candles of 3 boxes: 36 vertices each, with the cube coordinates, the normal, the candle and the part
+        // A cube: 36 vertices with their coordinates in it and the normal. Each of the 3 boxes of a candle is an
+        // instance of it (u_part tells which box), and reads the 8 numbers of the candle
         const faces = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]], v = [];
-        for (let id = 0; id < CANDLES; id++) {
-            for (let part = 0; part < 3; part++) {
-                for (const n of faces) {
-                    const u = [0, 0, 0], w = [0, 0, 0];
-                    u[(n[0] ? 1 : 0)] = 1;
-                    w[(n[2] ? 1 : 2)] = 1;
-                    for (const q of [[-1, -1], [1, -1], [-1, 1], [1, -1], [1, 1], [-1, 1]]) {
-                        v.push(n[0] + u[0] * q[0] + w[0] * q[1], n[1] + u[1] * q[0] + w[1] * q[1], n[2] + u[2] * q[0] + w[2] * q[1], n[0], n[1], n[2], id, part);
-                    }
-                }
+        for (const n of faces) {
+            const u = [0, 0, 0], w = [0, 0, 0];
+            u[(n[0] ? 1 : 0)] = 1;
+            w[(n[2] ? 1 : 2)] = 1;
+            for (const q of [[-1, -1], [1, -1], [-1, 1], [1, -1], [1, 1], [-1, 1]]) {
+                v.push(n[0] + u[0] * q[0] + w[0] * q[1], n[1] + u[1] * q[0] + w[1] * q[1], n[2] + u[2] * q[0] + w[2] * q[1], n[0], n[1], n[2]);
             }
         }
-        this.count = v.length / 8;
+        this.count = v.length / 6;
         this.buf = GX.buffer(gl, new Float32Array(v));
-        this.data = new Float32Array(128 * 2 * 4);
-        this.tex = GX.texture(gl, 128, 2, this.data, { internal: GLX.RGBA32F, type: gl.FLOAT, filter: gl.NEAREST });
+        this.data = new Float32Array(CANDLES * 8);
+        this.live = GX.buffer(gl, this.data, true);
+        this.shown = 0;
         this.lo = 0;
         this.hi = 1;
         this.scroll = 0;
@@ -141,14 +138,16 @@ class CandleView {
         if (!visible) return;
         for (let i = 0; i < cs.length; i++) {
             const c = cs[i], live = i == cs.length - 1;
-            d[i * 4] = this.y(c.o); d[i * 4 + 1] = this.y(c.h); d[i * 4 + 2] = this.y(c.l); d[i * 4 + 3] = this.y(c.c);
-            const o = 512 + i * 4;
-            d[o] = c.v / vmax;
-            d[o + 1] = c.c >= c.o ? 1 : 0;
-            d[o + 2] = (live ? 0.35 + 0.2 * Math.sin(t * 6) : 0) + (i == this.sel ? 0.5 : 0);
+            const o = i * 8;
+            d[o] = this.y(c.o); d[o + 1] = this.y(c.h); d[o + 2] = this.y(c.l); d[o + 3] = this.y(c.c);
+            d[o + 4] = c.v / vmax;
+            d[o + 5] = c.c >= c.o ? 1 : 0;
+            d[o + 6] = (live ? 0.35 + 0.2 * Math.sin(t * 6) : 0) + (i == this.sel ? 0.5 : 0);
+            d[o + 7] = i;
         }
-        gl.bindTexture(gl.TEXTURE_2D, this.tex);
-        gl.texImage2D(gl.TEXTURE_2D, 0, GLX.RGBA32F, 128, 2, 0, gl.RGBA, gl.FLOAT, d);
+        this.shown = Math.min(cs.length, CANDLES);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.live);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, d);
 
         // The averages of 8 and 21 closes, and the last price
         const L = this.lines, n = cs.length;
@@ -167,23 +166,26 @@ class CandleView {
         L.build();
     }
 
-    drawOpaque(f) {
+    // The bodies, the wicks and the volumes: 3 draws of 73 cubes
+    boxes(f, mirror) {
         const gl = this.gl, p = this.prog;
+        gl.useProgram(p.p);
+        GX.set(gl, p, { u_viewProj: f.cam.viewProj, u_center: this.center, u_eye: f.cam.eye, u_scroll: this.scroll, u_time: f.time, u_mirror: mirror });
+        for (let part = 0; part < 3; part++) {
+            gl.uniform1f(p.u.u_part, part);
+            GX.drawInstanced(gl, p, this.buf, [["a_box", 3], ["a_nrm", 3]], [[this.live, [["a_ohlc", 4], ["a_more", 4]]]], gl.TRIANGLES, this.count, this.shown);
+        }
+    }
+    drawOpaque(f) {
+        const gl = this.gl;
         gl.enable(gl.DEPTH_TEST);
         gl.disable(gl.BLEND);
         gl.disable(gl.CULL_FACE);
-        gl.useProgram(p.p);
-        GX.set(gl, p, { u_viewProj: f.cam.viewProj, u_center: this.center, u_eye: f.cam.eye, u_scroll: this.scroll, u_time: f.time, u_mirror: 0 });
-        GX.tex(gl, p, "u_data", 0, this.tex);
-        GX.draw(gl, p, this.buf, [["a_box", 3], ["a_nrm", 3], ["a_id", 2]], gl.TRIANGLES, this.count);
+        this.boxes(f, 0);
     }
     // Added over what is drawn: the reflection in the floor, the frame, the averages
     drawGlow(f) {
-        const gl = this.gl, p = this.prog;
-        gl.useProgram(p.p);
-        GX.set(gl, p, { u_viewProj: f.cam.viewProj, u_center: this.center, u_eye: f.cam.eye, u_scroll: this.scroll, u_time: f.time, u_mirror: 1 });
-        GX.tex(gl, p, "u_data", 0, this.tex);
-        GX.draw(gl, p, this.buf, [["a_box", 3], ["a_nrm", 3], ["a_id", 2]], gl.TRIANGLES, this.count);
+        this.boxes(f, 1);
         this.frame.draw(f, 2.2, 1);
         this.lines.draw(f, 2.6, 1.3);
     }

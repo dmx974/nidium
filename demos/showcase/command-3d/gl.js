@@ -1,12 +1,14 @@
 /*
  * Helios Command: vectors, 4x4 matrices (column major), the camera, and small WebGL helpers (programs, buffers,
- * textures, render targets, ribbons). WebGL 1 with its extensions: float and half float textures that can be
- * rendered into and filtered, depth textures, derivatives (GX.caps() enables them).
+ * textures, render targets, instances, ribbons). GX.context() gives a WebGL 2 context: float textures that can
+ * be rendered into (EXT_color_buffer_float), instances, multisampled targets. Without WebGL 2 (or with --webgl1)
+ * it's a WebGL 1 context with its extensions, and no multisampling. The shaders are written once, in the GLSL
+ * of WebGL 1: GX.program() rewrites them in GLSL ES 3.00 for WebGL 2.
  */
 "use strict";
 
-// The formats of the float and depth textures. These are the OpenGL names, which a nidium without WebGL extensions
-// (before December 2026) takes as they are; GX.caps() replaces them by what the extensions define
+// The formats of the float and depth textures: GX.caps() sets them to what the context (or its extensions) defines.
+// These are the OpenGL names, which a nidium without WebGL extensions (before December 2026) takes as they are
 const GLX = { RGBA16F: 0x881A, RGBA32F: 0x8814, HALF_FLOAT: 0x1406, DEPTH_COMPONENT24: 0x81A6, DEPTH_COMPONENT: 0x1902 };
 
 const V3 = {
@@ -153,21 +155,62 @@ class Camera {
 }
 
 const GX = {
-    // Enables the extensions the helpers need. To call once, after getContext()
+    // What the context of the application is and can do (there is one context): set by context()
+    gl2: false,
+    samples: 0,
+    instancing: null,
+
+    // The context of a canvas: WebGL 2, or WebGL 1 when there is none (or with --webgl1), with what the helpers need.
+    // The canvas itself isn't multisampled: the scene is drawn in a target (see target()), then post-processed
+    context(canvas) {
+        let gl = process.argv.indexOf("--webgl1") == -1 ? canvas.getContext("webgl2", { antialias: false }) : null;
+        GX.gl2 = !!gl;
+        if (!gl) gl = canvas.getContext("webgl");
+        GX.caps(gl);
+        return gl;
+    },
+    // Enables the extensions the helpers need. Called by context()
     caps(gl) {
         const ext = (name) => gl.getExtension(name);
-        const f = ext("OES_texture_float"), h = ext("OES_texture_half_float"), d = ext("WEBGL_depth_texture");
+        if (GX.gl2) {
+            const c = ext("EXT_color_buffer_float");
+            ext("OES_texture_float_linear");
+            GLX.RGBA32F = gl.RGBA32F;
+            GLX.RGBA16F = gl.RGBA16F;
+            GLX.HALF_FLOAT = gl.HALF_FLOAT;
+            GLX.DEPTH_COMPONENT24 = gl.DEPTH_COMPONENT24;
+            GX.samples = c && process.argv.indexOf("--no-msaa") == -1 ? Math.min(4, gl.getParameter(gl.MAX_SAMPLES)) : 0;
+            GX.instancing = { divisor: (loc, d) => gl.vertexAttribDivisor(loc, d), draw: (mode, first, count, n) => gl.drawArraysInstanced(mode, first, count, n) };
+            return { float: !!c, halfFloat: !!c, depth: true };
+        }
+        const f = ext("OES_texture_float"), h = ext("OES_texture_half_float"), d = ext("WEBGL_depth_texture"), i = ext("ANGLE_instanced_arrays");
         for (const n of ["OES_texture_float_linear", "OES_texture_half_float_linear", "WEBGL_color_buffer_float", "EXT_color_buffer_half_float",
             "OES_standard_derivatives"]) ext(n);
         if (f) GLX.RGBA32F = gl.RGBA;
         if (h) { GLX.RGBA16F = gl.RGBA; GLX.HALF_FLOAT = h.HALF_FLOAT_OES; }
         if (d) GLX.DEPTH_COMPONENT24 = gl.DEPTH_COMPONENT;
+        GX.instancing = i && { divisor: (loc, n) => i.vertexAttribDivisorANGLE(loc, n), draw: (mode, first, count, n) => i.drawArraysInstancedANGLE(mode, first, count, n) };
         return { float: !!f, halfFloat: !!h, depth: !!d };
+    },
+    // A shader of WebGL 1 in GLSL ES 3.00: the storage qualifiers, the texture functions, the output of the fragment
+    // shader. Extensions are part of the language there. With multisampling the varyings are "centroid": a pixel
+    // whose center is outside a thin triangle (a ribbon seen edge-on) otherwise gets values extrapolated far beyond
+    // the ones of the vertices, up to infinity, which the bloom then spreads as black squares
+    es3(src, fragment) {
+        src = src.replace(/^\s*#extension.*$/gm, "").replace(/\btexture(2D|Cube)\b/g, "texture")
+            .replace(/\battribute\b/g, "in").replace(/\bvarying\b/g, (GX.samples ? "centroid " : "") + (fragment ? "in" : "out"));
+        if (fragment) {
+            src = src.replace(/\bgl_FragColor\b/g, "n_color");
+            src = /precision\s+\w+\s+float\s*;/.test(src) ? src.replace(/(precision\s+\w+\s+float\s*;)/, "$1\nout vec4 n_color;")
+                : "precision highp float;\nout vec4 n_color;\n" + src;
+        }
+        return "#version 300 es\n" + src;
     },
     program(gl, vs, fs, name) {
         const p = gl.createProgram();
-        for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+        for (let [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
             const s = gl.createShader(type);
+            if (GX.gl2) src = GX.es3(src, type == gl.FRAGMENT_SHADER);
             gl.shaderSource(s, src);
             gl.compileShader(s);
             if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
@@ -248,6 +291,32 @@ const GX = {
             if (loc !== undefined && loc >= 0) gl.disableVertexAttribArray(loc);
         }
     },
+    // Draws n instances of a buffer. per is [[buffer, layout], ...]: what each instance reads once
+    drawInstanced(gl, prog, buf, layout, per, mode, count, n) {
+        const I = GX.instancing, used = [];
+        const bind = (b, lay, divisor) => {
+            let stride = 0, off = 0;
+            for (const l of lay) stride += l[1];
+            gl.bindBuffer(gl.ARRAY_BUFFER, b);
+            for (const l of lay) {
+                const loc = prog.a[l[0]];
+                if (loc !== undefined && loc >= 0) {
+                    gl.enableVertexAttribArray(loc);
+                    gl.vertexAttribPointer(loc, l[1], gl.FLOAT, false, stride * 4, off * 4);
+                    I.divisor(loc, divisor);
+                    used.push(loc);
+                }
+                off += l[1];
+            }
+        };
+        bind(buf, layout, 0);
+        for (const p of per) bind(p[0], p[1], 1);
+        I.draw(mode, 0, count, n);
+        for (const loc of used) {
+            I.divisor(loc, 0);
+            gl.disableVertexAttribArray(loc);
+        }
+    },
     texture(gl, w, h, data, o) {
         o = o || {};
         const t = gl.createTexture();
@@ -266,7 +335,8 @@ const GX = {
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, o.wrapT || gl.CLAMP_TO_EDGE);
         return t;
     },
-    // A texture to render into. o.float: 16 bits floats (HDR), o.float32, o.depth: a depth texture that can be read
+    // A texture to render into. o.float: 16 bits floats (HDR), o.float32, o.depth: a depth texture that can be read.
+    // o.samples (WebGL 2): what is drawn goes to multisampled buffers, that resolve() copies into the textures
     target(gl, w, h, o) {
         o = o || {};
         const t = { w, h, fbo: gl.createFramebuffer() };
@@ -283,20 +353,53 @@ const GX = {
             });
             gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, t.depth, 0);
         }
-        const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+        let status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
         if (status != gl.FRAMEBUFFER_COMPLETE) console.log("[helios] render target " + w + "x" + h + " incomplete: " + status);
+        if (o.samples && GX.gl2) {
+            const m = t.ms = { fbo: gl.createFramebuffer(), buffers: [] };
+            gl.bindFramebuffer(gl.FRAMEBUFFER, m.fbo);
+            const attach = (point, format) => {
+                const rb = gl.createRenderbuffer();
+                gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+                gl.renderbufferStorageMultisample(gl.RENDERBUFFER, o.samples, format, w, h);
+                gl.framebufferRenderbuffer(gl.FRAMEBUFFER, point, gl.RENDERBUFFER, rb);
+                m.buffers.push(rb);
+            };
+            attach(gl.COLOR_ATTACHMENT0, o.float32 ? gl.RGBA32F : o.float ? gl.RGBA16F : gl.RGBA8);
+            if (o.depth) attach(gl.DEPTH_ATTACHMENT, gl.DEPTH_COMPONENT24);
+            status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+            if (status != gl.FRAMEBUFFER_COMPLETE) {
+                console.log("[helios] multisampled target " + w + "x" + h + " incomplete: " + status + ", not used");
+                GX.freeSamples(gl, t);
+            }
+        }
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         return t;
     },
+    freeSamples(gl, t) {
+        if (!t.ms) return;
+        for (const rb of t.ms.buffers) gl.deleteRenderbuffer(rb);
+        gl.deleteFramebuffer(t.ms.fbo);
+        t.ms = null;
+    },
     free(gl, t) {
         if (!t) return;
+        GX.freeSamples(gl, t);
         gl.deleteTexture(t.tex);
         if (t.depth) gl.deleteTexture(t.depth);
         gl.deleteFramebuffer(t.fbo);
     },
     bind(gl, t) {
-        gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, t.ms ? t.ms.fbo : t.fbo);
         gl.viewport(0, 0, t.w, t.h);
+    },
+    // Once a multisampled target is drawn: its samples become the pixels of its textures (color and depth)
+    resolve(gl, t) {
+        if (!t.ms) return;
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, t.ms.fbo);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, t.fbo);
+        gl.blitFramebuffer(0, 0, t.w, t.h, 0, 0, t.w, t.h, gl.COLOR_BUFFER_BIT | (t.depth ? gl.DEPTH_BUFFER_BIT : 0), gl.NEAREST);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
 };
 

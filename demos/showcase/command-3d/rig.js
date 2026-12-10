@@ -49,7 +49,8 @@ class Rig {
         window.addEventListener("wheel", (e) => {
             if (this.flight) return;
             const s = this.station;
-            this.goal.dist = clamp(this.goal.dist * Math.exp(-(e.yrel || 0) * 0.08), s.min, s.max);
+            // yrel is in pixels (64 for a notch of the wheel on Windows, a positive one scrolls down): a notch is 13 %
+            this.goal.dist = clamp(this.goal.dist * Math.exp(clamp(e.yrel || 0, -256, 256) * 0.0022), s.min, s.max);
             this.idle = 0;
             Helios.emit("zoom", { station: s.id, distance: this.goal.dist });
         });
@@ -57,6 +58,43 @@ class Rig {
             const k = e.keyCode - 49;
             if (k >= 0 && k < stations.length) this.flyTo(stations[k].id);
         });
+    }
+
+    /*
+     * What --selftest does to the camera, with simulated events: a drag, the wheel in and out, the window made
+     * smaller then as it was. Prints what each one changed, with "ok" or "FAILED". sizes() gives what must follow the
+     * window ([[name, width, height], ...]), done() is called at the end (after 3.2 s).
+     */
+    exercise(tag, sizes, done) {
+        const say = (what, ok, text) => console.log("[" + tag + "] selftest " + what + (ok ? " ok: " : " FAILED: ") + text);
+        const W = window.innerWidth, H = window.innerHeight, x = Math.round(W / 2), y = Math.round(H * 0.45), g = this.goal;
+        const near = (a, b, e) => Math.abs(a - b) <= e;
+        const from = { yaw: g.yaw, pitch: g.pitch, dist: g.dist };
+        window.simulateMouse("move", x, y);
+        window.simulateMouse("down", x, y, 0);
+        for (let i = 1; i <= 6; i++) setTimeout(() => window.simulateMouse("move", x + i * 20, y + i * 10), i * 40);
+        setTimeout(() => window.simulateMouse("up", x + 120, y + 60, 0), 300);
+        setTimeout(() => {
+            const dyaw = g.yaw - from.yaw, dpitch = g.pitch - from.pitch;
+            say("drag", near(dyaw, -0.72, 0.02) && near(dpitch, 0.3, 0.02) && !this.drag, "120,60 pixels turned the camera by " + dyaw.toFixed(3) + ", " + dpitch.toFixed(3) + " radians");
+            window.simulateMouse("wheel", x, y, 0, -128);
+        }, 450);
+        setTimeout(() => {
+            say("wheel in", near(g.dist / from.dist, Math.exp(-128 * 0.0022), 0.01), "distance " + from.dist.toFixed(1) + " -> " + g.dist.toFixed(1));
+            window.simulateMouse("wheel", x, y, 0, 128);
+        }, 700);
+        const sized = (what, w, h) => {
+            const all = [["window", window.innerWidth, window.innerHeight]].concat(sizes());
+            say(what, all.every((s) => s[1] == w && s[2] == h), all.map((s) => s[0] + " " + s[1] + "x" + s[2]).join(", "));
+        };
+        setTimeout(() => {
+            say("wheel out", near(g.dist, from.dist, 0.01), "distance " + g.dist.toFixed(1));
+            g.yaw = this.anchor = from.yaw;
+            g.pitch = from.pitch;
+            window.setSize(W - 320, H - 180);
+        }, 950);
+        setTimeout(() => { sized("resize", W - 320, H - 180); window.setSize(W, H); }, 2400);
+        setTimeout(() => { sized("resize back", W, H); if (done) done(); }, 3200);
     }
 
     eyeOf(s, yaw, pitch, dist) {
