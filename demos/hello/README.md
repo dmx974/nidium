@@ -17,6 +17,11 @@ Frontend examples (a window, run from the root of the sources with `bin\nidium.e
 - [hello-transform.nml](hello-transform.nml): a `<ui-button>` turned by 15 degrees (`rotate = 15`) that still counts its clicks.
   `bin\nidium.exe demos\hello\hello-transform.nml`
 
+- [hello-nml2.nml](hello-nml2.nml): a counter with NML 2 templates: `{{ count }}`, `@press` and an `n-if` line after 3 clicks.
+  `bin\nidium.exe demos\hello\hello-nml2.nml`
+- [hello-component.nml](hello-component.nml): a single-file component ([hello-card.nc](hello-card.nc)) with a prop and a default slot, used twice.
+  `bin\nidium.exe demos\hello\hello-component.nml`
+
 Server examples (no window, run with `bin\nidium-server.exe`):
 
 - [hello-server.js](hello-server.js): an HTTP server on `http://127.0.0.1:8080` that answers "hello".

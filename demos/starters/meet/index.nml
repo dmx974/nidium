@@ -1,0 +1,433 @@
+<application>
+    <meta>
+        <title>Huddle</title>
+        <viewport>1280x800</viewport>
+        <resizable>true</resizable>
+    </meta>
+    <assets>
+        <script src="huddle.js"></script>
+    </assets>
+    <nss>
+        app: { flexDirection: "column", backgroundColor: "#09090b" },
+        join: { flexDirection: "row", flexGrow: 1, flexShrink: 1, flexBasis: 0, alignItems: "center", justifyContent: "center", gap: 48 },
+        preview: { flexDirection: "column", width: 520, gap: 16, alignItems: "center" },
+        pbox: { width: 520, height: 293 },
+        prow: { flexDirection: "row", gap: 10 },
+        jform: { flexDirection: "column", width: 320, gap: 14 },
+        jlabel: { color: "#a1a1aa", fontSize: 12, height: 16, lineHeight: 16, width: 300 },
+        call: { flexDirection: "column", flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        top: { flexDirection: "row", height: 56, alignItems: "center", paddingLeft: 24, paddingRight: 24, gap: 8, flexShrink: 0 },
+        ctitle: { width: 140 },
+        spacer: { flexGrow: 1, flexShrink: 1, flexBasis: 0, height: 10 },
+        mid: { flexDirection: "row", flexGrow: 1, flexShrink: 1, flexBasis: 0, paddingLeft: 24, paddingRight: 24, gap: 16 },
+        stage: { flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        panel: { flexDirection: "column", width: 320, flexShrink: 0, backgroundColor: "#0c0c0e", radius: 14, borderWidth: 1, borderColor: "#27272a", padding: 12, gap: 10 },
+        ptabs: { flexDirection: "row", gap: 6, height: 36, flexShrink: 0 },
+        pbody: { flexDirection: "column", flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        bar: { flexDirection: "row", height: 84, alignItems: "center", justifyContent: "center", gap: 12, flexShrink: 0, paddingLeft: 24, paddingRight: 24 },
+        timer: { width: 80 }
+    </nss>
+    <layout>
+        <view id="app" class="app">
+            <section id="join" class="join">
+                <section class="preview">
+                    <section id="pbox" class="pbox"></section>
+                    <section class="prow">
+                        <ui-button id="jmic" variant="secondary" size="icon" icon="ion-android-microphone"></ui-button>
+                        <ui-button id="jcam" variant="secondary" size="icon" icon="ion-ios-videocam"></ui-button>
+                    </section>
+                </section>
+                <section class="jform">
+                    <ui-text variant="h2">Ready to join?</ui-text>
+                    <ui-text variant="muted">Design sync. Five people are here.</ui-text>
+                    <span class="jlabel">YOUR NAME</span>
+                    <ui-input id="jname" value="You" style="width: 320"></ui-input>
+                    <span class="jlabel">CAMERA</span>
+                    <ui-select id="jcamsel" value="Studio camera" options='["Studio camera", "Laptop camera", "Virtual background"]' style="width: 320"></ui-select>
+                    <span class="jlabel">MICROPHONE</span>
+                    <ui-select id="jmicsel" value="Headset microphone" options='["Headset microphone", "Laptop microphone", "Speakerphone"]' style="width: 320"></ui-select>
+                    <span class="jlabel">SPEAKERS</span>
+                    <ui-select id="jspk" value="Headset" options='["Headset", "Laptop speakers", "Monitor"]' style="width: 320"></ui-select>
+                    <ui-button id="joinbtn" size="lg" style="width: 320">Join now</ui-button>
+                </section>
+            </section>
+            <section id="call" class="call">
+                <section class="top">
+                    <ui-text id="ctitle" class="ctitle" variant="h3">Design sync</ui-text>
+                    <ui-text id="timer" class="timer" variant="muted">00:00</ui-text>
+                    <section class="spacer"></section>
+                    <ui-button id="bgrid" variant="secondary" size="sm" icon="ion-android-apps">Grid</ui-button>
+                    <ui-button id="bspot" variant="ghost" size="sm" icon="ion-eye">Spotlight</ui-button>
+                    <ui-button id="badd" variant="ghost" size="icon" icon="ion-plus-round"></ui-button>
+                    <ui-button id="bdel" variant="ghost" size="icon" icon="ion-minus-round"></ui-button>
+                </section>
+                <section id="mid" class="mid">
+                    <section id="stage" class="stage"></section>
+                    <section id="panel" class="panel">
+                        <section class="ptabs">
+                            <ui-button id="tchat" variant="secondary" size="sm">Chat</ui-button>
+                            <ui-button id="tpeople" variant="ghost" size="sm">People</ui-button>
+                        </section>
+                        <section id="pbody" class="pbody">
+                            <ui-chat id="chat" me="You" placeholder="Message everyone" style="flexGrow: 1"></ui-chat>
+                        </section>
+                    </section>
+                </section>
+                <section class="bar">
+                    <ui-button id="cmic" variant="secondary" size="icon" icon="ion-android-microphone"></ui-button>
+                    <ui-button id="ccam" variant="secondary" size="icon" icon="ion-ios-videocam"></ui-button>
+                    <ui-button id="cshare" variant="secondary" size="icon" icon="ion-android-desktop"></ui-button>
+                    <ui-button id="creact" variant="secondary" size="icon" icon="ion-android-happy"></ui-button>
+                    <ui-button id="cchat" variant="secondary" size="icon" icon="ion-chatbubbles"></ui-button>
+                    <ui-button id="cpeople" variant="secondary" size="icon" icon="ion-person-stalker"></ui-button>
+                    <ui-button id="cleave" variant="destructive" size="icon" icon="ion-android-exit"></ui-button>
+                </section>
+            </section>
+        </view>
+    </layout>
+    <script>
+        const byId = (id) => document.getElementById(id);
+        const cfg = globalThis.HUDDLE || {};
+        const stage = byId("stage"), mid = byId("mid"), panel = byId("panel"), pbody = byId("pbody"), chat = byId("chat");
+        const GAP = 12, callEl = byId("call");
+
+        /* ------------------------------------------------ State */
+
+        const people = [];
+        let mode = "grid", spot = null, panelTab = null, inCall = false, joinedAt = 0, sharing = false, seq = 0;
+        const hueOf = (i) => (i * 47 + 205) % 360;
+
+        function addPerson(you) {
+            if (people.length >= 12) return null;
+            const i = people.length;
+            const p = { id: ++seq, name: you ? NAMES[0] : NAMES[i % NAMES.length], hue: hueOf(i), cam: i != 4 && i != 9, muted: i == 3 || i == 6,
+                        level: 0, speaking: false, you: !!you, seed: Math.random(), el: null, screen: false };
+            people.push(p);
+            return p;
+        }
+
+        /* ------------------------------------------------ Layout */
+
+        function gridRects(n, W, H) {
+            let best = null;
+            for (let cols = 1; cols <= n; cols++) {
+                const rows = Math.ceil(n / cols);
+                let tw = (W - GAP * (cols - 1)) / cols, th = tw * 9 / 16;
+                if (th * rows + GAP * (rows - 1) > H) { th = (H - GAP * (rows - 1)) / rows; tw = th * 16 / 9; }
+                if (!best || tw * th > best.tw * best.th) best = { cols, rows, tw, th };
+            }
+            const out = [];
+            const { cols, rows, tw, th } = best;
+            const top = (H - (th * rows + GAP * (rows - 1))) / 2;
+            for (let i = 0; i < n; i++) {
+                const r = Math.floor(i / cols), c = i % cols, inRow = r == rows - 1 ? n - cols * (rows - 1) : cols;
+                const left = (W - (tw * inRow + GAP * (inRow - 1))) / 2;
+                out.push({ x: left + c * (tw + GAP), y: top + r * (th + GAP), w: tw, h: th });
+            }
+            return out;
+        }
+
+        function spotRects(n, W, H) {
+            if (n == 1) return [{ x: 0, y: 0, w: W, h: H }];
+            const strip = Math.min(232, W * 0.25), k = n - 1;
+            let th = strip * 9 / 16;
+            if (th * k + GAP * (k - 1) > H) th = (H - GAP * (k - 1)) / k;
+            const tw = th * 16 / 9;
+            const out = [{ x: 0, y: 0, w: W - tw - GAP, h: H }];
+            const top = Math.max(0, (H - (th * k + GAP * (k - 1))) / 2);
+            for (let i = 0; i < k; i++) out.push({ x: W - tw, y: top + i * (th + GAP), w: tw, h: th });
+            return out;
+        }
+
+        function ordered() {
+            if (mode != "spotlight") return people.slice();
+            const s = people.find((p) => p.id == spot) || people[0];
+            return [s].concat(people.filter((p) => p !== s));
+        }
+
+        /* ------------------------------------------------ Animation (native transforms only) */
+
+        const anims = [];
+        const easeOut = (t) => 1 - Math.pow(1 - t, 3);
+        function animate(ms, step, done) {
+            anims.push({ start: Date.now(), ms: ms * (cfg.slow || 1), step, done });
+        }
+        function tickAnims() {
+            const now = Date.now();
+            for (let i = anims.length - 1; i >= 0; i--) {
+                const a = anims[i], p = Math.min(1, (now - a.start) / a.ms);
+                a.step(easeOut(p));
+                if (p >= 1) { anims.splice(i, 1); a.done && a.done(); }
+            }
+        }
+
+        function setTransform(el, tx, ty, sx, sy, op) {
+            const s = el.style;
+            el.tr = { tx, ty, sx, sy, op };
+            s.translateX = tx; s.translateY = ty; s.scaleX = sx; s.scaleY = sy;
+            if (op !== undefined) s.opacity = op;
+        }
+
+        /* Moves a tile from where it was seen to its new place, with the transform alone */
+        function flip(el, from, to) {
+            const tr = el.tr || { tx: 0, ty: 0, sx: 1, sy: 1, op: 1 };
+            const fcx = from.x + from.w / 2 + tr.tx, fcy = from.y + from.h / 2 + tr.ty;
+            const fw = from.w * tr.sx, fh = from.h * tr.sy;
+            const dx = fcx - (to.x + to.w / 2), dy = fcy - (to.y + to.h / 2);
+            const sx = fw / to.w, sy = fh / to.h;
+            el.anim = (el.anim || 0) + 1;
+            const id = el.anim;
+            animate(420, (k) => {
+                if (el.anim != id) return;
+                setTransform(el, dx * (1 - k), dy * (1 - k), sx + (1 - sx) * k, sy + (1 - sy) * k, tr.op + (1 - tr.op) * k);
+            });
+        }
+
+        let laidOut = false;
+        function layout(animated) {
+            const d = stage.getDimensions();
+            const W = d.width, H = d.height;
+            if (!W || !H || isNaN(W) || isNaN(H)) return;
+            const list = ordered();
+            const rects = mode == "spotlight" ? spotRects(list.length, W, H) : gridRects(list.length, W, H);
+            list.forEach((p, i) => {
+                const r = rects[i];
+                let el = p.el, old = el && el.rect;
+                if (!el) {
+                    el = p.el = UI.create("huddle-tile");
+                    el.p = p;
+                    el.on("pick", () => pick(p));
+                    stage.add(el);
+                    old = null;
+                }
+                el.compact = mode == "spotlight" && i > 0;
+                el.rect = r;
+                const s = el.style;
+                s.left = Math.round(r.x); s.top = Math.round(r.y); s.width = Math.round(r.w); s.height = Math.round(r.h);
+                if (!old) {
+                    if (animated && laidOut) {
+                        setTransform(el, 0, 0, 0.6, 0.6, 0);
+                        el.anim = (el.anim || 0) + 1;
+                        const id = el.anim;
+                        animate(380, (k) => { if (el.anim == id) setTransform(el, 0, 0, 0.6 + 0.4 * k, 0.6 + 0.4 * k, k); });
+                    } else {
+                        setTransform(el, 0, 0, 1, 1, 1);
+                    }
+                } else if (animated && (Math.abs(old.x - r.x) + Math.abs(old.y - r.y) + Math.abs(old.w - r.w) + Math.abs(old.h - r.h)) > 0.5) {
+                    flip(el, old, r);
+                }
+            });
+            laidOut = true;
+        }
+
+        function pick(p) {
+            if (mode == "spotlight" && spot == p.id) mode = "grid";
+            else { mode = "spotlight"; spot = p.id; }
+            syncMode();
+        }
+
+        function syncMode() {
+            byId("bgrid").variant = mode == "grid" ? "secondary" : "ghost";
+            byId("bspot").variant = mode == "spotlight" ? "secondary" : "ghost";
+            layout(true);
+        }
+
+        function join() {
+            const joined = addPerson(true);
+            for (let i = 0; i < (cfg.n || 6) - 1; i++) addPerson(false);
+            people[0].name = you0.name || "You";
+            people[0].muted = !!cfg.muted || people[0].muted;
+            people[0].cam = true;
+            spot = people[1] ? people[1].id : people[0].id;
+            return joined;
+        }
+
+        /* ------------------------------------------------ Remote life : audio levels and reactions */
+
+        let speaker = null, nextSpeaker = 0;
+        function lifeTick() {
+            const now = Date.now();
+            if (now > nextSpeaker) {
+                const live = people.filter((p) => !p.muted && p !== speaker);
+                speaker = live.length ? live[Math.floor(Math.random() * live.length)] : null;
+                nextSpeaker = now + 2200 + Math.random() * 2400;
+            }
+            for (const p of people) {
+                if (p.muted) { p.level = 0; p.speaking = false; continue; }
+                const target = p === speaker ? 0.45 + Math.random() * 0.5 : Math.random() < 0.08 ? 0.15 : 0;
+                p.level = p.level * 0.5 + target * 0.5;
+                p.speaking = p === speaker && p.level > 0.2;
+            }
+        }
+
+        const REACTIONS = [
+            { shape: "ion-heart", tint: "#f43f5e" }, { shape: "ion-thumbsup", tint: "#facc15" },
+            { shape: "ion-android-star", tint: "#fbbf24" }, { shape: "ion-android-happy", tint: "#38bdf8" },
+            { shape: "ion-flash", tint: "#a78bfa" }
+        ];
+
+        function react(p, kind) {
+            if (!p.el || !p.el.rect) return;
+            const r = p.el.rect, def = REACTIONS[kind % REACTIONS.length];
+            const el = UI.create("huddle-react");
+            el.shape = def.shape;
+            el.tint = def.tint;
+            const x0 = r.x + r.w / 2 - 22 + (Math.random() - 0.5) * Math.min(80, r.w * 0.4), y0 = r.y + r.h - 70;
+            el.style.left = Math.round(x0);
+            el.style.top = Math.round(y0);
+            const rise = Math.min(170, r.h * 0.8) + Math.random() * 30, wob = (Math.random() - 0.5) * 50, ph = Math.random() * 6;
+            setTransform(el, 0, 0, 0.7, 0.7, 1);
+            stage.add(el);
+            animate(1700, (k) => {
+                const e = k;
+                setTransform(el, Math.sin(e * 6 + ph) * 12 + wob * e, -rise * e, 0.7 + 0.6 * Math.sin(Math.min(1, e * 2) * 1.57), 0.7 + 0.6 * Math.sin(Math.min(1, e * 2) * 1.57), e < 0.6 ? 1 : 1 - (e - 0.6) / 0.4);
+            }, () => el.removeFromParent());
+        }
+
+        /* ------------------------------------------------ Panels */
+
+        function setPanel(tab) {
+            panelTab = panelTab == tab ? null : tab;
+            if (panelTab) {
+                panel.getParent() || mid.add(panel);
+                byId("tchat").variant = panelTab == "chat" ? "secondary" : "ghost";
+                byId("tpeople").variant = panelTab == "people" ? "secondary" : "ghost";
+                for (const c of pbody.getChildren().slice()) c.removeFromParent();
+                if (panelTab == "chat") pbody.add(chat); else { pbody.add(peopleList); renderPeople(); }
+            } else {
+                panel.getParent() && panel.removeFromParent();
+            }
+            byId("cchat").variant = panelTab == "chat" ? "default" : "secondary";
+            byId("cpeople").variant = panelTab == "people" ? "default" : "secondary";
+            setTimeout(() => layout(true), 60);
+        }
+
+        const peopleList = box();
+        peopleList.style.flexDirection = "column";
+        peopleList.style.gap = 4;
+        peopleList.style.flexGrow = 1;
+
+        function renderPeople() {
+            for (const c of peopleList.getChildren().slice()) c.removeFromParent();
+            for (const p of people) {
+                const row = box();
+                row.style.flexDirection = "row";
+                row.style.alignItems = "center";
+                row.style.gap = 10;
+                row.style.height = 44;
+                const av = UI.create("avatar", { name: p.name, size: 30 });
+                const name = UI.create("text", { variant: "body" }, p.you ? p.name + " (you)" : p.name);
+                name.style.width = 150;
+                const sp = box(); sp.style.flexGrow = 1; sp.style.height = 4;
+                const mic = UI.create("button", { variant: "ghost", size: "icon", icon: p.muted ? "ion-android-microphone-off" : "ion-android-microphone" });
+                mic.on("press", () => { p.muted = !p.muted; renderPeople(); if (p.you) syncControls(); });
+                row.add(av); row.add(name); row.add(sp); row.add(mic);
+                peopleList.add(row);
+            }
+        }
+
+        function syncControls() {
+            const you = people[0];
+            byId("cmic").icon = you.muted ? "ion-android-microphone-off" : "ion-android-microphone";
+            byId("cmic").variant = you.muted ? "destructive" : "secondary";
+            byId("ccam").icon = you.cam ? "ion-ios-videocam" : "ion-ios-videocam-outline";
+            byId("ccam").variant = you.cam ? "secondary" : "destructive";
+            byId("cshare").variant = sharing ? "default" : "secondary";
+        }
+
+        function removeLast() {
+            if (people.length <= 1) return;
+            const p = people.pop();
+            if (spot == p.id) spot = people[0].id;
+            const el = p.el;
+            el.anim = (el.anim || 0) + 1;
+            const id = el.anim, tr = el.tr || { sx: 1, sy: 1, tx: 0, ty: 0 };
+            animate(260, (k) => { if (el.anim == id) setTransform(el, tr.tx, tr.ty, tr.sx * (1 - 0.4 * k), tr.sy * (1 - 0.4 * k), 1 - k); }, () => el.removeFromParent());
+            layout(true);
+            panelTab == "people" && renderPeople();
+        }
+
+        /* ------------------------------------------------ Frame loop */
+
+        let frame = 0;
+        function loop() {
+            frame++;
+            tickAnims();
+            if (inCall && frame % 2 == 0) for (const p of people) p.el && p.el.requestPaint();
+            if (!inCall && preview && frame % 2 == 0) preview.requestPaint();
+            requestAnimationFrame(loop);
+        }
+
+        /* ------------------------------------------------ Join screen */
+
+        let preview = null, you0 = { name: "You", hue: hueOf(0), cam: true, muted: false, level: 0, speaking: false, you: true, seed: 0.3, screen: false };
+
+        function startCall() {
+            byId("join").removeFromParent();
+            byId("app").add(callEl);
+            inCall = true;
+            joinedAt = Date.now();
+            if (cfg.mode) mode = cfg.mode;
+            const you = join();
+            you.muted = you0.muted; you.cam = you0.cam; you.hue = you0.hue;
+            if (cfg.panel) setTimeout(() => setPanel(cfg.panel), 100);
+            setTimeout(() => { layout(false); syncMode(); syncControls(); }, 80);
+            setInterval(lifeTick, 160);
+            setInterval(() => { const s = Math.floor((Date.now() - joinedAt) / 1000); byId("timer").content = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); }, 1000);
+            setInterval(() => { const o = people.filter((p) => !p.you); o.length && react(o[Math.floor(Math.random() * o.length)], Math.floor(Math.random() * 5)); }, 3500);
+        }
+
+        window.on("ready", () => {
+            preview = UI.create("huddle-tile");
+            preview.p = you0;
+            preview.style.left = 0; preview.style.top = 0; preview.style.width = 520; preview.style.height = 293;
+            byId("pbox").add(preview);
+            byId("jmic").on("press", () => { you0.muted = !you0.muted; byId("jmic").icon = you0.muted ? "ion-android-microphone-off" : "ion-android-microphone"; byId("jmic").variant = you0.muted ? "destructive" : "secondary"; });
+            byId("jcam").on("press", () => { you0.cam = !you0.cam; byId("jcam").icon = you0.cam ? "ion-ios-videocam" : "ion-ios-videocam-outline"; byId("jcam").variant = you0.cam ? "secondary" : "destructive"; });
+            byId("jcamsel").on("select", (e) => { you0.hue = hueOf(0) + e.index * 70; });
+            byId("jname").on("input", (e) => { you0.name = e.value || "You"; });
+            byId("joinbtn").on("press", startCall);
+            byId("joinbtn").style.width = 320;
+
+            byId("bgrid").on("press", () => { mode = "grid"; syncMode(); });
+            byId("bspot").on("press", () => { mode = "spotlight"; spot = (people.find((p) => p.speaking) || people[1] || people[0]).id; syncMode(); });
+            byId("badd").on("press", () => { if (addPerson(false)) { layout(true); panelTab == "people" && renderPeople(); } });
+            byId("bdel").on("press", removeLast);
+            byId("cmic").on("press", () => { people[0].muted = !people[0].muted; syncControls(); });
+            byId("ccam").on("press", () => { people[0].cam = !people[0].cam; syncControls(); });
+            byId("cshare").on("press", () => {
+                sharing = !sharing;
+                people[0].screen = sharing;
+                if (sharing) { mode = "spotlight"; spot = people[0].id; } else mode = "grid";
+                syncControls(); syncMode();
+            });
+            byId("cchat").on("press", () => setPanel("chat"));
+            byId("cpeople").on("press", () => setPanel("people"));
+            byId("tchat").on("press", () => { panelTab = null; setPanel("chat"); });
+            byId("tpeople").on("press", () => { panelTab = null; setPanel("people"); });
+            byId("creact").on("press", () => {
+                const row = box();
+                row.style.flexDirection = "row";
+                row.style.gap = 4;
+                REACTIONS.forEach((def, i) => {
+                    const b = UI.create("button", { variant: "ghost", size: "icon", icon: def.shape });
+                    b.on("press", () => react(people[0], i));
+                    row.add(b);
+                });
+                UI.popover(byId("creact"), row, { side: "top", align: "center", padding: 6 });
+            });
+            byId("cleave").on("press", () => window.quit());
+            chat.on("send", (e) => {
+                chat.addMessage({ author: "You", text: e.text });
+                setTimeout(() => chat.addMessage({ author: "Maya", text: "Sounds good to me." }), 1400);
+            });
+            chat.addMessage({ author: "Leo", text: "Morning everyone" });
+            chat.addMessage({ author: "Maya", text: "Slides are in the shared folder." });
+            window.on("resize", () => inCall && layout(false));
+            requestAnimationFrame(loop);
+            panel.removeFromParent();
+            callEl.removeFromParent();
+            if (cfg.skipJoin) startCall();
+        });
+    </script>
+</application>

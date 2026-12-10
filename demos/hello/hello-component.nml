@@ -1,0 +1,19 @@
+<!-- hello-component.nml: a single-file component (hello-card.nc) used twice, with a prop and a slot each time. -->
+<application>
+    <meta><title>Hello component</title><viewport>320x240</viewport></meta>
+    <nss>
+        page: { flexDirection: "column", justifyContent: "center", alignItems: "center", gap: 14, backgroundColor: "#0f172a" },
+        text: { width: 236, height: 20, lineHeight: 20, fontSize: 13, color: "#cbd5e1" }
+    </nss>
+
+    <!-- The file of the component, relative to this .nml -->
+    <component src="hello-card.nc"></component>
+
+    <layout>
+        <view class="page">
+            <!-- title is the prop; the span between the tags goes to the default slot -->
+            <hello-card title="First card"><span class="text">Its slot holds this text</span></hello-card>
+            <hello-card title="Second card"><span class="text">The same component, another slot</span></hello-card>
+        </view>
+    </layout>
+</application>

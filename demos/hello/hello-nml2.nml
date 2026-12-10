@@ -1,0 +1,22 @@
+<!-- hello-nml2.nml: a counter with the NML 2 templates: the template shows the state, <script setup> holds it. -->
+<application>
+    <meta><title>Hello NML 2</title><viewport>320x160</viewport></meta>
+    <nss>
+        page: { flexDirection: "column", justifyContent: "center", alignItems: "center", gap: 12, backgroundColor: "#ffffff" },
+        note: { width: 240, height: 20, lineHeight: 20, textAlign: "center", fontSize: 14, color: "#7c3aed" }
+    </nss>
+    <layout>
+        <!-- The state of the template: the names here are the ones the template reads -->
+        <script setup>
+            const count = ref(0);
+        </script>
+
+        <view class="page">
+            <!-- {{ count }} is replaced by the value of the ref; @press runs the expression on each click -->
+            <ui-button @press="count++">Clicked {{ count }}</ui-button>
+
+            <!-- n-if: this line is only in the tree once the count is 3 or more -->
+            <span n-if="count >= 3" class="note">Three clicks, nice</span>
+        </view>
+    </layout>
+</application>
