@@ -164,8 +164,8 @@
                 const item = UI.create("accordion-item", { label: grp.group, open: true, contentHeight: grp.items.length * 32 + 8 });
                 for (const [key, label, min, max] of grp.items) {
                     const row = UI.create("stack", { direction: "row", gap: 8, align: "center" });
-                    /* A stack built after the layout doesn't measure its children: its height is given */
-                    row.style.height = 32;
+                    /* 22 of slider and 5 above and below: a row is 32 high */
+                    row.style.paddingTop = row.style.paddingBottom = 5;
                     const t = UI.create("text", { variant: "small" }, label);
                     t.style.width = 78;
                     const s = UI.create("slider", { min, max, step: 0.01, value: 0, trackWidth: 134 });

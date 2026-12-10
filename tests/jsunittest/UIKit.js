@@ -2142,9 +2142,17 @@ Tests.registerAsync("UIKit data-table : hover event and highlight()", function(n
         var events = [];
         table.on("hover", function(e) { events.push(e.row ? e.row.name : null); });
         MouseSteps([
-            function() { window.simulateMouse("move", b.left + 60, b.top + 60); },
-            function() { window.simulateMouse("move", b.left + 64, b.top + 62); },
-            function() { window.simulateMouse("move", b.left + 64, b.top + 5000); }
+            /* below the header (40) and the filter row (36): the second row of the body */
+            function() { window.simulateMouse("move", b.left + 20, b.top + 20); },
+            function() { window.simulateMouse("move", b.left + 60, b.top + 130); },
+            function() { window.simulateMouse("move", b.left + 64, b.top + 132); },
+            function() { window.simulateMouse("move", b.left + 66, b.top + 130); },
+            function() {},
+            function() {},
+            function() { window.simulateMouse("move", b.left + 64, b.top + 5000); },
+            function() { window.simulateMouse("move", b.left + 64, b.top + 5002); },
+            function() {},
+            function() {}
         ], function() {
             try {
                 Assert(events.length >= 1 && events[0] !== null, "hovering a row gives it : " + JSON.stringify(events));
@@ -2380,6 +2388,36 @@ Tests.registerAsync("UIKit wrapping stack is as high as its lines, also in a scr
         }, 400);
     });
 }, 4000);
+
+Tests.registerAsync("UIKit stack created by a script after the layout is as high as its children", function(next) {
+    overlayRoot(function(container) {
+        var stack = UI.create("stack", { gap: 8, padding: 10 });
+        var wrapped = UI.create("stack", { direction: "row", wrap: true, gap: 8, padding: 10 });
+        for (var i = 0; i < 3; i++) {
+            var a = Elements.Create("section", {}); a.style.height = 30; a.style.flexShrink = 0; stack.add(a);
+        }
+        for (var j = 0; j < 10; j++) {
+            var b = Elements.Create("section", {}); b.style.width = 100; b.style.height = 30; b.style.flexShrink = 0; wrapped.add(b);
+        }
+        container.add(stack);
+        container.add(wrapped);
+        var finish = function(e) { container.removeFromParent(); e && Assert(false, String(e)); next(); };
+        setTimeout(function() {
+            try {
+                Assert.equal(stack.getDimensions().height, 126, "3 rows of 30, 2 gaps of 8 and a padding of 10");
+                var row = stack.getDimensions().height;
+                Assert(wrapped.getDimensions().height > 50, "a wrapping one has its lines : " + wrapped.getDimensions().height);
+                wrapped.wrap = false;
+                setTimeout(function() {
+                    try {
+                        Assert.equal(wrapped.getDimensions().height, 50, "unwrapped : one row, 30 and a padding of 10");
+                        finish();
+                    } catch (e) { finish(e); }
+                }, 300);
+            } catch (e) { finish(e); }
+        }, 300);
+    });
+}, 3000);
 
 Tests.registerAsync("UIKit toggle group single : selected, n-model and required", function(next) {
     overlayRoot(function(container) {

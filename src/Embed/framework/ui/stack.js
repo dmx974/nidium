@@ -26,8 +26,8 @@
         constructor(attributes) {
             super(attributes);
             this.style.flexShrink = 0;
-            this.apply();
             this._fit = null;
+            this.apply();
             this.on("change", (e) => {
                 if (e.property == "contentHeight" && (!e.target || e.target === this)) this.fitLines();
             });
@@ -55,7 +55,7 @@
             s.paddingLeft = s.paddingRight = s.paddingTop = s.paddingBottom = this.padding;
             if (this._fit !== null && !(this.wrap && this.direction == "row")) {
                 this._fit = null;
-                s.height = "auto";
+                s.height = undefined;
             }
             s.rowGap = this.gap;
             s.columnGap = this.gap;
