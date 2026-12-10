@@ -5,8 +5,9 @@
     </meta>
     <nss>
         page: { flexDirection: "column", backgroundColor: "#09090b", paddingLeft: 32, paddingTop: 24, gap: 16 },
-        row: { flexDirection: "row", gap: 16, alignItems: "flex-start" },
+        row: { flexDirection: "row", gap: 12, alignItems: "flex-start" },
         col: { flexDirection: "column", gap: 14, width: 260 },
+        calcol: { flexDirection: "column", gap: 14, width: 280 },
         pair: { flexDirection: "row", gap: 12 },
         num: { width: 124 },
         title: { color: "#fafafa", fontSize: 22, height: 30, lineHeight: 30 },
@@ -58,7 +59,7 @@
                         <ui-date-picker id="due" value="2026-12-24" min="2026-12-05"></ui-date-picker>
                     </ui-field>
                 </section>
-                <section class="col">
+                <section class="calcol">
                     <ui-calendar id="cal" value="2026-12-10" max="2027-03-31"></ui-calendar>
                 </section>
             </section>

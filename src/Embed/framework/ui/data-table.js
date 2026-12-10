@@ -46,6 +46,7 @@
             separator, header }), setFilter(key, text), setSort([{ key, dir }]),
             select(rows), selectAll(), clearSelection(), scrollToRow(i),
             refresh() (after changing rows in place)
+    Hover : the event hover { row } (null when the mouse leaves) and highlight(row) to show a row as hovered.
     Events : sort { sort }, filter { filters, count }, select { rows },
              activate { row, column }, cell { row, column }, resize { key, width },
              reorder { keys }
@@ -170,6 +171,7 @@
                 if (row !== this._hover) {
                     this._hover = row;
                     this.requestPaint();
+                    this.emit("hover", { row: row >= 0 ? this._rows[this._view[row]] : null });
                 }
                 const cursor = hit.area == "header" && hit.edge ? "ew-resize" : "default";
                 if (this.style.cursor !== cursor) this.style.cursor = cursor;
@@ -178,8 +180,18 @@
                 if (this._hover >= 0) {
                     this._hover = -1;
                     this.requestPaint();
+                    this.emit("hover", { row: null });
                 }
             });
+        }
+
+        /* Highlights a row (an object of rows) as the mouse would, without an event; null clears it */
+        highlight(row) {
+            const i = row ? this._view.findIndex((k) => this._rows[k] === row) : -1;
+            if (i !== this._hover) {
+                this._hover = i;
+                this.requestPaint();
+            }
         }
 
         measure() {

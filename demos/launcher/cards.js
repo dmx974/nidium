@@ -54,7 +54,7 @@ class LaunchCard extends UI.Component {
         UI.setFont(ctx, { fontSize: 16, fontFamily: t.fontFamily, fontStyle: "bold" });
         ctx.fillStyle = t.foreground;
         let title = it.title;
-        while (title.length > 1 && ctx.measureText(title).width > w - 32) title = title.slice(0, -1);
+        if (ctx.measureText(title).width > w - 32) { while (title.length > 1 && ctx.measureText(title + "...").width > w - 32) title = title.slice(0, -1); title += "..."; }
         ctx.fillText(title, 16, 48);
 
         UI.setFont(ctx, { fontSize: 12, fontFamily: t.fontFamily });

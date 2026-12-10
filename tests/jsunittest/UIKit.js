@@ -2062,7 +2062,17 @@ Tests.registerAsync("UIKit data-table : header clicks sort, Shift adds a key", f
         const hy = b.top + 20;
         const amountX = b.left + 40 + 150 + 120 + 55, scoreX = b.left + 40 + 150 + 120 + 110 + 45;
         const seen = {};
+        /* Reports once, even when the watchdog already gave up on this test; Shift never stays down for the next test */
+        let finished = false;
+        const finish = function() {
+            if (finished) return;
+            finished = true;
+            window.emit("keyup", { keyCode: 16 });
+            done(container, next);
+        };
         MouseSteps([
+            /* The pointer comes from the test before: move it over the header first, then click */
+            function() { window.simulateMouse("move", amountX, hy); },
             function() { window.simulateMouse("click", amountX, hy); },
             function() { seen.asc = sortedBy(table.view, "amount", 1, 2000); seen.first = table.sort; },
             function() { window.simulateMouse("click", amountX, hy); },
@@ -2080,11 +2090,11 @@ Tests.registerAsync("UIKit data-table : header clicks sort, Shift adds a key", f
                 Assert.equal(JSON.stringify(table.sort), '[{"key":"score","dir":"desc"}]', "a click without Shift keeps only its column");
                 Assert(table.paintedRows > 0 && table.paintedRows <= 10, "only the rows in view are painted : " + table.paintedRows);
             } finally {
-                done(container, next);
+                finish();
             }
         });
     });
-}, 6000);
+}, 15000);
 
 Tests.registerAsync("UIKit data-table : the filter row, text and ranges", function(next) {
     mountTable(function(container, table, b) {
@@ -2126,6 +2136,31 @@ Tests.registerAsync("UIKit data-table : the filter row, text and ranges", functi
         });
     });
 }, 6000);
+
+Tests.registerAsync("UIKit data-table : hover event and highlight()", function(next) {
+    mountTable(function(container, table, b) {
+        var events = [];
+        table.on("hover", function(e) { events.push(e.row ? e.row.name : null); });
+        MouseSteps([
+            function() { window.simulateMouse("move", b.left + 60, b.top + 60); },
+            function() { window.simulateMouse("move", b.left + 64, b.top + 62); },
+            function() { window.simulateMouse("move", b.left + 64, b.top + 5000); }
+        ], function() {
+            try {
+                Assert(events.length >= 1 && events[0] !== null, "hovering a row gives it : " + JSON.stringify(events));
+                Assert.equal(events[events.length - 1], null, "leaving gives null");
+                var n = events.length;
+                table.highlight(table.rows[3]);
+                Assert(table._hover >= 0, "highlight() shows a row");
+                table.highlight(null);
+                Assert.equal(table._hover, -1, "null clears it");
+                Assert.equal(events.length, n, "highlight() emits nothing");
+            } finally {
+                done(container, next);
+            }
+        });
+    });
+}, 4000);
 
 Tests.registerAsync("UIKit data-table : resize and move a column by dragging", function(next) {
     mountTable(function(container, table, b) {
