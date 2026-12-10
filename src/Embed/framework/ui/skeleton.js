@@ -7,7 +7,7 @@
 /*
     <ui-skeleton width="200" height="16" radius="6">   (shimmering placeholder)
 */
-{
+(function() {
     class Skeleton extends UI.Component {
         static get props() {
             return {
@@ -63,4 +63,4 @@
         }
     }
     UI.define("skeleton", Skeleton);
-}
+})();

@@ -4,7 +4,7 @@
  * that can be found in the LICENSE file.
  */
 
-{
+(function() {
     const Elements = require("Elements");
     const drawer = require("../core/drawer.js");
     const { ElementStyle } = require("ElementsStyles");
@@ -170,4 +170,4 @@
     }
 
     ElementStyle.Inherit(Elements.radio);
-}
+})();

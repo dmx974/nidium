@@ -18,7 +18,7 @@
     Events : input { value } (a number, NaN while what is typed isn't one),
              commit { value } (a number)
 */
-{
+(function() {
     const STEPPER = 26;
 
     class NumberInput extends UI.Input {
@@ -229,4 +229,4 @@
     }
 
     UI.define("number-input", NumberInput);
-}
+})();

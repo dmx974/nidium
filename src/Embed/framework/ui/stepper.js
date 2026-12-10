@@ -22,7 +22,7 @@
     Events : input { index } (a step clicked or chosen with the keyboard)
     Methods : next(), prev(), reset(), complete()
 */
-{
+(function() {
     const DOT = 28;
 
     class Stepper extends UI.Component {
@@ -289,4 +289,4 @@
     }
 
     UI.define("stepper", Stepper);
-}
+})();

@@ -8,7 +8,7 @@
     The header is painted by the component, the content is its children; the height animates.
     Events: open, close. Methods: toggle(), setOpen(bool). Used by <ui-accordion-item> too.
 */
-{
+(function() {
     const HEADER = 44;
     class Collapsible extends UI.Component {
         static get props() {
@@ -96,4 +96,4 @@
         }
     }
     UI.define("collapsible", Collapsible);
-}
+})();

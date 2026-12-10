@@ -20,7 +20,7 @@
     / Page Down, Enter, Escape, Backspace (Ctrl+Backspace : the last word).
     The highlight slides from a row to the other.
 */
-{
+(function() {
     const O = UI.Overlays;
     const WIDTH = 580;
     const INPUT = 54;
@@ -425,4 +425,4 @@
         window.on("keydown", onKey);
         return () => window.removeEventListener && window.removeEventListener("keydown", onKey);
     };
-}
+})();

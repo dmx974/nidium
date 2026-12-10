@@ -37,7 +37,7 @@
     Events : input { lines } after each change (nidium already fires "change"
     on layout changes), cursor { line, column } when the caret moves.
 */
-{
+(function() {
     const FONT = 13, LH = 20, PADX = 14, PADY = 8, TAB = 4, BLINK = 530;
     const PAIRS = { "(": ")", "[": "]", "{": "}", "\"": "\"", "'": "'", "`": "`" };
     const CLOSERS = { ")": "(", "]": "[", "}": "{" };
@@ -1249,4 +1249,4 @@
         if (e.keyCode == 16) s_Keys.shift = false;
         if (e.keyCode == 17) s_Keys.ctrl = false;
     });
-}
+})();

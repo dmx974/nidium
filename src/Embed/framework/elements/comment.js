@@ -4,7 +4,7 @@
  * that can be found in the LICENSE file.
  */
 
-{
+(function() {
     const Elements = require("Elements");
 
     Elements.comment = class extends Elements.Node {
@@ -26,4 +26,4 @@
             this._comment = comment;
         }
     }
-}
+})();

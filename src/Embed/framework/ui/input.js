@@ -23,7 +23,7 @@
     UI.TextField is the editing shared with <ui-textarea> and <ui-combobox>:
     a subclass gives its geometry (caretPos(), hitTest(), lineRange()...).
 */
-{
+(function() {
     const SIZES = {
         sm: { height: 32, padding: 10, fontSize: 13, iconSize: 14 },
         md: { height: 38, padding: 12, fontSize: 14, iconSize: 16 },
@@ -673,4 +673,4 @@
     }
 
     UI.define("input", Input);
-}
+})();

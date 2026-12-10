@@ -20,7 +20,7 @@
     the maximum, the digits set it.
     Events : input { value }
 */
-{
+(function() {
     const GAP = 4;
 
     /* A star of radius |r| centered on |cx|, |cy| */
@@ -158,4 +158,4 @@
     }
 
     UI.define("rating", Rating);
-}
+})();

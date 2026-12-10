@@ -4,7 +4,7 @@
  * that can be found in the LICENSE file.
  */
 
-{
+(function() {
     const Elements          = require("Elements");
     const Component         = require("Component");
     const s_ComponentShadow = require("../../Symbols.js").ComponentShadowRoot;
@@ -172,4 +172,4 @@
             Elements[this.tagName] = componentClass;
         }
     }
-}
+})();

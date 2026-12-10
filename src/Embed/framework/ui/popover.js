@@ -30,7 +30,7 @@
     </ui-popover>
     Methods : open(), close(), toggle(). Events : open, close.
 */
-{
+(function() {
     const Elements = require("Elements");
     const O = UI.Overlays = {};
 
@@ -492,4 +492,4 @@
     }
 
     UI.define("popover", Popover);
-}
+})();

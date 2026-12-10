@@ -7,7 +7,7 @@
     <ui-stack direction="row" gap="12" align="center" justify="space-between" wrap="true" padding="16">
     A flex container (Yoga). direction : row, column (default). align : start, center, end, stretch.
 */
-{
+(function() {
     const ALIGN = { start: "flex-start", end: "flex-end" };
     class Stack extends UI.Component {
         static get props() {
@@ -41,4 +41,4 @@
         }
     }
     UI.define("stack", Stack);
-}
+})();

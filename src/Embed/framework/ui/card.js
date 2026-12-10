@@ -11,7 +11,7 @@
     </ui-card>
     hover : the card lifts when the mouse is over it
 */
-{
+(function() {
     class Card extends UI.Component {
         static get props() {
             return { hover: { type: Boolean, default: false } };
@@ -103,4 +103,4 @@
         }
     }
     UI.define("card-footer", CardFooter);
-}
+})();

@@ -8,7 +8,7 @@
     Without a (loaded) image: the initials of the name on a color taken from the name.
     status : online, away, busy, offline (a dot on the corner)
 */
-{
+(function() {
     function hash(s) {
         let h = 0;
         for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
@@ -90,4 +90,4 @@
         }
     }
     UI.define("avatar", Avatar);
-}
+})();

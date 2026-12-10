@@ -16,7 +16,7 @@
     visual line, Page up/down, the wheel scrolls (smoothly) and the view
     follows the caret.
 */
-{
+(function() {
     const PAD_X = 12, PAD_Y = 8;
 
     class Textarea extends UI.TextField {
@@ -287,4 +287,4 @@
     }
 
     UI.define("textarea", Textarea);
-}
+})();

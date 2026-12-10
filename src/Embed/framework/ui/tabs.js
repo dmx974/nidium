@@ -19,7 +19,7 @@
     The headers are painted by <ui-tabs> itself (the <ui-tab> children only
     describe them), only the panel of the selected tab is displayed.
 */
-{
+(function() {
     const HEADER = 40;
 
     class Tab extends UI.Component {
@@ -220,4 +220,4 @@
     UI.define("tab", Tab);
     UI.define("tab-panel", TabPanel);
     UI.define("tabs", Tabs);
-}
+})();

@@ -7,7 +7,7 @@
 /*
     <ui-spinner size="24">
 */
-{
+(function() {
     class Spinner extends UI.Component {
         static get props() {
             return { size: { type: Number, default: 24, layout: true } };
@@ -43,4 +43,4 @@
         }
     }
     UI.define("spinner", Spinner);
-}
+})();

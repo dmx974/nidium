@@ -8,7 +8,7 @@
     <ui-toggle active="true" icon="ion-star">Bold</ui-toggle>
     Events : input { active }  (not "pressed": the base class uses that name for the pointer state)
 */
-{
+(function() {
     class Toggle extends UI.Component {
         static get props() {
             return {
@@ -76,4 +76,4 @@
         }
     }
     UI.define("toggle", Toggle);
-}
+})();

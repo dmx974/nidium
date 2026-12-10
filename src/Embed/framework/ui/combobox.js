@@ -13,7 +13,7 @@
     options : strings or { value, label }, also <option> children.
     Events  : input { value } (typed), select { value, label }
 */
-{
+(function() {
     class Combobox extends UI.Input {
         static get props() {
             return {
@@ -144,4 +144,4 @@
     }
 
     UI.define("combobox", Combobox);
-}
+})();

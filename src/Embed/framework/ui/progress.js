@@ -8,7 +8,7 @@
     <ui-progress value="40" max="100" width="240">
     <ui-progress indeterminate="true">
 */
-{
+(function() {
     class Progress extends UI.Component {
         static get props() {
             return {
@@ -52,4 +52,4 @@
         }
     }
     UI.define("progress", Progress);
-}
+})();

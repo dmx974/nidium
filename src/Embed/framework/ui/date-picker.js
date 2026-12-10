@@ -13,7 +13,7 @@
     value  : "YYYY-MM-DD"
     Events : select { value, date }, open, close
 */
-{
+(function() {
     const SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
     class DatePicker extends UI.Component {
@@ -178,4 +178,4 @@
     }
 
     UI.define("date-picker", DatePicker);
-}
+})();

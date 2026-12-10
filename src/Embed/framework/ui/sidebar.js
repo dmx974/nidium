@@ -15,7 +15,7 @@
     width / collapsedWidth : 240 / 56
     Events    : select { item, label } when an item is pressed (it becomes the active one)
 */
-{
+(function() {
     const find = (el) => {
         for (let n = el.getParent(); n; n = n.getParent()) {
             if (n instanceof Sidebar) {
@@ -216,4 +216,4 @@
     UI.define("sidebar-item", SidebarItem);
     UI.define("sidebar-group", SidebarGroup);
     UI.define("sidebar", Sidebar);
-}
+})();

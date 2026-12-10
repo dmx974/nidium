@@ -17,7 +17,7 @@
     toast pauses all the timers (time to read), and a click on its close
     button (shown on hover) or its action dismisses it. 5 at most.
 */
-{
+(function() {
     const O = UI.Overlays;
     const WIDTH = 360;
     const MARGIN = 18;
@@ -331,4 +331,4 @@
             dismiss(t);
         }
     };
-}
+})();

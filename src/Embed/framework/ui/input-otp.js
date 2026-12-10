@@ -20,7 +20,7 @@
     first empty one at most).
     Events : input { value }, complete { value } once every box is filled
 */
-{
+(function() {
     const BOX_W = 44, BOX_H = 52, GAP = 8, SEP = 24, BLINK = 530;
     const FILTERS = {
         digits: /[0-9]/,
@@ -221,4 +221,4 @@
     }
 
     UI.define("input-otp", InputOTP);
-}
+})();

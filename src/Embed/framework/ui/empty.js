@@ -8,7 +8,7 @@
         <ui-button>Clear filters</ui-button>      (anything: the slot, under the text)
     </ui-empty>
 */
-{
+(function() {
     class Empty extends UI.Component {
         static get props() {
             return {
@@ -54,4 +54,4 @@
         }
     }
     UI.define("empty", Empty);
-}
+})();

@@ -4,7 +4,7 @@
  * that can be found in the LICENSE file.
  */
 
-{
+(function() {
     const VM            = require("VM");
     const Elements      = require("Elements");
     const s_ShadowRoot  = require("../../Symbols.js").ElementShadowRoot;
@@ -45,4 +45,4 @@
             this.nss = new NSS(this[s_ShadowRoot], nss, this.filename);
         }
     }
-}
+})();

@@ -6,7 +6,7 @@
 /*
     <ui-separator></ui-separator>, <ui-separator orientation="vertical">, <ui-separator label="or">
 */
-{
+(function() {
     class Separator extends UI.Component {
         static get props() {
             return {
@@ -52,4 +52,4 @@
         }
     }
     UI.define("separator", Separator);
-}
+})();

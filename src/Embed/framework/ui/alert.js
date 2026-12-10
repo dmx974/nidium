@@ -8,7 +8,7 @@
     variant : default, info, success, warning, destructive
     icon    : another shape than the one of the variant
 */
-{
+(function() {
     const ICONS = {
         default: "ion-information-circled", info: "ion-information-circled", success: "ion-checkmark-circled",
         warning: "ion-alert-circled", destructive: "ion-close-circled"
@@ -73,4 +73,4 @@
         }
     }
     UI.define("alert", Alert);
-}
+})();

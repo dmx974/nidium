@@ -24,8 +24,10 @@
     parent), Enter or Space opens/closes it and emits "activate", "*" opens its
     siblings.
     Node fields : label, children (array, or true when lazy), open, icon (a
-    character), detail (muted text on the right), disabled.
-    Events : select { node, path }, toggle { node, open }, activate { node }
+    character), iconColor, color (of the label), detail (muted text on the
+    right), detailColor, disabled.
+    Events : select { node, path }, toggle { node, open }, activate { node },
+    hover { node } (null when the pointer leaves the rows)
     Methods : expand(node), collapse(node), toggle(node), expandAll(),
     collapseAll(), select(node), reveal(node), refresh() (after changing items)
 */
@@ -65,12 +67,14 @@
                 if (i !== this._hover) {
                     this._hover = i;
                     this.requestPaint();
+                    this.emit("hover", { node: i >= 0 ? this._rows[i].node : null });
                 }
             });
             this.on("mouseleave", () => {
                 if (this._hover >= 0) {
                     this._hover = -1;
                     this.requestPaint();
+                    this.emit("hover", { node: null });
                 }
             });
         }
@@ -489,7 +493,7 @@
                     ctx.fillText(node.icon, x, cy + 1);
                     x += 20;
                 }
-                ctx.fillStyle = node.disabled ? t.mutedForeground : node.error ? t.destructive : t.foreground;
+                ctx.fillStyle = node.disabled ? t.mutedForeground : node.error ? t.destructive : node.color || t.foreground;
                 ctx.globalAlpha = node.disabled ? 0.6 : 1;
                 let label = String(node.label === undefined ? "" : node.label);
                 if (node.error) label += "  (" + node.error + ")";
@@ -497,7 +501,7 @@
                 const dw = detail ? ctx.measureText(detail).width + 12 : 0;
                 ctx.fillText(this.fit(ctx, label, right - x - dw - 8), x, cy + 1);
                 if (detail) {
-                    ctx.fillStyle = t.mutedForeground;
+                    ctx.fillStyle = node.detailColor || t.mutedForeground;
                     ctx.fillText(detail, right - dw, cy + 1);
                 }
                 ctx.globalAlpha = 1;

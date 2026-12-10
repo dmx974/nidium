@@ -4,7 +4,7 @@
  * that can be found in the LICENSE file.
  */
 
-{
+(function() {
     const Elements = require("Elements");
 
     const s_NodeText = Symbol("NodeText");
@@ -179,4 +179,4 @@
     }
 
     ElementStyle.Inherit(Elements.textnode);
-}
+})();

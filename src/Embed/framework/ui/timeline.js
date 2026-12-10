@@ -21,7 +21,7 @@
     From JS : timeline.setItems([{ title, time, text, variant, icon, pending }])
     Events : select { index } on a click on an item
 */
-{
+(function() {
     const Elements = require("Elements");
     const RAIL = 28, DOT = 10, ICON = 24;
 
@@ -201,4 +201,4 @@
 
     UI.define("timeline-item", TimelineItem);
     UI.define("timeline", Timeline);
-}
+})();

@@ -6,7 +6,7 @@
 /*
     <ui-grid columns="3" gap="12"> children are placed in equal columns, rows wrap.
 */
-{
+(function() {
     class Grid extends UI.Component {
         static get props() {
             return {
@@ -53,4 +53,4 @@
         }
     }
     UI.define("grid", Grid);
-}
+})();

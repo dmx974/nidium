@@ -26,7 +26,7 @@
     UI.Overlays.Surface : the card (title, description, close button), also
     used by the sheets.
 */
-{
+(function() {
     const Elements = require("Elements");
     const O = UI.Overlays;
 
@@ -327,4 +327,4 @@
     }
 
     UI.define("dialog", Dialog);
-}
+})();

@@ -24,7 +24,7 @@
     button) doesn't drag it, and the drag starts after 4 pixels (a click
     stays a click).
 */
-{
+(function() {
     const Elements = require("Elements");
     const native = Canvas.prototype;
     const groups = new Map();
@@ -406,4 +406,4 @@
     }
 
     UI.define("sortable", Sortable);
-}
+})();

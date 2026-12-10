@@ -13,7 +13,7 @@
     once the layout knows the width, and again when it changes.
     A child with width and height "100%" fills it.
 */
-{
+(function() {
     class AspectRatio extends UI.Component {
         static get props() {
             return {
@@ -54,4 +54,4 @@
     }
 
     UI.define("aspect-ratio", AspectRatio);
-}
+})();

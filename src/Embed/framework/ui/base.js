@@ -21,7 +21,7 @@
     A component is an element : it's laid out by Yoga (style.width...), it can
     have children (slots), and NSS classes apply to it.
 */
-{
+(function() {
     const Elements = require("Elements");
     const { ElementStyle, StyleContainer } = require("ElementsStyles");
     const R = require("Reactive");
@@ -984,4 +984,4 @@
     };
 
     /* }}} */
-}
+})();

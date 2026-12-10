@@ -14,7 +14,7 @@
 
     The reference component of the kit : see framework/ui/base.js.
 */
-{
+(function() {
     const SIZES = {
         sm:   { height: 32, padding: 12, fontSize: 13, iconSize: 14 },
         md:   { height: 38, padding: 16, fontSize: 14, iconSize: 16 },
@@ -161,4 +161,4 @@
     }
 
     UI.define("button", Button);
-}
+})();

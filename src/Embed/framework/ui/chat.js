@@ -22,7 +22,7 @@
     Methods : addMessage(message), clearMessages(), scrollToBottom()
     Events  : send { text } (Enter in the composer, or the button)
 */
-{
+(function() {
     const GROUP_MS = 5 * 60 * 1000;
     const PALETTE = ["#6366f1", "#ec4899", "#14b8a6", "#f59e0b", "#8b5cf6", "#0ea5e9", "#ef4444", "#22c55e"];
     const FONT = () => ({ fontSize: 14, fontFamily: UI.theme.fontFamily });
@@ -278,4 +278,4 @@
     UI.define("chat-day", ChatDay);
     UI.define("chat-message", ChatMessage);
     UI.define("chat", Chat);
-}
+})();

@@ -13,7 +13,7 @@
     one, and the children as actions on the right.
     Events : select { link, index }
 */
-{
+(function() {
     const BRAND_PAD = 20;
 
     class Navbar extends UI.Component {
@@ -112,4 +112,4 @@
     }
 
     UI.define("navbar", Navbar);
-}
+})();

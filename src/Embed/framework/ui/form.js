@@ -13,7 +13,7 @@
     it, in red) below. An error also makes the control invalid. A click on
     the label focuses the control.
 */
-{
+(function() {
     const LABEL = 22, NOTE = 22;
 
     class Field extends UI.Component {
@@ -113,4 +113,4 @@
     }
 
     UI.define("field", Field);
-}
+})();

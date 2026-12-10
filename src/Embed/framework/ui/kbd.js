@@ -6,7 +6,7 @@
 /*
     <ui-kbd>Ctrl</ui-kbd>: a key cap
 */
-{
+(function() {
     class Kbd extends UI.Component {
         static get props() {
             return { label: { type: String, layout: true } };
@@ -40,4 +40,4 @@
         }
     }
     UI.define("kbd", Kbd);
-}
+})();

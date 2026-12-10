@@ -22,7 +22,7 @@
     Methods : next(), prev(), goTo(i)
     Events  : select { index }
 */
-{
+(function() {
     const Elements = require("Elements");
 
     class Dots extends UI.Component {
@@ -374,4 +374,4 @@
     }
 
     UI.define("carousel", Carousel);
-}
+})();

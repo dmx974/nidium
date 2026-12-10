@@ -19,7 +19,7 @@
     element. The element is scrollableY for nidium to send the wheel events,
     but the position is the one of the animation, not the one of the engine.
 */
-{
+(function() {
     const Elements = require("Elements");
     const s_ShadowRoot = require("../../Symbols.js").ElementShadowRoot;
 
@@ -281,4 +281,4 @@
 
     UI.define("scroll-bar", ScrollBar);
     UI.define("scroll-area", ScrollArea);
-}
+})();

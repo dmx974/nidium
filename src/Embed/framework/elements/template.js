@@ -4,7 +4,7 @@
  * that can be found in the LICENSE file.
  */
 
-{
+(function() {
     const Elements          = require("Elements");
     const TemplateEngine    = require("TemplateEngine");
 
@@ -40,4 +40,4 @@
             return this.engine.render(scope);
         }
     }
-}
+})();

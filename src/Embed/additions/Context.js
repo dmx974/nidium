@@ -4,7 +4,7 @@
    that can be found in the LICENSE file.
 */
 
-{
+(function() {
     let MapFunc = new Map([
         [WebGLRenderingContext.FLOAT, "uniform1f"],
         [WebGLRenderingContext.FLOAT_VEC2, "uniform2fv"],
@@ -58,4 +58,4 @@
 
         return ret;
     }
-}
+})();

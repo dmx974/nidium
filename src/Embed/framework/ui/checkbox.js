@@ -8,7 +8,7 @@
     <ui-checkbox checked="true" indeterminate="true" label="Accept">
     Events : input { checked }
 */
-{
+(function() {
     class Checkbox extends UI.Component {
         static get props() {
             return {
@@ -95,4 +95,4 @@
         }
     }
     UI.define("checkbox", Checkbox);
-}
+})();

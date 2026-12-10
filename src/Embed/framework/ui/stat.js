@@ -8,7 +8,7 @@
     delta : starts with "-" => red with a down arrow, otherwise green with an up arrow
     inverse : lower is better, the colors are swapped (the arrows are not)
 */
-{
+(function() {
     class Stat extends UI.Component {
         static get props() {
             return {
@@ -67,4 +67,4 @@
         }
     }
     UI.define("stat", Stat);
-}
+})();

@@ -4,10 +4,10 @@
  * that can be found in the LICENSE file.
  */
 
-{
+(function() {
     const Elements = require("Elements");
     const { StyleContainer, ElementStyle } = require("ElementsStyles");
 
     Elements.slot = class extends Elements.Element { }
     ElementStyle.Inherit(Elements.slot);
-}
+})();

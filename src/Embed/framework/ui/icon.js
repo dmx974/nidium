@@ -8,7 +8,7 @@
     name  : a shape of window.fontShapes (ionicons "ion-...", FontAwesome "fa-...")
     color : a color, or a theme token ("primary", "mutedForeground"...), default "foreground"
 */
-{
+(function() {
     class Icon extends UI.Component {
         static get props() {
             return {
@@ -33,4 +33,4 @@
         }
     }
     UI.define("icon", Icon);
-}
+})();

@@ -4,7 +4,7 @@
  * that can be found in the LICENSE file.
  */
 
-{
+(function() {
     const { StyleContainer, ElementStyle } = require("ElementsStyles");
     const { setAnimation, Easing } = require("AnimationBlock");
     const Elements = require("Elements");
@@ -660,4 +660,4 @@
     }
 
     ElementStyle.Inherit(Elements.element);
-}
+})();

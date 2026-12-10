@@ -10,7 +10,7 @@
     items  : strings (or { label }), the last one is the current page
     Events : select { index, item } when an item that isn't the last is pressed
 */
-{
+(function() {
     const FONT = 14;
     const GAP = 18;
 
@@ -96,4 +96,4 @@
     }
 
     UI.define("breadcrumb", Breadcrumb);
-}
+})();

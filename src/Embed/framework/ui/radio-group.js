@@ -11,7 +11,7 @@
     </ui-radio-group>
     Events : input { value }  (on the group)
 */
-{
+(function() {
     class Radio extends UI.Component {
         static get props() {
             return {
@@ -135,4 +135,4 @@
 
     UI.define("radio", Radio);
     UI.define("radio-group", RadioGroup);
-}
+})();

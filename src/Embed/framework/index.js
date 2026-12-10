@@ -74,11 +74,11 @@ window.fontShapes = {};
 const fontAwesome = require('./fonts/fontawesome.js');
 const ionicons = require('./fonts/ionicons.js');
 
-for (var i in fontAwesome) {
+for (const i in fontAwesome) {
     window.fontShapes[i] = fontAwesome[i];
 }
 
-for (var i in ionicons) {
+for (const i in ionicons) {
     window.fontShapes[i] = ionicons[i];
 }
 

@@ -21,7 +21,7 @@
         textAlign          "center" or "left"
     Its attribute title, or the title of the window.
 */
-{
+(function() {
     const Elements = require("Elements");
     const { ElementStyle } = require("ElementsStyles");
 
@@ -319,4 +319,4 @@
     };
 
     ElementStyle.Inherit(Elements.windowbar);
-}
+})();

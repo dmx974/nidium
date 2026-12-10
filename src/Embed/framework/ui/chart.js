@@ -19,7 +19,7 @@
     Hover (mousemove): crosshair (bars: highlighted band, donut: the segment) and a tooltip with the values.
     The colors default to the theme (primary, info, success, warning, destructive...).
 */
-{
+(function() {
     const ease = UI.ease.out;
     const DURATION = 700;
 
@@ -446,4 +446,4 @@
         /* }}} */
     }
     UI.define("chart", Chart);
-}
+})();

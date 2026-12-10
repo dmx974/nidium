@@ -8,7 +8,7 @@
     variant : h1, h2, h3, body, muted, small, code
     The text wraps to the width its parent gives, and the element sets its own height.
 */
-{
+(function() {
     const VARIANTS = {
         h1:    { fontSize: 30, lineHeight: 38, strong: true },
         h2:    { fontSize: 24, lineHeight: 32, strong: true },
@@ -83,4 +83,4 @@
         }
     }
     UI.define("text", Text);
-}
+})();

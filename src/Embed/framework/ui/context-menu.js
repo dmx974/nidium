@@ -14,7 +14,7 @@
     |items| can be a function of the event (a menu for what was clicked).
     The items are the ones of UI.menu() (see dropdown-menu.js).
 */
-{
+(function() {
     UI.contextMenu = function(el, items, options = {}) {
         let handle = null;
         const open = (x, y, e) => {
@@ -68,4 +68,4 @@
     }
 
     UI.define("context-menu", ContextMenu);
-}
+})();

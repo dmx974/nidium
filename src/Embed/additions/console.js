@@ -3,7 +3,7 @@
    Use of this source code is governed by a MIT license
    that can be found in the LICENSE file.
 */
-{
+(function() {
 
     console.lazylog = function(m){
         setTimeout(function(){
@@ -120,4 +120,4 @@
         return dmp(object);
     };
 
-}
+})();

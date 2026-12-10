@@ -50,7 +50,7 @@
              activate { row, column }, cell { row, column }, resize { key, width },
              reorder { keys }
 */
-{
+(function() {
     const CHECK_W = 40, MIN_W = 48, EDGE = 5, BAR = 6;
 
     /* The mouse events don't tell the modifiers : Shift is followed here */
@@ -1077,4 +1077,4 @@
     }
 
     UI.define("data-table", DataTable);
-}
+})();

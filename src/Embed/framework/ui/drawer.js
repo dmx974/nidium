@@ -20,7 +20,7 @@
     enough (past half of the smallest snap point, or fast enough). Dragged the
     other way it resists (rubber band). The layer dims with its position.
 */
-{
+(function() {
     const Elements = require("Elements");
     const O = UI.Overlays;
     const GRIP = 28;
@@ -337,4 +337,4 @@
     }
 
     UI.define("drawer", Drawer);
-}
+})();

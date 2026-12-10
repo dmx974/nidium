@@ -18,7 +18,7 @@
     Events : move { card, from, to, fromColumn, toColumn }, add { card, column }
     board.data() gives the columns with their cards in their current order.
 */
-{
+(function() {
     const Elements = require("Elements");
     const COLUMN = 280;
     const PAD = 12;
@@ -306,4 +306,4 @@
     }
 
     UI.define("kanban", Kanban);
-}
+})();

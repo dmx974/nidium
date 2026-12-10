@@ -4,7 +4,7 @@
  * that can be found in the LICENSE file.
  */
 
-{
+(function() {
     const Elements = require("Elements");
     const { StyleContainer, ElementStyle } = require("ElementsStyles");
     
@@ -20,4 +20,4 @@
     }
 
     ElementStyle.Inherit(Elements.fieldset);
-}
+})();

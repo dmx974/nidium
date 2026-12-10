@@ -24,7 +24,7 @@
     20 %) : thousands of nodes stay at the refresh rate.
     Events : connect { from, to }, disconnect, select { nodes }, nodemove
 */
-{
+(function() {
     const HEADER = 30;
     const ROW = 22;
     const NODE_W = 176;
@@ -648,4 +648,4 @@
     }
 
     UI.define("node-editor", NodeEditor);
-}
+})();

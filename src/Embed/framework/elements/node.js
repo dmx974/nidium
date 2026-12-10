@@ -4,7 +4,7 @@
  * that can be found in the LICENSE file.
  */
 
-{
+(function() {
     const Elements      = require("Elements");
     const ShadowRoot    = require("../../ShadowRoot.js");
     const s_ShadowRoot  = require("../../Symbols.js").ElementShadowRoot;
@@ -424,4 +424,4 @@
         }
     };
 
-}
+})();

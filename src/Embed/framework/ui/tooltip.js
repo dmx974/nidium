@@ -17,7 +17,7 @@
 
     UI.tooltip(el, text, { side, delay, shortcut }) adds one to any element.
 */
-{
+(function() {
     const WARM_MS = 600;
     let s_LastHidden = 0;
     let s_Current = null;
@@ -247,4 +247,4 @@
     }
 
     UI.define("tooltip", Tooltip);
-}
+})();

@@ -10,7 +10,7 @@
     Events : input { value, h, s, v, a } while dragging, commit at the end
     A saturation/value square, a hue bar, an alpha bar and the hex code.
 */
-{
+(function() {
     const W = 240, SQ = 150, BAR = 14, GAP = 12;
 
     function hsv2rgb(h, s, v) {
@@ -225,4 +225,4 @@
         }
     }
     UI.define("color-picker", ColorPicker);
-}
+})();

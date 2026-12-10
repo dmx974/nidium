@@ -8,7 +8,7 @@
     <ui-switch checked="true" label="Wi-Fi">
     Events : input { checked }
 */
-{
+(function() {
     class Switch extends UI.Component {
         static get props() {
             return {
@@ -75,4 +75,4 @@
         }
     }
     UI.define("switch", Switch);
-}
+})();

@@ -9,7 +9,7 @@
     </ui-accordion>
     Items are bordered collapsibles; with multiple="false" opening one closes the others.
 */
-{
+(function() {
     if (!UI.Collapsible) {
         load("embed://framework/ui/collapsible.js");
     }
@@ -44,4 +44,4 @@
     }
     UI.define("accordion", Accordion);
     UI.define("accordion-item", AccordionItem);
-}
+})();

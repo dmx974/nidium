@@ -7,7 +7,7 @@
     <ui-badge variant="default">New</ui-badge>
     variant : default, secondary, outline, destructive, success
 */
-{
+(function() {
     class Badge extends UI.Component {
         static get props() {
             return {
@@ -50,4 +50,4 @@
         }
     }
     UI.define("badge", Badge);
-}
+})();

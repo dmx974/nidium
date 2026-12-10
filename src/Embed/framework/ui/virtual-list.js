@@ -24,7 +24,7 @@
     Events : select { index }
     Keyboard : up / down / page up / page down / home / end
 */
-{
+(function() {
     const Elements = require("Elements");
 
     class VirtualRow extends UI.Component {
@@ -271,4 +271,4 @@
 
     UI.define("virtual-row", VirtualRow);
     UI.define("virtual-list", VirtualList);
-}
+})();

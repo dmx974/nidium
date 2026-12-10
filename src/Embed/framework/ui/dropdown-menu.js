@@ -27,7 +27,7 @@
     </ui-dropdown-menu>
     Events : select { item, value }, open, close. Methods : open(), close().
 */
-{
+(function() {
     const O = UI.Overlays;
     const PAD = 5;
     const ITEM = 32;
@@ -411,4 +411,4 @@
     }
 
     UI.define("dropdown-menu", DropdownMenu);
-}
+})();

@@ -12,7 +12,7 @@
     Events : input { page }
     Keyboard : left / right when focused
 */
-{
+(function() {
     const CELL = 36;
     const GAP = 4;
 
@@ -139,4 +139,4 @@
     }
 
     UI.define("pagination", Pagination);
-}
+})();

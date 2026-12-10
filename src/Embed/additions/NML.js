@@ -3,7 +3,7 @@
    Use of this source code is governed by a MIT license
    that can be found in the LICENSE file.
 */
-{
+(function() {
     const Elements = require("Elements");
     const Template = require("Template");
 
@@ -59,4 +59,4 @@
         }
         return walk(tree, parent, shadowRoot);
     }
-}
+})();

@@ -15,7 +15,7 @@
     Keyboard : up / down when focused
     For thousands of rows see <ui-virtual-list>.
 */
-{
+(function() {
     class ListItem extends UI.Component {
         static get props() {
             return {
@@ -147,4 +147,4 @@
 
     UI.define("list-item", ListItem);
     UI.define("list", List);
-}
+})();

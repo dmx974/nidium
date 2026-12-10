@@ -16,7 +16,7 @@
     Drag the handle between the panes; double click on it centers it.
     Events : input { ratio } while dragging, commit { ratio } when released
 */
-{
+(function() {
     class Handle extends UI.Component {
         constructor(attributes) {
             super(attributes);
@@ -143,4 +143,4 @@
 
     UI.define("resizable-handle", Handle);
     UI.define("resizable", Resizable);
-}
+})();

@@ -25,7 +25,7 @@
     Events : press { href } when a link is pressed.
     UI.markdown.parse(source) gives the blocks (for tests and other renderers).
 */
-{
+(function() {
     const Elements = require("Elements");
 
     /* {{{ Inline : "a **b** `c`" -> [{ text, bold, italic, code, href }] */
@@ -365,4 +365,4 @@
     UI.define("md-block", MdBlock);
     UI.define("markdown", Markdown);
     UI.markdown = { parse, inline };
-}
+})();

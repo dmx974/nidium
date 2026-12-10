@@ -13,7 +13,7 @@
     open. Keyboard : left / right / up / down / Enter / Escape.
     Events : select { menu, item, index }
 */
-{
+(function() {
     const Elements = require("Elements");
     const ROW = 30;
 
@@ -276,4 +276,4 @@
 
     UI.define("menubar-panel", MenuPanel);
     UI.define("menubar", Menubar);
-}
+})();

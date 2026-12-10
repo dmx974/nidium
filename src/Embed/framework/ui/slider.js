@@ -9,7 +9,7 @@
     <ui-slider range="true" value="20" high="70">    two thumbs (value .. high)
     Events : input { value, high } while dragging, commit { value, high } at the end
 */
-{
+(function() {
     const PAD = 11;
 
     class Slider extends UI.Component {
@@ -135,4 +135,4 @@
         }
     }
     UI.define("slider", Slider);
-}
+})();

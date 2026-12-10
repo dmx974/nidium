@@ -22,7 +22,7 @@
     a full window layer would take every click of the application), also used by
     <ui-combobox>.
 */
-{
+(function() {
     const ROW = 32, PAD = 4, MAX_ROWS = 8;
 
     /* "x" or { value, label, disabled } */
@@ -476,4 +476,4 @@
     UI.define("select", Select);
 
     /* }}} */
-}
+})();

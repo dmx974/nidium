@@ -11,7 +11,7 @@
     value : the array of the values pressed (a string for "single" in JS too: use values())
     Events : input { values }
 */
-{
+(function() {
     class ToggleGroup extends UI.Component {
         static get props() {
             return {
@@ -64,4 +64,4 @@
         }
     }
     UI.define("toggle-group", ToggleGroup);
-}
+})();

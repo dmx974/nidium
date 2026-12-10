@@ -16,7 +16,7 @@
                 year), Home/End (the week), Enter/Space choose, T today
     Events    : select { value, date }
 */
-{
+(function() {
     const CELL = 36, PAD = 10, HEADER = 40, WEEKDAYS = 26;
     const MONTHS = ["January", "February", "March", "April", "May", "June", "July",
                     "August", "September", "October", "November", "December"];
@@ -308,4 +308,4 @@
     }
 
     UI.define("calendar", Calendar);
-}
+})();

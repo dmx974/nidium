@@ -10,7 +10,7 @@
     rows    : [{ key: value }] (or JS arrays: set table.rows = [...])
     A press on a header sorts by it: ascending, descending, none. Events: sort { key, direction }, select { index, row }
 */
-{
+(function() {
     const ROW = 40;
     class Table extends UI.Component {
         static get props() {
@@ -142,4 +142,4 @@
         }
     }
     UI.define("table", Table);
-}
+})();
