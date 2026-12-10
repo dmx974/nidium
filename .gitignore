@@ -14,3 +14,5 @@ obsidian/*/.obsidian/workspace.json
 
 # The assets of the photoreal showcases: downloaded by tools/fetch-assets.js, linked here
 demos/showcase/photoreal/assets
+# The same directory, for the demos of demos/audio (the modules of the tracker are in assets/mods)
+demos/audio/assets

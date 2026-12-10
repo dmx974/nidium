@@ -2,16 +2,20 @@
 /*
  * Downloads the assets of the photoreal showcases (demos/showcase/photoreal) : models, HDRIs and textures of
  * Poly Haven (CC0) and models of the Khronos glTF-Sample-Assets (CC0 / CC-BY 4.0, see each ASSETS.md), and the
- * coastlines of Natural Earth (public domain) for Helios Command.
+ * coastlines of Natural Earth (public domain) for Helios Command. Also the modules of the tracker
+ * (demos/audio/tracker) : classics of the Amiga and PC demo scene, from The Mod Archive and Aminet. They belong to
+ * their authors and are only downloaded for listening, never redistributed.
  *
  *   node tools/fetch-assets.js                 # everything, into ~/nidium-assets
  *   node tools/fetch-assets.js showroom scan   # only these demos
+ *   node tools/fetch-assets.js mods            # the modules of the tracker, into ~/nidium-assets/mods
  *   node tools/fetch-assets.js --list          # what would be downloaded, with the sizes
  *   node tools/fetch-assets.js --dir D:/assets # another directory
  *
  * The assets are not in the repository. Once they are downloaded, the script links
  * demos/showcase/photoreal/assets to the directory (a junction on Windows), which the demos read through
  * <access>../assets</access>. Files already there with the right size are not downloaded again.
+ * demos/audio/assets is linked to the same directory, for the demos of demos/audio.
  */
 "use strict";
 
@@ -22,6 +26,8 @@ const https = require("https");
 
 const ROOT = path.resolve(__dirname, "..");
 const LINK = path.join(ROOT, "demos", "showcase", "photoreal", "assets");
+const AUDIO_LINK = path.join(ROOT, "demos", "audio", "assets");
+const MOD_ARCHIVE = "https://api.modarchive.org/downloads.php?moduleid=";
 const UA = "nidium-fetch-assets/1.0";
 const KHRONOS = "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/";
 const NATURAL_EARTH = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/";
@@ -108,6 +114,49 @@ const MANIFEST = {
         { ph: "brushed_concrete", type: "texture", res: "2k" },
         { ph: "coast_sand_01", type: "texture", res: "2k" },
         { ph: "concrete_wall_008", type: "texture", res: "2k" },
+    ],
+    /*
+     * The tracker (demos/audio/tracker). { mod: id on The Mod Archive, file, title, size } or
+     * { lha: url of an LHA archive, member: the file in it, file, title, size }. The title is the one in the header
+     * of the module : a file that doesn't have it (or isn't a module) is refused.
+     */
+    mods: [
+        // Phenomena, "Enigma" (1991), music by Firefox & Tip
+        { lha: "https://aminet.net/mods/demo/Enigma.lha", member: "mod.Enigma", file: "enigma.mod", title: "enigma", size: 187012 },
+        // Captain, from the demo "Enigma" too
+        { mod: 57925, file: "space_debris.mod", title: "space_debris", size: 347582 },
+        { mod: 214414, file: "beyond_music.mod", title: "beyond music", size: 402166 },
+        // Jester / Sanity
+        { mod: 59344, file: "stardust_memories.mod", title: "stardust memories", size: 153676 },
+        { mod: 40475, file: "elysium.mod", title: "elysium", size: 130010 },
+        // Jogeir Liljedahl
+        { mod: 42560, file: "guitar_slinger.mod", title: "guitar slinger", size: 406354 },
+        { mod: 104644, file: "physical_presence.mod", title: "physical presence", size: 285004 },
+        // Horace Wimp
+        { mod: 99684, file: "hymn_to_aurora.mod", title: "hymn to aurora", size: 112590 },
+        // Necros
+        { mod: 55696, file: "point_of_departure.s3m", title: "\"Point of Departure\"", size: 443136 },
+        // Future Crew, "Second Reality" (1993) : Purple Motion and Skaven
+        { mod: 212083, file: "2nd_pm.s3m", title: "UnreaL ][ / PM", size: 600860 },
+        { mod: 212082, file: "2nd_skav.s3m", title: "UnreaL ][ - The 2ND Reality", size: 391312 },
+        { mod: 54250, file: "satellite_one.s3m", title: "Satellite one.", size: 39778 },
+        { mod: 60693, file: "starshine.s3m", title: "Starshine - PM", size: 299411 },
+        { mod: 73799, file: "world_of_plastic.s3m", title: "World of plastic", size: 64262 },
+        { mod: 34654, file: "catch_that_goblin.s3m", title: "Catch that goblin!!", size: 481939 },
+        // Triton, "Crystal Dream 2" (1993) : Vogue and Lizardking
+        { mod: 34587, file: "cd2_part1_the_decalogue.mod", title: "The decalogue", size: 297708 },
+        { mod: 35660, file: "cd2_part2_ambient_power.mod", title: "Ambient power", size: 327496 },
+        { mod: 35662, file: "cd2_part3_desert_dawn.mod", title: "Desert dawn", size: 260064 },
+        { mod: 40096, file: "doskpop.mod", title: "l.k's doskpop", size: 166768 },
+        // Other classics
+        { mod: 47057, file: "klisje_paa_klisje.mod", title: "klisje paa klisje", size: 224288 },
+        { mod: 41529, file: "elekfunk.mod", title: "elekfunk !", size: 224342 },
+        { mod: 49836, file: "occ-san-geen.mod", title: "occ-san-geen", size: 230250 },
+        { mod: 211324, file: "cream_of_the_earth.mod", title: "cream of the earth", size: 123214 },
+        { mod: 35280, file: "dead_lock.xm", title: "Dead lock", size: 505489 },
+        { mod: 191789, file: "aryx.s3m", title: "aryx", size: 20800 },
+        // Asle : written to break the players, every effect of ProTracker at its limits
+        { mod: 84861, file: "ode_to_protracker.mod", title: "Ode to Protracker", size: 23966 },
     ],
 };
 
@@ -216,7 +265,154 @@ async function resolveEntry(e) {
     return { dir: path.join("polyhaven", e.ph), files };
 }
 
-function linkAssets(dir) {
+/* {{{ Modules (MOD, XM, S3M, IT) */
+
+// What the header of a module says : { type, title }, or null when the file isn't a module.
+function moduleInfo(b) {
+    const text = (o, n) => {
+        let s = "";
+        for (let i = 0; i < n && b[o + i]; i++) s += String.fromCharCode(b[o + i]);
+        return s.trim();
+    };
+    if (b.length > 80 && b.toString("latin1", 0, 17) === "Extended Module: ") return { type: "xm", title: text(17, 20) };
+    if (b.length > 96 && b.toString("latin1", 44, 48) === "SCRM") return { type: "s3m", title: text(0, 28) };
+    if (b.length > 192 && b.toString("latin1", 0, 4) === "IMPM") return { type: "it", title: text(4, 26) };
+    if (b.length > 1084 && /^(M\.K\.|M!K!|M&K!|FLT[48]|[1-9]CHN|[1-9][0-9]C[HN]|CD81|OCTA)$/.test(b.toString("latin1", 1080, 1084))) {
+        return { type: "mod", title: text(0, 20) };
+    }
+    return null;
+}
+
+/*
+ * One file of an LHA archive (-lh0- stored, -lh5- : LZSS with a window of 8 kB and Huffman codes), as Aminet
+ * packs its modules. Level 0 and 1 headers. Throws when the member isn't there or its CRC is wrong.
+ */
+function unpackLha(a, member) {
+    let at = 0;
+    while (at + 22 <= a.length && a[at] !== 0) {
+        const headerSize = a[at], method = a.toString("latin1", at + 2, at + 7), level = a[at + 20];
+        let packed = a.readUInt32LE(at + 7);
+        const size = a.readUInt32LE(at + 11);
+        if (level > 1) throw new Error("LHA : header level " + level + " isn't supported");
+        const nameLen = a[at + 21], name = a.toString("latin1", at + 22, at + 22 + nameLen);
+        const crc = a.readUInt16LE(at + 22 + nameLen);
+        let data = at + 2 + headerSize;
+        if (level === 1) {
+            // extended headers, counted in the packed size
+            let ext = a.readUInt16LE(data - 2);
+            while (ext) { data += ext; packed -= ext; ext = a.readUInt16LE(data - 2); }
+        }
+        if (name.split(/[\\/]/).pop() === member) {
+            const out = method === "-lh0-" ? Buffer.from(a.subarray(data, data + size)) : method === "-lh5-" ? lh5(a, data, size) : null;
+            if (!out) throw new Error("LHA : method " + method + " isn't supported");
+            let c = 0;
+            for (let i = 0; i < out.length; i++) {
+                c ^= out[i];
+                for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xA001 : c >>> 1;
+            }
+            if (c !== crc) throw new Error("LHA : wrong CRC for " + member);
+            return out;
+        }
+        at = data + packed;
+    }
+    throw new Error("LHA : " + member + " isn't in the archive");
+}
+
+function lh5(a, at, size) {
+    const out = Buffer.alloc(size);
+    let buf = 0, bits = 0;      // the bits not read yet, the first one to read is the highest
+    const get = (n) => {
+        let v = 0;
+        while (n > 0) {
+            if (!bits) { buf = at < a.length ? a[at++] : 0; bits = 8; }
+            const take = Math.min(n, bits);
+            v = (v << take) | ((buf >> (bits - take)) & ((1 << take) - 1));
+            bits -= take;
+            n -= take;
+        }
+        return v;
+    };
+    // A canonical Huffman code from the length of each symbol (0 : unused). decode() reads one symbol.
+    const code = (lens, only) => {
+        const count = new Uint16Array(17), first = new Uint16Array(17), index = new Uint16Array(17), sorted = [];
+        for (const l of lens) count[l]++;
+        count[0] = 0;
+        for (let l = 1, c = 0, n = 0; l <= 16; l++) { first[l] = c; index[l] = n; c = (c + count[l]) << 1; n += count[l]; }
+        for (let l = 1; l <= 16; l++) for (let i = 0; i < lens.length; i++) if (lens[i] === l) sorted.push(i);
+        return () => {
+            if (only >= 0) return only;
+            for (let l = 1, c = 0; l <= 16; l++) {
+                c = (c << 1) | get(1);
+                if (c - first[l] < count[l]) return sorted[index[l] + c - first[l]];
+            }
+            throw new Error("LHA : bad data");
+        };
+    };
+    // The lengths of a small code, 3 bits each (7 goes on with ones), with a run of zeros after |special|
+    const small = (n, nbit, special) => {
+        const lens = new Uint8Array(n), used = get(nbit);
+        if (!used) return code(lens, get(nbit));
+        for (let i = 0; i < used && i < n;) {
+            let c = get(3);
+            if (c === 7) while (get(1)) c++;
+            lens[i++] = c;
+            if (i === special) i += get(2);
+        }
+        return code(lens, -1);
+    };
+    let o = 0, block = 0, lit = null, pos = null;
+    while (o < size) {
+        if (!block) {
+            block = get(16);
+            const pre = small(19, 5, 3);
+            const lens = new Uint8Array(510), used = get(9);
+            if (!used) lit = code(lens, get(9));
+            else {
+                for (let i = 0; i < used && i < 510;) {
+                    const c = pre();
+                    if (c === 0) i++;
+                    else if (c === 1) i += get(4) + 3;
+                    else if (c === 2) i += get(9) + 20;
+                    else lens[i++] = c - 2;
+                }
+                lit = code(lens, -1);
+            }
+            pos = small(14, 4, -1);
+        }
+        block--;
+        const c = lit();
+        if (c < 256) { out[o++] = c; continue; }
+        let p = pos();
+        if (p > 1) p = (1 << (p - 1)) + get(p - 1);
+        // a copy from before the start reads the spaces the window is filled with
+        for (let n = c - 253, from = o - p - 1; n > 0 && o < size; n--, from++) out[o++] = from < 0 ? 32 : out[from];
+    }
+    return out;
+}
+
+// Downloads one module of the manifest, checks what it is. Returns true when it was downloaded.
+async function fetchModule(e, dir) {
+    const dest = path.join(dir, "mods", safeRelative(e.file));
+    const check = (b) => {
+        const info = moduleInfo(b);
+        if (!info) throw new Error(`${e.file} : not a module`);
+        if (info.type !== path.extname(e.file).slice(1)) throw new Error(`${e.file} : it's a ${info.type} file`);
+        if (info.title.toLowerCase() !== e.title.toLowerCase()) throw new Error(`${e.file} : its title is "${info.title}", not "${e.title}"`);
+    };
+    if (fs.existsSync(dest) && fs.statSync(dest).size === e.size) return false;
+    let data = await getBuffer(e.lha || MOD_ARCHIVE + e.mod);
+    if (e.lha) data = unpackLha(data, e.member);
+    check(data);
+    if (data.length !== e.size) throw new Error(`${e.file} : ${data.length} bytes, ${e.size} expected`);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest + ".part", data);
+    fs.renameSync(dest + ".part", dest);
+    return true;
+}
+
+/* }}} */
+
+function linkAssets(dir, LINK) {
     try {
         const st = fs.lstatSync(LINK);
         if (st.isSymbolicLink() || st.isDirectory()) {
@@ -246,6 +442,17 @@ async function main() {
     for (const demo of demos) {
         let demoSize = 0;
         for (const e of MANIFEST[demo]) {
+            if (e.file) {
+                // a module : checked before it's written
+                demoSize += e.size;
+                if (list) { console.log(`${demo.padEnd(11)} ${path.join("mods", e.file).padEnd(48)} ${(e.size / 1e6).toFixed(1).padStart(8)} MB`); continue; }
+                try {
+                    if (await fetchModule(e, dir)) { fetched += e.size; console.log(`  ${path.join("mods", e.file)}`); }
+                } catch (err) {
+                    console.error(`  skipped : ${err.message}`);
+                }
+                continue;
+            }
             let sub, files;
             try {
                 ({ dir: sub, files } = await resolveEntry(e));
@@ -265,7 +472,10 @@ async function main() {
         console.log(`${demo} : ${(demoSize / 1e6).toFixed(1)} MB`);
     }
     console.log(`Total ${(total / 1e6).toFixed(1)} MB${list ? "" : `, ${(fetched / 1e6).toFixed(1)} MB downloaded, in ${dir}`}`);
-    if (!list) linkAssets(dir);
+    if (!list) {
+        linkAssets(dir, LINK);
+        linkAssets(dir, AUDIO_LINK);
+    }
 }
 
 main().catch((e) => { console.error(e.message); process.exit(1); });
