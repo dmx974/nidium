@@ -12,15 +12,29 @@ namespace Nidium {
 namespace AV {
 
 /*
-    Uniformly partitioned convolution, overlap save : the impulse is cut in
-    partitions of a block (B samples), each one transformed with B zeros
-    (FFT of 2B). At each block, the FFT of the last 2 blocks of input goes in
-    a delay line of spectra (one per partition), and the output is the last
-    half of the inverse FFT of the sum of the spectra of the line times the
-    ones of the partitions.
+    Partitioned convolution, overlap save, in two levels.
+
+    The head : the impulse is cut in partitions of a block (B samples), each
+    one transformed with B zeros (FFT of 2B). At each block, the FFT of the
+    last 2 blocks of input goes in a delay line of spectra (one per
+    partition), and the output is the last half of the inverse FFT of the sum
+    of the spectra of the line times the ones of the partitions. No latency.
+
+    The tail (impulses longer than 2P) : the rest, after 2P samples, in
+    partitions of P = kB samples, the same way with FFTs of 2P. A period of P
+    samples of input is complete every k blocks; what it gives starts to be
+    heard 2P samples later than the input, so the work has a whole period to
+    be done : it's spread over the k blocks of the next period (the FFT, the
+    products of a k-th of the partitions at each block, the inverse FFT), and
+    its P samples are played during the period after. The head covers the
+    first 2P samples (2k partitions).
+
+    For a 3 s impulse at 48 kHz, the head and the tail cost 5 (blocks of 512)
+    to 11 times (blocks of 128) less than the uniform partitions.
 */
 struct DSPConvolver::Kernel
 {
+    /* The head */
     int parts    = 0;
     int bins     = 0;
     int irCount  = 0;
@@ -30,6 +44,30 @@ struct DSPConvolver::Kernel
     /* [input][part][bin] */
     float *fdlRe = nullptr, *fdlIm = nullptr;
     int fdlPos = 0;
+
+    /* The tail, when tailParts > 0 : partitions of P = k blocks */
+    int k         = 0;
+    int P         = 0;
+    int tailParts = 0;
+    int tailBins  = 0;
+    DSP::RealFFT tailFFT;
+    /* [ir][part][bin] */
+    float *tRe = nullptr, *tIm = nullptr;
+    /* [input][part][bin] */
+    float *tFdlRe = nullptr, *tFdlIm = nullptr;
+    int tFdlPos = 0;
+    /* The block of the period (0 to k - 1) */
+    int step = 0;
+    /* [input][2P] : the last 2 periods of input */
+    float *tIn = nullptr;
+    /* [output][bin] : the sums of the products of the period */
+    float *tAccRe = nullptr, *tAccIm = nullptr;
+    /* [output][2][P] : the samples played during this period, the ones computed for the next */
+    float *tOut = nullptr;
+    int tPlay = 0;
+    /* 2P */
+    float *tWork = nullptr;
+
     Kernel *next = nullptr;
 
     ~Kernel()
@@ -38,6 +76,21 @@ struct DSPConvolver::Kernel
         free(im);
         free(fdlRe);
         free(fdlIm);
+        free(tRe);
+        free(tIm);
+        free(tFdlRe);
+        free(tFdlIm);
+        free(tIn);
+        free(tAccRe);
+        free(tAccIm);
+        free(tOut);
+        free(tWork);
+    }
+
+    bool sameTail(const Kernel *o) const
+    {
+        return tailParts > 0 && o->tailParts == tailParts && o->P == P && o->inputs == inputs
+               && o->irCount == irCount;
     }
 };
 
@@ -50,6 +103,9 @@ DSPConvolver::DSPConvolver(int in, int out, Audio *audio)
     }
     m_PMix  = this->addParam("mix", 1, 0, 1);
     m_PGain = this->addParam("gain", 0, -60, 24);
+
+    static std::atomic<unsigned> count{ 0 };
+    m_Stagger = count.fetch_add(1, std::memory_order_relaxed);
 
     m_Block = this->blockSize();
     m_FFT.init(m_Block * 2);
@@ -90,6 +146,26 @@ void DSPConvolver::freeRetired()
     }
 }
 
+/*
+    The number of blocks of a tail partition : the one that makes the head
+    (2k partitions per block) cost about as much as the tail (L / k bins per
+    block), sqrt(L / 2B), a power of 2. 0 : no tail (the impulse fits in the
+    head of 4 blocks).
+*/
+static int TailBlocks(size_t length, int B)
+{
+    int k = 1;
+    while (k < 64 && static_cast<double>(k) * k * 2 < static_cast<double>(length) / (2.0 * B)) {
+        k *= 2;
+    }
+    k = std::max(k, 4);
+    /* Partitions of 64k samples at most */
+    while (k > 4 && static_cast<size_t>(k) * B > 65536) {
+        k /= 2;
+    }
+    return length > static_cast<size_t>(2 * k * B) ? k : 0;
+}
+
 bool DSPConvolver::setImpulse(const float *const *channels, int count, size_t length)
 {
     if (count < 1 || count > NIDIUM_DSP_MAX_CHANNELS || length == 0) {
@@ -100,7 +176,10 @@ bool DSPConvolver::setImpulse(const float *const *channels, int count, size_t le
 
     const int B   = m_Block;
     Kernel *k     = new Kernel();
-    k->parts      = static_cast<int>((length + B - 1) / B);
+    k->k          = TailBlocks(length, B);
+    k->P          = k->k * B;
+    size_t head   = k->k ? static_cast<size_t>(2 * k->P) : length;
+    k->parts      = static_cast<int>((head + B - 1) / B);
     k->bins       = B + 1;
     k->irCount    = count;
     k->inputs     = m_InCount;
@@ -110,20 +189,56 @@ bool DSPConvolver::setImpulse(const float *const *channels, int count, size_t le
     k->im         = static_cast<float *>(malloc(irSize * sizeof(float)));
     k->fdlRe      = static_cast<float *>(calloc(inSize, sizeof(float)));
     k->fdlIm      = static_cast<float *>(calloc(inSize, sizeof(float)));
-    if (!k->re || !k->im || !k->fdlRe || !k->fdlIm) {
+    bool ok       = k->re && k->im && k->fdlRe && k->fdlIm;
+
+    if (ok && k->k) {
+        const int P   = k->P;
+        k->tailParts  = static_cast<int>((length - head + P - 1) / P);
+        k->tailBins   = P + 1;
+        size_t tIr    = static_cast<size_t>(count) * k->tailParts * k->tailBins;
+        size_t tFdl   = static_cast<size_t>(m_InCount) * k->tailParts * k->tailBins;
+        k->tRe        = static_cast<float *>(malloc(tIr * sizeof(float)));
+        k->tIm        = static_cast<float *>(malloc(tIr * sizeof(float)));
+        k->tFdlRe     = static_cast<float *>(calloc(tFdl, sizeof(float)));
+        k->tFdlIm     = static_cast<float *>(calloc(tFdl, sizeof(float)));
+        k->tIn        = static_cast<float *>(calloc(static_cast<size_t>(m_InCount) * 2 * P, sizeof(float)));
+        k->tAccRe     = static_cast<float *>(calloc(static_cast<size_t>(m_OutCount) * k->tailBins, sizeof(float)));
+        k->tAccIm     = static_cast<float *>(calloc(static_cast<size_t>(m_OutCount) * k->tailBins, sizeof(float)));
+        k->tOut       = static_cast<float *>(calloc(static_cast<size_t>(m_OutCount) * 2 * P, sizeof(float)));
+        k->tWork      = static_cast<float *>(calloc(2 * P, sizeof(float)));
+        /* The FFTs of the period (its first and last blocks) of several convolvers at different blocks */
+        const unsigned at = m_Stagger * 2;
+        k->step           = static_cast<int>((at + at / k->k) % k->k);
+        ok = k->tRe && k->tIm && k->tFdlRe && k->tFdlIm && k->tIn && k->tAccRe && k->tAccIm && k->tOut
+             && k->tWork && k->tailFFT.init(2 * P);
+    }
+    if (!ok) {
         delete k;
         return false;
     }
 
-    float *block = static_cast<float *>(calloc(B * 2, sizeof(float)));
+    float *block = static_cast<float *>(malloc(static_cast<size_t>(std::max(B, k->P)) * 2 * sizeof(float)));
+    if (!block) {
+        delete k;
+        return false;
+    }
     for (int c = 0; c < count; c++) {
         for (int p = 0; p < k->parts; p++) {
             size_t start = static_cast<size_t>(p) * B;
-            size_t n     = std::min<size_t>(B, length - start);
+            size_t n     = std::min<size_t>(B, head - start);
             memset(block, 0, B * 2 * sizeof(float));
             memcpy(block, channels[c] + start, n * sizeof(float));
             size_t at = (static_cast<size_t>(c) * k->parts + p) * k->bins;
             m_MainFFT.forward(block, k->re + at, k->im + at);
+        }
+        for (int p = 0; p < k->tailParts; p++) {
+            const int P  = k->P;
+            size_t start = head + static_cast<size_t>(p) * P;
+            size_t n     = std::min<size_t>(P, length - start);
+            memset(block, 0, P * 2 * sizeof(float));
+            memcpy(block, channels[c] + start, n * sizeof(float));
+            size_t at = (static_cast<size_t>(c) * k->tailParts + p) * k->tailBins;
+            k->tailFFT.forward(block, k->tRe + at, k->tIm + at);
         }
     }
     free(block);
@@ -142,6 +257,45 @@ void DSPConvolver::retire(Kernel *k)
     }
 }
 
+/*
+    A new kernel gets the input already heard : the spectra of the delay lines
+    don't depend on the impulse. The tail is taken over when it has the same
+    shape (its partitions, the work of the period : the period being computed
+    mixes the two impulses), and starts empty otherwise (the tail of what was
+    heard before is then lost).
+*/
+static void CarryOver(DSPConvolver::Kernel *old, DSPConvolver::Kernel *next)
+{
+    if (old->inputs != next->inputs) {
+        return;
+    }
+    const int keep = std::min(old->parts, next->parts);
+    for (int in = 0; in < next->inputs; in++) {
+        for (int s = 1; s <= keep; s++) {
+            int from = old->fdlPos - s;
+            if (from < 0) from += old->parts;
+            int to = next->fdlPos - s;
+            if (to < 0) to += next->parts;
+            const size_t f = (static_cast<size_t>(in) * old->parts + from) * old->bins;
+            const size_t t = (static_cast<size_t>(in) * next->parts + to) * next->bins;
+            memcpy(next->fdlRe + t, old->fdlRe + f, next->bins * sizeof(float));
+            memcpy(next->fdlIm + t, old->fdlIm + f, next->bins * sizeof(float));
+        }
+    }
+    if (next->sameTail(old)) {
+        /* The old kernel won't use them anymore : exchanged, not copied */
+        std::swap(next->tFdlRe, old->tFdlRe);
+        std::swap(next->tFdlIm, old->tFdlIm);
+        std::swap(next->tIn, old->tIn);
+        std::swap(next->tAccRe, old->tAccRe);
+        std::swap(next->tAccIm, old->tAccIm);
+        std::swap(next->tOut, old->tOut);
+        next->tFdlPos = old->tFdlPos;
+        next->step    = old->step;
+        next->tPlay   = old->tPlay;
+    }
+}
+
 void DSPConvolver::beginBlock()
 {
     const int B  = m_Block;
@@ -149,21 +303,8 @@ void DSPConvolver::beginBlock()
     Kernel *next = m_Next.exchange(nullptr);
     if (next) {
         old = m_Kernel;
-        if (old && old->inputs == next->inputs) {
-            /* The input heard so far : the last blocks of the old delay line */
-            const int keep = std::min(old->parts, next->parts);
-            for (int in = 0; in < next->inputs; in++) {
-                for (int s = 1; s <= keep; s++) {
-                    int from = old->fdlPos - s;
-                    if (from < 0) from += old->parts;
-                    int to = next->fdlPos - s;
-                    if (to < 0) to += next->parts;
-                    const size_t f = (static_cast<size_t>(in) * old->parts + from) * old->bins;
-                    const size_t t = (static_cast<size_t>(in) * next->parts + to) * next->bins;
-                    memcpy(next->fdlRe + t, old->fdlRe + f, next->bins * sizeof(float));
-                    memcpy(next->fdlIm + t, old->fdlIm + f, next->bins * sizeof(float));
-                }
-            }
+        if (old) {
+            CarryOver(old, next);
         }
         m_Kernel = next;
     }
@@ -184,7 +325,7 @@ void DSPConvolver::beginBlock()
     this->convolve(m_Kernel, m_Wet);
 
     if (old) {
-        /* The old kernel's block fades into the new one's */
+        /* The old kernel's head fades into the new one's (the tail is the new one's) */
         this->convolve(old, m_WetOld);
         const float step = 1.f / B;
         for (int out = 0; out < m_OutCount; out++) {
@@ -195,6 +336,28 @@ void DSPConvolver::beginBlock()
             }
         }
         this->retire(old);
+    }
+
+    if (m_Kernel->tailParts) {
+        this->tail(m_Kernel, m_Wet);
+    }
+}
+
+/* The sums of the products of the spectra of |line| (|parts| slots, |pos| the newest) and of |ir|, from |from| to |to| */
+static void MultiplyAdd(float *__restrict ar, float *__restrict ai, const float *lineRe, const float *lineIm,
+                        const float *irRe, const float *irIm, int parts, int pos, int bins, int from, int to)
+{
+    for (int p = from; p < to; p++) {
+        int slot = pos - p;
+        if (slot < 0) slot += parts;
+        const float *xr = lineRe + static_cast<size_t>(slot) * bins;
+        const float *xi = lineIm + static_cast<size_t>(slot) * bins;
+        const float *hr = irRe + static_cast<size_t>(p) * bins;
+        const float *hi = irIm + static_cast<size_t>(p) * bins;
+        for (int b = 0; b < bins; b++) {
+            ar[b] += xr[b] * hr[b] - xi[b] * hi[b];
+            ai[b] += xr[b] * hi[b] + xi[b] * hr[b];
+        }
     }
 }
 
@@ -215,27 +378,80 @@ void DSPConvolver::convolve(Kernel *k, float **wet)
 
         memset(m_AccRe, 0, bins * sizeof(float));
         memset(m_AccIm, 0, bins * sizeof(float));
-
-        for (int p = 0; p < parts; p++) {
-            int slot = k->fdlPos - p;
-            if (slot < 0) slot += parts;
-            const float *xr = k->fdlRe + (static_cast<size_t>(in) * parts + slot) * bins;
-            const float *xi = k->fdlIm + (static_cast<size_t>(in) * parts + slot) * bins;
-            const float *hr = k->re + (static_cast<size_t>(ir) * parts + p) * bins;
-            const float *hi = k->im + (static_cast<size_t>(ir) * parts + p) * bins;
-            float *__restrict ar = m_AccRe;
-            float *__restrict ai = m_AccIm;
-            for (int b = 0; b < bins; b++) {
-                ar[b] += xr[b] * hr[b] - xi[b] * hi[b];
-                ai[b] += xr[b] * hi[b] + xi[b] * hr[b];
-            }
-        }
+        MultiplyAdd(m_AccRe, m_AccIm, k->fdlRe + static_cast<size_t>(in) * parts * bins,
+                    k->fdlIm + static_cast<size_t>(in) * parts * bins,
+                    k->re + static_cast<size_t>(ir) * parts * bins, k->im + static_cast<size_t>(ir) * parts * bins,
+                    parts, k->fdlPos, bins, 0, parts);
 
         m_FFT.inverse(m_AccRe, m_AccIm, m_Work);
         memcpy(wet[out], m_Work + B, B * sizeof(float));
     }
 
     k->fdlPos = (k->fdlPos + 1) % parts;
+}
+
+void DSPConvolver::tail(Kernel *k, float **wet)
+{
+    const int B     = m_Block;
+    const int P     = k->P;
+    const int parts = k->tailParts;
+    const int bins  = k->tailBins;
+    const int s     = k->step;
+
+    if (s == 0) {
+        /* A period of input is complete : into the delay line, the sums start again */
+        k->tFdlPos = (k->tFdlPos + 1) % parts;
+        for (int in = 0; in < m_InCount; in++) {
+            float *win = k->tIn + static_cast<size_t>(in) * 2 * P;
+            size_t at  = (static_cast<size_t>(in) * parts + k->tFdlPos) * bins;
+            k->tailFFT.forward(win, k->tFdlRe + at, k->tFdlIm + at);
+            memmove(win, win + P, P * sizeof(float));
+        }
+        memset(k->tAccRe, 0, static_cast<size_t>(m_OutCount) * bins * sizeof(float));
+        memset(k->tAccIm, 0, static_cast<size_t>(m_OutCount) * bins * sizeof(float));
+    }
+
+    /* This block of input, for the next period */
+    for (int in = 0; in < m_InCount; in++) {
+        memcpy(k->tIn + static_cast<size_t>(in) * 2 * P + P + static_cast<size_t>(s) * B, m_In[in] + B,
+               B * sizeof(float));
+    }
+
+    /* A k-th of the partitions */
+    const int from = static_cast<int>(static_cast<int64_t>(parts) * s / k->k);
+    const int to   = static_cast<int>(static_cast<int64_t>(parts) * (s + 1) / k->k);
+    for (int out = 0; out < m_OutCount; out++) {
+        const int in = std::min(out, m_InCount - 1);
+        const int ir = out % k->irCount;
+        MultiplyAdd(k->tAccRe + static_cast<size_t>(out) * bins, k->tAccIm + static_cast<size_t>(out) * bins,
+                    k->tFdlRe + static_cast<size_t>(in) * parts * bins,
+                    k->tFdlIm + static_cast<size_t>(in) * parts * bins,
+                    k->tRe + static_cast<size_t>(ir) * parts * bins, k->tIm + static_cast<size_t>(ir) * parts * bins,
+                    parts, k->tFdlPos, bins, from, to);
+    }
+
+    /* What this period plays */
+    for (int out = 0; out < m_OutCount; out++) {
+        const float *play = k->tOut + (static_cast<size_t>(out) * 2 + k->tPlay) * P + static_cast<size_t>(s) * B;
+        float *w          = wet[out];
+        for (int i = 0; i < B; i++) {
+            w[i] += play[i];
+        }
+    }
+
+    if (s == k->k - 1) {
+        /* The samples of the next period */
+        const int computed = 1 - k->tPlay;
+        for (int out = 0; out < m_OutCount; out++) {
+            k->tailFFT.inverse(k->tAccRe + static_cast<size_t>(out) * bins,
+                               k->tAccIm + static_cast<size_t>(out) * bins, k->tWork);
+            memcpy(k->tOut + (static_cast<size_t>(out) * 2 + computed) * P, k->tWork + P, P * sizeof(float));
+        }
+        k->tPlay = computed;
+        k->step  = 0;
+    } else {
+        k->step = s + 1;
+    }
 }
 
 void DSPConvolver::render(int offset, int count)

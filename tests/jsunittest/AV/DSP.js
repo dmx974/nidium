@@ -347,6 +347,59 @@ Tests.registerAsync("DSP convolver : a new impulse fades in over one block", fun
     });
 }, 5000);
 
+/* A long impulse (a head and a tail of bigger partitions), checked against a direct convolution */
+function dspLongImpulse(seconds) {
+    var sr = dspCtx.sampleRate, ir = new Float32Array(Math.round(sr * seconds)), seed = 7;
+    for (var i = 0; i < ir.length; i++) {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+        ir[i] = (seed / 0x40000000 - 1) * Math.exp(-3 * i / ir.length);
+    }
+    return ir;
+}
+
+function dspCheckConvolution(input, output, ir, last) {
+    var x = input.l, y = output.l, err = 0, peak = 0;
+    for (var n = y.length - last; n < y.length; n++) {
+        var acc = 0;
+        for (var j = 0, m = Math.min(ir.length, n + 1); j < m; j++) acc += ir[j] * x[n - j];
+        err = Math.max(err, Math.abs(acc - y[n]));
+        peak = Math.max(peak, Math.abs(acc));
+    }
+    return err / peak;
+}
+
+Tests.registerAsync("DSP convolver : a long impulse, head and tail", function(next) {
+    dspSetup();
+    var conv = dspCtx.createNode("convolver", 2, 2);
+    var ir = dspLongImpulse(0.8);
+    var blocks = Math.ceil(ir.length * 1.3 / dspCtx.bufferSize);
+    dspRun(dspSignal("noise", 0, 0.5), conv, blocks, function(input, output) {
+        var err = dspCheckConvolution(input, output, ir, 1500);
+        Assert(err < 1e-4, "The output differs from the convolution by " + err.toExponential(2) + " of its peak");
+        next();
+    }, function(conv) {
+        conv.setImpulse([ir]);
+    });
+}, 10000);
+
+Tests.registerAsync("DSP convolver : a long impulse given again and again", function(next) {
+    dspSetup();
+    var conv = dspCtx.createNode("convolver", 2, 2);
+    var ir = dspLongImpulse(0.8);
+    var blocks = Math.ceil(ir.length * 1.3 / dspCtx.bufferSize);
+    var timer = null, swaps = 0;
+    dspRun(dspSignal("noise", 0, 0.5), conv, blocks, function(input, output) {
+        clearInterval(timer);
+        var err = dspCheckConvolution(input, output, ir, 1500);
+        Assert(swaps > 5, "Impulses given : " + swaps);
+        Assert(err < 1e-4, "The output differs from the convolution by " + err.toExponential(2) + " of its peak");
+        next();
+    }, function(conv) {
+        conv.setImpulse([ir]);
+        timer = setInterval(function() { conv.setImpulse([ir]); swaps++; }, 37);
+    });
+}, 10000);
+
 Tests.registerAsync("DSP reverb : decays as its RT60, stereo", function(next) {
     dspSetup();
     var rev = dspCtx.createNode("fdn-reverb", 2, 2);

@@ -267,12 +267,16 @@ protected:
 private:
     void freeRetired();
     void retire(Kernel *k);
-    /* The input of this block into the delay line of |k|, and the wet blocks into |wet| */
+    /* The input of this block into the delay line of |k|, and the wet blocks of its head into |wet| */
     void convolve(Kernel *k, float **wet);
+    /* A k-th of the work of the tail of |k|, and what it plays during this block added to |wet| */
+    void tail(Kernel *k, float **wet);
 
     int m_PMix, m_PGain;
     int m_Block;
     size_t m_Length = 0;
+    /* The number of this convolver : the periods of their tails don't start at the same block */
+    unsigned m_Stagger;
 
     /* Audio thread */
     DSP::RealFFT m_FFT;
