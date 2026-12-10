@@ -86,6 +86,29 @@ The same interface as Reel, on `Paper` (a global):
   `"play"`, `"pause"`, and `"cue"` when the time passes a cue while playing. `Paper.t` is the time of the
   piece, `Paper.playing` whether it runs.
 
+The cues, as `Paper.cues` gives them (the times are computed from `Paper.T`, so read them at run time):
+
+| at | type | lasts | intensity | what happens |
+|---|---|---|---|---|
+| 1.35 | `pop` |  | 0.6 | the first house swings up from the page, with a wobble |
+| 2.50 | `ripple` | 2.6 s | 0.4 | trees and the houses around stand up one after the other, a ripple that spreads |
+| 5.50 | `start` | 1.5 s | 0.6 | the camera swings onto the avenue and sets off |
+| 5.50 | `wave` | 9.3 s | 0.9 | hundreds of paper buildings and trees swing up, left and right, ahead of the camera: a continuous rattle of paper, fastest around 10.1 s of the piece |
+| 12.40 | `tower` | 3.1 s | 0.8 | ahead, the tower stacks itself, a tier every 0.55 s (12.4, 12.95, 13.5, 14.05, 14.6) |
+| 12.90 | `ring` | 8.4 s | 0.6 | a second wave leaves the plaza in a circle, around the tower, and reaches the corners of the pages around 21.3 s |
+| 15.50 | `spire` |  | 1 | the red spire snaps up on top of the tower: the top of the first half |
+| 17.60 | `cranes` | 6 s | 0.7 | thousands of paper cranes take off from the roofs and turn around the tower |
+| 22.00 | `wide` | 4.5 s | 0.5 | high up: the whole city, the river, the edges of the book |
+| 29.20 | `lanterns` | 11 s | 0.9 | lanterns leave the streets and rise, a few around the tower first, thousands by 35 s; they stay in the sky to the end |
+| 29.60 | `windows` | 5 s | 0.6 | windows light up, from the tower outwards |
+| 30.00 | `sunset` | 2.5 s | 0.5 | the sun touches the horizon (30) and is gone (32.5); the moon after it |
+| 37.00 | `fold` | 3.6 s | 0.7 | the city folds back flat, from the edges of the pages to the spine: the same rattle, backwards |
+| 39.80 | `close` | 3.6 s | 0.9 | the two pages rise and the book closes |
+| 43.40 | `shut` |  | 0.8 | the covers meet |
+| 43.70 | `title` | 1.3 s | 0.4 | Paper City |
+
+The moods of the chapters: **FOLD** (0 s): Before dawn, a blank page in a dark room. Close, quiet, held: one small house stands up out of the paper (1.35), and its garden after it. **AVENUE** (5.5 s): Sunrise and speed. The camera runs down the avenue, low; the city stands up on both sides just ahead of it, like a wave it never catches. Joy, momentum, a rising pulse. **TOWER** (15 s): The reveal. The camera spirals up around the tower while the wave reaches the edges: it is a city, then it is a book on a table. Wide, bright, generous; cranes take off. **LANTERNS** (26.5 s): Dusk, then night. The sun goes down red, windows light up in a wave from the tower, and lanterns rise by thousands. The camera comes down and glides among them. Warm, slow, wonder. **CLOSE** (36.5 s): The end of the story. The camera pulls away, the city folds back flat from the edges, the book closes on it (the covers meet at 43.4). The lanterns stay in the sky. A last breath.
+
 ## Measurements
 
 Windows 10, RTX 4090, 165 Hz, a window of 1600x900.
@@ -99,6 +122,7 @@ Windows 10, RTX 4090, 165 Hz, a window of 1600x900.
   with the GPU at 80 % from other programs. The budget of a frame at 165 Hz is 6.06 ms.
 - The warm-up draws the piece at 22 times before it starts behind the slate, so that each
   program is compiled and used once before the play starts.
-- `--selftest`: scrub to 24 s, drag to 36 s, click on chapter III (15 s), pause: all as expected.
+- `--selftest`: scrub to 24 s, drag to 36 s, click on chapter III (15 s), pause, then the keys (right, up, left,
+  `Home`, space, given to the listener of the stage): all as expected.
 - The window can be resized (`--size=2200x800` does it from the command line): the picture follows, paused
   or playing. Checked at 2200x800, 1000x900 and 1280x720.
