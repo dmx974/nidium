@@ -77,7 +77,12 @@ public:
         kKind_JavaScript,
         kKind_JSON,
         /* What require() returns, as default export */
-        kKind_CommonJS
+        kKind_CommonJS,
+        /*
+            Another kind of file (.nc, .nss...) : what require.ImportLoader()
+            (src/Embed/lib/Imports.js) returns for it, as default export
+        */
+        kKind_Import
     };
 
     struct Location

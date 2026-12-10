@@ -441,12 +441,26 @@ bool JSModuleLoader::resolve(JSContext *cx,
     out->kind = (json || EndsWith(out->url, ".json")) ? kKind_JSON
                                                       : kKind_JavaScript;
 
+    /* A file with another extension (.nc, .nss) : given to the framework */
+    if (out->kind == kKind_JavaScript) {
+        size_t dot   = out->url.rfind('.');
+        size_t slash = out->url.rfind('/');
+
+        if (dot != std::string::npos && (slash == std::string::npos || dot > slash)
+            && !EndsWith(out->url, ".js") && !EndsWith(out->url, ".mjs")
+            && !EndsWith(out->url, ".cjs")) {
+            out->kind = kKind_Import;
+        }
+    }
+
     return true;
 }
 
 static std::string KeyOf(const JSModuleLoader::Location &location)
 {
-    return (location.kind == JSModuleLoader::kKind_JSON ? "json " : "")
+    return (location.kind == JSModuleLoader::kKind_JSON
+                ? "json "
+                : (location.kind == JSModuleLoader::kKind_Import ? "import " : ""))
            + location.url;
 }
 // }}}
@@ -779,6 +793,53 @@ bool JSModuleLoader::load(JSContext *cx,
             free(name);
 
             if (exports.isUndefined() && JS_IsExceptionPending(cx)) {
+                return false;
+            }
+
+            module = JS::CreateDefaultExportSyntheticModule(cx, exports);
+        } else if (location.kind == kKind_Import) {
+            Path path(location.url.c_str(), true);
+
+            if (!path.path() || !path.GetScheme()->AllowSyncStream()) {
+                JS_ReportErrorUTF8(cx, "Cannot import %s from this location",
+                                   location.url.c_str());
+                return false;
+            }
+
+            /* require.ImportLoader(url) : the framework reads and evaluates the file */
+            JS::RootedObject global(cx, JS::CurrentGlobalOrNull(cx));
+            JS::RootedValue require(cx);
+            JS::RootedValue loader(cx);
+
+            if (!global || !JS_GetProperty(cx, global, "require", &require)) {
+                return false;
+            }
+
+            if (require.isObject()) {
+                JS::RootedObject requireObj(cx, &require.toObject());
+
+                if (!JS_GetProperty(cx, requireObj, "ImportLoader", &loader)) {
+                    return false;
+                }
+            }
+
+            if (!loader.isObject() || !JS::IsCallable(&loader.toObject())) {
+                JS_ReportErrorUTF8(cx, "Cannot import %s : no loader for this kind of file",
+                                   location.url.c_str());
+                return false;
+            }
+
+            JS::RootedValueArray<1> loaderArgs(cx);
+            JS::RootedString url(cx, JSUtils::NewString(cx, location.url.c_str()));
+            JS::RootedValue exports(cx);
+
+            if (!url) {
+                return false;
+            }
+
+            loaderArgs[0].setString(url);
+
+            if (!JSUtils::CallFunctionValue(cx, global, loader, loaderArgs, &exports)) {
                 return false;
             }
 

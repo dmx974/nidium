@@ -287,6 +287,13 @@ bool JSUtils::StrToJsval(JSContext *cx,
     ret.setNull();
 
     if (encoding) {
+        /* A text starting with a byte order mark (Notepad, PowerShell) : not part of it, as TextDecoder */
+        if ((strcasecmp(encoding, "utf8") == 0 || strcasecmp(encoding, "utf-8") == 0)
+            && len >= 3 && (unsigned char)buf[0] == 0xEF && (unsigned char)buf[1] == 0xBB
+            && (unsigned char)buf[2] == 0xBF) {
+            buf += 3;
+            len -= 3;
+        }
 
         JS::RootedString str(
             cx, JSUtils::NewStringWithEncoding(cx, buf, len, encoding));

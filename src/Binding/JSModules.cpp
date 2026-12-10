@@ -579,6 +579,9 @@ bool JSModule::findModulePath()
         modulePath = JSModules::FindModuleInPath(this, m_Parent->m_AbsoluteDir);
     } else if (m_Name[0] == '/') {
         modulePath = JSModules::FindModuleInPath(this, topDir);
+    } else if (Path::IsAbsolutePath(m_Name)) {
+        /* C:/dir/module.js on Windows */
+        modulePath = JSModules::FindModuleInPath(this, nullptr);
     } else {
         std::string path = m_Parent->m_AbsoluteDir;
 
@@ -700,8 +703,9 @@ bool JSModules::GetFileContent(Path *p, char **content, size_t *size)
 std::string JSModules::FindModuleInPath(JSModule *module, const char *path)
 {
 #define MAX_EXT_SIZE 13
-    std::string tmp
-        = std::string(path) + std::string("/") + std::string(module->m_Name);
+    /* No |path| : the name is an absolute path */
+    std::string tmp = path ? std::string(path) + std::string("/") + std::string(module->m_Name)
+                           : std::string(module->m_Name);
     size_t len = tmp.length();
 
     DPRINT("    tmp is %s", tmp.c_str());

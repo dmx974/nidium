@@ -370,3 +370,13 @@ Tests.register("File.statSync", function() {
     Assert.equal(after.size, 2, "new size");
     Assert.ok(after.mtime > before, "mtime changed : " + before + " " + after.mtime);
 });
+
+Tests.register("File.readSync utf8 skips a byte order mark", function() {
+    var f = new File("File/bom_test.txt");
+    f.openSync("w+");
+    f.writeSync(new Uint8Array([0xEF, 0xBB, 0xBF, 0x61, 0x62]).buffer);
+    f.closeSync();
+    var text = File.readSync("File/bom_test.txt", {encoding: "utf8"});
+    new File("File/bom_test.txt").rm();
+    Assert.equal(text, "ab");
+});
