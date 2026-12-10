@@ -161,3 +161,44 @@ Tests.registerAsync("Mouse click on the text of a span targets the span", functi
         });
     }, 100);
 }, 3000);
+
+Tests.registerAsync("Mouse window.on gets mousemove, mousedown, mouseup, wheel and textinput once, next to the _on callbacks", function(next) {
+    var got = [];
+    var legacy = [];
+    var names = ["mousemove", "mousedown", "mouseup", "wheel", "textinput"];
+    var legacyNames = { mousemove: "_onmousemove", mousedown: "_onmousedown", mouseup: "_onmouseup", wheel: "_onmousewheel", textinput: "_ontextinput" };
+    var saved = {};
+    var listeners = {};
+
+    names.forEach(function(n) {
+        saved[n] = window[legacyNames[n]];
+        window[legacyNames[n]] = function(e) { legacy.push(n); };
+        listeners[n] = function(e) { got.push(n + ":" + (n == "textinput" ? e.val : n == "wheel" ? e.yrel : e.x + "," + e.y)); };
+        if (n == "mousemove") {
+            window.on(n, listeners[n]);
+        } else {
+            window.addEventListener(n, listeners[n]);
+        }
+    });
+
+    MouseSteps([
+        function() { window.simulateMouse("move", 120, 130); },
+        function() { window.simulateMouse("down", 120, 130, 1); },
+        function() { window.simulateMouse("up", 120, 130, 1); },
+        function() { window.simulateMouse("wheel", 120, 130, 0, 30); },
+        function() { window.simulateText("a"); window.simulateText(""); }
+    ], function() {
+        names.forEach(function(n) {
+            window.removeEventListener(n, listeners[n]);
+            window[legacyNames[n]] = saved[n];
+        });
+        var events = got.map(function(s) { return s.split(":")[0]; });
+        ["mousemove", "mousedown", "mouseup", "wheel", "textinput"].forEach(function(n) {
+            Assert.equal(events.filter(function(x) { return x == n; }).length, 1, n + " listener fired once: " + got.join(" "));
+            Assert.equal(legacy.filter(function(x) { return x == n; }).length, 1, n + " callback fired once: " + legacy.join());
+        });
+        Assert.ok(got.indexOf("mousedown:120,130") >= 0, "the event has the position: " + got.join(" "));
+        Assert.ok(got.indexOf("textinput:a") >= 0, "the text of textinput");
+        next();
+    });
+}, 3000);

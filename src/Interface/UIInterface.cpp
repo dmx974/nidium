@@ -400,6 +400,9 @@ void UIInterface::handleEvent(const SDL_Event *event)
             ev.m_data[5] = 0; // consumed
 
             inputHandler->pushEvent(ev);
+            if (window) {
+                window->mouseWheel(wx, wy, cx, cy);
+            }
             break;
         }
         case SDL_EVENT_MOUSE_BUTTON_UP:

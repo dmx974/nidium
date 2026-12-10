@@ -223,6 +223,12 @@ void JSWindow::mouseWheel(int xrel, int yrel, int x, int y)
         JSUtils::CallFunctionValue(m_Cx, event, onwheel, jevent, &rval);
     }
 
+    /* window.on("wheel", fn) / addEventListener, next to the _onmousewheel callback */
+    {
+        JS::RootedValue evv(m_Cx, JS::ObjectValue(*event));
+        this->fireJSEvent("wheel", &evv);
+    }
+
 /*
     JS::RootedObject obje(cx, JSEvents::CreateEventObject(m_Cx));
     this->fireJSEvent("wheel", JS::ObjectValue(*obje));
@@ -320,6 +326,12 @@ void JSWindow::textInput(const char *data)
         && JS::IsCallable(&ontextinput.toObject())) {
         JS::RootedValue rval(m_Cx);
         JSUtils::CallFunctionValue(m_Cx, event, ontextinput, jevent, &rval);
+    }
+
+    /* window.on("textinput", fn) / addEventListener, next to the _ontextinput callback */
+    {
+        JS::RootedValue evv(m_Cx, JS::ObjectValue(*event));
+        this->fireJSEvent("textinput", &evv);
     }
 }
 #undef EVENT_PROP
@@ -507,6 +519,7 @@ bool JSWindow::JS_simulateMouse(JSContext *cx,
         ev.m_data[5] = 0; // consumed
 
         nctx->getInputHandler()->pushEvent(ev);
+        this->mouseWheel(ev.m_data[0], ev.m_data[1], ix, iy);
     } else {
         return false;
     }
@@ -790,6 +803,12 @@ void JSWindow::mouseClick(int x, int y, int state, int button, int clicks)
         JS::RootedValue rval(m_Cx);
         JSUtils::CallFunctionValue(m_Cx, event, onclick, jevent, &rval);
     }
+
+    /* window.on("mousedown" | "mouseup", fn) / addEventListener, next to the _onmousedown/_onmouseup callbacks */
+    {
+        JS::RootedValue evv(m_Cx, JS::ObjectValue(*event));
+        this->fireJSEvent(state ? "mousedown" : "mouseup", &evv);
+    }
 #undef EVENT_PROP
 }
 
@@ -953,6 +972,12 @@ void JSWindow::mouseMove(int x, int y, int xrel, int yrel)
 
         JS::RootedValue rval(m_Cx);
         JSUtils::CallFunctionValue(m_Cx, event, onmove, jevent, &rval);
+    }
+
+    /* window.on("mousemove", fn) / addEventListener, next to the _onmousemove callback */
+    {
+        JS::RootedValue evv(m_Cx, JS::ObjectValue(*event));
+        this->fireJSEvent("mousemove", &evv);
     }
 #undef EVENT_PROP
 }
