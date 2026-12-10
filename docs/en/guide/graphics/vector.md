@@ -147,6 +147,29 @@ const same = new Path2D(d);
 
 `transformed(a, b, c, d, e, f)` gives a transformed copy, to store a shape in its final coordinates.
 
+## SVG images
+
+An `Image` (and so `<img>`) loads SVG documents as well as bitmaps. An SVG image stays a vector image: its
+document is drawn again by `drawImage()` at the size and with the matrix of the context, so it is sharp at any
+scale, also under the native `scale` of an element (the record of an element without surface is drawn again at
+the scale of the window).
+
+```javascript
+const icon = new Image();
+icon.onload = () => {
+    ctx.drawImage(icon, 0, 0, 256, 256);       // drawn as vectors, not scaled pixels
+};
+icon.src = "icons/logo.svg";
+```
+
+- `width` and `height` are the ones of the root `<svg>`, else those of its `viewBox` (with its ratio when only one
+  of them is given), else 300x150. Percentages give no size.
+- Supported: what Skia's SVG module draws (shapes, paths, groups, transforms, `<use>`, gradients, patterns,
+  clip paths, masks, filters, opacity, CSS `style` attributes) and text without shaping (no ligatures nor
+  complex scripts). Not supported: scripts, animations, external resources, `<foreignObject>`.
+- What needs pixels (`createPattern()`, `getImageData()` of a canvas it was drawn on) works as with any image.
+- The XML parser (`cmake/skia/SkXMLParser_nidium.cpp`) refuses a document that declares entities.
+
 ## Performance
 
 - Build a path once and keep it: Skia caches the work of the GPU for a path that doesn't change, a new path costs

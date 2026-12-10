@@ -25,16 +25,32 @@ function create(width, height) {
     return ctx;
 }
 
+function assertColor(actual, expected, msg) {
+    for (var i = 0; i < 4; i++) {
+        Assert(Math.abs(actual[i] - expected[i]) <= 3,
+            msg + " : expected " + expected + " but got " + actual);
+    }
+}
+
 function pixel(ctx, x, y) {
     return Array.from(ctx.getImageData(x * RATIO, y * RATIO, 1, 1).data);
 }
 
 function assertPixel(ctx, x, y, expected, msg) {
-    var actual = pixel(ctx, x, y);
-    for (var i = 0; i < 4; i++) {
-        Assert(Math.abs(actual[i] - expected[i]) <= 3,
-            (msg || "pixel") + " at " + x + "x" + y + " : expected " + expected + " but got " + actual);
-    }
+    assertColor(pixel(ctx, x, y), expected, (msg || "pixel") + " at " + x + "x" + y);
+}
+
+// Call |callback| with a function that returns the color of a pixel of the window
+function readScreen(callback) {
+    // The first call only enables the readback
+    document.getScreenData();
+    setTimeout(function() {
+        var screen = document.getScreenData();
+        callback(function(x, y) {
+            var i = (y * RATIO * screen.width + x * RATIO) * 4;
+            return Array.from(screen.data.slice(i, i + 4));
+        });
+    }, 150);
 }
 
 function assertClose(actual, expected, tolerance, msg) {
@@ -454,6 +470,171 @@ Tests.register("Path2D isPointInPath() of the context", function() {
     Assert.strictEqual(ctx.isPointInStroke(50 * RATIO, 24 * RATIO), true, "current path, in the stroke");
     Assert.strictEqual(ctx.isPointInStroke(50 * RATIO, 26 * RATIO), false, "current path, out of the stroke");
 });
+// }}}
+
+// {{{ SVG images
+var svgCount = 0;
+
+// Load an SVG document as an Image
+function loadSVG(text, callback) {
+    var name = "vector_test_" + (svgCount++) + ".svg";
+    var file = new File(name);
+    file.openSync("w+");
+    file.writeSync(text);
+    file.closeSync();
+
+    var img = new Image();
+    img.onload = function() {
+        file.rm();
+        callback(img);
+    };
+    img.onerror = function(ev) {
+        file.rm();
+        callback(null, ev.error);
+    };
+    img.src = name;
+}
+
+const HALVES = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">' +
+    '<rect width="5" height="10" fill="red"/><rect x="5" width="5" height="10" fill="#0000ff"/></svg>';
+
+Tests.registerAsync("SVG image size", function(next) {
+    loadSVG('<?xml version="1.0"?>\n<!-- a comment -->\n<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>', function(img, err) {
+        Assert(img, "width & height : " + err);
+        Assert.equal(img.width, 40);
+        Assert.equal(img.height, 20);
+        loadSVG(HALVES.replace('viewBox="0 0 10 10"', 'viewBox="0 0 30 15"'), function(img, err) {
+            Assert(img, "viewBox : " + err);
+            Assert.equal(img.width, 30, "width of the viewBox");
+            Assert.equal(img.height, 15, "height of the viewBox");
+            loadSVG('<svg xmlns="http://www.w3.org/2000/svg" width="60" viewBox="0 0 30 15"/>', function(img, err) {
+                Assert(img, "width & viewBox : " + err);
+                Assert.equal(img.width, 60);
+                Assert.equal(img.height, 30, "height from the ratio of the viewBox");
+                loadSVG('<svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/></svg>', function(img, err) {
+                    Assert(img, "no size : " + err);
+                    Assert.equal(img.width, 300, "default width");
+                    Assert.equal(img.height, 150, "default height");
+                    loadSVG('<svg><rect></svg>', function(img, err) {
+                        Assert.strictEqual(img, null, "malformed XML gives an error");
+                        next();
+                    });
+                });
+            });
+        });
+    });
+}, 5000);
+
+Tests.registerAsync("SVG image drawn as vector", function(next) {
+    loadSVG(HALVES, function(img, err) {
+        Assert(img, err);
+        Assert.equal(img.width, 10);
+        var ctx = create();
+        // Ten times bigger : the edge between the halves stays sharp
+        ctx.drawImage(img, 0, 0, 100, 100);
+        assertPixel(ctx, 48, 50, RED, "left half, next to the edge");
+        assertPixel(ctx, 51, 50, BLUE, "right half, next to the edge");
+        assertPixel(ctx, 2, 2, RED, "corner");
+
+        // drawImage(img, x, y) : its own size
+        ctx = create();
+        ctx.drawImage(img, 20, 20);
+        assertPixel(ctx, 22, 25, RED, "natural size");
+        assertPixel(ctx, 28, 25, BLUE, "natural size, right half");
+        assertPixel(ctx, 32, 25, TRANSPARENT, "out of the image");
+
+        // A part of the image : the right half, scaled
+        ctx = create();
+        ctx.drawImage(img, 5, 0, 5, 10, 0, 0, 100, 100);
+        assertPixel(ctx, 2, 50, BLUE, "source rectangle");
+        assertPixel(ctx, 97, 50, BLUE, "source rectangle, other side");
+
+        // Through the matrix
+        ctx = create();
+        ctx.scale(4, 4);
+        ctx.drawImage(img, 0, 0);
+        assertPixel(ctx, 19, 20, RED, "scaled by the matrix");
+        assertPixel(ctx, 21, 20, BLUE, "scaled by the matrix, right half");
+        assertPixel(ctx, 41, 20, TRANSPARENT, "scaled by the matrix, outside");
+
+        // globalAlpha applies to the whole image
+        ctx = create();
+        ctx.globalAlpha = 0.5;
+        ctx.drawImage(img, 0, 0, 100, 100);
+        var p = pixel(ctx, 25, 50);
+        Assert(Math.abs(p[3] - 128) < 4 && p[0] > 250, "half transparent : " + p);
+
+        // Its pixels, for what needs them (patterns, getImageData...)
+        ctx = create();
+        ctx.fillStyle = ctx.createPattern(img, "repeat");
+        ctx.fillRect(0, 0, 100, 100);
+        assertPixel(ctx, 2, 5, RED, "pattern");
+        assertPixel(ctx, 7, 5, BLUE, "pattern, right half");
+        assertPixel(ctx, 12, 5, RED, "pattern, repeated");
+        next();
+    });
+}, 5000);
+
+Tests.registerAsync("SVG features", function(next) {
+    var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">' +
+        '<defs><linearGradient id="g" x1="0" x2="1" y1="0" y2="0">' +
+        '<stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient></defs>' +
+        '<rect width="100" height="40" fill="url(#g)"/>' +
+        '<g transform="translate(50 70)"><circle r="20" fill="none" stroke="#00ff00" stroke-width="4"/></g>' +
+        '<path d="M0 90 L10 90 L10 100 Z" fill="black" fill-opacity="0.5"/>' +
+        '<text x="60" y="98" font-size="12" fill="black">Hi &amp; bye</text>' +
+        '<![CDATA[ignored]]></svg>';
+
+    loadSVG(svg, function(img, err) {
+        Assert(img, err);
+        var ctx = create();
+        ctx.drawImage(img, 0, 0);
+        var left = pixel(ctx, 2, 20), right = pixel(ctx, 97, 20);
+        Assert(left[0] > 230 && left[2] < 25, "gradient, red side : " + left);
+        Assert(right[2] > 230 && right[0] < 25, "gradient, blue side : " + right);
+        assertPixel(ctx, 50, 50, [0, 255, 0, 255], "stroked circle, transformed group");
+        assertPixel(ctx, 50, 70, TRANSPARENT, "circle not filled");
+        var tri = pixel(ctx, 8, 92); // inside (0,90) (10,90) (10,100)
+        Assert(Math.abs(tri[3] - 128) < 4, "fill-opacity : " + tri);
+        // Some text was drawn
+        var data = ctx.getImageData(60 * RATIO, 86 * RATIO, 40 * RATIO, 14 * RATIO).data, ink = 0;
+        for (var i = 3; i < data.length; i += 4) {
+            if (data[i] > 128) ink++;
+        }
+        Assert(ink > 20, "text : " + ink + " pixels");
+        next();
+    });
+}, 5000);
+
+Tests.registerAsync("SVG image scaled on screen", function(next) {
+    loadSVG(HALVES, function(img, err) {
+        Assert(img, err);
+        // A record (no surface) : drawn again at the scale of the window
+        var canvas = new Canvas(10, 10);
+        canvas.ownSurface = false;
+        canvas.position = "absolute";
+        canvas.left = 200;
+        canvas.top = 200;
+        canvas.originX = 0;
+        canvas.originY = 0;
+        canvas.scale = 10;
+        document.canvas.add(canvas);
+        canvas.getContext("2d").drawImage(img, 0, 0, 10, 10);
+
+        // Wait for the record to be cached as an image, if it ever is
+        setTimeout(function() {
+            readScreen(function(screen) {
+                try {
+                    assertColor(screen(248, 250), RED, "left half, next to the edge");
+                    assertColor(screen(251, 250), BLUE, "right half, next to the edge");
+                } finally {
+                    canvas.removeFromParent();
+                }
+                next();
+            });
+        }, 200);
+    });
+}, 5000);
 // }}}
 
 })();

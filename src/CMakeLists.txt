@@ -262,6 +262,8 @@ add_library(nidiumfrontend STATIC EXCLUDE_FROM_ALL
 set_source_files_properties(Binding/JSWindow.cpp PROPERTIES
     COMPILE_DEFINITIONS NIDIUM_BUILD="${revision}")
 target_include_directories(nidiumfrontend PUBLIC Interface libapenetwork AV)
+# Skia is built with its SVG module (cmake/skia) : SVG images, see Graphics/Image.cpp
+target_compile_definitions(nidiumfrontend PRIVATE NIDIUM_SVG)
 if(WIN32)
     # opengl32.dll only has OpenGL 1.1, see Graphics/GLHeader.h
     target_sources(nidiumfrontend PRIVATE Graphics/GLLoader_win.cpp)

@@ -27,6 +27,7 @@
 #ifdef NIDIUM_SVG
 #include "modules/skshaper/include/SkShaper_factory.h"
 #include "modules/svg/include/SkSVGDOM.h"
+#include "modules/svg/include/SkSVGRenderContext.h"
 #include "modules/svg/include/SkSVGSVG.h"
 #endif
 
@@ -128,9 +129,20 @@ Image *Image::CreateFromSVG(const void *data, size_t len)
         return nullptr;
     }
 
-    /* As a browser : width and height, else the viewBox, else 300x150 */
-    SkSize size = dom->getRoot()->intrinsicSize(SkSVGLengthContext(SkSize::Make(0, 0)));
-    const auto &viewBox = dom->getRoot()->getViewBox();
+    /*
+        As a browser : width and height, else the viewBox (with its ratio when
+        only one of them is given), else 300x150. A percentage gives no size
+        (intrinsicSize() of Skia gives none as soon as one is a percentage).
+    */
+    SkSVGSVG *root = dom->getRoot();
+    SkSVGLengthContext lctx(SkSize::Make(0, 0));
+    auto resolve = [&lctx](const SkSVGLength &length, SkSVGLengthContext::LengthType type) {
+        return length.unit() == SkSVGLength::Unit::kPercentage ? 0 : lctx.resolve(length, type);
+    };
+    SkSize size = SkSize::Make(
+        resolve(root->getWidth(), SkSVGLengthContext::LengthType::kHorizontal),
+        resolve(root->getHeight(), SkSVGLengthContext::LengthType::kVertical));
+    const auto &viewBox = root->getViewBox();
 
     if (size.isEmpty() && viewBox.has_value() && !viewBox->isEmpty()) {
         SkSize box = SkSize::Make(viewBox->width(), viewBox->height());
@@ -143,9 +155,12 @@ Image *Image::CreateFromSVG(const void *data, size_t len)
             size = box;
         }
     }
-    if (size.width() <= 0 || size.height() <= 0 || !std::isfinite(size.width())
-        || !std::isfinite(size.height())) {
-        size = SkSize::Make(300, 150);
+    /* What is still missing : the default size of a replaced element */
+    if (!(size.width() > 0) || !std::isfinite(size.width())) {
+        size.fWidth = 300;
+    }
+    if (!(size.height() > 0) || !std::isfinite(size.height())) {
+        size.fHeight = 150;
     }
 
     dom->setContainerSize(size);

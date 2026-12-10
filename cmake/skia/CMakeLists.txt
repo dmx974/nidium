@@ -9,7 +9,9 @@
 #   - CoreText (macOS) or DirectWrite (Windows) for the fonts
 #   - CoreGraphics (macOS) or WIC (Windows) to decode & encode images (no libpng,
 #     libjpeg-turbo, libwebp, ...)
-#   - no PDF, SVG, XML, skottie, paragraph, ...
+#   - SVG (modules/svg, drawn by SkSVGDOM) with the primitive shaper for its text and
+#     SkXMLParser_nidium.cpp instead of expat as XML parser
+#   - no PDF, skottie, paragraph, ...
 #
 # usage: cmake -G Ninja -DSKIA_SRC=path/to/skia path/to/this/dir
 
@@ -89,7 +91,18 @@ else()
 endif()
 list(TRANSFORM PORT_SOURCES PREPEND ${SKIA_SRC}/)
 
-add_library(skia STATIC ${ENCODER} ${SOURCES} ${FONT_SOURCES} ${PORT_SOURCES})
+# SVG : "skia_enable_svg" (modules/svg), the primitive shaper (no HarfBuzz nor ICU), the
+# resources of skresources and SkDOM/SkXMLWriter of src/xml. SkXMLParser.cpp needs expat :
+# SkXMLParser_nidium.cpp implements the same class.
+gni_sources(SVG_SOURCES
+    modules/svg/svg.gni:skia_svg_renderer_sources
+    modules/skshaper/skshaper.gni:skia_shaper_primitive_sources
+    modules/skresources/skresources.gni:skia_skresources_sources
+    gn/xml.gni:skia_xml_sources)
+list(FILTER SVG_SOURCES EXCLUDE REGEX "SkXMLParser\\.cpp$")
+list(APPEND SVG_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/SkXMLParser_nidium.cpp)
+
+add_library(skia STATIC ${ENCODER} ${SOURCES} ${FONT_SOURCES} ${PORT_SOURCES} ${SVG_SOURCES})
 
 # The Metal backend of Ganesh (SK_METAL in SkUserConfig.h) : "skia_use_metal" in BUILD.gn
 if(APPLE)
