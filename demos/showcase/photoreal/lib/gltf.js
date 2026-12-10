@@ -185,6 +185,7 @@ function parseMaterial(m) {
         doubleSided: !!m.doubleSided,
         unlit: !!ext.KHR_materials_unlit,
         ior: ext.KHR_materials_ior ? ext.KHR_materials_ior.ior : 1.5,
+        dispersion: ext.KHR_materials_dispersion ? ext.KHR_materials_dispersion.dispersion || 0 : 0,
     };
     const cc = ext.KHR_materials_clearcoat;
     if (cc) {

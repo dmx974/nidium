@@ -171,6 +171,7 @@ uniform float uSceneLevels;
 uniform float uThickness;
 uniform vec3 uAttenuationColor;
 uniform float uAttenuationDistance;
+uniform float uDispersion;        // KHR_materials_dispersion: 20 / Abbe number (0: none)
 #endif
 #ifdef SPECULAR_EXT
 uniform float uSpecular;
@@ -194,6 +195,7 @@ uniform float uRain;             // ripples
 // Scene
 uniform vec3 uCameraPos;
 uniform mat4 uView;
+uniform mat4 uViewProj;
 uniform float uTime;
 uniform vec2 uViewport;
 uniform samplerCube uSpecularEnv;
@@ -576,33 +578,53 @@ void main() {
 #endif
 
 #ifdef TRANSMISSION
+    // The part of the light that goes through the surface: it has no diffuse (ambient here, lights below)
+    float trF = uTransmission * (1.0 - metallic);
+    if (uHasTransmissionMap == 1) trF *= texture(uTransmissionMap, tuv(0, 5)).r;
     {
-        float tr = uTransmission;
-        if (uHasTransmissionMap == 1) tr *= texture(uTransmissionMap, tuv(0, 5)).r;
-        // Refraction through a slab of the thickness (screen space: the opaque scene behind)
-        float eta = 1.0 / uIor;
-        vec3 rd = refract(-v, n, eta);
-        vec3 exitP = vWorld + rd * max(uThickness, 0.002);
-        vec4 clip = vClip;
         vec2 screen = gl_FragCoord.xy / uViewport;
-        // Approximate the offset on screen from the refracted direction, in view space
-        vec3 vrd = mat3(uView) * (rd - (-v));
-        vec2 uvT = screen + vrd.xy * (0.04 + uThickness * 0.3);
         float lod = log2(uViewport.x) * a * clamp(uIor * 2.0 - 2.0, 0.0, 1.0);
-        vec3 behind = textureLod(uSceneColor, uvT, lod).rgb;
+        float envLod = roughness * (uEnvLevels - 1.0);
+        vec3 behind;
+#ifdef VOLUME
+        if (uThickness > 0.0) {
+            // A solid: the ray refracted at the entry leaves it at the back, |thickness| further (world units).
+            // Where that point is on screen is what is seen through; the environment in the refracted
+            // direction where it leaves the screen. With dispersion, a ray per channel.
+            float spread = uDispersion > 0.0 ? (uIor - 1.0) * 0.025 * uDispersion : 0.0;
+            for (int ch = 0; ch < 3; ch++) {
+                float ior = uIor + spread * float(ch - 1);
+                vec3 rd = refract(-v, n, 1.0 / ior);
+                vec4 c = uViewProj * vec4(vWorld + rd * uThickness, 1.0);
+                vec2 uvT = c.xy / c.w * 0.5 + 0.5;
+                vec2 e = smoothstep(vec2(0.0), vec2(0.04), uvT) * smoothstep(vec2(0.0), vec2(0.04), 1.0 - uvT);
+                vec3 s = textureLod(uSceneColor, uvT, lod).rgb;
+                if (e.x * e.y < 1.0) s = mix(textureLod(uSpecularEnv, rotY(rd, uEnvRotation), envLod).rgb * uEnvIntensity, s, e.x * e.y);
+                behind[ch] = s[ch];
+                if (spread == 0.0) { behind = s; break; }
+            }
+        } else
+#endif
+        {
+            // Thin walls: the ray goes straight through, only the roughness blurs what is behind
+            behind = textureLod(uSceneColor, screen, lod).rgb;
+        }
 #ifdef VOLUME
         vec3 att = uAttenuationDistance > 0.0 && uAttenuationDistance < 1e6
             ? pow(uAttenuationColor, vec3(uThickness / uAttenuationDistance)) : vec3(1.0);
         behind *= att;
 #endif
         vec3 transmitted = behind * albedo * (1.0 - Fss);
-        color = mix(color, color - kd * irradiance * occlusion * uEnvIntensity + transmitted, tr * (1.0 - metallic));
+        color = mix(color, color - kd * irradiance * occlusion * uEnvIntensity + transmitted, trF);
     }
 #endif
 
     // Direct lights
     vec3 direct = vec3(0.0);
     vec3 diffuseLobe = diffuseColor / PI;
+#ifdef TRANSMISSION
+    diffuseLobe *= 1.0 - trF;
+#endif
     // The sun
     {
         vec3 l = normalize(uSunDir);

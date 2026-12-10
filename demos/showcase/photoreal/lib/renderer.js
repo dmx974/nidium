@@ -26,7 +26,7 @@ export class Material {
             occlusionStrength: 1, alphaMode: "OPAQUE", alphaCutoff: 0.5, doubleSided: false, ior: 1.5,
             baseMap: null, normalMap: null, mrMap: null, occlusionMap: null, emissiveMap: null,
             uvSets: [0, 0, 0, 0], emissiveUV: 0, uvTransform: null, triplanar: 0,
-            clearcoat: null, sheen: null, transmission: null, volume: null, specular: null, iridescence: null,
+            clearcoat: null, sheen: null, transmission: null, volume: null, specular: null, iridescence: null, dispersion: 0,
             unlit: false, wet: null, castShadow: true, planar: 0,
         }, o);
     }
@@ -82,7 +82,8 @@ export class Material {
         }
         const tr = this.transmission;
         if (tr) {
-            p.set("uTransmission", tr.factor).set("uTransmissionMap", tr.map).set("uHasTransmissionMap", tr.map ? 1 : 0);
+            p.set("uTransmission", tr.factor).set("uTransmissionMap", tr.map).set("uHasTransmissionMap", tr.map ? 1 : 0)
+                .set("uDispersion", this.dispersion || 0);
             const vol = this.volume || {};
             p.set("uThickness", vol.thickness || 0).set("uAttenuationColor", vol.attenuationColor || [1, 1, 1])
                 .set("uAttenuationDistance", vol.attenuationDistance === undefined || vol.attenuationDistance === Infinity ? 1e9 : vol.attenuationDistance);
@@ -265,7 +266,7 @@ export class Model {
             const mat = new Material({
                 name: m.name, baseColor: m.baseColorFactor, metallic: m.metallicFactor, roughness: m.roughnessFactor,
                 emissive: m.emissiveFactor.map((c) => c * m.emissiveStrength), alphaMode: m.alphaMode, alphaCutoff: m.alphaCutoff,
-                doubleSided: m.doubleSided, ior: m.ior, unlit: m.unlit,
+                doubleSided: m.doubleSided, ior: m.ior, dispersion: m.dispersion, unlit: m.unlit,
                 baseMap: texture(m.baseColorTexture), normalMap: texture(m.normalTexture), mrMap: texture(m.metallicRoughnessTexture),
                 occlusionMap: texture(m.occlusionTexture), emissiveMap: texture(m.emissiveTexture),
                 normalScale: m.normalTexture && m.normalTexture.scale !== undefined ? m.normalTexture.scale : 1,

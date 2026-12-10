@@ -22,7 +22,7 @@ const ASSETS = DIR + "/../assets";
 
 const PRODUCTS = [
     { name: "CONCEPT CAR", path: "khronos/CarConcept/glTF/CarConcept.gltf", size: 4.6, groundY: 0.023, credit: "CarConcept, Eric Chadwick / DGG, CC-BY 4.0" },
-    { name: "CHRONOGRAPH", path: "khronos/ChronographWatch/glTF/ChronographWatch.gltf", size: 2.2, credit: "ChronographWatch, Eric Chadwick / DGG, CC-BY 4.0" },
+    { name: "CHRONOGRAPH", path: "khronos/ChronographWatch/glTF/ChronographWatch.gltf", size: 2.2, credit: "Chronograph, Eric Chadwick / DGG, CC-BY 4.0" },
     { name: "CHESS SET", path: "khronos/ABeautifulGame/glTF/ABeautifulGame.gltf", size: 2.6, credit: "A Beautiful Game, ASWF / Ed Mackey, CC-BY 4.0" },
 ];
 const ENVS = [

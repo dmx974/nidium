@@ -58,6 +58,15 @@ function text(ctx, s, x, y, size, color, align = "left", weight = "") {
 
 const ROW = { stat: 20, graph: 58, slider: 34, toggle: 22, choice: 40, button: 30, text: 18, gap: 10, bars: 74 };
 
+// The chips of a choice: as many per line as their longest label allows (Consolas 10px: 5.5 px per character),
+// on several lines when they don't fit on one
+function chips(r, w) {
+    const n = r.options.length, longest = Math.max(1, ...r.options.map((o) => String(o).length));
+    const cols = Math.max(1, Math.min(n, Math.floor((w - 24) / (longest * 5.5 + 12))));
+    return { cols, lines: Math.ceil(n / cols), bw: (w - 24) / cols };
+}
+const rowHeight = (r, w) => (r.type === "choice" ? 20 + chips(r, w).lines * 20 : ROW[r.type]);
+
 class Panel {
     constructor(hud, id, o) {
         this.hud = hud;
@@ -91,9 +100,10 @@ class Panel {
     }
     button(label, onClick) { return this._add({ type: "button", label, onClick }); }
 
-    height() { return 34 + this.rows.reduce((h, r) => h + ROW[r.type], 0) + 10; }
+    height() { return 34 + this.rows.reduce((h, r) => h + rowHeight(r, this.o.w), 0) + 10; }
 
     mount(root) {
+        this.root = root;
         const h = this.height(), w = this.o.w;
         if (this.canvas) this.canvas.removeFromParent && this.canvas.removeFromParent();
         const c = this.canvas = new Canvas(w, h);
@@ -113,20 +123,28 @@ class Panel {
         c.addEventListener("mousedown", (e) => this._mouse("down", e.layerX, e.layerY));
         c.addEventListener("mousemove", (e) => this._mouse("move", e.layerX, e.layerY));
         c.addEventListener("mouseup", (e) => this._mouse("up", e.layerX, e.layerY));
-        this.place();
+        for (const p of this.hud.panels) if (p.canvas) p.place();
         this.dirty = true;
     }
 
     place() {
         const W = window.innerWidth, H = window.innerHeight, o = this.o;
+        // A panel anchored at the top never covers the one above it on the same side (a choice can grow)
+        let y = o.y;
+        if (o.anchor[0] === "t") {
+            for (const p of this.hud.panels) {
+                if (p === this) break;
+                if (p.canvas && p.o.anchor === o.anchor) y = Math.max(y, p.canvas.top + p.h + 8);
+            }
+        }
         this.canvas.left = Math.round(o.anchor[1] === "r" ? W - o.x - this.w : o.x);
-        this.canvas.top = Math.round(o.anchor[0] === "b" ? H - o.y - this.h : o.y);
+        this.canvas.top = Math.round(o.anchor[0] === "b" ? H - o.y - this.h : y);
     }
 
     _rowAt(y) {
         let top = 34;
         for (const r of this.rows) {
-            const h = ROW[r.type];
+            const h = rowHeight(r, this.w);
             if (y >= top && y < top + h) return { r, top };
             top += h;
         }
@@ -154,8 +172,9 @@ class Panel {
             this.hud.emit("control", { panel: this.id, label: r.label, value: r.value });
         }
         if (r.type === "choice") {
-            const n = r.options.length, bw = (this.w - 24) / n;
-            const i = Math.max(0, Math.min(n - 1, Math.floor((x - 12) / bw)));
+            const n = r.options.length, { cols, bw } = chips(r, this.w);
+            const line = Math.max(0, Math.floor((y - hit.top - 18) / 20));
+            const i = Math.max(0, Math.min(n - 1, line * cols + Math.max(0, Math.min(cols - 1, Math.floor((x - 12) / bw)))));
             if (i !== r.index) {
                 r.index = i;
                 this.dirty = true;
@@ -192,6 +211,8 @@ class Panel {
     }
 
     draw() {
+        // New options of a choice can need more lines: a taller canvas
+        if (this.root && this.height() !== this.h) this.mount(this.root);
         const ctx = this.ctx, w = this.w, h = this.h, accent = this.o.accent;
         const k = 10;
         ctx.clearRect(0, 0, w, h);
@@ -216,7 +237,7 @@ class Panel {
 
         let y = 34;
         for (const r of this.rows) {
-            const rh = ROW[r.type];
+            const rh = rowHeight(r, w);
             if (r.type === "stat") {
                 text(ctx, r.label, 12, y + 14, 11, COL.dim);
                 text(ctx, String(r.get()), w - 12, y + 14, 12, r.color || COL.text, "right");
@@ -285,9 +306,9 @@ class Panel {
                 ctx.fillRect(r.value ? bx + 17 : bx + 3, by + 3, 9, 7);
             } else if (r.type === "choice") {
                 text(ctx, r.label, 12, y + 12, 11, COL.dim);
-                const n = r.options.length, bw = (w - 24) / n;
+                const { cols, bw } = chips(r, w);
                 r.options.forEach((opt, i) => {
-                    const bx = 12 + i * bw, by = y + 18;
+                    const bx = 12 + (i % cols) * bw, by = y + 18 + Math.floor(i / cols) * 20;
                     const on = i === r.index;
                     ctx.fillStyle = on ? rgba(accent, 0.22) : "rgba(120, 220, 255, 0.04)";
                     ctx.fillRect(bx + 1, by, bw - 2, 18);
