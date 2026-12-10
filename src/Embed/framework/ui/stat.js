@@ -6,6 +6,7 @@
 /*
     <ui-stat label="Revenue" value="$12,480" delta="+12.5%"></ui-stat>
     delta : starts with "-" => red with a down arrow, otherwise green with an up arrow
+    inverse : lower is better, the colors are swapped (the arrows are not)
 */
 {
     class Stat extends UI.Component {
@@ -14,7 +15,9 @@
                 label: { type: String },
                 value: { type: String },
                 delta: { type: String },
-                hint:  { type: String }
+                hint:  { type: String },
+                /* Lower is better : a falling delta is green, a rising one red */
+                inverse: { type: Boolean, default: false }
             };
         }
         get interactive() { return false; }
@@ -22,8 +25,9 @@
             super(attributes);
             this.coating = 16;
             this.style.flexShrink = 0;
-            this.style.width = 200;
-            this.style.height = 104;
+            /* Defaults : a width or a height given by a class or by style are kept */
+            if (this.style.width == null) this.style.width = 200;
+            if (this.style.height == null) this.style.height = 104;
         }
         paint(ctx, w, h) {
             const t = UI.theme;
@@ -48,7 +52,7 @@
             ctx.fillText(this.value, 20, 58);
             if (this.delta) {
                 const down = this.delta.trim()[0] == "-";
-                const c = down ? t.destructive : t.success;
+                const c = down != this.inverse ? t.destructive : t.success;
                 UI.drawIcon(ctx, down ? "ion-arrow-down-b" : "ion-arrow-up-b", 26, 86, 12, c);
                 UI.setFont(ctx, { fontSize: 13, fontFamily: t.fontFamilyStrong });
                 ctx.fillStyle = c;

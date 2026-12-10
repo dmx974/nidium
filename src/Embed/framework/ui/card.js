@@ -20,7 +20,7 @@
         constructor(attributes) {
             super(attributes);
             this.coating = 24;
-            this.style.flexDirection = "column";
+            /* The direction is the default of the element (column) : NSS and inline styles set before are kept */
             this.style.flexShrink = 0;
         }
         paint(ctx, w, h) {

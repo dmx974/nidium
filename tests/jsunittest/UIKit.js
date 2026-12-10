@@ -1959,4 +1959,256 @@ Tests.registerAsync("UIKit timeline : items, first and last", function(next) {
 
 // }}}
 
+// {{{ Fixes of the kit findings
+
+Tests.registerAsync("UIKit classes apply to a component that sets default sizes", function(next) {
+    var a = name("a"), b = name("b"), id = name("stat");
+    create(`<nss>${a}: { width: 120 }, ${b}: { height: 30 }</nss>` +
+           `<ui-stat id="${id}" class="${a} ${b}" label="x" value="1"></ui-stat>`, function(container) {
+        var el = find(container, id);
+        Assert.equal(el.style.width, 120, "width of the first class");
+        Assert.equal(el.style.height, 30, "height of the second class");
+        done(container, next);
+    });
+}, 3000);
+
+Tests.registerAsync("UIKit card keeps the direction of its NSS class", function(next) {
+    var a = name("row"), id = name("card"), id2 = name("card");
+    create(`<nss>${a}: { flexDirection: "row" }</nss>` +
+           `<ui-card id="${id}" class="${a}"></ui-card><ui-card id="${id2}"></ui-card>`, function(container) {
+        Assert.equal(find(container, id).style.flexDirection, "row", "class");
+        Assert.equal(find(container, id2).style.flexDirection, "column", "default");
+        done(container, next);
+    });
+}, 3000);
+
+Tests.registerAsync("UIKit text in a row takes the width of its text", function(next) {
+    var id = name("t"), id2 = name("t2");
+    create(`<section style="flexDirection: 'row', width: 300, height: 40"><ui-text id="${id}">Hello world</ui-text>` +
+           `<ui-text id="${id2}" style="width: 50">Hello world</ui-text></section>`, function(container) {
+        setTimeout(function() {
+            var w = find(container, id).getDimensions().width;
+            Assert.equal(w > 40, true, "measured (" + w + ")");
+            Assert.equal(find(container, id2).getDimensions().width, 50, "given width kept");
+            done(container, next);
+        }, 100);
+    });
+}, 3000);
+
+Tests.registerAsync("UIKit stat inverse swaps the colors", function(next) {
+    var id = name("stat");
+    create(`<ui-stat id="${id}" label="x" value="1" delta="-3%" inverse="true"></ui-stat>`, function(container) {
+        var el = find(container, id);
+        Assert.equal(el.inverse, true, "prop");
+        Assert.equal(find(container, id).delta, "-3%", "delta");
+        done(container, next);
+    });
+}, 3000);
+
+Tests.registerAsync("UIKit a component class not given to UI.define is repaired and reported once", function(next) {
+    var id = name("raw"), errors = [], old = console.error;
+    class Raw extends UI.Component {
+        constructor(attributes) { super(attributes); this.style.height = 33; }
+        paint() {}
+    }
+    console.error = function(m) { errors.push(String(m)); };
+    var e1 = new Raw({}), e2 = new Raw({});
+    console.error = old;
+    Assert.equal(errors.length, 1, "reported once");
+    Assert.equal(errors[0].indexOf("UI.define") >= 0, true, "message");
+    Assert.equal("width" in require("ElementsStyles").StyleContainer.Get(Raw.prototype).prototype, true, "repaired");
+    next();
+}, 3000);
+
+// }}}
+
+// {{{ Data table (simulated mouse)
+
+function tableRows(n) {
+    const REGIONS = ["Europe", "Asia", "Africa", "Oceania", "America"];
+    const rows = new Array(n);
+    for (let i = 0; i < n; i++) {
+        rows[i] = { name: "N" + i, region: REGIONS[i % 5], amount: ((i * 7919) % 100000) / 100,
+                    score: i % 101, date: new Date(2025, 0, 1 + (i % 365)) };
+    }
+    return rows;
+}
+
+function mountTable(callback) {
+    const id = name("dt");
+    wideCreate(`<ui-data-table id="${id}" selectable="true" filters="true" style="width: 680, height: 400"></ui-data-table>`, function(container) {
+        const table = find(container, id);
+        table.columns = [
+            { key: "name", label: "Name", width: 150 },
+            { key: "region", label: "Region", width: 120 },
+            { key: "amount", label: "Amount", type: "number", decimals: 2, width: 110 },
+            { key: "score", label: "Score", type: "number", width: 90 },
+            { key: "date", label: "Date", type: "date", width: 110 }
+        ];
+        table.rows = tableRows(100000);
+        setTimeout(function() { callback(container, table, UI.bounds(table)); }, 100);
+    });
+}
+
+function sortedBy(view, key, dir, count) {
+    for (let i = 1; i < count; i++) {
+        if (dir * (view[i][key] - view[i - 1][key]) < 0) return false;
+    }
+    return true;
+}
+
+Tests.registerAsync("UIKit data-table : header clicks sort, Shift adds a key", function(next) {
+    mountTable(function(container, table, b) {
+        const hy = b.top + 20;
+        const amountX = b.left + 40 + 150 + 120 + 55, scoreX = b.left + 40 + 150 + 120 + 110 + 45;
+        const seen = {};
+        MouseSteps([
+            function() { window.simulateMouse("click", amountX, hy); },
+            function() { seen.asc = sortedBy(table.view, "amount", 1, 2000); seen.first = table.sort; },
+            function() { window.simulateMouse("click", amountX, hy); },
+            function() { seen.desc = sortedBy(table.view, "amount", -1, 2000); },
+            function() { window.emit("keydown", { keyCode: 16, shiftKey: true }); },
+            function() { window.simulateMouse("click", scoreX, hy); },
+            function() { window.emit("keyup", { keyCode: 16 }); seen.multi = table.sort; },
+            function() { window.simulateMouse("click", scoreX, hy); }
+        ], function() {
+            try {
+                Assert.equal(JSON.stringify(seen.first), '[{"key":"amount","dir":"asc"}]', "a click sorts ascending");
+                Assert(seen.asc, "the 2000 first rows ascending");
+                Assert(seen.desc, "a second click : descending");
+                Assert.equal(JSON.stringify(seen.multi), '[{"key":"amount","dir":"desc"},{"key":"score","dir":"asc"}]', "Shift + click adds a key");
+                Assert.equal(JSON.stringify(table.sort), '[{"key":"score","dir":"desc"}]', "a click without Shift keeps only its column");
+                Assert(table.paintedRows > 0 && table.paintedRows <= 10, "only the rows in view are painted : " + table.paintedRows);
+            } finally {
+                done(container, next);
+            }
+        });
+    });
+}, 6000);
+
+Tests.registerAsync("UIKit data-table : the filter row, text and ranges", function(next) {
+    mountTable(function(container, table, b) {
+        const fy = b.top + 40 + 18, regionX = b.left + 40 + 150 + 60;
+        const seen = {};
+        MouseSteps([
+            function() { window.simulateMouse("click", regionX, fy); },
+            function() { typeText("as"); typeText("ia"); },
+            function() {
+                seen.count = table.rowCount;
+                seen.all = table.view.every(function(r) { return r.region == "Asia"; });
+                key(table, 27);
+            },
+            function() {
+                seen.cleared = table.rowCount;
+                table.setFilter("score", "90..100");
+                seen.range = table.rowCount;
+                table.setFilter("amount", ">999.5");
+                seen.both = table.view.every(function(r) { return r.amount > 999.5 && r.score >= 90; });
+                table.setFilter("date", "<2025-01-03");
+                seen.date = table.view.every(function(r) { return r.date.getDate() < 3 && r.date.getMonth() == 0; }) && table.rowCount > 0;
+            }
+        ], function() {
+            try {
+                let expected = 0;
+                for (let i = 0; i < 100000; i++) if (i % 101 >= 90) expected++;
+                Assert.equal(seen.count, 20000, "typed in the filter of a column : its rows");
+                Assert(seen.all, "only the rows that contain the text");
+                Assert.equal(seen.cleared, 100000, "Escape clears the filter");
+                Assert.equal(seen.range, expected, "a range of numbers");
+                Assert(seen.both, "two filters at once");
+                Assert(seen.date, "a date before");
+            } finally {
+                UI.blur();
+                done(container, next);
+            }
+        });
+    });
+}, 6000);
+
+Tests.registerAsync("UIKit data-table : resize and move a column by dragging", function(next) {
+    mountTable(function(container, table, b) {
+        const hy = b.top + 20, edge = b.left + 40 + 150 + 120;
+        let width = 0;
+        MouseSteps([
+            function() { window.simulateMouse("down", edge, hy); },
+            function() { window.simulateMouse("move", edge + 20, hy); },
+            function() { window.simulateMouse("move", edge + 40, hy); },
+            function() { window.simulateMouse("up", edge + 40, hy); },
+            function() { width = table.col("region").width; },
+            /* Region (190 to 350) dragged over Score (460 to 550) */
+            function() { window.simulateMouse("down", b.left + 250, hy); },
+            function() { window.simulateMouse("move", b.left + 350, hy); },
+            function() { window.simulateMouse("move", b.left + 500, hy); },
+            function() { window.simulateMouse("up", b.left + 500, hy); }
+        ], function() {
+            try {
+                Assert.equal(width, 160, "the edge dragged by 40 px");
+                Assert.equal(table.columns.map(function(c) { return c.key; }).join(","), "name,amount,score,region,date", "the column moved");
+                Assert.equal(table.sort.length, 0, "a drag doesn't sort");
+            } finally {
+                done(container, next);
+            }
+        });
+    });
+}, 6000);
+
+Tests.registerAsync("UIKit data-table : checkboxes, Shift range, select all, keyboard, wheel", function(next) {
+    mountTable(function(container, table, b) {
+        const rowY = function(i) { return b.top + 76 + i * 36 + 18; };
+        const cx = b.left + 20;
+        const seen = {};
+        MouseSteps([
+            function() { window.simulateMouse("click", cx, rowY(0)); },
+            function() { window.emit("keydown", { keyCode: 16, shiftKey: true }); },
+            function() { window.simulateMouse("click", cx, rowY(3)); },
+            function() { window.emit("keyup", { keyCode: 16 }); seen.range = table.selected.map(function(r) { return r.name; }).join(","); },
+            function() { window.simulateMouse("click", cx, b.top + 20); },
+            function() { seen.all = table.selected.length; window.simulateMouse("click", cx, b.top + 20); },
+            function() { seen.none = table.selected.length; window.simulateMouse("click", b.left + 40 + 150 + 120 + 50, rowY(1)); },
+            function() {
+                seen.click = table.active.index + ":" + table.active.column.key;
+                key(table, 40); key(table, 39); key(table, 32);
+                seen.keys = table.active.index + ":" + table.active.column.key + ":" + table.isSelected(table.active.row);
+                table.onKeyDown({ keyCode: 35, ctrlKey: true });
+                seen.end = table.active.index + ":" + (table.scrollY == table.maxScrollY);
+                table.onKeyDown({ keyCode: 36, ctrlKey: true });
+            },
+            function() { window.simulateMouse("wheel", b.left + 300, b.top + 200, 0, 360); },
+            function() { seen.wheel = table.scrollY; }
+        ], function() {
+            try {
+                Assert.equal(seen.range, "N0,N1,N2,N3", "a checkbox, then Shift + click : the range");
+                Assert.equal(seen.all, 100000, "the checkbox of the header selects every row");
+                Assert.equal(seen.none, 0, "and again none");
+                Assert.equal(seen.click, "1:amount", "a click makes a cell active");
+                Assert.equal(seen.keys, "2:score:true", "Down, Right, Space selects the row");
+                Assert.equal(seen.end, "99999:true", "Ctrl+End : the last row, scrolled to");
+                Assert(seen.wheel > 0, "the wheel scrolls : " + seen.wheel);
+            } finally {
+                UI.blur();
+                done(container, next);
+            }
+        });
+    });
+}, 6000);
+
+Tests.registerAsync("UIKit data-table : export to CSV", function(next) {
+    const table = Elements.Create("ui-data-table", { selectable: true });
+    table.columns = [
+        { key: "name", label: "Name" },
+        { key: "amount", label: "Amount", type: "number", decimals: 2 },
+        { key: "date", label: "Date", type: "date" },
+        { key: "spark", label: "Spark", type: "custom", paint: function() {} }
+    ];
+    table.rows = [{ name: 'A, "B"', amount: 1234.5, date: new Date(2025, 2, 4) }, { name: "C\nD", amount: null, date: null }];
+    Assert.equal(table.export(), 'Name,Amount,Date\n"A, ""B""",1234.5,2025-03-04\n"C\nD",,\n', "quotes, separators, raw numbers, ISO dates, no custom column");
+    table.select([table.rows[1]]);
+    Assert.equal(table.export({ selectedOnly: true, header: false, separator: ";" }), '"C\nD";;\n', "the selected rows, without the header");
+    table.setSort([{ key: "amount", dir: "asc" }]);
+    Assert.equal(table.view[1].name, "C\nD", "empty values sort last");
+    next();
+}, 2000);
+
+// }}}
+
 })();

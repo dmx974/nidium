@@ -23,7 +23,7 @@
 */
 {
     const Elements = require("Elements");
-    const { ElementStyle } = require("ElementsStyles");
+    const { ElementStyle, StyleContainer } = require("ElementsStyles");
     const R = require("Reactive");
 
     const UI = globalThis.UI = {};
@@ -602,6 +602,38 @@
         return props;
     }
 
+    /*
+        A class that extends a component without going through UI.define()
+        was never given the style properties of its parents (ElementStyle.Inherit()):
+        its sizes and numeric styles are ignored. It is repaired for the next
+        instances (this one is already built), and reported once.
+    */
+    const s_Reported = new Set();
+    /* The container of a class that was never Inherit'ed has no style property (the element creates it empty) */
+    function hasStyles(proto) {
+        const sc = StyleContainer.Get(proto);
+        return !!sc && "width" in sc.prototype;
+    }
+
+    function ensureStyles(cls, el) {
+        if (!cls || hasStyles(cls.prototype)) {
+            return;
+        }
+        const chain = [];
+        for (let p = cls.prototype; p && !hasStyles(p); p = Object.getPrototypeOf(p)) {
+            chain.unshift(p);
+        }
+        for (const p of chain) {
+            ElementStyle.Inherit(p.constructor);
+        }
+        if (!s_Reported.has(cls)) {
+            s_Reported.add(cls);
+            console.error("UI: the class " + cls.name + " extends UI.Component but was not registered with UI.define(\"name\", " +
+                cls.name + ") : its sizes and styles are ignored for the first element. Register it, or call " +
+                "require(\"ElementsStyles\").ElementStyle.Inherit(" + cls.name + ") once after the class.");
+        }
+    }
+
     UI.Component = class extends Elements.Element {
         /*
             name : { type: Number|String|Boolean|Array|Object|Function, default,
@@ -621,6 +653,7 @@
         constructor(attributes = {}) {
             super(attributes);
             install();
+            ensureStyles(new.target, this);
 
             this._uiValues   = {};
             /* The props set before the end of the constructors : given to

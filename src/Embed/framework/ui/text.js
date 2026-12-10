@@ -42,6 +42,16 @@
             const s = this.spec();
             this.style.height = s.lineHeight;
             this._lines = null;
+            /* In a row nothing gives the width : the text takes its own (one line) */
+            const parent = this.getParent && this.getParent();
+            const row = parent && parent.style && String(parent.style.flexDirection).indexOf("row") == 0;
+            if (row && (this.style.width == null || this._autoWidth)) {
+                this._autoWidth = true;
+                this.style.width = Math.ceil(UI.measureText(this.content || "", this.font()) + (s.pad || 0) * 2) + 1;
+            } else if (this._autoWidth) {
+                this._autoWidth = false;
+                this.style.width = undefined;
+            }
         }
         paint(ctx, w, h) {
             const t = UI.theme, s = this.spec(), font = this.font();

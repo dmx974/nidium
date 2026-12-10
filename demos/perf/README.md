@@ -16,17 +16,21 @@ was started from):
 
 ## Numbers
 
-Measured on Windows 10, NVIDIA GeForce RTX 4090, display at 164 Hz, OpenGL build (`bin\nidium.exe`):
+Measured on 2026-12-10, Windows 10, NVIDIA GeForce RTX 4090, display at 164 Hz, OpenGL build (`bin\nidium.exe`).
+The steps are the averages of `NIDIUM_FRAME_TIMING=1` (set in the environment of the process), in ms per frame, over
+the frames after the warm-up (the first 120-frame line is skipped):
 
-| Benchmark | Objects | fps (5 s average) |
-|---|---|---|
-| boxes | 10 000 boxes moved every frame | 73.3 and 75.6 |
-| list | 1 000 000 rows, scrolled | 165.3 |
-| text | 2 000 labels changed every frame | 165.3 |
+| Benchmark | Objects | fps (5 s average) | js | layout | layerize | composition | draw | flush |
+|---|---|---|---|---|---|---|---|---|
+| boxes | 10 000 boxes moved every frame | 68.9 and 73.0 (two runs) | 1.39 | 2.70 | 1.63 | 1.75 | 5.48 | 0.93 |
+| list | 1 000 000 rows, scrolled | 164.9 | 0.04 | 0.03 | 0.06 | 0.01 | 0.05 | 0.14 |
+| text | 2 000 labels changed every frame | 164.3 | 1.35 | 0.00 | 1.21 | 0.14 | 0.27 | 0.14 |
 
-Creating the 10 000 boxes took 32 ms.
+The steps of boxes add up to about 13.9 ms, which is the frame at 72 fps. Creating the 10 000 boxes took 33 to 34 ms.
+The timing lines are printed every 120 frames, so each run gives only two or three averages: the boxes fps varied by
+about 6 % between runs.
 
 **The list and text numbers are the refresh rate of the display, not the speed of the engine:** the frames
-are paced by the display, so they stop at the refresh rate (165.3 fps here, for a display reported at 164 Hz).
-They show that the work fits in one refresh, not how much more it could do. The boxes benchmark is the one
-that is over the limit: 10 000 nodes laid out and moved each frame.
+are paced by the display (164 Hz here), so they stop at the refresh rate. Their steps take well under 2 ms, which shows
+that the work fits in one refresh, not how much more it could do. The boxes benchmark is the one that is over the
+limit: 10 000 nodes laid out and moved each frame, most of the time in `draw`.
