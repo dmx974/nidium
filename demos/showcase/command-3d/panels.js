@@ -149,13 +149,17 @@ class Deck {
     featuredArc() {
         // The longest lived arc that is flowing now; kept while it flows
         const E = this.room.earth;
-        if (this.arc && this.arc.life > 0.05 && this.arc.life < 0.9 && !E.hidden(E.toWorld(this.arc.mid), this.room.cam.eye)) return this.arc;
+        if (this.arc && this.arc.life > 0.05 && this.arc.life < 0.9 && !E.hidden(E.toWorld(this.arc.mid), this.room.cam.eye)) {
+            E.featured = this.arc.phase;
+            return this.arc;
+        }
         let best = null;
         for (const a of E.arcs) {
             if (a.life < 0.2 || a.life > 0.6 || E.hidden(E.toWorld(a.mid), this.room.cam.eye)) continue;
             if (!best || a.rate > best.rate) best = a;
         }
         if (best) this.arc = best;
+        E.featured = best ? best.phase : -1;
         return best || null;
     }
     peakColumn() {

@@ -21,12 +21,15 @@ window.addEventListener("ready", () => {
     canvas.top = 0;
     root.add(canvas);
     const gl = canvas.getContext("webgl");
+    GX.caps(gl);
 
     const cam = new Camera();
     const post = new Post(gl);
     const space = new Space(gl);
     space.buildDeck(STATIONS);
+    const mapStart = Date.now();
     const earth = new Earth(gl, STATIONS[0].center, 10);
+    console.log("[helios] map: " + (GEO.real ? "Natural Earth" : "outlines by hand") + ", " + (Date.now() - mapStart) + " ms");
     const terrain = new Terrain(gl, STATIONS[1].at);
     const graph = new Graph(gl, STATIONS[2].at);
     const frame = { cam, time: 0, dt: 0, res: [W, H] };

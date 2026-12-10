@@ -4,6 +4,7 @@
         <viewport>1600x900</viewport>
         <identifier>com.nidium.showcase.command3d</identifier>
         <resizable>true</resizable>
+        <access>../photoreal/assets</access>
     </meta>
     <assets>
         <script src="bus.js"></script>

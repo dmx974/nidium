@@ -1,8 +1,8 @@
 /*
- * Helios Command: the geography of the Earth station. Coarse outlines of the land (longitude, latitude), drawn
- * from memory, rasterized once in an equirectangular texture: R is the land (blurred, the shader adds the
- * detail of the coasts with noise), G the lights of the cities, B a wider blur of the land (the shelf of the
- * oceans and the glow of the coasts).
+ * Helios Command: the geography of the Earth station. The land is the one of Natural Earth when its files were
+ * downloaded (see ASSETS.md), else coarse outlines (longitude, latitude) drawn from memory. It is rasterized once
+ * in an equirectangular texture: R is the land (blurred, the shader adds the detail of the coasts with noise),
+ * G the lights of the cities, B a wider blur of the land (the shelf of the oceans and the glow of the coasts).
  */
 "use strict";
 
@@ -144,20 +144,51 @@ GEO.dir = function(lon, lat) {
     return [Math.cos(b) * Math.cos(a), Math.sin(b), -Math.cos(b) * Math.sin(a)];
 };
 
+/*
+ * The real coasts: the land and the lakes of Natural Earth (1:50m, public domain), when tools/fetch-assets.js
+ * downloaded them. Each polygon is a list of rings (the outline, then its holes). Returns null without the files.
+ */
+GEO.natural = function() {
+    if (process.argv.indexOf("--procedural") != -1) return null;
+    const read = (name) => {
+        const out = [];
+        const json = JSON.parse(File.readSync("../photoreal/assets/naturalearth/" + name, { encoding: "utf8" }));
+        for (const f of json.features) {
+            const g = f.geometry;
+            if (g.type == "Polygon") out.push(g.coordinates);
+            else if (g.type == "MultiPolygon") for (const p of g.coordinates) out.push(p);
+        }
+        return out;
+    };
+    try {
+        const land = read("ne_50m_land.geojson");
+        let lakes = [];
+        try { lakes = read("ne_50m_lakes.geojson"); } catch (e) { /* the land alone will do */ }
+        return land.length ? { land, lakes } : null;
+    } catch (e) {
+        return null;
+    }
+};
+
 /* The land, the lights and the shelf: RGBA pixels of an equirectangular map (u: -180 to 180, v: 90 to -90) */
 GEO.rasterize = function(W, H) {
     const land = new Float32Array(W * H);
-    const fill = (poly, value) => {
+    const real = GEO.natural();
+    GEO.real = !!real;
+    // Even-odd fill of the rings of a polygon, line by line
+    const fill = (rings, value) => {
         let lo = 90, hi = -90;
-        for (const p of poly) { lo = Math.min(lo, p[1]); hi = Math.max(hi, p[1]); }
+        for (const poly of rings) for (const p of poly) { lo = Math.min(lo, p[1]); hi = Math.max(hi, p[1]); }
         const y0 = Math.max(0, Math.floor((90 - hi) / 180 * H)), y1 = Math.min(H - 1, Math.ceil((90 - lo) / 180 * H));
         const xs = [];
         for (let y = y0; y <= y1; y++) {
             const lat = 90 - (y + 0.5) / H * 180;
             xs.length = 0;
-            for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-                const a = poly[i], b = poly[j];
-                if ((a[1] > lat) != (b[1] > lat)) xs.push(a[0] + (lat - a[1]) / (b[1] - a[1]) * (b[0] - a[0]));
+            for (const poly of rings) {
+                for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+                    const a = poly[i], b = poly[j];
+                    if ((a[1] > lat) != (b[1] > lat)) xs.push(a[0] + (lat - a[1]) / (b[1] - a[1]) * (b[0] - a[0]));
+                }
             }
             xs.sort((a, b) => a - b);
             for (let k = 0; k + 1 < xs.length; k += 2) {
@@ -166,8 +197,13 @@ GEO.rasterize = function(W, H) {
             }
         }
     };
-    for (const p of GEO.LAND) fill(p, 1);
-    for (const p of GEO.WATER) fill(p, 0);
+    if (real) {
+        for (const p of real.land) fill(p, 1);
+        for (const p of real.lakes) fill(p, 0);
+    } else {
+        for (const p of GEO.LAND) fill([p], 1);
+        for (const p of GEO.WATER) fill([p], 0);
+    }
 
     // Box blurs (wrapping in longitude)
     const blur = (src, r) => {
@@ -191,7 +227,9 @@ GEO.rasterize = function(W, H) {
         return out;
     };
     const k = W / 1024;
-    const soft = blur(blur(land, Math.round(2 * k)), Math.round(2 * k));
+    // The outlines drawn by hand are coarse: they are blurred, and the shader breaks them with noise. The real ones
+    // only lose their steps
+    const soft = real ? blur(land, Math.max(1, Math.round(0.5 * k))) : blur(blur(land, Math.round(2 * k)), Math.round(2 * k));
     const shelf = blur(blur(land, Math.round(9 * k)), Math.round(9 * k));
 
     // City lights: the cities, and a lot of small towns scattered around them and along the populated regions

@@ -28,7 +28,7 @@ const EARTH_FS = `
 precision highp float;
 uniform sampler2D u_map;
 uniform vec3 u_sun, u_eye;
-uniform float u_time;
+uniform float u_time, u_real;
 varying vec3 v_local, v_n, v_world;
 ` + NOISE_GLSL + `
 void main() {
@@ -40,7 +40,8 @@ void main() {
     // The coasts: the outlines are coarse, noise breaks them where there is a coast nearby
     float rough = fbm3(l * 13.0);
     float fine = noise3(l * 60.0);
-    float mask = g.r + (rough - 0.5) * 0.34 * smoothstep(0.02, 0.4, g.b) + (fine - 0.5) * 0.06;
+    // (u_real: the coasts of Natural Earth, which only need their pixels hidden)
+    float mask = g.r + ((rough - 0.5) * 0.34 * smoothstep(0.02, 0.4, g.b) + (fine - 0.5) * 0.06) * mix(1.0, 0.22, u_real);
     float land = smoothstep(0.47, 0.53, mask);
     float coast = (1.0 - smoothstep(0.0, 0.045, abs(mask - 0.5))) * smoothstep(0.03, 0.2, g.b);
 
@@ -166,7 +167,7 @@ void main() {
     v_edge = a_side;
     v_k = a_k;
     v_sel = abs(a_orbit.w - u_sel) < 0.5 ? 1.0 : 0.0;
-    gl_Position = ribbon(u_viewProj, orbit(a_k * len), orbit(a_k * len - 0.02), a_side, mix(3.0, 1.2, a_k) * (1.0 + v_sel));
+    gl_Position = ribbon(u_viewProj, orbit(a_k * len), orbit(a_k * len - 0.02), a_side, mix(2.2, 1.0, a_k) * (1.0 + v_sel * 1.4));
 }
 `;
 
@@ -177,7 +178,7 @@ void main() {
     float core = exp(-v_edge * v_edge * 5.0);
     float fade = pow(1.0 - v_k, 2.2);
     vec3 col = mix(vec3(0.15, 0.8, 1.0), vec3(1.0, 0.7, 0.2), v_sel);
-    gl_FragColor = vec4(col * core * fade * (0.9 + v_sel * 1.5), 1.0);
+    gl_FragColor = vec4(col * core * fade * (0.4 + v_sel * 2.0), 1.0);
 }
 `;
 
@@ -215,8 +216,8 @@ attribute float a_side, a_t;
 attribute vec4 a_life;
 uniform mat4 u_viewProj;
 uniform vec3 u_center;
-uniform float u_spin;
-varying float v_edge, v_t;
+uniform float u_spin, u_feat;
+varying float v_edge, v_t, v_feat;
 varying vec4 v_life;
 ` + LINE.GLSL + `
 vec3 spin(vec3 p) {
@@ -227,14 +228,16 @@ void main() {
     v_edge = a_side;
     v_t = a_t;
     v_life = a_life;
-    gl_Position = ribbon(u_viewProj, spin(a_pos), spin(a_other), a_side, 2.7);
+    // The link the room looks at (u_feat is its phase), and the anomalies, are the ones that stand out
+    v_feat = abs(a_life.x - u_feat) < 0.001 ? 1.0 : 0.0;
+    gl_Position = ribbon(u_viewProj, spin(a_pos), spin(a_other), a_side, 1.8 + v_feat * 1.6 + step(1.5, a_life.z) * 0.8);
 }
 `;
 
 const ARC_FS = `
 precision highp float;
 uniform float u_time;
-varying float v_edge, v_t;
+varying float v_edge, v_t, v_feat;
 varying vec4 v_life;
 void main() {
     float cyc = fract((u_time + v_life.x) / v_life.y);
@@ -246,7 +249,8 @@ void main() {
     float flow = pow(fract(v_t * v_life.w * 1.6 - u_time * 0.55 + v_life.x), 10.0);
     float tip = exp(-abs(v_t - head) * 60.0) * step(cyc, 0.22) + exp(-abs(v_t - tail) * 60.0) * step(0.78, cyc);
     vec3 col = v_life.z < 0.5 ? vec3(0.12, 0.8, 1.0) : v_life.z < 1.5 ? vec3(1.0, 0.62, 0.14) : vec3(1.0, 0.16, 0.12);
-    gl_FragColor = vec4(col * core * vis * (0.32 + flow * 2.6 + tip * 5.0), 1.0);
+    float level = v_feat > 0.5 ? 2.6 : v_life.z > 1.5 ? 1.9 : v_life.z > 0.5 ? 0.75 : 0.42;
+    gl_FragColor = vec4(col * core * vis * (0.26 + flow * 2.4 + tip * 4.0) * level, 1.0);
 }
 `;
 
@@ -294,6 +298,7 @@ class Earth {
         this.radius = radius;
         this.spin = 2.35;
         this.selSat = -1;
+        this.featured = -1;
         this.selCity = -1;
 
         this.progs = {
@@ -363,7 +368,7 @@ class Earth {
                 for (const q of [[k0, -1], [k0, 1], [k1, 1], [k0, -1], [k1, 1], [k1, -1]]) trail.push(...o, q[0], q[1]);
             }
             if (shell > 0 || i % 4 == 0) {
-                this.rings.circle(this.center, V3.scale(u, r), V3.scale(v, r), shell == 2 ? [1.0, 0.6, 0.15, 0.07] : [0.12, 0.7, 1.0, 0.045], 128);
+                this.rings.circle(this.center, V3.scale(u, r), V3.scale(v, r), shell == 2 ? [1.0, 0.6, 0.15, 0.04] : [0.12, 0.7, 1.0, 0.025], 128);
             }
         }
         // Rings of the hologram: the equator and two meridians, a little above the ground
@@ -380,7 +385,7 @@ class Earth {
         const hubs = this.cities.filter((c) => c.hub);
         this.arcs = [];
         const SEG = 56;
-        for (let i = 0; i < 38; i++) {
+        for (let i = 0; i < 20; i++) {
             const a = hubs[Math.floor(rnd() * hubs.length)];
             let b = a;
             while (b == a || V3.dot(a.dir, b.dir) > 0.985) b = hubs[Math.floor(rnd() * hubs.length)];
@@ -440,7 +445,7 @@ class Earth {
         gl.disable(gl.BLEND);
         gl.useProgram(p.p);
         GX.set(gl, p, { u_viewProj: f.cam.viewProj, u_center: this.center, u_radius: this.radius, u_spin: this.spin,
-            u_sun: SUN_DIR, u_eye: f.cam.eye, u_time: f.time });
+            u_sun: SUN_DIR, u_eye: f.cam.eye, u_time: f.time, u_real: GEO.real ? 1 : 0 });
         GX.tex(gl, p, "u_map", 0, this.map);
         GX.draw(gl, p, this.sphere.buf, [["a_pos", 3]], gl.TRIANGLES, this.sphere.count);
         gl.disable(gl.CULL_FACE);
@@ -463,7 +468,7 @@ class Earth {
         this.rings.draw(f, 2.2, 1);
 
         gl.useProgram(P.arc.p);
-        GX.set(gl, P.arc, { u_viewProj: cam.viewProj, u_res: f.res, u_center: o, u_spin: this.spin, u_time: f.time });
+        GX.set(gl, P.arc, { u_viewProj: cam.viewProj, u_res: f.res, u_center: o, u_spin: this.spin, u_time: f.time, u_feat: this.featured });
         GX.draw(gl, P.arc, this.arcBuf, LINE.LAYOUT.concat([["a_life", 4]]), gl.TRIANGLES, this.arcCount);
 
         gl.useProgram(P.trail.p);

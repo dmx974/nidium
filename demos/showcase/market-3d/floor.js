@@ -40,6 +40,7 @@ window.addEventListener("ready", () => {
     Object.assign(canvas, { position: "relative", left: 0, top: 0 });
     root.add(canvas);
     const gl = canvas.getContext("webgl");
+    GX.caps(gl);
 
     const market = new Market(11);
     const cam = new Camera();

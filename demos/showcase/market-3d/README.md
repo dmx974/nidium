@@ -62,4 +62,4 @@ and are eaten, prints, and candles. Nothing there draws. What happens is said on
 
 - 165 fps (the refresh rate of the display) on an RTX 4090 at 1600x900 when the GPU isn't shared; the JS of a
   frame takes 0.9 ms (the market, three uploads of textures, the panels).
-- Like Helios Command, this needs the float textures of the OpenGL builds (Windows, Linux).
+- Like Helios Command, this uses the float texture extensions of WebGL 1 and vertex texture fetch.

@@ -7,21 +7,27 @@ around the scene. Full window (1600x900, resizable).
 bin\nidium.exe demos\showcase\command-3d\index.nml
 bin\nidium.exe demos\showcase\command-3d\index.nml --station=terrain     (earth, terrain, graph, bridge)
 bin\nidium.exe demos\showcase\command-3d\index.nml --selftest            (clicks through the room, prints the events)
+bin\nidium.exe demos\showcase\command-3d\index.nml --procedural          (the continents drawn by hand, without the assets)
+node tools\fetch-assets.js helios                                         (the real coastlines, 2.5 MB: see ASSETS.md)
 ```
 
 Drag to orbit, wheel to zoom, click an object to select it, click a station of the bar (or keys 1 to 4) to fly.
 
 ## The stations
 
-- **01 ORBITAL** (`earth.js`, `geo.js`): the Earth. The land is rasterized at startup from coast outlines written
-  by hand (2048x1024: land, city lights, shelf); the shader breaks the coasts with noise, adds biomes, drifting
+- **01 ORBITAL** (`earth.js`, `geo.js`): the Earth. The land is rasterized at startup (2048x1024: land, city
+  lights, shelf, 0.25 s) from the polygons of Natural Earth, or from outlines written by hand when the assets
+  aren't there; the shader adds biomes, drifting
   clouds, the sun on the ocean, the lights of 66 cities and 15 000 towns on the night side, and a holographic layer
   (coasts, graticule). The atmosphere is single scattering marched in a fragment shader. 34 satellites on three
-  shells: their trails are ribbons computed in the vertex shader from the orbit and the time. 38 great-circle arcs
-  of data between hubs, each with its life: the head grows, packets flow, the tail erases.
+  shells: their trails are ribbons computed in the vertex shader from the orbit and the time. 20 great-circle arcs
+  of data between hubs, each with its life: the head grows, packets flow, the tail erases. They are faint: the
+  link the room looks at, the anomalies and the selected satellite are the bright ones.
 - **02 TACTICAL** (`terrain.js`): a region as a physical model (a height field in a float texture, displaced in the
   vertex shader, cut by a skirt). **Line of sight and fog of war run on the GPU**: a pass marches from each unit
-  to each texel of the fog texture over the height field, so a ridge really hides what is behind it. Rovers with a
+  to each texel of the fog texture over the height field, so a ridge really hides what is behind it. The same
+  height field shades the model: a low sun whose ray is followed to find the shadow of the ridges, and a rim of
+  light on the crests, also where nothing was seen yet. Rovers with a
   cone, drones that see all around, a radar that sweeps; hostile contacts only show while a unit sees them. 140
   hexagonal columns of glass whose height is a live value.
 - **03 NETWORK** (`graph.js`): 4096 nodes and 4700 links, **laid out by forces on the GPU**. Positions and
@@ -69,7 +75,6 @@ drive the camera from outside.
 
 - 165 fps (the refresh rate of the display) on an RTX 4090 at 1600x900, flights included, when the GPU isn't
   shared with other programs.
-- WebGL 1 as nidium has it on OpenGL (Windows, Linux): float render targets, depth textures and vertex texture
-  fetch are used through their OpenGL constants, and `n_backdrop` is only given by the OpenGL builds. On Metal
-  the panels are plain dark glass, and the float formats need the extensions that `getExtension()` doesn't
-  expose yet.
+- WebGL 1 with its extensions (`GX.caps()` in `gl.js`): float and half float textures that are rendered into
+  and filtered, depth textures, derivatives; and vertex texture fetch. `n_backdrop` is only given by the OpenGL
+  builds: on Metal the panels are plain dark glass.

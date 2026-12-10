@@ -29,7 +29,7 @@ varying float v_skirt;
 void main() {
     v_uv = a_pos.xy;
     v_skirt = a_pos.z;
-    v_world = place(a_pos.xy, mix(ground(a_pos.xy), -0.42, a_pos.z));
+    v_world = place(a_pos.xy, mix(ground(a_pos.xy), -0.26, a_pos.z));
     gl_Position = u_viewProj * vec4(v_world, 1.0);
 }
 `;
@@ -52,7 +52,7 @@ void main() {
         float y = (v_world.y - u_center.y) / u_hscale;
         float strata = lineOf(y * 14.0, 1.2);
         float top = exp(-v_skirt * 60.0);
-        vec3 col = vec3(0.004, 0.014, 0.02) + cyan * (strata * 0.035 + top * 0.9) * (0.4 + 0.6 * smoothstep(-0.42, 0.3, y));
+        vec3 col = vec3(0.004, 0.014, 0.02) + cyan * (strata * 0.035 + top * 0.9) * (0.4 + 0.6 * smoothstep(-0.26, 0.3, y));
         gl_FragColor = vec4(col, 1.0);
         return;
     }
@@ -60,7 +60,8 @@ void main() {
     float h = texture2D(u_height, v_uv).r;
     float hx = texture2D(u_height, v_uv + vec2(e, 0.0)).r - texture2D(u_height, v_uv - vec2(e, 0.0)).r;
     float hz = texture2D(u_height, v_uv + vec2(0.0, e)).r - texture2D(u_height, v_uv - vec2(0.0, e)).r;
-    vec3 n = normalize(vec3(-hx * 16.0, 1.0, -hz * 16.0));
+    float slope = u_hscale / (2.0 * e * u_size);
+    vec3 n = normalize(vec3(-hx * slope, 1.0, -hz * slope));
     float wet = 1.0 - smoothstep(-0.004, 0.004, h - u_water);
     vec3 v = normalize(u_eye - v_world);
 
@@ -68,8 +69,22 @@ void main() {
     vec3 base = mix(vec3(0.008, 0.055, 0.06), vec3(0.03, 0.14, 0.12), smoothstep(u_water, 0.5, h));
     base = mix(base, vec3(0.20, 0.15, 0.08), smoothstep(0.5, 0.78, h));
     base = mix(base, vec3(0.5, 0.46, 0.4), smoothstep(0.8, 0.98, h));
-    float diff = max(dot(n, normalize(vec3(0.5, 0.75, 0.3))), 0.0);
-    base *= 0.2 + diff * 0.95;
+    // A low sun: what is behind a ridge is in its shadow. The ray to the sun is followed over the height field,
+    // and the shadow is softer the further its ridge is
+    vec3 sun = normalize(vec3(0.74, 0.34, 0.40));
+    vec2 along = normalize(sun.xz) * (1.7 * e);
+    float rise = sun.y / length(sun.xz) * 1.7 * e * u_size / u_hscale, hg = max(h, u_water), shadow = 1.0;
+    for (int i = 1; i <= 16; i++) {
+        float fi = float(i);
+        shadow = min(shadow, clamp((hg + rise * fi + 0.003 - ground(v_uv + along * fi)) / (rise * fi) * 2.5, 0.0, 1.0));
+    }
+    float diff = max(dot(n, sun), 0.0) * shadow;
+    // The ridges: higher than what is around them. They catch the light, also where nothing is known
+    float around = (ground(v_uv + vec2(3.0 * e, 0.0)) + ground(v_uv - vec2(3.0 * e, 0.0)) + ground(v_uv + vec2(0.0, 3.0 * e)) + ground(v_uv - vec2(0.0, 3.0 * e))) * 0.25;
+    float ridge = smoothstep(0.003, 0.018, hg - around) * (1.0 - wet);
+    vec3 rim = vec3(0.30, 0.78, 1.0) * ridge * (0.10 + 0.35 * pow(1.0 - max(dot(n, v), 0.0), 2.0));
+    base *= 0.13 + diff * 1.25;
+    base += vec3(0.30, 0.22, 0.10) * ridge * diff * 0.35;
     // The water: flat, with the light of the sky on it and a line along the shore
     float shore = (1.0 - smoothstep(0.0, 0.02, u_water - h)) * wet;
     float ripple = noise2(v_uv * 90.0 + vec2(u_time * 0.3, u_time * 0.17));
@@ -85,10 +100,12 @@ void main() {
 
     vec4 fog = texture2D(u_fog, v_uv);
     float vis = fog.r, seen = fog.g;
-    vec3 now = base + cyan * (contour * 0.22 + major * 0.5 + grid * 0.05 + grid5 * 0.16);
+    vec3 now = base + rim + cyan * (contour * 0.22 + major * 0.5 + grid * 0.05 + grid5 * 0.16);
     float lum = dot(base, vec3(0.3, 0.5, 0.2));
-    vec3 memory = vec3(0.35, 0.6, 0.75) * lum * 0.45 + cyan * (contour * 0.05 + major * 0.12 + grid5 * 0.06);
-    vec3 unknown = vec3(0.0, 0.006, 0.011) + cyan * (major * 0.035 + grid * 0.012 + grid5 * 0.03);
+    vec3 memory = vec3(0.35, 0.6, 0.75) * lum * 0.5 + rim * 0.7 + cyan * (contour * 0.05 + major * 0.12 + grid5 * 0.06);
+    // What nobody saw: the relief of the model itself, lit by the same sun, without its colors
+    vec3 unknown = vec3(0.0, 0.006, 0.011) + vec3(0.02, 0.07, 0.10) * (0.06 + diff * 0.55) * (1.0 - wet) + rim * 0.55
+        + cyan * (major * 0.035 + grid * 0.012 + grid5 * 0.03);
     vec3 col = mix(unknown, memory, seen);
     col = mix(col, now, vis);
     // The edge of what is seen
@@ -284,7 +301,7 @@ class Terrain {
         this.gl = gl;
         this.center = center;
         this.size = 40;
-        this.hscale = 5.5;
+        this.hscale = 8.5;
         this.water = 0.17;
         this.sel = -1;
         this.N = 256;
@@ -413,7 +430,7 @@ class Terrain {
 
     // The frame of the table: its edge, brackets at the corners, ticks, and the rings of the projector under it
     buildFrame() {
-        const b = this.frame = new LineBatch(this.gl), c = this.center, s = this.size / 2, y = c[1] - 0.42 * this.hscale;
+        const b = this.frame = new LineBatch(this.gl), c = this.center, s = this.size / 2, y = c[1] - 0.26 * this.hscale;
         const cy = [0.12, 0.75, 1.0], P = (x, z, dy) => [c[0] + x, y + (dy || 0), c[2] + z];
         b.add([P(-s, -s), P(s, -s), P(s, s), P(-s, s), P(-s, -s)], [...cy, 0.5]);
         const o = s + 1.6, k = 5;

@@ -1,11 +1,13 @@
 /*
  * Helios Command: vectors, 4x4 matrices (column major), the camera, and small WebGL helpers (programs, buffers,
- * textures, render targets, ribbons). WebGL 1 as nidium gives it on OpenGL: the float and depth formats are asked
- * by their OpenGL names (no extension object to get them from).
+ * textures, render targets, ribbons). WebGL 1 with its extensions: float and half float textures that can be
+ * rendered into and filtered, depth textures, derivatives (GX.caps() enables them).
  */
 "use strict";
 
-const GLX = { RGBA16F: 0x881A, RGBA32F: 0x8814, DEPTH_COMPONENT24: 0x81A6, DEPTH_COMPONENT: 0x1902 };
+// The formats of the float and depth textures. These are the OpenGL names, which a nidium without WebGL extensions
+// (before December 2026) takes as they are; GX.caps() replaces them by what the extensions define
+const GLX = { RGBA16F: 0x881A, RGBA32F: 0x8814, HALF_FLOAT: 0x1406, DEPTH_COMPONENT24: 0x81A6, DEPTH_COMPONENT: 0x1902 };
 
 const V3 = {
     add: (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]],
@@ -151,6 +153,17 @@ class Camera {
 }
 
 const GX = {
+    // Enables the extensions the helpers need. To call once, after getContext()
+    caps(gl) {
+        const ext = (name) => gl.getExtension(name);
+        const f = ext("OES_texture_float"), h = ext("OES_texture_half_float"), d = ext("WEBGL_depth_texture");
+        for (const n of ["OES_texture_float_linear", "OES_texture_half_float_linear", "WEBGL_color_buffer_float", "EXT_color_buffer_half_float",
+            "OES_standard_derivatives"]) ext(n);
+        if (f) GLX.RGBA32F = gl.RGBA;
+        if (h) { GLX.RGBA16F = gl.RGBA; GLX.HALF_FLOAT = h.HALF_FLOAT_OES; }
+        if (d) GLX.DEPTH_COMPONENT24 = gl.DEPTH_COMPONENT;
+        return { float: !!f, halfFloat: !!h, depth: !!d };
+    },
     program(gl, vs, fs, name) {
         const p = gl.createProgram();
         for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
@@ -259,7 +272,7 @@ const GX = {
         const t = { w, h, fbo: gl.createFramebuffer() };
         t.tex = GX.texture(gl, w, h, null, {
             internal: o.float32 ? GLX.RGBA32F : o.float ? GLX.RGBA16F : gl.RGBA,
-            type: o.float || o.float32 ? gl.FLOAT : gl.UNSIGNED_BYTE,
+            type: o.float32 ? gl.FLOAT : o.float ? GLX.HALF_FLOAT : gl.UNSIGNED_BYTE,
             filter: o.nearest ? gl.NEAREST : gl.LINEAR
         });
         gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo);

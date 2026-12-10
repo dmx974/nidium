@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /*
  * Downloads the assets of the photoreal showcases (demos/showcase/photoreal) : models, HDRIs and textures of
- * Poly Haven (CC0) and models of the Khronos glTF-Sample-Assets (CC0 / CC-BY 4.0, see each ASSETS.md).
+ * Poly Haven (CC0) and models of the Khronos glTF-Sample-Assets (CC0 / CC-BY 4.0, see each ASSETS.md), and the
+ * coastlines of Natural Earth (public domain) for Helios Command.
  *
  *   node tools/fetch-assets.js                 # everything, into ~/nidium-assets
  *   node tools/fetch-assets.js showroom scan   # only these demos
@@ -23,12 +24,19 @@ const ROOT = path.resolve(__dirname, "..");
 const LINK = path.join(ROOT, "demos", "showcase", "photoreal", "assets");
 const UA = "nidium-fetch-assets/1.0";
 const KHRONOS = "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/";
+const NATURAL_EARTH = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/";
 
 /*
  * What each demo needs. Poly Haven : { ph: id, type: "model"|"hdri"|"texture", res: "2k", maps: [...] }.
  * Khronos : { khronos: name, variant: "glTF" } (the folder of the model is downloaded, with its license).
+ * A single file : { url, dir, size } (dir : its directory in the assets, size : in bytes).
  */
 const MANIFEST = {
+    // Helios Command (demos/showcase/command-3d) : the land and the lakes of the Earth, 1:50m
+    helios: [
+        { url: NATURAL_EARTH + "ne_50m_land.geojson", dir: "naturalearth", size: 1636166 },
+        { url: NATURAL_EARTH + "ne_50m_lakes.geojson", dir: "naturalearth", size: 876018 },
+    ],
     showroom: [
         { khronos: "CarConcept", variant: "glTF" },
         { khronos: "ChronographWatch", variant: "glTF" },
@@ -152,6 +160,9 @@ function safeRelative(p) {
 
 // The files of one entry : [{ url, rel, size }]
 async function resolveEntry(e) {
+    if (e.url) {
+        return { dir: e.dir, files: [{ url: e.url, rel: safeRelative(path.posix.basename(new URL(e.url).pathname)), size: e.size }] };
+    }
     if (e.khronos) {
         const base = `${KHRONOS}${e.khronos}/`;
         const files = [{ url: `${base}LICENSE.md`, rel: "LICENSE.md" }, { url: `${base}metadata.json`, rel: "metadata.json" }];
