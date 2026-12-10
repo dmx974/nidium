@@ -67,6 +67,7 @@
 #endif
 
 #include "Interface/SystemInterface.h"
+#include "Core/Path.h"
 
 #include "Graphics/Image.h"
 #include "Graphics/Gradient.h"
@@ -689,11 +690,109 @@ SkiaContext *SkiaContext::CreateWithFBOBackend(Frontend::Context *fctx,
     return skcontext;
 }
 
+/*
+    The programs Skia compiles, kept on disk between runs (in the cache directory of the
+    user, skia-shaders/): the first use of an effect (a shadow, a gradient, a blend mode...)
+    no longer costs a compilation of 20 to 60ms in the middle of an animation.
+    Only the OpenGL builds (glProgramBinary). NIDIUM_NO_SHADER_CACHE=1 disables it.
+*/
+class ShaderDiskCache : public GrContextOptions::PersistentCache
+{
+public:
+    static ShaderDiskCache *Get()
+    {
+        static ShaderDiskCache *cache = nullptr;
+        static bool tried             = false;
+
+        if (!tried) {
+            tried = true;
+            const char *base
+                = Interface::SystemInterface::GetInstance()->getCacheDirectory();
+            if (base && !getenv("NIDIUM_NO_SHADER_CACHE")) {
+                std::string dir = std::string(base) + "skia-shaders/";
+                Core::Path::Makedirs(dir.c_str());
+                cache = new ShaderDiskCache(dir);
+            }
+        }
+
+        return cache;
+    }
+
+    sk_sp<SkData> load(const SkData &key) override
+    {
+        FILE *f = fopen(this->pathOf(key).c_str(), "rb");
+        if (!f) return nullptr;
+
+        sk_sp<SkData> data;
+        if (fseek(f, 0, SEEK_END) == 0) {
+            long size = ftell(f);
+            if (size > 0 && size < 64 * 1024 * 1024 && fseek(f, 0, SEEK_SET) == 0) {
+                sk_sp<SkData> buf = SkData::MakeUninitialized(size);
+                if (fread(buf->writable_data(), 1, size, f) == (size_t)size) {
+                    data = std::move(buf);
+                }
+            }
+        }
+        fclose(f);
+
+        return data;
+    }
+
+    void store(const SkData &key, const SkData &data) override
+    {
+        /* Written apart, then renamed: another nidium may read the same file */
+        std::string path = this->pathOf(key);
+        std::string tmp  = path + ".tmp" + std::to_string(rand());
+
+        FILE *f = fopen(tmp.c_str(), "wb");
+        if (!f) return;
+
+        bool ok = fwrite(data.data(), 1, data.size(), f) == data.size();
+        ok      = fclose(f) == 0 && ok;
+
+        if (!ok || rename(tmp.c_str(), path.c_str()) != 0) {
+            remove(tmp.c_str());
+        }
+    }
+
+    void store(const SkData &key, const SkData &data, const SkString &) override
+    {
+        this->store(key, data);
+    }
+
+private:
+    explicit ShaderDiskCache(const std::string &dir) : m_Dir(dir)
+    {
+    }
+
+    std::string pathOf(const SkData &key) const
+    {
+        /* Two FNV-1a hashes of the key (the description of the program) */
+        uint64_t a = 14695981039346656037ull, b = 1099511628211ull * 31;
+        const uint8_t *bytes = key.bytes();
+        for (size_t i = 0; i < key.size(); i++) {
+            a = (a ^ bytes[i]) * 1099511628211ull;
+            b = (b ^ bytes[key.size() - 1 - i]) * 1099511628211ull;
+        }
+
+        char name[48];
+        snprintf(name, sizeof(name), "%016llx%016llx.bin", (unsigned long long)a,
+                 (unsigned long long)b);
+
+        return m_Dir + name;
+    }
+
+    std::string m_Dir;
+};
+
 sk_sp<GrDirectContext> SkiaContext::CreateGrContext(Frontend::Context *fctx)
 {
     GrContextOptions options;
 
     options.fInternalMultisampleCount = NIDIUM_SKIA_MSAA_SAMPLES;
+#ifndef NIDIUM_METAL
+    options.fPersistentCache = ShaderDiskCache::Get();
+#endif
 
 #ifdef NIDIUM_METAL
     Graphics::MetalContext *metal = fctx->getUI() ? fctx->getUI()->getMetalContext() : nullptr;
