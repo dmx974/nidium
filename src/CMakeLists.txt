@@ -319,6 +319,10 @@ if(NIDIUM_AUDIO)
         Graphics/VideoFrameImage.cpp
 
         ${NIDIUM_DEPS_DIR}/portaudio/src/common/pa_ringbuffer.c)
+    if(WIN32)
+        # The frames of D3D11VA drawn by OpenGL (WGL_NV_DX_interop2)
+        target_sources(nidiumfrontend PRIVATE Graphics/VideoFrameImage_win.cpp)
+    endif()
     target_compile_definitions(nidiumfrontend PRIVATE NIDIUM_AUDIO_ENABLED)
     target_link_libraries(nidiumfrontend PUBLIC
         dep::portaudio dep::ffmpeg)

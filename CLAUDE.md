@@ -550,7 +550,7 @@ The certificate of the tests server is self-signed, so its tests use this option
 
 Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers and libraries of Visual Studio 2022
 (Build Tools). The `server` and `release` presets build (the frontend draws with OpenGL; audio through PortAudio on
-WASAPI, FFmpeg decoding on the CPU: no D3D11VA, no AV1). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
+WASAPI, video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
 - Results: 117 of the 121 server tests (the symbolic link ones, and `process.setOwner()`), all the C++ tests, and 183 of
@@ -600,6 +600,10 @@ Frontend:
 - `src/Interface/windows`: `UIWindowsInterface`, whose display link is a thread waiting for the vertical blank of the
   display of the window (`IDXGIOutput::WaitForVBlank()`), and `System` (`src/Embed` is found from the executable,
   `<root>/bin/nidium.exe`). `nidium.exe` is a Windows application (no console window, also when opened from the desktop): its logs go to the pipe or file it is given, else to the console of the terminal that started it (`AttachConsole()`, `Frontend/app/windows/main.cpp`), and `--console` or `NIDIUM_CONSOLE=1` opens one. An interactive `cmd` doesn't wait for it (bash and a pipe do): `start /wait`. `NIDIUM_BACKGROUND=1` shows the window without taking the focus, behind the other windows (tests and tools: drive it with `simulateMouse()`, capture it with `tools/windows/screenshot.ps1`, which uses `PrintWindow`). Never move the real mouse nor send keys at the system level: the user works on the machine. `window.exec()` runs `cmd.exe /c` without a console window.
+- Video: H.264/HEVC/VP9/AV1 are decoded by D3D11VA; the D3D11 video processor converts each frame to RGBA in a
+  texture shared with OpenGL (`WGL_NV_DX_interop2`, `Graphics/VideoFrameImage_win.cpp`), so it never leaves the GPU.
+  Without the extension the frames are copied to memory; the rest (10 bits H.264, Theora...) is decoded by the CPU.
+  `video.decoder` tells the path (`"gpu"`, `"gpu-copy"`, `"cpu"`), `NIDIUM_NO_HW_DECODING=1` forces the CPU.
 - What the driver of NVIDIA does and the one of Apple doesn't: new textures aren't zeroed (`CanvasSurface` clears the
   new surfaces), and its GLSL compiler removes what is multiplied by `0.0` (the uniform or the attribute becomes
   inactive: -1, `INVALID_VALUE` for `enableVertexAttribArray(-1)`). Skia uses sampler objects (OpenGL 3.3), which

@@ -530,16 +530,22 @@ elseif(WIN32)
     # clang-cl through the msvc toolchain of the configure (-MD : the C library of the
     # other dependencies). Only what is listed is built (the default is everything,
     # an hour in the shell of MozillaBuild), and the formats the others have.
-    # Decoded by the CPU : no D3D11VA yet. Video::open() reads files by their path.
+    # H.264, HEVC, VP9 and AV1 are decoded by the GPU when it can (D3D11VA, d3d11.dll
+    # is loaded at run time), the rest by the CPU. AV1 only by the GPU (no dav1d).
+    # Video::open() reads files by their path.
     string(JOIN "," ffmpeg_windows_decoders ${ffmpeg_decoders}
-        mp3float opus flac theora vp3 hevc vp8 vp9 pcm_f32le pcm_f32be pcm_f64le pcm_f64be pcm_alaw pcm_mulaw)
+        mp3float opus flac theora vp3 hevc vp8 vp9 av1 pcm_f32le pcm_f32be pcm_f64le pcm_f64be pcm_alaw pcm_mulaw)
+    set(ffmpeg_windows_hwaccels h264_d3d11va h264_d3d11va2 hevc_d3d11va hevc_d3d11va2
+        vp9_d3d11va vp9_d3d11va2 av1_d3d11va av1_d3d11va2)
+    list(JOIN ffmpeg_windows_hwaccels "," ffmpeg_windows_hwaccels)
     string(JOIN " " ffmpeg_options
         "--prefix='${NIDIUM_DEPS_DIR}/ffmpeg/out'"
         "--toolchain=msvc --cc=clang-cl --cxx=clang-cl --extra-cflags=-MD"
         "--disable-shared --disable-programs --disable-doc --disable-avdevice --disable-avfilter"
         "--disable-autodetect --disable-network --disable-debug --disable-everything"
+        "--enable-d3d11va --enable-hwaccel=${ffmpeg_windows_hwaccels}"
         "--enable-decoder=${ffmpeg_windows_decoders}"
-        "--enable-parser=${ffmpeg_parsers},opus,flac,vp3,hevc,vp9"
+        "--enable-parser=${ffmpeg_parsers},opus,flac,vp3,hevc,vp9,av1"
         "--enable-demuxer=${ffmpeg_demuxers},flac,hevc,ivf"
         "--enable-protocol=file")
 endif()

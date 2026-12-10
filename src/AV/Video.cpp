@@ -26,6 +26,11 @@ extern "C" {
 #ifdef __APPLE__
 #include <CoreVideo/CoreVideo.h>
 #endif
+#ifdef _WIN32
+#include <mutex>
+
+#include "Graphics/VideoFrameImage.h"
+#endif
 
 
 using Nidium::Core::PthreadAutoLock;
@@ -1296,6 +1301,10 @@ static bool Video_IsDrawableHardwareFrame(const AVFrame *frame)
         default:
             return false;
     }
+#elif defined(_WIN32)
+    /* A texture of D3D11, converted to RGB by the GPU when it's drawn */
+    return frame->format == AV_PIX_FMT_D3D11 && frame->data[0]
+           && Graphics::D3D11FramesDrawable();
 #else
     return false;
 #endif
@@ -1331,8 +1340,11 @@ bool Video::processFrame(AVFrame *avFrame)
     av_frame_unref(dst);
 
     if (Video_IsDrawableHardwareFrame(avFrame)) {
-        ok = av_frame_ref(dst, avFrame) == 0;
+        m_DecodePath = kDecodeGPU;
+        ok           = av_frame_ref(dst, avFrame) == 0;
     } else {
+        m_DecodePath = avFrame->hw_frames_ctx ? kDecodeGPUCopied : kDecodeCPU;
+
         if (avFrame->hw_frames_ctx) {
             av_frame_unref(m_TransferFrame);
 
@@ -1447,13 +1459,21 @@ bool Video::convertFrame(const AVFrame *src, AVFrame *dst)
     return sws_scale_frame(m_SwsCtx, dst, src) >= 0;
 }
 
-#ifdef __APPLE__
+#if defined(__APPLE__)
+#define NIDIUM_HW_DEVICE_TYPE AV_HWDEVICE_TYPE_VIDEOTOOLBOX
+#define NIDIUM_HW_PIX_FMT AV_PIX_FMT_VIDEOTOOLBOX
+#elif defined(_WIN32)
+#define NIDIUM_HW_DEVICE_TYPE AV_HWDEVICE_TYPE_D3D11VA
+#define NIDIUM_HW_PIX_FMT AV_PIX_FMT_D3D11
+#endif
+
+#ifdef NIDIUM_HW_DEVICE_TYPE
 static enum AVPixelFormat
 Video_GetHardwareFormat(AVCodecContext *ctx, const enum AVPixelFormat *formats)
 {
     for (const enum AVPixelFormat *format = formats;
          *format != AV_PIX_FMT_NONE; format++) {
-        if (*format == AV_PIX_FMT_VIDEOTOOLBOX) {
+        if (*format == NIDIUM_HW_PIX_FMT) {
             return *format;
         }
     }
@@ -1463,14 +1483,37 @@ Video_GetHardwareFormat(AVCodecContext *ctx, const enum AVPixelFormat *formats)
 }
 #endif
 
+#ifdef _WIN32
 /*
-    Let VideoToolbox decode what it can (H.264, HEVC...) : libavcodec goes
-    back to the CPU by itself when it can't. NIDIUM_NO_HW_DECODING=1
-    disables it.
+    One D3D11 device for all the videos : their frames are drawn by the same
+    OpenGL context, through one WGL_NV_DX_interop2 device (see
+    VideoFrameImage_win.cpp). Created by the first video that needs it, kept
+    until the end of the process.
+*/
+static AVBufferRef *Video_D3D11Device()
+{
+    static std::once_flag once;
+    static AVBufferRef *device = nullptr;
+
+    std::call_once(once, []() {
+        if (av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_D3D11VA, nullptr,
+                                   nullptr, 0) < 0) {
+            device = nullptr;
+        }
+    });
+
+    return device ? av_buffer_ref(device) : nullptr;
+}
+#endif
+
+/*
+    Let the GPU decode what it can (H.264, HEVC...) : VideoToolbox on macOS,
+    D3D11VA on Windows. libavcodec goes back to the CPU by itself when it
+    can't. NIDIUM_NO_HW_DECODING=1 disables it.
 */
 void Video::setupHardwareDecoding(const AVCodec *codec)
 {
-#ifdef __APPLE__
+#ifdef NIDIUM_HW_DEVICE_TYPE
     if (getenv("NIDIUM_NO_HW_DECODING")) {
         return;
     }
@@ -1483,17 +1526,31 @@ void Video::setupHardwareDecoding(const AVCodec *codec)
         }
 
         if ((config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX)
-            && config->device_type == AV_HWDEVICE_TYPE_VIDEOTOOLBOX) {
+            && config->device_type == NIDIUM_HW_DEVICE_TYPE) {
             break;
         }
     }
 
     AVBufferRef *device = nullptr;
 
-    if (av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_VIDEOTOOLBOX, nullptr,
+#ifdef _WIN32
+    if (!(device = Video_D3D11Device())) {
+        return;
+    }
+
+    /*
+        The decoder has a fixed number of textures (an array) : the frames
+        waiting to be displayed keep theirs, so it needs as many more. One
+        thread : each thread of the decoder would need its own frames too.
+    */
+    m_CodecCtx->extra_hw_frames = NIDIUM_VIDEO_FRAME_POOL;
+    m_CodecCtx->thread_count    = 1;
+#else
+    if (av_hwdevice_ctx_create(&device, NIDIUM_HW_DEVICE_TYPE, nullptr,
                                nullptr, 0) < 0) {
         return;
     }
+#endif
 
     /* Released with the context */
     m_CodecCtx->hw_device_ctx = device;

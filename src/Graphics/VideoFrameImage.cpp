@@ -267,9 +267,14 @@ sk_sp<SkImage> VideoFrameImage(GrRecordingContext *context, const AVFrame *frame
         return nullptr;
     }
 
+#if defined(__APPLE__) || defined(_WIN32)
 #ifdef __APPLE__
     if (frame->format == AV_PIX_FMT_VIDEOTOOLBOX) {
         sk_sp<SkImage> image = ImageFromSurface(context, frame);
+#else
+    if (frame->format == AV_PIX_FMT_D3D11) {
+        sk_sp<SkImage> image = D3D11FrameImage(context, frame);
+#endif
         if (image) {
             return image;
         }

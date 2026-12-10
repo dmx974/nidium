@@ -233,6 +233,39 @@ bool JSVideo::JSGetter_canvas(JSContext *cx, JS::MutableHandleValue vp)
     return true;
 }
 
+/*
+    How the last frame was decoded : "gpu" (VideoToolbox, D3D11VA, drawn
+    without leaving the GPU), "gpu-copy" (by the GPU, then copied to memory),
+    "cpu", or null before the first frame.
+*/
+bool JSVideo::JSGetter_decoder(JSContext *cx, JS::MutableHandleValue vp)
+{
+    const char *name = nullptr;
+
+    switch (m_Video->m_DecodePath) {
+        case AV::Video::kDecodeCPU:
+            name = "cpu";
+            break;
+        case AV::Video::kDecodeGPUCopied:
+            name = "gpu-copy";
+            break;
+        case AV::Video::kDecodeGPU:
+            name = "gpu";
+            break;
+        default:
+            vp.setNull();
+            return true;
+    }
+
+    JS::RootedString str(cx, JS_NewStringCopyZ(cx, name));
+    if (!str) {
+        return false;
+    }
+    vp.setString(str);
+
+    return true;
+}
+
 bool JSVideo::JSGetter_width(JSContext *cx, JS::MutableHandleValue vp)
 {
     if (m_Video->m_CodecCtx) {
@@ -321,6 +354,7 @@ JSPropertySpec *JSVideo::ListProperties()
                                       CLASSMAPPER_PROP_G(JSVideo, duration),
                                       CLASSMAPPER_PROP_G(JSVideo, metadata),
                                       CLASSMAPPER_PROP_G(JSVideo, bitrate),
+                                      CLASSMAPPER_PROP_G(JSVideo, decoder),
                                       JS_PS_END };
 
     return props;

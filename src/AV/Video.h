@@ -164,6 +164,16 @@ public:
     AVFrame *m_DecodedFrame;
     /* Copy in memory of a frame decoded by the hardware */
     AVFrame *m_TransferFrame = nullptr;
+
+    /* How the last frame was decoded and given to the GPU, see processFrame() */
+    enum DecodePath
+    {
+        kDecodeNone,
+        kDecodeCPU,
+        kDecodeGPUCopied,
+        kDecodeGPU
+    };
+    std::atomic<int> m_DecodePath{ kDecodeNone };
     char *m_Filename = nullptr;
 
     pthread_t m_ThreadDecode;

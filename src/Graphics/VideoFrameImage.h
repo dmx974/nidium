@@ -30,6 +30,18 @@ namespace Graphics {
 */
 sk_sp<SkImage> VideoFrameImage(GrRecordingContext *context, const AVFrame *frame);
 
+#ifdef _WIN32
+/*
+    Whether the frames of D3D11VA can be drawn without leaving the GPU (the
+    OpenGL driver has WGL_NV_DX_interop2) : true until it is known they can't.
+    The others are copied to memory by the decoding thread. Any thread.
+*/
+bool D3D11FramesDrawable();
+
+/* The image of a frame of D3D11VA, nullptr if it can't be drawn by the GPU */
+sk_sp<SkImage> D3D11FrameImage(GrRecordingContext *context, const AVFrame *frame);
+#endif
+
 } // namespace Graphics
 } // namespace Nidium
 

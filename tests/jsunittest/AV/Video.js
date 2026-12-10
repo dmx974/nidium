@@ -192,6 +192,10 @@ function testVideoColors(name, file) {
             if (checked) return;
             checked = true;
 
+            // The GPU decodes what it can (VideoToolbox, D3D11VA), not the 10 bits H.264
+            Assert(["gpu", "gpu-copy", "cpu"].indexOf(player.decoder) >= 0,
+                "Unexpected decoder " + player.decoder);
+
             check(80, 60, [255, 0, 0]);
             check(240, 60, [0, 255, 0]);
             check(80, 180, [0, 0, 255]);
