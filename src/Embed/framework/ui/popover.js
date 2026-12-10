@@ -335,13 +335,14 @@
         });
     };
 
+    /* Fades |el| out and removes it : |done| runs just before (its children are still in the tree) */
     O.dismiss = function(el, ms = 110, done) {
         const from = el.style.opacity === undefined ? 1 : el.style.opacity;
         return O.animate(ms, UI.ease.linear, (p) => {
             el.style.opacity = from * (1 - p);
         }, () => {
-            el.getParent() && el.removeFromParent();
             done && done();
+            el.getParent() && el.removeFromParent();
         });
     };
 
@@ -381,6 +382,8 @@
             Object.assign(panel.style, { paddingLeft: p, paddingRight: p, paddingTop: p, paddingBottom: p });
         }
         if (content) {
+            /* Still in the panel of a popover that fades out */
+            content.getParent() && content.removeFromParent();
             panel.add(content);
         }
 

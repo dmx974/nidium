@@ -1,0 +1,13 @@
+<application>
+    <meta>
+        <title>Liquid Glass</title>
+        <viewport>1600x900</viewport>
+        <identifier>com.nidium.showcase.liquidglass</identifier>
+        <resizable>true</resizable>
+    </meta>
+    <assets>
+        <script src="scene.js"></script>
+        <script src="main.js"></script>
+    </assets>
+    <layout></layout>
+</application>

@@ -1,0 +1,167 @@
+<application>
+    <meta>
+        <title>nidium UI kit</title>
+        <viewport>1100x760</viewport>
+    </meta>
+    <nss>
+        page: { flexDirection: "column", backgroundColor: "#09090b" },
+        shell: { flexDirection: "row", flexGrow: 1 },
+        area: { flexDirection: "column", flexGrow: 1, paddingLeft: 28, paddingTop: 18, paddingRight: 28, gap: 16 },
+        group: { flexDirection: "column", gap: 8, flexShrink: 0 },
+        row: { flexDirection: "row", gap: 12, alignItems: "center", flexWrap: "wrap", flexShrink: 0 }
+    </nss>
+    <layout>
+        <view class="page" id="page">
+            <ui-navbar id="nav" brand="nidium kit" links='["Gallery"]' active="Gallery">
+                <ui-button id="theme" size="sm" variant="outline" icon="ion-contrast">Light theme</ui-button>
+            </ui-navbar>
+            <section class="shell">
+                <ui-sidebar id="side" expanded-width="200">
+                    <ui-sidebar-group label="Families"></ui-sidebar-group>
+                    <ui-sidebar-item icon="ion-flash" label="Actions" active="true"></ui-sidebar-item>
+                    <ui-sidebar-item icon="ion-compose" label="Forms"></ui-sidebar-item>
+                    <ui-sidebar-item icon="ion-toggle" label="Controls"></ui-sidebar-item>
+                    <ui-sidebar-item icon="ion-speedometer" label="Display"></ui-sidebar-item>
+                    <ui-sidebar-item icon="ion-navicon" label="Navigation"></ui-sidebar-item>
+                    <ui-sidebar-item icon="ion-chatbox" label="Overlays"></ui-sidebar-item>
+                </ui-sidebar>
+                <section class="area" id="area"></section>
+            </section>
+            <ui-dialog id="dlg" title="Edit profile" description="Make changes to your profile here."></ui-dialog>
+        </view>
+    </layout>
+    <script>
+        const E = require("Elements");
+        const area = document.getElementById("area");
+        const side = document.getElementById("side");
+        UI.bind(document.getElementById("page"), { backgroundColor: "background" });
+
+        /* A component of the kit, or a message when it fails : one failure never breaks the others */
+        const mk = (tag, props = {}, text, kids = []) => {
+            try {
+                const el = UI.create(tag, props, text);
+                for (const k of kids) el.add(k);
+                return el;
+            } catch (e) {
+                return mk("text", { variant: "muted" }, tag + ": " + String(e).slice(0, 60));
+            }
+        };
+        const row = (...els) => {
+            const r = E.Create("section", { class: "row" });
+            els.forEach((e) => r.add(e));
+            return r;
+        };
+        const group = (title, ...els) => {
+            const g = E.Create("section", { class: "group" });
+            g.add(mk("text", { variant: "muted" }, title));
+            g.add(row(...els));
+            return g;
+        };
+        const sized = (el, style) => { Object.assign(el.style, style); return el; };
+
+        const families = {
+            Actions: () => [
+                group("ui-button",
+                    mk("button", {}, "Default"), mk("button", { variant: "secondary" }, "Secondary"),
+                    mk("button", { variant: "outline" }, "Outline"), mk("button", { variant: "ghost" }, "Ghost"),
+                    mk("button", { variant: "destructive", icon: "ion-trash-a" }, "Delete"),
+                    mk("button", { variant: "link" }, "Link")),
+                group("sizes, states",
+                    mk("button", { size: "sm" }, "Small"), mk("button", { size: "lg", icon: "ion-plus" }, "Large"),
+                    mk("button", { size: "icon", variant: "outline", icon: "ion-gear-a" }),
+                    mk("button", { loading: true }, "Saving"), mk("button", { disabled: true }, "Disabled")),
+                group("ui-toggle, ui-toggle-group",
+                    mk("toggle", { icon: "ion-star" }),
+                    mk("toggle-group", { mode: "multiple", value: ["b"] }, undefined,
+                       [mk("toggle", { value: "b" }, "B"), mk("toggle", { value: "i" }, "I"), mk("toggle", { value: "u" }, "U")]))
+            ],
+            Forms: () => [
+                group("ui-input",
+                    sized(mk("input", { placeholder: "you@example.org", icon: "ion-email", clearable: true }), { width: 260 }),
+                    sized(mk("input", { type: "password", value: "hunter2", invalid: true }), { width: 200 })),
+                group("ui-select, ui-number-input",
+                    sized(mk("select", { placeholder: "Size", options: [{ value: "s", label: "Small" }, { value: "m", label: "Medium" }] }), { width: 180 }),
+                    mk("number-input", { value: 320, min: 0, max: 2000, step: 10, suffix: "px" })),
+                group("ui-textarea", sized(mk("textarea", { rows: 4, placeholder: "Tell us about you" }), { width: 420 })),
+                group("ui-date-picker", mk("date-picker", { value: "2026-12-24" }))
+            ],
+            Controls: () => [
+                group("ui-checkbox, ui-switch",
+                    mk("checkbox", { label: "Accept", checked: true }), mk("checkbox", { label: "Some", indeterminate: true }),
+                    mk("switch", { label: "Wi-Fi", checked: true }), mk("switch", { label: "Off" })),
+                group("ui-radio-group",
+                    mk("radio-group", { value: "b" }, undefined,
+                       [mk("radio", { value: "a", label: "Alpha" }), mk("radio", { value: "b", label: "Beta" }), mk("radio", { value: "c", label: "Gamma" })])),
+                group("ui-slider",
+                    sized(mk("slider", { value: 30 }), { width: 240 }),
+                    sized(mk("slider", { range: true, value: 20, high: 70, step: 5 }), { width: 240 })),
+                group("ui-color-picker", mk("color-picker", { value: "#8b5cf6" })),
+                group("ui-progress, ui-spinner", sized(mk("progress", { value: 40 }), { width: 240 }), mk("spinner", { size: 28 }))
+            ],
+            Display: () => [
+                group("ui-badge, ui-avatar, ui-kbd",
+                    mk("badge", {}, "New"), mk("badge", { variant: "outline" }, "Outline"), mk("badge", { variant: "success" }, "Done"),
+                    mk("avatar", { name: "Ada Lovelace", size: 40, status: "online" }), mk("kbd", {}, "Ctrl K")),
+                group("ui-stat",
+                    mk("stat", { label: "Revenue", value: "$12,480", delta: "+12.5%", hint: "vs last month" }),
+                    mk("stat", { label: "Errors", value: "23", delta: "-8%" })),
+                group("ui-alert",
+                    sized(mk("alert", { title: "Heads up", variant: "info" }, "You can add components with UI.create()."), { width: 460 })),
+                group("ui-card",
+                    sized(mk("card", {}, undefined, [mk("card-header", { title: "Card title", description: "Card description" })]), { width: 300 }),
+                    mk("empty", { icon: "ion-search", title: "No results", description: "Try another term." }))
+            ],
+            Navigation: () => {
+                const tabs = mk("tabs", { value: "a" }, undefined, [
+                    mk("tab", { value: "a", label: "Account" }), mk("tab", { value: "b", label: "Password" }),
+                    mk("tab-panel", { value: "a" }, undefined, [mk("text", {}, "Account settings")]),
+                    mk("tab-panel", { value: "b" }, undefined, [mk("text", {}, "Password settings")])]);
+                tabs.syncPanels && tabs.syncPanels();
+                sized(tabs, { width: 360, height: 110 });
+                return [
+                    group("ui-breadcrumb", mk("breadcrumb", { items: ["Home", "Docs", "Kit"] })),
+                    group("ui-tabs", tabs),
+                    group("ui-pagination", mk("pagination", { page: 4, total: 12 })),
+                    group("ui-list", sized(mk("list", { selected: "a" }, undefined, [
+                        mk("list-item", { value: "a", icon: "ion-email", title: "Inbox", subtitle: "12 unread" }),
+                        mk("list-item", { value: "b", icon: "ion-paper-airplane", title: "Sent" })]), { width: 320 }))
+                ];
+            },
+            Overlays: () => [
+                group("ui-toast",
+                    (() => { const b = mk("button", { variant: "outline" }, "Toast"); b.on("press", () => UI.toast("Event created", { description: "Sunday, December 20" })); return b; })(),
+                    (() => { const b = mk("button", { variant: "outline" }, "Success"); b.on("press", () => UI.toast.success("Profile saved")); return b; })(),
+                    (() => { const b = mk("button", { variant: "outline" }, "Error"); b.on("press", () => UI.toast.error("Project deleted")); return b; })()),
+                group("ui-dialog",
+                    (() => { const b = mk("button", {}, "Open dialog"); b.on("press", () => document.getElementById("dlg").open()); return b; })()),
+                group("ui-tooltip",
+                    mk("tooltip", { text: "Create a new document", side: "bottom" }, undefined, [mk("button", { variant: "secondary" }, "Hover me")]))
+            ]
+        };
+
+        function show(name) {
+            for (const child of area.getChildren()) {
+                child.removeFromParent();
+            }
+            area.add(mk("text", { variant: "h2" }, name));
+            for (const el of families[name]()) {
+                area.add(el);
+            }
+            for (const item of side.getChildren()) {
+                if (item.label !== undefined && item.icon !== undefined) {
+                    item.active = item.label == name;
+                }
+            }
+        }
+
+        side.on("select", (e) => show(e.label));
+        const theme = document.getElementById("theme");
+        theme.on("press", () => {
+            const light = UI.theme.name == "dark";
+            UI.setTheme(light ? "light" : "dark");
+            theme.label = light ? "Dark theme" : "Light theme";
+        });
+        setTimeout(() => show(globalThis.GALLERY_START || "Actions"), 50);
+        if (globalThis.GALLERY_LIGHT) setTimeout(() => theme.emit("press", {}), 300);
+    </script>
+</application>

@@ -41,7 +41,7 @@ function chirpMakePosts(count) {
             id: i + 1,
             name,
             handle,
-            time: CHIRP_TIMES[Math.min(CHIRP_TIMES.length - 1, Math.floor(i / 4))],
+            time: i === 0 ? "now" : CHIRP_TIMES[Math.min(CHIRP_TIMES.length - 1, 1 + Math.floor(i / 4))],
             text: CHIRP_TEXTS[Math.floor(rand() * CHIRP_TEXTS.length)],
             image: rand() < 0.3 ? Math.floor(rand() * 360) : -1,
             replies: Math.floor(rand() * 40),

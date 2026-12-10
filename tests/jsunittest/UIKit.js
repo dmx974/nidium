@@ -299,6 +299,186 @@ Tests.registerAsync("UIKit input props, measure and typing", function(next) {
     next();
 }, 2000);
 
+// Overlays and navigation : a container at (0, 0) of the window, the overlays go to UI.layer()
+function overlayRoot(callback) {
+    var container = Elements.Create("section", {});
+    container.style.position = "absolute";
+    container.style.left = 0;
+    container.style.top = 0;
+    container.style.width = 300;
+    container.style.height = 200;
+    document.canvas.add(container);
+    setTimeout(function() {
+        callback(container);
+    }, 50);
+}
+
+// Mounts |dd| (a ui-dropdown-menu with a ui-button trigger) and calls |callback| once laid out
+function mountDropdown(items, callback) {
+    overlayRoot(function(container) {
+        var dd = Elements.Create("ui-dropdown-menu", { items: items });
+        var trigger = Elements.Create("ui-button", { label: "Options" });
+        dd.add(trigger);
+        container.add(dd);
+        setTimeout(function() {
+            callback(container, dd, trigger);
+        }, 100);
+    });
+}
+
+Tests.registerAsync("UIKit dropdown menu opens on click and selects an item", function(next) {
+    var items = [{ label: "Copy", value: "copy" }, { label: "Paste", value: "paste" }];
+    mountDropdown(items, function(container, dd, trigger) {
+        var selected = null;
+        dd.on("select", function(e) { selected = e.value; });
+        var tb = UI.bounds(trigger);
+        var tx = tb.left + tb.width / 2, ty = tb.top + tb.height / 2;
+        var panel = null, rows = null;
+
+        MouseSteps([
+            function() { window.simulateMouse("click", tx, ty); }
+        ], function() {
+            setTimeout(function() {
+                try {
+                    Assert(dd.isOpen, "the menu opened on a click of the trigger");
+                    panel = dd._handle.panel;
+                    rows = panel._rows;
+                    var pb = UI.bounds(panel);
+                    var ix = pb.left + 30, iy = pb.top + rows[1].y + 16;
+                    // The pointer moves onto the item first (it sets the active row), then clicks
+                    window.simulateMouse("move", ix, iy);
+                    setTimeout(function() {
+                        window.simulateMouse("click", ix, iy);
+                    }, 50);
+                    setTimeout(function() {
+                        try {
+                            Assert.equal(selected, "paste", "the clicked item was selected (open " + dd.isOpen +
+                                         ", panel " + JSON.stringify(UI.bounds(panel)) + ", row " +
+                                         JSON.stringify(rows[1].y) + ")");
+                            Assert(!dd.isOpen, "the menu closed after the selection");
+                        } finally {
+                            container.removeFromParent();
+                            next();
+                        }
+                    }, 150);
+                } catch (e) {
+                    container.removeFromParent();
+                    throw e;
+                }
+            }, 300);
+        });
+    });
+}, 4000);
+
+Tests.registerAsync("UIKit dropdown menu closes on a click outside", function(next) {
+    var items = [{ label: "Copy" }, { label: "Paste" }];
+    mountDropdown(items, function(container, dd, trigger) {
+        var closed = null;
+        dd.on("close", function(e) { closed = e.reason; });
+        var tb = UI.bounds(trigger);
+
+        window.simulateMouse("click", tb.left + tb.width / 2, tb.top + tb.height / 2);
+        setTimeout(function() {
+            try {
+                Assert(dd.isOpen, "open before the outside click");
+                window.simulateMouse("click", 290, 190);
+                setTimeout(function() {
+                    try {
+                        Assert(!dd.isOpen, "closed by a click outside");
+                        Assert.equal(closed, "outside", "close reason");
+                    } finally {
+                        dd.close();
+                        container.removeFromParent();
+                        next();
+                    }
+                }, 200);
+            } catch (e) {
+                dd.close();
+                container.removeFromParent();
+                throw e;
+            }
+        }, 300);
+    });
+}, 4000);
+
+Tests.registerAsync("UIKit dialog closes on Escape", function(next) {
+    var dialog = UI.dialog({ title: "Confirm", body: "Are you sure?", actions: [{ label: "OK", value: "ok" }] });
+    setTimeout(function() {
+        var focused = UI.focused();
+        Assert(focused, "something is focused in the dialog");
+        focused.onKeyDown({ keyCode: 27, shiftKey: false, ctrlKey: false, metaKey: false });
+
+        dialog.result.then(function(value) {
+            Assert.equal(value, null, "dismissed : no value");
+            setTimeout(function() {
+                Assert(!dialog.card.getParent() || !dialog.card.getParent().getParent(), "the dialog was removed");
+                next();
+            }, 250);
+        });
+    }, 600);
+}, 4000);
+
+Tests.registerAsync("UIKit dialog closes on a click on the backdrop", function(next) {
+    var dialog = UI.dialog({ title: "Confirm", body: "Are you sure?" });
+    setTimeout(function() {
+        window.simulateMouse("click", 5, 5);
+        dialog.result.then(function(value) {
+            Assert.equal(value, null, "dismissed by the backdrop");
+            next();
+        });
+    }, 600);
+}, 4000);
+
+Tests.registerAsync("UIKit toast is added to UI.layer()", function(next) {
+    var toast = UI.toast("Saved", { variant: "success", duration: 0 });
+    setTimeout(function() {
+        try {
+            Assert(toast.toast.getParent(), "the toast has a parent");
+            Assert.equal(toast.toast.getParent(), UI.layer(), "the toast is in UI.layer()");
+        } finally {
+            toast.dismiss();
+            setTimeout(function() {
+                UI.toast.dismissAll();
+                setTimeout(function() {
+                    Assert(!toast.toast.getParent(), "the toast was removed by dismiss()");
+                    next();
+                }, 400);
+            }, 0);
+        }
+    }, 100);
+}, 4000);
+
+Tests.registerAsync("UIKit virtual list scrolls with the wheel", function(next) {
+    overlayRoot(function(container) {
+        var list = Elements.Create("ui-virtual-list", { count: 1000, rowHeight: 40 });
+        list.style.width = 280;
+        list.style.height = 180;
+        container.add(list);
+
+        setTimeout(function() {
+            try {
+                Assert.equal(list.count, 1000, "count from the attribute");
+                var b = UI.bounds(list);
+                var before = list.scroller.target;
+                window.simulateMouse("wheel", b.left + b.width / 2, b.top + b.height / 2, 0, 300);
+                setTimeout(function() {
+                    try {
+                        Assert(list.scroller.target > before, "the wheel scrolled down : " + list.scroller.target);
+                        Assert(list.scroller.target > 0, "target moved below the top");
+                    } finally {
+                        list.scrollTo(0, false);
+                        container.removeFromParent();
+                        next();
+                    }
+                }, 300);
+            } catch (e) {
+                container.removeFromParent();
+                throw e;
+            }
+        }, 150);
+    });
+}, 4000);
+
 // Real mouse events through the native path (window.simulateMouse), a frame apart
 function MouseSteps(steps, end) {
     var i = 0;
@@ -416,5 +596,216 @@ Tests.registerAsync("UIKit checkbox toggles on a simulated click", function(next
         });
     });
 }, 3000);
+
+// Forms : number input, calendar, date picker, select, textarea
+
+Tests.registerAsync("UIKit number input clamps on commit", function(next) {
+    var n = Elements.Create("ui-number-input", { min: 0, max: 10, value: "5" });
+    Assert.equal(n.valueAsNumber, 5, "value from the attribute");
+
+    n.value = "50";
+    n.onKeyDown({ keyCode: 13, shiftKey: false, ctrlKey: false, metaKey: false });
+    Assert.equal(n.valueAsNumber, 10, "clamped to max on Enter");
+    Assert.equal(n.value, "10", "the text shows the clamped value");
+
+    n.value = "-4";
+    n.commit();
+    Assert.equal(n.valueAsNumber, 0, "clamped to min on commit");
+    next();
+}, 2000);
+
+Tests.registerAsync("UIKit number input Up adds a step and an expression gives its value", function(next) {
+    var n = Elements.Create("ui-number-input", { min: 0, max: 10, step: 2, value: "3" });
+    n.onKeyDown({ keyCode: 38, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false });
+    Assert.equal(n.value, "5", "Up adds one step");
+
+    n.value = "9";
+    n.onKeyDown({ keyCode: 38, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false });
+    Assert.equal(n.value, "10", "Up stops at max");
+
+    var m = Elements.Create("ui-number-input", {});
+    m.value = "2*8+1";
+    m.onKeyDown({ keyCode: 13, shiftKey: false, ctrlKey: false, metaKey: false });
+    Assert.equal(m.value, "17", "the expression is computed on Enter");
+    Assert.equal(m.valueAsNumber, 17, "read as a number");
+    next();
+}, 2000);
+
+Tests.registerAsync("UIKit calendar selects a day on a simulated click and arrows move it", function(next) {
+    overlayRoot(function(container) {
+        var cal = Elements.Create("ui-calendar", { value: "2026-03-15" });
+        container.add(cal);
+        setTimeout(function() {
+            try {
+                Assert.equal(cal.value, "2026-03-15", "value from the attribute");
+                var b = UI.bounds(cal);
+                // Grid cell 10 (row 1, column 3) : Monday 23 February + 10 days = 5 March 2026
+                var x = b.left + 10 + 3 * 36 + 18, y = b.top + 76 + 36 + 18;
+                MouseSteps([
+                    function() { window.simulateMouse("click", x, y); }
+                ], function() {
+                    try {
+                        Assert.equal(cal.value, "2026-03-05", "the clicked day is selected");
+                        cal.onKeyDown({ keyCode: 39, shiftKey: false });
+                        cal.onKeyDown({ keyCode: 13, shiftKey: false });
+                        Assert.equal(cal.value, "2026-03-06", "right arrow then Enter selects the next day");
+                    } finally {
+                        container.removeFromParent();
+                        next();
+                    }
+                });
+            } catch (e) {
+                container.removeFromParent();
+                throw e;
+            }
+        }, 100);
+    });
+}, 3000);
+
+Tests.registerAsync("UIKit date picker opens on click and a day click sets it", function(next) {
+    overlayRoot(function(container) {
+        var dp = Elements.Create("ui-date-picker", { value: "2026-03-15" });
+        container.add(dp);
+        var selected = null;
+        dp.on("select", function(e) { selected = e.value; });
+        setTimeout(function() {
+            var closeAll = function() {
+                if (dp.isOpen) dp.close();
+                container.removeFromParent();
+            };
+            try {
+                var b = UI.bounds(dp);
+                MouseSteps([
+                    function() { window.simulateMouse("click", b.left + b.width / 2, b.top + b.height / 2); }
+                ], function() {
+                    setTimeout(function() {
+                        try {
+                            Assert(dp.isOpen, "the calendar opened on a click");
+                            var cb = UI.bounds(dp._cal);
+                            var x = cb.left + 10 + 3 * 36 + 18, y = cb.top + 76 + 36 + 18;
+                            window.simulateMouse("click", x, y);
+                            setTimeout(function() {
+                                try {
+                                    Assert.equal(dp.value, "2026-03-05", "the clicked day is the value");
+                                    Assert.equal(selected, "2026-03-05", "select event");
+                                    Assert(!dp.isOpen, "closed after the choice");
+                                } finally {
+                                    closeAll();
+                                    next();
+                                }
+                            }, 150);
+                        } catch (e) {
+                            closeAll();
+                            throw e;
+                        }
+                    }, 300);
+                });
+            } catch (e) {
+                closeAll();
+                throw e;
+            }
+        }, 100);
+    });
+}, 4000);
+
+Tests.registerAsync("UIKit select opens on click, an option click sets the value, outside closes", function(next) {
+    overlayRoot(function(container) {
+        var sel = Elements.Create("ui-select", { options: ["One", "Two", "Three"], placeholder: "Pick" });
+        container.add(sel);
+        var chosen = null;
+        sel.on("select", function(e) { chosen = e.value; });
+        var closeAll = function() {
+            if (sel.isOpen) sel.close();
+            container.removeFromParent();
+        };
+        setTimeout(function() {
+            try {
+                var b = UI.bounds(sel);
+                window.simulateMouse("click", b.left + b.width / 2, b.top + b.height / 2);
+                setTimeout(function() {
+                    try {
+                        Assert(sel.isOpen, "the list opened on a click");
+                        var lb = UI.bounds(sel._list);
+                        // Second row : PAD (4) + one row (32) + half a row
+                        window.simulateMouse("click", lb.left + 30, lb.top + 4 + 32 + 16);
+                        setTimeout(function() {
+                            try {
+                                Assert.equal(sel.value, "Two", "the clicked option is the value");
+                                Assert.equal(chosen, "Two", "select event");
+                                Assert(!sel.isOpen, "closed after the choice");
+
+                                // Open again, then a click outside closes it
+                                window.simulateMouse("click", b.left + b.width / 2, b.top + b.height / 2);
+                                setTimeout(function() {
+                                    try {
+                                        Assert(sel.isOpen, "opened again");
+                                        window.simulateMouse("click", 290, 190);
+                                        setTimeout(function() {
+                                            try {
+                                                Assert(!sel.isOpen, "closed by a click outside");
+                                            } finally {
+                                                closeAll();
+                                                next();
+                                            }
+                                        }, 200);
+                                    } catch (e) {
+                                        closeAll();
+                                        throw e;
+                                    }
+                                }, 300);
+                            } catch (e) {
+                                closeAll();
+                                throw e;
+                            }
+                        }, 150);
+                    } catch (e) {
+                        closeAll();
+                        throw e;
+                    }
+                }, 300);
+            } catch (e) {
+                closeAll();
+                throw e;
+            }
+        }, 100);
+    });
+}, 5000);
+
+Tests.registerAsync("UIKit textarea makes two lines on a newline and wheel scrolls", function(next) {
+    overlayRoot(function(container) {
+        var ta = Elements.Create("ui-textarea", { rows: 3 });
+        ta.style.width = 200;
+        container.add(ta);
+        setTimeout(function() {
+            try {
+                ta.onText("a\nb");
+                Assert.equal(ta.value, "a\nb", "the newline is kept");
+                Assert.equal(ta.lines().length, 2, "two lines");
+
+                ta.value = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10";
+                var b = UI.bounds(ta);
+                setTimeout(function() {
+                    try {
+                        window.simulateMouse("wheel", b.left + b.width / 2, b.top + b.height / 2, 0, 60);
+                        setTimeout(function() {
+                            try {
+                                Assert(ta._scrollY > 0, "the wheel scrolled the content : " + ta._scrollY);
+                            } finally {
+                                container.removeFromParent();
+                                next();
+                            }
+                        }, 300);
+                    } catch (e) {
+                        container.removeFromParent();
+                        throw e;
+                    }
+                }, 100);
+            } catch (e) {
+                container.removeFromParent();
+                throw e;
+            }
+        }, 100);
+    });
+}, 4000);
 
 })();

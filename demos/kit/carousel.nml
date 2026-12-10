@@ -1,0 +1,188 @@
+<application>
+    <meta>
+        <title>Carousel and hover card</title>
+        <viewport>760x560</viewport>
+    </meta>
+    <nss>
+        page: { flexDirection: "column", backgroundColor: "#09090b", paddingLeft: 32, paddingRight: 32, paddingTop: 24, gap: 14 },
+        row: { flexDirection: "row", gap: 12, alignItems: "center" },
+        title: { color: "#fafafa", fontSize: 22, height: 30, lineHeight: 30 },
+        label: { color: "#a1a1aa", fontSize: 13, height: 20, lineHeight: 20, width: 600 },
+        slide: { alignItems: "center", justifyContent: "center" },
+        big: { color: "#ffffff", fontSize: 34, height: 44, lineHeight: 44, width: 400, textAlign: "center" },
+        small: { color: "rgba(255, 255, 255, 0.75)", fontSize: 14, height: 22, lineHeight: 22, width: 400, textAlign: "center" },
+        cardTitle: { color: "#fafafa", fontSize: 15, height: 22, lineHeight: 22, width: 260 },
+        cardText: { color: "#a1a1aa", fontSize: 13, height: 38, lineHeight: 19, width: 260 }
+    </nss>
+    <layout>
+        <view class="page">
+            <span class="title">ui-carousel</span>
+            <span class="label">Drag or flick, arrows on hover, dots, Left / Right when focused, autoplay paused on hover</span>
+            <ui-carousel id="carousel" style="{height: 260}" autoplay="0">
+                <section class="slide" style="{backgroundColor: '#7c3aed'}">
+                    <span class="big">Native feel</span>
+                    <span class="small">The slides follow the pointer</span>
+                </section>
+                <section class="slide" style="{backgroundColor: '#0e7490'}">
+                    <span class="big">Inertia</span>
+                    <span class="small">A flick goes to the next one</span>
+                </section>
+                <section class="slide" style="{backgroundColor: '#b45309'}">
+                    <span class="big">Springs</span>
+                    <span class="small">Rubber band at the ends</span>
+                </section>
+                <section class="slide" style="{backgroundColor: '#be123c'}">
+                    <span class="big">Autoplay</span>
+                    <span class="small">Stops when it isn't displayed</span>
+                </section>
+            </ui-carousel>
+            <span id="index" class="label">Slide 1</span>
+
+            <span class="label">ui-hover-card (rest the pointer on the link)</span>
+            <section class="row">
+                <ui-hover-card id="hc" open-delay="400">
+                    <ui-button variant="link">@nidium</ui-button>
+                    <span class="cardTitle">nidium</span>
+                    <span class="cardText">JS apps without a browser.</span>
+                </ui-hover-card>
+            </section>
+        </view>
+    </layout>
+    <script>
+        /* Replaced by the test runs : "verify", "drag" */
+        const SCENE = "none";
+
+        const $ = (id) => document.getElementById(id);
+        const carousel = $("carousel");
+        carousel.on("select", (e) => { $("index").textContent = "Slide " + (e.index + 1); });
+
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        const check = (name, ok) => console.log(`${ok ? "PASS" : "FAIL"} ${name}` + (ok ? "" : ` (index ${carousel.index}, offset ${carousel.offset})`));
+        const mouse = (type, x, y, button = 1) => window.simulateMouse(type, x, y, button);
+
+        /* |hold| : the pointer rests before it's released (a slow drag) */
+        async function drag(x, y, dx, steps, stepMs, hold = 0) {
+            mouse("move", x, y);
+            await sleep(60);
+            mouse("down", x, y);
+            await sleep(60);
+            for (let i = 1; i <= steps; i++) {
+                mouse("move", x + dx * i / steps, y);
+                await sleep(stepMs);
+            }
+            await sleep(hold);
+            mouse("up", x + dx, y);
+            await sleep(60);
+        }
+
+        async function verify() {
+            const b = UI.bounds(carousel);
+            const cy = b.top + 60;
+
+            /* A slow drag of a third of the width : back to the same slide */
+            await drag(b.left + 400, cy, -b.width / 3, 10, 40, 200);
+            await sleep(900);
+            check("a slow short drag springs back", carousel.index == 0 && carousel.offset == 0);
+
+            /* A slow drag past the half : the next slide */
+            await drag(b.left + 500, cy, -b.width * 0.6, 12, 40, 200);
+            await sleep(900);
+            check("a slow long drag goes to the next slide", carousel.index == 1 && carousel.offset == b.width);
+
+            /* A flick (short and fast) : the next slide */
+            await drag(b.left + 400, cy, -60, 3, 16);
+            await sleep(900);
+            check("a flick goes to the next slide", carousel.index == 2);
+
+            /* A long fast drag still goes one slide only */
+            await drag(b.left + 600, cy, -500, 4, 16);
+            await sleep(900);
+            check("one slide at a time", carousel.index == 3);
+
+            /* Rubber band at the end */
+            mouse("move", b.left + 500, cy);
+            await sleep(60);
+            mouse("down", b.left + 500, cy);
+            await sleep(60);
+            mouse("move", b.left + 200, cy);
+            await sleep(80);
+            const max = 3 * b.width;
+            check("the end stretches less than the pointer moves", carousel.offset > max && carousel.offset < max + 300);
+            mouse("up", b.left + 200, cy);
+            await sleep(900);
+            check("and springs back", carousel.index == 3 && carousel.offset == max);
+
+            /* Arrows (shown on hover) and dots */
+            mouse("move", b.left + 30, b.top + b.height / 2);
+            await sleep(300);
+            mouse("down", b.left + 29, b.top + b.height / 2);
+            await sleep(60);
+            mouse("up", b.left + 29, b.top + b.height / 2);
+            await sleep(900);
+            check("the left arrow goes back", carousel.index == 2);
+            const d = UI.bounds(carousel.dotsEl);
+            mouse("move", d.left + 8 + 3, d.top + 10);
+            await sleep(60);
+            mouse("down", d.left + 8 + 3, d.top + 10);
+            await sleep(60);
+            mouse("up", d.left + 8 + 3, d.top + 10);
+            await sleep(900);
+            check("a dot goes to its slide", carousel.index == 0);
+
+            /* Keyboard */
+            UI.focus(carousel);
+            carousel.onKeyDown({ keyCode: 39 });
+            await sleep(900);
+            check("Right goes to the next slide", carousel.index == 1);
+
+            /* Autoplay : paused while hovered */
+            carousel.autoplay = 500;
+            await sleep(1300);
+            check("autoplay is paused while hovered", carousel.index == 1);
+            mouse("move", 700, 520);
+            await sleep(1400);
+            check("autoplay runs once the pointer leaves", carousel.index >= 2);
+            carousel.autoplay = 0;
+
+            /* Hover card */
+            const hc = $("hc");
+            const tb = UI.bounds(hc.getChildren()[0]);
+            mouse("move", tb.left + 10, tb.top + 10);
+            await sleep(200);
+            check("the hover card waits before opening", !hc.isOpen);
+            await sleep(500);
+            check("the hover card opens when the pointer rests", hc.isOpen);
+            /* From the trigger to the card : it stays */
+            const s = UI.Overlays.stack();
+            const panel = s[s.length - 1].el;
+            const pb = UI.bounds(panel);
+            mouse("move", tb.left + 10, tb.top + tb.height + 4);
+            await sleep(60);
+            mouse("move", pb.left + 20, pb.top + 20);
+            await sleep(600);
+            check("it stays open while the card is hovered", hc.isOpen);
+            mouse("move", 700, 520);
+            await sleep(600);
+            check("it closes when the pointer leaves both", !hc.isOpen);
+            console.log("DONE");
+        }
+
+        setTimeout(() => {
+            if (SCENE == "verify") {
+                verify();
+            } else if (SCENE == "drag") {
+                /* A drag held in the middle : two slides visible */
+                const b = UI.bounds(carousel);
+                mouse("move", b.left + 500, b.top + 60);
+                setTimeout(() => mouse("down", b.left + 500, b.top + 60), 60);
+                setTimeout(() => mouse("move", b.left + 250, b.top + 60), 200);
+            } else if (SCENE == "hover") {
+                const tb = UI.bounds($("hc").getChildren()[0]);
+                mouse("move", tb.left + 10, tb.top + 10);
+                const cb = UI.bounds(carousel);
+                setTimeout(() => mouse("move", cb.left + 300, cb.top + 100), 50);
+                setTimeout(() => mouse("move", tb.left + 10, tb.top + 10), 400);
+            }
+        }, 500);
+    </script>
+</application>

@@ -129,9 +129,10 @@
             this.rows.style.left = 0;
             this.rows.style.top = 0;
             this.rows.style.width = "100%";
-            this.rows.style.height = "100%";
+            this.rows.style.height = this.rowsHeight || 400;
             this.rows.overflow = false;
-            this.add(this.rows);
+            /* Inside the viewport : nidium sends the wheel to a scrollable ancestor of what is under the mouse */
+            this.viewport.add(this.rows);
 
             this.bar = new UI.ScrollBar({});
             this.bar.owner = this;
@@ -201,6 +202,9 @@
                 this._pool.push(row);
             }
             const pos = Math.min(this.scroller.pos, this.scroller.max);
+            /* The engine scrolls the viewport by round(pos) : the rows container cancels it */
+            this.rows.style.top = Math.round(pos);
+            this.rows.style.height = h;
             const first = Math.max(0, Math.floor(pos / rh));
             const n = this._pool.length;
             for (let k = 0; k < n; k++) {

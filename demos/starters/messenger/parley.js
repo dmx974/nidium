@@ -43,12 +43,12 @@ function makeMessages(i) {
         list.push({
             id: i * 100 + k,
             from: mine ? "me" : "them",
-            text: LAST[Math.floor(rnd() * LAST.length)] + (rnd() < 0.3 ? ". " + LAST[Math.floor(rnd() * LAST.length)] : ""),
+            text: LAST[Math.floor(rnd() * LAST.length)],
             time: t,
             status: "read"
         });
         t += (rnd() < 0.2 ? DAY : 60000 * (2 + Math.floor(rnd() * 90)));
-        if (t > NOW) t = NOW - 60000 * (count - k);
+        if (t > NOW) t = NOW - 60000 * 4 * (count - k);
     }
     list.sort((a, b) => a.time - b.time);
     return list;
@@ -240,7 +240,7 @@ const initialsOf = (name) => {
             this.style.height = 40;
         }
 
-        get height() { return this.style.height; }
+        get rowHeight() { return this.style.height; }
 
         paint(ctx, w, h) {
             const t = UI.theme;

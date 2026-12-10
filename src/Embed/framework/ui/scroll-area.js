@@ -10,8 +10,9 @@
     The content scrolls with the wheel (smoothly, with inertia), an overlay
     scrollbar shows while it moves and can be dragged.
 
-    scrollTo(y, animate = true), scrollBy(dy), scrollTop (read only, the
-    current position), maxScroll
+    scrollTo(y, { smooth }), scrollToBottom({ smooth }), scrollBy(dy),
+    scrollPosition (read only), maxScroll, stick-to-bottom="true" (chat-style :
+    the view follows the content while it is at the bottom)
     Events : scroll { top }
 
     UI.Scroller (used by <ui-virtual-list> too) : the smooth scrolling of an
@@ -169,6 +170,9 @@
     }
 
     class ScrollArea extends UI.Component {
+        static get props() {
+            return { stickToBottom: { type: Boolean } };
+        }
         get interactive() { return false; }
 
         constructor(attributes) {
@@ -188,8 +192,13 @@
             this.bar.owner = this;
             this.add(this.bar);
 
+            this.viewport.on("change", (e) => {
+                (e.property == "contentHeight" || e.property == "height") && this._contentChanged();
+            });
+            this._stuck = true;
             this.scroller = new Scroller(this.viewport, (pos) => {
                 this._lastScroll = Date.now();
+                this._stuck = this.scroller.target >= this.scroller.max - 4;
                 this.bar.requestPaint();
                 this.emit("scroll", { top: pos });
             });
@@ -208,8 +217,36 @@
             return this.scroller.pos;
         }
 
-        scrollTo(y, animate = true) {
-            this.scroller.to(y, animate);
+        /*
+            scrollTo(y, { smooth }) : smooth by default (a boolean works too).
+            The layout of what was just added is waited for : the target is
+            computed again once it is done.
+        */
+        scrollTo(y, options = {}) {
+            const smooth = typeof options == "boolean" ? options : options.smooth !== false;
+            this.scroller.to(y, smooth);
+            this.afterLayout(() => this.scroller.to(y, smooth));
+        }
+
+        /* The end of the content, once the layout of the last children is done */
+        scrollToBottom(options = {}) {
+            const smooth = typeof options == "boolean" ? options : options.smooth !== false;
+            this._stuck = true;
+            this.scroller.to(this.scroller.max, smooth);
+            this.afterLayout(() => this.scroller.to(this.scroller.max, smooth));
+        }
+
+        afterLayout(fn) {
+            clearTimeout(this._layoutTimer);
+            this._layoutTimer = setTimeout(fn, 40);
+        }
+
+        /* Chat-style : the content grows while the view is at the bottom, the view follows */
+        _contentChanged() {
+            if (this.stickToBottom && this._stuck) {
+                this.scroller.to(this.scroller.max, true);
+            }
+            this.bar.requestPaint();
         }
 
         scrollBy(dy) {

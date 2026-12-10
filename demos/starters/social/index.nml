@@ -1,0 +1,138 @@
+<application>
+    <meta>
+        <title>Chirp</title>
+        <viewport>1280x820</viewport>
+        <resizable>true</resizable>
+    </meta>
+    <assets>
+        <script src="data.js"></script>
+        <script src="components.js"></script>
+    </assets>
+    <nss>
+        page: { flexDirection: "row", justifyContent: "center", backgroundColor: "#09090b" },
+        left: { width: 270, flexDirection: "column", paddingTop: 8, paddingLeft: 12, paddingRight: 8, paddingBottom: 16 },
+        center: { width: 600, flexDirection: "column" },
+        right: { width: 350, flexDirection: "column", paddingTop: 12, paddingLeft: 24, paddingRight: 12, rowGap: 16 },
+        brand: { flexDirection: "row", alignItems: "center", height: 56, paddingLeft: 14, columnGap: 10 },
+        head: { height: 56, flexShrink: 0, paddingLeft: 16, justifyContent: "center" },
+        compose: { flexDirection: "row", paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 12, columnGap: 12, flexShrink: 0 },
+        composeBody: { flexGrow: 1, flexDirection: "column", rowGap: 10 },
+        composeBar: { flexDirection: "row", justifyContent: "flex-end" },
+        feed: { flexGrow: 1 },
+        grow: { flexGrow: 1 },
+        stretch: { width: "100%" },
+        w160: { width: 160 },
+        w120: { width: 120 }
+    </nss>
+    <layout>
+        <view class="page">
+            <section class="left">
+                <section class="brand">
+                    <ui-icon name="ion-chatbubble-working" size="30" color="#1d9bf0"></ui-icon>
+                    <ui-text variant="h2" class="w160">Chirp</ui-text>
+                </section>
+                <ui-chirp-nav-item id="nav-home" icon="ion-home" label="Home" active="true"></ui-chirp-nav-item>
+                <ui-chirp-nav-item id="nav-explore" icon="ion-search" label="Explore"></ui-chirp-nav-item>
+                <ui-chirp-nav-item id="nav-notif" icon="ion-android-notifications" label="Notifications"></ui-chirp-nav-item>
+                <ui-chirp-nav-item id="nav-messages" icon="ion-email" label="Messages"></ui-chirp-nav-item>
+                <ui-chirp-nav-item id="nav-bookmarks" icon="ion-bookmark" label="Bookmarks"></ui-chirp-nav-item>
+                <ui-chirp-nav-item id="nav-profile" icon="ion-person" label="Profile"></ui-chirp-nav-item>
+                <section class="grow"></section>
+                <section class="brand">
+                    <ui-avatar name="You" size="40"></ui-avatar>
+                    <ui-stack gap="0" class="w160"><ui-text>You</ui-text><ui-text variant="small">@you</ui-text></ui-stack>
+                </section>
+            </section>
+            <ui-separator orientation="vertical"></ui-separator>
+            <section class="center">
+                <section class="head"><ui-text variant="h3">Home</ui-text></section>
+                <ui-separator></ui-separator>
+                <section class="compose">
+                    <ui-avatar name="You" size="44"></ui-avatar>
+                    <section class="composeBody">
+                        <ui-textarea id="draft" class="stretch" rows="2" placeholder="What is happening?"></ui-textarea>
+                        <section class="composeBar"><ui-button id="send" class="w120">Chirp</ui-button></section>
+                    </section>
+                </section>
+                <ui-separator></ui-separator>
+                <ui-scroll-area id="feed" class="feed"></ui-scroll-area>
+            </section>
+            <ui-separator orientation="vertical"></ui-separator>
+            <section class="right">
+                <ui-input id="search" icon="ion-search" placeholder="Search Chirp" clearable="true"></ui-input>
+                <ui-card>
+                    <ui-card-header title="Trends"></ui-card-header>
+                    <ui-card-content id="trends"></ui-card-content>
+                </ui-card>
+                <ui-card>
+                    <ui-card-header title="Who to follow"></ui-card-header>
+                    <ui-card-content id="follow"></ui-card-content>
+                </ui-card>
+            </section>
+        </view>
+    </layout>
+    <script>
+        window.on("ready", () => {
+            /* Navigation: one active item, the badge of Notifications follows the store */
+            const items = ["home", "explore", "notif", "messages", "bookmarks", "profile"].map((n) => document.getElementById("nav-" + n));
+            for (const item of items) {
+                item.on("press", () => {
+                    for (const other of items) other.active = other === item;
+                    if (item.label == "Notifications") store.notifications = 0;
+                });
+            }
+            document.getElementById("nav-notif").badge = computed(() => store.notifications);
+
+            /* The feed: one post component per post of the store, in the viewport of the scroll area */
+            const viewport = document.getElementById("feed").viewport;
+            const elements = new Map();
+            const makePost = (post) => { const el = UI.create("chirp-post", { pid: post.id }); elements.set(post.id, el); return el; };
+            for (const post of store.posts) viewport.add(makePost(post));
+            /* A post at the top: every post is added again in order (insertBefore() puts the layout node last) */
+            const renderFeed = () => { for (const post of store.posts) viewport.add(elements.get(post.id) || makePost(post)); };
+
+            /* Compose */
+            const draft = ref("");
+            const textarea = document.getElementById("draft");
+            const send = document.getElementById("send");
+            send.disabled = computed(() => !draft.value.trim());
+            textarea.on("input", (e) => { draft.value = e.value; });
+            send.on("press", () => {
+                const text = draft.value.trim();
+                if (!text) return;
+                chirpAdd(text);
+                renderFeed();
+                textarea.value = "";
+                draft.value = "";
+            });
+
+            /* Trends */
+            const trends = document.getElementById("trends");
+            for (const [topic, tag, count] of store.trends) {
+                const col = UI.create("stack", { gap: 1 });
+                col.add(UI.create("text", { variant: "small" }, topic));
+                col.add(UI.create("text", { variant: "body" }, tag));
+                col.add(UI.create("text", { variant: "small" }, count));
+                trends.add(col);
+            }
+
+            /* Who to follow */
+            const follow = document.getElementById("follow");
+            store.follow.forEach((person, i) => {
+                const row = UI.create("stack", { direction: "row", gap: 10, align: "center" });
+                row.add(UI.create("avatar", { name: person.name, size: 40 }));
+                const col = UI.create("stack", { gap: 0 });
+                col.style.flexGrow = 1;
+                col.add(UI.create("text", { variant: "body" }, person.name));
+                col.add(UI.create("text", { variant: "small" }, "@" + person.handle));
+                row.add(col);
+                const button = UI.create("button", { size: "sm" });
+                button.label = computed(() => store.follow[i].following ? "Following" : "Follow");
+                button.variant = computed(() => store.follow[i].following ? "outline" : "default");
+                button.on("press", () => { store.follow[i].following = !store.follow[i].following; });
+                row.add(button);
+                follow.add(row);
+            });
+        });
+    </script>
+</application>

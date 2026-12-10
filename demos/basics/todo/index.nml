@@ -1,0 +1,111 @@
+<!-- A todo list: a reactive array, a computed count, a filter, and the ui-* components. -->
+<application>
+    <meta>
+        <title>Todo</title>
+        <viewport>480x520</viewport>
+    </meta>
+
+    <nss>
+        page: {
+            flexDirection: "column",
+            alignItems: "center",
+            gap: 12,
+            paddingTop: 20,
+            backgroundColor: "#0f172a"
+        },
+
+        title: { width: 420, height: 30, lineHeight: 30, fontSize: 22, color: "#f8fafc" },
+
+        row: { width: 420, flexDirection: "row", alignItems: "center", gap: 8 },
+
+        /* The list grows with its items, one row each */
+        list: { width: 420, flexDirection: "column", gap: 6 },
+
+        footer: { width: 420, height: 30, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+        count: { width: 200, height: 30, lineHeight: 30, fontSize: 13, color: "#94a3b8" }
+    </nss>
+
+    <layout>
+        <view class="page">
+            <span class="title">Todo</span>
+
+            <!-- Enter in the input adds the item -->
+            <section class="row">
+                <ui-input id="new" placeholder="What needs doing?"></ui-input>
+            </section>
+
+            <!-- The filter: all, active (not done) or done -->
+            <ui-tabs id="filter" value="all" style='{width: 420, height: 40}'>
+                <ui-tab value="all" label="All"></ui-tab>
+                <ui-tab value="active" label="Active"></ui-tab>
+                <ui-tab value="done" label="Done"></ui-tab>
+            </ui-tabs>
+
+            <section id="list" class="list"></section>
+
+            <section class="footer">
+                <span id="count" class="count"></span>
+                <ui-button id="clear" variant="ghost" size="sm">Clear done</ui-button>
+            </section>
+        </view>
+    </layout>
+
+    <script>
+        const E = require("Elements");
+
+        /* The items: a reactive array, so that changing an item updates what reads it */
+        const todos = reactive([]);
+
+        /* The filter: "all", "active" or "done" */
+        const filter = ref("all");
+
+        /* A computed value: recalculated when the items change */
+        const remaining = computed(() => todos.filter((t) => !t.done).length);
+
+        /* The items shown: the ones the filter keeps */
+        const visible = computed(() => todos.filter((t) =>
+            filter.value == "all" || (filter.value == "done") === t.done));
+
+        const input = document.getElementById("new");
+        const list = document.getElementById("list");
+        const count = document.getElementById("count");
+
+        /* Enter in the input adds an item and clears the input */
+        input.on("submit", (e) => {
+            const text = e.value.trim();
+            if (text.length) {
+                todos.push({ text, done: false });
+            }
+            input.value = "";
+        });
+
+        document.getElementById("filter").on("input", (e) => filter.value = e.value);
+
+        /* Rebuild the rows each time the visible items change: one checkbox per item */
+        watchEffect(() => {
+            for (const child of list.getChildren()) {
+                child.removeFromParent();
+            }
+            for (const t of visible.value) {
+                const cb = UI.create("checkbox", { label: t.text, checked: t.done });
+                /* The checkbox tells the item when it changes: the item is reactive, so the view follows */
+                cb.on("input", (e) => t.done = e.checked);
+                list.add(cb);
+            }
+        });
+
+        /* The count is a computed value written into the span each time it changes */
+        watchEffect(() => {
+            count.textContent = remaining.value + (remaining.value == 1 ? " item left" : " items left");
+        });
+
+        /* Remove the items done: splice from the end so the indexes stay valid */
+        document.getElementById("clear").on("press", () => {
+            for (let i = todos.length - 1; i >= 0; i--) {
+                if (todos[i].done) {
+                    todos.splice(i, 1);
+                }
+            }
+        });
+    </script>
+</application>

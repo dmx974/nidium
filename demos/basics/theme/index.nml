@@ -1,0 +1,44 @@
+<!-- The theme: the same small form in the dark and the light theme, switched by a ui-switch. -->
+<application>
+    <meta>
+        <title>Theme</title>
+        <viewport>420x340</viewport>
+    </meta>
+
+    <nss>
+        page: {
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 14
+        },
+
+        note: { width: 320, height: 20, lineHeight: 20, textAlign: "center", fontSize: 13 }
+    </nss>
+
+    <layout>
+        <view id="page" class="page">
+            <ui-text id="heading" variant="h2" align="center">Theme</ui-text>
+            <ui-input placeholder="Your name"></ui-input>
+            <ui-checkbox label="Remember me"></ui-checkbox>
+            <ui-button>Sign in</ui-button>
+            <ui-switch id="dark-switch" checked="true" label="Dark theme"></ui-switch>
+            <span id="note" class="note">The colors come from UI.theme</span>
+        </view>
+    </layout>
+
+    <script>
+        const pageEl = document.getElementById("page");
+        const note = document.getElementById("note");
+
+        /* The background of the page and the text of the note follow the theme (UI.bind keeps them in sync).
+           The ids are not "title": getElementById("title") finds the <title> of the meta. */
+        UI.bind(pageEl, { backgroundColor: "background" });
+                UI.bind(note, "color", () => UI.theme.mutedForeground);
+
+        /* The switch is on for the dark theme. Switching calls UI.setTheme: every component is painted again */
+        document.getElementById("dark-switch").on("input", (e) => {
+            UI.setTheme(e.checked ? "dark" : "light");
+        });
+    </script>
+</application>
