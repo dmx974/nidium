@@ -21,6 +21,7 @@ for (const file of [
     /* Display */
     "text", "badge", "avatar", "card", "separator", "skeleton", "progress", "spinner", "kbd", "alert",
     "table", "stat", "empty", "icon",
+    "data-table",
     "timeline",
     /* Navigation */
     "tabs", "breadcrumb", "pagination", "menubar", "sidebar", "navigation",

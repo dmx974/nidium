@@ -1,0 +1,175 @@
+<application>
+    <meta>
+        <title>Data table</title>
+        <viewport>1180x760</viewport>
+        <resizable>true</resizable>
+    </meta>
+    <nss>
+        page: { flexDirection: "column", backgroundColor: "#09090b", paddingLeft: 24, paddingTop: 18, paddingRight: 24, paddingBottom: 18, gap: 12 },
+        bar: { flexDirection: "row", gap: 10, alignItems: "center", flexShrink: 0 },
+        title: { color: "#fafafa", fontSize: 18, height: 26, lineHeight: 26, width: 220 },
+        info: { color: "#a1a1aa", fontSize: 13, height: 20, lineHeight: 20, flexGrow: 1 },
+        csv: { color: "#a1a1aa", fontSize: 12, height: 18, lineHeight: 18, flexShrink: 0 }
+    </nss>
+    <layout>
+        <view class="page" id="page">
+            <section class="bar">
+                <span class="title">Payments</span>
+                <span class="info" id="info"></span>
+                <ui-button id="k1" variant="ghost" size="sm">1 000 rows</ui-button>
+                <ui-button id="k100" variant="ghost" size="sm">100 000 rows</ui-button>
+                <ui-button id="clear" variant="outline" size="sm">Clear filters</ui-button>
+                <ui-button id="export" size="sm">Export CSV</ui-button>
+            </section>
+            <ui-data-table id="table" selectable="true" filters="true" style="flexGrow: 1, width: 1132"></ui-data-table>
+            <span class="csv" id="csv">Shift + click a header: multi-sort. Drag a header edge to resize it, a header to move it. Shift + click a checkbox: a range.</span>
+        </view>
+    </layout>
+    <script>
+    {
+        const SCENE = "none";
+        const $ = (id) => document.getElementById(id);
+        UI.bind($("page"), { backgroundColor: "background" });
+        const table = $("table");
+
+        /* Data that looks real, the same at each run */
+        let seed = 7;
+        const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+        const pick = (a) => a[Math.floor(rnd() * a.length)];
+        const FIRST = ["Ada", "Linus", "Grace", "Alan", "Margaret", "Ken", "Barbara", "Dennis", "Frances", "Edsger", "Radia", "Bjarne", "Sophie", "Guido", "Anita", "Yukihiro"];
+        const LAST = ["Lovelace", "Torvalds", "Hopper", "Turing", "Hamilton", "Thompson", "Liskov", "Ritchie", "Allen", "Dijkstra", "Perlman", "Stroustrup", "Wilson", "van Rossum", "Borg", "Matsumoto"];
+        const PLANS = ["Free", "Starter", "Pro", "Team", "Enterprise"];
+        const REGIONS = ["Europe", "North America", "Asia", "South America", "Oceania", "Africa"];
+        const STATUS = ["paid", "paid", "paid", "pending", "processing", "failed", "refunded"];
+        const make = (n) => {
+            seed = 7;
+            const rows = new Array(n);
+            const start = Date.UTC(2024, 0, 1);
+            for (let i = 0; i < n; i++) {
+                const f = pick(FIRST), l = pick(LAST);
+                rows[i] = {
+                    id: 100000 + i,
+                    name: f + " " + l,
+                    email: (f + "." + l).toLowerCase().replace(/ /g, "") + "@example.org",
+                    amount: Math.round(rnd() * rnd() * 500000) / 100,
+                    date: new Date(start + Math.floor(rnd() * 1060) * 86400000),
+                    status: pick(STATUS),
+                    plan: pick(PLANS),
+                    region: pick(REGIONS),
+                    trend: [rnd(), rnd(), rnd(), rnd(), rnd(), rnd(), rnd(), rnd()],
+                    score: Math.round(rnd() * 100)
+                };
+            }
+            return rows;
+        };
+
+        table.columns = [
+            { key: "name", label: "Customer", width: 190 },
+            { key: "id", label: "Invoice", type: "number", width: 100, align: "left", grouping: false },
+            { key: "email", label: "Email", width: 250 },
+            { key: "amount", label: "Amount", type: "number", decimals: 2, prefix: "$", width: 130 },
+            { key: "date", label: "Date", type: "date", width: 120 },
+            { key: "status", label: "Status", type: "badge", width: 130,
+              colors: { paid: "#22c55e", pending: "#f59e0b", processing: "#3b82f6", failed: "#ef4444", refunded: "#a1a1aa" } },
+            { key: "plan", label: "Plan", width: 120 },
+            { key: "region", label: "Region", width: 150 },
+            { key: "trend", label: "Last 8 weeks", type: "custom", width: 140, sortable: false,
+              exportValue: (v) => v.map((x) => x.toFixed(2)).join(" "),
+              paint: (ctx, v, row, x, y, w, h, t) => {
+                  const x0 = x + 12, x1 = x + w - 12, y0 = y + 8, y1 = y + h - 8;
+                  ctx.strokeStyle = v[7] >= v[0] ? t.success : t.destructive;
+                  ctx.lineWidth = 1.5;
+                  ctx.beginPath();
+                  v.forEach((p, i) => {
+                      const px = x0 + (x1 - x0) * i / 7, py = y1 - (y1 - y0) * p;
+                      i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+                  });
+                  ctx.stroke();
+              } },
+            { key: "score", label: "Score", type: "number", width: 90 }
+        ];
+
+        const info = () => {
+            const s = table.selected.length;
+            $("info").textContent = table.rowCount.toLocaleString() + " of " + table.rows.length.toLocaleString() + " rows" +
+                (s ? " · " + s.toLocaleString() + " selected" : "") +
+                (table.refreshTime !== undefined ? " · filtered and sorted in " + table.refreshTime + " ms" : "");
+        };
+        const load = (n) => { table.rows = make(n); info(); };
+        load(100000);
+        ["sort", "filter", "select"].forEach((e) => table.on(e, info));
+        $("k1").on("press", () => load(1000));
+        $("k100").on("press", () => load(100000));
+        $("clear").on("press", () => { for (const k in table.filterValues) table.setFilter(k, ""); });
+        $("export").on("press", () => {
+            const csv = table.export({ selectedOnly: table.selected.length > 0 });
+            const lines = csv.split("\n");
+            $("csv").textContent = "CSV: " + (lines.length - 2).toLocaleString() + " rows, " + csv.length.toLocaleString() + " bytes · " + lines[1];
+            console.log(lines.slice(0, 3).join("\n"));
+        });
+
+        window.DataDemo = { table, make };
+
+        const later = (ms, f) => setTimeout(f, ms);
+        if (SCENE == "states") {
+            later(400, () => {
+                table.setSort([{ key: "status", dir: "asc" }, { key: "amount", dir: "desc" }]);
+                table.setFilter("region", "europe");
+                table.setFilter("amount", ">100");
+                table.select(table.view.slice(1, 4));
+                UI.focus(table);
+                table.setActive(2, 3);
+                info();
+            });
+        } else if (SCENE == "scrolled") {
+            later(400, () => {
+                table.scrollTo(400, 36 * 60000);
+                UI.focus(table);
+                table.setActive(60004, 4);
+            });
+        } else if (SCENE == "drag") {
+            /* A column being moved : Email held over Status */
+            later(500, () => {
+                const b = UI.bounds(table);
+                const y = b.top + 20;
+                table.setSort([{ key: "date", dir: "desc" }]);
+                window.simulateMouse("down", b.left + 40 + 190 + 100 + 120, y, 1, 0);
+                later(60, () => window.simulateMouse("move", b.left + 40 + 190 + 100 + 200, y, 0, 0));
+                later(120, () => window.simulateMouse("move", b.left + 40 + 190 + 100 + 250 + 130 + 120 + 60, y, 0, 0));
+            });
+        } else if (SCENE == "bench") {
+            /* Scrolls 100 000 rows : 600 frames of 120 px, then reports the frame times */
+            later(800, () => {
+                const times = [], paints = [];
+                let last = 0, frames = 0;
+                const step = (now) => {
+                    if (last) times.push(now - last);
+                    last = now;
+                    paints.push(table.paintTime);
+                    table.scrollBy(frames % 200 < 100 ? 3 : 0, 120);
+                    if (++frames < 600) return requestAnimationFrame(step);
+                    times.sort((a, b) => a - b);
+                    const avg = times.reduce((a, b) => a + b, 0) / times.length;
+                    const pavg = paints.reduce((a, b) => a + b, 0) / paints.length;
+                    const msg = "[bench] frame avg " + avg.toFixed(2) + " ms, p50 " + times[times.length >> 1].toFixed(2) +
+                        " p95 " + times[Math.floor(times.length * 0.95)].toFixed(2) + " max " + times[times.length - 1].toFixed(2) +
+                        " ms; paint avg " + pavg.toFixed(2) + " ms max " + Math.max(...paints) + " ms; rows painted " + table.paintedRows +
+                        ", scrollY " + table.scrollY + " of " + table.maxScrollY;
+                    console.log(msg);
+                    $("csv").textContent = msg.slice(8);
+                    const t0 = Date.now();
+                    table.setSort([{ key: "amount", dir: "desc" }]);
+                    const t1 = Date.now();
+                    table.setFilter("email", "ada");
+                    const t2 = Date.now();
+                    const csv = table.export();
+                    console.log("[bench] sort 100k " + (t1 - t0) + " ms, filter " + (t2 - t1) + " ms (" + table.rowCount + " rows), export " + (Date.now() - t2) + " ms, " + csv.length + " bytes");
+                    table.setFilter("email", "");
+                    table.setSort([]);
+                };
+                requestAnimationFrame(step);
+            });
+        }
+    }
+    </script>
+</application>

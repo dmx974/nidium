@@ -2104,6 +2104,8 @@ Tests.registerAsync("UIKit data-table : the filter row, text and ranges", functi
                 seen.range = table.rowCount;
                 table.setFilter("amount", ">999.5");
                 seen.both = table.view.every(function(r) { return r.amount > 999.5 && r.score >= 90; });
+                table.setFilter("amount", "");
+                table.setFilter("score", "");
                 table.setFilter("date", "<2025-01-03");
                 seen.date = table.view.every(function(r) { return r.date.getDate() < 3 && r.date.getMonth() == 0; }) && table.rowCount > 0;
             }

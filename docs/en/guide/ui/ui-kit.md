@@ -44,6 +44,7 @@ The sources are in `src/Embed/framework/ui`, one file per family of components. 
 | [`<ui-stat>`](#ui-stat) | A figure, its label and its change |
 | [`<ui-empty>`](#ui-empty) | The empty state of a list or a page |
 | [`<ui-table>`](#ui-table) | Rows and columns, sortable by their headers |
+| [`<ui-data-table>`](#ui-data-table) | A table of any size: typed columns, sort, filters, selection, CSV |
 | [`<ui-chart>`](#ui-chart) | Line, area, bar, donut and sparkline charts |
 | [`<ui-timeline>`](#ui-timeline) | Events along a line (`<ui-timeline-item>`) |
 | [`<ui-accordion>`](#ui-accordion) | Collapsible sections (`<ui-accordion-item>`) |
@@ -829,6 +830,53 @@ Methods: none.
 <ui-table columns='[{"key":"name","label":"Name"},{"key":"qty","label":"Qty","align":"right","width":80}]'
           rows='[{"name":"Apple","qty":3}]'></ui-table>
 ```
+
+#### `<ui-data-table>`
+
+A table of any size, given from JS: `table.columns = [{ key, label, type, width, ... }]` and `table.rows = [{ ... }]`. It is one canvas that only paints the cells in view: 100 000 rows scroll at the refresh rate of the display (6.05 ms per frame at 165 Hz, painting takes 0.4 ms). The header and the filter row stay on top, the checkboxes and the first column on the left (`pin-first`).
+
+Column types: `text` (the default), `number` (right aligned; `decimals`, `prefix`, `suffix`, `grouping: false` without thousands separators), `date` (a `Date`, a timestamp or `"2026-12-31"`, shown as `2026-12-31`), `badge` (a pill, `colors: { value: color }`), `boolean`, and `custom`: `paint(ctx, value, row, x, y, w, h, theme)` draws the cell. Any column also takes `value(row)` (a computed value), `format(value, row)` (its text), `align`, `sortable: false` and, for the export, `exportValue(value, row)`.
+
+- Sort: a click on a header sorts by its column (ascending, descending, then none). Shift + click adds the column to the sort: the keys are applied in the order of the clicks, shown by a number next to the arrows. Empty values are always last.
+- Filters (`filters="true"`): a click in the filter row edits the filter of a column, typing on the active cell too (Escape clears it, Enter leaves it, left and right go to the next filter). A text filter keeps the rows that contain it (no case). A number or date filter also takes `>10`, `<= 5`, `10..20`, `=3` (`>2026-01-01`).
+- Columns: drag the right edge of a header to resize its column, drag a header to move it (a line shows where it goes).
+- Selection (`selectable="true"`): the checkbox of a row, Shift + click on a checkbox for the range from the last one, the checkbox of the header for every filtered row (or none). Space toggles the row of the active cell, Ctrl+A selects all.
+- Keyboard: the arrows move the active cell, Home and End go to the first and last column (with Ctrl: the first and last row), Page Up and Page Down, Enter emits `activate` (a double click too), Ctrl+F edits the filter of the column.
+
+| Prop | Type | Default |
+|---|---|---|
+| `rowHeight` | Number | `36` |
+| `selectable` | Boolean | `false` |
+| `filters` | Boolean | `false` |
+| `striped` | Boolean | `false` |
+| `pinFirst` | Boolean | `true` |
+
+Read: `view` (the rows shown, filtered and sorted), `rowCount`, `selected` (the selected rows, in their order), `sort` (`[{ key, dir }]`), `active` (`{ row, column, index }`), `filterValues`, `scrollX`, `scrollY`.
+
+Events: `sort { sort }`, `filter { filters, count }`, `select { rows }`, `cell { row, column }` (the active cell changed), `activate { row, column }`, `resize { key, width }`, `reorder { keys }`.
+
+Methods: `export({ selectedOnly, separator, header })` returns the rows shown as CSV text (numbers raw, dates as `2026-12-31`, custom columns only with `exportValue`), `setFilter(key, text)`, `setSort([{ key, dir }])`, `select(rows)`, `selectAll()`, `clearSelection()`, `isSelected(row)`, `setActive(index, column)`, `scrollToRow(index)`, `scrollTo(x, y)`, `refresh()` after changing the rows in place.
+
+```xml
+<ui-data-table id="payments" selectable="true" filters="true" style="width: 760, height: 360"></ui-data-table>
+<script>
+    const table = document.getElementById("payments");
+    table.columns = [
+        { key: "name", label: "Customer", width: 180 },
+        { key: "amount", label: "Amount", type: "number", decimals: 2, prefix: "$" },
+        { key: "date", label: "Date", type: "date" },
+        { key: "status", label: "Status", type: "badge", colors: { paid: "#22c55e", failed: "#ef4444" } }
+    ];
+    table.rows = Array.from({ length: 100000 }, (_, i) => ({
+        name: "Customer " + i, amount: (i * 7919) % 100000 / 100,
+        date: new Date(2026, 0, 1 + i % 365), status: i % 7 ? "paid" : "failed"
+    }));
+    table.on("select", (e) => console.log(e.rows.length + " selected"));
+    console.log(table.export().split("\n")[1]);
+</script>
+```
+
+`demos/kit/data.nml` shows 100 000 payments with a sparkline column.
 
 #### `<ui-chart>`
 
