@@ -140,6 +140,17 @@ void System::alert(const char *message, AlertType type)
             break;
     }
 
+    /*
+        NIDIUM_BACKGROUND=1 (tests, tools) : no box. It would be the only
+        visible window of the run, and would block it until someone clicks.
+    */
+    if (getenv("NIDIUM_BACKGROUND")) {
+        std::string line = std::string("[alert] ") + message + "\n";
+        fwrite(line.data(), 1, line.size(), stderr);
+        fflush(stderr);
+        return;
+    }
+
     MessageBoxW(nullptr, Widen(message).c_str(), L"nidium", MB_OK | icon);
 }
 
