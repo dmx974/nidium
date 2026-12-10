@@ -1352,3 +1352,32 @@ Tests.registerAsync("UIKit chat addMessage three times stays at the bottom", fun
 }, 5000);
 
 })();
+
+Tests.registerAsync("UIKit windowRect counts the scroll of the parents", function(next) {
+    var box = new Canvas(100, 100);
+    box.position = "absolute";
+    box.left = 10;
+    box.top = 10;
+    box.scrollableY = true;
+    var child = new Canvas(50, 300);
+    box.add(child);
+    var inner = new Canvas(20, 20);
+    inner.position = "relative";
+    inner.top = 60;
+    child.add(inner);
+    document.canvas.add(box);
+    setTimeout(function() {
+        box.scrollTop = 25;
+        setTimeout(function() {
+            try {
+                var r = UI.windowRect(inner);
+                Assert.equal(r.top, 10 + 60 - 25, "top, scrolled : " + JSON.stringify(r));
+                Assert.equal(r.left, 10, "left");
+                Assert.equal(r.width, 20, "width");
+            } finally {
+                box.removeFromParent();
+            }
+            next();
+        }, 100);
+    }, 100);
+}, 2000);

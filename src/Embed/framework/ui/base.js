@@ -489,6 +489,16 @@
         return { left, top, width: d.width, height: d.height };
     };
 
+    /*
+        Where |el| is on the window, the scroll of its parents included (as it
+        was at the last frame : known once it was displayed). Its
+        transformation (scale, rotate) isn't.
+    */
+    UI.windowRect = function(el) {
+        const d = el.getDimensions();
+        return { left: el.__left, top: el.__top, width: d.width, height: d.height };
+    };
+
     /* }}} */
     /* {{{ Animation */
 

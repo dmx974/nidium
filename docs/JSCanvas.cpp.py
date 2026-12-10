@@ -861,7 +861,7 @@ FieldDoc( "Canvas.__fixed", "Findout if there is a fixed ancestor.",
     NO_Default
 )
 
-FieldDoc( "Canvas.__top", "Get the calculated value for the top property of the canvas.",
+FieldDoc( "Canvas.__top", "The top of the canvas on the window, scroll of its parents included, as the last frame placed it.",
     SeesDocs( "Canvas.__top|Canvas.__left" ),
     NO_Examples,
     IS_Dynamic, IS_Private, IS_Readonly,
@@ -869,7 +869,7 @@ FieldDoc( "Canvas.__top", "Get the calculated value for the top property of the 
     NO_Default
 )
 
-FieldDoc( "Canvas.__left", "Get the calculated value for the left property of the canvas.",
+FieldDoc( "Canvas.__left", "The left of the canvas on the window, scroll of its parents included, as the last frame placed it.",
     SeesDocs( "Canvas.__top|Canvas.__left" ),
     NO_Examples,
     IS_Dynamic, IS_Private, IS_Readonly,

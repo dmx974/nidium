@@ -1,0 +1,27 @@
+--- a/rapidxml.hpp
++++ b/rapidxml.hpp
+@@ -2339,9 +2339,22 @@
+                 // Skip whitespace after attribute name
+                 skip<whitespace_pred, Flags>(text);
+ 
+-                // Skip =
++                // An attribute without value (<script setup>, disabled) : it is "true"
+                 if (*text != Ch('='))
+-                    RAPIDXML_PARSE_ERROR("expected =", text);
++                {
++                    if (!(Flags & parse_no_string_terminators))
++                    {
++                        // Its name can't be terminated in place : '>' may follow it
++                        Ch *copy = this->allocate_string(0, attribute->name_size() + 1);
++                        for (std::size_t i = 0; i < attribute->name_size(); ++i)
++                            copy[i] = attribute->name()[i];
++                        copy[attribute->name_size()] = 0;
++                        attribute->name(copy, attribute->name_size());
++                    }
++                    static Ch present[] = { Ch('t'), Ch('r'), Ch('u'), Ch('e'), Ch('\0') };
++                    attribute->value(present, 4);
++                    continue;
++                }
+                 ++text;
+ 
+                 // Add terminating zero after name

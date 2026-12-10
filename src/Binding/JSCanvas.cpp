@@ -744,7 +744,7 @@ bool JSCanvas::JSGetter___visible(JSContext *cx, JS::MutableHandleValue vp)
 
 bool JSCanvas::JSGetter___top(JSContext *cx, JS::MutableHandleValue vp)
 {
-    m_CanvasHandler->computeAbsolutePosition();
+    /* Where the last frame placed it (scroll of the parents included) */
     vp.setDouble(m_CanvasHandler->getPropTopAbsolute());
 
     return true;
@@ -752,7 +752,7 @@ bool JSCanvas::JSGetter___top(JSContext *cx, JS::MutableHandleValue vp)
 
 bool JSCanvas::JSGetter___left(JSContext *cx, JS::MutableHandleValue vp)
 {
-    m_CanvasHandler->computeAbsolutePosition();
+    /* Where the last frame placed it (scroll of the parents included) */
     vp.setDouble(m_CanvasHandler->getPropLeftAbsolute());
 
     return true;

@@ -292,7 +292,7 @@ endif()
 nidium_dependency(rapidxml VERSION 1.13
     URL https://downloads.sourceforge.net/project/rapidxml/rapidxml/rapidxml%201.13/rapidxml-1.13.zip
     SHA256 c3f0b886374981bb20fabcf323d755db4be6dba42064599481da64a85f5b3571
-    PATCHES ${patches}/rapidxml.patch
+    PATCHES ${patches}/rapidxml.patch ${patches}/rapidxml_bare_attributes.patch
     INCLUDES .)
 
 # Skia and ANGLE : the same branch of Chrome (m159 is chromium/8154), from their mirrors

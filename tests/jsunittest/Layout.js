@@ -238,6 +238,16 @@ Tests.registerAsync("Element context (created when there is something to paint)"
     }, 80);
 }, 3000);
 
+// An attribute without value (<script setup>, disabled) is present : its value is "true"
+Tests.register("NML attributes without value", function() {
+    var tree = NML.parse('<section id="a" loading><ui-button disabled variant="x">Hi</ui-button></section>');
+    Assert.equal(tree[0].attributes.loading, "true", "bare attribute before >");
+    Assert.equal(tree[0].attributes.id, "a", "attribute with a value");
+    var button = tree[0].children[0];
+    Assert.equal(button.attributes.disabled, "true", "bare attribute followed by another");
+    Assert.equal(button.attributes.variant, "x", "the next attribute");
+});
+
 })();
 
 Tests.registerAsync("Layout insertBefore puts the child at its place in the flow", function(next) {
