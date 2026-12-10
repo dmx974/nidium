@@ -106,7 +106,7 @@ Only the branch whose condition is true is in the tree. A branch that goes is re
 <ui-button n-show="todos.length > remaining" @press="clearDone()">Clear done</ui-button>
 ```
 
-Hides or shows the element (`hide()`/`show()`): it stays in the tree, with its state.
+Hides or shows the element: it stays in the tree, with its state. It sets `style.display` to `"none"`, and back to the value it had (`"flex"` by default), so a hidden element takes no room in the layout.
 
 ### `n-for`
 
@@ -145,6 +145,17 @@ Two-way: the element shows the value, and what the user changes is written back.
 ```
 
 Sets the ref `name` of the scope (or the variable of that name) to the element, while the tree is created. In the template the ref is unwrapped (`box.hide()`), in the setup it's `box.value`.
+
+## Waiting for the tree
+
+The elements follow the state in a microtask. `nextTick()` resolves once the effects ran; `nextRender()` (a global, also `require("Template").nextRender`) resolves once the elements they created (`n-for` rows, `n-if` branches, components) are built, which is when to focus or measure them:
+
+```js
+notes.add(block);
+nextRender(() => document.getElementById("blk-" + block.id).focus());
+```
+
+`n-if` and `n-for` keep an invisible anchor in their parent: `getChildren()` doesn't list it.
 
 ## Templates from JavaScript
 
@@ -378,7 +389,7 @@ module.exports = { useCart };
 
 `persist: "key"` (or `true` for the id) saves the state in a database when it changes, and reads it back when the store is created, at the next start of the application. `persist: { key, paths: ["items"] }` saves only some keys. The database is `new DB("private://stores")`; `Store.useDB(db)` gives another one.
 
-For devtools: `Store.all()` (the stores by id), `Store.snapshot()` (a copy of every state) and `Store.onEvent((event) => {})`, which gets every mutation and every action of every store (`{ kind: "mutation" | "action", storeId, time, ... }`).
+For devtools: `Store.all()` (a `Map` of the stores by id), `Store.snapshot()` (a copy of every state) and `Store.onEvent((event) => {})`, which gets every mutation and every action of every store (`{ kind: "mutation" | "action", storeId, time, ... }`).
 
 The example is `demos/basics/store`: two components share a cart that is saved between two runs.
 

@@ -88,13 +88,17 @@ Tests.registerAsync("Template n-if / n-else-if / n-else, n-show", function(next)
                        '<section n-show="visible"></section>', { n: n, visible: visible });
     Assert.equal(JSON.stringify(TplText(box).slice(0, 1)), JSON.stringify(["zero"]));
     var shown = TplKids(box)[1];
-    Assert.equal(shown.isVisible(), true);
+    Assert.notEqual(shown.style.display, "none");
     n.value = 1;
     visible.value = false;
     TplLater(function() {
         Assert.equal(TplText(box)[0], "one");
         Assert.equal(TplKids(box)[1], shown, "n-show keeps the element");
-        Assert.equal(shown.isVisible(), false);
+        Assert.equal(shown.style.display, "none", "n-show sets style.display");
+        visible.value = true;
+        TplLater(function() {
+            Assert.notEqual(shown.style.display, "none", "and gives it back");
+        });
         n.value = 5;
         TplLater(function() {
             var many = TplKids(box)[0];
@@ -107,6 +111,19 @@ Tests.registerAsync("Template n-if / n-else-if / n-else, n-show", function(next)
                 next();
             });
         });
+    });
+}, 2000);
+
+Tests.registerAsync("Template anchors are not in getChildren() and nextRender() waits for the rows", function(next) {
+    var items = TR.ref([]);
+    var box = TplMount('<span n-for="i in items" :key="i">{{ i }}</span><span n-if="items.length">tail</span>', { items: items });
+    items.value = ["a", "b"];
+    nextRender(function() {
+        var kids = box.getChildren();
+        Assert.equal(kids.every(function(c) { return !(c instanceof require("Elements").comment); }), true, "no anchor listed");
+        Assert.equal(kids.length, 3, "two rows and the branch");
+        box.removeFromParent();
+        next();
     });
 }, 2000);
 

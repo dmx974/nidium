@@ -54,6 +54,17 @@ const Imports = require("Imports");
 
 const Template = module.exports = {};
 
+/*
+    nextRender(fn) : resolves once the changes made until now are in the tree: the effects ran
+    (n-if, n-for, :props) and the elements created by them are built (a component sets its props
+    in a microtask). nextTick() only waits for the effects. Also a global.
+*/
+Template.nextRender = function(fn) {
+    const p = R.nextTick().then(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    return fn ? p.then(fn) : p;
+};
+globalThis.nextRender = Template.nextRender;
+
 /* The scope of the subtree being created (NML.CreateTree() is reentrant through createTree()) */
 let s_Current = null;
 
@@ -289,7 +300,7 @@ function dispose(el) {
         el[s_EffectScope] = null;
     }
     if (el.getChildren) {
-        for (const child of el.getChildren()) {
+        for (const child of allChildren(el)) {
             if (child[s_Template] || child[s_Contains] || child[s_EffectScope]) {
                 dispose(child);
             }
@@ -410,12 +421,18 @@ function bind(el, node, scope) {
                 return ret;
             });
         } else if (key == "n-show") {
+            /* style.display, not hide(): a hidden element keeps its place in the layout */
+            let shown;
             R.watchEffect(() => {
-                if (evaluate(value, scope)) {
-                    el.show();
-                } else {
-                    el.hide();
+                const on = !!evaluate(value, scope);
+                if (on === shown) {
+                    return;
                 }
+                if (shown === undefined) {
+                    el._nShowDisplay = el.style.display;
+                }
+                shown = on;
+                el.style.display = on ? (el._nShowDisplay || "flex") : "none";
             });
         } else if (key == "n-model") {
             const m = modelOf(el);
@@ -518,8 +535,17 @@ function anchor(shadowRoot, label) {
     const mark = Elements.Create("comment", label, shadowRoot);
     /* Out of the flow : a hidden canvas still counts in the gap of its parent */
     mark.position = "relative";
+    mark._templateAnchor = true;
     return mark;
 }
+
+/* The anchors are the business of the templates: getChildren() doesn't list them */
+const s_GetChildren = Canvas.prototype.getChildren;
+Canvas.prototype.getChildren = function() {
+    return s_GetChildren.call(this).filter((c) => !c._templateAnchor);
+};
+/* Every child, the anchors included (what the templates themselves tear down) */
+const allChildren = (el) => s_GetChildren.call(el);
 
 /* Puts |el| before |ref| (or at the end of |parent|) */
 function place(parent, el, ref) {
@@ -1123,7 +1149,7 @@ function unmountTemplate(inst) {
         inst.effects.stop();
         inst.effects = null;
     }
-    for (const child of inst.el.getChildren()) {
+    for (const child of allChildren(inst.el)) {
         child.removeFromParent();
     }
 }

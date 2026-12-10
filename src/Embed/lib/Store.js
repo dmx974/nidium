@@ -50,7 +50,7 @@
     saved in Store.db (by default new DB("private://stores")) when it changes, and read back when the
     store is created. Store.useDB(db) gives another one.
 
-    Devtools : Store.all() (id -> store), Store.snapshot() (id -> a copy of the state), and
+    Devtools : Store.all() (a Map, id -> store), Store.snapshot() (id -> a copy of the state), and
     Store.onEvent((event) => {}) : every mutation and action of every store, as
     { kind : "mutation" | "action", storeId, time, ... }. Returns the function that stops it.
 

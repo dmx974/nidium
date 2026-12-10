@@ -64,7 +64,7 @@
             el.requestPaint();
         }
         /* The element of a new block exists once the list was updated */
-        const focusLater = (id, at) => nextTick(() => setTimeout(() => focusBlock(blockEl(id), at), 0));
+        const focusLater = (id, at) => nextRender(() => focusBlock(blockEl(id), at));
 
         function onAction(b, e) {
             const list = notes.blocks, i = list.findIndex((x) => x.id == b.id);
@@ -100,7 +100,7 @@
 
         function newPage() {
             notes.newPage();
-            nextTick(() => setTimeout(() => focusBlock(titleEl.value, 0), 0));
+            nextRender(() => focusBlock(titleEl.value, 0));
         }
 
         function scrollToBlock(id) {
