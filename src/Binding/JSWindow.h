@@ -146,6 +146,15 @@ private:
 
     bool m_Dragging;
     JS::Heap<JSObject *> m_DraggedFiles;
+
+    /*
+        While an application is driven by simulateMouse(), the mouse of the
+        system is ignored (a cursor passing over the window would move the
+        hover of a test) : until 1 s after the last simulated event.
+    */
+    bool m_Simulating = false;
+    uint64_t m_SimulatedAt = 0;
+    bool realMouseIgnored() const;
 };
 
 } // namespace Binding

@@ -42,7 +42,7 @@
 
         paint(ctx, w, h) {
             const t = UI.theme;
-            const v = this.owner.direction == "vertical";
+            const v = this.owner && this.owner.direction == "vertical";
             const a = this.tween("a", this.hovered || this.pressed ? 1 : 0, 150);
             ctx.fillStyle = this.pressed ? t.primary : UI.mix(t.border.startsWith("#") ? t.border : (t.name == "dark" ? "#27272a" : "#e4e4e7"), t.primary, a);
             if (v) {

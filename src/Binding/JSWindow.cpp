@@ -20,6 +20,7 @@
 #include "Interface/SystemInterface.h"
 #include "Interface/UIInterface.h"
 
+#include "Core/Utils.h"
 #include "Frontend/Context.h"
 #include "Frontend/InputHandler.h"
 #include "Graphics/Image.h"
@@ -455,6 +456,13 @@ bool JSWindow::JS_simulateMouse(JSContext *cx,
         return false;
     }
 
+    m_Simulating  = true;
+    m_SimulatedAt = Core::Utils::GetTick(true);
+    struct Done {
+        bool &flag;
+        ~Done() { flag = false; }
+    } done{m_Simulating};
+
     if (!strcmp(name, "move")) {
         Context *nctx = Context::GetObject<Frontend::Context>(m_Cx);
         CanvasHandler *root = nctx->getRootHandler();
@@ -491,8 +499,21 @@ bool JSWindow::JS_simulateMouse(JSContext *cx,
     return true;
 }
 
+bool JSWindow::realMouseIgnored() const
+{
+    if (m_Simulating || !m_SimulatedAt) {
+        return false;
+    }
+
+    return Core::Utils::GetTick(true) - m_SimulatedAt < 1000;
+}
+
 void JSWindow::mouseClick(int x, int y, int state, int button, int clicks)
 {
+    if (this->realMouseIgnored()) {
+        return;
+    }
+
 #define EVENT_PROP(name, val)                 \
     JS_DefineProperty(m_Cx, event, name, val, \
                       JSPROP_PERMANENT | JSPROP_READONLY | JSPROP_ENUMERATE)
@@ -657,6 +678,10 @@ void JSWindow::resized(int width, int height)
 
 void JSWindow::mouseMove(int x, int y, int xrel, int yrel)
 {
+    if (this->realMouseIgnored()) {
+        return;
+    }
+
 #define EVENT_PROP(name, val)                 \
     JS_DefineProperty(m_Cx, event, name, val, \
                       JSPROP_PERMANENT | JSPROP_READONLY | JSPROP_ENUMERATE)

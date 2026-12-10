@@ -467,7 +467,8 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   only work when the window is frontmost and move the real cursor). From inside, `window.simulateMouse(type, x, y,
   button)` gives the application a mouse event as the system would (`"move"`, `"down"`, `"up"`, `"click"`,
   `"dblclick"`, `"wheel"` with `x, y, deltaX, deltaY` in pixels, a positive `deltaY` scrolls down; window coordinates): the canvas under it gets it at the next
-  frame, with bubbling and drags (`tests/jsunittest/Mouse.js`). `element.emit()` only fires the listeners.
+  frame, with bubbling and drags (`tests/jsunittest/Mouse.js`); the mouse of the system is ignored until 1 s after
+  the last simulated event. `element.emit()` only fires the listeners.
 - `canvas.pointerEvents = false`: the mouse goes through the canvas to what is under it, its children still get it
   (the full window layer of the UI kit, `UI.layer()`).
 - Layout: the flexbox properties of Yoga, including `gap`/`rowGap`/`columnGap` (a number or `"10%"`),

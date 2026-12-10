@@ -958,15 +958,12 @@ Tests.registerAsync("UIKit scroll area sticks to the bottom and scrollToBottom r
     });
 }, 6000);
 
-// Smoke test : every ui-* element of the kit can be created, laid out and themed.
-// One tag after the other (each one alone in the window for a frame) : the first
-// exception thrown by a frame stops the test, and the log names the tag.
+// Smoke test : every ui-* element of the kit can be created, laid out and painted, in both themes.
+// The layout is computed by a frame (getDimensions() is NaN before), then each paint() runs alone on
+// a 2D context inside a try/catch : every failure is collected by tag and theme.
 Tests.registerAsync("UIKit smoke test, every ui-* element", function(next) {
     var tags = Object.keys(Elements).filter(function(k) { return k.startsWith("ui-"); });
     var failures = [];
-    // Created without their data (no setup()), they throw in paint() : known, listed in the message
-    var KNOWN = {};
-    var known = [];
     var container = Elements.Create("section", {});
     container.style.position = "absolute";
     container.style.left = 0;
@@ -975,57 +972,65 @@ Tests.registerAsync("UIKit smoke test, every ui-* element", function(next) {
     container.style.height = 200;
     document.canvas.add(container);
 
-    var i = 0;
     var finish = function() {
         container.removeFromParent();
-        Assert.equal(failures.length, 0, tags.length + " tags, failing: " + failures.join(" | ") +
-                     " ; known, skipped: " + known.join(" | "));
+        UI.setTheme("dark");
+        Assert.equal(failures.length, 0, tags.length + " tags in each theme, failing: " + failures.join(" | "));
         next();
     };
-    var step = function() {
-        if (i == tags.length) {
+
+    // One theme : create and lay out every tag (a frame), then paint each one alone
+    var runTheme = function(theme, done) {
+        UI.setTheme(theme);
+        var made = [];
+        tags.forEach(function(tag) {
             try {
-                UI.setTheme("light");
-                UI.setTheme("dark");
+                var el = Elements.Create(tag, {});
+                made.push({ tag: tag, el: el });
+                container.add(el);
             } catch (e) {
-                failures.push("setTheme: " + e);
+                failures.push(theme + " " + tag + " (create): " + e);
             }
-            finish();
-            return;
-        }
-        var tag = tags[i++];
-        if (KNOWN[tag]) {
-            known.push(tag + " (" + KNOWN[tag] + ")");
-            step();
-            return;
-        }
-        console.log("smoke " + tag);
-        var el = null;
-        try {
-            el = Elements.Create(tag, {});
-            container.add(el);
-        } catch (e) {
-            failures.push(tag + " (create): " + e);
-            step();
-            return;
-        }
+        });
+
         setTimeout(function() {
-            try {
-                var d = el.getDimensions();
-                var bad = ["left", "top", "width", "height"].filter(function(k) {
-                    return typeof d[k] == "number" && isNaN(d[k]);
-                });
-                if (bad.length) {
-                    failures.push(tag + " (layout): NaN in " + bad.join(", "));
+            var sizes = [];
+            made.forEach(function(item) {
+                try {
+                    var d = item.el.getDimensions();
+                    var bad = ["left", "top", "width", "height"].filter(function(k) {
+                        return typeof d[k] == "number" && isNaN(d[k]);
+                    });
+                    if (bad.length) {
+                        failures.push(theme + " " + item.tag + " (layout): NaN in " + bad.join(", "));
+                    }
+                    sizes.push({ w: d.width > 0 ? d.width : 200, h: d.height > 0 ? d.height : 40 });
+                } catch (e) {
+                    failures.push(theme + " " + item.tag + " (layout): " + e);
+                    sizes.push({ w: 200, h: 40 });
                 }
-            } catch (e) {
-                failures.push(tag + " (layout): " + e);
-            }
-            el.getParent() && el.removeFromParent();
-            step();
+            });
+
+            made.forEach(function(item, i) {
+                try {
+                    item.el.getParent() && item.el.removeFromParent();
+                } catch (e) {
+                    failures.push(theme + " " + item.tag + " (remove): " + e);
+                }
+                try {
+                    var canvas = new Canvas(Math.ceil(sizes[i].w), Math.ceil(sizes[i].h));
+                    item.el.paint(canvas.getContext("2d"), sizes[i].w, sizes[i].h);
+                } catch (e) {
+                    failures.push(theme + " " + item.tag + " (paint): " + e);
+                }
+            });
+            done();
         }, 50);
     };
-    step();
+
+    runTheme("light", function() {
+        runTheme("dark", finish);
+    });
 }, 60000);
 
 })();

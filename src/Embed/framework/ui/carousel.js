@@ -46,6 +46,9 @@
 
         paint(ctx, w, h) {
             const c = this.carousel;
+            if (!c) {
+                return;
+            }
             const n = c.count();
             /* The position, fractional while it moves : the pill slides between the dots */
             const pos = c._w ? c.offset / c._w : 0;

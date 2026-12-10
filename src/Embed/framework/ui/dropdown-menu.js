@@ -55,6 +55,7 @@
             super(attributes);
             this.coating = 40;
             this.items = [];
+            this._rows = [];
             this.active = -1;
             this.child = null;          /* the handle of the open submenu */
             this.parentMenu = null;
