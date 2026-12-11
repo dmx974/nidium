@@ -557,6 +557,10 @@ void UIWindowsInterface::setWindowAspectRatio(float ratio)
     int targetH = contentH + barH;
     if (w != m_Width || targetH != m_Height) {
         this->setWindowSize(w, targetH);
+        if (m_NidiumCtx && this->isContextReady()) {
+            m_NidiumCtx->sizeNeedUpdate();
+            m_NidiumCtx->sizeChanged(w, targetH);
+        }
     }
 }
 
@@ -655,11 +659,15 @@ void UIWindowsInterface::updateCorners()
     if (wantsSoftRound) {
         /* Windows 10: Skia clips the root surface with GPU antialiasing (alpha=0
            outside the curve). Remove any jagged 1-bit SetWindowRgn and disable
-           square SetWindowCompositionAttribute blur which bleeds outside corners. */
+           Win10's square DWM shadow frame (margins=0) which otherwise draws a
+           90-degree square shadow outside the rounded corners. */
         if (m_HasRegion) {
             SetWindowRgn(hwnd, nullptr, TRUE);
             m_HasRegion = false;
         }
+        MARGINS noFrame = { 0, 0, 0, 0 };
+        DwmExtendFrameIntoClientArea(hwnd, &noFrame);
+
         DWM_BLURBEHIND bb = {};
         HRGN emptyRgn     = CreateRectRgn(0, 0, -1, -1);
         bb.dwFlags        = DWM_BB_ENABLE | DWM_BB_BLURREGION;

@@ -1438,15 +1438,24 @@ bool Context::frame(bool draw)
                     canvas->clear(SK_ColorTRANSPARENT);
                     canvas->restore();
                 }
-                /* Subtle antialiased 1px inner border for crisp rounded window edges */
-                SkPaint rimPaint;
-                rimPaint.setAntiAlias(true);
-                rimPaint.setStyle(SkPaint::kStroke_Style);
-                rimPaint.setStrokeWidth(1.0f);
-                rimPaint.setColor(SkColorSetARGB(36, 255, 255, 255));
-                SkRRect insetRR = windowRR;
-                insetRR.inset(0.5f, 0.5f);
-                canvas->drawRRect(insetRR, rimPaint);
+                /* Crisp antialiased rounded window border (subtle dark outer + light inner rim) */
+                SkPaint outerRim;
+                outerRim.setAntiAlias(true);
+                outerRim.setStyle(SkPaint::kStroke_Style);
+                outerRim.setStrokeWidth(1.0f);
+                outerRim.setColor(SkColorSetARGB(96, 0, 0, 0));
+                SkRRect outerRR = windowRR;
+                outerRR.inset(0.5f, 0.5f);
+                canvas->drawRRect(outerRR, outerRim);
+
+                SkPaint innerRim;
+                innerRim.setAntiAlias(true);
+                innerRim.setStyle(SkPaint::kStroke_Style);
+                innerRim.setStrokeWidth(1.0f);
+                innerRim.setColor(SkColorSetARGB(36, 255, 255, 255));
+                SkRRect innerRR = windowRR;
+                innerRR.inset(1.5f, 1.5f);
+                canvas->drawRRect(innerRR, innerRim);
             }
             canvas->restore();
         };
