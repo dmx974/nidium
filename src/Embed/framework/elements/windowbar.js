@@ -40,8 +40,8 @@
 
             this.setDefaultStyle({
                 height: 32,
-                backgroundColor: "rgba(255, 255, 255, 0.04)",
-                color: "rgba(255, 255, 255, 0.9)",
+                backgroundColor: "rgba(22, 24, 30, 0.84)",
+                color: "rgba(255, 255, 255, 0.92)",
                 borderColor: "rgba(255, 255, 255, 0.08)",
                 fontSize: 12,
                 buttons: "right",

@@ -198,6 +198,13 @@ static void Messages_wakeup(ape_global *ape, void *arg)
     Messages_handle();
 }
 
+void Messages::DrainPending()
+{
+    if (IsReaderThread()) {
+        Messages_handle();
+    }
+}
+
 /* A message removed from the list without being delivered */
 static void Messages_lost(const SharedMessages::Message &msg)
 {

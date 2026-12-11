@@ -43,6 +43,7 @@ public:
     bool setWindowBackdrop(const char *backdrop) override;
     void setWindowCornerRadius(int radius) override;
     void setWindowAspectRatio(float ratio) override;
+    bool needsSoftRoundedClip() const override;
     /* The size of the client area, also without the title bar of the system */
     void setWindowSize(int w, int h) override;
 
@@ -84,6 +85,7 @@ private:
 
     std::thread m_DisplayLink;
     std::atomic<bool> m_DisplayLinkRunning{ false };
+    std::atomic<bool> m_SizeMoveTickPosted{ false };
     /* HMONITOR of the window, and the duration of a refresh in ns */
     std::atomic<void *> m_Monitor{ nullptr };
     std::atomic<uint64_t> m_RefreshPeriod{ 16666667 };

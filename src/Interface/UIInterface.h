@@ -335,6 +335,11 @@ public:
     {
         return m_CornerRadius;
     }
+    /* True when the platform needs Skia to antialias-clip the root surface to cornerRadius */
+    virtual bool needsSoftRoundedClip() const
+    {
+        return false;
+    }
     /* Locked content aspect ratio (width / contentHeight, <= 0 = unlocked) */
     virtual void setWindowAspectRatio(float ratio);
     float getWindowAspectRatio() const
@@ -570,6 +575,8 @@ protected:
 
     std::atomic<uint64_t> m_DisplayTickTime{ 0 };
     std::atomic<bool> m_DisplayTickPending{ false };
+    /* True while the OS owns a modal size/move loop on the main thread */
+    std::atomic<bool> m_InModalSizeMove{ false };
     /* Time of the last tick handled by the loop */
     uint64_t m_LastDisplayTick = 0;
     bool m_DisplayPaced        = false;

@@ -135,6 +135,8 @@ public:
     /* The calling thread becomes the reader : the one of the loop */
     static void InitReader(ape_global *ape);
     static void DestroyReader();
+    /* Deliver queued cross-thread messages right now (used during Win32 modal loops) */
+    static void DrainPending();
 
 protected:
     /*

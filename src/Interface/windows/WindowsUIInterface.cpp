@@ -26,6 +26,7 @@
 
 #include <SDL3/SDL.h>
 
+#include "Core/Messages.h"
 #include "Core/Utils.h"
 #include "System.h"
 #include "Frontend/NML.h"
@@ -33,6 +34,8 @@
 
 namespace Nidium {
 namespace Interface {
+
+static constexpr UINT WM_NIDIUM_SIZEMOVE_TICK = WM_APP + 0x4E;
 
 // {{{ Functions
 static std::wstring Widen(const char *str)
@@ -258,6 +261,9 @@ static LRESULT CALLBACK WindowProc(HWND hwnd,
             KillTimer(hwnd, 0x4E44);
             ui->onSizeMove(false);
             break;
+        case WM_NIDIUM_SIZEMOVE_TICK:
+            ui->onSizeMoveTick();
+            return 0;
         case WM_TIMER:
             if (wParam == 0x4E44) {
                 ui->onSizeMoveTick();
@@ -283,6 +289,7 @@ static LRESULT CALLBACK WindowProc(HWND hwnd,
         }
         case WM_NCDESTROY:
             KillTimer(hwnd, 0x4E44);
+            ui->onSizeMove(false);
             RemoveWindowSubclass(hwnd, WindowProc, id);
             break;
     }
@@ -329,15 +336,22 @@ void UIWindowsInterface::onWindowCreated()
 
 void UIWindowsInterface::onNMLLoaded()
 {
-    UIInterface::onNMLLoaded();
-
     const char *backdrop = m_Nml->getMetaBackdrop();
+    int cornerRadius     = m_Nml->getMetaCornerRadius();
+
+    /* Enable 8-bit alpha backbuffer BEFORE createWindow() so rounded corners
+       and translucent backdrops have crisp per-pixel GPU antialiasing. */
+    if ((backdrop && strcmp(backdrop, "none") != 0) || cornerRadius > 0) {
+        m_Transparent = true;
+    }
+
+    UIInterface::onNMLLoaded();
 
     if (m_Nml->getMetaCustomTitleBar()) {
         this->setCustomTitleBar(true);
     }
-    if (m_Nml->getMetaCornerRadius() >= 0) {
-        this->setWindowCornerRadius(m_Nml->getMetaCornerRadius());
+    if (cornerRadius >= 0) {
+        this->setWindowCornerRadius(cornerRadius);
     }
     if (backdrop && !this->setWindowBackdrop(backdrop)) {
         ndm_logf(NDM_LOG_ERROR, "UIInterface",
@@ -615,6 +629,13 @@ bool UIWindowsInterface::constrainSizingRect(int edge, intptr_t lParam)
     return true;
 }
 
+bool UIWindowsInterface::needsSoftRoundedClip() const
+{
+    HWND hwnd = m_Win ? WindowHandle(m_Win) : nullptr;
+    return hwnd && !m_NativeCorners && m_CustomTitleBar && m_Transparent
+           && m_CornerRadius > 0 && !IsZoomed(hwnd);
+}
+
 void UIWindowsInterface::updateCorners()
 {
     HWND hwnd = m_Win ? WindowHandle(m_Win) : nullptr;
@@ -628,6 +649,32 @@ void UIWindowsInterface::updateCorners()
     m_NativeCorners
         = SUCCEEDED(DwmSetWindowAttribute(hwnd, 33, &pref, sizeof(pref)));
 
+    bool wantsSoftRound = !m_NativeCorners && m_CustomTitleBar && m_Transparent
+                          && m_CornerRadius > 0 && !IsZoomed(hwnd);
+
+    if (wantsSoftRound) {
+        /* Windows 10: Skia clips the root surface with GPU antialiasing (alpha=0
+           outside the curve). Remove any jagged 1-bit SetWindowRgn and disable
+           square SetWindowCompositionAttribute blur which bleeds outside corners. */
+        if (m_HasRegion) {
+            SetWindowRgn(hwnd, nullptr, TRUE);
+            m_HasRegion = false;
+        }
+        DWM_BLURBEHIND bb = {};
+        HRGN emptyRgn     = CreateRectRgn(0, 0, -1, -1);
+        bb.dwFlags        = DWM_BB_ENABLE | DWM_BB_BLURREGION;
+        bb.fEnable        = TRUE;
+        bb.hRgnBlur       = emptyRgn;
+        DwmEnableBlurBehindWindow(hwnd, &bb);
+        if (emptyRgn) {
+            DeleteObject(emptyRgn);
+        }
+        if (m_NidiumCtx) {
+            m_NidiumCtx->forceDraw();
+        }
+        return;
+    }
+
     bool cut = !m_NativeCorners && m_CustomTitleBar && m_CornerRadius > 0
                && !IsZoomed(hwnd);
 
@@ -635,6 +682,9 @@ void UIWindowsInterface::updateCorners()
         if (m_HasRegion) {
             SetWindowRgn(hwnd, nullptr, TRUE);
             m_HasRegion = false;
+        }
+        if (m_NidiumCtx) {
+            m_NidiumCtx->forceDraw();
         }
         return;
     }
@@ -696,9 +746,14 @@ static bool SetAccent(HWND hwnd, int state)
 
 void UIWindowsInterface::onSizeMove(bool started)
 {
-    HWND hwnd = WindowHandle(m_Win);
+    m_InModalSizeMove.store(started, std::memory_order_release);
+    if (!started) {
+        m_SizeMoveTickPosted.store(false, std::memory_order_release);
+    }
 
-    if (m_Accent == ACCENT_ENABLE_ACRYLICBLURBEHIND) {
+    HWND hwnd = m_Win ? WindowHandle(m_Win) : nullptr;
+
+    if (hwnd && m_Accent == ACCENT_ENABLE_ACRYLICBLURBEHIND) {
         SetAccent(hwnd, started ? ACCENT_ENABLE_BLURBEHIND
                                 : ACCENT_ENABLE_ACRYLICBLURBEHIND);
     }
@@ -706,22 +761,39 @@ void UIWindowsInterface::onSizeMove(bool started)
 
 void UIWindowsInterface::onSizeMoveTick()
 {
-    if (!m_NidiumCtx || !this->isContextReady()) {
+    m_SizeMoveTickPosted.store(false, std::memory_order_release);
+
+    static thread_local bool s_InTick = false;
+    if (s_InTick || !m_NidiumCtx || !this->isContextReady()) {
         return;
     }
+    s_InTick = true;
 
-    int oswap = 0;
-    SDL_GL_GetSwapInterval(&oswap);
-    SDL_GL_SetSwapInterval(0);
-
-    this->makeMainGLCurrent();
-    if (m_NidiumCtx->frame()) {
-        this->makeMainGLCurrent();
-        this->copyWindowImage();
-        SDL_GL_SwapWindow(m_Win);
+    /* Pump APE timers (JS setTimeout/setInterval, AV::Video::onTimer, GC) and
+       cross-thread Messages (audio meters, decoded video frames, workers)
+       while Win32 holds the main thread inside its modal size/move loop. */
+    if (m_Gnet) {
+        ape_timers_process(m_Gnet);
+        Core::Messages::DrainPending();
     }
 
-    SDL_GL_SetSwapInterval(oswap);
+    if (m_NidiumCtx && this->isContextReady() && m_NidiumCtx->needsFrame()) {
+        int oswap = 0;
+        SDL_GL_GetSwapInterval(&oswap);
+        SDL_GL_SetSwapInterval(0);
+
+        this->makeMainGLCurrent();
+        m_NidiumCtx->setFrameTime(Core::Utils::GetTick());
+        if (m_NidiumCtx->frame(true)) {
+            this->makeMainGLCurrent();
+            this->copyWindowImage();
+            SDL_GL_SwapWindow(m_Win);
+        }
+
+        SDL_GL_SetSwapInterval(oswap);
+    }
+
+    s_InTick = false;
 }
 
 /*
@@ -748,17 +820,6 @@ bool UIWindowsInterface::setWindowBackdrop(const char *backdrop)
         return false;
     }
 
-    /* Per pixel alpha */
-    DWM_BLURBEHIND bb = {};
-    HRGN region       = none ? nullptr : CreateRectRgn(0, 0, -1, -1);
-    bb.dwFlags        = DWM_BB_ENABLE | DWM_BB_BLURREGION;
-    bb.fEnable        = !none;
-    bb.hRgnBlur       = region;
-    DwmEnableBlurBehindWindow(hwnd, &bb);
-    if (region) {
-        DeleteObject(region);
-    }
-
     /* Windows 11 (22H2) : DWMWA_SYSTEMBACKDROP_TYPE (38), DWMSBT_NONE */
     int type = 1;
     if (mica) {
@@ -772,19 +833,50 @@ bool UIWindowsInterface::setWindowBackdrop(const char *backdrop)
         DwmSetWindowAttribute(hwnd, 38, &type, sizeof(type));
     }
 
-    /* Windows 10 : the accent of the window (mica is acrylic there) */
+    if (system) {
+        /* Windows 11 native backdrop: sheet-of-glass + dark mode, without legacy
+           DwmEnableBlurBehindWindow which breaks DWMWCP_ROUND corner clipping. */
+        DWM_BLURBEHIND bb = {};
+        bb.dwFlags        = DWM_BB_ENABLE;
+        bb.fEnable        = FALSE;
+        DwmEnableBlurBehindWindow(hwnd, &bb);
+
+        int dark = 1;
+        DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */,
+                              &dark, sizeof(dark));
+        MARGINS margins = { -1, -1, -1, -1 };
+        DwmExtendFrameIntoClientArea(hwnd, &margins);
+    } else {
+        /* Per pixel alpha on Windows 10 (no legacy blur region -> transparent alpha) */
+        DWM_BLURBEHIND bb = {};
+        HRGN region       = (none && m_CornerRadius <= 0) ? nullptr : CreateRectRgn(0, 0, -1, -1);
+        bb.dwFlags        = DWM_BB_ENABLE | DWM_BB_BLURREGION;
+        bb.fEnable        = !(none && m_CornerRadius <= 0);
+        bb.hRgnBlur       = region;
+        DwmEnableBlurBehindWindow(hwnd, &bb);
+        if (region) {
+            DeleteObject(region);
+        }
+    }
+
+    /* Windows 10 : SetWindowCompositionAttribute ignores rounded regions and
+       paints a square blur box outside corners. Only enable it when corners
+       are square; rounded Windows 10 windows use Skia antialiased clipRRect. */
     m_Accent = ACCENT_DISABLED;
-    if (!system && (acrylic || mica)) {
+    bool allowWin10Accent = !system && (!m_CustomTitleBar || m_CornerRadius <= 0);
+    if (allowWin10Accent && (acrylic || mica)) {
         m_Accent = ACCENT_ENABLE_ACRYLICBLURBEHIND;
-    } else if (blur) {
+    } else if (allowWin10Accent && blur) {
         m_Accent = ACCENT_ENABLE_BLURBEHIND;
     }
     if (!SetAccent(hwnd, m_Accent) && m_Accent != ACCENT_DISABLED) {
         return false;
     }
 
-    m_Transparent = !none;
+    m_Transparent = !none || (!m_NativeCorners && m_CustomTitleBar && m_CornerRadius > 0);
     m_Backdrop    = backdrop;
+
+    this->updateCorners();
 
     /* Cleared transparent or white from now on */
     if (m_NidiumCtx) {
@@ -916,6 +1008,19 @@ void UIWindowsInterface::displayLinkThread()
 
         /* The frame drawn now is displayed at the next vertical blank */
         this->displayTick(now + m_RefreshPeriod.load());
+
+        /* During Win32 modal size/move, APE_loop is blocked inside DefWindowProc.
+           Post a normal-priority coalesced tick message so animations & video
+           keep running at full monitor refresh rate without WM_TIMER starvation. */
+        if (m_InModalSizeMove.load(std::memory_order_acquire)
+            && !m_SizeMoveTickPosted.exchange(true, std::memory_order_acq_rel)) {
+            HWND hwnd = m_Win ? WindowHandle(m_Win) : nullptr;
+            if (hwnd) {
+                PostMessageW(hwnd, WM_NIDIUM_SIZEMOVE_TICK, 0, 0);
+            } else {
+                m_SizeMoveTickPosted.store(false, std::memory_order_release);
+            }
+        }
     }
 
     if (output) output->Release();

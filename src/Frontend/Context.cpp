@@ -56,6 +56,7 @@
 #include "IO/SystemStream.h"
 #include "Interface/UIInterface.h"
 #include "include/core/SkRegion.h"
+#include "include/core/SkRRect.h"
 #include "include/core/SkSurface.h"
 #include "include/core/SkPicture.h"
 #include "include/utils/SkPaintFilterCanvas.h"
@@ -1190,6 +1191,20 @@ bool Context::frame(bool draw)
             canvas->clear(m_UI->isWindowTransparent() ? SK_ColorTRANSPARENT
                                                       : SK_ColorWHITE);
 
+            const bool softRound = m_UI->needsSoftRoundedClip()
+                                   && m_UI->getWindowCornerRadius() > 0;
+            SkRRect windowRR;
+            bool drewRawGL = false;
+            if (softRound) {
+                float cr = m_UI->getWindowCornerRadius() * ratio;
+                windowRR = SkRRect::MakeRectXY(
+                    SkRect::MakeWH(static_cast<float>(size.width()),
+                                   static_cast<float>(size.height())),
+                    cr, cr);
+                canvas->save();
+                canvas->clipRRect(windowRR, SkClipOp::kIntersect, true);
+            }
+
             for (size_t i = 0; i < compList.size(); i++) {
                 const ComposeContext &com = compList[i];
                 CanvasContext *canvasctx  = com.handler->m_Context;
@@ -1339,6 +1354,7 @@ bool Context::frame(bool draw)
                     return;
     #endif
                     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+                    drewRawGL = true;
 
                     /*
                         Its clip is given to OpenGL (a scissor) : Skia's state
@@ -1412,6 +1428,26 @@ bool Context::frame(bool draw)
             }
 
             drawImages();
+            if (softRound) {
+                canvas->restore();
+                if (drewRawGL) {
+                    /* Raw OpenGL passes (WebGL/custom shaders) bypass Skia's clipRRect:
+                       clear any pixels drawn outside the rounded window corners. */
+                    canvas->save();
+                    canvas->clipRRect(windowRR, SkClipOp::kDifference, true);
+                    canvas->clear(SK_ColorTRANSPARENT);
+                    canvas->restore();
+                }
+                /* Subtle antialiased 1px inner border for crisp rounded window edges */
+                SkPaint rimPaint;
+                rimPaint.setAntiAlias(true);
+                rimPaint.setStyle(SkPaint::kStroke_Style);
+                rimPaint.setStrokeWidth(1.0f);
+                rimPaint.setColor(SkColorSetARGB(36, 255, 255, 255));
+                SkRRect insetRR = windowRR;
+                insetRR.inset(0.5f, 0.5f);
+                canvas->drawRRect(insetRR, rimPaint);
+            }
             canvas->restore();
         };
 

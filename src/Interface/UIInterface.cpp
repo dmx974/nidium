@@ -11,6 +11,7 @@
 
 #include <SDL3/SDL.h>
 
+#include "Core/Messages.h"
 #include "Core/TaskManager.h"
 #include "Core/Utils.h"
 #include "Net/HTTPStream.h"
@@ -629,6 +630,11 @@ int UIInterface::HandleEvents(void *arg)
 {
     UIInterface *uii = static_cast<UIInterface *>(arg);
 
+    if (uii->m_InModalSizeMove.load(std::memory_order_relaxed)) {
+        /* Modal Win32 size/move loop owns event pumping via onSizeMoveTick() */
+        return 16;
+    }
+
     if (uii->m_DisplayPaced
         && Core::Utils::GetTick() - uii->m_LastDisplayTick
                < NIDIUM_DISPLAY_TICK_TIMEOUT_NS) {
@@ -912,12 +918,19 @@ void UIInterface::refresh()
     SDL_GL_SetSwapInterval(0);
 
     if (this->m_NidiumCtx) {
+        if (m_InModalSizeMove.load(std::memory_order_relaxed) && m_Gnet) {
+            ape_timers_process(m_Gnet);
+            Core::Messages::DrainPending();
+        }
         this->makeMainGLCurrent();
+        this->m_NidiumCtx->setFrameTime(Core::Utils::GetTick());
         this->m_NidiumCtx->forceDraw();
-        this->m_NidiumCtx->frame();
-        /* Second pass paints layout/canvas/video updates triggered by JS resize callbacks */
-        this->m_NidiumCtx->forceDraw();
-        this->m_NidiumCtx->frame();
+        this->m_NidiumCtx->frame(true);
+        /* Drain any zero-delay resize timers (e.g. windowbar windowsize) and repaint if needed */
+        if (m_InModalSizeMove.load(std::memory_order_relaxed) && m_Gnet) {
+            ape_timers_process(m_Gnet);
+            Core::Messages::DrainPending();
+        }
         this->makeMainGLCurrent();
         this->copyWindowImage();
     }
