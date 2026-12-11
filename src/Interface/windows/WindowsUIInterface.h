@@ -66,7 +66,7 @@ protected:
     void setSystemCursor(CURSOR_TYPE cursor) override;
     int getScrollWheelMultiplier() override
     {
-        return -64;
+        return 64;
     }
     void hitRefresh() override;
     void onDisplayChanged() override;
