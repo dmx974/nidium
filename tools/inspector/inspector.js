@@ -80,8 +80,8 @@
     const P = Insp.panels;
     let root = null;
     let barH = 32;
-    let topH = 32;
-    let subH = 26;
+    let topH = 40;
+    let subH = 32;
 
     /* Helper: mark a static panel dirty so it redraws once on next frame */
     function markDirty(...keys) {
@@ -658,7 +658,7 @@
     /* }}} */
     /* {{{ Panel Renderers */
 
-    /* --- TOP BAR: Photoshop tool icons (left) + Section Tabs (center) + Live Status (right) --- */
+    /* --- TOP BAR: Tool capsules (left) + Segmented Pill Tabs (center) + Status pill (right) --- */
     function drawTop(p) {
         if (!Insp.dirty.top) return;
         Insp.dirty.top = false;
@@ -666,11 +666,11 @@
         ctx.clearRect(0, 0, w, h);
         ctx.fillStyle = C.header;
         ctx.fillRect(0, 0, w, h);
-        ctx.fillStyle = C.line;
+        ctx.fillStyle = C.dimLine;
         ctx.fillRect(0, h - 1, w, 1);
 
         p.hits = [];
-        let x = 8;
+        let x = 10;
         const tools = [
             { id: "pick",   icon: "pick",   on: Insp.pick,      col: C.cyan,  tip: "Select Element" },
             { id: "reload", icon: "reload", on: false,          col: C.text,  tip: "Reload" },
@@ -679,90 +679,100 @@
             { id: "heat",   icon: "heat",   on: Insp.heat,      col: C.amber, tip: "Repaint Heat" },
             { id: "find",   icon: "find",   on: false,          col: C.text,  tip: "Find (Ctrl+P)" }
         ];
+        /* Tool capsule container */
+        const toolWrapW = tools.length * 28 + 6;
+        HUD.card(ctx, x - 3, 6, toolWrapW, 28, 14, C.pillTrack, C.line);
         for (const t of tools) {
-            const r = { x, y: 4, w: 24, h: 24, kind: "tool", id: t.id };
+            const r = { x, y: 8, w: 24, h: 24, kind: "tool", id: t.id };
             if (t.on || p.hoverId == "tool:" + t.id) {
-                ctx.fillStyle = t.on ? hexA(t.col, 0.20) : C.hover;
-                ctx.fillRect(r.x, r.y, r.w, r.h, 3);
+                ctx.fillStyle = t.on ? hexA(t.col, 0.22) : C.hover;
+                ctx.fillRect(r.x, r.y, r.w, r.h, 12);
                 if (t.on) {
-                    ctx.strokeStyle = hexA(t.col, 0.7);
-                    ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 3);
+                    ctx.strokeStyle = hexA(t.col, 0.75);
+                    ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 12);
                 }
             }
             HUD.icon(ctx, t.icon, r.x + 12, r.y + 12, 12, t.on ? t.col : C.text);
             p.hits.push(r);
-            x += 26;
+            x += 28;
         }
 
-        /* Vertical hairline separator */
-        x += 6;
-        ctx.fillStyle = C.line;
-        ctx.fillRect(x, 6, 1, h - 12);
-        x += 10;
-
-        /* Primary Section Tabs */
-        for (const tab of TABS) {
-            const tw = textWidth(ctx, tab.label, 11) + 20;
+        /* Segmented pill tab bar (like [ D | W | M ] in reference) */
+        x += 14;
+        const tabWidths = TABS.map((tb) => textWidth(ctx, tb.label, 11) + 22);
+        const totalTabW = tabWidths.reduce((a, b) => a + b, 0) + (TABS.length - 1) * 2 + 6;
+        HUD.card(ctx, x, 6, totalTabW, 28, 14, C.pillTrack, C.line);
+        let tx = x + 3;
+        for (let i = 0; i < TABS.length; i++) {
+            const tab = TABS[i];
+            const tw = tabWidths[i];
             const active = Insp.tab == tab.key;
             const hov = p.hoverId == "tab:" + tab.key;
-            const r = { x, y: 0, w: tw, h: h - 1, kind: "tab", id: tab.key };
+            const r = { x: tx, y: 9, w: tw, h: 22, kind: "tab", id: tab.key };
             if (active) {
-                ctx.fillStyle = C.panel;
-                ctx.fillRect(r.x, 3, r.w, h - 3);
-                ctx.fillStyle = C.cyan;
-                ctx.fillRect(r.x, h - 2, r.w, 2);
+                const g = ctx.createLinearGradient(r.x, r.y, r.x + r.w, r.y);
+                g.addColorStop(0, C.cyan);
+                g.addColorStop(1, C.cyanDeep);
+                ctx.fillStyle = g;
+                ctx.fillRect(r.x, r.y, r.w, r.h, 11);
             } else if (hov) {
                 ctx.fillStyle = C.hover;
-                ctx.fillRect(r.x, 3, r.w, h - 4);
+                ctx.fillRect(r.x, r.y, r.w, r.h, 11);
             }
-            text(ctx, tab.label, r.x + r.w / 2, h / 2 + 1, 11, active ? C.hi : C.dim, "center");
+            text(ctx, tab.label, r.x + r.w / 2, r.y + r.h / 2 + 0.5, 11, active ? "#04161e" : C.dim, "center");
             p.hits.push(r);
-            x += tw + 2;
+            tx += tw + 2;
         }
 
-        /* Right live telemetry summary pill */
+        /* Right status capsule */
         const st = Insp.stats || computeStats();
         const liveCol = Insp.link == "LIVE" ? C.green : Insp.link == "LOST" || Insp.link == "ERROR" ? C.red : C.amber;
-        const appName = Insp.info && Insp.info.title ? Insp.info.title : "";
-        const rightText = (st.fps ? st.fps + " fps  " : "") + (st.renderMs ? st.renderMs.toFixed(2) + " ms  " : "") + (appName ? appName + "  " : "");
-        text(ctx, Insp.link, w - 12, h / 2, 10, liveCol, "right");
-        const lw = textWidth(ctx, Insp.link, 10);
+        const pillW = textWidth(ctx, Insp.link, 10) + 26;
+        const pillX = w - pillW - 10;
+        HUD.card(ctx, pillX, 9, pillW, 22, 11, hexA(liveCol, 0.12), hexA(liveCol, 0.45));
         ctx.fillStyle = liveCol;
         ctx.beginPath();
-        ctx.arc(w - 18 - lw, h / 2, 3, 0, 6.2832);
+        ctx.arc(pillX + 11, 20, 3, 0, 6.2832);
         ctx.fill();
-        if (rightText) {
-            text(ctx, rightText, w - 28 - lw, h / 2, 10, C.dim, "right");
+        text(ctx, Insp.link, pillX + 20, 20.5, 10, liveCol);
+
+        const appName = Insp.info && Insp.info.title ? Insp.info.title : "";
+        const meta = (st.fps ? st.fps + " fps · " : "") + (st.renderMs ? st.renderMs.toFixed(2) + " ms" : "") + (appName ? " · " + appName : "");
+        if (meta && pillX > tx + 40) {
+            text(ctx, meta, pillX - 12, 20.5, 10, C.dim, "right");
         }
     }
 
-    /* --- SUB-TAB BAR (used on Performance & Elements right pane) --- */
+    /* --- SUB-TAB BAR (segmented pills for Performance sub-views) --- */
     function drawSubbar(p) {
         if (!Insp.dirty.subbar) return;
         Insp.dirty.subbar = false;
         const ctx = p.ctx, w = p.w, h = p.h;
         ctx.clearRect(0, 0, w, h);
-        ctx.fillStyle = C.surface;
+        ctx.fillStyle = C.bg;
         ctx.fillRect(0, 0, w, h);
-        ctx.fillStyle = C.line;
-        ctx.fillRect(0, h - 1, w, 1);
 
         p.hits = [];
         const items = Insp.tab == "perf" ? PERF_SUBS : [];
-        let x = 10;
-        for (const it of items) {
-            const tw = textWidth(ctx, it.label, 11) + 18;
+        if (!items.length) return;
+        const widths = items.map((it) => textWidth(ctx, it.label, 10) + 20);
+        const totalW = widths.reduce((a, b) => a + b, 0) + (items.length - 1) * 2 + 6;
+        HUD.card(ctx, 10, 4, totalW, 24, 12, C.pillTrack, C.line);
+        let x = 13;
+        for (let i = 0; i < items.length; i++) {
+            const it = items[i];
+            const tw = widths[i];
             const active = Insp.perfSub == it.key;
-            const r = { x, y: 2, w: tw, h: h - 4, id: it.key };
+            const r = { x, y: 6, w: tw, h: 20, id: it.key };
             if (active) {
-                ctx.fillStyle = hexA(C.cyan, 0.16);
-                ctx.fillRect(r.x, r.y, r.w, r.h, 3);
-                ctx.fillStyle = C.cyan;
-                ctx.fillRect(r.x + 2, h - 2, r.w - 4, 2);
+                ctx.fillStyle = C.pillActive;
+                ctx.fillRect(r.x, r.y, r.w, r.h, 10);
+                ctx.strokeStyle = hexA(C.cyan, 0.55);
+                ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 10);
             }
-            text(ctx, it.label, r.x + r.w / 2, h / 2, 11, active ? C.hi : C.dim, "center");
+            text(ctx, it.label, r.x + r.w / 2, r.y + r.h / 2 + 0.5, 10, active ? C.cyan : C.dim, "center");
             p.hits.push(r);
-            x += tw + 4;
+            x += tw + 2;
         }
     }
 
@@ -789,8 +799,8 @@
         p.rows = rows;
         p.scroll = clamp(p.scroll || 0, 0, Math.max(0, rows.length * 20 - (h - 60)));
 
-        const topY = 62;
-        const visibleRows = Math.floor((h - topY - 4) / 20);
+        const topY = 66;
+        const visibleRows = Math.floor((h - topY - 6) / 20);
         const startIdx = Math.floor(p.scroll / 20);
         p.hitRows = [];
 
@@ -828,183 +838,190 @@
         text(ctx, rows.length + " nodes", w - 10, 13, 10, C.dim, "right");
     }
 
-    /* --- ELEMENTS TAB: RIGHT HEADER (Sub-tabs + Tailwind v4 Class Pills + Native Paint Badge) --- */
+    /* --- ELEMENTS TAB: RIGHT HEADER (Segmented Sub-tabs + Rounded Tailwind/NSS Pills + Badge) --- */
     function drawElRight(p) {
         if (!Insp.dirty.elRight) return;
         Insp.dirty.elRight = false;
-        HUD.frame(p, C.violet, 0);
+        HUD.frame(p, C.cyan, 0);
         const ctx = p.ctx, w = p.w;
         p.hits = [];
 
-        /* Sub-tabs inside inspector right panel */
-        let x = 8;
-        for (const s of EL_SUBS) {
-            const tw = textWidth(ctx, s.label, 11) + 14;
+        /* Segmented sub-tab pill track */
+        const sws = EL_SUBS.map((s) => textWidth(ctx, s.label, 10) + 18);
+        const sTot = sws.reduce((a, b) => a + b, 0) + (EL_SUBS.length - 1) * 2 + 6;
+        HUD.card(ctx, 10, 34, sTot, 24, 12, C.pillTrack, C.line);
+        let x = 13;
+        for (let i = 0; i < EL_SUBS.length; i++) {
+            const s = EL_SUBS[i];
+            const tw = sws[i];
             const active = Insp.elSub == s.key;
-            const r = { x, y: 28, w: tw, h: 22, kind: "elsub", id: s.key };
+            const r = { x, y: 36, w: tw, h: 20, kind: "elsub", id: s.key };
             if (active) {
-                ctx.fillStyle = hexA(C.cyan, 0.18);
-                ctx.fillRect(r.x, r.y, r.w, r.h, 3);
-                ctx.fillStyle = C.cyan;
-                ctx.fillRect(r.x + 2, r.y + r.h - 2, r.w - 4, 2);
+                ctx.fillStyle = C.pillActive;
+                ctx.fillRect(r.x, r.y, r.w, r.h, 10);
+                ctx.strokeStyle = hexA(C.cyan, 0.55);
+                ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 10);
             }
-            text(ctx, s.label, r.x + r.w / 2, r.y + 11, 11, active ? C.hi : C.dim, "center");
+            text(ctx, s.label, r.x + r.w / 2, r.y + 10.5, 10, active ? C.cyan : C.dim, "center");
             p.hits.push(r);
-            x += tw + 4;
+            x += tw + 2;
         }
 
-        /* Native Paint & Tailwind Cache badges */
+        /* Native Paint pill & Tailwind L1 Cache stat */
         const info = Insp.nodeInfo;
         if (info) {
             const badge = info.nativePaint ? "NATIVE SKIA" : "JS PAINT";
             const bCol = info.nativePaint ? C.green : C.amber;
-            text(ctx, badge, w - 10, 39, 10, bCol, "right");
+            const bw = textWidth(ctx, badge, 10) + 14;
+            HUD.pill(ctx, w - bw - 10, 37, badge, bCol, false);
         }
         if (Insp.twStats) {
             const tw = Insp.twStats;
             const hits = tw.l1Hits || 0, misses = tw.l1Misses || 0, entries = tw.l1Entries || 0;
             const rate = (hits + misses) > 0 ? Math.round(hits * 100 / (hits + misses)) : 100;
-            text(ctx, "TW L1: " + entries + " · " + rate + "% hit", w - 10, 13, 10, C.dim, "right");
+            text(ctx, "TW L1: " + entries + " · " + rate + "% hit", w - 12, 15, 10, C.dim, "right");
         }
 
-        /* Tailwind / NSS Class Pills (click × to remove class live!) */
-        ctx.fillStyle = C.dimLine;
-        ctx.fillRect(1, 53, w - 2, 1);
-
         if (Insp.elSub == "styles") {
-            let px = 10, py = 60;
+            let px = 10, py = 66;
             const classes = (info && info.classes) ? info.classes : [];
             if (!classes.length) {
-                text(ctx, "No classes — add Tailwind or NSS classes below", 10, 72, 10, C.dim);
+                text(ctx, "No classes — add Tailwind or NSS classes below", 12, 78, 10, C.dim);
             } else {
                 for (let i = 0; i < classes.length; i++) {
                     const c = classes[i];
                     const col = c.kind == "nss" ? C.violet : C.cyan;
                     const label = c.name + "  ×";
-                    const pw = textWidth(ctx, label, 10) + 12;
+                    const pw = textWidth(ctx, label, 10) + 14;
                     if (px + pw > w - 10) { px = 10; py += 22; }
                     if (py > 106) break;
-                    ctx.fillStyle = hexA(col, 0.16);
-                    ctx.fillRect(px, py, pw, 18, 3);
-                    ctx.strokeStyle = hexA(col, 0.55);
-                    ctx.strokeRect(px + 0.5, py + 0.5, pw - 1, 17, 3);
-                    text(ctx, c.name, px + 6, py + 9.5, 10, C.hi);
-                    text(ctx, "×", px + pw - 9, py + 9.5, 10, col, "center");
-                    p.hits.push({ x: px, y: py, w: pw, h: 18, kind: "rmclass", index: i, name: c.name });
+                    ctx.fillStyle = hexA(col, 0.14);
+                    ctx.fillRect(px, py, pw, 19, 9.5);
+                    ctx.strokeStyle = hexA(col, 0.48);
+                    ctx.strokeRect(px + 0.5, py + 0.5, pw - 1, 18, 9.5);
+                    text(ctx, c.name, px + 8, py + 10, 10, C.hi);
+                    text(ctx, "×", px + pw - 9, py + 10, 10, col, "center");
+                    p.hits.push({ x: px, y: py, w: pw, h: 19, kind: "rmclass", index: i, name: c.name });
                     px += pw + 5;
                 }
             }
         }
     }
 
-    /* --- PERFORMANCE TAB: TELEMETRY + 4 RING GAUGES + renderMs 8-STAGE BREAKDOWN + LIVE STREAM --- */
+    /* --- PERFORMANCE TAB: 4 ELEVATED GAUGE CARDS + PIPELINE CARD + ROUNDED FRAME STREAM --- */
     function drawTelemetry(p, now) {
         HUD.frame(p, C.cyan, now);
         const ctx = p.ctx, w = p.w, h = p.h;
         const st = Insp.stats || computeStats();
         p.frameHits = [];
 
-        /* Row 1: 4 Crisp Ring Gauges (kept from original Telemetry!) */
-        const gRowY = 96;
-        const gSpan = Math.min(w - 40, 920);
-        const gStart = (w - gSpan) / 2 + gSpan / 8;
-        const gStep = gSpan / 4;
-        const rr = Math.min(44, Math.max(30, Math.floor(gStep * 0.25)));
+        /* Row 1: 4 Elevated Obsidian Metric Cards holding the Ring Gauges */
+        const padX = 16, gap = 12;
+        const cardW = Math.floor((w - padX * 2 - gap * 3) / 4);
+        const cardY = 40, cardH = 148;
+        const rr = Math.min(40, Math.max(28, Math.floor(cardW * 0.18)));
 
         const fpsCol = st.fps >= 55 ? C.green : st.fps >= 30 ? C.amber : C.red;
-        HUD.ring(ctx, gStart, gRowY, rr, clamp(st.fps / 165, 0, 1), String(st.fps), "FPS", fpsCol, st.dtAvg ? st.dtAvg.toFixed(1) + " ms" : "—");
-
-        const rCol = st.renderMs <= 4 ? C.green : st.renderMs <= 12 ? C.amber : C.red;
-        HUD.ring(ctx, gStart + gStep, gRowY, rr, clamp(st.renderMs / 16.67, 0, 1), st.renderMs.toFixed(2), "RENDER LOOP", rCol, "ms active");
-
+        const rCol = st.renderMs <= 4 ? C.cyan : st.renderMs <= 12 ? C.amber : C.red;
         const memCol = st.rssMB < 400 ? C.cyan : st.rssMB < 900 ? C.amber : C.red;
-        HUD.ring(ctx, gStart + gStep * 2, gRowY, rr, clamp(st.rssMB / 512, 0, 1), Math.round(st.rssMB) + "M", "MEMORY", memCol, "heap " + Math.round(st.heapMB) + "M · gpu " + Math.round(st.surfMB) + "M");
-
         const tw = Insp.twStats;
         const twHits = tw ? (tw.l1Hits || 0) : 0, twMiss = tw ? (tw.l1Misses || 0) : 0;
         const twRate = (twHits + twMiss) > 0 ? Math.round(twHits * 100 / (twHits + twMiss)) : 100;
         const budgetPct = Math.round(clamp(st.renderMs / 16.67, 0, 1) * 100);
-        HUD.ring(ctx, gStart + gStep * 3, gRowY, rr, budgetPct / 100, budgetPct + "%", "60Hz BUDGET", budgetPct < 60 ? C.green : C.amber, tw ? "TW " + (tw.l1Entries || 0) + " (" + twRate + "%)" : "16.67 ms");
 
-        /* Row 2: 8-Stage Active Render Breakdown bar + exact ms chips */
-        const barY = gRowY + rr + 42;
-        const barX = 20, barW = w - 40;
-        text(ctx, "ACTIVE RENDER PIPELINE BREAKDOWN (EXCL. VSYNC)", barX, barY - 12, 10, C.dim);
+        const cards = [
+            { frac: clamp(st.fps / 165, 0, 1), val: String(st.fps), label: "FPS", col: fpsCol, sub: st.dtAvg ? st.dtAvg.toFixed(1) + " ms" : "—" },
+            { frac: clamp(st.renderMs / 16.67, 0, 1), val: st.renderMs.toFixed(2), label: "RENDER LOOP", col: rCol, sub: "ms active" },
+            { frac: clamp(st.rssMB / 512, 0, 1), val: Math.round(st.rssMB) + "M", label: "MEMORY", col: memCol, sub: "heap " + Math.round(st.heapMB) + "M · gpu " + Math.round(st.surfMB) + "M" },
+            { frac: budgetPct / 100, val: budgetPct + "%", label: "60Hz BUDGET", col: budgetPct < 60 ? C.green : C.amber, sub: tw ? "TW " + (tw.l1Entries || 0) + " (" + twRate + "%)" : "16.67 ms" }
+        ];
+        for (let i = 0; i < 4; i++) {
+            const cx0 = padX + i * (cardW + gap);
+            HUD.card(ctx, cx0, cardY, cardW, cardH, 10, C.card, C.line);
+            const g = cards[i];
+            HUD.ring(ctx, cx0 + cardW / 2, cardY + 64, rr, g.frac, g.val, g.label, g.col, g.sub);
+        }
+
+        /* Row 2: Elevated Active Render Pipeline Card */
+        const pipeY = cardY + cardH + 12, pipeH = 74;
+        const pipeW = w - padX * 2;
+        HUD.card(ctx, padX, pipeY, pipeW, pipeH, 10, C.card, C.line);
+        text(ctx, "ACTIVE RENDER PIPELINE (EXCL. VSYNC)", padX + 14, pipeY + 15, 10, C.dim);
         const fs = st.st;
         const last = st.last;
         const vals = [
             { label: "JS",       v: fs ? (fs.jsMs || 0)          : (last ? last.js || 0 : 0),       col: "#f5a623" },
-            { label: "Layout",   v: fs ? (fs.layoutMs || 0)      : (last ? last.layout || 0 : 0),   col: "#a78bfa" },
+            { label: "Layout",   v: fs ? (fs.layoutMs || 0)      : (last ? last.layout || 0 : 0),   col: "#9b87f5" },
             { label: "Layerize", v: fs ? (fs.layerizeMs || 0)    : (last ? last.layerize || 0 : 0), col: "#ec70b8" },
-            { label: "Compose",  v: fs ? (fs.compositionMs || 0) : (last ? last.comp || 0 : 0),     col: "#3dd68c" },
-            { label: "Draw",     v: fs ? (fs.drawMs || 0)        : (last ? last.draw || 0 : 0),     col: "#52a8ff" },
-            { label: "Flush",    v: fs ? (fs.flushMs || 0)       : (last ? last.flush || 0 : 0),    col: "#3b82f6" },
+            { label: "Compose",  v: fs ? (fs.compositionMs || 0) : (last ? last.comp || 0 : 0),     col: "#32e096" },
+            { label: "Draw",     v: fs ? (fs.drawMs || 0)        : (last ? last.draw || 0 : 0),     col: "#29d4f0" },
+            { label: "Flush",    v: fs ? (fs.flushMs || 0)       : (last ? last.flush || 0 : 0),    col: "#1498b8" },
             { label: "Events",   v: fs ? (fs.eventsMs || 0)      : (last ? last.events || 0 : 0),   col: "#5eead4" },
             { label: "GPU Wait", v: fs ? (fs.gpuWaitMs || 0)     : (last ? last.wait || 0 : 0),     col: "#f25c66" }
         ];
         const total = Math.max(0.01, vals.reduce((a, b) => a + b.v, 0));
+        const bx0 = padX + 14, bw0 = pipeW - 28, by0 = pipeY + 26;
         ctx.fillStyle = C.surface;
-        ctx.fillRect(barX, barY, barW, 16, 3);
-        let bx = barX;
+        ctx.fillRect(bx0, by0, bw0, 14, 7);
+        let bx = bx0;
         for (const item of vals) {
-            const segW = (item.v / total) * barW;
-            if (segW >= 1) {
+            const segW = (item.v / total) * bw0;
+            if (segW >= 1.5) {
                 ctx.fillStyle = item.col;
-                ctx.fillRect(bx, barY, segW, 16);
+                ctx.fillRect(bx, by0, segW, 14, 3);
                 bx += segW;
             }
         }
-        ctx.strokeStyle = C.line;
-        ctx.strokeRect(barX + 0.5, barY + 0.5, barW - 1, 15, 3);
-
-        /* Legend row */
-        let lx = barX;
-        const ly = barY + 28;
+        let lx = bx0;
+        const ly = pipeY + 56;
         for (const item of vals) {
             ctx.fillStyle = item.col;
-            ctx.fillRect(lx, ly - 4, 8, 8, 2);
+            ctx.beginPath();
+            ctx.arc(lx + 4, ly, 3.5, 0, 6.2832);
+            ctx.fill();
             const lbl = item.label + " " + item.v.toFixed(2) + "ms";
             text(ctx, lbl, lx + 12, ly, 10, C.text);
             lx += textWidth(ctx, lbl, 10) + 22;
-            if (lx > w - 110) break;
+            if (lx > w - 120) break;
         }
 
-        /* Row 3: Interactive Live Frame Stream (click any bar to open in X-Ray!) */
-        const streamY = ly + 28;
-        const streamH = Math.max(120, h - streamY - 26);
-        text(ctx, "LIVE FRAME STREAM — click any frame bar to inspect in X-Ray", barX, streamY - 10, 10, C.dim);
-        ctx.fillStyle = C.surface;
-        ctx.fillRect(barX, streamY, barW, streamH, 3);
-        ctx.strokeStyle = C.line;
-        ctx.strokeRect(barX + 0.5, streamY + 0.5, barW - 1, streamH - 1, 3);
+        /* Row 3: Elevated Live Frame Stream Card */
+        const scY = pipeY + pipeH + 12;
+        const scH = Math.max(120, h - scY - 14);
+        HUD.card(ctx, padX, scY, pipeW, scH, 10, C.card, C.line);
+        text(ctx, "LIVE FRAME STREAM", padX + 14, scY + 16, 10, C.cyan);
+        text(ctx, "click any bar to open in X-Ray", padX + pipeW - 14, scY + 16, 10, C.dim, "right");
 
-        /* 16.67 ms (60Hz) and 6.06 ms (165Hz) budget guide lines */
+        const streamX = padX + 14, streamY = scY + 30, streamW = pipeW - 28, streamH = scH - 42;
+        ctx.fillStyle = C.surface;
+        ctx.fillRect(streamX, streamY, streamW, streamH, 6);
+
         const maxMs = 24;
         const y60 = streamY + streamH - (16.67 / maxMs) * streamH;
         const y165 = streamY + streamH - (6.06 / maxMs) * streamH;
-        ctx.fillStyle = hexA(C.red, 0.35);
-        ctx.fillRect(barX + 1, y60, barW - 2, 1);
-        text(ctx, "16.7ms (60Hz)", barX + barW - 6, y60 - 7, 9, C.red, "right");
-        ctx.fillStyle = hexA(C.green, 0.35);
-        ctx.fillRect(barX + 1, y165, barW - 2, 1);
-        text(ctx, "6.1ms (165Hz)", barX + barW - 6, y165 - 7, 9, C.green, "right");
+        ctx.fillStyle = hexA(C.red, 0.30);
+        ctx.fillRect(streamX + 2, y60, streamW - 4, 1);
+        text(ctx, "16.7ms (60Hz)", streamX + streamW - 8, y60 - 7, 9, C.red, "right");
+        ctx.fillStyle = hexA(C.green, 0.30);
+        ctx.fillRect(streamX + 2, y165, streamW - 4, 1);
+        text(ctx, "6.1ms (165Hz)", streamX + streamW - 8, y165 - 7, 9, C.green, "right");
 
         const frames = Insp.frames;
-        const barStep = 4;
-        const count = Math.min(frames.length, Math.floor((barW - 8) / barStep));
+        const barStep = 5;
+        const count = Math.min(frames.length, Math.floor((streamW - 8) / barStep));
         const start = frames.length - count;
         for (let i = 0; i < count; i++) {
             const f = frames[start + i];
-            const fx = barX + 4 + i * barStep;
+            const fx = streamX + 4 + i * barStep;
             let fy = streamY + streamH - 1;
             for (const step of STEPS) {
                 if (step.key == "paint") continue;
                 const v = f[step.key] || 0;
                 if (v <= 0) continue;
-                const sh = clamp((v / maxMs) * streamH, 0.5, streamH - 2);
+                const sh = clamp((v / maxMs) * streamH, 0.8, streamH - 2);
                 fy -= sh;
                 ctx.fillStyle = step.color;
-                ctx.fillRect(fx, fy, barStep - 1, sh);
+                ctx.fillRect(fx, fy, barStep - 1.5, sh, 1.5);
             }
             p.frameHits.push({ x: fx, y: streamY, w: barStep, h: streamH, frame: f, prev: start + i > 0 ? frames[start + i - 1] : null });
         }
@@ -1073,11 +1090,11 @@
         }
     }
 
-    /* --- ROUTER TAB: Active Route + Params/Query + Push/Back/Forward + Routes Table --- */
+    /* --- ROUTER TAB: Connected Route Stepper + Active Route Card + Clickable Routes --- */
     function drawRouter(p) {
         if (!Insp.dirty.router) return;
         Insp.dirty.router = false;
-        HUD.frame(p, C.violet, 0);
+        HUD.frame(p, C.cyan, 0);
         const ctx = p.ctx, w = p.w;
         p.hits = [];
 
@@ -1087,45 +1104,92 @@
             return;
         }
 
-        /* Navigation buttons next to routerInput */
-        const bBack = HUD.button(ctx, 12, 34, "← Back", r.canGoBack, C.cyan);
-        const bFwd = HUD.button(ctx, bBack.x + bBack.w + 6, 34, "Forward →", r.canGoForward, C.cyan);
+        const bBack = HUD.button(ctx, 16, 38, "← Back", r.canGoBack, C.cyan);
+        const bFwd = HUD.button(ctx, bBack.x + bBack.w + 8, 38, "Forward →", r.canGoForward, C.cyan);
         p.hits.push(Object.assign(bBack, { kind: "nav", action: "back" }));
         p.hits.push(Object.assign(bFwd, { kind: "nav", action: "forward" }));
 
-        /* Active route card */
-        const cy = 68;
-        ctx.fillStyle = C.surface;
-        ctx.fillRect(12, cy, w - 24, 78, 3);
-        ctx.strokeStyle = C.line;
-        ctx.strokeRect(12.5, cy + 0.5, w - 25, 77, 3);
-        text(ctx, "ACTIVE ROUTE", 22, cy + 16, 10, C.dim);
-        text(ctx, r.fullPath || r.path || "/", 22, cy + 36, 15, C.cyan);
-        text(ctx, "name: " + (r.name || "—") + "   params: " + JSON.stringify(r.params || {}) + "   query: " + JSON.stringify(r.query || {}), 22, cy + 58, 10, C.text);
+        /* Active route elevated card with connected route stepper (like reference ACTIVE ROUTE!) */
+        const cy = 74;
+        HUD.card(ctx, 16, cy, w - 32, 118, 10, C.card, C.line);
+        ctx.fillStyle = C.cyan;
+        ctx.beginPath();
+        ctx.arc(30, cy + 18, 3, 0, 6.2832);
+        ctx.fill();
+        text(ctx, "ACTIVE ROUTE", 40, cy + 18, 10, C.cyan);
+        if (r.name) HUD.pill(ctx, w - 30 - (textWidth(ctx, r.name, 10) + 14), cy + 9, r.name, C.cyan, false);
 
-        /* Registered routes (clickable to navigate!) */
-        let ry = cy + 98;
-        text(ctx, "REGISTERED ROUTES (click to push)", 12, ry, 10, C.dim);
-        ry += 16;
-        for (const rt of (r.routes || [])) {
-            const box = { x: 12, y: ry, w: Math.round(w * 0.52), h: 24, kind: "push", path: rt.path };
-            const active = rt.path === r.path || rt.name === r.name;
-            ctx.fillStyle = active ? hexA(C.cyan, 0.18) : C.surface;
-            ctx.fillRect(box.x, box.y, box.w, box.h, 3);
-            text(ctx, rt.path, box.x + 10, box.y + 12, 11, active ? C.hi : C.cyan);
-            text(ctx, rt.name || rt.component || "", box.x + box.w - 10, box.y + 12, 10, C.dim, "right");
-            if (!rt.path.includes(":") && rt.path !== "*") p.hits.push(box);
-            ry += 28;
+        /* Connected circular stepper of routes (1 — 2 — 3 — ...) */
+        const routes = r.routes || [];
+        if (routes.length) {
+            const stepCount = Math.min(routes.length, 8);
+            const sx0 = 38, sx1 = Math.min(w - 50, sx0 + (stepCount - 1) * 76);
+            const sy = cy + 44;
+            const sGap = stepCount > 1 ? (sx1 - sx0) / (stepCount - 1) : 0;
+            ctx.strokeStyle = C.line;
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(sx0, sy);
+            ctx.lineTo(sx1, sy);
+            ctx.stroke();
+            for (let i = 0; i < stepCount; i++) {
+                const rt = routes[i];
+                const nx = sx0 + i * sGap;
+                const isCur = rt.path === r.path || rt.name === r.name;
+                ctx.fillStyle = isCur ? C.cyan : C.surface;
+                ctx.beginPath();
+                ctx.arc(nx, sy, 10, 0, 6.2832);
+                ctx.fill();
+                ctx.strokeStyle = isCur ? C.cyan : C.line;
+                ctx.stroke();
+                text(ctx, String(i + 1), nx, sy + 0.5, 10, isCur ? "#04161e" : C.dim, "center");
+                if (!rt.path.includes(":") && rt.path !== "*") {
+                    p.hits.push({ x: nx - 12, y: sy - 12, w: 24, h: 24, kind: "push", path: rt.path });
+                }
+            }
         }
 
-        /* History stack on right */
-        const hx = Math.round(w * 0.56);
-        let hy = cy + 98;
-        text(ctx, "HISTORY STACK", hx, hy, 10, C.dim);
-        hy += 16;
+        text(ctx, r.fullPath || r.path || "/", 28, cy + 78, 16, C.hi);
+        text(ctx, "params: " + JSON.stringify(r.params || {}) + "   query: " + JSON.stringify(r.query || {}), 28, cy + 100, 10, C.dim);
+
+        /* Registered routes card (left) + History card (right) */
+        const lowerY = cy + 132;
+        const leftW = Math.round((w - 44) * 0.54);
+        const rightX = 16 + leftW + 12;
+        const rightW = w - rightX - 16;
+        const lowerH = Math.max(180, p.h - lowerY - 16);
+
+        HUD.card(ctx, 16, lowerY, leftW, lowerH, 10, C.card, C.line);
+        text(ctx, "REGISTERED ROUTES", 28, lowerY + 18, 10, C.dim);
+        let ry = lowerY + 36;
+        for (let i = 0; i < routes.length; i++) {
+            const rt = routes[i];
+            const box = { x: 26, y: ry, w: leftW - 20, h: 28, kind: "push", path: rt.path };
+            const active = rt.path === r.path || rt.name === r.name;
+            ctx.fillStyle = active ? hexA(C.cyan, 0.14) : C.surface;
+            ctx.fillRect(box.x, box.y, box.w, box.h, 7);
+            if (active) {
+                ctx.strokeStyle = hexA(C.cyan, 0.45);
+                ctx.strokeRect(box.x + 0.5, box.y + 0.5, box.w - 1, box.h - 1, 7);
+            }
+            text(ctx, String(i + 1), box.x + 12, box.y + 14, 10, C.dim);
+            text(ctx, rt.path, box.x + 30, box.y + 14, 11, active ? C.hi : C.cyan);
+            if (active) HUD.pill(ctx, box.x + box.w - 64, box.y + 5, "Current", C.cyan, false);
+            else if (rt.name) text(ctx, rt.name, box.x + box.w - 10, box.y + 14, 10, C.dim, "right");
+            if (!rt.path.includes(":") && rt.path !== "*") p.hits.push(box);
+            ry += 32;
+        }
+
+        HUD.card(ctx, rightX, lowerY, rightW, lowerH, 10, C.card, C.line);
+        text(ctx, "HISTORY STACK", rightX + 14, lowerY + 18, 10, C.dim);
+        let hy = lowerY + 38;
         for (const hItem of (r.history || []).slice().reverse().slice(0, 14)) {
-            text(ctx, "•  " + hItem, hx, hy + 8, 11, C.text);
-            hy += 20;
+            ctx.fillStyle = C.cyan;
+            ctx.beginPath();
+            ctx.arc(rightX + 18, hy + 8, 2.5, 0, 6.2832);
+            ctx.fill();
+            text(ctx, hItem, rightX + 28, hy + 8, 11, C.text);
+            hy += 22;
         }
     }
 
@@ -1277,18 +1341,18 @@
         HUD.place(P.top, 0, y0, Ww, topH);
 
         const hasSub = (Insp.tab == "perf");
-        const contentY = y0 + topH + (hasSub ? subH : 0) + 4;
-        const contentH = Math.max(100, Wh - contentY - 4);
-        const contentX = 4;
-        const contentW = Math.max(200, Ww - 8);
+        const contentY = y0 + topH + (hasSub ? subH : 0) + 6;
+        const contentH = Math.max(100, Wh - contentY - 8);
+        const contentX = 8;
+        const contentW = Math.max(200, Ww - 16);
 
         if (hasSub) HUD.place(P.subbar, 0, y0 + topH, Ww, subH);
 
         /* Elements split: 38% tree / 62% inspector */
         const treeW = Math.max(260, Math.round(contentW * 0.38));
-        const rightW = contentW - treeW - 4;
+        const rightW = contentW - treeW - 8;
         HUD.place(P.tree, contentX, contentY, treeW, contentH);
-        HUD.place(P.elRight, contentX + treeW + 4, contentY, rightW, contentH);
+        HUD.place(P.elRight, contentX + treeW + 8, contentY, rightW, contentH);
 
         const placeW = (el, x, y, w, h) => {
             el.style.left = Math.round(x);
@@ -1297,15 +1361,15 @@
             el.style.height = Math.max(10, Math.round(h));
         };
 
-        placeW(W.treeFilter, contentX + 6, contentY + 28, treeW - 12, 26);
+        placeW(W.treeFilter, contentX + 8, contentY + 34, treeW - 16, 26);
 
-        const elRightX = contentX + treeW + 4;
+        const elRightX = contentX + treeW + 8;
         const isStyles = (Insp.elSub == "styles");
-        placeW(W.twInput, elRightX + 8, contentY + 114, rightW - 16, 26);
-        placeW(W.boxModel, elRightX + 8, contentY + 146, rightW - 16, 152);
+        placeW(W.twInput, elRightX + 10, contentY + 116, rightW - 20, 26);
+        placeW(W.boxModel, elRightX + 10, contentY + 148, rightW - 20, 152);
 
-        const scrollTop = contentY + (isStyles ? 302 : 58);
-        placeW(W.elScroll, elRightX + 4, scrollTop, rightW - 8, Math.max(60, contentY + contentH - scrollTop - 4));
+        const scrollTop = contentY + (isStyles ? 304 : 66);
+        placeW(W.elScroll, elRightX + 6, scrollTop, rightW - 12, Math.max(60, contentY + contentH - scrollTop - 6));
 
         /* Full-content panels for other tabs */
         HUD.place(P.perf, contentX, contentY, contentW, contentH);
@@ -1318,13 +1382,13 @@
         /* Stores center live-edit props widget */
         const sLeftW = 210;
         const sRightW = Math.min(380, Math.max(260, Math.round(contentW * 0.34)));
-        placeW(W.storeScroll, contentX + sLeftW + 4, contentY + 28, Math.max(120, contentW - sLeftW - sRightW - 8), Math.max(60, contentH - 32));
+        placeW(W.storeScroll, contentX + sLeftW + 4, contentY + 32, Math.max(120, contentW - sLeftW - sRightW - 8), Math.max(60, contentH - 36));
 
         /* Router URL input */
-        placeW(W.routerInput, contentX + 180, contentY + 32, Math.max(180, contentW - 196), 24);
+        placeW(W.routerInput, contentX + 190, contentY + 36, Math.max(180, contentW - 206), 26);
 
         /* Console REPL input */
-        placeW(W.repl, contentX + 8, contentY + contentH - 32, contentW - 16, 26);
+        placeW(W.repl, contentX + 10, contentY + contentH - 34, contentW - 20, 26);
 
         markDirty("top", "subbar", "tree", "elRight", "stores", "router", "console");
     }
