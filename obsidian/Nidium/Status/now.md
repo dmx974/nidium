@@ -47,6 +47,7 @@ See [[MasterRoadmap]] · [[Architecture]] · [[Audio2]]
 
 ## Development machine
 
+- **Workflow rule**: prefer frequent, small atomic commits (push as each verified fix lands) and keep the Obsidian vault (`Status/now.md`) updated continuously.
 - Windows 10 Pro 22H2 (19045), i7-13700KF (24 threads), 32 GB, RTX 4090 (driver 32.0.16.2101)
 - VS Build Tools 2022 (MSVC 14.44, SDK 10.0.20348) and 2019, CMake 4.1, Ninja, Python 3.12, Git (Git Bash)
 - Tools of the port: `C:\Users\Admin\nidium-tools\{llvm,mozilla-build,strawberry-perl,nasm,7zip}`, in the user PATH (except MozillaBuild and 7-Zip). Downloaded archives in `nidium-tools\.download` (~1.5 GB, can be deleted).

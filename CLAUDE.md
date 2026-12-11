@@ -19,6 +19,12 @@ Android isn't supported anymore: SpiderMonkey 153 wasn't ported to it, and its s
 December 2026). The old Windows code of libapenetwork, which never built, was removed too; in December 2026 the server
 and the frontend (OpenGL, with audio and video) were ported to Windows (see the Windows section).
 
+## Git & Obsidian Workflow
+
+- **Prefer frequent, small, atomic commits**: commit and push each logical fix/change as soon as it is verified rather than batching unrelated work into large commits.
+- **Keep the Obsidian vault up to date**: update `obsidian/Nidium/Status/now.md` (and relevant architecture/roadmap notes) as changes land.
+- **Never commit** untracked scratch/WIP directories (e.g., `demos/browser/`), local Obsidian UI state (`obsidian/Nidium/.obsidian/appearance.json`), or dirty submodule pointers (`src/libapenetwork`) unless explicitly requested.
+
 ## Build
 
 CMake only (3.25+, with Ninja): no other repository, no `PYTHONPATH`. `src/libapenetwork` is a git submodule.
