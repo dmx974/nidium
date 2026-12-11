@@ -5,26 +5,28 @@
  */
 
 /*
-    Nidium Inspector — Photoshop-style Pro Dark UI, tabbed architecture, high-FPS.
-    - Top bar: vector tool icons (Picker, Reload, Record, Pause, Heat, Find) + grouped tabs
-    - Only the active tab is rendered & polled -> 60-165 FPS instead of redrawing 10 panels
-    - Tabs: Elements (DOM + Tailwind v4 live classes + NSS 2 + Props + BoxModel + NSS Sheet),
-            Performance (Telemetry + Gauges + renderMs + Frame Stream, X-Ray, CPU Profile, Memory, GPU),
-            Hologram (3D layer stack), Stores (Pinia live-edit + time-travel), Router, Console, Audio
+    Nidium Inspector — Infinite-Canvas Pro Studio Layout (Light default + Dark mode)
+    - Left mini vertical icon rail (48px) with crisp FontAwesome glyphs & hover tooltips
+    - Full-screen center viewport (Hologram infinite canvas, Performance/Telemetry+Gauges/X-Ray/Profile/Memory/GPU,
+      Stores/Pinia, Router, Console+REPL, Audio) with compact top strip showing Heat, Pick, Record, Pause, Reload
+    - Right resizable sidebar (drag left border 260..680px, collapsible) with vertical split:
+        Top: Virtualized TreeView with vertical indent guide lines, collapse/expand, #id & .classes
+        Bottom: Node Inspector (Tailwind/NSS live class pills, Box Model, editable Layout/Paint/Props/NSS)
 */
 (function() {
     const { C, STEPS, text, textWidth, hexA, clamp, inRect } = HUD;
     const AGENT = File.readSync("agent.js", { encoding: "utf8" });
-    UI.setTheme(Object.assign({}, UI.themes.dark, HUD.theme));
 
-    const TABS = [
-        { key: "elements", label: "Elements" },
-        { key: "perf",     label: "Performance" },
-        { key: "holo",     label: "Hologram" },
-        { key: "stores",   label: "Stores" },
-        { key: "router",   label: "Router" },
-        { key: "console",  label: "Console" },
-        { key: "audio",    label: "Audio" }
+    /* Light mode by default (zero blue!) */
+    HUD.setMode("light");
+
+    const VIEWS = [
+        { key: "holo",    icon: "fa-cubes",      label: "Hologram" },
+        { key: "perf",    icon: "fa-tachometer", label: "Performance" },
+        { key: "stores",  icon: "fa-database",   label: "Stores" },
+        { key: "router",  icon: "fa-compass",    label: "Router" },
+        { key: "console", icon: "fa-terminal",   label: "Console" },
+        { key: "audio",   icon: "fa-volume-up",  label: "Audio" }
     ];
 
     const PERF_SUBS = [
@@ -35,18 +37,24 @@
         { key: "gpu",       label: "GPU" }
     ];
 
-    const EL_SUBS = [
-        { key: "styles", label: "Styles & Tailwind" },
-        { key: "props",  label: "Props & Canvas" },
-        { key: "sheet",  label: "NSS Sheet" }
+    const NODE_SUBS = [
+        { key: "styles", label: "Styles" },
+        { key: "props",  label: "Props" },
+        { key: "sheet",  label: "NSS" }
     ];
 
     const Insp = window.Inspector = {
         cdp: null,
-        tab: "elements",
+        mode: "light",
+        view: "holo",
         perfSub: "telemetry",
-        elSub: "styles",
+        nodeSub: "styles",
+        rightOpen: true,
+        rightW: 400,
+        treeRatio: 0.48,
+        collapsed: new Set(),
         tree: null,
+        treeFilter: "",
         selected: 0,
         hovered: 0,
         nodeInfo: null,
@@ -59,7 +67,6 @@
         layers: null,
         log: [],
         logFilter: "all",
-        logSearch: "",
         showEvents: false,
         frames: [],
         events: [],
@@ -73,21 +80,41 @@
         link: "CONNECTING",
         url: "ws://127.0.0.1:9222/",
         panels: {},
-        dirty: { top: true, subbar: true, tree: true, elRight: true, stores: true, router: true, console: true },
+        dirty: { rail: true, bar: true, tree: true, node: true, stores: true, router: true, console: true },
         started: Date.now()
     };
 
     const P = Insp.panels;
     let root = null;
     let barH = 32;
-    let topH = 40;
-    let subH = 32;
+    const RAIL_W = 48;
+    const TOP_H = 34;
 
-    /* Helper: mark a static panel dirty so it redraws once on next frame */
     function markDirty(...keys) {
         for (const k of keys) Insp.dirty[k] = true;
     }
 
+    function markAllDirty() {
+        for (const k of Object.keys(Insp.dirty)) Insp.dirty[k] = true;
+        for (const p of Object.values(P)) {
+            if (p && p.chromeKey !== undefined) p.chromeKey = "";
+        }
+    }
+
+    /* {{{ Theme Toggle (Light default / Dark) */
+
+    function setMode(mode) {
+        Insp.mode = HUD.setMode(mode);
+        if (W.elScroll) W.elScroll.style.backgroundColor = C.panel;
+        if (W.storeScroll) W.storeScroll.style.backgroundColor = C.panel;
+        markAllDirty();
+        layout();
+        if (W.boxModel) W.boxModel.requestPaint();
+        if (W.elProps) W.elProps.requestPaint();
+        if (W.storeProps) W.storeProps.requestPaint();
+    }
+
+    /* }}} */
     /* {{{ Connection & Smart Tab-Aware Polling */
 
     function connect(url) {
@@ -95,13 +122,13 @@
         if (Insp.cdp) Insp.cdp.close();
         const cdp = Insp.cdp = new CDPClient(url, AGENT);
         Insp.link = "CONNECTING";
-        markDirty("top");
-        cdp.on("open", () => { Insp.link = "AGENT"; markDirty("top"); });
+        markDirty("bar");
+        cdp.on("open", () => { Insp.link = "AGENT"; markDirty("bar"); });
         cdp.on("agent", () => {
             Insp.link = "LIVE";
             Insp.linkSince = Date.now();
             Insp.offset = null;
-            cdp.agent("info").then((info) => { Insp.info = info; markDirty("top"); }).catch(() => {});
+            cdp.agent("info").then((info) => { Insp.info = info; markDirty("bar"); }).catch(() => {});
             cdp.agent("record", Insp.recording).catch(() => {});
             if (Insp.heat) cdp.agent("setHeat", true).catch(() => {});
             refreshTree(true);
@@ -109,18 +136,19 @@
             refreshTailwindStats();
             refreshNSSSheet();
             refreshRouter();
-            if (P.holo && P.holo.sound) P.holo.sound.reset();
-            if (P.perf && P.perf.gpu) P.perf.gpu.reset();
-            if (P.perf && P.perf.memory) P.perf.memory.reset();
-            if (P.perf && P.perf.profile) P.perf.profile.reset();
-            markDirty("top", "subbar", "tree", "elRight", "stores", "router", "console");
+            if (Insp.view == "holo") cdp.agent("layers").then((l) => { Insp.layers = l; P.stage.holo.setData(l); }).catch(() => {});
+            if (P.stage && P.stage.sound) P.stage.sound.reset();
+            if (P.stage && P.stage.gpu) P.stage.gpu.reset();
+            if (P.stage && P.stage.memory) P.stage.memory.reset();
+            if (P.stage && P.stage.profile) P.stage.profile.reset();
+            markAllDirty();
         });
         cdp.on("agent-error", (e) => {
             Insp.link = "ERROR";
             addLog({ level: "error", time: Date.now(), args: [{ type: "error", text: e.error }] });
-            markDirty("top");
+            markDirty("bar");
         });
-        cdp.on("close", () => { Insp.link = "LOST"; markDirty("top"); });
+        cdp.on("close", () => { Insp.link = "LOST"; markDirty("bar"); });
         cdp.on("Runtime.consoleAPICalled", (p) => !cdp.agentReady && addLog({
             level: p.type || "log", time: Date.now(),
             args: (p.args || []).map((a) => ({ type: a.type, text: a.value !== undefined ? String(a.value) : a.description || "" }))
@@ -131,13 +159,11 @@
     const agent = (...args) => ready() ? Insp.cdp.agent(...args) : Promise.reject(new Error("not connected"));
     const targetNow = () => Insp.offset === null ? 0 : Date.now() - Insp.offset;
 
-    /* Core drain: fast (60ms) when watching live tabs, light (200ms) on static tabs */
     let lastDrain = 0;
     setInterval(() => {
         if (!ready() || Insp.draining) return;
-        const fastTab = Insp.tab == "perf" || Insp.tab == "holo" || Insp.tab == "audio" || Insp.pick;
-        const interval = fastTab ? 55 : 180;
-        if (Date.now() - lastDrain < interval) return;
+        const live = Insp.view == "perf" || Insp.view == "holo" || Insp.view == "audio" || Insp.pick;
+        if (Date.now() - lastDrain < (live ? 55 : 180)) return;
         lastDrain = Date.now();
         Insp.draining = true;
         const sent = Date.now();
@@ -147,53 +173,50 @@
             const off = Date.now() - rtt / 2 - d.now;
             Insp.offset = Insp.offset === null ? off : Insp.offset * 0.9 + off * 0.1;
             Insp.native = d.native;
-            if (d.logs && d.logs.length) {
-                for (const l of d.logs) addLog(l);
-            }
+            if (d.logs && d.logs.length) for (const l of d.logs) addLog(l);
             if (d.frames && d.frames.length) {
-                if (Insp.tab == "holo" && P.holo && P.holo.holo) {
+                if (Insp.view == "holo" && P.stage && P.stage.holo) {
                     for (let i = d.frames.length - 1; i >= 0; i--) {
                         const f = d.frames[i];
                         if (f.drawn && f.damage) {
-                            P.holo.holo.damage(f.damage, Date.now(), f.partial);
+                            P.stage.holo.damage(f.damage, Date.now(), f.partial);
                             break;
                         }
                     }
                 }
                 Insp.frames.push(...d.frames);
                 if (Insp.frames.length > 2400) Insp.frames.splice(0, Insp.frames.length - 2400);
-                markDirty("top");
+                markDirty("bar");
             }
             if (d.events && d.events.length) {
                 Insp.events.push(...d.events);
                 if (Insp.events.length > 600) Insp.events.splice(0, Insp.events.length - 600);
-                if (Insp.tab == "console" && Insp.showEvents) markDirty("console");
+                if (Insp.view == "console" && Insp.showEvents) markDirty("console");
             }
-            if (d.repaints && d.repaints.length && Insp.tab == "holo" && P.holo && P.holo.holo) {
-                P.holo.holo.repainted(d.repaints.map((r) => r[0]), Date.now());
+            if (d.repaints && d.repaints.length && Insp.view == "holo" && P.stage && P.stage.holo) {
+                P.stage.holo.repainted(d.repaints.map((r) => r[0]), Date.now());
             }
             if (d.store && d.store.length) refreshStores();
             if (d.picked) {
                 Insp.pick = false;
-                setTab("elements");
+                if (!Insp.rightOpen) { Insp.rightOpen = true; layout(); }
                 selectElement(d.picked);
                 refreshTree();
-                markDirty("top");
+                markDirty("rail", "bar");
             }
         }, () => { Insp.draining = false; });
     }, 50);
 
-    /* Tab-specific polling (ONLY polls what the currently visible tab needs!) */
     setInterval(() => {
         if (!ready() || Insp.paused) return;
-        if (Insp.tab == "holo" && !Insp.pollingLayers) {
+        if (Insp.view == "holo" && !Insp.pollingLayers) {
             Insp.pollingLayers = true;
             agent("layers").then((l) => {
                 Insp.pollingLayers = false;
                 Insp.layers = l;
-                if (P.holo && P.holo.holo) P.holo.holo.setData(l);
+                if (P.stage && P.stage.holo) P.stage.holo.setData(l);
             }, () => { Insp.pollingLayers = false; });
-        } else if (Insp.tab == "perf") {
+        } else if (Insp.view == "perf") {
             if (Insp.perfSub == "telemetry" && !Insp.pollingPerf) {
                 Insp.pollingPerf = true;
                 agent("perfSnapshot").then((s) => {
@@ -204,56 +227,31 @@
                         Insp.memory.push({ t: Date.now(), rss: s.memory.rss, heap: s.memory.heapUsed });
                         if (Insp.memory.length > 240) Insp.memory.shift();
                     }
-                    markDirty("top");
+                    markDirty("bar");
                 }, () => { Insp.pollingPerf = false; });
             } else if (Insp.perfSub == "gpu" && !Insp.pollingGPU) {
                 Insp.pollingGPU = true;
-                agent("gpu").then((g) => {
-                    Insp.pollingGPU = false;
-                    if (P.perf && P.perf.gpu) P.perf.gpu.setData(g);
-                }, () => { Insp.pollingGPU = false; });
+                agent("gpu").then((g) => { Insp.pollingGPU = false; P.stage.gpu.setData(g); }, () => { Insp.pollingGPU = false; });
             } else if (Insp.perfSub == "memory" && !Insp.pollingMem) {
                 Insp.pollingMem = true;
-                agent("memstats").then((m) => {
-                    Insp.pollingMem = false;
-                    if (P.perf && P.perf.memory) P.perf.memory.setData(m);
-                }, () => { Insp.pollingMem = false; });
+                agent("memstats").then((m) => { Insp.pollingMem = false; P.stage.memory.setData(m); }, () => { Insp.pollingMem = false; });
             } else if (Insp.perfSub == "profile") {
-                if (P.perf && P.perf.profile) P.perf.profile.tick();
+                if (P.stage && P.stage.profile) P.stage.profile.tick();
             }
-        } else if (Insp.tab == "audio" && !Insp.pollingSound) {
+        } else if (Insp.view == "audio" && !Insp.pollingSound) {
             Insp.pollingSound = true;
-            const since = (P.audio && P.audio.sound) ? P.audio.sound.since : 0;
-            agent("sound", since).then((s) => {
-                Insp.pollingSound = false;
-                if (P.audio && P.audio.sound) P.audio.sound.setData(s);
-            }, () => { Insp.pollingSound = false; });
-        } else if (Insp.tab == "router" && !Insp.pollingRouter) {
+            agent("sound", P.stage.sound.since || 0).then((s) => { Insp.pollingSound = false; P.stage.sound.setData(s); }, () => { Insp.pollingSound = false; });
+        } else if (Insp.view == "router" && !Insp.pollingRouter) {
             Insp.pollingRouter = true;
-            agent("routerInfo").then((r) => {
-                Insp.pollingRouter = false;
-                Insp.router = r || { active: false };
-                markDirty("router");
-            }, () => { Insp.pollingRouter = false; });
+            agent("routerInfo").then((r) => { Insp.pollingRouter = false; Insp.router = r || { active: false }; markDirty("router"); }, () => { Insp.pollingRouter = false; });
         }
     }, 150);
 
-    /* Lightweight tree & memory heartbeat */
     setInterval(() => {
         if (!ready() || Insp.paused) return;
-        if (Insp.tab == "elements") {
+        if (Insp.rightOpen) {
             refreshTree();
             refreshTailwindStats();
-        }
-        if (Insp.tab != "perf" && !Insp.pollingMemLite) {
-            Insp.pollingMemLite = true;
-            agent("memory").then((m) => {
-                Insp.pollingMemLite = false;
-                if (m) {
-                    Insp.memory.push({ t: Date.now(), rss: m.rss, heap: m.heapUsed });
-                    if (Insp.memory.length > 240) Insp.memory.shift();
-                }
-            }, () => { Insp.pollingMemLite = false; });
         }
     }, 1200);
 
@@ -276,33 +274,25 @@
             if (!info) return;
             Insp.nodeInfo = info;
             updateNodeWidgets(info);
-            markDirty("elRight");
+            markDirty("node");
         }).catch(() => {});
     }
 
     function refreshTailwindStats() {
         if (!ready()) return;
-        agent("tailwindStats").then((st) => {
-            Insp.twStats = st;
-            markDirty("elRight");
-        }).catch(() => {});
+        agent("tailwindStats").then((st) => { Insp.twStats = st; markDirty("node"); }).catch(() => {});
     }
 
     function refreshNSSSheet() {
         if (!ready()) return;
-        agent("nssSheet").then((sh) => {
-            Insp.nssSheet = sh || {};
-            if (Insp.elSub == "sheet") updateNSSWidget();
-        }).catch(() => {});
+        agent("nssSheet").then((sh) => { Insp.nssSheet = sh || {}; if (Insp.nodeSub == "sheet") updateNSSWidget(); }).catch(() => {});
     }
 
     function refreshStores() {
         if (!ready()) return;
         agent("stores").then((s) => {
             Insp.store = s || { stores: [], history: [] };
-            if (!Insp.selectedStore && Insp.store.stores.length) {
-                Insp.selectedStore = Insp.store.stores[0].id;
-            }
+            if (!Insp.selectedStore && Insp.store.stores.length) Insp.selectedStore = Insp.store.stores[0].id;
             updateStorePropsWidget();
             markDirty("stores");
         }).catch(() => {});
@@ -310,18 +300,15 @@
 
     function refreshRouter() {
         if (!ready()) return;
-        agent("routerInfo").then((r) => {
-            Insp.router = r || { active: false };
-            markDirty("router");
-        }).catch(() => {});
+        agent("routerInfo").then((r) => { Insp.router = r || { active: false }; markDirty("router"); }).catch(() => {});
     }
 
     function selectElement(id) {
         Insp.selected = id;
-        if (P.holo && P.holo.holo) P.holo.holo.selected = id;
+        if (P.stage && P.stage.holo) P.stage.holo.selected = id;
         refreshNode(id);
         highlight(id);
-        markDirty("tree", "elRight");
+        markDirty("tree", "node");
     }
 
     function highlight(id) {
@@ -330,87 +317,57 @@
         else agent("hideHighlight").catch(() => {});
     }
 
-    function setPick(on) {
-        Insp.pick = !!on;
-        if (ready()) agent("setPick", Insp.pick).catch(() => {});
-        markDirty("top");
-    }
-
-    function setHeat(on) {
-        Insp.heat = !!on;
-        if (ready()) agent("setHeat", Insp.heat).catch(() => {});
-        markDirty("top");
-    }
-
-    function setRecording(on) {
-        Insp.recording = !!on;
-        if (ready()) agent("record", Insp.recording).catch(() => {});
-        markDirty("top");
-    }
-
-    function setPaused(on) {
-        Insp.paused = !!on;
-        markDirty("top");
-    }
-
-    function reloadTarget() {
-        if (!Insp.cdp) return;
-        Insp.cdp.send("Page.reload", {}).catch(() => {});
-    }
+    function setPick(on) { Insp.pick = !!on; if (ready()) agent("setPick", Insp.pick).catch(() => {}); markDirty("rail", "bar"); }
+    function setHeat(on) { Insp.heat = !!on; if (ready()) agent("setHeat", Insp.heat).catch(() => {}); markDirty("rail", "bar"); }
+    function setRecording(on) { Insp.recording = !!on; if (ready()) agent("record", Insp.recording).catch(() => {}); markDirty("rail", "bar"); }
+    function setPaused(on) { Insp.paused = !!on; markDirty("rail", "bar"); }
+    function reloadTarget() { if (Insp.cdp) Insp.cdp.send("Page.reload", {}).catch(() => {}); }
 
     function travel(index) {
         if (!ready()) return;
-        agent("restore", index).then(() => {
-            refreshStores();
-            refreshTree();
-        }).catch(() => {});
+        agent("restore", index).then(() => { refreshStores(); refreshTree(); }).catch(() => {});
     }
 
     function openXRay(f, prev) {
-        if (!f || !P.perf || !P.perf.xray) return;
-        Insp.tab = "perf";
+        if (!f || !P.stage || !P.stage.xray) return;
+        Insp.view = "perf";
         Insp.perfSub = "xray";
-        P.perf.xray.show(f, prev, (a, b) => agent("spans", a, b));
+        P.stage.xray.show(f, prev, (a, b) => agent("spans", a, b));
         syncVisibility();
         layout();
     }
 
-    function setTab(key) {
-        if (Insp.tab == key) return;
-        Insp.tab = key;
-        if (key == "elements") { refreshTree(); refreshTailwindStats(); if (Insp.elSub == "sheet") refreshNSSSheet(); }
+    function setView(key) {
+        if (Insp.view == key) return;
+        Insp.view = key;
+        if (P.stage) { P.stage.dotGrid = (key == "holo"); P.stage.chromeKey = ""; }
         if (key == "stores") refreshStores();
         if (key == "router") refreshRouter();
-        if (key == "holo" && ready()) agent("layers").then((l) => { Insp.layers = l; P.holo.holo.setData(l); }).catch(() => {});
+        if (key == "holo" && ready()) agent("layers").then((l) => { Insp.layers = l; P.stage.holo.setData(l); }).catch(() => {});
         if (key == "perf" && Insp.perfSub == "telemetry" && ready()) agent("perfSnapshot").then((s) => { Insp.perfSnap = s; }).catch(() => {});
         syncVisibility();
         layout();
-        markDirty("top", "subbar", "tree", "elRight", "stores", "router", "console");
+        markDirty("rail", "bar", "stores", "router", "console");
     }
 
     function setPerfSub(key) {
         if (Insp.perfSub == key) return;
         Insp.perfSub = key;
-        if (key == "gpu" && ready()) agent("gpu").then((g) => P.perf.gpu.setData(g)).catch(() => {});
-        if (key == "memory" && ready()) agent("memstats").then((m) => P.perf.memory.setData(m)).catch(() => {});
+        if (key == "gpu" && ready()) agent("gpu").then((g) => P.stage.gpu.setData(g)).catch(() => {});
+        if (key == "memory" && ready()) agent("memstats").then((m) => P.stage.memory.setData(m)).catch(() => {});
         if (key == "telemetry" && ready()) agent("perfSnapshot").then((s) => { Insp.perfSnap = s; }).catch(() => {});
-        syncVisibility();
-        layout();
-        markDirty("subbar");
+        markDirty("bar");
     }
 
-    function setElSub(key) {
-        if (Insp.elSub == key) return;
-        Insp.elSub = key;
+    function setNodeSub(key) {
+        if (Insp.nodeSub == key) return;
+        Insp.nodeSub = key;
         if (key == "sheet") refreshNSSSheet();
         else if (Insp.nodeInfo) updateNodeWidgets(Insp.nodeInfo);
         syncVisibility();
         layout();
-        markDirty("subbar", "elRight");
+        markDirty("node");
     }
-
-    /* }}} */
-    /* {{{ Stats Computation */
 
     function computeStats() {
         const fs = Insp.frames;
@@ -426,8 +383,7 @@
         const surfMB = ms ? (ms.surfaceBytes / 1048576) : (st && st.surfaceBytes ? st.surfaceBytes / 1048576 : 0);
         const heapMB = ms ? (ms.heap / 1048576) : (mem ? mem.heap / 1048576 : 0);
         const rssMB = mem && mem.rss ? mem.rss / 1048576 : (heapMB + surfMB);
-        const budgetPct = Math.min(1, renderMs / 16.67);
-        return { fps, dtAvg, renderMs, rssMB, heapMB, surfMB, budgetPct, last, st };
+        return { fps, dtAvg, renderMs, rssMB, heapMB, surfMB, last, st };
     }
 
     /* }}} */
@@ -435,13 +391,11 @@
 
     const replHist = [];
     let replIdx = -1;
-
     function addLog(entry) {
         Insp.log.push(entry);
         if (Insp.log.length > 500) Insp.log.shift();
-        if (Insp.tab == "console") markDirty("console");
+        if (Insp.view == "console") markDirty("console");
     }
-
     function runRepl(code) {
         const src = String(code || "").trim();
         if (!src) return;
@@ -449,10 +403,7 @@
         if (replHist.length > 80) replHist.shift();
         replIdx = replHist.length;
         addLog({ level: "in", time: Date.now(), args: [{ type: "string", text: "> " + src }] });
-        if (!ready()) {
-            addLog({ level: "error", time: Date.now(), args: [{ type: "error", text: "Not connected to target" }] });
-            return;
-        }
+        if (!ready()) return;
         agent("evalRepl", src).then((res) => {
             if (res && res.error) addLog({ level: "error", time: Date.now(), args: [{ type: "error", text: res.error }] });
             else if (res) addLog({ level: "out", time: Date.now(), args: [res] });
@@ -460,13 +411,11 @@
     }
 
     /* }}} */
-    /* {{{ Widgets (DOM/UIKit overlays for scrollable inputs & props) */
+    /* {{{ Widgets */
 
-    let W = {};
-
+    const W = {};
     function createWidgets() {
-        /* 1. Elements tab: filter input + boxmodel + right scrollable props + class-adder */
-        W.treeFilter = new UI.Input({ size: "sm", placeholder: "Filter elements (tag, #id, .class)..." });
+        W.treeFilter = new UI.Input({ size: "sm", placeholder: "Filter tag, #id, .class..." });
         W.treeFilter.style.position = "absolute";
         W.treeFilter.on("input", () => { Insp.treeFilter = (W.treeFilter.value || "").trim().toLowerCase(); markDirty("tree"); });
 
@@ -477,12 +426,9 @@
                 const add = (W.twInput.value || "").trim();
                 if (!add) return;
                 const cur = (Insp.nodeInfo.attrs && Insp.nodeInfo.attrs.class) ? String(Insp.nodeInfo.attrs.class).trim() : "";
-                const next = cur ? cur + " " + add : add;
                 W.twInput.value = "";
-                agent("setClasses", Insp.selected, next).then(() => {
-                    refreshNode(Insp.selected);
-                    refreshTree();
-                    refreshTailwindStats();
+                agent("setClasses", Insp.selected, cur ? cur + " " + add : add).then(() => {
+                    refreshNode(Insp.selected); refreshTree(); refreshTailwindStats();
                 }).catch(() => {});
             }
         });
@@ -509,11 +455,9 @@
         });
         W.elScroll.viewport.add(W.elProps);
 
-        /* 2. Stores tab: live-editable store state props */
         W.storeScroll = new UI.ScrollArea({});
         W.storeScroll.style.position = "absolute";
         W.storeScroll.style.backgroundColor = C.panel;
-
         W.storeProps = new UI.InspProps({});
         W.storeProps.on("edit", (e) => {
             if (!Insp.selectedStore) return;
@@ -521,20 +465,16 @@
         });
         W.storeScroll.viewport.add(W.storeProps);
 
-        /* 3. Router tab: URL navigation input */
         W.routerInput = new UI.Input({ size: "sm", placeholder: "/path?query=1 (Enter to push)" });
         W.routerInput.style.position = "absolute";
         W.routerInput.on("keydown", (e) => {
             if (e.keyCode == 13) {
                 const path = (W.routerInput.value || "").trim();
-                if (path) {
-                    agent("routerNav", "push", path).then(() => refreshRouter()).catch(() => {});
-                }
+                if (path) agent("routerNav", "push", path).then(() => refreshRouter()).catch(() => {});
             }
         });
 
-        /* 4. Console tab: REPL input + autocomplete suggestions */
-        W.repl = new UI.Input({ size: "sm", placeholder: "Evaluate JS in target... (Tab to complete, Up/Down history)" });
+        W.repl = new UI.Input({ size: "sm", placeholder: "Evaluate JS... (Tab: complete, Up/Down: history)" });
         W.repl.style.position = "absolute";
         W.suggest = new UI.InspSuggest({});
         W.suggest.onChoose = (it) => {
@@ -550,25 +490,13 @@
                 if (e.keyCode == 9 || e.keyCode == 13) { W.suggest.choose(); return; }
                 if (e.keyCode == 27) { W.suggest.hide_(); return; }
             }
-            if (e.keyCode == 13) {
-                const code = W.repl.value;
-                W.repl.value = "";
-                runRepl(code);
-            } else if (e.keyCode == 38 && replHist.length) {
-                replIdx = Math.max(0, replIdx - 1);
-                W.repl.value = replHist[replIdx] || "";
-            } else if (e.keyCode == 40 && replHist.length) {
-                replIdx = Math.min(replHist.length, replIdx + 1);
-                W.repl.value = replHist[replIdx] || "";
-            } else if (e.keyCode == 9) {
-                const txt = W.repl.value || "";
-                if (ready() && txt) {
-                    agent("complete", txt).then((res) => {
-                        if (res && res.items && res.items.length) {
-                            W.suggest.show_(res.items, res.prefix || "", W.repl.left || 10, W.repl.top || 400);
-                        }
-                    }).catch(() => {});
-                }
+            if (e.keyCode == 13) { const c = W.repl.value; W.repl.value = ""; runRepl(c); }
+            else if (e.keyCode == 38 && replHist.length) { replIdx = Math.max(0, replIdx - 1); W.repl.value = replHist[replIdx] || ""; }
+            else if (e.keyCode == 40 && replHist.length) { replIdx = Math.min(replHist.length, replIdx + 1); W.repl.value = replHist[replIdx] || ""; }
+            else if (e.keyCode == 9 && ready() && W.repl.value) {
+                agent("complete", W.repl.value).then((res) => {
+                    if (res && res.items && res.items.length) W.suggest.show_(res.items, res.prefix || "", W.repl.style.left || 60, W.repl.style.top || 400);
+                }).catch(() => {});
             }
         });
 
@@ -580,38 +508,20 @@
     function updateNodeWidgets(info) {
         if (!W.boxModel || !W.elProps) return;
         W.boxModel.setInfo(info);
-        if (Insp.elSub == "sheet") {
-            updateNSSWidget();
-            return;
-        }
+        if (Insp.nodeSub == "sheet") { updateNSSWidget(); return; }
         const sections = [];
-        if (Insp.elSub == "styles") {
-            /* Matched NSS 2 rules */
+        if (Insp.nodeSub == "styles") {
             if (info.nssMatched && Object.keys(info.nssMatched).length) {
                 for (const [sel, props] of Object.entries(info.nssMatched)) {
-                    sections.push({
-                        title: "NSS ." + sel,
-                        rows: Object.entries(props).map(([k, v]) => ({ key: k, value: v, editable: true }))
-                    });
+                    sections.push({ title: "NSS ." + sel, rows: Object.entries(props).map(([k, v]) => ({ key: k, value: v, editable: true })) });
                 }
             }
-            sections.push({
-                title: "Layout",
-                add: true,
-                rows: Object.entries(info.style || {}).map(([k, v]) => ({ key: k, value: v, editable: true }))
-            });
-            sections.push({
-                title: "Paint",
-                add: true,
-                rows: Object.entries(info.paint || {}).map(([k, v]) => ({ key: k, value: v, editable: true }))
-            });
-        } else if (Insp.elSub == "props") {
+            sections.push({ title: "Layout", add: true, rows: Object.entries(info.style || {}).map(([k, v]) => ({ key: k, value: v, editable: true })) });
+            sections.push({ title: "Paint", add: true, rows: Object.entries(info.paint || {}).map(([k, v]) => ({ key: k, value: v, editable: true })) });
+        } else if (Insp.nodeSub == "props") {
             const pRows = Object.entries(info.props || {}).map(([k, v]) => ({ key: k, value: v, editable: true }));
             if (pRows.length) sections.push({ title: "Props", rows: pRows });
-            sections.push({
-                title: "Canvas",
-                rows: Object.entries(info.canvas || {}).map(([k, v]) => ({ key: k, value: v, editable: true }))
-            });
+            sections.push({ title: "Canvas", rows: Object.entries(info.canvas || {}).map(([k, v]) => ({ key: k, value: v, editable: true })) });
             const aRows = Object.entries(info.attrs || {}).map(([k, v]) => ({ key: k, value: v, editable: false }));
             if (aRows.length) sections.push({ title: "Attributes", rows: aRows });
         }
@@ -619,172 +529,200 @@
     }
 
     function updateNSSWidget() {
-        if (!W.elProps) return;
         const sheet = Insp.nssSheet || {};
         const sels = Object.keys(sheet);
         if (!sels.length) {
-            W.elProps.setSections([{ title: "NSS Stylesheet", rows: [{ key: "(empty)", value: "No NSS rules registered", editable: false }] }]);
+            W.elProps.setSections([{ title: "NSS Stylesheet", rows: [{ key: "(empty)", value: "No NSS rules", editable: false }] }]);
             return;
         }
-        const sections = sels.slice(0, 80).map((sel) => ({
+        W.elProps.setSections(sels.slice(0, 80).map((sel) => ({
             title: "." + sel,
             rows: Object.entries(sheet[sel] || {}).map(([k, v]) => ({ key: k, value: v, editable: false }))
-        }));
-        W.elProps.setSections(sections);
+        })));
     }
 
     function updateStorePropsWidget() {
-        if (!W.storeProps) return;
         const st = (Insp.store.stores || []).find((s) => s.id === Insp.selectedStore);
         if (!st) {
             W.storeProps.setSections([{ title: "Stores", rows: [{ key: "(none)", value: "No Pinia store registered", editable: false }] }]);
             return;
         }
-        const rows = Object.entries(st.state || {}).map(([k, v]) => ({
-            key: k,
-            value: typeof v == "object" && v !== null ? JSON.stringify(v) : v,
-            editable: true
-        }));
-        const sections = [{ title: "State (" + st.id + ") — click value to edit", rows }];
+        const sections = [{
+            title: "State (" + st.id + ") — click value to edit",
+            rows: Object.entries(st.state || {}).map(([k, v]) => ({ key: k, value: typeof v == "object" && v !== null ? JSON.stringify(v) : v, editable: true }))
+        }];
         if (st.actions && st.actions.length) {
-            sections.push({
-                title: "Actions",
-                rows: st.actions.map((a) => ({ key: a + "()", value: "action", editable: false, color: C.violet }))
-            });
+            sections.push({ title: "Actions", rows: st.actions.map((a) => ({ key: a + "()", value: "action", editable: false, color: C.violet })) });
         }
         W.storeProps.setSections(sections);
     }
 
     /* }}} */
-    /* {{{ Panel Renderers */
+    /* {{{ Renderers */
 
-    /* --- TOP BAR: Tool capsules (left) + Segmented Pill Tabs (center) + Status pill (right) --- */
-    function drawTop(p) {
-        if (!Insp.dirty.top) return;
-        Insp.dirty.top = false;
+    /* --- LEFT MINI VERTICAL ICON SIDEBAR (48px, crisp FontAwesome icons) --- */
+    function drawRail(p) {
+        if (!Insp.dirty.rail) return;
+        Insp.dirty.rail = false;
         const ctx = p.ctx, w = p.w, h = p.h;
         ctx.clearRect(0, 0, w, h);
         ctx.fillStyle = C.header;
         ctx.fillRect(0, 0, w, h);
-        ctx.fillStyle = C.dimLine;
+        ctx.fillStyle = C.line;
+        ctx.fillRect(w - 1, 0, 1, h);
+
+        p.hits = [];
+        let y = 10;
+
+        /* Group 1: Views */
+        for (const v of VIEWS) {
+            const active = Insp.view == v.key;
+            const hov = p.hoverId == "view:" + v.key;
+            const r = { x: 7, y, w: 34, h: 34, kind: "view", id: v.key, label: v.label };
+            if (active) {
+                ctx.fillStyle = C.activeBg;
+                ctx.fillRect(r.x, r.y, r.w, r.h, 7);
+            } else if (hov) {
+                ctx.fillStyle = C.hover;
+                ctx.fillRect(r.x, r.y, r.w, r.h, 7);
+            }
+            HUD.icon(ctx, v.icon, r.x + 17, r.y + 17, 15, active ? C.activeFg : C.text);
+            p.hits.push(r);
+            y += 40;
+        }
+
+        /* Separator */
+        y += 4;
+        ctx.fillStyle = C.line;
+        ctx.fillRect(10, y, w - 20, 1);
+        y += 10;
+
+        /* Group 2: Tools (Pick, Heat, Record, Pause, Reload, Find) */
+        const tools = [
+            { id: "pick",   icon: "fa-crosshairs", on: Insp.pick,      col: C.activeBg, label: "Select Element" },
+            { id: "heat",   icon: "fa-fire",       on: Insp.heat,      col: C.amber,    label: "Repaint Heat" },
+            { id: "record", icon: "fa-circle",     on: Insp.recording, col: C.red,      label: "Record Frames" },
+            { id: "pause",  icon: Insp.paused ? "fa-play" : "fa-pause", on: Insp.paused, col: C.amber, label: Insp.paused ? "Resume" : "Pause" },
+            { id: "reload", icon: "fa-refresh",    on: false,          col: C.text,     label: "Reload App" },
+            { id: "find",   icon: "fa-search",     on: false,          col: C.text,     label: "Find (Ctrl+P)" }
+        ];
+        for (const t of tools) {
+            const hov = p.hoverId == "tool:" + t.id;
+            const r = { x: 7, y, w: 34, h: 32, kind: "tool", id: t.id, label: t.label };
+            if (t.on) {
+                ctx.fillStyle = t.col == C.activeBg ? C.activeBg : hexA(t.col, 0.16);
+                ctx.fillRect(r.x, r.y, r.w, r.h, 7);
+                if (t.col != C.activeBg) {
+                    ctx.strokeStyle = hexA(t.col, 0.55);
+                    ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 7);
+                }
+            } else if (hov) {
+                ctx.fillStyle = C.hover;
+                ctx.fillRect(r.x, r.y, r.w, r.h, 7);
+            }
+            const icCol = t.on ? (t.col == C.activeBg ? C.activeFg : t.col) : C.dim;
+            HUD.icon(ctx, t.icon, r.x + 17, r.y + 16, 13, icCol);
+            p.hits.push(r);
+            y += 36;
+        }
+
+        /* Group 3 (Bottom): Right Sidebar Toggle + Light / Dark Toggle */
+        const bottomTools = [
+            { id: "sidebar", icon: "fa-columns", on: Insp.rightOpen, label: "Inspector Sidebar" },
+            { id: "theme",   icon: Insp.mode == "light" ? "fa-moon-o" : "fa-sun-o", on: false, label: Insp.mode == "light" ? "Dark Mode" : "Light Mode" }
+        ];
+        let by = h - 84;
+        ctx.fillStyle = C.line;
+        ctx.fillRect(10, by - 8, w - 20, 1);
+        for (const bt of bottomTools) {
+            const hov = p.hoverId == "tool:" + bt.id;
+            const r = { x: 7, y: by, w: 34, h: 34, kind: "tool", id: bt.id, label: bt.label };
+            if (bt.on || hov) {
+                ctx.fillStyle = bt.on ? C.hover : C.hover;
+                ctx.fillRect(r.x, r.y, r.w, r.h, 7);
+            }
+            HUD.icon(ctx, bt.icon, r.x + 17, r.y + 17, 14, bt.on ? C.hi : C.dim);
+            p.hits.push(r);
+            by += 38;
+        }
+    }
+
+    /* --- COMPACT CENTER VIEWPORT TOP BAR (View title + Sub-tabs + Quick Heat/Pick/Record + Status) --- */
+    function drawBar(p) {
+        if (!Insp.dirty.bar) return;
+        Insp.dirty.bar = false;
+        const ctx = p.ctx, w = p.w, h = p.h;
+        ctx.clearRect(0, 0, w, h);
+        ctx.fillStyle = C.panel;
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = C.line;
         ctx.fillRect(0, h - 1, w, 1);
 
         p.hits = [];
-        let x = 10;
-        const tools = [
-            { id: "pick",   icon: "pick",   on: Insp.pick,      col: C.cyan,  tip: "Select Element" },
-            { id: "reload", icon: "reload", on: false,          col: C.text,  tip: "Reload" },
-            { id: "record", icon: "record", on: Insp.recording, col: C.red,   tip: "Record Frames" },
-            { id: "pause",  icon: Insp.paused ? "play" : "pause", on: Insp.paused, col: C.amber, tip: "Pause" },
-            { id: "heat",   icon: "heat",   on: Insp.heat,      col: C.amber, tip: "Repaint Heat" },
-            { id: "find",   icon: "find",   on: false,          col: C.text,  tip: "Find (Ctrl+P)" }
-        ];
-        /* Tool capsule container */
-        const toolWrapW = tools.length * 28 + 6;
-        HUD.card(ctx, x - 3, 6, toolWrapW, 28, 14, C.pillTrack, C.line);
-        for (const t of tools) {
-            const r = { x, y: 8, w: 24, h: 24, kind: "tool", id: t.id };
-            if (t.on || p.hoverId == "tool:" + t.id) {
-                ctx.fillStyle = t.on ? hexA(t.col, 0.22) : C.hover;
-                ctx.fillRect(r.x, r.y, r.w, r.h, 12);
-                if (t.on) {
-                    ctx.strokeStyle = hexA(t.col, 0.75);
-                    ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 12);
+        const curV = VIEWS.find((v) => v.key == Insp.view) || VIEWS[0];
+        let x = 12;
+        text(ctx, curV.label, x, h / 2, 12, C.hi);
+        x += textWidth(ctx, curV.label, 12) + 14;
+
+        /* Sub-tabs on Performance */
+        if (Insp.view == "perf") {
+            ctx.fillStyle = C.line;
+            ctx.fillRect(x - 6, 8, 1, h - 16);
+            for (const s of PERF_SUBS) {
+                const tw = textWidth(ctx, s.label, 11) + 16;
+                const active = Insp.perfSub == s.key;
+                const r = { x, y: 5, w: tw, h: 24, kind: "perfsub", id: s.key };
+                if (active) {
+                    ctx.fillStyle = C.activeBg;
+                    ctx.fillRect(r.x, r.y, r.w, r.h, 5);
                 }
+                text(ctx, s.label, r.x + r.w / 2, r.y + 12.5, 11, active ? C.activeFg : C.dim, "center");
+                p.hits.push(r);
+                x += tw + 4;
             }
-            HUD.icon(ctx, t.icon, r.x + 12, r.y + 12, 12, t.on ? t.col : C.text);
-            p.hits.push(r);
-            x += 28;
+            x += 8;
         }
 
-        /* Segmented pill tab bar (like [ D | W | M ] in reference) */
-        x += 14;
-        const tabWidths = TABS.map((tb) => textWidth(ctx, tb.label, 11) + 22);
-        const totalTabW = tabWidths.reduce((a, b) => a + b, 0) + (TABS.length - 1) * 2 + 6;
-        HUD.card(ctx, x, 6, totalTabW, 28, 14, C.pillTrack, C.line);
-        let tx = x + 3;
-        for (let i = 0; i < TABS.length; i++) {
-            const tab = TABS[i];
-            const tw = tabWidths[i];
-            const active = Insp.tab == tab.key;
-            const hov = p.hoverId == "tab:" + tab.key;
-            const r = { x: tx, y: 9, w: tw, h: 22, kind: "tab", id: tab.key };
-            if (active) {
-                const g = ctx.createLinearGradient(r.x, r.y, r.x + r.w, r.y);
-                g.addColorStop(0, C.cyan);
-                g.addColorStop(1, C.cyanDeep);
-                ctx.fillStyle = g;
-                ctx.fillRect(r.x, r.y, r.w, r.h, 11);
-            } else if (hov) {
-                ctx.fillStyle = C.hover;
-                ctx.fillRect(r.x, r.y, r.w, r.h, 11);
+        /* Explicit quick action buttons (Pick, Heat, Record, Pause, Reload) */
+        if (w - x > 360) {
+            ctx.fillStyle = C.line;
+            ctx.fillRect(x, 8, 1, h - 16);
+            x += 10;
+            const quick = [
+                { id: "pick",   label: "Pick",   on: Insp.pick,      col: C.activeBg },
+                { id: "heat",   label: "Heat",   on: Insp.heat,      col: C.amber },
+                { id: "record", label: "Rec",    on: Insp.recording, col: C.red },
+                { id: "pause",  label: Insp.paused ? "Resume" : "Pause", on: Insp.paused, col: C.amber }
+            ];
+            for (const q of quick) {
+                const b = HUD.button(ctx, x, 6, q.label, q.on, q.col);
+                p.hits.push(Object.assign(b, { kind: "tool", id: q.id }));
+                x += b.w + 5;
             }
-            text(ctx, tab.label, r.x + r.w / 2, r.y + r.h / 2 + 0.5, 11, active ? "#04161e" : C.dim, "center");
-            p.hits.push(r);
-            tx += tw + 2;
         }
 
-        /* Right status capsule */
+        /* Right live status readout */
         const st = Insp.stats || computeStats();
         const liveCol = Insp.link == "LIVE" ? C.green : Insp.link == "LOST" || Insp.link == "ERROR" ? C.red : C.amber;
-        const pillW = textWidth(ctx, Insp.link, 10) + 26;
-        const pillX = w - pillW - 10;
-        HUD.card(ctx, pillX, 9, pillW, 22, 11, hexA(liveCol, 0.12), hexA(liveCol, 0.45));
-        ctx.fillStyle = liveCol;
-        ctx.beginPath();
-        ctx.arc(pillX + 11, 20, 3, 0, 6.2832);
-        ctx.fill();
-        text(ctx, Insp.link, pillX + 20, 20.5, 10, liveCol);
-
+        const lp = HUD.pill(ctx, w - (textWidth(ctx, Insp.link, 10) + 14) - 10, 8, Insp.link, liveCol, false);
         const appName = Insp.info && Insp.info.title ? Insp.info.title : "";
         const meta = (st.fps ? st.fps + " fps · " : "") + (st.renderMs ? st.renderMs.toFixed(2) + " ms" : "") + (appName ? " · " + appName : "");
-        if (meta && pillX > tx + 40) {
-            text(ctx, meta, pillX - 12, 20.5, 10, C.dim, "right");
+        if (meta && lp.x > x + 60) {
+            text(ctx, meta, lp.x - 10, h / 2, 10, C.dim, "right");
         }
     }
 
-    /* --- SUB-TAB BAR (segmented pills for Performance sub-views) --- */
-    function drawSubbar(p) {
-        if (!Insp.dirty.subbar) return;
-        Insp.dirty.subbar = false;
-        const ctx = p.ctx, w = p.w, h = p.h;
-        ctx.clearRect(0, 0, w, h);
-        ctx.fillStyle = C.bg;
-        ctx.fillRect(0, 0, w, h);
-
-        p.hits = [];
-        const items = Insp.tab == "perf" ? PERF_SUBS : [];
-        if (!items.length) return;
-        const widths = items.map((it) => textWidth(ctx, it.label, 10) + 20);
-        const totalW = widths.reduce((a, b) => a + b, 0) + (items.length - 1) * 2 + 6;
-        HUD.card(ctx, 10, 4, totalW, 24, 12, C.pillTrack, C.line);
-        let x = 13;
-        for (let i = 0; i < items.length; i++) {
-            const it = items[i];
-            const tw = widths[i];
-            const active = Insp.perfSub == it.key;
-            const r = { x, y: 6, w: tw, h: 20, id: it.key };
-            if (active) {
-                ctx.fillStyle = C.pillActive;
-                ctx.fillRect(r.x, r.y, r.w, r.h, 10);
-                ctx.strokeStyle = hexA(C.cyan, 0.55);
-                ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 10);
-            }
-            text(ctx, it.label, r.x + r.w / 2, r.y + r.h / 2 + 0.5, 10, active ? C.cyan : C.dim, "center");
-            p.hits.push(r);
-            x += tw + 2;
-        }
-    }
-
-    /* --- ELEMENTS TAB: LEFT TREE --- */
+    /* --- ENHANCED VIRTUALIZED TREEVIEW WITH VERTICAL INDENT GUIDES, COLLAPSE, #ID & .CLASSES --- */
     function flattenTree(node, depth, out, filter) {
         if (!node) return;
+        const hasKids = !!(node.children && node.children.length);
+        const collapsed = !filter && Insp.collapsed.has(node.id);
         const match = !filter
             || (node.tag && node.tag.toLowerCase().includes(filter))
             || (node.name && node.name.toLowerCase().includes(filter))
             || (node.cls && node.cls.toLowerCase().includes(filter));
-        if (match) out.push({ node, depth });
-        if (node.children) {
+        if (match) out.push({ node, depth, hasKids, collapsed });
+        if (hasKids && !collapsed) {
             for (const c of node.children) flattenTree(c, depth + 1, out, filter);
         }
     }
@@ -797,133 +735,173 @@
         const rows = [];
         flattenTree(Insp.tree, 0, rows, Insp.treeFilter || "");
         p.rows = rows;
-        p.scroll = clamp(p.scroll || 0, 0, Math.max(0, rows.length * 20 - (h - 60)));
 
-        const topY = 66;
-        const visibleRows = Math.floor((h - topY - 6) / 20);
-        const startIdx = Math.floor(p.scroll / 20);
+        const topY = 64;
+        const rowH = 21;
+        const viewH = Math.max(20, h - topY - 4);
+        p.scroll = clamp(p.scroll || 0, 0, Math.max(0, rows.length * rowH - viewH));
+
+        const startIdx = Math.floor(p.scroll / rowH);
+        const endIdx = Math.min(rows.length, startIdx + Math.ceil(viewH / rowH) + 1);
         p.hitRows = [];
 
-        for (let i = startIdx; i < Math.min(rows.length, startIdx + visibleRows + 1); i++) {
-            const { node, depth } = rows[i];
-            const y = topY + (i * 20 - p.scroll);
-            if (y < topY - 4 || y > h - 18) continue;
+        const indentStep = 14;
+
+        for (let i = startIdx; i < endIdx; i++) {
+            const { node, depth, hasKids, collapsed } = rows[i];
+            const y = topY + (i * rowH - p.scroll);
+            if (y < topY - 2 || y > h - 18) continue;
+
             const sel = node.id === Insp.selected;
             const hov = node.id === Insp.hovered;
             if (sel) {
-                ctx.fillStyle = hexA(C.cyan, 0.22);
-                ctx.fillRect(2, y, w - 4, 19, 2);
+                ctx.fillStyle = C.activeBg;
+                ctx.fillRect(4, y, w - 8, rowH - 1, 4);
             } else if (hov) {
                 ctx.fillStyle = C.hover;
-                ctx.fillRect(2, y, w - 4, 19, 2);
+                ctx.fillRect(4, y, w - 8, rowH - 1, 4);
             }
-            let x = 8 + Math.min(depth, 14) * 12;
-            const tagCol = node.hidden ? C.dim : C.cyan;
-            const tagStr = "<" + node.tag + ">";
-            text(ctx, tagStr, x, y + 10, 11, tagCol);
+
+            /* Crisp vertical indentation guide rails for every ancestor level */
+            const visDepth = Math.min(depth, 18);
+            ctx.fillStyle = sel ? hexA(C.activeFg, 0.22) : C.guide;
+            for (let d = 0; d < visDepth; d++) {
+                ctx.fillRect(12 + d * indentStep, y, 1, rowH);
+            }
+
+            let x = 10 + visDepth * indentStep;
+
+            /* Collapse / expand chevron */
+            if (hasKids) {
+                const chev = collapsed ? "▸" : "▾";
+                text(ctx, chev, x + 3, y + rowH / 2, 10, sel ? C.activeFg : C.dim, "center");
+            }
+            const toggleX = x - 3;
+            x += 12;
+
+            /* <tag> */
+            const tagStr = node.tag;
+            const tagCol = sel ? C.activeFg : (node.hidden ? C.dim : C.hi);
+            text(ctx, tagStr, x, y + rowH / 2, 11, tagCol);
             x += textWidth(ctx, tagStr, 11) + 4;
+
+            /* #id (bold ochre/amber) */
             if (node.name) {
                 const idStr = "#" + node.name;
-                text(ctx, idStr, x, y + 10, 11, C.amber);
+                text(ctx, idStr, x, y + rowH / 2, 11, sel ? C.activeFg : C.amber);
                 x += textWidth(ctx, idStr, 11) + 4;
             }
+
+            /* .classes (clean compact tokens) */
             if (node.cls) {
-                const clsStr = "." + node.cls.split(/\s+/).slice(0, 3).join(".");
-                const maxW = w - x - 64;
-                if (maxW > 20) text(ctx, clsStr.slice(0, Math.floor(maxW / 6.5)), x, y + 10, 10, C.violet);
+                const toks = node.cls.trim().split(/\s+/).filter(Boolean);
+                if (toks.length) {
+                    const clsStr = "." + toks.join(".");
+                    const avail = w - x - 56;
+                    if (avail > 20) {
+                        const maxChars = Math.max(3, Math.floor(avail / 6.3));
+                        const clipped = clsStr.length > maxChars ? clsStr.slice(0, maxChars - 1) + "…" : clsStr;
+                        text(ctx, clipped, x, y + rowH / 2, 10, sel ? hexA(C.activeFg, 0.78) : C.violet);
+                    }
+                }
             }
-            text(ctx, node.w + "×" + node.h, w - 8, y + 10, 10, C.dim, "right");
-            p.hitRows.push({ y, h: 20, id: node.id });
+
+            /* Dimensions on right */
+            text(ctx, node.w + "×" + node.h, w - 8, y + rowH / 2, 9, sel ? hexA(C.activeFg, 0.7) : C.dim, "right");
+
+            p.hitRows.push({ y, h: rowH, id: node.id, hasKids, toggleX: toggleX, toggleW: 16 });
         }
-        text(ctx, rows.length + " nodes", w - 10, 13, 10, C.dim, "right");
+
+        /* Subtle vertical scrollbar indicator on right edge of tree */
+        const totalH = rows.length * rowH;
+        if (totalH > viewH) {
+            const thumbH = Math.max(24, (viewH / totalH) * viewH);
+            const thumbY = topY + (p.scroll / (totalH - viewH)) * (viewH - thumbH);
+            ctx.fillStyle = C.guide;
+            ctx.fillRect(w - 4, thumbY, 3, thumbH, 1.5);
+        }
+
+        text(ctx, rows.length + " nodes", w - 10, 14, 10, C.dim, "right");
     }
 
-    /* --- ELEMENTS TAB: RIGHT HEADER (Segmented Sub-tabs + Rounded Tailwind/NSS Pills + Badge) --- */
-    function drawElRight(p) {
-        if (!Insp.dirty.elRight) return;
-        Insp.dirty.elRight = false;
+    /* --- RIGHT SIDEBAR BOTTOM: SELECTED NODE INSPECTOR --- */
+    function drawNode(p) {
+        if (!Insp.dirty.node) return;
+        Insp.dirty.node = false;
         HUD.frame(p, C.cyan, 0);
         const ctx = p.ctx, w = p.w;
         p.hits = [];
 
-        /* Segmented sub-tab pill track */
-        const sws = EL_SUBS.map((s) => textWidth(ctx, s.label, 10) + 18);
-        const sTot = sws.reduce((a, b) => a + b, 0) + (EL_SUBS.length - 1) * 2 + 6;
-        HUD.card(ctx, 10, 34, sTot, 24, 12, C.pillTrack, C.line);
-        let x = 13;
-        for (let i = 0; i < EL_SUBS.length; i++) {
-            const s = EL_SUBS[i];
-            const tw = sws[i];
-            const active = Insp.elSub == s.key;
-            const r = { x, y: 36, w: tw, h: 20, kind: "elsub", id: s.key };
+        /* Sub-tabs: Styles | Props | NSS */
+        let x = 8;
+        for (const s of NODE_SUBS) {
+            const tw = textWidth(ctx, s.label, 11) + 14;
+            const active = Insp.nodeSub == s.key;
+            const r = { x, y: 32, w: tw, h: 22, kind: "nodesub", id: s.key };
             if (active) {
-                ctx.fillStyle = C.pillActive;
-                ctx.fillRect(r.x, r.y, r.w, r.h, 10);
-                ctx.strokeStyle = hexA(C.cyan, 0.55);
-                ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 10);
+                ctx.fillStyle = C.activeBg;
+                ctx.fillRect(r.x, r.y, r.w, r.h, 4);
             }
-            text(ctx, s.label, r.x + r.w / 2, r.y + 10.5, 10, active ? C.cyan : C.dim, "center");
+            text(ctx, s.label, r.x + r.w / 2, r.y + 11.5, 11, active ? C.activeFg : C.dim, "center");
             p.hits.push(r);
-            x += tw + 2;
+            x += tw + 4;
         }
 
-        /* Native Paint pill & Tailwind L1 Cache stat */
         const info = Insp.nodeInfo;
         if (info) {
             const badge = info.nativePaint ? "NATIVE SKIA" : "JS PAINT";
             const bCol = info.nativePaint ? C.green : C.amber;
-            const bw = textWidth(ctx, badge, 10) + 14;
-            HUD.pill(ctx, w - bw - 10, 37, badge, bCol, false);
+            HUD.pill(ctx, w - (textWidth(ctx, badge, 10) + 12) - 8, 34, badge, bCol, false);
         }
         if (Insp.twStats) {
             const tw = Insp.twStats;
             const hits = tw.l1Hits || 0, misses = tw.l1Misses || 0, entries = tw.l1Entries || 0;
             const rate = (hits + misses) > 0 ? Math.round(hits * 100 / (hits + misses)) : 100;
-            text(ctx, "TW L1: " + entries + " · " + rate + "% hit", w - 12, 15, 10, C.dim, "right");
+            text(ctx, "TW L1: " + entries + " (" + rate + "%)", w - 10, 14, 10, C.dim, "right");
         }
 
-        if (Insp.elSub == "styles") {
-            let px = 10, py = 66;
+        /* Live Tailwind / NSS Class Chips */
+        if (Insp.nodeSub == "styles") {
+            let px = 8, py = 60;
             const classes = (info && info.classes) ? info.classes : [];
             if (!classes.length) {
-                text(ctx, "No classes — add Tailwind or NSS classes below", 12, 78, 10, C.dim);
+                text(ctx, "No classes on element", 10, 70, 10, C.dim);
             } else {
                 for (let i = 0; i < classes.length; i++) {
                     const c = classes[i];
-                    const col = c.kind == "nss" ? C.violet : C.cyan;
-                    const label = c.name + "  ×";
-                    const pw = textWidth(ctx, label, 10) + 14;
-                    if (px + pw > w - 10) { px = 10; py += 22; }
-                    if (py > 106) break;
-                    ctx.fillStyle = hexA(col, 0.14);
-                    ctx.fillRect(px, py, pw, 19, 9.5);
-                    ctx.strokeStyle = hexA(col, 0.48);
-                    ctx.strokeRect(px + 0.5, py + 0.5, pw - 1, 18, 9.5);
-                    text(ctx, c.name, px + 8, py + 10, 10, C.hi);
-                    text(ctx, "×", px + pw - 9, py + 10, 10, col, "center");
-                    p.hits.push({ x: px, y: py, w: pw, h: 19, kind: "rmclass", index: i, name: c.name });
-                    px += pw + 5;
+                    const col = c.kind == "nss" ? C.violet : C.text;
+                    const label = c.name + " ×";
+                    const pw = textWidth(ctx, label, 10) + 12;
+                    if (px + pw > w - 8) { px = 8; py += 21; }
+                    if (py > 98) break;
+                    ctx.fillStyle = C.header;
+                    ctx.fillRect(px, py, pw, 18, 4);
+                    ctx.strokeStyle = C.line;
+                    ctx.strokeRect(px + 0.5, py + 0.5, pw - 1, 17, 4);
+                    text(ctx, c.name, px + 6, py + 9.5, 10, col);
+                    text(ctx, "×", px + pw - 8, py + 9.5, 10, C.dim, "center");
+                    p.hits.push({ x: px, y: py, w: pw, h: 18, kind: "rmclass", index: i, name: c.name });
+                    px += pw + 4;
                 }
             }
         }
     }
 
-    /* --- PERFORMANCE TAB: 4 ELEVATED GAUGE CARDS + PIPELINE CARD + ROUNDED FRAME STREAM --- */
+    /* --- PERFORMANCE -> TELEMETRY (4 Gauges + 8-stage renderMs + Live Frame Stream) --- */
     function drawTelemetry(p, now) {
         HUD.frame(p, C.cyan, now);
         const ctx = p.ctx, w = p.w, h = p.h;
         const st = Insp.stats || computeStats();
         p.frameHits = [];
 
-        /* Row 1: 4 Elevated Obsidian Metric Cards holding the Ring Gauges */
         const padX = 16, gap = 12;
         const cardW = Math.floor((w - padX * 2 - gap * 3) / 4);
-        const cardY = 40, cardH = 148;
-        const rr = Math.min(40, Math.max(28, Math.floor(cardW * 0.18)));
+        const cardY = 14, cardH = 146;
+        const rr = Math.min(38, Math.max(26, Math.floor(cardW * 0.18)));
 
         const fpsCol = st.fps >= 55 ? C.green : st.fps >= 30 ? C.amber : C.red;
-        const rCol = st.renderMs <= 4 ? C.cyan : st.renderMs <= 12 ? C.amber : C.red;
-        const memCol = st.rssMB < 400 ? C.cyan : st.rssMB < 900 ? C.amber : C.red;
+        const rCol = st.renderMs <= 4 ? C.green : st.renderMs <= 12 ? C.amber : C.red;
+        const memCol = st.rssMB < 400 ? C.hi : st.rssMB < 900 ? C.amber : C.red;
         const tw = Insp.twStats;
         const twHits = tw ? (tw.l1Hits || 0) : 0, twMiss = tw ? (tw.l1Misses || 0) : 0;
         const twRate = (twHits + twMiss) > 0 ? Math.round(twHits * 100 / (twHits + twMiss)) : 100;
@@ -937,72 +915,65 @@
         ];
         for (let i = 0; i < 4; i++) {
             const cx0 = padX + i * (cardW + gap);
-            HUD.card(ctx, cx0, cardY, cardW, cardH, 10, C.card, C.line);
+            HUD.card(ctx, cx0, cardY, cardW, cardH, 6, C.card, C.line);
             const g = cards[i];
-            HUD.ring(ctx, cx0 + cardW / 2, cardY + 64, rr, g.frac, g.val, g.label, g.col, g.sub);
+            HUD.ring(ctx, cx0 + cardW / 2, cardY + 62, rr, g.frac, g.val, g.label, g.col, g.sub);
         }
 
-        /* Row 2: Elevated Active Render Pipeline Card */
-        const pipeY = cardY + cardH + 12, pipeH = 74;
+        const pipeY = cardY + cardH + 12, pipeH = 72;
         const pipeW = w - padX * 2;
-        HUD.card(ctx, padX, pipeY, pipeW, pipeH, 10, C.card, C.line);
-        text(ctx, "ACTIVE RENDER PIPELINE (EXCL. VSYNC)", padX + 14, pipeY + 15, 10, C.dim);
-        const fs = st.st;
-        const last = st.last;
+        HUD.card(ctx, padX, pipeY, pipeW, pipeH, 6, C.card, C.line);
+        text(ctx, "ACTIVE RENDER PIPELINE (EXCL. VSYNC)", padX + 12, pipeY + 15, 10, C.dim);
+        const fs = st.st, last = st.last;
         const vals = [
-            { label: "JS",       v: fs ? (fs.jsMs || 0)          : (last ? last.js || 0 : 0),       col: "#f5a623" },
-            { label: "Layout",   v: fs ? (fs.layoutMs || 0)      : (last ? last.layout || 0 : 0),   col: "#9b87f5" },
-            { label: "Layerize", v: fs ? (fs.layerizeMs || 0)    : (last ? last.layerize || 0 : 0), col: "#ec70b8" },
-            { label: "Compose",  v: fs ? (fs.compositionMs || 0) : (last ? last.comp || 0 : 0),     col: "#32e096" },
-            { label: "Draw",     v: fs ? (fs.drawMs || 0)        : (last ? last.draw || 0 : 0),     col: "#29d4f0" },
-            { label: "Flush",    v: fs ? (fs.flushMs || 0)       : (last ? last.flush || 0 : 0),    col: "#1498b8" },
-            { label: "Events",   v: fs ? (fs.eventsMs || 0)      : (last ? last.events || 0 : 0),   col: "#5eead4" },
-            { label: "GPU Wait", v: fs ? (fs.gpuWaitMs || 0)     : (last ? last.wait || 0 : 0),     col: "#f25c66" }
+            { label: "JS",       v: fs ? (fs.jsMs || 0)          : (last ? last.js || 0 : 0),       col: "#d97706" },
+            { label: "Layout",   v: fs ? (fs.layoutMs || 0)      : (last ? last.layout || 0 : 0),   col: "#7c3aed" },
+            { label: "Layerize", v: fs ? (fs.layerizeMs || 0)    : (last ? last.layerize || 0 : 0), col: "#db2777" },
+            { label: "Compose",  v: fs ? (fs.compositionMs || 0) : (last ? last.comp || 0 : 0),     col: "#16a34a" },
+            { label: "Draw",     v: fs ? (fs.drawMs || 0)        : (last ? last.draw || 0 : 0),     col: "#3f3f46" },
+            { label: "Flush",    v: fs ? (fs.flushMs || 0)       : (last ? last.flush || 0 : 0),    col: "#71717a" },
+            { label: "Events",   v: fs ? (fs.eventsMs || 0)      : (last ? last.events || 0 : 0),   col: "#0d9488" },
+            { label: "GPU Wait", v: fs ? (fs.gpuWaitMs || 0)     : (last ? last.wait || 0 : 0),     col: "#dc2626" }
         ];
         const total = Math.max(0.01, vals.reduce((a, b) => a + b.v, 0));
-        const bx0 = padX + 14, bw0 = pipeW - 28, by0 = pipeY + 26;
-        ctx.fillStyle = C.surface;
-        ctx.fillRect(bx0, by0, bw0, 14, 7);
+        const bx0 = padX + 12, bw0 = pipeW - 24, by0 = pipeY + 26;
+        ctx.fillStyle = C.header;
+        ctx.fillRect(bx0, by0, bw0, 14, 4);
         let bx = bx0;
         for (const item of vals) {
             const segW = (item.v / total) * bw0;
-            if (segW >= 1.5) {
-                ctx.fillStyle = item.col;
-                ctx.fillRect(bx, by0, segW, 14, 3);
-                bx += segW;
-            }
+            if (segW >= 1.5) { ctx.fillStyle = item.col; ctx.fillRect(bx, by0, segW, 14, 2); bx += segW; }
         }
         let lx = bx0;
-        const ly = pipeY + 56;
+        const ly = pipeY + 54;
         for (const item of vals) {
             ctx.fillStyle = item.col;
-            ctx.beginPath();
-            ctx.arc(lx + 4, ly, 3.5, 0, 6.2832);
-            ctx.fill();
+            ctx.fillRect(lx, ly - 3.5, 7, 7, 2);
             const lbl = item.label + " " + item.v.toFixed(2) + "ms";
-            text(ctx, lbl, lx + 12, ly, 10, C.text);
-            lx += textWidth(ctx, lbl, 10) + 22;
-            if (lx > w - 120) break;
+            text(ctx, lbl, lx + 11, ly, 10, C.text);
+            lx += textWidth(ctx, lbl, 10) + 18;
+            if (lx > w - 100) break;
         }
 
-        /* Row 3: Elevated Live Frame Stream Card */
         const scY = pipeY + pipeH + 12;
         const scH = Math.max(120, h - scY - 14);
-        HUD.card(ctx, padX, scY, pipeW, scH, 10, C.card, C.line);
-        text(ctx, "LIVE FRAME STREAM", padX + 14, scY + 16, 10, C.cyan);
-        text(ctx, "click any bar to open in X-Ray", padX + pipeW - 14, scY + 16, 10, C.dim, "right");
+        HUD.card(ctx, padX, scY, pipeW, scH, 6, C.card, C.line);
+        text(ctx, "LIVE FRAME STREAM", padX + 12, scY + 16, 10, C.hi);
+        text(ctx, "click any bar to open in X-Ray", padX + pipeW - 12, scY + 16, 10, C.dim, "right");
 
-        const streamX = padX + 14, streamY = scY + 30, streamW = pipeW - 28, streamH = scH - 42;
+        const streamX = padX + 12, streamY = scY + 28, streamW = pipeW - 24, streamH = scH - 40;
         ctx.fillStyle = C.surface;
-        ctx.fillRect(streamX, streamY, streamW, streamH, 6);
+        ctx.fillRect(streamX, streamY, streamW, streamH, 4);
+        ctx.strokeStyle = C.line;
+        ctx.strokeRect(streamX + 0.5, streamY + 0.5, streamW - 1, streamH - 1, 4);
 
         const maxMs = 24;
         const y60 = streamY + streamH - (16.67 / maxMs) * streamH;
         const y165 = streamY + streamH - (6.06 / maxMs) * streamH;
-        ctx.fillStyle = hexA(C.red, 0.30);
+        ctx.fillStyle = hexA(C.red, 0.35);
         ctx.fillRect(streamX + 2, y60, streamW - 4, 1);
         text(ctx, "16.7ms (60Hz)", streamX + streamW - 8, y60 - 7, 9, C.red, "right");
-        ctx.fillStyle = hexA(C.green, 0.30);
+        ctx.fillStyle = hexA(C.green, 0.35);
         ctx.fillRect(streamX + 2, y165, streamW - 4, 1);
         text(ctx, "6.1ms (165Hz)", streamX + streamW - 8, y165 - 7, 9, C.green, "right");
 
@@ -1021,210 +992,156 @@
                 const sh = clamp((v / maxMs) * streamH, 0.8, streamH - 2);
                 fy -= sh;
                 ctx.fillStyle = step.color;
-                ctx.fillRect(fx, fy, barStep - 1.5, sh, 1.5);
+                ctx.fillRect(fx, fy, barStep - 1.5, sh, 1);
             }
             p.frameHits.push({ x: fx, y: streamY, w: barStep, h: streamH, frame: f, prev: start + i > 0 ? frames[start + i - 1] : null });
         }
     }
 
-    /* --- STORES TAB: Pinia Store List + Live State Editor + Action Timeline with Time-Travel --- */
+    /* --- STORES (PINIA) --- */
     function drawStores(p) {
         if (!Insp.dirty.stores) return;
         Insp.dirty.stores = false;
-        HUD.frame(p, C.green, 0);
+        HUD.frame(p, C.cyan, 0);
         const ctx = p.ctx, w = p.w, h = p.h;
         p.hits = [];
-
-        const leftW = 210;
-        const rightW = Math.min(380, Math.max(260, Math.round(w * 0.34)));
-        const midX = leftW;
+        const leftW = 190;
+        const rightW = Math.min(340, Math.max(220, Math.round(w * 0.34)));
         const rightX = w - rightW;
-
-        /* Dividers */
         ctx.fillStyle = C.line;
-        ctx.fillRect(midX, 26, 1, h - 26);
-        ctx.fillRect(rightX, 26, 1, h - 26);
+        ctx.fillRect(leftW, 1, 1, h - 2);
+        ctx.fillRect(rightX, 1, 1, h - 2);
 
-        /* Left column: Store list */
-        text(ctx, "REGISTERED STORES", 10, 40, 10, C.dim);
+        text(ctx, "STORES", 10, 16, 10, C.dim);
         const list = Insp.store.stores || [];
-        if (!list.length) {
-            text(ctx, "No stores detected", 10, 66, 11, C.dim);
-        }
-        let y = 54;
+        if (!list.length) text(ctx, "No stores registered", 10, 40, 11, C.dim);
+        let y = 30;
         for (const st of list) {
             const sel = st.id === Insp.selectedStore;
-            const r = { x: 6, y, w: leftW - 12, h: 28, kind: "store", id: st.id };
-            ctx.fillStyle = sel ? hexA(C.cyan, 0.22) : C.surface;
-            ctx.fillRect(r.x, r.y, r.w, r.h, 3);
-            if (sel) {
-                ctx.fillStyle = C.cyan;
-                ctx.fillRect(r.x, r.y, 2, r.h);
-            }
-            text(ctx, st.id, r.x + 10, r.y + 10, 11, sel ? C.hi : C.text);
-            text(ctx, Object.keys(st.state || {}).length + " keys · " + (st.actions ? st.actions.length : 0) + " actions", r.x + 10, r.y + 21, 9, C.dim);
+            const r = { x: 6, y, w: leftW - 12, h: 30, kind: "store", id: st.id };
+            ctx.fillStyle = sel ? C.activeBg : C.surface;
+            ctx.fillRect(r.x, r.y, r.w, r.h, 5);
+            text(ctx, st.id, r.x + 8, r.y + 11, 11, sel ? C.activeFg : C.hi);
+            text(ctx, Object.keys(st.state || {}).length + " keys", r.x + 8, r.y + 22, 9, sel ? hexA(C.activeFg, 0.7) : C.dim);
             p.hits.push(r);
-            y += 32;
+            y += 34;
         }
         if (Insp.selectedStore) {
             const rb = HUD.button(ctx, 10, h - 32, "$reset store", false, C.amber);
             p.hits.push(Object.assign(rb, { kind: "resetStore", id: Insp.selectedStore }));
         }
 
-        /* Right column: Mutation & Action Timeline with Time-Travel */
-        text(ctx, "TIME-TRAVEL TIMELINE", rightX + 10, 40, 10, C.dim);
+        text(ctx, "TIME-TRAVEL TIMELINE", rightX + 10, 16, 10, C.dim);
         const hist = (Insp.store.history || []).slice().reverse();
-        let hy = 54;
-        for (const ev of hist.slice(0, Math.floor((h - 62) / 36))) {
+        let hy = 30;
+        for (const ev of hist.slice(0, Math.floor((h - 38) / 36))) {
             const r = { x: rightX + 8, y: hy, w: rightW - 16, h: 32, kind: "travel", index: ev.index };
-            ctx.fillStyle = C.surface;
-            ctx.fillRect(r.x, r.y, r.w, r.h, 3);
-            ctx.strokeStyle = C.dimLine;
-            ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 3);
-            const col = ev.kind == "action" ? C.violet : ev.kind == "initial" ? C.green : C.cyan;
-            text(ctx, "#" + ev.index + "  " + (ev.storeId || "init") + "  " + (ev.name || ev.kind), r.x + 8, r.y + 11, 10, col);
-            if (ev.summary) text(ctx, ev.summary.slice(0, 44), r.x + 8, r.y + 23, 9, C.dim);
-            text(ctx, "RESTORE", r.x + r.w - 8, r.y + 11, 9, C.cyan, "right");
+            HUD.card(ctx, r.x, r.y, r.w, r.h, 5, C.surface, C.line);
+            const col = ev.kind == "action" ? C.violet : ev.kind == "initial" ? C.green : C.hi;
+            text(ctx, "#" + ev.index + " " + (ev.storeId || "init") + " " + (ev.name || ev.kind), r.x + 8, r.y + 11, 10, col);
+            if (ev.summary) text(ctx, ev.summary.slice(0, 38), r.x + 8, r.y + 23, 9, C.dim);
+            text(ctx, "Restore", r.x + r.w - 8, r.y + 11, 9, C.dim, "right");
             p.hits.push(r);
             hy += 36;
         }
     }
 
-    /* --- ROUTER TAB: Connected Route Stepper + Active Route Card + Clickable Routes --- */
+    /* --- ROUTER --- */
     function drawRouter(p) {
         if (!Insp.dirty.router) return;
         Insp.dirty.router = false;
         HUD.frame(p, C.cyan, 0);
         const ctx = p.ctx, w = p.w;
         p.hits = [];
-
         const r = Insp.router || { active: false };
         if (!r.active) {
-            text(ctx, "No active Router instance detected in target application (require('Router').createRouter).", 16, 56, 11, C.dim);
+            text(ctx, "No active Router detected in target application.", 16, 36, 11, C.dim);
             return;
         }
-
-        const bBack = HUD.button(ctx, 16, 38, "← Back", r.canGoBack, C.cyan);
-        const bFwd = HUD.button(ctx, bBack.x + bBack.w + 8, 38, "Forward →", r.canGoForward, C.cyan);
+        const bBack = HUD.button(ctx, 14, 14, "← Back", r.canGoBack, C.activeBg);
+        const bFwd = HUD.button(ctx, bBack.x + bBack.w + 6, 14, "Forward →", r.canGoForward, C.activeBg);
         p.hits.push(Object.assign(bBack, { kind: "nav", action: "back" }));
         p.hits.push(Object.assign(bFwd, { kind: "nav", action: "forward" }));
 
-        /* Active route elevated card with connected route stepper (like reference ACTIVE ROUTE!) */
-        const cy = 74;
-        HUD.card(ctx, 16, cy, w - 32, 118, 10, C.card, C.line);
-        ctx.fillStyle = C.cyan;
-        ctx.beginPath();
-        ctx.arc(30, cy + 18, 3, 0, 6.2832);
-        ctx.fill();
-        text(ctx, "ACTIVE ROUTE", 40, cy + 18, 10, C.cyan);
-        if (r.name) HUD.pill(ctx, w - 30 - (textWidth(ctx, r.name, 10) + 14), cy + 9, r.name, C.cyan, false);
-
-        /* Connected circular stepper of routes (1 — 2 — 3 — ...) */
+        const cy = 50;
+        HUD.card(ctx, 14, cy, w - 28, 106, 6, C.card, C.line);
+        text(ctx, "ACTIVE ROUTE", 26, cy + 16, 10, C.dim);
         const routes = r.routes || [];
         if (routes.length) {
             const stepCount = Math.min(routes.length, 8);
-            const sx0 = 38, sx1 = Math.min(w - 50, sx0 + (stepCount - 1) * 76);
-            const sy = cy + 44;
+            const sx0 = 34, sx1 = Math.min(w - 40, sx0 + (stepCount - 1) * 70);
+            const sy = cy + 40;
             const sGap = stepCount > 1 ? (sx1 - sx0) / (stepCount - 1) : 0;
             ctx.strokeStyle = C.line;
             ctx.lineWidth = 1.5;
-            ctx.beginPath();
-            ctx.moveTo(sx0, sy);
-            ctx.lineTo(sx1, sy);
-            ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(sx0, sy); ctx.lineTo(sx1, sy); ctx.stroke();
             for (let i = 0; i < stepCount; i++) {
                 const rt = routes[i];
                 const nx = sx0 + i * sGap;
                 const isCur = rt.path === r.path || rt.name === r.name;
-                ctx.fillStyle = isCur ? C.cyan : C.surface;
-                ctx.beginPath();
-                ctx.arc(nx, sy, 10, 0, 6.2832);
-                ctx.fill();
-                ctx.strokeStyle = isCur ? C.cyan : C.line;
-                ctx.stroke();
-                text(ctx, String(i + 1), nx, sy + 0.5, 10, isCur ? "#04161e" : C.dim, "center");
-                if (!rt.path.includes(":") && rt.path !== "*") {
-                    p.hits.push({ x: nx - 12, y: sy - 12, w: 24, h: 24, kind: "push", path: rt.path });
-                }
+                ctx.fillStyle = isCur ? C.activeBg : C.surface;
+                ctx.beginPath(); ctx.arc(nx, sy, 9, 0, 6.2832); ctx.fill();
+                ctx.strokeStyle = isCur ? C.activeBg : C.guide; ctx.stroke();
+                text(ctx, String(i + 1), nx, sy + 0.5, 10, isCur ? C.activeFg : C.dim, "center");
+                if (!rt.path.includes(":") && rt.path !== "*") p.hits.push({ x: nx - 11, y: sy - 11, w: 22, h: 22, kind: "push", path: rt.path });
             }
         }
+        text(ctx, r.fullPath || r.path || "/", 26, cy + 70, 15, C.hi);
+        text(ctx, "name: " + (r.name || "—") + "  params: " + JSON.stringify(r.params || {}) + "  query: " + JSON.stringify(r.query || {}), 26, cy + 90, 10, C.dim);
 
-        text(ctx, r.fullPath || r.path || "/", 28, cy + 78, 16, C.hi);
-        text(ctx, "params: " + JSON.stringify(r.params || {}) + "   query: " + JSON.stringify(r.query || {}), 28, cy + 100, 10, C.dim);
-
-        /* Registered routes card (left) + History card (right) */
-        const lowerY = cy + 132;
-        const leftW = Math.round((w - 44) * 0.54);
-        const rightX = 16 + leftW + 12;
-        const rightW = w - rightX - 16;
-        const lowerH = Math.max(180, p.h - lowerY - 16);
-
-        HUD.card(ctx, 16, lowerY, leftW, lowerH, 10, C.card, C.line);
-        text(ctx, "REGISTERED ROUTES", 28, lowerY + 18, 10, C.dim);
-        let ry = lowerY + 36;
+        const lowerY = cy + 118;
+        const leftW = Math.round((w - 40) * 0.56);
+        const rightX = 14 + leftW + 12;
+        const rightW = w - rightX - 14;
+        const lowerH = Math.max(160, p.h - lowerY - 14);
+        HUD.card(ctx, 14, lowerY, leftW, lowerH, 6, C.card, C.line);
+        text(ctx, "REGISTERED ROUTES", 26, lowerY + 16, 10, C.dim);
+        let ry = lowerY + 32;
         for (let i = 0; i < routes.length; i++) {
             const rt = routes[i];
-            const box = { x: 26, y: ry, w: leftW - 20, h: 28, kind: "push", path: rt.path };
+            const box = { x: 22, y: ry, w: leftW - 16, h: 26, kind: "push", path: rt.path };
             const active = rt.path === r.path || rt.name === r.name;
-            ctx.fillStyle = active ? hexA(C.cyan, 0.14) : C.surface;
-            ctx.fillRect(box.x, box.y, box.w, box.h, 7);
-            if (active) {
-                ctx.strokeStyle = hexA(C.cyan, 0.45);
-                ctx.strokeRect(box.x + 0.5, box.y + 0.5, box.w - 1, box.h - 1, 7);
-            }
-            text(ctx, String(i + 1), box.x + 12, box.y + 14, 10, C.dim);
-            text(ctx, rt.path, box.x + 30, box.y + 14, 11, active ? C.hi : C.cyan);
-            if (active) HUD.pill(ctx, box.x + box.w - 64, box.y + 5, "Current", C.cyan, false);
-            else if (rt.name) text(ctx, rt.name, box.x + box.w - 10, box.y + 14, 10, C.dim, "right");
+            ctx.fillStyle = active ? C.activeBg : C.surface;
+            ctx.fillRect(box.x, box.y, box.w, box.h, 5);
+            text(ctx, (i + 1) + ". " + rt.path, box.x + 10, box.y + 13, 11, active ? C.activeFg : C.hi);
+            if (rt.name) text(ctx, rt.name, box.x + box.w - 10, box.y + 13, 10, active ? hexA(C.activeFg, 0.75) : C.dim, "right");
             if (!rt.path.includes(":") && rt.path !== "*") p.hits.push(box);
-            ry += 32;
+            ry += 30;
         }
-
-        HUD.card(ctx, rightX, lowerY, rightW, lowerH, 10, C.card, C.line);
-        text(ctx, "HISTORY STACK", rightX + 14, lowerY + 18, 10, C.dim);
-        let hy = lowerY + 38;
+        HUD.card(ctx, rightX, lowerY, rightW, lowerH, 6, C.card, C.line);
+        text(ctx, "HISTORY", rightX + 12, lowerY + 16, 10, C.dim);
+        let hy = lowerY + 34;
         for (const hItem of (r.history || []).slice().reverse().slice(0, 14)) {
-            ctx.fillStyle = C.cyan;
-            ctx.beginPath();
-            ctx.arc(rightX + 18, hy + 8, 2.5, 0, 6.2832);
-            ctx.fill();
-            text(ctx, hItem, rightX + 28, hy + 8, 11, C.text);
-            hy += 22;
+            text(ctx, "• " + hItem, rightX + 12, hy + 8, 11, C.text);
+            hy += 20;
         }
     }
 
-    /* --- CONSOLE TAB: Filterable Logs + Events Toggle + REPL --- */
+    /* --- CONSOLE & REPL --- */
     function drawConsole(p) {
         if (!Insp.dirty.console) return;
         Insp.dirty.console = false;
-        HUD.frame(p, C.amber, 0);
+        HUD.frame(p, C.cyan, 0);
         const ctx = p.ctx, w = p.w, h = p.h;
         p.hits = [];
-
-        /* Filter toolbar */
         let fx = 10;
         for (const lv of ["all", "log", "warn", "error"]) {
-            const b = HUD.button(ctx, fx, 30, lv.toUpperCase(), Insp.logFilter == lv && !Insp.showEvents, lv == "error" ? C.red : lv == "warn" ? C.amber : C.cyan);
+            const b = HUD.button(ctx, fx, 10, lv.toUpperCase(), Insp.logFilter == lv && !Insp.showEvents, lv == "error" ? C.red : lv == "warn" ? C.amber : C.activeBg);
             p.hits.push(Object.assign(b, { kind: "filter", id: lv }));
-            fx += b.w + 6;
+            fx += b.w + 5;
         }
-        const bEv = HUD.button(ctx, fx + 8, 30, "EVENTS (" + Insp.events.length + ")", Insp.showEvents, C.violet);
+        const bEv = HUD.button(ctx, fx + 6, 10, "Events (" + Insp.events.length + ")", Insp.showEvents, C.violet);
         p.hits.push(Object.assign(bEv, { kind: "toggleEvents" }));
-        const bClr = HUD.button(ctx, w - 68, 30, "Clear", false, C.dim);
+        const bClr = HUD.button(ctx, w - 64, 10, "Clear", false);
         p.hits.push(Object.assign(bClr, { kind: "clear" }));
+        ctx.fillStyle = C.line;
+        ctx.fillRect(1, 38, w - 2, 1);
 
-        ctx.fillStyle = C.dimLine;
-        ctx.fillRect(1, 56, w - 2, 1);
-
-        const listY = 62;
-        const listH = h - listY - 40;
-        const rowH = 20;
+        const listY = 44, listH = h - listY - 40, rowH = 20;
         const maxRows = Math.max(1, Math.floor(listH / rowH));
-
         if (Insp.showEvents) {
-            const slice = Insp.events.slice(-maxRows);
             let y = listY;
-            for (const ev of slice) {
+            for (const ev of Insp.events.slice(-maxRows)) {
                 text(ctx, "[" + (ev.kind || "ev") + "]", 12, y + 10, 10, C.violet);
                 text(ctx, String(ev.name || ""), 86, y + 10, 10, C.hi);
                 text(ctx, String(ev.detail || ""), 220, y + 10, 10, C.dim);
@@ -1232,73 +1149,65 @@
             }
         } else {
             const items = Insp.log.filter((l) => Insp.logFilter == "all" || l.level == Insp.logFilter || l.level == "in" || l.level == "out");
-            const slice = items.slice(-maxRows);
             let y = listY;
-            for (const l of slice) {
-                const col = l.level == "error" ? C.red : l.level == "warn" ? C.amber : l.level == "in" ? C.cyan : l.level == "out" ? C.green : C.text;
-                if (l.level == "error") {
-                    ctx.fillStyle = hexA(C.red, 0.10);
-                    ctx.fillRect(4, y, w - 8, rowH - 1);
-                }
+            for (const l of items.slice(-maxRows)) {
+                const col = l.level == "error" ? C.red : l.level == "warn" ? C.amber : l.level == "in" ? C.dim : l.level == "out" ? C.green : C.text;
+                if (l.level == "error") { ctx.fillStyle = hexA(C.red, 0.08); ctx.fillRect(4, y, w - 8, rowH - 1); }
                 const txt = (l.args || []).map((a) => a.text !== undefined ? a.text : a.preview || JSON.stringify(a)).join(" ");
-                text(ctx, txt.slice(0, Math.floor((w - 28) / 6.8)), 12, y + 10, 11, col);
+                text(ctx, txt.slice(0, Math.floor((w - 24) / 6.8)), 12, y + 10, 11, col);
                 y += rowH;
             }
         }
     }
 
     /* }}} */
-    /* {{{ Build, Visibility & Layout */
+    /* {{{ Build, Visibility & Resizable Infinite-Canvas Layout */
 
     function build() {
         root = document.canvas;
         barH = (window.customTitleBar && window.titleBarStyle == "nidium") ? 32 : 0;
 
         P.bg = HUD.panel(root, "", "", null);
-        P.top = HUD.panel(root, "", "", drawTop);
-        P.subbar = HUD.panel(root, "", "", drawSubbar);
+        P.rail = HUD.panel(root, "", "", drawRail);
+        P.bar = HUD.panel(root, "", "", drawBar);
 
-        /* Elements tab */
+        /* Center Full-Screen Viewport Stage (switches cleanly between all 6 views!) */
+        P.stage = HUD.panel(root, "", "", (p, now) => {
+            switch (Insp.view) {
+                case "holo": p.holo.draw(now); break;
+                case "perf":
+                    if (Insp.perfSub == "telemetry") drawTelemetry(p, now);
+                    else if (Insp.perfSub == "xray") p.xray.draw(now);
+                    else if (Insp.perfSub == "profile") p.profile.draw(now, targetNow(), Insp.frames);
+                    else if (Insp.perfSub == "memory") p.memory.draw(now, targetNow(), Insp.frames);
+                    else if (Insp.perfSub == "gpu") p.gpu.draw(now, targetNow(), Insp.frames);
+                    break;
+                case "stores": drawStores(p); break;
+                case "router": drawRouter(p); break;
+                case "console": drawConsole(p); break;
+                case "audio": p.sound.draw(now, targetNow()); break;
+            }
+        });
+        P.stage.dotGrid = true;
+        P.stage.holo = new Holo(P.stage);
+        P.stage.holo.onHover = (id) => { Insp.hovered = id; highlight(id); markDirty("tree"); };
+        P.stage.holo.onPick = (id) => { if (!Insp.rightOpen) { Insp.rightOpen = true; layout(); } selectElement(id); };
+        P.stage.xray = new XRay(P.stage);
+        P.stage.xray.onClose = () => setPerfSub("telemetry");
+        P.stage.xray.onPick = (id) => selectElement(id);
+        P.stage.profile = new ProfileView(P.stage);
+        P.stage.memory = new MemoryView(P.stage);
+        P.stage.gpu = new GPUView(P.stage);
+        P.stage.sound = new SoundView(P.stage);
+
+        /* Right Resizable Sidebar: TreeView (top) + Node Inspector (bottom) */
         P.tree = HUD.panel(root, "Elements", "", drawTree);
-        P.elRight = HUD.panel(root, "Inspector", "", drawElRight);
+        P.node = HUD.panel(root, "Inspector", "", drawNode);
 
-        /* Performance tab (5 sub-views sharing one panel area!) */
-        P.perf = HUD.panel(root, "Performance", "", (p, now) => {
-            if (Insp.perfSub == "telemetry") drawTelemetry(p, now);
-            else if (Insp.perfSub == "xray") p.xray.draw(now);
-            else if (Insp.perfSub == "profile") p.profile.draw(now, targetNow(), Insp.frames);
-            else if (Insp.perfSub == "memory") p.memory.draw(now, targetNow(), Insp.frames);
-            else if (Insp.perfSub == "gpu") p.gpu.draw(now, targetNow(), Insp.frames);
-        });
-        P.perf.xray = new XRay(P.perf);
-        P.perf.xray.onClose = () => setPerfSub("telemetry");
-        P.perf.xray.onPick = (id) => { setTab("elements"); selectElement(id); };
-        P.perf.profile = new ProfileView(P.perf);
-        P.perf.memory = new MemoryView(P.perf);
-        P.perf.gpu = new GPUView(P.perf);
-
-        /* Hologram tab */
-        P.holo = HUD.panel(root, "3D Layer Hologram", "drag orbit · wheel zoom · shift+wheel spread", (p, now) => {
-            p.holo.draw(now);
-        });
-        P.holo.holo = new Holo(P.holo);
-        P.holo.holo.onHover = (id) => { Insp.hovered = id; highlight(id); };
-        P.holo.holo.onPick = (id) => { setTab("elements"); selectElement(id); };
-
-        /* Stores tab */
-        P.stores = HUD.panel(root, "Pinia Stores", "live state & time-travel", drawStores);
-
-        /* Router tab */
-        P.router = HUD.panel(root, "Router", "", drawRouter);
-
-        /* Console tab */
-        P.console = HUD.panel(root, "Console & REPL", "", drawConsole);
-
-        /* Audio tab */
-        P.audio = HUD.panel(root, "Audio & Sound Engine", "", (p, now) => {
-            p.sound.draw(now, targetNow());
-        });
-        P.audio.sound = new SoundView(P.audio);
+        /* Tooltip overlay for left icon rail */
+        P.tip = HUD.panel(root, "", "", null);
+        P.tip.canvas.pointerEvents = false;
+        P.tip.chrome.pointerEvents = false;
 
         createWidgets();
         bindMouse();
@@ -1306,53 +1215,58 @@
         layout();
     }
 
-    function syncVisibility() {
-        const t = Insp.tab;
-        HUD.setVisible(P.bg, true);
-        HUD.setVisible(P.top, true);
-        HUD.setVisible(P.subbar, t == "perf");
-        HUD.setVisible(P.tree, t == "elements");
-        HUD.setVisible(P.elRight, t == "elements");
-        HUD.setVisible(P.perf, t == "perf");
-        HUD.setVisible(P.holo, t == "holo");
-        HUD.setVisible(P.stores, t == "stores");
-        HUD.setVisible(P.router, t == "router");
-        HUD.setVisible(P.console, t == "console");
-        HUD.setVisible(P.audio, t == "audio");
-
-        W.treeFilter.visible = (t == "elements");
-        W.twInput.visible = (t == "elements" && Insp.elSub == "styles");
-        W.elScroll.visible = (t == "elements");
-        W.boxModel.visible = (t == "elements" && Insp.elSub == "styles");
-        W.storeScroll.visible = (t == "stores");
-        W.routerInput.visible = (t == "router" && !!Insp.router.active);
-        W.repl.visible = (t == "console");
-        if (t != "console") W.suggest.hide_();
+    function drawTooltip(item) {
+        if (!P.tip) return;
+        if (!item) { HUD.setVisible(P.tip, false); return; }
+        HUD.setVisible(P.tip, true);
+        const tw = textWidth(P.tip.ctx, item.label, 11) + 18;
+        HUD.place(P.tip, RAIL_W + 6, barH + item.y + 4, tw, 24);
+        const ctx = P.tip.ctx;
+        ctx.clearRect(0, 0, tw, 24);
+        ctx.fillStyle = C.activeBg;
+        ctx.fillRect(0, 0, tw, 24, 5);
+        text(ctx, item.label, tw / 2, 12.5, 11, C.activeFg, "center");
     }
+
+    function syncVisibility() {
+        const v = Insp.view;
+        const rOpen = Insp.rightOpen;
+        HUD.setVisible(P.bg, true);
+        HUD.setVisible(P.rail, true);
+        HUD.setVisible(P.bar, true);
+        HUD.setVisible(P.stage, true);
+        HUD.setVisible(P.tree, rOpen);
+        HUD.setVisible(P.node, rOpen);
+
+        W.treeFilter.visible = rOpen;
+        W.twInput.visible = rOpen && Insp.nodeSub == "styles";
+        W.boxModel.visible = rOpen && Insp.nodeSub == "styles";
+        W.elScroll.visible = rOpen;
+        W.storeScroll.visible = (v == "stores");
+        W.routerInput.visible = (v == "router" && !!Insp.router.active);
+        W.repl.visible = (v == "console");
+        if (v != "console") W.suggest.hide_();
+    }
+
+    let sashX = 0, splitY = 0;
 
     function layout() {
         const Ww = window.innerWidth || 1440;
         const Wh = window.innerHeight || 900;
         const y0 = barH;
+        const H = Math.max(200, Wh - y0);
 
-        HUD.place(P.bg, 0, y0, Ww, Wh - y0);
+        HUD.place(P.bg, 0, y0, Ww, H);
         HUD.background(P.bg);
+        HUD.place(P.rail, 0, y0, RAIL_W, H);
 
-        HUD.place(P.top, 0, y0, Ww, topH);
+        const rightW = Insp.rightOpen ? clamp(Insp.rightW, 260, Math.min(680, Math.floor(Ww * 0.55))) : 0;
+        const stageX = RAIL_W;
+        const stageW = Math.max(300, Ww - RAIL_W - rightW);
+        sashX = stageX + stageW;
 
-        const hasSub = (Insp.tab == "perf");
-        const contentY = y0 + topH + (hasSub ? subH : 0) + 6;
-        const contentH = Math.max(100, Wh - contentY - 8);
-        const contentX = 8;
-        const contentW = Math.max(200, Ww - 16);
-
-        if (hasSub) HUD.place(P.subbar, 0, y0 + topH, Ww, subH);
-
-        /* Elements split: 38% tree / 62% inspector */
-        const treeW = Math.max(260, Math.round(contentW * 0.38));
-        const rightW = contentW - treeW - 8;
-        HUD.place(P.tree, contentX, contentY, treeW, contentH);
-        HUD.place(P.elRight, contentX + treeW + 8, contentY, rightW, contentH);
+        HUD.place(P.bar, stageX, y0, stageW, TOP_H);
+        HUD.place(P.stage, stageX, y0 + TOP_H, stageW, H - TOP_H);
 
         const placeW = (el, x, y, w, h) => {
             el.style.left = Math.round(x);
@@ -1361,69 +1275,67 @@
             el.style.height = Math.max(10, Math.round(h));
         };
 
-        placeW(W.treeFilter, contentX + 8, contentY + 34, treeW - 16, 26);
+        /* Center stage overlays */
+        const sLeftW = 190, sRightW = Math.min(340, Math.max(220, Math.round(stageW * 0.34)));
+        placeW(W.storeScroll, stageX + sLeftW + 4, y0 + TOP_H + 8, Math.max(100, stageW - sLeftW - sRightW - 8), Math.max(60, H - TOP_H - 16));
+        placeW(W.routerInput, stageX + 186, y0 + TOP_H + 12, Math.max(140, stageW - 202), 26);
+        placeW(W.repl, stageX + 10, y0 + H - 34, stageW - 20, 26);
 
-        const elRightX = contentX + treeW + 8;
-        const isStyles = (Insp.elSub == "styles");
-        placeW(W.twInput, elRightX + 10, contentY + 116, rightW - 20, 26);
-        placeW(W.boxModel, elRightX + 10, contentY + 148, rightW - 20, 152);
+        /* Right Resizable Sidebar (Tree top + Node bottom) */
+        if (Insp.rightOpen) {
+            const rx = sashX;
+            const treeH = clamp(Math.round(H * Insp.treeRatio), 160, H - 220);
+            const nodeH = H - treeH;
+            splitY = y0 + treeH;
 
-        const scrollTop = contentY + (isStyles ? 304 : 66);
-        placeW(W.elScroll, elRightX + 6, scrollTop, rightW - 12, Math.max(60, contentY + contentH - scrollTop - 6));
+            HUD.place(P.tree, rx, y0, rightW, treeH);
+            HUD.place(P.node, rx, splitY, rightW, nodeH);
 
-        /* Full-content panels for other tabs */
-        HUD.place(P.perf, contentX, contentY, contentW, contentH);
-        HUD.place(P.holo, contentX, contentY, contentW, contentH);
-        HUD.place(P.stores, contentX, contentY, contentW, contentH);
-        HUD.place(P.router, contentX, contentY, contentW, contentH);
-        HUD.place(P.console, contentX, contentY, contentW, contentH);
-        HUD.place(P.audio, contentX, contentY, contentW, contentH);
+            placeW(W.treeFilter, rx + 8, y0 + 32, rightW - 16, 26);
+            const isStyles = Insp.nodeSub == "styles";
+            placeW(W.twInput, rx + 8, splitY + 106, rightW - 16, 26);
+            placeW(W.boxModel, rx + 8, splitY + 136, rightW - 16, 138);
+            const scrollTop = splitY + (isStyles ? 278 : 60);
+            placeW(W.elScroll, rx + 4, scrollTop, rightW - 8, Math.max(60, y0 + H - scrollTop - 4));
+        }
 
-        /* Stores center live-edit props widget */
-        const sLeftW = 210;
-        const sRightW = Math.min(380, Math.max(260, Math.round(contentW * 0.34)));
-        placeW(W.storeScroll, contentX + sLeftW + 4, contentY + 32, Math.max(120, contentW - sLeftW - sRightW - 8), Math.max(60, contentH - 36));
-
-        /* Router URL input */
-        placeW(W.routerInput, contentX + 190, contentY + 36, Math.max(180, contentW - 206), 26);
-
-        /* Console REPL input */
-        placeW(W.repl, contentX + 10, contentY + contentH - 34, contentW - 20, 26);
-
-        markDirty("top", "subbar", "tree", "elRight", "stores", "router", "console");
+        markDirty("rail", "bar", "tree", "node", "stores", "router", "console");
     }
 
     /* }}} */
-    /* {{{ Mouse & Keyboard Interaction */
+    /* {{{ Mouse, Resizable Sashes & Keyboard */
+
+    function handleTool(id) {
+        if (id == "pick") setPick(!Insp.pick);
+        else if (id == "heat") setHeat(!Insp.heat);
+        else if (id == "record") setRecording(!Insp.recording);
+        else if (id == "pause") setPaused(!Insp.paused);
+        else if (id == "reload") reloadTarget();
+        else if (id == "find") { if (!Insp.rightOpen) { Insp.rightOpen = true; syncVisibility(); layout(); } UI.focus(W.treeFilter); }
+        else if (id == "sidebar") { Insp.rightOpen = !Insp.rightOpen; syncVisibility(); layout(); markDirty("rail"); }
+        else if (id == "theme") setMode(Insp.mode == "light" ? "dark" : "light");
+    }
 
     function bindMouse() {
-        P.top.mouse = (type, x, y) => {
+        P.rail.mouse = (type, x, y) => {
+            const hit = (P.rail.hits || []).find((r) => inRect(r, x, y));
             if (type == "move") {
-                const hit = (P.top.hits || []).find((r) => inRect(r, x, y));
                 const next = hit ? hit.kind + ":" + hit.id : "";
-                if (next !== P.top.hoverId) { P.top.hoverId = next; markDirty("top"); }
+                if (next !== P.rail.hoverId) { P.rail.hoverId = next; markDirty("rail"); drawTooltip(hit || null); }
             } else if (type == "leave") {
-                if (P.top.hoverId) { P.top.hoverId = ""; markDirty("top"); }
-            } else if (type == "down") {
-                const hit = (P.top.hits || []).find((r) => inRect(r, x, y));
-                if (!hit) return;
-                if (hit.kind == "tab") setTab(hit.id);
-                else if (hit.kind == "tool") {
-                    if (hit.id == "pick") setPick(!Insp.pick);
-                    else if (hit.id == "reload") reloadTarget();
-                    else if (hit.id == "record") setRecording(!Insp.recording);
-                    else if (hit.id == "pause") setPaused(!Insp.paused);
-                    else if (hit.id == "heat") setHeat(!Insp.heat);
-                    else if (hit.id == "find") { setTab("elements"); UI.focus(W.treeFilter); }
-                }
+                if (P.rail.hoverId) { P.rail.hoverId = ""; markDirty("rail"); drawTooltip(null); }
+            } else if (type == "down" && hit) {
+                if (hit.kind == "view") setView(hit.id);
+                else if (hit.kind == "tool") handleTool(hit.id);
             }
         };
 
-        P.subbar.mouse = (type, x, y) => {
-            if (type == "down") {
-                const hit = (P.subbar.hits || []).find((r) => inRect(r, x, y));
-                if (hit) setPerfSub(hit.id);
-            }
+        P.bar.mouse = (type, x, y) => {
+            if (type != "down") return;
+            const hit = (P.bar.hits || []).find((r) => inRect(r, x, y));
+            if (!hit) return;
+            if (hit.kind == "perfsub") setPerfSub(hit.id);
+            else if (hit.kind == "tool") handleTool(hit.id);
         };
 
         P.tree.mouse = (type, x, y) => {
@@ -1434,99 +1346,79 @@
             } else if (type == "leave") {
                 if (Insp.hovered) { Insp.hovered = 0; highlight(0); markDirty("tree"); }
             } else if (type == "down" && hit) {
-                selectElement(hit.id);
+                if (hit.hasKids && x >= hit.toggleX && x <= hit.toggleX + hit.toggleW) {
+                    if (Insp.collapsed.has(hit.id)) Insp.collapsed.delete(hit.id);
+                    else Insp.collapsed.add(hit.id);
+                    markDirty("tree");
+                } else {
+                    selectElement(hit.id);
+                }
             }
         };
         P.tree.canvas.scrollableY = true;
         P.tree.canvas.on("scroll", (e) => {
             const dy = e.relY !== undefined ? e.relY : e.deltaY || 0;
-            P.tree.scroll = (P.tree.scroll || 0) - dy * 0.5;
+            P.tree.scroll = (P.tree.scroll || 0) + dy * 0.5;
             P.tree.canvas.scrollTop = 0;
             markDirty("tree");
         });
 
-        P.elRight.mouse = (type, x, y) => {
+        P.node.mouse = (type, x, y) => {
             if (type != "down") return;
-            const hit = (P.elRight.hits || []).find((r) => inRect(r, x, y));
+            const hit = (P.node.hits || []).find((r) => inRect(r, x, y));
             if (!hit) return;
-            if (hit.kind == "elsub") setElSub(hit.id);
+            if (hit.kind == "nodesub") setNodeSub(hit.id);
             else if (hit.kind == "rmclass" && Insp.selected && Insp.nodeInfo) {
                 const kept = (Insp.nodeInfo.classes || []).filter((_, idx) => idx !== hit.index).map((c) => c.name).join(" ");
-                agent("setClasses", Insp.selected, kept).then(() => {
-                    refreshNode(Insp.selected);
-                    refreshTree();
-                    refreshTailwindStats();
-                }).catch(() => {});
+                agent("setClasses", Insp.selected, kept).then(() => { refreshNode(Insp.selected); refreshTree(); refreshTailwindStats(); }).catch(() => {});
             }
         };
 
-        P.perf.mouse = (type, x, y, e) => {
-            if (Insp.perfSub == "telemetry") {
-                if (type == "down") {
-                    const fh = (P.perf.frameHits || []).find((r) => inRect(r, x, y));
-                    if (fh) openXRay(fh.frame, fh.prev);
-                }
-            } else if (Insp.perfSub == "xray") P.perf.xray.mouse(type, x, y, e);
-            else if (Insp.perfSub == "profile") P.perf.profile.mouse(type, x, y, e);
-            else if (Insp.perfSub == "memory") P.perf.memory.mouse(type, x, y, e);
-            else if (Insp.perfSub == "gpu") P.perf.gpu.mouse(type, x, y, e);
+        P.stage.mouse = (type, x, y, e) => {
+            if (Insp.view == "holo") P.stage.holo.mouse(type, x, y, e);
+            else if (Insp.view == "perf") {
+                if (Insp.perfSub == "telemetry") {
+                    if (type == "down") {
+                        const fh = (P.stage.frameHits || []).find((r) => inRect(r, x, y));
+                        if (fh) openXRay(fh.frame, fh.prev);
+                    }
+                } else if (Insp.perfSub == "xray") P.stage.xray.mouse(type, x, y, e);
+                else if (Insp.perfSub == "profile") P.stage.profile.mouse(type, x, y, e);
+                else if (Insp.perfSub == "memory") P.stage.memory.mouse(type, x, y, e);
+                else if (Insp.perfSub == "gpu") P.stage.gpu.mouse(type, x, y, e);
+            } else if (Insp.view == "stores" && type == "down") {
+                const hit = (P.stage.hits || []).find((r) => inRect(r, x, y));
+                if (!hit) return;
+                if (hit.kind == "store") { Insp.selectedStore = hit.id; updateStorePropsWidget(); markDirty("stores"); }
+                else if (hit.kind == "resetStore") agent("resetStore", hit.id).then(() => refreshStores()).catch(() => {});
+                else if (hit.kind == "travel") travel(hit.index);
+            } else if (Insp.view == "router" && type == "down") {
+                const hit = (P.stage.hits || []).find((r) => inRect(r, x, y));
+                if (!hit) return;
+                if (hit.kind == "nav") agent("routerNav", hit.action).then(() => refreshRouter()).catch(() => {});
+                else if (hit.kind == "push") agent("routerNav", "push", hit.path).then(() => refreshRouter()).catch(() => {});
+            } else if (Insp.view == "console" && type == "down") {
+                const hit = (P.stage.hits || []).find((r) => inRect(r, x, y));
+                if (!hit) return;
+                if (hit.kind == "filter") { Insp.showEvents = false; Insp.logFilter = hit.id; markDirty("console"); }
+                else if (hit.kind == "toggleEvents") { Insp.showEvents = !Insp.showEvents; markDirty("console"); }
+                else if (hit.kind == "clear") { Insp.log = []; Insp.events = []; markDirty("console"); }
+            } else if (Insp.view == "audio") P.stage.sound.mouse(type, x, y, e);
         };
-        P.perf.canvas.scrollableY = true;
-        P.perf.canvas.on("scroll", (e) => {
+        P.stage.canvas.scrollableY = true;
+        P.stage.canvas.on("scroll", (e) => {
             const dy = e.relY !== undefined ? e.relY : e.deltaY || 0;
             if (dy) {
-                if (Insp.perfSub == "xray") P.perf.xray.mouse("wheel", 0, 0, { deltaY: dy });
-                else if (Insp.perfSub == "memory") P.perf.memory.mouse("wheel", 0, 0, { deltaY: dy });
-                else if (Insp.perfSub == "profile") P.perf.profile.mouse("wheel", 0, 0, { deltaY: dy });
+                if (Insp.view == "holo") P.stage.holo.mouse("wheel", 0, 0, { deltaY: dy, shiftKey: Insp.shift });
+                else if (Insp.view == "perf" && Insp.perfSub == "xray") P.stage.xray.mouse("wheel", 0, 0, { deltaY: dy });
+                else if (Insp.view == "perf" && Insp.perfSub == "memory") P.stage.memory.mouse("wheel", 0, 0, { deltaY: dy });
+                else if (Insp.view == "perf" && Insp.perfSub == "profile") P.stage.profile.mouse("wheel", 0, 0, { deltaY: dy });
             }
-            P.perf.canvas.scrollTop = 0;
+            P.stage.canvas.scrollTop = 0;
         });
 
-        P.holo.mouse = (type, x, y, e) => P.holo.holo.mouse(type, x, y, e);
-        P.holo.canvas.scrollableY = true;
-        P.holo.canvas.on("scroll", (e) => {
-            const dy = e.relY !== undefined ? e.relY : e.deltaY || 0;
-            if (dy) P.holo.holo.mouse("wheel", 0, 0, { deltaY: dy, shiftKey: Insp.shift });
-            P.holo.canvas.scrollTop = 0;
-        });
-
-        P.stores.mouse = (type, x, y) => {
-            if (type != "down") return;
-            const hit = (P.stores.hits || []).find((r) => inRect(r, x, y));
-            if (!hit) return;
-            if (hit.kind == "store") {
-                Insp.selectedStore = hit.id;
-                updateStorePropsWidget();
-                markDirty("stores");
-            } else if (hit.kind == "resetStore") {
-                agent("resetStore", hit.id).then(() => refreshStores()).catch(() => {});
-            } else if (hit.kind == "travel") {
-                travel(hit.index);
-            }
-        };
-
-        P.router.mouse = (type, x, y) => {
-            if (type != "down") return;
-            const hit = (P.router.hits || []).find((r) => inRect(r, x, y));
-            if (!hit) return;
-            if (hit.kind == "nav") agent("routerNav", hit.action).then(() => refreshRouter()).catch(() => {});
-            else if (hit.kind == "push") agent("routerNav", "push", hit.path).then(() => refreshRouter()).catch(() => {});
-        };
-
-        P.console.mouse = (type, x, y) => {
-            if (type != "down") return;
-            const hit = (P.console.hits || []).find((r) => inRect(r, x, y));
-            if (!hit) return;
-            if (hit.kind == "filter") { Insp.showEvents = false; Insp.logFilter = hit.id; markDirty("console"); }
-            else if (hit.kind == "toggleEvents") { Insp.showEvents = !Insp.showEvents; markDirty("console"); }
-            else if (hit.kind == "clear") { Insp.log = []; Insp.events = []; markDirty("console"); }
-        };
-
-        P.audio.mouse = (type, x, y, e) => P.audio.sound.mouse(type, x, y, e);
-
-        /* Route mouse events cleanly only to visible panels */
-        let captured = null, overPanel = null;
-        const activePanels = () => [P.top, P.subbar, P.tree, P.elRight, P.perf, P.holo, P.stores, P.router, P.console, P.audio].filter((p) => p && p.visible);
+        let captured = null, overPanel = null, draggingSash = null;
+        const activePanels = () => [P.rail, P.bar, P.stage, P.tree, P.node].filter((p) => p && p.visible);
         const panelAt = (x, y) => {
             const list = activePanels();
             for (let i = list.length - 1; i >= 0; i--) {
@@ -1541,6 +1433,16 @@
         root.addEventListener("mousedown", (e) => {
             const [x, y] = posOf(e);
             if (y < barH) return;
+            /* Check right-sidebar horizontal resize sash (6px grab zone) */
+            if (Insp.rightOpen && Math.abs(x - sashX) <= 5) {
+                draggingSash = "right";
+                return;
+            }
+            /* Check right-sidebar vertical split sash between Tree and Node Inspector */
+            if (Insp.rightOpen && x > sashX && Math.abs(y - splitY) <= 5) {
+                draggingSash = "split";
+                return;
+            }
             const p = panelAt(x, y);
             if (p && p.mouse && ownTarget(e, p)) {
                 captured = p;
@@ -1549,6 +1451,18 @@
         });
         root.addEventListener("mousemove", (e) => {
             const [x, y] = posOf(e);
+            if (draggingSash == "right") {
+                const Ww = window.innerWidth || 1440;
+                Insp.rightW = clamp(Ww - x, 260, Math.min(680, Math.floor(Ww * 0.55)));
+                layout();
+                return;
+            }
+            if (draggingSash == "split") {
+                const H = Math.max(200, (window.innerHeight || 900) - barH);
+                Insp.treeRatio = clamp((y - barH) / H, 0.22, 0.78);
+                layout();
+                return;
+            }
             if (captured) { captured.mouse("move", x - captured.x, y - captured.y, e); return; }
             const p = panelAt(x, y);
             const over = p && p.mouse && ownTarget(e, p) ? p : null;
@@ -1558,15 +1472,16 @@
         });
         root.addEventListener("mouseup", (e) => {
             const [x, y] = posOf(e);
+            if (draggingSash) { draggingSash = null; return; }
             if (captured) captured.mouse("up", x - captured.x, y - captured.y, e);
             captured = null;
         });
 
         window.addEventListener("keydown", (e) => {
             if (e.keyCode == 16) Insp.shift = true;
-            if (Insp.tab == "perf" && Insp.perfSub == "xray" && !(UI.focused && UI.focused()) && P.perf.xray.key(e)) return;
-            if (e.ctrlKey && e.keyCode >= 49 && e.keyCode < 49 + TABS.length) setTab(TABS[e.keyCode - 49].key);
-            else if (e.ctrlKey && e.keyCode == 80) { setTab("elements"); UI.focus(W.treeFilter); }
+            if (Insp.view == "perf" && Insp.perfSub == "xray" && !(UI.focused && UI.focused()) && P.stage.xray.key(e)) return;
+            if (e.ctrlKey && e.keyCode >= 49 && e.keyCode < 49 + VIEWS.length) setView(VIEWS[e.keyCode - 49].key);
+            else if (e.ctrlKey && e.keyCode == 80) handleTool("find");
             else if (e.ctrlKey && e.shiftKey && e.keyCode == 67) setPick(!Insp.pick);
             else if (e.keyCode == 27 && Insp.pick) setPick(false);
         });
@@ -1575,40 +1490,23 @@
     }
 
     /* }}} */
-    /* {{{ Ultra-Fast Render Loop (draws ONLY active & dirty panels!) */
+    /* {{{ High-FPS Render Loop (draws ONLY active & dirty panels) */
 
     function loop() {
         requestAnimationFrame(loop);
         const now = Date.now();
         Insp.stats = computeStats();
 
-        if (Insp.dirty.top) P.top.draw(P.top, now);
-        if (P.subbar.visible && Insp.dirty.subbar) P.subbar.draw(P.subbar, now);
+        if (Insp.dirty.rail) P.rail.draw(P.rail, now);
+        if (Insp.dirty.bar) P.bar.draw(P.bar, now);
+        if (Insp.rightOpen) {
+            if (Insp.dirty.tree) P.tree.draw(P.tree, now);
+            if (Insp.dirty.node) P.node.draw(P.node, now);
+        }
 
-        /* Draw ONLY the single active tab! */
-        switch (Insp.tab) {
-            case "elements":
-                if (Insp.dirty.tree) P.tree.draw(P.tree, now);
-                if (Insp.dirty.elRight) P.elRight.draw(P.elRight, now);
-                break;
-            case "perf":
-                P.perf.draw(P.perf, now);
-                break;
-            case "holo":
-                P.holo.draw(P.holo, now);
-                break;
-            case "stores":
-                if (Insp.dirty.stores) P.stores.draw(P.stores, now);
-                break;
-            case "router":
-                if (Insp.dirty.router) P.router.draw(P.router, now);
-                break;
-            case "console":
-                if (Insp.dirty.console) P.console.draw(P.console, now);
-                break;
-            case "audio":
-                P.audio.draw(P.audio, now);
-                break;
+        const animated = Insp.view == "holo" || Insp.view == "perf" || Insp.view == "audio";
+        if (animated || Insp.dirty[Insp.view]) {
+            P.stage.draw(P.stage, now);
         }
     }
 
@@ -1621,9 +1519,10 @@
         connect(Insp.wsURL || (target ? target[1] : arg ? "ws://" + decodeURIComponent(arg[1]) + "/" : Insp.url));
     });
 
-    Insp.setTab = setTab;
+    Insp.setView = setView;
+    Insp.setMode = setMode;
     Insp.setPerfSub = setPerfSub;
-    Insp.setElSub = setElSub;
+    Insp.setNodeSub = setNodeSub;
     Insp.openXRay = openXRay;
     Insp.setPaused = setPaused;
     Insp.refreshTree = refreshTree;
