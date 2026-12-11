@@ -255,7 +255,8 @@ static LRESULT CALLBACK WindowProc(HWND hwnd,
         */
         case WM_ENTERSIZEMOVE:
             ui->onSizeMove(true);
-            SetTimer(hwnd, 0x4E44, 16, nullptr);
+            SetTimer(hwnd, 0x4E44, 8, nullptr);
+            PostMessageW(hwnd, WM_NIDIUM_SIZEMOVE_TICK, 0, 0);
             break;
         case WM_EXITSIZEMOVE:
             KillTimer(hwnd, 0x4E44);
@@ -767,6 +768,102 @@ void UIWindowsInterface::onSizeMove(bool started)
     }
 }
 
+static void PumpApeSocketsOnce(ape_global *ape)
+{
+    if (!ape) {
+        return;
+    }
+
+    int nfd = events_poll(&ape->events, 0);
+    if (nfd <= 0) {
+        return;
+    }
+
+    for (int i = 0; i < nfd; i++) {
+        ape_event_descriptor *evd = events_get_current_evd(&ape->events, i);
+        if (!evd) {
+            continue;
+        }
+
+        int bitev = events_revent(&ape->events, i);
+        int fd    = evd->fd;
+
+        switch (evd->type) {
+            case APE_EVENT_SOCKET: {
+                ape_socket *cursocket = APE_EVENT_SOCKET_PTR(evd);
+                if (cursocket->states.type == APE_SOCKET_TP_SERVER) {
+                    if (bitev & EVENT_READ) {
+                        if (cursocket->states.proto == APE_SOCKET_PT_TCP
+                            || cursocket->states.proto == APE_SOCKET_PT_SSL) {
+                            ape_socket_accept(cursocket);
+                        } else {
+                            ape_socket_read_udp(cursocket);
+                        }
+                    }
+                } else if (cursocket->states.type == APE_SOCKET_TP_CLIENT) {
+                    if (bitev & EVENT_WRITE) {
+                        cursocket->states.flags &= ~APE_SOCKET_WOULD_BLOCK;
+                    }
+                    if (cursocket->states.proto != APE_SOCKET_PT_UDP
+                        && (bitev & EVENT_READ)
+                        && ape_socket_read(cursocket) == -1) {
+                        break;
+                    } else if (cursocket->states.proto == APE_SOCKET_PT_UDP
+                               && (bitev & EVENT_READ)) {
+                        ape_socket_read_udp(cursocket);
+                    }
+                    if (bitev & EVENT_WRITE) {
+                        if (cursocket->states.state == APE_SOCKET_ST_ONLINE
+                            && !(cursocket->states.flags & APE_SOCKET_WOULD_BLOCK)) {
+                            if (ape_socket_do_jobs(cursocket) == 1
+                                && cursocket->callbacks.on_drain != NULL) {
+                                cursocket->callbacks.on_drain(
+                                    cursocket, ape, cursocket->callbacks.arg);
+                            }
+                        } else if (cursocket->states.state == APE_SOCKET_ST_PROGRESS) {
+                            int serror           = 0;
+                            socklen_t serror_len = sizeof(serror);
+                            if (getsockopt(fd, SOL_SOCKET, SO_ERROR,
+                                           reinterpret_cast<char *>(&serror),
+                                           &serror_len) == 0
+                                && serror == 0) {
+                                cursocket->states.state = APE_SOCKET_ST_ONLINE;
+                                ape_socket_connected(cursocket);
+                            } else {
+                                ape_socket_destroy(cursocket);
+                            }
+                        }
+                    }
+                }
+                break;
+            }
+            case APE_EVENT_DELEGATE:
+                ((struct _ape_fd_delegate *)evd)
+                    ->on_io(fd, bitev, ((struct _ape_fd_delegate *)evd)->data, ape);
+                break;
+            case APE_EVENT_WAKEUP:
+                if (ape->events.wakeup_ack) {
+                    ape->events.wakeup_ack(&ape->events);
+                }
+                break;
+            default:
+                break;
+        }
+    }
+}
+
+void UIWindowsInterface::pumpModalLoop()
+{
+    if (!m_Gnet) {
+        return;
+    }
+    PumpApeSocketsOnce(m_Gnet);
+    ape_timers_process(m_Gnet);
+    Core::Messages::DrainPending();
+    /* Flush any socket writes produced by timers/callbacks right away */
+    PumpApeSocketsOnce(m_Gnet);
+}
+
 void UIWindowsInterface::onSizeMoveTick()
 {
     m_SizeMoveTickPosted.store(false, std::memory_order_release);
@@ -777,13 +874,10 @@ void UIWindowsInterface::onSizeMoveTick()
     }
     s_InTick = true;
 
-    /* Pump APE timers (JS setTimeout/setInterval, AV::Video::onTimer, GC) and
-       cross-thread Messages (audio meters, decoded video frames, workers)
+    /* Pump network sockets (CDP WebSockets, HTTP, WS), APE timers (JS timers,
+       AV::Video::onTimer) and cross-thread Messages (audio/video/workers)
        while Win32 holds the main thread inside its modal size/move loop. */
-    if (m_Gnet) {
-        ape_timers_process(m_Gnet);
-        Core::Messages::DrainPending();
-    }
+    this->pumpModalLoop();
 
     if (m_NidiumCtx && this->isContextReady() && m_NidiumCtx->needsFrame()) {
         int oswap = 0;

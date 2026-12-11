@@ -52,6 +52,7 @@ public:
     intptr_t hitTest(int x, int y);
     void onSizeMove(bool started);
     void onSizeMoveTick();
+    void pumpModalLoop() override;
     bool constrainSizingRect(int edge, intptr_t lParam);
     /* lParam of WM_GETMINMAXINFO */
     void removeFrameFromSizes(intptr_t lParam);

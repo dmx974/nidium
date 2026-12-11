@@ -918,6 +918,14 @@ void UIInterface::quit()
     SDL_Quit();
 }
 
+void UIInterface::pumpModalLoop()
+{
+    if (m_Gnet) {
+        ape_timers_process(m_Gnet);
+        Core::Messages::DrainPending();
+    }
+}
+
 void UIInterface::refresh()
 {
 #ifdef NIDIUM_METAL
@@ -934,18 +942,16 @@ void UIInterface::refresh()
     SDL_GL_SetSwapInterval(0);
 
     if (this->m_NidiumCtx) {
-        if (m_InModalSizeMove.load(std::memory_order_relaxed) && m_Gnet) {
-            ape_timers_process(m_Gnet);
-            Core::Messages::DrainPending();
+        if (m_InModalSizeMove.load(std::memory_order_relaxed)) {
+            this->pumpModalLoop();
         }
         this->makeMainGLCurrent();
         this->m_NidiumCtx->setFrameTime(Core::Utils::GetTick());
         this->m_NidiumCtx->forceDraw();
         this->m_NidiumCtx->frame(true);
-        /* Drain any zero-delay resize timers (e.g. windowbar windowsize) and repaint if needed */
-        if (m_InModalSizeMove.load(std::memory_order_relaxed) && m_Gnet) {
-            ape_timers_process(m_Gnet);
-            Core::Messages::DrainPending();
+        /* Drain any zero-delay resize timers / socket writes */
+        if (m_InModalSizeMove.load(std::memory_order_relaxed)) {
+            this->pumpModalLoop();
         }
         this->makeMainGLCurrent();
         this->copyWindowImage();

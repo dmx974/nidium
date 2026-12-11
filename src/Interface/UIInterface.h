@@ -575,6 +575,9 @@ protected:
 
     std::atomic<uint64_t> m_DisplayTickTime{ 0 };
     std::atomic<bool> m_DisplayTickPending{ false };
+    /* Called during OS modal size/move loops to keep sockets, timers & messages alive */
+    virtual void pumpModalLoop();
+
     /* True while the OS owns a modal size/move loop on the main thread */
     std::atomic<bool> m_InModalSizeMove{ false };
     /* Time of the last tick handled by the loop */
