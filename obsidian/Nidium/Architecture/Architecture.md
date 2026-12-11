@@ -14,11 +14,11 @@ See [[MasterRoadmap]] · [[now]] · [[Audio2]]. The detailed (and up to date) re
 ## Directories of `src/`
 
 - **libapenetwork** (C, submodule): event loop, timers (binary heap), sockets, DNS (c-ares), TLS (OpenSSL 4). Everything, rendering included, is driven by its timers. Backends: `ape_event_kqueue.c` (macOS), `ape_event_epoll.c` (Linux), `ape_event_wepoll.c` (Windows).
-- **Core**: context, messages between threads (`Messages`), `TaskManager` (8 workers at most), paths & URL schemes (`Path`), LevelDB (`DB`).
+- **Core**: context, messages between threads (`Messages` with 1-slot inline SBO), event bus (`Events` with 1-slot inline SBO), `TaskManager` (8 workers at most), paths & URL schemes (`Path`), LevelDB (`DB`).
 - **IO / Net**: streams (`file://`, `http://`, `embed://`, `user://`, `private://`), `HTTPStream` (anonymous memory through `mmap`/`VirtualAlloc`), HTTP server (llhttp), WebSocket.
-- **Binding**: everything exposed to JS. `NidiumJS` owns the SpiderMonkey 153 runtime. Classes through `ClassMapper<T>`, typed methods (`CLASSMAPPER_FN_TYPED`), ES modules (`JSModuleLoader` + synchronous `require(esm)`), native TypeScript stripping (`TypeScript.{h,cpp}` backed by Rust `oxc` staticlib in `third-party/nidium-ts/`), DevTools CDP debugger & sampling profiler.
-- **Graphics**: `CanvasHandler` (node of the tree, Yoga 3 layout, transforms, native box painting, events) + a 2D (Skia m159) or WebGL / WebGL 2 `CanvasContext` (`preserveDrawingBuffer`, `toDataURL()`, GL-to-2D `drawImage()`), `Path2D`, `TextLayout` + HarfBuzz 15.2 shaping. Elements without a surface record what they draw (`SkPicture`).
-- **Frontend**: NML loading, frames (`Context::frame()`): the window is only drawn when something changed, and only the parts that changed (partial redraw on Metal and OpenGL).
+- **Binding**: everything exposed to JS. `NidiumJS` owns the SpiderMonkey 153 runtime. Classes through `ClassMapper<T>`, typed methods (`CLASSMAPPER_FN_TYPED`), ES modules (`JSModuleLoader` + synchronous `require(esm)`), native TypeScript stripping (`TypeScript.{h,cpp}` backed by Rust `oxc` staticlib in `third-party/nidium-ts/`), `document.getFrameStats()` active render-loop breakdown (`renderMs`, per-step ms), DevTools CDP debugger & sampling profiler.
+- **Graphics**: `CanvasHandler` (node of the tree, Yoga 3 layout, 12B `CanvasProperty<T>`, transforms/`setTransformFast`/`setTransformsBatch`, native box painting with `drawPlainBox` fast paths & portable SkSL analytical rounded-box shadows, events), `TailwindEngine.{h,cpp}` (native C++ Tailwind v4 compiler + FNV-1a L1 cache), and a 2D (Skia m159) or WebGL / WebGL 2 `CanvasContext` (`preserveDrawingBuffer`, `toDataURL()`, GL-to-2D `drawImage()`), `Path2D`, `TextLayout` + HarfBuzz 15.2 shaping. Elements without a surface record what they draw (`SkPicture`). **Architecture invariant**: UI rendering stays strictly inside Skia (`SkCanvas` / `SkRuntimeEffect` SkSL) — never raw OpenGL — for portability across OpenGL, Metal, and Graphite (Vulkan/D3D12).
+- **Frontend**: NML loading, frames (`Context::frame()` with flat `m_CanvasSlots`, partial redraw, clip/save elision): the window is only drawn when something changed, and only the parts that changed (partial redraw on Metal and OpenGL).
 - **Interface**: window and OS, one directory per platform (`osx/`, `windows/`, `linux/` never built). SDL3 for the window and input.
 - **AV**: audio graph (native WASAPI `IAudioClient3` on Windows, PortAudio fallback, native DSP nodes in `src/AV/dsp`, MIDI input, custom JS audio-thread nodes), video (FFmpeg 9.1, VideoToolbox on macOS, D3D11VA zero-copy via `WGL_NV_DX_interop2` on Windows).
 - **Embed**: JS framework (elements, UI kit `<ui-*>`, NML 2 templates/`.nc`/`.nts` SFCs/stores/Tailwind v4/`<import>`/Router/dev mode, `require("Sound")`, `require("DSP")`), read at run time, `preload.js` first.
@@ -34,7 +34,8 @@ See [[MasterRoadmap]] · [[now]] · [[Audio2]]. The detailed (and up to date) re
 
 ## Tests
 
-- JS: `tests/jsunittest` (121 server tests, ~470 frontend tests including AV, DSP, UIKit, NML 2, RichText, Debugger, WebGL 2), Python tests server in `tests/tests-server`.
+- JS: `tests/jsunittest` (121 server tests, ~480 frontend tests including AV, DSP, UIKit, NML 2, RichText, Debugger, WebGL 2, TypeScript/`.nts`, and native `Tailwind.js`), Python tests server in `tests/tests-server`.
+- Benchmarks: `tests/bench/tailwind-5000/` (`node tests/bench/tailwind-5000/run-bench.js` — 50 tests × 5,000 moving Tailwind elements, Chrome vs Nidium, report in `RESULTS.md`).
 - C++ (gtest) with `-DNIDIUM_UNIT_TESTS=ON`: `libnidiumcore-unittests` (108), `network-unittests` (67).
 - Docs link/style checker: `tools/windows/check-docs.ps1`.
 - Sound demos verifier: `node tools/sound/check-demos.js`.
