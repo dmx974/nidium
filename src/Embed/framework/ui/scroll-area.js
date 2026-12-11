@@ -32,10 +32,12 @@
             this.time = 0;
             this.raf = false;
             this.page = 1;
+            this.invert = false;
             viewport.scrollableY = true;
             viewport.on("scroll", (e) => {
                 /* The engine already moved the content by one step: undo it, we animate */
-                this.by(e.relY);
+                const inv = this.invert || Scroller.invert;
+                this.by(inv ? -e.relY : e.relY);
             });
         }
 
@@ -190,7 +192,15 @@
 
     class ScrollArea extends UI.Component {
         static get props() {
-            return { stickToBottom: { type: Boolean } };
+            return {
+                stickToBottom: { type: Boolean },
+                invert: { type: Boolean, default: false }
+            };
+        }
+        propChanged(name, value) {
+            if (name === "invert" && this.scroller) {
+                this.scroller.invert = Boolean(value);
+            }
         }
         get interactive() { return false; }
 
@@ -225,6 +235,7 @@
                 UI.contentMoved(this.viewport);
                 this.emit("scroll", { top: pos });
             });
+            this.scroller.invert = Boolean(this.invert);
         }
 
         /* The children go in the viewport */

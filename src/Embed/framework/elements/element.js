@@ -177,13 +177,28 @@
                 nss = this[s_ShadowRoot].getNSS();
             }
 
-            // Add all NSS style defined by every classes
-            for (let c of classes.split(" ")) {
-                tmp.push(nss[c]);
+            // Resolve each class via NSS first, falling back to Tailwind v4 utility classes
+            const Tailwind = require("Tailwind");
+            const variants = [];
+            for (let c of String(classes).split(/\s+/)) {
+                if (!c) continue;
+                if (nss && nss[c]) {
+                    tmp.push(nss[c]);
+                } else if (c.startsWith("hover:") || c.startsWith("active:") || c.startsWith("focus:")) {
+                    variants.push(c);
+                } else {
+                    const tw = Tailwind.resolve(c);
+                    if (tw) tmp.push(tw);
+                }
             }
 
             // Merge all style into |this.style|
             this._mergeStyle(tmp);
+
+            // Attach interactive Tailwind variants (hover:, active:, focus:) after base styles are merged
+            if (variants.length) {
+                Tailwind.resolveClasses(variants.join(" "), this);
+            }
         }
 
         processInlineStyle(nss) {

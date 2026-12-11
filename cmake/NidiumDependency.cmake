@@ -179,7 +179,7 @@ function(_nidium_dep_fetch label name dir)
         set(patch_options "")
     endif()
     foreach(patch ${DEP_PATCHES})
-        execute_process(COMMAND ${NIDIUM_SHELL} -c "patch ${patch_options}-p1 -N -i '${patch}'" WORKING_DIRECTORY "${dir}"
+        execute_process(COMMAND ${NIDIUM_SHELL} -c "patch ${patch_options}-p1 -N -i '${patch}' || (sed -e 's/\\r\$//' rapidxml.hpp > rapidxml.hpp.lf && mv rapidxml.hpp.lf rapidxml.hpp && patch -p1 -N -i '${patch}')" WORKING_DIRECTORY "${dir}"
             RESULT_VARIABLE result OUTPUT_FILE "${log}" ERROR_FILE "${log}")
         if(NOT result EQUAL 0)
             _nidium_dep_fail("${label}: ${patch}" "${log}")

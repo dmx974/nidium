@@ -480,8 +480,17 @@ function create(node, shadowRoot, scope) {
 
     const attributes = {};
     let directives = false;
+    let nodeType = node.type;
+    let children = node.children;
     const a = node.attributes || {};
+
+    if (node.type == "import" && (a.file || a.src)) {
+        nodeType = "section";
+        children = loadImportChildren(a.file || a.src);
+    }
+
     for (const key in a) {
+        if (node.type == "import" && (key == "file" || key == "src")) continue;
         if (DIRECTIVE.test(key)) {
             directives = true;
         } else {
@@ -489,9 +498,8 @@ function create(node, shadowRoot, scope) {
         }
     }
 
-    const el = Elements.Create(node.type, attributes, shadowRoot);
+    const el = Elements.Create(nodeType, attributes, shadowRoot);
     el[s_Template] = true;
-    let children = node.children;
 
     /* The <nss> of the component whose template has this element */
     if (attributes.class && el._mergeStyle) {
@@ -1316,6 +1324,41 @@ function loadComponents(node, scope) {
     return classes;
 }
 
+/* Cache of parsed sub-NML files loaded by <import file="..." /> */
+const s_ImportCache = new Map();
+
+function loadImportChildren(filePath) {
+    const key = Imports.key(filePath);
+    if (s_ImportCache.has(key)) {
+        return s_ImportCache.get(key);
+    }
+    const text = Elements.Loader({ src: filePath });
+    if (!text) {
+        console.error(`Template: <import file="${filePath}"> : file not found or empty`);
+        return [];
+    }
+    const ast = NML.parse(text) || [];
+    let bodyNodes = ast;
+    if (ast.length === 1 && (ast[0].type === "application" || ast[0].type === "layout" || ast[0].type === "fragment")) {
+        const root = ast[0];
+        if (root.type === "application") {
+            const collected = [];
+            for (const c of root.children || []) {
+                if (c.type === "nss" || c.type === "component" || (c.type === "script" && c.attributes && c.attributes.setup !== undefined)) {
+                    collected.push(c);
+                } else if (c.type === "layout") {
+                    for (const lc of c.children || []) collected.push(lc);
+                }
+            }
+            bodyNodes = collected;
+        } else {
+            bodyNodes = root.children || [];
+        }
+    }
+    s_ImportCache.set(key, bodyNodes);
+    return bodyNodes;
+}
+
 /* }}} */
 /* {{{ The walk of NML.CreateTree() */
 
@@ -1332,6 +1375,7 @@ Template.handles = function(elements) {
         const a = node.attributes;
         if (!a) continue;
         if (node.type == "script" && a.setup !== undefined) return true;
+        if (node.type == "import" && (a.file || a.src)) return true;
         if (isComponent(node)) return true;
         for (const key in a) {
             if (DIRECTIVE.test(key)) return true;

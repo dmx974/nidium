@@ -85,6 +85,24 @@ static const int32_t SDL_TO_DOM_KEYCODES[512] = {
 */
 static inline int32_t SDLKeycodeToDOMCode(uint32_t keycode)
 {
+    /* ASCII DEL (SDLK_DELETE = 0x7F) -> DOM Delete (46) */
+    if (keycode == 0x7Fu) {
+        return 46;
+    }
+
+    /* Scancode-backed navigation keys (have SDLK_SCANCODE_MASK = 1 << 30) */
+    if (keycode & (1u << 30)) {
+        switch (keycode & ~(1u << 30)) {
+            case 73: return 45; /* SDL_SCANCODE_INSERT -> DOM Insert */
+            case 74: return 36; /* SDL_SCANCODE_HOME -> DOM Home */
+            case 75: return 33; /* SDL_SCANCODE_PAGEUP -> DOM PageUp */
+            case 76: return 46; /* SDL_SCANCODE_DELETE -> DOM Delete */
+            case 77: return 35; /* SDL_SCANCODE_END -> DOM End */
+            case 78: return 34; /* SDL_SCANCODE_PAGEDOWN -> DOM PageDown */
+            default: break;
+        }
+    }
+
     uint32_t idx = SDL_KEYCODE_TO_SCANCODE(keycode) - 1;
 
     if (idx >= sizeof(SDL_TO_DOM_KEYCODES) / sizeof(SDL_TO_DOM_KEYCODES[0])) {
