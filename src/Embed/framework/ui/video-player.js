@@ -677,21 +677,26 @@
                 const w = Math.max(0, Math.round(d.width || 0));
                 const h = Math.max(0, Math.round(d.height || 0));
                 if (w > 0 && h > 0) {
+                    this.stageCanvas.width = w;
+                    this.stageCanvas.height = h;
                     this.overlay.style.width = w;
                     this.overlay.style.height = h;
                     if (this.glCanvas) {
                         this.glCanvas.width = w;
                         this.glCanvas.height = h;
                     }
+                    if (this._video && this._ready) {
+                        this._video.setSize(-1, -1);
+                    }
+                    if (this._shaderActive() && this._hasFrame) {
+                        this._renderGL();
+                    }
+                    this.overlay.requestPaint();
                 }
             };
 
-            this.on("resize", () => {
-                this._syncChildSizes();
-                if (this._shaderActive() && this._hasFrame) {
-                    this._renderGL();
-                }
-            });
+            this.on("resize", () => this._syncChildSizes());
+            window.on("resize", () => setTimeout(() => this._syncChildSizes(), 0));
             setTimeout(() => this._syncChildSizes(), 0);
 
             if (this.src) {

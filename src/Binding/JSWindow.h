@@ -57,6 +57,7 @@ public:
     void windowBlur();
     void windowMouseLeave();
     void resized(int width, int height);
+    void fireResize(int width, int height);
     void mouseWheel(int xrel, int yrel, int x, int y);
     void mouseMove(int x, int y, int xrel, int yrel);
     void mouseClick(int x, int y, int state, int button, int clicks);
@@ -161,6 +162,8 @@ protected:
     NIDIUM_DECL_JSGETTERSETTER(title);
     NIDIUM_DECL_JSGETTERSETTER(backdrop);
     NIDIUM_DECL_JSGETTERSETTER(cornerRadius);
+    NIDIUM_DECL_JSGETTERSETTER(aspectRatio);
+    NIDIUM_DECL_JSCALL(setAspectRatio);
 
 private:
     bool dragEvent(const char *name, int x, int y);

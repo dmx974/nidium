@@ -10,6 +10,7 @@
 #include "Binding/ClassMapperWithEvents.h"
 #include "Binding/JSAudioNode.h"
 
+#include "include/core/SkColorFilter.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkImageInfo.h"
 
@@ -125,6 +126,7 @@ private:
     JS::Heap<JSObject *> m_CanvasObj;
     bool m_IsReleased = false;
     sk_sp<SkImage> m_FrameImage;
+    sk_sp<SkColorFilter> m_FrameColorFilter;
     /* open() was called, neither "ready" nor "error" came yet */
     bool m_Opening = false;
 };

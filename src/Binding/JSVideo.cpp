@@ -132,13 +132,14 @@ void JSVideo::frameCallback(AVFrame *avFrame)
     sk_sp<SkImage> frame = Graphics::VideoFrameImage(
         surface->getCanvas()->recordingContext(), avFrame);
 
-    m_FrameImage = frame;
+    m_FrameImage       = frame;
+    m_FrameColorFilter = Graphics::VideoFrameColorFilter(avFrame);
 
     if (frame) {
         SkPaint paint;
 
         /* HDR, for a display that isn't */
-        paint.setColorFilter(Graphics::VideoFrameColorFilter(avFrame));
+        paint.setColorFilter(m_FrameColorFilter);
 
         surface->getCanvas()->drawImageRect(
             frame, SkRect::MakeXYWH(m_Left, m_Top, m_Video->m_Width, m_Video->m_Height),
@@ -159,6 +160,9 @@ void JSVideo::frameCallback(AVFrame *avFrame)
 
 void JSVideo::setSize(int width, int height)
 {
+    if (width <= 0) width = -1;
+    if (height <= 0) height = -1;
+
     m_Width  = width;
     m_Height = height;
 
@@ -175,40 +179,62 @@ void JSVideo::setSize(int width, int height)
 
     this->getCanvasSize(&computedWidth, &computedHeight);
 
-    int canvasWidth  = computedWidth;
-    int canvasHeight = computedHeight;
+    int canvasWidth  = static_cast<int>(computedWidth);
+    int canvasHeight = static_cast<int>(computedHeight);
 
-    // Invalid dimension, force size to canvas
-    if (width == 0) width = -1;
-    if (height == 0) height = -1;
+    if (canvasWidth <= 0 || canvasHeight <= 0) {
+        return;
+    }
 
-    // Size the video
+    // Size the video preserving exact aspect ratio inside the canvas
     if (m_Width == -1 || m_Height == -1) {
         int videoWidth  = m_Video->m_CodecCtx->width;
         int videoHeight = m_Video->m_CodecCtx->height;
+
+        if (videoWidth <= 0 || videoHeight <= 0) {
+            return;
+        }
 
         int maxWidth  = nidium_min(m_Width == -1 ? canvasWidth : m_Width, canvasWidth);
         int maxHeight = nidium_min(m_Height == -1 ? canvasHeight : m_Height, canvasHeight);
         double ratio  = nidium_max(videoHeight / (double)maxHeight,
                                    videoWidth / (double)maxWidth);
 
-        width  = videoWidth / ratio;
-        height = videoHeight / ratio;
+        width  = static_cast<int>(std::lround(videoWidth / ratio));
+        height = static_cast<int>(std::lround(videoHeight / ratio));
     }
 
     if (height < canvasHeight) {
-        m_Top = (canvasHeight / 2) - (height / 2);
+        m_Top = (canvasHeight - height) / 2;
     } else {
         m_Top = 0;
     }
 
     if (width < canvasWidth) {
-        m_Left = (canvasWidth / 2) - (width / 2);
+        m_Left = (canvasWidth - width) / 2;
     } else {
         m_Left = 0;
     }
 
     m_Video->setSize(width, height);
+
+    /* Immediately redraw the last decoded frame at the new aspect-fitted rect
+       so resizing the window or container updates the video live (even while paused). */
+    SkiaContext *surface = m_CanvasCtx ? m_CanvasCtx->getSkiaContext() : nullptr;
+    if (surface && m_FrameImage && width > 0 && height > 0) {
+        surface->setFillColor(0xFF000000);
+        surface->drawRect(0, 0, computedWidth, computedHeight, 0);
+
+        SkPaint paint;
+        paint.setColorFilter(m_FrameColorFilter);
+        surface->getCanvas()->drawImageRect(
+            m_FrameImage, SkRect::MakeXYWH(m_Left, m_Top, width, height),
+            SkSamplingOptions(SkFilterMode::kLinear), &paint);
+
+        if (m_Cx) {
+            Core::Context::GetObject<Frontend::Context>(m_Cx)->requestFrame();
+        }
+    }
 }
 
 bool JSVideo::JS_getAudioNode(JSContext *cx, JS::CallArgs &args)

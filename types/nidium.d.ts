@@ -380,6 +380,8 @@ interface NidiumWindow extends NidiumEventEmitter {
     readonly customTitleBar: boolean;
     backdrop: NidiumBackdrop;
     cornerRadius: number;
+    /** Locked content aspect ratio (width / contentHeight), or 0 for free resize. */
+    aspectRatio: number;
     canvas: Canvas;
     readonly navigator: NidiumNavigator;
     readonly __nidium__: NidiumInfo;
@@ -387,6 +389,8 @@ interface NidiumWindow extends NidiumEventEmitter {
     fontShapes?: Record<string, string>;
 
     setSize(width: number, height: number): void;
+    /** Lock window content aspect ratio (width / contentHeight). Pass 0 to unlock. */
+    setAspectRatio(ratio: number): void;
     setPosition?(x: number, y: number): void;
     setTextInputArea(x: number, y: number, width: number, height: number): void;
     setTitleBarArea(height: number, exclude?: NidiumRect[]): void;

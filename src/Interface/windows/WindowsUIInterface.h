@@ -42,6 +42,7 @@ public:
     void keepResponsive() override;
     bool setWindowBackdrop(const char *backdrop) override;
     void setWindowCornerRadius(int radius) override;
+    void setWindowAspectRatio(float ratio) override;
     /* The size of the client area, also without the title bar of the system */
     void setWindowSize(int w, int h) override;
 
@@ -49,6 +50,8 @@ public:
     /* A HTxxx value of WM_NCHITTEST */
     intptr_t hitTest(int x, int y);
     void onSizeMove(bool started);
+    void onSizeMoveTick();
+    bool constrainSizingRect(int edge, intptr_t lParam);
     /* lParam of WM_GETMINMAXINFO */
     void removeFrameFromSizes(intptr_t lParam);
     void updateCorners();

@@ -335,6 +335,12 @@ public:
     {
         return m_CornerRadius;
     }
+    /* Locked content aspect ratio (width / contentHeight, <= 0 = unlocked) */
+    virtual void setWindowAspectRatio(float ratio);
+    float getWindowAspectRatio() const
+    {
+        return m_AspectRatio;
+    }
     bool isWindowTransparent() const
     {
         return m_Transparent;
@@ -547,6 +553,7 @@ protected:
     bool m_CustomTitleBar = false;
     std::string m_Backdrop = "none";
     int m_CornerRadius     = 0;
+    float m_AspectRatio    = 0.0f;
     int m_TitleBarHeight  = 0;
     std::vector<WindowRect> m_TitleBarExclude;
 

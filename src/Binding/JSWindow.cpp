@@ -966,6 +966,19 @@ void JSWindow::resized(int width, int height)
     Context::GetObject<Frontend::Context>(m_Cx)->sizeChanged(width, height);
 }
 
+void JSWindow::fireResize(int width, int height)
+{
+    JS::RootedObject ev(m_Cx, JSEvents::CreateEventObject(m_Cx));
+    if (!ev) {
+        return;
+    }
+    JSObjectBuilder b(m_Cx, ev);
+    b.set("width", width);
+    b.set("height", height);
+    JS::RootedValue evVal(m_Cx, b.jsval());
+    this->fireJSEvent("resize", &evVal);
+}
+
 void JSWindow::mouseMove(int x, int y, int xrel, int yrel)
 {
     if (this->realMouseIgnored()) {
@@ -1356,6 +1369,34 @@ bool JSWindow::JSSetter_cornerRadius(JSContext *cx, JS::MutableHandleValue vp)
 
     Context::GetObject<Frontend::Context>(cx)->getUI()->setWindowCornerRadius(radius);
 
+    return true;
+}
+
+/* window.aspectRatio / window.setAspectRatio(ratio) : lock content width/height ratio (0 = unlocked) */
+bool JSWindow::JSGetter_aspectRatio(JSContext *cx, JS::MutableHandleValue vp)
+{
+    vp.setNumber(Context::GetObject<Frontend::Context>(cx)->getUI()->getWindowAspectRatio());
+    return true;
+}
+
+bool JSWindow::JSSetter_aspectRatio(JSContext *cx, JS::MutableHandleValue vp)
+{
+    double ratio = 0.0;
+    if (!JS::ToNumber(cx, vp, &ratio)) {
+        return false;
+    }
+    Context::GetObject<Frontend::Context>(cx)->getUI()->setWindowAspectRatio(static_cast<float>(ratio));
+    return true;
+}
+
+bool JSWindow::JS_setAspectRatio(JSContext *cx, JS::CallArgs &args)
+{
+    double ratio = 0.0;
+    if (args.length() >= 1 && !JS::ToNumber(cx, args[0], &ratio)) {
+        return false;
+    }
+    Context::GetObject<Frontend::Context>(cx)->getUI()->setWindowAspectRatio(static_cast<float>(ratio));
+    args.rval().setUndefined();
     return true;
 }
 
@@ -2100,6 +2141,7 @@ JSPropertySpec *JSWindow::ListProperties()
         CLASSMAPPER_PROP_G(JSWindow, titleBarStyle),
         CLASSMAPPER_PROP_GS(JSWindow, backdrop),
         CLASSMAPPER_PROP_GS(JSWindow, cornerRadius),
+        CLASSMAPPER_PROP_GS(JSWindow, aspectRatio),
         CLASSMAPPER_PROP_GS(JSWindow, top),
         CLASSMAPPER_PROP_GS(JSWindow, left),
         CLASSMAPPER_PROP_GS(JSWindow, innerWidth),
@@ -2127,6 +2169,7 @@ JSFunctionSpec *JSWindow::ListMethods()
         CLASSMAPPER_FN(JSWindow, openFileDialog, 2),
         CLASSMAPPER_FN(JSWindow, openDirDialog, 1),
         CLASSMAPPER_FN(JSWindow, setSize, 2),
+        CLASSMAPPER_FN(JSWindow, setAspectRatio, 1),
         CLASSMAPPER_FN(JSWindow, center, 0),
         CLASSMAPPER_FN(JSWindow, setPosition, 2),
         CLASSMAPPER_FN(JSWindow, setFrame, 4),

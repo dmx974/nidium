@@ -172,7 +172,8 @@ void UIInterface::setGLContextAttribute()
 
 bool UIInterface::createWindow(int width, int height)
 {
-    if (!m_Initialized) {
+    bool wasInitialized = m_Initialized;
+    if (!wasInitialized) {
         /*
             NIDIUM_HIDDEN_WINDOW=1 : the window is never shown, and the
             application neither comes to the front nor has an icon (macOS).
@@ -307,8 +308,11 @@ bool UIInterface::createWindow(int width, int height)
         this->m_Initialized = true;
     }
 
-    this->setWindowFrame(NIDIUM_WINDOWPOS_UNDEFINED_MASK,
-                         NIDIUM_WINDOWPOS_UNDEFINED_MASK, width, height);
+    if (!wasInitialized) {
+        this->setWindowSize(width, height);
+    } else if (width != this->m_Width || height != this->m_Height) {
+        this->setWindowSize(width, height);
+    }
 
     /*
         This will create root canvas, initial size and so on
@@ -911,6 +915,9 @@ void UIInterface::refresh()
         this->makeMainGLCurrent();
         this->m_NidiumCtx->forceDraw();
         this->m_NidiumCtx->frame();
+        /* Second pass paints layout/canvas/video updates triggered by JS resize callbacks */
+        this->m_NidiumCtx->forceDraw();
+        this->m_NidiumCtx->frame();
         this->makeMainGLCurrent();
         this->copyWindowImage();
     }
@@ -965,6 +972,9 @@ void UIInterface::getScreenSize(int *width, int *height)
 
 void UIInterface::setWindowPosition(int x, int y)
 {
+    if (x == NIDIUM_WINDOWPOS_UNDEFINED_MASK && y == NIDIUM_WINDOWPOS_UNDEFINED_MASK) {
+        return;
+    }
     SDL_SetWindowPosition(this->m_Win, (x == NIDIUM_WINDOWPOS_UNDEFINED_MASK)
                                            ? SDL_WINDOWPOS_UNDEFINED_MASK
                                            : x,
@@ -1038,6 +1048,14 @@ void UIInterface::setWindowResizable(bool resizable)
     }
 }
 
+void UIInterface::setWindowAspectRatio(float ratio)
+{
+    m_AspectRatio = (ratio > 0.0f && std::isfinite(ratio)) ? ratio : 0.0f;
+    if (this->m_Win) {
+        SDL_SetWindowAspectRatio(this->m_Win, m_AspectRatio, m_AspectRatio);
+    }
+}
+
 bool UIInterface::WatchEvents(void *arg, SDL_Event *event)
 {
     UIInterface *UI = static_cast<UIInterface *>(arg);
@@ -1054,19 +1072,22 @@ bool UIInterface::WatchEvents(void *arg, SDL_Event *event)
 void UIInterface::windowResized(int w, int h)
 {
     /*
-        Nothing to do when the size was set by setWindowSize()
+        Nothing to do when the size was set by setWindowSize() or re-entering
     */
-    if (!m_NidiumCtx || !this->isContextReady()
+    static thread_local bool s_InResize = false;
+    if (s_InResize || !m_NidiumCtx || !this->isContextReady()
         || (w == m_Width && h == m_Height) || w < 1 || h < 1) {
         return;
     }
 
-    m_Width  = w;
-    m_Height = h;
+    s_InResize = true;
+    m_Width    = w;
+    m_Height   = h;
 
-    /* Resize the root canvas, compute the layout and draw a frame */
+    /* Resize the root canvas, fire JS resize events, compute the layout and draw live */
     m_NidiumCtx->sizeNeedUpdate();
     m_NidiumCtx->sizeChanged(w, h);
+    s_InResize = false;
 }
 
 void UIInterface::setWindowFrame(int x, int y, int w, int h)
@@ -1295,6 +1316,7 @@ void UIInterface::stopApplication()
     }
 
     m_PendingRefresh = false;
+    this->setWindowAspectRatio(0.0f);
 
 #ifdef NIDIUM_METAL
     if (m_Metal) {

@@ -1108,10 +1108,13 @@ function selftest() {
 const MINW = 1600, MINH = 1000;
 let seenW = 0, seenH = 0;
 function fit() {
-    const W = window.innerWidth, H = window.innerHeight;
+    const barH = (window.customTitleBar && window.titleBarStyle === "nidium") ? 32 : 0;
+    const W = window.innerWidth, H = Math.max(1, window.innerHeight - barH);
     if (!(W > 0) || (W === seenW && H === seenH)) return;
     seenW = W; seenH = H;
     const k = Math.min(1, W / MINW, H / MINH);
+    root.style.flexGrow = 0;
+    root.style.flexShrink = 0;
     root.style.width = W / k;
     root.style.height = H / k;
     root.scale = k;
@@ -1122,6 +1125,10 @@ document.canvas.on("resize", fit);
 /* }}} */
 
 window.on("ready", () => {
+    // Lock the window's content aspect ratio (16:10) at the OS level so dragging any edge never exposes empty backdrop
+    if (typeof window.setAspectRatio === "function") {
+        window.setAspectRatio(MINW / MINH);
+    }
     // --size=1280x800: the layout follows the window (also when the user resizes it)
     const size = arg("size", null);
     if (size && window.setSize) { const [w, h] = size.split("x").map(Number); if (w > 0 && h > 0) window.setSize(w, h); }

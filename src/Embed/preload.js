@@ -69,6 +69,22 @@ Object.defineProperty(window, "_onready", {
                     }
                 }
                 document.canvas.add(bar);
+                /* Keep the framework windowbar above raw canvases added later in window.on("ready") (e.g. DAW) */
+                const origAdd = document.canvas.add.bind(document.canvas);
+                let liftingBar = false;
+                document.canvas.add = function(child) {
+                    const ret = origAdd(child);
+                    if (!liftingBar && child && child !== bar && bar.getParent() === document.canvas) {
+                        liftingBar = true;
+                        try {
+                            bar.removeFromParent();
+                            origAdd(bar);
+                        } finally {
+                            liftingBar = false;
+                        }
+                    }
+                    return ret;
+                };
             } catch (e) {
                 console.error("<titlebar>nidium</titlebar> : " + e.message);
             }

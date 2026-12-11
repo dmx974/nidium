@@ -354,6 +354,14 @@ void Context::sizeChanged(int w, int h)
     /* Skia GL */
     this->getRootHandler()->setSize(static_cast<int>(w), static_cast<int>(h));
 
+    /* Notify JS window.on("resize") / window.addEventListener("resize") listeners */
+    if (m_JS && m_JS->m_Cx) {
+        JSWindow *win = JSWindow::GetObject(m_JS);
+        if (win) {
+            win->fireResize(w, h);
+        }
+    }
+
     /* Redraw */
     m_UI->refresh();
 }

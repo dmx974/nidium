@@ -246,18 +246,43 @@ static LRESULT CALLBACK WindowProc(HWND hwnd,
             break;
         /*
             The acrylic of Windows 10 makes the window follow the mouse late
-            when it's moved or resized : a plain blur meanwhile.
+            when it's moved or resized : a plain blur meanwhile. Also run a
+            16 ms Win32 timer while in the modal size/move loop so animations,
+            video playback and live layout never freeze while dragging edges.
         */
         case WM_ENTERSIZEMOVE:
             ui->onSizeMove(true);
+            SetTimer(hwnd, 0x4E44, 16, nullptr);
             break;
         case WM_EXITSIZEMOVE:
+            KillTimer(hwnd, 0x4E44);
             ui->onSizeMove(false);
             break;
-        case WM_SIZE:
-            ui->updateCorners();
+        case WM_TIMER:
+            if (wParam == 0x4E44) {
+                ui->onSizeMoveTick();
+                return 0;
+            }
             break;
+        case WM_SIZING:
+            if (ui->constrainSizingRect(static_cast<int>(wParam), lParam)) {
+                return TRUE;
+            }
+            break;
+        case WM_SIZE: {
+            LRESULT ret = DefSubclassProc(hwnd, msg, wParam, lParam);
+            ui->updateCorners();
+            if (wParam != SIZE_MINIMIZED) {
+                int w = LOWORD(lParam);
+                int h = HIWORD(lParam);
+                if (w > 0 && h > 0) {
+                    ui->windowResized(w, h);
+                }
+            }
+            return ret;
+        }
         case WM_NCDESTROY:
+            KillTimer(hwnd, 0x4E44);
             RemoveWindowSubclass(hwnd, WindowProc, id);
             break;
     }
@@ -487,6 +512,109 @@ void UIWindowsInterface::setWindowCornerRadius(int radius)
     this->updateCorners();
 }
 
+void UIWindowsInterface::setWindowAspectRatio(float ratio)
+{
+    m_AspectRatio = (ratio > 0.0f && std::isfinite(ratio)) ? ratio : 0.0f;
+
+    /* Never delegate to SDL_SetWindowAspectRatio on Windows: with our WM_NCCALCSIZE
+       custom titlebar, SDL's AdjustWindowRectEx adds a phantom caption height that
+       causes runaway vertical growth. We constrain WM_SIZING directly below instead. */
+    HWND hwnd = m_Win ? WindowHandle(m_Win) : nullptr;
+    if (!hwnd || m_AspectRatio <= 0.0f || IsZoomed(hwnd)) {
+        return;
+    }
+
+    int barH = m_CustomTitleBar
+                   ? (m_TitleBarHeight > 0 ? m_TitleBarHeight : 32)
+                   : 0;
+    MONITORINFO mi = { sizeof(mi) };
+    int maxW = 4096, maxH = 2160;
+    if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi)) {
+        maxW = std::max(320, static_cast<int>(mi.rcWork.right - mi.rcWork.left));
+        maxH = std::max(240, static_cast<int>(mi.rcWork.bottom - mi.rcWork.top));
+    }
+    int maxContentH = std::max(200, maxH - barH);
+    int w = std::min(m_Width > 0 ? m_Width : 800, maxW);
+    int contentH = static_cast<int>(std::lround(w / m_AspectRatio));
+    if (contentH > maxContentH) {
+        contentH = maxContentH;
+        w = static_cast<int>(std::lround(contentH * m_AspectRatio));
+    }
+    int targetH = contentH + barH;
+    if (w != m_Width || targetH != m_Height) {
+        this->setWindowSize(w, targetH);
+    }
+}
+
+bool UIWindowsInterface::constrainSizingRect(int edge, intptr_t lParam)
+{
+    HWND hwnd = m_Win ? WindowHandle(m_Win) : nullptr;
+    if (!hwnd || m_AspectRatio <= 0.0f || IsZoomed(hwnd)) {
+        return false;
+    }
+
+    RECT *rc = reinterpret_cast<RECT *>(lParam);
+    if (!rc) {
+        return false;
+    }
+
+    int barH = m_CustomTitleBar
+                   ? (m_TitleBarHeight > 0 ? m_TitleBarHeight : 32)
+                   : 0;
+    int frameX = 0, frameY = 0;
+    if (!m_CustomTitleBar) {
+        RECT wr, cr;
+        GetWindowRect(hwnd, &wr);
+        GetClientRect(hwnd, &cr);
+        frameX = (wr.right - wr.left) - cr.right;
+        frameY = (wr.bottom - wr.top) - cr.bottom;
+    }
+
+    MONITORINFO mi = { sizeof(mi) };
+    int maxW = 4096, maxH = 2160;
+    if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi)) {
+        maxW = std::max(320, static_cast<int>(mi.rcWork.right - mi.rcWork.left) - frameX);
+        maxH = std::max(240, static_cast<int>(mi.rcWork.bottom - mi.rcWork.top) - frameY);
+    }
+
+    const int minW = 320;
+    int maxByH = static_cast<int>(std::lround(std::max(1, maxH - barH) * m_AspectRatio));
+    int clampedMaxW = std::max(minW, std::min(maxW, maxByH));
+    int minH = static_cast<int>(std::lround(minW / m_AspectRatio)) + barH;
+    int clampedMaxH = static_cast<int>(std::lround(clampedMaxW / m_AspectRatio)) + barH;
+
+    int curW = static_cast<int>(rc->right - rc->left) - frameX;
+    int curH = static_cast<int>(rc->bottom - rc->top) - frameY;
+
+    int newW = curW;
+    int newH = curH;
+
+    if (edge == WMSZ_TOP || edge == WMSZ_BOTTOM) {
+        newH = std::max(minH, std::min(clampedMaxH, curH));
+        newW = static_cast<int>(std::lround(std::max(1, newH - barH) * m_AspectRatio));
+    } else {
+        newW = std::max(minW, std::min(clampedMaxW, curW));
+        newH = static_cast<int>(std::lround(newW / m_AspectRatio)) + barH;
+    }
+
+    int totalW = newW + frameX;
+    int totalH = newH + frameY;
+
+    if (edge == WMSZ_LEFT || edge == WMSZ_TOPLEFT || edge == WMSZ_BOTTOMLEFT) {
+        rc->left = rc->right - totalW;
+    } else {
+        rc->right = rc->left + totalW;
+    }
+
+    if (edge == WMSZ_TOP || edge == WMSZ_TOPLEFT || edge == WMSZ_TOPRIGHT) {
+        rc->top = rc->bottom - totalH;
+    } else {
+        rc->bottom = rc->top + totalH;
+    }
+
+    return true;
+}
+
 void UIWindowsInterface::updateCorners()
 {
     HWND hwnd = m_Win ? WindowHandle(m_Win) : nullptr;
@@ -574,6 +702,26 @@ void UIWindowsInterface::onSizeMove(bool started)
         SetAccent(hwnd, started ? ACCENT_ENABLE_BLURBEHIND
                                 : ACCENT_ENABLE_ACRYLICBLURBEHIND);
     }
+}
+
+void UIWindowsInterface::onSizeMoveTick()
+{
+    if (!m_NidiumCtx || !this->isContextReady()) {
+        return;
+    }
+
+    int oswap = 0;
+    SDL_GL_GetSwapInterval(&oswap);
+    SDL_GL_SetSwapInterval(0);
+
+    this->makeMainGLCurrent();
+    if (m_NidiumCtx->frame()) {
+        this->makeMainGLCurrent();
+        this->copyWindowImage();
+        SDL_GL_SwapWindow(m_Win);
+    }
+
+    SDL_GL_SetSwapInterval(oswap);
 }
 
 /*

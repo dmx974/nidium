@@ -69,15 +69,19 @@ class App {
 
     layout() {
         const w = window.innerWidth, h = window.innerHeight;
-        this.background.left = 0; this.background.top = 0;
-        this.background.width = w; this.background.height = h;
+        const barH = (window.customTitleBar && window.titleBarStyle === "nidium") ? 32 : 0;
+        const availH = Math.max(1, h - barH);
+        this._barH = barH;
+        this.background.left = 0; this.background.top = barH;
+        this.background.width = w; this.background.height = availH;
         this.background.clear();
         const ctx = this.background.getContext("2d");
         ctx.fillStyle = T.css(T.bg);
-        ctx.fillRect(0, 0, w, h);
+        ctx.fillRect(0, 0, w, availH);
 
-        this.transport.layout(0, 0, w);
-        this.arrange.layout(0, T.transportH, w, h - T.transportH);
+        this.transport.layout(0, barH, w);
+        this.arrange.layout(0, barH + T.transportH, w, Math.max(1, availH - T.transportH));
+        this.requestFrame();
     }
 
     listen() {
@@ -94,6 +98,7 @@ class App {
 
         window.addEventListener("resize", () => this.layout());
         window.on("mousedown", (e) => {
+            if (e.y < (this._barH || 0)) return;
             if (!this.transport.mouseDown(e)) this.arrange.mouseDown(e, this.mods);
         });
         window.on("mousemove", (e) => this.arrange.mouseMove(e, this.mods));
