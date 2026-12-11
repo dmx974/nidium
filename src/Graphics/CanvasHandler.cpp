@@ -18,8 +18,11 @@
 
 #include "include/core/SkBlurTypes.h"
 #include "include/core/SkCanvas.h"
+#include "include/core/SkData.h"
 #include "include/core/SkMaskFilter.h"
 #include "include/core/SkPaint.h"
+#include "include/core/SkShader.h"
+#include "include/effects/SkRuntimeEffect.h"
 
 /* <windows.h> (included by the headers above) : CanvasHandler::MOUSE_EVENT */
 #undef MOUSE_EVENT
@@ -49,7 +52,7 @@ CanvasHandler::CanvasHandler(float width,
       m_Loaded(!lazyLoad), m_Cursor(UIInterface::ARROW)
 {
     m_Identifier.idx = ++nctx->m_CanvasCreatedIdx;
-    m_NidiumContext->m_CanvasListIdx.insert({m_Identifier.idx, this});
+    m_NidiumContext->registerCanvasSlot(m_Identifier.idx, this);
     m_Identifier.str = nullptr;
 
     if (!isnan(width)) {
@@ -66,11 +69,6 @@ CanvasHandler::CanvasHandler(float width,
 
     YGNodeSetContext(m_YogaRef, this);
 
-    YGNodeStyleSetPositionType(m_YogaRef, YGPositionTypeRelative);
-    //YGNodeStyleSetPosition(m_YogaRef, YGEdgeLeft, p_Left);
-    //YGNodeStyleSetPosition(m_YogaRef, YGEdgeTop, p_Top);
-
-
     if (p_Width >= 0) {
         YGNodeStyleSetWidth(m_YogaRef, p_Width);
     }
@@ -80,8 +78,6 @@ CanvasHandler::CanvasHandler(float width,
     }
 
     YGNodeStyleSetOverflow(m_YogaRef, YGOverflowScroll);
-    YGNodeStyleSetMinWidth(m_YogaRef, p_MinWidth);
-    YGNodeStyleSetMinHeight(m_YogaRef, p_MinHeight);
 
     memset(&m_MousePosition, 0, sizeof(m_MousePosition));
 
@@ -1299,6 +1295,14 @@ void CanvasHandler::setBox(const Box &box)
 {
     m_HasBox = true;
     m_Box    = box;
+
+    /* Pre-compute FNV-1a hash of the box once instead of every frame in boxArea() */
+    uint64_t hash        = 0xcbf29ce484222325ULL;
+    const uint8_t *bytes = reinterpret_cast<const uint8_t *>(&m_Box);
+    for (size_t i = 0; i < sizeof(m_Box); i++) {
+        hash = (hash ^ bytes[i]) * 0x100000001b3ULL;
+    }
+    m_BoxHash = hash | 1;
 }
 
 void CanvasHandler::clearBox()
@@ -1312,6 +1316,113 @@ static inline SkScalar BoxBlurToSigma(double blur)
     return blur > 0 ? 0.57735f * blur + 0.5f : 0;
 }
 
+/*
+ * 100% Portable Skia SkSL analytical rounded-box shadow (OpenGL, Metal,
+ * and Skia Graphite / Vulkan / D3D12). Computes the 2D Gaussian convolution
+ * of a rounded rectangle in a single GPU pass with zero blur FBOs.
+ */
+static sk_sp<SkRuntimeEffect> GetBoxShadowEffect()
+{
+    static sk_sp<SkRuntimeEffect> s_Effect = []() -> sk_sp<SkRuntimeEffect> {
+        static const char *kShadowSkSL = R"(
+uniform float4 uRect;
+uniform float4 uColor;
+uniform float2 uParams;
+
+float4 erf4(float4 x) {
+    float4 s = sign(x);
+    float4 a = abs(x);
+    float4 t = 1.0 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a;
+    t *= t;
+    return s - s / (t * t);
+}
+
+float shadowX(float x, float y, float sigma, float corner, float2 halfSize) {
+    float delta = min(halfSize.y - corner - abs(y), 0.0);
+    float curved = halfSize.x - corner + sqrt(max(0.0, corner * corner - delta * delta));
+    float4 integral = 0.5 + 0.5 * erf4(float4(x + curved, x - curved, 0.0, 0.0) * (0.70710678 / sigma));
+    return integral.x - integral.y;
+}
+
+half4 main(float2 coord) {
+    float2 lower = uRect.xy;
+    float2 upper = uRect.zw;
+    float2 center = 0.5 * (lower + upper);
+    float2 halfSize = 0.5 * (upper - lower);
+    float2 p = coord - center;
+    float sigma = max(uParams.y, 0.25);
+    float corner = clamp(uParams.x, 0.0, min(halfSize.x, halfSize.y));
+
+    float low = p.y - halfSize.y;
+    float high = p.y + halfSize.y;
+    float start = clamp(-3.0 * sigma, low, high);
+    float end = clamp(3.0 * sigma, low, high);
+    float step = (end - start) / 4.0;
+    float y = start + step * 0.5;
+    float value = 0.0;
+    for (int i = 0; i < 4; i++) {
+        float g = exp(-(y * y) / (2.0 * sigma * sigma)) * (0.39894228 / sigma);
+        value += shadowX(p.x, p.y - y, sigma, corner, halfSize) * g * step;
+        y += step;
+    }
+    float a = clamp(value, 0.0, 1.0) * uColor.a;
+    return half4(uColor.rgb * a, a);
+}
+)";
+        auto result = SkRuntimeEffect::MakeForShader(SkString(kShadowSkSL));
+        return result.effect;
+    }();
+    return s_Effect;
+}
+
+static bool DrawAnalyticalShadow(SkCanvas *canvas,
+                                 float left,
+                                 float top,
+                                 float width,
+                                 float height,
+                                 float radius,
+                                 float sigma,
+                                 uint32_t shadowColor,
+                                 float alphaMul)
+{
+    sk_sp<SkRuntimeEffect> effect = GetBoxShadowEffect();
+    if (!effect || sigma <= 0.0f) {
+        return false;
+    }
+
+    struct Uniforms
+    {
+        float rect[4];
+        float color[4];
+        float params[2];
+    };
+    Uniforms u;
+    u.rect[0]   = left;
+    u.rect[1]   = top;
+    u.rect[2]   = left + width;
+    u.rect[3]   = top + height;
+    u.color[0]  = SkColorGetR(shadowColor) * (1.0f / 255.0f);
+    u.color[1]  = SkColorGetG(shadowColor) * (1.0f / 255.0f);
+    u.color[2]  = SkColorGetB(shadowColor) * (1.0f / 255.0f);
+    u.color[3]  = SkColorGetA(shadowColor) * (1.0f / 255.0f) * alphaMul;
+    u.params[0] = radius > 0.0f ? radius : 0.0f;
+    u.params[1] = sigma;
+
+    sk_sp<SkData> data = SkData::MakeWithCopy(&u, sizeof(u));
+    sk_sp<SkShader> shader = effect->makeShader(std::move(data), nullptr, 0);
+    if (!shader) {
+        return false;
+    }
+
+    SkPaint paint;
+    paint.setShader(std::move(shader));
+
+    float pad = ceilf(sigma * 3.0f);
+    SkRect bounds = SkRect::MakeXYWH(left - pad, top - pad, width + pad * 2.0f, height + pad * 2.0f);
+    canvas->drawRect(bounds, paint);
+    return true;
+}
+
 void CanvasHandler::boxArea(float ratio, float *width, float *height, uint64_t *content) const
 {
     float w = this->getComputedWidth(), h = this->getComputedHeight(), c = p_Coating;
@@ -1320,18 +1431,13 @@ void CanvasHandler::boxArea(float ratio, float *width, float *height, uint64_t *
     *width  = ceilf(nidium_max(w + c * 2, 1) * ratio);
     *height = ceilf(nidium_max(h + c * 2, 1) * ratio);
 
-    /* FNV-1a of what is drawn */
+    /* Combine pre-computed box hash with current size & ratio */
     float size[4]  = { w, h, c, ratio };
-    uint64_t hash  = 0xcbf29ce484222325ULL;
-    auto add = [&hash](const void *data, size_t len) {
-        const uint8_t *bytes = static_cast<const uint8_t *>(data);
-        for (size_t i = 0; i < len; i++) {
-            hash = (hash ^ bytes[i]) * 0x100000001b3ULL;
-        }
-    };
-
-    add(&m_Box, sizeof(m_Box));
-    add(size, sizeof(size));
+    uint64_t hash  = m_BoxHash;
+    const uint8_t *bytes = reinterpret_cast<const uint8_t *>(size);
+    for (size_t i = 0; i < sizeof(size); i++) {
+        hash = (hash ^ bytes[i]) * 0x100000001b3ULL;
+    }
 
     /* 0 means "unknown" for the composition */
     *content = hash | 1;
@@ -1440,9 +1546,10 @@ bool CanvasHandler::drawPlainBox(SkCanvas *canvas, float ratio, float opacity,
     const Box &box = m_Box;
     bool fill      = box.fills();
     bool stroke    = box.strokes();
+    bool shadow    = fill && box.shadowBlur > 0 && SkColorGetA(box.shadowColor) != 0;
 
-    /* Shadows need drawBox(); fill and outer border are disjoint so opacity applies directly */
-    if (box.shadowBlur > 0 && SkColorGetA(box.shadowColor) != 0) {
+    /* Translucent shadowed boxes need a saveLayer in drawBox() */
+    if (shadow && opacity < 1.0f) {
         return false;
     }
 
@@ -1455,6 +1562,16 @@ bool CanvasHandler::drawPlainBox(SkCanvas *canvas, float ratio, float opacity,
     float oy      = y + coating * ratio;
     float w       = this->getComputedWidth() * ratio;
     float h       = this->getComputedHeight() * ratio;
+
+    if (shadow) {
+        float sigma = BoxBlurToSigma(box.shadowBlur) * ratio;
+        float bgAlpha = SkColorGetA(box.background) * (1.0f / 255.0f) * opacity;
+        if (!DrawAnalyticalShadow(canvas, ox + box.shadowX, oy + box.shadowY,
+                                  w, h, box.radius > 0 ? box.radius * ratio : 0.0f,
+                                  sigma, box.shadowColor, bgAlpha)) {
+            return false;
+        }
+    }
 
     if (fill) {
         SkRect rect = SkRect::MakeXYWH(ox, oy, w, h);
@@ -1871,7 +1988,7 @@ CanvasHandler::~CanvasHandler()
         cur = cnext;
     }
 
-    m_NidiumContext->m_CanvasListIdx.erase(m_Identifier.idx);
+    m_NidiumContext->unregisterCanvasSlot(m_Identifier.idx);
 
     if (m_Identifier.str) {
         m_NidiumContext->m_CanvasList.erase(m_Identifier.str);

@@ -31,9 +31,7 @@
                     st.applyTailwind("w-full h-full bg-zinc-950 flex flex-row flex-wrap items-start " + gapCls + " overflow-hidden");
                 },
                 createEl(cls) {
-                    const c = new Canvas(0, 0);
-                    c.applyTailwind(cls);
-                    return c;
+                    return new Canvas(cls);
                 },
                 append(parent, el) { parent.add(el); },
                 remove(el) { el.removeFromParent(); },

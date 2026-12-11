@@ -8,6 +8,7 @@
 
 #include <pthread.h>
 #include <atomic>
+#include <memory>
 #include <set>
 
 #include "Core/SharedMessages.h"
@@ -148,8 +149,9 @@ private:
     pthread_t m_GenesisThread;
     Target *m_Target;
 
-    /* Keep track on which objects we are listening events */
-    std::set<Events *> m_Listening_s;
+    /* Keep track on which objects we are listening events (inline 1-slot SBO: zero heap alloc) */
+    Events *m_FirstListening = nullptr;
+    std::unique_ptr<std::set<Events *>> m_ExtraListening;
 
 };
 

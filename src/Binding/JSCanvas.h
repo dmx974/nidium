@@ -107,6 +107,7 @@ protected:
                              double opacity);
     NIDIUM_DECL_JSCALL(tailwindStats);
     void JS_tailwindClearCache();
+    NIDIUM_DECL_JSCALL(setTransformsBatch);
     NIDIUM_DECL_JSCALL(getContext);
     void JS_setMeasure(class JSParagraph *paragraph);
     void JS_setLayoutPosition(double left, double top);

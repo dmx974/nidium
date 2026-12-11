@@ -69,3 +69,27 @@ Tests.register("Canvas.setTransformFast updates all transform fields & opacity i
     Assert.equal(c.translateY, 20);
     Assert(Math.abs(c.opacity - 0.6) < 0.01, "opacity < 0 leaves opacity unchanged");
 });
+
+Tests.register("new Canvas(tailwindClasses) & parent.setTransformsBatch(Float32Array)", function() {
+    const parent = new Canvas(200, 200);
+    const a = new Canvas("absolute w-4 h-4 bg-emerald-500 rounded-sm");
+    const b = new Canvas("absolute w-5 h-5 bg-cyan-500 rounded-md");
+    Assert.equal(a.width, 16);
+    Assert.equal(b.width, 20);
+    parent.add(a);
+    parent.add(b);
+
+    const buf2 = new Float32Array([12, 34, 56, 78]);
+    Assert.equal(parent.setTransformsBatch(buf2, 2), 2);
+    Assert.equal(a.translateX, 12);
+    Assert.equal(a.translateY, 34);
+    Assert.equal(b.translateX, 56);
+    Assert.equal(b.translateY, 78);
+
+    const buf6 = new Float32Array([1, 2, 1.5, 2.0, 90, 0.5, 3, 4, 0.5, 0.5, 180, 0.25]);
+    Assert.equal(parent.setTransformsBatch(buf6, 6), 2);
+    Assert.equal(a.rotate, 90);
+    Assert(Math.abs(a.opacity - 0.5) < 0.01);
+    Assert.equal(b.rotate, 180);
+    Assert(Math.abs(b.opacity - 0.25) < 0.01);
+});

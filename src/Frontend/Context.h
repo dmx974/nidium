@@ -294,19 +294,30 @@ public:
         return m_CanvasList.get(str);
     }
 
-    /* Every canvas, by its identifier (document.getMemoryStats()) */
-    const std::unordered_map<uint64_t, Graphics::CanvasHandler *> &getCanvases() const
+    /* Every canvas, by its numeric identifier (flat O(1) vector: zero per-element heap alloc) */
+    const std::vector<Graphics::CanvasHandler *> &getCanvases() const
     {
-        return m_CanvasListIdx;
+        return m_CanvasSlots;
     }
 
     Graphics::CanvasHandler *getCanvasByIdx(uint64_t idx)
     {
-        if (m_CanvasListIdx.count(idx)) {
-            return m_CanvasListIdx.at(idx);
-        }
+        return idx < m_CanvasSlots.size() ? m_CanvasSlots[idx] : nullptr;
+    }
 
-        return nullptr;
+    void registerCanvasSlot(uint64_t idx, Graphics::CanvasHandler *handler)
+    {
+        if (idx >= m_CanvasSlots.size()) {
+            m_CanvasSlots.resize(idx + 1, nullptr);
+        }
+        m_CanvasSlots[idx] = handler;
+    }
+
+    void unregisterCanvasSlot(uint64_t idx)
+    {
+        if (idx < m_CanvasSlots.size()) {
+            m_CanvasSlots[idx] = nullptr;
+        }
     }
 
     InputHandler *getInputHandler()
@@ -442,8 +453,8 @@ private:
     void initHandlers(int width, int height);
 
 
-    /* Hash of all canvases (key: numeric identifier) */
-    std::unordered_map<uint64_t, Graphics::CanvasHandler *> m_CanvasListIdx;
+    /* Flat table of all canvases indexed by numeric identifier */
+    std::vector<Graphics::CanvasHandler *> m_CanvasSlots;
     /* Hash of all canvases (key: string identifier) */
     Core::Hash<Graphics::CanvasHandler *> m_CanvasList;
 

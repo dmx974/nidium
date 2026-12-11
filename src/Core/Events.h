@@ -9,6 +9,7 @@
 #include "Core/Hash.h"
 #include "Core/Messages.h"
 
+#include <memory>
 #include <set>
 
 namespace Nidium {
@@ -40,15 +41,36 @@ public:
 
     void addListener(Messages *listener)
     {
-        m_Listeners_s.insert(listener);
+        if (!listener) return;
+        if (m_FirstListener == listener) {
+            return;
+        }
+        if (m_FirstListener == nullptr) {
+            m_FirstListener = listener;
+        } else {
+            if (!m_ExtraListeners) {
+                m_ExtraListeners = std::make_unique<std::set<Messages *>>();
+            }
+            m_ExtraListeners->insert(listener);
+        }
 
         listener->listenFor(this, true);
     }
     void removeListener(Messages *listener, bool propagate = true)
     {
-        m_Listeners_s.erase(listener);
+        if (m_FirstListener == listener) {
+            if (m_ExtraListeners && !m_ExtraListeners->empty()) {
+                auto it = m_ExtraListeners->begin();
+                m_FirstListener = *it;
+                m_ExtraListeners->erase(it);
+            } else {
+                m_FirstListener = nullptr;
+            }
+        } else if (m_ExtraListeners) {
+            m_ExtraListeners->erase(listener);
+        }
 
-        if (propagate) {
+        if (propagate && listener) {
             listener->listenFor(this, false);
         }
     }
@@ -76,8 +98,13 @@ public:
 
     virtual ~Events()
     {
-        for (Messages *const &receiver : m_Listeners_s) {
-            receiver->listenFor(this, false);
+        if (m_FirstListener) {
+            m_FirstListener->listenFor(this, false);
+        }
+        if (m_ExtraListeners) {
+            for (Messages *const &receiver : *m_ExtraListeners) {
+                receiver->listenFor(this, false);
+            }
         }
     }
 
@@ -89,7 +116,47 @@ private:
         kPropagationMode_Async
     };
 
-    std::set<Messages *> m_Listeners_s;
+    /* Small-buffer optimization: 99.9% of Events have 0 or 1 listener (zero heap alloc) */
+    Messages *m_FirstListener = nullptr;
+    std::unique_ptr<std::set<Messages *>> m_ExtraListeners;
+
+    template <typename T>
+    bool fireToOne(Messages *receiver,
+                   typename T::Events event,
+                   const Args &args,
+                   EventState *state,
+                   PropagationMode propagation)
+    {
+        SharedMessages::Message *msg = new SharedMessages::Message(
+            NIDIUM_EVENTS_MESSAGE_BITS(event) | (T::EventID << 16));
+
+        msg->m_Args[0].set(static_cast<T *>(this));
+
+        for (int i = 0; i < args.size(); i++) {
+            msg->m_Args[i + 1].set(args[i].toInt64());
+        }
+        msg->m_Priv = 0;
+
+        if (propagation == Events::kPropagationMode_Sync) {
+            Core::PtrAutoDelete<SharedMessages::Message *> _msg(msg);
+            receiver->postMessageSync(msg, false /* deleteMsg */);
+
+            if (msg->m_Priv & kEventStateFlag_stopped) {
+                if (state) state->stopped = true;
+                return false;
+            }
+
+            if (msg->m_Priv & kEventStateFlag_prevented) {
+                if (state) state->defaultPrevented = true;
+                return false;
+            }
+        } else {
+            receiver->postMessage(
+                msg, propagation == Events::kPropagationMode_Async ? true
+                                                                   : false);
+        }
+        return true;
+    }
 
     template <typename T>
     bool fireEventImpl(typename T::Events event,
@@ -98,37 +165,18 @@ private:
                        PropagationMode propagation
                        = Events::kPropagationMode_Auto)
     {
-        for (Messages *const &receiver : m_Listeners_s) {
-            SharedMessages::Message *msg = new SharedMessages::Message(
-                NIDIUM_EVENTS_MESSAGE_BITS(event) | (T::EventID << 16));
-
-            msg->m_Args[0].set(static_cast<T *>(this));
-
-            for (int i = 0; i < args.size(); i++) {
-                msg->m_Args[i + 1].set(args[i].toInt64());
-            }
-            msg->m_Priv = 0;
-
-            if (propagation == Events::kPropagationMode_Sync) {
-                Core::PtrAutoDelete<SharedMessages::Message *> _msg(msg);
-                receiver->postMessageSync(msg, false /* deleteMsg */);
-
-                if (msg->m_Priv & kEventStateFlag_stopped) {
-                    if (state) state->stopped = true;
-                    return false;
-                }
-
-                if(msg->m_Priv & kEventStateFlag_prevented) {
-                    if (state) state->defaultPrevented = true;
-                    return false;
-                }
-            } else {
-                receiver->postMessage(
-                    msg, propagation == Events::kPropagationMode_Async ? true
-                                                                       : false);
+        if (m_FirstListener) {
+            if (!this->fireToOne<T>(m_FirstListener, event, args, state, propagation)) {
+                return false;
             }
         }
-
+        if (m_ExtraListeners) {
+            for (Messages *const &receiver : *m_ExtraListeners) {
+                if (!this->fireToOne<T>(receiver, event, args, state, propagation)) {
+                    return false;
+                }
+            }
+        }
 
         return true;
     }

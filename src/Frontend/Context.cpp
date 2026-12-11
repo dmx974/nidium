@@ -1372,20 +1372,31 @@ bool Context::frame(bool draw)
                     rootctx->getSkiaContext()->resetGrBackendContext();
                 };
 
+                bool effectiveNeedClip = com.needClip;
+                if (effectiveNeedClip && item.clipMatrix.isIdentity()
+                    && item.clip.contains(SkRect::Make(item.bounds))) {
+                    /* Element is completely inside the axis-aligned clip rect */
+                    effectiveNeedClip = false;
+                }
+
                 if (!item.transformed) {
-                    drawItem(com.needClip);
+                    drawItem(effectiveNeedClip);
                     continue;
                 }
 
-                /* Transformed : its clip in its own space, then it in its */
+                /* Transformed : fast path when unclipped, else clip in clip space */
                 drawImages();
-                canvas->save();
-
-                if (com.needClip) {
-                    canvas->setMatrix(item.clipMatrix);
-                    canvas->clipRect(item.clip, true);
+                if (!effectiveNeedClip) {
+                    canvas->setMatrix(item.matrix);
+                    drawItem(false);
+                    drawImages();
+                    canvas->resetMatrix();
+                    continue;
                 }
 
+                canvas->save();
+                canvas->setMatrix(item.clipMatrix);
+                canvas->clipRect(item.clip, !item.clipMatrix.isIdentity());
                 canvas->setMatrix(item.matrix);
                 drawItem(false);
                 drawImages();

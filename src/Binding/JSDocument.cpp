@@ -413,8 +413,9 @@ JSObject *JSDocument::JS_getMemoryStats(JSContext *cx)
     };
 
     uint32_t n = 0;
-    for (const auto &entry : nctx->getCanvases()) {
-        CanvasHandler *handler = entry.second;
+    const auto &slots = nctx->getCanvases();
+    for (size_t idx = 0; idx < slots.size(); idx++) {
+        CanvasHandler *handler = slots[idx];
         Graphics::CanvasContext *context = handler ? handler->getContext() : nullptr;
         if (!context) {
             continue;
@@ -429,7 +430,7 @@ JSObject *JSDocument::JS_getMemoryStats(JSContext *cx)
         int width = 0, height = 0;
         context->getSize(&width, &height);
 
-        bool ok = num(obj, "idx", static_cast<double>(entry.first))
+        bool ok = num(obj, "idx", static_cast<double>(idx))
                   && num(obj, "width", width) && num(obj, "height", height);
 
         if (context->getContextType() == Graphics::CanvasContext::CONTEXT_2D) {

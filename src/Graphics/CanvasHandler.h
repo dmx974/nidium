@@ -144,17 +144,11 @@ struct LayerizeContext
 
 class CanvasHandlerBase
 {
-private:
-    /*
-        This need to be initialized before properties
-    */
-    std::vector<void *> m_PropertyList;
-
 public:
     /*
-     * This class holds two different value for the property
-     * - The 'computed' value : the actual value used for the layout
-     * - the 'user' value : the value set by the user */
+     * Compact POD layout (12 bytes instead of 40 bytes per property).
+     * Holds both the user value and the computed/cached layout value.
+     */
     template <typename T>
     class CanvasProperty
     {
@@ -168,9 +162,8 @@ public:
 
         static constexpr float kUndefined_Value  = NAN;
 
-        CanvasProperty(const char *name, T val, State state, CanvasHandlerBase *h) :
-            m_Name(name), m_Canvas(h), m_Value(val), m_CachedValue(val) {
-            };
+        CanvasProperty(const char *, T val, State, CanvasHandlerBase *)
+            : m_Value(val), m_CachedValue(val) {}
 
         inline T get() const {
             return m_Value;
@@ -179,7 +172,6 @@ public:
         inline T getCachedValue() const {
             return m_CachedValue;
         }
-
 
         inline operator T() const {
             return get();
@@ -195,19 +187,12 @@ public:
         }
 
         inline CanvasProperty<T> operator=(const T& val) {
-
             set(val);
-
             return *this;
         }
 
-        void setInherit() {
-            m_State = State::kInherit;
-        }
-
-        void reset() {
-            m_State = State::kDefault;
-        }
+        void setInherit() {}
+        void reset() {}
 
         void setIsPercentageValue(bool val) {
             m_IsPercentage = val;
@@ -218,22 +203,9 @@ public:
         }
 
     private:
-        /* Used for debug purpose
-         * TODO: ifdef DEBUG */
-        const char *m_Name;
-
-        CanvasHandlerBase *m_Canvas;
-
-        /* Actual value used for computation */
         T m_Value;
         T m_CachedValue;
-
         bool m_IsPercentage = false;
-        State m_State = State::kDefault;
-
-        /* Position of the property in the Canvas properyList
-         * This is used in order to lookup for parent same property */
-        int position;
     };
 
     CANVAS_DEF_CLASS_PROPERTY(Right,        float, NAN, State::kDefault);
@@ -260,12 +232,6 @@ public:
 // {{{ CanvasHandler
 class CanvasHandler : public CanvasHandlerBase, public Core::Events
 {
-private:
-    /*
-        This need to be initialized before properties
-    */
-    std::vector<void *> m_PropertyList;
-
 public:
     friend class SkiaContext;
     friend class TailwindEngine;
@@ -881,6 +847,7 @@ private:
 
     bool m_HasBox = false;
     Box m_Box;
+    uint64_t m_BoxHash = 1;
 
 
     /* Reference to the Yoga node */

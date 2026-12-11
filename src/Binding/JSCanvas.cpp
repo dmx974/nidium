@@ -1072,6 +1072,76 @@ void JSCanvas::JS_tailwindClearCache()
     Graphics::TailwindEngine::ClearCache();
 }
 
+/*
+ * Batch-updates child transforms in a single C++ loop over a Float32Array:
+ *   stride == 2 : [tx, ty] per child
+ *   stride == 6 : [tx, ty, sx, sy, rot, opacity] per child (opacity < 0 keeps current)
+ */
+bool JSCanvas::JS_setTransformsBatch(JSContext *cx, JS::CallArgs &args)
+{
+    if (args.length() < 1 || !args[0].isObject()) {
+        args.rval().setInt32(0);
+        return true;
+    }
+
+    JS::RootedObject arrObj(cx, &args[0].toObject());
+    if (!JS_IsFloat32Array(arrObj)) {
+        JS_ReportErrorUTF8(cx, "setTransformsBatch expects a Float32Array");
+        return false;
+    }
+
+    int32_t stride = 2;
+    if (args.length() >= 2 && args[1].isNumber()) {
+        stride = static_cast<int32_t>(args[1].toNumber());
+    }
+    if (stride != 2 && stride != 6) {
+        JS_ReportErrorUTF8(cx, "setTransformsBatch stride must be 2 or 6");
+        return false;
+    }
+
+    size_t len = 0;
+    bool isShared = false;
+    JS::AutoCheckCannotGC nogc;
+    float *data = JS_GetFloat32ArrayData(arrObj, &isShared, nogc);
+    len = JS_GetTypedArrayLength(arrObj);
+
+    if (!data || len < static_cast<size_t>(stride)) {
+        args.rval().setInt32(0);
+        return true;
+    }
+
+    size_t maxItems = len / static_cast<size_t>(stride);
+    size_t updated  = 0;
+    CanvasHandler *cur = m_CanvasHandler->getFirstChild();
+
+    if (stride == 2) {
+        while (cur && updated < maxItems) {
+            const float *p = data + updated * 2;
+            cur->m_Transform.translateX = p[0];
+            cur->m_Transform.translateY = p[1];
+            cur = cur->getNextSibling();
+            updated++;
+        }
+    } else {
+        while (cur && updated < maxItems) {
+            const float *p = data + updated * 6;
+            cur->m_Transform.translateX = p[0];
+            cur->m_Transform.translateY = p[1];
+            cur->m_Transform.scaleX     = p[2];
+            cur->m_Transform.scaleY     = p[3];
+            cur->m_Transform.rotate     = p[4];
+            if (p[5] >= 0.0f) {
+                cur->setPropOpacity(p[5]);
+            }
+            cur = cur->getNextSibling();
+            updated++;
+        }
+    }
+
+    args.rval().setInt32(static_cast<int32_t>(updated));
+    return true;
+}
+
 bool JSCanvas::JS_getContext(JSContext *cx, JS::CallArgs &args)
 {
 
@@ -2346,23 +2416,42 @@ JSCanvas *JSCanvas::Constructor(JSContext *cx, JS::CallArgs &args,
     JS::HandleObject obj)
 {
     double width = NAN, height = NAN;
-    CanvasHandler *handler;
+    std::string tailwindClasses;
+    bool arg0IsTailwind = false;
 
-    if (args.length() >= 1 && !args[0].isNullOrUndefined() && !JS::ToNumber(cx, args[0], &width)) {
-        width = NAN;
+    /* new Canvas("absolute w-4 h-4 bg-emerald-500") single-call Tailwind shorthand;
+       do NOT match numeric attribute strings like new Canvas("460", "270") from NML. */
+    if (args.length() == 1 && args[0].isString()) {
+        JS::RootedString str(cx, args[0].toString());
+        JSAutoByteString utf8;
+        if (utf8.encodeUtf8(cx, str) && utf8.ptr() && utf8.length() > 0) {
+            char c0 = utf8.ptr()[0];
+            if ((c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z') || c0 == '!' || c0 == '[') {
+                arg0IsTailwind = true;
+                tailwindClasses.assign(utf8.ptr(), utf8.length());
+            }
+        }
     }
 
-    if (args.length() >= 2 && !args[1].isNullOrUndefined() && !JS::ToNumber(cx, args[1], &height)) {
-        height = NAN;
+    if (!arg0IsTailwind) {
+        if (args.length() >= 1 && !args[0].isNullOrUndefined() && !JS::ToNumber(cx, args[0], &width)) {
+            width = NAN;
+        }
+        if (args.length() >= 2 && !args[1].isNullOrUndefined() && !JS::ToNumber(cx, args[1], &height)) {
+            height = NAN;
+        }
     }
 
-    handler = new CanvasHandler(width, height,
+    CanvasHandler *handler = new CanvasHandler(width, height,
         Context::GetObject<Frontend::Context>(cx), true);
 
     handler->m_Context = NULL;
     handler->m_JsCx    = cx;
     handler->m_JsObj   = obj;
 
+    if (arg0IsTailwind) {
+        Graphics::TailwindEngine::Apply(handler, tailwindClasses.data(), tailwindClasses.size());
+    }
 
     return new JSCanvas(handler);
 }
@@ -2377,6 +2466,7 @@ JSFunctionSpec *JSCanvas::ListMethods()
         CLASSMAPPER_FN_TYPED(JSCanvas, setTransformFast),
         CLASSMAPPER_FN(JSCanvas, tailwindStats, 0),
         CLASSMAPPER_FN_TYPED(JSCanvas, tailwindClearCache),
+        CLASSMAPPER_FN(JSCanvas, setTransformsBatch, 2),
         CLASSMAPPER_FN(JSCanvas, getContext, 1),
         CLASSMAPPER_FN(JSCanvas, setContext, 1),
         CLASSMAPPER_FN(JSCanvas, addSubCanvas, 1),

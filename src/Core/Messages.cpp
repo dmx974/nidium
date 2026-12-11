@@ -226,8 +226,14 @@ Messages::~Messages()
     m_Target->ownerIsGone();
     m_Target->unref();
 
-    for (Events *const &sender : m_Listening_s) {
-        sender->removeListener(this, false);
+    if (m_FirstListening) {
+        m_FirstListening->removeListener(this, false);
+        m_FirstListening = nullptr;
+    }
+    if (m_ExtraListening) {
+        for (Events *const &sender : *m_ExtraListening) {
+            sender->removeListener(this, false);
+        }
     }
 }
 
@@ -339,10 +345,31 @@ void Messages::InitReader(ape_global *ape)
 
 void Messages::listenFor(Events *obj, bool enable)
 {
+    if (!obj) return;
     if (enable) {
-        m_Listening_s.insert(obj);
+        if (m_FirstListening == obj) {
+            return;
+        }
+        if (m_FirstListening == nullptr) {
+            m_FirstListening = obj;
+        } else {
+            if (!m_ExtraListening) {
+                m_ExtraListening = std::make_unique<std::set<Events *>>();
+            }
+            m_ExtraListening->insert(obj);
+        }
     } else {
-        m_Listening_s.erase(obj);
+        if (m_FirstListening == obj) {
+            if (m_ExtraListening && !m_ExtraListening->empty()) {
+                auto it = m_ExtraListening->begin();
+                m_FirstListening = *it;
+                m_ExtraListening->erase(it);
+            } else {
+                m_FirstListening = nullptr;
+            }
+        } else if (m_ExtraListening) {
+            m_ExtraListening->erase(obj);
+        }
     }
 }
 
