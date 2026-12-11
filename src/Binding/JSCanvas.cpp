@@ -15,6 +15,7 @@
 #include "Graphics/Canvas3DContext.h"
 #include "Graphics/CanvasHandler.h"
 #include "Interface/UIInterface.h"
+#include "Graphics/Image.h"
 #include "Graphics/YogaEnums.h"
 #include "Interface/SystemInterface.h"
 #include "Binding/JSCanvas2DContext.h"
@@ -25,6 +26,7 @@
 #endif
 #include "Binding/JSEvents.h"
 #include "Binding/JSUtils.h"
+#include "Core/Utils.h"
 
 #include "Binding/JSApi.h"
 
@@ -256,6 +258,88 @@ void JSCanvas::JS_setLayoutPosition(double left, double top)
 bool JSCanvas::JS_setSurfaceSize(int32_t width, int32_t height)
 {
     return m_CanvasHandler->setSurfaceSize(width, height);
+}
+
+Graphics::Image *JSCanvas::Snapshot(Graphics::CanvasContext *context)
+{
+    if (context == nullptr) {
+        return nullptr;
+    }
+
+    switch (context->getContextType()) {
+        case CanvasContext::CONTEXT_2D: {
+            sk_sp<SkSurface> surface = static_cast<Canvas2DContext *>(context)->getSkiaContext()->getSurface();
+
+            return surface ? Graphics::Image::CreateFromSurface(surface) : nullptr;
+        }
+        case CanvasContext::CONTEXT_WEBGL: {
+            /*
+                The drawing buffer, as readPixels() gives it : the rows from
+                the bottom, and colors that are what the application wrote
+                (multiplied by their alpha unless it said otherwise)
+            */
+            Canvas3DContext *webgl = static_cast<Canvas3DContext *>(context);
+            int width = 0, height = 0;
+
+            webgl->getSize(&width, &height);
+
+            const uint8_t *pixels = width > 0 && height > 0 ? webgl->getPixels() : nullptr;
+
+            if (pixels == nullptr) {
+                return nullptr;
+            }
+
+            const Canvas3DContext::Attributes &attributes = webgl->getAttributes();
+            size_t rowBytes  = static_cast<size_t>(width) * 4;
+            sk_sp<SkData> data = SkData::MakeUninitialized(rowBytes * height);
+            uint8_t *rows    = static_cast<uint8_t *>(data->writable_data());
+
+            for (int row = 0; row < height; row++) {
+                memcpy(rows + row * rowBytes, pixels + (height - 1 - row) * rowBytes, rowBytes);
+            }
+
+            SkImageInfo info = SkImageInfo::Make(width, height, kRGBA_8888_SkColorType,
+                                                 !attributes.alpha ? kOpaque_SkAlphaType
+                                                 : attributes.premultipliedAlpha ? kPremul_SkAlphaType
+                                                                                 : kUnpremul_SkAlphaType);
+
+            return Graphics::Image::CreateFromSkImage(SkImages::RasterFromData(info, data, rowBytes));
+        }
+        default:
+            return nullptr;
+    }
+}
+
+/*
+    toDataURL() : what the canvas has, as a PNG in a data: URL (the one type
+    HTML asks for). "data:," when it has nothing to read.
+*/
+JSString *JSCanvas::JS_toDataURL(JSContext *cx)
+{
+    static const char kEmpty[]  = "data:,";
+    static const char kPrefix[] = "data:image/png;base64,";
+    Graphics::Image *image = Snapshot(m_CanvasHandler->getContext());
+    sk_sp<SkData> png      = image ? image->getPNG() : nullptr;
+
+    delete image;
+
+    if (!png || png->size() == 0) {
+        return JS_NewStringCopyZ(cx, kEmpty);
+    }
+
+    char *encoded = Core::Utils::B64Encode(png->bytes(), png->size());
+
+    if (encoded == nullptr) {
+        JS_ReportOutOfMemory(cx);
+        return nullptr;
+    }
+
+    std::string url(kPrefix);
+
+    url += encoded;
+    free(encoded);
+
+    return JS_NewStringCopyN(cx, url.data(), url.size());
 }
 
 /*
@@ -935,23 +1019,17 @@ bool JSCanvas::JS_getContext(JSContext *cx, JS::CallArgs &args)
     JS::RootedString mode(cx, args[0].toString());
     JSAutoByteString cmode(cx, mode);
     CanvasContext::mode ctxmode = CanvasContext::CONTEXT_2D;
-    /* 1 for "webgl" (and "experimental-webgl"), 2 for "webgl2" */
-    int webglVersion = 0;
+    /* Of WebGL : 1, or 2 for "webgl2" */
+    int version = 1;
     if (strncmp(cmode.ptr(), "2d", 2) == 0) {
         ctxmode = CanvasContext::CONTEXT_2D;
     } else if (strcmp(cmode.ptr(), "webgl2") == 0) {
-#ifdef NIDIUM_WEBGL_ANGLE
-        /* WebGL 2 needs a GLES 3 context of ANGLE (TODO) : not available */
-        args.rval().setNull();
-        return true;
-#else
-        ctxmode      = CanvasContext::CONTEXT_WEBGL;
-        webglVersion = 2;
-#endif
-    } else if (strncmp(cmode.ptr(), "webgl", 5) == 0
+        ctxmode = CanvasContext::CONTEXT_WEBGL;
+        version = 2;
+    } else if (strcmp(cmode.ptr(), "webgl") == 0
                || strcmp(cmode.ptr(), "experimental-webgl") == 0) {
-        ctxmode      = CanvasContext::CONTEXT_WEBGL;
-        webglVersion = 1;
+        ctxmode = CanvasContext::CONTEXT_WEBGL;
+        version = 1;
 #ifdef NIDIUM_WEBGPU
     } else if (strcmp(cmode.ptr(), "webgpu") == 0) {
         ctxmode = CanvasContext::CONTEXT_WEBGPU;
@@ -1008,6 +1086,56 @@ bool JSCanvas::JS_getContext(JSContext *cx, JS::CallArgs &args)
                 break;
             }
             case CanvasContext::CONTEXT_WEBGL: {
+#ifdef NIDIUM_WEBGL_ANGLE
+                /* getContext("webgl", { alpha: false, ... }) */
+                Canvas3DContext::Attributes attributes;
+
+                if (args.length() > 1 && args[1].isObject()) {
+                    JS::RootedObject asked(cx, &args[1].toObject());
+                    JS::RootedValue value(cx);
+                    /* In the order Web IDL reads the members of a dictionary */
+                    const struct {
+                        const char *name;
+                        bool *member;
+                    } members[] = {
+                        {"alpha", &attributes.alpha}, {"antialias", &attributes.antialias},
+                        {"depth", &attributes.depth}, {"premultipliedAlpha", &attributes.premultipliedAlpha},
+                        {"preserveDrawingBuffer", &attributes.preserveDrawingBuffer},
+                        {"stencil", &attributes.stencil},
+                    };
+
+                    for (const auto &member : members) {
+                        if (!JS_GetProperty(cx, asked, member.name, &value)) {
+                            return false;
+                        }
+
+                        if (!value.isUndefined()) {
+                            *member.member = JS::ToBoolean(value);
+                        }
+                    }
+                }
+
+                if (version == 2) {
+                    JSWebGL2RenderingContext *ctxWebGL2
+                        = new JSWebGL2RenderingContext(m_CanvasHandler, cx, width, height, ui, attributes);
+
+                    m_CanvasHandler->setContext(static_cast<Canvas3DContext *>(ctxWebGL2));
+
+                    JSCanvasCtx = JSWebGL2RenderingContext::CreateObject(cx, ctxWebGL2);
+
+                    break;
+                }
+
+                JSWebGLRenderingContext *ctxWebGL = new JSWebGLRenderingContext(
+                    m_CanvasHandler, cx,
+                    width,
+                    height,
+                    ui, attributes);
+
+                m_CanvasHandler->setContext(static_cast<Canvas3DContext *>(ctxWebGL));
+
+                JSCanvasCtx = JSWebGLRenderingContext::CreateObject(cx, ctxWebGL);
+#else
                 JS::RootedObject attributes(cx);
 
                 if (args.length() > 1 && args[1].isObject()) {
@@ -1015,12 +1143,13 @@ bool JSCanvas::JS_getContext(JSContext *cx, JS::CallArgs &args)
                 }
 
                 JSCanvasCtx = JSWebGLRenderingContext::CreateContext(
-                    cx, m_CanvasHandler, width, height, ui, webglVersion,
+                    cx, m_CanvasHandler, width, height, ui, version,
                     attributes);
 
                 if (!JSCanvasCtx) {
                     return false;
                 }
+#endif
 
                 break;
             }
@@ -1046,11 +1175,8 @@ bool JSCanvas::JS_getContext(JSContext *cx, JS::CallArgs &args)
         JSUtils::SetSlot(m_Instance, 0, JS::ObjectValue(*JSCanvasCtx));
 
     } else if (canvasctx->m_Mode != ctxmode
-               || (webglVersion
-                   && static_cast<JSWebGLRenderingContext *>(
-                          static_cast<Canvas3DContext *>(canvasctx))
-                              ->version()
-                          != webglVersion)) {
+               || (ctxmode == CanvasContext::CONTEXT_WEBGL
+                   && static_cast<Canvas3DContext *>(canvasctx)->getAttributes().version != version)) {
         JS::WarnUTF8(cx, "Bad context requested");
         /* A mode is requested but another one was already created */
         args.rval().setNull();
@@ -2214,6 +2340,7 @@ JSFunctionSpec *JSCanvas::ListMethods()
         CLASSMAPPER_FN_TYPED(JSCanvas, setLayoutPosition),
         CLASSMAPPER_FN_TYPED(JSCanvas, setLayoutLength),
         CLASSMAPPER_FN_TYPED(JSCanvas, setSurfaceSize),
+        CLASSMAPPER_FN_TYPED(JSCanvas, toDataURL),
         JS_FS_END
     };
 
@@ -2392,6 +2519,41 @@ void JSCanvas::onMessage(const SharedMessages::Message &msg)
 
             eventValue.setObjectOrNull(eventObj);
             this->fireJSEvent("contextlost", &eventValue);
+            break;
+        }
+        case NIDIUM_EVENT(CanvasHandler, WEBGLCONTEXTLOST_EVENT): {
+            JS::RootedObject eventObj(m_Cx, JSEvents::CreateEventObject(m_Cx));
+            JS::RootedValue eventValue(m_Cx);
+            JS::RootedValue prevented(m_Cx);
+
+            eventValue.setObjectOrNull(eventObj);
+            this->fireJSEvent("webglcontextlost", &eventValue);
+
+            /* A listener that calls preventDefault() says that it can handle a context that is restored */
+            if (eventObj && !JS_GetProperty(m_Cx, eventObj, "defaultPrevented", &prevented)) {
+                JS_ClearPendingException(m_Cx);
+            }
+
+            CanvasContext *context = m_CanvasHandler ? m_CanvasHandler->getContext() : nullptr;
+
+            if (context && context->m_Mode == CanvasContext::CONTEXT_WEBGL) {
+                static_cast<Canvas3DContext *>(context)->contextLostEventFired(prevented.isTrue());
+            }
+            break;
+        }
+        case NIDIUM_EVENT(CanvasHandler, WEBGLCONTEXTRESTORED_EVENT): {
+            CanvasContext *context = m_CanvasHandler ? m_CanvasHandler->getContext() : nullptr;
+
+            if (!context || context->m_Mode != CanvasContext::CONTEXT_WEBGL
+                || !static_cast<Canvas3DContext *>(context)->restoreLostContext()) {
+                break;
+            }
+
+            JS::RootedObject eventObj(m_Cx, JSEvents::CreateEventObject(m_Cx));
+            JS::RootedValue eventValue(m_Cx);
+
+            eventValue.setObjectOrNull(eventObj);
+            this->fireJSEvent("webglcontextrestored", &eventValue);
             break;
         }
         case NIDIUM_EVENT(CanvasHandler, LOADED_EVENT): {

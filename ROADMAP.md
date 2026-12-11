@@ -25,6 +25,34 @@ textures, and three.js with its WebGPU renderer as a test target and a page of t
    doesn't say (`__nidium__.gpu`, the formats of a canvas, what isn't supported).
 2. What is listed under "WebGPU, not done" in Graphics, when an application needs it.
 
+**WebGL, from its IDL** (started 2026-12-11). `CLAUDE.md` has what is done (WebGL section): with ANGLE, the
+bindings of WebGL 1 and WebGL 2 are generated from the IDL of Khronos, and their conformance tests measure them
+(`tests/webgl`: 903 of the 940 pages of WebGL 1 pass every check, 360 did with the binding written by hand;
+1932 of the 2072 pages of WebGL 2). What is left, in order:
+
+1. **The OpenGL of the system** (decided 2026-12-11: ANGLE there too; waits for the Linux build, see
+   Platforms). Without ANGLE (`NIDIUM_WEBGL_ANGLE=OFF`: Linux, and the `build/gl` directory) WebGL is still
+   the binding of 2016 (`JSWebGLLegacy.cpp`: WebGL 1 only, 205 pages of the conformance tests pass, with
+   crashes). ANGLE also draws with OpenGL and with Vulkan, which `cmake/angle` doesn't build: with one of
+   them Linux gets the generated bindings, and the old one, the translation of the shaders and the
+   emulation of what the core profile lacks are removed. Not started without a Linux to run it on: the
+   binding itself doesn't change, what is new is all specific to Linux (the display of ANGLE on EGL or GLX,
+   and a drawing buffer Skia can draw, which on macOS is an IOSurface: a dma-buf, or a texture of a context
+   that shares with the one of ANGLE), and the old binding is the only WebGL Linux has until that runs.
+   ANGLE on the OpenGL of macOS wouldn't tell: another display, another way to share, the driver of Apple.
+2. **What the conformance tests still miss** (when something needs it; `tests/webgl/cts.expected` and
+   `cts2.expected` have the pages). Pictures: the pixels of a `<video>` as a texture (colors that differ,
+   and three pages that wait for one), SVG images (out of scope), pictures with a color profile, 16 bits or
+   10 bits per channel, the orientation of EXIF, and an image whose alpha is almost zero (it's decoded
+   with its colors multiplied). The DOM: `new ImageData()`, the origin of pictures (doesn't apply),
+   `clientHeight` before the first layout, workers and reloads. Shaders: `__` in a name, sources that
+   aren't ASCII (2 pages throw in the harness). WebGL 2 only: a 2D canvas higher than 16384 pixels as the
+   source of a 3D texture, and a framebuffer whose texture has a base level over its last one, which ANGLE
+   finds complete (`immutable-tex-render-feedback`).
+3. **Not there at all**: the timer queries (`EXT_disjoint_timer_query`, and `_webgl2`), `OVR_multiview2`
+   (ANGLE doesn't have it on Metal), `drawingBufferStorage()`, a JPEG from `toDataURL()`, `toBlob()`, and
+   the tests of dEQP (`deqp/`, not run).
+
 The audio and video review ended on 2026-12-10 (see below for what it left).
 
 ## Audio and video
@@ -103,6 +131,10 @@ All later, each one small and independent:
   too (cubeb-pulse-rs, see `cmake/Dependencies.cmake`); its C backends (PulseAudio, ALSA) otherwise.
 - **The private APIs of CoreAudio** are off in the Rust backend of cubeb (`NO_PRIVATE_APIS_IN_COREAUDIO`): what
   they bring wasn't looked at.
+- **Dependencies shared by two checkouts** (idea). The keys of the stamps of `nidium_dependency()` have the
+  paths of the sources, so two checkouts can't share a `NIDIUM_DEPS_DIR` (see Build in `CLAUDE.md`). Keys
+  without the path of the checkout would let a git worktree build with the dependencies of the first one;
+  changing them builds everything again once.
 
 ### API of nidium
 

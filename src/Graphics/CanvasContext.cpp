@@ -537,7 +537,12 @@ void CanvasContext::preComposeOn(Canvas2DContext *layer,
                                        matrix);
 #endif
 
-    layer->drawTexture(this->getTextureID());
+    /*
+        The shader of a 2D canvas reads nothing out of it. A WebGL canvas has
+        no such shader, and one that is stretched (setSurfaceSize()) would
+        fade on half a pixel of its surface along its sides.
+    */
+    layer->drawTexture(this->getTextureID(), m_Mode == CONTEXT_2D);
 
 #ifndef NIDIUM_METAL
     if (backdrop) {

@@ -53,6 +53,8 @@ private:
     Graphics::Image *m_Image;
     IO::Stream *m_Stream;
     Path *m_Path;
+    /* The messages with the bytes of an image (src = buffer) that are on their way */
+    uint32_t m_EncodedPending = 0;
 };
 
 } // namespace Binding

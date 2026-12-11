@@ -18,8 +18,8 @@ namespace Graphics {
 
 /*
     A GLES 2.0 context of ANGLE, with the validation of WebGL, that draws with
-    Metal in an IOSurface (its framebuffer 0 : 4 samples per pixel, resolved in
-    the IOSurface, a depth and a stencil buffer).
+    Metal in an IOSurface (its framebuffer 0 : by default 4 samples per pixel,
+    resolved in the IOSurface, a depth and a stencil buffer ; see Attributes).
 
     It has nothing to do with the OpenGL of the system : the current context
     of ANGLE is its own, and its functions are the GL_Xxx() ones
@@ -29,8 +29,37 @@ namespace Graphics {
 class ANGLEContext
 {
 public:
+    /* What the framebuffer of a context has : the context attributes of WebGL */
+    struct Attributes
+    {
+        /* Without it the alpha of what is drawn is one, whatever is written */
+        bool alpha = true;
+        bool depth = true;
+        bool stencil = true;
+        /* 4 samples per pixel */
+        bool antialias = true;
+        /* False : the colors of the surface aren't multiplied by their alpha (for who draws it) */
+        bool premultipliedAlpha = true;
+        /*
+            False : a context for nidium itself (the shader of a 2D canvas),
+            with every extension of the GPU. True : the ones that
+            getExtension() of WebGL asks for.
+        */
+        bool webgl = true;
+        /* The version of OpenGL ES : 2 (WebGL 1), 3 (WebGL 2) */
+        int version = 2;
+        /*
+            False : two surfaces, the one that is drawn in and the one that is
+            shown, exchanged by present() (a drawing buffer of WebGL that
+            isn't preserved)
+        */
+        bool preserve = true;
+    };
+
+    /* The size is in pixels. Null if the context can't be created. */
+    static ANGLEContext *Create(int width, int height, const Attributes &attributes);
+
     /*
-        The size is in pixels. Null if the context can't be created.
         |plain| : a framebuffer with one sample per pixel, without depth nor
         stencil buffer (the shader of a 2D canvas, which draws one quad)
     */
@@ -54,9 +83,18 @@ public:
 
     /*
         The IOSurface as an image of the Skia context of nidium. It follows
-        what is drawn (after flush()), until setSize().
+        what is drawn (after flush()), until setSize() ; with two surfaces
+        it's what was drawn when present() was called, and nothing before.
     */
     sk_sp<SkImage> image();
+
+    /*
+        With two surfaces (see Attributes::preserve) : what was drawn becomes
+        what is shown, and the context (made current) draws in the other
+        surface, which has what was shown before : to clear. False, and
+        nothing changes, with one surface.
+    */
+    bool present();
 
 #ifdef NIDIUM_METAL
     /*
@@ -83,6 +121,11 @@ public:
         return m_Height;
     }
 
+    const Attributes &attributes() const
+    {
+        return m_Attributes;
+    }
+
 private:
     ANGLEContext() = default;
 
@@ -90,15 +133,20 @@ private:
     void destroySurface();
 
     void *m_Context = nullptr; /* EGLContext */
-    void *m_Surface = nullptr; /* EGLSurface */
-    IOSurfaceRef m_IOSurface = nullptr;
+    void *m_Config  = nullptr; /* EGLConfig */
+    Attributes m_Attributes;
+
+    /* One surface, or two : the one that is drawn in (m_Back) and the one that is shown (m_Front) */
+    void *m_Surfaces[2]         = { nullptr, nullptr }; /* EGLSurface */
+    IOSurfaceRef m_IOSurfaces[2] = { nullptr, nullptr };
+    int m_Back  = 0;
+    int m_Front = 0;
 
     int m_Width  = 0;
     int m_Height = 0;
 
-    /* The IOSurface for Skia */
-    IOSurfaceImage m_Image;
-    bool m_Plain = false;
+    /* The IOSurfaces for Skia */
+    IOSurfaceImage m_Images[2];
 
     /* wrapMetalTexture() : the id<MTLTexture>, its EGLImage and its texture */
     void *m_Wrapped         = nullptr;

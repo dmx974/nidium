@@ -6,6 +6,7 @@
 #include "Binding/JSImage.h"
 
 #include <stdio.h>
+#include <vector>
 
 #include <string>
 

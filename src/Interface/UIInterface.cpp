@@ -173,6 +173,22 @@ void UIInterface::setGLContextAttribute()
 bool UIInterface::createWindow(int width, int height)
 {
     if (!m_Initialized) {
+        /*
+            NIDIUM_HIDDEN_WINDOW=1 : the window is never shown, and the
+            application neither comes to the front nor has an icon (macOS).
+            Everything else runs as if it was : frames are drawn at each
+            refresh and the window can be read back. For what runs tests on
+            the desktop of somebody.
+        */
+        const char *hiddenEnv = getenv("NIDIUM_HIDDEN_WINDOW");
+        SDL_WindowFlags hidden = hiddenEnv != nullptr && hiddenEnv[0] != '\0' && hiddenEnv[0] != '0'
+                                     ? SDL_WINDOW_HIDDEN
+                                     : 0;
+
+        if (hidden) {
+            SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1");
+        }
+
         if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
             ndm_logf(NDM_LOG_ERROR, "UIInterface", "Can't init SDL:  %s", SDL_GetError());
             return false;
@@ -193,11 +209,11 @@ bool UIInterface::createWindow(int width, int height)
 #ifdef NIDIUM_METAL
         m_Win = SDL_CreateWindow(
             "nidium", width, height,
-            SDL_WINDOW_METAL | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+            SDL_WINDOW_METAL | SDL_WINDOW_HIGH_PIXEL_DENSITY | hidden);
 #else
         m_Win = SDL_CreateWindow(
             "nidium", width, height,
-            SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY
+            SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY | hidden
                 | (m_Transparent ? SDL_WINDOW_TRANSPARENT : 0)
 #ifdef _WIN32
                 /* Made invisible, then shown, by onWindowCreated() */

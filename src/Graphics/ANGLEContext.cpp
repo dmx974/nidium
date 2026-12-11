@@ -39,10 +39,6 @@ namespace Graphics {
 /* The context of ANGLE that is current (they are only used by the main thread) */
 static ANGLEContext *g_Current = nullptr;
 
-static EGLConfig g_Config = nullptr;
-/* One sample per pixel, no depth nor stencil buffer */
-static EGLConfig g_PlainConfig = nullptr;
-
 static EGLDisplay Display()
 {
     static EGLDisplay display = EGL_NO_DISPLAY;
@@ -81,42 +77,84 @@ static EGLDisplay Display()
         return EGL_NO_DISPLAY;
     }
 
-    /* What WebGL gives by default : antialiasing, depth and stencil */
-    const EGLint configAttributes[] = {
-        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
-        EGL_DEPTH_SIZE, 24, EGL_STENCIL_SIZE, 8,
-        EGL_SAMPLE_BUFFERS, 1, EGL_SAMPLES, 4,
-        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
-        EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
-        EGL_NONE
-    };
-
-    EGLint count = 0;
-
-    if (!EGL_ChooseConfig(dpy, configAttributes, &g_Config, 1, &count) || count < 1) {
-        ndm_logf(NDM_LOG_ERROR, "ANGLE", "No EGL config (EGL error 0x%x)", EGL_GetError());
-        return EGL_NO_DISPLAY;
-    }
-
-    const EGLint plainAttributes[] = {
-        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
-        EGL_DEPTH_SIZE, 0, EGL_STENCIL_SIZE, 0,
-        EGL_SAMPLE_BUFFERS, 0,
-        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
-        EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
-        EGL_NONE
-    };
-
-    if (!EGL_ChooseConfig(dpy, plainAttributes, &g_PlainConfig, 1, &count) || count < 1) {
-        g_PlainConfig = g_Config;
-    }
-
     display = dpy;
 
     return display;
 }
 
+/*
+    The config that has what the attributes ask for, and nothing more : ANGLE
+    has the eight of them (a depth buffer of 24 bits or none, a stencil buffer
+    of 8 bits or none, 4 samples or one), all with 8 bits of alpha (a surface
+    without alpha is a format of its IOSurface, see createSurface()).
+*/
+static EGLConfig ConfigFor(EGLDisplay display, const ANGLEContext::Attributes &attributes)
+{
+    static EGLConfig configs[8];
+    static bool tried[8];
+
+    int index = (attributes.depth ? 1 : 0) | (attributes.stencil ? 2 : 0) | (attributes.antialias ? 4 : 0);
+
+    if (tried[index]) {
+        return configs[index];
+    }
+
+    tried[index] = true;
+
+    const EGLint depth = attributes.depth ? 24 : 0, stencil = attributes.stencil ? 8 : 0,
+                 samples = attributes.antialias ? 4 : 0;
+    const EGLint wanted[] = {
+        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
+        EGL_DEPTH_SIZE, depth, EGL_STENCIL_SIZE, stencil,
+        EGL_SAMPLE_BUFFERS, samples ? 1 : 0, EGL_SAMPLES, samples,
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+        EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
+        EGL_NONE
+    };
+
+    /* These are minimums : the ones that have more come too */
+    EGLConfig found[64];
+    EGLint count = 0;
+
+    if (!EGL_ChooseConfig(display, wanted, found, 64, &count) || count < 1) {
+        ndm_logf(NDM_LOG_ERROR, "ANGLE", "No EGL config (EGL error 0x%x)", EGL_GetError());
+        return nullptr;
+    }
+
+    configs[index] = found[0];
+
+    for (EGLint i = 0; i < count; i++) {
+        EGLint hasDepth = 0, hasStencil = 0, hasSamples = 0;
+
+        EGL_GetConfigAttrib(display, found[i], EGL_DEPTH_SIZE, &hasDepth);
+        EGL_GetConfigAttrib(display, found[i], EGL_STENCIL_SIZE, &hasStencil);
+        EGL_GetConfigAttrib(display, found[i], EGL_SAMPLES, &hasSamples);
+
+        if ((hasDepth > 0) == (depth > 0) && (hasStencil > 0) == (stencil > 0)
+            && (hasSamples > 1) == (samples > 1)) {
+            configs[index] = found[i];
+            break;
+        }
+    }
+
+    return configs[index];
+}
+
 ANGLEContext *ANGLEContext::Create(int width, int height, bool plain)
+{
+    Attributes attributes;
+
+    if (plain) {
+        attributes.depth     = false;
+        attributes.stencil   = false;
+        attributes.antialias = false;
+        attributes.webgl     = false;
+    }
+
+    return Create(width, height, attributes);
+}
+
+ANGLEContext *ANGLEContext::Create(int width, int height, const Attributes &attributes)
 {
     EGLDisplay display = Display();
 
@@ -124,20 +162,25 @@ ANGLEContext *ANGLEContext::Create(int width, int height, bool plain)
         return nullptr;
     }
 
+    EGLConfig config = ConfigFor(display, attributes);
+
+    if (!config) {
+        return nullptr;
+    }
+
     const EGLint contextAttributes[] = {
-        EGL_CONTEXT_CLIENT_VERSION, 2,
+        EGL_CONTEXT_CLIENT_VERSION, attributes.version,
         /* The validation and the behaviors of WebGL */
         EGL_CONTEXT_WEBGL_COMPATIBILITY_ANGLE, EGL_TRUE,
         EGL_CONTEXT_BIND_GENERATES_RESOURCE_CHROMIUM, EGL_FALSE,
         /* Buffers and textures start filled with zeros */
         EGL_ROBUST_RESOURCE_INITIALIZATION_ANGLE, EGL_TRUE,
-        /* getExtension() doesn't exist yet : what the GPU has is enabled */
-        EGL_EXTENSIONS_ENABLED_ANGLE, EGL_TRUE,
+        /* WebGL enables the extensions that getExtension() is asked for ; a shader layer has what the GPU has */
+        EGL_EXTENSIONS_ENABLED_ANGLE, attributes.webgl ? EGL_FALSE : EGL_TRUE,
         EGL_NONE
     };
 
-    EGLContext context = EGL_CreateContext(display, plain ? g_PlainConfig : g_Config,
-                                           EGL_NO_CONTEXT, contextAttributes);
+    EGLContext context = EGL_CreateContext(display, config, EGL_NO_CONTEXT, contextAttributes);
 
     if (context == EGL_NO_CONTEXT) {
         ndm_logf(NDM_LOG_ERROR, "ANGLE", "Can't create a context (EGL error 0x%x)",
@@ -147,8 +190,9 @@ ANGLEContext *ANGLEContext::Create(int width, int height, bool plain)
 
     ANGLEContext *ctx = new ANGLEContext();
 
-    ctx->m_Context = context;
-    ctx->m_Plain   = plain;
+    ctx->m_Context    = context;
+    ctx->m_Config     = config;
+    ctx->m_Attributes = attributes;
 
     if (!ctx->createSurface(width, height)) {
         delete ctx;
@@ -179,18 +223,12 @@ ANGLEContext::~ANGLEContext()
 bool ANGLEContext::createSurface(int width, int height)
 {
     EGLDisplay display = Display();
+    int count          = m_Attributes.preserve ? 1 : 2;
 
     width  = nidium_max(width, 1);
     height = nidium_max(height, 1);
 
-    m_IOSurface = IOSurfaceImage::CreateSurface(width, height, IOSurfaceImage::kBGRA8_Format);
-
-    if (!m_IOSurface) {
-        ndm_logf(NDM_LOG_ERROR, "ANGLE", "Can't create an IOSurface of %dx%d", width, height);
-        return false;
-    }
-
-    EGLConfig config = m_Plain ? g_PlainConfig : g_Config;
+    EGLConfig config = static_cast<EGLConfig>(m_Config);
     EGLint target    = EGL_TEXTURE_2D;
     EGL_GetConfigAttrib(display, config, EGL_BIND_TO_TEXTURE_TARGET_ANGLE, &target);
 
@@ -199,27 +237,43 @@ bool ANGLEContext::createSurface(int width, int height)
         EGL_HEIGHT, height,
         EGL_IOSURFACE_PLANE_ANGLE, 0,
         EGL_TEXTURE_TARGET, target,
-        EGL_TEXTURE_INTERNAL_FORMAT_ANGLE, 0x80E1 /* GL_BGRA_EXT */,
+        /*
+            GL_RGB : a surface whose alpha is one and stays so, whatever is
+            drawn (ANGLE never writes it). Its memory is the same.
+        */
+        EGL_TEXTURE_INTERNAL_FORMAT_ANGLE, m_Attributes.alpha ? 0x80E1 /* GL_BGRA_EXT */ : 0x1907 /* GL_RGB */,
         EGL_TEXTURE_FORMAT, EGL_TEXTURE_RGBA,
         EGL_TEXTURE_TYPE_ANGLE, 0x1401 /* GL_UNSIGNED_BYTE */,
         EGL_NONE
     };
 
-    EGLSurface surface = EGL_CreatePbufferFromClientBuffer(
-        display, EGL_IOSURFACE_ANGLE, m_IOSurface, config, surfaceAttributes);
+    for (int i = 0; i < count; i++) {
+        m_IOSurfaces[i] = IOSurfaceImage::CreateSurface(width, height, IOSurfaceImage::kBGRA8_Format);
 
-    if (surface == EGL_NO_SURFACE) {
-        ndm_logf(NDM_LOG_ERROR, "ANGLE", "Can't create a surface of %dx%d (EGL error 0x%x)",
-                 width, height, EGL_GetError());
-        CFRelease(m_IOSurface);
-        m_IOSurface = nullptr;
+        if (!m_IOSurfaces[i]) {
+            ndm_logf(NDM_LOG_ERROR, "ANGLE", "Can't create an IOSurface of %dx%d", width, height);
+            this->destroySurface();
 
-        return false;
+            return false;
+        }
+
+        m_Surfaces[i] = EGL_CreatePbufferFromClientBuffer(display, EGL_IOSURFACE_ANGLE, m_IOSurfaces[i], config,
+                                                          surfaceAttributes);
+
+        if (m_Surfaces[i] == EGL_NO_SURFACE) {
+            ndm_logf(NDM_LOG_ERROR, "ANGLE", "Can't create a surface of %dx%d (EGL error 0x%x)",
+                     width, height, EGL_GetError());
+            m_Surfaces[i] = nullptr;
+            this->destroySurface();
+
+            return false;
+        }
     }
 
-    m_Surface = surface;
-    m_Width   = width;
-    m_Height  = height;
+    m_Back   = 0;
+    m_Front  = 0;
+    m_Width  = width;
+    m_Height = height;
 
     return true;
 }
@@ -233,16 +287,18 @@ void ANGLEContext::destroySurface()
         g_Current = nullptr;
     }
 
-    m_Image.reset();
+    for (int i = 0; i < 2; i++) {
+        m_Images[i].reset();
 
-    if (m_Surface) {
-        EGL_DestroySurface(display, static_cast<EGLSurface>(m_Surface));
-        m_Surface = nullptr;
-    }
+        if (m_Surfaces[i]) {
+            EGL_DestroySurface(display, static_cast<EGLSurface>(m_Surfaces[i]));
+            m_Surfaces[i] = nullptr;
+        }
 
-    if (m_IOSurface) {
-        CFRelease(m_IOSurface);
-        m_IOSurface = nullptr;
+        if (m_IOSurfaces[i]) {
+            CFRelease(m_IOSurfaces[i]);
+            m_IOSurfaces[i] = nullptr;
+        }
     }
 }
 
@@ -252,10 +308,9 @@ bool ANGLEContext::makeCurrent()
         return true;
     }
 
-    if (!m_Surface
-        || !EGL_MakeCurrent(Display(), static_cast<EGLSurface>(m_Surface),
-                            static_cast<EGLSurface>(m_Surface),
-                            static_cast<EGLContext>(m_Context))) {
+    EGLSurface surface = static_cast<EGLSurface>(m_Surfaces[m_Back]);
+
+    if (!surface || !EGL_MakeCurrent(Display(), surface, surface, static_cast<EGLContext>(m_Context))) {
         return false;
     }
 
@@ -281,10 +336,30 @@ void ANGLEContext::flush()
     EGL_WaitUntilWorkScheduledANGLE(Display());
 }
 
+bool ANGLEContext::present()
+{
+    if (!m_Surfaces[1]) {
+        return false;
+    }
+
+    /* What was drawn is on its way before the surface is somebody else's to read */
+    this->flush();
+
+    m_Front = m_Back;
+    m_Back  = 1 - m_Back;
+
+    if (g_Current == this) {
+        g_Current = nullptr;
+    }
+
+    return this->makeCurrent();
+}
+
 sk_sp<SkImage> ANGLEContext::image()
 {
     /* The first row of the surface is the bottom of what GL drew */
-    return m_Image.get(m_IOSurface, m_Width, m_Height, IOSurfaceImage::kBGRA8_Format, true);
+    return m_Images[m_Front].get(m_IOSurfaces[m_Front], m_Width, m_Height, IOSurfaceImage::kBGRA8_Format, true,
+                                 false, 0, m_Attributes.alpha && !m_Attributes.premultipliedAlpha);
 }
 
 #ifdef NIDIUM_METAL

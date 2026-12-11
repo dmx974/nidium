@@ -5,6 +5,8 @@
 */
 #include "Graphics/Canvas3DContext.h"
 
+#include "Graphics/CanvasHandler.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,6 +32,11 @@
 using Nidium::Interface::UIInterface;
 using Nidium::Interface::SystemInterface;
 
+#ifdef NIDIUM_WEBGL_ANGLE
+/* OES_draw_buffers_indexed, which <angle_entry_points.h> doesn't have */
+extern "C" void GL_ColorMaskiOES(GLuint index, GLboolean r, GLboolean g, GLboolean b, GLboolean a);
+#endif
+
 namespace Nidium {
 namespace Graphics {
 
@@ -46,6 +53,29 @@ namespace Graphics {
 #define GL_CALL_RET(X, RET) \
     NIDIUM_GL_CALL_RET(m_GLState->getNidiumGLContext(), X, RET)
 #endif
+
+/*
+    A canvas can be given any size, a drawing buffer can't : past what the GPU
+    takes (a texture of Metal bigger than its limit ends the process) or a
+    reasonable amount of memory, the buffer is smaller than its canvas and
+    stretched to it, as WebGL says (drawingBufferWidth tells). Scaled down by
+    steps, as Chrome does.
+*/
+static void ClampDrawingBuffer(int *width, int *height)
+{
+    static const int kMaxSide       = 16384;
+    static const int64_t kMaxPixels = 64 * 1024 * 1024;
+
+    int w = nidium_max(*width, 0), h = nidium_max(*height, 0);
+
+    while (w > kMaxSide || h > kMaxSide || static_cast<int64_t>(w) * h > kMaxPixels) {
+        w = nidium_max(static_cast<int>(w * 0.75), 1);
+        h = nidium_max(static_cast<int>(h * 0.75), 1);
+    }
+
+    *width  = w;
+    *height = h;
+}
 
 Canvas3DContext::~Canvas3DContext()
 {
@@ -70,10 +100,15 @@ Canvas3DContext::Canvas3DContext(CanvasHandler *handler,
                                  int width,
                                  int height,
                                  UIInterface *ui,
-                                 int samples)
-    : CanvasContext(handler), m_Flags(0), m_Samples(samples)
+                                 const Attributes &attributes)
+    : CanvasContext(handler), m_Flags(0), m_Samples(attributes.antialias ? 4 : 0), m_Attributes(attributes)
 {
     m_Mode = CONTEXT_WEBGL;
+
+#ifndef NIDIUM_WEBGL_ANGLE
+    /* The framebuffer of createFBO() */
+    m_Attributes.stencil = true;
+#endif
 
     memset(&m_CachedPixels, 0, sizeof(m_CachedPixels));
     memset(&m_GLObjects, 0, sizeof(m_GLObjects));
@@ -82,6 +117,7 @@ Canvas3DContext::Canvas3DContext(CanvasHandler *handler,
 
     m_Device.width  = width * ratio;
     m_Device.height = height * ratio;
+    ClampDrawingBuffer(&m_Device.width, &m_Device.height);
 
     this->createFBO(m_Device.width, m_Device.height);
 }
@@ -103,6 +139,7 @@ void Canvas3DContext::setSize(float width, float height, bool redraw)
     float ratio      = this->getPixelRatio();
     int deviceWidth  = static_cast<int>(ceilf(width * ratio));
     int deviceHeight = static_cast<int>(ceilf(height * ratio));
+    ClampDrawingBuffer(&deviceWidth, &deviceHeight);
 
     /* |width| and |height| are logical pixels : the same size isn't allocated again */
     if (deviceWidth == m_Device.width && deviceHeight == m_Device.height) {
@@ -179,6 +216,35 @@ sk_sp<SkImage> Canvas3DContext::composeImage(Composed *info)
         return nullptr;
     }
 
+    if (!m_Attributes.preserveDrawingBuffer) {
+        /*
+            As on the web : what was drawn since the last frame is what is
+            shown, and the application goes on in a buffer that is cleared.
+            Two surfaces that are exchanged : the one that is shown stays as
+            it is while nothing is drawn (the window can be drawn again from
+            it), whatever the application reads meanwhile.
+        */
+        if (m_Drawn) {
+            m_Drawn = false;
+            m_ContentVersion++;
+
+            if (m_ANGLE->present() && this->useANGLE()) {
+                this->resetDrawingBuffer();
+            }
+        } else {
+            /*
+                Nothing to show, but what was asked goes to the GPU as it
+                does when the web gets back to its loop : a sync object or
+                a query nothing flushed would never be done
+            */
+            this->flush();
+        }
+
+        info->content = m_ContentVersion;
+
+        return m_ANGLE->image();
+    }
+
     /* Any call may have changed what is displayed */
     if (m_NeedsFlush) {
         m_ContentVersion++;
@@ -226,14 +292,43 @@ uint8_t *Canvas3DContext::getPixels()
             m_CachedPixels.width * m_CachedPixels.height, 4);
     }
 
-    /* The application can have its own framebuffer bound */
-    GLint current = 0;
+    /*
+        The application can have its own framebuffer bound, and with WebGL 2
+        (OpenGL ES 3) one to read and one to draw, a buffer to read in, and
+        rows that aren't the ones of the picture.
+    */
+    bool es3      = m_Attributes.version == 2 && this->useANGLE();
+    GLenum target = es3 ? GL_READ_FRAMEBUFFER : GL_FRAMEBUFFER;
+    GLint current = 0, buffer = 0, rowLength = 0, skipRows = 0, skipPixels = 0, alignment = 4;
 
-    GL_CALL(GetIntegerv(GL_FRAMEBUFFER_BINDING, &current));
-    GL_CALL(BindFramebuffer(GL_FRAMEBUFFER, 0));
+    GL_CALL(GetIntegerv(es3 ? GL_READ_FRAMEBUFFER_BINDING : GL_FRAMEBUFFER_BINDING, &current));
+    GL_CALL(BindFramebuffer(target, 0));
+
+    if (es3) {
+        GL_CALL(GetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &buffer));
+        GL_CALL(GetIntegerv(GL_PACK_ROW_LENGTH, &rowLength));
+        GL_CALL(GetIntegerv(GL_PACK_SKIP_ROWS, &skipRows));
+        GL_CALL(GetIntegerv(GL_PACK_SKIP_PIXELS, &skipPixels));
+        GL_CALL(BindBuffer(GL_PIXEL_PACK_BUFFER, 0));
+        GL_CALL(PixelStorei(GL_PACK_ROW_LENGTH, 0));
+        GL_CALL(PixelStorei(GL_PACK_SKIP_ROWS, 0));
+        GL_CALL(PixelStorei(GL_PACK_SKIP_PIXELS, 0));
+    }
+
+    GL_CALL(GetIntegerv(GL_PACK_ALIGNMENT, &alignment));
+    GL_CALL(PixelStorei(GL_PACK_ALIGNMENT, 4));
     GL_CALL(ReadPixels(0, 0, m_Device.width, m_Device.height, GL_RGBA,
                        GL_UNSIGNED_BYTE, m_CachedPixels.pixels));
-    GL_CALL(BindFramebuffer(GL_FRAMEBUFFER, current));
+    GL_CALL(PixelStorei(GL_PACK_ALIGNMENT, alignment));
+
+    if (es3) {
+        GL_CALL(PixelStorei(GL_PACK_ROW_LENGTH, rowLength));
+        GL_CALL(PixelStorei(GL_PACK_SKIP_ROWS, skipRows));
+        GL_CALL(PixelStorei(GL_PACK_SKIP_PIXELS, skipPixels));
+        GL_CALL(BindBuffer(GL_PIXEL_PACK_BUFFER, buffer));
+    }
+
+    GL_CALL(BindFramebuffer(target, current));
 
     return m_CachedPixels.pixels;
 }
@@ -243,10 +338,108 @@ uint8_t *Canvas3DContext::getPixels()
     resolved in an IOSurface, with a depth and a stencil buffer. A surface
     starts cleared (EGL_ROBUST_RESOURCE_INITIALIZATION_ANGLE).
 */
+bool Canvas3DContext::recreateContext()
+{
+    delete m_ANGLE;
+    m_ANGLE = nullptr;
+    /* Another image, with nothing in it */
+    m_ContentVersion++;
+
+    return this->createFBO(m_Device.width, m_Device.height);
+}
+
+/*
+    What a drawing buffer of WebGL starts with : nothing (opaque black when it
+    has no alpha), a depth of one, a stencil of zero. ANGLE fills what it
+    makes with zeros and nothing else : a depth of zero, so nothing passes the
+    depth test until the application clears, which it doesn't have to, and a
+    surface without alpha is opaque but for the samples it's resolved from
+    (antialias) : a first clear that doesn't write the alpha (colorMask())
+    left them at zero, which is what readPixels() read. It's also what a
+    buffer that isn't preserved is again once it was shown.
+
+    The state of the application is left as it is. With WebGL 2 (OpenGL ES
+    3) : the framebuffer that is drawn in, nothing is cleared while
+    discarding, and each color buffer can have its mask.
+*/
+void Canvas3DContext::resetDrawingBuffer()
+{
+    bool es3            = m_Attributes.version == 2;
+    bool indexed        = this->hasIndexedColorMasks();
+    GLenum target       = es3 ? GL_DRAW_FRAMEBUFFER : GL_FRAMEBUFFER;
+    GLint framebuffer   = 0, stencil = 0, stencilMask = 0, stencilBackMask = 0;
+    GLboolean mask[4]   = { GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE };
+    GLfloat color[4]    = { 0, 0, 0, 0 };
+    GLfloat depth       = 1;
+    GLboolean depthMask = GL_TRUE;
+    GLboolean scissor   = GL_IsEnabled(GL_SCISSOR_TEST);
+    GLboolean discard   = es3 ? GL_IsEnabled(GL_RASTERIZER_DISCARD) : GL_FALSE;
+    auto colorMask      = [indexed](GLboolean r, GLboolean g, GLboolean b, GLboolean a) {
+        if (indexed) {
+            /* The first one is the only one of the drawing buffer */
+            GL_ColorMaskiOES(0, r, g, b, a);
+        } else {
+            GL_ColorMask(r, g, b, a);
+        }
+    };
+
+    GL_GetIntegerv(es3 ? GL_DRAW_FRAMEBUFFER_BINDING : GL_FRAMEBUFFER_BINDING, &framebuffer);
+    GL_GetBooleanv(GL_COLOR_WRITEMASK, mask);
+    GL_GetFloatv(GL_COLOR_CLEAR_VALUE, color);
+    GL_GetFloatv(GL_DEPTH_CLEAR_VALUE, &depth);
+    GL_GetBooleanv(GL_DEPTH_WRITEMASK, &depthMask);
+    GL_GetIntegerv(GL_STENCIL_CLEAR_VALUE, &stencil);
+    GL_GetIntegerv(GL_STENCIL_WRITEMASK, &stencilMask);
+    GL_GetIntegerv(GL_STENCIL_BACK_WRITEMASK, &stencilBackMask);
+
+    GL_BindFramebuffer(target, 0);
+    GL_Disable(GL_SCISSOR_TEST);
+    if (discard) {
+        GL_Disable(GL_RASTERIZER_DISCARD);
+    }
+
+    colorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    GL_ClearColor(0, 0, 0, m_Attributes.alpha ? 0 : 1);
+    GL_DepthMask(GL_TRUE);
+    GL_ClearDepthf(1);
+    GL_StencilMaskSeparate(GL_FRONT, 0xFFFFFFFF);
+    GL_StencilMaskSeparate(GL_BACK, 0xFFFFFFFF);
+    GL_ClearStencil(0);
+    GL_Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+
+    GL_ClearStencil(stencil);
+    GL_StencilMaskSeparate(GL_FRONT, static_cast<GLuint>(stencilMask));
+    GL_StencilMaskSeparate(GL_BACK, static_cast<GLuint>(stencilBackMask));
+    GL_ClearDepthf(depth);
+    GL_DepthMask(depthMask);
+    GL_ClearColor(color[0], color[1], color[2], color[3]);
+    colorMask(mask[0], mask[1], mask[2], mask[3]);
+
+    if (scissor) {
+        GL_Enable(GL_SCISSOR_TEST);
+    }
+    if (discard) {
+        GL_Enable(GL_RASTERIZER_DISCARD);
+    }
+    GL_BindFramebuffer(target, framebuffer);
+}
+
 bool Canvas3DContext::createFBO(int width, int height)
 {
+    bool created = !m_ANGLE;
+
     if (!m_ANGLE) {
-        m_ANGLE = ANGLEContext::Create(width, height);
+        ANGLEContext::Attributes attributes;
+
+        attributes.alpha              = m_Attributes.alpha;
+        attributes.depth              = m_Attributes.depth;
+        attributes.stencil            = m_Attributes.stencil;
+        attributes.antialias          = m_Attributes.antialias;
+        attributes.premultipliedAlpha = m_Attributes.premultipliedAlpha;
+        attributes.version            = m_Attributes.version == 2 ? 3 : 2;
+        attributes.preserve           = m_Attributes.preserveDrawingBuffer;
+
+        m_ANGLE = ANGLEContext::Create(width, height, attributes);
 
         if (!m_ANGLE) {
             ndm_log(NDM_LOG_ERROR, "Canvas3DContext", "Can't create a WebGL context");
@@ -257,11 +450,28 @@ bool Canvas3DContext::createFBO(int width, int height)
         return false;
     }
 
-    GL_CALL(BindFramebuffer(GL_FRAMEBUFFER, 0));
-    GL_CALL(ClearColor(0., 0., 0., 0.));
-    GL_CALL(Viewport(0, 0, width, height));
-    GL_CALL(FrontFace(GL_CCW));
-    GL_CALL(Disable(GL_CULL_FACE));
+    if (created) {
+        GL_CALL(Viewport(0, 0, width, height));
+    } else if (!m_Handler || !m_Handler->hasSurfaceSize()) {
+        /*
+            A new size changes nothing of the state of a context, as WebGL
+            says, but for a canvas of nidium that follows its layout : it's
+            resized by the layout, not by the application, which leaves its
+            viewport alone (the first one is given a size of 1 by 1).
+        */
+        GL_CALL(Viewport(0, 0, width, height));
+    }
+
+    if (this->useANGLE()) {
+        this->resetDrawingBuffer();
+
+        if (m_ANGLE->present() && this->useANGLE()) {
+            /* Two surfaces : the one that is shown first, then the one that is drawn in */
+            this->resetDrawingBuffer();
+        }
+
+        m_Drawn = false;
+    }
 
     return true;
 }
@@ -279,9 +489,22 @@ void Canvas3DContext::flush()
     GL_CALL(BindFramebuffer(GL_READ_FRAMEBUFFER, m_GLObjects.fbo_sampled));
     GL_CALL(BindFramebuffer(GL_DRAW_FRAMEBUFFER, m_GLObjects.fbo));
 
+    /* The scissor of the application clips a blit too : only its part was copied */
+    GLboolean scissor = GL_FALSE;
+
+    GL_CALL_RET(IsEnabled(GL_SCISSOR_TEST), scissor);
+
+    if (scissor) {
+        GL_CALL(Disable(GL_SCISSOR_TEST));
+    }
+
     GL_CALL(BlitFramebuffer(0, 0, m_Device.width, m_Device.height, 0, 0,
                             m_Device.width, m_Device.height,
                             GL_COLOR_BUFFER_BIT, GL_NEAREST));
+
+    if (scissor) {
+        GL_CALL(Enable(GL_SCISSOR_TEST));
+    }
 
     /* Could be ones created by the application, not the same for reading and drawing */
     GL_CALL(BindFramebuffer(GL_READ_FRAMEBUFFER, read));
@@ -570,7 +793,6 @@ bool Canvas3DContext::createFBO(int width, int height)
     }
 
     GL_CALL(BindRenderbuffer(GL_RENDERBUFFER, 0));
-
     /*
         The new framebuffer starts cleared (the driver doesn't clear new
         buffers), whatever the masks and the scissor of the application
@@ -604,8 +826,10 @@ bool Canvas3DContext::createFBO(int width, int height)
         GL_CALL(StencilMaskSeparate(GL_BACK, stencilBackMask));
     }
 
-    /* The whole canvas (an application that wants another viewport sets it after the size) */
-    GL_CALL(Viewport(0, 0, width, height));
+    /* As with ANGLE : the viewport of a canvas with its own surface size is the one of the application */
+    if (!m_GLObjects.vao || !m_Handler || !m_Handler->hasSurfaceSize()) {
+        GL_CALL(Viewport(0, 0, width, height));
+    }
 
     /*
         Vertex Array Buffer are required in GL3.0+. It has the vertex

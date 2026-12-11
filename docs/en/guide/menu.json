@@ -14,7 +14,7 @@
     "pages": [
         {"file": "general-concepts", "title": "General concept"},
         {"file": "vector", "title": "Vector graphics (Path2D)"},
-        {"file": "webgl", "title": "WebGL and WebGL 2: where the CPU waits for the GPU"},
+        {"file": "webgl", "title": "WebGL and WebGL 2"},
         {"file": "webgpu", "title": "WebGPU"}
     ]
 },

@@ -1,63 +1,151 @@
 # WebGL and WebGL 2
 
-A `Canvas` gets a WebGL context with `getContext("webgl")`, and a WebGL 2 one with `getContext("webgl2")`:
+Nidium has WebGL 1 and WebGL 2, as on the web (https://registry.khronos.org/webgl/specs/latest/). What a browser
+documents about WebGL applies: this page is about what is specific to nidium.
+
+- **macOS (`NIDIUM_WEBGL_ANGLE=ON`)**: drawn by ANGLE (GLES 2 / GLES 3 on Metal), with bindings generated from the
+  Khronos Web IDL specifications.
+- **Windows / Linux (`NIDIUM_WEBGL_ANGLE=OFF`)**: drawn on the OpenGL of the system (OpenGL 4.1 / 3.3 core) with both
+  WebGL 1 and WebGL 2 supported (`getContext("webgl")` and `getContext("webgl2")`).
+
+## A context
+
+A canvas gets a `WebGLRenderingContext` from `getContext("webgl")` and a `WebGL2RenderingContext` from
+`getContext("webgl2")`: a `Canvas` of nidium, or a `<canvas>` of a standard application
+(`<application dom="standard">`). A canvas has one context: asking for the other version gives `null`.
 
 ```javascript
-const canvas = new Canvas(800, 600);
+const canvas = new Canvas(400, 300);
 document.canvas.add(canvas);
 
-const gl = canvas.getContext("webgl2", { antialias: true });   // null where WebGL 2 isn't available
+const gl = canvas.getContext("webgl2", { antialias: true });
+
+gl.clearColor(0, 0, 0.2, 1);
+gl.clear(gl.COLOR_BUFFER_BIT);
 ```
 
-- WebGL 2 is available in the builds where WebGL runs on the OpenGL of the system (Windows, Linux, and macOS built
-  with `-DNIDIUM_WEBGL_ANGLE=OFF`). In the default macOS build, WebGL runs on ANGLE (GLES 2 on Metal):
-  `getContext("webgl2")` returns null there, so an application that wants both falls back to `"webgl"`.
-- The context draws in a framebuffer of its own (4 samples with `antialias: true`, the default), resolved and composed
-  with the rest of the window at each frame. `blitFramebuffer()` into the canvas works as in a browser with it too:
-  from a framebuffer with any samples (resolved), scaled, flipped or into a part of the canvas.
-- A frame redraws the window only if something visible changed: a canvas whose context got no call since the last
-  frame is composed as unchanged, so a WebGL scene that is drawn once and then left alone costs nothing at rest. Any
-  call counts (a `getParameter()` too): an application at rest makes none.
-- Leave the viewport alone: the default is right. `gl.viewport()` takes CSS pixels, not device pixels.
-- With multisampling, a varying is interpolated at the center of the pixel, also when the triangle covers some samples
-  of the pixel but not its center: the value is then extrapolated outside the triangle. On a thin triangle (a ribbon,
-  a line made of quads) it can be far from what the vertices give: a negative number under a `sqrt()` or a `pow()`, a
-  division by almost zero. An 8-bit target clamps the result; a float one keeps the infinity or the NaN, and a bloom
-  spreads it as black or white squares. Declare the varyings `centroid` (`centroid out` in the vertex shader,
-  `centroid in` in the fragment one, WebGL 2): they are interpolated inside the triangle. Helios Command
-  (`demos/showcase/command-3d`, 4 samples on an RGBA16F target) had 311 such pixels per frame without it, none with.
-- A value that is the same for a whole instance or triangle (an index, a material, the place of a tile in an atlas)
-  is a `flat` varying (`flat out` in the vertex shader, `flat in` in the fragment one, WebGL 2). Interpolated, it is
-  only almost the same at each pixel (the three equal values are weighted and summed, and extrapolated on the edges
-  with multisampling): a test such as `v_id == u_selected` or a `floor(v_material)` then fails on a few pixels, which
-  flicker. Integers (`flat out int`) must be flat anyway.
-- `getSupportedExtensions()` lists what the driver allows, among: `ANGLE_instanced_arrays`, `OES_vertex_array_object`,
-  `WEBGL_draw_buffers`, `OES_texture_float`/`half_float` (and `_linear`), `EXT_color_buffer_float`,
-  `EXT_disjoint_timer_query_webgl2`, `EXT_texture_filter_anisotropic`, `WEBGL_compressed_texture_s3tc`,
-  `WEBGL_depth_texture`, `OES_standard_derivatives`... WebGL 2 already has most of the WebGL 1 ones in its core.
-- `NIDIUM_WEBGL_SHADERS=1` prints the GLSL that the shaders are translated to (the names they declare get a `_u`
-  prefix, and the uniform blocks a `_b` one, which the API hides).
+- `getContext("webgl", attributes)` takes the context attributes of the web, with the same defaults:
+  `alpha` (true), `depth` (true: 24 bits), `stencil` (false; 8 bits when asked), `antialias` (true: 4 samples
+  per pixel) and `premultipliedAlpha` (true). `getContextAttributes()` tells what the buffer has.
+- `preserveDrawingBuffer` is where a `Canvas` of nidium and a `<canvas>` differ. A `Canvas` keeps what was
+  drawn in it from one frame to the next (true by default). A `<canvas>` of a standard application is the
+  one of the web (false by default): once a frame showed what was drawn, the application has an empty
+  buffer again, and what it draws next is all the next frame shows. Either can ask for the other
+  (`{ preserveDrawingBuffer: false }`, or `true`). While nothing is drawn the canvas keeps showing its last
+  picture; `readPixels()` after a frame reads the empty buffer, as on the web.
+- `canvas.toDataURL()` gives the drawing buffer as a PNG, and a 2D context draws it with
+  `drawImage(canvas, ...)`: both read it with the CPU, and both read an empty buffer after a frame when it
+  isn't preserved (do it in the callback that drew).
+- Another size (the `width` or `height` of the canvas) gives another drawing buffer, empty. Nothing else
+  changes, as in a browser: the viewport stays what it was, call `gl.viewport()`. A size the GPU can't have
+  gives a smaller buffer: read `gl.drawingBufferWidth` and `gl.drawingBufferHeight`.
+- Its size is the one of the bitmap of the canvas, in pixels (`gl.drawingBufferWidth`,
+  `gl.drawingBufferHeight`): the `width` and `height` of a `<canvas>`, and the size of a `Canvas` of nidium
+  multiplied by the pixel ratio of the display.
+- `gl.viewport()` is in the units of the canvas: pixels of the bitmap for a `<canvas>`, as on the web, and
+  points for a `Canvas` of nidium (`gl.viewport(0, 0, canvas.width, canvas.height)` covers it on any display).
+  `gl.scissor()`, `gl.getParameter(gl.VIEWPORT)`, `gl.readPixels()` and `gl_FragCoord` are in pixels.
+- A canvas nothing was drawn in since the last frame costs nothing: the window isn't drawn again.
+
+## Arguments and errors
+
+The methods take their arguments as Web IDL says, like a browser:
+
+- An argument that is missing, or an object of the wrong class, throws a `TypeError` that names it:
+  `WebGLRenderingContext.attachShader: argument 2 is not a WebGLShader`. `null` is only taken where WebGL says
+  so (`bindBuffer(target, null)`).
+- Numbers are converted, not checked: `gl.clear("16384")` clears.
+- What WebGL refuses doesn't throw: `gl.getError()` gives it, as on the web.
+
+`NIDIUM_WEBGL_DEBUG=1` in the environment writes each error when it's made, with the method and the reason:
+
+```
+WebGL: drawArrays: INVALID_OPERATION : Vertex buffer is not big enough for the draw call.
+```
+
+`NIDIUM_WEBGL_SHADERS=1` prints the GLSL that the shaders are translated to on OpenGL.
+
+## Extensions
+
+`gl.getSupportedExtensions()` lists them and `gl.getExtension(name)` enables one. As in WebGL, what an
+extension adds isn't there until it's asked for: a float texture is refused before
+`getExtension("OES_texture_float")`. On a Mac with Apple silicon:
+
+`ANGLE_instanced_arrays`, `EXT_blend_minmax`, `EXT_clip_control`, `EXT_color_buffer_half_float`,
+`EXT_depth_clamp`, `EXT_float_blend`, `EXT_frag_depth`, `EXT_polygon_offset_clamp`, `EXT_sRGB`,
+`EXT_shader_texture_lod`, `EXT_texture_compression_bptc`, `EXT_texture_compression_rgtc`,
+`EXT_texture_filter_anisotropic`, `EXT_texture_mirror_clamp_to_edge`, `KHR_parallel_shader_compile`,
+`OES_element_index_uint`, `OES_fbo_render_mipmap`, `OES_standard_derivatives`, `OES_texture_float`,
+`OES_texture_float_linear`, `OES_texture_half_float`, `OES_texture_half_float_linear`,
+`OES_vertex_array_object`, `WEBGL_blend_func_extended`, `WEBGL_color_buffer_float`,
+`WEBGL_compressed_texture_astc`, `WEBGL_compressed_texture_etc`, `WEBGL_compressed_texture_etc1`,
+`WEBGL_compressed_texture_pvrtc`, `WEBGL_compressed_texture_s3tc`, `WEBGL_compressed_texture_s3tc_srgb`,
+`WEBGL_debug_renderer_info`, `WEBGL_debug_shaders`, `WEBGL_depth_texture`, `WEBGL_draw_buffers`,
+`WEBGL_lose_context`, `WEBGL_multi_draw`, `WEBGL_polygon_mode`.
+
+## WebGL 2
+
+`getContext("webgl2")` gives a context of WebGL 2: everything of WebGL 1, shaders in GLSL ES 3.00
+(`#version 300 es`), and what the specification adds: vertex array objects, instances, uniform buffers, 3D
+textures and arrays of textures, textures with a sized format and integers, several draw buffers, multisampled
+renderbuffers and `blitFramebuffer()`, pixel buffers, samplers, queries, sync objects, transform feedback.
+
+- With multisampling, declare varyings `centroid` (`centroid out` / `centroid in`) on thin triangles and float
+  targets to avoid extrapolation outside the triangle; declare per-instance/per-triangle IDs `flat`.
+- What was an extension of WebGL 1 and is a part of WebGL 2 isn't an extension there: `getExtension()` gives
+  `null` for `OES_vertex_array_object`, `ANGLE_instanced_arrays`, `WEBGL_draw_buffers`, `OES_texture_float`...
+- What the GPU answers later is never known in the turn of the event loop that asked, as in a browser: the
+  result of a query (`getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)`) and the state of a sync object
+  are `false` and `UNSIGNALED` until a later turn. Ask again from a timer or at the next frame.
+- `clientWaitSync()` never waits: its timeout must be 0 (`MAX_CLIENT_WAIT_TIMEOUT_WEBGL`), a wait would
+  stop the application.
+- `texImage3D()` and `texSubImage3D()` take the same pictures as `texImage2D()` (see below): the layers are one
+  under the other in the picture.
 
 `demos/showcase/webgl2-bench` uses instancing, 32-bit indices, `gl_VertexID`, multiple render targets, float targets
 and timer queries.
 
-## Where the CPU waits for the GPU
+## Pictures as textures
+
+`gl.texImage2D()` and `gl.texSubImage2D()` take a typed array (in WebGL 2, also from an offset in it, or from
+the buffer bound to `PIXEL_UNPACK_BUFFER`), or as a picture:
+
+- an `Image`, or an `<img>` that is loaded
+- a canvas with a 2D or a WebGL context (`Canvas`, `<canvas>`), as it is when the function is called
+- a `<video>`: the picture it shows
+- an `ImageData`, or any object with `data` (RGBA bytes, not premultiplied), `width` and `height`
+
+`gl.pixelStorei()` has `UNPACK_FLIP_Y_WEBGL` and `UNPACK_PREMULTIPLY_ALPHA_WEBGL`. As in WebGL 1, a texture
+whose size isn't a power of two is only drawn with `CLAMP_TO_EDGE` and without mipmaps.
+
+## A context that is lost
+
+Nothing loses a context but the application itself, with the `WEBGL_lose_context` extension, which is how
+what an application does about it is tested:
+
+```js
+const lose = gl.getExtension("WEBGL_lose_context");
+
+canvas.addEventListener("webglcontextlost", (event) => {
+    event.preventDefault();          // "I can make everything again"
+    setTimeout(() => lose.restoreContext(), 1000);
+});
+canvas.addEventListener("webglcontextrestored", () => {
+    // A new context : every buffer, texture, program and extension has to be made again
+});
+lose.loseContext();
+```
+
+As in a browser the context is lost at once and the events come later, `gl.isContextLost()` tells, and
+the objects made before are the ones of no context anymore.
+
+## Where the CPU waits for the GPU (OpenGL)
 
 The GL calls of a frame don't run when JS makes them: the driver queues them, and the GPU runs them later, while the
-CPU prepares the next frames. When the GPU takes longer than a frame (a heavy scene, or other applications using the
-GPU), the CPU has to wait for it somewhere.
-
-With OpenGL, nidium keeps at most 2 frames in flight: each frame presented is followed by a fence, and the loop waits
-for the one of the frame before last before it reads the events of the system and runs the next frame. The wait is
-the `wait` step of `NIDIUM_FRAME_TIMING=1` and of `document.getFrameRecords()`, not a part of the JS. Without it
-(`NIDIUM_NO_FRAME_FENCE=1`, or before December 2026), the driver lets the CPU get several frames ahead and makes it
-wait in **the next GL call that has to submit commands**: often the first call of a frame (`bindFramebuffer()`,
-`clear()`), or a call that reads something back (`getQueryParameter()`, `getError()`, `readPixels()`), so the JS of
-a frame seemed to take 20 ms in a single cheap call. The events read before that wait were displayed 3 or 4 frames
-later.
-
-Measured with the instances scene of the bench (Windows, RTX 4090, other applications using the GPU too). The
-latency is the time from the start of the JS of a frame to the GPU done drawing it:
+CPU prepares the next frames. With OpenGL, nidium keeps at most 2 frames in flight: each frame presented is followed
+by a fence, and the loop waits for the one of the frame before last before it reads the events of the system and runs
+the next frame (`wait` step of `NIDIUM_FRAME_TIMING=1` and `document.getFrameRecords()`, disabled with
+`NIDIUM_NO_FRAME_FENCE=1`).
 
 | instances | GPU time of the scene | | frames per second | JS of a frame | wait | latency |
 |---|---|---|---|---|---|---|
@@ -68,81 +156,12 @@ latency is the time from the start of the JS of a frame to the GPU done drawing 
 | 4 000 000 | 14.5 ms | fence | 45 to 57 | 0.3 ms | 16 to 18 ms | 33 to 47 ms |
 | | | no fence | 31 to 43 | 7 to 25 ms | | 74 to 99 ms |
 
-A scene that the GPU draws in time doesn't wait. One limited by the GPU waits as long either way, but before the
-frame rather than in the middle of its JS, and what the user does is on screen twice as soon.
+Prefer computing in the shaders what can be computed there. When data has to come from JS, allocate once with
+`DYNAMIC_DRAW` and update with `bufferSubData()` (or a 3-buffer ring to avoid driver stalls). Keep `readPixels()`,
+`getError()`, `finish()`, and synchronous `QUERY_RESULT` out of the render loop.
 
-A long `wait` means the GPU is the limit, and only less work makes the frames faster: draw less, or make the shaders
-cheaper. To know which, measure the GPU time of a frame with `EXT_disjoint_timer_query_webgl2`, and read the queries a few frames later,
-once they are available, as the bench does:
+## What isn't there
 
-```javascript
-const timer = gl.getExtension("EXT_disjoint_timer_query_webgl2");
-const pending = [];
-
-function frame() {
-    // the queries of the previous frames that are done; never wait for one
-    while (pending.length && gl.getQueryParameter(pending[0], gl.QUERY_RESULT_AVAILABLE)) {
-        const q = pending.shift();
-        if (!gl.getParameter(timer.GPU_DISJOINT_EXT)) {
-            gpuMs = gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6;
-        }
-        gl.deleteQuery(q);
-    }
-
-    const q = pending.length < 8 ? gl.createQuery() : null;
-    if (q) gl.beginQuery(timer.TIME_ELAPSED_EXT, q);
-    draw();
-    if (q) {
-        gl.endQuery(timer.TIME_ELAPSED_EXT);
-        pending.push(q);
-    }
-    requestAnimationFrame(frame);
-}
-```
-
-Reading `QUERY_RESULT` without checking `QUERY_RESULT_AVAILABLE` first, `readPixels()`, `getError()` and `finish()`
-make the CPU wait until the GPU has run everything before them: keep them out of the loop of the frames.
-
-## Data that changes at each frame
-
-Prefer computing in the shaders what can be computed there: an animation of a million instances costs nothing to
-the CPU when the vertex shader moves them from a uniform (the time), and ~10 ms of JS per frame when JS writes their
-positions.
-
-When the data has to come from JS, create the buffer once with its full size and `DYNAMIC_DRAW`, then replace its
-content with `bufferSubData()` at each frame:
-
-```javascript
-// once
-const buffer = gl.createBuffer();
-gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-gl.bufferData(gl.ARRAY_BUFFER, data.byteLength, gl.DYNAMIC_DRAW);
-
-// each frame
-gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
-```
-
-Writing into a buffer that the GPU still reads for a previous frame could make the call wait for the GPU. The two
-usual ways around it are orphaning (`bufferData(target, size, DYNAMIC_DRAW)` before `bufferSubData()`, the driver
-gives a new storage and frees the old one once the GPU is done with it) and a ring of 2 or 3 buffers used in turn.
-With the driver of NVIDIA on Windows, none of them is needed: the three ways take the same time (16 MB uploaded and
-drawn per frame: 1.2 to 1.5 ms, no wait), the driver copies the data instead of waiting. Other drivers may wait; a
-ring of 3 buffers is the way that never depends on the driver:
-
-```javascript
-const ring = [0, 1, 2].map(() => {
-    const b = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, b);
-    gl.bufferData(gl.ARRAY_BUFFER, data.byteLength, gl.DYNAMIC_DRAW);
-    return b;
-});
-
-// each frame: the buffer of 3 frames ago, which the GPU is done with
-const b = ring[frameNumber % 3];
-gl.bindBuffer(gl.ARRAY_BUFFER, b);
-gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
-gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);   // the attribute reads the buffer bound when it's set
-```
-
-Create the buffers (and the textures) once and reuse them, rather than creating and deleting one per frame.
+- On macOS/ANGLE: `EXT_disjoint_timer_query` / `EXT_disjoint_timer_query_webgl2` and `OVR_multiview2` (available on
+  Windows/OpenGL where supported by the driver).
+- `toBlob()`, and anything but a PNG from `toDataURL()`.

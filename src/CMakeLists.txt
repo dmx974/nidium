@@ -281,7 +281,6 @@ target_link_libraries(nidiumfrontend PUBLIC
     dep::skia dep::yoga dep::angle dep::SDL3 dep::libzip dep::rapidxml dep::harfbuzz)
 
 if(NIDIUM_WEBGL)
-    target_sources(nidiumfrontend PRIVATE Binding/JSWebGL.cpp Binding/JSWebGL2.cpp)
     target_compile_definitions(nidiumfrontend PRIVATE NIDIUM_WEBGL_ENABLED)
 
     # Without it, WebGL uses a context of the OpenGL of the system
@@ -291,6 +290,30 @@ if(NIDIUM_WEBGL)
         endif()
         target_sources(nidiumfrontend PRIVATE Graphics/ANGLEContext.cpp Graphics/IOSurfaceImage.cpp)
         target_compile_definitions(nidiumfrontend PUBLIC NIDIUM_WEBGL_ANGLE)
+
+        # The binding is generated from the IDL of WebGL (tools/webgl/idl) and the functions ANGLE
+        # has : see tools/webgl/generate.py, and Binding/JSWebGL.cpp for what is written by hand
+        set(webgl_gen ${CMAKE_CURRENT_BINARY_DIR}/gen)
+        set(webgl_tool ${CMAKE_SOURCE_DIR}/tools/webgl)
+        set(webgl_outputs ${webgl_gen}/Binding/JSWebGLGenerated.cpp ${webgl_gen}/Binding/JSWebGLMethods.inc
+                          ${webgl_gen}/Binding/JSWebGLConstants.h ${webgl_gen}/Binding/JSWebGLEntryPoints.h)
+        add_custom_command(
+            OUTPUT ${webgl_outputs}
+            COMMAND ${Python3_EXECUTABLE} -B ${webgl_tool}/generate.py ${webgl_tool}/idl ${NIDIUM_DEPS_DIR}/angle
+                    ${webgl_gen}/Binding
+            DEPENDS ${webgl_tool}/generate.py ${webgl_tool}/rules.py ${CMAKE_SOURCE_DIR}/tools/webidl/idl.py
+                    ${webgl_tool}/idl/webgl.idl ${webgl_tool}/idl/webgl2.idl ${webgl_tool}/idl/extensions.idl
+            COMMENT "Generating the WebGL bindings"
+            VERBATIM)
+        # Everything that includes Binding/JSWebGL.h needs what is generated
+        add_custom_target(nidium-webgl-bindings DEPENDS ${webgl_outputs})
+        add_dependencies(nidiumfrontend nidium-webgl-bindings)
+        target_sources(nidiumfrontend PRIVATE Binding/JSWebGL.cpp Binding/JSWebGL2.cpp
+                                              ${webgl_gen}/Binding/JSWebGLGenerated.cpp)
+        target_include_directories(nidiumfrontend PRIVATE ${webgl_gen})
+    else()
+        # On the OpenGL of the system (Windows/Linux): hand-written WebGL 1 + WebGL 2 binding
+        target_sources(nidiumfrontend PRIVATE Binding/JSWebGLLegacy.cpp Binding/JSWebGL2Legacy.cpp)
     endif()
 endif()
 # WebGPU : Dawn
@@ -304,7 +327,7 @@ if(NIDIUM_WEBGPU)
     add_custom_command(
         OUTPUT ${webgpu_gen}/Binding/JSWebGPUGenerated.cpp ${webgpu_gen}/Binding/JSWebGPUGenerated.h
         COMMAND ${Python3_EXECUTABLE} -B ${webgpu_tool}/generate.py ${webgpu_inputs} ${webgpu_gen}/Binding
-        DEPENDS ${webgpu_tool}/generate.py ${webgpu_tool}/idl.py ${webgpu_tool}/rules.py ${webgpu_inputs}
+        DEPENDS ${webgpu_tool}/generate.py ${CMAKE_SOURCE_DIR}/tools/webidl/idl.py ${webgpu_tool}/rules.py ${webgpu_inputs}
         COMMENT "Generating the WebGPU bindings"
         VERBATIM)
 

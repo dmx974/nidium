@@ -698,7 +698,7 @@ const NativeCanvas = typeof Canvas == "function" ? Canvas : null;
 
 /* The canvas of nidium a <canvas> draws on, once a context was asked : null before */
 const s_Surface = Symbol("surface");
-/* Its context, and what it is ("2d", "webgl", "webgpu") */
+/* Its context, and what it is ("2d", "webgl", "webgl2", "webgpu") */
 const s_Context = Symbol("context");
 const s_ContextType = Symbol("contextType");
 /* Its surface follows its box (see autoSize), as it was when its context was made */
@@ -720,7 +720,7 @@ class HTMLCanvasElement extends HTMLElement {
         this[s_Fitted] = false;
     }
 
-    getContext(type) {
+    getContext(type, attributes) {
         type = String(type);
 
         if (type === "experimental-webgl") {
@@ -728,7 +728,8 @@ class HTMLCanvasElement extends HTMLElement {
         }
 
         /* WebGPU is an option of the build */
-        const known = type === "2d" || type === "webgl" || (type === "webgpu" && __nidium__.gpu !== undefined);
+        const webgl = type === "webgl" || type === "webgl2";
+        const known = type === "2d" || webgl || (type === "webgpu" && __nidium__.gpu !== undefined);
 
         if (!known || NativeCanvas === null) {
             return null;
@@ -745,7 +746,18 @@ class HTMLCanvasElement extends HTMLElement {
             surface.setSurfaceSize(this.width, this.height);
         }
 
-        const context = surface.getContext(type);
+        if (webgl) {
+            /*
+                The context attributes of WebGL. A canvas of nidium keeps what was drawn in it ; as on the web,
+                the one of the DOM is cleared once it was shown, unless it's asked not to be
+            */
+            const asked = (typeof attributes === "object" || typeof attributes === "function") && attributes !== null;
+
+            attributes = Object.assign({}, asked ? attributes : null,
+                                       { preserveDrawingBuffer: asked ? !!attributes.preserveDrawingBuffer : false });
+        }
+
+        const context = surface.getContext(type, attributes);
 
         if (context === null || context === undefined) {
             return null;
@@ -759,15 +771,27 @@ class HTMLCanvasElement extends HTMLElement {
             context.font = "10px sans-serif";
         }
 
-        if (type === "webgl") {
-            /* What viewport() takes to cover it : pixels of the bitmap, points when it follows its box */
+        if (webgl) {
+            /*
+                What viewport() takes to cover it : points when it follows its box, and otherwise the pixels of
+                the drawing buffer, which is the bitmap unless that is more than the GPU can draw
+            */
+            const proto = Object.getPrototypeOf(context);
+            const native = (name, size) => {
+                const getter = Object.getOwnPropertyDescriptor(proto, name)?.get;
+
+                return getter ? getter.call(context) : Math.max(size, 1);
+            };
+
             Object.defineProperties(context, {
                 drawingBufferWidth: {
-                    get: () => (this[s_Fitted] ? Math.round(surface.layoutWidth || surface.width || 0) : this.width),
+                    get: () => (this[s_Fitted] ? Math.round(surface.layoutWidth || surface.width || 0)
+                                               : native("drawingBufferWidth", this.width)),
                     enumerable: true, configurable: true
                 },
                 drawingBufferHeight: {
-                    get: () => (this[s_Fitted] ? Math.round(surface.layoutHeight || surface.height || 0) : this.height),
+                    get: () => (this[s_Fitted] ? Math.round(surface.layoutHeight || surface.height || 0)
+                                               : native("drawingBufferHeight", this.height)),
                     enumerable: true, configurable: true
                 }
             });
@@ -780,6 +804,23 @@ class HTMLCanvasElement extends HTMLElement {
             });
         }
 
+        if (webgl) {
+            /*
+                A context that is lost (WEBGL_lose_context) : the canvas of nidium is told, and waits
+                for its listeners to say if it can be restored, which the ones of the element do
+            */
+            const { WebGLContextEvent } = require("./uievents.js").interfaces;
+
+            surface.addEventListener("webglcontextlost", (lost) => {
+                if (!events.fire(this, new WebGLContextEvent("webglcontextlost", { cancelable: true }))) {
+                    lost.preventDefault();
+                }
+            });
+            surface.addEventListener("webglcontextrestored", () => {
+                events.fire(this, new WebGLContextEvent("webglcontextrestored"));
+            });
+        }
+
         this[s_Surface] = surface;
         this[s_Context] = context;
         this[s_ContextType] = type;
@@ -787,6 +828,30 @@ class HTMLCanvasElement extends HTMLElement {
         controlChanged(this);
 
         return context;
+    }
+
+    /*
+        What the bitmap has, as a PNG in a data: URL : the type every canvas has, which is what any other
+        type gives too, as HTML says. A WebGL canvas gives its drawing buffer, which is empty after a
+        frame unless it's preserved ; a WebGPU one has nothing to read ("data:,").
+    */
+    toDataURL() {
+        const width = this.width, height = this.height;
+
+        if (NativeCanvas === null || !(width > 0 && height > 0)) {
+            return "data:,";
+        }
+
+        let surface = this[s_Surface];
+
+        if (surface === null) {
+            /* Nothing was drawn : a picture of this size with nothing in it */
+            surface = new NativeCanvas(width, height);
+            surface.setSurfaceSize(width, height);
+            surface.getContext("2d");
+        }
+
+        return surface.toDataURL();
     }
 
     [s_AttrChanged](name, oldValue, value) {
@@ -811,15 +876,12 @@ class HTMLCanvasElement extends HTMLElement {
 
                 context.setTransform(1, 0, 0, 1, 0, 0);
                 context.clearRect(0, 0, Math.max(width, 1), Math.max(height, 1));
-            } else {
-                const gl = this[s_Context];
-                const color = gl.getParameter(gl.COLOR_CLEAR_VALUE);
-
-                gl.viewport(0, 0, Math.max(width, 1), Math.max(height, 1));
-                gl.clearColor(0, 0, 0, 0);
-                gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
-                gl.clearColor(color[0], color[1], color[2], color[3]);
             }
+            /*
+                WebGL : a size that changed gives the context another drawing buffer, cleared
+                (Canvas3DContext::createFBO()) ; the same size changes nothing, unlike a 2D canvas. Nothing of
+                the state of the context changes either : the viewport is the one the application gave.
+            */
         }
 
         controlChanged(this);
@@ -858,7 +920,7 @@ function wrapSources(cls, names) {
         return;
     }
 
-    for (const [name, index] of names) {
+    for (const [name, where] of names) {
         const native = cls.prototype[name];
 
         if (typeof native != "function") {
@@ -866,10 +928,25 @@ function wrapSources(cls, names) {
         }
 
         cls.prototype[name] = { [name](...args) {
-            /* The form that has a source where it's expected */
-            if (index < args.length && typeof args[index] == "object" && args[index] !== null
-                && (index === 0 || args.length === index + 1)) {
-                const source = nativeSource(args[index]);
+            /* The form that has a source where it's expected : first, or last at one of these places */
+            const index = where === 0 ? 0 : args.length - 1;
+
+            if (index >= 0 && index < args.length && typeof args[index] == "object" && args[index] !== null
+                && (where === 0 || where === index || (Array.isArray(where) && where.includes(index)))) {
+                let source = nativeSource(args[index]);
+
+                if (source === undefined && args[index] instanceof HTMLCanvasElement && name.startsWith("tex")) {
+                    /* A canvas nothing was drawn in is a transparent picture, which a texture can be made of */
+                    const width = args[index].width, height = args[index].height;
+
+                    source = { data: new Uint8ClampedArray(width * height * 4), width, height };
+                }
+
+                if (source === undefined && cls === globalThis.WebGL2RenderingContext
+                    && this.getParameter(this.PIXEL_UNPACK_BUFFER_BINDING) !== null) {
+                    /* WebGL 2 : a picture while a buffer is bound for the pixels is an error, which the context makes */
+                    source = { data: new Uint8ClampedArray(4), width: 1, height: 1 };
+                }
 
                 if (source === undefined) {
                     /* Nothing to draw yet */
@@ -981,6 +1058,9 @@ function completeContext2D(cls) {
 completeContext2D(globalThis.CanvasRenderingContext2D);
 wrapSources(globalThis.CanvasRenderingContext2D, [["drawImage", 0], ["createPattern", 0]]);
 wrapSources(globalThis.WebGLRenderingContext, [["texImage2D", 5], ["texSubImage2D", 6]]);
+/* WebGL 2 : also the forms that take a part of the picture, of a size that is given */
+wrapSources(globalThis.WebGL2RenderingContext, [["texImage2D", [5, 8]], ["texSubImage2D", [6, 8]],
+                                                ["texImage3D", 9], ["texSubImage3D", 10]]);
 
 /* WebGPU : the picture is a member of the first argument */
 if (typeof globalThis.GPUQueue == "function") {

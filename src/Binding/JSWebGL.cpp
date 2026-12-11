@@ -1,3054 +1,4173 @@
 /*
-   Copyright 2016 Nidium Inc. All rights reserved.
+   Copyright 2026 Nidium Inc. All rights reserved.
    Use of this source code is governed by a MIT license
    that can be found in the LICENSE file.
 */
 #include "Binding/JSWebGL.h"
 
-#include <stdlib.h>
-#include <stdbool.h>
-#include <string.h>
-#include <math.h>
+#ifdef NIDIUM_WEBGL_ANGLE
 
-#include <mutex>
-#include <vector>
+/*
+    What isn't generated of the binding of WebGL (see JSWebGL.h) : the
+    objects, what the context keeps of the state of OpenGL, and the methods
+    the IDL can't pair with a function of OpenGL. The natives that call them
+    are generated (tools/webgl), with the conversions of their arguments.
 
-#include "SystemInterface.h"
+    What WebGL asks that OpenGL ES doesn't do is mostly done by ANGLE : its
+    context has the validation of WebGL (EGL_CONTEXT_WEBGL_COMPATIBILITY_ANGLE).
+    Left to this file : whose object is whose, the objects that are deleted,
+    the errors of its own, the parameters of pixelStorei() that are WebGL's,
+    and everything that returns a JS value.
+*/
 
-#include "Graphics/Image.h"
-#include "Graphics/SkiaContext.h"
-#include "Graphics/Canvas3DContext.h"
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
 #include "Binding/JSCanvas.h"
 #include "Binding/JSCanvas2DContext.h"
+#include "Binding/JSImage.h"
+#include "Binding/JSWebGLInternal.h"
+#include "Graphics/Image.h"
+#include "Graphics/SkiaContext.h"
 
-#include "Binding/JSWebGLPrivate.h"
+#include "include/core/SkImage.h"
+#include "include/core/SkImageInfo.h"
+#include "include/core/SkSurface.h"
 
-using Nidium::Frontend::Context;
-using Nidium::Interface::SystemInterface;
-using Nidium::Graphics::Image;
-using Nidium::Graphics::GLContext;
-using Nidium::Graphics::CanvasContext;
-using Nidium::Graphics::Canvas3DContext;
+#include <js/Symbol.h>
+
+/* KHR_debug, for NIDIUM_WEBGL_DEBUG : the headers of the system don't have its callback type */
+extern "C" {
+typedef void (*NidiumGLDebugCallback)(GLenum source, GLenum type, GLuint id, GLenum severity, GLsizei length,
+                                      const GLchar *message, const void *userParam);
+void GL_DebugMessageCallbackKHR(NidiumGLDebugCallback callback, const void *userParam);
+}
+
 using Nidium::Graphics::CanvasHandler;
 
 namespace Nidium {
 namespace Binding {
 
-// {{{ Helper Macros
-#define NGL_JS_FN_DELETE_X(FUNC_NAME, RESOURCE_CLASS)                         \
-    bool JSWebGLRenderingContext::JS_##FUNC_NAME(JSContext *cx,               \
-                                                 JS::CallArgs &args)          \
-    {                                                                         \
-        /* WebGL ignores null */                                              \
-        if (args[0].isNullOrUndefined()) {                                    \
-            return true;                                                      \
-        }                                                                     \
-        if (!args[0].isObject()) {                                            \
-            JS_ReportErrorUTF8(cx, "Invalid argument");                           \
-            return false;                                                     \
-        }                                                                     \
-        JSWebGL##RESOURCE_CLASS *cppObj                                       \
-            = JSWebGL##RESOURCE_CLASS::GetInstance(args[0].toObjectOrNull()); \
-        if (cppObj) {                                                         \
-            cppObj->unbind();                                                 \
-            cppObj->release();                                                \
-            return true;                                                      \
-        } else {                                                              \
-            JS_ReportErrorUTF8(cx, "Invalid argument");                           \
-            return false;                                                     \
-        }                                                                     \
+// {{{ Runtime
+namespace WebGL {
+
+bool NotA(JSContext *cx, const char *what, const char *expected)
+{
+    std::string message = std::string(what) + " is not a " + expected;
+
+    return JSUtils::ThrowTypeError(cx, message.c_str());
+}
+
+bool MissingArguments(JSContext *cx, unsigned required, unsigned given)
+{
+    std::string message = std::to_string(required) + " argument" + (required > 1 ? "s" : "") + " required, "
+                          + std::to_string(given) + " given";
+
+    return JSUtils::ThrowTypeError(cx, message.c_str());
+}
+
+bool ToItems(JSContext *cx, JS::HandleValue v, JS::MutableHandleValueVector items, const char *what)
+{
+    JS::RootedValue item(cx);
+    bool isArray = false;
+
+    if (!v.isObject()) {
+        return NotA(cx, what, "list");
     }
-/// }}}
 
-// {{{ WebGLRenderingContext Methods & Constants definition
-// clang-format off
-JSFunctionSpec *JSWebGLRenderingContext::ListMethods()
-{
-    static JSFunctionSpec funcs[] = {
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, isContextLost),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, checkFramebufferStatus),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, getExtension, 1),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, activeTexture),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, attachShader),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, bindAttribLocation),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, bindBuffer),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, bindFramebuffer),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, bindRenderbuffer),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, bindTexture),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, copyTexImage2D),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, copyTexSubImage2D),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, blendEquation),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, blendEquationSeparate),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, blendFunc),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, blendFuncSeparate),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, bufferData, 3),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, bufferSubData, 3),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, clear),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, clearColor),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, clearDepth),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, clearStencil),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, colorMask),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, compileShader, 1),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, texImage2D, 6),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, createBuffer, 0),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, createFramebuffer, 0),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, createRenderbuffer, 0),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, createProgram, 0),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, createShader, 1),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, createTexture, 0),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, cullFace),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, deleteBuffer, 1),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, deleteFramebuffer, 1),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, deleteProgram, 1),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, deleteRenderbuffer, 1),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, deleteShader, 1),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, deleteTexture, 1),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, depthFunc),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, depthMask),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, depthRange, 2),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, detachShader),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, disable),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, disableVertexAttribArray),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, drawArrays),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, drawElements, 4),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, enable),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, enableVertexAttribArray),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, finish),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, flush),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, framebufferRenderbuffer),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, framebufferTexture2D, 5),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, frontFace),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, generateMipmap),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, getActiveAttrib, 2),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, getActiveUniform, 2),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, getAttribLocation),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, getParameter, 1),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, getProgramParameter),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, getProgramInfoLog),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, getShaderParameter),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, getShaderInfoLog),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, getUniformLocation),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, getShaderPrecisionFormat, 2),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, lineWidth),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, linkProgram),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, pixelStorei, 2),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, renderbufferStorage),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, scissor),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, shaderSource),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, texParameteri),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, uniform1f, 2),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, uniform1fv, 2),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, uniform1i, 2),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, uniform1iv, 2),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, uniform2f, 2),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, uniform2fv, 2),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, uniform2i, 2),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, uniform2iv, 2),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, uniform3f, 2),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, uniform3fv, 2),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, uniform3i, 2),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, uniform3iv, 2),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, uniform4f, 2),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, uniform4fv, 2),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, uniform4i, 2),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, uniform4iv, 2),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, uniformMatrix2fv, 3),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, uniformMatrix3fv, 3),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, uniformMatrix4fv, 3),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, vertexAttrib1f, 2),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, vertexAttrib1fv, 2),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, vertexAttrib2f, 2),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, vertexAttrib2fv, 2),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, vertexAttrib3f, 2),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, vertexAttrib3fv, 2),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, vertexAttrib4f, 2),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, vertexAttrib4fv, 2),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, vertexAttribPointer, 6),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, viewport),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, useProgram),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, getError),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, swapBuffer),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, getContextAttributes),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, getSupportedExtensions),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, blendColor),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, hint),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, isEnabled),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, polygonOffset),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, sampleCoverage),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, stencilFunc),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, stencilFuncSeparate),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, stencilMask),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, stencilMaskSeparate),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, stencilOp),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, stencilOpSeparate),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, texParameterf),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, getTexParameter),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, getBufferParameter),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, getRenderbufferParameter),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, getFramebufferAttachmentParameter),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, getVertexAttrib),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, getVertexAttribOffset),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, validateProgram),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, getShaderSource),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, getAttachedShaders),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, isBuffer),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, isFramebuffer),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, isProgram),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, isRenderbuffer),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, isShader),
-        CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, isTexture),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, texSubImage2D, 7),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, readPixels, 7),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, compressedTexImage2D, 7),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, compressedTexSubImage2D, 8),
-        CLASSMAPPER_FN(JSWebGLRenderingContext, getUniform, 2),
-        JS_FS_END
-    };
+    if (!JS::IsArrayObject(cx, v, &isArray)) {
+        return false;
+    }
 
-    return funcs;
+    if (isArray) {
+        /* What nearly everything gives : read without its iterator */
+        JS::RootedObject array(cx, &v.toObject());
+        uint32_t length;
+
+        if (!JS::GetArrayLength(cx, array, &length) || !items.reserve(length)) {
+            return false;
+        }
+
+        for (uint32_t i = 0; i < length; i++) {
+            if (!JS_GetElement(cx, array, i, &item)) {
+                return false;
+            }
+
+            items.infallibleAppend(item);
+        }
+
+        return true;
+    }
+
+    JS::ForOfIterator iterator(cx);
+
+    if (!iterator.init(v, JS::ForOfIterator::AllowNonIterable)) {
+        return false;
+    }
+
+    if (!iterator.valueIsIterable()) {
+        return NotA(cx, what, "list");
+    }
+
+    while (true) {
+        bool done;
+
+        if (!iterator.next(&item, &done)) {
+            return false;
+        }
+
+        if (done) {
+            return true;
+        }
+
+        if (!items.append(item)) {
+            return false;
+        }
+    }
 }
 
-JSPropertySpec *JSWebGLRenderingContext::ListProperties()
+bool Bytes::from(JSContext *cx, JS::HandleValue v, bool nullable, bool views, const char *what)
 {
-    static JSPropertySpec props[] = {
-        CLASSMAPPER_PROP_G(JSWebGLRenderingContext, drawingBufferWidth),
-        CLASSMAPPER_PROP_G(JSWebGLRenderingContext, drawingBufferHeight),
-        CLASSMAPPER_PROP_G(JSWebGLRenderingContext, canvas),
-        JS_PS_END
-    };
+    if (v.isNullOrUndefined() && nullable) {
+        return true;
+    }
 
-    return props;
+    if (v.isObject()) {
+        JSObject *obj = &v.toObject();
+
+        if (JS_IsArrayBufferViewObject(obj)
+            || (!views && (JS::IsArrayBufferObject(obj) || JS::IsSharedArrayBufferObject(obj)))) {
+            m_Object = obj;
+
+            return true;
+        }
+    }
+
+    return NotA(cx, what, views ? "view of a buffer (a typed array, a DataView)" : "buffer, nor a view of one");
 }
 
-NidiumConstDoubleSpec *JSWebGLRenderingContext::ListConstDoubles()
+uint8_t *Bytes::data() const
 {
-    static NidiumConstDoubleSpec constDoubles[] = {
-        //{NGL_ES_VERSION_2_0, "ES_VERSION_2_0", 0, {0, 0, 0}},
-        {"DEPTH_BUFFER_BIT", NGL_DEPTH_BUFFER_BIT},
-        {"STENCIL_BUFFER_BIT", NGL_STENCIL_BUFFER_BIT},
-        {"COLOR_BUFFER_BIT", NGL_COLOR_BUFFER_BIT},
-        {"POINTS", NGL_POINTS},
-        {"LINES", NGL_LINES},
-        {"LINE_LOOP", NGL_LINE_LOOP},
-        {"LINE_STRIP", NGL_LINE_STRIP},
-        {"TRIANGLES", NGL_TRIANGLES},
-        {"TRIANGLE_STRIP", NGL_TRIANGLE_STRIP},
-        {"TRIANGLE_FAN", NGL_TRIANGLE_FAN},
-        {"ZERO", NGL_ZERO},
-        {"ONE", NGL_ONE},
-        {"SRC_COLOR", NGL_SRC_COLOR},
-        {"ONE_MINUS_SRC_COLOR", NGL_ONE_MINUS_SRC_COLOR},
-        {"SRC_ALPHA", NGL_SRC_ALPHA},
-        {"ONE_MINUS_SRC_ALPHA", NGL_ONE_MINUS_SRC_ALPHA},
-        {"DST_ALPHA", NGL_DST_ALPHA},
-        {"ONE_MINUS_DST_ALPHA", NGL_ONE_MINUS_DST_ALPHA},
-        {"DST_COLOR", NGL_DST_COLOR},
-        {"ONE_MINUS_DST_COLOR", NGL_ONE_MINUS_DST_COLOR},
-        {"SRC_ALPHA_SATURATE", NGL_SRC_ALPHA_SATURATE},
-        {"FUNC_ADD", NGL_FUNC_ADD},
-        {"BLEND_EQUATION", NGL_BLEND_EQUATION},
-        {"BLEND_EQUATION_RGB", NGL_BLEND_EQUATION_RGB},
-        {"BLEND_EQUATION_ALPHA", NGL_BLEND_EQUATION_ALPHA},
-        {"FUNC_SUBTRACT", NGL_FUNC_SUBTRACT},
-        {"FUNC_REVERSE_SUBTRACT", NGL_FUNC_REVERSE_SUBTRACT},
-        {"BLEND_DST_RGB", NGL_BLEND_DST_RGB},
-        {"BLEND_SRC_RGB", NGL_BLEND_SRC_RGB},
-        {"BLEND_DST_ALPHA", NGL_BLEND_DST_ALPHA},
-        {"BLEND_SRC_ALPHA", NGL_BLEND_SRC_ALPHA},
-        {"CONSTANT_COLOR", NGL_CONSTANT_COLOR},
-        {"ONE_MINUS_CONSTANT_COLOR", NGL_ONE_MINUS_CONSTANT_COLOR},
-        {"CONSTANT_ALPHA", NGL_CONSTANT_ALPHA},
-        {"ONE_MINUS_CONSTANT_ALPHA", NGL_ONE_MINUS_CONSTANT_ALPHA},
-        {"BLEND_COLOR", NGL_BLEND_COLOR},
-        {"ARRAY_BUFFER", NGL_ARRAY_BUFFER},
-        {"ELEMENT_ARRAY_BUFFER", NGL_ELEMENT_ARRAY_BUFFER},
-        {"ARRAY_BUFFER_BINDING", NGL_ARRAY_BUFFER_BINDING},
-        {"ELEMENT_ARRAY_BUFFER_BINDING", NGL_ELEMENT_ARRAY_BUFFER_BINDING},
-        {"STREAM_DRAW", NGL_STREAM_DRAW},
-        {"STATIC_DRAW", NGL_STATIC_DRAW},
-        {"DYNAMIC_DRAW", NGL_DYNAMIC_DRAW},
-        {"BUFFER_SIZE", NGL_BUFFER_SIZE},
-        {"BUFFER_USAGE", NGL_BUFFER_USAGE},
-        {"CURRENT_VERTEX_ATTRIB", NGL_CURRENT_VERTEX_ATTRIB},
-        {"FRONT", NGL_FRONT},
-        {"BACK", NGL_BACK},
-        {"FRONT_AND_BACK", NGL_FRONT_AND_BACK},
-        {"TEXTURE_2D", NGL_TEXTURE_2D},
-        {"CULL_FACE", NGL_CULL_FACE},
-        {"BLEND", NGL_BLEND},
-        {"DITHER", NGL_DITHER},
-        {"STENCIL_TEST", NGL_STENCIL_TEST},
-        {"DEPTH_TEST", NGL_DEPTH_TEST},
-        {"SCISSOR_TEST", NGL_SCISSOR_TEST},
-        {"POLYGON_OFFSET_FILL", NGL_POLYGON_OFFSET_FILL},
-        {"SAMPLE_ALPHA_TO_COVERAGE", NGL_SAMPLE_ALPHA_TO_COVERAGE},
-        {"SAMPLE_COVERAGE", NGL_SAMPLE_COVERAGE},
-        {"NO_ERROR", NGL_NO_ERROR},
-        {"INVALID_ENUM", NGL_INVALID_ENUM},
-        {"INVALID_VALUE", NGL_INVALID_VALUE},
-        {"INVALID_OPERATION", NGL_INVALID_OPERATION},
-        {"OUT_OF_MEMORY", NGL_OUT_OF_MEMORY},
-        {"CW", NGL_CW},
-        {"CCW", NGL_CCW},
-        {"LINE_WIDTH", NGL_LINE_WIDTH},
-        {"ALIASED_POINT_SIZE_RANGE", NGL_ALIASED_POINT_SIZE_RANGE},
-        {"ALIASED_LINE_WIDTH_RANGE", NGL_ALIASED_LINE_WIDTH_RANGE},
-        {"CULL_FACE_MODE", NGL_CULL_FACE_MODE},
-        {"FRONT_FACE", NGL_FRONT_FACE},
-        {"DEPTH_RANGE", NGL_DEPTH_RANGE},
-        {"DEPTH_WRITEMASK", NGL_DEPTH_WRITEMASK},
-        {"DEPTH_CLEAR_VALUE", NGL_DEPTH_CLEAR_VALUE},
-        {"DEPTH_FUNC", NGL_DEPTH_FUNC},
-        {"STENCIL_CLEAR_VALUE", NGL_STENCIL_CLEAR_VALUE},
-        {"STENCIL_FUNC", NGL_STENCIL_FUNC},
-        {"STENCIL_FAIL", NGL_STENCIL_FAIL},
-        {"STENCIL_PASS_DEPTH_FAIL", NGL_STENCIL_PASS_DEPTH_FAIL},
-        {"STENCIL_PASS_DEPTH_PASS", NGL_STENCIL_PASS_DEPTH_PASS},
-        {"STENCIL_REF", NGL_STENCIL_REF},
-        {"STENCIL_VALUE_MASK", NGL_STENCIL_VALUE_MASK},
-        {"STENCIL_WRITEMASK", NGL_STENCIL_WRITEMASK},
-        {"STENCIL_BACK_FUNC", NGL_STENCIL_BACK_FUNC},
-        {"STENCIL_BACK_FAIL", NGL_STENCIL_BACK_FAIL},
-        {"STENCIL_BACK_PASS_DEPTH_FAIL", NGL_STENCIL_BACK_PASS_DEPTH_FAIL},
-        {"STENCIL_BACK_PASS_DEPTH_PASS", NGL_STENCIL_BACK_PASS_DEPTH_PASS},
-        {"STENCIL_BACK_REF", NGL_STENCIL_BACK_REF},
-        {"STENCIL_BACK_VALUE_MASK", NGL_STENCIL_BACK_VALUE_MASK},
-        {"STENCIL_BACK_WRITEMASK", NGL_STENCIL_BACK_WRITEMASK},
-        {"VIEWPORT", NGL_VIEWPORT},
-        {"SCISSOR_BOX", NGL_SCISSOR_BOX},
-        {"COLOR_CLEAR_VALUE", NGL_COLOR_CLEAR_VALUE},
-        {"COLOR_WRITEMASK", NGL_COLOR_WRITEMASK},
-        {"UNPACK_ALIGNMENT", NGL_UNPACK_ALIGNMENT},
-        {"PACK_ALIGNMENT", NGL_PACK_ALIGNMENT},
-        {"MAX_TEXTURE_SIZE", NGL_MAX_TEXTURE_SIZE},
-        {"MAX_VIEWPORT_DIMS", NGL_MAX_VIEWPORT_DIMS},
-        {"SUBPIXEL_BITS", NGL_SUBPIXEL_BITS},
-        {"RED_BITS", NGL_RED_BITS},
-        {"GREEN_BITS", NGL_GREEN_BITS},
-        {"BLUE_BITS", NGL_BLUE_BITS},
-        {"ALPHA_BITS", NGL_ALPHA_BITS},
-        {"DEPTH_BITS", NGL_DEPTH_BITS},
-        {"STENCIL_BITS", NGL_STENCIL_BITS},
-        {"POLYGON_OFFSET_UNITS", NGL_POLYGON_OFFSET_UNITS},
-        {"POLYGON_OFFSET_FACTOR", NGL_POLYGON_OFFSET_FACTOR},
-        {"TEXTURE_BINDING_2D", NGL_TEXTURE_BINDING_2D},
-        {"SAMPLE_BUFFERS", NGL_SAMPLE_BUFFERS},
-        {"SAMPLES", NGL_SAMPLES},
-        {"SAMPLE_COVERAGE_VALUE", NGL_SAMPLE_COVERAGE_VALUE},
-        {"SAMPLE_COVERAGE_INVERT", NGL_SAMPLE_COVERAGE_INVERT},
-        //{NGL_NUM_COMPRESSED_TEXTURE_FORMATS, "NUM_COMPRESSED_TEXTURE_FORMATS", JSPROP_ENUMERATE, {0,0, 0}},
-        {"COMPRESSED_TEXTURE_FORMATS", NGL_COMPRESSED_TEXTURE_FORMATS},
-        {"DONT_CARE", NGL_DONT_CARE},
-        {"FASTEST", NGL_FASTEST},
-        {"NICEST", NGL_NICEST},
-        {"GENERATE_MIPMAP_HINT", NGL_GENERATE_MIPMAP_HINT},
-        {"BYTE", NGL_BYTE},
-        {"UNSIGNED_BYTE", NGL_UNSIGNED_BYTE},
-        {"SHORT", NGL_SHORT},
-        {"UNSIGNED_SHORT", NGL_UNSIGNED_SHORT},
-        {"INT", NGL_INT},
-        {"UNSIGNED_INT", NGL_UNSIGNED_INT},
-        {"FLOAT", NGL_FLOAT},
-        //{NGL_FIXED, "FIXED", JSPROP_ENUMERATE, {0, 0, 0}},
-        {"DEPTH_COMPONENT", NGL_DEPTH_COMPONENT},
-        {"ALPHA", NGL_ALPHA},
-        {"RGB", NGL_RGB},
-        {"RGBA", NGL_RGBA},
-        {"LUMINANCE", NGL_LUMINANCE},
-        {"LUMINANCE_ALPHA", NGL_LUMINANCE_ALPHA},
-        {"UNSIGNED_SHORT_4_4_4_4", NGL_UNSIGNED_SHORT_4_4_4_4},
-        {"UNSIGNED_SHORT_5_5_5_1", NGL_UNSIGNED_SHORT_5_5_5_1},
-        {"UNSIGNED_SHORT_5_6_5", NGL_UNSIGNED_SHORT_5_6_5},
-        {"FRAGMENT_SHADER", NGL_FRAGMENT_SHADER},
-        {"VERTEX_SHADER", NGL_VERTEX_SHADER},
-        {"MAX_VERTEX_ATTRIBS", NGL_MAX_VERTEX_ATTRIBS},
-        {"MAX_VERTEX_UNIFORM_VECTORS", NGL_MAX_VERTEX_UNIFORM_VECTORS},
-        {"MAX_VARYING_VECTORS", NGL_MAX_VARYING_VECTORS},
-        {"MAX_COMBINED_TEXTURE_IMAGE_UNITS", NGL_MAX_COMBINED_TEXTURE_IMAGE_UNITS},
-        {"MAX_VERTEX_TEXTURE_IMAGE_UNITS", NGL_MAX_VERTEX_TEXTURE_IMAGE_UNITS},
-        {"MAX_TEXTURE_IMAGE_UNITS", NGL_MAX_TEXTURE_IMAGE_UNITS},
-        {"MAX_FRAGMENT_UNIFORM_VECTORS", NGL_MAX_FRAGMENT_UNIFORM_VECTORS},
-        {"SHADER_TYPE", NGL_SHADER_TYPE},
-        {"DELETE_STATUS", NGL_DELETE_STATUS},
-        {"LINK_STATUS", NGL_LINK_STATUS},
-        {"VALIDATE_STATUS", NGL_VALIDATE_STATUS},
-        {"ATTACHED_SHADERS", NGL_ATTACHED_SHADERS},
-        {"ACTIVE_UNIFORMS", NGL_ACTIVE_UNIFORMS},
-        //{NGL_ACTIVE_UNIFORM_MAX_LENGTH, "ACTIVE_UNIFORM_MAX_LENGTH",
-        // JSPROP_ENUMERATE, {0, 0, 0}},
-        {"ACTIVE_ATTRIBUTES", NGL_ACTIVE_ATTRIBUTES},
-        //{NGL_ACTIVE_ATTRIBUTE_MAX_LENGTH, "ACTIVE_ATTRIBUTE_MAX_LENGTH",
-        // JSPROP_ENUMERATE, {0, 0, 0}},
-        {"SHADING_LANGUAGE_VERSION", NGL_SHADING_LANGUAGE_VERSION},
-        {"CURRENT_PROGRAM", NGL_CURRENT_PROGRAM},
-        {"NEVER", NGL_NEVER},
-        {"LESS", NGL_LESS},
-        {"EQUAL", NGL_EQUAL},
-        {"LEQUAL", NGL_LEQUAL},
-        {"GREATER", NGL_GREATER},
-        {"NOTEQUAL", NGL_NOTEQUAL},
-        {"GEQUAL", NGL_GEQUAL},
-        {"ALWAYS", NGL_ALWAYS},
-        {"KEEP", NGL_KEEP},
-        {"REPLACE", NGL_REPLACE},
-        {"INCR", NGL_INCR},
-        {"DECR", NGL_DECR},
-        {"INVERT", NGL_INVERT},
-        {"INCR_WRAP", NGL_INCR_WRAP},
-        {"DECR_WRAP", NGL_DECR_WRAP},
-        {"VENDOR", NGL_VENDOR},
-        {"RENDERER", NGL_RENDERER},
-        {"VERSION", NGL_VERSION},
-        //{NGL_EXTENSIONS, "EXTENSIONS", JSPROP_ENUMERATE, {0, 0, 0}},
-        {"NEAREST", NGL_NEAREST},
-        {"LINEAR", NGL_LINEAR},
-        {"NEAREST_MIPMAP_NEAREST", NGL_NEAREST_MIPMAP_NEAREST},
-        {"LINEAR_MIPMAP_NEAREST", NGL_LINEAR_MIPMAP_NEAREST},
-        {"NEAREST_MIPMAP_LINEAR", NGL_NEAREST_MIPMAP_LINEAR},
-        {"LINEAR_MIPMAP_LINEAR", NGL_LINEAR_MIPMAP_LINEAR},
-        {"TEXTURE_MAG_FILTER", NGL_TEXTURE_MAG_FILTER},
-        {"TEXTURE_MIN_FILTER", NGL_TEXTURE_MIN_FILTER},
-        {"TEXTURE_WRAP_S", NGL_TEXTURE_WRAP_S},
-        {"TEXTURE_WRAP_T", NGL_TEXTURE_WRAP_T},
-        {"TEXTURE", NGL_TEXTURE},
-        {"TEXTURE_CUBE_MAP", NGL_TEXTURE_CUBE_MAP},
-        {"TEXTURE_BINDING_CUBE_MAP", NGL_TEXTURE_BINDING_CUBE_MAP},
-        {"TEXTURE_CUBE_MAP_POSITIVE_X", NGL_TEXTURE_CUBE_MAP_POSITIVE_X},
-        {"TEXTURE_CUBE_MAP_NEGATIVE_X", NGL_TEXTURE_CUBE_MAP_NEGATIVE_X},
-        {"TEXTURE_CUBE_MAP_POSITIVE_Y", NGL_TEXTURE_CUBE_MAP_POSITIVE_Y},
-        {"TEXTURE_CUBE_MAP_NEGATIVE_Y", NGL_TEXTURE_CUBE_MAP_NEGATIVE_Y},
-        {"TEXTURE_CUBE_MAP_POSITIVE_Z", NGL_TEXTURE_CUBE_MAP_POSITIVE_Z},
-        {"TEXTURE_CUBE_MAP_NEGATIVE_Z", NGL_TEXTURE_CUBE_MAP_NEGATIVE_Z},
-        {"MAX_CUBE_MAP_TEXTURE_SIZE", NGL_MAX_CUBE_MAP_TEXTURE_SIZE},
-        {"TEXTURE0", NGL_TEXTURE0},
-        {"TEXTURE1", NGL_TEXTURE1},
-        {"TEXTURE2", NGL_TEXTURE2},
-        {"TEXTURE3", NGL_TEXTURE3},
-        {"TEXTURE4", NGL_TEXTURE4},
-        {"TEXTURE5", NGL_TEXTURE5},
-        {"TEXTURE6", NGL_TEXTURE6},
-        {"TEXTURE7", NGL_TEXTURE7},
-        {"TEXTURE8", NGL_TEXTURE8},
-        {"TEXTURE9", NGL_TEXTURE9},
-        {"TEXTURE10", NGL_TEXTURE10},
-        {"TEXTURE11", NGL_TEXTURE11},
-        {"TEXTURE12", NGL_TEXTURE12},
-        {"TEXTURE13", NGL_TEXTURE13},
-        {"TEXTURE14", NGL_TEXTURE14},
-        {"TEXTURE15", NGL_TEXTURE15},
-        {"TEXTURE16", NGL_TEXTURE16},
-        {"TEXTURE17", NGL_TEXTURE17},
-        {"TEXTURE18", NGL_TEXTURE18},
-        {"TEXTURE19", NGL_TEXTURE19},
-        {"TEXTURE20", NGL_TEXTURE20},
-        {"TEXTURE21", NGL_TEXTURE21},
-        {"TEXTURE22", NGL_TEXTURE22},
-        {"TEXTURE23", NGL_TEXTURE23},
-        {"TEXTURE24", NGL_TEXTURE24},
-        {"TEXTURE25", NGL_TEXTURE25},
-        {"TEXTURE26", NGL_TEXTURE26},
-        {"TEXTURE27", NGL_TEXTURE27},
-        {"TEXTURE28", NGL_TEXTURE28},
-        {"TEXTURE29", NGL_TEXTURE29},
-        {"TEXTURE30", NGL_TEXTURE30},
-        {"TEXTURE31", NGL_TEXTURE31},
-        {"ACTIVE_TEXTURE", NGL_ACTIVE_TEXTURE},
-        {"REPEAT", NGL_REPEAT},
-        {"CLAMP_TO_EDGE", NGL_CLAMP_TO_EDGE},
-        {"MIRRORED_REPEAT", NGL_MIRRORED_REPEAT},
-        {"FLOAT_VEC2", NGL_FLOAT_VEC2},
-        {"FLOAT_VEC3", NGL_FLOAT_VEC3},
-        {"FLOAT_VEC4", NGL_FLOAT_VEC4},
-        {"INT_VEC2", NGL_INT_VEC2},
-        {"INT_VEC3", NGL_INT_VEC3},
-        {"INT_VEC4", NGL_INT_VEC4},
-        {"BOOL", NGL_BOOL},
-        {"BOOL_VEC2", NGL_BOOL_VEC2},
-        {"BOOL_VEC3", NGL_BOOL_VEC3},
-        {"BOOL_VEC4", NGL_BOOL_VEC4},
-        {"FLOAT_MAT2", NGL_FLOAT_MAT2},
-        {"FLOAT_MAT3", NGL_FLOAT_MAT3},
-        {"FLOAT_MAT4", NGL_FLOAT_MAT4},
-        {"SAMPLER_2D", NGL_SAMPLER_2D},
-        {"SAMPLER_CUBE", NGL_SAMPLER_CUBE},
-        {"VERTEX_ATTRIB_ARRAY_ENABLED", NGL_VERTEX_ATTRIB_ARRAY_ENABLED},
-        {"VERTEX_ATTRIB_ARRAY_SIZE", NGL_VERTEX_ATTRIB_ARRAY_SIZE},
-        {"VERTEX_ATTRIB_ARRAY_STRIDE", NGL_VERTEX_ATTRIB_ARRAY_STRIDE},
-        {"VERTEX_ATTRIB_ARRAY_TYPE", NGL_VERTEX_ATTRIB_ARRAY_TYPE},
-        {"VERTEX_ATTRIB_ARRAY_NORMALIZED", NGL_VERTEX_ATTRIB_ARRAY_NORMALIZED},
-        {"VERTEX_ATTRIB_ARRAY_POINTER", NGL_VERTEX_ATTRIB_ARRAY_POINTER},
-        {"VERTEX_ATTRIB_ARRAY_BUFFER_BINDING", NGL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING},
-        //{NGL_IMPLEMENTATION_COLOR_READ_TYPE, "IMPLEMENTATION_COLOR_READ_TYPE", JSPROP_ENUMERATE, {0, 0, 0}},
-        //{NGL_IMPLEMENTATION_COLOR_READ_FORMAT, "IMPLEMENTATION_COLOR_READ_FORMAT", JSPROP_ENUMERATE, {0, 0, 0}},
-        {"COMPILE_STATUS", NGL_COMPILE_STATUS},
-        //{NGL_INFO_LOG_LENGTH, "INFO_LOG_LENGTH", JSPROP_ENUMERATE, {0, 0, 0}},
-        //{NGL_SHADER_SOURCE_LENGTH, "SHADER_SOURCE_LENGTH", JSPROP_ENUMERATE, {0, 0, 0}},
-        //{NGL_SHADER_COMPILER, "SHADER_COMPILER", JSPROP_ENUMERATE, {0, 0, 0}},
-        {"LOW_FLOAT", NGL_LOW_FLOAT},
-        {"MEDIUM_FLOAT", NGL_MEDIUM_FLOAT},
-        {"HIGH_FLOAT", NGL_HIGH_FLOAT},
-        {"LOW_INT", NGL_LOW_INT},
-        {"MEDIUM_INT", NGL_MEDIUM_INT},
-        {"HIGH_INT", NGL_HIGH_INT},
-        {"FRAMEBUFFER", NGL_FRAMEBUFFER},
-        {"RENDERBUFFER", NGL_RENDERBUFFER},
-        {"RGBA4", NGL_RGBA4},
-        {"RGB5_A1", NGL_RGB5_A1},
-        {"RGB565", NGL_RGB565},
-        {"DEPTH_COMPONENT16", NGL_DEPTH_COMPONENT16},
-        {"STENCIL_INDEX", NGL_STENCIL_INDEX},
-        {"STENCIL_INDEX8", NGL_STENCIL_INDEX8},
-        {"DEPTH_STENCIL", NGL_DEPTH_STENCIL},
-        {"RENDERBUFFER_WIDTH", NGL_RENDERBUFFER_WIDTH},
-        {"RENDERBUFFER_HEIGHT", NGL_RENDERBUFFER_HEIGHT},
-        {"RENDERBUFFER_INTERNAL_FORMAT", NGL_RENDERBUFFER_INTERNAL_FORMAT},
-        {"RENDERBUFFER_RED_SIZE", NGL_RENDERBUFFER_RED_SIZE},
-        {"RENDERBUFFER_GREEN_SIZE", NGL_RENDERBUFFER_GREEN_SIZE},
-        {"RENDERBUFFER_BLUE_SIZE", NGL_RENDERBUFFER_BLUE_SIZE},
-        {"RENDERBUFFER_ALPHA_SIZE", NGL_RENDERBUFFER_ALPHA_SIZE},
-        {"RENDERBUFFER_DEPTH_SIZE", NGL_RENDERBUFFER_DEPTH_SIZE},
-        {"RENDERBUFFER_STENCIL_SIZE", NGL_RENDERBUFFER_STENCIL_SIZE},
-        {"FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE", NGL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE},
-        {"FRAMEBUFFER_ATTACHMENT_OBJECT_NAME", NGL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME},
-        {"FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL", NGL_FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL},
-        {"FRAMEBUFFER_ATTACHMENT_TEXTURE_CUBE_MAP_FACE", NGL_FRAMEBUFFER_ATTACHMENT_TEXTURE_CUBE_MAP_FACE},
-        {"COLOR_ATTACHMENT0", NGL_COLOR_ATTACHMENT0},
-        {"DEPTH_ATTACHMENT", NGL_DEPTH_ATTACHMENT},
-        {"STENCIL_ATTACHMENT", NGL_STENCIL_ATTACHMENT},
-        {"DEPTH_STENCIL_ATTACHMENT", NGL_DEPTH_STENCIL_ATTACHMENT},
-        {"NONE", NGL_NONE},
-        {"FRAMEBUFFER_COMPLETE", NGL_FRAMEBUFFER_COMPLETE},
-        {"FRAMEBUFFER_INCOMPLETE_ATTACHMENT", NGL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT},
-        {"FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT", NGL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT},
-        //{NGL_FRAMEBUFFER_INCOMPLETE_DIMENSIONS_EXT, "FRAMEBUFFER_INCOMPLETE_DIMENSIONS", JSPROP_ENUMERATE, {0, 0, 0}},
-        {"FRAMEBUFFER_UNSUPPORTED", NGL_FRAMEBUFFER_UNSUPPORTED},
-        {"FRAMEBUFFER_BINDING", NGL_FRAMEBUFFER_BINDING},
-        {"RENDERBUFFER_BINDING", NGL_RENDERBUFFER_BINDING},
-        {"MAX_RENDERBUFFER_SIZE", NGL_MAX_RENDERBUFFER_SIZE},
-        {"INVALID_FRAMEBUFFER_OPERATION", NGL_INVALID_FRAMEBUFFER_OPERATION},
-        {"UNPACK_FLIP_Y_WEBGL", NGL_UNPACK_FLIP_Y_WEBGL},
-        {"UNPACK_PREMULTIPLY_ALPHA_WEBGL", NGL_UNPACK_PREMULTIPLY_ALPHA_WEBGL},
-        {"CONTEXT_LOST_WEBGL", NGL_CONTEXT_LOST_WEBGL},
-        {"UNPACK_COLORSPACE_CONVERSION_WEBGL", NGL_UNPACK_COLORSPACE_CONVERSION_WEBGL},
-        {"BROWSER_DEFAULT_WEBGL", NGL_BROWSER_DEFAULT_WEBGL},
-        { nullptr, 0}
-    };
+    JS::AutoCheckCannotGC nogc;
+    bool shared;
+    size_t length;
+    uint8_t *data = nullptr;
 
-    return constDoubles;
+    if (!m_Object) {
+        return nullptr;
+    }
+
+    if (JS_IsArrayBufferViewObject(m_Object)) {
+        return static_cast<uint8_t *>(JS_GetArrayBufferViewData(m_Object, &shared, nogc));
+    }
+
+    if (JS::IsArrayBufferObject(m_Object)) {
+        JS::GetArrayBufferLengthAndData(m_Object, &length, &shared, &data);
+    } else {
+        JS::GetSharedArrayBufferLengthAndData(m_Object, &length, &shared, &data);
+    }
+
+    return data;
 }
-// clang-format on
+
+size_t Bytes::length() const
+{
+    bool shared;
+    size_t length = 0;
+    uint8_t *data;
+
+    if (!m_Object) {
+        return 0;
+    }
+
+    if (JS_IsArrayBufferViewObject(m_Object)) {
+        return JS_GetArrayBufferViewByteLength(m_Object);
+    }
+
+    if (JS::IsArrayBufferObject(m_Object)) {
+        JS::GetArrayBufferLengthAndData(m_Object, &length, &shared, &data);
+    } else {
+        JS::GetSharedArrayBufferLengthAndData(m_Object, &length, &shared, &data);
+    }
+
+    return length;
+}
+
+JS::Scalar::Type Bytes::type() const
+{
+    if (m_Object && JS_IsTypedArrayObject(m_Object)) {
+        return JS_GetArrayBufferViewType(m_Object);
+    }
+
+    return JS::Scalar::MaxTypedArrayViewType;
+}
+
+size_t Bytes::elementSize() const
+{
+    JS::Scalar::Type type = this->type();
+
+    return type == JS::Scalar::MaxTypedArrayViewType ? 1 : JS::Scalar::byteSize(type);
+}
+
+const bool Debugging = getenv("NIDIUM_WEBGL_DEBUG") != nullptr;
+
+void DebugEnter(JSContext *cx, const JS::CallArgs &args, WebGLContext *context)
+{
+    JS::RootedString name(cx);
+    JS::RootedFunction function(cx, JS_ValueToFunction(cx, args.calleev()));
+
+    if (function && JS_GetFunctionId(cx, function, &name) && name) {
+        JS::UniqueChars chars = JS_EncodeStringToUTF8(cx, name);
+
+        context->debugEnter(chars ? chars.get() : "?");
+    } else {
+        JS_ClearPendingException(cx);
+        context->debugEnter("?");
+    }
+}
+
+void DebugLeave(WebGLContext *context)
+{
+    context->debugLeave();
+}
+
+WebGLContext *ContextOf(JSContext *cx, JS::HandleValue thisv, int version)
+{
+    if (thisv.isObject()) {
+        WebGLContext *context = nullptr;
+
+        if (version == 1) {
+            context = JSWebGLRenderingContext::GetInstance(&thisv.toObject());
+        } else {
+            context = JSWebGL2RenderingContext::GetInstance(&thisv.toObject());
+        }
+
+        if (context) {
+            context->calledFrom(nullptr);
+
+            return context;
+        }
+    }
+
+    JSUtils::ThrowTypeError(cx, version == 1 ? "Illegal invocation : not a WebGLRenderingContext"
+                                             : "Illegal invocation : not a WebGL2RenderingContext");
+
+    return nullptr;
+}
+
+WebGLContext *ContextOfExtension(JSContext *cx, JS::HandleValue thisv, int extension)
+{
+    if (thisv.isObject()) {
+        JSWebGLExtension *object = JSWebGLExtension::GetInstance(&thisv.toObject());
+
+        if (object && object->m_Index == extension) {
+            object->m_Context->calledFrom(object);
+
+            return object->m_Context;
+        }
+    }
+
+    JSUtils::ThrowTypeError(cx, "Illegal invocation : not the object of this extension");
+
+    return nullptr;
+}
+
+} // namespace WebGL
 // }}}
 
-// {{{ WebGLResource Implementation
-WebGLResource::~WebGLResource()
+// {{{ Objects
+WebGLObject::WebGLObject(WebGLContext *context, Type type, GLuint id) : m_Context(context), m_Type(type), m_Id(id)
 {
-    this->release();
-}
-
-void WebGLResource::release()
-{
-    if (m_GlIdentifier == 0) {
+    /* Made by a lost context : the object of none */
+    if (!context) {
         return;
     }
 
-    switch (m_Type) {
-        case kProgram:
-            GL_CALL(m_WebGLCtx, DeleteProgram(m_GlIdentifier));
+    m_Next = context->m_Objects;
+
+    if (m_Next) {
+        m_Next->m_Previous = this;
+    }
+
+    context->m_Objects            = this;
+    context->m_Names[type][id] = this;
+}
+
+WebGLObject::~WebGLObject()
+{
+    /* Nothing is left of the objects of a context that went first */
+    if (m_Context) {
+        m_Context->forget(this);
+    }
+}
+
+void JSWebGLShader::trace(JSTracer *trc)
+{
+    if (m_Source) {
+        JS::TraceEdge(trc, &m_Source, "WebGLShader source");
+    }
+}
+
+void JSWebGLProgram::trace(JSTracer *trc)
+{
+    Trace(trc, m_Shaders[0], "WebGLProgram shader");
+    Trace(trc, m_Shaders[1], "WebGLProgram shader");
+}
+
+void JSWebGLFramebuffer::trace(JSTracer *trc)
+{
+    for (auto &attachment : m_Attachments) {
+        Trace(trc, attachment.second, "WebGLFramebuffer attachment");
+    }
+}
+
+void JSWebGLTransformFeedback::trace(JSTracer *trc)
+{
+    Trace(trc, m_Program, "WebGLTransformFeedback program");
+
+    for (auto &buffer : m_Buffers) {
+        Trace(trc, buffer, "WebGLTransformFeedback buffer");
+    }
+}
+
+void WebGLVertexArrayState::trace(JSTracer *trc)
+{
+    Trace(trc, elements, "vertex array elements");
+
+    for (auto &buffer : attributes) {
+        Trace(trc, buffer, "vertex array attribute");
+    }
+}
+
+JSWebGLUniformLocation::JSWebGLUniformLocation(JSWebGLProgram *program, GLint location, const std::string &name)
+    : m_Program(program->jsObject()), m_Links(program->m_Links), m_Location(location), m_Name(name)
+{
+}
+
+void JSWebGLUniformLocation::jsTrace(class JSTracer *trc)
+{
+    Trace(trc, m_Program, "WebGLUniformLocation program");
+}
+
+JSWebGLProgram *JSWebGLUniformLocation::program() const
+{
+    return JSWebGLProgram::GetInstance(m_Program);
+}
+
+void JSWebGLExtension::RegisterObject(JSContext *cx)
+{
+    JS::RootedObject global(cx, JS::CurrentGlobalOrNull(cx));
+
+    /* No interface object : the extensions of WebGL have none */
+    if (JSWebGLExtension::ExposeClass<0>(cx, "WebGLExtension")) {
+        JS_DeleteProperty(cx, global, "WebGLExtension");
+    }
+}
+
+void JSWebGLExtension::jsTrace(class JSTracer *trc)
+{
+    Trace(trc, m_ContextObject, "WebGLExtension context");
+}
+// }}}
+
+// {{{ Context
+/* The targets a texture unit has : 2D, cube map, and in WebGL 2 3D and 2D array */
+static constexpr size_t kTextureTargets = 4;
+static constexpr GLenum kGL_PRIMITIVE_RESTART_FIXED_INDEX = 0x8D69;
+
+static Graphics::WebGLAttributes WithVersion(Graphics::WebGLAttributes attributes, int version)
+{
+    attributes.version = version;
+
+    return attributes;
+}
+
+WebGLContext::WebGLContext(CanvasHandler *handler, struct JSContext *cx, int width, int height,
+                           Interface::UIInterface *ui, const Attributes &attributes, int version)
+    : Graphics::Canvas3DContext(handler, cx, width, height, ui, WithVersion(attributes, version)),
+      m_Version(version)
+{
+    this->setup();
+}
+
+void WebGLContext::setup()
+{
+    size_t count = 0;
+
+    GL(GetIntegerv(WGL::MAX_VERTEX_ATTRIBS, &m_MaxVertexAttribs));
+    GL(GetIntegerv(WGL::MAX_COMBINED_TEXTURE_IMAGE_UNITS, &m_MaxTextureUnits));
+
+    /* Also for a context that is restored : nothing of the one before is kept */
+    m_DefaultVertexArray = WebGLVertexArrayState();
+    m_DefaultVertexArray.resize(m_MaxVertexAttribs);
+    m_Textures.clear();
+    m_Textures.resize(static_cast<size_t>(m_MaxTextureUnits) * kTextureTargets);
+    m_AttribTypes.assign(m_MaxVertexAttribs, WGL::FLOAT);
+
+    if (m_Version == 2) {
+        GLint uniformBuffers = 0, feedbackBuffers = 0;
+
+        GL(GetIntegerv(WGL::MAX_UNIFORM_BUFFER_BINDINGS, &uniformBuffers));
+        GL(GetIntegerv(WGL::MAX_TRANSFORM_FEEDBACK_SEPARATE_ATTRIBS, &feedbackBuffers));
+
+        m_UniformBuffers.clear();
+        m_UniformBuffers.resize(uniformBuffers);
+        m_FeedbackBuffers.clear();
+        m_FeedbackBuffers.resize(feedbackBuffers);
+        m_Samplers.clear();
+        m_Samplers.resize(m_MaxTextureUnits);
+    }
+
+    m_ReadFramebuffer   = nullptr;
+    m_TransformFeedback = nullptr;
+    m_Buffers.clear();
+    m_Queries.clear();
+    m_DepthStencilRenderbuffers.clear();
+
+    if (m_Version == 2) {
+        /* In WebGL 2 the index that is all ones always starts a primitive again, and nothing turns that off */
+        GL(Enable(kGL_PRIMITIVE_RESTART_FIXED_INDEX));
+    }
+
+    Extensions(&count);
+    m_Extensions.resize(count);
+
+    this->updateExtensions();
+
+    if (WebGL::Debugging && this->useANGLE()) {
+        /* ANGLE says why it refuses a call, right when it does */
+        if (!HasWord(reinterpret_cast<const char *>(GL_GetString(kGL_EXTENSIONS)), "GL_KHR_debug")) {
+            GL_RequestExtensionANGLE("GL_KHR_debug");
+        }
+
+        GL_Enable(0x92E0 /* GL_DEBUG_OUTPUT_KHR */);
+        GL_Enable(0x8242 /* GL_DEBUG_OUTPUT_SYNCHRONOUS_KHR */);
+        static bool listed = false;
+
+        if (!listed) {
+            listed = true;
+            fprintf(stderr, "WebGL: enabled: %s\nWebGL: can be enabled: %s\n", GL_GetString(kGL_EXTENSIONS),
+                    GL_GetString(kGL_REQUESTABLE_EXTENSIONS_ANGLE));
+        }
+
+        GL_DebugMessageCallbackKHR(
+            [](GLenum, GLenum, GLuint, GLenum, GLsizei, const GLchar *message, const void *context) {
+                static_cast<WebGLContext *>(const_cast<void *>(context))->debugMessage(message);
+            },
+            this);
+    }
+}
+
+WebGLContext::~WebGLContext()
+{
+    /* The names of its objects go with the context of OpenGL */
+    for (WebGLObject *object = m_Objects; object != nullptr; object = object->m_Next) {
+        object->m_Context = nullptr;
+    }
+}
+
+void WebGLContext::trace(JSTracer *trc)
+{
+    Trace(trc, m_ArrayBuffer, "WebGL array buffer");
+    Trace(trc, m_Framebuffer, "WebGL framebuffer");
+    Trace(trc, m_Renderbuffer, "WebGL renderbuffer");
+    Trace(trc, m_Program, "WebGL program");
+    Trace(trc, m_VertexArray, "WebGL vertex array");
+
+    for (auto &texture : m_Textures) {
+        Trace(trc, texture, "WebGL texture");
+    }
+
+    m_DefaultVertexArray.trace(trc);
+
+    Trace(trc, m_ReadFramebuffer, "WebGL read framebuffer");
+    Trace(trc, m_TransformFeedback, "WebGL transform feedback");
+
+    for (auto &buffer : m_Buffers) {
+        Trace(trc, buffer.second, "WebGL buffer");
+    }
+
+    for (auto &buffer : m_UniformBuffers) {
+        Trace(trc, buffer, "WebGL uniform buffer");
+    }
+
+    for (auto &buffer : m_FeedbackBuffers) {
+        Trace(trc, buffer, "WebGL transform feedback buffer");
+    }
+
+    for (auto &sampler : m_Samplers) {
+        Trace(trc, sampler, "WebGL sampler");
+    }
+
+    for (auto &query : m_Queries) {
+        Trace(trc, query.second, "WebGL query");
+    }
+
+    for (auto &extension : m_Extensions) {
+        Trace(trc, extension.object, "WebGL extension");
+    }
+}
+
+static const char *ErrorName(GLenum error)
+{
+    switch (error) {
+        case WGL::INVALID_ENUM: return "INVALID_ENUM";
+        case WGL::INVALID_VALUE: return "INVALID_VALUE";
+        case WGL::INVALID_OPERATION: return "INVALID_OPERATION";
+        case WGL::INVALID_FRAMEBUFFER_OPERATION: return "INVALID_FRAMEBUFFER_OPERATION";
+        case WGL::OUT_OF_MEMORY: return "OUT_OF_MEMORY";
+        case WGL::CONTEXT_LOST_WEBGL: return "CONTEXT_LOST_WEBGL";
+        default: return "an error that isn't one of WebGL";
+    }
+}
+
+void WebGLContext::debugEnter(const char *function)
+{
+    m_DebugFunction = function;
+    m_DebugMessage.clear();
+}
+
+void WebGLContext::debugLeave()
+{
+    /* What OpenGL refused is told now, with the name of the method */
+    if (!m_Lost) {
+        this->drainErrors();
+    }
+
+    m_DebugFunction.clear();
+}
+
+void WebGLContext::debugMessage(const char *message)
+{
+    m_DebugMessage = message;
+}
+
+void WebGLContext::generateError(GLenum error, const char *message)
+{
+    if (WebGL::Debugging) {
+        const char *text = message ? message : m_DebugMessage.c_str();
+
+        fprintf(stderr, "WebGL: %s: %s%s%s\n", m_DebugFunction.empty() ? "?" : m_DebugFunction.c_str(),
+                ErrorName(error), *text ? " : " : "", text);
+        m_DebugMessage.clear();
+    }
+
+    /* As the flags of OpenGL : each error once until it's read */
+    if (std::find(m_Errors.begin(), m_Errors.end(), error) == m_Errors.end()) {
+        m_Errors.push_back(error);
+    }
+}
+
+/* The errors OpenGL has are the ones of the context from now on */
+int WebGLContext::drainErrors()
+{
+    int count = 0;
+
+    if (!this->useANGLE()) {
+        return 0;
+    }
+
+    /* Not for ever : a context that is lost for OpenGL keeps giving one */
+    for (int i = 0; i < 8; i++) {
+        GLenum error = GL_GetError();
+
+        if (error == 0) {
             break;
-        case kShader:
-            GL_CALL(m_WebGLCtx, DeleteShader(m_GlIdentifier));
+        }
+
+        this->generateError(error, nullptr);
+        count++;
+    }
+
+    return count;
+}
+
+GLenum WebGLContext::getError(JSContext *cx)
+{
+    GLenum error = 0;
+
+    if (m_Lost && !m_LostErrorGiven) {
+        m_LostErrorGiven = true;
+
+        return WGL::CONTEXT_LOST_WEBGL;
+    }
+
+    /* The ones of the binding : a lost context has them too (loseContext() twice) */
+    if (!m_Errors.empty()) {
+        error = m_Errors.front();
+        m_Errors.erase(m_Errors.begin());
+
+        return error;
+    }
+
+    if (m_Lost) {
+        return 0;
+    }
+
+    GL_RET(GetError(), error);
+
+    return error;
+}
+
+bool WebGLContext::isContextLost(JSContext *cx)
+{
+    return m_Lost;
+}
+
+/*
+    WEBGL_lose_context. The context is lost at once : its objects are the
+    ones of no context anymore, nothing is bound, no extension is enabled,
+    and every method does what the IDL says for a lost context. The context
+    of OpenGL stays until another one replaces it (the canvas shows what it
+    had). The canvas is told later, from the loop (JSCanvas::onMessage()) :
+    its webglcontextlost event, which a listener cancels to say that the
+    context can be restored, then restoreContext() asks for it, and the
+    canvas gets webglcontextrestored once it is.
+*/
+void WebGLContext::loseContext(JSContext *cx)
+{
+    if (m_Lost) {
+        this->generateError(WGL::INVALID_OPERATION, "loseContext: the context is lost already");
+        return;
+    }
+
+    for (WebGLObject *object = m_Objects; object != nullptr;) {
+        WebGLObject *next = object->m_Next;
+
+        object->m_Context  = nullptr;
+        object->m_Previous = nullptr;
+        object->m_Next     = nullptr;
+        object             = next;
+    }
+
+    m_Objects = nullptr;
+    m_Zombies.clear();
+
+    for (auto &names : m_Names) {
+        names.clear();
+    }
+
+    m_ArrayBuffer  = nullptr;
+    m_Framebuffer  = nullptr;
+    m_Renderbuffer = nullptr;
+    m_Program      = nullptr;
+    m_VertexArray  = nullptr;
+
+    for (auto &texture : m_Textures) {
+        texture = nullptr;
+    }
+
+    m_DefaultVertexArray = WebGLVertexArrayState();
+    m_DefaultVertexArray.resize(m_MaxVertexAttribs);
+
+    m_ReadFramebuffer   = nullptr;
+    m_TransformFeedback = nullptr;
+    m_Buffers.clear();
+    m_Queries.clear();
+
+    for (auto *list : {&m_UniformBuffers, &m_FeedbackBuffers, &m_Samplers}) {
+        for (auto &object : *list) {
+            object = nullptr;
+        }
+    }
+
+    /*
+        The objects of the extensions are lost for good, getExtension() makes
+        others once the context is restored. But the one of this extension,
+        which is what restores it.
+    */
+    size_t count = 0;
+    const WebGL::ExtensionInfo *extensions = Extensions(&count);
+
+    for (size_t i = 0; i < count; i++) {
+        if (strcmp(extensions[i].name, "WEBGL_lose_context") == 0) {
+            continue;
+        }
+
+        if (m_Extensions[i].object) {
+            if (JSWebGLExtension *extension = JSWebGLExtension::GetInstance(m_Extensions[i].object)) {
+                extension->m_Lost = true;
+            }
+        }
+
+        m_Extensions[i].object  = nullptr;
+        m_Extensions[i].enabled = false;
+    }
+
+    m_Errors.clear();
+    m_Lost           = true;
+    m_LostErrorGiven = false;
+    m_Restorable     = false;
+    m_Restoring      = false;
+
+    if (m_Handler) {
+        Core::Args args;
+
+        m_Handler->fireEvent<CanvasHandler>(CanvasHandler::WEBGLCONTEXTLOST_EVENT, args, true);
+    }
+}
+
+void WebGLContext::contextLostEventFired(bool prevented)
+{
+    m_Restorable = m_Lost && prevented;
+}
+
+void WebGLContext::restoreContext(JSContext *cx)
+{
+    if (!m_Lost) {
+        this->generateError(WGL::INVALID_OPERATION, "restoreContext: the context isn't lost");
+        return;
+    }
+
+    /* Asked twice : once is enough, and no error */
+    if (m_Restoring) {
+        return;
+    }
+
+    if (!m_Restorable) {
+        this->generateError(WGL::INVALID_OPERATION,
+                            "restoreContext: no listener of webglcontextlost called preventDefault()");
+        return;
+    }
+
+    m_Restoring = true;
+
+    if (m_Handler) {
+        Core::Args args;
+
+        m_Handler->fireEvent<CanvasHandler>(CanvasHandler::WEBGLCONTEXTRESTORED_EVENT, args, true);
+    }
+}
+
+bool WebGLContext::restoreLostContext()
+{
+    if (!m_Lost || !this->recreateContext()) {
+        return false;
+    }
+
+    m_Lost                   = false;
+    m_LostErrorGiven         = false;
+    m_Restorable             = false;
+    m_Restoring              = false;
+    m_UnpackFlipY            = false;
+    m_UnpackPremultiplyAlpha = false;
+    m_SizedFloatRGBA         = false;
+    m_SizedFloatRGB          = false;
+    m_UnpackColorspace       = WGL::BROWSER_DEFAULT_WEBGL;
+    m_UnpackAlignment        = 4;
+    m_PackAlignment          = 4;
+    m_Errors.clear();
+
+    this->setup();
+
+    return true;
+}
+
+JSObject *WebGLContext::getContextAttributes(JSContext *cx)
+{
+    if (m_Lost) {
+        return nullptr;
+    }
+
+    JS::RootedObject attributes(cx, JS_NewPlainObject(cx));
+    /* What the drawing buffer is : what was asked for */
+    const Attributes &has = this->getAttributes();
+    const struct {
+        const char *name;
+        bool value;
+    } values[] = {
+        {"alpha", has.alpha}, {"depth", has.depth}, {"stencil", has.stencil}, {"antialias", has.antialias},
+        {"premultipliedAlpha", has.premultipliedAlpha}, {"preserveDrawingBuffer", has.preserveDrawingBuffer},
+        {"failIfMajorPerformanceCaveat", false}, {"desynchronized", false},
+    };
+
+    if (!attributes) {
+        return nullptr;
+    }
+
+    for (const auto &value : values) {
+        if (!JS_DefineProperty(cx, attributes, value.name, value.value ? JS::TrueHandleValue : JS::FalseHandleValue,
+                               JSPROP_ENUMERATE)) {
+            return nullptr;
+        }
+    }
+
+    JS::RootedString preference(cx, JS_NewStringCopyZ(cx, "default"));
+
+    if (!preference || !JS_DefineProperty(cx, attributes, "powerPreference", preference, JSPROP_ENUMERATE)) {
+        return nullptr;
+    }
+
+    return attributes;
+}
+
+bool WebGLContext::getCanvas(JSContext *cx, JS::MutableHandleValue vp)
+{
+    CanvasHandler *handler = this->getHandler();
+
+    vp.set(ObjectOrNull(handler ? handler->m_JsObj : nullptr));
+
+    return true;
+}
+
+int WebGLContext::drawingBufferWidth()
+{
+    int width = 0, height = 0;
+
+    this->getSize(&width, &height);
+
+    /* A canvas without size has a buffer of one pixel */
+    return nidium_max(width, 1);
+}
+
+int WebGLContext::drawingBufferHeight()
+{
+    int width = 0, height = 0;
+
+    this->getSize(&width, &height);
+
+    return nidium_max(height, 1);
+}
+// }}}
+
+// {{{ Objects of the context
+JSObject *WebGLContext::objectOf(WebGLObject::Type type, GLuint id)
+{
+    auto found = m_Names[type].find(id);
+
+    return id == 0 || found == m_Names[type].end() ? nullptr : found->second->jsObject();
+}
+
+JSObject *WebGLContext::boundObject(WebGLObject::Type type, GLenum binding)
+{
+    GLint id = 0;
+
+    GL(GetIntegerv(binding, &id));
+
+    return this->objectOf(type, id);
+}
+
+bool WebGLContext::validate(WebGLObject *object, const char *function)
+{
+    if (object == nullptr) {
+        return true;
+    }
+
+    if (object->m_Context != this) {
+        this->generateError(WGL::INVALID_OPERATION, "an object of another context");
+        return false;
+    }
+
+    if (object->m_Type == WebGLObject::kProgram || object->m_Type == WebGLObject::kShader) {
+        /* OpenGL keeps a deleted program that is used, and its shaders : they are valid until then */
+        if (object->m_Id == 0) {
+            this->generateError(WGL::INVALID_VALUE, "an object that was deleted");
+            return false;
+        }
+    } else if (object->m_Deleted) {
+        this->generateError(WGL::INVALID_OPERATION, "an object that was deleted");
+        return false;
+    }
+
+    return true;
+}
+
+bool WebGLContext::validate(JSWebGLUniformLocation *location, const char *function)
+{
+    if (location == nullptr) {
+        return true;
+    }
+
+    JSWebGLProgram *program = location->program();
+
+    /* The location of a uniform is for the program in use, as it was linked when it was asked */
+    if (program == nullptr || program->m_Context != this || program->jsObject() != m_Program.get()
+        || location->m_Links != program->m_Links) {
+        this->generateError(WGL::INVALID_OPERATION, "the location isn't one of the program in use");
+        return false;
+    }
+
+    return true;
+}
+
+void WebGLContext::deleteName(WebGLObject::Type type, GLuint id)
+{
+    switch (type) {
+        case WebGLObject::kBuffer: GL_DeleteBuffers(1, &id); break;
+        case WebGLObject::kFramebuffer: GL_DeleteFramebuffers(1, &id); break;
+        case WebGLObject::kProgram: GL_DeleteProgram(id); break;
+        case WebGLObject::kRenderbuffer:
+            GL_DeleteRenderbuffers(1, &id);
+            m_DepthStencilRenderbuffers.erase(id);
             break;
-        case kTexture:
-            GL_CALL(m_WebGLCtx, DeleteTextures(1, &m_GlIdentifier));
+        case WebGLObject::kShader: GL_DeleteShader(id); break;
+        case WebGLObject::kTexture: GL_DeleteTextures(1, &id); break;
+        case WebGLObject::kVertexArray:
+            /* The extension of WebGL 1 isn't one of OpenGL ES 3 */
+            if (m_Version == 1) {
+                GL_DeleteVertexArraysOES(1, &id);
+            } else {
+                GL_DeleteVertexArrays(1, &id);
+            }
             break;
-        case kBuffer:
-            GL_CALL(m_WebGLCtx, DeleteBuffers(1, &m_GlIdentifier));
+        case WebGLObject::kQuery: GL_DeleteQueries(1, &id); break;
+        case WebGLObject::kSampler: GL_DeleteSamplers(1, &id); break;
+        case WebGLObject::kSync: GL_DeleteSync(WebGL::SyncOf(id)); break;
+        case WebGLObject::kTransformFeedback: GL_DeleteTransformFeedbacks(1, &id); break;
+        default: break;
+    }
+}
+
+/* The object of JS is collected : nothing refers to it, OpenGL neither (what it uses is kept alive) */
+void WebGLContext::forget(WebGLObject *object)
+{
+    if (object->m_Previous) {
+        object->m_Previous->m_Next = object->m_Next;
+    } else {
+        m_Objects = object->m_Next;
+    }
+
+    if (object->m_Next) {
+        object->m_Next->m_Previous = object->m_Previous;
+    }
+
+    m_Zombies.erase(std::remove(m_Zombies.begin(), m_Zombies.end(), object), m_Zombies.end());
+
+    auto found = m_Names[object->m_Type].find(object->m_Id);
+
+    if (found != m_Names[object->m_Type].end() && found->second == object) {
+        m_Names[object->m_Type].erase(found);
+    }
+
+    if (!object->m_Deleted && object->m_Id != 0 && !m_Lost && this->useANGLE()) {
+        this->deleteName(object->m_Type, object->m_Id);
+    }
+
+    object->m_Context = nullptr;
+}
+
+/* What OpenGL unbinds when an object is deleted isn't bound for the context either */
+void WebGLContext::syncDeleted(WebGLObject *object)
+{
+    JSObject *self = object->jsObject();
+
+    switch (object->m_Type) {
+        case WebGLObject::kBuffer: {
+            WebGLVertexArrayState &state = this->vertexArray();
+
+            m_ArrayBuffer  = this->boundObject(WebGLObject::kBuffer, WGL::ARRAY_BUFFER_BINDING);
+            state.elements = this->boundObject(WebGLObject::kBuffer, WGL::ELEMENT_ARRAY_BUFFER_BINDING);
+
+            if (m_Version == 2) {
+                std::vector<JS::Heap<JSObject *>> &feedback = this->feedbackBuffers();
+
+                for (GLenum target : {WGL::COPY_READ_BUFFER, WGL::COPY_WRITE_BUFFER, WGL::PIXEL_PACK_BUFFER,
+                                      WGL::PIXEL_UNPACK_BUFFER, WGL::TRANSFORM_FEEDBACK_BUFFER, WGL::UNIFORM_BUFFER}) {
+                    this->syncBuffer(target);
+                }
+
+                for (size_t i = 0; i < m_UniformBuffers.size(); i++) {
+                    if (m_UniformBuffers[i] == self) {
+                        this->syncIndexedBuffer(WGL::UNIFORM_BUFFER, i);
+                    }
+                }
+
+                for (size_t i = 0; i < feedback.size(); i++) {
+                    if (feedback[i] == self) {
+                        this->syncIndexedBuffer(WGL::TRANSFORM_FEEDBACK_BUFFER, i);
+                    }
+                }
+            }
+
+            for (size_t i = 0; i < state.attributes.size(); i++) {
+                if (state.attributes[i] == self) {
+                    GLint id = 0;
+
+                    GL(GetVertexAttribiv(i, WGL::VERTEX_ATTRIB_ARRAY_BUFFER_BINDING, &id));
+                    state.attributes[i] = this->objectOf(WebGLObject::kBuffer, id);
+                }
+            }
             break;
-#ifndef NIDIUM_WEBGL_ANGLE
-        /* WebGL 2 : only with OpenGL so far (the context of ANGLE is a GLES 2 one) */
-        case kVertexArray:
-            GL_CALL(m_WebGLCtx, DeleteVertexArrays(1, &m_GlIdentifier));
+        }
+        case WebGLObject::kTexture:
+            for (auto &texture : m_Textures) {
+                if (texture == self) {
+                    texture = nullptr;
+                }
+            }
             break;
-        case kQuery:
-            GL_CALL(m_WebGLCtx, DeleteQueries(1, &m_GlIdentifier));
+        case WebGLObject::kRenderbuffer:
+            m_Renderbuffer = this->boundObject(WebGLObject::kRenderbuffer, WGL::RENDERBUFFER_BINDING);
             break;
-        case kSampler:
-            GL_CALL(m_WebGLCtx, DeleteSamplers(1, &m_GlIdentifier));
+        case WebGLObject::kFramebuffer:
+            m_Framebuffer = this->boundObject(WebGLObject::kFramebuffer, WGL::FRAMEBUFFER_BINDING);
+
+            if (m_Version == 2) {
+                m_ReadFramebuffer = this->boundObject(WebGLObject::kFramebuffer, WGL::READ_FRAMEBUFFER_BINDING);
+            }
             break;
-        case kTransformFeedback:
-            GL_CALL(m_WebGLCtx, DeleteTransformFeedbacks(1, &m_GlIdentifier));
+        case WebGLObject::kVertexArray:
+            m_VertexArray = this->boundObject(WebGLObject::kVertexArray, WGL::VERTEX_ARRAY_BINDING_OES);
             break;
-#endif
-        case kFramebuffer:
-            GL_CALL(m_WebGLCtx, DeleteFramebuffers(1, &m_GlIdentifier));
+        case WebGLObject::kSampler:
+            for (auto &sampler : m_Samplers) {
+                if (sampler == self) {
+                    sampler = nullptr;
+                }
+            }
             break;
-        case kRenderbuffer:
-            GL_CALL(m_WebGLCtx, DeleteRenderbuffers(1, &m_GlIdentifier));
+        case WebGLObject::kTransformFeedback:
+            m_TransformFeedback
+                = this->boundObject(WebGLObject::kTransformFeedback, WGL::TRANSFORM_FEEDBACK_BINDING);
             break;
         default:
             break;
     }
 
-    m_GlIdentifier = 0;
-}
+    /* It's detached from the framebuffers that are bound, not from the others */
+    if (object->m_Type == WebGLObject::kTexture || object->m_Type == WebGLObject::kRenderbuffer) {
+        JSWebGLFramebuffer *drawn = this->framebufferOf(WGL::FRAMEBUFFER);
+        JSWebGLFramebuffer *read  = m_Version == 2 ? this->framebufferOf(WGL::READ_FRAMEBUFFER) : nullptr;
 
-void WebGLResource::bind()
-{
-    JSUtils::SetSlot(m_WebGLCtx->getJSObject(), m_Type,
-                       JS::ObjectValue(*this->getJSObject()));
+        for (JSWebGLFramebuffer *framebuffer : {drawn, read != drawn ? read : nullptr}) {
+            std::vector<GLenum> attachments;
 
-    m_IsBound = true;
-}
+            if (!framebuffer) {
+                continue;
+            }
 
-void WebGLResource::bindTo(GLenum target)
-{
-    JS::RootedObject webglObj(m_JSCx, m_WebGLCtx->getJSObject());
-    JS::RootedValue slot(m_JSCx, JSUtils::GetSlot(webglObj, m_Type));
-    if (slot.isUndefined()) slot.setNull();
+            for (auto &attachment : framebuffer->m_Attachments) {
+                if (attachment.second == self) {
+                    attachments.push_back(attachment.first);
+                }
+            }
 
-    /* An object per type : the objects bound, by target */
-    JS::RootedObject bindObject(m_JSCx, slot.toObjectOrNull());
-
-    if (!bindObject) {
-        bindObject
-            = JS_NewPlainObject(m_JSCx);
-        JSUtils::SetSlot(webglObj, m_Type, JS::ObjectValue(*bindObject));
-    }
-
-    JS::RootedValue val(m_JSCx, JS::ObjectValue(*this->getJSObject()));
-
-    char targetStr[16];
-    snprintf(targetStr, 15, "%d", target);
-
-    JS_SetProperty(m_JSCx, bindObject, targetStr, val);
-
-    m_IsBound = true;
-    m_Target  = target;
-}
-
-void WebGLResource::unbind()
-{
-    if (!m_IsBound) return;
-
-    JS::RootedObject obj(m_JSCx, m_WebGLCtx->getJSObject());
-
-    if (m_Target != NGL_NONE) {
-        WebGLResource::UnbindFrom(m_JSCx, obj, m_Type, m_Target);
-    } else {
-        WebGLResource::Unbind(obj, m_Type);
-    }
-}
-
-void WebGLResource::Unbind(JS::HandleObject JSGLCtx, ResourceType type)
-{
-    JSUtils::SetSlot(JSGLCtx, type, JS::NullHandleValue);
-}
-
-void WebGLResource::UnbindFrom(JSContext *cx,
-                               JS::HandleObject JSGLCtx,
-                               ResourceType type,
-                               GLenum target)
-{
-    char targetStr[11];
-    snprintf(targetStr, 11, "%d", target);
-
-    JS::RootedValue boundValue(cx, JSUtils::GetSlot(JSGLCtx, type));
-    if (boundValue.isNullOrUndefined()) return;
-
-    JS::RootedObject bound(cx, boundValue.toObjectOrNull());
-    if (!bound) return;
-
-    JS_SetProperty(cx, bound, targetStr, JS::NullHandleValue);
-}
-// }}}
-
-// {{{ JSWebGLActiveInfo Implementation
-JSObject *JSWebGLActiveInfo::createObject(JSContext *cx,
-                                          GLint csize,
-                                          GLenum ctype,
-                                          const char *cname)
-{
-    JS::RootedObject obj(cx, JSWebGLActiveInfo::CreateObject(cx, this));
-
-    JS::RootedValue size(cx);
-    JS::RootedValue type(cx);
-    JS::RootedValue name(cx);
-
-    size.setInt32(csize);
-    type.setNumber(ctype);
-    name.setString(JS_NewStringCopyZ(cx, cname));
-
-    JS_DefineProperty(cx, obj, "size", size,
-                      JSPROP_READONLY | JSPROP_ENUMERATE | JSPROP_PERMANENT);
-    JS_DefineProperty(cx, obj, "type", type,
-                      JSPROP_READONLY | JSPROP_ENUMERATE | JSPROP_PERMANENT);
-    JS_DefineProperty(cx, obj, "name", name,
-                      JSPROP_READONLY | JSPROP_ENUMERATE | JSPROP_PERMANENT);
-    return obj;
-}
-// }}}
-
-// {{{ JSWebGLShader Implementation
-void JSWebGLShader::setShaderSource(JS::HandleString str)
-{
-    this->freeShaderSource();
-    m_ShaderData.source
-        = JS_EncodeStringToUTF8(this->getJSContext(), str).release();
-    m_Source = m_ShaderData.source ? m_ShaderData.source : "";
-}
-
-void JSWebGLShader::freeShaderSource()
-{
-    if (m_ShaderData.source != nullptr) {
-        js_free(const_cast<char *>(m_ShaderData.source));
-        m_ShaderData.source = nullptr;
-    }
-}
-
-JSWebGLShader::~JSWebGLShader()
-{
-    this->freeShaderSource();
-}
-// }}}
-
-// {{{ WebGLRenderingContext Implementation
-bool JSWebGLRenderingContext::JS_isContextLost()
-{
-    return false;
-}
-
-uint32_t JSWebGLRenderingContext::JS_checkFramebufferStatus(GLenum target)
-{
-    GLenum status;
-    GL_CALL_RET(this, CheckFramebufferStatus(target), status);
-
-    return status;
-}
-
-bool JSWebGLRenderingContext::JS_getExtension(JSContext *cx, JS::CallArgs &args)
-{
-    JS::RootedString name(cx);
-
-    args.rval().setNull();
-
-    if (!ConvertArgs(cx, args, 1, &name)) {
-        return false;
-    }
-
-    JSAutoByteString cname(cx, name);
-    if (!cname.ptr()) {
-        return false;
-    }
-
-    /* The same object each time */
-    JS::RootedObject thisobj(cx, this->getJSObject());
-    JS::RootedValue cacheVal(cx, JSUtils::GetSlot(thisobj, WebGLResource::kSlotExtensions));
-    JS::RootedObject cache(cx);
-
-    if (cacheVal.isObject()) {
-        cache = &cacheVal.toObject();
-    } else {
-        cache = JS_NewPlainObject(cx);
-        if (!cache) {
-            return false;
+            for (GLenum attachment : attachments) {
+                this->syncFramebufferAttachment(framebuffer == drawn ? WGL::FRAMEBUFFER : WGL::READ_FRAMEBUFFER,
+                                                attachment);
+            }
         }
-        JSUtils::SetSlot(thisobj, WebGLResource::kSlotExtensions, JS::ObjectValue(*cache));
+    }
+}
+
+/* A program or a shader OpenGL kept after it was deleted may be gone now : its name can be another's */
+void WebGLContext::sweepDeleted()
+{
+    if (m_Zombies.empty() || !this->useANGLE()) {
+        return;
     }
 
-    JS::RootedValue ext(cx);
-    if (!JS_GetProperty(cx, cache, cname.ptr(), &ext)) {
+    for (size_t i = 0; i < m_Zombies.size();) {
+        WebGLObject *object = m_Zombies[i];
+        bool alive = object->m_Type == WebGLObject::kProgram ? GL_IsProgram(object->m_Id) : GL_IsShader(object->m_Id);
+
+        if (alive) {
+            i++;
+            continue;
+        }
+
+        m_Names[object->m_Type].erase(object->m_Id);
+        object->m_Id = 0;
+        m_Zombies.erase(m_Zombies.begin() + i);
+    }
+}
+
+JSObject *WebGLContext::createBuffer(JSContext *cx)
+{
+    GLuint id = 0;
+
+    if (!m_Lost) {
+        GL(GenBuffers(1, &id));
+    }
+
+    return this->wrap<JSWebGLBuffer>(cx, id);
+}
+
+JSObject *WebGLContext::createFramebuffer(JSContext *cx)
+{
+    GLuint id = 0;
+
+    if (!m_Lost) {
+        GL(GenFramebuffers(1, &id));
+    }
+
+    return this->wrap<JSWebGLFramebuffer>(cx, id);
+}
+
+JSObject *WebGLContext::createProgram(JSContext *cx)
+{
+    GLuint id = 0;
+
+    if (!m_Lost) {
+        GL_RET(CreateProgram(), id);
+    }
+
+    return this->wrap<JSWebGLProgram>(cx, id);
+}
+
+JSObject *WebGLContext::createRenderbuffer(JSContext *cx)
+{
+    GLuint id = 0;
+
+    if (!m_Lost) {
+        GL(GenRenderbuffers(1, &id));
+    }
+
+    return this->wrap<JSWebGLRenderbuffer>(cx, id);
+}
+
+JSObject *WebGLContext::createShader(JSContext *cx, GLenum type)
+{
+    GLuint id = 0;
+
+    /* INVALID_ENUM, and null, for what isn't a kind of shader */
+    if (!m_Lost) {
+        GL_RET(CreateShader(type), id);
+    }
+
+    return this->wrap<JSWebGLShader>(cx, id, type);
+}
+
+JSObject *WebGLContext::createTexture(JSContext *cx)
+{
+    GLuint id = 0;
+
+    if (!m_Lost) {
+        GL(GenTextures(1, &id));
+    }
+
+    return this->wrap<JSWebGLTexture>(cx, id);
+}
+
+JSObject *WebGLContext::createVertexArrayOES(JSContext *cx)
+{
+    GLuint id = 0;
+
+    /*
+        Called on a lost context, and on the object of an extension that was
+        lost with it (the context that is restored doesn't have the extension
+        until it's asked for again) : an object, which is the one of no context
+    */
+    if (m_Lost || m_FromLostExtension || !this->extensionEnabled("OES_vertex_array_object")) {
+        return JSWebGLVertexArrayObjectOES::CreateObject(cx, new JSWebGLVertexArrayObjectOES(nullptr, 0));
+    }
+
+    GL(GenVertexArraysOES(1, &id));
+
+    JS::RootedObject object(cx, this->wrap<JSWebGLVertexArrayObjectOES>(cx, id));
+
+    if (object) {
+        JSWebGLVertexArrayObjectOES::GetInstance(object)->m_State.resize(m_MaxVertexAttribs);
+    }
+
+    return object;
+}
+
+void WebGLContext::deleteBuffer(JSContext *cx, JSWebGLBuffer *buffer)
+{
+    this->deleteObject(buffer, "deleteBuffer");
+}
+
+void WebGLContext::deleteFramebuffer(JSContext *cx, JSWebGLFramebuffer *framebuffer)
+{
+    this->deleteObject(framebuffer, "deleteFramebuffer");
+}
+
+void WebGLContext::deleteProgram(JSContext *cx, JSWebGLProgram *program)
+{
+    this->deleteObject(program, "deleteProgram");
+}
+
+void WebGLContext::deleteRenderbuffer(JSContext *cx, JSWebGLRenderbuffer *renderbuffer)
+{
+    this->deleteObject(renderbuffer, "deleteRenderbuffer");
+}
+
+void WebGLContext::deleteShader(JSContext *cx, JSWebGLShader *shader)
+{
+    this->deleteObject(shader, "deleteShader");
+}
+
+void WebGLContext::deleteTexture(JSContext *cx, JSWebGLTexture *texture)
+{
+    this->deleteObject(texture, "deleteTexture");
+}
+
+void WebGLContext::deleteVertexArrayOES(JSContext *cx, JSWebGLVertexArrayObjectOES *arrayObject)
+{
+    this->deleteObject(arrayObject, "deleteVertexArrayOES");
+}
+
+bool WebGLContext::isBuffer(JSContext *cx, JSWebGLBuffer *buffer)
+{
+    return this->isObject(buffer);
+}
+
+bool WebGLContext::isFramebuffer(JSContext *cx, JSWebGLFramebuffer *framebuffer)
+{
+    return this->isObject(framebuffer);
+}
+
+bool WebGLContext::isProgram(JSContext *cx, JSWebGLProgram *program)
+{
+    return this->isObject(program);
+}
+
+bool WebGLContext::isRenderbuffer(JSContext *cx, JSWebGLRenderbuffer *renderbuffer)
+{
+    return this->isObject(renderbuffer);
+}
+
+bool WebGLContext::isShader(JSContext *cx, JSWebGLShader *shader)
+{
+    return this->isObject(shader);
+}
+
+bool WebGLContext::isTexture(JSContext *cx, JSWebGLTexture *texture)
+{
+    return this->isObject(texture);
+}
+
+bool WebGLContext::isVertexArrayOES(JSContext *cx, JSWebGLVertexArrayObjectOES *arrayObject)
+{
+    return this->isObject(arrayObject);
+}
+// }}}
+
+// {{{ What is bound
+/*
+    The context keeps the objects OpenGL uses, as OpenGL keeps them : an
+    application can drop a buffer it bound and still draw with it. What is
+    kept is what OpenGL says is bound after each call, not what was asked.
+*/
+WebGLVertexArrayState &WebGLContext::vertexArray()
+{
+    if (m_Version == 2) {
+        JSWebGLVertexArrayObject *array = JSWebGLVertexArrayObject::GetInstance(m_VertexArray);
+
+        return array ? array->m_State : m_DefaultVertexArray;
+    }
+
+    JSWebGLVertexArrayObjectOES *array = JSWebGLVertexArrayObjectOES::GetInstance(m_VertexArray);
+
+    return array ? array->m_State : m_DefaultVertexArray;
+}
+
+bool WebGLContext::syncBuffer(GLenum target)
+{
+    GLenum binding = 0;
+
+    switch (target) {
+        case WGL::ARRAY_BUFFER:
+            m_ArrayBuffer = this->boundObject(WebGLObject::kBuffer, WGL::ARRAY_BUFFER_BINDING);
+            return true;
+        case WGL::ELEMENT_ARRAY_BUFFER:
+            this->vertexArray().elements = this->boundObject(WebGLObject::kBuffer, WGL::ELEMENT_ARRAY_BUFFER_BINDING);
+            return true;
+        case WGL::COPY_READ_BUFFER: binding = WGL::COPY_READ_BUFFER_BINDING; break;
+        case WGL::COPY_WRITE_BUFFER: binding = WGL::COPY_WRITE_BUFFER_BINDING; break;
+        case WGL::PIXEL_PACK_BUFFER: binding = WGL::PIXEL_PACK_BUFFER_BINDING; break;
+        case WGL::PIXEL_UNPACK_BUFFER: binding = WGL::PIXEL_UNPACK_BUFFER_BINDING; break;
+        case WGL::TRANSFORM_FEEDBACK_BUFFER: binding = WGL::TRANSFORM_FEEDBACK_BUFFER_BINDING; break;
+        case WGL::UNIFORM_BUFFER: binding = WGL::UNIFORM_BUFFER_BINDING; break;
+        default:
+            return false;
+    }
+
+    if (m_Version != 2) {
         return false;
     }
 
-    if (ext.isObject()) {
-        args.rval().set(ext);
-        return true;
-    }
+    JSObject *bound = this->boundObject(WebGLObject::kBuffer, binding);
 
-    JS::RootedObject obj(cx, JSWebGLExtension::Create(cx, this, cname.ptr()));
-    if (!obj) {
-        return !JS_IsExceptionPending(cx);
+    if (bound) {
+        m_Buffers[target] = bound;
+    } else {
+        m_Buffers.erase(target);
     }
-
-    ext.setObject(*obj);
-    if (!JS_SetProperty(cx, cache, cname.ptr(), ext)) {
-        return false;
-    }
-
-    args.rval().set(ext);
 
     return true;
 }
 
-
-void JSWebGLRenderingContext::JS_activeTexture(GLuint texture)
+void WebGLContext::bindBuffer(JSContext *cx, GLenum target, JSWebGLBuffer *buffer)
 {
-    m_ActiveUnit = texture - NGL_TEXTURE0;
-    GL_CALL(this, ActiveTexture(texture));
+    GL(BindBuffer(target, buffer ? buffer->id() : 0));
+
+    this->syncBuffer(target);
 }
 
-void JSWebGLRenderingContext::JS_attachShader(JSWebGLProgram &program, JSWebGLShader &shader)
+JSWebGLFramebuffer *WebGLContext::framebufferOf(GLenum target)
 {
-    this->trackAttachedShader(program, shader, true);
-    GL_CALL(this, AttachShader(program.id(), shader.id()));
+    return JSWebGLFramebuffer::GetInstance(m_Version == 2 && target == WGL::READ_FRAMEBUFFER ? m_ReadFramebuffer
+                                                                                             : m_Framebuffer);
 }
 
-void JSWebGLRenderingContext::JS_bindAttribLocation(JSContext *cx, JSWebGLProgram &program, GLuint vertex, JS::HandleString name)
+void WebGLContext::bindFramebuffer(JSContext *cx, GLenum target, JSWebGLFramebuffer *framebuffer)
 {
-    JSAutoByteString cname(cx, name);
+    GL(BindFramebuffer(target, framebuffer ? framebuffer->id() : 0));
 
-    GL_CALL(this, BindAttribLocation(program.id(), vertex,
-                                     SHADER_MAPPED_NAME(cname.ptr()).c_str()));
+    /* FRAMEBUFFER_BINDING is the one that is drawn in */
+    m_Framebuffer = this->boundObject(WebGLObject::kFramebuffer, WGL::FRAMEBUFFER_BINDING);
+
+    if (m_Version == 2) {
+        m_ReadFramebuffer = this->boundObject(WebGLObject::kFramebuffer, WGL::READ_FRAMEBUFFER_BINDING);
+    }
 }
 
-void JSWebGLRenderingContext::JS_bindBuffer(JSContext *cx, GLenum target, JSWebGLBuffer *buffer)
+void WebGLContext::bindRenderbuffer(JSContext *cx, GLenum target, JSWebGLRenderbuffer *renderbuffer)
 {
-    if (buffer == nullptr) {
-        JS::RootedObject thisobj(cx, this->getJSObject());
-        JSWebGLBuffer::UnbindFrom(cx, thisobj, WebGLResource::kBuffer, target);
-        GL_CALL(this, BindBuffer(target, 0));
+    GL(BindRenderbuffer(target, renderbuffer ? renderbuffer->id() : 0));
 
+    m_Renderbuffer = this->boundObject(WebGLObject::kRenderbuffer, WGL::RENDERBUFFER_BINDING);
+}
+
+int WebGLContext::textureSlot(GLenum target)
+{
+    GLint unit = WGL::TEXTURE0;
+    int which  = -1;
+
+    switch (target) {
+        case WGL::TEXTURE_2D: which = 0; break;
+        case WGL::TEXTURE_CUBE_MAP: which = 1; break;
+        case WGL::TEXTURE_3D: which = m_Version == 2 ? 2 : -1; break;
+        case WGL::TEXTURE_2D_ARRAY: which = m_Version == 2 ? 3 : -1; break;
+        default: break;
+    }
+
+    if (which < 0) {
+        return -1;
+    }
+
+    GL(GetIntegerv(WGL::ACTIVE_TEXTURE, &unit));
+
+    size_t slot = static_cast<size_t>(unit - WGL::TEXTURE0) * kTextureTargets + which;
+
+    return slot < m_Textures.size() ? static_cast<int>(slot) : -1;
+}
+
+void WebGLContext::bindTexture(JSContext *cx, GLenum target, JSWebGLTexture *texture)
+{
+    static const GLenum bindings[kTextureTargets] = {WGL::TEXTURE_BINDING_2D, WGL::TEXTURE_BINDING_CUBE_MAP,
+                                                     WGL::TEXTURE_BINDING_3D, WGL::TEXTURE_BINDING_2D_ARRAY};
+
+    GL(BindTexture(target, texture ? texture->id() : 0));
+
+    int slot = this->textureSlot(target);
+
+    if (slot >= 0) {
+        m_Textures[slot] = this->boundObject(WebGLObject::kTexture, bindings[slot % kTextureTargets]);
+    }
+}
+
+void WebGLContext::bindVertexArrayOES(JSContext *cx, JSWebGLVertexArrayObjectOES *arrayObject)
+{
+    GL(BindVertexArrayOES(arrayObject ? arrayObject->id() : 0));
+
+    m_VertexArray = this->boundObject(WebGLObject::kVertexArray, WGL::VERTEX_ARRAY_BINDING_OES);
+}
+
+void WebGLContext::useProgram(JSContext *cx, JSWebGLProgram *program)
+{
+    GL(UseProgram(program ? program->id() : 0));
+
+    m_Program = this->boundObject(WebGLObject::kProgram, WGL::CURRENT_PROGRAM);
+    /* The program that was in use may have been deleted */
+    this->sweepDeleted();
+}
+
+static void SyncShaders(WebGLContext *context, JSWebGLProgram *program,
+                        JSObject *(*objectOf)(WebGLContext *, GLuint))
+{
+    GLuint shaders[2] = {0, 0};
+    GLsizei count     = 0;
+
+    GL_CALL(context, GetAttachedShaders(program->id(), 2, &count, shaders));
+
+    for (int i = 0; i < 2; i++) {
+        program->m_Shaders[i] = i < count ? objectOf(context, shaders[i]) : nullptr;
+    }
+}
+
+void WebGLContext::attachShader(JSContext *cx, JSWebGLProgram *program, JSWebGLShader *shader)
+{
+    GL(AttachShader(program->id(), shader->id()));
+
+    SyncShaders(this, program, [](WebGLContext *context, GLuint id) {
+        return context->objectOf(WebGLObject::kShader, id);
+    });
+}
+
+void WebGLContext::detachShader(JSContext *cx, JSWebGLProgram *program, JSWebGLShader *shader)
+{
+    GL(DetachShader(program->id(), shader->id()));
+
+    SyncShaders(this, program, [](WebGLContext *context, GLuint id) {
+        return context->objectOf(WebGLObject::kShader, id);
+    });
+    /* A deleted shader is gone with its last program */
+    this->sweepDeleted();
+}
+
+void WebGLContext::linkProgram(JSContext *cx, JSWebGLProgram *program)
+{
+    /* The locations of its uniforms are the ones of another program now */
+    program->m_Links++;
+
+    GL(LinkProgram(program->id()));
+}
+
+/* What OpenGL says is attached to the framebuffer that is bound */
+void WebGLContext::syncFramebufferAttachment(GLenum target, GLenum attachment)
+{
+    JSWebGLFramebuffer *framebuffer = this->framebufferOf(target);
+    GLint type = 0, name = 0;
+
+    if (framebuffer == nullptr) {
         return;
     }
 
-    buffer->bindTo(target);
+    if (m_Version == 2 && attachment == WGL::DEPTH_STENCIL_ATTACHMENT) {
+        /* For OpenGL ES 3 it's the two of them, and has nothing to tell when they differ */
+        this->syncFramebufferAttachment(target, WGL::DEPTH_ATTACHMENT);
+        this->syncFramebufferAttachment(target, WGL::STENCIL_ATTACHMENT);
+        return;
+    }
 
-    GL_CALL(this, BindBuffer(target, buffer->id()));
+    if (!GL_TRY(GetFramebufferAttachmentParameteriv(target, attachment, WGL::FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE,
+                                                    &type))) {
+        return;
+    }
+
+    if (type != WGL::TEXTURE && type != WGL::RENDERBUFFER) {
+        framebuffer->m_Attachments.erase(attachment);
+        return;
+    }
+
+    GL(GetFramebufferAttachmentParameteriv(target, attachment, WGL::FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &name));
+
+    framebuffer->m_Attachments[attachment]
+        = this->objectOf(type == WGL::TEXTURE ? WebGLObject::kTexture : WebGLObject::kRenderbuffer, name);
 }
 
-void JSWebGLRenderingContext::JS_bindFramebuffer(JSContext *cx, GLenum target, JSWebGLFramebuffer *buffer)
+void WebGLContext::framebufferRenderbuffer(JSContext *cx, GLenum target, GLenum attachment, GLenum renderbuffertarget,
+                                           JSWebGLRenderbuffer *renderbuffer)
 {
-    if (buffer == nullptr) {
+    if (!this->attachmentIsValid(attachment, "framebufferRenderbuffer")) {
+        return;
+    }
+
+    if (GL_TRY(FramebufferRenderbuffer(target, attachment, renderbuffertarget, renderbuffer ? renderbuffer->id() : 0))) {
+        this->syncFramebufferAttachment(target, attachment);
+    }
+}
+
+void WebGLContext::framebufferTexture2D(JSContext *cx, GLenum target, GLenum attachment, GLenum textarget,
+                                        JSWebGLTexture *texture, GLint level)
+{
+    if (!this->attachmentIsValid(attachment, "framebufferTexture2D")) {
+        return;
+    }
+
+    if (GL_TRY(FramebufferTexture2D(target, attachment, textarget, texture ? texture->id() : 0, level))) {
+        this->syncFramebufferAttachment(target, attachment);
+    }
+}
+
+void WebGLContext::vertexAttribPointer(JSContext *cx, GLuint index, GLint size, GLenum type, bool normalized,
+                                       GLsizei stride, int64_t offset)
+{
+    if (!GL_TRY(VertexAttribPointer(index, size, type, normalized, stride,
+                                    reinterpret_cast<const void *>(static_cast<intptr_t>(offset))))) {
+        return;
+    }
+
+    WebGLVertexArrayState &state = this->vertexArray();
+
+    if (index < state.attributes.size()) {
+        /* The attribute reads the buffer that is bound now */
+        state.attributes[index] = m_ArrayBuffer;
+        state.normalized[index] = normalized;
+    }
+}
+// }}}
+
+// {{{ What WebGL checks and OpenGL doesn't
+bool WebGLContext::textureIsBound(GLenum target, const char *function)
+{
+    switch (target) {
+        case WGL::TEXTURE_CUBE_MAP_POSITIVE_X:
+        case WGL::TEXTURE_CUBE_MAP_NEGATIVE_X:
+        case WGL::TEXTURE_CUBE_MAP_POSITIVE_Y:
+        case WGL::TEXTURE_CUBE_MAP_NEGATIVE_Y:
+        case WGL::TEXTURE_CUBE_MAP_POSITIVE_Z:
+        case WGL::TEXTURE_CUBE_MAP_NEGATIVE_Z:
+            if (!strstr(function, "Image")) {
+                /* A face is a target for what gives an image (texImage2D()...), not for the others */
+                return true;
+            }
+
+            target = WGL::TEXTURE_CUBE_MAP;
+            break;
+        default:
+            break;
+    }
+
+    int slot = this->textureSlot(target);
+    bool volume = target == WGL::TEXTURE_3D || target == WGL::TEXTURE_2D_ARRAY;
+
+    if (slot < 0 || (volume && strstr(function, "2D")) || (!volume && strstr(function, "3D"))) {
+        /* Not a target, or not one of this method : OpenGL says so */
+        return true;
+    }
+
+    if (!m_Textures[slot]) {
+        this->generateError(WGL::INVALID_OPERATION, "no texture is bound to the target");
+        return false;
+    }
+
+    return true;
+}
+
+/* Without a buffer the offset would be a pointer to the vertices, which WebGL doesn't have */
+bool WebGLContext::arrayBufferIsBound(int64_t offset, const char *function)
+{
+    if (offset != 0 && !m_ArrayBuffer) {
+        this->generateError(WGL::INVALID_OPERATION, "no buffer is bound to ARRAY_BUFFER");
+        return false;
+    }
+
+    return true;
+}
+
+bool WebGLContext::depthFormatIsValid(GLenum format, GLint level, bool data, bool sub, const char *function)
+{
+    /* WebGL 2 has depth textures, as OpenGL ES 3 has them */
+    if (m_Version == 2 || (format != WGL::DEPTH_COMPONENT && format != WGL::DEPTH_STENCIL)) {
+        return true;
+    }
+
+    if (!this->extensionEnabled("WEBGL_depth_texture")) {
+        this->generateError(WGL::INVALID_ENUM, "depth textures need the WEBGL_depth_texture extension");
+        return false;
+    }
+
+    /* One level, and nothing to put in it but what is drawn */
+    if (level != 0 || data || sub) {
+        this->generateError(WGL::INVALID_OPERATION, "a depth texture has one level, and no data can be given for it");
+        return false;
+    }
+
+    return true;
+}
+
+bool WebGLContext::attachmentIsValid(GLenum attachment, const char *function)
+{
+    GLint max = 1;
+
+    /* Up to the last name OpenGL has for one (COLOR_ATTACHMENT31) */
+    if (attachment <= WGL::COLOR_ATTACHMENT0 || attachment > WGL::COLOR_ATTACHMENT0 + 31) {
+        /* Not one of the color ones that an extension, or WebGL 2, adds : OpenGL knows */
+        return true;
+    }
+
+    if (m_Version == 2 || this->extensionEnabled("WEBGL_draw_buffers")) {
+        /* For OpenGL ES 3 one that is past the last is another error than the one WebGL asks for */
+        GL(GetIntegerv(WGL::MAX_COLOR_ATTACHMENTS_WEBGL, &max));
+    }
+
+    if (attachment >= WGL::COLOR_ATTACHMENT0 + static_cast<GLenum>(max)) {
+        this->generateError(WGL::INVALID_ENUM, "not an attachment point");
+        return false;
+    }
+
+    return true;
+}
+
+bool WebGLContext::uniformNameIsValid(JS::HandleString name, const char *function)
+{
+    /* The longest name of WebGL 1 (1024 in WebGL 2) */
+    if (JS_GetStringLength(name) > (m_Version == 1 ? 256u : 1024u)) {
+        this->generateError(WGL::INVALID_VALUE, "the name is too long");
+        return false;
+    }
+
+    return true;
+}
+// }}}
+
+// {{{ State
+void WebGLContext::viewport(JSContext *cx, GLint x, GLint y, GLsizei width, GLsizei height)
+{
+    /* The units of a canvas of nidium that follows its layout are points */
+    float ratio = this->getPixelRatio();
+
+    if (ratio == 1) {
+        GL(Viewport(x, y, width, height));
+    } else {
+        GL(Viewport(x * ratio, y * ratio, width * ratio, height * ratio));
+    }
+}
+
+void WebGLContext::pixelStorei(JSContext *cx, GLenum pname, GLint param)
+{
+    switch (pname) {
+        case WGL::UNPACK_FLIP_Y_WEBGL:
+            m_UnpackFlipY = param != 0;
+            break;
+        case WGL::UNPACK_PREMULTIPLY_ALPHA_WEBGL:
+            m_UnpackPremultiplyAlpha = param != 0;
+            break;
+        case WGL::UNPACK_COLORSPACE_CONVERSION_WEBGL:
+            if (static_cast<GLenum>(param) != WGL::BROWSER_DEFAULT_WEBGL && param != WGL::NONE) {
+                this->generateError(WGL::INVALID_VALUE, "pixelStorei: not a color space conversion");
+                return;
+            }
+
+            m_UnpackColorspace = param;
+            break;
+        case WGL::PACK_ALIGNMENT:
+        case WGL::UNPACK_ALIGNMENT:
+            if (param != 1 && param != 2 && param != 4 && param != 8) {
+                this->generateError(WGL::INVALID_VALUE, "pixelStorei: an alignment is 1, 2, 4 or 8");
+                return;
+            }
+
+            (pname == WGL::PACK_ALIGNMENT ? m_PackAlignment : m_UnpackAlignment) = param;
+            GL(PixelStorei(pname, param));
+            break;
+        default: {
+            /* WebGL 2 : the ones of OpenGL ES 3, kept to be put back after what sets them */
+            GLint *kept = nullptr;
+
+            switch (m_Version == 2 ? pname : 0) {
+                case WGL::UNPACK_ROW_LENGTH: kept = &m_UnpackRowLength; break;
+                case WGL::UNPACK_SKIP_ROWS: kept = &m_UnpackSkipRows; break;
+                case WGL::UNPACK_SKIP_PIXELS: kept = &m_UnpackSkipPixels; break;
+                case WGL::UNPACK_IMAGE_HEIGHT: kept = &m_UnpackImageHeight; break;
+                case WGL::UNPACK_SKIP_IMAGES: kept = &m_UnpackSkipImages; break;
+                case WGL::PACK_ROW_LENGTH: kept = &m_PackRowLength; break;
+                case WGL::PACK_SKIP_ROWS: kept = &m_PackSkipRows; break;
+                case WGL::PACK_SKIP_PIXELS: kept = &m_PackSkipPixels; break;
+                default: break;
+            }
+
+            if (kept == nullptr) {
+                this->generateError(WGL::INVALID_ENUM, "pixelStorei: not a parameter");
+            } else if (param < 0) {
+                this->generateError(WGL::INVALID_VALUE, "pixelStorei: a negative number");
+            } else {
+                *kept = param;
+                GL(PixelStorei(pname, param));
+            }
+            break;
+        }
+    }
+}
+// }}}
+
+// {{{ getParameter
+JS::Value WebGLContext::getParameter(JSContext *cx, GLenum pname)
+{
+    GLint ints[4]     = {0, 0, 0, 0};
+    GLfloat floats[4] = {0, 0, 0, 0};
+
+    if (m_Version == 2) {
+        /* What WebGL 2 adds, and what it has that were extensions */
+        bool known     = false;
+        JS::Value value = this->getParameter2(cx, pname, &known);
+
+        if (known) {
+            return value;
+        }
+    }
+
+    switch (pname) {
+        /* Numbers */
+        case WGL::ACTIVE_TEXTURE:
+        case WGL::ALPHA_BITS:
+        case WGL::BLEND_DST_ALPHA:
+        case WGL::BLEND_DST_RGB:
+        case WGL::BLEND_EQUATION_ALPHA:
+        case WGL::BLEND_EQUATION_RGB:
+        case WGL::BLEND_SRC_ALPHA:
+        case WGL::BLEND_SRC_RGB:
+        case WGL::BLUE_BITS:
+        case WGL::CULL_FACE_MODE:
+        case WGL::DEPTH_BITS:
+        case WGL::DEPTH_FUNC:
+        case WGL::FRONT_FACE:
+        case WGL::GENERATE_MIPMAP_HINT:
+        case WGL::GREEN_BITS:
+        case WGL::IMPLEMENTATION_COLOR_READ_FORMAT:
+        case WGL::IMPLEMENTATION_COLOR_READ_TYPE:
+        case WGL::MAX_COMBINED_TEXTURE_IMAGE_UNITS:
+        case WGL::MAX_CUBE_MAP_TEXTURE_SIZE:
+        case WGL::MAX_FRAGMENT_UNIFORM_VECTORS:
+        case WGL::MAX_RENDERBUFFER_SIZE:
+        case WGL::MAX_TEXTURE_IMAGE_UNITS:
+        case WGL::MAX_TEXTURE_SIZE:
+        case WGL::MAX_VARYING_VECTORS:
+        case WGL::MAX_VERTEX_ATTRIBS:
+        case WGL::MAX_VERTEX_TEXTURE_IMAGE_UNITS:
+        case WGL::MAX_VERTEX_UNIFORM_VECTORS:
+        case WGL::PACK_ALIGNMENT:
+        case WGL::RED_BITS:
+        case WGL::SAMPLE_BUFFERS:
+        case WGL::SAMPLES:
+        case WGL::STENCIL_BACK_FAIL:
+        case WGL::STENCIL_BACK_FUNC:
+        case WGL::STENCIL_BACK_PASS_DEPTH_FAIL:
+        case WGL::STENCIL_BACK_PASS_DEPTH_PASS:
+        case WGL::STENCIL_BACK_REF:
+        case WGL::STENCIL_BITS:
+        case WGL::STENCIL_CLEAR_VALUE:
+        case WGL::STENCIL_FAIL:
+        case WGL::STENCIL_FUNC:
+        case WGL::STENCIL_PASS_DEPTH_FAIL:
+        case WGL::STENCIL_PASS_DEPTH_PASS:
+        case WGL::STENCIL_REF:
+        case WGL::SUBPIXEL_BITS:
+        case WGL::UNPACK_ALIGNMENT:
+            return GL_TRY(GetIntegerv(pname, ints)) ? JS::Int32Value(ints[0]) : JS::NullValue();
+
+        /* Masks : the 32 bits, not a negative number */
+        case WGL::STENCIL_BACK_VALUE_MASK:
+        case WGL::STENCIL_BACK_WRITEMASK:
+        case WGL::STENCIL_VALUE_MASK:
+        case WGL::STENCIL_WRITEMASK:
+            return GL_TRY(GetIntegerv(pname, ints)) ? JS::NumberValue(static_cast<uint32_t>(ints[0])) : JS::NullValue();
+
+        case WGL::DEPTH_CLEAR_VALUE:
+        case WGL::LINE_WIDTH:
+        case WGL::POLYGON_OFFSET_FACTOR:
+        case WGL::POLYGON_OFFSET_UNITS:
+        case WGL::SAMPLE_COVERAGE_VALUE:
+            return GL_TRY(GetFloatv(pname, floats)) ? JS::NumberValue(floats[0]) : JS::NullValue();
+
+        case WGL::BLEND:
+        case WGL::CULL_FACE:
+        case WGL::DEPTH_TEST:
+        case WGL::DEPTH_WRITEMASK:
+        case WGL::DITHER:
+        case WGL::POLYGON_OFFSET_FILL:
+        case WGL::SAMPLE_ALPHA_TO_COVERAGE:
+        case WGL::SAMPLE_COVERAGE:
+        case WGL::SAMPLE_COVERAGE_INVERT:
+        case WGL::SCISSOR_TEST:
+        case WGL::STENCIL_TEST: {
+            GLboolean value = GL_FALSE;
+
+            return GL_TRY(GetBooleanv(pname, &value)) ? JS::BooleanValue(value != GL_FALSE) : JS::NullValue();
+        }
+
+        /* What pixelStorei() has that OpenGL doesn't know */
+        case WGL::UNPACK_FLIP_Y_WEBGL:
+            return JS::BooleanValue(m_UnpackFlipY);
+        case WGL::UNPACK_PREMULTIPLY_ALPHA_WEBGL:
+            return JS::BooleanValue(m_UnpackPremultiplyAlpha);
+        case WGL::UNPACK_COLORSPACE_CONVERSION_WEBGL:
+            return JS::NumberValue(m_UnpackColorspace);
+
+        /* Lists */
+        case WGL::ALIASED_LINE_WIDTH_RANGE:
+        case WGL::ALIASED_POINT_SIZE_RANGE:
+        case WGL::DEPTH_RANGE:
+            return GL_TRY(GetFloatv(pname, floats)) ? ObjectOrNull(NewFloat32Array(cx, floats, 2)) : JS::NullValue();
+        case WGL::BLEND_COLOR:
+        case WGL::COLOR_CLEAR_VALUE:
+            return GL_TRY(GetFloatv(pname, floats)) ? ObjectOrNull(NewFloat32Array(cx, floats, 4)) : JS::NullValue();
+        case WGL::MAX_VIEWPORT_DIMS:
+            return GL_TRY(GetIntegerv(pname, ints)) ? ObjectOrNull(NewInt32Array(cx, ints, 2)) : JS::NullValue();
+        case WGL::SCISSOR_BOX:
+        case WGL::VIEWPORT:
+            return GL_TRY(GetIntegerv(pname, ints)) ? ObjectOrNull(NewInt32Array(cx, ints, 4)) : JS::NullValue();
+        case WGL::COLOR_WRITEMASK: {
+            GLboolean values[4] = {0, 0, 0, 0};
+
+            if (!GL_TRY(GetBooleanv(pname, values))) {
+                return JS::NullValue();
+            }
+
+            for (int i = 0; i < 4; i++) {
+                ints[i] = values[i];
+            }
+
+            return ObjectOrNull(NewBooleanArray(cx, ints, 4));
+        }
+        case WGL::COMPRESSED_TEXTURE_FORMATS: {
+            GLint count = 0;
+
+            GL(GetIntegerv(kGL_NUM_COMPRESSED_TEXTURE_FORMATS, &count));
+
+            std::vector<GLint> formats(std::max(count, 1));
+
+            if (count > 0) {
+                GL(GetIntegerv(pname, formats.data()));
+            }
+
+            return ObjectOrNull(NewUint32Array(cx, formats.data(), count));
+        }
+
+        /* Objects */
+        case WGL::ARRAY_BUFFER_BINDING:
+            return ObjectOrNull(this->boundObject(WebGLObject::kBuffer, pname));
+        case WGL::ELEMENT_ARRAY_BUFFER_BINDING:
+            /* The one of the vertex array : it can have been deleted while another array was bound */
+            return ObjectOrNull(this->vertexArray().elements);
+        case WGL::CURRENT_PROGRAM:
+            return ObjectOrNull(this->boundObject(WebGLObject::kProgram, pname));
+        case WGL::FRAMEBUFFER_BINDING:
+            return ObjectOrNull(this->boundObject(WebGLObject::kFramebuffer, pname));
+        case WGL::RENDERBUFFER_BINDING:
+            return ObjectOrNull(this->boundObject(WebGLObject::kRenderbuffer, pname));
+        case WGL::TEXTURE_BINDING_2D:
+        case WGL::TEXTURE_BINDING_CUBE_MAP:
+            return ObjectOrNull(this->boundObject(WebGLObject::kTexture, pname));
+
+        /* What WebGL is, not what draws it : WEBGL_debug_renderer_info tells that */
+        case WGL::VENDOR:
+            return JS::StringValue(JS_NewStringCopyZ(cx, "nidium"));
+        case WGL::RENDERER:
+            return JS::StringValue(JS_NewStringCopyZ(cx, "nidium WebGL"));
+        case WGL::VERSION:
+        case WGL::SHADING_LANGUAGE_VERSION: {
+            const GLubyte *text = nullptr;
+
+            GL_RET(GetString(pname), text);
+
+            const char *name = pname == WGL::VERSION ? (m_Version == 2 ? "WebGL 2.0 (" : "WebGL 1.0 (")
+                                                     : (m_Version == 2 ? "WebGL GLSL ES 3.00 (" : "WebGL GLSL ES 1.0 (");
+            std::string version = std::string(name) + (text ? reinterpret_cast<const char *>(text) : "") + ")";
+
+            return JS::StringValue(JSUtils::NewString(cx, version.c_str()));
+        }
+
+        default:
+            break;
+    }
+
+    /* The parameters of the extensions that are enabled */
+    return this->extensionParameter(cx, pname);
+}
+
+JS::Value WebGLContext::extensionParameter(JSContext *cx, GLenum pname)
+{
+    GLint value    = 0;
+    GLfloat number = 0;
+    auto enabled = [&](const char *name) { return this->extensionEnabled(name); };
+
+    switch (pname) {
+        case WGL::VERTEX_ARRAY_BINDING_OES:
+            if (enabled("OES_vertex_array_object")) {
+                return ObjectOrNull(this->boundObject(WebGLObject::kVertexArray, pname));
+            }
+            break;
+        case WGL::FRAGMENT_SHADER_DERIVATIVE_HINT_OES:
+            if (enabled("OES_standard_derivatives")) {
+                return GL_TRY(GetIntegerv(pname, &value)) ? JS::Int32Value(value) : JS::NullValue();
+            }
+            break;
+        case WGL::MAX_TEXTURE_MAX_ANISOTROPY_EXT:
+            if (enabled("EXT_texture_filter_anisotropic")) {
+                return GL_TRY(GetFloatv(pname, &number)) ? JS::NumberValue(number) : JS::NullValue();
+            }
+            break;
+        case WGL::UNMASKED_VENDOR_WEBGL:
+        case WGL::UNMASKED_RENDERER_WEBGL:
+            if (enabled("WEBGL_debug_renderer_info")) {
+                const GLubyte *text = nullptr;
+
+                GL_RET(GetString(pname == WGL::UNMASKED_VENDOR_WEBGL ? WGL::VENDOR : WGL::RENDERER), text);
+
+                return JS::StringValue(JSUtils::NewString(cx, text ? reinterpret_cast<const char *>(text) : ""));
+            }
+            break;
+        case WGL::MAX_COLOR_ATTACHMENTS_WEBGL:
+        case WGL::MAX_DRAW_BUFFERS_WEBGL:
+            if (enabled("WEBGL_draw_buffers")) {
+                return GL_TRY(GetIntegerv(pname, &value)) ? JS::Int32Value(value) : JS::NullValue();
+            }
+            break;
+        case WGL::CLIP_ORIGIN_EXT:
+        case WGL::CLIP_DEPTH_MODE_EXT:
+            if (enabled("EXT_clip_control")) {
+                return GL_TRY(GetIntegerv(pname, &value)) ? JS::NumberValue(static_cast<uint32_t>(value))
+                                                          : JS::NullValue();
+            }
+            break;
+        case WGL::POLYGON_MODE_WEBGL:
+            if (enabled("WEBGL_polygon_mode")) {
+                return GL_TRY(GetIntegerv(pname, &value)) ? JS::NumberValue(static_cast<uint32_t>(value))
+                                                          : JS::NullValue();
+            }
+            break;
+        case WGL::MAX_DUAL_SOURCE_DRAW_BUFFERS_WEBGL:
+            if (enabled("WEBGL_blend_func_extended")) {
+                return GL_TRY(GetIntegerv(pname, &value)) ? JS::Int32Value(value) : JS::NullValue();
+            }
+            break;
+        case WGL::POLYGON_OFFSET_CLAMP_EXT:
+            if (enabled("EXT_polygon_offset_clamp")) {
+                return GL_TRY(GetFloatv(pname, &number)) ? JS::NumberValue(number) : JS::NullValue();
+            }
+            break;
+        case WGL::DEPTH_CLAMP_EXT:
+        case WGL::POLYGON_OFFSET_LINE_WEBGL:
+            if (enabled(pname == WGL::DEPTH_CLAMP_EXT ? "EXT_depth_clamp" : "WEBGL_polygon_mode")) {
+                GLboolean flag = GL_FALSE;
+
+                return GL_TRY(GetBooleanv(pname, &flag)) ? JS::BooleanValue(flag != GL_FALSE) : JS::NullValue();
+            }
+            break;
+        default:
+            if (pname >= WGL::DRAW_BUFFER0_WEBGL && pname <= WGL::DRAW_BUFFER15_WEBGL && enabled("WEBGL_draw_buffers")) {
+                return GL_TRY(GetIntegerv(pname, &value)) ? JS::Int32Value(value) : JS::NullValue();
+            }
+            break;
+    }
+
+    this->generateError(WGL::INVALID_ENUM, "getParameter: not a parameter");
+
+    return JS::NullValue();
+}
+// }}}
+
+// {{{ What tells about the objects
+JS::Value WebGLContext::getBufferParameter(JSContext *cx, GLenum target, GLenum pname)
+{
+    GLint value = 0;
+
+    if (pname != WGL::BUFFER_SIZE && pname != WGL::BUFFER_USAGE) {
+        this->generateError(WGL::INVALID_ENUM, "getBufferParameter: not a parameter");
+        return JS::NullValue();
+    }
+
+    return GL_TRY(GetBufferParameteriv(target, pname, &value)) ? JS::Int32Value(value) : JS::NullValue();
+}
+
+JS::Value WebGLContext::getFramebufferAttachmentParameter(JSContext *cx, GLenum target, GLenum attachment,
+                                                          GLenum pname)
+{
+    GLint value = 0;
+
+    if (m_Version == 2) {
         /*
-           Bind to the default framebuffer
-       */
-        JS::RootedObject thisobj(cx, this->getJSObject());
-        uint32_t fbo = this->getFrameBufferID();
-        GL_CALL(this, BindFramebuffer(target, fbo));
-
-        JSWebGLFramebuffer::UnbindFrom(cx, thisobj, WebGLResource::kFramebuffer,
-                                       target);
-
-        return;
-    }
-
-    buffer->bindTo(target);
-
-    GL_CALL(this, BindFramebuffer(target, buffer->id()));
-}
-
-void JSWebGLRenderingContext::JS_bindRenderbuffer(JSContext *cx, GLenum target, JSWebGLRenderbuffer *buffer)
-{
-    if (buffer == nullptr) {
-        JS::RootedObject thisobj(cx, this->getJSObject());
-        GL_CALL(this, BindRenderbuffer(target, 0));
-        JSWebGLRenderbuffer::UnbindFrom(cx, thisobj,
-                                        WebGLResource::kRenderbuffer, target);
-        return;
-    }
-
-    buffer->bindTo(target);
-
-    GL_CALL(this, BindRenderbuffer(target, buffer->id()));
-}
-
-void JSWebGLRenderingContext::JS_bindTexture(JSContext *cx, GLenum target, JSWebGLTexture *texture)
-{
-    if (texture == nullptr) {
-        JS::RootedObject thisobj(cx, this->getJSObject());
-        GL_CALL(this, BindTexture(target, 0));
-        JSWebGLTexture::UnbindFrom(cx, thisobj, WebGLResource::kTexture,
-                                   this->textureKey(target));
-        return;
-    }
-
-    texture->bindTo(this->textureKey(target));
-
-    GL_CALL(this, BindTexture(target, texture->id()));
-}
-
-void JSWebGLRenderingContext::JS_copyTexImage2D(GLenum target, GLint level, GLenum internalFormat, GLint x, GLint y, GLsizei width, GLsizei height, GLint border)
-{
-    GLint previous;
-    GLenum format = internalFormat;
-    GLenum type   = GL_UNSIGNED_BYTE;
-    GLint internal = internalFormat;
-
-    this->convertTexFormat(target, &internal, &format, &type);
-    this->bindReadFramebuffer(&previous);
-    GL_CALL(this, CopyTexImage2D(target, level, internal, x, y, width, height,
-                                 border));
-    this->restoreReadFramebuffer(previous);
-}
-
-void JSWebGLRenderingContext::JS_copyTexSubImage2D(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint x, GLint y, GLsizei width, GLsizei height)
-{
-    GLint previous;
-
-    this->bindReadFramebuffer(&previous);
-    GL_CALL(this, CopyTexSubImage2D(target, level, xoffset, yoffset, x, y,
-                                    width, height));
-    this->restoreReadFramebuffer(previous);
-}
-
-void JSWebGLRenderingContext::JS_blendEquation(GLuint mode)
-{
-    GL_CALL(this, BlendEquation(mode));
-}
-
-void JSWebGLRenderingContext::JS_blendEquationSeparate(GLuint modeRGB, GLenum modeAlpha)
-{
-    GL_CALL(this, BlendEquationSeparate(modeRGB, modeAlpha));
-}
-
-void JSWebGLRenderingContext::JS_blendFunc(GLenum sfactor, GLuint dfactor)
-{
-    GL_CALL(this, BlendFunc(sfactor, dfactor));
-}
-
-void JSWebGLRenderingContext::JS_blendFuncSeparate(GLuint srcRGB, GLuint dstRGB, GLenum srcAlpha, GLenum dstAlpha)
-{
-    GL_CALL(this, BlendFuncSeparate(srcRGB, dstRGB, srcAlpha, dstAlpha));
-}
-
-
-/*
-    bufferData(target, size, usage)
-    bufferData(target, ArrayBuffer | ArrayBufferView, usage)
-    bufferData(target, ArrayBufferView, usage, srcOffset, length) (WebGL 2)
-*/
-bool JSWebGLRenderingContext::JS_bufferData(JSContext *cx, JS::CallArgs &args)
-{
-    GLenum target;
-    GLenum usage;
-    uint32_t srcOffset = 0, length = 0;
-    JS::RootedValue data(cx);
-
-    if (!ConvertArgs(cx, args, 3, &target, &data, &usage, &srcOffset, &length)) {
-        return false;
-    }
-
-    if (data.isNumber()) {
-        double size = data.toNumber();
-
-        if (size < 0 || size > 4294967295.0) {
-            JS_ReportErrorUTF8(cx, "Invalid size");
-            return false;
+            WebGL 2 says more than OpenGL ES 3 about what is asked of nothing :
+            which attachment points a framebuffer has, and what one that has
+            nothing tells. What is attached is what the binding knows : an
+            object that was deleted is still there.
+        */
+        if (target != WGL::FRAMEBUFFER && target != WGL::READ_FRAMEBUFFER && target != WGL::DRAW_FRAMEBUFFER) {
+            this->generateError(WGL::INVALID_ENUM, "getFramebufferAttachmentParameter: not a target");
+            return JS::NullValue();
         }
 
-        GL_CALL(this, BufferData(target, static_cast<GLsizeiptr>(size), nullptr, usage));
+        JSWebGLFramebuffer *framebuffer = this->framebufferOf(target);
+        GLint colors = 0;
 
-        return true;
-    }
+        GL(GetIntegerv(WGL::MAX_COLOR_ATTACHMENTS, &colors));
 
-    if (!data.isObject()) {
-        JS_ReportErrorUTF8(cx, "Invalid argument");
-        return false;
-    }
+        bool valid = framebuffer == nullptr
+                         ? attachment == WGL::BACK || attachment == WGL::DEPTH || attachment == WGL::STENCIL
+                         : attachment == WGL::DEPTH_ATTACHMENT || attachment == WGL::STENCIL_ATTACHMENT
+                               || attachment == WGL::DEPTH_STENCIL_ATTACHMENT
+                               || (attachment >= WGL::COLOR_ATTACHMENT0
+                                   && attachment < WGL::COLOR_ATTACHMENT0 + static_cast<GLenum>(colors));
 
-    JS::AutoCheckCannotGC nogc;
-    WebGLBufferSource src;
+        if (!valid) {
+            this->generateError(WGL::INVALID_ENUM, "getFramebufferAttachmentParameter: not an attachment point");
+            return JS::NullValue();
+        }
 
-    if (!GetWebGLBufferSource(&data.toObject(), &src, nogc)) {
-        JS_ReportErrorUTF8(cx, "Invalid argument");
-        return false;
-    }
+        if (framebuffer != nullptr) {
+            auto attached = [&](GLenum point) -> JSObject * {
+                auto found = framebuffer->m_Attachments.find(point);
 
-    size_t offset = static_cast<size_t>(srcOffset) * src.elementSize;
-    size_t size   = length ? static_cast<size_t>(length) * src.elementSize
-                           : (offset <= src.byteLength ? src.byteLength - offset : 0);
+                return found == framebuffer->m_Attachments.end() ? nullptr : found->second.get();
+            };
+            JSObject *object = attached(attachment == WGL::DEPTH_STENCIL_ATTACHMENT ? WGL::DEPTH_ATTACHMENT : attachment);
 
-    if (offset + size > src.byteLength) {
-        GL_CALL(this, BufferData(target, -1, nullptr, usage));
-        return true;
-    }
+            if (attachment == WGL::DEPTH_STENCIL_ATTACHMENT && object != attached(WGL::STENCIL_ATTACHMENT)) {
+                this->generateError(WGL::INVALID_OPERATION,
+                                    "getFramebufferAttachmentParameter: the depth and the stencil aren't the same");
+                return JS::NullValue();
+            }
 
-    GL_CALL(this, BufferData(target, size, src.data + offset, usage));
+            if (pname == WGL::FRAMEBUFFER_ATTACHMENT_OBJECT_NAME) {
+                return ObjectOrNull(object);
+            }
 
-    return true;
-}
+            if (object == nullptr) {
+                if (pname == WGL::FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE) {
+                    return JS::Int32Value(WGL::NONE);
+                }
 
-/*
-    bufferSubData(target, dstByteOffset, ArrayBuffer | ArrayBufferView)
-    bufferSubData(target, dstByteOffset, ArrayBufferView, srcOffset, length) (WebGL 2)
-*/
-bool JSWebGLRenderingContext::JS_bufferSubData(JSContext *cx,
-                                               JS::CallArgs &args)
-{
-    GLenum target;
-    int64_t dstOffset;
-    uint32_t srcOffset = 0, length = 0;
+                this->generateError(WGL::INVALID_OPERATION, "getFramebufferAttachmentParameter: nothing is attached");
+                return JS::NullValue();
+            }
 
-    JS::RootedObject array(cx);
-    if (!ConvertArgs(cx, args, 3, &target, &dstOffset, &array, &srcOffset, &length)) {
-        return false;
-    }
+            if (attachment == WGL::DEPTH_STENCIL_ATTACHMENT) {
+                /* The two are the same object, maybe not the same layer of it : OpenGL would refuse */
+                attachment = WGL::DEPTH_ATTACHMENT;
 
-    if (!array) {
-        JS_ReportErrorUTF8(cx, "Invalid argument");
-        return false;
-    }
-
-    JS::AutoCheckCannotGC nogc;
-    WebGLBufferSource src;
-
-    if (!GetWebGLBufferSource(array, &src, nogc)) {
-        JS_ReportErrorUTF8(cx, "Invalid argument");
-        return false;
-    }
-
-    size_t offset = static_cast<size_t>(srcOffset) * src.elementSize;
-    size_t size   = length ? static_cast<size_t>(length) * src.elementSize
-                           : (offset <= src.byteLength ? src.byteLength - offset : 0);
-
-    if (offset + size > src.byteLength || dstOffset < 0) {
-        GL_CALL(this, BufferSubData(target, -1, 0, nullptr));
-        return true;
-    }
-
-    GL_CALL(this, BufferSubData(target, static_cast<GLintptr>(dstOffset), size,
-                                src.data + offset));
-
-    return true;
-}
-
-void JSWebGLRenderingContext::JS_clear(GLbitfield bits)
-{
-    /*
-        WebGL 1 always cleared the depth of the canvas : nidium doesn't
-        clear the canvas between frames as browsers do, and applications
-        written for them may not clear it. Only on the canvas, and not in
-        WebGL 2 : a framebuffer keeps its depth when it's asked.
-    */
-    if (m_Version == 1) {
-        GLint fbo = 0;
-#ifdef NIDIUM_WEBGL_ANGLE
-        GL_CALL(this, GetIntegerv(GL_FRAMEBUFFER_BINDING, &fbo));
-#else
-        GL_CALL(this, GetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fbo));
-#endif
-        if (static_cast<GLuint>(fbo) == this->getFrameBufferID()) {
-            bits |= GL_DEPTH_BUFFER_BIT;
+                if (pname == WGL::FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE) {
+                    this->generateError(WGL::INVALID_OPERATION,
+                                        "getFramebufferAttachmentParameter: two types, the depth and the stencil");
+                    return JS::NullValue();
+                }
+            }
         }
     }
 
-    GL_CALL(this, Clear(bits));
+    if (!GL_TRY(GetFramebufferAttachmentParameteriv(target, attachment, pname, &value))) {
+        return JS::NullValue();
+    }
+
+    if (pname == WGL::FRAMEBUFFER_ATTACHMENT_OBJECT_NAME) {
+        JSWebGLFramebuffer *framebuffer = this->framebufferOf(target);
+
+        if (framebuffer == nullptr) {
+            return JS::NullValue();
+        }
+
+        /* What is attached may be deleted : its name is then nobody's, or somebody else's */
+        auto found = framebuffer->m_Attachments.find(attachment);
+
+        return found == framebuffer->m_Attachments.end() ? JS::NullValue() : ObjectOrNull(found->second);
+    }
+
+    return JS::Int32Value(value);
 }
 
-void JSWebGLRenderingContext::JS_clearColor(double r, double g, double b, double a)
+JS::Value WebGLContext::getProgramParameter(JSContext *cx, JSWebGLProgram *program, GLenum pname)
 {
-    GL_CALL(this, ClearColor(r, g, b, a));
+    GLint value = 0;
+
+    switch (pname) {
+        case WGL::DELETE_STATUS:
+        case WGL::LINK_STATUS:
+        case WGL::VALIDATE_STATUS:
+            return GL_TRY(GetProgramiv(program->id(), pname, &value)) ? JS::BooleanValue(value != 0) : JS::NullValue();
+        case WGL::ATTACHED_SHADERS:
+        case WGL::ACTIVE_ATTRIBUTES:
+        case WGL::ACTIVE_UNIFORMS:
+            return GL_TRY(GetProgramiv(program->id(), pname, &value)) ? JS::Int32Value(value) : JS::NullValue();
+        case WGL::TRANSFORM_FEEDBACK_BUFFER_MODE:
+        case WGL::TRANSFORM_FEEDBACK_VARYINGS:
+        case WGL::ACTIVE_UNIFORM_BLOCKS:
+            if (m_Version == 2) {
+                return GL_TRY(GetProgramiv(program->id(), pname, &value)) ? JS::Int32Value(value) : JS::NullValue();
+            }
+
+            this->generateError(WGL::INVALID_ENUM, "getProgramParameter: not a parameter");
+            return JS::NullValue();
+        case WGL::COMPLETION_STATUS_KHR:
+            if (this->extensionEnabled("KHR_parallel_shader_compile")) {
+                return GL_TRY(GetProgramiv(program->id(), pname, &value)) ? JS::BooleanValue(value != 0)
+                                                                         : JS::NullValue();
+            }
+            [[fallthrough]];
+        default:
+            this->generateError(WGL::INVALID_ENUM, "getProgramParameter: not a parameter");
+            return JS::NullValue();
+    }
 }
 
-void JSWebGLRenderingContext::JS_clearDepth(double clampd)
+JS::Value WebGLContext::getShaderParameter(JSContext *cx, JSWebGLShader *shader, GLenum pname)
 {
-#ifdef NIDIUM_WEBGL_ANGLE
-    GL_CALL(this, ClearDepthf(clampd));
-#else
-    GL_CALL(this, ClearDepth(clampd));
-#endif
+    GLint value = 0;
+
+    switch (pname) {
+        case WGL::COMPLETION_STATUS_KHR:
+            if (!this->extensionEnabled("KHR_parallel_shader_compile")) {
+                this->generateError(WGL::INVALID_ENUM, "getShaderParameter: not a parameter");
+                return JS::NullValue();
+            }
+            [[fallthrough]];
+        case WGL::DELETE_STATUS:
+        case WGL::COMPILE_STATUS:
+            return GL_TRY(GetShaderiv(shader->id(), pname, &value)) ? JS::BooleanValue(value != 0) : JS::NullValue();
+        case WGL::SHADER_TYPE:
+            return GL_TRY(GetShaderiv(shader->id(), pname, &value)) ? JS::Int32Value(value) : JS::NullValue();
+        default:
+            this->generateError(WGL::INVALID_ENUM, "getShaderParameter: not a parameter");
+            return JS::NullValue();
+    }
 }
 
-void JSWebGLRenderingContext::JS_clearStencil(GLint s)
+JS::Value WebGLContext::getRenderbufferParameter(JSContext *cx, GLenum target, GLenum pname)
 {
-    GL_CALL(this, ClearStencil(s));
+    GLint value = 0;
+
+    switch (pname) {
+        case WGL::RENDERBUFFER_WIDTH:
+        case WGL::RENDERBUFFER_HEIGHT:
+        case WGL::RENDERBUFFER_INTERNAL_FORMAT:
+        case WGL::RENDERBUFFER_RED_SIZE:
+        case WGL::RENDERBUFFER_GREEN_SIZE:
+        case WGL::RENDERBUFFER_BLUE_SIZE:
+        case WGL::RENDERBUFFER_ALPHA_SIZE:
+        case WGL::RENDERBUFFER_DEPTH_SIZE:
+        case WGL::RENDERBUFFER_STENCIL_SIZE:
+            break;
+        case WGL::RENDERBUFFER_SAMPLES:
+            if (m_Version == 2) {
+                break;
+            }
+            [[fallthrough]];
+        default:
+            /* ANGLE has more of them than WebGL */
+            this->generateError(WGL::INVALID_ENUM, "getRenderbufferParameter: not a parameter");
+            return JS::NullValue();
+    }
+
+    if (!GL_TRY(GetRenderbufferParameteriv(target, pname, &value))) {
+        return JS::NullValue();
+    }
+
+    if (pname == WGL::RENDERBUFFER_INTERNAL_FORMAT && value == static_cast<GLint>(WGL::DEPTH24_STENCIL8)) {
+        GLint bound = 0;
+
+        GL(GetIntegerv(WGL::RENDERBUFFER_BINDING, &bound));
+
+        if (m_DepthStencilRenderbuffers.count(bound)) {
+            value = WGL::DEPTH_STENCIL;
+        }
+    }
+
+    return JS::Int32Value(value);
 }
 
-void JSWebGLRenderingContext::JS_colorMask(std::optional<bool> red, std::optional<bool> green, std::optional<bool> blue, std::optional<bool> alpha)
+/* WebGL 2 keeps the DEPTH_STENCIL of WebGL 1, which isn't a format of a renderbuffer in OpenGL ES 3 */
+void WebGLContext::renderbufferStorage(JSContext *cx, GLenum target, GLenum internalformat, GLsizei width,
+                                       GLsizei height)
 {
-    /* What isn't given is written */
-    GL_CALL(this, ColorMask(red.value_or(true) ? GL_TRUE : GL_FALSE,
-                            green.value_or(true) ? GL_TRUE : GL_FALSE,
-                            blue.value_or(true) ? GL_TRUE : GL_FALSE,
-                            alpha.value_or(true) ? GL_TRUE : GL_FALSE));
+    this->renderbufferStorageMultisample(cx, target, -1, internalformat, width, height);
 }
 
-bool JSWebGLRenderingContext::JS_compileShader(JSContext *cx,
-                                               JS::CallArgs &args)
+void WebGLContext::renderbufferStorageMultisample(JSContext *cx, GLenum target, GLsizei samples,
+                                                  GLenum internalformat, GLsizei width, GLsizei height)
 {
-    JSWebGLShader *webglShader;
-    const char *shaderStr;
-    GLint shaderLen;
-    GLenum err;
+    bool unsized = m_Version == 2 && internalformat == WGL::DEPTH_STENCIL;
+    GLint bound  = 0;
 
-    JS::RootedObject shader(cx);
-    if (!ConvertArgs(cx, args, 1, &shader)) {
+    if (unsized && samples > 0) {
+        this->generateError(WGL::INVALID_OPERATION, "renderbufferStorageMultisample: DEPTH_STENCIL has one sample");
+        return;
+    }
+
+    if (unsized) {
+        internalformat = WGL::DEPTH24_STENCIL8;
+    }
+
+    if (samples < 0) {
+        if (!GL_TRY(RenderbufferStorage(target, internalformat, width, height))) {
+            return;
+        }
+    } else if (!GL_TRY(RenderbufferStorageMultisample(target, samples, internalformat, width, height))) {
+        return;
+    }
+
+    if (m_Version == 2) {
+        GL(GetIntegerv(WGL::RENDERBUFFER_BINDING, &bound));
+
+        if (unsized) {
+            m_DepthStencilRenderbuffers.insert(bound);
+        } else {
+            m_DepthStencilRenderbuffers.erase(bound);
+        }
+    }
+}
+
+bool WebGLContext::capabilityIsValid(GLenum cap)
+{
+    if (m_Version == 2 && cap == kGL_PRIMITIVE_RESTART_FIXED_INDEX) {
+        this->generateError(WGL::INVALID_ENUM, "PRIMITIVE_RESTART_FIXED_INDEX is always enabled in WebGL 2");
         return false;
     }
 
-    webglShader = JSWebGLShader::GetInstance(shader);
-    if (!webglShader) {
-        JS_ReportErrorUTF8(cx, "Invalid argument");
+    return true;
+}
+
+bool WebGLContext::textureParameterIsValid(GLenum target, GLenum pname, const char *function)
+{
+    /* TEXTURE_SWIZZLE_R, G, B, A (and RGBA) : what WebGL 2 left out of OpenGL ES 3 */
+    if (m_Version == 2 && pname >= 0x8E42 && pname <= 0x8E46) {
+        this->generateError(WGL::INVALID_ENUM, "the components of a texture aren't swizzled in WebGL 2");
         return false;
     }
 
-    const char *source = webglShader->m_Source.c_str();
+    return this->textureIsBound(target, function);
+}
 
-    webglShader->m_TranslateFailed = false;
-    webglShader->m_TranslateLog.clear();
+bool WebGLContext::programIsLinked(JSWebGLProgram *program, const char *function)
+{
+    GLint linked = 0;
 
-#ifdef NIDIUM_WEBGL_ANGLE
-    /* ANGLE translates it, the errors are in the log of the shader */
-    shaderStr = strdup(source);
-#else
-    /*
-        As WebGL : an invalid shader isn't an exception, COMPILE_STATUS is
-        false and the errors are in its log
-    */
-    if (!(shaderStr = TranslateWebGLShader(source, webglShader->getShaderType(),
-                                           m_Version == 2,
-                                           webglShader->m_TranslateLog))) {
-        webglShader->m_TranslateFailed = true;
-        return true;
-    }
-#endif
+    GL(GetProgramiv(program->id(), WGL::LINK_STATUS, &linked));
 
-    shaderLen = strlen(shaderStr);
-
-    GL_CALL(this, ShaderSource(webglShader->id(), 1, &shaderStr, &shaderLen));
-    GL_CALL_RET(this, GetError(), err);
-    if (err != 0) {
-        JS_ReportErrorUTF8(cx, "Failed to source the shader glError = %d", err);
-        return false;
+    if (!linked) {
+        this->generateError(WGL::INVALID_OPERATION, "the program isn't linked");
     }
 
-    GL_CALL(this, CompileShader(webglShader->id()));
-
-    webglShader->freeShaderSource();
-    free((char *)shaderStr);
-
-    return true;
+    return linked != 0;
 }
 
-bool JSWebGLRenderingContext::JS_createBuffer(JSContext *cx, JS::CallArgs &args)
+/*
+    WebGL 2 : what is taken of a row, after what is skipped, is in the row
+    (UNPACK_ROW_LENGTH, or the width), and for a volume the rows of a picture
+    are in the picture (UNPACK_IMAGE_HEIGHT). OpenGL reads what follows.
+*/
+bool WebGLContext::unpackIsValid(GLsizei width, GLsizei height, bool volume, const char *function)
 {
-    GLuint buffer;
-
-    GL_CALL(this, GenBuffers(1, &buffer));
-
-    JSWebGLBuffer *webglBuffer = new JSWebGLBuffer(buffer, this);
-    JS::RootedObject ret(cx, JSWebGLBuffer::CreateObject(cx, webglBuffer));
-
-    args.rval().setObjectOrNull(ret);
-
-    return true;
-}
-
-bool JSWebGLRenderingContext::JS_createFramebuffer(JSContext *cx,
-                                                   JS::CallArgs &args)
-{
-    GLuint buffer;
-
-    GL_CALL(this, GenFramebuffers(1, &buffer));
-
-    JSWebGLFramebuffer *webglBuffer = new JSWebGLFramebuffer(buffer, this);
-    JS::RootedObject ret(cx, JSWebGLFramebuffer::CreateObject(cx, webglBuffer));
-
-    args.rval().setObjectOrNull(ret);
-
-    return true;
-}
-
-bool JSWebGLRenderingContext::JS_createRenderbuffer(JSContext *cx,
-                                                    JS::CallArgs &args)
-{
-    GLuint buffer;
-
-    GL_CALL(this, GenRenderbuffers(1, &buffer));
-
-    JSWebGLRenderbuffer *webglBuffer = new JSWebGLRenderbuffer(buffer, this);
-    JS::RootedObject ret(cx,
-                         JSWebGLRenderbuffer::CreateObject(cx, webglBuffer));
-
-    args.rval().setObjectOrNull(ret);
-
-    return true;
-}
-
-bool JSWebGLRenderingContext::JS_createProgram(JSContext *cx,
-                                               JS::CallArgs &args)
-{
-    GLuint program;
-
-    GL_CALL_RET(this, CreateProgram(), program);
-
-    JSWebGLProgram *webglProgram = new JSWebGLProgram(program, this);
-    JS::RootedObject ret(cx, JSWebGLProgram::CreateObject(cx, webglProgram));
-
-    args.rval().setObjectOrNull(ret);
-
-    return true;
-}
-
-bool JSWebGLRenderingContext::JS_createShader(JSContext *cx, JS::CallArgs &args)
-{
-    GLenum type;
-    GLuint cshader;
-
-    if (!ConvertArgs(cx, args, 1, &type)) {
-        return false;
-    }
-
-    if (type != NGL_VERTEX_SHADER && type != NGL_FRAGMENT_SHADER) {
-        JS_ReportErrorUTF8(cx, "Invalid shader type");
-        return false;
-    }
-
-    GL_CALL_RET(this, CreateShader(type), cshader);
-
-    JSWebGLShader *webglShader = new JSWebGLShader(type, cshader, this);
-    JS::RootedObject ret(cx, JSWebGLShader::CreateObject(cx, webglShader));
-
-    args.rval().setObjectOrNull(ret);
-
-    return true;
-}
-
-bool JSWebGLRenderingContext::JS_createTexture(JSContext *cx,
-                                               JS::CallArgs &args)
-{
-    GLuint texture;
-
-    GL_CALL(this, GenTextures(1, &texture));
-
-    JSWebGLTexture *webglTexture = new JSWebGLTexture(texture, this);
-    JS::RootedObject ret(cx, JSWebGLTexture::CreateObject(cx, webglTexture));
-
-    args.rval().setObjectOrNull(ret);
-
-    return true;
-}
-
-void JSWebGLRenderingContext::JS_cullFace(GLuint mode)
-{
-    GL_CALL(this, CullFace(mode));
-}
-
-NGL_JS_FN_DELETE_X(deleteBuffer, Buffer)
-NGL_JS_FN_DELETE_X(deleteFramebuffer, Framebuffer)
-NGL_JS_FN_DELETE_X(deleteProgram, Program)
-NGL_JS_FN_DELETE_X(deleteRenderbuffer, Renderbuffer)
-NGL_JS_FN_DELETE_X(deleteTexture, Texture)
-NGL_JS_FN_DELETE_X(deleteShader, Shader)
-
-void JSWebGLRenderingContext::JS_depthFunc(GLenum func)
-{
-    GL_CALL(this, DepthFunc((GLenum)func));
-}
-
-void JSWebGLRenderingContext::JS_depthMask(bool flag)
-{
-    GL_CALL(this, DepthMask((GLboolean)flag));
-}
-
-bool JSWebGLRenderingContext::JS_depthRange(JSContext *cx, JS::CallArgs &args)
-{
-    double zNear;
-    double zFar;
-
-    if (!ConvertArgs(cx, args, 2, &zNear, &zFar)) {
-        return false;
-    }
-
-#ifdef NIDIUM_WEBGL_ANGLE
-    GL_CALL(this, DepthRangef(zNear, zFar));
-#else
-    GL_CALL(this, DepthRange(zNear, zFar));
-#endif
-
-    return true;
-}
-
-void JSWebGLRenderingContext::JS_detachShader(JSWebGLProgram &program, JSWebGLShader &shader)
-{
-    this->trackAttachedShader(program, shader, false);
-    GL_CALL(this, DetachShader(program.id(), shader.id()));
-}
-
-void JSWebGLRenderingContext::JS_disable(GLenum cap)
-{
-    GL_CALL(this, Disable(cap));
-}
-
-void JSWebGLRenderingContext::JS_disableVertexAttribArray(GLuint attr)
-{
-    GL_CALL(this, DisableVertexAttribArray(attr));
-}
-
-void JSWebGLRenderingContext::JS_drawArrays(GLenum mode, GLint first, GLsizei count)
-{
-    GL_CALL(this, DrawArrays(mode, first, count));
-}
-
-bool JSWebGLRenderingContext::JS_drawElements(JSContext *cx, JS::CallArgs &args)
-{
-    GLenum mode;
-    GLsizei count;
-    GLenum type;
-    int64_t offset;
-
-    if (!ConvertArgs(cx, args, 4, &mode, &count, &type, &offset)) {
-        return false;
-    }
-
-    if (offset < 0 || count < 0) {
-        GL_CALL(this, DrawElements(mode, -1, type, nullptr));
+    if (m_Version != 2) {
         return true;
     }
 
-    GL_CALL(this, DrawElements(mode, count, type, (void *)(intptr_t)offset));
+    int64_t rowLength   = m_UnpackRowLength > 0 ? m_UnpackRowLength : width;
+    int64_t imageHeight = m_UnpackImageHeight > 0 ? m_UnpackImageHeight : height;
+
+    if (static_cast<int64_t>(m_UnpackSkipPixels) + width > rowLength
+        || (volume && static_cast<int64_t>(m_UnpackSkipRows) + height > imageHeight)) {
+        this->generateError(WGL::INVALID_OPERATION, "more is skipped and taken than a row (or a picture) has");
+        return false;
+    }
 
     return true;
 }
 
-void JSWebGLRenderingContext::JS_enable(GLuint bits)
+JS::Value WebGLContext::getTexParameter(JSContext *cx, GLenum target, GLenum pname)
 {
-    GL_CALL(this, Enable(bits));
+    GLint value    = 0;
+    GLfloat number = 0;
+
+    switch (pname) {
+        case WGL::TEXTURE_MAG_FILTER:
+        case WGL::TEXTURE_MIN_FILTER:
+        case WGL::TEXTURE_WRAP_S:
+        case WGL::TEXTURE_WRAP_T:
+            return GL_TRY(GetTexParameteriv(target, pname, &value)) ? JS::Int32Value(value) : JS::NullValue();
+        case WGL::TEXTURE_MAX_ANISOTROPY_EXT:
+            if (this->extensionEnabled("EXT_texture_filter_anisotropic")) {
+                return GL_TRY(GetTexParameterfv(target, pname, &number)) ? JS::NumberValue(number) : JS::NullValue();
+            }
+            break;
+        case WGL::TEXTURE_BASE_LEVEL:
+        case WGL::TEXTURE_COMPARE_FUNC:
+        case WGL::TEXTURE_COMPARE_MODE:
+        case WGL::TEXTURE_IMMUTABLE_LEVELS:
+        case WGL::TEXTURE_MAX_LEVEL:
+        case WGL::TEXTURE_WRAP_R:
+            if (m_Version == 2) {
+                return GL_TRY(GetTexParameteriv(target, pname, &value)) ? JS::Int32Value(value) : JS::NullValue();
+            }
+            break;
+        case WGL::DEPTH_STENCIL_TEXTURE_MODE_WEBGL:
+            if (this->extensionEnabled("WEBGL_stencil_texturing")) {
+                return GL_TRY(GetTexParameteriv(target, pname, &value)) ? JS::NumberValue(static_cast<uint32_t>(value))
+                                                                        : JS::NullValue();
+            }
+            break;
+        case WGL::TEXTURE_IMMUTABLE_FORMAT:
+            if (m_Version == 2) {
+                return GL_TRY(GetTexParameteriv(target, pname, &value)) ? JS::BooleanValue(value != 0)
+                                                                        : JS::NullValue();
+            }
+            break;
+        case WGL::TEXTURE_MAX_LOD:
+        case WGL::TEXTURE_MIN_LOD:
+            if (m_Version == 2) {
+                return GL_TRY(GetTexParameterfv(target, pname, &number)) ? JS::NumberValue(number) : JS::NullValue();
+            }
+            break;
+        default:
+            break;
+    }
+
+    /* ANGLE has more of them than WebGL */
+    this->generateError(WGL::INVALID_ENUM, "getTexParameter: not a parameter");
+
+    return JS::NullValue();
 }
 
-void JSWebGLRenderingContext::JS_enableVertexAttribArray(GLuint attr)
+JS::Value WebGLContext::getVertexAttrib(JSContext *cx, GLuint index, GLenum pname)
 {
-    GL_CALL(this, EnableVertexAttribArray(attr));
+    GLint value       = 0;
+    GLfloat floats[4] = {0, 0, 0, 0};
+
+    switch (pname) {
+        case WGL::VERTEX_ATTRIB_ARRAY_BUFFER_BINDING: {
+            /* What is kept, not the name OpenGL has : the one of a buffer that was deleted is nobody's */
+            WebGLVertexArrayState &state = this->vertexArray();
+
+            return GL_TRY(GetVertexAttribiv(index, pname, &value)) && value != 0 && index < state.attributes.size()
+                       ? ObjectOrNull(state.attributes[index])
+                       : JS::NullValue();
+        }
+        case WGL::VERTEX_ATTRIB_ARRAY_NORMALIZED: {
+            WebGLVertexArrayState &state = this->vertexArray();
+
+            return GL_TRY(GetVertexAttribiv(index, pname, &value))
+                       ? JS::BooleanValue(index < state.normalized.size() && state.normalized[index])
+                       : JS::NullValue();
+        }
+        case WGL::VERTEX_ATTRIB_ARRAY_INTEGER:
+            if (m_Version != 2) {
+                this->generateError(WGL::INVALID_ENUM, "getVertexAttrib: not a parameter");
+                return JS::NullValue();
+            }
+            [[fallthrough]];
+        case WGL::VERTEX_ATTRIB_ARRAY_ENABLED:
+            return GL_TRY(GetVertexAttribiv(index, pname, &value)) ? JS::BooleanValue(value != 0) : JS::NullValue();
+        case WGL::CURRENT_VERTEX_ATTRIB: {
+            /* An array of what it was given as : OpenGL converts to what is asked */
+            GLenum type = index < m_AttribTypes.size() ? m_AttribTypes[index] : WGL::FLOAT;
+            GLint ints[4] = {0, 0, 0, 0};
+
+            if (type == WGL::INT) {
+                return GL_TRY(GetVertexAttribIiv(index, pname, ints)) ? ObjectOrNull(NewInt32Array(cx, ints, 4))
+                                                                      : JS::NullValue();
+            }
+
+            if (type == WGL::UNSIGNED_INT) {
+                return GL_TRY(GetVertexAttribIuiv(index, pname, reinterpret_cast<GLuint *>(ints)))
+                           ? ObjectOrNull(NewUint32Array(cx, ints, 4))
+                           : JS::NullValue();
+            }
+
+            return GL_TRY(GetVertexAttribfv(index, pname, floats)) ? ObjectOrNull(NewFloat32Array(cx, floats, 4))
+                                                                   : JS::NullValue();
+        }
+        default:
+            /* The size, the stride, the type, and what the extensions add (their divisor) */
+            return GL_TRY(GetVertexAttribiv(index, pname, &value)) ? JS::Int32Value(value) : JS::NullValue();
+    }
 }
 
-void JSWebGLRenderingContext::JS_finish()
+int64_t WebGLContext::getVertexAttribOffset(JSContext *cx, GLuint index, GLenum pname)
 {
-    GL_CALL(this, Finish());
+    void *pointer = nullptr;
+
+    GL(GetVertexAttribPointerv(index, pname, &pointer));
+
+    return static_cast<int64_t>(reinterpret_cast<intptr_t>(pointer));
 }
 
-void JSWebGLRenderingContext::JS_flush()
+JSObject *WebGLContext::getShaderPrecisionFormat(JSContext *cx, GLenum shadertype, GLenum precisiontype)
 {
-    GL_CALL(this, Flush());
+    GLint range[2] = {0, 0}, precision = 0;
+
+    if (!GL_TRY(GetShaderPrecisionFormat(shadertype, precisiontype, range, &precision))) {
+        return nullptr;
+    }
+
+    JS::RootedObject format(cx, JSWebGLShaderPrecisionFormat::CreateObject(cx));
+
+    if (!format || !DefineNumber(cx, format, "rangeMin", range[0]) || !DefineNumber(cx, format, "rangeMax", range[1])
+        || !DefineNumber(cx, format, "precision", precision)) {
+        return nullptr;
+    }
+
+    return format;
 }
 
-JSObject * JSWebGLRenderingContext::JS_getUniformLocation(JSContext *cx, JSWebGLProgram &program, JS::HandleString name)
+JSObject *WebGLContext::getActiveAttrib(JSContext *cx, JSWebGLProgram *program, GLuint index)
 {
-    GLint location;
-    JSAutoByteString cname(cx, name);
+    GLint longest = 0, size = 0;
+    GLsizei length = 0;
+    GLenum type    = 0;
 
-    GL_CALL_RET(this, GetUniformLocation(program.id(),
-                                         SHADER_MAPPED_NAME(cname.ptr()).c_str()), location);
+    GL(GetProgramiv(program->id(), kGL_ACTIVE_ATTRIBUTE_MAX_LENGTH, &longest));
+
+    std::vector<char> name(std::max(longest, 1) + 1);
+
+    if (!GL_TRY(GetActiveAttrib(program->id(), index, name.size(), &length, &size, &type, name.data()))) {
+        return nullptr;
+    }
+
+    return NewActiveInfo(cx, name.data(), size, type);
+}
+
+JSObject *WebGLContext::getActiveUniform(JSContext *cx, JSWebGLProgram *program, GLuint index)
+{
+    GLint longest = 0, size = 0;
+    GLsizei length = 0;
+    GLenum type    = 0;
+
+    GL(GetProgramiv(program->id(), kGL_ACTIVE_UNIFORM_MAX_LENGTH, &longest));
+
+    std::vector<char> name(std::max(longest, 1) + 1);
+
+    if (!GL_TRY(GetActiveUniform(program->id(), index, name.size(), &length, &size, &type, name.data()))) {
+        return nullptr;
+    }
+
+    return NewActiveInfo(cx, name.data(), size, type);
+}
+
+JSObject *WebGLContext::getAttachedShaders(JSContext *cx, JSWebGLProgram *program)
+{
+    JS::RootedValueVector shaders(cx);
+
+    for (auto &shader : program->m_Shaders) {
+        if (shader && !shaders.append(JS::ObjectValue(*shader))) {
+            return nullptr;
+        }
+    }
+
+    return JS::NewArrayObject(cx, shaders);
+}
+
+JSString *WebGLContext::getProgramInfoLog(JSContext *cx, JSWebGLProgram *program)
+{
+    GLint length = 0;
+    GLsizei written = 0;
+
+    GL(GetProgramiv(program->id(), kGL_INFO_LOG_LENGTH, &length));
+
+    std::vector<char> log(std::max(length, 1) + 1);
+
+    GL(GetProgramInfoLog(program->id(), log.size(), &written, log.data()));
+
+    return JSUtils::NewString(cx, log.data(), written);
+}
+
+JSString *WebGLContext::getShaderInfoLog(JSContext *cx, JSWebGLShader *shader)
+{
+    GLint length = 0;
+    GLsizei written = 0;
+
+    GL(GetShaderiv(shader->id(), kGL_INFO_LOG_LENGTH, &length));
+
+    std::vector<char> log(std::max(length, 1) + 1);
+
+    GL(GetShaderInfoLog(shader->id(), log.size(), &written, log.data()));
+
+    return JSUtils::NewString(cx, log.data(), written);
+}
+
+JSString *WebGLContext::getShaderSource(JSContext *cx, JSWebGLShader *shader)
+{
+    return shader->m_Source ? shader->m_Source.get() : JS_GetEmptyString(cx);
+}
+
+void WebGLContext::shaderSource(JSContext *cx, JSWebGLShader *shader, JS::HandleString source)
+{
+    JS::UniqueChars chars = JS_EncodeStringToUTF8(cx, source);
+
+    if (!chars) {
+        return;
+    }
+
+    const char *text = chars.get();
+    GLint length     = strlen(text);
+
+    /* ANGLE refuses what WebGL does (the characters that aren't of GLSL, out of the comments) */
+    if (GL_TRY(ShaderSource(shader->id(), 1, &text, &length))) {
+        shader->m_Source = source;
+    }
+}
+
+JSString *WebGLContext::getTranslatedShaderSource(JSContext *cx, JSWebGLShader *shader)
+{
+    GLint length = 0;
+    GLsizei written = 0;
+
+    GL(GetShaderiv(shader->id(), kGL_TRANSLATED_SHADER_SOURCE_LENGTH_ANGLE, &length));
+
+    std::vector<char> text(std::max(length, 1) + 1);
+
+    GL(GetTranslatedShaderSourceANGLE(shader->id(), text.size(), &written, text.data()));
+
+    return JSUtils::NewString(cx, text.data(), written);
+}
+// }}}
+
+// {{{ Uniforms and attributes
+JSObject *WebGLContext::getUniformLocation(JSContext *cx, JSWebGLProgram *program, JS::HandleString name)
+{
+    JS::UniqueChars chars = JS_EncodeStringToUTF8(cx, name);
+    GLint location        = -1;
+
+    if (!chars) {
+        return nullptr;
+    }
+
+    if (!GL_TRY(GetUniformLocation(program->id(), chars.get())) || !this->useANGLE()) {
+        return nullptr;
+    }
+
+    location = GL_GetUniformLocation(program->id(), chars.get());
 
     if (location < 0) {
         return nullptr;
     }
 
-    return JSWebGLUniformLocation::CreateObject(
-        cx, new JSWebGLUniformLocation(location));
+    return JSWebGLUniformLocation::CreateObject(cx, new JSWebGLUniformLocation(program, location, chars.get()));
 }
 
-bool JSWebGLRenderingContext::JS_getShaderPrecisionFormat(JSContext *cx,
-                                                          JS::CallArgs &args)
+/* The type of the uniform a location was asked for by its name : "light", "lights[2]", "lights[2].color" */
+static GLenum UniformType(WebGLContext *context, GLuint program, const std::string &asked)
 {
-#define SET_PROP(prop, val) JS_SetProperty(cx, obj, prop, val)
-    GLenum shaderType, precisionType;
-    GLint crange[2];
-    GLint cprecision;
+    GLint count = 0, longest = 0;
 
-    if (!ConvertArgs(cx, args, 2, &shaderType, &precisionType)) {
-        return false;
+    GL_CALL(context, GetProgramiv(program, WGL::ACTIVE_UNIFORMS, &count));
+    GL_CALL(context, GetProgramiv(program, kGL_ACTIVE_UNIFORM_MAX_LENGTH, &longest));
+
+    std::vector<char> buffer(std::max(longest, 1) + 1);
+
+    for (GLint i = 0; i < count; i++) {
+        GLsizei length = 0;
+        GLint size     = 0;
+        GLenum type    = 0;
+
+        GL_CALL(context, GetActiveUniform(program, i, buffer.size(), &length, &size, &type, buffer.data()));
+
+        std::string name(buffer.data(), length);
+
+        if (name == asked) {
+            return type;
+        }
+
+        /* An array is listed once, as its first element */
+        if (name.size() > 3 && name.compare(name.size() - 3, 3, "[0]") == 0) {
+            std::string base = name.substr(0, name.size() - 3);
+
+            if (asked == base || (asked.size() > base.size() + 2 && asked.compare(0, base.size() + 1, base + "[") == 0
+                                  && asked.back() == ']'
+                                  && asked.find(']', base.size()) == asked.size() - 1)) {
+                return type;
+            }
+        }
     }
 
-    JS::RootedObject obj(cx, JSWebGLShaderPrecisionFormat::CreateObject(
-                                 cx, new JSWebGLShaderPrecisionFormat()));
+    return 0;
+}
 
-    // Since getShaderPrecisionFormat is not available everywhere...
-    // (Taken from mozilla GLContext.h)
-    crange[0]  = 24;
-    crange[1]  = 24;
-    cprecision = 0;
-    switch (precisionType) {
-        case NGL_LOW_FLOAT:
-        case NGL_MEDIUM_FLOAT:
-        case NGL_HIGH_FLOAT:
-            // Assume IEEE 754 precision
-            crange[0]  = 127;
-            crange[1]  = 127;
-            cprecision = 23;
-            break;
-        case NGL_LOW_INT:
-        case NGL_MEDIUM_INT:
-        case NGL_HIGH_INT:
-            // Some (most) hardware only supports single-precision
-            // floating-point
-            // numbers,
-            // which can accurately represent integers up to +/-16777216
-            crange[0]  = 24;
-            crange[1]  = 24;
-            cprecision = 0;
-            break;
+JS::Value WebGLContext::getUniform(JSContext *cx, JSWebGLProgram *program, JSWebGLUniformLocation *location)
+{
+    GLfloat floats[16];
+    GLint ints[4] = {0, 0, 0, 0};
+    int count     = 0;
+    enum { kFloat, kInt, kBool, kUnsigned } kind = kFloat;
+
+    if (location->program() != program || location->m_Links != program->m_Links) {
+        this->generateError(WGL::INVALID_OPERATION, "getUniform: the location isn't one of this program");
+        return JS::NullValue();
+    }
+
+    switch (UniformType(this, program->id(), location->m_Name)) {
+        case WGL::FLOAT: count = 1; break;
+        case WGL::FLOAT_VEC2: count = 2; break;
+        case WGL::FLOAT_VEC3: count = 3; break;
+        case WGL::FLOAT_VEC4: count = 4; break;
+        case WGL::FLOAT_MAT2: count = 4; break;
+        case WGL::FLOAT_MAT3: count = 9; break;
+        case WGL::FLOAT_MAT4: count = 16; break;
+        case WGL::INT:
+        case WGL::SAMPLER_2D:
+        case WGL::SAMPLER_CUBE: kind = kInt; count = 1; break;
+        case WGL::INT_VEC2: kind = kInt; count = 2; break;
+        case WGL::INT_VEC3: kind = kInt; count = 3; break;
+        case WGL::INT_VEC4: kind = kInt; count = 4; break;
+        case WGL::BOOL: kind = kBool; count = 1; break;
+        case WGL::BOOL_VEC2: kind = kBool; count = 2; break;
+        case WGL::BOOL_VEC3: kind = kBool; count = 3; break;
+        case WGL::BOOL_VEC4: kind = kBool; count = 4; break;
+        /* WebGL 2 */
+        case WGL::FLOAT_MAT2x3:
+        case WGL::FLOAT_MAT3x2: count = 6; break;
+        case WGL::FLOAT_MAT2x4:
+        case WGL::FLOAT_MAT4x2: count = 8; break;
+        case WGL::FLOAT_MAT3x4:
+        case WGL::FLOAT_MAT4x3: count = 12; break;
+        case WGL::UNSIGNED_INT: kind = kUnsigned; count = 1; break;
+        case WGL::UNSIGNED_INT_VEC2: kind = kUnsigned; count = 2; break;
+        case WGL::UNSIGNED_INT_VEC3: kind = kUnsigned; count = 3; break;
+        case WGL::UNSIGNED_INT_VEC4: kind = kUnsigned; count = 4; break;
+        case WGL::SAMPLER_3D:
+        case WGL::SAMPLER_2D_SHADOW:
+        case WGL::SAMPLER_2D_ARRAY:
+        case WGL::SAMPLER_2D_ARRAY_SHADOW:
+        case WGL::SAMPLER_CUBE_SHADOW:
+        case WGL::INT_SAMPLER_2D:
+        case WGL::INT_SAMPLER_3D:
+        case WGL::INT_SAMPLER_CUBE:
+        case WGL::INT_SAMPLER_2D_ARRAY:
+        case WGL::UNSIGNED_INT_SAMPLER_2D:
+        case WGL::UNSIGNED_INT_SAMPLER_3D:
+        case WGL::UNSIGNED_INT_SAMPLER_CUBE:
+        case WGL::UNSIGNED_INT_SAMPLER_2D_ARRAY: kind = kInt; count = 1; break;
         default:
-            JS_ReportErrorUTF8(cx, "Invalid precision specified");
-            return false;
+            this->generateError(WGL::INVALID_OPERATION, "getUniform: the uniform isn't found");
+            return JS::NullValue();
     }
 
-    JS::RootedValue rangeMin(cx, JS::Int32Value(crange[0]));
-    JS::RootedValue rangeMax(cx, JS::Int32Value(crange[1]));
-    JS::RootedValue precision(cx, JS::Int32Value(cprecision));
-
-    SET_PROP("rangeMin", rangeMin);
-    SET_PROP("rangeMax", rangeMax);
-    SET_PROP("precision", precision);
-
-    args.rval().setObjectOrNull(obj);
-
-    return true;
-#undef SET_PROP
-}
-
-void JSWebGLRenderingContext::JS_framebufferRenderbuffer(GLenum target, GLenum attachement, GLenum renderbuffertarget, JSWebGLRenderbuffer &renderbuffer)
-{
-    GL_CALL(this,
-            FramebufferRenderbuffer(target, attachement, renderbuffertarget,
-                                    renderbuffer.id()));
-}
-
-bool JSWebGLRenderingContext::JS_framebufferTexture2D(JSContext *cx,
-                                                      JS::CallArgs &args)
-{
-    GLenum target, attachement, textarget;
-    GLint level;
-    JSWebGLTexture *webglTexture;
-
-    JS::RootedObject texture(cx);
-    if (!ConvertArgs(cx, args, 5, &target, &attachement, &textarget, &texture, &level)) {
-        return false;
-    }
-
-    webglTexture = JSWebGLTexture::GetInstance(texture);
-    if (!webglTexture) {
-        JS_ReportErrorUTF8(cx, "Invalid argument");
-        return false;
-    }
-
-    /* As WebGL : a framebuffer can be incomplete while its attachments are
-       given, checkFramebufferStatus() tells */
-    GL_CALL(this, FramebufferTexture2D(target, attachement, textarget,
-                                       webglTexture->id(), level));
-
-    return true;
-}
-
-void JSWebGLRenderingContext::JS_frontFace(GLuint mode)
-{
-    GL_CALL(this, FrontFace(mode));
-}
-
-void JSWebGLRenderingContext::JS_generateMipmap(GLenum target)
-{
-    GL_CALL(this, GenerateMipmap(target));
-}
-
-bool JSWebGLRenderingContext::JS_getActiveAttrib(JSContext *cx,
-                                                 JS::CallArgs &args)
-{
-    JSWebGLProgram *webglProgram;
-    char name[2048];
-    unsigned int type = 0;
-    unsigned int index;
-    int size = 0;
-
-    JS::RootedObject program(cx);
-    if (!ConvertArgs(cx, args, 2, &program, &index)) {
-        return false;
-    }
-
-    webglProgram = JSWebGLProgram::GetInstance(program);
-    if (!webglProgram) {
-        JS_ReportErrorUTF8(cx, "Invalid argument");
-        return false;
-    }
-
-    int err = 0;
-    int len;
-
-    name[0] = '\0';
-
-    // Drops the previous errors
-    GL_CALL_RET(this, GetError(), err);
-
-    GL_CALL(this, GetActiveAttrib(webglProgram->id(), index, 2048, &len, &size, &type,
-                                  name));
-
-    GL_CALL_RET(this, GetError(), err);
-    if (err != 0) {
-        args.rval().setNull();
-        return true;
-    }
-
-
-    JSWebGLActiveInfo *webglActiveInfo = new JSWebGLActiveInfo();
-    JS::RootedObject obj(cx,
-                         webglActiveInfo->createObject(cx, size, type,
-                             SHADER_ORIGINAL_NAME(name).c_str()));
-
-    args.rval().setObjectOrNull(obj);
-
-    return true;
-}
-
-bool JSWebGLRenderingContext::JS_getActiveUniform(JSContext *cx,
-                                                  JS::CallArgs &args)
-{
-    JSWebGLProgram *webglProgram;
-    GLuint index;
-
-    char name[2048];
-    GLsizei length;
-    GLint size;
-    GLenum type;
-
-    JS::RootedObject program(cx);
-    if (!ConvertArgs(cx, args, 2, &program, &index)) {
-        return false;
-    }
-
-    webglProgram = JSWebGLProgram::GetInstance(program);
-
-    int err = 0;
-
-    name[0] = '\0';
-
-    // Drops the previous errors
-    GL_CALL_RET(this, GetError(), err);
-
-    GL_CALL(this, GetActiveUniform(webglProgram->id(), index, 2048, &length, &size,
-                                   &type, name));
-    GL_CALL_RET(this, GetError(), err);
-    if (err != 0) {
-        args.rval().setNull();
-        return true;
-    }
-
-    JSWebGLActiveInfo *webglActiveInfo = new JSWebGLActiveInfo();
-    JS::RootedObject obj(cx,
-                         webglActiveInfo->createObject(cx, size, type,
-                             SHADER_ORIGINAL_NAME(name).c_str()));
-
-    args.rval().setObjectOrNull(obj);
-
-    return true;
-}
-
-int32_t JSWebGLRenderingContext::JS_getAttribLocation(JSContext *cx, JSWebGLProgram &program, JS::HandleString attr)
-{
-    GLint location;
-    JSAutoByteString cattr(cx, attr);
-
-    GL_CALL_RET(this, GetAttribLocation(program.id(),
-                                        SHADER_MAPPED_NAME(cattr.ptr()).c_str()), location);
-
-    return location;
-}
-
-bool JSWebGLRenderingContext::JS_getParameter(JSContext *cx, JS::CallArgs &args)
-{
-    GLenum name;
-    JS::RootedValue value(cx);
-
-    if (!ConvertArgs(cx, args, 1, &name)) {
-        return false;
-    }
-
-    switch (name) {
-        // String
-        case NGL_VENDOR:
-        case NGL_RENDERER:
-            value.setString(JS_NewStringCopyZ(cx, "nidium"));
-            break;
-        case NGL_UNMASKED_VENDOR_WEBGL:
-        case NGL_UNMASKED_RENDERER_WEBGL:
-        case NGL_VERSION:
-        case NGL_SHADING_LANGUAGE_VERSION: {
-            const GLubyte *cstr = nullptr;
-            GL_CALL_RET(this, GetString(name == NGL_UNMASKED_VENDOR_WEBGL
-                                            ? GL_VENDOR
-                                            : name == NGL_UNMASKED_RENDERER_WEBGL
-                                                  ? GL_RENDERER
-                                                  : name), cstr);
-            std::string out = cstr ? (const char *)cstr : "";
-
-            /* As browsers : what libraries parse to know the version */
-            if (name == NGL_VERSION) {
-                out = (m_Version == 2 ? "WebGL 2.0 (OpenGL ES 3.0 " : "WebGL 1.0 (OpenGL ES 2.0 ") + out + ")";
-            } else if (name == NGL_SHADING_LANGUAGE_VERSION) {
-                out = (m_Version == 2 ? "WebGL GLSL ES 3.00 (" : "WebGL GLSL ES 1.0 (") + out + ")";
-            }
-
-            JS::RootedString str(cx, JS_NewStringCopyZ(cx, out.c_str()));
-            if (!str) {
-                return false;
-            }
-            value.setString(str);
-
-            break;
+    if (kind == kUnsigned) {
+        if (!GL_TRY(GetUniformuiv(program->id(), location->location(), reinterpret_cast<GLuint *>(ints)))) {
+            return JS::NullValue();
         }
-        case NGL_CULL_FACE_MODE:
-        case NGL_FRONT_FACE:
-        case NGL_ACTIVE_TEXTURE:
-        case NGL_STENCIL_FUNC:
-        case NGL_STENCIL_FAIL:
-        case NGL_STENCIL_PASS_DEPTH_FAIL:
-        case NGL_STENCIL_PASS_DEPTH_PASS:
-        case NGL_STENCIL_BACK_FUNC:
-        case NGL_STENCIL_BACK_FAIL:
-        case NGL_STENCIL_BACK_PASS_DEPTH_FAIL:
-        case NGL_STENCIL_BACK_PASS_DEPTH_PASS:
-        case NGL_DEPTH_FUNC:
-        case NGL_BLEND_SRC_RGB:
-        case NGL_BLEND_SRC_ALPHA:
-        case NGL_BLEND_DST_RGB:
-        case NGL_BLEND_DST_ALPHA:
-        case NGL_BLEND_EQUATION_RGB:
-        case NGL_BLEND_EQUATION_ALPHA:
-        case NGL_GENERATE_MIPMAP_HINT: {
-            GLint i = 0;
-            GL_CALL(this, GetIntegerv(name, &i));
-            value.setNumber(uint32_t(i));
-            break;
+
+        return count == 1 ? JS::NumberValue(static_cast<uint32_t>(ints[0])) : ObjectOrNull(NewUint32Array(cx, ints, count));
+    }
+
+    if (kind == kFloat) {
+        if (!GL_TRY(GetUniformfv(program->id(), location->location(), floats))) {
+            return JS::NullValue();
         }
-        // Not available in the core profile, see Canvas3DContext::createFBO()
-        case NGL_RED_BITS:
-        case NGL_GREEN_BITS:
-        case NGL_BLUE_BITS:
-        case NGL_ALPHA_BITS:
-        case NGL_STENCIL_BITS:
-            value.setInt32(8);
-            break;
-        case NGL_DEPTH_BITS:
-            value.setInt32(24);
-            break;
 
-#ifndef NIDIUM_WEBGL_ANGLE
-        // The limits given to the shader translator (ANGLE has them, as GLES does)
-        case NGL_MAX_VERTEX_UNIFORM_VECTORS:
-        case NGL_MAX_FRAGMENT_UNIFORM_VECTORS:
-        case NGL_MAX_VARYING_VECTORS: {
-            const ShBuiltInResources *resources
-                = Frontend::Context::GetObject<Frontend::Context>(cx)->getShaderResources();
+        return count == 1 ? JS::NumberValue(floats[0]) : ObjectOrNull(NewFloat32Array(cx, floats, count));
+    }
 
-            value.setInt32(name == NGL_MAX_VERTEX_UNIFORM_VECTORS
-                               ? resources->MaxVertexUniformVectors
-                               : name == NGL_MAX_FRAGMENT_UNIFORM_VECTORS
-                                     ? resources->MaxFragmentUniformVectors
-                                     : resources->MaxVaryingVectors);
-            break;
+    if (!GL_TRY(GetUniformiv(program->id(), location->location(), ints))) {
+        return JS::NullValue();
+    }
+
+    if (kind == kInt) {
+        return count == 1 ? JS::Int32Value(ints[0]) : ObjectOrNull(NewInt32Array(cx, ints, count));
+    }
+
+    return count == 1 ? JS::BooleanValue(ints[0] != 0) : ObjectOrNull(NewBooleanArray(cx, ints, count));
+}
+
+template <typename T>
+void WebGLContext::uniformValues(JSWebGLUniformLocation *location, const WebGL::List<T> &values, int components,
+                                 const char *function, void (*set)(GLint, GLsizei, const T *))
+{
+    size_t length = values.length();
+
+    /* No location : the uniform isn't in the program, which isn't an error */
+    if (location == nullptr) {
+        return;
+    }
+
+    if (length == 0 || length % components != 0) {
+        this->generateError(WGL::INVALID_VALUE, "the list isn't a number of vectors");
+        return;
+    }
+
+    if (this->useANGLE()) {
+        set(location->location(), length / components, values.data());
+    }
+}
+
+void WebGLContext::uniformMatrix(JSWebGLUniformLocation *location, bool transpose, const WebGL::List<float> &values,
+                                 int size, const char *function,
+                                 void (*set)(GLint, GLsizei, GLboolean, const GLfloat *))
+{
+    size_t length = values.length();
+
+    if (location == nullptr) {
+        return;
+    }
+
+    if (length == 0 || length % (size * size) != 0) {
+        this->generateError(WGL::INVALID_VALUE, "the list isn't a number of matrices");
+        return;
+    }
+
+    if (this->useANGLE()) {
+        /* OpenGL ES 2 refuses to transpose, as WebGL 1 does */
+        set(location->location(), length / (size * size), transpose, values.data());
+    }
+}
+
+void WebGLContext::vertexAttribValues(GLuint index, const WebGL::List<float> &values, int components,
+                                      const char *function, void (*set)(GLuint, const GLfloat *))
+{
+    if (values.length() < static_cast<size_t>(components)) {
+        this->generateError(WGL::INVALID_VALUE, "the list is too short");
+        return;
+    }
+
+    if (this->useANGLE()) {
+        set(index, values.data());
+        this->attribValueIs(index, WGL::FLOAT);
+    }
+}
+
+#define UNIFORM_LIST(SUFFIX, TYPE, COMPONENTS)                                                                    \
+    void WebGLContext::uniform##SUFFIX(JSContext *cx, JSWebGLUniformLocation *location, const WebGL::List<TYPE> &v) \
+    {                                                                                                             \
+        this->uniformValues<TYPE>(location, v, COMPONENTS, "uniform" #SUFFIX, GL_Uniform##SUFFIX);                 \
+    }
+
+UNIFORM_LIST(1fv, float, 1)
+UNIFORM_LIST(2fv, float, 2)
+UNIFORM_LIST(3fv, float, 3)
+UNIFORM_LIST(4fv, float, 4)
+UNIFORM_LIST(1iv, int32_t, 1)
+UNIFORM_LIST(2iv, int32_t, 2)
+UNIFORM_LIST(3iv, int32_t, 3)
+UNIFORM_LIST(4iv, int32_t, 4)
+
+void WebGLContext::uniformMatrix2fv(JSContext *cx, JSWebGLUniformLocation *location, bool transpose,
+                                    const WebGL::List<float> &value)
+{
+    this->uniformMatrix(location, transpose, value, 2, "uniformMatrix2fv", GL_UniformMatrix2fv);
+}
+
+void WebGLContext::uniformMatrix3fv(JSContext *cx, JSWebGLUniformLocation *location, bool transpose,
+                                    const WebGL::List<float> &value)
+{
+    this->uniformMatrix(location, transpose, value, 3, "uniformMatrix3fv", GL_UniformMatrix3fv);
+}
+
+void WebGLContext::uniformMatrix4fv(JSContext *cx, JSWebGLUniformLocation *location, bool transpose,
+                                    const WebGL::List<float> &value)
+{
+    this->uniformMatrix(location, transpose, value, 4, "uniformMatrix4fv", GL_UniformMatrix4fv);
+}
+
+void WebGLContext::vertexAttrib1fv(JSContext *cx, GLuint index, const WebGL::List<float> &values)
+{
+    this->vertexAttribValues(index, values, 1, "vertexAttrib1fv", GL_VertexAttrib1fv);
+}
+
+void WebGLContext::vertexAttrib2fv(JSContext *cx, GLuint index, const WebGL::List<float> &values)
+{
+    this->vertexAttribValues(index, values, 2, "vertexAttrib2fv", GL_VertexAttrib2fv);
+}
+
+void WebGLContext::vertexAttrib3fv(JSContext *cx, GLuint index, const WebGL::List<float> &values)
+{
+    this->vertexAttribValues(index, values, 3, "vertexAttrib3fv", GL_VertexAttrib3fv);
+}
+
+void WebGLContext::vertexAttrib4fv(JSContext *cx, GLuint index, const WebGL::List<float> &values)
+{
+    this->vertexAttribValues(index, values, 4, "vertexAttrib4fv", GL_VertexAttrib4fv);
+}
+// }}}
+
+// {{{ Buffers
+void WebGLContext::bufferData(JSContext *cx, GLenum target, int64_t size, GLenum usage)
+{
+    if (size < 0) {
+        this->generateError(WGL::INVALID_VALUE, "bufferData: a negative size");
+        return;
+    }
+
+    /* Filled with zeros (EGL_ROBUST_RESOURCE_INITIALIZATION_ANGLE) */
+    GL(BufferData(target, static_cast<GLsizeiptr>(size), nullptr, usage));
+}
+
+void WebGLContext::bufferData(JSContext *cx, GLenum target, WebGL::Bytes &data, GLenum usage)
+{
+    if (data.isNull()) {
+        this->generateError(WGL::INVALID_VALUE, "bufferData: no data");
+        return;
+    }
+
+    GL(BufferData(target, data.length(), data.data(), usage));
+}
+
+void WebGLContext::bufferSubData(JSContext *cx, GLenum target, int64_t offset, WebGL::Bytes &data)
+{
+    if (offset < 0) {
+        this->generateError(WGL::INVALID_VALUE, "bufferSubData: a negative offset");
+        return;
+    }
+
+    GL(BufferSubData(target, static_cast<GLintptr>(offset), data.length(), data.data()));
+}
+// }}}
+
+// {{{ Pixels
+/*
+    The pixels of a call, as they are given to OpenGL. WebGL has two
+    parameters OpenGL doesn't (pixelStorei()) : the rows are given the last
+    one first (UNPACK_FLIP_Y_WEBGL), and the colors multiplied by their alpha
+    (UNPACK_PREMULTIPLY_ALPHA_WEBGL). Both are done here, on a copy.
+*/
+struct WebGLContext::Pixels {
+    /* RGBA, 8 bits, the top row first : what a picture is read as */
+    std::vector<uint8_t> rgba;
+    int width  = 0;
+    int height = 0;
+    /* What OpenGL gets */
+    std::vector<uint8_t> converted;
+};
+
+/* The components of a format, 0 for one this file doesn't know */
+static int ComponentsOf(GLenum format)
+{
+    switch (format) {
+        case WGL::ALPHA:
+        case WGL::LUMINANCE:
+        case WGL::RED:
+        case WGL::RED_INTEGER:
+        case WGL::DEPTH_COMPONENT:
+            return 1;
+        case WGL::LUMINANCE_ALPHA:
+        case WGL::RG:
+        case WGL::RG_INTEGER:
+            return 2;
+        case WGL::RGB:
+        case WGL::RGB_INTEGER:
+        case WGL::SRGB_EXT:
+            return 3;
+        case WGL::RGBA:
+        case WGL::RGBA_INTEGER:
+        case WGL::SRGB_ALPHA_EXT:
+            return 4;
+        default:
+            return 0;
+    }
+}
+
+/* The bytes of a pixel, 0 for what this file doesn't know */
+static int BytesPerPixel(GLenum format, GLenum type)
+{
+    int components = ComponentsOf(format);
+
+    switch (type) {
+        case WGL::UNSIGNED_BYTE:
+        case WGL::BYTE:
+            return components;
+        case WGL::UNSIGNED_SHORT_5_6_5:
+        case WGL::UNSIGNED_SHORT_4_4_4_4:
+        case WGL::UNSIGNED_SHORT_5_5_5_1:
+            return 2;
+        case WGL::UNSIGNED_INT_2_10_10_10_REV:
+        case WGL::UNSIGNED_INT_10F_11F_11F_REV:
+        case WGL::UNSIGNED_INT_5_9_9_9_REV:
+        case WGL::UNSIGNED_INT_24_8:
+            return 4;
+        case WGL::FLOAT:
+        case WGL::INT:
+        case WGL::UNSIGNED_INT:
+            return components * 4;
+        case kGL_HALF_FLOAT_OES:
+        case WGL::HALF_FLOAT:
+        case WGL::SHORT:
+        case WGL::UNSIGNED_SHORT:
+            return components * 2;
+        default:
+            return 0;
+    }
+}
+
+/* The typed array a type of pixels is given (and read) with */
+static bool ArrayMatchesType(JS::Scalar::Type array, GLenum type)
+{
+    switch (type) {
+        case WGL::UNSIGNED_BYTE:
+            return array == JS::Scalar::Uint8 || array == JS::Scalar::Uint8Clamped;
+        case WGL::UNSIGNED_SHORT_5_6_5:
+        case WGL::UNSIGNED_SHORT_4_4_4_4:
+        case WGL::UNSIGNED_SHORT_5_5_5_1:
+        case WGL::UNSIGNED_SHORT:
+        case kGL_HALF_FLOAT_OES:
+        case WGL::HALF_FLOAT:
+            return array == JS::Scalar::Uint16;
+        case WGL::UNSIGNED_INT:
+        case WGL::UNSIGNED_INT_24_8_WEBGL:
+        case WGL::UNSIGNED_INT_2_10_10_10_REV:
+        case WGL::UNSIGNED_INT_10F_11F_11F_REV:
+        case WGL::UNSIGNED_INT_5_9_9_9_REV:
+            return array == JS::Scalar::Uint32;
+        case WGL::FLOAT:
+            return array == JS::Scalar::Float32;
+        /* WebGL 2 */
+        case WGL::BYTE:
+            return array == JS::Scalar::Int8;
+        case WGL::SHORT:
+            return array == JS::Scalar::Int16;
+        case WGL::INT:
+            return array == JS::Scalar::Int32;
+        default:
+            /* Not a type : OpenGL says so */
+            return true;
+    }
+}
+
+static uint16_t FloatToHalf(float value)
+{
+    uint32_t bits;
+
+    memcpy(&bits, &value, sizeof(bits));
+
+    uint32_t sign     = (bits >> 16) & 0x8000;
+    int32_t exponent  = static_cast<int32_t>((bits >> 23) & 0xff) - 127 + 15;
+    uint32_t mantissa = bits & 0x7fffff;
+
+    if (exponent <= 0) {
+        if (exponent < -10) {
+            return sign;
         }
-#endif
 
-        // int
-#ifdef NIDIUM_WEBGL_ANGLE
-        case NGL_MAX_VERTEX_UNIFORM_VECTORS:
-        case NGL_MAX_FRAGMENT_UNIFORM_VECTORS:
-        case NGL_MAX_VARYING_VECTORS:
-#endif
-        case NGL_STENCIL_CLEAR_VALUE:
-        case NGL_STENCIL_REF:
-        case NGL_STENCIL_BACK_REF:
-        case NGL_UNPACK_ALIGNMENT:
-        case NGL_PACK_ALIGNMENT:
-        case NGL_SUBPIXEL_BITS:
-        case NGL_MAX_TEXTURE_SIZE:
-        case NGL_MAX_CUBE_MAP_TEXTURE_SIZE:
-        case NGL_SAMPLE_BUFFERS:
-        case NGL_SAMPLES:
-        case NGL_MAX_VERTEX_ATTRIBS:
-        case NGL_MAX_COMBINED_TEXTURE_IMAGE_UNITS:
-        case NGL_MAX_VERTEX_TEXTURE_IMAGE_UNITS:
-        case NGL_MAX_TEXTURE_IMAGE_UNITS:
-        case NGL_MAX_RENDERBUFFER_SIZE:
-            // case NGL_NUM_COMPRESSED_TEXTURE_FORMATS:
-            {
-                GLint i = 0;
-                GL_CALL(this, GetIntegerv(name, &i));
-                value.setInt32(i);
+        mantissa = (mantissa | 0x800000) >> (1 - exponent);
+
+        return sign | ((mantissa + 0x1000) >> 13);
+    }
+
+    if (exponent >= 31) {
+        return sign | 0x7c00;
+    }
+
+    return sign | (exponent << 10) | ((mantissa + 0x1000) >> 13);
+}
+
+/* A row of RGBA pixels of 8 bits, written as |format| and |type|. False for what isn't known */
+static bool PackRow(const uint8_t *in, uint8_t *out, int width, GLenum format, GLenum type)
+{
+    int components = ComponentsOf(format);
+
+    if (components == 0) {
+        return false;
+    }
+
+    for (int x = 0; x < width; x++, in += 4) {
+        uint8_t r = in[0], g = in[1], b = in[2], a = in[3];
+        uint8_t values[4];
+
+        switch (format) {
+            case WGL::ALPHA: values[0] = a; break;
+            case WGL::LUMINANCE:
+            case WGL::RED:
+            case WGL::RED_INTEGER: values[0] = r; break;
+            case WGL::LUMINANCE_ALPHA: values[0] = r; values[1] = a; break;
+            case WGL::RG:
+            case WGL::RG_INTEGER: values[0] = r; values[1] = g; break;
+            default: values[0] = r; values[1] = g; values[2] = b; values[3] = a; break;
+        }
+
+        switch (type) {
+            case WGL::UNSIGNED_BYTE:
+                memcpy(out, values, components);
+                out += components;
+                break;
+            case WGL::UNSIGNED_SHORT_5_6_5: {
+                uint16_t packed = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
+
+                memcpy(out, &packed, 2);
+                out += 2;
                 break;
             }
-        case NGL_COMPRESSED_TEXTURE_FORMATS: {
-            GLint length;
-            GLint *textures;
-            uint32_t *data;
+            case WGL::UNSIGNED_SHORT_4_4_4_4: {
+                uint16_t packed = ((r >> 4) << 12) | ((g >> 4) << 8) | ((b >> 4) << 4) | (a >> 4);
 
-            GL_CALL(this,
-                    GetIntegerv(GL_NUM_COMPRESSED_TEXTURE_FORMATS, &length));
-            JS::RootedObject obj(cx, JS_NewUint32Array(cx, length));
-            textures = (GLint *)malloc(sizeof(GLint) * length);
+                memcpy(out, &packed, 2);
+                out += 2;
+                break;
+            }
+            case WGL::UNSIGNED_SHORT_5_5_5_1: {
+                uint16_t packed = ((r >> 3) << 11) | ((g >> 3) << 6) | ((b >> 3) << 1) | (a >> 7);
 
-            if (!obj || !textures) {
-                if (textures != NULL) {
-                    free(textures);
+                memcpy(out, &packed, 2);
+                out += 2;
+                break;
+            }
+            case WGL::FLOAT:
+                for (int i = 0; i < components; i++) {
+                    float value = values[i] / 255.f;
+
+                    memcpy(out, &value, 4);
+                    out += 4;
                 }
-                JS_ReportOutOfMemory(cx);
+                break;
+            case kGL_HALF_FLOAT_OES:
+            case WGL::HALF_FLOAT:
+                for (int i = 0; i < components; i++) {
+                    uint16_t value = FloatToHalf(values[i] / 255.f);
+
+                    memcpy(out, &value, 2);
+                    out += 2;
+                }
+                break;
+            case WGL::UNSIGNED_INT_2_10_10_10_REV: {
+                uint32_t packed = (r * 1023u + 127) / 255 | ((g * 1023u + 127) / 255) << 10
+                                  | ((b * 1023u + 127) / 255) << 20 | static_cast<uint32_t>(a >> 6) << 30;
+
+                memcpy(out, &packed, 4);
+                out += 4;
+                break;
+            }
+            case WGL::UNSIGNED_INT_10F_11F_11F_REV: {
+                /* Floats without sign, of 11 and 10 bits : a half float has their 5 bits of exponent */
+                uint32_t packed = static_cast<uint32_t>((FloatToHalf(r / 255.f) + 8) >> 4)
+                                  | static_cast<uint32_t>((FloatToHalf(g / 255.f) + 8) >> 4) << 11
+                                  | static_cast<uint32_t>((FloatToHalf(b / 255.f) + 16) >> 5) << 22;
+
+                memcpy(out, &packed, 4);
+                out += 4;
+                break;
+            }
+            default:
                 return false;
-            }
-
-            GL_CALL(this, GetIntegerv(GL_COMPRESSED_TEXTURE_FORMATS, textures));
-
-            bool shared;
-            {
-                JS::AutoCheckCannotGC nogc;
-                data = JS_GetUint32ArrayData(obj, &shared, nogc);
-            }
-            memcpy(data, textures, length * sizeof(GLint));
-            free(textures);
-
-            value.setObjectOrNull(obj);
-            break;
         }
-
-        // unsigned int
-        case NGL_STENCIL_BACK_VALUE_MASK:
-        case NGL_STENCIL_BACK_WRITEMASK:
-        case NGL_STENCIL_VALUE_MASK:
-        case NGL_STENCIL_WRITEMASK: {
-            GLint i = 0; // the GL api (glGetIntegerv) only does signed ints
-            GL_CALL(this, GetIntegerv(name, &i));
-            GLuint i_unsigned(i); // this is where -1 becomes 2^32-1
-            double i_double(
-                i_unsigned); // pass as FP value to allow large values
-                             // such as 2^32-1.
-            value.setDouble(i_double);
-            break;
-        }
-
-// float
-        case NGL_DEPTH_CLEAR_VALUE:
-        case NGL_LINE_WIDTH:
-        case NGL_POLYGON_OFFSET_FACTOR:
-        case NGL_POLYGON_OFFSET_UNITS:
-        case NGL_SAMPLE_COVERAGE_VALUE: {
-            GLfloat f = 0.f;
-            GL_CALL(this, GetFloatv(name, &f));
-            value.setDouble(f);
-            break;
-        }
-
-        // bool
-        case NGL_SAMPLE_ALPHA_TO_COVERAGE:
-        case NGL_BLEND:
-        case NGL_DEPTH_TEST:
-        case NGL_STENCIL_TEST:
-        case NGL_CULL_FACE:
-        case NGL_DITHER:
-        case NGL_POLYGON_OFFSET_FILL:
-        case NGL_SCISSOR_TEST:
-        case NGL_SAMPLE_COVERAGE_INVERT:
-        case NGL_DEPTH_WRITEMASK: {
-            GLboolean b = 0;
-            GL_CALL(this, GetBooleanv(name, &b));
-            value.setBoolean(b);
-            break;
-        }
-
-        // bool, WebGL-specific
-        case NGL_UNPACK_FLIP_Y_WEBGL:
-            value.setBoolean(
-                this->hasFlag(Canvas3DContext::kUNPACK_FLIP_Y_WEBGL_Flag));
-            break;
-        case NGL_UNPACK_PREMULTIPLY_ALPHA_WEBGL:
-            value.setBoolean(this->hasFlag(
-                Canvas3DContext::kUNPACK_PREMULTIPLY_ALPHA_WEBGL_Flag));
-            break;
-
-        // uint, WebGL-specific
-        case NGL_UNPACK_COLORSPACE_CONVERSION_WEBGL:
-            value.setInt32(GL_NONE);
-            break;
-
-        // Complex values
-        case NGL_DEPTH_RANGE:              // 2 floats
-        case NGL_ALIASED_POINT_SIZE_RANGE: // 2 floats
-        case NGL_ALIASED_LINE_WIDTH_RANGE: // 2 floats
-        {
-            GLfloat fv[2] = { 0 };
-            JS::RootedObject obj(cx, JS_NewFloat32Array(cx, 2));
-            float *data;
-
-            if (!obj) {
-                JS_ReportOutOfMemory(cx);
-                return false;
-            }
-
-#ifdef NIDIUM_WEBGL_ANGLE
-            GL_CALL(this, GetFloatv(name, fv));
-#else
-            // It has another name in the core profile
-            GL_CALL(this, GetFloatv(name == NGL_ALIASED_POINT_SIZE_RANGE
-                                        ? GL_POINT_SIZE_RANGE
-                                        : name, fv));
-#endif
-
-            bool shared;
-            {
-                JS::AutoCheckCannotGC nogc;
-                data = JS_GetFloat32ArrayData(obj, &shared, nogc);
-            }
-            memcpy(data, fv, 2 * sizeof(float));
-            value.setObjectOrNull(obj);
-            break;
-        }
-
-        case NGL_COLOR_CLEAR_VALUE: // 4 floats
-        case NGL_BLEND_COLOR:       // 4 floats
-        {
-            GLfloat fv[4] = { 0 };
-            JS::RootedObject obj(cx, JS_NewFloat32Array(cx, 4));
-            float *data;
-
-            if (!obj) {
-                JS_ReportOutOfMemory(cx);
-                return false;
-            }
-
-            GL_CALL(this, GetFloatv(name, fv));
-
-            bool shared;
-            {
-                JS::AutoCheckCannotGC nogc;
-                data = JS_GetFloat32ArrayData(obj, &shared, nogc);
-            }
-            memcpy(data, fv, 4 * sizeof(GLfloat));
-            value.setObjectOrNull(obj);
-            break;
-        }
-
-        case NGL_MAX_VIEWPORT_DIMS: // 2 ints
-        {
-            GLint iv[2] = { 0 };
-            JS::RootedObject obj(cx, JS_NewInt32Array(cx, 2));
-            int32_t *data;
-
-            if (!obj) {
-                JS_ReportOutOfMemory(cx);
-                return false;
-            }
-
-            GL_CALL(this, GetIntegerv(name, iv));
-
-            bool shared;
-            {
-                JS::AutoCheckCannotGC nogc;
-                data = JS_GetInt32ArrayData(obj, &shared, nogc);
-            }
-            memcpy(data, iv, 2 * sizeof(GLint));
-            value.setObjectOrNull(obj);
-            break;
-        }
-
-        case NGL_SCISSOR_BOX: // 4 ints
-        case NGL_VIEWPORT:    // 4 ints
-        {
-            GLint iv[4] = { 0 };
-            JS::RootedObject obj(cx, JS_NewInt32Array(cx, 4));
-            int32_t *data;
-
-            if (!obj) {
-                JS_ReportOutOfMemory(cx);
-                return false;
-            }
-
-            GL_CALL(this, GetIntegerv(name, iv));
-            bool shared;
-            {
-                JS::AutoCheckCannotGC nogc;
-                data = JS_GetInt32ArrayData(obj, &shared, nogc);
-            }
-            memcpy(data, iv, 4 * sizeof(GLint));
-            value.setObjectOrNull(obj);
-            break;
-        }
-
-        case NGL_COLOR_WRITEMASK: // 4 bools
-        {
-            GLboolean gl_bv[4] = { 0 };
-
-            GL_CALL(this, GetBooleanv(name, gl_bv));
-            JS::RootedObject obj(cx, JS::NewArrayObject(cx, 4));
-            if (!obj.get()) {
-                JS_ReportOutOfMemory(cx);
-                return false;
-            }
-            size_t i;
-            for (i = 0; i < 4; i++) {
-                JS::RootedId id(cx, JS::PropertyKey::Int(i));
-                JS::RootedValue bVal(cx, JS::BooleanValue((bool)gl_bv[i]));
-                JS_SetPropertyById(cx, obj, id, bVal);
-            }
-            value.setObjectOrNull(obj);
-            break;
-        }
-
-        // The objects bound with a single target
-        case NGL_CURRENT_PROGRAM:
-        case NGL_VERTEX_ARRAY_BINDING: {
-            JS::RootedObject thisobj(cx, this->getJSObject());
-            value = JSUtils::GetSlot(thisobj, name == NGL_CURRENT_PROGRAM
-                                                  ? WebGLResource::kProgram
-                                                  : WebGLResource::kVertexArray);
-            if (!value.isObject()) {
-                value.setNull();
-            }
-            break;
-        }
-
-        // TODO
-        case NGL_ARRAY_BUFFER_BINDING:
-            value = this->boundObject(cx, WebGLResource::kBuffer, name, NGL_ARRAY_BUFFER);
-            break;
-        case NGL_ELEMENT_ARRAY_BUFFER_BINDING:
-            value = this->boundObject(cx, WebGLResource::kBuffer, name, NGL_ELEMENT_ARRAY_BUFFER);
-            break;
-        case NGL_RENDERBUFFER_BINDING:
-            value = this->boundObject(cx, WebGLResource::kRenderbuffer, name, NGL_RENDERBUFFER);
-            break;
-        case NGL_FRAMEBUFFER_BINDING:
-            value = this->boundObject(cx, WebGLResource::kFramebuffer, name, NGL_FRAMEBUFFER);
-            break;
-        case NGL_TEXTURE_BINDING_2D:
-            value = this->boundObject(cx, WebGLResource::kTexture, name,
-                                      this->textureKey(NGL_TEXTURE_2D));
-            break;
-        case NGL_TEXTURE_BINDING_CUBE_MAP:
-            value = this->boundObject(cx, WebGLResource::kTexture, name,
-                                      this->textureKey(NGL_TEXTURE_CUBE_MAP));
-            break;
-
-        default:
-            /* The numbers and booleans of WebGL 2 and of the extensions */
-            if (!this->getParameter2(cx, name, &value)) {
-                return false;
-            }
-            break;
-    }
-
-    args.rval().set(value);
-
-    return true;
-}
-
-JS::Value JSWebGLRenderingContext::JS_getProgramParameter(JSWebGLProgram &program, GLenum param)
-{
-    GLint status;
-
-    if (param == NGL_COMPLETION_STATUS_KHR) {
-        return JS::BooleanValue(true);
-    }
-
-    GL_CALL(this, GetProgramiv(program.id(), param, &status));
-
-    switch (param) {
-        case GL_DELETE_STATUS:
-        case GL_LINK_STATUS:
-        case GL_VALIDATE_STATUS:
-            return JS::BooleanValue((bool)(GLboolean)status);
-        default:
-            return JS::Int32Value(status);
-    }
-}
-
-JSString * JSWebGLRenderingContext::JS_getProgramInfoLog(JSContext *cx, JSWebGLProgram &program)
-{
-    GLsizei max = 0;
-    GLsizei length = 0;
-    GLchar *clog;
-
-    GL_CALL(this, GetProgramiv(program.id(), GL_INFO_LOG_LENGTH, &max));
-
-    if (max <= 0) {
-        return JS_GetEmptyString(cx);
-    }
-
-    clog = (GLchar *)malloc(max);
-    GL_CALL(this, GetProgramInfoLog(program.id(), max, &length, clog));
-    JSString *log = JS_NewStringCopyN(cx, clog, length);
-    free(clog);
-
-    return log;
-}
-
-JS::Value JSWebGLRenderingContext::JS_getShaderParameter(JSWebGLShader &shader, GLenum pname)
-{
-    GLint param = 0;
-
-    if (pname == NGL_COMPILE_STATUS && shader.m_TranslateFailed) {
-        return JS::BooleanValue(false);
-    }
-
-    if (pname == NGL_COMPLETION_STATUS_KHR) {
-        return JS::BooleanValue(true);
-    }
-
-    GL_CALL(this, GetShaderiv(shader.id(), pname, &param));
-
-    switch (pname) {
-        case NGL_COMPILE_STATUS:
-        case NGL_DELETE_STATUS:
-            return JS::BooleanValue(param != 0);
-        default:
-            return JS::Int32Value(param);
-    }
-}
-
-JSString * JSWebGLRenderingContext::JS_getShaderInfoLog(JSContext *cx, JSWebGLShader &shader)
-{
-    GLsizei length = 0;
-    GLsizei max = 0;
-    GLchar *clog;
-
-    if (shader.m_TranslateFailed) {
-        return JS_NewStringCopyZ(cx, shader.m_TranslateLog.c_str());
-    }
-
-    GL_CALL(this, GetShaderiv(shader.id(), GL_INFO_LOG_LENGTH, &max));
-
-    if (max <= 0) {
-        return JS_GetEmptyString(cx);
-    }
-
-    clog = (GLchar *)malloc(max);
-    GL_CALL(this, GetShaderInfoLog(shader.id(), max, &length, clog));
-    JSString *log = JS_NewStringCopyN(cx, clog, length);
-    free(clog);
-
-    return log;
-}
-
-void JSWebGLRenderingContext::JS_lineWidth(double width)
-{
-    /* Wide lines don't exist in the core profile, and are optional in WebGL */
-    GL_CALL(this, LineWidth(width > 1 ? 1.f : (GLfloat)width));
-}
-
-void JSWebGLRenderingContext::JS_linkProgram(JSWebGLProgram &program)
-{
-    GL_CALL(this, LinkProgram(program.id()));
-}
-
-bool JSWebGLRenderingContext::JS_pixelStorei(JSContext *cx, JS::CallArgs &args)
-{
-    GLuint param;
-    GLint value;
-
-    if (!ConvertArgs(cx, args, 2, &param, &value)) {
-        return false;
-    }
-
-    switch (param) {
-        case NGL_UNPACK_FLIP_Y_WEBGL: {
-            if (value) {
-                this->addFlag(Canvas3DContext::kUNPACK_FLIP_Y_WEBGL_Flag);
-            } else {
-                this->removeFlag(Canvas3DContext::kUNPACK_FLIP_Y_WEBGL_Flag);
-            }
-            break;
-        }
-        case NGL_UNPACK_PREMULTIPLY_ALPHA_WEBGL: {
-            if (value) {
-                this->addFlag(
-                    Canvas3DContext::kUNPACK_PREMULTIPLY_ALPHA_WEBGL_Flag);
-            } else {
-                this->removeFlag(
-                    Canvas3DContext::kUNPACK_PREMULTIPLY_ALPHA_WEBGL_Flag);
-            }
-            break;
-        }
-        case NGL_UNPACK_COLORSPACE_CONVERSION_WEBGL:
-            JS_ReportErrorUTF8(cx, "Not implemented");
-            return false;
-            break;
-        default:
-            GL_CALL(this, PixelStorei(param, value));
-            break;
     }
 
     return true;
 }
 
-void JSWebGLRenderingContext::JS_renderbufferStorage(GLenum target, GLenum internalFormat, GLsizei width, GLsizei height)
+static void Premultiply(uint8_t *rgba, size_t pixels)
 {
-    GL_CALL(this, RenderbufferStorage(target, internalFormat, width, height));
+    for (size_t i = 0; i < pixels; i++, rgba += 4) {
+        unsigned alpha = rgba[3];
+
+        if (alpha != 255) {
+            rgba[0] = (rgba[0] * alpha + 127) / 255;
+            rgba[1] = (rgba[1] * alpha + 127) / 255;
+            rgba[2] = (rgba[2] * alpha + 127) / 255;
+        }
+    }
 }
 
-void JSWebGLRenderingContext::JS_scissor(GLint x, GLint y, GLsizei width, GLsizei height)
+static void Unpremultiply(uint8_t *rgba, size_t pixels)
 {
-    GL_CALL(this, Scissor(x, y, width, height));
+    for (size_t i = 0; i < pixels; i++, rgba += 4) {
+        unsigned alpha = rgba[3];
+
+        if (alpha != 255 && alpha != 0) {
+            rgba[0] = std::min(255u, (rgba[0] * 255 + alpha / 2) / alpha);
+            rgba[1] = std::min(255u, (rgba[1] * 255 + alpha / 2) / alpha);
+            rgba[2] = std::min(255u, (rgba[2] * 255 + alpha / 2) / alpha);
+        }
+    }
 }
 
-void JSWebGLRenderingContext::JS_shaderSource(JSWebGLShader &shader, JS::HandleString source)
+/* The pixels of an image of Skia, with the alpha WebGL asks for */
+static bool ReadImage(SkImage *image, bool premultiplied, std::vector<uint8_t> *out)
 {
-    shader.setShaderSource(source);
-}
+    size_t rowBytes = static_cast<size_t>(image->width()) * 4;
 
-bool JSWebGLRenderingContext::JS_texImage2D(JSContext *cx, JS::CallArgs &args)
-{
-    return this->texImage(cx, args, 2, false);
-}
+    out->resize(rowBytes * image->height());
 
-
-void JSWebGLRenderingContext::JS_texParameteri(GLuint target, GLuint pname, GLuint param)
-{
-    GL_CALL(this, TexParameteri(target, pname, param));
-}
-
-// {{{ Helpers for uniformXXX, uniformMatrixXXX, vertexAttribXXX
-static JSWebGLUniformLocation *NGL_uniformLocation(JSContext *cx,
-                                                   JS::HandleValue val)
-{
-    JSWebGLUniformLocation *webglLocation = nullptr;
-
-    if (val.isObject()) {
-        JS::RootedObject location(cx, &val.toObject());
-        webglLocation = JSWebGLUniformLocation::GetInstance(location);
+    if (out->empty()) {
+        return true;
     }
 
-    if (!webglLocation) {
-        JS_ReportErrorUTF8(cx, "Invalid argument");
-    }
+    SkImageInfo info = SkImageInfo::Make(image->width(), image->height(), kRGBA_8888_SkColorType,
+                                         premultiplied ? kPremul_SkAlphaType : kUnpremul_SkAlphaType);
 
-    return webglLocation;
+    return image->readPixels(Graphics::SkiaContext::GetGrContext(), info, out->data(), rowBytes, 0, 0);
 }
 
 /*
-    Gives the content of |val| : a typed array of the right type, or a plain
-    array that is converted to one. |holder| owns the data, the caller must
-    not run JS until it's done with it.
+    A picture : an Image of nidium, a canvas (2D, WebGL), or pixels as an
+    ImageData has them ({ data, width, height }). The elements of the DOM give
+    one of these (html.js). False with an exception for what isn't a picture,
+    with an error of WebGL for one that has no pixels yet.
 */
-template <typename T, typename IsFn, typename NewFn, typename DataFn>
-static bool NGL_arrayData(JSContext *cx, JS::HandleValue val,
-                          JS::MutableHandleObject holder, T **data,
-                          GLsizei *length, const char *typeName, IsFn isType,
-                          NewFn newFromArray, DataFn getData)
+bool WebGLContext::readSource(JSContext *cx, JS::HandleValue source, Pixels *pixels, const char *function)
 {
-    bool isarray = false, shared;
-
-    if (val.isObject()) {
-        JS::RootedObject array(cx, &val.toObject());
-
-        if (isType(array)) {
-            holder.set(array);
-        } else {
-            if (!JS::IsArrayObject(cx, array, &isarray)) {
-                return false;
-            }
-            if (isarray) {
-                holder.set(newFromArray(cx, array));
-                if (!holder) {
-                    return false;
-                }
-            }
-        }
+    if (!source.isObject()) {
+        return WebGL::NotA(cx, "source", "picture (an Image, a canvas, an ImageData)");
     }
 
-    if (!holder) {
-        JS_ReportErrorUTF8(cx, "Array is not a %s array", typeName);
+    JS::RootedObject obj(cx, &source.toObject());
+
+    if (JSImage::InstanceOf(obj)) {
+        Graphics::Image *image = JSImage::JSObjectToImage(obj);
+
+        if (!image || !image->m_Image) {
+            this->generateError(WGL::INVALID_OPERATION, "the image isn't loaded");
+            return false;
+        }
+
+        pixels->width  = image->m_Image->width();
+        pixels->height = image->m_Image->height();
+
+        if (!ReadImage(image->m_Image.get(), m_UnpackPremultiplyAlpha, &pixels->rgba)) {
+            this->generateError(WGL::INVALID_OPERATION, "the pixels of the image can't be read");
+            return false;
+        }
+
+        return true;
+    }
+
+    if (JSCanvas::InstanceOf(obj)) {
+        CanvasHandler *handler            = JSCanvas::GetInstance(obj)->getHandler();
+        Graphics::CanvasContext *context = handler ? handler->getContext() : nullptr;
+
+        if (context && context->getContextType() == Graphics::CanvasContext::CONTEXT_2D) {
+            sk_sp<SkSurface> surface = static_cast<Canvas2DContext *>(context)->getSkiaContext()->getSurface();
+            sk_sp<SkImage> image     = surface ? surface->makeImageSnapshot() : nullptr;
+
+            if (!image || !ReadImage(image.get(), m_UnpackPremultiplyAlpha, &pixels->rgba)) {
+                this->generateError(WGL::INVALID_OPERATION, "the pixels of the canvas can't be read");
+                return false;
+            }
+
+            pixels->width  = image->width();
+            pixels->height = image->height();
+
+            return true;
+        }
+
+        if (context && context->getContextType() == Graphics::CanvasContext::CONTEXT_WEBGL) {
+            /* The pixels of its framebuffer : the bottom row first, premultiplied unless it was asked not to */
+            bool premultiplied =
+                static_cast<Graphics::Canvas3DContext *>(context)->getAttributes().premultipliedAlpha;
+            int width = 0, height = 0;
+            uint8_t *data = context->getPixels();
+
+            context->getSize(&width, &height);
+
+            if (!data) {
+                this->generateError(WGL::INVALID_OPERATION, "the pixels of the canvas can't be read");
+                return false;
+            }
+
+            size_t rowBytes = static_cast<size_t>(width) * 4;
+
+            pixels->width  = width;
+            pixels->height = height;
+            pixels->rgba.resize(rowBytes * height);
+
+            for (int row = 0; row < height; row++) {
+                memcpy(&pixels->rgba[row * rowBytes], data + (height - 1 - row) * rowBytes, rowBytes);
+            }
+
+            if (premultiplied && !m_UnpackPremultiplyAlpha) {
+                Unpremultiply(pixels->rgba.data(), static_cast<size_t>(width) * height);
+            } else if (!premultiplied && m_UnpackPremultiplyAlpha) {
+                Premultiply(pixels->rgba.data(), static_cast<size_t>(width) * height);
+            }
+
+            /* Reading it bound its framebuffer */
+            this->useANGLE();
+
+            return true;
+        }
+
+        this->generateError(WGL::INVALID_OPERATION, "the canvas has nothing to read");
+
         return false;
     }
 
-    JS::AutoCheckCannotGC nogc;
-    *data   = static_cast<T *>(getData(holder, &shared, nogc));
-    *length = static_cast<GLsizei>(JS_GetTypedArrayLength(holder));
+    /* An ImageData : { data, width, height }, not premultiplied */
+    JS::RootedValue data(cx), value(cx);
+    uint32_t width = 0, height = 0;
+
+    if (!JS_GetProperty(cx, obj, "data", &data)) {
+        return false;
+    }
+
+    if (!data.isObject() || !JS_IsTypedArrayObject(&data.toObject())) {
+        return WebGL::NotA(cx, "source", "picture (an Image, a canvas, an ImageData)");
+    }
+
+    if (!JS_GetProperty(cx, obj, "width", &value) || !JS::ToUint32(cx, value, &width)
+        || !JS_GetProperty(cx, obj, "height", &value) || !JS::ToUint32(cx, value, &height)) {
+        return false;
+    }
+
+    JS::RootedObject array(cx, &data.toObject());
+    size_t length = static_cast<size_t>(width) * height * 4;
+
+    if (JS_GetArrayBufferViewByteLength(array) < length) {
+        this->generateError(WGL::INVALID_OPERATION, "the data is shorter than its size says");
+        return false;
+    }
+
+    pixels->width  = width;
+    pixels->height = height;
+    pixels->rgba.resize(length);
+
+    {
+        JS::AutoCheckCannotGC nogc;
+        bool shared;
+
+        if (length > 0) {
+            memcpy(pixels->rgba.data(), JS_GetArrayBufferViewData(array, &shared, nogc), length);
+        }
+    }
+
+    if (m_UnpackPremultiplyAlpha) {
+        Premultiply(pixels->rgba.data(), static_cast<size_t>(width) * height);
+    }
 
     return true;
 }
 
-static bool NGL_floatArray(JSContext *cx, JS::HandleValue val,
-                           JS::MutableHandleObject holder, GLfloat **data,
-                           GLsizei *length)
+/* The pixels of a picture as OpenGL takes them for a format and a type : rows without padding */
+bool WebGLContext::convertPixels(Pixels *pixels, GLenum format, GLenum type, const char *function)
 {
-    return NGL_arrayData(cx, val, holder, data, length, "Float32",
-        [](JSObject *obj) { return JS_IsFloat32Array(obj); },
-        [](JSContext *cx, JS::HandleObject arr) {
-            return JS_NewFloat32ArrayFromArray(cx, arr);
-        },
-        [](JSObject *obj, bool *shared, const JS::AutoRequireNoGC &nogc) {
-            return JS_GetFloat32ArrayData(obj, shared, nogc);
-        });
-}
+    int bytes = BytesPerPixel(format, type);
+    size_t rowBytes = static_cast<size_t>(pixels->width) * 4;
 
-static bool NGL_intArray(JSContext *cx, JS::HandleValue val,
-                         JS::MutableHandleObject holder, GLint **data,
-                         GLsizei *length)
-{
-    return NGL_arrayData(cx, val, holder, data, length, "Int32",
-        [](JSObject *obj) { return JS_IsInt32Array(obj); },
-        [](JSContext *cx, JS::HandleObject arr) {
-            return JS_NewInt32ArrayFromArray(cx, arr);
-        },
-        [](JSObject *obj, bool *shared, const JS::AutoRequireNoGC &nogc) {
-            return JS_GetInt32ArrayData(obj, shared, nogc);
-        });
+    if (bytes == 0) {
+        /* Not something a picture is given as : OpenGL says which error it is */
+        pixels->converted = pixels->rgba;
+        return true;
+    }
+
+    pixels->converted.resize(static_cast<size_t>(pixels->width) * pixels->height * bytes);
+
+    for (int row = 0; row < pixels->height; row++) {
+        int from = m_UnpackFlipY ? pixels->height - 1 - row : row;
+
+        if (!PackRow(&pixels->rgba[from * rowBytes], &pixels->converted[static_cast<size_t>(row) * pixels->width * bytes],
+                     pixels->width, format, type)) {
+            pixels->converted = pixels->rgba;
+            return true;
+        }
+    }
+
+    return true;
 }
 
 /*
-    The srcOffset and srcLength of WebGL 2, arguments |index| and |index| + 1 :
-    the part of the array to use. False (with an error) if it's out of it.
+    The data of a call that gives pixels from a typed array, as OpenGL takes
+    it : where it is, or a copy when WebGL asks for what OpenGL doesn't do.
+    False (and an error) when the array isn't the one of the type.
 */
-template <typename T>
-static bool NGL_subRange(JSContext *cx, JS::CallArgs &args, unsigned index,
-                         T **data, GLsizei *length)
+bool WebGLContext::preparePixels(WebGL::Bytes &data, GLsizei width, GLsizei height, GLenum format, GLenum type,
+                                 std::vector<uint8_t> *copy, const uint8_t **out, size_t *length,
+                                 const char *function, uint64_t srcOffset, bool *tight)
 {
-    uint32_t offset = 0, count = 0;
+    *out    = data.data();
+    *length = data.length();
 
-    if (args.length() > index && !JS::ToUint32(cx, args[index], &offset)) {
-        return false;
-    }
-    if (args.length() > index + 1 && !JS::ToUint32(cx, args[index + 1], &count)) {
-        return false;
+    if (tight) {
+        *tight = false;
     }
 
-    if (offset > static_cast<uint32_t>(*length)
-        || (count && count > static_cast<uint32_t>(*length) - offset)) {
-        JS_ReportErrorUTF8(cx, "Invalid srcOffset or srcLength");
-        return false;
-    }
-
-    *data += offset;
-    *length = count ? count : *length - offset;
-
-    return true;
-}
-
-bool NGL_uniformxf(Canvas3DContext *glctx,
-                   JSContext *cx,
-                   JS::CallArgs &args,
-                   int nb)
-{
-    double v[4] = { 0., 0., 0., 0. };
-
-    if (nb < 1 || nb > 4 || args.length() < static_cast<unsigned>(nb) + 1) {
-        JS_ReportErrorUTF8(cx, "uniform%df() needs %d arguments", nb, nb + 1);
-        return false;
-    }
-
-    /* WebGL ignores a null location (a uniform the program doesn't use) */
-
-    if (args[0].isNullOrUndefined()) {
-
+    if (data.isNull()) {
         return true;
-
     }
 
-    JSWebGLUniformLocation *webglLocation = NGL_uniformLocation(cx, args[0]);
-    if (!webglLocation) {
+    if (data.type() != JS::Scalar::MaxTypedArrayViewType && !ArrayMatchesType(data.type(), type)) {
+        this->generateError(WGL::INVALID_OPERATION, "the array isn't the one of the type of the pixels");
         return false;
     }
 
-    for (int i = 0; i < nb; i++) {
-        if (!JS::ToNumber(cx, args[i + 1], &v[i])) {
+    if (type == WGL::FLOAT_32_UNSIGNED_INT_24_8_REV) {
+        /* No array is two things : a texture of this type is made empty (readPixels() lets OpenGL refuse the type) */
+        this->generateError(WGL::INVALID_OPERATION, "no array has pixels of FLOAT_32_UNSIGNED_INT_24_8_REV");
+        return false;
+    }
+
+    if (srcOffset > 0) {
+        /* WebGL 2 : counted in the elements of the array */
+        uint64_t skipped = srcOffset * data.elementSize();
+
+        if (skipped > *length) {
+            this->generateError(WGL::INVALID_OPERATION, "the offset is after the end of the array");
             return false;
+        }
+
+        *out += skipped;
+        *length -= skipped;
+    }
+
+    int bytes = BytesPerPixel(format, type);
+
+    if ((!m_UnpackFlipY && !m_UnpackPremultiplyAlpha) || bytes == 0 || width <= 0 || height <= 0) {
+        return true;
+    }
+
+    /* The rows as OpenGL would read them (WebGL 2 : rows longer than what is taken, with a part skipped) */
+    size_t rowBytes = static_cast<size_t>(width) * bytes;
+    size_t stride   = (rowBytes + m_UnpackAlignment - 1) / m_UnpackAlignment * m_UnpackAlignment;
+    size_t given    = static_cast<size_t>(m_UnpackRowLength > 0 ? m_UnpackRowLength : width) * bytes;
+    size_t from     = (given + m_UnpackAlignment - 1) / m_UnpackAlignment * m_UnpackAlignment;
+    size_t skipped  = static_cast<size_t>(m_UnpackSkipRows) * from + static_cast<size_t>(m_UnpackSkipPixels) * bytes;
+
+    if (*length < skipped + from * (height - 1) + rowBytes) {
+        /* Too short : OpenGL says so */
+        return true;
+    }
+
+    copy->resize(stride * height);
+
+    for (GLsizei row = 0; row < height; row++) {
+        GLsizei source = m_UnpackFlipY ? height - 1 - row : row;
+
+        memcpy(copy->data() + row * stride, *out + skipped + source * from, rowBytes);
+    }
+
+    /* What is given now is these rows alone */
+    if (tight) {
+        *tight = true;
+    }
+
+    if (m_UnpackPremultiplyAlpha && type == WGL::UNSIGNED_BYTE && (format == WGL::RGBA || format == WGL::SRGB_ALPHA_EXT)) {
+        for (GLsizei row = 0; row < height; row++) {
+            Premultiply(copy->data() + row * stride, width);
+        }
+    } else if (m_UnpackPremultiplyAlpha && type == WGL::UNSIGNED_BYTE && format == WGL::LUMINANCE_ALPHA) {
+        for (GLsizei row = 0; row < height; row++) {
+            uint8_t *pixel = copy->data() + row * stride;
+
+            for (GLsizei x = 0; x < width; x++, pixel += 2) {
+                pixel[0] = (pixel[0] * pixel[1] + 127) / 255;
+            }
+        }
+    } else if (m_UnpackPremultiplyAlpha && type == WGL::UNSIGNED_SHORT_4_4_4_4) {
+        for (GLsizei row = 0; row < height; row++) {
+            uint8_t *pixel = copy->data() + row * stride;
+
+            for (GLsizei x = 0; x < width; x++, pixel += 2) {
+                uint16_t value;
+
+                memcpy(&value, pixel, 2);
+
+                unsigned a = value & 0xf;
+                unsigned r = ((value >> 12) & 0xf) * a / 15, g = ((value >> 8) & 0xf) * a / 15,
+                         b = ((value >> 4) & 0xf) * a / 15;
+
+                value = (r << 12) | (g << 8) | (b << 4) | a;
+                memcpy(pixel, &value, 2);
+            }
+        }
+    } else if (m_UnpackPremultiplyAlpha && type == WGL::UNSIGNED_SHORT_5_5_5_1) {
+        for (GLsizei row = 0; row < height; row++) {
+            uint8_t *pixel = copy->data() + row * stride;
+
+            for (GLsizei x = 0; x < width; x++, pixel += 2) {
+                uint16_t value;
+
+                memcpy(&value, pixel, 2);
+
+                if ((value & 1) == 0) {
+                    value = 0;
+                    memcpy(pixel, &value, 2);
+                }
+            }
+        }
+    } else if (m_UnpackPremultiplyAlpha && type == WGL::FLOAT && format == WGL::RGBA) {
+        for (GLsizei row = 0; row < height; row++) {
+            uint8_t *pixel = copy->data() + row * stride;
+
+            for (GLsizei x = 0; x < width; x++, pixel += 16) {
+                float values[4];
+
+                memcpy(values, pixel, 16);
+                values[0] *= values[3];
+                values[1] *= values[3];
+                values[2] *= values[3];
+                memcpy(pixel, values, 16);
+            }
         }
     }
 
-    GLfloat x = static_cast<GLfloat>(v[0]), y = static_cast<GLfloat>(v[1]),
-            z = static_cast<GLfloat>(v[2]), w = static_cast<GLfloat>(v[3]);
-
-    switch (nb) {
-        case 1:
-            GL_CALL(glctx, Uniform1f(webglLocation->get(), x));
-            break;
-        case 2:
-            GL_CALL(glctx, Uniform2f(webglLocation->get(), x, y));
-            break;
-        case 3:
-            GL_CALL(glctx, Uniform3f(webglLocation->get(), x, y, z));
-            break;
-        case 4:
-            GL_CALL(glctx, Uniform4f(webglLocation->get(), x, y, z, w));
-            break;
-    }
+    *out    = copy->data();
+    *length = copy->size();
 
     return true;
 }
 
-bool NGL_uniformxfv(Canvas3DContext *glctx,
-                    JSContext *cx,
-                    JS::CallArgs &args,
-                    int nb)
+void WebGLContext::texImage2D(JSContext *cx, GLenum target, GLint level, GLint internalformat, GLsizei width,
+                              GLsizei height, GLint border, GLenum format, GLenum type, WebGL::Bytes &pixels)
 {
-    GLsizei length;
-    GLfloat *carray;
-    JS::RootedObject holder(cx);
-
-    /* WebGL ignores a null location (a uniform the program doesn't use) */
-
-    if (args.get(0).isNullOrUndefined()) {
-
-        return true;
-
-    }
-
-    JSWebGLUniformLocation *webglLocation = NGL_uniformLocation(cx, args.get(0));
-    if (!webglLocation
-        || !NGL_floatArray(cx, args.get(1), &holder, &carray, &length)
-        || !NGL_subRange(cx, args, 2, &carray, &length)) {
-        return false;
-    }
-
-    switch (nb) {
-        case 1:
-            GL_CALL(glctx, Uniform1fv(webglLocation->get(), length, carray));
-            break;
-        case 2:
-            GL_CALL(glctx,
-                    Uniform2fv(webglLocation->get(), length / 2, carray));
-            break;
-        case 3:
-            GL_CALL(glctx,
-                    Uniform3fv(webglLocation->get(), length / 3, carray));
-            break;
-        case 4:
-            GL_CALL(glctx,
-                    Uniform4fv(webglLocation->get(), length / 4, carray));
-            break;
-    }
-
-    return true;
-}
-
-bool NGL_uniformxi(Canvas3DContext *glctx,
-                   JSContext *cx,
-                   JS::CallArgs &args,
-                   int nb)
-{
-    int32_t v[4] = { 0, 0, 0, 0 };
-
-    if (nb < 1 || nb > 4 || args.length() < static_cast<unsigned>(nb) + 1) {
-        JS_ReportErrorUTF8(cx, "uniform%di() needs %d arguments", nb, nb + 1);
-        return false;
-    }
-
-    /* WebGL ignores a null location (a uniform the program doesn't use) */
-
-    if (args[0].isNullOrUndefined()) {
-
-        return true;
-
-    }
-
-    JSWebGLUniformLocation *webglLocation = NGL_uniformLocation(cx, args[0]);
-    if (!webglLocation) {
-        return false;
-    }
-
-    for (int i = 0; i < nb; i++) {
-        if (!JS::ToInt32(cx, args[i + 1], &v[i])) {
-            return false;
-        }
-    }
-
-    switch (nb) {
-        case 1:
-            GL_CALL(glctx, Uniform1i(webglLocation->get(), v[0]));
-            break;
-        case 2:
-            GL_CALL(glctx, Uniform2i(webglLocation->get(), v[0], v[1]));
-            break;
-        case 3:
-            GL_CALL(glctx, Uniform3i(webglLocation->get(), v[0], v[1], v[2]));
-            break;
-        case 4:
-            GL_CALL(glctx,
-                    Uniform4i(webglLocation->get(), v[0], v[1], v[2], v[3]));
-            break;
-    }
-
-    return true;
-}
-
-bool NGL_uniformxiv(Canvas3DContext *glctx,
-                    JSContext *cx,
-                    JS::CallArgs &args,
-                    int nb)
-{
-    GLsizei length;
-    GLint *carray;
-    JS::RootedObject holder(cx);
-
-    /* WebGL ignores a null location (a uniform the program doesn't use) */
-
-    if (args.get(0).isNullOrUndefined()) {
-
-        return true;
-
-    }
-
-    JSWebGLUniformLocation *webglLocation = NGL_uniformLocation(cx, args.get(0));
-    if (!webglLocation
-        || !NGL_intArray(cx, args.get(1), &holder, &carray, &length)
-        || !NGL_subRange(cx, args, 2, &carray, &length)) {
-        return false;
-    }
-
-    if (nb == 1) {
-        GL_CALL(glctx, Uniform1iv(webglLocation->get(), length, carray));
-    } else if (nb == 2) {
-        GL_CALL(glctx, Uniform2iv(webglLocation->get(), length / 2, carray));
-    } else if (nb == 3) {
-        GL_CALL(glctx, Uniform3iv(webglLocation->get(), length / 3, carray));
-    } else if (nb == 4) {
-        GL_CALL(glctx, Uniform4iv(webglLocation->get(), length / 4, carray));
-    }
-
-    return true;
-}
-
-bool NGL_uniformMatrixxfv(Canvas3DContext *glctx,
-                          JSContext *cx,
-                          JS::CallArgs &args,
-                          int nb)
-{
-    GLsizei length;
-    GLfloat *carray;
-    JS::RootedObject holder(cx);
-
-    /* WebGL ignores a null location (a uniform the program doesn't use) */
-
-    if (args.get(0).isNullOrUndefined()) {
-
-        return true;
-
-    }
-
-    JSWebGLUniformLocation *webglLocation = NGL_uniformLocation(cx, args.get(0));
-    if (!webglLocation) {
-        return false;
-    }
-
-    GLboolean transpose = JS::ToBoolean(args.get(1));
-
-    if (!NGL_floatArray(cx, args.get(2), &holder, &carray, &length)
-        || !NGL_subRange(cx, args, 3, &carray, &length)) {
-        return false;
-    }
-
-    /* Number of matrices in the array */
-    GLsizei count = length / (nb * nb);
-
-    switch (nb) {
-        case 2:
-            GL_CALL(glctx, UniformMatrix2fv(webglLocation->get(), count,
-                                            transpose, carray));
-            break;
-        case 3:
-            GL_CALL(glctx, UniformMatrix3fv(webglLocation->get(), count,
-                                            transpose, carray));
-            break;
-        case 4:
-            GL_CALL(glctx, UniformMatrix4fv(webglLocation->get(), count,
-                                            transpose, carray));
-            break;
-    }
-
-    return true;
-}
-
-bool NGL_vertexAttribxf(Canvas3DContext *glctx,
-                        JSContext *cx,
-                        JS::CallArgs &args,
-                        int nb)
-{
-    GLuint index;
-    double v[4] = { 0., 0., 0., 0. };
-
-    if (nb < 1 || nb > 4 || args.length() < static_cast<unsigned>(nb) + 1) {
-        JS_ReportErrorUTF8(cx, "vertexAttrib%df() needs %d arguments", nb,
-                           nb + 1);
-        return false;
-    }
-
-    if (!JS::ToUint32(cx, args[0], &index)) {
-        return false;
-    }
-
-    for (int i = 0; i < nb; i++) {
-        if (!JS::ToNumber(cx, args[i + 1], &v[i])) {
-            return false;
-        }
-    }
-
-    GLfloat v0 = static_cast<GLfloat>(v[0]), v1 = static_cast<GLfloat>(v[1]),
-            v2 = static_cast<GLfloat>(v[2]), v3 = static_cast<GLfloat>(v[3]);
-
-    switch (nb) {
-        case 1:
-            GL_CALL(glctx, VertexAttrib1f(index, v0));
-            break;
-        case 2:
-            GL_CALL(glctx, VertexAttrib2f(index, v0, v1));
-            break;
-        case 3:
-            GL_CALL(glctx, VertexAttrib3f(index, v0, v1, v2));
-            break;
-        case 4:
-            GL_CALL(glctx, VertexAttrib4f(index, v0, v1, v2, v3));
-            break;
-    }
-
-    return true;
-}
-
-bool NGL_vertexAttribxfv(Canvas3DContext *glctx,
-                         JSContext *cx,
-                         JS::CallArgs &args,
-                         int nb)
-{
-    GLuint index;
-    GLfloat *carray;
-    GLsizei length;
-    JS::RootedObject holder(cx);
-
-    if (!args.get(0).isNumber()) {
-        JS_ReportErrorUTF8(cx, "Invalid argument");
-        return false;
-    }
-
-    if (!JS::ToUint32(cx, args[0], &index)
-        || !NGL_floatArray(cx, args.get(1), &holder, &carray, &length)) {
-        return false;
-    }
-
-    if (length < nb) {
-        JS_ReportErrorUTF8(cx, "vertexAttrib%dfv() needs an array of %d values",
-                           nb, nb);
-        return false;
-    }
-
-    switch (nb) {
-        case 1:
-            GL_CALL(glctx, VertexAttrib1fv(index, carray));
-            break;
-        case 2:
-            GL_CALL(glctx, VertexAttrib2fv(index, carray));
-            break;
-        case 3:
-            GL_CALL(glctx, VertexAttrib3fv(index, carray));
-            break;
-        case 4:
-            GL_CALL(glctx, VertexAttrib4fv(index, carray));
-            break;
-    }
-
-    return true;
-}
-// }}}
-
-// {{{ WebGL 2 : unsigned uniforms, matrices that aren't square, integer attributes
-#ifndef NIDIUM_WEBGL_ANGLE
-static bool NGL_uintArray(JSContext *cx, JS::HandleValue val,
-                          JS::MutableHandleObject holder, GLuint **data,
-                          GLsizei *length)
-{
-    return NGL_arrayData(cx, val, holder, data, length, "Uint32",
-        [](JSObject *obj) { return JS_IsUint32Array(obj); },
-        [](JSContext *cx, JS::HandleObject arr) {
-            return JS_NewUint32ArrayFromArray(cx, arr);
-        },
-        [](JSObject *obj, bool *shared, const JS::AutoRequireNoGC &nogc) {
-            return JS_GetUint32ArrayData(obj, shared, nogc);
-        });
-}
-
-static bool NGL_uniformxui(Canvas3DContext *glctx, JSContext *cx,
-                           JS::CallArgs &args, int nb)
-{
-    uint32_t v[4] = { 0, 0, 0, 0 };
-
-    if (args.length() < static_cast<unsigned>(nb) + 1) {
-        JS_ReportErrorUTF8(cx, "uniform%dui() needs %d arguments", nb, nb + 1);
-        return false;
-    }
-
-    if (args[0].isNullOrUndefined()) {
-        return true;
-    }
-
-    JSWebGLUniformLocation *webglLocation = NGL_uniformLocation(cx, args[0]);
-    if (!webglLocation) {
-        return false;
-    }
-
-    for (int i = 0; i < nb; i++) {
-        if (!JS::ToUint32(cx, args[i + 1], &v[i])) {
-            return false;
-        }
-    }
-
-    GLint loc = webglLocation->get();
-
-    switch (nb) {
-        case 1: GL_CALL(glctx, Uniform1ui(loc, v[0])); break;
-        case 2: GL_CALL(glctx, Uniform2ui(loc, v[0], v[1])); break;
-        case 3: GL_CALL(glctx, Uniform3ui(loc, v[0], v[1], v[2])); break;
-        case 4: GL_CALL(glctx, Uniform4ui(loc, v[0], v[1], v[2], v[3])); break;
-    }
-
-    return true;
-}
-
-static bool NGL_uniformxuiv(Canvas3DContext *glctx, JSContext *cx,
-                            JS::CallArgs &args, int nb)
-{
-    GLsizei length;
-    GLuint *carray;
-    JS::RootedObject holder(cx);
-
-    if (args.get(0).isNullOrUndefined()) {
-        return true;
-    }
-
-    JSWebGLUniformLocation *webglLocation = NGL_uniformLocation(cx, args.get(0));
-    if (!webglLocation
-        || !NGL_uintArray(cx, args.get(1), &holder, &carray, &length)
-        || !NGL_subRange(cx, args, 2, &carray, &length)) {
-        return false;
-    }
-
-    GLint loc = webglLocation->get();
-
-    switch (nb) {
-        case 1: GL_CALL(glctx, Uniform1uiv(loc, length, carray)); break;
-        case 2: GL_CALL(glctx, Uniform2uiv(loc, length / 2, carray)); break;
-        case 3: GL_CALL(glctx, Uniform3uiv(loc, length / 3, carray)); break;
-        case 4: GL_CALL(glctx, Uniform4uiv(loc, length / 4, carray)); break;
-    }
-
-    return true;
-}
-
-/* uniformMatrixCxRfv() : |cols| columns of |rows| values */
-static bool NGL_uniformMatrixCxR(Canvas3DContext *glctx, JSContext *cx,
-                                 JS::CallArgs &args, int cols, int rows)
-{
-    GLsizei length;
-    GLfloat *carray;
-    JS::RootedObject holder(cx);
-
-    if (args.get(0).isNullOrUndefined()) {
-        return true;
-    }
-
-    JSWebGLUniformLocation *webglLocation = NGL_uniformLocation(cx, args.get(0));
-    if (!webglLocation) {
-        return false;
-    }
-
-    GLboolean transpose = JS::ToBoolean(args.get(1));
-
-    if (!NGL_floatArray(cx, args.get(2), &holder, &carray, &length)
-        || !NGL_subRange(cx, args, 3, &carray, &length)) {
-        return false;
-    }
-
-    GLsizei count = length / (cols * rows);
-    GLint loc     = webglLocation->get();
-
-    switch (cols * 10 + rows) {
-        case 23: GL_CALL(glctx, UniformMatrix2x3fv(loc, count, transpose, carray)); break;
-        case 32: GL_CALL(glctx, UniformMatrix3x2fv(loc, count, transpose, carray)); break;
-        case 24: GL_CALL(glctx, UniformMatrix2x4fv(loc, count, transpose, carray)); break;
-        case 42: GL_CALL(glctx, UniformMatrix4x2fv(loc, count, transpose, carray)); break;
-        case 34: GL_CALL(glctx, UniformMatrix3x4fv(loc, count, transpose, carray)); break;
-        case 43: GL_CALL(glctx, UniformMatrix4x3fv(loc, count, transpose, carray)); break;
-    }
-
-    return true;
-}
-
-#define NGL_UNIFORM_FN(NAME, CALL)                                            \
-    bool JSWebGLRenderingContext::JS_##NAME(JSContext *cx, JS::CallArgs &args) \
-    {                                                                         \
-        return CALL;                                                          \
-    }
-
-NGL_UNIFORM_FN(uniform1ui, NGL_uniformxui(this, cx, args, 1))
-NGL_UNIFORM_FN(uniform2ui, NGL_uniformxui(this, cx, args, 2))
-NGL_UNIFORM_FN(uniform3ui, NGL_uniformxui(this, cx, args, 3))
-NGL_UNIFORM_FN(uniform4ui, NGL_uniformxui(this, cx, args, 4))
-NGL_UNIFORM_FN(uniform1uiv, NGL_uniformxuiv(this, cx, args, 1))
-NGL_UNIFORM_FN(uniform2uiv, NGL_uniformxuiv(this, cx, args, 2))
-NGL_UNIFORM_FN(uniform3uiv, NGL_uniformxuiv(this, cx, args, 3))
-NGL_UNIFORM_FN(uniform4uiv, NGL_uniformxuiv(this, cx, args, 4))
-NGL_UNIFORM_FN(uniformMatrix2x3fv, NGL_uniformMatrixCxR(this, cx, args, 2, 3))
-NGL_UNIFORM_FN(uniformMatrix3x2fv, NGL_uniformMatrixCxR(this, cx, args, 3, 2))
-NGL_UNIFORM_FN(uniformMatrix2x4fv, NGL_uniformMatrixCxR(this, cx, args, 2, 4))
-NGL_UNIFORM_FN(uniformMatrix4x2fv, NGL_uniformMatrixCxR(this, cx, args, 4, 2))
-NGL_UNIFORM_FN(uniformMatrix3x4fv, NGL_uniformMatrixCxR(this, cx, args, 3, 4))
-NGL_UNIFORM_FN(uniformMatrix4x3fv, NGL_uniformMatrixCxR(this, cx, args, 4, 3))
-
-bool JSWebGLRenderingContext::JS_vertexAttribI4iv(JSContext *cx, JS::CallArgs &args)
-{
-    GLuint index;
-    GLint *carray;
-    GLsizei length;
-    JS::RootedObject holder(cx);
-
-    if (!JS::ToUint32(cx, args.get(0), &index)
-        || !NGL_intArray(cx, args.get(1), &holder, &carray, &length)
-        || !NGL_subRange(cx, args, 2, &carray, &length)) {
-        return false;
-    }
-
-    if (length < 4) {
-        JS_ReportErrorUTF8(cx, "vertexAttribI4iv() needs an array of 4 values");
-        return false;
-    }
-
-    GL_CALL(this, VertexAttribI4iv(index, carray));
-
-    return true;
-}
-
-bool JSWebGLRenderingContext::JS_vertexAttribI4uiv(JSContext *cx, JS::CallArgs &args)
-{
-    GLuint index;
-    GLuint *carray;
-    GLsizei length;
-    JS::RootedObject holder(cx);
-
-    if (!JS::ToUint32(cx, args.get(0), &index)
-        || !NGL_uintArray(cx, args.get(1), &holder, &carray, &length)
-        || !NGL_subRange(cx, args, 2, &carray, &length)) {
-        return false;
-    }
-
-    if (length < 4) {
-        JS_ReportErrorUTF8(cx, "vertexAttribI4uiv() needs an array of 4 values");
-        return false;
-    }
-
-    GL_CALL(this, VertexAttribI4uiv(index, carray));
-
-    return true;
-}
-#endif
-// }}}
-
-bool JSWebGLRenderingContext::JS_uniform1f(JSContext *cx, JS::CallArgs &args)
-{
-    return NGL_uniformxf(this, cx, args, 1);
-}
-
-bool JSWebGLRenderingContext::JS_uniform1fv(JSContext *cx, JS::CallArgs &args)
-{
-    return NGL_uniformxfv(this, cx, args, 1);
-}
-
-bool JSWebGLRenderingContext::JS_uniform1i(JSContext *cx, JS::CallArgs &args)
-{
-    return NGL_uniformxi(this, cx, args, 1);
-}
-
-bool JSWebGLRenderingContext::JS_uniform1iv(JSContext *cx, JS::CallArgs &args)
-{
-    return NGL_uniformxiv(this, cx, args, 1);
-}
-
-bool JSWebGLRenderingContext::JS_uniform2f(JSContext *cx, JS::CallArgs &args)
-{
-    return NGL_uniformxf(this, cx, args, 2);
-}
-
-bool JSWebGLRenderingContext::JS_uniform2fv(JSContext *cx, JS::CallArgs &args)
-{
-    return NGL_uniformxfv(this, cx, args, 2);
-}
-
-bool JSWebGLRenderingContext::JS_uniform2i(JSContext *cx, JS::CallArgs &args)
-{
-    return NGL_uniformxi(this, cx, args, 2);
-}
-
-bool JSWebGLRenderingContext::JS_uniform2iv(JSContext *cx, JS::CallArgs &args)
-{
-    return NGL_uniformxiv(this, cx, args, 2);
-}
-
-bool JSWebGLRenderingContext::JS_uniform3f(JSContext *cx, JS::CallArgs &args)
-{
-    return NGL_uniformxf(this, cx, args, 3);
-}
-
-bool JSWebGLRenderingContext::JS_uniform3fv(JSContext *cx, JS::CallArgs &args)
-{
-    return NGL_uniformxfv(this, cx, args, 3);
-}
-
-bool JSWebGLRenderingContext::JS_uniform3i(JSContext *cx, JS::CallArgs &args)
-{
-    return NGL_uniformxi(this, cx, args, 3);
-}
-
-bool JSWebGLRenderingContext::JS_uniform3iv(JSContext *cx, JS::CallArgs &args)
-{
-    return NGL_uniformxiv(this, cx, args, 3);
-}
-
-bool JSWebGLRenderingContext::JS_uniform4f(JSContext *cx, JS::CallArgs &args)
-{
-    return NGL_uniformxf(this, cx, args, 4);
-}
-
-bool JSWebGLRenderingContext::JS_uniform4fv(JSContext *cx, JS::CallArgs &args)
-{
-    return NGL_uniformxfv(this, cx, args, 4);
-}
-
-bool JSWebGLRenderingContext::JS_uniform4i(JSContext *cx, JS::CallArgs &args)
-{
-    return NGL_uniformxi(this, cx, args, 4);
-}
-
-bool JSWebGLRenderingContext::JS_uniform4iv(JSContext *cx, JS::CallArgs &args)
-{
-    return NGL_uniformxiv(this, cx, args, 4);
-}
-
-bool JSWebGLRenderingContext::JS_uniformMatrix2fv(JSContext *cx,
-                                                  JS::CallArgs &args)
-{
-    return NGL_uniformMatrixxfv(this, cx, args, 2);
-}
-
-bool JSWebGLRenderingContext::JS_uniformMatrix3fv(JSContext *cx,
-                                                  JS::CallArgs &args)
-{
-    return NGL_uniformMatrixxfv(this, cx, args, 3);
-}
-
-bool JSWebGLRenderingContext::JS_uniformMatrix4fv(JSContext *cx,
-                                                  JS::CallArgs &args)
-{
-    return NGL_uniformMatrixxfv(this, cx, args, 4);
-}
-
-bool JSWebGLRenderingContext::JS_vertexAttrib1f(JSContext *cx,
-                                                JS::CallArgs &args)
-{
-    return NGL_vertexAttribxf(this, cx, args, 1);
-}
-
-bool JSWebGLRenderingContext::JS_vertexAttrib1fv(JSContext *cx,
-                                                 JS::CallArgs &args)
-{
-    return NGL_vertexAttribxfv(this, cx, args, 1);
-}
-
-bool JSWebGLRenderingContext::JS_vertexAttrib2f(JSContext *cx,
-                                                JS::CallArgs &args)
-{
-    return NGL_vertexAttribxf(this, cx, args, 2);
-}
-
-bool JSWebGLRenderingContext::JS_vertexAttrib2fv(JSContext *cx,
-                                                 JS::CallArgs &args)
-{
-    return NGL_vertexAttribxfv(this, cx, args, 2);
-}
-
-bool JSWebGLRenderingContext::JS_vertexAttrib3f(JSContext *cx,
-                                                JS::CallArgs &args)
-{
-    return NGL_vertexAttribxf(this, cx, args, 3);
-}
-
-bool JSWebGLRenderingContext::JS_vertexAttrib3fv(JSContext *cx,
-                                                 JS::CallArgs &args)
-{
-    return NGL_vertexAttribxfv(this, cx, args, 3);
-}
-
-bool JSWebGLRenderingContext::JS_vertexAttrib4f(JSContext *cx,
-                                                JS::CallArgs &args)
-{
-    return NGL_vertexAttribxf(this, cx, args, 4);
-}
-
-bool JSWebGLRenderingContext::JS_vertexAttrib4fv(JSContext *cx,
-                                                 JS::CallArgs &args)
-{
-    return NGL_vertexAttribxfv(this, cx, args, 4);
-}
-
-bool JSWebGLRenderingContext::JS_vertexAttribPointer(JSContext *cx,
-                                                     JS::CallArgs &args)
-{
-    GLuint attr;
-    GLint size;
-    GLenum type;
-    GLsizei stride;
-    int64_t offset;
-    bool normalized;
-
-    if (!ConvertArgs(cx, args, 6, &attr, &size, &type, &normalized, &stride, &offset)) {
-        return false;
-    }
-
-    if (offset < 0) {
-        JS_ReportErrorUTF8(cx, "Invalid offset in vertexAttribPointer");
-        return false;
-    }
-
-    if (type == NGL_HALF_FLOAT_OES) {
-        type = GL_HALF_FLOAT;
-    }
-
-    GL_CALL(this, VertexAttribPointer(attr, size, type, (GLboolean)normalized,
-                                      stride, (void *)(intptr_t)offset));
-
-    return true;
-}
-
-void JSWebGLRenderingContext::JS_useProgram(JSContext *cx, JSWebGLProgram *program)
-{
-    if (program == nullptr) {
-        JS::RootedObject thisobj(cx, this->getJSObject());
-        JSWebGLProgram::Unbind(thisobj, WebGLResource::kProgram);
-        GL_CALL(this, UseProgram(0));
+    std::vector<uint8_t> copy;
+    const uint8_t *data = nullptr;
+    size_t length       = 0;
+
+    if (m_Version == 2) {
+        this->texImageData(target, level, internalformat, width, height, 1, border, format, type, pixels, 0, false, 0,
+                           0, 0, "texImage2D");
         return;
     }
 
-    program->bind();
+    if (!this->depthFormatIsValid(format, level, !pixels.isNull(), false, "texImage2D")
+        || !this->preparePixels(pixels, width, height, format, type, &copy, &data, &length, "texImage2D")) {
+        return;
+    }
 
-    GL_CALL(this, UseProgram(program->id()));
+    if (!this->sizedFormat(&internalformat, type)) {
+        return;
+    }
+
+    /* Checks that the data is long enough. Without data the texture is filled with zeros */
+    GL(TexImage2DRobustANGLE(target, level, internalformat, width, height, border, format, type, length, data));
 }
 
-void JSWebGLRenderingContext::JS_viewport(GLint x, GLint y, GLint w, GLint h)
+/*
+    WebGL 1 only has formats without size (RGBA with FLOAT), and OpenGL only
+    draws in a float texture that has one (RGBA32F), which ANGLE takes once
+    its extension for that is enabled (with OES_texture_float, when it can
+    be). Given for the other, as Chrome does : such a texture can then be
+    attached to a framebuffer, what WEBGL_color_buffer_float is about.
+    False : a sized format, which the application can't give itself.
+*/
+bool WebGLContext::sizedFormat(GLint *internalformat, GLenum type)
 {
-    float ratio = this->getPixelRatio();
+    /* WebGL 2 has the sized formats, and its float textures are drawn in with EXT_color_buffer_float */
+    if (m_Version == 2) {
+        return true;
+    }
 
-    GL_CALL(this, Viewport(x * ratio, y * ratio, w * ratio, h * ratio));
+    if (*internalformat == static_cast<GLint>(WGL::RGBA32F) || *internalformat == static_cast<GLint>(WGL::RGB32F)) {
+        this->generateError(WGL::INVALID_VALUE, "not an internal format of WebGL 1");
+        return false;
+    }
+
+    if (type == WGL::FLOAT) {
+        if (*internalformat == static_cast<GLint>(WGL::RGBA) && m_SizedFloatRGBA) {
+            *internalformat = WGL::RGBA32F;
+        } else if (*internalformat == static_cast<GLint>(WGL::RGB) && m_SizedFloatRGB) {
+            *internalformat = WGL::RGB32F;
+        }
+    }
+
+    return true;
 }
 
-uint32_t JSWebGLRenderingContext::JS_getError()
+void WebGLContext::texImage2D(JSContext *cx, GLenum target, GLint level, GLint internalformat, GLenum format,
+                              GLenum type, JS::HandleValue source)
 {
-    GLenum err;
+    Pixels pixels;
 
-    GL_CALL_RET(this, GetError(), err);
+    if (m_Version == 2) {
+        /* The whole picture */
+        this->texImageSource(cx, target, level, internalformat, -1, -1, 1, 0, format, type, source, false, 0, 0, 0,
+                             "texImage2D");
+        return;
+    }
 
-    return err;
+    if (!this->depthFormatIsValid(format, level, true, false, "texImage2D")
+        || !this->readSource(cx, source, &pixels, "texImage2D")
+        || !this->convertPixels(&pixels, format, type, "texImage2D")
+        || !this->sizedFormat(&internalformat, type)) {
+        return;
+    }
+
+    /* The rows of what was converted have no padding */
+    GL(PixelStorei(WGL::UNPACK_ALIGNMENT, 1));
+    GL(TexImage2DRobustANGLE(target, level, internalformat, pixels.width, pixels.height, 0, format, type,
+                             pixels.converted.size(), pixels.converted.data()));
+    GL(PixelStorei(WGL::UNPACK_ALIGNMENT, m_UnpackAlignment));
 }
 
-void JSWebGLRenderingContext::JS_swapBuffer()
+void WebGLContext::texSubImage2D(JSContext *cx, GLenum target, GLint level, GLint xoffset, GLint yoffset,
+                                 GLsizei width, GLsizei height, GLenum format, GLenum type, WebGL::Bytes &pixels)
 {
+    std::vector<uint8_t> copy;
+    const uint8_t *data = nullptr;
+    size_t length       = 0;
+
+    if (m_Version == 2) {
+        this->texImageData(target, level, 0, width, height, 1, 0, format, type, pixels, 0, true, xoffset, yoffset, 0,
+                           "texSubImage2D");
+        return;
+    }
+
+    if (pixels.isNull()) {
+        this->generateError(WGL::INVALID_VALUE, "texSubImage2D: no pixels");
+        return;
+    }
+
+    if (!this->depthFormatIsValid(format, level, true, true, "texSubImage2D")
+        || !this->preparePixels(pixels, width, height, format, type, &copy, &data, &length, "texSubImage2D")) {
+        return;
+    }
+
+    GL(TexSubImage2DRobustANGLE(target, level, xoffset, yoffset, width, height, format, type, length, data));
 }
 
-#ifndef NIDIUM_WEBGL_ANGLE
-/* Key of the prototype of WebGL2RenderingContext in the cache of the prototypes */
-static JSClass g_WebGL2ProtoKey = { "WebGL2RenderingContext" };
-
-static bool WebGLIllegalConstructor(JSContext *cx, unsigned argc, JS::Value *vp)
+void WebGLContext::texSubImage2D(JSContext *cx, GLenum target, GLint level, GLint xoffset, GLint yoffset,
+                                 GLenum format, GLenum type, JS::HandleValue source)
 {
-    JS_ReportErrorUTF8(cx, "Illegal constructor");
+    Pixels pixels;
+
+    if (m_Version == 2) {
+        this->texImageSource(cx, target, level, 0, -1, -1, 1, 0, format, type, source, true, xoffset, yoffset, 0,
+                             "texSubImage2D");
+        return;
+    }
+
+    if (!this->depthFormatIsValid(format, level, true, true, "texSubImage2D")
+        || !this->readSource(cx, source, &pixels, "texSubImage2D")
+        || !this->convertPixels(&pixels, format, type, "texSubImage2D")) {
+        return;
+    }
+
+    GL(PixelStorei(WGL::UNPACK_ALIGNMENT, 1));
+    GL(TexSubImage2DRobustANGLE(target, level, xoffset, yoffset, pixels.width, pixels.height, format, type,
+                                pixels.converted.size(), pixels.converted.data()));
+    GL(PixelStorei(WGL::UNPACK_ALIGNMENT, m_UnpackAlignment));
+}
+
+void WebGLContext::compressedTexImage2D(JSContext *cx, GLenum target, GLint level, GLenum internalformat,
+                                        GLsizei width, GLsizei height, GLint border, WebGL::Bytes &data)
+{
+    /* OpenGL checks that the data has the size of an image of this format */
+    GL(CompressedTexImage2D(target, level, internalformat, width, height, border, data.length(), data.data()));
+}
+
+void WebGLContext::compressedTexSubImage2D(JSContext *cx, GLenum target, GLint level, GLint xoffset, GLint yoffset,
+                                           GLsizei width, GLsizei height, GLenum format, WebGL::Bytes &data)
+{
+    GL(CompressedTexSubImage2D(target, level, xoffset, yoffset, width, height, format, data.length(), data.data()));
+}
+
+void WebGLContext::readPixels(JSContext *cx, GLint x, GLint y, GLsizei width, GLsizei height, GLenum format,
+                              GLenum type, WebGL::Bytes &pixels)
+{
+    this->readPixels(cx, x, y, width, height, format, type, pixels, 0);
+}
+
+void WebGLContext::readPixels(JSContext *cx, GLint x, GLint y, GLsizei width, GLsizei height, GLenum format,
+                              GLenum type, WebGL::Bytes &pixels, uint64_t dstOffset)
+{
+    GLsizei length = 0, columns = 0, rows = 0;
+    uint8_t *data = nullptr;
+    size_t bytes  = 0;
+
+    if (!this->pixelBufferIs(WGL::PIXEL_PACK_BUFFER, false, "readPixels")) {
+        return;
+    }
+
+    if (pixels.isNull()) {
+        this->generateError(WGL::INVALID_VALUE, "readPixels: no array to read in");
+        return;
+    }
+
+    if (pixels.type() == JS::Scalar::MaxTypedArrayViewType || !ArrayMatchesType(pixels.type(), type)) {
+        this->generateError(WGL::INVALID_OPERATION, "readPixels: the array isn't the one of the type of the pixels");
+        return;
+    }
+
+    if (!this->viewRange(pixels, dstOffset, 0, &data, &bytes, "readPixels") || !this->packIsValid(width)) {
+        return;
+    }
+
+    /* Checks that the array is long enough ; what is out of the framebuffer is left as it is */
+    GL(ReadPixelsRobustANGLE(x, y, width, height, format, type, bytes, &length, &columns, &rows, data));
+}
+
+/* WebGL 2 : in the buffer that is bound to PIXEL_PACK_BUFFER */
+void WebGLContext::readPixels(JSContext *cx, GLint x, GLint y, GLsizei width, GLsizei height, GLenum format,
+                              GLenum type, int64_t offset)
+{
+    if (!this->pixelBufferIs(WGL::PIXEL_PACK_BUFFER, true, "readPixels") || !this->packIsValid(width)) {
+        return;
+    }
+
+    GL(ReadPixels(x, y, width, height, format, type, reinterpret_cast<void *>(static_cast<intptr_t>(offset))));
+}
+// }}}
+
+// {{{ Pixels, WebGL 2
+/*
+    A method takes its pixels from an array, or from the buffer that is bound
+    (PIXEL_UNPACK_BUFFER, PIXEL_PACK_BUFFER to read) : OpenGL has one function
+    for both, and what it's given is a pointer or an offset. WebGL has a method
+    for each, and using one for the other is an error.
+*/
+bool WebGLContext::pixelBufferIs(GLenum target, bool bound, const char *function)
+{
+    if (m_Version != 2 || (m_Buffers.find(target) != m_Buffers.end()) == bound) {
+        return true;
+    }
+
+    this->generateError(WGL::INVALID_OPERATION,
+                        bound ? "no buffer is bound for the pixels" : "a buffer is bound for the pixels");
+
     return false;
 }
-#endif
 
-void JSWebGLRenderingContext::RegisterObject(JSContext *cx)
+bool WebGLContext::viewRange(WebGL::Bytes &view, uint64_t offset, uint64_t length, uint8_t **data, size_t *bytes,
+                             const char *function)
 {
-    JS::RootedObject ctor(cx);
-    JS::RootedObject obj(
-        cx, JSWebGLRenderingContext::ExposeClass<0>(
-                cx, "WebGLRenderingContext",
-                NIDIUM_JSCLASS_HAS_SLOTS(WebGLResource::kSlots)));
+    size_t size      = view.elementSize();
+    uint64_t total   = view.length() / size;
+    uint64_t wanted  = length;
 
-    if (!obj || !(ctor = JS_GetConstructor(cx, obj))) {
-        // FIXME : Handle failure ? Throw exception ?
-        return;
+    if (offset > total || length > total - offset) {
+        this->generateError(WGL::INVALID_VALUE, "the range isn't in the array");
+        return false;
     }
 
-    JSUtils::DefineConstDoubles(cx, obj, JSWebGLRenderingContext::ListConstDoubles());
-    JSUtils::DefineConstDoubles(cx, ctor,
-                          JSWebGLRenderingContext::ListConstDoubles());
-
-#ifndef NIDIUM_WEBGL_ANGLE
-    /*
-        WebGL2RenderingContext : the same native class (and JSClass), with
-        the methods and the constants of both versions on its prototype.
-    */
-    static std::vector<JSFunctionSpec> methods2;
-    static std::once_flag initialized;
-
-    std::call_once(initialized, []() {
-        for (JSFunctionSpec *fs = ListMethods(); fs->name; fs++) {
-            methods2.push_back(*fs);
-        }
-        for (JSFunctionSpec *fs = ListMethods2(); fs->name; fs++) {
-            methods2.push_back(*fs);
-        }
-        methods2.push_back(JS_FS_END);
-    });
-
-    JS::RootedObject global(cx, JS::CurrentGlobalOrNull(cx));
-    JS::RootedObject proto2(cx, JS_InitClass(cx, global, nullptr, nullptr,
-        "WebGL2RenderingContext", WebGLIllegalConstructor, 0, ListProperties(),
-        methods2.data(), nullptr, nullptr));
-
-    if (!proto2 || !(ctor = JS_GetConstructor(cx, proto2))) {
-        return;
+    if (wanted == 0) {
+        wanted = total - offset;
     }
 
-    JSUtils::DefineConstDoubles(cx, proto2, ListConstDoubles());
-    JSUtils::DefineConstDoubles(cx, proto2, ListConstDoubles2());
-    JSUtils::DefineConstDoubles(cx, ctor, ListConstDoubles());
-    JSUtils::DefineConstDoubles(cx, ctor, ListConstDoubles2());
+    *data  = view.data() + offset * size;
+    *bytes = wanted * size;
 
-    NidiumLocalContext::Get()->addProtoCache(&g_WebGL2ProtoKey, proto2);
-#endif
+    return true;
 }
 
-JSObject *JSWebGLRenderingContext::CreateContext(JSContext *cx,
-                                                 CanvasHandler *handler,
-                                                 int width,
-                                                 int height,
-                                                 Interface::UIInterface *ui,
-                                                 int version,
-                                                 JS::HandleObject attributes)
+bool WebGLContext::packIsValid(GLsizei width)
 {
-    bool antialias = true;
+    if (m_Version == 2 && static_cast<int64_t>(m_PackSkipPixels) + width > (m_PackRowLength > 0 ? m_PackRowLength : width)) {
+        this->generateError(WGL::INVALID_OPERATION, "readPixels: more is skipped and read than a row has");
+        return false;
+    }
 
-    if (attributes) {
-        JS::RootedValue val(cx);
+    return true;
+}
 
-        if (!JS_GetProperty(cx, attributes, "antialias", &val)) {
+/* What was converted here is rows of pixels and nothing else */
+void WebGLContext::resetUnpack()
+{
+    GL(PixelStorei(WGL::UNPACK_ALIGNMENT, 1));
+
+    if (m_Version == 2) {
+        GL(PixelStorei(WGL::UNPACK_ROW_LENGTH, 0));
+        GL(PixelStorei(WGL::UNPACK_SKIP_ROWS, 0));
+        GL(PixelStorei(WGL::UNPACK_SKIP_PIXELS, 0));
+        GL(PixelStorei(WGL::UNPACK_IMAGE_HEIGHT, 0));
+        GL(PixelStorei(WGL::UNPACK_SKIP_IMAGES, 0));
+    }
+}
+
+void WebGLContext::restoreUnpack()
+{
+    GL(PixelStorei(WGL::UNPACK_ALIGNMENT, m_UnpackAlignment));
+
+    if (m_Version == 2) {
+        GL(PixelStorei(WGL::UNPACK_ROW_LENGTH, m_UnpackRowLength));
+        GL(PixelStorei(WGL::UNPACK_SKIP_ROWS, m_UnpackSkipRows));
+        GL(PixelStorei(WGL::UNPACK_SKIP_PIXELS, m_UnpackSkipPixels));
+        GL(PixelStorei(WGL::UNPACK_IMAGE_HEIGHT, m_UnpackImageHeight));
+        GL(PixelStorei(WGL::UNPACK_SKIP_IMAGES, m_UnpackSkipImages));
+    }
+}
+
+/*
+    The pixels of a picture for a method of WebGL 2. With a size, a part of
+    it is taken : |width| by |height| from where UNPACK_SKIP_PIXELS and
+    UNPACK_SKIP_ROWS say, and for a 3D texture |depth| of them, one under the
+    other (every UNPACK_IMAGE_HEIGHT rows, or their height), after
+    UNPACK_SKIP_IMAGES of them. Without (a negative width) it's the picture.
+*/
+bool WebGLContext::sourcePixels(JSContext *cx, JS::HandleValue source, GLsizei width, GLsizei height, GLsizei depth,
+                                GLenum format, GLenum type, Pixels *pixels, const char *function)
+{
+    if (!this->readSource(cx, source, pixels, function)) {
+        return false;
+    }
+
+    int64_t left = 0, top = 0, step = 0, first = 0;
+
+    if (width < 0) {
+        width  = pixels->width;
+        height = pixels->height;
+        depth  = 1;
+    } else {
+        left  = m_UnpackSkipPixels;
+        top   = m_UnpackSkipRows;
+        step  = m_UnpackImageHeight > 0 ? m_UnpackImageHeight : height;
+        first = m_UnpackSkipImages;
+    }
+
+    if (height < 0 || depth < 0) {
+        this->generateError(WGL::INVALID_VALUE, "a negative size");
+        return false;
+    }
+
+    if (left + width > pixels->width
+        || (depth > 0 && top + (first + depth - 1) * step + height > pixels->height)) {
+        this->generateError(WGL::INVALID_OPERATION, "the part to take isn't in the picture");
+        return false;
+    }
+
+    int bytes       = BytesPerPixel(format, type);
+    bool packed     = bytes != 0;
+    size_t rowBytes = static_cast<size_t>(width) * (packed ? bytes : 4);
+
+    /* What isn't something a picture is given as is given as it is : OpenGL says which error it is */
+    pixels->converted.resize(rowBytes * height * depth);
+
+    for (GLsizei image = 0; image < depth; image++) {
+        for (GLsizei row = 0; row < height; row++) {
+            int64_t from = top + (first + image) * step + row;
+
+            /* The picture is turned over, then the part is taken */
+            if (m_UnpackFlipY) {
+                from = pixels->height - 1 - from;
+            }
+
+            const uint8_t *in = &pixels->rgba[(static_cast<size_t>(from) * pixels->width + left) * 4];
+            uint8_t *out      = &pixels->converted[(static_cast<size_t>(image) * height + row) * rowBytes];
+
+            if (!packed) {
+                memcpy(out, in, rowBytes);
+            } else if (!PackRow(in, out, width, format, type)) {
+                packed   = false;
+                rowBytes = static_cast<size_t>(width) * 4;
+                pixels->converted.assign(rowBytes * height * depth, 0);
+                image = -1;
+                break;
+            }
+        }
+    }
+
+    pixels->width  = width;
+    pixels->height = height;
+
+    return true;
+}
+
+void WebGLContext::texImageSource(JSContext *cx, GLenum target, GLint level, GLint internalformat, GLsizei width,
+                                  GLsizei height, GLsizei depth, GLint border, GLenum format, GLenum type,
+                                  JS::HandleValue source, bool sub, GLint xoffset, GLint yoffset, GLint zoffset,
+                                  const char *function)
+{
+    Pixels pixels;
+    bool volume  = strstr(function, "3D") != nullptr;
+    bool integer = format == WGL::RED_INTEGER || format == WGL::RG_INTEGER || format == WGL::RGB_INTEGER
+                   || format == WGL::RGBA_INTEGER;
+
+    if (!this->pixelBufferIs(WGL::PIXEL_UNPACK_BUFFER, false, function)) {
+        return;
+    }
+
+    if (integer && type != WGL::UNSIGNED_BYTE) {
+        /* The bytes of a picture are the only integers it has */
+        this->generateError(WGL::INVALID_ENUM, "a picture gives integers as UNSIGNED_BYTE only");
+        return;
+    }
+
+    if (!this->sourcePixels(cx, source, width, height, volume ? depth : 1, format, type, &pixels, function)) {
+        return;
+    }
+
+    const uint8_t *data = pixels.converted.data();
+    size_t length       = pixels.converted.size();
+
+    this->resetUnpack();
+
+    if (volume && sub) {
+        GL(TexSubImage3DRobustANGLE(target, level, xoffset, yoffset, zoffset, pixels.width, pixels.height, depth,
+                                    format, type, length, data));
+    } else if (volume) {
+        GL(TexImage3DRobustANGLE(target, level, internalformat, pixels.width, pixels.height, depth, border, format,
+                                 type, length, data));
+    } else if (sub) {
+        GL(TexSubImage2DRobustANGLE(target, level, xoffset, yoffset, pixels.width, pixels.height, format, type,
+                                    length, data));
+    } else {
+        GL(TexImage2DRobustANGLE(target, level, internalformat, pixels.width, pixels.height, border, format, type,
+                                 length, data));
+    }
+
+    this->restoreUnpack();
+}
+
+/* The pixels of an array, for a method of WebGL 2 : from |srcOffset|, counted in its elements */
+void WebGLContext::texImageData(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height,
+                                GLsizei depth, GLint border, GLenum format, GLenum type, WebGL::Bytes &data,
+                                uint64_t srcOffset, bool sub, GLint xoffset, GLint yoffset, GLint zoffset,
+                                const char *function)
+{
+    std::vector<uint8_t> copy;
+    const uint8_t *pixels = nullptr;
+    size_t length         = 0;
+    bool tight            = false;
+    bool volume           = strstr(function, "3D") != nullptr;
+
+    if (!this->pixelBufferIs(WGL::PIXEL_UNPACK_BUFFER, false, function)) {
+        return;
+    }
+
+    if (sub && data.isNull()) {
+        this->generateError(WGL::INVALID_VALUE, "no pixels");
+        return;
+    }
+
+    if (!data.isNull() && !this->unpackIsValid(width, height, volume, function)) {
+        return;
+    }
+
+    if (volume && !data.isNull() && (m_UnpackFlipY || m_UnpackPremultiplyAlpha)) {
+        /* What WebGL does to the rows of a picture, it doesn't do to the ones of a volume */
+        this->generateError(WGL::INVALID_OPERATION, "UNPACK_FLIP_Y_WEBGL and UNPACK_PREMULTIPLY_ALPHA_WEBGL are for 2D");
+        return;
+    }
+
+    if (!this->preparePixels(data, width, height, format, type, &copy, &pixels, &length, function, srcOffset,
+                             &tight)) {
+        return;
+    }
+
+    if (tight) {
+        /* The rows that were copied are given without what the application asked to skip */
+        GL(PixelStorei(WGL::UNPACK_ROW_LENGTH, 0));
+        GL(PixelStorei(WGL::UNPACK_SKIP_ROWS, 0));
+        GL(PixelStorei(WGL::UNPACK_SKIP_PIXELS, 0));
+    }
+
+    /* The Robust functions check that the data is long enough. Without data a texture is filled with zeros */
+    if (volume && sub) {
+        GL(TexSubImage3DRobustANGLE(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type,
+                                    length, pixels));
+    } else if (volume) {
+        GL(TexImage3DRobustANGLE(target, level, internalformat, width, height, depth, border, format, type, length,
+                                 pixels));
+    } else if (sub) {
+        GL(TexSubImage2DRobustANGLE(target, level, xoffset, yoffset, width, height, format, type, length, pixels));
+    } else {
+        GL(TexImage2DRobustANGLE(target, level, internalformat, width, height, border, format, type, length, pixels));
+    }
+
+    if (tight) {
+        GL(PixelStorei(WGL::UNPACK_ROW_LENGTH, m_UnpackRowLength));
+        GL(PixelStorei(WGL::UNPACK_SKIP_ROWS, m_UnpackSkipRows));
+        GL(PixelStorei(WGL::UNPACK_SKIP_PIXELS, m_UnpackSkipPixels));
+    }
+}
+// }}}
+
+// {{{ Extensions
+/* An extension is supported when ANGLE has, or can enable, all that it needs */
+void WebGLContext::updateExtensions()
+{
+    size_t count = 0;
+    const WebGL::ExtensionInfo *extensions = Extensions(&count);
+    const GLubyte *enabled = nullptr, *requestable = nullptr;
+
+    GL_RET(GetString(kGL_EXTENSIONS), enabled);
+    GL_RET(GetString(kGL_REQUESTABLE_EXTENSIONS_ANGLE), requestable);
+
+    for (size_t i = 0; i < count; i++) {
+        bool supported = (extensions[i].versions & m_Version) != 0;
+
+        for (const char *const *name = m_Version == 2 ? extensions[i].gl2 : extensions[i].gl;
+             supported && *name != nullptr; name++) {
+            supported = HasWord(reinterpret_cast<const char *>(enabled), *name)
+                        || HasWord(reinterpret_cast<const char *>(requestable), *name);
+        }
+
+        m_Extensions[i].supported = supported;
+    }
+}
+
+bool WebGLContext::extensionEnabled(const char *name) const
+{
+    size_t count = 0;
+    const WebGL::ExtensionInfo *extensions = Extensions(&count);
+
+    for (size_t i = 0; i < count; i++) {
+        if (strcmp(extensions[i].name, name) == 0) {
+            return this->extensionEnabled(i);
+        }
+    }
+
+    return false;
+}
+
+bool WebGLContext::enableExtension(int index)
+{
+    size_t count = 0;
+    const WebGL::ExtensionInfo *extensions = Extensions(&count);
+
+    if (!m_Extensions[index].supported) {
+        return false;
+    }
+
+    if (!m_Extensions[index].enabled) {
+        const GLubyte *enabled = nullptr;
+
+        GL_RET(GetString(kGL_EXTENSIONS), enabled);
+
+        const GLubyte *requestable = nullptr;
+
+        GL_RET(GetString(kGL_REQUESTABLE_EXTENSIONS_ANGLE), requestable);
+
+        for (const char *const *name = m_Version == 2 ? extensions[index].gl2 : extensions[index].gl;
+             *name != nullptr; name++) {
+            /* What is enabled already can't be asked for : an error */
+            if (!HasWord(reinterpret_cast<const char *>(enabled), *name)) {
+                GL(RequestExtensionANGLE(*name));
+            }
+        }
+
+        for (const char *const *name = extensions[index].also; *name != nullptr; name++) {
+            if (!HasWord(reinterpret_cast<const char *>(enabled), *name)
+                && HasWord(reinterpret_cast<const char *>(requestable), *name)) {
+                GL(RequestExtensionANGLE(*name));
+            }
+        }
+
+        m_Extensions[index].enabled = true;
+
+        GL_RET(GetString(kGL_EXTENSIONS), enabled);
+        m_SizedFloatRGBA = HasWord(reinterpret_cast<const char *>(enabled), "GL_CHROMIUM_color_buffer_float_rgba");
+        m_SizedFloatRGB  = HasWord(reinterpret_cast<const char *>(enabled), "GL_CHROMIUM_color_buffer_float_rgb");
+    }
+
+    return true;
+}
+
+JSObject *WebGLContext::getSupportedExtensions(JSContext *cx)
+{
+    size_t count = 0;
+    const WebGL::ExtensionInfo *extensions = Extensions(&count);
+    JS::RootedValueVector names(cx);
+
+    for (size_t i = 0; i < count; i++) {
+        if (!m_Extensions[i].supported) {
+            continue;
+        }
+
+        JSString *name = JS_NewStringCopyZ(cx, extensions[i].name);
+
+        if (!name || !names.append(JS::StringValue(name))) {
             return nullptr;
         }
-        if (!val.isUndefined()) {
-            antialias = JS::ToBoolean(val);
-        }
     }
 
-    JSWebGLRenderingContext *ctx = new JSWebGLRenderingContext(
-        handler, cx, width, height, ui, version, antialias ? 4 : 0);
+    return JS::NewArrayObject(cx, names);
+}
 
-    ctx->m_Antialias = antialias;
+JSObject *WebGLContext::getExtension(JSContext *cx, JS::HandleString name)
+{
+    size_t count = 0;
+    const WebGL::ExtensionInfo *extensions = Extensions(&count);
+    JS::UniqueChars chars = JS_EncodeStringToUTF8(cx, name);
 
-    handler->setContext(static_cast<Canvas3DContext *>(ctx));
-
-#ifdef NIDIUM_WEBGL_ANGLE
-    /* WebGL 2 needs a GLES 3 context of ANGLE (TODO) : JSCanvas doesn't ask for it */
-    return JSWebGLRenderingContext::CreateObject(cx, ctx);
-#else
-    if (version == 1) {
-        return JSWebGLRenderingContext::CreateObject(cx, ctx);
-    }
-
-    JS::RootedObject proto(cx,
-        NidiumLocalContext::Get()->getPrototypeFromJSClass(&g_WebGL2ProtoKey));
-    JS::RootedObject ret(cx, JS_NewObjectWithGivenProto(cx, GetJSClass(), proto));
-
-    if (!ret) {
+    if (!chars) {
         return nullptr;
     }
 
-    ClassMapper<JSWebGLRenderingContext>::AssociateObject(cx, ctx, ret);
+    for (size_t i = 0; i < count; i++) {
+        /* Their names are compared without case */
+        if (strcasecmp(extensions[i].name, chars.get()) != 0 || !this->enableExtension(i)) {
+            continue;
+        }
 
-    return ret;
-#endif
+        /* The same object each time */
+        if (m_Extensions[i].object) {
+            return m_Extensions[i].object;
+        }
+
+        JS::RootedObject self(cx, this->getJSInstance());
+        JS::RootedObject object(cx, JSWebGLExtension::CreateObject(cx, new JSWebGLExtension(this, self, i)));
+        JS::RootedString tag(cx, JS_NewStringCopyZ(cx, extensions[i].name));
+        JS::RootedId tagId(cx, JS::PropertyKey::Symbol(JS::GetWellKnownSymbol(cx, JS::SymbolCode::toStringTag)));
+
+        if (!object || !tag || !DefineConstants(cx, object, extensions[i].constants)
+            || !JS_DefineFunctions(cx, object, extensions[i].methods)
+            || !JS_DefinePropertyById(cx, object, tagId, tag, JSPROP_READONLY)) {
+            return nullptr;
+        }
+
+        m_Extensions[i].object = object;
+
+        return object;
+    }
+
+    return nullptr;
+}
+
+JSObject *WebGLContext::getSupportedProfiles(JSContext *cx)
+{
+    JS::RootedValueVector profiles(cx);
+    const GLubyte *enabled = nullptr;
+
+    GL_RET(GetString(kGL_EXTENSIONS), enabled);
+
+    for (const char *profile : {"ldr", "hdr"}) {
+        std::string needed = std::string("GL_KHR_texture_compression_astc_") + profile;
+
+        if (!HasWord(reinterpret_cast<const char *>(enabled), needed.c_str())) {
+            continue;
+        }
+
+        JSString *name = JS_NewStringCopyZ(cx, profile);
+
+        if (!name || !profiles.append(JS::StringValue(name))) {
+            return nullptr;
+        }
+    }
+
+    return JS::NewArrayObject(cx, profiles);
+}
+
+void WebGLContext::drawBuffersWEBGL(JSContext *cx, const std::vector<uint32_t> &buffers)
+{
+    GL(DrawBuffersEXT(buffers.size(), buffers.data()));
+}
+
+/*
+    WEBGL_multi_draw : several draws in one call, each list read from an
+    offset. What the lists must have is checked here, ANGLE checks each draw.
+*/
+template <typename T>
+const T *WebGLContext::drawList(const WebGL::List<T> &list, uint64_t offset, GLsizei drawcount, const char *function)
+{
+    if (drawcount < 0) {
+        this->generateError(WGL::INVALID_VALUE, "a negative number of draws");
+        return nullptr;
+    }
+
+    if (offset > list.length() || static_cast<uint64_t>(drawcount) > list.length() - offset) {
+        this->generateError(WGL::INVALID_OPERATION, "a list that is shorter than its offset and the number of draws");
+        return nullptr;
+    }
+
+    /* Never null : an empty list is a valid one */
+    static const T none = 0;
+
+    return list.length() == 0 ? &none : list.data() + offset;
+}
+
+void WebGLContext::multiDrawArraysWEBGL(JSContext *cx, GLenum mode, const WebGL::List<int32_t> &firstsList,
+                                        uint64_t firstsOffset, const WebGL::List<int32_t> &countsList,
+                                        uint64_t countsOffset, GLsizei drawcount)
+{
+    const int32_t *firsts = this->drawList(firstsList, firstsOffset, drawcount, "multiDrawArraysWEBGL");
+    const int32_t *counts = firsts ? this->drawList(countsList, countsOffset, drawcount, "multiDrawArraysWEBGL")
+                                   : nullptr;
+
+    if (counts) {
+        GL(MultiDrawArraysANGLE(mode, firsts, counts, drawcount));
+    }
+}
+
+void WebGLContext::multiDrawArraysInstancedWEBGL(JSContext *cx, GLenum mode, const WebGL::List<int32_t> &firstsList,
+                                                 uint64_t firstsOffset, const WebGL::List<int32_t> &countsList,
+                                                 uint64_t countsOffset,
+                                                 const WebGL::List<int32_t> &instanceCountsList,
+                                                 uint64_t instanceCountsOffset, GLsizei drawcount)
+{
+    const char *function    = "multiDrawArraysInstancedWEBGL";
+    const int32_t *firsts   = this->drawList(firstsList, firstsOffset, drawcount, function);
+    const int32_t *counts   = firsts ? this->drawList(countsList, countsOffset, drawcount, function) : nullptr;
+    const int32_t *instances
+        = counts ? this->drawList(instanceCountsList, instanceCountsOffset, drawcount, function) : nullptr;
+
+    if (instances) {
+        GL(MultiDrawArraysInstancedANGLE(mode, firsts, counts, instances, drawcount));
+    }
+}
+
+/* The offsets in the element buffer, as the pointers OpenGL takes */
+static std::vector<const void *> ElementOffsets(const int32_t *offsets, GLsizei drawcount)
+{
+    std::vector<const void *> indices(drawcount);
+
+    for (GLsizei i = 0; i < drawcount; i++) {
+        indices[i] = reinterpret_cast<const void *>(static_cast<intptr_t>(offsets[i]));
+    }
+
+    return indices;
+}
+
+void WebGLContext::multiDrawElementsWEBGL(JSContext *cx, GLenum mode, const WebGL::List<int32_t> &countsList,
+                                          uint64_t countsOffset, GLenum type,
+                                          const WebGL::List<int32_t> &offsetsList, uint64_t offsetsOffset,
+                                          GLsizei drawcount)
+{
+    const int32_t *counts  = this->drawList(countsList, countsOffset, drawcount, "multiDrawElementsWEBGL");
+    const int32_t *offsets = counts ? this->drawList(offsetsList, offsetsOffset, drawcount, "multiDrawElementsWEBGL")
+                                    : nullptr;
+
+    if (offsets) {
+        std::vector<const void *> indices = ElementOffsets(offsets, drawcount);
+
+        GL(MultiDrawElementsANGLE(mode, counts, type, indices.data(), drawcount));
+    }
+}
+
+void WebGLContext::multiDrawElementsInstancedWEBGL(JSContext *cx, GLenum mode,
+                                                   const WebGL::List<int32_t> &countsList, uint64_t countsOffset,
+                                                   GLenum type, const WebGL::List<int32_t> &offsetsList,
+                                                   uint64_t offsetsOffset,
+                                                   const WebGL::List<int32_t> &instanceCountsList,
+                                                   uint64_t instanceCountsOffset, GLsizei drawcount)
+{
+    const char *function   = "multiDrawElementsInstancedWEBGL";
+    const int32_t *counts  = this->drawList(countsList, countsOffset, drawcount, function);
+    const int32_t *offsets = counts ? this->drawList(offsetsList, offsetsOffset, drawcount, function) : nullptr;
+    const int32_t *instances
+        = offsets ? this->drawList(instanceCountsList, instanceCountsOffset, drawcount, function) : nullptr;
+
+    if (instances) {
+        std::vector<const void *> indices = ElementOffsets(offsets, drawcount);
+
+        GL(MultiDrawElementsInstancedANGLE(mode, counts, type, indices.data(), instances, drawcount));
+    }
+}
+
+/* WEBGL_multi_draw_instanced_base_vertex_base_instance (WebGL 2) */
+void WebGLContext::multiDrawArraysInstancedBaseInstanceWEBGL(JSContext *cx, GLenum mode,
+                                                             const WebGL::List<int32_t> &firstsList,
+                                                             uint64_t firstsOffset,
+                                                             const WebGL::List<int32_t> &countsList,
+                                                             uint64_t countsOffset,
+                                                             const WebGL::List<int32_t> &instanceCountsList,
+                                                             uint64_t instanceCountsOffset,
+                                                             const WebGL::List<uint32_t> &baseInstancesList,
+                                                             uint64_t baseInstancesOffset, GLsizei drawcount)
+{
+    const char *function  = "multiDrawArraysInstancedBaseInstanceWEBGL";
+    const int32_t *firsts = this->drawList(firstsList, firstsOffset, drawcount, function);
+    const int32_t *counts = firsts ? this->drawList(countsList, countsOffset, drawcount, function) : nullptr;
+    const int32_t *instances
+        = counts ? this->drawList(instanceCountsList, instanceCountsOffset, drawcount, function) : nullptr;
+    const uint32_t *bases
+        = instances ? this->drawList(baseInstancesList, baseInstancesOffset, drawcount, function) : nullptr;
+
+    if (bases) {
+        GL(MultiDrawArraysInstancedBaseInstanceANGLE(mode, firsts, counts, instances, bases, drawcount));
+    }
+}
+
+void WebGLContext::multiDrawElementsInstancedBaseVertexBaseInstanceWEBGL(
+    JSContext *cx, GLenum mode, const WebGL::List<int32_t> &countsList, uint64_t countsOffset, GLenum type,
+    const WebGL::List<int32_t> &offsetsList, uint64_t offsetsOffset, const WebGL::List<int32_t> &instanceCountsList,
+    uint64_t instanceCountsOffset, const WebGL::List<int32_t> &baseVerticesList, uint64_t baseVerticesOffset,
+    const WebGL::List<uint32_t> &baseInstancesList, uint64_t baseInstancesOffset, GLsizei drawcount)
+{
+    const char *function   = "multiDrawElementsInstancedBaseVertexBaseInstanceWEBGL";
+    const int32_t *counts  = this->drawList(countsList, countsOffset, drawcount, function);
+    const int32_t *offsets = counts ? this->drawList(offsetsList, offsetsOffset, drawcount, function) : nullptr;
+    const int32_t *instances
+        = offsets ? this->drawList(instanceCountsList, instanceCountsOffset, drawcount, function) : nullptr;
+    const int32_t *vertices
+        = instances ? this->drawList(baseVerticesList, baseVerticesOffset, drawcount, function) : nullptr;
+    const uint32_t *bases
+        = vertices ? this->drawList(baseInstancesList, baseInstancesOffset, drawcount, function) : nullptr;
+
+    if (bases) {
+        std::vector<const void *> indices = ElementOffsets(offsets, drawcount);
+
+        GL(MultiDrawElementsInstancedBaseVertexBaseInstanceANGLE(mode, counts, type, indices.data(), instances,
+                                                                 vertices, bases, drawcount));
+    }
+}
+// }}}
+
+// {{{ Registration
+JSFunctionSpec *JSWebGLRenderingContext::ListMethods()
+{
+    return const_cast<JSFunctionSpec *>(WebGLContext::WebGLMethods());
+}
+
+JSFunctionSpec *JSWebGL2RenderingContext::ListMethods()
+{
+    return const_cast<JSFunctionSpec *>(WebGLContext::WebGL2Methods());
+}
+
+/* A context as an interface of JS : the constants are on the interface and on its objects */
+template <typename T>
+static void RegisterContext(JSContext *cx, const char *name, const WebGL::Constant *constants)
+{
+    JS::RootedObject constructor(cx);
+    JS::RootedObject prototype(cx, T::template ExposeClass<0>(cx, name));
+
+    if (!prototype || !(constructor = JS_GetConstructor(cx, prototype))) {
+        return;
+    }
+
+    DefineConstants(cx, prototype, constants);
+    DefineConstants(cx, constructor, constants);
+}
+
+void JSWebGLRenderingContext::RegisterObject(JSContext *cx)
+{
+    RegisterContext<JSWebGLRenderingContext>(cx, "WebGLRenderingContext", WebGLContext::WebGLConstants());
+}
+
+void JSWebGL2RenderingContext::RegisterObject(JSContext *cx)
+{
+    RegisterContext<JSWebGL2RenderingContext>(cx, "WebGL2RenderingContext", WebGLContext::WebGL2Constants());
 }
 
 void JSWebGLRenderingContext::RegisterAllObjects(JSContext *cx)
 {
     JSWebGLRenderingContext::RegisterObject(cx);
+    JSWebGL2RenderingContext::RegisterObject(cx);
     JSWebGLBuffer::RegisterObject(cx);
     JSWebGLFramebuffer::RegisterObject(cx);
     JSWebGLProgram::RegisterObject(cx);
@@ -3058,14 +4177,17 @@ void JSWebGLRenderingContext::RegisterAllObjects(JSContext *cx)
     JSWebGLUniformLocation::RegisterObject(cx);
     JSWebGLShaderPrecisionFormat::RegisterObject(cx);
     JSWebGLActiveInfo::RegisterObject(cx);
-    JSWebGLVertexArrayObject::RegisterObject(cx);
+    JSWebGLVertexArrayObjectOES::RegisterObject(cx);
     JSWebGLQuery::RegisterObject(cx);
     JSWebGLSampler::RegisterObject(cx);
     JSWebGLSync::RegisterObject(cx);
     JSWebGLTransformFeedback::RegisterObject(cx);
+    JSWebGLVertexArrayObject::RegisterObject(cx);
     JSWebGLExtension::RegisterObject(cx);
 }
 // }}}
 
-} // namespace Nidium
 } // namespace Binding
+} // namespace Nidium
+
+#endif

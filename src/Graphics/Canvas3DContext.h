@@ -22,6 +22,29 @@ namespace Graphics {
 
 class CanvasHandler;
 
+/*
+    The context attributes of WebGL : what getContext("webgl", { ... }) asks
+    for, with the defaults of the web. With ANGLE only : on the OpenGL of the
+    system a context has everything, whatever is asked.
+*/
+struct WebGLAttributes
+{
+    bool alpha = true;
+    bool depth = true;
+    bool stencil = false;
+    bool antialias = true;
+    bool premultipliedAlpha = true;
+    /*
+        A canvas of nidium keeps what was drawn in it, unless it's asked not
+        to. False is the default of the web, which the <canvas> of the DOM
+        gives : the buffer is cleared once it was shown (two surfaces, see
+        composeImage()).
+    */
+    bool preserveDrawingBuffer = true;
+    /* 1 or 2 : getContext("webgl"), getContext("webgl2"). Not something an application gives */
+    int version = 1;
+};
+
 class Canvas3DContext : public CanvasContext
 {
 public:
@@ -30,6 +53,8 @@ public:
         kUNPACK_FLIP_Y_WEBGL_Flag            = 1 << 0,
         kUNPACK_PREMULTIPLY_ALPHA_WEBGL_Flag = 1 << 1
     };
+
+    using Attributes = WebGLAttributes;
 
     /*
         width and height is in logical pixel. |samples| per pixel of the
@@ -40,7 +65,7 @@ public:
                     int width,
                     int height,
                     Interface::UIInterface *ui,
-                    int samples = 4);
+                    const Attributes &attributes);
     virtual ~Canvas3DContext();
 
     virtual void translate(double x, double y) override;
@@ -65,6 +90,11 @@ public:
 
         return m_ANGLE && m_ANGLE->makeCurrent();
     }
+    /* Something was drawn in the drawing buffer : it's what the next frame shows */
+    void drawingBufferChanged()
+    {
+        m_Drawn = true;
+    }
 #else
     /*
         The OpenGL context, for a call of the application (JSWebGL) : what
@@ -86,6 +116,12 @@ public:
 
     /* Returns the size in device pixel */
     virtual void getSize(int *width, int *height) const override;
+
+    /* What the context has : what was asked for with ANGLE, everything otherwise */
+    const Attributes &getAttributes() const
+    {
+        return m_Attributes;
+    }
 
     /*
         Read pixels from the underlying buffer
@@ -171,6 +207,27 @@ public:
     {
         return m_Flags & flag;
     }
+    /*
+        A context that was lost (WEBGL_lose_context), called by its canvas
+        from the loop : its webglcontextlost event was fired (and canceled
+        or not, which tells if it can be restored), then the time to restore
+        it came (false : it wasn't)
+    */
+    virtual void contextLostEventFired(bool prevented)
+    {
+    }
+
+    virtual bool restoreLostContext()
+    {
+        return false;
+    }
+
+protected:
+#ifdef NIDIUM_WEBGL_ANGLE
+    /* Another context of OpenGL, as a new one : nothing is left of the state nor of the objects */
+    bool recreateContext();
+#endif
+
 private:
     /*
         width and height are in device pixel
@@ -206,6 +263,7 @@ private:
 
     uint32_t m_Flags;
     int m_Samples;
+    Attributes m_Attributes;
 
     struct
     {
@@ -219,6 +277,19 @@ private:
     ANGLEContext *m_ANGLE = nullptr;
     /* A function of ANGLE was called since flush() */
     bool m_NeedsFlush = true;
+    /* A drawing buffer that isn't preserved : something was drawn in it since it was shown */
+    bool m_Drawn = false;
+
+    /* What a drawing buffer of WebGL starts with, the state of the application is left as it is */
+    void resetDrawingBuffer();
+
+protected:
+    /* OES_draw_buffers_indexed is enabled : colorMask() isn't the mask of one buffer anymore */
+    virtual bool hasIndexedColorMasks() const
+    {
+        return false;
+    }
+private:
 #else
     /* The application called OpenGL, or the framebuffer was replaced, since composeImage() */
     bool m_Changed = true;

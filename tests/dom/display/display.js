@@ -642,6 +642,44 @@ window.addEventListener("load", async () => {
         check("the bitmap of a <canvas> in the flow", `${where.width}x${where.height} ${inside.aleft - where.aleft},${inside.atop - where.atop} `
                                                      + `${inside.width}x${inside.height}`, "70x46 5,3 60x40");
         flowed.remove();
+
+        /* As a picture : toDataURL() gives a PNG, which an <img> loads from its URL */
+        const drawn = document.createElement("canvas"), reloaded = document.createElement("img");
+
+        drawn.width = 8;
+        drawn.height = 4;
+        check("a <canvas> nothing was drawn in, as a picture", `${drawn.toDataURL().slice(0, 22)} ${document.createElement("canvas").toDataURL().length > 30}`,
+              "data:image/png;base64, true");
+        drawn.getContext("2d").fillStyle = "rgb(0, 128, 255)";
+        drawn.getContext("2d").fillRect(0, 0, 4, 4);
+        await new Promise((resolve) => {
+            reloaded.onload = reloaded.onerror = resolve;
+            reloaded.src = drawn.toDataURL("image/png");
+        });
+
+        const pasted = document.createElement("canvas").getContext("2d");
+
+        pasted.drawImage(reloaded, 0, 0);
+        check("toDataURL() and an <img> of a data: URL", `${reloaded.naturalWidth}x${reloaded.naturalHeight} ${alpha(pasted, 1, 1)} ${alpha(pasted, 6, 1)}`,
+              "8x4 0,128,255,255 0,0,0,0");
+
+        /* In a text (inline, as a <canvas> and an <img> are by default) : the sizes of CSS are the ones of its box */
+        const line = document.createElement("p"), inText = document.createElement("canvas"), sized = document.createElement("canvas");
+
+        inText.width = 30;
+        inText.height = 20;
+        inText.style.cssText = "width: 60px; height: 10px";
+        sized.width = 30;
+        sized.height = 20;
+        line.append("a ", inText, " b ", sized);
+        card.appendChild(line);
+        await draw();
+        sized.style.width = "15px";
+        await draw();
+        where = boxOf(inText).canvas.getDimensions();
+        check("a <canvas> in a text has the size CSS gives it", `${where.width}x${where.height} ${inText.clientWidth}x${inText.clientHeight} `
+                                                                + `${sized.clientWidth}x${sized.clientHeight}`, "60x10 60x10 15x10");
+        line.remove();
         await draw();
 
         const ctx = bitmap.getContext("2d");
@@ -796,12 +834,39 @@ window.addEventListener("load", async () => {
         check("a WebGL <canvas>", `${gl.canvas === scene} ${gl.drawingBufferWidth}x${gl.drawingBufferHeight} `
                                   + `${Array.from(gl.getParameter(gl.VIEWPORT)).join(",")} ${pixel(305, 445)} ${pixel(335, 475)}`,
               "true 8x8 0,0,8,8 0,0,255 0,0,255");
+        // Another size is another drawing buffer : the state of the context stays, its viewport too
         scene.width = 16;
         gl.clearColor(0, 1, 0, 1);
         gl.clear(gl.COLOR_BUFFER_BIT);
         await draw();
         check("with another size", `${gl.drawingBufferWidth} ${Array.from(gl.getParameter(gl.VIEWPORT)).join(",")} ${pixel(335, 475)}`,
-              "16 0,0,16,8 0,255,0");
+              "16 0,0,8,8 0,255,0");
+
+        // A context that is lost : the element gets the events of WebGL (not with the OpenGL of the system)
+        const loser = gl.getExtension("WEBGL_lose_context");
+
+        if (loser) {
+            const seen = [];
+            const restored = new Promise((resolve) => {
+                scene.addEventListener("webglcontextlost", (event) => {
+                    seen.push(`${event.type} ${event instanceof WebGLContextEvent} ${event.cancelable} ${gl.isContextLost()}`);
+                    event.preventDefault();
+                    setTimeout(() => loser.restoreContext(), 0);
+                });
+                scene.addEventListener("webglcontextrestored", (event) => {
+                    seen.push(`${event.type} ${gl.isContextLost()}`);
+                    resolve();
+                });
+            });
+
+            loser.loseContext();
+            await restored;
+            gl.clearColor(1, 0, 0, 1);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            await draw();
+            check("a context that is lost and restored", `${seen.join(", ")} ${pixel(335, 475)}`,
+                  "webglcontextlost true true true, webglcontextrestored false 255,0,0");
+        }
 
         bitmap.remove();
         fitted.remove();
