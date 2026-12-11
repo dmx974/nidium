@@ -958,7 +958,8 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   application (`SystemInterface::launchApplication()`, Windows only so far); `document.run(path)` replaces the
   current application in the same window.
 - `<resizable>true</resizable>` in `<meta>` lets the user resize the window (the default is a fixed size). The root canvas
-  follows, the layout is computed again and a frame is drawn at each step of the resize. Elements get a `resize` event; a
+  follows, the layout is computed again and a frame is drawn at each step of the resize (with Metal, AppKit sends
+  it with the new size of the window: sent before, it was stretched for a moment and elements wobbled). Elements get a `resize` event; a
   canvas created by hand (WebGL) has to be resized by the app (`canvas.width = ...`, then `gl.viewport(0, 0, w, h)`).
 - `getDimensions()` gives NaN after `bringToFront()` (or before the first layout), until the next frame: read it first.
 - Some names are taken on elements: `text` (read-only), `id`, `shader()`, `show()`, `hide()`, `clear()`...
