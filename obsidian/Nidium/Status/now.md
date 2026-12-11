@@ -1,19 +1,27 @@
-# Now — status on 2026-12-10
+# Now — status on 2026-12-11
 
 See [[MasterRoadmap]] · [[Architecture]] · [[Audio2]]
 
 ## Where we are
 
+- **Branch `master` is merged and 0 commits behind `nidium/Nidium:master`** (all 57 upstream commits merged cleanly in `a6d9815e` + `397ed016`: WebGL 1+2 IDL generator, `preserveDrawingBuffer`, `Canvas.toDataURL()`, WebGL canvas in `drawImage()`, images from bytes, WebGPU/Dawn scaffolding, cubeb, AudioNode/RingBuffer, HDR Video, DOM/WPT — while preserving Windows native WASAPI `AudioOutputWasapi.cpp` and Windows OpenGL WebGL 1+2).
 - The macOS code builds as before (SpiderMonkey 153, Skia m159 on Metal, partial redraw). WebGL 2 exists only with OpenGL so far: the ANGLE build guards it out (`5ecfb8d`), and that build hasn't been run since.
-- **Windows: `nidium-server.exe` and `nidium.exe` work end-to-end, audio and video included** (branch `windows`):
-  - server tests: 117 / 121 (all but the 4 that need symlinks or `process.setOwner()`)
-  - frontend tests (~470 with the AV, DSP, UIKit, NML 2, RichText, Debugger and WebGL 2 suites): all pass except those 4, `Canvas.fillRect`/`Canvas.left`, and the 2 `SourceNode open in*` (as on macOS)
-  - `network-unittests` 67 / 67, `libnidiumcore-unittests` 108 / 108
+- **Windows: `nidium-server.exe` and `nidium.exe` work end-to-end, audio, video, WebGL 2, and native TypeScript included**:
+  - server tests: 117 / 121 (all but the 4 that need symlinks or `process.setOwner()`) + `JS/JS_typescript.js` passing
+  - frontend tests (~475 with AV, DSP, UIKit, NML 2, RichText, Debugger, WebGL 2, and TypeScript/`.nts` suites): all pass except those 4, `Canvas.fillRect`/`Canvas.left`, and the 2 `SourceNode open in*` (as on macOS)
+  - `network-unittests` 67 / 67, `libnidiumcore-unittests` 108 / 108, Rust `nidium-ts` 15 / 15
+- **Native TypeScript (`oxc`), `.nts` SFCs, `tsgo` Checker, Router, CLI & Pre-Commit Hooks** (2026-12-11):
+  - Native Rust `oxc` v0.162 staticlib (`third-party/nidium-ts/`, ~208 µs per 600-line file, ~84 MB/s) linked directly into `nidium.exe` and `nidium-server.exe` (`src/Binding/TypeScript.{h,cpp}`, global `Nidium.stripTypes()`).
+  - Zero-build execution of `.ts`, `.mts`, `.tsx`, `<script lang="ts">`, `<script setup lang="ts">`, Vue-3 style `.nts` SFCs (`<template>` + `<script setup lang="ts">` + `<style>`), and Node-22-style synchronous `require(esm)` (`JSModuleLoader::requireSync()`).
+  - Real-time IDE typings (`types/nidium.d.ts`, `tsconfig.base.json`) + ultra-fast Go `tsgo` checker (`tools/nidium-ts/check.js`, ~33–37 ms across multi-file `.ts`/`.nts`/`.nml` projects with exact line/column remapping).
+  - Reactive Router (`src/Embed/lib/Router.js`), Nidium CLI (`tools/nidium-cli/nidium.js`, `bin/nidium-cli.cmd`: `init`, `install`, `remove`, `run dev --port`, `check`, `test`, `build` for `win64/macos/linux/ios/android`).
+  - MCP tools `nidium_typecheck`, `nidium_test`, `nidium_build` added to `tools/nidium-mcp/server.js`.
+  - Pre-commit hook (`.githooks/pre-commit`, active via `core.hooksPath = .githooks`, ~1.6 s, bypassable via `NIDIUM_NO_HOOKS=1` / `--no-verify`).
 - **Graphics, UI & platform** (December 2026):
-  - WebGL 2 & extensions, partial redraw + frame skip on OpenGL (max 2 frames in flight), conditional incremental GC
+  - WebGL 1+2 IDL bindings & extensions, `preserveDrawingBuffer`, `Canvas.toDataURL()`, WebGL canvas in `drawImage()`, images from raw bytes, partial redraw + frame skip on OpenGL (max 2 frames in flight), conditional incremental GC
   - `Path2D` (tessellate/extrude), SVG images, `TextLayout` + HarfBuzz 15.2 shaping + `<ui-rich-text>`, `ctx.font` bold/italic face selection
   - Native box painting (NSS/NML Phase 1 for boxes, 4–5× faster), element transforms (`scale`/`rotate`/`translate`) with `UI.windowRect()`
-  - NML 2 (templates, `.nc` SFCs, stores, imports of `.nc`/`.nss`/`.json`, `--dev` hot reload), UI kit (`ui-chart3d`, `ui-globe`, etc.), `<titlebar>nidium|custom</titlebar>` + acrylic/blur backdrop
+  - NML 2 (templates, `.nc`/`.nts` SFCs, stores, Router, Tailwind v4 native resolver, `<import file="..." />` partial inclusion, `--dev` hot reload, `topLevelNames()` single-pass string/comment fix), UI kit (`<ui-input>` Delete/Home/End/Shift+Arrow/Ctrl+A fixes, `UI.Scroller.invert`, `ui-chart3d`, `ui-globe`, etc.), `<titlebar>nidium|custom</titlebar>` + acrylic/blur backdrop
   - Video hardware decoding on Windows via D3D11VA zero-copy (`WGL_NV_DX_interop2`)
   - DevTools over CDP (`--inspect`, breakpoints, stepping, scopes, sampling profiler), `tools/inspector` (X-ray, memory, GPU, profiler), automation (`--control`, `tools/nidium-mcp`, virtual mouse/keyboard), `NIDIUM_BACKGROUND=1`
   - Scoped file access for `window.openFileDialog()` (`Path::AllowFile()`) and `window.simulateFileDialog()`; shared `performance.now()` across main thread, audio thread and `Thread`s
@@ -22,7 +30,7 @@ See [[MasterRoadmap]] · [[Architecture]] · [[Audio2]]
   - 17 native C++ DSP nodes (`src/AV/dsp`): `eq`, `filter`/`svf`/`biquad`, `ladder`, `compressor`, `limiter` (true peak), `chorus`, `flanger`, `ensemble`, `phaser`, `fdn-reverb`, `convolver` (click-free swaps + 2-level head/tail non-uniform partitioning), `analyser` (true peak/loudness/spectrum), `stereo-delay`, `tape-delay`, `saturator` (8× oversampled), `bitcrusher`
   - Native `"input"` capture node (`AudioInput` WASAPI/loopback/virtual + 48-tap sinc resampler & hardware output clock drift loop, 7/7 tests passing)
   - MIDI input (`winmm` + `"virtual"`), feedback loops in the audio graph, `require("Sound")` procedural engine, `require("DSP")` audio-thread helpers
-- **Demos** (`demos/README.md`): NML 2 launcher (`demos/index.nml`), ~24 starters, photoreal PBR suite (6 scenes: showroom, scan, night-city, forest, atelier, cathedral), Neon Bay, Paper City, Imprint, Reel, Physics Lab (1945 crates, 1M GPU particles, Gravity UI 3D), Control Rooms / Situation Wall / Helios / Meridian / Kessler Watch / Orbital Foundry, Vector, Typeset, and the Audio suite (`plugin-kit`, `polysynth`, `analog-rack`, `studio`, `daw`, `spectral`, `tracker`, `piano`).
+- **Demos** (`demos/README.md`): NML 2 launcher (`demos/index.nml`), `demos/boilerplate/` (TypeScript + `.nts` + Router + CLI reference app), `demos/ts-showcase/` (full-featured 6-route studio showcase: `oxc` live bench/playground, WebGL 2 shader + `toDataURL()` 2D blit, SoundCore FM synth + 16-band FFT, UIKit/Tailwind v4/`<import>`, dynamic `/feature/:slug`), ~24 starters, photoreal PBR suite (6 scenes: showroom, scan, night-city, forest, atelier, cathedral), Neon Bay, Paper City, Imprint, Reel, Physics Lab (1945 crates, 1M GPU particles, Gravity UI 3D), Control Rooms / Situation Wall / Helios / Meridian / Kessler Watch / Orbital Foundry, Vector, Typeset, and the Audio suite (`plugin-kit`, `polysynth`, `analog-rack`, `studio`, `daw`, `spectral`, `tracker`, `piano`).
 - Building while agents run nidium: `tools\windows\link.ps1` (compiles, then renames the executables in use and links).
 
 ## Development machine
@@ -53,7 +61,7 @@ See [[MasterRoadmap]] · [[Architecture]] · [[Audio2]]
 - **Audio**: finish [[Audio2]] Phase 1 (plain kernel classes + `ParamSet`, native file decode & peak mipmaps for the DAW), then start Phase 2 (lock-free real-time core in the device callback behind `NIDIUM_AUDIO_ENGINE=2`).
 - **NSS/NML & Reactive platform**: [[NSS-NML-Engine]] Phases 2–6 (incremental frames, compiled shared styles, native text in Yoga, NSS 2, compiled templates) and [[Reactive-Platform]] native signals/stores/`nidium pack`.
 - **Launcher**: expose nested `demos/showcase/photoreal/*` scenes in `demos/launcher/catalog.js`.
-- **Upstream (`nidium/Nidium:master`)**: merged (42 commits from `3b8a56ee` to `65e212bd`): Web DOM, `SkParagraph` + `Paragraph` (backed by Windows system `icu.dll` via `SkUnicode_icu_win.cpp` and our shared HarfBuzz 15.2.0), `ada` 4.1.1 URL parser, `TextEncoder`/`TextDecoder`, npm package loading, IME/focus, scrollbars, and WPT DOM tests.
+- **Upstream (`nidium/Nidium:master`)**: fully synced (99 commits merged total: 42 DOM/Paragraph/URL + 36 WebGPU/cubeb/AudioNode/HDR Video + 21 WebGL 1+2 IDL/toDataURL/preserveDrawingBuffer/CTS) — **0 commits behind**.
 - **Engine tickets**: `SkiaContext::updateMultisampling()` costs ~22 ms mid-animation (an application can't ask for it up front); WebGL 2 on ANGLE (macOS); `HTTPStream` commits its 1 GB of address space; native modules (`LoadLibrary`) untested; TLS without the Windows certificate store; HiDPI (`backingStorePixelRatio()` is 1); `Video` rooted forever; Linux build.
 
 ## Running nidium

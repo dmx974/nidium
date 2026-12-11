@@ -76,9 +76,10 @@ Windows 10 limits: the acrylic lags behind the mouse while the window moves (a p
 
 - [x] NSS/NML phase 0: bugs of the ShadowRoot, repaints, regression tests (`tests/jsunittest/NSS.js`)
 - [x] NSS/NML phase 1 (boxes): native box painting (`Canvas.setBox()`/`drawBox()`, 4–5× faster frames and memory on 10k boxes)
-- [x] Framework reactivity, NML 2 templates/stores/imports, `--dev` hot reload, `tools/nidium-mcp` + `--control` + `simulateMouse`
+- [x] Framework reactivity, NML 2 templates/stores/imports, Tailwind v4 resolver, `<import>` tag, Router (`src/Embed/lib/Router.js`), `--dev` hot reload, `tools/nidium-mcp` (+ `nidium_typecheck`/`nidium_test`/`nidium_build`) + `--control` + `simulateMouse`
+- [x] Native TypeScript (`oxc` Rust staticlib in `third-party/nidium-ts/`, `Nidium.stripTypes()`, `require(esm)`, `.nts` Vue-3 SFCs), `types/nidium.d.ts`, `tsgo` checker (`tools/nidium-ts/check.js`), Nidium CLI (`tools/nidium-cli/`, `bin/nidium-cli.cmd`), pre-commit hook (`.githooks/pre-commit`), `demos/boilerplate/` & `demos/ts-showcase/`
 - [ ] NSS/NML phases 2–6: incremental frames, compiled shared styles, native text in Yoga, NSS 2, compiled NML templates. See [[NSS-NML-Engine]]
-- [ ] Reactive platform (native): C++ signal graph (gate R0), native stores, TypeScript (oxc), `nidium pack`, system accessibility. See [[Reactive-Platform]]
+- [ ] Reactive platform (native): C++ signal graph (gate R0), native stores, `nidium pack` single-binary bundle, system accessibility. See [[Reactive-Platform]]
 
 ### Phase 4d — Audio 2 (DAW-grade engine, in progress)
 
