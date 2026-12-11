@@ -5,64 +5,140 @@
  */
 
 /*
-    The inspector : a command center connected to an application (CDP over a
-    WebSocket, then the agent of agent.js evaluated in it).
-
-    Panels : the element tree, the node (box model, NSS editable), the
-    hologram of the canvases, the stream of the frames (time of each step),
-    the telemetry, the stream of the events, the time travel of the stores
-    and the console. Ctrl+K or a right click : the radial menu. Ctrl+P : find
-    an element.
+    Nidium Inspector — Photoshop-style Pro Dark UI, tabbed architecture, high-FPS.
+    - Top bar: vector tool icons (Picker, Reload, Record, Pause, Heat, Find) + grouped tabs
+    - Only the active tab is rendered & polled -> 60-165 FPS instead of redrawing 10 panels
+    - Tabs: Elements (DOM + Tailwind v4 live classes + NSS 2 + Props + BoxModel + NSS Sheet),
+            Performance (Telemetry + Gauges + renderMs + Frame Stream, X-Ray, CPU Profile, Memory, GPU),
+            Hologram (3D layer stack), Stores (Pinia live-edit + time-travel), Router, Console, Audio
 */
 (function() {
-    const { C, STEPS, text, hexA, clamp } = HUD;
+    const { C, STEPS, text, textWidth, hexA, clamp, inRect } = HUD;
     const AGENT = File.readSync("agent.js", { encoding: "utf8" });
     UI.setTheme(Object.assign({}, UI.themes.dark, HUD.theme));
 
+    const TABS = [
+        { key: "elements", label: "Elements" },
+        { key: "perf",     label: "Performance" },
+        { key: "holo",     label: "Hologram" },
+        { key: "stores",   label: "Stores" },
+        { key: "router",   label: "Router" },
+        { key: "console",  label: "Console" },
+        { key: "audio",    label: "Audio" }
+    ];
+
+    const PERF_SUBS = [
+        { key: "telemetry", label: "Telemetry" },
+        { key: "xray",      label: "X-Ray" },
+        { key: "profile",   label: "CPU Profiler" },
+        { key: "memory",    label: "Memory" },
+        { key: "gpu",       label: "GPU" }
+    ];
+
+    const EL_SUBS = [
+        { key: "styles", label: "Styles & Tailwind" },
+        { key: "props",  label: "Props & Canvas" },
+        { key: "sheet",  label: "NSS Sheet" }
+    ];
+
     const Insp = window.Inspector = {
-        cdp: null, tree: null, selected: 0, hovered: 0, layers: null, log: [], frames: [], events: [],
-        store: { stores: [], history: [] }, heat: false, recording: true, pick: false, offset: null,
-        memory: [], info: null, paused: false, url: "ws://127.0.0.1:9223/", panels: {}, started: Date.now()
+        cdp: null,
+        tab: "elements",
+        perfSub: "telemetry",
+        elSub: "styles",
+        tree: null,
+        selected: 0,
+        hovered: 0,
+        nodeInfo: null,
+        nssSheet: {},
+        twStats: null,
+        perfSnap: null,
+        router: { active: false },
+        store: { stores: [], history: [] },
+        selectedStore: null,
+        layers: null,
+        log: [],
+        logFilter: "all",
+        logSearch: "",
+        showEvents: false,
+        frames: [],
+        events: [],
+        memory: [],
+        info: null,
+        heat: false,
+        recording: true,
+        paused: false,
+        pick: false,
+        offset: null,
+        link: "CONNECTING",
+        url: "ws://127.0.0.1:9222/",
+        panels: {},
+        dirty: { top: true, subbar: true, tree: true, elRight: true, stores: true, router: true, console: true },
+        started: Date.now()
     };
+
     const P = Insp.panels;
     let root = null;
+    let barH = 32;
+    let topH = 32;
+    let subH = 26;
 
-    /* {{{ Connection */
+    /* Helper: mark a static panel dirty so it redraws once on next frame */
+    function markDirty(...keys) {
+        for (const k of keys) Insp.dirty[k] = true;
+    }
+
+    /* {{{ Connection & Smart Tab-Aware Polling */
 
     function connect(url) {
         Insp.url = url;
         if (Insp.cdp) Insp.cdp.close();
         const cdp = Insp.cdp = new CDPClient(url, AGENT);
         Insp.link = "CONNECTING";
-        cdp.on("open", () => { Insp.link = "AGENT"; });
+        markDirty("top");
+        cdp.on("open", () => { Insp.link = "AGENT"; markDirty("top"); });
         cdp.on("agent", () => {
             Insp.link = "LIVE";
             Insp.linkSince = Date.now();
             Insp.offset = null;
-            cdp.agent("info").then((info) => { Insp.info = info; }).catch(() => {});
+            cdp.agent("info").then((info) => { Insp.info = info; markDirty("top"); }).catch(() => {});
             cdp.agent("record", Insp.recording).catch(() => {});
             if (Insp.heat) cdp.agent("setHeat", true).catch(() => {});
             refreshTree(true);
             refreshStores();
+            refreshTailwindStats();
+            refreshNSSSheet();
+            refreshRouter();
             if (P.holo && P.holo.sound) P.holo.sound.reset();
-            if (P.holo && P.holo.gpu) P.holo.gpu.reset();
-            if (P.holo && P.holo.memory) P.holo.memory.reset();
-            if (P.holo && P.holo.profile) P.holo.profile.reset();
+            if (P.perf && P.perf.gpu) P.perf.gpu.reset();
+            if (P.perf && P.perf.memory) P.perf.memory.reset();
+            if (P.perf && P.perf.profile) P.perf.profile.reset();
+            markDirty("top", "subbar", "tree", "elRight", "stores", "router", "console");
         });
-        cdp.on("agent-error", (e) => { Insp.link = "AGENT FAILED"; addLog({ level: "error", time: Date.now(), args: [{ type: "error", text: e.error }] }); });
-        cdp.on("close", () => { Insp.link = "LOST"; });
-        cdp.on("Runtime.consoleAPICalled", (p) => !cdp.agentReady && addLog({ level: p.type || "log", time: Date.now(),
-            args: (p.args || []).map((a) => ({ type: a.type, text: a.value !== undefined ? String(a.value) : a.description || "" })) }));
+        cdp.on("agent-error", (e) => {
+            Insp.link = "ERROR";
+            addLog({ level: "error", time: Date.now(), args: [{ type: "error", text: e.error }] });
+            markDirty("top");
+        });
+        cdp.on("close", () => { Insp.link = "LOST"; markDirty("top"); });
+        cdp.on("Runtime.consoleAPICalled", (p) => !cdp.agentReady && addLog({
+            level: p.type || "log", time: Date.now(),
+            args: (p.args || []).map((a) => ({ type: a.type, text: a.value !== undefined ? String(a.value) : a.description || "" }))
+        }));
     }
+
     const ready = () => Insp.cdp && Insp.cdp.agentReady;
     const agent = (...args) => ready() ? Insp.cdp.agent(...args) : Promise.reject(new Error("not connected"));
-
-    /* The time of the application (its performance.now()) as seen from here */
     const targetNow = () => Insp.offset === null ? 0 : Date.now() - Insp.offset;
 
-    /* What happened in the application, every 50 ms */
+    /* Core drain: fast (60ms) when watching live tabs, light (200ms) on static tabs */
+    let lastDrain = 0;
     setInterval(() => {
         if (!ready() || Insp.draining) return;
+        const fastTab = Insp.tab == "perf" || Insp.tab == "holo" || Insp.tab == "audio" || Insp.pick;
+        const interval = fastTab ? 55 : 180;
+        if (Date.now() - lastDrain < interval) return;
+        lastDrain = Date.now();
         Insp.draining = true;
         const sent = Date.now();
         agent("drain").then((d) => {
@@ -71,1152 +147,1336 @@
             const off = Date.now() - rtt / 2 - d.now;
             Insp.offset = Insp.offset === null ? off : Insp.offset * 0.9 + off * 0.1;
             Insp.native = d.native;
-            for (const l of d.logs) addLog(l);
-            if (d.frames.length) {
-                for (let i = d.frames.length - 1; i >= 0; i--) {
-                    const f = d.frames[i];
-                    if (f.drawn && f.damage) {
-                        P.holo.holo.damage(f.damage, Date.now(), f.partial);
-                        break;
+            if (d.logs && d.logs.length) {
+                for (const l of d.logs) addLog(l);
+            }
+            if (d.frames && d.frames.length) {
+                if (Insp.tab == "holo" && P.holo && P.holo.holo) {
+                    for (let i = d.frames.length - 1; i >= 0; i--) {
+                        const f = d.frames[i];
+                        if (f.drawn && f.damage) {
+                            P.holo.holo.damage(f.damage, Date.now(), f.partial);
+                            break;
+                        }
                     }
                 }
                 Insp.frames.push(...d.frames);
-                if (Insp.frames.length > 3000) Insp.frames.splice(0, Insp.frames.length - 3000);
+                if (Insp.frames.length > 2400) Insp.frames.splice(0, Insp.frames.length - 2400);
+                markDirty("top");
             }
-            if (d.events.length) {
+            if (d.events && d.events.length) {
                 Insp.events.push(...d.events);
                 if (Insp.events.length > 600) Insp.events.splice(0, Insp.events.length - 600);
+                if (Insp.tab == "console" && Insp.showEvents) markDirty("console");
             }
-            if (d.repaints.length) P.holo.holo.repainted(d.repaints.map((r) => r[0]), Date.now());
-            if (d.store.length) refreshStores();
+            if (d.repaints && d.repaints.length && Insp.tab == "holo" && P.holo && P.holo.holo) {
+                P.holo.holo.repainted(d.repaints.map((r) => r[0]), Date.now());
+            }
+            if (d.store && d.store.length) refreshStores();
             if (d.picked) {
                 Insp.pick = false;
+                setTab("elements");
                 selectElement(d.picked);
                 refreshTree();
+                markDirty("top");
             }
         }, () => { Insp.draining = false; });
     }, 50);
 
-    /* The view shown in the panel of the hologram : what it needs, every 100 ms */
-    let viewTick = 0;
+    /* Tab-specific polling (ONLY polls what the currently visible tab needs!) */
     setInterval(() => {
-        viewTick++;
-        if (!ready() || !P.holo || P.holo.xray.open) return;
-        if (Insp.view == "sound") P.holo.sound.poll(agent);
-        if (Insp.view == "gpu" && viewTick % 3 == 0) P.holo.gpu.poll(agent);
-        if (Insp.view == "memory" && viewTick % 5 == 0) P.holo.memory.poll(agent);
-        if (Insp.view == "profile" && viewTick % 3 == 0) P.holo.profile.poll(Insp.cdp);
-    }, 100);
+        if (!ready() || Insp.paused) return;
+        if (Insp.tab == "holo" && !Insp.pollingLayers) {
+            Insp.pollingLayers = true;
+            agent("layers").then((l) => {
+                Insp.pollingLayers = false;
+                Insp.layers = l;
+                if (P.holo && P.holo.holo) P.holo.holo.setData(l);
+            }, () => { Insp.pollingLayers = false; });
+        } else if (Insp.tab == "perf") {
+            if (Insp.perfSub == "telemetry" && !Insp.pollingPerf) {
+                Insp.pollingPerf = true;
+                agent("perfSnapshot").then((s) => {
+                    Insp.pollingPerf = false;
+                    Insp.perfSnap = s;
+                    if (s && s.tailwind) Insp.twStats = s.tailwind;
+                    if (s && s.memory) {
+                        Insp.memory.push({ t: Date.now(), rss: s.memory.rss, heap: s.memory.heapUsed });
+                        if (Insp.memory.length > 240) Insp.memory.shift();
+                    }
+                    markDirty("top");
+                }, () => { Insp.pollingPerf = false; });
+            } else if (Insp.perfSub == "gpu" && !Insp.pollingGPU) {
+                Insp.pollingGPU = true;
+                agent("gpu").then((g) => {
+                    Insp.pollingGPU = false;
+                    if (P.perf && P.perf.gpu) P.perf.gpu.setData(g);
+                }, () => { Insp.pollingGPU = false; });
+            } else if (Insp.perfSub == "memory" && !Insp.pollingMem) {
+                Insp.pollingMem = true;
+                agent("memstats").then((m) => {
+                    Insp.pollingMem = false;
+                    if (P.perf && P.perf.memory) P.perf.memory.setData(m);
+                }, () => { Insp.pollingMem = false; });
+            } else if (Insp.perfSub == "profile") {
+                if (P.perf && P.perf.profile) P.perf.profile.tick();
+            }
+        } else if (Insp.tab == "audio" && !Insp.pollingSound) {
+            Insp.pollingSound = true;
+            const since = (P.audio && P.audio.sound) ? P.audio.sound.since : 0;
+            agent("sound", since).then((s) => {
+                Insp.pollingSound = false;
+                if (P.audio && P.audio.sound) P.audio.sound.setData(s);
+            }, () => { Insp.pollingSound = false; });
+        } else if (Insp.tab == "router" && !Insp.pollingRouter) {
+            Insp.pollingRouter = true;
+            agent("routerInfo").then((r) => {
+                Insp.pollingRouter = false;
+                Insp.router = r || { active: false };
+                markDirty("router");
+            }, () => { Insp.pollingRouter = false; });
+        }
+    }, 150);
 
-    /* The layers (the hologram), the selected node, the memory : slower */
+    /* Lightweight tree & memory heartbeat */
     setInterval(() => {
-        if (!ready()) return;
-        agent("layers").then((l) => {
-            Insp.layers = l;
-            P.holo.holo.setData(l);
-        }).catch(() => {});
-    }, 400);
-    setInterval(() => {
-        if (!ready()) return;
-        refreshTree();
-        if (Insp.selected && !UI.focused()) showDetails();
-        agent("memory").then((m) => {
-            Insp.memory.push({ t: Date.now(), m });
-            if (Insp.memory.length > 120) Insp.memory.shift();
-        }).catch(() => {});
-    }, 1500);
+        if (!ready() || Insp.paused) return;
+        if (Insp.tab == "elements") {
+            refreshTree();
+            refreshTailwindStats();
+        }
+        if (Insp.tab != "perf" && !Insp.pollingMemLite) {
+            Insp.pollingMemLite = true;
+            agent("memory").then((m) => {
+                Insp.pollingMemLite = false;
+                if (m) {
+                    Insp.memory.push({ t: Date.now(), rss: m.rss, heap: m.heapUsed });
+                    if (Insp.memory.length > 240) Insp.memory.shift();
+                }
+            }, () => { Insp.pollingMemLite = false; });
+        }
+    }, 1200);
 
     /* }}} */
-    /* {{{ Elements */
+    /* {{{ Actions & Data Refresh */
 
-    const openIds = new Set();
-    let byId = new Map(), lastTreeJSON = "";
-
-    function label(n) {
-        if (n.tag == "textnode") return "“" + n.text.trim().slice(0, 60) + "”";
-        return n.tag + (n.name ? "#" + n.name : "") + (n.cls ? "." + n.cls.split(/\s+/).join(".") : "");
-    }
-
-    function toNode(n) {
-        const node = {
-            id: n.id, label: label(n), detail: n.w + "×" + n.h, data: n,
-            color: n.tag == "textnode" ? "rgba(185,236,248,0.75)" : n.tag.startsWith("ui-") ? C.amber : C.cyan,
-            detailColor: "rgba(79,227,255,0.35)",
-            open: openIds.has(n.id) || n.tag == "document" || n.tag == "layout"
-        };
-        if (n.hidden) node.color = "rgba(255,77,94,0.6)";
-        if (n.children.length) node.children = n.children.map(toNode);
-        byId.set(n.id, node);
-        return node;
-    }
-
-    function refreshTree(force) {
-        if (!ready()) return Promise.resolve();
-        return agent("tree").then((t) => {
-            const json = JSON.stringify(t);
-            if (!force && json === lastTreeJSON) return;
-            lastTreeJSON = json;
-            byId = new Map();
-            const tree = P.tree.el;
-            const scroll = tree.scrollPosition;
+    function refreshTree(selectRoot) {
+        if (!ready()) return;
+        agent("tree").then((t) => {
             Insp.tree = t;
-            tree.items = [toNode(t)];
-            tree.scrollPosition = scroll;
-            const sel = byId.get(Insp.selected);
-            if (sel) tree.select(sel, false);
-        }).catch((e) => console.error("[inspector] tree: " + e));
+            if (selectRoot && t && !Insp.selected) selectElement(t.id);
+            else if (Insp.selected) refreshNode(Insp.selected);
+            markDirty("tree");
+        }).catch(() => {});
     }
 
-    function selectElement(id, fromTree) {
-        Insp.selected = id;
-        P.holo.holo.selected = id;
-        const node = byId.get(id);
-        if (node && !fromTree) {
-            P.tree.el.reveal && P.tree.el.reveal(node);
-            P.tree.el.select(node, false);
-        }
-        showDetails();
-    }
-
-    function showDetails() {
-        const id = Insp.selected;
-        if (!id || !ready()) return;
+    function refreshNode(id) {
+        if (!ready() || !id) return;
         agent("node", id).then((info) => {
             if (!info) return;
-            Insp.node = info;
-            P.node.box.setInfo(info);
-            const rows = (obj, editable) => Object.keys(obj).map((k) => ({ key: k, value: obj[k], editable }));
-            const sections = [
-                { title: "Layout (Yoga)", rows: rows(info.style, true), add: true },
-                { title: "Paint", rows: rows(info.paint, true), add: true }
-            ];
-            if (Object.keys(info.props).length) sections.push({ title: "Props", rows: rows(info.props, true) });
-            sections.push({ title: "Canvas", rows: rows(info.canvas, true) });
-            if (Object.keys(info.attrs).length) sections.push({ title: "Attributes", rows: rows(info.attrs, false) });
-            P.node.props.setSections(sections);
-        }).catch((e) => console.error("[inspector] node: " + e));
+            Insp.nodeInfo = info;
+            updateNodeWidgets(info);
+            markDirty("elRight");
+        }).catch(() => {});
+    }
+
+    function refreshTailwindStats() {
+        if (!ready()) return;
+        agent("tailwindStats").then((st) => {
+            Insp.twStats = st;
+            markDirty("elRight");
+        }).catch(() => {});
+    }
+
+    function refreshNSSSheet() {
+        if (!ready()) return;
+        agent("nssSheet").then((sh) => {
+            Insp.nssSheet = sh || {};
+            if (Insp.elSub == "sheet") updateNSSWidget();
+        }).catch(() => {});
+    }
+
+    function refreshStores() {
+        if (!ready()) return;
+        agent("stores").then((s) => {
+            Insp.store = s || { stores: [], history: [] };
+            if (!Insp.selectedStore && Insp.store.stores.length) {
+                Insp.selectedStore = Insp.store.stores[0].id;
+            }
+            updateStorePropsWidget();
+            markDirty("stores");
+        }).catch(() => {});
+    }
+
+    function refreshRouter() {
+        if (!ready()) return;
+        agent("routerInfo").then((r) => {
+            Insp.router = r || { active: false };
+            markDirty("router");
+        }).catch(() => {});
+    }
+
+    function selectElement(id) {
+        Insp.selected = id;
+        if (P.holo && P.holo.holo) P.holo.holo.selected = id;
+        refreshNode(id);
+        highlight(id);
+        markDirty("tree", "elRight");
     }
 
     function highlight(id) {
-        Insp.hovered = id;
-        P.holo.holo.hover = id;
         if (!ready()) return;
         if (id) agent("highlight", id).catch(() => {});
         else agent("hideHighlight").catch(() => {});
     }
 
-    function edit(e) {
-        const id = Insp.selected;
-        if (!id) return;
-        let p;
-        if (e.section == "Props" || e.section == "Canvas") {
-            const v = e.value === "true" ? true : e.value === "false" ? false : isNaN(Number(e.value)) || e.value === "" ? e.value : Number(e.value);
-            p = agent("setProp", id, e.key, v);
-        } else {
-            p = agent("setStyle", id, e.key, e.value);
-        }
-        p.then(() => {
-            showDetails();
-            highlight(id);
-            if (!e.live) setTimeout(refreshTree, 50);
-            addLog({ level: "info", time: Date.now(), args: [{ type: "string", text: "NSS  " + label(byId.get(id) ? byId.get(id).data : { tag: "?", name: "", cls: "" }) + "  " + e.key + ": " + e.value }] });
-        }).catch((err) => addLog({ level: "error", time: Date.now(), args: [{ type: "error", text: "Edit failed: " + err }] }));
+    function setPick(on) {
+        Insp.pick = !!on;
+        if (ready()) agent("setPick", Insp.pick).catch(() => {});
+        markDirty("top");
     }
-
-    /* }}} */
-    /* {{{ Console */
-
-    const LEVELS = {
-        log: { icon: "›", color: "rgba(185,236,248,0.9)", iconColor: "rgba(79,227,255,0.4)" },
-        info: { icon: "i", color: C.cyan, iconColor: C.cyan },
-        debug: { icon: "·", color: C.dim, iconColor: C.dim },
-        warn: { icon: "!", color: C.amber, iconColor: C.amber },
-        error: { icon: "×", color: "#ff8a95", iconColor: C.red },
-        input: { icon: ">", color: C.hi, iconColor: C.amber },
-        result: { icon: "←", color: "rgba(185,236,248,0.9)", iconColor: "rgba(79,227,255,0.4)" }
-    };
-
-    function previewText(d) {
-        if (d.type == "string") return d.text;
-        if (d.type != "object" || !d.cls) return d.text;
-        if (!d.preview || !d.preview.length) return d.cls;
-        const inner = d.preview.map((p) => (d.cls.startsWith("Array") ? "" : p.key + ": ") +
-            (p.type == "string" ? JSON.stringify(p.text.length > 40 ? p.text.slice(0, 40) + "…" : p.text) : p.text)).join(", ");
-        const more = d.size > d.preview.length ? ", …" : "";
-        return d.cls.startsWith("Array") ? d.cls + " [" + inner + more + "]" : d.cls + " {" + inner + more + "}";
-    }
-
-    function valueNode(key, d) {
-        const t = (key !== null ? key + ": " : "") + (d.type == "string" && key !== null ? JSON.stringify(d.text) : previewText(d));
-        const n = { label: t.split("\n")[0], color: d.type == "number" ? C.amber : d.type == "string" && key !== null ? C.green :
-            d.type == "error" ? "#ff8a95" : d.type == "function" ? C.violet : undefined, _ref: d.ref };
-        if (d.ref && d.type != "error") n.children = true;
-        const lines = String(d.text || "").split("\n");
-        if (lines.length > 1) n.children = lines.slice(1).filter((l) => l.trim()).map((l) => ({ label: "  " + l, color: C.dim }));
-        return n;
-    }
-
-    function clock(t) {
-        const d = new Date(t), p = HUD.pad;
-        return p(d.getHours(), 2) + ":" + p(d.getMinutes(), 2) + ":" + p(d.getSeconds(), 2) + "." + p(d.getMilliseconds(), 3);
-    }
-
-    const counts = { log: 0, warn: 0, error: 0 };
-    function addLog(l) {
-        const lv = LEVELS[l.level] || LEVELS.log;
-        const args = l.args || [];
-        let node;
-        if (args.length == 1 && args[0].ref && args[0].type != "error") {
-            node = valueNode(null, args[0]);
-        } else {
-            const t = args.map((a) => previewText(a)).join(" ");
-            node = { label: t.split("\n")[0] };
-            const objects = args.filter((a) => a.ref && a.type == "object");
-            const lines = t.split("\n").slice(1).filter((x) => x.trim());
-            if (objects.length || lines.length) {
-                node.children = lines.map((x) => ({ label: "  " + x, color: C.dim })).concat(objects.map((o, i) => valueNode("[" + i + "]", o)));
-            }
-        }
-        node.icon = lv.icon;
-        node.iconColor = lv.iconColor;
-        node.color = node.color || lv.color;
-        node.detail = clock(l.time || Date.now());
-        node.detailColor = "rgba(79,227,255,0.3)";
-        counts[l.level == "warn" ? "warn" : l.level == "error" ? "error" : "log"]++;
-        Insp.log.push(node);
-        if (Insp.log.length > 2000) Insp.log.splice(0, Insp.log.length - 2000);
-        scheduleConsole();
-    }
-
-    let consoleTimer = null;
-    function scheduleConsole() {
-        if (consoleTimer) return;
-        consoleTimer = setTimeout(() => {
-            consoleTimer = null;
-            const c = P.console.el;
-            const atEnd = c.scrollPosition >= c.maxScroll - 4;
-            c._items = Insp.log;
-            c.refresh();
-            if (atEnd) c.scrollPosition = c.maxScroll;
-        }, 30);
-    }
-
-    const history = [];
-    let hpos = 0;
-    function run(code) {
-        if (!code.trim()) return;
-        history.push(code);
-        hpos = history.length;
-        addLog({ level: "input", time: Date.now(), args: [{ type: "string", text: code }] });
-        agent("evalRepl", code).then((d) => {
-            addLog({ level: d.type == "error" ? "error" : "result", time: Date.now(), args: [d] });
-            setTimeout(refreshTree, 100);
-        }).catch((e) => addLog({ level: "error", time: Date.now(), args: [{ type: "error", text: String(e) }] }));
-    }
-
-    function setupRepl(repl, suggest) {
-        suggest.onChoose = (item) => {
-            const v = repl.value;
-            const m = /[A-Za-z_$][\w$]*$/.exec(v);
-            repl.value = (m ? v.slice(0, m.index) : v) + item.name;
-            suggest.hide_();
-        };
-        let seq = 0;
-        const update = () => {
-            const m = /([A-Za-z_$][\w$.]*)$/.exec(repl.value);
-            if (!m || !ready()) return suggest.hide_();
-            const s = ++seq;
-            agent("complete", m[1]).then((r) => {
-                if (s !== seq) return;
-                const items = r.items.filter((i) => i.name !== r.prefix);
-                if (!items.length || (!r.prefix && !m[1].endsWith("."))) return suggest.hide_();
-                const b = UI.bounds(repl);
-                suggest.show_(items, r.prefix, b.left + 8, b.top);
-            }).catch(() => suggest.hide_());
-        };
-        repl.on("input", update);
-        repl.on("submit", (e) => {
-            if (suggest.isShown()) return;
-            run(e.value);
-            repl.value = "";
-            suggest.hide_();
-        });
-        const key = repl.onKeyDown;
-        repl.onKeyDown = function(e) {
-            if (suggest.isShown()) {
-                if (e.keyCode == 38 || e.keyCode == 40) return suggest.move(e.keyCode == 38 ? -1 : 1);
-                if (e.keyCode == 9 || e.keyCode == 13) return suggest.choose();
-                if (e.keyCode == 27) return suggest.hide_();
-            }
-            if (e.keyCode == 38 && history.length) {
-                hpos = Math.max(0, hpos - 1);
-                repl.value = history[hpos];
-                return;
-            }
-            if (e.keyCode == 40 && history.length) {
-                hpos = Math.min(history.length, hpos + 1);
-                repl.value = history[hpos] || "";
-                return;
-            }
-            if (e.keyCode == 9) return update();
-            return key.call(this, e);
-        };
-        Object.defineProperty(repl, "wantsTab", { get: () => true });
-        Insp.update = update;
-    }
-
-    /* }}} */
-    /* {{{ Stores : the history, scrubbed */
-
-    function refreshStores() {
-        if (!ready()) return;
-        agent("stores").then((s) => {
-            Insp.store = s;
-            if (Insp.store.cursor === undefined || Insp.store.live !== false) Insp.storeCursor = s.history.length - 1;
-        }).catch(() => {});
-    }
-    Insp.storeLive = true;
-
-    function travel(index) {
-        if (Insp.travelling || index === Insp.storeCursor) return;
-        Insp.storeCursor = index;
-        Insp.storeLive = index >= Insp.store.history.length - 1;
-        Insp.travelling = true;
-        agent("restore", Insp.store.history[index].index).then(() => {
-            Insp.travelling = false;
-            return agent("stateAt", Insp.store.history[index].index);
-        }).then((st) => { Insp.storeState = st; }).catch(() => { Insp.travelling = false; });
-    }
-
-    /* }}} */
-    /* {{{ Panels : drawing */
-
-    const STREAM_WINDOW = 4000, STREAM_DELAY = 140;
-
-    function frameWork(f) {
-        if (f.native) return STEPS.reduce((s, st) => s + (st.key == "paint" ? 0 : f[st.key] || 0), 0);
-        return (f.js || 0) + (f.paint || 0);
-    }
-
-    /* The frames of the last second */
-    function stats() {
-        const now = targetNow(), list = [];
-        for (let i = Insp.frames.length - 1; i >= 0; i--) {
-            const f = Insp.frames[i];
-            if (f.t < now - STREAM_DELAY - 1000) break;
-            if (f.t <= now - STREAM_DELAY) list.push(f);
-        }
-        const n = list.length;
-        const avg = (fn) => n ? list.reduce((s, f) => s + fn(f), 0) / n : 0;
-        const W = Insp.layers ? Insp.layers.width * Insp.layers.height : 1;
-        const drawnList = list.filter((f) => f.drawn);
-        return {
-            fps: n, work: avg(frameWork), js: avg((f) => f.js || 0), paint: avg((f) => f.paint || 0),
-            dt: avg((f) => f.dt || 0), drawn: n ? drawnList.length / n : 0, partial: n ? list.filter((f) => f.partial).length / n : 0,
-            damage: drawnList.length ? drawnList.reduce((s, f) => s + (f.pixels || 0), 0) / drawnList.length / W : 0,
-            repaints: avg((f) => f.repaints || 0), max: list.reduce((m, f) => Math.max(m, frameWork(f)), 0)
-        };
-    }
-
-    function drawTop(p, now) {
-        const ctx = p.ctx, w = p.w, h = p.h;
-        HUD.frame(p, null, now);
-        /* The name, glowing */
-        ctx.shadowColor = C.cyan;
-        ctx.shadowBlur = 12;
-        text(ctx, "NIDIUM", 22, h / 2, 22, C.hi);
-        ctx.shadowBlur = 0;
-        ctx.shadowColor = "rgba(0,0,0,0)";
-        text(ctx, "// INSPECTOR", 112, h / 2 + 1, 13, C.cyan);
-        /* The link */
-        let x = 240;
-        const live = Insp.link == "LIVE", col = live ? C.green : Insp.link == "LOST" || Insp.link == "AGENT FAILED" ? C.red : C.amber;
-        const pulse = 0.5 + 0.5 * Math.sin(now / 180);
-        ctx.fillStyle = hexA(col, live ? 0.25 + 0.5 * pulse : 0.9 * pulse);
-        ctx.beginPath();
-        ctx.arc(x + 6, h / 2, 5 + (live ? pulse * 2 : 0), 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = col;
-        ctx.beginPath();
-        ctx.arc(x + 6, h / 2, 3, 0, Math.PI * 2);
-        ctx.fill();
-        text(ctx, "LINK " + (Insp.link || "IDLE"), x + 18, h / 2 - 7, 11, col);
-        text(ctx, Insp.url.replace(/^ws:\/\//, "").replace(/\/.*$/, ""), x + 18, h / 2 + 8, 10, C.dim);
-        P.top.linkRect = { x: x - 4, y: 6, w: 200, h: h - 12, fn: () => chooseTarget() };
-        if (P.top.hot === "link") {
-            ctx.strokeStyle = C.line;
-            ctx.strokeRect(x - 3.5, 6.5, 199, h - 13);
-        }
-        x += 210;
-        const info = Insp.info;
-        text(ctx, "TARGET", x, h / 2 - 7, 10, C.dim);
-        text(ctx, info ? (info.title || "application").toUpperCase().slice(0, 30) + "  " + info.width + "×" + info.height : "--", x, h / 2 + 8, 12, C.text);
-        x += 300;
-        /* The frames per second, large */
-        const s = Insp.stats || {};
-        text(ctx, "FPS", x, h / 2 - 7, 10, C.dim);
-        ctx.shadowColor = C.amber;
-        ctx.shadowBlur = 10;
-        text(ctx, HUD.pad(s.fps || 0, 3), x + 30, h / 2 + 1, 24, C.amber);
-        ctx.shadowBlur = 0;
-        ctx.shadowColor = "rgba(0,0,0,0)";
-        x += 100;
-        text(ctx, "WORK/FRAME", x, h / 2 - 7, 10, C.dim);
-        text(ctx, (s.work || 0).toFixed(2) + " ms", x, h / 2 + 8, 13, C.text);
-        x += 100;
-        text(ctx, "UPLINK", x, h / 2 - 7, 10, C.dim);
-        text(ctx, Insp.linkSince && live ? clockSpan(Date.now() - Insp.linkSince) : "--:--:--", x, h / 2 + 8, 13, C.text);
-        /* The modes */
-        let bx = w - 16;
-        P.top.buttons = [];
-        const add = (label, on, fn, color) => {
-            const bw = HUD.textWidth(ctx, label, 11) + 18;
-            bx -= bw + 6;
-            P.top.buttons.push(Object.assign(HUD.button(ctx, bx, h / 2 - 10, label, on, color), { fn }));
-        };
-        /* The controls of the window (the bar is the title bar of the window) */
-        const ctl = [["close", () => window.quit()], ["maximize", () => window.maximized ? window.restore() : window.maximize()], ["minimize", () => window.minimize()]];
-        for (const [name, fn] of ctl) {
-            bx -= 30;
-            const r = { x: bx, y: h / 2 - 11, w: 26, h: 22, fn };
-            const hot = P.top.hot === name;
-            ctx.strokeStyle = hot ? (name == "close" ? C.red : C.hi) : C.line;
-            ctx.lineWidth = 1;
-            ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
-            ctx.strokeStyle = hot && name == "close" ? C.red : C.text;
-            ctx.beginPath();
-            const mx = r.x + 13, my = r.y + 11;
-            if (name == "close") { ctx.moveTo(mx - 4, my - 4); ctx.lineTo(mx + 4, my + 4); ctx.moveTo(mx + 4, my - 4); ctx.lineTo(mx - 4, my + 4); }
-            else if (name == "maximize") ctx.rect(mx - 4.5, my - 4.5, 9, 9);
-            else { ctx.moveTo(mx - 5, my + 3.5); ctx.lineTo(mx + 5, my + 3.5); }
-            ctx.stroke();
-            r.name = name;
-            P.top.buttons.push(r);
-        }
-        bx -= 10;
-        P.top.buttons.push(Object.assign({ name: "link" }, P.top.linkRect));
-        add("MENU  CTRL+K", false, () => openRadial(window.innerWidth / 2, window.innerHeight / 2));
-        add("PICK", Insp.pick, () => setPick(!Insp.pick), C.green);
-        add("HEAT", Insp.heat, () => setHeat(!Insp.heat), C.red);
-        add(Insp.recording ? "REC" : "PAUSED", Insp.recording, () => setRecording(!Insp.recording), C.amber);
-        /* The rest of the bar drags the window */
-        if (window.setTitleBarArea) {
-            const rects = P.top.buttons.map((b) => ({ left: P.top.x + b.x, top: P.top.y + b.y, width: b.w, height: b.h }));
-            const key = JSON.stringify(rects);
-            if (key != P.top.areaKey) {
-                P.top.areaKey = key;
-                window.setTitleBarArea(P.top.y + P.top.h, rects);
-            }
-        }
-    }
-
-    function clockSpan(ms) {
-        const s = Math.floor(ms / 1000);
-        return HUD.pad(s / 3600, 2) + ":" + HUD.pad((s / 60) % 60, 2) + ":" + HUD.pad(s % 60, 2);
-    }
-
-    /*
-        Pausing the stream also keeps what JS ran in its 4 seconds (the agent
-        only keeps 6 seconds of it) : the x-ray of any frame shown stays possible.
-    */
-    function setPaused(on) {
-        if (on && !Insp.paused) {
-            Insp.paused = true;
-            Insp.pausedAt = targetNow() - STREAM_DELAY;
-            const a = Insp.pausedAt - STREAM_WINDOW - 100;
-            Insp.spanCache = agent("spans", a, Insp.pausedAt + STREAM_DELAY).catch(() => null);
-        } else if (!on) {
-            Insp.paused = false;
-            Insp.spanCache = null;
-            if (P.holo.xray.open) P.holo.xray.frame = null;
-        }
-    }
-
-    function spansBetween(a, b) {
-        if (Insp.spanCache) {
-            return Insp.spanCache.then((list) => list ? list.filter((s) => s[3] + s[4] >= a && s[3] <= b) : agent("spans", a, b));
-        }
-        return agent("spans", a, b);
-    }
-
-    function frameAtCursor() {
-        const p = P.stream, cx = p.cursor, geom = p.geom;
-        if (cx === undefined || !geom || cx < geom.gx || cx > geom.gx + geom.gw) return null;
-        const t = geom.t0 + (cx - geom.gx) / geom.gw * STREAM_WINDOW;
-        let best = null;
-        for (let i = Insp.frames.length - 1; i >= 0; i--) {
-            const f = Insp.frames[i];
-            if (f.t < t - 40) break;
-            if (f.t >= t && f.t <= geom.t0 + STREAM_WINDOW && (!best || f.t < best.t)) best = f;
-        }
-        return best;
-    }
-
-    function openXRay(f) {
-        setPaused(true);
-        const i = Insp.frames.indexOf(f);
-        P.holo.xray.show(f, i > 0 ? Insp.frames[i - 1] : null, spansBetween);
-    }
-
-    /* The stream of the frames : the time of each step, a bar per frame */
-    function drawStream(p, now) {
-        const ctx = p.ctx, w = p.w, h = p.h;
-        HUD.frame(p, null, now);
-        const gx = 56, gy = 40, gw = w - gx - 150, gh = h - gy - 44;
-        const tNow = Insp.paused ? Insp.pausedAt : targetNow() - STREAM_DELAY;
-        const t0 = tNow - STREAM_WINDOW;
-        const frames = [];
-        for (let i = Insp.frames.length - 1; i >= 0; i--) {
-            const f = Insp.frames[i];
-            if (f.t < t0 - 50) break;
-            if (f.t <= tNow) frames.push(f);
-        }
-        const peak = frames.reduce((m, f) => Math.max(m, frameWork(f)), 0);
-        /* The scale follows the frames : from half a millisecond to four frames at 60 Hz */
-        const SCALES = [0.5, 1, 2, 4.17, 8.33, 16.67, 33.3, 66.7];
-        const max = SCALES.find((v) => v >= peak * 1.15) || 66.7;
-        const X = (t) => gx + (t - t0) / STREAM_WINDOW * gw, Y = (ms) => gy + gh - clamp(ms / max, 0, 1) * gh;
-        p.geom = { gx, gw, t0 };
-        /* The frame in the x-ray */
-        const xf = P.holo.xray.open && P.holo.xray.frame;
-        if (xf && xf.t >= t0 && xf.t <= tNow) {
-            const x0 = X(xf.t);
-            ctx.fillStyle = hexA(C.amber, 0.16);
-            ctx.fillRect(x0 - 3, gy, 7, gh);
-            ctx.fillStyle = C.amber;
-            ctx.fillRect(x0 - 3, gy - 4, 7, 3);
-            ctx.fillRect(x0, gy, 1, gh);
-        }
-        const HZ = { 4.17: "240 HZ", 8.33: "120 HZ", 16.67: "60 HZ", 33.3: "30 HZ" };
-        for (const ms of [max / 4, max / 2, max * 3 / 4, max]) {
-            ctx.fillStyle = "rgba(79,227,255,0.10)";
-            for (let x = gx; x < gx + gw; x += 6) ctx.fillRect(x, Math.round(Y(ms)), 3, 1);
-            text(ctx, (ms < 1 ? ms.toFixed(2) : ms.toFixed(1)) + " ms", gx - 6, Y(ms), 9, C.dim, "right");
-        }
-        if (HZ[max]) text(ctx, "BUDGET " + HZ[max], gx + gw - 4, gy + 8, 9, C.amber, "right");
-        text(ctx, "PEAK " + peak.toFixed(3) + " ms", gx + 6, gy + 8, 9, C.text);
-        text(ctx, "0", gx - 6, gy + gh, 9, C.dim, "right");
-        ctx.fillStyle = C.dimLine;
-        ctx.fillRect(gx, gy + gh, gw, 1);
-        /*
-            The bars : the steps stacked (what JS can measure when nidium gives
-            no record). The frames are gathered in columns of 2 pixels (the
-            slowest of each is drawn), the lanes in runs of the same state :
-            a few hundred calls instead of thousands.
-        */
-        const steps = Insp.native ? STEPS : STEPS.filter((s) => s.key == "js" || s.key == "paint");
-        const COL = 2, cols = new Map();
-        for (const f of frames) {
-            const c = Math.floor((X(f.t) - gx) / COL);
-            const prev = cols.get(c);
-            if (!prev || frameWork(f) > frameWork(prev.f)) cols.set(c, { f, drawn: f.drawn || (prev && prev.drawn), partial: f.partial || (prev && prev.partial), pixels: Math.max(f.pixels || 0, prev ? prev.pixels : 0), repaints: (f.repaints || 0) + (prev ? prev.repaints : 0) });
-            else {
-                prev.drawn = prev.drawn || f.drawn;
-                prev.pixels = Math.max(prev.pixels, f.pixels || 0);
-                prev.repaints += f.repaints || 0;
-            }
-        }
-        const W = Insp.layers ? Insp.layers.width * Insp.layers.height : 1;
-        for (const st of steps) {
-            ctx.fillStyle = st.color;
-            for (const [c, col] of cols) {
-                let y = gy + gh;
-                for (const s2 of steps) {
-                    const hh = (col.f[s2.key] || 0) / max * gh;
-                    if (s2 === st) {
-                        if (hh >= 0.4) ctx.fillRect(gx + c * COL, Math.max(gy, y - hh), COL - 0.5, Math.max(1, hh));
-                        break;
-                    }
-                    y -= hh;
-                }
-            }
-        }
-        /* The lanes, in runs : drawn / partial / skipped, the damage, the repaints */
-        const order = Array.from(cols.keys()).sort((p, q) => p - q);
-        let run = null;
-        const flush = () => {
-            if (!run) return;
-            ctx.fillStyle = run.state == 2 ? C.cyan : run.state == 1 ? "rgba(79,227,255,0.55)" : "rgba(79,227,255,0.12)";
-            ctx.fillRect(gx + run.from * COL, gy + gh + 4, (run.to - run.from + 1) * COL - 0.5, 3);
-            run = null;
-        };
-        for (const c of order) {
-            const col = cols.get(c), state = col.drawn ? (col.partial ? 1 : 2) : 0;
-            if (run && run.state === state && run.to === c - 1) run.to = c;
-            else {
-                flush();
-                run = { state, from: c, to: c };
-            }
-        }
-        flush();
-        /* The damage and the repaints, also in runs of the same height */
-        const lane = (color, y0, value) => {
-            ctx.fillStyle = color;
-            let r = null;
-            const out = () => r && r.h > 0 && ctx.fillRect(gx + r.from * COL, y0 - r.h, (r.to - r.from + 1) * COL - 0.5, r.h);
-            for (const c of order) {
-                const h = Math.round(value(cols.get(c)));
-                if (r && r.h === h && r.to === c - 1) r.to = c;
-                else {
-                    out();
-                    r = { h, from: c, to: c };
-                }
-            }
-            out();
-        };
-        lane("rgba(255,106,213,0.45)", gy + gh + 24, (col) => clamp(col.pixels / W, 0, 1) * 14);
-        lane(C.amber, gy + gh + 38, (col) => Math.min(10, col.repaints));
-        text(ctx, "DRAWN", gx - 6, gy + gh + 6, 8, C.dim, "right");
-        text(ctx, "DAMAGE", gx - 6, gy + gh + 18, 8, C.dim, "right");
-        text(ctx, "REPAINT", gx - 6, gy + gh + 32, 8, C.dim, "right");
-        /* The cursor */
-        if (P.stream.cursor !== undefined && P.stream.cursor >= gx && P.stream.cursor <= gx + gw) {
-            const cx = P.stream.cursor, t = t0 + (cx - gx) / gw * STREAM_WINDOW;
-            let best = null;
-            for (const f of frames) if (f.t >= t && (!best || f.t < best.t)) best = f;
-            ctx.fillStyle = hexA(C.hi, 0.6);
-            ctx.fillRect(cx, gy, 1, gh);
-            if (best) {
-                const lines = [["FRAME", (best.frame !== undefined ? "#" + best.frame : "") + "  " + (best.dt || 0).toFixed(2) + " ms apart"]];
-                for (const st of steps) lines.push([st.label, (best[st.key] || 0).toFixed(3) + " ms"]);
-                lines.push(["DRAWN", best.drawn ? (best.partial ? "partial" : "yes") : "skipped"], ["DAMAGE", Math.round(best.pixels || 0) + " px"], ["REPAINTS", String(best.repaints || 0)]);
-                const bx = cx + 160 > gx + gw ? cx - 168 : cx + 8, by = gy + 4;
-                ctx.fillStyle = "rgba(2,12,18,0.94)";
-                ctx.fillRect(bx, by, 160, lines.length * 13 + 8);
-                ctx.strokeStyle = C.line;
-                ctx.strokeRect(bx + 0.5, by + 0.5, 159, lines.length * 13 + 7);
-                lines.forEach(([k, v], i) => {
-                    text(ctx, k, bx + 6, by + 10 + i * 13, 9, C.dim);
-                    text(ctx, v, bx + 154, by + 10 + i * 13, 10, C.text, "right");
-                });
-            }
-        }
-        /* The legend : the average of each step over the last second */
-        const s = Insp.stats || {};
-        let ly = gy + 4;
-        for (const st of STEPS) {
-            const has = Insp.native || st.key == "js" || st.key == "paint";
-            ctx.fillStyle = has ? st.color : "rgba(79,227,255,0.15)";
-            ctx.fillRect(w - 136, ly - 4, 8, 8);
-            text(ctx, st.label, w - 122, ly, 10, has ? C.text : C.dim);
-            const v = Insp.native ? avgKey(st.key) : st.key == "js" ? s.js : st.key == "paint" ? s.paint : null;
-            text(ctx, v === null || v === undefined ? "n/a" : v.toFixed(2), w - 20, ly, 10, has ? st.color : C.dim, "right");
-            ly += 15;
-        }
-        if (!Insp.native) text(ctx, "native steps: needs", w - 136, ly + 6, 9, C.dim), text(ctx, "getFrameRecords()", w - 136, ly + 18, 9, C.dim);
-        if (Insp.paused) text(ctx, P.holo.xray.open ? "PAUSED  CLICK A FRAME : ITS X-RAY  ELSEWHERE : RESUME" : "PAUSED  CLICK TO RESUME", gx + gw / 2, gy + 10, 11, C.amber, "center");
-        else text(ctx, "CLICK A FRAME : X-RAY", gx + gw, gy - 8, 9, C.dim, "right");
-    }
-
-    function avgKey(key) {
-        const now = targetNow() - STREAM_DELAY;
-        let s = 0, n = 0;
-        for (let i = Insp.frames.length - 1; i >= 0 && Insp.frames[i].t > now - 1000; i--) {
-            s += Insp.frames[i][key] || 0;
-            n++;
-        }
-        return n ? s / n : 0;
-    }
-
-    /* The telemetry : rings and lines */
-    function drawTelemetry(p, now) {
-        const ctx = p.ctx, w = p.w, h = p.h;
-        HUD.frame(p, null, now);
-        const s = Insp.stats || {};
-        const rr = 30, y = 82, step = (w - 20) / 4;
-        HUD.ring(ctx, 10 + step * 0.5, y, rr, (s.fps || 0) / 165, String(s.fps || 0), "FPS", C.amber, "frames/s");
-        HUD.ring(ctx, 10 + step * 1.5, y, rr, (s.work || 0) / 8.33, (s.work || 0).toFixed(1), "WORK MS", s.work > 8.33 ? C.red : C.cyan, "of 8.3");
-        HUD.ring(ctx, 10 + step * 2.5, y, rr, s.drawn || 0, Math.round((s.drawn || 0) * 100) + "%", "DRAWN", C.green, "of frames");
-        HUD.ring(ctx, 10 + step * 3.5, y, rr, s.damage || 0, Math.round((s.damage || 0) * 100) + "%", "DAMAGE", C.pink, "of window");
-        /* The lines : the last 240 frames */
-        const frames = Insp.frames.slice(-240);
-        const mem = Insp.native ? frames.map((f) => (f.heap || 0) / 1048576) : Insp.memory.map((m) => m.m ? (m.m.heapUsed || m.m.rss || 0) / 1048576 : 0);
-        const rows = [
-            ["JS", frames.map((f) => f.js || 0), 4, C.amber, (v) => v.toFixed(2) + " ms"],
-            ["PAINT()", frames.map((f) => f.paint || 0), 4, "#ffd86b", (v) => v.toFixed(2) + " ms"],
-            ["REPAINTS", frames.map((f) => f.repaints || 0), 20, C.violet, (v) => String(Math.round(v))],
-            ["DAMAGE", frames.map((f) => f.pixels || 0), (Insp.layers ? Insp.layers.width * Insp.layers.height : 1), C.pink, (v) => Math.round(v / 1000) + " kpx"],
-            ["INTERVAL", frames.map((f) => f.dt || 0), 20, C.cyan, (v) => v.toFixed(2) + " ms"],
-            ["CHANGED", frames.map((f) => f.changed || 0), Math.max(4, ...frames.map((f) => f.composed || 0)), C.hi, (v) => Insp.native ? Math.round(v) + " cv" : "n/a"],
-            ["GC", frames.map((f) => f.gcMs || 0), 4, C.red, (v) => Insp.native ? v.toFixed(2) + " ms" : "n/a"],
-            ["HEAP", mem, Math.max(1, ...mem) * 1.2, C.green, (v) => mem.length && mem[mem.length - 1] ? v.toFixed(1) + " MB" : "n/a"]
-        ];
-        const top = 140, rh = Math.min(26, (h - top - 10) / rows.length);
-        rows.forEach(([label, values, max, color, fmt], i) => {
-            const ry = top + i * rh;
-            text(ctx, label, 14, ry + rh / 2, 10, C.dim);
-            const last = values.length ? values[values.length - 1] : 0;
-            text(ctx, fmt(last), w - 14, ry + rh / 2, 10, color, "right");
-            ctx.fillStyle = "rgba(79,227,255,0.04)";
-            ctx.fillRect(80, ry + 3, w - 170, rh - 6);
-            HUD.spark(ctx, 80, ry + 3, w - 170, rh - 6, values, Math.max(max, 1e-6), color, hexA(color, 0.25));
-        });
-    }
-
-    /* The events : a waterfall of the last 10 seconds */
-    const KINDS = { input: C.green, emit: C.cyan, net: C.violet, store: C.amber, log: C.dim };
-    function drawEvents(p, now) {
-        const ctx = p.ctx, w = p.w, h = p.h;
-        HUD.frame(p, null, now);
-        const tNow = targetNow(), span = 10000;
-        const tx = 120, tw = w - tx - 14;
-        const X = (t) => tx + (t - (tNow - span)) / span * tw;
-        /* The density strip */
-        ctx.fillStyle = "rgba(79,227,255,0.04)";
-        ctx.fillRect(tx, 36, tw, 16);
-        for (let s = 0; s <= 10; s++) {
-            const x = X(tNow - span + s * 1000 - (tNow % 1000));
-            if (x < tx) continue;
-            ctx.fillStyle = "rgba(79,227,255,0.15)";
-            ctx.fillRect(x, 36, 1, 16);
-        }
-        for (const e of Insp.events) {
-            if (e.t < tNow - span) continue;
-            ctx.fillStyle = KINDS[e.kind] || C.cyan;
-            ctx.fillRect(X(e.t), 38, 1.5, 12);
-        }
-        text(ctx, "-10 s", tx, 60, 9, C.dim);
-        text(ctx, "NOW", tx + tw, 60, 9, C.dim, "right");
-        /* The rows, the newest on top */
-        const rh = 17, rows = Math.floor((h - 76) / rh);
-        const list = [];
-        for (let i = Insp.events.length - 1; i >= 0 && list.length < rows; i--) {
-            const e = Insp.events[i];
-            if (e.kind == "net" && e.dur < 0 && Insp.events.some((x) => x.end && x.t === e.t)) continue;
-            list.push(e);
-        }
-        list.forEach((e, i) => {
-            const y = 76 + i * rh, col = KINDS[e.kind] || C.cyan;
-            const age = (tNow - e.t) / 1000;
-            const a = clamp(1 - age / 30, 0.35, 1);
-            ctx.fillStyle = hexA(col, 0.9 * a);
-            ctx.fillRect(12, y - 4, 4, 8);
-            text(ctx, e.name.slice(0, 13).toUpperCase(), 22, y, 10, hexA(col, a));
-            /* On the time line : a tick, or a bar for what lasts (a request) */
-            const x = X(e.t);
-            if (x >= tx) {
-                ctx.fillStyle = hexA(col, 0.25);
-                ctx.fillRect(tx, y, Math.max(0, x - tx), 1);
-                if (e.dur > 0) {
-                    ctx.fillStyle = hexA(col, 0.8);
-                    ctx.fillRect(x, y - 4, Math.max(2, e.dur / span * tw), 8);
-                } else if (e.dur < 0) {
-                    ctx.fillStyle = hexA(col, 0.5 + 0.5 * Math.sin(now / 120));
-                    ctx.fillRect(x, y - 4, Math.max(2, X(tNow) - x), 8);
-                } else {
-                    ctx.fillStyle = col;
-                    ctx.fillRect(x - 1, y - 5, 2, 10);
-                }
-            }
-            text(ctx, e.detail.slice(0, 48), Math.min(Math.max(tx + 4, x + 6), tx + tw - 4), y, 9, hexA(C.text, 0.75 * a), x > tx + tw * 0.6 ? "right" : "left");
-        });
-        if (!list.length) text(ctx, "NO EVENT YET : CLICK, TYPE, EMIT, FETCH...", w / 2, h / 2, 11, C.dim, "center");
-    }
-
-    /* The stores : the time line of the mutations, the playhead travels */
-    function drawStore(p, now) {
-        const ctx = p.ctx, w = p.w, h = p.h;
-        HUD.frame(p, Insp.storeLive ? null : C.amber, now);
-        const hist = Insp.store.history || [];
-        const tx = 16, tw = w - 32, ty = 64;
-        P.store.track = { x: tx, y: ty - 14, w: tw, h: 28 };
-        P.store.buttons = [];
-        if (!hist.length) {
-            text(ctx, "NO STORE IN THIS APPLICATION", w / 2, h / 2, 11, C.dim, "center");
-            return;
-        }
-        const n = hist.length, X = (i) => tx + (n == 1 ? tw : i / (n - 1) * tw);
-        ctx.fillStyle = "rgba(79,227,255,0.08)";
-        ctx.fillRect(tx, ty - 1, tw, 2);
-        const colors = new Map();
-        const palette = [C.cyan, C.amber, C.green, C.violet, C.pink];
-        for (let i = 0; i < n; i++) {
-            const e = hist[i];
-            if (!colors.has(e.storeId)) colors.set(e.storeId, palette[colors.size % palette.length]);
-            const col = e.kind == "action" ? C.hi : colors.get(e.storeId);
-            const x = X(i), big = e.kind == "action";
-            ctx.fillStyle = hexA(col, i <= Insp.storeCursor ? 0.95 : 0.3);
-            ctx.fillRect(x - (big ? 1.5 : 0.5), ty - (big ? 10 : 6), big ? 3 : 1, big ? 20 : 12);
-        }
-        const cur = clamp(Insp.storeCursor === undefined ? n - 1 : Insp.storeCursor, 0, n - 1);
-        const cx = X(cur);
-        ctx.fillStyle = hexA(Insp.storeLive ? C.cyan : C.amber, 0.18);
-        ctx.fillRect(tx, ty - 12, cx - tx, 24);
-        ctx.fillStyle = Insp.storeLive ? C.cyan : C.amber;
-        ctx.shadowColor = ctx.fillStyle;
-        ctx.shadowBlur = 10;
-        ctx.fillRect(cx - 1, ty - 16, 2, 32);
-        ctx.beginPath();
-        ctx.moveTo(cx - 6, ty - 20);
-        ctx.lineTo(cx + 6, ty - 20);
-        ctx.lineTo(cx, ty - 13);
-        ctx.closePath();
-        ctx.fill();
-        ctx.shadowBlur = 0;
-        ctx.shadowColor = "rgba(0,0,0,0)";
-        const e = hist[cur];
-        text(ctx, "#" + e.index + "  " + (e.kind || "").toUpperCase() + "  " + (e.storeId || "") + (e.name ? "." + e.name : ""), 16, ty + 28, 11, Insp.storeLive ? C.text : C.amber);
-        text(ctx, (e.summary || "").slice(0, Math.floor((w - 32) / 6.2)), 16, ty + 44, 10, C.dim);
-        /* The state at the playhead */
-        const st = Insp.storeLive ? Object.fromEntries((Insp.store.stores || []).map((s) => [s.id, s.state])) : Insp.storeState;
-        let y = ty + 64;
-        if (st) {
-            for (const id of Object.keys(st)) {
-                const line = id + " " + JSON.stringify(st[id]);
-                text(ctx, line.slice(0, Math.floor((w - 32) / 6.2)), 16, y, 10, colors.get(id) || C.text);
-                y += 15;
-                if (y > h - 14) break;
-            }
-        }
-        const live = HUD.button(ctx, w - 70, 34, Insp.storeLive ? "LIVE" : "GO LIVE", Insp.storeLive, C.green);
-        P.store.buttons.push(Object.assign(live, { fn: () => travel(n - 1) }));
-        text(ctx, cur + 1 + " / " + n, w - 80, 44, 10, C.dim, "right");
-    }
-
-    function drawTreeFrame(p, now) {
-        HUD.frame(p, null, now);
-    }
-
-    function drawNodeFrame(p, now) {
-        HUD.frame(p, Insp.selected ? null : null, now);
-        const n = Insp.node;
-        if (!n || !Insp.selected) {
-            text(p.ctx, "SELECT AN ELEMENT : TREE, HOLOGRAM OR PICK", p.w / 2, 60, 11, C.dim, "center");
-            return;
-        }
-        text(p.ctx, label({ tag: n.tag, name: n.attrs.id || "", cls: n.attrs.class || "", text: n.text }).slice(0, 34), 16, 44, 12, C.amber);
-        text(p.ctx, Math.round(n.w) + "×" + Math.round(n.h) + " @ " + Math.round(n.x) + "," + Math.round(n.y), p.w - 16, 44, 10, C.dim, "right");
-    }
-
-    function drawConsoleFrame(p, now) {
-        HUD.frame(p, null, now);
-        text(p.ctx, ">", 18, p.h - 24, 14, C.amber);
-    }
-
-    /* }}} */
-    /* {{{ Modes, radial menu */
 
     function setHeat(on) {
-        Insp.heat = on;
-        agent("setHeat", on).catch(() => {});
-    }
-
-    function setPick(on) {
-        Insp.pick = on;
-        agent("setPick", on).catch(() => {});
+        Insp.heat = !!on;
+        if (ready()) agent("setHeat", Insp.heat).catch(() => {});
+        markDirty("top");
     }
 
     function setRecording(on) {
-        Insp.recording = on;
-        agent("record", on).catch(() => {});
+        Insp.recording = !!on;
+        if (ready()) agent("record", Insp.recording).catch(() => {});
+        markDirty("top");
     }
 
-    let radial = null;
-    function openRadial(x, y) {
-        UI.blur && UI.blur();
-        const holo = P.holo.holo;
-        radial.open(x, y, [
-            { label: "PICK", hint: "PICK AN ELEMENT\nIN THE APP", color: C.green, on: Insp.pick, run: () => setPick(!Insp.pick) },
-            { label: "HEAT", hint: "HEAT MAP\nON THE APP", color: C.red, on: Insp.heat, run: () => setHeat(!Insp.heat) },
-            { label: Insp.recording ? "PAUSE" : "RECORD", hint: "FRAME\nRECORDING", color: C.amber, on: Insp.recording, run: () => setRecording(!Insp.recording) },
-            { label: "SPIN", hint: "TURN THE\nHOLOGRAM", on: holo.spin, run: () => { holo.spin = !holo.spin; } },
-            { label: "Z-ORDER", hint: holo.mode == "depth" ? "PLANES BY\nCOMPOSITION" : "PLANES BY\nTREE DEPTH", color: C.violet, on: holo.mode != "depth", run: () => { holo.mode = holo.mode == "depth" ? "order" : "depth"; } },
-            { label: "FIND", hint: "FIND AN ELEMENT\nCTRL+P", run: () => findElement() },
-            { label: "CLEAR", hint: "CLEAR THE\nCONSOLE", run: () => { Insp.log = []; scheduleConsole(); } },
-            { label: "TARGETS", hint: "FIND THE APPS\nTO INSPECT", color: C.pink, run: () => chooseTarget() }
-        ]);
-    }
-    Insp.openRadial = openRadial;
-
-    /*
-        The applications that can be inspected : the ports that answer /json/list
-        on this machine (9222 to 9240, and the one used now)
-    */
-    function discover() {
-        const ports = new Set();
-        for (let p = 9222; p <= 9240; p++) ports.add(p);
-        const cur = /:(\d+)/.exec(Insp.url);
-        if (cur) ports.add(Number(cur[1]));
-        const one = (port) => new Promise((resolve) => {
-            let h;
-            const timer = setTimeout(() => resolve([]), 1500);
-            const done = (v) => { clearTimeout(timer); resolve(v); };
-            try { h = new HTTP("http://127.0.0.1:" + port + "/json/list"); } catch (e) { return done([]); }
-            h.on("error", () => done([]));
-            h.on("response", (ev) => {
-                let list = ev && ev.data;
-                if (typeof list == "string") { try { list = JSON.parse(list); } catch (e) { list = []; } }
-                done(Array.isArray(list) ? list.filter((t) => t.webSocketDebuggerUrl).map((t) => ({ port, title: t.title || t.description || "application", url: t.url || "" })) : []);
-            });
-            h.request({ method: "GET" });
-        });
-        return Promise.all(Array.from(ports).map(one)).then((r) => r.flat());
+    function setPaused(on) {
+        Insp.paused = !!on;
+        markDirty("top");
     }
 
-    function chooseTarget() {
-        Insp.link = Insp.link == "LIVE" ? "LIVE" : "SCANNING";
-        discover().then((targets) => {
-            const items = targets.map((t) => ({
-                label: t.title + "   127.0.0.1:" + t.port, group: "Applications with remote debugging",
-                keywords: t.url, onSelect: () => connect("ws://127.0.0.1:" + t.port + "/")
-            }));
-            items.push({ label: "Connect again to " + Insp.url.replace(/^ws:\/\//, ""), group: "Actions", onSelect: () => connect(Insp.url) });
-            UI.command(items, { placeholder: targets.length + " application(s) found : choose one...", emptyText: "Nothing listens on 9222-9240" });
-        });
-    }
-    Insp.discover = discover;
-
-    function findElement() {
-        const items = [];
-        for (const [id, n] of byId) {
-            items.push({ label: n.label + "   " + n.detail, group: "Elements", value: id, onSelect: () => {
-                selectElement(id);
-                highlight(id);
-            } });
-        }
-        UI.command(items, { placeholder: "Find an element..." });
+    function reloadTarget() {
+        if (!Insp.cdp) return;
+        Insp.cdp.send("Page.reload", {}).catch(() => {});
     }
 
-    /* }}} */
-    /* {{{ Building the window */
-
-    /*
-        The panel in the middle shows one view at a time : the hologram, the
-        sound, the GPU, the memory or the profiler (tabs in its title, Ctrl+1
-        to 5). The
-        x-ray of a frame takes it while open.
-    */
-    const VIEWS = [
-        { key: "holo", label: "HOLOGRAM", title: "HOLOGRAM // CANVAS STACK", tag: () => Insp.layers ? Insp.layers.layers.length + " CANVASES" : "" },
-        { key: "sound", label: "SOUND", title: "SOUND // ENGINE", tag: () => "require(\"Sound\")" },
-        { key: "gpu", label: "GPU", title: "GPU // WEBGL", tag: () => P.holo && P.holo.gpu ? P.holo.gpu.ctxs.size + " WEBGL CANVASES" : "" },
-        { key: "memory", label: "MEMORY", title: "MEMORY // HEAP AND SURFACES", tag: () => {
-            const m = P.holo && P.holo.memory && P.holo.memory.info;
-            return m ? m.canvases.length + " CANVASES" : "";
-        } },
-        { key: "profile", label: "PROFILER", title: "PROFILER // MAIN THREAD", tag: () => {
-            const pv = P.holo && P.holo.profile;
-            return !pv ? "" : pv.running ? "SAMPLING  " + pv.nodes.size + " NODES" : pv.enabled ? "" : "STOPPED";
-        } }
-    ];
-    Insp.view = "holo";
-
-    function setView(key) {
-        if (!VIEWS.find((v) => v.key == key)) return;
-        if (P.holo.xray.open) P.holo.xray.close();
-        if (key != "gpu" && ready()) P.holo.gpu.leave(agent);
-        Insp.view = key;
+    function travel(index) {
+        if (!ready()) return;
+        agent("restore", index).then(() => {
+            refreshStores();
+            refreshTree();
+        }).catch(() => {});
     }
 
-    function drawCenter(p, now) {
-        const view = VIEWS.find((v) => v.key == Insp.view);
-        if (p.xray.open) {
-            p.title = "FRAME X-RAY // WHAT RAN";
-            p.tag = "";
-            p.xray.draw(now);
-            return;
-        }
-        p.title = view.title;
-        p.tag = view.tag;
-        if (view.key == "holo") p.holo.draw(now);
-        else {
-            HUD.frame(p, null, now);
-            if (view.key == "sound") p.sound.draw(now, targetNow());
-            else if (view.key == "gpu") p.gpu.draw(now, targetNow(), Insp.frames);
-            else if (view.key == "memory") p.memory.draw(now, targetNow(), Insp.frames);
-            else if (view.key == "profile") p.profile.draw(now, targetNow(), Insp.frames);
-        }
-        /* The tabs, after the title */
-        const ctx = p.ctx;
-        let x = 20 + HUD.textWidth(ctx, view.title, 12) + 22;
-        p.tabs = [];
-        for (const v of VIEWS) {
-            const w = HUD.textWidth(ctx, v.label, 9) + 14, on = v.key == Insp.view;
-            ctx.fillStyle = on ? hexA(C.cyan, 0.2) : "rgba(79,227,255,0.04)";
-            ctx.fillRect(x, 7, w, 16);
-            ctx.strokeStyle = on ? C.cyan : C.dimLine;
-            ctx.lineWidth = 1;
-            ctx.strokeRect(x + 0.5, 7.5, w - 1, 15);
-            text(ctx, v.label, x + w / 2, 18, 9, on ? C.hi : C.dim, "center");
-            p.tabs.push({ x, y: 7, w, h: 16, key: v.key });
-            x += w + 4;
-        }
-    }
-
-    function mouseCenter(type, x, y, e) {
-        const p = P.holo;
-        if (!p.xray.open && type == "down") {
-            const tab = (p.tabs || []).find((t) => HUD.inRect(t, x, y));
-            if (tab) { setView(tab.key); return true; }
-        }
-        if (p.xray.open) return p.xray.mouse(type, x, y, e);
-        if (Insp.view == "holo") return p.holo.mouse(type, x, y, e);
-        if (Insp.view == "sound") return p.sound.mouse(type, x, y, e);
-        if (Insp.view == "gpu") return p.gpu.mouse(type, x, y, e);
-        if (Insp.view == "memory") return p.memory.mouse(type, x, y, e);
-        if (Insp.view == "profile") return p.profile.mouse(type, x, y, e);
-        return true;
-    }
-
-    function build() {
-        root = document.canvas;
-        root.style.backgroundColor = C.bg;
-        P.bg = HUD.panel(root, null, null, (p, now) => HUD.background(p, P.streams, now));
-        P.top = HUD.panel(root, null, null, drawTop);
-        P.tree = HUD.panel(root, "ELEMENT TREE", () => byId.size + " NODES", drawTreeFrame);
-        P.node = HUD.panel(root, "NODE // NSS LIVE", "EDIT: CLICK A VALUE", drawNodeFrame);
-        P.holo = HUD.panel(root, "HOLOGRAM // CANVAS STACK", () => Insp.layers ? Insp.layers.layers.length + " CANVASES" : "", null);
-        P.holo.holo = new Holo(P.holo);
-        P.holo.xray = new XRay(P.holo);
-        P.holo.sound = new SoundView(P.holo);
-        P.holo.gpu = new GPUView(P.holo);
-        P.holo.gpu.onPick = (id) => selectElement(id);
-        P.holo.memory = new MemoryView(P.holo);
-        P.holo.memory.onPick = (id) => selectElement(id);
-        P.holo.memory.onHover = (id) => highlight(id);
-        P.holo.profile = new ProfileView(P.holo);
-        P.holo.profile.onFrame = (f) => openXRay(f);
-        P.holo.draw = drawCenter;
-        P.holo.mouse = mouseCenter;
-        P.holo.xray.onClose = () => { setPaused(false); };
-        P.holo.xray.onPick = (id) => selectElement(id);
-        P.holo.xray.onFrame = (f, dir) => {
-            const i = Insp.frames.indexOf(f), g = Insp.frames[i + dir];
-            if (i >= 0 && g) openXRay(g);
-        };
-        P.stream = HUD.panel(root, "FRAME STREAM // TIME PER STEP", () => (Insp.native ? "NATIVE RECORDS" : "SAMPLED BY THE AGENT") + "  4 S", drawStream);
-        P.stream.mouse = (type, x) => {
-            if (type == "move") P.stream.cursor = x;
-            if (type == "leave") P.stream.cursor = undefined;
-            /* A click opens the x-ray of the frame under it (and pauses), a click outside of the frames resumes */
-            if (type == "down") {
-                const f = frameAtCursor();
-                if (f) openXRay(f);
-                else if (Insp.paused) P.holo.xray.open ? P.holo.xray.close() : setPaused(false);
-                else setPaused(true);
-            }
-            return true;
-        };
-        P.console = HUD.panel(root, "CONSOLE // REPL", () => counts.log + " LOG  " + counts.warn + " WARN  " + counts.error + " ERR", drawConsoleFrame);
-        P.telemetry = HUD.panel(root, "TELEMETRY", "LAST SECOND", drawTelemetry);
-        P.events = HUD.panel(root, "EVENT STREAM", "INPUT EMIT NET", drawEvents);
-        P.store = HUD.panel(root, "STORE // TIME TRAVEL", "DRAG THE PLAYHEAD", drawStore);
-        P.store.mouse = (type, x, y) => {
-            if (type == "down") {
-                for (const b of P.store.buttons) if (HUD.inRect(b, x, y)) { b.fn(); return true; }
-                if (HUD.inRect(P.store.track, x, y)) P.store.dragging = true;
-            }
-            if (type == "up") P.store.dragging = false;
-            if ((type == "down" || type == "move") && P.store.dragging) {
-                const n = (Insp.store.history || []).length, t = P.store.track;
-                if (n) travel(Math.round(clamp((x - t.x) / t.w, 0, 1) * (n - 1)));
-            }
-            return true;
-        };
-        P.top.mouse = (type, x, y) => {
-            if (type == "down") for (const b of P.top.buttons || []) if (HUD.inRect(b, x, y)) b.fn();
-            if (type == "move") {
-                const b = (P.top.buttons || []).find((r) => r.name && HUD.inRect(r, x, y));
-                P.top.hot = b ? b.name : null;
-            }
-            if (type == "leave") P.top.hot = null;
-            return true;
-        };
-
-        /* The components of the kit, over their panels */
-        const tree = P.tree.el = new UI.Tree({});
-        tree.rowHeight = 22;
-        tree.on("select", (e) => selectElement(e.node.id, true));
-        tree.on("hover", (e) => highlight(e.node ? e.node.id : 0));
-        tree.on("toggle", (e) => e.open ? openIds.add(e.node.id) : openIds.delete(e.node.id));
-        place(tree);
-        const box = P.node.box = new UI.InspBoxmodel({});
-        place(box);
-        const scroll = P.node.scroll = new UI.ScrollArea({});
-        const props = P.node.props = new UI.InspProps({});
-        scroll.viewport.add(props);
-        props.on("edit", edit);
-        place(scroll);
-        const c = P.console.el = new UI.Tree({});
-        c.rowHeight = 20;
-        c.guides = false;
-        c.loadChildren = (node) => agent("expand", node._ref).then((list) => list.map((d) => valueNode(d.key, d)));
-        place(c);
-        const repl = P.console.repl = new UI.Input({ size: "sm", placeholder: "evaluate in the application  (tab: complete, up/down: history)" });
-        place(repl);
-        const suggest = new UI.InspSuggest({});
-        UI.layer().add(suggest);
-        Insp.suggest = suggest;
-        setupRepl(repl, suggest);
-
-        P.holo.holo.onHover = (id) => highlight(id);
-        P.holo.holo.onPick = (id) => selectElement(id);
-        radial = Insp.radial = new RadialMenu(root);
+    function openXRay(f, prev) {
+        if (!f || !P.perf || !P.perf.xray) return;
+        Insp.tab = "perf";
+        Insp.perfSub = "xray";
+        P.perf.xray.show(f, prev, (a, b) => agent("spans", a, b));
+        syncVisibility();
         layout();
     }
 
-    function place(el) {
-        el.style.position = "relative";
-        root.add(el);
+    function setTab(key) {
+        if (Insp.tab == key) return;
+        Insp.tab = key;
+        if (key == "elements") { refreshTree(); refreshTailwindStats(); if (Insp.elSub == "sheet") refreshNSSSheet(); }
+        if (key == "stores") refreshStores();
+        if (key == "router") refreshRouter();
+        if (key == "holo" && ready()) agent("layers").then((l) => { Insp.layers = l; P.holo.holo.setData(l); }).catch(() => {});
+        if (key == "perf" && Insp.perfSub == "telemetry" && ready()) agent("perfSnapshot").then((s) => { Insp.perfSnap = s; }).catch(() => {});
+        syncVisibility();
+        layout();
+        markDirty("top", "subbar", "tree", "elRight", "stores", "router", "console");
     }
 
-    function put(el, x, y, w, h) {
-        el.style.left = Math.round(x);
-        el.style.top = Math.round(y);
-        el.style.width = Math.max(10, Math.round(w));
-        el.style.height = Math.max(10, Math.round(h));
+    function setPerfSub(key) {
+        if (Insp.perfSub == key) return;
+        Insp.perfSub = key;
+        if (key == "gpu" && ready()) agent("gpu").then((g) => P.perf.gpu.setData(g)).catch(() => {});
+        if (key == "memory" && ready()) agent("memstats").then((m) => P.perf.memory.setData(m)).catch(() => {});
+        if (key == "telemetry" && ready()) agent("perfSnapshot").then((s) => { Insp.perfSnap = s; }).catch(() => {});
+        syncVisibility();
+        layout();
+        markDirty("subbar");
     }
 
-    function layout() {
-        const W = window.innerWidth, H = window.innerHeight, m = 10, g = 8;
-        HUD.place(P.bg, 0, 0, W, H);
-        P.streams = HUD.streams(W, H, 60);
-        HUD.place(P.top, m, m, W - 2 * m, 50);
-        const y0 = m + 50 + g, bottom = H - m;
-        const lw = Math.round(clamp(W * 0.2, 280, 360)), rw = Math.round(clamp(W * 0.24, 330, 430));
-        const cx = m + lw + g, cw = W - 2 * m - lw - rw - 2 * g, rx = W - m - rw;
-        const treeH = Math.round((bottom - y0 - g) * 0.5);
-        HUD.place(P.tree, m, y0, lw, treeH);
-        HUD.place(P.node, m, y0 + treeH + g, lw, bottom - y0 - treeH - g);
-        const consoleH = Math.round(clamp(H * 0.22, 170, 260)), streamH = Math.round(clamp(H * 0.2, 160, 220));
-        const holoH = bottom - y0 - consoleH - streamH - 2 * g;
-        HUD.place(P.holo, cx, y0, cw, holoH);
-        HUD.place(P.stream, cx, y0 + holoH + g, cw, streamH);
-        HUD.place(P.console, cx, bottom - consoleH, cw, consoleH);
-        const telH = 330, storeH = Math.round(clamp(H * 0.22, 170, 240));
-        HUD.place(P.telemetry, rx, y0, rw, telH);
-        HUD.place(P.events, rx, y0 + telH + g, rw, bottom - y0 - telH - storeH - 2 * g);
-        HUD.place(P.store, rx, bottom - storeH, rw, storeH);
-        put(P.tree.el, P.tree.x + 8, P.tree.y + 34, P.tree.w - 16, P.tree.h - 44);
-        put(P.node.box, P.node.x + 10, P.node.y + 58, P.node.w - 20, 150);
-        put(P.node.scroll, P.node.x + 6, P.node.y + 214, P.node.w - 12, P.node.h - 226);
-        put(P.console.el, P.console.x + 8, P.console.y + 34, P.console.w - 16, P.console.h - 82);
-        put(P.console.repl, P.console.x + 32, P.console.y + P.console.h - 40, P.console.w - 50, 30);
+    function setElSub(key) {
+        if (Insp.elSub == key) return;
+        Insp.elSub = key;
+        if (key == "sheet") refreshNSSSheet();
+        else if (Insp.nodeInfo) updateNodeWidgets(Insp.nodeInfo);
+        syncVisibility();
+        layout();
+        markDirty("subbar", "elRight");
     }
 
     /* }}} */
-    /* {{{ Mouse and keys */
+    /* {{{ Stats Computation */
 
-    const ORDER = ["top", "tree", "node", "holo", "stream", "console", "telemetry", "events", "store"];
-    let captured = null, overPanel = null;
-    function panelAt(x, y) {
-        for (const k of ORDER) {
-            const p = P[k];
-            if (x >= p.x && y >= p.y && x < p.x + p.w && y < p.y + p.h) return p;
-        }
-        return null;
+    function computeStats() {
+        const fs = Insp.frames;
+        const recent = fs.slice(-90);
+        const dtAvg = recent.length ? recent.reduce((s, f) => s + (f.dt || 16.7), 0) / recent.length : 0;
+        const fps = dtAvg > 0 ? Math.min(999, Math.round(1000 / dtAvg)) : 0;
+        const work = (f) => (f.js || 0) + (f.layout || 0) + (f.layerize || 0) + (f.comp || 0) + (f.draw || 0) + (f.flush || 0) + (f.events || 0);
+        const last = recent.length ? recent[recent.length - 1] : null;
+        const st = Insp.perfSnap && Insp.perfSnap.stats ? Insp.perfSnap.stats : null;
+        const renderMs = st && st.renderMs !== undefined ? st.renderMs : (last ? work(last) : 0);
+        const mem = Insp.memory.length ? Insp.memory[Insp.memory.length - 1] : null;
+        const ms = Insp.perfSnap && Insp.perfSnap.memStats ? Insp.perfSnap.memStats : null;
+        const surfMB = ms ? (ms.surfaceBytes / 1048576) : (st && st.surfaceBytes ? st.surfaceBytes / 1048576 : 0);
+        const heapMB = ms ? (ms.heap / 1048576) : (mem ? mem.heap / 1048576 : 0);
+        const rssMB = mem && mem.rss ? mem.rss / 1048576 : (heapMB + surfMB);
+        const budgetPct = Math.min(1, renderMs / 16.67);
+        return { fps, dtAvg, renderMs, rssMB, heapMB, surfMB, budgetPct, last, st };
     }
-    const posOf = (e) => [e.clientX !== undefined ? e.clientX : e.x, e.clientY !== undefined ? e.clientY : e.y];
-    const ownTarget = (e, p) => !e.target || e.target === root || e.target === p.canvas || e.target === p.chrome || e.target === P.bg.canvas || e.target === P.bg.chrome;
+
+    /* }}} */
+    /* {{{ Console & REPL */
+
+    const replHist = [];
+    let replIdx = -1;
+
+    function addLog(entry) {
+        Insp.log.push(entry);
+        if (Insp.log.length > 500) Insp.log.shift();
+        if (Insp.tab == "console") markDirty("console");
+    }
+
+    function runRepl(code) {
+        const src = String(code || "").trim();
+        if (!src) return;
+        replHist.push(src);
+        if (replHist.length > 80) replHist.shift();
+        replIdx = replHist.length;
+        addLog({ level: "in", time: Date.now(), args: [{ type: "string", text: "> " + src }] });
+        if (!ready()) {
+            addLog({ level: "error", time: Date.now(), args: [{ type: "error", text: "Not connected to target" }] });
+            return;
+        }
+        agent("evalRepl", src).then((res) => {
+            if (res && res.error) addLog({ level: "error", time: Date.now(), args: [{ type: "error", text: res.error }] });
+            else if (res) addLog({ level: "out", time: Date.now(), args: [res] });
+        }, (e) => addLog({ level: "error", time: Date.now(), args: [{ type: "error", text: String(e) }] }));
+    }
+
+    /* }}} */
+    /* {{{ Widgets (DOM/UIKit overlays for scrollable inputs & props) */
+
+    let W = {};
+
+    function createWidgets() {
+        /* 1. Elements tab: filter input + boxmodel + right scrollable props + class-adder */
+        W.treeFilter = new UI.Input({ size: "sm", placeholder: "Filter elements (tag, #id, .class)..." });
+        W.treeFilter.style.position = "absolute";
+        W.treeFilter.on("input", () => { Insp.treeFilter = (W.treeFilter.value || "").trim().toLowerCase(); markDirty("tree"); });
+
+        W.twInput = new UI.Input({ size: "sm", placeholder: "+ add Tailwind / NSS class (Enter)" });
+        W.twInput.style.position = "absolute";
+        W.twInput.on("keydown", (e) => {
+            if (e.keyCode == 13 && Insp.selected && Insp.nodeInfo) {
+                const add = (W.twInput.value || "").trim();
+                if (!add) return;
+                const cur = (Insp.nodeInfo.attrs && Insp.nodeInfo.attrs.class) ? String(Insp.nodeInfo.attrs.class).trim() : "";
+                const next = cur ? cur + " " + add : add;
+                W.twInput.value = "";
+                agent("setClasses", Insp.selected, next).then(() => {
+                    refreshNode(Insp.selected);
+                    refreshTree();
+                    refreshTailwindStats();
+                }).catch(() => {});
+            }
+        });
+
+        W.boxModel = new UI.InspBoxmodel({});
+        W.boxModel.style.position = "absolute";
+
+        W.elScroll = new UI.ScrollArea({});
+        W.elScroll.style.position = "absolute";
+        W.elScroll.style.backgroundColor = C.panel;
+
+        W.elProps = new UI.InspProps({});
+        W.elProps.on("edit", (e) => {
+            if (!Insp.selected) return;
+            if (e.section == "Props" || e.section == "Canvas") {
+                let v = e.value;
+                if (v === "true") v = true;
+                else if (v === "false") v = false;
+                else if (v !== "" && !isNaN(Number(v))) v = Number(v);
+                agent("setProp", Insp.selected, e.key, v).then(() => refreshNode(Insp.selected)).catch(() => {});
+            } else {
+                agent("setStyle", Insp.selected, e.key, e.value).then(() => refreshNode(Insp.selected)).catch(() => {});
+            }
+        });
+        W.elScroll.viewport.add(W.elProps);
+
+        /* 2. Stores tab: live-editable store state props */
+        W.storeScroll = new UI.ScrollArea({});
+        W.storeScroll.style.position = "absolute";
+        W.storeScroll.style.backgroundColor = C.panel;
+
+        W.storeProps = new UI.InspProps({});
+        W.storeProps.on("edit", (e) => {
+            if (!Insp.selectedStore) return;
+            agent("patchStore", Insp.selectedStore, e.key, e.value).then(() => refreshStores()).catch(() => {});
+        });
+        W.storeScroll.viewport.add(W.storeProps);
+
+        /* 3. Router tab: URL navigation input */
+        W.routerInput = new UI.Input({ size: "sm", placeholder: "/path?query=1 (Enter to push)" });
+        W.routerInput.style.position = "absolute";
+        W.routerInput.on("keydown", (e) => {
+            if (e.keyCode == 13) {
+                const path = (W.routerInput.value || "").trim();
+                if (path) {
+                    agent("routerNav", "push", path).then(() => refreshRouter()).catch(() => {});
+                }
+            }
+        });
+
+        /* 4. Console tab: REPL input + autocomplete suggestions */
+        W.repl = new UI.Input({ size: "sm", placeholder: "Evaluate JS in target... (Tab to complete, Up/Down history)" });
+        W.repl.style.position = "absolute";
+        W.suggest = new UI.InspSuggest({});
+        W.suggest.onChoose = (it) => {
+            const cur = W.repl.value || "";
+            const i = cur.lastIndexOf(W.suggest.prefix);
+            W.repl.value = (i >= 0 ? cur.slice(0, i) : cur) + it.name;
+            W.suggest.hide_();
+        };
+        W.repl.on("keydown", (e) => {
+            if (W.suggest.isShown()) {
+                if (e.keyCode == 38) { W.suggest.move(-1); return; }
+                if (e.keyCode == 40) { W.suggest.move(1); return; }
+                if (e.keyCode == 9 || e.keyCode == 13) { W.suggest.choose(); return; }
+                if (e.keyCode == 27) { W.suggest.hide_(); return; }
+            }
+            if (e.keyCode == 13) {
+                const code = W.repl.value;
+                W.repl.value = "";
+                runRepl(code);
+            } else if (e.keyCode == 38 && replHist.length) {
+                replIdx = Math.max(0, replIdx - 1);
+                W.repl.value = replHist[replIdx] || "";
+            } else if (e.keyCode == 40 && replHist.length) {
+                replIdx = Math.min(replHist.length, replIdx + 1);
+                W.repl.value = replHist[replIdx] || "";
+            } else if (e.keyCode == 9) {
+                const txt = W.repl.value || "";
+                if (ready() && txt) {
+                    agent("complete", txt).then((res) => {
+                        if (res && res.items && res.items.length) {
+                            W.suggest.show_(res.items, res.prefix || "", W.repl.left || 10, W.repl.top || 400);
+                        }
+                    }).catch(() => {});
+                }
+            }
+        });
+
+        for (const w of [W.treeFilter, W.twInput, W.boxModel, W.elScroll, W.storeScroll, W.routerInput, W.repl, W.suggest]) {
+            root.add(w);
+        }
+    }
+
+    function updateNodeWidgets(info) {
+        if (!W.boxModel || !W.elProps) return;
+        W.boxModel.setInfo(info);
+        if (Insp.elSub == "sheet") {
+            updateNSSWidget();
+            return;
+        }
+        const sections = [];
+        if (Insp.elSub == "styles") {
+            /* Matched NSS 2 rules */
+            if (info.nssMatched && Object.keys(info.nssMatched).length) {
+                for (const [sel, props] of Object.entries(info.nssMatched)) {
+                    sections.push({
+                        title: "NSS ." + sel,
+                        rows: Object.entries(props).map(([k, v]) => ({ key: k, value: v, editable: true }))
+                    });
+                }
+            }
+            sections.push({
+                title: "Layout",
+                add: true,
+                rows: Object.entries(info.style || {}).map(([k, v]) => ({ key: k, value: v, editable: true }))
+            });
+            sections.push({
+                title: "Paint",
+                add: true,
+                rows: Object.entries(info.paint || {}).map(([k, v]) => ({ key: k, value: v, editable: true }))
+            });
+        } else if (Insp.elSub == "props") {
+            const pRows = Object.entries(info.props || {}).map(([k, v]) => ({ key: k, value: v, editable: true }));
+            if (pRows.length) sections.push({ title: "Props", rows: pRows });
+            sections.push({
+                title: "Canvas",
+                rows: Object.entries(info.canvas || {}).map(([k, v]) => ({ key: k, value: v, editable: true }))
+            });
+            const aRows = Object.entries(info.attrs || {}).map(([k, v]) => ({ key: k, value: v, editable: false }));
+            if (aRows.length) sections.push({ title: "Attributes", rows: aRows });
+        }
+        W.elProps.setSections(sections);
+    }
+
+    function updateNSSWidget() {
+        if (!W.elProps) return;
+        const sheet = Insp.nssSheet || {};
+        const sels = Object.keys(sheet);
+        if (!sels.length) {
+            W.elProps.setSections([{ title: "NSS Stylesheet", rows: [{ key: "(empty)", value: "No NSS rules registered", editable: false }] }]);
+            return;
+        }
+        const sections = sels.slice(0, 80).map((sel) => ({
+            title: "." + sel,
+            rows: Object.entries(sheet[sel] || {}).map(([k, v]) => ({ key: k, value: v, editable: false }))
+        }));
+        W.elProps.setSections(sections);
+    }
+
+    function updateStorePropsWidget() {
+        if (!W.storeProps) return;
+        const st = (Insp.store.stores || []).find((s) => s.id === Insp.selectedStore);
+        if (!st) {
+            W.storeProps.setSections([{ title: "Stores", rows: [{ key: "(none)", value: "No Pinia store registered", editable: false }] }]);
+            return;
+        }
+        const rows = Object.entries(st.state || {}).map(([k, v]) => ({
+            key: k,
+            value: typeof v == "object" && v !== null ? JSON.stringify(v) : v,
+            editable: true
+        }));
+        const sections = [{ title: "State (" + st.id + ") — click value to edit", rows }];
+        if (st.actions && st.actions.length) {
+            sections.push({
+                title: "Actions",
+                rows: st.actions.map((a) => ({ key: a + "()", value: "action", editable: false, color: C.violet }))
+            });
+        }
+        W.storeProps.setSections(sections);
+    }
+
+    /* }}} */
+    /* {{{ Panel Renderers */
+
+    /* --- TOP BAR: Photoshop tool icons (left) + Section Tabs (center) + Live Status (right) --- */
+    function drawTop(p) {
+        if (!Insp.dirty.top) return;
+        Insp.dirty.top = false;
+        const ctx = p.ctx, w = p.w, h = p.h;
+        ctx.clearRect(0, 0, w, h);
+        ctx.fillStyle = C.header;
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = C.line;
+        ctx.fillRect(0, h - 1, w, 1);
+
+        p.hits = [];
+        let x = 8;
+        const tools = [
+            { id: "pick",   icon: "pick",   on: Insp.pick,      col: C.cyan,  tip: "Select Element" },
+            { id: "reload", icon: "reload", on: false,          col: C.text,  tip: "Reload" },
+            { id: "record", icon: "record", on: Insp.recording, col: C.red,   tip: "Record Frames" },
+            { id: "pause",  icon: Insp.paused ? "play" : "pause", on: Insp.paused, col: C.amber, tip: "Pause" },
+            { id: "heat",   icon: "heat",   on: Insp.heat,      col: C.amber, tip: "Repaint Heat" },
+            { id: "find",   icon: "find",   on: false,          col: C.text,  tip: "Find (Ctrl+P)" }
+        ];
+        for (const t of tools) {
+            const r = { x, y: 4, w: 24, h: 24, kind: "tool", id: t.id };
+            if (t.on || p.hoverId == "tool:" + t.id) {
+                ctx.fillStyle = t.on ? hexA(t.col, 0.20) : C.hover;
+                ctx.fillRect(r.x, r.y, r.w, r.h, 3);
+                if (t.on) {
+                    ctx.strokeStyle = hexA(t.col, 0.7);
+                    ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 3);
+                }
+            }
+            HUD.icon(ctx, t.icon, r.x + 12, r.y + 12, 12, t.on ? t.col : C.text);
+            p.hits.push(r);
+            x += 26;
+        }
+
+        /* Vertical hairline separator */
+        x += 6;
+        ctx.fillStyle = C.line;
+        ctx.fillRect(x, 6, 1, h - 12);
+        x += 10;
+
+        /* Primary Section Tabs */
+        for (const tab of TABS) {
+            const tw = textWidth(ctx, tab.label, 11) + 20;
+            const active = Insp.tab == tab.key;
+            const hov = p.hoverId == "tab:" + tab.key;
+            const r = { x, y: 0, w: tw, h: h - 1, kind: "tab", id: tab.key };
+            if (active) {
+                ctx.fillStyle = C.panel;
+                ctx.fillRect(r.x, 3, r.w, h - 3);
+                ctx.fillStyle = C.cyan;
+                ctx.fillRect(r.x, h - 2, r.w, 2);
+            } else if (hov) {
+                ctx.fillStyle = C.hover;
+                ctx.fillRect(r.x, 3, r.w, h - 4);
+            }
+            text(ctx, tab.label, r.x + r.w / 2, h / 2 + 1, 11, active ? C.hi : C.dim, "center");
+            p.hits.push(r);
+            x += tw + 2;
+        }
+
+        /* Right live telemetry summary pill */
+        const st = Insp.stats || computeStats();
+        const liveCol = Insp.link == "LIVE" ? C.green : Insp.link == "LOST" || Insp.link == "ERROR" ? C.red : C.amber;
+        const appName = Insp.info && Insp.info.title ? Insp.info.title : "";
+        const rightText = (st.fps ? st.fps + " fps  " : "") + (st.renderMs ? st.renderMs.toFixed(2) + " ms  " : "") + (appName ? appName + "  " : "");
+        text(ctx, Insp.link, w - 12, h / 2, 10, liveCol, "right");
+        const lw = textWidth(ctx, Insp.link, 10);
+        ctx.fillStyle = liveCol;
+        ctx.beginPath();
+        ctx.arc(w - 18 - lw, h / 2, 3, 0, 6.2832);
+        ctx.fill();
+        if (rightText) {
+            text(ctx, rightText, w - 28 - lw, h / 2, 10, C.dim, "right");
+        }
+    }
+
+    /* --- SUB-TAB BAR (used on Performance & Elements right pane) --- */
+    function drawSubbar(p) {
+        if (!Insp.dirty.subbar) return;
+        Insp.dirty.subbar = false;
+        const ctx = p.ctx, w = p.w, h = p.h;
+        ctx.clearRect(0, 0, w, h);
+        ctx.fillStyle = C.surface;
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = C.line;
+        ctx.fillRect(0, h - 1, w, 1);
+
+        p.hits = [];
+        const items = Insp.tab == "perf" ? PERF_SUBS : [];
+        let x = 10;
+        for (const it of items) {
+            const tw = textWidth(ctx, it.label, 11) + 18;
+            const active = Insp.perfSub == it.key;
+            const r = { x, y: 2, w: tw, h: h - 4, id: it.key };
+            if (active) {
+                ctx.fillStyle = hexA(C.cyan, 0.16);
+                ctx.fillRect(r.x, r.y, r.w, r.h, 3);
+                ctx.fillStyle = C.cyan;
+                ctx.fillRect(r.x + 2, h - 2, r.w - 4, 2);
+            }
+            text(ctx, it.label, r.x + r.w / 2, h / 2, 11, active ? C.hi : C.dim, "center");
+            p.hits.push(r);
+            x += tw + 4;
+        }
+    }
+
+    /* --- ELEMENTS TAB: LEFT TREE --- */
+    function flattenTree(node, depth, out, filter) {
+        if (!node) return;
+        const match = !filter
+            || (node.tag && node.tag.toLowerCase().includes(filter))
+            || (node.name && node.name.toLowerCase().includes(filter))
+            || (node.cls && node.cls.toLowerCase().includes(filter));
+        if (match) out.push({ node, depth });
+        if (node.children) {
+            for (const c of node.children) flattenTree(c, depth + 1, out, filter);
+        }
+    }
+
+    function drawTree(p) {
+        if (!Insp.dirty.tree) return;
+        Insp.dirty.tree = false;
+        HUD.frame(p, C.cyan, 0);
+        const ctx = p.ctx, w = p.w, h = p.h;
+        const rows = [];
+        flattenTree(Insp.tree, 0, rows, Insp.treeFilter || "");
+        p.rows = rows;
+        p.scroll = clamp(p.scroll || 0, 0, Math.max(0, rows.length * 20 - (h - 60)));
+
+        const topY = 62;
+        const visibleRows = Math.floor((h - topY - 4) / 20);
+        const startIdx = Math.floor(p.scroll / 20);
+        p.hitRows = [];
+
+        for (let i = startIdx; i < Math.min(rows.length, startIdx + visibleRows + 1); i++) {
+            const { node, depth } = rows[i];
+            const y = topY + (i * 20 - p.scroll);
+            if (y < topY - 4 || y > h - 18) continue;
+            const sel = node.id === Insp.selected;
+            const hov = node.id === Insp.hovered;
+            if (sel) {
+                ctx.fillStyle = hexA(C.cyan, 0.22);
+                ctx.fillRect(2, y, w - 4, 19, 2);
+            } else if (hov) {
+                ctx.fillStyle = C.hover;
+                ctx.fillRect(2, y, w - 4, 19, 2);
+            }
+            let x = 8 + Math.min(depth, 14) * 12;
+            const tagCol = node.hidden ? C.dim : C.cyan;
+            const tagStr = "<" + node.tag + ">";
+            text(ctx, tagStr, x, y + 10, 11, tagCol);
+            x += textWidth(ctx, tagStr, 11) + 4;
+            if (node.name) {
+                const idStr = "#" + node.name;
+                text(ctx, idStr, x, y + 10, 11, C.amber);
+                x += textWidth(ctx, idStr, 11) + 4;
+            }
+            if (node.cls) {
+                const clsStr = "." + node.cls.split(/\s+/).slice(0, 3).join(".");
+                const maxW = w - x - 64;
+                if (maxW > 20) text(ctx, clsStr.slice(0, Math.floor(maxW / 6.5)), x, y + 10, 10, C.violet);
+            }
+            text(ctx, node.w + "×" + node.h, w - 8, y + 10, 10, C.dim, "right");
+            p.hitRows.push({ y, h: 20, id: node.id });
+        }
+        text(ctx, rows.length + " nodes", w - 10, 13, 10, C.dim, "right");
+    }
+
+    /* --- ELEMENTS TAB: RIGHT HEADER (Sub-tabs + Tailwind v4 Class Pills + Native Paint Badge) --- */
+    function drawElRight(p) {
+        if (!Insp.dirty.elRight) return;
+        Insp.dirty.elRight = false;
+        HUD.frame(p, C.violet, 0);
+        const ctx = p.ctx, w = p.w;
+        p.hits = [];
+
+        /* Sub-tabs inside inspector right panel */
+        let x = 8;
+        for (const s of EL_SUBS) {
+            const tw = textWidth(ctx, s.label, 11) + 14;
+            const active = Insp.elSub == s.key;
+            const r = { x, y: 28, w: tw, h: 22, kind: "elsub", id: s.key };
+            if (active) {
+                ctx.fillStyle = hexA(C.cyan, 0.18);
+                ctx.fillRect(r.x, r.y, r.w, r.h, 3);
+                ctx.fillStyle = C.cyan;
+                ctx.fillRect(r.x + 2, r.y + r.h - 2, r.w - 4, 2);
+            }
+            text(ctx, s.label, r.x + r.w / 2, r.y + 11, 11, active ? C.hi : C.dim, "center");
+            p.hits.push(r);
+            x += tw + 4;
+        }
+
+        /* Native Paint & Tailwind Cache badges */
+        const info = Insp.nodeInfo;
+        if (info) {
+            const badge = info.nativePaint ? "NATIVE SKIA" : "JS PAINT";
+            const bCol = info.nativePaint ? C.green : C.amber;
+            text(ctx, badge, w - 10, 39, 10, bCol, "right");
+        }
+        if (Insp.twStats) {
+            const tw = Insp.twStats;
+            const hits = tw.l1Hits || 0, misses = tw.l1Misses || 0, entries = tw.l1Entries || 0;
+            const rate = (hits + misses) > 0 ? Math.round(hits * 100 / (hits + misses)) : 100;
+            text(ctx, "TW L1: " + entries + " · " + rate + "% hit", w - 10, 13, 10, C.dim, "right");
+        }
+
+        /* Tailwind / NSS Class Pills (click × to remove class live!) */
+        ctx.fillStyle = C.dimLine;
+        ctx.fillRect(1, 53, w - 2, 1);
+
+        if (Insp.elSub == "styles") {
+            let px = 10, py = 60;
+            const classes = (info && info.classes) ? info.classes : [];
+            if (!classes.length) {
+                text(ctx, "No classes — add Tailwind or NSS classes below", 10, 72, 10, C.dim);
+            } else {
+                for (let i = 0; i < classes.length; i++) {
+                    const c = classes[i];
+                    const col = c.kind == "nss" ? C.violet : C.cyan;
+                    const label = c.name + "  ×";
+                    const pw = textWidth(ctx, label, 10) + 12;
+                    if (px + pw > w - 10) { px = 10; py += 22; }
+                    if (py > 106) break;
+                    ctx.fillStyle = hexA(col, 0.16);
+                    ctx.fillRect(px, py, pw, 18, 3);
+                    ctx.strokeStyle = hexA(col, 0.55);
+                    ctx.strokeRect(px + 0.5, py + 0.5, pw - 1, 17, 3);
+                    text(ctx, c.name, px + 6, py + 9.5, 10, C.hi);
+                    text(ctx, "×", px + pw - 9, py + 9.5, 10, col, "center");
+                    p.hits.push({ x: px, y: py, w: pw, h: 18, kind: "rmclass", index: i, name: c.name });
+                    px += pw + 5;
+                }
+            }
+        }
+    }
+
+    /* --- PERFORMANCE TAB: TELEMETRY + 4 RING GAUGES + renderMs 8-STAGE BREAKDOWN + LIVE STREAM --- */
+    function drawTelemetry(p, now) {
+        HUD.frame(p, C.cyan, now);
+        const ctx = p.ctx, w = p.w, h = p.h;
+        const st = Insp.stats || computeStats();
+        p.frameHits = [];
+
+        /* Row 1: 4 Crisp Ring Gauges (kept from original Telemetry!) */
+        const gRowY = 96;
+        const gSpan = Math.min(w - 40, 920);
+        const gStart = (w - gSpan) / 2 + gSpan / 8;
+        const gStep = gSpan / 4;
+        const rr = Math.min(44, Math.max(30, Math.floor(gStep * 0.25)));
+
+        const fpsCol = st.fps >= 55 ? C.green : st.fps >= 30 ? C.amber : C.red;
+        HUD.ring(ctx, gStart, gRowY, rr, clamp(st.fps / 165, 0, 1), String(st.fps), "FPS", fpsCol, st.dtAvg ? st.dtAvg.toFixed(1) + " ms" : "—");
+
+        const rCol = st.renderMs <= 4 ? C.green : st.renderMs <= 12 ? C.amber : C.red;
+        HUD.ring(ctx, gStart + gStep, gRowY, rr, clamp(st.renderMs / 16.67, 0, 1), st.renderMs.toFixed(2), "RENDER LOOP", rCol, "ms active");
+
+        const memCol = st.rssMB < 400 ? C.cyan : st.rssMB < 900 ? C.amber : C.red;
+        HUD.ring(ctx, gStart + gStep * 2, gRowY, rr, clamp(st.rssMB / 512, 0, 1), Math.round(st.rssMB) + "M", "MEMORY", memCol, "heap " + Math.round(st.heapMB) + "M · gpu " + Math.round(st.surfMB) + "M");
+
+        const tw = Insp.twStats;
+        const twHits = tw ? (tw.l1Hits || 0) : 0, twMiss = tw ? (tw.l1Misses || 0) : 0;
+        const twRate = (twHits + twMiss) > 0 ? Math.round(twHits * 100 / (twHits + twMiss)) : 100;
+        const budgetPct = Math.round(clamp(st.renderMs / 16.67, 0, 1) * 100);
+        HUD.ring(ctx, gStart + gStep * 3, gRowY, rr, budgetPct / 100, budgetPct + "%", "60Hz BUDGET", budgetPct < 60 ? C.green : C.amber, tw ? "TW " + (tw.l1Entries || 0) + " (" + twRate + "%)" : "16.67 ms");
+
+        /* Row 2: 8-Stage Active Render Breakdown bar + exact ms chips */
+        const barY = gRowY + rr + 42;
+        const barX = 20, barW = w - 40;
+        text(ctx, "ACTIVE RENDER PIPELINE BREAKDOWN (EXCL. VSYNC)", barX, barY - 12, 10, C.dim);
+        const fs = st.st;
+        const last = st.last;
+        const vals = [
+            { label: "JS",       v: fs ? (fs.jsMs || 0)          : (last ? last.js || 0 : 0),       col: "#f5a623" },
+            { label: "Layout",   v: fs ? (fs.layoutMs || 0)      : (last ? last.layout || 0 : 0),   col: "#a78bfa" },
+            { label: "Layerize", v: fs ? (fs.layerizeMs || 0)    : (last ? last.layerize || 0 : 0), col: "#ec70b8" },
+            { label: "Compose",  v: fs ? (fs.compositionMs || 0) : (last ? last.comp || 0 : 0),     col: "#3dd68c" },
+            { label: "Draw",     v: fs ? (fs.drawMs || 0)        : (last ? last.draw || 0 : 0),     col: "#52a8ff" },
+            { label: "Flush",    v: fs ? (fs.flushMs || 0)       : (last ? last.flush || 0 : 0),    col: "#3b82f6" },
+            { label: "Events",   v: fs ? (fs.eventsMs || 0)      : (last ? last.events || 0 : 0),   col: "#5eead4" },
+            { label: "GPU Wait", v: fs ? (fs.gpuWaitMs || 0)     : (last ? last.wait || 0 : 0),     col: "#f25c66" }
+        ];
+        const total = Math.max(0.01, vals.reduce((a, b) => a + b.v, 0));
+        ctx.fillStyle = C.surface;
+        ctx.fillRect(barX, barY, barW, 16, 3);
+        let bx = barX;
+        for (const item of vals) {
+            const segW = (item.v / total) * barW;
+            if (segW >= 1) {
+                ctx.fillStyle = item.col;
+                ctx.fillRect(bx, barY, segW, 16);
+                bx += segW;
+            }
+        }
+        ctx.strokeStyle = C.line;
+        ctx.strokeRect(barX + 0.5, barY + 0.5, barW - 1, 15, 3);
+
+        /* Legend row */
+        let lx = barX;
+        const ly = barY + 28;
+        for (const item of vals) {
+            ctx.fillStyle = item.col;
+            ctx.fillRect(lx, ly - 4, 8, 8, 2);
+            const lbl = item.label + " " + item.v.toFixed(2) + "ms";
+            text(ctx, lbl, lx + 12, ly, 10, C.text);
+            lx += textWidth(ctx, lbl, 10) + 22;
+            if (lx > w - 110) break;
+        }
+
+        /* Row 3: Interactive Live Frame Stream (click any bar to open in X-Ray!) */
+        const streamY = ly + 28;
+        const streamH = Math.max(120, h - streamY - 26);
+        text(ctx, "LIVE FRAME STREAM — click any frame bar to inspect in X-Ray", barX, streamY - 10, 10, C.dim);
+        ctx.fillStyle = C.surface;
+        ctx.fillRect(barX, streamY, barW, streamH, 3);
+        ctx.strokeStyle = C.line;
+        ctx.strokeRect(barX + 0.5, streamY + 0.5, barW - 1, streamH - 1, 3);
+
+        /* 16.67 ms (60Hz) and 6.06 ms (165Hz) budget guide lines */
+        const maxMs = 24;
+        const y60 = streamY + streamH - (16.67 / maxMs) * streamH;
+        const y165 = streamY + streamH - (6.06 / maxMs) * streamH;
+        ctx.fillStyle = hexA(C.red, 0.35);
+        ctx.fillRect(barX + 1, y60, barW - 2, 1);
+        text(ctx, "16.7ms (60Hz)", barX + barW - 6, y60 - 7, 9, C.red, "right");
+        ctx.fillStyle = hexA(C.green, 0.35);
+        ctx.fillRect(barX + 1, y165, barW - 2, 1);
+        text(ctx, "6.1ms (165Hz)", barX + barW - 6, y165 - 7, 9, C.green, "right");
+
+        const frames = Insp.frames;
+        const barStep = 4;
+        const count = Math.min(frames.length, Math.floor((barW - 8) / barStep));
+        const start = frames.length - count;
+        for (let i = 0; i < count; i++) {
+            const f = frames[start + i];
+            const fx = barX + 4 + i * barStep;
+            let fy = streamY + streamH - 1;
+            for (const step of STEPS) {
+                if (step.key == "paint") continue;
+                const v = f[step.key] || 0;
+                if (v <= 0) continue;
+                const sh = clamp((v / maxMs) * streamH, 0.5, streamH - 2);
+                fy -= sh;
+                ctx.fillStyle = step.color;
+                ctx.fillRect(fx, fy, barStep - 1, sh);
+            }
+            p.frameHits.push({ x: fx, y: streamY, w: barStep, h: streamH, frame: f, prev: start + i > 0 ? frames[start + i - 1] : null });
+        }
+    }
+
+    /* --- STORES TAB: Pinia Store List + Live State Editor + Action Timeline with Time-Travel --- */
+    function drawStores(p) {
+        if (!Insp.dirty.stores) return;
+        Insp.dirty.stores = false;
+        HUD.frame(p, C.green, 0);
+        const ctx = p.ctx, w = p.w, h = p.h;
+        p.hits = [];
+
+        const leftW = 210;
+        const rightW = Math.min(380, Math.max(260, Math.round(w * 0.34)));
+        const midX = leftW;
+        const rightX = w - rightW;
+
+        /* Dividers */
+        ctx.fillStyle = C.line;
+        ctx.fillRect(midX, 26, 1, h - 26);
+        ctx.fillRect(rightX, 26, 1, h - 26);
+
+        /* Left column: Store list */
+        text(ctx, "REGISTERED STORES", 10, 40, 10, C.dim);
+        const list = Insp.store.stores || [];
+        if (!list.length) {
+            text(ctx, "No stores detected", 10, 66, 11, C.dim);
+        }
+        let y = 54;
+        for (const st of list) {
+            const sel = st.id === Insp.selectedStore;
+            const r = { x: 6, y, w: leftW - 12, h: 28, kind: "store", id: st.id };
+            ctx.fillStyle = sel ? hexA(C.cyan, 0.22) : C.surface;
+            ctx.fillRect(r.x, r.y, r.w, r.h, 3);
+            if (sel) {
+                ctx.fillStyle = C.cyan;
+                ctx.fillRect(r.x, r.y, 2, r.h);
+            }
+            text(ctx, st.id, r.x + 10, r.y + 10, 11, sel ? C.hi : C.text);
+            text(ctx, Object.keys(st.state || {}).length + " keys · " + (st.actions ? st.actions.length : 0) + " actions", r.x + 10, r.y + 21, 9, C.dim);
+            p.hits.push(r);
+            y += 32;
+        }
+        if (Insp.selectedStore) {
+            const rb = HUD.button(ctx, 10, h - 32, "$reset store", false, C.amber);
+            p.hits.push(Object.assign(rb, { kind: "resetStore", id: Insp.selectedStore }));
+        }
+
+        /* Right column: Mutation & Action Timeline with Time-Travel */
+        text(ctx, "TIME-TRAVEL TIMELINE", rightX + 10, 40, 10, C.dim);
+        const hist = (Insp.store.history || []).slice().reverse();
+        let hy = 54;
+        for (const ev of hist.slice(0, Math.floor((h - 62) / 36))) {
+            const r = { x: rightX + 8, y: hy, w: rightW - 16, h: 32, kind: "travel", index: ev.index };
+            ctx.fillStyle = C.surface;
+            ctx.fillRect(r.x, r.y, r.w, r.h, 3);
+            ctx.strokeStyle = C.dimLine;
+            ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 3);
+            const col = ev.kind == "action" ? C.violet : ev.kind == "initial" ? C.green : C.cyan;
+            text(ctx, "#" + ev.index + "  " + (ev.storeId || "init") + "  " + (ev.name || ev.kind), r.x + 8, r.y + 11, 10, col);
+            if (ev.summary) text(ctx, ev.summary.slice(0, 44), r.x + 8, r.y + 23, 9, C.dim);
+            text(ctx, "RESTORE", r.x + r.w - 8, r.y + 11, 9, C.cyan, "right");
+            p.hits.push(r);
+            hy += 36;
+        }
+    }
+
+    /* --- ROUTER TAB: Active Route + Params/Query + Push/Back/Forward + Routes Table --- */
+    function drawRouter(p) {
+        if (!Insp.dirty.router) return;
+        Insp.dirty.router = false;
+        HUD.frame(p, C.violet, 0);
+        const ctx = p.ctx, w = p.w;
+        p.hits = [];
+
+        const r = Insp.router || { active: false };
+        if (!r.active) {
+            text(ctx, "No active Router instance detected in target application (require('Router').createRouter).", 16, 56, 11, C.dim);
+            return;
+        }
+
+        /* Navigation buttons next to routerInput */
+        const bBack = HUD.button(ctx, 12, 34, "← Back", r.canGoBack, C.cyan);
+        const bFwd = HUD.button(ctx, bBack.x + bBack.w + 6, 34, "Forward →", r.canGoForward, C.cyan);
+        p.hits.push(Object.assign(bBack, { kind: "nav", action: "back" }));
+        p.hits.push(Object.assign(bFwd, { kind: "nav", action: "forward" }));
+
+        /* Active route card */
+        const cy = 68;
+        ctx.fillStyle = C.surface;
+        ctx.fillRect(12, cy, w - 24, 78, 3);
+        ctx.strokeStyle = C.line;
+        ctx.strokeRect(12.5, cy + 0.5, w - 25, 77, 3);
+        text(ctx, "ACTIVE ROUTE", 22, cy + 16, 10, C.dim);
+        text(ctx, r.fullPath || r.path || "/", 22, cy + 36, 15, C.cyan);
+        text(ctx, "name: " + (r.name || "—") + "   params: " + JSON.stringify(r.params || {}) + "   query: " + JSON.stringify(r.query || {}), 22, cy + 58, 10, C.text);
+
+        /* Registered routes (clickable to navigate!) */
+        let ry = cy + 98;
+        text(ctx, "REGISTERED ROUTES (click to push)", 12, ry, 10, C.dim);
+        ry += 16;
+        for (const rt of (r.routes || [])) {
+            const box = { x: 12, y: ry, w: Math.round(w * 0.52), h: 24, kind: "push", path: rt.path };
+            const active = rt.path === r.path || rt.name === r.name;
+            ctx.fillStyle = active ? hexA(C.cyan, 0.18) : C.surface;
+            ctx.fillRect(box.x, box.y, box.w, box.h, 3);
+            text(ctx, rt.path, box.x + 10, box.y + 12, 11, active ? C.hi : C.cyan);
+            text(ctx, rt.name || rt.component || "", box.x + box.w - 10, box.y + 12, 10, C.dim, "right");
+            if (!rt.path.includes(":") && rt.path !== "*") p.hits.push(box);
+            ry += 28;
+        }
+
+        /* History stack on right */
+        const hx = Math.round(w * 0.56);
+        let hy = cy + 98;
+        text(ctx, "HISTORY STACK", hx, hy, 10, C.dim);
+        hy += 16;
+        for (const hItem of (r.history || []).slice().reverse().slice(0, 14)) {
+            text(ctx, "•  " + hItem, hx, hy + 8, 11, C.text);
+            hy += 20;
+        }
+    }
+
+    /* --- CONSOLE TAB: Filterable Logs + Events Toggle + REPL --- */
+    function drawConsole(p) {
+        if (!Insp.dirty.console) return;
+        Insp.dirty.console = false;
+        HUD.frame(p, C.amber, 0);
+        const ctx = p.ctx, w = p.w, h = p.h;
+        p.hits = [];
+
+        /* Filter toolbar */
+        let fx = 10;
+        for (const lv of ["all", "log", "warn", "error"]) {
+            const b = HUD.button(ctx, fx, 30, lv.toUpperCase(), Insp.logFilter == lv && !Insp.showEvents, lv == "error" ? C.red : lv == "warn" ? C.amber : C.cyan);
+            p.hits.push(Object.assign(b, { kind: "filter", id: lv }));
+            fx += b.w + 6;
+        }
+        const bEv = HUD.button(ctx, fx + 8, 30, "EVENTS (" + Insp.events.length + ")", Insp.showEvents, C.violet);
+        p.hits.push(Object.assign(bEv, { kind: "toggleEvents" }));
+        const bClr = HUD.button(ctx, w - 68, 30, "Clear", false, C.dim);
+        p.hits.push(Object.assign(bClr, { kind: "clear" }));
+
+        ctx.fillStyle = C.dimLine;
+        ctx.fillRect(1, 56, w - 2, 1);
+
+        const listY = 62;
+        const listH = h - listY - 40;
+        const rowH = 20;
+        const maxRows = Math.max(1, Math.floor(listH / rowH));
+
+        if (Insp.showEvents) {
+            const slice = Insp.events.slice(-maxRows);
+            let y = listY;
+            for (const ev of slice) {
+                text(ctx, "[" + (ev.kind || "ev") + "]", 12, y + 10, 10, C.violet);
+                text(ctx, String(ev.name || ""), 86, y + 10, 10, C.hi);
+                text(ctx, String(ev.detail || ""), 220, y + 10, 10, C.dim);
+                y += rowH;
+            }
+        } else {
+            const items = Insp.log.filter((l) => Insp.logFilter == "all" || l.level == Insp.logFilter || l.level == "in" || l.level == "out");
+            const slice = items.slice(-maxRows);
+            let y = listY;
+            for (const l of slice) {
+                const col = l.level == "error" ? C.red : l.level == "warn" ? C.amber : l.level == "in" ? C.cyan : l.level == "out" ? C.green : C.text;
+                if (l.level == "error") {
+                    ctx.fillStyle = hexA(C.red, 0.10);
+                    ctx.fillRect(4, y, w - 8, rowH - 1);
+                }
+                const txt = (l.args || []).map((a) => a.text !== undefined ? a.text : a.preview || JSON.stringify(a)).join(" ");
+                text(ctx, txt.slice(0, Math.floor((w - 28) / 6.8)), 12, y + 10, 11, col);
+                y += rowH;
+            }
+        }
+    }
+
+    /* }}} */
+    /* {{{ Build, Visibility & Layout */
+
+    function build() {
+        root = document.canvas;
+        barH = (window.customTitleBar && window.titleBarStyle == "nidium") ? 32 : 0;
+
+        P.bg = HUD.panel(root, "", "", null);
+        P.top = HUD.panel(root, "", "", drawTop);
+        P.subbar = HUD.panel(root, "", "", drawSubbar);
+
+        /* Elements tab */
+        P.tree = HUD.panel(root, "Elements", "", drawTree);
+        P.elRight = HUD.panel(root, "Inspector", "", drawElRight);
+
+        /* Performance tab (5 sub-views sharing one panel area!) */
+        P.perf = HUD.panel(root, "Performance", "", (p, now) => {
+            if (Insp.perfSub == "telemetry") drawTelemetry(p, now);
+            else if (Insp.perfSub == "xray") p.xray.draw(now);
+            else if (Insp.perfSub == "profile") p.profile.draw(now, targetNow(), Insp.frames);
+            else if (Insp.perfSub == "memory") p.memory.draw(now, targetNow(), Insp.frames);
+            else if (Insp.perfSub == "gpu") p.gpu.draw(now, targetNow(), Insp.frames);
+        });
+        P.perf.xray = new XRay(P.perf);
+        P.perf.xray.onClose = () => setPerfSub("telemetry");
+        P.perf.xray.onPick = (id) => { setTab("elements"); selectElement(id); };
+        P.perf.profile = new ProfileView(P.perf);
+        P.perf.memory = new MemoryView(P.perf);
+        P.perf.gpu = new GPUView(P.perf);
+
+        /* Hologram tab */
+        P.holo = HUD.panel(root, "3D Layer Hologram", "drag orbit · wheel zoom · shift+wheel spread", (p, now) => {
+            p.holo.draw(now);
+        });
+        P.holo.holo = new Holo(P.holo);
+        P.holo.holo.onHover = (id) => { Insp.hovered = id; highlight(id); };
+        P.holo.holo.onPick = (id) => { setTab("elements"); selectElement(id); };
+
+        /* Stores tab */
+        P.stores = HUD.panel(root, "Pinia Stores", "live state & time-travel", drawStores);
+
+        /* Router tab */
+        P.router = HUD.panel(root, "Router", "", drawRouter);
+
+        /* Console tab */
+        P.console = HUD.panel(root, "Console & REPL", "", drawConsole);
+
+        /* Audio tab */
+        P.audio = HUD.panel(root, "Audio & Sound Engine", "", (p, now) => {
+            p.sound.draw(now, targetNow());
+        });
+        P.audio.sound = new SoundView(P.audio);
+
+        createWidgets();
+        bindMouse();
+        syncVisibility();
+        layout();
+    }
+
+    function syncVisibility() {
+        const t = Insp.tab;
+        HUD.setVisible(P.bg, true);
+        HUD.setVisible(P.top, true);
+        HUD.setVisible(P.subbar, t == "perf");
+        HUD.setVisible(P.tree, t == "elements");
+        HUD.setVisible(P.elRight, t == "elements");
+        HUD.setVisible(P.perf, t == "perf");
+        HUD.setVisible(P.holo, t == "holo");
+        HUD.setVisible(P.stores, t == "stores");
+        HUD.setVisible(P.router, t == "router");
+        HUD.setVisible(P.console, t == "console");
+        HUD.setVisible(P.audio, t == "audio");
+
+        W.treeFilter.visible = (t == "elements");
+        W.twInput.visible = (t == "elements" && Insp.elSub == "styles");
+        W.elScroll.visible = (t == "elements");
+        W.boxModel.visible = (t == "elements" && Insp.elSub == "styles");
+        W.storeScroll.visible = (t == "stores");
+        W.routerInput.visible = (t == "router" && !!Insp.router.active);
+        W.repl.visible = (t == "console");
+        if (t != "console") W.suggest.hide_();
+    }
+
+    function layout() {
+        const Ww = window.innerWidth || 1440;
+        const Wh = window.innerHeight || 900;
+        const y0 = barH;
+
+        HUD.place(P.bg, 0, y0, Ww, Wh - y0);
+        HUD.background(P.bg);
+
+        HUD.place(P.top, 0, y0, Ww, topH);
+
+        const hasSub = (Insp.tab == "perf");
+        const contentY = y0 + topH + (hasSub ? subH : 0) + 4;
+        const contentH = Math.max(100, Wh - contentY - 4);
+        const contentX = 4;
+        const contentW = Math.max(200, Ww - 8);
+
+        if (hasSub) HUD.place(P.subbar, 0, y0 + topH, Ww, subH);
+
+        /* Elements split: 38% tree / 62% inspector */
+        const treeW = Math.max(260, Math.round(contentW * 0.38));
+        const rightW = contentW - treeW - 4;
+        HUD.place(P.tree, contentX, contentY, treeW, contentH);
+        HUD.place(P.elRight, contentX + treeW + 4, contentY, rightW, contentH);
+
+        const placeW = (el, x, y, w, h) => {
+            el.style.left = Math.round(x);
+            el.style.top = Math.round(y);
+            el.style.width = Math.max(10, Math.round(w));
+            el.style.height = Math.max(10, Math.round(h));
+        };
+
+        placeW(W.treeFilter, contentX + 6, contentY + 28, treeW - 12, 26);
+
+        const elRightX = contentX + treeW + 4;
+        const isStyles = (Insp.elSub == "styles");
+        placeW(W.twInput, elRightX + 8, contentY + 114, rightW - 16, 26);
+        placeW(W.boxModel, elRightX + 8, contentY + 146, rightW - 16, 152);
+
+        const scrollTop = contentY + (isStyles ? 302 : 58);
+        placeW(W.elScroll, elRightX + 4, scrollTop, rightW - 8, Math.max(60, contentY + contentH - scrollTop - 4));
+
+        /* Full-content panels for other tabs */
+        HUD.place(P.perf, contentX, contentY, contentW, contentH);
+        HUD.place(P.holo, contentX, contentY, contentW, contentH);
+        HUD.place(P.stores, contentX, contentY, contentW, contentH);
+        HUD.place(P.router, contentX, contentY, contentW, contentH);
+        HUD.place(P.console, contentX, contentY, contentW, contentH);
+        HUD.place(P.audio, contentX, contentY, contentW, contentH);
+
+        /* Stores center live-edit props widget */
+        const sLeftW = 210;
+        const sRightW = Math.min(380, Math.max(260, Math.round(contentW * 0.34)));
+        placeW(W.storeScroll, contentX + sLeftW + 4, contentY + 28, Math.max(120, contentW - sLeftW - sRightW - 8), Math.max(60, contentH - 32));
+
+        /* Router URL input */
+        placeW(W.routerInput, contentX + 180, contentY + 32, Math.max(180, contentW - 196), 24);
+
+        /* Console REPL input */
+        placeW(W.repl, contentX + 8, contentY + contentH - 32, contentW - 16, 26);
+
+        markDirty("top", "subbar", "tree", "elRight", "stores", "router", "console");
+    }
+
+    /* }}} */
+    /* {{{ Mouse & Keyboard Interaction */
 
     function bindMouse() {
-        root.addEventListener("mousedown", (e) => {
-            if (radial.isOpen) return;
-            const [x, y] = posOf(e);
-            if (e.which == 3 || e.button == 2) {
-                openRadial(x, y);
-                return;
+        P.top.mouse = (type, x, y) => {
+            if (type == "move") {
+                const hit = (P.top.hits || []).find((r) => inRect(r, x, y));
+                const next = hit ? hit.kind + ":" + hit.id : "";
+                if (next !== P.top.hoverId) { P.top.hoverId = next; markDirty("top"); }
+            } else if (type == "leave") {
+                if (P.top.hoverId) { P.top.hoverId = ""; markDirty("top"); }
+            } else if (type == "down") {
+                const hit = (P.top.hits || []).find((r) => inRect(r, x, y));
+                if (!hit) return;
+                if (hit.kind == "tab") setTab(hit.id);
+                else if (hit.kind == "tool") {
+                    if (hit.id == "pick") setPick(!Insp.pick);
+                    else if (hit.id == "reload") reloadTarget();
+                    else if (hit.id == "record") setRecording(!Insp.recording);
+                    else if (hit.id == "pause") setPaused(!Insp.paused);
+                    else if (hit.id == "heat") setHeat(!Insp.heat);
+                    else if (hit.id == "find") { setTab("elements"); UI.focus(W.treeFilter); }
+                }
             }
+        };
+
+        P.subbar.mouse = (type, x, y) => {
+            if (type == "down") {
+                const hit = (P.subbar.hits || []).find((r) => inRect(r, x, y));
+                if (hit) setPerfSub(hit.id);
+            }
+        };
+
+        P.tree.mouse = (type, x, y) => {
+            const hit = (P.tree.hitRows || []).find((r) => y >= r.y && y < r.y + r.h);
+            if (type == "move") {
+                const hid = hit ? hit.id : 0;
+                if (hid !== Insp.hovered) { Insp.hovered = hid; highlight(hid); markDirty("tree"); }
+            } else if (type == "leave") {
+                if (Insp.hovered) { Insp.hovered = 0; highlight(0); markDirty("tree"); }
+            } else if (type == "down" && hit) {
+                selectElement(hit.id);
+            }
+        };
+        P.tree.canvas.scrollableY = true;
+        P.tree.canvas.on("scroll", (e) => {
+            const dy = e.relY !== undefined ? e.relY : e.deltaY || 0;
+            P.tree.scroll = (P.tree.scroll || 0) - dy * 0.5;
+            P.tree.canvas.scrollTop = 0;
+            markDirty("tree");
+        });
+
+        P.elRight.mouse = (type, x, y) => {
+            if (type != "down") return;
+            const hit = (P.elRight.hits || []).find((r) => inRect(r, x, y));
+            if (!hit) return;
+            if (hit.kind == "elsub") setElSub(hit.id);
+            else if (hit.kind == "rmclass" && Insp.selected && Insp.nodeInfo) {
+                const kept = (Insp.nodeInfo.classes || []).filter((_, idx) => idx !== hit.index).map((c) => c.name).join(" ");
+                agent("setClasses", Insp.selected, kept).then(() => {
+                    refreshNode(Insp.selected);
+                    refreshTree();
+                    refreshTailwindStats();
+                }).catch(() => {});
+            }
+        };
+
+        P.perf.mouse = (type, x, y, e) => {
+            if (Insp.perfSub == "telemetry") {
+                if (type == "down") {
+                    const fh = (P.perf.frameHits || []).find((r) => inRect(r, x, y));
+                    if (fh) openXRay(fh.frame, fh.prev);
+                }
+            } else if (Insp.perfSub == "xray") P.perf.xray.mouse(type, x, y, e);
+            else if (Insp.perfSub == "profile") P.perf.profile.mouse(type, x, y, e);
+            else if (Insp.perfSub == "memory") P.perf.memory.mouse(type, x, y, e);
+            else if (Insp.perfSub == "gpu") P.perf.gpu.mouse(type, x, y, e);
+        };
+        P.perf.canvas.scrollableY = true;
+        P.perf.canvas.on("scroll", (e) => {
+            const dy = e.relY !== undefined ? e.relY : e.deltaY || 0;
+            if (dy) {
+                if (Insp.perfSub == "xray") P.perf.xray.mouse("wheel", 0, 0, { deltaY: dy });
+                else if (Insp.perfSub == "memory") P.perf.memory.mouse("wheel", 0, 0, { deltaY: dy });
+                else if (Insp.perfSub == "profile") P.perf.profile.mouse("wheel", 0, 0, { deltaY: dy });
+            }
+            P.perf.canvas.scrollTop = 0;
+        });
+
+        P.holo.mouse = (type, x, y, e) => P.holo.holo.mouse(type, x, y, e);
+        P.holo.canvas.scrollableY = true;
+        P.holo.canvas.on("scroll", (e) => {
+            const dy = e.relY !== undefined ? e.relY : e.deltaY || 0;
+            if (dy) P.holo.holo.mouse("wheel", 0, 0, { deltaY: dy, shiftKey: Insp.shift });
+            P.holo.canvas.scrollTop = 0;
+        });
+
+        P.stores.mouse = (type, x, y) => {
+            if (type != "down") return;
+            const hit = (P.stores.hits || []).find((r) => inRect(r, x, y));
+            if (!hit) return;
+            if (hit.kind == "store") {
+                Insp.selectedStore = hit.id;
+                updateStorePropsWidget();
+                markDirty("stores");
+            } else if (hit.kind == "resetStore") {
+                agent("resetStore", hit.id).then(() => refreshStores()).catch(() => {});
+            } else if (hit.kind == "travel") {
+                travel(hit.index);
+            }
+        };
+
+        P.router.mouse = (type, x, y) => {
+            if (type != "down") return;
+            const hit = (P.router.hits || []).find((r) => inRect(r, x, y));
+            if (!hit) return;
+            if (hit.kind == "nav") agent("routerNav", hit.action).then(() => refreshRouter()).catch(() => {});
+            else if (hit.kind == "push") agent("routerNav", "push", hit.path).then(() => refreshRouter()).catch(() => {});
+        };
+
+        P.console.mouse = (type, x, y) => {
+            if (type != "down") return;
+            const hit = (P.console.hits || []).find((r) => inRect(r, x, y));
+            if (!hit) return;
+            if (hit.kind == "filter") { Insp.showEvents = false; Insp.logFilter = hit.id; markDirty("console"); }
+            else if (hit.kind == "toggleEvents") { Insp.showEvents = !Insp.showEvents; markDirty("console"); }
+            else if (hit.kind == "clear") { Insp.log = []; Insp.events = []; markDirty("console"); }
+        };
+
+        P.audio.mouse = (type, x, y, e) => P.audio.sound.mouse(type, x, y, e);
+
+        /* Route mouse events cleanly only to visible panels */
+        let captured = null, overPanel = null;
+        const activePanels = () => [P.top, P.subbar, P.tree, P.elRight, P.perf, P.holo, P.stores, P.router, P.console, P.audio].filter((p) => p && p.visible);
+        const panelAt = (x, y) => {
+            const list = activePanels();
+            for (let i = list.length - 1; i >= 0; i--) {
+                const p = list[i];
+                if (x >= p.x && y >= p.y && x < p.x + p.w && y < p.y + p.h) return p;
+            }
+            return null;
+        };
+        const ownTarget = (e, p) => e.target === p.canvas || e.target === p.chrome || e.target === root;
+        const posOf = (e) => [e.x !== undefined ? e.x : e.clientX, e.y !== undefined ? e.y : e.clientY];
+
+        root.addEventListener("mousedown", (e) => {
+            const [x, y] = posOf(e);
+            if (y < barH) return;
             const p = panelAt(x, y);
             if (p && p.mouse && ownTarget(e, p)) {
                 captured = p;
@@ -1224,12 +1484,8 @@
             }
         });
         root.addEventListener("mousemove", (e) => {
-            if (radial.isOpen) return;
             const [x, y] = posOf(e);
-            if (captured) {
-                captured.mouse("move", x - captured.x, y - captured.y, e);
-                return;
-            }
+            if (captured) { captured.mouse("move", x - captured.x, y - captured.y, e); return; }
             const p = panelAt(x, y);
             const over = p && p.mouse && ownTarget(e, p) ? p : null;
             if (overPanel && overPanel !== over) overPanel.mouse("leave", 0, 0, e);
@@ -1241,76 +1497,79 @@
             if (captured) captured.mouse("up", x - captured.x, y - captured.y, e);
             captured = null;
         });
-        /* The wheel over the hologram : its zoom */
-        const hc = P.holo.canvas;
-        hc.scrollableY = true;
-        hc.on("scroll", (e) => {
-            const dy = e.relY !== undefined ? e.relY : e.deltaY || 0;
-            if (dy && Insp.view == "memory" && !P.holo.xray.open) P.holo.memory.mouse("wheel", 0, 0, { deltaY: dy });
-            else if (dy && Insp.view == "profile" && !P.holo.xray.open) P.holo.profile.mouse("wheel", 0, 0, { deltaY: dy });
-            else if (dy) P.holo.holo.mouse("wheel", 0, 0, { deltaY: dy, shiftKey: Insp.shift });
-            hc.scrollTop = 0;
-        });
+
         window.addEventListener("keydown", (e) => {
             if (e.keyCode == 16) Insp.shift = true;
-            if (radial.isOpen) {
-                radial.key(e);
-                return;
-            }
-            if (P.holo.xray.open && !(UI.focused && UI.focused()) && P.holo.xray.key(e)) return;
-            if (e.ctrlKey && e.keyCode >= 49 && e.keyCode < 49 + VIEWS.length) setView(VIEWS[e.keyCode - 49].key);
-            else if (e.ctrlKey && e.keyCode == 75) openRadial(window.innerWidth / 2, window.innerHeight / 2);
-            else if (e.ctrlKey && e.keyCode == 80) findElement();
+            if (Insp.tab == "perf" && Insp.perfSub == "xray" && !(UI.focused && UI.focused()) && P.perf.xray.key(e)) return;
+            if (e.ctrlKey && e.keyCode >= 49 && e.keyCode < 49 + TABS.length) setTab(TABS[e.keyCode - 49].key);
+            else if (e.ctrlKey && e.keyCode == 80) { setTab("elements"); UI.focus(W.treeFilter); }
+            else if (e.ctrlKey && e.shiftKey && e.keyCode == 67) setPick(!Insp.pick);
             else if (e.keyCode == 27 && Insp.pick) setPick(false);
         });
         window.addEventListener("keyup", (e) => { if (e.keyCode == 16) Insp.shift = false; });
-        window.addEventListener("resize", () => setTimeout(layout, 0));
+        window.addEventListener("resize", () => layout());
     }
 
     /* }}} */
+    /* {{{ Ultra-Fast Render Loop (draws ONLY active & dirty panels!) */
 
     function loop() {
         requestAnimationFrame(loop);
         const now = Date.now();
-        Insp.stats = stats();
-        /* Insp.profile = true : the time of each panel, printed every 2 seconds */
-        const prof = Insp.profile ? (Insp.prof || (Insp.prof = { n: 0, t: {} })) : null;
-        for (const k of ["bg", "top", "tree", "node", "holo", "stream", "console", "telemetry", "events", "store"]) {
-            const p = P[k];
-            const t0 = prof ? Date.now() : 0;
-            if (p.draw) p.draw(p, now);
-            if (prof) prof.t[k] = (prof.t[k] || 0) + Date.now() - t0;
+        Insp.stats = computeStats();
+
+        if (Insp.dirty.top) P.top.draw(P.top, now);
+        if (P.subbar.visible && Insp.dirty.subbar) P.subbar.draw(P.subbar, now);
+
+        /* Draw ONLY the single active tab! */
+        switch (Insp.tab) {
+            case "elements":
+                if (Insp.dirty.tree) P.tree.draw(P.tree, now);
+                if (Insp.dirty.elRight) P.elRight.draw(P.elRight, now);
+                break;
+            case "perf":
+                P.perf.draw(P.perf, now);
+                break;
+            case "holo":
+                P.holo.draw(P.holo, now);
+                break;
+            case "stores":
+                if (Insp.dirty.stores) P.stores.draw(P.stores, now);
+                break;
+            case "router":
+                if (Insp.dirty.router) P.router.draw(P.router, now);
+                break;
+            case "console":
+                if (Insp.dirty.console) P.console.draw(P.console, now);
+                break;
+            case "audio":
+                P.audio.draw(P.audio, now);
+                break;
         }
-        if (prof && ++prof.n == 240) {
-            console.log("[profile] ms per frame : " + Object.entries(prof.t).map(([k, v]) => k + " " + (v / prof.n).toFixed(2)).join("  "));
-            Insp.prof = null;
-        }
-        radial.draw(now);
     }
 
     window.addEventListener("ready", () => {
         build();
-        bindMouse();
         requestAnimationFrame(loop);
-        /* The target : --target=ws://... (window.openInspector() of --inspect=nidium), ?ws=host:port, or the default */
         const argv = typeof process != "undefined" && process.argv || [];
         const target = argv.map((a) => /^--target=(.+)$/.exec(a)).find(Boolean);
         const arg = (window.location && window.location.href || "").match(/[?&]ws=([^&]+)/);
         connect(Insp.wsURL || (target ? target[1] : arg ? "ws://" + decodeURIComponent(arg[1]) + "/" : Insp.url));
     });
 
+    Insp.setTab = setTab;
+    Insp.setPerfSub = setPerfSub;
+    Insp.setElSub = setElSub;
     Insp.openXRay = openXRay;
-    Insp.setView = setView;
     Insp.setPaused = setPaused;
     Insp.refreshTree = refreshTree;
     Insp.selectElement = selectElement;
     Insp.highlight = highlight;
-    Insp.run = run;
+    Insp.run = runRepl;
     Insp.addLog = addLog;
     Insp.connect = connect;
     Insp.layout = layout;
     Insp.setHeat = setHeat;
     Insp.setPick = setPick;
     Insp.travel = travel;
-    Insp.findElement = findElement;
 })();

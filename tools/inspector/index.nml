@@ -1,9 +1,9 @@
 <application>
     <meta>
-        <title>nidium inspector</title>
-        <viewport>1680x1000</viewport>
+        <title>Inspector</title>
+        <viewport>1440x900</viewport>
         <resizable>true</resizable>
-        <titlebar>custom</titlebar>
+        <titlebar>nidium</titlebar>
     </meta>
     <assets>
         <script src="cdp.js"></script>
@@ -15,7 +15,6 @@
         <script src="gpu.js"></script>
         <script src="memory.js"></script>
         <script src="profile.js"></script>
-        <script src="radial.js"></script>
         <script src="inspector.js"></script>
     </assets>
     <layout></layout>

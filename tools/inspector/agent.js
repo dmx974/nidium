@@ -27,7 +27,7 @@
     elementAt(x, y)         the deepest element under a point of the window
 */
 (function() {
-    const VERSION = 21;
+    const VERSION = 22;
     if (globalThis.__nidiumAgent && globalThis.__nidiumAgent.version === VERSION) {
         return "already";
     }
@@ -293,10 +293,13 @@
 
     function perfSnapshot() {
         const st = document.getFrameStats ? document.getFrameStats() : null;
+        let mem = null;
+        try { mem = document.getMemoryStats ? document.getMemoryStats() : null; } catch (e) {}
         return {
             stats: st,
             tailwind: tailwindStats(),
             memory: memory(),
+            memStats: mem ? { heap: mem.heap || 0, surfaceBytes: mem.surfaceBytes || 0, surfaces: mem.surfaces || 0, gcNumber: mem.gcNumber || 0 } : null,
             now: pnow()
         };
     }

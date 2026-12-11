@@ -209,7 +209,7 @@
                     return;
                 }
                 const key = ed && ed.adding ? ed.key : r.key;
-                ctx.fillStyle = "rgba(79,227,255,0.85)";
+                ctx.fillStyle = t.primary;
                 ctx.fillText(key, 12, y + 11);
                 if (ed) {
                     const vx = kw + 6, vw = w - kw - 10;
