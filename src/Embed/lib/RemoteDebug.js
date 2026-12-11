@@ -442,6 +442,16 @@ class RemoteDebug {
 
     /* Start DevTools on the first free port (if not running) and open tools/inspector (Ctrl+D / F12) */
     openInspector() {
+        const now = Date.now();
+        /* Prevent spawning duplicate inspectors for the same app instance */
+        if (this.clients && this.clients.size > 0) {
+            this.emit("Nidium.focusInspector", {});
+            return this;
+        }
+        if (this._lastInspectorLaunch && (now - this._lastInspectorLaunch) < 3000) {
+            return this;
+        }
+
         if (!this.server) {
             let started = false;
             let lastErr = null;
@@ -457,6 +467,8 @@ class RemoteDebug {
             }
             if (!started) throw lastErr || new Error("No free DevTools port");
         }
+
+        this._lastInspectorLaunch = now;
 
         if (typeof window != "undefined" && typeof window.openInspector == "function") {
             try {
