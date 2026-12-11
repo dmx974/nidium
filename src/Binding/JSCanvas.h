@@ -98,6 +98,15 @@ protected:
                    double shadowX,
                    double shadowY);
     void JS_clearBox();
+    int32_t JS_applyTailwind(JSContext *cx, JS::HandleString classes);
+    void JS_setTransformFast(double tx,
+                             double ty,
+                             double sx,
+                             double sy,
+                             double rot,
+                             double opacity);
+    NIDIUM_DECL_JSCALL(tailwindStats);
+    void JS_tailwindClearCache();
     NIDIUM_DECL_JSCALL(getContext);
     void JS_setMeasure(class JSParagraph *paragraph);
     void JS_setLayoutPosition(double left, double top);

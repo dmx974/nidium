@@ -764,16 +764,25 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
 
         if (!m_Transform.isIdentity()) {
             const Transform &t = m_Transform;
-            float ox = p_Left.getCachedValue() + nwidth * t.originX;
-            float oy = p_Top.getCachedValue() + nheight * t.originY;
-            SkMatrix local = SkMatrix::Translate(ox + t.translateX, oy + t.translateY);
+            if (!m_Transformed && t.scaleX == 1.0f && t.scaleY == 1.0f && t.rotate == 0.0f) {
+                /*
+                    Pure 2D translation fast path: shift cached coords directly so
+                    thousands of moving elements skip SkMatrix concat & per-item save/clip.
+                */
+                p_Left.setCachedValue(p_Left.getCachedValue() + t.translateX);
+                p_Top.setCachedValue(p_Top.getCachedValue() + t.translateY);
+            } else {
+                float ox = p_Left.getCachedValue() + nwidth * t.originX;
+                float oy = p_Top.getCachedValue() + nheight * t.originY;
+                SkMatrix local = SkMatrix::Translate(ox + t.translateX, oy + t.translateY);
 
-            local.preRotate(t.rotate);
-            local.preScale(t.scaleX, t.scaleY);
-            local.preTranslate(-ox, -oy);
+                local.preRotate(t.rotate);
+                local.preScale(t.scaleX, t.scaleY);
+                local.preTranslate(-ox, -oy);
 
-            m_Matrix.preConcat(local);
-            m_Transformed = true;
+                m_Matrix.preConcat(local);
+                m_Transformed = true;
+            }
         }
 
         /*
@@ -1348,10 +1357,11 @@ void CanvasHandler::drawBox(SkCanvas *canvas, float ratio, float opacity) const
     canvas->translate(coating, coating);
 
     /*
-        Translucent : as a whole, as a record is drawn, when its shapes can
-        overlap. One shape takes the opacity in its paint.
+        Translucent : only needs an offscreen saveLayer when a shadow sits behind
+        the fill; the border stroke is drawn outside [0..w, 0..h] (inner edge at 0),
+        so fill + stroke do not overlap and can apply opacity directly to their paints.
     */
-    bool layer   = opacity < 1.0f && (shadow || (fill && stroke));
+    bool layer   = opacity < 1.0f && shadow;
     float alpha  = layer ? 1.0f : opacity;
 
     if (layer) {
@@ -1428,31 +1438,61 @@ bool CanvasHandler::drawPlainBox(SkCanvas *canvas, float ratio, float opacity,
                                  float x, float y) const
 {
     const Box &box = m_Box;
+    bool fill      = box.fills();
+    bool stroke    = box.strokes();
 
-    if (box.strokes() || (box.shadowBlur > 0 && SkColorGetA(box.shadowColor) != 0)) {
+    /* Shadows need drawBox(); fill and outer border are disjoint so opacity applies directly */
+    if (box.shadowBlur > 0 && SkColorGetA(box.shadowColor) != 0) {
         return false;
     }
 
-    if (!box.fills()) {
+    if (!fill && !stroke) {
         return true;
     }
 
     float coating = p_Coating;
-    SkRect rect   = SkRect::MakeXYWH(x + coating * ratio, y + coating * ratio,
-                                     this->getComputedWidth() * ratio,
-                                     this->getComputedHeight() * ratio);
-    SkPaint paint;
+    float ox      = x + coating * ratio;
+    float oy      = y + coating * ratio;
+    float w       = this->getComputedWidth() * ratio;
+    float h       = this->getComputedHeight() * ratio;
 
-    paint.setAntiAlias(true);
-    paint.setDither(true);
-    paint.setColor(box.background);
-    paint.setAlphaf(paint.getAlphaf() * opacity);
+    if (fill) {
+        SkRect rect = SkRect::MakeXYWH(ox, oy, w, h);
+        SkPaint paint;
 
-    if (box.radius > 0) {
-        float r = box.radius * ratio;
-        canvas->drawRoundRect(rect, r, r, paint);
-    } else {
-        canvas->drawRect(rect, paint);
+        paint.setAntiAlias(true);
+        paint.setDither(true);
+        paint.setColor(box.background);
+        paint.setAlphaf(paint.getAlphaf() * opacity);
+
+        if (box.radius > 0) {
+            float r = box.radius * ratio;
+            canvas->drawRoundRect(rect, r, r, paint);
+        } else {
+            canvas->drawRect(rect, paint);
+        }
+    }
+
+    if (stroke) {
+        float bw   = box.borderWidth * ratio;
+        float half = bw * 0.5f;
+        SkRect rect = SkRect::MakeXYWH(ox - half, oy - half, w + bw, h + bw);
+        float r     = box.radius >= 0 ? box.radius * ratio + half : 0.0f;
+        SkPaint paint;
+
+        paint.setAntiAlias(true);
+        paint.setDither(true);
+        paint.setStyle(SkPaint::kStroke_Style);
+        paint.setStrokeWidth(bw);
+        paint.setStrokeMiter(10);
+        paint.setColor(box.borderColor);
+        paint.setAlphaf(paint.getAlphaf() * opacity);
+
+        if (r > 0) {
+            canvas->drawRoundRect(rect, r, r, paint);
+        } else {
+            canvas->drawRect(rect, paint);
+        }
     }
 
     return true;

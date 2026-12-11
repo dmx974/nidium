@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Chrome Tailwind v4 — 5,000 Moving Elements (50 Tests)</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1280px; height: 800px; overflow: hidden; background: #09090b; }
+  #stage { position: relative; width: 1280px; height: 800px; overflow: hidden; }
+  #stage.flex-wrap-mode { display: flex; flex-wrap: wrap; align-content: flex-start; }
+  #stage.gap-1 { gap: 4px; }
+  #stage.gap-2 { gap: 8px; }
+  #hud { position: fixed; top: 8px; left: 8px; z-index: 9999; font: 12px/1.4 monospace; color: #34d399; background: rgba(9,9,11,0.85); padding: 6px 10px; border: 1px solid #27272a; border-radius: 4px; pointer-events: none; }
+
+  /* Pre-compiled Tailwind CSS v4 utilities (zero JS runtime overhead in Chrome) */
+  .absolute { position: absolute; top: 0; left: 0; }
+  .relative { position: relative; }
+  .flex { display: flex; }
+  .hidden { display: none !important; }
+  .w-3 { width: 12px; } .h-3 { height: 12px; }
+  .w-3\.5 { width: 14px; } .h-3\.5 { height: 14px; }
+  .w-4 { width: 16px; } .h-4 { height: 16px; }
+  .p-0 { padding: 0px; } .p-1 { padding: 4px; }
+  .rounded-none { border-radius: 0px; }
+  .rounded-xs { border-radius: 2px; }
+  .rounded-sm { border-radius: 4px; }
+  .rounded { border-radius: 4px; }
+  .rounded-md { border-radius: 6px; }
+  .rounded-lg { border-radius: 8px; }
+  .rounded-full { border-radius: 9999px; }
+  .border { border-style: solid; border-width: 1px; }
+  .border-2 { border-style: solid; border-width: 2px; }
+  .shadow-sm { box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35); }
+  .opacity-40 { opacity: 0.4; }
+  .opacity-80 { opacity: 0.8; }
+  .opacity-90 { opacity: 0.9; }
+  .opacity-100 { opacity: 1; }
+
+  /* Tailwind v4 color palette */
+  .bg-emerald-500 { background-color: #10b981; }
+  .bg-emerald-600 { background-color: #059669; }
+  .bg-emerald-900 { background-color: #064e3b; }
+  .bg-cyan-400 { background-color: #22d3ee; }
+  .bg-cyan-500 { background-color: #06b6d4; }
+  .bg-cyan-500\/80 { background-color: rgba(6, 182, 212, 0.8); }
+  .bg-sky-500 { background-color: #0ea5e9; }
+  .bg-blue-500 { background-color: #3b82f6; }
+  .bg-indigo-500 { background-color: #6366f1; }
+  .bg-indigo-600 { background-color: #4f46e5; }
+  .bg-violet-500 { background-color: #8b5cf6; }
+  .bg-purple-500 { background-color: #a855f7; }
+  .bg-fuchsia-500 { background-color: #d946ef; }
+  .bg-pink-500 { background-color: #ec4899; }
+  .bg-rose-500 { background-color: #f43f5e; }
+  .bg-amber-400 { background-color: #fbbf24; }
+  .bg-amber-500 { background-color: #f59e0b; }
+  .bg-amber-900 { background-color: #78350f; }
+  .bg-orange-500 { background-color: #f97316; }
+  .bg-yellow-500 { background-color: #eab308; }
+  .bg-lime-500 { background-color: #84cc16; }
+  .bg-green-500 { background-color: #22c55e; }
+  .bg-teal-500 { background-color: #14b8a6; }
+  .bg-slate-600 { background-color: #475569; }
+  .bg-slate-800 { background-color: #1e293b; }
+  .bg-slate-800\/75 { background-color: rgba(30, 41, 59, 0.75); }
+  .bg-zinc-600 { background-color: #52525b; }
+  .bg-zinc-800 { background-color: #27272a; }
+  .bg-zinc-900 { background-color: #18181b; }
+  .bg-neutral-600 { background-color: #525252; }
+  .bg-stone-600 { background-color: #57534e; }
+
+  .border-zinc-200 { border-color: #e4e4e7; }
+  .border-zinc-600 { border-color: #52525b; }
+  .border-zinc-700 { border-color: #3f3f46; }
+  .border-zinc-800 { border-color: #27272a; }
+  .border-zinc-900 { border-color: #18181b; }
+  .border-sky-500 { border-color: #0ea5e9; }
+  .border-sky-400\/60 { border-color: rgba(56, 189, 248, 0.6); }
+  .border-cyan-400 { border-color: #22d3ee; }
+  .border-emerald-300 { border-color: #6ee7b7; }
+  .border-emerald-400 { border-color: #34d399; }
+  .border-amber-400 { border-color: #fbbf24; }
+</style>
+</head>
+<body>
+<div id="hud">Chrome v158 — initializing 50 tests (5,000 moving elements)...</div>
+<div id="stage"></div>
+<script src="/suite.js"></script>
+<script>
+(async function () {
+    const stage = document.getElementById("stage");
+    const hud = document.getElementById("hud");
+
+    const adapter = {
+        stage,
+        setStageMode(st, mode) {
+            st.className = mode === "flex-wrap" ? "flex-wrap-mode gap-1" : "";
+        },
+        setStageGap(st, gapCls) {
+            st.className = "flex-wrap-mode " + gapCls;
+        },
+        createEl(cls) {
+            const d = document.createElement("div");
+            d.className = cls;
+            return d;
+        },
+        append(parent, el) { parent.appendChild(el); },
+        remove(el) { if (el.parentNode) el.parentNode.removeChild(el); },
+        clear(parent) { parent.textContent = ""; },
+        setClasses(el, cls) { el.className = cls; },
+        setTranslate(el, x, y) {
+            el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
+        },
+        setTransform(el, x, y, sx, sy, rot, op) {
+            el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) rotate(${rot.toFixed(1)}deg) scale(${sx.toFixed(3)},${sy.toFixed(3)})`;
+            el.style.opacity = String(op);
+        },
+        setPos(el, x, y) {
+            el.style.left = x.toFixed(1) + "px";
+            el.style.top = y.toFixed(1) + "px";
+        },
+        setHidden(el, hide) {
+            el.style.display = hide ? "none" : "";
+        },
+        setOpacity(el, op) {
+            el.style.opacity = String(op);
+        },
+        clearStyleCache() {},
+        setArbitraryBox(el, sz, hex) {
+            el.style.width = sz + "px";
+            el.style.height = sz + "px";
+            el.style.backgroundColor = hex;
+        },
+        nextFrame() {
+            return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+        }
+    };
+
+    try {
+        const tStart = performance.now();
+        const results = await Tailwind5000Bench.runAll50(adapter, (entry) => {
+            hud.textContent = `Chrome [${entry.id}/50] ${entry.name}: ${entry.ms} ${entry.unit} (${entry.fps} FPS)`;
+            fetch("/progress", {
+                method: "POST",
+                body: JSON.stringify(entry)
+            }).catch(() => {});
+        });
+        const totalSec = +((performance.now() - tStart) / 1000).toFixed(2);
+        hud.textContent = `Chrome DONE: 50/50 tests in ${totalSec}s`;
+
+        await fetch("/result", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                engine: "Google Chrome",
+                userAgent: navigator.userAgent,
+                totalSec,
+                results
+            })
+        });
+    } catch (err) {
+        hud.textContent = "ERROR: " + String(err);
+        await fetch("/result", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ error: String(err) })
+        });
+    }
+})();
+</script>
+</body>
+</html>

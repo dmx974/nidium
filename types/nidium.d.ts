@@ -1001,6 +1001,10 @@ declare class Canvas implements NidiumEventEmitter {
         shadowOffsetY: number
     ): void;
     clearBox?(): void;
+    applyTailwind?(classes: string): number;
+    setTransformFast?(tx: number, ty: number, sx: number, sy: number, rot: number, opacity: number): void;
+    tailwindStats?(): { l1Hits: number; l1Misses: number; l1Entries: number; tokensCompiled: number };
+    tailwindClearCache?(): void;
     setMeasure?(fn: (width: number, widthMode: number, height: number, heightMode: number) => { width: number; height: number }): void;
     setZoom(zoom: number): void;
     setScale(x: number, y?: number): void;

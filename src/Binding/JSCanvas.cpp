@@ -12,6 +12,7 @@
 #include <cmath>
 
 #include "Graphics/SkiaContext.h"
+#include "Graphics/TailwindEngine.h"
 #include "Graphics/Canvas3DContext.h"
 #include "Graphics/CanvasHandler.h"
 #include "Interface/UIInterface.h"
@@ -1008,6 +1009,67 @@ void JSCanvas::JS_clearBox()
     m_CanvasHandler->clearBox();
     /* Painted by its context from now on */
     m_CanvasHandler->invalidate();
+}
+
+int32_t JSCanvas::JS_applyTailwind(JSContext *cx, JS::HandleString classes)
+{
+    if (!classes || JS_GetStringLength(classes) == 0) {
+        return 0;
+    }
+
+    JSAutoByteString utf8;
+    if (!utf8.encodeUtf8(cx, classes) || !utf8.ptr()) {
+        return 0;
+    }
+
+    Graphics::TailwindApplyResult res = Graphics::TailwindEngine::Apply(
+        m_CanvasHandler, utf8.ptr(), utf8.length());
+
+    int32_t flags = 0;
+    if (res.hasVariants)  flags |= 1;
+    if (res.hasTextProps) flags |= 2;
+    if (res.hasUnknown)   flags |= 4;
+    return flags;
+}
+
+void JSCanvas::JS_setTransformFast(double tx,
+                                   double ty,
+                                   double sx,
+                                   double sy,
+                                   double rot,
+                                   double opacity)
+{
+    CanvasHandler::Transform &t = m_CanvasHandler->m_Transform;
+    if (std::isfinite(tx))  t.translateX = static_cast<float>(tx);
+    if (std::isfinite(ty))  t.translateY = static_cast<float>(ty);
+    if (std::isfinite(sx))  t.scaleX     = static_cast<float>(sx);
+    if (std::isfinite(sy))  t.scaleY     = static_cast<float>(sy);
+    if (std::isfinite(rot)) t.rotate     = static_cast<float>(rot);
+    if (std::isfinite(opacity) && opacity >= 0.0) {
+        m_CanvasHandler->setPropOpacity(static_cast<float>(opacity));
+    }
+}
+
+bool JSCanvas::JS_tailwindStats(JSContext *cx, JS::CallArgs &args)
+{
+    Graphics::TailwindStats st = Graphics::TailwindEngine::GetStats();
+    JS::RootedObject obj(cx, JS_NewPlainObject(cx));
+    if (!obj) {
+        return false;
+    }
+
+    JS_DefineProperty(cx, obj, "l1Hits", static_cast<double>(st.l1Hits), JSPROP_ENUMERATE);
+    JS_DefineProperty(cx, obj, "l1Misses", static_cast<double>(st.l1Misses), JSPROP_ENUMERATE);
+    JS_DefineProperty(cx, obj, "l1Entries", static_cast<double>(st.l1Entries), JSPROP_ENUMERATE);
+    JS_DefineProperty(cx, obj, "tokensCompiled", static_cast<double>(st.tokensCompiled), JSPROP_ENUMERATE);
+
+    args.rval().setObject(*obj);
+    return true;
+}
+
+void JSCanvas::JS_tailwindClearCache()
+{
+    Graphics::TailwindEngine::ClearCache();
 }
 
 bool JSCanvas::JS_getContext(JSContext *cx, JS::CallArgs &args)
@@ -2311,6 +2373,10 @@ JSFunctionSpec *JSCanvas::ListMethods()
         CLASSMAPPER_FN_TYPED(JSCanvas, requestPaint),
         CLASSMAPPER_FN_TYPED(JSCanvas, setBox),
         CLASSMAPPER_FN_TYPED(JSCanvas, clearBox),
+        CLASSMAPPER_FN_TYPED(JSCanvas, applyTailwind),
+        CLASSMAPPER_FN_TYPED(JSCanvas, setTransformFast),
+        CLASSMAPPER_FN(JSCanvas, tailwindStats, 0),
+        CLASSMAPPER_FN_TYPED(JSCanvas, tailwindClearCache),
         CLASSMAPPER_FN(JSCanvas, getContext, 1),
         CLASSMAPPER_FN(JSCanvas, setContext, 1),
         CLASSMAPPER_FN(JSCanvas, addSubCanvas, 1),

@@ -268,6 +268,7 @@ private:
 
 public:
     friend class SkiaContext;
+    friend class TailwindEngine;
     friend class Nidium::Frontend::Context;
     friend class Binding::JSCanvas;
     friend class Binding::Canvas2DContext;

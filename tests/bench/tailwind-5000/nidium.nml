@@ -1,0 +1,101 @@
+<application>
+    <meta>
+        <title>Nidium C++ Tailwind v4 — 5,000 Moving Elements (50 Tests)</title>
+        <viewport>1280x800</viewport>
+        <identifier>com.nidium.bench.tailwind5000</identifier>
+        <resizable>false</resizable>
+    </meta>
+
+    <assets>
+        <script src="suite.js"></script>
+    </assets>
+
+    <layout>
+        <view id="root" class="w-full h-full bg-zinc-950 overflow-hidden" />
+    </layout>
+
+    <script>
+        (async function () {
+            const stage = document.getElementById("root");
+
+            const adapter = {
+                stage,
+                setStageMode(st, mode) {
+                    if (mode === "flex-wrap") {
+                        st.applyTailwind("w-full h-full bg-zinc-950 flex flex-row flex-wrap items-start gap-1 overflow-hidden");
+                    } else {
+                        st.applyTailwind("w-full h-full bg-zinc-950 overflow-hidden");
+                    }
+                },
+                setStageGap(st, gapCls) {
+                    st.applyTailwind("w-full h-full bg-zinc-950 flex flex-row flex-wrap items-start " + gapCls + " overflow-hidden");
+                },
+                createEl(cls) {
+                    const c = new Canvas(0, 0);
+                    c.applyTailwind(cls);
+                    return c;
+                },
+                append(parent, el) { parent.add(el); },
+                remove(el) { el.removeFromParent(); },
+                clear(parent) {
+                    const kids = parent.getChildren();
+                    for (let i = 0; i < kids.length; i++) {
+                        kids[i].removeFromParent();
+                    }
+                },
+                setClasses(el, cls) {
+                    el.applyTailwind(cls);
+                },
+                setTranslate(el, x, y) {
+                    el.setTransformFast(x, y, 1, 1, 0, -1);
+                },
+                setTransform(el, x, y, sx, sy, rot, op) {
+                    el.setTransformFast(x, y, sx, sy, rot, op);
+                },
+                setPos(el, x, y) {
+                    el.left = x;
+                    el.top = y;
+                },
+                setHidden(el, hide) {
+                    el.display = !hide;
+                },
+                setOpacity(el, op) {
+                    el.opacity = op;
+                },
+                clearStyleCache() {
+                    stage.tailwindClearCache();
+                },
+                setArbitraryBox(el, sz, hex) {
+                    el.applyTailwind(`absolute w-[${sz}px] h-[${sz}px] bg-[${hex}]`);
+                },
+                nextFrame() {
+                    return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+                }
+            };
+
+            try {
+                const tStart = performance.now();
+                const results = await Tailwind5000Bench.runAll50(adapter, (entry) => {
+                    console.log(`[nidium-bench ${entry.id}/50] ${entry.name}: ${entry.ms} ${entry.unit} (work=${entry.workMs}ms, ${entry.fps} FPS)`);
+                });
+                const totalSec = +((performance.now() - tStart) / 1000).toFixed(2);
+                const stats = stage.tailwindStats();
+                const payload = {
+                    engine: "Nidium C++ (TailwindEngine + Skia Ganesh)",
+                    totalSec,
+                    tailwindStats: stats,
+                    results
+                };
+                console.log("NIDIUM_BENCH_JSON:" + JSON.stringify(payload));
+                console.log(`[nidium-bench] DONE 50/50 in ${totalSec}s | cache hits=${stats.l1Hits} misses=${stats.l1Misses}`);
+            } catch (err) {
+                console.error("[nidium-bench] ERROR:", err && err.stack ? err.stack : err);
+                console.log("NIDIUM_BENCH_JSON:" + JSON.stringify({ error: String(err) }));
+            }
+
+            if (typeof window !== "undefined" && typeof window.quit === "function") {
+                window.quit();
+            }
+        })();
+    </script>
+</application>

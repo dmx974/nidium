@@ -128,6 +128,7 @@ if (args["file"]) {
             'RichText.js',
             'Layout.js',
             'NSS.js',
+            'Tailwind.js',
             'Reactive.js',
             'UIKit.js',
             'Mouse.js',

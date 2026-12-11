@@ -167,7 +167,6 @@
 
         processClasses(classes) {
             let nss;
-            let tmp = [];
 
             // If element is a ShadowRoot, we need to get the styling
             // information from the parent ShadowRoot
@@ -177,10 +176,52 @@
                 nss = this[s_ShadowRoot].getNSS();
             }
 
-            // Resolve each class via NSS first, falling back to Tailwind v4 utility classes
+            const str = String(classes || "");
+            if (!str) return;
+
+            // Ultra-fast C++ Tailwind v4 path: if no NSS rules exist (or none match),
+            // apply all Yoga layout, CanvasHandler::Box, opacity & transform in one C++ call.
+            let hasNSSMatch = false;
+            if (nss) {
+                for (const c of str.split(/\s+/)) {
+                    if (c && nss[c]) {
+                        hasNSSMatch = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!hasNSSMatch && typeof this.applyTailwind === "function" && this.__nativeBox !== false) {
+                const flags = this.applyTailwind(str);
+                this.__nativeBox = true;
+                if (flags === 0) {
+                    return;
+                }
+                // Only handle typography tokens (flags & 2) or hover/active/focus variants (flags & 1) in JS
+                const Tailwind = require("Tailwind");
+                if (flags & 2) {
+                    const textStyles = [];
+                    for (const c of str.split(/\s+/)) {
+                        if (c && (c.startsWith("text-") || c.startsWith("font-") || c.startsWith("leading-"))) {
+                            const tw = Tailwind.resolve(c);
+                            if (tw) textStyles.push(tw);
+                        }
+                    }
+                    if (textStyles.length) {
+                        this._mergeStyle(textStyles);
+                    }
+                }
+                if (flags & 1) {
+                    Tailwind.resolveClasses(str, this);
+                }
+                return;
+            }
+
+            // Mixed NSS + Tailwind fallback path
+            let tmp = [];
             const Tailwind = require("Tailwind");
             const variants = [];
-            for (let c of String(classes).split(/\s+/)) {
+            for (let c of str.split(/\s+/)) {
                 if (!c) continue;
                 if (nss && nss[c]) {
                     tmp.push(nss[c]);
