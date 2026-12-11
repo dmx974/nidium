@@ -11,6 +11,9 @@
 */
 "use strict";
 
+const fs = require("fs");
+const path = require("path");
+const { spawn } = require("child_process");
 const core = require("./core.js");
 
 const PROTOCOL = "2025-06-18";
@@ -42,6 +45,99 @@ async function shot(id, label) {
     const content = [{ type: "image", data: r.data, mimeType: "image/png" }];
     if (label) content.unshift({ type: "text", text: label });
     return { content };
+}
+
+function serverExecutable() {
+    if (process.env.NIDIUM_SERVER_EXE) return process.env.NIDIUM_SERVER_EXE;
+    const win = process.platform == "win32";
+    return path.join(core.ROOT, "bin", win ? "nidium-server.exe" : "nidium-server");
+}
+
+function stripAnsi(str) {
+    return String(str || "").replace(/\x1b\[[0-9;]*[a-zA-Z]/g, "");
+}
+
+function tailText(str, maxLines = 120) {
+    if (!str) return "";
+    const lines = stripAnsi(str).replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+    if (lines.length && lines[lines.length - 1] === "") lines.pop();
+    return lines.slice(-maxLines).join("\n");
+}
+
+function runProcess(cmd, args, opts = {}) {
+    const start = Date.now();
+    const timeout = opts.timeout || 120000;
+    const maxBytes = opts.maxBytes || 2 * 1024 * 1024;
+    return new Promise((resolve, reject) => {
+        let stdout = "", stderr = "", timedOut = false;
+        const child = spawn(cmd, args, {
+            cwd: opts.cwd || core.ROOT,
+            env: Object.assign({}, process.env, opts.env || {}),
+            windowsHide: true,
+            stdio: ["ignore", "pipe", "pipe"]
+        });
+        const timer = setTimeout(() => {
+            timedOut = true;
+            try {
+                child.kill();
+            } catch (e) {
+                /* gone */
+            }
+        }, timeout);
+        child.stdout.setEncoding("utf8");
+        child.stderr.setEncoding("utf8");
+        child.stdout.on("data", (d) => {
+            if (stdout.length < maxBytes) stdout += d.slice(0, maxBytes - stdout.length);
+        });
+        child.stderr.on("data", (d) => {
+            if (stderr.length < maxBytes) stderr += d.slice(0, maxBytes - stderr.length);
+        });
+        child.on("error", (err) => {
+            clearTimeout(timer);
+            reject(err);
+        });
+        child.on("close", (code, signal) => {
+            clearTimeout(timer);
+            resolve({
+                code: code === null ? 1 : code,
+                signal: signal || null,
+                timedOut,
+                elapsedMs: Date.now() - start,
+                stdout,
+                stderr
+            });
+        });
+    });
+}
+
+function parseJsonOutput(str) {
+    const trimmed = String(str || "").trim();
+    if (!trimmed) return null;
+    try {
+        return JSON.parse(trimmed);
+    } catch (e) {
+        const idx = trimmed.lastIndexOf("\n{");
+        if (idx >= 0) {
+            try {
+                return JSON.parse(trimmed.slice(idx + 1));
+            } catch (e2) {
+                return null;
+            }
+        }
+        return null;
+    }
+}
+
+function parseTestCounts(output) {
+    const clean = stripAnsi(output).replace(/\r/g, "");
+    const mTests = clean.match(/Tests\s*:\s*(\d+)/);
+    const mSuccess = clean.match(/Success\s*:\s*(\d+)/);
+    const mFailed = clean.match(/Failed\s*:\s*(\d+)/);
+    return {
+        total: mTests ? Number(mTests[1]) : null,
+        passed: mSuccess ? Number(mSuccess[1]) : null,
+        failed: mFailed ? Number(mFailed[1]) : null
+    };
 }
 
 const TOOLS = [
@@ -233,6 +329,171 @@ const TOOLS = [
             const r = await core.quit(a.id);
             return text(`${r.id} closed`);
         }
+    },
+    {
+        name: "nidium_typecheck",
+        description: "Type-checks a TypeScript / Nidium project (or the repo root) via tools/nidium-ts/check.js "
+            + "and returns structured JSON diagnostics (ok, engine, elapsedMs, errorCount, diagnostics).",
+        inputSchema: {
+            type: "object",
+            properties: {
+                path: {
+                    type: "string",
+                    description: "Project directory or tsconfig path (relative to repo root or absolute; defaults to repo root)"
+                }
+            }
+        },
+        run: async (a) => {
+            const checkScript = path.join(core.ROOT, "tools", "nidium-ts", "check.js");
+            if (!fs.existsSync(checkScript)) {
+                throw new Error(`TypeScript checker not found: ${checkScript}`);
+            }
+            const target = a.path ? path.resolve(core.ROOT, a.path) : core.ROOT;
+            const res = await runProcess(process.execPath, [checkScript, target, "--json"], {
+                cwd: core.ROOT,
+                timeout: 120000
+            });
+            const parsed = parseJsonOutput(res.stdout) || parseJsonOutput(res.stderr);
+            if (parsed && typeof parsed == "object") {
+                const diagnostics = Array.isArray(parsed.diagnostics) ? parsed.diagnostics : [];
+                return text(Object.assign({}, parsed, {
+                    ok: typeof parsed.ok == "boolean" ? parsed.ok : (!res.timedOut && res.code === 0),
+                    engine: parsed.engine || "unknown",
+                    elapsedMs: typeof parsed.elapsedMs == "number" ? parsed.elapsedMs : res.elapsedMs,
+                    errorCount: typeof parsed.errorCount == "number" ? parsed.errorCount : diagnostics.length,
+                    diagnostics
+                }));
+            }
+            return text({
+                ok: !res.timedOut && res.code === 0,
+                engine: "unknown",
+                elapsedMs: res.elapsedMs,
+                errorCount: !res.timedOut && res.code === 0 ? 0 : 1,
+                diagnostics: [],
+                exitCode: res.code,
+                timedOut: res.timedOut,
+                output: tailText((res.stdout || "") + (res.stderr ? "\n" + res.stderr : ""), 120)
+            });
+        }
+    },
+    {
+        name: "nidium_test",
+        description: "Runs Nidium unit tests or a project test suite. If project is provided, runs "
+            + "tools/nidium-cli/nidium.js test <project>. Otherwise runs tests/jsunittest via nidium-server "
+            + "(or nidium --frontend when frontend=true) with NIDIUM_BACKGROUND=1 NIDIUM_MUTE=1.",
+        inputSchema: {
+            type: "object",
+            properties: {
+                suite: {
+                    type: "string",
+                    description: 'Unit test file relative to tests/jsunittest (e.g. "JS/JS_btoa.js", "UIKit.js")'
+                },
+                project: {
+                    type: "string",
+                    description: 'Project directory to test via nidium-cli (e.g. "demos/boilerplate")'
+                },
+                frontend: {
+                    type: "boolean",
+                    description: "Run with GUI frontend (bin/nidium unittests.nml --frontend) instead of nidium-server"
+                }
+            }
+        },
+        run: async (a) => {
+            const env = { NIDIUM_BACKGROUND: "1", NIDIUM_MUTE: "1" };
+            if (a.project) {
+                const cliScript = path.join(core.ROOT, "tools", "nidium-cli", "nidium.js");
+                if (!fs.existsSync(cliScript)) {
+                    throw new Error(`Nidium CLI not found: ${cliScript}`);
+                }
+                const res = await runProcess(process.execPath, [cliScript, "test", String(a.project)], {
+                    cwd: core.ROOT, env, timeout: 180000
+                });
+                const combined = (res.stdout || "") + (res.stderr ? "\n" + res.stderr : "");
+                const counts = parseTestCounts(combined);
+                return text({
+                    ok: !res.timedOut && res.code === 0,
+                    mode: "project",
+                    project: String(a.project),
+                    exitCode: res.code,
+                    timedOut: res.timedOut,
+                    elapsedMs: res.elapsedMs,
+                    summary: counts,
+                    output: tailText(combined, 120)
+                });
+            }
+
+            const testsDir = path.join(core.ROOT, "tests", "jsunittest");
+            const useFrontend = !!a.frontend;
+            const exe = useFrontend ? core.executable() : serverExecutable();
+            if (!fs.existsSync(exe)) {
+                throw new Error(`Nidium executable not found: ${exe}`);
+            }
+            const args = useFrontend
+                ? [path.join(testsDir, "unittests.nml"), "--frontend"]
+                : [path.join(testsDir, "unittests.js")];
+            if (a.suite) args.push("--file", String(a.suite));
+
+            const res = await runProcess(exe, args, { cwd: testsDir, env, timeout: 180000 });
+            const combined = (res.stdout || "") + (res.stderr ? "\n" + res.stderr : "");
+            const counts = parseTestCounts(combined);
+            return text({
+                ok: !res.timedOut && res.code === 0 && (counts.failed === null || counts.failed === 0),
+                mode: useFrontend ? "frontend" : "server",
+                suite: a.suite || null,
+                exitCode: res.code,
+                timedOut: res.timedOut,
+                elapsedMs: res.elapsedMs,
+                summary: counts,
+                output: tailText(combined, 120)
+            });
+        }
+    },
+    {
+        name: "nidium_build",
+        description: "Builds a Nidium project via tools/nidium-cli/nidium.js build <project> [--targets ...] [--no-check].",
+        inputSchema: {
+            type: "object",
+            properties: {
+                project: {
+                    type: "string",
+                    description: 'Project directory to build (e.g. "demos/boilerplate")'
+                },
+                targets: {
+                    type: "string",
+                    description: "Optional build targets (passed to --targets)"
+                },
+                noCheck: {
+                    type: "boolean",
+                    description: "Skip TypeScript type-checking before build (passes --no-check)"
+                }
+            },
+            required: ["project"]
+        },
+        run: async (a) => {
+            const cliScript = path.join(core.ROOT, "tools", "nidium-cli", "nidium.js");
+            if (!fs.existsSync(cliScript)) {
+                throw new Error(`Nidium CLI not found: ${cliScript}`);
+            }
+            const args = [cliScript, "build", String(a.project)];
+            if (a.targets) args.push("--targets", String(a.targets));
+            if (a.noCheck) args.push("--no-check");
+            const res = await runProcess(process.execPath, args, {
+                cwd: core.ROOT,
+                env: { NIDIUM_BACKGROUND: "1", NIDIUM_MUTE: "1" },
+                timeout: 300000
+            });
+            const combined = (res.stdout || "") + (res.stderr ? "\n" + res.stderr : "");
+            return text({
+                ok: !res.timedOut && res.code === 0,
+                project: String(a.project),
+                targets: a.targets || null,
+                noCheck: !!a.noCheck,
+                exitCode: res.code,
+                timedOut: res.timedOut,
+                elapsedMs: res.elapsedMs,
+                output: tailText(combined, 120)
+            });
+        }
     }
 ];
 
@@ -256,7 +517,8 @@ async function handle(msg) {
                 capabilities: { tools: {} },
                 serverInfo: { name: "nidium", version: "1.0.0" },
                 instructions: "Drive nidium applications : nidium_launch an .nml, then nidium_tree or nidium_screenshot "
-                    + "to see it, nidium_click/nidium_type/nidium_key to use it. Windows stay in the background."
+                    + "to see it, nidium_click/nidium_type/nidium_key to use it. Windows stay in the background. "
+                    + "Also supports nidium_typecheck, nidium_test, and nidium_build."
             });
         }
         case "notifications/initialized":

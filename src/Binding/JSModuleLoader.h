@@ -61,13 +61,25 @@ public:
     bool evaluateFile(const char *location);
 
     /*
+        Synchronously compiles, links, and evaluates a local ES module (Node 22
+        require(esm) semantics) and returns its module namespace object.
+    */
+    JSObject *requireSync(JSContext *cx,
+                          const char *data,
+                          size_t len,
+                          const char *location);
+
+    /*
         For every context : the ones without loader (the threads) then
         report a clear error
     */
     static void InstallHooks(JSContext *cx);
 
-    /* True for the files that are modules by their name (.mjs) */
+    /* True for the files that are modules by their name (.mjs, .mts, ESM .ts) */
     static bool IsModuleFile(const char *location);
+
+    /* True when JS source text contains top-level ESM import/export syntax */
+    static bool HasESMSyntax(const char *source, size_t len);
 
     /* Called when a file read through messages is there (or failed) */
     void fetched(const std::string &key);
@@ -118,6 +130,10 @@ private:
     static bool OnMainRejected(JSContext *cx,
                                JS::Handle<JS::Value> hostDefined,
                                JS::Handle<JS::Value> error);
+    static bool OnSyncLoaded(JSContext *cx, JS::Handle<JS::Value> hostDefined);
+    static bool OnSyncRejected(JSContext *cx,
+                               JS::Handle<JS::Value> hostDefined,
+                               JS::Handle<JS::Value> error);
     static bool OnDynamicLoaded(JSContext *cx,
                                 JS::Handle<JS::Value> hostDefined);
     static bool OnDynamicRejected(JSContext *cx,
@@ -165,6 +181,8 @@ private:
     /* What the CommonJS files that were imported export, by location */
     std::unordered_map<std::string, std::unique_ptr<JS::PersistentRootedValue>>
         m_CommonJS;
+    bool m_SyncDone   = false;
+    bool m_SyncFailed = false;
 };
 
 } // namespace Binding

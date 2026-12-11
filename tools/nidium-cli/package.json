@@ -1,0 +1,16 @@
+{
+  "name": "nidium-cli",
+  "version": "0.2.0",
+  "description": "Zero-dependency CLI for Nidium TypeScript + .nts applications (init, install, remove, dev, check, test, build)",
+  "private": true,
+  "type": "commonjs",
+  "main": "nidium.js",
+  "bin": {
+    "nidium": "./nidium.js",
+    "nidium-cli": "./nidium.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "license": "MIT"
+}

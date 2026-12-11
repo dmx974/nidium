@@ -5,6 +5,7 @@
 */
 #include "Binding/JSGlobal.h"
 #include "Binding/JSWeb.h"
+#include "Binding/TypeScript.h"
 
 #include <ape_timers_next.h>
 
@@ -724,6 +725,11 @@ void JSGlobal::RegisterObject(JSContext *cx,
 
     /* URL, URLSearchParams, TextEncoder, TextDecoder */
     if (!JSWeb::RegisterObject(cx, global)) {
+        JSUtils::ReportPendingException(cx);
+    }
+
+    /* Native TypeScript transpiler (Nidium.stripTypes) */
+    if (!RegisterTypeScriptGlobal(cx, global)) {
         JSUtils::ReportPendingException(cx);
     }
 }

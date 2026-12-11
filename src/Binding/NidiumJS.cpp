@@ -31,6 +31,7 @@
 #include "Binding/JSFile.h"
 #include "Binding/JSModules.h"
 #include "Binding/JSModuleLoader.h"
+#include "Binding/TypeScript.h"
 #include "Binding/JSStream.h"
 #include "Binding/JSWebSocket.h"
 #include "Binding/JSWebSocketClient.h"
@@ -820,6 +821,18 @@ bool NidiumJS::evaluate(const char *data,
 {
     JSAutoEntry entry(m_Cx);
 
+    std::string transpiled;
+    const char *srcData = data;
+    size_t srcLen       = len;
+    if (IsTypeScriptPath(filename)) {
+        if (!TranspileTypeScript(m_Cx, data, len, filename, &transpiled)) {
+            JSUtils::ReportPendingException(m_Cx);
+            return false;
+        }
+        srcData = transpiled.data();
+        srcLen  = transpiled.size();
+    }
+
     JS::CompileOptions options(m_Cx);
     options.setFileAndLine(filename, 1)
         .setNoScriptRval(rval == nullptr)
@@ -835,7 +848,7 @@ bool NidiumJS::evaluate(const char *data,
     }
 
     JS::SourceText<mozilla::Utf8Unit> source;
-    if (!source.init(m_Cx, data, len, JS::SourceOwnership::Borrowed)) {
+    if (!source.init(m_Cx, srcData, srcLen, JS::SourceOwnership::Borrowed)) {
         JSUtils::ReportPendingException(m_Cx);
         return false;
     }

@@ -21,6 +21,8 @@
 
 #include "Binding/JSWindow.h"
 #include "Binding/JSDocument.h"
+#include "Binding/JSModuleLoader.h"
+#include "Binding/TypeScript.h"
 #include "Binding/ThreadLocalContext.h"
 
 using Nidium::Core::SharedMessages;
@@ -459,7 +461,13 @@ void NML::onAssetsItemReady(Assets::Item *item)
 
         switch (item->m_FileType) {
             case Assets::Item::ITEM_SCRIPT: {
-                if (item->m_IsModule) {
+                bool isModule = item->m_IsModule;
+                if (!isModule && Binding::IsTypeScriptPath(item->getName())
+                    && Binding::JSModuleLoader::HasESMSyntax(
+                        reinterpret_cast<const char *>(data), len)) {
+                    isModule = true;
+                }
+                if (isModule) {
                     m_Njs->LoadModuleContent((char *)data, len, item->getName(),
                                              item->m_IsInline);
                 } else {
@@ -704,9 +712,15 @@ NML::nidium_xml_ret_t NML::loadAssets(rapidxml::xml_node<> &node)
 
         if (!strncasecmp(child->name(), CONST_STR_LEN("script"))) {
             xml_attribute<> *type = child->first_attribute("type");
+            xml_attribute<> *lang = child->first_attribute("lang");
 
             item->m_FileType = Assets::Item::ITEM_SCRIPT;
             item->m_IsModule = type && strcasecmp(type->value(), "module") == 0;
+            if (item->m_IsInline && lang
+                && (strcasecmp(lang->value(), "ts") == 0
+                    || strcasecmp(lang->value(), "typescript") == 0)) {
+                item->setName("inline.ts");
+            }
         } else if (!strncasecmp(child->name(), CONST_STR_LEN("style"))) {
             item->m_FileType = Assets::Item::ITEM_NSS;
         }

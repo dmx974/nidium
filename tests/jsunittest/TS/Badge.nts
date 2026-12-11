@@ -1,0 +1,27 @@
+<template>
+  <section class="badge-box">
+    <span>{{ props.label }}: {{ count }}</span>
+  </section>
+</template>
+
+<script setup lang="ts">
+const props = defineProps({
+  label: { type: String, default: "TS" },
+  initial: { type: Number, default: 1 },
+});
+
+const count = ref<number>(props.initial);
+
+function inc(step: number = 1): number {
+  count.value += step;
+  return count.value;
+}
+
+defineExpose({ count, inc });
+</script>
+
+<style>
+"badge-box": {
+  height: 28
+}
+</style>

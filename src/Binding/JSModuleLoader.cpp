@@ -20,6 +20,7 @@
 #include "Binding/JSModules.h"
 #include "Binding/JSUtils.h"
 #include "Binding/NidiumJS.h"
+#include "Binding/TypeScript.h"
 #include "Core/Messages.h"
 #include "Core/Path.h"
 #include "IO/Stream.h"
@@ -73,7 +74,8 @@ static int Probe(const std::string &location, std::string *resolved)
 /* A file, as it's named or with an extension */
 static bool ProbeFile(const std::string &base, std::string *out)
 {
-    static const char *extensions[] = { "", ".js", ".mjs", ".cjs", ".json" };
+    static const char *extensions[]
+        = { "", ".ts", ".mts", ".tsx", ".js", ".mjs", ".cjs", ".json" };
 
     for (const char *extension : extensions) {
         std::string found;
@@ -396,13 +398,43 @@ static std::string PackageTypeOf(const std::string &file)
     return type;
 }
 
-/* True when a line of |source| starts with an import or an export */
+/* True when a non-comment, non-string line of |source| starts with an import or an export */
 static bool HasModuleSyntax(const char *source, size_t len)
 {
     bool lineStart = true;
 
     for (size_t i = 0; i < len; i++) {
         char c = source[i];
+
+        /* Line comment */
+        if (c == '/' && i + 1 < len && source[i + 1] == '/') {
+            i += 2;
+            while (i < len && source[i] != '\n') i++;
+            lineStart = true;
+            continue;
+        }
+
+        /* Block comment */
+        if (c == '/' && i + 1 < len && source[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < len && !(source[i] == '*' && source[i + 1] == '/')) {
+                i++;
+            }
+            i++;
+            continue;
+        }
+
+        /* String or template literal */
+        if (c == '\'' || c == '"' || c == '`') {
+            char quote = c;
+            lineStart  = false;
+            i++;
+            while (i < len && source[i] != quote) {
+                if (source[i] == '\\') i++;
+                i++;
+            }
+            continue;
+        }
 
         if (c == '\n') {
             lineStart = true;
@@ -684,14 +716,16 @@ bool JSModuleLoader::resolve(JSContext *cx,
     out->kind = (json || EndsWith(out->url, ".json")) ? kKind_JSON
                                                       : kKind_JavaScript;
 
-    /* A file with another extension (.nc, .nss) : given to the framework */
+    /* A file with another extension (.nc, .nts, .nss) : given to the framework */
     if (out->kind == kKind_JavaScript) {
         size_t dot   = out->url.rfind('.');
         size_t slash = out->url.rfind('/');
 
         if (dot != std::string::npos && (slash == std::string::npos || dot > slash)
             && !EndsWith(out->url, ".js") && !EndsWith(out->url, ".mjs")
-            && !EndsWith(out->url, ".cjs")) {
+            && !EndsWith(out->url, ".cjs") && !EndsWith(out->url, ".ts")
+            && !EndsWith(out->url, ".mts") && !EndsWith(out->url, ".cts")
+            && !EndsWith(out->url, ".tsx")) {
             out->kind = kKind_Import;
         }
     }
@@ -916,12 +950,25 @@ JSObject *JSModuleLoader::compile(JSContext *cx,
                                   size_t len,
                                   const Location &location)
 {
+    std::string transpiled;
+    const char *srcData = data ? data : "";
+    size_t srcLen       = data ? len : 0;
+
+    if (location.kind == kKind_JavaScript
+        && IsTypeScriptPath(location.url.c_str())) {
+        if (!TranspileTypeScript(cx, srcData, srcLen, location.url.c_str(),
+                                 &transpiled)) {
+            return nullptr;
+        }
+        srcData = transpiled.data();
+        srcLen  = transpiled.size();
+    }
+
     JS::CompileOptions options(cx);
     options.setFileAndLine(location.url.c_str(), 1);
 
     JS::SourceText<mozilla::Utf8Unit> source;
-    if (!source.init(cx, data ? data : "", data ? len : 0,
-                     JS::SourceOwnership::Borrowed)) {
+    if (!source.init(cx, srcData, srcLen, JS::SourceOwnership::Borrowed)) {
         return nullptr;
     }
 
@@ -1329,6 +1376,115 @@ bool JSModuleLoader::evaluate(const char *data,
     return true;
 }
 
+bool JSModuleLoader::OnSyncLoaded(JSContext *cx,
+                                  JS::Handle<JS::Value> hostDefined)
+{
+    JSModuleLoader *loader = LoaderOf(cx);
+    JS::RootedObject module(cx, &hostDefined.toObject());
+    JS::RootedValue promise(cx);
+
+    if (!JS::ModuleIsLinked(module)) {
+        if (!JS::ModuleLink(cx, module)
+            || !JS::ModuleEvaluate(cx, module, &promise)) {
+            if (loader) {
+                loader->m_SyncDone   = true;
+                loader->m_SyncFailed = true;
+            }
+            return false;
+        }
+        if (promise.isObject()) {
+            JS::RootedObject promiseObj(cx, &promise.toObject());
+            if (!JS::ThrowOnModuleEvaluationFailure(
+                    cx, promiseObj, JS::ThrowModuleErrorsSync)) {
+                if (loader) {
+                    loader->m_SyncDone   = true;
+                    loader->m_SyncFailed = true;
+                }
+                return false;
+            }
+        }
+    }
+
+    if (loader) {
+        loader->m_SyncDone = true;
+    }
+
+    return true;
+}
+
+bool JSModuleLoader::OnSyncRejected(JSContext *cx,
+                                    JS::Handle<JS::Value> hostDefined,
+                                    JS::Handle<JS::Value> error)
+{
+    JSModuleLoader *loader = LoaderOf(cx);
+
+    JS_SetPendingException(cx, error);
+    if (loader) {
+        loader->m_SyncDone   = true;
+        loader->m_SyncFailed = true;
+    }
+
+    return false;
+}
+
+JSObject *JSModuleLoader::requireSync(JSContext *cx,
+                                      const char *data,
+                                      size_t len,
+                                      const char *location)
+{
+    Path path(location, true);
+    Location where;
+
+    where.url = path.path() ? path.path() : location;
+
+    std::string key = KeyOf(where);
+    JS::RootedObject module(cx, this->lookup(cx, key));
+
+    if (!module) {
+        if (JS_IsExceptionPending(cx)) {
+            return nullptr;
+        }
+        module = this->compile(cx, data, len, where);
+        if (!module || !this->remember(cx, key, module)) {
+            return nullptr;
+        }
+    }
+
+    if (!JS::ModuleIsLinked(module)) {
+        bool prevDone   = m_SyncDone;
+        bool prevFailed = m_SyncFailed;
+        m_SyncDone      = false;
+        m_SyncFailed    = false;
+
+        JS::RootedValue hostDefined(cx, JS::ObjectValue(*module));
+        bool ok = JS::LoadRequestedModules(cx, module, hostDefined,
+                                           OnSyncLoaded, OnSyncRejected);
+
+        bool done   = m_SyncDone;
+        bool failed = m_SyncFailed;
+        m_SyncDone   = prevDone;
+        m_SyncFailed = prevFailed;
+
+        if (!ok || failed || JS_IsExceptionPending(cx)) {
+            return nullptr;
+        }
+        if (!done) {
+            JS_ReportErrorUTF8(
+                cx,
+                "Cannot require() ES module \"%s\" with asynchronous dependencies",
+                where.url.c_str());
+            return nullptr;
+        }
+    }
+
+    return JS::GetModuleNamespace(cx, module);
+}
+
+bool JSModuleLoader::HasESMSyntax(const char *source, size_t len)
+{
+    return source && HasModuleSyntax(source, len);
+}
+
 bool JSModuleLoader::evaluateFile(const char *location)
 {
     std::string content;
@@ -1342,7 +1498,19 @@ bool JSModuleLoader::evaluateFile(const char *location)
 
 bool JSModuleLoader::IsModuleFile(const char *location)
 {
-    return location && EndsWith(location, ".mjs");
+    if (!location) {
+        return false;
+    }
+    if (EndsWith(location, ".mjs") || EndsWith(location, ".mts")) {
+        return true;
+    }
+    if (EndsWith(location, ".ts") || EndsWith(location, ".tsx")) {
+        std::string content;
+        if (ReadFile(location, &content)) {
+            return HasModuleSyntax(content.data(), content.size());
+        }
+    }
+    return false;
 }
 // }}}
 

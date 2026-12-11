@@ -1,0 +1,74 @@
+<!-- Nidium Reference Boilerplate — TypeScript + .nts SFCs + Router + Store + Tailwind v4.
+     Double-click index.nml directly in nidium.exe, or run: nidium run dev --port 3650 -->
+<application>
+    <meta>
+        <title>Nidium Studio — Boilerplate</title>
+        <viewport>1080x700</viewport>
+        <identifier>com.nidium.boilerplate</identifier>
+        <resizable>true</resizable>
+    </meta>
+
+    <assets>
+        <script lang="ts" src="src/main.ts"></script>
+    </assets>
+
+    <!-- Vue-3 style .nts single-file components -->
+    <component src="src/components/nav-bar.nts" />
+    <component src="src/components/stat-card.nts" />
+    <component src="src/pages/home.nts" />
+    <component src="src/pages/counter.nts" />
+    <component src="src/pages/settings.nts" />
+
+    <script setup lang="ts">
+        import { useAppStore } from "./src/store.ts";
+        import { useAppRouter } from "./src/router.ts";
+
+        const store = useAppStore();
+        const router = useAppRouter();
+
+        const currentPath = computed((): string => router.path.value);
+        const currentTitle = computed((): string => router.current.value.title || "Overview");
+        const currentDesc = computed((): string => {
+            const meta = router.current.value.meta;
+            return meta && meta.description ? meta.description : "";
+        });
+        const surfaceClass = computed((): string => {
+            const palette = store.themePalette;
+            return `flex flex-row w-full h-full ${palette ? palette.surfaceClass : "bg-zinc-950"}`;
+        });
+        const contentPaddingClass = computed((): string =>
+            store.compactMode
+                ? "flex flex-col flex-1 w-full p-5 gap-4 max-w-[900px]"
+                : "flex flex-col flex-1 w-full p-7 gap-6 max-w-[900px]"
+        );
+    </script>
+
+    <layout>
+        <view :class="surfaceClass">
+            <!-- Left sidebar navigation -->
+            <nav-bar />
+
+            <!-- Main content column -->
+            <section class="flex flex-col flex-1 h-full">
+                <!-- Header bar -->
+                <section class="flex flex-row items-center justify-between w-full h-14 px-7 border-b border-zinc-800 shrink-0">
+                    <section class="flex flex-col gap-0.5">
+                        <span class="text-base font-semibold text-zinc-100 h-5 leading-tight">{{ currentTitle }}</span>
+                        <span class="text-xs text-zinc-500 h-4 leading-none">{{ currentDesc }}</span>
+                    </section>
+                    <section class="flex flex-row items-center gap-2">
+                        <span class="text-xs font-mono text-zinc-400 px-2.5 py-1 bg-zinc-900 border border-zinc-800 rounded h-6 leading-none">{{ currentPath }}</span>
+                    </section>
+                </section>
+
+                <!-- Active route viewport -->
+                <section :class="contentPaddingClass">
+                    <home n-if="currentPath === '/'" />
+                    <counter n-else-if="currentPath === '/counter'" />
+                    <settings n-else-if="currentPath === '/settings'" />
+                    <home n-else />
+                </section>
+            </section>
+        </view>
+    </layout>
+</application>

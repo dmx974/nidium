@@ -1,0 +1,21 @@
+{
+  "name": "nidium-boilerplate",
+  "version": "0.1.0",
+  "description": "Reference TypeScript + .nts single-file component application for Nidium",
+  "identifier": "com.nidium.boilerplate",
+  "entry": "index.nml",
+  "scripts": {
+    "dev": "nidium run dev --port 3650",
+    "check": "nidium check",
+    "test": "nidium test",
+    "build": "nidium build"
+  },
+  "targets": [
+    "win64",
+    "macos",
+    "linux",
+    "ios",
+    "android"
+  ],
+  "dependencies": {}
+}

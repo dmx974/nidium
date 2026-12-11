@@ -16,17 +16,23 @@
         "configurable": false,
         "writable": false,
         "value": function(name, lst) {
+            const Template = require("Template");
+            if (Template && Template.normalizeComponentNodes) {
+                lst = Template.normalizeComponentNodes(lst, name);
+            }
             let ret = {};
             let counter = 0;
             for (let el of lst) {
                 if (el.type != "component") {
                     throw new Error("Only <component> can be loaded with require()");
                 }
+                el._file = name;
 
                 let tmp = NML.CreateTree(lst);
                 let c = tmp[0];
 
-                ret[this[s_ComponentName]] = c.getComponentClass();
+                const cls = c.getComponentClass();
+                ret[this[s_ComponentName] || (cls && cls.name) || "default"] = cls;
                 counter++;
             }
 

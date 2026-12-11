@@ -43,6 +43,9 @@ Run `node ctl.js` alone for every command (`move`, `drag`, `wheel`, `find`, `wai
 | `nidium_wait(id, selector \| js, timeout?)` | waits for a visible element or a condition |
 | `nidium_logs(id, lines?)` | the last lines of its stdout and stderr |
 | `nidium_quit(id)` | closes it |
+| `nidium_typecheck(path?)` | runs `tools/nidium-ts/check.js --json` and returns structured TypeScript diagnostics |
+| `nidium_test(suite?, project?, frontend?)` | runs a project's tests via `nidium-cli` or `tests/jsunittest` via `nidium-server` / `nidium --frontend` |
+| `nidium_build(project, targets?, noCheck?)` | builds a Nidium project via `tools/nidium-cli/nidium.js build` |
 
 Each MCP session has its own virtual pointer, named after the client. With `show_pointers` (or `NIDIUM_SHOW_POINTERS=1` in the environment of the server, or `--show-pointers` given to nidium), each pointer is drawn over the window as a small labelled cursor. The cursors let the mouse through them. The application still has one mouse: a hover follows the last pointer that moved, and each click first moves the mouse to its own position.
 

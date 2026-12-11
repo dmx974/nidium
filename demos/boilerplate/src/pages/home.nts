@@ -1,0 +1,78 @@
+<template>
+    <section class="flex flex-col w-full gap-6">
+        <!-- Hero summary -->
+        <section class="flex flex-col w-full p-5 bg-zinc-900 border border-zinc-800 rounded-lg gap-3">
+            <section class="flex flex-row items-center justify-between w-full">
+                <section class="flex flex-col gap-1">
+                    <span class="text-lg font-semibold text-zinc-100 h-6 leading-tight">Welcome to {{ appName }}</span>
+                    <span class="text-sm text-zinc-400 h-5 leading-tight">Native TypeScript, Vue-style .nts components, reactive Store, Router, and Tailwind v4.</span>
+                </section>
+                <ui-badge variant="secondary">{{ themeLabel }}</ui-badge>
+            </section>
+            <section class="flex flex-row items-center gap-3 pt-2">
+                <ui-button size="sm" @press="openCounter()">Open Counter</ui-button>
+                <ui-button size="sm" variant="outline" @press="openSettings()">Configure Settings</ui-button>
+                <ui-button size="sm" variant="ghost" @press="quickBump()">Quick +{{ step }}</ui-button>
+            </section>
+        </section>
+
+        <!-- Stat cards -->
+        <section class="flex flex-row w-full gap-4">
+            <stat-card label="COUNTER" :value="countText" :hint="stepHint" />
+            <stat-card label="DERIVED (2X)" :value="doubleText" hint="Computed reactively from store" />
+            <stat-card label="SURFACE THEME" :value="themeLabel" :hint="densityHint" />
+        </section>
+
+        <!-- Activity feed -->
+        <section class="flex flex-col w-full p-5 bg-zinc-900 border border-zinc-800 rounded-lg gap-3">
+            <section class="flex flex-row items-center justify-between w-full h-6">
+                <span class="text-sm font-semibold text-zinc-100 h-5 leading-tight">Recent Activity</span>
+                <span class="text-xs font-mono text-zinc-500 h-4 leading-none">{{ activityCount }} events</span>
+            </section>
+
+            <section class="flex flex-col w-full gap-2">
+                <section
+                    n-for="entry in activity"
+                    :key="entry.id"
+                    class="flex flex-row items-center justify-between w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-md h-9">
+                    <span class="text-sm text-zinc-300 h-5 leading-tight">{{ entry.message }}</span>
+                    <span class="text-xs font-mono text-zinc-500 h-4 leading-none">{{ entry.time }}</span>
+                </section>
+            </section>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useAppStore } from "../store.ts";
+    import { useAppRouter } from "../router.ts";
+
+    const store = useAppStore();
+    const router = useAppRouter();
+
+    const appName = computed((): string => store.appName);
+    const countText = computed((): string => String(store.count));
+    const doubleText = computed((): string => String(store.doubleCount));
+    const step = computed((): number => store.step);
+    const stepHint = computed((): string => `Increment step: ${store.step}`);
+    const themeLabel = computed((): string => store.themePalette.label);
+    const densityHint = computed((): string => store.compactMode ? "Compact spacing active" : "Comfortable spacing");
+    const activity = computed(() => store.activity);
+    const activityCount = computed((): number => store.activityCount);
+
+    function openCounter(): void {
+        router.push("/counter");
+    }
+
+    function openSettings(): void {
+        router.push("/settings");
+    }
+
+    function quickBump(): void {
+        store.increment();
+    }
+</script>
+
+<style>
+    ":host": { flexDirection: "column", width: "100%" }
+</style>

@@ -1,0 +1,97 @@
+<template>
+    <section class="flex flex-col w-full gap-6">
+        <!-- Workspace identity -->
+        <section class="flex flex-col w-full p-5 bg-zinc-900 border border-zinc-800 rounded-lg gap-3">
+            <span class="text-sm font-semibold text-zinc-100 h-5 leading-tight">Workspace Identity</span>
+            <span class="text-xs text-zinc-400 h-4 leading-none">Displayed in the sidebar header and overview banner.</span>
+            <section class="flex flex-row items-center gap-3 pt-1">
+                <ui-input :value="appName" placeholder="Workspace title" @input="onNameInput($event)" />
+                <ui-button size="sm" variant="outline" @press="resetName()">Restore Default</ui-button>
+            </section>
+        </section>
+
+        <!-- Theme selection -->
+        <section class="flex flex-col w-full p-5 bg-zinc-900 border border-zinc-800 rounded-lg gap-3">
+            <section class="flex flex-row items-center justify-between w-full h-6">
+                <span class="text-sm font-semibold text-zinc-100 h-5 leading-tight">Surface Theme</span>
+                <span class="text-xs font-mono text-zinc-400 h-4 leading-none">{{ currentTheme }}</span>
+            </section>
+            <section class="flex flex-row items-center gap-2.5 pt-1">
+                <ui-button
+                    n-for="opt in themeOptions"
+                    :key="opt.mode"
+                    size="sm"
+                    :variant="currentTheme === opt.mode ? 'default' : 'outline'"
+                    @press="selectTheme(opt.mode)">{{ opt.label }}</ui-button>
+            </section>
+        </section>
+
+        <!-- Preferences switches -->
+        <section class="flex flex-col w-full p-5 bg-zinc-900 border border-zinc-800 rounded-lg gap-4">
+            <span class="text-sm font-semibold text-zinc-100 h-5 leading-tight">Preferences</span>
+
+            <section class="flex flex-row items-center justify-between w-full py-1 border-b border-zinc-800">
+                <section class="flex flex-col gap-0.5">
+                    <span class="text-sm text-zinc-200 h-5 leading-tight">Compact layout density</span>
+                    <span class="text-xs text-zinc-500 h-4 leading-none">Tightens vertical spacing across workspace panels.</span>
+                </section>
+                <ui-switch :checked="compactMode" @input="toggleCompact()" />
+            </section>
+
+            <section class="flex flex-row items-center justify-between w-full py-1">
+                <section class="flex flex-col gap-0.5">
+                    <span class="text-sm text-zinc-200 h-5 leading-tight">Activity logging</span>
+                    <span class="text-xs text-zinc-500 h-4 leading-none">Record navigation and store mutations in the overview feed.</span>
+                </section>
+                <ui-switch :checked="notificationsEnabled" @input="toggleNotifications()" />
+            </section>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { ThemeMode, useAppStore } from "../store.ts";
+
+    interface ThemeOption {
+        mode: ThemeMode;
+        label: string;
+    }
+
+    const store = useAppStore();
+    const themeOptions: ThemeOption[] = [
+        { mode: ThemeMode.Dark, label: "Zinc Dark" },
+        { mode: ThemeMode.Slate, label: "Slate Night" },
+        { mode: ThemeMode.Contrast, label: "Obsidian Contrast" }
+    ];
+
+    const appName = computed((): string => store.appName);
+    const currentTheme = computed((): string => store.theme);
+    const compactMode = computed((): boolean => store.compactMode);
+    const notificationsEnabled = computed((): boolean => store.notificationsEnabled);
+
+    function onNameInput(ev: { value?: string }): void {
+        if (ev && typeof ev.value === "string") {
+            store.setAppName(ev.value);
+        }
+    }
+
+    function resetName(): void {
+        store.setAppName("Nidium Studio");
+    }
+
+    function selectTheme(mode: ThemeMode): void {
+        store.setTheme(mode);
+    }
+
+    function toggleCompact(): void {
+        store.toggleCompact();
+    }
+
+    function toggleNotifications(): void {
+        store.toggleNotifications();
+    }
+</script>
+
+<style>
+    ":host": { flexDirection: "column", width: "100%" }
+</style>

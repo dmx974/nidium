@@ -88,6 +88,7 @@ set(core_sources
     Binding/JSWebSocketClient.cpp
     Binding/NidiumJS.cpp
     Binding/ThreadLocalContext.cpp
+    Binding/TypeScript.cpp
 
     Core/Context.cpp
     Core/DB.cpp
@@ -117,12 +118,41 @@ set(core_sources
     ${NIDIUM_DEPS_DIR}/llhttp/src/http.c
     ${NIDIUM_DEPS_DIR}/llhttp/src/llhttp.c)
 
+# Native TypeScript transpiler (oxc Rust staticlib in third-party/nidium-ts)
+set(nidium_ts_dir ${third_party}/nidium-ts)
+if(WIN32)
+    set(nidium_ts_lib ${nidium_ts_dir}/target/release/nidium_ts.lib)
+else()
+    set(nidium_ts_lib ${nidium_ts_dir}/target/release/libnidium_ts.a)
+endif()
+add_custom_command(
+    OUTPUT ${nidium_ts_lib}
+    COMMAND cargo build --release --manifest-path ${nidium_ts_dir}/Cargo.toml
+    DEPENDS ${nidium_ts_dir}/Cargo.toml ${nidium_ts_dir}/src/lib.rs
+    COMMENT "Building native TypeScript transpiler (oxc)"
+    VERBATIM)
+add_custom_target(nidium-ts-lib DEPENDS ${nidium_ts_lib})
+add_library(dep::nidium_ts STATIC IMPORTED)
+set_target_properties(dep::nidium_ts PROPERTIES
+    IMPORTED_LOCATION ${nidium_ts_lib}
+    INTERFACE_INCLUDE_DIRECTORIES ${nidium_ts_dir}/include)
+if(WIN32)
+    target_link_libraries(dep::nidium_ts INTERFACE
+        legacy_stdio_definitions kernel32 ntdll userenv ws2_32 dbghelp synchronization)
+    # Two Rust staticlibs (SpiderMonkey jsrust.lib + nidium_ts.lib built with the same rustc)
+    # both export rust_eh_personality and std::panicking::EMPTY_PANIC.
+    target_link_options(dep::nidium_ts INTERFACE /FORCE:MULTIPLE)
+elseif(NOT APPLE)
+    target_link_options(dep::nidium_ts INTERFACE -Wl,--allow-multiple-definition)
+endif()
+
 # nidium_core(<target> <product define>)
 function(nidium_core target product)
     add_library(${target} STATIC EXCLUDE_FROM_ALL ${core_sources})
+    add_dependencies(${target} nidium-ts-lib)
     target_include_directories(${target} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(${target} PUBLIC
-        nidium-options apenetwork dep::spidermonkey dep::leveldb dep::llhttp dep::jsoncpp dep::ada)
+        nidium-options apenetwork dep::spidermonkey dep::nidium_ts dep::leveldb dep::llhttp dep::jsoncpp dep::ada)
 
     target_compile_definitions(${target} PUBLIC ${product} __STDC_LIMIT_MACROS)
     # The platform, for the headers of SpiderMonkey

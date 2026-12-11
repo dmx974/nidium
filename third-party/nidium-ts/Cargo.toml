@@ -1,0 +1,23 @@
+[package]
+name = "nidium-ts"
+version = "0.1.0"
+edition = "2024"
+description = "Native Rust TypeScript transpiler static library for Nidium powered by Oxc"
+publish = false
+
+[lib]
+name = "nidium_ts"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+oxc_allocator = "0.162"
+oxc_codegen = { version = "0.162", default-features = false }
+oxc_parser = "0.162"
+oxc_semantic = "0.162"
+oxc_span = "0.162"
+oxc_transformer = "0.162"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

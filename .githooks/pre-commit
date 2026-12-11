@@ -1,0 +1,184 @@
+#!/bin/sh
+# Nidium pre-commit hook (opt-out)
+#
+# Skip once:       NIDIUM_NO_HOOKS=1 git commit ...   or   git commit --no-verify
+# Skip tests only: NIDIUM_SKIP_TESTS=1 git commit ...
+# Disable in repo: git config --unset core.hooksPath
+
+if [ "${NIDIUM_NO_HOOKS:-0}" = "1" ] || [ "${NIDIUM_NO_HOOKS:-}" = "true" ]; then
+    exit 0
+fi
+
+REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null)
+if [ -z "$REPO_ROOT" ]; then
+    exit 0
+fi
+cd "$REPO_ROOT" || exit 1
+
+now_ms() {
+    t=$(date +%s%3N 2>/dev/null)
+    case "$t" in
+        ''|*[!0-9]*) echo "$(($(date +%s) * 1000))" ;;
+        *) echo "$t" ;;
+    esac
+}
+
+fmt_ms() {
+    ms=$1
+    if [ "$ms" -ge 1000 ]; then
+        sec=$((ms / 1000))
+        rem=$(((ms % 1000) / 10))
+        printf "%d.%02ds" "$sec" "$rem"
+    else
+        printf "%dms" "$ms"
+    fi
+}
+
+print_skip_hint() {
+    echo "[pre-commit] To bypass this hook once:"
+    echo "               NIDIUM_NO_HOOKS=1 git commit ..."
+    echo "               or: git commit --no-verify"
+    echo "[pre-commit] To disable hooks in this clone:"
+    echo "               git config --unset core.hooksPath"
+}
+
+add_project() {
+    cand=$1
+    case "$cand" in
+        ""|".") cand="." ;;
+        ./*) cand=${cand#./} ;;
+    esac
+    case "
+$PROJECTS
+" in
+        *"
+$cand
+"*) ;;
+        *)
+            if [ -z "$PROJECTS" ]; then
+                PROJECTS="$cand"
+            else
+                PROJECTS="$PROJECTS
+$cand"
+            fi
+            ;;
+    esac
+}
+
+find_tsconfig_dir() {
+    dir=$1
+    while :; do
+        if [ -f "$dir/tsconfig.json" ]; then
+            echo "$dir"
+            return 0
+        fi
+        if [ "$dir" = "." ] || [ "$dir" = "/" ] || [ -z "$dir" ]; then
+            return 1
+        fi
+        parent=$(dirname "$dir")
+        if [ "$parent" = "$dir" ]; then
+            return 1
+        fi
+        dir="$parent"
+    done
+}
+
+TOTAL_START=$(now_ms)
+RAN_ANY=0
+PROJECTS=""
+
+# 1. Detect staged .ts / .nts / .nml files and find affected TypeScript project(s)
+STAGED=$(git diff --cached --name-only --diff-filter=ACMR 2>/dev/null)
+if [ -n "$STAGED" ]; then
+    while IFS= read -r file; do
+        [ -z "$file" ] && continue
+        case "$file" in
+            *.ts|*.nts|*.nml)
+                fdir=$(dirname "$file")
+                proj=$(find_tsconfig_dir "$fdir")
+                if [ -n "$proj" ]; then
+                    add_project "$proj"
+                else
+                    case "$file" in
+                        *.ts|*.nts) add_project "$fdir" ;;
+                    esac
+                fi
+                ;;
+        esac
+    done <<EOF
+$STAGED
+EOF
+fi
+
+if [ -n "$PROJECTS" ]; then
+    CHECK_SCRIPT="$REPO_ROOT/tools/nidium-ts/check.js"
+    if [ ! -f "$CHECK_SCRIPT" ]; then
+        echo "[pre-commit] Skipping TypeScript check (tools/nidium-ts/check.js not found)."
+    elif ! command -v node >/dev/null 2>&1; then
+        echo "[pre-commit] Skipping TypeScript check (node not found in PATH)."
+    else
+        while IFS= read -r proj; do
+            [ -z "$proj" ] && continue
+            RAN_ANY=1
+            T0=$(now_ms)
+            if node "$CHECK_SCRIPT" "$proj"; then
+                T1=$(now_ms)
+                echo "[pre-commit] Type-check OK: $proj ($(fmt_ms $((T1 - T0))))"
+            else
+                T1=$(now_ms)
+                echo "[pre-commit] Type-check FAILED: $proj ($(fmt_ms $((T1 - T0))))"
+                print_skip_hint
+                exit 1
+            fi
+        done <<EOF
+$PROJECTS
+EOF
+    fi
+fi
+
+# 2. Fast sanity test check (skippable via NIDIUM_SKIP_TESTS=1)
+if [ "${NIDIUM_SKIP_TESTS:-0}" != "1" ] && [ "${NIDIUM_SKIP_TESTS:-}" != "true" ]; then
+    SERVER_BIN=""
+    if [ -f "$REPO_ROOT/bin/nidium-server.exe" ]; then
+        SERVER_BIN="$REPO_ROOT/bin/nidium-server.exe"
+    elif [ -x "$REPO_ROOT/bin/nidium-server" ]; then
+        SERVER_BIN="$REPO_ROOT/bin/nidium-server"
+    fi
+
+    if [ -n "$SERVER_BIN" ] && [ -f "$REPO_ROOT/tests/jsunittest/unittests.js" ]; then
+        SANITY_SUITES="JS/JS_btoa.js"
+        if [ -f "$REPO_ROOT/tests/jsunittest/TypeScript.js" ]; then
+            SANITY_SUITES="$SANITY_SUITES
+TypeScript.js"
+        elif [ -f "$REPO_ROOT/tests/jsunittest/JS/JS_typescript.js" ]; then
+            SANITY_SUITES="$SANITY_SUITES
+JS/JS_typescript.js"
+        fi
+
+        while IFS= read -r suite; do
+            [ -z "$suite" ] && continue
+            RAN_ANY=1
+            T0=$(now_ms)
+            OUT=$(cd "$REPO_ROOT/tests/jsunittest" && NIDIUM_BACKGROUND=1 NIDIUM_MUTE=1 "$SERVER_BIN" unittests.js --file "$suite" 2>&1)
+            RC=$?
+            T1=$(now_ms)
+            if [ "$RC" -ne 0 ]; then
+                printf "%s\n" "$OUT"
+                echo "[pre-commit] Sanity test FAILED: $suite ($(fmt_ms $((T1 - T0))))"
+                echo "[pre-commit] To skip tests only: NIDIUM_SKIP_TESTS=1 git commit ..."
+                print_skip_hint
+                exit 1
+            fi
+            echo "[pre-commit] Sanity test OK: $suite ($(fmt_ms $((T1 - T0))))"
+        done <<EOF
+$SANITY_SUITES
+EOF
+    fi
+fi
+
+if [ "$RAN_ANY" = "1" ]; then
+    TOTAL_END=$(now_ms)
+    echo "[pre-commit] All checks passed ($(fmt_ms $((TOTAL_END - TOTAL_START))))."
+fi
+
+exit 0

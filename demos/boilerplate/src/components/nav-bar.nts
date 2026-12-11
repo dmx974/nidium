@@ -1,0 +1,67 @@
+<template>
+    <section class="flex flex-col w-60 h-full bg-zinc-950 border-r border-zinc-800 justify-between p-4 shrink-0">
+        <section class="flex flex-col w-full gap-5">
+            <!-- Brand header -->
+            <section class="flex flex-col w-full gap-1 pb-4 border-b border-zinc-800">
+                <section class="flex flex-row items-center justify-between w-full h-6">
+                    <span class="text-sm font-semibold text-zinc-100 h-5 leading-tight">{{ appTitle }}</span>
+                    <span class="text-[11px] font-mono text-zinc-400 px-2 py-0.5 bg-zinc-900 border border-zinc-800 rounded h-5 leading-none">TS + NTS</span>
+                </section>
+                <span class="text-xs text-zinc-500 h-4 leading-none">Nidium Native Runtime</span>
+            </section>
+
+            <!-- Navigation links -->
+            <section class="flex flex-col w-full gap-1.5">
+                <span class="text-[11px] font-mono text-zinc-500 px-2 h-4 leading-none">NAVIGATION</span>
+                <section
+                    n-for="item in navItems"
+                    :key="item.path"
+                    :class="currentPath === item.path ? 'flex flex-col w-full px-3 py-2.5 rounded-lg bg-zinc-800 border border-zinc-700 gap-0.5' : 'flex flex-col w-full px-3 py-2.5 rounded-lg bg-zinc-950 border border-zinc-900 hover:bg-zinc-900 gap-0.5'"
+                    @click="go(item.path)">
+                    <span :class="currentPath === item.path ? 'text-sm font-medium text-zinc-100 h-5 leading-tight' : 'text-sm font-medium text-zinc-300 h-5 leading-tight'">{{ item.label }}</span>
+                    <span class="text-xs text-zinc-500 h-4 leading-none">{{ item.caption }}</span>
+                </section>
+            </section>
+        </section>
+
+        <!-- Sidebar footer -->
+        <section class="flex flex-col w-full gap-2.5 pt-4 border-t border-zinc-800">
+            <section class="flex flex-row items-center justify-between w-full h-5">
+                <span class="text-xs text-zinc-500 h-4 leading-none">Counter</span>
+                <span class="text-xs font-mono text-zinc-200 h-4 leading-none">{{ counterValue }}</span>
+            </section>
+            <section class="flex flex-row items-center justify-between w-full h-5">
+                <span class="text-xs text-zinc-500 h-4 leading-none">History</span>
+                <span class="text-xs font-mono text-zinc-400 h-4 leading-none">{{ historyDepth }}</span>
+            </section>
+            <ui-button n-if="canGoBack" size="sm" variant="outline" @press="goBack()">Back</ui-button>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useAppStore } from "../store.ts";
+    import { NAV_ITEMS, useAppRouter } from "../router.ts";
+
+    const store = useAppStore();
+    const router = useAppRouter();
+    const navItems = NAV_ITEMS;
+
+    const appTitle = computed((): string => store.appName);
+    const currentPath = computed((): string => router.path.value);
+    const counterValue = computed((): string => String(store.count));
+    const historyDepth = computed((): string => `${router.history.length} visits`);
+    const canGoBack = computed((): boolean => router.canGoBack.value);
+
+    function go(target: string): void {
+        router.push(target);
+    }
+
+    function goBack(): void {
+        router.back();
+    }
+</script>
+
+<style>
+    ":host": { flexDirection: "column", height: "100%", flexShrink: 0 }
+</style>

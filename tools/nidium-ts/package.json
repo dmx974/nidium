@@ -1,0 +1,15 @@
+{
+  "name": "nidium-ts",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Ultra-fast tsgo-backed TypeScript type-checker for Nidium (.ts, .mts, .nts, .nml)",
+  "bin": {
+    "nidium-ts": "./check.js"
+  },
+  "scripts": {
+    "check": "node check.js"
+  },
+  "dependencies": {
+    "@typescript/native-preview": "latest"
+  }
+}

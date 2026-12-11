@@ -254,11 +254,23 @@ function topLevelNames(code) {
 }
 Template.topLevelNames = topLevelNames;
 
+function stripTSIfNeeded(code, lang, file) {
+    if (!code || !code.trim()) return code;
+    const isTS = (lang && /^(ts|typescript)$/i.test(String(lang)))
+        || (file && /\.(nts|tsx?|mts|cts)$/i.test(String(file)));
+    if (isTS && typeof Nidium !== "undefined" && typeof Nidium.stripTypes === "function") {
+        return Nidium.stripTypes(code, file || "inline.ts");
+    }
+    return code;
+}
+
 function runSetup(node, scope, shadowRoot) {
     const src = node.attributes && node.attributes.src;
+    const lang = node.attributes && node.attributes.lang;
     let code = src
         ? Elements.Loader(node.attributes)
         : (node.children && node.children[0] ? node.children[0].text : "");
+    code = stripTSIfNeeded(code, lang, src);
     /* import ... from "./x.nc" : lib/Imports.js, relative to the file of the setup; .nss apply to the application */
     code = Imports.rewrite(code);
     const root = shadowRoot || (typeof document != "undefined" && document.canvas ? document.canvas.shadowRoot : null);
@@ -882,13 +894,21 @@ function compileSetup(code, name) {
 }
 
 /* The parts of a <component> node : its texts (compared by the hot reload) and what they give */
-function parseComponent(node, scope) {
+function parseComponent(node, scope, file) {
     const name = String((node.attributes || {}).name || "").toLowerCase();
     const source = { template: "", setup: "", nss: "" };
+    let isTS = !!(file && /\.nts$/i.test(file));
     for (const c of node.children || []) {
         if (c.type == "template") source.template += textOf(c);
-        else if (c.type == "script") source.setup += textOf(c) + "\n";
-        else if (c.type == "nss") source.nss += textOf(c) + "\n";
+        else if (c.type == "script") {
+            const lang = c.attributes && c.attributes.lang;
+            if (lang && /^(ts|typescript)$/i.test(String(lang))) isTS = true;
+            source.setup += textOf(c) + "\n";
+        }
+        else if (c.type == "nss" || c.type == "style") source.nss += textOf(c) + "\n";
+    }
+    if (isTS && source.setup.trim()) {
+        source.setup = stripTSIfNeeded(source.setup, "ts", file || (name + ".nts"));
     }
 
     let styles = null;
@@ -913,7 +933,7 @@ function parseComponent(node, scope) {
 
 /* Defines the component of a <component name="..."> node; returns its class */
 function defineComponent(node, scope, file) {
-    const def = parseComponent(node, scope);
+    const def = parseComponent(node, scope, file);
     if (!def.name) {
         console.error("Template: <component> needs a name");
         return null;
@@ -1183,7 +1203,7 @@ Template.redefine = function(node) {
     if (!def) {
         return null;
     }
-    const next = parseComponent(node, def.scope);
+    const next = parseComponent(node, def.scope, def.file);
     const same = (k) => next.source[k].trim() == def.source[k].trim();
     const kind = same("template") && same("setup") ? (same("nss") ? "none" : "style") : "remount";
     const instances = Array.from(def.instances);
@@ -1313,10 +1333,24 @@ function isComponent(node) {
         c.type == "template" || (c.type == "script" && c.attributes && c.attributes.setup !== undefined));
 }
 
-/* The components of <component src="x.nc"> : defined here, the file has one or more */
+/* Normalize a Vue-3 style .nts file (<template> + <script> + <style> at top level) into <component name="..."> */
+function normalizeComponentNodes(lst, file) {
+    if (!lst || !lst.length) return [];
+    if (lst.some(n => n.type == "component")) return lst;
+    if (!lst.some(n => n.type == "template" || n.type == "script" || n.type == "style" || n.type == "nss")) {
+        return lst;
+    }
+    const base = String(file || "component")
+        .replace(/\\/g, "/").split("/").pop()
+        .replace(/\.(nts|nc)$/i, "").toLowerCase();
+    return [{ type: "component", attributes: { name: base }, children: lst }];
+}
+Template.normalizeComponentNodes = normalizeComponentNodes;
+
+/* The components of <component src="x.nc"> or <component src="x.nts"> : defined here */
 function loadComponents(node, scope) {
     const text = Elements.Loader(node.attributes);
-    const lst = text ? NML.parse(text) : null;
+    const lst = normalizeComponentNodes(text ? NML.parse(text) : null, node.attributes.src);
     const classes = [];
     for (const n of lst || []) {
         if (isComponent(n)) classes.push(defineComponent(n, scope, node.attributes.src));
@@ -1404,7 +1438,7 @@ Template.walk = function(elements, parent, shadowRoot) {
     const defined = new Map();
     for (const node of elements) {
         if (isComponent(node)) {
-            defined.set(node, [defineComponent(node, scope)]);
+            defined.set(node, [defineComponent(node, scope, node._file)]);
         } else if (node.type == "component" && node.attributes && node.attributes.src && !(node.children || []).length) {
             defined.set(node, loadComponents(node, scope));
         }

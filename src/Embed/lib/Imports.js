@@ -96,6 +96,7 @@ Imports.resolve = function(spec, from = "") {
 function kindOf(path) {
     const m = /\.([a-z0-9]+)$/i.exec(path);
     const ext = m ? m[1].toLowerCase() : "";
+    if (ext == "nts") return "nc";
     return ext == "nc" || ext == "nss" || ext == "json" ? ext : "js";
 }
 
@@ -107,11 +108,12 @@ function evalNSS(text, path) {
     }
 }
 
-/* The exports of a .nc : its components, registered */
+/* The exports of a .nc / .nts : its components, registered */
 function loadComponents(rec) {
     const Template = require("Template");
     const Elements = require("Elements");
-    const lst = NML.parse(rec.text) || [];
+    const raw = NML.parse(rec.text) || [];
+    const lst = Template.normalizeComponentNodes ? Template.normalizeComponentNodes(raw, rec.path) : raw;
     const exports = {};
     let first = null, count = 0;
     for (const node of lst) {
@@ -164,7 +166,12 @@ function record(path) {
     if (rec.kind == "js") {
         /* An absolute location : "./x" would be relative to this file */
         rec.value = require(isAbsolute(path) ? path : appDir() + path);
-        rec.exports = Object.assign({}, rec.value, { default: rec.value });
+        if (rec.value && typeof rec.value == "object" && rec.value[Symbol.toStringTag] == "Module") {
+            /* ES module namespace object (e.g. from require(esm) on a .ts/.js file) */
+            rec.exports = rec.value;
+        } else {
+            rec.exports = Object.assign({}, rec.value, { default: rec.value });
+        }
     } else {
         try {
             rec.text = File.readSync(path, { encoding: "utf-8" });

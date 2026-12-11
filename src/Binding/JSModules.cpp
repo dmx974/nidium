@@ -5,6 +5,7 @@
 */
 #include "Binding/JSModules.h"
 #include "Binding/JSModuleLoader.h"
+#include "Binding/TypeScript.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,7 +31,7 @@
 #endif
 
 #define NIDIUM_MODULES_PATHS_COUNT 2
-#define NIDIUM_MODULES_EXTENSION_COUNT 5
+#define NIDIUM_MODULES_EXTENSION_COUNT 9
 
 using Nidium::IO::Stream;
 using Nidium::Core::Path;
@@ -40,7 +41,7 @@ namespace Nidium {
 namespace Binding {
 
 typedef bool (*register_module_t)(JSContext *cx, JS::HandleObject exports);
-static const char *extensions[] = { NULL, ".js", DSO_EXTENSION, ".json", ".nc" };
+static const char *extensions[] = { NULL, ".js", ".ts", ".mts", ".tsx", DSO_EXTENSION, ".json", ".nc", ".nts" };
 // {{{ Preamble
 #define DPRINT(...) (void)0
 
@@ -396,11 +397,54 @@ JS::Value JSModule::require(char *name)
                 return JS::UndefinedValue();
 #endif
             } else if (cmodule->m_ModuleType == JSModule::kModuleType_JS) {
+                std::string transpiled;
+                const char *srcData = data;
+                size_t srcLen       = filesize;
+                const char *fpath   = cmodule->m_FilePath->path();
+
+                if (IsTypeScriptPath(fpath)) {
+                    if (!TranspileTypeScript(m_Cx, data, filesize, fpath,
+                                             &transpiled)) {
+                        return ret;
+                    }
+                    srcData = transpiled.data();
+                    srcLen  = transpiled.size();
+                }
+
+                /*
+                    Node-22-style require(esm): if a required .ts / .mts / .js /
+                    .mjs file uses ES module syntax (export / import), compile
+                    and evaluate it synchronously through JSModuleLoader and
+                    return its module namespace object.
+                */
+                if (strncmp(fpath, "embed://", 8) != 0
+                    && JSModuleLoader::HasESMSyntax(srcData, srcLen)) {
+                    NidiumJS *njs = NidiumJS::GetObject(m_Cx);
+                    JSModuleLoader *loader = njs ? njs->getModuleLoader() : nullptr;
+                    if (loader) {
+                        JS::RootedObject ns(
+                            m_Cx, loader->requireSync(m_Cx, data, filesize, fpath));
+                        if (!ns) {
+                            return ret;
+                        }
+                        JS::RootedValue moduleVal(m_Cx);
+                        JS::RootedObject expObj(m_Cx, cmodule->m_Exports);
+                        if (JS_GetProperty(m_Cx, expObj, "module", &moduleVal)
+                            && moduleVal.isObject()) {
+                            JS::RootedObject modObj(m_Cx, &moduleVal.toObject());
+                            JS::RootedValue nsVal(m_Cx, JS::ObjectValue(*ns));
+                            JS_SetProperty(m_Cx, modObj, "exports", nsVal);
+                        }
+                        ret = JS::ObjectValue(*ns);
+                        return ret;
+                    }
+                }
+
                 JS::RootedObject expObj(m_Cx, cmodule->m_Exports);
                 JS::CompileOptions options(m_Cx);
-                options.setFileAndLine(cmodule->m_FilePath->path(), 1);
+                options.setFileAndLine(fpath, 1);
 
-                fn = JSUtils::CompileFunction(m_Cx, options, data, filesize,
+                fn = JSUtils::CompileFunction(m_Cx, options, srcData, srcLen,
                                               expObj);
                 if (!fn) {
                     return ret;
@@ -763,9 +807,10 @@ std::string JSModules::FindPackageInPath(JSModule *module,
 
     if (ext == ".json") {
         module->m_ModuleType = JSModule::kModuleType_JSON;
-    } else if (ext == ".nc") {
+    } else if (ext == ".nc" || ext == ".nts") {
         module->m_ModuleType = JSModule::kModuleType_NidiumComponent;
-    } else if (ext == ".js" || ext == ".cjs" || ext == ".mjs" || ext.empty()) {
+    } else if (ext == ".js" || ext == ".cjs" || ext == ".mjs" || ext == ".ts"
+               || ext == ".mts" || ext == ".cts" || ext == ".tsx" || ext.empty()) {
         module->m_ModuleType = JSModule::kModuleType_JS;
     } else {
         /* A native module : the files are probed as before */
@@ -819,43 +864,38 @@ std::string JSModules::FindModuleInPath(JSModule *module, const char *path)
                         return tmp;
                     }
 
-                    for (int j = 1; j < NIDIUM_MODULES_EXTENSION_COUNT; j++) {
-                        size_t tmpPos
-                            = tmp.find(extensions[j], pos, len - 1 - pos);
-                        if (tmpPos != std::string::npos) {
-                            switch (j) {
-                                case 1:
-                                    module->m_ModuleType
-                                        = JSModule::kModuleType_JS;
-                                    break;
-                                case 2:
-                                    module->m_ModuleType
-                                        = JSModule::kModuleType_Native;
-                                    break;
-                                case 3:
-                                    module->m_ModuleType
-                                        = JSModule::kModuleType_JSON;
-                                    break;
-                                case 4:
-                                    module->m_ModuleType
-                                        = JSModule::kModuleType_NidiumComponent;
-                                    break;
-                            }
-                            return tmp;
-                        }
+                    std::string ext = tmp.substr(pos);
+                    if (ext == ".js" || ext == ".ts" || ext == ".mts"
+                        || ext == ".cts" || ext == ".tsx" || ext == ".mjs"
+                        || ext == ".cjs") {
+                        module->m_ModuleType = JSModule::kModuleType_JS;
+                        return tmp;
+                    } else if (ext == DSO_EXTENSION) {
+                        module->m_ModuleType = JSModule::kModuleType_Native;
+                        return tmp;
+                    } else if (ext == ".json") {
+                        module->m_ModuleType = JSModule::kModuleType_JSON;
+                        return tmp;
+                    } else if (ext == ".nc" || ext == ".nts") {
+                        module->m_ModuleType = JSModule::kModuleType_NidiumComponent;
+                        return tmp;
                     }
                 }
                 continue;
             case 1: // .js
+            case 2: // .ts
+            case 3: // .mts
+            case 4: // .tsx
                 module->m_ModuleType = JSModule::kModuleType_JS;
                 break;
-            case 2: // native module
+            case 5: // native module
                 module->m_ModuleType = JSModule::kModuleType_Native;
                 break;
-            case 3: // json file
+            case 6: // json file
                 module->m_ModuleType = JSModule::kModuleType_JSON;
                 break;
-            case 4: // Nidium component file
+            case 7: // .nc
+            case 8: // .nts
                 module->m_ModuleType = JSModule::kModuleType_NidiumComponent;
                 break;
         }
