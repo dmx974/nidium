@@ -440,6 +440,35 @@ class RemoteDebug {
         return this;
     }
 
+    /* Start DevTools on the first free port (if not running) and open tools/inspector (Ctrl+D / F12) */
+    openInspector() {
+        if (!this.server) {
+            let started = false;
+            let lastErr = null;
+            for (let port = DEFAULT_PORT; port < DEFAULT_PORT + 20; port++) {
+                try {
+                    this.start({ port, open: false });
+                    started = true;
+                    break;
+                } catch (e) {
+                    lastErr = e;
+                    this.server = null;
+                }
+            }
+            if (!started) throw lastErr || new Error("No free DevTools port");
+        }
+
+        if (typeof window != "undefined" && typeof window.openInspector == "function") {
+            try {
+                if (window.openInspector(this.webSocketURL())) return this;
+            } catch (e) {
+                nativeConsole.log("[DevTools] can't open the inspector : " + e.message);
+            }
+        }
+        this.openFrontend(this.frontendPort, null, true);
+        return this;
+    }
+
     webSocketURL() {
         return `ws://${this.wsTarget()}`;
     }

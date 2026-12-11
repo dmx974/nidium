@@ -526,6 +526,22 @@ void UIInterface::handleEvent(const SDL_Event *event)
 
                 break;
             }
+            if (((event->key.key == SDLK_D
+                  && (event->key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)))
+                 || event->key.key == SDLK_F12)
+                && event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat) {
+
+                if (this->isContextReady() && m_NidiumCtx->getNJS()) {
+                    static const char kOpenInspector[]
+                        = "try { require('RemoteDebug').openInspector(); } "
+                          "catch (e) { console.error('[DevTools] ' + e); }";
+                    m_NidiumCtx->getNJS()->LoadScriptContent(
+                        kOpenInspector, sizeof(kOpenInspector) - 1,
+                        "nidium://shortcut/inspector");
+                }
+
+                break;
+            }
             if (event->key.key >= 97 && event->key.key <= 122) {
                 keyCode = event->key.key - 32;
             } else {
