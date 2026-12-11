@@ -1,0 +1,75 @@
+<template>
+    <section class="flex flex-col w-full gap-4">
+        <section class="flex flex-row items-center justify-between w-full p-5 bg-zinc-900 border border-zinc-800 rounded-md gap-4">
+            <section class="flex flex-col gap-1.5 flex-1">
+                <section class="flex flex-row items-center gap-2 w-full h-6">
+                    <ui-badge variant="outline">{{ commitHash }}</ui-badge>
+                    <ui-badge variant="secondary">{{ category }}</ui-badge>
+                    <span class="text-xs font-mono text-zinc-500 flex-1 h-4 leading-none">param :slug = "{{ slug }}"</span>
+                </section>
+                <span class="text-xl font-semibold text-zinc-100 h-7 leading-tight">{{ title }}</span>
+                <span class="text-xs text-zinc-400">{{ details }}</span>
+            </section>
+            <section class="flex flex-row items-center gap-2 shrink-0">
+                <ui-button size="sm" variant="outline" @press="goBack()">Back</ui-button>
+                <ui-button size="sm" @press="openLab()">Open Interactive Lab</ui-button>
+            </section>
+        </section>
+
+        <!-- Code snippet -->
+        <section class="flex flex-col w-full p-4 bg-zinc-900 border border-zinc-800 rounded-md gap-2.5">
+            <span class="text-xs font-mono text-zinc-400 h-4 leading-none">USAGE EXAMPLE</span>
+            <ui-code-block language="js" line-numbers="true" :code="snippet" />
+        </section>
+
+        <!-- Switch directly between dynamic :slug routes -->
+        <section class="flex flex-col w-full p-4 bg-zinc-900 border border-zinc-800 rounded-md gap-2.5">
+            <span class="text-xs font-mono text-zinc-400 h-4 leading-none">JUMP TO ANOTHER COMMIT (/feature/:slug)</span>
+            <section class="flex flex-row items-center gap-2">
+                <ui-button
+                    n-for="f in allFeatures"
+                    :key="f.slug"
+                    size="sm"
+                    :variant="slug === f.slug ? 'default' : 'outline'"
+                    @press="jump(f.slug)">{{ f.commit }} - {{ f.category }}</ui-button>
+            </section>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { COMMIT_FEATURES, findFeatureBySlug } from "../store.ts";
+    import { useShowcaseRouter } from "../router.ts";
+
+    const router = useShowcaseRouter();
+    const allFeatures = COMMIT_FEATURES;
+
+    const slug = computed((): string => (router.params.value && router.params.value.slug) || "oxc-typescript");
+    const feature = computed(() => findFeatureBySlug(slug.value) || COMMIT_FEATURES[0]);
+
+    const commitHash = computed((): string => feature.value.commit);
+    const category = computed((): string => feature.value.category);
+    const title = computed((): string => feature.value.title);
+    const details = computed((): string => feature.value.details);
+    const snippet = computed((): string => feature.value.snippet);
+
+    function goBack(): void {
+        if (router.canGoBack.value) {
+            router.back();
+        } else {
+            router.push("/");
+        }
+    }
+
+    function openLab(): void {
+        router.push(feature.value.labPath);
+    }
+
+    function jump(nextSlug: string): void {
+        router.push(`/feature/${nextSlug}`);
+    }
+</script>
+
+<style>
+    ":host": { flexDirection: "column", width: "100%" }
+</style>

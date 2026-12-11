@@ -1,0 +1,148 @@
+<template>
+    <section class="flex flex-col w-full gap-4">
+        <!-- Reactive task composer testing <ui-input> editing fixes -->
+        <section class="flex flex-col w-full p-4 bg-zinc-900 border border-zinc-800 rounded-md gap-3">
+            <section class="flex flex-row items-center justify-between w-full h-5 gap-2">
+                <span class="text-xs font-mono text-zinc-300 flex-1 h-4 leading-none">REACTIVE TASK LIST | &lt;ui-input&gt; &amp; n-for :key</span>
+                <ui-badge variant="outline">{{ progressLabel }}</ui-badge>
+            </section>
+
+            <ui-progress :value="completionPct" />
+
+            <section class="flex flex-row items-center gap-2.5 w-full pt-1">
+                <ui-input
+                    width="360"
+                    :value="draftTitle"
+                    placeholder="Add task (test Delete, Home, End, Shift+Arrows, Ctrl+A)..."
+                    @input="onDraft($event)"
+                    @submit="submitTask()" />
+                <ui-button size="sm" @press="submitTask()">Add Task</ui-button>
+                <ui-input
+                    width="200"
+                    :value="filterText"
+                    placeholder="Filter tasks..."
+                    @input="onFilter($event)" />
+            </section>
+
+            <section class="flex flex-col w-full gap-1.5 pt-1">
+                <section
+                    n-for="task in filteredTasks"
+                    :key="task.id"
+                    class="flex flex-row items-center justify-between w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded gap-3">
+                    <section class="flex flex-row items-center gap-2.5 flex-1" @click="toggle(task.id)">
+                        <span :class="task.done ? 'text-xs font-mono text-emerald-400 w-7 h-4 leading-none' : 'text-xs font-mono text-zinc-500 w-7 h-4 leading-none'">{{ task.done ? "[x]" : "[ ]" }}</span>
+                        <span :class="task.done ? 'text-sm text-zinc-500 flex-1 h-5 leading-tight' : 'text-sm text-zinc-200 flex-1 h-5 leading-tight'">{{ task.title }}</span>
+                        <ui-badge variant="outline">{{ task.tag }}</ui-badge>
+                    </section>
+                    <ui-button size="sm" variant="ghost" @press="remove(task.id)">Remove</ui-button>
+                </section>
+                <span n-if="filteredTasks.length === 0" class="text-xs text-zinc-500 py-2 h-6 leading-none">No tasks match "{{ filterText }}".</span>
+            </section>
+        </section>
+
+        <!-- Theme & engine interaction settings -->
+        <section class="flex flex-row w-full gap-4">
+            <section class="flex flex-col flex-1 p-4 bg-zinc-900 border border-zinc-800 rounded-md gap-3">
+                <span class="text-xs font-mono text-zinc-400 h-4 leading-none">TAILWIND V4 SURFACE THEME</span>
+                <section class="flex flex-row items-center gap-2">
+                    <ui-button
+                        n-for="t in themeChoices"
+                        :key="t.mode"
+                        size="sm"
+                        :variant="activeTheme === t.mode ? 'default' : 'outline'"
+                        @press="pickTheme(t.mode)">{{ t.label }}</ui-button>
+                </section>
+                <span class="text-xs text-zinc-500 h-4 leading-none">Active palette: {{ paletteName }}</span>
+            </section>
+
+            <section class="flex flex-col flex-1 p-4 bg-zinc-900 border border-zinc-800 rounded-md gap-3">
+                <span class="text-xs font-mono text-zinc-400 h-4 leading-none">WORKSPACE PREFERENCES</span>
+                <section class="flex flex-row items-center justify-between w-full h-7 gap-2">
+                    <span class="text-sm text-zinc-200 flex-1 h-5 leading-tight">Compact layout density</span>
+                    <ui-switch :checked="compact" @input="toggleCompact()" />
+                </section>
+                <section class="flex flex-row items-center justify-between w-full h-7 gap-2">
+                    <span class="text-sm text-zinc-200 flex-1 h-5 leading-tight">Invert wheel scroll (UI.Scroller.invert)</span>
+                    <ui-switch :checked="invertScroll" @input="toggleScroll()" />
+                </section>
+            </section>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { SurfaceTheme, useShowcaseStore } from "../store.ts";
+
+    interface ThemeChoice {
+        readonly mode: SurfaceTheme;
+        readonly label: string;
+    }
+
+    const store = useShowcaseStore();
+    const themeChoices: readonly ThemeChoice[] = [
+        { mode: SurfaceTheme.Obsidian, label: "Obsidian Zinc" },
+        { mode: SurfaceTheme.Slate, label: "Deep Slate" },
+        { mode: SurfaceTheme.Graphite, label: "Graphite" }
+    ];
+
+    const draftTitle = ref<string>("");
+    const filterText = ref<string>("");
+
+    const activeTheme = computed((): string => store.theme);
+    const paletteName = computed((): string => store.palette.name);
+    const compact = computed((): boolean => store.compactDensity);
+    const invertScroll = computed((): boolean => store.invertScroll);
+    const completionPct = computed((): number => store.completionPercent);
+    const progressLabel = computed((): string =>
+        `${store.completedTaskCount}/${store.tasks.length} done (${store.completionPercent}%)`
+    );
+
+    const filteredTasks = computed(() => {
+        const q = filterText.value.trim().toLowerCase();
+        if (!q) return store.tasks;
+        return store.tasks.filter(
+            (t) => t.title.toLowerCase().includes(q) || t.tag.toLowerCase().includes(q)
+        );
+    });
+
+    function onDraft(ev: { value?: string }): void {
+        if (ev && typeof ev.value === "string") draftTitle.value = ev.value;
+    }
+
+    function onFilter(ev: { value?: string }): void {
+        if (ev && typeof ev.value === "string") filterText.value = ev.value;
+    }
+
+    function submitTask(): void {
+        if (!draftTitle.value.trim()) return;
+        store.addTask(draftTitle.value, "Live");
+        draftTitle.value = "";
+    }
+
+    function toggle(id: number): void {
+        store.toggleTask(id);
+    }
+
+    function remove(id: number): void {
+        store.removeTask(id);
+    }
+
+    function pickTheme(mode: SurfaceTheme): void {
+        store.setTheme(mode);
+    }
+
+    function toggleCompact(): void {
+        store.toggleCompact();
+    }
+
+    function toggleScroll(): void {
+        store.toggleInvertScroll();
+        if (typeof UI !== "undefined" && (UI as unknown as { Scroller?: { invert: boolean } }).Scroller) {
+            (UI as unknown as { Scroller: { invert: boolean } }).Scroller.invert = store.invertScroll;
+        }
+    }
+</script>
+
+<style>
+    ":host": { flexDirection: "column", width: "100%" }
+</style>

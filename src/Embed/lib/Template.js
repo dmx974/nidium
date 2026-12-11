@@ -222,9 +222,11 @@ globalThis.__str = function(v) {
 /* The names declared at the top level of |code| (not in blocks nor functions) */
 function topLevelNames(code) {
     const names = new Set();
-    /* Remove the comments and the strings, then the content of the blocks */
-    let s = code.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\n]*/g, " ")
-                .replace(/`(?:\\[\s\S]|[^`\\])*`|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g, "\"\"");
+    /* Remove strings and comments in a single pass so "//" inside strings (e.g. URLs) isn't treated as a comment */
+    let s = code.replace(
+        /`(?:\\[\s\S]|[^`\\])*`|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g,
+        (m) => (m[0] == "/" ? " " : "\"\"")
+    );
     let flat = "", depth = 0;
     for (const c of s) {
         if (c == "{" || c == "(" || c == "[") {

@@ -860,6 +860,16 @@ declare class WebGLRenderingContext {
     [key: string]: any;
 }
 
+interface WebGLObject { readonly [key: string]: any; }
+interface WebGLShader extends WebGLObject {}
+interface WebGLProgram extends WebGLObject {}
+interface WebGLBuffer extends WebGLObject {}
+interface WebGLTexture extends WebGLObject {}
+interface WebGLFramebuffer extends WebGLObject {}
+interface WebGLRenderbuffer extends WebGLObject {}
+interface WebGLVertexArrayObject extends WebGLObject {}
+interface WebGLUniformLocation { readonly [key: string]: any; }
+
 declare class WebGL2RenderingContext extends WebGLRenderingContext {
     createVertexArray(): any;
     bindVertexArray(array: any): void;

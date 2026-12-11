@@ -1,0 +1,343 @@
+<template>
+    <section class="flex flex-col w-full gap-4">
+        <!-- Top controls bar -->
+        <section class="flex flex-row items-center justify-between w-full p-4 bg-zinc-900 border border-zinc-800 rounded-md gap-3">
+            <section class="flex flex-row items-center gap-2">
+                <ui-button size="sm" @press="togglePause()">{{ paused ? "Resume" : "Pause" }}</ui-button>
+                <ui-button size="sm" variant="outline" @press="captureSnapshot()">Capture PNG (toDataURL)</ui-button>
+                <ui-button
+                    n-for="pal in palettes"
+                    :key="pal.id"
+                    size="sm"
+                    :variant="paletteIdx === pal.id ? 'default' : 'ghost'"
+                    @press="setPalette(pal.id)">{{ pal.label }}</ui-button>
+            </section>
+            <ui-badge variant="outline">{{ fpsText }}</ui-badge>
+        </section>
+
+        <!-- Main WebGL2 viewport + 2D toDataURL snapshot preview -->
+        <section class="flex flex-row w-full gap-4">
+            <!-- WebGL 2 live canvas -->
+            <section class="flex flex-col p-4 bg-zinc-900 border border-zinc-800 rounded-md gap-3">
+                <section class="flex flex-row items-center justify-between w-full h-5 gap-2">
+                    <span class="text-xs font-mono text-zinc-300 flex-1 h-4 leading-none">WEBGL 2 | GLSL 300 ES</span>
+                    <ui-badge variant="outline">preserveDrawingBuffer</ui-badge>
+                </section>
+                <canvas ref="glCanvas" width="460" height="270" class="rounded border border-zinc-800" />
+                <section class="flex flex-row items-center justify-between w-full pt-1 gap-4">
+                    <section class="flex flex-col gap-1">
+                        <span class="text-[11px] font-mono text-zinc-400 h-4 leading-none">SPEED: {{ speedLabel }}</span>
+                        <ui-slider min="10" max="250" step="5" :value="speed" width="200" @input="onSpeed($event)" />
+                    </section>
+                    <section class="flex flex-col gap-1">
+                        <span class="text-[11px] font-mono text-zinc-400 h-4 leading-none">DENSITY: {{ densityLabel }}</span>
+                        <ui-slider min="2" max="12" step="1" :value="density" width="200" @input="onDensity($event)" />
+                    </section>
+                </section>
+            </section>
+
+            <!-- Right column: 2D blitted snapshot + GPU telemetry -->
+            <section class="flex flex-col flex-1 gap-3">
+                <section class="flex flex-col p-4 bg-zinc-900 border border-zinc-800 rounded-md gap-2.5">
+                    <section class="flex flex-row items-center justify-between w-full h-5 gap-2">
+                        <span class="text-xs font-mono text-zinc-300 flex-1 h-4 leading-none">2D BLIT | toDataURL()</span>
+                        <ui-badge variant="outline">{{ lastSnapLabel }}</ui-badge>
+                    </section>
+                    <canvas ref="previewCanvas" width="260" height="152" class="rounded border border-zinc-800" />
+                    <span class="text-[11px] text-zinc-500 h-4 leading-none">Decoded from data:image/png;base64 into Image()</span>
+                </section>
+
+                <section class="flex flex-col p-4 bg-zinc-900 border border-zinc-800 rounded-md gap-2">
+                    <span class="text-xs font-mono text-zinc-400 h-4 leading-none">GPU CONTEXT TELEMETRY</span>
+                    <section class="flex flex-row items-center justify-between w-full h-5 gap-2">
+                        <span class="text-xs text-zinc-500 w-20 h-4 leading-none">Version</span>
+                        <span class="text-xs font-mono text-zinc-200 flex-1 h-4 leading-none">{{ gpuVersion }}</span>
+                    </section>
+                    <section class="flex flex-row items-center justify-between w-full h-5 gap-2">
+                        <span class="text-xs text-zinc-500 w-20 h-4 leading-none">Renderer</span>
+                        <span class="text-xs font-mono text-zinc-200 flex-1 h-4 leading-none">{{ gpuRendererShort }}</span>
+                    </section>
+                    <section class="flex flex-row items-center justify-between w-full h-5 gap-2">
+                        <span class="text-xs text-zinc-500 w-20 h-4 leading-none">Extensions</span>
+                        <span class="text-xs font-mono text-emerald-400 flex-1 h-4 leading-none">{{ extCount }}</span>
+                    </section>
+                </section>
+            </section>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useShowcaseStore } from "../store.ts";
+
+    interface PaletteOption {
+        readonly id: number;
+        readonly label: string;
+        readonly rgb: [number, number, number];
+    }
+
+    const store = useShowcaseStore();
+    const palettes: readonly PaletteOption[] = [
+        { id: 0, label: "Emerald", rgb: [0.18, 0.85, 0.62] },
+        { id: 1, label: "Cyan", rgb: [0.22, 0.72, 0.96] },
+        { id: 2, label: "Amber", rgb: [0.95, 0.68, 0.24] }
+    ];
+
+    const glCanvas = ref<Canvas | null>(null);
+    const previewCanvas = ref<Canvas | null>(null);
+    const paused = ref<boolean>(false);
+    const speed = ref<number>(100);
+    const density = ref<number>(6);
+    const paletteIdx = ref<number>(0);
+    const fpsText = ref<string>("60 FPS");
+    const gpuVersion = ref<string>("WebGL 2.0");
+    const gpuRenderer = ref<string>("Detecting...");
+    const extCount = ref<string>("0");
+    const lastSnapLabel = ref<string>("No capture yet");
+
+    const speedLabel = computed((): string => `${(speed.value / 100).toFixed(2)}x`);
+    const densityLabel = computed((): string => `${density.value} contours`);
+    const gpuRendererShort = computed((): string =>
+        gpuRenderer.value.length > 26 ? gpuRenderer.value.slice(0, 26) + "..." : gpuRenderer.value
+    );
+
+    let gl: WebGL2RenderingContext | null = null;
+    let uTime: WebGLUniformLocation | null = null;
+    let uRes: WebGLUniformLocation | null = null;
+    let uDensity: WebGLUniformLocation | null = null;
+    let uAccent: WebGLUniformLocation | null = null;
+    let rafId = 0;
+    let simTime = 0;
+    let lastTs = 0;
+    let frames = 0;
+    let fpsClock = 0;
+    let alive = true;
+
+    const VERT_SRC = `#version 300 es
+in vec2 aPos;
+out vec2 vUv;
+void main() {
+    vUv = aPos * 0.5 + 0.5;
+    gl_Position = vec4(aPos, 0.0, 1.0);
+}`;
+
+    const FRAG_SRC = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform float uTime;
+uniform vec2 uRes;
+uniform float uDensity;
+uniform vec3 uAccent;
+out vec4 fragColor;
+
+float hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+float noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash(i);
+    float b = hash(i + vec2(1.0, 0.0));
+    float c = hash(i + vec2(0.0, 1.0));
+    float d = hash(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float fbm(vec2 p) {
+    float v = 0.0;
+    float amp = 0.5;
+    for (int i = 0; i < 4; i++) {
+        v += amp * noise(p);
+        p = mat2(0.8, 0.6, -0.6, 0.8) * p * 2.02;
+        amp *= 0.5;
+    }
+    return v;
+}
+
+void main() {
+    vec2 aspect = vec2(uRes.x / max(uRes.y, 1.0), 1.0);
+    vec2 p = (vUv - 0.5) * aspect * 2.6;
+    float t = uTime * 0.35;
+
+    float h = fbm(p + vec2(t, -t * 0.6)) + 0.35 * fbm(p * 2.1 - vec2(t * 0.7, t * 0.4));
+    float bands = abs(fract(h * uDensity) - 0.5);
+    float contour = 1.0 - smoothstep(0.015, 0.065, bands);
+
+    // Precision technical grid overlay
+    vec2 g = abs(fract(vUv * vec2(14.0, 8.0)) - 0.5);
+    float grid = (1.0 - smoothstep(0.46, 0.495, max(g.x, g.y))) * 0.08;
+
+    vec3 bg = vec3(0.035, 0.038, 0.046);
+    vec3 fill = mix(bg, uAccent * 0.22, smoothstep(0.35, 1.05, h));
+    vec3 col = fill + uAccent * contour * 0.72 + vec3(grid);
+
+    float vig = 1.0 - 0.32 * dot(vUv - 0.5, vUv - 0.5) * 2.5;
+    fragColor = vec4(col * vig, 1.0);
+}`;
+
+    function compileShader(ctx: WebGL2RenderingContext, type: number, src: string): WebGLShader | null {
+        const sh = ctx.createShader(type);
+        if (!sh) return null;
+        ctx.shaderSource(sh, src);
+        ctx.compileShader(sh);
+        if (!ctx.getShaderParameter(sh, ctx.COMPILE_STATUS)) {
+            console.error("[webgl-lab] shader error:", ctx.getShaderInfoLog(sh));
+            return null;
+        }
+        return sh;
+    }
+
+    function initGL(): void {
+        const c = glCanvas.value;
+        if (!c) return;
+        const ctx = c.getContext("webgl2", { preserveDrawingBuffer: true, antialias: true });
+        if (!ctx) {
+            gpuVersion.value = "WebGL 2 unavailable";
+            return;
+        }
+        gl = ctx;
+
+        const renderer = String(ctx.getParameter(ctx.RENDERER) || "OpenGL");
+        const version = String(ctx.getParameter(ctx.VERSION) || "WebGL 2.0");
+        const exts = ctx.getSupportedExtensions() || [];
+        gpuRenderer.value = renderer;
+        gpuVersion.value = version.length > 26 ? version.slice(0, 26) : version;
+        extCount.value = `${exts.length} supported`;
+        store.setGpuInfo(renderer, version);
+
+        const vs = compileShader(ctx, ctx.VERTEX_SHADER, VERT_SRC);
+        const fs = compileShader(ctx, ctx.FRAGMENT_SHADER, FRAG_SRC);
+        if (!vs || !fs) return;
+        const prog = ctx.createProgram();
+        if (!prog) return;
+        ctx.attachShader(prog, vs);
+        ctx.attachShader(prog, fs);
+        ctx.linkProgram(prog);
+        ctx.useProgram(prog);
+
+        const buf = ctx.createBuffer();
+        ctx.bindBuffer(ctx.ARRAY_BUFFER, buf);
+        ctx.bufferData(
+            ctx.ARRAY_BUFFER,
+            new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]),
+            ctx.STATIC_DRAW
+        );
+        const loc = ctx.getAttribLocation(prog, "aPos");
+        ctx.enableVertexAttribArray(loc);
+        ctx.vertexAttribPointer(loc, 2, ctx.FLOAT, false, 0, 0);
+
+        uTime = ctx.getUniformLocation(prog, "uTime");
+        uRes = ctx.getUniformLocation(prog, "uRes");
+        uDensity = ctx.getUniformLocation(prog, "uDensity");
+        uAccent = ctx.getUniformLocation(prog, "uAccent");
+
+        renderFrame(performance.now());
+        // Take one initial snapshot once first frame is drawn
+        captureSnapshot();
+    }
+
+    function drawGL(): void {
+        if (!gl || !glCanvas.value) return;
+        const w = gl.drawingBufferWidth || 460;
+        const h = gl.drawingBufferHeight || 270;
+        gl.viewport(0, 0, w, h);
+        gl.uniform1f(uTime, simTime);
+        gl.uniform2f(uRes, w, h);
+        gl.uniform1f(uDensity, density.value);
+        const rgb = palettes[paletteIdx.value].rgb;
+        gl.uniform3f(uAccent, rgb[0], rgb[1], rgb[2]);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+
+    function renderFrame(ts: number): void {
+        if (!alive) return;
+        if (lastTs === 0) lastTs = ts;
+        const dt = Math.min(0.1, (ts - lastTs) / 1000);
+        lastTs = ts;
+        if (!paused.value) {
+            simTime += dt * (speed.value / 100);
+        }
+        drawGL();
+
+        frames++;
+        fpsClock += dt;
+        if (fpsClock >= 0.5) {
+            fpsText.value = `${Math.round(frames / fpsClock)} FPS`;
+            frames = 0;
+            fpsClock = 0;
+        }
+        rafId = requestAnimationFrame(renderFrame);
+    }
+
+    function captureSnapshot(): void {
+        const srcCanvas = glCanvas.value;
+        const dstCanvas = previewCanvas.value;
+        if (!srcCanvas || !gl) return;
+        drawGL();
+
+        const dataUrl = srcCanvas.toDataURL("image/png");
+        if (!dataUrl || !dataUrl.startsWith("data:image/png;base64,")) {
+            lastSnapLabel.value = "Capture failed";
+            return;
+        }
+
+        const binary = atob(dataUrl.slice(22));
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+            bytes[i] = binary.charCodeAt(i);
+        }
+
+        const snap = store.addSnapshot({
+            capturedAt: new Date().toTimeString().slice(0, 8),
+            width: gl.drawingBufferWidth || 460,
+            height: gl.drawingBufferHeight || 270,
+            bytes: bytes.length,
+            dataUrlPrefix: dataUrl.slice(0, 32)
+        });
+        lastSnapLabel.value = `#${snap.id} (${(bytes.length / 1024).toFixed(1)} KB)`;
+
+        if (dstCanvas) {
+            const ctx2d = dstCanvas.getContext("2d");
+            if (ctx2d) {
+                const img = new Image();
+                img.onload = (): void => {
+                    ctx2d.clearRect(0, 0, 260, 152);
+                    ctx2d.drawImage(img, 0, 0, 260, 152);
+                };
+                img.src = bytes.buffer as unknown as string;
+            }
+        }
+    }
+
+    function togglePause(): void {
+        paused.value = !paused.value;
+    }
+
+    function setPalette(id: number): void {
+        paletteIdx.value = id;
+    }
+
+    function onSpeed(ev: { value?: number }): void {
+        if (ev && typeof ev.value === "number") speed.value = ev.value;
+    }
+
+    function onDensity(ev: { value?: number }): void {
+        if (ev && typeof ev.value === "number") density.value = ev.value;
+    }
+
+    onMounted(() => {
+        alive = true;
+        setTimeout(initGL, 20);
+    });
+
+    onUnmounted(() => {
+        alive = false;
+        if (rafId) cancelAnimationFrame(rafId);
+    });
+</script>
+
+<style>
+    ":host": { flexDirection: "column", width: "100%" }
+</style>

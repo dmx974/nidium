@@ -1,0 +1,126 @@
+<template>
+    <section class="flex flex-col w-full gap-5">
+        <!-- Hero & live oxc benchmark bar -->
+        <section class="flex flex-row items-center justify-between w-full p-5 bg-zinc-900 border border-zinc-800 rounded-md gap-4">
+            <section class="flex flex-col gap-1.5 flex-1">
+                <span class="text-[11px] font-mono text-emerald-400 h-4 leading-none">NATIVE TYPESCRIPT RUNTIME | ZERO BUILD STEP | DOUBLE-CLICKABLE</span>
+                <span class="text-xl font-semibold text-zinc-100 h-7 leading-tight">Nidium Full-Stack Showcase</span>
+                <span class="text-xs text-zinc-400 h-4 leading-none">Powered by Rust oxc, SpiderMonkey require(esm), tsgo, WebGL 2, SoundCore DSP &amp; Tailwind v4.</span>
+            </section>
+            <section class="flex flex-row items-center gap-2 shrink-0">
+                <ui-button size="sm" @press="runBench()">Bench oxc (100x)</ui-button>
+                <ui-button size="sm" variant="outline" @press="openLab('/playground')">Open Playground</ui-button>
+            </section>
+        </section>
+
+        <!-- Live KPI row -->
+        <section class="flex flex-row w-full gap-3">
+            <kpi-card
+                label="OXC TRANSPILE"
+                :value="benchValue"
+                :hint="benchHint"
+                badge="RUST"
+                @select="runBench()" />
+            <kpi-card
+                label="WEBGL 2 + PNG"
+                :value="snapshotValue"
+                :hint="gpuHint"
+                badge="GL2"
+                @select="openLab('/webgl')" />
+            <kpi-card
+                label="AUDIO ENGINE"
+                :value="audioStatus"
+                hint="Dedicated DSP thread"
+                badge="DSP"
+                @select="openLab('/audio')" />
+            <kpi-card
+                label="TASKS & ROUTER"
+                :value="progressValue"
+                :hint="routeHint"
+                badge="NML2"
+                @select="openLab('/ui')" />
+        </section>
+
+        <!-- Recent commits grid -->
+        <section class="flex flex-col w-full gap-3">
+            <section class="flex flex-row items-center justify-between w-full h-5 gap-4">
+                <span class="text-xs font-mono text-zinc-400 flex-1 h-4 leading-none">RECENT COMMITS DEMONSTRATED LIVE</span>
+                <span class="text-xs text-zinc-500 w-72 h-4 leading-none">Click Inspect for dynamic /feature/:slug</span>
+            </section>
+
+            <section class="flex flex-col w-full gap-2.5">
+                <section
+                    n-for="feat in features"
+                    :key="feat.slug"
+                    class="flex flex-row items-center justify-between w-full p-4 bg-zinc-900 border border-zinc-800 rounded-md gap-4">
+                    <section class="flex flex-col gap-1 flex-1">
+                        <section class="flex flex-row items-center gap-2 w-full h-6">
+                            <ui-badge variant="outline">{{ feat.commit }}</ui-badge>
+                            <ui-badge variant="secondary">{{ feat.category }}</ui-badge>
+                            <span class="text-sm font-medium text-zinc-100 flex-1 h-5 leading-tight">{{ feat.title }}</span>
+                        </section>
+                        <span class="text-xs text-zinc-400 h-4 leading-none">{{ feat.summary }}</span>
+                    </section>
+                    <section class="flex flex-row items-center gap-2 shrink-0">
+                        <ui-button size="sm" variant="ghost" @press="inspectFeature(feat.slug)">Inspect</ui-button>
+                        <ui-button size="sm" variant="outline" @press="openLab(feat.labPath)">Open Lab</ui-button>
+                    </section>
+                </section>
+            </section>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { COMMIT_FEATURES, useShowcaseStore } from "../store.ts";
+    import { useShowcaseRouter } from "../router.ts";
+    import { benchmarkOxc } from "../oxc-bench.ts";
+
+    const store = useShowcaseStore();
+    const router = useShowcaseRouter();
+    const features = COMMIT_FEATURES;
+
+    const benchValue = computed((): string =>
+        store.lastBench ? `${store.lastBench.avgUs} us` : "Run bench"
+    );
+    const benchHint = computed((): string =>
+        store.lastBench
+            ? `${store.lastBench.throughputMBs} MB/s (${store.lastBench.iterations} runs)`
+            : "Click to benchmark Nidium.stripTypes()"
+    );
+    const snapshotValue = computed((): string =>
+        store.snapshots.length > 0 ? `${store.snapshots.length} PNGs` : "Ready"
+    );
+    const gpuHint = computed((): string => {
+        const r = store.gpuRenderer || "WebGL 2.0";
+        return r.length > 26 ? r.slice(0, 26) + "..." : r;
+    });
+    const audioStatus = computed((): string =>
+        typeof Audio !== "undefined" ? "Online" : "Muted"
+    );
+    const progressValue = computed((): string => `${store.completionPercent}%`);
+    const routeHint = computed((): string => `${store.routeCount} route transitions`);
+
+    function runBench(): void {
+        const result = benchmarkOxc(100);
+        store.recordBench(result);
+    }
+
+    function openLab(path: string): void {
+        router.push(path);
+    }
+
+    function inspectFeature(slug: string): void {
+        router.push(`/feature/${slug}`);
+    }
+
+    onMounted(() => {
+        if (!store.lastBench) {
+            runBench();
+        }
+    });
+</script>
+
+<style>
+    ":host": { flexDirection: "column", width: "100%" }
+</style>

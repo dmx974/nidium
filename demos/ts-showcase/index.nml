@@ -1,0 +1,84 @@
+<!-- Nidium Full-Featured TypeScript + .nts + Router + WebGL 2 + Audio DSP + Tailwind v4 Showcase
+     Double-click index.nml directly in nidium.exe, or run: .\bin\nidium-cli.cmd run dev --port 3650 demos/ts-showcase -->
+<application>
+    <meta>
+        <title>Nidium Studio - TypeScript Showcase</title>
+        <viewport>1160x760</viewport>
+        <identifier>com.nidium.ts-showcase</identifier>
+        <resizable>true</resizable>
+    </meta>
+
+    <assets>
+        <script lang="ts" src="src/main.ts"></script>
+    </assets>
+
+    <!-- Vue-3 style .nts single-file components -->
+    <component src="src/components/studio-sidebar.nts" />
+    <component src="src/components/kpi-card.nts" />
+    <component src="src/pages/overview-page.nts" />
+    <component src="src/pages/playground-page.nts" />
+    <component src="src/pages/webgl-page.nts" />
+    <component src="src/pages/audio-page.nts" />
+    <component src="src/pages/ui-page.nts" />
+    <component src="src/pages/feature-page.nts" />
+
+    <script setup lang="ts">
+        import { useShowcaseStore } from "./src/store.ts";
+        import { useShowcaseRouter } from "./src/router.ts";
+
+        const store = useShowcaseStore();
+        const router = useShowcaseRouter();
+
+        const routeName = computed((): string => router.name.value || "overview");
+        const currentPath = computed((): string => router.path.value);
+        const currentTitle = computed((): string => router.current.value.title || "Runtime Overview");
+        const currentDesc = computed((): string => {
+            const meta = router.current.value.meta;
+            return meta && typeof meta.description === "string" ? meta.description : "";
+        });
+        const lastEvent = computed((): string => store.lastEvent);
+        const surfaceClass = computed((): string =>
+            `flex flex-row w-full h-full ${store.palette.surfaceClass}`
+        );
+        const contentClass = computed((): string =>
+            store.compactDensity
+                ? "flex flex-col w-full p-4 gap-3"
+                : "flex flex-col w-full p-5 gap-4"
+        );
+    </script>
+
+    <layout>
+        <view :class="surfaceClass">
+            <!-- Left studio navigation -->
+            <studio-sidebar />
+
+            <!-- Right main column -->
+            <section class="flex flex-col flex-1 h-full">
+                <!-- Header bar -->
+                <section class="flex flex-row items-center justify-between w-full h-14 px-6 border-b border-zinc-800 shrink-0 gap-4">
+                    <section class="flex flex-col flex-1 gap-0.5">
+                        <span class="text-base font-semibold text-zinc-100 h-5 leading-tight">{{ currentTitle }}</span>
+                        <span class="text-xs text-zinc-500 h-4 leading-none">{{ currentDesc }}</span>
+                    </section>
+                    <ui-badge variant="outline">{{ currentPath }}</ui-badge>
+                </section>
+
+                <!-- Scrollable active route viewport -->
+                <ui-scroll-area class="flex-1 w-full" style="flexBasis: 0">
+                    <section :class="contentClass">
+                        <overview-page n-if="routeName === 'overview'" />
+                        <playground-page n-else-if="routeName === 'playground'" />
+                        <webgl-page n-else-if="routeName === 'webgl'" />
+                        <audio-page n-else-if="routeName === 'audio'" />
+                        <ui-page n-else-if="routeName === 'ui'" />
+                        <feature-page n-else-if="routeName === 'feature'" />
+                        <overview-page n-else />
+                    </section>
+                </ui-scroll-area>
+
+                <!-- Live footer partial loaded via NML 2 <import> tag -->
+                <import file="src/partials/status-strip.nml" class="w-full shrink-0" />
+            </section>
+        </view>
+    </layout>
+</application>

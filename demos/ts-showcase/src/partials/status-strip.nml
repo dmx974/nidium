@@ -1,0 +1,7 @@
+<!-- Loaded via NML 2 <import file="src/partials/status-strip.nml" /> -->
+<section class="flex flex-row items-center justify-between w-full h-9 px-6 bg-zinc-950 border-t border-zinc-800 shrink-0 gap-3">
+    <ui-badge variant="outline">LIVE</ui-badge>
+    <span class="text-xs font-mono text-zinc-400 flex-1 h-4 leading-none">{{ lastEvent }}</span>
+    <span class="text-xs font-mono text-zinc-500 w-44 h-4 leading-none">Partial: &lt;import&gt; tag</span>
+    <span class="text-xs font-mono text-zinc-500 w-36 h-4 leading-none">Keys 1-5: Labs</span>
+</section>

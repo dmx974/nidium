@@ -1,0 +1,295 @@
+<template>
+    <section class="flex flex-col w-full gap-4">
+        <!-- Patch selector & transport -->
+        <section class="flex flex-row items-center justify-between w-full p-4 bg-zinc-900 border border-zinc-800 rounded-md gap-3">
+            <section class="flex flex-row items-center gap-2">
+                <ui-button
+                    n-for="p in patchList"
+                    :key="p.id"
+                    size="sm"
+                    :variant="activePatch === p.id ? 'default' : 'outline'"
+                    @press="selectPatch(p.id)">{{ p.label }}</ui-button>
+            </section>
+            <section class="flex flex-row items-center gap-2">
+                <ui-button size="sm" variant="outline" @press="playChord()">Play Chord</ui-button>
+                <ui-button size="sm" variant="ghost" @press="stopAudio()">Stop</ui-button>
+            </section>
+        </section>
+
+        <!-- Playable note keyboard & physical impacts -->
+        <section class="flex flex-col w-full p-4 bg-zinc-900 border border-zinc-800 rounded-md gap-3">
+            <section class="flex flex-row items-center justify-between w-full h-5 gap-2">
+                <span class="text-xs font-mono text-zinc-300 flex-1 h-4 leading-none">POLYPHONIC NOTES | {{ activePatchLabel }}</span>
+                <ui-badge variant="outline">{{ lastNoteText }}</ui-badge>
+            </section>
+            <section class="flex flex-row items-center gap-2 w-full">
+                <ui-button
+                    n-for="k in notes"
+                    :key="k.midi"
+                    size="md"
+                    variant="outline"
+                    @press="triggerNote(k.midi, k.name)">{{ k.name }}</ui-button>
+            </section>
+
+            <section class="flex flex-row items-center justify-between w-full pt-3 border-t border-zinc-800 gap-2">
+                <span class="text-xs font-mono text-zinc-400 flex-1 h-4 leading-none">MODAL PHYSICAL IMPACTS</span>
+                <section class="flex flex-row items-center gap-2">
+                    <ui-button
+                        n-for="mat in materials"
+                        :key="mat"
+                        size="sm"
+                        variant="ghost"
+                        @press="triggerImpact(mat)">{{ mat }}</ui-button>
+                </section>
+            </section>
+        </section>
+
+        <!-- Live 16-band spectrum + mixer controls -->
+        <section class="flex flex-row w-full gap-4">
+            <section class="flex flex-col flex-1 p-4 bg-zinc-900 border border-zinc-800 rounded-md gap-2.5">
+                <section class="flex flex-row items-center justify-between w-full h-5 gap-2">
+                    <span class="text-xs font-mono text-zinc-300 flex-1 h-4 leading-none">16-BAND LIVE SPECTRUM (AUDIO THREAD)</span>
+                    <ui-badge variant="outline">{{ meterStats }}</ui-badge>
+                </section>
+                <canvas ref="specCanvas" width="460" height="140" class="rounded border border-zinc-800" />
+            </section>
+
+            <section class="flex flex-col w-72 p-4 bg-zinc-900 border border-zinc-800 rounded-md gap-4 shrink-0">
+                <span class="text-xs font-mono text-zinc-400 h-4 leading-none">DSP MIX &amp; REVERB</span>
+                <section class="flex flex-col gap-1">
+                    <span class="text-[11px] font-mono text-zinc-400 h-4 leading-none">VOLUME: {{ volumePct }}%</span>
+                    <ui-slider min="0" max="100" step="5" :value="volumePct" width="230" @input="onVolume($event)" />
+                </section>
+                <section class="flex flex-col gap-1">
+                    <span class="text-[11px] font-mono text-zinc-400 h-4 leading-none">REVERB MIX: {{ reverbPct }}%</span>
+                    <ui-slider min="0" max="100" step="5" :value="reverbPct" width="230" @input="onReverb($event)" />
+                </section>
+                <section class="flex flex-row items-center justify-between w-full pt-2 border-t border-zinc-800 h-5 gap-2">
+                    <span class="text-xs text-zinc-500 flex-1 h-4 leading-none">Sample Rate</span>
+                    <span class="text-xs font-mono text-zinc-200 w-20 h-4 leading-none">{{ sampleRateText }}</span>
+                </section>
+            </section>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import type { SoundMeter, SoundModule } from "Sound";
+    import { useShowcaseStore } from "../store.ts";
+
+    interface PatchChoice {
+        readonly id: string;
+        readonly label: string;
+        readonly def: Record<string, unknown>;
+    }
+
+    interface NoteKey {
+        readonly midi: number;
+        readonly name: string;
+    }
+
+    const store = useShowcaseStore();
+
+    const patchList: readonly PatchChoice[] = [
+        {
+            id: "glass-fm",
+            label: "Glass FM",
+            def: { kind: "fm", ratio1: 2.0, index1: 3.2, idxEnv: 2.0, a: 0.008, d: 0.35, s: 0.25, r: 0.9, rev: 0.4, gain: 0.42 }
+        },
+        {
+            id: "warm-pad",
+            label: "Warm Pad",
+            def: { kind: "va", wave: "saw", uni: 3, spread: 14, cut: 1400, res: 1.1, a: 0.12, d: 0.3, s: 0.7, r: 1.1, cho: 0.35, rev: 0.45, gain: 0.36 }
+        },
+        {
+            id: "analog-pluck",
+            label: "Analog Pluck",
+            def: { kind: "va", wave: "tri", wave2: "saw", mix2: 0.45, cut: 2800, envAmt: 2.5, a: 0.004, d: 0.18, s: 0.1, r: 0.35, del: 0.25, rev: 0.25, gain: 0.45 }
+        },
+        {
+            id: "sub-bass",
+            label: "Sub Bass",
+            def: { kind: "va", wave: "sine", sub: 0.55, cut: 520, a: 0.01, d: 0.2, s: 0.8, r: 0.25, gain: 0.5 }
+        }
+    ];
+
+    const notes: readonly NoteKey[] = [
+        { midi: 60, name: "C4" },
+        { midi: 62, name: "D4" },
+        { midi: 64, name: "E4" },
+        { midi: 67, name: "G4" },
+        { midi: 69, name: "A4" },
+        { midi: 72, name: "C5" },
+        { midi: 74, name: "D5" },
+        { midi: 76, name: "E5" }
+    ];
+
+    const materials: readonly string[] = ["metal", "glass", "bell", "wood"];
+
+    const activePatch = ref<string>("glass-fm");
+    const volumePct = ref<number>(75);
+    const reverbPct = ref<number>(35);
+    const lastNoteText = ref<string>("Click any note");
+    const meterStats = ref<string>("0 voices | 0.00 ms");
+    const sampleRateText = ref<string>("48000 Hz");
+    const specCanvas = ref<Canvas | null>(null);
+
+    const activePatchLabel = computed((): string => {
+        const p = patchList.find((x) => x.id === activePatch.value);
+        return p ? p.label.toUpperCase() : "SYNTH";
+    });
+
+    let soundMod: SoundModule | null = null;
+    let unsubMeter: (() => void) | null = null;
+    let patchesInstalled = false;
+
+    function getSound(): SoundModule | null {
+        if (soundMod) return soundMod;
+        try {
+            soundMod = require("Sound") as SoundModule;
+            return soundMod;
+        } catch (_err) {
+            return null;
+        }
+    }
+
+    function ensurePatches(): SoundModule | null {
+        const s = getSound();
+        if (!s) return null;
+        if (!patchesInstalled) {
+            for (const p of patchList) {
+                s.patch(p.id, p.def);
+            }
+            s.volume(volumePct.value / 100);
+            s.fx("reverb", { mix: reverbPct.value / 100, time: 2.2, damp: 0.35 });
+            patchesInstalled = true;
+        }
+        return s;
+    }
+
+    function drawSpectrum(bands: number[], peak: number): void {
+        const c = specCanvas.value;
+        if (!c) return;
+        const ctx = c.getContext("2d");
+        if (!ctx) return;
+
+        const w = 460;
+        const h = 140;
+        ctx.fillStyle = "#09090b";
+        ctx.fillRect(0, 0, w, h);
+
+        // Subtle horizontal dB grid lines
+        ctx.fillStyle = "#18181b";
+        for (let i = 1; i < 4; i++) {
+            ctx.fillRect(0, Math.round((h * i) / 4), w, 1);
+        }
+
+        const count = Math.max(1, bands.length || 16);
+        const gap = 6;
+        const padX = 14;
+        const barW = Math.floor((w - padX * 2 - gap * (count - 1)) / count);
+
+        for (let i = 0; i < count; i++) {
+            const v = Math.max(0, Math.min(1, (bands[i] || 0) * 2.4));
+            const bh = Math.max(3, Math.round(v * (h - 24)));
+            const x = padX + i * (barW + gap);
+            const y = h - 10 - bh;
+            ctx.fillStyle = v > 0.65 ? "#34d399" : v > 0.25 ? "#10b981" : "#27272a";
+            ctx.fillRect(x, y, barW, bh);
+        }
+
+        // Peak bar at top right
+        const peakW = Math.round(Math.min(1, peak) * 80);
+        ctx.fillStyle = "#27272a";
+        ctx.fillRect(w - 94, 8, 80, 4);
+        ctx.fillStyle = peak > 0.85 ? "#fb7185" : "#34d399";
+        ctx.fillRect(w - 94, 8, peakW, 4);
+    }
+
+    function selectPatch(id: string): void {
+        activePatch.value = id;
+        store.setLastEvent(`DSP patch -> ${id}`);
+    }
+
+    function triggerNote(midi: number, name: string): void {
+        const s = ensurePatches();
+        if (s) {
+            s.note(activePatch.value, midi, { vel: 0.8, dur: 0.45 });
+        }
+        lastNoteText.value = `Note ${name} (MIDI ${midi}) -> ${activePatch.value}`;
+        store.setLastEvent(`Audio note ${name} (${activePatch.value})`);
+    }
+
+    function playChord(): void {
+        const s = ensurePatches();
+        const chord = [60, 64, 67, 72];
+        if (s) {
+            chord.forEach((m, idx) => {
+                setTimeout(() => {
+                    s.note(activePatch.value, m, { vel: 0.68, dur: 0.75, pan: (idx - 1.5) * 0.25 });
+                }, idx * 45);
+            });
+        }
+        lastNoteText.value = `Cmaj arpeggio -> ${activePatch.value}`;
+        store.setLastEvent(`Audio chord (${activePatch.value})`);
+    }
+
+    function triggerImpact(material: string): void {
+        const s = ensurePatches();
+        if (s) {
+            s.hit("impact", { material, intensity: 0.78 });
+        }
+        lastNoteText.value = `Impact material: ${material}`;
+        store.setLastEvent(`Audio impact -> ${material}`);
+    }
+
+    function stopAudio(): void {
+        const s = getSound();
+        if (s) s.stopAll(0.15);
+        lastNoteText.value = "All voices stopped";
+    }
+
+    function onVolume(ev: { value?: number }): void {
+        if (!ev || typeof ev.value !== "number") return;
+        volumePct.value = ev.value;
+        const s = ensurePatches();
+        if (s) s.volume(ev.value / 100);
+    }
+
+    function onReverb(ev: { value?: number }): void {
+        if (!ev || typeof ev.value !== "number") return;
+        reverbPct.value = ev.value;
+        const s = ensurePatches();
+        if (s) s.fx("reverb", { mix: ev.value / 100 });
+    }
+
+    onMounted(() => {
+        setTimeout(() => {
+            drawSpectrum(new Array(16).fill(0), 0);
+            const s = getSound();
+            if (!s) return;
+            if (s.sampleRate) {
+                sampleRateText.value = `${s.sampleRate} Hz`;
+            }
+            unsubMeter = s.onmeter((m: SoundMeter) => {
+                if (s.sampleRate) {
+                    sampleRateText.value = `${s.sampleRate} Hz`;
+                }
+                const ms = typeof m.blockMs === "number" ? m.blockMs.toFixed(2) : "0.00";
+                meterStats.value = `${m.voices || 0} voices | ${ms} ms`;
+                drawSpectrum(m.bands || [], m.peak || 0);
+            });
+        }, 20);
+    });
+
+    onUnmounted(() => {
+        if (unsubMeter) {
+            unsubMeter();
+            unsubMeter = null;
+        }
+    });
+</script>
+
+<style>
+    ":host": { flexDirection: "column", width: "100%" }
+</style>

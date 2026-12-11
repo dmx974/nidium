@@ -1,0 +1,140 @@
+<template>
+    <section class="flex flex-col w-full gap-4">
+        <!-- Preset selector & actions -->
+        <section class="flex flex-row items-center justify-between w-full p-4 bg-zinc-900 border border-zinc-800 rounded-md gap-3">
+            <section class="flex flex-row items-center gap-2">
+                <ui-button
+                    n-for="p in presets"
+                    :key="p.id"
+                    size="sm"
+                    :variant="activePresetId === p.id ? 'default' : 'outline'"
+                    @press="selectPreset(p.id)">{{ p.label }}</ui-button>
+            </section>
+            <section class="flex flex-row items-center gap-2">
+                <ui-badge variant="outline">{{ timingLabel }}</ui-badge>
+                <ui-button size="sm" :disabled="!transpileOk" @press="executeCode()">Run JS</ui-button>
+            </section>
+        </section>
+
+        <!-- Dual pane: TypeScript source + oxc emitted JS -->
+        <section class="flex flex-row w-full gap-4">
+            <!-- Left: editable TypeScript input -->
+            <section class="flex flex-col flex-1 p-4 bg-zinc-900 border border-zinc-800 rounded-md gap-2.5">
+                <section class="flex flex-row items-center justify-between w-full h-5 gap-2">
+                    <span class="text-xs font-mono text-zinc-300 flex-1 h-4 leading-none">INPUT | playground.ts</span>
+                    <ui-badge variant="outline">{{ inputBytesLabel }}</ui-badge>
+                </section>
+                <ui-textarea
+                    rows="11"
+                    width="100%"
+                    :value="sourceCode"
+                    placeholder="Write TypeScript here..."
+                    @input="onSourceInput($event)" />
+                <span class="text-[11px] text-zinc-500 h-4 leading-none">{{ presetSummary }}</span>
+            </section>
+
+            <!-- Right: live transpiled JavaScript -->
+            <section class="flex flex-col flex-1 p-4 bg-zinc-900 border border-zinc-800 rounded-md gap-2.5">
+                <section class="flex flex-row items-center justify-between w-full h-5 gap-2">
+                    <span class="text-xs font-mono text-zinc-300 flex-1 h-4 leading-none">OUTPUT | Nidium.stripTypes()</span>
+                    <ui-badge :variant="transpileOk ? 'outline' : 'destructive'">{{ statusLabel }}</ui-badge>
+                </section>
+
+                <section n-if="!transpileOk" class="flex flex-col w-full p-3 bg-rose-950 border border-rose-800 rounded gap-1">
+                    <span class="text-xs font-mono text-rose-300 h-4 leading-none">OXC PARSE ERROR</span>
+                    <span class="text-xs font-mono text-rose-200">{{ errorText }}</span>
+                </section>
+
+                <ui-code-block
+                    n-else
+                    language="js"
+                    line-numbers="true"
+                    :code="emittedJs" />
+            </section>
+        </section>
+
+        <!-- Sandbox console output -->
+        <section class="flex flex-col w-full p-4 bg-zinc-900 border border-zinc-800 rounded-md gap-2">
+            <section class="flex flex-row items-center justify-between w-full h-5 gap-2">
+                <span class="text-xs font-mono text-zinc-400 flex-1 h-4 leading-none">SANDBOX EXECUTION CONSOLE</span>
+                <ui-badge variant="outline">{{ runMeta }}</ui-badge>
+            </section>
+            <section class="flex flex-col w-full p-3 bg-zinc-950 border border-zinc-800 rounded gap-1">
+                <span n-if="consoleLines.length === 0" class="text-xs font-mono text-zinc-600 h-4 leading-none">Click "Run JS" to execute the transpiled output inside SpiderMonkey.</span>
+                <span
+                    n-for="line in consoleLines"
+                    :key="line"
+                    class="text-xs font-mono text-zinc-200 h-5 leading-tight">&gt; {{ line }}</span>
+            </section>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { TS_PRESETS, transpileLive, runTranspiled } from "../oxc-bench.ts";
+    import { useShowcaseStore } from "../store.ts";
+
+    const store = useShowcaseStore();
+    const presets = TS_PRESETS;
+
+    const activePresetId = ref<string>(presets[0].id);
+    const sourceCode = ref<string>(presets[0].code);
+    const consoleLines = ref<string[]>([]);
+    const runMeta = ref<string>("Idle");
+
+    const report = computed(() => transpileLive(sourceCode.value, "playground.ts"));
+    const transpileOk = computed((): boolean => report.value.ok);
+    const emittedJs = computed((): string => report.value.js || "// empty");
+    const errorText = computed((): string => report.value.error);
+    const timingLabel = computed((): string => `${report.value.elapsedUs} us`);
+    const inputBytesLabel = computed((): string => `${report.value.bytesIn} B`);
+    const statusLabel = computed((): string =>
+        report.value.ok ? `OK | ${report.value.bytesOut} B` : "SYNTAX ERROR"
+    );
+    const presetSummary = computed((): string => {
+        const found = presets.find((p) => p.id === activePresetId.value);
+        return found ? found.summary : "Custom TypeScript buffer";
+    });
+
+    function selectPreset(id: string): void {
+        const found = presets.find((p) => p.id === id);
+        if (!found) return;
+        activePresetId.value = found.id;
+        sourceCode.value = found.code;
+        if (found.id !== "error") {
+            executeCode();
+        } else {
+            consoleLines.value = [];
+            runMeta.value = "Error caught cleanly by oxc";
+        }
+        store.setLastEvent(`TS preset -> ${found.label}`);
+    }
+
+    function onSourceInput(ev: { value?: string }): void {
+        if (ev && typeof ev.value === "string") {
+            sourceCode.value = ev.value;
+        }
+    }
+
+    function executeCode(): void {
+        const r = report.value;
+        if (!r.ok) return;
+        const exec = runTranspiled(r.js);
+        if (exec.ok) {
+            consoleLines.value = exec.logs.length ? exec.logs : ["(executed with no console output)"];
+            runMeta.value = `Executed in ${exec.elapsedUs} us`;
+            store.setLastEvent(`Executed transpiled TS (${r.elapsedUs} us strip + ${exec.elapsedUs} us run)`);
+        } else {
+            consoleLines.value = ["RuntimeError: " + exec.error];
+            runMeta.value = `Failed in ${exec.elapsedUs} us`;
+        }
+    }
+
+    onMounted(() => {
+        executeCode();
+    });
+</script>
+
+<style>
+    ":host": { flexDirection: "column", width: "100%" }
+</style>

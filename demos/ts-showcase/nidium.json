@@ -1,0 +1,15 @@
+{
+    "name": "nidium-ts-showcase",
+    "version": "1.0.0",
+    "description": "Full-featured Nidium TypeScript + .nts + Router + WebGL2 + Audio DSP + Tailwind v4 showcase",
+    "entry": "index.nml",
+    "targets": ["win64", "macos", "linux", "ios", "android"],
+    "scripts": {
+        "dev": "nidium run dev --port 3650",
+        "check": "nidium check",
+        "test": "nidium test --selftest",
+        "build": "nidium build"
+    },
+    "dependencies": {},
+    "devDependencies": {}
+}

@@ -1,0 +1,98 @@
+<template>
+    <section :class="sidebarClass">
+        <section class="flex flex-col w-full gap-4">
+            <!-- Studio header -->
+            <section class="flex flex-col w-full gap-1.5 pb-4 border-b border-zinc-800">
+                <section class="flex flex-row items-center justify-between w-full h-6 gap-2">
+                    <span class="text-sm font-semibold text-zinc-100 flex-1 h-5 leading-tight">NIDIUM STUDIO</span>
+                    <ui-badge variant="outline">TS</ui-badge>
+                </section>
+                <span class="text-xs text-zinc-500 h-4 leading-none">Release Showcase | Native oxc</span>
+            </section>
+
+            <!-- Primary labs -->
+            <section class="flex flex-col w-full gap-1">
+                <span class="text-[11px] font-mono text-zinc-500 px-2 pb-1 h-4 leading-none">INTERACTIVE LABS</span>
+                <section
+                    n-for="item in navItems"
+                    :key="item.path"
+                    :class="isCurrent(item.path) ? 'flex flex-row items-center justify-between w-full px-3 py-2 rounded-md bg-zinc-800 border border-zinc-700 gap-2' : 'flex flex-row items-center justify-between w-full px-3 py-2 rounded-md bg-zinc-950 border border-zinc-950 hover:bg-zinc-900 gap-2'"
+                    @click="go(item.path)">
+                    <section class="flex flex-col flex-1 gap-0.5">
+                        <span :class="isCurrent(item.path) ? 'text-sm font-medium text-zinc-100 h-5 leading-tight' : 'text-sm font-medium text-zinc-300 h-5 leading-tight'">{{ item.label }}</span>
+                        <span class="text-[11px] text-zinc-500 h-4 leading-none">{{ item.caption }}</span>
+                    </section>
+                    <ui-badge :variant="isCurrent(item.path) ? 'default' : 'outline'">{{ item.badge }}</ui-badge>
+                </section>
+            </section>
+
+            <!-- Dynamic commit routes -->
+            <section class="flex flex-col w-full gap-1 pt-3 border-t border-zinc-800">
+                <span class="text-[11px] font-mono text-zinc-500 px-2 pb-1 h-4 leading-none">COMMIT INSPECTOR (:slug)</span>
+                <section
+                    n-for="feat in features"
+                    :key="feat.slug"
+                    :class="currentPath === '/feature/' + feat.slug ? 'flex flex-row items-center justify-between w-full px-2.5 py-1.5 rounded bg-zinc-800 border border-zinc-700 gap-2' : 'flex flex-row items-center justify-between w-full px-2.5 py-1.5 rounded bg-zinc-950 border border-zinc-950 hover:bg-zinc-900 gap-2'"
+                    @click="go('/feature/' + feat.slug)">
+                    <span class="text-xs text-zinc-300 flex-1 h-4 leading-none">{{ feat.category }}</span>
+                    <span class="text-[11px] font-mono text-zinc-500 w-16 h-4 leading-none">{{ feat.commit }}</span>
+                </section>
+            </section>
+        </section>
+
+        <!-- Navigation history & stats -->
+        <section class="flex flex-col w-full gap-2 pt-3 border-t border-zinc-800">
+            <section class="flex flex-row items-center justify-between w-full h-5">
+                <span class="text-xs text-zinc-500 flex-1 h-4 leading-none">Tasks Done</span>
+                <span class="text-xs font-mono text-zinc-200 w-10 h-4 leading-none">{{ taskSummary }}</span>
+            </section>
+            <section class="flex flex-row items-center justify-between w-full h-5">
+                <span class="text-xs text-zinc-500 flex-1 h-4 leading-none">History</span>
+                <span class="text-xs font-mono text-zinc-400 w-10 h-4 leading-none">{{ historySummary }}</span>
+            </section>
+            <section class="flex flex-row items-center gap-2 w-full pt-1">
+                <ui-button size="sm" variant="outline" :disabled="!canGoBack" @press="goBack()">Back</ui-button>
+                <ui-button size="sm" variant="outline" :disabled="!canGoForward" @press="goForward()">Fwd</ui-button>
+            </section>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { COMMIT_FEATURES, useShowcaseStore } from "../store.ts";
+    import { NAV_ITEMS, useShowcaseRouter } from "../router.ts";
+
+    const store = useShowcaseStore();
+    const router = useShowcaseRouter();
+    const navItems = NAV_ITEMS;
+    const features = COMMIT_FEATURES;
+
+    const currentPath = computed((): string => router.path.value);
+    const canGoBack = computed((): boolean => router.canGoBack.value);
+    const canGoForward = computed((): boolean => router.canGoForward.value);
+    const sidebarClass = computed((): string =>
+        `flex flex-col w-64 h-full border-r justify-between p-4 shrink-0 ${store.palette.sidebarClass}`
+    );
+    const taskSummary = computed((): string => `${store.completedTaskCount}/${store.tasks.length}`);
+    const historySummary = computed((): string => `${router.historyIndex.value + 1}/${router.history.length}`);
+
+    function isCurrent(path: string): boolean {
+        return router.path.value === path;
+    }
+
+    function go(path: string): void {
+        router.push(path);
+    }
+
+    function goBack(): void {
+        router.back();
+    }
+
+    function goForward(): void {
+        router.forward();
+    }
+</script>
+
+<style>
+    ":host": { flexDirection: "column", height: "100%", flexShrink: 0 }
+</style>
