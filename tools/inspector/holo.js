@@ -110,7 +110,7 @@
             this.quads = quads;
             /* The links of each plane to its parent */
             ctx.lineWidth = 1;
-            ctx.strokeStyle = "rgba(79,227,255,0.10)";
+            ctx.strokeStyle = hexA(C.cyan, 0.10);
             ctx.beginPath();
             for (const q of quads) {
                 const parent = this.byId.get(q.l.parent);
@@ -133,28 +133,22 @@
                 ctx.moveTo(pts[0][0], pts[0][1]);
                 for (let i = 1; i < 4; i++) ctx.lineTo(pts[i][0], pts[i][1]);
                 ctx.closePath();
-                let fill = "rgba(79,227,255," + (0.025 + 0.05 * op) + ")";
-                if (l.own) fill = "rgba(177,140,255," + (0.05 + 0.06 * op) + ")";
-                if (fa > 0) fill = "rgba(255,177,59," + (0.08 + 0.4 * fa) + ")";
-                if (hov) fill = "rgba(79,227,255,0.22)";
-                if (sel) fill = "rgba(255,177,59,0.2)";
+                let fill = hexA(C.cyan, 0.025 + 0.04 * op);
+                if (l.own) fill = hexA(C.violet, 0.06 + 0.05 * op);
+                if (fa > 0) fill = hexA(C.amber, 0.08 + 0.35 * fa);
+                if (hov) fill = hexA(C.cyan, 0.14);
+                if (sel) fill = hexA(C.amber, 0.22);
                 ctx.fillStyle = fill;
                 ctx.fill();
                 ctx.lineWidth = hov || sel ? 1.6 : 1;
                 ctx.strokeStyle = sel ? C.amber : hov ? C.hi : fa > 0 ? hexA(C.amber, 0.5 + fa / 2) :
-                                  l.visible ? "rgba(79,227,255," + (0.18 + 0.5 * op) + ")" : "rgba(255,77,94,0.35)";
+                                  l.visible ? hexA(C.cyan, 0.18 + 0.42 * op) : hexA(C.red, 0.40);
                 if (!l.visible) HUD.dash(ctx, [4, 4]);
-                if (fa > 0 || hov || sel) {
-                    ctx.shadowColor = sel || fa > 0 ? C.amber : C.cyan;
-                    ctx.shadowBlur = 10;
-                }
                 ctx.stroke();
-                ctx.shadowBlur = 0;
-                ctx.shadowColor = "rgba(0,0,0,0)";
                 HUD.dash(ctx, []);
                 /* The clip of the plane : where its children are cut */
                 if (l.clips && l.depth > 0) {
-                    ctx.fillStyle = "rgba(255,106,213,0.7)";
+                    ctx.fillStyle = hexA(C.pink, 0.7);
                     for (const pt of pts) ctx.fillRect(pt[0] - 1.5, pt[1] - 1.5, 3, 3);
                 }
                 const area = Math.abs((pts[1][0] - pts[0][0]) * (pts[3][1] - pts[0][1]) - (pts[1][1] - pts[0][1]) * (pts[3][0] - pts[0][0]));
@@ -197,7 +191,7 @@
             const zb = P.z({ depth: 0, order: 0 }) - 60 * this.spread;
             /* Concentric rings under the stack, one of them turning */
             const c = P.at(AW / 2, AH / 2, zb);
-            ctx.strokeStyle = "rgba(79,227,255,0.10)";
+            ctx.strokeStyle = hexA(C.cyan, 0.10);
             ctx.lineWidth = 1;
             for (let r = 1; r <= 4; r++) {
                 ctx.beginPath();
@@ -210,7 +204,7 @@
                 ctx.stroke();
             }
             const a0 = now / 900;
-            ctx.strokeStyle = "rgba(79,227,255,0.45)";
+            ctx.strokeStyle = hexA(C.cyan, 0.35);
             ctx.lineWidth = 2;
             ctx.beginPath();
             for (let i = 0; i <= 16; i++) {
@@ -224,7 +218,7 @@
             ctx.fillRect(c[0] - 2, c[1] - 2, 4, 4);
             /* The axis of depth */
             const top = P.at(AW / 2, AH / 2, -zb);
-            ctx.strokeStyle = "rgba(79,227,255,0.2)";
+            ctx.strokeStyle = hexA(C.cyan, 0.18);
             HUD.dash(ctx, [2, 5]);
             ctx.beginPath();
             ctx.moveTo(c[0], c[1]);
