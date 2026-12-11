@@ -1340,12 +1340,13 @@ interface NidiumAudioNamespace {
 declare const Audio: NidiumAudioNamespace;
 
 declare class Video implements NidiumEventEmitter {
-    constructor(source?: string);
+    constructor(target?: Canvas | string);
+    readonly canvas: Canvas;
     readonly width: number;
     readonly height: number;
     readonly shownFrames: number;
     readonly droppedFrames: number;
-    readonly decoder: "gpu" | "cpu" | string;
+    readonly decoder: "gpu" | "gpu-copy" | "cpu" | string;
     position: number;
     readonly duration: number;
     readonly bitrate: number;
@@ -1356,10 +1357,63 @@ declare class Video implements NidiumEventEmitter {
     pause(): void;
     stop(): void;
     close(): void;
+    nextFrame(): void;
+    prevFrame(): void;
+    frameAt(seconds: number, keyframe?: boolean): void;
+    setSize(width: number, height: number): void;
     getAudioNode(): AudioNode | null;
-    on(event: "frame" | "ready" | "play" | "pause" | "end" | "seek" | "buffering" | "error" | string, listener: (event: any) => void): this;
+    on(event: "frame" | "ready" | "play" | "pause" | "stop" | "end" | "seek" | "buffering" | "error" | string, listener: (event: any) => void): this;
     addEventListener(event: string, listener: (event: any) => void): void;
+    removeEventListener(event: string, listener?: (event: any) => void): void;
     emit(event: string, payload?: any): any;
+}
+
+interface UIVideoPlayerStats {
+    src: string;
+    width: number;
+    height: number;
+    duration: number;
+    position: number;
+    bitrate: number;
+    decoder: string;
+    shownFrames: number;
+    droppedFrames: number;
+    fps: number;
+    playing: boolean;
+    ready: boolean;
+    hasAudio: boolean;
+    shader: string;
+    shaderActive: boolean;
+    metadata: Record<string, any> | null;
+}
+
+interface UIVideoPlayerElement extends NidiumElement {
+    src: string;
+    autoplay: boolean;
+    loop: boolean;
+    muted: boolean;
+    volume: number;
+    controls: boolean;
+    hud: boolean;
+    filter: "none" | "cinema" | "noir" | "vibrant" | "crt" | "edge" | string;
+    exposure: number;
+    contrast: number;
+    saturation: number;
+    accent: string;
+    open(src: string): void;
+    play(): void;
+    pause(): void;
+    toggle(): void;
+    stop(): void;
+    close(): void;
+    seek(seconds: number): void;
+    nextFrame(): void;
+    prevFrame(): void;
+    setVolume(v: number): void;
+    setMuted(m: boolean): void;
+    setShader(name: string): void;
+    setGrade(grade: { exposure?: number; contrast?: number; saturation?: number }): void;
+    getStats(): UIVideoPlayerStats;
 }
 
 declare class Stream {

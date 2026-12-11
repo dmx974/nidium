@@ -1,0 +1,377 @@
+<!-- Nidium Cinema — Native GPU Zero-Copy 4K Video Player + WebGL 2 Shader Grading.
+     Run: bin\nidium.exe demos\video-player\index.nml -->
+<application>
+    <meta>
+        <title>Nidium Cinema — Native 4K GPU Video Player</title>
+        <viewport>1280x760</viewport>
+        <identifier>com.nidium.demos.videoplayer</identifier>
+        <resizable>true</resizable>
+        <access>../showcase/photoreal/assets/video</access>
+        <access>../../tests/jsunittest/AV</access>
+    </meta>
+
+    <script setup>
+        const PLAYLIST = [
+            {
+                id: "hevc-4k",
+                title: "Jellyfin 4K · HEVC 10-bit",
+                subtitle: "3840×2160 · 40 Mbps · D3D11VA / VideoToolbox",
+                badge: "4K HEVC",
+                path: "../showcase/photoreal/assets/video/jellyfin-4k-hevc-40M.mp4"
+            },
+            {
+                id: "avc-4k",
+                title: "Jellyfin 4K · H.264 / AVC",
+                subtitle: "3840×2160 · 40 Mbps · High Profile",
+                badge: "4K AVC",
+                path: "../showcase/photoreal/assets/video/jellyfin-4k-avc-40M.mp4"
+            },
+            {
+                id: "av1-4k",
+                title: "Jellyfin 4K · AV1",
+                subtitle: "3840×2160 · 40 Mbps · Next-Gen Codec",
+                badge: "4K AV1",
+                path: "../showcase/photoreal/assets/video/jellyfin-4k-av1-40M.mp4"
+            },
+            {
+                id: "ogg-av",
+                title: "Nidium AV Test Clip",
+                subtitle: "720×400 · Theora + Vorbis Audio Sync",
+                badge: "A/V",
+                path: "../../tests/jsunittest/AV/video.ogg"
+            },
+            {
+                id: "hdr-pq",
+                title: "HDR10 PQ BT.2020 Calibration",
+                subtitle: "HEVC 10-bit SMPTE 2084 Tone Mapping",
+                badge: "HDR10",
+                path: "../../tests/jsunittest/AV/colors-pq.mp4"
+            }
+        ];
+
+        const SHADERS = [
+            { id: "none",    label: "Native GPU" },
+            { id: "cinema",  label: "Cinema LUT" },
+            { id: "noir",    label: "Film Noir" },
+            { id: "vibrant", label: "Vibrant" },
+            { id: "crt",     label: "CRT Scan" },
+            { id: "edge",    label: "Neon Edge" }
+        ];
+
+        const playlist = reactive(PLAYLIST.slice());
+        const activeId = ref(PLAYLIST[0].id);
+        const drawerOpen = ref(true);
+        const showHud = ref(true);
+        const activeTab = ref("playlist"); // "playlist" | "grade"
+        const activeShader = ref("none");
+        const exposure = ref(0);
+        const contrast = ref(100);
+        const saturation = ref(100);
+        const urlValue = ref("");
+        const statusMsg = ref("Hardware decode ready");
+
+        const stats = reactive({
+            width: 0,
+            height: 0,
+            duration: 0,
+            position: 0,
+            bitrate: 0,
+            decoder: "gpu",
+            shownFrames: 0,
+            droppedFrames: 0,
+            fps: 0,
+            renderMs: 0,
+            playing: false,
+            hasAudio: false
+        });
+
+        const playerRef = ref(null);
+
+        const activeItem = computed(() =>
+            playlist.find((x) => x.id === activeId.value) || playlist[0]
+        );
+        const resLabel = computed(() =>
+            stats.width > 0 ? `${stats.width}×${stats.height}` : "—"
+        );
+        const bitrateLabel = computed(() =>
+            stats.bitrate > 0 ? `${(stats.bitrate / 1000000).toFixed(1)} Mbps` : "—"
+        );
+        const decoderLabel = computed(() => {
+            if (stats.decoder === "gpu") return "GPU ZERO-COPY";
+            if (stats.decoder === "gpu-copy") return "GPU DECODE";
+            return (stats.decoder || "INIT").toUpperCase();
+        });
+        const fpsLabel = computed(() => `${stats.fps.toFixed(1)} FPS`);
+        const framesLabel = computed(() => `${stats.shownFrames} shown · ${stats.droppedFrames} drop`);
+        const renderMsLabel = computed(() => `${stats.renderMs.toFixed(2)} ms`);
+        const expText = computed(() => `${exposure.value >= 0 ? "+" : ""}${(exposure.value / 100).toFixed(2)} EV`);
+        const contText = computed(() => `${(contrast.value / 100).toFixed(2)}×`);
+        const satText = computed(() => `${(saturation.value / 100).toFixed(2)}×`);
+
+        function syncStats() {
+            const p = playerRef.value;
+            if (!p || !p.getStats) return;
+            const s = p.getStats();
+            stats.width = s.width;
+            stats.height = s.height;
+            stats.duration = s.duration;
+            stats.position = s.position;
+            stats.bitrate = s.bitrate;
+            stats.decoder = s.decoder || stats.decoder;
+            stats.shownFrames = s.shownFrames;
+            stats.droppedFrames = s.droppedFrames;
+            stats.fps = s.fps;
+            stats.playing = s.playing;
+            stats.hasAudio = s.hasAudio;
+            const fs = document.getFrameStats ? document.getFrameStats() : null;
+            if (fs && typeof fs.renderMs === "number") {
+                stats.renderMs = fs.renderMs;
+            }
+        }
+
+        function selectClip(item) {
+            if (!item) return;
+            activeId.value = item.id;
+            statusMsg.value = `Loading ${item.title}…`;
+            const p = playerRef.value;
+            if (p) {
+                p.autoplay = true;
+                p.open(item.path);
+            }
+        }
+
+        function openLocalFile() {
+            if (typeof window.openFileDialog !== "function") return;
+            window.openFileDialog(["mp4", "mkv", "webm", "mov", "ogg", "avi", "m4v"], (files) => {
+                if (!files || !files.length) return;
+                let firstNew = null;
+                for (const fp of files) {
+                    const name = String(fp).split(/[\\/]/).pop() || fp;
+                    const id = "user-" + Date.now() + "-" + Math.floor(Math.random() * 1000);
+                    const entry = {
+                        id,
+                        title: name,
+                        subtitle: fp,
+                        badge: "LOCAL",
+                        path: fp
+                    };
+                    playlist.unshift(entry);
+                    if (!firstNew) firstNew = entry;
+                }
+                if (firstNew) selectClip(firstNew);
+            });
+        }
+
+        function openStreamUrl() {
+            const u = String(urlValue.value || "").trim();
+            if (!u) return;
+            const id = "url-" + Date.now();
+            const entry = {
+                id,
+                title: u.split("/").pop() || u,
+                subtitle: u,
+                badge: "NET",
+                path: u
+            };
+            playlist.unshift(entry);
+            urlValue.value = "";
+            selectClip(entry);
+        }
+
+        function setShaderPreset(id) {
+            activeShader.value = id;
+            const p = playerRef.value;
+            if (p) p.setShader(id);
+        }
+
+        function updateGrade() {
+            const p = playerRef.value;
+            if (!p) return;
+            p.setGrade({
+                exposure: exposure.value / 100,
+                contrast: contrast.value / 100,
+                saturation: saturation.value / 100
+            });
+        }
+
+        function resetGrade() {
+            activeShader.value = "none";
+            exposure.value = 0;
+            contrast.value = 100;
+            saturation.value = 100;
+            const p = playerRef.value;
+            if (p) {
+                p.setShader("none");
+                p.setGrade({ exposure: 0, contrast: 1, saturation: 1 });
+            }
+        }
+
+        function onPlayerReady(e) {
+            syncStats();
+            statusMsg.value = `${stats.width}×${stats.height} · ${decoderLabel.value}`;
+        }
+
+        function onPlayerStats() {
+            syncStats();
+        }
+
+        function onPlayerError(e) {
+            statusMsg.value = "Error: " + ((e && e.error) || "decode failed");
+        }
+
+        // Keyboard transport & HUD shortcuts
+        window.on("keydown", (e) => {
+            const p = playerRef.value;
+            if (!p) return;
+            const code = e.keyCode || 0;
+            // Space = Play/Pause
+            if (code === 32) { p.toggle(); return; }
+            // Left / Right = -5s / +5s
+            if (code === 37) { p.seek(Math.max(0, (p.getStats().position || 0) - 5)); return; }
+            if (code === 39) { p.seek((p.getStats().position || 0) + 5); return; }
+            // Comma (188) / Period (190) = Prev / Next exact frame
+            if (code === 188) { p.prevFrame(); return; }
+            if (code === 190) { p.nextFrame(); return; }
+            // Up / Down = Volume
+            if (code === 38) { p.setVolume((p._volume || 0) + 0.1); return; }
+            if (code === 40) { p.setVolume((p._volume || 0) - 0.1); return; }
+            // M = Mute
+            if (code === 77) { p.setMuted(!p._muted); return; }
+            // L = Loop
+            if (code === 76) { p.loop = !p.loop; p.overlay.requestPaint(); return; }
+            // I = Telemetry HUD
+            if (code === 73) { showHud.value = !showHud.value; return; }
+            // G = Toggle Studio Drawer
+            if (code === 71) { drawerOpen.value = !drawerOpen.value; return; }
+            // O = Open File
+            if (code === 79) { openLocalFile(); return; }
+        });
+
+        setInterval(syncStats, 500);
+    </script>
+
+    <layout>
+        <view class="flex flex-col w-full h-full bg-[#07080c]">
+            <!-- Top Studio Toolbar -->
+            <section class="flex flex-row items-center justify-between w-full h-11 px-4 bg-zinc-950 border-b border-zinc-800 shrink-0 gap-3">
+                <section class="flex flex-row items-center flex-1 gap-2.5">
+                    <span class="w-2.5 h-2.5 rounded-full bg-[#c8f53b] shrink-0"></span>
+                    <span class="w-36 text-sm font-semibold text-zinc-100 h-5 leading-tight shrink-0">NIDIUM CINEMA</span>
+                    <span class="flex-1 text-xs font-mono text-zinc-400 h-4 leading-none">{{ activeItem.title }}</span>
+                </section>
+
+                <section class="flex flex-row items-center gap-2 shrink-0">
+                    <ui-button size="sm" variant="outline" @press="openLocalFile()">Open File</ui-button>
+                    <ui-button size="sm" :variant="showHud ? 'secondary' : 'ghost'" @press="showHud = !showHud">HUD</ui-button>
+                    <ui-button size="sm" :variant="drawerOpen ? 'secondary' : 'ghost'" @press="drawerOpen = !drawerOpen">Studio</ui-button>
+                </section>
+            </section>
+
+            <!-- Main Cinema Viewport + Collapsible Studio Sidebar -->
+            <section class="flex flex-row flex-1 w-full min-h-0">
+                <!-- Video Stage -->
+                <section class="flex flex-col flex-1 h-full bg-[#050608] min-w-0">
+                    <ui-video-player
+                        ref="playerRef"
+                        class="flex-1 w-full h-full"
+                        :src="activeItem.path"
+                        :hud="showHud"
+                        autoplay="true"
+                        loop="true"
+                        controls="true"
+                        accent="#c8f53b"
+                        @ready="onPlayerReady($event)"
+                        @stats="onPlayerStats()"
+                        @error="onPlayerError($event)"
+                        @dblclick="drawerOpen = !drawerOpen" />
+                </section>
+
+                <!-- Collapsible Right Studio Panel -->
+                <section
+                    n-if="drawerOpen"
+                    class="flex flex-col w-80 h-full bg-zinc-950 border-l border-zinc-800 p-3.5 gap-3 shrink-0">
+                    <!-- Panel Tabs -->
+                    <section class="flex flex-row w-full gap-1.5 shrink-0">
+                        <ui-button class="flex-1" size="sm" :variant="activeTab === 'playlist' ? 'primary' : 'outline'" @press="activeTab = 'playlist'">Playlist</ui-button>
+                        <ui-button class="flex-1" size="sm" :variant="activeTab === 'grade' ? 'primary' : 'outline'" @press="activeTab = 'grade'">GPU Shader</ui-button>
+                    </section>
+
+                    <!-- Tab 1: Playlist + Stream URL -->
+                    <section n-if="activeTab === 'playlist'" class="flex flex-col flex-1 w-full gap-3 min-h-0">
+                        <!-- Open Stream URL -->
+                        <section class="flex flex-row items-center w-full gap-1.5 shrink-0">
+                            <ui-input class="flex-1" placeholder="https://…/video.mp4" n-model="urlValue" @submit="openStreamUrl()" />
+                            <ui-button size="sm" variant="secondary" @press="openStreamUrl()">Go</ui-button>
+                        </section>
+
+                        <!-- Media items -->
+                        <ui-scroll-area class="flex-1 w-full min-h-0">
+                            <section class="flex flex-col w-full gap-2 pr-2">
+                                <section
+                                    n-for="item in playlist"
+                                    :key="item.id"
+                                    :class="activeId === item.id
+                                        ? 'flex flex-col w-full p-2.5 rounded-lg bg-zinc-900 border border-[#c8f53b]/60 gap-1'
+                                        : 'flex flex-col w-full p-2.5 rounded-lg bg-zinc-900/50 border border-zinc-800 hover:bg-zinc-900 gap-1'"
+                                    @click="selectClip(item)">
+                                    <section class="flex flex-row items-center justify-between w-full h-5 gap-2">
+                                        <span class="flex-1 text-xs font-semibold text-zinc-100 h-4 leading-none">{{ item.title }}</span>
+                                        <span class="w-16 text-center text-[10px] font-mono text-[#c8f53b] px-1.5 py-0.5 bg-zinc-950 border border-zinc-800 rounded h-4 leading-none shrink-0">{{ item.badge }}</span>
+                                    </section>
+                                    <span class="text-[11px] text-zinc-500 h-4 leading-none">{{ item.subtitle }}</span>
+                                </section>
+                            </section>
+                        </ui-scroll-area>
+                    </section>
+
+                    <!-- Tab 2: Real-Time WebGL 2 Video Shaders & Color Grading -->
+                    <section n-if="activeTab === 'grade'" class="flex flex-col flex-1 w-full gap-3.5 min-h-0">
+                        <span class="text-[11px] font-mono text-zinc-400 h-4 leading-none">WEBGL 2 GPU FILTER PASS</span>
+                        <section class="flex flex-row flex-wrap w-full gap-1.5">
+                            <ui-button
+                                n-for="sh in SHADERS"
+                                :key="sh.id"
+                                size="sm"
+                                :variant="activeShader === sh.id ? 'primary' : 'outline'"
+                                @press="setShaderPreset(sh.id)">{{ sh.label }}</ui-button>
+                        </section>
+
+                        <section class="flex flex-col w-full gap-3 pt-2 border-t border-zinc-800">
+                            <section class="flex flex-col w-full gap-1">
+                                <section class="flex flex-row items-center justify-between w-full h-4">
+                                    <span class="flex-1 text-xs text-zinc-400 h-4 leading-none">Exposure</span>
+                                    <span class="w-20 text-right text-xs font-mono text-zinc-200 h-4 leading-none">{{ expText }}</span>
+                                </section>
+                                <ui-slider min="-100" max="100" step="2" :value="exposure" @change="exposure = $event.value; updateGrade()" />
+                            </section>
+
+                            <section class="flex flex-col w-full gap-1">
+                                <section class="flex flex-row items-center justify-between w-full h-4">
+                                    <span class="flex-1 text-xs text-zinc-400 h-4 leading-none">Contrast</span>
+                                    <span class="w-20 text-right text-xs font-mono text-zinc-200 h-4 leading-none">{{ contText }}</span>
+                                </section>
+                                <ui-slider min="50" max="180" step="2" :value="contrast" @change="contrast = $event.value; updateGrade()" />
+                            </section>
+
+                            <section class="flex flex-col w-full gap-1">
+                                <section class="flex flex-row items-center justify-between w-full h-4">
+                                    <span class="flex-1 text-xs text-zinc-400 h-4 leading-none">Saturation</span>
+                                    <span class="w-20 text-right text-xs font-mono text-zinc-200 h-4 leading-none">{{ satText }}</span>
+                                </section>
+                                <ui-slider min="0" max="200" step="2" :value="saturation" @change="saturation = $event.value; updateGrade()" />
+                            </section>
+
+                            <ui-button size="sm" variant="outline" @press="resetGrade()">Reset to Native GPU</ui-button>
+                        </section>
+                    </section>
+
+                    <!-- Footer shortcuts -->
+                    <section class="flex flex-col w-full pt-2.5 border-t border-zinc-800 gap-1 shrink-0">
+                        <span class="text-[10px] font-mono text-zinc-500 h-3.5 leading-none">Space: Play · ←/→: ±5s · ,/.: Frame</span>
+                        <span class="text-[10px] font-mono text-zinc-500 h-3.5 leading-none">M: Mute · L: Loop · I: HUD · G: Panel · O: Open</span>
+                    </section>
+                </section>
+            </section>
+        </view>
+    </layout>
+</application>
