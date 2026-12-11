@@ -27,7 +27,7 @@
     elementAt(x, y)         the deepest element under a point of the window
 */
 (function() {
-    const VERSION = 20;
+    const VERSION = 21;
     if (globalThis.__nidiumAgent && globalThis.__nidiumAgent.version === VERSION) {
         return "already";
     }
@@ -118,8 +118,11 @@
         "paddingLeft", "paddingTop", "paddingRight", "paddingBottom", "flexDirection", "flexGrow", "flexShrink",
         "flexBasis", "flexWrap", "justifyContent", "alignItems", "alignSelf", "alignContent", "gap", "rowGap",
         "columnGap", "aspectRatio"];
-    const PAINT = ["backgroundColor", "color", "borderColor", "borderWidth", "borderRadius", "opacity", "fontSize",
-        "fontFamily", "fontWeight", "lineHeight", "textAlign", "shadowBlur", "shadowColor", "overflow", "cursor"];
+    const PAINT = ["backgroundColor", "color", "borderColor", "borderWidth", "borderRadius",
+        "borderTopLeftRadius", "borderTopRightRadius", "borderBottomRightRadius", "borderBottomLeftRadius",
+        "opacity", "fontSize", "fontFamily", "fontWeight", "lineHeight", "textAlign",
+        "boxShadow", "shadowBlur", "shadowColor", "shadowOffsetX", "shadowOffsetY",
+        "transform", "overflow", "cursor", "zIndex"];
 
     function plain(v) {
         if (v === undefined || v === null) return null;
@@ -174,8 +177,128 @@
         try {
             for (const k of Object.keys(el.attributes || {})) attrs[k] = plain(el.attributes[k]);
         } catch (e) {}
+        /* Classify classes into NSS rules vs Tailwind utilities */
+        const classes = [];
+        const nssMatched = {};
+        try {
+            const rawCls = (el.attributes && el.attributes.class) ? String(el.attributes.class).trim() : "";
+            const nss = root && typeof root.getNSS == "function" ? (root.getNSS() || {}) : {};
+            if (rawCls) {
+                for (const tok of rawCls.split(/\s+/)) {
+                    if (!tok) continue;
+                    const isNSS = Object.prototype.hasOwnProperty.call(nss, tok);
+                    classes.push({ name: tok, kind: isNSS ? "nss" : "tw" });
+                    if (isNSS && nss[tok]) {
+                        const clean = {};
+                        for (const rk of Object.keys(nss[tok])) clean[rk] = plain(nss[tok][rk]);
+                        nssMatched[tok] = clean;
+                    }
+                }
+            }
+        } catch (e) {}
+        let nativePaint = false;
+        try {
+            nativePaint = Elements && Elements.Element && el.paint === Elements.Element.prototype.paint;
+        } catch (e) {}
         return { id, tag: tagOf(el), text: textOf(el), x: d.x, y: d.y, w: d.w, h: d.h, left: d.left, top: d.top,
-                 style, paint, box, props, canvas, attrs };
+                 style, paint, box, props, canvas, attrs, classes, nssMatched, nativePaint };
+    }
+
+    function setClasses(id, classStr) {
+        const el = get(id);
+        if (!el) return false;
+        try {
+            const next = String(classStr || "").trim();
+            if (!el.attributes) el.attributes = {};
+            el.attributes.class = next;
+            if (typeof el.processClasses == "function") {
+                el.processClasses(next);
+            } else if (typeof el.applyTailwind == "function") {
+                el.applyTailwind(next);
+            }
+            el.requestPaint && el.requestPaint();
+            return true;
+        } catch (e) {
+            return String(e);
+        }
+    }
+
+    function tailwindStats() {
+        try {
+            if (root && typeof root.tailwindStats == "function") return root.tailwindStats();
+        } catch (e) {}
+        return null;
+    }
+
+    function nssSheet() {
+        try {
+            const nss = root && typeof root.getNSS == "function" ? root.getNSS() : null;
+            if (!nss) return {};
+            const outNss = {};
+            for (const sel of Object.keys(nss)) {
+                const def = nss[sel];
+                if (!def || typeof def != "object") continue;
+                outNss[sel] = {};
+                for (const k of Object.keys(def)) outNss[sel][k] = plain(def[k]);
+            }
+            return outNss;
+        } catch (e) {
+            return {};
+        }
+    }
+
+    function routerInfo() {
+        try {
+            const R = typeof require == "function" ? require("Router") : null;
+            const r = R && typeof R.useRouter == "function" ? R.useRouter() : null;
+            if (!r) return { active: false };
+            const cur = r.current && r.current.value ? r.current.value : null;
+            const routes = (r.routes || []).map((rt) => ({
+                path: rt.path || "", name: rt.name || "", title: rt.title || "",
+                component: typeof rt.component == "string" ? rt.component : (rt.component && rt.component.name) || ""
+            }));
+            const hist = Array.isArray(r.history && r.history.value ? r.history.value : r.history)
+                ? (r.history.value || r.history).map((h) => typeof h == "string" ? h : (h && (h.fullPath || h.path)) || String(h))
+                : [];
+            return {
+                active: true,
+                path: r.path ? r.path.value : (cur && cur.path) || "/",
+                fullPath: r.fullPath ? r.fullPath.value : (r.path ? r.path.value : "/"),
+                name: (cur && cur.name) || "",
+                params: (r.params && r.params.value) || (cur && cur.params) || {},
+                query: (r.query && r.query.value) || (cur && cur.query) || {},
+                meta: (cur && cur.meta) || {},
+                canGoBack: !!(r.canGoBack && r.canGoBack.value),
+                canGoForward: !!(r.canGoForward && r.canGoForward.value),
+                routes, history: hist.slice(-40)
+            };
+        } catch (e) {
+            return { active: false };
+        }
+    }
+
+    function routerNav(action, arg) {
+        try {
+            const R = require("Router");
+            const r = R && R.useRouter && R.useRouter();
+            if (!r) return false;
+            if (action == "push") r.push(String(arg || "/"));
+            else if (action == "back") r.back && r.back();
+            else if (action == "forward") r.forward && r.forward();
+            return true;
+        } catch (e) {
+            return String(e);
+        }
+    }
+
+    function perfSnapshot() {
+        const st = document.getFrameStats ? document.getFrameStats() : null;
+        return {
+            stats: st,
+            tailwind: tailwindStats(),
+            memory: memory(),
+            now: pnow()
+        };
     }
 
     function setStyle(id, name, value) {
@@ -1367,9 +1490,50 @@
     }
     function stores() {
         if (!Store) return { stores: [], history: [] };
-        return { stores: Object.entries(snapshot()).map(([id, state]) => ({ id, state })),
+        const list = [];
+        const snap = snapshot();
+        const allMap = typeof Store.all == "function" ? Store.all() : new Map();
+        for (const [id, state] of Object.entries(snap)) {
+            const inst = allMap && allMap.get ? allMap.get(id) : null;
+            const actions = [];
+            if (inst) {
+                for (const k of Object.keys(inst)) {
+                    if (k[0] !== "$" && typeof inst[k] == "function") actions.push(k);
+                }
+            }
+            list.push({ id, state, actions });
+        }
+        return { stores: list,
                  history: history.map((h) => ({ index: h.index, kind: h.kind, storeId: h.storeId, time: h.time,
                                                 name: h.name, changes: h.changes, summary: h.summary || "" })) };
+    }
+
+    function patchStore(storeId, key, rawValue) {
+        if (!Store || typeof Store.all != "function") return false;
+        const inst = Store.all().get(storeId);
+        if (!inst) return false;
+        let val = rawValue;
+        try { val = JSON.parse(rawValue); } catch (e) {}
+        try {
+            if (typeof inst.$patch == "function") {
+                const patch = {};
+                patch[key] = val;
+                inst.$patch(patch);
+            } else {
+                inst[key] = val;
+            }
+            return true;
+        } catch (e) {
+            return String(e);
+        }
+    }
+
+    function resetStore(storeId) {
+        if (!Store || typeof Store.all != "function") return false;
+        const inst = Store.all().get(storeId);
+        if (!inst || typeof inst.$reset != "function") return false;
+        inst.$reset();
+        return true;
     }
 
     /* Puts every store back in the state it had after the event |index| */
@@ -1411,8 +1575,8 @@
         }
     }
 
-    const api = { version: VERSION, setHeat, setPick, stateAt, memory, tree: () => { walkWrap(); return tree(root, 0); }, node, setStyle, setProp, highlight, hideHighlight, layers,
-                  evalRepl, expand, complete, drain, record, spans, sound, gpu, memstats, stores, restore, elementAt, dispose,
+    const api = { version: VERSION, setHeat, setPick, stateAt, memory, tree: () => { walkWrap(); return tree(root, 0); }, node, setStyle, setProp, setClasses, tailwindStats, nssSheet, routerInfo, routerNav, perfSnapshot, highlight, hideHighlight, layers,
+                  evalRepl, expand, complete, drain, record, spans, sound, gpu, memstats, stores, restore, patchStore, resetStore, elementAt, dispose,
                   info: () => ({ title: window.title || "", width: Math.round(dims(root).w), height: Math.round(dims(root).h),
                                  url: (window.location && window.location.href) || "", pid: (typeof process != "undefined" && process.pid) || 0 }) };
     /* The calls of the inspector : the result as JSON */
