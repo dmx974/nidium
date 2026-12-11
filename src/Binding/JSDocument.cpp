@@ -375,6 +375,32 @@ JSObject *JSDocument::JS_getFrameStats(JSContext *cx)
         return nullptr;
     }
 
+    /* Exact active render-loop breakdown of the last completed frame (excluding VSync sleep) */
+    const auto &records = nctx->getFrameRecords();
+    if (!records.empty()) {
+        const Context::FrameRecord &last = records.back();
+        double renderMs = static_cast<double>(last.steps[0]) + last.steps[1]
+                        + last.steps[2] + last.steps[3] + last.steps[4]
+                        + last.steps[5] + last.steps[6];
+        auto setNum = [&](const char *k, double v) -> bool {
+            JS::RootedValue val(cx, JS::NumberValue(v));
+            return JS_SetProperty(cx, stats, k, val);
+        };
+        if (!setNum("renderMs", renderMs)
+            || !setNum("jsMs", last.steps[0])
+            || !setNum("layoutMs", last.steps[1])
+            || !setNum("layerizeMs", last.steps[2])
+            || !setNum("compositionMs", last.steps[3])
+            || !setNum("drawMs", last.steps[4])
+            || !setNum("flushMs", last.steps[5])
+            || !setNum("eventsMs", last.steps[6])
+            || !setNum("gpuWaitMs", last.steps[7])
+            || !setNum("gcMs", last.gcMs)
+            || !setNum("composed", static_cast<double>(last.composed))) {
+            return nullptr;
+        }
+    }
+
     return stats;
 }
 

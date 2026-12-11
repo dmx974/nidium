@@ -167,7 +167,9 @@ function buildMarkdown(chromeData, nidiumData) {
     const cList = chromeData.results;
     const nList = nidiumData.results;
     const ratios = [];
+    const renderRatios = [];
     const workRatios = [];
+    const animRenderMs = [];
     let nidiumWins = 0;
     let chromeWins = 0;
     const byCat = new Map();
@@ -180,14 +182,22 @@ function buildMarkdown(chromeData, nidiumData) {
         const wRatio = c.workMs / Math.max(0.01, n.workMs);
         ratios.push(ratio);
         workRatios.push(wRatio);
+        const hasRender = typeof n.renderMs === "number" && n.renderMs > 0;
+        if (hasRender) {
+            renderRatios.push(c.ms / Math.max(0.01, n.renderMs));
+            if (c.unit !== "ms") animRenderMs.push(n.renderMs);
+        }
         if (ratio >= 1.0) nidiumWins++; else chromeWins++;
 
         if (!byCat.has(c.category)) byCat.set(c.category, []);
         byCat.get(c.category).push({ c, n, ratio, wRatio });
 
         const badge = ratio >= 1.0 ? `**${ratio.toFixed(2)}x**` : `${ratio.toFixed(2)}x`;
+        const renderCell = hasRender
+            ? `${n.renderMs.toFixed(2)} ms (${Math.round(1000 / n.renderMs)} FPS)`
+            : `—`;
         rows.push(
-            `| ${c.id} | ${c.category} | ${c.name} | ${c.ms.toFixed(2)} ms (${c.fps} FPS) | ${n.ms.toFixed(2)} ms (${n.fps} FPS) | ${c.workMs.toFixed(2)} ms | ${n.workMs.toFixed(2)} ms | ${badge} |`
+            `| ${c.id} | ${c.category} | ${c.name} | ${c.ms.toFixed(2)} ms (${c.fps} FPS) | ${n.ms.toFixed(2)} ms (${n.fps} FPS) | ${renderCell} | ${badge} |`
         );
     }
 
@@ -197,6 +207,10 @@ function buildMarkdown(chromeData, nidiumData) {
     const maxR = sortedRatios[sortedRatios.length - 1];
     const minR = sortedRatios[0];
     const gmWork = geoMean(workRatios);
+    const gmRender = renderRatios.length ? geoMean(renderRatios) : null;
+    const avgAnimRender = animRenderMs.length
+        ? animRenderMs.reduce((s, x) => s + x, 0) / animRenderMs.length
+        : null;
 
     const catRows = [];
     for (const [cat, items] of byCat.entries()) {
@@ -227,7 +241,13 @@ function buildMarkdown(chromeData, nidiumData) {
         `| Metric | Value |`,
         `|---|---|`,
         `| Tests won by Nidium (end-to-end frame ms) | **${nidiumWins} / 50** (Chrome: ${chromeWins} / 50) |`,
-        `| Geometric mean speedup (end-to-end frame ms) | **${gm.toFixed(2)}x** |`,
+        `| Geometric mean speedup (end-to-end frame ms, Nidium @ 165Hz VSync) | **${gm.toFixed(2)}x** |`,
+        ...(gmRender !== null ? [
+            `| Geometric mean speedup (active render loop, un-VSync'd) | **${gmRender.toFixed(2)}x** |`
+        ] : []),
+        ...(avgAnimRender !== null ? [
+            `| Nidium avg active render loop (animated tests, excluding VSync) | **${avgAnimRender.toFixed(2)} ms** (~${Math.round(1000 / avgAnimRender)} FPS potential) |`
+        ] : []),
         `| Median speedup (end-to-end frame ms) | **${med.toFixed(2)}x** |`,
         `| Peak speedup (single test) | **${maxR.toFixed(2)}x** (min: ${minR.toFixed(2)}x) |`,
         `| Geometric mean speedup (JS + Style + Layout work ms) | **${gmWork.toFixed(2)}x** |`,
@@ -240,8 +260,8 @@ function buildMarkdown(chromeData, nidiumData) {
         ``,
         `## Full 50-Test Results Table (5,000 Moving Elements)`,
         ``,
-        `| # | Category | Test (5,000 Elements) | Chrome Frame (FPS) | Nidium Frame (FPS) | Chrome CPU Work | Nidium CPU Work | Speedup |`,
-        `|---:|---|---|---:|---:|---:|---:|---:|`,
+        `| # | Category | Test (5,000 Elements) | Chrome Frame (no VSync) | Nidium Frame (165Hz VSync) | Nidium Render Loop (un-VSync'd) | Speedup (Frame) |`,
+        `|---:|---|---|---:|---:|---:|---:|`,
         ...rows,
         ``
     ].join("\n");

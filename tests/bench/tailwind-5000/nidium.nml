@@ -68,6 +68,10 @@
                 },
                 nextFrame() {
                     return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+                },
+                getLastRenderMs() {
+                    const st = document.getFrameStats ? document.getFrameStats() : null;
+                    return st && typeof st.renderMs === "number" ? st.renderMs : null;
                 }
             };
 

@@ -444,6 +444,26 @@ interface NidiumScreenData {
 interface NidiumFrameStats {
     frames: number;
     fps?: number;
+    drawn?: number;
+    partial?: number;
+    pixels?: number;
+    mismatches?: number;
+    surfaces?: number;
+    surfacesUsed?: number;
+    surfaceBytes?: number;
+    windowBytes?: number;
+    /** Active render-loop duration (ms) of the last completed frame, excluding VSync sleep */
+    renderMs?: number;
+    jsMs?: number;
+    layoutMs?: number;
+    layerizeMs?: number;
+    compositionMs?: number;
+    drawMs?: number;
+    flushMs?: number;
+    eventsMs?: number;
+    gpuWaitMs?: number;
+    gcMs?: number;
+    composed?: number;
     [key: string]: number | undefined;
 }
 

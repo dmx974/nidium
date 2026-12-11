@@ -105,11 +105,13 @@
             const workMs = performance.now() - t0;
             await adapter.nextFrame();
             const totalMs = performance.now() - t0;
+            const rms = typeof adapter.getLastRenderMs === "function" ? adapter.getLastRenderMs() : null;
             const entry = {
                 id, category, name,
                 unit: "ms",
                 ms: +totalMs.toFixed(2),
                 workMs: +workMs.toFixed(2),
+                renderMs: (typeof rms === "number" && rms > 0) ? +rms.toFixed(2) : null,
                 fps: +(1000 / Math.max(0.01, totalMs)).toFixed(1)
             };
             results.push(entry);
@@ -127,6 +129,7 @@
 
             const frameTimes = [];
             const workTimes = [];
+            const renderTimes = [];
             let prev = performance.now();
             for (let f = 2; f < frames + 2; f++) {
                 const w0 = performance.now();
@@ -136,17 +139,23 @@
                 const now = performance.now();
                 frameTimes.push(now - prev);
                 prev = now;
+                if (typeof adapter.getLastRenderMs === "function") {
+                    const rms = adapter.getLastRenderMs();
+                    if (typeof rms === "number" && rms > 0) renderTimes.push(rms);
+                }
             }
 
             const avgFrame = mean(frameTimes);
             const p95Frame = percentile(frameTimes, 95);
             const avgWork = mean(workTimes);
+            const avgRender = renderTimes.length ? mean(renderTimes) : null;
             const metricMs = reportP95 ? p95Frame : avgFrame;
             const entry = {
                 id, category, name,
                 unit: reportP95 ? "p95 ms" : "ms/f",
                 ms: +metricMs.toFixed(2),
                 workMs: +avgWork.toFixed(2),
+                renderMs: avgRender !== null ? +avgRender.toFixed(2) : null,
                 p95Ms: +p95Frame.toFixed(2),
                 fps: +(1000 / Math.max(0.01, metricMs)).toFixed(1)
             };
