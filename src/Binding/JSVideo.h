@@ -36,6 +36,8 @@ public:
 
     void releaseAudioNode();
     void setSize(int width, int height);
+    void getCanvasSize(float *width, float *height);
+    void updateRoot();
 
     /*
         The image of the last frame displayed, at the size of the video,
@@ -72,7 +74,7 @@ protected:
     NIDIUM_DECL_JSCALL(setSize);
 
     NIDIUM_DECL_JSCALL(open);
-    JSAV_PASSTHROUGH_CALL(JSAVSourceBase, play)
+    NIDIUM_DECL_JSCALL(play);
     JSAV_PASSTHROUGH_CALL(JSAVSourceBase, pause)
     JSAV_PASSTHROUGH_CALL(JSAVSourceBase, stop)
     NIDIUM_DECL_JSCALL(close);
@@ -86,6 +88,8 @@ protected:
     NIDIUM_DECL_JSGETTER(width);
     NIDIUM_DECL_JSGETTER(height);
     NIDIUM_DECL_JSGETTER(decoder);
+    NIDIUM_DECL_JSGETTER(shownFrames);
+    NIDIUM_DECL_JSGETTER(droppedFrames);
 
     AV::AVSource *getSource() override
     {
@@ -121,6 +125,8 @@ private:
     JS::Heap<JSObject *> m_CanvasObj;
     bool m_IsReleased = false;
     sk_sp<SkImage> m_FrameImage;
+    /* open() was called, neither "ready" nor "error" came yet */
+    bool m_Opening = false;
 };
 // }}}
 

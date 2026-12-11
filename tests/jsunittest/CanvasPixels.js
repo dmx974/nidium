@@ -2280,6 +2280,188 @@ Tests.registerAsync("Canvas with a lot of big paths", function(next) {
     }, 250);
 }, 4000);
 
+Tests.register("Canvas2D colors of CSS", function() {
+    var ctx = create(10, 10);
+    var color = function(text) {
+        ctx.clearRect(0, 0, 10, 10);
+        ctx.fillStyle = text;
+        ctx.fillRect(0, 0, 10, 10);
+        return pixel(ctx, 5, 5);
+    };
+
+    assertColor(color("#f00"), RED, "#rgb");
+    assertColor(color("#00ff00"), GREEN, "#rrggbb");
+    assertColor(color("#0000ffff"), BLUE, "#rrggbbaa");
+    assertColor(color("#ff000080"), [255, 0, 0, 128], "#rrggbbaa, translucent");
+    assertColor(color("#00f8"), [0, 0, 255, 136], "#rgba");
+    assertColor(color("rgb(255, 0, 0)"), RED, "rgb()");
+    assertColor(color("rgb(0 255 0)"), GREEN, "rgb() with spaces");
+    assertColor(color("rgb(0% 0% 100%)"), BLUE, "rgb() with percentages");
+    assertColor(color("rgba(0, 0, 255, 0.5)"), [0, 0, 255, 128], "rgba()");
+    assertColor(color("rgb(0 0 255 / 50%)"), [0, 0, 255, 128], "rgb() with an alpha in percents");
+    assertColor(color("hsl(0, 100%, 50%)"), RED, "hsl() with percentages");
+    assertColor(color("hsl(120, 100, 50)"), GREEN, "hsl() without");
+    assertColor(color("hsl(240deg 100% 50%)"), BLUE, "hsl() with spaces and a unit");
+    assertColor(color("hsla(-120, 100%, 50%, 0.5)"), [0, 0, 255, 128], "hsla(), negative hue");
+    assertColor(color("hsl(0, 0%, 100%)"), WHITE, "hsl() without saturation");
+    assertColor(color("blue"), BLUE, "a name");
+    assertColor(color("transparent"), TRANSPARENT, "transparent");
+    assertColor(color("rgb(1e2, 0, 0)"), [100, 0, 0, 255], "an exponent");
+});
+
+Tests.register("Canvas2D dashes and strokes with a transform", function() {
+    var ctx = create(60, 30);
+
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "red";
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(0, 5);
+    ctx.lineTo(40, 5);
+    ctx.stroke();
+    assertPixel(ctx, 2, 5, RED, "first dash");
+    assertPixel(ctx, 6, 5, TRANSPARENT, "first gap");
+    assertPixel(ctx, 10, 5, RED, "second dash");
+    Assert.equal(ctx.getLineDash().join(), "4,4");
+
+    // An odd list is repeated, an invalid one is ignored, and the state keeps them
+    ctx.save();
+    ctx.setLineDash([3]);
+    ctx.setLineDash([2, -1]);
+    ctx.lineDashOffset = 4;
+    Assert.equal(ctx.getLineDash().join(), "3,3");
+    Assert.equal(ctx.lineDashOffset, 4);
+    ctx.restore();
+    Assert.equal(ctx.getLineDash().join(), "4,4");
+    Assert.equal(ctx.lineDashOffset, 0);
+    ctx.setLineDash([]);
+    Assert.equal(ctx.getLineDash().length, 0);
+
+    // strokeRect() is dashed too
+    ctx.setLineDash([4, 4]);
+    ctx.strokeRect(0, 10, 40, 100);
+    assertPixel(ctx, 2, 10, RED, "dash of a rectangle");
+    assertPixel(ctx, 6, 10, TRANSPARENT, "gap of a rectangle");
+    ctx.setLineDash([]);
+
+    // The width of a stroke is the one of the transform it's drawn with
+    ctx.clearRect(0, 0, 60, 30);
+    ctx.save();
+    ctx.scale(2, 2);
+    ctx.beginPath();
+    ctx.moveTo(0, 8);
+    ctx.lineTo(30, 8);
+    ctx.stroke();
+    ctx.restore();
+    assertPixel(ctx, 20, 12, TRANSPARENT, "above a line scaled twice");
+    assertPixel(ctx, 20, 15, RED, "top of a line scaled twice");
+    assertPixel(ctx, 20, 17, RED, "bottom of a line scaled twice");
+    assertPixel(ctx, 20, 20, TRANSPARENT, "under a line scaled twice");
+
+    // The points keep the transform they were added with
+    ctx.clearRect(0, 0, 60, 30);
+    ctx.beginPath();
+    ctx.save();
+    ctx.translate(20, 0);
+    ctx.moveTo(0, 5);
+    ctx.lineTo(20, 5);
+    ctx.restore();
+    ctx.stroke();
+    assertPixel(ctx, 10, 5, TRANSPARENT, "before a translated line");
+    assertPixel(ctx, 30, 5, RED, "a translated line");
+
+    // What is read is what was set
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fontText = "bold 12px Menlo";
+    ctx.save();
+    ctx.textAlign = "right";
+    ctx.fontText = "";
+    ctx.restore();
+    Assert.equal(ctx.textAlign, "center");
+    Assert.equal(ctx.textBaseline, "middle");
+    Assert.equal(ctx.fontText, "bold 12px Menlo");
+});
+
+Tests.registerAsync("Canvas.setSurfaceSize", function(next) {
+    // 10x5 pixels stretched to 100x50 points
+    var canvas = new Canvas(100, 50);
+    canvas.position = "absolute";
+    canvas.left = 10;
+    canvas.top = 10;
+
+    Assert.equal(canvas.setSurfaceSize(10, 5), true, "Before its context");
+
+    var ctx = canvas.getContext("2d");
+    ctx.fillStyle = "red";
+    ctx.fillRect(0, 0, 5, 5);
+    ctx.fillStyle = "blue";
+    ctx.fillRect(5, 0, 5, 5);
+    document.canvas.add(canvas);
+
+    // Its units are its pixels, whatever the display is
+    assertColor(Array.from(ctx.getImageData(2, 2, 1, 1).data), RED, "left half of the surface");
+    assertColor(Array.from(ctx.getImageData(9, 4, 1, 1).data), BLUE, "last pixel of the surface");
+    Assert.equal(ctx.getImageData(0, 0, 100, 100).data.length > 0, true);
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = "#00ff00";
+    ctx.fillRect(0, 4, 1, 1);
+    assertColor(Array.from(ctx.getImageData(0, 4, 1, 1).data), GREEN, "after setTransform()");
+    assertColor(Array.from(ctx.getImageData(1, 4, 1, 1).data), RED, "one pixel only");
+
+    // A canvas that follows its layout can't change once it drew
+    var other = new Canvas(10, 10);
+    other.getContext("2d");
+    Assert.equal(other.setSurfaceSize(4, 4), false, "After its context");
+
+    // WebGL : 4x4 pixels in 60x60 points
+    var canvas3d = new Canvas(60, 60);
+    canvas3d.position = "absolute";
+    canvas3d.left = 130;
+    canvas3d.top = 10;
+    canvas3d.setSurfaceSize(4, 4);
+
+    var gl = canvas3d.getContext("webgl");
+    document.canvas.add(canvas3d);
+    Assert.equal(Array.from(gl.getParameter(gl.VIEWPORT)).join(), "0,0,4,4", "viewport of the surface");
+    gl.viewport(0, 0, 4, 4);
+    Assert.equal(Array.from(gl.getParameter(gl.VIEWPORT)).join(), "0,0,4,4", "viewport in pixels");
+    gl.clearColor(0, 1, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    // The window is read once frames were drawn
+    setTimeout(function() {
+        gl.clear(gl.COLOR_BUFFER_BIT);
+
+        readScreen(function(screen) {
+            assertColor(screen(10 + 20, 10 + 20), RED, "left half, on screen");
+            assertColor(screen(10 + 80, 10 + 20), BLUE, "right half, on screen");
+            assertColor(screen(10 + 97, 10 + 3), BLUE, "top right corner, on screen");
+            assertColor(screen(130 + 5, 10 + 5), GREEN, "WebGL, on screen");
+            assertColor(screen(130 + 55, 10 + 55), GREEN, "WebGL stretched, on screen");
+
+            // More pixels : the same place
+            Assert.equal(canvas.setSurfaceSize(20, 10), true, "Another size");
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.clearRect(0, 0, 20, 10);
+            ctx.fillStyle = "blue";
+            ctx.fillRect(0, 0, 20, 5);
+            ctx.fillStyle = "red";
+            ctx.fillRect(0, 5, 20, 5);
+            assertColor(Array.from(ctx.getImageData(19, 9, 1, 1).data), RED, "last pixel of the new surface");
+
+            readScreen(function(screen) {
+                assertColor(screen(10 + 90, 10 + 10), BLUE, "top half, on screen");
+                assertColor(screen(10 + 90, 10 + 40), RED, "bottom half, on screen");
+                canvas.removeFromParent();
+                canvas3d.removeFromParent();
+                next();
+            });
+        });
+    }, 250);
+}, 4000);
+
 Tests.registerAsync("document.toDataArray", function(next) {
     var data = document.toDataArray().data;
 

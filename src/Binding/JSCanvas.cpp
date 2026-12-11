@@ -20,6 +20,9 @@
 #include "Binding/JSCanvas2DContext.h"
 #include "Binding/JSParagraph.h"
 #include "Binding/JSWebGL.h"
+#ifdef NIDIUM_WEBGPU
+#include "Binding/JSWebGPUCanvas.h"
+#endif
 #include "Binding/JSEvents.h"
 #include "Binding/JSUtils.h"
 
@@ -241,6 +244,18 @@ void JSCanvas::JS_setLayoutPosition(double left, double top)
 {
     YGNodeStyleSetPosition(m_CanvasHandler->m_YogaRef, YGEdgeLeft, left);
     YGNodeStyleSetPosition(m_CanvasHandler->m_YogaRef, YGEdgeTop, top);
+}
+
+/*
+    setSurfaceSize(width, height) : the surface of the canvas has this many
+    pixels, whatever its layout is, and is stretched to the canvas when
+    it's displayed : the bitmap of a <canvas> of HTML. A unit of its
+    contexts is then a pixel of the surface, not a point of the display.
+    False (and nothing changes) for a canvas that got a context before.
+*/
+bool JSCanvas::JS_setSurfaceSize(int32_t width, int32_t height)
+{
+    return m_CanvasHandler->setSurfaceSize(width, height);
 }
 
 /*
@@ -937,6 +952,10 @@ bool JSCanvas::JS_getContext(JSContext *cx, JS::CallArgs &args)
                || strcmp(cmode.ptr(), "experimental-webgl") == 0) {
         ctxmode      = CanvasContext::CONTEXT_WEBGL;
         webglVersion = 1;
+#ifdef NIDIUM_WEBGPU
+    } else if (strcmp(cmode.ptr(), "webgpu") == 0) {
+        ctxmode = CanvasContext::CONTEXT_WEBGPU;
+#endif
     } else {
         args.rval().setNull();
         return true;
@@ -958,6 +977,13 @@ bool JSCanvas::JS_getContext(JSContext *cx, JS::CallArgs &args)
                         + (m_CanvasHandler->p_Coating * 2);
         int height = m_CanvasHandler->p_Height.getCachedValue()
                         + (m_CanvasHandler->p_Coating * 2);
+
+        if (m_CanvasHandler->hasSurfaceSize()) {
+            /* Its own size, in pixels : the contexts have a ratio of 1 */
+            width  = m_CanvasHandler->m_SurfaceWidth;
+            height = m_CanvasHandler->m_SurfaceHeight;
+        }
+
         switch (ctxmode) {
             case CanvasContext::CONTEXT_2D: {
                 Canvas2DContext *ctx2d = new Canvas2DContext(
@@ -996,6 +1022,16 @@ bool JSCanvas::JS_getContext(JSContext *cx, JS::CallArgs &args)
                     return false;
                 }
 
+                break;
+            }
+            case CanvasContext::CONTEXT_WEBGPU: {
+#ifdef NIDIUM_WEBGPU
+                JSGPUCanvasContext *ctxGPU = new JSGPUCanvasContext(m_CanvasHandler, width, height);
+
+                m_CanvasHandler->setContext(ctxGPU);
+
+                JSCanvasCtx = JSGPUCanvasContext::CreateObject(cx, ctxGPU);
+#endif
                 break;
             }
         }
@@ -2177,6 +2213,7 @@ JSFunctionSpec *JSCanvas::ListMethods()
         CLASSMAPPER_FN_TYPED(JSCanvas, setMeasure),
         CLASSMAPPER_FN_TYPED(JSCanvas, setLayoutPosition),
         CLASSMAPPER_FN_TYPED(JSCanvas, setLayoutLength),
+        CLASSMAPPER_FN_TYPED(JSCanvas, setSurfaceSize),
         JS_FS_END
     };
 

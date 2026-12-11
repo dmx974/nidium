@@ -1,0 +1,99 @@
+/*
+   Copyright 2016 Nidium Inc. All rights reserved.
+   Use of this source code is governed by a MIT license
+   that can be found in the LICENSE file.
+*/
+#ifndef av_audiooutput_h__
+#define av_audiooutput_h__
+
+#include <stdint.h>
+
+namespace Nidium {
+namespace AV {
+
+/*
+    Where the sound goes : the default output device of the system, through
+    the library nidium was built with (NIDIUM_AUDIO_BACKEND : cubeb or
+    PortAudio, one file each, AudioOutput*.cpp). It's the only code that
+    knows about it.
+
+    The device asks for its samples : once open() returned true the callback
+    is called by a thread of the system, which can't wait (no lock that
+    something slow holds, no allocation), until close() returns.
+*/
+class AudioOutput
+{
+public:
+    /* Writes |frames| frames at |out| : interleaved floats, between -1 and 1 */
+    typedef void (*Callback)(void *user, float *out, int frames);
+
+    /* Null when the system has nothing to play sound with */
+    static AudioOutput *Create();
+    /* The library behind : "cubeb", "portaudio" */
+    static const char *Backend();
+
+    /* The same, with what the library itself plays with : "cubeb/audiounit-rust" */
+    virtual const char *name()
+    {
+        return AudioOutput::Backend();
+    }
+
+    virtual ~AudioOutput()
+    {
+    }
+
+    /* The sample rate of the device : what costs it no conversion. 0 when it can't be told */
+    virtual int deviceSampleRate() = 0;
+
+    /*
+        Opens the device and starts it. |latencyFrames| is what is wished
+        between a sample given and a sample heard : the device does what
+        it can, latency() tells. Once per object.
+    */
+    virtual bool open(int channels,
+                      int sampleRate,
+                      int latencyFrames,
+                      Callback callback,
+                      void *user) = 0;
+
+    /* Stops : the callback isn't called anymore once it returned */
+    virtual void close() = 0;
+
+    /*
+        Seconds between the time a sample is given to the callback and the
+        time it's heard. Any thread but the one of the callback.
+    */
+    virtual double latency() = 0;
+
+    struct Info
+    {
+        const char *backend;
+        const char *mode;
+        int periodFrames;
+        int bufferFrames;
+        double streamLatency;
+        double measuredLatency;
+        uint32_t deviceGlitches;
+    };
+
+    virtual Info info()
+    {
+        return { this->name(), "shared", 0, 0, this->latency(), 0, 0 };
+    }
+
+    /*
+        Hardware clock of the output device (MIDIClock::Now() seconds).
+        False when the backend does not provide one or before its first period.
+    */
+    virtual bool playedFrames(int64_t *frames, double *time)
+    {
+        (void)frames;
+        (void)time;
+        return false;
+    }
+};
+
+} // namespace AV
+} // namespace Nidium
+
+#endif

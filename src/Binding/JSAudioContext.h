@@ -101,6 +101,7 @@ protected:
     NIDIUM_DECL_JSGETTER(cpuPeak);
     NIDIUM_DECL_JSGETTER(underruns);
     NIDIUM_DECL_JSGETTER(output);
+    NIDIUM_DECL_JSGETTER(backend);
 
 private:
     static JSAudioContext *m_Ctx;

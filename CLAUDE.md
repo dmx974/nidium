@@ -5,8 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 nidium is a C++ rendering engine/runtime for apps written in JavaScript, without a browser: SpiderMonkey 153 ESR (JS),
-Skia m159 (2D: on Metal on macOS, on OpenGL 3.2 core otherwise), ANGLE (WebGL: GLES on Metal on macOS, shader translation otherwise), Yoga 3 (layout), HarfBuzz 13 (text, through the paragraphs of Skia), SDL3 (window/input), FFmpeg 9 + PortAudio
-(audio/video) and libapenetwork (event loop, sockets, TLS with OpenSSL 4, DNS with c-ares).
+Skia m159 (2D: on Metal on macOS, on OpenGL 3.2 core otherwise), ANGLE (WebGL: GLES on Metal on macOS, shader translation otherwise), Yoga 3 (layout), HarfBuzz 13 (text, through the paragraphs of Skia), SDL3 (window/input), FFmpeg 9 (audio/video), cubeb (audio output; PortAudio is an option) and libapenetwork (event loop, sockets, TLS with OpenSSL 4, DNS with c-ares).
 
 Two products share the same core:
 
@@ -33,7 +32,7 @@ cmake --build --preset release    # -> bin/nidium.app and bin/nidium-server
 - Presets: `release` (RelWithDebInfo, `bin/`), `debug` (debug SpiderMonkey, `bin-debug/`), `server` (no frontend, so no
   graphical dependency), `sanitize` and `sanitize-frontend` (see Tests). The builds are independent, all can be built
   at any time.
-- Options: `NIDIUM_FRONTEND`, `NIDIUM_SERVER`, `NIDIUM_AUDIO`, `NIDIUM_WEBGL`, `NIDIUM_WEBGL_ANGLE`, `NIDIUM_METAL`, `NIDIUM_UI_CONSOLE`, `NIDIUM_EMBED`,
+- Options: `NIDIUM_FRONTEND`, `NIDIUM_SERVER`, `NIDIUM_AUDIO`, `NIDIUM_AUDIO_BACKEND` (`cubeb`, the default, or `portaudio`), `NIDIUM_CUBEB_RUST`, `NIDIUM_WEBGL`, `NIDIUM_WEBGL_ANGLE`, `NIDIUM_WEBGPU`, `NIDIUM_METAL`, `NIDIUM_UI_CONSOLE`, `NIDIUM_EMBED`,
   `NIDIUM_GL_DEBUG`, `NIDIUM_SERVER_NO_FORK`, `NIDIUM_SANITIZE`, `NIDIUM_UNIT_TESTS`, `NIDIUM_DEPS_DIR`, `NIDIUM_BIN_DIR`.
 - The targets are in `src/CMakeLists.txt` (and `src/libapenetwork/CMakeLists.txt`, which also builds alone with the
   libraries of the system). `libnidiumcore` is built once per product (`nidiumcore-server`, `nidiumcore-frontend`):
@@ -78,15 +77,17 @@ cd tests/jsunittest
 cd ../../bin && ./nidium.app/Contents/MacOS/nidium ../tests/jsunittest/unittests.nml --frontend
 ```
 
-Expected on macOS: the 133 server tests pass, and 268 of the 272 frontend ones, with Metal as with the two OpenGL builds (see `NIDIUM_METAL` in the Skia section). Known frontend failures:
+Expected on macOS: the 133 server tests pass, and 321 of the 323 frontend ones, with Metal as with the two OpenGL builds (see `NIDIUM_METAL` in the Skia section). Known frontend failures:
 
 - `Canvas.fillRect` and `Canvas.left` compare screenshots with `skdiff`, which isn't built (the references are also 1x
   screenshots). Add new graphical tests to `CanvasPixels.js`, which checks the color of some pixels, and layout tests to
   `Layout.js`, which checks the geometry computed by Yoga.
-- `SourceNode open in*` expect the error code 0 (`ERR_NONE`) but get 1 (`ERR_FAILED_OPEN`), like the `Video` tests do
 
 The tests of `JS/JS_modules.js` need the `/http/module-*.js` routes of the tests server: restart (or rebuild the Docker
 image of) one started before they were added.
+
+`NIDIUM_MUTE=1` makes the audio output silent (the graph runs as usual, the samples that go out are zeros): what runs
+tests or applications nobody listens to sets it, as `tests/dom/run.sh` does.
 
 C++ tests (gtest, `tests/gunittest` and `src/libapenetwork/tests`) are built by `-DNIDIUM_UNIT_TESTS=ON`:
 `libnidiumcore-unittests` (108 tests) and `network-unittests` (67 tests) in the directory of the executables, all pass.
@@ -152,7 +153,7 @@ Other tools:
   (as default export), then packages (`node_modules`, `package.json`). See `docs/en/guide/javascript/modules.md`.
   Only the main context has a loader: `import()` is rejected in a `Thread`.
 - `src/Graphics`: `CanvasHandler` is the node of the tree of elements (position, Yoga layout, events) and owns a
-  `CanvasContext`, either 2D (`SkiaContext`/`Canvas2DContext`) or WebGL (`Canvas3DContext`). `Frontend::Context` composes the
+  `CanvasContext`, either 2D (`SkiaContext`/`Canvas2DContext`), WebGL (`Canvas3DContext`) or WebGPU (`JSGPUCanvasContext`, see the WebGPU section). `Frontend::Context` composes the
   tree on screen (`Context::frame()`): Skia draws the 2D canvases in the framebuffer of the window, each run of them
   as one set of images (`CanvasContext::composeImage()` gives the texture of a canvas, not a copy; drawing them one
   by one is ten times slower, Skia tries to merge each draw with the previous ones). A canvas with its own OpenGL
@@ -176,6 +177,12 @@ Other tools:
   the SkCanvas state there. A function of `SkiaContext` that draws calls `willDraw()`.
   A canvas and its context are two JS objects: the context traces its canvas, and each one tells the other when
   it's destroyed (`CanvasHandler::detachContext()`), `CanvasContext::getHandler()` can be null.
+  The surface of a canvas has the size of its layout, in pixels of the display, unless it was given its own
+  (`canvas.setSurfaceSize()`, `CanvasHandler::hasSurfaceSize()`, before its context is made): the layout then
+  leaves it alone, the frame stretches it to the canvas (`Context::frame()`, and `getComposedSize()` for the ones
+  drawn with `preComposeOn()`), and a unit of its contexts is a pixel of it. Each context therefore has its
+  pixel ratio (`CanvasContext::getPixelRatio()`, `SkiaContext::m_Ratio`): what a context draws or measures never
+  asks the system for the one of the display.
   A canvas without context has no surface: it's laid out, gets the mouse events and the `paint` event, but isn't
   composed. The surfaces are kept by `SurfaceCache`: the one of a destroyed canvas is given to the next canvas of the
   same size, or released after 1 to 2s (`SurfaceCache::sweep()`). What a context does to the SkCanvas of its
@@ -238,19 +245,69 @@ Other tools:
   called by what gives it work (open, seek, play, a block read by the graph). The reads of FFmpeg block in
   `AVStreamReader::_read()` until the main thread has the data; `finish()` makes them fail at once, so always call
   it before joining a thread (the main thread would wait for a read that waits for it).
-  A video has its decode thread, which fills a buffer of 16 frames; the main thread draws them with timers
-  (`Video::display()`). It also decodes the audio of the video: what it shares with the main thread (the audio source,
-  the queue of audio packets) is used under `m_AudioLock`.
+  A video has its decode thread, which fills a buffer of 16 frames; the main thread displays them with a timer
+  (`Video::displayFrame()`): the next picture stays in the buffer until the clock of the video reaches its time
+  (`Video::clockNow()`), and the ones that are late are dropped only when a later one is due too. The clock is
+  what is heard of its sound (`AudioSource::getHeardClock()`) while some gets to the device, and the time that
+  passed otherwise (no sound, none at this place of the file, a sound that ends first). The first picture after
+  `play()` or a seek is displayed at once and starts the sound: the next ones wait until it's heard (0.2 s with
+  the speakers of a display). The sound of a video never keeps the graph waiting
+  (`VideoAudioSource::isReady()`), and the graph wakes the decode thread when it took a block (`wakeup()`). It also decodes the audio of the video: what it shares with the main thread (the audio source,
+  the queue of audio packets) is used under `m_AudioLock`. A round of this thread decodes one picture, then
+  the sound, and goes on without waiting while the buffer has room: pictures that take longer to decode than
+  they last never fill it, and the sound must not wait for that. It reads packets in advance, 64 of each stream
+  (`Video::PacketQueue`, which owns them), and no more once one stream has 512 or 64 MB wait: the other may
+  have none in this part of the file. The audio source of a video takes its packets from there
+  (`VideoAudioSource::buffer()`), in a packet of its own like any source.
   The graph is run by the queue thread (`Audio::processQueue()`), one block per round, and only when every source that
-  plays has a block (`isReady()`): a source that doesn't play gives silence. Each node is processed once per round, in
-  an order computed when the wires change (`Audio::buildOrder()`, a depth-first walk from the sources, rebuilt at the
-  next round after `graphChanged()`), so that a node comes after its inputs. A wire that closes a loop (to a node of
-  the walk not done yet) is a feedback: its reader gets the block its writer gave in the round before, from a copy
-  (`NodeIO::m_Delay`, filled by the writer after its `process()`), a delay of one block as in the Web Audio API, and
-  the reader mixes into a frame of its own (`ownFrame()`). `m_IsConnected` (a way to a source and a way to the target) is computed again for all
-  the nodes concerned each time a wire or a node is removed (`updateIsConnected()`), and a wire reads the current
-  frame of its node (`NodeIO::frame()`): don't keep a frame pointer, they change with the graph.
-  swresample converts the samples to what the graph uses (float, stereo, sample rate of the output)
+  plays has a block (`isReady()`): a source that doesn't play gives silence, and one that ends gives what it has
+  left, which is rarely a block. Each node owns one block per channel (`m_Frames`): a round goes through the nodes
+  in order (`Audio::m_Order`), each one gets the sum of what its inputs are wired to in its frames (`AudioNode::run()`)
+  and works there (`process()`). A wire is two entries, in the list of the output it comes from and in the one of
+  the input it goes to (`NodeLink::m_Wires`). Each time a wire or a node comes or goes, with the queue locked,
+  `Audio::updateGraph()` computes which nodes are processed (`m_IsConnected`: a way to a source and a way to a
+  target) and their order: a node after the ones it's fed by. In a loop one of them goes first and reads the block
+  the other made at the round before: a feedback is a block late.
+  swresample converts the samples to what the graph uses (float, the channels of the source node, sample rate of
+  the output). The clock of a source (`getClock()`) is what is heard of its file now: each block the graph takes
+  from a source is known in the file and in what the graph gave to the output (`m_AnchorPts`, `m_AnchorFrame`,
+  `Audio::m_FramesQueued`), and `Audio::getHeardFrame()` tells which of these frames is heard, from what the
+  callback of the device took, when, and the latency of the device. It moves with the time (counting what waits
+  in the buffers moved by steps of 10 ms). A source that doesn't play is where it will go on from.
+  The sound goes out through an `AudioOutput` (`AudioOutput.h`): the default device of the system, opened when the
+  `target` node is created, which asks for its samples in a callback of one of its threads. It's the only code
+  that knows the library behind, one file each (`AudioOutputWasapi.cpp` on Windows by default, `AudioOutputCubeb.cpp` on macOS/Linux by default, `AudioOutputPortAudio.cpp`, chosen by
+  `NIDIUM_AUDIO_BACKEND`); the rest of `src/AV` builds without external output headers (`RingBuffer.h` is nidium's). Between the
+  graph and the device, a ring buffer of interleaved samples: the queue thread writes a block while less than
+  what the device asks for at once plus one block waits there (`Audio::canWriteFrame()`), so a round that comes a
+  period late isn't a gap. A block is 1024 frames by default and the sample rate is the one of the device
+  (`Audio.getContext(bufferSize, channels, sampleRate)` chooses otherwise). `Audio::getLatency()` is what waits
+  there plus what the device says it takes (`AudioContext.latency`; 0.11 s with the speakers of a display, most of
+  it the device), and is what the clock of a source subtracts. `AudioContext.underruns` counts the times the
+  device got less than it asked for while a source played: tests can tell a gap without hearing it.
+  On macOS cubeb plays with its backend in Rust (`AudioContext.backend` is `"cubeb/audiounit-rust"`), the one
+  Firefox uses and the only one that is maintained: a repository of its own, fetched as a dependency, copied
+  in the sources of cubeb and built by cargo with the crates its `Cargo.lock` names (downloaded when cmake
+  configures; bindgen needs the libclang of Xcode), without the private APIs of CoreAudio. The older one in
+  C++ is in the library too, and is the only one with `-DNIDIUM_CUBEB_RUST=OFF` (`"cubeb/audiounit"`; cubeb
+  says it will remove it). The executable then has two Rust libraries, this one and the one of SpiderMonkey,
+  each with its copy of the standard library: the linker warns about two duplicate symbols
+  (`rust_eh_personality`, `EMPTY_PANIC`) and keeps one, which is fine as long as both are built by the same
+  rustc.
+  On Windows, native WASAPI (`WasapiOutput` + MMCSS Pro Audio) is the default (`AudioContext.backend` is `"wasapi"`), with `IAudioClient3` low-latency shared mode and optional exclusive mode (`NIDIUM_AUDIO_EXCLUSIVE=1`).
+  cubeb follows the default device when it changes (not tried), PortAudio doesn't. What the threads of `src/AV`
+  share without a lock is atomic (the flags of a source, its clock). The tests of what is played
+  (`tests/jsunittest/AV/Graph.js`) listen with a custom node, before a gain of 0: nothing is heard.
+  After changing `src/AV`, also run its suites with the other output: `cmake --preset release -B build/portaudio
+  -DNIDIUM_AUDIO_BACKEND=portaudio -DNIDIUM_SERVER=OFF -DNIDIUM_BIN_DIR=$PWD/bin-portaudio`.
+  A source (a `source` node, a `Video`) does one seek at a time, in its decode thread: `position` set meanwhile
+  is ignored, and its `seek` event tells when it's done (`SOURCE_EVENT_SEEK`). A `Video` then shows the picture
+  that is on screen at the time asked (`Video::seekInternal()`: the file is read from the keyframe before, and
+  the pictures before that one are decoded and left out; a time less than a second after what was decoded is
+  reached from there), the last one for a time after it. Its sound is paused from the time a seek is asked
+  until that picture is displayed: a source that plays and has no block keeps the whole graph waiting
+  (`isReady()`), and every other sound with it. A `Video` that plays or is being opened is a root (`JSVideo::updateRoot()`); otherwise it's collected
+  with its canvas when nothing refers to it. Durations are in seconds with their decimals (they were truncated)
 - `src/Embed`: JS part of the framework (elements, components, styles), starts with `preload.js`
   The DevTools debugger (`lib/RemoteDebug.js`, `--inspect[=port][,edge|nidium|noopen]`) pauses inside a hook of the
   Debugger API: `pauseLoop()` handles only the sockets of its server (`WebSocketServer.pump()`, `APE_loop_run_sockets()`)
@@ -353,10 +410,13 @@ as URL of a GitHub archive, only a commit.
 | SDL | 3.4.22 | |
 | FFmpeg | 9.1 | installed in `build/deps/ffmpeg/out`: its root has a `VERSION` file that `#include <version>` would pick |
 | ANGLE | chromium/8154 | the branch of Chrome 159, like Skia (both from their GitHub mirrors, pinned to a commit). The translator (ESSL and GLSL outputs), and on macOS `libangle_metal.a`: GLES on Metal, for WebGL |
+| Dawn | chromium/8154 | WebGPU (`NIDIUM_WEBGPU`), the branch of Chrome 159 too. No release, no archive, and no such branch on its GitHub mirror: `tools/dawn/fetch.sh` gets a commit from googlesource with git, and what its `DEPS` file names (abseil, the headers of SPIR-V and WebGPU, jinja2 for its generators, the IDL of the specification). Built by its own CMake files, Metal only, as one `libwebgpu_dawn.a` |
 | llhttp | v9.5.0 | replaces http-parser, compiled in libnidiumcore |
 | ada | 4.1.1 | the URL parser of the `URL` class (the two files of its release), compiled in libnidiumcore |
 | leveldb, jsoncpp, libzip | 1.23, 1.9.8, 1.12.1 | leveldb and libzip are built with cmake |
-| PortAudio | v19.7.0 | |
+| cubeb | a68c257 | the audio output of Firefox: no release, a commit of its master branch |
+| cubeb-coreaudio-rs | 840f69c | the macOS backend of cubeb, in Rust: the commit cubeb has as a submodule (`git ls-tree <commit> src/` in cubeb gives it), to update with it |
+| PortAudio | v19.7.0 | only with `-DNIDIUM_AUDIO_BACKEND=portaudio` (its last release, from 2021) |
 | googletest | 1.17.0 | only with `NIDIUM_UNIT_TESTS` |
 
 Not updated: rapidxml 1.13. libcoroutine, basekit and zita-resampler were removed with the coroutines of the audio
@@ -375,7 +435,7 @@ anymore (unused or dead recipes), libnotify is the one of the system (Linux).
   or `"absolute"` in nidium) without `left` (or `top`) starts at the edge of its parent, not after its padding, as
   with the Yoga of 2017 (the framework relies on it: the layer of a pressed button). Its size in percents is relative
   to the padding box of its parent, it was the content box with the old Yoga.
-- SDL3 doesn't enable text input by default: `UIInterface` calls `SDL_StartTextInput()`. Native handles come from the
+- SDL3 is built without its audio (`SDL_AUDIO=OFF`): window and events only. It doesn't enable text input by default: `UIInterface` calls `SDL_StartTextInput()`. Native handles come from the
   properties of the window (`SDL_PROP_WINDOW_COCOA_WINDOW_POINTER`...). The X11 part was ported but never compiled (no Linux build yet).
 - FFmpeg: `src/AV` uses `avcodec_send_packet()`/`avcodec_receive_frame()` and owns its `AVCodecContext`. At the end of a
   file the decoders are drained (`m_Draining`): any seek has to flush them before they accept packets again. A source
@@ -386,10 +446,21 @@ anymore (unused or dead recipes), libnotify is the one of the system (Linux).
 - Video frames aren't copied nor converted by the CPU: the frames of the pool (`Video::m_Frames`) refer to the buffers of
   the decoder, and `Graphics::VideoFrameImage()` makes a Skia YUV image of one (the GPU converts to RGB when it's
   drawn, with the matrix and the range of the frame: BT.601/709/2020, limited or full). On macOS, H.264/HEVC/VP9... are
-  decoded by VideoToolbox (`hw_device_ctx`) and the two planes of the IOSurface of a frame are bound as rectangle
-  textures (`CGLTexImageIOSurface2D`), so a frame never leaves the GPU. `NIDIUM_NO_HW_DECODING=1` decodes with the
-  CPU (several threads): its planes are uploaded as they are. Only what the GPU path doesn't draw (more than 8 bits,
-  alpha, 4:2:2 from the hardware...) is converted to RGBA by swscale.
+  decoded by VideoToolbox (`hw_device_ctx`) and the two planes of the IOSurface of a frame are textures of Metal
+  (`MetalContext::WrapIOSurface()`), or rectangle textures of OpenGL (`CGLTexImageIOSurface2D`), so a frame never
+  leaves the GPU. `NIDIUM_NO_HW_DECODING=1` decodes with the CPU (several threads): its planes are uploaded as
+  they are. A video of 10 bits is drawn the same way, with textures of 16 bits: the planes of VideoToolbox have
+  the 10 bits in the high ones, and the planes the decoders of the CPU give (the samples in the low bits) are
+  first made planes of 16 bits by swscale (`Video::convertFrame()`: a shift, 4K at 24 pictures per second was 6
+  when they were converted to RGBA). Only what is left (alpha, palettes, RGB, 4:2:2 from the hardware...) is
+  converted to RGBA by swscale. A frame given to swscale gets the transfer function and the primaries of its
+  source first: it would convert HDR its own way otherwise.
+- HDR (PQ: HDR10, and the base layer of Dolby Vision) is drawn for a display that isn't: the image of such a
+  frame is drawn with a color filter (`Graphics::VideoFrameColorFilter()`, a runtime effect of Skia, so on the
+  GPU) that brings what is brighter than the display back in its range with the curve of BT.2390 (white is
+  203 nits; the brightest of the file is what it says, `MaxCLL` or its mastering display, 1000 nits otherwise),
+  converts BT.2020 to BT.709 and encodes with a gamma of 2.4: what a video that isn't HDR has. Without it
+  the picture is gray and pale. `tests/jsunittest/AV/colors-pq.mp4` checks its numbers.
 - A frame of the pool is "used" (`m_FrameUsed`, under `m_FramesLock`) from the time the decode thread picks it until
   the main thread has drawn or dropped it. The buffer of frames is only read under this lock, a flush included.
   Each display timer gets its `TimerItem`: all are known until they fire, so none outlives the video.
@@ -488,6 +559,12 @@ headers from its root (`"include/core/SkCanvas.h"`).
   breaks, advances), the glyphs of a cluster belong to its first slot (`glyphStart`) and its advance is shared by
   the slots a caret stops at. Left to right only, no bidi; `NIDIUM_NO_TEXT_SHAPING=1` gives one glyph per code
   point, to compare.
+- A stroke (`stroke()`) is drawn with the transform of the time it's drawn, as in HTML: its width and its dashes
+  (`setLineDash()`, `lineDashOffset`: a path effect of the paint of the strokes, saved with the state) are scaled
+  by it, while the points keep the transform they were added with (`drawCurrentPath()` brings the path back to the
+  units of the context). Before December 2026 the width only had the ratio of the display.
+- `window.devicePixelRatio` is the ratio of the display (it was always 1): what a standard application sizes the
+  bitmap of a `<canvas>` with.
 
 OpenGL (compositor & WebGL):
 
@@ -502,6 +579,102 @@ OpenGL (compositor & WebGL):
 
 To update Skia: change the commit in `cmake/Dependencies.cmake`, fix the lists of `cmake/skia/CMakeLists.txt` if CMake complains, then
 compare the rendering of a few apps, not only the tests.
+
+## WebGPU (work in progress, December 2026)
+
+`NIDIUM_WEBGPU` (macOS only, on by default there) adds WebGPU, with Dawn on Metal: the API of the
+specification, canvases with a `webgpu` context, and three.js drawing with its WebGPU renderer (a test target).
+`ROADMAP.md` has what is left.
+
+- `__nidium__.gpu` is the `GPU` object (what `navigator.gpu` is on the web), and the classes and constants of
+  the specification are globals (`GPUDevice`, `GPUBufferUsage`, `GPUValidationError`...). Only in the main
+  context, not in the threads. The instance of Dawn is made the first time an adapter is asked.
+- **The bindings are generated** when nidium is built, by `tools/webgpu/generate.py`, into
+  `build/<preset>/src/gen/Binding/JSWebGPUGenerated.{h,cpp}`, from two files that come with Dawn:
+  `third_party/gpuweb/webgpu.idl` (the interface of the specification: what JS sees) and `src/dawn/dawn.json`
+  (the C API of Dawn, the file its own headers are generated from). `idl.py` parses the Web IDL the
+  specification uses, and stops on what it doesn't know. The two descriptions are paired by their names
+  without case, spaces nor dashes (`canon()`) and by their types.
+  - `tools/webgpu/rules.py` has everything that isn't deduced: what is written by hand (`CUSTOM`,
+    `CUSTOM_MEMBERS`, `HANDWRITTEN`), what is left out and why (`IGNORED*`, `UNSUPPORTED*`: these throw), the
+    names that differ (`MEMBER_PATHS`, `TYPES`). Something of the IDL without a pair and without a rule stops
+    the generation with its name, and so does a rule nothing used: after an update of Dawn, the build says what
+    changed. `NIDIUM_WEBGPU_NOTES=1` prints what was left out silently (limits Dawn doesn't have).
+  - What is generated: `ToEnum()`/`FromEnum()` for each enum (the spellings of the IDL, sorted), a
+    `From_<Dictionary>()` function per dictionary (it starts from the `_INIT` macro of Dawn, sets the defaults
+    of the IDL, throws a `TypeError` that names the member), and a class per interface
+    (`JSGPUBuffer : GPUObject<JSGPUBuffer, WGPUBuffer>`: the handle, the label, the natives).
+  - `JSWebGPURuntime.h` is what the generated code and the code written by hand share: the conversions of Web
+    IDL (`ToInt<T>()` with `[EnforceRange]` and `[Clamp]`, sequences from anything iterable, the dictionaries
+    that are also lists like `GPUExtent3D`), `Scratch` (the memory of what a call converts, freed when it
+    returns, and the roots of the objects it refers to), `GPUObject`.
+  - `JSWebGPU.cpp` has what is written by hand: a method listed in `CUSTOM` is declared by the generator and
+    implemented there (`JSGPUBuffer::JS_mapAsync()`). `JSWebGPUScript.h` is JS: the error classes and
+    `GPUUncapturedErrorEvent`, which are plain classes of the specification with nothing native.
+  - To add what the IDL has and the binding doesn't: remove its rule and see what the generator says; write it
+    by hand only if it can't be deduced.
+- Promises: a method that returns one gives Dawn a `Request` (the promise as a root) with a callback in
+  `AllowProcessEvents` mode: Dawn only calls it from `wgpuInstanceProcessEvents()`, which a timer of 1 ms runs
+  while a request waits (`Events`, under a `JSAutoEntry`: the reactions run when it returns), and never
+  otherwise: an application that awaits nothing has no timer. What Dawn has to tell without a request (a
+  device lost by `destroy()`, an error no scope caught) calls `Events::Kick()`.
+- A device of Dawn belongs to the thread of the loop (it's built without `ImplicitDeviceSynchronization`).
+  The finalizers of the classes run there. The only thing freed elsewhere is the ArrayBuffer of a mapped
+  range (`getMappedRange()`: external memory, the one of the buffer, with a reference of it): its reference
+  is given to the loop to release (`Buffer_ReleaseRange()`).
+- Errors: what the conversions refuse throws a `TypeError` at once; what Dawn refuses (validation) goes to
+  the error scopes, then to the `uncapturederror` event of the device, then to the console
+  (`WebGPU: ...`). The label of an object is in the messages: set them.
+- Canvases: `canvas.getContext("webgpu")` gives a `GPUCanvasContext` (`Binding/JSWebGPUCanvas.cpp`, written
+  by hand; a `CanvasContext` of mode `CONTEXT_WEBGPU`), for the canvases of nidium and the `<canvas>` of the
+  DOM, where `navigator.gpu` is the `GPU` object.
+  - What a configured canvas shows is a `Graphics::GPUSwapChain`: two IOSurfaces, each imported in Dawn as
+    shared texture memory (the device gets the `SharedTextureMemoryIOSurface` and `SharedFenceMTLSharedEvent`
+    features of Dawn when it's asked for, without listing them: they have no name in WebGPU).
+    `getCurrentTexture()` begins an access to the surface that isn't shown and gives its texture
+    (`acquire()`), the same one until the frame. The frame (`composeImage()`) ends the access
+    (`present()`), waits until Metal has scheduled its commands (`wgpuInstanceWaitAny()` on the fence, 500 ms
+    at most; the instance has `TimedWaitAny` for this), destroys the texture and gives the surface to Skia as
+    an image (`Graphics::IOSurfaceImage`, also what `ANGLEContext` shows its surface with): a texture of
+    Metal, or a rectangle texture of OpenGL. Nothing is copied, and a canvas nothing was drawn in is the
+    same image (`Composed::content`), so it costs no frame.
+  - Formats: `bgra8unorm` (the preferred one), `rgba8unorm`, `rgba16float`; anything else is a `TypeError`.
+    Alpha modes: `opaque` (the default: the alpha of the texture is read as one, with a view of Metal whose
+    alpha is swizzled, or a color type of Skia without alpha with OpenGL; `kOpaque_SkAlphaType` alone isn't
+    enough, Skia still blends) and `premultiplied`. `colorSpace` and `toneMapping` are kept and given back
+    by `getConfiguration()`, nothing more.
+  - With OpenGL, `CGLTexImageIOSurface2D()` refuses the surfaces whose bytes are RGBA, and Skia has no
+    opaque type for 16 bits floats: these two are read by the CPU and given to Skia as a picture
+    (`IOSurfaceImage::copy()`, once per image drawn). `bgra8unorm` is never copied.
+  - A texture nothing was drawn in is cleared (the surface is zeroed by the CPU). A canvas that is
+    configured and has no image yet tells the frame it has nothing to show (`Composed::empty`): it isn't
+    a canvas to draw directly (`preComposeOn()`).
+  - Size: the texture has the size of the bitmap of the canvas. A canvas of nidium gets its size from the
+    layout, during the frame and after the `requestAnimationFrame()` callbacks: what was drawn before is
+    presented and stays shown (`m_Previous`, stretched) until something is drawn at the new size. The
+    `<canvas>` of the DOM has the size its `width` and `height` say, at once.
+  - A device that is destroyed, a context that is configured again or dropped with a texture that waits:
+    all tested (`canvas of a device that is destroyed`, `canvases that are dropped`).
+- Pictures as textures: `queue.copyExternalImageToTexture()` (by hand in `JSWebGPU.cpp`) takes an `Image`,
+  a canvas with a 2D or a WebGL context, or pixels as an `ImageData` has them (`{ data, width, height }`).
+  The pixels are read by the CPU (`ReadExternalImage()`), written in a temporary texture, and copied by
+  `wgpuQueueCopyTextureForBrowser()`, the function of Dawn Chrome uses: it converts to the format of the
+  destination, flips (`flipY`) and premultiplies or not (`premultipliedAlpha`; an image and an `ImageData`
+  aren't premultiplied, canvases are). As in the specification the destination needs the `COPY_DST` and
+  `RENDER_ATTACHMENT` usages. In a standard application the source can be an `<img>`, a `<canvas>` or a
+  `<video>` (`html.js` wraps the method, as it does for `drawImage()`); one that has no picture yet is an
+  `InvalidStateError`. The `GPUQueue` object keeps its device for this (`QueueState`).
+- three.js: `tests/dom/apps/three-scene` (in `tests/dom/run.sh targets`) is `three/webgpu` from npm, as
+  published, in a `<canvas>`: 9 stages that read the window (planes, a lit sphere, a data texture, a
+  `CanvasTexture` and a `TextureLoader`, an animation loop, a resize). Its renderer falls back to WebGL 2
+  without saying so when something of WebGPU is missing: the `backend` stage checks which one it has.
+  What it needed that the tests of nidium hadn't found: `img.width` without attribute is the width of
+  the image.
+- Tests: `tests/jsunittest/WebGPU.js` (frontend suite; what is drawn in textures is read back, and the
+  canvases are read on the window). Its tests are async functions (`test()` there explains what the runner
+  needs for that). `tests/dom/run.sh display` has the `<canvas>` and the elements as pictures. After a
+  change, also run the suite with the two OpenGL builds (the IOSurface paths differ) and the debug engine
+  with `JS_GC_ZEAL`.
 
 ## Writing apps with the framework (`src/Embed`)
 
@@ -536,7 +709,10 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
 - Nidium fires a `change` event on an element when a layout property changes: don't use this name for your own events.
 - There is no hover event: `mousemove` on a parent gives the element under the mouse in `e.target`. Scroll events are named
   `scroll` and only sent to elements with `scrollableY`.
-- Colors: `hsl()` takes plain numbers, not percentages, and the parser doesn't read exponents (`1e-7`): use `toFixed()`.
+- Colors are the ones of CSS (`SkiaContext::ParseColor()`): `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` (the alpha is
+  last: 8 digits were read as `#aarrggbb` before December 2026), `rgb()` and `hsl()` with commas or spaces and an
+  alpha that is a number or a percentage, the names, `transparent`. Not `oklch()`, `color-mix()`... which only the
+  styles of the DOM read (`dom/cssvalues.js`).
 - Mouse clicks can't be simulated from outside (events posted to the process are ignored, the ones posted at the HID level
   only work when the window is frontmost and move the real cursor). From inside, `window.simulateMouse(type, x, y,
   button)` gives the application a mouse event as the system would (`"move"`, `"down"`, `"up"`, `"click"`,
@@ -620,8 +796,13 @@ Goal: run unmodified React 19 and Vue 3 (`react-dom`, the DOM runtime of Vue) on
 elements of the framework (where every node, text included, is a canvas). Plan: 1. tests and targets, 2. globals of
 the window, 3. nodes, 4. events, 5. `querySelector` and markup, 6. styles (stylesheets, cascade, on the
 flexbox of Yoga), 7. text and inline layout, 8. focus and text fields; then, not started and not to be started
-without asking: geometry and observers, the other form controls (`<select>`, validation, submission), migration of
-NML and the components. Steps 1 to 8 are done.
+without asking: geometry and observers, the other form controls (`<select>`, validation, submission). Steps 1 to
+8 are done.
+The framework of 2016 (the rest of `src/Embed`: elements that are canvases, NSS, components) is to be retired
+(decided in December 2026): nothing is added to it, nor kept compatible with it. Before it's removed the DOM gets
+what a nidium application needs (`<canvas>`, `<video>` and `<audio>`: done),
+it becomes what an NML file gets by default, and what still uses the old one is ported or dropped
+(`default.nml`, the frontend tests, `tests/bench`, the demos).
 The DOM and CSS are **what React and Vue need, not the ones of a browser**: simple and fast come first, nothing
 is added for compatibility with the pages of the web, and the web-platform-tests only catch regressions (their
 count isn't a goal). Ask before adding what no target application uses.
@@ -629,11 +810,12 @@ count isn't a goal). Ask before adding what no target application uses.
 - Standard applications to try by hand, both with the look of macOS (only CSS: `system-ui`, borders, shadows):
   `~/dev/nidium-demo/dom-showcase` (pages in a sidebar: text fields and a rich text editor, form controls, a
   long document that scrolls and is zoomed, elements animated at each frame, thousands of elements, what a
-  box paints; `app.js` has what the pages share, a slider, a switch and a segmented control made of elements)
+  box paints, `<canvas>` with a chart, bitmaps of several resolutions, WebGL and a shader, three.js on WebGPU (`three.js`: the package is in its `node_modules`, `npm install` there), a `<video>` with
+  controls made of elements, drawn by canvases, and an `<audio>`; `app.js` has what the pages share, a slider, a switch and a segmented control made of elements)
   and `~/dev/nidium-demo/dom-form` (one window: the rich text editor and a form).
 - `tests/dom` measures it (see its README): a subset of web-platform-tests with its own harness (`run.sh wpt`,
   compared to `wpt.expected`: a file that passes fewer tests fails the run, `--update` records progress), two todo
-  applications driven through 8 stages (`run.sh targets`), a benchmark with the numbers of Chrome (`run.sh bench`).
+  applications driven through 8 stages and a three.js scene drawn with WebGPU (`run.sh targets`), a benchmark with the numbers of Chrome (`run.sh bench`).
   `setup.sh` fetches the tests and the npm packages (not in the repository).
 - The new code is in `src/Embed/dom` (plain JS), next to the old framework, which keeps working until the
   migration. An application asks for it with `<application dom="standard">`: `preload.js` then loads neither the
@@ -796,8 +978,68 @@ count isn't a goal). Ask before adding what no target application uses.
     image, or the one its `width`/`height` attributes give (one of them alone, or one CSS size alone, keeps
     the proportions through `aspectRatio`), drawn where `object-fit` and `object-position` put it. It has
     `naturalWidth`, `naturalHeight`, `complete`, `currentSrc`, `decode()`, and fires `load` or `error`.
+    `width` and `height` are the attributes, and the size of the image without them (not the one of its box).
   - Not done: `conic-gradient()`, gradients that repeat (drawn once), `background-attachment`, `border-image`,
     `srcset`/`<picture>`, `loading="lazy"`, one radius per corner, `filter`, `mask`, `clip-path`.
+- `<canvas>` (`HTMLCanvasElement` in `dom/html.js`): `getContext("2d")`, `getContext("webgl")` and
+  `getContext("webgpu")` (see the WebGPU section) give the
+  contexts of nidium, of a canvas of nidium the element owns once one was asked (`s_Surface`): it's drawn
+  whether the element is displayed or not, and `fitSurface()` in `display.js` puts it in the canvas of the
+  box, inside its paddings and borders (the mouse there is on the element: `s_PartOf`, as for a bar).
+  - As in HTML, `width` and `height` are the pixels of its bitmap (`canvas.setSurfaceSize()`, see Graphics),
+    stretched to the box, whose size they are when CSS gives none (300 by 150 by default, the proportions are
+    kept when CSS gives one size). A unit of the context is a pixel of the bitmap: for a sharp one on a
+    display with a ratio of 2, the application makes it twice as big as its box and scales, as on the web.
+    Setting `width` or `height` gives another bitmap, empty (the state of the context is kept, but the
+    transform).
+  - `autosize` (attribute, `autoSize` property: of nidium, read when the first context is asked) is what the
+    canvases of the old framework did: the bitmap is the box, with the pixels of the display, a unit is a
+    point (also for `gl.viewport()`), and it follows the size of the box: the element then gets a `resize`
+    event, what was drawn has to be drawn again.
+  - `ctx.canvas` is the element, a WebGL context has `drawingBufferWidth`/`Height`, and `drawImage()`,
+    `createPattern()`, `texImage2D()` and `texSubImage2D()` take a `<canvas>` or an `<img>` (wrapped once on
+    the prototypes of nidium, `wrapSources()`).
+  - What the 2D context of nidium doesn't have of the one of HTML is added to its prototype
+    (`completeContext2D()`): `font` (a font of CSS: its size, its first family, bold and italic set
+    `fontSize`, `fontFamily` and `fontStyle`; the text is kept by nidium with the state, `fontText`),
+    `resetTransform()` and `ellipse()`. The properties of the native classes can't be redefined (they are
+    permanent): what the DOM changes has to have another name there. `setShader()` (`additions/Context.js`,
+    loaded for standard applications too) puts a fragment shader over what a 2D context drew.
+  - The surface is the only child of the canvas of the box, in its flow: out of the flow Yoga would place it
+    in the closest parent that is positioned, which isn't its box.
+  - Mouse events have `offsetX`/`offsetY` (from the inside of the borders of the target, `Display.fire()`).
+  - Not done: `toDataURL()`, `toBlob()`, a WebGL `<canvas>` as a source of `drawImage()`, the context
+    attributes, `object-fit`, and in the 2D context: `getTransform()`, `Path2D`, `isPointInStroke()`,
+    `createConicGradient()`, `filter`, the metrics of `measureText()` but `width`, a list of fonts (the first
+    family is the font).
+- `<video>` and `<audio>` (`dom/media.js`, the classes are made there for `html.js`): the media elements of HTML
+  over the player of nidium. A `<video>` has a `Video` of nidium that draws on a canvas the element owns, whose
+  bitmap has the size of the video (`setSurfaceSize()`); an `<audio>` has a `source` node of the audio graph. Their
+  sound goes to one `target` node through a `gain` node per element (`volume`, `muted`).
+  - What is there: `src`, `load()`, `play()` (a promise), `pause()`, `currentTime`, `duration`, `paused`, `ended`,
+    `seeking`, `readyState`, `networkState`, `error` (`MediaError`), `volume`, `muted`, `loop`, `autoplay`,
+    `buffered`/`seekable`/`played` (`TimeRanges`), `canPlayType()`, `videoWidth`/`videoHeight`, `poster`,
+    `getVideoPlaybackQuality()` (the pictures shown and dropped, `Video.shownFrames`/`droppedFrames` of nidium:
+    how tests tell that a video plays well), and the
+    events (`loadstart`, `durationchange`, `resize`, `loadedmetadata`, `loadeddata`, `canplay`, `canplaythrough`,
+    `play`, `playing`, `waiting`, `pause`, `timeupdate` every 250 ms, `seeking`, `seeked`, `ended`, `volumechange`,
+    `error`, `abort`, `emptied`), fired later in the order of HTML (`later()`: a microtask). `new Audio(url)` makes
+    an `<audio>` (`standard.js`; `Audio.getContext()` of nidium stays on it).
+  - The state of an element is one record (`s_Media`). The events of the player of nidium are only what moves it
+    (`ready`, `frame`, `seek`, `end`, `error`); the ones of the element come from what the element was asked. Seeks
+    are given to nidium one at a time (`seek()`, `sought()`): the last time asked replaces the ones that wait.
+    While it's paused `currentTime` is the time it was paused at or sent to, not the clock of nidium.
+  - `display.js` draws what `media.pictureOf()` gives, as an `<img>` (`paintImage()`: `object-fit`, `contain` by
+    default, `object-position`, round corners): the poster until it's played or sought, then the canvas of the
+    video, at each `frame` event (`observer.frame()`: a repaint, nothing else). Its size is the one of the video
+    (of its poster before, 300 by 150 without), as an `<img>` has the one of its image. `drawImage()`,
+    `createPattern()` and `texImage2D()` take a `<video>` (`media.sourceOf()`).
+  - An element that plays is kept (`active` in `media.js`) whether a script refers to it or not; one that is
+    removed from its document is paused; the others are collected with their player.
+  - Files are opened by their path, and only the ones under the directory of the application (`Core::Path`).
+  - Not done: `controls` (an `<audio>` is never displayed, a `<video>` has no bar), `playbackRate` (setting
+    another speed throws), `<source>` and `<track>`, `preload` (everything is opened at once), `progress` and
+    what tells about the network, and a `<video>` whose file has no video stream fails.
 - Focus (`dom/focus.js`): `focus()`, `blur()` and `document.activeElement`, the events (`blur`, `focusout`,
   `focus`, `focusin`), `:focus`, `:focus-within` and `:focus-visible` (after a key, and always for a text field).
   What can have it: form controls that aren't disabled, links with a `href`, anything with a `tabindex`. A press
@@ -931,37 +1173,17 @@ Already hit once, worth checking first when something behaves differently than o
 - `va_list` is a `char *`: never overload a variadic function with a `va_list` version (see `Context::vlogArgs`)
 - variadic arguments are always on the stack: calling a variadic function through a non variadic prototype breaks
 
-## Ideas for what's next
+## What's next
 
-- **Metal**: OpenGL is deprecated on macOS, so nidium draws with Metal there since December 2026 (`NIDIUM_METAL`, see
-  the Skia section): Skia (Ganesh) for the window, ANGLE for WebGL and the shaders of the 2D canvases, and the
-  video frames as textures of Metal. `cmake/angle` builds libANGLE with its Metal backend as a static library
-  (`ANGLE_METAL`), with only the `EGL_Xxx()`/`GL_Xxx()` entry points (a static `glClear()` would replace the one of
-  the system for the whole executable).
-  It's a choice made at build time: Linux stays a target, so the OpenGL path (Skia on OpenGL, WebGL on the OpenGL
-  of the system) must keep building and working (a Vulkan one could replace it there).
-  Not tested with Metal: a window resized or moved to another display by the user (only resized by the application),
-  HDR and wide color displays (the IOSurfaces have no color space, as the OpenGL framebuffer), a Mac with two GPUs.
-  Graphite could replace Ganesh once Linux has a Vulkan path.
-- IPv6: the DNS resolution only asks for IPv4 addresses.
-- Android: its sources were removed, and SpiderMonkey 153 has to be ported to it first.
-- Linux: build it once (Docker is enough for the server) and fix what the CMake files miss.
-- Native modules: `module_kreator.py` (NidiumTools) still generates gyp/konstructor files, there is no CMake way to
-  build a module yet.
-- The REPL uses `sem_init()`, not implemented by macOS: the prompt can be printed before the result.
-- `hsl()` colors don't support percentages.
-- The callbacks of `FinalizationRegistry` don't run, the hook isn't implemented. Threads can't import ES modules.
-- An application served over HTTP doesn't start: the framework fails to `require()` its embedded libraries
-  ("Failed to open module AnimationBlock", already so before December 2026). Its scripts and module scripts do run.
-- The body of an HTTP error (404...) is delivered by `HTTPStream` like any content (`getStatusCode()` tells): a
-  missing `<script src>` of an application served over HTTP is executed as a script.
-- Video: 10 bits frames are converted to RGBA by the CPU (they could be 16 bits textures), HDR isn't tone mapped, and
-  a seek in the last frame of a file reports "Failed to seek".
-- Audio graph: the output has no slack (one block), a late round is a gap. The delay of a feedback loop is one
-  block (512 frames on Windows), not one sample: a short delay inside a loop needs a custom node.
-- A `Video` is rooted for ever (`JSVideo::Constructor`): it's never collected, nor is its canvas.
-- `Json::Reader` (jsoncpp) is deprecated upstream, `Json::CharReaderBuilder` replaces it.
-- The custom title bar on macOS (`<titlebar>custom</titlebar>`: a full size content view, the traffic lights hidden or
-  moved), and on Linux. Windows: Mica on Windows 11 isn't tested (the machine has Windows 10).
-- Windows: WebGPU: Dawn, exposed to JS (`navigator.gpu`, a `"webgpu"` context) and later Skia Graphite on Dawn as the
-  renderer of the three systems (D3D12, Vulkan, Metal). See `obsidian/Nidium/Roadmap/MasterRoadmap.md` (index of the vault: `obsidian/Nidium/Home.md`).
+`ROADMAP.md` has what is planned, what waits for a decision and what was put aside, by area (audio and video, DOM,
+graphics, platforms, runtime). What is found and not done goes there, with its status, not here; what is done
+is removed from it and described in this file.
+
+Not there, because it describes what exists: Metal is the default on macOS since December 2026 (`NIDIUM_METAL`,
+see the Skia section): Skia (Ganesh) for the window, ANGLE for WebGL and the shaders of the 2D canvases, and the
+video frames as textures of Metal. `cmake/angle` builds libANGLE with its Metal backend as a static library
+(`ANGLE_METAL`), with only the `EGL_Xxx()`/`GL_Xxx()` entry points (a static `glClear()` would replace the one of
+the system for the whole executable). It's a choice made at build time: Linux stays a target, so the OpenGL path
+must keep building and working.
+
+Windows roadmap and Obsidian vault: `obsidian/Nidium/Roadmap/MasterRoadmap.md` (index: `obsidian/Nidium/Home.md`).

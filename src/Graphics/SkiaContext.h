@@ -95,6 +95,11 @@ struct _State
     uint8_t m_GlobalAlpha       = 255;
     /* See setSmooth() */
     int m_Smooth = 0;
+    /* The dashes of the strokes : lengths of dashes and gaps (none : a line), and where they start */
+    std::vector<SkScalar> m_LineDash;
+    SkScalar m_LineDashOffset = 0;
+    /* A text kept with the state, see Canvas2DContext::JSSetter_fontText() */
+    std::string m_FontText;
 
     /*
         What is needed to give the same state to another SkCanvas, see
@@ -125,7 +130,8 @@ public:
         A new texture is also created
     */
     static SkiaContext *CreateWithTextureBackend(Frontend::Context *fctx,
-                                                        int width, int height);
+                                                        int width, int height,
+                                                        float ratio = 0);
 
     /*
         Create a new SkiaContext backed by a Frame Buffer Object.
@@ -146,7 +152,16 @@ public:
         useSurface(). So does being drawn again and again without being
         cleared, the record would grow for ever.
     */
-    static SkiaContext *CreateRecording(int width, int height);
+    static SkiaContext *CreateRecording(int width, int height, float ratio = 0);
+
+    /*
+        The pixels of a unit : the ratio of the display, unless the canvas
+        has a surface with its own size (1, CanvasHandler::setSurfaceSize())
+    */
+    float getPixelRatio() const
+    {
+        return m_Ratio;
+    }
 
     bool isRecording() const
     {
@@ -406,6 +421,11 @@ public:
     void setStrokeColor(uint32_t color);
     void setLineWidth(double size);
     void setMiterLimit(double size);
+    /* The dashes of what is stroked from now on, as setLineDash() of HTML : lengths in units of the context */
+    void setLineDash(const std::vector<SkScalar> &dash);
+    const std::vector<SkScalar> &getLineDash() const;
+    void setLineDashOffset(double offset);
+    double getLineDashOffset() const;
     void setGlobalAlpha(double value);
     void setGlobalComposite(const char *str);
     void setLineCap(const char *capStyle);
@@ -491,6 +511,16 @@ public:
     /* "alphabetic", "top", "middle" or "bottom" : what textBaseline() kept of its mode */
     const char *getTextBaseline() const;
 
+    void setFontText(const char *text)
+    {
+        m_State->m_FontText = text;
+    }
+
+    const std::string &getFontText() const
+    {
+        return m_State->m_FontText;
+    }
+
     enum BindMode
     {
         BIND_NO,
@@ -511,9 +541,9 @@ public:
 
 
 private:
-    SkiaContext(std::shared_ptr<CanvasSurface> surface);
+    SkiaContext(std::shared_ptr<CanvasSurface> surface, float ratio);
     /* Recording, the size is in device pixels */
-    SkiaContext(SkISize size);
+    SkiaContext(SkISize size, float ratio);
 
     void init();
 
@@ -566,7 +596,7 @@ private:
     */
     template <typename F>
     void drawWithShadow(const SkPaint &paint, F draw);
-    void drawCurrentPath(const SkPaint &paint, bool shadow);
+    void drawCurrentPath(const SkPaint &paint, bool shadow, bool stroked = false);
     /* What drawing |path| with the current matrix costs, see willDraw() */
     void willDrawPath(const SkPath &path, const SkMatrix &matrix);
     /* The pixel (|x|, |y|) of the canvas in the coordinates of the application */
@@ -588,6 +618,7 @@ private:
     SkCanvas *m_RecordCanvas = nullptr;
     /* The size of the surface it would have */
     SkISize m_RecordSize = SkISize::MakeEmpty();
+    float m_Ratio        = 1;
     /* What was recorded when picture() was last called */
     sk_sp<SkPicture> m_Picture;
     /* Something was drawn since */

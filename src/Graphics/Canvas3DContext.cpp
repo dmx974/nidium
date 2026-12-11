@@ -78,7 +78,7 @@ Canvas3DContext::Canvas3DContext(CanvasHandler *handler,
     memset(&m_CachedPixels, 0, sizeof(m_CachedPixels));
     memset(&m_GLObjects, 0, sizeof(m_GLObjects));
 
-    float ratio = SystemInterface::GetInstance()->backingStorePixelRatio();
+    float ratio = this->getPixelRatio();
 
     m_Device.width  = width * ratio;
     m_Device.height = height * ratio;
@@ -100,7 +100,7 @@ void Canvas3DContext::translate(double x, double y)
 
 void Canvas3DContext::setSize(float width, float height, bool redraw)
 {
-    float ratio = SystemInterface::GetInstance()->backingStorePixelRatio();
+    float ratio      = this->getPixelRatio();
     int deviceWidth  = static_cast<int>(ceilf(width * ratio));
     int deviceHeight = static_cast<int>(ceilf(height * ratio));
 

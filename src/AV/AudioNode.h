@@ -42,46 +42,12 @@ enum ArgType
     DOUBLE
 };
 
-// {{{ NodeIO
-/*
-    One end of a wire : the node at the other end and its channel. The frame
-    of that channel is read from the node each time (frame()) : it changes
-    when the graph does.
-
-    A wire that closes a loop is a feedback (see Audio::buildOrder()) : its
-    reader runs before its writer, so it reads the block the writer gave at
-    the round before, kept in m_Delay (one block of delay, as the DelayNode
-    of the Web Audio API). The end of the reader owns the buffer, the end of
-    the writer reaches it through m_Peer.
-*/
-struct NodeIO
-{
-    AudioNode *m_Node;
-    bool m_Feedback;
-    int m_Channel;
-    float *m_Delay = nullptr;
-    NodeIO *m_Peer = nullptr;
-    NodeIO(AudioNode *node, int channel)
-        : m_Node(node), m_Feedback(false), m_Channel(channel){};
-    ~NodeIO()
-    {
-        free(m_Delay);
-    }
-
-    inline float *frame() const;
-};
-// }}}
-
-// {{{ Event
-struct NodeEvent
-{
-    float **data;
-    unsigned long size;
-    void *custom;
-};
-// }}}
-
 // {{{ NodeLink
+/*
+    An input or an output of a node : one channel, and the wires that end
+    there. A wire is in two lists : the one of the output it comes from and
+    the one of the input it goes to, each one naming the other end.
+*/
 class NodeLink
 {
 public:
@@ -91,20 +57,19 @@ public:
         kNodeLink_Output
     };
 
-    int m_Count;
+    /* The other end of a wire */
+    struct Wire
+    {
+        AudioNode *m_Node;
+        int m_Channel;
+    };
+
     int m_Channel;
-    bool m_HaveFeedback;
     AudioNode *m_Node;
-    NodeIO *wire[NIDIUM_AUDIO_NODE_WIRE_SIZE];
+    std::vector<Wire> m_Wires;
 
     NodeLink(Type type, int channel, AudioNode *node)
-        : m_Count(0), m_Channel(channel), m_HaveFeedback(false), m_Node(node),
-          m_Type(type)
-    {
-        for (int i = 0; i < NIDIUM_AUDIO_NODE_WIRE_SIZE; i++) {
-            wire[i] = NULL;
-        }
-    };
+        : m_Channel(channel), m_Node(node), m_Type(type){};
 
     bool isInput()
     {
@@ -116,8 +81,29 @@ public:
         return m_Type == kNodeLink_Output;
     }
 
+    /* The place of the wire to this channel of this node, -1 without */
+    int find(AudioNode *node, int channel) const
+    {
+        for (size_t i = 0; i < m_Wires.size(); i++) {
+            if (m_Wires[i].m_Node == node && m_Wires[i].m_Channel == channel) {
+                return static_cast<int>(i);
+            }
+        }
+
+        return -1;
+    }
+
 private:
     Type m_Type;
+};
+// }}}
+
+// {{{ Event
+struct NodeEvent
+{
+    float **data;
+    unsigned long size;
+    void *custom;
 };
 // }}}
 
@@ -176,14 +162,21 @@ public:
         {
         }
     };
+    /*
+        One block per channel, as many as the node has inputs or outputs,
+        whichever is more : they belong to the node. A round puts what
+        comes to input i in m_Frames[i], process() works there, and what
+        output i gives is read from m_Frames[i].
+    */
     float **m_Frames;
     // true if all the m_Frames are zeroed
     bool m_NullFrames;
+    /* Went through the last round */
     bool m_Processed;
-    // true if the node is connected to a source and a target
-    bool m_IsConnected;
-    NodeLink *m_Input[32];
-    NodeLink *m_Output[32];
+    // true if the node is connected to a source and a target (also read by the thread of a video)
+    std::atomic<bool> m_IsConnected;
+    NodeLink *m_Input[NIDIUM_AUDIO_NODE_CHANNEL_SIZE];
+    NodeLink *m_Output[NIDIUM_AUDIO_NODE_CHANNEL_SIZE];
     int m_InCount;
     int m_OutCount;
     // XXX : Should be private
@@ -196,30 +189,19 @@ public:
     void callback(NodeMessageCallback cbk, void *custom);
     void callback(NodeMessageCallback cbk, void *custom, bool block);
     bool set(const char *name, ArgType type, void *value, unsigned long size);
-    void get(const char *name);
-    void updateWiresFrame(int channel, float *frame);
-    void updateWiresFrame(int channel, float *frame, float *discardFrame);
-    void updateWiresFrame(int channel,
-                          float *frame,
-                          float *discardFrame,
-                          std::vector<AudioNode *> &seen);
-    bool queue(NodeLink *in, NodeLink *out);
-    bool unqueue(NodeLink *in, NodeLink *out);
-    bool recurseGetData(int *sourceFailed);
     /*
-        Process one block : mix the inputs, process(), give the result to the
-        outputs. The nodes before this one were processed already, see
-        Audio::buildOrder().
+        Add or remove the wire from the output |out| of a node to |in|, an
+        input of this one. False when the input or the output has all the
+        wires it can (NIDIUM_AUDIO_NODE_WIRE_SIZE).
     */
-    void processBlock();
-    /* The frame of |channel| is the node's own (not the one of the node before) */
-    void ownFrame(int channel);
+    bool queue(NodeLink *out, NodeLink *in);
+    bool unqueue(NodeLink *out, NodeLink *in);
     /*
-        Compute m_IsConnected again for this node and every node wired to
-        it, directly or not. Call it, with the queue locked, each time a
-        wire is added or removed.
+        Its turn in a round (Audio::processQueue()) : what its inputs are
+        wired to goes in its frames, then it works on them. False stops
+        the round.
     */
-    bool updateIsConnected();
+    bool run(float *scratch);
     virtual bool process() = 0;
     virtual bool isActive()
     {
@@ -239,45 +221,21 @@ public:
         return true;
     }
 
+    /* Is there a way from this node up to a source, or down to a target ? */
+    bool reaches(bool source, std::vector<AudioNode *> &seen);
+    /* Adds the nodes this one needs before its turn, then itself : once each */
+    void order(std::vector<AudioNode *> &nodes, std::vector<AudioNode *> &seen);
+
     virtual ~AudioNode() = 0;
 
 protected:
-    bool m_DoNotProcess;
-    float *newFrame();
+    std::atomic<bool> m_DoNotProcess;
     void silence();
 
 private:
     void post(int msg, ExportsArgs *arg, void *val, unsigned long size);
-    bool isFrameOwner(float *frame)
-    {
-        /* Stored after the samples by newFrame() */
-        void *owner;
-        memcpy(&owner, &frame[m_Audio->m_OutputParameters->m_FramesPerBuffer],
-               sizeof(void *));
-        return owner == static_cast<void *>(this);
-    }
-    /* Audio::buildOrder() : last search that reached it, and on its stack */
-    friend class Audio;
-    uint64_t m_Visit = 0;
-    bool m_OnStack   = false;
-    void collectWired(std::vector<AudioNode *> &nodes);
-    bool reaches(bool source, std::vector<AudioNode *> &seen);
-    NodeIO **getWire(NodeLink *link)
-    {
-        for (int i = 0; i < NIDIUM_AUDIO_NODE_WIRE_SIZE; i++) {
-            if (link->wire[i] == NULL) {
-                return &link->wire[i];
-            }
-        }
-        return NULL;
-    }
 };
 // }}}
-
-inline float *NodeIO::frame() const
-{
-    return m_Node->m_Frames[m_Channel];
-}
 
 // {{{ AudioNodeTarget
 class AudioNodeTarget : public AudioNode
@@ -339,15 +297,14 @@ public:
     friend class Video;
     friend class VideoAudioSource;
 
-    AudioParameters *m_OutputParameters;
-    pthread_cond_t *m_BufferNotEmpty;
-    PaUtilRingBuffer *m_rBufferOut;
+    RingBuffer *m_rBufferOut;
     AVReader *m_Reader;
     bool m_ExternallyManaged;
-    bool m_Playing;
-    bool m_PlayWhenReady;
-    bool m_Stopped;
-    bool m_Loop;
+    /* Set by the main thread or the queue thread, read by the others */
+    std::atomic<bool> m_Playing;
+    std::atomic<bool> m_PlayWhenReady;
+    std::atomic<bool> m_Stopped;
+    std::atomic<bool> m_Loop;
     int m_NbChannel;
 
     void play() override;
@@ -363,7 +320,6 @@ public:
 
     int avail();
     virtual bool buffer();
-    void buffer(AVPacket *pkt);
     bool bufferInternal();
 
     virtual bool process() override;
@@ -377,7 +333,14 @@ public:
     void flushRing();
     int resample(int destSamples);
     double getClock() override;
-    double drop(double ms);
+    /*
+        The same, only when it's known from what the device plays : false
+        for a source that doesn't play, has reached the end of its file, or
+        whose sound didn't get to the graph yet (it has none at this place
+        of the file). Who follows the clock of a source then has to go on
+        without it.
+    */
+    bool getHeardClock(double *clock);
     void closeInternal(bool reset);
 
     virtual ~AudioSource();
@@ -407,7 +370,8 @@ private:
     static void *decodeThread(void *arg);
     void startThread();
     void stopThread();
-    void wakeup();
+    /* There is room for what is decoded next (a source fed by something else tells it) */
+    virtual void wakeup();
 
     pthread_t m_DecodeThread;
     bool m_ThreadCreated = false;
@@ -418,7 +382,25 @@ private:
     std::condition_variable m_WorkCond;
     bool m_WorkRequested = false;
 
-    double m_Clock;
+    /* One block read from the ring buffer : interleaved */
+    float *m_Interleaved = nullptr;
+
+    /*
+        The time, in the file, of the end of what was decoded in the ring
+        buffer. Written by the thread that decodes, with m_RingMutex when
+        the buffer changes with it.
+    */
+    std::atomic<double> m_Clock;
+    /*
+        With m_RingMutex : the last block the graph read from the ring
+        buffer starts at m_AnchorPts in the file, and is the frame
+        m_AnchorFrame of what the graph gave to the output
+        (Audio::m_FramesQueued). What is heard now is found from there, see
+        getClock(). Not valid until a block is read after play() or a seek.
+    */
+    double m_AnchorPts     = 0;
+    uint64_t m_AnchorFrame = 0;
+    bool m_AnchorValid     = false;
     bool m_FrameConsumed;
     bool m_PacketConsumed;
     int m_SamplesConsumed;
@@ -428,7 +410,6 @@ private:
     SwrContext *m_SwrCtx;
 
     unsigned char *m_AvioBuffer;
-    void *m_rBufferOutData;
 };
 // }}}
 
@@ -447,10 +428,10 @@ public:
                                  double ms,
                                  void *m_Custom);
 
-    bool m_Playing;
+    std::atomic<bool> m_Playing;
     SeekCallback m_SeekCallback;
     void *m_Custom;
-    double m_SeekTime;
+    std::atomic<double> m_SeekTime;
 
     void setSeek(SeekCallback cbk, void *custom);
 

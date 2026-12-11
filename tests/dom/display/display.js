@@ -597,6 +597,586 @@ window.addEventListener("load", async () => {
 
         check("and without them", `${area.textFormats.length} ${green}`, "0 false");
 
+        /* {{{ <canvas> */
+        const make = (attributes, style) => {
+            const element = document.createElement("canvas");
+
+            for (const name in attributes) {
+                element.setAttribute(name, attributes[name]);
+            }
+
+            element.style.cssText = `position: absolute; left: 300px; ${style}`;
+            document.body.appendChild(element);
+
+            return element;
+        };
+        const alpha = (ctx, x, y) => Array.from(ctx.getImageData(x, y, 1, 1).data).join(",");
+
+        /* A bitmap of 20 by 10 pixels in a box of 100 by 50 */
+        const bitmap = make({ width: 20, height: 10 }, "top: 300px; width: 100px; height: 50px; border: 2px solid rgb(0, 0, 0); "
+                                                      + "padding: 3px; background: rgb(255, 255, 255)");
+        const natural = make({ width: 40, height: 30 }, "top: 0");
+        const unsized = make({}, "top: 0");
+        const ratio = make({ width: 40, height: 30 }, "top: 0; width: 80px");
+
+        await draw();
+        check("a <canvas> has the size of its bitmap", `${rect(natural)} | ${rect(unsized)} | ${rect(ratio)}`,
+              "300,0 40x30 | 300,0 300x150 | 300,0 80x60");
+        natural.remove();
+        unsized.remove();
+        ratio.remove();
+
+        /* In the flow, in a box that isn't positioned : its bitmap is in it all the same */
+        const flowed = document.createElement("canvas");
+
+        flowed.width = 30;
+        flowed.height = 20;
+        flowed.style.cssText = "display: block; margin-left: 40px; width: 60px; border: 2px solid rgb(0, 0, 0); padding: 1px 3px";
+        flowed.getContext("2d");
+        card.appendChild(flowed);
+        await draw();
+        where = boxOf(flowed).canvas.getDimensions();
+
+        const inside = boxOf(flowed).surface.getDimensions();
+
+        check("the bitmap of a <canvas> in the flow", `${where.width}x${where.height} ${inside.aleft - where.aleft},${inside.atop - where.atop} `
+                                                     + `${inside.width}x${inside.height}`, "70x46 5,3 60x40");
+        flowed.remove();
+        await draw();
+
+        const ctx = bitmap.getContext("2d");
+
+        check("its context", `${ctx.canvas === bitmap} ${bitmap.getContext("2d") === ctx} ${bitmap.getContext("webgl")} `
+                             + `${bitmap.getContext("bitmaprenderer")}`, "true true null null");
+        ctx.fillStyle = "rgb(255, 0, 0)";
+        ctx.fillRect(0, 0, 10, 10);
+        ctx.fillStyle = "rgb(0, 0, 255)";
+        ctx.fillRect(10, 0, 10, 10);
+        await draw();
+        check("the box of a <canvas>", rect(bitmap), "300,300 110x60");
+        check("its bitmap is stretched to what is inside its box",
+              `${pixel(330, 330)} | ${pixel(380, 330)} | ${pixel(403, 353)} | ${pixel(303, 330)} | ${pixel(301, 330)}`,
+              "255,0,0 | 0,0,255 | 0,0,255 | 255,255,255 | 0,0,0");
+        check("a unit is a pixel of the bitmap", `${alpha(ctx, 9, 9)} | ${alpha(ctx, 19, 9)}`, "255,0,0,255 | 0,0,255,255");
+
+        /* The mouse on it is on the element */
+        let got = null;
+
+        bitmap.addEventListener("mousedown", (ev) => {
+            got = `${ev.target === bitmap} ${ev.offsetX},${ev.offsetY}`;
+        });
+        viewport.fireEvent("mousedown", { x: 352, y: 322, target: boxOf(bitmap).surface, which: 1 });
+        viewport.fireEvent("mouseup", { x: 352, y: 322, target: boxOf(bitmap).surface, which: 1 });
+        check("the mouse on its bitmap", got, "true 50,20");
+
+        /* Another size : another bitmap, in the same box */
+        bitmap.width = 40;
+        check("a new bitmap is empty", `${bitmap.width} ${alpha(ctx, 5, 5)}`, "40 0,0,0,0");
+        ctx.fillStyle = "rgb(0, 255, 0)";
+        ctx.fillRect(20, 0, 20, 10);
+        await draw();
+        check("and has its own pixels", `${rect(bitmap)} ${pixel(330, 330)} | ${pixel(380, 330)}`,
+              "300,300 110x60 255,255,255 | 0,255,0");
+
+        /* What isn't displayed is drawn all the same, and is a source for the others */
+        const hidden = document.createElement("canvas");
+
+        hidden.width = 4;
+        hidden.height = 4;
+
+        const hiddenCtx = hidden.getContext("2d");
+
+        hiddenCtx.fillStyle = "rgb(255, 0, 255)";
+        hiddenCtx.fillRect(0, 0, 4, 4);
+        ctx.drawImage(hidden, 0, 0);
+        ctx.drawImage(document.createElement("canvas"), 8, 0);
+        ctx.drawImage(img, 0, 6, 4, 4);
+        check("a <canvas> and an <img> drawn on a <canvas>",
+              `${alpha(hiddenCtx, 3, 3)} | ${alpha(ctx, 3, 3)} | ${alpha(ctx, 9, 1)} | ${alpha(ctx, 2, 8).endsWith(",255")}`,
+              "255,0,255,255 | 255,0,255,255 | 0,0,0,0 | true");
+
+        /* What the context of HTML has */
+        const pad = document.createElement("canvas");
+
+        pad.width = 40;
+        pad.height = 20;
+
+        const padCtx = pad.getContext("2d");
+        const ink = (x, y) => padCtx.getImageData(x, y, 1, 1).data[3] > 128;
+        const wipe = () => {
+            padCtx.resetTransform();
+            padCtx.clearRect(0, 0, 40, 20);
+            padCtx.beginPath();
+        };
+
+        got = [padCtx.font];
+        padCtx.font = "bold 20px Menlo";
+        got.push(padCtx.font, Math.round(padCtx.measureText("mmmm").width));
+        padCtx.font = "not a font";
+        padCtx.save();
+        padCtx.font = "italic 10px 'Helvetica Neue', sans-serif";
+        got.push(padCtx.font, padCtx.measureText("mmmm").width < 40);
+        padCtx.restore();
+        got.push(padCtx.font);
+        padCtx.textAlign = "center";
+        padCtx.textBaseline = "middle";
+        got.push(padCtx.textAlign, padCtx.textBaseline);
+        check("the font of a context", got.join(" | "),
+              "10px sans-serif | bold 20px Menlo | 48 | italic 10px 'Helvetica Neue', sans-serif | true | bold 20px Menlo | center | middle");
+
+        padCtx.lineWidth = 2;
+        padCtx.setLineDash([4, 4]);
+        padCtx.moveTo(0, 5);
+        padCtx.lineTo(40, 5);
+        padCtx.stroke();
+        got = [padCtx.getLineDash().join(","), ink(1, 5), ink(5, 5), ink(9, 5), ink(13, 5)];
+        padCtx.save();
+        padCtx.setLineDash([3]);
+        padCtx.setLineDash([2, -1]);
+        padCtx.lineDashOffset = 4;
+        got.push(padCtx.getLineDash().join(","), padCtx.lineDashOffset);
+        wipe();
+        padCtx.moveTo(0, 5);
+        padCtx.lineTo(40, 5);
+        padCtx.stroke();
+        got.push(ink(1, 5), ink(4, 5));
+        padCtx.restore();
+        padCtx.setLineDash([]);
+        got.push(padCtx.getLineDash().length, padCtx.lineDashOffset);
+        check("dashes", got.join(" "), "4,4 true false true false 3,3 4 false true 0 0");
+
+        /* The width of a stroke is the one of the time it's drawn */
+        wipe();
+        padCtx.scale(2, 2);
+        padCtx.moveTo(0, 5);
+        padCtx.lineTo(20, 5);
+        padCtx.stroke();
+        check("a stroke has the scale of the context", `${ink(10, 6)} ${ink(10, 8)} ${ink(10, 11)} ${ink(10, 13)}`,
+              "false true true false");
+
+        wipe();
+        padCtx.ellipse(20, 10, 15, 5, 0, 0, Math.PI * 2);
+        padCtx.fill();
+        check("an ellipse", `${ink(33, 10)} ${ink(20, 6)} ${ink(20, 3)} ${ink(5, 5)}`, "true true false false");
+
+        bitmap.style.display = "none";
+        await draw();
+        got = pixel(380, 330);
+        bitmap.style.display = "";
+        await draw();
+        check("its bitmap is kept while it's not displayed", `${got !== "0,255,0"} ${pixel(380, 330)}`, "true 0,255,0");
+
+        /* autoSize : the bitmap is the box, a unit is a point */
+        const fitted = make({ autosize: "", width: 50, height: 20 }, "top: 380px");
+        const fittedCtx = fitted.getContext("2d");
+        let resized = 0;
+
+        fitted.addEventListener("resize", () => resized++);
+        fittedCtx.fillStyle = "rgb(255, 0, 0)";
+        fittedCtx.fillRect(0, 0, 25, 20);
+        await draw();
+        check("a <canvas> that follows its box", `${fitted.autoSize} ${rect(fitted)} ${pixel(312, 390)} ${pixel(337, 390) !== "255,0,0"}`,
+              "true 300,380 50x20 255,0,0 true");
+        fitted.style.width = "100px";
+        fitted.style.height = "40px";
+        await draw();
+        fittedCtx.fillStyle = "rgb(0, 0, 255)";
+        fittedCtx.fillRect(50, 0, 50, 40);
+        await draw();
+        check("gets its size", `${resized > 0} ${rect(fitted)} ${pixel(390, 410)}`, "true 300,380 100x40 0,0,255");
+
+        /* WebGL */
+        const scene = make({ width: 8, height: 8 }, "top: 440px; width: 40px; height: 40px");
+        const gl = scene.getContext("webgl");
+
+        gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+        gl.clearColor(0, 0, 1, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        await draw();
+        check("a WebGL <canvas>", `${gl.canvas === scene} ${gl.drawingBufferWidth}x${gl.drawingBufferHeight} `
+                                  + `${Array.from(gl.getParameter(gl.VIEWPORT)).join(",")} ${pixel(305, 445)} ${pixel(335, 475)}`,
+              "true 8x8 0,0,8,8 0,0,255 0,0,255");
+        scene.width = 16;
+        gl.clearColor(0, 1, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        await draw();
+        check("with another size", `${gl.drawingBufferWidth} ${Array.from(gl.getParameter(gl.VIEWPORT)).join(",")} ${pixel(335, 475)}`,
+              "16 0,0,16,8 0,255,0");
+
+        bitmap.remove();
+        fitted.remove();
+        scene.remove();
+        await draw();
+
+        /* WebGPU, when nidium has it */
+        if (navigator.gpu) {
+            const adapter = await navigator.gpu.requestAdapter();
+            const device = await adapter.requestDevice();
+            const problems = [];
+
+            device.addEventListener("uncapturederror", (ev) => {
+                problems.push(ev.error.message);
+                ev.preventDefault();
+            });
+
+            /* Over white */
+            const surface = make({ width: 8, height: 8 }, "top: 440px; width: 40px; height: 40px; background: #fff");
+            const context = surface.getContext("webgpu");
+            const format = navigator.gpu.getPreferredCanvasFormat();
+            /* Clears the current texture of the canvas */
+            const clear = (color) => {
+                const encoder = device.createCommandEncoder();
+                const texture = context.getCurrentTexture();
+
+                encoder.beginRenderPass({
+                    colorAttachments: [{ view: texture.createView(), clearValue: color, loadOp: "clear", storeOp: "store" }]
+                }).end();
+                device.queue.submit([encoder.finish()]);
+
+                return texture;
+            };
+
+            check("a WebGPU <canvas>", `${context instanceof GPUCanvasContext} ${context.canvas === surface} `
+                                       + `${surface.getContext("webgpu") === context} ${surface.getContext("2d")}`,
+                  "true true true null");
+
+            context.configure({ device, format });
+
+            const first = clear([0, 0, 1, 1]);
+
+            await draw();
+            check("shows what was drawn in its texture", `${first.width}x${first.height} ${pixel(305, 445)} ${pixel(335, 475)}`,
+                  "8x8 0,0,255 0,0,255");
+            check("which is another one for the next image", context.getCurrentTexture() !== first, true);
+
+            /* Opaque by default : its alpha isn't one */
+            clear([0, 0.5, 0, 0.5]);
+            await draw();
+            check("its alpha is ignored", pixel(320, 460), "0,128,0");
+
+            context.configure({ device, format, alphaMode: "premultiplied" });
+            clear([0, 0.5, 0, 0.5]);
+            await draw();
+            /* Half of it over white, rounded as the GPU does */
+            check("unless it's asked for",
+                  pixel(320, 460).split(",").map((value, i) => Math.abs(value - [128, 255, 128][i]) <= 2).join(), "true,true,true");
+
+            surface.width = 16;
+
+            const wider = clear([1, 0, 0, 1]);
+
+            await draw();
+            check("with another size", `${wider.width}x${wider.height} ${rect(surface)} ${pixel(335, 475)}`,
+                  "16x8 300,440 40x40 255,0,0");
+
+            context.unconfigure();
+            await draw();
+            check("and nothing once it isn't configured", pixel(320, 460), "255,255,255");
+
+            /* Elements as the pictures of a texture : pixels.png is red then blue */
+            const drawn = document.createElement("canvas");
+
+            drawn.width = 2;
+            drawn.height = 1;
+
+            const drawnCtx = drawn.getContext("2d");
+
+            drawnCtx.fillStyle = "rgb(0, 255, 0)";
+            drawnCtx.fillRect(0, 0, 1, 1);
+
+            const loaded = document.createElement("img");
+
+            loaded.src = "pixels.png";
+            await loaded.decode();
+
+            const pictures = device.createTexture({
+                size: [2, 2],
+                format: "rgba8unorm",
+                usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC
+            });
+            const copy = device.createBuffer({ size: 512, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+            const encoder = device.createCommandEncoder();
+
+            device.queue.copyExternalImageToTexture({ source: drawn }, { texture: pictures }, [2, 1]);
+            device.queue.copyExternalImageToTexture({ source: loaded, origin: [loaded.naturalWidth - 2, 0] },
+                                                    { texture: pictures, origin: [0, 1] }, [2, 1]);
+            encoder.copyTextureToBuffer({ texture: pictures }, { buffer: copy, bytesPerRow: 256 }, [2, 2]);
+            device.queue.submit([encoder.finish()]);
+            await copy.mapAsync(GPUMapMode.READ);
+
+            const bytes = new Uint8Array(copy.getMappedRange());
+
+            check("a <canvas> is the picture of a texture", `${bytes.slice(0, 4)} | ${bytes.slice(4, 8)}`,
+                  "0,255,0,255 | 0,0,0,0");
+            check("and so is an <img>", `${bytes.slice(260, 264)}`, "0,0,255,255");
+            copy.unmap();
+
+            let refused = "";
+
+            try {
+                device.queue.copyExternalImageToTexture({ source: document.createElement("img") }, { texture: pictures }, [1, 1]);
+            } catch (e) {
+                refused = e.name;
+            }
+
+            check("but not one that has no image", refused, "InvalidStateError");
+            check("without an error of the device", problems.join(" | "), "");
+
+            surface.remove();
+            device.destroy();
+            await draw();
+        }
+        /* }}} */
+
+        /* {{{ <video> and <audio> */
+        /* colors.mp4 : 2 seconds of 320 by 240, without sound; its quarters are red, green, blue and gray */
+        /* An event that doesn't come fails the run instead of stopping it */
+        const once = (target, name) => new Promise((done, failed) => {
+            const timer = setTimeout(() => failed(new Error(`no "${name}" event after 5 seconds (${fired.join(",")})`)), 5000);
+
+            target.addEventListener(name, () => {
+                clearTimeout(timer);
+                done();
+            }, { once: true });
+        });
+        const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+        /* The colors of a video are near what was encoded */
+        const near = (x, y, expected) => {
+            const color = pixel(x, y).split(",").map(Number);
+
+            return color.every((value, i) => Math.abs(value - expected[i]) <= 8) ? "near" : color.join(",");
+        };
+        const video = document.createElement("video");
+        const fired = [];
+
+        for (const name of ["loadstart", "durationchange", "resize", "loadedmetadata", "loadeddata", "canplay", "canplaythrough",
+                            "play", "playing", "waiting", "pause", "ended", "seeking", "seeked", "error", "emptied", "abort",
+                            "volumechange"]) {
+            video.addEventListener(name, () => fired.push(name));
+        }
+
+        let updates = 0;
+
+        video.addEventListener("timeupdate", () => updates++);
+        video.style.cssText = "position: absolute; left: 190px; top: 300px; background: rgb(255, 255, 255)";
+        document.body.appendChild(video);
+        await draw();
+        check("a <video> without anything", `${rect(video)} ${video.readyState} ${video.networkState} ${video.paused} ${video.duration} `
+                                            + `${video.videoWidth}x${video.videoHeight} ${video.currentSrc === ""} ${video.error}`,
+              "190,300 300x150 0 0 true NaN 0x0 true null");
+        check("the types it may play", `${video.canPlayType("video/mp4; codecs=avc1")}|${video.canPlayType("text/plain")}`, "maybe|");
+
+        video.muted = true;
+        video.src = "colors.mp4";
+        check("a source is loaded once the script is done", `${video.networkState} ${video.readyState} ${fired.join(",")}`, "2 0 ");
+        await once(video, "canplaythrough");
+        check("the events of a <video> that is loaded", fired.join(","),
+              "volumechange,loadstart,durationchange,resize,loadedmetadata,loadeddata,canplay,canplaythrough");
+        check("what is known of it", `${video.readyState} ${video.networkState} ${video.paused} ${video.duration} `
+                                     + `${video.videoWidth}x${video.videoHeight} ${video.currentSrc.endsWith("/display/colors.mp4")} `
+                                     + `${video.currentTime} ${video.seekable.length} ${video.seekable.end(0)}`,
+              "4 1 true 2 320x240 true 0 1 2");
+        await draw();
+        check("a <video> has the size of its video", rect(video), "190,300 320x240");
+        video.style.width = "160px";
+        await draw();
+        check("and its proportions", rect(video), "190,300 160x120");
+        check("its first picture is shown", `${near(230, 330, [255, 0, 0])} ${near(310, 330, [0, 255, 0])} ${near(230, 390, [0, 0, 255])} `
+                                            + `${near(310, 390, [128, 128, 128])}`, "near near near near");
+
+        /* In a box that hasn't its proportions : 160 by 120 in 200 by 80 */
+        video.style.width = "200px";
+        video.style.height = "80px";
+        await draw();
+        check("a <video> is whole in its box", `${pixel(200, 340)} ${near(250, 310, [255, 0, 0])} ${near(330, 370, [128, 128, 128])} `
+                                               + `${pixel(380, 340)}`, "255,255,255 near near 255,255,255");
+        video.style.objectFit = "cover";
+        await draw();
+        check("object-fit: cover", `${near(195, 310, [255, 0, 0])} ${near(385, 310, [0, 255, 0])}`, "near near");
+        video.style.objectFit = "fill";
+        await draw();
+        check("object-fit: fill", `${near(195, 305, [255, 0, 0])} ${near(385, 375, [128, 128, 128])}`, "near near");
+        video.style.objectFit = "";
+        video.style.width = "160px";
+        video.style.height = "";
+
+        /* As a source of a 2D context */
+        const copy = document.createElement("canvas");
+
+        copy.width = 32;
+        copy.height = 24;
+        copy.getContext("2d").drawImage(video, 0, 0, 32, 24);
+
+        const copied = (x, y, expected) => {
+            const color = Array.from(copy.getContext("2d").getImageData(x, y, 1, 1).data);
+
+            return expected.every((value, i) => Math.abs(color[i] - value) <= 8) ? "near" : color.join(",");
+        };
+
+        check("a <video> is drawn by drawImage()", `${copied(8, 6, [255, 0, 0])} ${copied(24, 18, [128, 128, 128])}`, "near near");
+
+        /* And as the picture of a texture of WebGPU */
+        if (navigator.gpu) {
+            const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+            const frame = device.createTexture({
+                size: [320, 240],
+                format: "rgba8unorm",
+                usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC
+            });
+            const read = device.createBuffer({ size: 1280 * 240, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+            const encoder = device.createCommandEncoder();
+            let refused = "";
+
+            try {
+                device.queue.copyExternalImageToTexture({ source: video }, { texture: frame }, [video.videoWidth, video.videoHeight]);
+            } catch (e) {
+                refused = String(e);
+            }
+
+            encoder.copyTextureToBuffer({ texture: frame }, { buffer: read, bytesPerRow: 1280 }, [320, 240]);
+            device.queue.submit([encoder.finish()]);
+            await read.mapAsync(GPUMapMode.READ);
+
+            const bytes = new Uint8Array(read.getMappedRange());
+            const texel = (x, y, expected) => {
+                const color = Array.from(bytes.slice(y * 1280 + x * 4, y * 1280 + x * 4 + 4));
+
+                return expected.every((value, i) => Math.abs(color[i] - value) <= 8) ? "near" : color.join(",");
+            };
+
+            check("a <video> is the picture of a texture", `${refused} ${texel(80, 60, [255, 0, 0, 255])} ${texel(240, 60, [0, 255, 0, 255])} `
+                                                           + `${texel(240, 180, [128, 128, 128, 255])}`, " near near near");
+            read.unmap();
+            device.destroy();
+        }
+
+        /* Playing */
+        fired.length = 0;
+
+        const played = video.play();
+
+        check("play() before anything else runs", `${video.paused} ${fired.join(",")}`, "false ");
+        check("the promise of play()", await played, undefined);
+        check("the events of play()", fired.join(","), "play,playing");
+        await wait(600);
+        check("it plays", `${video.currentTime > 0.2 && video.currentTime < 1.2} ${updates > 0} ${video.ended} ${video.played.length}`,
+              "true true false 1");
+        fired.length = 0;
+        video.pause();
+        check("pause()", `${video.paused} ${fired.join(",")}`, "true ");
+        await once(video, "pause");
+
+        const paused = video.currentTime;
+
+        await wait(300);
+        check("a paused <video> stays where it is", `${video.currentTime === paused} ${fired.join(",")}`, "true pause");
+
+        /* Seeking. (The video of nidium shows a picture that is up to a few of them before the time asked.) */
+        fired.length = 0;
+        video.currentTime = 1.5;
+        check("a time that is set", `${video.seeking} ${video.currentTime}`, "true 1.5");
+        await once(video, "seeked");
+        check("the events of a seek", `${fired.join(",")} ${video.seeking} ${video.currentTime}`,
+              "seeking,seeked false 1.5");
+        /* Several in a row : the last one is where it ends */
+        video.currentTime = 0.2;
+        video.currentTime = 0.4;
+        video.currentTime = 1;
+        await once(video, "seeked");
+        await draw();
+        check("seeks in a row", `${video.seeking} ${video.currentTime} ${near(230, 330, [255, 0, 0])}`, "false 1 near");
+        video.currentTime = 5;
+        await once(video, "seeked");
+        check("a time after the end is the end", `${video.currentTime} ${video.ended}`, "2 false");
+        video.currentTime = 1;
+        await once(video, "seeked");
+
+        /* The end */
+        fired.length = 0;
+        video.play();
+        await once(video, "ended");
+        check("the end of a <video>", `${video.ended} ${video.paused} ${video.currentTime} ${fired.join(",")}`,
+              "true true 2 play,playing,pause,ended");
+        fired.length = 0;
+        await video.play();
+        check("play() after the end starts again", `${video.ended} ${video.currentTime < 1} ${fired.slice(0, 3).join(",")}`,
+              "false true seeking,play,playing");
+
+        /* In a loop : more than its 2 seconds */
+        video.loop = true;
+        video.currentTime = 1.4;
+        fired.length = 0;
+        await wait(1500);
+        check("a <video> that loops", `${video.ended} ${video.paused} ${video.currentTime < 1.4} ${fired.includes("ended")}`,
+              "false false true false");
+        video.loop = false;
+
+        /* Out of the document : it stops */
+        video.remove();
+        await once(video, "pause");
+        check("a <video> that is removed is paused", `${video.paused}`, "true");
+        document.body.appendChild(video);
+
+        /* A poster is what is shown until it's played */
+        fired.length = 0;
+        video.poster = "pixels.png";
+        video.load();
+        check("load()", `${video.readyState} ${video.networkState} ${video.videoWidth}`, "0 2 0");
+        await once(video, "canplaythrough");
+        await draw();
+        check("the events of load()", fired.slice(0, 3).join(","), "abort,emptied,loadstart");
+        /* pixels.png is red then blue : where the video is green */
+        check("the poster of a <video>", pixel(310, 330), "0,0,255");
+        video.currentTime = 0.5;
+        await once(video, "seeked");
+        await draw();
+        check("is replaced by the video", near(310, 330, [0, 255, 0]), "near");
+
+        /* What can't be played */
+        fired.length = 0;
+        video.src = "missing.mp4";
+        await once(video, "error");
+        check("a file that doesn't exist", `${video.error.code} ${video.error instanceof MediaError} ${video.networkState} `
+                                           + `${video.readyState} ${fired.join(",")}`, "4 true 3 0 abort,emptied,loadstart,error");
+        check("can't be played", await video.play().then(() => "played", (e) => e.name), "NotSupportedError");
+        video.remove();
+
+        /* Sound : sine.flac is 1.2 seconds. (Nothing is heard : muted, and NIDIUM_MUTE is set by run.sh.) */
+        const audio = new Audio("sine.flac");
+        const heard = [];
+
+        for (const name of ["loadedmetadata", "canplaythrough", "play", "playing", "pause", "ended", "volumechange", "error"]) {
+            audio.addEventListener(name, () => heard.push(name));
+        }
+
+        audio.muted = true;
+        audio.volume = 0.5;
+        check("new Audio()", `${audio instanceof HTMLAudioElement} ${audio.localName} ${audio.volume} ${audio.muted} `
+                             + `${typeof Audio.getContext}`, "true audio 0.5 true function");
+
+        let thrown = "";
+
+        try {
+            audio.volume = 2;
+        } catch (e) {
+            thrown = e.name;
+        }
+
+        check("a volume that isn't one", thrown, "IndexSizeError");
+        await audio.play();
+        check("an <audio> plays", `${audio.paused} ${audio.readyState} ${Math.abs(audio.duration - 1.2) < 0.05}`, "false 4 true");
+        await once(audio, "ended");
+        check("to its end", `${audio.ended} ${audio.paused} ${Math.abs(audio.currentTime - 1.2) < 0.05} ${heard.join(",")}`,
+              "true true true volumechange,volumechange,play,loadedmetadata,canplaythrough,playing,pause,ended");
+
+        const silent = document.createElement("audio");
+
+        document.body.appendChild(silent);
+        await draw();
+        check("an <audio> isn't displayed", getComputedStyle(silent).display, "none");
+        silent.remove();
+        /* }}} */
+
         const loaded = new Promise((done) => img.addEventListener("error", () => done("error")));
 
         img.src = "missing.png";

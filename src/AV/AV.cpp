@@ -456,8 +456,10 @@ double AVSource::getDuration()
         return 0;
     }
 
-    if (m_Container) {
-        return m_Container->duration / AV_TIME_BASE;
+    if (m_Container && m_Container->duration != AV_NOPTS_VALUE
+        && m_Container->duration > 0) {
+        /* In seconds, with what is after the point (it was truncated) */
+        return static_cast<double>(m_Container->duration) / AV_TIME_BASE;
     }
 
     return 0;
@@ -500,6 +502,9 @@ void AVSource::onMessage(const SharedMessages::Message &msg)
     switch (msg.event()) {
         case MSG_CLOSE:
             this->close();
+            break;
+        case MSG_PLAY:
+            this->play();
             break;
     }
 }

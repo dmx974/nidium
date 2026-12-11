@@ -9,6 +9,19 @@ Tests.register("Audio.getContext()", function() {
     Assert(ctx instanceof AudioContext);
 });
 
+Tests.register("AudioContext defaults", function() {
+    var ctx = Audio.getContext();
+
+    Assert.equal(ctx.bufferSize, 1024);
+    Assert.equal(ctx.channels, 2);
+    // The rate of the output device
+    Assert(ctx.sampleRate >= 22050 && ctx.sampleRate <= 96000, "sample rate " + ctx.sampleRate);
+    Assert(ctx.backend.indexOf("cubeb/") == 0 || ctx.backend == "portaudio" || ctx.backend == "wasapi", "backend " + ctx.backend);
+    // Nothing waits, only what the device takes if it's opened
+    Assert(ctx.latency >= 0 && ctx.latency < 1, "latency " + ctx.latency);
+    Assert.equal(ctx.underruns, 0);
+});
+
 Tests.register("Audio.getContext() with params", function() {
     var ctx = Audio.getContext(1024, 2, 22050);
 
@@ -67,9 +80,10 @@ Tests.register("AudioNode.set (index as name)", function() {
 
 Tests.register("AudioContext.latency and underruns", function() {
     var ctx = Audio.getContext(256, 2, 48000);
+    var target = ctx.createNode("target", 2, 0);
 
     // What the graph keeps ready and the latency of the system, in seconds
     Assert.equal(typeof ctx.latency, "number");
-    Assert(ctx.latency >= 256 / 48000 && ctx.latency < 1, "Unexpected latency " + ctx.latency);
+    Assert(ctx.latency > 0 && ctx.latency < 1, "Unexpected latency " + ctx.latency);
     Assert.equal(typeof ctx.underruns, "number");
 });

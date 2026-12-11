@@ -2768,7 +2768,7 @@ function globeCreate(attrs, callback) {
 }
 
 Tests.registerAsync("UIKit globe : the land is a distance field, sharp at any zoom", function(next) {
-    globeCreate(`canvas-height="360"`, function(container, globe) {
+    globeCreate(`canvas-height="360" lit="false"`, function(container, globe) {
         try {
             globe.rotation = { lat: 5, lon: 20 };
             globe._cam.yaw = globe._cam.tyaw; globe._cam.pitch = globe._cam.tpitch;

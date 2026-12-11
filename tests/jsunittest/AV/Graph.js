@@ -1,0 +1,375 @@
+/*
+   Copyright 2016 Nidium Inc. All rights reserved.
+   Use of this source code is governed by a MIT license
+   that can be found in the LICENSE file.
+*/
+
+/*
+    What goes through the graph, heard by a custom node (nothing goes to the speakers : a gain of 0
+    comes after it). AV/sine-48k.flac is 1.2 seconds of a 440 Hz sine.
+*/
+
+/* Runs in the audio thread : counts the samples that aren't silence, and the sign changes */
+function GraphMeter(frames, scope) {
+    var data = frames.data[0];
+    var state = this.state || (this.state = {last: 0, crossings: 0, samples: 0, heard: 0});
+
+    for (var i = 0; i < frames.size; i++) {
+        var value = data[i];
+        if (value != 0) state.heard++;
+        if (value == 0 && state.last == 0) continue; // Nothing yet
+        if ((state.last < 0) != (value < 0)) state.crossings++;
+        state.last = value;
+        state.samples++;
+    }
+
+    this.send({crossings: state.crossings, samples: state.samples, heard: state.heard});
+}
+
+/* A meter of |channels| channels wired to the target through a gain of 0 */
+function GraphListen(dsp, channels) {
+    var meter = dsp.createNode("custom", channels, channels);
+    var mute = dsp.createNode("gain", channels, 2);
+    var target = dsp.createNode("target", 2, 0);
+    var self = {meter: meter, mute: mute, target: target, measured: null};
+
+    for (var i = 0; i < 2; i++) {
+        dsp.connect(meter.output[Math.min(i, channels - 1)], mute.input[Math.min(i, channels - 1)]);
+        dsp.connect(mute.output[i], target.input[i]);
+    }
+
+    mute.set("gain", 0);
+    meter.assignProcessor(GraphMeter);
+    meter.addEventListener("message", function(msg) {
+        self.measured = msg.data;
+    });
+
+    self.frequency = function() {
+        return (self.measured.crossings / 2) / (self.measured.samples / dsp.sampleRate);
+    };
+
+    return self;
+}
+
+Tests.registerAsync("Graph : the last samples of a file are played", function(next) {
+    var dsp = Audio.getContext();
+    var source = dsp.createNode("source", 0, 2);
+    var listen = GraphListen(dsp, 2);
+
+    for (var i = 0; i < 2; i++) {
+        dsp.connect(source.output[i], listen.meter.input[i]);
+    }
+
+    source.addEventListener("ready", function() {
+        source.play();
+    });
+
+    source.addEventListener("end", function() {
+        // The messages of the last blocks are on their way
+        setTimeout(function() {
+            var expected = Math.round(1.2 * dsp.sampleRate);
+
+            Assert(listen.measured !== null, "Nothing was played");
+            // The end of a file is rarely a whole block : what was left of it was dropped
+            Assert(Math.abs(listen.measured.samples - expected) < 64,
+                   "Expected " + expected + " samples but heard " + listen.measured.samples);
+
+            listen.meter.assignProcessor(null);
+            source.close();
+            next();
+        }, 100);
+    });
+
+    source.open("AV/sine-48k.flac");
+}, 5000);
+
+Tests.registerAsync("Graph : a source with one channel", function(next) {
+    var dsp = Audio.getContext();
+    var source = dsp.createNode("source", 0, 1);
+    var listen = GraphListen(dsp, 1);
+
+    dsp.connect(source.output[0], listen.meter.input[0]);
+
+    source.addEventListener("ready", function() {
+        source.play();
+    });
+
+    source.addEventListener("end", function() {
+        setTimeout(function() {
+            Assert(listen.measured !== null, "Nothing was played");
+
+            // The two channels of the file, read as one, would be an octave lower
+            var frequency = listen.frequency();
+            Assert(Math.abs(frequency - 440) < 3, "Expected 440 Hz but measured " + frequency.toFixed(1) + " Hz");
+
+            listen.meter.assignProcessor(null);
+            source.close();
+            next();
+        }, 100);
+    });
+
+    source.open("AV/sine-48k.flac");
+}, 5000);
+
+Tests.registerAsync("Graph : wires removed in the order they were added", function(next) {
+    var dsp = Audio.getContext();
+    var quiet = dsp.createNode("source", 0, 2);
+    var playing = dsp.createNode("source", 0, 2);
+    var listen = GraphListen(dsp, 2);
+    var ready = 0;
+
+    for (var i = 0; i < 2; i++) {
+        dsp.connect(quiet.output[i], listen.meter.input[i]);
+        dsp.connect(playing.output[i], listen.meter.input[i]);
+    }
+
+    // The first wire of each input, then the second : the second one used to stay
+    for (var i = 0; i < 2; i++) {
+        dsp.disconnect(quiet.output[i], listen.meter.input[i]);
+        dsp.disconnect(playing.output[i], listen.meter.input[i]);
+    }
+
+    for (var i = 0; i < 2; i++) {
+        dsp.connect(quiet.output[i], listen.meter.input[i]);
+    }
+
+    var onReady = function() {
+        if (++ready < 2) return;
+
+        // Only the one that isn't wired anymore plays
+        playing.play();
+
+        setTimeout(function() {
+            Assert(listen.measured === null || listen.measured.heard == 0,
+                   "A source that was disconnected is heard");
+
+            listen.meter.assignProcessor(null);
+            playing.close();
+            quiet.close();
+            next();
+        }, 400);
+    };
+
+    quiet.addEventListener("ready", onReady);
+    playing.addEventListener("ready", onReady);
+
+    quiet.open("AV/sine-48k.flac");
+    playing.open("AV/sine-48k.flac");
+}, 5000);
+
+Tests.registerAsync("Graph : the same wire twice is one wire", function(next) {
+    var dsp = Audio.getContext();
+    var source = dsp.createNode("source", 0, 2);
+    var listen = GraphListen(dsp, 2);
+    var loudest = 0;
+
+    for (var i = 0; i < 2; i++) {
+        dsp.connect(source.output[i], listen.meter.input[i]);
+        dsp.connect(source.output[i], listen.meter.input[i]);
+    }
+
+    listen.meter.assignProcessor(function(frames, scope) {
+        var data = frames.data[0];
+        var max = this.max || 0;
+
+        for (var i = 0; i < frames.size; i++) {
+            if (Math.abs(data[i]) > max) max = Math.abs(data[i]);
+        }
+
+        this.max = max;
+        this.send(max);
+    });
+
+    listen.meter.removeEventListener("message");
+    listen.meter.addEventListener("message", function(msg) {
+        loudest = msg.data;
+    });
+
+    source.addEventListener("ready", function() {
+        source.play();
+    });
+
+    source.addEventListener("end", function() {
+        setTimeout(function() {
+            Assert(loudest > 0, "Nothing was played");
+            Assert(loudest <= 1, "The source is heard twice : a peak of " + loudest.toFixed(2));
+
+            listen.meter.assignProcessor(null);
+            source.close();
+            next();
+        }, 100);
+    });
+
+    source.open("AV/sine-48k.flac");
+}, 5000);
+
+/*
+    A node wired back to a node before it. Each of the two used to wait for the other : nothing
+    after them was played.
+*/
+Tests.registerAsync("Graph : a feedback loop is played", function(next) {
+    var dsp = Audio.getContext();
+    var source = dsp.createNode("source", 0, 2);
+    var mix = dsp.createNode("gain", 2, 2);
+    var echo = dsp.createNode("gain", 2, 2);
+    var listen = GraphListen(dsp, 2);
+
+    for (var i = 0; i < 2; i++) {
+        dsp.connect(source.output[i], mix.input[i]);
+        dsp.connect(mix.output[i], listen.meter.input[i]);
+        // The loop : what the mix gives comes back to it, a block later and half as loud
+        dsp.connect(mix.output[i], echo.input[i]);
+        dsp.connect(echo.output[i], mix.input[i]);
+    }
+
+    echo.set("gain", 0.5);
+
+    source.addEventListener("ready", function() {
+        source.play();
+    });
+
+    source.addEventListener("end", function() {
+        setTimeout(function() {
+            Assert(listen.measured !== null && listen.measured.heard > 0, "Nothing was played");
+
+            var frequency = listen.frequency();
+            Assert(Math.abs(frequency - 440) < 3, "Expected 440 Hz but measured " + frequency.toFixed(1) + " Hz");
+
+            listen.meter.assignProcessor(null);
+            source.close();
+            next();
+        }, 100);
+    });
+
+    source.open("AV/sine-48k.flac");
+}, 5000);
+
+/*
+    A click on each channel, at different times, through a delay node : each one comes back on its
+    channel, 100 ms later. (The two channels used to share one delay line.)
+*/
+Tests.registerAsync("Graph : a delay node delays each channel", function(next) {
+    var dsp = Audio.getContext();
+    var source = dsp.createNode("custom-source", 0, 2);
+    var delay = dsp.createNode("delay", 2, 2);
+    var meter = dsp.createNode("custom", 2, 2);
+    var mute = dsp.createNode("gain", 2, 2);
+    var target = dsp.createNode("target", 2, 0);
+    var clicks = null;
+
+    for (var i = 0; i < 2; i++) {
+        dsp.connect(source.output[i], delay.input[i]);
+        dsp.connect(delay.output[i], meter.input[i]);
+        dsp.connect(meter.output[i], mute.input[i]);
+        dsp.connect(mute.output[i], target.input[i]);
+    }
+
+    mute.set("gain", 0);
+    delay.set("delay", 100);
+    delay.set("feedback", 0.5);
+    delay.set("wet", 1);
+
+    // One sample at 1 on the left at the very start, one on the right 1000 samples later
+    source.assignProcessor(function(frames, scope) {
+        var at = this.at || 0;
+
+        for (var c = 0; c < 2; c++) {
+            for (var i = 0; i < frames.size; i++) {
+                frames.data[c][i] = (at + i == c * 1000) ? 1 : 0;
+            }
+        }
+
+        this.at = at + frames.size;
+    });
+
+    // Where the samples that aren't silence are, on each channel
+    meter.assignProcessor(function(frames, scope) {
+        var at = this.at || 0;
+        var found = this.found || (this.found = [[], []]);
+
+        for (var c = 0; c < 2; c++) {
+            for (var i = 0; i < frames.size; i++) {
+                if (frames.data[c][i] != 0 && found[c].length < 4) found[c].push(at + i);
+            }
+        }
+
+        this.at = at + frames.size;
+        this.send(found);
+    });
+
+    meter.addEventListener("message", function(msg) {
+        clicks = msg.data;
+    });
+
+    source.play();
+
+    setTimeout(function() {
+        var after = Math.round(0.1 * dsp.sampleRate);
+
+        source.stop();
+        source.assignProcessor(null);
+        meter.assignProcessor(null);
+
+        Assert(clicks !== null, "Nothing was played");
+        // The click, then its echo
+        Assert.equal(clicks[0][0], 0);
+        Assert.equal(clicks[0][1], after, "The echo of the left channel");
+        Assert.equal(clicks[1][0], 1000);
+        Assert.equal(clicks[1][1], 1000 + after, "The echo of the right channel");
+
+        next();
+    }, 600);
+}, 5000);
+
+Tests.registerAsync("Graph : the position of a source moves with the time", function(next) {
+    var dsp = Audio.getContext();
+    var source = dsp.createNode("source", 0, 2);
+    var listen = GraphListen(dsp, 2);
+
+    for (var i = 0; i < 2; i++) {
+        dsp.connect(source.output[i], listen.meter.input[i]);
+    }
+
+    source.addEventListener("ready", function() {
+        source.play();
+
+        // Once the device plays it : what is heard is then known at any time, not only when the device asks for more
+        setTimeout(function() {
+            var readings = [];
+            var start = performance.now();
+
+            (function read() {
+                readings.push([performance.now() / 1000, source.position]);
+
+                if (performance.now() - start < 500) {
+                    return setTimeout(read, 2);
+                }
+
+                var steps = 0;
+
+                for (var i = 1; i < readings.length; i++) {
+                    var time = readings[i][0] - readings[i - 1][0];
+                    var moved = readings[i][1] - readings[i - 1][1];
+
+                    // It moved by what the device takes at once (10 ms), or not at all
+                    if (Math.abs(moved - time) > 0.004) steps++;
+                }
+
+                var pace = (readings[readings.length - 1][1] - readings[0][1])
+                           / (readings[readings.length - 1][0] - readings[0][0]);
+
+                Assert(readings.length > 50, "Only " + readings.length + " readings");
+                Assert(steps <= readings.length / 20, steps + " readings of " + readings.length + " are off by more than 4 ms");
+                Assert(Math.abs(pace - 1) < 0.02, "A second of sound in " + (1 / pace) + " s");
+                // What is heard is behind what was read from the file, never ahead
+                Assert(source.position > 0.3 && source.position < 0.9, "After 0.8 s the source is at " + source.position);
+
+                listen.meter.assignProcessor(null);
+                source.close();
+                next();
+            })();
+        }, 300);
+    });
+
+    source.open("AV/sine-48k.flac");
+}, 5000);

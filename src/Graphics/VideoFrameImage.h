@@ -6,6 +6,7 @@
 #ifndef graphics_videoframeimage_h__
 #define graphics_videoframeimage_h__
 
+#include "include/core/SkColorFilter.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkRefCnt.h"
 
@@ -41,6 +42,13 @@ bool D3D11FramesDrawable();
 /* The image of a frame of D3D11VA, nullptr if it can't be drawn by the GPU */
 sk_sp<SkImage> D3D11FrameImage(GrRecordingContext *context, const AVFrame *frame);
 #endif
+
+/*
+    What the image of a frame is drawn with, when its values aren't the ones
+    of a display : the filter that makes a HDR frame (PQ) one that isn't.
+    Null for the others.
+*/
+sk_sp<SkColorFilter> VideoFrameColorFilter(const AVFrame *frame);
 
 } // namespace Graphics
 } // namespace Nidium

@@ -427,6 +427,38 @@ nidium_dependency(angle VERSION chromium/8154
               ${angle_out}/${lib_prefix}angle_common${lib_suffix}
     ${angle_link})
 
+# WebGPU : Dawn, at the head of its branch for the release of Chrome that Skia and ANGLE
+# are the ones of (chromium/8154, Chrome 159). Fetched with git (tools/dawn/fetch.sh) :
+# it has no archive, and its third party sources are other repositories. Built with its
+# own CMake files as one static library (Tint, the WGSL compiler, and abseil are in it),
+# with the Metal backend only : no SPIR-V, no other shading language, no tool.
+if(NIDIUM_FRONTEND AND NIDIUM_WEBGPU)
+    if(NOT APPLE)
+        message(FATAL_ERROR "NIDIUM_WEBGPU is for macOS")
+    endif()
+    cmake_options(dawn_off OFF
+        DAWN_ENABLE_NULL DAWN_ENABLE_VULKAN DAWN_ENABLE_DESKTOP_GL DAWN_ENABLE_OPENGLES
+        DAWN_ENABLE_WEBGPU_ON_WEBGPU DAWN_ENABLE_SPIRV_VALIDATION DAWN_BUILD_SAMPLES
+        DAWN_BUILD_TESTS DAWN_BUILD_PROTOBUF DAWN_USE_GLFW DAWN_ENABLE_INSTALL DAWN_ENABLE_PIC
+        DAWN_FETCH_DEPENDENCIES
+        TINT_BUILD_TESTS TINT_BUILD_CMD_TOOLS TINT_BUILD_SPV_READER TINT_BUILD_SPV_WRITER
+        TINT_BUILD_GLSL_WRITER TINT_BUILD_GLSL_VALIDATOR TINT_BUILD_HLSL_WRITER
+        TINT_BUILD_IR_BINARY BUILD_SHARED_LIBS)
+    cmake_options(dawn_on ON DAWN_ENABLE_METAL TINT_BUILD_WGSL_READER TINT_BUILD_MSL_WRITER)
+    set(dawn ${CMAKE_SOURCE_DIR}/tools/dawn)
+    nidium_dependency(dawn VERSION chromium/8154
+        FETCH "'${dawn}/fetch.sh' 0628d9c29036aa59b0a6a27b9586ae8bf5340719"
+        FETCH_WATCH ${dawn}/fetch.sh
+        BUILD_DIR out
+        BUILD "${cmake_configure} ${dawn_off} ${dawn_on} -DDAWN_BUILD_MONOLITHIC_LIBRARY=STATIC .."
+              "${cmake_build} --target webgpu_dawn"
+        INCLUDES include out/gen/include
+        LIBRARIES out/src/dawn/native/libwebgpu_dawn.a
+        FILES src/dawn/dawn.json third_party/gpuweb/webgpu.idl
+        LINK "-framework Metal" "-framework IOSurface" "-framework QuartzCore"
+             "-framework Cocoa" "-framework IOKit")
+endif()
+
 # cmake/yoga : upstream builds with -Werror
 nidium_dependency(yoga VERSION 3.2.2
     URL https://github.com/facebook/yoga/archive/8e31207cf5d5e6bd9ec06b55a5a5b2d492dde2d9.tar.gz
@@ -487,47 +519,108 @@ endif()
 
 # --- Audio & video -------------------------------------------------------------------
 
-set(portaudio_url https://files.portaudio.com/archives/pa_stable_v190700_20210406.tgz)
-set(portaudio_sha256 47efbf42c77c19a05d22e627d42873e991ec0c1357219c0d74ce6a2948cb2def)
-# pa_ringbuffer.c is compiled in libnidium
-if(WIN32)
-    # WASAPI first, then DirectSound and MME (PortAudio picks the default device of
-    # the first host API that has one). Its CMakeLists.txt links with the static C
-    # library unless told otherwise.
-    cmake_options(portaudio_options OFF
-        PA_BUILD_SHARED PA_LIBNAME_ADD_SUFFIX PA_DLL_LINK_WITH_STATIC_RUNTIME PA_USE_ASIO PA_USE_WDMKS)
-    nidium_dependency(portaudio VERSION 19.7.0
-        URL ${portaudio_url}
-        SHA256 ${portaudio_sha256}
-        BUILD_DIR out
-        BUILD "${cmake_configure} -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DPA_BUILD_STATIC=ON -DPA_DISABLE_INSTALL=ON${portaudio_options} .."
-              "${cmake_build}"
-        INCLUDES include src/common
-        FILES src/common/pa_ringbuffer.c
-        LIBRARIES out/portaudio.lib
-        LINK winmm ole32 uuid setupapi)
-else()
-    set(portaudio_options
-        "--disable-shared --enable-static --without-jack --without-asihpi --without-winapi")
-    if(APPLE)
-        string(APPEND portaudio_options " --disable-mac-universal")
+# What plays the sound, see src/AV/AudioOutput.h. Only the one that is chosen is fetched
+if(NIDIUM_AUDIO_BACKEND STREQUAL "wasapi")
+    # Windows native WASAPI + MMCSS (AV/WasapiOutput.cpp), no external audio library
+    add_library(dep::wasapi INTERFACE IMPORTED)
+    target_link_libraries(dep::wasapi INTERFACE winmm avrt ole32)
+    add_library(dep::audio-output ALIAS dep::wasapi)
+elseif(NIDIUM_AUDIO_BACKEND STREQUAL "cubeb")
+    # The audio output of Firefox. It has no release : a commit of its master branch (December 2026).
+    # The resampler of speex comes with it.
+    #
+    # On macOS its backend is the one in Rust (NIDIUM_CUBEB_RUST), a repository of its own that cubeb
+    # has as a submodule : it's fetched at the commit cubeb names, copied where cubeb expects it and
+    # built by cargo, which downloads the crates its Cargo.lock names (one of them, coreaudio-sys,
+    # generates its bindings with bindgen : it needs the libclang of Xcode). Without private APIs of
+    # CoreAudio. The backend in C++, which cubeb says it will remove, is built too : cubeb falls back
+    # on it if the first one can't start, and it's the only one with -DNIDIUM_CUBEB_RUST=OFF.
+    #
+    # On Linux : PulseAudio, ALSA, JACK or sndio, the ones whose headers are there, loaded when it
+    # starts (LAZY_LOAD_LIBS). Its PulseAudio backend in Rust isn't built yet (never tried) :
+    # https://github.com/mozilla/cubeb-pulse-rs at e5e0b0ba8b02f1d017ee2f3e2ec47c33da865131, the same way.
+    cmake_options(cubeb_off OFF BUILD_SHARED_LIBS BUILD_TESTS BUILD_TOOLS USE_SANITIZERS)
+    cmake_options(cubeb_on ON BUNDLE_SPEEX LAZY_LOAD_LIBS)
+    set(cubeb_steps "")
+    set(cubeb_depends "")
+    # The two builds are kept next to each other
+    set(cubeb_out out)
+    set(cubeb_libraries "")
+    if(NIDIUM_CUBEB_RUST AND APPLE)
+        nidium_dependency(cubeb-coreaudio-rs VERSION 840f69c
+            URL https://github.com/mozilla/cubeb-coreaudio-rs/archive/840f69c1b3f95accd582555e10abcef8ee67514b.tar.gz
+            SHA256 e80092c428a7d0bd4dc010f879d9e1d7352b7b92c72c3af95cf4fbe598098283)
+        set(cubeb_rust ../src/cubeb-coreaudio-rs)
+        # --locked : the versions and the checksums of Cargo.lock, or nothing
+        list(APPEND cubeb_steps
+            "rm -rf ${cubeb_rust} && cp -R '${NIDIUM_DEPS_DIR}/cubeb-coreaudio-rs' ${cubeb_rust}"
+            "cargo fetch --locked --manifest-path ${cubeb_rust}/Cargo.toml")
+        string(APPEND cubeb_on " -DBUILD_RUST_LIBS=ON -DNO_PRIVATE_APIS_IN_COREAUDIO=ON")
+        set(cubeb_depends DEPENDS cubeb-coreaudio-rs VARIANT rust)
+        set(cubeb_out out-rust)
+        list(APPEND cubeb_libraries src/cubeb-coreaudio-rs/target/release/libcubeb_coreaudio.a)
+    else()
+        string(APPEND cubeb_off " -DBUILD_RUST_LIBS=OFF")
     endif()
-    nidium_dependency(portaudio VERSION 19.7.0
-        URL ${portaudio_url}
-        SHA256 ${portaudio_sha256}
-        BUILD "sed -i.bak 's/ -Werror//' configure"
-              "./configure ${portaudio_options}"
-              "make -j1 lib/libportaudio.la"
-        INCLUDES include src/common
-        FILES src/common/pa_ringbuffer.c
-        LIBRARIES lib/.libs/libportaudio.a)
-endif()
-if(APPLE)
-    foreach(framework CoreAudio CoreAudioKit AudioToolbox AudioUnit)
-        target_link_libraries(dep::portaudio INTERFACE "-framework ${framework}")
-    endforeach()
-elseif(NOT WIN32)
-    target_link_libraries(dep::portaudio INTERFACE -lasound)
+    nidium_dependency(cubeb VERSION a68c257
+        URL https://github.com/mozilla/cubeb/archive/a68c2574424a06f2058936b3e9aaca0c6cc655d3.tar.gz
+        SHA256 9fd956fccebeb1b89aa3f446ee4dc2e39a9da8d8649435745375892d142ae4f7
+        BUILD_DIR ${cubeb_out}
+        BUILD ${cubeb_steps}
+              "${cmake_configure}${cubeb_off}${cubeb_on} .."
+              "${cmake_build} --target cubeb"
+        ${cubeb_depends}
+        INCLUDES include ${cubeb_out}/exports
+        LIBRARIES ${cubeb_out}/${lib_prefix}cubeb${lib_suffix} ${cubeb_libraries})
+    if(APPLE)
+        foreach(framework AudioUnit AudioToolbox CoreAudio CoreServices CoreFoundation)
+            target_link_libraries(dep::cubeb INTERFACE "-framework ${framework}")
+        endforeach()
+    elseif(WIN32)
+        target_link_libraries(dep::cubeb INTERFACE avrt ksuser ole32 user32 winmm)
+    else()
+        target_link_libraries(dep::cubeb INTERFACE ${CMAKE_DL_LIBS} -lpthread)
+    endif()
+    add_library(dep::audio-output ALIAS dep::cubeb)
+else()
+    # Its last release is from 2021
+    set(portaudio_url https://files.portaudio.com/archives/pa_stable_v190700_20210406.tgz)
+    set(portaudio_sha256 47efbf42c77c19a05d22e627d42873e991ec0c1357219c0d74ce6a2948cb2def)
+    if(WIN32)
+        cmake_options(portaudio_options OFF
+            PA_BUILD_SHARED PA_LIBNAME_ADD_SUFFIX PA_DLL_LINK_WITH_STATIC_RUNTIME PA_USE_ASIO PA_USE_WDMKS)
+        nidium_dependency(portaudio VERSION 19.7.0
+            URL ${portaudio_url}
+            SHA256 ${portaudio_sha256}
+            BUILD_DIR out
+            BUILD "${cmake_configure} -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DPA_BUILD_STATIC=ON -DPA_DISABLE_INSTALL=ON${portaudio_options} .."
+                  "${cmake_build}"
+            INCLUDES include
+            LIBRARIES out/portaudio.lib
+            LINK winmm ole32 uuid setupapi)
+    else()
+        set(portaudio_options
+            "--disable-shared --enable-static --without-jack --without-asihpi --without-winapi")
+        if(APPLE)
+            string(APPEND portaudio_options " --disable-mac-universal")
+        endif()
+        nidium_dependency(portaudio VERSION 19.7.0
+            URL ${portaudio_url}
+            SHA256 ${portaudio_sha256}
+            BUILD "sed -i.bak 's/ -Werror//' configure"
+                  "./configure ${portaudio_options}"
+                  "make -j1 lib/libportaudio.la"
+            INCLUDES include
+            LIBRARIES lib/.libs/libportaudio.a)
+        if(APPLE)
+            foreach(framework CoreAudio CoreAudioKit AudioToolbox AudioUnit)
+                target_link_libraries(dep::portaudio INTERFACE "-framework ${framework}")
+            endforeach()
+        else()
+            target_link_libraries(dep::portaudio INTERFACE -lasound)
+        endif()
+    endif()
+    add_library(dep::audio-output ALIAS dep::portaudio)
 endif()
 
 # Installed in out/ : the root of its sources can't be an include directory, its

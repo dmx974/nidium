@@ -359,7 +359,6 @@ bool JSAudioContext::JSGetter_sampleRate(JSContext *cx,
     return true;
 }
 
-/* Seconds between a sample given to the graph and the time it's heard */
 /* The time the graph takes to compute a block, over the duration of a block */
 bool JSAudioContext::JSGetter_cpuLoad(JSContext *cx, JS::MutableHandleValue vp)
 {
@@ -386,16 +385,15 @@ bool JSAudioContext::JSGetter_currentTime(JSContext *cx, JS::MutableHandleValue 
 
 bool JSAudioContext::JSGetter_latency(JSContext *cx, JS::MutableHandleValue vp)
 {
-    vp.setNumber(m_Audio->getOutputLatency());
+    vp.setNumber(m_Audio->getLatency());
 
     return true;
 }
 
-/* The gaps in the output (the graph was late) since the context was created */
 bool JSAudioContext::JSGetter_underruns(JSContext *cx,
                                         JS::MutableHandleValue vp)
 {
-    vp.setNumber((double)m_Audio->getUnderruns());
+    vp.setNumber(static_cast<double>(m_Audio->getUnderruns()));
 
     return true;
 }
@@ -445,6 +443,19 @@ bool JSAudioContext::JSGetter_output(JSContext *cx, JS::MutableHandleValue vp)
     }
 
     vp.setObject(*obj);
+    return true;
+}
+
+bool JSAudioContext::JSGetter_backend(JSContext *cx, JS::MutableHandleValue vp)
+{
+    JSString *name = JS_NewStringCopyZ(cx, m_Audio->getBackend());
+
+    if (name == nullptr) {
+        return false;
+    }
+
+    vp.setString(name);
+
     return true;
 }
 
@@ -669,6 +680,7 @@ JSPropertySpec *JSAudioContext::ListProperties()
             CLASSMAPPER_PROP_G(JSAudioContext, cpuPeak),
             CLASSMAPPER_PROP_G(JSAudioContext, underruns),
             CLASSMAPPER_PROP_G(JSAudioContext, output),
+            CLASSMAPPER_PROP_G(JSAudioContext, backend),
 
             JS_PS_END };
 

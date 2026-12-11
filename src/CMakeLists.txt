@@ -289,9 +289,36 @@ if(NIDIUM_WEBGL)
         if(NOT APPLE)
             message(FATAL_ERROR "NIDIUM_WEBGL_ANGLE needs the Metal backend of ANGLE")
         endif()
-        target_sources(nidiumfrontend PRIVATE Graphics/ANGLEContext.cpp)
+        target_sources(nidiumfrontend PRIVATE Graphics/ANGLEContext.cpp Graphics/IOSurfaceImage.cpp)
         target_compile_definitions(nidiumfrontend PUBLIC NIDIUM_WEBGL_ANGLE)
     endif()
+endif()
+# WebGPU : Dawn
+if(NIDIUM_WEBGPU)
+    # The bindings are generated from the IDL of the specification and the description Dawn has
+    # of its API : see tools/webgpu/generate.py, and Binding/JSWebGPU.cpp for what isn't
+    set(webgpu_gen ${CMAKE_CURRENT_BINARY_DIR}/gen)
+    set(webgpu_tool ${CMAKE_SOURCE_DIR}/tools/webgpu)
+    set(webgpu_inputs ${NIDIUM_DEPS_DIR}/dawn/third_party/gpuweb/webgpu.idl
+                      ${NIDIUM_DEPS_DIR}/dawn/src/dawn/dawn.json)
+    add_custom_command(
+        OUTPUT ${webgpu_gen}/Binding/JSWebGPUGenerated.cpp ${webgpu_gen}/Binding/JSWebGPUGenerated.h
+        COMMAND ${Python3_EXECUTABLE} -B ${webgpu_tool}/generate.py ${webgpu_inputs} ${webgpu_gen}/Binding
+        DEPENDS ${webgpu_tool}/generate.py ${webgpu_tool}/idl.py ${webgpu_tool}/rules.py ${webgpu_inputs}
+        COMMENT "Generating the WebGPU bindings"
+        VERBATIM)
+
+    target_sources(nidiumfrontend PRIVATE Binding/JSWebGPU.cpp Binding/JSWebGPUCanvas.cpp
+                                          Graphics/GPUSwapChain.cpp
+                                          ${webgpu_gen}/Binding/JSWebGPUGenerated.cpp)
+
+    # What ANGLE draws is given to Skia the same way
+    if(NOT (NIDIUM_WEBGL AND NIDIUM_WEBGL_ANGLE))
+        target_sources(nidiumfrontend PRIVATE Graphics/IOSurfaceImage.cpp)
+    endif()
+    target_include_directories(nidiumfrontend PRIVATE ${webgpu_gen})
+    target_link_libraries(nidiumfrontend PUBLIC dep::dawn)
+    target_compile_definitions(nidiumfrontend PUBLIC NIDIUM_WEBGPU)
 endif()
 # Skia draws with Metal, in a layer of Metal : no OpenGL context at all
 if(NIDIUM_METAL)
@@ -337,19 +364,27 @@ if(NIDIUM_AUDIO)
         Binding/JSAV.cpp
         Binding/JSVideo.cpp
 
-        Graphics/VideoFrameImage.cpp
-
-        ${NIDIUM_DEPS_DIR}/portaudio/src/common/pa_ringbuffer.c)
+        Graphics/VideoFrameImage.cpp)
     if(WIN32)
         # The frames of D3D11VA drawn by OpenGL (WGL_NV_DX_interop2)
         target_sources(nidiumfrontend PRIVATE Graphics/VideoFrameImage_win.cpp)
-        # MIDI input (winmm), and the output without PortAudio (WASAPI, MMCSS)
+        # MIDI input (winmm), WASAPI input/output, MMCSS
         target_sources(nidiumfrontend PRIVATE AV/MIDI_win.cpp AV/WasapiOutput.cpp AV/AudioInput_win.cpp)
         target_link_libraries(nidiumfrontend PUBLIC winmm avrt ole32)
     endif()
+    # The file of the library that plays the sound
+    if(NIDIUM_AUDIO_BACKEND STREQUAL "wasapi")
+        target_sources(nidiumfrontend PRIVATE AV/AudioOutputWasapi.cpp)
+        target_compile_definitions(nidiumfrontend PRIVATE NIDIUM_AUDIO_WASAPI)
+    elseif(NIDIUM_AUDIO_BACKEND STREQUAL "cubeb")
+        target_sources(nidiumfrontend PRIVATE AV/AudioOutputCubeb.cpp)
+    else()
+        target_sources(nidiumfrontend PRIVATE AV/AudioOutputPortAudio.cpp)
+        target_compile_definitions(nidiumfrontend PRIVATE NIDIUM_AUDIO_PORTAUDIO)
+    endif()
     target_compile_definitions(nidiumfrontend PRIVATE NIDIUM_AUDIO_ENABLED)
     target_link_libraries(nidiumfrontend PUBLIC
-        dep::portaudio dep::ffmpeg)
+        dep::audio-output dep::ffmpeg)
 endif()
 
 # The application : the window and the integration with the system

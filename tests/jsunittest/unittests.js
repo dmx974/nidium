@@ -111,6 +111,7 @@ if (args["file"]) {
             'AV/AudioThread.js',
             'AV/GainNode.js',
             'AV/Sound.js',
+            'AV/Graph.js',
             'AV/Video.js',
         ]);
     }
@@ -137,6 +138,11 @@ if (args["file"]) {
             'Paragraph.js',
             'DB.js', // Only for frontend, because server does not support "cache://"
         ]);
+
+        // A build option (NIDIUM_WEBGPU)
+        if (__nidium__.gpu) {
+            Suites.push('WebGPU.js');
+        }
     }
 };
 

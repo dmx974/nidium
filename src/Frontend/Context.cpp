@@ -21,6 +21,9 @@
 #include "Binding/JSCanvas.h"
 #include "Binding/JSParagraph.h"
 #include "Binding/JSWindow.h"
+#ifdef NIDIUM_WEBGPU
+#include "Binding/JSWebGPU.h"
+#endif
 #include "Binding/JSProcess.h"
 #include "Binding/JSImageData.h"
 #include "Binding/JSNML.h"
@@ -303,6 +306,9 @@ void Context::loadNativeObjects(int width, int height)
 #endif
     JS::RootedObject docObj(cx, JSDocument::RegisterObject(cx));
     m_JSWindow = JSWindow::RegisterObject(cx, width, height, docObj);
+#ifdef NIDIUM_WEBGPU
+    JSWebGPU::RegisterObject(cx);
+#endif
 
     JSProcess::RegisterObject(cx, m_UI->m_Argv, m_UI->m_Argc, 0);
 
@@ -719,6 +725,8 @@ bool Context::frame(bool draw)
         */
         bool transformed = false;
         SkMatrix matrix, clipMatrix;
+        /* A context that has nothing to show yet */
+        bool empty = false;
     };
 
     float ratio = Interface::SystemInterface::GetInstance()->backingStorePixelRatio();
@@ -817,11 +825,36 @@ bool Context::frame(bool draw)
                 item.dst = item.src.makeOffset(com.left * ratio + info.origin.x(),
                                                com.top * ratio + info.origin.y());
 
-                if (clipHere) {
+                /* How many pixels of the image a pixel of the window is */
+                float stretchX = 1, stretchY = 1;
+
+                if (com.handler->hasSurfaceSize()) {
+                    /* A surface with its own size is stretched to its canvas */
+                    item.dst = SkRect::MakeXYWH(com.left * ratio, com.top * ratio,
+                                                com.handler->getComputedWidth() * ratio,
+                                                com.handler->getComputedHeight() * ratio);
+
+                    key.stretchWidth  = item.dst.width();
+                    key.stretchHeight = item.dst.height();
+
+                    if (item.dst.isEmpty()) {
+                        item.hidden = true;
+                    } else {
+                        stretchX = item.src.width() / item.dst.width();
+                        stretchY = item.src.height() / item.dst.height();
+                    }
+                }
+
+                if (item.hidden) {
+                    item.dst.setEmpty();
+                } else if (clipHere) {
                     SkRect visible = item.dst;
 
                     if (visible.intersect(item.clip)) {
-                        item.src = visible.makeOffset(-item.dst.left(), -item.dst.top());
+                        item.src = SkRect::MakeXYWH((visible.left() - item.dst.left()) * stretchX,
+                                                    (visible.top() - item.dst.top()) * stretchY,
+                                                    visible.width() * stretchX,
+                                                    visible.height() * stretchY);
                         item.dst = visible;
                     } else {
                         item.hidden = true;
@@ -846,6 +879,11 @@ bool Context::frame(bool draw)
                 if (clipHere && !area.intersect(item.clip)) {
                     area.setEmpty();
                 }
+            } else if (info.empty) {
+                /* Known, and the same until it has an image */
+                item.empty  = true;
+                key.kind   |= 32;
+                key.content = 1;
             }
         }
 
@@ -1210,6 +1248,10 @@ bool Context::frame(bool draw)
                         item.picture->playback(translucent.get());
                         translucent->restore();
 
+                        return;
+                    }
+
+                    if (item.empty) {
                         return;
                     }
 

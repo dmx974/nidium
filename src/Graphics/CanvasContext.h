@@ -54,7 +54,8 @@ public:
     enum mode
     {
         CONTEXT_2D,
-        CONTEXT_WEBGL
+        CONTEXT_WEBGL,
+        CONTEXT_WEBGPU
     } m_Mode;
 
     enum shaderType
@@ -99,6 +100,17 @@ public:
     }
 
     /* Null once the canvas is destroyed, or has another context */
+    float getPixelRatio() const
+    {
+        return m_PixelRatio;
+    }
+
+    /*
+        The size the canvas has in the window, in pixels : the one of its
+        surface, unless it has its own (CanvasHandler::setSurfaceSize())
+    */
+    void getComposedSize(int *width, int *height) const;
+
     CanvasHandler *getHandler() const
     {
         return m_Handler;
@@ -215,6 +227,11 @@ public:
             can't tell, the window is then drawn again (see Context::frame()).
         */
         uint64_t content = 0;
+        /*
+            Set with a null image : the context has nothing to show yet (it
+            isn't to be drawn with preComposeOn() either)
+        */
+        bool empty = false;
     };
 
     virtual sk_sp<SkImage> composeImage(Composed *info)
@@ -276,6 +293,8 @@ protected:
     /* Hold the current matrix (model) sent to the Vertex shader */
     SkM44 m_Transform;
     CanvasHandler *m_Handler;
+    /* The pixels of a unit, see CanvasHandler::getPixelRatio() : read once, the canvas may go first */
+    float m_PixelRatio;
     GLState *m_GLState;
     GLResources m_Resources;
 

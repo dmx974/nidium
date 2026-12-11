@@ -16,7 +16,7 @@
 
 #include "AV/MIDI.h"
 
-#ifndef _WIN32
+#if !defined(_WIN32) && defined(NIDIUM_AUDIO_PORTAUDIO)
 #include <portaudio.h>
 #endif
 
@@ -315,7 +315,7 @@ AudioInput *AudioInput::CreateVirtual(const std::string &id, std::string *error)
 }
 // }}}
 
-#ifndef _WIN32
+#if !defined(_WIN32) && defined(NIDIUM_AUDIO_PORTAUDIO)
 // {{{ PortAudio (the systems without WASAPI)
 class AudioInputPortAudio : public AudioInput
 {
@@ -418,6 +418,18 @@ AudioInput *AudioInput::CreateSystem(const std::string &id, std::string *error)
     return new AudioInputPortAudio(id, device);
 }
 // }}}
+#elif !defined(_WIN32)
+void AudioInput::ListSystem(std::vector<Device> &list)
+{
+    (void)list;
+}
+
+AudioInput *AudioInput::CreateSystem(const std::string &id, std::string *error)
+{
+    (void)id;
+    *error = "Audio input requires PortAudio on this platform";
+    return nullptr;
+}
 #endif
 
 } // namespace AV

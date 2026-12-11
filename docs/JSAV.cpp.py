@@ -226,6 +226,23 @@ node.addEventListener("ready", function() {
             [ParamDoc("dummy", "Empty parameter, set to 'undefined'", 'any', 'null', IS_Obligated)]
     )
 
+    EventDoc( klass + ".seek", """Event fired when a seek is done (`position` was set, or the source was stopped).
+
+A source does one seek at a time : `position` set before this event is ignored.""",
+            SeesDocs(klass + ".position|" + klass + ".play|" + klass + ".error|" + klass + ".ready|" + klass + ".end" ),
+            [ExampleDoc("""var dsp = Audio.getContext();
+var node = dsp.createNode("source", 0, 2);
+node.open("test.wav");
+node.addEventListener("ready", function() {
+    node.position = 10;
+});
+node.addEventListener("seek", function() {
+    console.log("Now at " + node.position);
+});
+    """)],
+            [ParamDoc("dummy", "Empty parameter, set to 'undefined'", 'any', 'null', IS_Obligated)]
+    )
+
     EventDoc( klass + ".pause", "Event fired when the source is put on pause.",
             SeesDocs(klass + ".play|"+ klass + ".stop|" + klass + ".error|" + klass + ".buffering|" + klass + ".ready|" + klass + ".end" ),
             NO_Examples,
@@ -282,20 +299,20 @@ FunctionDoc( "AudioContext.pFFT", "Do a FastFourierTransformation.",
 
 FunctionDoc( "Audio.getContext", """Create or retrieve the current AudioContext.
 
-If an argument is 0 or none arguments are providen, the best values are selected.
+An argument that is 0 or isn't given gets its default : blocks of 1024 samples (512 on Windows WASAPI), 2 channels, and the sample rate of the output device (44100 when it can't be told), so that what is played isn't converted twice.
+
+The buffer size is how many samples the graph processes at once, per channel (a power of two, from 32 to 16384) : fewer is less latency (see `AudioContext.latency`) and more work, and gaps when a custom node takes too long (see `AudioContext.underruns`).
 > You can only have one `AudioContext`, if you call `getContext` multiple times with different parameters the previous `AudioContext` will become invalid. Calling `getContext` without arguments will return the current `AudioContext`
 
-The buffer size is the number of samples (per channel) the graph processes at once: each node, and each JS function of the custom nodes, runs once per buffer. A smaller buffer lowers the latency, and calls the JS of the nodes more often: 128 samples at 48 kHz leave 2.7 ms to the whole graph. `AudioContext.latency` tells the result, `AudioContext.underruns` counts the buffers the graph was late for (heard as clicks).
-
-On Windows the output is WASAPI: at the rate of the device (the default) and with buffers under 512 samples, the period of the mixer is lowered to the buffer. Measured at 48 kHz: 16 ms with 128 samples, 32 ms with 256, 51 ms with 512 (the default), 62 ms with 1024. Another sample rate works too (Windows converts, with its 10 ms period).""",
+On Windows the output is native WASAPI (with MMCSS Pro Audio): at the rate of the device (the default) and with small buffers, the period of the mixer is lowered to the buffer (`IAudioClient3`).""",
     SeesDocs( "Audio|AudioContext|AudioContext.latency|AudioContext.underruns" ),
     [ExampleDoc("""// A small buffer, for a graph that reacts at once (an instrument played with the keyboard)
 var dsp = Audio.getContext(256, 2, 48000);
 console.log("buffers of " + dsp.bufferSize + " samples, latency " + (dsp.latency * 1000).toFixed(1) + " ms");""")],
     IS_Static, IS_Public, IS_Fast,
-    [ParamDoc( "buffersize", "Samples per buffer: 0 (chosen for the system: 512 on Windows), or 128, 256, 512, 1024, 2048, 4096, 8192, 16384", "integer", "0", IS_Optional ) ,
-     ParamDoc( "channels", "Number of channels to use, 1 to 32", "integer", "2", IS_Optional ) ,
-     ParamDoc( "sampleRate", "Sample rate, 22050 to 96000. By default the rate of the device (its mixer on Windows), else 44100", "integer", "0", IS_Optional ) ],
+    [ParamDoc( "buffersize", "Samples per block, per channel (power of two, 32 to 16384; default 1024)", "integer", "0", IS_Optional ) ,
+     ParamDoc( "channels", "Number of channels to use (1 to 32)", "integer", "2", IS_Optional ) ,
+     ParamDoc( "sampleRate", "Sample rate (the one of the output device by default)", "integer", "0", IS_Optional ) ],
     ReturnDoc( "AudioContext instance", "AudioContext" )
 )
 
@@ -525,16 +542,18 @@ FieldDoc( "AudioContext.sampleRate", "Get the samplerate for the `AudioContext`.
     NO_Default
 )
 
-FieldDoc( "AudioContext.latency", """The time between a sample computed by the graph and the time it's heard, in seconds: what the graph keeps ready for the output, and the latency of the system.""",
-    SeesDocs( "Audio.getContext|AudioContext.bufferSize|AudioContext.underruns" ),
+FieldDoc( "AudioContext.latency", """The time, in seconds, between a block of samples leaving the graph and its sound : what waits for the output device, and what the device says it takes.
+
+It's 0 until the output is opened (the `target` node is created), and it moves while sound plays.""",
+    SeesDocs( "Audio|AudioContext|AudioContext.volume|AudioContext.bufferSize|AudioContext.channels|AudioContext.sampleRate|AudioContext.underruns" ),
     NO_Examples,
     IS_Dynamic, IS_Public, IS_Readonly,
     "float",
     NO_Default
 )
 
-FieldDoc( "AudioContext.underruns", """The number of times the output had to play silence because the graph was late, since the context was created (the end of a sound counts once too). It grows when the nodes need more time than the duration of a buffer: use a bigger buffer, or do less in the JS of the nodes.""",
-    SeesDocs( "Audio.getContext|AudioContext.bufferSize|AudioContext.latency" ),
+FieldDoc( "AudioContext.underruns", """How many times the output device asked for sound and got less than it wanted while a source was playing, since the context exists. Each one is a gap that was heard : the audio thread was late (a custom node that takes too long, a machine that is too busy).""",
+    SeesDocs( "Audio|AudioContext|AudioContext.volume|AudioContext.bufferSize|AudioContext.channels|AudioContext.sampleRate|AudioContext.latency" ),
     [ExampleDoc("""var dsp = Audio.getContext(128);
 setInterval(function() {
     console.log("gaps so far: " + dsp.underruns);
@@ -544,6 +563,13 @@ setInterval(function() {
     NO_Default
 )
 
+FieldDoc( "AudioContext.backend", """What plays the sound : `"wasapi"` on Windows, or `"cubeb"` / `"portaudio"` (with cubeb, followed by the backend it picked on this machine: `"cubeb/audiounit-rust"` on macOS, `"cubeb/pulse"`, `"cubeb/alsa"`...).""",
+    SeesDocs( "Audio|AudioContext|AudioContext.volume|AudioContext.bufferSize|AudioContext.channels|AudioContext.sampleRate" ),
+    NO_Examples,
+    IS_Dynamic, IS_Public, IS_Readonly,
+    "string",
+    NO_Default
+)
 FieldDoc( "AudioContext.volume", "Set or Get volume on the `AudioContext`.",
     SeesDocs( "Audio|AudioContext|AudioContext.volume|AudioContext.bufferSize|AudioContext.channels|AudioContext.sampleRate" ),
     [ExampleDoc("""var dsp = Audio.getContext();
@@ -682,6 +708,26 @@ FieldDoc( "Video.width", "The width of the video.",
     NO_Default
 )
 
+FieldDoc( "Video.shownFrames", """The number of pictures of the video that were displayed since it was created.
+
+With `Video.droppedFrames` it tells how well a video plays : a video of 60 pictures per second that plays for 10 seconds shows 600 of them, or drops the ones it doesn't.""",
+    SeesDocs("Video.droppedFrames|Video.position" ),
+    NO_Examples,
+    IS_Dynamic, IS_Public, IS_Readonly,
+    "integer",
+    NO_Default
+)
+
+FieldDoc( "Video.droppedFrames", """The number of pictures of the video that were decoded but not displayed while it played, because their time had passed.
+
+The pictures left out by a seek aren't counted.""",
+    SeesDocs("Video.shownFrames|Video.position" ),
+    NO_Examples,
+    IS_Dynamic, IS_Public, IS_Readonly,
+    "integer",
+    NO_Default
+)
+
 FieldDoc( "Video.height", "The height of the video.",
     SeesDocs("Canvas|Image|Video.height|Video.width|Video.position|Video.duration|Video.metadata|Video.bitrate|Video.frame|Video.canvas" ),
     NO_Examples,
@@ -717,7 +763,9 @@ video.addEventListener("frame", function() {
     [ ParamDoc( "video", "Video instance", "Video", NO_Default, IS_Obligated ) ]
 )
 
-ConstructorDoc( "Video", "Create a new Video instance.",
+ConstructorDoc( "Video", """Create a new Video instance.
+
+A video that plays, or that is being opened, lives until it's paused, stopped or closed. Otherwise it's released, with its canvas, once nothing refers to it.""",
     [ SeeDoc( "Image" ), SeeDoc( "Audio" ) ],
     [ ExampleDoc("""var c = new Canvas(720, 400);
 var ctx = c.getContext("2d");
@@ -776,11 +824,11 @@ src.position += 5; // seek 5 seconds forwards""")],
             NO_Default
     )
 
-    FieldDoc( i + ".duration", "The duration of the " + i + " in seconds." + more,
+    FieldDoc( i + ".duration", "The duration of the " + i + " in seconds (not a whole number)." + more,
             SeesDocs( i + ".position|" + i + ".metadata|" + i + ".bitrate" ),
             NO_Examples,
             IS_Dynamic, IS_Public, IS_Readonly,
-            "integer",
+            "float",
             NO_Default
     )
 

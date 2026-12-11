@@ -11,34 +11,22 @@
 #include <vector>
 #include <pthread.h>
 
+#include <atomic>
+#include <vector>
+
 #include <ape_netlib.h>
 #include "Core/SharedMessages.h"
 
 #include "AV.h"
-
-struct PaUtilRingBuffer;
-struct PaStreamCallbackTimeInfo;
-typedef void PaStream;
-typedef unsigned long PaStreamCallbackFlags;
-typedef int PaStreamCallback(const void *input,
-                             void *output,
-                             unsigned long frameCount,
-                             const PaStreamCallbackTimeInfo *timeInfo,
-                             PaStreamCallbackFlags statusFlags,
-                             void *userData);
 
 namespace Nidium {
 namespace AV {
 
 #define SPAM(a) (void)0
 
-#define NIDIUM_AUDIO_CHECK_EXIT_THREAD \
-    if (audio->m_ThreadShutdown) {     \
-        SPAM(("Exiting\n"));           \
-        return NULL;                   \
-    }
-
 class AudioSource;
+class AudioOutput;
+class RingBuffer;
 class AudioNode;
 class AudioNodeTarget;
 class NodeLink;
@@ -92,38 +80,31 @@ public:
     ape_global *m_Net;
 
     AudioParameters *m_OutputParameters;
-    AudioParameters *m_InputParameters;
     Core::SharedMessages *m_SharedMsg;
-    int m_SourcesCount;
-    int64_t m_PlaybackStartTime;
-    int64_t m_PlaybackConsumedFrame;
     AudioNodeTarget *m_Output;
 
     static void *queueThread(void *args);
     void bufferData();
-    static int InitPortAudioOutput(AudioParameters *params,
-                                   PaStream **outputStream,
-                                   PaStreamCallback *callback,
-                                   void *userData);
-    static int GetOutputBufferSize(AudioParameters *params);
+    /* Starts the output device. 0 when it plays */
     int openOutput();
-    int openInput();
     AudioNode *addSource(AudioNode *source, bool externallyManaged);
     void removeSource(AudioNode *source);
     AudioNode *createNode(Audio::Node node, int input, int ouput);
-    bool connect(NodeLink *input, NodeLink *output);
-    bool disconnect(NodeLink *input, NodeLink *output);
+    bool connect(NodeLink *output, NodeLink *input);
+    bool disconnect(NodeLink *output, NodeLink *input);
+    /* For the nodes : they tell when they come, go, and when their wires change */
+    void addNode(AudioNode *node);
+    void removeNode(AudioNode *node);
+    void updateGraph();
     void setVolume(float volume);
     float getVolume();
-    static int getOutputBufferSize();
+    /*
+        Seconds between a block of the graph and its sound : what waits
+        for the device, and what the device says it takes.
+    */
     double getLatency();
     /*
-        The latency of the output once it's opened, in seconds : what the graph
-        keeps ready, and the latency of the system.
-    */
-    double getOutputLatency();
-    /*
-        What the output is : "wasapi" or "portaudio", the mode ("shared",
+        What the output is : "wasapi", "cubeb" or "portaudio", the mode ("shared",
         "shared-low-latency", "exclusive"), the period of the device and its
         buffer (frames), the latency the driver reports, and the one measured
         (written and not played yet), in seconds.
@@ -143,14 +124,28 @@ public:
     /*
         The clock of the output device : |frames| played at |time| (seconds
         of MIDIClock::Now()). False when the output doesn't give it
-        (PortAudio) or before its first period.
+        or before its first period.
     */
     bool getOutputClock(int64_t *frames, double *time);
-    /* The gaps in the output since it was opened, see renderOutput() */
-    uint32_t getUnderruns()
-    {
-        return m_Underruns;
-    }
+    /*
+        Which frame is heard now, counted from the first one the graph gave
+        to the output (m_FramesQueued counts them) : what the device took,
+        where it is in what it took last, minus what it says it needs to
+        play it. It moves with the time, not with the callbacks of the
+        device : a source tells from it what is heard of its file, see
+        AudioSource::getClock(). Any thread.
+    */
+    double getHeardFrame();
+    /* The frames the graph gave to the output (queue thread) */
+    std::atomic<uint64_t> m_FramesQueued{ 0 };
+    /*
+        How many times the device asked for sound and got less than it
+        wanted while a source was playing : each one is a gap that was
+        heard.
+    */
+    uint64_t getUnderruns();
+    /* The library that plays the sound, see AudioOutput::name() */
+    const char *getBackend();
     void wakeup(bool block = true);
     void shutdown();
     void lockSources();
@@ -202,7 +197,7 @@ public:
 
     void graphChanged()
     {
-        m_GraphChanged = true;
+        this->updateGraph();
     }
     void postMessage(AudioMessageCallback cbk, void *custom);
     void postMessage(AudioMessageCallback cbk, void *custom, bool block);
@@ -219,45 +214,51 @@ private:
         AudioSources *prev;
     };
 
-    PaStream *m_InputStream;
-    PaStream *m_OutputStream;
-    /* The output of Windows, when PortAudio isn't used (see openOutput()) */
-    WasapiOutput *m_Wasapi = nullptr;
-    /* Gives the output |frames| frames from the queue (on the thread of the output) */
-    void renderOutput(float *out, unsigned long frames, bool systemUnderflow);
-    static void WasapiRender(void *user, float *out, int frames);
-    float *m_rBufferOutData;
-    float m_volume;
+    /* The device. Null when the system has none */
+    AudioOutput *m_Device;
+    bool m_DeviceOpened = false;
+    /* The members below that are atomic are set by one thread and read by others */
+    std::atomic<float> m_volume;
+    /* NIDIUM_MUTE is set : the graph runs as usual, what goes out is silence */
+    bool m_Muted = false;
     pthread_t m_ThreadQueue;
     NIDIUM_PTHREAD_VAR_DECL(m_QueueHaveData)
     NIDIUM_PTHREAD_VAR_DECL(m_QueueHaveSpace)
     NIDIUM_PTHREAD_VAR_DECL(m_QueueMessagesFlushed)
     pthread_mutex_t m_ShutdownLock, m_RecurseLock, m_SourcesLock;
-    PaUtilRingBuffer *m_rBufferOut;
-    bool m_HaveData, m_NotEmpty;
-    bool m_QueueFreeLock;
-    /* The nodes in the order they are processed, see buildOrder() */
+    /* What goes to the device : interleaved samples, written by the queue thread */
+    RingBuffer *m_rBufferOut;
+    /* One block, interleaved, on its way there */
+    float *m_Block = nullptr;
+    /* One channel of a block, to sum what comes to an input */
+    float *m_Scratch = nullptr;
+    /* Every node, and the ones a round goes through, in order : see updateGraph() */
+    std::vector<AudioNode *> m_Nodes;
     std::vector<AudioNode *> m_Order;
-    bool m_GraphChanged = true;
-    uint64_t m_Visit    = 0;
-    void buildOrder();
-    void visitNode(AudioNode *node);
-    /* Samples (per channel) the queue thread keeps ready in m_rBufferOut */
-    std::atomic<unsigned int> m_QueueFrames{ 0 };
-    /* What m_rBufferOut can hold, in frames */
-    unsigned int m_RingFrames = 0;
-    double m_OutputLatency     = 0;
-    std::atomic<uint32_t> m_Underruns{ 0 };
+    /* The most frames the device asked for at once */
+    std::atomic<int> m_PeriodFrames{ 0 };
+    /* A source was playing at the last round */
+    std::atomic<bool> m_Feeding{ false };
+    std::atomic<uint64_t> m_Underruns{ 0 };
     std::atomic<int64_t> m_SampleTime{ 0 };
     std::atomic<float> m_Load{ 0 };
     /* MIDIClock::Now() of the sample 0 of the graph, see sampleTimeAt() */
     std::atomic<double> m_ClockOrigin{ 0 };
     std::atomic<float> m_PeakLoad{ 0 };
-    bool m_LastCallbackFull = false;
-    bool m_SharedMsgFlush;
-    bool m_ThreadShutdown;
+    /*
+        What the device took : the frames before its last callback, the ones
+        of that callback and its time (microseconds). Written by the
+        callback only ; m_PlayedSeq is odd while it does, and has another
+        value afterwards, so that who reads them knows they go together.
+    */
+    std::atomic<uint32_t> m_PlayedSeq{ 0 };
+    std::atomic<uint64_t> m_PlayedBefore{ 0 };
+    std::atomic<int> m_PlayedCount{ 0 };
+    std::atomic<int64_t> m_PlayedAt{ 0 };
+    std::atomic<bool> m_QueueFreeLock;
+    std::atomic<bool> m_SharedMsgFlush;
+    std::atomic<bool> m_ThreadShutdown;
     AudioSources *m_Sources;
-    int m_QueueCount;
 
     void readMessages();
     void readMessages(bool flush);
@@ -265,18 +266,8 @@ private:
     bool canWriteFrame();
 
     inline bool haveSourceActive(bool excludeExternal);
-    static int paOutputCallback(const void *inputBuffer,
-                                void *outputBuffer,
-                                unsigned long framesPerBuffer,
-                                const PaStreamCallbackTimeInfo *timeInfo,
-                                PaStreamCallbackFlags statusFlags,
-                                void *userData);
-
-    int paOutputCallbackMethod(const void *inputBuffer,
-                               void *outputBuffer,
-                               unsigned long framesPerBuffer,
-                               const PaStreamCallbackTimeInfo *timeInfo,
-                               PaStreamCallbackFlags statusFlags);
+    /* Called by the device, see AudioOutput */
+    static void OutputCallback(void *user, float *out, int frames);
 };
 
 } // namespace AV

@@ -361,6 +361,8 @@ private:
         int32_t bounds[4];
         /* Its transformation (CanvasHandler::m_Transform), identity when none */
         float matrix[9];
+        /* The size an image is stretched to, when it's not its own */
+        float stretchWidth = 0, stretchHeight = 0;
 
         bool operator==(const Composition &) const = default;
     };

@@ -12,7 +12,7 @@
 #include <stdbool.h>
 #include <math.h>
 
-#include <pa_ringbuffer.h>
+#include "RingBuffer.h"
 
 
 extern "C" {
@@ -28,24 +28,14 @@ namespace Nidium {
 namespace AV {
 
 #define MAX_FAILED_DECODING 50
-#define NODE_IO_FOR(i, io)         \
-    int I = 0;                     \
-    while (I < io->m_Count) {      \
-        if (io->wire[i] != NULL) { \
-            I++;
-#define NODE_IO_FOR_END(i) \
-    }                      \
-    i++;                   \
-    }
-
 // {{{ AudioNode
 AudioNode::AudioNode(int inCount, int outCount, Audio *audio)
     : m_NullFrames(true), m_Processed(false), m_IsConnected(false),
       m_InCount(inCount), m_OutCount(outCount), m_Audio(audio),
       m_DoNotProcess(false)
 {
-    SPAM(("AudioNode init located at %p\n", this));
-    int max;
+    int max   = (inCount > outCount ? inCount : outCount);
+    int bytes = m_Audio->m_OutputParameters->m_BufferSize;
 
     // Init exports array
     for (int i = 0; i < NIDIUM_AUDIO_NODE_ARGS_SIZE; i++) {
@@ -55,7 +45,6 @@ AudioNode::AudioNode(int inCount, int outCount, Audio *audio)
     memset(m_Input, 0, sizeof(m_Input));
     memset(m_Output, 0, sizeof(m_Output));
 
-    // Init node IO queue
     for (int i = 0; i < inCount; i++) {
         m_Input[i] = new NodeLink(NodeLink::kNodeLink_Input, i, this);
     }
@@ -64,24 +53,14 @@ AudioNode::AudioNode(int inCount, int outCount, Audio *audio)
         m_Output[i] = new NodeLink(NodeLink::kNodeLink_Output, i, this);
     }
 
-    // Malloc node I/O frames
-    max      = (inCount > outCount ? inCount : outCount);
-    m_Frames = static_cast<float **>(calloc(max, sizeof(void *)));
+    /* Silence, see m_Frames */
+    m_Frames = static_cast<float **>(calloc(max > 0 ? max : 1, sizeof(float *)));
 
     for (int i = 0; i < max; i++) {
-        m_Frames[i] = NULL;
+        m_Frames[i] = static_cast<float *>(calloc(1, bytes));
     }
 
-    // More output than input
-    // malloc() the frames
-    if (outCount > inCount || inCount == 0) {
-        int s = inCount == 0 ? 0 : outCount - inCount;
-        for (int i = 0; i < outCount; i++) {
-            if (i >= s) {
-                m_Frames[i] = this->newFrame();
-            }
-        }
-    }
+    m_Audio->addNode(this);
 }
 
 AudioNode::Message::Message(AudioNode *node,
@@ -161,312 +140,98 @@ bool AudioNode::set(const char *name,
     return false;
 }
 
-void AudioNode::updateWiresFrame(int channel, float *frame)
+bool AudioNode::queue(NodeLink *out, NodeLink *in)
 {
-    this->updateWiresFrame(channel, frame, NULL);
-}
-void AudioNode::updateWiresFrame(int channel, float *frame, float *discardFrame)
-{
-    std::vector<AudioNode *> seen;
-    this->updateWiresFrame(channel, frame, discardFrame, seen);
-}
-
-void AudioNode::updateWiresFrame(int channel,
-                                 float *frame,
-                                 float *discardFrame,
-                                 std::vector<AudioNode *> &seen)
-{
-    /* Around a loop, back to a node already updated */
-    if (std::find(seen.begin(), seen.end(), this) != seen.end()) {
-        return;
-    }
-    seen.push_back(this);
-
-    // Stop updating wire when a framed owned by the node is met
-    // Note : If the frame owned is the one that need to be updated
-    // (dicardFrame) do not stop and update it
-    if (m_Frames[channel] != NULL && m_Frames[channel] != discardFrame
-        && this->isFrameOwner(m_Frames[channel])) {
-        return;
+    if (out->find(in->m_Node, in->m_Channel) != -1) {
+        /* Already wired : twice would be twice as loud */
+        return true;
     }
 
-    m_Frames[channel] = frame;
-
-    if (channel >= m_OutCount || !m_Output[channel]) {
-        return;
-    }
-
-    /* The wires removed leave holes */
-    for (int i = 0; i < NIDIUM_AUDIO_NODE_WIRE_SIZE; i++) {
-        NodeIO *wire = m_Output[channel]->wire[i];
-        if (wire != NULL) {
-            wire->m_Node->updateWiresFrame(channel, frame, discardFrame, seen);
-        }
-    }
-}
-
-bool AudioNode::queue(NodeLink *in, NodeLink *out)
-{
-    SPAM(("Connect in node %p; out node %p\n", in->m_Node, out->m_Node));
-    NodeIO **inLink;
-    NodeIO **outLink;
-
-    // First, make sure we have enough space to connect wire
-    inLink  = this->getWire(m_Input[out->m_Channel]);
-    outLink = this->getWire(in->m_Node->m_Output[in->m_Channel]);
-
-    if (inLink == NULL || outLink == NULL) {
+    if (in->m_Wires.size() >= NIDIUM_AUDIO_NODE_WIRE_SIZE
+        || out->m_Wires.size() >= NIDIUM_AUDIO_NODE_WIRE_SIZE) {
         return false;
     }
 
     m_Audio->lockQueue();
-    // Connect blocks frames
-    if (in->m_Node->m_Frames[in->m_Channel] == NULL) {
-        SPAM(("Malloc frame\n"));
-        in->m_Node->m_Frames[in->m_Channel] = in->m_Node->newFrame();
-        // m_Frames[out->m_Channel] = in->m_Node->m_Frames[in->m_Channel];
-    }
 
-    if (out->m_Count == 0 && in->m_Count == 0 && in->m_Node != out->m_Node) {
-        SPAM(("Frame previously assigned\n"));
-        // Frame was previously assigned, update next outputs
-        if (m_Frames[out->m_Channel] != NULL) {
-            float *discard           = m_Frames[out->m_Channel];
-            m_Frames[out->m_Channel] = NULL;
+    in->m_Wires.push_back({ out->m_Node, out->m_Channel });
+    out->m_Wires.push_back({ in->m_Node, in->m_Channel });
 
-            SPAM(("Update wires\n"));
-            this->updateWiresFrame(
-                out->m_Channel, in->m_Node->m_Frames[in->m_Channel], discard);
-
-            SPAM(("Freeing frame @ %p\n", discard));
-            free(discard);
-        }
-        m_Frames[out->m_Channel] = in->m_Node->m_Frames[in->m_Channel];
-    } else if (out->m_Count == 1 || in->m_Count == 1
-               || in->m_Node == out->m_Node) {
-        // Multiple input or output on same channel
-        // need to use an internal buffer
-
-        m_Frames[out->m_Channel] = this->newFrame();
-
-        SPAM(("Update wires\n"));
-        this->updateWiresFrame(out->m_Channel, m_Frames[out->m_Channel]);
-
-        SPAM(("Using custom frames\n"));
-    }
-
-    // Then connect wires
-    *inLink = new NodeIO(in->m_Node, in->m_Channel);
-
-    // And update input node wires
-    *outLink = new NodeIO(out->m_Node, out->m_Channel);
-
-    in->m_Count++;
-    out->m_Count++;
-
-    /* The order of the nodes and the loops are found again, see Audio::buildOrder() */
-    m_Audio->graphChanged();
-
-    // Go trought all the node connected to this one,
-    // and update "isConnected" for each one.
-    in->m_Node->updateIsConnected();
-
+    m_Audio->updateGraph();
     m_Audio->unlockQueue();
 
     return true;
 }
 
-bool AudioNode::unqueue(NodeLink *input, NodeLink *output)
+bool AudioNode::unqueue(NodeLink *out, NodeLink *in)
 {
     m_Audio->lockQueue();
-    NodeLink *wiresIn, *wiresOut;
-    int count;
 
-    wiresIn  = m_Input[output->m_Channel];
-    wiresOut = input->m_Node->m_Output[input->m_Channel];
+    int at = in->find(out->m_Node, out->m_Channel);
 
-    /*
-        Find connecting wires and delete them. The wires removed leave holes
-        (getWire() takes the first free slot) : every slot is looked at, not
-        the m_Count first ones.
-    */
-    (void)count;
-    for (int i = 0; i < NIDIUM_AUDIO_NODE_WIRE_SIZE; i++) {
-        if (wiresIn->wire[i] != NULL
-            && wiresIn->wire[i]->m_Node == input->m_Node) {
-            delete wiresIn->wire[i];
-            wiresIn->wire[i] = NULL;
-            wiresIn->m_Count--;
-            break;
-        }
+    if (at != -1) {
+        in->m_Wires.erase(in->m_Wires.begin() + at);
     }
 
-    for (int i = 0; i < NIDIUM_AUDIO_NODE_WIRE_SIZE; i++) {
-        if (wiresOut->wire[i] != NULL
-            && wiresOut->wire[i]->m_Node == output->m_Node) {
-            delete wiresOut->wire[i];
-            wiresOut->wire[i] = NULL;
-            wiresOut->m_Count--;
-            break;
-        }
+    at = out->find(in->m_Node, in->m_Channel);
+
+    if (at != -1) {
+        out->m_Wires.erase(out->m_Wires.begin() + at);
     }
 
-    // Check if no remaning wire exist on the node channel
-    bool empty = true;
-    for (int i = 0; i < NIDIUM_AUDIO_NODE_WIRE_SIZE; i++) {
-        if (wiresIn->wire[i] != NULL) {
-            empty = false;
-        }
-    }
-
-    if (empty) {
-        // Output node input channel is orpheline, set his frame to null
-        // If the frame is needed later, the fx queue will handle it
-        if (m_Frames[output->m_Channel] != NULL
-            && this->isFrameOwner(m_Frames[output->m_Channel])) {
-            free(m_Frames[output->m_Channel]);
-        }
-        m_Frames[output->m_Channel] = NULL;
-        // Forward update the queue
-        this->updateWiresFrame(output->m_Channel, m_Frames[output->m_Channel]);
-        wiresIn->m_Count = 0;
-    }
-
-    /* The two nodes may not be wired together anymore */
-    this->updateIsConnected();
-    input->m_Node->updateIsConnected();
-    m_Audio->graphChanged();
-
+    m_Audio->updateGraph();
     m_Audio->unlockQueue();
+
     return true;
 }
 
-void AudioNode::ownFrame(int channel)
+bool AudioNode::run(float *scratch)
 {
-    if (m_Frames[channel] != NULL && this->isFrameOwner(m_Frames[channel])) {
-        return;
-    }
+    int frames   = m_Audio->m_OutputParameters->m_FramesPerBuffer;
+    size_t bytes = static_cast<size_t>(frames) * sizeof(float);
 
-    /* The nodes after this one that shared the frame share the new one */
-    float *frame      = this->newFrame();
-    m_Frames[channel] = NULL;
-    this->updateWiresFrame(channel, frame);
-}
-
-void AudioNode::processBlock()
-{
-    SPAM(("Process block on %p\n", this));
-
-    if (!m_IsConnected) {
-        SPAM(("    Node is not connected %p\n", this));
-        return;
-    }
-
-    /* m_BufferSize is the size in bytes of one channel */
-    size_t frameBytes = m_Audio->m_OutputParameters->m_BufferSize;
-    int frameSamples  = m_Audio->m_OutputParameters->m_FramesPerBuffer;
-
-    // Some sanity check and merge input if needed
     for (int i = 0; i < m_InCount; i++) {
-        // Something is wrong (ie : node is not connected)
-        if (m_Frames[i] == NULL) {
-            SPAM(("    => Found a NULL frame. Fixing it\n"));
-            m_Frames[i] = this->newFrame();
-            this->updateWiresFrame(i, m_Frames[i]);
-        }
+        float *mix = nullptr;
+        int count  = 0;
 
-        /*
-            With one input, the frame of the channel is usually the one of
-            the node before : nothing to do. Else it's the sum of the
-            inputs. That includes a lone input with its own frame, which is
-            what is left when the other inputs were disconnected, and a
-            feedback (its block is the one of the round before).
-        */
-        bool mix = m_Input[i]->m_Count > 1 || m_Input[i]->m_HaveFeedback;
-
-        if (m_Input[i]->m_Count == 1 && !m_Input[i]->m_HaveFeedback) {
-            int j = 0;
-            NODE_IO_FOR(j, m_Input[i])
-            mix = m_Input[i]->wire[j]->frame() != m_Frames[i];
-            NODE_IO_FOR_END(j)
-        }
-
-        if (mix) {
-            memset(m_Frames[i], 0, frameBytes);
-
-            // Merge all input
-            int j = 0;
-            NODE_IO_FOR(j, m_Input[i])
-            NodeIO *wire = m_Input[i]->wire[j];
-            /* A node that isn't fed anymore has no frame, or an old one */
-            float *inFrame = wire->m_Feedback ? wire->m_Delay : wire->frame();
-            if (inFrame != NULL && m_Frames[i] != inFrame
-                && wire->m_Node->m_IsConnected) {
-                SPAM(("    Merging input #%d from %p to %p\n",
-                      m_Input[i]->m_Channel, wire->m_Node, this));
-                for (int k = 0; k < frameSamples; k++) {
-                    m_Frames[i][k] += inFrame[k];
-                }
+        for (const NodeLink::Wire &wire : m_Input[i]->m_Wires) {
+            /* A node that isn't fed anymore has an old block */
+            if (!wire.m_Node->m_IsConnected) {
+                continue;
             }
-            NODE_IO_FOR_END(j)
+
+            float *from = wire.m_Node->m_Frames[wire.m_Channel];
+
+            if (++count == 1) {
+                mix = from;
+                continue;
+            }
+
+            /*
+                The sum is made apart : one of the wires can come from
+                this node (a feedback), whose block of the last round is
+                where the sum goes.
+            */
+            if (count == 2) {
+                memcpy(scratch, mix, bytes);
+                mix = scratch;
+            }
+
+            for (int k = 0; k < frames; k++) {
+                scratch[k] += from[k];
+            }
+        }
+
+        if (mix == nullptr) {
+            memset(m_Frames[i], 0, bytes);
+        } else if (mix != m_Frames[i]) {
+            memcpy(m_Frames[i], mix, bytes);
         }
     }
 
-    if (!m_DoNotProcess) {
-        if (!this->process()) {
-            SPAM(("Failed to process node at %p\n", this));
-            m_Processed = true;
-            return; // XXX : This need to be double checked
-        }
-    } else {
-        SPAM(("Node marked as doNotProcess\n"));
-    }
-
-    for (int i = 0; i < m_OutCount; i++) {
-        int j = 0;
-        NODE_IO_FOR(j, m_Output[i])
-        NodeIO *wire = m_Output[i]->wire[j];
-        if (wire->m_Feedback) {
-            /* Read by the next round, see NodeIO */
-            if (wire->m_Peer && wire->m_Peer->m_Delay) {
-                if (m_Frames[i] != NULL) {
-                    memcpy(wire->m_Peer->m_Delay, m_Frames[i], frameBytes);
-                } else {
-                    memset(wire->m_Peer->m_Delay, 0, frameBytes);
-                }
-            }
-        } else if (m_Output[i]->m_Count > 1) {
-            // Have multiple data on one output.
-            // Copy output data to next bloc
-            float *outFrame = wire->frame();
-            if (outFrame != NULL && m_Frames[i] != NULL
-                && outFrame != m_Frames[i]) {
-                memcpy(outFrame, m_Frames[i], frameBytes);
-            }
-        }
-        NODE_IO_FOR_END(j)
-    }
-
-    SPAM(("Marking node %p as processed\n", this));
     m_Processed = true;
-}
 
-float *AudioNode::newFrame()
-{
-/* Number of samples of a frame (one channel) */
-#define FRAME_SIZE m_Audio->m_OutputParameters->m_FramesPerBuffer
-    float *ret = static_cast<float *>(
-        calloc(FRAME_SIZE * sizeof(float) + sizeof(void *), 1));
-    if (ret != NULL) {
-        // Store at the end of the frame array
-        // a pointer to the frame owner
-        ptrdiff_t addr = reinterpret_cast<ptrdiff_t>(this);
-        void *p        = reinterpret_cast<void *>(addr);
-        float *tmp = &ret[FRAME_SIZE];
-        memcpy(tmp, &p, sizeof(void *));
-    }
-    return ret;
-#undef FRAME_SIZE
+    return m_DoNotProcess || this->process();
 }
 
 void AudioNode::post(int msg, ExportsArgs *arg, void *val, unsigned long size)
@@ -480,130 +245,41 @@ AudioNode::~AudioNode()
     // NOTE : The caller is responsible for calling Audio::lockQueue();
     // before deleting a node
 
-    // Disconnect algorithm :
-    //  - Start from the node and free internal frames (frame id > input count)
-    //  - Go trought all input wire to find connected node
-    //      - Itterate over nodes output and delete the wire
-    //  - Delete destructing node input wire
-    //
-    //  - Go trought all output
-    //      - Free frame owned by the node, set it to NULL then forward update
-    //      the frames for output nodes (the frames will be set to NULL, if
-    //      needed the FX queue will alloc a new frame on next run)
-    //  - Delete the wires, using the same technique than inputs
+    int max = m_InCount > m_OutCount ? m_InCount : m_OutCount;
 
-    /* The nodes wired to this one : they may not be connected anymore without it */
-    std::vector<AudioNode *> neighbours;
-
+    /* The other end of each wire forgets it */
     for (int i = 0; i < m_InCount; i++) {
-        for (int j = 0; j < NIDIUM_AUDIO_NODE_WIRE_SIZE; j++) {
-            if (m_Input[i]->wire[j] && m_Input[i]->wire[j]->m_Node != this) {
-                neighbours.push_back(m_Input[i]->wire[j]->m_Node);
+        for (const NodeLink::Wire &wire : m_Input[i]->m_Wires) {
+            if (wire.m_Node != this) {
+                NodeLink *out = wire.m_Node->m_Output[wire.m_Channel];
+                int at        = out->find(this, i);
+
+                if (at != -1) {
+                    out->m_Wires.erase(out->m_Wires.begin() + at);
+                }
             }
         }
     }
 
     for (int i = 0; i < m_OutCount; i++) {
-        for (int j = 0; j < NIDIUM_AUDIO_NODE_WIRE_SIZE; j++) {
-            if (m_Output[i]->wire[j] && m_Output[i]->wire[j]->m_Node != this) {
-                neighbours.push_back(m_Output[i]->wire[j]->m_Node);
-            }
-        }
-    }
+        for (const NodeLink::Wire &wire : m_Output[i]->m_Wires) {
+            if (wire.m_Node != this) {
+                NodeLink *in = wire.m_Node->m_Input[wire.m_Channel];
+                int at       = in->find(this, i);
 
-    SPAM(("--- Disconnect inputs\n"));
-    for (int i = 0; i < m_InCount; i++) {
-        int count = m_Input[i]->m_Count;
-        SPAM(("    node have %d input\n", count));
-        // Free internal frames
-        if (i > m_OutCount) {
-            if (m_Frames[i] != NULL && this->isFrameOwner(m_Frames[i])) {
-                free(m_Frames[i]);
-                m_Frames[i] = NULL;
-            }
-        }
-        // Find all connected inputs (the wires removed leave holes : every slot)
-        for (int j = 0; j < NIDIUM_AUDIO_NODE_WIRE_SIZE; j++) {
-            if (m_Input[i]->wire[j] != NULL) { // Got a wire to a node
-                AudioNode *outNode = m_Input[i]->wire[j]->m_Node;
-                SPAM(("    found a wire to node %p\n", outNode));
-                SPAM(("    output node have %d output\n", m_OutCount));
-                for (int k = 0; k < outNode->m_OutCount;
-                     k++) { // Go trought each output and wire
-                    int wireCount = outNode->m_Output[k]->m_Count;
-                    SPAM(("      #%d wire = %d\n", k, wireCount));
-                    for (int l = 0; l < NIDIUM_AUDIO_NODE_WIRE_SIZE; l++) {
-                        if (outNode->m_Output[k]->wire[l] != NULL) {
-                            SPAM(("      wire=%d node=%p\n", l,
-                                  outNode->m_Output[k]->wire[l]->m_Node));
-                            // Found a wire connected to this node, delete it
-                            if (outNode->m_Output[k]->wire[l]->m_Node == this) {
-                                SPAM(("      DELETE\n"));
-                                delete outNode->m_Output[k]->wire[l];
-                                outNode->m_Output[k]->wire[l] = NULL;
-                                outNode->m_Output[k]->m_Count--;
-                            }
-                        }
-                    }
+                if (at != -1) {
+                    in->m_Wires.erase(in->m_Wires.begin() + at);
                 }
-                SPAM(("    Deleting input wire\n"));
-                // Deleting input wire
-                delete m_Input[i]->wire[j];
-                m_Input[i]->wire[j] = NULL;
-                m_Input[i]->m_Count--;
             }
         }
     }
 
+    /* The nodes it was wired to may not be connected anymore */
+    m_Audio->removeNode(this);
 
-    SPAM(("--- Disconnect ouputs\n"));
-    for (int i = 0; i < m_OutCount; i++) {
-        int count = m_Output[i]->m_Count;
-        SPAM(("    node have %d output on channel %d/%d\n", count,
-              m_Output[i]->m_Channel, i));
-        // Free remaining frames owned by the node
-        // And forward update it
-        if (m_Frames[i] != NULL && this->isFrameOwner(m_Frames[i])) {
-            float *frame = m_Frames[i];
-            m_Frames[i] = NULL;
-            this->updateWiresFrame(i, m_Frames[i]);
-            free(frame);
-        }
-        for (int j = 0; j < NIDIUM_AUDIO_NODE_WIRE_SIZE; j++) {
-            if (m_Output[i]->wire[j] != NULL) {
-                AudioNode *inNode = m_Output[i]->wire[j]->m_Node;
-                SPAM(("    found a wire to node %p\n", inNode));
-                SPAM(("    input node have %d input\n", m_OutCount));
-                for (int k = 0; k < inNode->m_InCount; k++) {
-                    int wireCount = inNode->m_Input[k]->m_Count;
-                    SPAM(("      #%d wire = %d\n", k, wireCount));
-                    for (int l = 0; l < NIDIUM_AUDIO_NODE_WIRE_SIZE; l++) {
-                        if (inNode->m_Input[k]->wire[l] != NULL) {
-                            SPAM(("      wire=%d node=%p\n", l,
-                                  inNode->m_Input[k]->wire[l]->m_Node));
-                            if (inNode->m_Input[k]->wire[l]->m_Node == this) {
-                                SPAM(("      DELETE\n"));
-                                delete inNode->m_Input[k]->wire[l];
-                                inNode->m_Input[k]->wire[l] = NULL;
-                                inNode->m_Input[k]->m_Count--;
-                            }
-                        }
-                    }
-                }
-                SPAM(("    Deleting input wire\n"));
-                delete m_Output[i]->wire[j];
-                m_Output[i]->wire[j] = NULL;
-                m_Output[i]->m_Count--;
-            }
-        }
+    for (int i = 0; i < max; i++) {
+        free(m_Frames[i]);
     }
-
-    for (AudioNode *node : neighbours) {
-        node->updateIsConnected();
-    }
-
-    /* Before the next round, see Audio::buildOrder() */
-    m_Audio->graphChanged();
 
     free(m_Frames);
 
@@ -623,32 +299,6 @@ AudioNode::~AudioNode()
 
     if (this == m_Audio->m_Output) {
         m_Audio->m_Output = NULL;
-    }
-}
-
-/* Every node that a wire links to this one, directly or not */
-void AudioNode::collectWired(std::vector<AudioNode *> &nodes)
-{
-    if (std::find(nodes.begin(), nodes.end(), this) != nodes.end()) {
-        return;
-    }
-
-    nodes.push_back(this);
-
-    for (int i = 0; i < m_InCount; i++) {
-        for (int j = 0; j < NIDIUM_AUDIO_NODE_WIRE_SIZE; j++) {
-            if (m_Input[i]->wire[j] != NULL) {
-                m_Input[i]->wire[j]->m_Node->collectWired(nodes);
-            }
-        }
-    }
-
-    for (int i = 0; i < m_OutCount; i++) {
-        for (int j = 0; j < NIDIUM_AUDIO_NODE_WIRE_SIZE; j++) {
-            if (m_Output[i]->wire[j] != NULL) {
-                m_Output[i]->wire[j]->m_Node->collectWired(nodes);
-            }
-        }
     }
 }
 
@@ -673,9 +323,8 @@ bool AudioNode::reaches(bool source, std::vector<AudioNode *> &seen)
     seen.push_back(this);
 
     for (int i = 0; i < count; i++) {
-        for (int j = 0; j < NIDIUM_AUDIO_NODE_WIRE_SIZE; j++) {
-            if (links[i]->wire[j] != NULL
-                && links[i]->wire[j]->m_Node->reaches(source, seen)) {
+        for (const NodeLink::Wire &wire : links[i]->m_Wires) {
+            if (wire.m_Node->reaches(source, seen)) {
                 return true;
             }
         }
@@ -685,27 +334,28 @@ bool AudioNode::reaches(bool source, std::vector<AudioNode *> &seen)
 }
 
 /*
-    A node is processed when samples can come to it from a source and go
-    from it to a target. A wire added or removed changes that for all the
-    nodes it links : one that isn't fed anymore must not be mixed by the
-    next one, its frame would be played again and again.
+    A node has its turn after the ones its inputs are wired to. In a loop
+    (a feedback) one of them has to go first : the one the walk meets
+    again, which then reads the block the other made at the last round.
 */
-bool AudioNode::updateIsConnected()
+void AudioNode::order(std::vector<AudioNode *> &nodes,
+                      std::vector<AudioNode *> &seen)
 {
-    std::vector<AudioNode *> nodes;
-    std::vector<AudioNode *> seen;
-
-    this->collectWired(nodes);
-
-    for (AudioNode *node : nodes) {
-        seen.clear();
-        bool fed = node->reaches(true, seen);
-
-        seen.clear();
-        node->m_IsConnected = fed && node->reaches(false, seen);
+    if (std::find(seen.begin(), seen.end(), this) != seen.end()) {
+        return;
     }
 
-    return m_IsConnected;
+    seen.push_back(this);
+
+    for (int i = 0; i < m_InCount; i++) {
+        for (const NodeLink::Wire &wire : m_Input[i]->m_Wires) {
+            if (wire.m_Node->m_IsConnected) {
+                wire.m_Node->order(nodes, seen);
+            }
+        }
+    }
+
+    nodes.push_back(this);
 }
 
 /*
@@ -715,9 +365,7 @@ bool AudioNode::updateIsConnected()
 void AudioNode::silence()
 {
     for (int i = 0; i < m_OutCount; i++) {
-        if (m_Frames[i] != NULL) {
-            this->resetFrame(i);
-        }
+        this->resetFrame(i);
     }
 
     m_NullFrames = true;
@@ -840,14 +488,13 @@ bool AudioNodeCustom::process()
 
 // {{{ AudioSource
 AudioSource::AudioSource(int out, Audio *audio, bool external)
-    : AudioNode(0, out, audio), m_OutputParameters(NULL),
-      m_BufferNotEmpty(NULL), m_rBufferOut(NULL), m_Reader(NULL),
+    : AudioNode(0, out, audio), m_rBufferOut(NULL), m_Reader(NULL),
       m_ExternallyManaged(external), m_Playing(false), m_PlayWhenReady(false),
       m_Stopped(false), m_Loop(false), m_NbChannel(0), m_CodecCtx(NULL),
       m_TmpPacket(NULL), m_Clock(0), m_FrameConsumed(true),
       m_PacketConsumed(true), m_SamplesConsumed(0), m_AudioStream(-1),
       m_FailedDecoding(0), m_SwrCtx(NULL),
-      m_AvioBuffer(NULL), m_rBufferOutData(NULL)
+      m_AvioBuffer(NULL)
 {
     m_DoSemek = false;
     m_Seeking = false;
@@ -963,6 +610,10 @@ void AudioSource::stopThread()
 /* There may be something to do : any thread */
 void AudioSource::wakeup()
 {
+    if (!m_ThreadCreated) {
+        return;
+    }
+
     {
         std::lock_guard<std::mutex> lock(m_WorkMutex);
         m_WorkRequested = true;
@@ -974,6 +625,10 @@ void *AudioSource::decodeThread(void *arg)
 {
     AudioSource *source = static_cast<AudioSource *>(arg);
     Audio *audio        = source->m_Audio;
+
+#ifdef __APPLE__
+    pthread_setname_np("nidium-audio-decode");
+#endif
 
     for (;;) {
         {
@@ -1078,9 +733,6 @@ int AudioSource::initStream()
         return ERR_NO_INFORMATION;
     }
 
-    // Dump information about file onto standard error
-    av_dump_format(m_Container, 0, "Memory input", 0);
-
     // Find first audio stream
     for (unsigned int i = 0; i < m_Container->nb_streams; i++) {
         if (m_Container->streams[i]->codecpar->codec_type
@@ -1104,10 +756,14 @@ int AudioSource::initInternal()
 
     m_NbChannel = m_OutCount;
 
-    m_TmpPacket      = new AVPacket();
-    m_TmpPacket->pts = AV_NOPTS_VALUE;
-    m_TmpPacket->dts = AV_NOPTS_VALUE;
-    m_TmpPacket->pos = -1;
+    /*
+        The packet being decoded : the source's, whoever fills it (the file,
+        or the video this is the sound of). Kept when another file is opened
+        (closeInternal(true)).
+    */
+    if (m_TmpPacket == nullptr && !(m_TmpPacket = av_packet_alloc())) {
+        return ERR_OOM;
+    }
 
     // Find the apropriate codec and open it
     codec = avcodec_find_decoder(stream->codecpar->codec_id);
@@ -1138,32 +794,36 @@ int AudioSource::initInternal()
 
     // Init output buffer
     int bufferSize = m_Audio->m_OutputParameters->m_BufferSize;
-    m_rBufferOut = new PaUtilRingBuffer();
-    if (!(m_rBufferOutData = calloc(bufferSize * NIDIUM_AUDIO_BUFFER_MULTIPLIER,
-                                    Audio::FLOAT32 * m_OutCount))) {
+    m_rBufferOut   = new RingBuffer(Audio::FLOAT32 * m_OutCount,
+                                  bufferSize * NIDIUM_AUDIO_BUFFER_MULTIPLIER);
+    if (!m_rBufferOut->valid()) {
         return ERR_OOM;
     }
 
-    if (0 > PaUtil_InitializeRingBuffer(
-                static_cast<PaUtilRingBuffer *>(m_rBufferOut),
-                (Audio::FLOAT32 * m_OutCount),
-                bufferSize * NIDIUM_AUDIO_BUFFER_MULTIPLIER,
-                m_rBufferOutData)) {
-        fprintf(stderr, "Failed to init output ringbuffer\n");
+    /* A block of the node as the ring buffer has it, see process() */
+    m_Interleaved = static_cast<float *>(
+        calloc(static_cast<size_t>(m_Audio->m_OutputParameters->m_FramesPerBuffer)
+                   * m_OutCount,
+               sizeof(float)));
+    if (m_Interleaved == nullptr) {
         return ERR_OOM;
     }
 
-    AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
-    int outSampleRate      = m_Audio->m_OutputParameters->m_SampleRate;
+    AVChannelLayout out = {};
+    int outSampleRate   = m_Audio->m_OutputParameters->m_SampleRate;
+
+    /* One channel per output of the node : mono, stereo, 5.1... */
+    av_channel_layout_default(&out, m_OutCount);
 
     /*
         swresample converts what the decoder gives to what the graph uses :
-        interleaved floats, stereo, at the sample rate of the output.
+        interleaved floats, the channels of the node, at the sample rate of
+        the output.
     */
     if (m_CodecCtx->sample_fmt != AV_SAMPLE_FMT_FLT
         || m_CodecCtx->sample_rate != outSampleRate
-        || av_channel_layout_compare(&m_CodecCtx->ch_layout, &stereo) != 0) {
-        AVChannelLayout in = {}, out = AV_CHANNEL_LAYOUT_STEREO_DOWNMIX;
+        || av_channel_layout_compare(&m_CodecCtx->ch_layout, &out) != 0) {
+        AVChannelLayout in = {};
         int ret;
 
         // Channel layout is not set, use default one
@@ -1181,10 +841,13 @@ int AudioSource::initInternal()
         av_channel_layout_uninit(&in);
 
         if (ret < 0 || !m_SwrCtx || swr_init(m_SwrCtx) < 0) {
+            av_channel_layout_uninit(&out);
             fprintf(stderr, "Failed to init sample resampling converter\n");
             return ERR_NO_RESAMPLING_CONVERTER;
         }
     }
+
+    av_channel_layout_uninit(&out);
 
     m_Opened    = true;
     m_Processed = false;
@@ -1201,7 +864,7 @@ int AudioSource::initInternal()
 int AudioSource::avail()
 {
     return m_Opened ? static_cast<int>(
-                          PaUtil_GetRingBufferReadAvailable(m_rBufferOut))
+                          static_cast<long>(m_rBufferOut->readAvailable()))
                     : 0;
 }
 
@@ -1259,14 +922,6 @@ bool AudioSource::bufferInternal()
     return true;
 }
 
-// This method is used when the source is externally managed
-// (To fill a packet to the source)
-void AudioSource::buffer(AVPacket *pkt)
-{
-    m_TmpPacket      = pkt;
-    m_PacketConsumed = false;
-}
-
 bool AudioSource::work()
 {
     if (!m_ExternallyManaged) {
@@ -1297,7 +952,7 @@ bool AudioSource::work()
         return false;
     }
 
-    ring_buffer_size_t avail = PaUtil_GetRingBufferWriteAvailable(m_rBufferOut);
+    long avail = static_cast<long>(m_rBufferOut->writeAvailable());
 
     if (avail < m_Audio->m_OutputParameters->m_FramesPerBuffer) {
         SPAM(
@@ -1319,7 +974,7 @@ bool AudioSource::work()
         return true;
     }
 
-    avail     = PaUtil_GetRingBufferWriteAvailable(m_rBufferOut);
+    avail     = static_cast<long>(m_rBufferOut->writeAvailable());
     int write = avail > m_Audio->m_OutputParameters->m_FramesPerBuffer
                     ? m_Audio->m_OutputParameters->m_FramesPerBuffer
                     : avail;
@@ -1467,9 +1122,8 @@ bool AudioSource::convertFrame(AVFrame *frame)
     if (m_TmpFrame.size < maxSamples) {
         free(m_TmpFrame.data);
 
-        // XXX : Right now, source output is always stereo
         m_TmpFrame.data = static_cast<float *>(
-            malloc(maxSamples * Audio::FLOAT32 * 2));
+            malloc(maxSamples * Audio::FLOAT32 * m_OutCount));
         m_TmpFrame.size      = m_TmpFrame.data ? maxSamples : 0;
         m_TmpFrame.nbSamples = 0;
 
@@ -1489,7 +1143,7 @@ bool AudioSource::convertFrame(AVFrame *frame)
                               inSamples);
     } else {
         memcpy(m_TmpFrame.data, frame->data[0],
-               inSamples * Audio::FLOAT32 * 2);
+               inSamples * Audio::FLOAT32 * m_OutCount);
         samples = inSamples;
     }
 
@@ -1518,15 +1172,18 @@ int AudioSource::resample(int destSamples)
         write = destSamples > avail ? avail : destSamples;
         write -= copied;
 
-        PaUtil_WriteRingBuffer(
-            m_rBufferOut, m_TmpFrame.data + m_SamplesConsumed * channels,
-            write);
+        {
+            /* The clock is the end of what the buffer holds, see process() */
+            std::lock_guard<std::mutex> lock(m_RingMutex);
+
+            m_rBufferOut->write(m_TmpFrame.data + m_SamplesConsumed * channels,
+                write);
+            m_Clock = m_Clock
+                      + write * (1.0 / m_Audio->m_OutputParameters->m_SampleRate);
+        }
 
         copied += write;
         m_SamplesConsumed += write;
-
-        m_Clock
-            += write * (1.0 / m_Audio->m_OutputParameters->m_SampleRate);
 
         if (m_SamplesConsumed == m_TmpFrame.nbSamples) {
             m_FrameConsumed = true;
@@ -1541,44 +1198,61 @@ int AudioSource::resample(int destSamples)
     return 0;
 }
 
+/*
+    The time, in the file, of what is heard now.
+
+    While it plays : the last block the graph took is known in the file and
+    in what goes to the device (process()), and the device tells which of
+    its frames is heard now, at any time (Audio::getHeardFrame()). Counting
+    what waits in the buffers instead moves by steps, of a block or of what
+    the device takes at once.
+
+    A source that doesn't play is where it will go on from : nothing of it
+    is on its way to the device (but for the instant after it's paused).
+*/
 double AudioSource::getClock()
 {
     if (!m_Opened) return 0;
 
-    ring_buffer_size_t decodedSamples
-        = PaUtil_GetRingBufferReadAvailable(m_rBufferOut);
-    double decodedDuration
-        = decodedSamples * (1.0 / m_Audio->m_OutputParameters->m_SampleRate);
+    double rate    = m_Audio->m_OutputParameters->m_SampleRate;
+    bool playing   = m_Playing;
+    double heard   = playing ? m_Audio->getHeardFrame() : 0;
+    double latency = playing ? m_Audio->getLatency() : 0;
+    double ret;
 
-    double audioLatency = m_Audio->getLatency();
+    {
+        std::lock_guard<std::mutex> lock(m_RingMutex);
 
-    double ret = m_Clock - decodedDuration - audioLatency;
-
-    SPAM(("source clock=%f decodingBuffer=%f originalClock=%f\n", ret,
-          decodedDuration, m_Clock));
+        if (playing && m_AnchorValid) {
+            ret = m_AnchorPts + (heard - static_cast<double>(m_AnchorFrame)) / rate;
+        } else {
+            /* No block was taken yet : the next one is heard a latency after it's taken */
+            ret = m_Clock - static_cast<double>(m_rBufferOut->readAvailable()) / rate
+                  - latency;
+        }
+    }
 
     return ret < 0 ? 0 : ret;
 }
 
-double AudioSource::drop(double sec)
+bool AudioSource::getHeardClock(double *clock)
 {
-    ring_buffer_size_t drop
-        = ceil(sec / 1.0 * m_Audio->m_OutputParameters->m_SampleRate);
-    /* Not the thread that usually reads it, see flushRing() */
-    std::unique_lock<std::mutex> lock(m_RingMutex);
-    ring_buffer_size_t avail      = PaUtil_GetRingBufferReadAvailable(m_rBufferOut);
-    ring_buffer_size_t actualDrop = drop > avail ? avail : drop;
+    if (!m_Opened || !m_Playing || m_Error != 0) {
+        return false;
+    }
 
-    PaUtil_AdvanceRingBufferReadIndex(m_rBufferOut, actualDrop);
-    lock.unlock();
+    double heard = m_Audio->getHeardFrame();
 
-    double actualDropDuration
-        = actualDrop * 1.0 / m_Audio->m_OutputParameters->m_SampleRate;
+    std::lock_guard<std::mutex> lock(m_RingMutex);
 
-    SPAM(("drop=%f nbSample=%ld actualDrop=%ld/%f\n", sec, drop, actualDrop,
-          actualDropDuration));
+    if (!m_AnchorValid) {
+        return false;
+    }
 
-    return actualDropDuration;
+    *clock = m_AnchorPts + (heard - static_cast<double>(m_AnchorFrame))
+                               / m_Audio->m_OutputParameters->m_SampleRate;
+
+    return true;
 }
 
 void AudioSource::seek(double time)
@@ -1647,15 +1321,15 @@ void AudioSource::seekInternal(double time)
         av_packet_unref(m_TmpPacket);
     }
 
-    if (m_ExternallyManaged) {
-        delete m_TmpPacket;
-        m_TmpPacket = NULL;
-    }
-
     m_PacketConsumed = true;
     m_FrameConsumed  = true;
 
     m_DoSemek = false;
+
+    if (!m_ExternallyManaged) {
+        /* Another one can be asked from now on (the video tells for its sound) */
+        this->sendEvent(SOURCE_EVENT_SEEK, 0, true);
+    }
 }
 
 /*
@@ -1667,7 +1341,8 @@ void AudioSource::flushRing()
 {
     std::lock_guard<std::mutex> lock(m_RingMutex);
 
-    PaUtil_FlushRingBuffer(m_rBufferOut);
+    m_rBufferOut->flush();
+    m_AnchorValid = false;
 }
 
 /* Drop the samples the converter holds, and let it start again after the end of a file */
@@ -1694,8 +1369,8 @@ bool AudioSource::isReady()
 
     std::lock_guard<std::mutex> lock(m_RingMutex);
 
-    return PaUtil_GetRingBufferReadAvailable(m_rBufferOut)
-           > m_Audio->m_OutputParameters->m_FramesPerBuffer;
+    return static_cast<long>(m_rBufferOut->readAvailable())
+           >= m_Audio->m_OutputParameters->m_FramesPerBuffer;
 }
 
 bool AudioSource::isPlaying()
@@ -1718,13 +1393,19 @@ bool AudioSource::process()
     /* Until the samples are read, see flushRing() */
     std::unique_lock<std::mutex> lock(m_RingMutex);
 
-    // Make sure enough data is available
-    if (m_Audio->m_OutputParameters->m_FramesPerBuffer
-        >= PaUtil_GetRingBufferReadAvailable(m_rBufferOut)) {
+    int frames = m_Audio->m_OutputParameters->m_FramesPerBuffer;
+    long avail = static_cast<long>(m_rBufferOut->readAvailable());
+
+    /*
+        A whole block, or what is left once nothing more will be decoded
+        (the end of the file, an error) : the last samples of a file are
+        rarely a block.
+    */
+    if (avail < frames && (avail == 0 || m_Error == 0)) {
         lock.unlock();
 
         this->silence();
-        // SPAM(("Not enough to read\n"));
+
         // EOF reached, send message to Audio
         if (m_Error == AVERROR_EOF && !m_Eof) {
             SPAM(("    => EOF loop=%d\n", m_Loop));
@@ -1733,49 +1414,46 @@ bool AudioSource::process()
             this->stop();
 
             this->sendEvent(SOURCE_EVENT_EOF, 0, true);
+        } else if (m_Error == 0) {
+            /*
+                Nothing decoded yet (a seek that just emptied the buffer, or
+                the sound of a video, which the graph doesn't wait for) :
+                what decodes may be asleep.
+            */
+            this->wakeup();
         }
-        SPAM(("Not enough data to read %ld\n",
-              PaUtil_GetRingBufferReadAvailable(m_rBufferOut)));
 
-        /* The end of the file, or a seek that just emptied the buffer */
         return true;
     }
 
-    // Get the frame
-    if (m_OutCount > 1) { // More than 1 channel, need to split
-        float *tmp;
-        int j;
+    /* Where this block is in the file, and in what goes to the output */
+    m_AnchorPts   = m_Clock - static_cast<double>(avail)
+                                  / m_Audio->m_OutputParameters->m_SampleRate;
+    m_AnchorFrame = m_Audio->m_FramesQueued.load();
+    m_AnchorValid = true;
 
-        j = 0;
-        // TODO : malloc each time could be avoided?
-        tmp = static_cast<float *>(
-            malloc(m_Audio->m_OutputParameters->m_BufferSize * m_OutCount));
+    int got = static_cast<int>(
+        m_rBufferOut->read(m_Interleaved, avail < frames ? avail : frames));
 
-        PaUtil_ReadRingBuffer(m_rBufferOut, tmp,
-                              m_Audio->m_OutputParameters->m_FramesPerBuffer);
+    for (int c = 0; c < m_OutCount; c++) {
+        float *out      = m_Frames[c];
+        const float *in = m_Interleaved + c;
 
-        for (int i = 0; i < m_Audio->m_OutputParameters->m_FramesPerBuffer;
-             i++) {
-            for (int c = 0; c < m_OutCount; c++) {
-                m_Frames[c][i] = tmp[j];
-                j++;
-            }
+        for (int i = 0; i < got; i++) {
+            out[i] = in[static_cast<size_t>(i) * m_OutCount];
         }
 
-        free(tmp);
-    } else {
-        PaUtil_ReadRingBuffer(m_rBufferOut, m_Frames[0],
-                              m_Audio->m_OutputParameters->m_FramesPerBuffer);
+        for (int i = got; i < frames; i++) {
+            out[i] = 0;
+        }
     }
 
     lock.unlock();
 
     m_NullFrames = false;
 
-    if (m_ThreadCreated) {
-        /* There is room for what its thread decodes next */
-        this->wakeup();
-    }
+    /* There is room for what is decoded next */
+    this->wakeup();
 
     return true;
 }
@@ -1813,12 +1491,8 @@ void AudioSource::closeInternal(bool reset)
             this->freeIOContext();
         }
 
-        this->flushRing();
-        free(m_rBufferOutData);
-
-        m_CodecCtx       = NULL;
-        m_SwrCtx         = NULL;
-        m_rBufferOutData = NULL;
+        m_CodecCtx = NULL;
+        m_SwrCtx   = NULL;
     } else {
         if (!m_ExternallyManaged && m_Reader != NULL) {
             /* Null when FFmpeg failed to open it : it frees it then */
@@ -1834,12 +1508,11 @@ void AudioSource::closeInternal(bool reset)
     delete m_Reader;
     m_Reader = NULL;
 
-    if (!m_PacketConsumed) {
+    if (m_TmpPacket && !m_PacketConsumed) {
         av_packet_unref(m_TmpPacket);
     }
-    if (!reset && !m_ExternallyManaged) {
-        delete m_TmpPacket;
-        m_TmpPacket = NULL;
+    if (!reset) {
+        av_packet_free(&m_TmpPacket);
     }
 
     if (m_TmpFrame.data != NULL) {
@@ -1851,6 +1524,9 @@ void AudioSource::closeInternal(bool reset)
 
     delete m_rBufferOut;
     m_rBufferOut = NULL;
+
+    free(m_Interleaved);
+    m_Interleaved = nullptr;
 
     m_Playing        = false;
     m_PlayWhenReady  = false;
@@ -1875,6 +1551,12 @@ void AudioSource::play()
     if (!m_Opened) {
         m_PlayWhenReady = true;
         return;
+    }
+
+    {
+        /* What the graph read before it was paused tells nothing about now */
+        std::lock_guard<std::mutex> lock(m_RingMutex);
+        m_AnchorValid = false;
     }
 
     m_Playing       = true;
