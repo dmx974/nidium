@@ -56,8 +56,9 @@ NML::NML(ape_global *net)
     m_Meta.resizable   = false;
 
     memset(&m_Meta, 0, sizeof(m_Meta));
-    m_Meta.cornerRadius = -1;
-    m_Meta.titleBarStyle = "system";
+    m_Meta.cornerRadius   = -1;
+    m_Meta.titleBarStyle  = "nidium";
+    m_Meta.customTitleBar = true;
 }
 
 void NML::setNJS(NidiumJS *js)

@@ -651,11 +651,18 @@ void CanvasHandler::dispatchMouseEvents(LayerizeContext &layerContext)
     ape_pool_list_t *evlist = NULL;
 
     /*
-        Loop through all new events
+        Loop through all new events.
+        For the top-level document canvas (direct child of m_RootHandler), also accept
+        mousemove/mouseup whose coordinates are outside the window bounds (captured drag,
+        e.g. scrollbar thumb, slider, text selection).
     */
+    const bool isDocRoot = (this->getParent() == m_NidiumContext->getRootHandler());
     for (auto &ev : *eventList) {
+        const bool outsideRootPointer = isDocRoot
+            && (ev.getType() == InputEvent::kMouseMove_Type
+                || ev.getType() == InputEvent::kMouseClickRelease_Type);
         /* This event is happening in a zone inside |this| canvas  */
-        if (m_PointerEvents && inside(ev)) {
+        if (m_PointerEvents && (inside(ev) || outsideRootPointer)) {
             /*
                 Increment depth (Nth canvas affected by this event)
             */

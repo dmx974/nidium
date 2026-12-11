@@ -4,6 +4,7 @@
         <viewport>1280x800</viewport>
         <identifier>com.nidium.bench.tailwind5000</identifier>
         <resizable>false</resizable>
+        <titlebar>system</titlebar>
     </meta>
 
     <assets>

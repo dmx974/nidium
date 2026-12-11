@@ -2,6 +2,7 @@
     <meta>
         <title>web-platform-tests</title>
         <viewport>800x600</viewport>
+        <titlebar>system</titlebar>
     </meta>
     <assets>
         <script src="wpt-harness.js"></script>

@@ -8,6 +8,7 @@
         <date>2013-09-05</date>
         <robots>index, follow</robots>
         <identifier>com.nidium.tests.autotests</identifier>
+        <titlebar>system</titlebar>
     </meta>
     <assets>
         <script>

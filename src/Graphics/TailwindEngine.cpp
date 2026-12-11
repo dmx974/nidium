@@ -992,7 +992,10 @@ TailwindApplyResult TailwindEngine::Apply(CanvasHandler *handler,
                                     ? CanvasHandler::COORD_ABSOLUTE
                                     : CanvasHandler::COORD_RELATIVE);
     }
-    if (m & kBit_Display)       handler->setPropDisplay(st->display);
+    if (m & kBit_Display) {
+        YGNodeStyleSetDisplay(yg, st->display ? YGDisplayFlex : YGDisplayNone);
+        handler->setPropDisplay(st->display);
+    }
     if (m & kBit_Overflow)      handler->setOverflow(st->overflow);
     if (m & kBit_Opacity)       handler->setPropOpacity(st->opacity);
     if (m & kBit_PointerEvents) handler->m_PointerEvents = st->pointerEvents;

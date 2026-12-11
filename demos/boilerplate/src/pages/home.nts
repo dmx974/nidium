@@ -2,8 +2,8 @@
     <section class="flex flex-col w-full gap-6">
         <!-- Hero summary -->
         <section class="flex flex-col w-full p-5 bg-zinc-900 border border-zinc-800 rounded-lg gap-3">
-            <section class="flex flex-row items-center justify-between w-full">
-                <section class="flex flex-col gap-1">
+            <section class="flex flex-row items-center justify-between w-full gap-3">
+                <section class="flex flex-col flex-1 gap-1">
                     <span class="text-lg font-semibold text-zinc-100 h-6 leading-tight">Welcome to {{ appName }}</span>
                     <span class="text-sm text-zinc-400 h-5 leading-tight">Native TypeScript, Vue-style .nts components, reactive Store, Router, and Tailwind v4.</span>
                 </section>
@@ -26,17 +26,17 @@
         <!-- Activity feed -->
         <section class="flex flex-col w-full p-5 bg-zinc-900 border border-zinc-800 rounded-lg gap-3">
             <section class="flex flex-row items-center justify-between w-full h-6">
-                <span class="text-sm font-semibold text-zinc-100 h-5 leading-tight">Recent Activity</span>
-                <span class="text-xs font-mono text-zinc-500 h-4 leading-none">{{ activityCount }} events</span>
+                <span class="flex-1 text-sm font-semibold text-zinc-100 h-5 leading-tight">Recent Activity</span>
+                <span class="w-24 text-right text-xs font-mono text-zinc-500 h-4 leading-none shrink-0">{{ activityCount }} events</span>
             </section>
 
             <section class="flex flex-col w-full gap-2">
                 <section
                     n-for="entry in activity"
                     :key="entry.id"
-                    class="flex flex-row items-center justify-between w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-md h-9">
-                    <span class="text-sm text-zinc-300 h-5 leading-tight">{{ entry.message }}</span>
-                    <span class="text-xs font-mono text-zinc-500 h-4 leading-none">{{ entry.time }}</span>
+                    class="flex flex-row items-center justify-between w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-md h-9 gap-2">
+                    <span class="flex-1 text-sm text-zinc-300 h-5 leading-tight">{{ entry.message }}</span>
+                    <span class="w-20 text-right text-xs font-mono text-zinc-500 h-4 leading-none shrink-0">{{ entry.time }}</span>
                 </section>
             </section>
         </section>

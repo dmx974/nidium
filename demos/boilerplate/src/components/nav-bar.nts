@@ -3,9 +3,9 @@
         <section class="flex flex-col w-full gap-5">
             <!-- Brand header -->
             <section class="flex flex-col w-full gap-1 pb-4 border-b border-zinc-800">
-                <section class="flex flex-row items-center justify-between w-full h-6">
-                    <span class="text-sm font-semibold text-zinc-100 h-5 leading-tight">{{ appTitle }}</span>
-                    <span class="text-[11px] font-mono text-zinc-400 px-2 py-0.5 bg-zinc-900 border border-zinc-800 rounded h-5 leading-none">TS + NTS</span>
+                <section class="flex flex-row items-center justify-between w-full h-6 gap-2">
+                    <span class="flex-1 text-sm font-semibold text-zinc-100 h-5 leading-tight">{{ appTitle }}</span>
+                    <span class="text-[11px] font-mono text-zinc-400 px-1.5 py-0.5 bg-zinc-900 border border-zinc-800 rounded w-16 text-center h-5 leading-none shrink-0">TS + NTS</span>
                 </section>
                 <span class="text-xs text-zinc-500 h-4 leading-none">Nidium Native Runtime</span>
             </section>
@@ -27,12 +27,12 @@
         <!-- Sidebar footer -->
         <section class="flex flex-col w-full gap-2.5 pt-4 border-t border-zinc-800">
             <section class="flex flex-row items-center justify-between w-full h-5">
-                <span class="text-xs text-zinc-500 h-4 leading-none">Counter</span>
-                <span class="text-xs font-mono text-zinc-200 h-4 leading-none">{{ counterValue }}</span>
+                <span class="flex-1 text-xs text-zinc-500 h-4 leading-none">Counter</span>
+                <span class="w-16 text-right text-xs font-mono text-zinc-200 h-4 leading-none shrink-0">{{ counterValue }}</span>
             </section>
             <section class="flex flex-row items-center justify-between w-full h-5">
-                <span class="text-xs text-zinc-500 h-4 leading-none">History</span>
-                <span class="text-xs font-mono text-zinc-400 h-4 leading-none">{{ historyDepth }}</span>
+                <span class="flex-1 text-xs text-zinc-500 h-4 leading-none">History</span>
+                <span class="w-20 text-right text-xs font-mono text-zinc-400 h-4 leading-none shrink-0">{{ historyDepth }}</span>
             </section>
             <ui-button n-if="canGoBack" size="sm" variant="outline" @press="goBack()">Back</ui-button>
         </section>

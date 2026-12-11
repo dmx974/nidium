@@ -3,6 +3,7 @@
         <title>nidium bench</title>
         <viewport>960x600</viewport>
         <identifier>com.nidium.bench</identifier>
+        <titlebar>system</titlebar>
     </meta>
     <assets><script src="main.js"></script></assets>
     <layout></layout>

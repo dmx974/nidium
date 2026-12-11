@@ -335,6 +335,7 @@ void UIInterface::handleEvent(const SDL_Event *event)
             }
             break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:
+            SDL_CaptureMouse(false);
             if (window) {
                 window->windowBlur();
             }
@@ -481,6 +482,13 @@ void UIInterface::handleEvent(const SDL_Event *event)
         }
         case SDL_EVENT_MOUSE_BUTTON_UP:
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            if (!RealInputIgnored()) {
+                if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+                    SDL_CaptureMouse(true);
+                } else if (SDL_GetMouseState(nullptr, nullptr) == 0) {
+                    SDL_CaptureMouse(false);
+                }
+            }
             if (window) {
                 int x = event->button.x;
                 int y = event->button.y;

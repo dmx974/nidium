@@ -33,14 +33,41 @@ Object.defineProperty(window, "_onready", {
                 && document.getElementsByTagName("windowbar").length == 0) {
             try {
                 const bar = require("Elements").Create("windowbar", { id: "nidium-windowbar" });
-                bar.style.backgroundColor = "rgba(30, 32, 44, 0.55)";
+                bar.style.backgroundColor = "rgba(18, 20, 28, 0.58)";
                 bar.style.borderColor = "rgba(255, 255, 255, 0.08)";
-                /* Over the layout (a <view> is absolute and would cover it), which is moved down by its height */
+                bar.style.buttons = "right";
+                const barH = bar.style.height || 32;
+                /* Over the layout, which is moved down by its height so acrylic shows through the bar */
                 bar.style.position = "absolute";
                 bar.style.left = 0;
                 bar.style.top = 0;
                 bar.style.right = 0;
-                document.canvas.style.paddingTop = bar.style.height;
+                const existing = document.canvas.getChildren ? document.canvas.getChildren() : [];
+                document.canvas.style.paddingTop = barH;
+                /* <view> defaults to position:"absolute" (window-anchored atop=0) while taking
+                   its height from <layout> (H - barH), which leaves a barH gap at the bottom.
+                   Switching a single root <view> inside <layout> to normal flex flow ("default")
+                   anchors it cleanly at y = barH..H with full acrylic behind the titlebar. */
+                for (const child of existing) {
+                    if (!child || child.nodeName !== "layout" || !child.getChildren) continue;
+                    child.style.flexShrink = 1;
+                    child.style.minHeight = 0;
+                    child.style.height = "100%";
+                    const views = child.getChildren();
+                    if (views.length === 1 && views[0] && views[0].nodeName === "view" && views[0].style) {
+                        const v = views[0];
+                        v.style.position = "default";
+                        v.style.flexGrow = 1;
+                        v.style.flexShrink = 1;
+                        v.style.minHeight = 0;
+                        v.style.width = "100%";
+                        v.style.height = "100%";
+                        v.style.left = undefined;
+                        v.style.top = undefined;
+                        v.style.right = undefined;
+                        v.style.bottom = undefined;
+                    }
+                }
                 document.canvas.add(bar);
             } catch (e) {
                 console.error("<titlebar>nidium</titlebar> : " + e.message);
