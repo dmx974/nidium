@@ -62,7 +62,7 @@
                     <ui-switch :checked="compact" @input="toggleCompact()" />
                 </section>
                 <section class="flex flex-row items-center justify-between w-full h-7 gap-2">
-                    <span class="text-sm text-zinc-200 flex-1 h-5 leading-tight">Invert wheel scroll (UI.Scroller.invert)</span>
+                    <span class="text-sm text-zinc-200 flex-1 h-5 leading-tight">Reverse wheel direction (window.scrollDirection)</span>
                     <ui-switch :checked="invertScroll" @input="toggleScroll()" />
                 </section>
             </section>
@@ -137,9 +137,7 @@
 
     function toggleScroll(): void {
         store.toggleInvertScroll();
-        if (typeof UI !== "undefined" && (UI as unknown as { Scroller?: { invert: boolean } }).Scroller) {
-            (UI as unknown as { Scroller: { invert: boolean } }).Scroller.invert = store.invertScroll;
-        }
+        window.scrollDirection = store.invertScroll ? "reverse" : "normal";
     }
 </script>
 

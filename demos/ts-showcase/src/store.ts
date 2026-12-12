@@ -159,7 +159,7 @@ function initialState(): ShowcaseState {
     return {
         theme: SurfaceTheme.Obsidian,
         compactDensity: false,
-        invertScroll: true,
+        invertScroll: false,
         lastBench: null,
         gpuRenderer: "Detecting GPU...",
         gpuVersion: "WebGL 2.0",
