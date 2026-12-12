@@ -38,8 +38,19 @@
             this._drag = null;
         }
 
+        clear() {
+            this.reset();
+            this.data = this.error = this._drag = null;
+            this.hover = this.selected = 0;
+            this.flash.clear();
+            this.byId = new Map();
+            this.quads = [];
+        }
+
         setData(data) {
-            this.data = data;
+            this.error = null;
+            // A cached preview can seed the view while sampling is frozen.
+            this.data = { width: data.width, height: data.height, layers: data.layers };
             const byId = new Map();
             for (const l of data.layers) byId.set(l.id, l);
             this.byId = byId;
@@ -117,7 +128,11 @@
             HUD.frame(p, null, now);
             this.buttons = [];
             if (!this.data) {
-                text(ctx, "WAITING FOR THE LAYER TREE...", p.w / 2, p.h / 2, 13, C.dim, "center");
+                const app = window.Inspector;
+                const message = app.link !== "LIVE" ? "Waiting for a Nidium application"
+                    : p.sources.paused ? "Resume JavaScript with F8 to read the layers"
+                    : this.error || "Reading layers…";
+                HUD.label(ctx, message, p.w / 2, p.h / 2, 13, C.dim, false, "center", p.w - 24);
                 return;
             }
             /* It sways around the angle chosen (never seen from the edge) */
@@ -283,13 +298,12 @@
             HUD.rect(ctx, 1, p.h - 35, p.w - 2, 34, C.panel);
             const pivot = this.byId.get(this.focusId);
             if (pivot) {
-                HUD.icon(ctx, "focus", 20, p.h - 18, 15, C.amber);
-                text(ctx, pivot.tag + "   " + Math.round(pivot.w) + " × " + Math.round(pivot.h), 36, p.h - 17, 12, C.amber);
+                HUD.iconLabel(ctx, "focus", pivot.tag + "   " + Math.round(pivot.w) + " × " + Math.round(pivot.h),
+                    12, p.h - 18, { size: 15, font: 12, color: C.amber });
             } else {
                 let lx = 12;
                 for (const [col, title] of [[C.cyan,"Canvas"], [C.violet,"Surface"], [C.amber,"Repaint"], [C.pink,"Clip"]]) {
-                    HUD.rect(ctx, lx, p.h - 21, 7, 7, col, 2);
-                    HUD.label(ctx, title, lx + 12, p.h - 18, 11, C.text);
+                    HUD.iconLabel(ctx, "status-dot", title, lx, p.h - 18, { size: 7, gap: 5, font: 11, ink: col });
                     lx += 67;
                 }
             }

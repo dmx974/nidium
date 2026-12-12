@@ -27,7 +27,7 @@
     elementAt(x, y)         the deepest element under a point of the window
 */
 (function() {
-    const VERSION = 25;
+    const VERSION = 26;
     if (globalThis.__nidiumAgent && globalThis.__nidiumAgent.version === VERSION) {
         return "already";
     }
@@ -594,6 +594,17 @@
         };
         walk(root, 0, 1, null, 0);
         return { width: dims(root).w, height: dims(root).h, layers: list };
+    }
+
+    // Both are read in one event-loop turn, after composition. An unchanged
+    // window never incurs a GPU readback, tree walk or base64 transfer.
+    function preview(previous, edge) {
+        const drawn = document.getFrameStats().drawn;
+        if (previous === drawn) return null;
+        const start = pnow();
+        const png = new Uint8Array(window.captureWindow(edge)).toBase64();
+        const layout = layers();
+        return { png, drawn, layout, cost: pnow() - start };
     }
 
     /* }}} */
@@ -1668,7 +1679,8 @@
         pullRecords();
         if (signalTrap && !signalTrap(false)) signalTrap = null;
         const r = { logs: out.logs, store: out.store, frames: out.frames, events: out.events,
-                    repaints: Array.from(out.repaints.entries()), armed: !!signalTrap, recording, native, now: pnow(), heat: heatOn, picked };
+                    repaints: Array.from(out.repaints.entries()), armed: !!signalTrap, recording, native, now: pnow(), heat: heatOn, picked,
+                    drawn: document.getFrameStats().drawn };
         picked = 0;
         out.logs = [];
         out.store = [];
@@ -1693,7 +1705,7 @@
     }
 
     const api = { version: VERSION, setHeat, setPick, stateAt, memory, tree: () => { walkWrap(); return tree(root, 0); }, node, setStyle, setProp, setClasses, tailwindStats, nssSheet, routerInfo, routerNav, perfSnapshot, highlight, hideHighlight, layers,
-                  evalRepl, expand, complete, drain, record, spans, changes, sound, gpu, memstats, stores, restore, patchStore, resetStore, elementAt, setSignal, breakOnWrite, health, dispose,
+                  preview, evalRepl, expand, complete, drain, record, spans, changes, sound, gpu, memstats, stores, restore, patchStore, resetStore, elementAt, setSignal, breakOnWrite, health, dispose,
                   info: () => ({ title: window.title || "", width: Math.round(dims(root).w), height: Math.round(dims(root).h),
                                  url: (window.location && window.location.href) || "", pid: (typeof process != "undefined" && process.pid) || 0 }) };
     /* The calls of the inspector : the result as JSON */

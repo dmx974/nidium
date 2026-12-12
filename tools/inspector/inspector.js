@@ -9,7 +9,7 @@
 (function() {
     const { C, text, textWidth, hexA, clamp, inRect } = HUD;
     const AGENT = File.readSync("agent.js", { encoding: "utf8" });
-    const { icon, label, rect } = HUD;
+    const { icon, iconLabel, label, rect } = HUD;
     HUD.setMode("dark");
 
     const VIEWS = [
@@ -79,6 +79,7 @@
     let barH = 32;
     function markDirty(...keys) {
         for (const k of keys) Insp.dirty[k] = true;
+        if (keys.includes("bar")) Insp.dirty.status = true;
     }
 
     function markAllDirty() {
@@ -127,11 +128,14 @@
             Insp.offset = null;
             Insp.frames = []; Insp.events = []; Insp.stats = computeStats();
             Insp.selected = Insp.hovered = 0;
+            Insp.layerPending = null;
+            Insp.layers = null;
             Insp.trap = null;
             Insp.selectedStore = Insp.nodeInfo = Insp.tree = null;
             Insp.collapsed.clear();
             Insp.pick = Insp.paused = false;
-            for (const view of ["preview", "health", "sources", "holo"]) P.stage[view].reset();
+            for (const view of ["preview", "health", "sources"]) P.stage[view].reset();
+            P.stage.holo.clear();
             P.stream.frozen = P.stage.frozen = P.stage.xray.frame = null;
             P.tree.rows = null;
             W.scriptFilter.value = "";
@@ -145,7 +149,7 @@
             refreshTailwindStats();
             if (Insp.nodeSub === "sheet") refreshNSSSheet();
             if (Insp.view === "router") refreshRouter();
-            if (Insp.view == "holo") cdp.agent("layers").then((l) => { Insp.layers = l; P.stage.holo.setData(l); }).catch(() => {});
+            if (Insp.view === "holo") refreshLayers();
             if (P.stage && P.stage.sound) P.stage.sound.reset();
             if (P.stage && P.stage.gpu) P.stage.gpu.reset();
             if (P.stage && P.stage.memory) P.stage.memory.reset();
@@ -160,9 +164,14 @@
         });
         cdp.on("close", () => {
             Insp.link = "LOST";
+            Insp.info = Insp.tree = Insp.nodeInfo = Insp.layerPending = null;
+            Insp.draining = Insp.readingTree = false;
+            P.tree.rows = null;
+            P.stage.holo.clear();
+            W.elProps.setSections([]);
             P.stage.preview.reset();
             P.stage.sources.reset();
-            markDirty("bar", "elements", "sources");
+            layout();
         });
         cdp.on("Runtime.consoleAPICalled", (p) => !cdp.agentReady && addLog({
             level: p.type || "log", time: Date.now(),
@@ -177,7 +186,7 @@
     setInterval(() => {
         if (!ready() || P.stage.sources.paused || Insp.draining) return;
         const live = Insp.view == "perf" || Insp.view == "holo" || Insp.view == "elements" || Insp.pick;
-        if (Date.now() - lastDrain < (live ? 55 : 180)) return;
+        if (Date.now() - lastDrain < (live ? 40 : 180)) return;
         lastDrain = Date.now();
         Insp.draining = true;
         const sent = Date.now();
@@ -187,9 +196,9 @@
             const off = Date.now() - rtt / 2 - d.now;
             Insp.offset = Insp.offset === null ? off : Insp.offset * 0.9 + off * 0.1;
             Insp.native = d.native;
+            if (d.drawn > P.stage.preview.drawn) P.stage.preview.changed = true;
             if (d.logs && d.logs.length) for (const l of d.logs) addLog(l);
             if (d.frames && d.frames.length && !Insp.paused) {
-                if (d.frames.some(f => f.drawn)) P.stage.preview.changed = true;
                 if (Insp.view == "holo" && P.stage && P.stage.holo) {
                     for (let i = d.frames.length - 1; i >= 0; i--) {
                         const f = d.frames[i];
@@ -202,7 +211,7 @@
                 Insp.frames.push(...d.frames);
                 if (Insp.frames.length > 2400) Insp.frames.splice(0, Insp.frames.length - 2400);
                 Insp.stats = computeStats();
-                markDirty("bar");
+                markDirty("status");
                 if (!P.stream.frozen) markDirty("stream");
                 if (!P.stage.frozen) markDirty("perf");
             }
@@ -237,19 +246,10 @@
             if (now - lastTree >= 1200) {
                 lastTree = now;
                 refreshTree();
-                if (!Insp.recording) p.preview.changed = true;
             }
         }
         switch (Insp.view) {
-            case "elements":
-                if (!Insp.pick && !Insp.hovered) p.preview.poll(Insp.cdp);
-                break;
-            case "holo":
-                if (Insp.layerPending) break;
-                Insp.layerPending = true;
-                agent("layers").then(l => { Insp.layers = l; p.holo.setData(l); })
-                    .catch(() => {}).finally(() => { Insp.layerPending = false; });
-                break;
+            case "holo": refreshLayers(); break;
             case "system":
             case "nidium":
                 if (now - lastHealth >= 495) {
@@ -270,6 +270,25 @@
                 break;
         }
     }, 125);
+
+    function refreshLayers() {
+        const { preview, holo, sources } = P.stage;
+        if (!holo.data && preview.live) holo.setData(preview.live);
+        if (!ready() || sources.paused || Insp.paused && holo.data) return;
+        const now = Date.now();
+        if (Insp.layerPending && now - Insp.layerPending < 2000) return;
+        Insp.layerPending = now;
+        agent("layers").then(data => {
+            if (Insp.layerPending !== now) return;
+            Insp.layers = data;
+            holo.setData(data);
+            markDirty("holo");
+        }).catch(e => {
+            if (Insp.layerPending === now) holo.error = e.message;
+        }).finally(() => {
+            if (Insp.layerPending === now) Insp.layerPending = null;
+        });
+    }
 
     function refreshTree(selectRoot) {
         if (!ready() || Insp.readingTree) return;
@@ -401,7 +420,8 @@
         P.stage.dotGrid = key === "holo" || key === "elements";
         if (key === "stores") refreshStores();
         if (key === "router") refreshRouter();
-        if (key === "elements") P.stage.preview.changed = true;
+        if (key === "elements") P.stage.preview.wake();
+        if (key === "holo") refreshLayers();
         if (key === "sources") P.stage.sources.enable();
         layout();
     }
@@ -715,16 +735,8 @@
         const fg = onPill ? C.activeFg : active ? tone || C.cyan : p.over === id ? C.hi : C.text;
         if (active && !tab || !active && !onPill && p.over === id)
             rect(ctx, x, y, w, h, active ? hexA(tone || C.cyan, 0.14) : C.hover, 7);
-        const size = p === P.rail ? 18 : 16, cy = y + h / 2;
-        const mid = x + w / 2;
-        if (glyph && caption) {
-            ctx.fontFamily = active ? UI.theme.fontFamilyStrong : UI.theme.fontFamily;
-            ctx.fontSize = 13;
-            const start = Math.round(mid - (size + 6 + ctx.measureText(caption).width) / 2);
-            icon(ctx, glyph, start + size / 2, cy, size, !active && tone || fg);
-            label(ctx, caption, start + size + 6, cy + 1, 13, fg, active);
-        } else if (glyph) icon(ctx, glyph, mid, cy, size, !active && tone || fg);
-        else if (caption) label(ctx, caption, mid, cy + 1, 13, fg, active, "center");
+        iconLabel(ctx, glyph, caption, x + w / 2, y + h / 2, { size: p === P.rail ? 18 : 16,
+            color: fg, ink: !active && tone || fg, gap: 6, align: "center", strong: active, max: w - 4 });
         return x + w + 3;
     }
 
@@ -786,27 +798,33 @@
             }
             tabStrip(p, "bar", tabs, Insp.perfSub, cy - 14, 28);
         }
-        const paused = P.stage.sources.paused;
-        const status = paused ? "JS paused · F8" : Insp.paused ? "Frozen" : Insp.link === "LIVE" ? "Live" : Insp.link;
-        const tone = paused || Insp.paused ? C.amber : Insp.link === "LIVE" ? C.green : C.red;
-        const metrics = !paused && Insp.stats.fps && w - x > 295;
-        const rx = w - (metrics ? 263 : 122);
-        if (Insp.trap && rx - x > 115 && !paused) {
+        const rx = w - 8;
+        if (Insp.trap && rx - x > 115 && !P.stage.sources.paused) {
             const size = Math.min(290, rx - x - 10);
             const title = "Break on " + Insp.trap.key;
             control(p, x, cy - 14, size, 28, "cancelTrap", "x", title.slice(0, Math.floor((size - 40) / 8)), "Cancel data breakpoint", true, C.red);
-        } else if (Insp.info && rx - x > 80) {
+        } else if (Insp.info && Insp.link === "LIVE" && rx - x > 80) {
             const a = Insp.info;
-            label(ctx, (a.title || "Application") + "    /    " + a.width + " × " + a.height, x + 5, cy - 1, 12, C.dim, false, "left", rx - x - 18);
+            iconLabel(ctx, "app-window", (a.title || "Application") + "    /    " + a.width + " × " + a.height, x + 5, cy,
+                { font: 12, size: 15, color: C.dim, max: rx - x - 18 });
         }
-        if (metrics) {
-            text(ctx, Insp.stats.fps + " fps", w - 158, cy, 12, C.hi, "right");
-            text(ctx, Insp.stats.renderMs.toFixed(2) + " ms", w - 79, cy, 12, C.text, "right");
-        }
-        if (rx > x || w - x > 95) {
-            const sx = metrics ? w - 261 : w - 103;
-            rect(ctx, sx, cy - 4, 8, 8, tone, 4);
-            label(ctx, status, sx + 15, cy - 1, 12, tone, true);
+    }
+
+    function drawStatus(p) {
+        HUD.frame(p);
+        const { ctx, w, h } = p, cy = h / 2;
+        const live = Insp.link === "LIVE", paused = P.stage.sources.paused;
+        const status = !live ? (Insp.link === "LOST" ? "Reconnecting…" : Insp.link === "ERROR" ? "Retrying…" : "Connecting…")
+            : paused ? "JS paused · F8" : Insp.paused ? "Frozen" : "Live";
+        const color = !live ? C.red : paused || Insp.paused ? C.amber : C.green;
+        const dx = iconLabel(ctx, "status-dot", status, 15, cy, { size: 8, font: 12, color, strong: true });
+        const port = Insp.cdp?.port;
+        if (port) label(ctx, "localhost:" + port, 30 + dx, cy + 1, 11, C.dim);
+        if (live && Insp.stats.fps && w > 422) {
+            iconLabel(ctx, "activity", Insp.stats.fps + " fps", w - 111, cy,
+                { size: 14, font: 12, color: C.text, ink: C.cyan, align: "right" });
+            iconLabel(ctx, "timer", Insp.stats.renderMs.toFixed(2) + " ms", w - 15, cy,
+                { size: 14, font: 12, color: C.text, ink: C.dim, align: "right" });
         }
     }
 
@@ -836,8 +854,7 @@
         p.hits = [];
         const { ctx, w, h } = p;
         const rows = treeRows(p);
-        icon(ctx, "list-tree", 22, 23, 17, C.dim);
-        label(ctx, "Elements", 39, 22, 14, C.hi, true);
+        iconLabel(ctx, "list-tree", "Elements", 14, 23, { size: 17, gap: 8, font: 14, color: C.hi, ink: C.dim, strong: true });
         text(ctx, String(rows.length), 116, 23, 11, C.dim);
         control(p, w - 74, 8, 30, 30, "reveal", "locate", "", "Reveal selection");
         control(p, w - 42, 8, 30, 30, "collapse", Insp.collapsed.size ? "chevrons-up-down" : "chevrons-down-up", "", Insp.collapsed.size ? "Expand all" : "Collapse all");
@@ -867,12 +884,12 @@
             if (hasKids) icon(ctx, Insp.collapsed.has(t.id) && !Insp.treeFilter ? "chevron-right" : "chevron-down", x + 7, cy, 13, C.dim);
             const glyph = t.component ? "component" : typeGlyph[t.tag] || (hasKids ? "square-dashed" : "box");
             const tone = t.component ? C.violet : glyph === "type" ? C.blue : C.dim;
-            icon(ctx, glyph, x + 27, cy, 14, active ? C.cyan : tone);
             const dims = t.w + "×" + t.h;
             const showSize = w - x > 202 && t.w > 0;
             const name = t.tag + (t.name ? "#" + t.name : t.text ? "  " + t.text : t.cls ? "." + t.cls.split(" ")[0] : "");
-            label(ctx, name, x + 42, cy - 1, 13, active ? C.cyan : t.hidden ? C.dim : C.text, active || t.component,
-                "left", w - x - 58 - (showSize ? 66 : 0));
+            iconLabel(ctx, glyph, name, x + 20, cy, { size: 14, gap: 8, ink: active ? C.cyan : tone,
+                color: active ? C.cyan : t.hidden ? C.dim : C.text, strong: active || t.component,
+                max: w - x - 36 - (showSize ? 66 : 0) });
             if (showSize) text(ctx, dims, w - 16, cy, 10, active ? C.cyan : C.dim, "right");
             p.hitRows.push({ id: t.id, y, h: rh, hasKids, toggleX: x - 3, toggleW: 22 });
         }
@@ -889,8 +906,8 @@
         p.hits = [];
         const { ctx, w } = p, info = Insp.nodeInfo;
         const id = info && info.attrs && info.attrs.id;
-        icon(ctx, info && info.component ? "component" : "box", 22, 23, 16, C.cyan);
-        label(ctx, info ? info.tag + (id ? "#" + id : "") : "Properties", 39, 22, 14, C.hi, true, "left", w - 147);
+        iconLabel(ctx, info && info.component ? "component" : "box", info ? info.tag + (id ? "#" + id : "") : "Properties",
+            14, 23, { gap: 9, font: 14, color: C.hi, ink: C.cyan, strong: true, max: w - 122 });
         if (info) {
             const badge = info.nativePaint ? "Native Skia" : "JS paint";
             const tone = info.nativePaint ? C.green : C.amber;
@@ -1106,6 +1123,7 @@
         P.bg = HUD.panel(root, "", "", null);
         P.rail = HUD.panel(root, "", "", drawRail);
         P.bar = HUD.panel(root, "", "", drawBar);
+        P.status = HUD.panel(root, "", "", drawStatus);
 
         const p = P.stage = HUD.panel(root, "", "", drawStage);
         p.dotGrid = true;
@@ -1202,11 +1220,13 @@
         const gap = iris ? 10 : mode === "lagoon" ? 7 : dense ? 1 : 5;
         const nav = 54, bar = 44;
         const top = barH + nav + bar + 5;
-        const h = Math.max(200, height - top - gap);
+        const statusH = 26;
+        const h = Math.max(200, height - top - gap - statusH);
         HUD.place(P.bg, 0, barH, width, height - barH);
         HUD.background(P.bg);
         HUD.place(P.rail, 0, barH, width, nav);
         HUD.place(P.bar, 0, barH + nav, width, bar);
+        HUD.place(P.status, 0, height - statusH, width, statusH);
         for (const q of [P.node, P.stage, P.tree, P.stream]) q.radius = iris ? 13 : dense ? 0 : 7;
         stacked = mode === "light" || width < 952;
         const tree = isSpatial() && Insp.leftOpen;
@@ -1489,7 +1509,7 @@
     function loop() {
         requestAnimationFrame(loop);
         const now = Date.now();
-        for (const key of ["rail", "bar", "tree", "node", "stream"]) {
+        for (const key of ["rail", "bar", "status", "tree", "node", "stream"]) {
             const p = P[key];
             if (p.visible && Insp.dirty[key]) {
                 Insp.dirty[key] = false;
@@ -1497,6 +1517,9 @@
             }
         }
         const view = Insp.view;
+        if (view === "elements" && ready() && !Insp.paused && !Insp.pick && !Insp.hovered && !P.stage.sources.paused) {
+            P.stage.preview.poll(Insp.cdp);
+        }
         const chart = (view === "system" || view === "nidium") && !Insp.paused && now - P.stage.health.sampleTime < 260;
         const animated = chart || view === "holo" || view === "audio" || (view === "perf" && Insp.perfSub !== "telemetry");
         if (Insp.dirty[view] || (animated && now - lastPaint >= 30)) {

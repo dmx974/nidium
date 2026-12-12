@@ -20,6 +20,9 @@
             this.zoom = 1;
             this.panX = this.panY = 0;
             this.changed = true;
+            this.force = false;
+            this.wakeUntil = this.due = this.cost = this.received = 0;
+            this.drawn = -1;
             this.last = 0;
             this.drag = this.error = null;
             this.busy = false;
@@ -27,36 +30,61 @@
             this.over = 0;
         }
 
-        // Reading back a GPU surface can stall the inspected app. Take one
-        // image after changes, never queue captures, and leave idle apps alone.
+        // A short burst after an edit also covers deferred layout / paints.
+        wake() {
+            this.wakeUntil = performance.now() + 180;
+            this.due = 0;
+        }
+
+        edge() {
+            const d = this.live || window.Inspector.info;
+            const available = Math.max(256, this.p.w - 60);
+            if (!d || !d.width || !d.height) return Math.min(960, available);
+            const fit = Math.min(available / d.width, Math.max(180, this.p.h - 141) / d.height);
+            return clamp(Math.ceil(Math.max(d.width, d.height) * fit * this.zoom * (window.devicePixelRatio || 1)), 256, 1280);
+        }
+
+        // One request at a time, including decode. Yield to expensive targets
+        // instead of building a queue of frames the user will never see.
         async poll(cdp, force = false) {
-            const now = Date.now();
-            if (this.busy || !cdp.agentReady || (!force && (!this.changed || now - this.last < 1000))) return;
+            if (force) this.force = true;
+            const now = performance.now();
+            if (this.busy || !cdp?.agentReady || (!this.force && (now < this.due || (!this.changed && now > this.wakeUntil)))) return;
             this.busy = true;
+            const previous = this.force ? -1 : this.drawn;
+            this.force = false;
             this.changed = false;
-            this.last = now;
+            this.due = now + 1000 / 30;
             const ticket = this.ticket;
             try {
-                const [data, screenshot] = await Promise.all([cdp.agent("layers"), cdp.send("Page.captureScreenshot")]);
-                if (ticket !== this.ticket) return;
+                const packet = await cdp.agent("preview", previous, this.edge());
+                if (ticket !== this.ticket || !packet) return;
+                const data = packet.layout;
                 const image = new Image();
                 await new Promise((resolve, reject) => {
                     image.onload = resolve;
                     image.onerror = () => reject(Error("PNG decoding failed"));
-                    image.src = Uint8Array.fromBase64(screenshot.data);
+                    image.src = Uint8Array.fromBase64(packet.png);
                 });
                 if (ticket !== this.ticket) return;
                 this.live = { ...data, image, byId: new Map(data.layers.map(l => [l.id, l])) };
+                this.drawn = packet.drawn;
+                this.received++;
+                this.cost = this.cost ? 0.8 * this.cost + 0.2 * packet.cost : Math.min(packet.cost, 6);
+                this.last = performance.now();
+                this.wakeUntil = this.last + 150;
+                this.due = now + clamp(this.cost * 9, 1000 / 30, 250);
                 this.error = null;
                 if (this.pin) this.compare();
+                this.invalidate();
             } catch (e) {
                 if (ticket !== this.ticket) return;
                 this.error = String(e.message || e);
+                this.changed = true;
+                this.due = now + 500;
+                this.invalidate();
             } finally {
-                if (ticket === this.ticket) {
-                    this.busy = false;
-                    this.invalidate();
-                }
+                if (ticket === this.ticket) this.busy = false;
             }
         }
 
@@ -153,13 +181,12 @@
             ctx.restore();
 
             rect(ctx, 1, 1, w - 2, top - 1, C.panel);
-            icon(ctx, "monitor", 22, 23, 16, C.dim);
-            label(ctx, this.pin ? "Compare" : "Preview", 38, 22, 13, C.hi, true);
+            HUD.iconLabel(ctx, "monitor", this.pin ? "Compare" : "Preview", 14, 23, { gap: 8, color: C.hi, ink: C.dim, strong: true });
             if (w > 420) text(ctx, d.width + " × " + d.height, 116, 23, 11, C.dim);
             const action = (x, y, width, glyph, title, active, fn) => {
                 rect(ctx, x, y, width, 28, active ? C.selected : C.card, 6);
-                if (glyph) icon(ctx, glyph, x + 15, y + 14, 15, active ? C.cyan : C.text);
-                if (title) label(ctx, title, x + (glyph ? 30 : width / 2), y + 14, 12, active ? C.cyan : C.text, true, glyph ? "left" : "center");
+                HUD.iconLabel(ctx, glyph, title, x + width / 2, y + 14, { align: "center", size: 15,
+                    font: 12, color: active ? C.cyan : C.text, strong: true });
                 this.hits.push({ x, y, w: width, h: 28, fn });
             };
             action(w - 43, 8, 30, "refresh-cw", "", false, () => this.poll(app.cdp, true));
@@ -174,12 +201,12 @@
                 } else label(ctx, "A   /   B", 14, h - 24, 12, C.amber, true);
                 if (w >= 395) text(ctx, "+" + this.added + "    −" + this.removed, 149, h - 23, 12, C.dim);
             } else {
-                icon(ctx, "mouse-pointer-2", 21, h - 24, 15, C.dim);
-                label(ctx, "Click to inspect   ·   Drag to pan", 36, h - 24, 12, C.dim, false, "left", w - 198);
+                HUD.iconLabel(ctx, "mouse-pointer-2", "Click to inspect   ·   Drag to pan", 14, h - 24,
+                    { size: 15, font: 12, color: C.dim, max: w - 176 });
             }
             const z = h - 38;
             action(w - 151, z, 30, "minus", "", false, () => this.scale(0.8));
-            action(w - 116, z, 68, "", Math.round(k * 100) + "%  Fit", false, () => { this.panX = this.panY = 0; this.zoom = 1; });
+            action(w - 116, z, 68, "", Math.round(k * 100) + "%  Fit", false, () => { this.panX = this.panY = 0; this.zoom = 1; this.force = true; });
             action(w - 43, z, 30, "plus", "", false, () => this.scale(1.25));
         }
 
@@ -188,6 +215,7 @@
             this.panX *= zoom / this.zoom;
             this.panY *= zoom / this.zoom;
             this.zoom = zoom;
+            this.force = true;
         }
 
         hit(x, y) {
