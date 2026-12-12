@@ -13,6 +13,8 @@
 #include <math.h>
 #include <sys/stat.h>
 
+#include <algorithm>
+#include <cmath>
 #include <vector>
 
 #include "Binding/JSFile.h"
@@ -32,9 +34,12 @@
 #include "Binding/JSCanvas2DContext.h"
 
 #include "include/core/SkBitmap.h"
+#include "include/core/SkCanvas.h"
 #include "include/core/SkData.h"
+#include "include/core/SkPaint.h"
 #include "include/core/SkStream.h"
 #include "include/core/SkSurface.h"
+#include <zlib.h>
 #include "include/encode/SkPngEncoder.h"
 
 using Nidium::Frontend::NML;
@@ -698,10 +703,42 @@ bool JSWindow::JS__systemEvent(JSContext *cx,
         d ? static_cast<int>(*d) : 0, ctext.ptr());
 }
 
+// The WIC and CoreGraphics Skia adapters ignore PNG filter/compression
+// settings. Live preview has a single bounded format (RGBA8, no filters).
+// Use fast deflate for that stream and leave file captures to Skia.
+static bool encodePreview(SkWStream &out, const SkPixmap &pixels)
+{
+    const int stride = pixels.width() * 4 + 1;
+    std::vector<uint8_t> rows(stride * pixels.height());
+    for (int y = 0; y < pixels.height(); ++y) {
+        memcpy(rows.data() + y * stride + 1, pixels.addr(0, y), stride - 1);
+    }
+    uLongf size = compressBound(static_cast<uLong>(rows.size()));
+    std::vector<uint8_t> compressed(size);
+    if (compress2(compressed.data(), &size, rows.data(), static_cast<uLong>(rows.size()),
+                  Z_BEST_SPEED) != Z_OK) return false;
+
+    auto write32 = [&](uint32_t n) {
+        const uint8_t bytes[] = { uint8_t(n >> 24), uint8_t(n >> 16), uint8_t(n >> 8), uint8_t(n) };
+        return out.write(bytes, 4);
+    };
+    auto chunk = [&](const char *name, const uint8_t *data, uint32_t n) {
+        uLong crc = crc32(0, reinterpret_cast<const Bytef *>(name), 4);
+        if (n) crc = crc32(crc, data, n);
+        return write32(n) && out.write(name, 4) && (!n || out.write(data, n)) && write32(crc);
+    };
+    const int w = pixels.width(), h = pixels.height();
+    const uint8_t header[] = { 0, 0, uint8_t(w >> 8), uint8_t(w), 0, 0, uint8_t(h >> 8), uint8_t(h),
+                               8, 6, 0, 0, 0 };
+    return out.write("\x89PNG\r\n\x1a\n", 8) && chunk("IHDR", header, sizeof(header))
+        && chunk("IDAT", compressed.data(), static_cast<uint32_t>(size)) && chunk("IEND", nullptr, 0);
+}
+
 /*
     What the window shows, read back from its surface (no capture of the
     screen : it works for a window behind the others) :
         captureWindow()       an ArrayBuffer with a PNG
+        captureWindow(edge)   preview PNG, longest edge at most edge pixels (1..2048)
         captureWindow(path)   writes the PNG there (a file the application can
                               write), returns true
     The size is the one of the surface, in device pixels. With OpenGL it's
@@ -728,23 +765,52 @@ bool JSWindow::JS_captureWindow(JSContext *cx, JS::CallArgs &args)
         return false;
     }
 
+    const bool preview = args.length() && args[0].isNumber();
+    // Scale on the GPU before readback. The inspector asks for the size
+    // actually on screen. Keep ordinary screenshots at full resolution.
+    if (preview) {
+        const double edge = args[0].toNumber();
+        if (!(edge >= 1 && edge <= 2048)) {
+            JS_ReportErrorUTF8(cx, "captureWindow() : invalid preview size");
+            return false;
+        }
+        const int longest = std::max(surface->width(), surface->height());
+        if (edge < longest) {
+            const double scale = floor(edge) / longest;
+            const int width = std::max(1, static_cast<int>(round(surface->width() * scale)));
+            const int height = std::max(1, static_cast<int>(round(surface->height() * scale)));
+            auto small = surface->makeSurface(width, height);
+            if (!small) {
+                JS_ReportErrorUTF8(cx, "captureWindow() : cannot create preview surface");
+                return false;
+            }
+            auto *canvas = small->getCanvas();
+            canvas->scale(static_cast<float>(width) / surface->width(),
+                          static_cast<float>(height) / surface->height());
+            SkPaint paint;
+            paint.setBlendMode(SkBlendMode::kSrc);
+            surface->draw(canvas, 0, 0, SkSamplingOptions(SkFilterMode::kLinear), &paint);
+            surface = std::move(small);
+        }
+    }
+
     SkBitmap bitmap;
     SkImageInfo info = SkImageInfo::Make(surface->width(), surface->height(),
-                                         kRGBA_8888_SkColorType, kPremul_SkAlphaType);
+                                         kRGBA_8888_SkColorType, preview ? kUnpremul_SkAlphaType : kPremul_SkAlphaType);
 
     if (!bitmap.tryAllocPixels(info) || !surface->readPixels(bitmap.pixmap(), 0, 0)) {
         JS_ReportErrorUTF8(cx, "captureWindow() : failed to read the window");
         return false;
     }
 
-    SkDynamicMemoryWStream png;
-
-    if (!SkPngEncoder::Encode(&png, bitmap.pixmap(), {})) {
-        JS_ReportErrorUTF8(cx, "captureWindow() : failed to encode the PNG");
+    SkDynamicMemoryWStream stream;
+    if (!(preview ? encodePreview(stream, bitmap.pixmap())
+                  : SkPngEncoder::Encode(&stream, bitmap.pixmap(), {}))) {
+        JS_ReportErrorUTF8(cx, "captureWindow() : failed to encode the image");
         return false;
     }
 
-    sk_sp<SkData> data = png.detachAsData();
+    sk_sp<SkData> data = stream.detachAsData();
 
     if (args.length() > 0 && args[0].isString()) {
         JSAutoByteString cpath(cx, args[0].toString());

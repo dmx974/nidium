@@ -404,6 +404,9 @@ interface NidiumWindow extends NidiumEventEmitter {
     aspectRatio: number;
     /** Vertical system wheel per window. By default wheel down moves page content up. */
     scrollDirection: "normal" | "reverse";
+    /** PNG. With a 1–2048 pixel bound the GPU scales to fit before readback. */
+    captureWindow(maxEdge?: number): ArrayBuffer;
+    captureWindow(path: string): boolean;
     canvas: Canvas;
     readonly navigator: NidiumNavigator;
     readonly __nidium__: NidiumInfo;
