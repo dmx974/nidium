@@ -371,6 +371,7 @@ function setProp(el, name, value) {
         return;
     }
     if (name == "class") {
+        if (el.attributes) el.attributes.class = String(value || "");
         value && el.processClasses && el.processClasses(String(value));
         return;
     }
@@ -883,12 +884,15 @@ const RESERVED = new Set(["width", "height", "left", "top", "right", "bottom", "
     the scope of its template. |$s| is the scope where the component was declared, |$m| has the
     macros (defineProps...) of the instance.
 */
-function compileSetup(code, name) {
+function compileSetup(code, name, file) {
     code = Imports.rewrite(code);
     const names = topLevelNames(code);
+    // Components are compiled at the same new Function site. Give the
+    // generated script a stable, single-line name for the source explorer.
+    const url = encodeURI(file || name + ".nc").replace(/#/g, "%23");
     try {
         return new Function("$s", "$m",
-            `with ($s) { with ($m) { return (function() {\n${code}\n;return { ${names.join(", ")} };\n})(); } }`);
+            `with ($s) { with ($m) { return (function() {\n${code}\n;return { ${names.join(", ")} };\n})(); } }\n//# sourceURL=nidium-sfc:///${url}`);
     } catch (e) {
         console.error(`Template: <script setup> of <${name}> : ${e}`);
         return () => ({});
@@ -929,7 +933,7 @@ function parseComponent(node, scope, file) {
         name, source, styles, scope,
         template: source.template.trim() ? (NML.parse(source.template) || []) : [],
         props: normalizeProps(arg ? evaluate(arg, scope) : null),
-        setup: compileSetup(source.setup, name)
+        setup: compileSetup(source.setup, name, file)
     };
 }
 
@@ -966,6 +970,67 @@ Template.defineComponent = (node, vars, file) => defineComponent(node, vars ? s_
 Template.definitionOf = function(name) {
     const cls = Elements[String(name).toLowerCase()];
     return cls && Object.prototype.hasOwnProperty.call(cls, "definition") ? cls.definition : null;
+};
+
+function componentOwner(el) {
+    let inst;
+    for (let p = el; p && !inst; p = p.getParent && p.getParent()) {
+        inst = p[s_Instance] || p[s_Owner];
+    }
+    return inst && !inst.unmounted ? inst : null;
+}
+
+// Inspector access is on demand. Don't run a lazy computed or subscribe a
+// watcher just to display it. Only scalar refs can be changed from the UI.
+Template.inspectComponent = function(el, edit) {
+    const inst = componentOwner(el);
+    if (!inst) return null;
+    let written = false;
+    const signals = [];
+    for (const [key, ref] of Object.entries(inst.vars)) {
+        if (!R.isRef(ref)) continue;
+        const computed = typeof ref._getter === "function";
+        const kind = typeof ref._value;
+        const editable = !computed && ["number", "string", "boolean"].includes(kind);
+        if (editable && edit && key === edit.key) {
+            const value = kind === "string" ? String(edit.value) : JSON.parse(edit.value);
+            if (typeof value !== kind || (kind === "number" && !Number.isFinite(value))) throw Error("Expected " + kind);
+            ref.value = value;
+            written = true;
+        }
+        const v = ref._value;
+        const value = computed && ref._dirty ? "(lazy)" : Array.isArray(v) ? "Array(" + v.length + ")"
+            : v && typeof v === "object" ? "(object)" : String(v).slice(0, 120);
+        signals.push({ key, value, computed, editable, version: ref._version, subscribers: ref._subs.size });
+    }
+    if (edit && !written) return null;
+    return { element: inst.el, file: inst.def.file, name: inst.def.name, signals };
+};
+
+// A one-shot data breakpoint on *one* ref. No instrumentation on normal
+// writes. Restore the inherited accessor before stopping so that inspection,
+// stepping or disconnecting during the pause cannot re-enter this trap.
+Template.breakOnWrite = function(el, key) {
+    const inst = componentOwner(el);
+    const ref = inst && inst.vars[key];
+    if (!R.isRef(ref) || ref._getter || Object.hasOwn(ref, "value") || !Object.isExtensible(ref)) return null;
+    const accessor = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(ref), "value");
+    if (!accessor || !accessor.get || !accessor.set) return null;
+    const weak = new WeakRef(ref);
+    function pauseOnSignalChange(next) {
+        const previous = this._value;
+        if (Object.is(previous, next)) return;
+        delete this.value;
+        debugger;
+        accessor.set.call(this, next);
+    }
+    Object.defineProperty(ref, "value", { configurable: true, get: accessor.get, set: pauseOnSignalChange });
+    return function disarm(cancel) {
+        const r = weak.deref();
+        if (!r || Object.getOwnPropertyDescriptor(r, "value")?.set !== pauseOnSignalChange) return false;
+        if (cancel) delete r.value;
+        return true;
+    };
 };
 
 function defineProp(el, inst, key) {
@@ -1411,6 +1476,9 @@ Template.handles = function(elements) {
         const a = node.attributes;
         if (!a) continue;
         if (node.type == "script" && a.setup !== undefined) return true;
+        // A standalone .nts import needs SFC normalization even if the host
+        // NML has no setup script or reactive directives of its own.
+        if (node.type == "component" && /\.nts$/i.test(a.src || "")) return true;
         if (node.type == "import" && (a.file || a.src)) return true;
         if (isComponent(node)) return true;
         for (const key in a) {

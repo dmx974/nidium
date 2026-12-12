@@ -343,6 +343,31 @@ Tests.registerAsync("Template n-for of 10 000 rows : create, reverse, remove hal
 
 /* {{{ Components (<component name="x-...">, .nc) */
 
+Tests.register("Inspector observes and traps a single SFC ref without evaluating computed values", function() {
+    const box = TplMount(
+        '<component name="x-signal-test">' +
+        '<template><span>{{ count }}</span></template>' +
+        '<script setup>const count = ref(3); const lazy = computed(() => count.value * 2);</script>' +
+        '</component><x-signal-test/>'
+    );
+    try {
+        const host = TplKids(box)[0];
+        const read = () => TPL.inspectComponent(TplKids(host)[0]).signals;
+        const write = n => TPL.inspectComponent(host, { key: "count", value: String(n) });
+        Assert.equal(read().find(s => s.key === "lazy").value, "(lazy)");
+        Assert.equal(TPL.breakOnWrite(host, "lazy"), null);
+        const armed = TPL.breakOnWrite(host, "count");
+        write(3);
+        Assert(armed(false), "same value must not trip the breakpoint");
+        write(4);
+        Assert(!armed(false), "first change disarms");
+        write(5);
+        Assert.equal(read().find(s => s.key === "count").value, "5");
+        const cancel = TPL.breakOnWrite(host, "count");
+        Assert(cancel(true) && !cancel(false), "disarmed manually");
+    } finally { box.removeFromParent(); }
+});
+
 Tests.registerAsync("Template component : props from attributes and :prop, typed and reactive", function(next) {
     var name = TR.ref("x");
     var n = TR.ref(5);
