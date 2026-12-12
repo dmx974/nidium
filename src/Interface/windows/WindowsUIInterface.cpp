@@ -88,34 +88,46 @@ UIWindowsInterface::UIWindowsInterface() : UIInterface()
 {
 }
 
-// An idle inspector advertises its loopback port on its own HWND. Closing
-// the window removes the property. Separate automated and interactive runs.
-static const wchar_t *InspectorProperty()
+// The binding outlives the socket (including a target reload). Only an
+// idle inspector offers its port to a new application. Both properties are
+// removed with the HWND. Keep automated and interactive runs separate.
+static const wchar_t *InspectorProperty(bool idle)
 {
+    if (!idle) return IsBackground() ? L"Nidium.TestTarget" : L"Nidium.Target";
     return IsBackground() ? L"Nidium.TestInspector" : L"Nidium.Inspector";
+}
+
+static void SetInspectorPort(HWND hwnd, const char *file, int port, bool idle)
+{
+    if (!port) {
+        RemovePropW(hwnd, InspectorProperty(idle));
+    } else if (file && port >= 1024 && port <= 65535) {
+        std::string path(file);
+        for (auto &c : path) if (c == '\\') c = '/';
+        const std::string suffix("tools/inspector/index.nml");
+        if (path.size() >= suffix.size() && path.compare(path.size() - suffix.size(), suffix.size(), suffix) == 0)
+            SetPropW(hwnd, InspectorProperty(idle), reinterpret_cast<HANDLE>(static_cast<intptr_t>(port)));
+    }
 }
 
 void UIWindowsInterface::offerInspector(int port)
 {
-    if (!m_Win) return;
-    HWND hwnd = WindowHandle(m_Win);
-    if (!port) {
-        RemovePropW(hwnd, InspectorProperty());
-    } else if (m_FilePath && port >= 1024 && port <= 65535) {
-        std::string path(m_FilePath);
-        for (auto &c : path) if (c == '\\') c = '/';
-        const std::string suffix("tools/inspector/index.nml");
-        if (path.size() >= suffix.size() && path.compare(path.size() - suffix.size(), suffix.size(), suffix) == 0)
-            SetPropW(hwnd, InspectorProperty(), reinterpret_cast<HANDLE>(static_cast<intptr_t>(port)));
-    }
+    if (m_Win) SetInspectorPort(WindowHandle(m_Win), m_FilePath, port, true);
 }
 
-int UIWindowsInterface::waitingInspector() const
+void UIWindowsInterface::bindInspector(int port)
 {
-    int port = 0;
+    if (m_Win) SetInspectorPort(WindowHandle(m_Win), m_FilePath, port, false);
+}
+
+static HWND FindInspector(int port)
+{
+    struct Match { int port; HWND hwnd; } match = { port, nullptr };
     EnumWindows([](HWND hwnd, LPARAM result) -> BOOL {
-        const auto candidate = reinterpret_cast<intptr_t>(GetPropW(hwnd, InspectorProperty()));
+        auto &query = *reinterpret_cast<Match *>(result);
+        const auto candidate = reinterpret_cast<intptr_t>(GetPropW(hwnd, InspectorProperty(!query.port)));
         if (candidate < 1024 || candidate > 65535) return TRUE;
+        if (query.port && candidate != query.port) return TRUE;
         DWORD pid;
         if (!GetWindowThreadProcessId(hwnd, &pid) || pid == GetCurrentProcessId()) return TRUE;
         HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
@@ -127,10 +139,27 @@ int UIWindowsInterface::waitingInspector() const
             && QueryFullProcessImageNameW(process, 0, peer, &size) && !_wcsicmp(self, peer);
         CloseHandle(process);
         if (!same) return TRUE;
-        *reinterpret_cast<int *>(result) = static_cast<int>(candidate);
+        query.hwnd = hwnd;
         return FALSE;
-    }, reinterpret_cast<LPARAM>(&port));
-    return port;
+    }, reinterpret_cast<LPARAM>(&match));
+    return match.hwnd;
+}
+
+int UIWindowsInterface::waitingInspector() const
+{
+    HWND hwnd = FindInspector(0);
+    return hwnd ? static_cast<int>(reinterpret_cast<intptr_t>(GetPropW(hwnd, InspectorProperty(true)))) : 0;
+}
+
+bool UIWindowsInterface::focusInspector(int port) const
+{
+    HWND hwnd = port ? FindInspector(port) : nullptr;
+    if (!hwnd) return false;
+    if (!IsBackground()) {
+        if (IsIconic(hwnd)) ShowWindowAsync(hwnd, SW_RESTORE);
+        SetForegroundWindow(hwnd);
+    }
+    return true;
 }
 
 void UIWindowsInterface::runLoop()

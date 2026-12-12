@@ -262,6 +262,8 @@ public:
     int inspectorPort = 0;
     virtual int waitingInspector() const { return 0; }
     virtual void offerInspector(int port) {}
+    virtual void bindInspector(int port) {}
+    virtual bool focusInspector(int port) const { return false; }
 
     /*
         Refresh the current application

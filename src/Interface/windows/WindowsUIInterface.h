@@ -42,6 +42,8 @@ public:
     void keepResponsive() override;
     int waitingInspector() const override;
     void offerInspector(int port) override;
+    void bindInspector(int port) override;
+    bool focusInspector(int port) const override;
     bool setWindowBackdrop(const char *backdrop) override;
     void setWindowCornerRadius(int radius) override;
     void setWindowAspectRatio(float ratio) override;

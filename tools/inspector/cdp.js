@@ -13,7 +13,7 @@
         cdp.agent("tree").then((tree) => ...);       // a call of the agent (agent.js), its result parsed
 
     "ws://host:port/" is resolved with /json/list (the page of the server). It
-    connects again every second while the application isn't there.
+    retries quickly across reloads, then backs off while the app is closed.
 */
 class CDPClient {
     constructor(url, agentSource) {
@@ -29,6 +29,7 @@ class CDPClient {
         this.attempt = 0;
         this.port = Number(/^ws:\/\/(?:127\.0\.0\.1|localhost):(\d+)\/?$/.exec(url)?.[1]) || 0;
         this.stats = { sent: 0, received: 0, bytes: 0, rtt: 0 };
+        window._inspectorSession?.("bind", this.port);
         this.connect();
     }
 
@@ -96,8 +97,15 @@ class CDPClient {
             this.agentReady = false;
             this.emit("open", {});
             this.send("Runtime.enable", {}).catch(() => {});
-            this.send("Nidium.attachInspector").catch(() => {});
-            this.installAgent(generation);
+            this.send("Nidium.attachInspector").then(result => {
+                if (generation !== this.generation) return;
+                if (result.duplicate) {
+                    this.close();
+                    window.quit();
+                    return;
+                }
+                this.installAgent(generation);
+            }, () => this.lost(generation));
         };
         ws.onmessage = (e) => { if (generation === this.generation) this.receive(String(e.data)); };
         ws.onclose = ws.onerror = () => this.lost(generation);
@@ -134,6 +142,7 @@ class CDPClient {
         clearTimeout(this._retry);
         this.lost(this.generation);
         window._inspectorSession?.("offer", 0);
+        window._inspectorSession?.("bind", 0);
     }
 
     receive(text) {

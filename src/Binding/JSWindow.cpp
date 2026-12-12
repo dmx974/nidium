@@ -1740,6 +1740,11 @@ bool JSWindow::JS__inspectorSession(JSContext *cx, JS::CallArgs &args)
         JSAutoByteString op(cx, args[0].toString());
         if (!op.ptr()) return false;
         if (!strcmp(op.ptr(), "offer")) ui->offerInspector(port);
+        if (!strcmp(op.ptr(), "bind")) ui->bindInspector(port);
+        if (!strcmp(op.ptr(), "focus")) {
+            args.rval().setBoolean(ui->focusInspector(port));
+            return true;
+        }
         if (!strcmp(op.ptr(), "remember")) ui->inspectorPort = port;
         if (!strcmp(op.ptr(), "waiting")) {
             args.rval().setInt32(ui->waitingInspector());

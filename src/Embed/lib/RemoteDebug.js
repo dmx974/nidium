@@ -383,6 +383,7 @@ class RemoteDebug {
                 if (c.conn !== client) continue;
                 this.clients.delete(c);
                 if (c.inspector && !this.hasInspector()) {
+                    this._lastInspectorLaunch = 0;
                     if (typeof window !== "undefined") window._inspectorSession?.("remember", 0);
                     // Closing a native inspector must also release its pick
                     // overlay and data breakpoint when other CDP clients stay.
@@ -432,7 +433,7 @@ class RemoteDebug {
         if (open == "nidium") {
             if (typeof window != "undefined" && typeof window.openInspector == "function") {
                 try {
-                    window.openInspector(this.webSocketURL());
+                    this.openInspector();
                 } catch (e) {
                     nativeConsole.log("[DevTools] can't open the inspector : " + e.message);
                     open = "edge";
@@ -452,16 +453,8 @@ class RemoteDebug {
 
     /* Start DevTools on the first free port (if not running) and open tools/inspector (Ctrl+D / F12) */
     openInspector() {
-        const now = Date.now();
-        /* Prevent spawning duplicate inspectors for the same app instance */
-        if (this.hasInspector()) {
-            this.emit("Nidium.focusInspector", {});
-            return this;
-        }
-        if (this._lastInspectorLaunch && (now - this._lastInspectorLaunch) < 3000) {
-            return this;
-        }
-
+        // The shortcut belongs to the target, never to the inspector window.
+        if (globalThis.Inspector || process.argv?.some(a => /^--target=ws:/.test(a))) return this;
         if (!this.server) {
             let started = false;
             let lastErr = null;
@@ -478,11 +471,26 @@ class RemoteDebug {
             if (!started) throw lastErr || new Error("No free DevTools port");
         }
 
-        this._lastInspectorLaunch = now;
+        // Windows can focus a bound HWND even during a new VM's handshake.
+        // Other platforms address the attached client directly. It does not
+        // subscribe to a "Nidium" domain.
+        if (typeof window !== "undefined" && window._inspectorSession?.("focus", this.port)) return this;
+        for (const client of this.clients) {
+            if (!client.inspector) continue;
+            this.emitTo(client, "Nidium.focusInspector", {});
+            return this;
+        }
+        // Cover the short interval before the child has created its HWND.
+        const now = Date.now();
+        if (now - this._lastInspectorLaunch < 3000) return this;
 
         if (typeof window != "undefined" && typeof window.openInspector == "function") {
             try {
-                if (window.openInspector(this.webSocketURL())) return this;
+                if (window.openInspector(this.webSocketURL())) {
+                    this._lastInspectorLaunch = now;
+                    window._inspectorSession?.("remember", this.port);
+                    return this;
+                }
             } catch (e) {
                 nativeConsole.log("[DevTools] can't open the inspector : " + e.message);
             }
@@ -3652,6 +3660,10 @@ remoteDebug.handle("Profiler.stop", function() {
 });
 
 remoteDebug.handle("Nidium.attachInspector", function(params, client) {
+    if (!client.inspector && this.hasInspector()) {
+        this.openInspector();
+        return { duplicate: true };
+    }
     client.inspector = true;
     if (typeof window !== "undefined") window._inspectorSession?.("remember", this.port);
     return {};
