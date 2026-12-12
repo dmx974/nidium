@@ -85,6 +85,7 @@ class CDPClient {
             this.agentReady = false;
             this.emit("open", {});
             this.send("Runtime.enable", {}).catch(() => {});
+            this.send("Nidium.attachInspector").catch(() => {});
             this.installAgent();
         };
         ws.onmessage = (e) => this.receive(String(e.data));

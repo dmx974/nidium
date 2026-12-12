@@ -382,6 +382,11 @@ class RemoteDebug {
             for (const c of this.clients) {
                 if (c.conn !== client) continue;
                 this.clients.delete(c);
+                if (c.inspector && !this.hasInspector()) {
+                    // Closing a native inspector must also release its pick
+                    // overlay and data breakpoint when other CDP clients stay.
+                    try { globalThis.__nidiumAgent?.dispose?.(); } catch (e) {}
+                }
                 for (const fn of this.sessionClosedListeners) {
                     try {
                         fn(c);
@@ -440,11 +445,15 @@ class RemoteDebug {
         return this;
     }
 
+    hasInspector() {
+        return this.clients && [...this.clients].some(c => c.inspector);
+    }
+
     /* Start DevTools on the first free port (if not running) and open tools/inspector (Ctrl+D / F12) */
     openInspector() {
         const now = Date.now();
         /* Prevent spawning duplicate inspectors for the same app instance */
-        if (this.clients && this.clients.size > 0) {
+        if (this.hasInspector()) {
             this.emit("Nidium.focusInspector", {});
             return this;
         }
@@ -1634,7 +1643,7 @@ class RemoteDebug {
                     var scripts = null;
                     for (var i = 0; i < ids.length; i++) {
                         var bp = breakpoints[ids[i]];
-                        if (!matches(bp, script.url)) continue;
+                        if (bp.source ? bp.source !== script.source : !matches(bp, script.url)) continue;
                         if (!scripts) scripts = dbg.findScripts({ source: script.source });
                         var place = applyBreakpoint(bp, scripts);
                         if (place) resolved.push({ id: bp.id, source: place.source, line: place.line, column: place.column });
@@ -1920,6 +1929,7 @@ class RemoteDebug {
                     /* {id, url | urlRegex, line, column, condition} (lines and columns from 1) -> [places] */
                     setBreakpoint: function(spec) {
                         var bp = {
+                            source: spec.source,
                             id: spec.id, url: spec.url != null ? String(spec.url) : null,
                             urlRegex: spec.urlRegex != null ? String(spec.urlRegex) : null,
                             line: spec.line, column: spec.column != null ? spec.column : null,
@@ -1932,7 +1942,7 @@ class RemoteDebug {
                         var scripts = [];
                         var all = dbg.findScripts();
                         for (var i = 0; i < all.length; i++) {
-                            if (matches(bp, all[i].url)) scripts.push(all[i]);
+                            if (bp.source ? all[i].source === bp.source : matches(bp, all[i].url)) scripts.push(all[i]);
                         }
                         var places = [];
                         var lists = scriptsBySource(scripts);
@@ -2175,11 +2185,14 @@ class RemoteDebug {
             const lines = script.text.split("\n");
             script.endLine = lines.length - 1;
             script.endColumn = lines[lines.length - 1].length;
+            const sfc = /^\/\/# sourceURL=(nidium-sfc:\/\/\/[^\s]+)$/m.exec(script.text);
+            if (sfc) script.componentURL = sfc[1];
         }
 
         this.emitTo(client, "Debugger.scriptParsed", {
             scriptId,
             url: script.url,
+            nidiumComponent: script.componentURL,
             startLine: 0,
             startColumn: 0,
             endLine: script.endLine,
@@ -3103,7 +3116,9 @@ remoteDebug.handle(["Debugger.setBreakpointByUrl", "Debugger.setBreakpoint"], fu
     if (params.location) {
         const script = this.scripts.get(params.location.scriptId);
         if (!script) throw new Error("No script for id: " + params.location.scriptId);
-        spec = { url: script.url, line: params.location.lineNumber + 1,
+        // Generated handlers and SFCs may share a URL. An explicit scriptId
+        // must never set breakpoints in all scripts compiled at that site.
+        spec = { url: script.url, source: script.source, line: params.location.lineNumber + 1,
                  column: params.location.columnNumber != null ? params.location.columnNumber + 1 : null };
         breakpointId = "nidium-bp:" + this.nextBreakpointId++;
     } else {
@@ -3633,6 +3648,11 @@ remoteDebug.handle("Profiler.stop", function() {
     const profile = this.cpuProfile(raw);
     this.profileFunctions = null;
     return { profile };
+});
+
+remoteDebug.handle("Nidium.attachInspector", function(params, client) {
+    client.inspector = true;
+    return {};
 });
 
 /*
