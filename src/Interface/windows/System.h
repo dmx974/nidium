@@ -30,6 +30,7 @@ public:
 
 private:
     char *m_EmbedPath = nullptr;
+    void *m_InspectorProcess = nullptr;
 };
 
 } // namespace Interface

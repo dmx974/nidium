@@ -454,7 +454,8 @@ class RemoteDebug {
     /* Start DevTools on the first free port (if not running) and open tools/inspector (Ctrl+D / F12) */
     openInspector() {
         // The shortcut belongs to the target, never to the inspector window.
-        if (globalThis.Inspector || process.argv?.some(a => /^--target=ws:/.test(a))) return this;
+        if (globalThis.process?.argv?.some(a => /^--target=ws:/.test(a))
+            || (typeof window !== "undefined" && window.Inspector?.panels?.stage)) return this;
         if (!this.server) {
             let started = false;
             let lastErr = null;

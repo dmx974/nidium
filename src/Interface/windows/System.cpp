@@ -83,6 +83,7 @@ System::System()
 
 System::~System()
 {
+    if (m_InspectorProcess) CloseHandle(m_InspectorProcess);
     free(m_EmbedPath);
 }
 
@@ -272,6 +273,16 @@ bool System::launchApplication(const char *path,
         return false;
     }
 
+    // JS_openInspector supplies --target. Keep the child handle across VM
+    // reloads so two shortcuts cannot race before its first HWND or socket.
+    // This is per application process, independent of other Nidium apps.
+    const bool inspector = !args.empty() && args.front().rfind("--target=", 0) == 0;
+    if (inspector && m_InspectorProcess) {
+        if (WaitForSingleObject(m_InspectorProcess, 0) == WAIT_TIMEOUT) return true;
+        CloseHandle(m_InspectorProcess);
+        m_InspectorProcess = nullptr;
+    }
+
     std::wstring cmd = L"\"" + std::wstring(exe) + L"\" " + QuoteArgument(path);
 
     for (const std::string &arg : args) {
@@ -289,7 +300,8 @@ bool System::launchApplication(const char *path,
     }
 
     CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
+    if (inspector) m_InspectorProcess = pi.hProcess;
+    else CloseHandle(pi.hProcess);
 
     return true;
 }
