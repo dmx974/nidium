@@ -783,6 +783,17 @@ void Canvas2DContext::JS_transform(double scalex, double skewx, double skewy, do
     }
 }
 
+// Extend the affine transform with the homogeneous divisor g*x + h*y + 1.
+void Canvas2DContext::JS_transformPerspective(double a, double b, double c, double d,
+                                             double e, double f, double g, double h)
+{
+    NIDIUM_LOG_2D_CALL();
+    const SkMatrix matrix = SkMatrix::MakeAll(a, c, e, b, d, f, g, h, 1);
+    if (matrix.isFinite()) {
+        m_Skia->getCanvas()->concat(matrix);
+    }
+}
+
 void Canvas2DContext::JS_iTransform(double scalex, double skewx, double skewy, double scaley, double translatex, double translatey)
 {
     NIDIUM_LOG_2D_CALL();
@@ -2493,6 +2504,7 @@ JSFunctionSpec *Canvas2DContext::ListMethods()
         CLASSMAPPER_FN_TYPED(Canvas2DContext, restore),
         CLASSMAPPER_FN_TYPED(Canvas2DContext, translate),
         CLASSMAPPER_FN_TYPED(Canvas2DContext, transform),
+        CLASSMAPPER_FN_TYPED(Canvas2DContext, transformPerspective),
         CLASSMAPPER_FN_TYPED(Canvas2DContext, iTransform),
         CLASSMAPPER_FN_TYPED(Canvas2DContext, setTransform),
         CLASSMAPPER_FN(Canvas2DContext, createLinearGradient, 4),

@@ -213,6 +213,22 @@ Tests.register("Canvas2D transformations", function() {
     assertPixel(ctx, 65, 65, TRANSPARENT, "after iTransform");
 });
 
+Tests.register("Canvas2D perspective composes with the current transform", function() {
+    var ctx = create();
+    ctx.translate(10, 5);
+    ctx.save();
+    ctx.transformPerspective(1, 0, 0, 1, 0, 0, 0.01, 0);
+    ctx.fillRect(0, 0, 100, 80);
+    assertPixel(ctx, 15, 70, BLACK, "near edge");
+    assertPixel(ctx, 55, 35, BLACK, "far edge");
+    assertPixel(ctx, 55, 65, TRANSPARENT, "foreshortened edge");
+    assertPixel(ctx, 65, 15, TRANSPARENT, "projected width");
+    ctx.restore();
+    ctx.fillStyle = "red";
+    ctx.fillRect(70, 5, 10, 10);
+    assertPixel(ctx, 85, 15, RED, "restore affine transform");
+});
+
 Tests.register("Canvas2D globalAlpha & composition", function() {
     var ctx = create();
 

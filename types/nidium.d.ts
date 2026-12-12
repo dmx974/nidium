@@ -729,6 +729,8 @@ declare class CanvasRenderingContext2D {
     transform(a: number, b: number, c: number, d: number, e: number, f: number): void;
     iTransform(a: number, b: number, c: number, d: number, e: number, f: number): void;
     setTransform(a: number, b: number, c: number, d: number, e: number, f: number): void;
+    /** Concatenate the affine coefficients with a perspective divisor of g*x + h*y + 1. */
+    transformPerspective(a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number): void;
     resetTransform?(): void;
 
     clearRect(x: number, y: number, w: number, h: number): void;
@@ -1530,7 +1532,7 @@ declare class File {
     static write(path: string, buffer: string | ArrayBuffer | ArrayBufferView, callback?: (err: string | null) => void): void;
     static writeSync(path: string, buffer: string | ArrayBuffer | ArrayBufferView): void;
     static statSync(path: string): FileStat | null;
-    static isDir(path: string): boolean;
+    isDir(): boolean;
     static rm(path: string): boolean;
     static rmrf(path: string): boolean;
     static listFiles(path: string): string[];

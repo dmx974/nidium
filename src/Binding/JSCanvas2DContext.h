@@ -267,6 +267,8 @@ protected:
     void JS_transform(double scalex, double skewx, double skewy, double scaley, double translatex, double translatey, std::optional<double> rotate);
     void JS_iTransform(double scalex, double skewx, double skewy, double scaley, double translatex, double translatey);
     void JS_setTransform(double scalex, double skewx, double skewy, double scaley, double translatex, double translatey);
+    void JS_transformPerspective(double a, double b, double c, double d,
+                                 double e, double f, double g, double h);
     NIDIUM_DECL_JSCALL(createLinearGradient);
     NIDIUM_DECL_JSCALL(createRadialGradient);
     NIDIUM_DECL_JSCALL(createImageData);
