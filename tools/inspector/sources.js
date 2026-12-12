@@ -15,6 +15,8 @@
         reset() {
             this.lock = false;
             this.scripts = new Map();
+            this.sorted = this.drag = this.hover = null;
+            this.bars = [];
             this.breakpoints = new Map();
             this.active = this.paused = this.frame = null;
             this.enabling = null;
@@ -40,6 +42,7 @@
                 if (!s.url || !s.length) return;
                 if (s.nidiumComponent) s.url = s.nidiumComponent;
                 this.scripts.set(s.scriptId, s);
+                this.sorted = null;
             });
             on("paused", pause => {
                 this.paused = pause;
@@ -80,9 +83,12 @@
         }
 
         files() {
+            if (this.sorted && this.query === this.filter) return this.sorted;
+            this.query = this.filter;
             const rank = s => s.nidiumComponent ? 0 : /embed[:/\\]|[/\\]src[/\\]Embed[/\\]/i.test(s.url) ? 3 : /^file:/.test(s.url) ? 1 : 2;
-            return [...this.scripts.values()].filter(s => s.url.toLowerCase().includes(this.filter))
+            this.sorted = [...this.scripts.values()].filter(s => s.url.toLowerCase().includes(this.filter))
                 .sort((a, b) => rank(a) - rank(b) || short(a.url).localeCompare(short(b.url)));
+            return this.sorted;
         }
 
         async component(file) {
@@ -106,21 +112,25 @@
             finally { this.enabling = null; }
         }
 
-        async open(script, line = 0) {
+        async open(script, line = null) {
             if (!script) return;
-            this.top = Math.max(0, line - 5);
+            // Clicking a file keeps both scroll positions if it is already open.
+            if (this.active === script && line === null) return;
+            this.top = Math.max(0, (line || 0) - 5);
             this.offset = 0;
             this.status = "";
-            if (this.active === script) { this.invalidate(); return; }
+            const index = this.files().indexOf(script);
+            const count = this.pageSize || 1;
+            if (index >= 0 && index < this.first) this.first = index;
+            else if (index >= this.first + count) this.first = index - count + 1;
+            this.invalidate();
+            if (this.active === script) return;
             this.active = script;
             this.lines = [];
-            const index = this.files().indexOf(script);
-            this.first = Math.max(0, index - 3);
             try {
                 const r = await this.cdp.send("Debugger.getScriptSource", { scriptId: script.scriptId });
                 if (this.active === script) {
                     this.lines = r.scriptSource.split(/\r?\n/);
-                    this.top = Math.max(0, line - 5);
                 }
             } catch (e) { this.error(e); }
             this.invalidate();
@@ -182,10 +192,24 @@
             return true;
         }
 
+        scrollbar(key, x, y, h, count, page) {
+            const max = Math.max(0, count - page);
+            this[key] = clamp(this[key], 0, max);
+            if (!max || h < 30) return;
+            const thumb = Math.max(24, h * page / count);
+            const top = y + this[key] / max * (h - thumb);
+            const hot = this.drag?.key === key || this.hover === key;
+            const { ctx } = this.p;
+            rect(ctx, x + 3, y, 6, h, C.line, 3);
+            rect(ctx, x + (hot ? 2 : 3), top, hot ? 8 : 6, thumb, hot ? C.cyan : C.dim, 4);
+            this.bars.push({ key, x, y, w: 12, h, thumb, top, max, page });
+        }
+
         draw() {
             const { ctx, w, h } = this.p;
             HUD.frame(this.p);
             this.hits = [];
+            this.bars = [];
             const files = this.files();
             const left = this.left = clamp(Math.floor(w * 0.21), 158, 292);
             const sidebar = w > 840 ? 262 : this.paused ? 186 : 0;
@@ -196,13 +220,15 @@
             rect(ctx, right, 1, 1, h - 2, C.line);
             label(ctx, "Scripts", 14, 22, 14, C.hi, true);
             text(ctx, files.length, left - 12, 22, 11, C.dim, "right");
-            this.first = clamp(this.first, 0, Math.max(0, files.length - Math.floor((h - y0) / 28)));
-            for (let i = this.first, y = y0; i < files.length && y < h - 18; i++, y += 28) {
+            this.pageSize = Math.max(1, Math.floor((h - y0 - 4) / 28));
+            this.scrollbar("first", left - 14, y0, h - y0 - 6, files.length, this.pageSize);
+            if (!files.length) label(ctx, "No matching scripts", 14, y0 + 13, 12, C.dim);
+            for (let i = this.first, y = y0; i < Math.min(files.length, this.first + this.pageSize); i++, y += 28) {
                 const s = files[i], sel = s === this.active;
-                if (sel) rect(ctx, 7, y, left - 14, 27, C.selected, 5);
+                if (sel || this.hover === s) rect(ctx, 7, y, left - 24, 27, sel ? C.selected : C.hover, 5);
                 icon(ctx, "file-code", 22, y + 14, 14, sel ? C.cyan : C.dim);
-                label(ctx, short(s.url), 38, y + 14, 12, sel ? C.cyan : C.text, sel, "left", left - 52);
-                this.hits.push({ x: 0, y, w: left, h: 28, fn: () => this.open(s) });
+                label(ctx, short(s.url), 38, y + 14, 12, sel ? C.cyan : C.text, sel, "left", left - 60);
+                this.hits.push({ x: 0, y, w: left - 14, h: 28, script: s, fn: () => this.open(s) });
             }
             const paused = this.paused;
             const actions = [
@@ -234,10 +260,10 @@
             const url = this.active ? this.active.url + (this.active.nidiumComponent ? "   ·   Generated setup" : "") : "Loading scripts…";
             label(ctx, url, left + 16, 61, 12, C.dim, false, "left", right - left - 28);
             rect(ctx, left, 78, right - left, 1, C.line);
-            this.top = clamp(this.top, 0, Math.max(0, this.lines.length - Math.floor((h - y0 - 34) / rowH)));
+            this.scrollbar("top", right - 14, y0, h - y0 - 34, this.lines.length, Math.max(1, Math.floor((h - y0 - 34) / rowH)));
             const loc = this.frame && this.frame.location;
             ctx.save();
-            ctx.beginPath(); ctx.rect(left + 1, y0, right - left - 2, h - y0 - 34); ctx.clip();
+            ctx.beginPath(); ctx.rect(left + 1, y0, right - left - 16, h - y0 - 34); ctx.clip();
             for (let i = this.top, y = y0; i < this.lines.length && y < h - 30; i++, y += rowH) {
                 const line = i;
                 const here = loc && loc.scriptId === this.active.scriptId && loc.lineNumber === i;
@@ -284,7 +310,19 @@
         }
 
         mouse(type, x, y, e) {
-            if (type === "wheel") {
+            const bar = this.bars.find(r => inRect(r, x, y));
+            if (type === "up") this.drag = null;
+            else if (type === "leave") this.hover = null;
+            else if (type === "move" && this.drag) {
+                const d = this.drag;
+                this[d.key] = clamp(Math.round(d.start + (y - d.anchor) * d.max / (d.h - d.thumb)), 0, d.max);
+            } else if (type === "move") {
+                this.hover = bar?.key || this.hits.find(r => r.script && inRect(r, x, y))?.script;
+            } else if (type === "down" && bar) {
+                if (y >= bar.top && y <= bar.top + bar.thumb)
+                    this.drag = { ...bar, anchor: y, start: this[bar.key] };
+                else this[bar.key] = clamp(this[bar.key] + (y < bar.top ? -bar.page : bar.page), 0, bar.max);
+            } else if (type === "wheel") {
                 const by = Math.sign(e.deltaY) * 3;
                 if (x < this.left) this.first += by;
                 else if (x >= this.right) {
