@@ -1,0 +1,164 @@
+<template>
+    <section class="flex flex-col w-full h-full" :style="{backgroundColor: colors.background}">
+        <section class="flex-row items-center h-20 px-6 gap-4 shrink-0" :style="{backgroundColor: colors.card}">
+            <section class="w-9 h-9 rounded-lg items-center justify-center" :style="{backgroundColor: colors.primary}">
+                <icon name="lucide:shapes" class="w-6 h-6" :style="{color: colors.primaryForeground}"/>
+            </section>
+            <span class="text-xl font-semibold h-7 w-24" :style="{color: colors.foreground}">{{ title }}</span>
+            <ui-input ref="search" class="flex-1" icon="lucide:search" placeholder="Search icons by name     Ctrl + K"
+                      clearable="true" n-model="query" @submit="first()"/>
+            <ui-button icon="lucide:star" :variant="savedOnly ? 'default' : 'secondary'"
+                       :label="'Saved  ' + saved.length" @press="toggleSaved()"/>
+            <ui-button size="icon" variant="outline" :icon="light ? 'lucide:moon' : 'lucide:sun'" @press="toggleTheme()"/>
+        </section>
+
+        <section class="flex-row flex-1 w-full">
+            <section class="flex-1 flex-col p-5 gap-4">
+                <section class="flex-row items-center gap-2 w-full shrink-0">
+                    <ui-button n-for="pack in packs" :key="pack.key" size="sm"
+                               :variant="collection === pack.key && !savedOnly ? 'default' : 'ghost'"
+                               :label="pack.title" @press="choosePack(pack.key)"/>
+                    <section class="flex-1"/>
+                    <ui-button size="sm" variant="secondary" :icon="compact ? 'lucide:grid-2x2' : 'lucide:grid-3x3'"
+                               :label="compact ? 'Labels' : 'Compact'" @press="compact = !compact"/>
+                </section>
+                <section class="flex-row items-center px-1 shrink-0">
+                    <span class="text-base h-6 font-semibold flex-1" :style="{color: colors.foreground}">{{ heading }}</span>
+                    <span class="text-xs h-4 w-28 text-right" :style="{color: colors.mutedForeground}">{{ results.length }} icons</span>
+                </section>
+                <ui-icon-grid ref="grid" class="flex-1 w-full" :items="results" :current="current"
+                              :compact="compact" @choose="choose($event.name)" @copy="copy()"/>
+                <span n-if="!results.length" class="w-full text-center h-12 text-sm"
+                      :style="{color: colors.mutedForeground}">{{ savedOnly ? 'Use the star to save icons here.' : 'No matches. Try a shorter name.' }}</span>
+            </section>
+
+            <section class="flex-col w-80 p-6 gap-4 shrink-0" :style="{backgroundColor: colors.card}">
+                <section class="flex-row items-center gap-2 w-full">
+                    <span class="flex-1 text-base font-semibold h-6" :style="{color: colors.foreground}">Preview</span>
+                    <ui-button size="sm" :variant="starred ? 'default' : 'secondary'" icon="lucide:star"
+                               :label="starred ? 'Saved' : 'Save'" @press="star()"/>
+                </section>
+                <section class="w-full flex-1 rounded-xl items-center justify-center" :style="{backgroundColor: colors.background}">
+                    <icon :name="current" :class="sizeClass" :style="{color: colors.primary}"/>
+                </section>
+                <span class="text-sm h-5 font-mono w-full text-center" :style="{color: colors.foreground}">{{ current }}</span>
+                <span class="text-xs h-4 w-full font-semibold" :style="{color: colors.mutedForeground}">SIZE IN PIXELS</span>
+                <section class="flex-row w-full gap-1">
+                    <ui-button n-for="s in sizes" :key="s" size="sm" class="flex-1"
+                               :variant="size === s ? 'default' : 'secondary'" :label="String(s)" @press="size = s"/>
+                </section>
+                <span class="text-xs h-4 w-full font-semibold" :style="{color: colors.mutedForeground}">NML</span>
+                <section class="flex-col w-full rounded-lg p-3 gap-1" :style="{backgroundColor: colors.background}">
+                    <span class="text-xs font-mono h-4 w-full" :style="{color: colors.primary}">{{ codeStart }}</span>
+                    <span class="text-xs font-mono h-4 w-full" :style="{color: colors.foreground}">{{ codeName }}</span>
+                    <span class="text-xs font-mono h-4 w-full" :style="{color: colors.foreground}">{{ codeClass }}</span>
+                </section>
+                <ui-button id="copy" class="w-full" :icon="copied ? 'lucide:check' : 'lucide:copy'"
+                           :label="copied ? 'Copied' : 'Copy NML'" @press="copy()"/>
+                <ui-button class="w-full" variant="outline" label="Copy name" @press="copyName()"/>
+                <span class="text-xs h-5 text-center w-full" :style="{color: colors.mutedForeground}">{{ message }}</span>
+            </section>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    const title = "Icons";
+    const query = ref("");
+    const search = ref<any>(null);
+    const grid = ref<any>(null);
+    const compact = ref(false);
+    const light = ref(false);
+    const savedOnly = ref(false);
+    const saved = ref<string[]>([]);
+    const current = ref("lucide:arrow-big-left");
+    const sizes = [16, 24, 32, 48, 64];
+    const size = ref(48);
+    const collection = ref("lucide");
+    const packs = [
+        { key: "lucide", title: "Lucide", icons: UI.iconNames() },
+        { key: "fa", title: "Font Awesome", icons: UI.iconNames("fa") },
+        { key: "ion", title: "Ionicons", icons: UI.iconNames("ion") }
+    ];
+    // Keep a useful set at the top without showing the same icon twice.
+    const popular = "arrow-big-left arrow-big-right arrow-up-right arrow-down-to-line chevrons-right move undo-2 refresh-cw house search settings user-round bell mail heart star bookmark calendar clock camera image music headphones mic play pause volume-2 wifi battery-charging sun moon cloud zap sparkles rocket flame leaf globe map-pin compass layers code-xml terminal boxes git-branch cpu activity chart-no-axes-combined".split(" ").map(s => "lucide:" + s);
+    const lucide = packs[0].icons;
+    const featured = popular.filter(s => lucide.includes(s));
+    packs[0].icons = featured.concat(lucide.filter(s => !featured.includes(s)));
+
+    const active = computed(() => packs.find(p => p.key === collection.value) || packs[0]);
+    const heading = computed(() => query.value.trim() ? "Search results" : savedOnly.value ? "Saved icons" : active.value.title);
+    const results = computed(() => {
+        const words = query.value.toLowerCase().trim().split(/\s+/);
+        const icons = savedOnly.value ? saved.value : active.value.icons;
+        if (!words[0]) return icons;
+        return icons.filter(name => words.every(word => name.includes(word)));
+    });
+    const starred = computed(() => saved.value.includes(current.value));
+    const sizeClass = computed(() => "w-" + size.value / 4 + " h-" + size.value / 4);
+    const codeStart = "<icon";
+    const codeName = computed(() => '  name="' + current.value + '"');
+    const codeClass = computed(() => '  class="' + sizeClass.value + '"/>');
+    const snippet = computed(() => '<icon name="' + current.value + '" class="' + sizeClass.value + '"/>');
+    const copied = ref(false);
+    const hint = "Enter in the grid to copy";
+    const message = ref(hint);
+    let timer: any;
+
+    const colors = computed(() => light.value
+        ? { ...UI.themes.light, background: "#f0f3f6", card: "#ffffff", primary: "#5144c9", accent: "#ebe9ff", ring: "#7767ef" }
+        : { ...UI.themes.dark, background: "#101216", card: "#1b1e24", primary: "#c5f96b", primaryForeground: "#172209",
+            accent: "#2d3824", secondary: "#292d36", mutedForeground: "#a5acba", ring: "#a7cd66" });
+    function tintTitle() {
+        const bar = document.getElementById("nidium-windowbar");
+        if (bar) {
+            bar.style.backgroundColor = colors.value.card;
+            bar.style.color = colors.value.foreground;
+            bar.style.borderColor = colors.value.border;
+            bar.requestPaint();
+        }
+    }
+    watchEffect(() => { UI.setTheme(colors.value); tintTitle(); });
+
+    function toggleTheme() { light.value = !light.value; }
+    function choose(name: string) { current.value = name; copied.value = false; message.value = hint; }
+    function choosePack(key: string) {
+        savedOnly.value = false;
+        collection.value = key;
+        if (results.value.length) choose(results.value[0]);
+    }
+    function toggleSaved() {
+        savedOnly.value = !savedOnly.value;
+        if (results.value.length) choose(results.value[0]);
+    }
+    function first() {
+        if (results.value.length) {
+            choose(results.value[0]);
+            UI.focus(grid.value);
+        }
+    }
+    function star() {
+        saved.value = starred.value ? saved.value.filter(s => s !== current.value) : [...saved.value, current.value];
+    }
+    function put(text: string, nml: boolean) {
+        clearTimeout(timer);
+        try {
+            document.setPasteBuffer(text);
+            copied.value = nml;
+            message.value = nml ? "NML copied to clipboard" : "Name copied to clipboard";
+        } catch { message.value = "Clipboard unavailable"; }
+        timer = setTimeout(() => { copied.value = false; message.value = hint; }, 1600);
+    }
+    function copy() { put(snippet.value, true); }
+    function copyName() { put(current.value, false); }
+    function shortcut(e: any) {
+        if ((e.ctrlKey || e.metaKey) && e.keyCode === 75) UI.focus(search.value);
+        if (e.keyCode === 27) query.value = "";
+    }
+    onMounted(() => { tintTitle(); window.addEventListener("keydown", shortcut); });
+    onUnmounted(() => { window.removeEventListener?.("keydown", shortcut); clearTimeout(timer); });
+</script>
+
+<style>
+    ":host": { flexDirection: "column", width: "100%", height: "100%" }
+</style>

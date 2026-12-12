@@ -1,0 +1,11 @@
+<application>
+    <meta>
+        <title>Icons · Nidium</title>
+        <viewport>1240x808</viewport>
+        <identifier>com.nidium.icones</identifier>
+        <resizable>true</resizable>
+    </meta>
+    <assets><script src="grid.js"></script></assets>
+    <component src="icon-browser.nts"/>
+    <layout><icon-browser/></layout>
+</application>

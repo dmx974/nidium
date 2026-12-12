@@ -58,6 +58,8 @@ Small, commented demos for discovering the framework. See [basics/README.md](bas
 
 Screens that show the components of the UI kit (`src/Embed/framework/ui`).
 
+- [Icons](icones/README.md) lets you search the offline Lucide catalogue, size an icon and copy the NML tag.
+  `bin\nidium.exe demos\icones\index.nml`
 - [buttons.nml](kit/buttons.nml): `<ui-button>` variants, sizes, icons, loading and disabled states.
   `bin\nidium.exe demos\kit\buttons.nml`
 - [controls.nml](kit/controls.nml): checkbox, radio, switch, toggle, slider, spinner, progress, color picker, skeleton.

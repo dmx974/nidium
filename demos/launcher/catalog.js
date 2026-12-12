@@ -207,8 +207,7 @@ function describeUsage(tags) {
 }
 
 /* One demo: a folder with an index.nml, or a single .nml/.js/.mjs file. null when it isn't one */
-async function readDemo(category, name, isDir) {
-    const rel = category.id + "/" + name;
+async function readDemo(category, name, isDir, rel = category.id + "/" + name) {
     let main = rel, files = [name], lines = 0, readme = null;
     const server = !isDir && !name.endsWith(".nml");
 
@@ -257,6 +256,8 @@ async function loadCatalog() {
             if (demo) demos.push(demo);
         }
     }
+    const icons = await readDemo(CATEGORIES.find(c => c.id === "kit"), "icones", true, "icones");
+    if (icons) demos.push(icons);
     return demos;
 }
 
