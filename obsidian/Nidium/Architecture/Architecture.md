@@ -8,8 +8,8 @@ See [[MasterRoadmap]] · [[now]] · [[Audio2]]. The detailed (and up to date) re
 
 | Product | Executable (macOS / Windows) | Input | Own code |
 |---|---|---|---|
-| frontend | `bin/nidium.app` / `bin/nidium.exe` | `.nml` (markup + JS/TS/`.nts`) | `src/Frontend`, `src/Graphics`, `src/Interface`, `src/AV`, `src/Embed` |
-| server | `bin/nidium-server` / `bin/nidium-server.exe` | `.js` / `.mjs` / `.ts` / `.mts` (REPL with `-i`) | `src/Server` |
+| frontend | `nidium` | `.nml` (markup + JS/TS/`.nts`) | `src/Frontend`, `src/Graphics`, `src/Interface`, `src/AV`, `src/Embed` |
+| server | `nidium-server` | `.js` / `.mjs` / `.ts` / `.mts` (REPL with `-i`) | `src/Server` |
 
 `libnidiumcore` (Core, IO, Net, most of Binding) is shared, and built once per product.
 
@@ -24,7 +24,7 @@ See [[MasterRoadmap]] · [[now]] · [[Audio2]]. The detailed (and up to date) re
 - **Interface**: window and OS, one directory per platform (`osx/`, `windows/`, `linux/` never built). SDL3 for the window and input.
 - **AV**: audio graph (native WASAPI `IAudioClient3` on Windows, PortAudio fallback, native DSP nodes in `src/AV/dsp`, MIDI input, custom JS audio-thread nodes), video (FFmpeg 9.1, VideoToolbox on macOS, D3D11VA zero-copy via `WGL_NV_DX_interop2` on Windows).
 - **Embed**: JS framework (elements, UI kit `<ui-*>`, NML 2 templates/`.nc`/`.nts` SFCs/stores/Tailwind v4/`<import>`/Router/dev mode, `require("Sound")`, `require("DSP")`), read at run time, `preload.js` first.
-- **Tooling**: `types/nidium.d.ts` + `tsconfig.base.json`, `tools/nidium-ts/check.js` (`tsgo` checker), `tools/nidium-cli/nidium.js` + `bin/nidium-cli.cmd` (`init`/`install`/`remove`/`run dev`/`check`/`test`/`build`), `tools/nidium-mcp/server.js` (automation + `nidium_typecheck`/`nidium_test`/`nidium_build`), `.githooks/pre-commit`.
+- **Tooling**: `types/nidium.d.ts` + `tsconfig.base.json`, `tools/nidium-ts/check.js` (`tsgo` checker), `tools/nidium-cli/nidium.js` + `nidium-cli` (`init`/`install`/`remove`/`run dev`/`check`/`test`/`build`), `tools/nidium-mcp/server.js` (automation + `nidium_typecheck`/`nidium_test`/`nidium_build`), `.githooks/pre-commit`.
 - **Port/windows**: POSIX compatibility layer for Windows (pthreads, dirent, dlfcn, mmap, getopt_long, unistd, crash stack printer).
 
 ## Build

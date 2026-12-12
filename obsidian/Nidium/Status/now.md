@@ -22,7 +22,7 @@ See [[MasterRoadmap]] · [[Architecture]] · [[Audio2]]
 
 - **Branch `master` is merged and 0 commits behind `nidium/Nidium:master`** (all 57 upstream commits merged cleanly in `a6d9815e` + `397ed016`: WebGL 1+2 IDL generator, `preserveDrawingBuffer`, `Canvas.toDataURL()`, WebGL canvas in `drawImage()`, images from bytes, WebGPU/Dawn scaffolding, cubeb, AudioNode/RingBuffer, HDR Video, DOM/WPT — while preserving Windows native WASAPI `AudioOutputWasapi.cpp` and Windows OpenGL WebGL 1+2).
 - The macOS code builds as before (SpiderMonkey 153, Skia m159 on Metal, partial redraw). WebGL 2 exists only with OpenGL so far: the ANGLE build guards it out (`5ecfb8d`), and that build hasn't been run since.
-- **Windows: `nidium-server.exe` and `nidium.exe` work end-to-end, audio, video, WebGL 2, and native TypeScript included**:
+- **Windows: `nidium-server` and `nidium` work end-to-end, audio, video, WebGL 2, and native TypeScript included**:
   - server tests: 117 / 121 (all but the 4 that need symlinks or `process.setOwner()`) + `JS/JS_typescript.js` passing
   - frontend tests (~480 with AV, DSP, UIKit, NML 2, RichText, Debugger, WebGL 2, TypeScript/`.nts`, and native `Tailwind.js` suites): all pass except those 4, `Canvas.fillRect`/`Canvas.left`, and the 2 `SourceNode open in*` (as on macOS)
   - `network-unittests` 67 / 67, `libnidiumcore-unittests` 108 / 108, Rust `nidium-ts` 15 / 15
@@ -32,10 +32,10 @@ See [[MasterRoadmap]] · [[Architecture]] · [[Audio2]]
   - Exact active render-loop breakdown (`renderMs`, `jsMs`, `layoutMs`, `layerizeMs`, `compositionMs`, `drawMs`, `flushMs`, `eventsMs`, `gpuWaitMs`, `gcMs`, `composed`, excluding VSync sleep) exposed on `document.getFrameStats()` (`src/Binding/JSDocument.cpp`, `types/nidium.d.ts`).
   - **50-test benchmark (`tests/bench/tailwind-5000/RESULTS.md`, 5,000 moving elements, Chrome no-VSync vs Nidium 165 Hz VSync)**: **Nidium wins 50 / 50** (total suite **4.35 s** vs Chrome **10.96 s**, **2.34×** GeoMean frame @ 165 Hz VSync, **3.49×** GeoMean active render loop un-VSync'd, **4.38 ms** avg animated render loop / **~228 FPS** potential, **2.11–3.25 ms / 308–474 FPS** on motion/transforms/culling, peak **9.07×**).
 - **Native TypeScript (`oxc`), `.nts` SFCs, `tsgo` Checker, Router, CLI & Pre-Commit Hooks** (2026-12-11):
-  - Native Rust `oxc` v0.162 staticlib (`third-party/nidium-ts/`, ~208 µs per 600-line file, ~84 MB/s) linked directly into `nidium.exe` and `nidium-server.exe` (`src/Binding/TypeScript.{h,cpp}`, global `Nidium.stripTypes()`).
+  - Native Rust `oxc` v0.162 staticlib (`third-party/nidium-ts/`, ~208 µs per 600-line file, ~84 MB/s) linked directly into `nidium` and `nidium-server` (`src/Binding/TypeScript.{h,cpp}`, global `Nidium.stripTypes()`).
   - Zero-build execution of `.ts`, `.mts`, `.tsx`, `<script lang="ts">`, `<script setup lang="ts">`, Vue-3 style `.nts` SFCs (`<template>` + `<script setup lang="ts">` + `<style>`), and Node-22-style synchronous `require(esm)` (`JSModuleLoader::requireSync()`).
   - Real-time IDE typings (`types/nidium.d.ts`, `tsconfig.base.json`) + ultra-fast Go `tsgo` checker (`tools/nidium-ts/check.js`, ~33–37 ms across multi-file `.ts`/`.nts`/`.nml` projects with exact line/column remapping).
-  - Reactive Router (`src/Embed/lib/Router.js`), Nidium CLI (`tools/nidium-cli/nidium.js`, `bin/nidium-cli.cmd`: `init`, `install`, `remove`, `run dev --port`, `check`, `test`, `build` for `win64/macos/linux/ios/android`).
+  - Reactive Router (`src/Embed/lib/Router.js`), Nidium CLI (`tools/nidium-cli/nidium.js`, `nidium-cli`: `init`, `install`, `remove`, `run dev --port`, `check`, `test`, `build` for `win64/macos/linux/ios/android`).
   - MCP tools `nidium_typecheck`, `nidium_test`, `nidium_build` added to `tools/nidium-mcp/server.js`.
   - Pre-commit hook (`.githooks/pre-commit`, active via `core.hooksPath = .githooks`, ~1.6 s, bypassable via `NIDIUM_NO_HOOKS=1` / `--no-verify`).
 - **Graphics, UI & platform** (December 2026):
@@ -59,7 +59,7 @@ See [[MasterRoadmap]] · [[Architecture]] · [[Audio2]]
 - **Workflow rule**: prefer frequent, small atomic commits (push as each verified fix lands) and keep the Obsidian vault (`Status/now.md`) updated continuously.
 - Windows 10 Pro 22H2 (19045), i7-13700KF (24 threads), 32 GB, RTX 4090 (driver 32.0.16.2101)
 - VS Build Tools 2022 (MSVC 14.44, SDK 10.0.20348) and 2019, CMake 4.1, Ninja, Python 3.12, Git (Git Bash)
-- Tools of the port: `C:\Users\Admin\nidium-tools\{llvm,mozilla-build,strawberry-perl,nasm,7zip}`, in the user PATH (except MozillaBuild and 7-Zip). Downloaded archives in `nidium-tools\.download` (~1.5 GB, can be deleted).
+- Tools of the port: LLVM, MozillaBuild, Strawberry Perl, NASM and 7-Zip, in the user PATH (except MozillaBuild and 7-Zip). Downloaded archives in `nidium-tools\.download` (~1.5 GB, can be deleted).
 - Sessions run without admin rights: no installer that needs elevation, extract instead.
 - Git `core.autocrlf=true`: `.gitattributes` keeps LF for `*.sh` and `*.patch` (MozillaBuild's bash runs them). `core.symlinks=false`: symbolic links are checked out as text files.
 - Disk space: C: ~110 GB, D: 197 GB free (the dependencies take ~4 GB per build, SpiderMonkey on top).
@@ -68,14 +68,14 @@ See [[MasterRoadmap]] · [[Architecture]] · [[Audio2]]
 
 - MozillaBuild's login profile (`bash -l`) starts an `ssh-agent`, loads `~/.ssh` keys and writes `~/.ssh/environment`, unless `EXTERNAL_TO_MOZILLABUILD_SSH_DIR` is set (`devenv.cmd` sets it).
 - MozillaBuild's bash failed to `fork()` ("Loaded to different address", msys-iconv/msys-intl): its DLLs were rebased once (`rebase.exe -s -b 0x2000000000 -T list`, list of `usr/bin/*.dll` without `msys-2.0.dll`). To redo after reinstalling MozillaBuild.
-- GNU tar of MSYS reads `C:/...` as a remote host: `fetch.sh` converts with `cygpath -u`.
+- GNU tar of MSYS reads a drive prefix as a remote host: `fetch.sh` converts with `cygpath -u`.
 - The Claude Code session sets `NoDefaultCurrentDirectoryInExePath=1`: in `cmd.exe`, run `.\prog.exe`, not `prog.exe`.
 - vcvars64.bat runs `vswhere.exe` from the PATH (`devenv.cmd` adds the Installer directory).
 - No debugger on the machine: `src/Port/windows/Port.cpp` prints the stack of a crash (`[crash]` on stderr). `0xC0000409` without it = an invalid argument given to the CRT (`close(-1)`, `setvbuf(_IOLBF, 0)`...).
 - Windows-only behaviors hit: `SO_ERROR` must be read in an `int`, an open or read-only file can't be removed, C++ globals used from C need `extern "C"` (MSVC decorates them).
 - Build commands used by Claude: a `.cmd` in the scratchpad that calls `devenv.cmd`, then `cmake --build --preset server -- -k 0 > build\build-server.log`.
-- `nidium.exe` from PowerShell: `& .\nidium.exe app.nml` gives the exit code (`0xC0000374` = heap corruption, no stack printed). Its stdout is no longer buffered when redirected (December 2026).
-- An NML can only read files of its own directory (plus `<access>` dirs and user-chosen `openFileDialog()` files): `img.src = "C:/elsewhere/x.png"` throws "Invalid path", and the rest of the script doesn't run (a test that then never calls `window.quit()` looks hung).
+- In Windows Command Prompt, `start /wait nidium index.nml` gives the exit code (`0xC0000374` = heap corruption, no stack printed). Its stdout is no longer buffered when redirected (December 2026).
+- An NML can only read files of its own directory (plus `<access>` dirs and user-chosen `openFileDialog()` files): `img.src = "../elsewhere/x.png"` throws "Invalid path", and the rest of the script doesn't run (a test that then never calls `window.quit()` looks hung).
 - The tests server is started by `tests\tests-server\.venv\Scripts\python.exe server.py --ssl` (venv not in git).
 
 ## Next up
@@ -88,5 +88,4 @@ See [[MasterRoadmap]] · [[Architecture]] · [[Audio2]]
 
 ## Running nidium
 
-- macOS (today): `./bin/nidium.app/Contents/MacOS/nidium app.nml`, `./bin/nidium-server script.js`
-- Windows, from `cmd.exe` after `tools\windows\devenv.cmd`: `bin\nidium-server.exe script.js`, `bin\nidium-server.exe -i` (REPL). Build: `cmake --preset server` then `cmake --build --preset server` (README, section Windows). Frontend: `cmake --preset release`, `cmake --build --preset release` (or `tools\windows\link.ps1`), `bin\nidium.exe [app.nml]`.
+- [Set up the runtime](../../../docs/en/guide/getting-started/installing.md) once. Open the NML directory. Double-click `index.nml` or run `nidium index.nml` in Windows Command Prompt, macOS Terminal or a Linux shell. Flags follow the file. Use `nidium-server script.js` for scripts.

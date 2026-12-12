@@ -9,8 +9,8 @@ Skia m159 (2D: on Metal on macOS, on OpenGL 3.2 core otherwise), ANGLE (WebGL: G
 
 Two products share the same core:
 
-- **frontend**: `bin/nidium.app`, runs `.nml` files (markup + JS)
-- **server**: `bin/nidium-server`, headless, runs `.js` files (has a REPL with `-i`)
+- **frontend**: `nidium`, runs `.nml` files (markup + JS)
+- **server**: `nidium-server`, headless, runs `.js` files (has a REPL with `-i`)
 
 The code dates from 2016-2018. In December 2026 it was ported to arm64 macOS / Python 3, then to SpiderMonkey 153 and
 Skia m159. Intel macs and Linux were **not** tested since: the Linux parts of the CMake files (GTK/X11 interface, Skia built
@@ -28,8 +28,13 @@ and the frontend (OpenGL, with audio and video) were ported to Windows (see the 
   runtimes, libraries, model weights, archives, caches, temporary files, logs and test captures
   inside that directory. Ignore local artifacts in its own `.gitignore`. Use existing build tools
   and the Nidium binary in place. Never install packages, change system settings, create a global
-  cache or start services on launch. Document explicit, manual installation and startup steps in
-  English for Windows Command Prompt (`cmd.exe`) and macOS. Avoid chained launchers.
+  cache or start services on launch. Every demo README puts Installation before Run. For optional
+  dependencies, provide explicit `install.bat` (Windows Command Prompt) and `install.sh` (macOS and
+  Linux). Include required empty directories with tracked placeholders. Avoid chained launchers.
+  Start in the NML folder. Double-click `index.nml` or run `nidium index.nml` with flags after the
+  actual entry filename. Never hard-code a drive, user directory, executable suffix or build path
+  in demo commands. See [runtime setup](docs/en/guide/getting-started/installing.md).
+  Run `node tools/check-demo-docs.cjs` from the repository root to verify the demo guides.
 
 - **Scrolling invariant**. Wheel down → page content moves up → scrollbar thumb moves down. This must work
   with a plain `<ui-scroll-area>` and zero options. Nidium inverts SDL Y once. Keep `invert` off by default.
@@ -46,7 +51,7 @@ On macOS this needs Xcode, `cmake`, `ninja`, `python3`, `rust` and `cbindgen`.
 
 ```sh
 cmake --preset release            # build/release, also downloads and builds the dependencies (once, ~4 min on 18 cores)
-cmake --build --preset release    # -> bin/nidium.app and bin/nidium-server
+cmake --build --preset release    # desktop and server in bin/
 ```
 
 - Presets: `release` (RelWithDebInfo, `bin/`), `debug` (debug SpiderMonkey, `bin-debug/`), `server` (no frontend, so no
@@ -78,9 +83,9 @@ cmake --build --preset release    # -> bin/nidium.app and bin/nidium-server
 ## Run
 
 ```sh
-./bin/nidium.app/Contents/MacOS/nidium                # src/Embed/default.nml
-./bin/nidium.app/Contents/MacOS/nidium path/to/index.nml
-./bin/nidium-server script.js
+nidium                # src/Embed/default.nml
+nidium index.nml
+nidium-server script.js
 ```
 
 Cocoa handles any argument that doesn't start with `-` as a file to open.
@@ -94,10 +99,10 @@ running locally (see its README): 127.0.0.1, ports 8888 & 8443 unless the option
 
 ```sh
 cd tests/jsunittest
-../../bin/nidium-server unittests.js                                      # tests server on ports 8888 & 8443
-../../bin/nidium-server unittests.js --tests-server 127.0.0.1 --tests-server-port 18888 --tests-server-secure-port 18443
-../../bin/nidium-server unittests.js --file File/File.js                  # a single suite
-cd ../../bin && ./nidium.app/Contents/MacOS/nidium ../tests/jsunittest/unittests.nml --frontend
+nidium-server unittests.js                                      # tests server on ports 8888 & 8443
+nidium-server unittests.js --tests-server 127.0.0.1 --tests-server-port 18888 --tests-server-secure-port 18443
+nidium-server unittests.js --file File/File.js                  # a single suite
+nidium unittests.nml --frontend
 ```
 
 Expected on macOS: the 133 server tests pass, and 331 of the 333 frontend ones, with Metal as with the two OpenGL builds (see `NIDIUM_METAL` in the Skia section). Known frontend failures:
@@ -130,7 +135,9 @@ Sanitizers (only nidium and libapenetwork are instrumented, not the dependencies
 cmake --preset sanitize && cmake --build --preset sanitize        # ASan + UBSan : build/sanitize/bin (server, gtest)
 cmake --preset sanitize -B build/tsan -DNIDIUM_SANITIZE=thread -DNIDIUM_BIN_DIR=$PWD/build/tsan/bin   # TSan
 cmake --preset sanitize-frontend && cmake --build --preset sanitize-frontend   # ASan + UBSan : bin-sanitize/nidium.app
-ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1 ../../build/sanitize/bin/nidium-server unittests.js ...
+export PATH="$PWD/build/sanitize/bin:$PATH"
+cd tests/jsunittest
+ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1 nidium-server unittests.js ...
 ```
 
 - The address sanitizer changes the layout of the classes of Skia (`SK_SANITIZE_ADDRESS` adds a member to `TArray`): the
@@ -874,7 +881,7 @@ The binding of the ANGLE implementation (`Binding/JSWebGL.{h,cpp}` and what is g
   change. 903 of the 940 WebGL 1 pages and 1932 of the 2072 WebGL 2 pages pass every check.
   See the [remaining WebGL cases](obsidian/Nidium/Roadmap/MasterRoadmap.md#webgl).
   `CTS_VERSION=2` runs a page alone on a WebGL 2 context. A page alone, with what it prints:
-  `CTS_PAGE=conformance/... CTS_VERBOSE=1 bin/nidium.app/Contents/MacOS/nidium tests/webgl/cts.nml`
+  `CTS_PAGE=conformance/... CTS_VERBOSE=1 nidium cts.nml`
   (with `NIDIUM_HIDDEN_WINDOW=1 NIDIUM_MUTE=1`).
 
 ## Writing apps with the framework (`src/Embed`)
@@ -1337,7 +1344,7 @@ as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see be
   `#undef`ined where nidium uses it.
 - A C global used from C (`_ape_seed`, `ape_running`) is declared and defined `extern "C"`: the MSVC ABI decorates the
   names of C++ variables, which macOS and Linux don't.
-- Paths are `C:/dir/file` (`getcwd()` gives `/`, `realpath()` of Port too); test with `Path::IsAbsolutePath()`, not
+- Windows paths may include a drive prefix (`getcwd()` gives `/`, `realpath()` of Port too); test with `Path::IsAbsolutePath()`, not
   `path[0] == '/'`. The process code page is UTF-8 (manifest), so the CRT takes UTF-8 paths.
 - A file that is open can't be removed, nor a read-only one; `setvbuf(_IOLBF)` needs a size (no line buffering).
 - stdout is unbuffered when it's a file or a pipe (`Frontend/app/windows/main.cpp`), and `fprintf()` of the CRT then
@@ -1352,7 +1359,7 @@ as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see be
   use are renamed to `<name>.old-<n>.exe` (Windows allows it, the processes keep running), the next runs delete them.
 - The session of Claude Code sets `NoDefaultCurrentDirectoryInExePath=1`: in `cmd`, run `.\prog.exe`.
 - Files are opened in binary mode, as on POSIX (`_set_fmode(_O_BINARY)` in `Port.cpp`): the text mode of the CRT stops
-  reading at 0x1A. `file:///C:/dir` is the path `C:/dir`.
+  reading at 0x1A. A file URL preserves the Windows drive prefix.
 - A corrupted heap (`0xC0000374`, a double `delete`...) kills the process at once, without the crash handler.
 - `<windows.h>` reaches almost every file through libapenetwork (`winsock2.h`): `MOUSE_EVENT` is `#undef`ined by
   `CanvasHandler.h` and the files that use `CanvasHandler::MOUSE_EVENT`. With clang-cl a friend declaration declares
@@ -1370,7 +1377,7 @@ Frontend:
   declared by `SDL_opengl.h`, so they are renamed by a macro.
 - `src/Interface/windows`: `UIWindowsInterface`, whose display link is a thread waiting for the vertical blank of the
   display of the window (`IDXGIOutput::WaitForVBlank()`), and `System` (`src/Embed` is found from the executable,
-  `<root>/bin/nidium.exe`). `nidium.exe` is a Windows application (no console window, also when opened from the desktop): its logs go to the pipe or file it is given, else to the console of the terminal that started it (`AttachConsole()`, `Frontend/app/windows/main.cpp`), and `--console` or `NIDIUM_CONSOLE=1` opens one. An interactive `cmd` doesn't wait for it (bash and a pipe do): `start /wait`. `NIDIUM_BACKGROUND=1` is silent (the gain of the audio output is 0 unless `NIDIUM_AUDIO_SOUND=1`; `NIDIUM_AUDIO_VOLUME=<0..1>` sets it in any run) and its window is invisible to the user: never active, behind the other windows, fully transparent and click-through (a layered window with an alpha of 0, `WS_EX_TRANSPARENT`), and owned by a hidden window so it's neither in the taskbar nor in Alt+Tab (`UIWindowsInterface::onWindowCreated()`). Its alerts (`window.alert()`, a missing NML) are written to stderr as `[alert] ...`, never shown in a box. It's still drawn and composed by DWM: tests and tools drive it with `simulateMouse()` and capture it with `tools/windows/screenshot.ps1` (`PrintWindow`, which gives its content). Not out of the screens: DWM then doesn't keep the content, `PrintWindow` gives a white window. Never move the real mouse nor send keys at the system level: the user works on the machine. `window.exec()` runs `cmd.exe /c` without a console window.
+  the frontend binary). `nidium` is a Windows application (no console window, also when opened from the desktop): its logs go to the pipe or file it is given, else to the console of the terminal that started it (`AttachConsole()`, `Frontend/app/windows/main.cpp`), and `--console` or `NIDIUM_CONSOLE=1` opens one. An interactive `cmd` doesn't wait for it (bash and a pipe do): `start /wait`. `NIDIUM_BACKGROUND=1` is silent (the gain of the audio output is 0 unless `NIDIUM_AUDIO_SOUND=1`; `NIDIUM_AUDIO_VOLUME=<0..1>` sets it in any run) and its window is invisible to the user: never active, behind the other windows, fully transparent and click-through (a layered window with an alpha of 0, `WS_EX_TRANSPARENT`), and owned by a hidden window so it's neither in the taskbar nor in Alt+Tab (`UIWindowsInterface::onWindowCreated()`). Its alerts (`window.alert()`, a missing NML) are written to stderr as `[alert] ...`, never shown in a box. It's still drawn and composed by DWM: tests and tools drive it with `simulateMouse()` and capture it with `tools/windows/screenshot.ps1` (`PrintWindow`, which gives its content). Not out of the screens: DWM then doesn't keep the content, `PrintWindow` gives a white window. Never move the real mouse nor send keys at the system level: the user works on the machine. `window.exec()` runs `cmd.exe /c` without a console window.
 - Video: H.264/HEVC/VP9/AV1 are decoded by D3D11VA; the D3D11 video processor converts each frame to RGBA in a
   texture shared with OpenGL (`WGL_NV_DX_interop2`, `Graphics/VideoFrameImage_win.cpp`), so it never leaves the GPU.
   Without the extension the frames are copied to memory; the rest (10 bits H.264, Theora...) is decoded by the CPU.

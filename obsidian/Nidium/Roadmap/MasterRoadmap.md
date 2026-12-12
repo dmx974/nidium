@@ -35,7 +35,7 @@ The original Windows target was native Windows 10 x64 on an RTX 4090, using clan
 
 ### Phase 0 — Toolchain ✅ (2026-12-10, no admin rights needed)
 
-Everything in `C:\Users\Admin\nidium-tools` (added to the user PATH, backup of the old PATH in `user-path-backup.txt`):
+Portable Windows build tools used for the initial port
 
 - [x] **LLVM 23.1.7** (`llvm\`): clang-cl, lld-link, llvm-lib (release tarball, SHA-256 checked) — replaces the "C++ Clang tools" component of VS, which needs admin
 - [x] **MozillaBuild 4.2.1** (`mozilla-build\`): the installer needs admin, so it was extracted with 7-Zip (signature of Mozilla checked), then `msys2\tmp` and `msys2\dev\{shm,mqueue}` created. User variable `MOZILLABUILD` set
@@ -64,16 +64,16 @@ Everything in `C:\Users\Admin\nidium-tools` (added to the user PATH, backup of t
 - [x] Clock: `QueryPerformanceCounter`
 - [x] `network-unittests`: 67 / 67
 
-### Phase 3 — nidium-server.exe ✅ (2026-12-10)
+### Phase 3 — nidium-server ✅ (2026-12-10)
 
 - [x] `src/Port/windows`: POSIX compatibility layer (pthreads, semaphores, dirent, dlfcn, mmap, getopt_long, unistd...), force-included `Port.h`, crash stack printer
 - [x] No `fork()` (`NIDIUM_NO_FORK` forced), no daemon, REPL without linenoise
-- [x] `Core::Path`: drive letters (`C:/dir/`), `Path::IsAbsolutePath()`; UTF-8 code page by manifest
+- [x] `Core::Path`: drive prefixes, `Path::IsAbsolutePath()`; UTF-8 code page by manifest
 - [x] JS tests: 117 / 121 (2 symlinks, 2 `setOwner`: can't pass on Windows); `libnidiumcore-unittests` 108 / 108
 - [ ] **Later** — reserve the 1 GiB mapping for unknown-length HTTP streams and commit pages as data arrives. `src/Net/HTTPStream.cpp` uses `MAP_NORESERVE`, but `src/Port/windows/Port.cpp` combines `MEM_RESERVE` and `MEM_COMMIT`.
 - [ ] **Later** — test Windows native modules. `dlopen()` delegates to `LoadLibraryA()` in the Windows port.
 
-### Phase 4 — Frontend nidium.exe (OpenGL, audio, video) ✅ (2026-12-10)
+### Phase 4 — Frontend nidium (OpenGL, audio, video) ✅ (2026-12-10)
 
 - [x] `cmake/skia` for Windows: DirectWrite fonts, WIC images and PNG encoder (`SkPngEncoder_WIC.cpp`), Ganesh on OpenGL through WGL; `patch/skia_windows.patch` (no `IDWriteFontSet4` in SDK 10.0.20348)
 - [x] ANGLE: shader translator (`NIDIUM_WEBGL_ANGLE=OFF`); Yoga, HarfBuzz, libzip, SDL3 (static), rapidxml (`patch --binary`)
@@ -98,7 +98,7 @@ Windows 10 uses a blur fallback during movement and an alpha backbuffer for smoo
 - [x] NSS/NML phase 0: bugs of the ShadowRoot, repaints, regression tests (`tests/jsunittest/NSS.js`)
 - [x] NSS/NML phase 1 (boxes): native box painting (`Canvas.setBox()`/`drawBox()`, 4–5× faster frames and memory on 10k boxes)
 - [x] Framework reactivity, NML 2 templates/stores/imports, Tailwind v4 resolver, `<import>` tag, Router (`src/Embed/lib/Router.js`), `--dev` hot reload, `tools/nidium-mcp` (+ `nidium_typecheck`/`nidium_test`/`nidium_build`) + `--control` + `simulateMouse`
-- [x] Native TypeScript (`oxc` Rust staticlib in `third-party/nidium-ts/`, `Nidium.stripTypes()`, `require(esm)`, `.nts` Vue-3 SFCs), `types/nidium.d.ts`, `tsgo` checker (`tools/nidium-ts/check.js`), Nidium CLI (`tools/nidium-cli/`, `bin/nidium-cli.cmd`), pre-commit hook (`.githooks/pre-commit`), `demos/boilerplate/` & `demos/ts-showcase/`
+- [x] Native TypeScript (`oxc` Rust staticlib in `third-party/nidium-ts/`, `Nidium.stripTypes()`, `require(esm)`, `.nts` Vue-3 SFCs), `types/nidium.d.ts`, `tsgo` checker (`tools/nidium-ts/check.js`), Nidium CLI (`tools/nidium-cli/`, `nidium-cli`), pre-commit hook (`.githooks/pre-commit`), `demos/boilerplate/` & `demos/ts-showcase/`
 - [x] Native C++ Tailwind v4 engine (`src/Graphics/TailwindEngine.{h,cpp}`, FNV-1a L1 cache, `new Canvas("tailwind...")`, `setTransformFast()`, `setTransformsBatch()`), portable Skia/SkSL optimizations (analytical SkSL rounded-box shadow, `drawPlainBox` fast paths, inline SBO in `Events`/`Messages`, flat `m_CanvasSlots`, 12B `CanvasProperty<T>`, pre-computed `m_BoxHash`), active render-loop timing (`document.getFrameStats().renderMs`), and 50-test 5,000-element benchmark (`tests/bench/tailwind-5000/RESULTS.md`: **50 / 50 wins vs Chrome**, **3.49×** GeoMean un-VSync'd render loop)
 - [ ] NSS/NML phases 2–6: incremental frames, compiled shared styles, native text in Yoga, NSS 2, compiled NML templates. See [[NSS-NML-Engine]]
 - [ ] Reactive platform (native): C++ signal graph (gate R0), native stores, `nidium pack` single-binary bundle, system accessibility. See [[Reactive-Platform]]

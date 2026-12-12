@@ -6,7 +6,10 @@
 
 - Write code, comments, interface strings, test fixtures, examples, documentation, vault notes and commit messages in English. Keep locale identifiers and user input intact.
 - Keep each project self-contained. For demos, place all downloads, model weights, libraries, binaries, caches, temporary files, logs and test output inside the demo directory. Ignore generated files locally and use the existing engine binary in place.
-- Document manual installation and startup in each README for Windows Command Prompt and macOS. Launching a demo must never install software, download dependencies, change system settings or start services. Avoid chained launchers.
+- Each README starts with Installation, then Run. Optional dependencies use explicit `install.bat` (Windows Command Prompt) and `sh install.sh` (macOS and Linux). Include placeholders for required empty directories. Launching a demo never installs software, starts a service or changes settings.
+- Run examples in the NML folder. Double-click `index.nml` or run `nidium index.nml` with arguments after the filename. Use the real entry name. Keep examples free of drives, account paths, executable suffixes and build paths. See [runtime setup](../../docs/en/guide/getting-started/installing.md).
+
+Run `node tools/check-demo-docs.cjs` at the repository root after changing an entry file, installer or README. The check is offline.
 
 ## Index
 
