@@ -21,6 +21,16 @@ and the frontend (OpenGL, with audio and video) were ported to Windows (see the 
 
 ## Git & Obsidian Workflow
 
+- **English only**. Write source, comments, UI strings, test fixtures, examples, documentation,
+  vault notes and commit messages in English. Locale identifiers and user-provided content can use
+  their own language. Review the staged diff and commit message before committing.
+- **Keep each project self-contained**. A demo owns its directory. Keep downloads, optional
+  runtimes, libraries, model weights, archives, caches, temporary files, logs and test captures
+  inside that directory. Ignore local artifacts in its own `.gitignore`. Use existing build tools
+  and the Nidium binary in place. Never install packages, change system settings, create a global
+  cache or start services on launch. Document explicit, manual installation and startup steps in
+  English for Windows Command Prompt (`cmd.exe`) and macOS. Avoid chained launchers.
+
 - **Scrolling invariant**. Wheel down → page content moves up → scrollbar thumb moves down. This must work
   with a plain `<ui-scroll-area>` and zero options. Nidium inverts SDL Y once. Keep `invert` off by default.
   See [the wheel contract and regression tests](obsidian/Nidium/Architecture/Wheel.md).
