@@ -90,9 +90,15 @@ static inline int32_t SDLKeycodeToDOMCode(uint32_t keycode)
         return 46;
     }
 
-    /* Scancode-backed navigation keys (have SDLK_SCANCODE_MASK = 1 << 30) */
+    /* Scancode-backed keys (have SDLK_SCANCODE_MASK = 1 << 30) */
     if (keycode & (1u << 30)) {
-        switch (keycode & ~(1u << 30)) {
+        const uint32_t scancode = keycode & ~(1u << 30);
+        /* SDL_SCANCODE_F1..F12. The ASCII table at the same indices
+           would otherwise turn F8 into 'A', F10 into 'C', etc. */
+        if (scancode >= 58 && scancode <= 69) {
+            return 112 + static_cast<int32_t>(scancode - 58);
+        }
+        switch (scancode) {
             case 73: return 45; /* SDL_SCANCODE_INSERT -> DOM Insert */
             case 74: return 36; /* SDL_SCANCODE_HOME -> DOM Home */
             case 75: return 33; /* SDL_SCANCODE_PAGEUP -> DOM PageUp */
