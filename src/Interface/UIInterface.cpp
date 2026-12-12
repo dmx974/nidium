@@ -1088,7 +1088,12 @@ void UIInterface::setWindowResizable(bool resizable)
     SDL_SetWindowResizable(this->m_Win, resizable);
 
     if (resizable) {
-        SDL_SetWindowMinimumSize(this->m_Win, 320, 240);
+        // Even when unchanged SDL_SetWindowMinimumSize reapplies the outer
+        // size. On a custom Windows titlebar this adds the standard frame
+        // to the client area on every reload.
+        int w = 0, h = 0;
+        SDL_GetWindowMinimumSize(this->m_Win, &w, &h);
+        if (w != 320 || h != 240) SDL_SetWindowMinimumSize(this->m_Win, 320, 240);
     }
 }
 
