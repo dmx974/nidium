@@ -307,7 +307,7 @@ class CarModel {
         else try {
             this.model = GLTF.load(gl, dir, file, { variant, keep: true });
         } catch (e) {
-            console.log("[city] " + dir + file + " missing (node tools/fetch-assets.js city): a plain car instead");
+            console.log("[city] " + dir + file + " missing (install.bat or sh install.sh): a plain car instead");
             const [json, buffers] = CarModel.plainCar();
             this.model = GLTF.parse(gl, json, buffers, "", "plain car", { keep: true });
         }

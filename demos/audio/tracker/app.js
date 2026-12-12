@@ -12,7 +12,7 @@
 (function() {
 
 const C = TK.C;
-const MODS = "../assets/mods";
+const MODS = File.statSync("assets/mods")?.isDir ? "assets/mods" : "../assets/mods";
 const arg = (name, def) => { const a = process.argv.find((s) => s.startsWith("--" + name + "=")); return a ? a.slice(name.length + 3) : def; };
 const flag = (name) => process.argv.indexOf("--" + name) !== -1;
 
@@ -253,7 +253,7 @@ class App {
     scan() {
         const entries = [{ name: "copper dreams", builtin: true }];
         const done = () => {
-            this.browser.note = entries.length > 1 ? "your own: nidium-assets/mods" : "none yet: node tools/fetch-assets.js mods";
+            this.browser.note = entries.length > 1 ? "your own: assets/mods" : "none yet: install.bat or sh install.sh";
             this.browser.setEntries(entries);
             const asked = arg("song", null);
             let first = entries[0];

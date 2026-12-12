@@ -27,7 +27,7 @@ import * as G from "./gothic.js";
 import { ROSE, roseImage, lancetImage } from "./glass.js";
 
 const DIR = import.meta.dirname.replace(/\\/g, "/").replace(/\/$/, "");
-const PH = DIR + "/../assets/polyhaven";
+const PH = (File.statSync("assets/polyhaven")?.isDir ? DIR + "/assets" : DIR + "/../assets") + "/polyhaven";
 
 // The plan (meters): the nave along -z, the west facade at z = 0, the east wall at z = -LENGTH
 const BAY = 7, BAYS = 8, LENGTH = BAY * BAYS;

@@ -145,14 +145,14 @@ GEO.dir = function(lon, lat) {
 };
 
 /*
- * The real coasts: the land and the lakes of Natural Earth (1:50m, public domain), when tools/fetch-assets.js
+ * The real coasts: the land and the lakes of Natural Earth (1:50m, public domain), when the local installer
  * downloaded them. Each polygon is a list of rings (the outline, then its holes). Returns null without the files.
  */
 GEO.natural = function() {
     if (process.argv.indexOf("--procedural") != -1) return null;
     const read = (name) => {
         const out = [];
-        const json = JSON.parse(File.readSync("../photoreal/assets/naturalearth/" + name, { encoding: "utf8" }));
+        const json = JSON.parse(File.readSync((File.statSync("assets/naturalearth")?.isDir ? "assets/" : "../photoreal/assets/") + "naturalearth/" + name, { encoding: "utf8" }));
         for (const f of json.features) {
             const g = f.geometry;
             if (g.type == "Polygon") out.push(g.coordinates);

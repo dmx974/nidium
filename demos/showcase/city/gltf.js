@@ -4,7 +4,7 @@
  * KHR_materials_emissive_strength, KHR_materials_clearcoat, KHR_materials_transmission, KHR_texture_transform,
  * KHR_materials_variants) and the nodes, whose matrices can be overridden (a wheel that turns).
  *
- *   const model = GLTF.load(gl, "C:/assets/car/", "car.gltf", { variant: "Carmine Candy" });
+ *   const model = GLTF.load(gl, "assets/car/", "car.gltf", { variant: "Carmine Candy" });
  *   model.draw(gl, world, (prim, matrix) => { ... set uniforms, bind, drawElements ... })
  */
 "use strict";

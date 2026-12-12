@@ -19,7 +19,7 @@ import { m4, v3 } from "../lib/math.js";
 import { formatCount } from "../lib/hud.js";
 
 const DIR = import.meta.dirname.replace(/\\/g, "/").replace(/\/$/, "");
-const PH = DIR + "/../assets/polyhaven";
+const PH = (File.statSync("assets/polyhaven")?.isDir ? DIR + "/assets" : DIR + "/../assets") + "/polyhaven";
 
 const STREET = { road: 4.5, walk: 3.0, start: 12, columns: 24 }; // half width of the road, width of the sidewalks
 const FACADE_X = STREET.road + STREET.walk;

@@ -18,7 +18,7 @@ import { m4, box, v3, clamp } from "../lib/math.js";
 import { formatCount } from "../lib/hud.js";
 
 const DIR = import.meta.dirname.replace(/\\/g, "/").replace(/\/$/, "");
-const ASSETS = DIR + "/../assets/polyhaven";
+const ASSETS = (File.statSync("assets/polyhaven")?.isDir ? DIR + "/assets" : DIR + "/../assets") + "/polyhaven";
 
 const SPECIMENS = [
     { name: "MARBLE BUST", path: "marble_bust_01/marble_bust_01_8k.gltf", height: 0.95, width: 1.0, maps: "8K", note: "marble_bust_01, Poly Haven, CC0" },

@@ -17,7 +17,7 @@ import { m4 } from "../lib/math.js";
 import { Kit } from "../lib/kit.js";
 
 const DIR = import.meta.dirname.replace(/\\/g, "/").replace(/\/$/, "");
-const PH = DIR + "/../assets/polyhaven";
+const PH = (File.statSync("assets/polyhaven")?.isDir ? DIR + "/assets" : DIR + "/../assets") + "/polyhaven";
 const ROOM = { x: 3.6, z: 3.2, h: 3.4 }; // half width, half depth, height; the windows are in the wall z = -ROOM.z
 
 window.addEventListener("ready", () => {

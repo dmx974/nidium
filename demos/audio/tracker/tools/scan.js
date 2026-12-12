@@ -2,14 +2,14 @@
 /*
  * Reads modules with the replayer of the tracker and prints what they are: format, channels, patterns, length.
  *
- *   node demos/audio/tracker/tools/scan.js [files or directories]      # the modules of ~/nidium-assets/mods by default
+ *   node tools/scan.js [files or directories]      # the modules of assets/mods by default
  */
 "use strict";
-const fs = require("fs"), path = require("path"), os = require("os");
+const fs = require("fs"), path = require("path");
 const engine = require("./engine.js");
 
 const args = process.argv.slice(2);
-if (!args.length) args.push(path.join(os.homedir(), "nidium-assets", "mods"));
+if (!args.length) args.push(path.resolve(__dirname, "..", "assets", "mods"));
 const files = [];
 for (const a of args) {
     if (fs.statSync(a).isDirectory()) for (const f of fs.readdirSync(a).sort()) files.push(path.join(a, f));

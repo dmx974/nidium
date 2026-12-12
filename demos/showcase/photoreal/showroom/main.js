@@ -18,7 +18,7 @@ import * as geo from "../lib/geometry.js";
 import { m4, box, v3 } from "../lib/math.js";
 
 const DIR = import.meta.dirname.replace(/\\/g, "/").replace(/\/$/, "");
-const ASSETS = DIR + "/../assets";
+const ASSETS = File.statSync("assets")?.isDir ? DIR + "/assets" : DIR + "/../assets";
 
 const PRODUCTS = [
     { name: "CONCEPT CAR", path: "khronos/CarConcept/glTF/CarConcept.gltf", size: 4.6, groundY: 0.023, credit: "CarConcept, Eric Chadwick / DGG, CC-BY 4.0" },

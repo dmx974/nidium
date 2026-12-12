@@ -17,7 +17,7 @@ import { m4, v3 } from "../lib/math.js";
 import { formatCount } from "../lib/hud.js";
 
 const DIR = import.meta.dirname.replace(/\\/g, "/").replace(/\/$/, "");
-const PH = DIR + "/../assets/polyhaven";
+const PH = (File.statSync("assets/polyhaven")?.isDir ? DIR + "/assets" : DIR + "/../assets") + "/polyhaven";
 
 let seed = 11;
 const rand = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;

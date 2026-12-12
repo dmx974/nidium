@@ -167,7 +167,7 @@ async function main() {
     async function setEnv(i) {
         if (!envs[i]) {
             app.status(`HDRI ${ENVS[i].name}...`);
-            envs[i] = await Environment.load(ctx, `${DIR}/../photoreal/assets/polyhaven/${ENVS[i].path}`);
+            envs[i] = await Environment.load(ctx, `${DIR}/${File.statSync("assets/polyhaven")?.isDir ? "assets" : "../photoreal/assets"}/polyhaven/${ENVS[i].path}`);
         }
         R.env = envs[i];
         S.envRotation = ENVS[i].rotation;

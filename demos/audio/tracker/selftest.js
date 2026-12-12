@@ -234,7 +234,7 @@ globalThis.TrackerSelftest = async function(app) {
         }
         app.stop();
         if (files.length) check("modules", !bad && !silent.length, `${files.length} modules, ${(seconds / 60).toFixed(1)} minutes of music: ${bad} failed, ${silent.length} silent${silent.length ? " (" + silent.join(", ") + ")" : ""}; slowest to read ${worstLoad.toFixed(0)} ms, heaviest ${(worstCpu * 100).toFixed(1)} % of a block`);
-        else console.log("[tracker] selftest modules skipped: none in " + "nidium-assets/mods (node tools/fetch-assets.js mods)");
+        else console.log("[tracker] selftest modules skipped: none in " + "assets/mods (install.bat or sh install.sh)");
 
         const dsp = audio.dsp, s = app.frameStats();
         console.log(`[tracker] selftest audio: ${dsp.sampleRate} Hz, blocks of ${dsp.bufferSize}, latency ${(dsp.latency * 1000).toFixed(1)} ms, load peak ${(dsp.cpuPeak * 100).toFixed(1)} % of a block, ${dsp.underruns} underruns; ${s.fps.toFixed(1)} fps`);

@@ -3,7 +3,7 @@
  * Generates src/Embed/resources/earth-land.png, the land texture of <ui-globe>.
  *
  * Source: Natural Earth, 1:50m physical vectors "land" and "lakes" (public domain, https://www.naturalearthdata.com).
- * Get the two geojson files with `node tools/fetch-assets.js helios` (they go to ~/nidium-assets/naturalearth).
+ * Run install.bat or sh install.sh in the Command 3D demo folder to fetch both GeoJSON files.
  *
  * Output: 2048x1024, equirectangular (longitude -180..180 left to right, latitude 90..-90 top to bottom), one
  * 8 bit channel holding a signed distance to the coast: 128 on the coast, more inland, less at sea, 1 level
@@ -15,10 +15,9 @@
 "use strict";
 const fs = require("fs");
 const path = require("path");
-const os = require("os");
 const zlib = require("zlib");
 
-const dir = process.argv[2] || path.join(os.homedir(), "nidium-assets", "naturalearth");
+const dir = process.argv[2] || path.resolve(__dirname, "../demos/showcase/command-3d/assets/naturalearth");
 const out = process.argv[3] || path.join(__dirname, "..", "src", "Embed", "resources", "earth-land.png");
 const W = 2048, H = 1024, SS = 4;           // output size, supersampling of the exact distance transform
 const HW = W * SS, HH = H * SS;             // work resolution

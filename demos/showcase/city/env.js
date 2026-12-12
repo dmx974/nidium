@@ -119,7 +119,7 @@ class Environment {
         const t0 = Date.now();
         let hdr;
         try { hdr = HDR.parse(File.readSync(path)); } catch (e) {
-            console.log("[city] " + path + " missing (node tools/fetch-assets.js city): a plain sky instead");
+            console.log("[city] " + path + " missing (install.bat or sh install.sh): a plain sky instead");
             hdr = Environment.plainSky(plain || {});
         }
         const t1 = Date.now();

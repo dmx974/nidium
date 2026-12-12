@@ -16,12 +16,12 @@
  *            samples sent in parts, nothing built on the other side) plays the same samples as the file read
  *            in place; a loop that is edited arrives as the main thread built it
  *
- *   node demos/audio/tracker/tools/check.js [tables pitch timing clock null quality wire] [--mods dir]
+ *   node tools/check.js [tables pitch timing clock null quality wire] [--mods dir]
  *
  * Exits with 1 when a check fails.
  */
 "use strict";
-const fs = require("fs"), path = require("path"), os = require("os");
+const fs = require("fs"), path = require("path");
 const engine = require("./engine.js");
 
 let failures = 0, checks = 0;
@@ -426,7 +426,7 @@ function modules(dir) {
 function clock(dir) {
     const files = modules(dir);
     console.log(`clock: ${files.length} modules of ${dir}`);
-    if (!files.length) { console.log("  none: run node tools/fetch-assets.js mods"); return; }
+    if (!files.length) { console.log("  none: run install.bat or sh install.sh"); return; }
     const rate = 44100;
     let rowsSeen = 0, total = 0;
     for (const f of files) {
@@ -627,7 +627,7 @@ async function wire(dir) {
 /* }}} */
 
 const args = process.argv.slice(2);
-let dir = path.join(os.homedir(), "nidium-assets", "mods");
+let dir = path.resolve(__dirname, "..", "assets", "mods");
 const at = args.indexOf("--mods");
 if (at >= 0) { dir = path.resolve(args[at + 1]); args.splice(at, 2); }
 const all = { tables, pitch, timing, clock: () => clock(dir), null: () => nulls(dir), quality, wire: () => wire(dir) };

@@ -13,9 +13,9 @@
 "use strict";
 
 const STRIDE = 40;     // bytes per vertex of the city meshes: position, normal, color, style
-// The downloaded assets: tools/fetch-assets.js links demos/showcase/photoreal/assets to its directory (see ASSETS.md).
+// Prefer the local installation. Older checkouts may have shared assets.
 // Without them the city starts anyway, plainer: a gradient sky, a car of boxes, untextured materials.
-const ASSETS = process.argv.indexOf("--no-assets") == -1 ? "../photoreal/assets/" : "no-assets/";   // --no-assets: to try without
+const ASSETS = process.argv.indexOf("--no-assets") == -1 ? (File.statSync("assets")?.isDir ? "assets/" : "../photoreal/assets/") : "no-assets/";   // --no-assets: to try without
 
 class Renderer {
     constructor(parent, w, h) {
@@ -125,7 +125,7 @@ class Renderer {
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
             gl.generateMipmap(gl.TEXTURE_2D);
         };
-        img.onerror = () => { if (!Renderer.warned) console.log("[city] textures missing (node tools/fetch-assets.js city): plain materials"); Renderer.warned = true; };
+        img.onerror = () => { if (!Renderer.warned) console.log("[city] textures missing (install.bat or sh install.sh): plain materials"); Renderer.warned = true; };
         img.src = path;
         return t;
     }

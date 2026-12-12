@@ -6,27 +6,29 @@
  * (demos/audio/tracker) : classics of the Amiga and PC demo scene, from The Mod Archive and Aminet. They belong to
  * their authors and are only downloaded for listening, never redistributed.
  *
- *   node tools/fetch-assets.js                 # everything, into ~/nidium-assets
- *   node tools/fetch-assets.js showroom scan   # only these demos
- *   node tools/fetch-assets.js mods            # the modules of the tracker, into ~/nidium-assets/mods
- *   node tools/fetch-assets.js --list          # what would be downloaded, with the sizes
- *   node tools/fetch-assets.js --dir D:/assets # another directory
- *
- * The assets are not in the repository. Once they are downloaded, the script links
- * demos/showcase/photoreal/assets to the directory (a junction on Windows), which the demos read through
- * <access>../assets</access>. Files already there with the right size are not downloaded again.
- * demos/audio/assets is linked to the same directory, for the demos of demos/audio.
+ * Run install.bat or sh install.sh next to a demo's index.nml. Use --list to
+ * inspect the manifest. Each installer writes only into its own assets folder.
  */
 "use strict";
 
 const fs = require("fs");
 const path = require("path");
-const os = require("os");
 const https = require("https");
 
 const ROOT = path.resolve(__dirname, "..");
-const LINK = path.join(ROOT, "demos", "showcase", "photoreal", "assets");
-const AUDIO_LINK = path.join(ROOT, "demos", "audio", "assets");
+const destinations = {
+    "city": "demos/showcase/city",
+    "helios": "demos/showcase/command-3d",
+    "forest": "demos/showcase/photoreal/forest",
+    "atelier": "demos/showcase/photoreal/atelier",
+    "night-city": "demos/showcase/photoreal/night-city",
+    "showroom": "demos/showcase/photoreal/showroom",
+    "cathedral": "demos/showcase/photoreal/cathedral",
+    "scan": "demos/showcase/photoreal/scan",
+    "mods": "demos/audio/tracker",
+    "extrude": "demos/showcase/extrude",
+    "orbit": "demos/showcase/orbit-3d"
+};
 const MOD_ARCHIVE = "https://api.modarchive.org/downloads.php?moduleid=";
 const UA = "nidium-fetch-assets/1.0";
 const KHRONOS = "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/";
@@ -42,6 +44,12 @@ const MANIFEST = {
     helios: [
         { url: NATURAL_EARTH + "ne_50m_land.geojson", dir: "naturalearth", size: 1636166 },
         { url: NATURAL_EARTH + "ne_50m_lakes.geojson", dir: "naturalearth", size: 876018 },
+    ],
+    extrude: [
+        { ph: "photo_studio_loft_hall", type: "hdri", res: "4k" },
+        { ph: "studio_small_09", type: "hdri", res: "4k" },
+        { ph: "venice_sunset", type: "hdri", res: "2k" },
+        { ph: "modern_buildings_night", type: "hdri", res: "2k" },
     ],
     showroom: [
         { khronos: "CarConcept", variant: "glTF" },
@@ -194,7 +202,6 @@ async function getJSON(url) {
 
 async function download(url, dest, size) {
     if (size && fs.existsSync(dest) && fs.statSync(dest).size === size) return false;
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
     const tmp = dest + ".part";
     const res = await get(url);
     await new Promise((resolve, reject) => {
@@ -392,7 +399,7 @@ function lh5(a, at, size) {
 
 // Downloads one module of the manifest, checks what it is. Returns true when it was downloaded.
 async function fetchModule(e, dir) {
-    const dest = path.join(dir, "mods", safeRelative(e.file));
+    const dest = localFile(dir, "mods", safeRelative(e.file));
     const check = (b) => {
         const info = moduleInfo(b);
         if (!info) throw new Error(`${e.file} : not a module`);
@@ -404,7 +411,6 @@ async function fetchModule(e, dir) {
     if (e.lha) data = unpackLha(data, e.member);
     check(data);
     if (data.length !== e.size) throw new Error(`${e.file} : ${data.length} bytes, ${e.size} expected`);
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest + ".part", data);
     fs.renameSync(dest + ".part", dest);
     return true;
@@ -412,34 +418,35 @@ async function fetchModule(e, dir) {
 
 /* }}} */
 
-function linkAssets(dir, LINK) {
-    try {
-        const st = fs.lstatSync(LINK);
-        if (st.isSymbolicLink() || st.isDirectory()) {
-            if (fs.realpathSync(LINK) === fs.realpathSync(dir)) return;
-            fs.rmSync(LINK, { recursive: false });
-        }
-    } catch (e) { /* no link yet */ }
-    fs.mkdirSync(path.dirname(LINK), { recursive: true });
-    fs.symlinkSync(dir, LINK, process.platform === "win32" ? "junction" : "dir");
-    console.log(`Linked ${path.relative(ROOT, LINK)} -> ${dir}`);
+MANIFEST.orbit = MANIFEST.helios;
+
+// Check each level before descending. Junctions can point outside the project.
+function localFile(dir, ...parts) {
+    const file = path.resolve(dir, ...parts);
+    if (!file.startsWith(dir + path.sep)) throw Error("Invalid output path");
+    let here = ROOT;
+    for (const name of path.relative(ROOT, file).split(path.sep)) {
+        here = path.join(here, name);
+        const stat = fs.lstatSync(here, { throwIfNoEntry: false });
+        if (stat?.isSymbolicLink()) throw Error("Refusing to write through a link: " + here);
+        if (!stat && here !== file) fs.mkdirSync(here);
+    }
+    const partial = fs.lstatSync(file + ".part", { throwIfNoEntry: false });
+    if (partial?.isSymbolicLink() || partial?.nlink > 1) throw Error("Invalid staging file");
+    return file;
 }
 
 async function main() {
     const args = process.argv.slice(2);
-    let dir = path.join(os.homedir(), "nidium-assets");
-    const demos = [];
-    let list = false;
-    for (let i = 0; i < args.length; i++) {
-        if (args[i] === "--dir") dir = path.resolve(args[++i]);
-        else if (args[i] === "--list") list = true;
-        else if (MANIFEST[args[i]]) demos.push(args[i]);
-        else { console.error(`Unknown demo or option : ${args[i]} (demos : ${Object.keys(MANIFEST).join(", ")})`); process.exit(1); }
-    }
-    if (!demos.length) demos.push(...Object.keys(MANIFEST));
-
+    const list = args.includes("--list");
+    const demos = args.filter((arg) => arg !== "--list");
+    if (list && !demos.length) demos.push(...Object.keys(MANIFEST));
+    if (!demos.length || (!list && demos.length !== 1) ||
+        demos.some((d) => !Object.hasOwn(destinations, d)))
+        throw Error("Choose one demo: " + Object.keys(destinations).join(", ") + " [--list]");
     let total = 0, fetched = 0;
     for (const demo of demos) {
+        const dir = path.join(ROOT, destinations[demo], "assets");
         let demoSize = 0;
         for (const e of MANIFEST[demo]) {
             if (e.file) {
@@ -449,6 +456,7 @@ async function main() {
                 try {
                     if (await fetchModule(e, dir)) { fetched += e.size; console.log(`  ${path.join("mods", e.file)}`); }
                 } catch (err) {
+                    process.exitCode = 1;
                     console.error(`  skipped : ${err.message}`);
                 }
                 continue;
@@ -457,6 +465,7 @@ async function main() {
             try {
                 ({ dir: sub, files } = await resolveEntry(e));
             } catch (err) {
+                process.exitCode = 1;
                 console.error(`  skipped : ${err.message}`);
                 continue;
             }
@@ -464,18 +473,14 @@ async function main() {
             demoSize += size;
             if (list) { console.log(`${demo.padEnd(11)} ${sub.padEnd(48)} ${(size / 1e6).toFixed(1).padStart(8)} MB`); continue; }
             for (const f of files) {
-                const dest = path.join(dir, sub, ...f.rel.split("/"));
+                const dest = localFile(dir, sub, ...f.rel.split("/"));
                 if (await download(f.url, dest, f.size)) { fetched += f.size || 0; console.log(`  ${path.join(sub, f.rel)}`); }
             }
         }
         total += demoSize;
         console.log(`${demo} : ${(demoSize / 1e6).toFixed(1)} MB`);
     }
-    console.log(`Total ${(total / 1e6).toFixed(1)} MB${list ? "" : `, ${(fetched / 1e6).toFixed(1)} MB downloaded, in ${dir}`}`);
-    if (!list) {
-        linkAssets(dir, LINK);
-        linkAssets(dir, AUDIO_LINK);
-    }
+    console.log(`Total ${(total / 1e6).toFixed(1)} MB${list ? "" : `, ${(fetched / 1e6).toFixed(1)} MB downloaded`}`);
 }
 
 main().catch((e) => { console.error(e.message); process.exit(1); });
