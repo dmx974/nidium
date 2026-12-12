@@ -142,6 +142,7 @@ protected:
     NIDIUM_DECL_JSCALL(exec);
     NIDIUM_DECL_JSCALL(openApplication);
     NIDIUM_DECL_JSCALL(openInspector);
+    NIDIUM_DECL_JSCALL(_inspectorSession);
     NIDIUM_DECL_JSCALL(simulateKey);
     NIDIUM_DECL_JSCALL(captureWindow);
     NIDIUM_DECL_JSCALL(alert);

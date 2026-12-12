@@ -1731,6 +1731,25 @@ bool JSWindow::JS_openInspector(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
+// Internal handshake for preload, native DevTools and its local target.
+bool JSWindow::JS__inspectorSession(JSContext *cx, JS::CallArgs &args)
+{
+    auto *ui = Context::GetObject<Frontend::Context>(cx)->getUI();
+    int port = args.length() > 1 && args[1].isInt32() ? args[1].toInt32() : 0;
+    if (args.length() && args[0].isString()) {
+        JSAutoByteString op(cx, args[0].toString());
+        if (!op.ptr()) return false;
+        if (!strcmp(op.ptr(), "offer")) ui->offerInspector(port);
+        if (!strcmp(op.ptr(), "remember")) ui->inspectorPort = port;
+        if (!strcmp(op.ptr(), "waiting")) {
+            args.rval().setInt32(ui->waitingInspector());
+            return true;
+        }
+    }
+    args.rval().setInt32(ui->inspectorPort);
+    return true;
+}
+
 bool JSWindow::JS_alert(JSContext *cx, JS::CallArgs &args)
 {
 
@@ -2274,6 +2293,7 @@ JSFunctionSpec *JSWindow::ListMethods()
         CLASSMAPPER_FN(JSWindow, exec, 1),
         CLASSMAPPER_FN(JSWindow, openApplication, 1),
         CLASSMAPPER_FN(JSWindow, openInspector, 1),
+        CLASSMAPPER_FN(JSWindow, _inspectorSession, 0),
         CLASSMAPPER_FN(JSWindow, alert, 1),
         CLASSMAPPER_FN(JSWindow, minimize, 0),
         CLASSMAPPER_FN(JSWindow, keepResponsive, 0),

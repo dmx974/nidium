@@ -383,6 +383,7 @@ class RemoteDebug {
                 if (c.conn !== client) continue;
                 this.clients.delete(c);
                 if (c.inspector && !this.hasInspector()) {
+                    if (typeof window !== "undefined") window._inspectorSession?.("remember", 0);
                     // Closing a native inspector must also release its pick
                     // overlay and data breakpoint when other CDP clients stay.
                     try { globalThis.__nidiumAgent?.dispose?.(); } catch (e) {}
@@ -3652,6 +3653,7 @@ remoteDebug.handle("Profiler.stop", function() {
 
 remoteDebug.handle("Nidium.attachInspector", function(params, client) {
     client.inspector = true;
+    if (typeof window !== "undefined") window._inspectorSession?.("remember", this.port);
     return {};
 });
 

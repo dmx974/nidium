@@ -88,6 +88,51 @@ UIWindowsInterface::UIWindowsInterface() : UIInterface()
 {
 }
 
+// An idle inspector advertises its loopback port on its own HWND. Closing
+// the window removes the property. Separate automated and interactive runs.
+static const wchar_t *InspectorProperty()
+{
+    return IsBackground() ? L"Nidium.TestInspector" : L"Nidium.Inspector";
+}
+
+void UIWindowsInterface::offerInspector(int port)
+{
+    if (!m_Win) return;
+    HWND hwnd = WindowHandle(m_Win);
+    if (!port) {
+        RemovePropW(hwnd, InspectorProperty());
+    } else if (m_FilePath && port >= 1024 && port <= 65535) {
+        std::string path(m_FilePath);
+        for (auto &c : path) if (c == '\\') c = '/';
+        const std::string suffix("tools/inspector/index.nml");
+        if (path.size() >= suffix.size() && path.compare(path.size() - suffix.size(), suffix.size(), suffix) == 0)
+            SetPropW(hwnd, InspectorProperty(), reinterpret_cast<HANDLE>(static_cast<intptr_t>(port)));
+    }
+}
+
+int UIWindowsInterface::waitingInspector() const
+{
+    int port = 0;
+    EnumWindows([](HWND hwnd, LPARAM result) -> BOOL {
+        const auto candidate = reinterpret_cast<intptr_t>(GetPropW(hwnd, InspectorProperty()));
+        if (candidate < 1024 || candidate > 65535) return TRUE;
+        DWORD pid;
+        if (!GetWindowThreadProcessId(hwnd, &pid) || pid == GetCurrentProcessId()) return TRUE;
+        HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (!process) return TRUE;
+        wchar_t self[1024], peer[1024];
+        DWORD size = 1024;
+        const DWORD length = GetModuleFileNameW(nullptr, self, 1024);
+        const bool same = length && length < 1024
+            && QueryFullProcessImageNameW(process, 0, peer, &size) && !_wcsicmp(self, peer);
+        CloseHandle(process);
+        if (!same) return TRUE;
+        *reinterpret_cast<int *>(result) = static_cast<int>(candidate);
+        return FALSE;
+    }, reinterpret_cast<LPARAM>(&port));
+    return port;
+}
+
 void UIWindowsInterface::runLoop()
 {
     /*

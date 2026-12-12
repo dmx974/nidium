@@ -127,9 +127,11 @@ function __nidiumPreload(options, lst) {
         opens a window (Edge by default, or the inspector of nidium), <application debug="true">
         only serves them. NIDIUM_INSPECT_OPEN=edge|nidium|none overrides what opens.
     */
-    const inspect = (typeof process != "undefined" && process.argv || [])
-                        .find(a => /^--inspect(=|$)/.test(a));
-    if (options.debug || inspect) {
+    const args = typeof process != "undefined" && process.argv || [];
+    const inspect = args.find(a => /^--inspect(=|$)/.test(a));
+    const resume = window._inspectorSession?.();
+    const waiting = !resume && !args.some(a => /^--target=/.test(a)) && window._inspectorSession?.("waiting");
+    if (options.debug || inspect || resume || waiting) {
         let port;
         let open = inspect ? "edge" : false;
         if (inspect && inspect.indexOf("=") > 0) {
@@ -141,6 +143,12 @@ function __nidiumPreload(options, lst) {
         }
         const env = typeof process != "undefined" && process.env ? process.env.NIDIUM_INSPECT_OPEN : undefined;
         if (inspect && env) open = (env == "none" || env == "noopen") ? false : env;
+        // A refresh gets a new global and token, but the same window and port.
+        // A newly launched app can take over a waiting native inspector.
+        if (resume || (waiting && (!port || port === waiting) && (!inspect || open === "nidium" || !open))) {
+            port = resume || waiting;
+            open = false;
+        }
         try {
             require("RemoteDebug").start({ port, open });
         } catch (e) {

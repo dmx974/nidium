@@ -25,6 +25,8 @@ class CDPClient {
         this.connected = false;
         this.agentReady = false;
         this.closed = false;
+        this.generation = 0;
+        this.port = Number(/^ws:\/\/(?:127\.0\.0\.1|localhost):(\d+)\/?$/.exec(url)?.[1]) || 0;
         this.stats = { sent: 0, received: 0, bytes: 0, rtt: 0 };
         this.connect();
     }
@@ -48,58 +50,73 @@ class CDPClient {
     */
     connect() {
         if (this.closed) return;
+        const generation = ++this.generation;
+        // A disappearing target can leave HTTP or a WebSocket handshake
+        // without a response. Ignore late events from superseded sessions.
+        this.deadline = setTimeout(() => this.lost(generation), 3500);
         const bare = /^ws:\/\/([^/]+)\/?$/.exec(this.url);
-        if (!bare) return this.open(this.url);
+        if (!bare) return this.open(this.url, generation);
         let h;
         try {
             h = new HTTP("http://" + bare[1] + "/json/list");
         } catch (e) {
-            return this.retry();
+            return this.lost(generation);
         }
-        h.on("error", () => this.retry());
+        this.discovery = h;
+        h.on("error", () => this.lost(generation));
         h.on("response", (ev) => {
+            if (generation !== this.generation) return;
+            this.discovery = null;
             let list = ev && ev.data;
             if (typeof list == "string") {
                 try { list = JSON.parse(list); } catch (e) { list = null; }
             }
-            const page = Array.isArray(list) && list.find((t) => t.webSocketDebuggerUrl);
-            if (!page) return this.retry();
+            const page = Array.isArray(list) && list.find(t => t.description === "nidium application" && t.webSocketDebuggerUrl);
+            if (!page) return this.lost(generation);
             this.target = page;
-            this.open(page.webSocketDebuggerUrl);
+            this.open("ws://" + bare[1] + "/devtools/page/" + encodeURIComponent(page.id), generation);
         });
-        h.request({ method: "GET" });
+        try { h.request({ method: "GET" }); } catch (e) { this.lost(generation); }
     }
 
-    open(url) {
+    open(url, generation) {
         if (this.closed) return;
         let ws;
         try {
             ws = new WebSocket(url);
         } catch (e) {
-            this.retry();
+            this.lost(generation);
             return;
         }
         this.ws = ws;
         ws.onopen = () => {
+            if (generation !== this.generation) return;
             this.connected = true;
             this.agentReady = false;
             this.emit("open", {});
             this.send("Runtime.enable", {}).catch(() => {});
             this.send("Nidium.attachInspector").catch(() => {});
-            this.installAgent();
+            this.installAgent(generation);
         };
-        ws.onmessage = (e) => this.receive(String(e.data));
-        ws.onclose = () => this.lost();
-        ws.onerror = () => this.lost();
+        ws.onmessage = (e) => { if (generation === this.generation) this.receive(String(e.data)); };
+        ws.onclose = ws.onerror = () => this.lost(generation);
     }
 
-    lost() {
+    lost(generation) {
+        if (generation !== this.generation) return;
+        ++this.generation;
+        clearTimeout(this.deadline);
+        this.discovery = null;
+        const ws = this.ws;
+        this.ws = null;
+        try { ws?.close(); } catch (e) {}
         const was = this.connected;
         this.connected = false;
         this.agentReady = false;
         for (const [, p] of this.pending) p.reject(new Error("disconnected"));
         this.pending.clear();
         if (was) this.emit("close", {});
+        if (!this.closed && this.attached && this.port) window._inspectorSession?.("offer", this.port);
         this.retry();
     }
 
@@ -108,12 +125,14 @@ class CDPClient {
         this._retry = setTimeout(() => {
             this._retry = null;
             if (!this.connected) this.connect();
-        }, 1000);
+        }, 400);
     }
 
     close() {
         this.closed = true;
-        try { this.ws && this.ws.close(); } catch (e) {}
+        clearTimeout(this._retry);
+        this.lost(this.generation);
+        window._inspectorSession?.("offer", 0);
     }
 
     receive(text) {
@@ -150,11 +169,19 @@ class CDPClient {
         });
     }
 
-    installAgent() {
+    installAgent(generation) {
         return this.evaluate(this.agentSource).then((v) => {
+            if (generation !== this.generation) return;
+            clearTimeout(this.deadline);
+            this.attached = true;
+            window._inspectorSession?.("offer", 0);
             this.agentReady = true;
             this.emit("agent", { state: v });
-        }, (e) => this.emit("agent-error", { error: String(e) }));
+        }, (e) => {
+            if (generation !== this.generation) return;
+            this.emit("agent-error", { error: String(e) });
+            this.lost(generation);
+        });
     }
 
     /* A function of the agent : agent("node", 12) */

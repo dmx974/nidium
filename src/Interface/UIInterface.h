@@ -258,6 +258,11 @@ public:
     */
     virtual void restartApplication(const char *path = NULL);
 
+    // The UI survives document.run() even though its JS global is replaced.
+    int inspectorPort = 0;
+    virtual int waitingInspector() const { return 0; }
+    virtual void offerInspector(int port) {}
+
     /*
         Refresh the current application
         Internally calls restartApplication with the current NML Path
