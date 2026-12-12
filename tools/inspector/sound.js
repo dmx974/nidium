@@ -59,6 +59,18 @@
             this.info = null;
         }
 
+        meterAt(time) {
+            let i = this.meters.length - 1;
+            while (i > 0 && this.meters[i].t > time) i--;
+            const a = this.meters[i], b = this.meters[i + 1];
+            if (!a || !b || b.t <= a.t) return a || {};
+            const k = clamp((time - a.t) / (b.t - a.t), 0, 1);
+            const mix = (x, y) => (x || 0) * (1 - k) + (y || 0) * k;
+            return { ...a, peak: mix(a.peak, b.peak), rms: mix(a.rms, b.rms),
+                reduction: mix(a.reduction, b.reduction),
+                bands: a.bands?.map((v, j) => mix(v, b.bands?.[j])) };
+        }
+
         draw(now, tNow) {
             const p = this.p, ctx = p.ctx, w = p.w, h = p.h, s = this.info;
             if (!s) {
@@ -70,7 +82,7 @@
                 text(ctx, "Sound.hit(), Sound.loop(), Sound.ambience()... show here as they play", w / 2, h / 2 + 12, 10, C.dim, "center");
                 return;
             }
-            const m = this.meters[this.meters.length - 1] || {};
+            const m = this.meterAt(tNow);
             const budget = s.sampleRate ? (m.blockFrames || s.bufferSize || 128) / s.sampleRate * 1000 : 0;
 
             /* The status line */
@@ -95,7 +107,7 @@
             const top = 66, rowH = Math.max(120, Math.round((h - top - 16) * 0.46));
             this.drawLevels(ctx, 14, top, 112, rowH, m, tNow);
             const sw = Math.round((w - 160) * 0.42);
-            this.drawSpectrum(ctx, 138, top, sw, rowH, m);
+            this.drawSpectrum(ctx, 138, top, sw, rowH, m, tNow);
             this.drawThread(ctx, 138 + sw + 14, top, w - 138 - sw - 28, rowH, budget, tNow);
 
             const y2 = top + rowH + 12, h2 = h - y2 - 12;
@@ -119,7 +131,7 @@
         /* Peak and RMS in dBFS (-60 to 0), with the peak of the last 1.5 s, and the reduction of the limiter */
         drawLevels(ctx, x, y, w, h, m, tNow) {
             this.box(ctx, x, y, w, h, "LEVEL dBFS", "");
-            const recent = this.meters.filter((r) => r.t > tNow - 1500);
+            const recent = this.meters.filter((r) => r.t > tNow - 1500 && r.t <= tNow);
             const hold = recent.reduce((a, r) => Math.max(a, r.peak || 0), 0);
             const gy = y + 22, gh = h - 44;
             /* GR : the gain reduction of the compressor of the master, 0 to 12 dB */
@@ -151,11 +163,11 @@
         }
 
         /* The 16 bands of the engine (40 Hz to 16 kHz), with their peak over 1.5 s */
-        drawSpectrum(ctx, x, y, w, h, m) {
+        drawSpectrum(ctx, x, y, w, h, m, tNow) {
             this.box(ctx, x, y, w, h, "SPECTRUM", "40 Hz - 16 kHz");
             const bands = m.bands || [];
             const n = 16, gx = x + 10, gy = y + 22, gw = w - 20, gh = h - 40, bw = gw / n;
-            const recent = this.meters.slice(-30);
+            const recent = this.meters.filter(r => r.t > tNow - 1500 && r.t <= tNow);
             for (let b = 0; b < n; b++) {
                 const v = clamp(bands[b] || 0, 0, 1);
                 const pk = recent.reduce((a, r) => Math.max(a, r.bands ? r.bands[b] || 0 : 0), 0);

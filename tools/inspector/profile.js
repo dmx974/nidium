@@ -267,8 +267,8 @@
         draw(now, tNow, frames) {
             const p = this.p, ctx = p.ctx, w = p.w, h = p.h;
             const last = this.st.length ? this.st[this.st.length - 1] : tNow;
-            /* Following : the right edge is the last sample (the takes come every 300 ms) */
-            if (this.follow) this.end = Math.max(last, tNow - 400);
+            // Stay one poll behind so incoming batches do not move the camera.
+            if (this.follow) this.end = Math.min(last, tNow - 240);
             const v1 = this.end, v0 = v1 - this.span;
             this.buttons = [];
             this.hit = null;
@@ -337,7 +337,7 @@
             const span = v1 - v0, steps = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000];
             const step = steps.find((s) => s / span * gw >= 70) || 5000;
             for (let t = Math.ceil(v0 / step) * step; t <= v1; t += step) {
-                const x = Math.round(X(t));
+                const x = X(t);
                 ctx.fillStyle = C.faint;
                 ctx.fillRect(x, top + 14, 1, h - top - 26);
                 text(ctx, "-" + ms(Math.max(0, (this.follow ? v1 : tNow) - t)), x + 3, top + 10, 8, C.dim);

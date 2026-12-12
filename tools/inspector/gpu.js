@@ -125,9 +125,9 @@
                 text(ctx, (max * f).toFixed(1), gx - 4, Y(max * f) + 3, 8, C.dim, "right");
             }
             /* Columns of 2 px : the highest frame of each */
-            const cols = new Map();
+            const cols = new Map(), interval = 2 * FRAMES / gw;
             for (const f of list) {
-                const c = Math.floor((X(f.t) - gx) / 2);
+                const c = Math.floor(f.t / interval) * interval;
                 const prev = cols.get(c);
                 if (!prev || total(f) > total(prev)) cols.set(c, f);
             }
@@ -137,7 +137,7 @@
                     const hh = clamp((f[s.key] || 0) / max, 0, 1) * gh;
                     if (hh < 0.4) continue;
                     ctx.fillStyle = s.color;
-                    ctx.fillRect(gx + c * 2, base - hh, 2, hh);
+                    ctx.fillRect(X(c), base - hh, 2, hh);
                     base -= hh;
                 }
             }
@@ -204,15 +204,15 @@
             if (e.timer && e.gpu.length) {
                 const gmax = Math.max(0.5, ...e.gpu.map((q) => q[1])) * 1.15, t0 = tNow - WINDOW;
                 ctx.fillStyle = hexA(C.green, 0.75);
-                const colw = 2, cols = new Map();
+                const colw = 2, cols = new Map(), interval = colw * WINDOW / sw;
                 for (const [t, ms] of e.gpu) {
-                    if (t < t0) continue;
-                    const c = Math.floor((t - t0) / WINDOW * sw / colw);
+                    if (t < t0 || t > tNow) continue;
+                    const c = Math.floor(t / interval) * interval;
                     cols.set(c, Math.max(cols.get(c) || 0, ms));
                 }
                 for (const [c, ms] of cols) {
                     const hh = clamp(ms / gmax, 0, 1) * sh;
-                    ctx.fillRect(sx + c * colw, sy + sh - hh, colw, hh);
+                    ctx.fillRect(sx + (c - t0) / WINDOW * sw, sy + sh - hh, colw, hh);
                 }
                 text(ctx, gmax.toFixed(2) + " ms", sx + sw - 3, sy + 9, 8, C.dim, "right");
             }

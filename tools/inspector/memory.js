@@ -144,7 +144,7 @@
                 if (f.heap) pts.push([f.t, f.heap]);
                 if (f.gcMs > 0) slices.push([f.t, f.gcMs]);
             }
-            for (const s of this.samples) if (s.t >= t0 && s.heap) pts.push([s.t, s.heap]);
+            for (const s of this.samples) if (s.t >= t0 && s.t <= tNow && s.heap) pts.push([s.t, s.heap]);
             pts.sort((a, b) => a[0] - b[0]);
             if (!pts.length) {
                 text(ctx, "NO SAMPLE YET", gx + gw / 2, gy + gh / 2, 10, C.dim, "center");
@@ -163,31 +163,33 @@
                 text(ctx, (v / MB).toFixed(1) + " MB", gx - 4, Y(v) + 3, 8, C.dim, "right");
             }
             /* Columns of 2 px : the lowest and the highest of each, as a band, the last as the line */
-            const cols = new Map();
+            // Bucket in target time. Rounding viewport coordinates would
+            // regroup the entire trace whenever the viewport moved.
+            const cols = new Map(), interval = 2 * WINDOW / gw;
             for (const [t, v] of pts) {
-                const c = Math.floor((X(t) - gx) / 2);
+                const c = Math.floor(t / interval) * interval;
                 const e = cols.get(c);
                 if (!e) cols.set(c, [v, v, v]);
                 else { e[0] = Math.min(e[0], v); e[1] = Math.max(e[1], v); e[2] = v; }
             }
-            const keys = Array.from(cols.keys()).sort((a, b) => a - b);
+            const keys = Array.from(cols.keys());
             ctx.fillStyle = hexA(C.cyan, 0.12);
             for (const c of keys) {
-                const [a, b] = cols.get(c);
-                ctx.fillRect(gx + c * 2, Y(b), 2, gy + gh - Y(b));
+                const [, b] = cols.get(c);
+                ctx.fillRect(X(c), Y(b), 2, gy + gh - Y(b));
             }
             ctx.strokeStyle = C.cyan;
             ctx.lineWidth = 1.5;
             ctx.beginPath();
             keys.forEach((c, i) => {
                 const v = cols.get(c)[2];
-                if (i == 0) ctx.moveTo(gx + c * 2, Y(v)); else ctx.lineTo(gx + c * 2 + 1, Y(v));
+                if (i == 0) ctx.moveTo(X(c) + 1, Y(v)); else ctx.lineTo(X(c) + 1, Y(v));
             });
             ctx.stroke();
             /* Where the heap dropped : a collection that freed something */
             ctx.fillStyle = hexA(C.red, 0.5);
             for (let i = 1; i < pts.length; i++) {
-                if (pts[i][1] < pts[i - 1][1] - 64 * 1024) ctx.fillRect(Math.round(X(pts[i][0])), gy, 1, gh);
+                if (pts[i][1] < pts[i - 1][1] - 64 * 1024) ctx.fillRect(X(pts[i][0]), gy, 1, gh);
             }
             /* The slices, below : one tick per frame that ran some, its height the time */
             ctx.fillStyle = "rgba(255,77,94,0.06)";
@@ -197,7 +199,7 @@
             let total = 0, recent = 0;
             for (const [t, ms] of slices) {
                 const hh = Math.max(1, clamp(ms / smax, 0, 1) * sh);
-                ctx.fillRect(Math.round(X(t)), sy + sh - hh, 2, hh);
+                ctx.fillRect(X(t), sy + sh - hh, 2, hh);
                 total += ms;
                 if (t > tNow - 1000) recent += ms;
             }
