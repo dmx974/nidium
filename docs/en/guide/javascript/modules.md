@@ -76,8 +76,8 @@ object has once the file ran: one added later is only reachable through the defa
 
 `require()` finds the same packages: it looks in the `modules` and `node_modules` of the directory of the script,
 then of each parent directory, and reads `exports` with the `nidium`, `browser`, `require` and `default` conditions,
-then `main`, then `index.js`. `require("/path/to/file.js")` is first relative to the directory of the application,
-then the path of a file of the system.
+then `main`, then `index.js`. Use `require("./file.js")` for a sibling module. For a request beginning with a slash,
+Nidium checks the application directory before the system file path.
 
 `process.env.NODE_ENV`, that these packages read to choose between their development and production builds, is
 `"development"` in the frontend unless the environment says otherwise.
@@ -86,8 +86,8 @@ then the path of a file of the system.
 
 | Property | Value |
 |---|---|
-| `import.meta.url` | location of the module, `file:///path/to/module.js` for a file of the disk |
-| `import.meta.filename` | the same without scheme for a file: `/path/to/module.js` |
+| `import.meta.url` | Module location, expressed as a file URL for local files |
+| `import.meta.filename` | Resolved file path without the URL scheme |
 | `import.meta.dirname` | its directory |
 
 ## Limits

@@ -32,8 +32,9 @@ $ git clone --recursive https://github.com/nidium/Nidium.git
 $ cd Nidium
 $ cmake --preset debug
 $ cmake --build --preset debug
-$ nidium index.nml
 ```
+
+Use the [runtime setup guide](../getting-started/installing.md) with the debug output folder in your terminal PATH. Open a demo folder and run `nidium index.nml` there.
 
 Three presets are available :
 
