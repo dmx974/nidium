@@ -370,7 +370,8 @@
 
     function inspect(id) {
         if (!id) return;
-        Insp.leftOpen = Insp.rightOpen = true;
+        setPane("left", true);
+        setPane("right", true);
         if (Insp.pick) setPick(false);
         if (Insp.view !== "holo" && Insp.view !== "elements") setView("elements");
         else layout();
@@ -807,11 +808,7 @@
         tool("record", Insp.recording ? "circle-stop" : "circle", "", Insp.recording ? "Stop tracing" : "Start tracing", false, Insp.recording ? C.red : C.dim);
         tool("freeze", Insp.paused ? "play" : "pause", "", Insp.paused ? "Resume sampling" : "Freeze measurements", Insp.paused, Insp.paused ? C.amber : null);
         divider();
-        if (isSpatial()) {
-            tool("left", "panel-left", "", "Toggle tree", Insp.leftOpen);
-            tool("right", "panel-right", "", "Toggle properties", Insp.rightOpen);
-            divider();
-        } else if (Insp.view === "perf") {
+        if (Insp.view === "perf") {
             const tabs = [];
             for (const v of PERF_SUBS) {
                 const s = wide ? v.label : v.label.split(" ")[0];
@@ -872,15 +869,27 @@
 
     const typeGlyph = { document: "app-window", view: "square", canvas: "layers", text: "type",
         label: "type", img: "image", image: "image", icon: "shapes", button: "mouse-pointer-2", input: "text-cursor-input" };
+    function paneButton(p, side, title) {
+        const open = Insp[side + "Open"];
+        control(p, p.w < 70 ? (p.w - 30) / 2 : p.w - 39, 8, 30, 30, side,
+            "panel-" + side + (open ? "-close" : "-open"), "", (open ? "Hide " : "Show ") + title);
+        if (p.w >= 210 && p.h >= 100) return true;
+        if (p.w > 150) label(p.ctx, title, 14, 24, 14, C.hi, true);
+        return false;
+    }
+
     function drawTree(p) {
         HUD.frame(p);
         p.hits = [];
         const { ctx, w, h } = p;
+        p.hitRows = [];
+        p.maxScroll = 0;
+        if (!paneButton(p, "left", "Elements")) return;
         const rows = treeRows(p);
         iconLabel(ctx, "list-tree", "Elements", 14, 23, { size: 17, gap: 8, font: 14, color: C.hi, ink: C.dim, strong: true });
-        text(ctx, String(rows.length), 116, 23, 11, C.dim);
-        control(p, w - 74, 8, 30, 30, "reveal", "locate", "", "Reveal selection");
-        control(p, w - 42, 8, 30, 30, "collapse", Insp.collapsed.size ? "chevrons-up-down" : "chevrons-down-up", "", Insp.collapsed.size ? "Expand all" : "Collapse all");
+        if (w >= 260) text(ctx, String(rows.length), 116, 23, 11, C.dim);
+        control(p, w - 103, 8, 30, 30, "reveal", "locate", "", "Reveal selection");
+        control(p, w - 71, 8, 30, 30, "collapse", Insp.collapsed.size ? "chevrons-up-down" : "chevrons-down-up", "", Insp.collapsed.size ? "Expand all" : "Collapse all");
         const y0 = 85, rh = p.rowHeight = Insp.mode === "ember" ? 22 : 27;
         p.maxScroll = Math.max(0, rows.length * rh - (h - y0 - 6));
         if (p.reveal) {
@@ -891,7 +900,6 @@
             }
         }
         p.scroll = clamp(p.scroll || 0, 0, p.maxScroll);
-        p.hitRows = [];
         ctx.save();
         ctx.beginPath(); ctx.rect(0, y0, w, h - y0); ctx.clip();
         for (let i = Math.floor(p.scroll / rh); i < rows.length; i++) {
@@ -920,7 +928,7 @@
         if (!rows.length) label(ctx, Insp.tree ? "No matching elements" : "Waiting for target", 16, 106, 13, C.dim);
         if (p.maxScroll) {
             p.thumb = Math.max(24, (h - y0) ** 2 / (rows.length * rh));
-            rect(ctx, w - 6, y0 + p.scroll / p.maxScroll * (h - y0 - p.thumb), 4, p.thumb, C.guide, 2);
+            rect(ctx, w - 12, y0 + p.scroll / p.maxScroll * (h - y0 - p.thumb), 4, p.thumb, C.guide, 2);
         }
     }
 
@@ -928,13 +936,14 @@
         HUD.frame(p);
         p.hits = [];
         const { ctx, w } = p, info = Insp.nodeInfo;
+        if (!paneButton(p, "right", "Properties")) return;
         const id = info && info.attrs && info.attrs.id;
         iconLabel(ctx, info && info.component ? "component" : "box", info ? info.tag + (id ? "#" + id : "") : "Properties",
-            14, 23, { gap: 9, font: 14, color: C.hi, ink: C.cyan, strong: true, max: w - 122 });
-        if (info) {
+            14, 23, { gap: 9, font: 14, color: C.hi, ink: C.cyan, strong: true, max: w - (info && w >= 260 ? 150 : 60) });
+        if (info && w >= 260) {
             const badge = info.nativePaint ? "Native Skia" : "JS paint";
             const tone = info.nativePaint ? C.green : C.amber;
-            HUD.pill(ctx, w - textWidth(ctx, badge, 10) - 27, 14, badge, tone, false);
+            HUD.pill(ctx, w - textWidth(ctx, badge, 10) - 57, 14, badge, tone, false);
         }
         rect(ctx, 8, 44, w - 16, 34, C.surface, 8);
         const width = (w - 29) / NODE_SUBS.length;
@@ -1176,6 +1185,7 @@
         P.tree.scroll = 0;
         P.node = HUD.panel(root, "", "", drawNode);
         createWidgets();
+        createGrips();
         P.tip = HUD.panel(root, "", "", null);
         HUD.setVisible(P.tip, false);
         bindMouse();
@@ -1207,11 +1217,12 @@
 
     function placeEditor() {
         const p = P.node;
-        const styles = p.visible && Insp.nodeSub === "styles" && !!Insp.nodeInfo;
+        const visible = p.visible && p.w >= 210 && p.h >= 100;
+        const styles = visible && Insp.nodeSub === "styles" && !!Insp.nodeInfo;
         W.twInput.visible = styles;
         W.boxModel.visible = styles && p.h > 440;
-        W.elScroll.visible = p.visible;
-        if (!p.visible) return;
+        W.elScroll.visible = visible;
+        if (!visible) return;
         let y = 87;
         p.chips = [];
         if (styles) {
@@ -1233,14 +1244,60 @@
                 y += 148;
             }
         }
-        placeW(W.elScroll, p.x + 7, p.y + y, p.w - 14, p.h - y - 8);
+        if (p.h < y + 22) W.elScroll.visible = false;
+        if (styles && p.h < y - (W.boxModel.visible ? 148 : 0)) W.twInput.visible = false;
+        placeW(W.elScroll, p.x + 8, p.y + y, p.w - 16, p.h - y - 8);
     }
 
     let stacked = false;
+    const pane = { left: 1, right: 1 };
+    const animations = {};
+    function setPane(side, open, immediate = false) {
+        if (Insp[side + "Open"] === open && !immediate) return;
+        Insp[side + "Open"] = open;
+        const from = pane[side], to = open ? 1 : 0, start = performance.now();
+        const step = () => {
+            if (animations[side] !== step) return;
+            const t = immediate ? 1 : Math.min(1, (performance.now() - start) / 190);
+            pane[side] = from + (to - from) * t * t * (3 - 2 * t);
+            layout();
+            if (t < 1) requestAnimationFrame(step);
+        };
+        animations[side] = step;
+        step();
+    }
+
+    // Let UI.Component handle pointer capture, hover and the platform cursor.
+    // The full 20px band can be grabbed, including the space beside the line.
+    const grips = {};
+    function createGrips() {
+        for (const name of ["left", "right", "split", "frames"]) {
+            const horizontal = name === "split" || name === "frames";
+            const g = grips[name] = new UI.ResizableHandle({});
+            g.owner = { direction: horizontal ? "vertical" : "horizontal" };
+            g.style.position = "absolute";
+            g.style.cursor = horizontal ? "ns-resize" : "ew-resize";
+            let start;
+            g.onPointerDown = () => {
+                start = { left: P.tree.w, right: P.node.w, split: P.tree.h, frames: P.stream.h };
+            };
+            g.onPointerMove = (dx, dy) => {
+                if (!start) return;
+                if (name === "left") Insp.leftW = clamp(start.left + dx, 216, window.innerWidth * 0.46) - g.adjust;
+                if (name === "right") Insp.rightW = clamp(start.right - dx, 260, window.innerWidth * 0.32) - g.adjust;
+                if (name === "split") Insp.treeRatio = clamp((start.split + dy) / (P.tree.h + P.node.h), 0.15, 0.8);
+                if (name === "frames") Insp.streamH = clamp(start.frames + g.sign * dy, 76, g.max);
+                layout();
+            };
+            g.onPointerUp = () => { start = null; };
+            root.add(g);
+        }
+    }
+
     function layout() {
         const width = window.innerWidth || 1440, height = window.innerHeight || 900;
         const v = Insp.view, mode = Insp.mode, iris = mode === "dusk", dense = mode === "ember";
-        const gap = iris ? 10 : mode === "lagoon" ? 7 : dense ? 1 : 5;
+        const gap = iris ? 10 : 8;
         const nav = 54, bar = 44;
         const top = barH + nav + bar + 5;
         const statusH = 26;
@@ -1252,13 +1309,11 @@
         HUD.place(P.status, 0, height - statusH, width, statusH);
         for (const q of [P.node, P.stage, P.tree, P.stream]) q.radius = iris ? 13 : dense ? 0 : 7;
         stacked = mode === "light" || width < 952;
-        const tree = isSpatial() && Insp.leftOpen;
-        const node = isSpatial() && Insp.rightOpen;
+        const spatial = isSpatial();
         const timeline = v === "elements" && h >= (stacked ? 495 : 405);
-        HUD.setVisible(P.tree, tree);
-        HUD.setVisible(P.node, node);
+        HUD.setVisible(P.tree, spatial);
+        HUD.setVisible(P.node, spatial);
         HUD.setVisible(P.stream, timeline);
-        W.treeFilter.visible = tree;
         W.scriptFilter.visible = v === "sources";
         W.storeScroll.visible = v === "stores";
         W.routerInput.visible = v === "router" && !!Insp.router.active;
@@ -1266,37 +1321,55 @@
         if (!W.repl.visible) W.suggest.hide_();
         const all = width - 2 * gap;
         let x = gap, y = top, w = all, sh = h;
-        const streamH = clamp(Math.round(h * 0.18), 90, 146);
+        const maxStream = grips.frames.max = h - (stacked && iris ? 406 : 252);
+        const streamH = clamp(Insp.streamH || clamp(Math.round(h * 0.18), 90, 146), 76, maxStream);
+        const sideStream = timeline && mode === "lagoon" && !stacked && Insp.rightOpen;
+        grips.left.adjust = stacked ? 46 : dense ? -40 : mode === "lagoon" ? 33 : 0;
+        grips.right.adjust = dense ? -32 : 0;
+        grips.left.visible = spatial && (pane.left === 1 || stacked && pane.right === 1);
+        grips.right.visible = spatial && !stacked && pane.right === 1;
+        grips.split.visible = spatial && stacked && pane.left === 1 && pane.right === 1;
+        grips.frames.visible = timeline;
         if (iris && timeline) {
             HUD.place(P.stream, x, y + sh - streamH, w, streamH);
             sh -= streamH + gap;
         }
-        if (stacked && (tree || node)) {
-            const sw = clamp(Insp.leftW + 46, 252, width * 0.46);
-            const th = tree && node ? clamp(Math.round(sh * Insp.treeRatio), 145, sh - 242) : tree ? sh : 0;
-            if (tree) HUD.place(P.tree, x, y, sw, th);
-            if (node) HUD.place(P.node, x, y + th + (tree ? gap : 0), sw, sh - th - (tree ? gap : 0));
+        const paneWidth = (size, fraction) => Math.round(44 + (size - 44) * fraction);
+        if (stacked && spatial) {
+            const sw = paneWidth(clamp(Insp.leftW + grips.left.adjust, 252, width * 0.46), Math.max(pane.left, pane.right));
+            const available = sh - gap;
+            const split = clamp(available * Insp.treeRatio, Math.min(145, available * 0.36), Math.max(available * 0.42, available - 238));
+            const th = Math.round(46 + (split - 46) * pane.left + (available - 46 - split) * (1 - pane.right));
+            HUD.place(P.tree, x, y, sw, th);
+            HUD.place(P.node, x, y + th + gap, sw, available - th);
+            placeW(grips.split, x + 7, y + th + gap / 2 - 10, sw - 14, 20);
+            placeW(grips.left, x + sw + gap / 2 - 10, y, 20, sh);
             x += sw + gap; w -= sw + gap;
-        } else {
-            if (tree) {
-                const tw = clamp(Insp.leftW + (dense ? -40 : mode === "lagoon" ? 33 : 0), 216, width * 0.30);
-                HUD.place(P.tree, x, y, tw, sh);
-                x += tw + gap; w -= tw + gap;
-            }
-            if (node) {
-                const nw = clamp(Insp.rightW - (dense ? 32 : 0), 260, width * 0.32);
-                const offset = mode === "lagoon" && timeline ? streamH + gap : 0;
-                if (offset) HUD.place(P.stream, x + w - nw, y, nw, streamH);
-                HUD.place(P.node, x + w - nw, y + offset, nw, sh - offset);
-                w -= nw + gap;
-            }
+        } else if (spatial) {
+            const tw = paneWidth(clamp(Insp.leftW + grips.left.adjust, 216, width * 0.30), pane.left);
+            const nw = paneWidth(clamp(Insp.rightW + grips.right.adjust, 260, width * 0.32), pane.right);
+            HUD.place(P.tree, x, y, tw, sh);
+            placeW(grips.left, x + tw + gap / 2 - 10, y, 20, sh);
+            x += tw + gap; w -= tw + gap;
+            const offset = sideStream ? streamH + gap : 0;
+            if (offset) HUD.place(P.stream, x + w - nw, y, nw, streamH);
+            HUD.place(P.node, x + w - nw, y + offset, nw, sh - offset);
+            placeW(grips.right, x + w - nw - gap / 2 - 10, y, 20, sh);
+            w -= nw + gap;
         }
-        if (tree) placeW(W.treeFilter, P.tree.x + 12, P.tree.y + 44, P.tree.w - 24, 32);
+        W.treeFilter.visible = spatial && P.tree.w >= 210 && P.tree.h >= 100;
+        if (W.treeFilter.visible) placeW(W.treeFilter, P.tree.x + 12, P.tree.y + 44, P.tree.w - 24, 32);
         placeEditor();
-        if (timeline && !iris && (mode !== "lagoon" || stacked || !node)) {
+        if (timeline && !iris && !sideStream) {
             HUD.place(P.stream, x, dense ? y : y + sh - streamH, w, streamH);
             sh -= streamH + gap;
             if (dense) y += streamH + gap;
+        }
+        if (timeline) {
+            const p = P.stream;
+            grips.frames.sign = dense || sideStream ? 1 : -1;
+            const sy = grips.frames.sign > 0 ? p.y + p.h + gap / 2 : p.y - gap / 2;
+            placeW(grips.frames, p.x + 7, sy - 10, p.w - 14, 20);
         }
         HUD.place(P.stage, x, y, w, sh);
         const storeW = w - 198 - Math.min(340, Math.max(220, Math.round(w * 0.34)));
@@ -1316,10 +1389,9 @@
         else if (id == "reload") reloadTarget();
         else if (id === "find") {
             if (Insp.view === "sources") UI.focus(W.scriptFilter);
-            else { Insp.leftOpen = true; if (!isSpatial()) setView("elements"); layout(); UI.focus(W.treeFilter); }
+            else { if (!isSpatial()) setView("elements"); setPane("left", true, true); UI.focus(W.treeFilter); }
         } else if (id === "left" || id === "right") {
-            Insp[id + "Open"] = !Insp[id + "Open"];
-            layout();
+            setPane(id, !Insp[id + "Open"]);
         } else if (PERF_SUBS.some(v => v.key === id)) setPerfSub(id);
     }
 
@@ -1338,7 +1410,7 @@
                     if (key === "rail") {
                         if (id.startsWith("mode-")) setMode(id.substring(5));
                         else setView(id);
-                    } else if (key === "bar") handleTool(id);
+                    } else if (key === "bar" || id === "left") handleTool(id);
                     else if (id === "reveal") selectElement(Insp.selected, true);
                     else if (id === "collapse") {
                         if (Insp.collapsed.size) Insp.collapsed.clear();
@@ -1352,7 +1424,7 @@
         P.tree.mouse = (type, x, y) => {
             const p = P.tree;
             if (type === "up") p.dragging = false;
-            if (type === "down" && y >= 85 && p.maxScroll && x > p.w - 10) p.dragging = true;
+            if (type === "down" && y >= 85 && p.maxScroll && x > p.w - 16) p.dragging = true;
             if (p.dragging) {
                 p.scroll = (y - 85 - p.thumb / 2) / Math.max(1, p.h - 85 - p.thumb) * p.maxScroll;
                 markDirty("tree");
@@ -1384,10 +1456,15 @@
             markDirty("tree");
         });
         P.node.mouse = (type, x, y) => {
-            if (type != "down") return;
-            const hit = (P.node.hits || []).find((r) => inRect(r, x, y));
-            if (!hit) return;
-            if (!hit.kind) setNodeSub(hit.id);
+            const hit = type === "leave" ? null : (P.node.hits || []).find((r) => inRect(r, x, y));
+            if (P.node.over !== hit?.id || type === "down") {
+                P.node.over = hit?.id;
+                drawTooltip(P.node, type === "move" && hit?.id === "right" ? hit : null);
+                markDirty("node");
+            }
+            if (type !== "down" || !hit) return;
+            if (hit.id === "right") handleTool(hit.id);
+            else if (!hit.kind) setNodeSub(hit.id);
             else if (hit.kind == "rmclass" && Insp.selected && Insp.nodeInfo) {
                 const kept = (Insp.nodeInfo.classes || []).filter((_, idx) => idx !== hit.index).map((c) => c.name).join(" ");
                 agent("setClasses", Insp.selected, kept).then(() => { refreshNode(Insp.selected); refreshTree(); refreshTailwindStats(); }).catch(() => {});
@@ -1439,7 +1516,7 @@
             p.canvas.scrollTop = 0;
         });
 
-        let captured = null, overPanel = null, draggingSash = null;
+        let captured = null, overPanel = null;
         const activePanels = () => [P.rail, P.bar, P.stage, P.stream, P.tree, P.node].filter((p) => p && p.visible);
         const panelAt = (x, y) => {
             const list = activePanels();
@@ -1455,19 +1532,6 @@
         root.addEventListener("mousedown", (e) => {
             const [x, y] = posOf(e);
             if (y < barH) return;
-            const left = P.tree.visible ? P.tree : stacked && P.node.visible ? P.node : null;
-            if (left && Math.abs(x - left.x - left.w) <= 5 && y >= left.y) {
-                draggingSash = { side: "left", x, width: Insp.leftW };
-                return;
-            }
-            if (!stacked && P.node.visible && Math.abs(x - P.node.x) <= 5 && y >= P.node.y) {
-                draggingSash = { side: "right", x, width: Insp.rightW };
-                return;
-            }
-            if (stacked && P.tree.visible && P.node.visible && x <= P.tree.x + P.tree.w && Math.abs(y - P.node.y) < 7) {
-                draggingSash = { side: "split" };
-                return;
-            }
             const p = panelAt(x, y);
             if (p && p.mouse && ownTarget(e, p)) {
                 captured = p;
@@ -1476,14 +1540,6 @@
         });
         root.addEventListener("mousemove", (e) => {
             const [x, y] = posOf(e);
-            if (draggingSash) {
-                const d = draggingSash;
-                if (d.side === "split") Insp.treeRatio = clamp((y - P.tree.y) / (P.tree.h + P.node.h), 0.23, 0.76);
-                else if (d.side === "right") Insp.rightW = clamp(d.width + d.x - x, 260, window.innerWidth * 0.35);
-                else Insp.leftW = clamp(d.width + x - d.x, 215, window.innerWidth * 0.42);
-                layout();
-                return;
-            }
             if (captured) { captured.mouse("move", x - captured.x, y - captured.y, e); return; }
             const p = panelAt(x, y);
             const over = p && p.mouse && ownTarget(e, p) ? p : null;
@@ -1493,7 +1549,6 @@
         });
         root.addEventListener("mouseup", (e) => {
             const [x, y] = posOf(e);
-            if (draggingSash) { draggingSash = null; return; }
             if (captured) captured.mouse("up", x - captured.x, y - captured.y, e);
             captured = null;
         });
