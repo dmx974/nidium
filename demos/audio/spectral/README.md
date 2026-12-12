@@ -2,11 +2,21 @@
 
 A synthesizer that has no oscillator, no filter and no sample: only partials, up to 2048 per voice and 8 voices, each with its own frequency, level, decay and place between the loudspeakers. A sung vowel, a bell, a spectrum drawn with the mouse or a sound that was analysed are four ways to say what the partials are, and the morph knob goes from one to another, partial by partial.
 
-The engine runs on the audio thread, in JS. The view is WebGL 2: the last four seconds of what was played, as a landscape that scrolls away, and in front of it the partials of the last key as beams of light that the mouse picks and drags. The panel is drawn with the 2D context by `demos/audio/lib/plugin-ui.js`: no image anywhere.
+The engine runs on the audio thread, in JS. The view is WebGL 2: the last four seconds of what was played, as a landscape that scrolls away, and in front of it the partials of the last key as beams of light that the mouse picks and drags. The panel is drawn with the 2D context by `../lib/plugin-ui.js`: no image anywhere.
 
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
-bin\nidium.exe demos\audio\spectral\index.nml
-```
+
+For live reload, use `nidium index.nml --dev`.
 
 It starts with a performance of 46 seconds (the Perform button plays it again, any key or knob stops it): a chord is sung, becomes a bell and is struck, becomes a choir again whose singers change size, then one singer whose phrase is slowed down, frozen and blurred, and a last bell.
 

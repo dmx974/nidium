@@ -1,7 +1,7 @@
 /*
     The numbers behind the polysynth : no ear, no window.
 
-        node demos/audio/polysynth/selftest.js            (or bin/nidium-server demos/audio/polysynth/selftest.js)
+        node selftest.js            (or nidium-server selftest.js)
 
     Every preset renders a chord (no NaN, a sane level), a high saw is measured for aliasing, the ladder is made to
     self oscillate and its pitch is compared with the cutoff, the arpeggiator clock is checked against the tempo,

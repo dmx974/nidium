@@ -1,7 +1,7 @@
 /*
     The numbers behind the analog rack, offline: no ear, no window, no audio device.
 
-        node demos/audio/analog-rack/selftest.js          (or bin/nidium-server demos/audio/analog-rack/selftest.js)
+        node selftest.js          (or nidium-server selftest.js)
 
     The app runs the same checks with --selftest (index.nml), then the live ones on the audio thread.
 

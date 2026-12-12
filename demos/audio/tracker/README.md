@@ -2,10 +2,19 @@
 
 Open a module of the nineties and it plays as its tracker played it, while its patterns scroll pixel by pixel under a starfield, copper bars and a sine scroller. Then press Space and write in it.
 
-```sh
-bin\nidium.exe demos\audio\tracker\index.nml
-node tools\fetch-assets.js mods          # the classics, from The Mod Archive and Aminet, into nidium-assets\mods
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. Optional assets require Node.js 20 or later. Run `install.bat` in Windows Command Prompt or `sh install.sh` on macOS and Linux. Files stay in `assets/`.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
+
+For live reload, use `nidium index.nml --dev`.
 
 Without the downloaded modules it starts on "copper dreams", a four channel tune that `chip.js` writes when the demo starts: seven waveforms computed in JS and nine positions, as a plain ProTracker file.
 
@@ -22,7 +31,7 @@ Without the downloaded modules it starts on "copper dreams", a four channel tune
 
 ## Checked by numbers
 
-`node demos/audio/tracker/tools/check.js` (1252 checks):
+`node tools/check.js` (1252 checks):
 
 - **Pitch**: 27 notes in modules the test writes with a sine sample, measured from the phase of the rendered sound: the worst is 0.0001 cent from the formula of its format (the Paula clock and the ProTracker tables, FT2's linear and Amiga periods with finetune and relative note, a portamento, the C2SPD of Scream Tracker).
 - **Row timing**: 18 rows with speed, tempo, pattern delay, loop, break and jump on the exact frame written by hand, in the three formats, also when rendered in blocks of 333 frames. At 130 bpm (848.077 frames per tick) 512 rows are never more than 0.92 frame from the exact time.
@@ -33,7 +42,7 @@ Without the downloaded modules it starts on "copper dreams", a four channel tune
 
 Not compared with another player yet: the references are the formulas and the documents of each tracker.
 
-`bin\nidium.exe demos\audio\tracker\index.nml --selftest` uses the window as a user would, with simulated mouse and keys: the rows against the tempo, a note typed and undone on both threads, a block, a muted channel, the loop of a sample dragged, the song made longer, the window resized, then every module of the folder.
+`nidium index.nml --selftest` uses the window as a user would, with simulated mouse and keys: the rows against the tempo, a note typed and undone on both threads, a block, a muted channel, the loop of a sample dragged, the song made longer, the window resized, then every module of the folder.
 
 ## The window
 
@@ -41,7 +50,7 @@ Not compared with another player yet: the references are the formulas and the do
 - **Channels**: an oscilloscope per channel, from the samples the audio thread sends with each block. Click mutes, Ctrl+click plays it alone.
 - **Spectrum**: the native `analyser` node after the replayer, as 52 bars of LEDs, and the peak meter of the master.
 - **Song**: the positions; click to go there, the buttons insert, remove, change the pattern or add an empty one.
-- **Modules**: the files of `nidium-assets\mods` (put your own there).
+- **Modules**: the files of `assets/mods` (put your own there).
 - **Samples** or **instruments**: a light on the ones that play.
 - **Sample**: the waveform (wheel to zoom, drag to move), the loop with two handles to drag while it plays, where each channel is reading. For XM, the volume and panning envelopes: drag a point, click the curve to add one, right click to remove it.
 - **Master**: volume, stereo separation, interpolation, Amiga filter, the LED filter (as the song asks, off, on), the load of the audio graph and its latency.
@@ -78,7 +87,7 @@ The note keys are placed for a QWERTY keyboard: the `KEYS` button of the master 
 - `engine/core.js`, `mod.js`, `xm.js`, `s3m.js`: the replayer.
 - `player.js`: the audio thread around it, and the queue of what it reports.
 - `chip.js`: the built-in module.
-- `theme.js`, `demo.js`, `pattern.js`, `views.js`, `sample.js`, `app.js`: the interface. The knobs and the 7 segment displays are the ones of `demos/audio/lib/plugin-ui.js`.
+- `theme.js`, `demo.js`, `pattern.js`, `views.js`, `sample.js`, `app.js`: the interface. The knobs and the 7 segment displays are the ones of `../lib/plugin-ui.js`.
 - `tools/check.js`, `render.js` (a module to a WAV file), `scan.js` (the length of each module).
 
 ## Limits

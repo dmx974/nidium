@@ -1,10 +1,25 @@
 # Plugin kit: the vector knobs, meters and keys of every audio demo, wired to a synth
 
-Every piece of `demos/audio/lib/plugin-ui.js` in its four themes, drawn with the 2D context only (no image), and
+Every piece of `../lib/plugin-ui.js` in its four themes, drawn with the 2D context only (no image), and
 wired to a small polyphonic synthesizer so the meters show real levels.
 
-    bin\nidium.exe demos\audio\plugin-kit\index.nml
-    bin\nidium.exe demos\audio\plugin-kit\index.nml --selftest
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
+```
+
+For live reload, use `nidium index.nml --dev`.
+
+### Additional commands
+
+- `nidium index.nml --selftest`
 
 - **Knobs** in four styles: cream with a scale and a blue value arc (`cream`), black and knurled in a ring of dots
   (`dot`), skirted with a white scale (`skirt`), glassy with the value inside (`glass`). Drag up or right, Shift for

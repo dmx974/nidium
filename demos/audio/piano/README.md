@@ -1,14 +1,27 @@
 # Piano: a concert grand computed string by string, no samples
 
-A black lacquered panel over the open instrument: the iron plate, the soundboard, 224 strings that light up when they move, the dampers that lift with the pedal, 88 keys and three brass pedals. Behind it there is no recording of a piano: every sample is computed from strings, a felt hammer, a bridge and a soundboard, in JavaScript on the audio thread. No images either, every pixel is drawn with the 2D context (`demos/audio/lib/plugin-ui.js` for the knobs, the displays and the keyboard).
+A black lacquered panel over the open instrument: the iron plate, the soundboard, 224 strings that light up when they move, the dampers that lift with the pedal, 88 keys and three brass pedals. Behind it there is no recording of a piano: every sample is computed from strings, a felt hammer, a bridge and a soundboard, in JavaScript on the audio thread. No images either, every pixel is drawn with the 2D context (`../lib/plugin-ui.js` for the knobs, the displays and the keyboard).
 
-```sh
-bin/nidium demos/audio/piano/index.nml
-bin/nidium demos/audio/piano/index.nml --perform            # plays its piece at once
-bin/nidium demos/audio/piano/index.nml --preset=2 --size=1100x700
-bin/nidium demos/audio/piano/index.nml --selftest [--full]
-node demos/audio/piano/tools/analyze.js                     # the model alone, measured offline
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
+
+For live reload, use `nidium index.nml --dev`.
+
+### Additional commands
+
+- `nidium index.nml --perform` — plays its piece at once
+- `nidium index.nml --preset=2 --size=1100x700`
+- `nidium index.nml --selftest --full`
+- `node tools/analyze.js` — the model alone, measured offline
 
 ## The model
 

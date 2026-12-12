@@ -4,9 +4,24 @@ Sources and effects wired with cables on a canvas that zooms and pans. Every nod
 of nidium and every cable two of its wires, so a cable that goes back to an earlier node closes a loop: the graph
 runs it with a delay of one block, as the Web Audio API does.
 
-    bin\nidium.exe demos\audio\studio\index.nml
-    bin\nidium.exe demos\audio\studio\index.nml --preset=shimmer-cathedral
-    bin\nidium.exe demos\audio\studio\index.nml --selftest
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
+```
+
+For live reload, use `nidium index.nml --dev`.
+
+### Additional commands
+
+- `nidium index.nml --preset=shimmer-cathedral`
+- `nidium index.nml --selftest`
 
 - **Sources**: a poly synth (anti-aliased oscillators, a trapezoidal state variable filter, an arpeggiator), a drum
   machine synthesized sample by sample, a sampler whose samples are computed when it starts (an FM bell, a choir with

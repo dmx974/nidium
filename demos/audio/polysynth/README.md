@@ -1,6 +1,20 @@
 # Polysynth: an eight voice analog polysynth with a ladder that sings
 
-A black panel with wood cheeks, red LED buttons and a keyboard, in front of a synthesizer written for this repository: no samples, no images, every pixel drawn with the 2D context (`demos/audio/lib/plugin-ui.js`).
+A black panel with wood cheeks, red LED buttons and a keyboard, in front of a synthesizer written for this repository: no samples, no images, every pixel drawn with the 2D context (`../lib/plugin-ui.js`).
+
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
+```
+
+For live reload, use `nidium index.nml --dev`.
 
 ## The sound
 
@@ -25,7 +39,7 @@ The panel shows the voices in use, the level, and the load of the audio thread p
 - `synth-core.js`: `PolySynth(sampleRate)`, the whole DSP in one function with no dependency. Its text is sent to a custom source node, and the same code renders with node or `nidium-server`.
 - `app.js`: the panel, the audio thread around the core, and the `--selftest` of the application.
 - `index.nml`: the layout (resizable).
-- `selftest.js`: the numbers behind the DSP, no window: `node demos/audio/polysynth/selftest.js`.
+- `selftest.js`: the numbers behind the DSP, no window: `node selftest.js`.
 
 ## Tests
 

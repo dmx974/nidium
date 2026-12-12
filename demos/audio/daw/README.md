@@ -4,13 +4,26 @@ A digital audio workstation front end drawn by nidium: 64 tracks in 6 folders, 2
 
 This is a work in progress: the arrange view with its editing tools and its automation lanes, its rulers, the track headers with their meters, the transport bar and the sound are there. The mixer, the piano roll and the browser come next.
 
-```sh
-nidium demos/audio/daw/index.nml
-nidium demos/audio/daw/index.nml --selftest          # checks the sound, the mouse and the time of the frames, quits
-nidium demos/audio/daw/index.nml --bar=65 --spp=40   # starts at bar 65, 40 samples per pixel
-nidium demos/audio/daw/index.nml --bar=65 --play     # and plays from there
-nidium demos/audio/daw/index.nml --selftest --shots  # also saves pictures of the window in the private directory of the application
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
+
+For live reload, use `nidium index.nml --dev`.
+
+### Additional commands
+
+- `nidium index.nml --selftest` — checks the sound, the mouse and the time of the frames, quits
+- `nidium index.nml --bar=65 --spp=40` — starts at bar 65, 40 samples per pixel
+- `nidium index.nml --bar=65 --play` — and plays from there
+- `nidium index.nml --selftest --shots` — also saves pictures of the window in the private directory of the application
 
 ## Keys and mouse
 
