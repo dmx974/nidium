@@ -671,7 +671,7 @@ bool JSWindow::JS_simulateText(JSContext *cx, JS::HandleString text)
     input makes ignored for 1 s :
         _systemEvent("move", x, y)
         _systemEvent("wheel", x, y, dx, dy)      in steps of the wheel
-        _systemEvent("keydown" | "keyup", key)   a keycode of SDL ("a" is 97)
+        _systemEvent("keydown" | "keyup", key[, mod])   SDL keycode and modifiers
         _systemEvent("text", "typed")
 */
 bool JSWindow::JS__systemEvent(JSContext *cx,

@@ -108,7 +108,11 @@ bool UIInterface::systemEvent(const char *type, int a, int b, int c, int d, cons
     } else if (!strcmp(type, "keydown") || !strcmp(type, "keyup")) {
         ev.type     = type[3] == 'd' ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
         ev.key.key  = static_cast<SDL_Keycode>(a);
+        ev.key.mod  = static_cast<SDL_Keymod>(b);
         ev.key.down = ev.type == SDL_EVENT_KEY_DOWN;
+        // A system shortcut such as Ctrl+R can destroy the current JS
+        // context. Dispatch it from the SDL loop after the test call returns.
+        if (b) return SDL_PushEvent(&ev);
     } else if (!strcmp(type, "text") && text) {
         ev.type      = SDL_EVENT_TEXT_INPUT;
         ev.text.text = text;
