@@ -13,9 +13,8 @@
     the same clock (performance.now()) : a click on one opens its x-ray.
     On the right, the functions that cost the most in the time shown.
 
-    The sampler starts the first time the view is shown and runs until the
-    link ends or STOP : leaving the view and coming back shows what ran
-    meanwhile (12 s at most). Wheel : zoom, drag : move, a click on a
+    The sampler runs while the view is open, until STOP.
+    Wheel : zoom, drag : move, a click on a
     function zooms on it, LIVE follows the time again.
 */
 (function() {
@@ -52,6 +51,7 @@
 
         /* A new link : nothing of the previous one is kept */
         reset() {
+            this.suspended = false;
             this.nodes = new Map();
             this.st = [];
             this.sid = [];
@@ -82,6 +82,7 @@
             nidium still has).
         */
         poll(cdp) {
+            this.suspended = false;
             if (this.busy || !cdp || !cdp.connected || !this.enabled) return;
             if (this.running && !this.follow) return;
             if (!this.running) {
@@ -113,6 +114,7 @@
                 this.running = true;
                 this.owned = true;
                 this.error = null;
+                if (this.suspended) this.leave(cdp);
             });
             go().catch((e) => {
                 const msg = String(e && e.message || e);
@@ -127,10 +129,17 @@
             });
         }
 
+        leave(cdp) {
+            this.suspended = true;
+            if (!this.owned || !this.running) return;
+            if (cdp && cdp.connected) cdp.send("Profiler.stop", {}).catch(() => {});
+            this.running = this.owned = false;
+            this.since = 0;
+        }
+
         stop(cdp) {
             this.enabled = false;
-            if (this.running && cdp && cdp.connected) cdp.send("Profiler.stop", {}).catch(() => {});
-            this.running = false;
+            this.leave(cdp);
         }
 
         ingest(pr) {
