@@ -1630,12 +1630,10 @@
                                                 name: h.name, changes: h.changes, summary: h.summary || "" })) };
     }
 
-    function patchStore(storeId, key, rawValue) {
+    function patchStore(storeId, key, val) {
         if (!Store || typeof Store.all != "function") return false;
         const inst = Store.all().get(storeId);
         if (!inst) return false;
-        let val = rawValue;
-        try { val = JSON.parse(rawValue); } catch (e) {}
         try {
             if (typeof inst.$patch == "function") {
                 const patch = {};

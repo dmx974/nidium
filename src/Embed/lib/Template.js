@@ -1001,7 +1001,9 @@ Template.inspectComponent = function(el, edit) {
         const v = ref._value;
         const value = computed && ref._dirty ? "(lazy)" : Array.isArray(v) ? "Array(" + v.length + ")"
             : v && typeof v === "object" ? "(object)" : String(v).slice(0, 120);
-        signals.push({ key, value, computed, editable, version: ref._version, subscribers: ref._subs.size });
+        // Never allow an edit (including Escape) to write a truncated string.
+        signals.push({ key, kind, value, computed, editable: editable && value.length === String(v).length,
+            version: ref._version, subscribers: ref._subs.size });
     }
     if (edit && !written) return null;
     return { element: inst.el, file: inst.def.file, name: inst.def.name, signals };

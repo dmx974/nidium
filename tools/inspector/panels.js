@@ -117,7 +117,8 @@
                 for (const r of s.rows) this._rows.push(Object.assign({ section: s.title }, r));
                 if (s.add) this._rows.push({ add: true, section: s.title });
             }
-            if (this._edit && !this._rows.some((r) => r.key === this._edit.key && r.section === this._edit.section)) this._edit = null;
+            const ed = this._edit;
+            if (ed && !this._rows.some(r => r.section === ed.section && (ed.adding ? r.add : r.key === ed.key))) this._edit = null;
             this.style.height = Math.max(22, this._rows.length * 22 + 4);
             this.requestPaint();
         }
@@ -136,13 +137,44 @@
                 return;
             }
             if (r.add) {
-                this._edit = { section: r.section, key: "", text: "", adding: true, field: "key" };
+                this._edit = { section: r.section, key: "", text: "", original: "", adding: true, field: "key" };
             } else if (r.editable) {
                 const value = r.value == null ? "" : String(r.value);
-                this._edit = { section: r.section, key: r.key, text: value, original: value, selectAll: true };
+                this._edit = { section: r.section, key: r.key, text: value, original: value,
+                    kind: r.kind || typeof r.value, selectAll: true };
             }
             UI.focus(this);
             this.requestPaint();
+        }
+
+        // Incomplete numbers, JSON and colours stay in the editor. Write each
+        // valid change once, including a paste or an arrow-key adjustment.
+        applyEdit(live) {
+            const ed = this._edit;
+            if (!ed || !ed.key || ed.field === "key") return;
+            const { section, key, text, kind } = ed;
+            if (text === (ed.sent ?? ed.original)) return;
+            if (ed.adding && ed.sent === undefined) {
+                const prev = this._rows.find(r => r.section === section && r.key === key);
+                if (prev) ed.original = String(prev.value);
+            }
+            const style = section === "Layout" || section === "Paint" || section.startsWith("NSS .");
+            let value = text;
+            if (kind === "boolean") {
+                if (text !== "true" && text !== "false") return;
+                value = text === "true";
+            } else if (kind === "number" && !style) {
+                if (!text.trim() || !Number.isFinite(Number(text))) return;
+                value = Number(text);
+            } else if (kind === "json") {
+                try { value = JSON.parse(text); } catch (e) { return; }
+            } else if (style) {
+                if (live && (!text || /^[+.-]$/.test(text))) return;
+                if (text.startsWith("#") && !/^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(text)) return;
+                if (/^(rgb|hsl)a?\(/i.test(text) && !text.endsWith(")")) return;
+            }
+            ed.sent = text;
+            this.emit("edit", { section, key, value, live });
         }
 
         onText(text) {
@@ -154,6 +186,7 @@
                 if (this._edit.selectAll) this._edit.text = "";
                 this._edit.selectAll = false;
                 this._edit.text += text;
+                this.applyEdit(true);
             }
             this.requestPaint();
         }
@@ -165,11 +198,19 @@
                 case 65:
                     if (e.ctrlKey || e.metaKey) { ed.selectAll = true; this.requestPaint(); }
                     return;
+                case 86:
+                    if (e.ctrlKey || e.metaKey) {
+                        const paste = document.getPasteBuffer();
+                        if (paste) this.onText(paste);
+                    }
+                    return;
                 case 8:
+                case 46:
                     if (ed.selectAll) { ed.text = ""; ed.selectAll = false; }
                     else if (ed.adding && ed.field == "key") ed.key = ed.key.slice(0, -1);
-                    else if (ed.adding && !ed.text) ed.field = "key";
+                    else if (ed.adding && !ed.text && ed.sent === undefined) ed.field = "key";
                     else ed.text = ed.text.slice(0, -1);
+                    this.applyEdit(true);
                     this.requestPaint();
                     return;
                 case 9:
@@ -177,7 +218,10 @@
                     break;
                 case 13: this.commit(); return;
                 case 27:
-                    if (ed.sent) this.emit("edit", { section: ed.section, key: ed.key, value: ed.original });
+                    if (ed.sent !== undefined) {
+                        ed.text = ed.original;
+                        this.applyEdit(false);
+                    }
                     this._edit = null;
                     this.requestPaint();
                     return;
@@ -187,9 +231,8 @@
                     if (match && !ed.adding) {
                         const n = Number(match[1]);
                         ed.text = String(Math.round((n + (e.keyCode == 38 ? 1 : -1) * (e.shiftKey ? 10 : 1)) * 100) / 100) + (match[2] || "");
-                        ed.sent = true;
                         ed.selectAll = false;
-                        this.emit("edit", { section: ed.section, key: ed.key, value: ed.text, live: true });
+                        this.applyEdit(true);
                         this.requestPaint();
                     }
                     return;
@@ -201,9 +244,8 @@
         commit() {
             const ed = this._edit;
             if (!ed) return;
+            this.applyEdit(false);
             this._edit = null;
-            if (ed.key && (ed.adding || ed.sent || ed.text !== ed.original))
-                this.emit("edit", { section: ed.section, key: ed.key, value: ed.text });
             this.requestPaint();
         }
 

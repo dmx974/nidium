@@ -125,6 +125,9 @@
         cdp.on("agent", () => {
             if (cdp !== Insp.cdp) return;
             const previous = Insp.reloading && P.stage.preview.live;
+            classEdit = null;
+            W.twInput.value = "";
+            W.storeProps.setSections([]);
             clearTimeout(Insp.reloadTimer);
             Insp.reloading = false;
             Insp.link = "LIVE";
@@ -381,6 +384,8 @@
     function selectElement(id, focus = false) {
         if (!id) return;
         if (id !== Insp.selected) {
+            W.elProps.commit();
+            finishClasses();
             Insp.nodeInfo = null;
             W.elProps.setSections([]);
             W.twInput.value = "";
@@ -428,6 +433,9 @@
 
     function setView(key) {
         if (!VIEWS.some(v => v.key === key) || key === Insp.view) return;
+        W.elProps.commit();
+        W.storeProps.commit();
+        finishClasses();
         if (Insp.view === "perf") leavePerformance();
         if (Insp.hovered) { Insp.hovered = 0; highlight(0); }
         P.stage.preview.over = 0;
@@ -462,6 +470,8 @@
 
     function setNodeSub(key) {
         if (Insp.nodeSub == key) return;
+        W.elProps.commit();
+        finishClasses();
         W.elScroll.scroller.to(0, false);
         Insp.nodeSub = key;
         if (key == "sheet") refreshNSSSheet();
@@ -533,6 +543,38 @@
         } finally { Insp.trapPending = false; }
     }
 
+    let classEdit = null, editFrame = false, editTree;
+    function writeTarget(method, id, ...args) {
+        if (!id || !ready()) return;
+        agent(method, id, ...args).then(result => {
+            if (result !== true) throw Error(typeof result === "string" ? result : "Cannot apply " + args[0]);
+            P.stage.preview.wake();
+            // Write immediately. Coalesce only the reads of the resulting
+            // layout and its ancestors, never the input events themselves.
+            if (!editFrame) {
+                editFrame = true;
+                requestAnimationFrame(() => {
+                    editFrame = false;
+                    if (isSpatial()) refreshNode(Insp.selected);
+                    if (Insp.view === "stores") refreshStores();
+                });
+            }
+            clearTimeout(editTree);
+            editTree = setTimeout(() => {
+                if (isSpatial()) { refreshTree(); refreshTailwindStats(); }
+            }, 120);
+        }).catch(e => addLog({ level: "warn", args: [{ text: String(e.message || e) }] }));
+    }
+
+    function finishClasses(cancel = false) {
+        if (!classEdit) return;
+        const { id, original } = classEdit;
+        classEdit = null;
+        W.twInput.value = "";
+        if (cancel) writeTarget("setClasses", id, original);
+        else if (Insp.nodeInfo && id === Insp.selected) { placeEditor(); markDirty("node"); }
+    }
+
     function createWidgets() {
         W.scriptFilter = new UI.Input({ size: "sm", placeholder: "Find a script", icon: "lucide:search", clearable: true });
         W.scriptFilter.style.position = "absolute";
@@ -545,21 +587,22 @@
         W.treeFilter.style.position = "absolute";
         W.treeFilter.on("input", () => { Insp.treeFilter = (W.treeFilter.value || "").trim().toLowerCase(); P.tree.rows = null; P.tree.scroll = 0; markDirty("tree"); });
 
-        W.twInput = new UI.Input({ size: "sm", placeholder: "+ add Tailwind / NSS class (Enter)" });
+        W.twInput = new UI.Input({ size: "sm", placeholder: "+ Tailwind / NSS    ·    Esc to undo" });
         W.twInput.style.position = "absolute";
-        W.twInput.on("submit", () => {
-            if (Insp.selected && Insp.nodeInfo) {
-                const add = (W.twInput.value || "").trim();
-                if (!add) return;
-                const cur = (Insp.nodeInfo.attrs && Insp.nodeInfo.attrs.class) ? String(Insp.nodeInfo.attrs.class).trim() : "";
-                W.twInput.value = "";
-                const names = [cur, add].join(" ").trim().split(/\s+/);
-                const next = [...new Set(names.reverse())].reverse().join(" ");
-                agent("setClasses", Insp.selected, next).then(() => {
-                    refreshNode(Insp.selected); refreshTree(); refreshTailwindStats();
-                }).catch(() => {});
-            }
+        W.twInput.on("input", () => {
+            if (!Insp.selected || !Insp.nodeInfo) return;
+            if (!classEdit) classEdit = { id: Insp.selected, original: String(Insp.nodeInfo.attrs?.class || ""),
+                classes: Insp.nodeInfo.classes };
+            const names = (classEdit.original + " " + W.twInput.value).trim().split(/\s+/);
+            writeTarget("setClasses", classEdit.id, [...new Set(names.reverse())].reverse().join(" "));
         });
+        W.twInput.on("commit", () => finishClasses());
+        W.twInput.on("submit", () => finishClasses());
+        const keyDown = W.twInput.onKeyDown.bind(W.twInput);
+        W.twInput.onKeyDown = e => {
+            if (e.keyCode === 27 && classEdit) return finishClasses(true);
+            keyDown(e);
+        };
 
         W.boxModel = new UI.InspBoxmodel({});
         W.boxModel.style.position = "absolute";
@@ -576,21 +619,9 @@
         });
         W.elProps.on("watch", e => watchSignal(e.key));
         W.elProps.on("edit", (e) => {
-            if (!Insp.selected) return;
-            if (e.section === "Refs") {
-                agent("setSignal", Insp.selected, e.key, e.value).then(ok => {
-                    if (!ok) addLog({ level: "warn", args: [{ text: "Cannot write " + e.key }] });
-                    refreshTree();
-                }).catch(() => {});
-            } else if (e.section == "Props" || e.section == "Canvas") {
-                let v = e.value;
-                if (v === "true") v = true;
-                else if (v === "false") v = false;
-                else if (v !== "" && !isNaN(Number(v))) v = Number(v);
-                agent("setProp", Insp.selected, e.key, v).then(() => refreshNode(Insp.selected)).catch(() => {});
-            } else {
-                agent("setStyle", Insp.selected, e.key, e.value).then(() => refreshNode(Insp.selected)).catch(() => {});
-            }
+            const method = e.section === "Refs" ? "setSignal" :
+                e.section === "Props" || e.section === "Canvas" ? "setProp" : "setStyle";
+            writeTarget(method, Insp.selected, e.key, e.value);
         });
         W.elScroll.viewport.add(W.elProps);
         // The fixed box model and classes share the same scrolling surface
@@ -606,7 +637,7 @@
         W.storeProps = new UI.InspProps({});
         W.storeProps.on("edit", (e) => {
             if (!Insp.selectedStore) return;
-            agent("patchStore", Insp.selectedStore, e.key, e.value).then(() => refreshStores()).catch(() => {});
+            writeTarget("patchStore", Insp.selectedStore, e.key, e.value);
         });
         W.storeScroll.viewport.add(W.storeProps);
 
@@ -677,7 +708,7 @@
             ] });
             for (const computed of [false, true]) {
                 const rows = signals.filter(s => s.computed === computed).map(s => ({
-                    key: s.key, value: s.value, editable: !!s.editable, watchable: !s.computed,
+                    key: s.key, value: s.value, kind: s.kind, editable: !!s.editable, watchable: !s.computed,
                     armed: !!(Insp.trap && Insp.trap.id === owner.id && Insp.trap.key === s.key)
                 }));
                 if (rows.length) sections.push({ title: computed ? "Computed" : "Refs", rows });
@@ -716,7 +747,8 @@
         }
         const sections = [{
             title: "State (" + st.id + ") — click value to edit",
-            rows: Object.entries(st.state || {}).map(([k, v]) => ({ key: k, value: typeof v == "object" && v !== null ? JSON.stringify(v) : v, editable: true }))
+            rows: Object.entries(st.state || {}).map(([k, v]) => ({ key: k, value: typeof v === "object" ? JSON.stringify(v) : v,
+                kind: typeof v === "object" ? "json" : typeof v, editable: true }))
         }];
         if (st.actions && st.actions.length) {
             sections.push({ title: "Actions", rows: st.actions.map((a) => ({ key: a + "()", value: "action", editable: false, color: C.violet })) });
@@ -1228,7 +1260,7 @@
         if (styles) {
             y = 113;
             let x = 12;
-            const classes = Insp.nodeInfo.classes || [];
+            const classes = classEdit?.classes || Insp.nodeInfo.classes || [];
             for (let i = 0; i < classes.length; i++) {
                 const c = classes[i], width = textWidth(p.ctx, c.name, 11) + 26;
                 if (x + width > p.w - 10) { x = 12; y += 25; }
@@ -1467,7 +1499,7 @@
             else if (!hit.kind) setNodeSub(hit.id);
             else if (hit.kind == "rmclass" && Insp.selected && Insp.nodeInfo) {
                 const kept = (Insp.nodeInfo.classes || []).filter((_, idx) => idx !== hit.index).map((c) => c.name).join(" ");
-                agent("setClasses", Insp.selected, kept).then(() => { refreshNode(Insp.selected); refreshTree(); refreshTailwindStats(); }).catch(() => {});
+                writeTarget("setClasses", Insp.selected, kept);
             }
         };
 
@@ -1487,7 +1519,7 @@
             } else if (Insp.view == "stores" && type == "down") {
                 const hit = (P.stage.hits || []).find((r) => inRect(r, x, y));
                 if (!hit) return;
-                if (hit.kind == "store") { Insp.selectedStore = hit.id; updateStorePropsWidget(); markDirty("stores"); }
+                if (hit.kind == "store") { W.storeProps.commit(); Insp.selectedStore = hit.id; updateStorePropsWidget(); markDirty("stores"); }
                 else if (hit.kind == "resetStore") agent("resetStore", hit.id).then(() => refreshStores()).catch(() => {});
                 else if (hit.kind == "travel") travel(hit.index);
             } else if (Insp.view == "router" && type == "down") {
