@@ -1,8 +1,6 @@
 # Cathedral: assets
 
-Not in the repository: `node tools/fetch-assets.js cathedral` downloads them into `~/nidium-assets` and links
-`demos/showcase/photoreal/assets` to that folder (about 100 MB). All of them are from Poly Haven, CC0 (public
-domain); each license page was checked when the asset was added.
+Run `install.bat` in Windows Command Prompt or `sh install.sh` on macOS and Linux from this demo folder. The installer stores the downloads in `assets/`.
 
 | Asset | Author | Source | License |
 |---|---|---|---|

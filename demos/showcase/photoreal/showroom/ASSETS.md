@@ -1,7 +1,6 @@
 # Showroom: assets
 
-Not in the repository: `node tools/fetch-assets.js showroom` downloads them into `~/nidium-assets` and links
-`demos/showcase/photoreal/assets` to that folder.
+Run `install.bat` in Windows Command Prompt or `sh install.sh` on macOS and Linux from this demo folder. The installer stores the downloads in `assets/`.
 
 | Asset | Source | License | Credit |
 |---|---|---|---|

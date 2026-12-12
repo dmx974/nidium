@@ -1,7 +1,6 @@
 # Atelier: assets
 
-Not in the repository: `node tools/fetch-assets.js atelier` downloads them into `~/nidium-assets` and links
-`demos/showcase/photoreal/assets` to that folder. All of them are from Poly Haven, CC0 (public domain).
+Run `install.bat` in Windows Command Prompt or `sh install.sh` on macOS and Linux from this demo folder. The installer stores the downloads in `assets/`. All of them are from Poly Haven, CC0 (public domain).
 
 | Asset | Source | License |
 |---|---|---|

@@ -12,22 +12,19 @@ Poly Haven (CC0) and the Khronos glTF sample assets (CC0 / CC-BY 4.0).
 | `atelier/` | an artist's studio: steel windows, the sun on a herringbone parquet, light shafts in the dust, a time of day you can change | 4 to 7 M |
 | `cathedral/` | a gothic nave at sunset: the sun through a rose window throws its colors on the floor and in the incense haze, 250 candles (clustered lights), a polished marble floor that reflects the nave; the architecture is procedural | 5 to 7 M |
 
-## Running
+## Installation
 
-The assets are not in the repository. Download them first (about 920 MB in total, into `~/nidium-assets`):
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. Open one of the six scene folders above. With Node.js 20 or later, run `install.bat` in Windows Command Prompt or `sh install.sh` on macOS and Linux to download that scene’s assets to `assets/`. See its `ASSETS.md` for credits and licenses.
 
-```sh
-node tools/fetch-assets.js                  # all the demos
-node tools/fetch-assets.js forest atelier   # only some
+## Run
+
+Double-click `index.nml` or open Windows Command Prompt, macOS Terminal or a Linux shell in the same scene folder and run the following command.
+
+```text
+nidium index.nml
 ```
 
-Then:
-
-```sh
-bin/nidium demos/showcase/photoreal/forest/index.nml
-```
-
-Each `ASSETS.md` lists the assets of its demo, with their sources and licenses.
+For live reload, use `nidium index.nml --dev`.
 
 ## Controls
 
