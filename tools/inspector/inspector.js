@@ -681,15 +681,50 @@
     }
 
 
+    // Animate the selection, never the hit regions. A second click retargets
+    // the pill from its current position, including partway through a slide.
+    function tabStrip(p, key, tabs, active, y, h, strong = false) {
+        const dest = tabs.find(t => t.id === active);
+        if (!dest) return;
+        const now = performance.now();
+        let t = p.indicator;
+        if (!t || t.width !== p.w || t.y !== y || t.mode !== Insp.mode)
+            t = p.indicator = { ...dest, width: p.w, mode: Insp.mode, y, start: now - 160, from: dest };
+        if (t.id !== active) {
+            t.from = { x: t.x, w: t.w };
+            t.start = now;
+            t.id = active;
+        }
+        const u = clamp((now - t.start) / 155, 0, 1);
+        const ease = 1 - (1 - u) ** 3;
+        for (const k of ["x", "w"]) t[k] = t.from[k] + (dest[k] - t.from[k]) * ease;
+        rect(p.ctx, t.x, y, t.w, h, strong ? C.cyan : C.selected, 7);
+        for (const a of tabs) {
+            const on = active === a.id;
+            control(p, a.x, y, a.w, h, a.id, a.icon, a.label, a.hint, on, null, strong, true);
+        }
+        if (u < 1) markDirty(key);
+    }
+
     // Hit regions are rebuilt only when a panel is painted. All controls,
     // including the compact icon variants, share the same actions and hints.
-    function control(p, x, y, w, h, id, glyph, caption, hint, active, tone, strong = false) {
+    function control(p, x, y, w, h, id, glyph, caption, hint, active, tone, strong = false, tab = false) {
         const { ctx } = p;
         p.hits.push({ x, y, w, h, id, label: hint || caption });
-        const fg = active ? strong ? C.activeFg : tone || C.cyan : p.over === id ? C.hi : C.text;
-        if (active || p.over === id) rect(ctx, x, y, w, h, active ? strong ? C.cyan : hexA(tone || C.cyan, 0.14) : C.hover, 7);
-        if (glyph) icon(ctx, glyph, x + (caption ? 16 : w / 2), y + h / 2, 16, !active && tone || fg);
-        if (caption) label(ctx, caption, x + (glyph ? 30 : w / 2), y + h / 2 - 1, 13, fg, active, glyph ? "left" : "center");
+        const onPill = strong && tab && x + w / 2 >= p.indicator.x && x + w / 2 < p.indicator.x + p.indicator.w;
+        const fg = onPill ? C.activeFg : active ? tone || C.cyan : p.over === id ? C.hi : C.text;
+        if (active && !tab || !active && !onPill && p.over === id)
+            rect(ctx, x, y, w, h, active ? hexA(tone || C.cyan, 0.14) : C.hover, 7);
+        const size = p === P.rail ? 18 : 16, cy = y + h / 2;
+        const mid = x + w / 2;
+        if (glyph && caption) {
+            ctx.fontFamily = active ? UI.theme.fontFamilyStrong : UI.theme.fontFamily;
+            ctx.fontSize = 13;
+            const start = Math.round(mid - (size + 6 + ctx.measureText(caption).width) / 2);
+            icon(ctx, glyph, start + size / 2, cy, size, !active && tone || fg);
+            label(ctx, caption, start + size + 6, cy + 1, 13, fg, active);
+        } else if (glyph) icon(ctx, glyph, mid, cy, size, !active && tone || fg);
+        else if (caption) label(ctx, caption, mid, cy + 1, 13, fg, active, "center");
         return x + w + 3;
     }
 
@@ -697,23 +732,21 @@
         HUD.frame(p);
         p.hits = [];
         const { ctx, w, h } = p, cy = h / 2;
-        const brand = w >= 1140 ? 123 : 51;
-        const modeW = w >= 1320 ? 232 : 166;
-        const space = w - brand - modeW - 25;
-        const sizes = [97, 90, 120, 59, 80, 83, 91, 77, 88, 88];
-        const full = space >= 903, compact = !full && space < 638;
-        const each = Math.floor(space / VIEWS.length);
-        rect(ctx, 14, cy - 14, 28, 28, C.cyan, 8);
-        icon(ctx, "layers", 28, cy, 19, C.activeFg);
-        if (brand > 60) label(ctx, "nidium", 50, cy - 2, 18, C.hi, true);
-        let x = brand;
+        const modeW = w >= 1200 ? 232 : 166;
+        const space = w - modeW - 34;
+        const sizes = [104, 96, 127, 61, 83, 86, 95, 78, 93, 94];
+        const full = space >= 947, compact = !full && space < 652;
+        const each = Math.floor(space / VIEWS.length), tabs = [];
+        let x = 10;
         for (let i = 0; i < VIEWS.length; i++) {
             const v = VIEWS[i];
             const name = full ? v.label : compact ? "" : i === 2 ? "Perf" : v.label;
             const tw = full ? sizes[i] : each - 3;
-            x = control(p, x, cy - 16, tw, 32, v.key, full || compact ? v.icon : "", name,
-                v.label + "    Ctrl+" + ((i + 1) % 10), v.key === Insp.view, null, Insp.mode === "ember");
+            tabs.push({ x, w: tw, id: v.key, icon: full || compact ? v.icon : "", label: name,
+                hint: v.label + "    Ctrl+" + ((i + 1) % 10) });
+            x += tw + 3;
         }
+        tabStrip(p, "rail", tabs, Insp.view, cy - 16, 32, Insp.mode === "ember");
         x = w - modeW - 10;
         rect(ctx, x - 3, cy - 18, modeW + 4, 36, C.bg, 10);
         for (const m of HUD.modes) {
@@ -744,10 +777,14 @@
             tool("right", "panel-right", "", "Toggle properties", Insp.rightOpen);
             divider();
         } else if (Insp.view === "perf") {
+            const tabs = [];
             for (const v of PERF_SUBS) {
                 const s = wide ? v.label : v.label.split(" ")[0];
-                x = control(p, x, cy - 14, 19 + s.length * 7, 28, v.key, "", s, v.label, Insp.perfSub === v.key);
+                const width = 19 + s.length * 7;
+                tabs.push({ x, w: width, id: v.key, label: s, hint: v.label });
+                x += width + 3;
             }
+            tabStrip(p, "bar", tabs, Insp.perfSub, cy - 14, 28);
         }
         const paused = P.stage.sources.paused;
         const status = paused ? "JS paused · F8" : Insp.paused ? "Frozen" : Insp.link === "LIVE" ? "Live" : Insp.link;
@@ -859,12 +896,10 @@
             const tone = info.nativePaint ? C.green : C.amber;
             HUD.pill(ctx, w - textWidth(ctx, badge, 10) - 27, 14, badge, tone, false);
         }
-        let x = 10;
         rect(ctx, 8, 44, w - 16, 34, C.surface, 8);
-        for (const s of NODE_SUBS) {
-            const width = Math.floor((w - 29) / 4);
-            x = control(p, x, 47, width, 28, s.key, "", s.label, s.label, Insp.nodeSub === s.key);
-        }
+        const width = (w - 29) / NODE_SUBS.length;
+        const tabs = NODE_SUBS.map((s, i) => ({ x: 10 + i * (width + 3), w: width, id: s.key, label: s.label }));
+        tabStrip(p, "node", tabs, Insp.nodeSub, 47, 28);
         if (!info || Insp.nodeSub !== "styles") return;
         label(ctx, "Classes", 13, 98, 12, C.dim, true);
         const tw = Insp.twStats;
@@ -1165,13 +1200,13 @@
         const width = window.innerWidth || 1440, height = window.innerHeight || 900;
         const v = Insp.view, mode = Insp.mode, iris = mode === "dusk", dense = mode === "ember";
         const gap = iris ? 10 : mode === "lagoon" ? 7 : dense ? 1 : 5;
-        const nav = dense ? 43 : iris ? 58 : 54, bar = dense ? 36 : 43;
-        const top = barH + nav + gap + (iris ? 0 : bar);
-        const h = Math.max(200, height - top - gap - (iris ? bar + gap : 0));
+        const nav = 54, bar = 44;
+        const top = barH + nav + bar + 5;
+        const h = Math.max(200, height - top - gap);
         HUD.place(P.bg, 0, barH, width, height - barH);
         HUD.background(P.bg);
         HUD.place(P.rail, 0, barH, width, nav);
-        HUD.place(P.bar, 0, iris ? height - bar : barH + nav, width, bar);
+        HUD.place(P.bar, 0, barH + nav, width, bar);
         for (const q of [P.node, P.stage, P.tree, P.stream]) q.radius = iris ? 13 : dense ? 0 : 7;
         stacked = mode === "light" || width < 952;
         const tree = isSpatial() && Insp.leftOpen;
