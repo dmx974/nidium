@@ -615,7 +615,7 @@ compare the rendering of a few apps, not only the tests.
 
 `NIDIUM_WEBGPU` (macOS only, on by default there) adds WebGPU, with Dawn on Metal: the API of the
 specification, canvases with a `webgpu` context, and three.js drawing with its WebGPU renderer (a test target).
-`ROADMAP.md` has what is left.
+See the [WebGPU milestones and remaining work](obsidian/Nidium/Roadmap/MasterRoadmap.md#phase-5--webgpu-on-dawn).
 
 - `__nidium__.gpu` is the `GPU` object (what `navigator.gpu` is on the web), and the classes and constants of
   the specification are globals (`GPUDevice`, `GPUBufferUsage`, `GPUValidationError`...). Only in the main
@@ -871,8 +871,9 @@ The binding of the ANGLE implementation (`Binding/JSWebGL.{h,cpp}` and what is g
 - Tests: `tests/webgl` (the conformance tests of Khronos, see Tests). After a change of the binding:
   `tests/webgl/run.sh` and `tests/webgl/run.sh --version 2`, which fail when a page passes less checks than
   `cts.expected` (`cts2.expected`) says; `--update` records what got better, and the file is committed with the
-  change. 903 of the 940 pages of WebGL 1 and 1932 of the 2072 of WebGL 2 pass every check (`ROADMAP.md` has
-  what the others miss); `CTS_VERSION=2` runs a page alone on a WebGL 2 context. A page alone, with what it prints:
+  change. 903 of the 940 WebGL 1 pages and 1932 of the 2072 WebGL 2 pages pass every check.
+  See the [remaining WebGL cases](obsidian/Nidium/Roadmap/MasterRoadmap.md#webgl).
+  `CTS_VERSION=2` runs a page alone on a WebGL 2 context. A page alone, with what it prints:
   `CTS_PAGE=conformance/... CTS_VERBOSE=1 bin/nidium.app/Contents/MacOS/nidium tests/webgl/cts.nml`
   (with `NIDIUM_HIDDEN_WINDOW=1 NIDIUM_MUTE=1`).
 
@@ -1390,9 +1391,10 @@ Already hit once, worth checking first when something behaves differently than o
 
 ## What's next
 
-`ROADMAP.md` has what is planned, what waits for a decision and what was put aside, by area (audio and video, DOM,
-graphics, platforms, runtime). What is found and not done goes there, with its status, not here; what is done
-is removed from it and described in this file.
+Use the [Master Roadmap](obsidian/Nidium/Roadmap/MasterRoadmap.md) as the single planning document
+for every platform. Record open work, pending decisions and deferred items there with their status,
+code location and prerequisites. Keep implementation details here and update the
+[current session note](obsidian/Nidium/Status/now.md) when priorities change.
 
 Not there, because it describes what exists: Metal is the default on macOS since December 2026 (`NIDIUM_METAL`,
 see the Skia section): Skia (Ganesh) for the window, ANGLE for WebGL and the shaders of the 2D canvases, and the
@@ -1401,4 +1403,4 @@ video frames as textures of Metal. `cmake/angle` builds libANGLE with its Metal 
 the system for the whole executable). It's a choice made at build time: Linux stays a target, so the OpenGL path
 must keep building and working.
 
-Windows roadmap and Obsidian vault: `obsidian/Nidium/Roadmap/MasterRoadmap.md` (index: `obsidian/Nidium/Home.md`).
+See the [Obsidian vault index](obsidian/Nidium/Home.md) for design and architecture notes.

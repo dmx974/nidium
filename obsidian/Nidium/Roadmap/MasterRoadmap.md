@@ -2,17 +2,36 @@
 
 > [[Wheel|Default scrolling]] · Wheel down moves content up and the scrollbar thumb down. This works without component options.
 
-See also: [[now]] (where we are, next action) · [[Architecture]] (map of the code) · [[Audio2]] (next audio engine)
+[[now|Current work]] · [[Architecture|Code map]] · [[Audio2]] · [[NSS-NML-Engine]] · [[Reactive-Platform]]
 
-## Context
+This is the single planning document for all platforms. The 2026-12-12 review compared both planning lists with the implementation, build options and checked-in test baselines. Historical test results below describe their original runs. A source review does not certify a new platform build.
 
-- C++ rendering engine for JS apps without a browser (2016-2018), ported in December 2026 to arm64 macOS and Windows x64: SpiderMonkey 153 ESR, Skia m159 (Metal / OpenGL), ANGLE, Yoga 3, HarfBuzz 15.2, SDL3, FFmpeg 9.1, WASAPI / PortAudio, OpenSSL 4, CMake + Ninja.
-- Two products: `nidium.app` / `nidium.exe` (frontend, `.nml` files) and `nidium-server` (headless, `.js` / `.mjs`).
-- **macOS & Windows work** (branch `windows`). Linux: CMake written but never built. Android: removed.
+## Now
 
-## Main goal: native nidium on Windows 10 x64 (RTX 4090)
+1. **Audio 2** — finish the Phase 1 kernel and parameter work, native file decoding and DAW peak mipmaps before moving mixing into the device callback. See [[Audio2]].
+2. **Native UI** — measure the incremental frame work in [[NSS-NML-Engine]] and the native signal prototype at gate R0 in [[Reactive-Platform]]. Add the nested `demos/showcase/photoreal/` scenes to `demos/launcher/catalog.js`.
+3. **Graphics** — run WebGPU under the macOS frontend sanitizers. Keep the two WebGL conformance baselines stable. The Linux build gates the next ANGLE backend.
 
-Decision (2026-12-10): **native, no WSL, no Docker.** Toolchain: clang-cl + CMake + Ninja. OpenGL rendering first (the Linux path, NVIDIA OpenGL 4.6 driver), Direct3D later through ANGLE / Dawn.
+## How to maintain this note
+
+- **Next** means agreed work. **Later** marks a candidate. **Decision** names an unresolved choice. **On hold** records a deliberate pause and the date when known. A checked box records an implemented milestone within the stated platform scope.
+- Keep this short list current. Record open work in the relevant section with its reason, code location, dependency and effort where known. Move completed details to the code reference and commit history. Keep platform milestones and evidence here where they prevent duplicate work.
+- Use [[now]] for the next session and [CLAUDE.md](../../../CLAUDE.md) for implementation details. New roadmap entries belong here.
+
+## Platform snapshot
+
+| Target | Current implementation | Next verification |
+| --- | --- | --- |
+| macOS arm64 | Ganesh on Metal, ANGLE on Metal with generated WebGL 1 and 2, Dawn WebGPU, VideoToolbox and cubeb | Sanitizers, display changes, device loss and packaging |
+| Windows x64 | WGL and Ganesh, system OpenGL WebGL 1 and 2 with ANGLE shader translation, D3D11VA, WASAPI and optional PortAudio | DPI, large streams, native modules and certificate trust on a clean checkout |
+| Linux | CMake support and the system OpenGL path are present. No post-port build is recorded. | Build the server, then the GTK/X11 frontend before replacing graphics backends |
+| Intel Mac and Android | Intel Mac is unverified. Android sources were removed. | Retest Intel Mac later. Keep Android on hold pending a SpiderMonkey 153 port. |
+
+Two products share the C++ core. The frontend runs NML and the headless server runs JS and ES modules. The December port uses SpiderMonkey 153 ESR, Skia m159, Yoga 3, HarfBuzz 15.2, SDL3, FFmpeg 9.1, OpenSSL 4, CMake and Ninja. Check `CMakeLists.txt`, `src/CMakeLists.txt` and `cmake/Dependencies.cmake` for platform gates.
+
+## Windows port and shared engine milestones
+
+The original Windows target was native Windows 10 x64 on an RTX 4090, using clang-cl, CMake and Ninja. The port started with OpenGL on 2026-12-10. The toolchain locations below record that workstation's existing setup. Keep future project downloads and generated files inside their owning project as described in [[Home]].
 
 ### Phase 0 — Toolchain ✅ (2026-12-10, no admin rights needed)
 
@@ -51,8 +70,8 @@ Everything in `C:\Users\Admin\nidium-tools` (added to the user PATH, backup of t
 - [x] No `fork()` (`NIDIUM_NO_FORK` forced), no daemon, REPL without linenoise
 - [x] `Core::Path`: drive letters (`C:/dir/`), `Path::IsAbsolutePath()`; UTF-8 code page by manifest
 - [x] JS tests: 117 / 121 (2 symlinks, 2 `setOwner`: can't pass on Windows); `libnidiumcore-unittests` 108 / 108
-- [ ] `HTTPStream`: reserve the 1 GB, commit as data arrives (today: all committed by `VirtualAlloc`)
-- [ ] Native modules (`LoadLibrary`): untested
+- [ ] **Later** — reserve the 1 GiB mapping for unknown-length HTTP streams and commit pages as data arrives. `src/Net/HTTPStream.cpp` uses `MAP_NORESERVE`, but `src/Port/windows/Port.cpp` combines `MEM_RESERVE` and `MEM_COMMIT`.
+- [ ] **Later** — test Windows native modules. `dlopen()` delegates to `LoadLibraryA()` in the Windows port.
 
 ### Phase 4 — Frontend nidium.exe (OpenGL, audio, video) ✅ (2026-12-10)
 
@@ -64,15 +83,15 @@ Everything in `C:\Users\Admin\nidium-tools` (added to the user PATH, backup of t
 - [x] Audio & video: native WASAPI output (`IAudioClient3`/MMCSS) + PortAudio fallback, FFmpeg 9.1 with clang-cl, D3D11VA zero-copy GPU video decoding (`WGL_NV_DX_interop2`), 17 native DSP nodes, MIDI input
 - [x] Frontend tests (~470 including AV/DSP/UIKit/WebGL 2/NML 2/RichText/Debugger): all pass except the 4 server ones, `Canvas.fillRect`/`Canvas.left`, and the 2 `SourceNode open in*` (as on macOS)
 - [ ] HiDPI: `backingStorePixelRatio()` is 1 (the window has the size of the application in pixels)
-- [ ] TLS: the certificates of the system aren't found (`[SSL] ... set SSL_CERT_FILE`): read the store of Windows
+- [ ] **Later** — verify Windows system root certificates from a clean checkout. The local `ape_ssl.c` reads the Windows ROOT store, but the pinned libapenetwork revision `744aa5b` lacks that change. Test trust and rejection before closing this item.
 
 Bugs found by the port, on every system: the GL coop shader didn't make `gl_FragCoord` relative to the canvas, `JSImage` deleted its path twice when the stream couldn't be created, new surfaces weren't cleared.
 
 ### Phase 4b — Title bar drawn by the application ✅ on Windows (2026-12-10)
 
-Done: `<titlebar>custom</titlebar>` and `<titlebar>nidium</titlebar>`, `<backdrop>` and `<radius>` in `<meta>`; `window.backdrop`, `window.cornerRadius`, `window.setTitleBarArea()`, `minimize()`/`maximize()`/`restore()`/`maximized`, `window._onmouseleave`; the `<windowbar>` element of the framework, styled by NSS. Demo: `examples/titlebar`, every option is a button.
+The current default is `nidium` with a 10 px radius. Supported options include `<titlebar>custom</titlebar>` and `<titlebar>nidium</titlebar>`, `<backdrop>` and `<radius>` in `<meta>`; `window.backdrop`, `window.cornerRadius`, `window.setTitleBarArea()`, `minimize()`/`maximize()`/`restore()`/`maximized`, `window._onmouseleave`; the `<windowbar>` element of the framework, styled by NSS. Demo: `examples/titlebar`, every option is a button.
 
-Windows 10 limits: the acrylic lags behind the mouse while the window moves (a plain blur meanwhile, measured: the window follows the cursor), and the rounded corners are a region (aliased, no shadow). Windows 11 does both natively (`DWMWA_WINDOW_CORNER_PREFERENCE`, Mica), untested. Left: macOS, snap layouts (`HTMAXBUTTON`), a shadow on Windows 10 with rounded corners.
+Windows 10 uses a blur fallback during movement and an alpha backbuffer for smooth corners. Verify the Windows 10 shadow, Windows 11 native corners and Mica, snap layouts (`HTMAXBUTTON`) and macOS title bar parity.
 
 ### Phase 4c — Native element engine and reactive platform (in progress)
 
@@ -93,26 +112,118 @@ See [[Audio2]] for the full architecture, latency targets, and benchmarks.
 - [ ] Phase 2: lock-free real-time core running in the device callback (`Program`, SPSC command/state rings, decoupled JS nodes with PDC) behind `NIDIUM_AUDIO_ENGINE=2`
 - [ ] Phases 3–6: multi-core live + prefetch (ASIO-Guard style), DAW timeline/disk streaming/recording, ASIO/CoreAudio/PipeWire/JACK/ALSA, CLAP/VST3/AU plugins
 
-### Phase 5 — WebGPU (Dawn)
+### Phase 4e — Inspector and developer tools
 
-- [ ] Dawn as a dependency (it builds with CMake; its third parties: abseil, SPIRV-Tools, Tint...)
-- [ ] WebGPU exposed to JS: `navigator.gpu`, a `"webgpu"` context of `Canvas`, bound to `webgpu.h` with `ClassMapper`. Compute shaders: what would really use the GPU from JS (inference, physics, DSP)
-- [ ] The WebGPU canvas composed without copy (same device as the renderer, see Phase 6)
+- [x] Native inspector with tree, live property and Tailwind edits, component state, write breakpoints, 3D selection focus, frame analysis and system telemetry. Reuse an existing inspector, preserve window bounds and reconnect across target reloads. See [[now]] for regression coverage.
+- [x] Offline Lucide icons, NML tags, cached vector paths and the icon browser in `demos/icones/`.
 
-### Phase 6 — Skia Graphite on Dawn
+### Phase 5 — WebGPU on Dawn
 
-- [ ] One renderer for the three systems: D3D12 on Windows, Vulkan on Linux, Metal on macOS (replaces OpenGL, then the Ganesh/Metal path). `SkiaContext`, `CanvasSurface` and the composition move from `GrDirectContext` to `skgpu::graphite::Context`/`Recorder`
-- [ ] MSAA for every canvas (24 GB of VRAM): no path drawn by the CPU
-- [ ] Presentation: DXGI flip model (VRR/G-Sync, HDR, low latency) + partial redraw (as with Metal)
-- [ ] WebGL on ANGLE (Direct3D 11 on Windows), video by D3D11VA / Vulkan Video without leaving the GPU
-- [ ] Packaging (`tools/package.py`), installer
+Started 2026-12-10. The platform gate is `NIDIUM_WEBGPU`, enabled by default on macOS. The Windows release build uses OpenGL. Native WebGPU on Windows and Linux remains open.
 
-## Other leads (from CLAUDE.md, "Ideas for what's next")
+- [x] Metal-only Dawn dependency and generated API from the WebGPU IDL. See `cmake/Dependencies.cmake`, `tools/webgpu/generate.py` and `src/Binding/JSWebGPU.cpp`.
+- [x] `__nidium__.gpu`, standard DOM `navigator.gpu`, WGSL compute and render pipelines, mapped buffers, texture uploads and `canvas.getContext("webgpu")`. See `tests/jsunittest/WebGPU.js` and the three.js WebGPU showcase.
+- [x] GPU composition on macOS. `src/Graphics/GPUSwapChain.{h,cpp}` alternates two IOSurfaces between Dawn textures and Skia images. The queues are separate and ordered at presentation.
+- [x] The [WebGPU guide](../../../docs/en/guide/graphics/webgpu.md) and [API reference source](../../../docs/JSWebGPU.cpp.py) cover entry points, formats, supported sources and limits.
+- [ ] **Next** — run the frontend suite with `sanitize-frontend` on macOS. Exercise buffer mapping, compute readback, canvas presentation, resize, teardown and external image copies. ASan and UBSan cover the binding and swap chain. Dawn itself is outside that instrumentation. Record the results.
+- [ ] **Later** — implement true video external textures. `GPUDevice.importExternalTexture()` is unsupported in `tools/webgpu/rules.py`. A video can already be copied with `copyExternalImageToTexture()`.
+- [ ] **Later** — support a WebGPU canvas as input to `copyExternalImageToTexture()`, `drawImage()` and `texImage2D()`. Define device ownership and synchronization first.
+- [ ] **Later** — replace repeated CPU readback in `JSWebGPU.cpp` with shared Skia or WebGL textures where possible. Measure per-frame sources separately from one-time uploads.
+- [ ] **Later** — apply canvas `colorSpace`, `toneMapping`, Display P3 and extended range to presentation. Apply destination color space to image copies. Coordinate with window color management below.
+- [ ] **Later** — report buffer and texture allocations to the JS collector. Measure memory retained until collection when callers omit `destroy()`.
+- [ ] **Later** — exercise real device loss and recovery. The callback reports `device.lost`. Define how a canvas replaces the last image after loss.
+- [ ] **Later** — add compatibility feature level, `compilationHints` and worker access as applications require them. The current binding runs in the main context.
 
-- Linux: build it once, fix the CMake files (Skia through GN never tested → reuse `cmake/skia`)
-- IPv6 (DNS is IPv4 only)
-- `FinalizationRegistry` without callbacks, no `import()` in a `Thread`
-- An app served over HTTP doesn't start (`require()` of the embedded libraries)
-- A `Video` is rooted forever (never collected)
-- Native modules: no CMake build
-- `Json::Reader` deprecated → `Json::CharReaderBuilder`
+### Phase 6 — Graphics backends and presentation
+
+- [ ] **Decision** — prototype Skia Graphite on Dawn before replacing Ganesh. Measure the value of a shared 2D and WebGPU device and queue. ANGLE still needs texture sharing. The migration affects `SkiaContext`, `CanvasSurface` and composition, moving from `GrDirectContext` to Graphite context and recorder APIs. Large.
+- [ ] **Later** — target D3D12 for Windows, Vulkan for Linux and Metal for macOS. Investigate ANGLE on D3D11 for Windows, preserve GPU video delivery through D3D11VA and evaluate Vulkan Video.
+- [ ] **Later** — test up-front MSAA allocation across canvases, GPU path coverage and VRAM use. Profile the previously observed ~22 ms mid-animation cost in `SkiaContext::updateMultisampling()`.
+- [ ] **Later** — evaluate DXGI flip presentation, variable refresh, HDR, low latency and partial redraw. For Linux OpenGL, test `EGL_EXT_buffer_age` to avoid full redraw when previous buffer content is known.
+- [ ] **Later** — test interactive Metal resize, moving between displays, HDR and wide-gamut screens, and dual-GPU Macs. Window IOSurfaces currently lack an explicit color space.
+- [ ] **Next when Linux builds** — keep system OpenGL working until a replacement ships. For Dawn on Linux, enable Vulkan and share DMA-BUFs or Vulkan images with Skia in place of IOSurfaces.
+
+## WebGL
+
+The IDL work started on 2026-12-11. `src/CMakeLists.txt` chooses generated Khronos bindings with ANGLE on Metal. With `NIDIUM_WEBGL_ANGLE=OFF` it builds **both** `JSWebGLLegacy.cpp` and `JSWebGL2Legacy.cpp`. The latter implements WebGL 2 and additional WebGL 1 operations on system OpenGL. Older hand-written WebGL 1 counts predate this combination.
+
+| Checked-in ANGLE baseline | Pages with every check passing | Remaining pages | Source |
+| --- | ---: | ---: | --- |
+| WebGL 1 | 903 / 940 | 37 | [cts.expected](../../../tests/webgl/cts.expected) |
+| WebGL 2 | 1,932 / 2,072 | 140 | [cts2.expected](../../../tests/webgl/cts2.expected) |
+
+A page needs at least one check and equal passed and total counts. The remaining pages include zero-check results. These baselines do not measure Windows system OpenGL. After binding changes run `tests/webgl/run.sh` and `tests/webgl/run.sh --version 2` and review any baseline updates.
+
+- [ ] **Next after Linux bring-up** — implement the 2026-12-11 ANGLE decision. Build an OpenGL or Vulkan backend in `cmake/angle`, choose EGL or GLX display integration, and share a DMA-BUF or texture with Skia on a real Linux driver. Compare both suites before retiring translation and emulation on any platform that depends on them.
+- [ ] **Later** — investigate video texture colors, rotation and waiting tests, embedded profiles, 10/16-bit channels, EXIF orientation and premultiplication close to zero alpha. SVG image support remains out of scope.
+- [ ] **Later** — triage `new ImageData()`, pre-layout `clientHeight`, workers and reloads. Record browser-origin cases separately because Nidium has a different origin model.
+- [ ] **Later** — cover double underscores in shader names, the two non-ASCII harness throws and the remaining framebuffer, scissor and blend cases.
+- [ ] **Later** — reproduce WebGL 2 uploads to 3D textures from canvases taller than 16,384 pixels and ANGLE framebuffer completeness with base level beyond the last level (`immutable-tex-render-feedback`).
+- [ ] **Later** — cover `EXT_disjoint_timer_query` and `EXT_disjoint_timer_query_webgl2` on the generated path. The legacy binding lists the WebGL 2 extension. Track `OVR_multiview2` separately because ANGLE Metal lacks it. See `tools/webgl/rules.py`.
+- [ ] **Later** — add `drawingBufferStorage()`, JPEG encoding for `toDataURL()` and `toBlob()`. PNG export is implemented. Schedule the separate dEQP suite.
+
+## Audio and video
+
+The 2026-12-10 media review established playback against the audible device clock, exact seeks, GPU-backed 8/10-bit images and PQ-to-SDR conversion. The original film sync check was by ear. See `src/AV/Video.cpp`, `src/Binding/JSVideo.cpp`, `tests/jsunittest/AV/Video.js` and [[Audio2]] for the separate audio engine plan.
+
+### Playback and tracks
+
+- [x] **Video lifetime and sizing** — `JSVideo::updateRoot()` roots opening and playing videos and releases inactive ones. `JSVideo::setSize()` defers drawing until the canvas has dimensions and responds to resize events. Keep regressions for collection after pause and construction before layout.
+- [ ] **On hold since 2026-12-10** — video over HTTP. `Video::open()` passes a path to FFmpeg. Add a stream reader with seek support comparable to `AVStreamReader`. Isolate stalled sources so `Audio.cpp` readiness checks do not block unrelated sounds. Moderate.
+- [ ] **Later** — if 24 fps judder is visible at 60/120 Hz, select the image for the predicted display time in the frame loop. `Video::displayFrame()` currently uses millisecond timers. Small to moderate.
+- [ ] **Later** — measure skipping unreferenced pictures during keyframe-to-target decoding with FFmpeg `skip_frame`. The original 4K60 example took 0.6 s with four-second keyframes. Small.
+- [ ] **Later** — normalize nonzero `start_time` across seek, clock, duration and `currentTime`. Let pictures start before delayed audio. Test the two cases independently.
+- [ ] **Later** — enumerate `audioTracks` and preserve position when switching. The current reader chooses the first audio stream. Expose position on the node returned by `video.getAudioNode()`. Small to moderate.
+- [ ] **Decision** — support embedded SubRip/ASS and external WebVTT via `<track>`? Synchronize with the media clock and render with Skia paragraphs. Moderate to large.
+
+### Standard DOM media
+
+The native `<ui-video-player>` already has controls. The following items concern `src/Embed/dom/media.js`.
+
+- [ ] **Later** — support `playbackRate` beyond 1 and decide how to resample or mute sound at other speeds.
+- [ ] **Later** — provide built-in `controls` for audio and video, source selection via `<source>`, and lazy opening via `preload`.
+- [ ] **Later** — expose `progress` and network state alongside streaming. Handle audio-only files presented to `<video>`.
+
+### Color and display
+
+- [ ] **Decision** — preserve HDR on capable displays? This requires color-managed compositor surfaces and extended range on macOS. Large.
+- [ ] **Later** — extend `Graphics::VideoFrameColorFilter()` beyond PQ with an HLG curve and convert SDR BT.2020 primaries to BT.709 in addition to the current matrix handling. Small.
+- [ ] **Later** — handle HDR10+ and Dolby Vision scene metadata. Static HDR10 and Dolby Vision base-layer playback are the baseline. Moderate for HDR10+, large for Dolby Vision.
+
+### Reliability and build choices
+
+- [ ] **Later** — remove mutex-based queue signaling from `Audio::OutputCallback()` (`NIDIUM_PTHREAD_SIGNAL`). Coordinate with the lock-free Phase 2 design.
+- [ ] **Later** — test output device changes with headphones and display unplug events. Verify cubeb default-device following, WASAPI recovery and PortAudio behavior before changing code.
+- [ ] **Later** — if the sparse-video audio-gap test underruns again, trace queue activity at the empty callback. The OpenGL suite saw one underrun in two runs and none in ten traced repeats.
+- [ ] **Decision** — implement or retire the legacy `reverb` node. `AudioNodeReverb::process()` in `src/AV/AudioNode.cpp` returns immediately. The separate `fdn-reverb` DSP in `src/AV/dsp/Reverb.cpp` already renders audio.
+- [ ] **Decision** — select the supported FFmpeg formats per target. The Windows configuration already uses `--disable-everything` and explicit codecs. The common configuration enables lists without narrowing all defaults. Measure footprint and compatibility before changing it.
+- [ ] **Later** — evaluate the tradeoffs of private CoreAudio APIs. The cubeb Rust build sets `NO_PRIVATE_APIS_IN_COREAUDIO`.
+- [ ] **Later, with Linux** — verify VAAPI decoding and GPU texture sharing. Compare cubeb-pulse-rs with the C PulseAudio and ALSA backends.
+
+## Standard DOM and the NML framework
+
+The standard DOM targets React and Vue compatibility. It remains opt-in via `<application dom="standard">`. `src/Embed/default.nml` still loads framework components and NSS. Native UI components, Tailwind and SFCs have their own implementation milestones in Phase 4c.
+
+- [ ] **On hold** — ask before starting standard DOM geometry and observers (`getBoundingClientRect()`, `ResizeObserver`, `IntersectionObserver`).
+- [ ] **On hold** — ask before implementing the remaining form controls, interactive `<select>`, validation and submission.
+- [ ] **Decision before each step** — revisit the 2026-12-10 migration sequence against the current NML 2 platform. First consider standard DOM as the default and migrate `default.nml`. Then port or retire affected frontend tests, `tests/bench` and demos. Only consider removing the old canvas-based framework, NSS and components once callers have a replacement.
+- [ ] **Later** — track remaining layout, scrolling, text, painting, canvas and text-field compatibility limits alongside the DOM sections of [CLAUDE.md](../../../CLAUDE.md). Preserve [[Wheel]] across both paths.
+
+## Platform bring-up and distribution
+
+- [ ] **Later** — build Linux after the December port. Start with the headless server in a container, then test GTK/X11, SDL3 X11 integration and the Skia GN build on a graphics-capable machine. Evaluate reusing `cmake/skia`. This gates Linux ANGLE, Dawn, video and audio work.
+- [ ] **Later** — retest Intel Macs and run the macOS DMG step in `tools/package.py`. Validate Windows packaging and the installer independently.
+- [ ] **On hold** — Android depends on a SpiderMonkey 153 port before restoring the removed platform sources.
+- [ ] **Decision** — determine whether worktrees should share dependency builds. `cmake/NidiumDependency.cmake` includes checkout paths in stamps. Avoid invalidating another tree's sources. A change to key generation would trigger a one-time rebuild.
+- [ ] **On hold** — continuous integration remains deferred.
+
+## Runtime and network
+
+- [ ] **Later** — add IPv6 DNS resolution and verify address handling in libapenetwork. The current path assumes IPv4.
+- [ ] **Later** — replace the old gyp/konstructor module generator (`module_kreator.py` in NidiumTools) with a CMake module example. Test the Windows loader from Phase 3.
+- [ ] **Later** — reproduce startup of an HTTP-served application. Scripts and modules can run, but embedded framework dependencies such as `AnimationBlock` previously failed to resolve.
+- [ ] **Later** — guard resource loading on HTTP 4xx/5xx. `src/Net/HTTP.cpp` calls `onHeader()` with the status switch disabled. `HTTPStream::onError()` has an error branch, yet a missing script can still be passed its error body. Test script rejection and preserve access to status and body for general HTTP callers.
+- [ ] **Later** — replace `sem_init()` in `src/Server/REPL.cpp` on macOS and check that output arrives before the next prompt.
+- [ ] **Later** — connect SpiderMonkey's `FinalizationRegistry` cleanup hook to the job queue and test callbacks.
+- [ ] **Later** — support ES modules in `Thread`. `JSModuleLoader.cpp` currently rejects imports from a thread.
+- [ ] **Later** — migrate the remaining `Json::Reader` use in `src/Binding/JSModules.cpp`. `JSModuleLoader.cpp` already uses `Json::CharReaderBuilder`.

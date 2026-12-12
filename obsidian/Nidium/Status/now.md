@@ -84,7 +84,7 @@ See [[MasterRoadmap]] · [[Architecture]] · [[Audio2]]
 - **NSS/NML & Reactive platform**: [[NSS-NML-Engine]] Phases 2–6 (incremental frames, compiled shared styles, native text in Yoga, NSS 2, compiled templates) and [[Reactive-Platform]] native signals/stores/`nidium pack`.
 - **Launcher**: expose nested `demos/showcase/photoreal/*` scenes in `demos/launcher/catalog.js`.
 - **Upstream (`nidium/Nidium:master`)**: fully synced (99 commits merged total: 42 DOM/Paragraph/URL + 36 WebGPU/cubeb/AudioNode/HDR Video + 21 WebGL 1+2 IDL/toDataURL/preserveDrawingBuffer/CTS) — **0 commits behind**.
-- **Engine tickets**: `SkiaContext::updateMultisampling()` costs ~22 ms mid-animation (an application can't ask for it up front); WebGL 2 on ANGLE (macOS); `HTTPStream` commits its 1 GB of address space; native modules (`LoadLibrary`) untested; TLS without the Windows certificate store; HiDPI (`backingStorePixelRatio()` is 1); `Video` rooted forever; Linux build.
+- **Roadmap review (2026-12-12)** — [[MasterRoadmap]] now covers every platform. Run the macOS WebGPU sanitizer suite and preserve the ANGLE WebGL 1 and 2 baselines. Windows still needs DPI, HTTP allocation, native module and clean-checkout certificate tests. Linux bring-up gates the ANGLE migration. `JSVideo::updateRoot()` already releases inactive videos.
 
 ## Running nidium
 
