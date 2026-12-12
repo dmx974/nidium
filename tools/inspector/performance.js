@@ -6,16 +6,30 @@
                           (f.draw || 0) + (f.flush || 0) + (f.events || 0);
     const fmt = (n, decimals = 0, unit = "") => Number.isFinite(n) ? n.toFixed(decimals) + unit : "—";
 
-    // Charts and their hit tests use the same immutable slice while hovering.
-    function stream(p, frames, x, y, w, h, large) {
+    // The target sends batches. Project timestamps onto a continuous clock,
+    // keeping two batches in reserve. Freeze both time and samples on hover.
+    function present(p, app, time, duration) {
+        if (p.frozen) return p.frozen;
+        const frames = app.frames;
+        const last = frames.at(-1)?.t || 0;
+        const end = app.paused || !app.recording ? last : Math.min(time - 110, last);
+        let i = frames.length;
+        while (i && frames[i - 1].t >= end - duration) i--;
+        return p.display = { end, list: frames.slice(Math.max(0, i - 1)) };
+    }
+
+    function stream(p, app, time, x, y, w, h, large) {
         const { ctx } = p;
-        const step = large ? 6 : 5, n = Math.max(1, Math.floor((w - 28) / step));
-        const list = p.frozen || frames.slice(-n - 1);
-        p.display = list;
+        const speed = large ? 0.48 : 0.36;
+        const duration = (w - 28) / speed;
+        const { list, end } = present(p, app, time, Math.max(large ? 1200 : 0, duration));
         p.frameHits = [];
-        const first = Math.max(0, list.length - n);
-        let max = 0.1, slowest = null, sum = 0;
-        for (const f of list) {
+        let first = 0, count = 0, max = 0.1, slowest = null, sum = 0;
+        while (first < list.length && list[first].t < end - duration) first++;
+        for (let i = first; i < list.length; i++) {
+            const f = list[i];
+            if (f.t > end) break;
+            count++;
             const ms = active(f);
             sum += ms;
             if (!slowest || ms > active(slowest)) slowest = f;
@@ -25,7 +39,7 @@
         const focus = p.focusFrame;
         if (w > 414) {
             const s = focus ? "#" + focus.frame + "   " + fmt(active(focus), 3, " ms") + "   " + (focus.changed || 0) + " changed"
-                : fmt(list.length ? sum / list.length : NaN, 2, " ms avg") + "   " + (slowest ? fmt(active(slowest), 2, " peak") : "");
+                : fmt(count ? sum / count : NaN, 2, " ms avg") + "   " + (slowest ? fmt(active(slowest), 2, " peak") : "");
             text(ctx, s, x + 104, y + 22, 11, focus ? C.cyan : C.dim);
         }
         if (w > 310) {
@@ -37,11 +51,16 @@
             if (slowest) p.frameHits.push(r);
         }
         const gy = y + 42, gh = Math.max(10, h - 54);
-        if (!list.length) {
+        if (!count) {
             label(ctx, "Waiting for recorded frames", x + 16, gy + gh / 2, 12, C.dim);
             return;
         }
         max *= 1.06;
+        // Keep peaks visible and ease the scale down as they leave the strip.
+        const elapsed = Math.max(0, end - (p.scaleAt ?? end));
+        if (elapsed < 1000 && p.peak > max) max += (p.peak - max) * Math.exp(-elapsed / 280);
+        p.peak = max;
+        p.scaleAt = end;
         for (let i = 0; i <= 3; i++) rect(ctx, x + 14, gy + Math.round(gh * i / 3), w - 28, 1, C.line);
         if (large) for (const hz of [60, 120, 165]) {
             const t = 1000 / hz;
@@ -50,8 +69,13 @@
             rect(ctx, x + 14, ty, w - 28, 1, hexA(C.amber, 0.6));
             text(ctx, hz + " Hz", x + 19, ty - 8, 10, C.amber);
         }
-        for (let i = first; i < list.length; i++) {
-            const f = list[i], fx = x + w - 14 - (list.length - i) * step;
+        ctx.save();
+        ctx.beginPath(); ctx.rect(x + 14, gy - 4, w - 28, gh + 8); ctx.clip();
+        for (let i = first; i < first + count; i++) {
+            const f = list[i];
+            const step = clamp((f.dt || 6) * speed, 1, 24);
+            const fx = x + w - 14 + (f.t - end) * speed - step;
+            const bw = Math.max(1, step - 0.75);
             let fy = gy + gh;
             if (focus === f) rect(ctx, fx - 1, gy - 3, step + 1, gh + 5, C.guide, 2);
             if (large) {
@@ -59,15 +83,16 @@
                     if (s.key === "paint" || !f[s.key]) continue;
                     const sh = Math.min(fy - gy, f[s.key] / max * gh);
                     fy -= sh;
-                    rect(ctx, fx, fy, step - 1, sh, s.color);
+                    rect(ctx, fx, fy, bw, sh, s.color);
                 }
             } else {
                 const bh = Math.max(1, (active(f) + (f.wait || 0)) / max * gh);
-                rect(ctx, fx, fy - bh, step - 1, bh, f === focus ? C.hi : f === slowest ? C.amber :
-                     f.drawn ? C.cyan : hexA(C.blue, 0.58), 1.5);
+                rect(ctx, fx, fy - bh, bw, bh, f === focus ? C.hi : f === slowest ? C.amber :
+                     f.drawn ? C.cyan : hexA(C.blue, 0.58), Math.min(1.5, bw / 2));
             }
             p.frameHits.push({ x: fx, y: gy - 4, w: step, h: gh + 8, frame: f, prev: list[i - 1] });
         }
+        ctx.restore();
     }
 
     function streamMouse(p, type, x, y, app) {
@@ -81,41 +106,82 @@
         }
     }
 
-    function graph(ctx, x, y, w, h, name, value, glyph, color, series, progress = 1) {
+    // Each measured point keeps its timestamp. Only the intersection of the
+    // newest segment with the moving right edge needs interpolation.
+    function graph(ctx, x, y, w, h, name, value, glyph, color, samples, read, end, duration, ranges) {
         HUD.card(ctx, x, y, w, h, 9, C.card, C.line);
         rect(ctx, x + 14, y + 12, 24, 24, hexA(color, 0.12), 7);
         HUD.iconLabel(ctx, glyph, name, x + 19, y + 24, { size: 14, gap: 14, font: 12, ink: color, strong: true, max: w - 28 });
         label(ctx, value, x + 15, y + 55, w > 210 ? 23 : 19, C.hi, true, "left", w - 22);
-        if (h < 84 || !series.length) return;
+        if (h < 84 || !samples.length) return;
         const sy = y + 77, sh = Math.max(3, h - 89);
-        const top = Math.max(...series), low = Math.min(...series);
-        const pad = Math.max(0.001, top * 0.025, (top - low) * 0.1);
-        const bottom = Math.max(0, low - pad);
-        const values = series.map(v => v - bottom);
-        const n = values.length;
-        if (n > 1) values[n - 1] = values[n - 2] + progress * (values[n - 1] - values[n - 2]);
-        // Keep the sample interval constant as history fills.
-        const cw = w - 28;
-        const width = Math.min(cw, Math.max(1, (n - 1) * cw / 59));
-        const end = x + w - 14 - (n > 1 ? (1 - progress) * cw / 59 : 0);
-        if (n > 1) HUD.spark(ctx, end - width, sy, width, sh, values, top - bottom + pad, color, hexA(color, 0.10));
-        rect(ctx, end - 2, sy + sh - values[n - 1] / (top - bottom + pad) * sh - 2, 5, 5, color, 3);
+        const start = end - duration, right = x + w - 14;
+        let low = Infinity, high = -Infinity, first = 0;
+        while (first + 1 < samples.length && samples[first + 1].t < start) first++;
+        for (let i = first; i < samples.length; i++) {
+            const v = read(samples[i]);
+            if (!Number.isFinite(v)) continue;
+            low = Math.min(low, v);
+            high = Math.max(high, v);
+            if (samples[i].t >= end) break;
+        }
+        if (!Number.isFinite(low)) return;
+        const pad = Math.max(0.001, high * 0.025, (high - low) * 0.1);
+        low = Math.max(0, low - pad);
+        high += pad;
+        const previous = ranges[name];
+        if (previous && end >= previous.t) {
+            const k = Math.exp(-(end - previous.t) / 250);
+            low += Math.min(0, previous.low - low) * k;
+            high += Math.max(0, previous.high - high) * k;
+        }
+        ranges[name] = { t: end, low, high };
+        let x0, px, py, prev, t0;
+        ctx.save();
+        ctx.beginPath(); ctx.rect(x + 14, sy - 3, w - 25, sh + 6); ctx.clip();
+        ctx.beginPath();
+        for (let i = first; i < samples.length; i++) {
+            const t = samples[i].t;
+            let v = read(samples[i]);
+            if (!Number.isFinite(v)) continue;
+            if (t > end && prev !== undefined && t > t0) v = prev + (v - prev) * (end - t0) / (t - t0);
+            px = right + (Math.min(t, end) - end) / duration * (w - 28);
+            py = sy + sh * (high - v) / (high - low);
+            if (x0 === undefined) { ctx.moveTo(px, py); x0 = px; }
+            else ctx.lineTo(px, py);
+            if (t >= end) break;
+            prev = v;
+            t0 = t;
+        }
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.65;
+        ctx.stroke();
+        ctx.lineTo(px, sy + sh);
+        ctx.lineTo(x0, sy + sh);
+        ctx.closePath();
+        ctx.fillStyle = hexA(color, 0.10);
+        ctx.fill();
+        rect(ctx, px - 2.5, py - 2.5, 5, 5, color, 2.5);
+        ctx.restore();
     }
 
-    function telemetry(p, app) {
+    function telemetry(p, app, time) {
         const { ctx, w, h } = p;
         HUD.frame(p);
         const { fps, renderMs, heapMB, last } = app.stats;
-        const recent = app.frames.slice(-60);
-        const items = [
-            ["Frame rate", fmt(fps || NaN, 0, " fps"), "activity", C.cyan, recent.map(f => f.dt > 0 ? 1000 / f.dt : 0)],
-            ["Active render", fmt(renderMs, 2, " ms"), "timer", C.blue, recent.map(active)],
-            ["JS heap", fmt(heapMB, 1, " MB"), "memory-stick", C.violet, recent.map(f => (f.heap || 0) / MB)],
-            ["Changed layers", last ? String(last.changed || 0) : "—", "layers", C.amber, recent.map(f => f.changed || 0)]
-        ];
         const cw = (w - 62) / 4, ch = clamp(h * 0.21, 76, 158);
-        items.forEach((g, i) => graph(ctx, 16 + i * (cw + 10), 16, cw, ch, ...g));
         const y = ch + 30;
+        HUD.card(ctx, 16, y + 124, w - 32, h - y - 140, 9, C.card, C.line);
+        stream(p, app, time, 16, y + 124, w - 32, h - y - 140, true);
+        const { list, end } = p.display;
+        p.ranges ||= {};
+        const items = [
+            ["Frame rate", fmt(fps || NaN, 0, " fps"), "activity", C.cyan, list, f => f.dt > 0 ? 1000 / f.dt : 0],
+            ["Active render", fmt(renderMs, 2, " ms"), "timer", C.blue, list, active],
+            ["JS heap", fmt(heapMB, 1, " MB"), "memory-stick", C.violet, list, f => (f.heap || 0) / MB],
+            ["Changed layers", last ? String(last.changed || 0) : "—", "layers", C.amber, list, f => f.changed || 0]
+        ];
+        items.forEach((g, i) => graph(ctx, 16 + i * (cw + 10), 16, cw, ch, ...g, end, 1200, p.ranges));
         HUD.card(ctx, 16, y, w - 32, 110, 9, C.card, C.line);
         label(ctx, "Render pipeline", 32, y + 20, 14, C.hi, true);
         label(ctx, "Last frame  ·  milliseconds", w - 32, y + 20, 12, C.dim, false, "right");
@@ -130,8 +196,6 @@
             rect(ctx, tx, ty - 3, 7, 7, s.color, 2);
             text(ctx, s.label + "  " + fmt(v, 3), tx + 13, ty, 11, C.text);
         });
-        HUD.card(ctx, 16, y + 124, w - 32, h - y - 140, 9, C.card, C.line);
-        stream(p, app.frames, 16, y + 124, w - 32, h - y - 140, true);
     }
 
     class Health {
@@ -140,7 +204,7 @@
             this.history = { system: [], nidium: [] };
             this.scroll = 0;
             this.tableScroll = 0;
-            this.sampleTime = 0;
+            this.ranges = { system: {}, nidium: {} };
             this.hits = [];
             this.busy = false;
             this.error = "";
@@ -151,7 +215,10 @@
             const history = this.history[view];
             try {
                 const s = await agent("health", view === "system");
-                if (history.length && s.now - history.at(-1).now > 1800) history.length = 0;
+                if (history.length && s.now - history.at(-1).now > 1800) {
+                    history.length = 0;
+                    this.ranges[view] = {};
+                }
                 const prev = history[history.length - 1];
                 if (prev) {
                     const dt = s.now - prev.now, ticks = s.totalTicks - prev.totalTicks;
@@ -164,15 +231,16 @@
                     }
                 }
                 s.used = s.totalBytes - s.availableBytes;
+                s.t = s.now;
+                s.groups?.sort((a, b) => Number(b.component) - Number(a.component) || b.count - a.count);
                 history.push(s);
-                if (history.length > 60) history.shift();
-                this.sampleTime = Date.now();
+                while (history.length > 2 && history[1].t < s.t - 31000) history.shift();
                 this.error = "";
             } catch (e) { this.error = String(e.message || e); }
             finally { this.busy = false; invalidate(); }
         }
 
-        draw(p, app) {
+        draw(p, app, time) {
             const { ctx, w, h } = p, system = app.view === "system";
             const history = this.history[app.view], s = history[history.length - 1];
             HUD.frame(p);
@@ -205,10 +273,10 @@
                 ["GPU wait", "gpuWaitMs", "gpu", C.blue, 3, " ms"]
             ];
             const cw = (w - 62) / 4, ch = clamp(Math.floor((h - 268) / 2), 86, system ? 202 : 144);
-            const progress = app.paused ? 1 : clamp((Date.now() - this.sampleTime) / 220, 0, 1);
+            const end = app.paused ? s.t : clamp(time - 690, history[0].t, s.t);
             cards.forEach(([title, key, glyph, color, digits, unit, div = 1], i) => {
                 graph(ctx, 16 + i % 4 * (cw + 10), 76 + Math.floor(i / 4) * (ch + 10), cw, ch,
-                      title, fmt(s[key] / div, digits, unit), glyph, color, history.map(v => v[key] / div).filter(Number.isFinite), progress);
+                      title, fmt(s[key] / div, digits, unit), glyph, color, history, v => v[key] / div, end, 30000, this.ranges[app.view]);
             });
             const y = 96 + 2 * ch, bh = h - y - 16;
             const half = Math.floor((w - 42) / 2);
@@ -259,7 +327,7 @@
                 const detailed = half > 440;
                 if (detailed) label(ctx, s.recording ? "JS paints · last 500 ms" : "Tracing off", x + half * 0.53, y + 22, 11, C.dim, false, "center");
                 label(ctx, "Native / total", w - 30, y + 22, 11, C.dim, false, "right");
-                const list = s.groups.sort((a, b) => Number(b.component) - Number(a.component) || b.count - a.count);
+                const list = s.groups;
                 const count = Math.floor((bh - 46) / 25);
                 this.scroll = clamp(this.scroll, 0, Math.max(0, list.length - count));
                 for (let i = 0; i < Math.min(list.length, count); i++) {

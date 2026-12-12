@@ -145,6 +145,9 @@
             if (previous) P.stage.preview.live = previous;
             P.stage.holo.clear();
             P.stream.frozen = P.stage.frozen = P.stage.xray.frame = null;
+            P.stream.peak = P.stage.peak = 0;
+            P.stage.ranges = {};
+            Insp.freezeTime = null;
             P.tree.rows = null;
             W.scriptFilter.value = "";
             W.elProps.setSections([]);
@@ -200,7 +203,7 @@
 
     const ready = () => Insp.cdp && Insp.cdp.agentReady;
     const agent = (...args) => ready() ? Insp.cdp.agent(...args) : Promise.reject(new Error("not connected"));
-    const targetNow = () => Insp.offset === null ? 0 : Date.now() - Insp.offset;
+    const targetNow = () => Insp.freezeTime ?? (Insp.offset === null ? 0 : performance.now() - Insp.offset);
     let lastDrain = 0;
     setInterval(() => {
         if (!ready() || P.stage.sources.paused || Insp.draining) return;
@@ -208,12 +211,13 @@
         if (Date.now() - lastDrain < (live ? 40 : 180)) return;
         lastDrain = Date.now();
         Insp.draining = true;
-        const sent = Date.now();
+        const sent = Date.now(), start = performance.now();
         agent("drain").then((d) => {
             Insp.draining = false;
-            const rtt = Date.now() - sent;
-            const off = Date.now() - rtt / 2 - d.now;
-            Insp.offset = Insp.offset === null ? off : Insp.offset * 0.9 + off * 0.1;
+            // performance.now is monotonic. Limit clock corrections so a
+            // slow packet cannot drag every chart back by several pixels.
+            const off = (start + performance.now()) / 2 - d.now;
+            Insp.offset = Insp.offset === null ? off : Insp.offset + clamp((off - Insp.offset) * 0.08, -0.15, 0.15);
             Insp.native = d.native;
             if (d.drawn > P.stage.preview.drawn) P.stage.preview.changed = true;
             if (d.logs && d.logs.length) for (const l of d.logs) addLog(l);
@@ -412,7 +416,11 @@
     function setPick(on) { Insp.pick = !!on; if (!on) highlight(0); if (ready()) agent("setPick", Insp.pick).catch(() => {}); markDirty("rail", "bar"); }
     function setHeat(on) { Insp.heat = !!on; if (ready()) agent("setHeat", Insp.heat).catch(() => {}); markDirty("rail", "bar"); }
     function setRecording(on) { Insp.recording = !!on; if (ready()) agent("record", Insp.recording).catch(() => {}); markDirty("rail", "bar"); }
-    function setPaused(on) { Insp.paused = !!on; markDirty("rail", "bar", "system", "nidium"); }
+    function setPaused(on) {
+        Insp.freezeTime = on ? targetNow() : null;
+        Insp.paused = !!on;
+        markDirty("rail", "bar", "system", "nidium", "perf", "stream", "audio");
+    }
     function reloadTarget() { if (Insp.cdp) Insp.cdp.send("Page.reload", {}).catch(() => {}); }
 
     function travel(index) {
@@ -1158,10 +1166,10 @@
             case "elements": p.preview.draw(Insp); break;
             case "sources": p.sources.draw(); break;
             case "system":
-            case "nidium": p.health.draw(p, Insp); break;
+            case "nidium": p.health.draw(p, Insp, targetNow()); break;
             case "holo": p.holo.draw(now); break;
             case "perf":
-                if (Insp.perfSub === "telemetry") Metrics.telemetry(p, Insp);
+                if (Insp.perfSub === "telemetry") Metrics.telemetry(p, Insp, targetNow());
                 else if (Insp.perfSub === "xray") {
                     if (p.xray.frame) p.xray.draw(now);
                     else {
@@ -1170,13 +1178,13 @@
                     }
                 } else {
                     HUD.frame(p);
-                    p[Insp.perfSub].draw(now, targetNow(), Insp.frames);
+                    p[Insp.perfSub].draw(now, targetNow() - 110, Insp.frames);
                 }
                 break;
             case "stores": drawStores(p); break;
             case "router": drawRouter(p); break;
             case "console": drawConsole(p); break;
-            case "audio": HUD.frame(p); p.sound.draw(now, targetNow()); break;
+            case "audio": HUD.frame(p); p.sound.draw(now, targetNow() - 175); break;
         }
     }
 
@@ -1211,7 +1219,7 @@
         for (const v of [p.holo, p.xray, p.gpu]) v.onPick = inspect;
         P.stream = HUD.panel(root, "", "", q => {
             HUD.frame(q);
-            Metrics.stream(q, Insp.frames, 0, 0, q.w, q.h, false);
+            Metrics.stream(q, Insp, targetNow(), 0, 0, q.w, q.h, false);
         });
         P.tree = HUD.panel(root, "", "", drawTree);
         P.tree.scroll = 0;
@@ -1615,10 +1623,11 @@
         window.addEventListener("resize", () => layout());
     }
 
-    let lastPaint = 0;
     function loop() {
         requestAnimationFrame(loop);
         const now = Date.now();
+        const live = ready() && !Insp.paused && !P.stage.sources.paused;
+        if (live && P.stream.visible && Insp.recording && !P.stream.frozen) markDirty("stream");
         for (const key of ["rail", "bar", "status", "tree", "node", "stream"]) {
             const p = P[key];
             if (p.visible && Insp.dirty[key]) {
@@ -1630,11 +1639,11 @@
         if (view === "elements" && ready() && !Insp.paused && !Insp.pick && !Insp.hovered && !P.stage.sources.paused) {
             P.stage.preview.poll(Insp.cdp);
         }
-        const chart = (view === "system" || view === "nidium") && !Insp.paused && now - P.stage.health.sampleTime < 260;
-        const animated = chart || view === "holo" || view === "audio" || (view === "perf" && Insp.perfSub !== "telemetry");
-        if (Insp.dirty[view] || (animated && now - lastPaint >= 30)) {
+        const chart = view === "system" || view === "nidium" || view === "audio" ||
+            (view === "perf" && Insp.perfSub !== "xray" && (Insp.perfSub !== "telemetry" || (Insp.recording && !P.stage.frozen)));
+        const animated = view === "holo" || view === "perf" && Insp.perfSub === "xray" || live && chart;
+        if (Insp.dirty[view] || animated) {
             Insp.dirty[view] = false;
-            lastPaint = now;
             P.stage.draw(P.stage, now);
         }
     }
