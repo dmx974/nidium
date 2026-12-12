@@ -25,7 +25,8 @@
             this.zoom = 1;
             this.spread = 1;
             this.mode = "depth";
-            this.spin = true;
+            this.spin = false;
+            this.focusId = 0;
             this.spinPause = 0;
             this.hover = 0;
             this.selected = 0;
@@ -44,6 +45,8 @@
             this.byId = byId;
             let order = 0;
             for (const l of data.layers) l.order = order++;
+            this.visibleCount = data.layers.filter(l => l.visible).length;
+            this.surfaceCount = data.layers.filter(l => l.own).length;
             this.maxDepth = data.layers.reduce((m, l) => Math.max(m, l.depth), 1);
         }
 
@@ -58,6 +61,25 @@
             for (const id of ids) this.flash.set(id, now);
         }
 
+        // Keep the pivot in target coordinates. Recompute it from the live
+        // layer on every layout change, including when switching depth modes.
+        focus(id) {
+            this.focusId = id;
+            this.zoom = 1;
+            this.spin = false;
+            this.base = -0.38;
+            this.sway = 0;
+            this.pitch = 0.26;
+        }
+
+        reset() {
+            this.focusId = 0;
+            this.base = -0.55;
+            this.sway = 0;
+            this.pitch = 0.42;
+            this.zoom = this.spread = 1;
+        }
+
         /* World (the application, centered) to the screen of the panel */
         projector() {
             const p = this.p, d = this.data;
@@ -65,18 +87,27 @@
             const n = this.mode == "depth" ? this.maxDepth : Math.max(1, d.layers.length);
             const zStep = (this.mode == "depth" ? 46 : Math.max(3, 340 / n)) * this.spread;
             const zMid = n * zStep / 2;
-            const fit = Math.min((p.w - 80) / (AW * 1.25), (p.h - 90) / (AH * 1.35)) * this.zoom;
+            const zOf = l => (this.mode == "depth" ? l.depth : l.order) * zStep - zMid;
+            const pivot = this.byId.get(this.focusId);
+            const cx = pivot ? pivot.x + pivot.w / 2 : AW / 2;
+            const cy0 = pivot ? pivot.y + pivot.h / 2 : AH / 2;
+            const cz = pivot ? zOf(pivot) : 0;
+            const full = Math.min((p.w - 60) / (AW * 1.22), (p.h - 102) / (AH * 1.28));
+            const focus = pivot && Math.min((p.w - 64) / Math.max(36, pivot.w * 1.45),
+                                             (p.h - 134) / Math.max(36, pivot.h * 1.65));
+            const fit = Math.max(0.01, pivot ? Math.max(full, Math.min(7, focus)) : full) * this.zoom;
             const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw), cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
-            const F = 1400, cx0 = p.w / 2, cy0 = p.h / 2 + 18;
+            const F = 1600, cx0 = p.w / 2, centerY = p.h / 2;
             return {
-                z: (l) => (this.mode == "depth" ? l.depth : l.order) * zStep - zMid,
+                z: zOf,
                 at: (x, y, z) => {
-                    const X = x - AW / 2, Y = y - AH / 2;
+                    const X = x - cx, Y = y - cy0;
+                    z -= cz;
                     /* yaw around the vertical axis, then pitch */
                     const x1 = X * cy + z * sy, z1 = -X * sy + z * cy;
                     const y2 = Y * cp - z1 * sp, z2 = Y * sp + z1 * cp;
-                    const s = F / (F + z2 * fit) * fit;
-                    return [cx0 + x1 * s, cy0 + y2 * s, z2];
+                    const s = F / Math.max(F * 0.45, F + z2 * fit) * fit;
+                    return [cx0 + x1 * s, centerY + y2 * s, z2];
                 }
             };
         }
@@ -97,7 +128,7 @@
             ctx.beginPath();
             ctx.rect(2, 30, p.w - 4, p.h - 32);
             ctx.clip();
-            this.drawFloor(ctx, P, now);
+            if (!this.focusId) this.drawFloor(ctx, P, now);
             /* The planes, the farthest first */
             const quads = [];
             for (const l of d.layers) {
@@ -107,6 +138,10 @@
                 quads.push({ l, pts, depth: (pts[0][2] + pts[1][2] + pts[2][2] + pts[3][2]) / 4 });
             }
             quads.sort((a, b) => b.depth - a.depth);
+            if (this.focusId) {
+                const pivot = quads.findIndex(q => q.l.id === this.focusId);
+                if (pivot !== -1) quads.push(...quads.splice(pivot, 1));
+            }
             this.quads = quads;
             /* The links of each plane to its parent */
             ctx.lineWidth = 1;
@@ -128,6 +163,7 @@
                 const fa = f ? Math.max(0, 1 - (now - f) / 700) : 0;
                 if (f && fa <= 0) this.flash.delete(l.id);
                 const hov = l.id === this.hover, sel = l.id === this.selected;
+                ctx.globalAlpha = this.focusId && !sel && !hov ? 0.18 : 1;
                 const op = l.visible ? 0.35 + 0.65 * l.opacity : 0.15;
                 ctx.beginPath();
                 ctx.moveTo(pts[0][0], pts[0][1]);
@@ -145,7 +181,7 @@
                                   l.visible ? hexA(C.cyan, 0.18 + 0.42 * op) : hexA(C.red, 0.40);
                 if (!l.visible) HUD.dash(ctx, [4, 4]);
                 ctx.stroke();
-                HUD.dash(ctx, []);
+                if (!l.visible) HUD.dash(ctx, []);
                 /* The clip of the plane : where its children are cut */
                 if (l.clips && l.depth > 0) {
                     ctx.fillStyle = hexA(C.pink, 0.7);
@@ -153,13 +189,14 @@
                 }
                 const area = Math.abs((pts[1][0] - pts[0][0]) * (pts[3][1] - pts[0][1]) - (pts[1][1] - pts[0][1]) * (pts[3][0] - pts[0][0]));
                 const lx = pts[0][0] + 4, ly = pts[0][1] + 8;
-                const free = !placed.some((q) => Math.abs(q[0] - lx) < 90 && Math.abs(q[1] - ly) < 12);
-                if ((area > 2600 && free && placed.length < 40) || hov || sel) {
+                const free = !this.focusId && placed.length < 20 && area > 3600 && !placed.some((q) => Math.abs(q[0] - lx) < 90 && Math.abs(q[1] - ly) < 12);
+                if (free || hov || sel) {
                     placed.push([lx, ly]);
                     text(ctx, l.tag + (l.name ? "#" + l.name : ""), pts[0][0] + 4, pts[0][1] + 8, 10, sel ? C.amber : hov ? C.hi : hexA(C.cyan, 0.55 + 0.3 * op));
                 }
             }
-            this.drawDamage(ctx, P, now);
+            ctx.globalAlpha = 1;
+            if (!this.focusId) this.drawDamage(ctx, P, now);
             ctx.restore();
             this.drawHud(ctx, now);
         }
@@ -229,41 +266,38 @@
 
         drawHud(ctx, now) {
             const p = this.p, d = this.data;
-            const vis = d.layers.filter((l) => l.visible).length;
-            const own = d.layers.filter((l) => l.own).length;
-            const lines = [
-                ["CANVASES", String(d.layers.length)], ["VISIBLE", String(vis)], ["SURFACES", String(own)],
-                ["DEPTH", String(this.maxDepth)], ["YAW", Math.round(((this.yaw * 180 / Math.PI) % 360 + 360) % 360) + "°"],
-                ["PITCH", Math.round(this.pitch * 180 / Math.PI) + "°"]
-            ];
-            lines.forEach(([k, v], i) => {
-                text(ctx, k, 16, 46 + i * 16, 10, C.dim);
-                text(ctx, v, 92, 46 + i * 16, 11, C.text);
-            });
-            /* The buttons */
-            let x = p.w - 14;
-            const add = (label, on, fn, color) => {
-                const w = HUD.textWidth(ctx, label, 11) + 18;
-                x -= w + 6;
-                this.buttons.push(Object.assign(HUD.button(ctx, x, 38, label, on, color), { fn }));
+            HUD.rect(ctx, 1, 1, p.w - 2, 43, C.panel);
+            let x = 12;
+            const add = (label, on, fn) => {
+                const button = HUD.button(ctx, x, 11, label, on);
+                this.buttons.push({ ...button, fn });
+                x += button.w + 5;
             };
-            add("RESET", false, () => { this.base = -0.55; this.sway = 0; this.pitch = 0.42; this.zoom = 1; this.spread = 1; });
-            add(this.mode == "depth" ? "Z: TREE DEPTH" : "Z: COMPOSITION ORDER", true, () => { this.mode = this.mode == "depth" ? "order" : "depth"; });
-            add("SWAY", this.spin, () => { this.spin = !this.spin; });
-            /* The legend */
-            const ly = p.h - 22;
-            const legend = [[C.cyan, "CANVAS"], [C.violet, "OWN SURFACE"], [C.amber, "REPAINT"], [C.pink, "CLIPS CHILDREN"], [C.red, "HIDDEN"]];
-            let lx = 16;
-            for (const [col, label] of legend) {
-                ctx.fillStyle = col;
-                ctx.fillRect(lx, ly - 4, 8, 8);
-                text(ctx, label, lx + 13, ly, 10, C.dim);
-                lx += HUD.textWidth(ctx, label, 10) + 30;
+            add("Rotate", this.spin, () => { this.spin = !this.spin; });
+            add(this.mode == "depth" ? "Tree depth" : "Draw order", true, () => {
+                this.mode = this.mode == "depth" ? "order" : "depth";
+            });
+            add("Focus", !!this.focusId, () => this.focusId ? this.reset() : this.focus(this.selected));
+            add("Reset", false, () => this.reset());
+            if (p.w > x + 180) text(ctx, d.layers.length + " layers  /  " + this.surfaceCount + " surfaces", p.w - 14, 22, 11, C.dim, "right");
+            HUD.rect(ctx, 1, p.h - 35, p.w - 2, 34, C.panel);
+            const pivot = this.byId.get(this.focusId);
+            if (pivot) {
+                HUD.icon(ctx, "focus", 20, p.h - 18, 15, C.amber);
+                text(ctx, pivot.tag + "   " + Math.round(pivot.w) + " × " + Math.round(pivot.h), 36, p.h - 17, 12, C.amber);
+            } else {
+                let lx = 12;
+                for (const [col, title] of [[C.cyan,"Canvas"], [C.violet,"Surface"], [C.amber,"Repaint"], [C.pink,"Clip"]]) {
+                    HUD.rect(ctx, lx, p.h - 21, 7, 7, col, 2);
+                    HUD.label(ctx, title, lx + 12, p.h - 18, 11, C.text);
+                    lx += 67;
+                }
             }
-            text(ctx, "DRAG: ROTATE  WHEEL: ZOOM  SHIFT+WHEEL: SPREAD  CLICK: SELECT", p.w - 16, ly, 10, C.dim, "right");
+            if (p.w >= 600) HUD.label(ctx, "Drag to rotate    Scroll to zoom    Shift + scroll to spread", p.w - 12, p.h - 18, 11, C.dim, false, "right");
         }
 
         hit(x, y) {
+            if (y < 44 || y >= this.p.h - 35) return 0;
             for (let i = this.quads.length - 1; i >= 0; i--) {
                 const q = this.quads[i];
                 if (q.l.depth == 0) continue;

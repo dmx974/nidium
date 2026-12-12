@@ -53,6 +53,10 @@
             this.range = [start, end + 0.2];
             this.view = this.range.slice();
             this.spans = null;
+            this.top = null;
+            this.changes = undefined;
+            this.firstChange = 0;
+            this.changeHover = null;
             this.error = null;
             this.hover = null;
             const asked = f;
@@ -219,11 +223,64 @@
                 lx += textWidth(ctx, k.label, 9) + 26;
             }
 
-            /* The names that cost the most */
-            if (this.top && this.top.length) this.drawTop(ctx, 14, ly + 34, w - 28, h - ly - 44);
+            const split = Math.max(ly + 64, Math.floor(h * 0.54));
+            if (this.top && this.top.length) this.drawTop(ctx, 14, ly + 34, w - 28, split - ly - 44);
+            this.drawChanges(ctx, w, split, h - split);
 
             /* The cursor */
             if (this.hover) this.tooltip(ctx, this.hover);
+        }
+
+        drawChanges(ctx, w, y, h) {
+            const { label, rect, icon } = HUD, f = this.frame, changes = this.changes;
+            this.split = y;
+            rect(ctx, 1, y, w - 2, h - 1, C.card);
+            icon(ctx, "layers", 25, y + 22, 17, C.cyan);
+            label(ctx, "Compositor", 44, y + 21, 15, C.hi, true);
+            label(ctx, (f.changed || 0) + " changed   /   " + (f.composed || 0) + " layers     ·     " +
+                (f.pixels || 0).toLocaleString() + " px drawn", w - 16, y + 21, 12, C.dim, false, "right");
+            const info = window.Inspector.info || {}, mw = Math.round(w * 0.34), mh = Math.max(10, h - 64);
+            const width = f.windowWidth || info.width || 1, height = f.windowHeight || info.height || 1;
+            const scale = Math.min((mw - 32) / width, mh / height);
+            const x0 = (mw - width * scale) / 2, y0 = y + 46 + (mh - height * scale) / 2;
+            HUD.card(ctx, x0, y0, width * scale, height * scale, 4, C.bg, C.guide);
+            ctx.save();
+            ctx.beginPath(); ctx.rect(x0, y0, width * scale, height * scale); ctx.clip();
+            const d = f.damage || [];
+            for (let i = 0; i + 3 < d.length; i += 4) {
+                rect(ctx, x0 + d[i] * scale, y0 + d[i+1] * scale, d[i+2] * scale, d[i+3] * scale, hexA(C.pink, 0.3));
+            }
+            for (const l of changes || []) {
+                ctx.strokeStyle = this.changeHover === l ? C.hi : hexA(C.cyan, 0.68);
+                ctx.lineWidth = this.changeHover === l ? 3 : 1;
+                ctx.strokeRect(x0 + l.x * scale, y0 + l.y * scale, l.w * scale, l.h * scale);
+            }
+            ctx.restore();
+            if (!changes || !changes.length) {
+                const message = changes === undefined ? "Reading the native trace…" : !changes ? "Trace unavailable for this frame" : "No composited layer changed.";
+                label(ctx, message, mw + 12, y + 72, 13, C.dim);
+                return;
+            }
+            const count = Math.max(0, Math.floor((h - 81) / 25));
+            this.firstChange = clamp(this.firstChange, 0, Math.max(0, changes.length - count));
+            const col = mw + (w - mw) * 0.36;
+            label(ctx, "Canvas", mw + 10, y + 49, 12, C.dim, true);
+            label(ctx, "Reason", col, y + 49, 12, C.dim, true);
+            label(ctx, "Bounds", w - 18, y + 49, 12, C.dim, true, "right");
+            for (let i = 0; i < count; i++) {
+                const l = changes[i + this.firstChange];
+                if (!l) break;
+                const ry = y + 62 + i * 25;
+                const what = l.kind & 8 ? "Box" : l.kind & 2 ? "Record" : l.kind & 4 ? "Surface" : l.kind & 16 ? "GL" : "Layer";
+                const why = ["content", "position", "opacity", "clip", "transform", "bounds", "list rebuilt"]
+                    .filter((_, bit) => l.mask & (1 << bit)).join(" + ");
+                if (l === this.changeHover) rect(ctx, mw, ry, w - mw - 10, 24, C.hover, 5);
+                label(ctx, l.tag || "Canvas " + l.idx, mw + 10, ry + 12, 12, l.id ? C.cyan : C.dim, true, "left", col - mw - 18);
+                label(ctx, what + "  ·  " + why, col, ry + 12, 12, C.text, false, "left", w - col - 105);
+                text(ctx, Math.round(l.w) + " × " + Math.round(l.h), w - 18, ry + 12, 11, C.dim, "right");
+                this.rows.push({ x: mw, y: ry, w: w - mw, h: 25, e: l, native: true });
+            }
+            if (f.changed > changes.length) label(ctx, "First " + changes.length + " of " + f.changed, mw + 10, y + h - 10, 11, C.amber);
         }
 
         drawTop(ctx, x, y, w, h) {
@@ -265,7 +322,7 @@
             }
             const bw = Math.max(170, ...lines.map(([k, v]) => textWidth(ctx, v, 10) + 84));
             const bx = hv.x + bw + 12 > p.w ? hv.x - bw - 8 : hv.x + 12, by = hv.y + 14;
-            ctx.fillStyle = "rgba(2,12,18,0.95)";
+            ctx.fillStyle = C.card;
             ctx.fillRect(bx, by, bw, lines.length * 14 + 8);
             ctx.strokeStyle = C.line;
             ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, lines.length * 14 + 7);
@@ -288,7 +345,16 @@
         }
 
         mouse(type, x, y, e) {
+            if (type === "move" || type === "leave") {
+                const row = type === "move" && this.rows.find(r => r.native && inRect(r, x, y));
+                this.changeHover = row ? row.e : null;
+                this.pointerY = y;
+            }
             if (type == "wheel") {
+                if (this.pointerY > this.split) {
+                    this.firstChange += Math.sign(e.deltaY) * 3;
+                    return true;
+                }
                 this.zoom(this.last ? this.last[0] : x, (e && e.deltaY || 0) > 0 ? 1.25 : 0.8);
                 return true;
             }
