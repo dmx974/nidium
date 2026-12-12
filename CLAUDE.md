@@ -895,6 +895,12 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
 - Nidium fires a `change` event on an element when a layout property changes: don't use this name for your own events.
 - There is no hover event: `mousemove` on a parent gives the element under the mouse in `e.target`. Scroll events are named
   `scroll` and only sent to elements with `scrollableY`.
+- **Default wheel direction in Nidium**. Rolling the wheel **down** must move page content **up** and the scrollbar
+  thumb **down**. Convert SDL's negative Y once in `UIInterface::handleEvent` to positive `relY`, increasing `scrollTop`.
+  Wheel up does the reverse. Keep Canvas, DOM, UI.Scroller, Tree and Inspector on that engine default. Leave
+  `invert` off by default. JS can set `window.scrollDirection = "reverse"` for this window or restore `"normal"`
+  (the default). Simulated wheel deltas are already in pixels and keep their requested direction.
+  Run `tests/jsunittest/Mouse.js` after input changes. Its `_systemEvent` test exercises both directions through SDL.
 - Colors are the ones of CSS (`SkiaContext::ParseColor()`): `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` (the alpha is
   last: 8 digits were read as `#aarrggbb` before December 2026), `rgb()` and `hsl()` with commas or spaces and an
   alpha that is a number or a percentage, the names, `transparent`. Not `oklch()`, `color-mix()`... which only the

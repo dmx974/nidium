@@ -1372,6 +1372,30 @@ bool JSWindow::JSSetter_cornerRadius(JSContext *cx, JS::MutableHandleValue vp)
     return true;
 }
 
+bool JSWindow::JSGetter_scrollDirection(JSContext *cx, JS::MutableHandleValue vp)
+{
+    JSString *str = JS_NewStringCopyZ(cx, m_ReverseScroll ? "reverse" : "normal");
+    if (!str) return false;
+    vp.setString(str);
+    return true;
+}
+
+bool JSWindow::JSSetter_scrollDirection(JSContext *cx, JS::MutableHandleValue vp)
+{
+    bool normal = false, reverse = false;
+    if (vp.isString()) {
+        JS::RootedString str(cx, vp.toString());
+        if (!JS_StringEqualsAscii(cx, str, "normal", &normal)
+            || !JS_StringEqualsAscii(cx, str, "reverse", &reverse)) return false;
+    }
+    if (!normal && !reverse) {
+        JS_ReportErrorUTF8(cx, "window.scrollDirection expects 'normal' or 'reverse'");
+        return false;
+    }
+    m_ReverseScroll = reverse;
+    return true;
+}
+
 /* window.aspectRatio / window.setAspectRatio(ratio) : lock content width/height ratio (0 = unlocked) */
 bool JSWindow::JSGetter_aspectRatio(JSContext *cx, JS::MutableHandleValue vp)
 {
@@ -2142,6 +2166,7 @@ JSPropertySpec *JSWindow::ListProperties()
         CLASSMAPPER_PROP_GS(JSWindow, backdrop),
         CLASSMAPPER_PROP_GS(JSWindow, cornerRadius),
         CLASSMAPPER_PROP_GS(JSWindow, aspectRatio),
+        CLASSMAPPER_PROP_GS(JSWindow, scrollDirection),
         CLASSMAPPER_PROP_GS(JSWindow, top),
         CLASSMAPPER_PROP_GS(JSWindow, left),
         CLASSMAPPER_PROP_GS(JSWindow, innerWidth),

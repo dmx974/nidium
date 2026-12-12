@@ -252,14 +252,28 @@ Tests.registerAsync("Mouse the real mouse, wheel and keyboard are ignored for 1 
 
         // Past the second, the system has the application again
         setTimeout(function() {
-            MouseSteps([system], function() {
+            var down, up, reversed;
+            var initial = window.scrollDirection;
+            MouseSteps([system, function() {
+                down = box.scrollTop;
+                window._systemEvent("wheel", 50, 50, 0, 1);
+            }, function() {
+                up = box.scrollTop;
+                window.scrollDirection = "reverse";
+                window._systemEvent("wheel", 50, 50, 0, 1);
+            }], function() {
+                reversed = box.scrollTop;
+                window.scrollDirection = initial;
                 end(function() {
                     Assert.equal(ignored.join(), "", "nothing of the system while simulated input drives");
                     Assert.equal(scrolled, 0, "the wheel of the system didn't scroll");
                     all.forEach(function(n) {
                         Assert.ok(got.indexOf(n) >= 0, n + " of the system after 1 s : " + got.join());
                     });
-                    Assert.notEqual(box.scrollTop, 0, "the wheel of the system scrolls after 1 s");
+                    Assert.equal(initial, "normal", "wheel down moves the page up by default");
+                    Assert.ok(down > 0, "SDL wheel down (-1) increases scrollTop and moves the page up");
+                    Assert.equal(up, 0, "SDL wheel up (+1) reverses the previous step");
+                    Assert.equal(reversed, down, "JS can reverse the wheel for this window");
                 });
             });
         }, 1100);

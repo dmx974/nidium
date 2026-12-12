@@ -59,6 +59,7 @@ public:
     void resized(int width, int height);
     void fireResize(int width, int height);
     void mouseWheel(int xrel, int yrel, int x, int y);
+    bool reverseScroll() const { return m_ReverseScroll; }
     void mouseMove(int x, int y, int xrel, int yrel);
     void mouseClick(int x, int y, int state, int button, int clicks);
     void systemMenuClicked(const char *id);
@@ -163,6 +164,7 @@ protected:
     NIDIUM_DECL_JSGETTERSETTER(backdrop);
     NIDIUM_DECL_JSGETTERSETTER(cornerRadius);
     NIDIUM_DECL_JSGETTERSETTER(aspectRatio);
+    NIDIUM_DECL_JSGETTERSETTER(scrollDirection);
     NIDIUM_DECL_JSCALL(setAspectRatio);
 
 private:
@@ -200,6 +202,7 @@ private:
         keyboard). |m_Simulating| : the event given now is the simulated one.
     */
     bool m_Simulating = false;
+    bool m_ReverseScroll = false;
     bool realMouseIgnored() const;
 
     /* simulateFileDialog() : what the next dialog gives, without showing it */

@@ -464,8 +464,13 @@ void UIInterface::handleEvent(const SDL_Event *event)
             }
 
             InputHandler *inputHandler = m_NidiumCtx->getInputHandler();
-            int wx = event->wheel.x * this->getScrollWheelMultiplier();
-            int wy = event->wheel.y * this->getScrollWheelMultiplier();
+            // SDL wheel down is negative. Convert once, here: positive relY
+            // increases scrollTop, moving the page up and its thumb down.
+            // Keep each backend's existing horizontal direction and step.
+            const int step = this->getScrollWheelMultiplier();
+            int wx = event->wheel.x * step;
+            int wy = -event->wheel.y * abs(step);
+            if (window && window->reverseScroll()) wy = -wy;
             /* Position of the mouse, relative to the window */
             int cx = event->wheel.mouse_x;
             int cy = event->wheel.mouse_y;

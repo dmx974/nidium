@@ -402,6 +402,8 @@ interface NidiumWindow extends NidiumEventEmitter {
     cornerRadius: number;
     /** Locked content aspect ratio (width / contentHeight), or 0 for free resize. */
     aspectRatio: number;
+    /** Vertical system wheel per window. By default wheel down moves page content up. */
+    scrollDirection: "normal" | "reverse";
     canvas: Canvas;
     readonly navigator: NidiumNavigator;
     readonly __nidium__: NidiumInfo;
