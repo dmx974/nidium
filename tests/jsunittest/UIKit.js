@@ -47,6 +47,40 @@ function width(button) {
     return Number(button.style.width);
 }
 
+Tests.registerAsync("Lucide icons use NML classes and reactive names", function(next) {
+    const id = name("lucide");
+    create('<icon id="' + id + '" name="lucide:arrow-big-left" class="w-12 h-12"/>', function(container) {
+        try {
+            const icon = find(container, id);
+            Assert.equal(icon.name, "lucide:arrow-big-left");
+            Assert.equal(Number(icon.style.width), 48);
+            Assert.equal(Number(icon.style.height), 48);
+            Assert(UI.iconNames().includes(icon.name), "catalogue contains the requested icon");
+            const ctx = new Canvas(48, 48).getContext("2d");
+            Assert(UI.drawIcon(ctx, icon.name, 24, 24, 48, "#ff0000"), "draws a Lucide path");
+            icon.name = "lucide:rocket";
+            Assert(UI.drawIcon(ctx, icon.name, 24, 24, 24, "#00ff00"), "the name can be changed");
+            Assert(!UI.drawIcon(ctx, "lucide:__proto__", 24, 24, 24), "invalid names are ignored");
+        } finally { done(container, next); }
+    });
+});
+
+Tests.registerAsync("Frame changes are opt-in and bounded", function(next) {
+    const before = document.getFrameRecords(-1, true);
+    const since = before.length ? before[before.length - 1].frame : -1;
+    Assert.equal(document.getFrameChanges(-1), null, "an unknown frame has no trace");
+    create('<section class="w-12 h-12 bg-blue-500"/>', function(container) {
+        try {
+            const frames = document.getFrameRecords(since);
+            Assert(frames.length > 0, "observed a frontend frame");
+            const changes = document.getFrameChanges(frames[0].frame);
+            Assert(Array.isArray(changes), "traced frames expose a change list");
+            Assert(changes.length <= 64, "per-frame limit");
+            Assert(changes.every(c => c.idx >= 0 && c.mask > 0 && c.mask < 128), "every change has a reason");
+        } finally { done(container, next); }
+    });
+});
+
 Tests.registerAsync("UIKit props from attributes", function(next) {
     const b = Elements.Create("ui-button", { variant: "outline", size: "sm" });
     Assert.equal(b.variant, "outline", "variant from the attribute");

@@ -228,11 +228,49 @@
         return lines;
     };
 
-    /*
-        An icon : a shape of the icon fonts ("ion-..." of ionicons, "fa-..."
-        of FontAwesome) drawn at |x|, |y| (its center), of |size| pixels
-    */
+    // The paths are loaded only by applications using Lucide. Cache geometry,
+    // not bitmaps, so a change of size, scale or theme never needs a new path.
+    let lucide;
+    const vectors = new Map();
+    function catalogue() {
+        return lucide || (lucide = JSON.parse(File.readSync("embed://framework/icons/lucide.json", { encoding: "utf8" })));
+    }
+
+    UI.iconNames = function(collection = "lucide") {
+        if (collection === "lucide") return Object.keys(catalogue().paths).map(name => "lucide:" + name);
+        if (collection === "fa" || collection === "ion") {
+            return Object.keys(window.fontShapes).filter(name => name.startsWith(collection + "-")).sort();
+        }
+        return [];
+    };
+
+    // Center in logical pixels, as for the original FontAwesome and Ionicons glyphs.
     UI.drawIcon = function(ctx, shape, x, y, size, color) {
+        if (typeof shape === "string" && shape.startsWith("lucide:")) {
+            const data = catalogue();
+            let name = shape.slice(7);
+            if (Object.hasOwn(data.aliases, name)) name = data.aliases[name];
+            if (!Object.hasOwn(data.paths, name) || !(size > 0)) return false;
+            let vector = vectors.get(name);
+            if (!vector) {
+                vector = { stroke: new Path2D(data.paths[name]), fill: data.fills[name] && new Path2D(data.fills[name]) };
+                vectors.set(name, vector);
+            }
+            ctx.save();
+            ctx.translate(x - size / 2, y - size / 2);
+            ctx.scale(size / 24, size / 24);
+            ctx.lineWidth = 2;
+            ctx.lineCap = "round";
+            ctx.lineJoin = "round";
+            ctx.strokeStyle = color || ctx.fillStyle;
+            ctx.stroke(vector.stroke);
+            if (vector.fill) {
+                if (color) ctx.fillStyle = color;
+                ctx.fill(vector.fill);
+            }
+            ctx.restore();
+            return true;
+        }
         const glyph = window.fontShapes && window.fontShapes[shape];
         if (!glyph) {
             return false;
@@ -243,6 +281,7 @@
         ctx.fontSize = size;
         ctx.fontStyle = "normal";
         ctx.textBaseline = "middle";
+        ctx.textAlign = "left";
         if (color) {
             ctx.fillStyle = color;
         }

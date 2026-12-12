@@ -120,7 +120,7 @@
             }
 
             /* The content : icon (or spinner) and label, centered */
-            const glyph = !this.loading && this.icon && window.fontShapes[this.icon];
+            const glyph = !this.loading && this.icon;
             const font = { fontSize: size.fontSize, fontFamily: t.fontFamilyStrong };
             const labelWidth = this.label ? UI.measureText(this.label, font) : 0;
             const iconWidth = (glyph || this.loading) ? size.iconSize : 0;

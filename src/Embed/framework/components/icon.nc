@@ -14,6 +14,13 @@
                 super(attr);
 
                 this.shape = attr.shape || "";
+                if (!this.shape) {
+                    this.name = attr.name || "";
+                    if (!this.style.width) this.style.width = Number(attr.size) || 24;
+                    if (!this.style.height) this.style.height = Number(attr.size) || 24;
+                    if (attr.color) this.style.color = attr.color;
+                    return;
+                }
                 this.style.coating = 4;
 
                 if (!this.style.lineHeight) {
@@ -21,8 +28,26 @@
                 }
             }
 
+            // Element has already merged NSS, Tailwind and inline styles.
+            // Only legacy shape icons use the fixed .icon font layout.
+            updateNSS() {
+                if (this.shape) super.updateNSS();
+            }
+
+            get name() { return this._name; }
+            set name(value) {
+                this._name = value;
+                this.requestPaint();
+            }
+
             paint(ctx, width, height) {
                 super.paint(ctx, width, height);
+
+                if (!this.shape) {
+                    UI.drawIcon(ctx, this.name, width / 2, height / 2,
+                        Math.min(width, height), this.style.color || UI.theme.foreground);
+                    return;
+                }
 
                 let ox = 0;
                 let icon = window.fontShapes[this.shape];

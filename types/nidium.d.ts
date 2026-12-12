@@ -1848,6 +1848,8 @@ interface NidiumUI {
     measureText(text: string, font?: NidiumUIFont): number;
     setFont(ctx: CanvasRenderingContext2D, font?: NidiumUIFont): void;
     wrapText(text: string, width: number, font?: NidiumUIFont): string[];
+    /** Canonical names accepted by drawIcon, <icon> and <ui-icon>. */
+    iconNames(collection?: "lucide" | "ion" | "fa"): string[];
     drawIcon(ctx: CanvasRenderingContext2D, shape: string, x: number, y: number, size: number, color?: string): boolean;
     isInside(parent: Canvas, el: Canvas | null): boolean;
     contentMoved(container: Canvas): void;

@@ -170,7 +170,8 @@
 
             // If element is a ShadowRoot, we need to get the styling
             // information from the parent ShadowRoot
-            if (this.shadowRoot) {
+            // A reactive :class may run before the component is attached.
+            if (this.shadowRoot && this.getParent()) {
                 nss = this.getParent()[s_ShadowRoot].getNSS();
             } else {
                 nss = this[s_ShadowRoot].getNSS();
