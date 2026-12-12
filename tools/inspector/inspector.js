@@ -1126,7 +1126,7 @@
         p.memory.onHover = highlight;
         p.gpu = new GPUView(p);
         p.sound = new SoundView(p);
-        for (const v of [p.holo, p.xray, p.memory, p.gpu]) v.onPick = inspect;
+        for (const v of [p.holo, p.xray, p.gpu]) v.onPick = inspect;
         P.stream = HUD.panel(root, "", "", q => {
             HUD.frame(q);
             Metrics.stream(q, Insp.frames, 0, 0, q.w, q.h, false);

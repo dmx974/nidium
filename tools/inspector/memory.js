@@ -37,7 +37,7 @@
             this.busy = false;
             this.rows = [];
             this.hover = null;
-            this.onPick = null;
+            this.pinned = null;
             this.onHover = null;
             this.scroll = 0;
         }
@@ -57,6 +57,7 @@
         reset() {
             this.info = null;
             this.samples = [];
+            this.pinned = this.hover = null;
             this.scroll = 0;
         }
 
@@ -75,6 +76,7 @@
             const p = this.p, ctx = p.ctx, w = p.w, h = p.h, m = this.info;
             this.rows = [];
             const canvases = m ? m.canvases : [];
+            if (this.pinned) this.pinned = canvases.find(c => c.idx === this.pinned.idx) || null;
             const totals = {};
             for (const k in KINDS) totals[k] = 0;
             for (const c of canvases) for (const [k, b] of this.split(c)) totals[k] += b;
@@ -104,7 +106,16 @@
             const y2 = top + heapH + 10, h2 = h - y2 - 12;
             const lw = Math.round((w - 38) * 0.6);
             this.drawCanvases(ctx, 14, y2, lw, h2, canvases, totals);
-            this.drawTextures(ctx, 24 + lw, y2, w - 38 - lw, h2, m ? m.textures : []);
+            const detailH = this.pinned ? 96 : 0;
+            if (this.pinned) {
+                const c = this.pinned, x = 24 + lw, width = w - 38 - lw;
+                this.box(ctx, x, y2, width, 86, "PINNED SURFACE", "CLICK ROW AGAIN TO RELEASE");
+                HUD.label(ctx, c.label, x + 12, y2 + 32, 13, C.hi, true, "left", width - 24);
+                text(ctx, c.width + " × " + c.height + "   " + (c.reason || c.type), x + 12, y2 + 52, 11, C.cyan);
+                HUD.label(ctx, this.split(c).map(([k, b]) => KINDS[k].label + "  " + bytes(b)).join("    ") || "No allocation",
+                    x + 12, y2 + 70, 11, C.text, false, "left", width - 24);
+            }
+            this.drawTextures(ctx, 24 + lw, y2 + detailH, w - 38 - lw, h2 - detailH, m ? m.textures : []);
             this.drawTip(ctx, w, h);
         }
 
@@ -238,8 +249,9 @@
                 const row = { x, y: ry, w, h: rowH, id: c.id, c };
                 this.rows.push(row);
                 const hov = this.hover && this.hover.row && this.hover.row.c.idx == c.idx;
-                if (hov) {
-                    ctx.fillStyle = "rgba(79,227,255,0.08)";
+                const pinned = this.pinned && this.pinned.idx === c.idx;
+                if (hov || pinned) {
+                    ctx.fillStyle = pinned ? C.selected : C.hover;
                     ctx.fillRect(x + 2, ry, w - 4, rowH);
                 }
                 let name = c.label;
@@ -303,16 +315,16 @@
 
         drawTip(ctx, w, h) {
             const r = this.hover && this.hover.row;
-            if (!r || !r.c) return;
+            if (!r || !r.c || this.pinned?.idx === r.c.idx) return;
             const c = r.c, lines = [[c.label, ""], ["PIXELS", c.width + "×" + c.height + (c.samples > 1 ? "  " + c.samples + " SAMPLES" : "")]];
             if (c.surface) lines.push([c.type == "webgl" ? "FRAMEBUFFER" : "SURFACE", bytes(c.surface)]);
             if (c.recording) lines.push(["RECORD", c.record ? bytes(c.record) : "not composed yet"]);
             if (c.cached) lines.push(["CACHED IMAGE", bytes(c.cached)]);
             if (c.reason && !c.recording) lines.push(["WHY", c.reason]);
-            lines.push(["", c.id ? "CLICK : SELECT IT" : "NOT IN THE TREE"]);
+            lines.push(["", "CLICK TO PIN"]);
             const bw = Math.max(...lines.map(([k, v]) => textWidth(ctx, k, 9) + textWidth(ctx, v, 9))) + 30, bh = lines.length * 14 + 8;
             const bx = Math.min(this.hover.x + 12, w - bw - 6), by = Math.min(this.hover.y + 14, h - bh - 6);
-            ctx.fillStyle = "rgba(2,10,16,0.94)";
+            ctx.fillStyle = C.card;
             ctx.fillRect(bx, by, bw, bh);
             ctx.strokeStyle = C.line;
             ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
@@ -331,8 +343,8 @@
             } else if (type == "leave") {
                 if (this.hover && this.onHover) this.onHover(0);
                 this.hover = null;
-            } else if (type == "down" && row && row.id && this.onPick) {
-                this.onPick(row.id);
+            } else if (type == "down" && row) {
+                this.pinned = this.pinned?.idx === row.c.idx ? null : row.c;
             } else if (type == "wheel" && e) {
                 this.scroll += (e.deltaY || 0) > 0 ? 3 : -3;
             }
