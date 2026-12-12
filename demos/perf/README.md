@@ -9,14 +9,25 @@ average over 5 s, after a 1 s warm-up. The loop then stops, so an idle window co
 - [list](list/index.nml): a `<ui-virtual-list>` of 1 000 000 rows, scrolled 6 px per frame.
 - [text](text/index.nml): 2 000 labels, each one's text changed every frame (fixed size, so no new layout).
 
-Run one from the root of the sources (the log goes to the console of `nidium.exe`, which is the terminal it
-was started from):
+## Installation
 
-    bin\nidium.exe demos\perf\boxes\index.nml
+[Set up Nidium](../../docs/en/guide/getting-started/installing.md) once. These benchmarks have no additional installation step.
+
+## Run
+
+Double-click `index.nml` or open Windows Command Prompt, macOS Terminal or a Linux shell in the chosen benchmark folder and run the following command.
+
+```text
+nidium index.nml
+```
+
+For live reload, use `nidium index.nml --dev`.
+
+Use the terminal to see timing logs.
 
 ## Numbers
 
-Measured on 2026-12-10, Windows 10, NVIDIA GeForce RTX 4090, display at 164 Hz, OpenGL build (`bin\nidium.exe`).
+Measured on 2026-12-10, Windows 10, NVIDIA GeForce RTX 4090, display at 164 Hz, OpenGL build (`nidium`).
 The steps are the averages of `NIDIUM_FRAME_TIMING=1` (set in the environment of the process), in ms per frame, over
 the frames after the warm-up (the first 120-frame line is skipped):
 

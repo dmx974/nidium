@@ -2,10 +2,19 @@
 
 Edit the files of a running application and see the change at once, as with Vite on the web. The dev mode is written in JS: `src/Embed/lib/HotReload.js`.
 
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
-bin\nidium.exe demos\basics\hot-reload\index.nml
-bin\nidium.exe demos\basics\todo\index.nml --dev      # any application
-```
+
+For live reload, use `nidium index.nml --dev`.
 
 It is on with `<dev>true</dev>` in the `<meta>` of the NML (this demo has it), or with the `--dev` argument. The console prints `[hot] dev mode : watching 3 file(s)`.
 

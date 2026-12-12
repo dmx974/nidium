@@ -1,8 +1,22 @@
 # Basics
 
-Small demos for discovering nidium. Each folder has an `index.nml` and a README. Run one from the root of the
-sources with `bin\nidium.exe demos\basics\<name>\index.nml`, or double click the `.nml` file. The index of all the
-demos is [../README.md](../README.md).
+Most examples have their own folder and README. The transforms example runs directly in this folder. See the [demo catalog](../README.md).
+
+## Installation
+
+[Set up Nidium](../../docs/en/guide/getting-started/installing.md) once. These examples have no additional installation step.
+
+## Run
+
+Double-click `transform.nml` or run this command from this folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium transform.nml
+```
+
+For live reload, use `nidium transform.nml --dev`. For the other examples, open their own folder and double-click the entry file listed in their README.
+
+## Examples
 
 - [hello-world](hello-world/README.md): the smallest application, a centered title.
 - [counter](counter/README.md): a reactive count (`ref`, `computed`) changed by `<ui-button>`s.

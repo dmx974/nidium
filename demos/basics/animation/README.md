@@ -4,8 +4,16 @@ Two elements animated with `requestAnimationFrame()`: a box moves along a track 
 then `left`), and a bar fades in and out (`opacity`). The loop requests the next frame only while the
 animation runs; after 4 seconds it stops and the status line says so.
 
-Run it from the root of the sources:
+## Installation
 
-    bin\nidium.exe demos\basics\animation\index.nml
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
 
-or double click `index.nml`.
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
+```
+
+For live reload, use `nidium index.nml --dev`.

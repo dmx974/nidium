@@ -2,10 +2,23 @@
 
 An application built from three single-file components (`.nc`), in the style of Vue: a card with slots, a counter with events, a list item with props. The templates are a JS prototype: `src/Embed/lib/Template.js`.
 
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
-bin\nidium.exe demos\basics\components-nml2\index.nml
-bin\nidium.exe demos\basics\components-nml2\test.nml     # the same, driven by test.js (real mouse events)
-```
+
+For live reload, use `nidium index.nml --dev`.
+
+### Additional commands
+
+- `nidium test.nml` — the same, driven by test.js
 
 A component is a `<component name="x-...">` block, in an NML or in its own `.nc` file, with:
 
