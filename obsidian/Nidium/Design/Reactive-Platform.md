@@ -1,5 +1,7 @@
 # Reactive platform: components, signals, stores, toolchain, agents
 
+> [[Wheel|Default scrolling]] · Wheel down moves content up and the scrollbar thumb down. This works without component options.
+
 Status: design, 2026-12-10. Companion of [[NSS-NML-Engine]] (the native element engine this builds on) and [[MasterRoadmap]].
 
 ## The philosophy

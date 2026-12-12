@@ -1,5 +1,7 @@
 # Master Roadmap — nidium
 
+> [[Wheel|Default scrolling]] · Wheel down moves content up and the scrollbar thumb down. This works without component options.
+
 See also: [[now]] (where we are, next action) · [[Architecture]] (map of the code) · [[Audio2]] (next audio engine)
 
 ## Context

@@ -21,6 +21,10 @@ and the frontend (OpenGL, with audio and video) were ported to Windows (see the 
 
 ## Git & Obsidian Workflow
 
+- **Scrolling invariant**. Wheel down → page content moves up → scrollbar thumb moves down. This must work
+  with a plain `<ui-scroll-area>` and zero options. Nidium inverts SDL Y once. Keep `invert` off by default.
+  See [the wheel contract and regression tests](obsidian/Nidium/Architecture/Wheel.md).
+
 - **Prefer frequent, small, atomic commits**: commit and push each logical fix/change as soon as it is verified rather than batching unrelated work into large commits.
 - **Keep the Obsidian vault up to date**: update `obsidian/Nidium/Status/now.md` (and relevant architecture/roadmap notes) as changes land.
 - **Never commit** untracked scratch/WIP directories (e.g., `demos/browser/`), local Obsidian UI state (`obsidian/Nidium/.obsidian/appearance.json`), or dirty submodule pointers (`src/libapenetwork`) unless explicitly requested.

@@ -1,5 +1,7 @@
 # NSS / NML engine: state in 2026 and the plan to make it 100x faster
 
+> [[Wheel|Default scrolling]] · Wheel down moves content up and the scrollbar thumb down. This works without component options.
+
 Measured on Windows 10, RTX 4090, release build, OpenGL (2026-12-10). The benchmarks are N divs of 8x6 pixels with a background, all visible. See [[MasterRoadmap]].
 
 ## What exists (the design of 2016)

@@ -1,5 +1,7 @@
 # Audio 2 — a DAW-grade engine
 
+> [[Wheel|Default scrolling]] · Wheel down moves content up and the scrollbar thumb down. This works without component options.
+
 See [[Architecture]] · [[MasterRoadmap]] · [[now]]. Status: design, to approve (2026-12-10). Owner: opus-audio. The user-facing reference stays `docs/en/guide/media/audio.md`.
 
 Goal (from the user): rebuild "a kind of Cubase" in nidium, with a UI at 165 fps and the lowest latency the hardware allows. This note decides the architecture, the numbers we promise, and the phases. Every phase ships, keeps the current API (`Audio.getContext`, the nodes, the custom nodes, `Sound.js`, the demos) and passes the AV tests.

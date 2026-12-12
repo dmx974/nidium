@@ -1,5 +1,7 @@
 # Now — status on 2026-12-12
 
+> [[Wheel|Default scrolling]] · Wheel down moves content up and the scrollbar thumb down. This works without component options.
+
 See [[MasterRoadmap]] · [[Architecture]] · [[Audio2]]
 
 ## Where we are

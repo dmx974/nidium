@@ -1,5 +1,7 @@
 # Architecture — map of the code
 
+> [[Wheel|Default scrolling]] · Wheel down moves content up and the scrollbar thumb down. This works without component options.
+
 See [[MasterRoadmap]] · [[now]] · [[Audio2]]. The detailed (and up to date) reference is `CLAUDE.md` at the root of the repository.
 
 ## Products
