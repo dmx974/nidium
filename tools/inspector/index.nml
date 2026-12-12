@@ -1,6 +1,6 @@
 <application>
     <meta>
-        <title>Inspector</title>
+        <title>Nidium Inspector</title>
         <viewport>1440x900</viewport>
         <resizable>true</resizable>
         <titlebar>nidium</titlebar>
@@ -10,6 +10,9 @@
         <script src="hud.js"></script>
         <script src="panels.js"></script>
         <script src="holo.js"></script>
+        <script src="preview.js"></script>
+        <script src="sources.js"></script>
+        <script src="performance.js"></script>
         <script src="xray.js"></script>
         <script src="sound.js"></script>
         <script src="gpu.js"></script>

@@ -40,23 +40,25 @@
                 return;
             }
             const layers = [
-                { name: "margin", v: info.box.margin, color: "rgba(246, 178, 107, 0.30)", line: "rgba(246, 178, 107, 0.8)" },
-                { name: "border", v: info.box.border, color: "rgba(253, 221, 155, 0.22)", line: "rgba(253, 221, 155, 0.7)" },
-                { name: "padding", v: info.box.padding, color: "rgba(147, 196, 125, 0.30)", line: "rgba(147, 196, 125, 0.8)" }
+                { name: "margin", v: info.box.margin, tone: HUD.C.amber },
+                { name: "border", v: info.box.border, tone: HUD.C.violet },
+                { name: "padding", v: info.box.padding, tone: HUD.C.green }
             ];
             const step = Math.min(26, Math.max(14, (h - 40) / 6));
             let x = 8, y = 8, bw = w - 16, bh = h - 16;
             UI.setFont(ctx, { fontSize: 11, fontFamily: MONO() });
             const num = (v) => (v ? String(Math.round(v * 10) / 10) : "\u2013");
             for (const l of layers) {
-                ctx.fillStyle = l.color;
+                ctx.fillStyle = t.card;
                 ctx.fillRect(x, y, bw, bh, 4);
-                ctx.strokeStyle = l.line;
+                ctx.fillStyle = HUD.hexA(l.tone, 0.07);
+                ctx.fillRect(x, y, bw, bh, 4);
+                ctx.strokeStyle = HUD.hexA(l.tone, 0.52);
                 ctx.lineWidth = 1;
                 HUD.dash(ctx, l.name == "margin" ? [3, 3] : []);
                 ctx.strokeRect(x + 0.5, y + 0.5, bw - 1, bh - 1, 4);
                 HUD.dash(ctx, []);
-                ctx.fillStyle = t.mutedForeground;
+                ctx.fillStyle = l.tone;
                 ctx.fillText(l.name, x + 6, y + 9);
                 ctx.fillStyle = t.foreground;
                 const [tp, rp, bp, lp] = l.v;
@@ -70,9 +72,9 @@
                 bw -= step * 2;
                 bh -= step * 2;
             }
-            ctx.fillStyle = "rgba(111, 168, 220, 0.35)";
+            ctx.fillStyle = HUD.hexA(HUD.C.blue, 0.16);
             ctx.fillRect(x, y, bw, bh, 3);
-            ctx.strokeStyle = "rgba(111, 168, 220, 0.9)";
+            ctx.strokeStyle = HUD.C.blue;
             ctx.strokeRect(x + 0.5, y + 0.5, bw - 1, bh - 1, 3);
             const p = info.box.padding, b = info.box.border;
             const cw = info.w - p[1] - p[3] - b[1] - b[3], ch = info.h - p[0] - p[2] - b[0] - b[2];
@@ -90,6 +92,7 @@
     class Props extends UI.Component {
         get focusable() { return true; }
         get acceptsText() { return !!this._edit; }
+        get wantsTab() { return !!(this._edit?.adding && this._edit.field === "key"); }
 
         constructor(attributes) {
             super(attributes);
@@ -124,10 +127,19 @@
             const r = this._rows[i];
             this.commit();
             if (!r || r.title) return;
+            if (r.source) {
+                this.emit("source", { file: r.source });
+                return;
+            }
+            if (r.watchable && e.layerX < 32) {
+                this.emit("watch", { key: r.key });
+                return;
+            }
             if (r.add) {
                 this._edit = { section: r.section, key: "", text: "", adding: true, field: "key" };
             } else if (r.editable) {
-                this._edit = { section: r.section, key: r.key, text: r.value == null ? "" : String(r.value) };
+                const value = r.value == null ? "" : String(r.value);
+                this._edit = { section: r.section, key: r.key, text: value, original: value, selectAll: true };
             }
             UI.focus(this);
             this.requestPaint();
@@ -139,6 +151,8 @@
                 if (text == ":") { this._edit.field = "value"; this.requestPaint(); return; }
                 this._edit.key += text;
             } else {
+                if (this._edit.selectAll) this._edit.text = "";
+                this._edit.selectAll = false;
                 this._edit.text += text;
             }
             this.requestPaint();
@@ -148,8 +162,12 @@
             const ed = this._edit;
             if (!ed) return super.onKeyDown(e);
             switch (e.keyCode) {
+                case 65:
+                    if (e.ctrlKey || e.metaKey) { ed.selectAll = true; this.requestPaint(); }
+                    return;
                 case 8:
-                    if (ed.adding && ed.field == "key") ed.key = ed.key.slice(0, -1);
+                    if (ed.selectAll) { ed.text = ""; ed.selectAll = false; }
+                    else if (ed.adding && ed.field == "key") ed.key = ed.key.slice(0, -1);
                     else if (ed.adding && !ed.text) ed.field = "key";
                     else ed.text = ed.text.slice(0, -1);
                     this.requestPaint();
@@ -158,12 +176,19 @@
                     if (ed.adding && ed.field == "key") { ed.field = "value"; this.requestPaint(); return; }
                     break;
                 case 13: this.commit(); return;
-                case 27: this._edit = null; this.requestPaint(); return;
+                case 27:
+                    if (ed.sent) this.emit("edit", { section: ed.section, key: ed.key, value: ed.original });
+                    this._edit = null;
+                    this.requestPaint();
+                    return;
                 case 38: case 40: {
                     /* A number : the arrows change it (Shift : by 10) */
-                    const n = parseFloat(ed.text);
-                    if (!isNaN(n)) {
-                        ed.text = String(Math.round((n + (e.keyCode == 38 ? 1 : -1) * (e.shiftKey ? 10 : 1)) * 100) / 100);
+                    const match = /^(-?\d+(?:\.\d+)?)(%|px)?$/.exec(ed.text);
+                    if (match && !ed.adding) {
+                        const n = Number(match[1]);
+                        ed.text = String(Math.round((n + (e.keyCode == 38 ? 1 : -1) * (e.shiftKey ? 10 : 1)) * 100) / 100) + (match[2] || "");
+                        ed.sent = true;
+                        ed.selectAll = false;
                         this.emit("edit", { section: ed.section, key: ed.key, value: ed.text, live: true });
                         this.requestPaint();
                     }
@@ -177,7 +202,8 @@
             const ed = this._edit;
             if (!ed) return;
             this._edit = null;
-            if (ed.key) this.emit("edit", { section: ed.section, key: ed.key, value: ed.text });
+            if (ed.key && (ed.adding || ed.sent || ed.text !== ed.original))
+                this.emit("edit", { section: ed.section, key: ed.key, value: ed.text });
             this.requestPaint();
         }
 
@@ -209,11 +235,13 @@
                     return;
                 }
                 const key = ed && ed.adding ? ed.key : r.key;
-                ctx.fillStyle = t.primary;
-                ctx.fillText(key, 12, y + 11);
+                if (r.watchable) HUD.icon(ctx, r.armed ? "circle-dot" : "circle", 16, y + 11, 12, r.armed ? HUD.C.red : HUD.C.dim);
+                const kx = r.watchable ? 30 : 12;
+                ctx.fillStyle = r.armed ? HUD.C.red : t.primary;
+                ctx.fillText(HUD.fit(ctx, key, kw - kx), kx, y + 11);
                 if (ed) {
                     const vx = kw + 6, vw = w - kw - 10;
-                    ctx.fillStyle = t.background;
+                    ctx.fillStyle = ed.selectAll ? t.accent : t.background;
                     ctx.fillRect(vx - 4, y + 2, vw, 18, 4);
                     ctx.strokeStyle = t.ring;
                     ctx.lineWidth = 1;
@@ -226,11 +254,8 @@
                     return;
                 }
                 const v = r.value === null || r.value === undefined ? "" : String(r.value);
-                ctx.fillStyle = r.color || (typeof r.value == "number" ? "#ffb13b" : typeof r.value == "boolean" ? "#ff6ad5" : t.foreground);
-                let text = v;
-                const max = w - kw - 16;
-                while (text.length > 1 && ctx.measureText(text).width > max) text = text.slice(0, -2);
-                if (text !== v) text += "\u2026";
+                ctx.fillStyle = r.color || (typeof r.value == "number" ? HUD.C.amber : typeof r.value == "boolean" ? HUD.C.pink : t.foreground);
+                const text = HUD.fit(ctx, v, w - kw - 16);
                 /* A color : its swatch */
                 if (/^(#|rgb|hsl)/.test(v)) {
                     ctx.fillStyle = v;

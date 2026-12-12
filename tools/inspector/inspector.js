@@ -4,31 +4,21 @@
  * that can be found in the LICENSE file.
  */
 
-/*
-    Nidium Inspector — Infinite-Canvas Pro Studio Layout (Light default + Dark mode)
-    - Left mini vertical icon rail (48px) with crisp FontAwesome glyphs & hover tooltips
-    - Full-screen center viewport (Hologram infinite canvas, Performance/Telemetry+Gauges/X-Ray/Profile/Memory/GPU,
-      Stores/Pinia, Router, Console+REPL, Audio) with compact top strip showing Heat, Pick, Record, Pause, Reload
-    - Right resizable sidebar (drag left border 260..680px, collapsible) with vertical split:
-        Top: Virtualized TreeView with vertical indent guide lines, collapse/expand, #id & .classes
-        Bottom: Node Inspector (Tailwind/NSS live class pills, Box Model, editable Layout/Paint/Props/NSS)
-*/
+// Nidium Inspector. Only visible panels sample their domain. The frame strip,
+// compositor trace, preview, tree and component editor share one selection.
 (function() {
-    const { C, STEPS, text, textWidth, hexA, clamp, inRect } = HUD;
+    const { C, text, textWidth, hexA, clamp, inRect } = HUD;
     const AGENT = File.readSync("agent.js", { encoding: "utf8" });
-
-    /* Light mode by default (zero blue!) */
-    HUD.setMode("light");
+    const { icon, label, rect } = HUD;
+    HUD.setMode("dark");
 
     const VIEWS = [
-        { key: "holo",    icon: "fa-cubes",      label: "Hologram" },
-        { key: "perf",    icon: "fa-tachometer", label: "Performance" },
-        { key: "stores",  icon: "fa-database",   label: "Stores" },
-        { key: "router",  icon: "fa-compass",    label: "Router" },
-        { key: "console", icon: "fa-terminal",   label: "Console" },
-        { key: "audio",   icon: "fa-volume-up",  label: "Audio" }
-    ];
-
+        ["elements", "panels-top-left", "Elements"], ["sources", "file-code", "Sources"],
+        ["perf", "activity", "Performance"], ["holo", "box", "3D"],
+        ["stores", "database", "Stores"], ["router", "route", "Router"],
+        ["console", "terminal", "Console"], ["audio", "audio-lines", "Audio"],
+        ["system", "cpu", "System"], ["nidium", "layers", "Nidium"]
+    ].map(([key, icon, label]) => ({ key, icon, label }));
     const PERF_SUBS = [
         { key: "telemetry", label: "Telemetry" },
         { key: "xray",      label: "X-Ray" },
@@ -40,17 +30,19 @@
     const NODE_SUBS = [
         { key: "styles", label: "Styles" },
         { key: "props",  label: "Props" },
+        { key: "signals", label: "Signals" },
         { key: "sheet",  label: "NSS" }
     ];
 
     const Insp = window.Inspector = {
         cdp: null,
-        mode: "light",
-        view: "holo",
+        mode: "dark",
+        view: "elements",
         perfSub: "telemetry",
         nodeSub: "styles",
         rightOpen: true,
-        rightW: 400,
+        leftOpen: true,
+        rightW: 326, leftW: 310,
         treeRatio: 0.48,
         collapsed: new Set(),
         tree: null,
@@ -60,7 +52,6 @@
         nodeInfo: null,
         nssSheet: {},
         twStats: null,
-        perfSnap: null,
         router: { active: false },
         store: { stores: [], history: [] },
         selectedStore: null,
@@ -70,7 +61,6 @@
         showEvents: false,
         frames: [],
         events: [],
-        memory: [],
         info: null,
         heat: false,
         recording: true,
@@ -78,69 +68,89 @@
         pick: false,
         offset: null,
         link: "CONNECTING",
-        url: "ws://127.0.0.1:9222/",
+        url: "ws://127.0.0.1:9223/",
         panels: {},
-        dirty: { rail: true, bar: true, tree: true, node: true, stores: true, router: true, console: true },
+        dirty: { rail: true, bar: true, tree: true, node: true, stream: true },
         started: Date.now()
     };
 
     const P = Insp.panels;
     let root = null;
     let barH = 32;
-    const RAIL_W = 48;
-    const TOP_H = 34;
-
     function markDirty(...keys) {
         for (const k of keys) Insp.dirty[k] = true;
     }
 
     function markAllDirty() {
+        for (const v of VIEWS) Insp.dirty[v.key] = true;
         for (const k of Object.keys(Insp.dirty)) Insp.dirty[k] = true;
         for (const p of Object.values(P)) {
             if (p && p.chromeKey !== undefined) p.chromeKey = "";
         }
     }
 
-    /* {{{ Theme Toggle (Light default / Dark) */
+    function tintTitle() {
+        const bar = document.getElementById("nidium-windowbar");
+        if (!bar) return;
+        bar.style.backgroundColor = C.panel;
+        bar.style.color = C.hi;
+        bar.style.borderColor = C.line;
+        bar.requestPaint();
+    }
 
     function setMode(mode) {
         Insp.mode = HUD.setMode(mode);
+        P.stage.preview.over = 0;
         if (W.elScroll) W.elScroll.style.backgroundColor = C.panel;
         if (W.storeScroll) W.storeScroll.style.backgroundColor = C.panel;
-        markAllDirty();
+        tintTitle();
         layout();
         if (W.boxModel) W.boxModel.requestPaint();
         if (W.elProps) W.elProps.requestPaint();
         if (W.storeProps) W.storeProps.requestPaint();
     }
 
-    /* }}} */
-    /* {{{ Connection & Smart Tab-Aware Polling */
-
+    // F12 supplies a page URL. Rediscover its ID when reconnecting after reload.
     function connect(url) {
+        url = url.replace(/^(ws:\/\/(?:127\.0\.0\.1|localhost):\d+\/)devtools\/page\/[^/]+$/, "$1");
         Insp.url = url;
         if (Insp.cdp) Insp.cdp.close();
         const cdp = Insp.cdp = new CDPClient(url, AGENT);
+        P.stage.sources.attach(cdp);
         Insp.link = "CONNECTING";
         markDirty("bar");
         cdp.on("open", () => { Insp.link = "AGENT"; markDirty("bar"); });
+        cdp.on("Nidium.focusInspector", () => window.open());
         cdp.on("agent", () => {
             Insp.link = "LIVE";
             Insp.linkSince = Date.now();
             Insp.offset = null;
+            Insp.frames = []; Insp.events = []; Insp.stats = computeStats();
+            Insp.selected = Insp.hovered = 0;
+            Insp.trap = null;
+            Insp.selectedStore = Insp.nodeInfo = Insp.tree = null;
+            Insp.collapsed.clear();
+            Insp.pick = Insp.paused = false;
+            for (const view of ["preview", "health", "sources", "holo"]) P.stage[view].reset();
+            P.stream.frozen = P.stage.frozen = P.stage.xray.frame = null;
+            P.tree.rows = null;
+            W.scriptFilter.value = "";
+            W.elProps.setSections([]);
+            if (Insp.view === "sources") P.stage.sources.enable();
             cdp.agent("info").then((info) => { Insp.info = info; markDirty("bar"); }).catch(() => {});
             cdp.agent("record", Insp.recording).catch(() => {});
             if (Insp.heat) cdp.agent("setHeat", true).catch(() => {});
             refreshTree(true);
-            refreshStores();
+            if (Insp.view === "stores") refreshStores();
             refreshTailwindStats();
-            refreshNSSSheet();
-            refreshRouter();
+            if (Insp.nodeSub === "sheet") refreshNSSSheet();
+            if (Insp.view === "router") refreshRouter();
             if (Insp.view == "holo") cdp.agent("layers").then((l) => { Insp.layers = l; P.stage.holo.setData(l); }).catch(() => {});
             if (P.stage && P.stage.sound) P.stage.sound.reset();
             if (P.stage && P.stage.gpu) P.stage.gpu.reset();
             if (P.stage && P.stage.memory) P.stage.memory.reset();
-            if (P.stage && P.stage.profile) P.stage.profile.reset();
+            P.stage.profile.reset();
+            placeEditor();
             markAllDirty();
         });
         cdp.on("agent-error", (e) => {
@@ -148,7 +158,12 @@
             addLog({ level: "error", time: Date.now(), args: [{ type: "error", text: e.error }] });
             markDirty("bar");
         });
-        cdp.on("close", () => { Insp.link = "LOST"; markDirty("bar"); });
+        cdp.on("close", () => {
+            Insp.link = "LOST";
+            P.stage.preview.reset();
+            P.stage.sources.reset();
+            markDirty("bar", "elements", "sources");
+        });
         cdp.on("Runtime.consoleAPICalled", (p) => !cdp.agentReady && addLog({
             level: p.type || "log", time: Date.now(),
             args: (p.args || []).map((a) => ({ type: a.type, text: a.value !== undefined ? String(a.value) : a.description || "" }))
@@ -158,11 +173,10 @@
     const ready = () => Insp.cdp && Insp.cdp.agentReady;
     const agent = (...args) => ready() ? Insp.cdp.agent(...args) : Promise.reject(new Error("not connected"));
     const targetNow = () => Insp.offset === null ? 0 : Date.now() - Insp.offset;
-
     let lastDrain = 0;
     setInterval(() => {
-        if (!ready() || Insp.draining) return;
-        const live = Insp.view == "perf" || Insp.view == "holo" || Insp.view == "audio" || Insp.pick;
+        if (!ready() || P.stage.sources.paused || Insp.draining) return;
+        const live = Insp.view == "perf" || Insp.view == "holo" || Insp.view == "elements" || Insp.pick;
         if (Date.now() - lastDrain < (live ? 55 : 180)) return;
         lastDrain = Date.now();
         Insp.draining = true;
@@ -174,7 +188,8 @@
             Insp.offset = Insp.offset === null ? off : Insp.offset * 0.9 + off * 0.1;
             Insp.native = d.native;
             if (d.logs && d.logs.length) for (const l of d.logs) addLog(l);
-            if (d.frames && d.frames.length) {
+            if (d.frames && d.frames.length && !Insp.paused) {
+                if (d.frames.some(f => f.drawn)) P.stage.preview.changed = true;
                 if (Insp.view == "holo" && P.stage && P.stage.holo) {
                     for (let i = d.frames.length - 1; i >= 0; i--) {
                         const f = d.frames[i];
@@ -186,7 +201,10 @@
                 }
                 Insp.frames.push(...d.frames);
                 if (Insp.frames.length > 2400) Insp.frames.splice(0, Insp.frames.length - 2400);
+                Insp.stats = computeStats();
                 markDirty("bar");
+                if (!P.stream.frozen) markDirty("stream");
+                if (!P.stage.frozen) markDirty("perf");
             }
             if (d.events && d.events.length) {
                 Insp.events.push(...d.events);
@@ -196,84 +214,86 @@
             if (d.repaints && d.repaints.length && Insp.view == "holo" && P.stage && P.stage.holo) {
                 P.stage.holo.repainted(d.repaints.map((r) => r[0]), Date.now());
             }
-            if (d.store && d.store.length) refreshStores();
+            if (d.store && d.store.length && Insp.view === "stores") refreshStores();
+            if (Insp.trap && d.armed === false && !Insp.trapPending && sent > Insp.trap.time) {
+                Insp.trap = null;
+                if (Insp.nodeInfo) updateNodeWidgets(Insp.nodeInfo);
+                markDirty("bar", "node");
+            }
             if (d.picked) {
                 Insp.pick = false;
-                if (!Insp.rightOpen) { Insp.rightOpen = true; layout(); }
-                selectElement(d.picked);
+                inspect(d.picked);
                 refreshTree();
                 markDirty("rail", "bar");
             }
         }, () => { Insp.draining = false; });
     }, 50);
 
+    let lastHealth = 0, lastTree = 0, lastPerf = 0;
     setInterval(() => {
-        if (!ready() || Insp.paused) return;
-        if (Insp.view == "holo" && !Insp.pollingLayers) {
-            Insp.pollingLayers = true;
-            agent("layers").then((l) => {
-                Insp.pollingLayers = false;
-                Insp.layers = l;
-                if (P.stage && P.stage.holo) P.stage.holo.setData(l);
-            }, () => { Insp.pollingLayers = false; });
-        } else if (Insp.view == "perf") {
-            if (Insp.perfSub == "telemetry" && !Insp.pollingPerf) {
-                Insp.pollingPerf = true;
-                agent("perfSnapshot").then((s) => {
-                    Insp.pollingPerf = false;
-                    Insp.perfSnap = s;
-                    if (s && s.tailwind) Insp.twStats = s.tailwind;
-                    if (s && s.memory) {
-                        Insp.memory.push({ t: Date.now(), rss: s.memory.rss, heap: s.memory.heapUsed });
-                        if (Insp.memory.length > 240) Insp.memory.shift();
-                    }
-                    markDirty("bar");
-                }, () => { Insp.pollingPerf = false; });
-            } else if (Insp.perfSub == "gpu" && !Insp.pollingGPU) {
-                Insp.pollingGPU = true;
-                agent("gpu").then((g) => { Insp.pollingGPU = false; P.stage.gpu.setData(g); }, () => { Insp.pollingGPU = false; });
-            } else if (Insp.perfSub == "memory" && !Insp.pollingMem) {
-                Insp.pollingMem = true;
-                agent("memstats").then((m) => { Insp.pollingMem = false; P.stage.memory.setData(m); }, () => { Insp.pollingMem = false; });
-            } else if (Insp.perfSub == "profile") {
-                if (P.stage && P.stage.profile) P.stage.profile.tick();
+        if (!ready() || P.stage.sources.paused || Insp.paused) return;
+        const p = P.stage, now = Date.now();
+        if (P.tree.visible || P.node.visible) {
+            if (now - lastTree >= 1200) {
+                lastTree = now;
+                refreshTree();
+                if (!Insp.recording) p.preview.changed = true;
             }
-        } else if (Insp.view == "audio" && !Insp.pollingSound) {
-            Insp.pollingSound = true;
-            agent("sound", P.stage.sound.since || 0).then((s) => { Insp.pollingSound = false; P.stage.sound.setData(s); }, () => { Insp.pollingSound = false; });
-        } else if (Insp.view == "router" && !Insp.pollingRouter) {
-            Insp.pollingRouter = true;
-            agent("routerInfo").then((r) => { Insp.pollingRouter = false; Insp.router = r || { active: false }; markDirty("router"); }, () => { Insp.pollingRouter = false; });
         }
-    }, 150);
-
-    setInterval(() => {
-        if (!ready() || Insp.paused) return;
-        if (Insp.rightOpen) {
-            refreshTree();
-            refreshTailwindStats();
+        switch (Insp.view) {
+            case "elements":
+                if (!Insp.pick && !Insp.hovered) p.preview.poll(Insp.cdp);
+                break;
+            case "holo":
+                if (Insp.layerPending) break;
+                Insp.layerPending = true;
+                agent("layers").then(l => { Insp.layers = l; p.holo.setData(l); })
+                    .catch(() => {}).finally(() => { Insp.layerPending = false; });
+                break;
+            case "system":
+            case "nidium":
+                if (now - lastHealth >= 495) {
+                    lastHealth = now;
+                    p.health.poll(agent, Insp.view, () => markDirty("system", "nidium"));
+                }
+                break;
+            case "audio": p.sound.poll(agent); break;
+            case "perf":
+                if (now - lastPerf < (Insp.perfSub === "memory" ? 495 : 245)) break;
+                lastPerf = now;
+                if (Insp.perfSub === "gpu") p.gpu.poll(agent);
+                if (Insp.perfSub === "memory") p.memory.poll(agent);
+                if (Insp.perfSub === "profile") p.profile.poll(Insp.cdp);
+                break;
+            case "router":
+                if (now - lastTree >= 800) { lastTree = now; refreshRouter(); }
+                break;
         }
-    }, 1200);
-
-    /* }}} */
-    /* {{{ Actions & Data Refresh */
+    }, 125);
 
     function refreshTree(selectRoot) {
-        if (!ready()) return;
+        if (!ready() || Insp.readingTree) return;
+        Insp.readingTree = true;
         agent("tree").then((t) => {
             Insp.tree = t;
+            P.tree.rows = null;
+            if (t && Insp.selected && !findPath(t, Insp.selected)) {
+                Insp.selected = 0;
+                selectRoot = true;
+            }
             if (selectRoot && t && !Insp.selected) selectElement(t.id);
             else if (Insp.selected) refreshNode(Insp.selected);
             markDirty("tree");
-        }).catch(() => {});
+        }).catch(() => {}).finally(() => { Insp.readingTree = false; });
     }
 
     function refreshNode(id) {
         if (!ready() || !id) return;
         agent("node", id).then((info) => {
-            if (!info) return;
+            if (!info || id !== Insp.selected) return;
             Insp.nodeInfo = info;
             updateNodeWidgets(info);
+            placeEditor();
             markDirty("node");
         }).catch(() => {});
     }
@@ -300,27 +320,58 @@
 
     function refreshRouter() {
         if (!ready()) return;
-        agent("routerInfo").then((r) => { Insp.router = r || { active: false }; markDirty("router"); }).catch(() => {});
+        agent("routerInfo").then((r) => { Insp.router = r || { active: false }; W.routerInput.visible = Insp.view === "router" && !!Insp.router.active; markDirty("router"); }).catch(() => {});
     }
 
-    function selectElement(id) {
+    function findPath(t, id) {
+        if (!t) return null;
+        if (t.id === id) return [id];
+        for (const c of t.children) {
+            const path = findPath(c, id);
+            if (path) return [t.id, ...path];
+        }
+        return null;
+    }
+
+    function inspect(id) {
+        if (!id) return;
+        Insp.leftOpen = Insp.rightOpen = true;
+        if (Insp.pick) setPick(false);
+        if (Insp.view !== "holo" && Insp.view !== "elements") setView("elements");
+        else layout();
+        selectElement(id, true);
+    }
+
+    function selectElement(id, focus = false) {
+        if (!id) return;
+        if (id !== Insp.selected) {
+            Insp.nodeInfo = null;
+            W.elProps.setSections([]);
+            W.twInput.value = "";
+            W.elScroll.viewport.scrollTop = 0;
+        }
         Insp.selected = id;
-        if (P.stage && P.stage.holo) P.stage.holo.selected = id;
+        const path = findPath(Insp.tree, id);
+        if (path) for (const parent of path.slice(0, -1)) Insp.collapsed.delete(parent);
+        if (focus && Insp.treeFilter) W.treeFilter.value = Insp.treeFilter = "";
+        P.tree.rows = null;
+        P.tree.reveal = true;
+        P.stage.holo.selected = id;
+        if (focus || Insp.view === "holo") P.stage.holo.focus(id);
         refreshNode(id);
-        highlight(id);
-        markDirty("tree", "node");
+        markDirty("tree", "node", "elements");
     }
 
     function highlight(id) {
-        if (!ready()) return;
+        if (!ready() || P.stage.sources.paused) return;
         if (id) agent("highlight", id).catch(() => {});
         else agent("hideHighlight").catch(() => {});
     }
 
-    function setPick(on) { Insp.pick = !!on; if (ready()) agent("setPick", Insp.pick).catch(() => {}); markDirty("rail", "bar"); }
+    function setPick(on) { Insp.pick = !!on; if (!on) highlight(0); if (ready()) agent("setPick", Insp.pick).catch(() => {}); markDirty("rail", "bar"); }
     function setHeat(on) { Insp.heat = !!on; if (ready()) agent("setHeat", Insp.heat).catch(() => {}); markDirty("rail", "bar"); }
     function setRecording(on) { Insp.recording = !!on; if (ready()) agent("record", Insp.recording).catch(() => {}); markDirty("rail", "bar"); }
-    function setPaused(on) { Insp.paused = !!on; markDirty("rail", "bar"); }
+    function setPaused(on) { Insp.paused = !!on; markDirty("rail", "bar", "system", "nidium"); }
     function reloadTarget() { if (Insp.cdp) Insp.cdp.send("Page.reload", {}).catch(() => {}); }
 
     function travel(index) {
@@ -329,34 +380,47 @@
     }
 
     function openXRay(f, prev) {
-        if (!f || !P.stage || !P.stage.xray) return;
-        Insp.view = "perf";
-        Insp.perfSub = "xray";
-        P.stage.xray.show(f, prev, (a, b) => agent("spans", a, b));
-        syncVisibility();
-        layout();
+        if (!f) return;
+        const xray = P.stage.xray;
+        xray.show(f, prev || Insp.frames[Insp.frames.indexOf(f) - 1], (a, b) => agent("spans", a, b));
+        agent("changes", f.frame).then(rows => {
+            if (xray.frame === f) xray.changes = rows;
+        }).catch(() => {});
+        setPerfSub("xray");
+        setView("perf");
     }
 
     function setView(key) {
-        if (Insp.view == key) return;
+        if (!VIEWS.some(v => v.key === key) || key === Insp.view) return;
+        if (Insp.view === "perf") leavePerformance();
+        if (Insp.hovered) { Insp.hovered = 0; highlight(0); }
+        P.stage.preview.over = 0;
+        P.stream.frozen = P.stage.frozen = P.stage.focusFrame = P.stream.focusFrame = null;
         Insp.view = key;
-        if (P.stage) { P.stage.dotGrid = (key == "holo"); P.stage.chromeKey = ""; }
-        if (key == "stores") refreshStores();
-        if (key == "router") refreshRouter();
-        if (key == "holo" && ready()) agent("layers").then((l) => { Insp.layers = l; P.stage.holo.setData(l); }).catch(() => {});
-        if (key == "perf" && Insp.perfSub == "telemetry" && ready()) agent("perfSnapshot").then((s) => { Insp.perfSnap = s; }).catch(() => {});
-        syncVisibility();
+        P.rail.over = P.bar.over = null;
+        P.stage.dotGrid = key === "holo" || key === "elements";
+        if (key === "stores") refreshStores();
+        if (key === "router") refreshRouter();
+        if (key === "elements") P.stage.preview.changed = true;
+        if (key === "sources") P.stage.sources.enable();
         layout();
-        markDirty("rail", "bar", "stores", "router", "console");
+    }
+
+    function leavePerformance() {
+        if (Insp.perfSub === "gpu" && ready()) P.stage.gpu.leave(agent);
+        if (Insp.perfSub === "profile") P.stage.profile.leave(Insp.cdp);
+        if (Insp.perfSub === "memory") highlight(0);
     }
 
     function setPerfSub(key) {
-        if (Insp.perfSub == key) return;
+        if (key === "xray" && !P.stage.xray.frame) {
+            const f = Insp.frames.findLast(f => f.drawn) || Insp.frames.at(-1);
+            if (f) { openXRay(f); return; }
+        }
+        if (Insp.perfSub !== key) leavePerformance();
+        lastPerf = 0;
         Insp.perfSub = key;
-        if (key == "gpu" && ready()) agent("gpu").then((g) => P.stage.gpu.setData(g)).catch(() => {});
-        if (key == "memory" && ready()) agent("memstats").then((m) => P.stage.memory.setData(m)).catch(() => {});
-        if (key == "telemetry" && ready()) agent("perfSnapshot").then((s) => { Insp.perfSnap = s; }).catch(() => {});
-        markDirty("bar");
+        markDirty("bar", "perf");
     }
 
     function setNodeSub(key) {
@@ -364,29 +428,21 @@
         Insp.nodeSub = key;
         if (key == "sheet") refreshNSSSheet();
         else if (Insp.nodeInfo) updateNodeWidgets(Insp.nodeInfo);
-        syncVisibility();
         layout();
         markDirty("node");
     }
 
     function computeStats() {
-        const fs = Insp.frames;
-        const recent = fs.slice(-90);
-        const dtAvg = recent.length ? recent.reduce((s, f) => s + (f.dt || 16.7), 0) / recent.length : 0;
-        const fps = dtAvg > 0 ? Math.min(999, Math.round(1000 / dtAvg)) : 0;
-        const work = (f) => (f.js || 0) + (f.layout || 0) + (f.layerize || 0) + (f.comp || 0) + (f.draw || 0) + (f.flush || 0) + (f.events || 0);
-        const last = recent.length ? recent[recent.length - 1] : null;
-        const st = Insp.perfSnap && Insp.perfSnap.stats ? Insp.perfSnap.stats : null;
-        const renderMs = st && st.renderMs !== undefined ? st.renderMs : (last ? work(last) : 0);
-        const mem = Insp.memory.length ? Insp.memory[Insp.memory.length - 1] : null;
-        const ms = Insp.perfSnap && Insp.perfSnap.memStats ? Insp.perfSnap.memStats : null;
-        const surfMB = ms ? (ms.surfaceBytes / 1048576) : (st && st.surfaceBytes ? st.surfaceBytes / 1048576 : 0);
-        const heapMB = ms ? (ms.heap / 1048576) : (mem ? mem.heap / 1048576 : 0);
-        const rssMB = mem && mem.rss ? mem.rss / 1048576 : (heapMB + surfMB);
-        return { fps, dtAvg, renderMs, rssMB, heapMB, surfMB, last, st };
+        const fs = Insp.frames, last = fs.at(-1);
+        let dt = 0, n = 0;
+        for (let i = Math.max(fs.length - 90, 0); i < fs.length; i++) {
+            if (fs[i].dt > 0) { dt += fs[i].dt; n++; }
+        }
+        return { last, fps: dt ? Math.round(1000 * n / dt) : 0,
+            renderMs: last ? Metrics.active(last) : 0, heapMB: last ? last.heap / 1048576 : 0 };
     }
+    Insp.stats = computeStats();
 
-    /* }}} */
     /* {{{ Console & REPL */
 
     const replHist = [];
@@ -404,7 +460,12 @@
         replIdx = replHist.length;
         addLog({ level: "in", time: Date.now(), args: [{ type: "string", text: "> " + src }] });
         if (!ready()) return;
-        agent("evalRepl", src).then((res) => {
+        const frame = P.stage.sources.frame;
+        const result = frame ? Insp.cdp.send("Debugger.evaluateOnCallFrame", {
+            callFrameId: frame.callFrameId, expression: src, silent: true
+        }).then(r => r.exceptionDetails ? { error: r.exceptionDetails.text } :
+            { text: r.result.description || String(r.result.value) }) : agent("evalRepl", src);
+        result.then((res) => {
             if (res && res.error) addLog({ level: "error", time: Date.now(), args: [{ type: "error", text: res.error }] });
             else if (res) addLog({ level: "out", time: Date.now(), args: [res] });
         }, (e) => addLog({ level: "error", time: Date.now(), args: [{ type: "error", text: String(e) }] }));
@@ -414,20 +475,49 @@
     /* {{{ Widgets */
 
     const W = {};
+    async function watchSignal(key) {
+        const owner = Insp.nodeInfo && Insp.nodeInfo.component;
+        if (!ready() || Insp.trapPending || P.stage.sources.paused) return;
+        const cancel = !key || (Insp.trap && Insp.trap.id === owner.id && Insp.trap.key === key);
+        Insp.trapPending = true;
+        try {
+            if (!cancel) {
+                await P.stage.sources.enable();
+                if (!P.stage.sources.enabled) throw Error(P.stage.sources.status);
+            }
+            const armed = await agent("breakOnWrite", cancel ? 0 : owner.id, key);
+            Insp.trap = armed ? { id: owner.id, name: owner.name, key, time: Date.now() } : null;
+            if (!armed && !cancel) throw Error("The signal is no longer available");
+            if (Insp.nodeInfo) updateNodeWidgets(Insp.nodeInfo);
+            markDirty("bar", "node");
+        } catch (e) {
+            addLog({ level: "error", args: [{ text: String(e) }] });
+        } finally { Insp.trapPending = false; }
+    }
+
     function createWidgets() {
-        W.treeFilter = new UI.Input({ size: "sm", placeholder: "Filter tag, #id, .class..." });
+        W.scriptFilter = new UI.Input({ size: "sm", placeholder: "Find a script", icon: "lucide:search", clearable: true });
+        W.scriptFilter.style.position = "absolute";
+        W.scriptFilter.on("input", () => {
+            P.stage.sources.filter = (W.scriptFilter.value || "").toLowerCase();
+            P.stage.sources.first = 0;
+            markDirty("sources");
+        });
+        W.treeFilter = new UI.Input({ size: "sm", placeholder: "Tag, #id, .class or text", icon: "lucide:search", clearable: true });
         W.treeFilter.style.position = "absolute";
-        W.treeFilter.on("input", () => { Insp.treeFilter = (W.treeFilter.value || "").trim().toLowerCase(); markDirty("tree"); });
+        W.treeFilter.on("input", () => { Insp.treeFilter = (W.treeFilter.value || "").trim().toLowerCase(); P.tree.rows = null; P.tree.scroll = 0; markDirty("tree"); });
 
         W.twInput = new UI.Input({ size: "sm", placeholder: "+ add Tailwind / NSS class (Enter)" });
         W.twInput.style.position = "absolute";
-        W.twInput.on("keydown", (e) => {
-            if (e.keyCode == 13 && Insp.selected && Insp.nodeInfo) {
+        W.twInput.on("submit", () => {
+            if (Insp.selected && Insp.nodeInfo) {
                 const add = (W.twInput.value || "").trim();
                 if (!add) return;
                 const cur = (Insp.nodeInfo.attrs && Insp.nodeInfo.attrs.class) ? String(Insp.nodeInfo.attrs.class).trim() : "";
                 W.twInput.value = "";
-                agent("setClasses", Insp.selected, cur ? cur + " " + add : add).then(() => {
+                const names = [cur, add].join(" ").trim().split(/\s+/);
+                const next = [...new Set(names.reverse())].reverse().join(" ");
+                agent("setClasses", Insp.selected, next).then(() => {
                     refreshNode(Insp.selected); refreshTree(); refreshTailwindStats();
                 }).catch(() => {});
             }
@@ -441,9 +531,20 @@
         W.elScroll.style.backgroundColor = C.panel;
 
         W.elProps = new UI.InspProps({});
+        W.elProps.on("source", e => {
+            W.scriptFilter.value = P.stage.sources.filter = "";
+            setView("sources");
+            P.stage.sources.component(e.file);
+        });
+        W.elProps.on("watch", e => watchSignal(e.key));
         W.elProps.on("edit", (e) => {
             if (!Insp.selected) return;
-            if (e.section == "Props" || e.section == "Canvas") {
+            if (e.section === "Refs") {
+                agent("setSignal", Insp.selected, e.key, e.value).then(ok => {
+                    if (!ok) addLog({ level: "warn", args: [{ text: "Cannot write " + e.key }] });
+                    refreshTree();
+                }).catch(() => {});
+            } else if (e.section == "Props" || e.section == "Canvas") {
                 let v = e.value;
                 if (v === "true") v = true;
                 else if (v === "false") v = false;
@@ -467,11 +568,9 @@
 
         W.routerInput = new UI.Input({ size: "sm", placeholder: "/path?query=1 (Enter to push)" });
         W.routerInput.style.position = "absolute";
-        W.routerInput.on("keydown", (e) => {
-            if (e.keyCode == 13) {
-                const path = (W.routerInput.value || "").trim();
-                if (path) agent("routerNav", "push", path).then(() => refreshRouter()).catch(() => {});
-            }
+        W.routerInput.on("submit", () => {
+            const path = (W.routerInput.value || "").trim();
+            if (path) agent("routerNav", "push", path).then(() => refreshRouter()).catch(() => {});
         });
 
         W.repl = new UI.Input({ size: "sm", placeholder: "Evaluate JS... (Tab: complete, Up/Down: history)" });
@@ -483,7 +582,9 @@
             W.repl.value = (i >= 0 ? cur.slice(0, i) : cur) + it.name;
             W.suggest.hide_();
         };
-        W.repl.on("keydown", (e) => {
+        const handleInput = W.repl.onKeyDown.bind(W.repl);
+        W.repl.wantsTab = true;
+        W.repl.onKeyDown = e => {
             if (W.suggest.isShown()) {
                 if (e.keyCode == 38) { W.suggest.move(-1); return; }
                 if (e.keyCode == 40) { W.suggest.move(1); return; }
@@ -493,14 +594,18 @@
             if (e.keyCode == 13) { const c = W.repl.value; W.repl.value = ""; runRepl(c); }
             else if (e.keyCode == 38 && replHist.length) { replIdx = Math.max(0, replIdx - 1); W.repl.value = replHist[replIdx] || ""; }
             else if (e.keyCode == 40 && replHist.length) { replIdx = Math.min(replHist.length, replIdx + 1); W.repl.value = replHist[replIdx] || ""; }
-            else if (e.keyCode == 9 && ready() && W.repl.value) {
-                agent("complete", W.repl.value).then((res) => {
-                    if (res && res.items && res.items.length) W.suggest.show_(res.items, res.prefix || "", W.repl.style.left || 60, W.repl.style.top || 400);
+            else if (e.keyCode == 9 && ready() && W.repl.value && !P.stage.sources.paused) {
+                const query = W.repl.value;
+                agent("complete", query).then((res) => {
+                    if (Insp.view === "console" && W.repl.value === query && res?.items?.length)
+                        W.suggest.show_(res.items, res.prefix || "", W.repl.style.left, W.repl.style.top);
                 }).catch(() => {});
-            }
-        });
+            } else if (e.keyCode === 9) UI.focusNext(e.shiftKey ? -1 : 1);
+            else handleInput(e);
+        };
+        W.repl.on("input", () => W.suggest.hide_());
 
-        for (const w of [W.treeFilter, W.twInput, W.boxModel, W.elScroll, W.storeScroll, W.routerInput, W.repl, W.suggest]) {
+        for (const w of [W.scriptFilter, W.treeFilter, W.twInput, W.boxModel, W.elScroll, W.storeScroll, W.routerInput, W.repl, W.suggest]) {
             root.add(w);
         }
     }
@@ -518,6 +623,24 @@
             }
             sections.push({ title: "Layout", add: true, rows: Object.entries(info.style || {}).map(([k, v]) => ({ key: k, value: v, editable: true })) });
             sections.push({ title: "Paint", add: true, rows: Object.entries(info.paint || {}).map(([k, v]) => ({ key: k, value: v, editable: true })) });
+        } else if (Insp.nodeSub === "signals") {
+            const owner = info.component;
+            const signals = owner && owner.signals || [];
+            sections.push({ title: owner ? owner.name : "No template owner", rows: [
+                { key: "Source", value: owner ? "↗ " + (owner.file || owner.name) : "Select an SFC", source: owner?.file, color: C.blue },
+                { key: "Signals", value: String(signals.length) },
+                ...(signals.some(s => !s.computed) ? [{ key: "Click a dot", value: "Break on write", color: C.red }] : [])
+            ] });
+            for (const computed of [false, true]) {
+                const rows = signals.filter(s => s.computed === computed).map(s => ({
+                    key: s.key, value: s.value, editable: !!s.editable, watchable: !s.computed,
+                    armed: !!(Insp.trap && Insp.trap.id === owner.id && Insp.trap.key === s.key)
+                }));
+                if (rows.length) sections.push({ title: computed ? "Computed" : "Refs", rows });
+            }
+            if (signals.length) sections.push({ title: "Version / subscribers", rows: signals.map(s => ({
+                key: s.key, value: "v" + s.version + "   /   " + s.subscribers, color: C.violet
+            })) });
         } else if (Insp.nodeSub == "props") {
             const pRows = Object.entries(info.props || {}).map(([k, v]) => ({ key: k, value: v, editable: true }));
             if (pRows.length) sections.push({ title: "Props", rows: pRows });
@@ -557,451 +680,204 @@
         W.storeProps.setSections(sections);
     }
 
-    /* }}} */
-    /* {{{ Renderers */
 
-    /* --- LEFT MINI VERTICAL ICON SIDEBAR (48px, crisp FontAwesome icons) --- */
+    // Hit regions are rebuilt only when a panel is painted. All controls,
+    // including the compact icon variants, share the same actions and hints.
+    function control(p, x, y, w, h, id, glyph, caption, hint, active, tone, strong = false) {
+        const { ctx } = p;
+        p.hits.push({ x, y, w, h, id, label: hint || caption });
+        const fg = active ? strong ? C.activeFg : tone || C.cyan : p.over === id ? C.hi : C.text;
+        if (active || p.over === id) rect(ctx, x, y, w, h, active ? strong ? C.cyan : hexA(tone || C.cyan, 0.14) : C.hover, 7);
+        if (glyph) icon(ctx, glyph, x + (caption ? 16 : w / 2), y + h / 2, 16, !active && tone || fg);
+        if (caption) label(ctx, caption, x + (glyph ? 30 : w / 2), y + h / 2 - 1, 13, fg, active, glyph ? "left" : "center");
+        return x + w + 3;
+    }
+
     function drawRail(p) {
-        if (!Insp.dirty.rail) return;
-        Insp.dirty.rail = false;
-        const ctx = p.ctx, w = p.w, h = p.h;
-        ctx.clearRect(0, 0, w, h);
-        ctx.fillStyle = C.header;
-        ctx.fillRect(0, 0, w, h);
-        ctx.fillStyle = C.line;
-        ctx.fillRect(w - 1, 0, 1, h);
-
+        HUD.frame(p);
         p.hits = [];
-        let y = 10;
-
-        /* Group 1: Views */
-        for (const v of VIEWS) {
-            const active = Insp.view == v.key;
-            const hov = p.hoverId == "view:" + v.key;
-            const r = { x: 7, y, w: 34, h: 34, kind: "view", id: v.key, label: v.label };
-            if (active) {
-                ctx.fillStyle = C.activeBg;
-                ctx.fillRect(r.x, r.y, r.w, r.h, 7);
-            } else if (hov) {
-                ctx.fillStyle = C.hover;
-                ctx.fillRect(r.x, r.y, r.w, r.h, 7);
-            }
-            HUD.icon(ctx, v.icon, r.x + 17, r.y + 17, 15, active ? C.activeFg : C.text);
-            p.hits.push(r);
-            y += 40;
+        const { ctx, w, h } = p, cy = h / 2;
+        const brand = w >= 1140 ? 123 : 51;
+        const modeW = w >= 1320 ? 232 : 166;
+        const space = w - brand - modeW - 25;
+        const sizes = [97, 90, 120, 59, 80, 83, 91, 77, 88, 88];
+        const full = space >= 903, compact = !full && space < 638;
+        const each = Math.floor(space / VIEWS.length);
+        rect(ctx, 14, cy - 14, 28, 28, C.cyan, 8);
+        icon(ctx, "layers", 28, cy, 19, C.activeFg);
+        if (brand > 60) label(ctx, "nidium", 50, cy - 2, 18, C.hi, true);
+        let x = brand;
+        for (let i = 0; i < VIEWS.length; i++) {
+            const v = VIEWS[i];
+            const name = full ? v.label : compact ? "" : i === 2 ? "Perf" : v.label;
+            const tw = full ? sizes[i] : each - 3;
+            x = control(p, x, cy - 16, tw, 32, v.key, full || compact ? v.icon : "", name,
+                v.label + "    Ctrl+" + ((i + 1) % 10), v.key === Insp.view, null, Insp.mode === "ember");
         }
-
-        /* Separator */
-        y += 4;
-        ctx.fillStyle = C.line;
-        ctx.fillRect(10, y, w - 20, 1);
-        y += 10;
-
-        /* Group 2: Tools (Pick, Heat, Record, Pause, Reload, Find) */
-        const tools = [
-            { id: "pick",   icon: "fa-crosshairs", on: Insp.pick,      col: C.activeBg, label: "Select Element" },
-            { id: "heat",   icon: "fa-fire",       on: Insp.heat,      col: C.amber,    label: "Repaint Heat" },
-            { id: "record", icon: "fa-circle",     on: Insp.recording, col: C.red,      label: "Record Frames" },
-            { id: "pause",  icon: Insp.paused ? "fa-play" : "fa-pause", on: Insp.paused, col: C.amber, label: Insp.paused ? "Resume" : "Pause" },
-            { id: "reload", icon: "fa-refresh",    on: false,          col: C.text,     label: "Reload App" },
-            { id: "find",   icon: "fa-search",     on: false,          col: C.text,     label: "Find (Ctrl+P)" }
-        ];
-        for (const t of tools) {
-            const hov = p.hoverId == "tool:" + t.id;
-            const r = { x: 7, y, w: 34, h: 32, kind: "tool", id: t.id, label: t.label };
-            if (t.on) {
-                ctx.fillStyle = t.col == C.activeBg ? C.activeBg : hexA(t.col, 0.16);
-                ctx.fillRect(r.x, r.y, r.w, r.h, 7);
-                if (t.col != C.activeBg) {
-                    ctx.strokeStyle = hexA(t.col, 0.55);
-                    ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 7);
-                }
-            } else if (hov) {
-                ctx.fillStyle = C.hover;
-                ctx.fillRect(r.x, r.y, r.w, r.h, 7);
-            }
-            const icCol = t.on ? (t.col == C.activeBg ? C.activeFg : t.col) : C.dim;
-            HUD.icon(ctx, t.icon, r.x + 17, r.y + 16, 13, icCol);
-            p.hits.push(r);
-            y += 36;
-        }
-
-        /* Group 3 (Bottom): Right Sidebar Toggle + Light / Dark Toggle */
-        const bottomTools = [
-            { id: "sidebar", icon: "fa-columns", on: Insp.rightOpen, label: "Inspector Sidebar" },
-            { id: "theme",   icon: Insp.mode == "light" ? "fa-moon-o" : "fa-sun-o", on: false, label: Insp.mode == "light" ? "Dark Mode" : "Light Mode" }
-        ];
-        let by = h - 84;
-        ctx.fillStyle = C.line;
-        ctx.fillRect(10, by - 8, w - 20, 1);
-        for (const bt of bottomTools) {
-            const hov = p.hoverId == "tool:" + bt.id;
-            const r = { x: 7, y: by, w: 34, h: 34, kind: "tool", id: bt.id, label: bt.label };
-            if (bt.on || hov) {
-                ctx.fillStyle = bt.on ? C.hover : C.hover;
-                ctx.fillRect(r.x, r.y, r.w, r.h, 7);
-            }
-            HUD.icon(ctx, bt.icon, r.x + 17, r.y + 17, 14, bt.on ? C.hi : C.dim);
-            p.hits.push(r);
-            by += 38;
+        x = w - modeW - 10;
+        rect(ctx, x - 3, cy - 18, modeW + 4, 36, C.bg, 10);
+        for (const m of HUD.modes) {
+            const on = m.id === Insp.mode, wide = on && modeW > 200;
+            x = control(p, x, cy - 15, wide ? 96 : 30, 30, "mode-" + m.id, m.icon, wide ? m.label : "", m.label, on, on ? C.cyan : C.dim);
         }
     }
 
-    /* --- COMPACT CENTER VIEWPORT TOP BAR (View title + Sub-tabs + Quick Heat/Pick/Record + Status) --- */
     function drawBar(p) {
-        if (!Insp.dirty.bar) return;
-        Insp.dirty.bar = false;
-        const ctx = p.ctx, w = p.w, h = p.h;
-        ctx.clearRect(0, 0, w, h);
-        ctx.fillStyle = C.panel;
-        ctx.fillRect(0, 0, w, h);
-        ctx.fillStyle = C.line;
-        ctx.fillRect(0, h - 1, w, 1);
-
+        HUD.frame(p);
         p.hits = [];
-        const curV = VIEWS.find((v) => v.key == Insp.view) || VIEWS[0];
-        let x = 12;
-        text(ctx, curV.label, x, h / 2, 12, C.hi);
-        x += textWidth(ctx, curV.label, 12) + 14;
-
-        /* Sub-tabs on Performance */
-        if (Insp.view == "perf") {
-            ctx.fillStyle = C.line;
-            ctx.fillRect(x - 6, 8, 1, h - 16);
-            for (const s of PERF_SUBS) {
-                const tw = textWidth(ctx, s.label, 11) + 16;
-                const active = Insp.perfSub == s.key;
-                const r = { x, y: 5, w: tw, h: 24, kind: "perfsub", id: s.key };
-                if (active) {
-                    ctx.fillStyle = C.activeBg;
-                    ctx.fillRect(r.x, r.y, r.w, r.h, 5);
-                }
-                text(ctx, s.label, r.x + r.w / 2, r.y + 12.5, 11, active ? C.activeFg : C.dim, "center");
-                p.hits.push(r);
-                x += tw + 4;
-            }
-            x += 8;
+        const { ctx, w, h } = p, cy = h / 2;
+        const wide = w > 970;
+        let x = 9;
+        function tool(id, glyph, name, hint, on, tone) {
+            x = control(p, x, cy - 15, name && wide ? 48 + name.length * 6 : 32, 30, id, glyph, wide ? name : "", hint, on, tone);
         }
-
-        /* Explicit quick action buttons (Pick, Heat, Record, Pause, Reload) */
-        if (w - x > 360) {
-            ctx.fillStyle = C.line;
-            ctx.fillRect(x, 8, 1, h - 16);
-            x += 10;
-            const quick = [
-                { id: "pick",   label: "Pick",   on: Insp.pick,      col: C.activeBg },
-                { id: "heat",   label: "Heat",   on: Insp.heat,      col: C.amber },
-                { id: "record", label: "Rec",    on: Insp.recording, col: C.red },
-                { id: "pause",  label: Insp.paused ? "Resume" : "Pause", on: Insp.paused, col: C.amber }
-            ];
-            for (const q of quick) {
-                const b = HUD.button(ctx, x, 6, q.label, q.on, q.col);
-                p.hits.push(Object.assign(b, { kind: "tool", id: q.id }));
-                x += b.w + 5;
+        const divider = () => { rect(ctx, x + 5, cy - 9, 1, 18, C.line); x += 16; };
+        tool("pick", "square-mouse-pointer", "Pick", "Select in app    Ctrl+Shift+C", Insp.pick);
+        tool("heat", "flame", "Heat", "Highlight repaints", Insp.heat, Insp.heat ? C.amber : null);
+        tool("reload", "rotate-cw", "", "Reload target");
+        divider();
+        tool("record", Insp.recording ? "circle-stop" : "circle", "", Insp.recording ? "Stop tracing" : "Start tracing", false, Insp.recording ? C.red : C.dim);
+        tool("freeze", Insp.paused ? "play" : "pause", "", Insp.paused ? "Resume sampling" : "Freeze measurements", Insp.paused, Insp.paused ? C.amber : null);
+        divider();
+        if (isSpatial()) {
+            tool("left", "panel-left", "", "Toggle tree", Insp.leftOpen);
+            tool("right", "panel-right", "", "Toggle properties", Insp.rightOpen);
+            divider();
+        } else if (Insp.view === "perf") {
+            for (const v of PERF_SUBS) {
+                const s = wide ? v.label : v.label.split(" ")[0];
+                x = control(p, x, cy - 14, 19 + s.length * 7, 28, v.key, "", s, v.label, Insp.perfSub === v.key);
             }
         }
-
-        /* Right live status readout */
-        const st = Insp.stats || computeStats();
-        const liveCol = Insp.link == "LIVE" ? C.green : Insp.link == "LOST" || Insp.link == "ERROR" ? C.red : C.amber;
-        const lp = HUD.pill(ctx, w - (textWidth(ctx, Insp.link, 10) + 14) - 10, 8, Insp.link, liveCol, false);
-        const appName = Insp.info && Insp.info.title ? Insp.info.title : "";
-        const meta = (st.fps ? st.fps + " fps · " : "") + (st.renderMs ? st.renderMs.toFixed(2) + " ms" : "") + (appName ? " · " + appName : "");
-        if (meta && lp.x > x + 60) {
-            text(ctx, meta, lp.x - 10, h / 2, 10, C.dim, "right");
+        const paused = P.stage.sources.paused;
+        const status = paused ? "JS paused · F8" : Insp.paused ? "Frozen" : Insp.link === "LIVE" ? "Live" : Insp.link;
+        const tone = paused || Insp.paused ? C.amber : Insp.link === "LIVE" ? C.green : C.red;
+        const metrics = !paused && Insp.stats.fps && w - x > 295;
+        const rx = w - (metrics ? 263 : 122);
+        if (Insp.trap && rx - x > 115 && !paused) {
+            const size = Math.min(290, rx - x - 10);
+            const title = "Break on " + Insp.trap.key;
+            control(p, x, cy - 14, size, 28, "cancelTrap", "x", title.slice(0, Math.floor((size - 40) / 8)), "Cancel data breakpoint", true, C.red);
+        } else if (Insp.info && rx - x > 80) {
+            const a = Insp.info;
+            label(ctx, (a.title || "Application") + "    /    " + a.width + " × " + a.height, x + 5, cy - 1, 12, C.dim, false, "left", rx - x - 18);
+        }
+        if (metrics) {
+            text(ctx, Insp.stats.fps + " fps", w - 158, cy, 12, C.hi, "right");
+            text(ctx, Insp.stats.renderMs.toFixed(2) + " ms", w - 79, cy, 12, C.text, "right");
+        }
+        if (rx > x || w - x > 95) {
+            const sx = metrics ? w - 261 : w - 103;
+            rect(ctx, sx, cy - 4, 8, 8, tone, 4);
+            label(ctx, status, sx + 15, cy - 1, 12, tone, true);
         }
     }
 
-    /* --- ENHANCED VIRTUALIZED TREEVIEW WITH VERTICAL INDENT GUIDES, COLLAPSE, #ID & .CLASSES --- */
-    function flattenTree(node, depth, out, filter) {
-        if (!node) return;
-        const hasKids = !!(node.children && node.children.length);
-        const collapsed = !filter && Insp.collapsed.has(node.id);
-        const match = !filter
-            || (node.tag && node.tag.toLowerCase().includes(filter))
-            || (node.name && node.name.toLowerCase().includes(filter))
-            || (node.cls && node.cls.toLowerCase().includes(filter));
-        if (match) out.push({ node, depth, hasKids, collapsed });
-        if (hasKids && !collapsed) {
-            for (const c of node.children) flattenTree(c, depth + 1, out, filter);
+    function treeRows(p) {
+        if (p.rows) return p.rows;
+        const q = Insp.treeFilter;
+        const rows = p.rows = [];
+        function visit(t, depth, parent) {
+            const start = rows.length;
+            rows.push({ t, depth, parent });
+            if (q || !Insp.collapsed.has(t.id)) {
+                for (const c of t.children) visit(c, depth + 1, t.id);
+            }
+            if (q && rows.length === start + 1) {
+                const s = [t.tag, "#" + t.name, "." + t.cls.split(/\s+/).join("."), t.text].join(" ");
+                if (!s.toLowerCase().includes(q)) rows.pop();
+            }
         }
+        if (Insp.tree) visit(Insp.tree, 0, 0);
+        return rows;
     }
 
+    const typeGlyph = { document: "app-window", view: "square", canvas: "layers", text: "type",
+        label: "type", img: "image", image: "image", icon: "shapes", button: "mouse-pointer-2", input: "text-cursor-input" };
     function drawTree(p) {
-        if (!Insp.dirty.tree) return;
-        Insp.dirty.tree = false;
-        HUD.frame(p, C.cyan, 0);
-        const ctx = p.ctx, w = p.w, h = p.h;
-        const rows = [];
-        flattenTree(Insp.tree, 0, rows, Insp.treeFilter || "");
-        p.rows = rows;
-
-        const topY = 64;
-        const rowH = 21;
-        const viewH = Math.max(20, h - topY - 4);
-        p.scroll = clamp(p.scroll || 0, 0, Math.max(0, rows.length * rowH - viewH));
-
-        const startIdx = Math.floor(p.scroll / rowH);
-        const endIdx = Math.min(rows.length, startIdx + Math.ceil(viewH / rowH) + 1);
-        p.hitRows = [];
-
-        const indentStep = 14;
-
-        for (let i = startIdx; i < endIdx; i++) {
-            const { node, depth, hasKids, collapsed } = rows[i];
-            const y = topY + (i * rowH - p.scroll);
-            if (y < topY - 2 || y > h - 18) continue;
-
-            const sel = node.id === Insp.selected;
-            const hov = node.id === Insp.hovered;
-            if (sel) {
-                ctx.fillStyle = C.activeBg;
-                ctx.fillRect(4, y, w - 8, rowH - 1, 4);
-            } else if (hov) {
-                ctx.fillStyle = C.hover;
-                ctx.fillRect(4, y, w - 8, rowH - 1, 4);
-            }
-
-            /* Crisp vertical indentation guide rails for every ancestor level */
-            const visDepth = Math.min(depth, 18);
-            ctx.fillStyle = sel ? hexA(C.activeFg, 0.22) : C.guide;
-            for (let d = 0; d < visDepth; d++) {
-                ctx.fillRect(12 + d * indentStep, y, 1, rowH);
-            }
-
-            let x = 10 + visDepth * indentStep;
-
-            /* Collapse / expand chevron */
-            if (hasKids) {
-                const chev = collapsed ? "▸" : "▾";
-                text(ctx, chev, x + 3, y + rowH / 2, 10, sel ? C.activeFg : C.dim, "center");
-            }
-            const toggleX = x - 3;
-            x += 12;
-
-            /* <tag> */
-            const tagStr = node.tag;
-            const tagCol = sel ? C.activeFg : (node.hidden ? C.dim : C.hi);
-            text(ctx, tagStr, x, y + rowH / 2, 11, tagCol);
-            x += textWidth(ctx, tagStr, 11) + 4;
-
-            /* #id (bold ochre/amber) */
-            if (node.name) {
-                const idStr = "#" + node.name;
-                text(ctx, idStr, x, y + rowH / 2, 11, sel ? C.activeFg : C.amber);
-                x += textWidth(ctx, idStr, 11) + 4;
-            }
-
-            /* .classes (clean compact tokens) */
-            if (node.cls) {
-                const toks = node.cls.trim().split(/\s+/).filter(Boolean);
-                if (toks.length) {
-                    const clsStr = "." + toks.join(".");
-                    const avail = w - x - 56;
-                    if (avail > 20) {
-                        const maxChars = Math.max(3, Math.floor(avail / 6.3));
-                        const clipped = clsStr.length > maxChars ? clsStr.slice(0, maxChars - 1) + "…" : clsStr;
-                        text(ctx, clipped, x, y + rowH / 2, 10, sel ? hexA(C.activeFg, 0.78) : C.violet);
-                    }
-                }
-            }
-
-            /* Dimensions on right */
-            text(ctx, node.w + "×" + node.h, w - 8, y + rowH / 2, 9, sel ? hexA(C.activeFg, 0.7) : C.dim, "right");
-
-            p.hitRows.push({ y, h: rowH, id: node.id, hasKids, toggleX: toggleX, toggleW: 16 });
-        }
-
-        /* Subtle vertical scrollbar indicator on right edge of tree */
-        const totalH = rows.length * rowH;
-        if (totalH > viewH) {
-            const thumbH = Math.max(24, (viewH / totalH) * viewH);
-            const thumbY = topY + (p.scroll / (totalH - viewH)) * (viewH - thumbH);
-            ctx.fillStyle = C.guide;
-            ctx.fillRect(w - 4, thumbY, 3, thumbH, 1.5);
-        }
-
-        text(ctx, rows.length + " nodes", w - 10, 14, 10, C.dim, "right");
-    }
-
-    /* --- RIGHT SIDEBAR BOTTOM: SELECTED NODE INSPECTOR --- */
-    function drawNode(p) {
-        if (!Insp.dirty.node) return;
-        Insp.dirty.node = false;
-        HUD.frame(p, C.cyan, 0);
-        const ctx = p.ctx, w = p.w;
+        HUD.frame(p);
         p.hits = [];
-
-        /* Sub-tabs: Styles | Props | NSS */
-        let x = 8;
-        for (const s of NODE_SUBS) {
-            const tw = textWidth(ctx, s.label, 11) + 14;
-            const active = Insp.nodeSub == s.key;
-            const r = { x, y: 32, w: tw, h: 22, kind: "nodesub", id: s.key };
-            if (active) {
-                ctx.fillStyle = C.activeBg;
-                ctx.fillRect(r.x, r.y, r.w, r.h, 4);
+        const { ctx, w, h } = p;
+        const rows = treeRows(p);
+        icon(ctx, "list-tree", 22, 23, 17, C.dim);
+        label(ctx, "Elements", 39, 22, 14, C.hi, true);
+        text(ctx, String(rows.length), 116, 23, 11, C.dim);
+        control(p, w - 74, 8, 30, 30, "reveal", "locate", "", "Reveal selection");
+        control(p, w - 42, 8, 30, 30, "collapse", Insp.collapsed.size ? "chevrons-up-down" : "chevrons-down-up", "", Insp.collapsed.size ? "Expand all" : "Collapse all");
+        const y0 = 85, rh = p.rowHeight = Insp.mode === "ember" ? 22 : 27;
+        p.maxScroll = Math.max(0, rows.length * rh - (h - y0 - 6));
+        if (p.reveal) {
+            const i = rows.findIndex(r => r.t.id === Insp.selected);
+            if (i !== -1) {
+                if (i * rh < p.scroll || (i + 1) * rh > p.scroll + h - y0) p.scroll = i * rh - (h - y0) * 0.4;
+                p.reveal = false;
             }
-            text(ctx, s.label, r.x + r.w / 2, r.y + 11.5, 11, active ? C.activeFg : C.dim, "center");
-            p.hits.push(r);
-            x += tw + 4;
         }
+        p.scroll = clamp(p.scroll || 0, 0, p.maxScroll);
+        p.hitRows = [];
+        ctx.save();
+        ctx.beginPath(); ctx.rect(0, y0, w, h - y0); ctx.clip();
+        for (let i = Math.floor(p.scroll / rh); i < rows.length; i++) {
+            const { t, depth } = rows[i], y = Math.round(y0 + i * rh - p.scroll), cy = y + rh / 2;
+            if (y >= h) break;
+            const active = t.id === Insp.selected;
+            const hover = t.id === Insp.hovered || t.id === P.stage.preview.over;
+            const x = Math.min(12 + depth * 14, w * 0.43);
+            const hasKids = t.children.length > 0;
+            if (active || hover) rect(ctx, 6, y, w - 14, rh - 1, active ? C.selected : C.hover, 6);
+            if (active) rect(ctx, 6, y + 5, 3, rh - 11, C.cyan, 2);
+            for (let gx = 19; gx < x - 4; gx += 14) rect(ctx, gx, y, 1, rh, C.line);
+            if (hasKids) icon(ctx, Insp.collapsed.has(t.id) && !Insp.treeFilter ? "chevron-right" : "chevron-down", x + 7, cy, 13, C.dim);
+            const glyph = t.component ? "component" : typeGlyph[t.tag] || (hasKids ? "square-dashed" : "box");
+            const tone = t.component ? C.violet : glyph === "type" ? C.blue : C.dim;
+            icon(ctx, glyph, x + 27, cy, 14, active ? C.cyan : tone);
+            const dims = t.w + "×" + t.h;
+            const showSize = w - x > 202 && t.w > 0;
+            const name = t.tag + (t.name ? "#" + t.name : t.text ? "  " + t.text : t.cls ? "." + t.cls.split(" ")[0] : "");
+            label(ctx, name, x + 42, cy - 1, 13, active ? C.cyan : t.hidden ? C.dim : C.text, active || t.component,
+                "left", w - x - 58 - (showSize ? 66 : 0));
+            if (showSize) text(ctx, dims, w - 16, cy, 10, active ? C.cyan : C.dim, "right");
+            p.hitRows.push({ id: t.id, y, h: rh, hasKids, toggleX: x - 3, toggleW: 22 });
+        }
+        ctx.restore();
+        if (!rows.length) label(ctx, Insp.tree ? "No matching elements" : "Waiting for target", 16, 106, 13, C.dim);
+        if (p.maxScroll) {
+            p.thumb = Math.max(24, (h - y0) ** 2 / (rows.length * rh));
+            rect(ctx, w - 6, y0 + p.scroll / p.maxScroll * (h - y0 - p.thumb), 4, p.thumb, C.guide, 2);
+        }
+    }
 
-        const info = Insp.nodeInfo;
+    function drawNode(p) {
+        HUD.frame(p);
+        p.hits = [];
+        const { ctx, w } = p, info = Insp.nodeInfo;
+        const id = info && info.attrs && info.attrs.id;
+        icon(ctx, info && info.component ? "component" : "box", 22, 23, 16, C.cyan);
+        label(ctx, info ? info.tag + (id ? "#" + id : "") : "Properties", 39, 22, 14, C.hi, true, "left", w - 147);
         if (info) {
-            const badge = info.nativePaint ? "NATIVE SKIA" : "JS PAINT";
-            const bCol = info.nativePaint ? C.green : C.amber;
-            HUD.pill(ctx, w - (textWidth(ctx, badge, 10) + 12) - 8, 34, badge, bCol, false);
+            const badge = info.nativePaint ? "Native Skia" : "JS paint";
+            const tone = info.nativePaint ? C.green : C.amber;
+            HUD.pill(ctx, w - textWidth(ctx, badge, 10) - 27, 14, badge, tone, false);
         }
-        if (Insp.twStats) {
-            const tw = Insp.twStats;
-            const hits = tw.l1Hits || 0, misses = tw.l1Misses || 0, entries = tw.l1Entries || 0;
-            const rate = (hits + misses) > 0 ? Math.round(hits * 100 / (hits + misses)) : 100;
-            text(ctx, "TW L1: " + entries + " (" + rate + "%)", w - 10, 14, 10, C.dim, "right");
+        let x = 10;
+        rect(ctx, 8, 44, w - 16, 34, C.surface, 8);
+        for (const s of NODE_SUBS) {
+            const width = Math.floor((w - 29) / 4);
+            x = control(p, x, 47, width, 28, s.key, "", s.label, s.label, Insp.nodeSub === s.key);
         }
-
-        /* Live Tailwind / NSS Class Chips */
-        if (Insp.nodeSub == "styles") {
-            let px = 8, py = 60;
-            const classes = (info && info.classes) ? info.classes : [];
-            if (!classes.length) {
-                text(ctx, "No classes on element", 10, 70, 10, C.dim);
-            } else {
-                for (let i = 0; i < classes.length; i++) {
-                    const c = classes[i];
-                    const col = c.kind == "nss" ? C.violet : C.text;
-                    const label = c.name + " ×";
-                    const pw = textWidth(ctx, label, 10) + 12;
-                    if (px + pw > w - 8) { px = 8; py += 21; }
-                    if (py > 98) break;
-                    ctx.fillStyle = C.header;
-                    ctx.fillRect(px, py, pw, 18, 4);
-                    ctx.strokeStyle = C.line;
-                    ctx.strokeRect(px + 0.5, py + 0.5, pw - 1, 17, 4);
-                    text(ctx, c.name, px + 6, py + 9.5, 10, col);
-                    text(ctx, "×", px + pw - 8, py + 9.5, 10, C.dim, "center");
-                    p.hits.push({ x: px, y: py, w: pw, h: 18, kind: "rmclass", index: i, name: c.name });
-                    px += pw + 4;
-                }
-            }
-        }
-    }
-
-    /* --- PERFORMANCE -> TELEMETRY (4 Gauges + 8-stage renderMs + Live Frame Stream) --- */
-    function drawTelemetry(p, now) {
-        HUD.frame(p, C.cyan, now);
-        const ctx = p.ctx, w = p.w, h = p.h;
-        const st = Insp.stats || computeStats();
-        p.frameHits = [];
-
-        const padX = 16, gap = 12;
-        const cardW = Math.floor((w - padX * 2 - gap * 3) / 4);
-        const cardY = 14, cardH = 146;
-        const rr = Math.min(38, Math.max(26, Math.floor(cardW * 0.18)));
-
-        const fpsCol = st.fps >= 55 ? C.green : st.fps >= 30 ? C.amber : C.red;
-        const rCol = st.renderMs <= 4 ? C.green : st.renderMs <= 12 ? C.amber : C.red;
-        const memCol = st.rssMB < 400 ? C.hi : st.rssMB < 900 ? C.amber : C.red;
+        if (!info || Insp.nodeSub !== "styles") return;
+        label(ctx, "Classes", 13, 98, 12, C.dim, true);
         const tw = Insp.twStats;
-        const twHits = tw ? (tw.l1Hits || 0) : 0, twMiss = tw ? (tw.l1Misses || 0) : 0;
-        const twRate = (twHits + twMiss) > 0 ? Math.round(twHits * 100 / (twHits + twMiss)) : 100;
-        const budgetPct = Math.round(clamp(st.renderMs / 16.67, 0, 1) * 100);
-
-        const cards = [
-            { frac: clamp(st.fps / 165, 0, 1), val: String(st.fps), label: "FPS", col: fpsCol, sub: st.dtAvg ? st.dtAvg.toFixed(1) + " ms" : "—" },
-            { frac: clamp(st.renderMs / 16.67, 0, 1), val: st.renderMs.toFixed(2), label: "RENDER LOOP", col: rCol, sub: "ms active" },
-            { frac: clamp(st.rssMB / 512, 0, 1), val: Math.round(st.rssMB) + "M", label: "MEMORY", col: memCol, sub: "heap " + Math.round(st.heapMB) + "M · gpu " + Math.round(st.surfMB) + "M" },
-            { frac: budgetPct / 100, val: budgetPct + "%", label: "60Hz BUDGET", col: budgetPct < 60 ? C.green : C.amber, sub: tw ? "TW " + (tw.l1Entries || 0) + " (" + twRate + "%)" : "16.67 ms" }
-        ];
-        for (let i = 0; i < 4; i++) {
-            const cx0 = padX + i * (cardW + gap);
-            HUD.card(ctx, cx0, cardY, cardW, cardH, 6, C.card, C.line);
-            const g = cards[i];
-            HUD.ring(ctx, cx0 + cardW / 2, cardY + 62, rr, g.frac, g.val, g.label, g.col, g.sub);
-        }
-
-        const pipeY = cardY + cardH + 12, pipeH = 72;
-        const pipeW = w - padX * 2;
-        HUD.card(ctx, padX, pipeY, pipeW, pipeH, 6, C.card, C.line);
-        text(ctx, "ACTIVE RENDER PIPELINE (EXCL. VSYNC)", padX + 12, pipeY + 15, 10, C.dim);
-        const fs = st.st, last = st.last;
-        const vals = [
-            { label: "JS",       v: fs ? (fs.jsMs || 0)          : (last ? last.js || 0 : 0),       col: "#d97706" },
-            { label: "Layout",   v: fs ? (fs.layoutMs || 0)      : (last ? last.layout || 0 : 0),   col: "#7c3aed" },
-            { label: "Layerize", v: fs ? (fs.layerizeMs || 0)    : (last ? last.layerize || 0 : 0), col: "#db2777" },
-            { label: "Compose",  v: fs ? (fs.compositionMs || 0) : (last ? last.comp || 0 : 0),     col: "#16a34a" },
-            { label: "Draw",     v: fs ? (fs.drawMs || 0)        : (last ? last.draw || 0 : 0),     col: "#3f3f46" },
-            { label: "Flush",    v: fs ? (fs.flushMs || 0)       : (last ? last.flush || 0 : 0),    col: "#71717a" },
-            { label: "Events",   v: fs ? (fs.eventsMs || 0)      : (last ? last.events || 0 : 0),   col: "#0d9488" },
-            { label: "GPU Wait", v: fs ? (fs.gpuWaitMs || 0)     : (last ? last.wait || 0 : 0),     col: "#dc2626" }
-        ];
-        const total = Math.max(0.01, vals.reduce((a, b) => a + b.v, 0));
-        const bx0 = padX + 12, bw0 = pipeW - 24, by0 = pipeY + 26;
-        ctx.fillStyle = C.header;
-        ctx.fillRect(bx0, by0, bw0, 14, 4);
-        let bx = bx0;
-        for (const item of vals) {
-            const segW = (item.v / total) * bw0;
-            if (segW >= 1.5) { ctx.fillStyle = item.col; ctx.fillRect(bx, by0, segW, 14, 2); bx += segW; }
-        }
-        let lx = bx0;
-        const ly = pipeY + 54;
-        for (const item of vals) {
-            ctx.fillStyle = item.col;
-            ctx.fillRect(lx, ly - 3.5, 7, 7, 2);
-            const lbl = item.label + " " + item.v.toFixed(2) + "ms";
-            text(ctx, lbl, lx + 11, ly, 10, C.text);
-            lx += textWidth(ctx, lbl, 10) + 18;
-            if (lx > w - 100) break;
-        }
-
-        const scY = pipeY + pipeH + 12;
-        const scH = Math.max(120, h - scY - 14);
-        HUD.card(ctx, padX, scY, pipeW, scH, 6, C.card, C.line);
-        text(ctx, "LIVE FRAME STREAM", padX + 12, scY + 16, 10, C.hi);
-        text(ctx, "click any bar to open in X-Ray", padX + pipeW - 12, scY + 16, 10, C.dim, "right");
-
-        const streamX = padX + 12, streamY = scY + 28, streamW = pipeW - 24, streamH = scH - 40;
-        ctx.fillStyle = C.surface;
-        ctx.fillRect(streamX, streamY, streamW, streamH, 4);
-        ctx.strokeStyle = C.line;
-        ctx.strokeRect(streamX + 0.5, streamY + 0.5, streamW - 1, streamH - 1, 4);
-
-        const maxMs = 24;
-        const y60 = streamY + streamH - (16.67 / maxMs) * streamH;
-        const y165 = streamY + streamH - (6.06 / maxMs) * streamH;
-        ctx.fillStyle = hexA(C.red, 0.35);
-        ctx.fillRect(streamX + 2, y60, streamW - 4, 1);
-        text(ctx, "16.7ms (60Hz)", streamX + streamW - 8, y60 - 7, 9, C.red, "right");
-        ctx.fillStyle = hexA(C.green, 0.35);
-        ctx.fillRect(streamX + 2, y165, streamW - 4, 1);
-        text(ctx, "6.1ms (165Hz)", streamX + streamW - 8, y165 - 7, 9, C.green, "right");
-
-        const frames = Insp.frames;
-        const barStep = 5;
-        const count = Math.min(frames.length, Math.floor((streamW - 8) / barStep));
-        const start = frames.length - count;
-        for (let i = 0; i < count; i++) {
-            const f = frames[start + i];
-            const fx = streamX + 4 + i * barStep;
-            let fy = streamY + streamH - 1;
-            for (const step of STEPS) {
-                if (step.key == "paint") continue;
-                const v = f[step.key] || 0;
-                if (v <= 0) continue;
-                const sh = clamp((v / maxMs) * streamH, 0.8, streamH - 2);
-                fy -= sh;
-                ctx.fillStyle = step.color;
-                ctx.fillRect(fx, fy, barStep - 1.5, sh, 1);
-            }
-            p.frameHits.push({ x: fx, y: streamY, w: barStep, h: streamH, frame: f, prev: start + i > 0 ? frames[start + i - 1] : null });
+        if (tw && tw.l1Hits + tw.l1Misses > 0) text(ctx, "TW  " + Math.round(100 * tw.l1Hits / (tw.l1Hits + tw.l1Misses)) + "% L1", w - 14, 99, 11, C.dim, "right");
+        for (const r of p.chips || []) {
+            rect(ctx, r.x, r.y, r.w, 21, C.card, 5);
+            text(ctx, r.name, r.x + 7, r.y + 11, 11, r.color);
+            icon(ctx, "x", r.x + r.w - 10, r.y + 11, 11, C.dim);
+            p.hits.push(r);
         }
     }
 
-    /* --- STORES (PINIA) --- */
     function drawStores(p) {
-        if (!Insp.dirty.stores) return;
-        Insp.dirty.stores = false;
         HUD.frame(p, C.cyan, 0);
         const ctx = p.ctx, w = p.w, h = p.h;
         p.hits = [];
@@ -1048,8 +924,6 @@
 
     /* --- ROUTER --- */
     function drawRouter(p) {
-        if (!Insp.dirty.router) return;
-        Insp.dirty.router = false;
         HUD.frame(p, C.cyan, 0);
         const ctx = p.ctx, w = p.w;
         p.hits = [];
@@ -1119,8 +993,6 @@
 
     /* --- CONSOLE & REPL --- */
     function drawConsole(p) {
-        if (!Insp.dirty.console) return;
-        Insp.dirty.console = false;
         HUD.frame(p, C.cyan, 0);
         const ctx = p.ctx, w = p.w, h = p.h;
         p.hits = [];
@@ -1139,9 +1011,14 @@
 
         const listY = 44, listH = h - listY - 40, rowH = 20;
         const maxRows = Math.max(1, Math.floor(listH / rowH));
+        const visible = list => {
+            p.logOffset = clamp(p.logOffset || 0, 0, Math.max(0, list.length - maxRows));
+            const end = list.length - p.logOffset;
+            return list.slice(Math.max(0, end - maxRows), end);
+        };
         if (Insp.showEvents) {
             let y = listY;
-            for (const ev of Insp.events.slice(-maxRows)) {
+            for (const ev of visible(Insp.events)) {
                 text(ctx, "[" + (ev.kind || "ev") + "]", 12, y + 10, 10, C.violet);
                 text(ctx, String(ev.name || ""), 86, y + 10, 10, C.hi);
                 text(ctx, String(ev.detail || ""), 220, y + 10, 10, C.dim);
@@ -1150,7 +1027,7 @@
         } else {
             const items = Insp.log.filter((l) => Insp.logFilter == "all" || l.level == Insp.logFilter || l.level == "in" || l.level == "out");
             let y = listY;
-            for (const l of items.slice(-maxRows)) {
+            for (const l of visible(items)) {
                 const col = l.level == "error" ? C.red : l.level == "warn" ? C.amber : l.level == "in" ? C.dim : l.level == "out" ? C.green : C.text;
                 if (l.level == "error") { ctx.fillStyle = hexA(C.red, 0.08); ctx.fillRect(4, y, w - 8, rowH - 1); }
                 const txt = (l.args || []).map((a) => a.text !== undefined ? a.text : a.preview || JSON.stringify(a)).join(" ");
@@ -1160,8 +1037,32 @@
         }
     }
 
-    /* }}} */
-    /* {{{ Build, Visibility & Resizable Infinite-Canvas Layout */
+    function drawStage(p, now) {
+        switch (Insp.view) {
+            case "elements": p.preview.draw(Insp); break;
+            case "sources": p.sources.draw(); break;
+            case "system":
+            case "nidium": p.health.draw(p, Insp); break;
+            case "holo": p.holo.draw(now); break;
+            case "perf":
+                if (Insp.perfSub === "telemetry") Metrics.telemetry(p, Insp);
+                else if (Insp.perfSub === "xray") {
+                    if (p.xray.frame) p.xray.draw(now);
+                    else {
+                        HUD.frame(p);
+                        label(p.ctx, "Select a recorded frame in Telemetry", p.w / 2, p.h / 2, 14, C.dim, true, "center");
+                    }
+                } else {
+                    HUD.frame(p);
+                    p[Insp.perfSub].draw(now, targetNow(), Insp.frames);
+                }
+                break;
+            case "stores": drawStores(p); break;
+            case "router": drawRouter(p); break;
+            case "console": drawConsole(p); break;
+            case "audio": HUD.frame(p); p.sound.draw(now, targetNow()); break;
+        }
+    }
 
     function build() {
         root = document.canvas;
@@ -1171,182 +1072,224 @@
         P.rail = HUD.panel(root, "", "", drawRail);
         P.bar = HUD.panel(root, "", "", drawBar);
 
-        /* Center Full-Screen Viewport Stage (switches cleanly between all 6 views!) */
-        P.stage = HUD.panel(root, "", "", (p, now) => {
-            switch (Insp.view) {
-                case "holo": p.holo.draw(now); break;
-                case "perf":
-                    if (Insp.perfSub == "telemetry") drawTelemetry(p, now);
-                    else if (Insp.perfSub == "xray") p.xray.draw(now);
-                    else if (Insp.perfSub == "profile") p.profile.draw(now, targetNow(), Insp.frames);
-                    else if (Insp.perfSub == "memory") p.memory.draw(now, targetNow(), Insp.frames);
-                    else if (Insp.perfSub == "gpu") p.gpu.draw(now, targetNow(), Insp.frames);
-                    break;
-                case "stores": drawStores(p); break;
-                case "router": drawRouter(p); break;
-                case "console": drawConsole(p); break;
-                case "audio": p.sound.draw(now, targetNow()); break;
-            }
+        const p = P.stage = HUD.panel(root, "", "", drawStage);
+        p.dotGrid = true;
+        p.preview = new Preview(p, () => markDirty("elements", "tree"), inspect);
+        p.sources = new Sources(p, () => markDirty("sources", "bar"), () => setView("sources"));
+        p.health = new Metrics.Health();
+        p.holo = new Holo(p);
+        p.holo.onHover = id => { Insp.hovered = id; highlight(id); markDirty("tree"); };
+        p.xray = new XRay(p);
+        p.xray.onClose = () => setPerfSub("telemetry");
+        p.xray.onFrame = (f, dir) => {
+            const i = Insp.frames.indexOf(f);
+            if (i !== -1) openXRay(Insp.frames[i + dir]);
+        };
+        p.profile = new ProfileView(p);
+        p.profile.onFrame = openXRay;
+        p.memory = new MemoryView(p);
+        p.memory.onHover = highlight;
+        p.gpu = new GPUView(p);
+        p.sound = new SoundView(p);
+        for (const v of [p.holo, p.xray, p.memory, p.gpu]) v.onPick = inspect;
+        P.stream = HUD.panel(root, "", "", q => {
+            HUD.frame(q);
+            Metrics.stream(q, Insp.frames, 0, 0, q.w, q.h, false);
         });
-        P.stage.dotGrid = true;
-        P.stage.holo = new Holo(P.stage);
-        P.stage.holo.onHover = (id) => { Insp.hovered = id; highlight(id); markDirty("tree"); };
-        P.stage.holo.onPick = (id) => { if (!Insp.rightOpen) { Insp.rightOpen = true; layout(); } selectElement(id); };
-        P.stage.xray = new XRay(P.stage);
-        P.stage.xray.onClose = () => setPerfSub("telemetry");
-        P.stage.xray.onPick = (id) => selectElement(id);
-        P.stage.profile = new ProfileView(P.stage);
-        P.stage.memory = new MemoryView(P.stage);
-        P.stage.gpu = new GPUView(P.stage);
-        P.stage.sound = new SoundView(P.stage);
-
-        /* Right Resizable Sidebar: TreeView (top) + Node Inspector (bottom) */
-        P.tree = HUD.panel(root, "Elements", "", drawTree);
-        P.node = HUD.panel(root, "Inspector", "", drawNode);
-
-        /* Tooltip overlay for left icon rail */
-        P.tip = HUD.panel(root, "", "", null);
-        P.tip.canvas.pointerEvents = false;
-        P.tip.chrome.pointerEvents = false;
-
+        P.tree = HUD.panel(root, "", "", drawTree);
+        P.tree.scroll = 0;
+        P.node = HUD.panel(root, "", "", drawNode);
         createWidgets();
+        P.tip = HUD.panel(root, "", "", null);
+        HUD.setVisible(P.tip, false);
         bindMouse();
-        syncVisibility();
+        tintTitle();
         layout();
     }
 
-    function drawTooltip(item) {
-        if (!P.tip) return;
-        if (!item) { HUD.setVisible(P.tip, false); return; }
-        HUD.setVisible(P.tip, true);
-        const tw = textWidth(P.tip.ctx, item.label, 11) + 18;
-        HUD.place(P.tip, RAIL_W + 6, barH + item.y + 4, tw, 24);
+    function drawTooltip(p, item) {
+        HUD.setVisible(P.tip, !!item);
+        if (!item) return;
+        P.tip.canvas.pointerEvents = P.tip.chrome.pointerEvents = false;
+        const tw = textWidth(P.tip.ctx, item.label, 12) + 22;
+        const y = p.y + item.y;
+        HUD.place(P.tip, clamp(p.x + item.x, 6, window.innerWidth - tw - 6),
+            y + 71 < window.innerHeight ? y + item.h + 5 : y - 34, tw, 28);
         const ctx = P.tip.ctx;
-        ctx.clearRect(0, 0, tw, 24);
-        ctx.fillStyle = C.activeBg;
-        ctx.fillRect(0, 0, tw, 24, 5);
-        text(ctx, item.label, tw / 2, 12.5, 11, C.activeFg, "center");
+        ctx.clearRect(0, 0, tw, 28);
+        rect(ctx, 0, 0, tw, 28, C.hi, 6);
+        label(ctx, item.label, tw / 2, 13, 12, C.bg, true, "center");
     }
 
-    function syncVisibility() {
-        const v = Insp.view;
-        const rOpen = Insp.rightOpen;
-        HUD.setVisible(P.bg, true);
-        HUD.setVisible(P.rail, true);
-        HUD.setVisible(P.bar, true);
-        HUD.setVisible(P.stage, true);
-        HUD.setVisible(P.tree, rOpen);
-        HUD.setVisible(P.node, rOpen);
+    const isSpatial = () => Insp.view === "elements" || Insp.view === "holo";
+    const placeW = (el, x, y, w, h) => {
+        el.style.left = Math.round(x);
+        el.style.top = Math.round(y);
+        el.style.width = Math.max(10, Math.round(w));
+        el.style.height = Math.max(10, Math.round(h));
+    };
 
-        W.treeFilter.visible = rOpen;
-        W.twInput.visible = rOpen && Insp.nodeSub == "styles";
-        W.boxModel.visible = rOpen && Insp.nodeSub == "styles";
-        W.elScroll.visible = rOpen;
-        W.storeScroll.visible = (v == "stores");
-        W.routerInput.visible = (v == "router" && !!Insp.router.active);
-        W.repl.visible = (v == "console");
-        if (v != "console") W.suggest.hide_();
-    }
-
-    let sashX = 0, splitY = 0;
-
-    function layout() {
-        const Ww = window.innerWidth || 1440;
-        const Wh = window.innerHeight || 900;
-        const y0 = barH;
-        const H = Math.max(200, Wh - y0);
-
-        HUD.place(P.bg, 0, y0, Ww, H);
-        HUD.background(P.bg);
-        HUD.place(P.rail, 0, y0, RAIL_W, H);
-
-        const rightW = Insp.rightOpen ? clamp(Insp.rightW, 260, Math.min(680, Math.floor(Ww * 0.55))) : 0;
-        const stageX = RAIL_W;
-        const stageW = Math.max(300, Ww - RAIL_W - rightW);
-        sashX = stageX + stageW;
-
-        HUD.place(P.bar, stageX, y0, stageW, TOP_H);
-        HUD.place(P.stage, stageX, y0 + TOP_H, stageW, H - TOP_H);
-
-        const placeW = (el, x, y, w, h) => {
-            el.style.left = Math.round(x);
-            el.style.top = Math.round(y);
-            el.style.width = Math.max(10, Math.round(w));
-            el.style.height = Math.max(10, Math.round(h));
-        };
-
-        /* Center stage overlays */
-        const sLeftW = 190, sRightW = Math.min(340, Math.max(220, Math.round(stageW * 0.34)));
-        placeW(W.storeScroll, stageX + sLeftW + 4, y0 + TOP_H + 8, Math.max(100, stageW - sLeftW - sRightW - 8), Math.max(60, H - TOP_H - 16));
-        placeW(W.routerInput, stageX + 186, y0 + TOP_H + 12, Math.max(140, stageW - 202), 26);
-        placeW(W.repl, stageX + 10, y0 + H - 34, stageW - 20, 26);
-
-        /* Right Resizable Sidebar (Tree top + Node bottom) */
-        if (Insp.rightOpen) {
-            const rx = sashX;
-            const treeH = clamp(Math.round(H * Insp.treeRatio), 160, H - 220);
-            const nodeH = H - treeH;
-            splitY = y0 + treeH;
-
-            HUD.place(P.tree, rx, y0, rightW, treeH);
-            HUD.place(P.node, rx, splitY, rightW, nodeH);
-
-            placeW(W.treeFilter, rx + 8, y0 + 32, rightW - 16, 26);
-            const isStyles = Insp.nodeSub == "styles";
-            placeW(W.twInput, rx + 8, splitY + 106, rightW - 16, 26);
-            placeW(W.boxModel, rx + 8, splitY + 136, rightW - 16, 138);
-            const scrollTop = splitY + (isStyles ? 278 : 60);
-            placeW(W.elScroll, rx + 4, scrollTop, rightW - 8, Math.max(60, y0 + H - scrollTop - 4));
+    function placeEditor() {
+        const p = P.node;
+        const styles = p.visible && Insp.nodeSub === "styles" && !!Insp.nodeInfo;
+        W.twInput.visible = styles;
+        W.boxModel.visible = styles && p.h > 440;
+        W.elScroll.visible = p.visible;
+        if (!p.visible) return;
+        let y = 87;
+        p.chips = [];
+        if (styles) {
+            y = 113;
+            let x = 12;
+            const classes = Insp.nodeInfo.classes || [];
+            for (let i = 0; i < classes.length; i++) {
+                const c = classes[i], width = textWidth(p.ctx, c.name, 11) + 26;
+                if (x + width > p.w - 10) { x = 12; y += 25; }
+                if (y > (p.h < 380 ? 114 : 164)) { y -= 25; break; }
+                p.chips.push({ x, y, w: width, h: 21, kind: "rmclass", index: i, name: c.name, color: c.kind === "nss" ? C.violet : C.blue });
+                x += width + 4;
+            }
+            if (p.chips.length) y += 27;
+            placeW(W.twInput, p.x + 12, p.y + y, p.w - 24, 31);
+            y += 40;
+            if (W.boxModel.visible) {
+                placeW(W.boxModel, p.x + 11, p.y + y, p.w - 22, 138);
+                y += 148;
+            }
         }
-
-        markDirty("rail", "bar", "tree", "node", "stores", "router", "console");
+        placeW(W.elScroll, p.x + 7, p.y + y, p.w - 14, p.h - y - 8);
     }
 
-    /* }}} */
-    /* {{{ Mouse, Resizable Sashes & Keyboard */
+    let stacked = false;
+    function layout() {
+        const width = window.innerWidth || 1440, height = window.innerHeight || 900;
+        const v = Insp.view, mode = Insp.mode, iris = mode === "dusk", dense = mode === "ember";
+        const gap = iris ? 10 : mode === "lagoon" ? 7 : dense ? 1 : 5;
+        const nav = dense ? 43 : iris ? 58 : 54, bar = dense ? 36 : 43;
+        const top = barH + nav + gap + (iris ? 0 : bar);
+        const h = Math.max(200, height - top - gap - (iris ? bar + gap : 0));
+        HUD.place(P.bg, 0, barH, width, height - barH);
+        HUD.background(P.bg);
+        HUD.place(P.rail, 0, barH, width, nav);
+        HUD.place(P.bar, 0, iris ? height - bar : barH + nav, width, bar);
+        for (const q of [P.node, P.stage, P.tree, P.stream]) q.radius = iris ? 13 : dense ? 0 : 7;
+        stacked = mode === "light" || width < 952;
+        const tree = isSpatial() && Insp.leftOpen;
+        const node = isSpatial() && Insp.rightOpen;
+        const timeline = v === "elements" && h >= (stacked ? 495 : 405);
+        HUD.setVisible(P.tree, tree);
+        HUD.setVisible(P.node, node);
+        HUD.setVisible(P.stream, timeline);
+        W.treeFilter.visible = tree;
+        W.scriptFilter.visible = v === "sources";
+        W.storeScroll.visible = v === "stores";
+        W.routerInput.visible = v === "router" && !!Insp.router.active;
+        W.repl.visible = v === "console";
+        if (!W.repl.visible) W.suggest.hide_();
+        const all = width - 2 * gap;
+        let x = gap, y = top, w = all, sh = h;
+        const streamH = clamp(Math.round(h * 0.18), 90, 146);
+        if (iris && timeline) {
+            HUD.place(P.stream, x, y + sh - streamH, w, streamH);
+            sh -= streamH + gap;
+        }
+        if (stacked && (tree || node)) {
+            const sw = clamp(Insp.leftW + 46, 252, width * 0.46);
+            const th = tree && node ? clamp(Math.round(sh * Insp.treeRatio), 145, sh - 242) : tree ? sh : 0;
+            if (tree) HUD.place(P.tree, x, y, sw, th);
+            if (node) HUD.place(P.node, x, y + th + (tree ? gap : 0), sw, sh - th - (tree ? gap : 0));
+            x += sw + gap; w -= sw + gap;
+        } else {
+            if (tree) {
+                const tw = clamp(Insp.leftW + (dense ? -40 : mode === "lagoon" ? 33 : 0), 216, width * 0.30);
+                HUD.place(P.tree, x, y, tw, sh);
+                x += tw + gap; w -= tw + gap;
+            }
+            if (node) {
+                const nw = clamp(Insp.rightW - (dense ? 32 : 0), 260, width * 0.32);
+                const offset = mode === "lagoon" && timeline ? streamH + gap : 0;
+                if (offset) HUD.place(P.stream, x + w - nw, y, nw, streamH);
+                HUD.place(P.node, x + w - nw, y + offset, nw, sh - offset);
+                w -= nw + gap;
+            }
+        }
+        if (tree) placeW(W.treeFilter, P.tree.x + 12, P.tree.y + 44, P.tree.w - 24, 32);
+        placeEditor();
+        if (timeline && !iris && (mode !== "lagoon" || stacked || !node)) {
+            HUD.place(P.stream, x, dense ? y : y + sh - streamH, w, streamH);
+            sh -= streamH + gap;
+            if (dense) y += streamH + gap;
+        }
+        HUD.place(P.stage, x, y, w, sh);
+        const storeW = w - 198 - Math.min(340, Math.max(220, Math.round(w * 0.34)));
+        if (W.scriptFilter.visible) placeW(W.scriptFilter, x + 10, y + 42, clamp(Math.floor(w * 0.21), 158, 292) - 20, 32);
+        if (W.storeScroll.visible) placeW(W.storeScroll, x + 194, y + 8, storeW, sh - 16);
+        if (v === "router") placeW(W.routerInput, x + 186, y + 12, w - 202, 26);
+        if (W.repl.visible) placeW(W.repl, x + 10, y + sh - 36, w - 20, 28);
+        markAllDirty();
+    }
 
     function handleTool(id) {
-        if (id == "pick") setPick(!Insp.pick);
+        if (id === "cancelTrap") watchSignal(null);
+        else if (id == "pick") setPick(!Insp.pick);
         else if (id == "heat") setHeat(!Insp.heat);
         else if (id == "record") setRecording(!Insp.recording);
-        else if (id == "pause") setPaused(!Insp.paused);
+        else if (id == "freeze") setPaused(!Insp.paused);
         else if (id == "reload") reloadTarget();
-        else if (id == "find") { if (!Insp.rightOpen) { Insp.rightOpen = true; syncVisibility(); layout(); } UI.focus(W.treeFilter); }
-        else if (id == "sidebar") { Insp.rightOpen = !Insp.rightOpen; syncVisibility(); layout(); markDirty("rail"); }
-        else if (id == "theme") setMode(Insp.mode == "light" ? "dark" : "light");
+        else if (id === "find") {
+            if (Insp.view === "sources") UI.focus(W.scriptFilter);
+            else { Insp.leftOpen = true; if (!isSpatial()) setView("elements"); layout(); UI.focus(W.treeFilter); }
+        } else if (id === "left" || id === "right") {
+            Insp[id + "Open"] = !Insp[id + "Open"];
+            layout();
+        } else if (PERF_SUBS.some(v => v.key === id)) setPerfSub(id);
     }
 
     function bindMouse() {
-        P.rail.mouse = (type, x, y) => {
-            const hit = (P.rail.hits || []).find((r) => inRect(r, x, y));
-            if (type == "move") {
-                const next = hit ? hit.kind + ":" + hit.id : "";
-                if (next !== P.rail.hoverId) { P.rail.hoverId = next; markDirty("rail"); drawTooltip(hit || null); }
-            } else if (type == "leave") {
-                if (P.rail.hoverId) { P.rail.hoverId = ""; markDirty("rail"); drawTooltip(null); }
-            } else if (type == "down" && hit) {
-                if (hit.kind == "view") setView(hit.id);
-                else if (hit.kind == "tool") handleTool(hit.id);
-            }
-        };
-
-        P.bar.mouse = (type, x, y) => {
-            if (type != "down") return;
-            const hit = (P.bar.hits || []).find((r) => inRect(r, x, y));
-            if (!hit) return;
-            if (hit.kind == "perfsub") setPerfSub(hit.id);
-            else if (hit.kind == "tool") handleTool(hit.id);
-        };
-
+        for (const key of ["rail", "bar", "tree"]) {
+            const p = P[key];
+            p.mouse = (type, x, y) => {
+                const hit = type === "leave" ? null : (p.hits || []).find(r => inRect(r, x, y));
+                if (type !== "up" && (p.over !== hit?.id || type === "down")) {
+                    p.over = hit?.id;
+                    drawTooltip(p, type === "move" ? hit : null);
+                    markDirty(key);
+                }
+                if (hit && type === "down") {
+                    const id = hit.id;
+                    if (key === "rail") {
+                        if (id.startsWith("mode-")) setMode(id.substring(5));
+                        else setView(id);
+                    } else if (key === "bar") handleTool(id);
+                    else if (id === "reveal") selectElement(Insp.selected, true);
+                    else if (id === "collapse") {
+                        if (Insp.collapsed.size) Insp.collapsed.clear();
+                        else for (const { t, depth } of treeRows(p)) if (depth && t.children.length) Insp.collapsed.add(t.id);
+                        p.rows = null;
+                    }
+                }
+            };
+        }
+        const controls = P.tree.mouse;
         P.tree.mouse = (type, x, y) => {
-            const hit = (P.tree.hitRows || []).find((r) => y >= r.y && y < r.y + r.h);
+            const p = P.tree;
+            if (type === "up") p.dragging = false;
+            if (type === "down" && y >= 85 && p.maxScroll && x > p.w - 10) p.dragging = true;
+            if (p.dragging) {
+                p.scroll = (y - 85 - p.thumb / 2) / Math.max(1, p.h - 85 - p.thumb) * p.maxScroll;
+                markDirty("tree");
+                return;
+            }
+            controls(type, x, y);
+            const hit = y >= 85 && (p.hitRows || []).find(r => y >= r.y && y < r.y + r.h);
             if (type == "move") {
                 const hid = hit ? hit.id : 0;
-                if (hid !== Insp.hovered) { Insp.hovered = hid; highlight(hid); markDirty("tree"); }
+                if (hid !== Insp.hovered) { Insp.hovered = hid; highlight(hid); markDirty("tree", "elements"); }
             } else if (type == "leave") {
-                if (Insp.hovered) { Insp.hovered = 0; highlight(0); markDirty("tree"); }
+                if (Insp.hovered) { Insp.hovered = 0; highlight(0); markDirty("tree", "elements"); }
             } else if (type == "down" && hit) {
                 if (hit.hasKids && x >= hit.toggleX && x <= hit.toggleX + hit.toggleW) {
+                    P.tree.rows = null;
                     if (Insp.collapsed.has(hit.id)) Insp.collapsed.delete(hit.id);
                     else Insp.collapsed.add(hit.id);
                     markDirty("tree");
@@ -1358,16 +1301,15 @@
         P.tree.canvas.scrollableY = true;
         P.tree.canvas.on("scroll", (e) => {
             const dy = e.relY !== undefined ? e.relY : e.deltaY || 0;
-            P.tree.scroll = (P.tree.scroll || 0) + dy * 0.5;
+            P.tree.scroll = (P.tree.scroll || 0) + dy;
             P.tree.canvas.scrollTop = 0;
             markDirty("tree");
         });
-
         P.node.mouse = (type, x, y) => {
             if (type != "down") return;
             const hit = (P.node.hits || []).find((r) => inRect(r, x, y));
             if (!hit) return;
-            if (hit.kind == "nodesub") setNodeSub(hit.id);
+            if (!hit.kind) setNodeSub(hit.id);
             else if (hit.kind == "rmclass" && Insp.selected && Insp.nodeInfo) {
                 const kept = (Insp.nodeInfo.classes || []).filter((_, idx) => idx !== hit.index).map((c) => c.name).join(" ");
                 agent("setClasses", Insp.selected, kept).then(() => { refreshNode(Insp.selected); refreshTree(); refreshTailwindStats(); }).catch(() => {});
@@ -1375,17 +1317,18 @@
         };
 
         P.stage.mouse = (type, x, y, e) => {
-            if (Insp.view == "holo") P.stage.holo.mouse(type, x, y, e);
-            else if (Insp.view == "perf") {
-                if (Insp.perfSub == "telemetry") {
-                    if (type == "down") {
-                        const fh = (P.stage.frameHits || []).find((r) => inRect(r, x, y));
-                        if (fh) openXRay(fh.frame, fh.prev);
-                    }
-                } else if (Insp.perfSub == "xray") P.stage.xray.mouse(type, x, y, e);
-                else if (Insp.perfSub == "profile") P.stage.profile.mouse(type, x, y, e);
-                else if (Insp.perfSub == "memory") P.stage.memory.mouse(type, x, y, e);
-                else if (Insp.perfSub == "gpu") P.stage.gpu.mouse(type, x, y, e);
+            const p = P.stage;
+            if (type === "move") { p.mx = x; p.my = y; }
+            markDirty(Insp.view);
+            if (Insp.view === "holo") p.holo.mouse(type, x, y, e);
+            else if (Insp.view === "elements") p.preview.mouse(type, x, y, e);
+            else if (Insp.view === "sources") p.sources.mouse(type, x, y, e);
+            else if (Insp.view === "system" || Insp.view === "nidium") p.health.mouse(type, x, y, e, Insp);
+            else if (Insp.view === "perf") {
+                if (Insp.perfSub === "telemetry") Metrics.streamMouse(p, type, x, y, Insp);
+                else if (Insp.perfSub !== "xray" || p.xray.frame) p[Insp.perfSub].mouse(type, x, y, e);
+            } else if (Insp.view === "console" && type === "wheel") {
+                p.logOffset = (p.logOffset || 0) - 3 * Math.sign(e.deltaY);
             } else if (Insp.view == "stores" && type == "down") {
                 const hit = (P.stage.hits || []).find((r) => inRect(r, x, y));
                 if (!hit) return;
@@ -1400,25 +1343,26 @@
             } else if (Insp.view == "console" && type == "down") {
                 const hit = (P.stage.hits || []).find((r) => inRect(r, x, y));
                 if (!hit) return;
+                p.logOffset = 0;
                 if (hit.kind == "filter") { Insp.showEvents = false; Insp.logFilter = hit.id; markDirty("console"); }
                 else if (hit.kind == "toggleEvents") { Insp.showEvents = !Insp.showEvents; markDirty("console"); }
                 else if (hit.kind == "clear") { Insp.log = []; Insp.events = []; markDirty("console"); }
             } else if (Insp.view == "audio") P.stage.sound.mouse(type, x, y, e);
         };
+        P.stream.mouse = (type, x, y) => {
+            Metrics.streamMouse(P.stream, type, x, y, Insp);
+            markDirty("stream");
+        };
         P.stage.canvas.scrollableY = true;
-        P.stage.canvas.on("scroll", (e) => {
+        P.stage.canvas.on("scroll", e => {
+            const p = P.stage;
             const dy = e.relY !== undefined ? e.relY : e.deltaY || 0;
-            if (dy) {
-                if (Insp.view == "holo") P.stage.holo.mouse("wheel", 0, 0, { deltaY: dy, shiftKey: Insp.shift });
-                else if (Insp.view == "perf" && Insp.perfSub == "xray") P.stage.xray.mouse("wheel", 0, 0, { deltaY: dy });
-                else if (Insp.view == "perf" && Insp.perfSub == "memory") P.stage.memory.mouse("wheel", 0, 0, { deltaY: dy });
-                else if (Insp.view == "perf" && Insp.perfSub == "profile") P.stage.profile.mouse("wheel", 0, 0, { deltaY: dy });
-            }
-            P.stage.canvas.scrollTop = 0;
+            if (dy) p.mouse("wheel", p.mx || 0, p.my || 0, { deltaY: dy, shiftKey: Insp.shift });
+            p.canvas.scrollTop = 0;
         });
 
         let captured = null, overPanel = null, draggingSash = null;
-        const activePanels = () => [P.rail, P.bar, P.stage, P.tree, P.node].filter((p) => p && p.visible);
+        const activePanels = () => [P.rail, P.bar, P.stage, P.stream, P.tree, P.node].filter((p) => p && p.visible);
         const panelAt = (x, y) => {
             const list = activePanels();
             for (let i = list.length - 1; i >= 0; i--) {
@@ -1433,14 +1377,17 @@
         root.addEventListener("mousedown", (e) => {
             const [x, y] = posOf(e);
             if (y < barH) return;
-            /* Check right-sidebar horizontal resize sash (6px grab zone) */
-            if (Insp.rightOpen && Math.abs(x - sashX) <= 5) {
-                draggingSash = "right";
+            const left = P.tree.visible ? P.tree : stacked && P.node.visible ? P.node : null;
+            if (left && Math.abs(x - left.x - left.w) <= 5 && y >= left.y) {
+                draggingSash = { side: "left", x, width: Insp.leftW };
                 return;
             }
-            /* Check right-sidebar vertical split sash between Tree and Node Inspector */
-            if (Insp.rightOpen && x > sashX && Math.abs(y - splitY) <= 5) {
-                draggingSash = "split";
+            if (!stacked && P.node.visible && Math.abs(x - P.node.x) <= 5 && y >= P.node.y) {
+                draggingSash = { side: "right", x, width: Insp.rightW };
+                return;
+            }
+            if (stacked && P.tree.visible && P.node.visible && x <= P.tree.x + P.tree.w && Math.abs(y - P.node.y) < 7) {
+                draggingSash = { side: "split" };
                 return;
             }
             const p = panelAt(x, y);
@@ -1451,15 +1398,11 @@
         });
         root.addEventListener("mousemove", (e) => {
             const [x, y] = posOf(e);
-            if (draggingSash == "right") {
-                const Ww = window.innerWidth || 1440;
-                Insp.rightW = clamp(Ww - x, 260, Math.min(680, Math.floor(Ww * 0.55)));
-                layout();
-                return;
-            }
-            if (draggingSash == "split") {
-                const H = Math.max(200, (window.innerHeight || 900) - barH);
-                Insp.treeRatio = clamp((y - barH) / H, 0.22, 0.78);
+            if (draggingSash) {
+                const d = draggingSash;
+                if (d.side === "split") Insp.treeRatio = clamp((y - P.tree.y) / (P.tree.h + P.node.h), 0.23, 0.76);
+                else if (d.side === "right") Insp.rightW = clamp(d.width + d.x - x, 260, window.innerWidth * 0.35);
+                else Insp.leftW = clamp(d.width + x - d.x, 215, window.innerWidth * 0.42);
                 layout();
                 return;
             }
@@ -1479,33 +1422,51 @@
 
         window.addEventListener("keydown", (e) => {
             if (e.keyCode == 16) Insp.shift = true;
-            if (Insp.view == "perf" && Insp.perfSub == "xray" && !(UI.focused && UI.focused()) && P.stage.xray.key(e)) return;
-            if (e.ctrlKey && e.keyCode >= 49 && e.keyCode < 49 + VIEWS.length) setView(VIEWS[e.keyCode - 49].key);
-            else if (e.ctrlKey && e.keyCode == 80) handleTool("find");
-            else if (e.ctrlKey && e.shiftKey && e.keyCode == 67) setPick(!Insp.pick);
-            else if (e.keyCode == 27 && Insp.pick) setPick(false);
+            const k = e.keyCode;
+            if (P.stage.sources.enabled && (Insp.view === "sources" || P.stage.sources.paused) && P.stage.sources.key(e)) return;
+            if (e.ctrlKey && k >= 48 && k <= 57) setView(VIEWS[k === 48 ? 9 : k - 49].key);
+            else if (e.ctrlKey && k === 80) handleTool("find");
+            else if (e.ctrlKey && e.shiftKey && k === 67) setPick(!Insp.pick);
+            else if (k === 27 && Insp.pick) setPick(false);
+            else if (!(UI.focused && UI.focused())) {
+                if (Insp.view === "perf" && Insp.perfSub === "xray" && P.stage.xray.frame) P.stage.xray.key(e);
+                if (P.tree.visible && k >= 37 && k <= 40) {
+                    const rows = treeRows(P.tree), i = rows.findIndex(r => r.t.id === Insp.selected);
+                    if (i < 0) return;
+                    const { t, parent } = rows[i];
+                    if (k === 38 || k === 40) selectElement(rows[i + (k === 38 ? -1 : 1)]?.t.id);
+                    else if (k === 37 && (Insp.collapsed.has(t.id) || !t.children.length)) selectElement(parent);
+                    else if (k === 39 && !Insp.collapsed.has(t.id)) selectElement(t.children[0]?.id);
+                    else {
+                        if (k === 37) Insp.collapsed.add(t.id);
+                        else Insp.collapsed.delete(t.id);
+                        P.tree.rows = null;
+                        markDirty("tree");
+                    }
+                }
+            }
         });
         window.addEventListener("keyup", (e) => { if (e.keyCode == 16) Insp.shift = false; });
         window.addEventListener("resize", () => layout());
     }
 
-    /* }}} */
-    /* {{{ High-FPS Render Loop (draws ONLY active & dirty panels) */
-
+    let lastPaint = 0;
     function loop() {
         requestAnimationFrame(loop);
         const now = Date.now();
-        Insp.stats = computeStats();
-
-        if (Insp.dirty.rail) P.rail.draw(P.rail, now);
-        if (Insp.dirty.bar) P.bar.draw(P.bar, now);
-        if (Insp.rightOpen) {
-            if (Insp.dirty.tree) P.tree.draw(P.tree, now);
-            if (Insp.dirty.node) P.node.draw(P.node, now);
+        for (const key of ["rail", "bar", "tree", "node", "stream"]) {
+            const p = P[key];
+            if (p.visible && Insp.dirty[key]) {
+                Insp.dirty[key] = false;
+                p.draw(p, now);
+            }
         }
-
-        const animated = Insp.view == "holo" || Insp.view == "perf" || Insp.view == "audio";
-        if (animated || Insp.dirty[Insp.view]) {
+        const view = Insp.view;
+        const chart = (view === "system" || view === "nidium") && !Insp.paused && now - P.stage.health.sampleTime < 260;
+        const animated = chart || view === "holo" || view === "audio" || (view === "perf" && Insp.perfSub !== "telemetry");
+        if (Insp.dirty[view] || (animated && now - lastPaint >= 30)) {
+            Insp.dirty[view] = false;
+            lastPaint = now;
             P.stage.draw(P.stage, now);
         }
     }
@@ -1527,6 +1488,7 @@
     Insp.setPaused = setPaused;
     Insp.refreshTree = refreshTree;
     Insp.selectElement = selectElement;
+    Insp.inspect = inspect;
     Insp.highlight = highlight;
     Insp.run = runRepl;
     Insp.addLog = addLog;
@@ -1534,5 +1496,6 @@
     Insp.layout = layout;
     Insp.setHeat = setHeat;
     Insp.setPick = setPick;
+    Insp.watchSignal = watchSignal;
     Insp.travel = travel;
 })();

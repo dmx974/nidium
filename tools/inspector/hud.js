@@ -4,161 +4,69 @@
  * that can be found in the LICENSE file.
  */
 
-/*
-    Neutral Monochrome Studio Theme (Light by default + live Dark mode toggle).
-    - Zero blue/cyan tint: crisp zinc/graphite grayscale with semantic data accents.
-    - Mutates HUD.C in place on setMode("light" | "dark") so every sub-module
-      (Holo, XRay, GPU, Memory, Profile, Sound, Panels) switches live in 1 click.
-    - Keeps Consolas typography, Telemetry ring gauges & sparklines, high-FPS cached chrome.
-*/
 (function() {
+    // All panels keep a reference to C, including the native UI kit widgets.
     const PALETTES = {
-        light: {
-            mode: "light",
-            bg: "#f4f4f5",
-            surface: "#fafafa",
-            panel: "#ffffff",
-            card: "#ffffff",
-            header: "#f4f4f5",
-            hover: "#ececef",
-            activeBg: "#18181b",
-            activeFg: "#ffffff",
-            pillTrack: "#ececef",
-            pillActive: "#ffffff",
-            cyan: "#18181b",      /* Neutral charcoal primary accent (zero blue!) */
-            hi: "#09090b",
-            line: "#e4e4e7",
-            dimLine: "#ededf0",
-            guide: "#d4d4d8",     /* Vertical indent guide rails in TreeView */
-            dot: "#d4d4d8",       /* Subtle infinite-canvas dot grid */
-            faint: "rgba(0,0,0,0.035)",
-            amber: "#c2690a",
-            red: "#dc2626",
-            green: "#15803d",
-            violet: "#6d28d9",
-            pink: "#be185d",
-            text: "#27272a",
-            dim: "#71717a",
-            font: "Consolas"
-        },
         dark: {
-            mode: "dark",
-            bg: "#131316",
-            surface: "#18181b",
-            panel: "#1c1c20",
-            card: "#222227",
-            header: "#18181b",
-            hover: "#2a2a31",
-            activeBg: "#f4f4f5",
-            activeFg: "#09090b",
-            pillTrack: "#141418",
-            pillActive: "#27272e",
-            cyan: "#e4e4e7",      /* Neutral crisp silver-white primary accent (zero blue!) */
-            hi: "#fafafa",
-            line: "#2e2e36",
-            dimLine: "#24242b",
-            guide: "#35353f",     /* Vertical indent guide rails in TreeView */
-            dot: "#27272f",       /* Subtle infinite-canvas dot grid */
-            faint: "rgba(255,255,255,0.04)",
-            amber: "#f59e0b",
-            red: "#ef4444",
-            green: "#22c55e",
-            violet: "#a78bfa",
-            pink: "#f472b6",
-            text: "#d4d4d8",
-            dim: "#8e8e98",
-            font: "Consolas"
+            label: "Carbon", icon: "moon", bg: "#101215", surface: "#14171b", panel: "#191c21",
+            card: "#20242a", hover: "#2b3038", line: "#30353d", guide: "#39414b", dot: "#333940",
+            text: "#d6dbe2", dim: "#9ca6b5", hi: "#f7f9fc", cyan: "#c5f96b", violet: "#b69aff",
+            pink: "#fa82b0", green: "#56e4a4", amber: "#ffbf62", red: "#ff747f", blue: "#68b9ff"
+        },
+        light: {
+            label: "Daylight", icon: "sun", bg: "#e9edf3", surface: "#f4f6fa", panel: "#ffffff",
+            card: "#f6f8fb", hover: "#e9eff7", line: "#d9e0ea", guide: "#c8d1de", dot: "#cbd5e1",
+            text: "#253246", dim: "#596981", hi: "#101c30", cyan: "#265ecc", violet: "#734bc1",
+            pink: "#bb3975", green: "#097b54", amber: "#a15208", red: "#bb3045", blue: "#1269b2"
+        },
+        dusk: {
+            label: "Iris", icon: "orbit", bg: "#11101c", surface: "#171625", panel: "#201f30",
+            card: "#28263c", hover: "#35314c", line: "#3a3753", guide: "#46435e", dot: "#393552",
+            text: "#dfdcf6", dim: "#aaa6c7", hi: "#f7f4ff", cyan: "#b5a1ff", violet: "#f29de1",
+            pink: "#ff90ae", green: "#69e5cf", amber: "#ffbf75", red: "#ff7d8c", blue: "#75c3ff"
+        },
+        lagoon: {
+            label: "Lagoon", icon: "waves-horizontal", bg: "#071315", surface: "#0c1a1d", panel: "#112327",
+            card: "#193033", hover: "#213b3f", line: "#254044", guide: "#315258", dot: "#204045",
+            text: "#d8eeec", dim: "#97b4b5", hi: "#f0fffd", cyan: "#3ef7be", violet: "#b69dfd",
+            pink: "#fa90b1", green: "#73eb9d", amber: "#ffc665", red: "#fc8a8b", blue: "#68c5ff"
+        },
+        ember: {
+            label: "Solar", icon: "eclipse", bg: "#101010", surface: "#161616", panel: "#1d1d1c",
+            card: "#252523", hover: "#333330", line: "#373734", guide: "#43433e", dot: "#393933",
+            text: "#e5e3dd", dim: "#aca99e", hi: "#fffdf2", cyan: "#ffdb47", violet: "#c1a8ff",
+            pink: "#ff96ba", green: "#7ce6a0", amber: "#ffa857", red: "#ff8277", blue: "#79bfff"
         }
     };
-
-    const UI_THEMES = {
-        light: {
-            background: "#f4f4f5",
-            foreground: "#18181b",
-            card: "#ffffff",
-            cardForeground: "#18181b",
-            popover: "#ffffff",
-            popoverForeground: "#09090b",
-            primary: "#18181b",
-            primaryForeground: "#ffffff",
-            secondary: "#ececef",
-            track: "#e4e4e7",
-            secondaryForeground: "#18181b",
-            muted: "#f4f4f5",
-            mutedForeground: "#71717a",
-            accent: "#e4e4e7",
-            accentForeground: "#09090b",
-            destructive: "#dc2626",
-            success: "#15803d",
-            warning: "#c2690a",
-            info: "#3f3f46",
-            border: "#e4e4e7",
-            input: "#d4d4d8",
-            ring: "#18181b",
-            shadow: "rgba(0,0,0,0.12)",
-            radius: 5,
-            fontSize: 12,
-            fontFamily: "Consolas",
-            fontFamilyStrong: "Consolas",
-            fontFamilyMono: "Consolas"
-        },
-        dark: {
-            background: "#131316",
-            foreground: "#e4e4e7",
-            card: "#1c1c20",
-            cardForeground: "#e4e4e7",
-            popover: "#222227",
-            popoverForeground: "#fafafa",
-            primary: "#f4f4f5",
-            primaryForeground: "#09090b",
-            secondary: "#27272e",
-            track: "#27272e",
-            secondaryForeground: "#e4e4e7",
-            muted: "#222227",
-            mutedForeground: "#8e8e98",
-            accent: "#2e2e36",
-            accentForeground: "#fafafa",
-            destructive: "#ef4444",
-            success: "#22c55e",
-            warning: "#f59e0b",
-            info: "#d4d4d8",
-            border: "#2e2e36",
-            input: "#3a3a44",
-            ring: "#e4e4e7",
-            shadow: "rgba(0,0,0,0.5)",
-            radius: 5,
-            fontSize: 12,
-            fontFamily: "Consolas",
-            fontFamilyStrong: "Consolas",
-            fontFamilyMono: "Consolas"
-        }
-    };
-
-    /* Mutated in place so every sub-module sees live Light/Dark updates immediately */
-    const C = Object.assign({}, PALETTES.light);
-    const theme = Object.assign({}, UI_THEMES.light);
-
+    const C = { font: "Consolas" }, theme = {};
+    const modes = Object.entries(PALETTES).map(([id, p]) => ({ id, label: p.label, icon: p.icon, color: p.cyan }));
     function setMode(mode) {
-        const m = mode == "dark" ? "dark" : "light";
-        Object.assign(C, PALETTES[m]);
-        Object.assign(theme, UI_THEMES[m]);
-        if (typeof UI != "undefined" && UI.setTheme) {
-            UI.setTheme(Object.assign({}, m == "dark" ? UI.themes.dark : UI.themes.light, theme));
-        }
-        return m;
+        if (!Object.hasOwn(PALETTES, mode)) mode = "dark";
+        const light = mode === "light";
+        Object.assign(C, PALETTES[mode], { mode });
+        C.activeBg = C.cyan;
+        C.activeFg = light ? "#ffffff" : "#101316";
+        C.header = C.panel;
+        C.dimLine = hexA(C.dim, 0.13);
+        C.faint = hexA(C.text, 0.05);
+        C.selected = hexA(C.cyan, light ? 0.10 : 0.13);
+        Object.assign(theme, light ? UI.themes.light : UI.themes.dark, {
+            background: C.surface, foreground: C.text, card: C.card, cardForeground: C.hi,
+            popover: C.card, popoverForeground: C.hi, primary: C.cyan, primaryForeground: C.activeFg,
+            secondary: C.hover, track: C.line, secondaryForeground: C.text, muted: C.card,
+            mutedForeground: C.dim, accent: C.hover, accentForeground: C.hi, input: C.line,
+            destructive: C.red, success: C.green, warning: C.amber, info: C.blue, border: C.line,
+            ring: C.cyan, radius: 7, fontSize: 13, fontFamilyMono: C.font
+        });
+        UI.setTheme(theme);
+        return mode;
     }
 
     const STEPS = [
-        { key: "wait", label: "GPU WAIT", color: "#dc2626" },
-        { key: "js", label: "JS", color: "#d97706" },
-        { key: "layout", label: "LAYOUT", color: "#7c3aed" },
-        { key: "layerize", label: "LAYERIZE", color: "#db2777" },
-        { key: "comp", label: "COMPOSE", color: "#16a34a" },
-        { key: "draw", label: "DRAW", color: "#3f3f46" },
-        { key: "flush", label: "FLUSH", color: "#71717a" },
-        { key: "events", label: "EVENTS", color: "#0d9488" },
-        { key: "paint", label: "PAINT()", color: "#ca8a04" }
-    ];
+        ["wait", "GPU WAIT", "red"], ["js", "JS", "amber"], ["layout", "LAYOUT", "violet"],
+        ["layerize", "LAYERIZE", "pink"], ["comp", "COMPOSE", "green"], ["draw", "DRAW", "blue"],
+        ["flush", "FLUSH", "dim"], ["events", "EVENTS", "cyan"], ["paint", "PAINT()", "amber"]
+    ].map(([key, label, token]) => ({ key, label, get color() { return C[token]; } }));
 
     const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
     const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
@@ -255,45 +163,6 @@
         return { x, y, w, h };
     }
 
-    /* Crisp Telemetry ring gauge (neutral track, zero shadowBlur) */
-    function ring(ctx, cx, cy, rr, frac, val, label, col, sub) {
-        const a0 = Math.PI * 0.75, sweep = Math.PI * 1.5;
-        const clamped = clamp(frac, 0, 1);
-        ctx.lineWidth = 5;
-        ctx.lineCap = "round";
-        ctx.strokeStyle = C.line;
-        ctx.beginPath();
-        ctx.arc(cx, cy, rr, a0, a0 + sweep);
-        ctx.stroke();
-
-        ctx.strokeStyle = col;
-        ctx.beginPath();
-        ctx.arc(cx, cy, rr, a0, a0 + sweep * Math.max(0.008, clamped));
-        ctx.stroke();
-        ctx.lineCap = "butt";
-
-        ctx.lineWidth = 1;
-        ctx.strokeStyle = C.guide;
-        ctx.beginPath();
-        for (let k = 0; k <= 16; k++) {
-            const a = a0 + sweep * k / 16, cs = Math.cos(a), sn = Math.sin(a), l = k % 4 ? 4 : 7;
-            ctx.moveTo(cx + cs * (rr + 5), cy + sn * (rr + 5));
-            ctx.lineTo(cx + cs * (rr + 5 + l), cy + sn * (rr + 5 + l));
-        }
-        ctx.stroke();
-
-        const ha = a0 + sweep * clamped;
-        ctx.fillStyle = C.hi;
-        ctx.beginPath();
-        ctx.arc(cx + Math.cos(ha) * rr, cy + Math.sin(ha) * rr, 2.5, 0, 6.2832);
-        ctx.fill();
-
-        text(ctx, val, cx, cy - 3, 16, C.hi, "center");
-        if (sub) text(ctx, sub, cx, cy + 12, 9, C.dim, "center");
-        text(ctx, label, cx, cy + rr + 16, 10, C.text, "center");
-    }
-
-    /* Clean flat studio panel chrome (no cut corners, no sci-fi brackets, Light/Dark aware) */
     function chrome(p, accent) {
         const key = C.mode + ":" + p.w + "x" + p.h + ":" + (p.title || "") + ":" + (p.dotGrid ? "1" : "0");
         if (key === p.chromeKey) return;
@@ -301,19 +170,19 @@
         const ctx = p.chromeCtx, w = p.w, h = p.h;
         ctx.clearRect(0, 0, w, h);
         ctx.fillStyle = p.dotGrid ? C.surface : C.panel;
-        ctx.fillRect(0, 0, w, h);
+        ctx.fillRect(0, 0, w, h, p.radius || 0);
         /* Subtle Figma/infinite-canvas dot grid on canvas views */
         if (p.dotGrid) {
             ctx.fillStyle = C.dot;
             for (let y = 16; y < h; y += 24) {
                 for (let x = 16; x < w; x += 24) {
-                    ctx.fillRect(x, y, 1.5, 1.5);
+                    ctx.fillRect(x, y, 1.5, 1.5, 0.75);
                 }
             }
         }
         ctx.strokeStyle = C.line;
         ctx.lineWidth = 1;
-        ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
+        ctx.strokeRect(0.5, 0.5, w - 1, h - 1, p.radius || 0);
         if (p.title) {
             ctx.fillStyle = C.header;
             ctx.fillRect(1, 1, w - 2, 26);
@@ -400,11 +269,34 @@
         return { x, y, w, h };
     }
 
-    /* Real crisp vector FontAwesome / Ionicons glyph via UI.drawIcon */
     function icon(ctx, name, cx, cy, sz, color) {
-        if (typeof UI != "undefined" && typeof UI.drawIcon == "function" && window.fontShapes && window.fontShapes[name]) {
-            UI.drawIcon(ctx, name, cx, cy, sz || 14, color || C.text);
+        UI.drawIcon(ctx, "lucide:" + name, cx, cy, sz || 16, color || C.text);
+    }
+
+    function label(ctx, s, x, y, size, color, strong, align, max) {
+        ctx.fontFamily = strong ? theme.fontFamilyStrong : theme.fontFamily;
+        ctx.fontSize = size;
+        ctx.textBaseline = "middle";
+        ctx.textAlign = align || "left";
+        ctx.fillStyle = color;
+        ctx.fillText(fit(ctx, String(s), max), x, y);
+    }
+
+    function fit(ctx, s, max) {
+        if (max == null || ctx.measureText(s).width <= max) return s;
+        if (max < 12) return "";
+        let lo = 0, hi = s.length;
+        while (lo < hi) {
+            const mid = Math.ceil((lo + hi) / 2);
+            if (ctx.measureText(s.slice(0, mid) + "…").width <= max) lo = mid;
+            else hi = mid - 1;
         }
+        return s.slice(0, lo) + "…";
+    }
+
+    function rect(ctx, x, y, w, h, color, r = 0) {
+        ctx.fillStyle = color;
+        ctx.fillRect(x, y, w, h, r);
     }
 
     function hexA(hex, a) {
@@ -433,7 +325,7 @@
     const inRect = (r, x, y) => r && x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
 
     window.HUD = {
-        C, STEPS, theme, setMode, clamp, hash, pad, text, textWidth, panel, setVisible, place, card, pill,
-        loader, ring, frame, chrome, background, streams, spark, button, icon, hexA, inRect, dash, dashedArc
+        C, STEPS, theme, setMode, modes, label, fit, rect, clamp, hash, pad, text, textWidth, panel, setVisible, place, card, pill,
+        loader, frame, chrome, background, streams, spark, button, icon, hexA, inRect, dash, dashedArc
     };
 })();
