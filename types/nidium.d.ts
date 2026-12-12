@@ -220,9 +220,29 @@ interface NidiumProcess {
 
 declare const process: NidiumProcess;
 
+interface NidiumSystemStats {
+    cores: number;
+    pid: number;
+    uptime?: number;
+    totalTicks?: number;
+    idleTicks?: number;
+    processMs?: number;
+    totalBytes?: number;
+    availableBytes?: number;
+    rss?: number;
+    peakRss?: number;
+    privateBytes?: number;
+    pageFaults?: number;
+    readBytes?: number;
+    writeBytes?: number;
+    handles?: number;
+}
+
 interface NidiumOS {
     readonly language: string;
     readonly platform: string;
+    /** Instantaneous gauges and cumulative CPU / I/O counters for this process and host. */
+    stats(): NidiumSystemStats;
 }
 
 declare const OS: NidiumOS;

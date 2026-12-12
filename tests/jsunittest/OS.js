@@ -13,6 +13,15 @@ Tests.register("OS.platform", function() {
     console.log(OS.platform);
 });
 
+Tests.register("OS.stats returns counters for the current process", function() {
+    const os = require("OS");
+    const a = os.stats(), b = os.stats();
+    Assert(a.pid > 0 && a.pid === b.pid, "process identifier");
+    Assert(a.cores >= 0, "logical cores");
+    Assert(a.processMs >= 0 && b.processMs >= a.processMs, "CPU time is cumulative");
+    if (a.totalBytes) Assert(a.totalBytes > 0, "host memory in bytes");
+});
+
 Tests.register("OS.language", function() {
     var OS = require("OS");
 

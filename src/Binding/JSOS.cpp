@@ -7,12 +7,145 @@
 
 #include "JSUtils.h"
 #include "JSModules.h"
+#include <thread>
+#ifdef _WIN32
+#include <windows.h>
+#include <psapi.h>
+#else
+#include <sys/resource.h>
+#include <unistd.h>
+#ifdef __APPLE__
+#include <mach/mach.h>
+#include <sys/sysctl.h>
+#elif defined(__linux__)
+#include <sys/sysinfo.h>
+#include <cstdio>
+#endif
+#endif
 #ifdef NIDIUM_PRODUCT_FRONTEND
 #include "Interface/SystemInterface.h"
 #endif
 
 namespace Nidium {
 namespace Binding {
+
+// Cumulative counters only. Each observer chooses its interval, and there is
+// no sampler or allocation in the frame loop when the inspector is closed.
+static bool SystemStats(JSContext *cx, unsigned argc, JS::Value *vp)
+{
+    JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+    JS::RootedObject obj(cx, JS_NewPlainObject(cx));
+    if (!obj) return false;
+    bool ok = true;
+    auto put = [&](const char *key, double n) {
+        JS::RootedValue value(cx, JS::NumberValue(n));
+        ok = ok && JS_SetProperty(cx, obj, key, value);
+    };
+    put("cores", std::thread::hardware_concurrency());
+#ifdef _WIN32
+    auto ticks = [](FILETIME t) {
+        return static_cast<double>(t.dwHighDateTime) * 4294967296.0 + t.dwLowDateTime;
+    };
+    HANDLE process = GetCurrentProcess();
+    put("pid", GetCurrentProcessId());
+    put("uptime", GetTickCount64() / 1000.0);
+    FILETIME idle, kernel, user, start, end;
+    if (GetSystemTimes(&idle, &kernel, &user)) {
+        // Windows includes idle time in kernel time.
+        put("totalTicks", ticks(kernel) + ticks(user));
+        put("idleTicks", ticks(idle));
+    }
+    if (GetProcessTimes(process, &start, &end, &kernel, &user)) {
+        put("processMs", (ticks(kernel) + ticks(user)) / 10000.0);
+    }
+    MEMORYSTATUSEX memory = {};
+    memory.dwLength = sizeof(memory);
+    if (GlobalMemoryStatusEx(&memory)) {
+        put("totalBytes", static_cast<double>(memory.ullTotalPhys));
+        put("availableBytes", static_cast<double>(memory.ullAvailPhys));
+    }
+    PROCESS_MEMORY_COUNTERS_EX usage = {};
+    if (GetProcessMemoryInfo(process, reinterpret_cast<PROCESS_MEMORY_COUNTERS *>(&usage), sizeof(usage))) {
+        put("rss", static_cast<double>(usage.WorkingSetSize));
+        put("peakRss", static_cast<double>(usage.PeakWorkingSetSize));
+        put("privateBytes", static_cast<double>(usage.PrivateUsage));
+        put("pageFaults", usage.PageFaultCount);
+    }
+    IO_COUNTERS io;
+    if (GetProcessIoCounters(process, &io)) {
+        put("readBytes", static_cast<double>(io.ReadTransferCount));
+        put("writeBytes", static_cast<double>(io.WriteTransferCount));
+    }
+    DWORD handles;
+    if (GetProcessHandleCount(process, &handles)) put("handles", handles);
+#else
+    put("pid", getpid());
+    struct rusage usage;
+    if (getrusage(RUSAGE_SELF, &usage) == 0) {
+        put("processMs", (usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) * 1000.0
+                         + (usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1000.0);
+        put("pageFaults", usage.ru_majflt + usage.ru_minflt);
+#ifdef __APPLE__
+        put("peakRss", usage.ru_maxrss);
+#else
+        put("peakRss", usage.ru_maxrss * 1024.0);
+#endif
+    }
+#ifdef __APPLE__
+    const auto host = mach_host_self();
+    host_cpu_load_info_data_t cpu;
+    mach_msg_type_number_t count = HOST_CPU_LOAD_INFO_COUNT;
+    if (host_statistics(host, HOST_CPU_LOAD_INFO, reinterpret_cast<host_info_t>(&cpu), &count) == KERN_SUCCESS) {
+        double total = 0;
+        for (auto tick : cpu.cpu_ticks) total += tick;
+        put("totalTicks", total);
+        put("idleTicks", cpu.cpu_ticks[CPU_STATE_IDLE]);
+    }
+    vm_statistics64_data_t vm;
+    count = HOST_VM_INFO64_COUNT;
+    if (host_statistics64(host, HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&vm), &count) == KERN_SUCCESS) {
+        put("availableBytes", static_cast<double>(vm.free_count + vm.inactive_count) * vm_page_size);
+    }
+    mach_port_deallocate(mach_task_self(), host);
+    uint64_t bytes;
+    size_t len = sizeof(bytes);
+    if (sysctlbyname("hw.memsize", &bytes, &len, nullptr, 0) == 0) put("totalBytes", bytes);
+    mach_task_basic_info_data_t task;
+    count = MACH_TASK_BASIC_INFO_COUNT;
+    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, reinterpret_cast<task_info_t>(&task), &count) == KERN_SUCCESS)
+        put("rss", task.resident_size);
+#elif defined(__linux__)
+    struct sysinfo info;
+    if (sysinfo(&info) == 0) {
+        put("uptime", info.uptime);
+        put("totalBytes", static_cast<double>(info.totalram) * info.mem_unit);
+    }
+    if (FILE *f = fopen("/proc/stat", "r")) {
+        double u, n, k, idle, wait, irq, soft, steal;
+        if (fscanf(f, "cpu %lf %lf %lf %lf %lf %lf %lf %lf", &u, &n, &k, &idle, &wait, &irq, &soft, &steal) == 8) {
+            put("totalTicks", u + n + k + idle + wait + irq + soft + steal);
+            put("idleTicks", idle + wait);
+        }
+        fclose(f);
+    }
+    if (FILE *f = fopen("/proc/meminfo", "r")) {
+        char line[128];
+        double kb;
+        while (fgets(line, sizeof(line), f)) {
+            if (sscanf(line, "MemAvailable: %lf", &kb) == 1) { put("availableBytes", kb * 1024); break; }
+        }
+        fclose(f);
+    }
+    if (FILE *f = fopen("/proc/self/statm", "r")) {
+        double size, rss;
+        if (fscanf(f, "%lf %lf", &size, &rss) == 2) put("rss", rss * sysconf(_SC_PAGESIZE));
+        fclose(f);
+    }
+#endif
+#endif
+    args.rval().setObject(*obj);
+    return ok;
+}
 
 
 void JSOS::RegisterObject(JSContext *cx)
@@ -23,6 +156,9 @@ void JSOS::RegisterObject(JSContext *cx)
 JSObject *JSOS::RegisterModule(JSContext *cx)
 {
     JS::RootedObject exports(cx, JSOS::ExposeObject(cx, "OS"));
+    if (!exports || !JS_DefineFunction(cx, exports, "stats", SystemStats, 0, JSPROP_ENUMERATE)) {
+        return nullptr;
+    }
 
     // Platform
     JS::RootedString platformStr(cx, JSUtils::NewStringWithEncoding(cx,
