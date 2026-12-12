@@ -27,7 +27,7 @@
     elementAt(x, y)         the deepest element under a point of the window
 */
 (function() {
-    const VERSION = 22;
+    const VERSION = 25;
     if (globalThis.__nidiumAgent && globalThis.__nidiumAgent.version === VERSION) {
         return "already";
     }
@@ -35,6 +35,7 @@
     if (old && old.dispose) old.dispose();
 
     const Elements = require("Elements");
+    const Template = require("Template");
     /* performance.now() when nidium has it (milliseconds, fractional), Date.now() otherwise */
     const pnow = globalThis.performance && typeof performance.now == "function" ? () => performance.now() : () => Date.now();
     const root = document.canvas;
@@ -107,6 +108,7 @@
         try { name = el.id ? String(el.id) : ""; } catch (e) {}
         return {
             id, tag: el === root ? "document" : tagOf(el), name, cls, text: textOf(el),
+            component: !!(el.constructor && el.constructor.definition),
             w: Math.round(d.w || 0), h: Math.round(d.h || 0),
             hidden: el.visible === false || (el.style && el.style.display == "none"),
             children
@@ -162,7 +164,7 @@
         const props = {};
         try {
             const cls = el.constructor;
-            const defs = cls && (cls._uiProps || (cls.props !== undefined ? cls.props : null));
+            const defs = cls && (cls._uiProps || cls.definition && cls.definition.props || cls.props);
             if (defs) for (const k of Object.keys(defs)) props[k] = plain(el[k]);
         } catch (e) {}
         const canvas = {};
@@ -196,20 +198,49 @@
                 }
             }
         } catch (e) {}
-        let nativePaint = false;
-        try {
-            nativePaint = Elements && Elements.Element && el.paint === Elements.Element.prototype.paint;
-        } catch (e) {}
+        const nativePaint = !!el.__nativeBox;
+        const owner = Template.inspectComponent && Template.inspectComponent(el);
+        const component = owner && { id: idOf(owner.element), name: owner.name, file: owner.file, signals: owner.signals };
         return { id, tag: tagOf(el), text: textOf(el), x: d.x, y: d.y, w: d.w, h: d.h, left: d.left, top: d.top,
-                 style, paint, box, props, canvas, attrs, classes, nssMatched, nativePaint };
+                 style, paint, box, props, canvas, attrs, classes, nssMatched, nativePaint, component };
     }
 
+    function setSignal(id, key, value) {
+        return !!Template.inspectComponent(get(id), { key, value });
+    }
+
+    let signalTrap = null;
+    function breakOnWrite(id, key) {
+        if (signalTrap) signalTrap(true);
+        signalTrap = id ? Template.breakOnWrite(get(id), key) : null;
+        return !!signalTrap;
+    }
+
+    // Element.processClasses merges resolved declarations. Keep the previous
+    // values of new utilities so removing an override actually undoes it.
+    const classOverrides = new WeakMap();
     function setClasses(id, classStr) {
         const el = get(id);
         if (!el) return false;
         try {
             const next = String(classStr || "").trim();
             if (!el.attributes) el.attributes = {};
+            const tw = require("Tailwind");
+            const nss = el.getNSS?.() || root.getNSS?.() || {};
+            const resolve = list => Object.assign({}, ...String(list || "").split(/\s+/).filter(Boolean)
+                .map(c => Object.hasOwn(nss, c) ? nss[c] : tw.resolve(c)));
+            const old = resolve(el.attributes.class), now = resolve(next);
+            const saved = classOverrides.get(el) || new Map();
+            classOverrides.set(el, saved);
+            for (const key of Object.keys(now)) {
+                if (!(key in old) && !saved.has(key)) saved.set(key, el.style[key]);
+            }
+            for (const key of Object.keys(old)) {
+                if (key in now) continue;
+                if (saved.has(key)) el.style[key] = saved.get(key);
+                else if (String(el.style[key]) === String(old[key])) el.style[key] = undefined;
+                saved.delete(key);
+            }
             el.attributes.class = next;
             if (typeof el.processClasses == "function") {
                 el.processClasses(next);
@@ -304,6 +335,70 @@
         };
     }
 
+    // Collect the more expensive breakdown only while the Nidium tab is open.
+    function health(system) {
+        const os = require("OS");
+        const counters = os.stats ? os.stats() : {};
+        const base = { now: pnow(), platform: os.platform, ...counters };
+        if (system) return base;
+        const stats = document.getFrameStats();
+        const m = document.getMemoryStats();
+        const groups = new Map();
+        // Reuse the trace. Count outermost paint calls once even if a widget
+        // calls the paint method of its superclass.
+        const byCanvas = new Map();
+        let lastPaint;
+        if (recording) {
+            for (let i = spanList.length - 1; i >= 0; i--) {
+                const event = spanList[i];
+                if (event[3] + event[4] < base.now - 500) break;
+                if (event[0] !== "paint") continue;
+                if (lastPaint && lastPaint[6] === event[6] && lastPaint[3] <= event[3] &&
+                    lastPaint[3] + lastPaint[4] >= event[3] + event[4]) continue;
+                lastPaint = event;
+                const id = event[6];
+                const entry = byCanvas.get(id) || { ms: 0, count: 0 };
+                entry.count++;
+                entry.ms += event[4];
+                byCanvas.set(id, entry);
+            }
+        }
+        let nodes = 0, boxes = 0, instances = 0;
+        function visit(el) {
+            if (isMine(el)) return;
+            nodes++;
+            if (el.__nativeBox) boxes++;
+            const def = el.constructor && el.constructor.definition;
+            if (def) instances++;
+            const tag = def ? def.name : tagOf(el);
+            if (!groups.has(tag)) groups.set(tag, { tag, id: idOf(el), count: 0, component: !!def, boxes: 0, paints: 0, ms: 0, peak: 0 });
+            const g = groups.get(tag);
+            g.count++;
+            if (el.__nativeBox) g.boxes++;
+            const paint = byCanvas.get(idOf(el));
+            if (paint) {
+                g.paints += paint.count;
+                g.ms += paint.ms;
+                if (paint.ms > g.peak) { g.peak = paint.ms; g.id = idOf(el); }
+            }
+            wrapPaint(el);
+            for (const child of el.getChildren()) visit(child);
+        }
+        visit(root);
+        let recorded = 0, webgl = 0, recordBytes = 0, cached = 0, glBytes = 0;
+        for (const c of m.canvases) {
+            if (c.recording) recorded++;
+            if (c.type === "webgl") { webgl++; glBytes += c.surface; }
+            recordBytes += c.record;
+            cached += c.cached;
+        }
+        return { ...base, ...stats, heap: m.heap, collections: m.gcNumber, recorded, webgl,
+            recordBytes, cached, glBytes, nodes, boxes, instances, groups: [...groups.values()], recording,
+            contexts: m.canvases.length, stores: Store && Store.all ? Store.all().size : 0,
+            moves: Template.stats.moves, inserts: Template.stats.inserts,
+            audio: snd.mod && snd.mod.ready ? snd.mod.sampleRate : null, ...tailwindStats() };
+    }
+
     function setStyle(id, name, value) {
         const el = get(id);
         if (!el) return false;
@@ -332,8 +427,9 @@
         const walk = (el) => {
             if (isMine(el)) return;
             const d = dims(el);
-            if (el.visible === false) return;
+            if (el.visible === false || el.style?.display === "none" || el.opacity === 0) return;
             if (x >= d.x && y >= d.y && x < d.x + d.w && y < d.y + d.h) found = el;
+            else if (el.overflow === false) return;
             let kids = [];
             try { kids = el.getChildren(); } catch (e) {}
             for (const c of kids) walk(c);
@@ -404,6 +500,7 @@
                 o.addEventListener("mousedown", (e) => {
                     if (!pickOn) return;
                     picked = elementAt(e.clientX !== undefined ? e.clientX : e.x, e.clientY !== undefined ? e.clientY : e.y);
+                    hlId = 0;
                     setPick(false);
                 });
             }
@@ -733,7 +830,7 @@
                     } finally {
                         const ms = pnow() - t0;
                         paintAcc += ms;
-                        if (recording && native) paintTimes.push(t0, ms);
+                        if (recording && native && paintTimes.length < 65536) paintTimes.push(t0, ms);
                         addHeat(this, idOf(this), ms);
                     }
                 };
@@ -747,6 +844,7 @@
     const heat = new Map();
     let heatOn = false, heatTimer = null, heatLast = Date.now();
     function addHeat(el, id, v) {
+        if (!heatOn) return;
         const h = heat.get(id);
         if (h) h.v += v;
         else heat.set(id, { v, peak: 0 });
@@ -1384,7 +1482,7 @@
     function pullRecords() {
         if (!native || !recording) return;
         let list = [];
-        try { list = document.getFrameRecords(lastRecord); } catch (e) { return; }
+        try { list = document.getFrameRecords(lastRecord, true); } catch (e) { return; }
         if (!list.length) return;
         const newest = list[list.length - 1];
         const end = newest.t + newest.js + newest.layout + newest.layerize + newest.comp + newest.draw + newest.flush + newest.events;
@@ -1427,7 +1525,7 @@
             if (!native) rawRAF(frameStep);
             else {
                 try {
-                    const all = document.getFrameRecords(lastRecord);
+                    const all = document.getFrameRecords(lastRecord, true);
                     if (all.length) lastRecord = all[Math.max(0, all.length - 240)].frame - 1;
                 } catch (e) {}
             }
@@ -1436,6 +1534,16 @@
         spanOn = recording;
         if (!recording) spanList = [];
         return recording;
+    }
+
+    function changes(frame) {
+        const rows = document.getFrameChanges && document.getFrameChanges(frame);
+        if (!rows) return null;
+        return rows.map(c => {
+            const el = document.getCanvasByIdx(c.idx);
+            if (!el || isMine(el)) return c;
+            return { ...c, id: idOf(el), tag: tagOf(el) + (el.id ? "#" + el.id : "") };
+        });
     }
 
     function memory() {
@@ -1558,8 +1666,9 @@
 
     function drain() {
         pullRecords();
+        if (signalTrap && !signalTrap(false)) signalTrap = null;
         const r = { logs: out.logs, store: out.store, frames: out.frames, events: out.events,
-                    repaints: Array.from(out.repaints.entries()), recording, native, now: pnow(), heat: heatOn, picked };
+                    repaints: Array.from(out.repaints.entries()), armed: !!signalTrap, recording, native, now: pnow(), heat: heatOn, picked };
         picked = 0;
         out.logs = [];
         out.store = [];
@@ -1570,16 +1679,21 @@
     }
 
     function dispose() {
-        recording = false;
+        record(false);
+        breakOnWrite(0);
+        setPick(false);
+        setHeat(false);
         hideHighlight();
         /* The last hooks first : a wrapper restores the function it wrapped */
         for (let i = restorers.length - 1; i >= 0; i--) {
             try { restorers[i](); } catch (e) {}
         }
+        restorers.length = 0;
+        if (globalThis.__nidiumAgent === api) delete globalThis.__nidiumAgent;
     }
 
     const api = { version: VERSION, setHeat, setPick, stateAt, memory, tree: () => { walkWrap(); return tree(root, 0); }, node, setStyle, setProp, setClasses, tailwindStats, nssSheet, routerInfo, routerNav, perfSnapshot, highlight, hideHighlight, layers,
-                  evalRepl, expand, complete, drain, record, spans, sound, gpu, memstats, stores, restore, patchStore, resetStore, elementAt, dispose,
+                  evalRepl, expand, complete, drain, record, spans, changes, sound, gpu, memstats, stores, restore, patchStore, resetStore, elementAt, setSignal, breakOnWrite, health, dispose,
                   info: () => ({ title: window.title || "", width: Math.round(dims(root).w), height: Math.round(dims(root).h),
                                  url: (window.location && window.location.href) || "", pid: (typeof process != "undefined" && process.pid) || 0 }) };
     /* The calls of the inspector : the result as JSON */
