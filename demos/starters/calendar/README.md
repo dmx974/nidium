@@ -2,9 +2,19 @@
 
 A calendar app with generic fake data (events are generated around the current week), built on the nidium UI kit.
 
-```sh
-bin\nidium.exe demos\starters\calendar\index.nml
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
+
+For live reload, use `nidium index.nml --dev`.
 
 ## What it shows
 

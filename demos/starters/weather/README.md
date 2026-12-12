@@ -2,11 +2,19 @@
 
 A weather app starter with generic, fake data: six cities, each with a condition, a local time, 24 hours and 10 days of forecast.
 
-Run it:
+## Installation
 
-```sh
-bin\nidium.exe demos\starters\weather\index.nml
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
+
+For live reload, use `nidium index.nml --dev`.
 
 ## What is in it
 

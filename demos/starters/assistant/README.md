@@ -2,9 +2,19 @@
 
 A chat UI for an AI assistant with generic names, built on the nidium UI kit. There is no model: the replies are canned and streamed word by word.
 
-```sh
-bin\nidium.exe demos\starters\assistant\index.nml
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
+
+For live reload, use `nidium index.nml --dev`.
 
 ## What it shows
 

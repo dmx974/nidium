@@ -2,9 +2,19 @@
 
 A fitness tracker starter with generic, fake data. Two screens, a light/dark switch that works everywhere.
 
-```sh
-bin\nidium.exe demos\starters\fitness\index.nml
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
+
+For live reload, use `nidium index.nml --dev`.
 
 - **Today**: three activity rings (`<ui-stride-rings>`), stats, a `<ui-chart>` of the average and maximum heart rate of the week, and the list of workouts. Click a workout to open it.
 - **Workout**: a live timer (`<ui-stride-clock>`, 0.1 s), Start/Pause, Lap and Reset, a beating heart (`<ui-stride-heart>`) whose beat follows the simulated heart rate, a live heart-rate strip (`<ui-stride-live>`) and the laps with the best one in green and the worst in red.

@@ -2,11 +2,19 @@
 
 An analytics dashboard starter with generated data: KPI cards, a 3D chart of the revenue by country (`<ui-chart3d>`), a globe with the routes of the orders (`<ui-globe>`), a revenue chart, a sortable and filterable table of countries, and a live feed. It is written in NML 2 on the UI kit (`<script setup>`, a store, `n-for`, `n-model`-style bindings).
 
-Run it:
+## Installation
 
-```sh
-bin\nidium.exe demos\starters\analytics\index.nml
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
+
+For live reload, use `nidium index.nml --dev`.
 
 1360x900, resizable. The page scrolls with the wheel.
 

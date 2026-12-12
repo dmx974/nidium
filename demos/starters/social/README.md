@@ -2,11 +2,19 @@
 
 A Twitter-like app built with the nidium UI kit (`src/Embed/framework/ui`): left navigation, compose box, a feed of 50 posts and a right column (search, trends, who to follow). Generic names, no trademarks.
 
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
 ## Run
 
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
-bin\nidium.exe demos\starters\social\index.nml
-```
+
+For live reload, use `nidium index.nml --dev`.
 
 The window is 1280x820 and resizable. Try: like and repost buttons (a small pop animation), the compose box (a new post goes to the top), the Follow buttons, the Notifications item (clears its badge), the wheel on the feed.
 

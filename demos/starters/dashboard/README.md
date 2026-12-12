@@ -2,11 +2,19 @@
 
 An admin dashboard built with the nidium UI kit: sidebar, top bar (search, avatar), four stat cards with sparklines, a traffic area chart with a 7d/30d/90d range, a donut, a bar chart, a table of recent orders and a live counter.
 
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
 ## Run
 
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
-bin\nidium.exe demos\starters\dashboard\index.nml
-```
+
+For live reload, use `nidium index.nml --dev`.
 
 1280x820, resizable. The content scrolls with the wheel. Hover a chart for its crosshair and tooltip; press 7d / 30d / 90d to see the chart animate to the new data.
 

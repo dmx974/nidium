@@ -2,9 +2,19 @@
 
 A music app with generic names. There is no audio on Windows yet: playback is a clock that advances the position, and the spectrum is generated from the time.
 
-```sh
-bin\nidium.exe demos\starters\music\index.nml
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
+
+For live reload, use `nidium index.nml --dev`.
 
 ## What it shows
 

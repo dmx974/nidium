@@ -1,13 +1,24 @@
 # Loop: a short video starter
 
-A vertical feed of short clips in the style of the short video apps, built with nidium and its UI kit. Generic names, no trademarks. nidium on Windows has no video decoding yet, so each clip is a generative scene drawn live by a WebGL fragment shader (plasma, tunnel, metaballs, aurora, cells, kaleidoscope): replace `scene.js` by video frames once decoding is there, the rest doesn't change.
+A vertical feed of short clips in the style of the short video apps, built with nidium and its UI kit. Generic names, no trademarks. Each clip is a generative scene drawn live by a WebGL fragment shader (plasma, tunnel, metaballs, aurora, cells, kaleidoscope): replace `scene.js` with video frames to use a media source.
+
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
 
 ## Run
 
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
-bin\nidium.exe demos\starters\shorts\index.nml
-bin\nidium.exe demos\starters\shorts\test.nml     # the same app, driven by test.js
-```
+
+For live reload, use `nidium index.nml --dev`.
+
+### Additional commands
+
+- `nidium test.nml` — the same app, driven by test.js
 
 The window is 420x860 and resizable.
 

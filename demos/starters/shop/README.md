@@ -2,11 +2,19 @@
 
 A storefront built with the nidium UI kit: a filterable product grid with generative product pictures, a detail page with a gallery, option pickers and quantity, a cart in a sliding sheet and a checkout dialog. Generic names, no trademarks. No payment is made.
 
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
 ## Run
 
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
-bin\nidium.exe demos\starters\shop\index.nml
-```
+
+For live reload, use `nidium index.nml --dev`.
 
 1280x820, resizable. Filter by price (range slider), category and rating, search by name, sort, open a product, pick color, size and quantity, add to cart, change quantities in the cart, check out.
 

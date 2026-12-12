@@ -2,9 +2,19 @@
 
 A maps app without tiles: the world is generated at start (seeded, so it is always the same) and drawn by ONE canvas (`ui-atlas-map`) with culling and levels of detail.
 
-```sh
-bin\nidium.exe demos\starters\maps\index.nml
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
+
+For live reload, use `nidium index.nml --dev`.
 
 ## What it shows
 

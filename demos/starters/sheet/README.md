@@ -2,9 +2,19 @@
 
 A spreadsheet of 100 000 rows by 26 columns (A to Z), built on the nidium UI kit. The whole grid is ONE canvas (`ui-ledger-grid`) that paints only the visible cells, so scrolling costs the same at row 1 and at row 90 000.
 
-```sh
-bin\nidium.exe demos\starters\sheet\index.nml
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
+
+For live reload, use `nidium index.nml --dev`.
 
 ## What it shows
 
