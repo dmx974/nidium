@@ -3,10 +3,23 @@
 A magazine page set by the native text engine (`TextLayout`, through the `<ui-rich-text>` element): two columns,
 a drop cap, a pull quote, and text that flows around the shapes of the artwork and is laid out again at every move.
 
-```sh
-bin\nidium.exe demos\showcase\typeset\index.nml
-bin\nidium.exe demos\showcase\typeset\index.nml --selftest     # drives the mouse and the keyboard, logs [typeset] lines
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
+
+For live reload, use `nidium index.nml --dev`.
+
+### Additional commands
+
+- `nidium index.nml --selftest` — drives the mouse and the keyboard, logs [typeset] lines
 
 - **Drag the sun, the leaf or the quotation.** The sun is an ellipse, the leaf the outline it is painted with
   (a polygon of 80 points), the quotation a rectangle: the text is cut by the shape itself, on both sides, across

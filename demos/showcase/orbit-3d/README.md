@@ -6,13 +6,27 @@ approaches, and any of them can break up into a cloud that then spreads along it
 resizable). The camera, the HDR frame and the glass UI are the ones of Helios Command: the scripts of
 `../command-3d` are loaded by the NML (`<access>../command-3d</access>`).
 
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. For optional coastlines, install the map data using Node.js 20 or later. Run `install.bat` in Windows Command Prompt or `sh install.sh` on macOS and Linux. Files stay in `assets/`.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
-bin\nidium.exe demos\showcase\orbit-3d\index.nml
-bin\nidium.exe demos\showcase\orbit-3d\index.nml --station=geo        (leo, geo, chase, polar)
-bin\nidium.exe demos\showcase\orbit-3d\index.nml --warp=600           (the rate of the time: 1, 10, 60, 600, 3600)
-bin\nidium.exe demos\showcase\orbit-3d\index.nml --selftest           (drags, zooms, resizes and clicks through the room; prints what happened)
-bin\nidium.exe demos\showcase\orbit-3d\index.nml --no-msaa            (WebGL 2 without multisampling), --webgl1 (a WebGL 1 context)
-```
+
+For live reload, use `nidium index.nml --dev`.
+
+### Additional commands
+
+- `nidium index.nml --station=geo` — leo, geo, chase, polar
+- `nidium index.nml --warp=600` — the rate of the time: 1, 10, 60, 600, 3600
+- `nidium index.nml --selftest` — drags, zooms, resizes and clicks through the room; prints what happened
+- `nidium index.nml --no-msaa` — WebGL 2 without multisampling
+- `nidium index.nml --webgl1` — Use a WebGL 1 context
 
 Drag to orbit, wheel to zoom, keys 1 to 4 or the bar to fly to a station. Click an object to select it (its orbit
 is drawn, a card follows it), click a line of the conjunctions to watch that pair. Left and right arrows change the
@@ -29,7 +43,7 @@ are made up.
 
 ## The stations
 
-- **01 LOW ORBIT**: the Earth as a hologram (the coasts of Natural Earth when `node tools/fetch-assets.js helios`
+- **01 LOW ORBIT**: the Earth as a hologram (the coasts of Natural Earth when the local asset installer
   was run, outlines drawn by hand otherwise) and the shells from 200 to 2 000 km. The panel on the right is the
   altitude profile, objects per 50 km, with the fragments in orange.
 - **02 GEO BELT**: from far enough to see the geostationary ring, the navigation satellites half way and the

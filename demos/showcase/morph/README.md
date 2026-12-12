@@ -2,10 +2,23 @@
 
 GPU effects on live, interactive UI: what a browser can't do with its DOM.
 
-```sh
-bin\nidium.exe demos\showcase\morph\index.nml
-bin\nidium.exe demos\showcase\morph\index.nml --selftest      # drives the mouse, logs [morph] lines
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
+
+For live reload, use `nidium index.nml --dev`.
+
+### Additional commands
+
+- `nidium index.nml --selftest` — drives the mouse, logs [morph] lines
 
 - **Four real screens** of the UI kit: a sign-up form, an inbox, settings, apps. The top bar switches between
   them with a shader transition: **Dissolve** (fbm noise with a burning edge), **Ripple** (a refracting wave from

@@ -1,9 +1,6 @@
 # Neon Bay: assets
 
-The assets aren't in the repository. `node tools/fetch-assets.js city` downloads them into
-`~/nidium-assets/<source>/<asset>/` and links `demos/showcase/photoreal/assets` to that directory (ignored by git);
-the city reads them there (`<access>../photoreal/assets</access>` in `index.nml`). Everything else (the city, the
-palms, the street lamps, the sea, the rain) is generated, and the city starts without the assets, plainer.
+Run `install.bat` in Windows Command Prompt or `sh install.sh` on macOS and Linux from this demo folder. The installer stores the downloads in `assets/`. The buildings, vegetation and lighting are procedural. The scene can run without downloaded assets.
 
 | Asset | Used for | Source | License |
 |---|---|---|---|

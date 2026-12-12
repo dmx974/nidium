@@ -5,11 +5,24 @@ the outline of its glyphs, which a pen draws, letters cut windows with, a page o
 mesh is extruded from. Nothing is a video and nothing is loaded but the fonts of the system: each picture is
 computed from the time of the piece.
 
-```sh
-bin\nidium.exe demos\showcase\imprint\index.nml
-bin\nidium.exe demos\showcase\imprint\index.nml --t=27.2 --hold     # a given time, paused
-bin\nidium.exe demos\showcase\imprint\index.nml --loop --stats      # plays again at the end, logs the frame rate
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
+
+For live reload, use `nidium index.nml --dev`.
+
+### Additional commands
+
+- `nidium index.nml --t=27.2 --hold` — a given time, paused
+- `nidium index.nml --loop --stats` — plays again at the end, logs the frame rate
 
 Move the mouse to see the transport: click the name of a chapter or drag along the bar to scrub, click
 anywhere else to pause. Keys: `space` pauses, `←` `→` go to the previous or next chapter, `↑` `↓` move

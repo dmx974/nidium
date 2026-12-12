@@ -2,10 +2,23 @@
 
 Floating panels of refractive glass over a live 3D scene, in one WebGL context (1600x900, resizable).
 
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
-bin\nidium.exe demos\showcase\liquid-glass\index.nml
-bin\nidium.exe demos\showcase\liquid-glass\index.nml --selftest    # drags a panel, then shatters one
-```
+
+For live reload, use `nidium index.nml --dev`.
+
+### Additional commands
+
+- `nidium index.nml --selftest` — drags a panel, then shatters one
 
 - **Drag** a panel: it follows the mouse on a spring, and the glass wobbles with its speed.
 - **Double click** a panel: it shatters into 120 shards that fly away from the click and fall. The panel forms

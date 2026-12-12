@@ -3,14 +3,27 @@
 Three stations floating in the same space, a camera that flies from one to the other, and the nidium UI in and
 around the scene. Full window (1600x900, resizable).
 
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. Optional assets require Node.js 20 or later. Run `install.bat` in Windows Command Prompt or `sh install.sh` on macOS and Linux. Files stay in `assets/`.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
-bin\nidium.exe demos\showcase\command-3d\index.nml
-bin\nidium.exe demos\showcase\command-3d\index.nml --station=terrain     (earth, terrain, graph, bridge)
-bin\nidium.exe demos\showcase\command-3d\index.nml --selftest            (drags, zooms, resizes and clicks through the room; prints what happened)
-bin\nidium.exe demos\showcase\command-3d\index.nml --procedural          (the continents drawn by hand, without the assets)
-bin\nidium.exe demos\showcase\command-3d\index.nml --no-msaa             (WebGL 2 without multisampling), --webgl1 (a WebGL 1 context)
-node tools\fetch-assets.js helios                                         (the real coastlines, 2.5 MB: see ASSETS.md)
-```
+
+For live reload, use `nidium index.nml --dev`.
+
+### Additional commands
+
+- `nidium index.nml --station=terrain` — earth, terrain, graph, bridge
+- `nidium index.nml --selftest` — drags, zooms, resizes and clicks through the room; prints what happened
+- `nidium index.nml --procedural` — the continents drawn by hand, without the assets
+- `nidium index.nml --no-msaa` — WebGL 2 without multisampling
+- `nidium index.nml --webgl1` — Use a WebGL 1 context
 
 Drag to orbit, wheel to zoom, click an object to select it, click a station of the bar (or keys 1 to 4) to fly.
 

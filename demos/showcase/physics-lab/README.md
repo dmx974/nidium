@@ -4,10 +4,23 @@ A lab with one tab per physics scene, all drawn by the same view with the 2D can
 (on at start, scripted: no input needed to take a screenshot; the first mouse press turns it off, the switch turns it
 on again) and a **stats overlay** (bodies, ms per step, fps).
 
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
-bin\nidium.exe demos\showcase\physics-lab\index.nml
-bin\nidium.exe demos\showcase\physics-lab\index.nml --scene=cloth --manual     # no auto demo
-```
+
+For live reload, use `nidium index.nml --dev`.
+
+### Additional commands
+
+- `nidium index.nml --scene=cloth --manual` — no auto demo
 
 `lab.js` is the frame loop (a fixed step of 1/120 s, as many steps as the frame needs) and the tabs; a scene registers
 itself with `Lab.register({ id, name, init, step, draw, down, move, up, controls, count, info, auto })`.

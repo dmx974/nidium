@@ -1,8 +1,6 @@
 # Helios Command: assets
 
-The assets aren't in the repository. `node tools/fetch-assets.js helios` downloads them into
-`~/nidium-assets/naturalearth/` and links `demos/showcase/photoreal/assets` to `~/nidium-assets` (ignored by git);
-the Earth station reads them there (`<access>../photoreal/assets</access>` in `index.nml`).
+Run `install.bat` in Windows Command Prompt or `sh install.sh` on macOS and Linux from this demo folder. The installer stores the downloads in `assets/`.
 
 Without them the room starts all the same, with outlines of the continents drawn by hand (`geo.js`);
 `--procedural` forces that version.

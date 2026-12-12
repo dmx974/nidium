@@ -8,13 +8,21 @@ air conditioners, shop fronts with awnings and shutters: 26 000 pieces drawn by 
 streaks lit by the headlights, traffic that stops at the signals, honks, and sometimes a police car with its light
 bar on, and a HUD of frosted glass (minimap, speedometer, clock).
 
-```sh
-node tools/fetch-assets.js city            # once: the HDR skies, textures and the car (see ASSETS.md)
-bin/nidium.exe demos/showcase/city/index.nml
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. Optional assets require Node.js 20 or later. Run `install.bat` in Windows Command Prompt or `sh install.sh` on macOS and Linux. Files stay in `assets/`.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
 
-The assets are read through `demos/showcase/photoreal/assets`, the link that `tools/fetch-assets.js` makes to the
-directory it downloads to. Without them the city still starts, plainer: gradient skies, a car of boxes, untextured
+For live reload, use `nidium index.nml --dev`.
+
+Without the optional assets the city still starts, plainer: gradient skies, a car of boxes, untextured
 roads and walls (`--no-assets` shows it).
 
 Keys: WASD or the arrows to drive, space for the hand brake, B the horn, P toggles the autopilot (on at start), T adds an hour,

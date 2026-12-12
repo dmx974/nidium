@@ -3,11 +3,24 @@
 15 000 components of the UI kit (buttons, switches, checkboxes, sliders, badges and cards) as rigid bodies
 in 3D: they rain into a tray, pile up, and each one still works. The physics runs on the GPU.
 
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
-bin\nidium.exe demos\showcase\physics\index.nml
-bin\nidium.exe demos\showcase\physics\index.nml --selftest   # every control below, with simulated mouse events
-bin\nidium.exe demos\showcase\physics\index-2d.nml           # the first version: 60 bodies in 2D, see the end
-```
+
+For live reload, use `nidium index.nml --dev`.
+
+### Additional commands
+
+- `nidium index.nml --selftest` — every control below, with simulated mouse events
+- `nidium index-2d.nml` — the first version: 60 bodies in 2D, see the end
 
 - **Left drag** orbits, **right drag** pans (the scene follows the mouse), the **wheel** zooms towards what is
   under the mouse. R gives the first view back.

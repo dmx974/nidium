@@ -2,11 +2,24 @@
 
 A small vector editor: every shape is a `Path2D` filled and stroked by the GPU (Skia) through the 2D context.
 
-```sh
-bin\nidium.exe demos\showcase\vector\index.nml
-bin\nidium.exe demos\showcase\vector\index.nml --selftest      # drives the mouse, logs [bezier] lines
-bin\nidium.exe demos\showcase\vector\index.nml --stress 400    # 400 more shapes spinning for 6 s, logs the fps
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
+
+For live reload, use `nidium index.nml --dev`.
+
+### Additional commands
+
+- `nidium index.nml --selftest` — drives the mouse, logs [bezier] lines
+- `nidium index.nml --stress 400` — 400 more shapes spinning for 6 s, logs the fps
 
 - **Tools** (top left): select (V), pen (P), rectangle (R), ellipse (E), star (S); hold Space or press H to pan,
   the wheel zooms around the pointer (Shift + wheel pans).

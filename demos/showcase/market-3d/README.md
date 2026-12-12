@@ -4,12 +4,26 @@ A market of 1024 tickers, simulated 20 times per second, shown as three desks in
 (1600x900, resizable). The camera, the HDR frame and the glass UI are the ones of Helios Command: the scripts of
 `../command-3d` are loaded by the NML (`<access>../command-3d</access>`).
 
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
-bin\nidium.exe demos\showcase\market-3d\index.nml
-bin\nidium.exe demos\showcase\market-3d\index.nml --station=globe      (book, tape, globe, floor)
-bin\nidium.exe demos\showcase\market-3d\index.nml --selftest           (drags, zooms, resizes and clicks through the floor; prints what happened)
-bin\nidium.exe demos\showcase\market-3d\index.nml --no-msaa            (WebGL 2 without multisampling), --webgl1 (a WebGL 1 context)
-```
+
+For live reload, use `nidium index.nml --dev`.
+
+### Additional commands
+
+- `nidium index.nml --station=globe` — book, tape, globe, floor
+- `nidium index.nml --selftest` — drags, zooms, resizes and clicks through the floor; prints what happened
+- `nidium index.nml --no-msaa` — WebGL 2 without multisampling
+- `nidium index.nml --webgl1` — Use a WebGL 1 context
 
 Drag to orbit, wheel to zoom, keys 1 to 4 or the bar to fly to a desk. Click a tile of the sphere to put its
 ticker in focus (the book and the candles become its own), click a candle to read it.

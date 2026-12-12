@@ -2,9 +2,19 @@
 
 The 3D scenes of the four control rooms (ORBITAL, SKYWATCH, MERIDIAN, SENTINEL) as four tiles of one window, with an alert ticker that collects what the rooms raise.
 
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
-bin\nidium.exe demos\showcase\situation-wall\index.nml
-```
+
+For live reload, use `nidium index.nml --dev`.
 
 - A click on a tile (or the keys 1 to 4) maximises it with an animation; Esc or the BACK button returns. A maximised tile gets a 2048 shadow map when its room uses one; the hidden tiles are not drawn.
 - The window is resizable (`<resizable>true</resizable>`): tiles, panels and render targets follow it, from 480x360 up. The two full window canvases (background and WebGL) are made as big as a screen and never resized: a resized one ends over the others. `window.on("resize")` did not reach the page, so the loop compares `innerWidth` and `innerHeight` at each frame.

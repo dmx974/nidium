@@ -4,11 +4,24 @@ Vector shapes turned into 3D meshes, live: a `Path2D` logo you edit, SVG files a
 with a round bevel and drawn in chrome, glass, gold, paint or obsidian by the PBR renderer of
 `demos/showcase/photoreal` (image based lighting, reflections on the floor, bloom, TAA).
 
-```sh
-bin\nidium.exe demos\showcase\extrude\index.nml
-bin\nidium.exe demos\showcase\extrude\index.nml --orbit --logo=3 --material=3     # the word, in paint
-bin\nidium.exe demos\showcase\extrude\index.nml --selftest --orbit                # logs [extrude] lines
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. Install the HDR environments using Node.js 20 or later. Run `install.bat` in Windows Command Prompt or `sh install.sh` on macOS and Linux. Files stay in `assets/`.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
+
+For live reload, use `nidium index.nml --dev`.
+
+### Additional commands
+
+- `nidium index.nml --orbit --logo=3 --material=3` — the word, in paint
+- `nidium index.nml --selftest --orbit` — logs [extrude] lines
 
 - **BOLT**: a ring (two rounded hexagons, `op("difference")`) joined to a bolt (`op("union")`). Drag the nodes
   of the bolt in the editor (bottom right): the mesh is built again at each move. CURVED BOLT smooths its nodes.

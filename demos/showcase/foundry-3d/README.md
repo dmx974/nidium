@@ -9,14 +9,27 @@ loaded: the planet, its rings, the station and the drones are computed. The came
 UI are the ones of Helios Command: the scripts of `../command-3d` are loaded by the NML
 (`<access>../command-3d</access>`).
 
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
-bin\nidium.exe demos\showcase\foundry-3d\index.nml
-bin\nidium.exe demos\showcase\foundry-3d\index.nml --shot=2 --hold    (a shot, 1 to 7, and the film stays on it)
-bin\nidium.exe demos\showcase\foundry-3d\index.nml --time=600         (where the plan starts, in seconds: the ring is closed at 695)
-bin\nidium.exe demos\showcase\foundry-3d\index.nml --sun=60           (the sun stays where it is at that time: 60 is the day, 3 the night, 9 the sunrise)
-bin\nidium.exe demos\showcase\foundry-3d\index.nml --events           (prints the events of the bus)
-bin\nidium.exe demos\showcase\foundry-3d\index.nml --selftest         (drags, zooms, resizes, cuts and picks a plate; prints what happened)
-```
+
+For live reload, use `nidium index.nml --dev`.
+
+### Additional commands
+
+- `nidium index.nml --shot=2 --hold` — a shot, 1 to 7, and the film stays on it
+- `nidium index.nml --time=600` — where the plan starts, in seconds: the ring is closed at 695
+- `nidium index.nml --sun=60` — the sun stays where it is at that time: 60 is the day, 3 the night, 9 the sunrise
+- `nidium index.nml --events` — prints the events of the bus
+- `nidium index.nml --selftest` — drags, zooms, resizes, cuts and picks a plate; prints what happened
 
 Drag to take the camera (it orbits what the shot was looking at), wheel to come closer; the film goes on 8 seconds
 after the last move. Keys 1 to 7 or the bar at the bottom cut to a shot, space holds the film on the current one.

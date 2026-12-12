@@ -2,10 +2,23 @@
 
 The seed of "nidium as an OS": a desktop shell in one NML application (1600x900, resizable).
 
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
-bin\nidium.exe demos\showcase\desktop\index.nml
-bin\nidium.exe demos\showcase\desktop\index.nml --selftest    # drives the mouse (see selfTest() in shell.js)
-```
+
+For live reload, use `nidium index.nml --dev`.
+
+### Additional commands
+
+- `nidium index.nml --selftest` — drives the mouse
 
 ## What it has
 
@@ -52,9 +65,7 @@ change to the engine:
 nidium confines `File` to the folder of the application that runs: `<access>../../starters</access>` in the
 `<meta>` of `index.nml` lets the shell read the starters where they are.
 
-```
-bin\nidium.exe demos\showcase\desktop\index.nml --apps=relay,skyline,pulse   # side by side (--close closes the first)
-```
+- `nidium index.nml --apps=relay,skyline,pulse` — side by side
 
 The starters are made for 1280 px and more: in a third of the screen their layouts are cramped.
 
