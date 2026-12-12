@@ -261,23 +261,23 @@ async function loadCatalog() {
     return demos;
 }
 
-/* Windows path of a demo, and the commands that open it */
-const winPath = (rel) => (ROOT + "/" + rel).split("/").join("\\");
+/* Clipboard commands always run beside the selected entry file. */
+const entryName = (demo) => demo.rel.split("/").pop();
+const commandOf = (demo) => (demo.server ? "nidium-server " : "nidium ") + entryName(demo);
+const appPath = (rel) => ROOT + "/" + rel;
 
-/* The executable that runs a demo: this one, or nidium-server.exe next to it for a server script */
-function exePath(server) {
-    const exe = String(process.argv[0] || "").split("/").join("\\");
-    if (!server) return exe;
-    return exe.slice(0, exe.lastIndexOf("\\") + 1) + "nidium-server.exe";
-}
-
-const commandOf = (demo) => '"' + exePath(demo.server) + '" "' + winPath(demo.rel) + '"';
-
-/* A server script runs in a console that stays open: Start-Process uses ShellExecute, so the new window doesn't
-   inherit the pipe of window.exec(), which would wait for it to end */
 function consoleCommandOf(demo) {
-    const start = "Start-Process -FilePath 'cmd.exe' -ArgumentList '/k \"\"" + exePath(true) + "\" \"" + winPath(demo.rel) + "\"\"'";
-    return 'powershell -NoProfile -WindowStyle Hidden -Command "' + start.split('"').join('\\"') + '"';
+    // Only catalog paths with simple components are safe as shell input.
+    if (!/^(?:[\w-]+\/)+[\w.-]+\.m?js$/.test(demo.rel)) return null;
+    const directory = demo.rel.slice(0, demo.rel.lastIndexOf("/"));
+    if (/^[A-Za-z]:/.test(ROOT))
+        return 'start "" /D "' + directory + '" cmd /k "' + commandOf(demo) + '" >nul';
+    if (/darwin|osx|mac/i.test(process.platform)) {
+        if (!/^[\w./ -]+$/.test(ROOT)) return null;
+        return 'osascript -e \'tell application "Terminal" to do script "cd " & quoted form of "' +
+            ROOT + '/' + directory + '" & " && ' + commandOf(demo) + '"\'';
+    }
+    return 'x-terminal-emulator -e sh -c "cd ' + directory + ' && ' + commandOf(demo) + ' && read line" >/dev/null 2>&1 &';
 }
 
-module.exports = { CATEGORIES, loadCatalog, commandOf, consoleCommandOf, winPath };
+module.exports = { CATEGORIES, loadCatalog, commandOf, consoleCommandOf, appPath };

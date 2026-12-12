@@ -31,7 +31,7 @@
     <layout>
         <script setup>
             import { useLauncher } from "./launcher/store.js";
-            import { loadCatalog, commandOf, consoleCommandOf, winPath } from "./launcher/catalog.js";
+            import { loadCatalog, commandOf, consoleCommandOf, appPath } from "./launcher/catalog.js";
 
             const store = useLauncher();
             const scroll = ref(null);
@@ -66,14 +66,18 @@
                 if (!demo) return;
                 if (here) {
                     /* document.run() replaces this application by the demo: there is no way back but starting the launcher again */
-                    if (demo.runnable) document.run(winPath(demo.rel));
+                    if (demo.runnable) document.run(appPath(demo.rel));
                     return;
                 }
                 const command = demo.server ? consoleCommandOf(demo) : "openApplication " + demo.rel;
                 globalThis.LAST_COMMAND = command;
                 if (globalThis.LAUNCHER_DRY) return;
-                if (demo.server) window.exec(command);
-                else window.openApplication(demo.rel);     /* another nidium, in its own window */
+                if (demo.server) {
+                    if (command) window.exec(command);
+                    else document.setPasteBuffer(commandOf(demo));
+                } else if (!window.openApplication(demo.rel)) {
+                    document.run(appPath(demo.rel));
+                }
             }
 
             const copyCommand = () => store.current && document.setPasteBuffer(commandOf(store.current));
