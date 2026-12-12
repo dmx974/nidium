@@ -1,12 +1,11 @@
 <!-- Nidium Cinema — Native GPU Zero-Copy 4K Video Player + WebGL 2 Shader Grading.
-     Run: bin\nidium.exe demos\video-player\index.nml -->
+     Run nidium index.nml -->
 <application>
     <meta>
         <title>Nidium Cinema — Native 4K GPU Video Player</title>
         <viewport>1280x760</viewport>
         <identifier>com.nidium.demos.videoplayer</identifier>
         <resizable>true</resizable>
-        <access>../showcase/photoreal/assets/video</access>
         <access>../../tests/jsunittest/AV</access>
     </meta>
 
@@ -17,21 +16,21 @@
                 title: "Jellyfin 4K · HEVC 10-bit",
                 subtitle: "3840×2160 · 40 Mbps · D3D11VA / VideoToolbox",
                 badge: "4K HEVC",
-                path: "../showcase/photoreal/assets/video/jellyfin-4k-hevc-40M.mp4"
+                path: "assets/video/jellyfin-4k-hevc-40M.mp4"
             },
             {
                 id: "avc-4k",
                 title: "Jellyfin 4K · H.264 / AVC",
                 subtitle: "3840×2160 · 40 Mbps · High Profile",
                 badge: "4K AVC",
-                path: "../showcase/photoreal/assets/video/jellyfin-4k-avc-40M.mp4"
+                path: "assets/video/jellyfin-4k-avc-40M.mp4"
             },
             {
                 id: "av1-4k",
                 title: "Jellyfin 4K · AV1",
                 subtitle: "3840×2160 · 40 Mbps · Next-Gen Codec",
                 badge: "4K AV1",
-                path: "../showcase/photoreal/assets/video/jellyfin-4k-av1-40M.mp4"
+                path: "assets/video/jellyfin-4k-av1-40M.mp4"
             },
             {
                 id: "ogg-av",
@@ -58,8 +57,11 @@
             { id: "edge",    label: "Neon Edge" }
         ];
 
-        const playlist = reactive(PLAYLIST.slice());
-        const activeId = ref(PLAYLIST[0].id);
+        const playlist = reactive(PLAYLIST.filter((item) => {
+            if (!item.path.startsWith("assets/")) return true;
+            try { return !!File.statSync(item.path); } catch { return false; }
+        }));
+        const activeId = ref(playlist[0].id);
         const drawerOpen = ref(true);
         const showHud = ref(true);
         const activeTab = ref("playlist"); // "playlist" | "grade"

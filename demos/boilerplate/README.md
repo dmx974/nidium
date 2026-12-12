@@ -5,7 +5,7 @@ Reference multi-page desktop application showcasing native TypeScript, Vue-3 sty
 ## Project Structure
 
 ```text
-demos/boilerplate/
+./
 ├── index.nml                  # Double-clickable Nidium application entry
 ├── nidium.json                # Project manifest & target configuration
 ├── tsconfig.json              # Strict TypeScript configuration
@@ -24,43 +24,48 @@ demos/boilerplate/
     └── app.test.ts            # TypeScript unit tests for Store & Router
 ```
 
-## Quickstart
+## Installation
 
-### 1. Double-Click Launch
-Double-click `index.nml` directly (or pass it to `nidium.exe`):
+[Set up Nidium](../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
 
-```bash
-bin\nidium.exe demos\boilerplate\index.nml
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
 
-### 2. Live Dev Server & Type-Check on Save
-Start the Nidium CLI dev server on port `3650` (serves live status at `/__nidium/status`, SSE diagnostics at `/__nidium/events`, runs incremental type-checks on save, and launches `nidium.exe --dev`):
+For live reload, use `nidium index.nml --dev`.
+
+## Live Dev Server & Type-Check on Save
+Start the Nidium CLI dev server on port `3650` (serves live status at `/__nidium/status`, SSE diagnostics at `/__nidium/events`, runs incremental type-checks on save, and launches `nidium index.nml --dev`):
 
 ```bash
-nidium-cli run dev --port 3650 demos/boilerplate
+nidium-cli run dev --port 3650 .
 ```
 
-### 3. Type-Check
+## Type-Check
 Run the Nidium TypeScript checker (`.ts` and `.nts` components):
 
 ```bash
-nidium-cli check demos/boilerplate
+nidium-cli check .
 ```
 
-### 4. Run Tests
+## Run Tests
 Run TypeScript unit tests (and optional `--selftest` UI verification):
 
 ```bash
-nidium-cli test demos/boilerplate
+nidium-cli test .
 # Or run the UI self-test directly:
-bin\nidium.exe demos\boilerplate\index.nml --selftest
+nidium index.nml --selftest
 ```
 
-### 5. Build Multi-Platform Targets
-Package runnable Windows binaries and cross-platform bundles into `demos/boilerplate/build/targets/`:
+## Build Multi-Platform Targets
+Package runnable Windows binaries and cross-platform bundles into `./build/targets/`:
 
 ```bash
-nidium-cli build demos/boilerplate
+nidium-cli build .
 # Or specific targets:
-nidium-cli build demos/boilerplate --targets win64,macos,linux,ios,android
+nidium-cli build . --targets win64,macos,linux,ios,android
 ```

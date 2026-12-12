@@ -2,11 +2,24 @@
 
 A 78 second animated short, drawn live: nothing is a video, every frame is computed and drawn when it is shown.
 
-```sh
-bin\nidium.exe demos\showcase\reel\index.nml
-bin\nidium.exe demos\showcase\reel\index.nml --t=27 --hold      # a given time, paused (screenshots)
-bin\nidium.exe demos\showcase\reel\index.nml --loop --stats     # plays again at the end, logs the frame rate
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
+
+For live reload, use `nidium index.nml --dev`.
+
+### Additional commands
+
+- `nidium index.nml --t=27 --hold` — a given time, paused
+- `nidium index.nml --loop --stats` — plays again at the end, logs the frame rate
 
 Move the mouse to see the transport: click a chapter or drag along the bar to scrub, click anywhere else to
 pause. Keys: `space` pauses, `←` `→` go to the previous or next chapter, `↑` `↓` move one second, `Home`
@@ -114,7 +127,7 @@ run ever and for that switch.
 
 ## Notes
 
-- The faces are Georgia Italic and Segoe UI Light / Semilight, loaded from `C:/Windows/Fonts` with
+- The faces are Georgia Italic and Segoe UI Light / Semilight, loaded from the system font directory with
   `document.loadFont()` (the 2D context can only ask the system for the regular style of a family). On
   another system the piece falls back to the Georgia and Segoe UI families, or the default font.
 - `n_backdrop` is only given to the shaders of the OpenGL builds (Windows, Linux): on Metal the piece needs

@@ -1,5 +1,5 @@
 <!-- Nidium Full-Featured TypeScript + .nts + Router + WebGL 2 + Audio DSP + Tailwind v4 Showcase
-     Double-click index.nml directly in nidium.exe, or run: .\bin\nidium-cli.cmd run dev --port 3650 demos/ts-showcase -->
+     Double-click index.nml or run nidium index.nml -->
 <application>
     <meta>
         <title>Nidium Studio - TypeScript Showcase</title>

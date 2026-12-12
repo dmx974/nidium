@@ -2,9 +2,19 @@
 
 Hardware-accelerated video player powered by Nidium's native FFmpeg 9.1 + D3D11VA / VideoToolbox zero-copy `Video` engine, the `<ui-video-player>` UIKit component, WASAPI/Audio DSP routing, and live WebGL 2 GPU color-grading shaders.
 
-```sh
-bin\nidium.exe demos\video-player\index.nml
+## Installation
+
+[Set up Nidium](../../docs/en/guide/getting-started/installing.md) once. The bundled test clips work immediately. Use **Open File** for your own videos. The optional 4K samples in `assets/video/` appear when present.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
+
+For live reload, use `nidium index.nml --dev`.
 
 ## Features
 

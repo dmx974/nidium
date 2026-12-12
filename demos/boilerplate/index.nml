@@ -1,5 +1,5 @@
 <!-- Nidium Reference Boilerplate — TypeScript + .nts SFCs + Router + Store + Tailwind v4.
-     Double-click index.nml directly in nidium.exe, or run: nidium run dev --port 3650 -->
+     Double-click index.nml or run nidium index.nml -->
 <application>
     <meta>
         <title>Nidium Studio — Boilerplate</title>

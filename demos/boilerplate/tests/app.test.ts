@@ -1,7 +1,7 @@
 /*
  * Copyright 2026 Nidium Inc. All rights reserved.
  * Unit tests for the Nidium boilerplate typed store and reactive router.
- * Run directly with: bin/nidium-server.exe demos/boilerplate/tests/app.test.ts
+ * Run nidium-server tests/app.test.ts
  */
 
 import { ThemeMode, useAppStore, resetStores } from "../src/store.ts";

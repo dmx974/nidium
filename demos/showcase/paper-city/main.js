@@ -31,10 +31,10 @@
     // --quit: leaves at the end of the piece (measures: the log is only complete when the process ends by itself)
     if (flag("quit")) Paper.on("pause", (t) => { if (t > Paper.duration - 0.1) setTimeout(() => window.quit(), 300); });
 
-    /* The faces of the piece are files of Windows; elsewhere the families of the system stand in */
+    /* Optional local typefaces override the system families. */
     const face = (key, file, name) => {
         try {
-            if (document.loadFont({ file: "C:/Windows/Fonts/" + file, name })) Paper.font[key] = name;
+            if (File.statSync("fonts")?.isDir && document.loadFont({ file: "fonts/" + file, name })) Paper.font[key] = name;
         } catch (e) {}
     };
     face("serif", "georgiai.ttf", "paper-serif");

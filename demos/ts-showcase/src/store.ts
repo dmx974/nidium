@@ -99,7 +99,7 @@ export const COMMIT_FEATURES: readonly CommitFeature[] = [
         title: "Native TypeScript via Rust oxc",
         category: "Runtime",
         summary: "Zero-build .ts, .mts, .nts & require(esm) executed directly inside SpiderMonkey (~208 us).",
-        details: "Nidium links oxc_transformer as a native Rust static library inside both nidium.exe and nidium-server.exe. Static imports, dynamic import(), require(esm), <script lang=\"ts\">, and Vue-3 style .nts SFCs run directly with zero bundler overhead.",
+        details: "Nidium links oxc_transformer as a native Rust static library inside both the desktop runtime and the server. Static imports, dynamic import(), require(esm), <script lang=\"ts\">, and Vue-3 style .nts SFCs run directly with zero bundler overhead.",
         labPath: "/playground",
         snippet: [
             "import { useShowcaseStore } from './src/store.ts';",

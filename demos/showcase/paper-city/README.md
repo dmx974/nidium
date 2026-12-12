@@ -4,11 +4,24 @@ A 45 second film in 3D, drawn live with WebGL 2: a pop-up book opens into a city
 lives a day, and closes. Nothing is a video and nothing is loaded: the city, its light and the camera are
 computed from the time of the piece at each frame.
 
-```sh
-bin\nidium.exe demos\showcase\paper-city\index.nml
-bin\nidium.exe demos\showcase\paper-city\index.nml --t=30.6 --hold     # a given time, paused (screenshots)
-bin\nidium.exe demos\showcase\paper-city\index.nml --loop --stats      # plays again at the end, logs the frame rate
+## Installation
+
+[Set up Nidium](../../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
+
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
 ```
+
+For live reload, use `nidium index.nml --dev`.
+
+### Additional commands
+
+- `nidium index.nml --t=30.6 --hold` — a given time, paused
+- `nidium index.nml --loop --stats` — plays again at the end, logs the frame rate
 
 **The mouse.** Drag on the picture to turn around the scene, and use the wheel to come closer or move away:
 the film keeps playing, seen from where you are (the camera of the viewer looks at what the camera of the film

@@ -4,7 +4,6 @@
         <viewport>1600x900</viewport>
         <identifier>com.nidium.showcase.reel</identifier>
         <resizable>true</resizable>
-        <access>C:/Windows/Fonts</access>
     </meta>
     <assets>
         <script src="core.js"></script>

@@ -8,18 +8,29 @@ A complete, zero-build Nidium desktop application written in native **TypeScript
 - **NML 2, Tailwind v4, `<import>` & UIKit Fixes (`b0a701df`)** — native Tailwind v4 utility classes, `<import file="src/partials/status-strip.nml" />`, reactive keyed `n-for` task list, `<ui-input>` editing (Delete/Home/End/Shift+Arrows/Ctrl+A), and `UI.Scroller.invert`.
 - **Reactive Router (`Router.js`)** — static labs (`/`, `/playground`, `/webgl`, `/audio`, `/ui`), dynamic `/feature/:slug` commit inspector, history `back`/`forward`, and keyboard shortcuts `1`–`5`.
 
-## Quick Start
+## Installation
 
-```bash
-# Double-click demos/ts-showcase/index.nml, or run directly:
-.\bin\nidium.exe demos\ts-showcase\index.nml
+[Set up Nidium](../../docs/en/guide/getting-started/installing.md) once. No extra dependencies are required.
 
+## Run
+
+Double-click `index.nml` or run this command from the same folder in Windows Command Prompt, macOS Terminal or a Linux shell.
+
+```text
+nidium index.nml
+```
+
+For live reload, use `nidium index.nml --dev`.
+
+## Developer commands
+
+```sh
 # Dev server with incremental tsgo type-checking:
-.\bin\nidium-cli.cmd run dev --port 3650 demos\ts-showcase
+nidium-cli run dev --port 3650 .
 
 # Ultra-fast tsgo type-check:
-.\bin\nidium-cli.cmd check demos\ts-showcase
+nidium-cli check .
 
 # Unit tests + live frontend --selftest:
-.\bin\nidium-cli.cmd test demos\ts-showcase --selftest
+nidium-cli test . --selftest
 ```
