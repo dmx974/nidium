@@ -120,9 +120,13 @@
         P.stage.sources.attach(cdp);
         Insp.link = "CONNECTING";
         markDirty("bar");
-        cdp.on("open", () => { Insp.link = "AGENT"; markDirty("bar"); });
+        cdp.on("open", () => { if (!Insp.reloading) Insp.link = "AGENT"; markDirty("bar"); });
         cdp.on("Nidium.focusInspector", () => window.open());
         cdp.on("agent", () => {
+            if (cdp !== Insp.cdp) return;
+            const previous = Insp.reloading && P.stage.preview.live;
+            clearTimeout(Insp.reloadTimer);
+            Insp.reloading = false;
             Insp.link = "LIVE";
             Insp.linkSince = Date.now();
             Insp.offset = null;
@@ -135,6 +139,7 @@
             Insp.collapsed.clear();
             Insp.pick = Insp.paused = false;
             for (const view of ["preview", "health", "sources"]) P.stage[view].reset();
+            if (previous) P.stage.preview.live = previous;
             P.stage.holo.clear();
             P.stream.frozen = P.stage.frozen = P.stage.xray.frame = null;
             P.tree.rows = null;
@@ -163,15 +168,26 @@
             markDirty("bar");
         });
         cdp.on("close", () => {
-            Insp.link = "LOST";
-            Insp.info = Insp.tree = Insp.nodeInfo = Insp.layerPending = null;
+            if (cdp !== Insp.cdp) return;
             Insp.draining = Insp.readingTree = false;
-            P.tree.rows = null;
-            P.stage.holo.clear();
-            W.elProps.setSections([]);
-            P.stage.preview.reset();
-            P.stage.sources.reset();
-            layout();
+            Insp.layerPending = null;
+            if (Insp.reloading) return;
+            // A reload replaces the VM and its socket. Keep the last frame
+            // and panel geometry until discovery has the new session.
+            Insp.reloading = true;
+            Insp.link = "RELOADING";
+            markDirty("status");
+            Insp.reloadTimer = setTimeout(() => {
+                if (!Insp.reloading || cdp !== Insp.cdp) return;
+                Insp.link = "LOST";
+                Insp.info = Insp.tree = Insp.nodeInfo = null;
+                P.tree.rows = null;
+                P.stage.holo.clear();
+                W.elProps.setSections([]);
+                P.stage.preview.reset();
+                P.stage.sources.reset();
+                layout();
+            }, 1400);
         });
         cdp.on("Runtime.consoleAPICalled", (p) => !cdp.agentReady && addLog({
             level: p.type || "log", time: Date.now(),
@@ -821,9 +837,9 @@
         HUD.frame(p);
         const { ctx, w, h } = p, cy = h / 2;
         const live = Insp.link === "LIVE", paused = P.stage.sources.paused;
-        const status = !live ? (Insp.link === "LOST" ? "Reconnecting…" : Insp.link === "ERROR" ? "Retrying…" : "Connecting…")
+        const status = !live ? (Insp.link === "RELOADING" ? "Reloading…" : Insp.link === "LOST" ? "Reconnecting…" : Insp.link === "ERROR" ? "Retrying…" : "Connecting…")
             : paused ? "JS paused · F8" : Insp.paused ? "Frozen" : "Live";
-        const color = !live ? C.red : paused || Insp.paused ? C.amber : C.green;
+        const color = Insp.link === "RELOADING" ? C.amber : !live ? C.red : paused || Insp.paused ? C.amber : C.green;
         const dx = iconLabel(ctx, "status-dot", status, 15, cy, { size: 8, font: 12, color, strong: true });
         const port = Insp.cdp?.port;
         if (port) label(ctx, "localhost:" + port, 30 + dx, cy + 1, 11, C.dim);
@@ -1536,7 +1552,41 @@
         }
     }
 
+    function rememberWindow() {
+        // Automated instances never read or overwrite the user's placement.
+        const key = process.env?.NIDIUM_BACKGROUND ? "test" : "window";
+        let db, saved;
+        try {
+            const DB = require("DB");
+            db = new DB("private://inspector");
+            saved = db.get(key);
+        } catch (e) { return; }
+        if (saved && [saved.x, saved.y, saved.w, saved.h].every(Number.isInteger)
+                && saved.w >= 360 && saved.h >= 240 && saved.w <= 16384 && saved.h <= 16384) {
+            window.setSize(saved.w, saved.h);
+            window.setPosition(saved.x, saved.y);
+            // SDL on Windows positions the outer frame while our custom
+            // titlebar reports client coordinates. Cancel that inset once.
+            const dx = saved.x - window.left, dy = saved.y - window.top;
+            if ((dx || dy) && Math.abs(dx) <= 64 && Math.abs(dy) <= 96)
+                window.setPosition(saved.x + dx, saved.y + dy);
+            if (saved.maximized) window.maximize();
+        }
+        function save() {
+            const x = window.left, y = window.top, w = window.innerWidth, h = window.innerHeight;
+            if (w < 360 || h < 240 || x <= -30000 || y <= -30000) return;
+            const next = window.maximized && saved ? { ...saved, maximized: true } : { x, y, w, h, maximized: !!window.maximized };
+            if (saved && Object.keys(next).every(k => next[k] === saved[k])) return;
+            try { db.set(key, next); saved = next; } catch (e) {}
+        }
+        // SDL close and the Nidium title bar (which calls quit directly).
+        window._onbeforeclose = () => { save(); return true; };
+        document.canvas.addEventListener("mousedown", e => { if (e.y < 32) save(); });
+        setInterval(save, 400);
+    }
+
     window.addEventListener("ready", () => {
+        rememberWindow();
         build();
         requestAnimationFrame(loop);
         const argv = typeof process != "undefined" && process.argv || [];

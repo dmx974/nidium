@@ -26,6 +26,7 @@ class CDPClient {
         this.agentReady = false;
         this.closed = false;
         this.generation = 0;
+        this.attempt = 0;
         this.port = Number(/^ws:\/\/(?:127\.0\.0\.1|localhost):(\d+)\/?$/.exec(url)?.[1]) || 0;
         this.stats = { sent: 0, received: 0, bytes: 0, rtt: 0 };
         this.connect();
@@ -53,7 +54,7 @@ class CDPClient {
         const generation = ++this.generation;
         // A disappearing target can leave HTTP or a WebSocket handshake
         // without a response. Ignore late events from superseded sessions.
-        this.deadline = setTimeout(() => this.lost(generation), 3500);
+        this.deadline = setTimeout(() => this.lost(generation), this.attached ? 900 : 3500);
         const bare = /^ws:\/\/([^/]+)\/?$/.exec(this.url);
         if (!bare) return this.open(this.url, generation);
         let h;
@@ -125,7 +126,7 @@ class CDPClient {
         this._retry = setTimeout(() => {
             this._retry = null;
             if (!this.connected) this.connect();
-        }, 400);
+        }, Math.min(500, 20 * (2 ** Math.min(this.attempt++, 5))));
     }
 
     close() {
@@ -174,6 +175,7 @@ class CDPClient {
             if (generation !== this.generation) return;
             clearTimeout(this.deadline);
             this.attached = true;
+            this.attempt = 0;
             window._inspectorSession?.("offer", 0);
             this.agentReady = true;
             this.emit("agent", { state: v });
