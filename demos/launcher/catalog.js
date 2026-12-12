@@ -270,14 +270,19 @@ function consoleCommandOf(demo) {
     // Only catalog paths with simple components are safe as shell input.
     if (!/^(?:[\w-]+\/)+[\w.-]+\.m?js$/.test(demo.rel)) return null;
     const directory = demo.rel.slice(0, demo.rel.lastIndexOf("/"));
-    if (/^[A-Za-z]:/.test(ROOT))
-        return 'start "" /D "' + directory + '" cmd /k "' + commandOf(demo) + '" >nul';
-    if (/darwin|osx|mac/i.test(process.platform)) {
-        if (!/^[\w./ -]+$/.test(ROOT)) return null;
-        return 'osascript -e \'tell application "Terminal" to do script "cd " & quoted form of "' +
-            ROOT + '/' + directory + '" & " && ' + commandOf(demo) + '"\'';
+    const platform = require("OS").platform;
+    if (/^win/i.test(platform)) {
+        if (/[%!"]/.test(ROOT)) return null;
+        const cwd = appPath(directory).replace(/\//g, "\\");
+        return 'start "" /D "' + cwd + '" cmd /k "' + commandOf(demo) + '" >nul';
     }
-    return 'x-terminal-emulator -e sh -c "cd ' + directory + ' && ' + commandOf(demo) + ' && read line" >/dev/null 2>&1 &';
+    if (/darwin|osx|mac/i.test(platform)) {
+        if (!/^[\w./ -]+$/.test(ROOT)) return null;
+        return 'osascript -e \'tell application "Terminal" to do script ("cd " & quoted form of "' +
+            appPath(directory) + '" & " && ' + commandOf(demo) + '")\'';
+    }
+    const cwd = appPath(directory).replace(/'/g, "'\\''");
+    return "cd '" + cwd + "' && x-terminal-emulator -e sh -c '" + commandOf(demo) + " && read line' >/dev/null 2>&1 &";
 }
 
 module.exports = { CATEGORIES, loadCatalog, commandOf, consoleCommandOf, appPath };
