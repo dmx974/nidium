@@ -1650,13 +1650,13 @@
 
     function rememberWindow() {
         // Automated instances never read or overwrite the user's placement.
-        const key = process.env?.NIDIUM_BACKGROUND ? "test" : "window";
-        let db, saved;
+        // A DB holds an exclusive lock for its lifetime. Different targets
+        // can each have an inspector, so open this file only for a read/write.
+        const path = process.env?.NIDIUM_BACKGROUND ? "private://inspector-test-window.json" : "private://inspector-window.json";
+        let saved;
         try {
-            const DB = require("DB");
-            db = new DB("private://inspector");
-            saved = db.get(key);
-        } catch (e) { return; }
+            if (File.statSync(path)?.isFile) saved = JSON.parse(File.readSync(path, { encoding: "utf8" }));
+        } catch (e) {}
         if (saved && [saved.x, saved.y, saved.w, saved.h].every(Number.isInteger)
                 && saved.w >= 360 && saved.h >= 240 && saved.w <= 16384 && saved.h <= 16384) {
             window.setSize(saved.w, saved.h);
@@ -1668,17 +1668,24 @@
                 window.setPosition(saved.x + dx, saved.y + dy);
             if (saved.maximized) window.maximize();
         }
-        function save() {
+        function save(force = false) {
             const x = window.left, y = window.top, w = window.innerWidth, h = window.innerHeight;
             if (w < 360 || h < 240 || x <= -30000 || y <= -30000) return;
             const next = window.maximized && saved ? { ...saved, maximized: true } : { x, y, w, h, maximized: !!window.maximized };
-            if (saved && Object.keys(next).every(k => next[k] === saved[k])) return;
-            try { db.set(key, next); saved = next; } catch (e) {}
+            if (!force && saved && Object.keys(next).every(k => next[k] === saved[k])) return;
+            let file;
+            try {
+                file = new File(path);
+                file.openSync("w+");
+                file.writeSync(JSON.stringify(next));
+                saved = next;
+            } catch (e) { console.warn("[inspector] cannot save window placement", e.message); }
+            finally { if (file) file.closeSync(); }
         }
         // SDL close and the Nidium title bar (which calls quit directly).
-        window._onbeforeclose = () => { save(); return true; };
-        document.canvas.addEventListener("mousedown", e => { if (e.y < 32) save(); });
-        setInterval(save, 400);
+        window._onbeforeclose = () => { save(true); return true; };
+        document.canvas.addEventListener("mousedown", e => { if (e.y < 32) save(true); });
+        setInterval(() => save(), 400);
     }
 
     window.addEventListener("ready", () => {
