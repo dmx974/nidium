@@ -24,6 +24,10 @@
     const s_ShadowRoot = require("../../Symbols.js").ElementShadowRoot;
 
     class Scroller {
+        // The native wheel is normalized once in UIInterface. By default a
+        // downward notch gives positive relY, moving rows up and the thumb down.
+        static invert = false;
+
         constructor(viewport, onScroll) {
             this.viewport = viewport;
             this.onScroll = onScroll;
@@ -34,11 +38,14 @@
             this.page = 1;
             this.invert = false;
             viewport.scrollableY = true;
-            viewport.on("scroll", (e) => {
-                /* The engine already moved the content by one step: undo it, we animate */
-                const inv = this.invert || Scroller.invert;
-                this.by(inv ? -e.relY : e.relY);
-            });
+            viewport.on("scroll", e => this.wheel(e));
+        }
+
+        wheel(e) {
+            // CanvasHandler applies the native step *after* listeners run.
+            // Smooth scroll owns that step, including over the overlay bar.
+            e.preventDefault?.();
+            this.by(this.invert || Scroller.invert ? -e.relY : e.relY);
         }
 
         get max() {
@@ -107,6 +114,8 @@
             this.style.width = 12;
             this.style.height = "100%";
             this.owner = null;
+            this.scrollableY = true;
+            this.on("scroll", e => this.owner?.scroller?.wheel(e));
             this._thumb = { y: 0, h: 0 };
         }
 

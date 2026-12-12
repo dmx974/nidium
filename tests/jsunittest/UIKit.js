@@ -1012,6 +1012,48 @@ Tests.registerAsync("UIKit hover card opens after its delay, stays on the card, 
     });
 }, 5000);
 
+Tests.registerAsync("UIKit default ScrollArea: wheel down moves rows up and the thumb down", function(next) {
+    overlayRoot(function(container) {
+        const area = Elements.Create("ui-scroll-area", {});
+        area.style.width = 200;
+        area.style.height = 100;
+        container.add(area);
+        const content = Elements.Create("section", {});
+        content.style.height = 500;
+        content.style.flexShrink = 0;
+        area.viewport.add(content);
+        // Wait for the engine's one-second exclusion of real input after any
+        // preceding simulateMouse test. Inject SDL steps, not pre-signed pixels.
+        setTimeout(() => {
+            const r = UI.windowRect(area);
+            const y = Math.round(r.top + 40);
+            const before = UI.windowRect(content).top;
+            const thumb = area.bar.thumb().y;
+            const wheel = (x, sign) => window._systemEvent("wheel", Math.round(r.left + x), y, 0, sign);
+            wheel(40, -1);
+            setTimeout(() => {
+                const down = area.scroller.target;
+                const movedUp = UI.windowRect(content).top < before;
+                const thumbDown = area.bar.thumb().y > thumb;
+                wheel(195, -1);
+                setTimeout(() => {
+                    const overBar = area.scroller.target;
+                    wheel(40, 1);
+                    setTimeout(() => {
+                        const up = area.scroller.target;
+                        container.removeFromParent();
+                        Assert(!area.invert && !UI.Scroller.invert, "no component compensation");
+                        Assert(down > 0 && movedUp && thumbDown, "page goes up, thumb goes down");
+                        Assert.equal(overBar, 2 * down, "wheel on the overlay bar scrolls once");
+                        Assert.equal(up, down, "wheel up reverses one step");
+                        next();
+                    }, 100);
+                }, 100);
+            }, 200);
+        }, 1100);
+    });
+}, 4000);
+
 Tests.registerAsync("UIKit scroll area sticks to the bottom and scrollToBottom reaches max", function(next) {
     overlayRoot(function(container) {
         var sa = Elements.Create("ui-scroll-area", { stickToBottom: true });

@@ -367,7 +367,7 @@
             Insp.nodeInfo = null;
             W.elProps.setSections([]);
             W.twInput.value = "";
-            W.elScroll.viewport.scrollTop = 0;
+            W.elScroll.scroller.to(0, false);
         }
         Insp.selected = id;
         const path = findPath(Insp.tree, id);
@@ -445,6 +445,7 @@
 
     function setNodeSub(key) {
         if (Insp.nodeSub == key) return;
+        W.elScroll.scroller.to(0, false);
         Insp.nodeSub = key;
         if (key == "sheet") refreshNSSSheet();
         else if (Insp.nodeInfo) updateNodeWidgets(Insp.nodeInfo);
@@ -575,6 +576,12 @@
             }
         });
         W.elScroll.viewport.add(W.elProps);
+        // The fixed box model and classes share the same scrolling surface
+        // as Layout. The property viewport and scrollbar handle their own hits.
+        for (const part of [P.node.canvas, W.boxModel, W.twInput]) {
+            part.scrollableY = true;
+            part.on("scroll", e => W.elScroll.scroller.wheel(e));
+        }
 
         W.storeScroll = new UI.ScrollArea({});
         W.storeScroll.style.position = "absolute";
