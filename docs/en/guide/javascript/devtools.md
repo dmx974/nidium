@@ -122,37 +122,53 @@ Whoever can connect to the WebSocket can run any JavaScript in the application, 
 
 Don't distribute an application with `debug="true"`.
 
-## The nidium inspector
+## The Nidium inspector
 
-`tools/inspector` is a debugger written with nidium itself, for what the DevTools of a browser don't show: the canvases, the frames, the stores. It connects to the same port as DevTools (both can be connected at once):
+Press **F12** or **Ctrl+D** in a running application. To launch the inspector together with an example, run
 
 ```sh
-bin\nidium.exe tools\inspector\index.nml
+bin\nidium.exe demos\icones\index.nml --inspect=nidium
 ```
 
-It connects to `ws://127.0.0.1:9223/` (resolved through `/json/list`). A click on the LINK area, or TARGETS in the radial menu, scans the ports 9222 to 9240 and lists the applications to choose from.
+For an existing target use `bin\nidium.exe tools\inspector\index.nml --target=ws://127.0.0.1:9223/`. With a bare endpoint the inspector discovers the current page through `/json/list` and retries after a disconnect.
 
-The inspector only uses `Runtime.evaluate`: it installs an agent in the application (`tools/inspector/agent.js`, `globalThis.__nidiumAgent`), which answers in JSON and is polled every 50 ms. The agent wraps `console`, the timers, `requestAnimationFrame()`, `requestPaint()`, the `paint()` of the classes that paint in JS, `Canvas.prototype.emit`, `HTTP.prototype.request` and `WebSocket.prototype.send` to see what the application does; `__nidiumAgent.dispose()` puts them back.
+### From a pixel to the write that changed it
 
-The panels:
+1. In **Elements**, click the arrow in the demo's preview. **Pick** (Ctrl+Shift+C) also lets you click directly in the target. The inspector reveals the element in the tree. Open **3D** to see it centred at its actual depth. Drag to rotate, scroll to zoom, Shift+scroll to spread the layers and use Reset for the whole scene.
+2. In **Signals**, click the dot beside `size`. Change size in the target. The inspector arms a one-shot data breakpoint on this component's ref. Assigning the same value does nothing. A different value stops JavaScript **before** the write. Clicking the armed control cancels it. Refs changed internally via `trigger()` and in-place changes to objects are outside the scope of this breakpoint.
+3. **Sources** shows the writer, the call stack and local variables. The first frame holds `previous` and `next`. **F8** pauses at the next JavaScript execution or resumes. Step with **F10**, **F11** and **Shift+F11**. Click line numbers to toggle ordinary breakpoints. Clicking the source row in Signals opens the generated setup of a component. Lines refer to SpiderMonkey's generated JavaScript, including the wrapper and any TypeScript transformation.
+4. **Resume & compare** pins the last preview and resumes the target. Drag the divider over the two snapshots. Click the changed count to cycle through moved or resized canvases. The outline shows their old bounds and the label gives the geometry deltas. **Compare** can also pin an image manually. The preview captures at most once per second after changes, plus explicit refreshes. Each image and its layer list are requested together and may differ by a frame during animation.
+5. Hover a bar under the preview to hold the visible frames, then click to open **X-Ray**. Choose **X-Ray peak** to inspect the most expensive active frame in the strip. The compositor map shows damage and the changed slots. Click a surviving canvas to return to its element. Left/Right moves between frames, Esc returns to telemetry. A JavaScript callback timeline covers recorded callbacks retained for the last six seconds.
 
-- **Element tree** and **node**: hovering an element highlights it in the application (margin, padding, content), a click selects it. Its box model, its layout (Yoga) and paint styles, its props and the properties of its canvas are shown; a click on a value edits it live (Up/Down change a number, Shift by 10), "+ add a property" adds a style.
-- **Hologram**: each canvas of the application as a plane in depth, by depth in the tree or by order of composition. Planes flash when their element asks to be painted, the parts of the window the last frame drew are drawn under the stack. Drag to turn it, the wheel to zoom, Shift + wheel to spread the planes, a click selects.
-- **Frame stream**: one bar per frame over the last 4 seconds, the time of each step stacked (JS, layout, layerize, composition, draw, flush, events, and the `paint()` of the elements), with the frames drawn, partly drawn or skipped, the area drawn and the repaints. Hovering a bar gives the details of the frame; a click on a frame pauses the stream and opens its x-ray, a click elsewhere resumes.
-- **Views of the middle panel**: tabs in its title (or Ctrl+1 to Ctrl+5) switch between the hologram, the sound, the GPU, the memory and the profiler.
-- **Sound**: for an application that uses `require("Sound")`. The level of the output (peak, RMS, gain reduction of the master), its spectrum (16 bands), the time of the blocks of the audio thread against the time a block lasts, the voices, the loops that play with their parameters as they are set, and over 10 seconds what was asked (hits, ui sounds, notes, loops started and stopped, ambience, score), one lane per bus. The agent wraps the calls of the module and reads the reports of its engine (`Sound.onmeter()`): what was started before the inspector connected has no name.
-- **GPU**: the steps of the frames that are the GPU's (the wait for the frame before last, the drawing of the window, the flush of Skia), then a card per WebGL canvas: its time on the GPU per frame (WebGL 2, with `EXT_disjoint_timer_query_webgl2`), its draw calls, vertices, clears, program switches, texture and buffer uploads, and shader compilations. The agent wraps the methods of the WebGL contexts only while this view is shown.
-- **Memory**: the JS heap over 30 seconds with the slices of the garbage collector under it (and a red line where a collection freed memory), then what the canvases own, from `document.getMemoryStats()`: the window, the surfaces (and why a canvas of the framework has one instead of recording: pixels read, a blend mode, a shader...), the records and their cached images, the framebuffers of WebGL and the surfaces left in the cache by destroyed canvases, the biggest first (hovering a row highlights its element, a click selects it). On the right, the textures and renderbuffers of each WebGL canvas, grouped by size and format: the agent sees them from the calls made since it was installed, so a texture created before the inspector connected only appears once it's bound and uploaded again.
-- **Profiler**: a flame chart of the main thread, sampled by nidium at 1 kHz (`Nidium.profilerStart`, a rolling profile of 12 seconds, read with `Nidium.profilerTake`): time goes right, each function under the one that called it, on the clock of the frames, which are drawn above it (a click on one opens its x-ray). Where no JS runs it shows IDLE, NIDIUM (the frames of nidium: layout, painting, drawing) and GC. On the right, the functions that cost the most in the time shown (their own time and their total), and the share of JS, of the agent of the inspector (its wrappers, shown apart), of nidium, of the GC and of idle. The wheel zooms, a drag moves back in time (the view stays as it is until LIVE), a click on a function zooms on it. The sampler starts when the view is first shown and runs until STOP or the end of the link, so coming back to the view shows the last 12 seconds.
-- **Frame x-ray** (in place of the hologram): what ran between the frame before and the end of the frame clicked. The steps of nidium on top, the JS below them as an icicle (each callback under the one that called it: `requestAnimationFrame()`, timers, events emitted, the `paint()` of each element), then the callbacks that cost the most (their own time, their total, how many calls, and the file and line that gave them to `setTimeout()`...). The wheel zooms, a drag moves, Left/Right go to the frame before/after, a click on a `paint()` selects its element, Esc or BACK closes it. The agent keeps 6 seconds of callbacks while recording; pausing keeps the 4 seconds of the stream.
-- **Telemetry**: frames per second, work per frame, share of the frames drawn and of the window drawn again, and graphs of the JS, paint, repaints, damage, canvases changed, garbage collection and size of the heap.
-- **Event stream**: the input (clicks, keys, wheel), the events emitted by the elements, the actions and mutations of the stores, the HTTP requests (a bar from the request to the response) over the last 10 seconds.
-- **Store time travel**: every mutation and action of the stores (`Store.onEvent()`), with the state after each. Dragging the playhead puts the stores back in that state in the application; LIVE goes back to the last one.
-- **Console**: the logs of the application, and a REPL evaluated in it, with previews of the objects (expandable), history and completion (Tab).
+### Working with the inspector
 
-Modes, in the top bar or the radial menu (Ctrl+K or a right click): PICK (a click in the application selects the element under it), HEAT (paints over the application the time spent on each element, paint and repaints in ms per second), REC (pauses the recording of the frames). Ctrl+P finds an element by name.
+- **Ctrl+P** focuses the element filter or script filter. Match tags, `#id`, `.class` or text. Navigate the tree with the arrow keys. Drag a panel boundary to resize it. The five theme controls at the top change the layout and the title bar. Ctrl+1 through Ctrl+9 and Ctrl+0 select the ten tabs.
+- **Styles** shows the box model and resolved properties. Enter adds Tailwind or NSS classes. Click a value to edit it, use Up/Down to adjust numbers (Shift for 10), Enter to commit and Escape to cancel. Props and Signals expose component state, including versions and subscriber counts. Computed values are read without forcing a lazy evaluation. These edits affect the running instance.
+- **Heat** overlays repaints. The recording control stops or starts the trace. The pause control freezes measurements while the application continues to run. Use F8 in Sources to pause JavaScript itself.
+- **Performance** includes telemetry, X-Ray, the sampling profiler, memory and GPU views. The pipeline separates GPU wait from active work. A long pause at a breakpoint can appear in the frame that contains it.
+- **System** reads host CPU and physical memory, process CPU, resident memory, I/O, page faults and handles through `require("OS").stats()`. **Nidium** reports frame and render stages, heap, caches, SFCs, template operations, stores and component counts. Select a row to inspect the instance with the most measured JS paint time in the last half-second, or the first instance if idle. These panels sample while visible, at approximately two samples per second. A dash indicates missing platform counters or an insufficient sampling interval.
+- **Stores** edits state and restores recorded snapshots. **Router** inspects routes and navigates. **Console** displays logs and events, evaluates code in the running target or selected paused frame, and offers history and completion. **Audio** displays the output meter, spectrum, voices and audio events.
 
-The steps of the frames, the damage and the garbage collection come from `document.getFrameRecords(sinceFrame)`: the records of the last 600 frames that ran, the ones after the frame number `sinceFrame`:
+The inspector is itself a Nidium application. Its CDP client injects `tools/inspector/agent.js` in the target. The agent wraps callbacks, console and painting. Disconnecting the last native inspector removes the instrumentation, even when another CDP client stays connected. The image preview, per-component breakdown and profiler are demand driven.
+
+### Engine measurements
+
+- **Audio** uses reports from `Sound.onmeter()`. Sounds started before the connection may have no name.
+- **GPU** reports WebGL draw calls, vertex counts, switches, uploads and shader compilations. WebGL 2 timing requires `EXT_disjoint_timer_query_webgl2`. WebGL draw hooks are active while the GPU view is open.
+- **Memory** combines heap and GC history with records, surfaces, cached images and WebGL storage. Resources created before attachment become visible to the agent when bound and uploaded again.
+- **CPU Profiler** samples the main thread at 1 kHz with `Nidium.profilerStart` and `Nidium.profilerTake`. Drag to move back in time, click a function to zoom and use LIVE to follow the target again. Leaving the view stops the sampler started by the inspector.
+
+`document.getFrameRecords(sinceFrame)` returns records newer than the given number in a 600-frame buffer. Passing `true` as a second argument enables compositor details for the **next** 120 frames. The agent renews tracing during recording. `document.getFrameChanges(frame)` returns up to 64 changed slots, an empty array if unchanged, or `null` for expired and untraced frames. Each slot contains a canvas index, a kind, logical bounds including the antialiasing margin, and a bit mask.
+
+| Bit | Change |
+| --- | --- |
+| 1 | Content or draw kind |
+| 2 | Position |
+| 4 | Opacity |
+| 8 | Clip |
+| 16 | Transform |
+| 32 | Geometry or other composition state |
+| 64 | Rebuilt list or different canvas at this slot |
 
 ```js
 document.getFrameRecords(last).forEach(r => {
