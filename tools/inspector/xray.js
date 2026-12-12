@@ -235,8 +235,8 @@
             const { label, rect, icon } = HUD, f = this.frame, changes = this.changes;
             this.split = y;
             rect(ctx, 1, y, w - 2, h - 1, C.card);
-            icon(ctx, "layers", 25, y + 22, 17, C.cyan);
-            label(ctx, "Compositor", 44, y + 21, 15, C.hi, true);
+            HUD.iconLabel(ctx, "layers", "Compositor", 16, y + 22, { size: 17, gap: 11,
+                font: 15, color: C.hi, ink: C.cyan, strong: true });
             label(ctx, (f.changed || 0) + " changed   /   " + (f.composed || 0) + " layers     ·     " +
                 (f.pixels || 0).toLocaleString() + " px drawn", w - 16, y + 21, 12, C.dim, false, "right");
             const info = window.Inspector.info || {}, mw = Math.round(w * 0.34), mh = Math.max(10, h - 64);

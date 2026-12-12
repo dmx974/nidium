@@ -21,8 +21,7 @@
             if (!slowest || ms > active(slowest)) slowest = f;
             max = Math.max(max, ms + (f.wait || 0));
         }
-        icon(ctx, "activity", x + 23, y + 22, 16, C.cyan);
-        label(ctx, "Frames", x + 39, y + 21, 13, C.hi, true);
+        HUD.iconLabel(ctx, "activity", "Frames", x + 15, y + 22, { color: C.hi, ink: C.cyan, strong: true });
         const focus = p.focusFrame;
         if (w > 414) {
             const s = focus ? "#" + focus.frame + "   " + fmt(active(focus), 3, " ms") + "   " + (focus.changed || 0) + " changed"
@@ -33,8 +32,8 @@
             const bw = 102;
             const r = { x: x + w - bw - 12, y: y + 9, w: bw, h: 25, frame: slowest };
             rect(ctx, r.x, r.y, r.w, r.h, C.hover, 6);
-            icon(ctx, "scan-line", r.x + 15, r.y + 13, 14, C.text);
-            label(ctx, "X-Ray peak", r.x + 29, r.y + 12, 12, C.text, true);
+            HUD.iconLabel(ctx, "scan-line", "X-Ray peak", r.x + bw / 2, r.y + 13,
+                { size: 14, font: 12, align: "center", strong: true });
             if (slowest) p.frameHits.push(r);
         }
         const gy = y + 42, gh = Math.max(10, h - 54);
@@ -85,8 +84,7 @@
     function graph(ctx, x, y, w, h, name, value, glyph, color, series, progress = 1) {
         HUD.card(ctx, x, y, w, h, 9, C.card, C.line);
         rect(ctx, x + 14, y + 12, 24, 24, hexA(color, 0.12), 7);
-        icon(ctx, glyph, x + 26, y + 24, 14, color);
-        label(ctx, name, x + 47, y + 23, 12, C.text, true, "left", w - 55);
+        HUD.iconLabel(ctx, glyph, name, x + 19, y + 24, { size: 14, gap: 14, font: 12, ink: color, strong: true, max: w - 28 });
         label(ctx, value, x + 15, y + 55, w > 210 ? 23 : 19, C.hi, true, "left", w - 22);
         if (h < 84 || !series.length) return;
         const sy = y + 77, sh = Math.max(3, h - 89);
@@ -185,8 +183,8 @@
                 return;
             }
             label(ctx, s.platform + "    /    PID " + (s.pid || "—") + "    /    " + (s.cores || "—") + " logical CPUs", 20, 54, 12, C.dim);
-            icon(ctx, "radio", w - 162, 34, 16, app.paused ? C.amber : C.green);
-            label(ctx, app.paused ? "Frozen" : "30 s   ·   2 samples/s", w - 145, 34, 12, C.dim);
+            HUD.iconLabel(ctx, "radio", app.paused ? "Frozen" : "30 s   ·   2 samples/s", w - 22, 34,
+                { align: "right", font: 12, color: C.dim, ink: app.paused ? C.amber : C.green });
             const cards = system ? [
                 ["CPU usage", "cpu", "cpu", C.cyan, 1, "%"],
                 ["Physical memory", "used", "memory-stick", C.violet, 2, " GB", MB * 1024],
@@ -266,8 +264,8 @@
                 this.scroll = clamp(this.scroll, 0, Math.max(0, list.length - count));
                 for (let i = 0; i < Math.min(list.length, count); i++) {
                     const g = list[i + this.scroll], ty = y + 42 + i * 25;
-                    icon(ctx, g.component ? "component" : "box", x + 22, ty + 11, 14, g.component ? C.violet : C.dim);
-                    label(ctx, g.tag, x + 38, ty + 11, 12, C.text, false, "left", half * (detailed ? 0.4 : 0.54) - 40);
+                    HUD.iconLabel(ctx, g.component ? "component" : "box", g.tag, x + 15, ty + 11,
+                        { size: 14, gap: 9, font: 12, ink: g.component ? C.violet : C.dim, max: half * (detailed ? 0.4 : 0.54) - 17 });
                     if (detailed) text(ctx, g.paints ? g.paints + " ×   " + fmt(g.ms, 2, " ms") : "—",
                         x + half * 0.53, ty + 12, 11, g.ms > 16.67 ? C.amber : g.paints ? C.text : C.dim, "center");
                     const start = detailed ? 0.68 : 0.55;

@@ -226,8 +226,8 @@
             for (let i = this.first, y = y0; i < Math.min(files.length, this.first + this.pageSize); i++, y += 28) {
                 const s = files[i], sel = s === this.active;
                 if (sel || this.hover === s) rect(ctx, 7, y, left - 24, 27, sel ? C.selected : C.hover, 5);
-                icon(ctx, "file-code", 22, y + 14, 14, sel ? C.cyan : C.dim);
-                label(ctx, short(s.url), 38, y + 14, 12, sel ? C.cyan : C.text, sel, "left", left - 60);
+                HUD.iconLabel(ctx, "file-code", short(s.url), 15, y + 14, { size: 14, font: 12,
+                    ink: sel ? C.cyan : C.dim, color: sel ? C.cyan : C.text, strong: sel, max: left - 38 });
                 this.hits.push({ x: 0, y, w: left - 14, h: 28, script: s, fn: () => this.open(s) });
             }
             const paused = this.paused;
@@ -241,15 +241,15 @@
                 const width = right - left > 445 ? (title === "Resume" ? 114 : 98) : 34;
                 const enabled = paused || method === "pause";
                 rect(ctx, x, 9, width, 29, method === "resume" ? C.selected : C.card, 6);
-                icon(ctx, glyph, x + 17, 24, 15, enabled ? C.cyan : C.dim);
-                if (width > 34) label(ctx, title + "  " + key, x + 31, 23, 12, enabled ? C.hi : C.dim, true);
+                HUD.iconLabel(ctx, glyph, width > 34 ? title + "  " + key : "", x + width / 2, 24,
+                    { size: 15, font: 12, ink: enabled ? C.cyan : C.dim, color: enabled ? C.hi : C.dim, align: "center", strong: true });
                 this.hits.push({ x, y: 9, w: width, h: 29, fn: () => this.action(method) });
                 x += width + 6;
             }
             if (paused && this.p.preview.live && x + 172 < right) {
                 rect(ctx, x, 9, 164, 29, C.cyan, 6);
-                icon(ctx, "columns-2", x + 17, 24, 15, C.activeFg);
-                label(ctx, "Resume & compare", x + 32, 23, 12, C.activeFg, true);
+                HUD.iconLabel(ctx, "columns-2", "Resume & compare", x + 82, 24,
+                    { size: 15, font: 12, color: C.activeFg, align: "center", strong: true });
                 this.hits.push({ id: "resumeCompare", x, y: 9, w: 164, h: 29, fn: () => {
                     this.compareOnResume = true;
                     this.action("resume");

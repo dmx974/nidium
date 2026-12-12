@@ -273,6 +273,23 @@
         UI.drawIcon(ctx, "lucide:" + name, cx, cy, sz || 16, color || C.text);
     }
 
+    // One optical centre for labels, Lucide glyphs and status dots. The UI
+    // font's middle baseline sits one logical pixel above its visual centre.
+    function iconLabel(ctx, glyph, caption, x, cy, opts = {}) {
+        const { size = 16, font = 13, color = C.text, ink = color, gap = 7,
+            strong = false, align = "left", max } = opts;
+        const lead = glyph ? size + (caption ? gap : 0) : 0;
+        ctx.fontFamily = strong ? theme.fontFamilyStrong : theme.fontFamily;
+        ctx.fontSize = font;
+        const s = caption ? fit(ctx, String(caption), max == null ? null : max - lead) : "";
+        const width = lead + (s ? ctx.measureText(s).width : 0);
+        const start = Math.round(x - (align === "center" ? width / 2 : align === "right" ? width : 0));
+        if (glyph === "status-dot") rect(ctx, start, cy - size / 2, size, size, ink, size / 2);
+        else if (glyph) icon(ctx, glyph, start + size / 2, cy, size, ink);
+        if (s) label(ctx, s, start + lead, cy + 1, font, color, strong);
+        return width;
+    }
+
     function label(ctx, s, x, y, size, color, strong, align, max) {
         ctx.fontFamily = strong ? theme.fontFamilyStrong : theme.fontFamily;
         ctx.fontSize = size;
@@ -326,6 +343,6 @@
 
     window.HUD = {
         C, STEPS, theme, setMode, modes, label, fit, rect, clamp, hash, pad, text, textWidth, panel, setVisible, place, card, pill,
-        loader, frame, chrome, background, streams, spark, button, icon, hexA, inRect, dash, dashedArc
+        loader, frame, chrome, background, streams, spark, button, icon, iconLabel, hexA, inRect, dash, dashedArc
     };
 })();
