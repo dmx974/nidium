@@ -5,10 +5,10 @@
   "identifier": "com.nidium.boilerplate",
   "entry": "index.nml",
   "scripts": {
-    "dev": "nidium run dev --port 3650",
-    "check": "nidium check",
-    "test": "nidium test",
-    "build": "nidium build"
+    "dev": "nidium-cli run dev --port 3650",
+    "check": "nidium-cli check",
+    "test": "nidium-cli test",
+    "build": "nidium-cli build"
   },
   "targets": [
     "win64",

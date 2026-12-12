@@ -25,7 +25,7 @@ const TSCONFIG_BASE = path.join(REPO_ROOT, "tsconfig.base.json");
 const IS_WIN = process.platform === "win32";
 const ALL_TARGETS = ["win64", "macos", "linux", "ios", "android"];
 const WATCH_EXTS = new Set([".ts", ".nts", ".nml", ".nss", ".js", ".nc"]);
-const IGNORE_DIRS = new Set(["build", "node_modules", ".nidium-cache", ".git", ".vscode"]);
+const IGNORE_DIRS = new Set([".local", "build", "node_modules", ".nidium-cache", ".git", ".vscode"]);
 
 const MIME_TYPES = {
     ".nml": "application/xml; charset=utf-8",
@@ -52,6 +52,10 @@ const MIME_TYPES = {
 /* {{{ Helpers */
 
 function getNidiumBin() {
+    if (process.platform === "darwin") {
+        const app = path.join(BIN_DIR, "nidium.app", "Contents", "MacOS", "nidium");
+        if (fs.existsSync(app)) return app;
+    }
     return path.join(BIN_DIR, IS_WIN ? "nidium.exe" : "nidium");
 }
 
@@ -157,7 +161,11 @@ function copyTree(srcDir, destDir, filterFn) {
 }
 
 function copyAppFiles(projectDir, destDir) {
-    const excludeTop = new Set(["tests", "test", "build", "node_modules", ".nidium-cache", ".git", ".vscode"]);
+    const excludeTop = new Set(["tests", "test", ...IGNORE_DIRS]);
+    const ignore = path.join(projectDir, ".gitignore");
+    if (fs.existsSync(ignore) && /^\/?models\/(?:\*)?\s*$/m.test(fs.readFileSync(ignore, "utf8"))) {
+        excludeTop.add("models");
+    }
     const excludeExts = new Set([".log", ".pdb", ".map"]);
     fs.mkdirSync(destDir, { recursive: true });
     for (const entry of fs.readdirSync(projectDir, { withFileTypes: true })) {
@@ -255,7 +263,8 @@ function printHelp() {
     console.log(`Nidium CLI v${CLI_VERSION}
 
 Usage:
-  nidium <command> [options]
+  nidium index.nml [options]
+  nidium-cli <command> [options]
 
 Commands:
   init <dir> [--force]                Scaffold a new TypeScript + .nts Nidium project
@@ -276,11 +285,12 @@ Options:
   -v, --version                       Show CLI version
 
 Examples:
-  nidium init my-app
-  nidium run dev --port 3650 demos/boilerplate
-  nidium check demos/boilerplate
-  nidium test demos/boilerplate
-  nidium build demos/boilerplate --targets win64,macos,linux,ios,android`);
+  nidium index.nml --dev
+  nidium-cli init my-app
+  nidium-cli run dev --port 3650 .
+  nidium-cli check .
+  nidium-cli test .
+  nidium-cli build . --targets win64,macos,linux,ios,android`);
 }
 
 /* }}} */
@@ -328,7 +338,7 @@ function cmdInit(args) {
             name: projectSlug,
             version: "0.1.0",
             entry: "index.nml",
-            scripts: { dev: "nidium run dev --port 3650", check: "nidium check", test: "nidium test", build: "nidium build" },
+            scripts: { dev: "nidium-cli run dev --port 3650", check: "nidium-cli check", test: "nidium-cli test", build: "nidium-cli build" },
             targets: ALL_TARGETS,
             dependencies: {}
         });
@@ -879,7 +889,7 @@ function cmdRunDev(args) {
             } else if (!fs.existsSync(entryPath)) {
                 console.warn(`[dev] Entry file not found: ${entryPath}`);
             } else {
-                console.log(`[dev] Launching ${path.basename(guiBin)} ${entryFile} --dev`);
+                console.log(`[dev] Launching nidium ${entryFile} --dev`);
                 appChild = spawn(guiBin, [entryPath, "--dev"], {
                     cwd: dir,
                     stdio: "inherit",
@@ -1232,6 +1242,13 @@ function main() {
 
     const cmd = argv[0];
     const rest = argv.slice(1);
+
+    if (/\.nml$/i.test(cmd)) {
+        const result = spawnSync(getNidiumBin(), argv, { stdio: "inherit" });
+        if (result.error) console.error(result.error.message);
+        process.exitCode = result.status ?? 1;
+        return;
+    }
 
     switch (cmd) {
         case "init":

@@ -67,12 +67,13 @@ int main(int argc, char **argv)
 
     Nidium::Interface::__NidiumUI = &UI;
     _ape_seed = time(NULL) ^ (getpid() << 16);
-    if (getcwd(Nidium::App::_root, PATH_MAX)) {
-        int l                 = strlen(Nidium::App::_root);
-        Nidium::App::_root[l] = '/';
-        l += 1;
-        strncpy(&Nidium::App::_root[l], argv[0], PATH_MAX - l);
+    // argv[0] may be a bare command resolved by PATH or a desktop launcher.
+    ssize_t len = readlink("/proc/self/exe", Nidium::App::_root, PATH_MAX - 1);
+    if (len > 0) {
+        Nidium::App::_root[len] = '\0';
         dirname(Nidium::App::_root);
+    } else {
+        getcwd(Nidium::App::_root, PATH_MAX);
     }
 
     const char *nml = NULL;

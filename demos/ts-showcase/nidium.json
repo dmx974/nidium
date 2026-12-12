@@ -5,10 +5,10 @@
     "entry": "index.nml",
     "targets": ["win64", "macos", "linux", "ios", "android"],
     "scripts": {
-        "dev": "nidium run dev --port 3650",
-        "check": "nidium check",
-        "test": "nidium test --selftest",
-        "build": "nidium build"
+        "dev": "nidium-cli run dev --port 3650",
+        "check": "nidium-cli check",
+        "test": "nidium-cli test --selftest",
+        "build": "nidium-cli build"
     },
     "dependencies": {},
     "devDependencies": {}

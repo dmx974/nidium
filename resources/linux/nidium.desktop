@@ -1,5 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=Nidium
+Exec=nidium %f
+TryExec=nidium
+Terminal=false
 Icon=x-application-nidium
 MimeType=application/nidium;

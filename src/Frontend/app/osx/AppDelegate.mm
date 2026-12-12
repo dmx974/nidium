@@ -165,10 +165,12 @@ NSMenu *subMenu = [[[NSMenu alloc] initWithTitle:@"Testing!"] autorelease];
 #endif
         const char *filename;
 
-        if (self.appfile == nil) {
-            filename = "embed://default.nml";
-        } else {
+        if (self.appfile != nil) {
             filename = [self.appfile UTF8String];
+        } else if (*_NSGetArgc() > 1 && (*_NSGetArgv())[1][0] != '-') {
+            filename = (*_NSGetArgv())[1];
+        } else {
+            filename = "embed://default.nml";
         }
 
         if (!nUI->runApplication(filename)) {
