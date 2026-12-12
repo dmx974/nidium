@@ -4,7 +4,7 @@ description: Inspect a nidium application with the DevTools of Chrome or Edge, s
 
 # Debugging with DevTools
 
-A nidium application speaks the protocol of the DevTools of Chrome and Edge: the console of the application (its logs, its errors, evaluation), its tree of elements with their styles, and its scripts, in the DevTools window of the browser. This is also the way to see the logs of an application started from the desktop: on Windows, `nidium.exe` has no console.
+A nidium application speaks the protocol of the DevTools of Chrome and Edge: the console of the application (its logs, its errors, evaluation), its tree of elements with their styles, and its scripts, in the DevTools window of the browser. This is also the way to see the logs of an application started from the desktop: on Windows, `nidium` has no console.
 
 It is written in JavaScript (`src/Embed/lib/RemoteDebug.js`), and only loaded when it is turned on: an application that doesn't use it pays nothing.
 
@@ -13,8 +13,8 @@ It is written in JavaScript (`src/Embed/lib/RemoteDebug.js`), and only loaded wh
 With the `--inspect` argument, for any application:
 
 ```
-nidium.exe path/to/index.nml --inspect
-nidium.exe path/to/index.nml --inspect=9300
+nidium index.nml --inspect
+nidium index.nml --inspect=9300
 ```
 
 nidium listens on `127.0.0.1:9223` (or the given port) and opens the DevTools window itself. The NML comes first: `--inspect` follows it.
@@ -124,13 +124,13 @@ Don't distribute an application with `debug="true"`.
 
 ## The Nidium inspector
 
-Press **F12** or **Ctrl+D** in a running application. To launch the inspector together with an example, run
+Press **F12** or **Ctrl+D** in a running application. To launch the inspector with a demo, run this command from the folder containing its NML file.
 
 ```sh
-bin\nidium.exe demos\icones\index.nml --inspect=nidium
+nidium index.nml --inspect=nidium
 ```
 
-For an existing target use `bin\nidium.exe tools\inspector\index.nml --target=ws://127.0.0.1:9223/`. Ctrl+D and F12 reuse the inspector for that app. On Windows the shortcut brings its window forward even while the target is reloading. The inspector remembers its position, normal size and maximized state.
+For an existing target, open the [inspector folder](../../../../tools/inspector/) and run `nidium index.nml --target=ws://127.0.0.1:9223/`. Ctrl+D and F12 reuse the inspector for that app. On Windows the shortcut brings its window forward even while the target is reloading. The inspector remembers its position, normal size and maximized state.
 
 Ctrl+R replaces the application's JavaScript context and WebSocket. The native window keeps the port. The inspector retains the last image, discovers the new page through `/json/list`, and reinstalls its agent automatically. If you close the app and leave the inspector open, the next Nidium app started with the same Windows executable can reuse the waiting inspector. A separate explicit debug port takes precedence. Background tests and interactive apps use separate windows and preferences.
 

@@ -37,14 +37,10 @@ Save this as `hello.nml`:
 </application>
 ```
 
-Run it with:
+[Set up Nidium](installing.md) once. Double-click `hello.nml` or run this command in its folder on Windows, macOS or Linux.
 
 ```sh
-# macOS
-./bin/nidium.app/Contents/MacOS/nidium hello.nml
-
-# Windows
-bin\nidium.exe hello.nml
+nidium hello.nml
 ```
 
 ## Reactive counter with NML 2 and the UI kit
@@ -83,7 +79,7 @@ NML 2 adds reactive bindings (`{{ }}`, `:prop`, `@event`, `n-if`, `n-for`, `n-mo
 Pass `--dev` to edit the file while the application is running and reload changes live (see [The dev mode](../ui/dev-mode.md)):
 
 ```sh
-bin\nidium.exe counter.nml --dev
+nidium counter.nml --dev
 ```
 
 ## Headless server script
@@ -100,12 +96,12 @@ server.on("request", (req, res) => {
 console.log("Listening on http://127.0.0.1:8080");
 ```
 
-Run it with `bin/nidium-server server.js` (or start an interactive REPL with `bin/nidium-server -i`).
+Run it with `nidium-server server.js` (or start an interactive REPL with `nidium-server -i`).
 
 ## More examples
 
-Run the built-in launcher to explore all demos (`hello`, `basics`, `kit`, `audio`, `showcase`, `starters`, `perf`):
+Open the [demo folder](../../../../demos/). Double-click `index.nml` or run the following command.
 
 ```sh
-bin\nidium.exe demos\index.nml
+nidium index.nml
 ```

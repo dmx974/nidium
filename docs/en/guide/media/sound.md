@@ -180,7 +180,7 @@ and music takes 0.4 to 1 ms per block.
 The engine is plain JavaScript, so it also runs without audio, to write WAV files and check them:
 
 ```sh
-bin/nidium-server tools/sound/render.js --out out      # also with node; the directory must exist
+nidium-server render.js --out out      # Run in the sound tool folder with an existing output directory.
 python tools/sound/analyze.py out --segments --png     # numpy, matplotlib for --png
 ```
 

@@ -10,7 +10,7 @@ page of this guide that explains it.
 
 ## Platform & Engine
 
-- **Native Windows 10/11 x64 port**: both `nidium-server.exe` and `nidium.exe` build natively with `clang-cl` + CMake + Ninja (OpenGL 3.2+, DirectWrite, WIC, native WASAPI, D3D11VA hardware video decoding). See [Building from the sources](../misc/building.md).
+- **Native Windows 10/11 x64 port**: both `nidium-server` and `nidium` build natively with `clang-cl` + CMake + Ninja (OpenGL 3.2+, DirectWrite, WIC, native WASAPI, D3D11VA hardware video decoding). See [Building from the sources](../misc/building.md).
 - **Custom & translucent title bars**: `<titlebar>nidium</titlebar>` and `<titlebar>custom</titlebar>`, `<backdrop>` (`acrylic`, `mica`, `blur`, `transparent`), `<radius>`, `window.setTitleBarArea()`, `minimize()`, `maximize()`, `restore()`.
 - **Hardware video decoding (Windows)**: H.264/HEVC/VP9/AV1 decoded via **D3D11VA** and shared zero-copy with OpenGL (`WGL_NV_DX_interop2`); `video.decoder` reports `"gpu"`, `"gpu-copy"`, or `"cpu"`.
 - **Web platform globals & DOM**: `URL`, `URLSearchParams` (`ada` 4.1.1), `TextEncoder`, `TextDecoder`, `structuredClone`, `queueMicrotask`, `btoa`/`atob`, `process.env`, IME text composition (`window._ontextedit`, `window.setTextInputArea()`), scrollbars, and a Web DOM layer (`src/Embed/dom/`).
@@ -67,7 +67,7 @@ The components are described in [The UI kit](../ui/ui-kit.md) and [3D components
 
 ## Demos
 
-The demos are in `demos/` and listed in `demos/README.md`. Run `bin\nidium.exe demos\index.nml` to browse them.
+The demos are in `demos/` and listed in `demos/README.md`. In that folder, double-click `index.nml` or run `nidium index.nml`.
 
 - **Launcher**: NML 2 catalog with search, category filters, previews, and keyboard navigation.
 - **Audio**: `daw` (64-track arranger + automation + mixer at 165 fps), `piano` (224-string physical-modelling concert grand), `spectral` (16,384-partial inverse-FFT synth with WebGL 2 landscape), `tracker` (MOD/XM/S3M replayer), `analog-rack` (mastering chain with JS vs native DSP), `polysynth`, `studio`, and `plugin-kit`.

@@ -22,7 +22,7 @@ In the `<meta>` of the NML:
 Or with the `--dev` argument, for any application:
 
 ```
-nidium.exe path/to/index.nml --dev
+nidium index.nml --dev
 ```
 
 The console then prints `[hot] dev mode : watching 3 file(s)`, and a line for each change it applies (`[hot] card.nc : <x-card> remount, 2 instance(s)`).

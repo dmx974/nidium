@@ -12,8 +12,8 @@ Related topic: [Reinventing the wheel](../misc/reinventing-the-wheel.md).
 
 ## Two products, one core
 
-- **Frontend (`nidium.app` / `nidium.exe`)**: runs `.nml` applications (markup, NSS styles, JavaScript/ES modules) with 2D/WebGL/WebGL 2 graphics, HarfBuzz rich text, native UI components, real-time audio/DSP, MIDI, and hardware-decoded video.
-- **Server (`nidium-server` / `nidium-server.exe`)**: headless runtime for `.js` / `.mjs` scripts, HTTP/WebSocket servers, TCP/UDP networking, LevelDB storage, and an interactive REPL (`-i`).
+- **Frontend (`nidium`)**: runs `.nml` applications (markup, NSS styles, JavaScript/ES modules) with 2D/WebGL/WebGL 2 graphics, HarfBuzz rich text, native UI components, real-time audio/DSP, MIDI, and hardware-decoded video.
+- **Server (`nidium-server`)**: headless runtime for `.js` / `.mjs` scripts, HTTP/WebSocket servers, TCP/UDP networking, LevelDB storage, and an interactive REPL (`-i`).
 
 ## What nidium provides
 
@@ -28,4 +28,4 @@ Related topic: [Reinventing the wheel](../misc/reinventing-the-wheel.md).
 - Write your first app in [Hello World](hello-world.md).
 - Build from source in [Installing](installing.md) and [Building from the sources](../misc/building.md).
 - See everything added recently in [What's new](whats-new.md).
-- Browse over 70 runnable apps with `bin/nidium demos/index.nml` (listed in `demos/README.md`).
+- Open the [demo folder](../../../../demos/README.md), then double-click `index.nml` or run `nidium index.nml` to browse the examples.

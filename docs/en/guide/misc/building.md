@@ -21,10 +21,9 @@ The first `cmake --preset ...` downloads and builds all third-party dependencies
 brew install cmake ninja rust cbindgen
 cmake --preset release
 cmake --build --preset release
-./bin/nidium.app/Contents/MacOS/nidium
 ```
 
-This builds `bin/nidium.app` (Metal + ANGLE + VideoToolbox) and `bin/nidium-server`.
+The build includes the desktop app (Metal, ANGLE and VideoToolbox) and the server. [Set up the command and double-click support](../getting-started/installing.md).
 
 ## Windows 10 / 11 (x64, native)
 
@@ -39,7 +38,7 @@ nidium builds and runs natively on Windows using **clang-cl + CMake + Ninja** (n
    - `make`: `mozmake.exe` (Strawberry Perl's `mingw32-make.exe` + its two DLLs) and MSYS2 `make.exe` in `mozilla-build\msys2\usr\bin` (required by FFmpeg).
    - `strawberry-perl` (portable zip; only `perl\bin` in `PATH`) and `nasm` (for OpenSSL).
 
-**Build and run** from `cmd.exe`:
+**Build** from Windows Command Prompt
 
 ```bat
 tools\windows\devenv.cmd
@@ -47,15 +46,13 @@ tools\windows\devenv.cmd
 :: Server only (no graphical or AV dependencies)
 cmake --preset server
 cmake --build --preset server
-bin\nidium-server.exe -i
 
 :: Full frontend + server (OpenGL, WASAPI, D3D11VA)
 cmake --preset release
 cmake --build --preset release
-bin\nidium.exe demos\index.nml
 ```
 
-To rebuild while another `nidium.exe` instance is running, use:
+After the build, [configure launch and file associations](../getting-started/installing.md). For an incremental link while the app is running, use the Windows build helper.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\windows\link.ps1 -Preset release

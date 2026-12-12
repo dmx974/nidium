@@ -37,11 +37,11 @@ window.captureWindow("shot.png");                 // or a file, in a directory t
 ## The control channel: --control
 
 ```
-nidium.exe path/to/index.nml --control          127.0.0.1, a free port between 9330 and 9429
-nidium.exe path/to/index.nml --control=9400     this port
+nidium index.nml --control
+nidium index.nml --control=9400
 ```
 
-The NML comes first. nidium prints `[control] ws://127.0.0.1:PORT` on stdout once it listens. With `NIDIUM_BACKGROUND=1` in its environment, the window opens behind the others and never becomes active: use it for anything automated.
+Run either command in the NML folder. The first selects a free port between 9330 and 9429. The second requests port 9400. nidium prints `[control] ws://127.0.0.1:PORT` on stdout once it listens. With `NIDIUM_BACKGROUND=1` in its environment, the window opens behind the others and never becomes active: use it for anything automated.
 
 A message is a JSON object, as in the protocol of the DevTools: `{ "id": 1, "method": "Nidium.click", "params": { "selector": "#save" } }` gives `{ "id": 1, "result": {...} }`, or `{ "id": 1, "error": { "message": "..." } }`.
 

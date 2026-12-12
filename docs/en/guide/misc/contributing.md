@@ -32,7 +32,7 @@ $ git clone --recursive https://github.com/nidium/Nidium.git
 $ cd Nidium
 $ cmake --preset debug
 $ cmake --build --preset debug
-$ ./bin-debug/nidium.app/Contents/MacOS/nidium
+$ nidium index.nml
 ```
 
 Three presets are available :

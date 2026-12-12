@@ -14,8 +14,8 @@ Two products share the same C++ core (`libnidiumcore`):
 
 | Product | Executable | Input | Purpose |
 |---|---|---|---|
-| **Frontend** | `bin/nidium.app` / `bin/nidium.exe` | `.nml` (markup, NSS styles, JS/ESM) | GPU-accelerated GUI, 2D/3D graphics, audio, video |
-| **Server** | `bin/nidium-server` / `bin/nidium-server.exe` | `.js` / `.mjs` (or `-i` REPL) | Headless networking, HTTP/WebSocket servers, scripts |
+| **Frontend** | `nidium` | `.nml` (markup, NSS styles, JS/ESM) | GPU-accelerated GUI, 2D/3D graphics, audio, video |
+| **Server** | `nidium-server` | `.js` / `.mjs` (or `-i` REPL) | Headless networking, HTTP/WebSocket servers, scripts |
 
 ---
 
@@ -53,15 +53,13 @@ Two products share the same C++ core (`libnidiumcore`):
 
 ## Quick Start & Demos
 
-Once built, launch the interactive demo browser:
+[Set up Nidium](docs/en/guide/getting-started/installing.md) once. In the [demos folder](demos/), double-click `index.nml` or run the same command in Windows Command Prompt, macOS Terminal or a Linux shell.
 
 ```sh
-# macOS
-./bin/nidium.app/Contents/MacOS/nidium demos/index.nml
-
-# Windows
-bin\nidium.exe demos\index.nml
+nidium index.nml
 ```
+
+For live reload, use `nidium index.nml --dev`. Run each example from the folder containing its own NML file.
 
 The `demos/` directory ([demos/README.md](demos/README.md)) includes over 70 runnable apps across seven categories:
 
@@ -69,17 +67,13 @@ The `demos/` directory ([demos/README.md](demos/README.md)) includes over 70 run
 - **Showcase**: 6 glTF PBR `photoreal` scenes (`cathedral`, `showroom`, `night-city`, `forest`, `atelier`, `scan`), `city` (Neon Bay), `paper-city`, `physics-lab` (1M GPU particles & rigid-body destruction), `physics` (15,000 UI components in 3D), `foundry-3d`, `orbit-3d` (Kessler Watch), `vector`, `typeset`, and `desktop`.
 - **Starters, UI Kit, Basics, Hello & Perf**: ~24 full starter apps, component galleries, tutorials, and 165 fps benchmarks (`1M` virtual list rows, `10k` animated boxes).
 
-Optional large demo assets (glTF models, HDRIs, tracker modules) can be downloaded with:
+For large assets, run `install.bat` on Windows or `sh install.sh` on macOS and Linux from the relevant demo folder. The demo README lists its dependencies.
+
+Run the server example from the [Hello folder](demos/hello/) or start a REPL.
 
 ```sh
-node tools/fetch-assets.js
-```
-
-Run headless scripts or the interactive REPL with `nidium-server`:
-
-```sh
-bin/nidium-server demos/hello/hello-server.js
-bin/nidium-server -i
+nidium-server hello-server.js
+nidium-server -i
 ```
 
 ---
@@ -103,7 +97,6 @@ On the first configure, CMake downloads and builds all dependencies into `build/
 brew install cmake ninja rust cbindgen
 cmake --preset release
 cmake --build --preset release
-./bin/nidium.app/Contents/MacOS/nidium
 ```
 
 ### Windows 10 / 11 (x64, Native)
@@ -119,7 +112,7 @@ nidium builds and runs natively on Windows with **clang-cl + CMake + Ninja** (no
    - `make`: `mozmake.exe` (Strawberry Perl's `mingw32-make.exe` + its two DLLs) and MSYS2 `make.exe` in `mozilla-build\msys2\usr\bin` (required by FFmpeg).
    - `strawberry-perl` (portable zip; only `perl\bin` in `PATH`) and `nasm` (for OpenSSL).
 
-**Build and run** from `cmd.exe`:
+**Build** from Windows Command Prompt
 
 ```bat
 tools\windows\devenv.cmd
@@ -127,18 +120,16 @@ tools\windows\devenv.cmd
 :: Server only (fast, no graphical dependencies)
 cmake --preset server
 cmake --build --preset server
-bin\nidium-server.exe -i
 
 :: Full frontend + server
 cmake --preset release
 cmake --build --preset release
-bin\nidium.exe demos\index.nml
 ```
 
 **Windows notes**:
-- `nidium.exe` is a Windows GUI executable (no console window when opened from Explorer via `tools\windows\register.ps1`). Pass `--console` or redirect output to see logs; in interactive `cmd.exe`, use `start /wait bin\nidium.exe ...` to wait for exit.
-- Use `tools\windows\link.ps1 [-Preset release] [-Target nidium]` to rebuild while another `nidium.exe` instance is running.
-- Paths use forward slashes from the drive letter (`C:/dir/file`) with UTF-8 process code page (`src/Port/windows/nidium.manifest`).
+- On Windows, double-clicking opens the GUI. Use `nidium index.nml --console` to see logs or `start /wait nidium index.nml` to wait for exit.
+- Use `tools\windows\link.ps1 [-Preset release] [-Target nidium]` to rebuild while another `nidium` instance is running.
+- Use forward slashes for relative asset paths. Windows uses a UTF-8 process code page.
 - Unhandled crashes print a symbolized stack trace from `.pdb` to stderr (`NIDIUM_NO_CRASH_HANDLER=1` disables it for external debuggers).
 - The server runs JS in the main process (`NIDIUM_SERVER_NO_FORK=ON`, no `--daemon`, no `ctypes`, no `process.setOwner()`).
 
@@ -194,14 +185,11 @@ Run the JavaScript test suites:
 ```sh
 # Server suite (121 tests; 117/121 on Windows due to symlinks & setOwner)
 cd tests/jsunittest
-../../bin/nidium-server unittests.js
-../../bin/nidium-server unittests.js --file File/File.js
+nidium-server unittests.js
+nidium-server unittests.js --file File/File.js
 
 # Frontend suite (~470 tests including AV, DSP, UIKit, NML 2, RichText, Debugger, WebGL 2)
-cd ../../bin
-./nidium.app/Contents/MacOS/nidium ../tests/jsunittest/unittests.nml --frontend
-# Windows:
-start /wait nidium.exe ..\tests\jsunittest\unittests.nml --frontend
+nidium unittests.nml --frontend
 ```
 
 Run C++ unit tests (with `-DNIDIUM_UNIT_TESTS=ON`):
