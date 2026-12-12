@@ -79,7 +79,8 @@ protected:
     NIDIUM_DECL_JSCALL(getCanvasByIdx);
     NIDIUM_DECL_JSCALL(getScreenData);
     JSObject *JS_getFrameStats(JSContext *cx);
-    JSObject *JS_getFrameRecords(JSContext *cx, std::optional<double> since);
+    JSObject *JS_getFrameRecords(JSContext *cx, std::optional<double> since, std::optional<bool> trace);
+    JSObject *JS_getFrameChanges(JSContext *cx, double frame);
     JSObject *JS_getMemoryStats(JSContext *cx);
     NIDIUM_DECL_JSCALL(toDataArray);
     NIDIUM_DECL_JSCALL(parseNML);

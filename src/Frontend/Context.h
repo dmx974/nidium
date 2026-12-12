@@ -216,6 +216,14 @@ public:
         /* The canvases of the composition list, and the ones that changed since the last frame drawn */
         uint32_t composed = 0;
         uint32_t changed  = 0;
+        // Inspector diagnostics. Never keep canvas pointers alive between frames.
+        struct Change {
+            uint64_t idx;
+            int kind, mask;
+            float left, top, width, height;
+        };
+        bool traced = false;
+        std::vector<Change> changes;
         float gcMs  = 0;
         double heap = 0;
         /* The time of the GPU for the frame (OpenGL), -1 until it's known (see m_GPUQueries) */
@@ -237,6 +245,9 @@ public:
     {
         return m_FrameRecords;
     }
+
+    // Expires automatically after the last poll (including an unclean disconnect).
+    void traceComposition() { m_TraceUntil = m_FrameCount + 120; }
 
     /*
         Frames are only drawn when something may have changed.
@@ -390,6 +401,7 @@ private:
     bool m_DrawnKnown            = false;
     bool m_ForceDraw             = true;
     uint64_t m_FrameCount        = 0;
+    uint64_t m_TraceUntil        = 0;
     bool m_InFrame               = false;
     uint64_t m_DrawnFrameCount   = 0;
     uint64_t m_PartialFrameCount = 0;

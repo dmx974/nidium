@@ -523,9 +523,10 @@ JSObject *JSDocument::JS_getMemoryStats(JSContext *cx)
     read 2 or 3 frames later; it includes the moments the GPU waits for the
     CPU), absent when it isn't known yet or can't be.
 */
-JSObject *JSDocument::JS_getFrameRecords(JSContext *cx, std::optional<double> since)
+JSObject *JSDocument::JS_getFrameRecords(JSContext *cx, std::optional<double> since, std::optional<bool> trace)
 {
     Context *nctx = Context::GetObject<Frontend::Context>(cx);
+    if (trace.value_or(false)) nctx->traceComposition();
     const auto &records = nctx->getFrameRecords();
     double after = since.value_or(-1);
     static const char *steps[] = { "js", "layout", "layerize", "comp", "draw", "flush", "events", "wait" };
@@ -583,6 +584,33 @@ JSObject *JSDocument::JS_getFrameRecords(JSContext *cx, std::optional<double> si
     }
 
     return list;
+}
+
+// Fetch the breakdown only for a selected frame. Empty array = no changes,
+// null = outside the ring or tracing was off when this frame ran.
+JSObject *JSDocument::JS_getFrameChanges(JSContext *cx, double frame)
+{
+    const auto &records = Context::GetObject<Frontend::Context>(cx)->getFrameRecords();
+    for (auto it = records.rbegin(); it != records.rend(); ++it) {
+        if (static_cast<double>(it->frame) != frame || !it->traced) continue;
+        JS::RootedObject result(cx, JS::NewArrayObject(cx, it->changes.size()));
+        if (!result) return nullptr;
+        uint32_t i = 0;
+        for (const auto &c : it->changes) {
+            JS::RootedObject entry(cx, JS_NewPlainObject(cx));
+            if (!entry || !JS_DefineProperty(cx, entry, "idx", static_cast<double>(c.idx), JSPROP_ENUMERATE)
+                || !JS_DefineProperty(cx, entry, "kind", c.kind, JSPROP_ENUMERATE)
+                || !JS_DefineProperty(cx, entry, "mask", c.mask, JSPROP_ENUMERATE)
+                || !JS_DefineProperty(cx, entry, "x", static_cast<double>(c.left), JSPROP_ENUMERATE)
+                || !JS_DefineProperty(cx, entry, "y", static_cast<double>(c.top), JSPROP_ENUMERATE)
+                || !JS_DefineProperty(cx, entry, "w", static_cast<double>(c.width), JSPROP_ENUMERATE)
+                || !JS_DefineProperty(cx, entry, "h", static_cast<double>(c.height), JSPROP_ENUMERATE)) return nullptr;
+            JS::RootedValue value(cx, JS::ObjectValue(*entry));
+            if (!JS_SetElement(cx, result, i++, value)) return nullptr;
+        }
+        return result;
+    }
+    return nullptr;
 }
 
 bool JSDocument::JS_showFPS(JSContext *cx, JS::CallArgs &args)
@@ -765,6 +793,7 @@ JSFunctionSpec *JSDocument::ListMethods()
         CLASSMAPPER_FN(JSDocument, getScreenData, 0),
         CLASSMAPPER_FN_TYPED(JSDocument, getFrameStats),
         CLASSMAPPER_FN_TYPED(JSDocument, getFrameRecords),
+        CLASSMAPPER_FN_TYPED(JSDocument, getFrameChanges),
         CLASSMAPPER_FN_TYPED(JSDocument, getMemoryStats),
         CLASSMAPPER_FN(JSDocument, toDataArray, 0),
         CLASSMAPPER_FN(JSDocument, parseNML, 1),

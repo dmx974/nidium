@@ -491,6 +491,39 @@ interface NidiumFrameStats {
     [key: string]: number | undefined;
 }
 
+interface NidiumFrameRecord {
+    frame: number;
+    t: number;
+    now: number;
+    drawn: boolean;
+    partial: boolean;
+    pixels: number;
+    composed: number;
+    changed: number;
+    damage: number[];
+    heap: number;
+    gcMs: number;
+    js: number;
+    layout: number;
+    layerize: number;
+    comp: number;
+    draw: number;
+    flush: number;
+    events: number;
+    wait: number;
+}
+
+interface NidiumFrameChange {
+    idx: number;
+    kind: number;
+    /** Bits 1/2/4/8/16/32/64 represent content, position, opacity, clip, transform, geometry, rebuilt list. */
+    mask: number;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+}
+
 interface NidiumMemoryStats {
     heap: number;
     surfaces?: number;
@@ -516,6 +549,10 @@ interface NidiumDocument {
     addToRootCanvas(canvas: Canvas): void;
     getScreenData(): NidiumScreenData;
     getFrameStats(): NidiumFrameStats;
+    /** Records after since. Setting trace enables change details for the next 120 frames. */
+    getFrameRecords(since?: number, trace?: boolean): NidiumFrameRecord[];
+    /** Up to 64 changes, or null if untraced or expired. */
+    getFrameChanges(frame: number): NidiumFrameChange[] | null;
     getMemoryStats(): NidiumMemoryStats;
     getPasteBuffer(): string;
     setPasteBuffer(text: string): string;

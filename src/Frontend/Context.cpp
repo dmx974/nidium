@@ -1029,12 +1029,36 @@ bool Context::frame(bool draw)
     /* The canvases that changed since the last frame drawn (for the record of the frame) */
     uint32_t changedCount = static_cast<uint32_t>(composition.size());
 
-    if (composition.size() == m_Drawn.size()) {
+    const bool trace = m_TraceUntil && m_FrameCount <= m_TraceUntil;
+    std::vector<FrameRecord::Change> changes;
+    const bool sameCount = composition.size() == m_Drawn.size();
+    if (sameCount || trace) {
         changedCount = 0;
         for (size_t i = 0; i < composition.size(); i++) {
-            if (!(composition[i] == m_Drawn[i])) {
-                changedCount++;
+            const auto &c = composition[i];
+            if (sameCount && c == m_Drawn[i]) continue;
+            changedCount++;
+            if (!trace || changes.size() >= 64) continue;
+
+            // Compare slots only when their identity is stable. A new ordered
+            // list invalidates the slot comparison, not every canvas' content.
+            int mask = 64;
+            if (sameCount && c.context == m_Drawn[i].context) {
+                const auto &prev = m_Drawn[i];
+                mask = 0;
+                if (c.content != prev.content || c.kind != prev.kind) mask |= 1;
+                if (c.left != prev.left || c.top != prev.top) mask |= 2;
+                if (c.opacity != prev.opacity) mask |= 4;
+                if (memcmp(c.clip, prev.clip, sizeof(c.clip))) mask |= 8;
+                if (memcmp(c.matrix, prev.matrix, sizeof(c.matrix))) mask |= 16;
+                if (c.x != prev.x || c.y != prev.y || c.width != prev.width || c.height != prev.height
+                    || c.stretchWidth != prev.stretchWidth || c.stretchHeight != prev.stretchHeight
+                    || !mask) mask |= 32;
             }
+            changes.push_back({ compList[i].handler->getIdentifier(), c.kind, mask,
+                c.bounds[0] / ratio, c.bounds[1] / ratio,
+                (static_cast<float>(c.bounds[2]) - c.bounds[0]) / ratio,
+                (static_cast<float>(c.bounds[3]) - c.bounds[1]) / ratio });
         }
     }
 
@@ -1604,6 +1628,8 @@ bool Context::frame(bool draw)
         record.pixels   = m_PixelsDrawn - pixelsBefore;
         record.composed = static_cast<uint32_t>(compList.size());
         record.changed  = changedCount;
+        record.traced   = trace;
+        record.changes  = std::move(changes);
         record.gcMs     = static_cast<float>(s_GCNanos / 1000000.);
         s_GCNanos       = 0;
         if (timing) {
