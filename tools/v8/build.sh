@@ -113,6 +113,11 @@ if [ -n "$windows" ]; then
         echo "build/config/win/BUILD.gn: the static CRT is still chosen" >&2
         exit 1
     fi
+    # The release one also for a debug build (its checks are the ones of V8): nidium
+    # and its dependencies have it in every configuration, and the C++ library of
+    # Visual Studio has another layout with the debug one
+    perl -0pi -e 's/(config\("dynamic_crt"\) \{\n\s*if \()is_debug\)/$1false)/' \
+        build/config/win/BUILD.gn
     # The version of Windows the headers are for: the newest the SDK knows, when it
     # doesn't know the one the build files ask for
     sdkddkver="$(cygpath -u "$WindowsSdkDir")Include/$sdk/shared/sdkddkver.h"

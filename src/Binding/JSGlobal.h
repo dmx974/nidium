@@ -31,6 +31,11 @@ public:
         all, now() allocates nothing)
     */
     static bool DefinePerformance(v8::Isolate *cx, v8::Local<v8::Object> global);
+    /*
+        lineNumber, columnNumber and fileName of the errors of |global|, as
+        SpiderMonkey had them : for every global, as the one above
+    */
+    static void DefineErrorLocation(v8::Isolate *cx, v8::Local<v8::Object> global);
 
     /*
         The one of the context that runs : a global object isn't an object of

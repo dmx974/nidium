@@ -54,6 +54,8 @@ static void nidium_thread_run(JSThread *nthread, v8::Isolate *tcx)
 
     /* The clock of the main thread */
     JSGlobal::DefinePerformance(tcx, gbl);
+    /* error.lineNumber, as in the main context */
+    JSGlobal::DefineErrorLocation(tcx, gbl);
 
     v8::Local<v8::Value> rval = v8::Null(tcx);
 

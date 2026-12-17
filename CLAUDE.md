@@ -7,11 +7,13 @@ tree (`src/Loop`, no submodule).** It is upstream's `v8` branch (nidium/Nidium) 
 `no-libapenetwork`; `V8_PORT.md` describes the engine side (read "Where it is", then "Rules that change for who writes
 bindings"). What this file says of SpiderMonkey (its section, the debug engine, `JS_GC_ZEAL`, `JS::Heap`, `JSAutoEntry`)
 describes `master` and waits to be written again. Measured on Windows only (release, OpenGL, 2026-12-17): the server
-passes 207 of its 212 tests and the frontend 764 of 777, see the Windows section; macOS and Linux were not built after
-the merge, and the dependencies were not rebuilt for it (`NIDIUM_DEPS_FROZEN` on the ones `master` built, plus V8).
-Known regressions: the debugger and the profiler of DevTools (`lib/RemoteDebug.js` wrote them over SpiderMonkey's
-Debugger API; Console, Elements and Sources work, `Debugger.js` and `Profiler.js` only run where the debugger exists),
-and three HotReload/Imports tests that get another line for an error. Upstream removed the framework of 2016 and made
+passes 207 of its 212 tests and the frontend 777 of the 785 frontend tests in 58 suites, see the Windows section; macOS and Linux were not built
+after the merge, and the dependencies were not rebuilt for it (`NIDIUM_DEPS_FROZEN` on the ones `master` built, plus V8).
+DevTools: Console, Elements and Sources are written in JS (`lib/RemoteDebug.js`); the Debugger, Profiler and HeapProfiler
+domains, which were written over SpiderMonkey's Debugger API, are the inspector of V8 here (`Binding/JSInspector`,
+`require("Inspector")`: `connect(onMessage)`, `dispatch(message)`, `setPump(fn)`), which RemoteDebug forwards them to.
+A pause runs `runMessageLoopOnPause()`, which calls the pump of RemoteDebug (the sockets of its server only) until the
+client resumes. Upstream removed the framework of 2016 and made
 the DOM the default; on this fork the framework stays the default (see "Writing apps with the framework"), and what
 upstream removed of its native support outside of the conflicts of the merge had to be found by its effects (NSS, the
 wheel of the elements that scroll by themselves): compare with `master` first when an application breaks here.
@@ -549,7 +551,7 @@ Other tools:
   of `<application>`) picks the document: the framework of 2016 (`framework/`: elements that are canvases, NSS,
   components, the UI kit) by default, the DOM of the web with `dom="standard"`, a bare native canvas with `dom="none"`.
   The DevTools debugger (`lib/RemoteDebug.js`, `--inspect[=port][,edge|nidium|noopen]`) pauses inside a hook of the
-  Debugger API: `pauseLoop()` handles only the sockets of its server (`WebSocketServer.pump()`, `NL_loop_run_sockets()`)
+  Debugger API (with V8: inside `runMessageLoopOnPause()` of its inspector, `Binding/JSInspector`): `pauseLoop()` handles only the sockets of its server (`WebSocketServer.pump()`, `NL_loop_run_sockets()`)
   until the client resumes. Nothing else runs meanwhile (timers, frames, other sockets), `window.keepResponsive()`
   keeps Windows from marking the window as hung, and nothing pauses while a message of the protocol is handled.
   `tests/jsunittest/Debugger.js`: the client sends what the pause must do before running the code that pauses.
@@ -1732,11 +1734,9 @@ as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see be
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
 - Results on V8 (2026-12-17): 207 of the 212 server tests (3 symbolic link ones and 2 `process.setOwner()`), the C++
-  tests (145 and 68, run before the loop moved in the tree), and 764 of the 777 frontend tests: the same 5,
-  `Canvas.fillRect`/`Canvas.left`, `Layout flexShrink` (it needs `patch/yoga_flex_freeze.patch`, and Yoga wasn't
-  rebuilt), three HotReload/Imports tests (the line of an error), a ctypes test that is skipped since, and one
-  WebSocketServer test when another run holds its port (the socket suites use fixed ports, 9027-9105: one run at a
-  time). On `master` with SpiderMonkey: 150 of 154 server tests.
+  tests (145, and the 71 of `src/Loop`), and 777 of the 785 frontend tests in 58 suites: the same 5, `Canvas.fillRect`/`Canvas.left` (skdiff), and `Layout flexShrink`, which needs `patch/yoga_flex_freeze.patch` (Yoga wasn't rebuilt).
+  The socket suites use fixed ports (9027-9105) and `Store.js` one database: one run of the suites at a time, a
+  second one fails to listen or to open it. On `master` with SpiderMonkey: 150 of 154 server tests.
 - FFmpeg's configure and make need GNU make: the `make.exe` of msys2 in MozillaBuild's `msys2\usr\bin` (`mozmake`
   doesn't work for it).
 - The shell steps of `nidium_dependency()` run in the bash of MozillaBuild (`NIDIUM_SHELL`). Give it MSYS paths

@@ -618,7 +618,7 @@ static void Error_setLocation(const v8::FunctionCallbackInfo<v8::Value> &info)
     }
 }
 
-static void DefineErrorLocation(v8::Isolate *cx, v8::Local<v8::Object> global)
+void JSGlobal::DefineErrorLocation(v8::Isolate *cx, v8::Local<v8::Object> global)
 {
     v8::HandleScope scope(cx);
     v8::Local<v8::Context> context = cx->GetCurrentContext();
@@ -744,7 +744,7 @@ void JSGlobal::RegisterObject(v8::Isolate *cx,
     JSGlobal::DefinePerformance(cx, global);
 
     /* error.lineNumber, as with SpiderMonkey */
-    DefineErrorLocation(cx, global);
+    JSGlobal::DefineErrorLocation(cx, global);
 
     /* URL, URLSearchParams, TextEncoder, TextDecoder */
     JSWeb::RegisterObject(cx, global);
