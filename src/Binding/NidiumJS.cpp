@@ -61,6 +61,7 @@
 #include "Binding/JSDB.h"
 #include "Binding/JSOS.h"
 #include "Binding/JSProfiler.h"
+#include "Binding/JSInspector.h"
 
 #ifndef NIDIUM_DISABLE_WINDOW_GLOBAL
   #include "Binding/JSWindow.h"
@@ -679,6 +680,7 @@ NidiumJS::~NidiumJS()
     JSThread::StopAll();
 
     /* Its thread asks this context for interrupts */
+    JSInspector::Shutdown();
     JSProfiler::Shutdown();
     delete m_ModuleLoader;
     m_ModuleLoader = nullptr;
@@ -1006,6 +1008,7 @@ void NidiumJS::loadGlobalObjects()
     JSOS::RegisterObject(m_Cx);
     JSVM::RegisterObject(m_Cx);
     JSProfiler::RegisterObject(m_Cx);
+    JSInspector::RegisterObject(m_Cx);
     JSEvent::RegisterObject(m_Cx);
 
     /* require() : the function of the global object, and what it loads */

@@ -115,11 +115,19 @@ if (args["file"]) {
     }
 
     /*
-        DevTools (RemoteDebug.js) are written over the Debugger API of SpiderMonkey, which V8 doesn't have :
-        these two suites can't pass there (RemoteDebug.js refuses to load). Debugger.js also starts the
-        DevTools server (port 9231) for the rest of the run.
+        The debugger of DevTools (RemoteDebug.js) is written over the Debugger API of SpiderMonkey, or
+        forwarded to the inspector of V8 (require("Inspector")). Debugger.js also starts the DevTools
+        server (port 9231) for the rest of the run.
     */
-    if (typeof DebuggerCompartment == "function") {
+    let hasDebugger = typeof DebuggerCompartment == "function";
+    if (!hasDebugger) {
+        try {
+            hasDebugger = typeof require("Inspector").connect == "function";
+        } catch (e) {
+            /* Neither : the server of a build without the inspector */
+        }
+    }
+    if (hasDebugger) {
         Suites.push('Debugger.js', 'Profiler.js');
     }
 

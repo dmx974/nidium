@@ -73,6 +73,7 @@ set(core_sources
     Binding/JSSocket.cpp
     Binding/JSStream.cpp
     Binding/JSModules.cpp
+    Binding/JSInspector.cpp
     Binding/JSProfiler.cpp
     Binding/JSWebSocket.cpp
     Binding/JSWebSocketClient.cpp
