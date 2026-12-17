@@ -32,7 +32,7 @@ using Nidium::IO::Stream;
 using Nidium::IO::FileStream;
 using Nidium::Binding::JSNFS;
 
-/* Declared by libapenetwork (C) */
+/* Declared by the loop (C, src/Loop) */
 extern "C" {
 unsigned long _nl_seed;
 }

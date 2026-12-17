@@ -46,7 +46,7 @@ Windows 10 22H2, December 2026, on the development machine (with other builds ru
 | wepoll epoll_wake | 1.70 us | 2.40 us | 3.50 us |
 | IOCP | 1.90 us | 2.30 us | 3.50 us |
 
-A first measurement on the same machine, quiet, with the code of libapenetwork itself for
+A first measurement on the same machine, quiet, with the code of the loop of the time for
 the UDP path: UDP p50 5.2 us / p99 8.1 us, IOCP p50 1.5 us / p99 1.9 us. A Rust variant
 (mio's `Waker`, which is also a packet of the completion port) gave the same as IOCP.
 

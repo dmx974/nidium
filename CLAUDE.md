@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 nidium is a C++ rendering engine/runtime for apps written in JavaScript, without a browser: SpiderMonkey 153 ESR (JS),
-Skia m159 (2D: on Metal on macOS, on OpenGL 3.2 core otherwise), ANGLE (WebGL: GLES on Metal on macOS, shader translation otherwise), Yoga 3 (layout), HarfBuzz 13 (text, through the paragraphs of Skia), SDL3 (window/input), FFmpeg 9 (audio/video), cubeb (audio output; PortAudio is an option) and libapenetwork (event loop, sockets, TLS with OpenSSL 4, DNS with c-ares).
+Skia m159 (2D: on Metal on macOS, on OpenGL 3.2 core otherwise), ANGLE (WebGL: GLES on Metal on macOS, shader translation otherwise), Yoga 3 (layout), HarfBuzz 13 (text, through the paragraphs of Skia), SDL3 (window/input), FFmpeg 9 (audio/video), cubeb (audio output; PortAudio is an option) and its own event loop (`src/Loop`: sockets, TLS with OpenSSL 4, DNS with c-ares).
 
 Two products share the same core:
 
@@ -16,7 +16,7 @@ The code dates from 2016-2018. In December 2026 it was ported to arm64 macOS / P
 Skia m159. Intel macs and Linux were **not** tested since: the Linux parts of the CMake files (GTK/X11 interface, Skia built
 with GN) were written without being run.
 Android isn't supported anymore: SpiderMonkey 153 wasn't ported to it, and its sources were removed (git has them, before
-December 2026). The old Windows code of libapenetwork, which never built, was removed too; in December 2026 the server
+December 2026). The old Windows code of libapenetwork (now `src/Loop`), which never built, was removed too; in December 2026 the server
 and the frontend (OpenGL, with audio and video) were ported to Windows (see the Windows section).
 
 ## Git & Obsidian Workflow
@@ -42,11 +42,11 @@ and the frontend (OpenGL, with audio and video) were ported to Windows (see the 
 
 - **Prefer frequent, small, atomic commits**: commit and push each logical fix/change as soon as it is verified rather than batching unrelated work into large commits.
 - **Keep the Obsidian vault up to date**: update `obsidian/Nidium/Status/now.md` (and relevant architecture/roadmap notes) as changes land.
-- **Never commit** untracked scratch/WIP directories (e.g., `demos/browser/`), local Obsidian UI state (`obsidian/Nidium/.obsidian/appearance.json`), or dirty submodule pointers (`src/libapenetwork`) unless explicitly requested.
+- **Never commit** untracked scratch/WIP directories (e.g., `demos/browser/`), local Obsidian UI state (`obsidian/Nidium/.obsidian/appearance.json`) unless explicitly requested.
 
 ## Build
 
-CMake only (3.25+, with Ninja): no other repository, no `PYTHONPATH`. `src/libapenetwork` is a git submodule.
+CMake only (3.25+, with Ninja): no other repository, no submodule, no `PYTHONPATH`.
 On macOS this needs Xcode, `cmake`, `ninja`, `python3`, `rust` and `cbindgen`.
 
 ```sh
@@ -59,8 +59,7 @@ cmake --build --preset release    # desktop and server in bin/
   at any time.
 - Options: `NIDIUM_FRONTEND`, `NIDIUM_SERVER`, `NIDIUM_AUDIO`, `NIDIUM_AUDIO_BACKEND` (`cubeb`, the default, or `portaudio`), `NIDIUM_CUBEB_RUST`, `NIDIUM_WEBGL`, `NIDIUM_WEBGL_ANGLE`, `NIDIUM_WEBGPU`, `NIDIUM_METAL`, `NIDIUM_UI_CONSOLE`, `NIDIUM_EMBED`,
   `NIDIUM_GL_DEBUG`, `NIDIUM_SERVER_NO_FORK`, `NIDIUM_SANITIZE`, `NIDIUM_UNIT_TESTS`, `NIDIUM_DEPS_DIR`, `NIDIUM_BIN_DIR`.
-- The targets are in `src/CMakeLists.txt` (and `src/libapenetwork/CMakeLists.txt`, which also builds alone with the
-  libraries of the system). `libnidiumcore` is built once per product (`nidiumcore-server`, `nidiumcore-frontend`):
+- The targets are in `src/CMakeLists.txt` (and `src/Loop/CMakeLists.txt`, the loop: `nidiumloop`). `libnidiumcore` is built once per product (`nidiumcore-server`, `nidiumcore-frontend`):
   some of its files depend on `NIDIUM_PRODUCT_FRONTEND`.
 - The dependencies are described in `cmake/Dependencies.cmake` with `nidium_dependency()` (`cmake/NidiumDependency.cmake`):
   an archive (URL + SHA-256) or a fetch command, patches, shell commands, and what nidium uses. They are downloaded and
@@ -126,10 +125,10 @@ desktop somebody uses: `tests/webgl/run.sh` starts hundreds of them.
 with `cts.expected` as `tests/dom/run.sh wpt` does with `wpt.expected`; `run.sh --version 2` runs the 2072
 pages of WebGL 2 on a WebGL 2 context and compares with `cts2.expected`.
 
-C++ tests (gtest, `tests/gunittest` and `src/libapenetwork/tests`) are built by `-DNIDIUM_UNIT_TESTS=ON`:
-`libnidiumcore-unittests` (108 tests) and `network-unittests` (67 tests) in the directory of the executables, all pass.
+C++ tests (gtest, `tests/gunittest` and `src/Loop/tests`) are built by `-DNIDIUM_UNIT_TESTS=ON`:
+`libnidiumcore-unittests` (108 tests) and `network-unittests` (70 tests) in the directory of the executables, all pass.
 
-Sanitizers (only nidium and libapenetwork are instrumented, not the dependencies). All the runs below are clean:
+Sanitizers (only nidium and its loop are instrumented, not the dependencies). All the runs below are clean:
 
 ```sh
 cmake --preset sanitize && cmake --build --preset sanitize        # ASan + UBSan : build/sanitize/bin (server, gtest)
@@ -349,20 +348,26 @@ Other tools:
   with its canvas when nothing refers to it. Durations are in seconds with their decimals (they were truncated)
 - `src/Embed`: JS part of the framework (elements, components, styles), starts with `preload.js`
   The DevTools debugger (`lib/RemoteDebug.js`, `--inspect[=port][,edge|nidium|noopen]`) pauses inside a hook of the
-  Debugger API: `pauseLoop()` handles only the sockets of its server (`WebSocketServer.pump()`, `APE_loop_run_sockets()`)
+  Debugger API: `pauseLoop()` handles only the sockets of its server (`WebSocketServer.pump()`, `NL_loop_run_sockets()`)
   until the client resumes. Nothing else runs meanwhile (timers, frames, other sockets), `window.keepResponsive()`
   keeps Windows from marking the window as hung, and nothing pauses while a message of the protocol is handled.
   `tests/jsunittest/Debugger.js`: the client sends what the pause must do before running the code that pauses.
-- `src/libapenetwork` (C): event loop, timers, DNS, TLS. Everything, rendering included, is driven by its timers.
-  `APE_loop_wakeup()` is its only thread safe function: it interrupts the wait of the loop (`EVFILT_USER` with kqueue, an
-  eventfd with epoll), which then calls the wake up callbacks (`APE_loop_add_wakeup_callback()`, each one checks
-  if it has something to do). `Messages::postMessage()` and the display link use it, so a message is
+- `src/Loop` (C, the `nidiumloop` library): event loop, timers, sockets, DNS, TLS, WebSocket frames. Everything,
+  rendering included, is driven by its timers. It was libapenetwork, a git submodule, until December 2026: the code
+  is the same, its names have the prefix `NL_`/`nl_` instead of `APE_`/`ape_` (`tools/loop/rename_ape.py` renames
+  a branch made before), and its tests are `network-unittests`. `nl_global::turn` has hooks called around what a
+  turn of the loop runs (`begin` after the wait, `end` after the timers), and TLS clients resume the sessions of the
+  servers whose certificate they verified (`nl_ssl.c`).
+  `NL_loop_wakeup()` is its only thread safe function: it interrupts the wait of the loop (`EVFILT_USER` with kqueue, an
+  eventfd with epoll, a packet posted to the completion port of wepoll on Windows: `epoll_wake()`, added to the copy
+  of wepoll in `third-party/wepoll`, see `tests/bench/loop-wake`), which then calls the wake up callbacks
+  (`NL_loop_add_wakeup_callback()`, each one checks if it has something to do). `Messages::postMessage()` and the display link use it, so a message is
   delivered at once and an idle server doesn't wake up. Nothing has to poll with a short timer anymore.
-  Timers are in a binary heap (`ape_timers_next.c`); the ones created or executed during `ape_timers_process()` wait in
+  Timers are in a binary heap (`nl_timers_next.c`); the ones created or executed during `nl_timers_process()` wait in
   a list until it ends, so each runs at most once per call. A timer keeping its interval is scheduled from the time it
   should have run, not from the time it did. The loop sleeps with a timeout in nanoseconds.
-  Sockets have `TCP_NODELAY`. A message written in several parts goes between `APE_socket_cork()` and
-  `APE_socket_uncork()`: it's then one packet and one TLS record (up to 64 kB, more is sent directly).
+  Sockets have `TCP_NODELAY`. A message written in several parts goes between `NL_socket_cork()` and
+  `NL_socket_uncork()`: it's then one packet and one TLS record (up to 64 kB, more is sent directly).
 - `docs/*.py`: API reference, parsed by `dokumentor.py` (https://github.com/nidium/NidiumTools, Python 3).
   `tools/doc2md.py` writes it as markdown in `docs/en/api`
 
@@ -443,7 +448,7 @@ as URL of a GitHub archive, only a commit.
 | OpenSSL | 4.1.1 | supported until 2027-11-23. The LTS is 3.5 (2030-04-08) and builds the same way |
 | c-ares | 1.34.9 | |
 | zlib | 1.4 | SpiderMonkey has its own copy |
-| LZ4 | 1.10.0 | only for the `"tcp-lz4"` sockets (libapenetwork had a copy of 1.7.1) |
+| LZ4 | 1.10.0 | only for the `"tcp-lz4"` sockets (the loop had a copy of 1.7.1) |
 | Yoga | v3.2.2 | built by `cmake/yoga` (upstream uses `-Werror`) |
 | HarfBuzz | 15.2.0 | text shaping. Built by `cmake/harfbuzz` from its amalgamation (`src/harfbuzz.cc`), the shaper alone: no FreeType, ICU nor text API of the system. Shared by both `Graphics::TextShaper` (`TextLayout`) and Skia's `skshaper`/`skparagraph` |
 | SDL | 3.4.22 | |
@@ -466,8 +471,8 @@ anymore (unused or dead recipes), libnotify is the one of the system (Linux).
   key share of TLS 1.3 is now post-quantum (X25519MLKEM768, a ClientHello over 1 kB): a few old servers reset such
   connections, which gives "Disconnected" instead of a TLS error.
 - SHA-1, HMAC and Base64 are the ones of OpenSSL (`Core::Utils`, WebSocket handshake).
-- DNS (`ape_dns.c`) uses `ares_getaddrinfo()`, IPv4 only. A timer runs while queries are pending, so an unreachable resolver
-  ends with an error after about 10s. `APE_socket_connect()` returns -1 when the resolution fails synchronously.
+- DNS (`nl_dns.c`) uses `ares_getaddrinfo()`, IPv4 only. A timer runs while queries are pending, so an unreachable resolver
+  ends with an error after about 10s. `NL_socket_connect()` returns -1 when the resolution fails synchronously.
 - llhttp stays in error after a parse error: `HTTPServer` closes the connection. An upgrade (WebSocket) is reported as
   `HPE_PAUSED_UPGRADE`, the rest of the data starts at `llhttp_get_error_pos()`.
 - Yoga 3 follows the W3C behaviors but for one errata (`Frontend::Context`): an out of flow child (`position: "relative"`
@@ -1316,7 +1321,7 @@ count isn't a goal). Ask before adding what no target application uses.
 ## TLS
 
 Clients (`HTTP`, `WebSocket`, `Socket.connect("ssl")`, images, ...) verify the certificate and the name of the server, see
-`ape_ssl_setup_client()`. The authorities are the ones of the system (`ca_files` in `ape_ssl.c`), or the file in the
+`nl_ssl_setup_client()`. The authorities are the ones of the system (`ca_files` in `nl_ssl.c`), or the file in the
 `SSL_CERT_FILE` environment variable. The `rejectUnauthorized: false` option of a connection disables the verification.
 The certificate of the tests server is self-signed, so its tests use this option.
 
@@ -1342,16 +1347,16 @@ as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see be
   `Port.cpp`. Extend them rather than adding `#ifdef _WIN32` to the code that uses POSIX. `<windows.h>` is
   included with `NOMINMAX WIN32_LEAN_AND_MEAN NOGDI`; a name it defines as a macro (`ERROR_TIMEOUT`, `DELETE`...) is
   `#undef`ined where nidium uses it.
-- A C global used from C (`_ape_seed`, `ape_running`) is declared and defined `extern "C"`: the MSVC ABI decorates the
+- A C global used from C (`_nl_seed`, `nl_running`) is declared and defined `extern "C"`: the MSVC ABI decorates the
   names of C++ variables, which macOS and Linux don't.
 - Windows paths may include a drive prefix (`getcwd()` gives `/`, `realpath()` of Port too); test with `Path::IsAbsolutePath()`, not
   `path[0] == '/'`. The process code page is UTF-8 (manifest), so the CRT takes UTF-8 paths.
 - A file that is open can't be removed, nor a read-only one; `setvbuf(_IOLBF)` needs a size (no line buffering).
 - stdout is unbuffered when it's a file or a pipe (`Frontend/app/windows/main.cpp`), and `fprintf()` of the CRT then
   writes each character with its own system call (4 ms for a line of 130, more when the disk is busy): format into a
-  buffer and `fwrite()` it, as `console.log` and `APE_logf` do.
-- libapenetwork: wepoll is level-triggered only. `EPOLLOUT` is only asked while a write would block: code that sets
-  `APE_SOCKET_WOULD_BLOCK` calls `ape_socket_would_block()`. Winsock errors are mapped to `errno` values by
+  buffer and `fwrite()` it, as `console.log` and `NL_logf` do.
+- The loop (`src/Loop`): wepoll is level-triggered only. `EPOLLOUT` is only asked while a write would block: code that sets
+  `NL_SOCKET_WOULD_BLOCK` calls `nl_socket_would_block()`. Winsock errors are mapped to `errno` values by
   `SOCKERRNO`, socket options are `int`s.
 - A crash prints its stack (`[crash]` on stderr, from the `.pdb`): there is no debugger on the machine.
   `NIDIUM_NO_CRASH_HANDLER=1` disables it.
@@ -1361,7 +1366,7 @@ as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see be
 - Files are opened in binary mode, as on POSIX (`_set_fmode(_O_BINARY)` in `Port.cpp`): the text mode of the CRT stops
   reading at 0x1A. A file URL preserves the Windows drive prefix.
 - A corrupted heap (`0xC0000374`, a double `delete`...) kills the process at once, without the crash handler.
-- `<windows.h>` reaches almost every file through libapenetwork (`winsock2.h`): `MOUSE_EVENT` is `#undef`ined by
+- `<windows.h>` reaches almost every file through the loop (`winsock2.h`): `MOUSE_EVENT` is `#undef`ined by
   `CanvasHandler.h` and the files that use `CanvasHandler::MOUSE_EVENT`. With clang-cl a friend declaration declares
   a class that ordinary lookup finds: qualify it (`friend class Binding::JSCanvas`).
 

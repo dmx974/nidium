@@ -9,7 +9,7 @@
 #include <gtest/gtest.h>
 
 extern "C" int nl_running;
-/* Used by libapenetwork (C) */
+/* Used by the loop (C, src/Loop) */
 extern "C" unsigned long _nl_seed;
 
 #define NIDIUMJS_FIXTURE(name) \

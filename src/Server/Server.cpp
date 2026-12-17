@@ -32,7 +32,7 @@
 using Nidium::Binding::NidiumJS;
 using Nidium::Binding::JSProcess;
 
-/* Declared by libapenetwork (C) */
+/* Declared by the loop (C, src/Loop) */
 extern "C" {
 unsigned long _nl_seed;
 }

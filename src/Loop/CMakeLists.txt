@@ -4,8 +4,8 @@
 
 # The event loop of nidium and its network layer (nidiumloop) : timers, sockets, TLS
 # (OpenSSL), DNS (c-ares), WebSocket frames, and the containers they use. The code
-# comes from libapenetwork (MIT, see LICENSE), which was a submodule until
-# December 2026.
+# comes from the network library of 2016 that nidium had as a git submodule until
+# December 2026 (MIT, see LICENSE).
 #
 # On Windows the events are polled by wepoll (third-party/wepoll, patched : see
 # its README), on macOS by kqueue and on Linux by epoll.

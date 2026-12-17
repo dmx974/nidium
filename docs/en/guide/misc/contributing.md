@@ -19,7 +19,7 @@ If you are interested in contributing to nidium, drop us a message on [Slack](ht
 - **nidium** : Our main product, also known as **nidium Frontend** enable you to build graphical software with JavaScript. It expose various API including Canvas, WebGL, Audio, Timers, Sockets, Threading, Files, ...
 - **nidium server**: A version of nidium tailored for servers (headless nidium)
 - **libnidiumcore**: A library for spidermonkey embedders with all the core features of nidium (Timers, Sockets, Threading, Files)
-- **libapenetwork**: A fast cross-platform async network library. This library is used as the main event loop of nidium.
+- **The loop** (`src/Loop`, the `nidiumloop` library): the event loop of nidium and its network layer (timers, sockets, TLS, DNS).
 
 ## Building nidium
 
@@ -28,7 +28,7 @@ To build nidium you need about 4GB of disk space. A build from scratch takes fro
 See the [building guide](building.md) for the dependencies of each system.
 
 ```bash
-$ git clone --recursive https://github.com/nidium/Nidium.git
+$ git clone https://github.com/nidium/Nidium.git
 $ cd Nidium
 $ cmake --preset debug
 $ cmake --build --preset debug
@@ -131,8 +131,8 @@ The build accepts various options (`cmake --preset debug -DNIDIUM_ASAN=ON`). The
          <td>Nidium server implementation</td>
     </tr>
     <tr>
-          <td><code>src/libapenetwork/</code></td>
-         <td>libapenetwork subrepo (event loop)</td>
+          <td><code>src/Loop/</code></td>
+         <td>Event loop, timers, sockets, TLS, DNS</td>
     </tr>
     <tr>
           <td><code>tests/</code></td>
