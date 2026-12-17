@@ -67,13 +67,5 @@ void nl_destroy_pool_list_with_cleaner(nl_pool_list_t *list,
          __pool_item != NULL && (_val = __pool_item->ptr.data) != NULL;        \
          __pool_item = __pool_item->next)
 
-#define NL_P_FOREACH_REVERSE(_list, _val)                                     \
-    nl_pool_t *__pool_item = NULL;                                            \
-    _val = NULL;                                                               \
-    if (_list->current)                                                        \
-        for (__pool_item = _list->current->prev;                               \
-             __pool_item != NULL && (_val = __pool_item->ptr.data) != NULL;    \
-             __pool_item = __pool_item->prev)
-
 #endif
 

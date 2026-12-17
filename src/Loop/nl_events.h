@@ -101,9 +101,6 @@ struct _fdevent {
 extern "C" {
 #endif
 
-#define NL_EVENT_DECRIPTOR_SET_FD(evd, fd)                                    \
-    ((nl_event_descriptor *)evd)->fd = fd
-
 int events_init(nl_global *ape);
 int events_add(nl_event_descriptor *evd, int bitadd, nl_global *ape);
 int events_mod(nl_event_descriptor *evd, int bitadd, nl_global *ape);

@@ -176,17 +176,6 @@ nl_array_item_t *nl_array_add_ptr(nl_array_t *array, buffer *key, void *ptr)
     return slot;
 }
 
-nl_array_item_t *nl_array_add_ptrn(nl_array_t *array, const char *key,
-                                     int klen, void *ptr)
-{
-    buffer *k;
-    k = buffer_new(klen + 1);
-
-    buffer_append_string_n(k, key, klen);
-
-    return nl_array_add_ptr(array, k, ptr);
-}
-
 nl_array_item_t *nl_array_add_n(nl_array_t *array, const char *key, int klen,
                                   const char *value, int vlen)
 {

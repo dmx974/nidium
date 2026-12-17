@@ -59,8 +59,6 @@ void NL_timers_destroy_unprotected(nl_global *nl_ctx);
 void NL_timers_destroy_all(nl_global *nl_ctx);
 void NL_timer_clearbyid(nl_global *nl_ctx, uint64_t identifier, int force);
 void NL_timer_setlowresolution(nl_global *nl_ctx, int low);
-void NL_timer_setflags(nl_timer_t *timer, int flags);
-int NL_timer_getflags(nl_timer_t *timer);
 void NL_timer_unprotect(nl_timer_t *timer);
 void NL_timer_setclearfunc(nl_timer_t *timer, NL_timer_callback_t cb);
 
@@ -69,7 +67,6 @@ void *NL_timer_getarg(nl_timer_t *timer);
 nl_timer_async_t *NL_async(nl_global *nl_ctx, NL_timer_callback_t cb,
                              void *arg);
 void NL_async_setclearfunc(nl_timer_async_t *async, NL_timer_callback_t cb);
-void NL_async_destroy(nl_global *nl_ctx, nl_timer_async_t *async);
 
 /*
     Execute the timers that are due, and return the time to wait before the
@@ -78,8 +75,6 @@ void NL_async_destroy(nl_global *nl_ctx, nl_timer_async_t *async);
 */
 int nl_timers_process(nl_global *nl_ctx);
 int64_t nl_timers_process_ns(nl_global *nl_ctx);
-void nl_timer_stats_print(nl_timer_t *timer);
-void nl_timers_stats_print(nl_global *nl_ctx);
 
 #ifdef __cplusplus
 }

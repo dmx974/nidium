@@ -50,8 +50,6 @@ nl_array_item_t *nl_array_add(nl_array_t *array, const char *key,
                                 const char *value);
 void nl_array_destroy(nl_array_t *array);
 nl_array_item_t *nl_array_add_ptr(nl_array_t *array, buffer *key, void *ptr);
-nl_array_item_t *nl_array_add_ptrn(nl_array_t *array, const char *key,
-                                     int klen, void *ptr);
 void nl_array_delete(nl_array_t *array, const char *key, int klen);
 
 #ifdef __cplusplus

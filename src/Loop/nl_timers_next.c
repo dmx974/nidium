@@ -30,17 +30,9 @@ struct _nl_timer_t {
     uint64_t schedule;
     /* Time of the last nl_timers_process() that executed it */
     uint64_t last_process;
-    int nexec;
     NL_timer_callback_t callback;
     NL_timer_callback_t clearfunc;
     void *arg;
-
-    struct {
-        unsigned int nexec;
-        unsigned int max;
-        unsigned int min;
-        unsigned int totaltime;
-    } stats;
 
     /* Position in the heap, or TIMER_NOT_IN_HEAP */
     size_t heap_index;
@@ -381,7 +373,6 @@ int64_t nl_timers_process_ns(nl_global *nl_ctx)
     while (timers->heap_len > 0) {
         uint64_t start, end;
         int ret;
-        unsigned int duration;
 
         cur = timers->heap[0];
 
@@ -431,17 +422,6 @@ int64_t nl_timers_process_ns(nl_global *nl_ctx)
                 cur->schedule = start + cur->ticks_needs;
             }
         }
-
-        duration = end - start;
-
-        if (cur->stats.max < duration / 1000000) {
-            cur->stats.max = duration / 1000000;
-        }
-        if (cur->stats.min == 0 || duration / 1000000 < cur->stats.min) {
-            cur->stats.min = duration / 1000000;
-        }
-        cur->stats.nexec++;
-        cur->stats.totaltime += duration / 1000000;
     }
 
     timers->processing--;
@@ -483,16 +463,6 @@ int nl_timers_process(nl_global *nl_ctx)
     int64_t ns = nl_timers_process_ns(nl_ctx);
 
     return nl_max(1, (int)((ns + 500000) / 1000000));
-}
-
-int NL_timer_getflags(nl_timer_t *timer)
-{
-    return timer->flags;
-}
-
-void NL_timer_setflags(nl_timer_t *timer, int flags)
-{
-    timer->flags = flags;
 }
 
 void NL_timer_unprotect(nl_timer_t *timer)
@@ -676,31 +646,6 @@ void NL_timer_destroy(nl_global *nl_ctx, nl_timer_t *timer)
     nl_timer_destroy(timers, timer);
 }
 
-void nl_timer_stats_print(nl_timer_t *timer)
-{
-    NL_DEBUG("loop", "[Timers] %zd\t\t%d\t\t%d\t\t%d\t\t%d\t\t%d\n", timer->identifier,
-           timer->stats.nexec, timer->stats.totaltime, timer->stats.max,
-           timer->stats.min,
-           (timer->stats.nexec == 0
-                ? timer->stats.totaltime
-                : timer->stats.totaltime / timer->stats.nexec));
-}
-
-void nl_timers_stats_print(nl_global *nl_ctx)
-{
-    nl_timer_t *cur;
-    nl_timers *timers = &nl_ctx->timersng;
-    size_t i;
-
-    NL_DEBUG("loop", "[Timers] Id\t\ttimes\texec\t\tmax\t\tmin\t\tavg\n");
-    for (i = 0; i < timers->heap_len; i++) {
-        nl_timer_stats_print(timers->heap[i]);
-    }
-    for (cur = timers->pending; cur != NULL; cur = cur->next) {
-        nl_timer_stats_print(cur);
-    }
-}
-
 nl_timer_async_t *NL_async(nl_global *nl_ctx, NL_timer_callback_t cb,
                              void *arg)
 {
@@ -716,37 +661,6 @@ nl_timer_async_t *NL_async(nl_global *nl_ctx, NL_timer_callback_t cb,
     timers->head_async = async;
 
     return async;
-}
-
-/* Cancel an async that has not been executed yet */
-void NL_async_destroy(nl_global *nl_ctx, nl_timer_async_t *async)
-{
-    nl_timers *timers      = &nl_ctx->timersng;
-    nl_timer_async_t *cur  = timers->head_async;
-    nl_timer_async_t *prev = NULL;
-
-    if (async == NULL) {
-        return;
-    }
-
-    while (cur != NULL) {
-        if (cur == async) {
-            if (prev == NULL) {
-                timers->head_async = cur->next;
-            } else {
-                prev->next = cur->next;
-            }
-
-            if (cur->clearfunc) {
-                cur->clearfunc(cur->arg);
-            }
-
-            free(cur);
-            return;
-        }
-        prev = cur;
-        cur  = cur->next;
-    }
 }
 
 nl_timer_t *NL_timer_create(nl_global *nl_ctx, int ms,
@@ -772,11 +686,6 @@ nl_timer_t *NL_timer_create(nl_global *nl_ctx, int ms,
     timer->heap_index  = TIMER_NOT_IN_HEAP;
 
     timer->last_process = 0;
-
-    timer->stats.nexec     = 0;
-    timer->stats.totaltime = 0;
-    timer->stats.max       = 0;
-    timer->stats.min       = 0;
 
     index_insert(timers, timer);
 
