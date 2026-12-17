@@ -510,6 +510,8 @@ bool JSAudioContext::createContext()
     /* The clock of the main thread : times compare across both */
     /* It fails only without memory : the thread then has no performance.now() */
     JSGlobal::DefinePerformance(m_JsTcx, context->Global());
+    /* error.lineNumber, as in the main context */
+    JSGlobal::DefineErrorLocation(m_JsTcx, context->Global());
 
     return true;
 }
