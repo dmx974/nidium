@@ -1,0 +1,13 @@
+<!-- OpenPiano, a sampled grand with a fully articulated pianist and a free camera. -->
+<application>
+    <meta>
+        <title>OpenPiano</title>
+        <identifier>com.nidium.openpiano</identifier>
+        <viewport>1440x900</viewport>
+        <resizable>true</resizable>
+    </meta>
+    <assets>
+        <script type="module" src="main.js"></script>
+    </assets>
+    <layout></layout>
+</application>

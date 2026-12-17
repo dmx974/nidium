@@ -1,0 +1,8 @@
+{
+  "private": true,
+  "name": "openpiano-assets",
+  "dependencies": {
+    "@wasm-audio-decoders/flac": "0.2.12",
+    "ws": "8.18.3"
+  }
+}

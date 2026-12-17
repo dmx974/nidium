@@ -258,6 +258,8 @@ async function loadCatalog() {
     }
     const icons = await readDemo(CATEGORIES.find(c => c.id === "kit"), "icones", true, "icones");
     if (icons) demos.push(icons);
+    const piano = await readDemo(CATEGORIES.find(c => c.id === "showcase"), "openpiano", true, "openpiano");
+    if (piano) demos.push(piano);
     return demos;
 }
 

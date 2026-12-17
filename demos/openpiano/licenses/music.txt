@@ -1,0 +1,52 @@
+Piano recordings
+
+Accurate-Salamander Grand Piano V6.3, adapted from Salamander Grand Piano V3
+by Alexander Holm (Yamaha C5 concert grand, recorded with two AKG C414 mics).
+Creative Commons Attribution 3.0 Unported (CC BY 3.0).
+https://creativecommons.org/licenses/by/3.0/
+Original recordings
+https://archive.org/details/SalamanderGrandPianoV3
+Physics remaster by Chisato Yamauchi, with 88-key tuning by Hiroharu Narikawa
+https://www.ir.isas.jaxa.jp/~cyamauch/AccurateSalamander/
+48 kHz / 16-bit lossless FLAC edition and CC0 SFZ calibration by Jeff Learman
+https://github.com/jlearman/zynthian-salamander-grand
+
+This app uses all 16 velocity layers (480 note recordings), 3-layer sympathetic
+string-resonance releases (69 recordings), and all 88 chromatic key-release
+noises plus 4 pedal action recordings packed into mechanics.flac — all stored
+as lossless 48 kHz 16-bit stereo FLAC. Note onsets are trimmed by their
+calibrated 16 ms lead-in with a 1 ms onset ramp, and per-key tuning, layer gain
+trim, damper decay, and resonance attenuation are applied in real time alongside
+room reflections.
+
+License notice:
+/licenses/salamander-grand.txt
+
+Classical pieces
+
+The 332 classical piano MIDI files come from the Classical Piano MIDI Page
+by Bernd Krueger.
+Author: Bernd Krueger
+Source: http://www.piano-midi.de
+License: Creative Commons Attribution-ShareAlike 3.0 Germany (CC BY-SA 3.0 DE)
+https://creativecommons.org/licenses/by-sa/3.0/de/deed.en
+
+All 332 MIDI files are redistributed unmodified with their original author
+and edition headers intact. All 25 classical composers died in or before 1943,
+so the underlying compositions are in the public domain worldwide.
+
+Per-file license ledger:
+/music/classics/LICENSES.tsv
+License notice:
+/licenses/piano-midi.txt
+
+Suggested credit for audio and video exports
+
+Piano samples from Accurate-Salamander Grand Piano V6.3 (Chisato Yamauchi,
+Hiroharu Narikawa, Jeff Learman), adapted from Salamander Grand Piano V3 by
+Alexander Holm. CC BY 3.0, https://creativecommons.org/licenses/by/3.0/
+https://archive.org/details/SalamanderGrandPianoV3
+
+If exporting a built-in classical piece, also include:
+MIDI sequence by Bernd Krueger (http://www.piano-midi.de),
+CC BY-SA 3.0 DE, https://creativecommons.org/licenses/by-sa/3.0/de/deed.en

@@ -1,0 +1,8 @@
+Hands
+The starting mesh is Hand - Realistic by Dan Ulrich.
+Blender Studio, Human Base Meshes v1.4.1, CC0.
+https://www.blender.org/download/demo-files/#assets
+https://creativecommons.org/publicdomain/zero/1.0/
+
+The app uses a new skeleton, weights, surface detail and motion.
+The player mirrors the mesh for the left hand.

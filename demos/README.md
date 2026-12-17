@@ -89,6 +89,7 @@ See [hello/README.md](hello/README.md).
 Larger applications that combine several features (WebGL, canvas, shaders, many components). Each one is a
 full window, resizable.
 
+- [OpenPiano](openpiano/README.md) pairs a sampled concert grand with an articulated pianist, a free camera and an optional Kaldron renderer.
 - [canvas](showcase/canvas/README.md) (Infinite): a whiteboard and design tool on an infinite canvas, with generic names.
 - [morph](showcase/morph/README.md) (Morph): GPU effects on live UI: four screens switched by shader transitions.
 - [physics](showcase/physics/README.md) (Gravity UI): 15 000 components of the UI kit as 3D rigid bodies solved on the GPU, each one still clickable.

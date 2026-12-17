@@ -1,0 +1,4 @@
+/assets/
+/build/
+/tools/node_modules/
+*.log
