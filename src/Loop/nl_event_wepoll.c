@@ -16,8 +16,12 @@
     it was reported : what the edge of epoll gives. Reading until EAGAIN works
     the same in both modes.
 
-    NL_loop_wakeup() sends a byte on a pair of UDP sockets of the loopback,
-    since wepoll only polls sockets.
+    NL_loop_wakeup() posts a packet to the completion port wepoll waits on
+    (epoll_wake(), added to the copy of wepoll in third-party/wepoll) : the
+    wait returns |wakeup_evd|, and there is nothing to read after. It was a
+    datagram on a pair of UDP sockets of the loopback, 3.5 times slower
+    (5.2 us from the call to the end of the wait, 1.5 us with the port : see
+    tests/bench/loop-wake).
 */
 
 #include "nl_common.h"
@@ -167,18 +171,7 @@ static int event_wepoll_revent(struct _fdevent *ev, int i)
 /* Thread safe */
 static void event_wepoll_wakeup(struct _fdevent *ev)
 {
-    char one = 1;
-
-    send((SOCKET)ev->wakeup_send_fd, &one, 1, 0);
-}
-
-/* The socket is level triggered : read it, or it keeps being reported */
-static void event_wepoll_wakeup_ack(struct _fdevent *ev)
-{
-    char buf[64];
-
-    while (recv((SOCKET)ev->wakeup_evd.fd, buf, sizeof(buf), 0) > 0) {
-    }
+    epoll_wake(ev->epoll_handle, &ev->wakeup_evd);
 }
 
 static int event_wepoll_reload(struct _fdevent *ev)
@@ -190,58 +183,7 @@ static int event_wepoll_reload(struct _fdevent *ev)
         return 0;
     }
 
-    if (ev->wakeup) {
-        event_wepoll_ctl(ev, EPOLL_CTL_ADD, &ev->wakeup_evd,
-                         EPOLLIN | EPOLLPRI);
-    }
-
     return 1;
-}
-
-/* Two UDP sockets of the loopback, the second one connected to the first */
-static int event_wepoll_wakeup_pair(struct _fdevent *ev)
-{
-    struct sockaddr_in addr;
-    int addrlen = sizeof(addr);
-    u_long nonblocking = 1;
-    SOCKET recv_fd, send_fd;
-
-    recv_fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    send_fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-
-    if (recv_fd == INVALID_SOCKET || send_fd == INVALID_SOCKET) {
-        goto failed;
-    }
-
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_family      = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    addr.sin_port        = 0;
-
-    if (bind(recv_fd, (struct sockaddr *)&addr, sizeof(addr)) == SOCKET_ERROR
-        || getsockname(recv_fd, (struct sockaddr *)&addr, &addrlen)
-               == SOCKET_ERROR
-        || connect(send_fd, (struct sockaddr *)&addr, sizeof(addr))
-               == SOCKET_ERROR
-        || ioctlsocket(recv_fd, FIONBIO, &nonblocking) == SOCKET_ERROR
-        || ioctlsocket(send_fd, FIONBIO, &nonblocking) == SOCKET_ERROR) {
-        goto failed;
-    }
-
-    ev->wakeup_evd.fd = (int)recv_fd;
-    ev->wakeup_send_fd = (int)send_fd;
-
-    return 1;
-
-failed:
-    if (recv_fd != INVALID_SOCKET) {
-        closesocket(recv_fd);
-    }
-    if (send_fd != INVALID_SOCKET) {
-        closesocket(send_fd);
-    }
-
-    return 0;
 }
 
 int event_wepoll_init(struct _fdevent *ev)
@@ -269,23 +211,9 @@ int event_wepoll_init(struct _fdevent *ev)
     ev->reload          = event_wepoll_reload;
     ev->mod             = event_wepoll_mod;
 
-    ev->wakeup_send_fd = -1;
-
-    if (event_wepoll_wakeup_pair(ev)) {
-        ev->wakeup_evd.flags = 0;
-
-        if (event_wepoll_ctl(ev, EPOLL_CTL_ADD, &ev->wakeup_evd,
-                             EPOLLIN | EPOLLPRI)
-            != -1) {
-            ev->wakeup     = event_wepoll_wakeup;
-            ev->wakeup_ack = event_wepoll_wakeup_ack;
-        } else {
-            closesocket((SOCKET)ev->wakeup_evd.fd);
-            closesocket((SOCKET)ev->wakeup_send_fd);
-            ev->wakeup_evd.fd  = -1;
-            ev->wakeup_send_fd = -1;
-        }
-    }
+    /* Nothing to acknowledge : a packet is reported once */
+    ev->wakeup_evd.flags = 0;
+    ev->wakeup           = event_wepoll_wakeup;
 
 #ifdef DEBUG
     NL_DEBUG("loop", "[Event] Event loop started using wepoll\n");

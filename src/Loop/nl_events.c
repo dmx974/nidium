@@ -187,15 +187,7 @@ void events_destroy(struct _fdevent *ev)
     ev->wakeup_ack      = NULL;
 
 #ifdef USE_WEPOLL_HANDLER
-    /* Two sockets, see nl_event_wepoll.c */
-    if (ev->wakeup_evd.fd != -1) {
-        sclose(ev->wakeup_evd.fd);
-        ev->wakeup_evd.fd = -1;
-    }
-    if (ev->wakeup_send_fd != -1) {
-        sclose(ev->wakeup_send_fd);
-        ev->wakeup_send_fd = -1;
-    }
+    /* The wake ups are packets of the port, see nl_event_wepoll.c */
     if (ev->epoll_handle) {
         epoll_close(ev->epoll_handle);
         ev->epoll_handle = NULL;

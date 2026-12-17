@@ -39,6 +39,7 @@ TEST(Events, Init)
 
 // {{{ NL_loop_wakeup()
 #include <chrono>
+#include <atomic>
 #include <thread>
 
 #include <nl_events_loop.h>
@@ -156,6 +157,95 @@ TEST(Events, WakeupFromTheCallback)
 
     EXPECT_EQ(test.called, 3);
     EXPECT_EQ(test.timedout, 0);
+
+    nl_running = 1;
+    NL_destroy(test.ape);
+}
+
+#ifdef _WIN32
+// A wake up is a packet of the completion port wepoll waits on (epoll_wake()) :
+// reported once per packet, with nothing to acknowledge, among the sockets
+TEST(Events, WakeupIsACompletionPacket)
+{
+    nl_global *ape = NL_init();
+
+    EXPECT_TRUE(ape->events.wakeup != NULL);
+    EXPECT_TRUE(ape->events.wakeup_ack == NULL);
+
+    EXPECT_EQ(events_poll(&ape->events, 0), 0);
+
+    ape->events.wakeup(&ape->events);
+    ape->events.wakeup(&ape->events);
+
+    EXPECT_EQ(events_poll(&ape->events, 1000000000LL), 2);
+    EXPECT_EQ(events_get_current_evd(&ape->events, 0), &ape->events.wakeup_evd);
+    EXPECT_EQ(events_get_current_evd(&ape->events, 1), &ape->events.wakeup_evd);
+    EXPECT_EQ(events_revent(&ape->events, 0), EVENT_READ);
+
+    // Nothing left
+    EXPECT_EQ(events_poll(&ape->events, 0), 0);
+
+    NL_destroy(ape);
+}
+#endif
+
+struct wakeup_storm {
+    nl_global *ape;
+    std::atomic<int> posted;
+    std::atomic<int> done;
+    int called;
+};
+
+static void wakeup_storm_callback(nl_global *ape, void *arg)
+{
+    struct wakeup_storm *test = (struct wakeup_storm *)arg;
+
+    test->called++;
+
+    if (test->done.load() == 4) {
+        NL_loop_stop();
+    }
+}
+
+static void wakeup_storm_thread(struct wakeup_storm *test)
+{
+    for (int i = 0; i < 20000; i++) {
+        NL_loop_wakeup(test->ape);
+        test->posted++;
+    }
+
+    test->done++;
+    NL_loop_wakeup(test->ape);
+}
+
+// Four threads wake the loop up 20 000 times each : coalesced, never lost
+TEST(Events, WakeupFromManyThreads)
+{
+    struct wakeup_storm test;
+
+    test.ape    = NL_init();
+    test.posted = 0;
+    test.done   = 0;
+    test.called = 0;
+    nl_running  = 1;
+
+    NL_loop_add_wakeup_callback(test.ape, wakeup_storm_callback, &test);
+    NL_timer_create(test.ape, 10000, wakeup_timeout, &test);
+
+    std::thread threads[4];
+    for (auto &thread : threads) {
+        thread = std::thread(wakeup_storm_thread, &test);
+    }
+
+    NL_loop_run(test.ape);
+
+    for (auto &thread : threads) {
+        thread.join();
+    }
+
+    EXPECT_EQ(test.posted.load(), 80000);
+    EXPECT_GE(test.called, 1);
+    EXPECT_LE(test.called, 80004);
 
     nl_running = 1;
     NL_destroy(test.ape);

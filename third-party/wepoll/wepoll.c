@@ -581,6 +581,14 @@ HANDLE epoll_create(int size) {
   return epoll__create();
 }
 
+/* nidium: thread safe. The handle of an epoll port is its completion port. */
+int epoll_wake(HANDLE ephnd, void* ptr) {
+  if (!PostQueuedCompletionStatus(ephnd, 0, (ULONG_PTR) ptr, NULL))
+    return_map_error(-1);
+
+  return 0;
+}
+
 HANDLE epoll_create1(int flags) {
   if (flags != 0)
     return_set_error(NULL, ERROR_INVALID_PARAMETER);
@@ -1199,6 +1207,15 @@ static inline int port__feed_events(port_state_t* port_state,
     IO_STATUS_BLOCK* io_status_block =
         (IO_STATUS_BLOCK*) iocp_events[i].lpOverlapped;
     struct epoll_event* ev = &epoll_events[epoll_event_count];
+
+    /* nidium: a packet without OVERLAPPED was posted by epoll_wake(), it is
+     * reported as readable with the data given to epoll_wake(). */
+    if (io_status_block == NULL) {
+      ev->events = EPOLLIN;
+      ev->data.ptr = (void*) iocp_events[i].lpCompletionKey;
+      epoll_event_count++;
+      continue;
+    }
 
     epoll_event_count += sock_feed_event(port_state, io_status_block, ev);
   }

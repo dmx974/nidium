@@ -96,6 +96,10 @@ WEPOLL_EXPORT HANDLE epoll_create1(int flags);
 
 WEPOLL_EXPORT int epoll_close(HANDLE ephnd);
 
+/* nidium: makes a wait on |ephnd| return, from any thread. The wait reports an
+ * event of EPOLLIN whose data.ptr is |ptr|, once per call. */
+WEPOLL_EXPORT int epoll_wake(HANDLE ephnd, void* ptr);
+
 WEPOLL_EXPORT int epoll_ctl(HANDLE ephnd,
                             int op,
                             SOCKET sock,

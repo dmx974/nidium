@@ -91,7 +91,6 @@ struct _fdevent {
 #elif defined USE_WEPOLL_HANDLER
     struct epoll_event *events;
     HANDLE epoll_handle;
-    int wakeup_send_fd; /* The other socket of wakeup_evd */
 #endif
     int basemem;               /* Number of elements in events */
     int nfd;                   /* Number of managed file descriptor */
