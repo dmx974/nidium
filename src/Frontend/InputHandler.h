@@ -72,6 +72,19 @@ public:
         kScrollState_end
     };
 
+    /*
+        What a scroll event (kScroll_type) is, in m_data[6]. A gesture
+        (trackpad, Magic Mouse) starts, moves and ends, and what the system
+        adds once the fingers left (its momentum) is a part of it: all of it
+        scrolls the canvas the gesture started on. A notch of a wheel is an
+        event of its own.
+    */
+    enum ScrollFlags
+    {
+        kScrollFlag_Gesture  = 1 << 0,
+        kScrollFlag_Momentum = 1 << 1
+    };
+
     enum KeyModifier
     {
         kKeyModifier_Shift   = 1 << 0,
@@ -89,6 +102,8 @@ public:
           m_Handler(NULL), m_Origin(NULL), m_depthAffectedCanvas(0),
           m_Type(type)
     {
+        memset(m_data, 0, sizeof(m_data));
+
         if (idata && idata_len <= 8) {
             memcpy(m_data, idata, sizeof(uint32_t) * idata_len);
         }
@@ -150,6 +165,11 @@ public:
 
     int m_x, m_y;
     int m_data[8];
+    /*
+        How far a scroll event scrolls, in points, as the system says it (its
+        acceleration and its momentum are in these numbers): not whole numbers
+    */
+    double m_ScrollX = 0, m_ScrollY = 0;
     InputEvent *m_Next;
     Graphics::CanvasHandler *m_PassThroughCanvas;
     Graphics::CanvasHandler *m_Handler;
@@ -236,6 +256,20 @@ public:
         this->m_CurrentScrollHandler = handler;
     }
 
+    /*
+        How many gestures were given what they scroll, or nothing : a start
+        that was pushed is dispatched a frame or two later, this tells when
+    */
+    void scrollGestureStarted()
+    {
+        m_ScrollGestures++;
+    }
+
+    uint64_t getScrollGestures() const
+    {
+        return m_ScrollGestures;
+    }
+
     Graphics::CanvasHandler *getCurrentScrollHandler() {
         return this->m_CurrentScrollHandler;
     }
@@ -286,6 +320,7 @@ private:
     std::vector<Graphics::CanvasHandler *> m_CurrentTouchedHandler {};
     Graphics::CanvasHandler *m_CurrentClickedHandler = nullptr;
     Graphics::CanvasHandler *m_CurrentScrollHandler  = nullptr;
+    uint64_t m_ScrollGestures                        = 0;
 };
 
 }

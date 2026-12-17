@@ -55,7 +55,9 @@ public:
     {
         CONTEXT_2D,
         CONTEXT_WEBGL,
-        CONTEXT_WEBGPU
+        CONTEXT_WEBGPU,
+        /* A box of CSS, painted from a style : see BoxContext */
+        CONTEXT_BOX
     } m_Mode;
 
     enum shaderType
@@ -125,7 +127,7 @@ public:
         The JS object of a context keeps the one of its canvas alive :
         to call from its jsTrace().
     */
-    void traceHandler(class JSTracer *trc);
+    void traceHandler(JSTracer *trc);
 
     const SkM44 &getMatrix() const
     {
@@ -194,6 +196,13 @@ public:
     }
 
     virtual void markFrame(uint64_t frame) {}
+
+    /*
+        The canvas shows and has to be painted again (its size changed, or
+        requestPaint() was called) : for the contexts that aren't drawn by a
+        script, which is told by the "paint" event of the canvas
+    */
+    virtual void paint() {}
 
     /*
         Create a grid of |resolution^2| points using triangle strip
@@ -266,7 +275,7 @@ public:
                       const SkMatrix *matrix  = nullptr,
                       const SkRect *deviceClip = nullptr);
 
-    virtual JSObject *getJSInstance()=0;
+    virtual v8::Local<v8::Object> getJSInstance()=0;
 
     /*
         A program that reads n_backdrop gets what the window shows under the
@@ -296,7 +305,6 @@ protected:
     /* The pixels of a unit, see CanvasHandler::getPixelRatio() : read once, the canvas may go first */
     float m_PixelRatio;
     GLState *m_GLState;
-    GLResources m_Resources;
 
     /*
         |matrix| : the transformation of the canvas (CanvasHandler::m_Transform),

@@ -12,12 +12,14 @@ add_executable(libnidiumcore-unittests
     file.cpp
     hash.cpp
     messages.cpp
+    http.cpp
     httpstream.cpp
     nfs.cpp
     nfsstream.cpp
     path.cpp
     sharedmessages.cpp
     streaminterface.cpp
+    style.cpp
     taskmanager.cpp
     utils.cpp
 

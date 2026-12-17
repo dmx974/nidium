@@ -62,30 +62,32 @@ target_link_libraries(apenetwork PRIVATE nidium-options)
 # --- libnidiumcore ---------------------------------------------------------------------
 
 set(core_sources
-    Binding/JSConsole.cpp
+    Binding/JSStylo.cpp
+    Binding/JSStyleNode.cpp
+    Binding/JSThread.cpp
+    Binding/JSVM.cpp
+    Binding/JSWeb.cpp
     Binding/JSDB.cpp
     Binding/JSDebug.cpp
-    Binding/JSDebugger.cpp
-    Binding/JSEvents.cpp
-    Binding/JSFile.cpp
     Binding/JSFS.cpp
-    Binding/JSGlobal.cpp
+    Binding/JSFile.cpp
     Binding/JSHTTP.cpp
     Binding/JSHTTPServer.cpp
-    Binding/JSModules.cpp
     Binding/JSModuleLoader.cpp
     Binding/JSNFS.cpp
     Binding/JSOS.cpp
     Binding/JSProcess.cpp
-    Binding/JSWeb.cpp
     Binding/JSSocket.cpp
     Binding/JSStream.cpp
-    Binding/JSThread.cpp
-    Binding/JSUtils.cpp
-    Binding/JSVM.cpp
+    Binding/JSModules.cpp
     Binding/JSProfiler.cpp
     Binding/JSWebSocket.cpp
     Binding/JSWebSocketClient.cpp
+    Binding/JSConsole.cpp
+    Binding/JSEvents.cpp
+    Binding/JSGlobal.cpp
+    Binding/JSUtils.cpp
+    Binding/NativeProfile.cpp
     Binding/NidiumJS.cpp
     Binding/ThreadLocalContext.cpp
     Binding/TypeScript.cpp
@@ -103,6 +105,10 @@ set(core_sources
     IO/NFS.cpp
     IO/NFSStream.cpp
     IO/Stream.cpp
+
+    Style/Node.cpp
+    Style/RuleSet.cpp
+    Style/Selector.cpp
 
     Net/HTTP.cpp
     Net/HTTPParser.cpp
@@ -152,14 +158,13 @@ function(nidium_core target product)
     add_dependencies(${target} nidium-ts-lib)
     target_include_directories(${target} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(${target} PUBLIC
-        nidium-options apenetwork dep::spidermonkey dep::nidium_ts dep::leveldb dep::llhttp dep::jsoncpp dep::ada)
+        nidium-options apenetwork dep::v8 dep::nidium_ts dep::leveldb dep::llhttp dep::jsoncpp dep::ada)
 
     target_compile_definitions(${target} PUBLIC ${product} __STDC_LIMIT_MACROS)
-    # The platform, for the headers of SpiderMonkey
     if(APPLE)
-        target_compile_definitions(${target} PUBLIC XP_UNIX XP_DARWIN XP_MACOSX PRIVATE DSO_EXTENSION=".dylib")
+        target_compile_definitions(${target} PRIVATE DSO_EXTENSION=".dylib")
     elseif(WIN32)
-        target_compile_definitions(${target} PUBLIC XP_WIN PRIVATE DSO_EXTENSION=".dll")
+        target_compile_definitions(${target} PRIVATE DSO_EXTENSION=".dll")
         # What POSIX has (pthreads, dirent, mmap...), on Win32
         target_sources(${target} PRIVATE Port/windows/Port.cpp)
         target_link_libraries(${target} PUBLIC dbghelp)
@@ -167,30 +172,34 @@ function(nidium_core target product)
         target_compile_options(${target} PUBLIC
             "$<$<COMPILE_LANGUAGE:CXX>:SHELL:/FI ${CMAKE_CURRENT_SOURCE_DIR}/Port/windows/Port.h>")
     else()
-        target_compile_definitions(${target} PUBLIC XP_UNIX)
-        target_compile_definitions(${target} PUBLIC XP_LINUX PRIVATE DSO_EXTENSION=".so")
+        target_compile_definitions(${target} PRIVATE DSO_EXTENSION=".so")
         target_compile_options(${target} PUBLIC -ffunction-sections -fdata-sections)
         target_link_options(${target} PUBLIC -Wl,--gc-sections)
     endif()
+    # ctypes calls with the libffi of the system : Windows has none, and no ctypes
+    # (it had none with SpiderMonkey either)
+    if(WIN32)
+        target_compile_definitions(${target} PUBLIC NIDIUM_NO_CTYPES)
+    else()
+        target_sources(${target} PRIVATE Binding/JSCTypes.cpp)
+        target_link_libraries(${target} PUBLIC -lffi)
+    endif()
 
-    # What uses SpiderMonkey must be built like it : no RTTI, and with the js-config.h
-    # of its build, which has the defines its public headers depend on
+    # What uses V8 is built like it : no RTTI. The defines its public headers depend
+    # on are in a header its build generates (V8_GN_HEADER, on dep::v8)
     set(cxx "$<COMPILE_LANGUAGE:CXX,OBJCXX>")
     if(MSVC)
-        # clang-cl. No sized deallocation either, as SpiderMonkey
+        # clang-cl
         target_compile_options(${target} PUBLIC
             "$<${cxx}:/GR->"
-            "$<${cxx}:/Zc:sizedDealloc->"
             "$<${cxx}:-Wno-invalid-offsetof>"
             "$<${cxx}:-Wno-mismatched-tags>"
-            "$<${cxx}:SHELL:/FI ${NIDIUM_JS_CONFIG_H}>"
             "$<${cxx}:SHELL:/FI ${CMAKE_CURRENT_SOURCE_DIR}/Macros.h>")
     else()
         target_compile_options(${target} PUBLIC
             "$<${cxx}:-fno-rtti>"
             "$<${cxx}:-Wno-invalid-offsetof>"
             "$<${cxx}:-Wno-mismatched-tags>"
-            "$<${cxx}:SHELL:-include ${NIDIUM_JS_CONFIG_H}>"
             "$<${cxx}:SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/Macros.h>")
     endif()
 endfunction()
@@ -268,6 +277,8 @@ add_library(nidiumfrontend STATIC EXCLUDE_FROM_ALL
     Binding/JSDocument.cpp
     Binding/JSImage.cpp
     Binding/JSParagraph.cpp
+    Binding/JSBoxStyle.cpp
+    Binding/JSDisplay.cpp
     Binding/JSNML.cpp
     Binding/JSPath2D.cpp
     Binding/JSTextLayout.cpp
@@ -279,6 +290,9 @@ add_library(nidiumfrontend STATIC EXCLUDE_FROM_ALL
     Frontend/InputHandler.cpp
     Frontend/NML.cpp
 
+    Graphics/BoxContext.cpp
+    Graphics/ComputedDisplayStyle.cpp
+    Graphics/DisplayTree.cpp
     Graphics/Canvas3DContext.cpp
     Graphics/CanvasContext.cpp
     Graphics/CanvasHandler.cpp
@@ -316,10 +330,13 @@ if(NIDIUM_WEBGL)
 
     # Without it, WebGL uses a context of the OpenGL of the system
     if(NIDIUM_WEBGL_ANGLE)
-        if(NOT APPLE)
-            message(FATAL_ERROR "NIDIUM_WEBGL_ANGLE needs the Metal backend of ANGLE")
+        if(NOT APPLE AND NOT NIDIUM_VULKAN)
+            message(FATAL_ERROR "NIDIUM_WEBGL_ANGLE : out of macOS, what ANGLE draws is shared with Vulkan (NIDIUM_VULKAN)")
         endif()
-        target_sources(nidiumfrontend PRIVATE Graphics/ANGLEContext.cpp Graphics/IOSurfaceImage.cpp)
+        target_sources(nidiumfrontend PRIVATE Graphics/ANGLEContext.cpp)
+        if(APPLE)
+            target_sources(nidiumfrontend PRIVATE Graphics/IOSurfaceImage.cpp)
+        endif()
         target_compile_definitions(nidiumfrontend PUBLIC NIDIUM_WEBGL_ANGLE)
 
         # The binding is generated from the IDL of WebGL (tools/webgl/idl) and the functions ANGLE
@@ -374,6 +391,11 @@ if(NIDIUM_WEBGPU)
     target_link_libraries(nidiumfrontend PUBLIC dep::dawn)
     target_compile_definitions(nidiumfrontend PUBLIC NIDIUM_WEBGPU)
 endif()
+# Stylo : its host is a part of the executable (Binding/JSStylo.cpp fills StyloLibrary with its functions)
+if(NIDIUM_STYLO)
+    target_compile_definitions(nidiumcore-frontend PRIVATE NIDIUM_STYLO)
+    target_link_libraries(nidiumfrontend PUBLIC dep::stylo-host)
+endif()
 # Skia draws with Metal, in a layer of Metal : no OpenGL context at all
 if(NIDIUM_METAL)
     if(NOT APPLE)
@@ -383,7 +405,26 @@ if(NIDIUM_METAL)
         message(FATAL_ERROR "NIDIUM_METAL : WebGL needs NIDIUM_WEBGL_ANGLE, there is no OpenGL context")
     endif()
     target_sources(nidiumfrontend PRIVATE Graphics/MetalContext.mm Graphics/ShaderLayer.cpp)
-    target_compile_definitions(nidiumfrontend PUBLIC NIDIUM_METAL)
+    # NIDIUM_WINDOW_RENDERER : the window isn't drawn with OpenGL (Graphics/WindowRenderer.h)
+    target_compile_definitions(nidiumfrontend PUBLIC NIDIUM_METAL NIDIUM_WINDOW_RENDERER)
+    # The shader of a 2D canvas is run by ANGLE, whether there is WebGL or not
+    if(NOT (NIDIUM_WEBGL AND NIDIUM_WEBGL_ANGLE))
+        target_sources(nidiumfrontend PRIVATE Graphics/ANGLEContext.cpp Graphics/IOSurfaceImage.cpp)
+    endif()
+endif()
+# Skia draws with Vulkan, in an image that is copied to the window : no OpenGL context either
+if(NIDIUM_VULKAN)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        message(FATAL_ERROR "NIDIUM_VULKAN is for Linux")
+    endif()
+    if(NIDIUM_WEBGL AND NOT NIDIUM_WEBGL_ANGLE)
+        message(FATAL_ERROR "NIDIUM_VULKAN : WebGL needs NIDIUM_WEBGL_ANGLE, there is no OpenGL context (or -DNIDIUM_WEBGL=OFF)")
+    endif()
+    target_sources(nidiumfrontend PRIVATE Graphics/VulkanContext.cpp)
+    target_compile_definitions(nidiumfrontend PUBLIC NIDIUM_VULKAN NIDIUM_WINDOW_RENDERER)
+    # The headers of Vulkan that Skia was built with
+    target_compile_definitions(nidiumfrontend PRIVATE SK_USE_INTERNAL_VULKAN_HEADERS)
+    target_include_directories(nidiumfrontend PRIVATE ${NIDIUM_DEPS_DIR}/skia/include/third_party/vulkan)
 endif()
 if(NIDIUM_GL_DEBUG)
     target_compile_definitions(nidiumfrontend PRIVATE NIDIUM_ENABLE_GL_ERROR)
@@ -442,7 +483,7 @@ if(NIDIUM_AUDIO)
 endif()
 
 # The application : the window and the integration with the system
-set(app_sources Interface/UIInterface.cpp)
+set(app_sources Interface/UIInterface.cpp Interface/TouchScroll.cpp)
 if(APPLE)
     list(APPEND app_sources
         Frontend/app/osx/AppDelegate.mm
@@ -499,7 +540,6 @@ elseif(WIN32)
     # A stack of 8 MB for the main thread, as the others ; main(), not WinMain()
     target_link_options(nidium PRIVATE /STACK:8388608 /ENTRY:mainCRTStartup)
 else()
-    # Not built since the port to SDL3
     list(APPEND app_sources
         Frontend/app/linux/main.cpp
         Interface/linux/System.cpp
@@ -508,7 +548,7 @@ else()
     target_include_directories(nidium PRIVATE Interface/linux)
 
     find_package(PkgConfig REQUIRED)
-    pkg_check_modules(GTK REQUIRED IMPORTED_TARGET gtk+-3.0 libnotify x11 fontconfig freetype2 gl)
+    pkg_check_modules(GTK REQUIRED IMPORTED_TARGET gtk+-3.0 libnotify fontconfig freetype2 gl)
     target_compile_definitions(nidium PRIVATE NIDIUM_USE_GTK)
     target_link_libraries(nidium PRIVATE nidiumfrontend PkgConfig::GTK -lrt -ldl)
 endif()

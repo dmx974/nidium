@@ -15,17 +15,19 @@
     That object being another one is how a change is seen.
 */
 
-const tree = require("./tree.js");
-const html = require("./html.js");
-const documents = require("./document.js");
-const selectors = require("./selectors.js");
-const styles = require("./style.js");
-const css = require("./css.js");
-const values = require("./cssvalues.js");
+import * as events from "./events.js";
+import * as tree from "./tree.js";
+import * as html from "./html.js";
+import * as documents from "./document.js";
+import * as selectors from "./selectors.js";
+import * as styles from "./style.js";
+import * as css from "./css.js";
+import * as values from "./cssvalues.js";
 
-const { s_NodeType, s_Parent, s_First, s_Next, s_Local, s_NS, s_Doc, s_Observer } = tree.symbols;
+const { s_NodeType, s_Parent, s_First, s_Next, s_Local, s_NS, s_Doc, s_Observer, s_Attrs, s_IsHTML, s_Data }
+    = tree.symbols;
 const { getAttr } = tree.internals;
-const { s_Rules, s_Parsed, s_Style, s_Media, s_Matches, s_Name, s_Disabled, s_Condition } = css.symbols;
+const { s_Rules, s_Parsed, s_Style, s_Media, s_Matches, s_Name, s_Disabled, s_Condition, s_Resolved } = css.symbols;
 const { s_URL } = documents.symbols;
 const { DESCENDANT, CHILD } = selectors;
 
@@ -40,6 +42,168 @@ const s_SheetOf = Symbol("sheet");
 const s_Adopted = Symbol("adoptedStyleSheets");
 
 const UA = 0, AUTHOR = 1;
+
+/* {{{ The style engine of nidium */
+/*
+    The rules an element matches are asked to the style engine of nidium (src/Style : StyleRules,
+    and a StyleNode for each element), which knows nothing of this DOM : it's given the rules, a
+    tree of nodes that follows the one of the elements, and what the states of HTML are.
+
+    NIDIUM_STYLE_MATCH chooses : "native", "js" (matched here, by selectors.js), "check" (both, and
+    what differs is told : "[style] MISMATCH"). Without it : "native" where the engine of JS has no
+    JIT (NIDIUM_NO_JIT), where matching here costs much more, and "js" otherwise : with
+    the JIT the two cost the same for now, the nodes that have to follow the elements take what
+    the matching gives back.
+*/
+/*
+    NIDIUM_DISPLAY=stylo (see display-stylo.js) : the display tree of nidium computes the styles itself,
+    with Stylo, from the stylesheets and what display-stylo.js tells it of each element. The engine
+    below is then passive : it keeps the stylesheets, tells who displays the document what it's told,
+    and neither matches, queues nor keeps nodes. It still computes a style when a script asks for one
+    (getComputedStyle()).
+*/
+const passive = typeof process == "object" && process.env && process.env.NIDIUM_DISPLAY === "stylo"
+                && typeof DisplayTree == "function" && DisplayTree.canStyle();
+
+const matching = (() => {
+    if (typeof StyleRules != "function" || typeof StyleNode != "function" || passive) {
+        return "js";
+    }
+
+    const env = typeof process == "object" && process.env ? process.env : {};
+    const asked = env.NIDIUM_STYLE_MATCH;
+
+    if (asked === "js" || asked === "check" || asked === "native") {
+        return asked;
+    }
+
+    /*
+        To measure and compare : Stylo, the style engine of Servo, is given the same
+        nodes and the stylesheets as text, and styles them once a frame, next to the styles made
+        here, which are the ones displayed.
+    */
+    if (asked === "stylo" && typeof Stylo == "function") {
+        return "stylo";
+    }
+
+    return env.NIDIUM_NO_JIT ? "native" : "js";
+})();
+
+/* The node of an element (its "data" is the element), and the tree it was made for */
+const s_Node = Symbol("styleNode");
+const s_Mirror = Symbol("mirror");
+/* An element that was told a state once : asked again when its node is made */
+const s_Stateful = Symbol("stateful");
+
+/* The states the engine is told, which are set on the nodes; the others are asked when a selector wants them */
+const toldStates = ["hover", "active", "focus", "focus-visible"];
+const askedStates = ["focus-within", "link", "any-link", "checked", "indeterminate", "default", "disabled", "enabled", "required",
+                     "optional", "read-write", "read-only", "placeholder-shown", "valid", "defined", "lang", "dir"];
+
+if (matching !== "js") {
+    StyleNode.setInsensitiveAttributes(selectors.insensitiveValues);
+}
+
+/* What a selector has that the native engine reads another way : such a rule is matched here */
+function nativeComplex(complex) {
+    for (const compound of complex.compounds) {
+        if (compound.ns !== undefined) {
+            return false;
+        }
+
+        if (compound.attrs !== null) {
+            for (const attr of compound.attrs) {
+                /* null : no prefix, which is for the attributes without namespace */
+                if (attr.ns !== null) {
+                    return false;
+                }
+            }
+        }
+
+        if (compound.pseudos !== null) {
+            for (const pseudo of compound.pseudos) {
+                if (pseudo.type === "state" || pseudo.type === "id" || pseudo.type === "anchor") {
+                    return false;
+                }
+
+                if (pseudo.list !== null && pseudo.list !== undefined && !pseudo.list.every(nativeComplex)) {
+                    return false;
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
+function nativeRule(rule) {
+    return rule[s_Parsed].every(nativeComplex);
+}
+
+/* NIDIUM_STYLO_COMPARE=1 : what Stylo computes is compared with what is computed here */
+const styloCompare = matching === "stylo" && !!process.env.NIDIUM_STYLO_COMPARE;
+const styloProperties = ["display", "position", "color", "background-color", "font-size", "font-weight", "font-style",
+                         "margin-top", "margin-left", "padding-top", "padding-left", "border-top-width",
+                         "flex-direction", "flex-grow", "opacity", "text-align", "cursor", "overflow-x"];
+const styloStates = ["link", "disabled", "enabled", "checked"];
+const styloStateful = new Set(["a", "area", "button", "input", "select", "textarea", "option", "optgroup", "fieldset"]);
+const styloTally = {};
+const styloSeen = new Set();
+
+function nextElement(element) {
+    let node = element;
+
+    for (;;) {
+        if (node[s_First] !== null && node[s_NodeType] === ELEMENT_NODE) {
+            node = node[s_First];
+        } else {
+            while (node[s_Next] === null) {
+                node = node[s_Parent];
+
+                if (node === null || node[s_NodeType] !== ELEMENT_NODE) {
+                    return null;
+                }
+            }
+
+            node = node[s_Next];
+        }
+
+        if (node[s_NodeType] === ELEMENT_NODE) {
+            return node;
+        }
+    }
+}
+
+/* The same value written two ways : spaces, "0px" and "0", a number and its decimals */
+function sameValue(a, b) {
+    if (a === b) {
+        return true;
+    }
+
+    const plain = (text) => text.replace(/\s+/g, "").replace(/\b0px\b/g, "0").toLowerCase();
+
+    if (plain(a) === plain(b)) {
+        return true;
+    }
+
+    const x = parseFloat(a), y = parseFloat(b);
+
+    return !Number.isNaN(x) && !Number.isNaN(y) && Math.abs(x - y) < 0.01
+        && a.replace(/^[-\d.]+/, "") === b.replace(/^[-\d.]+/, "");
+}
+
+function hasText(element) {
+    for (let node = element[s_First]; node !== null; node = node[s_Next]) {
+        const type = node[s_NodeType];
+
+        if ((type === 3 || type === 4) && node[s_Data].length > 0) {
+            return true;
+        }
+    }
+
+    return false;
+}
+/* }}} */
 
 /* {{{ The default stylesheet : https://html.spec.whatwg.org/multipage/rendering.html */
 const defaultSheetText = `
@@ -88,6 +252,8 @@ s, strike, del { text-decoration: line-through; }
 abbr[title], acronym[title] { text-decoration: underline dotted; }
 center { text-align: center; }
 a:any-link { color: linktext; text-decoration: underline; cursor: pointer; }
+/* What is pressed isn't what the window is dragged from, in a bar that drags it (app-region: drag) */
+a:any-link, button, input, select, textarea { app-region: no-drag; }
 hr { color: gray; border-style: inset; border-width: 1px; margin-block: 0.5em; margin-inline: auto; overflow: hidden; }
 
 table { display: table; box-sizing: border-box; border-spacing: 2px; border-color: gray; text-indent: initial; }
@@ -181,254 +347,271 @@ const pseudoAttributes = {
 };
 
 const structuralPseudos = new Set(["first-child", "last-child", "only-child", "nth-child", "nth-last-child",
-                                   "first-of-type", "last-of-type", "only-of-type", "nth-of-type",
-                                   "nth-last-of-type", "empty"]);
+                               "first-of-type", "last-of-type", "only-of-type", "nth-of-type",
+                               "nth-last-of-type", "empty"]);
 
 class Index {
     constructor() {
-        this.ids = new Map();
-        this.classes = new Map();
-        this.tags = new Map();
-        this.universal = [];
-        this.pseudoElements = [];
-        /* What the selectors look at : name -> SELF, SUBTREE... */
-        this.classFeatures = new Map();
-        this.idFeatures = new Map();
-        this.attributeFeatures = new Map();
-        this.pseudoFeatures = new Map();
-        this.structural = false;
-        this.siblings = false;
-        this.hasMedia = false;
-        /* The custom properties declared by @property and CSS.registerProperty() */
-        this.properties = new Map(css.registered);
-        this.keyframes = new Map();
-        this.fontFaces = [];
-        this.layers = { name: "", children: new Map(), rank: 0 };
-        this.anonymous = 0;
-        this.order = 0;
-        this.declarations = new Map();
+    this.ids = new Map();
+    this.classes = new Map();
+    this.tags = new Map();
+    this.universal = [];
+    this.pseudoElements = [];
+    /* What the selectors look at : name -> SELF, SUBTREE... */
+    this.classFeatures = new Map();
+    this.idFeatures = new Map();
+    this.attributeFeatures = new Map();
+    this.pseudoFeatures = new Map();
+    this.structural = false;
+    this.siblings = false;
+    this.hasMedia = false;
+    /* The media queries the rules were chosen with, and their result : { text, matches } */
+    this.queries = [];
+    /* The custom properties declared by @property and CSS.registerProperty() */
+    this.properties = new Map(css.registered);
+    this.keyframes = new Map();
+    this.fontFaces = [];
+    this.layers = { name: "", children: new Map(), rank: 0 };
+    this.anonymous = 0;
+    this.order = 0;
+    this.declarations = new Map();
+    /* The rules in their order, each with the entries of its selectors : { rule, origin, layer, entries } */
+    this.natives = [];
+    /* The names of the attributes the selectors read, as written and in lowercase */
+    this.selected = new Set();
     }
 
     layer(parent, name) {
-        let node = parent;
+    let node = parent;
 
-        for (const part of name.split(".")) {
-            const key = part.trim() === "" ? `(anonymous ${++this.anonymous})` : part.trim();
-            let child = node.children.get(key);
+    for (const part of name.split(".")) {
+        const key = part.trim() === "" ? `(anonymous ${++this.anonymous})` : part.trim();
+        let child = node.children.get(key);
 
-            if (child === undefined) {
-                child = { name: key, children: new Map(), rank: 0 };
-                node.children.set(key, child);
-            }
-
-            node = child;
+        if (child === undefined) {
+            child = { name: key, children: new Map(), rank: 0 };
+            node.children.set(key, child);
         }
 
-        return node;
+        node = child;
+    }
+
+    return node;
     }
 
     /* The layers that come first give way to the next ones, and all of them to what is in no layer */
     rankLayers() {
-        let rank = 0;
+    let rank = 0;
 
-        const visit = (node) => {
-            for (const child of node.children.values()) {
-                visit(child);
-            }
+    const visit = (node) => {
+        for (const child of node.children.values()) {
+            visit(child);
+        }
 
-            node.rank = ++rank;
-        };
+        node.rank = ++rank;
+    };
 
-        visit(this.layers);
+    visit(this.layers);
     }
 
     /* The declarations of a rule : { normal, important }, lists of name, value, name, value... */
     declarationsOf(rule) {
-        let lists = this.declarations.get(rule);
+    let lists = this.declarations.get(rule);
 
-        if (lists === undefined) {
-            lists = expandDeclarations(rule[s_Style][styles.symbols.s_Declarations]);
-            this.declarations.set(rule, lists);
-        }
+    if (lists === undefined) {
+        lists = expandDeclarations(rule[s_Style][styles.symbols.s_Declarations]);
+        this.declarations.set(rule, lists);
+    }
 
-        return lists;
+    return lists;
     }
 
     addSheet(sheet, origin, layer, env) {
-        if (sheet[s_Disabled] || !this.media(sheet[s_Media].mediaText, env)) {
-            return;
-        }
+    if (sheet[s_Disabled] || !this.media(sheet[s_Media].mediaText, env)) {
+        return;
+    }
 
-        this.addRules(sheet[s_Rules], origin, layer, env);
+    this.addRules(sheet[s_Rules], origin, layer, env);
     }
 
     media(text, env) {
-        if (text === "") {
-            return true;
-        }
+    if (text === "") {
+        return true;
+    }
 
-        this.hasMedia = true;
+    const matches = css.matchMedia(text, env);
 
-        return css.matchMedia(text, env);
+    this.hasMedia = true;
+    this.queries.push({ text, matches });
+
+    return matches;
     }
 
     addRules(rules, origin, layer, env) {
-        const { CSSStyleRule, CSSMediaRule, CSSSupportsRule, CSSLayerBlockRule, CSSLayerStatementRule,
-                CSSImportRule, CSSPropertyRule, CSSKeyframesRule, CSSFontFaceRule } = css.interfaces;
+    const { CSSStyleRule, CSSMediaRule, CSSSupportsRule, CSSLayerBlockRule, CSSLayerStatementRule,
+            CSSImportRule, CSSPropertyRule, CSSKeyframesRule, CSSFontFaceRule } = css.interfaces;
 
-        for (const rule of rules) {
-            if (rule instanceof CSSStyleRule) {
-                this.addStyleRule(rule, origin, layer);
+    for (const rule of rules) {
+        if (rule instanceof CSSStyleRule) {
+            this.addStyleRule(rule, origin, layer);
 
-                if (rule[s_Rules].length > 0) {
-                    this.addRules(rule[s_Rules], origin, layer, env);
-                }
-            } else if (rule instanceof CSSMediaRule) {
-                if (this.media(rule[s_Media].mediaText, env)) {
-                    this.addRules(rule[s_Rules], origin, layer, env);
-                }
-            } else if (rule instanceof CSSSupportsRule) {
-                if (rule[s_Matches]) {
-                    this.addRules(rule[s_Rules], origin, layer, env);
-                }
-            } else if (rule instanceof CSSLayerBlockRule) {
-                this.addRules(rule[s_Rules], origin, this.layer(layer, rule[s_Name]), env);
-            } else if (rule instanceof CSSLayerStatementRule) {
-                for (const name of rule[s_Name]) {
-                    this.layer(layer, name);
-                }
-            } else if (rule instanceof CSSImportRule) {
-                if (rule[s_Condition] !== null && !css.supportsCondition(rule[s_Condition])) {
-                    continue;
-                }
-
-                if (!this.media(rule[s_Media].mediaText, env)) {
-                    continue;
-                }
-
-                const sheet = css.importedSheet(rule);
-
-                if (sheet !== null) {
-                    this.addSheet(sheet, origin, rule[s_Name] === null ? layer : this.layer(layer, rule[s_Name]), env);
-                }
-            } else if (rule instanceof CSSPropertyRule) {
-                this.properties.set(rule[s_Name], { inherits: rule.inherits, initialValue: rule.initialValue });
-            } else if (rule instanceof CSSKeyframesRule) {
-                this.keyframes.set(rule[s_Name], rule);
-            } else if (rule instanceof CSSFontFaceRule) {
-                this.fontFaces.push(rule);
+            if (rule[s_Rules].length > 0) {
+                this.addRules(rule[s_Rules], origin, layer, env);
             }
-        }
-    }
-
-    addStyleRule(rule, origin, layer) {
-        const list = rule[s_Parsed];
-
-        for (let i = 0; i < list.length; i++) {
-            const complex = list[i];
-            const entry = {
-                id: ++entryId, complex, specificity: complex.specificity, order: ++this.order, layer, origin, rule,
-                lists: null
-            };
-            const subject = complex.compounds[complex.compounds.length - 1];
-
-            this.features(complex);
-
-            if (complex.pseudoElement !== null) {
-                this.pseudoElements.push(entry);
-            } else if (subject.id !== null) {
-                addTo(this.ids, subject.id, entry);
-            } else if (subject.classes !== null) {
-                addTo(this.classes, subject.classes[0], entry);
-            } else if (subject.tagLower !== null && subject.tagLower !== "*") {
-                addTo(this.tags, subject.tagLower, entry);
-            } else {
-                this.universal.push(entry);
+        } else if (rule instanceof CSSMediaRule) {
+            if (this.media(rule[s_Media].mediaText, env)) {
+                this.addRules(rule[s_Rules], origin, layer, env);
             }
-        }
-    }
-
-    features(complex) {
-        const compounds = complex.compounds;
-        let level = SELF;
-
-        /* From the subject to its ancestors : what is on the other side of a sibling combinator concerns siblings */
-        for (let i = compounds.length - 1; i >= 0; i--) {
-            this.compoundFeatures(compounds[i], level);
-
-            if (i > 0) {
-                const combinator = complex.combinators[i - 1];
-
-                if (combinator !== DESCENDANT && combinator !== CHILD) {
-                    this.siblings = true;
-                    level = Math.max(level, SIBLINGS);
-                } else {
-                    level = Math.max(level, SUBTREE);
-                }
+        } else if (rule instanceof CSSSupportsRule) {
+            if (rule[s_Matches]) {
+                this.addRules(rule[s_Rules], origin, layer, env);
             }
-        }
-    }
-
-    compoundFeatures(compound, level) {
-        if (compound.id !== null) {
-            note(this.idFeatures, compound.id, level);
-        }
-
-        if (compound.classes !== null) {
-            for (const name of compound.classes) {
-                note(this.classFeatures, name, level);
+        } else if (rule instanceof CSSLayerBlockRule) {
+            this.addRules(rule[s_Rules], origin, this.layer(layer, rule[s_Name]), env);
+        } else if (rule instanceof CSSLayerStatementRule) {
+            for (const name of rule[s_Name]) {
+                this.layer(layer, name);
             }
-        }
-
-        if (compound.attrs !== null) {
-            for (const attr of compound.attrs) {
-                note(this.attributeFeatures, `${attr.name}`.toLowerCase(), level);
-            }
-        }
-
-        if (compound.pseudos === null) {
-            return;
-        }
-
-        for (const pseudo of compound.pseudos) {
-            if (pseudo.type === "id") {
-                note(this.idFeatures, pseudo.id, level);
+        } else if (rule instanceof CSSImportRule) {
+            if (rule[s_Condition] !== null && !css.supportsCondition(rule[s_Condition])) {
                 continue;
             }
 
-            note(this.pseudoFeatures, pseudo.type, level);
-
-            if (structuralPseudos.has(pseudo.type)) {
-                this.structural = true;
+            if (!this.media(rule[s_Media].mediaText, env)) {
+                continue;
             }
 
-            const attributes = pseudoAttributes[pseudo.type];
+            const sheet = css.importedSheet(rule);
 
-            if (attributes !== undefined) {
-                for (const name of attributes) {
-                    note(this.attributeFeatures, name, level);
-                }
+            if (sheet !== null) {
+                this.addSheet(sheet, origin, rule[s_Name] === null ? layer : this.layer(layer, rule[s_Name]), env);
             }
+        } else if (rule instanceof CSSPropertyRule) {
+            this.properties.set(rule[s_Name], { inherits: rule.inherits, initialValue: rule.initialValue });
+        } else if (rule instanceof CSSKeyframesRule) {
+            this.keyframes.set(rule[s_Name], rule);
+        } else if (rule instanceof CSSFontFaceRule) {
+            this.fontFaces.push(rule);
+        }
+    }
+    }
 
-            if (pseudo.list !== null && pseudo.list !== undefined) {
-                /* :has() looks anywhere around the element : whatever it reads concerns everything */
-                const inner = pseudo.type === "has" ? EVERYTHING : level;
+    addStyleRule(rule, origin, layer) {
+    const list = rule[s_Parsed];
+    const entries = [];
 
-                for (const complex of pseudo.list) {
-                    const compounds = complex.compounds;
+    this.natives.push({ rule, origin, layer, entries });
 
-                    for (let i = compounds.length - 1; i >= 0; i--) {
-                        this.compoundFeatures(compounds[i], i == compounds.length - 1
-                                                             ? inner : Math.max(inner, SUBTREE));
+    for (let i = 0; i < list.length; i++) {
+        const complex = list[i];
+        const entry = {
+            id: ++entryId, complex, specificity: complex.specificity, order: ++this.order, layer, origin, rule,
+            lists: null,
+            /* The selectors of one rule, where it is : a sheet that is there twice has its rules twice */
+            group: entries
+        };
+        const subject = complex.compounds[complex.compounds.length - 1];
 
-                        if (i > 0 && complex.combinators[i - 1] !== DESCENDANT
-                            && complex.combinators[i - 1] !== CHILD) {
-                            this.siblings = true;
-                        }
+        entries.push(entry);
+        this.features(complex);
+
+        if (complex.pseudoElement !== null) {
+            this.pseudoElements.push(entry);
+        } else if (subject.id !== null) {
+            addTo(this.ids, subject.id, entry);
+        } else if (subject.classes !== null) {
+            addTo(this.classes, subject.classes[0], entry);
+        } else if (subject.tagLower !== null && subject.tagLower !== "*") {
+            addTo(this.tags, subject.tagLower, entry);
+        } else {
+            this.universal.push(entry);
+        }
+    }
+    }
+
+    features(complex) {
+    const compounds = complex.compounds;
+    let level = SELF;
+
+    /* From the subject to its ancestors : what is on the other side of a sibling combinator concerns siblings */
+    for (let i = compounds.length - 1; i >= 0; i--) {
+        this.compoundFeatures(compounds[i], level);
+
+        if (i > 0) {
+            const combinator = complex.combinators[i - 1];
+
+            if (combinator !== DESCENDANT && combinator !== CHILD) {
+                this.siblings = true;
+                level = Math.max(level, SIBLINGS);
+            } else {
+                level = Math.max(level, SUBTREE);
+            }
+        }
+    }
+    }
+
+    compoundFeatures(compound, level) {
+    if (compound.id !== null) {
+        note(this.idFeatures, compound.id, level);
+    }
+
+    if (compound.classes !== null) {
+        for (const name of compound.classes) {
+            note(this.classFeatures, name, level);
+        }
+    }
+
+    if (compound.attrs !== null) {
+        for (const attr of compound.attrs) {
+            note(this.attributeFeatures, `${attr.name}`.toLowerCase(), level);
+            this.selected.add(`${attr.name}`);
+            this.selected.add(`${attr.name}`.toLowerCase());
+        }
+    }
+
+    if (compound.pseudos === null) {
+        return;
+    }
+
+    for (const pseudo of compound.pseudos) {
+        if (pseudo.type === "id") {
+            note(this.idFeatures, pseudo.id, level);
+            continue;
+        }
+
+        note(this.pseudoFeatures, pseudo.type, level);
+
+        if (structuralPseudos.has(pseudo.type)) {
+            this.structural = true;
+        }
+
+        const attributes = pseudoAttributes[pseudo.type];
+
+        if (attributes !== undefined) {
+            for (const name of attributes) {
+                note(this.attributeFeatures, name, level);
+            }
+        }
+
+        if (pseudo.list !== null && pseudo.list !== undefined) {
+            /* :has() looks anywhere around the element : whatever it reads concerns everything */
+            const inner = pseudo.type === "has" ? EVERYTHING : level;
+
+            for (const complex of pseudo.list) {
+                const compounds = complex.compounds;
+
+                for (let i = compounds.length - 1; i >= 0; i--) {
+                    this.compoundFeatures(compounds[i], i == compounds.length - 1
+                                                         ? inner : Math.max(inner, SUBTREE));
+
+                    if (i > 0 && complex.combinators[i - 1] !== DESCENDANT
+                        && complex.combinators[i - 1] !== CHILD) {
+                        this.siblings = true;
                     }
                 }
             }
         }
+    }
     }
 }
 
@@ -442,31 +625,31 @@ function expandDeclarations(declarations) {
     const normal = [], important = [];
 
     for (let i = 0; i < declarations.length; i++) {
-        const declaration = declarations[i];
-        const out = declaration.important ? important : normal;
-        const name = declaration.name;
+    const declaration = declarations[i];
+    const out = declaration.important ? important : normal;
+    const name = declaration.name;
 
-        if (name.charCodeAt(0) == 0x2d && name.charCodeAt(1) == 0x2d) {
-            out.push(name, declaration.value);
-            continue;
+    if (name.charCodeAt(0) == 0x2d && name.charCodeAt(1) == 0x2d) {
+        out.push(name, declaration.value);
+        continue;
+    }
+
+    if (name === "all") {
+        out.push(name, declaration.value.toLowerCase());
+        continue;
+    }
+
+    if (declaration.value.includes("var(") && values.isShorthand(name)) {
+        const pending = { shorthand: values.aliases.get(name) || name, value: declaration.value };
+
+        for (const longhand of values.shorthands.get(pending.shorthand).names) {
+            out.push(longhand, pending);
         }
 
-        if (name === "all") {
-            out.push(name, declaration.value.toLowerCase());
-            continue;
-        }
+        continue;
+    }
 
-        if (declaration.value.includes("var(") && values.isShorthand(name)) {
-            const pending = { shorthand: values.aliases.get(name) || name, value: declaration.value };
-
-            for (const longhand of values.shorthands.get(pending.shorthand).names) {
-                out.push(longhand, pending);
-            }
-
-            continue;
-        }
-
-        values.expand(name, declaration.value, out);
+    values.expand(name, declaration.value, out);
     }
 
     return { normal, important };
@@ -474,15 +657,15 @@ function expandDeclarations(declarations) {
 
 function compareEntries(a, b) {
     if (a.origin !== b.origin) {
-        return a.origin - b.origin;
+    return a.origin - b.origin;
     }
 
     if (a.layer !== b.layer) {
-        return a.layer.rank - b.layer.rank;
+    return a.layer.rank - b.layer.rank;
     }
 
     if (a.specificity !== b.specificity) {
-        return a.specificity - b.specificity;
+    return a.specificity - b.specificity;
     }
 
     return a.order - b.order;
@@ -509,9 +692,9 @@ function createRootContext(engine) {
     const inherited = Object.create(null);
 
     return {
-        values: inherited, custom: Object.create(null), fontSize: 16, color: "rgb(0, 0, 0)", children: new Map(),
-        derived: new Map(), engine
-    };
+    values: inherited, custom: Object.create(null), fontSize: 16, color: "rgb(0, 0, 0)", children: new Map(),
+    derived: new Map(), engine
+};
 }
 
 /*
@@ -1262,7 +1445,518 @@ class StyleEngine {
         /* The level each of them is there with : an element isn't queued twice for the same thing */
         this.queued = new Map();
         this.everything = false;
+        /* The rules given to the native engine : see buildNative() */
+        this.native = null;
+        /*
+            The tree of nodes that follows the elements : an object that changes when every node has to
+            be made again (null until the first rules), and what the nodes are given of the elements
+        */
+        this.mirror = null;
+        this.mirrored = new Set();
+        /* The document Stylo styles, with NIDIUM_STYLE_MATCH=stylo */
+        this.stylo = null;
+        /* "class" or "id" as attributes ([class~=a]) */
+        this.mirrorsNames = false;
+        this.contents = false;
+        this.html = doc[s_IsHTML] === true;
+        /* The states that were told and aren't on the nodes yet : [element, name, element, name...] */
+        this.stale = [];
     }
+
+    /* {{{ The native engine : its rules, and the nodes of the elements */
+    /*
+        Gives the rules of the index to a StyleRules. A rule is known there by a number : |entries| has
+        the entries of its selectors. The rules it can't have are matched here (|fallback|).
+    */
+    buildNative(index) {
+        const rules = new StyleRules();
+        const native = { rules, entries: [], fallback: [], sets: [] };
+
+        for (const item of index.natives) {
+            let number = -1;
+
+            if (nativeRule(item.rule)) {
+                try {
+                    /* The origins, then the layers : what the entries are sorted by first */
+                    number = rules.add(item.rule[s_Resolved], item.origin * 0x100000 + item.layer.rank);
+                } catch (e) {
+                    number = -1;
+                }
+            }
+
+            if (number < 0) {
+                for (const entry of item.entries) {
+                    if (entry.complex.pseudoElement === null) {
+                        native.fallback.push(entry);
+                    }
+                }
+            } else {
+                native.entries[number] = item.entries;
+            }
+        }
+
+        for (const name of askedStates) {
+            rules.defineState(name, (node, argument) => selectors.state(node.data, name, argument));
+        }
+
+        this.native = native;
+
+        /* What the nodes need to have for these rules : when it's more than they have, they are made again */
+        let more = this.mirror === null;
+
+        for (const name of index.selected) {
+            if (!this.mirrored.has(name)) {
+                this.mirrored.add(name);
+                more = true;
+            }
+        }
+
+        this.mirrorsNames = this.mirrored.has("class") || this.mirrored.has("id");
+
+        if (index.pseudoFeatures.has("empty") && !this.contents) {
+            this.contents = true;
+            more = true;
+        }
+
+        if (more) {
+            this.mirror = {};
+
+            const root = this.doc.documentElement;
+
+            if (root !== null) {
+                this.nodesOf(root);
+            }
+        }
+    }
+
+    /* The text of each sheet of the author, in the order of the cascade : for an engine that reads CSS */
+    sheetTexts() {
+        const texts = [];
+
+        for (const sheet of [...this.documentSheets(), ...this.adopted]) {
+            let text = "";
+
+            for (let i = 0; i < sheet.cssRules.length; i++) {
+                text += sheet.cssRules[i].cssText + "\n";
+            }
+
+            texts.push(text);
+        }
+
+        return texts;
+    }
+
+    /*
+        Stylo : a document of its own with the sheets of this one, and every node made again for it.
+        It has the attributes the selectors read, and the style attributes.
+    */
+    buildStylo(index) {
+        const env = this.environment;
+        const stylo = new Stylo(env.width || 800, env.height || 600, env.resolution || 1);
+
+        stylo.addSheet(defaultSheetText, true);
+
+        for (const sheet of [...this.documentSheets(), ...this.adopted]) {
+            let text = "";
+
+            for (let i = 0; i < sheet.cssRules.length; i++) {
+                text += sheet.cssRules[i].cssText + "\n";
+            }
+
+            stylo.addSheet(text, false);
+        }
+
+        this.stylo = stylo;
+        this.mirrored = new Set(index.selected);
+        this.mirrored.add("style");
+        this.mirrorsNames = this.mirrored.has("class") || this.mirrored.has("id");
+        this.contents = true;
+        this.mirror = {};
+
+        const root = this.doc.documentElement;
+
+        if (root !== null) {
+            stylo.setRoot(this.nodesOf(root));
+        }
+    }
+
+    /* Stylo has no function to ask : the states of HTML that come from attributes are set when they can change */
+    styloStates(element, node) {
+        for (const name of styloStates) {
+            node.setState(name, selectors.state(element, name));
+        }
+    }
+
+    /* Once a frame : Stylo styles what changed */
+    flushStylo() {
+        if (this.stale.length > 0) {
+            this.settle();
+        }
+
+        this.stylo.flush();
+
+        /* NIDIUM_STYLO_COMPARE=<seconds> : the application ends then, with what was compared written */
+        if (styloCompare && this.ending === undefined && Number(process.env.NIDIUM_STYLO_COMPARE) > 1) {
+            this.ending = setTimeout(() => {
+                try {
+                    this.compareStylo();
+                } catch (e) {
+                    console.log("[stylo] the comparison failed: " + e + "\n" + e.stack);
+                }
+
+                process.exit(0);
+            }, Number(process.env.NIDIUM_STYLO_COMPARE) * 1000);
+        }
+
+        if (styloCompare && !this.comparing) {
+            this.comparing = true;
+            setTimeout(() => {
+                this.comparing = false;
+                this.compareStylo();
+            }, 300);
+        }
+    }
+
+    /* What Stylo computed and what was computed here, for a few properties of every element of the document */
+    compareStylo() {
+        const seen = styloSeen;
+
+        for (let element = this.doc.documentElement; element !== null; element = nextElement(element)) {
+            const node = this.nodeOf(element);
+
+            if (node === undefined) {
+                continue;
+            }
+
+            const here = getComputedStyle(element);
+
+            for (const name of styloProperties) {
+                const theirs = node.computed(name);
+                const ours = here.getPropertyValue(name);
+                const key = element[s_Local] + "|" + getAttr(element, "class") + "|" + name + "|" + ours + "|" + theirs;
+
+                if (theirs === "" || seen.has(key)) {
+                    continue;
+                }
+
+                seen.add(key);
+
+                const tally = styloTally[name] || (styloTally[name] = { same: 0, other: 0, examples: [] });
+
+                if (sameValue(ours, theirs)) {
+                    tally.same++;
+                } else {
+                    tally.other++;
+
+                    if (tally.examples.length < 4) {
+                        tally.examples.push(`<${element[s_Local]} class="${getAttr(element, "class") || ""}"> here ${ours}, Stylo ${theirs}`);
+                    }
+                }
+            }
+        }
+
+        let line = "[stylo] distinct (element, value) pairs compared:";
+
+        for (const name of styloProperties) {
+            const tally = styloTally[name];
+
+            if (tally !== undefined) {
+                line += ` ${name} ${tally.same}/${tally.same + tally.other}`;
+            }
+        }
+
+        console.log(line);
+
+        for (const name of styloProperties) {
+            const tally = styloTally[name];
+
+            if (tally !== undefined && tally.examples.length > 0 && !tally.told) {
+                tally.told = true;
+                console.log(`[stylo]   ${name}: ${tally.examples.join("; ")}`);
+            }
+        }
+    }
+
+    /* The node of |element| if it has one of the current tree */
+    nodeOf(element) {
+        return element[s_Mirror] === this.mirror ? element[s_Node] : undefined;
+    }
+
+    /*
+        Makes the node of |element|, with the ones of what it has, and returns it : a tree of its own
+        until it's put somewhere. What already has a node of this tree keeps it, with what is under.
+    */
+    nodesOf(element) {
+        const attrs = element[s_Attrs];
+        const token = this.mirror;
+        let id = null, classes = null, others = false;
+
+        if (attrs !== null) {
+            for (let i = 0; i < attrs.length; i++) {
+                const attr = attrs[i];
+
+                if (attr.ns === null) {
+                    const name = attr.name;
+
+                    if (name === "class") {
+                        classes = attr.value;
+                    } else if (name === "id") {
+                        id = attr.value;
+                    } else {
+                        others = true;
+                    }
+                }
+            }
+        }
+
+        const ns = element[s_NS];
+        const node = this.stylo !== null ? this.stylo.createNode(element[s_Local], id, classes, element)
+                                         : new StyleNode(element[s_Local], id, classes, ns === HTML_NS && this.html,
+                                                         element);
+
+        element[s_Node] = node;
+        element[s_Mirror] = token;
+
+        /* Elements of the same name aren't of the same type when they are from different namespaces */
+        if (ns !== HTML_NS) {
+            node.namespace = ns === null ? "(none)" : ns;
+        }
+
+        const mirrored = this.mirrored;
+
+        if (attrs !== null && (others || this.mirrorsNames) && mirrored.size > 0) {
+            for (let i = 0; i < attrs.length; i++) {
+                const attr = attrs[i];
+
+                if (attr.ns === null && mirrored.has(attr.local)) {
+                    node.setAttribute(attr.local, attr.value);
+                }
+            }
+        }
+
+        if (element[s_Stateful] === true) {
+            for (const name of toldStates) {
+                this.stale.push(element, name);
+            }
+        }
+
+        if (this.stylo !== null && styloStateful.has(element[s_Local])) {
+            this.styloStates(element, node);
+        }
+
+        let child = element[s_First];
+
+        if (child !== null) {
+            let content = false;
+
+            do {
+                const type = child[s_NodeType];
+
+                if (type === ELEMENT_NODE) {
+                    node.appendChild(child[s_Mirror] === token ? child[s_Node] : this.nodesOf(child));
+                } else if ((type === 3 || type === 4) && child[s_Data].length > 0) {
+                    content = true;
+                }
+
+                child = child[s_Next];
+            } while (child !== null);
+
+            if (content && this.contents) {
+                node.hasContent = true;
+            }
+        }
+
+        return node;
+    }
+
+    /* |node| was put in |parent| : its node goes in the one of its parent, where it is among the elements */
+    mirrorInserted(node, parent) {
+        const token = this.mirror;
+
+        if (node[s_NodeType] !== ELEMENT_NODE) {
+            if (this.contents && parent[s_Mirror] === token) {
+                parent[s_Node].hasContent = hasText(parent);
+            }
+
+            return;
+        }
+
+        if (parent[s_Mirror] !== token) {
+            /* A parent that has no node yet gets it with everything it has, this one included */
+            if (parent[s_NodeType] === ELEMENT_NODE) {
+                this.nodesOf(parent);
+            } else if (node[s_Mirror] !== token) {
+                /* The root of a tree : of the document, of a fragment */
+                this.nodesOf(node);
+            }
+
+            if (this.stylo !== null && parent[s_NodeType] === 9) {
+                this.stylo.setRoot(node[s_Node]);
+            }
+
+            return;
+        }
+
+        const over = parent[s_Node];
+        const own = node[s_Mirror] === token ? node[s_Node] : this.nodesOf(node);
+
+        /* Before the next element that is already there : the ones that came with it are told after */
+        for (let next = node[s_Next]; next !== null; next = next[s_Next]) {
+            if (next[s_NodeType] === ELEMENT_NODE && next[s_Mirror] === token) {
+                const before = next[s_Node];
+
+                if (this.stylo !== null ? before.isChildOf(over) : before.parent === over) {
+                    over.insertBefore(own, before);
+                    return;
+                }
+            }
+        }
+
+        over.appendChild(own);
+    }
+
+    mirrorRemoved(node, parent) {
+        const token = this.mirror;
+
+        if (node[s_NodeType] !== ELEMENT_NODE) {
+            if (this.contents && parent[s_Mirror] === token) {
+                parent[s_Node].hasContent = hasText(parent);
+            }
+
+            return;
+        }
+
+        if (node[s_Mirror] === token) {
+            node[s_Node].remove();
+        }
+    }
+
+    mirrorAttribute(element, attr, value) {
+        const node = this.nodeOf(element);
+
+        if (node === undefined || attr.ns !== null) {
+            return;
+        }
+
+        const name = attr.local;
+
+        if (attr.name === "class") {
+            node.className = value === null ? "" : value;
+        } else if (attr.name === "id") {
+            node.id = value === null ? "" : value;
+        }
+
+        if (this.mirrored.has(name)) {
+            if (value === null) {
+                node.removeAttribute(name);
+            } else {
+                node.setAttribute(name, value);
+            }
+        }
+
+        if (this.stylo !== null && styloStateful.has(element[s_Local])) {
+            this.styloStates(element, node);
+        }
+    }
+
+    /* The states that were told since the last time : what they are now goes on the nodes */
+    settle() {
+        const stale = this.stale;
+
+        this.stale = [];
+
+        for (let i = 0; i < stale.length; i += 2) {
+            const node = this.nodeOf(stale[i]);
+
+            if (node !== undefined) {
+                node.setState(stale[i + 1], selectors.state(stale[i], stale[i + 1]));
+            }
+        }
+    }
+
+    /* The entries |element| matches, asked to the native engine with its node */
+    matchNative(element, node) {
+        const native = this.native;
+
+        if (this.stale.length > 0) {
+            this.settle();
+        }
+
+        const signature = native.rules.signature(node);
+        let matched = native.sets[signature];
+
+        if (matched === undefined) {
+            /* The first element that matches these rules : the entries they stand for, and their key */
+            const pairs = native.rules.matched(signature);
+            let key = "";
+
+            matched = [];
+
+            for (let i = 0; i < pairs.length; i += 2) {
+                const entry = native.entries[pairs[i]][pairs[i + 1]];
+
+                matched.push(entry);
+                key += entry.id + ",";
+            }
+
+            matched.key = key;
+            native.sets[signature] = matched;
+        }
+
+        const fallback = native.fallback;
+
+        if (fallback.length == 0) {
+            return matched;
+        }
+
+        /* The rules that are matched here, among the others */
+        let all = null;
+
+        for (let i = 0; i < fallback.length; i++) {
+            const entry = fallback[i];
+
+            if (!selectors.matchComplex(element, entry.complex, this.ctx)) {
+                continue;
+            }
+
+            if (all === null) {
+                all = matched.slice();
+            }
+
+            const at = all.findIndex((other) => other.group === entry.group);
+
+            if (at < 0) {
+                all.push(entry);
+            } else if (entry.specificity > all[at].specificity) {
+                all[at] = entry;
+            }
+        }
+
+        return all === null ? matched : all.sort(compareEntries);
+    }
+
+    /* "check" : the two ways must give the same entries */
+    compare(element, native, script) {
+        if (native.length === script.length && native.every((entry, i) => entry === script[i])) {
+            return;
+        }
+
+        this.mismatches = (this.mismatches || 0) + 1;
+
+        if (this.mismatches <= 40) {
+            const text = (list) => list.map((entry) => entry.rule.selectorText).join(" | ");
+            let path = "";
+
+            for (let node = element; node !== null && node[s_NodeType] === ELEMENT_NODE; node = node[s_Parent]) {
+                path = node[s_Local] + (getAttr(node, "id") ? "#" + getAttr(node, "id") : "")
+                       + (getAttr(node, "class") ? "." + getAttr(node, "class").split(/\s+/).join(".") : "")
+                       + (path ? " > " + path : "");
+            }
+
+            console.log(`[style] MISMATCH ${path}\n    native: ${text(native)}\n    js:     ${text(script)}`);
+        }
+    }
+    /* }}} */
 
     /* {{{ Sheets */
     /* The sheets of the <style> and <link> elements of the document, in the order of the tree */
@@ -1322,12 +2016,43 @@ class StyleEngine {
 
         index.rankLayers();
 
+        if (matching === "stylo") {
+            this.buildStylo(index);
+        } else if (matching !== "js") {
+            this.buildNative(index);
+        }
+
         return index;
     }
 
-    /* A sheet, the list of sheets or the window changed : every style is computed again */
+    /*
+        The window was resized. Only a media query whose result changed, or a length relative to the
+        window, makes the styles computed again : otherwise every paragraph would be shaped again
+    */
+    resized() {
+        const env = css.hooks.environment();
+        const index = this.index;
+
+        this.environment = env;
+
+        if (values.usage.viewport
+            || (index !== null && index.queries.some((query) => css.matchMedia(query.text, env) !== query.matches))) {
+            this.reset();
+        }
+    }
+
+    /* A sheet, the list of sheets or what depends on the size of the window changed : every style is computed again */
     reset() {
+        /* Set again by the styles computed after, if one has such a length */
+        values.usage.viewport = false;
         this.index = null;
+        this.native = null;
+
+        if (this.stylo !== null) {
+            /* Its nodes are the ones of a document that isn't used anymore : none until the next one */
+            this.stylo = null;
+            this.mirror = null;
+        }
         this.sheets = null;
         this.version++;
         this.shape++;
@@ -1356,6 +2081,25 @@ class StyleEngine {
     /* {{{ Matching and computing */
     /* The rules that apply to |element|, from the weakest to the strongest */
     match(element) {
+        if (this.native !== null) {
+            const node = this.nodeOf(element);
+
+            if (node !== undefined) {
+                const matched = this.matchNative(element, node);
+
+                if (matching === "check") {
+                    this.compare(element, matched, this.matchScript(element));
+                }
+
+                return matched;
+            }
+        }
+
+        return this.matchScript(element);
+    }
+
+    /* The same, matched here */
+    matchScript(element) {
         const index = this.index;
         const ctx = this.ctx;
         const isHTML = element[s_NS] === HTML_NS;
@@ -1381,14 +2125,14 @@ class StyleEngine {
                     seen = new Map();
 
                     for (let j = 0; j < matched.length; j++) {
-                        seen.set(matched[j].rule, j);
+                        seen.set(matched[j].group, j);
                     }
                 }
 
-                const at = seen.get(entry.rule);
+                const at = seen.get(entry.group);
 
                 if (at === undefined) {
-                    seen.set(entry.rule, matched.length);
+                    seen.set(entry.group, matched.length);
                     matched.push(entry);
                 } else if (entry.specificity > matched[at].specificity) {
                     matched[at] = entry;
@@ -1450,10 +2194,14 @@ class StyleEngine {
             rules = last.rules;
         } else {
             matched = this.match(element);
-            rules = "";
+            rules = matched.key;
 
-            for (let i = 0; i < matched.length; i++) {
-                rules += matched[i].id + ",";
+            if (rules === undefined) {
+                rules = "";
+
+                for (let i = 0; i < matched.length; i++) {
+                    rules += matched[i].id + ",";
+                }
             }
 
             if (last !== undefined && last.rules === rules) {
@@ -1791,6 +2539,11 @@ class StyleEngine {
             this.shape++;
         }
 
+        if (passive) {
+            /* Who styles knows what to style again */
+            return;
+        }
+
         if (this.everything) {
             return;
         }
@@ -1831,6 +2584,12 @@ class StyleEngine {
 
     /* What is queued, for who looks at it : nothing is after */
     take() {
+        if (matching === "stylo") {
+            /* Its document is made with the index, which the first frame hasn't asked for yet */
+            this.ensureIndex();
+            this.flushStylo();
+        }
+
         const pending = this.pending;
 
         this.pending = [];
@@ -1840,6 +2599,10 @@ class StyleEngine {
     }
 
     attribute(element, attr, oldValue, value) {
+        if (this.mirror !== null) {
+            this.mirrorAttribute(element, attr, value);
+        }
+
         if (this.listener !== null) {
             this.listener.attribute(element, attr, oldValue, value);
         }
@@ -1860,7 +2623,7 @@ class StyleEngine {
 
         const index = this.index;
 
-        if (index === null) {
+        if (index === null || passive) {
             /* Nothing was computed with the current sheets yet */
             this.version++;
             this.shape++;
@@ -1903,6 +2666,10 @@ class StyleEngine {
     }
 
     inserted(node, parent) {
+        if (this.mirror !== null) {
+            this.mirrorInserted(node, parent);
+        }
+
         if (this.listener !== null) {
             this.listener.inserted(node, parent);
         }
@@ -1916,6 +2683,10 @@ class StyleEngine {
     }
 
     removed(node, parent) {
+        if (this.mirror !== null) {
+            this.mirrorRemoved(node, parent);
+        }
+
         if (this.listener !== null) {
             this.listener.removed(node, parent);
         }
@@ -1948,6 +2719,10 @@ class StyleEngine {
 
         const index = this.index;
 
+        if (passive) {
+            return;
+        }
+
         /* What depends on the place among the siblings : all of them are looked at again */
         if (index !== null && (index.structural || index.siblings) && parent[s_NodeType] === ELEMENT_NODE) {
             this.invalidate(parent, index.pseudoFeatures.get("has") ? EVERYTHING : SUBTREE);
@@ -1962,6 +2737,14 @@ class StyleEngine {
         }
 
         const parent = node[s_Parent];
+
+        if (this.contents && parent !== null && parent[s_NodeType] === ELEMENT_NODE) {
+            const over = this.nodeOf(parent);
+
+            if (over !== undefined) {
+                over.hasContent = hasText(parent);
+            }
+        }
 
         if (parent !== null && parent[s_NodeType] === ELEMENT_NODE && parent[s_Local] === "style"
             && parent[s_NS] === HTML_NS) {
@@ -1990,6 +2773,24 @@ class StyleEngine {
 
     /* A state the selectors can ask about changed for |element| : "hover", "focus", "checked"... */
     state(element, pseudo) {
+        if (passive) {
+            if (this.listener !== null) {
+                this.listener.state(element, pseudo);
+            }
+
+            this.version++;
+            this.shape++;
+            return;
+        }
+
+        if (toldStates.includes(pseudo) || (this.stylo !== null && pseudo === "checked")) {
+            element[s_Stateful] = true;
+
+            if (this.mirror !== null) {
+                this.stale.push(element, pseudo);
+            }
+        }
+
         const index = this.index;
 
         if (index === null) {
@@ -2010,16 +2811,41 @@ class StyleEngine {
 const engines = new Set();
 
 /* Is |node|, or something in it, an element that brings a sheet */
+/*
+    Whether |node| is, or has, a <style> or a <link>. Asked for each element that comes or
+    goes : the nodes are walked as they are linked, the lists of the DOM (getElementsByTagName(),
+    twice) cost more than everything else an insertion did.
+*/
 function hasSheet(node) {
-    if (node[s_NS] === HTML_NS && (node[s_Local] === "style" || node[s_Local] === "link")) {
-        return true;
-    }
+    let at = node;
 
-    if (node[s_First] === null) {
-        return false;
-    }
+    for (;;) {
+        if (at[s_NodeType] === ELEMENT_NODE) {
+            const local = at[s_Local];
 
-    return node.getElementsByTagName("style").length > 0 || node.getElementsByTagName("link").length > 0;
+            if ((local === "style" || local === "link") && at[s_NS] === HTML_NS) {
+                return true;
+            }
+
+            const first = at[s_First];
+
+            if (first !== null && first !== undefined) {
+                at = first;
+                continue;
+            }
+        }
+
+        /* The next one in the order of the document, without leaving what |node| has */
+        while (at !== node && (at[s_Next] === null || at[s_Next] === undefined)) {
+            at = at[s_Parent];
+        }
+
+        if (at === node) {
+            return false;
+        }
+
+        at = at[s_Next];
+    }
 }
 
 function engineOf(doc) {
@@ -2085,6 +2911,14 @@ function sheetOf(element) {
         } catch (e) {
             sheet = null;
         }
+
+        /*
+            Read at once, but what waits for a stylesheet waits for its event : the bundlers that
+            add the styles of a part of an application before they import it (Vite)
+        */
+        const loaded = sheet !== null;
+
+        setTimeout(() => events.fire(element, new events.Event(loaded ? "load" : "error")), 0);
     }
 
     element[s_SheetOf] = sheet;
@@ -2244,6 +3078,17 @@ const knownPseudoElements = new Set(["before", "after", "first-line", "first-let
 /* What |resolve| is asked for : the properties whose value getComputedStyle() gives after the layout */
 let resolver = null;
 
+/*
+    Who answers getComputedStyle() when the styles aren't computed here : (element, name, pseudo) gives
+    the computed value of a longhand or of a custom property, "" for one it doesn't have. |pseudo| : of
+    a pseudo-element of the element ("before"), null for the element.
+*/
+let computedBy = null;
+
+function setComputed(fn) {
+    computedBy = fn;
+}
+
 function getComputedStyle(element, pseudo = null) {
     if (arguments.length < 1 || element === null || typeof element != "object" || element[s_NodeType] !== ELEMENT_NODE) {
         throw new TypeError("getComputedStyle: the argument isn't an element");
@@ -2283,6 +3128,34 @@ function getComputedStyle(element, pseudo = null) {
     };
 
     const lookup = (name) => {
+        if (computedBy !== null) {
+            /* Who styles the document answers (NIDIUM_DISPLAY=stylo) : nothing is computed here */
+            if (!element.isConnected) {
+                return "";
+            }
+
+            if (name.charCodeAt(0) == 0x2d && name.charCodeAt(1) == 0x2d) {
+                return computedBy(element, name, pseudoName);
+            }
+
+            const asked = (longhand) => {
+                const value = computedBy(element, longhand, pseudoName);
+
+                if (value !== "") {
+                    return value;
+                }
+
+                /* A property it doesn't have */
+                const property = values.longhands.get(longhand);
+
+                return property === undefined ? "" : property.initial;
+            };
+
+            name = values.aliases.get(name) || name;
+
+            return values.shorthands.has(name) ? values.serializeShorthand(name, asked) : asked(name);
+        }
+
         const style = current();
 
         if (style === null) {
@@ -2336,10 +3209,9 @@ function resolved(element, style, name, pseudoName) {
 }
 /* }}} */
 
-module.exports = {
-    StyleEngine, engineOf, getComputedStyle, valueOf, sheetOf, computedNames,
-    setResolver(fn) {
+function setResolver(fn) {
         resolver = fn;
-    },
-    SELF, SUBTREE, SIBLINGS, EVERYTHING
-};
+    }
+
+export { passive, setComputed, defaultSheetText, StyleEngine, engineOf, getComputedStyle, valueOf, sheetOf, computedNames, setResolver, SELF, SUBTREE,
+    SIBLINGS, EVERYTHING };

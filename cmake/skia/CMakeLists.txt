@@ -2,20 +2,22 @@
 # Use of this source code is governed by a MIT license
 # that can be found in the LICENSE file.
 
-# Build libskia.a (skia.lib) for macOS and Windows without GN, depot_tools nor skia's
-# third party dependencies. The lists of files come from skia's own .gni files, what is
-# built is skia_component("skia") of skia/BUILD.gn with :
-#   - Ganesh on OpenGL and, on Apple platforms, on Metal as GPU backends
-#   - CoreText (macOS) or DirectWrite (Windows) for the fonts
-#   - CoreGraphics (macOS) or WIC (Windows) to decode & encode images (no libpng,
-#     libjpeg-turbo, libwebp, ...)
+# Build libskia.a (skia.lib) for macOS, Windows and Linux without GN, depot_tools nor
+# skia's third party dependencies. The lists of files come from skia's own .gni files,
+# what is built is skia_component("skia") of skia/BUILD.gn with :
+#   - Ganesh on OpenGL and, on Apple platforms, on Metal (Vulkan on Linux) as GPU backends
+#   - CoreText (macOS), DirectWrite (Windows) or FreeType and fontconfig (Linux) for the fonts
+#   - CoreGraphics (macOS) or WIC (Windows) to decode & encode images, or the libpng,
+#     libjpeg and libwebp of the system (Linux)
 #   - SVG (modules/svg, drawn by SkSVGDOM) with SkXMLParser_nidium.cpp instead of expat
 #   - Text modules : skparagraph, skshaper (HarfBuzz, linked from dep::harfbuzz) and
-#     skunicode (CoreFoundation + ICU bidi on macOS, system icu.dll on Windows)
+#     skunicode (CoreFoundation + ICU bidi on macOS, system icu.dll on Windows, the ICU
+#     of the system loaded at run time on Linux)
 #   - no PDF, skottie, ...
 #
 # usage: cmake -G Ninja -DSKIA_SRC=path/to/skia -DHARFBUZZ_SRC=path/to/harfbuzz
-#              -DICU_SRC=path/to/icu/source path/to/this/dir
+#              -DICU_SRC=path/to/icu/source -DVMA_SRC=path/to/vulkanmemoryallocator (Linux)
+#              path/to/this/dir
 
 cmake_minimum_required(VERSION 3.20)
 if(APPLE)
@@ -30,6 +32,7 @@ endif()
 
 set(SKIA_SRC "" CACHE PATH "Root of the skia sources")
 set(HARFBUZZ_SRC "" CACHE PATH "Root of the HarfBuzz sources")
+set(VMA_SRC "" CACHE PATH "Root of the sources of the Vulkan Memory Allocator (Linux)")
 set(ICU_SRC "" CACHE PATH "The source directory of ICU (only its bidi files are built)")
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -84,7 +87,7 @@ if(WIN32)
         src/ports/SkImageGeneratorWIC.cpp
         src/ports/SkLog_win.cpp)
     set(ENCODER SkPngEncoder_WIC.cpp)
-else()
+elseif(APPLE)
     gni_sources(FONT_SOURCES gn/ports.gni:skia_ports_fontmgr_coretext_sources)
     list(APPEND PORT_SOURCES
         src/gpu/ganesh/gl/mac/GrGLMakeNativeInterface_mac.cpp
@@ -92,6 +95,35 @@ else()
         src/ports/SkLog_stdio.cpp
         src/ports/SkOSFile_posix.cpp)
     set(ENCODER SkPngEncoder_CG.cpp)
+else()
+    # What "skia_use_freetype", "skia_use_fontconfig", "skia_use_libpng_decode|encode",
+    # "skia_use_libjpeg_turbo_decode|encode" and "skia_use_libwebp_decode|encode" add
+    # (the defines they make public are in SkUserConfig.h)
+    gni_sources(FONT_SOURCES
+        gn/ports.gni:skia_ports_freetype_sources
+        gn/ports.gni:skia_ports_fontmgr_fontconfig_sources
+        gn/ports.gni:skia_ports_typeface_proxy_sources
+        gn/codec.gni:skia_codec_png_base
+        gn/codec.gni:skia_codec_libpng_srcs
+        gn/core.gni:skia_encode_png_base
+        gn/core.gni:skia_encode_libpng_srcs
+        gn/core.gni:skia_encode_jpeg_srcs
+        gn/core.gni:skia_encode_webp_srcs)
+    list(APPEND PORT_SOURCES
+        src/codec/SkJpegCodec.cpp
+        src/codec/SkJpegDecoderMgr.cpp
+        src/codec/SkJpegMetadataDecoderImpl.cpp
+        src/codec/SkJpegSourceMgr.cpp
+        src/codec/SkJpegUtility.cpp
+        src/codec/SkWebpCodec.cpp
+        src/gpu/ganesh/gl/glx/GrGLMakeGLXInterface.cpp
+        src/gpu/ganesh/gl/glx/GrGLMakeNativeInterface_glx.cpp
+        src/ports/SkLog_stdio.cpp
+        src/ports/SkOSFile_posix.cpp)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(SYSTEM REQUIRED IMPORTED_TARGET
+        freetype2 fontconfig libpng libjpeg libwebp libwebpdemux libwebpmux gl)
+    set(ENCODER "")
 endif()
 list(TRANSFORM PORT_SOURCES PREPEND ${SKIA_SRC}/)
 
@@ -107,6 +139,10 @@ list(FILTER SVG_SOURCES EXCLUDE REGEX "SkXMLParser\\.cpp$")
 list(APPEND SVG_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/SkXMLParser_nidium.cpp)
 
 add_library(skia STATIC ${ENCODER} ${SOURCES} ${FONT_SOURCES} ${PORT_SOURCES} ${SVG_SOURCES})
+if(NOT WIN32 AND NOT APPLE)
+    target_include_directories(skia PRIVATE
+        $<TARGET_PROPERTY:PkgConfig::SYSTEM,INTERFACE_INCLUDE_DIRECTORIES>)
+endif()
 
 # The Metal backend of Ganesh (SK_METAL in SkUserConfig.h) : "skia_use_metal" in BUILD.gn
 if(APPLE)
@@ -119,7 +155,20 @@ if(APPLE)
     set_target_properties(skia PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON)
 endif()
 
-if(CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")
+# The Vulkan backend of Ganesh (SK_VULKAN in SkUserConfig.h) : "skia_use_vulkan" and "skia_use_vma" in
+# BUILD.gn. The headers of Vulkan are the ones of Skia, and its functions are given by nidium
+if(NOT APPLE)
+    gni_sources(VULKAN_SOURCES
+        gn/gpu.gni:skia_shared_vk_sources
+        gn/gpu.gni:skia_gpu_vk_private
+        gn/gpu.gni:skia_vma_sources)
+    target_sources(skia PRIVATE ${VULKAN_SOURCES}
+        ${SKIA_SRC}/src/gpu/vk/vulkanmemoryallocator/VulkanMemoryAllocatorWrapper.cpp)
+    target_compile_definitions(skia PRIVATE SK_USE_INTERNAL_VULKAN_HEADERS)
+    target_include_directories(skia PRIVATE ${SKIA_SRC}/include/third_party/vulkan ${VMA_SRC}/include)
+endif()
+
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$")
     target_compile_definitions(skia PRIVATE SKCMS_DISABLE_HSW SKCMS_DISABLE_SKX)
 elseif(MSVC)
     # clang-cl : the flags of "is_win" in BUILD.gn
@@ -179,10 +228,11 @@ gni_sources(TEXT_SOURCES
     modules/skunicode/skunicode.gni:skia_unicode_sources
     modules/skunicode/skunicode.gni:skia_unicode_icu_bidi_sources)
 if(APPLE)
+    # The boundaries of CoreFoundation, and the bidi files of ICU built below. Their
+    # names get a suffix : SpiderMonkey has a whole ICU of its own
     gni_sources(UNICODE_SOURCES
         modules/skunicode/skunicode.gni:skia_unicode_apple_sources
         modules/skunicode/skunicode.gni:skia_unicode_bidi_subset_sources)
-    # The names of ICU get a suffix : SpiderMonkey has a whole ICU of its own
     set(ICU_DEFINES
         U_USING_ICU_NAMESPACE=0
         U_DISABLE_RENAMING=0
@@ -196,7 +246,14 @@ elseif(WIN32)
     list(APPEND UNICODE_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/SkUnicode_icu_win.cpp)
     set(ICU_DEFINES U_USING_ICU_NAMESPACE=0 U_DISABLE_RENAMING=1)
 else()
-    message(FATAL_ERROR "No skunicode implementation chosen for this platform")
+    # The ICU of the system, loaded at run time (SkUnicode_icu_runtime_linux.cpp) : the
+    # one of SpiderMonkey has no break iterators, nor their rules. Only the headers
+    # of the sources that come with SpiderMonkey are used, for the types
+    gni_sources(UNICODE_SOURCES
+        modules/skunicode/skunicode.gni:skia_unicode_icu_sources
+        modules/skunicode/skunicode.gni:skia_unicode_bidi_full_sources)
+    list(APPEND UNICODE_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/SkUnicode_icu_runtime_linux.cpp)
+    set(ICU_DEFINES U_USING_ICU_NAMESPACE=0)
 endif()
 
 add_library(skiatext OBJECT ${TEXT_SOURCES} ${UNICODE_SOURCES})
@@ -218,10 +275,11 @@ target_include_directories(skiatext PRIVATE
     ${SKIA_SRC}
     ${SKIA_SRC}/third_party/harfbuzz
     ${HARFBUZZ_SRC}/src
-    ${ICU_SRC}/common)
+    ${ICU_SRC}/common
+    ${ICU_SRC}/i18n)
 
+# third_party("icu_bidi") of skia/third_party/icu_bidi/BUILD.gn (macOS)
 if(APPLE)
-    # third_party("icu_bidi") of skia/third_party/icu_bidi/BUILD.gn
     set(ICU_BIDI_SOURCES cmemory.cpp cstring.cpp ubidi.cpp ubidi_props.cpp ubidiln.cpp
         ubidiwrt.cpp uchar.cpp ucptrie.cpp udataswp.cpp uinvchar.cpp ustring.cpp
         ustrtrns.cpp utf_impl.cpp utrie2.cpp utypes.cpp)

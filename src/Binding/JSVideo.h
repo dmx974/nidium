@@ -25,7 +25,7 @@ class JSVideo : public JSAVSourceBase,
                 public ClassMapperWithEvents<JSVideo>
 {
 public:
-    JSVideo(Binding::Canvas2DContext *canvasCtx, JSContext *cx);
+    JSVideo(Binding::Canvas2DContext *canvasCtx, v8::Isolate *cx);
 
     AV::Video *m_Video                  = nullptr;
     JSAudioNodeSourceVideo *m_AudioNode = nullptr;
@@ -56,13 +56,13 @@ public:
         return m_FrameImage;
     }
 
-    static void RegisterObject(JSContext *cx);
-    static void RegisterAllObjects(JSContext *cx);
+    static void RegisterObject(v8::Isolate *cx);
+    static void RegisterAllObjects(v8::Isolate *cx);
     static void FrameCallback(AVFrame *frame, void *custom);
     void frameCallback(AVFrame *frame);
     void onSourceMessage(const Core::SharedMessages::Message &msg) override;
     static JSVideo *
-    Constructor(JSContext *cx, JS::CallArgs &args, JS::HandleObject obj);
+    Constructor(v8::Isolate *cx, JSCallArgs &args, v8::Local<v8::Object> obj);
     static JSPropertySpec *ListProperties();
     static JSFunctionSpec *ListMethods();
     virtual ~JSVideo();
@@ -102,12 +102,12 @@ protected:
         return m_IsReleased;
     }
 
-    JSContext *getJSContext() override
+    v8::Isolate *getJSContext() override
     {
         return ClassMapperWithEvents<JSVideo>::getJSContext();
     }
 
-    bool fireJSEvent(const char *name, JS::MutableHandleValue val) override
+    bool fireJSEvent(const char *name, v8::Local<v8::Value> val) override
     {
         return ClassMapperWithEvents<JSVideo>::fireJSEvent(name, val);
     }
@@ -118,12 +118,12 @@ protected:
     */
     NIDIUM_DECL_JSTRACER()
     {
-        JS::TraceEdge(trc, &m_CanvasObj, "Video canvas");
+        m_CanvasObj.trace(trc);
     }
 
 private:
     Canvas2DContext *m_CanvasCtx;
-    JS::Heap<JSObject *> m_CanvasObj;
+    JSHeap<v8::Object> m_CanvasObj;
     bool m_IsReleased = false;
     sk_sp<SkImage> m_FrameImage;
     sk_sp<SkColorFilter> m_FrameColorFilter;
@@ -138,7 +138,7 @@ class JSAudioNodeSourceVideo
       public JSAudioNode
 {
 public:
-    static void RegisterObject(JSContext *cx)
+    static void RegisterObject(v8::Isolate *cx)
     {
         JSAudioNodeSourceVideo::ExposeClass<0>(cx, "AudioNodeSourceVideo");
     }
@@ -152,7 +152,7 @@ public:
         return nullptr;
     };
 
-    JSAudioNodeSourceVideo(JSContext *cx,
+    JSAudioNodeSourceVideo(v8::Isolate *cx,
                            JSVideo *video,
                            AV::VideoAudioSource *source)
         : m_Video(video)

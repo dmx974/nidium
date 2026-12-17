@@ -110,7 +110,7 @@ static Core::Context *initNidiumJS()
 static int Embed(int argc, char **argv)
 {
     Core::Context *ncx = initNidiumJS();
-    JSContext *cx      = ncx->getNJS()->getJSContext();
+    v8::Isolate *cx    = ncx->getNJS()->getJSContext();
 
     if (argc <= 1) {
         printf("$ %s <path> [prefix] [> out]\n", argv[0]);
@@ -150,5 +150,6 @@ static int Embed(int argc, char **argv)
 
 int main(int argc, char **argv)
 {
-    return Nidium::Tools::Embed(argc, argv);
+    /* Not a return : the threads of the JS engine are still there */
+    Nidium::Core::Utils::Exit(Nidium::Tools::Embed(argc, argv));
 }

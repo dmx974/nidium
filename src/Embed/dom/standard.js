@@ -5,22 +5,25 @@
 */
 
 /*
-    The document of an application that asks for the DOM of the web
-    (<application dom="standard">) : install() replaces the document of nidium
-    by a Document, before the scripts of the application run, and ready()
-    fills its body with the <layout> of the NML file.
+    The document of an application (all of them but <application dom="none">) :
+    install() replaces the document of nidium by a Document, before the scripts
+    of the application run, ready() fills its body with the <layout> of the NML
+    file, and loaded() fires its events once the module scripts ran.
 */
 
-const DOMException = require("./DOMException.js");
-const events = require("./events.js");
-const tree = require("./tree.js");
-const html = require("./html.js");
-const documents = require("./document.js");
-const style = require("./style.js");
-const windows = require("./window.js");
-const markup = require("./markup.js");
-const css = require("./css.js");
-const cascade = require("./cascade.js");
+import DOMException from "./DOMException.js";
+import * as events from "./events.js";
+import * as tree from "./tree.js";
+import * as html from "./html.js";
+import * as documents from "./document.js";
+import * as style from "./style.js";
+import * as windows from "./window.js";
+import * as markup from "./markup.js";
+import * as css from "./css.js";
+import * as cascade from "./cascade.js";
+import * as display from "./display.js";
+/* Times what the two above do, when nidium is asked for a profile */
+import "./profile.js";
 
 const { s_NodeType } = tree.symbols;
 const { s_URL, s_Window, s_ReadyState } = documents.symbols;
@@ -153,6 +156,18 @@ function install() {
 
     expose("Image", Image);
 
+    /*
+        Nothing makes an ImageBitmap (there is no createImageBitmap()) : the interface is there for
+        what asks whether a picture is one, as three.js does for the textures of its WebGL 2 renderer
+    */
+    class ImageBitmap {
+        constructor() {
+            throw new TypeError("Illegal constructor");
+        }
+    }
+
+    expose("ImageBitmap", ImageBitmap);
+
     expose("CSSStyleDeclaration", style.CSSStyleDeclaration);
 
     for (const name of Object.keys(css.interfaces)) {
@@ -198,7 +213,7 @@ function install() {
 
     /* The elements are displayed in the window (there is none for a script without one) */
     if (typeof Canvas == "function" && typeof main.addToRootCanvas == "function") {
-        require("./display.js").install(main);
+        display.install(main);
     }
 
     return main;
@@ -229,7 +244,12 @@ function ready(layout) {
         events.report(e);
     }
 
+    /* The module scripts of <assets> run now, as the deferred scripts of HTML, then loaded() */
     setReadyState("interactive");
+}
+
+/* After the module scripts */
+function loaded() {
     events.fire(main, new events.Event("DOMContentLoaded", { bubbles: true }));
     setReadyState("complete");
 
@@ -247,4 +267,4 @@ function ready(layout) {
     windows.loaded(main);
 }
 
-module.exports = { install, ready };
+export { install, ready, loaded };

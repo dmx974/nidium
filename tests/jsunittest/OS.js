@@ -4,11 +4,13 @@
    that can be found in the LICENSE file.
 */
 
-Tests.register("OS.platform", function() {
-    var OS = require("OS");
+import OS, { platform } from "OS";
 
+Tests.register("OS.platform", function() {
     Assert.equal(typeof OS.platform, "string", "OS.platform should be a string");
     Assert.notEqual(OS.platform, "unknown", "OS.platform should not be \"unknown\"");
+
+    Assert.equal(platform, OS.platform, "The properties of a native module are exports too");
 
     console.log(OS.platform);
 });
@@ -23,8 +25,6 @@ Tests.register("OS.stats returns counters for the current process", function() {
 });
 
 Tests.register("OS.language", function() {
-    var OS = require("OS");
-
     Assert.equal(typeof OS.language, "string", "OS.language should be a string");
 
     console.log(OS.language);

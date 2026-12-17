@@ -13,8 +13,8 @@
     last compound, the one of the element itself, to the first.
 */
 
-const DOMException = require("./DOMException.js");
-const tree = require("./tree.js");
+import DOMException from "./DOMException.js";
+import * as tree from "./tree.js";
 
 const {
     s_NodeType, s_Doc, s_Parent, s_First, s_Prev, s_Next, s_Local, s_NS, s_Attrs, s_IsHTML, s_Data
@@ -1332,6 +1332,30 @@ function matchFrom(element, complex, index, ctx) {
     }
 }
 
+/*
+    The state |name| of |element| : what a pseudo-class that isn't about the tree says (":hover",
+    ":disabled", ":lang(fr)" with |argument| "fr"). For what matches selectors without this file.
+*/
+const statePseudos = new Map();
+const stateContext = { scope: null, anchor: null };
+
+function state(element, name, argument) {
+    const key = argument === undefined ? name : name + "(" + argument + ")";
+    let pseudo = statePseudos.get(key);
+
+    if (pseudo === undefined) {
+        try {
+            pseudo = parse(":" + key)[0].compounds[0].pseudos[0];
+        } catch (e) {
+            pseudo = null;
+        }
+
+        statePseudos.set(key, pseudo);
+    }
+
+    return pseudo !== null && matchPseudo(element, pseudo, stateContext);
+}
+
 function matchComplex(element, complex, ctx) {
     return matchFrom(element, complex, complex.compounds.length - 1, ctx);
 }
@@ -1474,7 +1498,6 @@ function querySelectorAll(root, text) {
 }
 /* }}} */
 
-module.exports = {
-    parse, matches, closest, querySelector, querySelectorAll, matchComplex, matchList, context, hooks, isDisabled,
-    DESCENDANT, CHILD, NEXT, SUBSEQUENT
-};
+export { parse, matches, closest, querySelector, querySelectorAll, matchComplex, matchList, context, hooks, state,
+         insensitiveValues,
+    isDisabled, DESCENDANT, CHILD, NEXT, SUBSEQUENT };

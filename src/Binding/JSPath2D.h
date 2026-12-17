@@ -36,12 +36,12 @@ public:
     }
 
     static JSPath2D *
-    Constructor(JSContext *cx, JS::CallArgs &args, JS::HandleObject obj);
+    Constructor(v8::Isolate *cx, JSCallArgs &args, v8::Local<v8::Object> obj);
     static JSFunctionSpec *ListMethods();
-    static void RegisterObject(JSContext *cx);
+    static void RegisterObject(v8::Isolate *cx);
 
     /* A new Path2D object with |path| */
-    static JSObject *CreatePath(JSContext *cx, const SkPath &path);
+    static v8::Local<v8::Object> CreatePath(v8::Isolate *cx, const SkPath &path);
 
     /*
         The path, the same object as long as it isn't changed : Skia caches
@@ -50,8 +50,8 @@ public:
     const SkPath &path();
 
     /* "nonzero" (or undefined) or "evenodd", false for anything else */
-    static bool ParseFillRule(JSContext *cx,
-                              JS::HandleValue value,
+    static bool ParseFillRule(v8::Isolate *cx,
+                              v8::Local<v8::Value> value,
                               SkPathFillType *rule);
 
 protected:
@@ -68,19 +68,19 @@ protected:
     void JS_closePath();
     NIDIUM_DECL_JSCALL(addPath);
 
-    JSObject *JS_op(JSContext *cx, JSPath2D &other, JS::HandleString op);
-    JSObject *JS_simplify(JSContext *cx);
-    JSObject *JS_getBounds(JSContext *cx);
+    v8::Local<v8::Object> JS_op(v8::Isolate *cx, JSPath2D &other, v8::Local<v8::String> op);
+    v8::Local<v8::Object> JS_simplify(v8::Isolate *cx);
+    v8::Local<v8::Object> JS_getBounds(v8::Isolate *cx);
     NIDIUM_DECL_JSCALL(isPointInPath);
     bool JS_isPointInStroke(double x, double y, std::optional<double> width);
     double JS_getLength();
-    JSObject *JS_getPointAtLength(JSContext *cx, double distance);
-    JSObject *JS_getTangentAtLength(JSContext *cx, double distance);
-    JSObject *JS_trimmed(JSContext *cx, double start, double end);
-    JSString *JS_toSVGString(JSContext *cx);
+    v8::Local<v8::Object> JS_getPointAtLength(v8::Isolate *cx, double distance);
+    v8::Local<v8::Object> JS_getTangentAtLength(v8::Isolate *cx, double distance);
+    v8::Local<v8::Object> JS_trimmed(v8::Isolate *cx, double start, double end);
+    v8::Local<v8::String> JS_toSVGString(v8::Isolate *cx);
     bool JS_isInterpolatable(JSPath2D &other);
-    JSObject *JS_interpolate(JSContext *cx, JSPath2D &other, double t);
-    JSObject *JS_transformed(JSContext *cx,
+    v8::Local<v8::Object> JS_interpolate(v8::Isolate *cx, JSPath2D &other, double t);
+    v8::Local<v8::Object> JS_transformed(v8::Isolate *cx,
                              double a,
                              double b,
                              double c,
@@ -91,14 +91,14 @@ protected:
     /* The outline of the stroke : stroked(width, [lineJoin], [lineCap], [miterLimit]) */
     NIDIUM_DECL_JSCALL(stroked);
     /* Curves made of lines (tolerance : the largest distance to the curve) */
-    JSObject *JS_flattened(JSContext *cx, std::optional<double> tolerance);
+    v8::Local<v8::Object> JS_flattened(v8::Isolate *cx, std::optional<double> tolerance);
     /*
         { points, contours, indices } : the shape as polygons without overlap
         (the fill is on the right of each contour in a y-down space : outer
         contours are clockwise on screen, holes counterclockwise) and their
         triangles (clockwise on screen too, indices in points)
     */
-    JSObject *JS_tessellate(JSContext *cx, std::optional<double> tolerance);
+    v8::Local<v8::Object> JS_tessellate(v8::Isolate *cx, std::optional<double> tolerance);
 
 private:
     /* The path changed : what was computed from it is gone */

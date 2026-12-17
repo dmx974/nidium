@@ -9,8 +9,8 @@
 #include <string>
 #include <vector>
 
-#include <js/StableStringChars.h>
 
+#include "Binding/JSOptions.h"
 #include "Binding/JSUtils.h"
 #include "Graphics/SkiaContext.h"
 
@@ -20,90 +20,14 @@ using Nidium::Graphics::SkiaContext;
 namespace Nidium {
 namespace Binding {
 
-// {{{ Options
-/* The property |name| of |obj|, false when it isn't given */
-static bool GetOption(JSContext *cx, JS::HandleObject obj, const char *name, JS::MutableHandleValue out)
+// {{{ TextStyle
+static void AddFamily(v8::Isolate *cx, v8::Local<v8::Value> value, std::vector<SkString> *families)
 {
-    if (!JS_GetProperty(cx, obj, name, out)) {
-        JS_ClearPendingException(cx);
-        return false;
-    }
-
-    return !out.isNullOrUndefined();
-}
-
-static std::optional<double> NumberOption(JSContext *cx, JS::HandleObject obj, const char *name)
-{
-    JS::RootedValue value(cx);
-    double number;
-
-    if (!GetOption(cx, obj, name, &value) || !value.isNumber()) {
-        return std::nullopt;
-    }
-
-    number = value.toNumber();
-
-    return std::isfinite(number) ? std::optional<double>(number) : std::nullopt;
-}
-
-static bool BoolOption(JSContext *cx, JS::HandleObject obj, const char *name, bool fallback)
-{
-    JS::RootedValue value(cx);
-
-    return GetOption(cx, obj, name, &value) ? JS::ToBoolean(value) : fallback;
-}
-
-static std::optional<std::string> StringOption(JSContext *cx, JS::HandleObject obj, const char *name)
-{
-    JS::RootedValue value(cx);
-
-    if (!GetOption(cx, obj, name, &value) || !value.isString()) {
-        return std::nullopt;
-    }
-
-    JS::RootedString str(cx, value.toString());
-    JSAutoByteString text;
-
-    text.encodeUtf8(cx, str);
-
-    return text.ptr() ? std::optional<std::string>(text.ptr()) : std::nullopt;
-}
-
-/* A color : a 0xAARRGGBB number, or what the 2D context takes */
-static std::optional<SkColor> ColorValue(JSContext *cx, JS::HandleValue value)
-{
-    if (value.isNumber()) {
-        return static_cast<SkColor>(static_cast<uint32_t>(value.toNumber()));
-    }
-
-    if (value.isString()) {
-        JS::RootedString str(cx, value.toString());
-        JSAutoByteString text;
-
-        text.encodeUtf8(cx, str);
-
-        if (text.ptr()) {
-            return SkiaContext::ParseColor(text.ptr());
-        }
-    }
-
-    return std::nullopt;
-}
-
-static std::optional<SkColor> ColorOption(JSContext *cx, JS::HandleObject obj, const char *name)
-{
-    JS::RootedValue value(cx);
-
-    return GetOption(cx, obj, name, &value) ? ColorValue(cx, value) : std::nullopt;
-}
-
-static void AddFamily(JSContext *cx, JS::HandleValue value, std::vector<SkString> *families)
-{
-    if (!value.isString()) {
+    if (!value->IsString()) {
         return;
     }
 
-    JS::RootedString str(cx, value.toString());
+    v8::Local<v8::String> str = value.As<v8::String>();
     JSAutoByteString text;
 
     text.encodeUtf8(cx, str);
@@ -121,19 +45,19 @@ static void AddFamily(JSContext *cx, JS::HandleValue value, std::vector<SkString
 
     families->emplace_back(Graphics::Paragraph::HasTypeface(lower) ? lower.c_str() : text.ptr());
 }
-// }}}
 
-// {{{ TextStyle
-JSTextStyle *JSTextStyle::Constructor(JSContext *cx, JS::CallArgs &args, JS::HandleObject obj)
+JSTextStyle *JSTextStyle::Constructor(v8::Isolate *cx, JSCallArgs &args, v8::Local<v8::Object> obj)
 {
     JSTextStyle *self = new JSTextStyle();
+    /* A getter that threw is a member that isn't given */
+    JSAutoCatch quiet(cx);
 
-    if (args.length() == 0 || !args[0].isObject()) {
+    if (args.length() == 0 || !args[0]->IsObject()) {
         return self;
     }
 
-    JS::RootedObject options(cx, &args[0].toObject());
-    JS::RootedValue value(cx);
+    v8::Local<v8::Object> options = args[0].As<v8::Object>();
+    v8::Local<v8::Value> value;
     TextStyle &style = self->m_Style;
 
     /* A name, or the list of the fonts to look for, in order */
@@ -141,15 +65,15 @@ JSTextStyle *JSTextStyle::Constructor(JSContext *cx, JS::CallArgs &args, JS::Han
         std::vector<SkString> families;
         bool isArray = false;
 
-        if (value.isObject() && JS::IsArrayObject(cx, value, &isArray) && isArray) {
-            JS::RootedObject list(cx, &value.toObject());
-            JS::RootedValue item(cx);
+        if (value->IsObject() && JSUtils::IsArrayObject(cx, value, &isArray) && isArray) {
+            v8::Local<v8::Object> list = value.As<v8::Object>();
+            v8::Local<v8::Value> item;
             uint32_t length = 0;
 
-            JS::GetArrayLength(cx, list, &length);
+            JSUtils::GetArrayLength(cx, list, &length);
 
             for (uint32_t i = 0; i < length; i++) {
-                if (JS_GetElement(cx, list, i, &item)) {
+                if (JSUtils::GetElement(cx, list, i, &item)) {
                     AddFamily(cx, item, &families);
                 }
             }
@@ -222,23 +146,23 @@ JSTextStyle *JSTextStyle::Constructor(JSContext *cx, JS::CallArgs &args, JS::Han
     }
 
     /* [x, y, blur, color, ...] */
-    if (GetOption(cx, options, "shadows", &value) && value.isObject()) {
-        JS::RootedObject list(cx, &value.toObject());
-        JS::RootedValue item(cx);
+    if (GetOption(cx, options, "shadows", &value) && value->IsObject()) {
+        v8::Local<v8::Object> list = value.As<v8::Object>();
+        v8::Local<v8::Value> item;
         uint32_t length = 0;
 
-        JS::GetArrayLength(cx, list, &length);
+        JSUtils::GetArrayLength(cx, list, &length);
 
         for (uint32_t i = 0; i + 3 < length; i += 4) {
             double numbers[3] = { 0, 0, 0 };
 
             for (uint32_t j = 0; j < 3; j++) {
-                if (JS_GetElement(cx, list, i + j, &item) && item.isNumber()) {
-                    numbers[j] = item.toNumber();
+                if (JSUtils::GetElement(cx, list, i + j, &item) && item->IsNumber()) {
+                    numbers[j] = item.As<v8::Number>()->Value();
                 }
             }
 
-            if (JS_GetElement(cx, list, i + 3, &item)) {
+            if (JSUtils::GetElement(cx, list, i + 3, &item)) {
                 if (auto color = ColorValue(cx, item)) {
                     /* The radius of the blur of CSS is twice the standard deviation */
                     style.addShadow(TextShadow(*color, SkPoint::Make(numbers[0], numbers[1]), numbers[2] / 2));
@@ -247,30 +171,28 @@ JSTextStyle *JSTextStyle::Constructor(JSContext *cx, JS::CallArgs &args, JS::Han
         }
     }
 
-    JS_ClearPendingException(cx);
-
     return self;
 }
 
-void JSTextStyle::RegisterObject(JSContext *cx)
+void JSTextStyle::RegisterObject(v8::Isolate *cx)
 {
     JSTextStyle::ExposeClass(cx, "TextStyle");
 }
 // }}}
 
 // {{{ Paragraph
-JSParagraph *JSParagraph::Constructor(JSContext *cx, JS::CallArgs &args, JS::HandleObject obj)
+JSParagraph *JSParagraph::Constructor(v8::Isolate *cx, JSCallArgs &args, v8::Local<v8::Object> obj)
 {
     return new JSParagraph();
 }
 
 /* begin(style, { align, rtl, maxLines, ellipsis, wrap }) */
-bool JSParagraph::JS_begin(JSContext *cx, JS::CallArgs &args)
+bool JSParagraph::JS_begin(v8::Isolate *cx, JSCallArgs &args)
 {
-    JSTextStyle *base = args[0].isObject() ? JSTextStyle::GetInstance(&args[0].toObject()) : nullptr;
+    JSTextStyle *base = args[0]->IsObject() ? JSTextStyle::GetInstance(args[0].As<v8::Object>()) : nullptr;
 
     if (!base) {
-        JS_ReportErrorUTF8(cx, "begin() expects a TextStyle");
+        JSUtils::ReportError(cx, "begin() expects a TextStyle");
         return false;
     }
 
@@ -282,8 +204,8 @@ bool JSParagraph::JS_begin(JSContext *cx, JS::CallArgs &args)
     style.setApplyRoundingHack(false);
     style.setReplaceTabCharacters(true);
 
-    if (args.length() > 1 && args[1].isObject()) {
-        JS::RootedObject options(cx, &args[1].toObject());
+    if (args.length() > 1 && args[1]->IsObject()) {
+        v8::Local<v8::Object> options = args[1].As<v8::Object>();
 
         if (auto align = StringOption(cx, options, "align")) {
             style.setTextAlign(*align == "right" ? TextAlign::kRight
@@ -325,15 +247,15 @@ void JSParagraph::JS_pop()
     m_Paragraph->pop();
 }
 
-bool JSParagraph::JS_text(JSContext *cx, JS::CallArgs &args)
+bool JSParagraph::JS_text(v8::Isolate *cx, JSCallArgs &args)
 {
-    JS::RootedString str(cx, JS::ToString(cx, args[0]));
+    v8::Local<v8::String> str = JSUtils::ToString(cx, args[0]);
 
-    if (!str) {
+    if (str.IsEmpty()) {
         return false;
     }
 
-    JS::AutoStableStringChars chars(cx);
+    JSAutoStableChars chars(cx);
 
     if (!chars.initTwoByte(cx, str)) {
         return false;
@@ -371,22 +293,20 @@ double JSParagraph::JS_layout(double width)
     return paragraph ? paragraph->getHeight() : 0;
 }
 
-static JSObject *NumberArray(JSContext *cx, const std::vector<double> &numbers)
+static v8::Local<v8::Object> NumberArray(v8::Isolate *cx, const std::vector<double> &numbers)
 {
-    JS::RootedValueVector values(cx);
+    std::vector<v8::Local<v8::Value>> values;
 
-    if (!values.reserve(numbers.size())) {
-        return nullptr;
-    }
+    values.reserve(numbers.size());
 
     for (double number : numbers) {
-        values.infallibleAppend(JS::NumberValue(number));
+        values.push_back(v8::Number::New(cx, number));
     }
 
-    return JS::NewArrayObject(cx, values);
+    return JSUtils::NewArray(cx, values);
 }
 
-static JSObject *BoxArray(JSContext *cx, const std::vector<TextBox> &boxes)
+static v8::Local<v8::Object> BoxArray(v8::Isolate *cx, const std::vector<TextBox> &boxes)
 {
     std::vector<double> numbers;
 
@@ -403,7 +323,7 @@ static JSObject *BoxArray(JSContext *cx, const std::vector<TextBox> &boxes)
 }
 
 /* [x, y, width, height, ...] : what the characters from |start| to |end| cover, a box per line and per run */
-JSObject *JSParagraph::JS_rects(JSContext *cx, uint32_t start, uint32_t end)
+v8::Local<v8::Object> JSParagraph::JS_rects(v8::Isolate *cx, uint32_t start, uint32_t end)
 {
     skia::textlayout::Paragraph *paragraph = m_Paragraph->get();
     std::vector<TextBox> boxes;
@@ -416,7 +336,7 @@ JSObject *JSParagraph::JS_rects(JSContext *cx, uint32_t start, uint32_t end)
 }
 
 /* [x, y, width, height, ...] : where each placeholder is */
-JSObject *JSParagraph::JS_placeholders(JSContext *cx)
+v8::Local<v8::Object> JSParagraph::JS_placeholders(v8::Isolate *cx)
 {
     skia::textlayout::Paragraph *paragraph = m_Paragraph->get();
     std::vector<TextBox> boxes;
@@ -429,7 +349,7 @@ JSObject *JSParagraph::JS_placeholders(JSContext *cx)
 }
 
 /* [start, end, left, top, width, height, baseline, ...] : each line, |end| without the line break */
-JSObject *JSParagraph::JS_lines(JSContext *cx)
+v8::Local<v8::Object> JSParagraph::JS_lines(v8::Isolate *cx)
 {
     std::vector<LineMetrics> lines;
     std::vector<double> numbers;
@@ -450,7 +370,7 @@ JSObject *JSParagraph::JS_lines(JSContext *cx)
 }
 
 /* [x, top, height] : where the caret is before the character at |offset| */
-JSObject *JSParagraph::JS_caret(JSContext *cx, uint32_t offset)
+v8::Local<v8::Object> JSParagraph::JS_caret(v8::Isolate *cx, uint32_t offset)
 {
     float x = 0, top = 0, height = 0;
 
@@ -465,14 +385,14 @@ JSObject *JSParagraph::JS_caret(JSContext *cx, uint32_t offset)
     caret doesn't go into), null when there is none (the end of the text).
     A line feed has no width.
 */
-JSObject *JSParagraph::JS_cluster(JSContext *cx, uint32_t offset)
+v8::Local<v8::Object> JSParagraph::JS_cluster(v8::Isolate *cx, uint32_t offset)
 {
     size_t start = 0, end = 0;
     SkRect bounds;
     bool rtl = false;
 
     if (!m_Paragraph->cluster(offset, &start, &end, &bounds, &rtl)) {
-        return nullptr;
+        return {};
     }
 
     return NumberArray(cx, { static_cast<double>(start), static_cast<double>(end), bounds.left(), bounds.top(),
@@ -506,7 +426,7 @@ double JSParagraph::JS_offsetAt(double x, double y)
 }
 
 #define PARAGRAPH_GETTER(name, expression)                                     \
-    bool JSParagraph::JSGetter_##name(JSContext *cx, JS::MutableHandleValue vp) \
+    bool JSParagraph::JSGetter_##name(v8::Isolate *cx, JSRval vp) \
     {                                                                          \
         skia::textlayout::Paragraph *paragraph = m_Paragraph->get();           \
                                                                                \
@@ -523,7 +443,7 @@ PARAGRAPH_GETTER(baseline, paragraph->getAlphabeticBaseline())
 PARAGRAPH_GETTER(lineCount, paragraph->lineNumber())
 #undef PARAGRAPH_GETTER
 
-bool JSParagraph::JSGetter_length(JSContext *cx, JS::MutableHandleValue vp)
+bool JSParagraph::JSGetter_length(v8::Isolate *cx, JSRval vp)
 {
     vp.setNumber(static_cast<double>(m_Paragraph->length()));
 
@@ -531,7 +451,7 @@ bool JSParagraph::JSGetter_length(JSContext *cx, JS::MutableHandleValue vp)
 }
 
 /* The text has more lines than the maxLines it was given */
-bool JSParagraph::JSGetter_truncated(JSContext *cx, JS::MutableHandleValue vp)
+bool JSParagraph::JSGetter_truncated(v8::Isolate *cx, JSRval vp)
 {
     skia::textlayout::Paragraph *paragraph = m_Paragraph->get();
 
@@ -541,7 +461,7 @@ bool JSParagraph::JSGetter_truncated(JSContext *cx, JS::MutableHandleValue vp)
 }
 
 /* Changes when the lines were computed again (another width, another text) */
-bool JSParagraph::JSGetter_revision(JSContext *cx, JS::MutableHandleValue vp)
+bool JSParagraph::JSGetter_revision(v8::Isolate *cx, JSRval vp)
 {
     vp.setNumber(m_Paragraph->revision());
 
@@ -587,7 +507,7 @@ JSPropertySpec *JSParagraph::ListProperties()
     return props;
 }
 
-void JSParagraph::RegisterObject(JSContext *cx)
+void JSParagraph::RegisterObject(v8::Isolate *cx)
 {
     JSParagraph::ExposeClass(cx, "Paragraph");
 }

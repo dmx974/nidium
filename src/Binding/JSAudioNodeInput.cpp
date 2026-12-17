@@ -23,40 +23,40 @@ using namespace Nidium::AV;
 namespace Nidium {
 namespace Binding {
 
-static AudioNodeInput *Input(JSContext *cx, AudioNodeDSP *node, const char *method)
+static AudioNodeInput *Input(v8::Isolate *cx, AudioNodeDSP *node, const char *method)
 {
     if (!node || strcmp(node->getType(), "input") != 0) {
-        JS_ReportErrorUTF8(cx, "%s() is a method of the input node", method);
+        JSUtils::ReportError(cx, "%s() is a method of the input node", method);
         return nullptr;
     }
     return static_cast<AudioNodeInput *>(node);
 }
 
-static bool SetString(JSContext *cx, JS::HandleObject obj, const char *name, const std::string &value)
+static bool SetString(v8::Isolate *cx, v8::Local<v8::Object> obj, const char *name, const std::string &value)
 {
-    JS::RootedString str(cx, JSUtils::NewString(cx, value.c_str(), value.size()));
-    if (!str) {
+    v8::Local<v8::String> str = JSUtils::NewString(cx, value.c_str(), value.size());
+    if (str.IsEmpty()) {
         return false;
     }
-    JS::RootedValue v(cx, JS::StringValue(str));
-    return JS_SetProperty(cx, obj, name, v);
+    v8::Local<v8::Value> v = v8::Local<v8::Value>(str);
+    return JSUtils::SetProperty(cx, obj, name, v);
 }
 
-static bool SetNumber(JSContext *cx, JS::HandleObject obj, const char *name, double value)
+static bool SetNumber(v8::Isolate *cx, v8::Local<v8::Object> obj, const char *name, double value)
 {
-    JS::RootedValue v(cx, JS::NumberValue(value));
-    return JS_SetProperty(cx, obj, name, v);
+    v8::Local<v8::Value> v = v8::Number::New(cx, value);
+    return JSUtils::SetProperty(cx, obj, name, v);
 }
 
 /* { id, name, backend, sampleRate, channels, period, latency } of the device played, or null */
-static bool DeviceInfo(JSContext *cx, AudioInput *dev, JS::MutableHandleValue rval)
+static bool DeviceInfo(v8::Isolate *cx, AudioInput *dev, JSRval rval)
 {
     if (dev == nullptr) {
         rval.setNull();
         return true;
     }
-    JS::RootedObject obj(cx, JS_NewPlainObject(cx));
-    if (!obj || !SetString(cx, obj, "id", dev->id()) || !SetString(cx, obj, "name", dev->name())
+    v8::Local<v8::Object> obj = JSUtils::NewObject(cx);
+    if (obj.IsEmpty() || !SetString(cx, obj, "id", dev->id()) || !SetString(cx, obj, "name", dev->name())
         || !SetString(cx, obj, "backend", dev->backend())
         || !SetNumber(cx, obj, "sampleRate", dev->sampleRate())
         || !SetNumber(cx, obj, "channels", dev->channels())
@@ -64,7 +64,7 @@ static bool DeviceInfo(JSContext *cx, AudioInput *dev, JS::MutableHandleValue rv
         || !SetNumber(cx, obj, "latency", dev->deviceLatency())) {
         return false;
     }
-    rval.setObject(*obj);
+    rval.setObject(obj);
     return true;
 }
 
@@ -73,16 +73,16 @@ static bool DeviceInfo(JSContext *cx, AudioInput *dev, JS::MutableHandleValue rv
     Audio.inputs(), "default", "loopback", "virtual[:options]"). Returns
     what device() returns, throws if it can't be opened.
 */
-bool JSAudioNodeDSP::JS_open(JSContext *cx, JS::CallArgs &args)
+bool JSAudioNodeDSP::JS_open(v8::Isolate *cx, JSCallArgs &args)
 {
     AudioNodeInput *input = Input(cx, this->dsp(), "open");
     if (!input) {
         return false;
     }
     std::string id = "default";
-    if (args.length() > 0 && !args[0].isUndefined() && !args[0].isNull()) {
-        JS::RootedString str(cx, JS::ToString(cx, args[0]));
-        if (!str) {
+    if (args.length() > 0 && !args[0]->IsUndefined() && !args[0]->IsNull()) {
+        v8::Local<v8::String> str = JSUtils::ToString(cx, args[0]);
+        if (str.IsEmpty()) {
             return false;
         }
         JSAutoByteString cid(cx, str);
@@ -90,14 +90,14 @@ bool JSAudioNodeDSP::JS_open(JSContext *cx, JS::CallArgs &args)
     }
     std::string error;
     if (!input->open(id, &error)) {
-        JS_ReportErrorUTF8(cx, "Cannot open the input \"%s\" : %s", id.c_str(), error.c_str());
+        JSUtils::ReportError(cx, "Cannot open the input \"%s\" : %s", id.c_str(), error.c_str());
         return false;
     }
     return DeviceInfo(cx, input->device(), args.rval());
 }
 
 /* close() : stops playing the device (the node gives silence) */
-bool JSAudioNodeDSP::JS_close(JSContext *cx, JS::CallArgs &args)
+bool JSAudioNodeDSP::JS_close(v8::Isolate *cx, JSCallArgs &args)
 {
     AudioNodeInput *input = Input(cx, this->dsp(), "close");
     if (!input) {
@@ -109,7 +109,7 @@ bool JSAudioNodeDSP::JS_close(JSContext *cx, JS::CallArgs &args)
 }
 
 /* device() : { id, name, backend, sampleRate, channels, period, latency }, or null */
-bool JSAudioNodeDSP::JS_device(JSContext *cx, JS::CallArgs &args)
+bool JSAudioNodeDSP::JS_device(v8::Isolate *cx, JSCallArgs &args)
 {
     AudioNodeInput *input = Input(cx, this->dsp(), "device");
     if (!input) {
@@ -123,38 +123,36 @@ bool JSAudioNodeDSP::JS_device(JSContext *cx, JS::CallArgs &args)
     plays these samples (|channels| interleaved), once after what it was
     given before, or in a loop. False for a real device.
 */
-bool JSAudioNodeDSP::JS_inject(JSContext *cx, JS::CallArgs &args)
+bool JSAudioNodeDSP::JS_inject(v8::Isolate *cx, JSCallArgs &args)
 {
     AudioNodeInput *input = Input(cx, this->dsp(), "inject");
     if (!input) {
         return false;
     }
-    if (args.length() < 1 || !args[0].isObject() || !JS_IsFloat32Array(&args[0].toObject())) {
-        JS_ReportErrorUTF8(cx, "inject(Float32Array[, channels[, loop]])");
+    if (args.length() < 1 || !args[0]->IsObject() || !args[0]->IsFloat32Array()) {
+        JSUtils::ReportError(cx, "inject(Float32Array[, channels[, loop]])");
         return false;
     }
     int channels = 1;
-    if (args.length() > 1 && !JS::ToInt32(cx, args[1], &channels)) {
+    if (args.length() > 1 && !JSUtils::ToInt32(cx, args[1], &channels)) {
         return false;
     }
     if (channels < 1 || channels > 2) {
-        JS_ReportErrorUTF8(cx, "inject() takes 1 or 2 channels");
+        JSUtils::ReportError(cx, "inject() takes 1 or 2 channels");
         return false;
     }
-    bool loop = args.length() > 2 && JS::ToBoolean(args[2]);
+    bool loop = args.length() > 2 && JSUtils::ToBoolean(cx, args[2]);
 
     AudioInput *dev = input->device();
     if (!dev) {
         args.rval().setBoolean(false);
         return true;
     }
-    JS::RootedObject arr(cx, &args[0].toObject());
+    v8::Local<v8::Object> arr = args[0].As<v8::Object>();
     std::vector<float> copy;
     {
-        JS::AutoCheckCannotGC nogc;
-        bool shared;
-        const float *data = JS_GetFloat32ArrayData(arr, &shared, nogc);
-        size_t n          = JS_GetTypedArrayLength(arr);
+        const float *data = static_cast<float *>(JSUtils::ViewData(arr));
+        size_t n          = arr.As<v8::TypedArray>()->Length();
         copy.assign(data, data + n);
     }
     args.rval().setBoolean(dev->inject(copy.data(), copy.size() / channels, channels, loop));
@@ -162,27 +160,27 @@ bool JSAudioNodeDSP::JS_inject(JSContext *cx, JS::CallArgs &args)
 }
 
 /* Audio.inputs() : [{ id, name, channels, sampleRate, isDefault }], the default one first */
-bool JSAudio::JS_inputs(JSContext *cx, JS::CallArgs &args)
+bool JSAudio::JS_inputs(v8::Isolate *cx, JSCallArgs &args)
 {
     std::vector<AudioInput::Device> list = AudioInput::List();
-    JS::RootedObject arr(cx, JS::NewArrayObject(cx, list.size()));
-    if (!arr) {
+    v8::Local<v8::Object> arr = JSUtils::NewArray(cx, static_cast<uint32_t>(list.size()));
+    if (arr.IsEmpty()) {
         return false;
     }
     for (size_t i = 0; i < list.size(); i++) {
         const AudioInput::Device &d = list[i];
-        JS::RootedObject obj(cx, JS_NewPlainObject(cx));
-        if (!obj || !SetString(cx, obj, "id", d.id) || !SetString(cx, obj, "name", d.name)
+        v8::Local<v8::Object> obj = JSUtils::NewObject(cx);
+        if (obj.IsEmpty() || !SetString(cx, obj, "id", d.id) || !SetString(cx, obj, "name", d.name)
             || !SetNumber(cx, obj, "channels", d.channels) || !SetNumber(cx, obj, "sampleRate", d.sampleRate)) {
             return false;
         }
-        JS::RootedValue isDefault(cx, JS::BooleanValue(d.isDefault));
-        JS::RootedValue v(cx, JS::ObjectValue(*obj));
-        if (!JS_SetProperty(cx, obj, "isDefault", isDefault) || !JS_SetElement(cx, arr, i, v)) {
+        v8::Local<v8::Value> isDefault = v8::Boolean::New(cx, d.isDefault);
+        v8::Local<v8::Value> v = obj;
+        if (!JSUtils::SetProperty(cx, obj, "isDefault", isDefault) || !JSUtils::SetElement(cx, arr, static_cast<uint32_t>(i), v)) {
             return false;
         }
     }
-    args.rval().setObject(*arr);
+    args.rval().setObject(arr);
     return true;
 }
 

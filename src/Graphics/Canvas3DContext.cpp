@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "SystemInterface.h"
+#include "Core/Utils.h"
 
 #include "Graphics/GLHeader.h"
 #include "Graphics/SkiaContext.h"
@@ -56,14 +57,19 @@ namespace Graphics {
 
 /*
     A canvas can be given any size, a drawing buffer can't : past what the GPU
-    takes (a texture of Metal bigger than its limit ends the process) or a
+    takes (a texture of Metal bigger than its limit ends the process ; a small
+    GPU stops at 4096, ANGLEContext::MaxSize()) or a
     reasonable amount of memory, the buffer is smaller than its canvas and
     stretched to it, as WebGL says (drawingBufferWidth tells). Scaled down by
     steps, as Chrome does.
 */
 static void ClampDrawingBuffer(int *width, int *height)
 {
-    static const int kMaxSide       = 16384;
+#ifdef NIDIUM_WEBGL_ANGLE
+    const int kMaxSide = ANGLEContext::MaxSize();
+#else
+    static const int kMaxSide = 16384;
+#endif
     static const int64_t kMaxPixels = 64 * 1024 * 1024;
 
     int w = nidium_max(*width, 0), h = nidium_max(*height, 0);
@@ -96,7 +102,7 @@ Canvas3DContext::~Canvas3DContext()
 }
 
 Canvas3DContext::Canvas3DContext(CanvasHandler *handler,
-                                 JSContext *cx,
+                                 v8::Isolate *cx,
                                  int width,
                                  int height,
                                  UIInterface *ui,
@@ -758,7 +764,7 @@ bool Canvas3DContext::createFBO(int width, int height)
 
     if (!validateCurrentFBO()) {
         ndm_log(NDM_LOG_ERROR, "Canvas3DContext", "Failed on FBO step 1");
-        exit(1);
+        Core::Utils::Exit(1);
         return false;
     }
 
@@ -788,7 +794,7 @@ bool Canvas3DContext::createFBO(int width, int height)
 
     if (!validateCurrentFBO()) {
         ndm_log(NDM_LOG_ERROR, "Canvas3DContext", "Failed on FBO step 2");
-        exit(1);
+        Core::Utils::Exit(1);
         return false;
     }
 

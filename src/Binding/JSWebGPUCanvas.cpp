@@ -7,11 +7,11 @@
 
 #include <math.h>
 
-#include <js/Array.h>
 
 #include "Binding/JSGlobal.h"
 #include "Binding/JSWebGPUGenerated.h"
 #include "Graphics/CanvasHandler.h"
+#include "Interface/FrameTrace.h"
 
 using Nidium::Graphics::CanvasHandler;
 using Nidium::Graphics::GPUSwapChain;
@@ -37,7 +37,7 @@ JSGPUCanvasContext::~JSGPUCanvasContext()
     delete m_Previous;
 }
 
-void JSGPUCanvasContext::jsTrace(class JSTracer *trc)
+void JSGPUCanvasContext::jsTrace(JSTracer *trc)
 {
     this->traceHandler(trc);
 
@@ -67,6 +67,7 @@ void JSGPUCanvasContext::setSize(float width, float height, bool redraw)
     /* "Replace the drawing buffer" : the configuration stays, what was drawn is lost */
     if (m_SwapChain) {
         this->replaceSwapChain();
+        Interface::FrameTrace::Count(Interface::FrameTrace::GPUResized);
     }
 }
 
@@ -123,11 +124,14 @@ void JSGPUCanvasContext::replaceSwapChain()
 
 sk_sp<SkImage> JSGPUCanvasContext::composeImage(Composed *info)
 {
+    NIDIUM_PROFILE_SCOPE("WebGPU canvas: what it shows (composeImage)");
+
     sk_sp<SkImage> image;
 
     if (m_SwapChain) {
         if (m_SwapChain->present()) {
             this->expireTexture();
+            Interface::FrameTrace::Count(Interface::FrameTrace::GPUImages);
         }
 
         if ((image = m_SwapChain->image())) {
@@ -136,6 +140,7 @@ sk_sp<SkImage> JSGPUCanvasContext::composeImage(Composed *info)
             m_Previous = nullptr;
 
             info->content = (m_Generation << 40) + m_SwapChain->version();
+            Interface::FrameTrace::Count(Interface::FrameTrace::GPUShown);
 
             return image;
         }
@@ -143,9 +148,12 @@ sk_sp<SkImage> JSGPUCanvasContext::composeImage(Composed *info)
 
     if (m_Previous && (image = m_Previous->image())) {
         info->content = (m_PreviousGeneration << 40) + m_Previous->version();
+        Interface::FrameTrace::Count(Interface::FrameTrace::GPUShownOld);
 
         return image;
     }
+
+    Interface::FrameTrace::Count(Interface::FrameTrace::GPUShownNothing);
 
     /* Not configured, or nothing was drawn yet : nothing is shown */
     info->empty = true;
@@ -158,11 +166,11 @@ static const EnumName kAlphaModes[]   = { { "opaque", 0 }, { "premultiplied", 1 
 static const EnumName kColorSpaces[]  = { { "display-p3", 1 }, { "srgb", 0 } };
 static const EnumName kToneMappings[] = { { "extended", 1 }, { "standard", 0 } };
 
-bool JSGPUCanvasContext::JS_configure(JSContext *cx, JS::CallArgs &args)
+bool JSGPUCanvasContext::JS_configure(v8::Isolate *cx, JSCallArgs &args)
 {
     Scratch s(cx, "GPUCanvasContext.configure");
-    JS::RootedObject dict(cx);
-    JS::RootedValue v(cx);
+    v8::Local<v8::Object> dict;
+    v8::Local<v8::Value> v;
     GPUSwapChain::Config config;
     uint32_t alphaMode = 0, colorSpace = 0, toneMapping = 0;
 
@@ -170,7 +178,7 @@ bool JSGPUCanvasContext::JS_configure(JSContext *cx, JS::CallArgs &args)
         return false;
     }
 
-    if (!dict) {
+    if (dict.IsEmpty()) {
         return Required(s, "configuration");
     }
 
@@ -179,18 +187,18 @@ bool JSGPUCanvasContext::JS_configure(JSContext *cx, JS::CallArgs &args)
         return false;
     }
 
-    if (v.isUndefined()) {
+    if (v->IsUndefined()) {
         return Required(s, "GPUCanvasConfiguration.device");
     }
 
-    JS::RootedValue device(cx, v);
+    v8::Local<v8::Value> device = v;
 
     if (!ToHandle<JSGPUDevice>(s, v, &config.device, "GPUCanvasConfiguration.device", false)
         || !GetMember(s, dict, "format", &v)) {
         return false;
     }
 
-    if (v.isUndefined()) {
+    if (v->IsUndefined()) {
         return Required(s, "GPUCanvasConfiguration.format");
     }
 
@@ -207,7 +215,7 @@ bool JSGPUCanvasContext::JS_configure(JSContext *cx, JS::CallArgs &args)
         return false;
     }
 
-    if (!v.isUndefined()) {
+    if (!v->IsUndefined()) {
         uint32_t usage = 0;
 
         if (!ToInt(s, v, &usage, "GPUCanvasConfiguration.usage", kEnforceRange)) {
@@ -221,14 +229,14 @@ bool JSGPUCanvasContext::JS_configure(JSContext *cx, JS::CallArgs &args)
         return false;
     }
 
-    if (!v.isUndefined()) {
-        JS::RootedValueVector formats(cx);
+    if (!v->IsUndefined()) {
+        std::vector<v8::Local<v8::Value>> formats;
 
         if (!ToSequence(s, v, &formats, "GPUCanvasConfiguration.viewFormats")) {
             return false;
         }
 
-        for (size_t i = 0; i < formats.length(); i++) {
+        for (size_t i = 0; i < formats.size(); i++) {
             WGPUTextureFormat format;
 
             if (!ToEnum(s, formats[i], &format, "GPUCanvasConfiguration.viewFormats")) {
@@ -240,19 +248,19 @@ bool JSGPUCanvasContext::JS_configure(JSContext *cx, JS::CallArgs &args)
     }
 
     if (!GetMember(s, dict, "colorSpace", &v)
-        || (!v.isUndefined()
+        || (!v->IsUndefined()
             && !FindEnum(s, v, kColorSpaces, 2, &colorSpace, "GPUCanvasConfiguration.colorSpace",
                          "PredefinedColorSpace"))
         || !GetMember(s, dict, "toneMapping", &v)) {
         return false;
     }
 
-    if (!v.isNullOrUndefined()) {
-        JS::RootedObject tone(cx);
+    if (!v->IsNullOrUndefined()) {
+        v8::Local<v8::Object> tone;
 
         if (!ToDictionary(s, v, &tone, "GPUCanvasConfiguration.toneMapping")
             || !GetMember(s, tone, "mode", &v)
-            || (!v.isUndefined()
+            || (!v->IsUndefined()
                 && !FindEnum(s, v, kToneMappings, 2, &toneMapping, "GPUCanvasToneMapping.mode",
                              "GPUCanvasToneMappingMode"))) {
             return false;
@@ -260,7 +268,7 @@ bool JSGPUCanvasContext::JS_configure(JSContext *cx, JS::CallArgs &args)
     }
 
     if (!GetMember(s, dict, "alphaMode", &v)
-        || (!v.isUndefined()
+        || (!v->IsUndefined()
             && !FindEnum(s, v, kAlphaModes, 2, &alphaMode, "GPUCanvasConfiguration.alphaMode",
                          "GPUCanvasAlphaMode"))) {
         return false;
@@ -276,7 +284,7 @@ bool JSGPUCanvasContext::JS_configure(JSContext *cx, JS::CallArgs &args)
 
     m_SwapChain = new GPUSwapChain(config);
 
-    m_Device = &device.toObject();
+    m_Device = device.As<v8::Object>();
     /* Kept to be told : nothing is converted for a color space, nor shown out of the range of the display */
     m_ColorSpace  = colorSpace ? "display-p3" : "srgb";
     m_ToneMapping = toneMapping ? "extended" : "standard";
@@ -284,7 +292,7 @@ bool JSGPUCanvasContext::JS_configure(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSGPUCanvasContext::JS_unconfigure(JSContext *cx, JS::CallArgs &args)
+bool JSGPUCanvasContext::JS_unconfigure(v8::Isolate *cx, JSCallArgs &args)
 {
     this->dropSwapChains();
 
@@ -293,7 +301,7 @@ bool JSGPUCanvasContext::JS_unconfigure(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSGPUCanvasContext::JS_getConfiguration(JSContext *cx, JS::CallArgs &args)
+bool JSGPUCanvasContext::JS_getConfiguration(v8::Isolate *cx, JSCallArgs &args)
 {
     if (!m_SwapChain) {
         args.rval().setNull();
@@ -301,59 +309,61 @@ bool JSGPUCanvasContext::JS_getConfiguration(JSContext *cx, JS::CallArgs &args)
     }
 
     const GPUSwapChain::Config &config = m_SwapChain->config();
-    JS::RootedObject obj(cx, JS_NewPlainObject(cx));
-    JS::RootedObject tone(cx, JS_NewPlainObject(cx));
-    JS::RootedValueVector formats(cx);
-    JS::RootedValue v(cx);
+    v8::Local<v8::Object> obj = JSUtils::NewObject(cx);
+    v8::Local<v8::Object> tone = JSUtils::NewObject(cx);
+    std::vector<v8::Local<v8::Value>> formats;
+    v8::Local<v8::Value> v;
 
-    if (!obj || !tone) {
+    if (obj.IsEmpty() || tone.IsEmpty()) {
         return false;
     }
 
-    auto string = [&](JS::HandleObject target, const char *name, const char *text) {
-        JSString *str = JS_NewStringCopyZ(cx, text);
+    auto string = [&](v8::Local<v8::Object> target, const char *name, const char *text) {
+        v8::Local<v8::String> str = JSUtils::NewString(cx, text);
 
-        if (!str) {
+        if (str.IsEmpty()) {
             return false;
         }
 
-        v.setString(str);
+        v = str;
 
-        return JS_DefineProperty(cx, target, name, v, JSPROP_ENUMERATE);
+        return JSUtils::DefineProperty(cx, target, name, v, JSPROP_ENUMERATE);
     };
 
-    v.setObjectOrNull(m_Device);
+    v = JSUtils::ObjectOrNullValue(cx, m_Device);
 
-    if (!JS_DefineProperty(cx, obj, "device", v, JSPROP_ENUMERATE)
+    if (!JSUtils::DefineProperty(cx, obj, "device", v, JSPROP_ENUMERATE)
         || !string(obj, "format", FromEnum(config.format))
-        || !JS_DefineProperty(cx, obj, "usage", static_cast<uint32_t>(config.usage), JSPROP_ENUMERATE)) {
+        || !JSUtils::DefineProperty(cx, obj, "usage", static_cast<uint32_t>(config.usage), JSPROP_ENUMERATE)) {
         return false;
     }
 
     for (WGPUTextureFormat format : config.viewFormats) {
-        JSString *str = JS_NewStringCopyZ(cx, FromEnum(format));
+        v8::Local<v8::String> str = JSUtils::NewString(cx, FromEnum(format));
 
-        if (!str || !formats.append(JS::StringValue(str))) {
+        if (str.IsEmpty()) {
             return false;
         }
+
+        formats.push_back(str);
     }
 
-    JS::RootedObject list(cx, JS::NewArrayObject(cx, formats));
+    v8::Local<v8::Object> list = JSUtils::NewArray(cx, formats);
 
-    if (!list || !JS_DefineProperty(cx, obj, "viewFormats", list, JSPROP_ENUMERATE)
+    if (list.IsEmpty() || !JSUtils::DefineProperty(cx, obj, "viewFormats", list, JSPROP_ENUMERATE)
         || !string(obj, "colorSpace", m_ColorSpace.c_str())
         || !string(tone, "mode", m_ToneMapping.c_str())
-        || !JS_DefineProperty(cx, obj, "toneMapping", tone, JSPROP_ENUMERATE)
+        || !JSUtils::DefineProperty(cx, obj, "toneMapping", tone, JSPROP_ENUMERATE)
         || !string(obj, "alphaMode", config.opaque ? "opaque" : "premultiplied")) {
         return false;
     }
 
-    args.rval().setObject(*obj);
+    args.rval().setObject(obj);
 
     return true;
 }
 
-bool JSGPUCanvasContext::JS_getCurrentTexture(JSContext *cx, JS::CallArgs &args)
+bool JSGPUCanvasContext::JS_getCurrentTexture(v8::Isolate *cx, JSCallArgs &args)
 {
     if (!m_SwapChain) {
         JSGlobal::ThrowDOMException(cx, "InvalidStateError",
@@ -364,14 +374,16 @@ bool JSGPUCanvasContext::JS_getCurrentTexture(JSContext *cx, JS::CallArgs &args)
     if (!m_Texture) {
         WGPUTexture texture = m_SwapChain->acquire();
 
+        Interface::FrameTrace::Count(Interface::FrameTrace::GPUTextures);
+
         if (texture) {
             /* One for the JS object */
             wgpuTextureAddRef(texture);
         }
 
-        JSObject *obj = JSGPUTexture::New(cx, texture);
+        v8::Local<v8::Object> obj = JSGPUTexture::New(cx, texture);
 
-        if (!obj) {
+        if (obj.IsEmpty()) {
             return false;
         }
 
@@ -383,9 +395,9 @@ bool JSGPUCanvasContext::JS_getCurrentTexture(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSGPUCanvasContext::JSGetter_canvas(JSContext *cx, JS::MutableHandleValue vp)
+bool JSGPUCanvasContext::JSGetter_canvas(v8::Isolate *cx, JSRval vp)
 {
-    vp.setObjectOrNull(m_Handler ? m_Handler->m_JsObj.get() : nullptr);
+    vp.setObjectOrNull(m_Handler ? m_Handler->m_JsObj.get(cx) : v8::Local<v8::Object>());
 
     return true;
 }
@@ -413,7 +425,7 @@ JSPropertySpec *JSGPUCanvasContext::ListProperties()
     return props;
 }
 
-void JSGPUCanvasContext::RegisterObject(JSContext *cx)
+void JSGPUCanvasContext::RegisterObject(v8::Isolate *cx)
 {
     JSGPUCanvasContext::ExposeClass(cx, "GPUCanvasContext");
 }

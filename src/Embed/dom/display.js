@@ -32,19 +32,22 @@
     - an inline box that has a block inside is displayed as a block.
 */
 
-const tree = require("./tree.js");
-const html = require("./html.js");
-const css = require("./css.js");
-const values = require("./cssvalues.js");
-const cascade = require("./cascade.js");
-const selectors = require("./selectors.js");
-const events = require("./events.js");
-const uievents = require("./uievents.js");
-const focusing = require("./focus.js");
-const editing = require("./editing.js");
-const painting = require("./paint.js");
-const images = require("./images.js");
-const media = require("./media.js");
+import OS from "OS";
+import * as tree from "./tree.js";
+import * as html from "./html.js";
+import * as css from "./css.js";
+import * as values from "./cssvalues.js";
+import * as cascade from "./cascade.js";
+import * as selectors from "./selectors.js";
+import * as events from "./events.js";
+import * as uievents from "./uievents.js";
+import * as focusing from "./focus.js";
+import * as editing from "./editing.js";
+import * as painting from "./paint.js";
+import * as images from "./images.js";
+import * as media from "./media.js";
+import { NativeDisplay } from "./display-native.js";
+import { makeStyloDisplay } from "./display-stylo.js";
 
 const { s_NodeType, s_Parent, s_First, s_Next, s_Local, s_NS, s_Data } = tree.symbols;
 const { ELEMENT_NODE, TEXT_NODE, HTML_NS } = tree.constants;
@@ -139,10 +142,10 @@ const genericFonts = {
     "-apple-system": "Helvetica Neue", "blinkmacsystemfont": "Helvetica Neue"
 };
 
-if (["mac", "osx", "darwin"].includes(`${require("OS").platform}`.toLowerCase())) {
+if (["mac", "osx", "darwin"].includes(`${OS.platform}`.toLowerCase())) {
     /* The font of the system (San Francisco) has no family that is listed : CoreText knows it by these names */
     for (const name of ["system-ui", "ui-sans-serif", "-apple-system", "blinkmacsystemfont"]) {
-        genericFonts[name] = ".AppleSystemUIFont";
+    genericFonts[name] = ".AppleSystemUIFont";
     }
 
     genericFonts["ui-monospace"] = ".AppleSystemUIFontMonospaced";
@@ -153,11 +156,11 @@ function fontFamilies(list) {
     const families = [];
 
     for (const item of values.split(list, ",")) {
-        const name = item.trim().replace(/^["']|["']$/g, "");
+    const name = item.trim().replace(/^["']|["']$/g, "");
 
-        if (name !== "") {
-            families.push(genericFonts[name.toLowerCase()] || name);
-        }
+    if (name !== "") {
+        families.push(genericFonts[name.toLowerCase()] || name);
+    }
     }
 
     return families;
@@ -169,65 +172,65 @@ function textStyleOf(style) {
     let text = inh.text;
 
     if (text === undefined) {
-        const size = inh.fontSize;
-        const weight = valueOf(style, "font-weight");
-        const height = valueOf(style, "line-height");
-        const space = valueOf(style, "white-space");
-        const number = weight === "bold" || weight === "bolder" ? 700 : (weight === "lighter" ? 300 : (parseInt(weight) || 400));
-        const italic = valueOf(style, "font-style") !== "normal";
-        const families = fontFamilies(valueOf(style, "font-family"));
-        const hidden = valueOf(style, "visibility") !== "visible";
-        const color = hidden ? null : paintColor(inh.color);
-        const options = { family: families, size, weight: number, italic, color: color === null ? 0 : color };
-        /* In pixels, 0 for the one of the font */
-        let lineHeight = 0;
+    const size = inh.fontSize;
+    const weight = valueOf(style, "font-weight");
+    const height = valueOf(style, "line-height");
+    const space = valueOf(style, "white-space");
+    const number = weight === "bold" || weight === "bolder" ? 700 : (weight === "lighter" ? 300 : (parseInt(weight) || 400));
+    const italic = valueOf(style, "font-style") !== "normal";
+    const families = fontFamilies(valueOf(style, "font-family"));
+    const hidden = valueOf(style, "visibility") !== "visible";
+    const color = hidden ? null : paintColor(inh.color);
+    const options = { family: families, size, weight: number, italic, color: color === null ? 0 : color };
+    /* In pixels, 0 for the one of the font */
+    let lineHeight = 0;
 
-        if (height.endsWith("px")) {
-            lineHeight = parseFloat(height);
-        } else if (height.endsWith("%")) {
-            lineHeight = size * parseFloat(height) / 100;
-        } else if (height !== "normal") {
-            lineHeight = size * (parseFloat(height) || 0);
+    if (height.endsWith("px")) {
+        lineHeight = parseFloat(height);
+    } else if (height.endsWith("%")) {
+        lineHeight = size * parseFloat(height) / 100;
+    } else if (height !== "normal") {
+        lineHeight = size * (parseFloat(height) || 0);
+    }
+
+    if (lineHeight > 0) {
+        options.lineHeight = lineHeight;
+    }
+
+    const letters = parseFloat(valueOf(style, "letter-spacing"));
+    const words = parseFloat(valueOf(style, "word-spacing"));
+
+    if (letters) {
+        options.letterSpacing = letters;
+    }
+
+    if (words) {
+        options.wordSpacing = words;
+    }
+
+    const shadow = valueOf(style, "text-shadow");
+
+    if (shadow !== "none" && !hidden) {
+        const shadows = textShadows(shadow, inh.color);
+
+        if (shadows.length > 0) {
+            options.shadows = shadows;
         }
+    }
 
-        if (lineHeight > 0) {
-            options.lineHeight = lineHeight;
-        }
-
-        const letters = parseFloat(valueOf(style, "letter-spacing"));
-        const words = parseFloat(valueOf(style, "word-spacing"));
-
-        if (letters) {
-            options.letterSpacing = letters;
-        }
-
-        if (words) {
-            options.wordSpacing = words;
-        }
-
-        const shadow = valueOf(style, "text-shadow");
-
-        if (shadow !== "none" && !hidden) {
-            const shadows = textShadows(shadow, inh.color);
-
-            if (shadows.length > 0) {
-                options.shadows = shadows;
-            }
-        }
-
-        text = inh.text = {
-            size, family: families[0] || "Helvetica Neue",
-            lineHeight: Math.round(lineHeight > 0 ? lineHeight : size * 1.2),
-            fontStyle: number >= 600 ? (italic ? "bold italic" : "bold") : (italic ? "italic" : "normal"),
-            color, align: valueOf(style, "text-align"), hidden,
-            /* White spaces : several are one, a new line is kept, lines aren't broken */
-            collapse: space === "normal" || space === "nowrap" || space === "pre-line",
-            newlines: space === "pre-line",
-            nowrap: space === "nowrap" || space === "pre",
-            transform: valueOf(style, "text-transform"),
-            /* What TextStyle takes, and the ones made of it */
-            options, plain: null, natives: null
-        };
+    text = inh.text = {
+        size, family: families[0] || "Helvetica Neue",
+        lineHeight: Math.round(lineHeight > 0 ? lineHeight : size * 1.2),
+        fontStyle: number >= 600 ? (italic ? "bold italic" : "bold") : (italic ? "italic" : "normal"),
+        color, align: valueOf(style, "text-align"), hidden,
+        /* White spaces : several are one, a new line is kept, lines aren't broken */
+        collapse: space === "normal" || space === "nowrap" || space === "pre-line",
+        newlines: space === "pre-line",
+        nowrap: space === "nowrap" || space === "pre",
+        transform: valueOf(style, "text-transform"),
+        /* What TextStyle takes, and the ones made of it */
+        options, plain: null, natives: null
+    };
     }
 
     return text;
@@ -238,24 +241,24 @@ function textShadows(value, current) {
     const out = [];
 
     for (const item of values.split(value, ",")) {
-        const numbers = [];
-        let color = null;
+    const numbers = [];
+    let color = null;
 
-        for (const part of values.split(item, " ")) {
-            if (part === "") {
-                continue;
-            }
-
-            if (/^[-+.\d]/.test(part)) {
-                numbers.push(parseFloat(part) || 0);
-            } else {
-                color = paintColor(part);
-            }
+    for (const part of values.split(item, " ")) {
+        if (part === "") {
+            continue;
         }
 
-        if (numbers.length >= 2) {
-            out.push(numbers[0], numbers[1], numbers[2] || 0, color === null ? (paintColor(current) || 0) : color);
+        if (/^[-+.\d]/.test(part)) {
+            numbers.push(parseFloat(part) || 0);
+        } else {
+            color = paintColor(part);
         }
+    }
+
+    if (numbers.length >= 2) {
+        out.push(numbers[0], numbers[1], numbers[2] || 0, color === null ? (paintColor(current) || 0) : color);
+    }
     }
 
     return out;
@@ -266,20 +269,20 @@ function decorationOf(style) {
     let decoration = style.decoration;
 
     if (decoration === undefined) {
-        const line = valueOf(style, "text-decoration-line");
-        const lines = (line.indexOf("underline") != -1 ? 1 : 0) | (line.indexOf("overline") != -1 ? 2 : 0)
-                      | (line.indexOf("line-through") != -1 ? 4 : 0);
+    const line = valueOf(style, "text-decoration-line");
+    const lines = (line.indexOf("underline") != -1 ? 1 : 0) | (line.indexOf("overline") != -1 ? 2 : 0)
+                  | (line.indexOf("line-through") != -1 ? 4 : 0);
 
-        if (lines === 0) {
-            decoration = null;
-        } else {
-            const kind = valueOf(style, "text-decoration-style");
-            const color = paintColor(valueOf(style, "text-decoration-color")) || paintColor(style.inh.color) || 0;
+    if (lines === 0) {
+        decoration = null;
+    } else {
+        const kind = valueOf(style, "text-decoration-style");
+        const color = paintColor(valueOf(style, "text-decoration-color")) || paintColor(style.inh.color) || 0;
 
-            decoration = { lines, color, kind, key: `${lines}/${color}/${kind}` };
-        }
+        decoration = { lines, color, kind, key: `${lines}/${color}/${kind}` };
+    }
 
-        style.decoration = decoration;
+    style.decoration = decoration;
     }
 
     return decoration;
@@ -288,7 +291,7 @@ function decorationOf(style) {
 /* The lines of an element and the ones of what it's in : the text of its children has both */
 function mergeDecoration(outer, own) {
     if (own === null || outer === null) {
-        return own === null ? outer : own;
+    return own === null ? outer : own;
     }
 
     const lines = outer.lines | own.lines;
@@ -301,7 +304,7 @@ function shiftOf(style, text) {
     const align = valueOf(style, "vertical-align");
 
     if (align === "baseline") {
-        return 0;
+    return 0;
     }
 
     return align === "super" ? -text.size * 0.4 : (align === "sub" ? text.size * 0.2 : (align.endsWith("px") ? -parseFloat(align) : 0));
@@ -310,40 +313,40 @@ function shiftOf(style, text) {
 /* The TextStyle of the text of a box, with the lines drawn on it, what is behind it and how far under its line it is */
 function nativeStyle(text, decoration, background, shift) {
     if (decoration === null && background === null && shift === 0) {
-        if (text.plain === null) {
-            text.plain = new TextStyle(text.options);
-        }
+    if (text.plain === null) {
+        text.plain = new TextStyle(text.options);
+    }
 
-        return text.plain;
+    return text.plain;
     }
 
     const key = `${decoration === null ? "" : decoration.key}|${background}|${shift}`;
 
     if (text.natives === null) {
-        text.natives = new Map();
+    text.natives = new Map();
     }
 
     let native = text.natives.get(key);
 
     if (native === undefined) {
-        const options = Object.assign({}, text.options);
+    const options = Object.assign({}, text.options);
 
-        if (decoration !== null && !text.hidden) {
-            options.decoration = decoration.lines;
-            options.decorationColor = decoration.color;
-            options.decorationStyle = decoration.kind;
-        }
+    if (decoration !== null && !text.hidden) {
+        options.decoration = decoration.lines;
+        options.decorationColor = decoration.color;
+        options.decorationStyle = decoration.kind;
+    }
 
-        if (background !== null && !text.hidden) {
-            options.background = background;
-        }
+    if (background !== null && !text.hidden) {
+        options.background = background;
+    }
 
-        if (shift !== 0) {
-            options.baselineShift = shift;
-        }
+    if (shift !== 0) {
+        options.baselineShift = shift;
+    }
 
-        native = new TextStyle(options);
-        text.natives.set(key, native);
+    native = new TextStyle(options);
+    text.natives.set(key, native);
     }
 
     return native;
@@ -354,21 +357,21 @@ function paragraphOf(style) {
     let paragraph = style.paragraph;
 
     if (paragraph === undefined) {
-        const text = textStyleOf(style);
-        const align = text.align === "-webkit-center" ? "center" : (text.align === "match-parent" ? "start" : text.align);
-        const clamp = parseInt(valueOf(style, "line-clamp"));
-        const options = { align, rtl: valueOf(style, "direction") === "rtl", wrap: !text.nowrap };
+    const text = textStyleOf(style);
+    const align = text.align === "-webkit-center" ? "center" : (text.align === "match-parent" ? "start" : text.align);
+    const clamp = parseInt(valueOf(style, "line-clamp"));
+    const options = { align, rtl: valueOf(style, "direction") === "rtl", wrap: !text.nowrap };
 
-        if (clamp > 0) {
-            options.maxLines = clamp;
-            options.ellipsis = "…";
-        } else if (text.nowrap && valueOf(style, "overflow-x") !== "visible"
-                   && valueOf(style, "text-overflow").indexOf("ellipsis") != -1) {
-            options.maxLines = 1;
-            options.ellipsis = "…";
-        }
+    if (clamp > 0) {
+        options.maxLines = clamp;
+        options.ellipsis = "…";
+    } else if (text.nowrap && valueOf(style, "overflow-x") !== "visible"
+               && valueOf(style, "text-overflow").indexOf("ellipsis") != -1) {
+        options.maxLines = 1;
+        options.ellipsis = "…";
+    }
 
-        paragraph = style.paragraph = { options, key: `${align}|${options.rtl}|${options.wrap}|${options.maxLines}` };
+    paragraph = style.paragraph = { options, key: `${align}|${options.rtl}|${options.wrap}|${options.maxLines}` };
     }
 
     return paragraph;
@@ -376,14 +379,14 @@ function paragraphOf(style) {
 
 function transformText(text, kind) {
     switch (kind) {
-        case "uppercase":
-            return text.toUpperCase();
-        case "lowercase":
-            return text.toLowerCase();
-        case "capitalize":
-            return text.replace(/(^|\s)\S/g, (match) => match.toUpperCase());
-        default:
-            return text;
+    case "uppercase":
+        return text.toUpperCase();
+    case "lowercase":
+        return text.toLowerCase();
+    case "capitalize":
+        return text.replace(/(^|\s)\S/g, (match) => match.toUpperCase());
+    default:
+        return text;
     }
 }
 
@@ -402,14 +405,14 @@ function buttonLabel(node) {
     const value = getAttr(node, "value");
 
     switch (type) {
-        case "submit":
-            return value === null ? "Submit" : value;
-        case "reset":
-            return value === null ? "Reset" : value;
-        case "button":
-            return value === null ? "" : value;
-        default:
-            return null;
+    case "submit":
+        return value === null ? "Submit" : value;
+    case "reset":
+        return value === null ? "Reset" : value;
+    case "button":
+        return value === null ? "" : value;
+    default:
+        return null;
     }
 }
 
@@ -418,7 +421,7 @@ let ruler = null;
 /* The width of a text on one line */
 function textWidth(text, look) {
     if (ruler === null) {
-        ruler = new Paragraph();
+    ruler = new Paragraph();
     }
 
     ruler.begin(nativeStyle(look, null, null, 0), { wrap: false });
@@ -430,73 +433,73 @@ function textWidth(text, look) {
 
 function intrinsicSize(node, style) {
     switch (node[s_Local]) {
-        case "input": {
-            const type = (getAttr(node, "type") || "text").toLowerCase();
-            const label = buttonLabel(node);
+    case "input": {
+        const type = (getAttr(node, "type") || "text").toLowerCase();
+        const label = buttonLabel(node);
 
-            if (label !== null) {
-                return [textWidth(label, textStyleOf(style)), textStyleOf(style).lineHeight];
-            }
-
-            return type === "checkbox" || type === "radio" ? null : [150, textStyleOf(style).lineHeight];
+        if (label !== null) {
+            return [textWidth(label, textStyleOf(style)), textStyleOf(style).lineHeight];
         }
-        case "textarea": {
-            /* Its "cols" and "rows" : characters of a monospace font, and lines */
-            const text = textStyleOf(style);
-            const cols = parseInt(getAttr(node, "cols"), 10), rows = parseInt(getAttr(node, "rows"), 10);
 
-            return [Math.ceil((cols > 0 ? cols : 20) * text.size * 0.6) + 20, text.lineHeight * (rows > 0 ? rows : 2)];
+        return type === "checkbox" || type === "radio" ? null : [150, textStyleOf(style).lineHeight];
+    }
+    case "textarea": {
+        /* Its "cols" and "rows" : characters of a monospace font, and lines */
+        const text = textStyleOf(style);
+        const cols = parseInt(getAttr(node, "cols"), 10), rows = parseInt(getAttr(node, "rows"), 10);
+
+        return [Math.ceil((cols > 0 ? cols : 20) * text.size * 0.6) + 20, text.lineHeight * (rows > 0 ? rows : 2)];
+    }
+    case "select":
+        return [100, textStyleOf(style).lineHeight];
+    case "img": {
+        /* The size of its image, or the one its attributes give : the third value says it keeps its proportions */
+        const picture = node[s_Picture];
+        const ready = picture !== undefined && picture !== null && picture.state === images.READY;
+        const width = parseInt(getAttr(node, "width"), 10), height = parseInt(getAttr(node, "height"), 10);
+        const natural = ready ? [picture.width, picture.height] : [0, 0];
+
+        if (width >= 0 && height >= 0) {
+            return [width, height, true];
         }
-        case "select":
-            return [100, textStyleOf(style).lineHeight];
-        case "img": {
-            /* The size of its image, or the one its attributes give : the third value says it keeps its proportions */
-            const picture = node[s_Picture];
-            const ready = picture !== undefined && picture !== null && picture.state === images.READY;
-            const width = parseInt(getAttr(node, "width"), 10), height = parseInt(getAttr(node, "height"), 10);
-            const natural = ready ? [picture.width, picture.height] : [0, 0];
 
-            if (width >= 0 && height >= 0) {
-                return [width, height, true];
-            }
-
-            if (width >= 0) {
-                return [width, natural[0] > 0 ? width * natural[1] / natural[0] : 0, true];
-            }
-
-            if (height >= 0) {
-                return [natural[1] > 0 ? height * natural[0] / natural[1] : 0, height, true];
-            }
-
-            return [natural[0], natural[1], true];
+        if (width >= 0) {
+            return [width, natural[0] > 0 ? width * natural[1] / natural[0] : 0, true];
         }
-        case "video": {
-            /* The size of the video, of its poster, or the one of HTML when neither is known */
-            const natural = media.sizeOf(node) || [300, 150];
-            const width = parseInt(getAttr(node, "width"), 10), height = parseInt(getAttr(node, "height"), 10);
 
-            if (width >= 0 && height >= 0) {
-                return [width, height, true];
-            }
-
-            if (width >= 0) {
-                return [width, width * natural[1] / natural[0], true];
-            }
-
-            if (height >= 0) {
-                return [height * natural[0] / natural[1], height, true];
-            }
-
-            return [natural[0], natural[1], true];
+        if (height >= 0) {
+            return [natural[1] > 0 ? height * natural[0] / natural[1] : 0, height, true];
         }
-        case "canvas": {
-            /* The size of its bitmap : it keeps its proportions */
-            const width = parseInt(getAttr(node, "width"), 10), height = parseInt(getAttr(node, "height"), 10);
 
-            return [width >= 0 ? width : 300, height >= 0 ? height : 150, true];
+        return [natural[0], natural[1], true];
+    }
+    case "video": {
+        /* The size of the video, of its poster, or the one of HTML when neither is known */
+        const natural = media.sizeOf(node) || [300, 150];
+        const width = parseInt(getAttr(node, "width"), 10), height = parseInt(getAttr(node, "height"), 10);
+
+        if (width >= 0 && height >= 0) {
+            return [width, height, true];
         }
-        default:
-            return null;
+
+        if (width >= 0) {
+            return [width, width * natural[1] / natural[0], true];
+        }
+
+        if (height >= 0) {
+            return [height * natural[0] / natural[1], height, true];
+        }
+
+        return [natural[0], natural[1], true];
+    }
+    case "canvas": {
+        /* The size of its bitmap : it keeps its proportions */
+        const width = parseInt(getAttr(node, "width"), 10), height = parseInt(getAttr(node, "height"), 10);
+
+        return [width >= 0 ? width : 300, height >= 0 ? height : 150, true];
+    }
+    default:
+        return null;
     }
 }
 
@@ -511,8 +514,8 @@ function layoutOf(style, itemOf, node) {
     const absolute = position === "absolute" || position === "fixed" || itemOf === ATOM;
     /* "fixed" is for a canvas what isn't scrolled with the rest of its parent : such a box is only out of the flow */
     const out = {
-        position: itemOf === ATOM || position === "fixed" ? "absolute" : position, boxSizing: valueOf(style, "box-sizing")
-    };
+    position: itemOf === ATOM || position === "fixed" ? "absolute" : position, boxSizing: valueOf(style, "box-sizing")
+};
 
     if (display === "contents") {
         out.display = "contents";
@@ -936,6 +939,39 @@ function outlineOf(style) {
     return outline;
 }
 
+/*
+    NIDIUM_BOX_PAINT chooses who paints the boxes : "native" (canvas.setBox() : a BoxStyle and the
+    paragraph of the box, without a 2D context nor any JS when it's painted) or "js" (Display.paint(),
+    a "paint" listener on the 2D context of the canvas). What native doesn't have is painted in JS
+    either way : the layers of a background, the fields, the images and the controls.
+*/
+const nativePaint = !(typeof process == "object" && process.env && process.env.NIDIUM_BOX_PAINT === "js");
+
+/* Who paints the canvas of a box (box.painter) */
+const NOBODY = 0, SCRIPT = 1, NATIVE = 2;
+
+/*
+    The BoxStyle of what paintOf() gives, the same one for each box that has this style. |bare| : without
+    its background, for the box that gave it to the window (Display.propagated)
+*/
+function boxStyleOf(paint, bare) {
+    const key = bare ? "bareStyle" : "boxStyle";
+    let style = paint[key];
+
+    if (style === undefined) {
+        const { borders, colors, outline, shadows, background } = paint;
+
+        style = paint[key] = new BoxStyle({
+            background: bare ? null : background,
+            radius: paint.radiusPercent ? `${paint.radius}%` : paint.radius,
+            borderWidth: borders === null ? 0 : [borders.top, borders.right, borders.bottom, borders.left],
+            borderColor: colors, shadows, outline
+        });
+    }
+
+    return style;
+}
+
 function paintOf(style) {
     let paint = style.paint;
 
@@ -1126,7 +1162,7 @@ class Display {
             surface: null,
             /* Where the thumb of its bar was last drawn and how high, wider under the mouse */
             barTop: -1, barSize: 0, barWide: false,
-            painter: false, opacity: 1, stamp: 0
+            painter: NOBODY, opacity: 1, stamp: 0
         };
 
         if (canvas !== null) {
@@ -1153,7 +1189,7 @@ class Display {
             canvas[s_Box] = box;
             box.bar = null;
             box.surface = null;
-            box.painter = false;
+            box.painter = NOBODY;
             box.dirty = true;
 
             if (box.opacity !== 1) {
@@ -1165,6 +1201,7 @@ class Display {
             }
 
             this.around(box);
+            this.region(box);
         }
 
         return canvas;
@@ -1177,6 +1214,25 @@ class Display {
 
         if (box.canvas !== null && box.canvas.coating !== coating) {
             box.canvas.coating = coating;
+        }
+    }
+
+    /*
+        "app-region: drag" : a press on the box, and on what it has, moves the window (one without
+        title bar, <titlebar>hidden</titlebar>); "no-drag" : not on this one (a button in a bar
+        that drags). The canvases tell nidium, which answers the system at each press.
+    */
+    region(box) {
+        if (box.canvas === null) {
+            return;
+        }
+
+        const region = box.style === null ? "none" : valueOf(box.style, "app-region");
+        const drag = region === "drag" ? true : region === "no-drag" ? false : null;
+
+        if ((box.drag ?? null) !== drag) {
+            box.drag = drag;
+            box.canvas.windowDrag = drag;
         }
     }
 
@@ -1251,10 +1307,25 @@ class Display {
         }
     }
 
-    /* The canvas paints from now on */
+    /* The canvas paints from now on, or what it paints changed : its style, its text */
     paints(box) {
-        if (!box.painter) {
-            box.painter = true;
+        if (box.painter !== SCRIPT) {
+            const paint = box.style === null ? null : paintOf(box.style);
+            const bare = box === this.propagated;
+
+            if (nativePaint && !box.leaf && box !== this.root && (paint === null || paint.layers === null || bare)) {
+                box.painter = NATIVE;
+                box.canvas.setBox(paint === null ? null : boxStyleOf(paint, bare), box.own === null ? null : box.own.paragraph);
+
+                return;
+            }
+
+            if (box.painter === NATIVE) {
+                /* It has something that is painted here now : it stays so, its canvas has a 2D context */
+                box.canvas.setBox(null);
+            }
+
+            box.painter = SCRIPT;
             box.canvas.addEventListener("paint", () => this.paint(box));
         }
 
@@ -1419,6 +1490,8 @@ class Display {
                 this.paints(box);
                 this.around(box);
             }
+
+            this.region(box);
         } else if (stale && !fromSync) {
             this.restructure(parentBox);
         }
@@ -1812,7 +1885,13 @@ class Display {
             leaf = run.leaf = run.canvas = new Canvas();
             leaf.ownSurface = false;
             leaf[s_Run] = run;
-            leaf.addEventListener("paint", () => this.paintRun(run));
+
+            if (nativePaint) {
+                leaf.setBox(null, run.paragraph);
+            } else {
+                leaf.addEventListener("paint", () => this.paintRun(run));
+            }
+
             run.shrink = -1;
             run.changed = true;
         }
@@ -1866,8 +1945,8 @@ class Display {
 
         box.canvas.setMeasure(null);
         box.canvas[s_Run] = undefined;
-        box.canvas.requestPaint();
         box.own = null;
+        this.paints(box);
 
         run.self = false;
         run.canvas = run.leaf = null;
@@ -1909,7 +1988,7 @@ class Display {
         if (box.canvas !== null) {
             this.detach(box);
             box.canvas = null;
-            box.painter = false;
+            box.painter = NOBODY;
             box.parent = null;
             box.itemOf = -1;
             box.dirty = true;
@@ -1941,14 +2020,16 @@ class Display {
                 continue;
             }
 
-            if (child.holder === holder) {
-                /* It was further in the list */
-                if (moved === null) {
-                    moved = new Set();
-                }
-
-                moved.add(child);
+            /*
+                It may be further in the old list, to be skipped there : one that only changed its
+                place, and one that was taken out of the document and put back (a node that is
+                moved : its holder was forgotten, but the old list still has it)
+            */
+            if (moved === null) {
+                moved = new Set();
             }
+
+            moved.add(child);
 
             if (j < old.length) {
                 canvas.insertBefore(child.canvas, old[j].canvas);
@@ -2129,9 +2210,10 @@ class Display {
     }
 
     /* Once per frame : the boxes that were scrolled show their bar and tell it */
+    /* False when nothing was scrolled */
     scrollPass() {
         if (this.scrolled.size === 0) {
-            return;
+            return false;
         }
 
         const list = [...this.scrolled];
@@ -2149,6 +2231,8 @@ class Display {
 
             events.fire(target, new events.Event("scroll", { bubbles: box === this.root }));
         }
+
+        return true;
     }
 
     /*
@@ -2520,10 +2604,18 @@ class Display {
         const engine = this.engine;
         const width = globalThis.innerWidth, height = globalThis.innerHeight;
 
+        /*
+            True is returned when there was nothing to do: no style to apply, no box to make, no
+            event fired. The frame then doesn't count this call as JS that may have changed
+            something (see _onbeforelayout), and an application at rest runs no frame.
+        */
+        let idle = !this.scrollPass();
+
         this.passes = 0;
-        this.scrollPass();
 
         if (width !== this.width || height !== this.height) {
+            idle = false;
+
             const first = this.width == -1;
 
             this.width = width;
@@ -2532,7 +2624,7 @@ class Display {
 
             if (!first) {
                 /* What depends on the size of the window : media queries, vw and vh */
-                engine.reset();
+                engine.resized();
                 css.updateMediaQueryLists();
                 events.fire(globalThis, new events.Event("resize"));
             }
@@ -2540,7 +2632,7 @@ class Display {
 
         if (!engine.everything && engine.pending.length == 0 && this.structure.size == 0) {
             this.updateCursor();
-            return;
+            return idle;
         }
 
         const pending = engine.take();
@@ -2622,9 +2714,10 @@ class Display {
         was at the last layout, and the atom is put where the lines of the text have it : when one of them
         changed, true is returned and the layout is computed again.
     */
+    /* True: the layout has to be computed again. Null: nothing moved, there was nothing to place */
     place() {
         if (!this.moved) {
-            return false;
+            return null;
         }
 
         let again = false;
@@ -2791,11 +2884,16 @@ class Display {
         }
 
         if (from !== this.propagated) {
-            if (this.propagated !== null && !this.propagated.dead && this.propagated.canvas !== null) {
-                this.propagated.canvas.requestPaint();
-            }
+            const before = this.propagated;
 
             this.propagated = from;
+
+            /* One paints its background again, the other doesn't anymore */
+            for (const box of [before, from]) {
+                if (box !== null && !box.dead && box.canvas !== null) {
+                    this.paints(box);
+                }
+            }
         }
 
         if (color !== this.background || layers !== this.backgroundLayers) {
@@ -2937,6 +3035,10 @@ class Display {
     paintImage(box, ctx, width, height) {
         let picture;
 
+        if (valueOf(box.style, "visibility") !== "visible") {
+            return;
+        }
+
         if (box.node[s_Local] === "video") {
             picture = media.pictureOf(box.node);
 
@@ -2960,8 +3062,13 @@ class Display {
             return;
         }
 
-        const paint = paintOf(box.style);
-        let radius = paint === null ? 0 : (paint.radiusPercent ? Math.min(width, height) * paint.radius / 100 : paint.radius);
+        /* Its corners are round whether the box paints something else or not */
+        const corner = valueOf(box.style, "border-top-left-radius");
+        let radius = parseFloat(corner) || 0;
+
+        if (corner.indexOf("%") != -1) {
+            radius = Math.min(width, height) * radius / 100;
+        }
 
         radius = Math.max(Math.min(radius, width / 2, height / 2) - insets.left, 0);
 
@@ -3352,20 +3459,16 @@ class Display {
         }
 
         const event = new (init.pointerId === 1 ? PointerEvent : type == "wheel" ? WheelEvent : MouseEvent)(type, init);
-        const box = target[s_Box];
 
-        if (box !== undefined && box !== null && !box.dead && box.canvas !== null && native.x >= 0) {
+        if (native.x >= 0) {
             /* Where the mouse is in the box of the target, from the inside of its borders */
             let at = this.offsetAt;
 
-            if (at === null || at.native !== native || at.box !== box) {
-                const place = box.canvas.getDimensions();
-                const borders = box.style === null ? null : bordersOf(box.style);
+            if (at === null || at.native !== native || at.target !== target) {
+                const origin = this.originOf(target);
 
-                at = this.offsetAt = {
-                    native, box, left: place.aleft + (borders === null ? 0 : borders.left),
-                    top: place.atop + (borders === null ? 0 : borders.top)
-                };
+                at = this.offsetAt = { native, target, left: origin === null ? NaN : origin[0],
+                                       top: origin === null ? NaN : origin[1] };
             }
 
             if (Number.isFinite(at.left) && Number.isFinite(at.top)) {
@@ -3374,6 +3477,20 @@ class Display {
         }
 
         return events.fire(target, event);
+    }
+
+    /* Where the inside of the borders of the box of an element is in the window : [left, top], null without a box */
+    originOf(target) {
+        const box = target[s_Box];
+
+        if (box === undefined || box === null || box.dead || box.canvas === null) {
+            return null;
+        }
+
+        const place = box.canvas.getDimensions();
+        const borders = box.style === null ? null : bordersOf(box.style);
+
+        return [place.aleft + (borders === null ? 0 : borders.left), place.atop + (borders === null ? 0 : borders.top)];
     }
 
     /* The elements from |element| up to the root */
@@ -3536,10 +3653,19 @@ class Display {
                 this.setState("active", this.active, new Set());
                 this.active = new Set();
 
-                this.fire(target, "pointerup", native, { button, detail: this.clicks });
+                /*
+                    A finger that pressed something and then scrolled what it's in : the press is
+                    let go and nothing is clicked. "pointercancel" is what the web says then.
+                */
+                const cancelled = Boolean(native.cancelled);
+
+                this.fire(target, cancelled ? "pointercancel" : "pointerup", native, { button, detail: this.clicks });
                 this.fire(target, "mouseup", native, { button, detail: this.clicks });
 
-                if (down !== null && down.isConnected) {
+                /* A finger that leaves isn't a mouse that stays where it is : there is no pointer anymore */
+                const gone = cancelled || Boolean(native.touch);
+
+                if (!cancelled && down !== null && down.isConnected) {
                     /* A click is for what has both the element pressed and the one released */
                     let common = target;
 
@@ -3552,6 +3678,10 @@ class Display {
                                   { button, detail: this.clicks });
                     }
                 }
+
+                if (gone) {
+                    this.leave();
+                }
                 break;
             }
             case "dblclick":
@@ -3560,11 +3690,14 @@ class Display {
             case "mousewheel": {
                 const box = target[s_Box];
 
-                if (this.fire(target, "wheel", native, { deltaX: -(native.xrel | 0), deltaY: -(native.yrel | 0), deltaMode: 0 })
+                /* In points, as the system says them (its acceleration, its momentum) : not whole numbers */
+                const dx = Number(native.xrel) || 0, dy = Number(native.yrel) || 0;
+
+                if (this.fire(target, "wheel", native, { deltaX: -dx, deltaY: -dy, deltaMode: 0 })
                     && box !== undefined && box.field !== null && box.canvas !== null) {
                     /* The text of a field is scrolled : paintField() keeps it in its limits */
-                    box.field.x -= native.xrel | 0;
-                    box.field.y -= native.yrel | 0;
+                    box.field.x -= dx;
+                    box.field.y -= dy;
                     box.canvas.requestPaint();
                 }
                 break;
@@ -3621,7 +3754,8 @@ function defineScrolling() {
         const box = scrollerOf(this);
 
         if (box === null) {
-            return 0;
+            /* A display whose boxes aren't all here tells */
+            return main !== null && main.clientSize !== undefined ? main.clientSize(this, name === "layoutWidth") : 0;
         }
 
         const borders = box.style === null ? null : bordersOf(box.style);
@@ -3679,14 +3813,40 @@ function defineScrolling() {
 }
 /* }}} */
 
+/*
+    NIDIUM_DISPLAY=native : the boxes are made by nidium from a tree of nodes (DisplayTree, see
+    display-native.js), not here. A work in progress : blocks, flex containers
+    and text, without what the rest of this file does (fields, images, scrolling, the mouse).
+*/
+const nativeDisplay = typeof process == "object" && process.env && process.env.NIDIUM_DISPLAY === "native"
+                      && typeof DisplayTree == "function";
+
+/* What display-native.js uses of this file : what is worked out of a computed style */
+const internals = {
+    layoutOf, paintOf, boxStyleOf, textStyleOf, nativeStyle, paragraphOf, decorationOf, shiftOf, isPlain, ownsText,
+    scrollOf, atomOf, paintColor, bordersOf, intrinsicSize, cursorOf, inlineDisplays, leaves, noPadding, BLOCK, ATOM,
+    FLEX, s_Box, LANE
+};
+
 /* Displays |doc| in the window */
 function install(doc) {
     baseURL = doc.baseURI || doc.URL;
-    main = new Display(doc, cascade.engineOf(doc));
+
+    if (nativeDisplay && !cascade.passive) {
+        main = new NativeDisplay(doc, cascade.engineOf(doc));
+        installHooks();
+
+        return main;
+    }
+
+    /* NIDIUM_DISPLAY=stylo : nidium styles the elements and makes their boxes, see display-stylo.js */
+    main = cascade.passive ? new (makeStyloDisplay(Display, internals))(doc, cascade.engineOf(doc))
+                           : new Display(doc, cascade.engineOf(doc));
     defineScrolling();
 
     /* What the focus and the text fields ask */
-    focusing.hooks.rendered = (element) => element[s_Box] !== undefined && !element[s_Box].dead;
+    focusing.hooks.rendered = (element) => main.rendered !== undefined ? main.rendered(element)
+                                           : element[s_Box] !== undefined && !element[s_Box].dead;
     editing.hooks.reveal = (element) => main.reveal(element);
     editing.hooks.paragraph = (element) => {
         const box = element[s_Box];
@@ -3706,12 +3866,21 @@ function install(doc) {
         }
     };
 
+    installHooks();
+
+    return main;
+}
+
+/* What each frame calls : before the layout, and after it */
+function installHooks() {
     Object.defineProperty(globalThis, "_onbeforelayout", {
+        /* Returns true when it had nothing to do: the frame doesn't run again because of it */
         value: () => {
             try {
-                main.flush();
+                return main.flush() === true;
             } catch (e) {
                 events.report(e);
+                return false;
             }
         },
         writable: true, configurable: true, enumerable: false
@@ -3728,8 +3897,6 @@ function install(doc) {
         },
         writable: true, configurable: true, enumerable: false
     });
-
-    return main;
 }
 
-module.exports = { install, Display, s_Box };
+export { install, Display, s_Box, internals };

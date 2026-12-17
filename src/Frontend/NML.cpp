@@ -17,6 +17,7 @@
 
 #include "Core/Utils.h"
 #include "Binding/JSUtils.h"
+#include "Core/Utils.h"
 
 #include "Interface/SystemInterface.h"
 #include "Interface/UIInterface.h"
@@ -49,7 +50,7 @@ static void NML_onAssetsReady(Assets *assets, void *arg);
  * njs'javascript context*/
 NML::NML(ape_global *net)
     : m_Net(net), m_Stream(NULL), m_Njs(NULL), m_Loaded(NULL),
-      m_LoadedArg(NULL), m_JSObjectLST(NULL),
+      m_LoadedArg(NULL),
       m_DefaultItemsLoaded(false)
 {
     m_Meta.title       = NULL;
@@ -62,6 +63,9 @@ NML::NML(ape_global *net)
     m_Meta.cornerRadius   = -1;
     m_Meta.titleBarStyle  = "nidium";
     m_Meta.customTitleBar = true;
+
+    m_Meta.buttons.x = -1;
+    m_Meta.buttons.y = -1;
 }
 
 void NML::setNJS(NidiumJS *js)
@@ -91,7 +95,7 @@ void NML::loadFile(const char *file, NMLLoadedCallback cb, void *arg)
     if (m_Stream == NULL) {
         SystemInterface::GetInstance()->alert("NML error : stream error",
                                               SystemInterface::ALERT_CRITIC);
-        exit(1);
+        Core::Utils::Exit(1);
     }
     /*
         Set the global working directory at the NML location
@@ -114,6 +118,8 @@ void NML::loadDefaultItems()
     Assets::Item *preload = new Assets::Item("embed://preload.js",
                                              Assets::Item::ITEM_SCRIPT, m_Net);
     preload->setTagName("__NidiumPreload__");
+    /* A module: it imports the DOM (src/Embed/dom) */
+    preload->m_IsModule = true;
 
     m_Assets->addToPendingList(preload);
 }
@@ -186,7 +192,7 @@ bool NML::loadData(char *data, size_t len, rapidxml::xml_document<> &doc)
          child = child->next_sibling()) {
         bool processed = false;
 
-        for (int i = 0; m_NmlTags[i].str != NULL; i++) {
+        for (int i = 0; m_NmlTags[i].str; i++) {
             if (!strncasecmp(m_NmlTags[i].str, child->name(),
                              child->name_size())) {
                 if (callNMLCallback(this, m_NmlTags[i].cb, child)) {
@@ -215,7 +221,7 @@ bool NML::loadData(char *data, size_t len, rapidxml::xml_document<> &doc)
     return true;
 }
 
-JSObject *NML::BuildLST(JSContext *cx, char *str, int *errorLine, std::string *error)
+v8::Local<v8::Object> NML::BuildLST(v8::Isolate *cx, char *str, int *errorLine, std::string *error)
 {
     using namespace rapidxml;
     char *originalStr = strdup(str);
@@ -236,16 +242,16 @@ JSObject *NML::BuildLST(JSContext *cx, char *str, int *errorLine, std::string *e
         } else {
             printf("NML parse error at line %d %s\n", line, err.what());
         }
-        return NULL;
+        return {};
     }
 
     return BuildLSTFromNode(cx, doc);
 }
 
-JSObject *NML::BuildLSTFromNode(JSContext *cx, rapidxml::xml_node<> &node)
+v8::Local<v8::Object> NML::BuildLSTFromNode(v8::Isolate *cx, rapidxml::xml_node<> &node)
 {
 #define NODE_PROP(where, name, val)         \
-    JS_DefineProperty(cx, where, name, val, \
+    JSUtils::DefineProperty(cx, where, name, val, \
                       JSPROP_PERMANENT | JSPROP_READONLY | JSPROP_ENUMERATE)
 
 #define NODE_STR(data, len)         \
@@ -254,55 +260,49 @@ JSObject *NML::BuildLSTFromNode(JSContext *cx, rapidxml::xml_node<> &node)
 
     using namespace rapidxml;
 
-    JS::RootedObject input(cx, JS::NewArrayObject(cx, 0));
+    v8::Local<v8::Object> input = JSUtils::NewArray(cx, 0);
 
     uint32_t idx = 0;
     for (xml_node<> *child = node.first_node(); child != NULL;
          child = child->next_sibling()) {
-        JS::RootedObject obj(cx, JS_NewPlainObject(cx));
+        v8::Local<v8::Object> obj = JSUtils::NewObject(cx);
         bool skip = false;
 
         switch (child->type()) {
             case node_data:
             case node_cdata: {
-                JS::RootedString typeStr(cx, NODE_STR("textNode", 8));
-                JS::RootedString childStr(
-                    cx, NODE_STR(child->value(), child->value_size()));
+                v8::Local<v8::String> typeStr = NODE_STR("textNode", 8);
+                v8::Local<v8::String> childStr = NODE_STR(child->value(), child->value_size());
                 NODE_PROP(obj, "type", typeStr);
                 NODE_PROP(obj, "text", childStr);
             } break;
             case node_element: {
-                JS::RootedString typeStr(
-                    cx, NODE_STR(child->name(), child->name_size()));
+                v8::Local<v8::String> typeStr = NODE_STR(child->name(), child->name_size());
                 NODE_PROP(obj, "type", typeStr);
 
-                JS::RootedObject obj_attr(
-                    cx, JS_NewPlainObject(cx));
+                v8::Local<v8::Object> obj_attr = JSUtils::NewObject(cx);
                 NODE_PROP(obj, "attributes", obj_attr);
                 for (xml_attribute<> *attr = child->first_attribute();
                      attr != NULL; attr = attr->next_attribute()) {
-                    JS::RootedString str(
-                        cx, NODE_STR(attr->value(), attr->value_size()));
+                    v8::Local<v8::String> str = NODE_STR(attr->value(), attr->value_size());
                     NODE_PROP(obj_attr, attr->name(), str);
                 }
 
                 if (!strncasecmp(child->name(), CONST_STR_LEN("script"))
-                        || !strncasecmp(child->name(), CONST_STR_LEN("template"))
-                        || !strncasecmp(child->name(), CONST_STR_LEN("nss"))) {
-                    JS::RootedObject objChildren(cx, JS_NewPlainObject(cx));
-                    JS::RootedObject childrenArray(cx, JS::NewArrayObject(cx, 1));
-                    JS::RootedString typeStr(cx, NODE_STR("textNode", 8));
-                    JS::RootedString childStr(
-                        cx, NODE_STR(child->value(), child->value_size()));
+                        || !strncasecmp(child->name(), CONST_STR_LEN("template"))) {
+                    v8::Local<v8::Object> objChildren = JSUtils::NewObject(cx);
+                    v8::Local<v8::Object> childrenArray = JSUtils::NewArray(cx, 1);
+                    v8::Local<v8::String> typeStr = NODE_STR("textNode", 8);
+                    v8::Local<v8::String> childStr = NODE_STR(child->value(), child->value_size());
 
                     NODE_PROP(objChildren, "type", typeStr);
                     NODE_PROP(objChildren, "text", childStr);
 
-                    JS_SetElement(cx, childrenArray, 0, objChildren);
+                    JSUtils::SetElement(cx, childrenArray, 0, objChildren);
 
                     NODE_PROP(obj, "children", childrenArray);
                 } else {
-                    JS::RootedObject objChildren(cx, BuildLSTFromNode(cx, *child));
+                    v8::Local<v8::Object> objChildren = BuildLSTFromNode(cx, *child);
                     NODE_PROP(obj, "children", objChildren);
                 }
             } break;
@@ -315,7 +315,7 @@ JSObject *NML::BuildLSTFromNode(JSContext *cx, rapidxml::xml_node<> &node)
             continue;
         }
         /* push to input array */
-        JS_SetElement(cx, input, idx++, obj);
+        JSUtils::SetElement(cx, input, idx++, obj);
     }
     return input;
 #undef NODE_PROP
@@ -327,7 +327,7 @@ JSObject *NML::BuildLSTFromNode(JSContext *cx, rapidxml::xml_node<> &node)
     </canvas>
     <foo></foo>
 */
-JSObject *NML::buildLST(rapidxml::xml_node<> &node)
+v8::Local<v8::Object> NML::buildLST(rapidxml::xml_node<> &node)
 {
     return BuildLSTFromNode(m_Njs->m_Cx, node);
 }
@@ -365,7 +365,7 @@ void NML::onMessage(const SharedMessages::Message &msg)
         case Stream::kEvents_Error: {
             SystemInterface::GetInstance()->alert(
                 "NML error : stream error", SystemInterface::ALERT_CRITIC);
-            exit(1);
+            Core::Utils::Exit(1);
             break;
         }
         default:
@@ -402,14 +402,13 @@ void NML::onGetContent(const char *data, size_t len)
 
     if (ret) {
         if (m_LST) {
-            m_JSObjectLST = this->buildLST(*m_LST);
-            Binding::NidiumLocalContext::RootObjectUntilShutdown(m_JSObjectLST);
+            m_JSObjectLST.set(m_Njs->getJSContext(), this->buildLST(*m_LST));
         }
     } else {
         /*
             TODO: Don't close ! (load a default NML?)
         */
-        exit(1);
+        Core::Utils::Exit(1);
     }
 
     /* Invalidate LST node since memory pool is free'd */
@@ -426,10 +425,7 @@ void NML::onGetContent(const char *data, size_t len)
 
 NML::~NML()
 {
-    if (m_JSObjectLST.get()) {
-        Binding::NidiumLocalContext::UnrootObject(m_JSObjectLST);
-        m_JSObjectLST = nullptr;
-    }
+    m_JSObjectLST.reset();
 
     if (m_Stream) {
         delete m_Stream;
@@ -475,13 +471,21 @@ void NML::onAssetsItemReady(Assets::Item *item)
 
         switch (item->m_FileType) {
             case Assets::Item::ITEM_SCRIPT: {
+                const bool preload
+                    = strcmp(item->getTagName(), "__NidiumPreload__") == 0;
                 bool isModule = item->m_IsModule;
+
                 if (!isModule && Binding::IsTypeScriptPath(item->getName())
                     && Binding::JSModuleLoader::HasESMSyntax(
                         reinterpret_cast<const char *>(data), len)) {
                     isModule = true;
                 }
-                if (isModule) {
+
+                if (isModule && !preload) {
+                    m_DeferredModules.push_back({ std::string((const char *)data, len),
+                                                  item->getName(),
+                                                  item->m_IsInline });
+                } else if (isModule) {
                     m_Njs->LoadModuleContent((char *)data, len, item->getName(),
                                              item->m_IsInline);
                 } else {
@@ -491,29 +495,24 @@ void NML::onAssetsItemReady(Assets::Item *item)
 
                 Core::Utils::StartupMark(item->getName() ? item->getName() : "script");
 
-                if (strcmp(item->getTagName(), "__NidiumPreload__") == 0) {
-                    JSContext *cx = m_Njs->getJSContext();
-                    JS::RootedObject gbl(cx, JS::CurrentGlobalOrNull(cx));
-                    JS::RootedValueArray<2> args(cx);
+                if (preload) {
+                    v8::Isolate *cx = m_Njs->getJSContext();
+                    v8::Local<v8::Object> gbl = cx->GetCurrentContext()->Global();
+                    v8::Local<v8::Value> args[2];
                     JSObjectBuilder obj(cx);
-                    JS::RootedValue rval(cx);
+                    v8::Local<v8::Value> rval;
 
-                    args[0].setObjectOrNull(obj.obj());
+                    args[0] = JSUtils::ObjectOrNullValue(cx, obj.obj());
 
                     for (auto &it : m_AppAttr) {
                         obj.set(it.first.c_str(), it.second.c_str());
                     }
 
-                    args[1].setObjectOrNull(m_JSObjectLST);
+                    args[1] = JSUtils::ObjectOrNullValue(cx, m_JSObjectLST);
 
                     JSUtils::CallFunctionName(cx, gbl, "__nidiumPreload", args,
                                         &rval);
 
-                    if (JS_IsExceptionPending(cx)) {
-                        if (!JSUtils::ReportPendingException(cx)) {
-                            JS_ClearPendingException(cx);
-                        }
-                    }
                     Core::Utils::StartupMark("framework loaded (__nidiumPreload)");
 
                     /* The window, for what follows */
@@ -527,8 +526,8 @@ void NML::onAssetsItemReady(Assets::Item *item)
                 if (jdoc == NULL) {
                     return;
                 }
-                // TODO: new style cast
-                jdoc->populateStyle(m_Njs->m_Cx, (const char *)(data), len,
+
+                jdoc->populateStyle(m_Njs->m_Cx, reinterpret_cast<const char *>(data), len,
                                     item->getName());
                 break;
             }
@@ -550,14 +549,31 @@ static void NML_onAssetsItemRead(Assets::Item *item, void *arg)
 
 void NML::onAssetsBlockReady(Assets *asset)
 {
-    JS::RootedObject lstObj(m_Njs->m_Cx, m_JSObjectLST);
+    v8::Local<v8::Object> lstObj = m_JSObjectLST;
+    JSWindow *window = JSWindow::GetObject(m_Njs);
+
     Core::Utils::StartupMark("assets ready");
 
     /* With its window, if nothing asked for it yet */
     Interface::UIInterface *ui = Context::GetObject<Frontend::Context>(m_Njs)->getUI();
 
-    JSWindow::GetObject(m_Njs)->onReady(lstObj);
+    /* The layout is made */
+    window->onReady(lstObj);
     Core::Utils::StartupMark("layout created (ready)");
+
+    /*
+        Then the module scripts run, in order. The ones that import over HTTP
+        or wait (top-level await) end later: nothing waits for them.
+    */
+    std::vector<DeferredModule> modules;
+    modules.swap(m_DeferredModules);
+
+    for (DeferredModule &module : modules) {
+        m_Njs->LoadModuleContent(module.source.data(), module.source.size(),
+                                 module.name.c_str(), module.isInline);
+    }
+
+    window->onLoaded();
 
     /* What the next frame draws is what the application shows first */
     if (ui) {
@@ -635,6 +651,29 @@ NML::nidium_xml_ret_t NML::loadMeta(rapidxml::xml_node<> &node)
 
             memcpy(m_Meta.identifier, child->value(), child->value_size());
             m_Meta.identifier[child->value_size()] = '\0';
+        } else if (MetaTagIs(child, "windowbuttons")) {
+            /* <windowbuttons>20,24</windowbuttons> : the left of the first button and their top, in points */
+            std::string value(child->value(), child->value_size());
+            int x = 0, y = 0;
+
+            if (sscanf(value.c_str(), "%d,%d", &x, &y) == 2 && x >= 0 && y >= 0 && x < 4096 && y < 4096) {
+                m_Meta.buttons.x = x;
+                m_Meta.buttons.y = y;
+            }
+        } else if (MetaTagIs(child, "minsize")) {
+            /*
+                <minsize>900x600</minsize> : the smallest size the user can give a window that is
+                resizable, in points. What a layout needs to stay readable : under it, flex items
+                shrink below their content. Left alone when it isn't two numbers.
+            */
+            std::string value(child->value(), child->value_size());
+            int width = 0, height = 0;
+
+            if (sscanf(value.c_str(), "%dx%d", &width, &height) == 2 && width > 0 && height > 0
+                && width <= XML_VP_MAX_WIDTH && height <= XML_VP_MAX_HEIGHT) {
+                m_Meta.min.width  = width;
+                m_Meta.min.height = height;
+            }
         } else if (MetaTagIs(child, "resizable")) {
             /*
                 <resizable>true</resizable> : the user can resize the window
@@ -661,6 +700,13 @@ NML::nidium_xml_ret_t NML::loadMeta(rapidxml::xml_node<> &node)
                 m_Meta.titleBarStyle = "system";
             }
             m_Meta.customTitleBar = strcmp(m_Meta.titleBarStyle, "system") != 0;
+            /*
+                <titlebar>hidden</titlebar> : no title bar. What the application draws goes up to
+                the top of the window, the buttons of the system stay over it, and the window is
+                moved from what the application says (canvas.windowDrag, "app-region" in CSS).
+                Where the system has it (macOS) : the title bar stays elsewhere.
+            */
+            m_Meta.titleBarHidden = strcasecmp(style.c_str(), "hidden") == 0;
         } else if (MetaTagIs(child, "radius")) {
             /* <radius>10</radius> : the corners of the window are rounded */
             m_Meta.cornerRadius = atoi(std::string(child->value(), child->value_size()).c_str());
@@ -736,7 +782,22 @@ NML::nidium_xml_ret_t NML::loadAssets(rapidxml::xml_node<> &node)
             item->setName("inline"); /* TODO: NML name */
             item->m_IsInline = true;
             m_Assets->addToPendingList(item);
-            item->setContent(child->value(), child->value_size(), true);
+
+            /*
+                A script in a CDATA section can have what XML refuses (a < in
+                the code): the section is then its content
+            */
+            xml_node<> *cdata = child->first_node();
+
+            while (cdata && cdata->type() != node_cdata) {
+                cdata = cdata->next_sibling();
+            }
+
+            if (cdata && child->value_size() == 0) {
+                item->setContent(cdata->value(), cdata->value_size(), true);
+            } else {
+                item->setContent(child->value(), child->value_size(), true);
+            }
         }
 
         item->setTagName(child->name());

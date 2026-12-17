@@ -61,7 +61,7 @@ public:
         framebuffer of the context, 0 : not multisampled.
     */
     Canvas3DContext(CanvasHandler *handler,
-                    struct JSContext *cx,
+                    v8::Isolate *cx,
                     int width,
                     int height,
                     Interface::UIInterface *ui,

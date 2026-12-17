@@ -7,6 +7,7 @@
 
 #include "JSUtils.h"
 #include "JSModules.h"
+#include "Binding/JSModuleLoader.h"
 #include <thread>
 #ifdef _WIN32
 #include <windows.h>
@@ -31,15 +32,14 @@ namespace Binding {
 
 // Cumulative counters only. Each observer chooses its interval, and there is
 // no sampler or allocation in the frame loop when the inspector is closed.
-static bool SystemStats(JSContext *cx, unsigned argc, JS::Value *vp)
+static bool SystemStats(v8::Isolate *cx, JSCallArgs &args)
 {
-    JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-    JS::RootedObject obj(cx, JS_NewPlainObject(cx));
-    if (!obj) return false;
+    v8::Local<v8::Object> obj = JSUtils::NewObject(cx);
+    if (obj.IsEmpty()) return false;
     bool ok = true;
     auto put = [&](const char *key, double n) {
-        JS::RootedValue value(cx, JS::NumberValue(n));
-        ok = ok && JS_SetProperty(cx, obj, key, value);
+        v8::Local<v8::Value> value = v8::Number::New(cx, n);
+        ok = ok && JSUtils::SetProperty(cx, obj, key, value);
     };
     put("cores", std::thread::hardware_concurrency());
 #ifdef _WIN32
@@ -143,40 +143,41 @@ static bool SystemStats(JSContext *cx, unsigned argc, JS::Value *vp)
     }
 #endif
 #endif
-    args.rval().setObject(*obj);
+    args.rval().setObject(obj);
     return ok;
 }
 
 
-void JSOS::RegisterObject(JSContext *cx)
+void JSOS::RegisterObject(v8::Isolate *cx)
 {
-    JSModules::RegisterEmbedded("OS", JSOS::RegisterModule);
+    JSModuleLoader::RegisterNative("OS", JSOS::RegisterModule);
 }
 
-JSObject *JSOS::RegisterModule(JSContext *cx)
+v8::Local<v8::Object> JSOS::RegisterModule(v8::Isolate *cx)
 {
-    JS::RootedObject exports(cx, JSOS::ExposeObject(cx, "OS"));
-    if (!exports || !JS_DefineFunction(cx, exports, "stats", SystemStats, 0, JSPROP_ENUMERATE)) {
-        return nullptr;
+    v8::Local<v8::Object> exports = JSOS::ExposeObject(cx, "OS");
+    if (exports.IsEmpty()
+        || !JSUtils::DefineFunction(cx, exports, "stats", JSNativeCall<SystemStats>, 0)) {
+        return v8::Local<v8::Object>();
     }
 
     // Platform
-    JS::RootedString platformStr(cx, JSUtils::NewStringWithEncoding(cx,
-                                      NIDIUM_PLATFORM, strlen(NIDIUM_PLATFORM), "utf8"));
-    JS::RootedValue platform(cx, JS::StringValue(platformStr));
+    v8::Local<v8::String> platformStr = JSUtils::NewStringWithEncoding(cx,
+                                      NIDIUM_PLATFORM, strlen(NIDIUM_PLATFORM), "utf8");
+    v8::Local<v8::Value> platform = v8::Local<v8::Value>(platformStr);
 
-    JS_DefineProperty(cx, exports, "platform", platform,
+    JSUtils::DefineProperty(cx, exports, "platform", platform,
                       JSPROP_PERMANENT | JSPROP_READONLY | JSPROP_ENUMERATE);
 
     // Language
 #ifdef NIDIUM_PRODUCT_FRONTEND
     Interface::SystemInterface* interface = Interface::SystemInterface::GetInstance();
     const char *clang = interface->getLanguage();
-    JS::RootedString langStr(cx, JSUtils::NewStringWithEncoding(cx,
-                                      clang, strlen(clang), "utf8"));
-    JS::RootedValue lang(cx, JS::StringValue(langStr));
+    v8::Local<v8::String> langStr = JSUtils::NewStringWithEncoding(cx,
+                                      clang, strlen(clang), "utf8");
+    v8::Local<v8::Value> lang = v8::Local<v8::Value>(langStr);
 
-    JS_DefineProperty(cx, exports, "language", lang,
+    JSUtils::DefineProperty(cx, exports, "language", lang,
                       JSPROP_PERMANENT | JSPROP_READONLY | JSPROP_ENUMERATE);
 #endif
 

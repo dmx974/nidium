@@ -6,32 +6,33 @@
 
 // Unexpected values given to native functions : they must throw, or be converted.
 
-Tests.register("Non-ASCII file names", function() {
+Tests.registerAsync("Non-ASCII file names", function(next) {
     var name = "File/été →.js";
     var file = new File(name, {encoding: "utf8"});
 
     file.openSync("w+");
-    file.writeSync("module.exports = __filename;");
+    file.writeSync("export default import.meta.filename;");
     file.closeSync();
 
-    try {
-        Assert.equal(File.readSync(name, {encoding: "utf8"}), "module.exports = __filename;");
-        Assert(require("../" + name).endsWith("été →.js"), "Invalid __filename");
-    } finally {
+    Assert.equal(File.readSync(name, {encoding: "utf8"}), "export default import.meta.filename;");
+
+    import("../" + name).then(function(m) {
         file.rm();
-    }
+        Assert(m.default.endsWith("été →.js"), "Invalid import.meta.filename");
+        next();
+    }, function(e) {
+        file.rm();
+        throw e;
+    });
 });
 
-Tests.register("Non-ASCII error messages", function() {
-    var error;
-
-    try {
-        require("./inexistent-é→.js");
-    } catch (e) {
-        error = e;
-    }
-
-    Assert(error && error.message.includes("inexistent-é→.js"), "Unexpected error : " + error);
+Tests.registerAsync("Non-ASCII error messages", function(next) {
+    import("./inexistent-é→.js").then(function() {
+        throw new Error("No error");
+    }, function(error) {
+        Assert(error && error.message.includes("inexistent-é→.js"), "Unexpected error : " + error);
+        next();
+    });
 });
 
 Tests.register("Structured clone of functions", function() {
@@ -45,19 +46,26 @@ Tests.register("Structured clone of functions", function() {
 });
 
 Tests.register("Structured clone (corrupted data)", function() {
-    var data = Debug.serialize({a: function() { return 1; }, b: "c"});
+    // A function is only cloned when it's the value itself
+    var all = [
+        Debug.serialize(function() { return 1; }),
+        Debug.serialize({a: [1, "\u00e9", new Map([[1, {c: 2}]])], b: "c"})
+    ];
 
-    for (var i = 0; i < data.byteLength / 4; i++) {
-        [0, 1, 0x7fffffff, 0xfffffff0, 0xffffffff].forEach(function(value) {
-            var copy = new Uint32Array(data.slice(0));
-            copy[i] = value;
-            try {
-                Debug.unserialize(copy.buffer);
-            } catch (e) {
-                // Either is fine, as long as it doesn't crash
-            }
-        });
-    }
+    all.forEach(function(data) {
+        // The size of the data is any number of bytes
+        for (var i = 0; i + 4 <= data.byteLength; i++) {
+            [0, 1, 0x7fffffff, 0xfffffff0, 0xffffffff].forEach(function(value) {
+                var copy = data.slice(0);
+                new DataView(copy).setUint32(i, value, true);
+                try {
+                    Debug.unserialize(copy);
+                } catch (e) {
+                    // Either is fine, as long as it doesn't crash
+                }
+            });
+        }
+    });
 });
 
 Tests.register("Timers with an invalid delay", function() {
@@ -79,6 +87,12 @@ Tests.register("Event handler getter that throws", function() {
 
     Object.defineProperty(target, "ontest", {get: function() { throw new Error("expected"); }});
     target.addEventListener("test", function() { called = true; });
-    target.fireEvent("test", {});
+    // What the getter throws is reported : not a failure of this test
+    Tests.expectUncaught = true;
+    try {
+        target.fireEvent("test", {});
+    } finally {
+        Tests.expectUncaught = false;
+    }
     Assert(called, "Other listeners must be called");
 });

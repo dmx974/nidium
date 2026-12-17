@@ -22,6 +22,7 @@
 
 #import <Core/Messages.h>
 #import <Core/Path.h>
+#import "Frontend/InputHandler.h"
 #import <Binding/NidiumJS.h>
 
 #import <Frontend/Context.h>
@@ -80,7 +81,7 @@ static const char *drawRect_Associated_obj = "_UIInterface";
     Nidium::Frontend::Context *ctx = UI->getNidiumContext();
 
     if (ctx && ctx->isSizeDirty()) {
-#ifndef NIDIUM_METAL
+#ifndef NIDIUM_WINDOW_RENDERER
         [(NSOpenGLContext *)UI->getGLContext() update];
 #endif
         ctx->sizeChanged(UI->getWidth(), UI->getHeight());
@@ -301,6 +302,20 @@ void UICocoaInterface::onWindowCreated()
 
     this->patchSDLView([window contentView]);
 
+    if (m_ScrollMonitor == nullptr) {
+        m_ScrollMonitor = (void *)[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskScrollWheel
+                                                                        handler:^NSEvent *(NSEvent *event) {
+            if ([event window] != window) {
+                return event;
+            }
+
+            this->scrollWheelEvent(event);
+
+            /* Not for SDL: it would scroll again */
+            return nil;
+        }];
+    }
+
     [window setCollectionBehavior:
              NSWindowCollectionBehaviorFullScreenPrimary];
 
@@ -308,6 +323,65 @@ void UICocoaInterface::onWindowCreated()
     if (NIDIUM_TITLEBAR_HEIGHT != 0) {
         [window setStyleMask:NSTexturedBackgroundWindowMask|NSTitledWindowMask];
     }
+}
+
+/*
+    AppKit says everything a scroll view of the system knows: how far to scroll
+    in points (the acceleration of the system is in it), the gesture it's a
+    part of, and what follows it once the fingers left (the momentum, which the
+    system sends as more events). SDL keeps a tenth of the distance and none of
+    the rest, so the scrolls of the window are read here, before it gets them.
+*/
+void UICocoaInterface::scrollWheelEvent(void *nsevent)
+{
+    NSEvent *event = (NSEvent *)nsevent;
+    NSView *view   = [[event window] contentView];
+    NSPoint where  = [view convertPoint:[event locationInWindow] fromView:nil];
+    double x = where.x, y = [view isFlipped] ? where.y : [view bounds].size.height - where.y;
+    double dx, dy;
+
+    if ([event hasPreciseScrollingDeltas]) {
+        /* A trackpad, a Magic Mouse: points */
+        dx = -[event scrollingDeltaX];
+        dy = -[event scrollingDeltaY];
+    } else {
+        /* A wheel: what the system makes of its notches, in points too (10 for a line) */
+        CGEventRef cg = [event CGEvent];
+        double px = cg ? CGEventGetIntegerValueField(cg, kCGScrollWheelEventPointDeltaAxis2) : 0;
+        double py = cg ? CGEventGetIntegerValueField(cg, kCGScrollWheelEventPointDeltaAxis1) : 0;
+
+        if (px == 0 && py == 0) {
+            px = [event scrollingDeltaX] * 10;
+            py = [event scrollingDeltaY] * 10;
+        }
+
+        dx = -px;
+        dy = -py;
+    }
+
+    NSEventPhase phase = [event phase], momentum = [event momentumPhase];
+    int state = Frontend::InputEvent::kScrollState_move, flags = 0;
+
+    if (momentum != NSEventPhaseNone) {
+        flags = Frontend::InputEvent::kScrollFlag_Gesture | Frontend::InputEvent::kScrollFlag_Momentum;
+
+        if (momentum == NSEventPhaseEnded || momentum == NSEventPhaseCancelled) {
+            state = Frontend::InputEvent::kScrollState_end;
+        }
+    } else if (phase != NSEventPhaseNone) {
+        flags = Frontend::InputEvent::kScrollFlag_Gesture;
+
+        if (phase == NSEventPhaseMayBegin || phase == NSEventPhaseStationary) {
+            /* Fingers that rest on the trackpad: nothing to scroll */
+            return;
+        } else if (phase == NSEventPhaseBegan) {
+            state = Frontend::InputEvent::kScrollState_start;
+        } else if (phase == NSEventPhaseEnded || phase == NSEventPhaseCancelled) {
+            state = Frontend::InputEvent::kScrollState_end;
+        }
+    }
+
+    this->scrollWheel(x, y - NIDIUM_TITLEBAR_HEIGHT, dx, dy, state, flags);
 }
 
 void UICocoaInterface::hitRefresh()
@@ -383,6 +457,117 @@ void UICocoaInterface::setWindowControlsOffset(double x, double y)
             this->controls.zoomFrame.origin.y-y,
             this->controls.zoomFrame.size.width,
             this->controls.zoomFrame.size.height)];
+    }
+}
+
+/*
+    A window without title bar (<titlebar>hidden</titlebar>) : what nidium draws fills it up to
+    its top, the title bar is still there but shows nothing, and the three buttons of the system
+    stay over the picture. The window is moved from what the application says (the hit test of
+    SDL asks Frontend::Context::isWindowDragAt() at each press).
+*/
+void UICocoaInterface::setTitleBarHidden(int buttonsX, int buttonsY)
+{
+    NSWindow *window = NidiumCocoaWindow(m_Win);
+
+    m_TitleBarHidden = true;
+    m_ButtonsX       = buttonsX;
+    m_ButtonsY       = buttonsY;
+
+    this->applyTitleBar();
+
+    /* What is drawn has the size the application asked for : it was the window less its title bar */
+    [window setContentSize:NSMakeSize(m_Width, m_Height)];
+
+    /* AppKit puts the buttons back where it wants them at each change of size, and SDL the style of the window */
+    for (NSNotificationName name in @[NSWindowDidResizeNotification, NSWindowDidExitFullScreenNotification,
+                                      NSWindowDidEnterFullScreenNotification]) {
+        [[NSNotificationCenter defaultCenter] addObserverForName:name object:window queue:nil
+                                                      usingBlock:^(NSNotification *note) {
+            this->applyTitleBar();
+        }];
+    }
+
+    /*
+        Two presses where the window is dragged from do what they do on a title bar : what the
+        user chose in the settings of the system (zoom, minimize, nothing)
+    */
+    if (m_PressMonitor == nullptr) {
+        m_PressMonitor = (void *)[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown
+                                                                       handler:^NSEvent *(NSEvent *event) {
+            if ([event window] != window || [event clickCount] != 2 || !m_NidiumCtx) {
+                return event;
+            }
+
+            NSPoint at     = [event locationInWindow];
+            CGFloat height = [[window contentView] bounds].size.height;
+
+            /* Not on one of the buttons, nor where a press is for the application */
+            if ([[[[window contentView] superview] hitTest:at] isKindOfClass:[NSButton class]]
+                || !m_NidiumCtx->isWindowDragAt(at.x, height - at.y)) {
+                return event;
+            }
+
+            NSString *action = [[NSUserDefaults standardUserDefaults] stringForKey:@"AppleActionOnDoubleClick"];
+
+            if ([action isEqualToString:@"Minimize"]) {
+                [window performMiniaturize:nil];
+            } else if (![action isEqualToString:@"None"]) {
+                [window performZoom:nil];
+            }
+
+            return nil;
+        }];
+    }
+}
+
+void UICocoaInterface::applyTitleBar()
+{
+    if (!m_TitleBarHidden || !m_Win) {
+        return;
+    }
+
+    NSWindow *window = NidiumCocoaWindow(m_Win);
+
+    if (([window styleMask] & NSWindowStyleMaskFullSizeContentView) == 0) {
+        [window setStyleMask:[window styleMask] | NSWindowStyleMaskFullSizeContentView];
+    }
+
+    [window setTitlebarAppearsTransparent:YES];
+    [window setTitleVisibility:NSWindowTitleHidden];
+
+    /* In full screen the system has its own bar, which comes down from the top of the display */
+    if (m_ButtonsX < 0 || m_ButtonsY < 0 || ([window styleMask] & NSWindowStyleMaskFullScreen) != 0) {
+        return;
+    }
+
+    NSButton *close = [window standardWindowButton:NSWindowCloseButton];
+    NSButton *mini  = [window standardWindowButton:NSWindowMiniaturizeButton];
+    NSButton *zoom  = [window standardWindowButton:NSWindowZoomButton];
+    NSView *bar     = [close superview];
+    NSView *holder  = [bar superview];
+
+    if (!close || !mini || !zoom || !bar || !holder) {
+        return;
+    }
+
+    /*
+        The buttons are in the title bar, which is made as high as it takes for them to be
+        |m_ButtonsY| under the top of the window, in its middle
+    */
+    CGFloat side    = [close frame].size.height;
+    CGFloat height  = side + 2 * m_ButtonsY;
+    CGFloat spacing = [mini frame].origin.x - [close frame].origin.x;
+    NSRect frame    = [holder frame];
+
+    frame.size.height = height;
+    frame.origin.y    = [window frame].size.height - height;
+    [holder setFrame:frame];
+
+    int n = 0;
+
+    for (NSButton *button in @[close, mini, zoom]) {
+        [button setFrameOrigin:NSMakePoint(m_ButtonsX + spacing * n++, (height - side) / 2)];
     }
 }
 

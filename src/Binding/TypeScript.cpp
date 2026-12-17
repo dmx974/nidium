@@ -44,7 +44,7 @@ bool IsTypeScriptPath(const char *path)
            || EndsWithCI(path, len, ".nts");
 }
 
-bool TranspileTypeScript(JSContext *cx,
+bool TranspileTypeScript(v8::Isolate *cx,
                          const char *data,
                          size_t len,
                          const char *filename,
@@ -55,7 +55,7 @@ bool TranspileTypeScript(JSContext *cx,
 
     if (!res.ok) {
         if (cx) {
-            JS_ReportErrorUTF8(
+            JSUtils::ReportError(
                 cx, "TypeScript error in %s: %s", fname,
                 (res.error && res.error_len) ? res.error : "transpile failed");
         }
@@ -70,17 +70,15 @@ bool TranspileTypeScript(JSContext *cx,
     return true;
 }
 
-static bool JS_NidiumStripTypes(JSContext *cx, unsigned argc, JS::Value *vp)
+static bool JS_NidiumStripTypes(v8::Isolate *cx, JSCallArgs &args)
 {
-    JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
-
     if (args.length() < 1) {
-        JS_ReportErrorUTF8(cx, "Nidium.stripTypes(code, filename?) requires code");
+        JSUtils::ReportError(cx, "Nidium.stripTypes(code, filename?) requires code");
         return false;
     }
 
-    JS::RootedString codeStr(cx, JS::ToString(cx, args[0]));
-    if (!codeStr) {
+    v8::Local<v8::String> codeStr = JSUtils::ToString(cx, args[0]);
+    if (codeStr.IsEmpty()) {
         return false;
     }
     JSAutoByteString codeBytes;
@@ -89,9 +87,9 @@ static bool JS_NidiumStripTypes(JSContext *cx, unsigned argc, JS::Value *vp)
     }
 
     std::string filename = "inline.ts";
-    if (args.length() >= 2 && !args[1].isUndefined() && !args[1].isNull()) {
-        JS::RootedString nameStr(cx, JS::ToString(cx, args[1]));
-        if (!nameStr) {
+    if (args.length() >= 2 && !args[1]->IsUndefined() && !args[1]->IsNull()) {
+        v8::Local<v8::String> nameStr = JSUtils::ToString(cx, args[1]);
+        if (nameStr.IsEmpty()) {
             return false;
         }
         JSAutoByteString nameBytes;
@@ -109,9 +107,9 @@ static bool JS_NidiumStripTypes(JSContext *cx, unsigned argc, JS::Value *vp)
         return false;
     }
 
-    JSString *outStr
+    v8::Local<v8::String> outStr
         = JSUtils::NewStringWithEncoding(cx, js.data(), js.size(), "utf8");
-    if (!outStr) {
+    if (outStr.IsEmpty()) {
         return false;
     }
 
@@ -119,28 +117,26 @@ static bool JS_NidiumStripTypes(JSContext *cx, unsigned argc, JS::Value *vp)
     return true;
 }
 
-bool RegisterTypeScriptGlobal(JSContext *cx, JS::HandleObject global)
+bool RegisterTypeScriptGlobal(v8::Isolate *cx, v8::Local<v8::Object> global)
 {
-    JS::RootedValue existing(cx);
-    if (!JS_GetProperty(cx, global, "Nidium", &existing)) {
+    v8::Local<v8::Value> existing;
+    if (!JSUtils::GetProperty(cx, global, "Nidium", &existing)) {
         return false;
     }
 
-    JS::RootedObject nidiumObj(cx);
-    if (existing.isObject()) {
-        nidiumObj = &existing.toObject();
+    v8::Local<v8::Object> nidiumObj;
+    if (existing->IsObject()) {
+        nidiumObj = existing.As<v8::Object>();
     } else {
-        nidiumObj = JS_NewPlainObject(cx);
-        if (!nidiumObj
-            || !JS_DefineProperty(cx, global, "Nidium", nidiumObj,
-                                  JSPROP_ENUMERATE)) {
+        nidiumObj = JSUtils::NewObject(cx);
+        if (nidiumObj.IsEmpty()
+            || !JSUtils::DefineProperty(cx, global, "Nidium", nidiumObj)) {
             return false;
         }
     }
 
-    return JS_DefineFunction(cx, nidiumObj, "stripTypes", JS_NidiumStripTypes,
-                             1, JSPROP_ENUMERATE)
-           != nullptr;
+    return JSUtils::DefineFunction(cx, nidiumObj, "stripTypes",
+                                   JSNativeCall<JS_NidiumStripTypes>, 1);
 }
 
 } // namespace Binding

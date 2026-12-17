@@ -4,6 +4,7 @@
    that can be found in the LICENSE file.
 */
 #include "Frontend/Context.h"
+#include "Binding/NativeProfile.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,6 +20,9 @@
 #include "Binding/JSDocument.h"
 #include "Binding/JSProfiler.h"
 #include "Binding/JSCanvas.h"
+#include "Binding/JSBoxStyle.h"
+#include "Binding/JSDisplay.h"
+#include "Graphics/DisplayTree.h"
 #include "Binding/JSParagraph.h"
 #include "Binding/JSWindow.h"
 #ifdef NIDIUM_WEBGPU
@@ -60,8 +64,8 @@
 #include "include/core/SkSurface.h"
 #include "include/core/SkPicture.h"
 #include "include/utils/SkPaintFilterCanvas.h"
-#ifdef NIDIUM_METAL
-#include "Graphics/MetalContext.h"
+#ifdef NIDIUM_WINDOW_RENDERER
+#include "Graphics/WindowRenderer.h"
 #else
 #include "include/gpu/ganesh/GrBackendSurface.h"
 #include "include/gpu/ganesh/SkSurfaceGanesh.h"
@@ -261,7 +265,7 @@ Context::Context(ape_global *net)
     m_JS->setStructuredCloneAddition(Context::WriteStructuredCloneOp,
                                      Context::ReadStructuredCloneOp);
 
-    JS::RootedObject globalObj(m_JS->m_Cx, JS::CurrentGlobalOrNull(m_JS->m_Cx));
+    v8::Local<v8::Object> globalObj = m_JS->m_Cx->GetCurrentContext()->Global();
 }
 
 
@@ -286,7 +290,7 @@ void Context::initGraphics()
     /* First : what follows asks for the UI and the GL state */
     m_GraphicsPending = false;
 
-#ifndef NIDIUM_METAL
+#ifndef NIDIUM_WINDOW_RENDERER
     /* Used to compile the shaders of the GLState */
     this->initShaderLang();
 
@@ -308,11 +312,16 @@ void Context::createPendingWindow() const
 }
 
 
+void Context::removeDisplayTree(Graphics::DisplayTree *tree)
+{
+    m_DisplayTrees.erase(std::remove(m_DisplayTrees.begin(), m_DisplayTrees.end(), tree), m_DisplayTrees.end());
+}
+
 void Context::loadNativeObjects(int width, int height)
 {
     assert(m_UI != NULL);
 
-    JSContext *cx = m_JS->m_Cx;
+    v8::Isolate *cx = m_JS->m_Cx;
 
     Canvas2DContext::RegisterObject(cx);
     JSCanvas::RegisterObject(cx);
@@ -321,6 +330,8 @@ void Context::loadNativeObjects(int width, int height)
     JSTextLayout::RegisterObject(cx);
     JSTextStyle::RegisterObject(cx);
     JSParagraph::RegisterObject(cx);
+    JSBoxStyle::RegisterObject(cx);
+    JSDisplayTree::RegisterAllObjects(cx);
     JSImageData::RegisterObject(cx);
     JSNML::RegisterObject(cx);
 #ifdef NIDIUM_AUDIO_ENABLED
@@ -330,7 +341,7 @@ void Context::loadNativeObjects(int width, int height)
 #ifdef NIDIUM_WEBGL_ENABLED
     JSWebGLRenderingContext::RegisterAllObjects(cx);
 #endif
-    JS::RootedObject docObj(cx, JSDocument::RegisterObject(cx));
+    v8::Local<v8::Object> docObj = JSDocument::RegisterObject(cx);
     m_JSWindow = JSWindow::RegisterObject(cx, width, height, docObj);
 #ifdef NIDIUM_WEBGPU
     JSWebGPU::RegisterObject(cx);
@@ -530,6 +541,20 @@ void Context::callFrame()
 
     uint64_t tmptime = m_FrameTime ? m_FrameTime : Utils::GetTick();
     m_FrameTime      = 0;
+
+    /*
+        The time of a frame never goes back, as on the web. It would : the display tells
+        when its frame will be shown, which is after now, and a frame that isn't one of the
+        display (the window resized by the user) is told now; and a tick that waited (the
+        system keeps the loop for as long as an edge of the window is dragged, frames run
+        from there meanwhile) goes on with the time it had before. What counts the time
+        between two frames would find it negative, by seconds.
+    */
+    if (tmptime < m_LastFrameTime) {
+        tmptime = m_LastFrameTime;
+    }
+
+    m_LastFrameTime = tmptime;
     m_Stats.nframe++;
 
     m_Stats.lastdifftime     = tmptime - m_Stats.lastmeasuredtime;
@@ -576,12 +601,25 @@ void Context::requestFrame()
     m_FramesNeeded = NIDIUM_FRAMES_AFTER_ACTIVITY;
 }
 
+bool Context::isWindowDragAt(double x, double y) const
+{
+    /* The last canvas drawn at this point is the one that shows there */
+    for (auto region = m_DragRegions.rbegin(); region != m_DragRegions.rend(); ++region) {
+        if (region->rect.contains(x, y)) {
+            return region->drag;
+        }
+    }
+
+    return false;
+}
+
 bool Context::needsFrame()
 {
     /* NIDIUM_CONTINUOUS_FRAMES=1 draws every frame, as it used to */
     static const bool continuous = getenv("NIDIUM_CONTINUOUS_FRAMES") != nullptr;
 
-    uint64_t entryCount   = Binding::JSAutoEntry::Count();
+    /* Without what the hooks of the layout ran when they had nothing to do */
+    uint64_t entryCount   = Binding::JSAutoEntry::Count() - (m_JSWindow ? m_JSWindow->idleEntries() : 0);
     uint64_t messageCount = Core::Messages::HandledCount();
 
     if (continuous || entryCount != m_FrameEntryCount
@@ -607,7 +645,7 @@ bool Context::needsFrame()
     With OpenGL the window has two buffers that are swapped : both must have
     the picture (the back one is also what readScreenPixel() reads).
 */
-#ifdef NIDIUM_METAL
+#ifdef NIDIUM_WINDOW_RENDERER
 #define NIDIUM_FRAMES_TO_FILL_WINDOW 1
 #else
 /* Drawn in the image of the window (SkiaContext::CreateGLSurface()) : once */
@@ -628,27 +666,55 @@ bool Context::needsFrame()
     The time spent in the slices of the garbage collector, given to the next
     record of a frame (the slices run from the loop, between the frames)
 */
-static uint64_t s_GCSliceStart     = 0;
-static uint64_t s_GCNanos          = 0;
-static JS::GCSliceCallback s_PrevGCSlice = nullptr;
-static bool s_GCSliceInstalled           = false;
+static uint64_t s_GCSliceStart = 0;
+static uint64_t s_GCNanos      = 0;
+static bool s_GCSliceInstalled = false;
 
-static void RecordGCSlice(JSContext *cx, JS::GCProgress progress, const JS::GCDescription &desc)
+/* V8 tells when each pause of its collector starts and ends (a slice of an incremental marking is one) */
+static void RecordGCStart(v8::Isolate *, v8::GCType, v8::GCCallbackFlags, void *)
 {
-    if (progress == JS::GC_SLICE_BEGIN) {
-        s_GCSliceStart = Utils::GetTick();
-    } else if (progress == JS::GC_SLICE_END && s_GCSliceStart) {
+    s_GCSliceStart = Utils::GetTick();
+}
+
+static void RecordGCEnd(v8::Isolate *, v8::GCType, v8::GCCallbackFlags, void *)
+{
+    if (s_GCSliceStart) {
         s_GCNanos += Utils::GetTick() - s_GCSliceStart;
         s_GCSliceStart = 0;
     }
+}
 
-    if (s_PrevGCSlice) {
-        s_PrevGCSlice(cx, progress, desc);
+/*
+    The scrolls of a gesture that goes on are for the canvas it started on,
+    wherever the mouse is now (out of the window too): they don't wait for the
+    canvases to be drawn to know which one is under the mouse, and what they
+    scroll is drawn by this frame, not by the next one. The start of a
+    gesture, and the notches of a wheel, need the canvas under the mouse
+    (CanvasHandler::handleScroll()).
+*/
+void Context::scrollLatched()
+{
+    for (InputEvent &ev : *m_InputHandler.getEvents()) {
+        if (ev.getType() != InputEvent::kScroll_type || !(ev.m_data[6] & InputEvent::kScrollFlag_Gesture)) {
+            continue;
+        }
+
+        CanvasHandler *target = m_InputHandler.getCurrentScrollHandler();
+
+        /* What follows the start of another gesture is for what that one finds */
+        if (ev.m_data[4] == InputEvent::kScrollState_start || !target) {
+            break;
+        }
+
+        ev.m_data[5] = 1; // consumed
+        target->scrollFromEvent(&ev);
     }
 }
 
 bool Context::frame(bool draw)
 {
+    NIDIUM_PROFILE_SCOPE("a frame (its self time: the layout, the composition, drawing the window)");
+
     /*
         NIDIUM_CONTINUOUS_FRAMES=1 draws every frame, as it used to, and
         NIDIUM_NO_FRAME_SKIP=1 every frame that is run, even when the window
@@ -687,7 +753,7 @@ bool Context::frame(bool draw)
 
     m_FrameCount++;
 
-#ifndef NIDIUM_METAL
+#ifndef NIDIUM_WINDOW_RENDERER
     this->beginGPUTiming();
 #endif
 
@@ -724,10 +790,22 @@ bool Context::frame(bool draw)
     }
     m_GPUWaitMs = 0;
 
+    /* Before the callbacks: they see what was scrolled, and so does the layout */
+    this->scrollLatched();
+
     /* Call requestAnimationFrame */
     this->callFrame();
     /* Then what has something to prepare for the layout (the boxes of a document) */
     m_JSWindow->callBeforeLayout();
+
+    /* The boxes of the nodes that changed, natively (see Graphics::DisplayTree) */
+    if (!m_DisplayTrees.empty()) {
+        NIDIUM_PROFILE_SCOPE("display trees: boxes and text (flush)");
+
+        for (size_t i = 0; i < m_DisplayTrees.size(); i++) {
+            m_DisplayTrees[i]->flush();
+        }
+    }
     if (draw) {
         this->postDraw();
     }
@@ -744,11 +822,28 @@ bool Context::frame(bool draw)
         What is placed from the result of the layout (the boxes inside the
         lines of a text) : laid out again, until nothing moves
     */
-    for (int pass = 0; pass < 4 && m_JSWindow->callAfterLayout(); pass++) {
+    for (int pass = 0; pass < 4; pass++) {
+        bool again = m_JSWindow->callAfterLayout();
+
+        for (size_t i = 0; i < m_DisplayTrees.size(); i++) {
+            again = m_DisplayTrees[i]->place() || again;
+        }
+
+        if (!again) {
+            break;
+        }
+
+        /* What was done after the layout can have changed the nodes of a tree (a box that is given a canvas) */
+        for (size_t i = 0; i < m_DisplayTrees.size(); i++) {
+            m_DisplayTrees[i]->flush();
+        }
+
         m_RootHandler->computeLayoutPositions();
     }
     timeStep(1);
-    /* Build the composition list */
+
+    /* Build the composition list, and the list of what shows for isWindowDragAt() */
+    m_DragRegions.clear();
     m_RootHandler->layerize(ctx, compList, draw, getCurrentFrame());
     timeStep(2);
 
@@ -841,19 +936,26 @@ bool Context::frame(bool draw)
         }
 
         if (!canvasctx) {
-            /* A box, drawn by nidium (CanvasHandler::drawBox()) */
-            float width, height;
+            if (com.handler->hasBox()) {
+                /* A box, drawn by nidium (CanvasHandler::drawBox()) */
+                float width, height;
 
-            com.handler->boxArea(ratio, &width, &height, &key.content);
-            key.kind |= 8;
+                com.handler->boxArea(ratio, &width, &height, &key.content);
+                key.kind |= 8;
 
-            item.box     = true;
-            item.boxArea = SkRect::MakeWH(width, height);
+                item.box     = true;
+                item.boxArea = SkRect::MakeWH(width, height);
 
-            area = item.boxArea.makeOffset(com.left * ratio, com.top * ratio);
+                area = item.boxArea.makeOffset(com.left * ratio, com.top * ratio);
 
-            if (clipHere && !area.intersect(item.clip)) {
-                area.setEmpty();
+                if (clipHere && !area.intersect(item.clip)) {
+                    area.setEmpty();
+                }
+            } else {
+                /* The "paint" listener of another canvas took it away (setBox(null)) */
+                item.empty  = true;
+                key.kind   |= 8;
+                key.content = 1;
             }
         } else if ((item.picture = canvasctx->composePicture(com.opacity, &item.flat))) {
             /* Another record each time something is drawn */
@@ -1112,7 +1214,7 @@ bool Context::frame(bool draw)
 
     std::vector<float> damageRects;
     bool partialFrame = false;
-#ifndef NIDIUM_METAL
+#ifndef NIDIUM_WINDOW_RENDERER
     /*
         The framebuffer of the image of the window (OpenGL), which keeps what
         was drawn in it : 0 when it's the one of the window, whose content
@@ -1136,7 +1238,7 @@ bool Context::frame(bool draw)
 
     /* NIDIUM_NO_PARTIAL_REDRAW=1 draws the whole window (to compare) */
     static const bool noPartial = getenv("NIDIUM_NO_PARTIAL_REDRAW") != nullptr;
-#ifdef NIDIUM_METAL
+#ifdef NIDIUM_WINDOW_RENDERER
     bool keepsContent = true;
 #else
     bool keepsContent = windowImage;
@@ -1165,31 +1267,31 @@ bool Context::frame(bool draw)
         /*
             The parts of the window to draw : none means all of it.
 
-            With Metal the window has a few images, used in turn, and each
-            one keeps what was drawn in it : the one this frame draws in
-            shows the window as it was 2 or 3 frames ago. What has to be
+            With a WindowRenderer the window has a few images, used in turn,
+            and each one keeps what was drawn in it : the one this frame draws
+            in shows the window as it was 2 or 3 frames ago. What has to be
             drawn in it is what changed since, which each image accumulates
-            (MetalContext::addDamage()). The rest is left as it is : the
+            (WindowRenderer::addDamage()). The rest is left as it is : the
             canvases that aren't in these parts aren't drawn at all.
             With OpenGL the image of the window is only one, it already shows
             the last frame : what changed since is drawn.
         */
         std::vector<SkIRect> areas;
         SkRegion redraw;
-#ifdef NIDIUM_METAL
-        Graphics::MetalContext *metal = m_UI->getMetalContext();
+#ifdef NIDIUM_WINDOW_RENDERER
+        Graphics::WindowRenderer *renderer = m_UI->getWindowRenderer();
 
-        if (metal) {
+        if (renderer) {
             if (whole) {
-                metal->damageAll();
+                renderer->damageAll();
             } else {
-                metal->addDamage(damage);
+                renderer->addDamage(damage);
             }
         }
 
-        /* The image of the layer this frame is drawn in */
+        /* The image of the window this frame is drawn in */
         rootctx->getSkiaContext()->useNextWindowSurface(&redraw);
-        bool partialImage = metal != nullptr;
+        bool partialImage = renderer != nullptr;
         uint32_t frameFBO = 0;
 #else
         if (!whole) {
@@ -1414,14 +1516,14 @@ bool Context::frame(bool draw)
                     /* What Skia still has to draw : on the canvas, then on the window */
                     canvasctx->flush();
                     rootctx->flush();
-#ifndef NIDIUM_METAL
+#ifndef NIDIUM_WINDOW_RENDERER
                     if (canvas != rootCanvas && canvas->getSurface()) {
                         /* NIDIUM_VERIFY_REDRAW : the window drawn apart */
                         skgpu::ganesh::FlushAndSubmit(canvas->getSurface());
                     }
 #endif
                     rootctx->resetGLContext();
-    #ifdef NIDIUM_METAL
+    #ifdef NIDIUM_WINDOW_RENDERER
                     /* Nothing has an OpenGL program */
                     return;
     #endif
@@ -1578,7 +1680,7 @@ bool Context::frame(bool draw)
                 int composedItems = m_Stats.composed;
 
                 uint32_t verifyFBO = 0;
-#ifndef NIDIUM_METAL
+#ifndef NIDIUM_WINDOW_RENDERER
                 GrBackendRenderTarget target = SkSurfaces::GetBackendRenderTarget(
                     m_VerifySurface.get(), SkSurfaces::BackendHandleAccess::kFlushRead);
                 GrGLFramebufferInfo targetInfo;
@@ -1654,17 +1756,18 @@ bool Context::frame(bool draw)
 
     timeStep(6);
 
-#ifndef NIDIUM_METAL
+#ifndef NIDIUM_WINDOW_RENDERER
     this->endGPUTiming();
 #endif
 
     {
         FrameRecord record;
-        JSContext *cx = m_JS ? m_JS->getJSContext() : nullptr;
+        v8::Isolate *cx = m_JS ? m_JS->getJSContext() : nullptr;
 
         if (cx && !s_GCSliceInstalled) {
-            /* Once : the time of the slices of the collector, from now on */
-            s_PrevGCSlice      = JS::SetGCSliceCallback(cx, RecordGCSlice);
+            /* Once : the time of the pauses of the collector, from now on */
+            cx->AddGCPrologueCallback(RecordGCStart, nullptr);
+            cx->AddGCEpilogueCallback(RecordGCEnd, nullptr);
             s_GCSliceInstalled = true;
         }
 
@@ -1683,7 +1786,12 @@ bool Context::frame(bool draw)
         if (timing) {
             timeSums[8] += record.gcMs;
         }
-        record.heap     = cx ? static_cast<double>(JS_GetGCParameter(cx, JSGC_BYTES)) : 0;
+        if (cx) {
+            v8::HeapStatistics heap;
+
+            cx->GetHeapStatistics(&heap);
+            record.heap = static_cast<double>(heap.used_heap_size());
+        }
         record.damage   = std::move(damageRects);
 
         m_FrameRecords.push_back(std::move(record));
@@ -1965,94 +2073,83 @@ void Context::initRootContext()
     m_RootHandler->getContext()->setGLState(this->getGLState());
 }
 
-bool Context::WriteStructuredCloneOp(JSContext *cx,
-                                     JSStructuredCloneWriter *w,
-                                     JS::HandleObject obj,
-                                     bool *sameProcessScopeRequired,
+bool Context::WriteStructuredCloneOp(v8::Isolate *cx,
+                                     v8::ValueSerializer *w,
+                                     v8::Local<v8::Object> obj,
                                      void *closure)
 {
-
-    JS::RootedValue vobj(cx, JS::ObjectValue(*obj));
-    JSType type = JS_TypeOfValue(cx, vobj);
-
-    if (type != JSTYPE_OBJECT) {
+    if (!JSImageData::InstanceOf(obj)) {
         return false;
     }
 
-    if (JSImageData::InstanceOf(obj)) {
-        uint32_t dwidth, dheight;
+    v8::Local<v8::Value> iwidth, iheight, idata;
+    uint8_t *bytes = nullptr;
+    size_t length  = 0;
 
-        JS::RootedValue iwidth(cx);
-        if (!JS_GetProperty(cx, obj, "width", &iwidth)) {
-            return false;
-        }
-        JS::RootedValue iheight(cx);
-        if (!JS_GetProperty(cx, obj, "height", &iheight)) {
-            return false;
-        }
-        JS::RootedValue idata(cx);
-        if (!JS_GetProperty(cx, obj, "data", &idata)) {
-            return false;
-        }
-
-        dwidth  = iwidth.toInt32();
-        dheight = iheight.toInt32();
-
-        JS_WriteUint32Pair(w, NIDIUM_SCTAG_IMAGEDATA,
-                           (sizeof(uint32_t) * 2) + dwidth * dheight * 4);
-
-        JS_WriteBytes(w, &dwidth, sizeof(uint32_t));
-        JS_WriteBytes(w, &dheight, sizeof(uint32_t));
-        JS_WriteTypedArray(w, idata);
-
-        return true;
+    if (!JSUtils::GetProperty(cx, obj, "width", &iwidth)
+        || !JSUtils::GetProperty(cx, obj, "height", &iheight)
+        || !JSUtils::GetProperty(cx, obj, "data", &idata)) {
+        return false;
     }
 
-    return false;
+    if (!iwidth->IsUint32() || !iheight->IsUint32()
+        || !JSUtils::GetBufferData(idata, &bytes, &length)) {
+        return false;
+    }
+
+    w->WriteUint32(NIDIUM_SCTAG_IMAGEDATA);
+    w->WriteUint32(iwidth.As<v8::Uint32>()->Value());
+    w->WriteUint32(iheight.As<v8::Uint32>()->Value());
+    w->WriteUint32(static_cast<uint32_t>(length));
+    w->WriteRawBytes(bytes, length);
+
+    return true;
 }
 
-JSObject *Context::ReadStructuredCloneOp(JSContext *cx,
-                                         JSStructuredCloneReader *r,
-                                         const JS::CloneDataPolicy &policy,
-                                         uint32_t tag,
-                                         uint32_t data,
-                                         void *closure)
+v8::Local<v8::Object> Context::ReadStructuredCloneOp(v8::Isolate *cx,
+                                                     v8::ValueDeserializer *r,
+                                                     uint32_t tag,
+                                                     void *closure)
 {
-    switch (tag) {
-        case NIDIUM_SCTAG_IMAGEDATA: {
-            if (data < sizeof(uint32_t) * 2 + 1) {
-                JS::RootedObject obj(
-                    cx,
-                    JS_NewPlainObject(cx));
-                return obj;
-            }
-            uint32_t width, height;
-
-            JS_ReadBytes(r, &width, sizeof(uint32_t));
-            JS_ReadBytes(r, &height, sizeof(uint32_t));
-
-            JS::RootedValue arr(cx);
-            JS_ReadTypedArray(r, &arr);
-
-            JS::RootedObject dataObject(cx,
-              JSImageData::CreateObject(cx, new JSImageData()));
-
-            JS_DefineProperty(cx, dataObject, "width", width,
-                              JSPROP_PERMANENT | JSPROP_ENUMERATE
-                                  | JSPROP_READONLY);
-            JS_DefineProperty(cx, dataObject, "height", height,
-                              JSPROP_PERMANENT | JSPROP_ENUMERATE
-                                  | JSPROP_READONLY);
-            JS_DefineProperty(cx, dataObject, "data", arr,
-                              JSPROP_PERMANENT | JSPROP_ENUMERATE
-                                  | JSPROP_READONLY);
-
-            return dataObject;
-        }
-        default:
-            break;
+    if (tag != NIDIUM_SCTAG_IMAGEDATA) {
+        return JSUtils::NewObject(cx);
     }
-    return JS_NewPlainObject(cx);
+
+    uint32_t width, height, length;
+    const void *bytes;
+
+    /* What is read can be anything : the sizes are the ones of the bytes that are there */
+    if (!r->ReadUint32(&width) || !r->ReadUint32(&height)
+        || !r->ReadUint32(&length) || !r->ReadRawBytes(length, &bytes)
+        || static_cast<uint64_t>(width) * height * 4 != length) {
+        return {};
+    }
+
+    v8::Local<v8::ArrayBuffer> buffer = v8::ArrayBuffer::New(cx, length);
+
+    if (length) {
+        memcpy(buffer->Data(), bytes, length);
+    }
+
+    v8::Local<v8::Value> arr = v8::Uint8ClampedArray::New(buffer, 0, length);
+    v8::Local<v8::Object> dataObject
+        = JSImageData::CreateObject(cx, new JSImageData());
+
+    if (dataObject.IsEmpty()) {
+        return {};
+    }
+
+    JSUtils::DefineProperty(cx, dataObject, "width", width,
+                            JSPROP_PERMANENT | JSPROP_ENUMERATE
+                                | JSPROP_READONLY);
+    JSUtils::DefineProperty(cx, dataObject, "height", height,
+                            JSPROP_PERMANENT | JSPROP_ENUMERATE
+                                | JSPROP_READONLY);
+    JSUtils::DefineProperty(cx, dataObject, "data", arr,
+                            JSPROP_PERMANENT | JSPROP_ENUMERATE
+                                | JSPROP_READONLY);
+
+    return dataObject;
 }
 
 Context::~Context()
@@ -2088,12 +2185,12 @@ Context::~Context()
     ape_destroy_pool_ordered(m_CanvasEventsCanvas.head, NULL, NULL);
     m_InputHandler.clear();
 
-#ifndef NIDIUM_METAL
+#ifndef NIDIUM_WINDOW_RENDERER
     sh::Finalize();
 #endif
 }
 
-#ifndef NIDIUM_METAL
+#ifndef NIDIUM_WINDOW_RENDERER
 void Context::beginGPUTiming()
 {
     if (!m_UI->makeMainGLCurrent()) {

@@ -61,8 +61,8 @@
 #include "include/gpu/ganesh/gl/GrGLDirectContext.h"
 #include "include/gpu/ganesh/gl/GrGLInterface.h"
 #include "include/utils/SkParse.h"
-#ifdef NIDIUM_METAL
-#include "Graphics/MetalContext.h"
+#ifdef NIDIUM_WINDOW_RENDERER
+#include "Graphics/WindowRenderer.h"
 #endif
 #include "Graphics/TextShaper.h"
 #ifdef __APPLE__
@@ -345,8 +345,8 @@ sk_sp<SkPicture> SkiaContext::picture()
         return nullptr;
     }
 
-    if (m_RecordDirty || !m_Picture) {
-        if (m_Picture && ++m_RecordAppends > NIDIUM_MAX_RECORD_APPENDS) {
+    if (m_RecordDirty || !m_Record.picture) {
+        if (m_Record.picture && ++m_RecordAppends > NIDIUM_MAX_RECORD_APPENDS) {
             this->useSurface("drawn over without clear()");
 
             return nullptr;
@@ -358,54 +358,73 @@ sk_sp<SkPicture> SkiaContext::picture()
             A record can't be read while it's written : this one ends, and
             the next one starts with it.
         */
-        m_Picture     = m_Recorder->finishRecordingAsPicture();
-        m_RecordDirty = false;
+        m_Record.picture = m_Recorder->finishRecordingAsPicture();
+        m_RecordDirty    = false;
 
-        m_PictureImage.reset();
-        m_PictureFrames = 0;
+        m_Record.changed();
 
-        this->beginRecording(m_Picture);
+        this->beginRecording(m_Record.picture);
         this->restoreCanvasState(m_RecordCanvas, matrix);
     }
 
-    return m_Picture;
+    return m_Record.picture;
 }
 
-sk_sp<SkImage> SkiaContext::cachePicture(bool translucent, bool any)
+CanvasRecord SkiaContext::takeRecord()
 {
-    if (!m_Picture || m_PictureImage) {
-        return m_PictureImage;
+    CanvasRecord record;
+
+    if (m_Recorder) {
+        std::swap(record, m_Record);
+
+        record.picture = m_Recorder->finishRecordingAsPicture();
+        record.changed();
+
+        m_RecordCanvas = nullptr;
+        m_Recorder.reset();
     }
 
-    if (++m_PictureFrames <= NIDIUM_RECORD_CACHE_FRAMES) {
+    return record;
+}
+
+sk_sp<SkImage> CanvasRecord::cache(bool translucent, bool any)
+{
+    if (!picture || image) {
+        return image;
+    }
+
+    if (++frames <= NIDIUM_RECORD_CACHE_FRAMES) {
         return nullptr;
     }
 
     /* Translucent, it's drawn in a layer at each frame unless it's one shape */
-    if (!any && m_RecordCost < NIDIUM_RECORD_CACHE_COST && !(translucent && this->recordNeedsLayer())) {
+    if (!any && cost < NIDIUM_RECORD_CACHE_COST && !(translucent && this->needsLayer())) {
         return nullptr;
     }
 
-    GrDirectContext *gr = GetGrContext();
+    GrDirectContext *gr = SkiaContext::GetGrContext();
 
     if (!gr) {
         return nullptr;
     }
 
+    /* The size of the surface the canvas would have */
+    SkRect bounds = picture->cullRect();
+
     /* The image keeps the texture, which goes back to Skia with it */
     sk_sp<SkSurface> surface = SkSurfaces::RenderTarget(
-        gr, skgpu::Budgeted::kYes, SkImageInfo::MakeN32Premul(m_RecordSize));
+        gr, skgpu::Budgeted::kYes, SkImageInfo::MakeN32Premul(static_cast<int>(bounds.width()), static_cast<int>(bounds.height())));
 
     if (!surface) {
         return nullptr;
     }
 
     surface->getCanvas()->clear(0x00000000);
-    surface->getCanvas()->drawPicture(m_Picture);
+    surface->getCanvas()->drawPicture(picture);
 
-    m_PictureImage = surface->makeImageSnapshot();
+    image = surface->makeImageSnapshot();
 
-    return m_PictureImage;
+    return image;
 }
 
 size_t SkiaContext::surfaceBytes() const
@@ -426,13 +445,13 @@ bool SkiaContext::surfaceMultisampled() const
 
 size_t SkiaContext::recordBytes() const
 {
-    return m_Picture ? m_Picture->approximateBytesUsed() : 0;
+    return m_Record.picture ? m_Record.picture->approximateBytesUsed() : 0;
 }
 
 size_t SkiaContext::cachedPictureBytes() const
 {
-    return m_PictureImage
-               ? static_cast<size_t>(m_PictureImage->width()) * m_PictureImage->height() * 4
+    return m_Record.image
+               ? static_cast<size_t>(m_Record.image->width()) * m_Record.image->height() * 4
                : 0;
 }
 
@@ -460,8 +479,8 @@ bool SkiaContext::useSurface(const char *reason)
 
     m_RecordCanvas = nullptr;
     m_Recorder.reset();
-    m_Picture.reset();
-    m_PictureImage.reset();
+    m_Record.picture.reset();
+    m_Record.changed();
     m_RecordDirty = false;
 
     m_CSurface       = surface;
@@ -491,12 +510,8 @@ void SkiaContext::clear(uint32_t color)
             this->beginRecording(nullptr);
             this->restoreCanvasState(m_RecordCanvas, matrix);
 
-            m_Picture.reset();
-            m_PictureImage.reset();
+            m_Record        = CanvasRecord();
             m_RecordAppends = 0;
-            m_RecordCost    = 0;
-            m_RecordDraws   = 0;
-            m_RecordLayered = false;
             m_RecordDirty   = true;
 
             if (color == 0x00000000) {
@@ -770,11 +785,11 @@ sk_sp<SkSurface> SkiaContext::CreateGLSurface(int width, int height,
         return nullptr;
     }
 
-#ifdef NIDIUM_METAL
-    /* The next image of the window, which has the size of its layer */
-    Graphics::MetalContext *metal = Interface::__NidiumUI->getMetalContext();
+#ifdef NIDIUM_WINDOW_RENDERER
+    /* The next image of the window, which has its size */
+    Graphics::WindowRenderer *renderer = Interface::__NidiumUI->getWindowRenderer();
 
-    return metal ? metal->nextSurface(gr) : nullptr;
+    return renderer ? renderer->nextSurface(gr) : nullptr;
 #else
     static const bool noImage = getenv("NIDIUM_NO_WINDOW_IMAGE") != nullptr;
 
@@ -830,16 +845,16 @@ uint32_t SkiaContext::getWindowFBO()
 }
 #endif
 
-#ifdef NIDIUM_METAL
+#ifdef NIDIUM_WINDOW_RENDERER
 bool SkiaContext::useNextWindowSurface(SkRegion *dirty)
 {
     if (m_CanvasBindMode != BIND_GL || !m_CSurface) {
         return false;
     }
 
-    GrDirectContext *gr           = GetGrContext();
-    Graphics::MetalContext *metal = Interface::__NidiumUI->getMetalContext();
-    sk_sp<SkSurface> surface      = (gr && metal) ? metal->nextSurface(gr, dirty) : nullptr;
+    GrDirectContext *gr                = GetGrContext();
+    Graphics::WindowRenderer *renderer = Interface::__NidiumUI->getWindowRenderer();
+    sk_sp<SkSurface> surface           = (gr && renderer) ? renderer->nextSurface(gr, dirty) : nullptr;
 
     if (!surface) {
         return false;
@@ -978,10 +993,10 @@ sk_sp<GrDirectContext> SkiaContext::CreateGrContext(Frontend::Context *fctx)
     options.fPersistentCache = ShaderDiskCache::Get();
 #endif
 
-#ifdef NIDIUM_METAL
-    Graphics::MetalContext *metal = fctx->getUI() ? fctx->getUI()->getMetalContext() : nullptr;
+#ifdef NIDIUM_WINDOW_RENDERER
+    Graphics::WindowRenderer *renderer = fctx->getUI() ? fctx->getUI()->getWindowRenderer() : nullptr;
 
-    sk_sp<GrDirectContext> context = metal ? metal->createGrContext(options) : nullptr;
+    sk_sp<GrDirectContext> context = renderer ? renderer->createGrContext(options) : nullptr;
 #else
     sk_sp<GrDirectContext> context = GrDirectContexts::MakeGL(
         fctx->getGLState()->getNidiumGLContext()->iface(), options);
@@ -996,7 +1011,7 @@ sk_sp<GrDirectContext> SkiaContext::CreateGrContext(Frontend::Context *fctx)
 
 uint32_t SkiaContext::getOpenGLTextureId()
 {
-#ifdef NIDIUM_METAL
+#ifdef NIDIUM_WINDOW_RENDERER
     return 0;
 #endif
     GrGLTextureInfo info;
@@ -1056,8 +1071,8 @@ bool SkiaContext::setSize(float width, float height, bool redraw)
             this->beginRecording(content);
             this->restoreCanvasState(m_RecordCanvas, matrix);
 
-            m_Picture.reset();
-            m_PictureImage.reset();
+            m_Record.picture.reset();
+            m_Record.changed();
             m_RecordDirty = true;
         }
 
@@ -1073,8 +1088,8 @@ bool SkiaContext::setSize(float width, float height, bool redraw)
     }
 
     if (this->m_CanvasBindMode == BIND_GL) {
-#ifdef NIDIUM_METAL
-        /* The surface is the one of the layer, which follows the window */
+#ifdef NIDIUM_WINDOW_RENDERER
+        /* The surface is an image of the window, which has its size */
         this->useNextWindowSurface();
 #else
         newSurface = CreateGLSurface(rwidth, rheight, nullptr);

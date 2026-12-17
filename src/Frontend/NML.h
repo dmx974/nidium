@@ -113,18 +113,45 @@ public:
     {
         return m_Meta.backdrop[0] ? m_Meta.backdrop : nullptr;
     }
+    /*
+        <titlebar>hidden</titlebar> : the window has no title bar, what the application draws
+        fills it, and the buttons of the system stay over it. <windowbuttons>20,24</windowbuttons>
+        says where they are (the left of the first one and their top, in points : -1 when the
+        file doesn't say).
+    */
+    bool getMetaTitleBarHidden() const
+    {
+        return m_Meta.titleBarHidden;
+    }
+    int getMetaButtonsX() const
+    {
+        return m_Meta.buttons.x;
+    }
+    int getMetaButtonsY() const
+    {
+        return m_Meta.buttons.y;
+    }
+    /* The smallest size the user can give the window, in points : 0 when the file doesn't say */
+    int getMetaMinWidth() const
+    {
+        return m_Meta.min.width;
+    }
+    int getMetaMinHeight() const
+    {
+        return m_Meta.min.height;
+    }
 
     rapidxml::xml_node<> *getLST() const
     {
         return m_LST;
     }
 
-    JSObject *getJSObjectLST() const
+    v8::Local<v8::Object> getJSObjectLST() const
     {
         return m_JSObjectLST;
     }
 
-    JSObject *buildLST(rapidxml::xml_node<> &node);
+    v8::Local<v8::Object> buildLST(rapidxml::xml_node<> &node);
 
     void setNJS(Binding::NidiumJS *js);
 
@@ -136,12 +163,12 @@ public:
         Null when |str| isn't valid NML : |errorLine| and |error| (if given)
         get where and why
     */
-    static JSObject *BuildLST(JSContext *cx, char *str,
-                              int *errorLine = nullptr,
-                              std::string *error = nullptr);
+    static v8::Local<v8::Object> BuildLST(v8::Isolate *cx, char *str,
+                                          int *errorLine = nullptr,
+                                          std::string *error = nullptr);
 
 private:
-    static JSObject *BuildLSTFromNode(JSContext *cx,
+    static v8::Local<v8::Object> BuildLSTFromNode(v8::Isolate *cx,
                                       rapidxml::xml_node<> &node);
 
     bool loadData(char *data, size_t len, rapidxml::xml_document<> &doc);
@@ -161,6 +188,18 @@ private:
 
     Binding::NidiumJS *m_Njs;
 
+    /*
+        The module scripts of <assets> wait until the layout is made, as the
+        deferred scripts of HTML (onAssetsBlockReady())
+    */
+    struct DeferredModule
+    {
+        std::string source;
+        std::string name;
+        bool isInline;
+    };
+    std::vector<DeferredModule> m_DeferredModules;
+
     struct
     {
         char *identifier;
@@ -172,6 +211,17 @@ private:
         const char *titleBarStyle;
         int cornerRadius;
         char backdrop[16];
+        bool titleBarHidden;
+        struct
+        {
+            int x;
+            int y;
+        } buttons;
+        struct
+        {
+            int width;
+            int height;
+        } min;
         struct
         {
             int width;
@@ -183,7 +233,8 @@ private:
     void *m_LoadedArg;
 
     rapidxml::xml_node<> *m_LST = nullptr;
-    JS::Heap<JSObject *> m_JSObjectLST;
+    /* A root : nothing traces the loader */
+    JSPersistent<v8::Object> m_JSObjectLST;
 
     std::vector<std::pair<std::string, std::string>> m_AppAttr;
 

@@ -21,6 +21,7 @@
 #include "Binding/ThreadLocalContext.h"
 
 #include "Graphics/GLResources.h"
+#include "Graphics/Geometry.h"
 
 #include "Core/Context.h"
 #include "Frontend/InputHandler.h"
@@ -44,6 +45,7 @@ namespace Graphics {
 class SkiaContext;
 class CanvasHandler;
 class CanvasContext;
+class DisplayTree;
 class GLState;
 }
 namespace Binding {
@@ -169,6 +171,7 @@ public:
         on them (see Composition). There is then nothing to present.
     */
     bool frame(bool draw = true);
+    void scrollLatched();
 
     /* The next frame draws the window whatever it shows (it was resized, exposed...) */
     void forceDraw()
@@ -284,6 +287,26 @@ public:
     void requestFrame();
 
     /*
+        Where a press drags the window, for a window without title bar : the canvases that show,
+        in the order they are drawn, each with what it says (or what its closest parent that says
+        does, CanvasHandler::setWindowDrag()). Worked out by each frame once a canvas said
+        something; the canvas a point is on is the last one of the list that has it.
+    */
+    bool tracksDragRegions() const
+    {
+        return m_TrackDragRegions;
+    }
+    void trackDragRegions()
+    {
+        m_TrackDragRegions = true;
+    }
+    void addDragRegion(const Graphics::Rect &rect, bool drag)
+    {
+        m_DragRegions.push_back({ rect, drag });
+    }
+    bool isWindowDragAt(double x, double y) const;
+
+    /*
         Time of the refresh of the display the next frame is drawn for, given
         to the requestAnimationFrame() callbacks. Without it they get the
         time the frame starts at.
@@ -390,6 +413,14 @@ public:
     void logShow() override;
     void logHide() override;
 
+    /* The trees that make boxes of their nodes : looked at by each frame, before and after the layout */
+    void addDisplayTree(Graphics::DisplayTree *tree)
+    {
+        m_DisplayTrees.push_back(tree);
+    }
+
+    void removeDisplayTree(Graphics::DisplayTree *tree);
+
     YGConfigRef m_YogaConfig;
     uint64_t m_CanvasCreatedIdx = 8;
     Graphics::SurfaceCache m_ContextCache;
@@ -477,6 +508,17 @@ private:
     int m_FramesNeeded           = 0;
     uint64_t m_FrameTime         = 0;
     double m_GPUWaitMs           = 0;
+    /* The time the callbacks of the last frame were given : the one of the next isn't before */
+    uint64_t m_LastFrameTime     = 0;
+    struct DragRegion
+    {
+        Graphics::Rect rect;
+        bool drag;
+    };
+    std::vector<DragRegion> m_DragRegions;
+    std::vector<Graphics::DisplayTree *> m_DisplayTrees;
+    bool m_TrackDragRegions = false;
+
     uint64_t m_FrameEntryCount   = 0;
     uint64_t m_FrameMessageCount = 0;
 
@@ -527,18 +569,15 @@ private:
 
     void triggerEvents();
 
-    static bool WriteStructuredCloneOp(JSContext *cx,
-                                       JSStructuredCloneWriter *w,
-                                       JS::HandleObject obj,
-                                       bool *sameProcessScopeRequired,
+    static bool WriteStructuredCloneOp(v8::Isolate *cx,
+                                       v8::ValueSerializer *w,
+                                       v8::Local<v8::Object> obj,
                                        void *closure);
 
-    static JSObject *ReadStructuredCloneOp(JSContext *cx,
-                                           JSStructuredCloneReader *r,
-                                           const JS::CloneDataPolicy &policy,
-                                           uint32_t tag,
-                                           uint32_t data,
-                                           void *closure);
+    static v8::Local<v8::Object> ReadStructuredCloneOp(v8::Isolate *cx,
+                                                       v8::ValueDeserializer *r,
+                                                       uint32_t tag,
+                                                       void *closure);
 };
 // }}}
 

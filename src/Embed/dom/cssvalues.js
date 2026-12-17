@@ -696,16 +696,19 @@ function serializeColor(color) {
 /* {{{ Lengths */
 const reLength = /^([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)([a-z%]*)$/i;
 
+/* A length relative to the size of the window was computed : the styles depend on it (see StyleEngine.resized()) */
+const usage = { viewport: false };
+
 /* The pixels of one |unit|, NaN if it isn't an absolute or relative length */
 function unitToPx(unit, ctx) {
     switch (unit) {
         case "px": return 1;
         case "em": return ctx.fontSize;
         case "rem": return ctx.rootFontSize;
-        case "vw": case "svw": case "lvw": case "dvw": case "vi": return ctx.viewportWidth / 100;
-        case "vh": case "svh": case "lvh": case "dvh": case "vb": return ctx.viewportHeight / 100;
-        case "vmin": return Math.min(ctx.viewportWidth, ctx.viewportHeight) / 100;
-        case "vmax": return Math.max(ctx.viewportWidth, ctx.viewportHeight) / 100;
+        case "vw": case "svw": case "lvw": case "dvw": case "vi": usage.viewport = true; return ctx.viewportWidth / 100;
+        case "vh": case "svh": case "lvh": case "dvh": case "vb": usage.viewport = true; return ctx.viewportHeight / 100;
+        case "vmin": usage.viewport = true; return Math.min(ctx.viewportWidth, ctx.viewportHeight) / 100;
+        case "vmax": usage.viewport = true; return Math.max(ctx.viewportWidth, ctx.viewportHeight) / 100;
         case "pt": return 96 / 72;
         case "pc": return 16;
         case "in": return 96;
@@ -1066,6 +1069,7 @@ declare(KEYWORD, false, `
     text-decoration-style solid
     unicode-bidi normal
     user-select auto
+    app-region none
 `);
 
 declare(KEYWORD, true, `
@@ -1240,6 +1244,7 @@ const aliases = new Map(Object.entries({
     "word-wrap": "overflow-wrap", "grid-gap": "gap", "grid-row-gap": "row-gap", "grid-column-gap": "column-gap",
     "-webkit-appearance": "appearance", "-moz-appearance": "appearance",
     "-webkit-user-select": "user-select", "-moz-user-select": "user-select",
+    "-webkit-app-region": "app-region",
     "-webkit-transform": "transform", "-webkit-transition": "transition", "-webkit-animation": "animation",
     "-webkit-filter": "filter", "-webkit-backdrop-filter": "backdrop-filter",
     "-webkit-box-sizing": "box-sizing", "-webkit-box-shadow": "box-shadow", "-webkit-line-clamp": "line-clamp",
@@ -1756,8 +1761,6 @@ function serializeShorthand(name, get) {
 }
 /* }}} */
 
-module.exports = {
-    tokens, split, call, parseColor, serializeColor, CURRENT, calc, computeLength, lengthParts, unitToPx,
-    longhands, shorthands, aliases, inheritedNames, expand, isShorthand, serializeShorthand, borderStyles, wide,
-    RAW, LENGTH, COLOR, KEYWORD, NUMBER, INHERITED
-};
+export { tokens, split, call, parseColor, serializeColor, CURRENT, calc, computeLength, lengthParts, unitToPx,
+    usage, longhands, shorthands, aliases, inheritedNames, expand, isShorthand, serializeShorthand, borderStyles,
+    wide, RAW, LENGTH, COLOR, KEYWORD, NUMBER, INHERITED };

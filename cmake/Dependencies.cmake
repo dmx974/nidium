@@ -192,45 +192,68 @@ endif()
 
 # --- Core ----------------------------------------------------------------------------
 
-# SpiderMonkey isn't released alone : fetch.sh extracts it from the sources of Firefox
-# ESR, build.sh builds it with mach. The debug configuration of nidium needs a debug
-# build of the engine, because its headers depend on DEBUG.
-set(MOZJS_VERSION 153.9.0esr)
-set(MOZJS_SHA256 ddfc6ee6a3c1ee1af70630a09e1273325dfaec3de3ee42dd56e0c5397b04fd56)
-set(mozjs ${CMAKE_SOURCE_DIR}/tools/mozjs)
+if(NIDIUM_FRONTEND)
+    # SpiderMonkey isn't the JS engine anymore (V8 is, below) and nothing of it is linked. It's
+    # still fetched for the frontend : cmake/skia compiles the bidi files of the ICU that comes
+    # with its sources. To do : fetch these sources alone, it's built for nothing.
+    set(MOZJS_VERSION 153.9.0esr)
+    set(MOZJS_SHA256 ddfc6ee6a3c1ee1af70630a09e1273325dfaec3de3ee42dd56e0c5397b04fd56)
+    set(mozjs ${CMAKE_SOURCE_DIR}/tools/mozjs)
+    if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+        set(mozjs_variant debug)
+    elseif(NIDIUM_JS_PERF)
+        # Another build of the engine, beside the one of release : see NIDIUM_JS_PERF
+        set(mozjs_variant release-perf)
+    else()
+        set(mozjs_variant release)
+    endif()
+    set(mozjs_out obj-${mozjs_variant}/nidium)
+    if(WIN32)
+        set(mozjs_libraries ${mozjs_out}/js_static.lib ${mozjs_out}/jsrust.lib ${mozjs_out}/mozglue.lib)
+    else()
+        set(mozjs_libraries ${mozjs_out}/libjs_static.a ${mozjs_out}/libjsrust.a ${mozjs_out}/libmozglue.a)
+    endif()
+    nidium_dependency(spidermonkey VERSION ${MOZJS_VERSION}
+        FETCH "'${mozjs}/fetch.sh' ${MOZJS_VERSION} ${MOZJS_SHA256} '${NIDIUM_DEPS_DIR}/.download'"
+        FETCH_WATCH ${mozjs}/fetch.sh
+        PATCHES ${patches}/mozilla_macos.patch ${patches}/mozilla_windows.patch
+        VARIANT ${mozjs_variant}
+        BUILD "'${mozjs}/build.sh' ${mozjs_variant}"
+        WATCH ${mozjs}/build.sh ${mozjs}/prerror.h ${mozjs}/prlink.h
+        INCLUDES obj-${mozjs_variant}/dist/include
+        # js-config.h must be included first by everything that uses the engine
+        FILES ${mozjs_out}/js-config.h
+        LIBRARIES ${mozjs_libraries})
+endif()
+
+# V8 has no release and no archive : fetch.sh gets a commit with git (the branch of Chrome 159,
+# as Skia, ANGLE and Dawn) and what its DEPS file names of the other repositories, build.sh
+# builds it with its own build files (GN) and the compiler of the system. The debug
+# configuration of nidium has a debug build of the engine : the checks of its API.
+set(v8 ${CMAKE_SOURCE_DIR}/tools/v8)
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-    set(mozjs_variant debug)
+    set(v8_variant debug)
 else()
-    set(mozjs_variant release)
+    set(v8_variant release)
 endif()
-set(mozjs_out obj-${mozjs_variant}/nidium)
-if(WIN32)
-    set(mozjs_libraries ${mozjs_out}/js_static.lib ${mozjs_out}/jsrust.lib ${mozjs_out}/mozglue.lib)
-else()
-    set(mozjs_libraries ${mozjs_out}/libjs_static.a ${mozjs_out}/libjsrust.a ${mozjs_out}/libmozglue.a)
-endif()
-nidium_dependency(spidermonkey VERSION ${MOZJS_VERSION}
-    FETCH "'${mozjs}/fetch.sh' ${MOZJS_VERSION} ${MOZJS_SHA256} '${NIDIUM_DEPS_DIR}/.download'"
-    FETCH_WATCH ${mozjs}/fetch.sh
-    PATCHES ${patches}/mozilla_macos.patch ${patches}/mozilla_windows.patch
-    VARIANT ${mozjs_variant}
-    BUILD "'${mozjs}/build.sh' ${mozjs_variant}"
-    WATCH ${mozjs}/build.sh ${mozjs}/prerror.h ${mozjs}/prlink.h
-    INCLUDES obj-${mozjs_variant}/dist/include
-    # js-config.h must be included first by everything that uses the engine
-    FILES ${mozjs_out}/js-config.h
-    LIBRARIES ${mozjs_libraries})
-set(NIDIUM_JS_CONFIG_H ${NIDIUM_DEPS_DIR}/spidermonkey/${mozjs_out}/js-config.h)
+nidium_dependency(v8 VERSION 15.9.128
+    FETCH "'${v8}/fetch.sh' ac27cdef9f6b34eb0df0842974001cc4fcca4dbc"
+    FETCH_WATCH ${v8}/fetch.sh
+    PATCHES ${patches}/v8_sha256.patch
+    VARIANT ${v8_variant}
+    BUILD "'${v8}/build.sh' ${v8_variant}"
+    WATCH ${v8}/build.sh ${v8}/cc.sh
+    # The second one has v8-gn.h : what the library was built with, for its headers
+    INCLUDES include out/${v8_variant}/gen/include
+    LIBRARIES out/${v8_variant}/obj/${lib_prefix}v8_monolith${lib_suffix})
+target_compile_definitions(dep::v8 INTERFACE V8_GN_HEADER)
 if(APPLE)
-    # js-ctypes
-    target_link_libraries(dep::spidermonkey INTERFACE -lffi)
+    # The time zones of abseil, which comes with V8
+    target_link_libraries(dep::v8 INTERFACE "-framework CoreFoundation")
 elseif(WIN32)
-    # What the JS shell is linked with (OS_LIBS of obj-*/js/src/shell/backend.mk)
-    target_link_libraries(dep::spidermonkey INTERFACE
-        dbghelp oleaut32 ole32 mincore advapi32 user32 winmm uuid delayimp bcrypt ntdll
-        synchronization shell32 userenv ws2_32)
+    target_link_libraries(dep::v8 INTERFACE winmm dbghelp advapi32 bcrypt ntdll synchronization userenv)
 else()
-    target_link_libraries(dep::spidermonkey INTERFACE -lpthread -lrt -ldl)
+    target_link_libraries(dep::v8 INTERFACE -lpthread -ldl -latomic)
 endif()
 
 cmake_options(leveldb_options OFF
@@ -315,78 +338,76 @@ nidium_dependency(harfbuzz VERSION 15.2.0
     INCLUDES src
     LIBRARIES out/${lib_prefix}harfbuzz${lib_suffix})
 
+# The allocator of the Vulkan backend of Skia (Linux), at the commit Skia m159 uses : a header,
+# cmake/skia compiles it in libskia.a
+set(skia_vulkan)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    nidium_dependency(vulkanmemoryallocator VERSION eb744ea7
+        URL https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/archive/eb744ea7a2b17040121b4bbb4d6f9e8a77e3cae7.tar.gz
+        SHA256 882fcdc62506062c8f7b1e05194ac9d71b7df52ddf10d51d6bd31ce1eb8717a2)
+    set(skia_vulkan vulkanmemoryallocator)
+endif()
+
 # Skia and ANGLE : the same branch of Chrome (m159 is chromium/8154), from their mirrors
 # on GitHub because the archives of googlesource.com aren't stable.
 set(skia_url https://github.com/google/skia/archive/0cd6a16081498b2188f2ddb680e7d17f2e951fe5.tar.gz)
 set(skia_sha256 7b00ec4c7dfd46a070572df7a5b397a569641bceb36c7c009d1a800e8ee79480)
-if(APPLE OR WIN32)
-    # With the address sanitizer the headers of Skia add a member to its arrays
-    # (SK_SANITIZE_ADDRESS) : nidium needs a Skia built with it too, kept next to
-    # the normal one.
-    set(skia_out out/Static)
-    set(skia_variant "")
-    set(skia_flags "")
-    if(NIDIUM_SANITIZE MATCHES "address")
-        set(skia_out out/Static-asan)
-        set(skia_variant VARIANT asan)
-        foreach(lang C CXX OBJC OBJCXX)
-            string(APPEND skia_flags " -DCMAKE_${lang}_FLAGS=-fsanitize=address")
-        endforeach()
-    endif()
-    set(skia_patches ${patches}/skia_tokenizer.patch)
-    if(APPLE)
-        set(skia_link LINK "-framework Metal" "-framework Foundation")
-    else()
-        # DirectWrite is loaded at run time, WIC is created by COM
-        set(skia_link LINK opengl32 ole32 oleaut32 user32 usp10)
-        list(APPEND skia_patches ${patches}/skia_windows.patch)
-    endif()
-    # cmake/skia replaces GN : no depot_tools, no third party sources.
-    # HarfBuzz headers come from our harfbuzz 15.2 dependency (linked via dep::harfbuzz);
-    # ICU headers/bidi files come from SpiderMonkey (fetched above).
-    string(CONCAT skia_text " -DHARFBUZZ_SRC='${NIDIUM_DEPS_DIR}/harfbuzz'"
-        " -DICU_SRC='${NIDIUM_DEPS_DIR}/spidermonkey/intl/icu/source'")
-    nidium_dependency(skia VERSION m159
-        URL ${skia_url}
-        SHA256 ${skia_sha256}
-        PATCHES ${skia_patches}
-        ${skia_variant}
-        BUILD_DIR ${skia_out}
-        BUILD "${cmake_configure}${skia_flags} -DSKIA_SRC='${NIDIUM_DEPS_DIR}/skia'${skia_text} '${CMAKE_SOURCE_DIR}/cmake/skia'"
-              "${cmake_build}"
-        DEPENDS harfbuzz
-        WATCH ${CMAKE_SOURCE_DIR}/cmake/skia
-        ${skia_link}
-        LIBRARIES ${skia_out}/${lib_prefix}skia${lib_suffix})
-else()
-    # Never built since Skia was updated. The text modules (skparagraph, skshaper,
-    # skunicode with ICU) are libraries of their own with GN.
-    string(JOIN " " skia_args
-        "is_official_build=true" "skia_enable_pdf=false"
-        "skia_enable_skparagraph=true" "skia_enable_skshaper=true"
-        "skia_use_harfbuzz=true" "skia_use_icu=true"
-        "skia_use_system_expat=false" "skia_use_system_icu=false" "skia_use_system_harfbuzz=false"
-        "skia_use_system_libjpeg_turbo=false" "skia_use_system_libpng=false"
-        "skia_use_system_libwebp=false" "skia_use_system_zlib=false"
-        "cc=\"${CMAKE_C_COMPILER}\"" "cxx=\"${CMAKE_CXX_COMPILER}\"")
-    nidium_dependency(skia VERSION m159
-        URL ${skia_url}
-        SHA256 ${skia_sha256}
-        BUILD "'${Python3_EXECUTABLE}' tools/git-sync-deps"
-              "'${Python3_EXECUTABLE}' bin/fetch-gn"
-              "bin/gn gen out/Static --args='${skia_args}'"
-              "ninja -C out/Static skia skparagraph skshaper skunicode_core skunicode_icu"
-        LIBRARIES out/Static/libskparagraph.a out/Static/libskshaper.a out/Static/libskunicode_icu.a
-                  out/Static/libskunicode_core.a out/Static/libskia.a out/Static/libharfbuzz.a
-                  out/Static/libicu.a)
-    target_link_libraries(dep::skia INTERFACE -lfreetype -lfontconfig)
+# With the address sanitizer the headers of Skia add a member to its arrays
+# (SK_SANITIZE_ADDRESS) : nidium needs a Skia built with it too, kept next to the
+# normal one.
+set(skia_out out/Static)
+set(skia_variant "")
+set(skia_flags "")
+if(NIDIUM_SANITIZE MATCHES "address")
+    set(skia_out out/Static-asan)
+    set(skia_variant VARIANT asan)
+    foreach(lang C CXX OBJC OBJCXX)
+        string(APPEND skia_flags " -DCMAKE_${lang}_FLAGS=-fsanitize=address")
+    endforeach()
 endif()
+set(skia_patches ${patches}/skia_tokenizer.patch)
+if(APPLE)
+    set(skia_link "-framework Metal" "-framework Foundation")
+elseif(WIN32)
+    # DirectWrite is loaded at run time, WIC is created by COM
+    set(skia_link opengl32 ole32 oleaut32 user32 usp10)
+    list(APPEND skia_patches ${patches}/skia_windows.patch)
+else()
+    # What cmake/skia builds it with on Linux : FreeType and fontconfig for the fonts,
+    # libpng, libjpeg and libwebp for the images, GLX for OpenGL, and the ICU of the
+    # system, which it loads (dlopen)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(SKIA_SYSTEM REQUIRED IMPORTED_TARGET
+        freetype2 fontconfig libpng libjpeg libwebp libwebpdemux libwebpmux gl)
+    set(skia_link PkgConfig::SKIA_SYSTEM ${CMAKE_DL_LIBS})
+endif()
+# cmake/skia replaces GN : no depot_tools, no third party sources.
+# The bidi files of ICU are the ones that come with SpiderMonkey (fetched above ;
+# not a dependency of the build, which would build Skia again for each variant
+# of SpiderMonkey)
+string(CONCAT skia_text " -DHARFBUZZ_SRC='${NIDIUM_DEPS_DIR}/harfbuzz'"
+    " -DICU_SRC='${NIDIUM_DEPS_DIR}/spidermonkey/intl/icu/source'")
+if(skia_vulkan)
+    string(APPEND skia_text " -DVMA_SRC='${NIDIUM_DEPS_DIR}/vulkanmemoryallocator'")
+endif()
+nidium_dependency(skia VERSION m159
+    URL ${skia_url}
+    SHA256 ${skia_sha256}
+    PATCHES ${skia_patches}
+    ${skia_variant}
+    BUILD_DIR ${skia_out}
+    BUILD "${cmake_configure}${skia_flags} -DSKIA_SRC='${NIDIUM_DEPS_DIR}/skia'${skia_text} '${CMAKE_SOURCE_DIR}/cmake/skia'"
+          "${cmake_build}"
+    DEPENDS harfbuzz ${skia_vulkan}
+    WATCH ${CMAKE_SOURCE_DIR}/cmake/skia
+    LIBRARIES ${skia_out}/${lib_prefix}skia${lib_suffix}
+    LINK ${skia_link})
 # The first directory has the SkUserConfig.h of nidium, which replaces the one of Skia
 target_include_directories(dep::skia INTERFACE
     ${CMAKE_SOURCE_DIR}/cmake/skia/config ${NIDIUM_DEPS_DIR}/skia)
 
-# The shader translator, and on macOS the GLES implementation on Metal (EGL_Xxx() and
-# GL_Xxx() functions, with a WebGL mode), see cmake/angle
+# The shader translator, and the GLES implementation (EGL_Xxx() and GL_Xxx() functions, with a
+# WebGL mode) : on Metal on macOS, on the OpenGL ES of the system on Linux, see cmake/angle
 #
 # With the address sanitizer, ANGLE is built with it too : the containers of the C++
 # library are annotated by the code that fills them, and the functions of
@@ -407,6 +428,11 @@ if(APPLE)
     set(angle_metal_includes ${angle_out}/include)
     set(angle_link LINK "-framework Metal" "-framework IOSurface" "-framework QuartzCore"
                         "-framework Cocoa" "-framework IOKit")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # The GLES implementation on the OpenGL ES of the system, whose EGL it loads (dlopen)
+    set(angle_metal ${angle_out}/libangle_gl.a)
+    set(angle_metal_includes ${angle_out}/include)
+    set(angle_link LINK ${CMAKE_DL_LIBS})
 else()
     set(angle_metal)
     set(angle_metal_includes)
@@ -432,6 +458,9 @@ nidium_dependency(angle VERSION chromium/8154
 # it has no archive, and its third party sources are other repositories. Built with its
 # own CMake files as one static library (Tint, the WGSL compiler, and abseil are in it),
 # with the Metal backend only : no SPIR-V, no other shading language, no tool.
+# Its abseil gets a namespace of its own (absl::dawn_absl) : V8 has abseil too, another
+# build of the same names, and the linker would keep one function of each for both
+# (the baseline compiler of V8 then crashed in a hash table of the other).
 if(NIDIUM_FRONTEND AND NIDIUM_WEBGPU)
     if(NOT APPLE)
         message(FATAL_ERROR "NIDIUM_WEBGPU is for macOS")
@@ -450,7 +479,9 @@ if(NIDIUM_FRONTEND AND NIDIUM_WEBGPU)
         FETCH "'${dawn}/fetch.sh' 0628d9c29036aa59b0a6a27b9586ae8bf5340719"
         FETCH_WATCH ${dawn}/fetch.sh
         BUILD_DIR out
-        BUILD "${cmake_configure} ${dawn_off} ${dawn_on} -DDAWN_BUILD_MONOLITHIC_LIBRARY=STATIC .."
+        BUILD "perl -pi -e 's/^(#define ABSL_OPTION_USE_INLINE_NAMESPACE) 0/$1 1/' ../third_party/abseil-cpp/absl/base/options.h"
+              "perl -pi -e 's/^(#define ABSL_OPTION_INLINE_NAMESPACE_NAME) head/$1 dawn_absl/' ../third_party/abseil-cpp/absl/base/options.h"
+              "${cmake_configure} ${dawn_off} ${dawn_on} -DDAWN_BUILD_MONOLITHIC_LIBRARY=STATIC .."
               "${cmake_build} --target webgpu_dawn"
         INCLUDES include out/gen/include
         LIBRARIES out/src/dawn/native/libwebgpu_dawn.a
@@ -459,10 +490,32 @@ if(NIDIUM_FRONTEND AND NIDIUM_WEBGPU)
              "-framework Cocoa" "-framework IOKit")
 endif()
 
+# Stylo, behind the C interface of its host (tools/stylo-host, Rust) : built by cargo as a static library, with
+# the crates its Cargo.lock names (--locked : these versions and checksums, or nothing), which are downloaded
+# when cmake configures. Its sources are the ones of nidium : nothing is fetched but the crates.
+if(NIDIUM_FRONTEND AND NIDIUM_STYLO)
+    set(stylo_host ${CMAKE_SOURCE_DIR}/tools/stylo-host)
+    set(stylo_cargo "--release --locked --manifest-path '${stylo_host}/Cargo.toml'")
+    nidium_dependency(stylo-host VERSION 1660a7f
+        FETCH "mkdir -p target"
+        BUILD "cargo fetch --locked --manifest-path '${stylo_host}/Cargo.toml'"
+              "cargo rustc ${stylo_cargo} --lib --crate-type staticlib --target-dir target"
+        # One unit for the whole library : what the C interface doesn't reach isn't kept. The executable exports
+        # its symbols (-rdynamic, for the native modules), so its linker would keep everything : 13.7 MB of the
+        # executable without this, 7 with.
+        ENV CARGO_PROFILE_RELEASE_LTO=fat
+        WATCH ${stylo_host}/src ${stylo_host}/Cargo.toml ${stylo_host}/Cargo.lock
+        LIBRARIES target/release/libnidium_stylo.a)
+    if(NOT APPLE)
+        target_link_libraries(dep::stylo-host INTERFACE ${CMAKE_DL_LIBS} -lpthread -lm)
+    endif()
+endif()
+
 # cmake/yoga : upstream builds with -Werror
 nidium_dependency(yoga VERSION 3.2.2
     URL https://github.com/facebook/yoga/archive/8e31207cf5d5e6bd9ec06b55a5a5b2d492dde2d9.tar.gz
     SHA256 7ca891c0e5a597c8a4f9c5963e903351f165e85ba678849a4bd06891f1582e88
+    PATCHES ${patches}/yoga_flex_freeze.patch
     BUILD_DIR out
     BUILD "${cmake_configure} -DYOGA_SRC='${NIDIUM_DEPS_DIR}/yoga' '${CMAKE_SOURCE_DIR}/cmake/yoga'"
           "${cmake_build}"
@@ -565,6 +618,8 @@ elseif(NIDIUM_AUDIO_BACKEND STREQUAL "cubeb")
     nidium_dependency(cubeb VERSION a68c257
         URL https://github.com/mozilla/cubeb/archive/a68c2574424a06f2058936b3e9aaca0c6cc655d3.tar.gz
         SHA256 9fd956fccebeb1b89aa3f446ee4dc2e39a9da8d8649435745375892d142ae4f7
+        # Its PulseAudio backend ended the process when the server told a negative latency
+        PATCHES ${patches}/cubeb_pulse_latency.patch
         BUILD_DIR ${cubeb_out}
         BUILD ${cubeb_steps}
               "${cmake_configure}${cubeb_off}${cubeb_on} .."
@@ -673,6 +728,9 @@ elseif(WIN32)
         "--enable-parser=${ffmpeg_parsers},opus,flac,vp3,hevc,vp9,av1"
         "--enable-demuxer=${ffmpeg_demuxers},flac,hevc,ivf"
         "--enable-protocol=file")
+else()
+    # Nothing of the system it would find by itself (libdrm, xlib, ALSA...)
+    string(APPEND ffmpeg_options " --disable-autodetect")
 endif()
 nidium_dependency(ffmpeg VERSION 9.1
     URL https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz

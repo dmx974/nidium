@@ -6,6 +6,8 @@
 #ifndef binding_jscanvas_h__
 #define binding_jscanvas_h__
 
+#include <yoga/Yoga.h>
+
 #include "Binding/ClassMapperWithEvents.h"
 #include "Core/Messages.h"
 
@@ -22,7 +24,7 @@ namespace Binding {
 
 
 #define JSCANVAS_GENERIC_PERCENT_PROP_GETTER(name, prop) \
-    bool JSCanvas::JSGetter_##prop(JSContext *cx, JS::MutableHandleValue vp) \
+    bool JSCanvas::JSGetter_##prop(v8::Isolate *cx, JSRval vp) \
     { \
         float name = m_CanvasHandler->getProp##name(); \
         if (isnan(name)) { \
@@ -32,18 +34,18 @@ namespace Binding {
         if (m_CanvasHandler->p_##name.isPercentageValue()) { \
             char ret[32]; \
             int len = snprintf(ret, sizeof(ret), "%.2f%%", name); \
-            vp.setString(JS_NewStringCopyN(cx, ret, len)); \
+            vp.setString(JSUtils::NewStringLatin1(cx, ret, len)); \
             return true; \
         }   \
-        vp.setNumber(m_CanvasHandler->getProp##name()); \
+        vp.setNumber(static_cast<double>(m_CanvasHandler->getProp##name())); \
         return true; \
     }
 
 #define JSCANVAS_GENERIC_PERCENT_PROP_SETTER(name, prop) \
-    bool JSCanvas::JSSetter_##prop(JSContext *cx, JS::MutableHandleValue vp) \
+    bool JSCanvas::JSSetter_##prop(v8::Isolate *cx, v8::Local<v8::Value> vp) \
     { \
         double dval; \
-        if (vp.isNullOrUndefined() || JSUtils::ValueIsAuto(cx, vp)) { \
+        if (vp->IsNullOrUndefined() || JSUtils::ValueIsAuto(cx, vp)) { \
             m_CanvasHandler->setProp##name(NAN); \
             return true; \
         } \
@@ -57,7 +59,7 @@ class JSCanvas : public ClassMapperWithEvents<JSCanvas>, public Core::Messages
 public:
     virtual void onMessage(const Core::SharedMessages::Message &msg) override;
     virtual void onMessageLost(const Core::SharedMessages::Message &msg) override;
-    static void RegisterObject(JSContext *cx);
+    static void RegisterObject(v8::Isolate *cx);
 
     JSCanvas(Graphics::CanvasHandler *handler);
     virtual ~JSCanvas();
@@ -68,8 +70,15 @@ public:
     }
 
 
-    static JSCanvas *Constructor(JSContext *cx, JS::CallArgs &args,
-        JS::HandleObject obj);
+    static JSCanvas *Constructor(v8::Isolate *cx, JSCallArgs &args,
+        v8::Local<v8::Object> obj);
+
+    /*
+        Gives a Yoga node the style setLayout() reads in an object, with the
+        names and the meanings of CSS. |fixed| : "position: fixed",
+        |clips| : an overflow that isn't visible.
+    */
+    static bool ReadLayout(v8::Isolate *cx, v8::Local<v8::Object> style, YGNodeRef node, bool *fixed, bool *clips);
 
     static JSFunctionSpec *ListMethods();
     static JSPropertySpec *ListProperties();
@@ -83,22 +92,13 @@ public:
 
     NIDIUM_DECL_JSTRACER();
 
-    /* The handler has a copy of m_Instance */
-    void jsObjectMoved(JSObject *obj) override;
 protected:
 
     bool JS_requestPaint();
-    void JS_setBox(JSContext *cx,
-                   JS::HandleString background,
-                   JS::HandleString borderColor,
-                   double borderWidth,
-                   double radius,
-                   JS::HandleString shadowColor,
-                   double shadowBlur,
-                   double shadowX,
-                   double shadowY);
+    /* setBox() with the 8 arguments of the framework of 2016, see JS_setBox() */
+    bool setFrameBox(v8::Isolate *cx, JSCallArgs &args);
     void JS_clearBox();
-    int32_t JS_applyTailwind(JSContext *cx, JS::HandleString classes);
+    int32_t JS_applyTailwind(v8::Isolate *cx, v8::Local<v8::String> classes);
     void JS_setTransformFast(double tx,
                              double ty,
                              double sx,
@@ -110,10 +110,11 @@ protected:
     NIDIUM_DECL_JSCALL(setTransformsBatch);
     NIDIUM_DECL_JSCALL(getContext);
     void JS_setMeasure(class JSParagraph *paragraph);
+    NIDIUM_DECL_JSCALL(setBox);
     void JS_setLayoutPosition(double left, double top);
-    void JS_setLayoutLength(JSContext *cx, int32_t which, JS::HandleValue value);
+    void JS_setLayoutLength(v8::Isolate *cx, int32_t which, v8::Local<v8::Value> value);
     bool JS_setSurfaceSize(int32_t width, int32_t height);
-    JSString *JS_toDataURL(JSContext *cx);
+    v8::Local<v8::String> JS_toDataURL(v8::Isolate *cx);
     NIDIUM_DECL_JSGETTER(layoutWidth);
     NIDIUM_DECL_JSGETTER(layoutHeight);
     NIDIUM_DECL_JSGETTER(layoutLeft);
@@ -123,8 +124,8 @@ protected:
     NIDIUM_DECL_JSCALL(insertBefore);
     NIDIUM_DECL_JSCALL(insertAfter);
     void JS_removeFromParent();
-    void JS_bringToFront();
-    void JS_sendToBack();
+    bool JS_bringToFront();
+    bool JS_sendToBack();
     NIDIUM_DECL_JSCALL(getParent);
     NIDIUM_DECL_JSCALL(getFirstChild);
     NIDIUM_DECL_JSCALL(getLastChild);
@@ -186,6 +187,7 @@ protected:
 
     NIDIUM_DECL_JSGETTERSETTER(coating);
     NIDIUM_DECL_JSGETTERSETTER(cursor);
+    NIDIUM_DECL_JSGETTERSETTER(windowDrag);
 
     /* Flexbox container */
     NIDIUM_DECL_JSGETTERSETTER(flexDirection);
@@ -223,7 +225,7 @@ protected:
 private:
     Graphics::CanvasHandler *m_CanvasHandler;
 
-    bool fireInputEvent(int event, JS::HandleObject ev, const Core::SharedMessages::Message &msg);
+    bool fireInputEvent(int event, v8::Local<v8::Object> ev, const Core::SharedMessages::Message &msg);
 };
 
 } // namespace Binding

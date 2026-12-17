@@ -3,6 +3,7 @@
    Use of this source code is governed by a MIT license
    that can be found in the LICENSE file.
 */
+#include <cmath>
 #include "Graphics/CanvasHandler.h"
 
 #include <stdio.h>
@@ -14,6 +15,8 @@
 
 #include "Interface/SystemInterface.h"
 #include "Binding/JSCanvas2DContext.h"
+#include "Graphics/BoxContext.h"
+#include "Graphics/DisplayTree.h"
 #include "Graphics/Paragraph.h"
 
 #include "include/core/SkBlurTypes.h"
@@ -161,6 +164,31 @@ void CanvasHandler::setMeasure(std::shared_ptr<Paragraph> paragraph)
         YGNodeSetBaselineFunc(m_YogaRef, nullptr);
         YGNodeSetNodeType(m_YogaRef, YGNodeTypeDefault);
     }
+}
+
+YGConfigRef CanvasHandler::StandardLayoutConfig()
+{
+    static YGConfigRef standard = nullptr;
+
+    if (standard == nullptr) {
+        standard = YGConfigNew();
+        YGConfigSetPointScaleFactor(standard,
+            Interface::SystemInterface::GetInstance()->backingStorePixelRatio());
+    }
+
+    return standard;
+}
+
+void CanvasHandler::setLayoutFrom(YGNodeConstRef from, bool clips)
+{
+    if (YGNodeGetConfig(m_YogaRef) != StandardLayoutConfig()) {
+        YGNodeSetConfig(m_YogaRef, StandardLayoutConfig());
+    }
+
+    YGNodeCopyStyle(m_YogaRef, from);
+    this->setFixedInParent(false);
+    this->setClipsContent(clips);
+    m_ContentHasEdges = true;
 }
 
 void CanvasHandler::computeLayoutPositions()
@@ -415,36 +443,59 @@ void CanvasHandler::setPropCoating(float coating)
     }
 }
 
-void CanvasHandler::setScrollLeft(int value)
+/*
+    A position is kept on a pixel of the display (half a point on a display
+    with a ratio of 2): what is drawn stays sharp. What is left is kept for
+    the next time, so that slow scrolling adds up.
+*/
+static double SnapScroll(double value, double *rest)
+{
+    double ratio   = Interface::SystemInterface::GetInstance()->backingStorePixelRatio();
+    double snapped = round((value + *rest) * ratio) / ratio;
+
+    *rest = value + *rest - snapped;
+
+    return snapped;
+}
+
+void CanvasHandler::setScrollLeft(double value)
 {
     if (value < 0 && !m_AllowNegativeScroll) value = 0;
 
     m_Content.scrollLeft = value;
 }
 
-void CanvasHandler::setScrollTop(int value)
+void CanvasHandler::setScrollTop(double value)
 {
     if (value < 0 && !m_AllowNegativeScroll) value = 0;
 
     m_Content.scrollTop = value;
 }
 
-void CanvasHandler::bringToFront()
+/*
+    False when it's already there : taking a canvas out and putting it back loses its layout until the
+    next one is computed (it's drawn nowhere meanwhile)
+*/
+bool CanvasHandler::bringToFront()
 {
-    if (!m_Parent) {
-        return;
+    if (!m_Parent || !m_Next) {
+        return false;
     }
 
     m_Parent->addChild(this, POSITION_FRONT);
+
+    return true;
 }
 
-void CanvasHandler::sendToBack()
+bool CanvasHandler::sendToBack()
 {
-    if (!m_Parent) {
-        return;
+    if (!m_Parent || !m_Prev) {
+        return false;
     }
 
     m_Parent->addChild(this, POSITION_BACK);
+
+    return true;
 }
 
 void CanvasHandler::insertBefore(CanvasHandler *insert, CanvasHandler *ref)
@@ -722,6 +773,8 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
 {
     CanvasHandler *cur;
     Rect nclip;
+    /* Dragging the window from here : said by this canvas, or by the closest parent that says */
+    bool drag = m_WindowDrag == kWindowDrag_Inherit ? layerContext.m_Drag : m_WindowDrag == kWindowDrag_Yes;
 
     if (m_Visibility == CANVAS_VISIBILITY_HIDDEN || p_Opacity == 0.0) {
         return;
@@ -877,6 +930,22 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
                 drawn on it : it still gets the mouse events, and the paint
                 event during which its context can be created.
             */
+            if (m_NidiumContext->tracksDragRegions()) {
+                Rect seen;
+
+                seen.m_fLeft   = p_Left.getCachedValue();
+                seen.m_fTop    = p_Top.getCachedValue();
+                seen.m_fRight  = p_Width.getCachedValue() + seen.m_fLeft;
+                seen.m_fBottom = p_Height.getCachedValue() + seen.m_fTop;
+
+                /* What shows of it, as for the events of the mouse */
+                if (!layerContext.m_Clip
+                    || seen.intersect(layerContext.m_Clip->m_fLeft, layerContext.m_Clip->m_fTop,
+                                      layerContext.m_Clip->m_fRight, layerContext.m_Clip->m_fBottom)) {
+                    m_NidiumContext->addDragRegion(seen, drag);
+                }
+            }
+
             this->dispatchMouseEvents(layerContext);
 
             /* XXX: This could mutate the current state
@@ -989,7 +1058,8 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
                    .m_ClipMatrix = layerContext.m_ClipMatrix,
                    .m_Transformed = m_Transformed,
                    .m_tLeft      = layerContext.m_tLeft + shiftLeft,
-                   .m_tTop       = layerContext.m_tTop + shiftTop};
+                   .m_tTop       = layerContext.m_tTop + shiftTop,
+                   .m_Drag       = drag};
 
             cur->layerize(ctx, compList, draw, frame);
 
@@ -1099,6 +1169,19 @@ void CanvasHandler::computeAbsolutePosition()
     p_Left.setCachedValue(cleft);
 }
 
+void CanvasHandler::setWindowDrag(WindowDrag drag)
+{
+    if (m_WindowDrag == drag) {
+        return;
+    }
+
+    m_WindowDrag = drag;
+
+    /* The regions are worked out by the frames, from now on */
+    m_NidiumContext->trackDragRegions();
+    m_NidiumContext->requestFrame();
+}
+
 bool CanvasHandler::isOutOfBound()
 {
     if (!m_Parent) {
@@ -1193,26 +1276,70 @@ int CanvasHandler::getCursor()
     return m_Parent ? m_Parent->getCursor() : UIInterface::ARROW;
 }
 
-void CanvasHandler::scroll(int relX, int relY)
+void CanvasHandler::scroll(double relX, double relY)
 {
-    if (m_ScrollableY) {
-        int max  = this->getContentHeight() - this->getComputedHeight();
-        int pos = m_Content.scrollTop + relY;
-        if (!m_AllowNegativeScroll) {
-            pos = nidium_clamp(pos, 0, max);
+    if (m_ScrollableY && relY != 0) {
+        double max = nidium_max(0, this->getContentHeight() - this->getComputedHeight());
+        double pos = SnapScroll(m_Content.scrollTop + relY, &m_ScrollRestY);
+
+        if (!m_AllowNegativeScroll && (pos <= 0 || pos >= max)) {
+            /* At an end: nothing is left to add later */
+            pos           = nidium_clamp(pos, 0, max);
+            m_ScrollRestY = 0;
         }
 
         this->setScrollTop(pos);
     }
 
-    if (m_ScrollableX) {
-        int max  = this->getContentWidth() - this->getComputedWidth();
-        int pos = m_Content.scrollLeft + relX;
-        if (!m_AllowNegativeScroll) {
-            pos = nidium_clamp(pos, 0, max);
+    if (m_ScrollableX && relX != 0) {
+        double max = nidium_max(0, this->getContentWidth() - this->getComputedWidth());
+        double pos = SnapScroll(m_Content.scrollLeft + relX, &m_ScrollRestX);
+
+        if (!m_AllowNegativeScroll && (pos <= 0 || pos >= max)) {
+            pos           = nidium_clamp(pos, 0, max);
+            m_ScrollRestX = 0;
         }
 
         this->setScrollLeft(pos);
+    }
+}
+
+bool CanvasHandler::canScrollBy(double relX, double relY)
+{
+    /* A scroll that says nothing yet (the start of a gesture): what can scroll at all */
+    if (relX == 0 && relY == 0) {
+        return this->isScrollable();
+    }
+
+    if (fabs(relY) >= fabs(relX)) {
+        double max = this->getContentHeight() - this->getComputedHeight();
+
+        return m_ScrollableY && (relY < 0 ? m_Content.scrollTop > 0 : m_Content.scrollTop < max);
+    }
+
+    double max = this->getContentWidth() - this->getComputedWidth();
+
+    return m_ScrollableX && (relX < 0 ? m_Content.scrollLeft > 0 : m_Content.scrollLeft < max);
+}
+
+void CanvasHandler::scrollFromEvent(InputEvent *ev)
+{
+    Args arg;
+    EventState evState;
+
+    arg[0].set(ev->getType());
+    arg[1].set(ev->m_x);
+    arg[2].set(ev->m_y);
+    arg[3].setDouble(ev->m_ScrollX);  // scrollX
+    arg[4].setDouble(ev->m_ScrollY);  // scrollY
+    arg[5].set(ev->m_data[2]);  // velocityX
+    arg[6].set(ev->m_data[3]);  // velocityY
+    arg[7].set(ev->m_data[4]);  // state
+
+    this->fireEventSync<CanvasHandler>(SCROLL_EVENT, arg, &evState);
+
+    if (!evState.defaultPrevented) {
+        this->scroll(ev->m_ScrollX, ev->m_ScrollY);
     }
 }
 // }}}
@@ -1274,6 +1401,45 @@ void CanvasHandler::detachContext()
     }
 
     m_Context = nullptr;
+    m_Box.reset();
+}
+
+bool CanvasHandler::setBox(std::shared_ptr<const BoxStyle> style, std::shared_ptr<Paragraph> text)
+{
+    if ((m_Context && !m_Box) || this->hasSurfaceSize()) {
+        return false;
+    }
+
+    if (!style && !text && !m_Box) {
+        return true;
+    }
+
+    const float reach = style ? style->reach() : 0;
+
+    if (!style && !text) {
+        this->detachContext();
+    } else {
+        if (!m_Box) {
+            m_Box     = std::make_unique<BoxContext>(this);
+            m_Context = m_Box.get();
+        }
+
+        m_Box->set(std::move(style), std::move(text));
+    }
+
+    this->setPropCoating(reach);
+    this->invalidate();
+
+    return true;
+}
+
+CanvasHandler::Insets CanvasHandler::getInsets() const
+{
+    auto inset = [this](YGEdge edge) {
+        return YGNodeLayoutGetPadding(m_YogaRef, edge) + YGNodeLayoutGetBorder(m_YogaRef, edge);
+    };
+
+    return { inset(YGEdgeTop), inset(YGEdgeRight), inset(YGEdgeBottom), inset(YGEdgeLeft) };
 }
 
 void CanvasHandler::recursiveScale(double x, double y, double oldX, double oldY)
@@ -1340,12 +1506,12 @@ bool CanvasHandler::checkLoaded(bool async)
 void CanvasHandler::setBox(const Box &box)
 {
     m_HasBox = true;
-    m_Box    = box;
+    m_FrameBox    = box;
 
     /* Pre-compute FNV-1a hash of the box once instead of every frame in boxArea() */
     uint64_t hash        = 0xcbf29ce484222325ULL;
-    const uint8_t *bytes = reinterpret_cast<const uint8_t *>(&m_Box);
-    for (size_t i = 0; i < sizeof(m_Box); i++) {
+    const uint8_t *bytes = reinterpret_cast<const uint8_t *>(&m_FrameBox);
+    for (size_t i = 0; i < sizeof(m_FrameBox); i++) {
         hash = (hash ^ bytes[i]) * 0x100000001b3ULL;
     }
     m_BoxHash = hash | 1;
@@ -1491,7 +1657,7 @@ void CanvasHandler::boxArea(float ratio, float *width, float *height, uint64_t *
 
 void CanvasHandler::drawBox(SkCanvas *canvas, float ratio, float opacity) const
 {
-    const Box &box = m_Box;
+    const Box &box = m_FrameBox;
     float width    = this->getComputedWidth();
     float height   = this->getComputedHeight();
     float coating  = p_Coating;
@@ -1589,7 +1755,7 @@ void CanvasHandler::drawBox(SkCanvas *canvas, float ratio, float opacity) const
 bool CanvasHandler::drawPlainBox(SkCanvas *canvas, float ratio, float opacity,
                                  float x, float y) const
 {
-    const Box &box = m_Box;
+    const Box &box = m_FrameBox;
     bool fill      = box.fills();
     bool stroke    = box.strokes();
     bool shadow    = fill && box.shadowBlur > 0 && SkColorGetA(box.shadowColor) != 0;
@@ -1665,6 +1831,12 @@ void CanvasHandler::paint()
 {
     Args arg;
     m_NidiumContext->statsIncRepaint();
+
+    if (m_Box) {
+        m_Box->paint();
+
+        return;
+    }
 
     this->fireEventSync<CanvasHandler>(PAINT_EVENT, arg);
 }
@@ -1814,8 +1986,8 @@ void CanvasHandler::onInputEvent(InputEvent *ev)
             args[0].set(ev->getType());
             args[1].set(ev->m_x);
             args[2].set(ev->m_y);
-            args[3].set(ev->m_data[0]); // scrollX
-            args[4].set(ev->m_data[1]); // scrollY
+            args[3].setDouble(ev->m_data[0]); // scrollX
+            args[4].setDouble(ev->m_data[1]); // scrollY
             args[5].set(ev->m_data[2]); // velocityX
             args[6].set(ev->m_data[3]); // velocityY
             args[7].set(ev->m_data[4]); // state
@@ -1904,6 +2076,51 @@ void CanvasHandler::onTouch(InputEvent *ev, Args &args, CanvasHandler *handler)
 }
 
 /*
+    A scroll of the wheel or of the trackpad, on the canvas under the mouse
+    (|this|). What it scrolls is the closest canvas that can move that way: one
+    that is at its end lets the one around it scroll, as the scroll views of
+    the system do. A gesture keeps what it started with until it ends, its
+    momentum included, wherever the mouse goes meanwhile.
+*/
+void CanvasHandler::handleScroll(InputEvent *ev)
+{
+    InputHandler *inputHandler = m_NidiumContext->getInputHandler();
+    InputEvent *origin         = ev->m_Origin ? ev->m_Origin : ev;
+
+    if (origin->m_data[5] /* consumed */) {
+        return;
+    }
+
+    origin->m_data[5] = 1;
+
+    bool gesture         = (ev->m_data[6] & InputEvent::kScrollFlag_Gesture) != 0;
+    CanvasHandler *target = nullptr;
+
+    if (gesture && ev->m_data[4] != InputEvent::kScrollState_start) {
+        target = inputHandler->getCurrentScrollHandler();
+    }
+
+    if (!target) {
+        for (CanvasHandler *handler = this; handler != NULL; handler = handler->getParent()) {
+            if (handler->canScrollBy(ev->m_ScrollX, ev->m_ScrollY)) {
+                target = handler;
+                break;
+            }
+        }
+
+        inputHandler->setCurrentScrollHandler(target);
+
+        if (gesture) {
+            inputHandler->scrollGestureStarted();
+        }
+    }
+
+    if (target) {
+        target->scrollFromEvent(ev);
+    }
+}
+
+/*
     Called by Context whenever there are pending events on this canvas
     Currently only handle mouse, touch & scroll events.
 */
@@ -1912,6 +2129,13 @@ bool CanvasHandler::_handleEvent(InputEvent *ev)
     Events canvasEvent = MOUSE_EVENT;
 
     InputHandler *inputHandler = m_NidiumContext->getInputHandler();
+
+    if (ev->getType() == InputEvent::kScroll_type) {
+        this->handleScroll(ev);
+        this->onInputEvent(ev);
+
+        return true;
+    }
 
     for (CanvasHandler *handler = this; handler != NULL;
          handler = handler->getParent()) {
@@ -1928,11 +2152,19 @@ bool CanvasHandler::_handleEvent(InputEvent *ev)
             case InputEvent::kMouseDragOver_Type:
             case InputEvent::kMouseDrop_Type:
             case InputEvent::kMouseDrag_Type:
+            case InputEvent::kMouseWheel_Type:
                 arg[0].set(ev->getType());
                 arg[1].set(ev->m_x);
                 arg[2].set(ev->m_y);
                 arg[3].set(ev->m_data[0]);     // xrel
                 arg[4].set(ev->m_data[1]);     // yrel
+
+                if (ev->getType() == InputEvent::kMouseWheel_Type) {
+                    /* Not whole numbers: what the system says the wheel turned by */
+                    arg[3].setDouble(ev->m_ScrollX);
+                    arg[4].setDouble(ev->m_ScrollY);
+                }
+
                 double lx, ly;
                 this->layerPoint(ev->m_x, ev->m_y, &lx, &ly);
                 arg[5].set(lx); // layerX
@@ -1946,8 +2178,7 @@ bool CanvasHandler::_handleEvent(InputEvent *ev)
                     inputHandler->setCurrentScrollHandler(nullptr);
                 }
                 break;
-            case InputEvent::kScroll_type: {
-            case InputEvent::kTouchScroll_type:
+            case InputEvent::kTouchScroll_type: {
                 if (!handler->isScrollable() || ev->m_Origin->m_data[5] /* consumed */) {
                     continue;
                 }
@@ -1963,8 +2194,8 @@ bool CanvasHandler::_handleEvent(InputEvent *ev)
                 */
                 ev->m_Origin->m_data[5] = 1;
 
-                arg[3].set(ev->m_data[0]); // scrollX
-                arg[4].set(ev->m_data[1]); // scrollY
+                arg[3].setDouble(ev->m_data[0]); // scrollX
+                arg[4].setDouble(ev->m_data[1]); // scrollY
                 arg[5].set(ev->m_data[2]); // velocityX
                 arg[6].set(ev->m_data[3]); // velocityY
                 arg[7].set(ev->m_data[4]); // state
@@ -2017,6 +2248,14 @@ CanvasHandler::~CanvasHandler()
 {
     CanvasHandler *cur = m_Children, *cnext;
 
+    if (m_DisplayTree) {
+        m_DisplayTree->hostIsGone();
+    }
+
+    if (m_DisplayNode) {
+        m_DisplayNode->canvasIsGone();
+    }
+
     /*
         The context is another JS object, that can outlive this one : its
         surface can be taken by another canvas later, and it would tell a
@@ -2032,6 +2271,11 @@ CanvasHandler::~CanvasHandler()
         cnext = cur->m_Next;
         cur->removeFromParent();
         cur = cnext;
+    }
+
+    /* A gesture that scrolled it goes on without it */
+    if (m_NidiumContext->getInputHandler()->getCurrentScrollHandler() == this) {
+        m_NidiumContext->getInputHandler()->setCurrentScrollHandler(nullptr);
     }
 
     m_NidiumContext->unregisterCanvasSlot(m_Identifier.idx);

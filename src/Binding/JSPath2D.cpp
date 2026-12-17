@@ -20,7 +20,6 @@
 #include "include/core/SkString.h"
 #include "include/pathops/SkPathOps.h"
 #include "include/utils/SkParsePath.h"
-#include "js/experimental/TypedData.h"
 
 #include "src/core/SkGeometry.h"
 /* The triangulator of Ganesh (CPU, the one of its path renderer) */
@@ -37,23 +36,23 @@ namespace Binding {
 
 // {{{ Helpers
 
-static bool DefineNumber(JSContext *cx,
-                         JS::HandleObject obj,
+static bool DefineNumber(v8::Isolate *cx,
+                         v8::Local<v8::Object> obj,
                          const char *name,
                          double value)
 {
-    JS::RootedValue val(cx, JS::NumberValue(value));
+    v8::Local<v8::Value> val = v8::Number::New(cx, value);
 
-    return JS_DefineProperty(cx, obj, name, val, JSPROP_ENUMERATE);
+    return JSUtils::DefineProperty(cx, obj, name, val, JSPROP_ENUMERATE);
 }
 
-static JSObject *NewPoint(JSContext *cx, SkPoint pt)
+static v8::Local<v8::Object> NewPoint(v8::Isolate *cx, SkPoint pt)
 {
-    JS::RootedObject obj(cx, JS_NewPlainObject(cx));
+    v8::Local<v8::Object> obj = JSUtils::NewObject(cx);
 
-    if (!obj || !DefineNumber(cx, obj, "x", pt.x())
+    if (obj.IsEmpty() || !DefineNumber(cx, obj, "x", pt.x())
         || !DefineNumber(cx, obj, "y", pt.y())) {
-        return nullptr;
+        return v8::Local<v8::Object>();
     }
 
     return obj;
@@ -63,44 +62,44 @@ static JSObject *NewPoint(JSContext *cx, SkPoint pt)
     A 2D matrix : [a, b, c, d, e, f] or { a, b, c, d, e, f } (a DOMMatrix),
     as setTransform() takes them. Undefined is the identity.
 */
-static bool ReadMatrix(JSContext *cx, JS::HandleValue value, SkMatrix *out)
+static bool ReadMatrix(v8::Isolate *cx, v8::Local<v8::Value> value, SkMatrix *out)
 {
     double m[6] = { 1, 0, 0, 1, 0, 0 };
 
     *out = SkMatrix::I();
 
-    if (value.isNullOrUndefined()) {
+    if (value->IsNullOrUndefined()) {
         return true;
     }
 
-    if (!value.isObject()) {
-        JS_ReportErrorUTF8(cx, "A matrix is an array of 6 numbers or an object {a, b, c, d, e, f}");
+    if (!value->IsObject()) {
+        JSUtils::ReportError(cx, "A matrix is an array of 6 numbers or an object {a, b, c, d, e, f}");
         return false;
     }
 
-    JS::RootedObject obj(cx, &value.toObject());
+    v8::Local<v8::Object> obj = value.As<v8::Object>();
     bool isArray = false;
 
-    if (!JS::IsArrayObject(cx, obj, &isArray)) {
+    if (!JSUtils::IsArrayObject(cx, obj, &isArray)) {
         return false;
     }
 
     static const char *names[] = { "a", "b", "c", "d", "e", "f" };
 
     for (int i = 0; i < 6; i++) {
-        JS::RootedValue v(cx);
-        bool ok = isArray ? JS_GetElement(cx, obj, i, &v)
-                          : JS_GetProperty(cx, obj, names[i], &v);
+        v8::Local<v8::Value> v;
+        bool ok = isArray ? JSUtils::GetElement(cx, obj, i, &v)
+                          : JSUtils::GetProperty(cx, obj, names[i], &v);
 
         if (!ok) {
             return false;
         }
 
-        if (v.isUndefined()) {
+        if (v->IsUndefined()) {
             continue;
         }
 
-        if (!JS::ToNumber(cx, v, &m[i])) {
+        if (!JSUtils::ToNumber(cx, v, &m[i])) {
             return false;
         }
     }
@@ -126,26 +125,26 @@ static bool AllFinite(std::initializer_list<double> values)
     {x, y} objects, in the order of CSS (top left, top right, bottom right,
     bottom left).
 */
-static bool ReadRadii(JSContext *cx, JS::HandleValue value, SkVector radii[4])
+static bool ReadRadii(v8::Isolate *cx, v8::Local<v8::Value> value, SkVector radii[4])
 {
     std::vector<SkVector> list;
 
-    auto readOne = [&](JS::HandleValue v) -> bool {
-        if (v.isObject()) {
-            JS::RootedObject obj(cx, &v.toObject());
-            JS::RootedValue rx(cx), ry(cx);
+    auto readOne = [&](v8::Local<v8::Value> v) -> bool {
+        if (v->IsObject()) {
+            v8::Local<v8::Object> obj = v.As<v8::Object>();
+            v8::Local<v8::Value> rx, ry;
             double x = 0, y = 0;
 
-            if (!JS_GetProperty(cx, obj, "x", &rx)
-                || !JS_GetProperty(cx, obj, "y", &ry)
-                || !JS::ToNumber(cx, rx, &x) || !JS::ToNumber(cx, ry, &y)) {
+            if (!JSUtils::GetProperty(cx, obj, "x", &rx)
+                || !JSUtils::GetProperty(cx, obj, "y", &ry)
+                || !JSUtils::ToNumber(cx, rx, &x) || !JSUtils::ToNumber(cx, ry, &y)) {
                 return false;
             }
             list.push_back({ (float)x, (float)y });
         } else {
             double r = 0;
 
-            if (!JS::ToNumber(cx, v, &r)) {
+            if (!JSUtils::ToNumber(cx, v, &r)) {
                 return false;
             }
             list.push_back({ (float)r, (float)r });
@@ -156,31 +155,31 @@ static bool ReadRadii(JSContext *cx, JS::HandleValue value, SkVector radii[4])
 
     bool isArray = false;
 
-    if (value.isUndefined()) {
+    if (value->IsUndefined()) {
         list.push_back({ 0, 0 });
-    } else if (value.isObject()) {
-        JS::RootedObject obj(cx, &value.toObject());
+    } else if (value->IsObject()) {
+        v8::Local<v8::Object> obj = value.As<v8::Object>();
 
-        if (!JS::IsArrayObject(cx, obj, &isArray)) {
+        if (!JSUtils::IsArrayObject(cx, obj, &isArray)) {
             return false;
         }
 
         if (isArray) {
             uint32_t len = 0;
 
-            if (!JS::GetArrayLength(cx, obj, &len)) {
+            if (!JSUtils::GetArrayLength(cx, obj, &len)) {
                 return false;
             }
 
             if (len < 1 || len > 4) {
-                JS_ReportErrorUTF8(cx, "roundRect() takes 1 to 4 radii");
+                JSUtils::ReportError(cx, "roundRect() takes 1 to 4 radii");
                 return false;
             }
 
             for (uint32_t i = 0; i < len; i++) {
-                JS::RootedValue v(cx);
+                v8::Local<v8::Value> v;
 
-                if (!JS_GetElement(cx, obj, i, &v) || !readOne(v)) {
+                if (!JSUtils::GetElement(cx, obj, i, &v) || !readOne(v)) {
                     return false;
                 }
             }
@@ -197,7 +196,7 @@ static bool ReadRadii(JSContext *cx, JS::HandleValue value, SkVector radii[4])
         }
 
         if (r.x() < 0 || r.y() < 0) {
-            JS_ReportErrorUTF8(cx, "roundRect() : a radius is negative");
+            JSUtils::ReportError(cx, "roundRect() : a radius is negative");
             return false;
         }
     }
@@ -229,16 +228,16 @@ static bool ReadRadii(JSContext *cx, JS::HandleValue value, SkVector radii[4])
 
 // {{{ JSPath2D
 JSPath2D *
-JSPath2D::Constructor(JSContext *cx, JS::CallArgs &args, JS::HandleObject obj)
+JSPath2D::Constructor(v8::Isolate *cx, JSCallArgs &args, v8::Local<v8::Object> obj)
 {
     JSPath2D *path = new JSPath2D();
 
-    if (args.length() == 0 || args[0].isNullOrUndefined()) {
+    if (args.length() == 0 || args[0]->IsNullOrUndefined()) {
         return path;
     }
 
-    if (args[0].isObject()) {
-        JSPath2D *other = JSPath2D::GetInstance(&args[0].toObject());
+    if (args[0]->IsObject()) {
+        JSPath2D *other = JSPath2D::GetInstance(args[0].As<v8::Object>());
 
         if (other) {
             path->m_Builder = other->path();
@@ -247,9 +246,9 @@ JSPath2D::Constructor(JSContext *cx, JS::CallArgs &args, JS::HandleObject obj)
     }
 
     /* The SVG syntax : an invalid string gives an empty path, as browsers do */
-    JS::RootedString str(cx, JS::ToString(cx, args[0]));
+    v8::Local<v8::String> str = JSUtils::ToString(cx, args[0]);
 
-    if (!str) {
+    if (str.IsEmpty()) {
         delete path;
         return nullptr;
     }
@@ -267,7 +266,7 @@ JSPath2D::Constructor(JSContext *cx, JS::CallArgs &args, JS::HandleObject obj)
     return path;
 }
 
-JSObject *JSPath2D::CreatePath(JSContext *cx, const SkPath &path)
+v8::Local<v8::Object> JSPath2D::CreatePath(v8::Isolate *cx, const SkPath &path)
 {
     return ClassMapper<JSPath2D>::CreateObject(cx, new JSPath2D(path));
 }
@@ -281,19 +280,19 @@ const SkPath &JSPath2D::path()
     return *m_Path;
 }
 
-bool JSPath2D::ParseFillRule(JSContext *cx,
-                             JS::HandleValue value,
+bool JSPath2D::ParseFillRule(v8::Isolate *cx,
+                             v8::Local<v8::Value> value,
                              SkPathFillType *rule)
 {
     *rule = SkPathFillType::kWinding;
 
-    if (value.isUndefined()) {
+    if (value->IsUndefined()) {
         return true;
     }
 
-    JS::RootedString str(cx, JS::ToString(cx, value));
+    v8::Local<v8::String> str = JSUtils::ToString(cx, value);
 
-    if (!str) {
+    if (str.IsEmpty()) {
         return false;
     }
 
@@ -308,7 +307,7 @@ bool JSPath2D::ParseFillRule(JSContext *cx,
         return true;
     }
 
-    JS_ReportErrorUTF8(cx, "The fill rule is \"nonzero\" or \"evenodd\"");
+    JSUtils::ReportError(cx, "The fill rule is \"nonzero\" or \"evenodd\"");
 
     return false;
 }
@@ -373,7 +372,7 @@ void JSPath2D::JS_bezierCurveTo(
     this->changed();
 }
 
-bool JSPath2D::JS_arc(JSContext *cx, JS::CallArgs &args)
+bool JSPath2D::JS_arc(v8::Isolate *cx, JSCallArgs &args)
 {
     double x, y, r, start, end;
     bool ccw = false;
@@ -387,7 +386,7 @@ bool JSPath2D::JS_arc(JSContext *cx, JS::CallArgs &args)
     }
 
     if (r < 0) {
-        JS_ReportErrorUTF8(cx, "arc() : the radius is negative");
+        JSUtils::ReportError(cx, "arc() : the radius is negative");
         return false;
     }
 
@@ -396,7 +395,7 @@ bool JSPath2D::JS_arc(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSPath2D::JS_ellipse(JSContext *cx, JS::CallArgs &args)
+bool JSPath2D::JS_ellipse(v8::Isolate *cx, JSCallArgs &args)
 {
     double x, y, rx, ry, rotation, start, end;
     bool ccw = false;
@@ -411,7 +410,7 @@ bool JSPath2D::JS_ellipse(JSContext *cx, JS::CallArgs &args)
     }
 
     if (rx < 0 || ry < 0) {
-        JS_ReportErrorUTF8(cx, "ellipse() : a radius is negative");
+        JSUtils::ReportError(cx, "ellipse() : a radius is negative");
         return false;
     }
 
@@ -420,7 +419,7 @@ bool JSPath2D::JS_ellipse(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSPath2D::JS_arcTo(JSContext *cx, JS::CallArgs &args)
+bool JSPath2D::JS_arcTo(v8::Isolate *cx, JSCallArgs &args)
 {
     double x1, y1, x2, y2, r;
 
@@ -433,7 +432,7 @@ bool JSPath2D::JS_arcTo(JSContext *cx, JS::CallArgs &args)
     }
 
     if (r < 0) {
-        JS_ReportErrorUTF8(cx, "arcTo() : the radius is negative");
+        JSUtils::ReportError(cx, "arcTo() : the radius is negative");
         return false;
     }
 
@@ -466,7 +465,7 @@ void JSPath2D::JS_rect(double x, double y, double width, double height)
     this->changed();
 }
 
-bool JSPath2D::JS_roundRect(JSContext *cx, JS::CallArgs &args)
+bool JSPath2D::JS_roundRect(v8::Isolate *cx, JSCallArgs &args)
 {
     double x, y, width, height;
     SkVector radii[4];
@@ -477,7 +476,7 @@ bool JSPath2D::JS_roundRect(JSContext *cx, JS::CallArgs &args)
 
     if (!ReadRadii(cx, args.get(4), radii)) {
         /* Not finite : nothing is added */
-        return !JS_IsExceptionPending(cx);
+        return !JSUtils::IsExceptionPending(cx);
     }
 
     if (!AllFinite({ x, y, width, height })) {
@@ -519,15 +518,15 @@ void JSPath2D::JS_closePath()
     this->changed();
 }
 
-bool JSPath2D::JS_addPath(JSContext *cx, JS::CallArgs &args)
+bool JSPath2D::JS_addPath(v8::Isolate *cx, JSCallArgs &args)
 {
-    JSPath2D *other = args[0].isObject()
-                          ? JSPath2D::GetInstance(&args[0].toObject())
+    JSPath2D *other = args[0]->IsObject()
+                          ? JSPath2D::GetInstance(args[0].As<v8::Object>())
                           : nullptr;
     SkMatrix matrix;
 
     if (!other) {
-        JS_ReportErrorUTF8(cx, "addPath() takes a Path2D");
+        JSUtils::ReportError(cx, "addPath() takes a Path2D");
         return false;
     }
 
@@ -544,7 +543,7 @@ bool JSPath2D::JS_addPath(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-JSObject *JSPath2D::JS_op(JSContext *cx, JSPath2D &other, JS::HandleString op)
+v8::Local<v8::Object> JSPath2D::JS_op(v8::Isolate *cx, JSPath2D &other, v8::Local<v8::String> op)
 {
     static const struct
     {
@@ -576,13 +575,13 @@ JSObject *JSPath2D::JS_op(JSContext *cx, JSPath2D &other, JS::HandleString op)
         return CreatePath(cx, winding ? *winding : *result);
     }
 
-    JS_ReportErrorUTF8(cx,
+    JSUtils::ReportError(cx,
         "op() : the operation is union, intersect, difference, xor or reverseDifference");
 
-    return nullptr;
+    return v8::Local<v8::Object>();
 }
 
-JSObject *JSPath2D::JS_simplify(JSContext *cx)
+v8::Local<v8::Object> JSPath2D::JS_simplify(v8::Isolate *cx)
 {
     std::optional<SkPath> result = Simplify(this->path());
 
@@ -595,13 +594,13 @@ JSObject *JSPath2D::JS_simplify(JSContext *cx)
     return CreatePath(cx, winding ? *winding : *result);
 }
 
-JSObject *JSPath2D::JS_getBounds(JSContext *cx)
+v8::Local<v8::Object> JSPath2D::JS_getBounds(v8::Isolate *cx)
 {
     /* The shape, not its control points */
     SkRect bounds = this->path().computeTightBounds();
-    JS::RootedObject obj(cx, JS_NewPlainObject(cx));
+    v8::Local<v8::Object> obj = JSUtils::NewObject(cx);
 
-    if (!obj || !DefineNumber(cx, obj, "x", bounds.left())
+    if (obj.IsEmpty() || !DefineNumber(cx, obj, "x", bounds.left())
         || !DefineNumber(cx, obj, "y", bounds.top())
         || !DefineNumber(cx, obj, "width", bounds.width())
         || !DefineNumber(cx, obj, "height", bounds.height())
@@ -609,13 +608,13 @@ JSObject *JSPath2D::JS_getBounds(JSContext *cx)
         || !DefineNumber(cx, obj, "top", bounds.top())
         || !DefineNumber(cx, obj, "right", bounds.right())
         || !DefineNumber(cx, obj, "bottom", bounds.bottom())) {
-        return nullptr;
+        return v8::Local<v8::Object>();
     }
 
     return obj;
 }
 
-bool JSPath2D::JS_isPointInPath(JSContext *cx, JS::CallArgs &args)
+bool JSPath2D::JS_isPointInPath(v8::Isolate *cx, JSCallArgs &args)
 {
     double x, y;
     SkPathFillType rule;
@@ -648,10 +647,10 @@ bool JSPath2D::JS_isPointInStroke(double x,
     return outline.contains(SkPoint::Make(x, y));
 }
 
-bool JSPath2D::JS_stroked(JSContext *cx, JS::CallArgs &args)
+bool JSPath2D::JS_stroked(v8::Isolate *cx, JSCallArgs &args)
 {
     double width, miterLimit = 10;
-    JS::RootedString join(cx), cap(cx);
+    v8::Local<v8::String> join, cap;
 
     if (!ConvertArgs(cx, args, 1, &width, &join, &cap, &miterLimit)) {
         return false;
@@ -662,7 +661,7 @@ bool JSPath2D::JS_stroked(JSContext *cx, JS::CallArgs &args)
     paint.setStrokeWidth(std::isfinite(width) && width > 0 ? width : 1);
     paint.setStrokeMiter(std::isfinite(miterLimit) ? miterLimit : 10);
 
-    if (join) {
+    if (!join.IsEmpty()) {
         JSAutoByteString str(cx, join);
         if (str.ptr() && strcmp(str.ptr(), "round") == 0) {
             paint.setStrokeJoin(SkPaint::kRound_Join);
@@ -670,7 +669,7 @@ bool JSPath2D::JS_stroked(JSContext *cx, JS::CallArgs &args)
             paint.setStrokeJoin(SkPaint::kBevel_Join);
         }
     }
-    if (cap) {
+    if (!cap.IsEmpty()) {
         JSAutoByteString str(cx, cap);
         if (str.ptr() && strcmp(str.ptr(), "round") == 0) {
             paint.setStrokeCap(SkPaint::kRound_Cap);
@@ -685,11 +684,11 @@ bool JSPath2D::JS_stroked(JSContext *cx, JS::CallArgs &args)
     std::optional<SkPath> simple = Simplify(outline);
     std::optional<SkPath> winding = simple ? AsWinding(*simple) : std::nullopt;
 
-    JSObject *obj = CreatePath(cx, winding ? *winding : (simple ? *simple : outline));
-    if (!obj) {
+    v8::Local<v8::Object> obj = CreatePath(cx, winding ? *winding : (simple ? *simple : outline));
+    if (obj.IsEmpty()) {
         return false;
     }
-    args.rval().setObject(*obj);
+    args.rval().setObject(obj);
 
     return true;
 }
@@ -743,7 +742,7 @@ const SkContourMeasure *JSPath2D::contourAt(double distance, float *along)
     return m_Contours.back().get();
 }
 
-JSObject *JSPath2D::JS_getPointAtLength(JSContext *cx, double distance)
+v8::Local<v8::Object> JSPath2D::JS_getPointAtLength(v8::Isolate *cx, double distance)
 {
     float along;
     const SkContourMeasure *contour = this->contourAt(distance, &along);
@@ -765,7 +764,7 @@ JSObject *JSPath2D::JS_getPointAtLength(JSContext *cx, double distance)
     return NewPoint(cx, pos);
 }
 
-JSObject *JSPath2D::JS_getTangentAtLength(JSContext *cx, double distance)
+v8::Local<v8::Object> JSPath2D::JS_getTangentAtLength(v8::Isolate *cx, double distance)
 {
     float along;
     const SkContourMeasure *contour = this->contourAt(distance, &along);
@@ -776,16 +775,16 @@ JSObject *JSPath2D::JS_getTangentAtLength(JSContext *cx, double distance)
         tan = SkVector::Make(1, 0);
     }
 
-    JS::RootedObject obj(cx, NewPoint(cx, tan));
+    v8::Local<v8::Object> obj = NewPoint(cx, tan);
 
-    if (!obj || !DefineNumber(cx, obj, "angle", atan2(tan.y(), tan.x()))) {
-        return nullptr;
+    if (obj.IsEmpty() || !DefineNumber(cx, obj, "angle", atan2(tan.y(), tan.x()))) {
+        return v8::Local<v8::Object>();
     }
 
     return obj;
 }
 
-JSObject *JSPath2D::JS_trimmed(JSContext *cx, double start, double end)
+v8::Local<v8::Object> JSPath2D::JS_trimmed(v8::Isolate *cx, double start, double end)
 {
     this->measure();
 
@@ -824,11 +823,11 @@ JSObject *JSPath2D::JS_trimmed(JSContext *cx, double start, double end)
     return CreatePath(cx, out.detach());
 }
 
-JSString *JSPath2D::JS_toSVGString(JSContext *cx)
+v8::Local<v8::String> JSPath2D::JS_toSVGString(v8::Isolate *cx)
 {
     SkString str = SkParsePath::ToSVGString(this->path());
 
-    return JS_NewStringCopyN(cx, str.c_str(), str.size());
+    return JSUtils::NewStringLatin1(cx, str.c_str(), str.size());
 }
 
 bool JSPath2D::JS_isInterpolatable(JSPath2D &other)
@@ -836,20 +835,20 @@ bool JSPath2D::JS_isInterpolatable(JSPath2D &other)
     return this->path().isInterpolatable(other.path());
 }
 
-JSObject *JSPath2D::JS_interpolate(JSContext *cx, JSPath2D &other, double t)
+v8::Local<v8::Object> JSPath2D::JS_interpolate(v8::Isolate *cx, JSPath2D &other, double t)
 {
     SkPath out;
 
     /* Skia's weight is the one of this path */
     if (!this->path().interpolate(other.path(), 1 - t, &out)) {
-        return nullptr;
+        return v8::Local<v8::Object>();
     }
 
     return CreatePath(cx, out);
 }
 
-JSObject *JSPath2D::JS_transformed(
-    JSContext *cx, double a, double b, double c, double d, double e, double f)
+v8::Local<v8::Object> JSPath2D::JS_transformed(
+    v8::Isolate *cx, double a, double b, double c, double d, double e, double f)
 {
     SkMatrix matrix;
 
@@ -982,25 +981,23 @@ private:
 };
 
 template <typename T>
-static JSObject *NewTypedArray(JSContext *cx, const std::vector<T> &values)
+static v8::Local<v8::Object> NewTypedArray(v8::Isolate *cx, const std::vector<T> &values)
 {
     static_assert(std::is_same_v<T, float> || std::is_same_v<T, uint32_t>);
-    JS::RootedObject array(cx, std::is_same_v<T, float> ? JS_NewFloat32Array(cx, values.size())
-                                                        : JS_NewUint32Array(cx, values.size()));
-
-    if (!array) {
-        return nullptr;
-    }
-
-    bool shared;
-    JS::AutoCheckCannotGC nogc;
-    void *data;
+    v8::Local<v8::ArrayBuffer> buffer = v8::ArrayBuffer::New(cx, values.size() * sizeof(T));
+    v8::Local<v8::Object> array;
 
     if constexpr (std::is_same_v<T, float>) {
-        data = JS_GetFloat32ArrayData(array, &shared, nogc);
+        array = v8::Float32Array::New(buffer, 0, values.size());
     } else {
-        data = JS_GetUint32ArrayData(array, &shared, nogc);
+        array = v8::Uint32Array::New(buffer, 0, values.size());
     }
+
+    if (array.IsEmpty()) {
+        return v8::Local<v8::Object>();
+    }
+
+    void *data = JSUtils::ViewData(array);
     if (!values.empty()) {
         memcpy(data, values.data(), values.size() * sizeof(T));
     }
@@ -1008,7 +1005,7 @@ static JSObject *NewTypedArray(JSContext *cx, const std::vector<T> &values)
     return array;
 }
 
-JSObject *JSPath2D::JS_flattened(JSContext *cx, std::optional<double> tolerance)
+v8::Local<v8::Object> JSPath2D::JS_flattened(v8::Isolate *cx, std::optional<double> tolerance)
 {
     float tol = tolerance.value_or(0.25);
 
@@ -1019,7 +1016,7 @@ JSObject *JSPath2D::JS_flattened(JSContext *cx, std::optional<double> tolerance)
     return CreatePath(cx, FlattenPath(this->path(), tol));
 }
 
-JSObject *JSPath2D::JS_tessellate(JSContext *cx, std::optional<double> tolerance)
+v8::Local<v8::Object> JSPath2D::JS_tessellate(v8::Isolate *cx, std::optional<double> tolerance)
 {
     float tol = tolerance.value_or(0.25);
 
@@ -1152,28 +1149,28 @@ JSObject *JSPath2D::JS_tessellate(JSContext *cx, std::optional<double> tolerance
         coords.push_back(p.fY);
     }
 
-    JS::RootedObject obj(cx, JS_NewPlainObject(cx));
-    JS::RootedObject arr(cx);
-    JS::RootedValue val(cx);
+    v8::Local<v8::Object> obj = JSUtils::NewObject(cx);
+    v8::Local<v8::Object> arr;
+    v8::Local<v8::Value> val;
 
-    if (!obj) {
-        return nullptr;
+    if (obj.IsEmpty()) {
+        return v8::Local<v8::Object>();
     }
 
     arr = NewTypedArray(cx, coords);
-    val.setObjectOrNull(arr);
-    if (!arr || !JS_DefineProperty(cx, obj, "points", val, JSPROP_ENUMERATE)) {
-        return nullptr;
+    val = JSUtils::ObjectOrNullValue(cx, arr);
+    if (arr.IsEmpty() || !JSUtils::DefineProperty(cx, obj, "points", val, JSPROP_ENUMERATE)) {
+        return v8::Local<v8::Object>();
     }
     arr = NewTypedArray(cx, contours);
-    val.setObjectOrNull(arr);
-    if (!arr || !JS_DefineProperty(cx, obj, "contours", val, JSPROP_ENUMERATE)) {
-        return nullptr;
+    val = JSUtils::ObjectOrNullValue(cx, arr);
+    if (arr.IsEmpty() || !JSUtils::DefineProperty(cx, obj, "contours", val, JSPROP_ENUMERATE)) {
+        return v8::Local<v8::Object>();
     }
     arr = NewTypedArray(cx, indices);
-    val.setObjectOrNull(arr);
-    if (!arr || !JS_DefineProperty(cx, obj, "indices", val, JSPROP_ENUMERATE)) {
-        return nullptr;
+    val = JSUtils::ObjectOrNullValue(cx, arr);
+    if (arr.IsEmpty() || !JSUtils::DefineProperty(cx, obj, "indices", val, JSPROP_ENUMERATE)) {
+        return v8::Local<v8::Object>();
     }
 
     return obj;
@@ -1217,7 +1214,7 @@ JSFunctionSpec *JSPath2D::ListMethods()
     return funcs;
 }
 
-void JSPath2D::RegisterObject(JSContext *cx)
+void JSPath2D::RegisterObject(v8::Isolate *cx)
 {
     JSPath2D::ExposeClass(cx, "Path2D");
 }
@@ -1229,25 +1226,25 @@ void JSPath2D::RegisterObject(JSContext *cx)
     isPointInPath([path], x, y, [rule]), isPointInStroke([path], x, y).
     Without path, the current path (built in the pixels of the surface).
 */
-static bool GetPathArg(JSContext *cx, JS::CallArgs &args, JSPath2D **path)
+static bool GetPathArg(v8::Isolate *cx, JSCallArgs &args, JSPath2D **path)
 {
     *path = nullptr;
 
-    if (args.length() == 0 || !args[0].isObject()) {
+    if (args.length() == 0 || !args[0]->IsObject()) {
         return true;
     }
 
-    *path = JSPath2D::GetInstance(&args[0].toObject());
+    *path = JSPath2D::GetInstance(args[0].As<v8::Object>());
 
     if (!*path) {
-        JS_ReportErrorUTF8(cx, "Invalid argument : a Path2D was expected");
+        JSUtils::ReportError(cx, "Invalid argument : a Path2D was expected");
         return false;
     }
 
     return true;
 }
 
-bool Canvas2DContext::JS_fill(JSContext *cx, JS::CallArgs &args)
+bool Canvas2DContext::JS_fill(v8::Isolate *cx, JSCallArgs &args)
 {
     JSPath2D *path;
     SkPathFillType rule;
@@ -1269,7 +1266,7 @@ bool Canvas2DContext::JS_fill(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool Canvas2DContext::JS_stroke(JSContext *cx, JS::CallArgs &args)
+bool Canvas2DContext::JS_stroke(v8::Isolate *cx, JSCallArgs &args)
 {
     JSPath2D *path;
 
@@ -1286,7 +1283,7 @@ bool Canvas2DContext::JS_stroke(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool Canvas2DContext::JS_clip(JSContext *cx, JS::CallArgs &args)
+bool Canvas2DContext::JS_clip(v8::Isolate *cx, JSCallArgs &args)
 {
     JSPath2D *path;
     SkPathFillType rule;
@@ -1308,7 +1305,7 @@ bool Canvas2DContext::JS_clip(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool Canvas2DContext::JS_isPointInPath(JSContext *cx, JS::CallArgs &args)
+bool Canvas2DContext::JS_isPointInPath(v8::Isolate *cx, JSCallArgs &args)
 {
     JSPath2D *path;
     SkPathFillType rule;
@@ -1321,12 +1318,12 @@ bool Canvas2DContext::JS_isPointInPath(JSContext *cx, JS::CallArgs &args)
     unsigned first = path ? 1 : 0;
 
     if (args.length() < first + 2) {
-        JS_ReportErrorUTF8(cx, "isPointInPath() : x and y are missing");
+        JSUtils::ReportError(cx, "isPointInPath() : x and y are missing");
         return false;
     }
 
-    if (!JS::ToNumber(cx, args[first], &x)
-        || !JS::ToNumber(cx, args[first + 1], &y)
+    if (!JSUtils::ToNumber(cx, args[first], &x)
+        || !JSUtils::ToNumber(cx, args[first + 1], &y)
         || !JSPath2D::ParseFillRule(cx, args.get(first + 2), &rule)) {
         return false;
     }
@@ -1344,7 +1341,7 @@ bool Canvas2DContext::JS_isPointInPath(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool Canvas2DContext::JS_isPointInStroke(JSContext *cx, JS::CallArgs &args)
+bool Canvas2DContext::JS_isPointInStroke(v8::Isolate *cx, JSCallArgs &args)
 {
     JSPath2D *path;
     double x, y;
@@ -1356,12 +1353,12 @@ bool Canvas2DContext::JS_isPointInStroke(JSContext *cx, JS::CallArgs &args)
     unsigned first = path ? 1 : 0;
 
     if (args.length() < first + 2) {
-        JS_ReportErrorUTF8(cx, "isPointInStroke() : x and y are missing");
+        JSUtils::ReportError(cx, "isPointInStroke() : x and y are missing");
         return false;
     }
 
-    if (!JS::ToNumber(cx, args[first], &x)
-        || !JS::ToNumber(cx, args[first + 1], &y)) {
+    if (!JSUtils::ToNumber(cx, args[first], &x)
+        || !JSUtils::ToNumber(cx, args[first + 1], &y)) {
         return false;
     }
 

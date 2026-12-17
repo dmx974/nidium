@@ -1,15 +1,27 @@
 /*
- * Copyright 2017 Nidium Inc. All rights reserved.
- * Use of this source code is governed by a MIT license
- * that can be found in the LICENSE file.
- */
+   Copyright 2017 Nidium Inc. All rights reserved.
+   Use of this source code is governed by a MIT license
+   that can be found in the LICENSE file.
+*/
 
-/**
- * Defer creation of the layout once all assets are ready
- */
-document.readyState = "loading";
+/*
+    The first module of an application (NML::loadDefaultItems()), before the
+    scripts of its <assets>.
 
-/* <application dom="standard"> : the document is the one of src/Embed/dom */
+    The document is the one of the web (src/Embed/dom), filled with the
+    <layout> of the NML file once the assets are loaded. <application dom="none">
+    gives none: the document of nidium alone, with a canvas that fills the
+    window (document.canvas), for what draws its canvases itself.
+*/
+
+/* What the window has whatever the document is : events, navigator... */
+import "./dom/index.js";
+import * as standard from "./dom/standard.js";
+
+import "./additions/Context.js";
+import "./additions/HTTP.js";
+import "./additions/console.js";
+
 let standardDocument = null;
 
 /*
@@ -86,19 +98,37 @@ const __nidiumWindowBar = (function() {
     };
 })();
 
+/*
+    The assets are loaded : the layout is made (NML::onAssetsBlockReady()), then the module scripts of
+    <assets> run, as the deferred scripts of HTML do, then the document is loaded
+*/
 Object.defineProperty(window, "_onready", {
     configurable: false,
     writable: false,
     value: function(lst) {
         if (standardDocument !== null) {
-            /* Fires "ready" itself, as an event of the DOM */
             standardDocument.ready(lst);
             return;
         }
 
-        document.canvas.inject(lst);
+        /* The framework of 2016 : the layout is injected in the root canvas */
+        if (document.canvas && document.canvas.inject) {
+            document.canvas.inject(lst);
 
-        __nidiumWindowBar.removeIfOwn();
+            __nidiumWindowBar.removeIfOwn();
+        }
+    }
+});
+
+Object.defineProperty(window, "_onloaded", {
+    configurable: false,
+    writable: false,
+    value: function() {
+        if (standardDocument !== null) {
+            /* Fires "ready" itself, as an event of the DOM */
+            standardDocument.loaded();
+            return;
+        }
 
         document.readyState = "complete";
 
@@ -107,25 +137,11 @@ Object.defineProperty(window, "_onready", {
 });
 
 /*
-    What the window has whatever the document is : events, navigator...
+    The framework of 2016 (the default of this fork) : elements that are canvases, NSS, components.
+    <application dom="standard"> gets the DOM of src/Embed/dom instead, <application dom="none"> nothing.
 */
-require("./dom/index.js");
-
-/*
- * Preload and class extends
- */
-function __nidiumPreload(options, lst) {
-    if (options.dom == "standard") {
-        /* Neither the elements of the framework nor its components : they need its document */
-        standardDocument = require("./dom/standard.js");
-        standardDocument.install();
-
-        load("embed://additions/Context.js");
-        load("embed://additions/HTTP.js");
-        load("embed://additions/console.js");
-
-        return;
-    }
+function legacy(options, lst) {
+    document.readyState = "loading";
 
     /*
         Load document.js first because it create document.canvas object
@@ -137,6 +153,7 @@ function __nidiumPreload(options, lst) {
         DevTools (lib/RemoteDebug.js) : --inspect[=port][,edge|nidium|noopen] serves them and
         opens a window (Edge by default, or the inspector of nidium), <application debug="true">
         only serves them. NIDIUM_INSPECT_OPEN=edge|nidium|none overrides what opens.
+        On an engine without the Debugger API (V8) RemoteDebug refuses to start, with a message.
     */
     const args = typeof process != "undefined" && process.argv || [];
     const inspect = args.find(a => /^--inspect(=|$)/.test(a));
@@ -168,13 +185,10 @@ function __nidiumPreload(options, lst) {
     }
 
     /**
-     * Additions
+     * Additions (Context.js, HTTP.js and console.js are imported above)
      */
     load("embed://additions/Canvas.js");
-    load("embed://additions/Context.js");
     load("embed://additions/NML.js");
-    load("embed://additions/HTTP.js");
-    load("embed://additions/console.js");
     load("embed://additions/window.js");
 
     /*
@@ -184,3 +198,42 @@ function __nidiumPreload(options, lst) {
 
     __nidiumWindowBar.add(lst);
 }
+
+/* A canvas of the size of the window, which follows it : what an application without DOM draws in */
+function bare() {
+    const root = new Canvas(window.innerWidth, window.innerHeight);
+
+    root.position = "absolute";
+    root.left = 0;
+    root.top = 0;
+    root.right = 0;
+    root.bottom = 0;
+
+    document.addToRootCanvas(root);
+    document.readyState = "loading";
+
+    Object.defineProperty(document, "canvas", {
+        enumerable: false, configurable: false, writable: false, value: root
+    });
+}
+
+/* Called by NML.cpp once this module ran, with the attributes of <application> */
+Object.defineProperty(globalThis, "__nidiumPreload", {
+    configurable: false,
+    writable: false,
+    enumerable: false,
+    value: function(options, lst) {
+        if (options.dom == "none") {
+            bare();
+            return;
+        }
+
+        if (options.dom == "standard") {
+            standardDocument = standard;
+            standardDocument.install();
+            return;
+        }
+
+        legacy(options, lst);
+    }
+});

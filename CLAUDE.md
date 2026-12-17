@@ -2,6 +2,14 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+**This branch is the port of nidium to V8, in progress: the JS engine here is V8, not SpiderMonkey.** `V8_PORT.md`
+describes the engine side (read "Where it is", then "Rules that change for who writes bindings"); this file does not
+claim test results for it. What this file says of SpiderMonkey (its section, the debug engine, `JS_GC_ZEAL`, `JS::Heap`,
+`JSAutoEntry`) describes `master` and waits to be written again. Known regression: the DevTools
+(`lib/RemoteDebug.js`, `--inspect`, `<application debug="true">`) are written over SpiderMonkey's Debugger API and refuse
+to load on V8. Upstream removed the framework of 2016 and made the DOM the default; on this fork the framework stays the
+default (see "Writing apps with the framework").
+
 ## What this is
 
 nidium is a C++ rendering engine/runtime for apps written in JavaScript, without a browser: SpiderMonkey 153 ESR (JS),
@@ -13,8 +21,7 @@ Two products share the same core:
 - **server**: `nidium-server`, headless, runs `.js` files (has a REPL with `-i`)
 
 The code dates from 2016-2018. In December 2026 it was ported to arm64 macOS / Python 3, then to SpiderMonkey 153 and
-Skia m159. Intel macs and Linux were **not** tested since: the Linux parts of the CMake files (GTK/X11 interface, Skia built
-with GN) were written without being run.
+Skia m159, and built again on Linux (Ubuntu 26.04 arm64, see Build). Intel macs weren't tested since.
 Android isn't supported anymore: SpiderMonkey 153 wasn't ported to it, and its sources were removed (git has them, before
 December 2026). The old Windows code of libapenetwork, which never built, was removed too; in December 2026 the server
 and the frontend (OpenGL, with audio and video) were ported to Windows (see the Windows section).
@@ -57,7 +64,7 @@ cmake --build --preset release    # desktop and server in bin/
 - Presets: `release` (RelWithDebInfo, `bin/`), `debug` (debug SpiderMonkey, `bin-debug/`), `server` (no frontend, so no
   graphical dependency), `sanitize` and `sanitize-frontend` (see Tests). The builds are independent, all can be built
   at any time.
-- Options: `NIDIUM_FRONTEND`, `NIDIUM_SERVER`, `NIDIUM_AUDIO`, `NIDIUM_AUDIO_BACKEND` (`cubeb`, the default, or `portaudio`), `NIDIUM_CUBEB_RUST`, `NIDIUM_WEBGL`, `NIDIUM_WEBGL_ANGLE`, `NIDIUM_WEBGPU`, `NIDIUM_METAL`, `NIDIUM_UI_CONSOLE`, `NIDIUM_EMBED`,
+- Options: `NIDIUM_FRONTEND`, `NIDIUM_SERVER`, `NIDIUM_AUDIO`, `NIDIUM_AUDIO_BACKEND` (`cubeb`, the default, or `portaudio`), `NIDIUM_CUBEB_RUST`, `NIDIUM_STYLO`, `NIDIUM_WEBGL`, `NIDIUM_WEBGL_ANGLE`, `NIDIUM_WEBGPU`, `NIDIUM_METAL`, `NIDIUM_VULKAN`, `NIDIUM_UI_CONSOLE`, `NIDIUM_EMBED`,
   `NIDIUM_GL_DEBUG`, `NIDIUM_SERVER_NO_FORK`, `NIDIUM_SANITIZE`, `NIDIUM_UNIT_TESTS`, `NIDIUM_DEPS_DIR`, `NIDIUM_BIN_DIR`.
 - The targets are in `src/CMakeLists.txt` (and `src/libapenetwork/CMakeLists.txt`, which also builds alone with the
   libraries of the system). `libnidiumcore` is built once per product (`nidiumcore-server`, `nidiumcore-frontend`):
@@ -74,11 +81,50 @@ cmake --build --preset release    # desktop and server in bin/
   configured with the same `NIDIUM_DEPS_DIR` fetches SpiderMonkey again there, which removes what was built for
   the first one. Give a second checkout its own directory (the default), or build other commits in place.
 - The frontend finds `src/Embed` relatively to its bundle (`<root>/<dir>/nidium.app`), so the executables must be in a
-  directory of the root of the sources, unless `NIDIUM_EMBED` is used.
+  directory of the root of the sources, unless `NIDIUM_EMBED` is used: `src/Embed` is then an image in the
+  executable (packed by `dir2nvfs`), which runs from anywhere. A script read from it keeps its URL as a name
+  (`embed://preload.js`, `Assets::Item::download()`), so that its `import "./dom/index.js"` is looked for in
+  the image. Checked on Linux (2026-12-11: the DOM tests give the same results and `default.nml` starts), not on
+  macOS.
 - `-DNIDIUM_SERVER_NO_FORK=ON` runs the JS in the main process. Use it to debug: otherwise a crashed worker is restarted
   (with a delay up to 16s), and `lldb` with `follow-fork-mode` ends up with hundreds of processes.
 - `build/<preset>/compile_commands.json` is generated for the editors.
 - `tools/package.py frontend|server` builds a package in `build/package` (the `.dmg` step wasn't run since it was ported).
+- Linux (Ubuntu 26.04 arm64, clang 21): the packages are `build-essential clang lld llvm libclang-dev cmake
+  ninja-build python3 pkg-config git curl m4 rustc cargo libgtk-3-dev libnotify-dev libx11-dev libxext-dev
+  libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev libxkbcommon-dev libfontconfig-dev
+  libfreetype-dev libgl-dev libegl-dev libgles-dev libdrm-dev libgbm-dev libasound2-dev libpulse-dev libpng-dev
+  libjpeg-dev libwebp-dev`, and `cargo install cbindgen` (SpiderMonkey wants 0.29.4 or later, Ubuntu has 0.29.2).
+  On the Mac the Linux build runs in the `ubuntu` machine of OrbStack (`orb -m ubuntu <command>`), on the sources
+  of this tree (the machine sees `/Users`), with its own build and dependency directories on its disk, and the
+  executables in `bin-linux/` (ignored by `.git/info/exclude`):
+  `. ~/nidium-build/env.sh && cmake -S $SRC -B ~/nidium-build/release -G Ninja
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo -DNIDIUM_DEPS_DIR=$HOME/nidium-deps -DNIDIUM_BIN_DIR=$SRC/bin-linux`
+  (`$SRC` is this checkout, by its path on the Mac; `env.sh` puts `~/.cargo/bin` first in the `PATH` and sets `CC=clang CXX=clang++`). An edit made on the Mac
+  doesn't always make ninja configure again there (the times of the files through the mount): run `cmake
+  ~/nidium-build/release` after changing a CMake file. The frontend runs under Xvfb (no display in the machine):
+  `xvfb-run -a -s "-screen 0 1600x1000x24" bin-linux/nidium ...`, with the OpenGL of Mesa. The tests server of
+  the Mac is `host.orb.internal` from there: give `--tests-server host.orb.internal` to the suites (and
+  `--tests-server-port`, `--tests-server-secure-port` when it doesn't listen on 8888 and 8443), their default
+  is 127.0.0.1. Expected: the 133 server tests, and 298 of the 308 frontend ones
+  (`ROADMAP.md` has the others; two tests more in each since, PUT and DELETE in `HTTP/HTTPClient.js`, the 7 of `Box.js` and of `Display.js` in the frontend, and the 51 of the HTTP client and server of 2026-12-15, whose two suites pass there: the whole run wasn't done again). On Linux the cache (`private://`) is `$XDG_CACHE_HOME/nidium/`.
+- What is specific to Linux (`src/Interface/linux`, `src/Frontend/app/linux`):
+  - Nothing calls X11 or GLX directly: the window, the events and the cursors are the ones of SDL, and Skia gets
+    the OpenGL functions from `SDL_GL_GetProcAddress()` (`GLContext::createInterface()`), so the same executable
+    runs with X11 (GLX) and Wayland (EGL). SDL is asked for X11 first, then Wayland (`SDL_HINT_VIDEO_DRIVER`
+    in `UIInterface::createWindow()`): X11 is what the tests run with, `SDL_VIDEODRIVER=wayland` forces the
+    other (checked in a headless weston only). The window has one pixel per point (no
+    `SDL_WINDOW_HIGH_PIXEL_DENSITY` and a pixel ratio of 1): a compositor that scales enlarges it.
+  - GTK (dialogs, the console window) is initialized with `gtk_init_check()` after the window exists; without a
+    display for it `System::initSystemUI()` returns false and an alert is written to stderr.
+  - `main()` sets the locale of the user but keeps `LC_NUMERIC` to "C", and GTK is told not to set it
+    (`gtk_disable_setlocale()`): with a decimal comma (fr_FR, de_DE...) `strtod()` and `printf()` would read
+    and write "0,5", and no `rgba()` color nor length would parse. `OS.language` is a BCP 47 tag made from
+    `LC_MESSAGES` ("fr_FR.UTF-8" gives "fr-FR").
+- A process never ends with `exit()` nor by returning from `main()` once the JS engine runs:
+  `Core::Utils::Exit()` (`_exit()` after a flush). `exit()` runs the destructors of the globals while the
+  helper threads of SpiderMonkey wait on one of its mutexes, which glibc refuses to destroy: every exit
+  crashed on Linux (the frontend, the server on SIGTERM and `dir2nvfs`). macOS only hit it once in a while.
 
 ## Run
 
@@ -89,11 +135,15 @@ nidium-server script.js
 ```
 
 Cocoa handles any argument that doesn't start with `-` as a file to open.
-The frontend reads its framework from `src/Embed/` at runtime (`embed://`), so changes to these files need no build.
+The frontend reads its JS (`preload.js`, the DOM) from `src/Embed/` at runtime (`embed://`), so changes to these files need no build.
 
 ## Tests
 
-The JS tests are in `tests/jsunittest`, the list of suites in `unittests.js`. The network ones need `tests/tests-server`
+The JS tests are in `tests/jsunittest`, the list of suites in `unittests.js`. The suites are ES modules, imported
+by the runner (`tests/testrunner.js`): what they share is on the global object (`Tests`, `Assert`, the locations
+of the tests server). The frontend runs them with the default document of this fork (`tests/jsunittest/unittests.nml`: the framework of 2016, whose
+`document.canvas` is the root canvas; the suites of NSS, the UI kit... need it); `tests/bench` and `tests/webgl` use `dom="none"`. Options are
+`--key value`, or `--key=value` for the frontend (Cocoa takes a value alone for a file to open). The network ones need `tests/tests-server`
 running locally (see its README): 127.0.0.1, ports 8888 & 8443 unless the options below say otherwise.
 `nidium.com` and its subdomains don't belong to the project anymore: nothing (test, example, link) may use them.
 
@@ -105,13 +155,14 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on macOS: the 133 server tests pass, and 331 of the 333 frontend ones, with Metal as with the two OpenGL builds (see `NIDIUM_METAL` in the Skia section). Known frontend failures:
+Expected on macOS: the 195 server tests pass, and 410 of the 412 frontend ones (one less with `-DNIDIUM_STYLO=OFF`: the styled tree of `Display.js`), with Metal as with the two OpenGL builds (see `NIDIUM_METAL` in the Skia section). Known frontend failures:
 
 - `Canvas.fillRect` and `Canvas.left` compare screenshots with `skdiff`, which isn't built (the references are also 1x
   screenshots). Add new graphical tests to `CanvasPixels.js`, which checks the color of some pixels, and layout tests to
   `Layout.js`, which checks the geometry computed by Yoga.
 
-The tests of `JS/JS_modules.js` need the `/http/module-*.js` routes of the tests server: restart (or rebuild the Docker
+The tests of `JS/JS_modules.js` need the `/http/module-*.js` routes of the tests server, and the PUT and DELETE ones of
+`HTTP/HTTPClient.js` its `/http/method` route: restart (or rebuild the Docker
 image of) one started before they were added.
 
 `NIDIUM_MUTE=1` makes the audio output silent (the graph runs as usual, the samples that go out are zeros): what runs
@@ -127,7 +178,7 @@ with `cts.expected` as `tests/dom/run.sh wpt` does with `wpt.expected`; `run.sh 
 pages of WebGL 2 on a WebGL 2 context and compares with `cts2.expected`.
 
 C++ tests (gtest, `tests/gunittest` and `src/libapenetwork/tests`) are built by `-DNIDIUM_UNIT_TESTS=ON`:
-`libnidiumcore-unittests` (108 tests) and `network-unittests` (67 tests) in the directory of the executables, all pass.
+`libnidiumcore-unittests` (145 tests) and `network-unittests` (67 tests) in the directory of the executables, all pass.
 
 Sanitizers (only nidium and libapenetwork are instrumented, not the dependencies). All the runs below are clean:
 
@@ -153,6 +204,33 @@ Other tools:
   analyzer). `clang-tidy` isn't in Xcode: `brew install llvm`, then
   `run-clang-tidy -p build/release -extra-arg=-isysroot -extra-arg=$(xcrun --show-sdk-path) 'src/(Core|IO|Net)/'`.
 - `tests/bench` is a benchmark application (N canvases; static, moving, repainted or idle), see its README.
+- `NIDIUM_NO_JIT=1` runs the engine without anything that compiles to machine code
+  (`JS::DisableJitBackend()` before `JS_Init()`, `NidiumJS::Init()`): no baseline interpreter, no compiler,
+  no compiled regular expressions, no WebAssembly. What a platform that forbids it would have (iOS): to see
+  what an application costs there.
+- `NIDIUM_TRACE_FRAMES=1` prints a line each second, from the thread of the display (so also while the main
+  one waits), with how many times each stage of a frame ran (`Interface/FrameTrace.h`): the refreshes of the
+  display, the loop woken for them, the ticks, the frames needed, run and drawn, the images given to the
+  window and the ones sent to the window server, the resizes, and for the canvases of WebGPU the textures
+  asked, the images that came of them and what was shown. The stage after which the numbers are zero is where
+  a window that doesn't show what it should stops.
+- `NIDIUM_NATIVE_PROFILE=5` prints, every 5 seconds on stderr, what the natives cost (`Binding/NativeProfile.h`):
+  for each method, getter and setter of the classes made with `ClassMapper` (they all go through `JSCall()` and
+  the like, where the scope is), how many calls, the time in the native itself and with what it called, and
+  what a call costs. `NIDIUM_PROFILE_SCOPE("a name")` times something else the same way: a frame
+  (`Context::frame()`), the `requestAnimationFrame()` callbacks, the two hooks of the DOM, what a WebGPU canvas
+  shows. The self time of "frame callbacks" is what was JS in them, the natives they called are counted
+  apart: it's how the JS and the bindings of an application are told apart. Without the variable it's the test
+  of a boolean in each native. JS opens scopes of the same table with `__nidium__.profile.begin("a name")` and
+  `end()` (`__nidium__.profile.enabled` tells if anything is timed): `src/Embed/dom/profile.js` does it for
+  what the DOM does (the rules an element matches, the styles computed, the boxes, the text, the paint...),
+  by wrapping the methods of `StyleEngine` and `Display` when the profile is on, and only then.
+- `-DNIDIUM_JS_PERF=ON` (Linux) builds the engine with `--enable-jitdump`, in its own directory beside the release
+  one: with `IONPERF=func PERF_SPEW_DIR=/tmp/spew` it writes what it compiles in `jit-<pid>.dump`, and `perf` then
+  names the JS (function, file, line, and how it was compiled: Ion, baseline, an inline cache) where it only had
+  addresses: `perf record -k 1 -g -p <pid>`, `perf inject --jit -i perf.data -o jit.data`, `perf report -i jit.data`.
+  The stacks stop at compiled JS (it has no frame pointers): what is under a native called from JS isn't attributed
+  to its callers, `--call-graph dwarf` on a few events (`-e syscalls:sys_enter_ioctl`) is what says who asked.
 
 ## Architecture
 
@@ -169,10 +247,72 @@ Other tools:
   life isn't bound to the one of the object keeps a `Messages::Handle` (`messagesHandle()`), never a pointer: the
   sources of `src/AV` send their events this way (`AVSourceEventInterface::setEventTarget()`). Messages are always
   given to `onMessage()` by the thread of the loop, so the object must be destroyed by that thread.
+- `src/Style`: a style engine that is C++ and the standard library only, and knows nothing of the DOM of
+  nidium (what is native must be useful to an application that doesn't use the DOM, and the DOM be one user
+  of it). What is there: `Style::Node`, a node of a tree with a name, an id,
+  classes, attributes and states (names are atoms, `Intern()`), which doesn't own its children; and
+  `Style::Selector`, a list of selectors parsed once (`Selector::Parse()`) and matched from the last
+  compound to the first (`match()` gives which selector of the list matched, for its specificity; `closest()`,
+  `first()`, `all()`). What is about the tree is answered there; any other pseudo-class is a state of the
+  node by its name (`:hover` is the state "hover"), asked to `Selector::Context::state` when the node doesn't
+  say. What HTML has of its own is given, not known: `Node::setFoldsCase()` (names compared in lowercase),
+  `Selector::SetInsensitiveAttributes()`. `Style::RuleSet` is rules: selectors known by the number they
+  were added as, with a layer, indexed by what their last compound asks (an id, a class, a name), and
+  `match(node)` gives the ones that apply in the order of the cascade (layer, specificity, order); what a
+  rule declares is kept by who adds it. JS has them as `StyleNode` and `StyleRules` (`Binding/JSStyleNode.cpp`, in every
+  context, documented in `docs/apps/native/style.md`): a node traces what it's in and what it has, so a tree
+  lasts as long as one of its nodes. Tests: `tests/gunittest/style.cpp` (the selectors),
+  `tests/jsunittest/Style/StyleNode.js`.
+  `RuleSet::signature()` is a number for what a node matches (the same for the nodes that match the same
+  rules by the same selectors: what is made of the rules is made once per number), `Node::setNamespace()`
+  tells apart the types that have the same name, and from JS `StyleRules.defineState(name, fn)` gives who
+  to ask for a state a node doesn't say (the function is called while a node is matched). The DOM is its
+  first user, for the rules an element matches (see Styles, in the DOM section: `NIDIUM_STYLE_MATCH`).
+- **Stylo**, the style engine of Servo and Firefox, is what styles the display tree with `NIDIUM_DISPLAY=stylo`
+  (below). `tools/stylo-host` (Rust, a C interface: `capi.rs`) hosts it, and `Binding/StyloLibrary.h` is what
+  calls the host (`NIDIUM_STYLO_FUNCTIONS` is the list of its functions: one added to `capi.rs` is added there).
+  It can also be given the nodes and the sheets of the DOM by `NIDIUM_STYLE_MATCH=stylo` (the `Stylo` and
+  `StyloNode` classes of `Binding/JSStylo.cpp`, which only exist then), where it styles next to the JS, whose
+  styles stay the ones displayed: to measure and compare (`NIDIUM_STYLO_COMPARE`), not to run applications on.
+  Stylo has no stable interface: `Cargo.toml` pins the commit the host was written against.
+  The host is a dependency (`NIDIUM_STYLO`, on by default on macOS, off on Linux where it wasn't tried):
+  cargo builds `tools/stylo-host` as a static library when cmake configures (the crates of its `Cargo.lock`
+  are downloaded then), again when its sources change, and the frontend links it. It's built as one unit (fat
+  LTO): the executable exports its symbols, and its linker would otherwise keep the whole library.
+  `NIDIUM_STYLO_LIB` names another build of the host to load instead (the `.dylib` that `cargo build --release`
+  makes there), which is how a change of the host is tried without configuring again.
 - `src/IO`, `src/Net`: streams. `Path::CreateStream()` picks the `Stream` class from the scheme: `file://`, `http://`,
   `embed://`, `user://`, `private://`, ...
   `HTTPStream` keeps the body in anonymous memory that never moves (packets are read by the audio thread while data
   arrives). Without `Content-Length` it reserves 1 GB of address space; a stream read by packets discards what was read.
+- HTTP (`src/Net`): `HTTPParser` (`HTTPParser.h`) is the only code that calls llhttp, for the client (`HTTP`), the
+  connections of the server (`HTTPClientConnection`) and the handshake of a WebSocket client. `parse()` is given
+  what was received and stops at the end of each message (llhttp is paused in `on_message_complete`): what a
+  complete message leads to (a response to write, the next request, the connection closed, the object deleted) is
+  done by the caller once `parse()` returned, never from a callback of llhttp, which is what made the binding
+  fragile before 2026-12-15. The two hooks that run inside (`onHTTPHeaders()`, `onHTTPBody()`) can call `reset()`,
+  which is applied when llhttp returns (`kStatus_Aborted`), nothing more. It keeps the headers (`HTTPHeaders`:
+  lower case names, the values of a name joined; the trailers of a chunked body are read and dropped, merged
+  they would pass for headers), and has the limits (64 KB of headers, 512 of them, a body size).
+  `HTTPURL` (`HTTP.h`) is the URLs of `http(s)://` and `ws(s)://`, read by ada: nothing else parses one.
+  - Client (`HTTP`, one connection, one request at a time): the delegate is told last (`onRequest()`, `onError()`),
+    and can start another request from there (`m_Generation` tells what follows that the request isn't the same
+    anymore). Interim responses (1xx) are skipped, redirections (301, 302, 303, 307, 308) are followed in
+    `responseEnded()`, the timeout is about silence (`m_LastActivity`), and a kept connection the server closed
+    before any byte of the response is replaced once (`m_Reused`).
+  - Server: the requests of a connection are handled one at a time. What a client sends while its response isn't
+    ended waits in `m_Backlog` (1 MB at most) and is read from a timer of 0 ms once it is (`Drain`). It also
+    waits while the client has more than 1 MB of responses to read (`outputBlocked()`, what the socket still has
+    to send: libapenetwork queues what can't be written without any limit, and never calls `on_drain`, so the
+    timer asks again every 20 ms). A `CONNECT` is answered 405 and closed: llhttp ends it at its headers. A connection
+    is never deleted while one of its functions runs (`m_Busy`, `m_Destroyed`): JS called from there can stop the
+    server. `HTTPResponse` is detached from its connection when either goes: `write()` and `end()` then do
+    nothing and return false. The headers `writeHead()` gives are sent with the first write, with `end()`, or when
+    the handler returns.
+  - Tests: `tests/gunittest/http.cpp` (the parser fed any number of bytes at a time, the limits, the URLs, the
+    request line), and `tests/jsunittest/HTTP`: the client against servers that are sockets, which answer exact
+    bytes (`fakeServer()`), the server with clients that are sockets (`raw()`). A new case goes there, not to the
+    tests server.
 - `src/Binding`: everything exposed to JS. `NidiumJS` owns the runtime. A class is exposed with `ClassMapper<T>`
   (`ClassMapperWithEvents<T>` for event targets): declare with `NIDIUM_DECL_JSCALL(foo)`, implement `JS_foo()`, list it with
   `CLASSMAPPER_FN`.
@@ -186,11 +326,18 @@ Other tools:
   variable (a `JS::Rooted` for strings, objects and values); what isn't given is left untouched.
   ES modules are loaded by `JSModuleLoader` (the load hook of the engine, used by static imports and `import()`):
   a module is known by the location `Core::Path` gives, files are read at once when their scheme allows it and through
-  the messages of their `Stream` otherwise (each file once, every import of it waits in its `Fetch`). A `.mjs` file given
-  to the server and the `<script type="module">` of `<assets>` are main modules (`NidiumJS::LoadModule*()`); the errors
-  nobody handles are reported like any unhandled rejection. Plain names are what `require()` finds without a path
-  (as default export), then packages (`node_modules`, `package.json`). See `docs/en/guide/javascript/modules.md`.
-  Only the main context has a loader: `import()` is rejected in a `Thread`.
+  the messages of their `Stream` otherwise (each file once, every import of it waits in its `Fetch`). The file given
+  to the server (whatever its extension), `preload.js` and the `<script type="module">` of `<assets>` are main modules
+  (`NidiumJS::LoadModule*()`); the errors nobody handles are reported like any unhandled rejection.
+  **There is no `require()` and no CommonJS** (removed in December 2026): a CommonJS file is read as a module, where
+  `module` doesn't exist, and a CommonJS package of npm (React) goes through a bundler (Vite, below). Plain names
+  are first the native modules of nidium (`JSModuleLoader::RegisterNative()`: `OS`, `VM`, `DB`): the object a
+  module makes is the default export, and each of its own properties, the methods included, a named export
+  (`import OS, { platform } from "OS"`, `loadNative()`). Then packages (`modules`, `node_modules`, `package.json`:
+  `exports` with the `nidium`, `browser`, `import`, `module` and `default` conditions, `module`, `main`), then the
+  directories of `NIDIUM_MODULE_PATH`. A shared library (`.dylib`, `.so`, `NIDIUM_JS_REGISTER_MODULE()`) is
+  imported by its path. `load()` still runs a classic script in the global scope. See
+  `docs/en/guide/javascript/modules.md`. Only the main context has a loader: `import()` is rejected in a `Thread`.
 - `src/Graphics`: `CanvasHandler` is the node of the tree of elements (position, Yoga layout, events) and owns a
   `CanvasContext`, either 2D (`SkiaContext`/`Canvas2DContext`), WebGL (`Canvas3DContext`) or WebGPU (`JSGPUCanvasContext`, see the WebGPU section). `Frontend::Context` composes the
   tree on screen (`Context::frame()`): Skia draws the 2D canvases in the framebuffer of the window, each run of them
@@ -214,6 +361,37 @@ Other tools:
   a shader, 5 frames drawn over each other without `clear()`). The state of the SkCanvas is rebuilt on the new canvas
   each time (`restoreCanvasState()`: `_State` keeps the clips and the matrix of each `save()`), so add what changes
   the SkCanvas state there. A function of `SkiaContext` that draws calls `willDraw()`.
+  A canvas can also be a box of CSS (`canvas.setBox(boxStyle, paragraph)`, `CanvasHandler::setBox()`): its context
+  is a `BoxContext` (`CONTEXT_BOX`), native and owned by the `CanvasHandler`, which paints a background, borders,
+  shadows, an outline and a text from a shared `BoxStyle`, with the functions of `SkiaContext` (so the same pixels
+  as JS gives). It draws through a `SkiaContext` it makes for the time of the painting and only keeps its
+  record (`SkiaContext::takeRecord()`, a `CanvasRecord`: the picture and what the compositor needs to know of it,
+  also what a 2D context that records has), which is much lighter than a context. No `paint` event, no JS when it's
+  painted (`docs/apps/native/canvas.md` for applications).
+  `Graphics/DisplayTree.{h,cpp}` makes such boxes from a tree of nodes (`DisplayTree`, `DisplayNode`,
+  `DisplayStyle`; `Binding/JSDisplay.cpp` for JS, `docs/apps/native/display.md`): elements that have a style
+  and texts, of which it makes the boxes, the runs (a paragraph for the text and the inline elements between two
+  blocks), the spans and the atoms that `dom/display.js` makes, with the same algorithm ported function by
+  function (`syncChildren()`, `collect()`, `endRun()`, `settle()`, `order()`, `layout()`, `place()`): the two
+  are meant to be compared, change both. Its canvases are `CanvasHandler`s without a JS object, owned by their
+  node. The frame calls `flush()` before the layout and `place()` after it (`Context::m_DisplayTrees`). Nodes
+  are embedded in their JS object and finalized in any order: an item (a box, a run) takes itself out of what
+  holds it when it goes, and a run keeps the text styles it was made with (`shared_ptr`, compared by value:
+  the `DisplayStyle` they come from can be gone). The DOM uses it with `NIDIUM_DISPLAY=native`
+  (`dom/display-native.js`: a node per node of the DOM, a `DisplayStyle` per computed style), a work in progress
+  that only displays blocks, flex containers and text; without the variable `dom/display.js` displays as before.
+  With `NIDIUM_DISPLAY=stylo` the tree also computes the styles, with Stylo (`DisplayTree::addSheet()`, `adopt()`,
+  `styleFlush()`; `Graphics/ComputedDisplayStyle.cpp` makes a `DisplayStyle` from computed values, the port of
+  what `display.js` works out of a style: change both): `dom/display-stylo.js` gives each node of the DOM one
+  native node and tells it what the document is told, `cascade.js` is passive. It's a `Display` (`StyloDisplay
+  extends Display`): what the tree doesn't draw (a field, an image, a `<canvas>`, a control, a background with
+  layers, a box that scrolls) is a canvas of `display.js` given to the node as its box (`node.setCanvas()`, a
+  "foreign" box), painted and driven by the code of `display.js`, with a style read from Stylo. `getComputedStyle()`
+  is answered by it too, pseudo-elements included (`cascade.setComputed()`, `node.computed(property, pseudo)`).
+  It's meant to replace `display.js`, and isn't the default yet. After a change of either display, both must pass `tests/dom/run.sh interact` (61 checks
+  through what an application can ask), `run.sh display` (211 on `display.js`, 209 on this one: its checks
+  ask whichever display is there through the helpers at the top of the test, `place()`, `texts()`...; two
+  are about how `display.js` works) and `run.sh targets`: `NIDIUM_DISPLAY=stylo tests/dom/run.sh display`.
   A canvas and its context are two JS objects: the context traces its canvas, and each one tells the other when
   it's destroyed (`CanvasHandler::detachContext()`), `CanvasContext::getHandler()` can be null.
   The surface of a canvas has the size of its layout, in pixels of the display, unless it was given its own
@@ -236,7 +414,11 @@ Other tools:
   else: `Context::frame()` first asks every canvas of the composition list what it displays (`composePicture()`,
   `composeImage()`), and compares the list (`Context::Composition`: the canvas, its position, clip and opacity, and
   what identifies its pixels) with the one of the last frame drawn. JS that changes nothing visible (a timer, drawing
-  on a hidden canvas) then costs the layout, not a frame. What identifies the pixels: the id of the record or of the
+  on a hidden canvas) then costs the layout, not a frame. The two hooks the DOM has in each frame
+  (`_onbeforelayout`, `_onafterlayout`) are JS too: one that says it had nothing to do (it returns true, or
+  null for the second) isn't counted (`JSWindow::idleEntries()`), so a document at rest runs no frame at all
+  (it ran one at each refresh until December 2026). One that did something is counted: the listeners of the
+  events it fired can have changed what is displayed after it looked. What identifies the pixels: the id of the record or of the
   snapshot of the surface (Skia changes it when something is drawn), a counter for WebGL (any call of the application:
   `useANGLE()`, or `Canvas3DContext::useGL()` with OpenGL, where the canvas is still drawn by `preComposeOn()`) and
   for a `ShaderLayer` (the program ran again). A context that can't tell leaves `Composed::content` to 0 and the window
@@ -329,14 +511,24 @@ Other tools:
   in the sources of cubeb and built by cargo with the crates its `Cargo.lock` names (downloaded when cmake
   configures; bindgen needs the libclang of Xcode), without the private APIs of CoreAudio. The older one in
   C++ is in the library too, and is the only one with `-DNIDIUM_CUBEB_RUST=OFF` (`"cubeb/audiounit"`; cubeb
-  says it will remove it). The executable then has two Rust libraries, this one and the one of SpiderMonkey,
-  each with its copy of the standard library: the linker warns about two duplicate symbols
-  (`rust_eh_personality`, `EMPTY_PANIC`) and keeps one, which is fine as long as both are built by the same
-  rustc.
+  says it will remove it). The executable then has three Rust libraries, this one, the one of SpiderMonkey
+  and the host of Stylo (`NIDIUM_STYLO`), each with its copy of the standard library: the linker warns about two
+  duplicate symbols (`rust_eh_personality`, `EMPTY_PANIC`) and keeps one, which is fine as long as all are built
+  by the same rustc.
+  On Linux cubeb plays with its PulseAudio backend in C, patched (`patch/cubeb_pulse_latency.patch`): it
+  asserted that the server never tells a negative latency, in a file that keeps its assertions in every build,
+  and PipeWire tells one now and then (seen once, four minutes into a session, with a visualizer drawing; the
+  process ended with `Assertion '!negative' failed`). The call fails instead, and the output gives the latency
+  it was told last (`AudioOutputCubeb.cpp`), so that the clocks don't jump. Not reproduced on purpose: the
+  patched build wasn't seen getting such an answer.
   On Windows, native WASAPI (`WasapiOutput` + MMCSS Pro Audio) is the default (`AudioContext.backend` is `"wasapi"`), with `IAudioClient3` low-latency shared mode and optional exclusive mode (`NIDIUM_AUDIO_EXCLUSIVE=1`).
   cubeb follows the default device when it changes (not tried), PortAudio doesn't. What the threads of `src/AV`
   share without a lock is atomic (the flags of a source, its clock). The tests of what is played
   (`tests/jsunittest/AV/Graph.js`) listen with a custom node, before a gain of 0: nothing is heard.
+  The JS of the `custom` and `custom-source` nodes runs on the queue thread, in a context of its own
+  (`JSAudioContext::createContext()`) that has the standard classes, `console` and `ctypes`: a node can ask a
+  native library for its samples at each block (how `~/dev/nidium-demo/onde-vue` plays what a library decodes),
+  `AV/Graph.js` has a test of it.
   After changing `src/AV`, also run its suites with the other output: `cmake --preset release -B build/portaudio
   -DNIDIUM_AUDIO_BACKEND=portaudio -DNIDIUM_SERVER=OFF -DNIDIUM_BIN_DIR=$PWD/bin-portaudio`.
   A source (a `source` node, a `Video`) does one seek at a time, in its decode thread: `position` set meanwhile
@@ -347,7 +539,10 @@ Other tools:
   until that picture is displayed: a source that plays and has no block keeps the whole graph waiting
   (`isReady()`), and every other sound with it. A `Video` that plays or is being opened is a root (`JSVideo::updateRoot()`); otherwise it's collected
   with its canvas when nothing refers to it. Durations are in seconds with their decimals (they were truncated)
-- `src/Embed`: JS part of the framework (elements, components, styles), starts with `preload.js`
+- `src/Embed`: the JS of the frontend. `preload.js` is the first module of an application: it imports the DOM
+  (`dom/`) and the additions to the native classes (`additions/`), then `__nidiumPreload()` (called with the attributes
+  of `<application>`) picks the document: the framework of 2016 (`framework/`: elements that are canvases, NSS,
+  components, the UI kit) by default, the DOM of the web with `dom="standard"`, a bare native canvas with `dom="none"`.
   The DevTools debugger (`lib/RemoteDebug.js`, `--inspect[=port][,edge|nidium|noopen]`) pauses inside a hook of the
   Debugger API: `pauseLoop()` handles only the sockets of its server (`WebSocketServer.pump()`, `APE_loop_run_sockets()`)
   until the client resumes. Nothing else runs meanwhile (timers, frames, other sockets), `window.keepResponsive()`
@@ -383,6 +578,9 @@ Rules for the code using it:
   accessible with `JSUtils::GetSlot()/SetSlot()` and are declared with `NIDIUM_JSCLASS_HAS_SLOTS(n)`.
 - A `ClassMapper` deleted by the GC has a null `m_Instance`: check it in the destructors using the JS object. Destructors run
   during the GC: they can't use other JS objects, nor be postponed after it (their `JS::Heap` members would be dangling).
+- A constructor that roots its object (a server that listens, a request already sent) sets `m_Instance` itself
+  first: `AssociateObject()`, which runs after it, keeps that root (until 2026-12-15 it forgot it, `unroot()`
+  then did nothing and every `WebSocket`, and every `HTTP` made with a callback, was kept for ever).
 - `m_Instance` is a weak pointer (`JSInstancePtr`), the JS object owns the native one. It also reads as null between the
   time an incremental collection finds the object dead and the time its finalizer runs: native code reached without going
   through JS (a message, a callback of the loop) must check it. `fireJSEvent()` does. An object waiting for
@@ -412,6 +610,11 @@ Rules for the code using it:
   wherever they ran. Collections of the main context are incremental: each call runs a slice of 2ms until it's done
   (also for the ones the engine starts); the other threads collect in one go. After 10s without any JS, one
   shrinking collection compacts the heap (it also discards the compiled code, so not while the application runs).
+  The other collections keep the compiled code of the main realm (`setPreserveJitCode()` in
+  `NidiumJS::CreateJSGlobal()`): without it the engine discards it, with what it learned of each script, at every
+  collection that isn't started from JS, so every 3 seconds an application ran interpreted again until it was
+  compiled again (a fifth of the processor of an application that changes its pages in a loop was the compiler;
+  its pages came one and a half to four times sooner once the code was kept, on a Cortex-A72).
   `NIDIUM_NO_INCREMENTAL_GC=1` runs every collection in one go. Finalizers therefore run from the loop too, between
   two callbacks: one that makes a GL context current leaves it so, raw GL calls must select theirs first.
 - Event listeners aren't roots: they are traced by their target (`ClassMapperWithEvents::traceEvents()`), so a target
@@ -429,10 +632,10 @@ cmake --preset debug -DNIDIUM_SERVER_NO_FORK=ON && cmake --build --preset debug
 JS_GC_ZEAL=2,200 ../../bin-debug/nidium-server unittests.js ...     # also 7,10 (nursery), 10,200 (incremental), 14,50 (compacting)
 ```
 
-## Other dependencies on macOS
+## Other dependencies
 
-`cmake/{skia,angle}` replace the build systems of Skia and ANGLE: no GN, depot_tools nor third party dependencies. They read
-the lists of files from the upstream `.gni`.
+`cmake/{skia,angle}` replace the build systems of Skia and ANGLE (on Linux too): no GN, depot_tools nor third party
+dependencies. They read the lists of files from the upstream `.gni`.
 
 Versions (December 2026), declared in `cmake/Dependencies.cmake`. To update one, change its URL (a release, or the
 archive of a commit on GitHub) and its `SHA256` there: cmake downloads and builds it again. Never use a branch or a tag
@@ -444,7 +647,7 @@ as URL of a GitHub archive, only a commit.
 | c-ares | 1.34.9 | |
 | zlib | 1.4 | SpiderMonkey has its own copy |
 | LZ4 | 1.10.0 | only for the `"tcp-lz4"` sockets (libapenetwork had a copy of 1.7.1) |
-| Yoga | v3.2.2 | built by `cmake/yoga` (upstream uses `-Werror`) |
+| Yoga | v3.2.2 | built by `cmake/yoga` (upstream uses `-Werror`), with one patch (see below) |
 | HarfBuzz | 15.2.0 | text shaping. Built by `cmake/harfbuzz` from its amalgamation (`src/harfbuzz.cc`), the shaper alone: no FreeType, ICU nor text API of the system. Shared by both `Graphics::TextShaper` (`TextLayout`) and Skia's `skshaper`/`skparagraph` |
 | SDL | 3.4.22 | |
 | FFmpeg | 9.1 | installed in `build/deps/ffmpeg/out`: its root has a `VERSION` file that `#include <version>` would pick |
@@ -468,14 +671,24 @@ anymore (unused or dead recipes), libnotify is the one of the system (Linux).
 - SHA-1, HMAC and Base64 are the ones of OpenSSL (`Core::Utils`, WebSocket handshake).
 - DNS (`ape_dns.c`) uses `ares_getaddrinfo()`, IPv4 only. A timer runs while queries are pending, so an unreachable resolver
   ends with an error after about 10s. `APE_socket_connect()` returns -1 when the resolution fails synchronously.
-- llhttp stays in error after a parse error: `HTTPServer` closes the connection. An upgrade (WebSocket) is reported as
-  `HPE_PAUSED_UPGRADE`, the rest of the data starts at `llhttp_get_error_pos()`.
+- llhttp is only called by `Net::HTTPParser` (see HTTP, in Architecture). It stays in error after a parse error
+  (the connection is closed), and what it reports by pausing (the end of a message, an upgrade) leaves the rest
+  of the data at `llhttp_get_error_pos()`.
+- Yoga is patched (`patch/yoga_flex_freeze.patch`): when an item of a line was frozen at its minimum (or its
+  maximum), the items after it were given what it left to work out their own share of the free space, with the
+  free space of the whole line: the next one was frozen at its minimum too, the space that was missing came out
+  as space to spare, and nothing shrank at all (a name with `flex-shrink: 20` before a search field with a
+  `min-width`: the name came back whole and the field went out of its box). The share of each item is now worked
+  out from the factors of the whole line. `Layout.js` has the case. Yoga still isn't the algorithm of CSS, which
+  freezes items until none is left to freeze.
 - Yoga 3 follows the W3C behaviors but for one errata (`Frontend::Context`): an out of flow child (`position: "relative"`
   or `"absolute"` in nidium) without `left` (or `top`) starts at the edge of its parent, not after its padding, as
-  with the Yoga of 2017 (the framework relies on it: the layer of a pressed button). Its size in percents is relative
+  with the Yoga of 2017 (the framework of 2016 relies on it). Its size in percents is relative
   to the padding box of its parent, it was the content box with the old Yoga.
 - SDL3 is built without its audio (`SDL_AUDIO=OFF`): window and events only. It doesn't enable text input by default: `UIInterface` calls `SDL_StartTextInput()`. Native handles come from the
-  properties of the window (`SDL_PROP_WINDOW_COCOA_WINDOW_POINTER`...). The X11 part was ported but never compiled (no Linux build yet).
+  properties of the window (`SDL_PROP_WINDOW_COCOA_WINDOW_POINTER`...); nothing asks for them on Linux.
+  Its video drivers are the ones whose headers were installed when it was built (X11, Wayland, KMS), loaded at
+  run time.
 - FFmpeg: `src/AV` uses `avcodec_send_packet()`/`avcodec_receive_frame()` and owns its `AVCodecContext`. At the end of a
   file the decoders are drained (`m_Draining`): any seek has to flush them before they accept packets again. A source
   reading through its own `AVIOContext` frees it with `freeIOContext()`, FFmpeg doesn't. Durations and metadata
@@ -511,7 +724,8 @@ headers from its root (`"include/core/SkCanvas.h"`).
 
 - `cmake/skia/config/include/config/SkUserConfig.h` replaces the file of the same name of Skia, for both Skia and nidium: an
   option that changes the public headers goes there, not in the `CMakeLists.txt` files.
-- Ganesh is built with its OpenGL backend and, on macOS, its Metal one (`SK_METAL`): the same Skia API for both.
+- Ganesh is built with its OpenGL backend and its Metal one on macOS (`SK_METAL`), its Vulkan one on Linux (`SK_VULKAN`,
+  with the Vulkan Memory Allocator): the same Skia API for all.
 - `NIDIUM_METAL` (macOS only, and the default there) builds a frontend without
   any OpenGL context: `Graphics::MetalContext` (Objective-C++ behind a C++ header) owns the device, the queue and
   the layer of the window. The images of the window are IOSurfaces (2 or 3, 4 at most): each frame draws straight in
@@ -521,8 +735,12 @@ headers from its root (`"include/core/SkCanvas.h"`).
   stays the surface of the root canvas until the next frame, so the window can be read back (`readScreenPixel()`).
   The IOSurfaces of WebGL and of the video frames are wrapped as
   textures of Metal (`MetalContext::WrapIOSurface()`). `Context::getGLState()` and the `m_GLState` of the contexts
-  are null in such a build: what is specific is under `#ifdef NIDIUM_METAL`, and nothing may call OpenGL.
-  OpenGL is what Linux has, so it must keep building and working on macOS too. After changing what draws, also
+  are null in such a build, and nothing may call OpenGL.
+  What the frame and the window ask `MetalContext` (the next image, what changed, present, read back) is the
+  interface `Graphics::WindowRenderer`, for another backend to have it: what is there because the window isn't
+  drawn with OpenGL is under `#ifdef NIDIUM_WINDOW_RENDERER`, what is about Metal, IOSurfaces or ANGLE on Metal
+  (`ShaderLayer`) under `#ifdef NIDIUM_METAL`.
+  OpenGL is what Linux has by default, so it must keep building and working on macOS too. After changing what draws, also
   build and run the frontend tests of the OpenGL one, next to the default build: `cmake --preset release -B build/gl
   -DNIDIUM_WEBGL_ANGLE=OFF -DNIDIUM_SERVER=OFF -DNIDIUM_BIN_DIR=$PWD/bin-gl` (everything on the OpenGL of the system,
   as on Linux: `NIDIUM_METAL` is then off by default), and the one with `-DNIDIUM_METAL=OFF` alone (Skia on OpenGL,
@@ -540,7 +758,42 @@ headers from its root (`"include/core/SkCanvas.h"`).
   image starts (`Composed::origin`). Difference with OpenGL: `u_opacity` doesn't exist (Skia applies the opacity).
   The images of the window keep what was drawn in them: a frame only draws what changed (see the frames, in
   Architecture).
-- Images are decoded by CoreGraphics (`Image::CreateFromEncoded`) and PNG are encoded by it (`cmake/skia/SkPngEncoder_CG.cpp`).
+- `NIDIUM_VULKAN` (Linux only, off by default, with `-DNIDIUM_WEBGL_ANGLE=ON` or `-DNIDIUM_WEBGL=OFF`) builds a frontend that draws with Vulkan 1.1:
+  for a GPU without OpenGL 3.2, and to draw only what changed. `Graphics::VulkanContext` is its `WindowRenderer`. Skia
+  draws in an image of ours and `present()` copies what changed in it to the next image of the swapchain, which
+  keeps what it had (`clipped` is false): an image of the swapchain can't be read once presented
+  (`readScreenPixel()`), and getting one waits for the display. A window that isn't displayed gives nothing back, and
+  Mesa on Wayland then waits in `vkQueuePresentKHR()` without end: nothing is presented to a window SDL says is hidden,
+  nor before the display took the frame before (`VK_KHR_present_wait`, `canPresent()`); what wasn't presented is
+  (`presentPending()`, asked at each tick), and after a second without an answer through a new swapchain (a compositor
+  whose output is off drops frames without saying). Check a change there with a window hidden, minimized, and the
+  display off (`wlopm --off`), on Wayland and X11. The copy costs the GPU when the whole window changes, and the
+  processor for each of its rectangles where the driver makes a job of the GPU of each (v3dv: some 11 calls of the
+  kernel and 3 mappings): over `kMaxCopies` (4) rectangles, what holds them all is copied as one. SDL
+  loads the library and gives the functions, nothing links with it. Not there: the shaders and the
+  vertices of a 2D canvas (`attachFragmentShader()` throws): `ShaderLayer` is for Metal.
+  WebGL 1 and 2 are ANGLE there too (`NIDIUM_WEBGL_ANGLE`, the generated bindings), with its OpenGL backend on the
+  OpenGL ES of the system, which `cmake/angle` builds on Linux (`libangle_gl.a`; it loads `libEGL.so.1` when a
+  display is made, the "surfaceless" one of Mesa: no window, no X11 nor Wayland). What an IOSurface is on macOS is a
+  `VulkanContext::SharedImage` here: an image of the device of the window exported as a dma-buf, in a layout of
+  memory (a DRM modifier) both sides have, that ANGLE imports as an EGLImage and Skia as a texture (of the
+  "external" kind: clamped, no mipmaps). ANGLE can't have it as its framebuffer 0, which is a pbuffer with the
+  samples, the depth and the stencil: `ANGLEContext::resolve()` copies what was drawn to the image when it's shown,
+  with the state of the application put back (the framebuffers, the scissor), for which the context has two
+  extensions WebGL doesn't (`GL_OES_EGL_image`, `GL_ANGLE_framebuffer_blit`). Nothing waits: Vulkan reads after
+  OpenGL ES drew because the kernel orders what is done with a dma-buf (implicit synchronization, checked with the
+  V3D driver; a driver without it would need fences). Differences with macOS: a drawing buffer stops at what the GPU
+  has (`ANGLEContext::MaxSize()`, 4096 on a small one), a stencil buffer comes with a depth buffer (Mesa has no
+  config without), a uniform the driver optimizes out has no location, and `getContext()` is null on a device that
+  can't export an image (llvmpipe: the WebGL tests need a GPU).
+  After a change, run the frontend tests with the validation layers, synchronization included: they see what the
+  tests don't (`VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
+  VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT`). Known there: an overlap reported
+  in the textures Skia makes of the 10 bits videos (`VUID-vkCmdCopyBufferToImage-pRegions-00173`, llvmpipe).
+  The tests that fail are the ones of the shaders of a canvas, and the ones after them that find what they left.
+- Images are decoded by CoreGraphics on macOS (`Image::CreateFromEncoded`) and PNG are encoded by it
+  (`cmake/skia/SkPngEncoder_CG.cpp`). On Linux Skia has the codecs of libpng, libjpeg and libwebp of the system
+  (no GIF), its fonts are the ones of fontconfig read by FreeType, and its OpenGL functions come from GLX.
 - Text: `Graphics::Paragraph` is the rich text of Skia (skparagraph: styles, line breaking, bidi, fonts with fallback,
   placeholders, shaped by HarfBuzz), exposed to JS as `Paragraph` and `TextStyle` (`Binding/JSParagraph.cpp`,
   documented in `docs/JSParagraph.cpp.py`, tested by `tests/jsunittest/Paragraph.js`). `ctx.drawParagraph()` draws
@@ -565,7 +818,10 @@ headers from its root (`"include/core/SkCanvas.h"`).
     `document.loadFont()` first, by their name, then the ones of the system, which also give the characters a font
     doesn't have. A style that names no family gets "Helvetica Neue" on macOS: CoreText knows no "sans-serif", and
     without a default each character would get the font the system finds for it alone.
-  - Linux (never built): the GN build has these modules as libraries of their own, with ICU (`SkUnicodes::ICU`).
+  - On Linux they come from the ICU of the system (`SkUnicodes::ICU`), which `cmake/skia/SkUnicode_icu_runtime_linux.cpp`
+    loads when the first paragraph is made (`libicuuc.so`, or the library of a version, and the symbols with
+    their suffix): the ICU of SpiderMonkey has no break iterators (it segments with ICU4X). The headers are the
+    ones that come with SpiderMonkey, for the types only. Nothing is linked to the system's, so the two never mix.
 - WebGL has two implementations, chosen when building (`NIDIUM_WEBGL_ANGLE`): see the WebGL section.
 - With OpenGL, WebGL canvases have their own GL context, and Skia expects its own to be current whenever it's used, GC included.
   `GLContext::iface()` therefore wraps every GL function given to Skia to first switch the context. The list is in
@@ -886,8 +1142,13 @@ The binding of the ANGLE implementation (`Binding/JSWebGL.{h,cpp}` and what is g
 
 ## Writing apps with the framework (`src/Embed`)
 
-Read from disk at run time (`embed://` is `src/Embed/`), no rebuild needed. Examples: `~/dev/nidium-demo/` (`kitchen/` and `hud/` are UIs
-built with NML, NSS and custom elements (`hud/` also has shaders on canvases and a WebGL globe); `showcase/` uses WebGL, canvas shaders and the audio thread).
+Read from disk at run time (`embed://` is `src/Embed/`), no rebuild needed. On this fork an NML file gets the framework of
+2016 (elements that are canvases, NSS, components, `Elements`, `setAnimation()`) unless `<application dom="standard">`
+asks for the DOM of the web (see the DOM section) or `<application dom="none">` for a bare native canvas
+(`document.canvas`, filling the window, for what draws its canvases itself: `tests/bench`). Upstream removed the framework on
+2026-12-11 and made the DOM the default; here the framework stays the default. Examples: `~/dev/nidium-demo/` (`kitchen/` and `hud/` are UIs
+built with NML, NSS and custom elements (`hud/` also has shaders on canvases and a WebGL globe); `showcase/` uses WebGL, canvas shaders and the audio thread;
+`dom-showcase`, `dom-form`, `onde`, `vue` and `vite-vue` are standard DOM applications).
 
 - An element that doesn't paint itself is painted by nidium (`Elements.nativePaint`, `element.js`): its background,
   border, radius and shadow are given to `Canvas.setBox()` once per script that changed them (a microtask), and it
@@ -951,7 +1212,66 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   (`style="width: 10, height: 4"`).
 - Mouse events go from the canvas under the mouse up to its parents. `e.target` is that first canvas for all of them,
   `e.layerX`/`e.layerY` are relative to it.
+- Under `dom="standard"` (`NML::onAssetsBlockReady()`): `preload.js` is a module (`NML::loadDefaultItems()`), which imports the DOM, then `__nidiumPreload()` (called with
+  the attributes of `<application>`) installs the document. The scripts of `<assets>` run in their order:
+  a classic one at once, before the layout exists; a module (`type="module"`) waits until the layout is in the
+  document, as the deferred scripts of HTML (`_onready()` makes the layout, the modules run, then `_onloaded()`
+  fires `DOMContentLoaded`, `ready` and `load`). With the framework of 2016 `_onready()` injects the layout
+  in `document.canvas` and `_onloaded()` fires `ready`. A module that imports over HTTP or awaits at its top level
+  ends later: nothing waits for it.
+- An inline script can be a CDATA section (`<script type="module"><![CDATA[ ... ]]></script>`): what XML refuses
+  (a `<` in the code) is allowed there. Otherwise the NML file doesn't parse.
+- **Vite** builds applications for nidium: `tools/vite-plugin-nidium` (see its README) writes `dist/index.nml`
+  from the `index.html` Vite built (`html.js`: the scripts are the `<assets>`, the stylesheets and the body the
+  `<layout>`, as XML), next to the modules. TypeScript, the single file components of Vue, JSX, CSS imported by a
+  module and CommonJS packages work as they do for a browser. It sets `base: "./"`, `build.target: "esnext"`,
+  `build.modulePreload: false`, and `hoistStatic: false` for `@vitejs/plugin-vue` (the compiler writes the static
+  parts of templates as HTML for `innerHTML`, which nidium reads as XML). `OS`, `DB` and `VM` stay imports
+  (`resolveId`, external), typed by `vite-plugin-nidium/client` (`client.d.ts`). `run: true` starts nidium after each
+  build, again after each one of `vite build --watch`. The dev server of Vite (HMR) doesn't work yet. Tested by
+  `node --test tools/vite-plugin-nidium/test` and the `react-todo` and `vue-sfc` targets of `tests/dom`.
+- **Scrolling** is what the system says, read as it is. On macOS `UICocoaInterface` listens to the scrolls of
+  the window before SDL (a local monitor of `NSEvent`: SDL keeps a tenth of the distance and nothing of the
+  gestures) and gives `UIInterface::scrollWheel()` the distance in points (`scrollingDeltaX/Y`: the
+  acceleration and the momentum of the system are these numbers; for a wheel, the point delta of the
+  `CGEvent`), the phase of the gesture and whether it's its momentum. That makes two events: `kScroll_type`
+  (what scrolls) and `kMouseWheel_Type` (the `mousewheel` of the canvases, the `wheel` of the DOM;
+  `JSWindow::mouseWheel()`, which nothing called from 2017 to December 2026). `CanvasHandler::handleScroll()`
+  scrolls the closest canvas, from the one under the mouse up, that can move that way
+  (`canScrollBy()`: one at its end lets the one around it scroll), along the axis that moves the most. A
+  gesture keeps the canvas it started on (`InputHandler::m_CurrentScrollHandler`) until its momentum ends:
+  its events are applied at the start of the frame (`Context::scrollLatched()`), without the canvas under
+  the mouse (which is only known once the canvases are drawn, a frame later), so they also go on with the
+  mouse out of the window. Distances and positions are doubles: `scrollTop` is kept on a pixel of the
+  display, what is left is added to the next scroll (`m_ScrollRestX/Y`). No bounce at the ends yet
+  (`ROADMAP.md`). On Linux the distance is the notches of SDL (`getScrollWheelStep()`), without gestures.
+  A finger on a touch screen scrolls too (`Interface/TouchScroll`, where the system only says where the fingers are:
+  Linux): SDL makes mouse events of the first finger, which is what an application sees of a touch (a press, a drag);
+  once the finger moved 10 points the gesture is started to ask the frame whether something scrolls that way under
+  it (`InputHandler::getScrollGestures()` tells when it answered, an event being given to the canvases a frame or
+  two after it's pushed). If nothing does it stays a drag. If something does, the press is let go without a click
+  (`JSWindow::mouseClick(..., kMouse_Cancelled)`: a `mouseup` whose `cancelled` is set, `pointercancel` instead of
+  `pointerup` and no `click` in the DOM), the mouse events of that finger stop, and the finger scrolls with the events
+  of a gesture, then of its momentum (the speed of its last 100 ms, which fades by 0.998 a millisecond, until the
+  end of what it scrolls). A finger that comes down on what still moves stops it and presses nothing.
+  A finger isn't a pointer that stays where it was: its scrolls have no wheel event (`kMouseWheel_Type`, the
+  `wheel` of the DOM: the web has none for a finger either, and each one hovers what is under it), and the
+  presses and releases made of it say so (`kMouse_Touch`, `touch` on the event): after the release the DOM
+  hovers nothing (`Display.leave()`, what the mouse leaving the window does). Only the first
+  finger counts; a trackpad isn't one (`SDL_TOUCH_DEVICE_DIRECT`). A finger has no cursor either: the one of the
+  mouse is hidden from the first event of a finger until a mouse moves (`UIInterface::pointedBy()`; a move that
+  comes less than a second after a finger isn't one, the system moves its pointer where a finger is). The
+  compositor has to give the touches: labwc turns them into a mouse when its `<touch mouseEmulation="yes">` says
+  so, and nothing of this runs then.
+  `window.scrollWheel(x, y, dx, dy, state, flags)` does what the system does, for tests
+  (`tests/dom/display`), since a real wheel can't be driven.
 - Typed text arrives in `window._ontextinput` (`e.val`), keys in the `keydown` event of `window` (`keyCode` 13, 8, 9, 27...).
+  The `keyCode` is the one of the DOM, made from the key of SDL by `SDLKeycodeToDOMCode()`
+  (`src/Interface/SDL_keycode_translate.h`), with `location` 1 and 2 for the left and right modifiers and 3 for
+  the keypad. A key of SDL is either the character it types without a modifier or a key number with
+  `SDLK_SCANCODE_MASK`: the two overlap once the mask is removed (Home is 'J', '9' is Caps Lock), so they aren't
+  looked up together. ASCII punctuation that has no code of its own gives 0 ('$' is the code of Home, which an
+  AZERTY keyboard types without shift), as do the keys that aren't listed.
   A text being composed (the accent of a dead key, an input method) comes in `window._ontextedit` (`e.val`, and
   `e.start`: its caret) until it's typed; an empty one ends it. `window.setTextInputArea(x, y, w, h)` tells the
   system where the caret is, for what it shows next to it.
@@ -991,10 +1311,31 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
 - `window.openApplication(path)` starts another nidium (its own process and window) on an NML, relative to the
   application (`SystemInterface::launchApplication()`, Windows only so far); `document.run(path)` replaces the
   current application in the same window.
-- `<resizable>true</resizable>` in `<meta>` lets the user resize the window (the default is a fixed size). The root canvas
+- `<resizable>true</resizable>` in `<meta>` lets the user resize the window (the default is a fixed size), down to
+  320 by 240 points, or to what `<minsize>900x600</minsize>` says: what the layout of the application needs (under
+  it flex items shrink below their content). `minWidth` and `minHeight` in the Vite plugin. `<titlebar>hidden</titlebar>` (macOS; `titleBar: "hidden"` in the
+  plugin) makes a window without title bar: the content view fills it (`NSWindowStyleMaskFullSizeContentView`, a
+  title bar that is transparent and says nothing), and the three buttons of the system stay over what is drawn, where
+  `<windowbuttons>x,y</windowbuttons>` says (`UICocoaInterface::applyTitleBar()` makes the title bar as high as it
+  takes and puts them again after each resize: AppKit moves them back, and SDL resets the style of the window).
+  Such a window is moved from what the application says: `canvas.windowDrag` (true, false, or null for what the
+  parent says), which `app-region: drag | no-drag` sets in a standard application (`Display.region()`; links and
+  form controls are `no-drag` in the default stylesheet). Each frame lists the canvases that show with what they
+  say (`Context::addDragRegion()`, only once a canvas said something), and the hit test of SDL
+  (`SDL_SetWindowHitTest()` in `UIInterface::onNMLLoaded()`) asks `Context::isWindowDragAt()` at each press: SDL
+  then lets AppKit move the window, and the press isn't one for the application. `window.dragsWindowAt(x, y)` is
+  the same question, for tests. The root canvas
   follows, the layout is computed again and a frame is drawn at each step of the resize (with Metal, AppKit sends
-  it with the new size of the window: sent before, it was stretched for a moment and elements wobbled). Elements get a `resize` event; a
+  it with the new size of the window: sent before, it was stretched for a moment and boxes wobbled). A
   canvas created by hand (WebGL) has to be resized by the app (`canvas.width = ...`, then `gl.viewport(0, 0, w, h)`).
+  While an edge is dragged SDL says 60 times a second that the window can be drawn (an "exposed" event its
+  watchers get): a frame runs then if one is needed (`UIInterface::liveResizeUpdate()`), so what moves goes on
+  moving whether the size changes or not (until 2026-12-13 a frame only ran at each change of size).
+  `window.resizeByUser([w, h, w, h...])` gives the window these sizes one after the other as a drag of its edge
+  does, for tests: at the next tick, the system tells each size (`UIInterface::windowResized()`), a frame is
+  drawn from there, and nothing else runs between two steps (while an edge is dragged AppKit keeps the loop:
+  no timer, no frame of the display). `window.setSize()` goes another way: the root canvas is resized by the
+  call and the next frame is an ordinary one.
 - `getDimensions()` gives NaN after `bringToFront()` (or before the first layout), until the next frame: read it first.
 - Some names are taken on elements: `text` (read-only), `id`, `shader()`, `show()`, `hide()`, `clear()`...
 - `fontFamily` also accepts the fonts installed on the system ("Menlo", "Hiragino Sans").
@@ -1008,16 +1349,13 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
 ## DOM (work in progress, December 2026)
 
 Goal: run unmodified React 19 and Vue 3 (`react-dom`, the DOM runtime of Vue) on a standard DOM, in place of the
-elements of the framework (where every node, text included, is a canvas). Plan: 1. tests and targets, 2. globals of
+elements of the framework of 2016 (where every node, text included, is a canvas). Plan: 1. tests and targets, 2. globals of
 the window, 3. nodes, 4. events, 5. `querySelector` and markup, 6. styles (stylesheets, cascade, on the
 flexbox of Yoga), 7. text and inline layout, 8. focus and text fields; then, not started and not to be started
 without asking: geometry and observers, the other form controls (`<select>`, validation, submission). Steps 1 to
 8 are done.
-The framework of 2016 (the rest of `src/Embed`: elements that are canvases, NSS, components) is to be retired
-(decided in December 2026): nothing is added to it, nor kept compatible with it. Before it's removed the DOM gets
-what a nidium application needs (`<canvas>`, `<video>` and `<audio>`: done),
-it becomes what an NML file gets by default, and what still uses the old one is ported or dropped
-(`default.nml`, the frontend tests, `tests/bench`, the demos).
+On this fork the framework of 2016 stays what an NML file gets by default; the DOM is asked for with
+`<application dom="standard">`. Upstream removed the framework on 2026-12-11 and made the DOM the default.
 The DOM and CSS are **what React and Vue need, not the ones of a browser**: simple and fast come first, nothing
 is added for compatibility with the pages of the web, and the web-platform-tests only catch regressions (their
 count isn't a goal). Ask before adding what no target application uses.
@@ -1029,14 +1367,16 @@ count isn't a goal). Ask before adding what no target application uses.
   controls made of elements, drawn by canvases, and an `<audio>`; `app.js` has what the pages share, a slider, a switch and a segmented control made of elements)
   and `~/dev/nidium-demo/dom-form` (one window: the rich text editor and a form).
 - `tests/dom` measures it (see its README): a subset of web-platform-tests with its own harness (`run.sh wpt`,
-  compared to `wpt.expected`: a file that passes fewer tests fails the run, `--update` records progress), two todo
-  applications driven through 8 stages and a three.js scene drawn with WebGPU (`run.sh targets`), a benchmark with the numbers of Chrome (`run.sh bench`).
-  `setup.sh` fetches the tests and the npm packages (not in the repository).
-- The new code is in `src/Embed/dom` (plain JS), next to the old framework, which keeps working until the
-  migration. An application asks for it with `<application dom="standard">`: `preload.js` then loads neither the
-  elements of the framework nor its components, and `dom/standard.js` replaces `document` by a `Document`
-  (`install()`, before the scripts of `<assets>`), then fills its `<body>` with the `<layout>` (`ready()`). The
-  functions of the document of nidium (`loadFont()`, `getFrameStats()`...) are copied on it.
+  compared to `wpt.expected`: a file that passes fewer tests fails the run, `--update` records progress), a todo
+  application driven through 8 stages, written three times (`react-todo`: React with JSX and TypeScript, built by
+  Vite; `vue-sfc`: single file components of Vue in TypeScript, built by Vite; `vue-todo`: Vue from npm without a
+  build), and a three.js scene drawn with WebGPU (`run.sh targets`: the types of the Vite ones are checked and
+  they are built first), a benchmark with the numbers of Chrome (`run.sh bench`).
+  `setup.sh` fetches the tests and the npm packages (not in the repository; Vite, TypeScript and vue-tsc too).
+- The code is in `src/Embed/dom` (ES modules). `dom/standard.js` replaces `document` by a `Document` (`install()`,
+  before the scripts of `<assets>`), fills its `<body>` with the `<layout>` (`ready()`), then fires its events
+  once the module scripts ran (`loaded()`). The functions of the document of nidium (`loadFont()`,
+  `getFrameStats()`...) are copied on it.
 - `dom/tree.js` has the nodes (`Node`, `Text`, `Element`, attributes, lists, what changes the tree), `dom/html.js`
   the classes of the HTML elements (reflected attributes, state of the form controls, `<template>`),
   `dom/document.js` `Document` and `DOMImplementation`, `dom/style.js` `CSSStyleDeclaration` (`element.style`,
@@ -1080,6 +1420,31 @@ count isn't a goal). Ask before adding what no target application uses.
   what the selectors read (`Index.*Features`: the element, its subtree, its siblings, everything for `:has()`)
   and queues it (`pending`, each element once per level: every child added under a rule like `:first-child`
   asks for all of them, and what displays the document takes the queue with `take()`).
+  The rules an element matches (`StyleEngine.match()`) are found one of two ways, which `NIDIUM_STYLE_MATCH`
+  chooses: `js` (`matchScript()`: the index of the engine and `selectors.js`) or `native`
+  (`matchNative()`: the style engine of nidium, `src/Style`, which knows nothing of this DOM). Without the
+  variable it's `native` when the engine of JS has no JIT (`NIDIUM_NO_JIT`) and `js` otherwise: with
+  the JIT, keeping the nodes takes back what the matching gives. `check` does both for each element and prints `[style] MISMATCH` with the element and the
+  two lists when they differ: run the suites of `tests/dom` with it after changing either (0 today).
+  What native needs: the rules, given to a `StyleRules` when the index is made (`buildNative()`: the
+  resolved text of each rule, its origin and layer as one number; `signature()` then gives a number for the
+  set of rules, whose entries and cache key are made once, `native.sets`); a rule it would read another
+  way (a namespace prefix, `:state()`) stays matched in JS and is merged (`native.fallback`); and a
+  `StyleNode` for each element (`element[s_Node]`, its `data` is the element), which follows what the
+  observer is told: made when an element is first put somewhere, with what it has (`nodesOf()`), moved
+  and removed with it (`mirrorInserted()`, `mirrorRemoved()`), given its id, its classes and only the
+  attributes the selectors read (`mirrorAttribute()`, `Index.selected`). When new rules read an attribute
+  the nodes don't have, or `:empty`, every node is made again from the document (`engine.mirror` is
+  another object: a node of the tree before isn't used). `:hover`, `:active`, `:focus` and `:focus-visible`
+  are states set on the nodes, from what the engine is told (`state()`, applied before the next match,
+  `settle()`); the other states of HTML (`:disabled`, `:checked`, `:link`, `:focus-within`, `:lang()`...)
+  are asked to `selectors.state()` when a selector wants them (`defineState()`). Whatever makes an
+  element focused, hovered or active without telling the engine is then a wrong style: `focus.js` tells
+  when a focused element is found out of its document.
+  A resized window makes every style computed again (`StyleEngine.resized()`) only when the result of a media
+  query of the rules changed (`Index.queries`) or a style has a length in `vw`, `vh`... (`cssvalues.usage`):
+  new styles are new text styles, and every paragraph is then made and shaped again (32 ms a frame for the
+  long text of `dom-showcase`, 2 ms without).
   An element whose `style` attribute alone changes (an animation: `el.style.left = ...` at each frame) isn't
   computed again: the engine remembers what the last style of each element came from (`s_Last`: the rules it
   matched, its parent context, its declarations), and `derive()` makes the next one from it when the same
@@ -1101,7 +1466,8 @@ count isn't a goal). Ask before adding what no target application uses.
   the `_onbeforelayout` hook of the window (`JSWindow::callBeforeLayout()`, after the `requestAnimationFrame()`
   callbacks, before the layout): the elements the style engine queued get their style again (a style that is
   the same object changes nothing; children are computed again only if their parent's changed), then the boxes
-  whose children changed (`structure`) get their canvases in the order of the document. A style derived from
+  whose children changed (`structure`) get their canvases in the order of the document (`Display.order()`: a node
+  that is moved was taken out and put back, so it's still in the old list of its holder). A style derived from
   the one a box had (`style.delta`, see the styles) that only changes `left`, `top`, `right`, `bottom`, the
   sizes, `opacity` or what is painted isn't looked at as a whole (`Display.adjust()`): what was worked out of
   the style before is kept, each length is given alone to Yoga (`canvas.setLayoutLength(which, value)`,
@@ -1121,9 +1487,9 @@ count isn't a goal). Ask before adding what no target application uses.
   one of SDL (`UICocoaInterface::setSystemCursor()`): its view has a cursor rectangle, what is given to
   AppKit directly doesn't last.
   `tests/dom/run.sh display` checks all this by reading pixels and the geometry of the canvases.
-- Scrolling: a box with `overflow: auto` or `scroll` is scrolled by its canvas (`scrollableX/Y`, what the old
-  framework uses: the wheel and its inertia are native, and what is out of the box isn't drawn), and so is
-  the window when the document is higher than it. `display.js` keeps the position in its limits after each
+- Scrolling: a box with `overflow: auto` or `scroll` is scrolled by its canvas (`scrollableX/Y`: what is out
+  of the box isn't drawn), and so is the window when the document is higher than it. The wheel and the trackpad
+  are native (see "Scrolling" in Applications); the `mousewheel` event of the canvases is the `wheel` of the DOM. `display.js` keeps the position in its limits after each
   layout (`clampScroll()`), fires `scroll` once per frame (on the element; on the document for the window),
   and shows a bar while it's scrolled (a canvas over the right side of the box, `showBar()`). The bar is
   used with the mouse (`barMouse()`, before anything else in `Display.mouse()`): it comes when the mouse is
@@ -1171,6 +1537,12 @@ count isn't a goal). Ask before adding what no target application uses.
     `vertical-align` (`sub`, `super` and lengths on spans; `middle`, `top`, `bottom` on atoms),
     `text-overflow: ellipsis` (with `white-space: nowrap` and a hidden overflow) and `line-clamp`.
     `<br>` is a line feed. Not done: `text-indent`, `word-break`, `hyphens`, tabs, floats, `::first-line`.
+- Who paints: a box whose paint is a color, borders, shadows, an outline and a text is painted by nidium
+  (`canvas.setBox()`, a `BoxStyle` made once per computed style: `boxStyleOf()`), and so is the canvas of a run.
+  `Display.paint()` is for the others: the layers of `background-image`, the fields, the images, the controls. A
+  box that was painted by it once stays so (its canvas has a 2D context). `Display.paints(box)` is what tells
+  that the style or the text of a box changed, whoever paints it (`requestPaint()` alone paints what the box
+  was given again). `NIDIUM_BOX_PAINT=js` paints everything in JS, to compare: the pixels have to be the same.
 - Paint (`dom/paint.js`): what a box draws behind its content, parsed once per computed style (`paintOf()` in
   `display.js`) and drawn in this order: the shadows around it, its color, the layers of `background-image`
   (the last one first), the shadows inside it, its borders.
@@ -1211,7 +1583,7 @@ count isn't a goal). Ask before adding what no target application uses.
     transform). With a WebGL context, only another size does, and the viewport stays what it was (see the
     WebGL section).
   - `autosize` (attribute, `autoSize` property: of nidium, read when the first context is asked) is what the
-    canvases of the old framework did: the bitmap is the box, with the pixels of the display, a unit is a
+    canvases of the framework of 2016 did: the bitmap is the box, with the pixels of the display, a unit is a
     point (also for `gl.viewport()`), and it follows the size of the box: the element then gets a `resize`
     event, what was drawn has to be drawn again.
   - `ctx.canvas` is the element, a WebGL context has `drawingBufferWidth`/`Height`, and `drawImage()`,
@@ -1299,6 +1671,11 @@ count isn't a goal). Ask before adding what no target application uses.
     replaces `document.setPasteBuffer` and `getPasteBuffer` first: they are the clipboard of who runs it.
   - Not done: `<select>`, `contenteditable`, the selection of the text of the page, `type="number"` as more
     than text, scrollbars, drag and drop of text, spell checking.
+- What Vite and the routers ask of the window and of `<link>`, found with a Vue application that uses Pinia and
+  Vue Router (`~/dev/nidium-demo/onde-vue`): `history` only keeps a state (`dom/window.js`: no pages, which is
+  enough for `createMemoryHistory()`); `link.relList.supports()` answers ("stylesheet" only) instead of throwing;
+  `link.href` is resolved; and a stylesheet `<link>` fires `load` (or `error`) once it's read, which the code of
+  Vite waits for before a dynamic `import()` of a part that has styles.
 - In a standard application the global object becomes a `Window` (`dom/window.js`: its prototype is replaced, it's
   the last target of the events of the document) and the events of nidium's window are fired again as DOM events:
   `ready` (also named `load`), keys on `document.activeElement`. An exception nobody caught is first given to the `_onuncaught(error, promise)` function of the
@@ -1308,10 +1685,15 @@ count isn't a goal). Ask before adding what no target application uses.
   `performance`, `self`, `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder` (UTF-8 only). The classes of
   `JSWeb.cpp` are JS over a few natives (`JSWebScript.h`), also registered in the threads.
   `JSGlobal::ThrowDOMException()` throws a `DOMException` when the class exists (frontend), a `TypeError` otherwise.
-- npm packages: `require()` and `import` read `package.json` (`exports`, `main`), look in the `node_modules` of the
-  parent directories, and `import` takes CommonJS files (React). `process.env.NODE_ENV` is `"development"` unless set.
+- npm packages: `import` reads `package.json` (`exports`, `module`, `main`) and looks in the `node_modules` of the
+  parent directories; ES modules only (React, which is CommonJS, goes through Vite). `process.env.NODE_ENV` is
+  `"development"` unless set.
 - `requestAnimationFrame()` callbacks run in the order they were registered and get a time on the clock of
-  `performance.now()`.
+  `performance.now()`, which never goes back (`Context::callFrame()`): the display tells when its frame will be
+  shown, a frame that isn't one of the display is told now, and a tick that waited goes on with the time it
+  had (an edge of the window dragged for ten seconds was a time ten seconds in the past, and what adds up the
+  time between frames stopped for as long: found with the turntable of Onde, which is drawn 60 times a second
+  at most).
 
 ## TLS
 
@@ -1319,6 +1701,16 @@ Clients (`HTTP`, `WebSocket`, `Socket.connect("ssl")`, images, ...) verify the c
 `ape_ssl_setup_client()`. The authorities are the ones of the system (`ca_files` in `ape_ssl.c`), or the file in the
 `SSL_CERT_FILE` environment variable. The `rejectUnauthorized: false` option of a connection disables the verification.
 The certificate of the tests server is self-signed, so its tests use this option.
+
+A client keeps the sessions the servers give it and offers one at its next connection to the same name, which then
+skips the certificates and their verification (what a handshake costs most: 10 ms and more of the main thread on a
+small processor, for each picture of a page when each one has its connection). They're kept with the `SSL_CTX` of the
+clients (`ape_ssl_sessions_t` in `ape_ssl.c`): 16 names, 8 sessions each, the name used the longest ago goes first.
+Only a session of a connection that was verified is kept, and only such a connection is offered one: nothing is
+resumed with `rejectUnauthorized: false`, nor to an address without a name. A session of TLS 1.3 is used once, but
+the last one of a name, which stays until the server gives another (a burst of connections would find none
+otherwise). The tests server can't check this (its certificate isn't verified); it was checked by hand against
+public servers with `SSL_session_reused()`.
 
 ## Windows
 

@@ -150,6 +150,13 @@ function lineAt(text, index) {
     return line;
 }
 
+/* Where a SyntaxError was found : SpiderMonkey says it (lineNumber), V8 only when its stack has a location, else 0 */
+function errorLine(e) {
+    if (e.lineNumber) return e.lineNumber;
+    const m = typeof e.stack == "string" && /<anonymous>:(\d+):\d+/.exec(e.stack);
+    return m ? parseInt(m[1]) : 0;
+}
+
 /* new Function() puts its body after 2 lines ("function anonymous(\n) {\n") */
 let s_FunctionLine = null;
 function functionLineOffset() {
@@ -157,7 +164,7 @@ function functionLineOffset() {
         try {
             new Function("\n)");
         } catch (e) {
-            s_FunctionLine = (e.lineNumber || 4) - 2;
+            s_FunctionLine = (errorLine(e) || 4) - 2;
         }
     }
     return s_FunctionLine;
@@ -173,7 +180,7 @@ function checkJS(code, text, index) {
         return null;
     } catch (e) {
         if (!(e instanceof SyntaxError)) return null;
-        const line = (e.lineNumber || functionLineOffset()) - functionLineOffset() + lineAt(text, index) - 1;
+        const line = (errorLine(e) || functionLineOffset()) - functionLineOffset() + lineAt(text, index) - 1;
         return { line: Math.max(line, 1), message: `SyntaxError: ${e.message}` };
     }
 }
@@ -183,7 +190,7 @@ function checkNSS(code, text, index) {
         new Function(`return {${code}\n};`);
         return null;
     } catch (e) {
-        const line = (e.lineNumber || functionLineOffset()) - functionLineOffset() + lineAt(text, index) - 1;
+        const line = (errorLine(e) || functionLineOffset()) - functionLineOffset() + lineAt(text, index) - 1;
         return { line: Math.max(line, 1), message: `<nss> ${e.name}: ${e.message}` };
     }
 }

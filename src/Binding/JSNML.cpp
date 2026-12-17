@@ -12,10 +12,10 @@
 namespace Nidium {
 namespace Binding {
 
-bool JSNML::JSStatic_parse(JSContext *cx, JS::CallArgs &args)
+bool JSNML::JSStatic_parse(v8::Isolate *cx, JSCallArgs &args)
 {
-    if (!args[0].isString()) {
-        JS_ReportErrorUTF8(cx, "parse() first argument must be a string");
+    if (!args[0]->IsString()) {
+        JSUtils::ReportError(cx, "parse() first argument must be a string");
         return false;
     }
 
@@ -23,38 +23,38 @@ bool JSNML::JSStatic_parse(JSContext *cx, JS::CallArgs &args)
         NML.parse(text, [error]) : null if |text| isn't valid NML, and then
         |error| (an object) gets its line and message
     */
-    JS::RootedObject errorObj(cx);
+    v8::Local<v8::Object> errorObj;
 
-    if (args.length() > 1 && args[1].isObject()) {
-        errorObj = &args[1].toObject();
+    if (args.length() > 1 && args[1]->IsObject()) {
+        errorObj = args[1].As<v8::Object>();
     }
 
     JSAutoByteString str;
 
-    str.encodeUtf8(cx, JS::RootedString(cx, args[0].toString()));
+    str.encodeUtf8(cx, args[0].As<v8::String>());
 
     int errorLine = 0;
     std::string error;
-    JS::RootedObject tree(cx, Frontend::NML::BuildLST(cx, str.ptr(), &errorLine,
-                                                      errorObj ? &error : nullptr));
+    v8::Local<v8::Object> tree = Frontend::NML::BuildLST(cx, str.ptr(), &errorLine,
+                                                      !errorObj.IsEmpty() ? &error : nullptr);
 
     // NML::BuildLST() may throw an exception is case of multiple
     // properties defined with the same name.
-    if (JS_IsExceptionPending(cx)) {
+    if (JSUtils::IsExceptionPending(cx)) {
         return false;
     }
 
-    if (!tree && errorObj && !error.empty()) {
-        JS::RootedValue line(cx, JS::Int32Value(errorLine));
-        JS::RootedString msg(cx, JS_NewStringCopyZ(cx, error.c_str()));
+    if (tree.IsEmpty() && !errorObj.IsEmpty() && !error.empty()) {
+        v8::Local<v8::Value> line = v8::Integer::New(cx, errorLine);
+        v8::Local<v8::String> msg = JSUtils::NewString(cx, error.c_str());
 
-        if (!msg || !JS_SetProperty(cx, errorObj, "line", line)) {
+        if (msg.IsEmpty() || !JSUtils::SetProperty(cx, errorObj, "line", line)) {
             return false;
         }
 
-        JS::RootedValue msgValue(cx, JS::StringValue(msg));
+        v8::Local<v8::Value> msgValue = v8::Local<v8::Value>(msg);
 
-        if (!JS_SetProperty(cx, errorObj, "message", msgValue)) {
+        if (!JSUtils::SetProperty(cx, errorObj, "message", msgValue)) {
             return false;
         }
     }
@@ -75,7 +75,7 @@ JSFunctionSpec *JSNML::ListStaticMethods()
 }
 
 
-void JSNML::RegisterObject(JSContext *cx)
+void JSNML::RegisterObject(v8::Isolate *cx)
 {
     JSNML::ExposeClass<0>(cx, "NML");
 }

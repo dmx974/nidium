@@ -4,7 +4,7 @@
    that can be found in the LICENSE file.
 */
 
-var TestsRunner = require('../testrunner.js');
+import TestsRunner from '../testrunner.js';
 // tests/tests-server, run locally (see its README) : there is no public one
 var testsServerHost = "127.0.0.1";
 var testsServerPort = 8888
@@ -20,6 +20,13 @@ for (var i = 0; i < process.argv.length; i++) {
         args["_file"] = value;
     } else if (value[0] == "-") {
         var skip = value[1] == "-" ? 2 : 1;
+        var eq = value.indexOf("=");
+        /* --key=value : what the frontend needs, Cocoa takes a value alone for a file to open */
+        if (eq > 0) {
+            args[value.substring(skip, eq)] = value.substring(eq + 1);
+            gotKey = null;
+            continue;
+        }
         gotKey = value.substr(skip, value.length);
         args[gotKey] = true;
     } else if (gotKey) {
@@ -57,20 +64,25 @@ if (args["tests-server-secure-port"]) {
 
 /* --local-tests-server is the default, the option is still accepted */
 
-const TESTS_SERVER_HOST = testsServerHost;
-const TESTS_SERVER_PORT = testsServerPort;
-const TESTS_SERVER_SECURE_PORT = testsServerSecurePort;
+// What the suites read : they are modules, the globals are what they share
+Object.assign(globalThis, {
+    TESTS_SERVER_HOST: testsServerHost,
+    TESTS_SERVER_PORT: testsServerPort,
+    TESTS_SERVER_SECURE_PORT: testsServerSecurePort,
 
-const WS_TEST_URL = `ws://${TESTS_SERVER_HOST}:${TESTS_SERVER_PORT}/ws`;
-const WS_TEST_SECURE_URL = `wss://${TESTS_SERVER_HOST}:${TESTS_SERVER_SECURE_PORT}/ws`;
+    WS_TEST_URL: `ws://${testsServerHost}:${testsServerPort}/ws`,
+    WS_TEST_SECURE_URL: `wss://${testsServerHost}:${testsServerSecurePort}/ws`,
 
-const HTTP_TEST_URL = `http://${TESTS_SERVER_HOST}:${TESTS_SERVER_PORT}/http`
-const HTTP_TEST_SECURE_URL = `https://${TESTS_SERVER_HOST}:${TESTS_SERVER_SECURE_PORT}/http`
+    HTTP_TEST_URL: `http://${testsServerHost}:${testsServerPort}/http`,
+    HTTP_TEST_SECURE_URL: `https://${testsServerHost}:${testsServerSecurePort}/http`
+});
 
 if (args["file"]) {
     Suites.push(args["file"]);
 } else {
     Suites = [
+        'Global/Global_load.js',
+        // The fork keeps require() (upstream removed it); this file also repeats the load() tests
         'Global/Global_require.js',
         'File/File.js',
         'Process/process.js',
@@ -81,6 +93,8 @@ if (args["file"]) {
 
         'Thread.js',
 
+        'Style/StyleNode.js',
+
         'JS/JS_btoa.js',
         'JS/JS_web.js',
         'JS/JS_timers.js',
@@ -89,14 +103,21 @@ if (args["file"]) {
         'JS/JS_arguments.js',
         'JS/JS_modules.js',
         'JS/JS_typescript.js',
+        'JS/JS_ctypes.js',
         'VM.js',
         'Socket/basic.js',
         'Socket/websocket-client.js',
-        'Socket/websocket-server.js',
-        // Starts the DevTools server of RemoteDebug.js (port 9231) for the rest of the run
-        'Debugger.js',
-        'Profiler.js'
+        'Socket/websocket-server.js'
     ];
+
+    /*
+        DevTools (RemoteDebug.js) are written over the Debugger API of SpiderMonkey, which V8 doesn't have :
+        these two suites can't pass there (RemoteDebug.js refuses to load). Debugger.js also starts the
+        DevTools server (port 9231) for the rest of the run.
+    */
+    if (typeof DebuggerCompartment == "function") {
+        Suites.push('Debugger.js', 'Profiler.js');
+    }
 
     /* Not in a build without NIDIUM_AUDIO */
     if (args["frontend"] && typeof Audio != "undefined") {
@@ -138,6 +159,8 @@ if (args["file"]) {
             'Imports.js',
             'Store.js',
             'Paragraph.js',
+            'Box.js',
+            'Display.js',
             'DB.js', // Only for frontend, because server does not support "cache://"
         ]);
 
@@ -148,8 +171,8 @@ if (args["file"]) {
     }
 };
 
-tr.load(Suites);
+await tr.load(Suites, import.meta.url);
 tr.run(function() {
-    tr.report(exit=true);
+    tr.report(true);
 });
 

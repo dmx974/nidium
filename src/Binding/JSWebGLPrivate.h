@@ -100,9 +100,7 @@ struct WebGLBufferSource
     size_t elementSize = 1;
 };
 
-bool GetWebGLBufferSource(JSObject *obj,
-                          WebGLBufferSource *out,
-                          const JS::AutoRequireNoGC &nogc);
+bool GetWebGLBufferSource(v8::Local<v8::Value> val, WebGLBufferSource *out);
 
 /*
     Translates a shader of WebGL (GLSL ES 1.00, or 3.00 with |webgl2|) to the

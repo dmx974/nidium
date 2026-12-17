@@ -8,7 +8,11 @@
 
 #include <string.h>
 
+#include <string>
+#include <vector>
+
 #include "Binding/JSApi.h"
+#include "Binding/JSModuleLoader.h"
 
 #include "Core/Hash.h"
 
@@ -24,7 +28,7 @@ class JSModules;
 class JSModule
 {
 public:
-    JSModule(JSContext *cx,
+    JSModule(v8::Isolate *cx,
              JSModules *modules,
              JSModule *parent,
              const char *name);
@@ -45,7 +49,12 @@ public:
     int m_ModuleType;
     bool m_Cached;
 
-    JS::Heap<JSObject *> m_Exports;
+    /*
+        The scope a JS module runs in (require, module, exports), or what a
+        native or a JSON one exports. A root : a module lives as long as
+        the context (it's found again by its path).
+    */
+    v8::Global<v8::Object> m_Exports;
 
     JSModule *m_Parent;
     JSModules *m_Modules;
@@ -56,16 +65,26 @@ public:
     bool initNative();
     bool initNativeEmbedded();
 
-    JS::Value require(char *name);
+    /*
+        What the module |name| exports, for this one. False when it failed :
+        something was thrown.
+    */
+    bool require(const char *name, v8::Local<v8::Value> *out);
 
     bool findModulePath();
 
     ~JSModule();
 
 private:
-    JSContext *m_Cx;
-    void * m_DLModule = nullptr;
-    JS::Value load(JS::Value &scope);
+    friend class JSModules;
+
+    v8::Isolate *m_Cx;
+    void *m_DLModule = nullptr;
+    /* What its require() function finds it by, see JSModules::m_All */
+    int m_Id = -1;
+
+    /* The require() of this module */
+    v8::Local<v8::Function> newRequire();
 };
 // }}}
 
@@ -75,7 +94,7 @@ class JSModules
 public:
     friend class JSModule;
 
-    JSModules(JSContext *cx) : m_Main(NULL), m_Cx(cx)
+    JSModules(v8::Isolate *cx) : m_Main(NULL), m_Cx(cx)
     {
         m_Paths[0] = static_cast<const char *>("modules");
         m_Paths[1] = static_cast<const char *>("node_modules");
@@ -83,19 +102,23 @@ public:
     }
 
     JSModule *m_Main;
-    typedef JSObject *(*EmbeddedCallback)(JSContext *cx);
+    /*
+        The native modules of nidium are the ones import finds
+        (JSModuleLoader::RegisterNative()) : one list for both
+    */
+    typedef JSModuleLoader::NativeCallback EmbeddedCallback;
 
-    ~JSModules()
-    {
-        for (int i = 0; m_EnvPaths[i] != NULL; i++) {
-            free(m_EnvPaths[i]);
-        }
-        delete m_Main;
-    }
+    ~JSModules();
 
     void add(JSModule *module);
     void remove(JSModule *module);
     JSModule *find(JSModule *module);
+    /* The module a require() function was made for */
+    JSModule *byId(int id) const
+    {
+        return id >= 0 && id < static_cast<int>(m_All.size()) ? m_All[id]
+                                                                : nullptr;
+    }
 
     bool init();
     bool init(JSModule *module);
@@ -107,12 +130,14 @@ public:
 
 private:
     Core::Hash<JSModule *> m_Cache;
-    static Core::Hash<void *> m_EmbeddedModules;
+    /* Every module that has a scope or exports : deleted with this object */
+    std::vector<JSModule *> m_All;
     const char *m_Paths[2];
     char *m_EnvPaths[64];
-    JSContext *m_Cx;
+    v8::Isolate *m_Cx;
 
     bool initJS(JSModule *cmodule);
+    int own(JSModule *module);
 
     static std::string FindModuleInPath(JSModule *module, const char *path);
     static std::string FindPackageInPath(JSModule *module,

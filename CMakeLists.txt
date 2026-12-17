@@ -56,7 +56,7 @@ endif()
 if(NIDIUM_AUDIO_BACKEND STREQUAL "wasapi" AND NOT WIN32)
     message(FATAL_ERROR "NIDIUM_AUDIO_BACKEND=wasapi is for Windows")
 endif()
-option(NIDIUM_WEBGL_ANGLE "WebGL contexts are GLES contexts of ANGLE, on Metal (macOS only)" ${APPLE})
+option(NIDIUM_WEBGL_ANGLE "WebGL contexts are GLES contexts of ANGLE : on Metal (macOS), on the OpenGL ES of the system with NIDIUM_VULKAN (Linux)" ${APPLE})
 option(NIDIUM_WEBGL "Frontend: WebGL" ON)
 # The default on macOS. OpenGL (the only choice elsewhere) stays available there : -DNIDIUM_METAL=OFF,
 # and -DNIDIUM_WEBGL_ANGLE=OFF for WebGL on the OpenGL of the system too, as on Linux
@@ -66,9 +66,14 @@ else()
     set(metal OFF)
 endif()
 option(NIDIUM_METAL "Frontend: draw with Metal instead of OpenGL (macOS only)" ${metal})
+option(NIDIUM_VULKAN "Frontend: draw with Vulkan instead of OpenGL (Linux only; WebGL then needs NIDIUM_WEBGL_ANGLE)" OFF)
 # WebGPU is Dawn, the implementation of Chrome, on Metal : only on macOS for now (Linux needs its Vulkan
 # backend, and a way to give its textures to Skia)
 option(NIDIUM_WEBGPU "Frontend: WebGPU (macOS only)" ${APPLE})
+# Stylo is the style engine of Servo and Firefox : what styles a document nidium displays itself
+# (NIDIUM_DISPLAY=stylo). Its host (tools/stylo-host) is built by cargo and linked in the
+# frontend. Not tried on Linux yet.
+option(NIDIUM_STYLO "Frontend: the style engine of Servo, for the documents nidium displays itself" ${APPLE})
 option(NIDIUM_UI_CONSOLE "Frontend: console window" ON)
 option(NIDIUM_EMBED "Frontend: package src/Embed in the executable, instead of reading it at run time" OFF)
 option(NIDIUM_GL_DEBUG "Frontend: check the errors of OpenGL after each call" ${debug})
@@ -80,6 +85,10 @@ if(NIDIUM_ASAN AND NOT NIDIUM_SANITIZE)
     set(NIDIUM_SANITIZE address)
 endif()
 option(NIDIUM_UNIT_TESTS "Build the C++ unit tests (gtest)" OFF)
+# For a profiler that samples (perf on Linux) to name the JS the engine compiled : run with IONPERF=func and
+# PERF_SPEW_DIR=<a directory>, the engine then writes jit-<pid>.dump there as it compiles. It's another build of
+# the engine, beside the one of release
+option(NIDIUM_JS_PERF "The JS engine tells perf the names of the code it compiles (IONPERF=func), release only" OFF)
 
 # The frontend looks for src/Embed next to the directory of its bundle : the
 # executables must be in a directory of the root of the sources

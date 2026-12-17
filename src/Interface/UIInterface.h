@@ -15,6 +15,8 @@
 #include <string>
 #include <vector>
 
+#include "Interface/TouchScroll.h"
+
 #define NIDIUM_WINDOWPOS_UNDEFINED_MASK 0xFFFFFFF0
 #define NIDIUM_WINDOWPOS_CENTER_MASK 0xFFFFFFF1
 
@@ -32,7 +34,7 @@ namespace Binding{
 class JSWindow;
 }
 namespace Graphics {
-class MetalContext;
+class WindowRenderer;
 }
 
 namespace Interface {
@@ -279,6 +281,12 @@ public:
     virtual void hideCursor(bool state);
 
     /*
+        What points is a finger on a touch screen, or a mouse : a finger has
+        no cursor, and the one of the mouse is back when the mouse moves
+    */
+    void pointedBy(bool finger);
+
+    /*
         Change the window width and height
     */
     virtual void setWindowSize(int w, int h);
@@ -289,9 +297,25 @@ public:
     virtual void setWindowFrame(int x, int y, int w, int h);
 
     /*
-        Let the user resize the window
+        A window without title bar : what is drawn fills it, the buttons of the system stay
+        (at |buttonsX|, |buttonsY| from its top left corner, -1 : where the system puts them).
+        Only where the system has such windows (macOS).
     */
-    virtual void setWindowResizable(bool resizable);
+    virtual void setTitleBarHidden(int buttonsX, int buttonsY){};
+
+    /*
+        The window alone on its display, without its title bar nor what the desktop has around
+        it; or back to what it was. The system tells its new size as it does for any resize.
+    */
+    virtual void setWindowFullscreen(bool on);
+    bool isWindowFullscreen() const;
+
+    /*
+        Let the user resize the window, down to a size (0: the default one)
+    */
+    virtual void setWindowResizable(bool resizable, int minWidth = 0, int minHeight = 0);
+
+    std::vector<int> m_UserResize;
 
     /*
         The window has been resized by the user
@@ -375,6 +399,25 @@ public:
     virtual void restoreWindow();
     virtual bool isWindowMaximized() const;
 
+    /*
+        While the user drags an edge of the window the system keeps the loop : nothing calls
+        tick(). SDL says 60 times a second that the window can be drawn (an "exposed" event
+        that its watchers get) : a frame runs then if one is needed, so what moves goes on
+        moving, whether the size changes or not.
+    */
+    void liveResizeUpdate();
+
+    /*
+        For tests : the window takes these sizes (a width, a height, a width...) one after the
+        other as it does when the user drags its edge, at the next tick. The system then
+        tells the size at each step, a frame is drawn from there (windowResized()), and
+        nothing else runs between two steps : the loop waits until the mouse is released.
+    */
+    void resizeByUser(std::vector<int> sizes)
+    {
+        m_UserResize = std::move(sizes);
+    }
+
     virtual void
     setTitleBarRGBAColor(uint8_t r, uint8_t g, uint8_t b, uint8_t a){};
     virtual void setWindowControlsOffset(double x, double y){};
@@ -445,6 +488,9 @@ public:
     virtual void disableSysTray(){};
 
     virtual void handleEvent(const SDL_Event *ev);
+    /* See UIInterface.cpp: |state| is an InputEvent::ScrollState, |flags| InputEvent::ScrollFlags */
+    /* |wheel| : false when it isn't a wheel for the application (its "wheel" event), only what scrolls */
+    void scrollWheel(int x, int y, double dx, double dy, int state, int flags, bool wheel = true);
 
     virtual void quit();
 
@@ -462,10 +508,10 @@ public:
         return m_MainGLCtx;
     }
 
-    /* What draws the window in a build with NIDIUM_METAL, null otherwise */
-    Graphics::MetalContext *getMetalContext() const
+    /* What draws the window, null when it is OpenGL */
+    Graphics::WindowRenderer *getWindowRenderer() const
     {
-        return m_Metal;
+        return m_Renderer;
     }
 
     /* Show the frame that was drawn */
@@ -489,6 +535,8 @@ public:
         it. Returns the milliseconds waited (0 with Metal).
     */
     double waitForGPU();
+    /* Show the one that couldn't be (WindowRenderer::presentPending()), if any */
+    void presentPending();
 
     SDL_GLContext createSharedContext(bool webgl = false);
 
@@ -563,9 +611,10 @@ protected:
     virtual void onWindowCreated(){};
     virtual void onNMLLoaded();
     virtual void setSystemCursor(CURSOR_TYPE cursor)=0;
-    virtual int getScrollWheelMultiplier()
+    /* How many points a notch of the wheel scrolls, where the system doesn't say */
+    virtual double getScrollWheelStep()
     {
-        return 1;
+        return 40;
     }
 
     /*
@@ -657,12 +706,17 @@ protected:
 
     UIConsole *m_Console;
     SDL_GLContext m_MainGLCtx;
-    Graphics::MetalContext *m_Metal = nullptr;
+    Graphics::WindowRenderer *m_Renderer = nullptr;
+    /* The fingers of a touch screen */
+    TouchScroll m_TouchScroll{ this };
     /* Size of m_FrameBuffer, in bytes */
     size_t m_FrameBufferSize = 0;
     SystemMenu m_SystemMenu;
 
     bool m_CursorNeedsUpdate = false;
+    /* The last thing that pointed is a finger, and when (ns) */
+    bool m_FingerPoints = false;
+    uint64_t m_FingerAt = 0;
 
 private:
     bool m_DoRefresh = false;

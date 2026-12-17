@@ -22,7 +22,9 @@
 #include <sys/wait.h>
 #endif
 
+#include "Core/Utils.h"
 #include "Binding/JSProcess.h"
+#include "Binding/NidiumJS.h"
 #include "Binding/JSModuleLoader.h"
 
 #include "Server/Server.h"
@@ -82,7 +84,7 @@ static int NidiumCheckParentAlive_ping(void *arg)
         If the parent's pid is 0 or 1, it means that our parent is dead. Exit.
     */
     if (ppid == 0 || ppid == 1) {
-        exit(0);
+        Core::Utils::Exit(0);
     }
 
     return 1000;
@@ -418,7 +420,10 @@ int Worker::run(int argc, char **argv, bool jsstrict)
             ndm_log(NDM_LOG_ERROR, "Server", "Failed to get JS");
             return 0;
         }
-        /* A .mjs file is an ES module */
+        /*
+            A script, as it always was, unless the file is an ES module : by
+            its name (.mjs, .mts) or because it imports or exports
+        */
         if (Binding::JSModuleLoader::IsModuleFile(argv[0])) {
             ctx.getNJS()->LoadModule(argv[0]);
         } else {

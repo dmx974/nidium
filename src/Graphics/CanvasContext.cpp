@@ -13,6 +13,7 @@
 #include "include/core/SkCanvas.h"
 
 #include "Interface/SystemInterface.h"
+#include "Core/Utils.h"
 
 #include "Graphics/GLHeader.h"
 #include "Graphics/SkiaContext.h"
@@ -33,6 +34,13 @@ char *CanvasContext::ProcessMultipleShader(const char *content[],
 
     Frontend::Context *frontendContext
         = Context::GetObject<Frontend::Context>(NidiumJS::GetObject());
+
+    /*
+        Nothing when it's done already : with ANGLE for WebGL next to the OpenGL
+        of the system, its contexts have the same translator, and end it when the
+        last of their shaders goes
+    */
+    sh::Initialize();
 
     compiler = sh::ConstructCompiler((sh::GLenum)type, SH_WEBGL_SPEC,
                                    frontendContext->getShaderOutputVersion(),
@@ -330,10 +338,10 @@ CanvasContext::~CanvasContext()
 }
 
 
-void CanvasContext::traceHandler(class JSTracer *trc)
+void CanvasContext::traceHandler(JSTracer *trc)
 {
-    if (m_Handler && m_Handler->m_JsObj) {
-        JS::TraceEdge(trc, &m_Handler->m_JsObj.heap(), "Canvas of a context");
+    if (m_Handler) {
+        m_Handler->m_JsObj.trace(trc);
     }
 }
 
@@ -653,7 +661,7 @@ bool CanvasContext::validateCurrentFBO()
             return false;
         default:
             ndm_logf(NDM_LOG_ERROR, "CanvasContext", "fbo fatal error %x", status);
-            exit(1);
+            Core::Utils::Exit(1);
             return false;
     }
 

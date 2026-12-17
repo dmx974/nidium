@@ -6,6 +6,7 @@
 #include "Binding/JSMIDI.h"
 
 #include <string.h>
+#include <algorithm>
 
 #include "Binding/JSAudioContext.h"
 #include "Binding/JSAudioNode.h"
@@ -21,43 +22,43 @@ static const int kMIDIEvent_Message = 1;
 
 // {{{ JSMIDI
 /* [{ id, name }] */
-bool JSMIDI::JS_inputs(JSContext *cx, JS::CallArgs &args)
+bool JSMIDI::JS_inputs(v8::Isolate *cx, JSCallArgs &args)
 {
     std::vector<MIDIInput::Device> list = MIDIInput::List();
 
-    JS::RootedObject arr(cx, JS::NewArrayObject(cx, 0));
-    if (!arr) {
+    v8::Local<v8::Object> arr = JSUtils::NewArray(cx, 0);
+    if (arr.IsEmpty()) {
         return false;
     }
     for (size_t i = 0; i < list.size(); i++) {
-        JS::RootedObject o(cx, JS_NewPlainObject(cx));
-        JS::RootedString name(cx, JSUtils::NewString(cx, list[i].name.c_str()));
-        if (!o || !name) {
+        v8::Local<v8::Object> o = JSUtils::NewObject(cx);
+        v8::Local<v8::String> name = JSUtils::NewString(cx, list[i].name.c_str());
+        if (o.IsEmpty() || name.IsEmpty()) {
             return false;
         }
-        JS::RootedValue v(cx, JS::Int32Value(list[i].id));
-        if (!JS_SetProperty(cx, o, "id", v)) return false;
-        v.setString(name);
-        if (!JS_SetProperty(cx, o, "name", v)) return false;
-        if (!JS_DefineElement(cx, arr, static_cast<uint32_t>(i), o, JSPROP_ENUMERATE)) {
+        v8::Local<v8::Value> v = v8::Integer::New(cx, list[i].id);
+        if (!JSUtils::SetProperty(cx, o, "id", v)) return false;
+        v = name;
+        if (!JSUtils::SetProperty(cx, o, "name", v)) return false;
+        if (!JSUtils::DefineElement(cx, arr, static_cast<uint32_t>(i), o)) {
             return false;
         }
     }
-    args.rval().setObject(*arr);
+    args.rval().setObject(arr);
     return true;
 }
 
 /* open(id), open(name), open("virtual") : a MIDIInput, or null */
-bool JSMIDI::JS_open(JSContext *cx, JS::CallArgs &args)
+bool JSMIDI::JS_open(v8::Isolate *cx, JSCallArgs &args)
 {
     if (args.length() < 1) {
-        JS_ReportErrorUTF8(cx, "open(id or name)");
+        JSUtils::ReportError(cx, "open(id or name)");
         return false;
     }
 
     int id = -2;
-    if (args[0].isString()) {
-        JS::RootedString str(cx, args[0].toString());
+    if (args[0]->IsString()) {
+        v8::Local<v8::String> str = args[0].As<v8::String>();
         JSAutoByteString name(cx, str);
         if (strcmp(name.ptr(), "virtual") == 0) {
             id = -1;
@@ -70,7 +71,7 @@ bool JSMIDI::JS_open(JSContext *cx, JS::CallArgs &args)
             }
         }
     } else {
-        if (!JS::ToInt32(cx, args[0], &id)) {
+        if (!JSUtils::ToInt32(cx, args[0], &id)) {
             return false;
         }
         if (id < 0) {
@@ -91,7 +92,7 @@ bool JSMIDI::JS_open(JSContext *cx, JS::CallArgs &args)
     }
     jinput->setInput(input);
 
-    JS::RootedObject obj(cx, JSMIDIInput::CreateObject(cx, jinput));
+    v8::Local<v8::Object> obj = JSMIDIInput::CreateObject(cx, jinput);
     /* Open : it waits for messages */
     jinput->root();
     args.rval().setObjectOrNull(obj);
@@ -108,7 +109,7 @@ JSFunctionSpec *JSMIDI::ListMethods()
     return funcs;
 }
 
-void JSMIDI::RegisterObject(JSContext *cx)
+void JSMIDI::RegisterObject(v8::Isolate *cx)
 {
     JSMIDI::ExposeClass(cx, "NidiumMIDI");
     JSMIDI::CreateUniqueInstance(cx, new JSMIDI(), "MIDI");
@@ -151,16 +152,17 @@ void JSMIDIInput::onMessage(const Core::SharedMessages::Message &msg)
         return;
     }
     MIDIMessage *m = static_cast<MIDIMessage *>(msg.dataPtr());
-    JSContext *cx  = m_Cx;
+    v8::Isolate *cx  = m_Cx;
 
-    JS::RootedObject ev(cx, JSEvents::CreateEventObject(cx));
-    JS::RootedObject data(cx, JS::NewArrayObject(cx, m->size));
-    if (!ev || !data) {
+    v8::Local<v8::Object> ev = JSEvents::CreateEventObject(cx);
+    v8::Local<v8::Object> data = JSUtils::NewArray(cx, m->size);
+    if (ev.IsEmpty() || data.IsEmpty()) {
         delete m;
         return;
     }
     for (int b = 0; b < m->size; b++) {
-        JS_DefineElement(cx, data, b, m->data[b], JSPROP_ENUMERATE);
+        JSUtils::DefineElement(cx, data, b,
+                               v8::Integer::New(cx, m->data[b]));
     }
 
     /* The time on the timeline of the graph (dsp.currentTime), -1 without one */
@@ -173,24 +175,24 @@ void JSMIDIInput::onMessage(const Core::SharedMessages::Message &msg)
         }
     }
 
-    JS::RootedValue v(cx, JS::ObjectValue(*data));
-    JS_SetProperty(cx, ev, "data", v);
-    v.setNumber(time);
-    JS_SetProperty(cx, ev, "time", v);
-    v.setNumber(m->time * 1000);
-    JS_SetProperty(cx, ev, "timestamp", v);
-    v.setInt32(m->data[0] & 0xF0);
-    JS_SetProperty(cx, ev, "command", v);
-    v.setInt32(m->data[0] < 0xF0 ? (m->data[0] & 0x0F) : -1);
-    JS_SetProperty(cx, ev, "channel", v);
+    v8::Local<v8::Value> v = data;
+    JSUtils::SetProperty(cx, ev, "data", v);
+    v = v8::Number::New(cx, time);
+    JSUtils::SetProperty(cx, ev, "time", v);
+    v = v8::Number::New(cx, m->time * 1000);
+    JSUtils::SetProperty(cx, ev, "timestamp", v);
+    v = v8::Integer::New(cx, m->data[0] & 0xF0);
+    JSUtils::SetProperty(cx, ev, "command", v);
+    v = v8::Integer::New(cx, m->data[0] < 0xF0 ? (m->data[0] & 0x0F) : -1);
+    JSUtils::SetProperty(cx, ev, "channel", v);
     delete m;
 
-    JS::RootedValue evv(cx, JS::ObjectValue(*ev));
-    this->fireJSEvent("message", &evv);
+    v8::Local<v8::Value> evv = ev;
+    this->fireJSEvent("message", evv);
 }
 
 /* close() : stops the input, it fires nothing more */
-bool JSMIDIInput::JS_close(JSContext *cx, JS::CallArgs &args)
+bool JSMIDIInput::JS_close(v8::Isolate *cx, JSCallArgs &args)
 {
     if (m_Input) {
         this->closeInput();
@@ -200,12 +202,12 @@ bool JSMIDIInput::JS_close(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-static JSAudioNodeCustomBase *CustomNode(JSContext *cx, JS::HandleValue v)
+static JSAudioNodeCustomBase *CustomNode(v8::Isolate *cx, v8::Local<v8::Value> v)
 {
-    if (!v.isObject()) {
+    if (!v->IsObject()) {
         return nullptr;
     }
-    JS::RootedObject obj(cx, &v.toObject());
+    v8::Local<v8::Object> obj = v.As<v8::Object>();
     JSAudioNodeCustomBase *node = JSAudioNodeCustom::GetInstance(obj);
     if (!node) {
         node = JSAudioNodeCustomSource::GetInstance(obj);
@@ -214,20 +216,20 @@ static JSAudioNodeCustomBase *CustomNode(JSContext *cx, JS::HandleValue v)
 }
 
 /* connect(customNode[, latency]) : |latency| in seconds, see JSAudioNodeCustomBase */
-bool JSMIDIInput::JS_connect(JSContext *cx, JS::CallArgs &args)
+bool JSMIDIInput::JS_connect(v8::Isolate *cx, JSCallArgs &args)
 {
     JSAudioNodeCustomBase *node = args.length() > 0 ? CustomNode(cx, args[0]) : nullptr;
     if (!node) {
-        JS_ReportErrorUTF8(cx, "connect() takes a custom node (\"custom\" or \"custom-source\")");
+        JSUtils::ReportError(cx, "connect() takes a custom node (\"custom\" or \"custom-source\")");
         return false;
     }
     if (!m_Input) {
-        JS_ReportErrorUTF8(cx, "The input is closed");
+        JSUtils::ReportError(cx, "The input is closed");
         return false;
     }
-    if (args.length() > 1 && !args[1].isUndefined()) {
+    if (args.length() > 1 && !args[1]->IsUndefined()) {
         double latency;
-        if (!JS::ToNumber(cx, args[1], &latency)) {
+        if (!JSUtils::ToNumber(cx, args[1], &latency)) {
             return false;
         }
         JSAudioContext *actx = JSAudioContext::GetContext();
@@ -239,7 +241,7 @@ bool JSMIDIInput::JS_connect(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSMIDIInput::JS_disconnect(JSContext *cx, JS::CallArgs &args)
+bool JSMIDIInput::JS_disconnect(v8::Isolate *cx, JSCallArgs &args)
 {
     JSAudioNodeCustomBase *node = args.length() > 0 ? CustomNode(cx, args[0]) : nullptr;
     if (node && m_Input) {
@@ -250,33 +252,33 @@ bool JSMIDIInput::JS_disconnect(JSContext *cx, JS::CallArgs &args)
 }
 
 /* inject([bytes][, timestamp]) : as if the device sent it (timestamp : ms, see the events) */
-bool JSMIDIInput::JS_inject(JSContext *cx, JS::CallArgs &args)
+bool JSMIDIInput::JS_inject(v8::Isolate *cx, JSCallArgs &args)
 {
     if (!m_Input) {
-        JS_ReportErrorUTF8(cx, "The input is closed");
+        JSUtils::ReportError(cx, "The input is closed");
         return false;
     }
-    if (args.length() < 1 || !args[0].isObject()) {
-        JS_ReportErrorUTF8(cx, "inject([status, data1, data2][, timestamp])");
+    if (args.length() < 1 || !args[0]->IsObject()) {
+        JSUtils::ReportError(cx, "inject([status, data1, data2][, timestamp])");
         return false;
     }
-    JS::RootedObject arr(cx, &args[0].toObject());
+    v8::Local<v8::Object> arr = args[0].As<v8::Object>();
     uint32_t len;
-    if (!JS::GetArrayLength(cx, arr, &len)) {
+    if (!JSUtils::GetArrayLength(cx, arr, &len)) {
         return false;
     }
     uint8_t bytes[3] = { 0, 0, 0 };
     for (uint32_t i = 0; i < len && i < 3; i++) {
-        JS::RootedValue v(cx);
+        v8::Local<v8::Value> v;
         int32_t b;
-        if (!JS_GetElement(cx, arr, i, &v) || !JS::ToInt32(cx, v, &b)) {
+        if (!JSUtils::GetElement(cx, arr, i, &v) || !JSUtils::ToInt32(cx, v, &b)) {
             return false;
         }
         bytes[i] = static_cast<uint8_t>(b);
     }
     double time = -1;
-    if (args.length() > 1 && !args[1].isUndefined()) {
-        if (!JS::ToNumber(cx, args[1], &time)) {
+    if (args.length() > 1 && !args[1]->IsUndefined()) {
+        if (!JSUtils::ToNumber(cx, args[1], &time)) {
             return false;
         }
         time /= 1000;
@@ -286,21 +288,21 @@ bool JSMIDIInput::JS_inject(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSMIDIInput::JSGetter_name(JSContext *cx, JS::MutableHandleValue vp)
+bool JSMIDIInput::JSGetter_name(v8::Isolate *cx, JSRval vp)
 {
     if (!m_Input) {
         vp.setNull();
         return true;
     }
-    JS::RootedString str(cx, JSUtils::NewString(cx, m_Input->name().c_str()));
-    if (!str) {
+    v8::Local<v8::String> str = JSUtils::NewString(cx, m_Input->name().c_str());
+    if (str.IsEmpty()) {
         return false;
     }
     vp.setString(str);
     return true;
 }
 
-bool JSMIDIInput::JSGetter_id(JSContext *cx, JS::MutableHandleValue vp)
+bool JSMIDIInput::JSGetter_id(v8::Isolate *cx, JSRval vp)
 {
     vp.setInt32(m_Id);
     return true;
@@ -328,7 +330,7 @@ JSPropertySpec *JSMIDIInput::ListProperties()
     return props;
 }
 
-void JSMIDIInput::RegisterObject(JSContext *cx)
+void JSMIDIInput::RegisterObject(v8::Isolate *cx)
 {
     JSMIDIInput::ExposeClass<0>(cx, "MIDIInput");
 }

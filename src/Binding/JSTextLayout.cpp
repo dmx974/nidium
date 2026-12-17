@@ -41,27 +41,24 @@ static uint32_t ToPosition(double value)
     return value >= 4294967294.0 ? UINT32_MAX - 1 : static_cast<uint32_t>(value);
 }
 
-static bool ToU16(JSContext *cx, JS::HandleValue value, std::u16string &out)
+static bool ToU16(v8::Isolate *cx, v8::Local<v8::Value> value, std::u16string &out)
 {
-    JS::RootedString str(cx, JS::ToString(cx, value));
+    v8::Local<v8::String> str = JSUtils::ToString(cx, value);
 
-    if (!str) {
+    if (str.IsEmpty()) {
         return false;
     }
 
-    size_t len = JS_GetStringLength(str);
+    out = JSUtils::StringChars(cx, str);
 
-    out.resize(len);
-
-    return len == 0
-           || JS_CopyStringChars(cx, mozilla::Range<char16_t>(&out[0], len), str);
+    return true;
 }
 
-static bool ToUTF8(JSContext *cx, JS::HandleValue value, std::string &out)
+static bool ToUTF8(v8::Isolate *cx, v8::Local<v8::Value> value, std::string &out)
 {
-    JS::RootedString str(cx, JS::ToString(cx, value));
+    v8::Local<v8::String> str = JSUtils::ToString(cx, value);
 
-    if (!str) {
+    if (str.IsEmpty()) {
         return false;
     }
 
@@ -73,22 +70,22 @@ static bool ToUTF8(JSContext *cx, JS::HandleValue value, std::string &out)
 }
 
 /* A property that is given : neither undefined nor null */
-static bool GetGiven(JSContext *cx, JS::HandleObject obj, const char *name,
-                     JS::MutableHandleValue value, bool *given)
+static bool GetGiven(v8::Isolate *cx, v8::Local<v8::Object> obj, const char *name,
+                     v8::Local<v8::Value> *value, bool *given)
 {
-    if (!JS_GetProperty(cx, obj, name, value)) {
+    if (!JSUtils::GetProperty(cx, obj, name, value)) {
         return false;
     }
 
-    *given = !value.isNullOrUndefined();
+    *given = !(*value)->IsNullOrUndefined();
 
     return true;
 }
 
-static bool GetNumber(JSContext *cx, JS::HandleObject obj, const char *name,
+static bool GetNumber(v8::Isolate *cx, v8::Local<v8::Object> obj, const char *name,
                       float *out, bool *given)
 {
-    JS::RootedValue value(cx);
+    v8::Local<v8::Value> value;
     double d;
 
     if (!GetGiven(cx, obj, name, &value, given)) {
@@ -96,7 +93,7 @@ static bool GetNumber(JSContext *cx, JS::HandleObject obj, const char *name,
     }
 
     if (*given) {
-        if (!JS::ToNumber(cx, value, &d)) {
+        if (!JSUtils::ToNumber(cx, value, &d)) {
             return false;
         }
 
@@ -110,10 +107,10 @@ static bool GetNumber(JSContext *cx, JS::HandleObject obj, const char *name,
     return true;
 }
 
-static bool GetString(JSContext *cx, JS::HandleObject obj, const char *name,
+static bool GetString(v8::Isolate *cx, v8::Local<v8::Object> obj, const char *name,
                       std::string &out, bool *given)
 {
-    JS::RootedValue value(cx);
+    v8::Local<v8::Value> value;
 
     if (!GetGiven(cx, obj, name, &value, given)) {
         return false;
@@ -130,17 +127,17 @@ static bool GetString(JSContext *cx, JS::HandleObject obj, const char *name,
     }
 
 #define NIDIUM_TEXT_BOOL(name, field, flag)                             \
-    if (!JS_GetProperty(cx, obj, name, &value)) return false;           \
-    if (!value.isUndefined()) {                                         \
-        field = JS::ToBoolean(value);                                   \
+    if (!JSUtils::GetProperty(cx, obj, name, &value)) return false;           \
+    if (!value->IsUndefined()) {                                         \
+        field = JSUtils::ToBoolean(cx, value);                                   \
         *fields |= flag;                                                \
     }
 
 /* The properties of |obj| that describe characters change |style| */
-static bool ParseCharStyle(JSContext *cx, JS::HandleObject obj,
+static bool ParseCharStyle(v8::Isolate *cx, v8::Local<v8::Object> obj,
                            TextLayout::CharStyle &style, uint32_t *fields)
 {
-    JS::RootedValue value(cx);
+    v8::Local<v8::Value> value;
     std::string str;
     float number = 0;
     bool given   = false;
@@ -172,7 +169,7 @@ static bool ParseCharStyle(JSContext *cx, JS::HandleObject obj,
             continue;
         }
 
-        if (value.isString()) {
+        if (value->IsString()) {
             if (!ToUTF8(cx, value, str)) return false;
 
             if (str == "bold") {
@@ -187,7 +184,7 @@ static bool ParseCharStyle(JSContext *cx, JS::HandleObject obj,
         } else {
             double d;
 
-            if (!JS::ToNumber(cx, value, &d)) return false;
+            if (!JSUtils::ToNumber(cx, value, &d)) return false;
 
             style.weight = std::isfinite(d) ? static_cast<int>(d) : 400;
         }
@@ -196,9 +193,9 @@ static bool ParseCharStyle(JSContext *cx, JS::HandleObject obj,
         *fields |= TextLayout::kChar_Weight;
     }
 
-    if (!JS_GetProperty(cx, obj, "bold", &value)) return false;
-    if (!value.isUndefined()) {
-        style.weight = JS::ToBoolean(value) ? 700 : 400;
+    if (!JSUtils::GetProperty(cx, obj, "bold", &value)) return false;
+    if (!value->IsUndefined()) {
+        style.weight = JSUtils::ToBoolean(cx, value) ? 700 : 400;
         *fields |= TextLayout::kChar_Weight;
     }
 
@@ -213,12 +210,12 @@ static bool ParseCharStyle(JSContext *cx, JS::HandleObject obj,
     }
 
     for (const char *name : { "background", "backgroundColor" }) {
-        if (!JS_GetProperty(cx, obj, name, &value)) return false;
-        if (value.isUndefined()) {
+        if (!JSUtils::GetProperty(cx, obj, name, &value)) return false;
+        if (value->IsUndefined()) {
             continue;
         }
 
-        if (value.isNull()) {
+        if (value->IsNull()) {
             style.background = 0;
         } else {
             if (!ToUTF8(cx, value, str)) return false;
@@ -227,9 +224,9 @@ static bool ParseCharStyle(JSContext *cx, JS::HandleObject obj,
         *fields |= TextLayout::kChar_Background;
     }
 
-    if (!JS_GetProperty(cx, obj, "link", &value)) return false;
-    if (!value.isUndefined()) {
-        if (value.isNull()) {
+    if (!JSUtils::GetProperty(cx, obj, "link", &value)) return false;
+    if (!value->IsUndefined()) {
+        if (value->IsNull()) {
             style.link.clear();
         } else if (!ToUTF8(cx, value, style.link)) {
             return false;
@@ -240,7 +237,7 @@ static bool ParseCharStyle(JSContext *cx, JS::HandleObject obj,
     return true;
 }
 
-static bool ParseParaStyle(JSContext *cx, JS::HandleObject obj,
+static bool ParseParaStyle(v8::Isolate *cx, v8::Local<v8::Object> obj,
                            TextLayout::ParaStyle &style, uint32_t *fields)
 {
     std::string str;
@@ -301,10 +298,10 @@ static bool ParseWrap(const std::string &str, TextLayout::Wrap *wrap)
 }
 
 /* The properties of |obj| that are given change |def| */
-static bool ParseExclusion(JSContext *cx, JS::HandleObject obj,
+static bool ParseExclusion(v8::Isolate *cx, v8::Local<v8::Object> obj,
                            TextLayout::ExclusionDef &def)
 {
-    JS::RootedValue value(cx);
+    v8::Local<v8::Value> value;
     std::string str;
     float number = 0;
     bool given   = false;
@@ -322,14 +319,14 @@ static bool ParseExclusion(JSContext *cx, JS::HandleObject obj,
         } else if (str == "path") {
             def.type = TextLayout::ExclusionDef::kPath;
         } else {
-            JS_ReportErrorUTF8(cx, "Unknown exclusion type \"%s\"", str.c_str());
+            JSUtils::ReportError(cx, "Unknown exclusion type \"%s\"", str.c_str());
             return false;
         }
     }
 
     if (!GetString(cx, obj, "wrap", str, &given)) return false;
     if (given && !ParseWrap(str, &def.wrap)) {
-        JS_ReportErrorUTF8(cx, "Unknown wrap \"%s\"", str.c_str());
+        JSUtils::ReportError(cx, "Unknown wrap \"%s\"", str.c_str());
         return false;
     }
 
@@ -350,38 +347,38 @@ static bool ParseExclusion(JSContext *cx, JS::HandleObject obj,
     if (given) {
         def.type = TextLayout::ExclusionDef::kPath;
 
-        if (value.isString()) {
+        if (value->IsString()) {
             if (!ToUTF8(cx, value, str)) return false;
 
             std::optional<SkPath> parsed = SkParsePath::FromSVGString(str.c_str());
 
             if (!parsed) {
-                JS_ReportErrorUTF8(cx, "Invalid SVG path");
+                JSUtils::ReportError(cx, "Invalid SVG path");
                 return false;
             }
 
             def.path = *parsed;
-        } else if (value.isObject()) {
-            JS::RootedObject pathObj(cx, &value.toObject());
+        } else if (value->IsObject()) {
+            v8::Local<v8::Object> pathObj = value.As<v8::Object>();
             bool isArray = false;
 
             if (JSPath2D *path2d = JSPath2D::GetInstance(pathObj)) {
                 def.path = path2d->path();
-            } else if (JS::IsArrayObject(cx, pathObj, &isArray) && isArray) {
+            } else if (JSUtils::IsArrayObject(cx, pathObj, &isArray) && isArray) {
                 /* The points of a polygon : x0, y0, x1, y1... */
                 uint32_t length = 0;
                 std::vector<SkPoint> points;
-                JS::RootedValue element(cx);
+                v8::Local<v8::Value> element;
 
-                if (!JS::GetArrayLength(cx, pathObj, &length)) return false;
+                if (!JSUtils::GetArrayLength(cx, pathObj, &length)) return false;
 
                 for (uint32_t i = 0; i + 1 < length; i += 2) {
                     double px, py;
 
-                    if (!JS_GetElement(cx, pathObj, i, &element)
-                        || !JS::ToNumber(cx, element, &px)
-                        || !JS_GetElement(cx, pathObj, i + 1, &element)
-                        || !JS::ToNumber(cx, element, &py)) {
+                    if (!JSUtils::GetElement(cx, pathObj, i, &element)
+                        || !JSUtils::ToNumber(cx, element, &px)
+                        || !JSUtils::GetElement(cx, pathObj, i + 1, &element)
+                        || !JSUtils::ToNumber(cx, element, &py)) {
                         return false;
                     }
 
@@ -391,9 +388,9 @@ static bool ParseExclusion(JSContext *cx, JS::HandleObject obj,
 
                 def.path = SkPath::Polygon(SkSpan<const SkPoint>(points.data(), points.size()), true);
             } else {
-                if (JS_IsExceptionPending(cx)) return false;
+                if (JSUtils::IsExceptionPending(cx)) return false;
 
-                JS_ReportErrorUTF8(cx, "path : a Path2D, an SVG path or an array of points");
+                JSUtils::ReportError(cx, "path : a Path2D, an SVG path or an array of points");
                 return false;
             }
         }
@@ -402,39 +399,39 @@ static bool ParseExclusion(JSContext *cx, JS::HandleObject obj,
     return true;
 }
 
-static JSObject *NewRect(JSContext *cx, const SkRect &rect)
+static v8::Local<v8::Object> NewRect(v8::Isolate *cx, const SkRect &rect)
 {
-    JS::RootedObject obj(cx, JS_NewPlainObject(cx));
+    v8::Local<v8::Object> obj = JSUtils::NewObject(cx);
 
-    if (!obj || !JS_DefineProperty(cx, obj, "x", static_cast<double>(rect.fLeft), JSPROP_ENUMERATE)
-        || !JS_DefineProperty(cx, obj, "y", static_cast<double>(rect.fTop), JSPROP_ENUMERATE)
-        || !JS_DefineProperty(cx, obj, "width", static_cast<double>(rect.width()), JSPROP_ENUMERATE)
-        || !JS_DefineProperty(cx, obj, "height", static_cast<double>(rect.height()), JSPROP_ENUMERATE)) {
-        return nullptr;
+    if (obj.IsEmpty() || !JSUtils::DefineProperty(cx, obj, "x", static_cast<double>(rect.fLeft), JSPROP_ENUMERATE)
+        || !JSUtils::DefineProperty(cx, obj, "y", static_cast<double>(rect.fTop), JSPROP_ENUMERATE)
+        || !JSUtils::DefineProperty(cx, obj, "width", static_cast<double>(rect.width()), JSPROP_ENUMERATE)
+        || !JSUtils::DefineProperty(cx, obj, "height", static_cast<double>(rect.height()), JSPROP_ENUMERATE)) {
+        return v8::Local<v8::Object>();
     }
 
     return obj;
 }
 
-static JSObject *NewRange(JSContext *cx, uint32_t start, uint32_t end)
+static v8::Local<v8::Object> NewRange(v8::Isolate *cx, uint32_t start, uint32_t end)
 {
-    JS::RootedValueArray<2> values(cx);
+    v8::Local<v8::Value> values[2];
 
-    values[0].setNumber(start);
-    values[1].setNumber(end);
+    values[0] = v8::Number::New(cx, start);
+    values[1] = v8::Number::New(cx, end);
 
-    return JS::NewArrayObject(cx, values);
+    return JSUtils::NewArray(cx, values);
 }
 // }}}
 
 // {{{ Content
-JSTextLayout *JSTextLayout::Constructor(JSContext *cx, JS::CallArgs &args,
-                                        JS::HandleObject obj)
+JSTextLayout *JSTextLayout::Constructor(v8::Isolate *cx, JSCallArgs &args,
+                                        v8::Local<v8::Object> obj)
 {
     JSTextLayout *self = new JSTextLayout();
 
-    if (args.length() > 0 && args[0].isObject()) {
-        JS::RootedObject options(cx, &args[0].toObject());
+    if (args.length() > 0 && args[0]->IsObject()) {
+        v8::Local<v8::Object> options = args[0].As<v8::Object>();
         uint32_t fields = 0;
         float width     = 0;
         bool given      = false;
@@ -454,14 +451,14 @@ JSTextLayout *JSTextLayout::Constructor(JSContext *cx, JS::CallArgs &args,
     return self;
 }
 
-bool JSTextLayout::JS_setDefaultStyle(JSContext *cx, JS::CallArgs &args)
+bool JSTextLayout::JS_setDefaultStyle(v8::Isolate *cx, JSCallArgs &args)
 {
-    if (!args[0].isObject()) {
-        JS_ReportErrorUTF8(cx, "setDefaultStyle() : an object is expected");
+    if (!args[0]->IsObject()) {
+        JSUtils::ReportError(cx, "setDefaultStyle() : an object is expected");
         return false;
     }
 
-    JS::RootedObject obj(cx, &args[0].toObject());
+    v8::Local<v8::Object> obj = args[0].As<v8::Object>();
     uint32_t fields = 0;
 
     return ParseCharStyle(cx, obj, m_Layout.defaultCharStyle(), &fields)
@@ -469,12 +466,12 @@ bool JSTextLayout::JS_setDefaultStyle(JSContext *cx, JS::CallArgs &args)
 }
 
 /* A run : a string, { text, ...style } or { box: name, width, height } */
-bool JSTextLayout::appendRun(JSContext *cx, JS::HandleValue item,
+bool JSTextLayout::appendRun(v8::Isolate *cx, v8::Local<v8::Value> item,
                              const TextLayout::CharStyle &base)
 {
     std::u16string text;
 
-    if (!item.isObject()) {
+    if (!item->IsObject()) {
         if (!ToU16(cx, item, text)) {
             return false;
         }
@@ -484,8 +481,8 @@ bool JSTextLayout::appendRun(JSContext *cx, JS::HandleValue item,
         return true;
     }
 
-    JS::RootedObject obj(cx, &item.toObject());
-    JS::RootedValue value(cx);
+    v8::Local<v8::Object> obj = item.As<v8::Object>();
+    v8::Local<v8::Value> value;
     TextLayout::CharStyle style = base;
     uint32_t fields             = 0;
     bool given                  = false;
@@ -527,19 +524,19 @@ bool JSTextLayout::appendRun(JSContext *cx, JS::HandleValue item,
 }
 
 /* A paragraph : a string, or { runs: [...] | text, ...styles } */
-bool JSTextLayout::appendParagraph(JSContext *cx, JS::HandleValue item)
+bool JSTextLayout::appendParagraph(v8::Isolate *cx, v8::Local<v8::Value> item)
 {
     TextLayout::ParaStyle para = m_Layout.defaultParaStyle();
     TextLayout::CharStyle base = m_Layout.defaultCharStyle();
 
-    if (!item.isObject()) {
+    if (!item->IsObject()) {
         m_Layout.beginParagraph(para);
 
         return this->appendRun(cx, item, base);
     }
 
-    JS::RootedObject obj(cx, &item.toObject());
-    JS::RootedValue runs(cx);
+    v8::Local<v8::Object> obj = item.As<v8::Object>();
+    v8::Local<v8::Value> runs;
     uint32_t fields = 0;
     bool given      = false;
 
@@ -553,7 +550,7 @@ bool JSTextLayout::appendParagraph(JSContext *cx, JS::HandleValue item)
     m_Layout.appendText(nullptr, 0, base);
 
     if (!given) {
-        JS::RootedValue text(cx);
+        v8::Local<v8::Value> text;
 
         if (!GetGiven(cx, obj, "text", &text, &given)) {
             return false;
@@ -564,13 +561,13 @@ bool JSTextLayout::appendParagraph(JSContext *cx, JS::HandleValue item)
 
     bool isArray = false;
 
-    if (!runs.isObject()) {
+    if (!runs->IsObject()) {
         return this->appendRun(cx, runs, base);
     }
 
-    JS::RootedObject array(cx, &runs.toObject());
+    v8::Local<v8::Object> array = runs.As<v8::Object>();
 
-    if (!JS::IsArrayObject(cx, array, &isArray)) {
+    if (!JSUtils::IsArrayObject(cx, array, &isArray)) {
         return false;
     }
 
@@ -579,14 +576,14 @@ bool JSTextLayout::appendParagraph(JSContext *cx, JS::HandleValue item)
     }
 
     uint32_t length = 0;
-    JS::RootedValue element(cx);
+    v8::Local<v8::Value> element;
 
-    if (!JS::GetArrayLength(cx, array, &length)) {
+    if (!JSUtils::GetArrayLength(cx, array, &length)) {
         return false;
     }
 
     for (uint32_t i = 0; i < length; i++) {
-        if (!JS_GetElement(cx, array, i, &element) || !this->appendRun(cx, element, base)) {
+        if (!JSUtils::GetElement(cx, array, i, &element) || !this->appendRun(cx, element, base)) {
             return false;
         }
     }
@@ -594,33 +591,33 @@ bool JSTextLayout::appendParagraph(JSContext *cx, JS::HandleValue item)
     return true;
 }
 
-bool JSTextLayout::JS_setContent(JSContext *cx, JS::CallArgs &args)
+bool JSTextLayout::JS_setContent(v8::Isolate *cx, JSCallArgs &args)
 {
     m_Layout.clear();
 
-    if (args[0].isNullOrUndefined()) {
+    if (args[0]->IsNullOrUndefined()) {
         return true;
     }
 
     bool isArray = false;
 
-    if (args[0].isObject()) {
-        JS::RootedObject array(cx, &args[0].toObject());
+    if (args[0]->IsObject()) {
+        v8::Local<v8::Object> array = args[0].As<v8::Object>();
 
-        if (!JS::IsArrayObject(cx, array, &isArray)) {
+        if (!JSUtils::IsArrayObject(cx, array, &isArray)) {
             return false;
         }
 
         if (isArray) {
             uint32_t length = 0;
-            JS::RootedValue element(cx);
+            v8::Local<v8::Value> element;
 
-            if (!JS::GetArrayLength(cx, array, &length)) {
+            if (!JSUtils::GetArrayLength(cx, array, &length)) {
                 return false;
             }
 
             for (uint32_t i = 0; i < length; i++) {
-                if (!JS_GetElement(cx, array, i, &element)
+                if (!JSUtils::GetElement(cx, array, i, &element)
                     || !this->appendParagraph(cx, element)) {
                     return false;
                 }
@@ -633,7 +630,7 @@ bool JSTextLayout::JS_setContent(JSContext *cx, JS::CallArgs &args)
     return this->appendParagraph(cx, args[0]);
 }
 
-bool JSTextLayout::JS_text(JSContext *cx, JS::CallArgs &args)
+bool JSTextLayout::JS_text(v8::Isolate *cx, JSCallArgs &args)
 {
     double start = 0, end = 4294967295.0;
 
@@ -642,9 +639,9 @@ bool JSTextLayout::JS_text(JSContext *cx, JS::CallArgs &args)
     }
 
     std::u16string text = m_Layout.text(ToPosition(start), ToPosition(end));
-    JSString *str       = JS_NewUCStringCopyN(cx, text.data(), text.size());
+    v8::Local<v8::String> str       = JSUtils::NewStringUTF16(cx, text.data(), text.size());
 
-    if (!str) {
+    if (str.IsEmpty()) {
         return false;
     }
 
@@ -653,22 +650,22 @@ bool JSTextLayout::JS_text(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSTextLayout::JS_replace(JSContext *cx, JS::CallArgs &args)
+bool JSTextLayout::JS_replace(v8::Isolate *cx, JSCallArgs &args)
 {
     double start = 0, end = 0;
     bool coalesce = false;
     std::u16string text;
 
-    if (!JS::ToNumber(cx, args[0], &start) || !JS::ToNumber(cx, args[1], &end)) {
+    if (!JSUtils::ToNumber(cx, args[0], &start) || !JSUtils::ToNumber(cx, args[1], &end)) {
         return false;
     }
 
-    if (args.length() > 2 && !args[2].isNullOrUndefined() && !ToU16(cx, args[2], text)) {
+    if (args.length() > 2 && !args[2]->IsNullOrUndefined() && !ToU16(cx, args[2], text)) {
         return false;
     }
 
     if (args.length() > 3) {
-        coalesce = JS::ToBoolean(args[3]);
+        coalesce = JSUtils::ToBoolean(cx, args[3]);
     }
 
     args.rval().setNumber(m_Layout.replace(ToPosition(start), ToPosition(end),
@@ -677,20 +674,20 @@ bool JSTextLayout::JS_replace(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSTextLayout::JS_format(JSContext *cx, JS::CallArgs &args)
+bool JSTextLayout::JS_format(v8::Isolate *cx, JSCallArgs &args)
 {
     double start = 0, end = 0;
 
-    if (!JS::ToNumber(cx, args[0], &start) || !JS::ToNumber(cx, args[1], &end)) {
+    if (!JSUtils::ToNumber(cx, args[0], &start) || !JSUtils::ToNumber(cx, args[1], &end)) {
         return false;
     }
 
-    if (!args[2].isObject()) {
-        JS_ReportErrorUTF8(cx, "format() : an object is expected");
+    if (!args[2]->IsObject()) {
+        JSUtils::ReportError(cx, "format() : an object is expected");
         return false;
     }
 
-    JS::RootedObject obj(cx, &args[2].toObject());
+    v8::Local<v8::Object> obj = args[2].As<v8::Object>();
     TextLayout::CharStyle chars;
     TextLayout::ParaStyle para;
     uint32_t charFields = 0, paraFields = 0;
@@ -711,17 +708,17 @@ bool JSTextLayout::JS_format(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-JSObject *JSTextLayout::JS_styleAt(JSContext *cx, double pos)
+v8::Local<v8::Object> JSTextLayout::JS_styleAt(v8::Isolate *cx, double pos)
 {
     const TextLayout::CharStyle &st  = m_Layout.charStyleAt(ToPosition(pos));
     const TextLayout::ParaStyle &par = m_Layout.paraStyleAt(ToPosition(pos));
     static const char *aligns[]      = { "left", "center", "right", "justify" };
     char color[64];
 
-    JS::RootedObject obj(cx, JS_NewPlainObject(cx));
+    v8::Local<v8::Object> obj = JSUtils::NewObject(cx);
 
-    if (!obj) {
-        return nullptr;
+    if (obj.IsEmpty()) {
+        return v8::Local<v8::Object>();
     }
 
     JSObjectBuilder builder(cx, obj);
@@ -773,32 +770,32 @@ double JSTextLayout::JS_redo()
 // }}}
 
 // {{{ Geometry
-bool JSTextLayout::JS_setFrames(JSContext *cx, JS::CallArgs &args)
+bool JSTextLayout::JS_setFrames(v8::Isolate *cx, JSCallArgs &args)
 {
     bool isArray = false;
 
-    if (!args[0].isObject()) {
-        JS_ReportErrorUTF8(cx, "setFrames() : an array is expected");
+    if (!args[0]->IsObject()) {
+        JSUtils::ReportError(cx, "setFrames() : an array is expected");
         return false;
     }
 
-    JS::RootedObject array(cx, &args[0].toObject());
+    v8::Local<v8::Object> array = args[0].As<v8::Object>();
 
-    if (!JS::IsArrayObject(cx, array, &isArray)) {
+    if (!JSUtils::IsArrayObject(cx, array, &isArray)) {
         return false;
     }
 
     if (!isArray) {
-        JS_ReportErrorUTF8(cx, "setFrames() : an array is expected");
+        JSUtils::ReportError(cx, "setFrames() : an array is expected");
         return false;
     }
 
     uint32_t length = 0;
     std::vector<TextLayout::Frame> frames;
-    JS::RootedValue element(cx);
-    JS::RootedObject obj(cx);
+    v8::Local<v8::Value> element;
+    v8::Local<v8::Object> obj;
 
-    if (!JS::GetArrayLength(cx, array, &length)) {
+    if (!JSUtils::GetArrayLength(cx, array, &length)) {
         return false;
     }
 
@@ -806,16 +803,16 @@ bool JSTextLayout::JS_setFrames(JSContext *cx, JS::CallArgs &args)
         TextLayout::Frame frame;
         bool given;
 
-        if (!JS_GetElement(cx, array, i, &element)) {
+        if (!JSUtils::GetElement(cx, array, i, &element)) {
             return false;
         }
 
-        if (!element.isObject()) {
-            JS_ReportErrorUTF8(cx, "setFrames() : { x, y, width, height } is expected");
+        if (!element->IsObject()) {
+            JSUtils::ReportError(cx, "setFrames() : { x, y, width, height } is expected");
             return false;
         }
 
-        obj = &element.toObject();
+        obj = element.As<v8::Object>();
 
         if (!GetNumber(cx, obj, "x", &frame.x, &given)
             || !GetNumber(cx, obj, "y", &frame.y, &given)
@@ -828,14 +825,14 @@ bool JSTextLayout::JS_setFrames(JSContext *cx, JS::CallArgs &args)
     }
 
     if (frames.empty()) {
-        JS_ReportErrorUTF8(cx, "setFrames() : at least one frame is expected");
+        JSUtils::ReportError(cx, "setFrames() : at least one frame is expected");
         return false;
     }
 
     /* Only the last one can have no limit */
     for (size_t i = 0; i + 1 < frames.size(); i++) {
         if (!(frames[i].height > 0)) {
-            JS_ReportErrorUTF8(cx, "setFrames() : only the last frame can have no height");
+            JSUtils::ReportError(cx, "setFrames() : only the last frame can have no height");
             return false;
         }
     }
@@ -845,14 +842,14 @@ bool JSTextLayout::JS_setFrames(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSTextLayout::JS_addExclusion(JSContext *cx, JS::CallArgs &args)
+bool JSTextLayout::JS_addExclusion(v8::Isolate *cx, JSCallArgs &args)
 {
-    if (!args[0].isObject()) {
-        JS_ReportErrorUTF8(cx, "addExclusion() : an object is expected");
+    if (!args[0]->IsObject()) {
+        JSUtils::ReportError(cx, "addExclusion() : an object is expected");
         return false;
     }
 
-    JS::RootedObject obj(cx, &args[0].toObject());
+    v8::Local<v8::Object> obj = args[0].As<v8::Object>();
     TextLayout::ExclusionDef def;
 
     if (!ParseExclusion(cx, obj, def)) {
@@ -864,20 +861,20 @@ bool JSTextLayout::JS_addExclusion(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSTextLayout::JS_updateExclusion(JSContext *cx, JS::CallArgs &args)
+bool JSTextLayout::JS_updateExclusion(v8::Isolate *cx, JSCallArgs &args)
 {
     int32_t id;
 
-    if (!JS::ToInt32(cx, args[0], &id)) {
+    if (!JSUtils::ToInt32(cx, args[0], &id)) {
         return false;
     }
 
-    if (!args[1].isObject()) {
-        JS_ReportErrorUTF8(cx, "updateExclusion() : an object is expected");
+    if (!args[1]->IsObject()) {
+        JSUtils::ReportError(cx, "updateExclusion() : an object is expected");
         return false;
     }
 
-    JS::RootedObject obj(cx, &args[1].toObject());
+    v8::Local<v8::Object> obj = args[1].As<v8::Object>();
     TextLayout::ExclusionDef def;
 
     if (!m_Layout.getExclusion(id, def)) {
@@ -913,25 +910,26 @@ double JSTextLayout::JS_layout()
 // }}}
 
 // {{{ Drawing & queries
-bool JSTextLayout::JS_draw(JSContext *cx, JS::CallArgs &args)
+bool JSTextLayout::JS_draw(v8::Isolate *cx, JSCallArgs &args)
 {
-    JS::RootedObject ctxObj(cx);
+    v8::Local<v8::Object> ctxObj;
     double x = 0, y = 0, selStart = 0, selEnd = 0;
-    JS::RootedString colorStr(cx);
+    v8::Local<v8::String> colorStr;
     SkColor color = SkColorSetARGB(0x59, 0x3d, 0x8b, 0xfd);
 
     if (!ConvertArgs(cx, args, 1, &ctxObj, &x, &y, &selStart, &selEnd, &colorStr)) {
         return false;
     }
 
-    Canvas2DContext *ctx = ctxObj ? Canvas2DContext::GetInstance(ctxObj) : nullptr;
+    Canvas2DContext *ctx
+        = !ctxObj.IsEmpty() ? Canvas2DContext::GetInstance(ctxObj) : nullptr;
 
     if (!ctx || !ctx->getSkiaContext()) {
-        JS_ReportErrorUTF8(cx, "draw() : a 2D context is expected");
+        JSUtils::ReportError(cx, "draw() : a 2D context is expected");
         return false;
     }
 
-    if (colorStr) {
+    if (!colorStr.IsEmpty()) {
         JSAutoByteString bytes(cx, colorStr);
 
         if (bytes.ptr()) {
@@ -946,14 +944,14 @@ bool JSTextLayout::JS_draw(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-JSObject *JSTextLayout::JS_hitTest(JSContext *cx, double x, double y)
+v8::Local<v8::Object> JSTextLayout::JS_hitTest(v8::Isolate *cx, double x, double y)
 {
     TextLayout::HitResult hit
         = m_Layout.hitTest(static_cast<float>(x), static_cast<float>(y));
-    JS::RootedObject obj(cx, JS_NewPlainObject(cx));
+    v8::Local<v8::Object> obj = JSUtils::NewObject(cx);
 
-    if (!obj) {
-        return nullptr;
+    if (obj.IsEmpty()) {
+        return v8::Local<v8::Object>();
     }
 
     JSObjectBuilder builder(cx, obj);
@@ -978,13 +976,13 @@ JSObject *JSTextLayout::JS_hitTest(JSContext *cx, double x, double y)
     return obj;
 }
 
-JSObject *JSTextLayout::JS_caretRect(JSContext *cx, double pos,
+v8::Local<v8::Object> JSTextLayout::JS_caretRect(v8::Isolate *cx, double pos,
                                      std::optional<bool> upstream)
 {
     SkRect rect;
 
     if (!m_Layout.caretRect(ToPosition(pos), upstream.value_or(false), rect)) {
-        return nullptr;
+        return v8::Local<v8::Object>();
     }
 
     return NewRect(cx, rect);
@@ -1005,7 +1003,7 @@ JSObject *JSTextLayout::JS_caretRect(JSContext *cx, double pos,
     pixels and milliseconds, and for a text of 4096 characters at most the
     arrays ids, clusters, advances, offsets ([dx, dy] of each glyph) and unsafe.
 */
-bool JSTextLayout::JS_shapeRun(JSContext *cx, JS::CallArgs &args)
+bool JSTextLayout::JS_shapeRun(v8::Isolate *cx, JSCallArgs &args)
 {
     std::u16string text;
     TextLayout::CharStyle style;
@@ -1017,9 +1015,9 @@ bool JSTextLayout::JS_shapeRun(JSContext *cx, JS::CallArgs &args)
         return false;
     }
 
-    if (args.length() > 1 && args[1].isObject()) {
-        JS::RootedObject obj(cx, &args[1].toObject());
-        JS::RootedValue value(cx);
+    if (args.length() > 1 && args[1]->IsObject()) {
+        v8::Local<v8::Object> obj = args[1].As<v8::Object>();
+        v8::Local<v8::Value> value;
         uint32_t fields = 0;
 
         if (!ParseCharStyle(cx, obj, style, &fields)
@@ -1030,10 +1028,10 @@ bool JSTextLayout::JS_shapeRun(JSContext *cx, JS::CallArgs &args)
             return false;
         }
 
-        if (!JS_GetProperty(cx, obj, "rtl", &value)) return false;
-        rtl = JS::ToBoolean(value);
-        if (!JS_GetProperty(cx, obj, "words", &value)) return false;
-        words = JS::ToBoolean(value);
+        if (!JSUtils::GetProperty(cx, obj, "rtl", &value)) return false;
+        rtl = JSUtils::ToBoolean(cx, value);
+        if (!JSUtils::GetProperty(cx, obj, "words", &value)) return false;
+        words = JSUtils::ToBoolean(cx, value);
     }
 
     /* The font the layout would use for this style */
@@ -1100,7 +1098,7 @@ bool JSTextLayout::JS_shapeRun(JSContext *cx, JS::CallArgs &args)
     }
 
     if (!shaped) {
-        JS_ReportErrorUTF8(cx, "__shape() : the font can't be shaped");
+        JSUtils::ReportError(cx, "__shape() : the font can't be shaped");
         return false;
     }
 
@@ -1126,10 +1124,10 @@ bool JSTextLayout::JS_shapeRun(JSContext *cx, JS::CallArgs &args)
         width += glyph.advance;
     }
 
-    JS::RootedObject obj(cx, JS_NewPlainObject(cx));
-    JS::RootedObject plainObj(cx, JS_NewPlainObject(cx));
+    v8::Local<v8::Object> obj = JSUtils::NewObject(cx);
+    v8::Local<v8::Object> plainObj = JSUtils::NewObject(cx);
 
-    if (!obj || !plainObj) {
+    if (obj.IsEmpty() || plainObj.IsEmpty()) {
         return false;
     }
 
@@ -1151,31 +1149,31 @@ bool JSTextLayout::JS_shapeRun(JSContext *cx, JS::CallArgs &args)
 
     if (text.size() <= 4096) {
         uint32_t count = static_cast<uint32_t>(glyphs.size());
-        JS::RootedObject ids(cx, JS::NewArrayObject(cx, count));
-        JS::RootedObject clusters(cx, JS::NewArrayObject(cx, count));
-        JS::RootedObject advances(cx, JS::NewArrayObject(cx, count));
-        JS::RootedObject offsets(cx, JS::NewArrayObject(cx, count));
-        JS::RootedObject unsafe(cx, JS::NewArrayObject(cx, count));
-        JS::RootedObject offset(cx);
+        v8::Local<v8::Object> ids = JSUtils::NewArray(cx, count);
+        v8::Local<v8::Object> clusters = JSUtils::NewArray(cx, count);
+        v8::Local<v8::Object> advances = JSUtils::NewArray(cx, count);
+        v8::Local<v8::Object> offsets = JSUtils::NewArray(cx, count);
+        v8::Local<v8::Object> unsafe = JSUtils::NewArray(cx, count);
+        v8::Local<v8::Object> offset;
 
-        if (!ids || !clusters || !advances || !offsets || !unsafe) {
+        if (ids.IsEmpty() || clusters.IsEmpty() || advances.IsEmpty() || offsets.IsEmpty() || unsafe.IsEmpty()) {
             return false;
         }
 
         for (uint32_t i = 0; i < count; i++) {
             const TextShaper::Glyph &glyph = glyphs[i];
 
-            offset = JS::NewArrayObject(cx, 2);
+            offset = JSUtils::NewArray(cx, 2);
 
-            if (!offset || !JS_DefineElement(cx, offset, 0, static_cast<double>(glyph.dx), JSPROP_ENUMERATE)
-                || !JS_DefineElement(cx, offset, 1, static_cast<double>(glyph.dy), JSPROP_ENUMERATE)
-                || !JS_DefineElement(cx, ids, i, static_cast<uint32_t>(glyph.id), JSPROP_ENUMERATE)
-                || !JS_DefineElement(cx, clusters, i, glyph.cluster, JSPROP_ENUMERATE)
-                || !JS_DefineElement(cx, advances, i, static_cast<double>(glyph.advance), JSPROP_ENUMERATE)
-                || !JS_DefineElement(cx, offsets, i, offset, JSPROP_ENUMERATE)
-                || !JS_DefineElement(cx, unsafe, i,
-                                     glyph.unsafeToBreak ? JS::TrueHandleValue : JS::FalseHandleValue,
-                                     JSPROP_ENUMERATE)) {
+            if (offset.IsEmpty()
+                || !JSUtils::DefineElement(cx, offset, 0, v8::Number::New(cx, glyph.dx))
+                || !JSUtils::DefineElement(cx, offset, 1, v8::Number::New(cx, glyph.dy))
+                || !JSUtils::DefineElement(cx, ids, i, v8::Integer::NewFromUnsigned(cx, static_cast<uint32_t>(glyph.id)))
+                || !JSUtils::DefineElement(cx, clusters, i, v8::Number::New(cx, glyph.cluster))
+                || !JSUtils::DefineElement(cx, advances, i, v8::Number::New(cx, glyph.advance))
+                || !JSUtils::DefineElement(cx, offsets, i, offset)
+                || !JSUtils::DefineElement(cx, unsafe, i,
+                                           v8::Boolean::New(cx, glyph.unsafeToBreak))) {
                 return false;
             }
         }
@@ -1187,13 +1185,13 @@ bool JSTextLayout::JS_shapeRun(JSContext *cx, JS::CallArgs &args)
         builder.set("unsafe", unsafe);
     }
 
-    args.rval().setObject(*obj);
+    args.rval().setObject(obj);
 
     return true;
 }
 
 /* The glyphs as a Path2D, in the coordinates of the layout. Without arguments : all the text */
-JSObject *JSTextLayout::JS_outline(JSContext *cx, std::optional<double> start, std::optional<double> end)
+v8::Local<v8::Object> JSTextLayout::JS_outline(v8::Isolate *cx, std::optional<double> start, std::optional<double> end)
 {
     uint32_t from = start ? ToPosition(*start) : 0;
     uint32_t to   = end ? ToPosition(*end) : m_Layout.length();
@@ -1201,34 +1199,34 @@ JSObject *JSTextLayout::JS_outline(JSContext *cx, std::optional<double> start, s
     return JSPath2D::CreatePath(cx, m_Layout.outline(from, to));
 }
 
-JSObject *JSTextLayout::JS_selectionRects(JSContext *cx, double start, double end)
+v8::Local<v8::Object> JSTextLayout::JS_selectionRects(v8::Isolate *cx, double start, double end)
 {
     std::vector<SkRect> rects;
 
     m_Layout.selectionRects(ToPosition(start), ToPosition(end), rects);
 
-    JS::RootedObject array(cx, JS::NewArrayObject(cx, rects.size()));
-    JS::RootedObject rect(cx);
+    v8::Local<v8::Object> array = JSUtils::NewArray(cx, static_cast<uint32_t>(rects.size()));
+    v8::Local<v8::Object> rect;
 
-    if (!array) {
-        return nullptr;
+    if (array.IsEmpty()) {
+        return v8::Local<v8::Object>();
     }
 
     for (size_t i = 0; i < rects.size(); i++) {
         rect = NewRect(cx, rects[i]);
 
-        if (!rect || !JS_DefineElement(cx, array, static_cast<uint32_t>(i), rect, JSPROP_ENUMERATE)) {
-            return nullptr;
+        if (rect.IsEmpty() || !JSUtils::DefineElement(cx, array, static_cast<uint32_t>(i), rect)) {
+            return v8::Local<v8::Object>();
         }
     }
 
     return array;
 }
 
-bool JSTextLayout::JS_moveCaret(JSContext *cx, JS::CallArgs &args)
+bool JSTextLayout::JS_moveCaret(v8::Isolate *cx, JSCallArgs &args)
 {
     double pos = 0;
-    JS::RootedString how(cx);
+    v8::Local<v8::String> how;
     bool upstream = false;
 
     if (!ConvertArgs(cx, args, 2, &pos, &how, &upstream)) {
@@ -1239,14 +1237,14 @@ bool JSTextLayout::JS_moveCaret(JSContext *cx, JS::CallArgs &args)
     TextLayout::Move move = TextLayout::MoveFromName(name.ptr() ? name.ptr() : "");
 
     if (move == TextLayout::kMove_Unknown) {
-        JS_ReportErrorUTF8(cx, "moveCaret() : unknown move \"%s\"", name.ptr() ? name.ptr() : "");
+        JSUtils::ReportError(cx, "moveCaret() : unknown move \"%s\"", name.ptr() ? name.ptr() : "");
         return false;
     }
 
     TextLayout::Position out = m_Layout.move(ToPosition(pos), upstream, move);
-    JS::RootedObject obj(cx, JS_NewPlainObject(cx));
+    v8::Local<v8::Object> obj = JSUtils::NewObject(cx);
 
-    if (!obj) {
+    if (obj.IsEmpty()) {
         return false;
     }
 
@@ -1255,12 +1253,12 @@ bool JSTextLayout::JS_moveCaret(JSContext *cx, JS::CallArgs &args)
     builder.set("pos", static_cast<double>(out.pos));
     builder.set("upstream", out.upstream);
 
-    args.rval().setObject(*obj);
+    args.rval().setObject(obj);
 
     return true;
 }
 
-JSObject *JSTextLayout::JS_wordAt(JSContext *cx, double pos)
+v8::Local<v8::Object> JSTextLayout::JS_wordAt(v8::Isolate *cx, double pos)
 {
     uint32_t start, end;
 
@@ -1269,7 +1267,7 @@ JSObject *JSTextLayout::JS_wordAt(JSContext *cx, double pos)
     return NewRange(cx, start, end);
 }
 
-JSObject *JSTextLayout::JS_lineAt(JSContext *cx, double pos, std::optional<bool> upstream)
+v8::Local<v8::Object> JSTextLayout::JS_lineAt(v8::Isolate *cx, double pos, std::optional<bool> upstream)
 {
     uint32_t start, end;
 
@@ -1278,7 +1276,7 @@ JSObject *JSTextLayout::JS_lineAt(JSContext *cx, double pos, std::optional<bool>
     return NewRange(cx, start, end);
 }
 
-JSObject *JSTextLayout::JS_paragraphAt(JSContext *cx, double pos)
+v8::Local<v8::Object> JSTextLayout::JS_paragraphAt(v8::Isolate *cx, double pos)
 {
     uint32_t start, end;
 
@@ -1292,20 +1290,20 @@ int32_t JSTextLayout::JS_lineOf(double pos, std::optional<bool> upstream)
     return m_Layout.lineOf(ToPosition(pos), upstream.value_or(false));
 }
 
-JSObject *JSTextLayout::JS_lineInfo(JSContext *cx, double line)
+v8::Local<v8::Object> JSTextLayout::JS_lineInfo(v8::Isolate *cx, double line)
 {
     TextLayout::LineInfo info;
 
     if (!(line >= 0) || !m_Layout.lineInfo(ToPosition(line), info)) {
-        return nullptr;
+        return v8::Local<v8::Object>();
     }
 
-    JS::RootedObject obj(cx, JS_NewPlainObject(cx));
-    JS::RootedObject pieces(cx, JS::NewArrayObject(cx, info.pieces.size()));
-    JS::RootedObject piece(cx);
+    v8::Local<v8::Object> obj = JSUtils::NewObject(cx);
+    v8::Local<v8::Object> pieces = JSUtils::NewArray(cx, static_cast<uint32_t>(info.pieces.size()));
+    v8::Local<v8::Object> piece;
 
-    if (!obj || !pieces) {
-        return nullptr;
+    if (obj.IsEmpty() || pieces.IsEmpty()) {
+        return v8::Local<v8::Object>();
     }
 
     JSObjectBuilder builder(cx, obj);
@@ -1321,10 +1319,10 @@ JSObject *JSTextLayout::JS_lineInfo(JSContext *cx, double line)
     builder.set("frame", static_cast<double>(info.frame));
 
     for (size_t i = 0; i < info.pieces.size(); i++) {
-        piece = JS_NewPlainObject(cx);
+        piece = JSUtils::NewObject(cx);
 
-        if (!piece) {
-            return nullptr;
+        if (piece.IsEmpty()) {
+            return v8::Local<v8::Object>();
         }
 
         JSObjectBuilder pb(cx, piece);
@@ -1334,8 +1332,8 @@ JSObject *JSTextLayout::JS_lineInfo(JSContext *cx, double line)
         pb.set("start", static_cast<double>(info.pieces[i].start));
         pb.set("end", static_cast<double>(info.pieces[i].end));
 
-        if (!JS_DefineElement(cx, pieces, static_cast<uint32_t>(i), piece, JSPROP_ENUMERATE)) {
-            return nullptr;
+        if (!JSUtils::DefineElement(cx, pieces, static_cast<uint32_t>(i), piece)) {
+            return v8::Local<v8::Object>();
         }
     }
 
@@ -1344,24 +1342,24 @@ JSObject *JSTextLayout::JS_lineInfo(JSContext *cx, double line)
     return obj;
 }
 
-JSObject *JSTextLayout::JS_boxes(JSContext *cx)
+v8::Local<v8::Object> JSTextLayout::JS_boxes(v8::Isolate *cx)
 {
     std::vector<TextLayout::BoxInfo> boxes;
 
     m_Layout.boxes(boxes);
 
-    JS::RootedObject array(cx, JS::NewArrayObject(cx, boxes.size()));
-    JS::RootedObject box(cx);
+    v8::Local<v8::Object> array = JSUtils::NewArray(cx, static_cast<uint32_t>(boxes.size()));
+    v8::Local<v8::Object> box;
 
-    if (!array) {
-        return nullptr;
+    if (array.IsEmpty()) {
+        return v8::Local<v8::Object>();
     }
 
     for (size_t i = 0; i < boxes.size(); i++) {
         box = NewRect(cx, boxes[i].rect);
 
-        if (!box) {
-            return nullptr;
+        if (box.IsEmpty()) {
+            return v8::Local<v8::Object>();
         }
 
         JSObjectBuilder builder(cx, box);
@@ -1369,8 +1367,8 @@ JSObject *JSTextLayout::JS_boxes(JSContext *cx)
         builder.set("name", boxes[i].name.c_str());
         builder.set("pos", static_cast<double>(boxes[i].pos));
 
-        if (!JS_DefineElement(cx, array, static_cast<uint32_t>(i), box, JSPROP_ENUMERATE)) {
-            return nullptr;
+        if (!JSUtils::DefineElement(cx, array, static_cast<uint32_t>(i), box)) {
+            return v8::Local<v8::Object>();
         }
     }
 
@@ -1384,17 +1382,17 @@ void JSTextLayout::JS_resetGoal()
 // }}}
 
 // {{{ Properties
-bool JSTextLayout::JSGetter_width(JSContext *cx, JS::MutableHandleValue vp)
+bool JSTextLayout::JSGetter_width(v8::Isolate *cx, JSRval vp)
 {
     vp.setNumber(m_Layout.width());
     return true;
 }
 
-bool JSTextLayout::JSSetter_width(JSContext *cx, JS::MutableHandleValue vp)
+bool JSTextLayout::JSSetter_width(v8::Isolate *cx, v8::Local<v8::Value> vp)
 {
     double width;
 
-    if (!JS::ToNumber(cx, vp, &width)) {
+    if (!JSUtils::ToNumber(cx, vp, &width)) {
         return false;
     }
 
@@ -1405,71 +1403,71 @@ bool JSTextLayout::JSSetter_width(JSContext *cx, JS::MutableHandleValue vp)
     return true;
 }
 
-bool JSTextLayout::JSGetter_height(JSContext *cx, JS::MutableHandleValue vp)
+bool JSTextLayout::JSGetter_height(v8::Isolate *cx, JSRval vp)
 {
     vp.setNumber(m_Layout.height());
     return true;
 }
 
-bool JSTextLayout::JSGetter_length(JSContext *cx, JS::MutableHandleValue vp)
+bool JSTextLayout::JSGetter_length(v8::Isolate *cx, JSRval vp)
 {
     vp.setNumber(m_Layout.length());
     return true;
 }
 
-bool JSTextLayout::JSGetter_lineCount(JSContext *cx, JS::MutableHandleValue vp)
+bool JSTextLayout::JSGetter_lineCount(v8::Isolate *cx, JSRval vp)
 {
     vp.setNumber(m_Layout.lineCount());
     return true;
 }
 
-bool JSTextLayout::JSGetter_overflow(JSContext *cx, JS::MutableHandleValue vp)
+bool JSTextLayout::JSGetter_overflow(v8::Isolate *cx, JSRval vp)
 {
     vp.setNumber(static_cast<double>(m_Layout.overflow()));
     return true;
 }
 
-bool JSTextLayout::JSGetter_layoutTime(JSContext *cx, JS::MutableHandleValue vp)
+bool JSTextLayout::JSGetter_layoutTime(v8::Isolate *cx, JSRval vp)
 {
     vp.setNumber(m_Layout.lastLayoutMs());
     return true;
 }
 
-bool JSTextLayout::JSGetter_layoutLines(JSContext *cx, JS::MutableHandleValue vp)
+bool JSTextLayout::JSGetter_layoutLines(v8::Isolate *cx, JSRval vp)
 {
     vp.setNumber(m_Layout.lastLayoutLines());
     return true;
 }
 
-bool JSTextLayout::JSGetter_layoutCount(JSContext *cx, JS::MutableHandleValue vp)
+bool JSTextLayout::JSGetter_layoutCount(v8::Isolate *cx, JSRval vp)
 {
     vp.setNumber(static_cast<double>(m_Layout.layoutCount()));
     return true;
 }
 
-bool JSTextLayout::JSGetter_canUndo(JSContext *cx, JS::MutableHandleValue vp)
+bool JSTextLayout::JSGetter_canUndo(v8::Isolate *cx, JSRval vp)
 {
     vp.setBoolean(m_Layout.canUndo());
     return true;
 }
 
-bool JSTextLayout::JSGetter_canRedo(JSContext *cx, JS::MutableHandleValue vp)
+bool JSTextLayout::JSGetter_canRedo(v8::Isolate *cx, JSRval vp)
 {
     vp.setBoolean(m_Layout.canRedo());
     return true;
 }
 
-bool JSTextLayout::JSGetter_minPieceWidth(JSContext *cx, JS::MutableHandleValue vp)
+bool JSTextLayout::JSGetter_minPieceWidth(v8::Isolate *cx, JSRval vp)
 {
     vp.setNumber(m_MinPieceWidth);
     return true;
 }
 
-bool JSTextLayout::JSSetter_minPieceWidth(JSContext *cx, JS::MutableHandleValue vp)
+bool JSTextLayout::JSSetter_minPieceWidth(v8::Isolate *cx, v8::Local<v8::Value> vp)
 {
     double value;
 
-    if (!JS::ToNumber(cx, vp, &value)) {
+    if (!JSUtils::ToNumber(cx, vp, &value)) {
         return false;
     }
 
@@ -1481,17 +1479,17 @@ bool JSTextLayout::JSSetter_minPieceWidth(JSContext *cx, JS::MutableHandleValue 
     return true;
 }
 
-bool JSTextLayout::JSGetter_maxJustify(JSContext *cx, JS::MutableHandleValue vp)
+bool JSTextLayout::JSGetter_maxJustify(v8::Isolate *cx, JSRval vp)
 {
     vp.setNumber(m_MaxJustify);
     return true;
 }
 
-bool JSTextLayout::JSSetter_maxJustify(JSContext *cx, JS::MutableHandleValue vp)
+bool JSTextLayout::JSSetter_maxJustify(v8::Isolate *cx, v8::Local<v8::Value> vp)
 {
     double value;
 
-    if (!JS::ToNumber(cx, vp, &value)) {
+    if (!JSUtils::ToNumber(cx, vp, &value)) {
         return false;
     }
 
@@ -1563,7 +1561,7 @@ JSPropertySpec *JSTextLayout::ListProperties()
     return props;
 }
 
-void JSTextLayout::RegisterObject(JSContext *cx)
+void JSTextLayout::RegisterObject(v8::Isolate *cx)
 {
     JSTextLayout::ExposeClass(cx, "TextLayout");
 }

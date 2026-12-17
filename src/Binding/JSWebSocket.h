@@ -25,10 +25,10 @@ public:
                       unsigned short port);
     virtual ~JSWebSocketServer();
     bool start();
-    static void RegisterObject(JSContext *cx);
+    static void RegisterObject(v8::Isolate *cx);
     void onMessage(const Core::SharedMessages::Message &msg);
-    static JSWebSocketServer *Constructor(JSContext *cx, JS::CallArgs &args,
-        JS::HandleObject obj);
+    static JSWebSocketServer *Constructor(v8::Isolate *cx, JSCallArgs &args,
+        v8::Local<v8::Object> obj);
     void forgetClient(JSWebSocketClientConnection *client)
     {
         m_Clients.erase(client);
@@ -47,7 +47,8 @@ protected:
     NIDIUM_DECL_JSCALL(pump);
 private:
     /* { method, url, headers } of the request of |con| (a WebSocket if |handshake|) */
-    JSObject *requestObject(Net::HTTPClientConnection *con, bool handshake = false);
+    v8::Local<v8::Object> requestObject(Net::HTTPClientConnection *con,
+                                        bool handshake = false);
     /* onupgrade(request) : false refuses the connection */
     bool acceptUpgrade(Net::HTTPClientConnection *con);
     /* onrequest(request) : true once the answer is sent */

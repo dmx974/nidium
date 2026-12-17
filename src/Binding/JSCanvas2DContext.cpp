@@ -120,15 +120,15 @@ JSFunctionSpec *JSCanvasGLProgram::ListMethods()
     return funcs;
 }
 
-JSCanvasGLProgram::JSCanvasGLProgram(JSContext *cx, int32_t program) :
+JSCanvasGLProgram::JSCanvasGLProgram(v8::Isolate *cx, int32_t program) :
     m_Program(program)
 {
     JSCanvasGLProgram::CreateObject(cx, this);
 }
 
-bool JSCanvasGLProgram::JS_getUniformLocation(JSContext *cx, JS::CallArgs &args)
+bool JSCanvasGLProgram::JS_getUniformLocation(v8::Isolate *cx, JSCallArgs &args)
 {
-    JS::RootedString location(cx);
+    v8::Local<v8::String> location;
     int ret;
 
     NIDIUM_LOG_2D_CALL();
@@ -146,21 +146,21 @@ bool JSCanvasGLProgram::JS_getUniformLocation(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSCanvasGLProgram::JS_getActiveUniforms(JSContext *cx, JS::CallArgs &args)
+bool JSCanvasGLProgram::JS_getActiveUniforms(v8::Isolate *cx, JSCallArgs &args)
 {
     NIDIUM_LOG_2D_CALL();
     int nactives = 0;
 
     PROGRAM_GL(GetProgramiv(m_Program, GL_ACTIVE_UNIFORMS, &nactives));
 
-    JS::RootedObject arr(cx, JS::NewArrayObject(cx, nactives));
+    v8::Local<v8::Object> arr = JSUtils::NewArray(cx, nactives);
     args.rval().setObjectOrNull(arr);
 
     char name[512];
     for (int i = 0; i < nactives; i++) {
         int length = 0, size = 0;
         GLenum type = GL_ZERO;
-        JS::RootedObject in(cx, JS_NewPlainObject(cx));
+        v8::Local<v8::Object> in = JSUtils::NewObject(cx);
 
         int location = -1;
 
@@ -171,21 +171,20 @@ bool JSCanvasGLProgram::JS_getActiveUniforms(JSContext *cx, JS::CallArgs &args)
 
         // |name| is the one of the translated shader
         std::string original = PROGRAM_ORIGINAL_NAME(name);
-        JS::RootedString nameStr(
-            cx, JS_NewStringCopyN(cx, original.c_str(), original.length()));
-        JS::RootedValue locationVal(cx, JS::Int32Value(location));
-        JS::RootedValue inval(cx, JS::ObjectValue(*in));
+        v8::Local<v8::String> nameStr = JSUtils::NewStringLatin1(cx, original.c_str(), original.length());
+        v8::Local<v8::Value> locationVal = v8::Integer::New(cx, location);
+        v8::Local<v8::Value> inval = in;
         NIDIUM_JSOBJ_SET_PROP(in, "name", nameStr);
         NIDIUM_JSOBJ_SET_PROP(in, "location", locationVal);
         NIDIUM_JSOBJ_SET_PROP_INT(in, "type", type);
 
-        JS_SetElement(cx, arr, i, inval);
+        JSUtils::SetElement(cx, arr, i, inval);
     }
 
     return true;
 }
 
-bool JSCanvasGLProgram::JS_uniform1i(JSContext *cx, JS::CallArgs &args)
+bool JSCanvasGLProgram::JS_uniform1i(v8::Isolate *cx, JSCallArgs &args)
 {
     int location, val;
 
@@ -203,7 +202,7 @@ bool JSCanvasGLProgram::JS_uniform1i(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSCanvasGLProgram::JS_uniform1f(JSContext *cx, JS::CallArgs &args)
+bool JSCanvasGLProgram::JS_uniform1f(v8::Isolate *cx, JSCallArgs &args)
 {
     int location;
     double val;
@@ -222,7 +221,7 @@ bool JSCanvasGLProgram::JS_uniform1f(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSCanvasGLProgram::uniformXf(JSContext *cx, JS::CallArgs &args, int nb, bool integer)
+bool JSCanvasGLProgram::uniformXf(v8::Isolate *cx, JSCallArgs &args, int nb, bool integer)
 {
     int location;
     double v[4] = { 0, 0, 0, 0 };
@@ -251,37 +250,37 @@ bool JSCanvasGLProgram::uniformXf(JSContext *cx, JS::CallArgs &args, int nb, boo
     return true;
 }
 
-bool JSCanvasGLProgram::JS_uniform2f(JSContext *cx, JS::CallArgs &args)
+bool JSCanvasGLProgram::JS_uniform2f(v8::Isolate *cx, JSCallArgs &args)
 {
     return this->uniformXf(cx, args, 2, false);
 }
 
-bool JSCanvasGLProgram::JS_uniform3f(JSContext *cx, JS::CallArgs &args)
+bool JSCanvasGLProgram::JS_uniform3f(v8::Isolate *cx, JSCallArgs &args)
 {
     return this->uniformXf(cx, args, 3, false);
 }
 
-bool JSCanvasGLProgram::JS_uniform4f(JSContext *cx, JS::CallArgs &args)
+bool JSCanvasGLProgram::JS_uniform4f(v8::Isolate *cx, JSCallArgs &args)
 {
     return this->uniformXf(cx, args, 4, false);
 }
 
-bool JSCanvasGLProgram::JS_uniform2i(JSContext *cx, JS::CallArgs &args)
+bool JSCanvasGLProgram::JS_uniform2i(v8::Isolate *cx, JSCallArgs &args)
 {
     return this->uniformXf(cx, args, 2, true);
 }
 
-bool JSCanvasGLProgram::JS_uniform3i(JSContext *cx, JS::CallArgs &args)
+bool JSCanvasGLProgram::JS_uniform3i(v8::Isolate *cx, JSCallArgs &args)
 {
     return this->uniformXf(cx, args, 3, true);
 }
 
-bool JSCanvasGLProgram::JS_uniform4i(JSContext *cx, JS::CallArgs &args)
+bool JSCanvasGLProgram::JS_uniform4i(v8::Isolate *cx, JSCallArgs &args)
 {
     return this->uniformXf(cx, args, 4, true);
 }
 
-bool JSCanvasGLProgram::uniformXiv(JSContext *cx, JS::CallArgs &args, int nb)
+bool JSCanvasGLProgram::uniformXiv(v8::Isolate *cx, JSCallArgs &args, int nb)
 {
     GLsizei length;
     GLint *carray;
@@ -289,7 +288,7 @@ bool JSCanvasGLProgram::uniformXiv(JSContext *cx, JS::CallArgs &args, int nb)
     bool isarray;
 
     NIDIUM_LOG_2D_CALL();
-    JS::RootedObject array(cx);
+    v8::Local<v8::Object> array;
     if (!ConvertArgs(cx, args, 2, &location, &array)) {
         return false;
     }
@@ -297,21 +296,17 @@ bool JSCanvasGLProgram::uniformXiv(JSContext *cx, JS::CallArgs &args, int nb)
     if (location == -1) {
         return true;
     }
-    if (JS_IsInt32Array(array)) {
-        bool shared;
-        JS::AutoCheckCannotGC nogc;
+    if (array->IsInt32Array()) {
 
-        carray = (GLint *)JS_GetInt32ArrayData(array, &shared, nogc);
-        length = (GLsizei)JS_GetTypedArrayLength(array);
-    } else if (JS::IsArrayObject(cx, array, &isarray) && isarray) {
-        bool shared;
-        JS::AutoCheckCannotGC nogc;
+        carray = (GLint *)static_cast<int32_t *>(JSUtils::ViewData(array));
+        length = (GLsizei)array.As<v8::TypedArray>()->Length();
+    } else if (JSUtils::IsArrayObject(cx, array, &isarray) && isarray) {
 
-        JS::RootedObject tmp(cx, JS_NewInt32ArrayFromArray(cx, array));
-        carray = (GLint *)JS_GetInt32ArrayData(tmp, &shared, nogc);
-        length = (GLsizei)JS_GetTypedArrayLength(tmp);
+        v8::Local<v8::Object> tmp = JSUtils::NewTypedArrayFrom<v8::Int32Array>(cx, array);
+        carray = (GLint *)static_cast<int32_t *>(JSUtils::ViewData(tmp));
+        length = (GLsizei)tmp.As<v8::TypedArray>()->Length();
     } else {
-        JS_ReportErrorUTF8(cx, "Array is not a Int32 array");
+        JSUtils::ReportError(cx, "Array is not a Int32 array");
         return false;
     }
 
@@ -335,7 +330,7 @@ bool JSCanvasGLProgram::uniformXiv(JSContext *cx, JS::CallArgs &args, int nb)
     return true;
 }
 
-bool JSCanvasGLProgram::uniformXfv(JSContext *cx, JS::CallArgs &args, int nb)
+bool JSCanvasGLProgram::uniformXfv(v8::Isolate *cx, JSCallArgs &args, int nb)
 {
     GLsizei length;
     GLfloat *carray;
@@ -343,7 +338,7 @@ bool JSCanvasGLProgram::uniformXfv(JSContext *cx, JS::CallArgs &args, int nb)
     bool isarray;
 
     NIDIUM_LOG_2D_CALL();
-    JS::RootedObject array(cx);
+    v8::Local<v8::Object> array;
     if (!ConvertArgs(cx, args, 2, &location, &array)) {
         return false;
     }
@@ -352,22 +347,18 @@ bool JSCanvasGLProgram::uniformXfv(JSContext *cx, JS::CallArgs &args, int nb)
         return true;
     }
 
-    if (JS_IsFloat32Array(array)) {
-        bool shared;
-        JS::AutoCheckCannotGC nogc;
+    if (array->IsFloat32Array()) {
 
-        carray = (GLfloat *)JS_GetFloat32ArrayData(array, &shared, nogc);
-        length = (GLsizei)JS_GetTypedArrayLength(array);
-    } else if (JS::IsArrayObject(cx, array, &isarray) && isarray) {
-        JS::RootedObject tmp(cx, JS_NewFloat32ArrayFromArray(cx, array));
+        carray = (GLfloat *)static_cast<float *>(JSUtils::ViewData(array));
+        length = (GLsizei)array.As<v8::TypedArray>()->Length();
+    } else if (JSUtils::IsArrayObject(cx, array, &isarray) && isarray) {
+        v8::Local<v8::Object> tmp = JSUtils::NewTypedArrayFrom<v8::Float32Array>(cx, array);
 
-        bool shared;
-        JS::AutoCheckCannotGC nogc;
 
-        carray = (GLfloat *)JS_GetFloat32ArrayData(tmp, &shared, nogc);
-        length = (GLsizei)JS_GetTypedArrayLength(tmp);
+        carray = (GLfloat *)static_cast<float *>(JSUtils::ViewData(tmp));
+        length = (GLsizei)tmp.As<v8::TypedArray>()->Length();
     } else {
-        JS_ReportErrorUTF8(cx, "Array is not a Float32 array");
+        JSUtils::ReportError(cx, "Array is not a Float32 array");
         return false;
     }
 
@@ -389,42 +380,42 @@ bool JSCanvasGLProgram::uniformXfv(JSContext *cx, JS::CallArgs &args, int nb)
     return true;
 }
 
-bool JSCanvasGLProgram::JS_uniform1iv(JSContext *cx, JS::CallArgs &args)
+bool JSCanvasGLProgram::JS_uniform1iv(v8::Isolate *cx, JSCallArgs &args)
 {
     return this->uniformXiv(cx, args, 1);
 }
 
-bool JSCanvasGLProgram::JS_uniform2iv(JSContext *cx, JS::CallArgs &args)
+bool JSCanvasGLProgram::JS_uniform2iv(v8::Isolate *cx, JSCallArgs &args)
 {
     return this->uniformXiv(cx, args, 2);
 }
 
-bool JSCanvasGLProgram::JS_uniform3iv(JSContext *cx, JS::CallArgs &args)
+bool JSCanvasGLProgram::JS_uniform3iv(v8::Isolate *cx, JSCallArgs &args)
 {
     return this->uniformXiv(cx, args, 3);
 }
 
-bool JSCanvasGLProgram::JS_uniform4iv(JSContext *cx, JS::CallArgs &args)
+bool JSCanvasGLProgram::JS_uniform4iv(v8::Isolate *cx, JSCallArgs &args)
 {
     return this->uniformXiv(cx, args, 4);
 }
 
-bool JSCanvasGLProgram::JS_uniform1fv(JSContext *cx, JS::CallArgs &args)
+bool JSCanvasGLProgram::JS_uniform1fv(v8::Isolate *cx, JSCallArgs &args)
 {
     return this->uniformXfv(cx, args, 1);
 }
 
-bool JSCanvasGLProgram::JS_uniform2fv(JSContext *cx, JS::CallArgs &args)
+bool JSCanvasGLProgram::JS_uniform2fv(v8::Isolate *cx, JSCallArgs &args)
 {
     return this->uniformXfv(cx, args, 2);
 }
 
-bool JSCanvasGLProgram::JS_uniform3fv(JSContext *cx, JS::CallArgs &args)
+bool JSCanvasGLProgram::JS_uniform3fv(v8::Isolate *cx, JSCallArgs &args)
 {
     return this->uniformXfv(cx, args, 3);
 }
 
-bool JSCanvasGLProgram::JS_uniform4fv(JSContext *cx, JS::CallArgs &args)
+bool JSCanvasGLProgram::JS_uniform4fv(v8::Isolate *cx, JSCallArgs &args)
 {
     return this->uniformXfv(cx, args, 4);
 }
@@ -466,18 +457,18 @@ void Canvas2DContext::JS_clearRect(double x, double y, double width, double heig
     m_Skia->clearRect(x, y, width, height);
 }
 
-bool Canvas2DContext::JS_breakText(JSContext *cx, JS::CallArgs &args)
+bool Canvas2DContext::JS_breakText(v8::Isolate *cx, JSCallArgs &args)
 {
 
     NIDIUM_LOG_2D_CALL();
 
 #define SET_PROP(where, name, val)                        \
-    JS_DefineProperty(cx, where, (const char *)name, val, \
+    JSUtils::DefineProperty(cx, where, (const char *)name, val, \
                       JSPROP_PERMANENT | JSPROP_READONLY | JSPROP_ENUMERATE)
     double maxWidth;
     int length = 0;
 
-    JS::RootedString str(cx);
+    v8::Local<v8::String> str;
     if (!ConvertArgs(cx, args, 2, &str, &maxWidth)) {
         return false;
     }
@@ -497,7 +488,7 @@ bool Canvas2DContext::JS_breakText(JSContext *cx, JS::CallArgs &args)
     struct _Line *lines = new struct _Line[len];
 
     if (!lines) {
-        JS_ReportOutOfMemory(cx);
+        JSUtils::ReportOutOfMemory(cx);
         return false;
     }
 
@@ -505,17 +496,16 @@ bool Canvas2DContext::JS_breakText(JSContext *cx, JS::CallArgs &args)
 
     SkScalar ret = m_Skia->breakText(text.ptr(), len, lines,
                                                    maxWidth, &length);
-    JS::RootedObject alines(cx, JS::NewArrayObject(cx, length));
+    v8::Local<v8::Object> alines = JSUtils::NewArray(cx, length);
     for (int i = 0; i < len && i < length; i++) {
-        JS::RootedString str(
-            cx, JS_NewStringCopyUTF8N(
-                    cx, JS::UTF8Chars(lines[i].m_Line, lines[i].m_Len)));
-        JS::RootedValue val(cx, JS::StringValue(str));
-        JS_SetElement(cx, alines, i, val);
+        v8::Local<v8::String> str = JSUtils::NewString(
+                    cx, lines[i].m_Line, lines[i].m_Len);
+        v8::Local<v8::Value> val = v8::Local<v8::Value>(str);
+        JSUtils::SetElement(cx, alines, i, val);
     }
-    JS::RootedObject res(cx, JS_NewPlainObject(cx));
-    JS::RootedValue heightVal(cx, JS::DoubleValue(SkScalarToDouble(ret)));
-    JS::RootedValue linesVal(cx, JS::ObjectValue(*alines));
+    v8::Local<v8::Object> res = JSUtils::NewObject(cx);
+    v8::Local<v8::Value> heightVal = v8::Number::New(cx, SkScalarToDouble(ret));
+    v8::Local<v8::Value> linesVal = alines;
     SET_PROP(res, "height", heightVal);
     SET_PROP(res, "lines", linesVal);
 
@@ -527,12 +517,12 @@ bool Canvas2DContext::JS_breakText(JSContext *cx, JS::CallArgs &args)
 #undef SET_PROP
 }
 
-bool Canvas2DContext::JS_fillText(JSContext *cx, JS::CallArgs &args)
+bool Canvas2DContext::JS_fillText(v8::Isolate *cx, JSCallArgs &args)
 {
     double x, y, maxwidth;
 
     NIDIUM_LOG_2D_CALL();
-    JS::RootedString str(cx);
+    v8::Local<v8::String> str;
     if (!ConvertArgs(cx, args, 3, &str, &x, &y, &maxwidth)) {
         return false;
     }
@@ -549,12 +539,12 @@ bool Canvas2DContext::JS_fillText(JSContext *cx, JS::CallArgs &args)
     textPath(text, x = 0, y = 0) : the outlines of the glyphs fillText() would
     draw there (font, baseline and alignment of the context), as a Path2D
 */
-bool Canvas2DContext::JS_textPath(JSContext *cx, JS::CallArgs &args)
+bool Canvas2DContext::JS_textPath(v8::Isolate *cx, JSCallArgs &args)
 {
     double x = 0, y = 0;
 
     NIDIUM_LOG_2D_CALL();
-    JS::RootedString str(cx);
+    v8::Local<v8::String> str;
     if (!ConvertArgs(cx, args, 1, &str, &x, &y)) {
         return false;
     }
@@ -566,13 +556,13 @@ bool Canvas2DContext::JS_textPath(JSContext *cx, JS::CallArgs &args)
         return false;
     }
 
-    JS::RootedObject path(cx, JSPath2D::CreatePath(cx, m_Skia->textPath(text.ptr(), x, y)));
+    v8::Local<v8::Object> path = JSPath2D::CreatePath(cx, m_Skia->textPath(text.ptr(), x, y));
 
-    if (!path) {
+    if (path.IsEmpty()) {
         return false;
     }
 
-    args.rval().setObject(*path);
+    args.rval().setObject(path);
 
     return true;
 }
@@ -585,12 +575,12 @@ void Canvas2DContext::JS_drawParagraph(JSParagraph &paragraph, double x, double 
     paragraph.paragraph()->paint(m_Skia->getCanvas(), x, y);
 }
 
-bool Canvas2DContext::JS_strokeText(JSContext *cx, JS::CallArgs &args)
+bool Canvas2DContext::JS_strokeText(v8::Isolate *cx, JSCallArgs &args)
 {
     double x, y, maxwidth;
 
     NIDIUM_LOG_2D_CALL();
-    JS::RootedString str(cx);
+    v8::Local<v8::String> str;
     if (!ConvertArgs(cx, args, 3, &str, &x, &y, &maxwidth)) {
         return false;
     }
@@ -644,59 +634,57 @@ void Canvas2DContext::JS_roundRect(double x, double y, double width, double heig
     m_Skia->roundRect(x, y, width, height, radius.value_or(0));
 }
 
-void Canvas2DContext::JS_boxShadow(JSContext *cx, double x, double y, double width, double height, double radius,
+void Canvas2DContext::JS_boxShadow(v8::Isolate *cx, double x, double y, double width, double height, double radius,
                                    double offsetX, double offsetY, double blur, double spread,
-                                   JS::HandleString color, std::optional<bool> inset)
+                                   v8::Local<v8::String> color, std::optional<bool> inset)
 {
     NIDIUM_LOG_2D_CALL();
 
-    JS::UniqueChars text = JS_EncodeStringToUTF8(cx, color);
+    JSAutoByteString text(cx, color);
 
-    if (!text) {
-        JS_ClearPendingException(cx);
+    if (!text.ptr()) {
         return;
     }
 
     m_Skia->drawBoxShadow(x, y, width, height, radius, offsetX, offsetY, blur, spread,
-                          SkiaContext::ParseColor(text.get()), inset.value_or(false));
+                          SkiaContext::ParseColor(text.ptr()), inset.value_or(false));
 }
 
-void Canvas2DContext::JS_boxBorders(JSContext *cx, double x, double y, double width, double height, double radius,
-                                    JS::HandleObject widths, JS::HandleObject colors)
+void Canvas2DContext::JS_boxBorders(v8::Isolate *cx, double x, double y, double width, double height, double radius,
+                                    v8::Local<v8::Object> widths, v8::Local<v8::Object> colors)
 {
     NIDIUM_LOG_2D_CALL();
 
     double lines[4];
     uint32_t paints[4];
 
-    if (!widths || !colors) {
+    if (widths.IsEmpty() || colors.IsEmpty()) {
         return;
     }
 
     /* Top, right, bottom, left */
     for (uint32_t side = 0; side < 4; side++) {
-        JS::RootedValue line(cx), color(cx);
+        v8::Local<v8::Value> line, color;
 
-        if (!JS_GetElement(cx, widths, side, &line) || !JS::ToNumber(cx, line, &lines[side])
-            || !JS_GetElement(cx, colors, side, &color)) {
-            /* A typed native that returns nothing can't fail */
-            JS_ClearPendingException(cx);
+        /* A typed native that returns nothing can't fail */
+        if (!NIDIUM_JS_QUIET(cx, JSUtils::GetElement(cx, widths, side, &line)
+                                     && JSUtils::ToNumber(cx, line, &lines[side])
+                                     && JSUtils::GetElement(cx, colors, side, &color))) {
             return;
         }
 
         /* No color : nothing is drawn on this side */
         paints[side] = 0;
 
-        if (color.isString()) {
-            JS::RootedString str(cx, color.toString());
-            JS::UniqueChars text = JS_EncodeStringToUTF8(cx, str);
+        if (color->IsString()) {
+            v8::Local<v8::String> str = color.As<v8::String>();
+            JSAutoByteString text(cx, str);
 
-            if (!text) {
-                JS_ClearPendingException(cx);
+            if (!text.ptr()) {
                 return;
             }
 
-            paints[side] = SkiaContext::ParseColor(text.get());
+            paints[side] = SkiaContext::ParseColor(text.ptr());
         }
     }
 
@@ -717,7 +705,7 @@ void Canvas2DContext::JS_arcTo(double x1, double y1, double x2, double y2, doubl
 }
 
 /* ellipse(x, y, radiusX, radiusY, rotation, startAngle, endAngle[, counterclockwise]), as the one of Path2D */
-bool Canvas2DContext::JS_ellipse(JSContext *cx, JS::CallArgs &args)
+bool Canvas2DContext::JS_ellipse(v8::Isolate *cx, JSCallArgs &args)
 {
     double x, y, rx, ry, rotation, start, end;
     bool ccw = false;
@@ -734,7 +722,7 @@ bool Canvas2DContext::JS_ellipse(JSContext *cx, JS::CallArgs &args)
     }
 
     if (rx < 0 || ry < 0) {
-        JS_ReportErrorUTF8(cx, "ellipse() : a radius is negative");
+        JSUtils::ReportError(cx, "ellipse() : a radius is negative");
         return false;
     }
 
@@ -829,7 +817,7 @@ void Canvas2DContext::JS_restore()
     m_Skia->restore();
 }
 
-bool Canvas2DContext::JS_createLinearGradient(JSContext *cx, JS::CallArgs &args)
+bool Canvas2DContext::JS_createLinearGradient(v8::Isolate *cx, JSCallArgs &args)
 {
     NIDIUM_LOG_2D_CALL();
     double x1, y1, x2, y2;
@@ -839,15 +827,14 @@ bool Canvas2DContext::JS_createLinearGradient(JSContext *cx, JS::CallArgs &args)
     }
 
     Gradient *gradient = new Gradient(x1, y1, x2, y2);
-    JS::RootedObject linearObject(cx,
-        JSGradient::CreateObject(cx, new JSGradient(gradient)));
+    v8::Local<v8::Object> linearObject = JSGradient::CreateObject(cx, new JSGradient(gradient));
 
     args.rval().setObjectOrNull(linearObject);
 
     return true;
 }
 
-bool Canvas2DContext::JS_getImageData(JSContext *cx, JS::CallArgs &args)
+bool Canvas2DContext::JS_getImageData(v8::Isolate *cx, JSCallArgs &args)
 {
     int left, top, width, height;
     uint8_t *data;
@@ -858,35 +845,31 @@ bool Canvas2DContext::JS_getImageData(JSContext *cx, JS::CallArgs &args)
     }
 
     if (width <= 0 || height <= 0) {
-        JS_ReportErrorUTF8(cx, "getImageData() invalid size %dx%d", width, height);
+        JSUtils::ReportError(cx, "getImageData() invalid size %dx%d", width, height);
         return false;
     }
 
-    JS::RootedObject arrBuffer(cx,
-        JS_NewUint8ClampedArray(cx, static_cast<size_t>(width) * height * 4));
-    if (!arrBuffer) {
+    v8::Local<v8::Object> arrBuffer = v8::Uint8ClampedArray::New(v8::ArrayBuffer::New(cx, (static_cast<size_t>(width) * height * 4) * 1), 0, static_cast<size_t>(width) * height * 4);
+    if (arrBuffer.IsEmpty()) {
         return false;
     }
 
     {
-        bool shared;
-        JS::AutoCheckCannotGC nogc;
 
-        data = JS_GetUint8ClampedArrayData(arrBuffer, &shared, nogc);
+        data = static_cast<uint8_t *>(JSUtils::ViewData(arrBuffer));
         m_Skia->readPixels(top, left, width, height, data);
     }
-    JS::RootedValue widthVal(cx, JS::NumberValue(width));
-    JS::RootedValue heightVal(cx, JS::NumberValue(height));
-    JS::RootedValue arVal(cx, JS::ObjectValue(*arrBuffer));
+    v8::Local<v8::Value> widthVal = v8::Number::New(cx, width);
+    v8::Local<v8::Value> heightVal = v8::Number::New(cx, height);
+    v8::Local<v8::Value> arVal = arrBuffer;
 
-    JS::RootedObject dataObject(cx,
-      JSImageData::CreateObject(cx, new JSImageData()));
+    v8::Local<v8::Object> dataObject = JSImageData::CreateObject(cx, new JSImageData());
 
-    JS_DefineProperty(cx, dataObject, "width", widthVal,
+    JSUtils::DefineProperty(cx, dataObject, "width", widthVal,
                       JSPROP_PERMANENT | JSPROP_ENUMERATE | JSPROP_READONLY);
-    JS_DefineProperty(cx, dataObject, "height", heightVal,
+    JSUtils::DefineProperty(cx, dataObject, "height", heightVal,
                       JSPROP_PERMANENT | JSPROP_ENUMERATE | JSPROP_READONLY);
-    JS_DefineProperty(cx, dataObject, "data", arVal,
+    JSUtils::DefineProperty(cx, dataObject, "data", arVal,
                       JSPROP_PERMANENT | JSPROP_ENUMERATE | JSPROP_READONLY);
 
     args.rval().setObjectOrNull(dataObject);
@@ -895,30 +878,30 @@ bool Canvas2DContext::JS_getImageData(JSContext *cx, JS::CallArgs &args)
 }
 
 /* TODO: Huge memory leak? */
-bool Canvas2DContext::JS_putImageData(JSContext *cx, JS::CallArgs &args)
+bool Canvas2DContext::JS_putImageData(v8::Isolate *cx, JSCallArgs &args)
 {
     int x, y;
     uint8_t *pixels;
     int32_t w, h;
 
     NIDIUM_LOG_2D_CALL();
-    JS::RootedObject dataObject(cx);
+    v8::Local<v8::Object> dataObject;
     if (!ConvertArgs(cx, args, 3, &dataObject, &x, &y)) {
         return false;
     }
 
-    if (!dataObject || !JSImageData::InstanceOf(dataObject)) {
-        JS_ReportErrorUTF8(cx, "First argument must be a imageData object");
+    if (dataObject.IsEmpty() || !JSImageData::InstanceOf(dataObject)) {
+        JSUtils::ReportError(cx, "First argument must be a imageData object");
         return false;
     }
 
-    JS::RootedValue jdata(cx);
-    JS::RootedValue jwidth(cx);
-    JS::RootedValue jheight(cx);
-    if (!JS_GetProperty(cx, dataObject, "data", &jdata)
-        || !JS_GetProperty(cx, dataObject, "width", &jwidth)
-        || !JS_GetProperty(cx, dataObject, "height", &jheight)
-        || !JS::ToInt32(cx, jwidth, &w) || !JS::ToInt32(cx, jheight, &h)) {
+    v8::Local<v8::Value> jdata;
+    v8::Local<v8::Value> jwidth;
+    v8::Local<v8::Value> jheight;
+    if (!JSUtils::GetProperty(cx, dataObject, "data", &jdata)
+        || !JSUtils::GetProperty(cx, dataObject, "width", &jwidth)
+        || !JSUtils::GetProperty(cx, dataObject, "height", &jheight)
+        || !JSUtils::ToInt32(cx, jwidth, &w) || !JSUtils::ToInt32(cx, jheight, &h)) {
         return false;
     }
 
@@ -927,14 +910,12 @@ bool Canvas2DContext::JS_putImageData(JSContext *cx, JS::CallArgs &args)
         the array must hold the pixels of the size it claims.
     */
     size_t length = 0;
-    bool shared;
-
-    if (!jdata.isObject()
-        || !JS_GetObjectAsUint8ClampedArray(&jdata.toObject(), &length,
-                                            &shared, &pixels)
+    if (!jdata->IsObject()
+        || !jdata->IsUint8ClampedArray()
+        || !JSUtils::GetBufferData(jdata, &pixels, &length)
         || w <= 0 || h <= 0
         || static_cast<uint64_t>(w) * static_cast<uint64_t>(h) * 4 > length) {
-        JS_ReportErrorUTF8(cx, "Invalid imageData object");
+        JSUtils::ReportError(cx, "Invalid imageData object");
         return false;
     }
 
@@ -944,7 +925,7 @@ bool Canvas2DContext::JS_putImageData(JSContext *cx, JS::CallArgs &args)
 }
 
 /* TODO: clamp max size */
-bool Canvas2DContext::JS_createImageData(JSContext *cx, JS::CallArgs &args)
+bool Canvas2DContext::JS_createImageData(v8::Isolate *cx, JSCallArgs &args)
 {
     uint32_t x, y;
 
@@ -960,24 +941,22 @@ bool Canvas2DContext::JS_createImageData(JSContext *cx, JS::CallArgs &args)
         y = 1;
     }
 
-    JS::RootedObject arrBuffer(cx,
-        JS_NewUint8ClampedArray(cx, static_cast<size_t>(x) * y * 4));
-    if (!arrBuffer.get()) {
+    v8::Local<v8::Object> arrBuffer = v8::Uint8ClampedArray::New(v8::ArrayBuffer::New(cx, (static_cast<size_t>(x) * y * 4) * 1), 0, static_cast<size_t>(x) * y * 4);
+    if (arrBuffer.IsEmpty()) {
         return false;
     }
 
-    JS::RootedValue array(cx, JS::ObjectValue(*arrBuffer));
-    JS::RootedValue width(cx, JS::NumberValue(x));
-    JS::RootedValue height(cx, JS::NumberValue(y));
+    v8::Local<v8::Value> array = arrBuffer;
+    v8::Local<v8::Value> width = v8::Number::New(cx, x);
+    v8::Local<v8::Value> height = v8::Number::New(cx, y);
 
-    JS::RootedObject dataObject(cx,
-      JSImageData::CreateObject(cx, new JSImageData()));
+    v8::Local<v8::Object> dataObject = JSImageData::CreateObject(cx, new JSImageData());
 
-    JS_DefineProperty(cx, dataObject, "width", width,
+    JSUtils::DefineProperty(cx, dataObject, "width", width,
                       JSPROP_PERMANENT | JSPROP_ENUMERATE | JSPROP_READONLY);
-    JS_DefineProperty(cx, dataObject, "height", height,
+    JSUtils::DefineProperty(cx, dataObject, "height", height,
                       JSPROP_PERMANENT | JSPROP_ENUMERATE | JSPROP_READONLY);
-    JS_DefineProperty(cx, dataObject, "data", array,
+    JSUtils::DefineProperty(cx, dataObject, "data", array,
                       JSPROP_PERMANENT | JSPROP_ENUMERATE | JSPROP_READONLY);
 
     args.rval().setObjectOrNull(dataObject);
@@ -985,18 +964,18 @@ bool Canvas2DContext::JS_createImageData(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool Canvas2DContext::JS_createPattern(JSContext *cx, JS::CallArgs &args)
+bool Canvas2DContext::JS_createPattern(v8::Isolate *cx, JSCallArgs &args)
 {
     NIDIUM_LOG_2D_CALL();
 
-    JS::RootedObject jsimage(cx);
-    JS::RootedString mode(cx);
+    v8::Local<v8::Object> jsimage;
+    v8::Local<v8::String> mode;
     if (!ConvertArgs(cx, args, 2, &jsimage, &mode)) {
         return false;
     }
 
     if (!JSImage::InstanceOf(jsimage)) {
-        JS_ReportErrorUTF8(cx, "First parameter is not an Image");
+        JSUtils::ReportError(cx, "First parameter is not an Image");
         return false;
     }
 
@@ -1017,20 +996,19 @@ bool Canvas2DContext::JS_createPattern(JSContext *cx, JS::CallArgs &args)
         pmode = JSCanvasPattern::PATTERN_REPEAT_MIRROR;
     }
 
-    JS::RootedObject patternObject(cx,
-      JSCanvasPattern::CreateObject(cx, new JSCanvasPattern(img, pmode)));
+    v8::Local<v8::Object> patternObject = JSCanvasPattern::CreateObject(cx, new JSCanvasPattern(img, pmode));
 
     /*
         The pattern object retains a reference to the JSImage object
     */
-    JSUtils::SetSlot(patternObject, 0, JS::ObjectValue(*img->getJSObject()));
+    JSUtils::SetSlot(patternObject, 0, img->getJSObject());
 
     args.rval().setObjectOrNull(patternObject);
 
     return true;
 }
 
-bool Canvas2DContext::JS_createRadialGradient(JSContext *cx, JS::CallArgs &args)
+bool Canvas2DContext::JS_createRadialGradient(v8::Isolate *cx, JSCallArgs &args)
 {
     double x1, y1, x2, y2, r1, r2;
 
@@ -1040,15 +1018,14 @@ bool Canvas2DContext::JS_createRadialGradient(JSContext *cx, JS::CallArgs &args)
     }
 
     Gradient *gradient = new Gradient(x1, y1, r1, x2, y2, r2);
-    JS::RootedObject radialObject(cx,
-        JSGradient::CreateObject(cx, new JSGradient(gradient)));
+    v8::Local<v8::Object> radialObject = JSGradient::CreateObject(cx, new JSGradient(gradient));
 
     args.rval().setObjectOrNull(radialObject);
 
     return true;
 }
 
-bool Canvas2DContext::JS_drawImage(JSContext *cx, JS::CallArgs &args)
+bool Canvas2DContext::JS_drawImage(v8::Isolate *cx, JSCallArgs &args)
 {
     Image *image;
     double x, y, width, height;
@@ -1056,7 +1033,7 @@ bool Canvas2DContext::JS_drawImage(JSContext *cx, JS::CallArgs &args)
     int need_free = 0;
 
     NIDIUM_LOG_2D_CALL();
-    JS::RootedObject jsimage(cx);
+    v8::Local<v8::Object> jsimage;
     if (args.length() == 9) {
         if (!ConvertArgs(cx, args, 9, &jsimage, &sx, &sy, &swidth, &sheight, &x, &y, &width, &height)) {
             return false;
@@ -1067,12 +1044,12 @@ bool Canvas2DContext::JS_drawImage(JSContext *cx, JS::CallArgs &args)
         }
     }
     /* The image is a Canvas : what its context has now, 2D or WebGL */
-    if (jsimage && JSCanvas::InstanceOf(jsimage)) {
+    if (!jsimage.IsEmpty() && JSCanvas::InstanceOf(jsimage)) {
         CanvasContext *drawctx = JSCanvas::GetInstanceUnsafe(jsimage)->getHandler()->getContext();
 
         if (drawctx == NULL || (drawctx->getContextType() != CanvasContext::CONTEXT_2D
                                 && drawctx->getContextType() != CanvasContext::CONTEXT_WEBGL)) {
-            JS_ReportErrorUTF8(cx, "Invalid image canvas (must be backed by a 2D or a WebGL context)");
+            JSUtils::ReportError(cx, "Invalid image canvas (must be backed by a 2D or a WebGL context)");
             return false;
         }
 
@@ -1084,10 +1061,10 @@ bool Canvas2DContext::JS_drawImage(JSContext *cx, JS::CallArgs &args)
         }
 
         need_free = 1;
-    } else if (!jsimage || !JSImage::InstanceOf(jsimage)
+    } else if (jsimage.IsEmpty() || !JSImage::InstanceOf(jsimage)
                || (image = JSImage::JSObjectToImage(jsimage)) == NULL) {
 
-        JS::WarnUTF8(cx, "Invalid image given");
+        JSUtils::ReportWarning(cx, "Invalid image given");
         return true;
     }
 
@@ -1114,11 +1091,11 @@ bool Canvas2DContext::JS_drawImage(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool Canvas2DContext::JS_measureText(JSContext *cx, JS::CallArgs &args)
+bool Canvas2DContext::JS_measureText(v8::Isolate *cx, JSCallArgs &args)
 {
-    JS::RootedString text(cx);
+    v8::Local<v8::String> text;
 #define OBJ_PROP(name, val)               \
-    JS_DefineProperty(cx, obj, name, val, \
+    JSUtils::DefineProperty(cx, obj, name, val, \
                       JSPROP_PERMANENT | JSPROP_ENUMERATE | JSPROP_READONLY)
 
     NIDIUM_LOG_2D_CALL();
@@ -1126,13 +1103,12 @@ bool Canvas2DContext::JS_measureText(JSContext *cx, JS::CallArgs &args)
         return false;
     }
 
-    JS::RootedObject obj(cx, JS_NewPlainObject(cx));
+    v8::Local<v8::Object> obj = JSUtils::NewObject(cx);
 
     JSAutoByteString ctext;
     ctext.encodeUtf8(cx, text);
 
-    JS::RootedValue widthVal(
-        cx, JS::DoubleValue(m_Skia->measureText(ctext.ptr(), strlen(ctext.ptr()))));
+    v8::Local<v8::Value> widthVal = v8::Number::New(cx, m_Skia->measureText(ctext.ptr(), strlen(ctext.ptr())));
     OBJ_PROP("width", widthVal);
 
     args.rval().setObjectOrNull(obj);
@@ -1141,26 +1117,26 @@ bool Canvas2DContext::JS_measureText(JSContext *cx, JS::CallArgs &args)
 }
 
 /* TODO: return undefined if the path is invalid */
-bool Canvas2DContext::JS_getPathBounds(JSContext *cx, JS::CallArgs &args)
+bool Canvas2DContext::JS_getPathBounds(v8::Isolate *cx, JSCallArgs &args)
 {
 #define OBJ_PROP(name, val)               \
-    JS_DefineProperty(cx, obj, name, val, \
+    JSUtils::DefineProperty(cx, obj, name, val, \
                       JSPROP_PERMANENT | JSPROP_ENUMERATE | JSPROP_READONLY)
     double left = 0, right = 0, top = 0, bottom = 0;
-    JS::RootedObject obj(cx, JS_NewPlainObject(cx));
+    v8::Local<v8::Object> obj = JSUtils::NewObject(cx);
 
     NIDIUM_LOG_2D_CALL();
     m_Skia->getPathBounds(&left, &right, &top, &bottom);
-    JS::RootedValue leftVal(cx, JS::DoubleValue(left));
-    JS::RootedValue rightVal(cx, JS::DoubleValue(right));
-    JS::RootedValue topVal(cx, JS::DoubleValue(top));
-    JS::RootedValue bottomVal(cx, JS::DoubleValue(bottom));
+    v8::Local<v8::Value> leftVal = v8::Number::New(cx, left);
+    v8::Local<v8::Value> rightVal = v8::Number::New(cx, right);
+    v8::Local<v8::Value> topVal = v8::Number::New(cx, top);
+    v8::Local<v8::Value> bottomVal = v8::Number::New(cx, bottom);
     OBJ_PROP("left", leftVal);
     OBJ_PROP("right", rightVal);
     OBJ_PROP("top", topVal);
     OBJ_PROP("bottom", bottomVal);
 
-    args.rval().setObject(*obj);
+    args.rval().setObject(obj);
 
     return true;
 }
@@ -1177,28 +1153,28 @@ void Canvas2DContext::JS_setVertexOffset(uint32_t vertex, double x, double y)
     this->setVertexDeformation(vertex, x, y);
 }
 
-bool Canvas2DContext::JS_attachFragmentShader(JSContext *cx, JS::CallArgs &args)
+bool Canvas2DContext::JS_attachFragmentShader(v8::Isolate *cx, JSCallArgs &args)
 {
     uint32_t program;
 
     NIDIUM_LOG_2D_CALL();
-    JS::RootedString glsl(cx);
-    JS::RootedObject options(cx);
+    v8::Local<v8::String> glsl;
+    v8::Local<v8::Object> options;
     if (!ConvertArgs(cx, args, 1, &glsl, &options)) {
         return false;
     }
 
-    if (options) {
+    if (!options.IsEmpty()) {
         /* { backdropMargin } : how far around the canvas n_backdrop reaches */
-        JS::RootedValue margin(cx);
+        v8::Local<v8::Value> margin;
         double value;
 
-        if (!JS_GetProperty(cx, options, "backdropMargin", &margin)) {
+        if (!JSUtils::GetProperty(cx, options, "backdropMargin", &margin)) {
             return false;
         }
 
-        if (!margin.isUndefined()) {
-            if (!JS::ToNumber(cx, margin, &value)) {
+        if (!margin->IsUndefined()) {
+            if (!JSUtils::ToNumber(cx, margin, &value)) {
                 return false;
             }
 
@@ -1208,7 +1184,7 @@ bool Canvas2DContext::JS_attachFragmentShader(JSContext *cx, JS::CallArgs &args)
 
     JSAutoByteString cglsl(cx, glsl);
     if ((program = this->attachShader(cglsl.ptr())) == 0) {
-        JS_ReportErrorUTF8(cx, "Failed to compile GLSL shader");
+        JSUtils::ReportError(cx, "Failed to compile GLSL shader");
         return false;
     }
 
@@ -1216,77 +1192,77 @@ bool Canvas2DContext::JS_attachFragmentShader(JSContext *cx, JS::CallArgs &args)
 #ifdef NIDIUM_METAL
     glProgram->m_Layer = m_ShaderLayer;
 #endif
-    JS::RootedObject canvasProgram(cx, glProgram->getJSObject());
+    v8::Local<v8::Object> canvasProgram = glProgram->getJSObject();
 
     args.rval().setObjectOrNull(canvasProgram);
 
     return true;
 }
 
-bool Canvas2DContext::JSSetter_imageSmoothingEnabled(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSSetter_imageSmoothingEnabled(v8::Isolate *cx,
+    v8::Local<v8::Value> vp)
 {
-    if (vp.isBoolean()) {
-        m_Skia->setSmooth(vp.toBoolean());
+    if (vp->IsBoolean()) {
+        m_Skia->setSmooth(vp->IsTrue());
     }
 
     return true;
 }
 
-bool Canvas2DContext::JSSetter_shadowOffsetX(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSSetter_shadowOffsetX(v8::Isolate *cx,
+    v8::Local<v8::Value> vp)
 {
-    if (vp.isNumber()) {
-        m_Skia->setShadowOffsetX(vp.toNumber());
+    if (vp->IsNumber()) {
+        m_Skia->setShadowOffsetX(vp.As<v8::Number>()->Value());
     }
 
     return true;
 }
 
-bool Canvas2DContext::JSSetter_shadowOffsetY(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSSetter_shadowOffsetY(v8::Isolate *cx,
+    v8::Local<v8::Value> vp)
 {
-    if (vp.isNumber()) {
-        m_Skia->setShadowOffsetY(vp.toNumber());
+    if (vp->IsNumber()) {
+        m_Skia->setShadowOffsetY(vp.As<v8::Number>()->Value());
     }
 
     return true;
 }
 
-bool Canvas2DContext::JSSetter_shadowBlur(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSSetter_shadowBlur(v8::Isolate *cx,
+    v8::Local<v8::Value> vp)
 {
-    if (vp.isNumber()) {
-        m_Skia->setShadowBlur(vp.toNumber());
+    if (vp->IsNumber()) {
+        m_Skia->setShadowBlur(vp.As<v8::Number>()->Value());
     }
 
     return true;
 }
 
-bool Canvas2DContext::JSSetter_shadowColor(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSSetter_shadowColor(v8::Isolate *cx,
+    v8::Local<v8::Value> vp)
 {
-    JS::RootedString vpStr(cx, JS::ToString(cx, vp));
+    v8::Local<v8::String> vpStr = JSUtils::ToString(cx, vp);
     JSAutoByteString color(cx, vpStr);
     m_Skia->setShadowColor(color.ptr());
 
     return true;
 }
 
-bool Canvas2DContext::JSSetter_fontSize(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSSetter_fontSize(v8::Isolate *cx,
+    v8::Local<v8::Value> vp)
 {
-    if (vp.isNumber()) {
-        m_Skia->setFontSize(vp.toNumber());
+    if (vp->IsNumber()) {
+        m_Skia->setFontSize(vp.As<v8::Number>()->Value());
     }
 
     return true;
 }
 
-bool Canvas2DContext::JSSetter_fontStyle(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSSetter_fontStyle(v8::Isolate *cx,
+    v8::Local<v8::Value> vp)
 {
-    JS::RootedString vpStr(cx, JS::ToString(cx, vp));
+    v8::Local<v8::String> vpStr = JSUtils::ToString(cx, vp);
     JSAutoByteString style(cx, vpStr);
     m_Skia->setFontStyle(style.ptr());
 
@@ -1294,14 +1270,13 @@ bool Canvas2DContext::JSSetter_fontStyle(JSContext *cx,
 }
 
 /* A number (100 to 900), "normal" or "bold" : the face of the family that has this weight */
-bool Canvas2DContext::JSSetter_fontWeight(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSSetter_fontWeight(v8::Isolate *cx,
+    v8::Local<v8::Value> vp)
 {
     double weight = 0;
 
-    if (vp.isString()) {
-        JS::RootedString vpStr(cx, vp.toString());
-        JSAutoByteString name(cx, vpStr);
+    if (vp->IsString()) {
+        JSAutoByteString name(cx, vp.As<v8::String>());
 
         if (!name.ptr()) {
             return false;
@@ -1316,7 +1291,7 @@ bool Canvas2DContext::JSSetter_fontWeight(JSContext *cx,
         } else {
             weight = atof(name.ptr());
         }
-    } else if (!JS::ToNumber(cx, vp, &weight)) {
+    } else if (!JSUtils::ToNumber(cx, vp, &weight)) {
         return false;
     }
 
@@ -1328,8 +1303,8 @@ bool Canvas2DContext::JSSetter_fontWeight(JSContext *cx,
     return true;
 }
 
-bool Canvas2DContext::JSGetter_fontWeight(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSGetter_fontWeight(v8::Isolate *cx,
+    JSRval vp)
 {
     vp.setInt32(m_Skia->getFontWeight());
 
@@ -1337,12 +1312,12 @@ bool Canvas2DContext::JSGetter_fontWeight(JSContext *cx,
 }
 
 /* The OpenType features of the text, as CSS font-feature-settings : "normal", "tnum", "'liga' 0" */
-bool Canvas2DContext::JSSetter_fontFeatureSettings(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSSetter_fontFeatureSettings(v8::Isolate *cx,
+    v8::Local<v8::Value> vp)
 {
-    JS::RootedString vpStr(cx, JS::ToString(cx, vp));
+    v8::Local<v8::String> vpStr = JSUtils::ToString(cx, vp);
 
-    if (!vpStr) {
+    if (vpStr.IsEmpty()) {
         return false;
     }
 
@@ -1357,12 +1332,12 @@ bool Canvas2DContext::JSSetter_fontFeatureSettings(JSContext *cx,
     return true;
 }
 
-bool Canvas2DContext::JSGetter_fontFeatureSettings(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSGetter_fontFeatureSettings(v8::Isolate *cx,
+    JSRval vp)
 {
-    JSString *str = JSUtils::NewString(cx, m_Skia->getFontFeatures().c_str());
+    v8::Local<v8::String> str = JSUtils::NewString(cx, m_Skia->getFontFeatures().c_str());
 
-    if (!str) {
+    if (str.IsEmpty()) {
         return false;
     }
 
@@ -1376,12 +1351,12 @@ bool Canvas2DContext::JSGetter_fontFeatureSettings(JSContext *cx,
     are optional (normal without them), the families are tried in order. A
     value without size is ignored.
 */
-bool Canvas2DContext::JSSetter_font(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSSetter_font(v8::Isolate *cx,
+    v8::Local<v8::Value> vp)
 {
-    JS::RootedString vpStr(cx, JS::ToString(cx, vp));
+    v8::Local<v8::String> vpStr = JSUtils::ToString(cx, vp);
 
-    if (!vpStr) {
+    if (vpStr.IsEmpty()) {
         return false;
     }
 
@@ -1396,12 +1371,12 @@ bool Canvas2DContext::JSSetter_font(JSContext *cx,
     return true;
 }
 
-bool Canvas2DContext::JSGetter_font(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSGetter_font(v8::Isolate *cx,
+    JSRval vp)
 {
-    JSString *font = JSUtils::NewString(cx, m_Skia->getFont().c_str());
+    v8::Local<v8::String> font = JSUtils::NewString(cx, m_Skia->getFont().c_str());
 
-    if (!font) {
+    if (font.IsEmpty()) {
         return false;
     }
 
@@ -1410,55 +1385,55 @@ bool Canvas2DContext::JSGetter_font(JSContext *cx,
     return true;
 }
 
-bool Canvas2DContext::JSSetter_fontSkew(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSSetter_fontSkew(v8::Isolate *cx,
+    v8::Local<v8::Value> vp)
 {
-    if (vp.isNumber()) {
-        m_Skia->setFontSkew(vp.toNumber());
+    if (vp->IsNumber()) {
+        m_Skia->setFontSkew(vp.As<v8::Number>()->Value());
     }
 
     return true;
 }
 
-bool Canvas2DContext::JSSetter_textBaseline(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSSetter_textBaseline(v8::Isolate *cx,
+    v8::Local<v8::Value> vp)
 {
-    JS::RootedString vpStr(cx, JS::ToString(cx, vp));
+    v8::Local<v8::String> vpStr = JSUtils::ToString(cx, vp);
     JSAutoByteString baseline(cx, vpStr);
     m_Skia->textBaseline(baseline.ptr());
 
     return true;
 }
 
-bool Canvas2DContext::JSSetter_textAlign(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSSetter_textAlign(v8::Isolate *cx,
+    v8::Local<v8::Value> vp)
 {
-    JS::RootedString vpStr(cx, JS::ToString(cx, vp));
+    v8::Local<v8::String> vpStr = JSUtils::ToString(cx, vp);
     JSAutoByteString align(cx, vpStr);
     m_Skia->textAlign(align.ptr());
 
     return true;
 }
 
-bool Canvas2DContext::JSSetter_fontFamily(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSSetter_fontFamily(v8::Isolate *cx,
+    v8::Local<v8::Value> vp)
 {
-    JS::RootedString vpStr(cx, JS::ToString(cx, vp));
+    v8::Local<v8::String> vpStr = JSUtils::ToString(cx, vp);
     JSAutoByteString font(cx, vpStr);
     m_Skia->setFontType(font.ptr(), JSDocument::GetInstanceSingleton());;
 
     return true;
 }
 
-bool Canvas2DContext::JSSetter_fontFile(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSSetter_fontFile(v8::Isolate *cx,
+    v8::Local<v8::Value> vp)
 {
 
-    JS::RootedString vpStr(cx, JS::ToString(cx, vp));
+    v8::Local<v8::String> vpStr = JSUtils::ToString(cx, vp);
     JSAutoByteString font(cx, vpStr);
 
     if (!m_Skia->setFontFile(font.ptr())) {
-        JS_ReportErrorUTF8(cx, "Can't set font (invalid file)");
+        JSUtils::ReportError(cx, "Can't set font (invalid file)");
 
         return false;
     }
@@ -1466,63 +1441,63 @@ bool Canvas2DContext::JSSetter_fontFile(JSContext *cx,
     return true;
 }
 
-bool Canvas2DContext::JSSetter_fillStyle(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSSetter_fillStyle(v8::Isolate *cx,
+    v8::Local<v8::Value> vp)
 {
     Canvas2DContextState *state = getCurrentState();
 
-    if (vp.isString()) {
-        JS::RootedString vpStr(cx, JS::ToString(cx, vp));
+    if (vp->IsString()) {
+        v8::Local<v8::String> vpStr = JSUtils::ToString(cx, vp);
         JSAutoByteString colorName(cx, vpStr);
         m_Skia->setFillColor(colorName.ptr());
 
-        state->m_CurrentShader.setUndefined();
-    } else if (vp.isObject() && JSGradient::InstanceOf(vp)) {
+        state->m_CurrentShader.reset();
+    } else if (vp->IsObject() && JSGradient::InstanceOf(vp)) {
 
         m_Skia->setFillColor(JSGradient::GetInstanceUnsafe(
-                vp.toObjectOrNull())->getGradient());
+                JSUtils::ToObjectOrNull(vp))->getGradient());
 
         /* Since out obj doesn't store the actual value (JSPROP_SHARED),
            we implicitly store and root our pattern obj */
         state->m_CurrentShader = vp;
 
-    } else if (vp.isObject() && JSCanvasPattern::InstanceOf(vp)) {
+    } else if (vp->IsObject() && JSCanvasPattern::InstanceOf(vp)) {
 
-        m_Skia->setFillColor(JSCanvasPattern::GetInstanceUnsafe(vp.toObjectOrNull()));
+        m_Skia->setFillColor(JSCanvasPattern::GetInstanceUnsafe(JSUtils::ToObjectOrNull(vp)));
 
         state->m_CurrentShader = vp;
     } else {
-        vp.setNull();
 
-        state->m_CurrentShader.setUndefined();
+
+        state->m_CurrentShader.reset();
         return true;
     }
     return true;
 }
 
-bool Canvas2DContext::JSSetter_strokeStyle(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSSetter_strokeStyle(v8::Isolate *cx,
+    v8::Local<v8::Value> vp)
 {
     Canvas2DContextState *state = getCurrentState();
 
-    if (vp.isString()) {
-        JS::RootedString vpStr(cx, JS::ToString(cx, vp));
+    if (vp->IsString()) {
+        v8::Local<v8::String> vpStr = JSUtils::ToString(cx, vp);
         JSAutoByteString colorName(cx, vpStr);
         m_Skia->setStrokeColor(colorName.ptr());
 
-        state->m_CurrentStrokeShader.setUndefined();
+        state->m_CurrentStrokeShader.reset();
 
-    } else if (vp.isObject() && JSGradient::InstanceOf(vp)) {
+    } else if (vp->IsObject() && JSGradient::InstanceOf(vp)) {
 
         m_Skia->setStrokeColor(JSGradient::GetInstanceUnsafe(
-                vp.toObjectOrNull())->getGradient());
+                JSUtils::ToObjectOrNull(vp))->getGradient());
 
         /* Since out obj doesn't store the actual value (JSPROP_SHARED),
            we implicitly store and root our pattern obj */
         state->m_CurrentStrokeShader = vp;
     } else {
-        vp.setNull();
-        state->m_CurrentStrokeShader.setUndefined();
+
+        state->m_CurrentStrokeShader.reset();
 
         return true;
     }
@@ -1530,11 +1505,11 @@ bool Canvas2DContext::JSSetter_strokeStyle(JSContext *cx,
     return true;
 }
 
-bool Canvas2DContext::JSSetter_lineWidth(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSSetter_lineWidth(v8::Isolate *cx,
+    v8::Local<v8::Value> vp)
 {
-    if (vp.isNumber()) {
-        m_Skia->setLineWidth(vp.toNumber());
+    if (vp->IsNumber()) {
+        m_Skia->setLineWidth(vp.As<v8::Number>()->Value());
     }
 
     return true;
@@ -1546,35 +1521,35 @@ bool Canvas2DContext::JSSetter_lineWidth(JSContext *cx,
     or is negative changes nothing, an odd number of them is the list
     twice, none is a line.
 */
-bool Canvas2DContext::JS_setLineDash(JSContext *cx, JS::CallArgs &args)
+bool Canvas2DContext::JS_setLineDash(v8::Isolate *cx, JSCallArgs &args)
 {
-    JS::HandleValue segments = args[0];
+    v8::Local<v8::Value> segments = args[0];
     std::vector<SkScalar> dash;
     bool isArray = false;
 
     args.rval().setUndefined();
 
-    if (!segments.isObject()) {
-        JS_ReportErrorUTF8(cx, "setLineDash() : a list of lengths is expected");
+    if (!segments->IsObject()) {
+        JSUtils::ReportError(cx, "setLineDash() : a list of lengths is expected");
         return false;
     }
 
-    JS::RootedObject list(cx, &segments.toObject());
+    v8::Local<v8::Object> list = segments.As<v8::Object>();
     uint32_t length = 0;
 
-    if (!JS::IsArrayObject(cx, list, &isArray) || !isArray
-        || !JS::GetArrayLength(cx, list, &length)) {
-        if (!JS_IsExceptionPending(cx)) {
-            JS_ReportErrorUTF8(cx, "setLineDash() : a list of lengths is expected");
+    if (!JSUtils::IsArrayObject(cx, list, &isArray) || !isArray
+        || !JSUtils::GetArrayLength(cx, list, &length)) {
+        if (!JSUtils::IsExceptionPending(cx)) {
+            JSUtils::ReportError(cx, "setLineDash() : a list of lengths is expected");
         }
         return false;
     }
 
     for (uint32_t i = 0; i < length; i++) {
-        JS::RootedValue item(cx);
+        v8::Local<v8::Value> item;
         double value;
 
-        if (!JS_GetElement(cx, list, i, &item) || !JS::ToNumber(cx, item, &value)) {
+        if (!JSUtils::GetElement(cx, list, i, &item) || !JSUtils::ToNumber(cx, item, &value)) {
             return false;
         }
 
@@ -1596,119 +1571,119 @@ bool Canvas2DContext::JS_setLineDash(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-JSObject *Canvas2DContext::JS_getLineDash(JSContext *cx)
+v8::Local<v8::Object> Canvas2DContext::JS_getLineDash(v8::Isolate *cx)
 {
     const std::vector<SkScalar> &dash = m_Skia->getLineDash();
-    JS::RootedValueVector items(cx);
+    std::vector<v8::Local<v8::Value>> items;
 
     for (SkScalar value : dash) {
-        if (!items.append(JS::DoubleValue(SkScalarToDouble(value)))) {
-            return nullptr;
+        items.push_back(v8::Number::New(cx, SkScalarToDouble(value))); if (false) {
+            return {};
         }
     }
 
-    return JS::NewArrayObject(cx, items);
+    return JSUtils::NewArray(cx, items);
 }
 
-bool Canvas2DContext::JSSetter_lineDashOffset(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSSetter_lineDashOffset(v8::Isolate *cx,
+    v8::Local<v8::Value> vp)
 {
-    if (vp.isNumber() && std::isfinite(vp.toNumber())) {
-        m_Skia->setLineDashOffset(vp.toNumber());
+    if (vp->IsNumber() && std::isfinite(vp.As<v8::Number>()->Value())) {
+        m_Skia->setLineDashOffset(vp.As<v8::Number>()->Value());
     }
 
     return true;
 }
 
-bool Canvas2DContext::JSGetter_lineDashOffset(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSGetter_lineDashOffset(v8::Isolate *cx,
+    JSRval vp)
 {
     vp.setDouble(m_Skia->getLineDashOffset());
 
     return true;
 }
 
-bool Canvas2DContext::JSSetter_miterLimit(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSSetter_miterLimit(v8::Isolate *cx,
+    v8::Local<v8::Value> vp)
 {
-    if (vp.isNumber()) {
-        m_Skia->setMiterLimit(vp.toNumber());
+    if (vp->IsNumber()) {
+        m_Skia->setMiterLimit(vp.As<v8::Number>()->Value());
     }
 
     return true;
 }
 
-bool Canvas2DContext::JSSetter_globalAlpha(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSSetter_globalAlpha(v8::Isolate *cx,
+    v8::Local<v8::Value> vp)
 {
-    if (vp.isNumber()) {
-        m_Skia->setGlobalAlpha(vp.toNumber());
+    if (vp->IsNumber()) {
+        m_Skia->setGlobalAlpha(vp.As<v8::Number>()->Value());
     }
 
     return true;
 }
 
-bool Canvas2DContext::JSSetter_globalCompositeOperation(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSSetter_globalCompositeOperation(v8::Isolate *cx,
+    v8::Local<v8::Value> vp)
 {
-    JS::RootedString vpStr(cx, JS::ToString(cx, vp));
+    v8::Local<v8::String> vpStr = JSUtils::ToString(cx, vp);
     JSAutoByteString composite(cx, vpStr);
     m_Skia->setGlobalComposite(composite.ptr());
 
     return true;
 }
 
-bool Canvas2DContext::JSSetter_lineCap(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSSetter_lineCap(v8::Isolate *cx,
+    v8::Local<v8::Value> vp)
 {
-    JS::RootedString vpStr(cx, JS::ToString(cx, vp));
+    v8::Local<v8::String> vpStr = JSUtils::ToString(cx, vp);
     JSAutoByteString lineCap(cx, vpStr);
     m_Skia->setLineCap(lineCap.ptr());
 
     return true;
 }
 
-bool Canvas2DContext::JSSetter_lineJoin(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSSetter_lineJoin(v8::Isolate *cx,
+    v8::Local<v8::Value> vp)
 {
-    JS::RootedString vpStr(cx, JS::ToString(cx, vp));
+    v8::Local<v8::String> vpStr = JSUtils::ToString(cx, vp);
     JSAutoByteString lineJoin(cx, vpStr);
     m_Skia->setLineJoin(lineJoin.ptr());
 
     return true;
 }
 
-bool Canvas2DContext::JSGetter_width(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSGetter_width(v8::Isolate *cx,
+    JSRval vp)
 {
     vp.setInt32(m_Skia->getWidth());
 
     return true;
 }
 
-bool Canvas2DContext::JSGetter_height(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSGetter_height(v8::Isolate *cx,
+    JSRval vp)
 {
     vp.setInt32(m_Skia->getHeight());
 
     return true;
 }
 
-bool Canvas2DContext::JSGetter_fillStyle(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSGetter_fillStyle(v8::Isolate *cx,
+    JSRval vp)
 {
-    JS::RootedValue ret(cx);
+    v8::Local<v8::Value> ret;
     uint32_t curColor;
 
     ret      = getCurrentState()->m_CurrentShader;
     curColor = m_Skia->getFillColor();
 
-    if (ret.isUndefined()) {
+    if (ret->IsUndefined()) {
         char rgba_str[64];
 
         SkiaContext::GetStringColor(curColor, rgba_str);
 
-        vp.setString(JS_NewStringCopyZ(cx, rgba_str));
+        vp.setString(JSUtils::NewString(cx, rgba_str));
     } else {
         vp.set(ret);
     }
@@ -1716,21 +1691,21 @@ bool Canvas2DContext::JSGetter_fillStyle(JSContext *cx,
     return true;
 }
 
-bool Canvas2DContext::JSGetter_strokeStyle(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSGetter_strokeStyle(v8::Isolate *cx,
+    JSRval vp)
 {
-    JS::RootedValue ret(cx);
+    v8::Local<v8::Value> ret;
     uint32_t curColor;
 
     ret      = getCurrentState()->m_CurrentStrokeShader;
     curColor = m_Skia->getStrokeColor();
 
-    if (ret.isUndefined()) {
+    if (ret->IsUndefined()) {
         char rgba_str[64];
 
         SkiaContext::GetStringColor(curColor, rgba_str);
 
-        vp.setString(JS_NewStringCopyZ(cx, rgba_str));
+        vp.setString(JSUtils::NewString(cx, rgba_str));
     } else {
         vp.set(ret);
     }
@@ -1738,113 +1713,113 @@ bool Canvas2DContext::JSGetter_strokeStyle(JSContext *cx,
     return true;
 }
 
-bool Canvas2DContext::JSGetter_lineWidth(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSGetter_lineWidth(v8::Isolate *cx,
+    JSRval vp)
 {
     vp.setDouble(m_Skia->getLineWidth());
 
     return true;
 }
 
-bool Canvas2DContext::JSGetter_miterLimit(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSGetter_miterLimit(v8::Isolate *cx,
+    JSRval vp)
 {
     vp.setDouble(m_Skia->getMiterLimit());
 
     return true;
 }
 
-bool Canvas2DContext::JSGetter_globalAlpha(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSGetter_globalAlpha(v8::Isolate *cx,
+    JSRval vp)
 {
     vp.setDouble(m_Skia->getGlobalAlpha());
 
     return true;
 }
 
-bool Canvas2DContext::JSGetter_imageSmoothingEnabled(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSGetter_imageSmoothingEnabled(v8::Isolate *cx,
+    JSRval vp)
 {
     vp.setBoolean(!!m_Skia->getSmooth());
 
     return true;
 }
 
-bool Canvas2DContext::JSGetter_shadowOffsetX(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSGetter_shadowOffsetX(v8::Isolate *cx,
+    JSRval vp)
 {
     vp.setDouble(m_Skia->getShadowOffsetX());
 
     return true;
 }
 
-bool Canvas2DContext::JSGetter_shadowOffsetY(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSGetter_shadowOffsetY(v8::Isolate *cx,
+    JSRval vp)
 {
     vp.setDouble(m_Skia->getShadowOffsetY());
 
     return true;
 }
 
-bool Canvas2DContext::JSGetter_shadowBlur(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSGetter_shadowBlur(v8::Isolate *cx,
+    JSRval vp)
 {
     vp.setDouble(m_Skia->getShadowBlur());
 
     return true;
 }
 
-bool Canvas2DContext::JSGetter_lineCap(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSGetter_lineCap(v8::Isolate *cx,
+    JSRval vp)
 {
-    vp.setString(JS_NewStringCopyZ(cx, m_Skia->getLineCap()));
+    vp.setString(JSUtils::NewString(cx, m_Skia->getLineCap()));
 
     return true;
 }
 
-bool Canvas2DContext::JSGetter_lineJoin(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSGetter_lineJoin(v8::Isolate *cx,
+    JSRval vp)
 {
-    vp.setString(JS_NewStringCopyZ(cx, m_Skia->getLineJoin()));
+    vp.setString(JSUtils::NewString(cx, m_Skia->getLineJoin()));
 
     return true;
 }
 
-bool Canvas2DContext::JSGetter_shadowColor(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSGetter_shadowColor(v8::Isolate *cx,
+    JSRval vp)
 {
     char rgba_str[64];
 
     SkiaContext::GetStringColor(m_Skia->getShadowColor(), rgba_str);
 
-    vp.setString(JS_NewStringCopyZ(cx, rgba_str));
+    vp.setString(JSUtils::NewString(cx, rgba_str));
 
     return true;
 }
 
-bool Canvas2DContext::JSGetter_globalCompositeOperation(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSGetter_globalCompositeOperation(v8::Isolate *cx,
+    JSRval vp)
 {
-    JS::WarnUTF8(cx, "Not implemented");
+    JSUtils::ReportWarning(cx, "Not implemented");
     vp.setUndefined();
 
     return true;
 }
 
-bool Canvas2DContext::JSGetter_fontSize(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSGetter_fontSize(v8::Isolate *cx,
+    JSRval vp)
 {
     vp.setNumber(m_Skia->getFontSize());
 
     return true;
 }
 
-bool Canvas2DContext::JSGetter_textAlign(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSGetter_textAlign(v8::Isolate *cx,
+    JSRval vp)
 {
-    JSString *str = JSUtils::NewString(cx, m_Skia->getTextAlign());
+    v8::Local<v8::String> str = JSUtils::NewString(cx, m_Skia->getTextAlign());
 
-    if (!str) {
+    if (str.IsEmpty()) {
         return false;
     }
 
@@ -1859,12 +1834,12 @@ bool Canvas2DContext::JSGetter_textAlign(JSContext *cx,
     fontFamily and fontStyle. It's where the DOM keeps the "font" of CSS
     a context was given, after it set them from it (dom/html.js).
 */
-bool Canvas2DContext::JSSetter_fontText(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSSetter_fontText(v8::Isolate *cx,
+    v8::Local<v8::Value> vp)
 {
-    JS::RootedString vpStr(cx, JS::ToString(cx, vp));
+    v8::Local<v8::String> vpStr = JSUtils::ToString(cx, vp);
 
-    if (!vpStr) {
+    if (vpStr.IsEmpty()) {
         return false;
     }
 
@@ -1876,13 +1851,13 @@ bool Canvas2DContext::JSSetter_fontText(JSContext *cx,
     return true;
 }
 
-bool Canvas2DContext::JSGetter_fontText(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSGetter_fontText(v8::Isolate *cx,
+    JSRval vp)
 {
     const std::string &font = m_Skia->getFontText();
-    JSString *str = JSUtils::NewStringWithEncoding(cx, font.c_str(), font.length(), "utf8");
+    v8::Local<v8::String> str = JSUtils::NewStringWithEncoding(cx, font.c_str(), font.length(), "utf8");
 
-    if (!str) {
+    if (str.IsEmpty()) {
         return false;
     }
 
@@ -1891,12 +1866,12 @@ bool Canvas2DContext::JSGetter_fontText(JSContext *cx,
     return true;
 }
 
-bool Canvas2DContext::JSGetter_textBaseline(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSGetter_textBaseline(v8::Isolate *cx,
+    JSRval vp)
 {
-    JSString *str = JSUtils::NewString(cx, m_Skia->getTextBaseline());
+    v8::Local<v8::String> str = JSUtils::NewString(cx, m_Skia->getTextBaseline());
 
-    if (!str) {
+    if (str.IsEmpty()) {
         return false;
     }
 
@@ -1905,12 +1880,12 @@ bool Canvas2DContext::JSGetter_textBaseline(JSContext *cx,
     return true;
 }
 
-bool Canvas2DContext::JSGetter_fontFamily(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSGetter_fontFamily(v8::Isolate *cx,
+    JSRval vp)
 {
-    JSString *str = JSUtils::NewString(cx, m_Skia->getFontFamily().c_str());
+    v8::Local<v8::String> str = JSUtils::NewString(cx, m_Skia->getFontFamily().c_str());
 
-    if (!str) {
+    if (str.IsEmpty()) {
         return false;
     }
 
@@ -1919,12 +1894,12 @@ bool Canvas2DContext::JSGetter_fontFamily(JSContext *cx,
     return true;
 }
 
-bool Canvas2DContext::JSGetter_fontStyle(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSGetter_fontStyle(v8::Isolate *cx,
+    JSRval vp)
 {
-    JSString *str = JSUtils::NewString(cx, m_Skia->getFontStyle());
+    v8::Local<v8::String> str = JSUtils::NewString(cx, m_Skia->getFontStyle());
 
-    if (!str) {
+    if (str.IsEmpty()) {
         return false;
     }
 
@@ -1933,24 +1908,24 @@ bool Canvas2DContext::JSGetter_fontStyle(JSContext *cx,
     return true;
 }
 
-bool Canvas2DContext::JSGetter_fontSkew(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSGetter_fontSkew(v8::Isolate *cx,
+    JSRval vp)
 {
     vp.setNumber(m_Skia->getFontSkew());
 
     return true;
 }
 
-bool Canvas2DContext::JSGetter_fontFile(JSContext *cx,
-    JS::MutableHandleValue vp)
+bool Canvas2DContext::JSGetter_fontFile(v8::Isolate *cx,
+    JSRval vp)
 {
-    JS::WarnUTF8(cx, "Not implemented");
+    JSUtils::ReportWarning(cx, "Not implemented");
     vp.setUndefined();
 
     return true;
 }
 
-void Canvas2DContext::jsTrace(class JSTracer *trc)
+void Canvas2DContext::jsTrace(JSTracer *trc)
 {
     this->traceHandler(trc);
 
@@ -1958,10 +1933,8 @@ void Canvas2DContext::jsTrace(class JSTracer *trc)
          state != NULL; state = state->m_Next) {
 
         /* Does this matter if we trace an UndefinedValue? */
-        JS::TraceEdge(trc, &state->m_CurrentShader,
-                               "Canvas2DContextShader");
-        JS::TraceEdge(trc, &state->m_CurrentStrokeShader,
-                               "Canvas2DContextShader");
+        state->m_CurrentShader.trace(trc);
+        state->m_CurrentStrokeShader.trace(trc);
     }
 }
 
@@ -2176,7 +2149,7 @@ sk_sp<SkImage> Canvas2DContext::composeImage(Composed *info)
     }
 
     if (m_Skia->isRecording()) {
-        image = m_Skia->cachedPicture();
+        image = m_Skia->record().image;
     } else {
         /*
             Not a copy : the image shares the texture of the surface as long as
@@ -2326,7 +2299,7 @@ void Canvas2DContext::translate(double x, double y)
 }
 
 Canvas2DContext::Canvas2DContext(CanvasHandler *handler,
-                                 JSContext *cx,
+                                 v8::Isolate *cx,
                                  int width,
                                  int height,
                                  UIInterface *ui,
@@ -2413,9 +2386,9 @@ Canvas2DContext::~Canvas2DContext()
 // }}}
 
 // {{{ JSGradient
-bool JSGradient::JS_addColorStop(JSContext *cx, JS::CallArgs &args)
+bool JSGradient::JS_addColorStop(v8::Isolate *cx, JSCallArgs &args)
 {
-    JS::RootedString color(cx);
+    v8::Local<v8::String> color;
     double position;
 
     NIDIUM_LOG_2D_CALL();
@@ -2528,7 +2501,7 @@ JSFunctionSpec *Canvas2DContext::ListMethods()
     return funcs;
 }
 
-void Canvas2DContext::RegisterObject(JSContext *cx)
+void Canvas2DContext::RegisterObject(v8::Isolate *cx)
 {
     Canvas2DContext::ExposeClass(cx, "CanvasRenderingContext2D",
         0, kJSTracer_ExposeFlag);

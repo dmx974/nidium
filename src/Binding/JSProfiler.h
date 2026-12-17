@@ -29,8 +29,8 @@ namespace Binding {
 class JSProfiler : public ClassMapper<JSProfiler>
 {
 public:
-    static void RegisterObject(JSContext *cx);
-    static JSObject *RegisterModule(JSContext *cx);
+    static void RegisterObject(v8::Isolate *cx);
+    static v8::Local<v8::Object> RegisterModule(v8::Isolate *cx);
     static JSFunctionSpec *ListStaticMethods();
 
     /* Stops the sampler : before the context is destroyed */
@@ -44,7 +44,7 @@ public:
     static bool IsInFrame();
 
     /* JavaScript runs on the main thread (the outermost JSAutoEntry) */
-    static void SetInJS(JSContext *cx, bool inJS);
+    static void SetInJS(v8::Isolate *cx, bool inJS);
     static bool IsInJS();
 
 protected:
@@ -59,7 +59,7 @@ protected:
 private:
     static std::atomic<bool> s_InFrame;
     static std::atomic<bool> s_InJS;
-    static std::atomic<JSContext *> s_MainCx;
+    static std::atomic<v8::Isolate *> s_MainCx;
 };
 
 } // namespace Binding

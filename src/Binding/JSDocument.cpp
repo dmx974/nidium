@@ -66,9 +66,9 @@ static int nidium_document_restart(void *param)
 }
 
 
-bool JSDocument::JS_run(JSContext *cx, JS::CallArgs &args)
+bool JSDocument::JS_run(v8::Isolate *cx, JSCallArgs &args)
 {
-    JS::RootedString location(cx);
+    v8::Local<v8::String> location;
     if (!ConvertArgs(cx, args, 1, &location)) {
         return false;
     }
@@ -88,10 +88,10 @@ bool JSDocument::JS_run(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSDocument::JS_parseNML(JSContext *cx, JS::CallArgs &args)
+bool JSDocument::JS_parseNML(v8::Isolate *cx, JSCallArgs &args)
 {
 
-    JS::RootedString str(cx);
+    v8::Local<v8::String> str;
     if (!ConvertArgs(cx, args, 1, &str)) {
         return false;
     }
@@ -99,16 +99,16 @@ bool JSDocument::JS_parseNML(JSContext *cx, JS::CallArgs &args)
     JSAutoByteString cstr;
     cstr.encodeUtf8(cx, str);
 
-    JS::RootedObject retObj(cx, NML::BuildLST(cx, cstr.ptr()));
+    v8::Local<v8::Object> retObj = NML::BuildLST(cx, cstr.ptr());
 
     args.rval().setObjectOrNull(retObj);
 
     return true;
 }
 
-bool JSDocument::JS_addToRootCanvas(JSContext *cx, JS::CallArgs &args)
+bool JSDocument::JS_addToRootCanvas(v8::Isolate *cx, JSCallArgs &args)
 {
-    JS::RootedObject jsCanvas(cx);
+    v8::Local<v8::Object> jsCanvas;
 
     CanvasHandler *handler = nullptr;
     JSCanvas *canvas       = nullptr;
@@ -120,12 +120,12 @@ bool JSDocument::JS_addToRootCanvas(JSContext *cx, JS::CallArgs &args)
     }
 
     if ((canvas = JSCanvas::GetInstance(jsCanvas)) == NULL) {
-        JS_ReportErrorUTF8(cx, "addToRootCanvas() First parameter is not a Canvas Object");
+        JSUtils::ReportError(cx, "addToRootCanvas() First parameter is not a Canvas Object");
         return false;
     }
 
     if ((handler = canvas->getHandler()) == nullptr) {
-        JS_ReportErrorUTF8(cx, "Invalid operation");
+        JSUtils::ReportError(cx, "Invalid operation");
         return false;
     }
 
@@ -135,9 +135,9 @@ bool JSDocument::JS_addToRootCanvas(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSDocument::JS_getCanvasById(JSContext *cx, JS::CallArgs &args)
+bool JSDocument::JS_getCanvasById(v8::Isolate *cx, JSCallArgs &args)
 {
-    JS::RootedString str(cx);
+    v8::Local<v8::String> str;
     if (!ConvertArgs(cx, args, 1, &str)) {
         return false;
     }
@@ -154,10 +154,13 @@ bool JSDocument::JS_getCanvasById(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSDocument::JS_getCanvasByIdx(JSContext *cx, JS::CallArgs &args)
+bool JSDocument::JS_getCanvasByIdx(v8::Isolate *cx, JSCallArgs &args)
 {
     uint64_t idx;
-    if (!JS::ToUint64(cx, args.get(0), &idx)) {
+    double asked;
+    if (!NIDIUM_JS_QUIET(cx, JSUtils::ToNumber(cx, args.get(0), &asked))
+        || !(asked >= 0 && asked < 9007199254740992.)
+        || (idx = static_cast<uint64_t>(asked), false)) {
         args.rval().setNull();
 
         return true;
@@ -176,7 +179,7 @@ bool JSDocument::JS_getCanvasByIdx(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSDocument::JS_getScreenData(JSContext *cx, JS::CallArgs &args)
+bool JSDocument::JS_getScreenData(v8::Isolate *cx, JSCallArgs &args)
 {
     CanvasHandler *rootHandler
         = Context::GetObject<Frontend::Context>(cx)->getRootHandler();
@@ -207,8 +210,7 @@ bool JSDocument::JS_getScreenData(JSContext *cx, JS::CallArgs &args)
     }
 
 
-    JS::RootedObject arrBuffer(cx,
-                               JS_NewUint8ClampedArray(cx, width * height * 4));
+    v8::Local<v8::Object> arrBuffer = v8::Uint8ClampedArray::New(v8::ArrayBuffer::New(cx, (width * height * 4) * 1), 0, width * height * 4);
 
     // Skia *skia = context->getSurface();
     // skia->readPixels(0, 0, width, height, pixels);
@@ -217,27 +219,23 @@ bool JSDocument::JS_getScreenData(JSContext *cx, JS::CallArgs &args)
     // NUII->getFrameBufferData());
     // glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
 
-    JS::RootedValue widthVal(cx, JS::Int32Value(width));
-    JS::RootedValue heightVal(cx, JS::Int32Value(height));
-
-    bool shared;
+    v8::Local<v8::Value> widthVal = v8::Integer::New(cx, width);
+    v8::Local<v8::Value> heightVal = v8::Integer::New(cx, height);
 
     {
-        JS::AutoCheckCannotGC nogc;
-        uint8_t * pixels = JS_GetUint8ClampedArrayData(arrBuffer, &shared, nogc);
+        uint8_t * pixels = static_cast<uint8_t *>(JSUtils::ViewData(arrBuffer));
         memcpy(pixels, fb, width * height * 4);
     }
 
-    JS::RootedValue arVal(cx, JS::ObjectOrNullValue(arrBuffer));
+    v8::Local<v8::Value> arVal = JSUtils::ObjectOrNullValue(cx, arrBuffer);
 
-    JS::RootedObject dataObject(cx,
-      JSImageData::CreateObject(cx, new JSImageData()));
+    v8::Local<v8::Object> dataObject = JSImageData::CreateObject(cx, new JSImageData());
 
-    JS_DefineProperty(cx, dataObject, "width", widthVal,
+    JSUtils::DefineProperty(cx, dataObject, "width", widthVal,
                       JSPROP_PERMANENT | JSPROP_ENUMERATE | JSPROP_READONLY);
-    JS_DefineProperty(cx, dataObject, "height", heightVal,
+    JSUtils::DefineProperty(cx, dataObject, "height", heightVal,
                       JSPROP_PERMANENT | JSPROP_ENUMERATE | JSPROP_READONLY);
-    JS_DefineProperty(cx, dataObject, "data", arVal,
+    JSUtils::DefineProperty(cx, dataObject, "data", arVal,
                       JSPROP_PERMANENT | JSPROP_ENUMERATE | JSPROP_READONLY);
 
     args.rval().setObjectOrNull(dataObject);
@@ -245,7 +243,7 @@ bool JSDocument::JS_getScreenData(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSDocument::JS_toDataArray(JSContext *cx, JS::CallArgs &args)
+bool JSDocument::JS_toDataArray(v8::Isolate *cx, JSCallArgs &args)
 {
     int width, height;
 
@@ -254,7 +252,7 @@ bool JSDocument::JS_toDataArray(JSContext *cx, JS::CallArgs &args)
 
     Image *simg = Image::CreateFromSkImage(context->getSkiaContext()->getSurface()->makeImageSnapshot());
     if (!simg) {
-        JS::WarnUTF8(cx, "Couldnt readback snapshot surface");
+        JSUtils::ReportWarning(cx, "Couldnt readback snapshot surface");
         args.rval().setNull();
         return true;            
     }
@@ -263,35 +261,32 @@ bool JSDocument::JS_toDataArray(JSContext *cx, JS::CallArgs &args)
     delete simg;
 
     if (!data) {
-        JS::WarnUTF8(cx, "Couldnt read PNG data from surface");
+        JSUtils::ReportWarning(cx, "Couldnt read PNG data from surface");
         args.rval().setNull();
         return true;
     }
 
     context->getSize(&width, &height);
 
-    JS::RootedObject arrBuffer(cx, JS_NewUint8ClampedArray(cx, data->size()));
-    JS::RootedValue  widthVal (cx, JS::Int32Value(width));
-    JS::RootedValue  heightVal(cx, JS::Int32Value(height));
+    v8::Local<v8::Object> arrBuffer = v8::Uint8ClampedArray::New(v8::ArrayBuffer::New(cx, (data->size()) * 1), 0, data->size());
+    v8::Local<v8::Value> widthVal = v8::Integer::New(cx, width);
+    v8::Local<v8::Value> heightVal = v8::Integer::New(cx, height);
 
-    bool shared;
     {
-        JS::AutoCheckCannotGC nogc;
 
-        uint8_t * pixels = JS_GetUint8ClampedArrayData(arrBuffer, &shared, nogc);
+        uint8_t * pixels = static_cast<uint8_t *>(JSUtils::ViewData(arrBuffer));
         memcpy(pixels, data->data(), data->size());
     }
 
-    JS::RootedValue arVal(cx, JS::ObjectOrNullValue(arrBuffer));
+    v8::Local<v8::Value> arVal = JSUtils::ObjectOrNullValue(cx, arrBuffer);
 
-    JS::RootedObject dataObject(cx,
-      JSImageData::CreateObject(cx, new JSImageData()));
+    v8::Local<v8::Object> dataObject = JSImageData::CreateObject(cx, new JSImageData());
 
-    JS_DefineProperty(cx, dataObject, "width", widthVal,
+    JSUtils::DefineProperty(cx, dataObject, "width", widthVal,
                       JSPROP_PERMANENT | JSPROP_ENUMERATE | JSPROP_READONLY);
-    JS_DefineProperty(cx, dataObject, "height", heightVal,
+    JSUtils::DefineProperty(cx, dataObject, "height", heightVal,
                       JSPROP_PERMANENT | JSPROP_ENUMERATE | JSPROP_READONLY);
-    JS_DefineProperty(cx, dataObject, "data", arVal,
+    JSUtils::DefineProperty(cx, dataObject, "data", arVal,
                       JSPROP_PERMANENT | JSPROP_ENUMERATE | JSPROP_READONLY);
 
     args.rval().setObjectOrNull(dataObject);
@@ -299,25 +294,25 @@ bool JSDocument::JS_toDataArray(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSDocument::JS_setPasteBuffer(JSContext *cx, JS::CallArgs &args)
+bool JSDocument::JS_setPasteBuffer(v8::Isolate *cx, JSCallArgs &args)
 {
-    JS::RootedString str(cx);
+    v8::Local<v8::String> str;
     if (!ConvertArgs(cx, args, 1, &str)) {
         return false;
     }
 
-    JS::UniqueChars text = JS_EncodeStringToUTF8(cx, str);
+    JSAutoByteString text(cx, str);
     if (!text) {
         return false;
     }
 
     Context::GetObject<Frontend::Context>(cx)->getUI()->setClipboardText(
-        text.get());
+        text.ptr());
 
     return true;
 }
 
-bool JSDocument::JS_getPasteBuffer(JSContext *cx, JS::CallArgs &args)
+bool JSDocument::JS_getPasteBuffer(v8::Isolate *cx, JSCallArgs &args)
 {
     char *text = Context::GetObject<Frontend::Context>(cx)
                      ->getUI()
@@ -328,12 +323,11 @@ bool JSDocument::JS_getPasteBuffer(JSContext *cx, JS::CallArgs &args)
         return true;
     }
 
-    JS::RootedString jret(
-        cx, JSUtils::NewStringWithEncoding(cx, text, strlen(text), "utf8"));
+    v8::Local<v8::String> jret = JSUtils::NewStringWithEncoding(cx, text, strlen(text), "utf8");
 
     free(text);
 
-    if (!jret) {
+    if (jret.IsEmpty()) {
         return false;
     }
 
@@ -342,36 +336,35 @@ bool JSDocument::JS_getPasteBuffer(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-JSObject *JSDocument::JS_getFrameStats(JSContext *cx)
+v8::Local<v8::Object> JSDocument::JS_getFrameStats(v8::Isolate *cx)
 {
     Context *nctx = Context::GetObject<Frontend::Context>(cx);
-    JS::RootedObject stats(cx, JS_NewPlainObject(cx));
+    v8::Local<v8::Object> stats = JSUtils::NewObject(cx);
 
-    if (!stats) {
-        return nullptr;
+    if (stats.IsEmpty()) {
+        return {};
     }
 
-    JS::RootedValue frames(cx, JS::NumberValue(static_cast<double>(nctx->getFrameCount())));
-    JS::RootedValue drawn(cx, JS::NumberValue(static_cast<double>(nctx->getDrawnFrameCount())));
-    JS::RootedValue partial(cx, JS::NumberValue(static_cast<double>(nctx->getPartialFrameCount())));
-    JS::RootedValue pixels(cx, JS::NumberValue(static_cast<double>(nctx->getPixelsDrawn())));
-    JS::RootedValue mismatches(cx,
-                               JS::NumberValue(static_cast<double>(nctx->getRedrawMismatches())));
+    v8::Local<v8::Value> frames = v8::Number::New(cx, static_cast<double>(nctx->getFrameCount()));
+    v8::Local<v8::Value> drawn = v8::Number::New(cx, static_cast<double>(nctx->getDrawnFrameCount()));
+    v8::Local<v8::Value> partial = v8::Number::New(cx, static_cast<double>(nctx->getPartialFrameCount()));
+    v8::Local<v8::Value> pixels = v8::Number::New(cx, static_cast<double>(nctx->getPixelsDrawn()));
+    v8::Local<v8::Value> mismatches = v8::Number::New(cx, static_cast<double>(nctx->getRedrawMismatches()));
 
     Graphics::SurfaceCache::Stats surf = nctx->m_ContextCache.stats();
-    JS::RootedValue surfaces(cx, JS::NumberValue(static_cast<double>(surf.count)));
-    JS::RootedValue surfacesUsed(cx, JS::NumberValue(static_cast<double>(surf.used)));
-    JS::RootedValue surfaceBytes(cx, JS::NumberValue(static_cast<double>(surf.bytes)));
+    v8::Local<v8::Value> surfaces = v8::Number::New(cx, static_cast<double>(surf.count));
+    v8::Local<v8::Value> surfacesUsed = v8::Number::New(cx, static_cast<double>(surf.used));
+    v8::Local<v8::Value> surfaceBytes = v8::Number::New(cx, static_cast<double>(surf.bytes));
 
-    if (!JS_SetProperty(cx, stats, "frames", frames)
-        || !JS_SetProperty(cx, stats, "drawn", drawn)
-        || !JS_SetProperty(cx, stats, "partial", partial)
-        || !JS_SetProperty(cx, stats, "pixels", pixels)
-        || !JS_SetProperty(cx, stats, "mismatches", mismatches)
-        || !JS_SetProperty(cx, stats, "surfaces", surfaces)
-        || !JS_SetProperty(cx, stats, "surfacesUsed", surfacesUsed)
-        || !JS_SetProperty(cx, stats, "surfaceBytes", surfaceBytes)) {
-        return nullptr;
+    if (!JSUtils::SetProperty(cx, stats, "frames", frames)
+        || !JSUtils::SetProperty(cx, stats, "drawn", drawn)
+        || !JSUtils::SetProperty(cx, stats, "partial", partial)
+        || !JSUtils::SetProperty(cx, stats, "pixels", pixels)
+        || !JSUtils::SetProperty(cx, stats, "mismatches", mismatches)
+        || !JSUtils::SetProperty(cx, stats, "surfaces", surfaces)
+        || !JSUtils::SetProperty(cx, stats, "surfacesUsed", surfacesUsed)
+        || !JSUtils::SetProperty(cx, stats, "surfaceBytes", surfaceBytes)) {
+        return {};
     }
 
     /* OpenGL : the image the window is drawn in (SkiaContext::CreateGLSurface()) */
@@ -384,10 +377,10 @@ JSObject *JSDocument::JS_getFrameStats(JSContext *cx)
         windowBytes = static_cast<double>(windowWidth) * windowHeight * 4;
     }
 #endif
-    JS::RootedValue windowValue(cx, JS::NumberValue(windowBytes));
+    v8::Local<v8::Value> windowValue = v8::Number::New(cx, windowBytes);
 
-    if (!JS_SetProperty(cx, stats, "windowBytes", windowValue)) {
-        return nullptr;
+    if (!JSUtils::SetProperty(cx, stats, "windowBytes", windowValue)) {
+        return {};
     }
 
     /* Exact active render-loop breakdown of the last completed frame (excluding VSync sleep) */
@@ -398,8 +391,8 @@ JSObject *JSDocument::JS_getFrameStats(JSContext *cx)
                         + last.steps[2] + last.steps[3] + last.steps[4]
                         + last.steps[5] + last.steps[6];
         auto setNum = [&](const char *k, double v) -> bool {
-            JS::RootedValue val(cx, JS::NumberValue(v));
-            return JS_SetProperty(cx, stats, k, val);
+            v8::Local<v8::Value> val = v8::Number::New(cx, v);
+            return JSUtils::SetProperty(cx, stats, k, val);
         };
         if (!setNum("renderMs", renderMs)
             || !setNum("jsMs", last.steps[0])
@@ -412,7 +405,7 @@ JSObject *JSDocument::JS_getFrameStats(JSContext *cx)
             || !setNum("gpuWaitMs", last.steps[7])
             || !setNum("gcMs", last.gcMs)
             || !setNum("composed", static_cast<double>(last.composed))) {
-            return nullptr;
+            return {};
         }
     }
 
@@ -429,28 +422,28 @@ JSObject *JSDocument::JS_getFrameStats(JSContext *cx)
     estimated), of its record and of the image of its record (|cached|), and
     why a 2D canvas has a surface (|reason|, "" if it records).
 */
-JSObject *JSDocument::JS_getMemoryStats(JSContext *cx)
+v8::Local<v8::Object> JSDocument::JS_getMemoryStats(v8::Isolate *cx)
 {
     Context *nctx = Context::GetObject<Frontend::Context>(cx);
     Graphics::SurfaceCache::Stats surf = nctx->m_ContextCache.stats();
 
-    JS::RootedObject stats(cx, JS_NewPlainObject(cx));
-    JS::RootedObject list(cx, JS::NewArrayObject(cx, 0));
-    if (!stats || !list) {
-        return nullptr;
+    v8::Local<v8::Object> stats = JSUtils::NewObject(cx);
+    v8::Local<v8::Object> list = JSUtils::NewArray(cx, 0);
+    if (stats.IsEmpty() || list.IsEmpty()) {
+        return {};
     }
 
-    auto num = [&](JS::HandleObject obj, const char *name, double value) {
-        JS::RootedValue v(cx, JS::NumberValue(value));
-        return JS_SetProperty(cx, obj, name, v);
+    auto num = [&](v8::Local<v8::Object> obj, const char *name, double value) {
+        v8::Local<v8::Value> v = v8::Number::New(cx, value);
+        return JSUtils::SetProperty(cx, obj, name, v);
     };
-    auto str = [&](JS::HandleObject obj, const char *name, const char *value) {
-        JS::RootedString s(cx, JS_NewStringCopyZ(cx, value));
-        if (!s) {
+    auto str = [&](v8::Local<v8::Object> obj, const char *name, const char *value) {
+        v8::Local<v8::String> s = JSUtils::NewString(cx, value);
+        if (s.IsEmpty()) {
             return false;
         }
-        JS::RootedValue v(cx, JS::StringValue(s));
-        return JS_SetProperty(cx, obj, name, v);
+        v8::Local<v8::Value> v = v8::Local<v8::Value>(s);
+        return JSUtils::SetProperty(cx, obj, name, v);
     };
 
     uint32_t n = 0;
@@ -462,9 +455,9 @@ JSObject *JSDocument::JS_getMemoryStats(JSContext *cx)
             continue;
         }
 
-        JS::RootedObject obj(cx, JS_NewPlainObject(cx));
-        if (!obj) {
-            return nullptr;
+        v8::Local<v8::Object> obj = JSUtils::NewObject(cx);
+        if (obj.IsEmpty()) {
+            return {};
         }
 
         /* In device pixels */
@@ -492,8 +485,8 @@ JSObject *JSDocument::JS_getMemoryStats(JSContext *cx)
                  && num(obj, "record", static_cast<double>(skia->recordBytes()))
                  && num(obj, "cached", static_cast<double>(skia->cachedPictureBytes()))
                  && str(obj, "reason", reason);
-            JS::RootedValue rec(cx, JS::BooleanValue(skia->isRecording()));
-            ok = ok && JS_SetProperty(cx, obj, "recording", rec);
+            v8::Local<v8::Value> rec = v8::Boolean::New(cx, skia->isRecording());
+            ok = ok && JSUtils::SetProperty(cx, obj, "recording", rec);
         } else {
             Graphics::Canvas3DContext *gl = static_cast<Graphics::Canvas3DContext *>(context);
             double pixels  = static_cast<double>(gl->getDeviceWidth()) * gl->getDeviceHeight();
@@ -503,27 +496,31 @@ JSObject *JSDocument::JS_getMemoryStats(JSContext *cx)
                 and the texture that is composed (always there, 4 bytes)
             */
             double bytes = pixels * (8 * (samples > 1 ? samples : 1) + 4);
-            JS::RootedValue rec(cx, JS::FalseValue());
+            v8::Local<v8::Value> rec = v8::False(cx);
             ok = ok && str(obj, "type", "webgl") && num(obj, "surface", bytes)
                  && num(obj, "samples", samples > 1 ? samples : 1) && num(obj, "record", 0)
                  && num(obj, "cached", 0) && str(obj, "reason", "framebuffer")
-                 && JS_SetProperty(cx, obj, "recording", rec);
+                 && JSUtils::SetProperty(cx, obj, "recording", rec);
         }
 
-        JS::RootedValue objVal(cx, JS::ObjectValue(*obj));
-        if (!ok || !JS_SetElement(cx, list, n++, objVal)) {
-            return nullptr;
+        v8::Local<v8::Value> objVal = obj;
+        if (!ok || !JSUtils::SetElement(cx, list, n++, objVal)) {
+            return {};
         }
     }
 
-    JS::RootedValue listVal(cx, JS::ObjectValue(*list));
-    if (!num(stats, "heap", static_cast<double>(JS_GetGCParameter(cx, JSGC_BYTES)))
-        || !num(stats, "gcNumber", static_cast<double>(JS_GetGCParameter(cx, JSGC_NUMBER)))
+    v8::Local<v8::Value> listVal = list;
+    /* V8 gives the size of its heap, not a number of collections (gcNumber stays 0) */
+    v8::HeapStatistics heapStats;
+    cx->GetHeapStatistics(&heapStats);
+
+    if (!num(stats, "heap", static_cast<double>(heapStats.used_heap_size()))
+        || !num(stats, "gcNumber", 0)
         || !num(stats, "surfaces", static_cast<double>(surf.count))
         || !num(stats, "surfacesUsed", static_cast<double>(surf.used))
         || !num(stats, "surfaceBytes", static_cast<double>(surf.bytes))
-        || !JS_SetProperty(cx, stats, "canvases", listVal)) {
-        return nullptr;
+        || !JSUtils::SetProperty(cx, stats, "canvases", listVal)) {
+        return {};
     }
 
     return stats;
@@ -538,7 +535,7 @@ JSObject *JSDocument::JS_getMemoryStats(JSContext *cx)
     read 2 or 3 frames later; it includes the moments the GPU waits for the
     CPU), absent when it isn't known yet or can't be.
 */
-JSObject *JSDocument::JS_getFrameRecords(JSContext *cx, std::optional<double> since, std::optional<bool> trace)
+v8::Local<v8::Object> JSDocument::JS_getFrameRecords(v8::Isolate *cx, std::optional<double> since, std::optional<bool> trace)
 {
     Context *nctx = Context::GetObject<Frontend::Context>(cx);
     if (trace.value_or(false)) nctx->traceComposition();
@@ -546,9 +543,9 @@ JSObject *JSDocument::JS_getFrameRecords(JSContext *cx, std::optional<double> si
     double after = since.value_or(-1);
     static const char *steps[] = { "js", "layout", "layerize", "comp", "draw", "flush", "events", "wait" };
 
-    JS::RootedObject list(cx, JS::NewArrayObject(cx, 0));
-    if (!list) {
-        return nullptr;
+    v8::Local<v8::Object> list = JSUtils::NewArray(cx, 0);
+    if (list.IsEmpty()) {
+        return {};
     }
 
     uint32_t n = 0;
@@ -557,44 +554,44 @@ JSObject *JSDocument::JS_getFrameRecords(JSContext *cx, std::optional<double> si
             continue;
         }
 
-        JS::RootedObject obj(cx, JS_NewPlainObject(cx));
-        JS::RootedObject damage(cx, JS::NewArrayObject(cx, r.damage.size()));
-        if (!obj || !damage) {
-            return nullptr;
+        v8::Local<v8::Object> obj = JSUtils::NewObject(cx);
+        v8::Local<v8::Object> damage = JSUtils::NewArray(cx, r.damage.size());
+        if (obj.IsEmpty() || damage.IsEmpty()) {
+            return {};
         }
 
         for (size_t i = 0; i < r.damage.size(); i++) {
-            JS::RootedValue v(cx, JS::NumberValue(r.damage[i]));
-            if (!JS_SetElement(cx, damage, static_cast<uint32_t>(i), v)) {
-                return nullptr;
+            v8::Local<v8::Value> v = v8::Number::New(cx, r.damage[i]);
+            if (!JSUtils::SetElement(cx, damage, static_cast<uint32_t>(i), v)) {
+                return {};
             }
         }
 
         auto num = [&](const char *name, double value) {
-            JS::RootedValue v(cx, JS::NumberValue(value));
-            return JS_SetProperty(cx, obj, name, v);
+            v8::Local<v8::Value> v = v8::Number::New(cx, value);
+            return JSUtils::SetProperty(cx, obj, name, v);
         };
         auto flag = [&](const char *name, bool value) {
-            JS::RootedValue v(cx, JS::BooleanValue(value));
-            return JS_SetProperty(cx, obj, name, v);
+            v8::Local<v8::Value> v = v8::Boolean::New(cx, value);
+            return JSUtils::SetProperty(cx, obj, name, v);
         };
-        JS::RootedValue damageVal(cx, JS::ObjectValue(*damage));
-        JS::RootedValue objVal(cx, JS::ObjectValue(*obj));
+        v8::Local<v8::Value> damageVal = damage;
+        v8::Local<v8::Value> objVal = obj;
 
         bool ok = num("frame", static_cast<double>(r.frame)) && num("t", r.time)
                   && num("now", r.time - JSGlobal::TimeOriginMs())
                   && flag("drawn", r.drawn) && flag("partial", r.partial)
                   && num("pixels", static_cast<double>(r.pixels)) && num("composed", r.composed)
                   && num("changed", r.changed) && num("gcMs", r.gcMs) && num("heap", r.heap)
-                  && JS_SetProperty(cx, obj, "damage", damageVal);
+                  && JSUtils::SetProperty(cx, obj, "damage", damageVal);
         for (int i = 0; ok && i < 8; i++) {
             ok = num(steps[i], r.steps[i]);
         }
         if (ok && r.gpuMs >= 0) {
             ok = num("gpu", r.gpuMs);
         }
-        if (!ok || !JS_SetElement(cx, list, n++, objVal)) {
-            return nullptr;
+        if (!ok || !JSUtils::SetElement(cx, list, n++, objVal)) {
+            return {};
         }
     }
 
@@ -603,32 +600,32 @@ JSObject *JSDocument::JS_getFrameRecords(JSContext *cx, std::optional<double> si
 
 // Fetch the breakdown only for a selected frame. Empty array = no changes,
 // null = outside the ring or tracing was off when this frame ran.
-JSObject *JSDocument::JS_getFrameChanges(JSContext *cx, double frame)
+v8::Local<v8::Object> JSDocument::JS_getFrameChanges(v8::Isolate *cx, double frame)
 {
     const auto &records = Context::GetObject<Frontend::Context>(cx)->getFrameRecords();
     for (auto it = records.rbegin(); it != records.rend(); ++it) {
         if (static_cast<double>(it->frame) != frame || !it->traced) continue;
-        JS::RootedObject result(cx, JS::NewArrayObject(cx, it->changes.size()));
-        if (!result) return nullptr;
+        v8::Local<v8::Object> result = JSUtils::NewArray(cx, it->changes.size());
+        if (result.IsEmpty()) return {};
         uint32_t i = 0;
         for (const auto &c : it->changes) {
-            JS::RootedObject entry(cx, JS_NewPlainObject(cx));
-            if (!entry || !JS_DefineProperty(cx, entry, "idx", static_cast<double>(c.idx), JSPROP_ENUMERATE)
-                || !JS_DefineProperty(cx, entry, "kind", c.kind, JSPROP_ENUMERATE)
-                || !JS_DefineProperty(cx, entry, "mask", c.mask, JSPROP_ENUMERATE)
-                || !JS_DefineProperty(cx, entry, "x", static_cast<double>(c.left), JSPROP_ENUMERATE)
-                || !JS_DefineProperty(cx, entry, "y", static_cast<double>(c.top), JSPROP_ENUMERATE)
-                || !JS_DefineProperty(cx, entry, "w", static_cast<double>(c.width), JSPROP_ENUMERATE)
-                || !JS_DefineProperty(cx, entry, "h", static_cast<double>(c.height), JSPROP_ENUMERATE)) return nullptr;
-            JS::RootedValue value(cx, JS::ObjectValue(*entry));
-            if (!JS_SetElement(cx, result, i++, value)) return nullptr;
+            v8::Local<v8::Object> entry = JSUtils::NewObject(cx);
+            if (entry.IsEmpty() || !JSUtils::DefineProperty(cx, entry, "idx", static_cast<double>(c.idx), JSPROP_ENUMERATE)
+                || !JSUtils::DefineProperty(cx, entry, "kind", c.kind, JSPROP_ENUMERATE)
+                || !JSUtils::DefineProperty(cx, entry, "mask", c.mask, JSPROP_ENUMERATE)
+                || !JSUtils::DefineProperty(cx, entry, "x", static_cast<double>(c.left), JSPROP_ENUMERATE)
+                || !JSUtils::DefineProperty(cx, entry, "y", static_cast<double>(c.top), JSPROP_ENUMERATE)
+                || !JSUtils::DefineProperty(cx, entry, "w", static_cast<double>(c.width), JSPROP_ENUMERATE)
+                || !JSUtils::DefineProperty(cx, entry, "h", static_cast<double>(c.height), JSPROP_ENUMERATE)) return {};
+            v8::Local<v8::Value> value = entry;
+            if (!JSUtils::SetElement(cx, result, i++, value)) return {};
         }
         return result;
     }
-    return nullptr;
+    return {};
 }
 
-bool JSDocument::JS_showFPS(JSContext *cx, JS::CallArgs &args)
+bool JSDocument::JS_showFPS(v8::Isolate *cx, JSCallArgs &args)
 {
     bool show         = false;
 
@@ -645,27 +642,6 @@ bool JSDocument::JS_showFPS(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-
-bool JSDocument::populateStyle(JSContext *cx,
-                               const char *data,
-                               size_t len,
-                               const char *filename)
-{
-    if (!m_Stylesheet) {
-        return false;
-    }
-
-    JS::RootedValue ret(cx);
-    if (!NidiumJS::LoadScriptReturn(cx, data, len, filename, &ret)) {
-        return false;
-    }
-
-    JS::RootedObject style(cx, m_Stylesheet);
-    JS::RootedObject jret(cx, ret.toObjectOrNull());
-    NidiumJS::CopyProperties(cx, jret, &style);
-
-    return true;
-}
 
 // todo destroy with Hash cleaner
 bool JSDocument::loadFont(const char *path,
@@ -710,12 +686,12 @@ bool JSDocument::loadFont(const char *path,
     return true;
 }
 
-bool JSDocument::JS_loadFont(JSContext *cx, JS::CallArgs &args)
+bool JSDocument::JS_loadFont(v8::Isolate *cx, JSCallArgs &args)
 {
     NIDIUM_JS_INIT_OPT();
 
 
-    JS::RootedObject fontdef(cx);
+    v8::Local<v8::Object> fontdef;
     if (!ConvertArgs(cx, args, 1, &fontdef)) {
         return false;
     }
@@ -724,23 +700,23 @@ bool JSDocument::JS_loadFont(JSContext *cx, JS::CallArgs &args)
 
     NIDIUM_JS_GET_OPT_TYPE(fontdef, "file", String)
     {
-        JS::RootedString file(cx, __curopt.toString());
+        v8::Local<v8::String> file = __curopt.As<v8::String>();
         cfile.encodeUtf8(cx, file);
     }
     else
     {
-        JS_ReportErrorUTF8(cx, "Missing 'file' (string) value");
+        JSUtils::ReportError(cx, "Missing 'file' (string) value");
         return false;
     }
 
     NIDIUM_JS_GET_OPT_TYPE(fontdef, "name", String)
     {
-        JS::RootedString name(cx, __curopt.toString());
+        v8::Local<v8::String> name = __curopt.As<v8::String>();
         cname.encodeLatin1(cx, name);
     }
     else
     {
-        JS_ReportErrorUTF8(cx, "Missing 'name' (string) value");
+        JSUtils::ReportError(cx, "Missing 'name' (string) value");
         return false;
     }
 
@@ -778,7 +754,7 @@ sk_sp<SkTypeface> JSDocument::getFont(const char *name)
 }
 // }}}
 
-bool JSDocument::JSGetter_inFrame(JSContext *cx, JS::MutableHandleValue vp)
+bool JSDocument::JSGetter_inFrame(v8::Isolate *cx, JSRval vp)
 {
     vp.setBoolean(Context::GetObject<Frontend::Context>(cx)->isInFrame());
 
@@ -821,28 +797,43 @@ JSFunctionSpec *JSDocument::ListMethods()
 
 
 // {{{ Registration
-JSObject *JSDocument::RegisterObject(JSContext *cx)
+v8::Local<v8::Object> JSDocument::RegisterObject(v8::Isolate *cx)
 {
-    JSDocument::ExposeClass(cx, "NidiumDocument",
-        NIDIUM_JSCLASS_HAS_SLOTS(1));
+    JSDocument::ExposeClass(cx, "NidiumDocument");
 
     JSDocument *jdoc = new JSDocument();
-    JS::RootedObject documentObj(cx,
-        JSDocument::CreateUniqueInstance(cx, jdoc, "document"));
+    v8::Local<v8::Object> documentObj = JSDocument::CreateUniqueInstance(cx, jdoc, "document");
 
-    JS::RootedObject styleObj(
-        cx, JS_NewPlainObject(cx));
-
-    jdoc->m_Stylesheet = styleObj;
-
-    JS::RootedValue objV(cx, JS::ObjectOrNullValue(jdoc->m_Stylesheet));
-
-    /* implicitly root m_Stylesheet */
-    JSUtils::SetSlot(documentObj, 0, objV);
-
-    JS_SetProperty(cx, documentObj, "stylesheet", objV);
+    /* What populateStyle() fills : a property of the document keeps it alive */
+    if (!documentObj.IsEmpty()) {
+        JSUtils::SetProperty(cx, documentObj, "stylesheet", v8::Local<v8::Value>(JSUtils::NewObject(cx)));
+    }
 
     return documentObj;
+}
+
+bool JSDocument::populateStyle(v8::Isolate *cx,
+                               const char *data,
+                               size_t len,
+                               const char *filename)
+{
+    v8::Local<v8::Object> doc = this->getJSObject();
+    v8::Local<v8::Value> sheet, ret;
+
+    if (doc.IsEmpty() || !JSUtils::GetProperty(cx, doc, "stylesheet", &sheet)
+        || !sheet->IsObject()) {
+        return false;
+    }
+
+    if (!NidiumJS::LoadScriptReturn(cx, data, len, filename, &ret)) {
+        return false;
+    }
+
+    if (!ret.IsEmpty() && ret->IsObject()) {
+        NidiumJS::CopyProperties(cx, ret.As<v8::Object>(), sheet.As<v8::Object>());
+    }
+
+    return true;
 }
 // }}}
 

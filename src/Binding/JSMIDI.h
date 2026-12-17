@@ -22,7 +22,7 @@ class JSMIDI : public ClassMapper<JSMIDI>
 {
 public:
     static JSFunctionSpec *ListMethods();
-    static void RegisterObject(JSContext *cx);
+    static void RegisterObject(v8::Isolate *cx);
 
 protected:
     NIDIUM_DECL_JSCALL(inputs);
@@ -36,7 +36,7 @@ class JSMIDIInput : public ClassMapperWithEvents<JSMIDIInput>,
 public:
     static JSFunctionSpec *ListMethods();
     static JSPropertySpec *ListProperties();
-    static void RegisterObject(JSContext *cx);
+    static void RegisterObject(v8::Isolate *cx);
 
     JSMIDIInput(int id) : m_Id(id)
     {

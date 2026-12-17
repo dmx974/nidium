@@ -20,12 +20,12 @@ namespace Binding {
 class JSAudioNodeDSP : public ClassMapper<JSAudioNodeDSP>, public JSAudioNode
 {
 public:
-    static void RegisterObject(JSContext *cx);
+    static void RegisterObject(v8::Isolate *cx);
     static JSFunctionSpec *ListMethods();
     static JSPropertySpec *ListProperties();
 
     /* Takes |node| */
-    JSAudioNodeDSP(JSContext *cx, AV::AudioNodeDSP *node);
+    JSAudioNodeDSP(v8::Isolate *cx, AV::AudioNodeDSP *node);
     virtual ~JSAudioNodeDSP()
     {
     }
@@ -60,10 +60,10 @@ private:
         return static_cast<AV::AudioNodeDSP *>(m_Node);
     }
     /* The parameter |name|, or an exception */
-    int param(JSContext *cx, JS::HandleValue name);
+    int param(v8::Isolate *cx, v8::Local<v8::Value> name);
     /* A number, or the name of a filter type for the "type" parameters */
-    bool value(JSContext *cx, int param, JS::HandleValue v, float *out);
-    bool event(JSContext *cx, JS::CallArgs &args, AV::AudioNodeDSP::EventType type);
+    bool value(v8::Isolate *cx, int param, v8::Local<v8::Value> v, float *out);
+    bool event(v8::Isolate *cx, JSCallArgs &args, AV::AudioNodeDSP::EventType type);
 
     /* The last value given to each parameter (the main thread's view) */
     float m_Values[AV::AudioNodeDSP::kMaxParams];

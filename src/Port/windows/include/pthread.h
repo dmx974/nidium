@@ -67,6 +67,11 @@ int pthread_cond_signal(pthread_cond_t *cond);
 int pthread_cond_broadcast(pthread_cond_t *cond);
 
 int pthread_key_create(pthread_key_t *key, void (*destructor)(void *));
+
+/* The value is an INIT_ONCE, which is a pointer too */
+typedef struct { void *once; } pthread_once_t;
+#define PTHREAD_ONCE_INIT { 0 }
+int pthread_once(pthread_once_t *once, void (*routine)(void));
 int pthread_key_delete(pthread_key_t key);
 int pthread_setspecific(pthread_key_t key, const void *value);
 void *pthread_getspecific(pthread_key_t key);

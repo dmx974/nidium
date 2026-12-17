@@ -22,15 +22,12 @@
 #include "Binding/JSUtils.h"
 #include "Core/Utils.h"
 
-#include <js/SavedFrameAPI.h>
-#include <js/Stack.h>
-
 namespace Nidium {
 namespace Binding {
 
 std::atomic<bool> JSProfiler::s_InFrame{ false };
 std::atomic<bool> JSProfiler::s_InJS{ false };
-std::atomic<JSContext *> JSProfiler::s_MainCx{ nullptr };
+std::atomic<v8::Isolate *> JSProfiler::s_MainCx{ nullptr };
 
 namespace {
 
@@ -81,7 +78,7 @@ struct Sample
 */
 struct Session
 {
-    JSContext *cx = nullptr;
+    v8::Isolate *cx = nullptr;
     int64_t interval = 1000;
     int64_t startTime = 0;
     /* Only the samples of the last |ring| µs are kept (0 : all of them) */
@@ -117,15 +114,6 @@ void AddSample(Session *s, int node, int64_t time)
         }
     }
 }
-/* The context that has the interrupt callback (it can't be removed) */
-JSContext *g_CallbackCx = nullptr;
-/*
-    SliceCallback() is in the chain of the GC slice callbacks of the main
-    context while a session runs, and after it when another callback was
-    chained over it (it then only forwards)
-*/
-bool g_SliceInstalled                   = false;
-JS::GCSliceCallback g_PrevSliceCallback = nullptr;
 
 int NodeFor(Session *s, int parent, int frame)
 {
@@ -143,33 +131,25 @@ int NodeFor(Session *s, int parent, int frame)
     return id;
 }
 
-std::string StringOf(JSContext *cx, JS::HandleString str)
+std::string StringOf(v8::Isolate *cx, v8::Local<v8::String> str)
 {
-    if (!str) {
+    if (str.IsEmpty()) {
         return std::string();
     }
     JSAutoByteString bytes;
     if (!bytes.encodeUtf8(cx, str)) {
-        JS_ClearPendingException(cx);
         return std::string();
     }
     return std::string(bytes.ptr());
 }
 
-/* The frame of a SavedFrame, known by its source, line and column (converted once) */
-int FrameFor(Session *s, JSContext *cx, JS::HandleObject saved)
+/* The frame of a stack frame, known by its source, line and column (converted once) */
+int FrameFor(Session *s, v8::Isolate *cx, v8::Local<v8::StackFrame> saved)
 {
-    uint32_t sourceId = 0, line = 0;
-    JS::TaggedColumnNumberOneOrigin column;
+    uint32_t sourceId = static_cast<uint32_t>(saved->GetScriptId());
+    uint32_t line     = static_cast<uint32_t>(std::max(saved->GetLineNumber(), 0));
+    uint32_t col      = static_cast<uint32_t>(std::max(saved->GetColumn(), 0));
 
-    JS::GetSavedFrameSourceId(cx, nullptr, saved, &sourceId,
-                              JS::SavedFrameSelfHosted::Exclude);
-    JS::GetSavedFrameLine(cx, nullptr, saved, &line,
-                          JS::SavedFrameSelfHosted::Exclude);
-    JS::GetSavedFrameColumn(cx, nullptr, saved, &column,
-                            JS::SavedFrameSelfHosted::Exclude);
-
-    uint32_t col = column.oneOriginValue();
     /* 20 bits of line, 12 of column are enough to tell the places apart */
     uint64_t key = (uint64_t(sourceId) << 32) | ((line & 0xFFFFF) << 12)
                    | (col & 0xFFF);
@@ -179,11 +159,8 @@ int FrameFor(Session *s, JSContext *cx, JS::HandleObject saved)
         return it->second;
     }
 
-    JS::RootedString name(cx), url(cx);
-    JS::GetSavedFrameFunctionDisplayName(cx, nullptr, saved, &name,
-                                         JS::SavedFrameSelfHosted::Exclude);
-    JS::GetSavedFrameSource(cx, nullptr, saved, &url,
-                            JS::SavedFrameSelfHosted::Exclude);
+    v8::Local<v8::String> name = saved->GetFunctionName();
+    v8::Local<v8::String> url  = saved->GetScriptName();
 
     int id = static_cast<int>(s->frames.size());
     s->frames.push_back({ StringOf(cx, name), StringOf(cx, url), line, col });
@@ -193,30 +170,27 @@ int FrameFor(Session *s, JSContext *cx, JS::HandleObject saved)
 }
 
 /* The node of the current stack of the main thread */
-int CaptureNode(Session *s, JSContext *cx)
+int CaptureNode(Session *s, v8::Isolate *cx)
 {
-    JS::RootedObject stack(cx);
+    v8::HandleScope scope(cx);
+    v8::Local<v8::StackTrace> stack
+        = v8::StackTrace::CurrentStackTrace(cx, static_cast<int>(kMaxFrames));
 
-    if (!JS::CaptureCurrentStack(cx, &stack,
-                                 JS::StackCapture(JS::MaxFrames(kMaxFrames)))) {
-        JS_ClearPendingException(cx);
+    if (stack.IsEmpty()) {
         return kNode_Program;
     }
 
     /* The youngest frame first */
     int frames[kMaxFrames];
     uint32_t count = 0;
-    JS::RootedObject frame(cx, stack);
-    JS::RootedObject parent(cx);
+    int total      = stack->GetFrameCount();
 
-    while (frame && count < kMaxFrames) {
-        frames[count++] = FrameFor(s, cx, frame);
-        if (JS::GetSavedFrameParent(cx, nullptr, frame, &parent,
-                                    JS::SavedFrameSelfHosted::Exclude)
-            != JS::SavedFrameResult::Ok) {
+    for (int i = 0; i < total && count < kMaxFrames; i++) {
+        v8::Local<v8::StackFrame> frame = stack->GetFrame(cx, static_cast<uint32_t>(i));
+        if (frame.IsEmpty()) {
             break;
         }
-        frame = parent;
+        frames[count++] = FrameFor(s, cx, frame);
     }
 
     if (count == 0) {
@@ -231,16 +205,17 @@ int CaptureNode(Session *s, JSContext *cx)
     return node;
 }
 
-bool InterruptCallback(JSContext *cx)
+/* Asked by the sampler thread (Isolate::RequestInterrupt()), run by the thread of the isolate */
+void InterruptCallback(v8::Isolate *cx, void *)
 {
     Session *s = g_Session;
     if (!s || !s->running.load() || cx != s->cx) {
-        return true;
+        return;
     }
 
     std::lock_guard<std::mutex> guard(s->lock);
     if (!s->pending) {
-        return true;
+        return;
     }
     s->pending = false;
 
@@ -251,23 +226,25 @@ bool InterruptCallback(JSContext *cx)
         }
         s->pendingTimes.clear();
     }
-
-    return true;
 }
 
-void SliceCallback(JSContext *cx, JS::GCProgress progress, const JS::GCDescription &desc)
+/*
+    The collector : every pause is between the two callbacks (V8 has no slice
+    callback, the steps of an incremental marking aren't told)
+*/
+void GCStart(v8::Isolate *cx, v8::GCType, v8::GCCallbackFlags)
 {
     Session *s = g_Session;
     if (s) {
-        if (progress == JS::GC_SLICE_BEGIN) {
-            s->inGC.store(true);
-        } else if (progress == JS::GC_SLICE_END) {
-            s->inGC.store(false);
-        }
+        s->inGC.store(true);
     }
+}
 
-    if (g_PrevSliceCallback) {
-        g_PrevSliceCallback(cx, progress, desc);
+void GCEnd(v8::Isolate *cx, v8::GCType, v8::GCCallbackFlags)
+{
+    Session *s = g_Session;
+    if (s) {
+        s->inGC.store(false);
     }
 }
 
@@ -338,7 +315,7 @@ void SamplerThread(Session *s)
         }
 
         if (request) {
-            JS_RequestInterruptCallback(s->cx);
+            s->cx->RequestInterrupt(InterruptCallback, nullptr);
         }
     }
 }
@@ -356,53 +333,43 @@ Session *EndSession()
         s->thread.join();
     }
 
-    /*
-        Another callback chained over this one (the frame records install theirs
-        at the first frame) : this one stays in the chain, and only forwards
-    */
-    if (g_SliceInstalled) {
-        JS::GCSliceCallback current = JS::SetGCSliceCallback(s->cx, g_PrevSliceCallback);
-        if (current != SliceCallback) {
-            JS::SetGCSliceCallback(s->cx, current);
-        } else {
-            g_SliceInstalled    = false;
-            g_PrevSliceCallback = nullptr;
-        }
-    }
+    s->cx->RemoveGCPrologueCallback(GCStart);
+    s->cx->RemoveGCEpilogueCallback(GCEnd);
     g_Session = nullptr;
 
     return s;
 }
 
-bool SetArray(JSContext *cx, JS::HandleObject obj, const char *name, const std::vector<double> &values)
+bool SetArray(v8::Isolate *cx, v8::Local<v8::Object> obj, const char *name, const std::vector<double> &values)
 {
-    JS::RootedObject array(cx, JS::NewArrayObject(cx, values.size()));
-    if (!array) {
+    v8::Local<v8::Object> array = JSUtils::NewArray(cx, static_cast<uint32_t>(values.size()));
+    if (array.IsEmpty()) {
         return false;
     }
     for (size_t i = 0; i < values.size(); i++) {
-        if (!JS_DefineElement(cx, array, static_cast<uint32_t>(i), values[i], JSPROP_ENUMERATE)) {
+        if (!JSUtils::DefineElement(cx, array, static_cast<uint32_t>(i),
+                                   v8::Number::New(cx, values[i]))) {
             return false;
         }
     }
-    JS::RootedValue val(cx, JS::ObjectValue(*array));
-    return JS_SetProperty(cx, obj, name, val);
+    v8::Local<v8::Value> val = array;
+    return JSUtils::SetProperty(cx, obj, name, val);
 }
 
-bool SetString(JSContext *cx, JS::HandleObject obj, const char *name, const std::string &str)
+bool SetString(v8::Isolate *cx, v8::Local<v8::Object> obj, const char *name, const std::string &str)
 {
-    JS::RootedString jstr(cx, JS_NewStringCopyUTF8N(cx, JS::UTF8Chars(str.data(), str.size())));
-    if (!jstr) {
+    v8::Local<v8::String> jstr = JSUtils::NewString(cx, str.data(), str.size());
+    if (jstr.IsEmpty()) {
         return false;
     }
-    JS::RootedValue val(cx, JS::StringValue(jstr));
-    return JS_SetProperty(cx, obj, name, val);
+    v8::Local<v8::Value> val = v8::Local<v8::Value>(jstr);
+    return JSUtils::SetProperty(cx, obj, name, val);
 }
 
-bool SetNumber(JSContext *cx, JS::HandleObject obj, const char *name, double value)
+bool SetNumber(v8::Isolate *cx, v8::Local<v8::Object> obj, const char *name, double value)
 {
-    JS::RootedValue val(cx, JS::NumberValue(value));
-    return JS_SetProperty(cx, obj, name, val);
+    v8::Local<v8::Value> val = v8::Number::New(cx, value);
+    return JSUtils::SetProperty(cx, obj, name, val);
 }
 
 /*
@@ -411,33 +378,33 @@ bool SetNumber(JSContext *cx, JS::HandleObject obj, const char *name, double val
     nodeFrames: [node -> frame], samples: [node], timestamps: [µs]}. The node 0 is
     the root, the frames 0 to 3 "(root)", "(program)", "(idle)" and "(garbage collector)".
 */
-JSObject *ProfileObject(JSContext *cx,
+v8::Local<v8::Object> ProfileObject(v8::Isolate *cx,
                         Session *s,
                         const std::vector<Sample> &taken,
                         int64_t startTime,
                         int64_t endTime)
 {
-    JS::RootedObject profile(cx, JS_NewPlainObject(cx));
-    if (!profile) {
-        return nullptr;
+    v8::Local<v8::Object> profile = JSUtils::NewObject(cx);
+    if (profile.IsEmpty()) {
+        return v8::Local<v8::Object>();
     }
 
-    JS::RootedObject frames(cx, JS::NewArrayObject(cx, s->frames.size()));
-    if (!frames) {
-        return nullptr;
+    v8::Local<v8::Object> frames = JSUtils::NewArray(cx, static_cast<uint32_t>(s->frames.size()));
+    if (frames.IsEmpty()) {
+        return v8::Local<v8::Object>();
     }
     for (size_t i = 0; i < s->frames.size(); i++) {
-        JS::RootedObject f(cx, JS_NewPlainObject(cx));
+        v8::Local<v8::Object> f = JSUtils::NewObject(cx);
         const Frame &frame = s->frames[i];
-        if (!f || !SetString(cx, f, "functionName", frame.name)
+        if (f.IsEmpty() || !SetString(cx, f, "functionName", frame.name)
             || !SetString(cx, f, "url", frame.url)
             || !SetNumber(cx, f, "lineNumber", frame.line)
             || !SetNumber(cx, f, "columnNumber", frame.column)
-            || !JS_DefineElement(cx, frames, static_cast<uint32_t>(i), f, JSPROP_ENUMERATE)) {
-            return nullptr;
+            || !JSUtils::DefineElement(cx, frames, static_cast<uint32_t>(i), f)) {
+            return v8::Local<v8::Object>();
         }
     }
-    JS::RootedValue framesVal(cx, JS::ObjectValue(*frames));
+    v8::Local<v8::Value> framesVal = frames;
 
     std::vector<double> parents(s->parents.begin(), s->parents.end());
     std::vector<double> nodeFrames(s->nodeFrames.begin(), s->nodeFrames.end());
@@ -452,12 +419,12 @@ JSObject *ProfileObject(JSContext *cx,
     if (!SetNumber(cx, profile, "startTime", static_cast<double>(startTime))
         || !SetNumber(cx, profile, "endTime", static_cast<double>(endTime))
         || !SetNumber(cx, profile, "interval", static_cast<double>(s->interval))
-        || !JS_SetProperty(cx, profile, "frames", framesVal)
+        || !JSUtils::SetProperty(cx, profile, "frames", framesVal)
         || !SetArray(cx, profile, "parents", parents)
         || !SetArray(cx, profile, "nodeFrames", nodeFrames)
         || !SetArray(cx, profile, "samples", samples)
         || !SetArray(cx, profile, "timestamps", timestamps)) {
-        return nullptr;
+        return v8::Local<v8::Object>();
     }
 
     return profile;
@@ -470,7 +437,7 @@ bool JSProfiler::IsInFrame()
     return s_InFrame.load(std::memory_order_relaxed);
 }
 
-void JSProfiler::SetInJS(JSContext *cx, bool inJS)
+void JSProfiler::SetInJS(v8::Isolate *cx, bool inJS)
 {
     if (cx == s_MainCx.load(std::memory_order_relaxed)) {
         s_InJS.store(inJS, std::memory_order_relaxed);
@@ -482,10 +449,10 @@ bool JSProfiler::IsInJS()
     return s_InJS.load(std::memory_order_relaxed);
 }
 
-bool JSProfiler::JSStatic_start(JSContext *cx, JS::CallArgs &args)
+bool JSProfiler::JSStatic_start(v8::Isolate *cx, JSCallArgs &args)
 {
     double interval = 1000;
-    if (args.length() > 0 && !args[0].isUndefined() && !JS::ToNumber(cx, args[0], &interval)) {
+    if (args.length() > 0 && !args[0]->IsUndefined() && !JSUtils::ToNumber(cx, args[0], &interval)) {
         return false;
     }
     /* From 100 µs to 1 s */
@@ -493,13 +460,13 @@ bool JSProfiler::JSStatic_start(JSContext *cx, JS::CallArgs &args)
 
     /* {ring: seconds} : only the last seconds are kept, take() reads them */
     double ring = 0;
-    if (args.length() > 1 && args[1].isObject()) {
-        JS::RootedObject options(cx, &args[1].toObject());
-        JS::RootedValue val(cx);
-        if (!JS_GetProperty(cx, options, "ring", &val)) {
+    if (args.length() > 1 && args[1]->IsObject()) {
+        v8::Local<v8::Object> options = args[1].As<v8::Object>();
+        v8::Local<v8::Value> val;
+        if (!JSUtils::GetProperty(cx, options, "ring", &val)) {
             return false;
         }
-        if (!val.isUndefined() && !JS::ToNumber(cx, val, &ring)) {
+        if (!val->IsUndefined() && !JSUtils::ToNumber(cx, val, &ring)) {
             return false;
         }
         ring = std::max(0.0, std::min(3600.0, ring));
@@ -511,16 +478,8 @@ bool JSProfiler::JSStatic_start(JSContext *cx, JS::CallArgs &args)
     }
 
     if (cx != s_MainCx.load()) {
-        JS_ReportErrorUTF8(cx, "Only the main thread can be profiled");
+        JSUtils::ReportError(cx, "Only the main thread can be profiled");
         return false;
-    }
-
-    if (g_CallbackCx != cx) {
-        if (!JS_AddInterruptCallback(cx, InterruptCallback)) {
-            JS_ReportErrorUTF8(cx, "Can't add the interrupt callback of the profiler");
-            return false;
-        }
-        g_CallbackCx = cx;
     }
 
     Session *s   = new Session();
@@ -539,10 +498,8 @@ bool JSProfiler::JSStatic_start(JSContext *cx, JS::CallArgs &args)
         }
     }
 
-    if (!g_SliceInstalled) {
-        g_PrevSliceCallback = JS::SetGCSliceCallback(cx, SliceCallback);
-        g_SliceInstalled    = true;
-    }
+    cx->AddGCPrologueCallback(GCStart);
+    cx->AddGCEpilogueCallback(GCEnd);
     s->running.store(true);
     g_Session = s;
     s->thread = std::thread(SamplerThread, s);
@@ -551,7 +508,7 @@ bool JSProfiler::JSStatic_start(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSProfiler::JSStatic_stop(JSContext *cx, JS::CallArgs &args)
+bool JSProfiler::JSStatic_stop(v8::Isolate *cx, JSCallArgs &args)
 {
     if (!g_Session || g_Session->cx != cx) {
         args.rval().setNull();
@@ -576,18 +533,18 @@ bool JSProfiler::JSStatic_stop(JSContext *cx, JS::CallArgs &args)
         startTime = std::max(startTime, taken.front().time - s->interval);
     }
 
-    JS::RootedObject profile(cx, ProfileObject(cx, s, taken, startTime, endTime));
+    v8::Local<v8::Object> profile = ProfileObject(cx, s, taken, startTime, endTime);
     delete s;
 
-    if (!profile) {
+    if (profile.IsEmpty()) {
         return false;
     }
 
-    args.rval().setObject(*profile);
+    args.rval().setObject(profile);
     return true;
 }
 
-bool JSProfiler::JSStatic_take(JSContext *cx, JS::CallArgs &args)
+bool JSProfiler::JSStatic_take(v8::Isolate *cx, JSCallArgs &args)
 {
     Session *s = g_Session;
     if (!s || s->cx != cx) {
@@ -596,7 +553,7 @@ bool JSProfiler::JSStatic_take(JSContext *cx, JS::CallArgs &args)
     }
 
     double since = 0;
-    if (args.length() > 0 && !args[0].isUndefined() && !JS::ToNumber(cx, args[0], &since)) {
+    if (args.length() > 0 && !args[0]->IsUndefined() && !JSUtils::ToNumber(cx, args[0], &since)) {
         return false;
     }
 
@@ -613,16 +570,16 @@ bool JSProfiler::JSStatic_take(JSContext *cx, JS::CallArgs &args)
 
     int64_t startTime = std::max({ static_cast<int64_t>(since), s->startTime, first });
 
-    JS::RootedObject profile(cx, ProfileObject(cx, s, taken, startTime, endTime));
-    if (!profile) {
+    v8::Local<v8::Object> profile = ProfileObject(cx, s, taken, startTime, endTime);
+    if (profile.IsEmpty()) {
         return false;
     }
 
-    args.rval().setObject(*profile);
+    args.rval().setObject(profile);
     return true;
 }
 
-bool JSProfiler::JSStatic_isRunning(JSContext *cx, JS::CallArgs &args)
+bool JSProfiler::JSStatic_isRunning(v8::Isolate *cx, JSCallArgs &args)
 {
     args.rval().setBoolean(g_Session != nullptr);
     return true;
@@ -631,9 +588,6 @@ bool JSProfiler::JSStatic_isRunning(JSContext *cx, JS::CallArgs &args)
 void JSProfiler::Shutdown()
 {
     delete EndSession();
-    g_CallbackCx        = nullptr;
-    g_SliceInstalled    = false;
-    g_PrevSliceCallback = nullptr;
     s_MainCx.store(nullptr);
     s_InJS.store(false);
 }
@@ -651,16 +605,16 @@ JSFunctionSpec *JSProfiler::ListStaticMethods()
     return funcs;
 }
 
-void JSProfiler::RegisterObject(JSContext *cx)
+void JSProfiler::RegisterObject(v8::Isolate *cx)
 {
     /* Only the main context registers its global objects (NidiumJS) */
     s_MainCx.store(cx);
     JSModules::RegisterEmbedded("Profiler", JSProfiler::RegisterModule);
 }
 
-JSObject *JSProfiler::RegisterModule(JSContext *cx)
+v8::Local<v8::Object> JSProfiler::RegisterModule(v8::Isolate *cx)
 {
-    JS::RootedObject profiler(cx, JSProfiler::ExposeObject(cx, "Profiler"));
+    v8::Local<v8::Object> profiler = JSProfiler::ExposeObject(cx, "Profiler");
 
     return profiler;
 }

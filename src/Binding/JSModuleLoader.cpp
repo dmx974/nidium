@@ -6,11 +6,15 @@
 #include "Binding/JSModuleLoader.h"
 
 #include <algorithm>
+#include <unordered_set>
 #include <vector>
+
+#include <stdarg.h>
 
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <dlfcn.h>
 
 #include <json/json.h>
 
@@ -504,6 +508,7 @@ static bool IsCommonJS(const std::string &file, const char *source, size_t len)
            || Contains(source, len, "exports.") || Contains(source, len, "require(");
 }
 
+/* {{{ Native modules */
 /* A name that "export const { name }" accepts */
 static bool IsExportableName(const std::string &name)
 {
@@ -537,58 +542,385 @@ static bool IsExportableName(const std::string &name)
     return true;
 }
 
-/*
-    The module of a CommonJS file : the file is run by require(), what it
-    exports is the default export, and each of its properties is an export
-    too (import { useState } from "react").
-*/
-JSObject *JSModuleLoader::loadCommonJS(JSContext *cx, const Location &location)
+/* The native modules of nidium, by name ("OS") */
+static std::unordered_map<std::string, JSModuleLoader::NativeCallback> &Natives()
 {
-    char *name = strdup(location.url.c_str());
-    JS::RootedValue exports(cx, m_Modules->m_Main->require(name));
+    static std::unordered_map<std::string, JSModuleLoader::NativeCallback> natives;
 
-    free(name);
+    return natives;
+}
 
-    if (exports.isUndefined() && JS_IsExceptionPending(cx)) {
+void JSModuleLoader::RegisterNative(const char *name, NativeCallback callback)
+{
+    Natives()[name] = callback;
+}
+
+JSModuleLoader::NativeCallback JSModuleLoader::FindNative(const std::string &name)
+{
+    auto found = Natives().find(name);
+
+    return found == Natives().end() ? nullptr : found->second;
+}
+
+typedef bool (*register_module_t)(v8::Isolate *cx, v8::Local<v8::Object> exports);
+
+static std::string Format(const char *format, ...)
+    __attribute__((format(printf, 1, 2)));
+
+static std::string Format(const char *format, ...)
+{
+    char buffer[2048];
+    va_list args;
+
+    va_start(args, format);
+    vsnprintf(buffer, sizeof(buffer), format, args);
+    va_end(args);
+
+    return buffer;
+}
+
+static void Fail(v8::Isolate *cx,
+                 JSModuleLoader::Failure *failure,
+                 const std::string &message)
+{
+    failure->error = v8::Exception::Error(JSUtils::NewString(cx, message.c_str()));
+}
+
+static std::string ToStdString(v8::Isolate *cx, v8::Local<v8::Value> val)
+{
+    if (val.IsEmpty() || !val->IsString()) {
+        return "";
+    }
+
+    JSAutoByteString str(cx, val.As<v8::String>());
+
+    return str.ptr() ? str.ptr() : "";
+}
+
+static std::string KeyOf(const JSModuleLoader::Location &location)
+{
+    return (location.kind == JSModuleLoader::kKind_JSON
+                ? "json "
+                : (location.kind == JSModuleLoader::kKind_Import ? "import " : ""))
+           + location.url;
+}
+
+/* {{{ What the loader keeps */
+struct JSModuleLoader::Module
+{
+    v8::Global<v8::Module> module;
+    Location location;
+    /* What it imports, in the order of its requests, once they are resolved */
+    std::vector<Location> imports;
+    bool resolved = false;
+    /* What a JSON or a native module exports, and the names of the latter */
+    v8::Global<v8::Value> exports;
+    std::vector<std::string> names;
+};
+
+struct JSModuleLoader::Graph
+{
+    /* The module everything is loaded for */
+    Module *root = nullptr;
+    Location rootLocation;
+    std::unordered_set<Module *> visited;
+    /* The files it waits for */
+    int pending = 0;
+    /* Given to the engine, or failed : nothing more happens to it */
+    bool done   = false;
+    bool failed = false;
+    /* The promise of an import(), none for a main module */
+    bool dynamic = false;
+    v8::Global<v8::Promise::Resolver> resolver;
+    /* Loaded for require() : nothing is reported, the error is thrown by it */
+    bool sync = false;
+    v8::Global<v8::Value> error;
+    JSModuleLoader *loader = nullptr;
+};
+/* }}} */
+
+/*
+    What a native module exports : the object of a module of nidium
+    ("nidium:OS"), or the one a shared library fills
+    (NIDIUM_JS_REGISTER_MODULE(), "/path/to/libfoo.dylib")
+*/
+bool JSModuleLoader::nativeExports(const Location &location,
+                                   v8::Local<v8::Object> *exports,
+                                   Failure *failure)
+{
+    v8::Isolate *cx = m_Cx;
+    JSAutoCatch tc(cx);
+
+    if (location.url.compare(0, 7, "nidium:") == 0) {
+        NativeCallback callback = FindNative(location.url.substr(7));
+        v8::Local<v8::Object> obj;
+
+        if (callback) {
+            obj = callback(cx);
+        }
+
+        if (obj.IsEmpty()) {
+            if (tc.caught()) {
+                failure->error   = tc.exception();
+                failure->message = tc.message();
+            } else {
+                Fail(cx, failure, Format("Failed to load the module %s",
+                                         location.url.c_str()));
+            }
+            return false;
+        }
+
+        *exports = obj;
+
+        return true;
+    }
+
+    void *library = dlopen(location.url.c_str(), RTLD_LAZY);
+
+    if (!library) {
+        Fail(cx, failure, Format("Failed to open the module %s : %s",
+                                 location.url.c_str(), dlerror()));
+        return false;
+    }
+
+    m_Libraries.push_back(library);
+
+    register_module_t registerModule = reinterpret_cast<register_module_t>(
+        dlsym(library, "__NidiumRegisterModule"));
+    v8::Local<v8::Object> obj = JSUtils::NewObject(cx);
+
+    if (registerModule && !registerModule(cx, obj)) {
+        if (tc.caught()) {
+            failure->error   = tc.exception();
+            failure->message = tc.message();
+        } else {
+            Fail(cx, failure, Format("Failed to register the module %s",
+                                     location.url.c_str()));
+        }
+        return false;
+    }
+
+    *exports = obj;
+
+    return true;
+}
+
+/*
+    The module of what a native module exports : the object is the default
+    export, and each of its properties is an export too
+    (import OS, { platform } from "OS").
+*/
+JSModuleLoader::Module *
+JSModuleLoader::loadNative(const Location &location, Failure *failure)
+{
+    v8::Local<v8::Object> obj;
+
+    if (!this->nativeExports(location, &obj, failure)) {
         return nullptr;
     }
 
-    std::string names;
+    return this->exportsModule(location, obj, true);
+}
 
-    if (exports.isObject()) {
-        JS::RootedObject obj(cx, &exports.toObject());
-        JS::Rooted<JS::IdVector> ids(cx, JS::IdVector(cx));
+/*
+    The module of |exports| : the default export, and each of the properties
+    of an object an export too. |all| : the ones that aren't enumerable too
+    (the methods of a native object).
+*/
+JSModuleLoader::Module *JSModuleLoader::exportsModule(const Location &location,
+                                                      v8::Local<v8::Value> exports,
+                                                      bool all,
+                                                      bool defaultOnly)
+{
+    v8::Isolate *cx                = m_Cx;
+    v8::Local<v8::Context> context = cx->GetCurrentContext();
+    std::vector<std::string> names;
+    v8::Local<v8::Array> keys;
 
-        if (!JS_Enumerate(cx, obj, &ids)) {
-            return nullptr;
-        }
+    if (exports.IsEmpty()) {
+        exports = v8::Undefined(cx);
+    }
 
-        for (size_t i = 0; i < ids.length(); i++) {
-            if (!ids[i].isString()) {
-                continue;
-            }
+    if (!defaultOnly && exports->IsObject()) {
+        v8::Local<v8::Object> obj = exports.As<v8::Object>();
+        const bool callable       = obj->IsCallable();
 
-            JS::RootedString key(cx, ids[i].toString());
-            JSAutoByteString ckey(cx, key);
+        if (obj->GetPropertyNames(context, v8::KeyCollectionMode::kOwnOnly,
+                                  all ? v8::PropertyFilter::SKIP_SYMBOLS
+                                      : static_cast<v8::PropertyFilter>(
+                                            v8::PropertyFilter::SKIP_SYMBOLS
+                                            | v8::PropertyFilter::ONLY_ENUMERABLE),
+                                  v8::IndexFilter::kSkipIndices,
+                                  v8::KeyConversionMode::kConvertToString)
+                .ToLocal(&keys)) {
+            for (uint32_t i = 0; i < keys->Length(); i++) {
+                v8::Local<v8::Value> key;
 
-            if (ckey.ptr() && IsExportableName(ckey.ptr())) {
-                names += (names.empty() ? "" : ", ") + std::string(ckey.ptr());
+                if (!keys->Get(context, i).ToLocal(&key) || !key->IsString()) {
+                    continue;
+                }
+
+                std::string name = ToStdString(cx, key);
+
+                if (!IsExportableName(name)) {
+                    continue;
+                }
+
+                /* What a function has whatever it is (DB is a class) */
+                if (callable
+                    && (name == "prototype" || name == "length" || name == "name")) {
+                    continue;
+                }
+
+                names.push_back(name);
             }
         }
     }
 
-    std::string source = "const __commonjs = import.meta.commonjs;\n"
-                         "export default __commonjs;\n";
+    std::vector<v8::Local<v8::String>> exported;
 
-    if (!names.empty()) {
-        source += "export const { " + names + " } = __commonjs;\n";
+    exported.push_back(JSUtils::Name(cx, "default"));
+
+    for (const std::string &name : names) {
+        exported.push_back(JSUtils::Name(cx, name.c_str()));
     }
 
-    /* Given to the module by MetadataHook() */
-    m_CommonJS[location.url]
-        = std::make_unique<JS::PersistentRootedValue>(cx, exports);
+    v8::Local<v8::Module> module = v8::Module::CreateSyntheticModule(
+        cx, JSUtils::NewString(cx, location.url.c_str()), exported,
+        JSModuleLoader::SyntheticSteps);
 
-    return this->compile(cx, source.data(), source.size(), location);
+    Module *added = this->add(module, location, true);
+
+    added->exports.Reset(cx, exports);
+    added->names = std::move(names);
+
+    return added;
+}
+
+/*
+    The module of a CommonJS file, or of what require() finds by a name : it's
+    run by require(), what it exports is the default export, and each of its
+    properties is an export too (import { useState } from "react").
+*/
+JSModuleLoader::Module *
+JSModuleLoader::loadCommonJS(const Location &location, Failure *failure)
+{
+    v8::Isolate *cx    = m_Cx;
+    NidiumJS *njs      = NidiumJS::GetObject(cx);
+    JSModules *modules = njs ? njs->getModules() : nullptr;
+    std::string name   = location.url.compare(0, 7, "nidium:") == 0
+                             ? location.url.substr(7)
+                             : location.url;
+    v8::Local<v8::Value> exports;
+    JSAutoCatch tc(cx);
+
+    if (!modules || !modules->m_Main
+        || !modules->m_Main->require(name.c_str(), &exports)) {
+        if (tc.caught()) {
+            failure->error   = tc.exception();
+            failure->message = tc.message();
+        } else {
+            Fail(cx, failure,
+                 Format("Failed to load the module %s", location.url.c_str()));
+        }
+        return nullptr;
+    }
+
+    return this->exportsModule(location, exports, false);
+}
+
+/*
+    Another kind of file (.nc, .nss...) : require.ImportLoader(url) of the
+    framework reads and evaluates it, what it returns is the default export
+*/
+JSModuleLoader::Module *
+JSModuleLoader::loadImport(const Location &location, Failure *failure)
+{
+    v8::Isolate *cx = m_Cx;
+    Path path(location.url.c_str(), true);
+
+    if (!path.path() || !path.GetScheme()->AllowSyncStream()) {
+        Fail(cx, failure, Format("Cannot import %s from this location",
+                                 location.url.c_str()));
+        return nullptr;
+    }
+
+    v8::Local<v8::Object> global = cx->GetCurrentContext()->Global();
+    v8::Local<v8::Value> require, loader, exports;
+    JSAutoCatch tc(cx);
+
+    if (JSUtils::GetProperty(cx, global, "require", &require)
+        && require->IsObject()) {
+        (void)JSUtils::GetProperty(cx, require.As<v8::Object>(), "ImportLoader",
+                                   &loader);
+    }
+
+    if (!JSUtils::IsCallable(loader)) {
+        Fail(cx, failure,
+             Format("Cannot import %s : no loader for this kind of file",
+                    location.url.c_str()));
+        return nullptr;
+    }
+
+    v8::Local<v8::Value> args[1] = { JSUtils::NewString(cx, location.url.c_str()) };
+
+    if (!JSUtils::CallFunctionValue(cx, global, loader, args, &exports)) {
+        if (tc.caught()) {
+            failure->error   = tc.exception();
+            failure->message = tc.message();
+        } else {
+            Fail(cx, failure,
+                 Format("Failed to import %s", location.url.c_str()));
+        }
+        return nullptr;
+    }
+
+    return this->exportsModule(location, exports, false, true);
+}
+
+/* Gives a JSON or a native module what it exports, when it's evaluated */
+v8::MaybeLocal<v8::Promise>
+JSModuleLoader::SyntheticSteps(v8::Local<v8::Context> context,
+                               v8::Local<v8::Module> module)
+{
+    v8::Isolate *cx        = v8::Isolate::GetCurrent();
+    NidiumJS *njs          = NidiumJS::GetObject(cx);
+    JSModuleLoader *loader = njs ? njs->getModuleLoader() : nullptr;
+    Module *known          = loader ? loader->find(module) : nullptr;
+
+    if (!known) {
+        JSUtils::ReportError(cx, "Unknown module");
+        return v8::MaybeLocal<v8::Promise>();
+    }
+
+    v8::Local<v8::Value> exports = known->exports.Get(cx);
+
+    if (!module->SetSyntheticModuleExport(cx, JSUtils::Name(cx, "default"), exports)
+             .FromMaybe(false)) {
+        return v8::MaybeLocal<v8::Promise>();
+    }
+
+    for (const std::string &name : known->names) {
+        v8::Local<v8::Value> value;
+
+        if (!JSUtils::GetProperty(cx, exports.As<v8::Object>(), name.c_str(),
+                                  &value)
+            || !module->SetSyntheticModuleExport(
+                          cx, JSUtils::Name(cx, name.c_str()), value)
+                    .FromMaybe(false)) {
+            return v8::MaybeLocal<v8::Promise>();
+        }
+    }
+
+    v8::Local<v8::Promise::Resolver> resolver;
+
+    if (!v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
+        return v8::MaybeLocal<v8::Promise>();
+    }
+
+    (void)resolver->Resolve(context, v8::Undefined(cx));
+
+    return resolver->GetPromise();
 }
 /* }}} */
 
@@ -636,7 +968,7 @@ bool JSModuleLoader::resolvePackage(const std::string &name,
         }
     }
 
-    const char *env = getenv("NIDIUM_REQUIRE_PATH");
+    const char *env = getenv("NIDIUM_MODULE_PATH");
     std::string paths = env ? env : "";
 
     for (size_t start = 0; start < paths.size();) {
@@ -663,15 +995,14 @@ static bool IsRequireName(const std::string &name)
 {
     std::string found;
 
-    return JSModules::FindEmbedded(name.c_str()) != nullptr
-           || ProbeFile("embed://lib/" + name, &found);
+    return ProbeFile("embed://lib/" + name, &found);
 }
 
-bool JSModuleLoader::resolve(JSContext *cx,
-                             const std::string &specifier,
+bool JSModuleLoader::resolve(const std::string &specifier,
                              const std::string &referrer,
                              bool json,
-                             Location *out)
+                             Location *out,
+                             std::string *error)
 {
     const char *from = referrer.empty() ? "the application" : referrer.c_str();
     std::string dir  = DirOf(referrer);
@@ -684,13 +1015,18 @@ bool JSModuleLoader::resolve(JSContext *cx,
                && (Core::Path::IsAbsolutePath(specifier.c_str())
                    || specifier.find("://") != std::string::npos)) {
         target = specifier;
+    } else if (!specifier.empty() && FindNative(specifier)) {
+        out->url  = "nidium:" + specifier;
+        out->kind = kKind_Native;
+
+        return true;
     } else if (!specifier.empty() && IsRequireName(specifier)) {
         out->url  = "nidium:" + specifier;
         out->kind = kKind_CommonJS;
 
         return true;
     } else if (specifier.empty() || !this->resolvePackage(specifier, dir, &target)) {
-        JS_ReportErrorUTF8(cx, "Cannot find the module \"%s\" imported from %s",
+        *error = Format("Cannot find the module \"%s\" imported from %s",
                            specifier.c_str(), from);
         return false;
     }
@@ -698,7 +1034,7 @@ bool JSModuleLoader::resolve(JSContext *cx,
     Path path(target.c_str(), true);
 
     if (!path.path()) {
-        JS_ReportErrorUTF8(cx, "Cannot import \"%s\" from %s : invalid location",
+        *error = Format("Cannot import \"%s\" from %s : invalid location",
                            specifier.c_str(), from);
         return false;
     }
@@ -708,13 +1044,25 @@ bool JSModuleLoader::resolve(JSContext *cx,
     /* A file that is read at once is looked for now : the error names who asks */
     if (path.GetScheme()->AllowSyncStream()
         && !ProbeModule(path.path(), &out->url)) {
-        JS_ReportErrorUTF8(cx, "Cannot find the module \"%s\" imported from %s",
+        *error = Format("Cannot find the module \"%s\" imported from %s",
                            specifier.c_str(), from);
         return false;
     }
 
-    out->kind = (json || EndsWith(out->url, ".json")) ? kKind_JSON
-                                                      : kKind_JavaScript;
+    if (json || EndsWith(out->url, ".json")) {
+        out->kind = kKind_JSON;
+    } else if (EndsWith(out->url, DSO_EXTENSION)) {
+        /* A shared library, see NIDIUM_JS_REGISTER_MODULE() */
+        if (!Core::Path::IsAbsolutePath(out->url.c_str())) {
+            *error = Format("Cannot import \"%s\" from %s : a native "
+                               "module is a file of the disk",
+                               specifier.c_str(), from);
+            return false;
+        }
+        out->kind = kKind_Native;
+    } else {
+        out->kind = kKind_JavaScript;
+    }
 
     /* A file with another extension (.nc, .nts, .nss) : given to the framework */
     if (out->kind == kKind_JavaScript) {
@@ -732,35 +1080,10 @@ bool JSModuleLoader::resolve(JSContext *cx,
 
     return true;
 }
-
-static std::string KeyOf(const JSModuleLoader::Location &location)
-{
-    return (location.kind == JSModuleLoader::kKind_JSON
-                ? "json "
-                : (location.kind == JSModuleLoader::kKind_Import ? "import " : ""))
-           + location.url;
-}
 // }}}
 
-// {{{ Requests
-/* A call of the load hook waiting for its module */
-struct JSModuleLoader::Request
-{
-    Request(JSContext *cx,
-            JSScript *referrer,
-            JSObject *moduleRequest,
-            const JS::Value &payload)
-        : m_Referrer(cx, referrer), m_ModuleRequest(cx, moduleRequest),
-          m_Payload(cx, payload)
-    {
-    }
-
-    JS::PersistentRooted<JSScript *> m_Referrer;
-    JS::PersistentRootedObject m_ModuleRequest;
-    JS::PersistentRootedValue m_Payload;
-};
-
-/* A file being read through messages, and who waits for it */
+// {{{ Files that aren't read at once
+/* A file being read through messages, and the graphs that wait for it */
 class JSModuleLoader::Fetch : public Core::Messages
 {
 public:
@@ -837,7 +1160,7 @@ public:
 
     Location m_Location;
     std::string m_Content;
-    std::vector<std::unique_ptr<Request>> m_Waiting;
+    std::vector<std::shared_ptr<Graph>> m_Waiting;
     bool m_Failed = false;
     int m_Code    = 0;
 
@@ -856,628 +1179,770 @@ void JSModuleLoader::fetched(const std::string &key)
         return;
     }
 
-    /* What the engine does next can ask for other files */
+    /* What comes next can ask for other files */
     std::unique_ptr<Fetch> fetch = std::move(it->second);
     m_Fetches.erase(it);
 
-    JSContext *cx = m_Cx;
+    v8::Isolate *cx = m_Cx;
     JSAutoEntry entry(cx);
-    JS::RootedObject module(cx);
+    v8::HandleScope scope(cx);
+    Failure failure;
+    Module *module = nullptr;
 
     if (fetch->m_Failed) {
         if (fetch->m_Code > 0) {
-            JS_ReportErrorUTF8(cx, "Failed to fetch the module %s (HTTP %d)",
-                               fetch->m_Location.url.c_str(), fetch->m_Code);
+            Fail(cx, &failure, Format("Failed to fetch the module %s (HTTP %d)",
+                                      fetch->m_Location.url.c_str(),
+                                      fetch->m_Code));
         } else {
-            JS_ReportErrorUTF8(cx, "Failed to fetch the module %s",
-                               fetch->m_Location.url.c_str());
+            Fail(cx, &failure, Format("Failed to fetch the module %s",
+                                      fetch->m_Location.url.c_str()));
         }
     } else {
-        module = this->compile(cx, fetch->m_Content.data(),
-                               fetch->m_Content.size(), fetch->m_Location);
-
-        if (module && !this->remember(cx, key, module)) {
-            module = nullptr;
-        }
+        module = this->compile(fetch->m_Content.data(), fetch->m_Content.size(),
+                               fetch->m_Location, true, &failure);
     }
 
-    JS::RootedValue error(cx);
+    for (auto &graph : fetch->m_Waiting) {
+        graph->pending--;
 
-    if (!module) {
-        if (!JS_GetPendingException(cx, &error)) {
-            error.setUndefined();
+        if (graph->done) {
+            continue;
         }
-        JS_ClearPendingException(cx);
-    }
 
-    for (auto &request : fetch->m_Waiting) {
         if (!module) {
-            JS::FinishLoadingImportedModuleFailed(cx, request->m_Payload,
-                                                  error);
-        } else if (!this->finish(cx, request->m_Referrer,
-                                 request->m_ModuleRequest, request->m_Payload,
-                                 module)
-                   && JS_IsExceptionPending(cx)) {
-            JS::FinishLoadingImportedModuleFailedWithPendingException(
-                cx, request->m_Payload);
+            this->fail(graph, failure);
+            continue;
         }
 
-        /* Nothing of one request is left for the next */
-        JSUtils::ReportPendingException(cx);
+        this->walk(graph, module);
+        this->settle(graph);
     }
 }
 // }}}
 
 // {{{ Registry
-JSObject *JSModuleLoader::lookup(JSContext *cx, const std::string &key)
+JSModuleLoader::Module *JSModuleLoader::lookup(const std::string &key)
 {
-    JS::RootedString keyStr(cx, JSUtils::NewString(cx, key.c_str()));
-    JS::RootedValue keyVal(cx);
-    JS::RootedValue module(cx);
+    auto found = m_Registry.find(key);
 
-    if (!keyStr) {
-        return nullptr;
-    }
-
-    keyVal.setString(keyStr);
-
-    if (!JS::MapGet(cx, m_Registry, keyVal, &module) || !module.isObject()) {
-        return nullptr;
-    }
-
-    return &module.toObject();
+    return found == m_Registry.end() ? nullptr : found->second.get();
 }
 
-bool JSModuleLoader::remember(JSContext *cx,
-                              const std::string &key,
-                              JS::Handle<JSObject *> module)
+JSModuleLoader::Module *JSModuleLoader::find(v8::Local<v8::Module> module)
 {
-    JS::RootedString keyStr(cx, JSUtils::NewString(cx, key.c_str()));
-    JS::RootedValue keyVal(cx);
-    JS::RootedValue moduleVal(cx, JS::ObjectValue(*module));
+    auto range = m_ByHash.equal_range(module->GetIdentityHash());
 
-    if (!keyStr) {
-        return false;
+    for (auto it = range.first; it != range.second; ++it) {
+        if (it->second->module == module) {
+            return it->second;
+        }
     }
 
-    keyVal.setString(keyStr);
-
-    return JS::MapSet(cx, m_Registry, keyVal, moduleVal);
+    return nullptr;
 }
 
-JSObject *JSModuleLoader::compile(JSContext *cx,
-                                  const char *data,
-                                  size_t len,
-                                  const Location &location)
+JSModuleLoader::Module *JSModuleLoader::add(v8::Local<v8::Module> module,
+                                            const Location &location,
+                                            bool keep)
 {
+    Module *added = new Module();
+
+    added->module.Reset(m_Cx, module);
+    added->location = location;
+
+    m_ByHash.emplace(module->GetIdentityHash(), added);
+
+    if (keep) {
+        m_Registry[KeyOf(location)].reset(added);
+    } else {
+        m_Inline.emplace_back(added);
+    }
+
+    return added;
+}
+
+JSModuleLoader::Module *JSModuleLoader::compile(const char *data,
+                                                size_t len,
+                                                const Location &location,
+                                                bool keep,
+                                                Failure *failure)
+{
+    v8::Isolate *cx                = m_Cx;
+    v8::Local<v8::Context> context = cx->GetCurrentContext();
+    v8::Local<v8::String> source;
+    v8::Local<v8::String> url = JSUtils::NewString(cx, location.url.c_str());
     std::string transpiled;
-    const char *srcData = data ? data : "";
-    size_t srcLen       = data ? len : 0;
 
+    /* A TypeScript file is the JS that is left once its types are removed */
     if (location.kind == kKind_JavaScript
         && IsTypeScriptPath(location.url.c_str())) {
-        if (!TranspileTypeScript(cx, srcData, srcLen, location.url.c_str(),
-                                 &transpiled)) {
+        JSAutoCatch tc(cx);
+
+        if (!TranspileTypeScript(cx, data ? data : "", data ? len : 0,
+                                 location.url.c_str(), &transpiled)) {
+            if (tc.caught()) {
+                failure->error   = tc.exception();
+                failure->message = tc.message();
+            } else {
+                Fail(cx, failure, Format("Failed to read the types of %s",
+                                         location.url.c_str()));
+            }
             return nullptr;
         }
-        srcData = transpiled.data();
-        srcLen  = transpiled.size();
+
+        data = transpiled.data();
+        len  = transpiled.size();
     }
 
-    JS::CompileOptions options(cx);
-    options.setFileAndLine(location.url.c_str(), 1);
-
-    JS::SourceText<mozilla::Utf8Unit> source;
-    if (!source.init(cx, srcData, srcLen, JS::SourceOwnership::Borrowed)) {
+    if (len > static_cast<size_t>(v8::String::kMaxLength)
+        || !v8::String::NewFromUtf8(cx, data ? data : "",
+                                    v8::NewStringType::kNormal,
+                                    static_cast<int>(data ? len : 0))
+                .ToLocal(&source)) {
+        Fail(cx, failure, Format("The module %s is too long", location.url.c_str()));
         return nullptr;
     }
+
+    JSAutoCatch tc(cx);
 
     if (location.kind == kKind_JSON) {
-        return JS::CompileJsonModule(cx, options, source);
+        v8::Local<v8::Value> value;
+
+        if (!v8::JSON::Parse(context, source).ToLocal(&value)) {
+            failure->error   = tc.exception();
+            failure->message = tc.message();
+            return nullptr;
+        }
+
+        std::vector<v8::Local<v8::String>> exported;
+        exported.push_back(JSUtils::Name(cx, "default"));
+
+        Module *added = this->add(
+            v8::Module::CreateSyntheticModule(cx, url, exported,
+                                              JSModuleLoader::SyntheticSteps),
+            location, keep);
+
+        added->exports.Reset(cx, value);
+
+        return added;
     }
 
-    JS::RootedObject module(cx, JS::CompileModule(cx, options, source));
-    JS::RootedString url(cx, JSUtils::NewString(cx, location.url.c_str()));
+    v8::ScriptOrigin origin(url, 0, 0, false, -1, v8::Local<v8::Value>(), false,
+                            false, true);
+    v8::ScriptCompiler::Source text(source, origin);
+    v8::Local<v8::Module> module;
 
-    if (!module || !url) {
+    if (!v8::ScriptCompiler::CompileModule(cx, &text).ToLocal(&module)) {
+        failure->error   = tc.exception();
+        failure->message = tc.message();
         return nullptr;
     }
 
-    /* For import.meta */
-    JS::SetModulePrivate(module, JS::StringValue(url));
-
-    return module;
+    return this->add(module, location, keep);
 }
 // }}}
 
-// {{{ Hooks
-static JSModuleLoader *LoaderOf(JSContext *cx)
+// {{{ Graphs
+static JSModuleLoader *LoaderOf(v8::Isolate *cx)
 {
     NidiumJS *njs = NidiumJS::GetObject(cx);
 
     return njs ? njs->getModuleLoader() : nullptr;
 }
 
-bool JSModuleLoader::LoadHook(JSContext *cx,
-                              JS::Handle<JSScript *> referrer,
-                              JS::Handle<JSObject *> moduleRequest,
-                              JS::Handle<JS::Value> hostDefined,
-                              JS::Handle<JS::Value> payload,
-                              uint32_t lineNumber,
-                              JS::ColumnNumberOneOrigin columnNumber)
+/* { type: "json" } : every |step| values, a name then what it's set to */
+static bool ReadAttributes(v8::Isolate *cx,
+                           v8::Local<v8::FixedArray> attributes,
+                           int step,
+                           bool *json)
 {
-    JSModuleLoader *loader = LoaderOf(cx);
+    v8::Local<v8::Context> context = cx->GetCurrentContext();
 
-    if (!loader || loader->m_Cx != cx) {
-        JS_ReportErrorUTF8(cx, "Modules can't be imported from a thread");
-        return false;
+    *json = false;
+
+    for (int i = 0; i + 1 < attributes->Length(); i += step) {
+        std::string name
+            = ToStdString(cx, attributes->Get(i).As<v8::Value>());
+        std::string value
+            = ToStdString(cx, attributes->Get(i + 1).As<v8::Value>());
+
+        if (name != "type") {
+            continue;
+        }
+
+        if (value != "json") {
+            return false;
+        }
+
+        *json = true;
     }
 
-    return loader->load(cx, referrer, moduleRequest, payload);
+    return true;
 }
 
-bool JSModuleLoader::load(JSContext *cx,
-                          JS::Handle<JSScript *> referrer,
-                          JS::Handle<JSObject *> moduleRequest,
-                          JS::Handle<JS::Value> payload)
+void JSModuleLoader::walk(const std::shared_ptr<Graph> &graph, Module *module)
 {
-    JS::RootedString specifierStr(
-        cx, JS::GetModuleRequestSpecifier(cx, moduleRequest));
-    if (!specifierStr) {
-        return false;
+    v8::Isolate *cx = m_Cx;
+
+    if (graph->done || !graph->visited.insert(module).second) {
+        return;
     }
 
-    JSAutoByteString specifier(cx, specifierStr);
-    if (!specifier.ptr()) {
-        return false;
+    v8::HandleScope scope(cx);
+    v8::Local<v8::Module> jsmodule = module->module.Get(cx);
+
+    if (!module->resolved && jsmodule->IsSourceTextModule()) {
+        v8::Local<v8::Context> context     = cx->GetCurrentContext();
+        v8::Local<v8::FixedArray> requests = jsmodule->GetModuleRequests();
+        std::vector<Location> imports;
+
+        for (int i = 0; i < requests->Length(); i++) {
+            v8::Local<v8::ModuleRequest> request
+                = requests->Get(i).As<v8::ModuleRequest>();
+            std::string specifier = ToStdString(cx, request->GetSpecifier());
+            Location location;
+            Failure failure;
+            std::string error;
+            bool json;
+
+            /* A name, what it's set to and where, for each */
+            if (!ReadAttributes(cx, request->GetImportAttributes(), 3, &json)) {
+                Fail(cx, &failure, Format("Unsupported type of module for \"%s\"",
+                                          specifier.c_str()));
+                this->fail(graph, failure);
+                return;
+            }
+
+            if (!this->resolve(specifier, module->location.url, json, &location,
+                               &error)) {
+                Fail(cx, &failure, error);
+                this->fail(graph, failure);
+                return;
+            }
+
+            imports.push_back(location);
+        }
+
+        module->imports  = std::move(imports);
+        module->resolved = true;
     }
 
-    JS::ModuleType type = JS::GetModuleRequestType(cx, moduleRequest);
+    /* Not a reference : a module that is compiled is added to the registry */
+    for (size_t i = 0; i < module->imports.size() && !graph->done; i++) {
+        Location location = module->imports[i];
 
-    if (type != JS::ModuleType::JavaScript && type != JS::ModuleType::JSON) {
-        JS_ReportErrorUTF8(cx, "Unsupported type of module for \"%s\"",
-                           specifier.ptr());
-        return false;
+        this->require(graph, location);
+    }
+}
+
+void JSModuleLoader::require(const std::shared_ptr<Graph> &graph,
+                             const Location &location)
+{
+    v8::Isolate *cx = m_Cx;
+    std::string key = KeyOf(location);
+    Module *module  = this->lookup(key);
+
+    if (module) {
+        this->walk(graph, module);
+        return;
     }
 
-    std::string from;
+    auto pending = m_Fetches.find(key);
 
-    if (referrer) {
-        const char *filename = JS_GetScriptFilename(referrer);
-        from                 = filename ? filename : "";
+    if (pending != m_Fetches.end()) {
+        pending->second->m_Waiting.push_back(graph);
+        graph->pending++;
+        return;
+    }
+
+    v8::HandleScope scope(cx);
+    Failure failure;
+
+    if (location.kind == kKind_Native) {
+        module = this->loadNative(location, &failure);
+    } else if (location.kind == kKind_CommonJS) {
+        module = this->loadCommonJS(location, &failure);
+    } else if (location.kind == kKind_Import) {
+        module = this->loadImport(location, &failure);
     } else {
-        JS::AutoFilename filename;
+        Path path(location.url.c_str(), true);
+        std::unique_ptr<Stream> stream(path.path() ? path.CreateStream()
+                                                   : nullptr);
 
-        if (JS::DescribeScriptedCaller(&filename, cx) && filename.get()) {
-            from = filename.get();
+        if (!stream) {
+            Fail(cx, &failure, Format("Cannot read the module %s",
+                                      location.url.c_str()));
+            this->fail(graph, failure);
+            return;
+        }
+
+        if (!path.GetScheme()->AllowSyncStream()) {
+            Fetch *fetch = new Fetch(this, key, location, std::move(stream));
+
+            fetch->m_Waiting.push_back(graph);
+            graph->pending++;
+
+            m_Fetches[key].reset(fetch);
+            fetch->start();
+
+            return;
+        }
+
+        char *data = nullptr;
+        size_t len = 0;
+
+        if (!stream->getContentSync(&data, &len)) {
+            free(data);
+            Fail(cx, &failure, Format("Failed to read the module %s",
+                                      location.url.c_str()));
+            this->fail(graph, failure);
+            return;
+        }
+
+        if (location.kind == kKind_JavaScript
+            && IsCommonJS(location.url, data ? data : "", data ? len : 0)) {
+            free(data);
+            module = this->loadCommonJS(location, &failure);
+        } else {
+            module = this->compile(data, len, location, true, &failure);
+            free(data);
         }
     }
-
-    Location location;
-
-    if (!this->resolve(cx, specifier.ptr(), from,
-                       type == JS::ModuleType::JSON, &location)) {
-        return false;
-    }
-
-    std::string key = KeyOf(location);
-    JS::RootedObject module(cx, this->lookup(cx, key));
 
     if (!module) {
-        if (JS_IsExceptionPending(cx)) {
-            return false;
-        }
-
-        auto pending = m_Fetches.find(key);
-
-        if (pending != m_Fetches.end()) {
-            pending->second->m_Waiting.push_back(std::make_unique<Request>(
-                cx, referrer, moduleRequest, payload));
-            return true;
-        }
-
-        if (location.kind == kKind_CommonJS) {
-            char *name = strdup(location.url.c_str() + strlen("nidium:"));
-            JS::RootedValue exports(cx, m_Modules->m_Main->require(name));
-
-            free(name);
-
-            if (exports.isUndefined() && JS_IsExceptionPending(cx)) {
-                return false;
-            }
-
-            module = JS::CreateDefaultExportSyntheticModule(cx, exports);
-        } else if (location.kind == kKind_Import) {
-            Path path(location.url.c_str(), true);
-
-            if (!path.path() || !path.GetScheme()->AllowSyncStream()) {
-                JS_ReportErrorUTF8(cx, "Cannot import %s from this location",
-                                   location.url.c_str());
-                return false;
-            }
-
-            /* require.ImportLoader(url) : the framework reads and evaluates the file */
-            JS::RootedObject global(cx, JS::CurrentGlobalOrNull(cx));
-            JS::RootedValue require(cx);
-            JS::RootedValue loader(cx);
-
-            if (!global || !JS_GetProperty(cx, global, "require", &require)) {
-                return false;
-            }
-
-            if (require.isObject()) {
-                JS::RootedObject requireObj(cx, &require.toObject());
-
-                if (!JS_GetProperty(cx, requireObj, "ImportLoader", &loader)) {
-                    return false;
-                }
-            }
-
-            if (!loader.isObject() || !JS::IsCallable(&loader.toObject())) {
-                JS_ReportErrorUTF8(cx, "Cannot import %s : no loader for this kind of file",
-                                   location.url.c_str());
-                return false;
-            }
-
-            JS::RootedValueArray<1> loaderArgs(cx);
-            JS::RootedString url(cx, JSUtils::NewString(cx, location.url.c_str()));
-            JS::RootedValue exports(cx);
-
-            if (!url) {
-                return false;
-            }
-
-            loaderArgs[0].setString(url);
-
-            if (!JSUtils::CallFunctionValue(cx, global, loader, loaderArgs, &exports)) {
-                return false;
-            }
-
-            module = JS::CreateDefaultExportSyntheticModule(cx, exports);
-        } else {
-            Path path(location.url.c_str(), true);
-            std::unique_ptr<Stream> stream(path.path() ? path.CreateStream()
-                                                       : nullptr);
-
-            if (!stream) {
-                JS_ReportErrorUTF8(cx, "Cannot read the module %s",
-                                   location.url.c_str());
-                return false;
-            }
-
-            if (!path.GetScheme()->AllowSyncStream()) {
-                Fetch *fetch
-                    = new Fetch(this, key, location, std::move(stream));
-
-                fetch->m_Waiting.push_back(std::make_unique<Request>(
-                    cx, referrer, moduleRequest, payload));
-                m_Fetches[key].reset(fetch);
-                fetch->start();
-
-                return true;
-            }
-
-            char *data = nullptr;
-            size_t len = 0;
-
-            if (!stream->getContentSync(&data, &len)) {
-                free(data);
-                JS_ReportErrorUTF8(cx, "Failed to read the module %s",
-                                   location.url.c_str());
-                return false;
-            }
-
-            if (location.kind == kKind_JavaScript
-                && IsCommonJS(location.url, data ? data : "", data ? len : 0)) {
-                free(data);
-                module = this->loadCommonJS(cx, location);
-            } else {
-                module = this->compile(cx, data, len, location);
-                free(data);
-            }
-        }
-
-        if (!module || !this->remember(cx, key, module)) {
-            return false;
-        }
+        this->fail(graph, failure);
+        return;
     }
 
-    return this->finish(cx, referrer, moduleRequest, payload, module);
+    this->walk(graph, module);
 }
 
-bool JSModuleLoader::finish(JSContext *cx,
-                            JS::Handle<JSScript *> referrer,
-                            JS::Handle<JSObject *> moduleRequest,
-                            JS::Handle<JS::Value> payload,
-                            JS::Handle<JSObject *> module)
+void JSModuleLoader::fail(const std::shared_ptr<Graph> &graph,
+                          const Failure &failure)
 {
-    JS::RootedObject payloadObj(cx, &payload.toObject());
+    v8::Isolate *cx = m_Cx;
 
-    if (!JS::IsPromiseObject(payloadObj)) {
-        /* A static import : the engine goes on with the graph */
-        return JS::FinishLoadingImportedModule(cx, referrer, moduleRequest,
-                                               payload, module, false);
+    if (graph->done) {
+        return;
     }
+
+    graph->done   = true;
+    graph->failed = true;
+
+    v8::Local<v8::Value> error = failure.error;
+
+    if (error.IsEmpty()) {
+        error = v8::Undefined(cx);
+    }
+
+    if (graph->sync) {
+        graph->error.Reset(cx, error);
+        return;
+    }
+
+    if (graph->dynamic) {
+        (void)graph->resolver.Get(cx)->Reject(cx->GetCurrentContext(), error);
+        return;
+    }
+
+    JSUtils::ReportUncaught(cx, error, failure.message);
+}
+
+/* The module each import of a module stands for : they are all there */
+v8::MaybeLocal<v8::Module>
+JSModuleLoader::ResolveHook(v8::Local<v8::Context> context,
+                            size_t index,
+                            v8::Local<v8::Module> referrer)
+{
+    v8::Isolate *cx        = v8::Isolate::GetCurrent();
+    JSModuleLoader *loader = LoaderOf(cx);
+    Module *from           = loader ? loader->find(referrer) : nullptr;
+    Module *module         = nullptr;
+
+    if (from && index < from->imports.size()) {
+        module = loader->lookup(KeyOf(from->imports[index]));
+    }
+
+    if (!module) {
+        JSUtils::ReportError(cx, "A module was not loaded");
+        return v8::MaybeLocal<v8::Module>();
+    }
+
+    return module->module.Get(cx);
+}
+
+bool JSModuleLoader::link(Module *module,
+                          Failure *failure,
+                          v8::Local<v8::Promise> *promise)
+{
+    v8::Isolate *cx                = m_Cx;
+    v8::Local<v8::Context> context = cx->GetCurrentContext();
+    v8::Local<v8::Module> jsmodule = module->module.Get(cx);
+    JSAutoCatch tc(cx);
 
     /*
-        import() : the promise is settled once the imports of the module are
-        there too
+        What a module throws rejects the promise of its evaluation. The one of
+        a main module is handled by nobody : it's reported with the other
+        unhandled rejections.
     */
-    JS::RootedObject state(cx, JS_NewPlainObject(cx));
-    JS::RootedValue moduleVal(cx, JS::ObjectValue(*module));
-    JS::RootedValue requestVal(cx, JS::ObjectValue(*moduleRequest));
+    if (!jsmodule
+             ->InstantiateModule(
+                 context, static_cast<v8::Module::ResolveModuleByIndexCallback>(
+                              JSModuleLoader::ResolveHook))
+             .FromMaybe(false)
+        || !jsmodule->Evaluate(context).ToLocal(promise)) {
+        failure->error   = tc.exception();
+        failure->message = tc.message();
 
-    if (!state || !JS_DefineProperty(cx, state, "module", moduleVal, 0)
-        || !JS_DefineProperty(cx, state, "request", requestVal, 0)
-        || !JS_DefineProperty(cx, state, "payload", payload, 0)) {
         return false;
     }
 
-    JS::RootedValue hostDefined(cx, JS::ObjectValue(*state));
-
-    return JS::LoadRequestedModules(cx, module, hostDefined, OnDynamicLoaded,
-                                    OnDynamicRejected);
+    return true;
 }
 
-bool JSModuleLoader::OnDynamicLoaded(JSContext *cx,
-                                     JS::Handle<JS::Value> hostDefined)
+void JSModuleLoader::settle(const std::shared_ptr<Graph> &graph)
 {
-    JS::RootedObject state(cx, &hostDefined.toObject());
-    JS::RootedValue moduleVal(cx);
-    JS::RootedValue requestVal(cx);
-    JS::RootedValue payload(cx);
+    v8::Isolate *cx = m_Cx;
 
-    if (!JS_GetProperty(cx, state, "module", &moduleVal)
-        || !JS_GetProperty(cx, state, "request", &requestVal)
-        || !JS_GetProperty(cx, state, "payload", &payload)) {
-        return false;
+    if (graph->done || graph->pending > 0) {
+        return;
     }
 
-    JS::RootedObject module(cx, &moduleVal.toObject());
-    JS::RootedObject request(cx, &requestVal.toObject());
+    if (!graph->root) {
+        graph->root = this->lookup(KeyOf(graph->rootLocation));
+    }
 
-    /* Linked and evaluated by a job : never during the import() call */
-    return JS::FinishLoadingImportedModule(cx, nullptr, request, payload,
-                                           module, true);
+    if (graph->dynamic) {
+        /*
+            Linked and evaluated by a job : never during the import() call.
+            The graph isn't done until then.
+        */
+        graph->done = true;
+
+        cx->EnqueueMicrotask(JSModuleLoader::FinishDynamic,
+                             new std::shared_ptr<Graph>(graph));
+        return;
+    }
+
+    graph->done = true;
+
+    v8::HandleScope scope(cx);
+    v8::Local<v8::Promise> promise;
+    Failure failure;
+
+    if (!graph->root || !this->link(graph->root, &failure, &promise)) {
+        graph->failed = true;
+        JSUtils::ReportUncaught(cx,
+                                failure.error.IsEmpty()
+                                    ? v8::Local<v8::Value>(v8::Undefined(cx))
+                                    : failure.error,
+                                failure.message);
+    }
 }
 
-bool JSModuleLoader::OnDynamicRejected(JSContext *cx,
-                                       JS::Handle<JS::Value> hostDefined,
-                                       JS::Handle<JS::Value> error)
+void JSModuleLoader::FinishDynamic(void *data)
 {
-    JS::RootedObject state(cx, &hostDefined.toObject());
-    JS::RootedValue payload(cx);
+    std::shared_ptr<Graph> *held = static_cast<std::shared_ptr<Graph> *>(data);
+    std::shared_ptr<Graph> graph = *held;
 
-    if (!JS_GetProperty(cx, state, "payload", &payload)) {
-        return false;
+    delete held;
+
+    JSModuleLoader *loader = graph->loader;
+    v8::Isolate *cx        = loader->m_Cx;
+    v8::HandleScope scope(cx);
+    v8::Local<v8::Context> context            = cx->GetCurrentContext();
+    v8::Local<v8::Promise::Resolver> resolver = graph->resolver.Get(cx);
+    v8::Local<v8::Promise> promise;
+    Failure failure;
+
+    if (!graph->root || !loader->link(graph->root, &failure, &promise)) {
+        (void)resolver->Reject(context,
+                               failure.error.IsEmpty()
+                                   ? v8::Local<v8::Value>(v8::Undefined(cx))
+                                   : failure.error);
+        return;
     }
 
-    return JS::FinishLoadingImportedModuleFailed(cx, payload, error);
+    /* The promise of import() is the namespace, once the module ran */
+    v8::Local<v8::Array> state = v8::Array::New(cx, 2);
+
+    (void)state->Set(context, 0, resolver);
+    (void)state->Set(context, 1,
+                     graph->root->module.Get(cx)->GetModuleNamespace());
+
+    v8::Local<v8::Function> fulfilled, rejected;
+
+    if (v8::Function::New(context, OnDynamicFulfilled, state).ToLocal(&fulfilled)
+        && v8::Function::New(context, OnDynamicRejected, state)
+               .ToLocal(&rejected)) {
+        (void)promise->Then(context, fulfilled, rejected);
+    }
 }
 
-bool JSModuleLoader::MetadataHook(JSContext *cx,
-                                  JS::Handle<JSObject *> module,
-                                  JS::Handle<JSObject *> meta)
+void JSModuleLoader::OnDynamicFulfilled(
+    const v8::FunctionCallbackInfo<v8::Value> &info)
 {
-    JS::RootedValue location(cx, JS::GetModulePrivate(module));
+    v8::Isolate *cx                = info.GetIsolate();
+    v8::Local<v8::Context> context = cx->GetCurrentContext();
+    v8::Local<v8::Array> state     = info.DataV2().As<v8::Value>().As<v8::Array>();
+    v8::Local<v8::Value> resolver, ns;
 
-    if (!location.isString()) {
-        return true;
+    if (state->Get(context, 0).ToLocal(&resolver)
+        && state->Get(context, 1).ToLocal(&ns)) {
+        (void)resolver.As<v8::Promise::Resolver>()->Resolve(context, ns);
+    }
+}
+
+void JSModuleLoader::OnDynamicRejected(
+    const v8::FunctionCallbackInfo<v8::Value> &info)
+{
+    v8::Isolate *cx                = info.GetIsolate();
+    v8::Local<v8::Context> context = cx->GetCurrentContext();
+    v8::Local<v8::Array> state     = info.DataV2().As<v8::Value>().As<v8::Array>();
+    v8::Local<v8::Value> resolver;
+
+    if (state->Get(context, 0).ToLocal(&resolver)) {
+        (void)resolver.As<v8::Promise::Resolver>()->Reject(context, info[0]);
+    }
+}
+// }}}
+
+// {{{ Hooks
+/* import() */
+v8::MaybeLocal<v8::Promise>
+JSModuleLoader::ImportHook(v8::Local<v8::Context> context,
+                           v8::Local<v8::Data> hostDefined,
+                           v8::Local<v8::Value> referrer,
+                           v8::Local<v8::String> specifier,
+                           v8::Local<v8::FixedArray> attributes)
+{
+    v8::Isolate *cx        = v8::Isolate::GetCurrent();
+    JSModuleLoader *loader = LoaderOf(cx);
+    v8::Local<v8::Promise::Resolver> resolver;
+
+    if (!v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
+        return v8::MaybeLocal<v8::Promise>();
     }
 
-    JS::RootedString locationStr(cx, location.toString());
-    JSAutoByteString filename(cx, locationStr);
+    auto reject = [&](const std::string &message) {
+        (void)resolver->Reject(
+            context,
+            v8::Exception::Error(JSUtils::NewString(cx, message.c_str())));
 
-    if (!filename.ptr()) {
-        return false;
+        return resolver->GetPromise();
+    };
+
+    if (!loader || loader->m_Cx != cx) {
+        return reject("Modules can't be imported from a thread");
     }
+
+    std::string name = ToStdString(cx, specifier);
+    std::string from = ToStdString(cx, referrer);
+    std::string error;
+    bool json;
+
+    /* A name and what it's set to, for each */
+    if (!ReadAttributes(cx, attributes, 2, &json)) {
+        return reject(
+            Format("Unsupported type of module for \"%s\"", name.c_str()));
+    }
+
+    std::shared_ptr<Graph> graph = std::make_shared<Graph>();
+
+    graph->loader  = loader;
+    graph->dynamic = true;
+    graph->resolver.Reset(cx, resolver);
+
+    if (!loader->resolve(name, from, json, &graph->rootLocation, &error)) {
+        return reject(error);
+    }
+
+    loader->require(graph, graph->rootLocation);
+    loader->settle(graph);
+
+    return resolver->GetPromise();
+}
+
+/* import.meta */
+void JSModuleLoader::MetaHook(v8::Local<v8::Context> context,
+                              v8::Local<v8::Module> module,
+                              v8::Local<v8::Object> meta)
+{
+    v8::Isolate *cx        = v8::Isolate::GetCurrent();
+    JSModuleLoader *loader = LoaderOf(cx);
+    Module *known          = loader ? loader->find(module) : nullptr;
+
+    if (!known) {
+        return;
+    }
+
+    const std::string &filename = known->location.url;
 
     /* A file of the disk has no scheme */
-    std::string url = filename.ptr();
+    std::string url = filename;
 
     if (Core::Path::IsAbsolutePath(url.c_str())) {
         url = "file://" + url;
     }
 
-    std::string dir = filename.ptr();
+    std::string dir = filename;
     size_t slash    = dir.find_last_of('/');
 
     if (slash != std::string::npos && slash > 0) {
         dir.erase(slash);
     }
 
-    JS::RootedString urlStr(cx, JSUtils::NewString(cx, url.c_str()));
-    JS::RootedString dirStr(cx, JSUtils::NewString(cx, dir.c_str()));
-
-    /* The module made for a CommonJS file reads what the file exports */
-    JSModuleLoader *loader = LoaderOf(cx);
-
-    if (loader) {
-        auto commonjs = loader->m_CommonJS.find(filename.ptr());
-
-        if (commonjs != loader->m_CommonJS.end()) {
-            JS::RootedValue exports(cx, *commonjs->second);
-
-            if (!JS_DefineProperty(cx, meta, "commonjs", exports, 0)) {
-                return false;
-            }
-        }
-    }
-
-    return urlStr && dirStr
-           && JS_DefineProperty(cx, meta, "url", urlStr, JSPROP_ENUMERATE)
-           && JS_DefineProperty(cx, meta, "filename", locationStr,
-                                JSPROP_ENUMERATE)
-           && JS_DefineProperty(cx, meta, "dirname", dirStr, JSPROP_ENUMERATE);
+    (void)meta->CreateDataProperty(context, JSUtils::Name(cx, "url"),
+                                   JSUtils::NewString(cx, url.c_str()));
+    (void)meta->CreateDataProperty(context, JSUtils::Name(cx, "filename"),
+                                   JSUtils::NewString(cx, filename.c_str()));
+    (void)meta->CreateDataProperty(context, JSUtils::Name(cx, "dirname"),
+                                   JSUtils::NewString(cx, dir.c_str()));
 }
 // }}}
 
 // {{{ Main modules
-bool JSModuleLoader::OnMainLoaded(JSContext *cx,
-                                  JS::Handle<JS::Value> hostDefined)
-{
-    JS::RootedObject module(cx, &hostDefined.toObject());
-    JS::RootedValue promise(cx);
-
-    /*
-        What a module throws rejects its promise, which nobody handles : it's
-        reported with the other unhandled rejections.
-    */
-    if (!JS::ModuleLink(cx, module)
-        || !JS::ModuleEvaluate(cx, module, &promise)) {
-        JSUtils::ReportPendingException(cx);
-    }
-
-    return true;
-}
-
-bool JSModuleLoader::OnMainRejected(JSContext *cx,
-                                    JS::Handle<JS::Value> hostDefined,
-                                    JS::Handle<JS::Value> error)
-{
-    JS_SetPendingException(cx, error);
-    JSUtils::ReportPendingException(cx);
-
-    return true;
-}
-
 bool JSModuleLoader::evaluate(const char *data,
                               size_t len,
                               const char *location,
                               bool isInline)
 {
-    JSContext *cx = m_Cx;
+    v8::Isolate *cx = m_Cx;
     JSAutoEntry entry(cx);
+    v8::HandleScope scope(cx);
     Path path(location, true);
     Location where;
 
     where.url = path.path() ? path.path() : location;
 
-    std::string key = KeyOf(where);
-    JS::RootedObject module(cx, isInline ? nullptr : this->lookup(cx, key));
+    Module *module = isInline ? nullptr : this->lookup(KeyOf(where));
 
     if (!module) {
-        module = this->compile(cx, data, len, where);
+        Failure failure;
 
-        if (!module || (!isInline && !this->remember(cx, key, module))) {
-            JSUtils::ReportPendingException(cx);
+        module = this->compile(data, len, where, !isInline, &failure);
+
+        if (!module) {
+            JSUtils::ReportUncaught(cx, failure.error, failure.message);
             return false;
         }
     }
 
-    JS::RootedValue hostDefined(cx, JS::ObjectValue(*module));
+    std::shared_ptr<Graph> graph = std::make_shared<Graph>();
 
-    if (!JS::LoadRequestedModules(cx, module, hostDefined, OnMainLoaded,
-                                  OnMainRejected)) {
-        JSUtils::ReportPendingException(cx);
-        return false;
-    }
+    graph->loader       = this;
+    graph->root         = module;
+    graph->rootLocation = where;
 
-    return true;
+    this->walk(graph, module);
+    this->settle(graph);
+
+    return !graph->failed;
 }
 
-bool JSModuleLoader::OnSyncLoaded(JSContext *cx,
-                                  JS::Handle<JS::Value> hostDefined)
+/*
+    require() of an ES module : everything it imports must be there at once,
+    and it must not await.
+*/
+bool JSModuleLoader::requireSync(const char *data,
+                                 size_t len,
+                                 const char *location,
+                                 v8::Local<v8::Value> *ns)
 {
-    JSModuleLoader *loader = LoaderOf(cx);
-    JS::RootedObject module(cx, &hostDefined.toObject());
-    JS::RootedValue promise(cx);
-
-    if (!JS::ModuleIsLinked(module)) {
-        if (!JS::ModuleLink(cx, module)
-            || !JS::ModuleEvaluate(cx, module, &promise)) {
-            if (loader) {
-                loader->m_SyncDone   = true;
-                loader->m_SyncFailed = true;
-            }
-            return false;
-        }
-        if (promise.isObject()) {
-            JS::RootedObject promiseObj(cx, &promise.toObject());
-            if (!JS::ThrowOnModuleEvaluationFailure(
-                    cx, promiseObj, JS::ThrowModuleErrorsSync)) {
-                if (loader) {
-                    loader->m_SyncDone   = true;
-                    loader->m_SyncFailed = true;
-                }
-                return false;
-            }
-        }
-    }
-
-    if (loader) {
-        loader->m_SyncDone = true;
-    }
-
-    return true;
-}
-
-bool JSModuleLoader::OnSyncRejected(JSContext *cx,
-                                    JS::Handle<JS::Value> hostDefined,
-                                    JS::Handle<JS::Value> error)
-{
-    JSModuleLoader *loader = LoaderOf(cx);
-
-    JS_SetPendingException(cx, error);
-    if (loader) {
-        loader->m_SyncDone   = true;
-        loader->m_SyncFailed = true;
-    }
-
-    return false;
-}
-
-JSObject *JSModuleLoader::requireSync(JSContext *cx,
-                                      const char *data,
-                                      size_t len,
-                                      const char *location)
-{
+    v8::Isolate *cx                = m_Cx;
+    v8::Local<v8::Context> context = cx->GetCurrentContext();
     Path path(location, true);
     Location where;
 
     where.url = path.path() ? path.path() : location;
 
-    std::string key = KeyOf(where);
-    JS::RootedObject module(cx, this->lookup(cx, key));
+    Module *module = this->lookup(KeyOf(where));
 
     if (!module) {
-        if (JS_IsExceptionPending(cx)) {
-            return nullptr;
-        }
-        module = this->compile(cx, data, len, where);
-        if (!module || !this->remember(cx, key, module)) {
-            return nullptr;
+        Failure failure;
+
+        module = this->compile(data, len, where, true, &failure);
+
+        if (!module) {
+            JSUtils::Throw(cx, failure.error.IsEmpty()
+                                   ? v8::Local<v8::Value>(v8::Undefined(cx))
+                                   : failure.error);
+            return false;
         }
     }
 
-    if (!JS::ModuleIsLinked(module)) {
-        bool prevDone   = m_SyncDone;
-        bool prevFailed = m_SyncFailed;
-        m_SyncDone      = false;
-        m_SyncFailed    = false;
+    v8::Local<v8::Module> jsmodule = module->module.Get(cx);
 
-        JS::RootedValue hostDefined(cx, JS::ObjectValue(*module));
-        bool ok = JS::LoadRequestedModules(cx, module, hostDefined,
-                                           OnSyncLoaded, OnSyncRejected);
+    if (jsmodule->GetStatus() == v8::Module::kUninstantiated) {
+        std::shared_ptr<Graph> graph = std::make_shared<Graph>();
 
-        bool done   = m_SyncDone;
-        bool failed = m_SyncFailed;
-        m_SyncDone   = prevDone;
-        m_SyncFailed = prevFailed;
+        graph->loader       = this;
+        graph->root         = module;
+        graph->rootLocation = where;
+        graph->sync         = true;
 
-        if (!ok || failed || JS_IsExceptionPending(cx)) {
-            return nullptr;
+        this->walk(graph, module);
+
+        if (graph->failed) {
+            JSUtils::Throw(cx, graph->error.Get(cx));
+            return false;
         }
-        if (!done) {
-            JS_ReportErrorUTF8(
+
+        /* Nothing more happens to it : the files that come are only kept */
+        graph->done = true;
+
+        if (graph->pending > 0) {
+            return JSUtils::ReportError(
                 cx,
                 "Cannot require() ES module \"%s\" with asynchronous dependencies",
                 where.url.c_str());
-            return nullptr;
+        }
+
+        /* What doesn't link is thrown */
+        if (!jsmodule
+                 ->InstantiateModule(
+                     context,
+                     static_cast<v8::Module::ResolveModuleByIndexCallback>(
+                         JSModuleLoader::ResolveHook))
+                 .FromMaybe(false)) {
+            return false;
         }
     }
 
-    return JS::GetModuleNamespace(cx, module);
+    if (jsmodule->GetStatus() == v8::Module::kInstantiated) {
+        v8::Local<v8::Value> result;
+
+        if (!jsmodule->Evaluate(context).ToLocal(&result)) {
+            return false;
+        }
+
+        /* What a module throws rejects the promise of its evaluation */
+        if (result->IsPromise()) {
+            v8::Local<v8::Promise> promise = result.As<v8::Promise>();
+
+            if (promise->State() == v8::Promise::kRejected) {
+                promise->MarkAsHandled();
+                JSUtils::Throw(cx, promise->Result());
+                return false;
+            }
+
+            if (promise->State() == v8::Promise::kPending) {
+                return JSUtils::ReportError(
+                    cx, "Cannot require() ES module \"%s\" : it awaits",
+                    where.url.c_str());
+            }
+        }
+    }
+
+    if (jsmodule->GetStatus() == v8::Module::kErrored) {
+        JSUtils::Throw(cx, jsmodule->GetException());
+        return false;
+    }
+
+    *ns = jsmodule->GetModuleNamespace();
+
+    return true;
 }
 
 bool JSModuleLoader::HasESMSyntax(const char *source, size_t len)
@@ -1504,26 +1969,25 @@ bool JSModuleLoader::IsModuleFile(const char *location)
     if (EndsWith(location, ".mjs") || EndsWith(location, ".mts")) {
         return true;
     }
-    if (EndsWith(location, ".ts") || EndsWith(location, ".tsx")) {
-        std::string content;
-        if (ReadFile(location, &content)) {
-            return HasModuleSyntax(content.data(), content.size());
-        }
+    if (EndsWith(location, ".cjs") || EndsWith(location, ".cts")) {
+        return false;
     }
-    return false;
+
+    /* By what it has : a script can neither import nor export */
+    std::string content;
+
+    return ReadFile(location, &content)
+           && HasModuleSyntax(content.data(), content.size());
 }
 // }}}
 
-void JSModuleLoader::InstallHooks(JSContext *cx)
+void JSModuleLoader::InstallHooks(v8::Isolate *cx)
 {
-    JSRuntime *rt = JS_GetRuntime(cx);
-
-    JS::SetModuleLoadHook(rt, JSModuleLoader::LoadHook);
-    JS::SetModuleMetadataHook(rt, JSModuleLoader::MetadataHook);
+    cx->SetHostImportModuleDynamicallyCallback(JSModuleLoader::ImportHook);
+    cx->SetHostInitializeImportMetaObjectCallback(JSModuleLoader::MetaHook);
 }
 
-JSModuleLoader::JSModuleLoader(JSContext *cx, JSModules *modules)
-    : m_Cx(cx), m_Modules(modules), m_Registry(cx, JS::NewMapObject(cx))
+JSModuleLoader::JSModuleLoader(v8::Isolate *cx) : m_Cx(cx)
 {
 }
 
@@ -1531,8 +1995,13 @@ JSModuleLoader::~JSModuleLoader()
 {
     /* With what they keep alive, before the context goes */
     m_Fetches.clear();
-    m_CommonJS.clear();
-    m_Registry.reset();
+    m_ByHash.clear();
+    m_Inline.clear();
+    m_Registry.clear();
+
+    for (void *library : m_Libraries) {
+        dlclose(library);
+    }
 }
 
 } // namespace Binding

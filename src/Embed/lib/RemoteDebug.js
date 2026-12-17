@@ -23,6 +23,16 @@
     doesn't use it doesn't load this file.
 */
 
+/*
+    The debugger (pauses, breakpoints, scopes) and the profiler domain are written over the Debugger API
+    of SpiderMonkey (DebuggerCompartment, Binding/JSDebugger.cpp). V8 has no such API : its inspector
+    would be another implementation. Known regression of the V8 port : refuse to load, once and clearly.
+*/
+if (typeof DebuggerCompartment != "function") {
+    throw new Error("RemoteDebug (DevTools) needs the Debugger API of SpiderMonkey, which this JavaScript engine "
+                    + "doesn't have: --inspect and <application debug=\"true\"> are not available on V8 yet");
+}
+
 const DEFAULT_PORT      = 9223;
 const DEFAULT_HOST      = "127.0.0.1";
 /* The browser that shows DevTools serves its frontend there (see openFrontend()) */

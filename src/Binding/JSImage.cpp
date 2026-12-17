@@ -25,12 +25,12 @@ using Nidium::IO::File;
 namespace Nidium {
 namespace Binding {
 
-bool JSImage::JSObjectIs(JSContext *cx, JS::HandleObject obj)
+bool JSImage::JSObjectIs(v8::Isolate *cx, v8::Local<v8::Object> obj)
 {
     return JSImage::InstanceOf(obj);
 }
 
-Image *JSImage::JSObjectToImage(JS::HandleObject obj)
+Image *JSImage::JSObjectToImage(v8::Local<v8::Object> obj)
 {
     JSImage *jsimage = GetInstance(obj);
     if (jsimage == nullptr) {
@@ -76,22 +76,14 @@ void JSImage::cancelLoad()
     (PNG, JPEG, BMP, WebP, GIF, SVG...). The bytes are copied, |load| or
     |error| is fired later, as for a path.
 */
-bool JSImage::setupWithBytes(JS::HandleObject obj)
+bool JSImage::setupWithBytes(v8::Local<v8::Object> obj)
 {
     std::string *bytes = new std::string();
     {
-        JS::AutoCheckCannotGC nogc;
-        bool shared;
         uint8_t *data = nullptr;
         size_t len    = 0;
 
-        if (JS::IsArrayBufferObject(obj)) {
-            JS::GetArrayBufferLengthAndData(obj, &len, &shared, &data);
-        } else {
-            data = static_cast<uint8_t *>(
-                JS_GetArrayBufferViewData(obj, &shared, nogc));
-            len = JS_GetArrayBufferViewByteLength(obj);
-        }
+        JSUtils::GetBufferData(obj, &data, &len);
         if (data && len) {
             bytes->assign(reinterpret_cast<const char *>(data), len);
         }
@@ -118,8 +110,8 @@ void JSImage::onMessage(const SharedMessages::Message &msg)
                 : Image::CreateFromEncoded(bytes->data(), bytes->size());
             delete bytes;
 
-            JS::RootedObject eventObj(m_Cx, JSEvents::CreateEventObject(m_Cx));
-            JS::RootedValue eventValue(m_Cx, JS::ObjectOrNullValue(eventObj));
+            v8::Local<v8::Object> eventObj = JSEvents::CreateEventObject(m_Cx);
+            v8::Local<v8::Value> eventValue = JSUtils::ObjectOrNullValue(m_Cx, eventObj);
             JSObjectBuilder obj(m_Cx, eventObj);
 
             if (!image) {
@@ -130,27 +122,27 @@ void JSImage::onMessage(const SharedMessages::Message &msg)
             if (image) {
                 delete m_Image;
                 m_Image = image;
-                this->fireJSEvent("load", &eventValue);
+                this->fireJSEvent("load", eventValue);
             } else {
-                this->fireJSEvent("error", &eventValue);
+                this->fireJSEvent("error", eventValue);
             }
 
             break;
         }
         case Stream::kEvents_Error: {
-            JS::RootedObject eventObj(m_Cx, JSEvents::CreateEventObject(m_Cx));
-            JS::RootedValue eventValue(m_Cx);
+            v8::Local<v8::Object> eventObj = JSEvents::CreateEventObject(m_Cx);
+            v8::Local<v8::Value> eventValue;
             JSObjectBuilder obj(m_Cx, eventObj);
             char err[128];
 
-            eventValue.setObjectOrNull(eventObj);
+            eventValue = JSUtils::ObjectOrNullValue(m_Cx, eventObj);
 
             snprintf(err, 128, "Stream error. Code : %d\n",
                      msg.m_Args[0].toInt());
             obj.set("error", err);
 
             this->unroot();
-            this->fireJSEvent("error", &eventValue);
+            this->fireJSEvent("error", eventValue);
 
             // XXX : Should we delete the stream here ?
 
@@ -158,17 +150,17 @@ void JSImage::onMessage(const SharedMessages::Message &msg)
         }
         case Stream::kEvents_ReadBuffer: {
             ape_global *ape = (ape_global *)NidiumJS::GetContextPrivate(m_Cx);
-            JS::RootedObject eventObj(m_Cx, JSEvents::CreateEventObject(m_Cx));
-            JS::RootedValue eventValue(m_Cx);
+            v8::Local<v8::Object> eventObj = JSEvents::CreateEventObject(m_Cx);
+            v8::Local<v8::Value> eventValue;
             JSObjectBuilder obj(m_Cx, eventObj);
 
-            eventValue.setObjectOrNull(eventObj);
+            eventValue = JSUtils::ObjectOrNullValue(m_Cx, eventObj);
 
             if (this->setupWithBuffer((buffer *)msg.m_Args[0].toPtr())) {
-                this->fireJSEvent("load", &eventValue);
+                this->fireJSEvent("load", eventValue);
             } else {
                 obj.set("error", "Invalid data");
-                this->fireJSEvent("error", &eventValue);
+                this->fireJSEvent("error", eventValue);
             }
 
             timer_dispatch_async(delete_stream, m_Stream);
@@ -203,36 +195,36 @@ bool JSImage::setupWithBuffer(buffer *buf)
     return true;
 }
 
-JSObject * JSImage::BuildImageObject(JSContext *cx, Image *image, const char name[])
+v8::Local<v8::Object> JSImage::BuildImageObject(v8::Isolate *cx, Image *image, const char name[])
 {
     if (!image) {
-        return nullptr;
+        return {};
     }
 
     JSImage *nimg = new JSImage();
 
     nimg->m_Image = image;
 
-    JS::RootedObject ret(cx, JSImage::CreateObject(cx, nimg));
+    v8::Local<v8::Object> ret = JSImage::CreateObject(cx, nimg);
 
     return ret;
 }
 
-bool JSImage::JSSetter_src(JSContext *cx, JS::MutableHandleValue vp)
+bool JSImage::JSSetter_src(v8::Isolate *cx, v8::Local<v8::Value> vp)
 {
     if (m_Path) {
         delete(m_Path);
         m_Path = nullptr;
     }
-    if (vp.isObject()) {
-        JS::RootedObject bytesObj(cx, &vp.toObject());
-        if (JS::IsArrayBufferObject(bytesObj)
-            || JS_IsArrayBufferViewObject(bytesObj)) {
+    if (vp->IsObject()) {
+        v8::Local<v8::Object> bytesObj = vp.As<v8::Object>();
+        if (bytesObj->IsArrayBuffer()
+            || bytesObj->IsArrayBufferView()) {
             return this->setupWithBytes(bytesObj);
         }
     }
-    if (vp.isString()) {
-        JS::RootedString vpStr(cx, JS::ToString(cx, vp));
+    if (vp->IsString()) {
+        v8::Local<v8::String> vpStr = JSUtils::ToString(cx, vp);
         JSAutoByteString imgPath(cx, vpStr);
 
         this->cancelLoad();
@@ -242,7 +234,7 @@ bool JSImage::JSSetter_src(JSContext *cx, JS::MutableHandleValue vp)
         Stream *stream = Stream::Create(*m_Path);
 
         if (stream == NULL) {
-            JS_ReportErrorUTF8(cx, "Invalid path");
+            JSUtils::ReportError(cx, "Invalid path");
             /* The destructor would delete it again */
             delete(m_Path);
             m_Path = nullptr;
@@ -254,13 +246,13 @@ bool JSImage::JSSetter_src(JSContext *cx, JS::MutableHandleValue vp)
 
         stream->setListener(this);
         stream->getContent();
-    } else if (vp.isObject()) {
-        JS::RootedObject fileObj(cx, vp.toObjectOrNull());
+    } else if (vp->IsObject()) {
+        v8::Local<v8::Object> fileObj = JSUtils::ToObjectOrNull(vp);
         JSFile *jsfile = JSFile::GetInstance(fileObj);
         File *file = jsfile ? jsfile->getFile() : nullptr;
 
         if (!file) {
-            vp.setNull();
+
             return true;
         }
 
@@ -276,45 +268,45 @@ bool JSImage::JSSetter_src(JSContext *cx, JS::MutableHandleValue vp)
         stream->getContent();
 
     } else {
-        vp.setNull();
+
         return true;
     }
     return true;
 }
 
-bool JSImage::JSGetter_width(JSContext *cx, JS::MutableHandleValue vp)
+bool JSImage::JSGetter_width(v8::Isolate *cx, JSRval vp)
 {
     uint32_t dim = 0;
     if (m_Image) {
         dim = m_Image->getWidth();
     }
-    JS::RootedValue dimVal(m_Cx, JS::Int32Value(dim));
+    v8::Local<v8::Value> dimVal = v8::Integer::New(cx, dim);
     vp.set(dimVal);
 
     return true;
 }
 
-bool JSImage::JSGetter_height(JSContext *cx, JS::MutableHandleValue vp)
+bool JSImage::JSGetter_height(v8::Isolate *cx, JSRval vp)
 {
     uint32_t dim = 0;
 
     if (m_Image) {
         dim = m_Image->getHeight();
     }
-    JS::RootedValue dimVal(m_Cx, JS::Int32Value(dim));
+    v8::Local<v8::Value> dimVal = v8::Integer::New(cx, dim);
     vp.set(dimVal);
 
     return true;
 }
 
-bool JSImage::JSGetter_src(JSContext *cx, JS::MutableHandleValue vp)
+bool JSImage::JSGetter_src(v8::Isolate *cx, JSRval vp)
 {
 
     if (!m_Image) {
-        JS::RootedString jStr(cx, JS_GetEmptyString(cx));
+        v8::Local<v8::String> jStr = v8::String::Empty(cx);
         vp.setString(jStr);
     } else if (m_Path) {
-        JS::RootedString jStr(cx, JSUtils::NewString(cx, m_Path->path()));
+        v8::Local<v8::String> jStr = JSUtils::NewString(cx, m_Path->path());
         vp.setString(jStr);
     } else {
         vp.setUndefined();
@@ -359,13 +351,13 @@ JSPropertySpec *JSImage::ListProperties()
 }
 
 
-JSImage *JSImage::Constructor(JSContext *cx, JS::CallArgs &args,
-        JS::HandleObject obj)
+JSImage *JSImage::Constructor(v8::Isolate *cx, JSCallArgs &args,
+        v8::Local<v8::Object> obj)
 {
     return new JSImage();
 }
 
-void JSImage::RegisterObject(JSContext *cx)
+void JSImage::RegisterObject(v8::Isolate *cx)
 {
     JSImage::ExposeClass(cx, "Image");
 }

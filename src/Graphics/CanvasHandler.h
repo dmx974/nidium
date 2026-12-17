@@ -6,6 +6,7 @@
 #ifndef graphics_canvashandler_h__
 #define graphics_canvashandler_h__
 
+#include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -51,6 +52,10 @@ class CanvasHandler;
 class Paragraph;
 class SkiaContext;
 class CanvasContext;
+class BoxContext;
+class DisplayNode;
+class DisplayTree;
+struct BoxStyle;
 
 struct ComposeContext
 {
@@ -90,6 +95,8 @@ struct LayerizeContext
     */
     float m_tLeft = 0.;
     float m_tTop  = 0.;
+    /* A press here drags the window : what the closest parent that says so says */
+    bool m_Drag;
 
     void reset()
     {
@@ -104,11 +111,22 @@ struct LayerizeContext
         m_Matrix     = SkMatrix::I();
         m_ClipMatrix = SkMatrix::I();
         m_Transformed = false;
+        m_Drag       = false;
     }
 };
 
 #define CANVAS_DEF_CLASS_PROPERTY(name, type, default_value, state) \
-    CanvasProperty<type> p_##name = {#name, default_value, CanvasProperty<type>::state, this}; \
+    CanvasProperty<type> p_##name{default_value}; \
+    virtual void setProp##name(type value) { \
+        this->p_##name.set(value); \
+    } \
+    virtual type getProp##name() { \
+        return this->p_##name.get(); \
+    }
+
+/* A property whose computed value is kept too : the place and the size */
+#define CANVAS_DEF_CLASS_COMPUTED_PROPERTY(name, type, default_value, state) \
+    CanvasComputedProperty<type> p_##name{default_value}; \
     virtual void setProp##name(type value) { \
         this->p_##name.set(value); \
     } \
@@ -155,47 +173,32 @@ class CanvasHandlerBase
 {
 public:
     /*
-     * Compact POD layout (12 bytes instead of 40 bytes per property).
-     * Holds both the user value and the computed/cached layout value.
-     */
+        What was asked for a property of the layout (Yoga has it too, as what it computes
+        with) : a value, and whether it's a percentage. 8 bytes for a float : a canvas has
+        22 of them (they were 40 bytes each until December 2026, with a name, a pointer to
+        the canvas and a state nothing read).
+    */
     template <typename T>
     class CanvasProperty
     {
     public:
-        enum class State {
-            kDefault,
-            kSet,
-            kInherit,
-            kUndefined
-        };
-
         static constexpr float kUndefined_Value  = NAN;
 
-        CanvasProperty(const char *, T val, State, CanvasHandlerBase *)
-            : m_Value(val), m_CachedValue(val) {}
+        explicit CanvasProperty(T val) : m_Value(val) {}
 
         inline T get() const {
             return m_Value;
-        }
-
-        inline T getCachedValue() const {
-            return m_CachedValue;
         }
 
         inline operator T() const {
             return get();
         }
 
-        /* Change the computed value */
         inline void set(T val) {
             m_Value = val;
         }
 
-        inline void setCachedValue(T val) {
-            m_CachedValue = val;
-        }
-
-        inline CanvasProperty<T> operator=(const T& val) {
+        inline CanvasProperty<T> &operator=(const T& val) {
             set(val);
             return *this;
         }
@@ -210,19 +213,43 @@ public:
         bool isPercentageValue() const {
             return m_IsPercentage;
         }
-
     private:
         T m_Value;
-        T m_CachedValue;
         bool m_IsPercentage = false;
+    };
+
+    /*
+        The same, with what was computed of it at the last frame ("cached") : the place of
+        the canvas in the window, its size
+    */
+    template <typename T>
+    class CanvasComputedProperty : public CanvasProperty<T>
+    {
+    public:
+        explicit CanvasComputedProperty(T val) : CanvasProperty<T>(val), m_CachedValue(val) {}
+
+        inline T getCachedValue() const {
+            return m_CachedValue;
+        }
+
+        inline void setCachedValue(T val) {
+            m_CachedValue = val;
+        }
+
+        inline CanvasComputedProperty<T> &operator=(const T& val) {
+            this->set(val);
+            return *this;
+        }
+    private:
+        T m_CachedValue;
     };
 
     CANVAS_DEF_CLASS_PROPERTY(Right,        float, NAN, State::kDefault);
     CANVAS_DEF_CLASS_PROPERTY(Bottom,       float, NAN, State::kDefault);
-    CANVAS_DEF_CLASS_PROPERTY(Top,          float, NAN, State::kDefault);
-    CANVAS_DEF_CLASS_PROPERTY(Left,         float, NAN, State::kDefault);
-    CANVAS_DEF_CLASS_PROPERTY(Width,        float, NAN, State::kDefault);
-    CANVAS_DEF_CLASS_PROPERTY(Height,       float, NAN, State::kDefault);
+    CANVAS_DEF_CLASS_COMPUTED_PROPERTY(Top,    float, NAN, State::kDefault);
+    CANVAS_DEF_CLASS_COMPUTED_PROPERTY(Left,   float, NAN, State::kDefault);
+    CANVAS_DEF_CLASS_COMPUTED_PROPERTY(Width,  float, NAN, State::kDefault);
+    CANVAS_DEF_CLASS_COMPUTED_PROPERTY(Height, float, NAN, State::kDefault);
     CANVAS_DEF_CLASS_PROPERTY(MinWidth,     float, NAN, State::kDefault);
     CANVAS_DEF_CLASS_PROPERTY(MinHeight,    float, NAN, State::kDefault);
     CANVAS_DEF_CLASS_PROPERTY(MaxWidth,     float, NAN, State::kDefault);
@@ -303,16 +330,21 @@ public:
 
 
     CanvasContext *m_Context;
-    /* Same object as the m_Instance of its JSCanvas, and updated with it */
-    Binding::JSInstancePtr m_JsObj;
-    JSContext *m_JsCx;
+    /*
+        The JS object of its JSCanvas, for who keeps the canvas alive to trace
+        (its parent, its context) : the m_Instance of the JSCanvas is weak.
+        Traced by the JSCanvas too, the engine drops a reference nobody traces.
+    */
+    JSHeap<v8::Object> m_JsObj;
+    v8::Isolate *m_JsCx;
 
     struct
     {
         int width;
         int height;
-        int scrollTop;
-        int scrollLeft;
+        /* On a pixel of the display, which isn't always a whole point */
+        double scrollTop;
+        double scrollLeft;
         int _width, _height;
     } m_Content;
 
@@ -551,6 +583,22 @@ public:
     /* The canvas has no context anymore, and the context no canvas */
     void detachContext();
 
+    /*
+        The canvas is a box of CSS : it paints |style| and |text| (one of
+        them can be null, both : it isn't a box anymore) without a script,
+        and has no "paint" event. The text is inside its paddings and its
+        borders. False for a canvas that has another context.
+    */
+    bool setBox(std::shared_ptr<const BoxStyle> style, std::shared_ptr<Paragraph> text);
+
+    struct Insets
+    {
+        float top, right, bottom, left;
+    };
+
+    /* The paddings and the borders the layout gave, together */
+    Insets getInsets() const;
+
     void setPropWidth(float width) override;
     void setPropHeight(float height) override;
 
@@ -562,15 +610,15 @@ public:
 
     void setSize(float width, float height, bool redraw = true);
     void setPositioning(CanvasHandler::COORD_POSITION mode);
-    void setScrollTop(int value);
-    void setScrollLeft(int value);
+    void setScrollTop(double value);
+    void setScrollLeft(double value);
     void computeAbsolutePosition();
     bool isOutOfBound();
     Rect getViewport();
     Rect getVisibleRect();
 
-    void bringToFront();
-    void sendToBack();
+    bool bringToFront();
+    bool sendToBack();
     void addChild(CanvasHandler *insert,
                   CanvasHandler::Position position = POSITION_FRONT);
 
@@ -580,6 +628,23 @@ public:
     int getContentWidth();
     int getContentHeight();
     void setHidden(bool val);
+    /*
+        Whether a press on the canvas drags the window (a window without title bar is moved
+        from what the application says) : yes, no, or what its parent says. See
+        Frontend::Context::isWindowDragAt().
+    */
+    enum WindowDrag {
+        kWindowDrag_Inherit,
+        kWindowDrag_Yes,
+        kWindowDrag_No
+    };
+
+    void setWindowDrag(WindowDrag drag);
+    WindowDrag getWindowDrag() const
+    {
+        return m_WindowDrag;
+    }
+
     bool isDisplayed() const;
     bool isHidden() const;
     bool hasAFixedAncestor() const;
@@ -614,6 +679,44 @@ public:
     int getCursor();
 
     /*
+        The configuration of Yoga for the boxes of CSS (setLayout()) : the
+        layout of the specification, without what the other canvases keep
+        of the old Yoga
+    */
+    static YGConfigRef StandardLayoutConfig();
+
+    /* The layout of a box of CSS, copied from a node that has it. |clips| : what is out of the canvas isn't drawn */
+    void setLayoutFrom(YGNodeConstRef from, bool clips);
+
+    YGNodeRef getYogaNode() const
+    {
+        return m_YogaRef;
+    }
+
+    /* The tree that displays its nodes in this canvas (new DisplayTree(canvas)), told when the canvas goes */
+    void setDisplayTree(DisplayTree *tree)
+    {
+        m_DisplayTree = tree;
+    }
+
+    DisplayTree *getDisplayTree() const
+    {
+        return m_DisplayTree;
+    }
+
+    /* The node of a display tree whose box this canvas was given to be (DisplayNode::setCanvas()) */
+    void setDisplayNode(DisplayNode *node)
+    {
+        m_DisplayNode = node;
+    }
+
+    void setScrollable(bool x, bool y)
+    {
+        m_ScrollableX = x;
+        m_ScrollableY = y;
+    }
+
+    /*
         What setLayout() says of a canvas placed by Yoga alone : fixed, it
         stays where it is when what its parent has is scrolled, and isn't a
         part of what is scrolled (the bar of a box that scrolls)
@@ -637,7 +740,12 @@ public:
         return (m_ScrollableX || m_ScrollableY);
     }
 
-    void scroll(int x, int y);
+    void scroll(double x, double y);
+    /* True when scrolling by (x, y) would move it, along the axis that is scrolled the most */
+    bool canScrollBy(double x, double y);
+    /* Fires its scroll event, then scrolls unless a listener refused */
+    void scrollFromEvent(Frontend::InputEvent *ev);
+    void handleScroll(Frontend::InputEvent *ev);
 
     void invalidate()
     {
@@ -720,7 +828,7 @@ public:
     /* The box draws something */
     bool boxDraws() const
     {
-        return m_HasBox && (m_Box.fills() || m_Box.strokes());
+        return m_HasBox && (m_FrameBox.fills() || m_FrameBox.strokes());
     }
     /*
         What the box draws : the pixels of the window it can change (the
@@ -796,8 +904,11 @@ private:
 
     double m_ScaleX, m_ScaleY;
     bool m_AllowNegativeScroll;
+    /* What a scroll left that is less than a pixel of the display, added to the next one */
+    double m_ScrollRestX = 0, m_ScrollRestY = 0;
 
     Frontend::Context *m_NidiumContext;
+    WindowDrag m_WindowDrag = kWindowDrag_Inherit;
 
     struct
     {
@@ -851,11 +962,15 @@ private:
     int m_Cursor;
     bool m_NeedPaint = true;
     std::shared_ptr<Paragraph> m_Measure;
+    /* |m_Context| when the canvas is a box : the other contexts are owned by their JS object */
+    std::unique_ptr<BoxContext> m_Box;
+    DisplayTree *m_DisplayTree = nullptr;
+    DisplayNode *m_DisplayNode = nullptr;
     /* false : the 2D context records what is drawn, see SkiaContext::CreateRecording() */
     bool m_OwnSurface = true;
 
     bool m_HasBox = false;
-    Box m_Box;
+    Box m_FrameBox;
     uint64_t m_BoxHash = 1;
 
 

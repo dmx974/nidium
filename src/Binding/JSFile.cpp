@@ -62,12 +62,12 @@ public:
     void onMessage(const SharedMessages::Message &msg)
     {
 
-        JSContext *cx   = static_cast<JSContext *>(m_Args[0].toPtr());
+        v8::Isolate *cx   = static_cast<v8::Isolate *>(m_Args[0].toPtr());
         ape_global *ape = (ape_global *)NidiumJS::GetContextPrivate(cx);
-        JS::RootedValueArray<2> params(cx);
-        params[0].setNull();
-        params[1].setUndefined();
-        JS::RootedValue rval(cx);
+        v8::Local<v8::Value> params[2];
+        params[0] = v8::Null(cx);
+        params[1] = v8::Undefined(cx);
+        v8::Local<v8::Value> rval;
 
         Stream *stream = static_cast<Stream *>(m_Args[2].toPtr());
 
@@ -77,7 +77,7 @@ public:
             return;
         }
 
-        JS::RootedObject callback(cx, ref->get());
+        v8::Local<v8::Object> callback = ref->get();
 
         char *encoding = static_cast<char *>(m_Args[1].toPtr());
 
@@ -86,16 +86,16 @@ public:
                 Stream::Errors err
                     = static_cast<Stream::Errors>(msg.m_Args[0].toInt());
                 ndm_logf(NDM_LOG_ERROR, "JSFile", "Got an error : %d", err);
-                params[0].setString(JS_NewStringCopyZ(cx, "Stream error"));
+                params[0] = JSUtils::NewString(cx, "Stream error");
             } break;
             case Stream::kEvents_ReadBuffer: {
-                JS::RootedValue ret(cx);
+                v8::Local<v8::Value> ret;
                 buffer *buf = static_cast<buffer *>(msg.m_Args[0].toPtr());
                 if (JSUtils::StrToJsval(
                         cx, reinterpret_cast<const char *>(buf->data),
                         buf->used, &ret, encoding)) {
 
-                    params[1].set(ret);
+                    params[1] = ret;
                 }
                 break;
             }
@@ -103,10 +103,10 @@ public:
                 return;
         }
 
-        if (JS::IsCallable(callback)) {
+        if (JSUtils::IsCallable(callback)) {
 
-            JS::RootedValue cb(cx, JS::ObjectValue(*callback));
-            JSUtils::CallFunctionValue(cx, nullptr, cb, params, &rval);
+            v8::Local<v8::Value> cb = callback;
+            JSUtils::CallFunctionValue(cx, {}, cb, params, &rval);
         }
 
         NidiumLocalContext::UnrootObject(ref);
@@ -123,26 +123,26 @@ public:
     Core::Args m_Args;
 };
 
-bool JSFile::HandleError(JSContext *cx,
+bool JSFile::HandleError(v8::Isolate *cx,
                          const SharedMessages::Message &msg,
-                         JS::MutableHandleValue vals)
+                         v8::Local<v8::Value> *vals)
 {
     switch (msg.event()) {
         case File::kEvents_OpenError:
             // todo : replace by error object
-            vals.setString(JS_NewStringCopyZ(cx, "Open error"));
+            *vals = JSUtils::NewString(cx, "Open error");
             break;
         case File::kEvents_SeekError:
-            vals.setString(JS_NewStringCopyZ(cx, "Seek error"));
+            *vals = JSUtils::NewString(cx, "Seek error");
             break;
         case File::kEvents_ReadError:
-            vals.setString(JS_NewStringCopyZ(cx, "read error"));
+            *vals = JSUtils::NewString(cx, "read error");
             break;
         case File::kEvents_WriteError:
-            vals.setString(JS_NewStringCopyZ(cx, "write error"));
+            *vals = JSUtils::NewString(cx, "write error");
             break;
         default:
-            vals.setNull(); // no error
+            *vals = v8::Null(cx); // no error
             return false;
     }
 
@@ -167,45 +167,44 @@ static const char *JSFile_dirtype_to_str(const dirent *entry)
 
 void JSFile::onMessage(const SharedMessages::Message &msg)
 {
-    JSContext *cx = m_Cx;
+    v8::Isolate *cx = m_Cx;
 
-    JS::RootedValueArray<2> params(cx);
-    JS::RootedValue rval(cx);
+    v8::Local<v8::Value> params[2];
+    v8::Local<v8::Value> rval;
 
-    params[1].setUndefined();
+    params[1] = v8::Undefined(cx);
 
-    if (!JSFile::HandleError(cx, msg, params[0])) {
+    if (!JSFile::HandleError(cx, msg, &params[0])) {
         switch (msg.event()) {
             case File::kEvents_ReadSuccess: {
                 buffer *buf = static_cast<buffer *>(msg.m_Args[0].toPtr());
                 JSUtils::StrToJsval(cx,
                                     reinterpret_cast<const char *>(buf->data),
-                                    buf->used, params[1], m_Encoding);
+                                    buf->used, &params[1], m_Encoding);
                 break;
             }
             case File::kEvents_WriteSuccess:
-                params[1].setDouble(msg.m_Args[0].toInt64());
+                params[1] = v8::Number::New(cx, msg.m_Args[0].toInt64());
                 break;
             case File::kEvents_ListFiles: {
                 File::DirEntries *entries
                     = (File::DirEntries *)msg.m_Args[0].toPtr();
-                JS::RootedObject arr(cx, JS::NewArrayObject(cx, entries->size));
+                v8::Local<v8::Object> arr = JSUtils::NewArray(cx, entries->size);
 
                 for (int i = 0; i < entries->size; i++) {
-                    JS::RootedObject entry(cx, JS_NewPlainObject(cx));
+                    v8::Local<v8::Object> entry = JSUtils::NewObject(cx);
 
-                    JS::RootedValue val(cx, JS::ObjectValue(*entry));
-                    JS_SetElement(cx, arr, i, val);
+                    v8::Local<v8::Value> val = entry;
+                    JSUtils::SetElement(cx, arr, i, val);
 
-                    JS::RootedString name(
-                        cx, JSUtils::NewString(cx, entries->lst[i].d_name));
+                    v8::Local<v8::String> name = JSUtils::NewString(cx, entries->lst[i].d_name);
                     NIDIUM_JSOBJ_SET_PROP_STR(entry, "name", name);
 
                     NIDIUM_JSOBJ_SET_PROP_CSTR(
                         entry, "type", JSFile_dirtype_to_str(&entries->lst[i]));
                 }
 
-                params[1].setObject(*arr);
+                params[1] = arr;
             }
         }
     }
@@ -216,12 +215,12 @@ void JSFile::onMessage(const SharedMessages::Message &msg)
         return;
     }
 
-    JS::RootedObject callback(cx, ref->get());
+    v8::Local<v8::Object> callback = ref->get();
 
-    if (JS::IsCallable(callback)) {
+    if (JSUtils::IsCallable(callback)) {
 
-        JS::RootedValue cb(cx, JS::ObjectValue(*callback));
-        JS::RootedObject jsthis(cx, getJSObject());
+        v8::Local<v8::Value> cb = callback;
+        v8::Local<v8::Object> jsthis = getJSObject();
 
         JSUtils::CallFunctionValue(cx, jsthis, cb, params, &rval);
     }
@@ -234,7 +233,7 @@ void JSFile::onMessage(const SharedMessages::Message &msg)
 
 }
 
-JSObject *JSFile::GenerateJSObject(JSContext *cx, const char *path)
+v8::Local<v8::Object> JSFile::GenerateJSObject(v8::Isolate *cx, const char *path)
 {
     File *file;
     JSFile *jsfile;
@@ -246,12 +245,12 @@ JSObject *JSFile::GenerateJSObject(JSContext *cx, const char *path)
 
     jsfile->setFile(file);
 
-    JS::RootedObject ret(cx, JSFile::CreateObject(cx, jsfile));
+    v8::Local<v8::Object> ret = JSFile::CreateObject(cx, jsfile);
 
     return ret;
 }
 
-File *JSFile::GetFileFromJSObject(JSContext *cx, JS::HandleObject jsobj)
+File *JSFile::GetFileFromJSObject(v8::Isolate *cx, v8::Local<v8::Object> jsobj)
 {
     JSFile *nfio = JSFile::GetInstance(jsobj);
 
@@ -259,16 +258,16 @@ File *JSFile::GetFileFromJSObject(JSContext *cx, JS::HandleObject jsobj)
 }
 
 
-bool JSFile::JSGetter_filesize(JSContext *cx, JS::MutableHandleValue vp)
+bool JSFile::JSGetter_filesize(v8::Isolate *cx, JSRval vp)
 {
     File *file = this->getFile();
 
-    vp.set(JS_NumberValue(file->getFileSize()));
+    vp.set(v8::Number::New(cx, file->getFileSize()));
 
     return true;
 }
 
-bool JSFile::JSGetter_filename(JSContext *cx, JS::MutableHandleValue vp)
+bool JSFile::JSGetter_filename(v8::Isolate *cx, JSRval vp)
 {
     File *file = this->getFile();
 
@@ -277,12 +276,12 @@ bool JSFile::JSGetter_filename(JSContext *cx, JS::MutableHandleValue vp)
     return true;
 }
 
-bool JSFile::JS_isDir(JSContext *cx, JS::CallArgs &args)
+bool JSFile::JS_isDir(v8::Isolate *cx, JSCallArgs &args)
 {
     File *file = this->getFile();
 
     if (!file->isOpen()) {
-        JS_ReportErrorUTF8(cx, "File has not been opened");
+        JSUtils::ReportError(cx, "File has not been opened");
         return false;
     }
 
@@ -291,21 +290,21 @@ bool JSFile::JS_isDir(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSFile::JS_rm(JSContext *cx, JS::CallArgs &args)
+bool JSFile::JS_rm(v8::Isolate *cx, JSCallArgs &args)
 {
     this->getFile()->rm();
 
     return true;
 }
 
-bool JSFile::JS_rmrf(JSContext *cx, JS::CallArgs &args)
+bool JSFile::JS_rmrf(v8::Isolate *cx, JSCallArgs &args)
 {
     this->getFile()->rmrf();
 
     return true;
 }
 
-bool JSFile::JS_listFiles(JSContext *cx, JS::CallArgs &args)
+bool JSFile::JS_listFiles(v8::Isolate *cx, JSCallArgs &args)
 {
     File *file = this->getFile();
 
@@ -313,7 +312,7 @@ bool JSFile::JS_listFiles(JSContext *cx, JS::CallArgs &args)
         return false;
     }
 
-    JS::RootedObject cb(cx, args[0].toObjectOrNull());
+    v8::Local<v8::Object> cb = JSUtils::ToObjectOrNull(args[0]);
 
     nidiumRootedThingRef *ref =
         NidiumLocalContext::RootNonHeapObjectUntilShutdown(cb);
@@ -333,7 +332,7 @@ bool JSFile::JS_listFiles(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSFile::JS_seek(JSContext *cx, JS::CallArgs &args)
+bool JSFile::JS_seek(v8::Isolate *cx, JSCallArgs &args)
 {
     double seek_pos;
 
@@ -346,7 +345,7 @@ bool JSFile::JS_seek(JSContext *cx, JS::CallArgs &args)
     }
 
     nidiumRootedThingRef *ref =
-        NidiumLocalContext::RootNonHeapObjectUntilShutdown(args[1].toObjectOrNull());
+        NidiumLocalContext::RootNonHeapObjectUntilShutdown(JSUtils::ToObjectOrNull(args[1]));
 
     this->getFile()->seek(seek_pos, ref);
 
@@ -355,7 +354,7 @@ bool JSFile::JS_seek(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSFile::JS_write(JSContext *cx, JS::CallArgs &args)
+bool JSFile::JS_write(v8::Isolate *cx, JSCallArgs &args)
 {
     File *file = this->getFile();
 
@@ -363,8 +362,8 @@ bool JSFile::JS_write(JSContext *cx, JS::CallArgs &args)
         return false;
     }
 
-    if (args[0].isString()) {
-        JS::RootedString str(cx, args[0].toString());
+    if (args[0]->IsString()) {
+        v8::Local<v8::String> str = args[0].As<v8::String>();
         JSAutoByteString cstr;
 
         if (m_Encoding && strcmp(m_Encoding, "utf8") == 0) {
@@ -374,29 +373,27 @@ bool JSFile::JS_write(JSContext *cx, JS::CallArgs &args)
         }
 
         nidiumRootedThingRef *ref =
-            NidiumLocalContext::RootNonHeapObjectUntilShutdown(args[1].toObjectOrNull());
+            NidiumLocalContext::RootNonHeapObjectUntilShutdown(JSUtils::ToObjectOrNull(args[1]));
 
         file->write(cstr.ptr(), cstr.length(), ref);
-    } else if (args[0].isObject()) {
-        JS::RootedObject jsobj(cx, args[0].toObjectOrNull());
+    } else if (args[0]->IsObject()) {
+        v8::Local<v8::Object> jsobj = JSUtils::ToObjectOrNull(args[0]);
 
-        if (jsobj == nullptr || !JS::IsArrayBufferObject(jsobj)) {
-            JS_ReportErrorUTF8(cx,
+        if (jsobj.IsEmpty() || !jsobj->IsArrayBuffer()) {
+            JSUtils::ReportError(cx,
                            "INVALID_VALUE : only accept string or ArrayBuffer");
             return false;
         }
-        uint32_t len  = JS::GetArrayBufferByteLength(jsobj);
+        uint32_t len  = jsobj.As<v8::ArrayBuffer>()->ByteLength();
 
-        bool shared;
-        JS::AutoCheckCannotGC nogc;
-        uint8_t *data = JS::GetArrayBufferData(jsobj, &shared, nogc);
+        uint8_t *data = JSUtils::BufferData(jsobj);
 
         nidiumRootedThingRef *ref =
-            NidiumLocalContext::RootNonHeapObjectUntilShutdown(args[1].toObjectOrNull());
+            NidiumLocalContext::RootNonHeapObjectUntilShutdown(JSUtils::ToObjectOrNull(args[1]));
 
         file->write(reinterpret_cast<char *>(data), len, ref);
     } else {
-        JS_ReportErrorUTF8(cx, "INVALID_VALUE : only accept string or ArrayBuffer");
+        JSUtils::ReportError(cx, "INVALID_VALUE : only accept string or ArrayBuffer");
         return false;
     }
 
@@ -405,7 +402,7 @@ bool JSFile::JS_write(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSFile::JS_read(JSContext *cx, JS::CallArgs &args)
+bool JSFile::JS_read(v8::Isolate *cx, JSCallArgs &args)
 {
     double read_size;
 
@@ -418,7 +415,7 @@ bool JSFile::JS_read(JSContext *cx, JS::CallArgs &args)
     }
 
     nidiumRootedThingRef *ref =
-        NidiumLocalContext::RootNonHeapObjectUntilShutdown(args[1].toObjectOrNull());
+        NidiumLocalContext::RootNonHeapObjectUntilShutdown(JSUtils::ToObjectOrNull(args[1]));
 
     this->getFile()->read(static_cast<uint64_t>(read_size), ref);
 
@@ -427,7 +424,7 @@ bool JSFile::JS_read(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSFile::JS_close(JSContext *cx, JS::CallArgs &args)
+bool JSFile::JS_close(v8::Isolate *cx, JSCallArgs &args)
 {
     this->getFile()->close();
 
@@ -436,9 +433,9 @@ bool JSFile::JS_close(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSFile::JS_open(JSContext *cx, JS::CallArgs &args)
+bool JSFile::JS_open(v8::Isolate *cx, JSCallArgs &args)
 {
-    JS::RootedString modes(cx);
+    v8::Local<v8::String> modes;
 
     if (!ConvertArgs(cx, args, 1, &modes)) {
         return false;
@@ -453,7 +450,7 @@ bool JSFile::JS_open(JSContext *cx, JS::CallArgs &args)
     JSAutoByteString cmodes(cx, modes);
 
     nidiumRootedThingRef *ref =
-        NidiumLocalContext::RootNonHeapObjectUntilShutdown(args[1].toObjectOrNull());
+        NidiumLocalContext::RootNonHeapObjectUntilShutdown(JSUtils::ToObjectOrNull(args[1]));
 
     this->getFile()->open(cmodes.ptr(), ref);
 
@@ -462,15 +459,15 @@ bool JSFile::JS_open(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSFile::JSStatic_read(JSContext *cx, JS::CallArgs &args)
+bool JSFile::JSStatic_read(v8::Isolate *cx, JSCallArgs &args)
 {
-    JS::RootedObject opt(cx);
-    JS::RootedObject secondarg(cx);
-    JS::RootedString filename(cx);
+    v8::Local<v8::Object> opt;
+    v8::Local<v8::Object> secondarg;
+    v8::Local<v8::String> filename;
 
     NIDIUM_JS_INIT_OPT();
 
-    JS::RootedValue argcallback(cx);
+    v8::Local<v8::Value> argcallback;
 
     char *cencoding   = NULL;
 
@@ -478,13 +475,13 @@ bool JSFile::JSStatic_read(JSContext *cx, JS::CallArgs &args)
         return false;
     }
 
-    if (JS_TypeOfValue(cx, args[1]) != JSTYPE_FUNCTION) {
+    if (!args[1]->IsFunction()) {
 
         if (!args.requireAtLeast(cx, "read", 3)) {
             return false;
         }
 
-        opt         = args[1].toObjectOrNull();
+        opt         = JSUtils::ToObjectOrNull(args[1]);
         argcallback = args[2];
     } else {
         argcallback = args[1];
@@ -497,18 +494,18 @@ bool JSFile::JSStatic_read(JSContext *cx, JS::CallArgs &args)
     JSAutoByteString cfilename(cx, filename);
 
     nidiumRootedThingRef *ref =
-        NidiumLocalContext::RootNonHeapObjectUntilShutdown(&argcallback.toObject());
+        NidiumLocalContext::RootNonHeapObjectUntilShutdown(argcallback.As<v8::Object>());
 
     Stream *stream = Stream::Create(Path(cfilename.ptr()));
 
     if (!stream) {
-        JS_ReportErrorUTF8(cx, "Couldn't open stream");
+        JSUtils::ReportError(cx, "Couldn't open stream");
         return false;
     }
 
     NIDIUM_JS_GET_OPT_TYPE(opt, "encoding", String)
     {
-        JSAutoByteString encoding(cx, __curopt.toString());
+        JSAutoByteString encoding(cx, __curopt.As<v8::String>());
         cencoding = strdup(encoding.ptr());
     }
 
@@ -527,10 +524,10 @@ bool JSFile::JSStatic_read(JSContext *cx, JS::CallArgs &args)
 }
 
 
-bool JSFile::JSStatic_readSync(JSContext *cx, JS::CallArgs &args)
+bool JSFile::JSStatic_readSync(v8::Isolate *cx, JSCallArgs &args)
 {
-    JS::RootedString filename(cx);
-    JS::RootedObject opt(cx);
+    v8::Local<v8::String> filename;
+    v8::Local<v8::Object> opt;
 
     char *buf;
     size_t len;
@@ -545,7 +542,7 @@ bool JSFile::JSStatic_readSync(JSContext *cx, JS::CallArgs &args)
     Path path(cfilename.ptr());
 
     if (!path.GetScheme()->AllowSyncStream()) {
-        JS_ReportErrorUTF8(cx, "Can't open this file for sync read");
+        JSUtils::ReportError(cx, "Can't open this file for sync read");
         return false;
     }
 
@@ -563,11 +560,11 @@ bool JSFile::JSStatic_readSync(JSContext *cx, JS::CallArgs &args)
 
     NIDIUM_JS_GET_OPT_TYPE(opt, "encoding", String)
     {
-        encoding.encodeLatin1(cx, __curopt.toString());
+        encoding.encodeLatin1(cx, __curopt.As<v8::String>());
         cencoding = encoding.ptr();
     }
 
-    JS::RootedValue ret(cx);
+    v8::Local<v8::Value> ret;
 
     if (!JSUtils::StrToJsval(cx, buf, len, &ret, cencoding)) {
         return false;
@@ -583,9 +580,9 @@ bool JSFile::JSStatic_readSync(JSContext *cx, JS::CallArgs &args)
     disk, or null (no such file, or a scheme that isn't a file). |mtime|
     is the time of the last write, in milliseconds since 1970 (as Date).
 */
-bool JSFile::JSStatic_statSync(JSContext *cx, JS::CallArgs &args)
+bool JSFile::JSStatic_statSync(v8::Isolate *cx, JSCallArgs &args)
 {
-    JS::RootedString filename(cx);
+    v8::Local<v8::String> filename;
 
     if (!ConvertArgs(cx, args, 1, &filename)) {
         return false;
@@ -628,43 +625,42 @@ bool JSFile::JSStatic_statSync(JSContext *cx, JS::CallArgs &args)
                                         sys.time_since_epoch()).count());
     }
 
-    JS::RootedObject stat(cx, JS_NewPlainObject(cx));
-    JS::RootedValue dirValue(cx, JS::BooleanValue(isDir));
-    JS::RootedValue fileValue(cx, JS::BooleanValue(fs::is_regular_file(status)));
+    v8::Local<v8::Object> stat = JSUtils::NewObject(cx);
 
-    if (!stat || !JS_DefineProperty(cx, stat, "size", size, JSPROP_ENUMERATE)
-        || !JS_DefineProperty(cx, stat, "mtime", mtime, JSPROP_ENUMERATE)
-        || !JS_DefineProperty(cx, stat, "isDir", dirValue, JSPROP_ENUMERATE)
-        || !JS_DefineProperty(cx, stat, "isFile", fileValue, JSPROP_ENUMERATE)) {
+    if (stat.IsEmpty() || !JSUtils::DefineProperty(cx, stat, "size", size)
+        || !JSUtils::DefineProperty(cx, stat, "mtime", mtime)
+        || !JSUtils::DefineProperty(cx, stat, "isDir", isDir)
+        || !JSUtils::DefineProperty(cx, stat, "isFile",
+                                    fs::is_regular_file(status))) {
         return false;
     }
 
-    args.rval().setObject(*stat);
+    args.rval().setObject(stat);
 
     return true;
 }
 
 // }}}
 // {{{ Sync implementation
-bool JSFile::JS_openSync(JSContext *cx, JS::CallArgs &args)
+bool JSFile::JS_openSync(v8::Isolate *cx, JSCallArgs &args)
 {
-    if (!args[0].isString()) {
-        JS_ReportErrorUTF8(cx, "First argument must be a string");
+    if (!args[0]->IsString()) {
+        JSUtils::ReportError(cx, "First argument must be a string");
         return false;
     }
 
     if (!this->allowSyncStream()) {
-        JS_ReportErrorUTF8(cx, "Can't open this file for sync read");
+        JSUtils::ReportError(cx, "Can't open this file for sync read");
         return false;
     }
 
-    JSAutoByteString mode(cx, args[0].toString());
+    JSAutoByteString mode(cx, args[0].As<v8::String>());
     int err = 0;
 
     File *file = this->getFile();
 
     if (!file->openSync(mode.ptr(), &err) || err != 0) {
-        JS_ReportErrorUTF8(cx, "Failed to open file : %s (errno %d)\n",
+        JSUtils::ReportError(cx, "Failed to open file : %s (errno %d)\n",
                        strerror(err), err);
         return false;
     }
@@ -672,31 +668,33 @@ bool JSFile::JS_openSync(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSFile::JS_readSync(JSContext *cx, JS::CallArgs &args)
+bool JSFile::JS_readSync(v8::Isolate *cx, JSCallArgs &args)
 {
     int err;
     char *bufferPtr;
-    JS::RootedValue ret(cx);
+    v8::Local<v8::Value> ret;
 
     File *file = this->getFile();
 
     if (!this->allowSyncStream()) {
-        JS_ReportErrorUTF8(cx, "Can't read this file synchronously");
+        JSUtils::ReportError(cx, "Can't read this file synchronously");
         return false;
     }
 
     if (!file->isOpen()) {
         int openError = 0;
         if (!file->openSync("r", &openError)) {
-            JS_ReportErrorUTF8(cx, "Failed to open file : %s (errno %d)",
+            JSUtils::ReportError(cx, "Failed to open file : %s (errno %d)",
                            strerror(openError), openError);
             return false;
         }
     }
 
     uint64_t len = file->getFileSize();
-    if (args.length() > 0 && args[0].isNumber()) {
-        JS::ToUint64(cx, args[0], &len);
+    if (args.length() > 0 && args[0]->IsNumber()) {
+        double asked = args[0].As<v8::Number>()->Value();
+
+        len = asked > 0 ? static_cast<uint64_t>(asked) : 0;
     }
 
     ssize_t readSize = file->readSync(len, &bufferPtr, &err);
@@ -704,11 +702,11 @@ bool JSFile::JS_readSync(JSContext *cx, JS::CallArgs &args)
 
     if (readSize < 0) {
         if (err == 0) {
-            JS_ReportErrorUTF8(cx, "Unable to read file : %s",
+            JSUtils::ReportError(cx, "Unable to read file : %s",
                            !file->isOpen() ? "not opened"
                                            : "is it a directory?");
         } else {
-            JS_ReportErrorUTF8(cx, "Failed to read file : %s (errno %d)",
+            JSUtils::ReportError(cx, "Failed to read file : %s (errno %d)",
                            strerror(err), err);
         }
         return false;
@@ -723,7 +721,7 @@ bool JSFile::JS_readSync(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSFile::JS_seekSync(JSContext *cx, JS::CallArgs &args)
+bool JSFile::JS_seekSync(v8::Isolate *cx, JSCallArgs &args)
 {
     File *file = this->getFile();
 
@@ -731,12 +729,12 @@ bool JSFile::JS_seekSync(JSContext *cx, JS::CallArgs &args)
     int err;
     int ret;
 
-    if (!args[0].isNumber()) {
-        JS_ReportErrorUTF8(cx, "First argument must be a number");
+    if (!args[0]->IsNumber()) {
+        JSUtils::ReportError(cx, "First argument must be a number");
         return false;
     }
 
-    seekPos = static_cast<size_t>(args[0].toNumber());
+    seekPos = static_cast<size_t>(args[0].As<v8::Number>()->Value());
     ret     = file->seekSync(seekPos, &err);
 
     if (ret != 0) {
@@ -749,20 +747,20 @@ bool JSFile::JS_seekSync(JSContext *cx, JS::CallArgs &args)
                      seekPos, strerror(err), err);
         }
 
-        JS_ReportErrorUTF8(cx, errStr);
+        JSUtils::ReportError(cx, "%s", errStr);
         return false;
     }
 
     return true;
 }
 
-bool JSFile::JS_writeSync(JSContext *cx, JS::CallArgs &args)
+bool JSFile::JS_writeSync(v8::Isolate *cx, JSCallArgs &args)
 {
     File *file = this->getFile();
     int err, ret;
 
-    if (args[0].isString()) {
-        JS::RootedString str(cx, args[0].toString());
+    if (args[0]->IsString()) {
+        v8::Local<v8::String> str = args[0].As<v8::String>();
         JSAutoByteString cstr;
 
         if (m_Encoding && strcmp(m_Encoding, "utf8") == 0) {
@@ -772,29 +770,27 @@ bool JSFile::JS_writeSync(JSContext *cx, JS::CallArgs &args)
         }
 
         ret =file->writeSync(cstr.ptr(), cstr.length(), &err);
-    } else if (args[0].isObject()) {
-        JS::RootedObject jsobj(cx, args[0].toObjectOrNull());
+    } else if (args[0]->IsObject()) {
+        v8::Local<v8::Object> jsobj = JSUtils::ToObjectOrNull(args[0]);
 
-        if (jsobj == nullptr || !JS::IsArrayBufferObject(jsobj)) {
-            JS_ReportErrorUTF8(cx,
+        if (jsobj.IsEmpty() || !jsobj->IsArrayBuffer()) {
+            JSUtils::ReportError(cx,
                            "INVALID_VALUE : only accept string or ArrayBuffer");
             return false;
         }
 
-        uint32_t len  = JS::GetArrayBufferByteLength(jsobj);
+        uint32_t len  = jsobj.As<v8::ArrayBuffer>()->ByteLength();
 
-        bool shared;
-        JS::AutoCheckCannotGC nogc;
-        uint8_t *data = JS::GetArrayBufferData(jsobj, &shared, nogc);
+        uint8_t *data = JSUtils::BufferData(jsobj);
 
         ret = file->writeSync(reinterpret_cast<char *>(data), len, &err);
     } else {
-        JS_ReportErrorUTF8(cx, "INVALID_VALUE : only accept string or ArrayBuffer");
+        JSUtils::ReportError(cx, "INVALID_VALUE : only accept string or ArrayBuffer");
         return false;
     }
 
     if (err != 0 || ret < 0) {
-        JS_ReportErrorUTF8(cx, "Failed to write : %s",
+        JSUtils::ReportError(cx, "Failed to write : %s",
                        (ret < 0 ? "Not opened or file is a directory" : strerror(err)));
         return false;
     }
@@ -802,10 +798,10 @@ bool JSFile::JS_writeSync(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-bool JSFile::JS_closeSync(JSContext *cx, JS::CallArgs &args)
+bool JSFile::JS_closeSync(v8::Isolate *cx, JSCallArgs &args)
 {
     if (!this->allowSyncStream()) {
-        JS_ReportErrorUTF8(cx, "Can't close this file synchronously");
+        JSUtils::ReportError(cx, "Can't close this file synchronously");
         return false;
     }
 
@@ -814,14 +810,14 @@ bool JSFile::JS_closeSync(JSContext *cx, JS::CallArgs &args)
     return true;
 }
 
-JSFile *JSFile::Constructor(JSContext *cx,
-    JS::CallArgs &args, JS::HandleObject obj)
+JSFile *JSFile::Constructor(v8::Isolate *cx,
+    JSCallArgs &args, v8::Local<v8::Object> obj)
 {
     File *file;
     JSFile *jsfile;
 
-    JS::RootedString url(cx);
-    JS::RootedObject opt(cx);
+    v8::Local<v8::String> url;
+    v8::Local<v8::Object> opt;
 
     if (!ConvertArgs(cx, args, 1, &url, &opt)) {
         return nullptr;
@@ -832,7 +828,7 @@ JSFile *JSFile::Constructor(JSContext *cx,
     jsfile = new JSFile(curl.ptr());
 
     if (!jsfile->getPath() || !jsfile->allowSyncStream()) {
-        JS_ReportErrorUTF8(cx, "FileIO : Invalid file path");
+        JSUtils::ReportError(cx, "FileIO : Invalid file path");
         return nullptr;
     }
 
@@ -844,7 +840,7 @@ JSFile *JSFile::Constructor(JSContext *cx,
 
     NIDIUM_JS_GET_OPT_TYPE(opt, "encoding", String)
     {
-        JSAutoByteString encoding(cx, __curopt.toString());
+        JSAutoByteString encoding(cx, __curopt.As<v8::String>());
         jsfile->m_Encoding = strdup(encoding.ptr());
     }
 
@@ -901,7 +897,7 @@ JSFunctionSpec *JSFile::ListStaticMethods()
     return funcs;
 }
 
-void JSFile::RegisterObject(JSContext *cx)
+void JSFile::RegisterObject(v8::Isolate *cx)
 {
     JSFile::ExposeClass<1>(cx, "File");
 }

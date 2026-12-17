@@ -474,6 +474,24 @@ extern "C" int pthread_cond_broadcast(pthread_cond_t *cond)
 // }}}
 
 // {{{ Thread specific data
+static BOOL CALLBACK RunOnce(PINIT_ONCE once, PVOID routine, PVOID *context)
+{
+    reinterpret_cast<void (*)(void)>(routine)();
+
+    return TRUE;
+}
+
+extern "C" int pthread_once(pthread_once_t *once, void (*routine)(void))
+{
+    static_assert(sizeof(pthread_once_t) == sizeof(INIT_ONCE),
+                  "pthread_once_t must hold an INIT_ONCE");
+
+    return InitOnceExecuteOnce(reinterpret_cast<PINIT_ONCE>(once), RunOnce,
+                               reinterpret_cast<PVOID>(routine), nullptr)
+               ? 0
+               : EINVAL;
+}
+
 extern "C" int pthread_key_create(pthread_key_t *key, void (*destructor)(void *))
 {
     /*

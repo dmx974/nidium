@@ -2,7 +2,7 @@
 # Runs the DOM tests : the files of web-platform-tests listed in wpt.expected, the target applications, then
 # what is displayed.
 #
-#   tests/dom/run.sh [wpt|targets|display|bench] [options of wpt-run.js : --filter <text> --verbose --update]
+#   tests/dom/run.sh [wpt|targets|display|interact|bench] [options of wpt-run.js : --filter <text> --verbose --update]
 #
 # NIDIUM=<path of the executable> selects another build (default: bin/). Fails when a file of
 # web-platform-tests passes less tests than wpt.expected says, or when a target passes less stages than below.
@@ -14,7 +14,7 @@ what=all
 status=0
 
 case "$1" in
-    wpt|targets|display|bench) what=$1; shift ;;
+    wpt|targets|display|interact|bench) what=$1; shift ;;
 esac
 
 # run <seconds> <nml> [args] : output of the application, without what macOS logs
@@ -41,12 +41,25 @@ if [ "$what" = all ] || [ "$what" = wpt ]; then
 fi
 
 # The stages each target is expected to pass (all of them) : raise them when the DOM gets better.
-# One that says SKIPPED needs what this build doesn't have (three-scene : WebGPU).
+# One that says SKIPPED needs what this build doesn't have (three-scene : WebGPU, or the WebGL 2 its renderer falls back to).
+# A target with a vite.config.ts is built by Vite first (vite-plugin-nidium, in tools/), after its types are
+# checked : it runs from its dist/ directory.
 if [ "$what" = all ] || [ "$what" = targets ]; then
-    for target in react-todo:8 vue-todo:8 three-scene:9; do
+    for target in react-todo:8 vue-todo:8 vue-sfc:8 three-scene:9; do
         name=${target%:*}
         expected=${target#*:}
-        line=$(run 60 "apps/$name/index.nml" | grep -a '^TARGET' | head -1)
+        nml="apps/$name/index.nml"
+        if [ -f "tests/dom/apps/$name/vite.config.ts" ]; then
+            nml="apps/$name/dist/index.nml"
+            check=tsc
+            [ -n "$(ls tests/dom/apps/$name/src/*.vue 2>/dev/null)" ] && check=vue-tsc
+            if ! (cd "tests/dom/apps/$name" && npx --no-install $check --noEmit -p . && npx --no-install vite build --logLevel error); then
+                echo "TARGET $name 0/$expected FAILED build"
+                status=1
+                continue
+            fi
+        fi
+        line=$(run 60 "$nml" | grep -a '^TARGET' | head -1)
         echo "${line:-TARGET $name did not report}"
         case "$line" in *SKIPPED*) continue ;; esac
         passed=$(echo "$line" | sed -n 's|^TARGET [^ ]* \([0-9]*\)/.*|\1|p')
@@ -59,6 +72,13 @@ if [ "$what" = all ] || [ "$what" = display ]; then
     out=$(run 60 display/index.nml | grep -a -E '^DISPLAY|FAIL')
     echo "${out:-DISPLAY did not report}"
     echo "$out" | grep -a '^DISPLAY' | awk '{ split($2, n, "/"); exit !(n[1] > 0 && n[1] == n[2]) }' || status=1
+fi
+
+# What somebody who uses the document does : every check has to pass, with any display
+if [ "$what" = all ] || [ "$what" = interact ]; then
+    out=$(run 60 interact/index.nml | grep -a -E '^INTERACT|FAIL')
+    echo "${out:-INTERACT did not report}"
+    echo "$out" | grep -a '^INTERACT' | awk '{ split($2, n, "/"); exit !(n[1] > 0 && n[1] == n[2]) }' || status=1
 fi
 
 if [ "$what" = bench ]; then

@@ -25,14 +25,14 @@ bool IsTypeScriptPath(const char *path);
     Transpiles TypeScript |data| (length |len|) for |filename| into |out|.
     Reports a JS syntax error on |cx| and returns false on failure.
 */
-bool TranspileTypeScript(JSContext *cx,
+bool TranspileTypeScript(v8::Isolate *cx,
                          const char *data,
                          size_t len,
                          const char *filename,
                          std::string *out);
 
 /* Defines global Nidium.stripTypes(code, filename?) */
-bool RegisterTypeScriptGlobal(JSContext *cx, JS::HandleObject global);
+bool RegisterTypeScriptGlobal(v8::Isolate *cx, v8::Local<v8::Object> global);
 
 } // namespace Binding
 } // namespace Nidium

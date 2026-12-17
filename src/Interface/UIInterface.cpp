@@ -3,6 +3,7 @@
    Use of this source code is governed by a MIT license
    that can be found in the LICENSE file.
 */
+#include <cmath>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,19 +18,26 @@
 #include "Net/HTTPStream.h"
 #include "SystemInterface.h"
 #include "Frontend/Context.h"
+#include "Interface/FrameTrace.h"
 #include "Frontend/InputHandler.h"
 #include "Graphics/GLHeader.h"
-#ifdef NIDIUM_METAL
+#ifdef NIDIUM_WINDOW_RENDERER
 #include "Binding/JSCanvas2DContext.h"
 #include "Graphics/CanvasHandler.h"
-#include "Graphics/MetalContext.h"
 #include "Graphics/SkiaContext.h"
+#include "Graphics/WindowRenderer.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkSurface.h"
 #else
 #include "Graphics/SkiaContext.h"
 #endif
 #include "include/gpu/ganesh/GrDirectContext.h"
+#ifdef NIDIUM_METAL
+#include "Graphics/MetalContext.h"
+#endif
+#ifdef NIDIUM_VULKAN
+#include "Graphics/VulkanContext.h"
+#endif
 #include "Binding/JSWindow.h"
 #include "SDL_keycode_translate.h"
 
@@ -242,7 +250,8 @@ void UIInterface::ensureWindow()
 void UIInterface::onLateWindowCreated()
 {
     this->setWindowTitle(this->m_Nml->getMetaTitle());
-    this->setWindowResizable(this->m_Nml->getMetaResizable());
+    this->setWindowResizable(this->m_Nml->getMetaResizable(), this->m_Nml->getMetaMinWidth(),
+                             this->m_Nml->getMetaMinHeight());
 }
 
 bool UIInterface::createWindowNow(int width, int height)
@@ -269,6 +278,13 @@ bool UIInterface::createWindowNow(int width, int height)
         if (m_ShowPending) {
             hidden = SDL_WINDOW_HIDDEN;
         }
+#ifdef __linux__
+        /*
+            X11 when there's an X server (XWayland included), since that's
+            what is tested ; Wayland otherwise. SDL_VIDEODRIVER overrides it.
+        */
+        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "x11,wayland");
+#endif
 
         if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
             ndm_logf(NDM_LOG_ERROR, "UIInterface", "Can't init SDL:  %s", SDL_GetError());
@@ -293,6 +309,19 @@ bool UIInterface::createWindowNow(int width, int height)
             "nidium", width, height,
             SDL_WINDOW_METAL | SDL_WINDOW_HIGH_PIXEL_DENSITY | hidden);
 #else
+#ifdef __linux__
+        /*
+            TODO: the scale of the display. Until then the window has one
+            pixel per point, and a compositor that scales (Wayland) enlarges
+            it.
+        */
+        m_Win = SDL_CreateWindow("nidium", width, height,
+#ifdef NIDIUM_VULKAN
+                                 SDL_WINDOW_VULKAN | hidden);
+#else
+                                 SDL_WINDOW_OPENGL | hidden);
+#endif
+#else
         m_Win = SDL_CreateWindow(
             "nidium", width, height,
             SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY | hidden
@@ -303,9 +332,10 @@ bool UIInterface::createWindowNow(int width, int height)
 #endif
                 );
 #endif
+#endif
 
         if (m_Win == NULL) {
-            ndm_logf(NDM_LOG_ERROR, "UIInterface", "Can't create window (SDL)");
+            ndm_logf(NDM_LOG_ERROR, "UIInterface", "Can't create window (SDL) : %s", SDL_GetError());
             return false;
         }
         Core::Utils::StartupMark("window created");
@@ -317,7 +347,12 @@ bool UIInterface::createWindowNow(int width, int height)
 
 #ifdef NIDIUM_METAL
         /* No OpenGL context : the window is a layer of Metal */
-        if ((m_Metal = Graphics::MetalContext::Create(m_Win)) == NULL) {
+        if ((m_Renderer = Graphics::MetalContext::Create(m_Win)) == NULL) {
+            return false;
+        }
+#elif defined(NIDIUM_VULKAN)
+        /* No OpenGL context either */
+        if ((m_Renderer = Graphics::VulkanContext::Create(m_Win)) == NULL) {
             return false;
         }
 #else
@@ -368,7 +403,7 @@ bool UIInterface::createWindowNow(int width, int height)
         */
         SDL_StartTextInput(m_Win);
 
-#ifndef NIDIUM_METAL
+#ifndef NIDIUM_WINDOW_RENDERER
         /*
             Enable vertical sync
         */
@@ -405,6 +440,40 @@ bool UIInterface::createWindowNow(int width, int height)
     }
 
     return true;
+}
+
+/*
+    The wheel or the trackpad scrolls by (dx, dy) points (positive: to the right
+    and down), with the mouse at (x, y). The canvases get a scroll event, which
+    scrolls the one that can (CanvasHandler::handleScroll()), and a mousewheel
+    event, which is the "wheel" of the DOM.
+*/
+void UIInterface::scrollWheel(int x, int y, double dx, double dy, int state, int flags, bool wheel)
+{
+    if (!m_NidiumCtx) {
+        return;
+    }
+
+    InputEvent ev(InputEvent::kScroll_type, x, y);
+
+    /* Along one axis at a time, the one that moves the most, as the scroll views of the system */
+    ev.m_ScrollX = fabs(dx) > fabs(dy) ? dx : 0;
+    ev.m_ScrollY = fabs(dx) > fabs(dy) ? 0 : dy;
+    ev.m_data[4] = state;
+    ev.m_data[6] = flags;
+
+    m_NidiumCtx->getInputHandler()->pushEvent(ev);
+
+    if (wheel && (dx != 0 || dy != 0)) {
+        JSWindow *window = JSWindow::GetObject(m_NidiumCtx->getNJS());
+
+        if (window) {
+            /* Positive when the wheel is rolled down or to the right, as the scroll event above */
+            window->mouseWheel(dx, dy, x, y);
+        }
+    }
+
+    m_NidiumCtx->requestFrame();
 }
 
 void UIInterface::handleEvent(const SDL_Event *event)
@@ -451,48 +520,27 @@ void UIInterface::handleEvent(const SDL_Event *event)
         case SDL_EVENT_FINGER_MOTION:
         case SDL_EVENT_FINGER_DOWN:
         case SDL_EVENT_FINGER_UP: {
-            return;
-#ifdef TARGET_OS_MAC
-            // Don't handle touch events on OSX for now
-            return;
-#endif
-            int width, height;
-            InputHandler *inputHandler        = m_NidiumCtx->getInputHandler();
-            InputTouch::TouchID touchID       = event->tfinger.fingerID;
-            std::shared_ptr<InputTouch> touch = inputHandler->getKnownTouch(touchID);
-
-            this->getScreenSize(&width, &height);
-
             /*
-                The positions returned by SDL are relative to the view. It's
-                possible for a touch start or end event to be received with
-                a position slightly outside the bounds of the view.
+                A finger on a touch screen : what it does to what scrolls
+                (TouchScroll). A trackpad says where its fingers are too, and
+                isn't one : what they scroll comes as a wheel.
             */
-            float normalizedX = nidium_clamp(event->tfinger.x, 0.0, 1.0);
-            float normalizedY = nidium_clamp(event->tfinger.y, 0.0, 1.0);
-
-            int x = (normalizedX * width) / pixelRatio;
-            int y = (normalizedY * height) / pixelRatio;
-
-            InputEvent::Type eventType = InputEvent::kTouchMove_Type;
-            if (event->type != SDL_EVENT_FINGER_MOTION) {
-                eventType = event->type == SDL_EVENT_FINGER_UP
-                                ? InputEvent::kTouchEnd_Type
-                                : InputEvent::kTouchStart_Type;
+            if (SDL_GetTouchDeviceType(event->tfinger.touchID) != SDL_TOUCH_DEVICE_DIRECT) {
+                break;
             }
 
-            if (eventType == InputEvent::kTouchStart_Type) {
-                assert(!touch);
-                touch.reset(new InputTouch(x, y, touchID));
-                inputHandler->addKnownTouch(touch);
-            } else if (eventType == InputEvent::kTouchEnd_Type) {
-                inputHandler->rmKnownTouch(touchID);
-            }
+            this->pointedBy(true);
 
-            InputEvent ev(eventType, x, y);
-            ev.setTouch(touch);
+            int width = 0, height = 0;
 
-            inputHandler->pushEvent(ev);
+            SDL_GetWindowSize(m_Win, &width, &height);
+
+            /* SDL says where it is from 0 to 1 across the window, a little out of it at times */
+            m_TouchScroll.finger(event->type == SDL_EVENT_FINGER_DOWN
+                                     ? TouchScroll::kDown
+                                     : (event->type == SDL_EVENT_FINGER_UP ? TouchScroll::kUp : TouchScroll::kMotion),
+                                 event->tfinger.fingerID, nidium_clamp(event->tfinger.x, 0.0f, 1.0f) * width,
+                                 nidium_clamp(event->tfinger.y, 0.0f, 1.0f) * height - NIDIUM_TITLEBAR_HEIGHT);
         } break;
         case SDL_EVENT_TEXT_EDITING:
             if (RealInputIgnored()) {
@@ -526,12 +574,18 @@ void UIInterface::handleEvent(const SDL_Event *event)
             if (window && !window->onClose()) {
                 break;
             }
-            this->stopApplication();
-            SDL_Quit();
-            this->quitApplication();
+            this->quit();
 
             break;
         case SDL_EVENT_MOUSE_MOTION:
+            if (event->motion.which != SDL_TOUCH_MOUSEID && (event->motion.xrel != 0 || event->motion.yrel != 0)) {
+                this->pointedBy(false);
+            }
+
+            if (event->motion.which == SDL_TOUCH_MOUSEID && !m_TouchScroll.passes(TouchScroll::kMove)) {
+                break;
+            }
+
             if (window) {
                 int x = event->motion.x;
                 int y = event->motion.y;
@@ -547,35 +601,35 @@ void UIInterface::handleEvent(const SDL_Event *event)
                 break;
             }
 
-            InputHandler *inputHandler = m_NidiumCtx->getInputHandler();
-            // SDL wheel down is negative. Convert once, here: positive relY
-            // increases scrollTop, moving the page up and its thumb down.
-            // Keep each backend's existing horizontal direction and step.
-            const int step = this->getScrollWheelMultiplier();
-            int wx = event->wheel.x * step;
-            int wy = -event->wheel.y * abs(step);
-            if (window && window->reverseScroll()) wy = -wy;
-            /* Position of the mouse, relative to the window */
-            int cx = event->wheel.mouse_x;
-            int cy = event->wheel.mouse_y;
+            /*
+                What SDL makes of the wheel: notches (parts of them with a wheel
+                that has no notches), positive away from the user and to the
+                right. macOS doesn't come here: its events say more, and
+                UICocoaInterface reads them itself.
 
-            InputEvent ev(InputEvent::kScroll_type, cx, cy);
+                SDL wheel down is negative. Convert once, here: a positive dy
+                increases scrollTop, moving the page up and its thumb down.
+                window.scrollDirection = "reverse" reverses the vertical wheel.
+            */
+            double step = this->getScrollWheelStep();
+            double wy   = -event->wheel.y * step;
 
-            ev.m_data[0] = wx;
-            ev.m_data[1] = wy;
-            ev.m_data[2] = 0; // velocityX
-            ev.m_data[3] = 0; // velocityY
-            ev.m_data[4] = InputEvent::kScrollState_move; // state
-            ev.m_data[5] = 0; // consumed
-
-            inputHandler->pushEvent(ev);
-            if (window) {
-                window->mouseWheel(wx, wy, cx, cy);
+            if (window && window->reverseScroll()) {
+                wy = -wy;
             }
+
+            this->scrollWheel(event->wheel.mouse_x, event->wheel.mouse_y, event->wheel.x * step,
+                              wy, InputEvent::kScrollState_move, 0);
             break;
         }
         case SDL_EVENT_MOUSE_BUTTON_UP:
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            /* The ones SDL makes of a finger : not for the application while that finger scrolls */
+            if (event->button.which == SDL_TOUCH_MOUSEID
+                && !m_TouchScroll.passes(event->button.down ? TouchScroll::kPress : TouchScroll::kRelease)) {
+                break;
+            }
+
             if (!RealInputIgnored()) {
                 if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
                     SDL_CaptureMouse(true);
@@ -589,7 +643,8 @@ void UIInterface::handleEvent(const SDL_Event *event)
 
                 window->mouseClick(x, y - NIDIUM_TITLEBAR_HEIGHT,
                                    event->button.down ? 1 : 0, event->button.button,
-                                   event->button.clicks);
+                                   event->button.clicks,
+                                   event->button.which == SDL_TOUCH_MOUSEID ? JSWindow::kMouse_Touch : 0);
             }
             break;
         case SDL_EVENT_KEY_DOWN:
@@ -631,11 +686,7 @@ void UIInterface::handleEvent(const SDL_Event *event)
 
                 break;
             }
-            if (event->key.key >= 97 && event->key.key <= 122) {
-                keyCode = event->key.key - 32;
-            } else {
-                keyCode = SDLKeycodeToDOMCode(event->key.key);
-            }
+            keyCode = SDLKeycodeToDOMCode(event->key.key);
 
             if (event->key.mod & SDL_KMOD_SHIFT
                 || SDL_KEYCODE_GET_CODE(keyCode) == 16) {
@@ -710,6 +761,8 @@ void UIInterface::stopDisplayPacing()
 void UIInterface::displayTick(uint64_t time)
 {
     m_DisplayTickTime.store(time);
+    FrameTrace::Count(FrameTrace::DisplayTicks);
+    FrameTrace::Line(time);
 
     /* Not handled yet (a long frame) : this refresh is skipped */
     if (!m_DisplayTickPending.exchange(true)) {
@@ -727,6 +780,7 @@ void UIInterface::DisplayWakeup(ape_global *ape, void *arg)
     }
 
     uii->m_LastDisplayTick = Core::Utils::GetTick();
+    FrameTrace::Count(FrameTrace::Woken);
 
     uii->tick(uii->m_DisplayTickTime.load());
 }
@@ -747,6 +801,9 @@ int UIInterface::HandleEvents(void *arg)
         return 50;
     }
 
+    FrameTrace::Count(FrameTrace::TimerTicks);
+    /* The display doesn't tick : the lines of the trace are asked from here */
+    FrameTrace::Line(Core::Utils::GetTick());
     uii->tick(0);
 
     return 8;
@@ -763,11 +820,33 @@ void UIInterface::tick(uint64_t frameTime)
     if (uii->isContextReady()) {
         uii->m_NidiumCtx->addGPUWait(uii->waitForGPU());
     }
+    FrameTrace::Count(FrameTrace::Ticks);
 
     while (SDL_PollEvent(&event)) {
         uii->handleEvent(&event);
         gotEvents = true;
     }
+
+    if (!uii->m_UserResize.empty()) {
+        std::vector<int> sizes;
+
+        sizes.swap(uii->m_UserResize);
+
+        for (size_t i = 0; i + 1 < sizes.size(); i += 2) {
+            /*
+                The window is given a size nidium doesn't have : the event that comes
+                (WatchEvents()) is the one of a resize by the user
+            */
+            SDL_SetWindowSize(uii->m_Win, sizes[i], sizes[i + 1]);
+            SDL_SyncWindow(uii->m_Win);
+            uii->windowResized(sizes[i], sizes[i + 1]);
+        }
+
+        gotEvents = true;
+    }
+
+    /* What a finger scrolled goes on once it left */
+    uii->m_TouchScroll.tick();
 
     if (uii->m_DoRefresh) {
         uii->hitRefresh();
@@ -786,7 +865,7 @@ void UIInterface::tick(uint64_t frameTime)
     }
 
     if (uii->m_CursorNeedsUpdate) {
-        uii->setSystemCursor(uii->m_CurrentCursor);
+        uii->setSystemCursor(uii->m_FingerPoints ? HIDDEN : uii->m_CurrentCursor);
         uii->m_CursorNeedsUpdate = false;
     }
 
@@ -802,11 +881,14 @@ void UIInterface::tick(uint64_t frameTime)
 
         /* Nothing changed : what is displayed is kept */
         if (!uii->m_NidiumCtx->needsFrame()) {
+            uii->presentPending();
             return;
         }
 
+        FrameTrace::Count(FrameTrace::Needed);
         uii->makeMainGLCurrent();
         uii->m_NidiumCtx->setFrameTime(frameTime);
+        FrameTrace::Count(FrameTrace::Run);
 
         if (uii->m_StartupFrames < 3) {
             Core::Utils::StartupMark("frame starts");
@@ -817,8 +899,11 @@ void UIInterface::tick(uint64_t frameTime)
             if (uii->m_StartupFrames < 3) {
                 Core::Utils::StartupMark("frame run, nothing to draw");
             }
+            uii->presentPending();
             return;
         }
+
+        FrameTrace::Count(FrameTrace::Drawn);
 
         if (uii->m_StartupFrames < 3) {
             Core::Utils::StartupMark("frame drawn");
@@ -831,7 +916,7 @@ void UIInterface::tick(uint64_t frameTime)
         }
     }
 
-#ifndef NIDIUM_METAL
+#ifndef NIDIUM_WINDOW_RENDERER
     if (uii->getFBO() != 0 && uii->m_NidiumCtx) {
         glReadBuffer(GL_COLOR_ATTACHMENT0);
 
@@ -877,7 +962,7 @@ void UIInterface::onNMLLoaded()
     if (!this->createWindow(this->m_Nml->getMetaWidth(),
                             this->m_Nml->getMetaHeight()
                                 + NIDIUM_TITLEBAR_HEIGHT)) {
-        exit(2);
+        Core::Utils::Exit(2);
     }
 
     if (m_WindowPending) {
@@ -886,7 +971,22 @@ void UIInterface::onNMLLoaded()
     }
 
     this->setWindowTitle(this->m_Nml->getMetaTitle());
-    this->setWindowResizable(this->m_Nml->getMetaResizable());
+    this->setWindowResizable(this->m_Nml->getMetaResizable(), this->m_Nml->getMetaMinWidth(),
+                             this->m_Nml->getMetaMinHeight());
+
+    /*
+        A press where the application says so drags the window (canvas.windowDrag) : what a
+        window without title bar is moved from. SDL asks at each press.
+    */
+    SDL_SetWindowHitTest(this->m_Win, [](SDL_Window *, const SDL_Point *at, void *data) -> SDL_HitTestResult {
+        UIInterface *ui = static_cast<UIInterface *>(data);
+
+        return ui->m_NidiumCtx && ui->m_NidiumCtx->isWindowDragAt(at->x, at->y) ? SDL_HITTEST_DRAGGABLE : SDL_HITTEST_NORMAL;
+    }, this);
+
+    if (this->m_Nml->getMetaTitleBarHidden()) {
+        this->setTitleBarHidden(this->m_Nml->getMetaButtonsX(), this->m_Nml->getMetaButtonsY());
+    }
 }
 
 bool UIInterface::makeMainGLCurrent()
@@ -897,9 +997,9 @@ bool UIInterface::makeMainGLCurrent()
 
 void UIInterface::present()
 {
-#ifdef NIDIUM_METAL
-    if (m_Metal) {
-        m_Metal->present(Graphics::SkiaContext::GetGrContext());
+#ifdef NIDIUM_WINDOW_RENDERER
+    if (m_Renderer) {
+        m_Renderer->present(Graphics::SkiaContext::GetGrContext());
     }
 #else
     static const bool fence = getenv("NIDIUM_NO_FRAME_FENCE") == nullptr;
@@ -963,6 +1063,16 @@ double UIInterface::waitForGPU()
     oldest = nullptr;
 
     return (Core::Utils::GetTick() - start) / 1000000.;
+#endif
+}
+
+void UIInterface::presentPending()
+{
+#ifdef NIDIUM_WINDOW_RENDERER
+    /* A frame that was drawn and that the window couldn't take then */
+    if (m_Renderer && m_Renderer->presentPending()) {
+        this->present();
+    }
 #endif
 }
 
@@ -1035,6 +1145,8 @@ void UIInterface::quit()
 {
     this->stopApplication();
     SDL_Quit();
+    /* Ends the process */
+    this->quitApplication();
 }
 
 void UIInterface::pumpModalLoop()
@@ -1047,7 +1159,7 @@ void UIInterface::pumpModalLoop()
 
 void UIInterface::refresh()
 {
-#ifdef NIDIUM_METAL
+#ifdef NIDIUM_WINDOW_RENDERER
     if (this->m_NidiumCtx) {
         this->m_NidiumCtx->forceDraw();
         this->m_NidiumCtx->frame();
@@ -1193,7 +1305,7 @@ bool UIInterface::isWindowMaximized() const
     return m_Win && (SDL_GetWindowFlags(m_Win) & SDL_WINDOW_MAXIMIZED);
 }
 
-void UIInterface::setWindowResizable(bool resizable)
+void UIInterface::setWindowResizable(bool resizable, int minWidth, int minHeight)
 {
     SDL_SetWindowResizable(this->m_Win, resizable);
 
@@ -1201,9 +1313,12 @@ void UIInterface::setWindowResizable(bool resizable)
         // Even when unchanged SDL_SetWindowMinimumSize reapplies the outer
         // size. On a custom Windows titlebar this adds the standard frame
         // to the client area on every reload.
+        /* What the application says it needs (<minsize>), or a size nothing is readable under */
+        const int wantW = minWidth > 0 ? minWidth : 320;
+        const int wantH = minHeight > 0 ? minHeight : 240;
         int w = 0, h = 0;
         SDL_GetWindowMinimumSize(this->m_Win, &w, &h);
-        if (w != 320 || h != 240) SDL_SetWindowMinimumSize(this->m_Win, 320, 240);
+        if (w != wantW || h != wantH) SDL_SetWindowMinimumSize(this->m_Win, wantW, wantH);
     }
 }
 
@@ -1223,9 +1338,37 @@ bool UIInterface::WatchEvents(void *arg, SDL_Event *event)
         && event->window.windowID == SDL_GetWindowID(UI->m_Win)) {
 
         UI->windowResized(event->window.data1, event->window.data2);
+    } else if (event->type == SDL_EVENT_WINDOW_EXPOSED && event->window.data1 == 1
+               && event->window.windowID == SDL_GetWindowID(UI->m_Win)) {
+        /* SDL says so 60 times a second while an edge of the window is dragged */
+        UI->liveResizeUpdate();
     }
 
     return true;
+}
+
+void UIInterface::liveResizeUpdate()
+{
+    FrameTrace::Count(FrameTrace::LiveUpdates);
+
+    if (!m_NidiumCtx || !this->isContextReady()) {
+        return;
+    }
+
+    if (!m_NidiumCtx->needsFrame()) {
+        return;
+    }
+
+    FrameTrace::Count(FrameTrace::Needed);
+    this->makeMainGLCurrent();
+    /* Not known : the time it is */
+    m_NidiumCtx->setFrameTime(0);
+    FrameTrace::Count(FrameTrace::Run);
+
+    if (m_NidiumCtx->frame(true)) {
+        FrameTrace::Count(FrameTrace::Drawn);
+        this->present();
+    }
 }
 
 void UIInterface::windowResized(int w, int h)
@@ -1242,6 +1385,7 @@ void UIInterface::windowResized(int w, int h)
     s_InResize = true;
     m_Width    = w;
     m_Height   = h;
+    FrameTrace::Count(FrameTrace::Resizes);
 
     /* Resize the root canvas, fire JS resize events, compute the layout and draw live */
     m_NidiumCtx->sizeNeedUpdate();
@@ -1258,15 +1402,30 @@ void UIInterface::setWindowFrame(int x, int y, int w, int h)
     this->setWindowPosition(x, y);
 }
 
+void UIInterface::setWindowFullscreen(bool on)
+{
+    if (m_Win != nullptr && !SDL_SetWindowFullscreen(m_Win, on)) {
+        ndm_logf(NDM_LOG_ERROR, "UIInterface", "The window can't be %s : %s", on ? "made full screen" : "taken out of full screen",
+                 SDL_GetError());
+    }
+}
+
+bool UIInterface::isWindowFullscreen() const
+{
+    return m_Win != nullptr && (SDL_GetWindowFlags(m_Win) & SDL_WINDOW_FULLSCREEN) != 0;
+}
+
 void UIInterface::toggleOfflineBuffer(bool val)
 {
-#if !defined(NIDIUM_OPENGLES) && !defined(NIDIUM_METAL)
+#if !defined(NIDIUM_OPENGLES) && !defined(NIDIUM_WINDOW_RENDERER)
     if (val && !m_ReadPixelInBuffer) {
         this->initPBOs();
     } else if (!val && m_ReadPixelInBuffer) {
 
         glDeleteBuffers(NUM_PBOS, m_PBOs.pbo);
         free(m_FrameBuffer);
+        m_FrameBuffer     = nullptr;
+        m_FrameBufferSize = 0;
     }
     m_ReadPixelInBuffer = val;
 #endif
@@ -1278,12 +1437,15 @@ void UIInterface::initPBOs()
         return;
     }
 
-#ifdef NIDIUM_METAL
+#ifdef NIDIUM_WINDOW_RENDERER
     return;
 #endif
 
+    /* The size readScreenPixel() reads */
     float pixelRatio = SystemInterface::GetInstance()->backingStorePixelRatio();
-    uint32_t screenPixelSize = m_Width * pixelRatio * m_Height * pixelRatio * 4;
+    int width = m_Width * pixelRatio;
+    int height = m_Height * pixelRatio;
+    uint32_t screenPixelSize = static_cast<uint32_t>(width) * height * 4;
 
     glGenBuffers(NUM_PBOS, m_PBOs.pbo);
     for (int i = 0; i < NUM_PBOS; i++) {
@@ -1296,7 +1458,8 @@ void UIInterface::initPBOs()
     m_PBOs.vram2sys = 0;
     m_PBOs.gpu2vram = NUM_PBOS - 1;
 
-    m_FrameBuffer = static_cast<uint8_t *>(malloc(screenPixelSize));
+    m_FrameBuffer     = static_cast<uint8_t *>(malloc(screenPixelSize));
+    m_FrameBufferSize = m_FrameBuffer ? screenPixelSize : 0;
 }
 
 uint8_t *UIInterface::readScreenPixel()
@@ -1311,8 +1474,8 @@ uint8_t *UIInterface::readScreenPixel()
     int width = m_Width * pixelRatio;
     int height = m_Height * pixelRatio;
 
-#ifdef NIDIUM_METAL
-    /* The image the window shows is kept by the layer : read from its texture */
+#ifdef NIDIUM_WINDOW_RENDERER
+    /* The last image of the window is kept by the renderer */
     size_t size = static_cast<size_t>(width) * height * 4;
 
     if (size != m_FrameBufferSize) {
@@ -1321,17 +1484,26 @@ uint8_t *UIInterface::readScreenPixel()
         m_FrameBufferSize = m_FrameBuffer ? size : 0;
     }
 
-    if (!m_FrameBuffer || !m_Metal
-        || !m_Metal->readPixels(Graphics::SkiaContext::GetGrContext(),
-                                m_FrameBuffer, width, height)) {
+    if (!m_FrameBuffer || !m_Renderer
+        || !m_Renderer->readPixels(Graphics::SkiaContext::GetGrContext(),
+                                   m_FrameBuffer, width, height)) {
         ndm_log(NDM_LOG_ERROR, "UIInterface", "Failed to read the window");
         return NULL;
     }
 
     return m_FrameBuffer;
 #else
+    if (m_ReadPixelInBuffer && m_FrameBufferSize != static_cast<size_t>(width) * height * 4) {
+        /* The buffers have the size the window had : it was resized since */
+        this->toggleOfflineBuffer(false);
+    }
+
     if (!m_ReadPixelInBuffer) {
         this->toggleOfflineBuffer(true);
+    }
+
+    if (!m_FrameBuffer) {
+        return NULL;
     }
 
     /* The window is drawn in an image, which has what it shows (copyWindowImage()) */
@@ -1384,7 +1556,7 @@ uint8_t *UIInterface::readScreenPixel()
 
 int UIInterface::useOffScreenRendering(bool val)
 {
-#ifdef NIDIUM_METAL
+#ifdef NIDIUM_WINDOW_RENDERER
     /* Nothing uses it */
     return 0;
 #endif
@@ -1479,15 +1651,15 @@ void UIInterface::stopApplication()
     m_PendingRefresh = false;
     this->setWindowAspectRatio(0.0f);
 
-#ifdef NIDIUM_METAL
-    if (m_Metal) {
+#ifdef NIDIUM_WINDOW_RENDERER
+    if (m_Renderer) {
         GrDirectContext *gr = Graphics::SkiaContext::GetGrContext();
         /* The surfaces of the application that ended are gone : a new one */
-        sk_sp<SkSurface> surface = m_Metal->nextSurface(gr);
+        sk_sp<SkSurface> surface = m_Renderer->nextSurface(gr);
 
         if (surface) {
             surface->getCanvas()->clear(0xffffffff);
-            m_Metal->present(gr);
+            m_Renderer->present(gr);
         }
     }
 #else
@@ -1536,6 +1708,26 @@ void UIInterface::showWindow()
         SDL_ShowWindow(m_Win);
 
         APE_timer_setlowresolution(this->m_Gnet, 0);
+    }
+}
+
+void UIInterface::pointedBy(bool finger)
+{
+    uint64_t now = Core::Utils::GetTick();
+
+    if (finger) {
+        m_FingerAt = now;
+    } else if (m_FingerPoints && now - m_FingerAt < 1000 * 1000000ULL) {
+        /*
+            Where a finger is, the system may move its pointer : what it
+            says of the mouse around a touch isn't a hand on the mouse
+        */
+        return;
+    }
+
+    if (m_FingerPoints != finger) {
+        m_FingerPoints      = finger;
+        m_CursorNeedsUpdate = true;
     }
 }
 

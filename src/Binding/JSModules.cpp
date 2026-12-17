@@ -40,70 +40,85 @@ using Nidium::Core::PtrAutoDelete;
 namespace Nidium {
 namespace Binding {
 
-typedef bool (*register_module_t)(JSContext *cx, JS::HandleObject exports);
+typedef bool (*register_module_t)(v8::Isolate *cx, v8::Local<v8::Object> exports);
 static const char *extensions[] = { NULL, ".js", ".ts", ".mts", ".tsx", DSO_EXTENSION, ".json", ".nc", ".nts" };
 // {{{ Preamble
 #define DPRINT(...) (void)0
 
-static void Exports_Finalize(JS::GCContext *gcx, JSObject *obj);
-Core::Hash<void *> JSModules::m_EmbeddedModules;
+static bool nidium_modules_require(v8::Isolate *cx, JSCallArgs &args);
 
-static const JSClassOps nidium_modules_exports_ops = {
-    nullptr,          // addProperty
-    nullptr,          // delProperty
-    nullptr,          // enumerate
-    nullptr,          // newEnumerate
-    nullptr,          // resolve
-    nullptr,          // mayResolve
-    Exports_Finalize, // finalize
-    nullptr,          // call
-    nullptr,          // construct
-    nullptr           // trace
-};
+/* module.exports of the scope of a JS module, undefined when a script replaced "module" */
+static bool ModuleExports(v8::Isolate *cx,
+                          v8::Local<v8::Object> scope,
+                          v8::Local<v8::Value> *out)
+{
+    v8::Local<v8::Value> module;
 
-static const JSClass nidium_modules_exports_class
-    = { "Exports", NIDIUM_JSCLASS_HAS_PRIVATE | JSCLASS_FOREGROUND_FINALIZE,
-        &nidium_modules_exports_ops };
+    *out = v8::Undefined(cx);
 
-static const JSClass nidium_modules_class = { "Module",
-                                        0 };
+    if (!JSUtils::GetProperty(cx, scope, "module", &module)) {
+        return false;
+    }
 
+    /* A script can replace "module" by anything */
+    if (!module->IsObject()) {
+        return true;
+    }
 
-static bool nidium_modules_require(JSContext *cx, unsigned argc, JS::Value *vp);
+    return JSUtils::GetProperty(cx, module.As<v8::Object>(), "exports", out);
+}
 // }}}
 
 // {{{ JSModule
-JSModule::JSModule(JSContext *cx,
+JSModule::JSModule(v8::Isolate *cx,
                    JSModules *modules,
                    JSModule *parent,
                    const char *name)
     : m_AbsoluteDir(nullptr), m_FilePath(nullptr), m_Name(strdup(name)),
       m_ModuleType(JSModule::kModuleType_None), m_Cached(false),
-      m_Exports(nullptr), m_Parent(parent), m_Modules(modules), m_Cx(cx)
+      m_Parent(parent), m_Modules(modules), m_Cx(cx)
 {
+}
+
+/*
+    A function has no place for a pointer : it's given the number of its
+    module, which JSModules::byId() finds again
+*/
+v8::Local<v8::Function> JSModule::newRequire()
+{
+    v8::Local<v8::Function> fun;
+
+    if (m_Id < 0) {
+        m_Id = m_Modules->own(this);
+    }
+
+    if (!v8::Function::New(m_Cx->GetCurrentContext(),
+                           JSNativeCall<nidium_modules_require>,
+                           v8::Integer::New(m_Cx, m_Id), 1)
+             .ToLocal(&fun)) {
+        return v8::Local<v8::Function>();
+    }
+
+    fun->SetName(JSUtils::Name(m_Cx, "require"));
+
+    return fun;
 }
 
 bool JSModule::initMain()
 {
+    free(m_Name);
     m_Name = strdup("__MAIN__");
-    JS::RootedObject global(m_Cx, JS::CurrentGlobalOrNull(m_Cx));
 
-    JS::RootedFunction fun(
-        m_Cx, js::DefineFunctionWithReserved(m_Cx, global, "require",
-                                             nidium_modules_require, 1, 0));
+    v8::HandleScope scope(m_Cx);
+    v8::Local<v8::Object> global  = m_Cx->GetCurrentContext()->Global();
+    v8::Local<v8::Function> fun   = this->newRequire();
 
-    if (!fun) {
+    if (fun.IsEmpty()) {
         return false;
     }
 
-    JS::RootedObject funObj(m_Cx, JS_GetFunctionObject(fun));
-
-    js::SetFunctionNativeReserved(funObj, 0,
-                                  JS::PrivateValue(static_cast<void *>(this)));
-
-    m_Exports = NULL; // Main module is not a real module, thus no exports
-
-    return true;
+    // Main module is not a real module, thus no exports
+    return JSUtils::SetProperty(m_Cx, global, "require", fun);
 }
 
 bool JSModule::init()
@@ -126,14 +141,12 @@ bool JSModule::init()
 
 bool JSModule::initNative()
 {
-    JS::RootedObject exports(m_Cx,
-        JS_NewObject(m_Cx, &nidium_modules_exports_class));
+    v8::HandleScope scope(m_Cx);
+    v8::Local<v8::Object> exports = JSUtils::NewObject(m_Cx);
 
-    if (!exports) {
+    if (exports.IsEmpty()) {
         return false;
     }
-
-    JSUtils::SetPrivate(exports, this);
 
     m_DLModule = dlopen(m_FilePath->path(), RTLD_LAZY);
     if (!m_DLModule) {
@@ -148,8 +161,7 @@ bool JSModule::initNative()
         return false;
     }
 
-    m_Exports = exports;
-    NidiumLocalContext::RootObjectUntilShutdown(m_Exports);
+    m_Exports.Reset(m_Cx, exports);
 
     return true;
 }
@@ -161,100 +173,66 @@ bool JSModule::initNativeEmbedded()
 
     if (!registerCallback) return false;
 
-    JS::RootedObject obj(m_Cx, registerCallback(m_Cx));
-    if (!obj) return false;
+    v8::HandleScope scope(m_Cx);
+    v8::Local<v8::Object> obj = registerCallback(m_Cx);
+    if (obj.IsEmpty()) return false;
 
-    m_Exports = obj;
-    NidiumLocalContext::RootObjectUntilShutdown(m_Exports);
+    m_Exports.Reset(m_Cx, obj);
 
     return true;
 }
 
 bool JSModule::initJS()
 {
-#define TRY_OR_DIE(call) \
-    if (call == false) { \
-        return false;    \
-    }
+    v8::HandleScope scope(m_Cx);
+    /* What the code of the module finds before the global object */
+    v8::Local<v8::Object> gbl     = JSUtils::NewObject(m_Cx);
+    v8::Local<v8::Object> exports = JSUtils::NewObject(m_Cx);
+    v8::Local<v8::Object> module  = JSUtils::NewObject(m_Cx);
+    v8::Local<v8::Function> fun   = this->newRequire();
+    v8::Local<v8::String> id      = JSUtils::NewString(m_Cx, m_Name);
 
-    JS::RootedObject gbl(m_Cx,
-        JS_NewObject(m_Cx, &nidium_modules_exports_class));
-
-    if (!gbl) {
+    if (gbl.IsEmpty() || exports.IsEmpty() || module.IsEmpty() || fun.IsEmpty()
+        || id.IsEmpty()) {
         return false;
     }
 
-    JSUtils::SetPrivate(gbl, this);
-
-    JS::RootedObject funObj(m_Cx);
-    JSFunction *fun = js::DefineFunctionWithReserved(
-        m_Cx, gbl, "require", nidium_modules_require, 1, 0);
-    if (!fun) {
+    if (!JSUtils::SetProperty(m_Cx, gbl, "require", fun)
+        || !JSUtils::SetProperty(m_Cx, gbl, "exports", exports)
+        || !JSUtils::SetProperty(m_Cx, gbl, "module", module)
+        || !JSUtils::SetProperty(m_Cx, module, "id", id)
+        || !JSUtils::SetProperty(m_Cx, module, "exports", exports)) {
         return false;
     }
 
-    funObj = JS_GetFunctionObject(fun);
-
-    js::SetFunctionNativeReserved(funObj, 0,
-                                  JS::PrivateValue(static_cast<void *>(this)));
-
-    JS::RootedObject exports(
-        m_Cx, JS_NewPlainObject(m_Cx));
-    JS::RootedObject module(m_Cx, JS_NewObject(m_Cx, &nidium_modules_class));
-
-    if (!exports || !module) {
-        return false;
-    }
-
-    JS::RootedValue id(m_Cx);
-    JS::RootedString idstr(m_Cx,
-                           JSUtils::NewString(m_Cx, m_Name));
-    if (!idstr) {
-        return false;
-    }
-
-    id.setString(idstr);
-
-    JS::RootedValue exportsVal(m_Cx, JS::ObjectValue(*exports));
-    JS::RootedValue moduleVal(m_Cx, JS::ObjectValue(*module));
-    TRY_OR_DIE(JS_SetProperty(m_Cx, gbl, "exports", exportsVal));
-
-    TRY_OR_DIE(JS_SetProperty(m_Cx, gbl, "module", moduleVal));
-    TRY_OR_DIE(JS_SetProperty(m_Cx, module, "id", id));
-    TRY_OR_DIE(JS_SetProperty(m_Cx, module, "exports", exportsVal));
-
-    js::SetFunctionNativeReserved(funObj, 1, exportsVal);
-
-    m_Exports = gbl;
-    NidiumLocalContext::RootObjectUntilShutdown(m_Exports);
+    m_Exports.Reset(m_Cx, gbl);
 
     return true;
-#undef TRY_OR_DIE
 }
 
-JS::Value JSModule::require(char *name)
+bool JSModule::require(const char *name, v8::Local<v8::Value> *out)
 {
-    JS::RootedValue ret(m_Cx);
+    v8::Isolate *cx = m_Cx;
     JSModule *cmodule;
 
-    ret.setUndefined();
+    *out = v8::Undefined(cx);
 
     // require() have been called from the main module
     if (this == m_Modules->m_Main) {
         // The main module is attached to all the script loaded without
         // require(), so here we need to find out the real path & name of
         // the caller to know where to look for the module
-        unsigned lineno;
-        JS::AutoFilename filename;
-        JS::DescribeScriptedCaller(&filename, m_Cx, &lineno);
+        char *filename = JSUtils::CurrentJSCaller(cx);
 
         delete m_FilePath;
         m_FilePath = nullptr;
         free(m_AbsoluteDir);
 
-        if (filename.get()) {
-            m_FilePath = new Path(filename.get(), true);
-            m_AbsoluteDir = strdup(m_FilePath->dir());
+        if (filename) {
+            m_FilePath    = new Path(filename, true);
+            m_AbsoluteDir = strdup(m_FilePath->dir() ? m_FilePath->dir()
+                                                      : Path::GetCwd());
+            free(filename);
         } else {
             m_AbsoluteDir = strdup(Path::GetCwd());
             DPRINT("Global scope loading");
@@ -265,11 +243,10 @@ JS::Value JSModule::require(char *name)
 
     DPRINT("[JSModule] Module %s require(%s)", m_Name, name);
 
-    JSModule *tmp = new JSModule(m_Cx, m_Modules, this, name);
+    JSModule *tmp = new JSModule(cx, m_Modules, this, name);
     if (!tmp->init()) {
-        JS_ReportErrorUTF8(m_Cx, "Module %s not found\n", name);
         delete tmp;
-        return ret;
+        return JSUtils::ReportError(cx, "Module %s not found\n", name);
     }
 
     // Let's see if the module is in the cache
@@ -285,22 +262,15 @@ JS::Value JSModule::require(char *name)
 
     // Is there is a cyclic dependency
     for (JSModule *m = cmodule->m_Parent;;) {
-        if (!m || !m->m_Exports) break;
+        if (!m || m->m_Exports.IsEmpty() || !m->m_FilePath) break;
 
         // Found a cyclic dependency
         if (strcmp(cmodule->m_FilePath->path(), m->m_FilePath->path()) == 0) {
-            JS::RootedObject gbl(m_Cx, m->m_Exports);
-            JS::RootedValue module(m_Cx);
-
-            /* A script can replace "module" by anything */
-            if (JS_GetProperty(m_Cx, gbl, "module", &module)
-                && module.isObject()) {
-                JS::RootedObject modObj(m_Cx, &module.toObject());
-                if (!JS_GetProperty(m_Cx, modObj, "exports", &ret)) {
-                    ret.setUndefined();
-                }
+            if (!cached) {
+                delete cmodule;
             }
-            return ret;
+
+            return ModuleExports(cx, m->m_Exports.Get(cx), out);
         }
 
         m = m->m_Parent;
@@ -308,9 +278,12 @@ JS::Value JSModule::require(char *name)
 
     if (!cached) {
         if (!m_Modules->init(cmodule)) {
-            JS_ReportErrorUTF8(m_Cx, "Failed to initialize module %s\n",
-                           cmodule->m_Name);
-            return ret;
+            JSUtils::ReportError(cx, "Failed to initialize module %s\n",
+                                 cmodule->m_Name);
+            if (cmodule->m_Id < 0) {
+                delete cmodule;
+            }
+            return false;
         }
 
         if (cmodule->m_ModuleType == JSModule::kModuleType_JSON
@@ -319,93 +292,85 @@ JS::Value JSModule::require(char *name)
             size_t filesize;
             char *data;
 
-            JS::RootedFunction fn(m_Cx);
-            JS::RootedValue rval(m_Cx);
-
             if (!JSModules::GetFileContent(cmodule->m_FilePath, &data,
                                            &filesize)
                 || data == NULL) {
-                JS_ReportErrorUTF8(m_Cx, "Failed to open module %s\n",
-                               cmodule->m_Name);
-                return ret;
+                return JSUtils::ReportError(cx, "Failed to open module %s\n",
+                                            cmodule->m_Name);
             }
 
             Core::PtrAutoDelete<> npad(data, free);
 
             if (filesize == 0) {
-                ret.setObject(*cmodule->m_Exports);
-                return ret;
+                if (!cmodule->m_Exports.IsEmpty()) {
+                    *out = cmodule->m_Exports.Get(cx);
+                }
+                return true;
             }
 
             if (cmodule->m_ModuleType == JSModule::kModuleType_NidiumComponent) {
 #ifdef NIDIUM_PRODUCT_FRONTEND
-                JS::RootedValue loader(m_Cx);
-                JS::RootedValue requireVal(m_Cx);
-                JS::RootedObject require(m_Cx);
+                v8::Local<v8::Object> gbl = cx->GetCurrentContext()->Global();
+                v8::Local<v8::Value> requireVal;
+                v8::Local<v8::Value> loader;
 
-                JS::RootedObject gbl(m_Cx, JS::CurrentGlobalOrNull(m_Cx));
-                JS::RootedObject expObj(m_Cx, cmodule->m_Exports);
-
-                if (!JS_GetProperty(m_Cx, gbl, "require", &requireVal)) {
-                    return ret;
+                if (!JSUtils::GetProperty(cx, gbl, "require", &requireVal)) {
+                    return false;
                 }
 
-                if (!requireVal.isObject()) {
-                    JS_ReportErrorUTF8(m_Cx, "Invalid environement, require() not available");
-                    return ret;
+                if (!requireVal->IsObject()) {
+                    return JSUtils::ReportError(
+                        cx, "Invalid environement, require() not available");
                 }
 
-                require.set(requireVal.toObjectOrNull());
-
-                if (JS_GetProperty(m_Cx, require, "ComponentLoader", &loader)
-                    && loader.isObject()
-                    && JS::IsCallable(&loader.toObject())) {
-
-                    JS::RootedObject lst(m_Cx);
-                    JS::RootedValue filename(m_Cx);
-                    JS::RootedValue rval(m_Cx);
-                    JS::RootedValueArray<2> args(m_Cx);
-
-                    /* The path of the component, not the one of the module requiring it */
-                    const char *componentPath = cmodule->m_FilePath->path();
-
-                    JSUtils::StrToJsval(m_Cx, componentPath, strlen(componentPath), &filename, "utf-8");
-
-                    lst.set(Frontend::NML::BuildLST(m_Cx, data));
-                    if (!lst || JS_IsExceptionPending(m_Cx)) {
-                        JSUtils::ReportPendingException(m_Cx);
-                        JS_ReportErrorUTF8(m_Cx, "Failed to load component %s", cmodule->m_FilePath->path());
-                        return ret;
-                    }
-
-                    args[0].set(filename);
-                    args[1].setObjectOrNull(lst);
-
-                    if (!JSUtils::CallFunctionValue(m_Cx, expObj, loader, args, &rval)) {
-                        return ret;
-                    }
-
-                    ret.set(rval);
-
-                    return ret;
-                } else {
-                    JS_ReportErrorUTF8(m_Cx, "No ComponentLoader defined.");
-                    return ret;
+                if (!JSUtils::GetProperty(cx, requireVal.As<v8::Object>(),
+                                          "ComponentLoader", &loader)) {
+                    return false;
                 }
+
+                if (!JSUtils::IsCallable(loader)) {
+                    return JSUtils::ReportError(cx, "No ComponentLoader defined.");
+                }
+
+                /* The path of the component, not the one of the module requiring it */
+                const char *componentPath = cmodule->m_FilePath->path();
+                v8::Local<v8::Value> filename;
+                v8::Local<v8::Value> args[2];
+
+                if (!JSUtils::StrToJsval(cx, componentPath, strlen(componentPath),
+                                         &filename, "utf-8")) {
+                    return false;
+                }
+
+                v8::Local<v8::Object> lst = Frontend::NML::BuildLST(cx, data);
+
+                if (lst.IsEmpty()) {
+                    return JSUtils::ReportError(cx, "Failed to load component %s",
+                                                cmodule->m_FilePath->path());
+                }
+
+                args[0] = filename;
+                args[1] = lst;
+
+                v8::Local<v8::Object> thisObj = cmodule->m_Exports.IsEmpty()
+                                                    ? gbl
+                                                    : cmodule->m_Exports.Get(cx);
+
+                return JSUtils::CallFunctionValue(cx, thisObj, loader, args, out);
 #else
-                JS_ReportErrorUTF8(m_Cx, "Unsupported operation.");
-                return JS::UndefinedValue();
+                return JSUtils::ReportError(cx, "Unsupported operation.");
 #endif
             } else if (cmodule->m_ModuleType == JSModule::kModuleType_JS) {
                 std::string transpiled;
                 const char *srcData = data;
                 size_t srcLen       = filesize;
                 const char *fpath   = cmodule->m_FilePath->path();
+                v8::Local<v8::Object> expObj = cmodule->m_Exports.Get(cx);
 
                 if (IsTypeScriptPath(fpath)) {
-                    if (!TranspileTypeScript(m_Cx, data, filesize, fpath,
+                    if (!TranspileTypeScript(cx, data, filesize, fpath,
                                              &transpiled)) {
-                        return ret;
+                        return false;
                     }
                     srcData = transpiled.data();
                     srcLen  = transpiled.size();
@@ -419,85 +384,79 @@ JS::Value JSModule::require(char *name)
                 */
                 if (strncmp(fpath, "embed://", 8) != 0
                     && JSModuleLoader::HasESMSyntax(srcData, srcLen)) {
-                    NidiumJS *njs = NidiumJS::GetObject(m_Cx);
+                    NidiumJS *njs = NidiumJS::GetObject(cx);
                     JSModuleLoader *loader = njs ? njs->getModuleLoader() : nullptr;
                     if (loader) {
-                        JS::RootedObject ns(
-                            m_Cx, loader->requireSync(m_Cx, data, filesize, fpath));
-                        if (!ns) {
-                            return ret;
+                        v8::Local<v8::Value> ns;
+                        v8::Local<v8::Value> moduleVal;
+
+                        if (!loader->requireSync(data, filesize, fpath, &ns)) {
+                            return false;
                         }
-                        JS::RootedValue moduleVal(m_Cx);
-                        JS::RootedObject expObj(m_Cx, cmodule->m_Exports);
-                        if (JS_GetProperty(m_Cx, expObj, "module", &moduleVal)
-                            && moduleVal.isObject()) {
-                            JS::RootedObject modObj(m_Cx, &moduleVal.toObject());
-                            JS::RootedValue nsVal(m_Cx, JS::ObjectValue(*ns));
-                            JS_SetProperty(m_Cx, modObj, "exports", nsVal);
+
+                        if (!JSUtils::GetProperty(cx, expObj, "module", &moduleVal)) {
+                            return false;
                         }
-                        ret = JS::ObjectValue(*ns);
-                        return ret;
+
+                        if (moduleVal->IsObject()
+                            && !JSUtils::SetProperty(cx, moduleVal.As<v8::Object>(),
+                                                     "exports", ns)) {
+                            return false;
+                        }
+
+                        *out = ns;
+
+                        return true;
                     }
                 }
 
-                JS::RootedObject expObj(m_Cx, cmodule->m_Exports);
-                JS::CompileOptions options(m_Cx);
-                options.setFileAndLine(fpath, 1);
+                v8::Local<v8::Function> fn = JSUtils::CompileFunction(
+                    cx, fpath, srcData, srcLen, expObj);
+                v8::Local<v8::Value> rval;
 
-                fn = JSUtils::CompileFunction(m_Cx, options, srcData, srcLen,
-                                              expObj);
-                if (!fn) {
-                    return ret;
+                if (fn.IsEmpty()) {
+                    return false;
                 }
 
-                if (!JSUtils::CallFunction(m_Cx, expObj, fn,
-                                     JS::HandleValueArray::empty(), &rval)) {
-                    return ret;
+                if (!JSUtils::CallFunctionValue(cx, expObj, fn, JSCallValues(),
+                                                &rval)) {
+                    return false;
                 }
             } else {
-                JS::RootedValue jsonData(m_Cx);
-                JS::RootedString json(m_Cx,
-                                      JSUtils::NewStringWithEncoding(
-                                          m_Cx, data, filesize, "utf8"));
+                v8::Local<v8::Value> jsonData;
+                v8::Local<v8::String> json
+                    = JSUtils::NewStringWithEncoding(cx, data, filesize, "utf8");
 
-                if (!json || !JS_ParseJSON(m_Cx, json, &jsonData)) {
-                    return ret;
+                /* What isn't JSON throws a SyntaxError */
+                if (json.IsEmpty()
+                    || !v8::JSON::Parse(cx->GetCurrentContext(), json)
+                            .ToLocal(&jsonData)) {
+                    return false;
                 }
 
-                if (!jsonData.isObject()) {
-                    JS_ReportErrorUTF8(m_Cx, "%s must contain an object",
-                                       cmodule->m_Name);
-                    return ret;
+                if (!jsonData->IsObject()) {
+                    return JSUtils::ReportError(cx, "%s must contain an object",
+                                                cmodule->m_Name);
                 }
 
-                cmodule->m_Exports = jsonData.toObjectOrNull();
-                NidiumLocalContext::RootObjectUntilShutdown(cmodule->m_Exports);
+                cmodule->m_Exports.Reset(cx, jsonData.As<v8::Object>());
             }
         }
     }
 
     switch (cmodule->m_ModuleType) {
-        case JSModule::kModuleType_JS: {
-            JS::RootedValue module(m_Cx);
-            JS::RootedObject expObj(m_Cx, cmodule->m_Exports);
-
-            /* A script can replace "module" by anything */
-            if (JS_GetProperty(m_Cx, expObj, "module", &module)
-                && module.isObject()) {
-                JS::RootedObject modObj(m_Cx, &module.toObject());
-                if (!JS_GetProperty(m_Cx, modObj, "exports", &ret)) {
-                    ret.setUndefined();
-                }
-            }
-        } break;
+        case JSModule::kModuleType_JS:
+            return ModuleExports(cx, cmodule->m_Exports.Get(cx), out);
         case JSModule::kModuleType_JSON:
         case JSModule::kModuleType_Native:
-        case JSModule::kModuleType_NativeEmbedded: {
-            ret = JS::ObjectValue(*cmodule->m_Exports);
-        } break;
+        case JSModule::kModuleType_NativeEmbedded:
+            if (!cmodule->m_Exports.IsEmpty()) {
+                *out = cmodule->m_Exports.Get(cx);
+            }
+            break;
     }
 
-    return ret;
+    return true;
 }
 
 static int close_module(void *arg)
@@ -511,6 +470,8 @@ JSModule::~JSModule()
     if (m_FilePath && m_Cached) {
         m_Modules->remove(this);
     }
+
+    m_Exports.Reset();
 
     if (m_DLModule) {
         ape_global *ape = (ape_global *)NidiumJS::GetContextPrivate(m_Cx);
@@ -561,6 +522,28 @@ bool JSModules::init()
     return m_Main->initMain();
 }
 
+/* The modules are deleted with their context, never before : their paths are parents of others */
+int JSModules::own(JSModule *module)
+{
+    m_All.push_back(module);
+
+    return static_cast<int>(m_All.size()) - 1;
+}
+
+JSModules::~JSModules()
+{
+    for (int i = 0; m_EnvPaths[i] != NULL; i++) {
+        free(m_EnvPaths[i]);
+    }
+
+    /* m_Main is the first one */
+    std::vector<JSModule *> all = std::move(m_All);
+
+    for (JSModule *module : all) {
+        delete module;
+    }
+}
+
 bool JSModules::init(JSModule *module)
 {
     switch (module->m_ModuleType) {
@@ -581,6 +564,10 @@ bool JSModules::init(JSModule *module)
             break;
     }
 
+    if (module->m_Id < 0) {
+        module->m_Id = this->own(module);
+    }
+
     this->add(module);
 
     return true;
@@ -589,13 +576,12 @@ bool JSModules::init(JSModule *module)
 void JSModules::RegisterEmbedded(const char *name,
                                  EmbeddedCallback registerCallback)
 {
-    JSModules::m_EmbeddedModules.set(
-        name, reinterpret_cast<void *>(registerCallback));
+    JSModuleLoader::RegisterNative(name, registerCallback);
 }
 
 JSModules::EmbeddedCallback JSModules::FindEmbedded(const char *name)
 {
-    return reinterpret_cast<EmbeddedCallback>(m_EmbeddedModules.get(name));
+    return JSModuleLoader::FindNative(name);
 }
 
 void JSModules::DirName(std::string &source)
@@ -641,8 +627,7 @@ bool JSModule::findModulePath()
         modulePath = JSModules::FindModuleInPath(this, "embed://lib/");
 
         // Check if module is not a native embedded module
-        if (modulePath.empty() &&
-                m_Modules->m_EmbeddedModules.get(m_Name) != nullptr) {
+        if (modulePath.empty() && JSModules::FindEmbedded(m_Name) != nullptr) {
             m_ModuleType = JSModule::kModuleType_NativeEmbedded;
             modulePath = m_Name;
         }
@@ -977,49 +962,37 @@ bool JSModules::LoadDirectoryModule(std::string &dir)
 // }}}
 
 // {{{ Implementation
-static bool nidium_modules_require(JSContext *cx, unsigned argc, JS::Value *vp)
+static bool nidium_modules_require(v8::Isolate *cx, JSCallArgs &args)
 {
-    JS::RootedString name(cx);
+    v8::Local<v8::String> name;
 
-    JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
     if (!ConvertArgs(cx, args, 1, &name)) {
         return false;
     }
 
     JSAutoByteString namestr(cx, name);
+    NidiumJS *njs      = NidiumJS::GetObject(cx);
+    JSModules *modules = njs ? njs->getModules() : nullptr;
+    v8::Local<v8::Value> data = args.info().DataV2().As<v8::Value>();
+    JSModule *module
+        = modules && data->IsInt32()
+              ? modules->byId(data.As<v8::Int32>()->Value())
+              : nullptr;
 
-    JSObject *callee = &args.callee();
-    JS::RootedValue reserved(cx, js::GetFunctionNativeReserved(callee, 0));
-
-    if (reserved.isUndefined()) {
-        JS_ReportErrorUTF8(cx, "InternalError");
-        return false;
+    if (!module || !namestr.ptr()) {
+        return JSUtils::ReportError(cx, "InternalError");
     }
 
-    JSModule *module = static_cast<JSModule *>(reserved.toPrivate());
+    /* A module can export undefined : it only failed if something was thrown */
+    v8::Local<v8::Value> ret;
 
-    JS::RootedValue ret(cx, module->require(namestr.ptr()));
+    if (!module->require(namestr.ptr(), &ret)) {
+        return false;
+    }
 
     args.rval().set(ret);
 
-    /*
-        A module can export undefined : it's only a failure
-        if something was reported.
-    */
-    if (ret.isUndefined() && JS_IsExceptionPending(cx)) {
-        return false;
-    }
-
     return true;
-}
-
-void Exports_Finalize(JS::GCContext *gcx, JSObject *obj)
-{
-    void *priv = JSUtils::GetPrivate(obj);
-    if (priv != NULL) {
-        JSModule *module = static_cast<JSModule *>(priv);
-        delete module;
-    }
 }
 // }}}
 

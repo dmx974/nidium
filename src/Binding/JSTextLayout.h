@@ -26,10 +26,10 @@ public:
     JSTextLayout() = default;
 
     static JSTextLayout *
-    Constructor(JSContext *cx, JS::CallArgs &args, JS::HandleObject obj);
+    Constructor(v8::Isolate *cx, JSCallArgs &args, v8::Local<v8::Object> obj);
     static JSFunctionSpec *ListMethods();
     static JSPropertySpec *ListProperties();
-    static void RegisterObject(JSContext *cx);
+    static void RegisterObject(v8::Isolate *cx);
 
     Graphics::TextLayout &layout()
     {
@@ -48,20 +48,20 @@ protected:
     double JS_layout();
     NIDIUM_DECL_JSCALL(draw);
     NIDIUM_DECL_JSCALL(shapeRun);
-    JSObject *JS_hitTest(JSContext *cx, double x, double y);
-    JSObject *JS_caretRect(JSContext *cx, double pos, std::optional<bool> upstream);
-    JSObject *JS_selectionRects(JSContext *cx, double start, double end);
-    JSObject *JS_outline(JSContext *cx, std::optional<double> start, std::optional<double> end);
+    v8::Local<v8::Object> JS_hitTest(v8::Isolate *cx, double x, double y);
+    v8::Local<v8::Object> JS_caretRect(v8::Isolate *cx, double pos, std::optional<bool> upstream);
+    v8::Local<v8::Object> JS_selectionRects(v8::Isolate *cx, double start, double end);
+    v8::Local<v8::Object> JS_outline(v8::Isolate *cx, std::optional<double> start, std::optional<double> end);
     NIDIUM_DECL_JSCALL(moveCaret);
-    JSObject *JS_wordAt(JSContext *cx, double pos);
-    JSObject *JS_lineAt(JSContext *cx, double pos, std::optional<bool> upstream);
-    JSObject *JS_paragraphAt(JSContext *cx, double pos);
+    v8::Local<v8::Object> JS_wordAt(v8::Isolate *cx, double pos);
+    v8::Local<v8::Object> JS_lineAt(v8::Isolate *cx, double pos, std::optional<bool> upstream);
+    v8::Local<v8::Object> JS_paragraphAt(v8::Isolate *cx, double pos);
     int32_t JS_lineOf(double pos, std::optional<bool> upstream);
-    JSObject *JS_lineInfo(JSContext *cx, double line);
-    JSObject *JS_boxes(JSContext *cx);
+    v8::Local<v8::Object> JS_lineInfo(v8::Isolate *cx, double line);
+    v8::Local<v8::Object> JS_boxes(v8::Isolate *cx);
     NIDIUM_DECL_JSCALL(replace);
     NIDIUM_DECL_JSCALL(format);
-    JSObject *JS_styleAt(JSContext *cx, double pos);
+    v8::Local<v8::Object> JS_styleAt(v8::Isolate *cx, double pos);
     double JS_undo();
     double JS_redo();
     void JS_resetGoal();
@@ -80,8 +80,8 @@ protected:
     NIDIUM_DECL_JSGETTERSETTER(maxJustify);
 
 private:
-    bool appendParagraph(JSContext *cx, JS::HandleValue item);
-    bool appendRun(JSContext *cx, JS::HandleValue item,
+    bool appendParagraph(v8::Isolate *cx, v8::Local<v8::Value> item);
+    bool appendRun(v8::Isolate *cx, v8::Local<v8::Value> item,
                    const Graphics::TextLayout::CharStyle &base);
 
     Graphics::TextLayout m_Layout;

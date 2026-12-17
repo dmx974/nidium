@@ -45,18 +45,7 @@ public:
     static JSPropertySpec *ListProperties();
 
     static bool m_ShowFPS;
-    bool populateStyle(JSContext *cx,
-                       const char *data,
-                       size_t len,
-                       const char *filename);
-    static JSObject *RegisterObject(JSContext *cx);
-
-    JS::Heap<JSObject *> m_Stylesheet;
-
-    NIDIUM_DECL_JSTRACER()
-    {
-        JS::TraceEdge(trc, &m_Stylesheet, "JSDocument stylesheet");
-    }
+    static v8::Local<v8::Object> RegisterObject(v8::Isolate *cx);
 
     Core::Hash<NidiumFont *> m_Fonts{64000};
 
@@ -66,6 +55,16 @@ public:
                   NidiumFont::Style = NidiumFont::kFontStyle_Normal);
 
     sk_sp<SkTypeface> getFont(const char *name);
+
+    /*
+        The styles of an NSS file (<assets>, <style>) : a script that gives an
+        object, whose properties are copied in document.stylesheet (the
+        framework of 2016 reads it)
+    */
+    bool populateStyle(v8::Isolate *cx,
+                       const char *data,
+                       size_t len,
+                       const char *filename);
 protected:
 
     NIDIUM_DECL_JSCALL(run);
@@ -78,10 +77,10 @@ protected:
     NIDIUM_DECL_JSCALL(getCanvasById);
     NIDIUM_DECL_JSCALL(getCanvasByIdx);
     NIDIUM_DECL_JSCALL(getScreenData);
-    JSObject *JS_getFrameStats(JSContext *cx);
-    JSObject *JS_getFrameRecords(JSContext *cx, std::optional<double> since, std::optional<bool> trace);
-    JSObject *JS_getFrameChanges(JSContext *cx, double frame);
-    JSObject *JS_getMemoryStats(JSContext *cx);
+    v8::Local<v8::Object> JS_getFrameStats(v8::Isolate *cx);
+    v8::Local<v8::Object> JS_getFrameRecords(v8::Isolate *cx, std::optional<double> since, std::optional<bool> trace);
+    v8::Local<v8::Object> JS_getFrameChanges(v8::Isolate *cx, double frame);
+    v8::Local<v8::Object> JS_getMemoryStats(v8::Isolate *cx);
     NIDIUM_DECL_JSCALL(toDataArray);
     NIDIUM_DECL_JSCALL(parseNML);
     NIDIUM_DECL_JSCALL(addToRootCanvas);

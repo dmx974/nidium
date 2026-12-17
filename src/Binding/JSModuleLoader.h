@@ -16,8 +16,6 @@
 namespace Nidium {
 namespace Binding {
 
-class JSModules;
-
 /*
     ES modules : static imports, import() and import.meta, for the main
     context (the threads have no loader).
@@ -27,24 +25,31 @@ class JSModules;
        locations with a scheme are what Core::Path makes of them. A file
        that doesn't exist is also tried with ".js" and ".mjs", a directory
        with its package.json or its index.js.
-     - a plain name is first what require() knows without a path (native
-       embedded modules, embed://lib/) : its exports are the default export
-       of the module. Then a package of the "modules" and "node_modules"
-       directories, from the directory of the importing file up to the
-       root, then of NIDIUM_REQUIRE_PATH. The entry of a package is the
-       "exports", "module" or "main" of its package.json : an ES module
-       (CommonJS packages are for require()).
+     - a plain name is first a native module of nidium ("OS",
+       RegisterNative()) : what it exports is the default export, and each
+       of its properties a named export. Then a package of the "modules" and
+       "node_modules" directories, from the directory of the importing file
+       up to the root, then of NIDIUM_MODULE_PATH. The entry of a package is
+       the "exports", "module" or "main" of its package.json. A CommonJS
+       file (packages still ship them) is run by require() : what it exports
+       is the default export, and each of its properties a named one.
      - a ".json" file, or an import with { type: "json" }, is a JSON module.
+     - a shared library (".dylib", ".so") is a native module, made by
+       NIDIUM_JS_REGISTER_MODULE().
 
     Files are read at once when their scheme allows it (the import is then
     done when the call returns, unless a module awaits), through messages
-    otherwise (http) : the engine asks for the imports of a module once it
-    has it, each file is fetched once.
+    otherwise (http), each file once.
+
+    V8 links a module with everything it imports in one call, which can't
+    wait : the loader reads what a module imports as soon as it has it, and
+    only gives the engine a graph (a main module, an import()) once every
+    file of it is there.
 */
 class JSModuleLoader
 {
 public:
-    JSModuleLoader(JSContext *cx, JSModules *modules);
+    explicit JSModuleLoader(v8::Isolate *cx);
     ~JSModuleLoader();
 
     /*
@@ -64,18 +69,30 @@ public:
         Synchronously compiles, links, and evaluates a local ES module (Node 22
         require(esm) semantics) and returns its module namespace object.
     */
-    JSObject *requireSync(JSContext *cx,
-                          const char *data,
-                          size_t len,
-                          const char *location);
+    bool requireSync(const char *data,
+                     size_t len,
+                     const char *location,
+                     v8::Local<v8::Value> *ns);
+
+    /*
+        The file require() takes for |sub| in the package of the directory
+        |dir| (its entry when |sub| is empty) : "exports" with the "require"
+        condition, then "main", then index.js
+    */
+    static bool ResolveForRequire(const std::string &dir,
+                                  const std::string &sub,
+                                  std::string *out);
 
     /*
         For every context : the ones without loader (the threads) then
         report a clear error
     */
-    static void InstallHooks(JSContext *cx);
+    static void InstallHooks(v8::Isolate *cx);
 
-    /* True for the files that are modules by their name (.mjs, .mts, ESM .ts) */
+    /*
+        True for the files that are modules : by their name (.mjs, .mts), or
+        because a line of them starts with an import or an export
+    */
     static bool IsModuleFile(const char *location);
 
     /* True when JS source text contains top-level ESM import/export syntax */
@@ -88,7 +105,12 @@ public:
     {
         kKind_JavaScript,
         kKind_JSON,
-        /* What require() returns, as default export */
+        /* A native module : what it exports, see loadNative() */
+        kKind_Native,
+        /*
+            What require() returns : the default export, and each of its
+            properties an export too (import { useState } from "react")
+        */
         kKind_CommonJS,
         /*
             Another kind of file (.nc, .nss...) : what require.ImportLoader()
@@ -104,85 +126,96 @@ public:
     };
 
     /*
-        The file require() gets for |sub| in the package of the directory
-        |dir| (its entry when |sub| is empty) : "exports" with the "require"
-        condition, then "main", then index.js
+        A module of nidium that is imported by its name (import OS from "OS") :
+        |callback| makes the object it exports, once per context
     */
-    static bool ResolveForRequire(const std::string &dir,
-                                  const std::string &sub,
-                                  std::string *out);
+    typedef v8::Local<v8::Object> (*NativeCallback)(v8::Isolate *cx);
+    static void RegisterNative(const char *name, NativeCallback callback);
+    static NativeCallback FindNative(const std::string &name);
+
+    /* An error of the loader, or what the engine threw */
+    struct Failure
+    {
+        v8::Local<v8::Value> error;
+        v8::Local<v8::Message> message;
+    };
 
 private:
     class Fetch;
-    struct Request;
+    /* A module the engine has */
+    struct Module;
+    /* What is loaded for one main module or one import() */
+    struct Graph;
 
-    static bool LoadHook(JSContext *cx,
-                         JS::Handle<JSScript *> referrer,
-                         JS::Handle<JSObject *> moduleRequest,
-                         JS::Handle<JS::Value> hostDefined,
-                         JS::Handle<JS::Value> payload,
-                         uint32_t lineNumber,
-                         JS::ColumnNumberOneOrigin columnNumber);
-    static bool MetadataHook(JSContext *cx,
-                             JS::Handle<JSObject *> module,
-                             JS::Handle<JSObject *> meta);
-    static bool OnMainLoaded(JSContext *cx, JS::Handle<JS::Value> hostDefined);
-    static bool OnMainRejected(JSContext *cx,
-                               JS::Handle<JS::Value> hostDefined,
-                               JS::Handle<JS::Value> error);
-    static bool OnSyncLoaded(JSContext *cx, JS::Handle<JS::Value> hostDefined);
-    static bool OnSyncRejected(JSContext *cx,
-                               JS::Handle<JS::Value> hostDefined,
-                               JS::Handle<JS::Value> error);
-    static bool OnDynamicLoaded(JSContext *cx,
-                                JS::Handle<JS::Value> hostDefined);
-    static bool OnDynamicRejected(JSContext *cx,
-                                  JS::Handle<JS::Value> hostDefined,
-                                  JS::Handle<JS::Value> error);
+    static v8::MaybeLocal<v8::Promise>
+    ImportHook(v8::Local<v8::Context> context,
+               v8::Local<v8::Data> hostDefined,
+               v8::Local<v8::Value> referrer,
+               v8::Local<v8::String> specifier,
+               v8::Local<v8::FixedArray> attributes);
+    static void MetaHook(v8::Local<v8::Context> context,
+                         v8::Local<v8::Module> module,
+                         v8::Local<v8::Object> meta);
+    static v8::MaybeLocal<v8::Module>
+    ResolveHook(v8::Local<v8::Context> context,
+                size_t index,
+                v8::Local<v8::Module> referrer);
+    static v8::MaybeLocal<v8::Promise>
+    SyntheticSteps(v8::Local<v8::Context> context,
+                   v8::Local<v8::Module> module);
+    static void FinishDynamic(void *data);
+    static void OnDynamicFulfilled(const v8::FunctionCallbackInfo<v8::Value> &info);
+    static void OnDynamicRejected(const v8::FunctionCallbackInfo<v8::Value> &info);
 
-    bool load(JSContext *cx,
-              JS::Handle<JSScript *> referrer,
-              JS::Handle<JSObject *> moduleRequest,
-              JS::Handle<JS::Value> payload);
+    /* The module of |location| for |graph|, now or when its file is there */
+    void require(const std::shared_ptr<Graph> &graph, const Location &location);
+    /* What |module| imports, for |graph| */
+    void walk(const std::shared_ptr<Graph> &graph, Module *module);
+    /* Links and runs the graph once nothing of it is missing */
+    void settle(const std::shared_ptr<Graph> &graph);
+    void fail(const std::shared_ptr<Graph> &graph, const Failure &failure);
+    bool link(Module *module, Failure *failure, v8::Local<v8::Promise> *promise);
 
-    /* Gives the module to the engine, for one request */
-    bool finish(JSContext *cx,
-                JS::Handle<JSScript *> referrer,
-                JS::Handle<JSObject *> moduleRequest,
-                JS::Handle<JS::Value> payload,
-                JS::Handle<JSObject *> module);
-
-    bool resolve(JSContext *cx,
-                 const std::string &specifier,
+    bool resolve(const std::string &specifier,
                  const std::string &referrer,
                  bool json,
-                 Location *out);
+                 Location *out,
+                 std::string *error);
     bool resolvePackage(const std::string &name,
                         const std::string &fromDir,
                         std::string *out);
 
-    JSObject *compile(JSContext *cx,
-                      const char *data,
-                      size_t len,
-                      const Location &location);
+    Module *compile(const char *data,
+                    size_t len,
+                    const Location &location,
+                    bool keep,
+                    Failure *failure);
 
-    JSObject *loadCommonJS(JSContext *cx, const Location &location);
+    bool nativeExports(const Location &location,
+                       v8::Local<v8::Object> *exports,
+                       Failure *failure);
+    Module *loadNative(const Location &location, Failure *failure);
+    Module *loadCommonJS(const Location &location, Failure *failure);
+    Module *loadImport(const Location &location, Failure *failure);
+    Module *exportsModule(const Location &location,
+                          v8::Local<v8::Value> exports,
+                          bool all,
+                          bool defaultOnly = false);
 
-    JSObject *lookup(JSContext *cx, const std::string &key);
-    bool remember(JSContext *cx,
-                  const std::string &key,
-                  JS::Handle<JSObject *> module);
+    Module *add(v8::Local<v8::Module> module, const Location &location, bool keep);
+    Module *lookup(const std::string &key);
+    Module *find(v8::Local<v8::Module> module);
 
-    JSContext *m_Cx;
-    JSModules *m_Modules;
-    /* A Map : location -> module */
-    JS::PersistentRootedObject m_Registry;
+    v8::Isolate *m_Cx;
+    /* By location */
+    std::unordered_map<std::string, std::unique_ptr<Module>> m_Registry;
+    /* The inline ones, which have no location to be imported by */
+    std::vector<std::unique_ptr<Module>> m_Inline;
+    /* All of them, by the hash the engine gives a module */
+    std::unordered_multimap<int, Module *> m_ByHash;
     std::unordered_map<std::string, std::unique_ptr<Fetch>> m_Fetches;
-    /* What the CommonJS files that were imported export, by location */
-    std::unordered_map<std::string, std::unique_ptr<JS::PersistentRootedValue>>
-        m_CommonJS;
-    bool m_SyncDone   = false;
-    bool m_SyncFailed = false;
+    /* The shared libraries that were opened, closed with the loader */
+    std::vector<void *> m_Libraries;
 };
 
 } // namespace Binding
