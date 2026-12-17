@@ -170,8 +170,9 @@ bool JSWebSocketServer::answerRequest(HTTPClientConnection *con)
 
     if (!JSUtils::CallFunctionValue(cx, obj, callback, arg, &rval)) {
         status = 500;
-    } else if (rval.IsEmpty()) {
-        return false;
+    } else if (rval.IsEmpty() || rval->IsNullOrUndefined()) {
+        /* The server answers plain HTTP and has nothing there : not found */
+        status = 404;
     } else if (rval->IsString()) {
         /* A string : the body, as text */
         body = rval;
@@ -228,8 +229,7 @@ bool JSWebSocketServer::answerRequest(HTTPClientConnection *con)
             return false;
         }
     } else {
-        /* Nothing : not found */
-        return false;
+        status = 404;
     }
 
     resp->setStatusCode(status);

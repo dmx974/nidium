@@ -1955,8 +1955,10 @@ bool JSWindow::JS_openFileDialog(v8::Isolate *cx, JSCallArgs &args)
 
     bool isarray = false;
 
-    /* null : any file */
-    if (!types->IsNull()
+    /* null : any file. The handle of a null given as an object is empty */
+    bool anyFile = types.IsEmpty() || types->IsNull();
+
+    if (!anyFile
         && (!JSUtils::IsArrayObject(cx, types, &isarray) || !isarray)) {
         JSUtils::ReportError(cx, "First parameter must be an array or null");
         return false;
@@ -1965,7 +1967,7 @@ bool JSWindow::JS_openFileDialog(v8::Isolate *cx, JSCallArgs &args)
 
     char **ctypes = NULL;
 
-    if (!types->IsNull()) {
+    if (!anyFile) {
         JSUtils::GetArrayLength(cx, types, &len);
 
         ctypes = (char **)malloc(sizeof(char *) * (len + 1));

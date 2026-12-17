@@ -72,7 +72,8 @@ public:
 
 protected:
     void setSystemCursor(CURSOR_TYPE cursor) override;
-    int getScrollWheelMultiplier() override
+    /* A notch of the wheel scrolls 64 points on Windows, as it did before the steps were doubles */
+    double getScrollWheelStep() override
     {
         return 64;
     }

@@ -31,7 +31,9 @@ get() {
         # the ends of lines would give the scripts and the generators CRLF
         git config core.autocrlf false
         if [ $# -gt 0 ]; then
-            git sparse-checkout set --no-cone "$@"
+            # The patterns as they are : the shells of MSYS2 (Windows) would give
+            # git a path of Windows for what starts with a /
+            MSYS2_ARG_CONV_EXCL='*' git sparse-checkout set --no-cone "$@"
         fi
         # A server that doesn't filter sends everything, which only takes longer
         git fetch --quiet --depth 1 --filter=blob:none "$url" "$commit"

@@ -289,7 +289,8 @@ v8::Local<v8::Object> NML::BuildLSTFromNode(v8::Isolate *cx, rapidxml::xml_node<
                 }
 
                 if (!strncasecmp(child->name(), CONST_STR_LEN("script"))
-                        || !strncasecmp(child->name(), CONST_STR_LEN("template"))) {
+                        || !strncasecmp(child->name(), CONST_STR_LEN("template"))
+                        || !strncasecmp(child->name(), CONST_STR_LEN("nss"))) {
                     v8::Local<v8::Object> objChildren = JSUtils::NewObject(cx);
                     v8::Local<v8::Object> childrenArray = JSUtils::NewArray(cx, 1);
                     v8::Local<v8::String> typeStr = NODE_STR("textNode", 8);

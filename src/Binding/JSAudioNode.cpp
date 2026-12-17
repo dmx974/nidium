@@ -300,7 +300,7 @@ void JSAudioNodeCustomBase::Processor(const struct NodeEvent *ev)
         v8::Local<v8::Value> val;
         float *data = buffers->getBuffer(i);
 
-        if (data.IsEmpty()) {
+        if (!data) {
             continue;
         }
 

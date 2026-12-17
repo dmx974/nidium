@@ -6,7 +6,9 @@
 #include "Binding/JSAudioContext.h"
 #include "Binding/JSAudioNode.h"
 #include "Binding/JSAudioNodeDSP.h"
+#ifndef NIDIUM_NO_CTYPES
 #include "Binding/JSCTypes.h"
+#endif
 #include "Binding/JSConsole.h"
 #include "Binding/JSGlobal.h"
 
@@ -498,14 +500,16 @@ bool JSAudioContext::createContext()
         here, without going through the main thread
     */
     JSConsole::RegisterObject(cx);
+#ifndef NIDIUM_NO_CTYPES
     JSCTypes::RegisterObject(cx);
+#endif
     JSAudioNodeThreaded::RegisterObject(cx);
     /* An object is made from the template of its class, which each isolate has */
     JSAudioNodeBuffers::RegisterObject(cx);
 
     /* The clock of the main thread : times compare across both */
     /* It fails only without memory : the thread then has no performance.now() */
-    JSGlobal::DefinePerformance(m_JsTcx, global);
+    JSGlobal::DefinePerformance(m_JsTcx, context->Global());
 
     return true;
 }

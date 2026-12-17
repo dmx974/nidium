@@ -652,10 +652,21 @@ bool JSModuleLoader::nativeExports(const Location &location,
     JSAutoCatch tc(cx);
 
     if (location.url.compare(0, 7, "nidium:") == 0) {
-        NativeCallback callback = FindNative(location.url.substr(7));
+        std::string name        = location.url.substr(7);
+        NativeCallback callback = FindNative(name);
+        NidiumJS *njs           = NidiumJS::GetObject(cx);
+        JSModules *modules      = njs ? njs->getModules() : nullptr;
         v8::Local<v8::Object> obj;
 
-        if (callback) {
+        if (callback && modules && modules->m_Main) {
+            /* The object require() gives : one instance for both */
+            v8::Local<v8::Value> exports;
+
+            if (modules->m_Main->require(name.c_str(), &exports)
+                && exports->IsObject()) {
+                obj = exports.As<v8::Object>();
+            }
+        } else if (callback) {
             obj = callback(cx);
         }
 

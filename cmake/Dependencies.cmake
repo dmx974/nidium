@@ -251,7 +251,9 @@ if(APPLE)
     # The time zones of abseil, which comes with V8
     target_link_libraries(dep::v8 INTERFACE "-framework CoreFoundation")
 elseif(WIN32)
-    target_link_libraries(dep::v8 INTERFACE winmm dbghelp advapi32 bcrypt ntdll synchronization userenv)
+    # What the library doesn't name itself (/DEFAULTLIB): the symbols of the stack
+    # traces, and timeGetTime()
+    target_link_libraries(dep::v8 INTERFACE winmm dbghelp)
 else()
     target_link_libraries(dep::v8 INTERFACE -lpthread -ldl -latomic)
 endif()

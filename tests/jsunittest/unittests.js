@@ -103,12 +103,16 @@ if (args["file"]) {
         'JS/JS_arguments.js',
         'JS/JS_modules.js',
         'JS/JS_typescript.js',
-        'JS/JS_ctypes.js',
         'VM.js',
         'Socket/basic.js',
         'Socket/websocket-client.js',
         'Socket/websocket-server.js'
     ];
+
+    /* ctypes is built over libffi, which the Windows build doesn't have: the suite can't even load there */
+    if (typeof ctypes != "undefined") {
+        Suites.splice(Suites.indexOf('VM.js'), 0, 'JS/JS_ctypes.js');
+    }
 
     /*
         DevTools (RemoteDebug.js) are written over the Debugger API of SpiderMonkey, which V8 doesn't have :
