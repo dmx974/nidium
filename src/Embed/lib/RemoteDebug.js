@@ -1444,12 +1444,65 @@ class RemoteDebug {
                 }
                 inspector.dispatch(JSON.stringify({ id, method: msg.method, params }));
             },
+            /* V8 answers what it's asked during dispatch() : a call of our own, without a client */
+            call: (method, params = {}) => {
+                const id = nextId++;
+                let reply = null;
+                calls.set(id, { sync: (m) => { reply = m; } });
+                inspector.dispatch(JSON.stringify({ id, method, params }));
+                calls.delete(id);
+                return reply;
+            },
             flush: () => {
                 if (v8.paused === null) v8.stepping = false;
                 while (!v8.stepping && v8.deferred.length) {
                     const [client, data] = v8.deferred.shift();
                     if (this.clients.has(client)) this.dispatch(client, data);
                 }
+            }
+        };
+
+        /*
+            For the Profiler domain (cpuProfile()) : the function that contains a place (from 1) of |url|,
+            {name, line, column} of its start (from 1), found in the source V8 has. The innermost
+            unmatched "{" before the place that opens a function (strings and comments aren't told apart).
+        */
+        const sources = new Map();
+        this.v8Functions = {
+            functionAt: (url, line, column) => {
+                const scriptId = this.scriptIdByURL.get(toURL(url));
+                if (!scriptId) return null;
+                let text = sources.get(scriptId);
+                if (text === undefined) {
+                    const r = v8.call("Debugger.getScriptSource", { scriptId });
+                    text = r && r.result ? r.result.scriptSource : null;
+                    sources.set(scriptId, text);
+                }
+                if (!text) return null;
+                const lines = text.split("\n");
+                if (line < 1 || line > lines.length) return null;
+                let offset = 0;
+                for (let i = 0; i < line - 1; i++) offset += lines[i].length + 1;
+                offset += Math.max(0, column - 1);
+                const head = /(?:\bfunction\b\s*\*?\s*([\w$]*)\s*\([^()]*\)|([\w$]+)\s*\([^()]*\)|(?:\([^()]*\)|[\w$]+)\s*=>)\s*$/;
+                let depth = 0;
+                for (let i = offset - 1; i >= 0; i--) {
+                    const ch = text[i];
+                    if (ch == "}") depth++;
+                    else if (ch == "{") {
+                        if (depth > 0) {
+                            depth--;
+                            continue;
+                        }
+                        const before = text.slice(Math.max(0, i - 300), i);
+                        const m = head.exec(before);
+                        if (!m || (m[2] && /^(if|for|while|switch|catch|with)$/.test(m[2]))) continue;
+                        const at = i - before.length + m.index;
+                        const prior = text.slice(0, at).split("\n");
+                        return { name: m[1] || m[2] || "", line: prior.length, column: prior[prior.length - 1].length + 1 };
+                    }
+                }
+                return null;
             }
         };
 
@@ -1464,6 +1517,10 @@ class RemoteDebug {
                 const call = calls.get(m.id);
                 if (!call) return;
                 calls.delete(m.id);
+                if (call.sync) {
+                    call.sync(m);
+                    return;
+                }
                 m.id = call.id;
                 if (this.clients.has(call.client)) this.send(call.client, m);
                 return;
@@ -1471,6 +1528,11 @@ class RemoteDebug {
             /* The console and the contexts are told by the JS side */
             const domain = String(m.method).split(".")[0];
             if (domain == "Runtime") return;
+            if (m.method == "Debugger.scriptParsed" && m.params.url) {
+                /* For the frames of the Profiler domain (require("Profiler") gives urls) */
+                const url = toURL(m.params.url);
+                if (!this.scriptIdByURL.has(url)) this.scriptIdByURL.set(url, m.params.scriptId);
+            }
             if (m.method == "Debugger.paused") {
                 v8.paused = m.params;
                 v8.stepping = false;
@@ -3699,7 +3761,7 @@ const OWN_SCRIPT = /\/lib\/Remote(Debug|Input)\.js$/;
 RemoteDebug.prototype.cpuProfile = function(raw) {
     this.drainDebugger();
 
-    const api = this.debuggerApi;
+    const api = this.debuggerApi || this.v8Functions;
     /* Kept from one take() to the next of a rolling profile */
     if (!this.profileFunctions) this.profileFunctions = new Map();
     const functions = this.profileFunctions;
