@@ -2102,7 +2102,19 @@ void CanvasHandler::handleScroll(InputEvent *ev)
 
     if (!target) {
         for (CanvasHandler *handler = this; handler != NULL; handler = handler->getParent()) {
-            if (handler->canScrollBy(ev->m_ScrollX, ev->m_ScrollY)) {
+            /*
+                A box of the DOM (setLayout()) takes the wheel while it can scroll that
+                way, and leaves it to its parents otherwise. An element of the framework
+                of 2016 takes it as soon as it's scrollable, whatever the engine could
+                scroll: most of them scroll what they draw by themselves, from their
+                "scroll" event (rich text, tables, lists, the scroll area), and have
+                nothing to scroll for the engine.
+            */
+            bool takes = handler->m_ContentHasEdges
+                             ? handler->canScrollBy(ev->m_ScrollX, ev->m_ScrollY)
+                             : handler->isScrollable();
+
+            if (takes) {
                 target = handler;
                 break;
             }

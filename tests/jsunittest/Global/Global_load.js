@@ -16,12 +16,8 @@ Tests.register("Global.load symlink",  function() {
 });
 
 Tests.registerAsync("Global.import (utf8)", function(next) {
-    import("./utf8.js").then(function(m) {
+    import("./utf8-module.js").then(function(m) {
         Assert.strictEqual(m.default, "héllo → \u{1F419}");
         next();
     });
-});
-
-Tests.register("Global.require doesn't exist", function() {
-    Assert.strictEqual(typeof require, "undefined");
 });

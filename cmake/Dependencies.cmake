@@ -183,37 +183,24 @@ endif()
 # --- Core ----------------------------------------------------------------------------
 
 if(NIDIUM_FRONTEND)
-    # SpiderMonkey isn't the JS engine anymore (V8 is, below) and nothing of it is linked. It's
-    # still fetched for the frontend : cmake/skia compiles the bidi files of the ICU that comes
-    # with its sources. To do : fetch these sources alone, it's built for nothing.
+    # SpiderMonkey isn't the JS engine anymore (V8 is, below): nothing of it is built nor
+    # linked. Its sources are still fetched for the frontend, for one directory: cmake/skia
+    # compiles the bidi files of the ICU that comes with them (ICU_SRC), or reads its headers.
+    # To do: fetch these sources alone. The variant only keeps the name of the stamp, so
+    # that a directory where the engine was built before is used as it is.
     set(MOZJS_VERSION 153.9.0esr)
     set(MOZJS_SHA256 ddfc6ee6a3c1ee1af70630a09e1273325dfaec3de3ee42dd56e0c5397b04fd56)
     set(mozjs ${CMAKE_SOURCE_DIR}/tools/mozjs)
     if(CMAKE_BUILD_TYPE STREQUAL "Debug")
         set(mozjs_variant debug)
-    elseif(NIDIUM_JS_PERF)
-        # Another build of the engine, beside the one of release : see NIDIUM_JS_PERF
-        set(mozjs_variant release-perf)
     else()
         set(mozjs_variant release)
-    endif()
-    set(mozjs_out obj-${mozjs_variant}/nidium)
-    if(WIN32)
-        set(mozjs_libraries ${mozjs_out}/js_static.lib ${mozjs_out}/jsrust.lib ${mozjs_out}/mozglue.lib)
-    else()
-        set(mozjs_libraries ${mozjs_out}/libjs_static.a ${mozjs_out}/libjsrust.a ${mozjs_out}/libmozglue.a)
     endif()
     nidium_dependency(spidermonkey VERSION ${MOZJS_VERSION}
         FETCH "'${mozjs}/fetch.sh' ${MOZJS_VERSION} ${MOZJS_SHA256} '${NIDIUM_DEPS_DIR}/.download'"
         FETCH_WATCH ${mozjs}/fetch.sh
         PATCHES ${patches}/mozilla_macos.patch ${patches}/mozilla_windows.patch
-        VARIANT ${mozjs_variant}
-        BUILD "'${mozjs}/build.sh' ${mozjs_variant}"
-        WATCH ${mozjs}/build.sh ${mozjs}/prerror.h ${mozjs}/prlink.h
-        INCLUDES obj-${mozjs_variant}/dist/include
-        # js-config.h must be included first by everything that uses the engine
-        FILES ${mozjs_out}/js-config.h
-        LIBRARIES ${mozjs_libraries})
+        VARIANT ${mozjs_variant})
 endif()
 
 # V8 has no release and no archive : fetch.sh gets a commit with git (the branch of Chrome 159,

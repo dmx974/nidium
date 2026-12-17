@@ -4,4 +4,4 @@
    that can be found in the LICENSE file.
 */
 
-export default "héllo → 🐙";
+module.exports = "héllo → 🐙";
