@@ -191,6 +191,21 @@ bool JSDocument::JS_getScreenData(JSContext *cx, JS::CallArgs &args)
 
     uint8_t *fb = nctx->getUI()->readScreenPixel();
 
+    /*
+        The window of the application : without the title bar the framework
+        draws above it (window.contentTop), whose rows come first. Nothing to
+        leave out without such a bar.
+    */
+    int windowHeight = nctx->getUI()->getHeight();
+    int barRows = windowHeight > 0
+                      ? nctx->getContentTop() * height / windowHeight
+                      : 0;
+
+    if (barRows > 0 && barRows < height) {
+        fb += static_cast<size_t>(barRows) * width * 4;
+        height -= barRows;
+    }
+
 
     JS::RootedObject arrBuffer(cx,
                                JS_NewUint8ClampedArray(cx, width * height * 4));

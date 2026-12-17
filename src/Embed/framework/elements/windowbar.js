@@ -59,22 +59,33 @@
             this.rects = {};
             this.groupRect = null;
 
-            const root = document.canvas;
+            /*
+                The mouse in the coordinates of the bar, wherever the bar is :
+                in the document (its events come up to the root of it), or
+                over it in the root canvas of the window when it's the bar of
+                the framework (preload.js), whose events only the bar gets.
+                The mouse over the rest of the document ends the hover. A bar
+                in the document gets each event twice : the second changes
+                nothing.
+            */
+            const at = (e) => [e.x - this.__left, e.y - this.__top];
 
-            root.on("mousemove", (e) => this.track(e.x, e.y));
-            root.on("mousedown", (e) => {
-                this.pressed = this.buttonAt(e.x, e.y);
-                this.requestPaint();
-            });
-            root.on("mouseup", (e) => {
-                const button = this.pressed;
-                this.pressed = null;
-                this.requestPaint();
+            for (const target of [document.canvas, this]) {
+                target.on("mousemove", (e) => this.track(...at(e)));
+                target.on("mousedown", (e) => {
+                    this.pressed = this.buttonAt(...at(e));
+                    this.requestPaint();
+                });
+                target.on("mouseup", (e) => {
+                    const button = this.pressed;
+                    this.pressed = null;
+                    this.requestPaint();
 
-                if (button && button == this.buttonAt(e.x, e.y)) {
-                    this.action(button);
-                }
-            });
+                    if (button && button == this.buttonAt(...at(e))) {
+                        this.action(button);
+                    }
+                });
+            }
 
             /* Also called when the mouse goes to the part that drags the window */
             const leave = window._onmouseleave;

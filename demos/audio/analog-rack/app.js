@@ -1108,8 +1108,7 @@ function selftest() {
 const MINW = 1600, MINH = 1000;
 let seenW = 0, seenH = 0;
 function fit() {
-    const barH = (window.customTitleBar && window.titleBarStyle === "nidium") ? 32 : 0;
-    const W = window.innerWidth, H = Math.max(1, window.innerHeight - barH);
+    const W = window.innerWidth, H = Math.max(1, window.innerHeight);
     if (!(W > 0) || (W === seenW && H === seenH)) return;
     seenW = W; seenH = H;
     const k = Math.min(1, W / MINW, H / MINH);

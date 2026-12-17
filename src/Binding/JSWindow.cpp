@@ -61,6 +61,24 @@ static JSClass TextEvent_class = { "TextInputEvent", 0};
 static JSClass KeyEvent_class = { "KeyEvent", 0};
 static JSClass NMLEvent_class = { "NMLEvent", 0};
 
+/*
+    Where the area of the application starts in the window : what JS gets and
+    gives is relative to it (see Frontend::Context::getContentTop()), the
+    events and the canvases are in the coordinates of the window
+*/
+static inline int ContentTop(JSContext *cx)
+{
+    return Context::GetObject<Frontend::Context>(cx)->getContentTop();
+}
+
+/* |y|, in the window, is in the title bar the framework draws above the application */
+static inline bool OverTitleBar(JSContext *cx, int y)
+{
+    int top = ContentTop(cx);
+
+    return top > 0 && y < top;
+}
+
 // }}}
 
 // {{{ Implementation
@@ -199,6 +217,11 @@ void JSWindow::windowMouseLeave()
 
 void JSWindow::mouseWheel(int xrel, int yrel, int x, int y)
 {
+    /* Not the application (see mouseClick()) */
+    if (OverTitleBar(m_Cx, y)) {
+        return;
+    }
+
 #define EVENT_PROP(name, val)                 \
     JS_DefineProperty(m_Cx, event, name, val, \
                       JSPROP_PERMANENT | JSPROP_ENUMERATE | JSPROP_READONLY)
@@ -210,7 +233,7 @@ void JSWindow::mouseWheel(int xrel, int yrel, int x, int y)
     JS::RootedValue xrelv(m_Cx, JS::Int32Value(xrel));
     JS::RootedValue yrelv(m_Cx, JS::Int32Value(yrel));
     JS::RootedValue xv(m_Cx, JS::Int32Value(x));
-    JS::RootedValue yv(m_Cx, JS::Int32Value(y));
+    JS::RootedValue yv(m_Cx, JS::Int32Value(y - ContentTop(m_Cx)));
     EVENT_PROP("xrel", xrelv);
     EVENT_PROP("yrel", yrelv);
     EVENT_PROP("x", xv);
@@ -473,7 +496,8 @@ bool JSWindow::onHardwareKey(InputEvent::Type evType)
         simulateMouse("wheel", x, y, deltaX, deltaY) : pixels, as in the DOM
             (a positive deltaY scrolls the content down); the scrollable
             canvas under (x, y) gets a "scroll" event
-    x and y are in the window. The canvas under (x, y) gets it at the next frame.
+    x and y are in the window (in the area of the application when the framework
+    has its title bar above it). The canvas under (x, y) gets it at the next frame.
     Returns false for an unknown type.
 */
 bool JSWindow::JS_simulateMouse(JSContext *cx,
@@ -485,7 +509,8 @@ bool JSWindow::JS_simulateMouse(JSContext *cx,
 {
     JSAutoByteString ctype(cx, type);
     const char *name = ctype.ptr();
-    int ix = static_cast<int>(x), iy = static_cast<int>(y);
+    /* From the area of the application to the window */
+    int ix = static_cast<int>(x), iy = static_cast<int>(y) + ContentTop(cx);
     int button = a ? static_cast<int>(*a) : 1;
 
     if (!name) {
@@ -891,8 +916,19 @@ void JSWindow::mouseClick(int x, int y, int state, int button, int clicks)
         dcEv.setData(0, button);
         nctx->getInputHandler()->pushEvent(dcEv);
     }
+
+    /*
+        A press on the title bar of the framework is for its buttons, whose
+        canvas gets it : the listeners of the window don't, as with a title
+        bar of the system. A release is always given : it may end what a
+        press in the application started.
+    */
+    if (state && OverTitleBar(m_Cx, y)) {
+        return;
+    }
+
     JS::RootedValue xv(m_Cx, JS::Int32Value(x));
-    JS::RootedValue yv(m_Cx, JS::Int32Value(y));
+    JS::RootedValue yv(m_Cx, JS::Int32Value(y - ContentTop(m_Cx)));
     JS::RootedValue bv(m_Cx, JS::Int32Value(button));
     EVENT_PROP("x", xv);
     EVENT_PROP("y", yv);
@@ -929,7 +965,7 @@ bool JSWindow::dragEvent(const char *name, int x, int y)
 
     JS::RootedObject event(m_Cx, JS_NewObject(m_Cx, &DragEvent_class));
     JS::RootedValue xv(m_Cx, JS::Int32Value(x));
-    JS::RootedValue yv(m_Cx, JS::Int32Value(y));
+    JS::RootedValue yv(m_Cx, JS::Int32Value(y - ContentTop(m_Cx)));
     EVENT_PROP("x", xv);
     EVENT_PROP("y", yv);
     EVENT_PROP("clientX", xv);
@@ -1040,7 +1076,7 @@ void JSWindow::fireResize(int width, int height)
     }
     JSObjectBuilder b(m_Cx, ev);
     b.set("width", width);
-    b.set("height", height);
+    b.set("height", ape_max(height - ContentTop(m_Cx), 0));
     JS::RootedValue evVal(m_Cx, b.jsval());
     this->fireJSEvent("resize", &evVal);
 }
@@ -1074,7 +1110,7 @@ void JSWindow::mouseMove(int x, int y, int xrel, int yrel)
 
     JS::RootedObject event(m_Cx, JS_NewObject(m_Cx, &MouseEvent_class));
     JS::RootedValue xv(m_Cx, JS::Int32Value(x));
-    JS::RootedValue yv(m_Cx, JS::Int32Value(y));
+    JS::RootedValue yv(m_Cx, JS::Int32Value(y - ContentTop(m_Cx)));
     JS::RootedValue xrelv(m_Cx, JS::Int32Value(xrel));
     JS::RootedValue yrelv(m_Cx, JS::Int32Value(yrel));
     EVENT_PROP("x", xv);
@@ -1138,6 +1174,33 @@ bool JSWindow::JSGetter_titleBarStyle(JSContext *cx, JS::MutableHandleValue vp)
 }
 
 /* <titlebar>custom</titlebar> : the application draws the title bar */
+/*
+    window.contentTop : the height of the title bar the framework draws above
+    the application (<titlebar>nidium</titlebar>), 0 otherwise. The application
+    is under it : innerHeight, the mouse events, simulateMouse() and the
+    places of the canvases are relative to what is left of the window. Set by
+    the framework, before the scripts of the application run.
+*/
+bool JSWindow::JSGetter_contentTop(JSContext *cx, JS::MutableHandleValue vp)
+{
+    vp.setInt32(ContentTop(cx));
+
+    return true;
+}
+
+bool JSWindow::JSSetter_contentTop(JSContext *cx, JS::MutableHandleValue vp)
+{
+    int32_t top;
+
+    if (!JS::ToInt32(cx, vp, &top)) {
+        return false;
+    }
+
+    Context::GetObject<Frontend::Context>(cx)->setContentTop(top);
+
+    return true;
+}
+
 bool JSWindow::JSGetter_customTitleBar(JSContext *cx, JS::MutableHandleValue vp)
 {
     vp.setBoolean(
@@ -1179,6 +1242,7 @@ bool JSWindow::JS_restore(JSContext *cx, JS::CallArgs &args)
     window.setTitleBarArea(height, [{left, top, width, height}, ...]) : the top
     |height| pixels of the window drag it, but the rectangles (the buttons of
     the title bar), which get the mouse events. Only with a custom title bar.
+    Always from the top of the window, whatever window.contentTop is.
 */
 bool JSWindow::JS_setTitleBarArea(JSContext *cx, JS::CallArgs &args)
 {
@@ -1328,7 +1392,8 @@ bool JSWindow::JSGetter_innerHeight(JSContext *cx,
 {
     UIInterface *NUI = Context::GetObject<Frontend::Context>(m_Cx)->getUI();
 
-    vp.setInt32(NUI->getHeight());
+    /* The height of the area of the application */
+    vp.setInt32(ape_max(NUI->getHeight() - ContentTop(m_Cx), 0));
 
     return true;
 }
@@ -1347,7 +1412,7 @@ bool JSWindow::JSSetter_innerHeight(JSContext *cx,
     dval = ape_max(dval, 1);
 
     Context::GetObject<Frontend::Context>(cx)
-        ->setWindowSize((int)NUI->getWidth(), (int)dval);
+        ->setWindowSize((int)NUI->getWidth(), (int)dval + ContentTop(cx));
 
     return true;
 }
@@ -1620,7 +1685,7 @@ bool JSWindow::JS_setSize(JSContext *cx, JS::CallArgs &args)
         return false;
     }
 
-    Context::GetObject<Frontend::Context>(cx)->setWindowSize(w, h);
+    Context::GetObject<Frontend::Context>(cx)->setWindowSize(w, h + ContentTop(cx));
 
     return true;
 }
@@ -2063,7 +2128,8 @@ bool JSWindow::JS_setSystemTray(JSContext *cx, JS::CallArgs &args)
 void JSWindow::JS_setTextInputArea(JSContext *cx, double x, double y, double width, double height)
 {
     Context::GetObject<Frontend::Context>(cx)->getUI()->setTextInputArea(
-        static_cast<int>(x), static_cast<int>(y), static_cast<int>(width), static_cast<int>(height));
+        static_cast<int>(x), static_cast<int>(y) + ContentTop(cx),
+        static_cast<int>(width), static_cast<int>(height));
 }
 
 bool JSWindow::JS_setFrame(JSContext *cx, JS::CallArgs &args)
@@ -2124,7 +2190,7 @@ bool JSWindow::JS_setFrame(JSContext *cx, JS::CallArgs &args)
 
 
     Context::GetObject<Frontend::Context>(cx)
-        ->setWindowFrame((int)x, (int)y, (int)w, (int)h);
+        ->setWindowFrame((int)x, (int)y, (int)w, (int)h + ContentTop(cx));
 
     return true;
 }
@@ -2253,6 +2319,7 @@ JSPropertySpec *JSWindow::ListProperties()
         CLASSMAPPER_PROP_G(JSWindow, maximized),
         CLASSMAPPER_PROP_G(JSWindow, customTitleBar),
         CLASSMAPPER_PROP_G(JSWindow, titleBarStyle),
+        CLASSMAPPER_PROP_GS(JSWindow, contentTop),
         CLASSMAPPER_PROP_GS(JSWindow, backdrop),
         CLASSMAPPER_PROP_GS(JSWindow, cornerRadius),
         CLASSMAPPER_PROP_GS(JSWindow, aspectRatio),

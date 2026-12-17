@@ -49,6 +49,10 @@ Run `node ctl.js` alone for every command (`move`, `drag`, `wheel`, `find`, `wai
 
 Each MCP session has its own virtual pointer, named after the client. With `show_pointers` (or `NIDIUM_SHOW_POINTERS=1` in the environment of the server, or `--show-pointers` given to nidium), each pointer is drawn over the window as a small labelled cursor. The cursors let the mouse through them. The application still has one mouse: a hover follows the last pointer that moved, and each click first moves the mouse to its own position.
 
+## Coordinates
+
+`x` and `y`, and the rectangles of `nidium_tree`, are in the window as `nidium_screenshot` shows it, with the title bar the framework draws above the application (`<titlebar>nidium</titlebar>`, the default on Windows). The application doesn't have that bar in its own coordinates: what `nidium_eval` reads there (`el.__top`, `getDimensions().atop`, the `y` of a mouse event, `window.innerHeight`) is `window.contentTop` less. Add `window.contentTop` to a place the application gives before clicking there. It's 0 without such a bar.
+
 ## Selectors
 
 `"#id"`, `"tag"`, `".class"`, `"tag.class"`, `"text=Save"` (the deepest element whose text, label or title contains it, case ignored), and `"ui-button:text=Save"`. The first visible match is used, at its center. Some components draw their parts themselves (the tabs of `<ui-tabs>`, the items of a list drawn on one canvas): their parts are hidden elements or none at all. Use coordinates for them: from `nidium_tree`, or from a screenshot.

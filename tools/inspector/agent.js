@@ -91,6 +91,13 @@
         }
     }
 
+    /* The window as preview() captures it has the title bar of the framework above the application,
+       which the application doesn't have in its coordinates (window.contentTop, 0 without such a
+       bar) : what goes with the picture (layers(), info()) is in the captured window. */
+    function barTop() {
+        return Number(window.contentTop) || 0;
+    }
+
     /* {{{ Elements */
 
     function tree(el, depth) {
@@ -563,6 +570,7 @@
 
     function layers() {
         const list = [];
+        const top = barTop();
         const walk = (el, depth, alpha, clip, parent) => {
             if (isMine(el)) return;
             const d = dims(el);
@@ -572,7 +580,7 @@
             try { op = el.opacity === undefined ? 1 : Number(el.opacity); } catch (e) {}
             const vis = el.visible !== false && !(el.style && el.style.display == "none");
             const a = alpha * op;
-            const box = { x: d.x, y: d.y, w: d.w, h: d.h };
+            const box = { x: d.x, y: d.y + top, w: d.w, h: d.h };
             let own = false, ctxType = "";
             try { own = !!el.ownSurface; } catch (e) {}
             try { ctxType = el.__nativeBox ? "box" : (el._ctx ? "2d" : ""); } catch (e) {}
@@ -593,7 +601,7 @@
             for (const c of kids) walk(c, depth + 1, a, childClip, id);
         };
         walk(root, 0, 1, null, 0);
-        return { width: dims(root).w, height: dims(root).h, layers: list };
+        return { width: dims(root).w, height: dims(root).h + top, layers: list };
     }
 
     // Both are read in one event-loop turn, after composition. An unchanged
@@ -1704,7 +1712,7 @@
 
     const api = { version: VERSION, setHeat, setPick, stateAt, memory, tree: () => { walkWrap(); return tree(root, 0); }, node, setStyle, setProp, setClasses, tailwindStats, nssSheet, routerInfo, routerNav, perfSnapshot, highlight, hideHighlight, layers,
                   preview, evalRepl, expand, complete, drain, record, spans, changes, sound, gpu, memstats, stores, restore, patchStore, resetStore, elementAt, setSignal, breakOnWrite, health, dispose,
-                  info: () => ({ title: window.title || "", width: Math.round(dims(root).w), height: Math.round(dims(root).h),
+                  info: () => ({ title: window.title || "", width: Math.round(dims(root).w), height: Math.round(dims(root).h) + barTop(),
                                  url: (window.location && window.location.href) || "", pid: (typeof process != "undefined" && process.pid) || 0 }) };
     /* The calls of the inspector : the result as JSON */
     api.call = function(name, ...args) {

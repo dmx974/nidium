@@ -3318,16 +3318,31 @@ remoteDebug.handle("DOM.getOuterHTML", function(params) {
     return { outerHTML: this.outerNML(this.canvasFor(params)) };
 });
 
+/*
+    What the protocol gives and takes is in the window as Page.captureScreenshot shows it (as
+    Input.dispatchMouseEvent, see RemoteInput.js) : with the title bar of the framework, which the
+    application doesn't have in its coordinates (window.contentTop).
+*/
+function inWindow(model) {
+    const top = Number(window.contentTop) || 0;
+    if (!top) return model;
+    const quad = (q) => q.map((v, i) => i % 2 ? v + top : v);
+    return Object.assign({}, model, {
+        content: quad(model.content), padding: quad(model.padding),
+        border: quad(model.border), margin: quad(model.margin)
+    });
+}
+
 remoteDebug.handle("DOM.getBoxModel", function(params) {
-    return { model: this.boxModel(this.canvasFor(params)).model };
+    return { model: inWindow(this.boxModel(this.canvasFor(params)).model) };
 });
 
 remoteDebug.handle("DOM.getContentQuads", function(params) {
-    return { quads: [this.boxModel(this.canvasFor(params)).model.border] };
+    return { quads: [inWindow(this.boxModel(this.canvasFor(params)).model).border] };
 });
 
 remoteDebug.handle("DOM.getNodeForLocation", function(params, client) {
-    const canvas = this.nodeAt(params.x, params.y);
+    const canvas = this.nodeAt(params.x, params.y - (Number(window.contentTop) || 0));
     const id = this.nodeId(canvas);
     return { backendNodeId: id, frameId: FRAME_ID, nodeId: this.pushPath(client, canvas) || undefined };
 });
@@ -3476,10 +3491,12 @@ remoteDebug.handle("Page.getResourceContent", function(params) {
     return { content, base64Encoded: false };
 });
 remoteDebug.handle("Page.getLayoutMetrics", () => {
+    /* The window, as it's captured : with the title bar of the framework */
     const d = document.canvas.getDimensions(true);
-    const viewport = { pageX: 0, pageY: 0, clientWidth: d.width, clientHeight: d.height };
-    const visual = { offsetX: 0, offsetY: 0, pageX: 0, pageY: 0, clientWidth: d.width, clientHeight: d.height, scale: 1, zoom: 1 };
-    const content = { x: 0, y: 0, width: d.width, height: d.height };
+    const width = d.width, height = d.height + (Number(window.contentTop) || 0);
+    const viewport = { pageX: 0, pageY: 0, clientWidth: width, clientHeight: height };
+    const visual = { offsetX: 0, offsetY: 0, pageX: 0, pageY: 0, clientWidth: width, clientHeight: height, scale: 1, zoom: 1 };
+    const content = { x: 0, y: 0, width, height };
     return {
         layoutViewport: viewport, visualViewport: visual, contentSize: content,
         cssLayoutViewport: viewport, cssVisualViewport: visual, cssContentSize: content

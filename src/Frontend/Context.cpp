@@ -367,6 +367,29 @@ void Context::sizeChanged(int w, int h)
     m_UI->refresh();
 }
 
+void Context::setContentTop(int top)
+{
+    if (top < 0) {
+        top = 0;
+    }
+
+    if (top == m_ContentTop || m_RootHandler == NULL) {
+        return;
+    }
+
+    m_ContentTop = top;
+
+    /*
+        What is in the flow of the root starts under the bar and gets the
+        height that is left. What is out of its flow stays where it is :
+        the bar itself.
+    */
+    YGNodeStyleSetPadding(m_RootHandler->m_YogaRef, YGEdgeTop,
+                          static_cast<float>(top));
+
+    this->requestFrame();
+}
+
 void Context::createDebugCanvas()
 {
     Canvas2DContext *context

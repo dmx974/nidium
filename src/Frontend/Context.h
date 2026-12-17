@@ -283,6 +283,20 @@ public:
     void setWindowFrame(int x, int y, int width, int height);
     void sizeChanged(int w, int h);
 
+    /*
+        Where the area of the application starts in the window, from its top :
+        what is above is the title bar of the framework (window.contentTop).
+        What JS sees of the window is relative to this area (its height, the
+        mouse, where the canvases are), as with a title bar of the system.
+        The canvases, the events and the frame stay in the coordinates of the
+        window : the bindings convert. 0 without such a bar.
+    */
+    int getContentTop() const
+    {
+        return m_ContentTop;
+    }
+    void setContentTop(int top);
+
     void setUIObject(Interface::UIInterface *ui);
     void setNML(NML *nml)
     {
@@ -354,6 +368,7 @@ private:
     Graphics::GLResources m_Resources;
     Graphics::CanvasHandler *m_RootHandler;
     Graphics::CanvasHandler *m_DebugHandler;
+    int m_ContentTop = 0;
 #ifdef DEBUG
     Graphics::CanvasHandler *m_Debug2Handler;
 #endif

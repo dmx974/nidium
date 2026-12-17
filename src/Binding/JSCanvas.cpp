@@ -47,6 +47,16 @@ using Nidium::Core::Events;
 namespace Nidium {
 namespace Binding {
 
+/*
+    Where the area of the application starts in the window : the places JS
+    gets are relative to it (see Frontend::Context::getContentTop()), the
+    canvases and their events are in the coordinates of the window
+*/
+static inline int ContentTop(JSContext *cx)
+{
+    return Context::GetObject<Frontend::Context>(cx)->getContentTop();
+}
+
 static struct nidium_cursors
 {
     const char *str;
@@ -718,6 +728,9 @@ bool JSCanvas::JS_getDimensions(JSContext *cx, JS::CallArgs &args)
     NIDIUM_JSOBJ_SET_PROP_FLOAT(out, "left", left);
     NIDIUM_JSOBJ_SET_PROP_FLOAT(out, "top", top);
 
+    /* In the area of the application (see Frontend::Context::getContentTop()) */
+    atop -= ContentTop(cx);
+
     NIDIUM_JSOBJ_SET_PROP_FLOAT(out, "aleft", aleft);
     NIDIUM_JSOBJ_SET_PROP_FLOAT(out, "atop", atop);
 
@@ -836,6 +849,10 @@ bool JSCanvas::JS_getVisibleRect(JSContext *cx, JS::CallArgs &args)
 {
     Rect rect = m_CanvasHandler->getVisibleRect();
     JS::RootedObject ret(cx, JS_NewPlainObject(cx));
+    int contentTop = ContentTop(cx);
+
+    rect.m_fTop -= contentTop;
+    rect.m_fBottom -= contentTop;
 
 #define SET_PROP(where, name, val)                        \
     JS_DefineProperty(cx, where, (const char *)name, val, \
@@ -1567,7 +1584,7 @@ bool JSCanvas::JSGetter___visible(JSContext *cx, JS::MutableHandleValue vp)
 bool JSCanvas::JSGetter___top(JSContext *cx, JS::MutableHandleValue vp)
 {
     /* Where the last frame placed it (scroll of the parents included) */
-    vp.setDouble(m_CanvasHandler->getPropTopAbsolute());
+    vp.setDouble(m_CanvasHandler->getPropTopAbsolute() - ContentTop(cx));
 
     return true;
 }
@@ -1599,7 +1616,7 @@ bool JSCanvas::JSGetter___windowRect(JSContext *cx, JS::MutableHandleValue vp)
         const char *name;
         float value;
     } props[] = { { "left", rect.left() },
-                  { "top", rect.top() },
+                  { "top", rect.top() - ContentTop(cx) },
                   { "width", rect.width() },
                   { "height", rect.height() } };
 
@@ -2619,12 +2636,14 @@ static JS::Value TouchToJSVal(JSContext *cx, Frontend::InputTouch *touch)
 
     JS::RootedObject targetObj(cx, touch->getTarget()->m_JsObj);
 
+    int y = static_cast<int>(touch->y) - ContentTop(cx);
+
     obj.set("screenX", touch->x);
-    obj.set("screenY", touch->y);
+    obj.set("screenY", y);
     obj.set("clientX", touch->x);
-    obj.set("clientY", touch->y);
+    obj.set("clientY", y);
     obj.set("pageX", touch->x);
-    obj.set("pageY", touch->y);
+    obj.set("pageY", y);
 
     obj.set("target", (JS::HandleObject)targetObj);
     obj.set("identifier", touch->getIdentifier());
@@ -2769,10 +2788,13 @@ void JSCanvas::onMessage(const SharedMessages::Message &msg)
             CanvasHandler *target
                 = static_cast<CanvasHandler *>(msg.m_Args[8].toPtr());
             JSObjectBuilder obj(m_Cx, eventObj);
+            /* The mouse in the area of the application */
+            int y = msg.m_Args[3].toInt() - ContentTop(m_Cx);
+
             obj.set("x", msg.m_Args[2].toInt());
-            obj.set("y", msg.m_Args[3].toInt());
+            obj.set("y", y);
             obj.set("clientX", msg.m_Args[2].toInt());
-            obj.set("clientY", msg.m_Args[3].toInt());
+            obj.set("clientY", y);
             obj.set("layerX", msg.m_Args[6].toInt());
             obj.set("layerY", msg.m_Args[7].toInt());
 
@@ -2834,7 +2856,7 @@ void JSCanvas::onMessage(const SharedMessages::Message &msg)
 
             JSObjectBuilder obj(m_Cx, eventObj);
             obj.set("x", msg.m_Args[2].toInt());
-            obj.set("y", msg.m_Args[3].toInt());
+            obj.set("y", msg.m_Args[3].toInt() - ContentTop(m_Cx));
             obj.set("relX", msg.m_Args[4].toInt());
             obj.set("relY", msg.m_Args[5].toInt());
             obj.set("velocityX", msg.m_Args[6].toInt());

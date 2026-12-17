@@ -652,15 +652,41 @@ void CanvasHandler::dispatchMouseEvents(LayerizeContext &layerContext)
 
     /*
         Loop through all new events.
-        For the top-level document canvas (direct child of m_RootHandler), also accept
+        For the document (the first canvas of m_RootHandler), also accept
         mousemove/mouseup whose coordinates are outside the window bounds (captured drag,
         e.g. scrollbar thumb, slider, text selection).
+
+        A canvas of the root that comes after the document is over it in the window (the
+        title bar the framework draws above the application, preload.js) : it only gets
+        what happens in it, and not the move and the release of a press that started in
+        the document, which stay the ones of the document until the button is released.
     */
-    const bool isDocRoot = (this->getParent() == m_NidiumContext->getRootHandler());
+    CanvasHandler *root    = m_NidiumContext->getRootHandler();
+    const bool isRootChild = (this->getParent() == root);
+    const bool isDocRoot   = isRootChild && root->getFirstChild() == this;
+    bool leftToDocument    = false;
+
+    if (isRootChild && !isDocRoot) {
+        CanvasHandler *pressed
+            = m_NidiumContext->getInputHandler()->getCurrentClickedHandler();
+
+        for (; pressed != NULL && pressed != this; pressed = pressed->getParent()) {
+            if (pressed == root->getFirstChild()) {
+                leftToDocument = true;
+                break;
+            }
+        }
+    }
+
     for (auto &ev : *eventList) {
-        const bool outsideRootPointer = isDocRoot
-            && (ev.getType() == InputEvent::kMouseMove_Type
-                || ev.getType() == InputEvent::kMouseClickRelease_Type);
+        const bool followsPointer = ev.getType() == InputEvent::kMouseMove_Type
+            || ev.getType() == InputEvent::kMouseClickRelease_Type;
+        const bool outsideRootPointer = isDocRoot && followsPointer;
+
+        if (leftToDocument && followsPointer) {
+            continue;
+        }
+
         /* This event is happening in a zone inside |this| canvas  */
         if (m_PointerEvents && (inside(ev) || outsideRootPointer)) {
             /*
@@ -754,6 +780,9 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
         if (m_CoordPosition != COORD_ABSOLUTE) {
             cleft = layerContext.m_pLeft;
             ctop  = layerContext.m_pTop;
+        } else {
+            /* Relative to the window : to the area of the application in it */
+            ctop = m_NidiumContext->getContentTop();
         }
         /*
             Set the absolute position
@@ -1035,7 +1064,7 @@ bool CanvasHandler::isDisplayed() const
 void CanvasHandler::computeAbsolutePosition()
 {
     if (m_CoordPosition == COORD_ABSOLUTE) {
-        p_Top.setCachedValue(this->getPropTop());
+        p_Top.setCachedValue(this->getPropTop() + m_NidiumContext->getContentTop());
         p_Left.setCachedValue(this->getPropLeft());
         return;
     }

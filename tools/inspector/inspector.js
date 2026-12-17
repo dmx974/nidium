@@ -76,7 +76,6 @@
 
     const P = Insp.panels;
     let root = null;
-    let barH = 32;
     function markDirty(...keys) {
         for (const k of keys) Insp.dirty[k] = true;
         if (keys.includes("bar")) Insp.dirty.status = true;
@@ -1190,7 +1189,6 @@
 
     function build() {
         root = document.canvas;
-        barH = (window.customTitleBar && window.titleBarStyle == "nidium") ? 32 : 0;
 
         P.bg = HUD.panel(root, "", "", null);
         P.rail = HUD.panel(root, "", "", drawRail);
@@ -1339,13 +1337,13 @@
         const v = Insp.view, mode = Insp.mode, iris = mode === "dusk", dense = mode === "ember";
         const gap = iris ? 10 : 8;
         const nav = 54, bar = 44;
-        const top = barH + nav + bar + 5;
+        const top = nav + bar + 5;
         const statusH = 26;
         const h = Math.max(200, height - top - gap - statusH);
-        HUD.place(P.bg, 0, barH, width, height - barH);
+        HUD.place(P.bg, 0, 0, width, height);
         HUD.background(P.bg);
-        HUD.place(P.rail, 0, barH, width, nav);
-        HUD.place(P.bar, 0, barH + nav, width, bar);
+        HUD.place(P.rail, 0, 0, width, nav);
+        HUD.place(P.bar, 0, nav, width, bar);
         HUD.place(P.status, 0, height - statusH, width, statusH);
         for (const q of [P.node, P.stage, P.tree, P.stream]) q.radius = iris ? 13 : dense ? 0 : 7;
         stacked = mode === "light" || width < 952;
@@ -1571,7 +1569,6 @@
 
         root.addEventListener("mousedown", (e) => {
             const [x, y] = posOf(e);
-            if (y < barH) return;
             const p = panelAt(x, y);
             if (p && p.mouse && ownTarget(e, p)) {
                 captured = p;

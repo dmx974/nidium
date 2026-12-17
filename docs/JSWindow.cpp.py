@@ -427,6 +427,18 @@ FieldDoc( "Window.customTitleBar", "Whether the application draws the title bar 
     NO_Default
 )
 
+FieldDoc( "Window.contentTop", """Height of the title bar the framework draws above the application (`<titlebar>nidium</titlebar>`, what a window has on Windows unless its `<meta>` says otherwise), 0 when the window has no such bar.
+
+The application is the part of the window under the bar, as with a title bar of the system: `innerHeight` and the `resize` event give the height of that part, the mouse events, `Window.simulateMouse` and the places of the canvases (`__top`, `getVisibleRect()`, a canvas with `position: "absolute"`) are relative to it. A canvas added at (0, 0) with the size of the window is therefore under the bar, not behind it.
+`document.getScreenData()` gives that part of the window too; `Window.captureWindow` gives the whole window, with the bar.
+The framework sets it, before the scripts of the application run. `Window.setTitleBarArea` is always from the top of the window.""",
+    SeesDocs( "Window.customTitleBar|Window.setTitleBarArea|Window.innerHeight" ),
+    NO_Examples,
+    IS_Static, IS_Public, IS_ReadWrite,
+    "integer",
+    "0"
+)
+
 FieldDoc( "Window.backdrop", """What the pixels the application leaves transparent show (Windows): "acrylic", "mica" (Windows 11, acrylic on Windows 10), "blur", "transparent" (the desktop) or "none".
 Also `<backdrop>` in the `<meta>` of the application. Throws if the system doesn't support it.""",
     SeesDocs( "Window.cornerRadius|Window.customTitleBar" ),

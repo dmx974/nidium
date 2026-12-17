@@ -121,6 +121,19 @@ function fullText(el) {
     return parts.join(" ");
 }
 
+/*
+    What a client is given, and gives, is in the window as it's captured (Nidium.capture) : with the
+    title bar of the framework when there is one, which the application doesn't have in its own
+    coordinates (window.contentTop, 0 without such a bar).
+*/
+function barHeight() {
+    return Number(window.contentTop) || 0;
+}
+
+function mouse(type, x, y, ...more) {
+    window.simulateMouse(type, x, y - barHeight(), ...more);
+}
+
 function rectOf(el) {
     let w = NaN, h = NaN;
     try {
@@ -135,7 +148,7 @@ function rectOf(el) {
     if (!(w >= 0)) w = el.width;
     if (!(h >= 0)) h = el.height;
     const x = el.__left, y = el.__top;
-    return { x: Math.round(x || 0), y: Math.round(y || 0), width: Math.round(w || 0), height: Math.round(h || 0) };
+    return { x: Math.round(x || 0), y: Math.round(y || 0) + barHeight(), width: Math.round(w || 0), height: Math.round(h || 0) };
 }
 
 function isVisible(el) {
@@ -368,7 +381,7 @@ function placePointer(ptr) {
         drawPointer(ptr);
     }
     ptr.canvas.left = Math.round(ptr.x);
-    ptr.canvas.top = Math.round(ptr.y);
+    ptr.canvas.top = Math.round(ptr.y) - barHeight();
     ptr.canvas.bringToFront();
 }
 
@@ -413,12 +426,12 @@ define("Nidium.click", async (p, session) => {
     const [x, y] = point(p);
     track(pointerName(p, session), x, y);
     const button = p.button === undefined ? 1 : ({ left: 1, middle: 2, right: 3 }[p.button] || Number(p.button));
-    window.simulateMouse("move", x, y);
+    mouse("move", x, y);
     if (Number(p.count) == 2) {
-        window.simulateMouse("dblclick", x, y, button);
+        mouse("dblclick", x, y, button);
     } else {
-        window.simulateMouse("down", x, y, button);
-        window.simulateMouse("up", x, y, button);
+        mouse("down", x, y, button);
+        mouse("up", x, y, button);
     }
     await frames(1);
     return { x, y };
@@ -427,7 +440,7 @@ define("Nidium.click", async (p, session) => {
 define("Nidium.move", async (p, session) => {
     const [x, y] = point(p);
     track(pointerName(p, session), x, y);
-    window.simulateMouse("move", x, y);
+    mouse("move", x, y);
     await frames(1);
     return { x, y };
 });
@@ -436,16 +449,16 @@ define("Nidium.drag", async (p, session) => {
     const [x0, y0] = p.fromSelector ? point({ selector: p.fromSelector }) : p.from;
     const [x1, y1] = p.toSelector ? point({ selector: p.toSelector }) : p.to;
     const steps = Math.max(1, Number(p.steps) || 10);
-    window.simulateMouse("move", x0, y0);
-    window.simulateMouse("down", x0, y0, 1);
+    mouse("move", x0, y0);
+    mouse("down", x0, y0, 1);
     await frames(1);
     for (let i = 1; i <= steps; i++) {
         const x = x0 + (x1 - x0) * i / steps, y = y0 + (y1 - y0) * i / steps;
-        window.simulateMouse("move", x, y);
+        mouse("move", x, y);
         track(pointerName(p, session), x, y);
         await frames(1);
     }
-    window.simulateMouse("up", x1, y1, 1);
+    mouse("up", x1, y1, 1);
     await frames(1);
     return { from: [x0, y0], to: [x1, y1] };
 });
@@ -453,7 +466,7 @@ define("Nidium.drag", async (p, session) => {
 define("Nidium.wheel", async (p, session) => {
     const [x, y] = point(p);
     track(pointerName(p, session), x, y);
-    window.simulateMouse("wheel", x, y, Number(p.deltaX) || 0, Number(p.deltaY) || 0);
+    mouse("wheel", x, y, Number(p.deltaX) || 0, Number(p.deltaY) || 0);
     await frames(1);
     return { x, y };
 });
@@ -530,7 +543,7 @@ define("Nidium.waitFor", async (p) => {
 define("Nidium.info", async () => ({
     title: window.title || "",
     width: window.innerWidth,
-    height: window.innerHeight,
+    height: window.innerHeight + barHeight(),
     pid: typeof process != "undefined" ? process.pid : undefined
 }));
 
@@ -552,15 +565,15 @@ define("Input.dispatchMouseEvent", async (p, session) => {
     const x = Number(p.x) || 0, y = Number(p.y) || 0, b = CDP_BUTTON[p.button] || 1;
     if (p.type != "mouseWheel") track(pointerName(p, session), x, y);
     switch (p.type) {
-        case "mouseMoved": window.simulateMouse("move", x, y); break;
-        case "mousePressed": window.simulateMouse("down", x, y, b); break;
+        case "mouseMoved": mouse("move", x, y); break;
+        case "mousePressed": mouse("down", x, y, b); break;
         case "mouseReleased":
-            window.simulateMouse("up", x, y, b);
+            mouse("up", x, y, b);
             if (Number(p.clickCount) == 2) {
-                window.simulateMouse("dblclick", x, y, b);
+                mouse("dblclick", x, y, b);
             }
             break;
-        case "mouseWheel": window.simulateMouse("wheel", x, y, Number(p.deltaX) || 0, Number(p.deltaY) || 0); break;
+        case "mouseWheel": mouse("wheel", x, y, Number(p.deltaX) || 0, Number(p.deltaY) || 0); break;
         default: throw new Error(`Unknown mouse event type ${p.type}`);
     }
     return {};

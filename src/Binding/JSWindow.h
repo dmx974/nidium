@@ -156,6 +156,7 @@ protected:
     NIDIUM_DECL_JSGETTER(maximized);
     NIDIUM_DECL_JSGETTER(customTitleBar);
     NIDIUM_DECL_JSGETTER(titleBarStyle);
+    NIDIUM_DECL_JSGETTERSETTER(contentTop);
 
     NIDIUM_DECL_JSGETTERSETTER(left);
     NIDIUM_DECL_JSGETTERSETTER(top);

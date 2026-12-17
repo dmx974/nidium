@@ -12,6 +12,80 @@ document.readyState = "loading";
 /* <application dom="standard"> : the document is the one of src/Embed/dom */
 let standardDocument = null;
 
+/*
+    <titlebar>nidium</titlebar> (what a window has unless its meta says
+    otherwise) : the framework draws a translucent title bar above the
+    application, unless it has its own <windowbar>. The acrylic backdrop and
+    the rounded corners come from the meta.
+
+    The bar isn't in the document : it's in the root canvas of the window, and
+    the document takes what is left under it. For the application that area is
+    the window (window.contentTop is the height of the bar) : innerHeight, the
+    mouse events and the places of the canvases are relative to it, as with a
+    title bar of the system. So a canvas a script adds at (0, 0) with the size
+    of the window is under the bar too, not behind it.
+
+    Added before the scripts of the application run : they read innerHeight.
+*/
+const __nidiumWindowBar = (function() {
+    let bar = null;
+
+    function hasTag(list, name) {
+        if (!Array.isArray(list)) {
+            return false;
+        }
+
+        return list.some((node) => node && (node.type == name || hasTag(node.children, name)));
+    }
+
+    return {
+        /* |layout| : the tree of the <layout>, as __nidiumPreload() gets it */
+        add(layout) {
+            if (window.titleBarStyle != "nidium" || !window.customTitleBar
+                    || hasTag(layout, "windowbar")) {
+                return;
+            }
+
+            try {
+                bar = require("Elements").Create("windowbar", { id: "nidium-windowbar" });
+
+                bar.style.backgroundColor = "rgba(18, 20, 28, 0.58)";
+                bar.style.borderColor = "rgba(255, 255, 255, 0.08)";
+                bar.style.buttons = "right";
+                /* Out of the flow of the root canvas, at the top of the window */
+                bar.style.position = "relative";
+                bar.style.left = 0;
+                bar.style.top = 0;
+                bar.style.width = "100%";
+
+                /* After the document : over it, and over what is added to it later */
+                document.addToRootCanvas(bar);
+
+                /* The root canvas keeps the height of the bar free : the document follows */
+                document.canvas.style.position = "default";
+                window.contentTop = bar.style.height || 32;
+            } catch (e) {
+                bar = null;
+                console.error("<titlebar>nidium</titlebar> : " + e.message);
+            }
+        },
+
+        /* A <windowbar> made by a script of the application : not the one of the framework */
+        removeIfOwn() {
+            /* The bar of the framework is an element of the document too, without being in it */
+            if (!bar || !document.getElementsByTagName("windowbar").some((other) => other !== bar)) {
+                return;
+            }
+
+            bar.removeFromParent();
+            bar = null;
+
+            window.contentTop = 0;
+            document.canvas.style.position = "relative";
+        }
+    };
+})();
+
 Object.defineProperty(window, "_onready", {
     configurable: false,
     writable: false,
@@ -24,71 +98,8 @@ Object.defineProperty(window, "_onready", {
 
         document.canvas.inject(lst);
 
-        /*
-            <titlebar>nidium</titlebar> : the framework adds a translucent title
-            bar (the acrylic backdrop and the rounded corners come from the meta),
-            unless the application has its own <windowbar>
-        */
-        if (window.titleBarStyle == "nidium" && window.customTitleBar
-                && document.getElementsByTagName("windowbar").length == 0) {
-            try {
-                const bar = require("Elements").Create("windowbar", { id: "nidium-windowbar" });
-                bar.style.backgroundColor = "rgba(18, 20, 28, 0.58)";
-                bar.style.borderColor = "rgba(255, 255, 255, 0.08)";
-                bar.style.buttons = "right";
-                const barH = bar.style.height || 32;
-                /* Over the layout, which is moved down by its height so acrylic shows through the bar */
-                bar.style.position = "absolute";
-                bar.style.left = 0;
-                bar.style.top = 0;
-                bar.style.right = 0;
-                const existing = document.canvas.getChildren ? document.canvas.getChildren() : [];
-                document.canvas.style.paddingTop = barH;
-                /* <view> defaults to position:"absolute" (window-anchored atop=0) while taking
-                   its height from <layout> (H - barH), which leaves a barH gap at the bottom.
-                   Switching a single root <view> inside <layout> to normal flex flow ("default")
-                   anchors it cleanly at y = barH..H with full acrylic behind the titlebar. */
-                for (const child of existing) {
-                    if (!child || child.nodeName !== "layout" || !child.getChildren) continue;
-                    child.style.flexShrink = 1;
-                    child.style.minHeight = 0;
-                    child.style.height = "100%";
-                    const views = child.getChildren();
-                    if (views.length === 1 && views[0] && views[0].nodeName === "view" && views[0].style) {
-                        const v = views[0];
-                        v.style.position = "default";
-                        v.style.flexGrow = 1;
-                        v.style.flexShrink = 1;
-                        v.style.minHeight = 0;
-                        v.style.width = "100%";
-                        v.style.height = "100%";
-                        v.style.left = undefined;
-                        v.style.top = undefined;
-                        v.style.right = undefined;
-                        v.style.bottom = undefined;
-                    }
-                }
-                document.canvas.add(bar);
-                /* Keep the framework windowbar above raw canvases added later in window.on("ready") (e.g. DAW) */
-                const origAdd = document.canvas.add.bind(document.canvas);
-                let liftingBar = false;
-                document.canvas.add = function(child) {
-                    const ret = origAdd(child);
-                    if (!liftingBar && child && child !== bar && bar.getParent() === document.canvas) {
-                        liftingBar = true;
-                        try {
-                            bar.removeFromParent();
-                            origAdd(bar);
-                        } finally {
-                            liftingBar = false;
-                        }
-                    }
-                    return ret;
-                };
-            } catch (e) {
-                console.error("<titlebar>nidium</titlebar> : " + e.message);
-            }
-        }
+        __nidiumWindowBar.removeIfOwn();
+
         document.readyState = "complete";
 
         window.emit("ready", {});
@@ -170,4 +181,6 @@ function __nidiumPreload(options, lst) {
      * Native UI Controls and NML tags
      */
     load("embed://framework/index.js");
+
+    __nidiumWindowBar.add(lst);
 }

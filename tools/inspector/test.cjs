@@ -43,6 +43,10 @@ async function test() {
         inspector = await open();
         await wait("window.Inspector?.link === 'LIVE' && !!Inspector.panels.stage.preview.live");
         await ui("window.setSize(1440,900); 1");
+        // The control channel is in the window as it's captured, with the title
+        // bar of the framework. What the inspector says of its own geometry is
+        // under that bar (window.contentTop).
+        const bar = await ui("window.contentTop || 0");
         await wait("Inspector.panels.rail.w === 1440");
         assert.equal(await ui("Inspector.view"), "elements");
         const layouts = await ui(`HUD.modes.map(m => {
@@ -73,7 +77,7 @@ async function test() {
         // Seven pixels off centre, well outside the painted line.
         await core.call(inspector, "Nidium.drag", { from: [left + 19, 360], to: [left + 59, 360] });
         await wait("Inspector.panels.tree.w === " + (left + 40));
-        await core.call(inspector, "Nidium.drag", { from: [680, sy + 3], to: [680, sy - 37] });
+        await core.call(inspector, "Nidium.drag", { from: [680, bar + sy + 3], to: [680, bar + sy - 37] });
         await wait("Inspector.panels.stream.h === " + (height + 40));
         await click(left + 24, 158);
         await wait("Inspector.panels.tree.w === 44");
@@ -101,7 +105,7 @@ async function test() {
             const {left, top} = UI.windowRect(props);
             return [left + 180, top + 22 * props._rows.findIndex(r => r.key === "size") + 11];
         })()`);
-        await click(...xy);
+        await click(xy[0], bar + xy[1]);
         await delay(80);
         await core.call(inspector, "Nidium.type", { text: "64" });
         const size = n => "Inspector.nodeInfo?.w === " + n + " && Inspector.panels.stage.preview.live?.byId.get(Inspector.selected)?.w === " + n;
@@ -117,14 +121,14 @@ async function test() {
         await wait("Inspector.panels.stage.sources.hits.some(h => h.id === 'resumeCompare')");
         const button = await ui("Inspector.panels.stage.sources.hits.find(h => h.id === 'resumeCompare')");
         const stage = await ui("[Inspector.panels.stage.x, Inspector.panels.stage.y]");
-        await core.call(inspector, "Nidium.click", { x: stage[0] + button.x + 10, y: stage[1] + button.y + 10 });
+        await core.call(inspector, "Nidium.click", { x: stage[0] + button.x + 10, y: bar + stage[1] + button.y + 10 });
         await wait("Inspector.view === 'elements' && !Inspector.trap && Inspector.panels.stage.preview.moved?.some(l => l.id === Inspector.selected && l.w === 16)");
         await ui("Inspector.openXRay(Inspector.frames.findLast(f => f.drawn && f.changed))");
         await wait("Inspector.panels.stage.xray.changes?.some(c => c.mask && c.id)");
         await ui("Inspector.setPerfSub('memory'); 1");
         await wait("Inspector.panels.stage.memory.rows.length > 0");
         const surface = await ui("Inspector.panels.stage.memory.rows[0]");
-        await click(stage[0] + surface.x + 12, stage[1] + surface.y + 4);
+        await click(stage[0] + surface.x + 12, bar + stage[1] + surface.y + 4);
         await wait("!!Inspector.panels.stage.memory.pinned");
         assert.equal(await ui("Inspector.view"), "perf");
         for (const tab of ["system", "nidium"]) {
@@ -149,7 +153,8 @@ async function test() {
         const generation = await ui("Inspector.cdp.generation");
         await app("setTimeout(() => window._systemEvent('keydown',114,64),30); 1");
         await wait("Inspector.cdp.generation > " + generation + " && Inspector.link === 'LIVE' && Inspector.panels.stage.preview.received > 0");
-        assert.deepEqual(await app("[window.innerWidth,window.innerHeight]"), [1240,808]);
+        // The viewport of the demo is 1240x808 : its window, title bar included.
+        assert.deepEqual(await app("[window.innerWidth,window.innerHeight + window.contentTop]"), [1240,808]);
         assert.equal(await app("require('RemoteDebug').hasInspector()"), true);
         if (process.platform === "win32") {
             await core.quit(target.id);
