@@ -1,4 +1,4 @@
-<application>
+<application dom="standard">
     <meta>
         <title>WebGL conformance</title>
         <viewport>640x480</viewport>

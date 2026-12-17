@@ -1735,6 +1735,9 @@ as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see be
 
 - Results on V8 (2026-12-17): 216 of the 221 server tests (3 symbolic link ones and 2 `process.setOwner()`), the C++
   tests (145, and the 71 of `src/Loop`), and 777 of the 785 frontend tests in 58 suites: the same 5, `Canvas.fillRect`/`Canvas.left` (skdiff), and `Layout flexShrink`, which needs `patch/yoga_flex_freeze.patch` (Yoga wasn't rebuilt).
+  `tests/dom` by hand: `react-todo` and `vue-todo` 8 of 8, `interact` 60 of 61, `display` the 17 failures `master` has on
+  Windows (the images of the DOM don't load there: a drive letter in lower case, see the roadmap) and 2 new checks
+  about images. An NML of the DOM asks for it (`<application dom="standard">`): the framework is the default here.
   The socket suites use fixed ports (9027-9105) and `Store.js` one database: one run of the suites at a time, a
   second one fails to listen or to open it. On `master` with SpiderMonkey: 150 of 154 server tests.
 - FFmpeg's configure and make need GNU make: the `make.exe` of msys2 in MozillaBuild's `msys2\usr\bin` (`mozmake`

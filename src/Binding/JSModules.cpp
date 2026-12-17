@@ -638,7 +638,8 @@ bool JSModule::findModulePath()
             the root for the files of the disk (as Node and import do),
             up to the directory of the application otherwise.
         */
-        bool local = !path.empty() && path[0] == '/';
+        /* "/dir", and "C:/dir" on Windows */
+        bool local = !path.empty() && Path::IsAbsolutePath(path.c_str());
         bool stop  = false;
         do {
             // Try local search path
@@ -664,7 +665,9 @@ bool JSModule::findModulePath()
             }
 
             if (local) {
-                stop = path.size() <= 1;
+                /* The root : "/", or "C:/" on Windows */
+                stop = path.size() <= 1
+                       || (path.size() <= 3 && path[0] != '/');
             } else {
                 stop = (strcmp(topDir, path.c_str()) >= 0);
             }

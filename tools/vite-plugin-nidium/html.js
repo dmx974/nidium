@@ -295,7 +295,7 @@ export function htmlToNML(html, options = {}, warn = () => {}) {
 
     return [
         "<!-- Made by vite-plugin-nidium from the HTML page Vite built -->",
-        "<application>",
+        "<application dom=\"standard\">",
         "    <meta>",
         ...meta,
         "    </meta>",
