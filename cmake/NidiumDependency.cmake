@@ -39,6 +39,12 @@ set(NIDIUM_DEPS_DIR "${CMAKE_SOURCE_DIR}/build/deps" CACHE PATH
     "Where the dependencies are downloaded and built")
 get_filename_component(NIDIUM_DEPS_DIR "${NIDIUM_DEPS_DIR}" ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}")
 
+# The stamps have the paths of the checkout that built the dependencies : another one
+# (a git worktree) given the same directory would fetch and build them again there, and
+# remove what the first one has. With this option what is built in the directory is used
+# as it is, whatever its stamp says, and only what isn't there yet is fetched and built.
+option(NIDIUM_DEPS_FROZEN "Use the dependencies another checkout built in NIDIUM_DEPS_DIR as they are" OFF)
+
 # The shell that executes the commands of the dependencies. On Windows : the bash of
 # MozillaBuild (needed by SpiderMonkey anyway), with the PATH of Windows behind its
 # own (clang-cl, link.exe, perl...), see tools/windows/devenv.cmd.
@@ -187,6 +193,18 @@ function(_nidium_dep_fetch label name dir)
     endforeach()
 endfunction()
 
+# The target of a dependency, from the arguments of nidium_dependency()
+function(_nidium_dep_target name dir)
+    add_library(dep::${name} INTERFACE IMPORTED GLOBAL)
+    foreach(include ${DEP_INCLUDES})
+        target_include_directories(dep::${name} INTERFACE "${dir}/${include}")
+    endforeach()
+    foreach(library ${DEP_LIBRARIES})
+        target_link_libraries(dep::${name} INTERFACE "${dir}/${library}")
+    endforeach()
+    target_link_libraries(dep::${name} INTERFACE ${DEP_LINK})
+endfunction()
+
 function(nidium_dependency name)
     cmake_parse_arguments(PARSE_ARGV 1 DEP "" "VERSION;SHA256;BUILD_DIR;VARIANT"
         "URL;FETCH;FETCH_WATCH;PATCHES;BUILD;ENV;DEPENDS;WATCH;INCLUDES;LIBRARIES;FILES;LINK")
@@ -206,6 +224,13 @@ function(nidium_dependency name)
     set(build "${name}")
     if(DEP_VARIANT)
         string(APPEND build "-${DEP_VARIANT}")
+    endif()
+
+    if(NIDIUM_DEPS_FROZEN AND IS_DIRECTORY "${dir}" AND EXISTS "${NIDIUM_DEPS_DIR}/.stamp/${build}.build")
+        file(READ "${NIDIUM_DEPS_DIR}/.stamp/${build}.build" key)
+        set_property(GLOBAL PROPERTY NIDIUM_DEP_KEY_${name} "${key}")
+        _nidium_dep_target(${name} "${dir}")
+        return()
     endif()
 
     # Only one cmake at a time in the directory
@@ -274,12 +299,5 @@ function(nidium_dependency name)
         file(WRITE "${NIDIUM_DEPS_DIR}/.stamp/${build}.build" "${build_key}")
     endif()
 
-    add_library(dep::${name} INTERFACE IMPORTED GLOBAL)
-    foreach(include ${DEP_INCLUDES})
-        target_include_directories(dep::${name} INTERFACE "${dir}/${include}")
-    endforeach()
-    foreach(library ${DEP_LIBRARIES})
-        target_link_libraries(dep::${name} INTERFACE "${dir}/${library}")
-    endforeach()
-    target_link_libraries(dep::${name} INTERFACE ${DEP_LINK})
+    _nidium_dep_target(${name} "${dir}")
 endfunction()
