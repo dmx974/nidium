@@ -87,9 +87,29 @@ public:
     Context(ape_global *net);
     virtual ~Context();
 
+    /*
+        The object of the window. Where the window is created after the
+        framework is loaded (UIInterface::createsWindowLate()), asking for
+        it creates the window first : nothing is given a UI without its
+        window, and what needed it too soon only loses the time that was to
+        be saved. peekUI() doesn't : for what reads what the application
+        asked for, not the window.
+    */
     Interface::UIInterface *getUI() const
     {
+        if (m_GraphicsPending) {
+            this->createPendingWindow();
+        }
         return m_UI;
+    }
+    Interface::UIInterface *peekUI() const
+    {
+        return m_UI;
+    }
+    /* The window and its graphics context exist : frames can be drawn */
+    bool hasGraphics() const
+    {
+        return m_HasGraphics;
     }
     Graphics::CanvasHandler *getRootHandler() const
     {
@@ -113,6 +133,9 @@ public:
 
     inline Graphics::GLState *getGLState() const
     {
+        if (m_GraphicsPending) {
+            this->createPendingWindow();
+        }
         return m_GLState;
     }
 
@@ -297,7 +320,13 @@ public:
     }
     void setContentTop(int top);
 
-    void setUIObject(Interface::UIInterface *ui);
+    /*
+        Makes the root canvas and the objects of JS. Without |graphics| what
+        needs the window and its graphics context is left to initGraphics(),
+        called once they exist.
+    */
+    void setUIObject(Interface::UIInterface *ui, bool graphics = true);
+    void initGraphics();
     void setNML(NML *nml)
     {
         m_NML = nml;
@@ -373,6 +402,11 @@ private:
     Graphics::CanvasHandler *m_Debug2Handler;
 #endif
     Interface::UIInterface *m_UI;
+    /* initGraphics() ran / is to be run by the first thing that needs the window */
+    bool m_HasGraphics     = false;
+    bool m_GraphicsPending = false;
+    void createPendingWindow() const;
+    void initRootContext();
     NML *m_NML;
     InputHandler m_InputHandler;
 

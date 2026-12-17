@@ -11,6 +11,7 @@
 
 #include <windows.h>
 
+#include "Core/Utils.h"
 #include "WindowsUIInterface.h"
 #include "System.h"
 
@@ -26,6 +27,9 @@ class UIInterface;
 
 SystemInterface *SystemInterface::_interface = new System();
 UIInterface *__NidiumUI;
+
+/* GLWarmUp.cpp */
+void WarmUpOpenGL();
 } // namespace Interface
 } // namespace Nidium
 
@@ -86,9 +90,14 @@ static void SetupConsole(int argc, char **argv)
 
 int main(int argc, char **argv)
 {
+    /* First : the driver loads while everything else starts */
+    Nidium::Interface::WarmUpOpenGL();
+
     SetupConsole(argc, argv);
+    Nidium::Core::Utils::StartupMark("main()");
 
     Nidium::Interface::UIWindowsInterface UI;
+    Nidium::Core::Utils::StartupMark("interface");
 
     Nidium::Interface::__NidiumUI = &UI;
     _ape_seed = time(NULL) ^ (_getpid() << 16);

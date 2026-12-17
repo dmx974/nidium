@@ -37,6 +37,10 @@ public:
 
     void hideWindow() override;
     void showWindow() override;
+    bool showsWindowWhenDrawn() const override;
+    bool createsWindowLate() const override;
+    void onLateWindowCreated() override;
+    void applyWindowMeta();
 
     void setCustomTitleBar(bool custom) override;
     void keepResponsive() override;

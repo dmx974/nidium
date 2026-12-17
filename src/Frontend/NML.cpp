@@ -15,9 +15,12 @@
 #include <algorithm>
 #include <string>
 
+#include "Core/Utils.h"
 #include "Binding/JSUtils.h"
 
 #include "Interface/SystemInterface.h"
+#include "Interface/UIInterface.h"
+#include "Frontend/Context.h"
 
 #include "Binding/JSWindow.h"
 #include "Binding/JSDocument.h"
@@ -374,6 +377,8 @@ void NML::onGetContent(const char *data, size_t len)
 {
     rapidxml::xml_document<> doc;
 
+    Core::Utils::StartupMark("NML read");
+
     char *data_nullterminated;
     bool needRelease = false;
 
@@ -452,6 +457,14 @@ void NML::onAssetsItemReady(Assets::Item *item)
 
     const unsigned char *data = item->get(&len);
 
+    /*
+        The framework is loaded before the window exists
+        (UIInterface::createWindow()), nothing else is : getUI() makes it
+    */
+    if (strcmp(item->getTagName() ? item->getTagName() : "", "__NidiumPreload__") != 0) {
+        Context::GetObject<Frontend::Context>(m_Njs)->getUI();
+    }
+
     tag.tag              = item->getTagName();
     tag.id               = item->getName();
     tag.content.data     = data;
@@ -476,6 +489,8 @@ void NML::onAssetsItemReady(Assets::Item *item)
                                              item->getName());
                 }
 
+                Core::Utils::StartupMark(item->getName() ? item->getName() : "script");
+
                 if (strcmp(item->getTagName(), "__NidiumPreload__") == 0) {
                     JSContext *cx = m_Njs->getJSContext();
                     JS::RootedObject gbl(cx, JS::CurrentGlobalOrNull(cx));
@@ -499,6 +514,10 @@ void NML::onAssetsItemReady(Assets::Item *item)
                             JS_ClearPendingException(cx);
                         }
                     }
+                    Core::Utils::StartupMark("framework loaded (__nidiumPreload)");
+
+                    /* The window, for what follows */
+                    Context::GetObject<Frontend::Context>(m_Njs)->getUI();
                 }
 
                 break;
@@ -532,7 +551,18 @@ static void NML_onAssetsItemRead(Assets::Item *item, void *arg)
 void NML::onAssetsBlockReady(Assets *asset)
 {
     JS::RootedObject lstObj(m_Njs->m_Cx, m_JSObjectLST);
+    Core::Utils::StartupMark("assets ready");
+
+    /* With its window, if nothing asked for it yet */
+    Interface::UIInterface *ui = Context::GetObject<Frontend::Context>(m_Njs)->getUI();
+
     JSWindow::GetObject(m_Njs)->onReady(lstObj);
+    Core::Utils::StartupMark("layout created (ready)");
+
+    /* What the next frame draws is what the application shows first */
+    if (ui) {
+        ui->applicationReady();
+    }
 }
 
 static void NML_onAssetsReady(Assets *assets, void *arg)

@@ -86,6 +86,12 @@ class Utils
 {
 public:
     static uint64_t GetTick(bool ms = false);
+    /*
+        NIDIUM_STARTUP_TIMING=1 : prints the time since the process was
+        created (on Windows; since the first step elsewhere) and since the
+        step before, on stderr
+    */
+    static void StartupMark(const char *step);
     static void SHA1hmac(const unsigned char *key,
                          uint32_t keylen,
                          const unsigned char *buf,

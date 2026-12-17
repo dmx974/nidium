@@ -484,6 +484,7 @@ if(APPLE)
 elseif(WIN32)
     list(APPEND app_sources
         Frontend/app/windows/main.cpp
+        Interface/windows/GLWarmUp.cpp
         Interface/windows/System.cpp
         Interface/windows/WindowsUIInterface.cpp
         # UTF-8 as code page

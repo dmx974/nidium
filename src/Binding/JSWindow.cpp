@@ -1203,8 +1203,9 @@ bool JSWindow::JSSetter_contentTop(JSContext *cx, JS::MutableHandleValue vp)
 
 bool JSWindow::JSGetter_customTitleBar(JSContext *cx, JS::MutableHandleValue vp)
 {
+    /* What the application asked for : the window may be to come (UIInterface::createWindow()) */
     vp.setBoolean(
-        Context::GetObject<Frontend::Context>(cx)->getUI()->hasCustomTitleBar());
+        Context::GetObject<Frontend::Context>(cx)->peekUI()->wantsCustomTitleBar());
 
     return true;
 }
@@ -1799,13 +1800,18 @@ bool JSWindow::JS_openInspector(JSContext *cx, JS::CallArgs &args)
 // Internal handshake for preload, native DevTools and its local target.
 bool JSWindow::JS__inspectorSession(JSContext *cx, JS::CallArgs &args)
 {
-    auto *ui = Context::GetObject<Frontend::Context>(cx)->getUI();
+    /*
+        The preload asks at each startup, before the window exists
+        (UIInterface::createWindow()) : only what marks the window needs it
+    */
+    auto *nctx = Context::GetObject<Frontend::Context>(cx);
+    auto *ui   = nctx->peekUI();
     int port = args.length() > 1 && args[1].isInt32() ? args[1].toInt32() : 0;
     if (args.length() && args[0].isString()) {
         JSAutoByteString op(cx, args[0].toString());
         if (!op.ptr()) return false;
-        if (!strcmp(op.ptr(), "offer")) ui->offerInspector(port);
-        if (!strcmp(op.ptr(), "bind")) ui->bindInspector(port);
+        if (!strcmp(op.ptr(), "offer")) nctx->getUI()->offerInspector(port);
+        if (!strcmp(op.ptr(), "bind")) nctx->getUI()->bindInspector(port);
         if (!strcmp(op.ptr(), "focus")) {
             args.rval().setBoolean(ui->focusInspector(port));
             return true;

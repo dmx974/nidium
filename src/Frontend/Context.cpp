@@ -265,10 +265,26 @@ Context::Context(ape_global *net)
 }
 
 
-void Context::setUIObject(Interface::UIInterface *ui)
+void Context::setUIObject(Interface::UIInterface *ui, bool graphics)
 {
     m_UI  = ui;
     m_NML = m_UI->m_Nml;
+
+    if (graphics) {
+        this->initGraphics();
+    } else {
+        m_GraphicsPending = true;
+    }
+
+    this->initStats();
+    this->initHandlers(ui->getWidth(), ui->getHeight());
+    this->loadNativeObjects(ui->getWidth(), ui->getHeight());
+}
+
+void Context::initGraphics()
+{
+    /* First : what follows asks for the UI and the GL state */
+    m_GraphicsPending = false;
 
 #ifndef NIDIUM_METAL
     /* Used to compile the shaders of the GLState */
@@ -277,9 +293,18 @@ void Context::setUIObject(Interface::UIInterface *ui)
     GLState::CreateForContext(this);
 #endif
 
-    this->initStats();
-    this->initHandlers(ui->getWidth(), ui->getHeight());
-    this->loadNativeObjects(ui->getWidth(), ui->getHeight());
+    m_HasGraphics = true;
+
+    /* A root canvas that was made before its window */
+    if (m_RootHandler && m_RootHandler->getContext() == nullptr) {
+        this->initRootContext();
+    }
+}
+
+void Context::createPendingWindow() const
+{
+    /* Ends with initGraphics() */
+    m_UI->ensureWindow();
 }
 
 
@@ -1927,8 +1952,16 @@ void Context::initHandlers(int width, int height)
 
     m_RootHandler->setPositioning(CanvasHandler::COORD_RELATIVE);
 
+    /* Else by initGraphics(), when the window exists */
+    if (m_HasGraphics) {
+        this->initRootContext();
+    }
+}
+
+void Context::initRootContext()
+{
     m_RootHandler->setContext(
-        new Canvas2DContext(m_RootHandler, width, height, m_UI));
+        new Canvas2DContext(m_RootHandler, m_UI->getWidth(), m_UI->getHeight(), m_UI));
     m_RootHandler->getContext()->setGLState(this->getGLState());
 }
 

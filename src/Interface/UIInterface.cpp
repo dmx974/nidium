@@ -178,7 +178,76 @@ void UIInterface::setGLContextAttribute()
 bool UIInterface::createWindow(int width, int height)
 {
     bool wasInitialized = m_Initialized;
+
+    if (!wasInitialized && this->createsWindowLate()) {
+        /*
+            The window waits until the framework is loaded (ensureWindow()) :
+            the JS of the framework and the OpenGL driver, the two long steps
+            of the startup, then load at the same time (GLWarmUp.cpp). Until
+            then the application has its JS objects and its root canvas, but
+            no window nor graphics context : frames aren't run
+            (isContextReady()).
+        */
+        m_Width         = width;
+        m_Height        = height;
+        m_WindowPending = true;
+
+        m_NidiumCtx->setUIObject(this, false);
+        Core::Utils::StartupMark("JS objects, root canvas (the window comes later)");
+
+        return true;
+    }
+
+    if (!wasInitialized && !this->createWindowNow(width, height)) {
+        return false;
+    }
+
     if (!wasInitialized) {
+        this->setWindowSize(width, height);
+    } else if (width != this->m_Width || height != this->m_Height) {
+        this->setWindowSize(width, height);
+    }
+
+    /*
+        This will create root canvas, initial size and so on
+    */
+    m_NidiumCtx->setUIObject(this);
+    Core::Utils::StartupMark("JS objects, root canvas");
+
+    return true;
+}
+
+/* The window of createWindow(), made later */
+void UIInterface::ensureWindow()
+{
+    if (!m_WindowPending) {
+        return;
+    }
+
+    m_WindowPending = false;
+    Core::Utils::StartupMark("window asked");
+
+    if (!this->createWindowNow(m_Width, m_Height)) {
+        exit(2);
+    }
+
+    this->setWindowSize(m_Width, m_Height);
+
+    m_NidiumCtx->initGraphics();
+    Core::Utils::StartupMark("graphics of the root canvas");
+
+    this->onLateWindowCreated();
+}
+
+void UIInterface::onLateWindowCreated()
+{
+    this->setWindowTitle(this->m_Nml->getMetaTitle());
+    this->setWindowResizable(this->m_Nml->getMetaResizable());
+}
+
+bool UIInterface::createWindowNow(int width, int height)
+{
+    {
         /*
             NIDIUM_HIDDEN_WINDOW=1 : the window is never shown, and the
             application neither comes to the front nor has an icon (macOS).
@@ -195,10 +264,17 @@ bool UIInterface::createWindow(int width, int height)
             SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1");
         }
 
+        /* Shown by the first frame the application draws (tick()) */
+        m_ShowPending = !hidden && this->showsWindowWhenDrawn();
+        if (m_ShowPending) {
+            hidden = SDL_WINDOW_HIDDEN;
+        }
+
         if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
             ndm_logf(NDM_LOG_ERROR, "UIInterface", "Can't init SDL:  %s", SDL_GetError());
             return false;
         }
+        Core::Utils::StartupMark("SDL_Init");
 
         /* Ignored by SDL if it isn't initialized */
         this->setGLContextAttribute();
@@ -232,6 +308,7 @@ bool UIInterface::createWindow(int width, int height)
             ndm_logf(NDM_LOG_ERROR, "UIInterface", "Can't create window (SDL)");
             return false;
         }
+        Core::Utils::StartupMark("window created");
 
         this->setupWindow();
 
@@ -282,6 +359,7 @@ bool UIInterface::createWindow(int width, int height)
 #endif
 #endif
 
+        Core::Utils::StartupMark("graphics context");
         this->initControls();
 
         /*
@@ -303,6 +381,19 @@ bool UIInterface::createWindow(int width, int height)
 #endif
 
         this->onWindowCreated();
+        Core::Utils::StartupMark("window set up");
+
+        if (m_ShowPending) {
+            /*
+                An application that draws nothing (an error in its scripts, a
+                debugger that pauses it), or that takes more than a second to
+                start, still gets its window
+            */
+            APE_timer_create(m_Gnet, 1000, [](void *arg) -> int {
+                static_cast<UIInterface *>(arg)->showPendingWindow();
+                return 0;
+            }, this);
+        }
 
         /*
             While the user resizes the window the events are not polled:
@@ -312,17 +403,6 @@ bool UIInterface::createWindow(int width, int height)
 
         this->m_Initialized = true;
     }
-
-    if (!wasInitialized) {
-        this->setWindowSize(width, height);
-    } else if (width != this->m_Width || height != this->m_Height) {
-        this->setWindowSize(width, height);
-    }
-
-    /*
-        This will create root canvas, initial size and so on
-    */
-    m_NidiumCtx->setUIObject(this);
 
     return true;
 }
@@ -728,9 +808,26 @@ void UIInterface::tick(uint64_t frameTime)
         uii->makeMainGLCurrent();
         uii->m_NidiumCtx->setFrameTime(frameTime);
 
+        if (uii->m_StartupFrames < 3) {
+            Core::Utils::StartupMark("frame starts");
+        }
+
         if (!uii->m_NidiumCtx->frame(true)) {
             /* The window already shows this frame : nothing to present */
+            if (uii->m_StartupFrames < 3) {
+                Core::Utils::StartupMark("frame run, nothing to draw");
+            }
             return;
+        }
+
+        if (uii->m_StartupFrames < 3) {
+            Core::Utils::StartupMark("frame drawn");
+        }
+
+        /* The window comes with what the application draws first */
+        if (uii->m_ShowPending && uii->m_ApplicationReady) {
+            uii->showPendingWindow();
+            Core::Utils::StartupMark("window shown");
         }
     }
 
@@ -749,12 +846,18 @@ void UIInterface::tick(uint64_t frameTime)
         uii->present();
     }
 
+    if (uii->m_StartupFrames < 3 && uii->isContextReady()) {
+        uii->m_StartupFrames++;
+        Core::Utils::StartupMark("frame presented");
+    }
+
     ttfps++;
 }
 
 bool UIInterface::isContextReady()
 {
-    return (this->m_NidiumCtx && m_NidiumCtx->getUI());
+    /* Not while the window is to come (createWindow()) : nothing to draw in */
+    return (this->m_NidiumCtx && m_NidiumCtx->peekUI() && m_NidiumCtx->hasGraphics());
 }
 
 void UIInterface::initControls()
@@ -769,10 +872,17 @@ void UIInterface::OnNMLLoaded(void *arg)
 
 void UIInterface::onNMLLoaded()
 {
+    Core::Utils::StartupMark("NML parsed");
+
     if (!this->createWindow(this->m_Nml->getMetaWidth(),
                             this->m_Nml->getMetaHeight()
                                 + NIDIUM_TITLEBAR_HEIGHT)) {
         exit(2);
+    }
+
+    if (m_WindowPending) {
+        /* onLateWindowCreated() does it */
+        return;
     }
 
     this->setWindowTitle(this->m_Nml->getMetaTitle());
@@ -1344,7 +1454,9 @@ bool UIInterface::runApplication(const char *path)
     //    FILE *main = fopen("index.nml", "r");
     //    const char *ext = &path[strlen(path)-4];
 
+    m_ApplicationReady = false;
     m_NidiumCtx = new Context(this->m_Gnet);
+    Core::Utils::StartupMark("JS engine and context");
     m_Nml = new NML(this->m_Gnet);
     m_Nml->setNJS(m_NidiumCtx->getNJS());
 
@@ -1391,6 +1503,20 @@ void UIInterface::restartApplication(const char *path)
 {
     this->stopApplication();
     this->runApplication(path == NULL ? this->m_FilePath : path);
+}
+
+void UIInterface::showPendingWindow()
+{
+    if (!m_ShowPending) {
+        return;
+    }
+
+    m_ShowPending = false;
+
+    /* Not if the application hid its window meanwhile (hideWindow()) */
+    if (!m_Hidden && m_Win) {
+        SDL_ShowWindow(m_Win);
+    }
 }
 
 void UIInterface::hideWindow()

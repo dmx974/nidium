@@ -6,6 +6,7 @@
 #include "Core/Utils.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <math.h>
@@ -78,6 +79,52 @@ static __inline uint64_t monotonic_time_ns()
 uint64_t Utils::GetTick(bool ms)
 {
     return monotonic_time_ns() / (ms ? 1000000LL : 1LL);
+}
+
+void Utils::StartupMark(const char *step)
+{
+    static const bool enabled = getenv("NIDIUM_STARTUP_TIMING") != nullptr;
+    static uint64_t base = 0, last = 0;
+
+    if (!enabled) {
+        return;
+    }
+
+    uint64_t now = monotonic_time_ns();
+
+    if (base == 0) {
+        base = now;
+#ifdef _WIN32
+        FILETIME created, unused, current;
+
+        if (GetProcessTimes(GetCurrentProcess(), &created, &unused, &unused, &unused)) {
+            GetSystemTimeAsFileTime(&current);
+
+            uint64_t from = (static_cast<uint64_t>(created.dwHighDateTime) << 32)
+                            | created.dwLowDateTime;
+            uint64_t to = (static_cast<uint64_t>(current.dwHighDateTime) << 32)
+                          | current.dwLowDateTime;
+
+            /* 100 ns units */
+            if (to > from && (to - from) * 100 < now) {
+                base = now - (to - from) * 100;
+            }
+        }
+#endif
+        last = base;
+    }
+
+    /* One write : stderr isn't buffered */
+    char line[256];
+    int len = snprintf(line, sizeof(line), "[startup] %8.1f ms (+%6.1f) %s\n",
+                       (now - base) / 1000000., (now - last) / 1000000., step);
+
+    if (len > 0) {
+        fwrite(line, 1, len < static_cast<int>(sizeof(line)) ? len : sizeof(line) - 1,
+               stderr);
+    }
+
+    last = now;
 }
 
 static const char *week[]   = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };

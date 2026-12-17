@@ -316,6 +316,11 @@ public:
     {
         return m_CustomTitleBar;
     }
+    /* Also what the application asked for while its window is to come (createWindow()) */
+    bool wantsCustomTitleBar() const
+    {
+        return m_CustomTitleBar || m_CustomTitleBarPending;
+    }
     void setTitleBarArea(int height, const std::vector<WindowRect> &exclude);
     bool inTitleBarDragArea(int x, int y) const;
 
@@ -412,6 +417,24 @@ public:
 
     virtual void hideWindow();
     virtual void showWindow();
+
+    /*
+        The application is loaded and its layout is made (NML) : what the
+        next frame draws is what it shows first
+    */
+    void applicationReady()
+    {
+        m_ApplicationReady = true;
+    }
+    /* Shows a window that waits for what the application draws first (showsWindowWhenDrawn()) */
+    void showPendingWindow();
+    /*
+        Creates the window that createWindow() left for later
+        (createsWindowLate()), with its graphics context and what the NML
+        asks for it. Frontend::Context::getUI() calls it : whatever needs
+        the window gets it.
+    */
+    void ensureWindow();
 
     virtual bool makeMainGLCurrent();
     virtual bool makeGLCurrent(SDL_GLContext ctx);
@@ -560,6 +583,34 @@ protected:
     bool m_IsOffscreen;
     bool m_ReadPixelInBuffer;
     bool m_Hidden;
+    /* The frames presented since the window was created, up to 3 (NIDIUM_STARTUP_TIMING) */
+    int m_StartupFrames = 0;
+    /*
+        true : the window is created hidden and shown with the first frame
+        the application draws, so it's never seen empty, nor with the frame
+        of the system before it gets its own. Windows only so far.
+    */
+    virtual bool showsWindowWhenDrawn() const
+    {
+        return false;
+    }
+    /* The window is hidden until the application has drawn (showPendingWindow()) */
+    bool m_ShowPending      = false;
+    bool m_ApplicationReady = false;
+    /*
+        true : the window of a new application is only created once the
+        framework is loaded (createWindow(), ensureWindow()). Windows only
+        so far.
+    */
+    virtual bool createsWindowLate() const
+    {
+        return false;
+    }
+    bool createWindowNow(int width, int height);
+    /* What onNMLLoaded() does to the window, for a window that was created late */
+    virtual void onLateWindowCreated();
+    bool m_WindowPending         = false;
+    bool m_CustomTitleBarPending = false;
     /* The window has an alpha channel (a backdrop) : set before it's created */
     bool m_Transparent    = false;
     bool m_CustomTitleBar = false;

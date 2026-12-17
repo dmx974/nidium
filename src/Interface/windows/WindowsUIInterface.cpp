@@ -194,6 +194,34 @@ void UIWindowsInterface::hitRefresh()
     this->restartApplication();
 }
 
+/*
+    The window is created once the framework is loaded : until then the main
+    thread loads the JS of the framework (60 ms) while another one loads the
+    OpenGL driver (110 ms with the one of NVIDIA, GLWarmUp.cpp), which the
+    window needs. Created first, the window waited for the driver and the
+    framework for the window. NIDIUM_NO_LATE_WINDOW=1 : as before (to compare).
+*/
+bool UIWindowsInterface::createsWindowLate() const
+{
+    static const bool early = getenv("NIDIUM_NO_LATE_WINDOW") != nullptr;
+
+    return !early;
+}
+
+/*
+    The window is shown with the first frame of the application. Shown when
+    it's created, it was seen empty, with the frame and the title bar of the
+    system, for the 100 ms the framework and the layout take to load.
+    NIDIUM_SHOW_WINDOW_AT_ONCE=1 shows it as before (to compare).
+*/
+bool UIWindowsInterface::showsWindowWhenDrawn() const
+{
+    static const bool atOnce = getenv("NIDIUM_SHOW_WINDOW_AT_ONCE") != nullptr;
+
+    /* NIDIUM_BACKGROUND=1 : shown, invisible, by onWindowCreated() */
+    return !atOnce && !IsBackground();
+}
+
 void UIWindowsInterface::hideWindow()
 {
     if (!m_Hidden) {
@@ -420,7 +448,30 @@ void UIWindowsInterface::onNMLLoaded()
         m_Transparent = true;
     }
 
+    /* What window.customTitleBar tells the framework before the window exists */
+    m_CustomTitleBarPending = !m_Initialized && this->createsWindowLate()
+                              && m_Nml->getMetaCustomTitleBar();
+
     UIInterface::onNMLLoaded();
+
+    if (!m_WindowPending) {
+        this->applyWindowMeta();
+    }
+}
+
+void UIWindowsInterface::onLateWindowCreated()
+{
+    UIInterface::onLateWindowCreated();
+    this->applyWindowMeta();
+}
+
+/* The title bar, the corners and the backdrop the NML asks for */
+void UIWindowsInterface::applyWindowMeta()
+{
+    const char *backdrop = m_Nml->getMetaBackdrop();
+    int cornerRadius     = m_Nml->getMetaCornerRadius();
+
+    m_CustomTitleBarPending = false;
 
     if (m_Nml->getMetaCustomTitleBar()) {
         this->setCustomTitleBar(true);
@@ -432,6 +483,7 @@ void UIWindowsInterface::onNMLLoaded()
         ndm_logf(NDM_LOG_ERROR, "UIInterface",
                  "The backdrop \"%s\" isn't supported", backdrop);
     }
+    Core::Utils::StartupMark("title bar, corners, backdrop");
 }
 
 void UIWindowsInterface::removeFrameFromSizes(intptr_t lParam)
