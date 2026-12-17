@@ -8,7 +8,7 @@
 
 #include "unittest.h"
 
-#include <ape_netlib.h>
+#include <nl_netlib.h>
 #include <Core/Context.h>
 #include <Binding/JSHTTP.h>
 

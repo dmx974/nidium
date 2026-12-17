@@ -14,7 +14,7 @@
 #include "Core/SharedMessages.h"
 #include "Core/Hash.h"
 
-typedef struct _ape_global ape_global;
+typedef struct _nl_global nl_global;
 
 namespace Nidium {
 namespace Core {
@@ -133,7 +133,7 @@ public:
     bool hasPendingMessages() const;
 
     /* The calling thread becomes the reader : the one of the loop */
-    static void InitReader(ape_global *ape);
+    static void InitReader(nl_global *ape);
     static void DestroyReader();
     /* Deliver queued cross-thread messages right now (used during Win32 modal loops) */
     static void DrainPending();

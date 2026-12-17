@@ -17,7 +17,7 @@ class JSStream : public ClassMapper<JSStream>, public Nidium::Core::Messages
 {
 public:
     static void RegisterObject(v8::Isolate *cx);
-    JSStream(ape_global *net,
+    JSStream(nl_global *net,
              const char *url);
     ~JSStream();
     Nidium::IO::Stream *getStream() const

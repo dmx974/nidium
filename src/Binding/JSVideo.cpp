@@ -35,7 +35,7 @@ namespace Binding {
 JSVideo::JSVideo(Canvas2DContext *canvasCtx, v8::Isolate *cx)
     : m_CanvasCtx(canvasCtx)
 {
-    m_Video = new Video((ape_global *)NidiumJS::GetContextPrivate(cx));
+    m_Video = new Video((nl_global *)NidiumJS::GetContextPrivate(cx));
     m_Video->frameCallback(JSVideo::FrameCallback, this);
     m_CanvasCtx->getHandler()->addListener(this);
 

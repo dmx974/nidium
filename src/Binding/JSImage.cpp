@@ -10,7 +10,7 @@
 
 #include <string>
 
-#include <ape_netlib.h>
+#include <nl_netlib.h>
 
 #include "Binding/JSFile.h"
 #include "Binding/JSUtils.h"
@@ -63,7 +63,7 @@ void JSImage::onMessageLost(const SharedMessages::Message &msg)
 void JSImage::cancelLoad()
 {
     if (m_Stream) {
-        ape_global *ape = (ape_global *)NidiumJS::GetContextPrivate(m_Cx);
+        nl_global *ape = (nl_global *)NidiumJS::GetContextPrivate(m_Cx);
         m_Stream->setListener(nullptr);
         timer_dispatch_async(delete_stream, m_Stream);
         m_Stream = nullptr;
@@ -149,7 +149,7 @@ void JSImage::onMessage(const SharedMessages::Message &msg)
             break;
         }
         case Stream::kEvents_ReadBuffer: {
-            ape_global *ape = (ape_global *)NidiumJS::GetContextPrivate(m_Cx);
+            nl_global *ape = (nl_global *)NidiumJS::GetContextPrivate(m_Cx);
             v8::Local<v8::Object> eventObj = JSEvents::CreateEventObject(m_Cx);
             v8::Local<v8::Value> eventValue;
             JSObjectBuilder obj(m_Cx, eventObj);

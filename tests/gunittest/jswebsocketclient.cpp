@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <ape_netlib.h>
+#include <nl_netlib.h>
 
 #include "unittest.h"
 
@@ -38,7 +38,7 @@ TEST_F(JSWebsocketClient, Simple)
     EXPECT_TRUE(success == true);
     EXPECT_TRUE(JSVAL_IS_VOID(rval) == true);
 
-    ape_running = 0;
-    APE_loop_run(g_ape);
+    nl_running = 0;
+    NL_loop_run(g_ape);
 }
 

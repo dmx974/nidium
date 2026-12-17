@@ -34,9 +34,9 @@
 using Nidium::Binding::NidiumJS;
 using Nidium::Binding::JSProcess;
 
-/* Declared by libapenetwork (C) */
+/* Declared by the loop (C, src/Loop) */
 extern "C" {
-unsigned long _ape_seed;
+unsigned long _nl_seed;
 }
 
 namespace Nidium {
@@ -53,7 +53,7 @@ static void signal_handler(int sign)
 {
     g_Stopping = 1;
 
-    APE_loop_stop();
+    NL_loop_stop();
 #ifndef _WIN32
     for (auto it : pidList) {
         kill(it, sign);
@@ -273,7 +273,7 @@ int Server::init()
             { "help", no_argument, 0, 'h' },
             { 0, 0, 0, 0 } };
 
-    _ape_seed = time(NULL) ^ (getpid() << 16);
+    _nl_seed = time(NULL) ^ (getpid() << 16);
 
     /* Don't lose what was logged by a worker that crashes, even if it's not a TTY */
 #ifdef _WIN32
@@ -391,7 +391,7 @@ Worker::~Worker()
 int Worker::run(int argc, char **argv, bool jsstrict)
 {
     REPL *repl      = NULL;
-    ape_global *net = APE_init();
+    nl_global *net = NL_init();
 
     inc_rlimit(64000);
 
@@ -438,9 +438,9 @@ int Worker::run(int argc, char **argv, bool jsstrict)
     }
 
 #ifndef NIDIUM_NO_FORK
-    APE_timer_create(net, 1, NidiumCheckParentAlive_ping, NULL);
+    NL_timer_create(net, 1, NidiumCheckParentAlive_ping, NULL);
 #endif
-    APE_loop_run(net);
+    NL_loop_run(net);
 
     if (repl) {
         delete repl;

@@ -29,7 +29,7 @@ Blink. Its parts:
 | WebGPU | Dawn (macOS) | the WebGPU API |
 | Window, input | SDL3 | the window, mouse, keyboard, text input methods |
 | Audio, video | FFmpeg 9, cubeb | decoding (VideoToolbox on macOS), an audio graph, output |
-| Network | libapenetwork (nidium's), OpenSSL 4, c-ares | the event loop, timers, TCP, TLS, DNS |
+| Network | nidium's own loop (`src/Loop`), OpenSSL 4, c-ares | the event loop, timers, TCP, TLS, DNS |
 
 Two products share this core:
 
@@ -57,7 +57,7 @@ December 2026.)
 
 ## One thread, one loop
 
-All your JavaScript runs on one thread, driven by one event loop (libapenetwork). Timers, socket data, HTTP
+All your JavaScript runs on one thread, driven by one event loop (nidium's own, `src/Loop`). Timers, socket data, HTTP
 responses, file reads, decoded media events, input events and frames are all callbacks of this loop. There is no
 other JS thread unless you create one with `Thread` ([native/system.md](native/system.md)).
 

@@ -8,7 +8,7 @@
 
 #include <string>
 
-#include <ape_websocket.h>
+#include <nl_websocket.h>
 
 #include "Net/HTTPServer.h"
 
@@ -43,8 +43,8 @@ public:
 
     WebSocketServer(uint16_t port, const char *ip = "0.0.0.0");
 
-    virtual HTTPClientConnection *onClientConnect(ape_socket *client,
-        ape_global *ape) override;
+    virtual HTTPClientConnection *onClientConnect(nl_socket *client,
+        nl_global *ape) override;
 
     /*
         A request that isn't the handshake of a WebSocket : the application
@@ -56,21 +56,21 @@ public:
 class WebSocketClientConnection : public HTTPClientConnection
 {
 public:
-    WebSocketClientConnection(HTTPServer *httpserver, ape_socket *socket);
+    WebSocketClientConnection(HTTPServer *httpserver, nl_socket *socket);
     ~WebSocketClientConnection();
 
     virtual void onFrame(const char *data, size_t len, bool binary);
 
     /* TODO: support "buffering" detection + ondrain()
-        (need ape_websocket.c modification)
+        (need nl_websocket.c modification)
     */
     void write(unsigned char *data,
                size_t len,
                bool binary                      = false,
-               ape_socket_data_autorelease type = APE_DATA_COPY);
+               nl_socket_data_autorelease type = NL_DATA_COPY);
 
     virtual void onHeaderEnded() override;
-    virtual void onDisconnect(ape_global *ape) override;
+    virtual void onDisconnect(nl_global *ape) override;
     virtual bool onUpgrade(const char *to) override;
     virtual void onContent(const char *data, size_t len) override;
 

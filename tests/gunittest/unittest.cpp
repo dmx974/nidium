@@ -7,7 +7,7 @@
 
 #include "Binding/JSApi.h"
 
-/* Declared by libapenetwork (C) */
+/* Declared by the loop (C, src/Loop) */
 extern "C" {
-unsigned long _ape_seed = 31415961;
+unsigned long _nl_seed = 31415961;
 }

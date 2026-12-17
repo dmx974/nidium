@@ -4,10 +4,10 @@ description: Building nidium from the sources
 
 # Building from the sources
 
-nidium is built with [CMake](https://cmake.org) (3.25+) and **Ninja**. `src/libapenetwork` is a git submodule, so clone recursively:
+nidium is built with [CMake](https://cmake.org) (3.25+) and **Ninja**:
 
 ```sh
-git clone --recursive https://github.com/nidium/Nidium.git
+git clone https://github.com/nidium/Nidium.git
 cd Nidium
 ```
 

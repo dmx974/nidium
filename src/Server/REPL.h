@@ -8,8 +8,8 @@
 
 #include <semaphore.h>
 
-#include <ape_buffer.h>
-#include <ape_netlib.h>
+#include <nl_buffer.h>
+#include <nl_netlib.h>
 
 #include "Core/Messages.h"
 

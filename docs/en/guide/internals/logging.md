@@ -22,16 +22,16 @@ Various macros are globally available (don't require an include file) in order t
 #define NDM_LOG_DEBUG 3
 
 #define ndm_logf(level, tag, format, ...) \
-    APE_logf(level, tag, "(%s:%d) " format, __FILENAME__, __LINE__, ##__VA_ARGS__)
+    NL_logf(level, tag, "(%s:%d) " format, __FILENAME__, __LINE__, ##__VA_ARGS__)
 
 #define ndm_log(level, tag, data) \
-    APE_logf(level, tag, "(%s:%d) %s", __FILENAME__, __LINE__, data)
+    NL_logf(level, tag, "(%s:%d) %s", __FILENAME__, __LINE__, data)
 
 #define ndm_printf(format, ...) \
-    APE_logf(APE_LOG_INFO, nullptr, "(%s:%d) " format, __FILENAME__, __LINE__, ##__VA_ARGS__)
+    NL_logf(NL_LOG_INFO, nullptr, "(%s:%d) " format, __FILENAME__, __LINE__, ##__VA_ARGS__)
 
 #define ndm_print(data) \
-    APE_logf(APE_LOG_INFO, nullptr, "(%s:%d) %s", __FILENAME__, __LINE__, data)
+    NL_logf(NL_LOG_INFO, nullptr, "(%s:%d) %s", __FILENAME__, __LINE__, data)
 ```
 
 ## Examples

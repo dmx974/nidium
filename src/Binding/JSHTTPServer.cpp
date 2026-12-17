@@ -61,8 +61,8 @@ JSHTTPServer::~JSHTTPServer()
 {
 }
 
-HTTPClientConnection *JSHTTPServer::onClientConnect(ape_socket *client,
-                                                    ape_global *ape)
+HTTPClientConnection *JSHTTPServer::onClientConnect(nl_socket *client,
+                                                    nl_global *ape)
 {
     JSHTTPClientConnection *conn;
     conn = new JSHTTPClientConnection(this, client);
@@ -74,7 +74,7 @@ HTTPClientConnection *JSHTTPServer::onClientConnect(ape_socket *client,
     */
     conn->root();
 
-    NIDIUM_JSOBJ_SET_PROP_CSTR(obj, "ip", APE_socket_ipv4(client));
+    NIDIUM_JSOBJ_SET_PROP_CSTR(obj, "ip", NL_socket_ipv4(client));
 
     HTTPServer::onClientConnect(conn);
 

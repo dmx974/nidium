@@ -10,7 +10,7 @@
 #include <stdio.h>
 #include <unistd.h>
 
-#include <ape_netlib.h>
+#include <nl_netlib.h>
 
 #ifndef _WIN32
 #include <pwd.h>
@@ -33,7 +33,7 @@ namespace Binding {
 // {{{ Preamble
 
 
-static int ape_kill_handler(int code, ape_global *ape)
+static int nl_kill_handler(int code, nl_global *ape)
 {
     NidiumJS *njs = NidiumJS::GetObject();
     v8::Isolate *cx = njs->m_Cx;
@@ -262,7 +262,7 @@ bool JSProcess::JS_exit(v8::Isolate *cx, JSCallArgs &args)
 
 bool JSProcess::JS_shutdown(v8::Isolate *cx, JSCallArgs &args)
 {
-    APE_loop_stop();
+    NL_loop_stop();
     
     return true;
 }
@@ -346,7 +346,7 @@ void JSProcess::RegisterObject(v8::Isolate *cx,
         JSUtils::SetProperty(cx, ProcessObj, "env", jsenv_v);
     }
 
-    NidiumJS::GetNet()->kill_handler = ape_kill_handler;
+    NidiumJS::GetNet()->kill_handler = nl_kill_handler;
     //jProcess->m_SignalFunction.set(v8::Null(cx));
 }
 

@@ -64,7 +64,7 @@ extern UIInterface *__NidiumUI;
 // {{{ UIInterface
 UIInterface::UIInterface()
     : m_CurrentCursor(UIInterface::ARROW), m_NidiumCtx(NULL), m_Nml(NULL),
-      m_Win(NULL), m_Gnet(APE_init()), m_Width(0), m_Height(0),
+      m_Win(NULL), m_Gnet(NL_init()), m_Width(0), m_Height(0),
       m_FilePath(NULL), m_Initialized(false), m_IsOffscreen(false),
       m_ReadPixelInBuffer(false), m_Hidden(false), m_FBO(0),
       m_FrameBuffer(NULL), m_Console(NULL), m_MainGLCtx(NULL),
@@ -424,7 +424,7 @@ bool UIInterface::createWindowNow(int width, int height)
                 debugger that pauses it), or that takes more than a second to
                 start, still gets its window
             */
-            APE_timer_create(m_Gnet, 1000, [](void *arg) -> int {
+            NL_timer_create(m_Gnet, 1000, [](void *arg) -> int {
                 static_cast<UIInterface *>(arg)->showPendingWindow();
                 return 0;
             }, this);
@@ -727,7 +727,7 @@ void UIInterface::handleEvent(const SDL_Event *event)
 void UIInterface::startDisplayPacing()
 {
     if (m_DisplayPaced
-        || !APE_loop_add_wakeup_callback(m_Gnet, UIInterface::DisplayWakeup,
+        || !NL_loop_add_wakeup_callback(m_Gnet, UIInterface::DisplayWakeup,
                                          this)) {
         return;
     }
@@ -747,7 +747,7 @@ void UIInterface::stopDisplayPacing()
         return;
     }
 
-    APE_loop_remove_wakeup_callback(m_Gnet, UIInterface::DisplayWakeup, this);
+    NL_loop_remove_wakeup_callback(m_Gnet, UIInterface::DisplayWakeup, this);
 
     m_DisplayPaced = false;
 
@@ -766,12 +766,12 @@ void UIInterface::displayTick(uint64_t time)
 
     /* Not handled yet (a long frame) : this refresh is skipped */
     if (!m_DisplayTickPending.exchange(true)) {
-        APE_loop_wakeup(m_Gnet);
+        NL_loop_wakeup(m_Gnet);
     }
 }
 
 /* The loop was woken up, maybe by something else */
-void UIInterface::DisplayWakeup(ape_global *ape, void *arg)
+void UIInterface::DisplayWakeup(nl_global *ape, void *arg)
 {
     UIInterface *uii = static_cast<UIInterface *>(arg);
 
@@ -1152,7 +1152,7 @@ void UIInterface::quit()
 void UIInterface::pumpModalLoop()
 {
     if (m_Gnet) {
-        ape_timers_process(m_Gnet);
+        nl_timers_process(m_Gnet);
         Core::Messages::DrainPending();
     }
 }
@@ -1697,7 +1697,7 @@ void UIInterface::hideWindow()
         m_Hidden = true;
         SDL_HideWindow(m_Win);
 
-        APE_timer_setlowresolution(this->m_Gnet, 1);
+        NL_timer_setlowresolution(this->m_Gnet, 1);
     }
 }
 
@@ -1707,7 +1707,7 @@ void UIInterface::showWindow()
         m_Hidden = false;
         SDL_ShowWindow(m_Win);
 
-        APE_timer_setlowresolution(this->m_Gnet, 0);
+        NL_timer_setlowresolution(this->m_Gnet, 0);
     }
 }
 

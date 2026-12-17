@@ -140,7 +140,7 @@ Nidium already provides a convenient way to root a JSObject : ```NativeJS::rootO
 
 This will keep the object alive until you either call ```NativeJS::unrootObject(JSObject *obj)```, or until Nidium is closed or refreshed.
 
-It internally uses a custom tracer using ```JS_AddExtraGCRootsTracer()``` and a APE hashtable. That is, the address of the given JSObject is used as an Hashtable key. Every time the GC runs, it calls the callback given to ```JS_AddExtraGCRootsTracer``` where Nidium iterate through the Hashtable ans says *this should not be free'd* using ```JS_CallObjectTracer()``` on the stored address (given by ```NativeJS::rootObjectUntilShutdown```).
+It internally uses a custom tracer using ```JS_AddExtraGCRootsTracer()``` and a hashtable of the loop (`nl_hash`). That is, the address of the given JSObject is used as an Hashtable key. Every time the GC runs, it calls the callback given to ```JS_AddExtraGCRootsTracer``` where Nidium iterate through the Hashtable ans says *this should not be free'd* using ```JS_CallObjectTracer()``` on the stored address (given by ```NativeJS::rootObjectUntilShutdown```).
 In that case, you can also instruct JSAPI to call a custom function given by the JSClass of that JSObject and trace dependents JS::Value or JSObject of that JSObject.
 
 This is very useful when you have an internal object graph. Nidium has an example of this with ```NativeCanvasHandler```. The main canvas (the root canvas named document) is rooted using ```NativeJS::rootObjectUntilShutdown()```. The user can create new canvas and add them to the tree (```Canvas.add(child)```). A canvas can have multiple children, which in turn can have multiple children and so on.  

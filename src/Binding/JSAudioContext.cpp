@@ -49,7 +49,7 @@ JSAudioContext *JSAudioContext::GetContext(v8::Isolate *cx,
                                            unsigned int channels,
                                            unsigned int sampleRate)
 {
-    ape_global *net = static_cast<ape_global *>(NidiumJS::GetContextPrivate(cx));
+    nl_global *net = static_cast<nl_global *>(NidiumJS::GetContextPrivate(cx));
     Audio *audio;
 
     try {

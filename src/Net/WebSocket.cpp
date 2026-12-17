@@ -24,8 +24,8 @@ WebSocketServer::WebSocketServer(uint16_t port, const char *ip)
 {
 }
 
-HTTPClientConnection *WebSocketServer::onClientConnect(ape_socket *client,
-    ape_global *ape)
+HTTPClientConnection *WebSocketServer::onClientConnect(nl_socket *client,
+    nl_global *ape)
 {
     return new WebSocketClientConnection(this, client);
 }
@@ -59,7 +59,7 @@ static void nidium_on_ws_frame(websocket_state *state,
                                ssize_t length,
                                int binary)
 {
-    ape_socket *sock = state->socket;
+    nl_socket *sock = state->socket;
     if (sock == NULL) {
         return;
     }
@@ -76,12 +76,12 @@ static void nidium_on_ws_frame(websocket_state *state,
 }
 
 WebSocketClientConnection::WebSocketClientConnection(HTTPServer *httpserver,
-                                                     ape_socket *socket)
+                                                     nl_socket *socket)
     : HTTPClientConnection(httpserver, socket), m_Handshaked(false),
       m_Refused(false), m_PingTimer(0), m_Data(NULL)
 {
     this->setTimeout(0); /* Disable HTTP timeout */
-    ape_ws_init(&m_WSState, 0);
+    nl_ws_init(&m_WSState, 0);
     m_WSState.socket   = socket;
     m_WSState.on_frame = nidium_on_ws_frame;
 }
@@ -91,7 +91,7 @@ void WebSocketClientConnection::ping()
     if (!m_Handshaked) {
         return;
     }
-    ape_ws_ping(&m_WSState);
+    nl_ws_ping(&m_WSState);
 }
 
 int WebSocketClientConnection::PingTimer(void *arg)
@@ -107,9 +107,9 @@ int WebSocketClientConnection::PingTimer(void *arg)
 void WebSocketClientConnection::write(unsigned char *data,
                                       size_t len,
                                       bool binary,
-                                      ape_socket_data_autorelease type)
+                                      nl_socket_data_autorelease type)
 {
-    ape_ws_write(&m_WSState, static_cast<unsigned char *>(data), len,
+    nl_ws_write(&m_WSState, static_cast<unsigned char *>(data), len,
                  static_cast<int>(binary), type);
 }
 
@@ -123,20 +123,20 @@ void WebSocketClientConnection::close()
         HTTPClientConnection::close();
         return;
     }
-    ape_ws_close(&m_WSState);
+    nl_ws_close(&m_WSState);
 }
 
 WebSocketClientConnection::~WebSocketClientConnection()
 {
     if (m_SocketClient && m_SocketClient->ctx == this) {
         m_SocketClient->ctx = NULL;
-        APE_socket_shutdown_now(m_SocketClient);
+        NL_socket_shutdown_now(m_SocketClient);
     }
 
     if (m_PingTimer) {
-        ape_global *ape = Binding::NidiumJS::GetNet();
+        nl_global *ape = Binding::NidiumJS::GetNet();
 
-        APE_timer_clearbyid(ape, m_PingTimer, 1);
+        NL_timer_clearbyid(ape, m_PingTimer, 1);
 
         m_PingTimer = 0;
     }
@@ -148,13 +148,13 @@ void WebSocketClientConnection::onHeaderEnded()
 {
 }
 
-void WebSocketClientConnection::onDisconnect(ape_global *ape)
+void WebSocketClientConnection::onDisconnect(nl_global *ape)
 {
     Args args;
     args[0].set(this);
 
     if (m_PingTimer) {
-        APE_timer_clearbyid(ape, m_PingTimer, 1);
+        NL_timer_clearbyid(ape, m_PingTimer, 1);
         m_PingTimer = 0;
     }
 
@@ -189,43 +189,43 @@ bool WebSocketClientConnection::onUpgrade(const char *to)
     if (!m_HTTPServer->fireEventSync<WebSocketServer>(
             WebSocketServer::kEvents_ServerUpgrade, check)) {
         m_Refused = true;
-        APE_socket_write(m_SocketClient,
+        NL_socket_write(m_SocketClient,
                          (void *)CONST_STR_LEN("HTTP/1.1 403 Forbidden\r\n"
                                                "Content-Length: 0\r\n"
                                                "Connection: close\r\n\r\n"),
-                         APE_DATA_STATIC);
+                         NL_DATA_STATIC);
         this->close();
         /* What follows is given to onContent(), which ignores it */
         return true;
     }
 
-    char *ws_computed_key = ape_ws_compute_key(ws_key, strlen(ws_key));
+    char *ws_computed_key = nl_ws_compute_key(ws_key, strlen(ws_key));
 
-    APE_socket_cork(m_SocketClient);
-    APE_socket_write(m_SocketClient,
+    NL_socket_cork(m_SocketClient);
+    NL_socket_write(m_SocketClient,
                      (void *)CONST_STR_LEN(WEBSOCKET_HARDCODED_HEADERS),
-                     APE_DATA_STATIC);
-    APE_socket_write(m_SocketClient,
+                     NL_DATA_STATIC);
+    NL_socket_write(m_SocketClient,
                      (void *)CONST_STR_LEN("Sec-WebSocket-Accept: "),
-                     APE_DATA_STATIC);
-    APE_socket_write(m_SocketClient, ws_computed_key, strlen(ws_computed_key),
-                     APE_DATA_AUTORELEASE);
-    APE_socket_write(
+                     NL_DATA_STATIC);
+    NL_socket_write(m_SocketClient, ws_computed_key, strlen(ws_computed_key),
+                     NL_DATA_AUTORELEASE);
+    NL_socket_write(
         m_SocketClient,
         (void *)CONST_STR_LEN("\r\nSec-WebSocket-Origin: 127.0.0.1\r\n\r\n"),
-        APE_DATA_STATIC);
-    APE_socket_uncork(m_SocketClient);
+        NL_DATA_STATIC);
+    NL_socket_uncork(m_SocketClient);
 
     m_Handshaked = true;
 
     Args args;
     args[0].set(this);
 
-    ape_timer_t *timer
-        = APE_timer_create(m_SocketClient->ape, WEBSOCKET_PING_INTERVAL,
+    nl_timer_t *timer
+        = NL_timer_create(m_SocketClient->ape, WEBSOCKET_PING_INTERVAL,
                            WebSocketClientConnection::PingTimer, this);
 
-    m_PingTimer = APE_timer_getid(timer);
+    m_PingTimer = NL_timer_getid(timer);
     m_HTTPServer->fireEventSync<WebSocketServer>(
         WebSocketServer::kEvents_ServerConnect, args);
 
@@ -240,7 +240,7 @@ void WebSocketClientConnection::onContent(const char *data, size_t len)
         return;
     }
 
-    ape_ws_process_frame(&m_WSState, data, len);
+    nl_ws_process_frame(&m_WSState, data, len);
 }
 
 void WebSocketClientConnection::onFrame(const char *data,

@@ -21,7 +21,7 @@
 #define NIDIUM_WINDOWPOS_CENTER_MASK 0xFFFFFFF1
 
 struct SDL_Window;
-typedef struct _ape_global ape_global;
+typedef struct _nl_global nl_global;
 typedef union SDL_Event SDL_Event;
 typedef struct SDL_GLContextState *SDL_GLContext;
 
@@ -214,7 +214,7 @@ public:
     /*
         Start the window main loop
         This call must be the last one upon initialization
-        (it blocks by running the APE event loop)
+        (it blocks by running the event loop)
     */
     virtual void runLoop() = 0;
 
@@ -599,7 +599,7 @@ public:
     Frontend::Context *m_NidiumCtx;
     Frontend::NML *m_Nml;
     SDL_Window *m_Win;
-    ape_global *m_Gnet;
+    nl_global *m_Gnet;
     int m_Argc    = 0;
     char **m_Argv = nullptr;
 
@@ -678,7 +678,7 @@ protected:
     /* The window is on another display */
     virtual void onDisplayChanged() {}
 
-    static void DisplayWakeup(ape_global *ape, void *arg);
+    static void DisplayWakeup(nl_global *ape, void *arg);
 
     std::atomic<uint64_t> m_DisplayTickTime{ 0 };
     std::atomic<bool> m_DisplayTickPending{ false };

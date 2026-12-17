@@ -228,7 +228,7 @@ std::string HTTPURL::authority() const
 // }}}
 
 // {{{ HTTP callbacks (connect/disconnect/read)
-void HTTP::OnConnected(ape_socket *s, ape_global *ape, void *arg)
+void HTTP::OnConnected(nl_socket *s, nl_global *ape, void *arg)
 {
     HTTP *nhttp = static_cast<HTTP *>(s->ctx);
 
@@ -243,7 +243,7 @@ void HTTP::OnConnected(ape_socket *s, ape_global *ape, void *arg)
     }
 }
 
-void HTTP::OnDisconnect(ape_socket *s, ape_global *ape, void *arg)
+void HTTP::OnDisconnect(nl_socket *s, nl_global *ape, void *arg)
 {
     HTTP *nhttp = static_cast<HTTP *>(s->ctx);
 
@@ -252,7 +252,7 @@ void HTTP::OnDisconnect(ape_socket *s, ape_global *ape, void *arg)
     }
 
     /* Only known until this callback returns */
-    const char *error = APE_socket_get_verify_error(s);
+    const char *error = NL_socket_get_verify_error(s);
 
     s->ctx               = NULL;
     nhttp->m_CurrentSock = NULL;
@@ -266,10 +266,10 @@ void HTTP::OnDisconnect(ape_socket *s, ape_global *ape, void *arg)
     nhttp->disconnected(error);
 }
 
-void HTTP::OnRead(ape_socket *s,
+void HTTP::OnRead(nl_socket *s,
                   const uint8_t *data,
                   size_t len,
-                  ape_global *ape,
+                  nl_global *ape,
                   void *arg)
 {
     HTTP *nhttp = static_cast<HTTP *>(s->ctx);
@@ -302,7 +302,7 @@ int HTTP::OnTimeout(void *arg)
 // }}}
 
 // {{{ HTTP Implementation
-HTTP::HTTP(ape_global *n)
+HTTP::HTTP(nl_global *n)
     : HTTPParser(kType_Response), m_Ptr(NULL), m_Net(n), m_CurrentSock(NULL),
       m_Timeout(HTTP_DEFAULT_TIMEOUT), m_Delegate(NULL), m_FileSize(0),
       m_Request(NULL), m_MaxRedirect(8), m_FollowLocation(true)
@@ -352,17 +352,17 @@ void HTTP::armTimeout()
         return;
     }
 
-    ape_timer_t *timer
-        = APE_timer_create(m_Net, m_Timeout, HTTP::OnTimeout, this);
+    nl_timer_t *timer
+        = NL_timer_create(m_Net, m_Timeout, HTTP::OnTimeout, this);
 
-    APE_timer_unprotect(timer);
-    m_TimeoutTimer = APE_timer_getid(timer);
+    NL_timer_unprotect(timer);
+    m_TimeoutTimer = NL_timer_getid(timer);
 }
 
 void HTTP::clearTimeout()
 {
     if (m_TimeoutTimer) {
-        APE_timer_clearbyid(m_Net, m_TimeoutTimer, 1);
+        NL_timer_clearbyid(m_Net, m_TimeoutTimer, 1);
         m_TimeoutTimer = 0;
     }
 }
@@ -373,7 +373,7 @@ void HTTP::clearTimeout()
 */
 void HTTP::dropConnection(bool now)
 {
-    ape_socket *socket = m_CurrentSock;
+    nl_socket *socket = m_CurrentSock;
 
     if (socket == NULL) {
         return;
@@ -384,18 +384,18 @@ void HTTP::dropConnection(bool now)
     socket->ctx   = NULL;
 
     if (now) {
-        APE_socket_shutdown_now(socket);
+        NL_socket_shutdown_now(socket);
     } else {
-        APE_socket_shutdown(socket);
+        NL_socket_shutdown(socket);
     }
 }
 
 bool HTTP::createConnection()
 {
-    ape_socket *socket;
+    nl_socket *socket;
 
-    if ((socket = APE_socket_new(m_Request->isSSL() ? APE_SOCKET_PT_SSL
-                                                    : APE_SOCKET_PT_TCP,
+    if ((socket = NL_socket_new(m_Request->isSSL() ? NL_SOCKET_PT_SSL
+                                                    : NL_SOCKET_PT_TCP,
                                  0, m_Net))
         == NULL) {
 
@@ -403,10 +403,10 @@ bool HTTP::createConnection()
         return false;
     }
 
-    APE_socket_set_verify(socket, m_Request->verifyCertificate());
+    NL_socket_set_verify(socket, m_Request->verifyCertificate());
 
-    /* When it fails the socket is closed, and freed, by APE_socket_connect() */
-    if (APE_socket_connect(socket, m_Request->getPort(), m_Request->getHost(),
+    /* When it fails the socket is closed, and freed, by NL_socket_connect() */
+    if (NL_socket_connect(socket, m_Request->getPort(), m_Request->getHost(),
                            0)
         == -1) {
         ndm_log(NDM_LOG_ERROR, "HTTP", "Can't connect (0)");
@@ -428,21 +428,21 @@ bool HTTP::createConnection()
 
 void HTTP::sendRequest()
 {
-    ape_socket *s   = m_CurrentSock;
+    nl_socket *s   = m_CurrentSock;
     buffer *headers = m_Request->getHeadersData();
 
     /*
         The body is copied if it can't be sent at once : the request can be
         gone (stopped, recycled) before the socket is done with it.
     */
-    APE_socket_cork(s);
-    APE_socket_write(s, headers->data, headers->used, APE_DATA_COPY);
+    NL_socket_cork(s);
+    NL_socket_write(s, headers->data, headers->used, NL_DATA_COPY);
 
     if (m_Request->hasBody() && m_Request->getDataLength()) {
-        APE_socket_write(s, const_cast<char *>(m_Request->getData()),
-                         m_Request->getDataLength(), APE_DATA_COPY);
+        NL_socket_write(s, const_cast<char *>(m_Request->getData()),
+                         m_Request->getDataLength(), NL_DATA_COPY);
     }
-    APE_socket_uncork(s);
+    NL_socket_uncork(s);
 
     buffer_destroy(headers);
 }
@@ -488,7 +488,7 @@ bool HTTP::startRequest(bool forceNewConnection)
         it's a secure one that wasn't verified and this request wants it to be.
     */
     bool reuse = m_CurrentSock != NULL && !forceNewConnection && m_Connected
-                 && APE_socket_is_online(m_CurrentSock)
+                 && NL_socket_is_online(m_CurrentSock)
                  && m_Peer.sameOrigin(m_Request->getURL())
                  && !(m_Request->isSSL() && m_Request->verifyCertificate()
                       && !m_CurrentSock->SSL.verify);

@@ -10,8 +10,8 @@
 #include <string>
 #include <assert.h>
 
-typedef struct _ape_timer_t ape_timer_t;
-typedef struct _ape_global ape_global;
+typedef struct _nl_timer_t nl_timer_t;
+typedef struct _nl_global nl_global;
 
 namespace Nidium {
 
@@ -25,7 +25,7 @@ namespace Core  {
 class Context : public Nidium::Core::Messages
 {
 public:
-    Context(ape_global *ape);
+    Context(nl_global *ape);
     virtual ~Context();
 
     template <typename T>
@@ -85,8 +85,8 @@ protected:
         }
     }
     Binding::NidiumJS *m_JS;
-    ape_global *m_APECtx;
-    ape_timer_t *m_PingTimer;
+    nl_global *m_APECtx;
+    nl_timer_t *m_PingTimer;
 
 };
 

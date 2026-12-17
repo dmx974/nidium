@@ -58,8 +58,10 @@ For who takes this up:
   (`tools/v8/fetch.sh` and `build.sh`, in `build/deps/v8`: half a GB of sources fetched in two minutes, then
   six minutes of build on 18 cores, for the release one and again for the debug one).
   `NIDIUM_V8_FLAGS` gives flags to V8 (`--gc-interval=300`, `--stress-compaction`, `--jitless`).
-- `src/libapenetwork` is at a commit of its own (the hooks of the loop, a `v8` branch there) that is in no
-  remote yet, like this branch: a clone made elsewhere doesn't have them until both are pushed.
+- The loop is in the tree (`src/Loop`, the `nidiumloop` library, `NL_`/`nl_` names) since the
+  `no-libapenetwork` branch was merged here: there is no submodule anymore, and the hooks of the loop this
+  port needs (`turn.begin`/`turn.end`) are part of it. Where this file says libapenetwork or `APE_`, read the
+  loop and `NL_`.
 - On Linux (the `ubuntu` machine of OrbStack, as `CLAUDE.md` says for `master`): the build directories are
   `~/nidium-v8-build/release` and `server`, the dependencies `~/nidium-v8-deps`, the executables `bin-linux/`.
 - To compare with SpiderMonkey, a build of `master` is needed beside (another checkout: the two can't share

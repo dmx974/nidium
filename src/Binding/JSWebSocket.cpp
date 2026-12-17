@@ -13,7 +13,7 @@
 
 #include <vector>
 
-#include <ape_events_loop.h>
+#include <nl_events_loop.h>
 
 #include "Net/HTTP.h"
 #include "Core/Utils.h"
@@ -413,7 +413,7 @@ bool JSWebSocketClientConnection::JS_send(v8::Isolate *cx, JSCallArgs &args)
 
         m_WebSocketClientConnection->write(
                     reinterpret_cast<unsigned char *>(cdata.ptr()),
-                    strlen(cdata.ptr()), false, APE_DATA_COPY);
+                    strlen(cdata.ptr()), false, NL_DATA_COPY);
 
         args.rval().setInt32(0);
 
@@ -432,7 +432,7 @@ bool JSWebSocketClientConnection::JS_send(v8::Isolate *cx, JSCallArgs &args)
 
         m_WebSocketClientConnection->write(static_cast<unsigned char *>(data),
                         len, true,
-                        APE_DATA_COPY);
+                        NL_DATA_COPY);
 
         args.rval().setInt32(0);
 
@@ -538,7 +538,7 @@ bool JSWebSocketServer::JS_pump(v8::Isolate *cx, JSCallArgs &args)
         return false;
     }
 
-    std::vector<ape_socket *> sockets;
+    std::vector<nl_socket *> sockets;
     if (m_WebSocketServer->getSocket()) {
         sockets.push_back(m_WebSocketServer->getSocket());
     }
@@ -553,7 +553,7 @@ bool JSWebSocketServer::JS_pump(v8::Isolate *cx, JSCallArgs &args)
         What they throw is reported, not thrown by pump().
     */
     JSAutoCatch tc(cx);
-    int handled = APE_loop_run_sockets(NidiumJS::GetNet(), sockets.data(),
+    int handled = NL_loop_run_sockets(NidiumJS::GetNet(), sockets.data(),
                                        static_cast<int>(sockets.size()),
                                        timeout < 0 ? -1 : timeout);
 

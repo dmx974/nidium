@@ -28,8 +28,8 @@
 
 #include <libplatform/libplatform.h>
 
-#include <ape_netlib.h>
-#include <ape_timers_next.h>
+#include <nl_netlib.h>
+#include <nl_timers_next.h>
 
 #include "Binding/JSApi.h"
 
@@ -381,12 +381,12 @@ void NidiumJS::ReportUnhandledRejections(v8::Isolate *cx)
 }
 // }}}
 
-ape_global *NidiumJS::GetNet()
+nl_global *NidiumJS::GetNet()
 {
-    return static_cast<ape_global *>(pthread_getspecific(gAPE));
+    return static_cast<nl_global *>(pthread_getspecific(gAPE));
 }
 
-void NidiumJS::InitNet(ape_global *net)
+void NidiumJS::InitNet(nl_global *net)
 {
     if (pthread_key_create(&gAPE, NULL) != 0) {
         printf("pthread_key_create() error\n");
@@ -602,7 +602,7 @@ void reportError(v8::Isolate *cx,
 }
 
 // {{{ The turns of the loop
-static void turnBegin(ape_global *ape, void *arg)
+static void turnBegin(nl_global *ape, void *arg)
 {
     v8::Isolate *cx      = static_cast<v8::Isolate *>(arg);
     ContextPrivate *priv = PrivateOf(cx);
@@ -613,7 +613,7 @@ static void turnBegin(ape_global *ape, void *arg)
     }
 }
 
-static void turnEnd(ape_global *ape, void *arg)
+static void turnEnd(nl_global *ape, void *arg)
 {
     v8::Isolate *cx      = static_cast<v8::Isolate *>(arg);
     ContextPrivate *priv = PrivateOf(cx);
@@ -626,7 +626,7 @@ static void turnEnd(ape_global *ape, void *arg)
 }
 // }}}
 
-NidiumJS::NidiumJS(ape_global *net, Context *context)
+NidiumJS::NidiumJS(nl_global *net, Context *context)
     : m_JSStrictMode(false), m_Context(context)
 {
     m_StructuredCloneAddition.read  = NULL;
@@ -666,8 +666,8 @@ NidiumJS::NidiumJS(ape_global *net, Context *context)
 
 NidiumJS::~NidiumJS()
 {
-    ape_global *net
-        = static_cast<ape_global *>(NidiumJS::GetContextPrivate(m_Cx));
+    nl_global *net
+        = static_cast<nl_global *>(NidiumJS::GetContextPrivate(m_Cx));
 
     if (net) {
         net->turn.begin = nullptr;
@@ -694,7 +694,7 @@ NidiumJS::~NidiumJS()
         NidiumLocalContext::Get()->shutdown();
 
         /* clear all non protected timers */
-        APE_timers_destroy_unprotected(net);
+        NL_timers_destroy_unprotected(net);
 
         if (!context.IsEmpty()) {
             context->Exit();
@@ -707,7 +707,7 @@ NidiumJS::~NidiumJS()
 }
 
 
-void NidiumJS::bindNetObject(ape_global *net)
+void NidiumJS::bindNetObject(nl_global *net)
 {
     NidiumJS::SetContextPrivate(m_Cx, net);
     m_Net = net;

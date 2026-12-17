@@ -12,7 +12,7 @@
 #import <CoreVideo/CoreVideo.h>
 #import <mach/mach_time.h>
 
-#import <ape_netlib.h>
+#import <nl_netlib.h>
 
 #import "CocoaUIInterface.h"
 #import <SDL3/SDL.h>
@@ -623,8 +623,8 @@ void UICocoaInterface::runLoop()
     */
     this->startDisplayLink();
 
-    APE_timer_create(m_Gnet, 1, UIInterface::HandleEvents, static_cast<void *>(this));
-    APE_loop_run(m_Gnet);
+    NL_timer_create(m_Gnet, 1, UIInterface::HandleEvents, static_cast<void *>(this));
+    NL_loop_run(m_Gnet);
 }
 
 void UICocoaInterface::setWindowFrame(int x, int y, int w, int h)
@@ -718,7 +718,7 @@ void UICocoaInterface::hideWindow()
         /* Nothing to draw : no need to wake up at each refresh */
         this->stopDisplayLink();
 
-        APE_timer_setlowresolution(this->m_Gnet, 1);
+        NL_timer_setlowresolution(this->m_Gnet, 1);
     }
 }
 
@@ -730,7 +730,7 @@ void UICocoaInterface::showWindow()
 
         [NSApp setActivationPolicy: NSApplicationActivationPolicyRegular];
 
-        APE_timer_setlowresolution(this->m_Gnet, 0);
+        NL_timer_setlowresolution(this->m_Gnet, 0);
 
         this->startDisplayLink();
     }

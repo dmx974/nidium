@@ -137,9 +137,9 @@ static bool HasToken(const char *list, const char *token)
 
 // {{{ Socket callbacks
 
-static void nidium_socket_onaccept(ape_socket *socket_server,
-                                   ape_socket *socket_client,
-                                   ape_global *ape,
+static void nidium_socket_onaccept(nl_socket *socket_server,
+                                   nl_socket *socket_client,
+                                   nl_global *ape,
                                    void *socket_arg)
 {
     HTTPServer *http = static_cast<HTTPServer *>(socket_server->ctx);
@@ -147,7 +147,7 @@ static void nidium_socket_onaccept(ape_socket *socket_server,
     if (http == NULL) {
         /* The server stopped as this client came */
         socket_client->ctx = NULL;
-        APE_socket_shutdown_now(socket_client);
+        NL_socket_shutdown_now(socket_client);
 
         return;
     }
@@ -160,10 +160,10 @@ static void nidium_socket_onaccept(ape_socket *socket_server,
     }
 }
 
-static void nidium_socket_client_read(ape_socket *socket_client,
+static void nidium_socket_client_read(nl_socket *socket_client,
                                       const uint8_t *data,
                                       size_t len,
-                                      ape_global *ape,
+                                      nl_global *ape,
                                       void *socket_arg)
 {
     HTTPClientConnection *con
@@ -175,8 +175,8 @@ static void nidium_socket_client_read(ape_socket *socket_client,
     con->onRead(reinterpret_cast<const char *>(data), len, ape);
 }
 
-static void nidium_socket_client_disconnect(ape_socket *socket_client,
-                                            ape_global *ape,
+static void nidium_socket_client_disconnect(nl_socket *socket_client,
+                                            nl_global *ape,
                                             void *socket_arg)
 {
     HTTPClientConnection *con
@@ -193,8 +193,8 @@ static void nidium_socket_client_disconnect(ape_socket *socket_client,
 // {{{ HTTPServer Implementation
 HTTPServer::HTTPServer(uint16_t port, const char *ip, bool secure)
 {
-    ape_global *ape = Binding::NidiumJS::GetNet();
-    m_Socket = APE_socket_new(secure ? APE_SOCKET_PT_SSL : APE_SOCKET_PT_TCP, 0,
+    nl_global *ape = Binding::NidiumJS::GetNet();
+    m_Socket = NL_socket_new(secure ? NL_SOCKET_PT_SSL : NL_SOCKET_PT_TCP, 0,
                               ape);
 
     m_IP   = strdup(ip);
@@ -216,10 +216,10 @@ bool HTTPServer::start(bool reuseport, int timeout)
     m_Socket->ctx                     = this;
 
     if (timeout) {
-        APE_socket_setTimeout(m_Socket, timeout);
+        NL_socket_setTimeout(m_Socket, timeout);
     }
 
-    m_Listening = (APE_socket_listen(m_Socket, m_Port, m_IP, 1,
+    m_Listening = (NL_socket_listen(m_Socket, m_Port, m_IP, 1,
                                      static_cast<int>(reuseport))
                    != -1);
 
@@ -233,7 +233,7 @@ void HTTPServer::stop()
     /* The socket is freed once it's closed : it isn't ours anymore */
     if (m_Socket) {
         m_Socket->ctx = NULL;
-        APE_socket_shutdown_now(m_Socket);
+        NL_socket_shutdown_now(m_Socket);
 
         m_Socket = NULL;
     }
@@ -265,8 +265,8 @@ HTTPServer::~HTTPServer()
     free(m_IP);
 }
 
-HTTPClientConnection *HTTPServer::onClientConnect(ape_socket *client,
-                                                  ape_global *ape)
+HTTPClientConnection *HTTPServer::onClientConnect(nl_socket *client,
+                                                  nl_global *ape)
 {
     HTTPClientConnection *con = new HTTPClientConnection(this, client);
 
@@ -280,7 +280,7 @@ HTTPClientConnection *HTTPServer::onClientConnect(ape_socket *client,
 // {{{ HTTPClientConnection Implementation
 
 HTTPClientConnection::HTTPClientConnection(HTTPServer *httpserver,
-                                           ape_socket *socket)
+                                           nl_socket *socket)
     : HTTPParser(kType_Request), m_Ctx(NULL), m_SocketClient(socket),
       m_HTTPServer(httpserver), m_Response(NULL), m_TimeoutTimer(0),
       m_ClientTimeoutMs(0), m_RequestsCount(0), m_MaxRequestsCount(0)
@@ -293,18 +293,18 @@ HTTPClientConnection::HTTPClientConnection(HTTPServer *httpserver,
 
 void HTTPClientConnection::setTimeout(int val)
 {
-    ape_global *ape = Binding::NidiumJS::GetNet();
+    nl_global *ape = Binding::NidiumJS::GetNet();
 
     m_ClientTimeoutMs = val < 0 ? 0 : val;
 
     if (m_TimeoutTimer) {
-        APE_timer_clearbyid(ape, m_TimeoutTimer, 1);
+        NL_timer_clearbyid(ape, m_TimeoutTimer, 1);
         m_TimeoutTimer = 0;
     }
 
     /* No timer for a connection that is never timed out */
     if (m_ClientTimeoutMs) {
-        m_TimeoutTimer = APE_timer_getid(APE_timer_create(
+        m_TimeoutTimer = NL_timer_getid(NL_timer_create(
             ape, m_ClientTimeoutMs, HTTPClientConnection::CheckTimeout, this));
     }
 }
@@ -365,7 +365,7 @@ int HTTPClientConnection::Drain(void *arg)
     return 0;
 }
 
-void HTTPClientConnection::onRead(const char *data, size_t len, ape_global *ape)
+void HTTPClientConnection::onRead(const char *data, size_t len, nl_global *ape)
 {
     m_LastAcitivty = Utils::GetTick(true);
 
@@ -403,7 +403,7 @@ void HTTPClientConnection::onRead(const char *data, size_t len, ape_global *ape)
             m_Closing = true;
             m_Backlog.clear();
 
-            APE_socket_shutdown_now(m_SocketClient);
+            NL_socket_shutdown_now(m_SocketClient);
 
             return;
         }
@@ -433,7 +433,7 @@ void HTTPClientConnection::scheduleDrain(int ms)
         return;
     }
 
-    m_DrainTimer = APE_timer_getid(APE_timer_create(
+    m_DrainTimer = NL_timer_getid(NL_timer_create(
         m_SocketClient->ape, ms, HTTPClientConnection::Drain, this));
 }
 
@@ -593,7 +593,7 @@ void HTTPClientConnection::sendError(uint16_t code)
     m_Closing = true;
 
     if (m_SocketClient) {
-        APE_socket_write(m_SocketClient, response, len, APE_DATA_COPY);
+        NL_socket_write(m_SocketClient, response, len, NL_DATA_COPY);
     }
 
     this->shutdown();
@@ -653,10 +653,10 @@ HTTPParser::HeadersAction HTTPClientConnection::onHTTPHeaders()
             && this->getHTTPMinor() >= 1
             && (this->getContentLength() > 0 || this->isChunked())) {
 
-            APE_socket_write(
+            NL_socket_write(
                 m_SocketClient,
                 const_cast<char *>("HTTP/1.1 100 Continue\r\n\r\n"),
-                sizeof("HTTP/1.1 100 Continue\r\n\r\n") - 1, APE_DATA_STATIC);
+                sizeof("HTTP/1.1 100 Continue\r\n\r\n") - 1, NL_DATA_STATIC);
         }
     }
 
@@ -688,7 +688,7 @@ bool HTTPClientConnection::onHTTPBody(const char *data, size_t len)
 void HTTPClientConnection::shutdown()
 {
     if (m_SocketClient) {
-        APE_socket_shutdown(m_SocketClient);
+        NL_socket_shutdown(m_SocketClient);
     }
 }
 
@@ -722,7 +722,7 @@ void HTTPClientConnection::dettach()
 
 /* The socket was closed. Deletes the connection */
 void HTTPClientConnection::Disconnected(HTTPClientConnection *con,
-                                        ape_global *ape)
+                                        nl_global *ape)
 {
     con->m_Closing = true;
 
@@ -774,17 +774,17 @@ void HTTPClientConnection::destroy()
 
 void HTTPClientConnection::teardown()
 {
-    ape_global *ape = Binding::NidiumJS::GetNet();
+    nl_global *ape = Binding::NidiumJS::GetNet();
 
     m_Closing = true;
 
     if (m_TimeoutTimer) {
-        APE_timer_clearbyid(ape, m_TimeoutTimer, 1);
+        NL_timer_clearbyid(ape, m_TimeoutTimer, 1);
         m_TimeoutTimer = 0;
     }
 
     if (m_DrainTimer) {
-        APE_timer_clearbyid(ape, m_DrainTimer, 1);
+        NL_timer_clearbyid(ape, m_DrainTimer, 1);
         m_DrainTimer = 0;
     }
 
@@ -996,8 +996,8 @@ bool HTTPResponse::sendHeaders(Framing framing, size_t length)
     m_Framing    = head ? kFraming_None : framing;
     m_HeaderSent = true;
 
-    APE_socket_write(con->getSocket(), const_cast<char *>(out.data()),
-                     out.size(), APE_DATA_COPY);
+    NL_socket_write(con->getSocket(), const_cast<char *>(out.data()),
+                     out.size(), NL_DATA_COPY);
 
     return true;
 }
@@ -1008,7 +1008,7 @@ void HTTPResponse::writeBody(const char *buf, size_t len)
         return;
     }
 
-    ape_socket *socket = m_Con->getSocket();
+    nl_socket *socket = m_Con->getSocket();
 
     switch (m_Framing) {
         case kFraming_None:
@@ -1017,11 +1017,11 @@ void HTTPResponse::writeBody(const char *buf, size_t len)
             char size[32];
             int sizelen = snprintf(size, sizeof(size), "%zx\r\n", len);
 
-            APE_socket_write(socket, size, sizelen, APE_DATA_COPY);
-            APE_socket_write(socket, const_cast<char *>(buf), len,
-                             APE_DATA_COPY);
-            APE_socket_write(socket, const_cast<char *>("\r\n"), 2,
-                             APE_DATA_STATIC);
+            NL_socket_write(socket, size, sizelen, NL_DATA_COPY);
+            NL_socket_write(socket, const_cast<char *>(buf), len,
+                             NL_DATA_COPY);
+            NL_socket_write(socket, const_cast<char *>("\r\n"), 2,
+                             NL_DATA_STATIC);
             break;
         }
         case kFraming_Length:
@@ -1035,13 +1035,13 @@ void HTTPResponse::writeBody(const char *buf, size_t len)
             }
 
             if (len) {
-                APE_socket_write(socket, const_cast<char *>(buf), len,
-                                 APE_DATA_COPY);
+                NL_socket_write(socket, const_cast<char *>(buf), len,
+                                 NL_DATA_COPY);
             }
             break;
         case kFraming_Close:
-            APE_socket_write(socket, const_cast<char *>(buf), len,
-                             APE_DATA_COPY);
+            NL_socket_write(socket, const_cast<char *>(buf), len,
+                             NL_DATA_COPY);
             break;
     }
 
@@ -1092,11 +1092,11 @@ bool HTTPResponse::write(const char *buf, size_t len)
         return false;
     }
 
-    ape_socket *socket = m_Con->getSocket();
+    nl_socket *socket = m_Con->getSocket();
 
     m_Writing = true;
 
-    APE_socket_cork(socket);
+    NL_socket_cork(socket);
 
     if (!m_HeaderSent) {
         this->sendHeaders(kFraming_Chunked, 0);
@@ -1105,7 +1105,7 @@ bool HTTPResponse::write(const char *buf, size_t len)
     this->writeBody(buf, len);
 
     /* Freed later if the write closed it : still a socket here */
-    APE_socket_uncork(socket);
+    NL_socket_uncork(socket);
 
     return this->endWriting();
 }
@@ -1116,11 +1116,11 @@ bool HTTPResponse::end(const char *buf, size_t len)
         return false;
     }
 
-    ape_socket *socket = m_Con->getSocket();
+    nl_socket *socket = m_Con->getSocket();
 
     m_Writing = true;
 
-    APE_socket_cork(socket);
+    NL_socket_cork(socket);
 
     if (!m_HeaderSent) {
         this->sendHeaders(kFraming_Length, len);
@@ -1129,8 +1129,8 @@ bool HTTPResponse::end(const char *buf, size_t len)
     this->writeBody(buf, len);
 
     if (m_Framing == kFraming_Chunked && m_Con && m_Con->getSocket()) {
-        APE_socket_write(socket, const_cast<char *>("0\r\n\r\n"), 5,
-                         APE_DATA_STATIC);
+        NL_socket_write(socket, const_cast<char *>("0\r\n\r\n"), 5,
+                         NL_DATA_STATIC);
     }
 
     /*
@@ -1141,7 +1141,7 @@ bool HTTPResponse::end(const char *buf, size_t len)
         m_Close = true;
     }
 
-    APE_socket_uncork(socket);
+    NL_socket_uncork(socket);
 
     if (!this->endWriting()) {
         return false;

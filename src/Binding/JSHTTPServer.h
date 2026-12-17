@@ -57,7 +57,7 @@ class JSHTTPClientConnection
     , public ClassMapper<JSHTTPClientConnection>
 {
 public:
-    JSHTTPClientConnection(Net::HTTPServer *httpserver, ape_socket *socket)
+    JSHTTPClientConnection(Net::HTTPServer *httpserver, nl_socket *socket)
         : Net::HTTPClientConnection(httpserver, socket)
     {
     }
@@ -92,8 +92,8 @@ public:
     virtual ~JSHTTPServer();
 
     virtual Net::HTTPClientConnection *onClientConnect(
-        ape_socket *client,
-        ape_global *ape) override;
+        nl_socket *client,
+        nl_global *ape) override;
 
     virtual void onClientDisconnect(Net::HTTPClientConnection *client) override;
     virtual void onData(Net::HTTPClientConnection *client,

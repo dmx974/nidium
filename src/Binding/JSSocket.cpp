@@ -72,11 +72,11 @@ void JSSocketBase::readFrame(const char *buf, size_t len)
             What the callback writes is sent at once. It can close the
             socket : it's then released later, by a timer.
         */
-        ape_socket *socket = m_Socket;
+        nl_socket *socket = m_Socket;
 
-        APE_socket_cork(socket);
+        NL_socket_cork(socket);
         JSUtils::CallFunctionValue(m_Cx, obj, onread, jdata, &rval);
-        APE_socket_uncork(socket);
+        NL_socket_uncork(socket);
     }
 }
 
@@ -103,18 +103,18 @@ void JSSocketBase::dettach()
 
 int JSSocketBase::write(unsigned char *data,
                     size_t len,
-                    ape_socket_data_autorelease data_type)
+                    nl_socket_data_autorelease data_type)
 {
     if (!m_Socket || !m_Socket->ctx) {
         return 0;
     }
 
-    return APE_socket_write(m_Socket, data, len, data_type);
+    return NL_socket_write(m_Socket, data, len, data_type);
 }
 
 void JSSocketBase::disconnect()
 {
-    APE_socket_shutdown_now(m_Socket);
+    NL_socket_shutdown_now(m_Socket);
 }
 
 void JSSocketBase::onRead(const char *data, size_t len)
@@ -179,11 +179,11 @@ void JSSocketBase::onRead(const char *data, size_t len)
     v8::Local<v8::Object> obj = getReceiverJSObject();
     if (JSUtils::GetProperty(m_Cx, obj, "onread", &onread)
         && onread->IsFunction()) {
-        ape_socket *socket = m_Socket;
+        nl_socket *socket = m_Socket;
 
-        APE_socket_cork(socket);
+        NL_socket_cork(socket);
         JSUtils::CallFunctionValue(m_Cx, obj, onread, jparams, &rval);
-        APE_socket_uncork(socket);
+        NL_socket_uncork(socket);
     }
 }
 
@@ -192,7 +192,7 @@ void JSSocketBase::shutdown()
     if (!m_Socket || !m_Socket->ctx) {
         return;
     }
-    APE_socket_shutdown(m_Socket);
+    NL_socket_shutdown(m_Socket);
 }
 
 JSSocketBase::~JSSocketBase()
@@ -215,8 +215,8 @@ JSSocketBase::~JSSocketBase()
 // }}}
 
 // {{{ Socket server/client common callbacks
-static void nidium_socket_wrapper_client_onmessage(ape_socket *socket_server,
-                                                   ape_global *ape,
+static void nidium_socket_wrapper_client_onmessage(nl_socket *socket_server,
+                                                   nl_global *ape,
                                                    const unsigned char *packet,
                                                    size_t len,
                                                    struct sockaddr_in *addr,
@@ -273,9 +273,9 @@ static void nidium_socket_wrapper_client_onmessage(ape_socket *socket_server,
 // }}}
 
 // {{{ Socket server callbacks
-static void nidium_socket_wrapper_onaccept(ape_socket *socket_server,
-                                           ape_socket *socket_client,
-                                           ape_global *ape,
+static void nidium_socket_wrapper_onaccept(nl_socket *socket_server,
+                                           nl_socket *socket_client,
+                                           nl_global *ape,
                                            void *socket_arg)
 {
     v8::Isolate *m_Cx;
@@ -293,7 +293,7 @@ static void nidium_socket_wrapper_onaccept(ape_socket *socket_server,
     v8::Local<v8::Value> params[1];
 
     JSSocketClientConnection *sobj =
-        new JSSocketClientConnection(m_Cx, APE_socket_ipv4(socket_client), 0);
+        new JSSocketClientConnection(m_Cx, NL_socket_ipv4(socket_client), 0);
 
     socket_client->ctx = sobj;
 
@@ -311,14 +311,14 @@ static void nidium_socket_wrapper_onaccept(ape_socket *socket_server,
     }
 
 
-    NIDIUM_JSOBJ_SET_PROP_CSTR(jclient, "ip",  APE_socket_ipv4(socket_client));
-    NIDIUM_JSOBJ_SET_PROP_INT(jclient, "port", APE_socket_port(socket_client));
+    NIDIUM_JSOBJ_SET_PROP_CSTR(jclient, "ip",  NL_socket_ipv4(socket_client));
+    NIDIUM_JSOBJ_SET_PROP_INT(jclient, "port", NL_socket_port(socket_client));
 
     params[0] = jclient;
 
-    if (APE_SOCKET_IS_LZ4(socket_server, tx)) {
-        APE_socket_enable_lz4(socket_client,
-                              APE_LZ4_COMPRESS_TX | APE_LZ4_COMPRESS_RX);
+    if (NL_SOCKET_IS_LZ4(socket_server, tx)) {
+        NL_socket_enable_lz4(socket_client,
+                              NL_LZ4_COMPRESS_TX | NL_LZ4_COMPRESS_RX);
     }
 
     v8::Local<v8::Object> socketjs = nsocket->getJSObject();
@@ -326,17 +326,17 @@ static void nidium_socket_wrapper_onaccept(ape_socket *socket_server,
     if (JSUtils::GetProperty(m_Cx, socketjs, "onaccept", &onaccept)
         && onaccept->IsFunction()) {
 
-        APE_socket_cork(socket_client);
+        NL_socket_cork(socket_client);
         v8::Local<v8::Value> onacceptVal = onaccept;
         JSUtils::CallFunctionValue(m_Cx, socketjs, onacceptVal, params, &rval);
-        APE_socket_uncork(socket_client);
+        NL_socket_uncork(socket_client);
     }
 }
 
-static void nidium_socket_wrapper_client_read(ape_socket *socket_client,
+static void nidium_socket_wrapper_client_read(nl_socket *socket_client,
                                               const uint8_t *data,
                                               size_t len,
-                                              ape_global *ape,
+                                              nl_global *ape,
                                               void *socket_arg)
 {
     JSSocket *client = static_cast<JSSocket *>(socket_client->ctx);
@@ -348,8 +348,8 @@ static void nidium_socket_wrapper_client_read(ape_socket *socket_client,
     client->onRead(reinterpret_cast<const char *>(data), len);
 }
 
-static void nidium_socket_wrapper_client_disconnect(ape_socket *socket_client,
-                                                    ape_global *ape,
+static void nidium_socket_wrapper_client_disconnect(nl_socket *socket_client,
+                                                    nl_global *ape,
                                                     void *socket_arg)
 {
     v8::Isolate *cx;
@@ -476,10 +476,10 @@ bool JSSocket::JSSetter_timeout(v8::Isolate *cx, v8::Local<v8::Value> vp)
         return true;
     }
 
-    m_TCPTimeout = APE_ABS(timeout);
+    m_TCPTimeout = NL_ABS(timeout);
 
     if (m_Socket
-        && !APE_socket_setTimeout(m_Socket,
+        && !NL_socket_setTimeout(m_Socket,
                                   m_TCPTimeout)) {
 
         JSUtils::ReportWarning(cx, "Couldn't set TCP timeout on socket");
@@ -517,11 +517,11 @@ JSSocket *JSSocket::Constructor(v8::Isolate *cx, JSCallArgs &args,
 
 bool JSSocket::JS_listen(v8::Isolate *cx, JSCallArgs &args)
 {
-    ape_socket *socket;
-    ape_socket_proto protocol = APE_SOCKET_PT_TCP;
+    nl_socket *socket;
+    nl_socket_proto protocol = NL_SOCKET_PT_TCP;
     bool isLZ4                = false;
 
-    ape_global *net = static_cast<ape_global *>(NidiumJS::GetContextPrivate(cx));
+    nl_global *net = static_cast<nl_global *>(NidiumJS::GetContextPrivate(cx));
 
     if (this->isAttached()) {
         return true;
@@ -533,13 +533,13 @@ bool JSSocket::JS_listen(v8::Isolate *cx, JSCallArgs &args)
         JSAutoByteString cproto(cx, farg);
 
         if (strncasecmp("udp", cproto.ptr(), 3) == 0) {
-            protocol = APE_SOCKET_PT_UDP;
+            protocol = NL_SOCKET_PT_UDP;
         } else if (strncasecmp("tcp-lz4", cproto.ptr(), 7) == 0) {
             isLZ4 = true;
         }
     }
 
-    if ((socket = APE_socket_new(protocol, 0, net)) == NULL) {
+    if ((socket = NL_socket_new(protocol, 0, net)) == NULL) {
         JSUtils::ReportError(cx, "Failed to create socket");
         return false;
     }
@@ -556,12 +556,12 @@ bool JSSocket::JS_listen(v8::Isolate *cx, JSCallArgs &args)
     m_Socket = socket;
 
     if (m_TCPTimeout) {
-        if (!APE_socket_setTimeout(socket, m_TCPTimeout)) {
+        if (!NL_socket_setTimeout(socket, m_TCPTimeout)) {
             JSUtils::ReportWarning(cx, "Couldn't set TCP timeout on socket\n");
         }
     }
 
-    if (APE_socket_listen(socket, m_Port, m_Host, 0, 0) == -1) {
+    if (NL_socket_listen(socket, m_Port, m_Host, 0, 0) == -1) {
         JSUtils::ReportError(cx, "Can't listen on socket (%s:%d)", m_Host,
                        m_Port);
         /* TODO: close() leak */
@@ -569,8 +569,8 @@ bool JSSocket::JS_listen(v8::Isolate *cx, JSCallArgs &args)
     }
 
     if (isLZ4) {
-        APE_socket_enable_lz4(socket,
-                              APE_LZ4_COMPRESS_TX | APE_LZ4_COMPRESS_RX);
+        NL_socket_enable_lz4(socket,
+                              NL_LZ4_COMPRESS_TX | NL_LZ4_COMPRESS_RX);
     }
 
     this->root();
@@ -597,7 +597,7 @@ bool JSSocket::JS_write(v8::Isolate *cx, JSCallArgs &args)
         cdata.encodeUtf8(cx, str);
 
         int ret = this->write(reinterpret_cast<unsigned char *>(cdata.ptr()),
-                                strlen(cdata.ptr()), APE_DATA_COPY);
+                                strlen(cdata.ptr()), NL_DATA_COPY);
 
         args.rval().setInt32(ret);
 
@@ -614,7 +614,7 @@ bool JSSocket::JS_write(v8::Isolate *cx, JSCallArgs &args)
 
         uint8_t *data = JSUtils::BufferData(objdata);
 
-        int ret = this->write(data, len, APE_DATA_COPY);
+        int ret = this->write(data, len, NL_DATA_COPY);
 
         args.rval().setInt32(ret);
 
@@ -666,7 +666,7 @@ bool JSSocket::JS_sendTo(v8::Isolate *cx, JSCallArgs &args)
         JSAutoByteString cdata;
         cdata.encodeLatin1(cx, args[2].As<v8::String>());
 
-        ape_socket_write_udp(this->m_Socket, cdata.ptr(), cdata.length(),
+        nl_socket_write_udp(this->m_Socket, cdata.ptr(), cdata.length(),
                              cip.ptr(), static_cast<uint16_t>(port));
     } else if (args[2]->IsObject()) {
         v8::Local<v8::Object> objdata = JSUtils::ToObjectOrNull(args[2]);
@@ -681,7 +681,7 @@ bool JSSocket::JS_sendTo(v8::Isolate *cx, JSCallArgs &args)
 
         uint8_t *data = JSUtils::BufferData(objdata);
 
-        ape_socket_write_udp(this->m_Socket, reinterpret_cast<char *>(data),
+        nl_socket_write_udp(this->m_Socket, reinterpret_cast<char *>(data),
                              len, cip.ptr(), static_cast<uint16_t>(port));
 
     } else {
@@ -696,8 +696,8 @@ bool JSSocket::JS_sendTo(v8::Isolate *cx, JSCallArgs &args)
 // }}}
 
 // {{{ Socket client callbacks
-static void nidium_socket_wrapper_onconnected(ape_socket *s,
-                                              ape_global *ape,
+static void nidium_socket_wrapper_onconnected(nl_socket *s,
+                                              nl_global *ape,
                                               void *socket_arg)
 {
     v8::Isolate *cx;
@@ -717,17 +717,17 @@ static void nidium_socket_wrapper_onconnected(ape_socket *s,
     if (JSUtils::GetProperty(cx, obj, "onconnect", &onconnect)
         && onconnect->IsFunction()) {
 
-        APE_socket_cork(s);
+        NL_socket_cork(s);
         JSUtils::CallFunctionValue(cx, obj, onconnect, JSCallValues(),
                              &rval);
-        APE_socket_uncork(s);
+        NL_socket_uncork(s);
     }
 }
 
-static void nidium_socket_wrapper_read(ape_socket *s,
+static void nidium_socket_wrapper_read(nl_socket *s,
                                        const uint8_t *data,
                                        size_t len,
-                                       ape_global *ape,
+                                       nl_global *ape,
                                        void *socket_arg)
 {
     JSSocket *nsocket = static_cast<JSSocket *>(s->ctx);
@@ -739,8 +739,8 @@ static void nidium_socket_wrapper_read(ape_socket *s,
     nsocket->onRead(reinterpret_cast<const char *>(data), len);
 }
 
-static void nidium_socket_wrapper_disconnect(ape_socket *s,
-                                             ape_global *ape,
+static void nidium_socket_wrapper_disconnect(nl_socket *s,
+                                             nl_global *ape,
                                              void *socket_arg)
 {
     v8::Isolate *cx;
@@ -750,7 +750,7 @@ static void nidium_socket_wrapper_disconnect(ape_socket *s,
         return;
     }
 
-    if (const char *error = APE_socket_get_verify_error(s)) {
+    if (const char *error = NL_socket_get_verify_error(s)) {
         ndm_logf(NDM_LOG_ERROR, "Socket", "Invalid certificate : %s", error);
     }
 
@@ -771,8 +771,8 @@ static void nidium_socket_wrapper_disconnect(ape_socket *s,
     nsocket->unroot();
 }
 
-static void nidium_socket_wrapper_client_ondrain(ape_socket *socket_server,
-                                                 ape_global *ape,
+static void nidium_socket_wrapper_client_ondrain(nl_socket *socket_server,
+                                                 nl_global *ape,
                                                  void *socket_arg)
 {
     v8::Isolate *cx;
@@ -799,12 +799,12 @@ static void nidium_socket_wrapper_client_ondrain(ape_socket *socket_server,
 // {{{ Socket client implementation
 bool JSSocket::JS_connect(v8::Isolate *cx, JSCallArgs &args)
 {
-    ape_socket *socket;
-    ape_socket_proto protocol = APE_SOCKET_PT_TCP;
+    nl_socket *socket;
+    nl_socket_proto protocol = NL_SOCKET_PT_TCP;
     uint16_t localport        = 0;
     bool isLZ4                = false;
 
-    ape_global *net = static_cast<ape_global *>(NidiumJS::GetContextPrivate(cx));
+    nl_global *net = static_cast<nl_global *>(NidiumJS::GetContextPrivate(cx));
 
     if (this->isAttached()) {
         return false;
@@ -816,11 +816,11 @@ bool JSSocket::JS_connect(v8::Isolate *cx, JSCallArgs &args)
         JSAutoByteString cproto(cx, farg);
 
         if (strncasecmp("udp", cproto.ptr(), 3) == 0) {
-            protocol = APE_SOCKET_PT_UDP;
+            protocol = NL_SOCKET_PT_UDP;
         } else if (strncasecmp("ssl", cproto.ptr(), 3) == 0) {
-            protocol = APE_SOCKET_PT_SSL;
+            protocol = NL_SOCKET_PT_SSL;
         } else if (strncasecmp("unix", cproto.ptr(), 4) == 0) {
-            protocol = APE_SOCKET_PT_UNIX;
+            protocol = NL_SOCKET_PT_UNIX;
         } else if (strncasecmp("tcp-lz4", cproto.ptr(), 7) == 0) {
             isLZ4 = true;
         }
@@ -830,7 +830,7 @@ bool JSSocket::JS_connect(v8::Isolate *cx, JSCallArgs &args)
                          : 0);
     }
 
-    if ((socket = APE_socket_new(protocol, 0, net)) == NULL) {
+    if ((socket = NL_socket_new(protocol, 0, net)) == NULL) {
         JSUtils::ReportError(cx, "Failed to create socket");
         return false;
     }
@@ -846,14 +846,14 @@ bool JSSocket::JS_connect(v8::Isolate *cx, JSCallArgs &args)
     m_Socket = socket;
 
     if (m_TCPTimeout) {
-        if (!APE_socket_setTimeout(socket, m_TCPTimeout)) {
+        if (!NL_socket_setTimeout(socket, m_TCPTimeout)) {
             JSUtils::ReportWarning(cx, "Couldn't set TCP timeout on socket\n");
         }
     }
 
     if (isLZ4) {
-        APE_socket_enable_lz4(socket,
-                              APE_LZ4_COMPRESS_TX | APE_LZ4_COMPRESS_RX);
+        NL_socket_enable_lz4(socket,
+                              NL_LZ4_COMPRESS_TX | NL_LZ4_COMPRESS_RX);
     }
 
     // connect([protocol] [, localport] [, options])
@@ -863,11 +863,11 @@ bool JSSocket::JS_connect(v8::Isolate *cx, JSCallArgs &args)
         NIDIUM_JS_INIT_OPT();
         NIDIUM_JS_GET_OPT_TYPE(options, "rejectUnauthorized", Boolean)
         {
-            APE_socket_set_verify(socket, __curopt->IsTrue());
+            NL_socket_set_verify(socket, __curopt->IsTrue());
         }
     }
 
-    if (APE_socket_connect(socket, m_Port, m_Host, localport)
+    if (NL_socket_connect(socket, m_Port, m_Host, localport)
         == -1) {
         JSUtils::ReportError(cx, "Can't connect on socket (%s:%d)", m_Host,
                        m_Port);
@@ -897,7 +897,7 @@ bool JSSocketClientConnection::JS_sendFile(v8::Isolate *cx, JSCallArgs &args)
 
     JSAutoByteString cfile(cx, file);
 
-    APE_sendfile(this->m_Socket, cfile.ptr());
+    NL_sendfile(this->m_Socket, cfile.ptr());
 
     return true;
 }
@@ -919,7 +919,7 @@ bool JSSocketClientConnection::JS_write(v8::Isolate *cx, JSCallArgs &args)
         cdata.encodeUtf8(cx, str);
 
         int ret = this->write(reinterpret_cast<unsigned char *>(cdata.ptr()),
-                                strlen(cdata.ptr()), APE_DATA_COPY);
+                                strlen(cdata.ptr()), NL_DATA_COPY);
 
         args.rval().setInt32(ret);
 
@@ -936,7 +936,7 @@ bool JSSocketClientConnection::JS_write(v8::Isolate *cx, JSCallArgs &args)
 
         uint8_t *data = JSUtils::BufferData(objdata);
 
-        int ret = this->write(data, len, APE_DATA_COPY);
+        int ret = this->write(data, len, NL_DATA_COPY);
 
         args.rval().setInt32(ret);
 

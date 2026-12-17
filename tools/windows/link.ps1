@@ -19,7 +19,7 @@ $devenv = Join-Path $root "tools\windows\devenv.cmd"
 
 # Everything but the executables first: while it compiles (or if it fails) bin\ keeps its executables
 if (-not $Target) {
-    cmd /c "CALL `"$devenv`" >NUL 2>&1 && cd /d `"$root`" && ninja -C build\$Preset nidiumfrontend nidiumcore-frontend nidiumcore-server apenetwork"
+    cmd /c "CALL `"$devenv`" >NUL 2>&1 && cd /d `"$root`" && ninja -C build\$Preset nidiumfrontend nidiumcore-frontend nidiumcore-server nidiumloop"
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 

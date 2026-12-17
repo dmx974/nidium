@@ -30,7 +30,7 @@ namespace Server {
 
 
 // {{{ Context
-Context::Context(ape_global *net, Worker *worker, bool jsstrict, bool runInREPL)
+Context::Context(nl_global *net, Worker *worker, bool jsstrict, bool runInREPL)
     : Core::Context(net), m_Worker(worker), m_RunInREPL(runInREPL)
 {
     char cwd[PATH_MAX];

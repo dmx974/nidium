@@ -4,7 +4,7 @@
 
 # The targets of nidium :
 #
-#   apenetwork            libapenetwork/ : event loop, sockets, TLS, DNS
+#   nidiumloop            Loop/ : event loop, timers, sockets, TLS, DNS
 #   nidiumcore-server     Core, IO, Net and most of Binding. It is built once for each
 #   nidiumcore-frontend   product, because a few files depend on it.
 #   nidiumfrontend        The graphical part : Frontend, Graphics, AV, the rest of Binding
@@ -44,20 +44,13 @@ if(NIDIUM_SANITIZE)
     target_link_options(nidium-options INTERFACE -fsanitize=${NIDIUM_SANITIZE})
 endif()
 
-add_library(apenetwork-deps INTERFACE)
-target_link_libraries(apenetwork-deps INTERFACE dep::c-ares dep::zlib dep::openssl dep::lz4)
 if(WIN32)
     # windows.h without min() and max() macros, nor the old winsock.h,
     # nor the macros of GDI (GetObject(), ERROR...)
     target_compile_definitions(nidium-options INTERFACE NOMINMAX WIN32_LEAN_AND_MEAN NOGDI
         _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_DEPRECATE)
 endif()
-if(NIDIUM_UNIT_TESTS)
-    set(APENETWORK_UNIT_TESTS ON)
-    add_library(GTest::gtest_main ALIAS dep::gtest)
-endif()
-add_subdirectory(libapenetwork)
-target_link_libraries(apenetwork PRIVATE nidium-options)
+add_subdirectory(Loop)
 
 # --- libnidiumcore ---------------------------------------------------------------------
 
@@ -158,7 +151,7 @@ function(nidium_core target product)
     add_dependencies(${target} nidium-ts-lib)
     target_include_directories(${target} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(${target} PUBLIC
-        nidium-options apenetwork dep::v8 dep::nidium_ts dep::leveldb dep::llhttp dep::jsoncpp dep::ada)
+        nidium-options nidiumloop dep::v8 dep::nidium_ts dep::leveldb dep::llhttp dep::jsoncpp dep::ada)
 
     target_compile_definitions(${target} PUBLIC ${product} __STDC_LIMIT_MACROS)
     if(APPLE)
@@ -312,7 +305,7 @@ add_library(nidiumfrontend STATIC EXCLUDE_FROM_ALL
     IO/SystemStream.cpp)
 set_source_files_properties(Binding/JSWindow.cpp PROPERTIES
     COMPILE_DEFINITIONS NIDIUM_BUILD="${revision}")
-target_include_directories(nidiumfrontend PUBLIC Interface libapenetwork AV)
+target_include_directories(nidiumfrontend PUBLIC Interface AV)
 # Skia is built with its SVG module (cmake/skia) : SVG images, see Graphics/Image.cpp
 target_compile_definitions(nidiumfrontend PRIVATE NIDIUM_SVG)
 if(WIN32)

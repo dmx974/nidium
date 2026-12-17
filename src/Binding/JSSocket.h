@@ -6,7 +6,7 @@
 #ifndef binding_jssocket_h__
 #define binding_jssocket_h__
 
-#include <ape_netlib.h>
+#include <nl_netlib.h>
 
 #include "Binding/ClassMapper.h"
 
@@ -32,7 +32,7 @@ public:
     };
     int write(unsigned char *data,
               size_t len,
-              ape_socket_data_autorelease data_type);
+              nl_socket_data_autorelease data_type);
 
     void disconnect();
     void shutdown();
@@ -86,14 +86,14 @@ public:
     void readFrame(const char *buf, size_t len);
 
     /*
-        These need to be public because we don't forward APE_socket callbacks
+        These need to be public because we don't forward NL_socket callbacks
         to the class directly.
 
-        We will need to implement a C++ APE_Socket wrapper in order to fix this
+        We will need to implement a C++ NL_Socket wrapper in order to fix this
     */
     char *m_Host;
     unsigned short m_Port;
-    ape_socket *m_Socket;
+    nl_socket *m_Socket;
     int m_Flags;
 
     char *m_Encoding;

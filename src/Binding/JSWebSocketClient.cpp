@@ -33,7 +33,7 @@ JSWebSocket::JSWebSocket(v8::Isolate *cx,
 {
     m_WebSocketClient = new WebSocketClient(port, path, host);
     bool ret = m_WebSocketClient->connect(
-        ssl, static_cast<ape_global *>(NidiumJS::GetContextPrivate(cx)),
+        ssl, static_cast<nl_global *>(NidiumJS::GetContextPrivate(cx)),
         verifyCertificate);
 
     if (!ret) {

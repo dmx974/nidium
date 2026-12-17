@@ -10,7 +10,7 @@
 #include <stdarg.h>
 #include <string.h>
 
-#include <ape_netlib.h>
+#include <nl_netlib.h>
 
 #include <SDL3/SDL.h>
 
@@ -179,10 +179,10 @@ static int ProcessSystemLoop(void *arg)
 
 void UIX11Interface::runLoop()
 {
-    APE_timer_create(m_Gnet, 1, UIInterface::HandleEvents,
+    NL_timer_create(m_Gnet, 1, UIInterface::HandleEvents,
                      static_cast<void *>(this));
-    APE_timer_create(m_Gnet, 1, ProcessSystemLoop, static_cast<void *>(this));
-    APE_loop_run(m_Gnet);
+    NL_timer_create(m_Gnet, 1, ProcessSystemLoop, static_cast<void *>(this));
+    NL_loop_run(m_Gnet);
 }
 
 void UIX11Interface::processGtkPendingEvents()

@@ -34,8 +34,8 @@
 #include <mutex>
 
 
-#include <ape_events_loop.h>
-#include <ape_timers_next.h>
+#include <nl_events_loop.h>
+#include <nl_timers_next.h>
 
 #include "include/core/SkImage.h"
 #include "include/core/SkImageInfo.h"
@@ -528,11 +528,11 @@ static std::atomic<bool> g_Kicked{false};
 static std::mutex g_ErrorsLock;
 static std::vector<UncapturedError> g_Errors;
 /* The loop, and the buffers other threads leave it to release (see Buffer_ReleaseRange()) */
-static ape_global *g_Net = nullptr;
+static nl_global *g_Net = nullptr;
 static std::mutex g_OrphansLock;
 static std::vector<WGPUBuffer> g_Orphans;
 
-static void Events_Wakeup(ape_global *ape, void *arg)
+static void Events_Wakeup(nl_global *ape, void *arg)
 {
     std::vector<WGPUBuffer> orphans;
 
@@ -594,7 +594,7 @@ void Events::Kick()
     g_Timer = true;
 
     /* Every millisecond : what is awaited is often there at the first or the second */
-    APE_timer_create(NidiumJS::GetNet(), 1, Events_Timer, nullptr);
+    NL_timer_create(NidiumJS::GetNet(), 1, Events_Timer, nullptr);
 }
 
 void Events::Wait()
@@ -1726,7 +1726,7 @@ static void Buffer_ReleaseRange(void *contents, size_t length, void *userData)
         g_Orphans.push_back(buffer);
     }
 
-    APE_loop_wakeup(g_Net);
+    NL_loop_wakeup(g_Net);
 }
 
 bool JSGPUBuffer::JS_getMappedRange(v8::Isolate *cx, JSCallArgs &args)
@@ -2513,7 +2513,7 @@ bool JSWebGPU::RegisterObject(v8::Isolate *cx)
     /* Once : a context that is made again (an application that is reloaded) has the same loop */
     if (!g_Net) {
         g_Net = NidiumJS::GetNet();
-        APE_loop_add_wakeup_callback(g_Net, Events_Wakeup, nullptr);
+        NL_loop_add_wakeup_callback(g_Net, Events_Wakeup, nullptr);
     }
 
     /* Where navigator.gpu comes from */

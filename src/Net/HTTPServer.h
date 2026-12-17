@@ -14,7 +14,7 @@
 #include <utility>
 #include <unordered_map>
 
-#include <ape_netlib.h>
+#include <nl_netlib.h>
 
 #include "Core/Messages.h"
 #include "Core/Events.h"
@@ -55,7 +55,7 @@ public:
         return m_Listening;
     }
 
-    ape_socket *getSocket() const
+    nl_socket *getSocket() const
     {
         return m_Socket;
     }
@@ -68,8 +68,8 @@ public:
         deleted when the socket disconnect.
 
     */
-    virtual HTTPClientConnection *onClientConnect(ape_socket *client,
-                                                  ape_global *ape);
+    virtual HTTPClientConnection *onClientConnect(nl_socket *client,
+                                                  nl_global *ape);
 
     /*
         Callbacks for subclasses
@@ -130,7 +130,7 @@ public:
         m_ClientConnections;
 
 private:
-    ape_socket *m_Socket;
+    nl_socket *m_Socket;
     char *m_IP;
     uint16_t m_Port;
     bool m_Listening = false;
@@ -152,7 +152,7 @@ private:
     its body ; one that is written in parts is chunked, unless a
     Content-Length header was set.
 
-    TODO: add APE_socket_sendfile() support
+    TODO: add NL_socket_sendfile() support
 */
 class HTTPResponse
 {
@@ -305,10 +305,10 @@ public:
     static const size_t kMaxPendingOutput = 1024 * 1024;
     static const int kDrainRetryMs        = 20;
 
-    HTTPClientConnection(HTTPServer *httpserver, ape_socket *socket);
+    HTTPClientConnection(HTTPServer *httpserver, nl_socket *socket);
     virtual ~HTTPClientConnection();
 
-    ape_socket *getSocket() const
+    nl_socket *getSocket() const
     {
         return m_SocketClient;
     }
@@ -324,7 +324,7 @@ public:
         return m_Body;
     }
 
-    void onRead(const char *data, size_t len, ape_global *ape);
+    void onRead(const char *data, size_t len, nl_global *ape);
 
     void setContext(void *arg)
     {
@@ -381,12 +381,12 @@ public:
     void destroy();
 
     /* The socket of |con| was closed : deletes it */
-    static void Disconnected(HTTPClientConnection *con, ape_global *ape);
+    static void Disconnected(HTTPClientConnection *con, nl_global *ape);
 
     virtual HTTPResponse *onCreateResponse();
 
     virtual void onHeaderEnded() {};
-    virtual void onDisconnect(ape_global *ape) {};
+    virtual void onDisconnect(nl_global *ape) {};
     /*
         The client asks for another protocol. true when the connection
         switches to it : what comes next is given to onContent(). false to
@@ -408,7 +408,7 @@ protected:
     HeadersAction onHTTPHeaders() override;
     bool onHTTPBody(const char *data, size_t len) override;
 
-    ape_socket *m_SocketClient;
+    nl_socket *m_SocketClient;
     HTTPServer *m_HTTPServer;
     HTTPResponse *m_Response;
     uint64_t m_TimeoutTimer;

@@ -1,0 +1,352 @@
+/*
+   Copyright 2016 Nidium Inc. All rights reserved.
+   Use of this source code is governed by a MIT license
+   that can be found in the LICENSE file.
+*/
+
+#include <stdlib.h>
+#include <string.h>
+
+#include "unittest.h"
+
+#include <nl_netlib.h>
+#include <nl_socket.h>
+
+//@TODO: int NL_socket_listen(nl_socket *socket, uint16_t port, const char
+//*local_ip, int defer_accept, int reuse_port);
+//@TODO: int NL_socket_connect(nl_socket *socket, uint16_t port, const char
+//*local_ip, int defer_accept, int reuse_port);
+//@TODO: int NL_socket_write(nl_socket *socket, void *data, const char
+//*local_ip, int defer_accept, int reuse_port);
+//@TODO: int NL_socket_writev(nl_socket *socket, const struct iovec *iov, int
+//iovcnt);
+//@TODO: void NL_socket_shutdown(nl_socket *socket);
+//@TODO: void NL_socket_shutdown_now(nl_socket *socket);
+//@TODO: int NL_sendfile(nl_socket *socket, const char *file);
+//@TODO: int NL_socket_port(nl_socket *socket);
+//@TODO: char *NL_socket_ipv4(nl_socket *socket);
+//@TODO: int NL_socket_is_online(nl_socket *socket)
+//@TODO: int nl_socket_do_jobs(nl_socket *socket);
+//@TODO: int nl_socket_accept(nl_socket *socket);
+//@TODO: int nl_socket_read(nl_socket *socket);
+//@TODO: int nl_socket_read_udp(nl_socket *socket);
+//@TODO: int nl_socket_connected(void *arf);
+//@TODO: int nl_socket_write_udp(nl_socket *from, const char *data, size_t
+//len, const char *ip, uint16_t port);
+//@TODO: int nl_socket_write_file(nl_socket *socket, const char *file,
+//@TODO: static void nl_socket_packet_pool_cleaner(nl_pool_t *pool, void *ctx)
+//@TODO: static void nl_socket_job_pool_cleaner(nl_pool_t *pool, void *ctx)
+//@TODO: void NL_socket_setBufferMaxSize(nl_socket *socket, size_t MB)
+//@TODO: int NL_socket_setTimeout(nl_socket *socket, int secs)
+//@TODO: void NL_socket_enable_lz4(nl_socket *socket, int rxtx);
+//@TODO: static void NL_socket_free_lz4(nl_socket *socket)
+//@TODO: NL_SOCKET_IS_LZ4(socket, onwhat) (socket->lz4.onwhat.ctx);
+//@TODO: static int nl_socket_read_lz4_stream(nl_socket *socket)
+
+TEST(Socket, Simple)
+{
+    nl_global *g_ape;
+    nl_socket *socket;
+    int ret;
+    int proto;
+
+    proto       = NL_SOCKET_PT_TCP;
+    g_ape       = NL_init();
+    nl_running = g_ape->is_running = 0;
+    socket = NULL;
+
+    socket = NL_socket_new(proto, 0, g_ape);
+    EXPECT_TRUE(socket != NULL);
+    EXPECT_EQ(socket->ape, g_ape);
+    EXPECT_TRUE(socket->s.fd != 0);
+    EXPECT_EQ(socket->s.type, NL_EVENT_SOCKET);
+    EXPECT_EQ(socket->states.type, NL_SOCKET_TP_UNKNOWN);
+    EXPECT_EQ(socket->states.state, NL_SOCKET_ST_PENDING);
+    EXPECT_EQ(socket->states.proto, proto);
+    EXPECT_TRUE(socket->ctx == NULL);
+    EXPECT_TRUE(socket->parent == NULL);
+    EXPECT_TRUE(socket->dns_state == NULL);
+    EXPECT_TRUE(socket->callbacks.on_read == NULL);
+    EXPECT_TRUE(socket->callbacks.on_disconnect == NULL);
+    EXPECT_TRUE(socket->callbacks.on_connect == NULL);
+    EXPECT_TRUE(socket->callbacks.on_connected == NULL);
+    EXPECT_TRUE(socket->callbacks.on_message == NULL);
+    EXPECT_TRUE(socket->callbacks.on_drain == NULL);
+    EXPECT_TRUE(socket->callbacks.arg == NULL);
+    EXPECT_EQ(socket->remote_port, 0);
+    EXPECT_EQ(socket->local_port, 0);
+
+    ret = nl_socket_destroy(socket);
+    EXPECT_EQ(ret, 0);
+
+    NL_destroy(g_ape);
+}
+
+
+#include <chrono>
+#include <string>
+#include <vector>
+#ifndef _WIN32
+#include <netinet/tcp.h>
+#endif
+#include <nl_events_loop.h>
+
+struct cork_test {
+    // What the server got at each read
+    std::vector<std::string> reads;
+    std::string all;
+    size_t expected;
+    int mode;
+    int nodelay;
+};
+
+static int cork_stop(void *arg)
+{
+    NL_loop_stop();
+
+    return 0;
+}
+
+static void cork_server_read(nl_socket *client, const uint8_t *data, size_t len,
+                             nl_global *ape, void *arg)
+{
+    struct cork_test *t = (struct cork_test *)arg;
+
+    t->reads.push_back(std::string((const char *)data, len));
+    t->all.append((const char *)data, len);
+
+    if (t->all.size() >= t->expected) {
+        NL_loop_stop();
+    }
+}
+
+static void cork_client_connected(nl_socket *s, nl_global *ape, void *arg)
+{
+    struct cork_test *t = (struct cork_test *)arg;
+    socklen_t optlen    = sizeof(t->nodelay);
+
+    getsockopt(s->s.fd, IPPROTO_TCP, TCP_NODELAY, &t->nodelay, &optlen);
+
+    if (t->mode == 0) {
+        // Three writes, one packet
+        NL_socket_cork(s);
+        NL_socket_write(s, (void *)"5\r\n", 3, NL_DATA_STATIC);
+        NL_socket_write(s, strdup("hello"), 5, NL_DATA_AUTORELEASE);
+
+        // Nothing is sent before the uncork
+        EXPECT_EQ(s->cork.used, 8u);
+
+        NL_socket_cork(s);
+        NL_socket_write(s, (void *)"\r\n", 2, NL_DATA_COPY);
+        NL_socket_uncork(s);
+
+        EXPECT_EQ(s->cork.used, 10u);
+
+        NL_socket_uncork(s);
+
+        EXPECT_EQ(s->cork.used, 0u);
+    } else {
+        // More than what is gathered : everything arrives, in order
+        std::string big(300000, 'x');
+
+        for (size_t i = 0; i < big.size(); i++) {
+            big[i] = 'a' + (i % 26);
+        }
+
+        NL_socket_cork(s);
+        NL_socket_write(s, (void *)"<", 1, NL_DATA_STATIC);
+        NL_socket_write(s, (void *)big.data(), 40000, NL_DATA_COPY);
+        NL_socket_write(s, (void *)(big.data() + 40000), 40000, NL_DATA_COPY);
+        NL_socket_write(s, (void *)(big.data() + 80000), 220000,
+                         NL_DATA_COPY);
+        NL_socket_write(s, (void *)">", 1, NL_DATA_STATIC);
+        NL_socket_uncork(s);
+    }
+}
+
+static void cork_run(struct cork_test *t, uint16_t port)
+{
+    nl_global *g_ape = NL_init();
+    nl_socket *server, *client;
+
+    server = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_ape);
+    server->callbacks.on_read = cork_server_read;
+    server->callbacks.arg     = t;
+
+    ASSERT_NE(NL_socket_listen(server, port, "127.0.0.1", 0, 1), -1);
+
+    client = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_ape);
+    client->callbacks.on_connected = cork_client_connected;
+    client->callbacks.arg          = t;
+
+    ASSERT_NE(NL_socket_connect(client, port, "127.0.0.1", 0), -1);
+
+    NL_timer_create(g_ape, 3000, cork_stop, NULL);
+
+    nl_running = 1;
+    NL_loop_run(g_ape);
+
+    NL_destroy(g_ape);
+}
+
+// The parts of a message written while the socket is corked are sent as one packet
+TEST(Socket, Cork)
+{
+    struct cork_test t;
+
+    t.mode     = 0;
+    t.expected = 10;
+    t.nodelay  = 0;
+
+    cork_run(&t, 47311);
+
+    EXPECT_NE(t.nodelay, 0);
+    EXPECT_EQ(t.all, "5\r\nhello\r\n");
+    EXPECT_EQ(t.reads.size(), 1u);
+}
+
+TEST(Socket, CorkBigData)
+{
+    struct cork_test t;
+
+    t.mode     = 1;
+    t.expected = 300002;
+    t.nodelay  = 0;
+
+    cork_run(&t, 47312);
+
+    ASSERT_EQ(t.all.size(), 300002u);
+    EXPECT_EQ(t.all[0], '<');
+    EXPECT_EQ(t.all[300001], '>');
+
+    bool ordered = true;
+
+    for (size_t i = 0; i < 300000; i++) {
+        if (t.all[i + 1] != (char)('a' + (i % 26))) {
+            ordered = false;
+            break;
+        }
+    }
+
+    EXPECT_TRUE(ordered);
+}
+
+struct run_sockets_test
+{
+    nl_socket *accepted;
+    int connected;
+    int other_connected;
+    int timer_ran;
+    std::string received;
+};
+
+static void run_sockets_accept(nl_socket *server,
+                               nl_socket *client,
+                               nl_global *ape,
+                               void *arg)
+{
+    ((struct run_sockets_test *)arg)->accepted = client;
+}
+
+static void run_sockets_read(nl_socket *client,
+                             const uint8_t *data,
+                             size_t len,
+                             nl_global *ape,
+                             void *arg)
+{
+    ((struct run_sockets_test *)arg)->received.append((const char *)data, len);
+}
+
+static void run_sockets_connected(nl_socket *s, nl_global *ape, void *arg)
+{
+    ((struct run_sockets_test *)arg)->connected = 1;
+    NL_socket_write(s, (void *)"ping", 4, NL_DATA_STATIC);
+}
+
+static void run_sockets_other_connected(nl_socket *s,
+                                        nl_global *ape,
+                                        void *arg)
+{
+    ((struct run_sockets_test *)arg)->other_connected = 1;
+}
+
+static int run_sockets_timer(void *arg)
+{
+    ((struct run_sockets_test *)arg)->timer_ran = 1;
+
+    return 0;
+}
+
+// Only the sockets given are handled : neither the timers nor the other sockets
+TEST(Socket, RunSockets)
+{
+    struct run_sockets_test t;
+    nl_global *g_ape = NL_init();
+    nl_socket *server, *client, *other, *otherclient;
+
+    t.accepted        = NULL;
+    t.connected       = 0;
+    t.other_connected = 0;
+    t.timer_ran       = 0;
+
+    server                       = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_ape);
+    server->callbacks.on_connect = run_sockets_accept;
+    server->callbacks.on_read    = run_sockets_read;
+    server->callbacks.arg        = &t;
+    ASSERT_NE(NL_socket_listen(server, 47321, "127.0.0.1", 0, 1), -1);
+
+    other = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_ape);
+    ASSERT_NE(NL_socket_listen(other, 47322, "127.0.0.1", 0, 1), -1);
+
+    client = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_ape);
+    client->callbacks.on_connected = run_sockets_connected;
+    client->callbacks.arg          = &t;
+    ASSERT_NE(NL_socket_connect(client, 47321, "127.0.0.1", 0), -1);
+
+    otherclient = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_ape);
+    otherclient->callbacks.on_connected = run_sockets_other_connected;
+    otherclient->callbacks.arg          = &t;
+    ASSERT_NE(NL_socket_connect(otherclient, 47322, "127.0.0.1", 0), -1);
+
+    NL_timer_create(g_ape, 1, run_sockets_timer, &t);
+
+    for (int i = 0; i < 100 && t.received.size() < 4; i++) {
+        nl_socket *sockets[3] = { server, client, t.accepted };
+
+        EXPECT_GE(NL_loop_run_sockets(g_ape, sockets, t.accepted ? 3 : 2, 50),
+                  0);
+    }
+
+    EXPECT_EQ(t.connected, 1);
+    EXPECT_TRUE(t.accepted != NULL);
+    EXPECT_EQ(t.received, "ping");
+
+    // The rest waited
+    EXPECT_EQ(t.timer_ran, 0);
+    EXPECT_EQ(t.other_connected, 0);
+
+    // Nothing to do : the time runs out
+    {
+        nl_socket *sockets[2] = { server, client };
+        auto start             = std::chrono::steady_clock::now();
+
+        EXPECT_EQ(NL_loop_run_sockets(g_ape, sockets, 2, 60), 0);
+        EXPECT_GE(std::chrono::duration_cast<std::chrono::milliseconds>(
+                      std::chrono::steady_clock::now() - start)
+                      .count(),
+                  40);
+    }
+
+    // No socket : nothing to wait for
+    EXPECT_EQ(NL_loop_run_sockets(g_ape, NULL, 0, 1000), 0);
+
+    // The loop then handles what waited
+    NL_timer_create(g_ape, 300, cork_stop, NULL);
+    nl_running = 1;
+    NL_loop_run(g_ape);
+
+    EXPECT_EQ(t.timer_ran, 1);
+    EXPECT_EQ(t.other_connected, 1);
+
+    NL_destroy(g_ape);
+}

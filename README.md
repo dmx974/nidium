@@ -8,7 +8,7 @@
 
 ## Overview
 
-**nidium** lets you build high-framerate graphical applications, audio/video tools, 3D scenes, and network services in JavaScript — without shipping Chromium, Blink, WebKit, or Node.js. Designed from scratch in C++, it pairs **SpiderMonkey 153 ESR** with **Skia m159**, **ANGLE**, **Yoga 3**, **HarfBuzz 15.2**, **SDL3**, **FFmpeg 9.1**, **WASAPI / PortAudio**, and **libapenetwork** (OpenSSL 4 + c-ares).
+**nidium** lets you build high-framerate graphical applications, audio/video tools, 3D scenes, and network services in JavaScript — without shipping Chromium, Blink, WebKit, or Node.js. Designed from scratch in C++, it pairs **SpiderMonkey 153 ESR** with **Skia m159**, **ANGLE**, **Yoga 3**, **HarfBuzz 15.2**, **SDL3**, **FFmpeg 9.1**, **WASAPI / PortAudio**, and its own event loop (OpenSSL 4 + c-ares).
 
 Two products share the same C++ core (`libnidiumcore`):
 
@@ -40,7 +40,7 @@ Two products share the same C++ core (`libnidiumcore`):
 - **Zero-Copy Hardware Video**: FFmpeg 9.1 decoding with **VideoToolbox** on macOS and **D3D11VA** (`WGL_NV_DX_interop2`) on Windows so frames stay on the GPU.
 
 ### Networking, Storage & Concurrency
-- **Event Loop (`libapenetwork`)**: Non-blocking I/O over `kqueue` (macOS), `epoll` (Linux), and `wepoll` (Windows), with binary-heap nanosecond timers, `c-ares` async DNS, and **OpenSSL 4** TLS 1.3.
+- **Event Loop (`src/Loop`)**: Non-blocking I/O over `kqueue` (macOS), `epoll` (Linux), and `wepoll` (Windows), with binary-heap nanosecond timers, `c-ares` async DNS, and **OpenSSL 4** TLS 1.3.
 - **Protocols & Modules**: HTTP/HTTPS client & server (`llhttp`), WebSocket client & server, TCP (with optional LZ4) & UDP sockets, ES modules (`import` / `import()`) and CommonJS (`require()`).
 - **Storage & Security**: Embedded **LevelDB** (`DB`), sandboxed file access (`file://`, `user://`, `private://`, `<access>` directories, and security-scoped `window.openFileDialog()`), and worker `Thread`s with a unified `performance.now()` clock.
 
@@ -80,10 +80,10 @@ nidium-server -i
 
 ## Installation & Building from Source
 
-nidium uses **CMake 3.25+** and **Ninja**. `src/libapenetwork` is a git submodule, so clone recursively:
+nidium uses **CMake 3.25+** and **Ninja**:
 
 ```sh
-git clone --recursive https://github.com/nidium/Nidium.git
+git clone https://github.com/nidium/Nidium.git
 cd Nidium
 ```
 

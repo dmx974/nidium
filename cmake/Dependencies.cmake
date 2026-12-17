@@ -81,7 +81,7 @@ function(cmake_options out value)
     set(${out} "${options}" PARENT_SCOPE)
 endfunction()
 
-# --- Network (src/libapenetwork) -----------------------------------------------------
+# --- Network (src/Loop) ---------------------------------------------------------------
 
 set(zlib_url https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.gz)
 set(zlib_sha256 02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584)
@@ -151,16 +151,6 @@ else()
 endif()
 if(APPLE)
     target_link_libraries(dep::c-ares INTERFACE -lresolv)
-endif()
-
-# The API of epoll on Windows, compiled in libapenetwork (APENETWORK_WEPOLL_DIR)
-if(WIN32)
-    nidium_dependency(wepoll VERSION 1.5.8
-        URL https://github.com/piscisaureus/wepoll/archive/0598a791bf9cbbf480793d778930fc635b044980.tar.gz
-        SHA256 9998a17bac4a60ce16c2052c9f2e0d22689ca57d7db03a4e44412b28cddb22eb
-        INCLUDES .
-        FILES wepoll.c)
-    set(APENETWORK_WEPOLL_DIR ${NIDIUM_DEPS_DIR}/wepoll CACHE PATH "" FORCE)
 endif()
 
 # no-deprecated : only the current API is built, see OPENSSL_NO_DEPRECATED

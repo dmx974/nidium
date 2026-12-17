@@ -6,7 +6,7 @@
 #ifndef net_websocketclient_h__
 #define net_websocketclient_h__
 
-#include <ape_websocket.h>
+#include <nl_websocket.h>
 
 #include "Core/Events.h"
 #include "Net/HTTPParser.h"
@@ -27,7 +27,7 @@ public:
     };
 
     WebSocketClient(uint16_t port, const char *url, const char *ip);
-    bool connect(bool ssl, ape_global *ape, bool verifyCertificate = true);
+    bool connect(bool ssl, nl_global *ape, bool verifyCertificate = true);
     void write(uint8_t *data, size_t len, bool binary = false);
     void close();
     void ping();
@@ -52,7 +52,7 @@ protected:
 private:
     char m_HandShakeKey[32];
     char *m_ComputedKey;
-    ape_socket *m_Socket;
+    nl_socket *m_Socket;
     char *m_Host;
     char *m_URL;
     uint16_t m_Port;

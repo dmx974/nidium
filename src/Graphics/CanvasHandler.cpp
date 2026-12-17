@@ -699,7 +699,7 @@ void CanvasHandler::dispatchMouseEvents(LayerizeContext &layerContext)
     /*
         |evlist| is the list of event regarding |this| canvas.
     */
-    ape_pool_list_t *evlist = NULL;
+    nl_pool_list_t *evlist = NULL;
 
     /*
         Loop through all new events.
@@ -746,7 +746,7 @@ void CanvasHandler::dispatchMouseEvents(LayerizeContext &layerContext)
             ev.inc();
 
             if (!evlist) {
-                evlist = ape_new_pool_list(0, 4);
+                evlist = nl_new_pool_list(0, 4);
             }
 
             /* 
@@ -755,7 +755,7 @@ void CanvasHandler::dispatchMouseEvents(LayerizeContext &layerContext)
             */
             InputEvent *dup = ev.dupWithHandler(this);
 
-            ape_pool_push(evlist, dup);
+            nl_pool_push(evlist, dup);
         }
     }
 
@@ -764,7 +764,7 @@ void CanvasHandler::dispatchMouseEvents(LayerizeContext &layerContext)
         /*
             m_NidiumContext->m_CanvasEventsCanvas is a set of all lists
         */
-        ape_pool_push(&m_NidiumContext->m_CanvasEventsCanvas, evlist);
+        nl_pool_push(&m_NidiumContext->m_CanvasEventsCanvas, evlist);
     }
 }
 

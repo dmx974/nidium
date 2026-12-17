@@ -84,7 +84,7 @@ JSHTTP *JSHTTP::Constructor(v8::Isolate *cx,
     JSHTTP *jshttp = new JSHTTP(curl.ptr());
 
     jshttp->m_HTTP
-        = new HTTP(static_cast<ape_global *>(NidiumJS::GetContextPrivate(cx)));
+        = new HTTP(static_cast<nl_global *>(NidiumJS::GetContextPrivate(cx)));
     jshttp->m_HTTP->setPrivate(jshttp);
     jshttp->m_HTTPRequest = req;
 

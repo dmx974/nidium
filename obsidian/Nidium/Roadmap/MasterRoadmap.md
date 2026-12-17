@@ -60,7 +60,7 @@ Portable Windows build tools used for the initial port
 
 - [x] `ape_event_wepoll.c`: reads level-triggered, `EPOLLOUT` only while a write would block (`events_want_write()`), cleared once reported
 - [x] Winsock: `port/windows.h` + `ape_port_windows.c` (WSA errors → errno, `writev` → `WSASend`, `vasprintf`, random bytes), no `sendfile()`
-- [x] `APE_loop_wakeup()`: pair of loopback UDP sockets; `timeBeginPeriod(1)` for the timers
+- [x] `APE_loop_wakeup()`: pair of loopback UDP sockets; `timeBeginPeriod(1)` for the timers. Since 2026-12-17 (`src/Loop`, `NL_loop_wakeup()`): a packet posted to the completion port of wepoll (`epoll_wake()`), 1.7 µs instead of 4.7 µs (`tests/bench/loop-wake`)
 - [x] Clock: `QueryPerformanceCounter`
 - [x] `network-unittests`: 67 / 67
 
@@ -83,7 +83,7 @@ Portable Windows build tools used for the initial port
 - [x] Audio & video: native WASAPI output (`IAudioClient3`/MMCSS) + PortAudio fallback, FFmpeg 9.1 with clang-cl, D3D11VA zero-copy GPU video decoding (`WGL_NV_DX_interop2`), 17 native DSP nodes, MIDI input
 - [x] Frontend tests (~470 including AV/DSP/UIKit/WebGL 2/NML 2/RichText/Debugger): all pass except the 4 server ones, `Canvas.fillRect`/`Canvas.left`, and the 2 `SourceNode open in*` (as on macOS)
 - [ ] HiDPI: `backingStorePixelRatio()` is 1 (the window has the size of the application in pixels)
-- [ ] **Later** — verify Windows system root certificates from a clean checkout. The local `ape_ssl.c` reads the Windows ROOT store, but the pinned libapenetwork revision `744aa5b` lacks that change. Test trust and rejection before closing this item.
+- [ ] **Later** — verify Windows system root certificates from a clean checkout. `src/Loop/nl_ssl.c` reads the Windows ROOT store (the code of libapenetwork `ab5b1ad`, in the tree since 2026-12-17). Test trust and rejection before closing this item.
 
 Bugs found by the port, on every system: the GL coop shader didn't make `gl_FragCoord` relative to the canvas, `JSImage` deleted its path twice when the stream couldn't be created, new surfaces weren't cleared.
 
@@ -219,7 +219,7 @@ The standard DOM targets React and Vue compatibility. It remains opt-in via `<ap
 
 ## Runtime and network
 
-- [ ] **Later** — add IPv6 DNS resolution and verify address handling in libapenetwork. The current path assumes IPv4.
+- [ ] **Later** — add IPv6 DNS resolution and verify address handling in the loop (`src/Loop/nl_dns.c`). The current path assumes IPv4.
 - [ ] **Later** — replace the old gyp/konstructor module generator (`module_kreator.py` in NidiumTools) with a CMake module example. Test the Windows loader from Phase 3.
 - [ ] **Later** — reproduce startup of an HTTP-served application. Scripts and modules can run, but embedded framework dependencies such as `AnimationBlock` previously failed to resolve.
 - [ ] **Later** — guard resource loading on HTTP 4xx/5xx. `src/Net/HTTP.cpp` calls `onHeader()` with the status switch disabled. `HTTPStream::onError()` has an error branch, yet a missing script can still be passed its error body. Test script rejection and preserve access to status and body for general HTTP callers.

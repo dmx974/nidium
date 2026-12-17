@@ -20,7 +20,7 @@
 #include <stdint.h>
 #include <sys/param.h>
 
-#include <ape_array.h>
+#include <nl_array.h>
 
 
 namespace Nidium {

@@ -6,7 +6,7 @@ description: What is nidium
 
 **nidium** is a native C++ rendering engine and JavaScript runtime for desktop applications, creative tools, games, and network servers — without a browser.
 
-Unlike Electron or webview wrappers, nidium does not ship Chromium, Blink, WebKit, or Node.js. It implements its own lightweight rendering, layout, audio, video, and networking stack directly in C++ on top of **SpiderMonkey 153 ESR**, **Skia m159** (Metal on macOS, OpenGL 3.2+ core on Windows and Linux), **ANGLE**, **Yoga 3**, **HarfBuzz 15.2**, **SDL3**, **FFmpeg 9.1**, **WASAPI / PortAudio**, and **libapenetwork** (OpenSSL 4 + c-ares).
+Unlike Electron or webview wrappers, nidium does not ship Chromium, Blink, WebKit, or Node.js. It implements its own lightweight rendering, layout, audio, video, and networking stack directly in C++ on top of **SpiderMonkey 153 ESR**, **Skia m159** (Metal on macOS, OpenGL 3.2+ core on Windows and Linux), **ANGLE**, **Yoga 3**, **HarfBuzz 15.2**, **SDL3**, **FFmpeg 9.1**, **WASAPI / PortAudio**, and its own event loop (OpenSSL 4 + c-ares).
 
 Related topic: [Reinventing the wheel](../misc/reinventing-the-wheel.md).
 

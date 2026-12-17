@@ -14,7 +14,7 @@
 #include <sys/stat.h>
 
 #include "Binding/JSApi.h"
-#include <ape_netlib.h>
+#include <nl_netlib.h>
 
 #include "Core/Utils.h"
 #include "Core/Context.h"
@@ -32,9 +32,9 @@ using Nidium::IO::Stream;
 using Nidium::IO::FileStream;
 using Nidium::Binding::JSNFS;
 
-/* Declared by libapenetwork (C) */
+/* Declared by the loop (C, src/Loop) */
 extern "C" {
-unsigned long _ape_seed;
+unsigned long _nl_seed;
 }
 
 namespace Nidium {
@@ -102,8 +102,8 @@ bool listdir(JSNFS *nfs, DIR *dir, std::string fullpath, int strip)
 
 static Core::Context *initNidiumJS()
 {
-    _ape_seed       = time(NULL) ^ (getpid() << 16);
-    ape_global *net = APE_init();
+    _nl_seed       = time(NULL) ^ (getpid() << 16);
+    nl_global *net = NL_init();
     return new Core::Context(net);
 }
 

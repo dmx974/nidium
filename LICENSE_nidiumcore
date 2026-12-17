@@ -925,7 +925,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 ###############################################################################
-libapenetwork - Fast cross-platform async network library 
+nidium loop (src/Loop, formerly libapenetwork) - Fast cross-platform async network library 
 ###############################################################################
 
 MIT License

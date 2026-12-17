@@ -26,7 +26,7 @@
 #include "Core/SharedMessages.h"
 
 
-struct _ape_htable;
+struct _nl_htable;
 
 namespace Nidium {
 namespace Core {
@@ -38,7 +38,7 @@ class JSModuleLoader;
 class JSModules;
 template<typename T>class ClassMapper;
 
-typedef struct _ape_global ape_global;
+typedef struct _nl_global nl_global;
 
 class NidiumJSDelegate;
 
@@ -72,7 +72,7 @@ typedef v8::Local<v8::Object> (*ReadStructuredCloneOp)(v8::Isolate *cx,
 class NidiumJS
 {
 public:
-    explicit NidiumJS(ape_global *net, Core::Context *context);
+    explicit NidiumJS(nl_global *net, Core::Context *context);
     ~NidiumJS();
 
     enum Sctag : uint32_t
@@ -85,11 +85,11 @@ public:
     /* The isolate : |cx| everywhere, as it was a JSContext */
     v8::Isolate *m_Cx;
 
-    struct _ape_global *m_Net;
+    struct _nl_global *m_Net;
 
     static NidiumJS *GetObject(v8::Isolate *cx = NULL);
-    static ape_global *GetNet();
-    static void InitNet(ape_global *net);
+    static nl_global *GetNet();
+    static void InitNet(nl_global *net);
 
     /* Starts V8, once for the process */
     static void Init();
@@ -155,7 +155,7 @@ public:
 
     void gc();
     bool maybeGC();
-    void bindNetObject(ape_global *net);
+    void bindNetObject(nl_global *net);
 
     void setStructuredCloneAddition(WriteStructuredCloneOp write,
                                     ReadStructuredCloneOp read)

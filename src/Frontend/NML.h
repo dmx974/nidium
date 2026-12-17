@@ -6,7 +6,7 @@
 #ifndef frontend_nml_h__
 #define frontend_nml_h__
 
-#include <ape_netlib.h>
+#include <nl_netlib.h>
 
 #include <rapidxml.hpp>
 
@@ -45,7 +45,7 @@ typedef struct _NMLTag
 class NML : public Core::Messages
 {
 public:
-    explicit NML(_ape_global *net);
+    explicit NML(_nl_global *net);
     ~NML();
 
     typedef enum {
@@ -172,7 +172,7 @@ private:
                                       rapidxml::xml_node<> &node);
 
     bool loadData(char *data, size_t len, rapidxml::xml_document<> &doc);
-    ape_global *m_Net;
+    nl_global *m_Net;
     IO::Stream *m_Stream;
     Assets *m_Assets = nullptr;
 

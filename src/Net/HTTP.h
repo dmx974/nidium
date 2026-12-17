@@ -10,7 +10,7 @@
 #include <vector>
 #include <utility>
 
-#include <ape_netlib.h>
+#include <nl_netlib.h>
 
 #define HTTP_MAX_CL (1024ULL * 1024ULL * 1024ULL * 2ULL)
 #define HTTP_DEFAULT_TIMEOUT 15000
@@ -269,8 +269,8 @@ public:
 
     const static char *HTTPErrorDescription[];
 
-    ape_global *m_Net;
-    ape_socket *m_CurrentSock;
+    nl_global *m_Net;
+    nl_socket *m_CurrentSock;
 
     /*
         How long the server can stay silent while it's waited for, in
@@ -371,7 +371,7 @@ public:
         return m_Path.c_str();
     }
 
-    HTTP(ape_global *n);
+    HTTP(nl_global *n);
     ~HTTP();
 
 protected:
@@ -380,12 +380,12 @@ protected:
     bool onHTTPBody(const char *data, size_t len) override;
 
 private:
-    static void OnConnected(ape_socket *s, ape_global *ape, void *arg);
-    static void OnDisconnect(ape_socket *s, ape_global *ape, void *arg);
-    static void OnRead(ape_socket *s,
+    static void OnConnected(nl_socket *s, nl_global *ape, void *arg);
+    static void OnDisconnect(nl_socket *s, nl_global *ape, void *arg);
+    static void OnRead(nl_socket *s,
                        const uint8_t *data,
                        size_t len,
-                       ape_global *ape,
+                       nl_global *ape,
                        void *arg);
     static int OnTimeout(void *arg);
 

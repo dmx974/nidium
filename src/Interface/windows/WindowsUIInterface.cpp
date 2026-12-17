@@ -22,7 +22,7 @@
 #include <string>
 #include <vector>
 
-#include <ape_netlib.h>
+#include <nl_netlib.h>
 
 #include <SDL3/SDL.h>
 
@@ -170,9 +170,9 @@ void UIWindowsInterface::runLoop()
     */
     this->startDisplayLink();
 
-    APE_timer_create(m_Gnet, 1, UIInterface::HandleEvents,
+    NL_timer_create(m_Gnet, 1, UIInterface::HandleEvents,
                      static_cast<void *>(this));
-    APE_loop_run(m_Gnet);
+    NL_loop_run(m_Gnet);
 }
 
 void UIWindowsInterface::quitApplication()
@@ -231,7 +231,7 @@ void UIWindowsInterface::hideWindow()
         /* Nothing to draw : no need to wake up at each refresh */
         this->stopDisplayLink();
 
-        APE_timer_setlowresolution(this->m_Gnet, 1);
+        NL_timer_setlowresolution(this->m_Gnet, 1);
     }
 }
 
@@ -247,7 +247,7 @@ void UIWindowsInterface::showWindow()
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
 
-        APE_timer_setlowresolution(this->m_Gnet, 0);
+        NL_timer_setlowresolution(this->m_Gnet, 0);
 
         this->startDisplayLink();
     }
@@ -894,7 +894,7 @@ void UIWindowsInterface::onSizeMove(bool started)
     }
 }
 
-static void PumpApeSocketsOnce(ape_global *ape)
+static void PumpLoopSocketsOnce(nl_global *ape)
 {
     if (!ape) {
         return;
@@ -906,7 +906,7 @@ static void PumpApeSocketsOnce(ape_global *ape)
     }
 
     for (int i = 0; i < nfd; i++) {
-        ape_event_descriptor *evd = events_get_current_evd(&ape->events, i);
+        nl_event_descriptor *evd = events_get_current_evd(&ape->events, i);
         if (!evd) {
             continue;
         }
@@ -915,59 +915,59 @@ static void PumpApeSocketsOnce(ape_global *ape)
         int fd    = evd->fd;
 
         switch (evd->type) {
-            case APE_EVENT_SOCKET: {
-                ape_socket *cursocket = APE_EVENT_SOCKET_PTR(evd);
-                if (cursocket->states.type == APE_SOCKET_TP_SERVER) {
+            case NL_EVENT_SOCKET: {
+                nl_socket *cursocket = NL_EVENT_SOCKET_PTR(evd);
+                if (cursocket->states.type == NL_SOCKET_TP_SERVER) {
                     if (bitev & EVENT_READ) {
-                        if (cursocket->states.proto == APE_SOCKET_PT_TCP
-                            || cursocket->states.proto == APE_SOCKET_PT_SSL) {
-                            ape_socket_accept(cursocket);
+                        if (cursocket->states.proto == NL_SOCKET_PT_TCP
+                            || cursocket->states.proto == NL_SOCKET_PT_SSL) {
+                            nl_socket_accept(cursocket);
                         } else {
-                            ape_socket_read_udp(cursocket);
+                            nl_socket_read_udp(cursocket);
                         }
                     }
-                } else if (cursocket->states.type == APE_SOCKET_TP_CLIENT) {
+                } else if (cursocket->states.type == NL_SOCKET_TP_CLIENT) {
                     if (bitev & EVENT_WRITE) {
-                        cursocket->states.flags &= ~APE_SOCKET_WOULD_BLOCK;
+                        cursocket->states.flags &= ~NL_SOCKET_WOULD_BLOCK;
                     }
-                    if (cursocket->states.proto != APE_SOCKET_PT_UDP
+                    if (cursocket->states.proto != NL_SOCKET_PT_UDP
                         && (bitev & EVENT_READ)
-                        && ape_socket_read(cursocket) == -1) {
+                        && nl_socket_read(cursocket) == -1) {
                         break;
-                    } else if (cursocket->states.proto == APE_SOCKET_PT_UDP
+                    } else if (cursocket->states.proto == NL_SOCKET_PT_UDP
                                && (bitev & EVENT_READ)) {
-                        ape_socket_read_udp(cursocket);
+                        nl_socket_read_udp(cursocket);
                     }
                     if (bitev & EVENT_WRITE) {
-                        if (cursocket->states.state == APE_SOCKET_ST_ONLINE
-                            && !(cursocket->states.flags & APE_SOCKET_WOULD_BLOCK)) {
-                            if (ape_socket_do_jobs(cursocket) == 1
+                        if (cursocket->states.state == NL_SOCKET_ST_ONLINE
+                            && !(cursocket->states.flags & NL_SOCKET_WOULD_BLOCK)) {
+                            if (nl_socket_do_jobs(cursocket) == 1
                                 && cursocket->callbacks.on_drain != NULL) {
                                 cursocket->callbacks.on_drain(
                                     cursocket, ape, cursocket->callbacks.arg);
                             }
-                        } else if (cursocket->states.state == APE_SOCKET_ST_PROGRESS) {
+                        } else if (cursocket->states.state == NL_SOCKET_ST_PROGRESS) {
                             int serror           = 0;
                             socklen_t serror_len = sizeof(serror);
                             if (getsockopt(fd, SOL_SOCKET, SO_ERROR,
                                            reinterpret_cast<char *>(&serror),
                                            &serror_len) == 0
                                 && serror == 0) {
-                                cursocket->states.state = APE_SOCKET_ST_ONLINE;
-                                ape_socket_connected(cursocket);
+                                cursocket->states.state = NL_SOCKET_ST_ONLINE;
+                                nl_socket_connected(cursocket);
                             } else {
-                                ape_socket_destroy(cursocket);
+                                nl_socket_destroy(cursocket);
                             }
                         }
                     }
                 }
                 break;
             }
-            case APE_EVENT_DELEGATE:
-                ((struct _ape_fd_delegate *)evd)
-                    ->on_io(fd, bitev, ((struct _ape_fd_delegate *)evd)->data, ape);
+            case NL_EVENT_DELEGATE:
+                ((struct _nl_fd_delegate *)evd)
+                    ->on_io(fd, bitev, ((struct _nl_fd_delegate *)evd)->data, ape);
                 break;
-            case APE_EVENT_WAKEUP:
+            case NL_EVENT_WAKEUP:
                 if (ape->events.wakeup_ack) {
                     ape->events.wakeup_ack(&ape->events);
                 }
@@ -983,11 +983,11 @@ void UIWindowsInterface::pumpModalLoop()
     if (!m_Gnet) {
         return;
     }
-    PumpApeSocketsOnce(m_Gnet);
-    ape_timers_process(m_Gnet);
+    PumpLoopSocketsOnce(m_Gnet);
+    nl_timers_process(m_Gnet);
     Core::Messages::DrainPending();
     /* Flush any socket writes produced by timers/callbacks right away */
-    PumpApeSocketsOnce(m_Gnet);
+    PumpLoopSocketsOnce(m_Gnet);
 }
 
 void UIWindowsInterface::onSizeMoveTick()
@@ -1000,7 +1000,7 @@ void UIWindowsInterface::onSizeMoveTick()
     }
     s_InTick = true;
 
-    /* Pump network sockets (CDP WebSockets, HTTP, WS), APE timers (JS timers,
+    /* Pump network sockets (CDP WebSockets, HTTP, WS), loop timers (JS timers,
        AV::Video::onTimer) and cross-thread Messages (audio/video/workers)
        while Win32 holds the main thread inside its modal size/move loop. */
     this->pumpModalLoop();
@@ -1237,7 +1237,7 @@ void UIWindowsInterface::displayLinkThread()
         /* The frame drawn now is displayed at the next vertical blank */
         this->displayTick(now + m_RefreshPeriod.load());
 
-        /* During Win32 modal size/move, APE_loop is blocked inside DefWindowProc.
+        /* During Win32 modal size/move, NL_loop is blocked inside DefWindowProc.
            Post a normal-priority coalesced tick message so animations & video
            keep running at full monitor refresh rate without WM_TIMER starvation. */
         if (m_InModalSizeMove.load(std::memory_order_acquire)

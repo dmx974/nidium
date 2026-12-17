@@ -8,7 +8,7 @@
 
 #include "unittest.h"
 
-#include <ape_netlib.h>
+#include <nl_netlib.h>
 #include <Core/Context.h>
 #include <Binding/JSHTTPServer.h>
 
@@ -31,16 +31,16 @@ TEST_F(JSHTTPServer, Simple)
 /*
 TEST_F(JSServer, Connection)
 {
-    ape_global * g_ape = APE_init();
+    nl_global * g_ape = NL_init();
     Nidium::Binding::NidiumJS njs(g_ape);
-    ape_socket *socket = APE_socket_new(APE_SOCKET_PT_TCP, 0, g_ape);
+    nl_socket *socket = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_ape);
     v8::Local<v8::Value> args;
     v8::Local<v8::Object> ret = JS_NewObjectForConstructor(cx, &HTTPServer_class, args);
     Nidium::Binding::JSHTTPServer server(ret, 8080, "0.0.0.0");
     Nidium::Binding::JSHTTPClientConnection conn(njs->m_Cx, &server, socket);
     EXPECT_EQ(conn.getHTTPServer(), &server);
 
-    APE_destroy(g_ape);
+    NL_destroy(g_ape);
 }
 */
 

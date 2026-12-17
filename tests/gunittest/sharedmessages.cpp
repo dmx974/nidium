@@ -30,8 +30,8 @@ TEST(SharedMessages, Message)
     EXPECT_TRUE(message.dataPtr() == &d);
     EXPECT_EQ(message.event(), 15);
 
-    message.setDest(&ape_running);
-    EXPECT_EQ(message.dest(), &ape_running);
+    message.setDest(&nl_running);
+    EXPECT_EQ(message.dest(), &nl_running);
     EXPECT_TRUE(message.prev == NULL);
 }
 

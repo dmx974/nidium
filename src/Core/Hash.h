@@ -10,12 +10,12 @@
 #include <string.h>
 #include <iterator>
 
-#include <ape_hash.h>
+#include <nl_hash.h>
 
 #include "Core/Utils.h"
 
 /*
-    C++ wrapper to ape_hash
+    C++ wrapper to nl_hash
 */
 
 namespace Nidium {
@@ -29,9 +29,9 @@ public:
     explicit Hash64(int size = 0)
     {
         if (!size) {
-            this->m_table = hashtbl_init(APE_HASH_INT);
+            this->m_table = hashtbl_init(NL_HASH_INT);
         } else {
-            this->m_table = hashtbl_init_with_size(APE_HASH_INT, size);
+            this->m_table = hashtbl_init_with_size(NL_HASH_INT, size);
         }
     }
     ~Hash64()
@@ -58,18 +58,18 @@ public:
     {
         hashtbl_set_cleaner(this->m_table, (val ? Hash64<T>::Cleaner : NULL));
     }
-    static void Cleaner(ape_htable_item_t *item)
+    static void Cleaner(nl_htable_item_t *item)
     {
         delete static_cast<T>(item->content.addrs);
     }
 
-    struct _ape_htable *accessCStruct() const
+    struct _nl_htable *accessCStruct() const
     {
         return m_table;
     }
 
 private:
-    struct _ape_htable *m_table;
+    struct _nl_htable *m_table;
 };
 // }}}
 
@@ -81,9 +81,9 @@ public:
     Hash(int size = 0)
     {
         if (!size) {
-            this->m_table = hashtbl_init(APE_HASH_STR);
+            this->m_table = hashtbl_init(NL_HASH_STR);
         } else {
-            this->m_table = hashtbl_init_with_size(APE_HASH_STR, size);
+            this->m_table = hashtbl_init_with_size(NL_HASH_STR, size);
         }
     }
     ~Hash()
@@ -110,11 +110,11 @@ public:
     {
         hashtbl_set_cleaner(this->m_table, (val ? Hash<T>::Cleaner : NULL));
     }
-    static void Cleaner(ape_htable_item_t *item)
+    static void Cleaner(nl_htable_item_t *item)
     {
         delete static_cast<T>(item->content.addrs);
     }
-    struct _ape_htable *accessCStruct() const
+    struct _nl_htable *accessCStruct() const
     {
         return this->m_table;
     }
@@ -122,7 +122,7 @@ public:
     class iterator : public std::iterator<std::input_iterator_tag, T>
     {
     public:
-        iterator(ape_htable_item_t *ptr) : m_ptr(ptr)
+        iterator(nl_htable_item_t *ptr) : m_ptr(ptr)
         {
         }
         iterator &operator++()
@@ -140,7 +140,7 @@ public:
         }
 
     private:
-        ape_htable_item_t *m_ptr;
+        nl_htable_item_t *m_ptr;
     };
 
     iterator begin()
@@ -158,7 +158,7 @@ public:
     }
 
 private:
-    struct _ape_htable *m_table;
+    struct _nl_htable *m_table;
 };
 // }}}
 
@@ -169,7 +169,7 @@ class Hash<uint32_t> : public NonCopyable
 public:
     Hash()
     {
-        this->m_table = hashtbl_init(APE_HASH_STR);
+        this->m_table = hashtbl_init(NL_HASH_STR);
     }
     ~Hash()
     {
@@ -192,7 +192,7 @@ public:
     }
 
 private:
-    struct _ape_htable *m_table;
+    struct _nl_htable *m_table;
 };
 // }}}
 

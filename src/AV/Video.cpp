@@ -47,7 +47,7 @@ namespace AV {
 // XXX : Well, Video need a better interaction with Audio.
 // There's a lot of little hack to work nicely with it.
 
-Video::Video(ape_global *n)
+Video::Video(nl_global *n)
     : m_Net(n),
       m_AudioSource(NULL), m_FrameCbk(NULL), m_FrameCbkArg(NULL),
       m_Shutdown(false), m_LastPts(0),
@@ -1503,7 +1503,7 @@ void Video::scheduleDisplay(int delay)
 
     this->clearTimer();
 
-    m_TimerId = APE_timer_getid(APE_timer_create(m_Net, delay < 1 ? 1 : delay,
+    m_TimerId = NL_timer_getid(NL_timer_create(m_Net, delay < 1 ? 1 : delay,
                                                  Video::display, this));
     m_HasTimer = true;
 }
@@ -1511,7 +1511,7 @@ void Video::scheduleDisplay(int delay)
 void Video::clearTimer()
 {
     if (m_HasTimer) {
-        APE_timer_clearbyid(m_Net, m_TimerId, 1);
+        NL_timer_clearbyid(m_Net, m_TimerId, 1);
         m_HasTimer = false;
     }
 }

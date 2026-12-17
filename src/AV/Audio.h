@@ -14,7 +14,7 @@
 #include <atomic>
 #include <vector>
 
-#include <ape_netlib.h>
+#include <nl_netlib.h>
 #include "Core/SharedMessages.h"
 
 #include "AV.h"
@@ -36,7 +36,7 @@ typedef void (*AudioMessageCallback)(void *custom);
 class Audio
 {
 public:
-    Audio(ape_global *net,
+    Audio(nl_global *net,
           unsigned int bufferSize = 0,
           unsigned int channels = 2,
           unsigned int sampleRate = 44100);
@@ -77,7 +77,7 @@ public:
         }
     };
 
-    ape_global *m_Net;
+    nl_global *m_Net;
 
     AudioParameters *m_OutputParameters;
     Core::SharedMessages *m_SharedMsg;

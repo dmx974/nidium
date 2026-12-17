@@ -15,9 +15,9 @@
 #include "WindowsUIInterface.h"
 #include "System.h"
 
-/* Declared by libapenetwork (C) */
+/* Declared by the loop (C, src/Loop) */
 extern "C" {
-unsigned long _ape_seed;
+unsigned long _nl_seed;
 }
 
 namespace Nidium {
@@ -100,7 +100,7 @@ int main(int argc, char **argv)
     Nidium::Core::Utils::StartupMark("interface");
 
     Nidium::Interface::__NidiumUI = &UI;
-    _ape_seed = time(NULL) ^ (_getpid() << 16);
+    _nl_seed = time(NULL) ^ (_getpid() << 16);
 
     /* The arguments are UTF-8 : the code page of the process (nidium.manifest) */
     const char *nml = argc > 1 ? argv[1] : "embed://default.nml";

@@ -7,7 +7,7 @@
 #include "Binding/JSWeb.h"
 #include "Binding/TypeScript.h"
 
-#include <ape_timers_next.h>
+#include <nl_timers_next.h>
 
 #include "IO/Stream.h"
 #include "Binding/JSUtils.h"
@@ -213,11 +213,11 @@ bool JSGlobal::JS_setImmediate(v8::Isolate *cx, JSCallArgs &args)
     struct nidium_sm_timer *params
         = new nidium_sm_timer(cx, m_Instance.get(cx), args, 1);
 
-    ape_timer_async_t *async
-        = APE_async(static_cast<ape_global *>(NidiumJS::GetContextPrivate(cx)),
+    nl_timer_async_t *async
+        = NL_async(static_cast<nl_global *>(NidiumJS::GetContextPrivate(cx)),
                     nidium_timerng_wrapper, static_cast<void *>(params));
 
-    APE_async_setclearfunc(async, nidium_timer_deleted);
+    NL_async_setclearfunc(async, nidium_timer_deleted);
 
     args.rval().setNull();
 
@@ -236,14 +236,14 @@ bool JSGlobal::JS_setTimeout(v8::Isolate *cx, JSCallArgs &args)
     struct nidium_sm_timer *params
         = new nidium_sm_timer(cx, m_Instance.get(cx), args, 2);
 
-    ape_timer_t *timer = APE_timer_create(
-        static_cast<ape_global *>(NidiumJS::GetContextPrivate(cx)), nidium_max(ms, 8),
+    nl_timer_t *timer = NL_timer_create(
+        static_cast<nl_global *>(NidiumJS::GetContextPrivate(cx)), nidium_max(ms, 8),
         nidium_timerng_wrapper, static_cast<void *>(params));
 
-    APE_timer_unprotect(timer);
-    APE_timer_setclearfunc(timer, nidium_timer_deleted);
+    NL_timer_unprotect(timer);
+    NL_timer_setclearfunc(timer, nidium_timer_deleted);
 
-    args.rval().setNumber(static_cast<double>(APE_timer_getid(timer)));
+    args.rval().setNumber(static_cast<double>(NL_timer_getid(timer)));
 
     return true;
 }
@@ -262,14 +262,14 @@ bool JSGlobal::JS_setInterval(v8::Isolate *cx, JSCallArgs &args)
 
     params->ms = nidium_max(8, ms);
 
-    ape_timer_t *timer = APE_timer_create(
-        static_cast<ape_global *>(NidiumJS::GetContextPrivate(cx)), params->ms,
+    nl_timer_t *timer = NL_timer_create(
+        static_cast<nl_global *>(NidiumJS::GetContextPrivate(cx)), params->ms,
         nidium_timerng_wrapper, static_cast<void *>(params));
 
-    APE_timer_unprotect(timer);
-    APE_timer_setclearfunc(timer, nidium_timer_deleted);
+    NL_timer_unprotect(timer);
+    NL_timer_setclearfunc(timer, nidium_timer_deleted);
 
-    args.rval().setNumber(static_cast<double>(APE_timer_getid(timer)));
+    args.rval().setNumber(static_cast<double>(NL_timer_getid(timer)));
 
     return true;
 }
@@ -287,7 +287,7 @@ bool JSGlobal::JS_clearTimeout(v8::Isolate *cx, JSCallArgs &args)
         return true;
     }
 
-    APE_timer_clearbyid(static_cast<ape_global *>(NidiumJS::GetContextPrivate(cx)),
+    NL_timer_clearbyid(static_cast<nl_global *>(NidiumJS::GetContextPrivate(cx)),
                         static_cast<uint64_t>(identifier), 0);
 
     return true;
