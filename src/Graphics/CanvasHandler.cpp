@@ -759,6 +759,8 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
 
     int maxChildrenWidth  = p_Width.getCachedValue(),
         maxChildrenHeight = p_Height.getCachedValue();
+    /* A translation applied to the position of this canvas, which its children follow */
+    float shiftLeft = 0, shiftTop = 0;
     /* What follows the children of a box of CSS, in what it scrolls : its padding and its border */
     int edgeRight = 0, edgeBottom = 0;
 
@@ -781,8 +783,12 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
             cleft = layerContext.m_pLeft;
             ctop  = layerContext.m_pTop;
         } else {
-            /* Relative to the window : to the area of the application in it */
-            ctop = m_NidiumContext->getContentTop();
+            /*
+                Relative to the window : to the area of the application in
+                it, moved as its parents are
+            */
+            cleft = layerContext.m_tLeft;
+            ctop  = m_NidiumContext->getContentTop() + layerContext.m_tTop;
         }
         /*
             Set the absolute position
@@ -801,8 +807,10 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
                     Pure 2D translation fast path: shift cached coords directly so
                     thousands of moving elements skip SkMatrix concat & per-item save/clip.
                 */
-                p_Left.setCachedValue(p_Left.getCachedValue() + t.translateX);
-                p_Top.setCachedValue(p_Top.getCachedValue() + t.translateY);
+                shiftLeft = t.translateX;
+                shiftTop  = t.translateY;
+                p_Left.setCachedValue(p_Left.getCachedValue() + shiftLeft);
+                p_Top.setCachedValue(p_Top.getCachedValue() + shiftTop);
             } else {
                 float ox = p_Left.getCachedValue() + nwidth * t.originX;
                 float oy = p_Top.getCachedValue() + nheight * t.originY;
@@ -972,14 +980,16 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
 
             struct LayerizeContext ctx
                 = {.m_Layer      = layerContext.m_Layer,
-                   .m_pLeft      = tmpLeft + layerContext.m_pLeft + offsetLeft,
-                   .m_pTop       = tmpTop  + layerContext.m_pTop  + offsetTop,
+                   .m_pLeft      = tmpLeft + layerContext.m_pLeft + offsetLeft + shiftLeft,
+                   .m_pTop       = tmpTop  + layerContext.m_pTop  + offsetTop + shiftTop,
                    .m_aOpacity   = popacity,
                    .m_aZoom      = m_Zoom,
                    .m_Clip       = layerContext.m_Clip,
                    .m_Matrix     = m_Matrix,
                    .m_ClipMatrix = layerContext.m_ClipMatrix,
-                   .m_Transformed = m_Transformed};
+                   .m_Transformed = m_Transformed,
+                   .m_tLeft      = layerContext.m_tLeft + shiftLeft,
+                   .m_tTop       = layerContext.m_tTop + shiftTop};
 
             cur->layerize(ctx, compList, draw, frame);
 

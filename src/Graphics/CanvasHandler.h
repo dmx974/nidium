@@ -83,9 +83,18 @@ struct LayerizeContext
     SkMatrix m_Matrix;
     SkMatrix m_ClipMatrix;
     bool m_Transformed;
+    /*
+        What the parents that are only translated moved by : they have no
+        matrix (their position is shifted), and it's already in m_pLeft and
+        m_pTop. For the canvases that aren't placed from these.
+    */
+    float m_tLeft = 0.;
+    float m_tTop  = 0.;
 
     void reset()
     {
+        m_tLeft      = 0.;
+        m_tTop       = 0.;
         m_Layer      = NULL;
         m_pLeft      = 0.;
         m_pTop       = 0.;
