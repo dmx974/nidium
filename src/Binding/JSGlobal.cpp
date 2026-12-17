@@ -541,6 +541,121 @@ bool JSGlobal::DefinePerformance(v8::Isolate *cx, v8::Local<v8::Object> global)
            && JSUtils::DefineProperty(cx, global, "performance", performance, 0);
 }
 
+// {{{ Error.prototype.lineNumber, columnNumber, fileName
+/*
+    Where an error comes from, as SpiderMonkey told on every error : the
+    framework reads it (the line of a syntax error in the dev mode, what the
+    "error" event of a standard application says). V8 only tells its embedder :
+    where the parser stopped for a SyntaxError, where the error was made
+    otherwise.
+*/
+static v8::Local<v8::Message>
+ErrorMessage(const v8::FunctionCallbackInfo<v8::Value> &info)
+{
+    if (!info.This()->IsNativeError()) {
+        return v8::Local<v8::Message>();
+    }
+
+    return v8::Exception::CreateMessage(info.GetIsolate(), info.This());
+}
+
+static void Error_lineNumber(const v8::FunctionCallbackInfo<v8::Value> &info)
+{
+    v8::Isolate *cx = info.GetIsolate();
+    v8::HandleScope scope(cx);
+    v8::Local<v8::Message> message = ErrorMessage(info);
+
+    if (!message.IsEmpty()) {
+        info.GetReturnValue().Set(
+            message->GetLineNumber(cx->GetCurrentContext()).FromMaybe(0));
+    }
+}
+
+/* From 1, as the lines */
+static void Error_columnNumber(const v8::FunctionCallbackInfo<v8::Value> &info)
+{
+    v8::Isolate *cx = info.GetIsolate();
+    v8::HandleScope scope(cx);
+    v8::Local<v8::Message> message = ErrorMessage(info);
+
+    if (!message.IsEmpty()) {
+        info.GetReturnValue().Set(
+            message->GetStartColumn(cx->GetCurrentContext()).FromMaybe(-1) + 1);
+    }
+}
+
+static void Error_fileName(const v8::FunctionCallbackInfo<v8::Value> &info)
+{
+    v8::Isolate *cx = info.GetIsolate();
+    v8::HandleScope scope(cx);
+    v8::Local<v8::Message> message = ErrorMessage(info);
+
+    if (message.IsEmpty()) {
+        return;
+    }
+
+    v8::Local<v8::Value> name = message->GetScriptResourceName();
+
+    if (!name.IsEmpty() && name->IsString()) {
+        info.GetReturnValue().Set(name);
+    } else {
+        info.GetReturnValue().SetEmptyString();
+    }
+}
+
+/* An error that is given another place keeps it, as a property of its own */
+static void Error_setLocation(const v8::FunctionCallbackInfo<v8::Value> &info)
+{
+    v8::Isolate *cx = info.GetIsolate();
+    v8::HandleScope scope(cx);
+    v8::Local<v8::Value> name = info.DataV2().As<v8::Value>();
+
+    if (info.This()->IsObject() && name->IsName() && info.Length() > 0) {
+        info.This().As<v8::Object>()
+            ->DefineOwnProperty(cx->GetCurrentContext(), name.As<v8::Name>(),
+                                info[0], v8::DontEnum)
+            .FromMaybe(false);
+    }
+}
+
+static void DefineErrorLocation(v8::Isolate *cx, v8::Local<v8::Object> global)
+{
+    v8::HandleScope scope(cx);
+    v8::Local<v8::Context> context = cx->GetCurrentContext();
+    v8::Local<v8::Value> ctor, proto;
+
+    if (!global->Get(context, JSUtils::Name(cx, "Error")).ToLocal(&ctor)
+        || !ctor->IsObject()
+        || !ctor.As<v8::Object>()
+                ->Get(context, JSUtils::Name(cx, "prototype"))
+                .ToLocal(&proto)
+        || !proto->IsObject()) {
+        return;
+    }
+
+    static const struct {
+        const char *name;
+        v8::FunctionCallback getter;
+    } properties[] = { { "lineNumber", Error_lineNumber },
+                       { "columnNumber", Error_columnNumber },
+                       { "fileName", Error_fileName } };
+
+    for (const auto &property : properties) {
+        v8::Local<v8::String> name = JSUtils::Name(cx, property.name);
+        v8::Local<v8::Function> getter, setter;
+
+        if (!v8::Function::New(context, property.getter).ToLocal(&getter)
+            || !v8::Function::New(context, Error_setLocation, name)
+                    .ToLocal(&setter)) {
+            return;
+        }
+
+        proto.As<v8::Object>()->SetAccessorProperty(name, getter, setter,
+                                                    v8::DontEnum);
+    }
+}
+// }}}
+
 bool JSGlobal::ThrowDOMException(v8::Isolate *cx, const char *name,
                                  const char *message)
 {
@@ -627,6 +742,9 @@ void JSGlobal::RegisterObject(v8::Isolate *cx,
 
     /* performance : the clock of the frames, started with the process */
     JSGlobal::DefinePerformance(cx, global);
+
+    /* error.lineNumber, as with SpiderMonkey */
+    DefineErrorLocation(cx, global);
 
     /* URL, URLSearchParams, TextEncoder, TextDecoder */
     JSWeb::RegisterObject(cx, global);

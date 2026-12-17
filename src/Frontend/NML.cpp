@@ -138,6 +138,41 @@ bool callNMLCallback(NML *instance, NML::tag_callback cbk, rapidxml::xml_node<> 
     return true;
 }
 
+/*
+    The XML parser gives the text of a <script> as it's written, markup included
+    (patch/rapidxml_nml2.patch: the code needs no escaping). A CDATA section around
+    the code, which a standard document has, is then still there: its two marks
+    become spaces, in place, so that the lines of the code stay where they are.
+*/
+static void BlankCDATA(char *text, size_t len)
+{
+    static const char kOpen[]  = "<![CDATA[";
+    static const char kClose[] = "]]>";
+    const size_t openLen       = sizeof(kOpen) - 1;
+    const size_t closeLen      = sizeof(kClose) - 1;
+    size_t start = 0, end = len;
+
+    if (!text) {
+        return;
+    }
+
+    while (start < len && isspace(static_cast<unsigned char>(text[start]))) {
+        start++;
+    }
+    while (end > start && isspace(static_cast<unsigned char>(text[end - 1]))) {
+        end--;
+    }
+
+    if (end - start < openLen + closeLen
+        || strncmp(text + start, kOpen, openLen) != 0
+        || strncmp(text + end - closeLen, kClose, closeLen) != 0) {
+        return;
+    }
+
+    memset(text + start, ' ', openLen);
+    memset(text + end - closeLen, ' ', closeLen);
+}
+
 static int findLine(const char *str, const char *originalStr, const char *chr)
 {
     int line = 1;
@@ -293,6 +328,9 @@ v8::Local<v8::Object> NML::BuildLSTFromNode(v8::Isolate *cx, rapidxml::xml_node<
                         || !strncasecmp(child->name(), CONST_STR_LEN("nss"))) {
                     v8::Local<v8::Object> objChildren = JSUtils::NewObject(cx);
                     v8::Local<v8::Object> childrenArray = JSUtils::NewArray(cx, 1);
+
+                    BlankCDATA(child->value(), child->value_size());
+
                     v8::Local<v8::String> typeStr = NODE_STR("textNode", 8);
                     v8::Local<v8::String> childStr = NODE_STR(child->value(), child->value_size());
 
@@ -797,6 +835,7 @@ NML::nidium_xml_ret_t NML::loadAssets(rapidxml::xml_node<> &node)
             if (cdata && child->value_size() == 0) {
                 item->setContent(cdata->value(), cdata->value_size(), true);
             } else {
+                BlankCDATA(child->value(), child->value_size());
                 item->setContent(child->value(), child->value_size(), true);
             }
         }
