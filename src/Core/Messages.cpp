@@ -12,8 +12,8 @@
 #include <assert.h>
 #include <mutex>
 
-#include <ape_netlib.h>
-#include <ape_events_loop.h>
+#include <nl_netlib.h>
+#include <nl_events_loop.h>
 
 #include "Core/Events.h"
 
@@ -31,7 +31,7 @@ static std::atomic<bool> g_ReaderActive{false};
 static pthread_t g_ReaderThread;
 static SharedMessages::Message *g_PostingSyncMsg = nullptr;
 /* The loop reading the messages, woken up when one is posted */
-static std::atomic<ape_global *> g_MessagesLoop{nullptr};
+static std::atomic<nl_global *> g_MessagesLoop{nullptr};
 static std::atomic<uint64_t> g_HandledCount{0};
 
 static bool IsReaderThread()
@@ -187,13 +187,13 @@ static void Messages_handle()
         messages.
     */
     if (nread == MAX_MSG_IN_ROW) {
-        if (ape_global *ape = g_MessagesLoop) {
-            APE_loop_wakeup(ape);
+        if (nl_global *ape = g_MessagesLoop) {
+            NL_loop_wakeup(ape);
         }
     }
 }
 
-static void Messages_wakeup(ape_global *ape, void *arg)
+static void Messages_wakeup(nl_global *ape, void *arg)
 {
     Messages_handle();
 }
@@ -313,9 +313,9 @@ static bool Messages_post(Messages::Target *target,
         Messages_handle();
 
         g_PostingSyncMsg = nullptr;
-    } else if (ape_global *ape = g_MessagesLoop) {
+    } else if (nl_global *ape = g_MessagesLoop) {
         /* Read by the loop, which may be waiting for events */
-        APE_loop_wakeup(ape);
+        NL_loop_wakeup(ape);
     }
 
     return true;
@@ -336,7 +336,7 @@ bool Messages::postMessage(SharedMessages::Message *msg, bool forceAsync)
     return Messages_post(m_Target, msg, forceAsync);
 }
 
-void Messages::InitReader(ape_global *ape)
+void Messages::InitReader(nl_global *ape)
 {
     if (g_MessagesList == nullptr) {
         g_MessagesList = new SharedMessages();
@@ -347,7 +347,7 @@ void Messages::InitReader(ape_global *ape)
     g_MessagesLoop = ape;
     g_ReaderActive = true;
 
-    APE_loop_add_wakeup_callback(ape, Messages_wakeup, nullptr);
+    NL_loop_add_wakeup_callback(ape, Messages_wakeup, nullptr);
 }
 
 void Messages::listenFor(Events *obj, bool enable)
@@ -396,8 +396,8 @@ void Messages::DestroyReader()
     /* Nothing is posted after that */
     g_ReaderActive = false;
 
-    if (ape_global *ape = g_MessagesLoop.exchange(nullptr)) {
-        APE_loop_remove_wakeup_callback(ape, Messages_wakeup, nullptr);
+    if (nl_global *ape = g_MessagesLoop.exchange(nullptr)) {
+        NL_loop_remove_wakeup_callback(ape, Messages_wakeup, nullptr);
     }
 
     /* Every message, whatever its object */

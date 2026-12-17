@@ -8,25 +8,25 @@
 
 #include <gtest/gtest.h>
 
-extern "C" int ape_running;
+extern "C" int nl_running;
 /* Used by libapenetwork (C) */
-extern "C" unsigned long _ape_seed;
+extern "C" unsigned long _nl_seed;
 
 #define NIDIUMJS_FIXTURE(name) \
 class  name: public ::testing::Test {\
 protected:\
-    ape_global *ape;\
+    nl_global *ape;\
     ::Nidium::Binding::NidiumJS *njs;\
     ::Nidium::Core::Context *context;\
     name(){\
-        ape = APE_init();\
+        ape = NL_init();\
         EXPECT_TRUE(ape != NULL); \
         context = new ::Nidium::Core::Context(ape);\
         njs = context->getNJS();\
     };\
     ~name() {\
         delete context;\
-        APE_destroy(ape);\
+        NL_destroy(ape);\
     };\
 };
 

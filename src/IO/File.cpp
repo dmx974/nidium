@@ -20,7 +20,7 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 
-#include <ape_buffer.h>
+#include <nl_buffer.h>
 
 #include "Core/Utils.h"
 

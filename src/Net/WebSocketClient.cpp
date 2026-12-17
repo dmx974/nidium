@@ -20,24 +20,24 @@ namespace Nidium {
 namespace Net {
 
 // {{{ Callbacks
-static void nidium_ws_connected(ape_socket *s, ape_global *ape, void *arg)
+static void nidium_ws_connected(nl_socket *s, nl_global *ape, void *arg)
 {
     static_cast<WebSocketClient *>(arg)->onConnected();
 }
 
 static void nidium_ws_read_handshake(
-    ape_socket *s, const uint8_t *data, size_t len, ape_global *ape, void *arg)
+    nl_socket *s, const uint8_t *data, size_t len, nl_global *ape, void *arg)
 {
     static_cast<WebSocketClient *>(arg)->onDataHandshake(data, len);
 }
 
 static void nidium_ws_read_ws(
-    ape_socket *s, const uint8_t *data, size_t len, ape_global *ape, void *arg)
+    nl_socket *s, const uint8_t *data, size_t len, nl_global *ape, void *arg)
 {
     static_cast<WebSocketClient *>(arg)->onDataWS(data, len);
 }
 
-static void nidium_ws_disconnect(ape_socket *s, ape_global *ape, void *arg)
+static void nidium_ws_disconnect(nl_socket *s, nl_global *ape, void *arg)
 {
     static_cast<WebSocketClient *>(arg)->onClose();
 }
@@ -47,7 +47,7 @@ static void nidium_on_ws_client_frame(websocket_state *state,
                                       ssize_t length,
                                       int binary)
 {
-    ape_socket *sock = state->socket;
+    nl_socket *sock = state->socket;
 
     if (sock == NULL) {
         return;
@@ -79,26 +79,26 @@ WebSocketClient::WebSocketClient(uint16_t port,
     EVP_EncodeBlock(reinterpret_cast<unsigned char *>(m_HandShakeKey),
                     &rdata[0], NIDIUM_WEBSOCKET_KEY_BYTES);
 
-    m_ComputedKey = ape_ws_compute_key(m_HandShakeKey, strlen(m_HandShakeKey));
+    m_ComputedKey = nl_ws_compute_key(m_HandShakeKey, strlen(m_HandShakeKey));
 }
 
-bool WebSocketClient::connect(bool ssl, ape_global *ape, bool verifyCertificate)
+bool WebSocketClient::connect(bool ssl, nl_global *ape, bool verifyCertificate)
 {
     if (m_Socket) {
         return false;
     }
 
     m_Socket
-        = APE_socket_new(ssl ? APE_SOCKET_PT_SSL : APE_SOCKET_PT_TCP, 0, ape);
+        = NL_socket_new(ssl ? NL_SOCKET_PT_SSL : NL_SOCKET_PT_TCP, 0, ape);
 
     if (m_Socket == NULL) {
         return false;
     }
 
     m_SSL = ssl;
-    APE_socket_set_verify(m_Socket, verifyCertificate);
+    NL_socket_set_verify(m_Socket, verifyCertificate);
 
-    if (APE_socket_connect(m_Socket, m_Port, m_Host, 0) == -1) {
+    if (NL_socket_connect(m_Socket, m_Port, m_Host, 0) == -1) {
         return false;
     }
 
@@ -118,7 +118,7 @@ void WebSocketClient::HTTPHeaderEnded()
 
     /* Check handshake key integrity */
     if (swa == NULL || strcmp(swa, m_ComputedKey) != 0 || !m_Parser.upgrade) {
-        APE_socket_shutdown_now(m_Socket);
+        NL_socket_shutdown_now(m_Socket);
         return;
     }
 
@@ -144,21 +144,21 @@ void WebSocketClient::write(uint8_t *data, size_t len, bool binary)
 {
     if (!m_Socket) return;
 
-    ape_ws_write(&m_WSState, data, len, binary, APE_DATA_COPY);
+    nl_ws_write(&m_WSState, data, len, binary, NL_DATA_COPY);
 }
 
 void WebSocketClient::close()
 {
     if (!m_Socket) return;
 
-    ape_ws_close(&m_WSState);
+    nl_ws_close(&m_WSState);
 }
 
 void WebSocketClient::ping()
 {
     if (!m_Socket) return;
 
-    ape_ws_ping(&m_WSState);
+    nl_ws_ping(&m_WSState);
 }
 
 void WebSocketClient::HTTPOnData(const char *data, size_t len)
@@ -177,9 +177,9 @@ WebSocketClient::~WebSocketClient()
     free(m_URL);
     free(m_ComputedKey);
     if (m_Socket) {
-        // ape_ws_close(websocket_state *state);
-        APE_socket_remove_callbacks(m_Socket);
-        APE_socket_shutdown_now(m_Socket);
+        // nl_ws_close(websocket_state *state);
+        NL_socket_remove_callbacks(m_Socket);
+        NL_socket_shutdown_now(m_Socket);
     }
 }
 // }}}
@@ -187,7 +187,7 @@ WebSocketClient::~WebSocketClient()
 // {{{ WebSocketClient events
 void WebSocketClient::onConnected()
 {
-    ape_ws_init(&m_WSState, 1);
+    nl_ws_init(&m_WSState, 1);
     m_WSState.socket   = m_Socket;
     m_WSState.on_frame = nidium_on_ws_client_frame;
 
@@ -195,28 +195,28 @@ void WebSocketClient::onConnected()
         Write http header
     */
 
-    APE_socket_cork(m_Socket);
+    NL_socket_cork(m_Socket);
 
     // TODO: new style cast
-    APE_socket_write(m_Socket, (unsigned char *)CONST_STR_LEN("GET "),
-                     APE_DATA_STATIC);
-    APE_socket_write(m_Socket, m_URL, strlen(m_URL), APE_DATA_OWN);
-    APE_socket_write(m_Socket,
+    NL_socket_write(m_Socket, (unsigned char *)CONST_STR_LEN("GET "),
+                     NL_DATA_STATIC);
+    NL_socket_write(m_Socket, m_URL, strlen(m_URL), NL_DATA_OWN);
+    NL_socket_write(m_Socket,
                      (unsigned char *)CONST_STR_LEN(" HTTP/1.1\r\nHost: "),
-                     APE_DATA_STATIC);
-    APE_socket_write(m_Socket, m_Host, strlen(m_Host), APE_DATA_OWN);
+                     NL_DATA_STATIC);
+    NL_socket_write(m_Socket, m_Host, strlen(m_Host), NL_DATA_OWN);
 
     if (m_Port != 80 && m_Port != 443) {
         char portstr[8];
         int ret = sprintf(portstr, ":%hu", m_Port);
 
-        APE_socket_write(m_Socket, portstr, ret, APE_DATA_STATIC);
+        NL_socket_write(m_Socket, portstr, ret, NL_DATA_STATIC);
     }
 
     // TODO: new style cast
-    APE_socket_write(m_Socket, (unsigned char *)CONST_STR_LEN("\r\n"),
-                     APE_DATA_STATIC);
-    APE_socket_write(m_Socket,
+    NL_socket_write(m_Socket, (unsigned char *)CONST_STR_LEN("\r\n"),
+                     NL_DATA_STATIC);
+    NL_socket_write(m_Socket,
                      (unsigned char *)CONST_STR_LEN(
                          "Connection: Upgrade\r\n"
                          "Pragma: no-cache\r\n"
@@ -226,18 +226,18 @@ void WebSocketClient::onConnected()
                          "User-Agent: Mozilla/5.0 (Unknown arch) nidium/0.1 "
                          "(nidium, like Gecko) nidium/0.1\r\n"
                          "Sec-WebSocket-Key: "),
-                     APE_DATA_STATIC);
+                     NL_DATA_STATIC);
 
     /*
         Send the handshake key
     */
-    APE_socket_write(m_Socket, m_HandShakeKey, strlen(m_HandShakeKey),
-                     APE_DATA_STATIC);
+    NL_socket_write(m_Socket, m_HandShakeKey, strlen(m_HandShakeKey),
+                     NL_DATA_STATIC);
 
-    APE_socket_write(m_Socket, (unsigned char *)CONST_STR_LEN("\r\n\r\n"),
-                     APE_DATA_STATIC);
+    NL_socket_write(m_Socket, (unsigned char *)CONST_STR_LEN("\r\n\r\n"),
+                     NL_DATA_STATIC);
 
-    APE_socket_uncork(m_Socket);
+    NL_socket_uncork(m_Socket);
 }
 
 void WebSocketClient::onDataHandshake(const uint8_t *data, size_t len)
@@ -247,7 +247,7 @@ void WebSocketClient::onDataHandshake(const uint8_t *data, size_t len)
 
 void WebSocketClient::onDataWS(const uint8_t *data, size_t len)
 {
-    ape_ws_process_frame(&m_WSState, (char *)(data), len);
+    nl_ws_process_frame(&m_WSState, (char *)(data), len);
 }
 
 void WebSocketClient::onFrame(const char *data, size_t len, bool binary)
@@ -264,7 +264,7 @@ void WebSocketClient::onFrame(const char *data, size_t len, bool binary)
 
 void WebSocketClient::onClose()
 {
-    const char *error = APE_socket_get_verify_error(m_Socket);
+    const char *error = NL_socket_get_verify_error(m_Socket);
 
     if (error) {
         ndm_logf(NDM_LOG_ERROR, "WebSocketClient",

@@ -1076,7 +1076,7 @@ void JSWindow::fireResize(int width, int height)
     }
     JSObjectBuilder b(m_Cx, ev);
     b.set("width", width);
-    b.set("height", ape_max(height - ContentTop(m_Cx), 0));
+    b.set("height", nl_max(height - ContentTop(m_Cx), 0));
     JS::RootedValue evVal(m_Cx, b.jsval());
     this->fireJSEvent("resize", &evVal);
 }
@@ -1380,7 +1380,7 @@ bool JSWindow::JSSetter_innerWidth(JSContext *cx,
         return true;
     }
 
-    dval = ape_max(dval, 1);
+    dval = nl_max(dval, 1);
 
     Context::GetObject<Frontend::Context>(cx)
         ->setWindowSize((int)dval, NUI->getHeight());
@@ -1394,7 +1394,7 @@ bool JSWindow::JSGetter_innerHeight(JSContext *cx,
     UIInterface *NUI = Context::GetObject<Frontend::Context>(m_Cx)->getUI();
 
     /* The height of the area of the application */
-    vp.setInt32(ape_max(NUI->getHeight() - ContentTop(m_Cx), 0));
+    vp.setInt32(nl_max(NUI->getHeight() - ContentTop(m_Cx), 0));
 
     return true;
 }
@@ -1410,7 +1410,7 @@ bool JSWindow::JSSetter_innerHeight(JSContext *cx,
         return true;
     }
 
-    dval = ape_max(dval, 1);
+    dval = nl_max(dval, 1);
 
     Context::GetObject<Frontend::Context>(cx)
         ->setWindowSize((int)NUI->getWidth(), (int)dval + ContentTop(cx));
@@ -2012,8 +2012,8 @@ static int nidium_window_quit(void *arg)
 
 bool JSWindow::JS_quit(JSContext *cx, JS::CallArgs &args)
 {
-    ape_global *ape
-        = static_cast<ape_global *>(NidiumJS::GetContextPrivate(cx));
+    nl_global *ape
+        = static_cast<nl_global *>(NidiumJS::GetContextPrivate(cx));
     UIInterface *NUI = Context::GetObject<Frontend::Context>(cx)->getUI();
 
     // The JS context is destroyed by quit(), it can't be done while it's executing
@@ -2178,7 +2178,7 @@ bool JSWindow::JS_setFrame(JSContext *cx, JS::CallArgs &args)
         return false;
     }
     if (JS::ToInt32(cx, args[2], &w)) {
-        w = ape_max(w, 1);
+        w = nl_max(w, 1);
     } else {
         JS_ReportErrorUTF8(cx, "setFrame() invalid width");
 
@@ -2186,7 +2186,7 @@ bool JSWindow::JS_setFrame(JSContext *cx, JS::CallArgs &args)
     }
 
     if (JS::ToInt32(cx, args[3], &h)) {
-        h = ape_max(h, 1);
+        h = nl_max(h, 1);
 
     } else {
         JS_ReportErrorUTF8(cx, "setFrame() invalid height");

@@ -26,7 +26,7 @@
 #include "Core/SharedMessages.h"
 
 
-struct _ape_htable;
+struct _nl_htable;
 
 namespace Nidium {
 namespace Core {
@@ -38,7 +38,7 @@ class JSModules;
 class JSModuleLoader;
 template<typename T>class ClassMapper;
 
-typedef struct _ape_global ape_global;
+typedef struct _nl_global nl_global;
 
 class NidiumJSDelegate;
 
@@ -47,7 +47,7 @@ void reportError(JSContext *cx, const char *message, JSErrorReport *report);
 class NidiumJS
 {
 public:
-    explicit NidiumJS(ape_global *net, Core::Context *context);
+    explicit NidiumJS(nl_global *net, Core::Context *context);
     ~NidiumJS();
 
     enum Sctag : uint32_t
@@ -61,12 +61,12 @@ public:
 
     Nidium::Core::Hash<JSObject *> m_JsObjects;
 
-    struct _ape_htable *m_RootedObj;
-    struct _ape_global *m_Net;
+    struct _nl_htable *m_RootedObj;
+    struct _nl_global *m_Net;
 
     static NidiumJS *GetObject(JSContext *cx = NULL);
-    static ape_global *GetNet();
-    static void InitNet(ape_global *net);
+    static nl_global *GetNet();
+    static void InitNet(nl_global *net);
 
     static void Init();
 
@@ -120,7 +120,7 @@ public:
 
     void gc();
     bool maybeGC();
-    void bindNetObject(ape_global *net);
+    void bindNetObject(nl_global *net);
 
     static JSStructuredCloneCallbacks *m_JsScc;
     static JSObject *readStructuredCloneOp(JSContext *cx,

@@ -69,7 +69,7 @@ JSHTTP *JSHTTP::Constructor(JSContext *cx, JS::CallArgs &args,
 
     JSAutoByteString curl(cx, url);
 
-    nhttp  = new HTTP((ape_global *)NidiumJS::GetContextPrivate(cx));
+    nhttp  = new HTTP((nl_global *)NidiumJS::GetContextPrivate(cx));
     jshttp = new JSHTTP(curl.ptr());
 
     nhttp->setPrivate(jshttp);
@@ -412,7 +412,7 @@ void JSHTTP::onProgress(size_t offset,
 void JSHTTP::headersToJSObject(JS::MutableHandleObject obj)
 {
     buffer *k, *v;
-    ape_array_t *headers = m_HTTP->m_HTTP.m_Headers.list;
+    nl_array_t *headers = m_HTTP->m_HTTP.m_Headers.list;
 
     if (headers == nullptr) {
         return;
@@ -420,7 +420,7 @@ void JSHTTP::headersToJSObject(JS::MutableHandleObject obj)
 
     obj.set(JS_NewPlainObject(m_Cx));
 
-    APE_A_FOREACH(headers, k, v)
+    NL_A_FOREACH(headers, k, v)
     {
         JS::RootedString jstr(
             m_Cx, JS_NewStringCopyN(m_Cx, reinterpret_cast<char *>(v->data),

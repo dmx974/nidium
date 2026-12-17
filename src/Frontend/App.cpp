@@ -218,7 +218,7 @@ void App::actionExtractRead(const char *buf,
     m_Messages->postMessage(msg, APP_MESSAGE_READ);
 }
 
-void App::runWorker(ape_global *net)
+void App::runWorker(nl_global *net)
 {
     m_Messages = new SharedMessages();
 
@@ -227,7 +227,7 @@ void App::runWorker(ape_global *net)
     m_Action.active = false;
     m_Action.stop   = false;
 
-    m_Timer = APE_timer_create(net, 1, Nidium_handle_app_messages, this);
+    m_Timer = NL_timer_create(net, 1, Nidium_handle_app_messages, this);
 
     pthread_mutex_init(&m_ThreadMutex, NULL);
     pthread_cond_init(&m_ThreadCond, NULL);
@@ -459,7 +459,7 @@ App::~App()
         pthread_mutex_unlock(&m_ThreadMutex);
 
         pthread_join(m_ThreadHandle, NULL);
-        APE_timer_destroy(m_Net, m_Timer);
+        NL_timer_destroy(m_Net, m_Timer);
     }
     if (m_fZip) {
         zip_close(m_fZip);

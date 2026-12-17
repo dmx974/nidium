@@ -23,10 +23,10 @@ class NidiumJS *g_nidiumjs = nullptr;
 namespace Nidium {
 namespace Core {
 
-static void context_log(void *ctx, void *cb_args, ape_log_lvl_t lvl,
+static void context_log(void *ctx, void *cb_args, nl_log_lvl_t lvl,
     const char *tag, const char *buff);
 
-Context::Context(ape_global *ape) : m_APECtx(ape)
+Context::Context(nl_global *ape) : m_APECtx(ape)
 {
     m_JS = g_nidiumjs = new NidiumJS(ape, this);
 
@@ -39,19 +39,19 @@ Context::Context(ape_global *ape) : m_APECtx(ape)
 
     m_JS->loadGlobalObjects();
 
-    m_PingTimer = APE_timer_create(ape, 1, Ping, (void *)m_JS);
+    m_PingTimer = NL_timer_create(ape, 1, Ping, (void *)m_JS);
 #ifdef DEBUG
-    ape_log_lvl_t verblvl = APE_LOG_DEBUG;
+    nl_log_lvl_t verblvl = NL_LOG_DEBUG;
 #else
-    ape_log_lvl_t verblvl = APE_LOG_ERROR;
+    nl_log_lvl_t verblvl = NL_LOG_ERROR;
 #endif
 
     char *env_verbose = getenv("NIDIUM_VERBOSITY");
     if (env_verbose) {
-        verblvl = (ape_log_lvl_t)nidium_min(nidium_max(0, atoi(env_verbose)), APE_LOG_COUNT-1);
+        verblvl = (nl_log_lvl_t)nidium_min(nidium_max(0, atoi(env_verbose)), NL_LOG_COUNT-1);
     }
 
-    APE_setlogger(verblvl, nullptr, context_log, nullptr, this);
+    NL_setlogger(verblvl, nullptr, context_log, nullptr, this);
 }
 
 int Context::Ping(void *arg)
@@ -90,22 +90,22 @@ void Context::vlogArgs(const char *format, va_list args)
     free(buff);
 }
 
-static void context_log(void *ctx, void *cb_args, ape_log_lvl_t lvl,
+static void context_log(void *ctx, void *cb_args, nl_log_lvl_t lvl,
     const char *tag, const char *buff)
 {
     Context *_this = (Context *)ctx;
 
     if (tag) {
-        _this->vlog("[%s:%s] %s\n", APE_getloglabel(lvl), tag, buff);
+        _this->vlog("[%s:%s] %s\n", NL_getloglabel(lvl), tag, buff);
     } else {
-        _this->vlog("[%s] %s\n", APE_getloglabel(lvl), buff);
+        _this->vlog("[%s] %s\n", NL_getloglabel(lvl), buff);
     }
 }
 
 
 Context::~Context()
 {
-    APE_timer_destroy(m_APECtx, m_PingTimer);
+    NL_timer_destroy(m_APECtx, m_PingTimer);
     destroyJS();
 
     /*

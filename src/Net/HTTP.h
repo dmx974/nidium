@@ -10,8 +10,8 @@
 
 #include <llhttp.h>
 
-#include <ape_netlib.h>
-#include <ape_array.h>
+#include <nl_netlib.h>
+#include <nl_array.h>
 
 #define HTTP_MAX_CL (1024ULL * 1024ULL * 1024ULL * 2ULL)
 #define HTTP_DEFAULT_TIMEOUT 15000
@@ -39,7 +39,7 @@ public:
 
     ~HTTPRequest()
     {
-        ape_array_destroy(m_Headers);
+        nl_array_destroy(m_Headers);
         if (m_Data != NULL && m_Datafree != NULL) {
             m_Datafree(m_Data);
         }
@@ -49,8 +49,8 @@ public:
 
     void recycle()
     {
-        ape_array_destroy(m_Headers);
-        m_Headers = ape_array_new(8);
+        nl_array_destroy(m_Headers);
+        m_Headers = nl_array_new(8);
         if (m_Data != NULL && m_Datafree != NULL) {
             m_Datafree(m_Data);
         }
@@ -63,12 +63,12 @@ public:
 
     void setHeader(const char *key, const char *val)
     {
-        ape_array_add_camelkey_n(m_Headers, key, strlen(key), val, strlen(val));
+        nl_array_add_camelkey_n(m_Headers, key, strlen(key), val, strlen(val));
     }
 
     const char *getHeader(const char *key)
     {
-        buffer *ret = ape_array_lookup(m_Headers, key, strlen(key));
+        buffer *ret = nl_array_lookup(m_Headers, key, strlen(key));
         return ret ? reinterpret_cast<const char *>(ret->data) : NULL;
     }
 
@@ -103,7 +103,7 @@ public:
         return m_Port;
     }
 
-    ape_array_t *getHeaders() const
+    nl_array_t *getHeaders() const
     {
         return m_Headers;
     }
@@ -164,7 +164,7 @@ private:
     void (*m_Datafree)(void *);
     u_short m_Port;
 
-    ape_array_t *m_Headers;
+    nl_array_t *m_Headers;
 
     bool m_isSSL;
     bool m_VerifyCertificate = true;
@@ -224,8 +224,8 @@ public:
         PSTATE_VALUE
     };
 
-    ape_global *m_Net;
-    ape_socket *m_CurrentSock;
+    nl_global *m_Net;
+    nl_socket *m_CurrentSock;
 
     int m_Err;
     uint32_t m_Timeout;
@@ -239,7 +239,7 @@ public:
         bool parser_rdy;
         struct
         {
-            ape_array_t *list;
+            nl_array_t *list;
             buffer *tkey;
             buffer *tval;
             PrevState prevstate;
@@ -303,9 +303,9 @@ public:
     {
         if (m_CurrentSock) {
             if (now) {
-                APE_socket_shutdown_now(m_CurrentSock);
+                NL_socket_shutdown_now(m_CurrentSock);
             } else {
-                APE_socket_shutdown(m_CurrentSock);
+                NL_socket_shutdown(m_CurrentSock);
             }
         }
     }
@@ -328,7 +328,7 @@ public:
         return canDoRequest();
     }
 
-    void setDisconnectError(ape_socket *s);
+    void setDisconnectError(nl_socket *s);
     void setPendingError(HTTP::HTTPError err)
     {
         m_PendingError = err;
@@ -359,7 +359,7 @@ public:
         return m_Path.c_str();
     }
 
-    HTTP(ape_global *n);
+    HTTP(nl_global *n);
     ~HTTP();
 
 private:

@@ -14,8 +14,8 @@
 
 #include <json/json.h>
 
-#include <ape_netlib.h>
-#include <ape_timers_next.h>
+#include <nl_netlib.h>
+#include <nl_timers_next.h>
 
 #include "Binding/JSModules.h"
 #include "Binding/JSUtils.h"
@@ -819,7 +819,7 @@ public:
             The stream is calling : it can't be deleted now. The timer is
             not protected, so it doesn't outlive the JS context.
         */
-        ape_global *ape = static_cast<ape_global *>(
+        nl_global *ape = static_cast<nl_global *>(
             NidiumJS::GetContextPrivate(m_Loader->m_Cx));
 
         timer_dispatch_async_unprotected(Fetch::Ready, this);

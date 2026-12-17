@@ -85,7 +85,7 @@ static int header_field_cb(llhttp_t *p, const char *buf, size_t len)
 
     switch (nhttp->m_Headers.prevstate) {
         case HTTPParser::kPrevState_Nothing:
-            nhttp->m_Headers.list = ape_array_new(16);
+            nhttp->m_Headers.list = nl_array_new(16);
         /* fall through */
         case HTTPParser::kPrevState_Value:
             nhttp->m_Headers.tkey = buffer_new(16);
@@ -118,7 +118,7 @@ static int header_value_cb(llhttp_t *p, const char *buf, size_t len)
         case HTTPParser::kPrevState_Field:
             nhttp->m_Headers.tval = buffer_new(64);
             buffer_append_char(nhttp->m_Headers.tkey, '\0');
-            ape_array_add_b(nhttp->m_Headers.list, nhttp->m_Headers.tkey,
+            nl_array_add_b(nhttp->m_Headers.list, nhttp->m_Headers.tkey,
                             nhttp->m_Headers.tval);
             break;
         default:
@@ -188,7 +188,7 @@ bool HTTPParser::HTTPParse(const char *data, size_t len)
 
 void HTTPParser::HTTPClearState()
 {
-    ape_array_destroy(m_Headers.list);
+    nl_array_destroy(m_Headers.list);
     buffer_destroy(m_Data);
     m_Data = NULL;
 
@@ -213,7 +213,7 @@ HTTPParser::~HTTPParser()
 
 const char *HTTPParser::HTTPGetHeader(const char *key)
 {
-    buffer *ret = ape_array_lookup_cstr(m_Headers.list, key, strlen(key));
+    buffer *ret = nl_array_lookup_cstr(m_Headers.list, key, strlen(key));
     return ret ? reinterpret_cast<const char *>(ret->data) : NULL;
 }
 // }}}

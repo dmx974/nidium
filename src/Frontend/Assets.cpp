@@ -34,7 +34,7 @@ Assets::~Assets()
     }
 }
 
-Assets::Item::Item(const char *url, FileType t, ape_global *net)
+Assets::Item::Item(const char *url, FileType t, nl_global *net)
     : m_FileType(t), m_State(ITEM_LOADING), m_Stream(NULL), m_Url(url),
       m_Net(net), m_Assets(NULL), m_Name(NULL), m_Tagname(NULL)
 {
@@ -122,7 +122,7 @@ void Assets::Item::setContent(const char *data, size_t len, bool async)
     m_Data.len = len;
     if (m_Assets) {
         if (async) {
-            ape_global *ape = m_Net;
+            nl_global *ape = m_Net;
             timer_dispatch_async_unprotected(Assets_pendingListUpdate,
                                              m_Assets);
         } else {
@@ -165,7 +165,7 @@ static int Assets_deleteItem(void *arg)
     return 0;
 }
 
-void Assets::endListUpdate(ape_global *ape)
+void Assets::endListUpdate(nl_global *ape)
 {
     if (m_Nitems == 0) {
         timer_dispatch_async_unprotected(Assets_pendingListUpdate, this);
@@ -195,7 +195,7 @@ void Assets::pendingListUpdate()
         }
 
         ilnext          = il->next;
-        ape_global *ape = il->item->m_Net;
+        nl_global *ape = il->item->m_Net;
 
         timer_dispatch_async_unprotected(Assets_deleteItem, il->item);
         free(il);

@@ -7,7 +7,7 @@
 #define net_httpparser_h__
 
 #include <llhttp.h>
-#include <ape_array.h>
+#include <nl_array.h>
 
 namespace Nidium {
 namespace Net {
@@ -36,7 +36,7 @@ public:
     llhttp_t m_Parser;
     struct
     {
-        ape_array_t *list;
+        nl_array_t *list;
         buffer *tkey;
         buffer *tval;
         PrevState prevstate;

@@ -13,7 +13,7 @@
 
 #include <vector>
 
-#include <ape_events_loop.h>
+#include <nl_events_loop.h>
 
 #include "Net/HTTP.h"
 #include "Core/Utils.h"
@@ -76,7 +76,7 @@ JSObject *JSWebSocketServer::requestObject(HTTPClientConnection *con,
     /* The names are in lower case, the values end with a 0 */
     if (state->headers.list) {
         buffer *k, *v;
-        APE_A_FOREACH(state->headers.list, k, v)
+        NL_A_FOREACH(state->headers.list, k, v)
         {
             size_t len = v->used;
             if (len && v->data[len - 1] == '\0') len--;
@@ -442,7 +442,7 @@ bool JSWebSocketClientConnection::JS_send(JSContext *cx, JS::CallArgs &args)
 
         m_WebSocketClientConnection->write(
                     reinterpret_cast<unsigned char *>(cdata.ptr()),
-                    strlen(cdata.ptr()), false, APE_DATA_COPY);
+                    strlen(cdata.ptr()), false, NL_DATA_COPY);
 
         args.rval().setInt32(0);
 
@@ -464,7 +464,7 @@ bool JSWebSocketClientConnection::JS_send(JSContext *cx, JS::CallArgs &args)
 
         m_WebSocketClientConnection->write(static_cast<unsigned char *>(data),
                         len, true,
-                        APE_DATA_COPY);
+                        NL_DATA_COPY);
 
         args.rval().setInt32(0);
 
@@ -598,7 +598,7 @@ bool JSWebSocketServer::JS_pump(JSContext *cx, JS::CallArgs &args)
         return false;
     }
 
-    std::vector<ape_socket *> sockets;
+    std::vector<nl_socket *> sockets;
     if (m_WebSocketServer->getSocket()) {
         sockets.push_back(m_WebSocketServer->getSocket());
     }
@@ -609,7 +609,7 @@ bool JSWebSocketServer::JS_pump(JSContext *cx, JS::CallArgs &args)
     }
 
     /* The events are fired synchronously : onopen, onmessage, onclose run now */
-    int handled = APE_loop_run_sockets(NidiumJS::GetNet(), sockets.data(),
+    int handled = NL_loop_run_sockets(NidiumJS::GetNet(), sockets.data(),
                                        static_cast<int>(sockets.size()),
                                        timeout < 0 ? -1 : timeout);
 

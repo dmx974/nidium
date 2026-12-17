@@ -14,9 +14,9 @@
 
 #define NIDIUM_DISPATCH_MAINTHREAD 0
 
-/* Declared by libapenetwork (C) */
+/* Declared by the loop (C, src/Loop) */
 extern "C" {
-unsigned long _ape_seed;
+unsigned long _nl_seed;
 }
 
 namespace Nidium {
@@ -151,7 +151,7 @@ NSMenu *subMenu = [[[NSMenu alloc] initWithTitle:@"Testing!"] autorelease];
     NSUserDefaults *args = [NSUserDefaults standardUserDefaults];
     int appWidth = 0, appHeight = 0;
     //[self setupWorkingDirectory:YES];
-    _ape_seed = time(NULL) ^ (getpid() << 16);
+    _nl_seed = time(NULL) ^ (getpid() << 16);
     //Console *console = [[Console alloc] init];
     //[console attachToStdout];
     Nidium::Interface::UICocoaInterface *nUI = new Nidium::Interface::UICocoaInterface;

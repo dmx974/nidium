@@ -10,8 +10,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <ape_hash.h>
-#include <ape_netlib.h>
+#include <nl_hash.h>
+#include <nl_netlib.h>
 
 #include "IO/Stream.h"
 #include "Core/Messages.h"
@@ -39,7 +39,7 @@ public:
         bool m_IsModule = false;
         bool m_IsInline = false;
 
-        Item(const char *url, FileType t, ape_global *net);
+        Item(const char *url, FileType t, nl_global *net);
         ~Item();
         void download();
         const unsigned char *get(size_t *size)
@@ -85,7 +85,7 @@ public:
 
     private:
         const char *m_Url;
-        ape_global *m_Net;
+        nl_global *m_Net;
         Assets *m_Assets;
         char *m_Name;
         char *m_Tagname;
@@ -109,7 +109,7 @@ public:
     readyAssets m_AssetsReady;
     void *m_ReadyArg;
     void pendingListUpdate();
-    void endListUpdate(ape_global *net);
+    void endListUpdate(nl_global *net);
 
 private:
     uint32_t m_Nitems;

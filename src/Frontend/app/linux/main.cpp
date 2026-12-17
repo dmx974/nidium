@@ -18,9 +18,9 @@
 #include "X11UIInterface.h"
 #include "System.h"
 
-/* Declared by libapenetwork (C) */
+/* Declared by the loop (C, src/Loop) */
 extern "C" {
-unsigned long _ape_seed;
+unsigned long _nl_seed;
 }
 
 namespace Nidium {
@@ -66,7 +66,7 @@ int main(int argc, char **argv)
 #endif
 
     Nidium::Interface::__NidiumUI = &UI;
-    _ape_seed = time(NULL) ^ (getpid() << 16);
+    _nl_seed = time(NULL) ^ (getpid() << 16);
     // argv[0] may be a bare command resolved by PATH or a desktop launcher.
     ssize_t len = readlink("/proc/self/exe", Nidium::App::_root, PATH_MAX - 1);
     if (len > 0) {

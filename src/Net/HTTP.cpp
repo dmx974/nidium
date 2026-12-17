@@ -27,10 +27,10 @@ namespace Net {
 
 #define HTTP_PREFIX "http://"
 #define SOCKET_WRITE_STATIC(data) \
-    APE_socket_write(s, (unsigned char *)CONST_STR_LEN(data), APE_DATA_STATIC)
+    NL_socket_write(s, (unsigned char *)CONST_STR_LEN(data), NL_DATA_STATIC)
 
 #define SOCKET_WRITE_OWN(data) \
-    APE_socket_write(s, (unsigned char *)data, strlen(data), APE_DATA_OWN)
+    NL_socket_write(s, (unsigned char *)data, strlen(data), NL_DATA_OWN)
 
 const char *HTTP::HTTPErrorDescription[_ERROR_END_]
     = { "Unknown error",        "Timeout",      "Invalid response",
@@ -138,7 +138,7 @@ static int header_field_cb(llhttp_t *p, const char *buf, size_t len)
 
     switch (nhttp->m_HTTP.m_Headers.prevstate) {
         case HTTP::PSTATE_NOTHING:
-            nhttp->m_HTTP.m_Headers.list = ape_array_new(16);
+            nhttp->m_HTTP.m_Headers.list = nl_array_new(16);
         /* fall through */
         case HTTP::PSTATE_VALUE:
             nhttp->m_HTTP.m_Headers.tkey = buffer_new(16);
@@ -171,7 +171,7 @@ static int header_value_cb(llhttp_t *p, const char *buf, size_t len)
         case HTTP::PSTATE_FIELD:
             nhttp->m_HTTP.m_Headers.tval = buffer_new(64);
             buffer_append_char(nhttp->m_HTTP.m_Headers.tkey, '\0');
-            ape_array_add_b(nhttp->m_HTTP.m_Headers.list,
+            nl_array_add_b(nhttp->m_HTTP.m_Headers.list,
                             nhttp->m_HTTP.m_Headers.tkey,
                             nhttp->m_HTTP.m_Headers.tval);
             break;
@@ -218,7 +218,7 @@ static int body_cb(llhttp_t *p, const char *buf, size_t len)
 
 // {{{ HTTP callbacks (connect/disconnect/read)
 static void
-nidium_http_connected(ape_socket *s, ape_global *ape, void *socket_arg)
+nidium_http_connected(nl_socket *s, nl_global *ape, void *socket_arg)
 {
     HTTP *nhttp = static_cast<HTTP *>(s->ctx);
 
@@ -235,24 +235,24 @@ nidium_http_connected(ape_socket *s, ape_global *ape, void *socket_arg)
         && (request->m_Method == HTTPRequest::kHTTPMethod_Post
             || request->m_Method == HTTPRequest::kHTTPMethod_Put)) {
 
-        APE_socket_cork(s);
-        APE_socket_write(s, headers->data, headers->used, APE_DATA_COPY);
+        NL_socket_cork(s);
+        NL_socket_write(s, headers->data, headers->used, NL_DATA_COPY);
 
-        /* APE_DATA_OWN? Warum? It's good as long as
+        /* NL_DATA_OWN? Warum? It's good as long as
         the lifetime of the data is tied to the socket lifetime */
         // TODO: new style cast
-        APE_socket_write(s, (unsigned char *)(request->getData()),
-                         nhttp->getRequest()->getDataLength(), APE_DATA_OWN);
-        APE_socket_uncork(s);
+        NL_socket_write(s, (unsigned char *)(request->getData()),
+                         nhttp->getRequest()->getDataLength(), NL_DATA_OWN);
+        NL_socket_uncork(s);
     } else {
-        APE_socket_write(s, headers->data, headers->used, APE_DATA_COPY);
+        NL_socket_write(s, headers->data, headers->used, NL_DATA_COPY);
     }
 
     buffer_destroy(headers);
 }
 
 static void
-nidium_http_disconnect(ape_socket *s, ape_global *ape, void *socket_arg)
+nidium_http_disconnect(nl_socket *s, nl_global *ape, void *socket_arg)
 {
     HTTP *nhttp = static_cast<HTTP *>(s->ctx);
 
@@ -281,10 +281,10 @@ nidium_http_disconnect(ape_socket *s, ape_global *ape, void *socket_arg)
     s->ctx = NULL;
 }
 
-static void nidium_http_read(ape_socket *s,
+static void nidium_http_read(nl_socket *s,
                              const uint8_t *data,
                              size_t len,
-                             ape_global *ape,
+                             nl_global *ape,
                              void *socket_arg)
 {
     llhttp_errno_t err;
@@ -308,13 +308,13 @@ static void nidium_http_read(ape_socket *s,
 
         nhttp->setPendingError(HTTP::ERROR_RESPONSE);
 
-        APE_socket_shutdown_now(s);
+        NL_socket_shutdown_now(s);
     }
 }
 // }}}
 
 // {{{ HTTP Implementation
-HTTP::HTTP(ape_global *n)
+HTTP::HTTP(nl_global *n)
     : m_Ptr(NULL), m_Net(n), m_CurrentSock(NULL), m_Err(0),
       m_Timeout(HTTP_DEFAULT_TIMEOUT), m_TimeoutTimer(0), m_Delegate(NULL),
       m_FileSize(0), m_isParsing(false), m_Request(NULL), m_CanDoRequest(true),
@@ -354,7 +354,7 @@ void HTTP::onData(size_t offset, size_t len)
 void HTTP::headerEnded()
 {
 #define REQUEST_HEADER(header) \
-    ape_array_lookup(m_HTTP.m_Headers.list, CONST_STR_LEN(header "\0"))
+    nl_array_lookup(m_HTTP.m_Headers.list, CONST_STR_LEN(header "\0"))
 
     m_Redirect.enabled = false;
 
@@ -490,7 +490,7 @@ void HTTP::clearState()
 {
     this->reportPendingError();
 
-    ape_array_destroy(m_HTTP.m_Headers.list);
+    nl_array_destroy(m_HTTP.m_Headers.list);
     buffer_destroy(m_HTTP.m_Data);
     m_HTTP.m_Data = NULL;
 
@@ -530,14 +530,14 @@ static int Nidium_HTTP_handle_timeout(void *arg)
 void HTTP::clearTimeout()
 {
     if (this->m_TimeoutTimer) {
-        APE_timer_clearbyid(m_Net, this->m_TimeoutTimer, 1);
+        NL_timer_clearbyid(m_Net, this->m_TimeoutTimer, 1);
         this->m_TimeoutTimer = 0;
     }
 }
 
-void HTTP::setDisconnectError(ape_socket *s)
+void HTTP::setDisconnectError(nl_socket *s)
 {
-    const char *error = APE_socket_get_verify_error(s);
+    const char *error = NL_socket_get_verify_error(s);
 
     if (!error) {
         this->setPendingError(ERROR_DISCONNECTED);
@@ -558,10 +558,10 @@ bool HTTP::createConnection()
         return false;
     }
 
-    ape_socket *socket;
+    nl_socket *socket;
 
-    if ((socket = APE_socket_new(m_Request->isSSL() ? APE_SOCKET_PT_SSL
-                                                    : APE_SOCKET_PT_TCP,
+    if ((socket = NL_socket_new(m_Request->isSSL() ? NL_SOCKET_PT_SSL
+                                                    : NL_SOCKET_PT_TCP,
                                  0, m_Net))
         == NULL) {
 
@@ -572,9 +572,9 @@ bool HTTP::createConnection()
         return false;
     }
 
-    APE_socket_set_verify(socket, m_Request->verifyCertificate());
+    NL_socket_set_verify(socket, m_Request->verifyCertificate());
 
-    if (APE_socket_connect(socket, m_Request->getPort(), m_Request->getHost(),
+    if (NL_socket_connect(socket, m_Request->getPort(), m_Request->getHost(),
                            0)
         == -1) {
         ndm_log(NDM_LOG_ERROR, "HTTP", "Can't connect (0)");
@@ -622,7 +622,7 @@ bool HTTP::request(HTTPRequest *req,
         reusesock = false;
 
         m_CurrentSock->ctx = NULL;
-        APE_socket_shutdown_now(m_CurrentSock);
+        NL_socket_shutdown_now(m_CurrentSock);
     }
 
     /*
@@ -648,12 +648,12 @@ bool HTTP::request(HTTPRequest *req,
     delegate->m_HTTPRef = this;
 
     if (m_Timeout) {
-        ape_timer_t *ctimer;
-        ctimer = APE_timer_create(m_Net, m_Timeout, Nidium_HTTP_handle_timeout,
+        nl_timer_t *ctimer;
+        ctimer = NL_timer_create(m_Net, m_Timeout, Nidium_HTTP_handle_timeout,
                                   this);
 
-        APE_timer_unprotect(ctimer);
-        m_TimeoutTimer = APE_timer_getid(ctimer);
+        NL_timer_unprotect(ctimer);
+        m_TimeoutTimer = NL_timer_getid(ctimer);
     }
 
     m_CanDoRequest = false;
@@ -668,7 +668,7 @@ bool HTTP::request(HTTPRequest *req,
 const char *HTTP::getHeader(const char *key)
 {
     buffer *ret
-        = ape_array_lookup_cstr(m_HTTP.m_Headers.list, key, strlen(key));
+        = nl_array_lookup_cstr(m_HTTP.m_Headers.list, key, strlen(key));
     return ret ? reinterpret_cast<const char *>(ret->data) : NULL;
 }
 
@@ -744,7 +744,7 @@ HTTP::~HTTP()
 // {{{ HTTPRequest Implementation
 HTTPRequest::HTTPRequest(const char *url)
     : m_Method(kHTTPMethod_Get), m_Host(NULL), m_Path(NULL), m_Data(NULL),
-      m_DataLen(0), m_Datafree(free), m_Headers(ape_array_new(8)),
+      m_DataLen(0), m_Datafree(free), m_Headers(nl_array_new(8)),
       m_isSSL(false)
 {
     this->resetURL(url);
@@ -785,7 +785,7 @@ void HTTPRequest::redirect(const char *location)
         for (const char *name : { "Authorization", "Cookie" }) {
             /* The same header can be there several times */
             while (this->getHeader(name)) {
-                ape_array_delete(m_Headers, name, strlen(name));
+                nl_array_delete(m_Headers, name, strlen(name));
             }
         }
     }
@@ -884,7 +884,7 @@ buffer *HTTPRequest::getHeadersData() const
     buffer_append_string_n(ret, CONST_STR_LEN("\r\n"));
 
     buffer *k, *v;
-    APE_A_FOREACH(this->getHeaders(), k, v)
+    NL_A_FOREACH(this->getHeaders(), k, v)
     {
         buffer_append_string_n(ret, reinterpret_cast<char *>(k->data), k->used);
         buffer_append_string_n(ret, ": ", 2);

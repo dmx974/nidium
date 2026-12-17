@@ -51,9 +51,9 @@ TEST(Http, Request)
 TEST(Http, Http)
 {
     Nidium::Net::HTTPRequest *request;
-    ape_global *g_ape = APE_init();
+    nl_global *g_ape = NL_init();
     Nidium::Net::HTTP nm(g_ape);
-    nm.http.headers.list = ape_array_new(1); // this should happen in the constructor....
+    nm.http.headers.list = nl_array_new(1); // this should happen in the constructor....
 
     EXPECT_TRUE(nm.net == g_ape);
     EXPECT_TRUE(nm.m_CurrentSock == NULL);

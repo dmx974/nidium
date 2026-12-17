@@ -14,7 +14,7 @@
 #include <mutex>
 #include <condition_variable>
 
-#include <ape_netlib.h>
+#include <nl_netlib.h>
 
 #include "IO/Stream.h"
 #include "Core/Messages.h"

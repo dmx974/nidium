@@ -10,8 +10,8 @@
 
 #include <llhttp.h>
 
-#include <ape_netlib.h>
-#include <ape_array.h>
+#include <nl_netlib.h>
+#include <nl_array.h>
 #include <unordered_map>
 
 #include "Core/Messages.h"
@@ -47,7 +47,7 @@ public:
     bool start(bool reuseport = false, int timeout = 0);
     void stop();
 
-    ape_socket *getSocket() const
+    nl_socket *getSocket() const
     {
         return m_Socket;
     }
@@ -60,8 +60,8 @@ public:
         deleted when the socket disconnect.
 
     */
-    virtual HTTPClientConnection *onClientConnect(ape_socket *client,
-        ape_global *ape);
+    virtual HTTPClientConnection *onClientConnect(nl_socket *client,
+        nl_global *ape);
 
     /*
         Callbacks for subclasses
@@ -93,7 +93,7 @@ public:
     std::unordered_map<HTTPClientConnection *, HTTPClientConnection *> m_ClientConnections;
 private:
 
-    ape_socket *m_Socket;
+    nl_socket *m_Socket;
     char *m_IP;
     uint16_t m_Port;
 
@@ -102,7 +102,7 @@ private:
 
 //  {{{ HTTPResponse
 /*
-    TODO: add APE_socket_sendfile() support
+    TODO: add NL_socket_sendfile() support
 */
 class HTTPResponse
 {
@@ -120,7 +120,7 @@ public:
     */
     void setData(char *buf, size_t len);
 
-    ape_array_t *getHeaders() const
+    nl_array_t *getHeaders() const
     {
         return m_Headers;
     }
@@ -139,14 +139,14 @@ public:
     */
     void sendChunk(char *buf,
                    size_t len,
-                   ape_socket_data_autorelease datatype = APE_DATA_AUTORELEASE,
+                   nl_socket_data_autorelease datatype = NL_DATA_AUTORELEASE,
                    bool willEnd = false);
 
     /*
         Send the request.
         |datatype| defines how data ownership is managed
     */
-    void send(ape_socket_data_autorelease datatype = APE_DATA_AUTORELEASE);
+    void send(nl_socket_data_autorelease datatype = NL_DATA_AUTORELEASE);
     void sendHeaders(bool chunked = false);
     void end();
     bool isHeadersAlreadySent() const
@@ -162,7 +162,7 @@ public:
     void dataOwnershipTransfered(bool onlyHeaders = false);
 
 private:
-    ape_array_t *m_Headers;
+    nl_array_t *m_Headers;
     uint16_t m_Statuscode;
     buffer *m_Content;
     buffer *m_Headers_str;
@@ -180,7 +180,7 @@ protected:
 class HTTPClientConnection
 {
 public:
-    HTTPClientConnection(HTTPServer *httpserver, ape_socket *socket);
+    HTTPClientConnection(HTTPServer *httpserver, nl_socket *socket);
     virtual ~HTTPClientConnection();
 
     enum PrevState
@@ -194,7 +194,7 @@ public:
         llhttp_t parser;
         struct
         {
-            ape_array_t *list;
+            nl_array_t *list;
             buffer *tkey;
             buffer *tval;
             PrevState prevstate;
@@ -210,7 +210,7 @@ public:
         return &m_HttpState;
     }
 
-    ape_socket *getSocket() const
+    nl_socket *getSocket() const
     {
         return m_SocketClient;
     }
@@ -243,7 +243,7 @@ public:
         }
     }
 
-    void onRead(const char *data, size_t len, ape_global *ape);
+    void onRead(const char *data, size_t len, nl_global *ape);
     void write(char *buf, size_t len);
     void setContext(void *arg)
     {
@@ -298,7 +298,7 @@ public:
     virtual HTTPResponse *onCreateResponse();
 
     virtual void onHeaderEnded(){};
-    virtual void onDisconnect(ape_global *ape){};
+    virtual void onDisconnect(nl_global *ape){};
     virtual void onUpgrade(const char *to){};
     virtual void onContent(const char *data, size_t len){};
 
@@ -318,7 +318,7 @@ public:
 
 protected:
     struct HTTPData m_HttpState;
-    ape_socket *m_SocketClient;
+    nl_socket *m_SocketClient;
     HTTPServer *m_HTTPServer;
     HTTPResponse *m_Response;
     uint64_t m_TimeoutTimer;

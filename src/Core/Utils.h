@@ -209,7 +209,7 @@ private:
 
 #define CONST_STR_LEN(x) x, x ? sizeof(x) - 1 : 0
 
-#define APE_CTX(CX) ((ape_global *)Nidium::Binding::NidiumJS::GetContextPrivate(CX))
+#define NL_CTX(CX) ((nl_global *)Nidium::Binding::NidiumJS::GetContextPrivate(CX))
 // }}}
 
 } // namespace Core

@@ -8,7 +8,7 @@
 
 #include "unittest.h"
 
-#include <ape_netlib.h>
+#include <nl_netlib.h>
 
 #include <Core/Context.h>
 #include <Binding/NidiumJS.h>
@@ -19,7 +19,7 @@ NIDIUMJS_FIXTURE(NidiumJS)
 
 TEST_F(NidiumJS, Simple)
 {
-    struct _ape_htable *table;
+    struct _nl_htable *table;
 
     //check the init
     EXPECT_TRUE(njs->m_Net == ape);

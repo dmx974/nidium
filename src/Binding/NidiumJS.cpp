@@ -404,12 +404,12 @@ void NidiumJS::ReportUnhandledRejections(JSContext *cx)
 }
 // }}}
 
-ape_global *NidiumJS::GetNet()
+nl_global *NidiumJS::GetNet()
 {
-    return static_cast<ape_global *>(pthread_getspecific(gAPE));
+    return static_cast<nl_global *>(pthread_getspecific(gAPE));
 }
 
-void NidiumJS::InitNet(ape_global *net)
+void NidiumJS::InitNet(nl_global *net)
 {
     if (pthread_key_create(&gAPE, NULL) != 0) {
         printf("pthread_key_create() error\n");
@@ -613,7 +613,7 @@ void reportError(JSContext *cx, const char *message, JSErrorReport *report)
     nctx->log(out.c_str());
 }
 
-NidiumJS::NidiumJS(ape_global *net, Context *context)
+NidiumJS::NidiumJS(nl_global *net, Context *context)
     : m_JSStrictMode(false), m_Context(context)
 {
     m_Modules = NULL;
@@ -623,7 +623,7 @@ NidiumJS::NidiumJS(ape_global *net, Context *context)
 
     m_Net = NULL;
 
-    m_RootedObj = hashtbl_init(APE_HASH_INT);
+    m_RootedObj = hashtbl_init(NL_HASH_INT);
 
     NidiumJS::InitNet(net);
 
@@ -665,14 +665,14 @@ NidiumJS::NidiumJS(ape_global *net, Context *context)
 
 NidiumJS::~NidiumJS()
 {
-    ape_global *net
-        = static_cast<ape_global *>(NidiumJS::GetContextPrivate(m_Cx));
+    nl_global *net
+        = static_cast<nl_global *>(NidiumJS::GetContextPrivate(m_Cx));
 
     // Nothing must be rooted by the timers
     NidiumLocalContext::Get()->shutdown();
 
     /* clear all non protected timers */
-    APE_timers_destroy_unprotected(net);
+    NL_timers_destroy_unprotected(net);
 
     JSThread::StopAll();
 
@@ -697,7 +697,7 @@ NidiumJS::~NidiumJS()
 }
 
 
-void NidiumJS::bindNetObject(ape_global *net)
+void NidiumJS::bindNetObject(nl_global *net)
 {
     NidiumJS::SetContextPrivate(m_Cx, net);
     m_Net = net;

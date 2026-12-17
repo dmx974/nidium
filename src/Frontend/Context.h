@@ -12,8 +12,8 @@
 #include <deque>
 #include <unordered_map>
 
-#include <ape_pool.h>
-#include <ape_netlib.h>
+#include <nl_pool.h>
+#include <nl_netlib.h>
 
 #include <GLSLANG/ShaderLang.h>
 
@@ -84,7 +84,7 @@ class Context : public Core::Context
 public:
     friend class Nidium::Graphics::CanvasHandler;
 
-    Context(ape_global *net);
+    Context(nl_global *net);
     virtual ~Context();
 
     /*
@@ -521,7 +521,7 @@ private:
 
     std::vector<Graphics::CanvasHandler *> m_CanvasOrderedEvents;
 
-    ape_pool_list_t m_CanvasEventsCanvas;
+    nl_pool_list_t m_CanvasEventsCanvas;
 
     Graphics::CanvasHandler *m_CurrentClickedHandler;
 

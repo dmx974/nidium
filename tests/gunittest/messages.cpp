@@ -12,9 +12,9 @@
 
 #include "unittest.h"
 
-#include <ape_netlib.h>
-#include <ape_events_loop.h>
-#include <ape_timers_next.h>
+#include <nl_netlib.h>
+#include <nl_events_loop.h>
+#include <nl_timers_next.h>
 
 #include <Core/Messages.h>
 
@@ -82,7 +82,7 @@ public:
                 FreePayload(msg.dataPtr());
                 break;
             case kStop:
-                APE_loop_stop();
+                NL_loop_stop();
                 break;
             case kDeleteMe:
                 delete this;
@@ -110,15 +110,15 @@ protected:
     void SetUp() override
     {
         g_Payloads = 0;
-        ape        = APE_init();
+        ape        = NL_init();
         Messages::InitReader(ape);
     }
 
     void TearDown() override
     {
         Messages::DestroyReader();
-        APE_destroy(ape);
-        ape_running = 1;
+        NL_destroy(ape);
+        nl_running = 1;
 
         EXPECT_EQ(g_Payloads, 0);
     }
@@ -126,12 +126,12 @@ protected:
     /* Until a Receiver gets kStop */
     void run()
     {
-        ape_running = 1;
-        APE_loop_run(ape);
-        ape_running = 1;
+        nl_running = 1;
+        NL_loop_run(ape);
+        nl_running = 1;
     }
 
-    ape_global *ape = nullptr;
+    nl_global *ape = nullptr;
 };
 
 } // namespace
@@ -314,7 +314,7 @@ TEST_F(MessagesTest, ThreadsPostingToObjectsBeingDestroyed)
     } round{ &objects, &handles, &handlesLock, &stats, &stopper };
 
     /* The reader destroys and replaces the objects while they are posted to */
-    APE_timer_create(ape, 1, [](void *arg) -> int {
+    NL_timer_create(ape, 1, [](void *arg) -> int {
         Round *r = static_cast<Round *>(arg);
 
         for (int i = r->round % 3; i < kObjects; i += 3) {

@@ -16,7 +16,7 @@ namespace Binding {
 
 
 // {{{ JSStream
-JSStream::JSStream(ape_global *net,
+JSStream::JSStream(nl_global *net,
                    const char *url)
 {
     std::string str = url;
@@ -176,7 +176,7 @@ JSStream * JSStream::Constructor(JSContext *cx,  JS::CallArgs &args,
     JSAutoByteString curl(cx, url);
 
     JSStream *jstream = new JSStream(
-        static_cast<ape_global *>(NidiumJS::GetContextPrivate(cx)), curl.ptr());
+        static_cast<nl_global *>(NidiumJS::GetContextPrivate(cx)), curl.ptr());
 
     if (jstream->getStream() == NULL) {
         JS_ReportErrorUTF8(cx, "Failed to create stream");

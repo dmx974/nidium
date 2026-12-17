@@ -6,8 +6,8 @@
 #ifndef binding_jshttp_h__
 #define binding_jshttp_h__
 
-#include <ape_netlib.h>
-#include <ape_array.h>
+#include <nl_netlib.h>
+#include <nl_array.h>
 
 #include "Binding/ClassMapperWithEvents.h"
 #include "Net/HTTP.h"

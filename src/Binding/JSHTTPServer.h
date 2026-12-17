@@ -39,7 +39,7 @@ class JSHTTPClientConnection : public Net::HTTPClientConnection,
 {
 public:
     JSHTTPClientConnection(Net::HTTPServer *httpserver,
-                           ape_socket *socket)
+                           nl_socket *socket)
         : Net::HTTPClientConnection(httpserver, socket)
     {
     }
@@ -72,8 +72,8 @@ public:
                  const char *ip = "0.0.0.0");
     virtual ~JSHTTPServer();
 
-    virtual Net::HTTPClientConnection *onClientConnect(ape_socket *client,
-        ape_global *ape) override;
+    virtual Net::HTTPClientConnection *onClientConnect(nl_socket *client,
+        nl_global *ape) override;
 
     virtual void onClientDisconnect(Net::HTTPClientConnection *client) override;
     virtual void onData(Net::HTTPClientConnection *client,

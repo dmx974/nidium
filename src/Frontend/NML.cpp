@@ -47,7 +47,7 @@ static void NML_onAssetsItemRead(Assets::Item *item, void *arg);
 static void NML_onAssetsReady(Assets *assets, void *arg);
 /*@FIXME:: refractor the constructor, so that m_JSObjectLST get's
  * njs'javascript context*/
-NML::NML(ape_global *net)
+NML::NML(nl_global *net)
     : m_Net(net), m_Stream(NULL), m_Njs(NULL), m_Loaded(NULL),
       m_LoadedArg(NULL), m_JSObjectLST(NULL),
       m_DefaultItemsLoaded(false)
@@ -415,7 +415,7 @@ void NML::onGetContent(const char *data, size_t len)
     /* Invalidate LST node since memory pool is free'd */
     m_LST = NULL;
     /* Stream has ended */
-    ape_global *ape = m_Net;
+    nl_global *ape = m_Net;
     timer_dispatch_async(delete_stream, m_Stream);
     m_Stream = NULL;
 

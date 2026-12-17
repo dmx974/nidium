@@ -12,7 +12,7 @@
 #include <atomic>
 #include <deque>
 
-#include <ape_netlib.h>
+#include <nl_netlib.h>
 
 #include "Audio.h"
 #include "AudioNode.h"
@@ -69,7 +69,7 @@ class Video : public AVSource
     friend class VideoAudioSource;
 
 public:
-    Video(ape_global *n);
+    Video(nl_global *n);
 
     /*
         The packets of a stream that wait for its decoder. A packet that is
@@ -120,7 +120,7 @@ public:
     /* What av_read_frame() fills (decode thread) */
     AVPacket *m_ReadPacket = nullptr;
 
-    ape_global *m_Net;
+    nl_global *m_Net;
     VideoAudioSource *m_AudioSource;
 
     VideoCallback m_FrameCbk;

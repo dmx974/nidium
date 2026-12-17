@@ -36,8 +36,8 @@ TEST_F(JSWebsocket, Simple)
     EXPECT_TRUE(success == true);
     EXPECT_TRUE(JSVAL_IS_VOID(rval) == true);
 
-    ape_running = 0;
-    APE_loop_run(g_ape);
+    nl_running = 0;
+    NL_loop_run(g_ape);
 }
 
 TEST_F(JSWebsocket, Init)

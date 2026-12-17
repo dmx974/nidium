@@ -11,7 +11,7 @@
 #include <zip.h>
 #include <json/json.h>
 
-#include <ape_timers_next.h>
+#include <nl_timers_next.h>
 
 #include "Binding/NidiumJS.h"
 
@@ -28,7 +28,7 @@ public:
 
     App(const char *path);
     int open();
-    void runWorker(ape_global *net);
+    void runWorker(nl_global *net);
     uint64_t extractFile(const char *path, AppExtractCallback cb, void *user);
     int extractApp(const char *path,
                    void (*done)(void *, const char *),
@@ -110,8 +110,8 @@ private:
         int height;
     } m_AppInfos;
 
-    ape_timer_t *m_Timer;
-    ape_global *m_Net;
+    nl_timer_t *m_Timer;
+    nl_global *m_Net;
 };
 
 } // namespace Frontend

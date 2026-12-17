@@ -18,7 +18,7 @@
 #include <string>
 #include <vector>
 
-#include <ape_timers_next.h>
+#include <nl_timers_next.h>
 
 #include "Binding/JSWebGLInternal.h"
 #include "Binding/NidiumJS.h"
@@ -48,7 +48,7 @@ uint64_t WebGL::Turn()
     /* A timer : it runs once what runs now has returned to the loop */
     if (!g_TurnTimer) {
         g_TurnTimer = true;
-        APE_timer_create(NidiumJS::GetNet(), 0, NextTurn, nullptr);
+        NL_timer_create(NidiumJS::GetNet(), 0, NextTurn, nullptr);
     }
 
     return g_Turn;

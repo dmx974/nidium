@@ -86,7 +86,7 @@ void HTTPStream::seek(size_t pos)
     if (pos >= m_StartPosition && pos < max
         && (pos <= max - m_PacketsSize || this->readComplete())) {
 
-        ape_global *ape    = Binding::NidiumJS::GetNet();
+        nl_global *ape    = Binding::NidiumJS::GetNet();
         m_LastReadUntil    = pos - m_StartPosition;
         m_PendingSeek      = true;
         m_NeedToSendUpdate = false;

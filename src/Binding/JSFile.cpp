@@ -17,7 +17,7 @@
 #include <sys/stat.h>
 #include <chrono>
 #include <filesystem>
-#include <ape_netlib.h>
+#include <nl_netlib.h>
 #include "Binding/JSApi.h"
 
 #include "Binding/JSUtils.h"
@@ -63,7 +63,7 @@ public:
     {
 
         JSContext *cx   = static_cast<JSContext *>(m_Args[0].toPtr());
-        ape_global *ape = (ape_global *)NidiumJS::GetContextPrivate(cx);
+        nl_global *ape = (nl_global *)NidiumJS::GetContextPrivate(cx);
         JS::RootedValueArray<2> params(cx);
         params[0].setNull();
         params[1].setUndefined();
@@ -117,7 +117,7 @@ public:
 
         delete this;
 
-        APE_timer_create(ape, 0, JSFileAsyncReader::DeleteStream, stream);
+        NL_timer_create(ape, 0, JSFileAsyncReader::DeleteStream, stream);
     }
 
     Core::Args m_Args;

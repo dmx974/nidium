@@ -6,7 +6,7 @@
 #ifndef binding_jsfileio_h__
 #define binding_jsfileio_h__
 
-#include <ape_buffer.h>
+#include <nl_buffer.h>
 
 #include "Core/Messages.h"
 #include "Core/Path.h"

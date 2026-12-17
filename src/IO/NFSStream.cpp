@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <ape_netlib.h>
+#include <nl_netlib.h>
 
 #include "IO/NFS.h"
 
@@ -51,7 +51,7 @@ int NFSStream_getContent(void *arg)
 
 void NFSStream::getContent()
 {
-    ape_global *ape = Binding::NidiumJS::GetNet();
+    nl_global *ape = Binding::NidiumJS::GetNet();
     timer_dispatch_async_unprotected(NFSStream_getContent, this);
 }
 

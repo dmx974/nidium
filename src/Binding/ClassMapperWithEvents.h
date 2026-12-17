@@ -160,7 +160,7 @@ public:
             return;
         }
 
-        for (ape_htable_item_t *item = m_Events->accessCStruct()->first;
+        for (nl_htable_item_t *item = m_Events->accessCStruct()->first;
              item != NULL; item = item->lnext) {
             static_cast<JSEvents *>(item->content.addrs)->trace(trc);
         }

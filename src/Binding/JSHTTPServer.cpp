@@ -37,8 +37,8 @@ JSHTTPServer::~JSHTTPServer()
 {
 }
 
-HTTPClientConnection *JSHTTPServer::onClientConnect(ape_socket *client,
-    ape_global *ape)
+HTTPClientConnection *JSHTTPServer::onClientConnect(nl_socket *client,
+    nl_global *ape)
 {
     JSHTTPClientConnection *conn;
     conn = new JSHTTPClientConnection(this, client);
@@ -51,7 +51,7 @@ HTTPClientConnection *JSHTTPServer::onClientConnect(ape_socket *client,
     */
     conn->root();
 
-    NIDIUM_JSOBJ_SET_PROP_CSTR(obj, "ip", APE_socket_ipv4(client));
+    NIDIUM_JSOBJ_SET_PROP_CSTR(obj, "ip", NL_socket_ipv4(client));
 
     HTTPServer::onClientConnect(conn);
 
@@ -87,7 +87,7 @@ bool JSHTTPServer::onEnd(HTTPClientConnection *client)
         m_Cx, JS_NewPlainObject(m_Cx));
 
     if (client->getHTTPState()->headers.list) {
-        APE_A_FOREACH(client->getHTTPState()->headers.list, k, v)
+        NL_A_FOREACH(client->getHTTPState()->headers.list, k, v)
         {
             JS::RootedString jstr(
                 m_Cx, JS_NewStringCopyN(m_Cx, (char *)v->data, v->used - 1));
@@ -204,7 +204,7 @@ bool JSHTTPResponse::JS_write(JSContext *cx, JS::CallArgs &args)
         JS::RootedString str(cx, args[0].toString());
         jsdata.encodeUtf8(cx, str);
 
-        this->sendChunk(jsdata.ptr(), jsdata.length(), APE_DATA_COPY);
+        this->sendChunk(jsdata.ptr(), jsdata.length(), NL_DATA_COPY);
 
     } else if (args[0].isObject()) {
         JS::RootedObject objdata(cx, args[0].toObjectOrNull());
@@ -221,7 +221,7 @@ bool JSHTTPResponse::JS_write(JSContext *cx, JS::CallArgs &args)
 
         uint8_t *data = JS::GetArrayBufferData(objdata, &shared, nogc);
 
-        this->sendChunk((char *)data, len, APE_DATA_COPY);
+        this->sendChunk((char *)data, len, NL_DATA_COPY);
     } else {
         JS_ReportErrorUTF8(cx, "write() only accepts String or ArrayBuffer");
         return false;
@@ -238,7 +238,7 @@ bool JSHTTPResponse::JS_end(JSContext *cx, JS::CallArgs &args)
             JS::RootedString str(cx, args[0].toString());
             jsdata.encodeUtf8(cx, str);
 
-            this->sendChunk(jsdata.ptr(), jsdata.length(), APE_DATA_COPY, true);
+            this->sendChunk(jsdata.ptr(), jsdata.length(), NL_DATA_COPY, true);
         } else if (args[0].isObject()) {
             JS::RootedObject objdata(cx, args[0].toObjectOrNull());
             if (!objdata || !JS::IsArrayBufferObject(objdata)) {
@@ -253,7 +253,7 @@ bool JSHTTPResponse::JS_end(JSContext *cx, JS::CallArgs &args)
 
             uint8_t *data = JS::GetArrayBufferData(objdata, &shared, nogc);
 
-            this->sendChunk((char *)data, len, APE_DATA_COPY, true);
+            this->sendChunk((char *)data, len, NL_DATA_COPY, true);
         }
     }
 

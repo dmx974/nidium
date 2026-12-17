@@ -9,5 +9,5 @@
 
 /* Declared by libapenetwork (C) */
 extern "C" {
-unsigned long _ape_seed = 31415961;
+unsigned long _nl_seed = 31415961;
 }

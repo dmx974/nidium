@@ -220,7 +220,7 @@ void Context::initStats()
 }
 
 
-Context::Context(ape_global *net)
+Context::Context(nl_global *net)
     : Core::Context(net), m_RootHandler(NULL), m_DebugHandler(NULL),
 #if DEBUG
       m_Debug2Handler(NULL),
@@ -256,7 +256,7 @@ Context::Context(ape_global *net)
     Path::RegisterScheme(SCHEME_DEFINE("user://", UserStream, false));
     Path::RegisterScheme(SCHEME_DEFINE("private://", PrivateStream, false));
 
-    ape_init_pool_list(&m_CanvasEventsCanvas, 0, 8);
+    nl_init_pool_list(&m_CanvasEventsCanvas, 0, 8);
 
     m_JS->setStructuredCloneAddition(Context::WriteStructuredCloneOp,
                                      Context::ReadStructuredCloneOp);
@@ -1724,7 +1724,7 @@ bool Context::frame(bool draw)
     return drawn;
 }
 
-void NidiumContext_destroy_and_handle_events(ape_pool_t *pool, void *ctx)
+void NidiumContext_destroy_and_handle_events(nl_pool_t *pool, void *ctx)
 {
     if (!pool->ptr.data) {
         return;
@@ -1742,10 +1742,10 @@ void NidiumContext_destroy_and_handle_events(ape_pool_t *pool, void *ctx)
 void Context::triggerEvents()
 {
     void *val;
-    APE_P_FOREACH((&m_CanvasEventsCanvas), val)
+    NL_P_FOREACH((&m_CanvasEventsCanvas), val)
     {
         /* process through the cleaner callback avoiding a complete iteration */
-        ape_destroy_pool_list_ordered((ape_pool_list_t *)val,
+        nl_destroy_pool_list_ordered((nl_pool_list_t *)val,
                                       NidiumContext_destroy_and_handle_events,
                                       NULL);
         __pool_item->ptr.data = NULL;
@@ -1754,7 +1754,7 @@ void Context::triggerEvents()
     /*
         Reset the 'push' pointer.
     */
-    ape_pool_rewind(&m_CanvasEventsCanvas);
+    nl_pool_rewind(&m_CanvasEventsCanvas);
 }
 
 // From Mozilla gfx/gl/GLContext.cpp
@@ -2085,7 +2085,7 @@ Context::~Context()
     destroyJS();
 
     delete m_GLState;
-    ape_destroy_pool_ordered(m_CanvasEventsCanvas.head, NULL, NULL);
+    nl_destroy_pool_ordered(m_CanvasEventsCanvas.head, NULL, NULL);
     m_InputHandler.clear();
 
 #ifndef NIDIUM_METAL

@@ -76,7 +76,7 @@ static float OutputGain()
 /* The most frames a device is expected to ask for at once */
 #define MAX_PERIOD 16384
 
-Audio::Audio(ape_global *n,
+Audio::Audio(nl_global *n,
              unsigned int bufferSize,
              unsigned int channels,
              unsigned int sampleRate)

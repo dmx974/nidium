@@ -19,7 +19,7 @@
 
 #include <json/json.h>
 #include "Binding/JSApi.h"
-#include <ape_timers_next.h>
+#include <nl_timers_next.h>
 
 #include "Binding/NidiumJS.h"
 #include "Binding/JSUtils.h"
@@ -513,7 +513,7 @@ JSModule::~JSModule()
     }
 
     if (m_DLModule) {
-        ape_global *ape = (ape_global *)NidiumJS::GetContextPrivate(m_Cx);
+        nl_global *ape = (nl_global *)NidiumJS::GetContextPrivate(m_Cx);
         timer_dispatch_async(close_module, m_DLModule);
     }
 

@@ -103,7 +103,7 @@ static int message_begin_cb(llhttp_t *p)
         Resets the headers (in the case of keepalive)
     */
     if (http_data->headers.list) {
-        ape_array_destroy(http_data->headers.list);
+        nl_array_destroy(http_data->headers.list);
         http_data->headers.list = NULL;
         http_data->headers.tkey = NULL;
         http_data->headers.tval = NULL;
@@ -119,7 +119,7 @@ static int header_field_cb(llhttp_t *p, const char *buf, size_t len)
 
     switch (http_data->headers.prevstate) {
         case HTTPClientConnection::PSTATE_NOTHING:
-            http_data->headers.list = ape_array_new(16);
+            http_data->headers.list = nl_array_new(16);
         /* fall through */
         case HTTPClientConnection::PSTATE_VALUE:
             http_data->headers.tkey = buffer_new(16);
@@ -153,7 +153,7 @@ static int header_value_cb(llhttp_t *p, const char *buf, size_t len)
         case HTTPClientConnection::PSTATE_FIELD:
             http_data->headers.tval = buffer_new(64);
             buffer_append_char(http_data->headers.tkey, '\0');
-            ape_array_add_b(http_data->headers.list, http_data->headers.tkey,
+            nl_array_add_b(http_data->headers.list, http_data->headers.tkey,
                             http_data->headers.tval);
             break;
         default:
@@ -256,9 +256,9 @@ static int request_url_cb(llhttp_t *p, const char *buf, size_t len)
 
 // {{{ Socket callbacks
 
-static void nidium_socket_onaccept(ape_socket *socket_server,
-                                   ape_socket *socket_client,
-                                   ape_global *ape,
+static void nidium_socket_onaccept(nl_socket *socket_server,
+                                   nl_socket *socket_client,
+                                   nl_global *ape,
                                    void *socket_arg)
 {
     HTTPServer *http = GET_HTTP_OR_FAIL(socket_server);
@@ -271,10 +271,10 @@ static void nidium_socket_onaccept(ape_socket *socket_server,
     }
 }
 
-static void nidium_socket_client_read(ape_socket *socket_client,
+static void nidium_socket_client_read(nl_socket *socket_client,
                                       const uint8_t *data,
                                       size_t len,
-                                      ape_global *ape,
+                                      nl_global *ape,
                                       void *socket_arg)
 {
     HTTPClientConnection *con
@@ -286,10 +286,10 @@ static void nidium_socket_client_read(ape_socket *socket_client,
     con->onRead(reinterpret_cast<const char *>(data), len, ape);
 }
 
-static void nidium_socket_client_read_after_upgrade(ape_socket *socket_client,
+static void nidium_socket_client_read_after_upgrade(nl_socket *socket_client,
                                                     const uint8_t *data,
                                                     size_t len,
-                                                    ape_global *ape,
+                                                    nl_global *ape,
                                                     void *socket_arg)
 {
     HTTPClientConnection *con
@@ -300,8 +300,8 @@ static void nidium_socket_client_read_after_upgrade(ape_socket *socket_client,
     con->onContent(reinterpret_cast<const char *>(data), len);
 }
 
-static void nidium_socket_client_disconnect(ape_socket *socket_client,
-                                            ape_global *ape,
+static void nidium_socket_client_disconnect(nl_socket *socket_client,
+                                            nl_global *ape,
                                             void *socket_arg)
 {
     HTTPClientConnection *con
@@ -322,9 +322,9 @@ static void nidium_socket_client_disconnect(ape_socket *socket_client,
 // {{{ HTTPServer Implementation
 HTTPServer::HTTPServer(uint16_t port, const char *ip, bool secure)
 {
-    ape_global *ape = Binding::NidiumJS::GetNet();
-    m_Socket        = APE_socket_new(secure ?
-                      APE_SOCKET_PT_SSL : APE_SOCKET_PT_TCP, 0, ape);
+    nl_global *ape = Binding::NidiumJS::GetNet();
+    m_Socket        = NL_socket_new(secure ?
+                      NL_SOCKET_PT_SSL : NL_SOCKET_PT_TCP, 0, ape);
 
     m_IP   = strdup(ip);
     m_Port = port;
@@ -345,10 +345,10 @@ bool HTTPServer::start(bool reuseport, int timeout)
     m_Socket->ctx                     = this;
 
     if (timeout) {
-        APE_socket_setTimeout(m_Socket, timeout);
+        NL_socket_setTimeout(m_Socket, timeout);
     }
 
-    return (APE_socket_listen(m_Socket, m_Port, m_IP, 1,
+    return (NL_socket_listen(m_Socket, m_Port, m_IP, 1,
                               static_cast<int>(reuseport))
             != -1);
 }
@@ -359,7 +359,7 @@ void HTTPServer::stop()
 
     if (m_Socket && m_Socket->ctx == this) {
         m_Socket->ctx = NULL;
-        APE_socket_shutdown_now(m_Socket);
+        NL_socket_shutdown_now(m_Socket);
     }
 }
 
@@ -388,7 +388,7 @@ HTTPServer::~HTTPServer()
     free(m_IP);
 }
 
-HTTPClientConnection *HTTPServer::onClientConnect(ape_socket *client, ape_global *ape)
+HTTPClientConnection *HTTPServer::onClientConnect(nl_socket *client, nl_global *ape)
 {
     HTTPClientConnection *con = new HTTPClientConnection(this, client);
 
@@ -416,7 +416,7 @@ int HTTPClientConnection_checktimeout(void *arg)
 // {{{ HTTPClientConnection Implementation
 
 HTTPClientConnection::HTTPClientConnection(HTTPServer *httpserver,
-                                           ape_socket *socket)
+                                           nl_socket *socket)
     : m_Ctx(NULL), m_SocketClient(socket), m_HTTPServer(httpserver),
       m_Response(NULL), m_RequestsCount(0), m_MaxRequestsCount(0)
 {
@@ -434,18 +434,18 @@ HTTPClientConnection::HTTPClientConnection(HTTPServer *httpserver,
     llhttp_init(&m_HttpState.parser, HTTP_REQUEST, &settings);
     m_HttpState.parser.data = this;
 
-    ape_timer_t *timer = APE_timer_create(
+    nl_timer_t *timer = NL_timer_create(
         socket->ape, 1000, HTTPClientConnection_checktimeout, this);
 
-    m_TimeoutTimer = APE_timer_getid(timer);
+    m_TimeoutTimer = NL_timer_getid(timer);
 
     m_LastAcitivty = Utils::GetTick(true);
 }
 
-void HTTPClientConnection::onRead(const char *data, size_t len, ape_global *ape)
+void HTTPClientConnection::onRead(const char *data, size_t len, nl_global *ape)
 {
 #define REQUEST_HEADER(header) \
-    ape_array_lookup(m_HttpState.headers.list, CONST_STR_LEN(header "\0"))
+    nl_array_lookup(m_HttpState.headers.list, CONST_STR_LEN(header "\0"))
 
     m_LastAcitivty = Utils::GetTick(true);
 
@@ -485,19 +485,19 @@ void HTTPClientConnection::onRead(const char *data, size_t len, ape_global *ape)
 void HTTPClientConnection::close()
 {
     if (m_SocketClient) {
-        APE_socket_shutdown(m_SocketClient);
+        NL_socket_shutdown(m_SocketClient);
     }
 }
 
 void HTTPClientConnection::write(char *buf, size_t len)
 {
-    APE_socket_write(m_SocketClient, buf, len, APE_DATA_COPY);
+    NL_socket_write(m_SocketClient, buf, len, NL_DATA_COPY);
 }
 
 const char *HTTPClientConnection::getHeader(const char *key)
 {
     buffer *ret
-        = ape_array_lookup_cstr(getHTTPState()->headers.list, key, strlen(key));
+        = nl_array_lookup_cstr(getHTTPState()->headers.list, key, strlen(key));
     return ret ? reinterpret_cast<const char *>(ret->data) : NULL;
 }
 
@@ -520,15 +520,15 @@ void HTTPClientConnection::dettach()
 HTTPClientConnection::~HTTPClientConnection()
 {
     if (m_TimeoutTimer) {
-        ape_global *ape = Binding::NidiumJS::GetNet();
+        nl_global *ape = Binding::NidiumJS::GetNet();
 
-        APE_timer_clearbyid(ape, m_TimeoutTimer, 1);
+        NL_timer_clearbyid(ape, m_TimeoutTimer, 1);
 
         m_TimeoutTimer = 0;
     }
 
     if (m_HttpState.headers.list) {
-        ape_array_destroy(m_HttpState.headers.list);
+        nl_array_destroy(m_HttpState.headers.list);
     }
 
     if (m_HttpState.data) {
@@ -558,7 +558,7 @@ HTTPClientConnection::~HTTPClientConnection()
 // {{{ HTTPResponse
 
 HTTPResponse::HTTPResponse(uint16_t code)
-    : m_Headers(ape_array_new(8)), m_Statuscode(code), m_Content(NULL),
+    : m_Headers(nl_array_new(8)), m_Statuscode(code), m_Content(NULL),
       m_Headers_str(NULL), m_HeaderSent(false), m_Chunked(false)
 {
     this->setHeader("Server", "nidium/" NIDIUM_VERSION_STR);
@@ -567,7 +567,7 @@ HTTPResponse::HTTPResponse(uint16_t code)
 HTTPResponse::~HTTPResponse()
 {
     if (m_Headers) {
-        ape_array_destroy(m_Headers);
+        nl_array_destroy(m_Headers);
     }
 
     if (m_Headers_str) {
@@ -595,8 +595,8 @@ void HTTPResponse::sendHeaders(bool chunked)
 
     const buffer &headers = this->getHeadersString();
 
-    APE_socket_write(m_Con->getSocket(), headers.data, headers.used,
-                     APE_DATA_AUTORELEASE);
+    NL_socket_write(m_Con->getSocket(), headers.data, headers.used,
+                     NL_DATA_AUTORELEASE);
 
     m_HeaderSent = true;
 
@@ -605,7 +605,7 @@ void HTTPResponse::sendHeaders(bool chunked)
 
 void HTTPResponse::sendChunk(char *buf,
                              size_t len,
-                             ape_socket_data_autorelease datatype,
+                             nl_socket_data_autorelease datatype,
                              bool willEnd)
 {
     if (!m_Con || m_Con->getSocket() == NULL || !len) {
@@ -614,7 +614,7 @@ void HTTPResponse::sendChunk(char *buf,
 
     if (!m_Chunked && willEnd) {
         this->setData(buf, len);
-        this->send(APE_DATA_COPY);
+        this->send(NL_DATA_COPY);
         /*
             Hack :
             Avoid the destructor to release the data for us
@@ -633,44 +633,44 @@ void HTTPResponse::sendChunk(char *buf,
     char tmpbuf[64];
     int tmplen = sprintf(tmpbuf, "%zx\r\n", len);
 
-    APE_socket_cork(m_Con->getSocket());
+    NL_socket_cork(m_Con->getSocket());
 
-    APE_socket_write(m_Con->getSocket(), tmpbuf, tmplen, APE_DATA_STATIC);
-    APE_socket_write(m_Con->getSocket(), buf, len, datatype);
-    APE_socket_write(m_Con->getSocket(), (char *)CONST_STR_LEN("\r\n"),
-                     APE_DATA_STATIC);
+    NL_socket_write(m_Con->getSocket(), tmpbuf, tmplen, NL_DATA_STATIC);
+    NL_socket_write(m_Con->getSocket(), buf, len, datatype);
+    NL_socket_write(m_Con->getSocket(), (char *)CONST_STR_LEN("\r\n"),
+                     NL_DATA_STATIC);
 
-    APE_socket_uncork(m_Con->getSocket());
+    NL_socket_uncork(m_Con->getSocket());
 }
 
-void HTTPResponse::send(ape_socket_data_autorelease datatype)
+void HTTPResponse::send(nl_socket_data_autorelease datatype)
 {
     if (!m_Con || m_Con->getSocket() == NULL) {
         return;
     }
 
-    APE_socket_cork(m_Con->getSocket());
+    NL_socket_cork(m_Con->getSocket());
 
     const buffer *data = this->getDataBuffer();
 
     if (!m_HeaderSent) {
         const buffer &headers = this->getHeadersString();
 
-        APE_socket_write(m_Con->getSocket(), headers.data, headers.used,
-                         APE_DATA_AUTORELEASE);
+        NL_socket_write(m_Con->getSocket(), headers.data, headers.used,
+                         NL_DATA_AUTORELEASE);
 
         m_HeaderSent = true;
     }
     if (data && data->used) {
-        APE_socket_write(m_Con->getSocket(), data->data, data->used, datatype);
+        NL_socket_write(m_Con->getSocket(), data->data, data->used, datatype);
     }
-    APE_socket_uncork(m_Con->getSocket());
+    NL_socket_uncork(m_Con->getSocket());
 
     /*
-        If we are not in a APE_DATA_AUTORELEASE,
+        If we are not in a NL_DATA_AUTORELEASE,
         only transfert the headers ownership
     */
-    this->dataOwnershipTransfered(!(datatype == APE_DATA_AUTORELEASE));
+    this->dataOwnershipTransfered(!(datatype == NL_DATA_AUTORELEASE));
 
     if (m_Con->shouldCloseConnection()) {
         /*
@@ -691,8 +691,8 @@ void HTTPResponse::end()
     }
 
     if (m_Chunked) {
-        APE_socket_write(m_Con->getSocket(), (char *)CONST_STR_LEN("0\r\n\r\n"),
-                         APE_DATA_STATIC);
+        NL_socket_write(m_Con->getSocket(), (char *)CONST_STR_LEN("0\r\n\r\n"),
+                         NL_DATA_STATIC);
     }
 
     if (m_Con->shouldCloseConnection()) {
@@ -705,12 +705,12 @@ void HTTPResponse::end()
 
 void HTTPResponse::setHeader(const char *key, const char *val)
 {
-    ape_array_add_camelkey_n(m_Headers, key, strlen(key), val, strlen(val));
+    nl_array_add_camelkey_n(m_Headers, key, strlen(key), val, strlen(val));
 }
 
 void HTTPResponse::removeHeader(const char *key)
 {
-    ape_array_delete(m_Headers, key, strlen(key));
+    nl_array_delete(m_Headers, key, strlen(key));
 }
 
 void HTTPResponse::setData(char *buf, size_t len)
@@ -762,7 +762,7 @@ const buffer &HTTPResponse::getHeadersString()
 
     buffer *k, *v;
     if (this->getHeaders()) {
-        APE_A_FOREACH(this->getHeaders(), k, v)
+        NL_A_FOREACH(this->getHeaders(), k, v)
         {
             buffer_append_string_n(m_Headers_str,
                                    reinterpret_cast<char *>(k->data), k->used);
