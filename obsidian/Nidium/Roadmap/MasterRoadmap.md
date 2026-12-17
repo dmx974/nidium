@@ -8,6 +8,7 @@ This is the single planning document for all platforms. The 2026-12-12 review co
 
 ## Now
 
+0. **V8 and the in-tree loop (branch `v8`)** — finish the verification before it replaces `master`: DevTools debugger on V8's inspector, a dependency build from a clean clone on Windows, macOS and Linux builds, `tests/dom` and `tests/webgl`. See [[now]] and the Runtime section below.
 1. **Audio 2** — finish the Phase 1 kernel and parameter work, native file decoding and DAW peak mipmaps before moving mixing into the device callback. See [[Audio2]].
 2. **Native UI** — measure the incremental frame work in [[NSS-NML-Engine]] and the native signal prototype at gate R0 in [[Reactive-Platform]]. Add the nested `demos/showcase/photoreal/` scenes to `demos/launcher/catalog.js`.
 3. **Graphics** — run WebGPU under the macOS frontend sanitizers. Keep the two WebGL conformance baselines stable. The Linux build gates the next ANGLE backend.
@@ -219,6 +220,13 @@ The standard DOM targets React and Vue compatibility. It remains opt-in via `<ap
 
 ## Runtime and network
 
+- [x] **2026-12-17** — the loop is `src/Loop` (`nidiumloop`), no submodule: branch `no-libapenetwork`, merged in `v8`. Windows wakes it through its completion port.
+- [ ] **Next** — V8 15.9 replaces SpiderMonkey on branch `v8` (upstream's port merged with the fork). Server and frontend build, link and pass their suites on Windows but for the items below; see [[now]] for the numbers.
+- [ ] **Next** — DevTools on V8: `src/Binding/JSDebugger` is gone, `lib/RemoteDebug.js` needs the Debugger and Profiler domains from V8's inspector (`v8-inspector.h` is in the monolith). Work in progress on branch `v8-inspector`; `Debugger.js` and `Profiler.js` only run where the debugger exists.
+- [ ] **Next** — build the dependencies of `v8` from a clean clone on Windows (the branch was built with `NIDIUM_DEPS_FROZEN` on the ones of `master`): V8 itself by `tools/v8`, Skia with the changed `cmake/skia`, Yoga with `patch/yoga_flex_freeze.patch`.
+- [ ] **Next** — build and test `v8` on macOS and Linux: upstream did before the merge, nobody after.
+- [ ] **Later** — fetch the ICU sources Skia needs alone: the SpiderMonkey archive is still downloaded for them (`cmake/Dependencies.cmake`), nothing of it is built.
+- [ ] **Later** — look for what upstream removed of the framework of 2016 outside of the conflicts of the merge (see [[now]]): compare each demo on `v8` and `master`.
 - [ ] **Later** — add IPv6 DNS resolution and verify address handling in the loop (`src/Loop/nl_dns.c`). The current path assumes IPv4.
 - [ ] **Later** — replace the old gyp/konstructor module generator (`module_kreator.py` in NidiumTools) with a CMake module example. Test the Windows loader from Phase 3.
 - [ ] **Later** — reproduce startup of an HTTP-served application. Scripts and modules can run, but embedded framework dependencies such as `AnimationBlock` previously failed to resolve.

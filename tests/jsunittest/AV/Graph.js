@@ -326,8 +326,9 @@ Tests.registerAsync("Graph : a delay node delays each channel", function(next) {
 /*
     The audio thread has ctypes, as the main one: a source can ask a library for its samples at
     each block. Here the C library fills the block (memset(), with the bytes of 0.747...) and says
-    which process it's in.
+    which process it's in. Not on Windows, which has no ctypes (libffi).
 */
+if (typeof ctypes != "undefined")
 Tests.registerAsync("Graph : a library called with ctypes on the audio thread", function(next) {
     var dsp = Audio.getContext();
     var source = dsp.createNode("custom-source", 0, 2);
