@@ -894,7 +894,7 @@ void UIWindowsInterface::onSizeMove(bool started)
     }
 }
 
-static void PumpApeSocketsOnce(nl_global *ape)
+static void PumpLoopSocketsOnce(nl_global *ape)
 {
     if (!ape) {
         return;
@@ -983,11 +983,11 @@ void UIWindowsInterface::pumpModalLoop()
     if (!m_Gnet) {
         return;
     }
-    PumpApeSocketsOnce(m_Gnet);
+    PumpLoopSocketsOnce(m_Gnet);
     nl_timers_process(m_Gnet);
     Core::Messages::DrainPending();
     /* Flush any socket writes produced by timers/callbacks right away */
-    PumpApeSocketsOnce(m_Gnet);
+    PumpLoopSocketsOnce(m_Gnet);
 }
 
 void UIWindowsInterface::onSizeMoveTick()
@@ -1000,7 +1000,7 @@ void UIWindowsInterface::onSizeMoveTick()
     }
     s_InTick = true;
 
-    /* Pump network sockets (CDP WebSockets, HTTP, WS), APE timers (JS timers,
+    /* Pump network sockets (CDP WebSockets, HTTP, WS), loop timers (JS timers,
        AV::Video::onTimer) and cross-thread Messages (audio/video/workers)
        while Win32 holds the main thread inside its modal size/move loop. */
     this->pumpModalLoop();

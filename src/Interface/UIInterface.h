@@ -212,7 +212,7 @@ public:
     /*
         Start the window main loop
         This call must be the last one upon initialization
-        (it blocks by running the APE event loop)
+        (it blocks by running the event loop)
     */
     virtual void runLoop() = 0;
 

@@ -99,7 +99,7 @@ nl_global *NL_init()
 
     /* Store ape in a Thread local storage */
     if (g_APEThreadContext != NULL) {
-        printf("[Error] An instance of APE already exists in the current thread\n");
+        printf("[Error] An instance of the loop already exists in the current thread\n");
         return NULL;
     }
 
