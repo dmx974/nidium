@@ -7,7 +7,7 @@ tree (`src/Loop`, no submodule).** It is upstream's `v8` branch (nidium/Nidium) 
 `no-libapenetwork`; `V8_PORT.md` describes the engine side (read "Where it is", then "Rules that change for who writes
 bindings"). What this file says of SpiderMonkey (its section, the debug engine, `JS_GC_ZEAL`, `JS::Heap`, `JSAutoEntry`)
 describes `master` and waits to be written again. Measured on Windows only (release, OpenGL, 2026-12-17): the server
-passes 207 of its 212 tests and the frontend 777 of the 785 frontend tests in 58 suites, see the Windows section; macOS and Linux were not built
+passes 216 of its 221 tests and the frontend 777 of the 785 frontend tests in 58 suites, see the Windows section; macOS and Linux were not built
 after the merge, and the dependencies were not rebuilt for it (`NIDIUM_DEPS_FROZEN` on the ones `master` built, plus V8).
 DevTools: Console, Elements and Sources are written in JS (`lib/RemoteDebug.js`); the Debugger, Profiler and HeapProfiler
 domains, which were written over SpiderMonkey's Debugger API, are the inspector of V8 here (`Binding/JSInspector`,
@@ -1733,7 +1733,7 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-17): 207 of the 212 server tests (3 symbolic link ones and 2 `process.setOwner()`), the C++
+- Results on V8 (2026-12-17): 216 of the 221 server tests (3 symbolic link ones and 2 `process.setOwner()`), the C++
   tests (145, and the 71 of `src/Loop`), and 777 of the 785 frontend tests in 58 suites: the same 5, `Canvas.fillRect`/`Canvas.left` (skdiff), and `Layout flexShrink`, which needs `patch/yoga_flex_freeze.patch` (Yoga wasn't rebuilt).
   The socket suites use fixed ports (9027-9105) and `Store.js` one database: one run of the suites at a time, a
   second one fails to listen or to open it. On `master` with SpiderMonkey: 150 of 154 server tests.

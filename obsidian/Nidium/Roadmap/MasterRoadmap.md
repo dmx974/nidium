@@ -226,6 +226,7 @@ The standard DOM targets React and Vue compatibility. It remains opt-in via `<ap
 - [ ] **Next** — try DevTools on V8 with a real Chrome or Edge window (`--inspect`): breakpoints, stepping, scopes, a CPU profile, a heap snapshot. Only the protocol client of the tests was used.
 - [ ] **Next** — build the dependencies of `v8` from a clean clone on Windows (the branch was built with `NIDIUM_DEPS_FROZEN` on the ones of `master`): V8 itself by `tools/v8`, Skia with the changed `cmake/skia`, Yoga with `patch/yoga_flex_freeze.patch`.
 - [ ] **Next** — build and test `v8` on macOS and Linux: upstream did before the merge, nobody after.
+- [ ] **Decision** — `Temporal` on V8: SpiderMonkey 153 had it, this build of V8 doesn't (`v8_enable_temporal_support = false` in `tools/v8/build.sh`: it needs the Rust toolchain of V8). Nothing in `src/Embed`, the demos or the tests uses it.
 - [ ] **Later** — fetch the ICU sources Skia needs alone: the SpiderMonkey archive is still downloaded for them (`cmake/Dependencies.cmake`), nothing of it is built.
 - [ ] **Later** — look for what upstream removed of the framework of 2016 outside of the conflicts of the merge (see [[now]]): compare each demo on `v8` and `master`.
 - [ ] **Later** — add IPv6 DNS resolution and verify address handling in the loop (`src/Loop/nl_dns.c`). The current path assumes IPv4.
