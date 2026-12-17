@@ -29,6 +29,10 @@
 #include <algorithm>
 #include <mutex>
 #include <vector>
+#if defined(_WIN32) && !defined(NIDIUM_WEBGL_ANGLE)
+#include <SDL3/SDL_video.h>
+#include <string>
+#endif
 
 #include "Frontend/Context.h"
 #include "Graphics/Image.h"
@@ -793,6 +797,59 @@ bool JSWebGLRenderingContext::JS_texSubImage3D(JSContext *cx, JS::CallArgs &args
 {
     return this->texImage(cx, args, 3, true);
 }
+
+#if defined(_WIN32) && !defined(NIDIUM_WEBGL_ANGLE)
+// Import a single dedicated D3D12 RGBA8 resource into the bound GL texture.
+// Only a private per-session frame name is accepted, never a raw OS handle.
+// The producer and consumer must fence each slot before returning ownership.
+bool JSWebGLRenderingContext::JS_importSharedTexture2D(JSContext *cx, JS::CallArgs &args)
+{
+    JS::RootedString value(cx);
+    int32_t width, height, bytes;
+    if (!ConvertArgs(cx, args, 4, &value, &width, &height, &bytes)) {
+        return false;
+    }
+    args.rval().setBoolean(false);
+    JSAutoByteString key(cx, value);
+    if (!key.ptr()) return false;
+    if (key.length() != 33 || strspn(key.ptr(), "0123456789abcdef") != 33 ||
+        key.ptr()[32] > '5' || width < 1 || height < 1 ||
+        width > 8192 || height > 8192 || bytes < width * height * 4 ||
+        bytes > 512 * 1024 * 1024) {
+        return true;
+    }
+    this->useGL();
+    if (!SDL_GL_ExtensionSupported("GL_EXT_memory_object_win32")) return true;
+    auto create = reinterpret_cast<PFNGLCREATEMEMORYOBJECTSEXTPROC>(
+        SDL_GL_GetProcAddress("glCreateMemoryObjectsEXT"));
+    auto param = reinterpret_cast<PFNGLMEMORYOBJECTPARAMETERIVEXTPROC>(
+        SDL_GL_GetProcAddress("glMemoryObjectParameterivEXT"));
+    auto importName = reinterpret_cast<PFNGLIMPORTMEMORYWIN32NAMEEXTPROC>(
+        SDL_GL_GetProcAddress("glImportMemoryWin32NameEXT"));
+    auto storage = reinterpret_cast<PFNGLTEXSTORAGEMEM2DEXTPROC>(
+        SDL_GL_GetProcAddress("glTexStorageMem2DEXT"));
+    auto release = reinterpret_cast<PFNGLDELETEMEMORYOBJECTSEXTPROC>(
+        SDL_GL_GetProcAddress("glDeleteMemoryObjectsEXT"));
+    if (!create || !param || !importName || !storage || !release) return true;
+
+    std::wstring name = L"Local\\NidiumFrame_";
+    name.append(key.ptr(), key.ptr() + 33);
+    GLuint memory = 0;
+    GLint dedicated = GL_TRUE;
+    create(1, &memory);
+    if (memory) {
+        param(memory, GL_DEDICATED_MEMORY_OBJECT_EXT, &dedicated);
+        importName(memory, bytes, GL_HANDLE_TYPE_D3D12_RESOURCE_EXT, name.c_str());
+        if (glGetError() == GL_NO_ERROR) {
+            storage(GL_TEXTURE_2D, 1, GL_RGBA8, width, height, memory, 0);
+            args.rval().setBoolean(glGetError() == GL_NO_ERROR);
+        }
+        // The texture retains the underlying allocation until its deletion.
+        release(1, &memory);
+    }
+    return true;
+}
+#endif
 
 void JSWebGLRenderingContext::JS_texStorage2D(GLenum target, GLsizei levels, GLenum internalformat, GLsizei width, GLsizei height)
 {
@@ -2801,6 +2858,9 @@ JSFunctionSpec *JSWebGLRenderingContext::ListMethods2()
         CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, getInternalformatParameter),
         CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, renderbufferStorageMultisample),
         CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, texStorage2D),
+#if defined(_WIN32) && !defined(NIDIUM_WEBGL_ANGLE)
+        CLASSMAPPER_FN(JSWebGLRenderingContext, importSharedTexture2D, 4),
+#endif
         CLASSMAPPER_FN_TYPED(JSWebGLRenderingContext, texStorage3D),
         CLASSMAPPER_FN(JSWebGLRenderingContext, texImage3D, 10),
         CLASSMAPPER_FN(JSWebGLRenderingContext, texSubImage3D, 11),

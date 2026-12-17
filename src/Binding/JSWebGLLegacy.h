@@ -273,6 +273,9 @@ protected:
 	JS::Value JS_getInternalformatParameter(JSContext *cx, GLenum target, GLenum internalformat, GLenum pname);
 	void JS_renderbufferStorageMultisample(GLenum target, GLsizei samples, GLenum internalformat, GLsizei width, GLsizei height);
 	void JS_texStorage2D(GLenum target, GLsizei levels, GLenum internalformat, GLsizei width, GLsizei height);
+#if defined(_WIN32) && !defined(NIDIUM_WEBGL_ANGLE)
+	bool JS_importSharedTexture2D(JSContext *cx, JS::CallArgs &args);
+#endif
 	void JS_texStorage3D(GLenum target, GLsizei levels, GLenum internalformat, GLsizei width, GLsizei height, GLsizei depth);
 	NIDIUM_DECL_JSCALL(texImage3D);
 	NIDIUM_DECL_JSCALL(texSubImage3D);
