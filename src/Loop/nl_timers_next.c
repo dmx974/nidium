@@ -231,6 +231,107 @@ static void timer_set_pending(nl_timers *timers, nl_timer_t *timer)
     }
 }
 
+/* {{{ Index of the timers by identifier */
+static __inline size_t index_slot(const nl_timers *timers, uint64_t identifier)
+{
+    /* Fibonacci hashing : the identifiers follow each other */
+    return (size_t)((identifier * 0x9E3779B97F4A7C15ULL) >> 32)
+           & (timers->index_size - 1);
+}
+
+static void index_insert(nl_timers *timers, nl_timer_t *timer);
+
+static void index_grow(nl_timers *timers)
+{
+    nl_timer_t **old = timers->index;
+    size_t old_size  = timers->index_size, i;
+
+    timers->index_size = old_size ? old_size * 2 : 64;
+    timers->index
+        = (nl_timer_t **)calloc(timers->index_size, sizeof(nl_timer_t *));
+    timers->index_len = 0;
+
+    for (i = 0; i < old_size; i++) {
+        if (old[i] != NULL) {
+            index_insert(timers, old[i]);
+        }
+    }
+
+    free(old);
+}
+
+static void index_insert(nl_timers *timers, nl_timer_t *timer)
+{
+    size_t i;
+
+    /* Half full at most */
+    if ((timers->index_len + 1) * 2 > timers->index_size) {
+        index_grow(timers);
+    }
+
+    i = index_slot(timers, timer->identifier);
+
+    while (timers->index[i] != NULL) {
+        i = (i + 1) & (timers->index_size - 1);
+    }
+
+    timers->index[i] = timer;
+    timers->index_len++;
+}
+
+static nl_timer_t *index_find(const nl_timers *timers, uint64_t identifier)
+{
+    size_t i;
+
+    if (timers->index_len == 0) {
+        return NULL;
+    }
+
+    for (i = index_slot(timers, identifier); timers->index[i] != NULL;
+         i = (i + 1) & (timers->index_size - 1)) {
+
+        if (timers->index[i]->identifier == identifier) {
+            return timers->index[i];
+        }
+    }
+
+    return NULL;
+}
+
+static void index_remove(nl_timers *timers, nl_timer_t *timer)
+{
+    size_t mask = timers->index_size - 1, i, j;
+
+    if (timers->index_len == 0) {
+        return;
+    }
+
+    for (i = index_slot(timers, timer->identifier); timers->index[i] != timer;
+         i = (i + 1) & mask) {
+
+        if (timers->index[i] == NULL) {
+            return;
+        }
+    }
+
+    /*
+        Backward shift : the timers after it, up to an empty slot, move back
+        when their slot is at or before the hole (cyclically)
+    */
+    for (j = (i + 1) & mask; timers->index[j] != NULL; j = (j + 1) & mask) {
+        size_t home = index_slot(timers, timers->index[j]->identifier);
+
+        if (((j - home) & mask) >= ((j - i) & mask)) {
+            timers->index[i] = timers->index[j];
+            i                = j;
+        }
+    }
+
+    timers->index[i] = NULL;
+    timers->index_len--;
+}
+/* }}} */
+
 /*
     Give the pending timers back to the heap, and destroy the cleared ones.
     The ones being executed (by a caller, when this is reentered) stay.
@@ -434,23 +535,7 @@ static void process_async(nl_timers *timers)
 
 nl_timer_t *NL_timer_getbyid(nl_global *nl_ctx, uint64_t identifier)
 {
-    nl_timer_t *cur;
-    nl_timers *timers = &nl_ctx->timersng;
-    size_t i;
-
-    for (i = 0; i < timers->heap_len; i++) {
-        if (timers->heap[i]->identifier == identifier) {
-            return timers->heap[i];
-        }
-    }
-
-    for (cur = timers->pending; cur != NULL; cur = cur->next) {
-        if (cur->identifier == identifier) {
-            return cur;
-        }
-    }
-
-    return NULL;
+    return index_find(&nl_ctx->timersng, identifier);
 }
 
 void *NL_timer_getarg(nl_timer_t *timer)
@@ -531,6 +616,14 @@ void NL_timers_destroy_all(nl_global *nl_ctx)
         timers->heap      = NULL;
         timers->heap_size = 0;
     }
+
+    /* Unless a timer is still executing */
+    if (timers->index_len == 0) {
+        free(timers->index);
+
+        timers->index      = NULL;
+        timers->index_size = 0;
+    }
 }
 
 static void del_async_all(nl_timers *timers)
@@ -566,6 +659,8 @@ static void nl_timer_destroy(nl_timers *timers, nl_timer_t *timer)
     } else {
         pending_remove(timers, timer);
     }
+
+    index_remove(timers, timer);
 
     if (timer->clearfunc) {
         timer->clearfunc(timer->arg);
@@ -682,6 +777,8 @@ nl_timer_t *NL_timer_create(nl_global *nl_ctx, int ms,
     timer->stats.totaltime = 0;
     timer->stats.max       = 0;
     timer->stats.min       = 0;
+
+    index_insert(timers, timer);
 
     if (timers->processing) {
         /* Not before the next nl_timers_process() */

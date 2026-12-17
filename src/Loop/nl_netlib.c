@@ -62,6 +62,9 @@ nl_global *NL_init()
     ape->timersng.processing            = 0;
     ape->timersng.head_async            = NULL;
     ape->timersng.last_identifier       = 0;
+    ape->timersng.index                 = NULL;
+    ape->timersng.index_len             = 0;
+    ape->timersng.index_size            = 0;
 
     ape->ctx          = NULL;
     ape->kill_handler = NULL;

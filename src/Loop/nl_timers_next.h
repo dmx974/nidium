@@ -30,6 +30,15 @@ typedef struct _nl_timers {
 
     nl_timer_async_t *head_async;
 
+    /*
+        Every timer that isn't freed, by its identifier (open addressing,
+        linear probing) : NL_timer_getbyid() and NL_timer_clearbyid() don't go
+        through the heap. |index_size| is 0 or a power of two.
+    */
+    nl_timer_t **index;
+    size_t index_len;
+    size_t index_size;
+
     uint64_t last_identifier;
     int run_in_low_resolution;
 } nl_timers;

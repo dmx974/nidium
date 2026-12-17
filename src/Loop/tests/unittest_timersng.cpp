@@ -427,3 +427,82 @@ TEST(TimersNg, IntervalWithoutDrift)
 
     NL_destroy(g_ape);
 }
+
+// {{{ Index of the timers by identifier
+#include <algorithm>
+#include <random>
+
+static int never_called(void *param)
+{
+    ADD_FAILURE() << "a cleared timer was executed";
+
+    return 0;
+}
+
+static int count_cleared(void *param)
+{
+    (*(int *)param)++;
+
+    return 0;
+}
+
+// Thousands of timers cleared by identifier in any order : each one is found
+// until it's destroyed, and only then
+TEST(TimersNg, ClearByIdIndex)
+{
+    nl_global *g_ape = NL_init();
+    std::mt19937 gen(483);
+    std::vector<uint64_t> ids;
+    int cleared = 0;
+
+    for (int i = 0; i < 5000; i++) {
+        // Odd identifiers : the ones that stay
+        NL_timer_create(g_ape, 60000 + gen() % 10000, never_called, NULL);
+
+        // Even : the ones that are cleared (the clear function gets the argument)
+        nl_timer_t *timer = NL_timer_create(g_ape, 60000 + gen() % 10000, never_called, &cleared);
+        NL_timer_setclearfunc(timer, count_cleared);
+        ids.push_back(NL_timer_getid(timer));
+    }
+
+    nl_timer_t *first = NL_timer_getbyid(g_ape, 1);
+    ASSERT_TRUE(first != NULL);
+    EXPECT_EQ(NL_timer_getid(first), 1u);
+
+    std::shuffle(ids.begin(), ids.end(), gen);
+
+    for (size_t i = 0; i < ids.size(); i++) {
+        ASSERT_TRUE(NL_timer_getbyid(g_ape, ids[i]) != NULL);
+        // Protected : only cleared when forced
+        NL_timer_clearbyid(g_ape, ids[i], 0);
+        ASSERT_TRUE(NL_timer_getbyid(g_ape, ids[i]) != NULL);
+        NL_timer_clearbyid(g_ape, ids[i], 1);
+    }
+
+    // Destroyed by the next process : the others are still there
+    EXPECT_EQ(g_ape->timersng.heap_len, 5000u);
+    EXPECT_EQ(cleared, 0);
+
+    nl_timers_process_ns(g_ape);
+
+    EXPECT_EQ(cleared, 5000);
+    EXPECT_EQ(g_ape->timersng.index_len, 5000u);
+
+    for (size_t i = 0; i < ids.size(); i++) {
+        EXPECT_TRUE(NL_timer_getbyid(g_ape, ids[i]) == NULL);
+    }
+    for (uint64_t id = 1; id <= 10000; id += 2) {
+        ASSERT_TRUE(NL_timer_getbyid(g_ape, id) != NULL);
+        EXPECT_EQ(NL_timer_getid(NL_timer_getbyid(g_ape, id)), id);
+    }
+    EXPECT_TRUE(NL_timer_getbyid(g_ape, 10001) == NULL);
+    EXPECT_TRUE(NL_timer_getbyid(g_ape, 0) == NULL);
+
+    NL_timers_destroy_all(g_ape);
+
+    EXPECT_EQ(g_ape->timersng.index_len, 0u);
+    EXPECT_TRUE(g_ape->timersng.index == NULL);
+
+    NL_destroy(g_ape);
+}
+// }}}
