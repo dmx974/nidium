@@ -820,6 +820,22 @@ class RemoteDebug {
             return;
         }
 
+        if (this.v8) {
+            /* After resume or a step, in the same read of the socket : for the pause that comes, or after it */
+            if (this.v8.stepping) {
+                this.v8.deferred.push([client, data]);
+                return;
+            }
+            if (this.forwardsToV8(msg)) {
+                this.v8.forward(client, msg);
+                return;
+            }
+            if (this.v8.paused && this.refusedWhilePaused(msg.method)) {
+                this.replyError(client, msg.id, new Error("nidium is paused in the debugger"));
+                return;
+            }
+        }
+
         const params = msg.params || {};
         const handler = this.methods.get(msg.method);
         const domain = String(msg.method).split(".")[0];
@@ -1377,6 +1393,121 @@ class RemoteDebug {
     }
     // }}}
 
+    // {{{ The inspector of V8
+    /*
+        V8 has no Debugger API for JS, but its own inspector (Binding/JSInspector.cpp, require("Inspector")),
+        which speaks the protocol itself. The domains of the engine go there : Debugger and HeapProfiler,
+        and Runtime when it's about an object of V8 (the scopes and the values of a pause : their ids
+        aren't "nidium-obj:"). The rest stays in JS : Runtime.evaluate and the console, DOM, CSS, Page,
+        Overlay, and Profiler (require("Profiler")). One session of V8 for every client : the ids of the
+        clients are mapped to ids of their own.
+    */
+    forwardsToV8(msg) {
+        const method = String(msg.method);
+        const domain = method.split(".")[0];
+        if (domain == "Debugger" || domain == "HeapProfiler") return true;
+        if (domain != "Runtime") return false;
+        const id = msg.params && msg.params.objectId;
+        return typeof id == "string" && !id.startsWith("nidium-obj:");
+    }
+
+    installV8Inspector() {
+        let inspector;
+        try {
+            inspector = require("Inspector");
+        } catch (e) {
+            return;
+        }
+        if (!inspector || typeof inspector.connect != "function") return;
+
+        const calls = new Map();
+        let nextId = 1;
+        const v8 = this.v8 = {
+            paused: null,
+            /* A resume or a step was sent : what comes after waits (see dispatch()) */
+            stepping: false,
+            deferred: [],
+            forward: (client, msg) => {
+                const id = nextId++;
+                const params = msg.params || {};
+                calls.set(id, { client, id: msg.id });
+                const domain = String(msg.method).split(".")[0];
+                if (/\.enable$/.test(msg.method)) client.enabled.add(domain);
+                if (/\.disable$/.test(msg.method)) client.enabled.delete(domain);
+                /* "nidium-frame:N" : the frame N of the pause, as the Debugger API of SpiderMonkey named them */
+                const frame = /^nidium-frame:(\d+)$/.exec(params.callFrameId || "");
+                if (frame && v8.paused && v8.paused.callFrames[+frame[1]]) {
+                    params.callFrameId = v8.paused.callFrames[+frame[1]].callFrameId;
+                }
+                if (v8.paused && /^Debugger\.(resume|stepOver|stepInto|stepOut|continueToLocation)$/.test(msg.method)) {
+                    v8.stepping = true;
+                }
+                inspector.dispatch(JSON.stringify({ id, method: msg.method, params }));
+            },
+            flush: () => {
+                if (v8.paused === null) v8.stepping = false;
+                while (!v8.stepping && v8.deferred.length) {
+                    const [client, data] = v8.deferred.shift();
+                    if (this.clients.has(client)) this.dispatch(client, data);
+                }
+            }
+        };
+
+        inspector.connect((text) => {
+            let m;
+            try {
+                m = JSON.parse(text);
+            } catch (e) {
+                return;
+            }
+            if (m.id !== undefined) {
+                const call = calls.get(m.id);
+                if (!call) return;
+                calls.delete(m.id);
+                m.id = call.id;
+                if (this.clients.has(call.client)) this.send(call.client, m);
+                return;
+            }
+            /* The console and the contexts are told by the JS side */
+            const domain = String(m.method).split(".")[0];
+            if (domain == "Runtime") return;
+            if (m.method == "Debugger.paused") {
+                v8.paused = m.params;
+                v8.stepping = false;
+            } else if (m.method == "Debugger.resumed") {
+                v8.paused = null;
+                /* Not paused again by then : handled by the loop */
+                setTimeout(() => v8.flush(), 0);
+            }
+            this.emit(m.method, m.params || {}, domain);
+        });
+
+        /*
+            A pause of V8 runs this until the client resumes : only the sockets of the DevTools server,
+            nothing else of the loop (timers, frames, other sockets). False : nobody can resume it.
+        */
+        inspector.setPump(() => {
+            if (!this.clients.size || ![...this.clients].some(c => c.enabled.has("Debugger"))) return false;
+            /* What the client sent after its last step, before this pause */
+            if (v8.deferred.length) {
+                v8.flush();
+                return true;
+            }
+            this.server.pump(100);
+            if (typeof window != "undefined" && typeof window.keepResponsive == "function") {
+                window.keepResponsive();
+            }
+            return true;
+        });
+
+        this.onSessionClosed(() => {
+            if (this.clients.size) return;
+            /* Nobody left : the breakpoints go, the application isn't paused anymore */
+            inspector.dispatch(JSON.stringify({ id: nextId++, method: "Debugger.disable", params: {} }));
+        });
+    }
+    // }}}
+
     // {{{ Debugger compartment
     /*
         The Debugger API of SpiderMonkey lives in a compartment of its own : the
@@ -1384,7 +1515,10 @@ class RemoteDebug {
         arguments.
     */
     installDebugger() {
-        if (typeof DebuggerCompartment != "function") return;
+        if (typeof DebuggerCompartment != "function") {
+            this.installV8Inspector();
+            return;
+        }
 
         try {
             const dbgctx = new DebuggerCompartment();
