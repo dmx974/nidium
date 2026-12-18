@@ -175,9 +175,10 @@ const s_Compiled = new Map();
     that no scope has is the global of that name, as it was.
 
     The names are all read before the expression runs, not as it reaches
-    them. A computed that throws only when what a condition guards is false
-    (ready ? data : 0) would throw for nothing: a read that throws is then
-    recorded, and the expression runs again with the Proxy, which reads as it
+    them (a known difference: a computed that a condition guards is evaluated
+    though the condition is false). One that throws would throw for nothing
+    (ready ? data : 0): a read that throws is then recorded, and the expression
+    runs again with the Proxy, which reads as it
     goes. A code the scan doesn't understand (a regular expression, a string it
     can't close) runs with the Proxy only.
 */
@@ -185,9 +186,19 @@ const KEYWORDS = new Set(("break case catch class const continue debugger defaul
     "false finally for function if import in instanceof let new null return super switch this throw true try typeof " +
     "var void while with yield await arguments eval undefined NaN Infinity").split(" "));
 
-/* The free names of |code|, or null when it can't be scanned */
+/*
+    The free names of |code| : { names, soft }, or null when it can't be scanned
+    or when it writes (an assignment, ++, --: the write must reach the scope, which
+    only the Proxy does). |soft| are the names that are also parameters of an
+    arrow function: their body reads them, and a scope doesn't have to. The
+    parameters and the keys of an object literal aren't free names.
+*/
 function freeNames(code) {
-    const names = new Set();
+    const occurrences = [];
+    const params = new Set();
+    /* What is open : "{", "(", "[" or "$" for a ${ } */
+    const kinds = [];
+    const parens = [];
     const n = code.length;
     /* The ends of the `${ }` we are in */
     const stack = [];
@@ -203,6 +214,7 @@ function freeNames(code) {
             if (c == "`") { i++; return true; }
             if (c == "$" && code[i + 1] == "{") {
                 i += 2;
+                kinds.push("$");
                 stack.push(depth);
                 depth = 0;
                 return false;
@@ -251,9 +263,10 @@ function freeNames(code) {
             i++;
             continue;
         }
-        if (c == "{") { depth++; prev = "{"; i++; continue; }
+        if (c == "{") { depth++; kinds.push("{"); prev = "{"; i++; continue; }
         if (c == "}") {
             if (depth == 0 && stack.length) {
+                kinds.pop();
                 depth = stack.pop();
                 i++;
                 const r = template();
@@ -262,9 +275,46 @@ function freeNames(code) {
                 continue;
             }
             depth--;
+            kinds.pop();
             prev = "}";
             i++;
             continue;
+        }
+        if (c == "(") { parens.push(occurrences.length); kinds.push("("); prev = "("; i++; continue; }
+        if (c == "[") { kinds.push("["); prev = "["; i++; continue; }
+        if (c == "]") { kinds.pop(); prev = "a"; i++; continue; }
+        if (c == ")") {
+            kinds.pop();
+            const from = parens.pop();
+            i++;
+            prev = "a";
+            /* (a, b) => : what was read inside is the parameters */
+            const m = /^\s*=>/.exec(code.slice(i, i + 40));
+            if (m && from !== undefined) {
+                for (let k = from; k < occurrences.length; k++) {
+                    occurrences[k].param = true;
+                    params.add(occurrences[k].word);
+                }
+            }
+            continue;
+        }
+        if (c == "=") {
+            /* ==, === and => are not writes, nor <= >= != */
+            const next = code[i + 1];
+            if (next == "=") { i += 2; if (code[i] == "=") i++; prev = "="; continue; }
+            if (next == ">") { i += 2; prev = "="; continue; }
+            const before = code[i - 1];
+            let run = 0;
+            if (before == "<" || before == ">") {
+                while (code[i - 1 - run] == before) run++;
+            }
+            if (before == "!" || run == 1) {
+                i++; prev = "="; continue;
+            }
+            return null;
+        }
+        if ((c == "+" || c == "-") && code[i + 1] == c) {
+            return null;
         }
         if (c >= "0" && c <= "9") {
             /* 12, 1.5e3, 0xff, 10n (a . followed by a digit is a decimal point) */
@@ -277,9 +327,19 @@ function freeNames(code) {
             let j = i + 1;
             while (j < n && /[\w$]/.test(code[j])) j++;
             const word = code.slice(i, j);
-            const isMember = prev == "." ;
-            if (!isMember && !KEYWORDS.has(word) && word != "$g" && word != "$s") {
-                names.add(word);
+            const isMember = prev == ".";
+            if (word == "$g" || word == "$s") {
+                return null;
+            }
+            if (!isMember && !KEYWORDS.has(word)) {
+                const rest = code.slice(j, j + 40);
+                if (/^\s*=>/.test(rest)) {
+                    params.add(word);
+                } else if (/^\s*:/.test(rest) && (prev == "{" || prev == ",") && kinds[kinds.length - 1] == "{") {
+                    /* { key: value } */
+                } else {
+                    occurrences.push({ word, param: false });
+                }
             }
             i = j;
             prev = "a";
@@ -301,14 +361,21 @@ function freeNames(code) {
         i++;
     }
 
-    return stack.length || depth ? null : Array.from(names);
+    if (stack.length || depth) {
+        return null;
+    }
+    const names = new Set();
+    for (const o of occurrences) {
+        if (!o.param) names.add(o.word);
+    }
+    return { names: Array.from(names), soft: params };
 }
 
 const s_Own = Object.prototype.hasOwnProperty;
 let s_ReadFailed = false;
 
 /* The value of |k| in |scope| (refs unwrapped), or the global of that name */
-function lookup(scope, k) {
+function lookup(scope, k, soft) {
     for (let s = scope; s; s = s.parent) {
         if (s_Own.call(s.vars, k)) {
             const v = s.vars[k];
@@ -323,23 +390,32 @@ function lookup(scope, k) {
             return v;
         }
     }
+    /* A name nobody has is a ReferenceError, which is how a typo is found: the Proxy throws it */
+    if (!soft && !(k in globalThis)) {
+        s_ReadFailed = true;
+    }
     return globalThis[k];
 }
 
+/* Which path the expressions and the setups took, for the tests */
+Template._stats = { fast: 0, slow: 0, setupFast: 0, setupSlow: 0 };
+
 function compileExpression(code) {
     const slow = new Function("$s", `with ($s) { return (${code}\n); }`);
-    const names = freeNames(code);
-    if (names === null) {
-        return (scope) => slow(scope.proxy);
+    const found = freeNames(code);
+    const stats = Template._stats;
+    if (found === null) {
+        return (scope) => { stats.slow++; return slow(scope.proxy); };
     }
 
     /* Compiled apart, so that a syntax error is the one of the slow function */
-    const decl = names.map((k) => `var ${k} = $g($s, ${JSON.stringify(k)});`).join("\n");
+    const decl = found.names.map((k) =>
+        `var ${k} = $g($s, ${JSON.stringify(k)}${found.soft.has(k) ? ", true" : ""});`).join("\n");
     let fast;
     try {
         fast = new Function("$g", "$s", `${decl}\nreturn (${code}\n);`);
     } catch (e) {
-        return (scope) => slow(scope.proxy);
+        return (scope) => { stats.slow++; return slow(scope.proxy); };
     }
 
     return (scope) => {
@@ -353,9 +429,11 @@ function compileExpression(code) {
         }
         if (s_ReadFailed) {
             s_ReadFailed = failed;
+            stats.slow++;
             return slow(scope.proxy);
         }
         s_ReadFailed = failed;
+        stats.fast++;
         if (error) {
             throw error;
         }
@@ -494,6 +572,41 @@ function assignsTo(code, name) {
     return new RegExp("(^|[^\\w$.])" + n + "\\s*(\\+\\+|--|(\\*\\*|<<|>>>?|[-+*/%&|^])?=(?!=))|(\\+\\+|--)\\s*" + n + "(?![\\w$])").test(code);
 }
 
+/*
+    The names a setup writes without declaring them, which assignsTo() doesn't see:
+    a destructuring assignment ([a, b] = [b, a], ({ a } = o)) and a for (name of ...)
+    with no declaration. Conservative: a name found in one is a name to keep with() for.
+*/
+function writtenByPattern(code) {
+    const written = new Set();
+    const words = (text) => { for (const w of text.match(/[A-Za-z_$][\w$]*/g) || []) written.add(w); };
+    const re = /[\]}]\s*=(?![=>])/g;
+    let m;
+    while ((m = re.exec(code))) {
+        /* Back to the opener of this pattern */
+        const close = m.index;
+        let depth = 0, j = close;
+        for (; j >= 0; j--) {
+            const c = code[j];
+            if (c == "]" || c == "}" || c == ")") depth++;
+            else if (c == "[" || c == "{" || c == "(") { if (--depth == 0) break; }
+        }
+        if (j < 0) { continue; }
+        const before = code.slice(0, j).replace(/\s+$/, "");
+        /* x[n] = 1 and f()[n] = 1 are not patterns, const [a] = x declares */
+        if (/[\w$)\]]$/.test(before) && !/(^|[^\w$.])(return|typeof|void|in|of|case|else|do|yield|await)$/.test(before)) {
+            if (!/(^|[^\w$.])(const|let|var)$/.test(before)) continue;
+        }
+        if (/(^|[^\w$.])(const|let|var)$/.test(before)) continue;
+        words(code.slice(j, close + 1));
+    }
+    const loop = /\bfor\s*(?:await\s*)?\(\s*([^;)]*?)\s+(?:of|in)\s/g;
+    while ((m = loop.exec(code))) {
+        if (!/^(const|let|var)\b/.test(m[1])) words(m[1]);
+    }
+    return written;
+}
+
 function fastSetup(code, scope, macros, cache, sourceURL) {
     let sig = null;
     if (cache) {
@@ -530,7 +643,8 @@ function buildSetup(code, scope, macros, sourceURL) {
     }
     for (const k in macros) add(k);
 
-    if (names.some((k) => assignsTo(code, k))) {
+    const patterns = writtenByPattern(code);
+    if (names.some((k) => assignsTo(code, k) || patterns.has(k))) {
         return null;
     }
 
@@ -545,12 +659,27 @@ function buildSetup(code, scope, macros, sourceURL) {
     return { names, fn };
 }
 
+/*
+    What the fast setup is given, or null when it must keep with(): with() reads the
+    scope each time a function of the setup runs, the fast one once. An object, a ref
+    or a function is the same later; a primitive that a handler or an n-model replaces
+    is stale for what the setup defined.
+*/
 function setupValues(names, scope, macros) {
-    return names.map((k) => {
-        if (macros && k in macros) return macros[k];
+    const values = [];
+    for (const k of names) {
+        if (macros && k in macros) {
+            values.push(macros[k]);
+            continue;
+        }
         const o = scope.find(k);
-        return o ? o[k] : undefined;
-    });
+        const v = o ? o[k] : undefined;
+        if (o && (v === null || (typeof v != "object" && typeof v != "function"))) {
+            return null;
+        }
+        values.push(v);
+    }
+    return values;
 }
 
 function runSetup(node, scope, shadowRoot) {
@@ -571,9 +700,12 @@ function runSetup(node, scope, shadowRoot) {
         /* The scope of the enclosing setup is visible to this one */
         const macros = { $import };
         const fast = fastSetup(body, scope, macros, null, "");
-        if (fast) {
-            vars = fast.fn(setupValues(fast.names, scope, macros));
+        const values = fast ? setupValues(fast.names, scope, macros) : null;
+        if (values) {
+            Template._stats.setupFast++;
+            vars = fast.fn(values);
         } else {
+            Template._stats.setupSlow++;
             vars = new Function("$s", "$import", `with ($s) { return (function() {\n${body}\n})(); }`)(scope.raw, $import);
         }
     } catch (e) {
@@ -1191,7 +1323,9 @@ function compileSetup(code, name, file) {
         return function(raw, macros) {
             const scope = raw[s_ScopeOf];
             const fast = scope ? fastSetup(body, scope, macros, cache, "nidium-sfc:///" + url) : null;
-            return fast ? fast.fn(setupValues(fast.names, scope, macros)) : slow(raw, macros);
+            const values = fast ? setupValues(fast.names, scope, macros) : null;
+            Template._stats[values ? "setupFast" : "setupSlow"]++;
+            return values ? fast.fn(values) : slow(raw, macros);
         };
     } catch (e) {
         console.error(`Template: <script setup> of <${name}> : ${e}`);

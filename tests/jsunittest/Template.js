@@ -667,3 +667,91 @@ Tests.registerAsync("Template component : n-model (value + input), comments in d
         next();
     });
 }, 3000);
+
+/* What the compiled expressions and setups must keep of with (Proxy) */
+Tests.register("Template expressions : a write reaches the scope", function() {
+    var vars = { a: 1, b: 2, n: 5, ref: TR.ref(1), total: 0 };
+    Assert.equal(TPL.evaluate("total = a + b", vars), 3);
+    Assert.equal(vars.total, 3, "An assignment");
+    TPL.evaluate("n++", vars);
+    Assert.equal(vars.n, 6, "++");
+    TPL.evaluate("--n", vars);
+    Assert.equal(vars.n, 5, "--");
+    TPL.evaluate("n += 10", vars);
+    Assert.equal(vars.n, 15, "A compound assignment");
+    TPL.evaluate("n >>= 1", vars);
+    Assert.equal(vars.n, 7, ">>=");
+    TPL.evaluate("ref = 9", vars);
+    Assert.equal(vars.ref.value, 9, "The value of a ref");
+    /* Comparisons and arrows are not writes */
+    var before = TPL._stats.fast;
+    Assert.equal(TPL.evaluate("a == 1 && b >= 2 && a <= b && a != b && a !== b && a === 1", vars), true);
+    Assert.equal(TPL.evaluate("[1].map(x => x + a)[0]", vars), 2);
+    Assert.equal(TPL._stats.fast - before, 2, "Both on the fast path");
+});
+
+Tests.register("Template expressions : a name nobody has is still an error, arrows and keys are not names", function() {
+    var logged = [];
+    var error = console.error;
+    console.error = function() { logged.push(Array.prototype.join.call(arguments, " ")); };
+    try {
+        Assert.equal(TPL.evaluate("typo + 1", { a: 1 }), undefined);
+    } finally {
+        console.error = error;
+    }
+    Assert.equal(logged.length, 1, "The typo is logged");
+    Assert(/typo is not defined/.test(logged[0]), logged[0]);
+
+    var stats = TPL._stats;
+    var fast = stats.fast, slow = stats.slow;
+    Assert.equal(TPL.evaluate("items.map(x => x * k).join()", { k: 2, items: [1, 2, 3] }), "2,4,6");
+    Assert.equal(TPL.evaluate("items.reduce((s, x) => s + x, 0)", { items: [1, 2, 3] }), 6);
+    Assert.equal(JSON.stringify(TPL.evaluate("({ a: 1, b: k, c })", { k: 2, c: 3 })), '{"a":1,"b":2,"c":3}');
+    Assert.equal(TPL.evaluate("ok ? { a: 1 }.a : 2", { ok: true }), 1);
+    Assert.equal(stats.slow - slow, 0, "No Proxy for arrow functions and object literals");
+    Assert.equal(stats.fast - fast, 4);
+});
+
+Tests.register("Template expressions : a scope variable named $g or $s", function() {
+    Assert.equal(TPL.evaluate("$g + $s", { $g: 1, $s: 2 }), 3);
+});
+
+Tests.registerAsync("Template <script setup> keeps with() for what it writes through a pattern, and for primitives", function(next) {
+    var stats = TPL._stats;
+    var run = function(vars, code) {
+        var slow = stats.setupSlow, fast = stats.setupFast;
+        var box = TplMount('<script setup>\n' + code + '\n</script><span>x</span>', vars);
+        var path = stats.setupSlow > slow ? "slow" : stats.setupFast > fast ? "fast" : "none";
+        box.removeFromParent();
+        return path;
+    };
+
+    /* An object of the scope: the fast path */
+    Assert.equal(run({ cfg: { a: 1 } }, "const v = cfg.a + Math.abs(-1);"), "fast");
+
+    /* Destructuring assignments */
+    var v = { a: 1, b: 2 };
+    Assert.equal(run(v, "[a, b] = [b, a];"), "slow");
+    Assert.equal(v.a + "," + v.b, "2,1", "Swapped in the scope");
+    var o = { a: 1, src: { a: 7 } };
+    Assert.equal(run(o, "({ a } = src);"), "slow");
+    Assert.equal(o.a, 7);
+    var l = { item: 0, list: [4, 5] };
+    Assert.equal(run(l, "for (item of list) {}"), "slow");
+    Assert.equal(l.item, 5, "for (name of ...)");
+    var k = { key: "", map: { x: 1, y: 2 } };
+    Assert.equal(run(k, "for (key in map) {}"), "slow");
+    Assert.equal(k.key, "y");
+    /* Declarations and index writes are not patterns */
+    Assert.equal(run({ list: [1], n: {} }, "const [first] = list; const { z } = n; list[0] = 3;"), "fast");
+
+    /* A primitive that something replaces later: with() reads it at each call */
+    var vars = { count: 1 };
+    var box = TplMount('<script setup>\n    globalThis.__tplRead = function() { return count; };\n</script><span>x</span>', vars);
+    Assert.equal(globalThis.__tplRead(), 1);
+    vars.count = 2;
+    Assert.equal(globalThis.__tplRead(), 2, "Not the value of when the setup ran");
+    delete globalThis.__tplRead;
+    box.removeFromParent();
+    next();
+}, 2000);
