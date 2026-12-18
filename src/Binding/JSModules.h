@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "Binding/JSApi.h"
@@ -130,6 +131,12 @@ public:
 
 private:
     Core::Hash<JSModule *> m_Cache;
+    /*
+        The module a name was resolved to, by where it was asked from (see
+        JSModule::require()) : a require() that ran once finds it again
+        without looking at the disk
+    */
+    std::unordered_map<std::string, JSModule *> m_Resolved;
     /* Every module that has a scope or exports : deleted with this object */
     std::vector<JSModule *> m_All;
     const char *m_Paths[2];

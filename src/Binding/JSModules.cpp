@@ -214,50 +214,76 @@ bool JSModule::require(const char *name, v8::Local<v8::Value> *out)
 {
     v8::Isolate *cx = m_Cx;
     JSModule *cmodule;
+    bool isMain = this == m_Modules->m_Main;
+    /*
+        What the resolution depends on : the directory of the application,
+        the file require() was called from (the main module is the one of
+        every script loaded without require()) or the module, and the name
+    */
+    const char *cwd = Path::GetCwd();
+    char *filename  = isMain ? JSUtils::CurrentJSCaller(cx) : nullptr;
+    std::string key = cwd ? cwd : "";
+
+    key += '\n';
+    if (isMain) {
+        key += filename ? filename : "";
+    } else {
+        key += std::to_string(m_Id);
+    }
+    key += '\n';
+    key += name;
 
     *out = v8::Undefined(cx);
 
-    // require() have been called from the main module
-    if (this == m_Modules->m_Main) {
-        // The main module is attached to all the script loaded without
-        // require(), so here we need to find out the real path & name of
-        // the caller to know where to look for the module
-        char *filename = JSUtils::CurrentJSCaller(cx);
+    JSModule *cached = nullptr;
+    auto resolved    = m_Modules->m_Resolved.find(key);
 
-        delete m_FilePath;
-        m_FilePath = nullptr;
-        free(m_AbsoluteDir);
-
-        if (filename) {
-            m_FilePath    = new Path(filename, true);
-            m_AbsoluteDir = strdup(m_FilePath->dir() ? m_FilePath->dir()
-                                                      : Path::GetCwd());
-            free(filename);
-        } else {
-            m_AbsoluteDir = strdup(Path::GetCwd());
-            DPRINT("Global scope loading");
-        }
-    } else {
-        DPRINT("Module scope loading");
-    }
-
-    DPRINT("[JSModule] Module %s require(%s)", m_Name, name);
-
-    JSModule *tmp = new JSModule(cx, m_Modules, this, name);
-    if (!tmp->init()) {
-        delete tmp;
-        return JSUtils::ReportError(cx, "Module %s not found\n", name);
-    }
-
-    // Let's see if the module is in the cache
-    JSModule *cached = m_Modules->find(tmp);
-    if (!cached) {
-        DPRINT("Module is not cached");
-        cmodule = tmp;
-    } else {
-        DPRINT("Module is cached %s", cached->m_FilePath->path());
+    if (resolved != m_Modules->m_Resolved.end()) {
+        free(filename);
+        cached  = resolved->second;
         cmodule = cached;
-        delete tmp;
+    } else {
+        // require() have been called from the main module
+        if (isMain) {
+            // The main module is attached to all the script loaded without
+            // require(), so here we need to find out the real path & name of
+            // the caller to know where to look for the module
+            delete m_FilePath;
+            m_FilePath = nullptr;
+            free(m_AbsoluteDir);
+
+            if (filename) {
+                m_FilePath    = new Path(filename, true);
+                m_AbsoluteDir = strdup(m_FilePath->dir() ? m_FilePath->dir()
+                                                          : Path::GetCwd());
+                free(filename);
+            } else {
+                m_AbsoluteDir = strdup(Path::GetCwd());
+                DPRINT("Global scope loading");
+            }
+        } else {
+            DPRINT("Module scope loading");
+        }
+
+        DPRINT("[JSModule] Module %s require(%s)", m_Name, name);
+
+        JSModule *tmp = new JSModule(cx, m_Modules, this, name);
+        if (!tmp->init()) {
+            delete tmp;
+            return JSUtils::ReportError(cx, "Module %s not found\n", name);
+        }
+
+        // Let's see if the module is in the cache
+        cached = m_Modules->find(tmp);
+        if (!cached) {
+            DPRINT("Module is not cached");
+            cmodule = tmp;
+        } else {
+            DPRINT("Module is cached %s", cached->m_FilePath->path());
+            cmodule = cached;
+            delete tmp;
+            m_Modules->m_Resolved[key] = cached;
+        }
     }
 
     // Is there is a cyclic dependency
@@ -285,6 +311,8 @@ bool JSModule::require(const char *name, v8::Local<v8::Value> *out)
             }
             return false;
         }
+
+        m_Modules->m_Resolved[key] = cmodule;
 
         if (cmodule->m_ModuleType == JSModule::kModuleType_JSON
             || cmodule->m_ModuleType == JSModule::kModuleType_JS
@@ -735,6 +763,14 @@ void JSModules::add(JSModule *module)
 void JSModules::remove(JSModule *module)
 {
     m_Cache.erase(module->m_FilePath->path());
+
+    for (auto it = m_Resolved.begin(); it != m_Resolved.end();) {
+        if (it->second == module) {
+            it = m_Resolved.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
 JSModule *JSModules::find(JSModule *module)

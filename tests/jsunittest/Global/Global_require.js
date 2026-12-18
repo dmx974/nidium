@@ -46,3 +46,13 @@ Tests.register("Global.require (utf8)", function() {
 Tests.register("Global.require (module overwritten)", function() {
     Assert.strictEqual(require('./overwritten_module.js'), undefined);
 });
+
+Tests.register("Global.require (a name from two directories)", function() {
+    load('Global/sub/caller.js');
+
+    // Twice : the second time, both are known
+    for (var i = 0; i < 2; i++) {
+        Assert.strictEqual(require('./which.js'), "Global");
+        Assert.strictEqual(subRequire(), "Global/sub");
+    }
+});
