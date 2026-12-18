@@ -156,8 +156,9 @@ if(APPLE)
 endif()
 
 # The Vulkan backend of Ganesh (SK_VULKAN in SkUserConfig.h) : "skia_use_vulkan" and "skia_use_vma" in
-# BUILD.gn. The headers of Vulkan are the ones of Skia, and its functions are given by nidium
-if(NOT APPLE)
+# BUILD.gn. The headers of Vulkan are the ones of Skia, and its functions are given by nidium. Linux
+# only, as SK_VULKAN and VMA_SRC : Windows draws with OpenGL, and has no allocator to compile it with
+if(NOT APPLE AND NOT WIN32)
     gni_sources(VULKAN_SOURCES
         gn/gpu.gni:skia_shared_vk_sources
         gn/gpu.gni:skia_gpu_vk_private
