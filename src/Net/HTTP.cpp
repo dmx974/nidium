@@ -1057,7 +1057,7 @@ void HTTP::endDecoding()
 bool HTTP::decodeBody(const char *data, size_t len)
 {
     /* What follows the end of the compressed data is ignored */
-    if (m_InflateEnded) {
+    if (m_InflateEnded || len == 0) {
         return true;
     }
 
@@ -1138,6 +1138,22 @@ bool HTTP::decodeBody(const char *data, size_t len)
 */
 void HTTP::responseEnded(bool connectionEnded)
 {
+    /*
+        The body ended before its compressed data did (cut by a proxy, a
+        server that died while it compressed): what was decoded is the start
+        of the document, not the document. A response without a body (HEAD,
+        204, 304) can say how its body would be encoded.
+    */
+    if (m_Inflate && !m_InflateEnded && m_Inflate->total_in > 0) {
+        ndm_logf(NDM_LOG_ERROR, "HTTP",
+                 "Invalid response from %s : the compressed body is cut short",
+                 m_Request->getHost());
+
+        this->fail(ERROR_RESPONSE);
+
+        return;
+    }
+
     this->clearTimeout();
 
     const char *connection = m_Request->getHeader("connection");

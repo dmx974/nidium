@@ -1296,6 +1296,39 @@ Tests.registerAsync("HTTP request with its own Accept-Encoding gets the body as 
     });
 }, 4000);
 
+Tests.registerAsync("HTTP gzip response cut short is an error", function(next) {
+    // Half of the compressed data, with the length of what is sent
+    var half = bytesOf(COMPRESSED.gzip).slice(0, 30);
+    var server = fakeServer(function(req, client) {
+        replyCompressed(client, "gzip", half);
+    });
+
+    new HTTP(server.url, function(ev) {
+        Assert.equal(ev.errorCode, 2, "Unexpected result " + JSON.stringify(ev));
+        server.disconnect();
+        next();
+    });
+}, 4000);
+
+Tests.registerAsync("HTTP HEAD with Content-Encoding has no body to decode", function(next) {
+    var server = fakeServer(function(req, client) {
+        Assert.equal(req.method, "HEAD");
+        client.write("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Encoding: gzip\r\n" +
+                     "Content-Length: 1000\r\n\r\n");
+    });
+    var h = new HTTP(server.url);
+
+    h.addEventListener("error", unexpectedError);
+    h.addEventListener("response", function(ev) {
+        Assert.equal(ev.headers["content-encoding"], "gzip");
+        Assert.equal(ev.data, null);
+        server.disconnect();
+        next();
+    });
+
+    h.request({method: "HEAD"});
+}, 4000);
+
 Tests.registerAsync("HTTP gzip response that isn't gzip", function(next) {
     var server = fakeServer(function(req, client) {
         reply(client, "200 OK", {"Content-Type": "text/plain", "Content-Encoding": "gzip"}, "not compressed");
