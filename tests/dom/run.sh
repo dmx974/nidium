@@ -4,12 +4,14 @@
 #
 #   tests/dom/run.sh [wpt|targets|display|interact|bench] [options of wpt-run.js : --filter <text> --verbose --update]
 #
-# NIDIUM=<path of the executable> selects another build (default: bin/). Fails when a file of
+# NIDIUM=<path of the executable> selects another build (default: the one of bin/ for this platform, see
+# tests/platform.sh). Fails when a file of
 # web-platform-tests passes less tests than wpt.expected says, or when a target passes less stages than below.
 cd "$(dirname "$0")/../.." || exit 1
 # The tests play files that have sound : nothing of it goes out
 export NIDIUM_MUTE=1
-nidium=${NIDIUM:-bin/nidium.app/Contents/MacOS/nidium}
+. tests/platform.sh
+nidium=${NIDIUM:-$nidium_default}
 what=all
 status=0
 
@@ -21,7 +23,7 @@ esac
 run() {
     secs=$1; nml=$2; shift 2
     log=$(mktemp)
-    "$nidium" "$PWD/tests/dom/$nml" -ApplePersistenceIgnoreState YES "$@" > "$log" 2>&1 &
+    "$nidium" "$PWD/tests/dom/$nml" $nidium_args "$@" > "$log" 2>&1 &
     pid=$!
     # Stops an application that doesn't end by itself
     ( n=0; while kill -0 "$pid" 2>/dev/null; do

@@ -4,6 +4,9 @@
 # from dEQP), its IDL files and its extensions.
 set -e
 cd "$(dirname "$0")"
+# Git Bash rewrites an argument that looks like an absolute path ("/dom/" becomes a path of Windows)
+# before git gets it : the patterns below are given as they are
+export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 
 WEBGL_COMMIT=39443210f7f81db4773eb104facadfb85d05dfa4
 

@@ -8,6 +8,7 @@
 # than cts.expected says : after making WebGL better, --update and commit the file with the change.
 from=$PWD
 cd "$(dirname "$0")" || exit 1
+. ../platform.sh
 filter=
 jobs=6
 version=1
@@ -51,13 +52,13 @@ case "$options" in *--verbose*) export CTS_VERBOSE=1 ;; esac
 mkdir -p gen
 pages=$(mktemp)
 # The pages are files of somebody else : read without the directory of the script nor the environment
-python3 -I cts-pages.py khronos/sdk/tests gen "$list" > "$pages" || exit 1
+$python -I cts-pages.py khronos/sdk/tests gen "$list" > "$pages" || exit 1
 
 results=$(mktemp)
 start=$(date +%s)
 grep -F -- "$filter" "$pages" | xargs -P "$jobs" -n 1 ./cts-one.sh > "$results"
 # In the order of the list, whatever ended first
-python3 -I cts-report.py "$results" "$expected" $options
+$python -I cts-report.py "$results" "$expected" $options
 status=$?
 echo "CTS seconds=$(( $(date +%s) - start ))"
 rm -f "$results" "$pages"

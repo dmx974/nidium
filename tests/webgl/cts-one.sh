@@ -3,11 +3,12 @@
 # Prints its "CTS <page> <passed>/<total> [note]" line (CRASH when it ends without one), and with CTS_VERBOSE=1
 # what failed. Used by run.sh.
 cd "$(dirname "$0")" || exit 1
+. ../platform.sh
 page=$1
 secs=${CTS_TIMEOUT:-20}
 log=$(mktemp)
-NIDIUM_MUTE=1 NIDIUM_HIDDEN_WINDOW=1 CTS_PAGE="$page" "${NIDIUM:-../../bin/nidium.app/Contents/MacOS/nidium}" "$PWD/cts.nml" \
-    -ApplePersistenceIgnoreState YES > "$log" 2>&1 &
+NIDIUM_MUTE=1 NIDIUM_HIDDEN_WINDOW=1 CTS_PAGE="$page" "${NIDIUM:-../../$nidium_default}" "$PWD/cts.nml" \
+    $nidium_args > "$log" 2>&1 &
 pid=$!
 # A page that blocks the loop doesn't reach its own timeout
 ( n=0; while kill -0 "$pid" 2>/dev/null; do

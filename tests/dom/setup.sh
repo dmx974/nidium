@@ -4,6 +4,9 @@
 # - apps/node_modules/ : React, Vue and three.js, the versions of apps/package-lock.json (no install script is run)
 set -e
 cd "$(dirname "$0")"
+# Git Bash rewrites an argument that looks like an absolute path ("/dom/" becomes a path of Windows)
+# before git gets it : the patterns below are given as they are
+export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 
 WPT_COMMIT=21cebb8730a8134b7d1815b77ff8bdeab48de8ba
 
