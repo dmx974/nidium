@@ -22,6 +22,7 @@ import * as markup from "./markup.js";
 import * as css from "./css.js";
 import * as cascade from "./cascade.js";
 import * as display from "./display.js";
+import { fileURL, filePath } from "./files.js";
 /* Times what the two above do, when nidium is asked for a profile */
 import "./profile.js";
 
@@ -42,7 +43,7 @@ function applicationURL() {
         return "about:blank";
     }
 
-    const url = URL.parse(cwd.startsWith("/") ? "file://" + cwd : cwd);
+    const url = fileURL(cwd) || URL.parse(cwd);
 
     if (url === null) {
         return "about:blank";
@@ -191,7 +192,7 @@ function install() {
         }
 
         try {
-            const content = File.readSync(decodeURIComponent(location.pathname), { encoding: "utf8" });
+            const content = File.readSync(filePath(location), { encoding: "utf8" });
 
             return typeof content == "string" ? content : null;
         } catch (e) {

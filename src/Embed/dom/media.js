@@ -21,6 +21,7 @@ import DOMException from "./DOMException.js";
 import * as events from "./events.js";
 import * as tree from "./tree.js";
 import * as images from "./images.js";
+import { filePath } from "./files.js";
 
 const { finishInterface } = events;
 const { s_Doc, s_AttrChanged, s_Removed, s_Observer } = tree.symbols;
@@ -403,7 +404,7 @@ function load(media) {
         } else {
             media.url = url.href;
             /* The files are opened by their path : the player of nidium doesn't take their URL */
-            open(media, url.protocol === "file:" ? decodeURIComponent(url.pathname) : url.href);
+            open(media, url.protocol === "file:" ? filePath(url) : url.href);
         }
     });
 }

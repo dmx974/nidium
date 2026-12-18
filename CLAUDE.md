@@ -1933,11 +1933,9 @@ as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see be
   frontend tests in 58 suites all pass. The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.
-  `tests/dom` by hand (its `run.sh` names the macOS executable): `react-todo` and `vue-todo` 8 of 8, `interact` 60 of 61,
-  `display` the 17 failing checks SpiderMonkey had there too (the images of the DOM don't load on Windows: a drive
-  letter in lower case, see the roadmap) and 2 newer checks about images. `tests/webgl` and the
-  web-platform-tests weren't fetched. An NML of the DOM asks for it (`<application dom="standard">`): the framework
-  is the default here.
+  `tests/dom/run.sh` (it runs there since 2026-12-18, see `tests/platform.sh`): `react-todo`, `vue-todo` and
+  `vue-sfc` 8 of 8, `interact` 61 of 61; `display` doesn't pass yet (see the roadmap). An NML of the DOM asks for
+  it (`<application dom="standard">`): the framework is the default here.
   The socket suites use fixed ports (9027-9105) and `Store.js` one database: one run of the suites at a time, a
   second one fails to listen or to open it.
 - FFmpeg's configure and make need GNU make: the `make.exe` of msys2 in MozillaBuild's `msys2\usr\bin` (`mozmake`
