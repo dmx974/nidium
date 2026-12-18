@@ -486,8 +486,14 @@ Tests.registerAsync("Graph : the position of a source moves with the time", func
                 var pace = (readings[readings.length - 1][1] - readings[0][1])
                            / (readings[readings.length - 1][0] - readings[0][0]);
 
-                Assert(readings.length > 50, "Only " + readings.length + " readings");
-                Assert(steps <= readings.length / 20, steps + " readings of " + readings.length + " are off by more than 4 ms");
+                /*
+                    What is checked is the position, not how often the loop turns : a window the system
+                    throttles (hidden behind others, a GPU that is busy) keeps the loop in its frames, and
+                    the timer of 2 ms then fires every 13 ms. 37 readings are as good as 250.
+                */
+                Assert(readings.length >= 20, "Only " + readings.length + " readings");
+                Assert(steps <= Math.max(1, readings.length / 20),
+                       steps + " readings of " + readings.length + " are off by more than 4 ms");
                 Assert(Math.abs(pace - 1) < 0.02, "A second of sound in " + (1 / pace) + " s");
                 // What is heard is behind what was read from the file, never ahead
                 Assert(source.position > 0.3 && source.position < 0.9, "After 0.8 s the source is at " + source.position);
