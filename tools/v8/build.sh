@@ -258,7 +258,34 @@ fi
 gn/out/gn gen "$OUT" --script-executable="$python"
 
 # The headers first (v8-gn.h), then the library. V8_JOBS: how many jobs ninja runs
-# at once (what it chooses otherwise)
+# at once. Without it, as many as the memory has room for : a compiler takes 2 GB
+# and more on the files Torque generates, and ninja alone runs one per processor and
+# two more (26 with 24 threads and 32 GB : the machine ran out of memory).
+if [ -z "$V8_JOBS" ]; then
+    case $(uname -s) in
+        Darwin)
+            memory=$(sysctl -n hw.memsize 2>/dev/null || true)
+            memory=$(( ${memory:-0} / 1048576 ))
+            processors=$(sysctl -n hw.ncpu 2>/dev/null || true) ;;
+        *)
+            memory=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo 2>/dev/null || true)
+            memory=$(( ${memory:-0} / 1024 ))
+            processors=$(nproc 2>/dev/null || true) ;;
+    esac
+
+    # In MB : 2.5 GB a job, and no more jobs than ninja would run
+    if [ "$memory" -gt 0 ] && [ "${processors:-0}" -gt 0 ]; then
+        V8_JOBS=$(( memory / 2560 ))
+        if [ "$V8_JOBS" -gt $(( processors + 2 )) ]; then
+            V8_JOBS=$(( processors + 2 ))
+        fi
+        if [ "$V8_JOBS" -lt 1 ]; then
+            V8_JOBS=1
+        fi
+        echo "v8: $V8_JOBS jobs ($memory MB of memory, $processors processors)"
+    fi
+fi
+
 ninja -C "$OUT" gen_v8_gn
 ninja -C "$OUT" ${V8_JOBS:+-j "$V8_JOBS"} v8_monolith
 

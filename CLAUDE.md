@@ -686,7 +686,9 @@ The JS engine is V8 15.9.128 (the branch of Chrome 159, as Skia, ANGLE and Dawn)
 (nidium and V8 must agree on the layout of what the headers of V8 have of the standard library), as one static
 library: V8, its platform, ICU with its data, abseil. With pointer compression, without the sandbox, and without
 Rust, so without `Temporal`. 6 minutes on the 18 cores of a Mac, 14 with 12 jobs on Windows, for each
-configuration: the `debug` preset has a debug V8, which checks how its API is used (a handle without a scope, the
+configuration (`V8_JOBS` is how many compilers run at once; without it `build.sh` takes what the memory has
+room for, 2.5 GB each: ninja alone ran 26 on a machine with 24 threads and 32 GB, which ran out of memory):
+the `debug` preset has a debug V8, which checks how its API is used (a handle without a scope, the
 wrong isolate...). To update it: change the version and the commit in `cmake/Dependencies.cmake`.
 
 `NIDIUM_V8_FLAGS` gives V8 any of its flags (`NIDIUM_V8_FLAGS="--expose-gc --gc-interval=300"`).
