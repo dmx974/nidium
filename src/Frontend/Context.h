@@ -29,6 +29,10 @@
 #include "Graphics/SurfaceCache.h"
 
 #include "include/core/SkRefCnt.h"
+#include "include/core/SkPicture.h"
+#include "include/core/SkImage.h"
+#include "include/core/SkMatrix.h"
+#include "include/core/SkRect.h"
 
 class SkSurface;
 
@@ -47,6 +51,7 @@ class CanvasHandler;
 class CanvasContext;
 class DisplayTree;
 class GLState;
+struct ComposeContext;
 }
 namespace Binding {
 class NidiumJS;
@@ -469,7 +474,50 @@ private:
         bool operator==(const Composition &) const = default;
     };
 
+    /*
+        What each canvas displays, asked before anything is drawn on the
+        window : a record (a canvas without surface), an image (its texture,
+        not a copy), or nothing for the ones with their own OpenGL program
+        (a shader, WebGL), which are drawn directly.
+    */
+    struct Composed
+    {
+        sk_sp<SkPicture> picture;
+        sk_sp<SkImage> image;
+        /* An image : the part of it that is drawn, and where (pixels of the window) */
+        SkRect src = SkRect::MakeEmpty(), dst = SkRect::MakeEmpty();
+        /* Its clip, if it has one */
+        SkRect clip = SkRect::MakeEmpty();
+        /* The pixels of the window it can change */
+        SkIRect bounds = SkIRect::MakeEmpty();
+        /* Nothing of it is in its clip */
+        bool hidden = false;
+        /* A box (CanvasHandler::drawBox()) : the size of its area */
+        bool box = false;
+        SkRect boxArea = SkRect::MakeEmpty();
+        /* A record that draws nothing over itself */
+        bool flat = false;
+        /*
+            Transformed (it or a parent, CanvasHandler::m_Transform) : its
+            matrix and the one of its clip, in pixels of the device. Its clip
+            isn't folded in |src|, |dst| and |area| then.
+        */
+        bool transformed = false;
+        SkMatrix matrix, clipMatrix;
+        /* A context that has nothing to show yet */
+        bool empty = false;
+    };
+
     std::vector<Composition> m_Drawn;
+    /*
+        The lists of a frame are the same size as the one before : a frame
+        takes these (its own locals), and gives them back when it ends. A
+        frame run inside another one (a modal box that pumps the events of
+        the window) finds them empty and allocates its own.
+    */
+    std::vector<Graphics::ComposeContext> m_CompListScratch;
+    std::vector<Composed> m_ComposedScratch;
+    std::vector<Composition> m_CompositionSpare;
     /* Frames drawn with m_Drawn */
     int m_DrawnTimes             = 0;
     int m_DrawnWidth             = 0;

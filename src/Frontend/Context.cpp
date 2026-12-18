@@ -725,13 +725,8 @@ bool Context::frame(bool draw)
 
     LayerizeContext ctx;
     Canvas2DContext *rootctx;
-    /*
-        The lists of a frame are the same size as the one before : they keep
-        their memory from a frame to the next (a frame is only run by the
-        thread of the loop).
-    */
-    static std::vector<ComposeContext> compListScratch;
-    std::vector<ComposeContext> &compList = compListScratch;
+    /* The lists of the frame before, empty if a frame is running (see the header) */
+    std::vector<ComposeContext> compList = std::move(m_CompListScratch);
 
     compList.clear();
 
@@ -855,57 +850,32 @@ bool Context::frame(bool draw)
     m_RootHandler->layerize(ctx, compList, draw, getCurrentFrame());
     timeStep(2);
 
-    /*
-        What each canvas displays, asked before anything is drawn on the
-        window : a record (a canvas without surface), an image (its texture,
-        not a copy), or nothing for the ones with their own OpenGL program
-        (a shader, WebGL), which are drawn directly.
-    */
-    struct Composed
-    {
-        sk_sp<SkPicture> picture;
-        sk_sp<SkImage> image;
-        /* An image : the part of it that is drawn, and where (pixels of the window) */
-        SkRect src = SkRect::MakeEmpty(), dst = SkRect::MakeEmpty();
-        /* Its clip, if it has one */
-        SkRect clip = SkRect::MakeEmpty();
-        /* The pixels of the window it can change */
-        SkIRect bounds = SkIRect::MakeEmpty();
-        /* Nothing of it is in its clip */
-        bool hidden = false;
-        /* A box (CanvasHandler::drawBox()) : the size of its area */
-        bool box = false;
-        SkRect boxArea = SkRect::MakeEmpty();
-        /* A record that draws nothing over itself */
-        bool flat = false;
-        /*
-            Transformed (it or a parent, CanvasHandler::m_Transform) : its
-            matrix and the one of its clip, in pixels of the device. Its clip
-            isn't folded in |src|, |dst| and |area| then.
-        */
-        bool transformed = false;
-        SkMatrix matrix, clipMatrix;
-        /* A context that has nothing to show yet */
-        bool empty = false;
-    };
 
     float ratio = Interface::SystemInterface::GetInstance()->backingStorePixelRatio();
 
-    static std::vector<Composed> composedScratch;
-    static std::vector<Composition> compositionSpare;
+    std::vector<Composed> composed = std::move(m_ComposedScratch);
+    std::vector<Composition> composition = std::move(m_CompositionSpare);
 
-    /* What a frame holds (pictures, images) isn't kept past it */
-    struct ReleaseComposed
+    /*
+        What a frame holds (pictures, images) isn't kept past it : on every
+        return the lists are emptied and given back for the next frame
+    */
+    struct GiveBack
     {
-        std::vector<Composed> &m_List;
-        ~ReleaseComposed()
+        Context *m_Ctx;
+        std::vector<ComposeContext> &m_CompList;
+        std::vector<Composed> &m_Composed;
+        std::vector<Composition> &m_Composition;
+        ~GiveBack()
         {
-            m_List.clear();
+            m_CompList.clear();
+            m_Composed.clear();
+            m_Composition.clear();
+            m_Ctx->m_CompListScratch   = std::move(m_CompList);
+            m_Ctx->m_ComposedScratch   = std::move(m_Composed);
+            m_Ctx->m_CompositionSpare  = std::move(m_Composition);
         }
-    } releaseComposed{ composedScratch };
-
-    std::vector<Composed> &composed = composedScratch;
-    std::vector<Composition> composition = std::move(compositionSpare);
+    } giveBack{ this, compList, composed, composition };
 
     composed.clear();
     composed.resize(compList.size());
@@ -1275,8 +1245,7 @@ bool Context::frame(bool draw)
 
         if (!whole && damage.isEmpty()) {
             /* What changed has no pixel in the window (out of its clip, no size) */
-            compositionSpare = std::move(m_Drawn);
-            m_Drawn          = std::move(composition);
+            std::swap(m_Drawn, composition);
             drawn            = false;
         }
     }
@@ -1284,8 +1253,7 @@ bool Context::frame(bool draw)
     if (drawn) {
         m_DrawnTimes = same ? m_DrawnTimes + 1 : 1;
         m_DrawnKnown = known;
-        compositionSpare = std::move(m_Drawn);
-        m_Drawn      = std::move(composition);
+        std::swap(m_Drawn, composition);
         m_ForceDraw  = false;
         m_DrawnFrameCount++;
 
