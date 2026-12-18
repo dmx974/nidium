@@ -67,9 +67,14 @@ else()
 endif()
 option(NIDIUM_METAL "Frontend: draw with Metal instead of OpenGL (macOS only)" ${metal})
 option(NIDIUM_VULKAN "Frontend: draw with Vulkan instead of OpenGL (Linux only; WebGL then needs NIDIUM_WEBGL_ANGLE)" OFF)
-# WebGPU is Dawn, the implementation of Chrome, on Metal : only on macOS for now (Linux needs its Vulkan
-# backend, and a way to give its textures to Skia)
-option(NIDIUM_WEBGPU "Frontend: WebGPU (macOS only)" ${APPLE})
+# WebGPU is Dawn, the implementation of Chrome : on Metal on macOS, on Direct3D 12 on Windows. Not on
+# Linux yet (it needs the Vulkan backend of Dawn, and a way to give its textures to Skia)
+if(APPLE OR WIN32)
+    set(webgpu ON)
+else()
+    set(webgpu OFF)
+endif()
+option(NIDIUM_WEBGPU "Frontend: WebGPU (macOS and Windows)" ${webgpu})
 # Stylo is the style engine of Servo and Firefox : what styles a document nidium displays itself
 # (NIDIUM_DISPLAY=stylo). Its host (tools/stylo-host) is built by cargo and linked in the
 # frontend. Not tried on Linux yet.

@@ -12,23 +12,33 @@
 
 #include <dawn/webgpu.h>
 
+#ifdef __APPLE__
 #include "Graphics/IOSurfaceImage.h"
+#else
+#include "include/core/SkImage.h"
+#include "include/core/SkRefCnt.h"
+#endif
 
 namespace Nidium {
 namespace Graphics {
 
 /*
-    The images of a canvas that WebGPU draws : IOSurfaces that a device of
-    Dawn has as textures (its "shared texture memory") and Skia as images,
-    two used in turn. The application draws in a texture of the one that
-    isn't displayed (acquire()), then present() makes it the image of the
-    canvas, and the texture can't be used anymore : the next one is the other
-    surface, cleared.
+    The images of a canvas that WebGPU draws : memory that a device of Dawn
+    has as a texture (its "shared texture memory") and Skia as an image. The
+    application draws in the texture (acquire()), then present() makes what
+    was drawn the image of the canvas, and the texture can't be used
+    anymore : the next one is cleared.
 
-    Dawn and Skia have each their queue of commands. What orders them is
-    what orders any two users of an IOSurface : the commands of who reads
-    are scheduled after the ones of who wrote, so present() waits until
-    Dawn's are (it doesn't wait until they are executed).
+    macOS (GPUSwapChain.cpp) : IOSurfaces, two used in turn, the one that is
+    displayed and the one that is drawn in. Dawn and Skia have each their
+    queue of commands. What orders them is what orders any two users of an
+    IOSurface : the commands of who reads are scheduled after the ones of
+    who wrote, so present() waits until Dawn's are (it doesn't wait until
+    they are executed).
+
+    Windows (GPUSwapChain_win.cpp) : a texture of Direct3D 11 that Dawn has
+    as a resource of Direct3D 12 and OpenGL as a texture, copied by the GPU
+    in an image of Skia each time something is presented.
 */
 class GPUSwapChain
 {
@@ -90,6 +100,8 @@ public:
     }
 
 private:
+    Config m_Config;
+#ifdef __APPLE__
     struct Buffer
     {
         IOSurfaceRef surface           = nullptr;
@@ -101,12 +113,16 @@ private:
     void drop(Buffer &buffer);
     IOSurfaceImage::Format surfaceFormat() const;
 
-    Config m_Config;
     Buffer m_Buffers[2];
     /* The one that is displayed, -1 : none */
     int m_Front = -1;
     /* The one the texture is of */
     int m_Back = 0;
+#else
+    /* The texture that is shared, and what was presented of it */
+    struct Shared;
+    Shared *m_Shared = nullptr;
+#endif
     WGPUTexture m_Texture = nullptr;
     /* Its access was given */
     bool m_Accessed    = false;

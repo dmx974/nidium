@@ -4,7 +4,8 @@ Nidium has the WebGPU API of the web (https://www.w3.org/TR/webgpu/), drawing wi
 Chrome. Shaders are written in WGSL. What a browser documents about WebGPU applies: this page is about what is
 specific to nidium.
 
-It's a part of the frontend on macOS (Metal), when nidium is built with `NIDIUM_WEBGPU` (the default there).
+It's a part of the frontend on macOS (Metal) and on Windows (Direct3D 12), when nidium is built with
+`NIDIUM_WEBGPU` (the default there).
 
 ## Where it is
 
@@ -127,4 +128,5 @@ Its renderer uses WebGL 2 when WebGPU is missing, which nidium doesn't have: che
 - `importExternalTexture()` (a video as a texture without a copy): throws. Copy the picture of a `<video>` with
   `copyExternalImageToTexture()`.
 - The compatibility mode (`featureLevel: "compatibility"`), `compilationHints`.
-- Linux: WebGPU is only built on macOS.
+- Linux: WebGPU is only built on macOS and Windows.
+- On Windows the shaders are compiled by the compiler of the system (FXC): no `shader-f16`.

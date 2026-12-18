@@ -24,7 +24,7 @@ This is the single planning document for all platforms. The 2026-12-12 review co
 | Target | Current implementation | Next verification |
 | --- | --- | --- |
 | macOS arm64 | Ganesh on Metal, ANGLE on Metal with generated WebGL 1 and 2, Dawn WebGPU, VideoToolbox and cubeb | Sanitizers, display changes, device loss and packaging |
-| Windows x64 | WGL and Ganesh, system OpenGL WebGL 1 and 2 with ANGLE shader translation, D3D11VA, WASAPI and optional PortAudio | DPI, large streams, native modules and certificate trust on a clean checkout |
+| Windows x64 | WGL and Ganesh, system OpenGL WebGL 1 and 2 with ANGLE shader translation, Dawn WebGPU on Direct3D 12, D3D11VA, WASAPI and optional PortAudio | DPI, large streams, native modules and certificate trust on a clean checkout |
 | Linux | CMake support and the system OpenGL path are present. No post-port build is recorded. | Build the server, then the GTK/X11 frontend before replacing graphics backends |
 | Intel Mac and Android | Intel Mac is unverified. Android sources were removed. | Retest Intel Mac later. Keep Android on hold pending a SpiderMonkey 153 port. |
 
@@ -120,11 +120,13 @@ See [[Audio2]] for the full architecture, latency targets, and benchmarks.
 
 ### Phase 5 — WebGPU on Dawn
 
-Started 2026-12-10. The platform gate is `NIDIUM_WEBGPU`, enabled by default on macOS. The Windows release build uses OpenGL. Native WebGPU on Windows and Linux remains open.
+Started 2026-12-10. The platform gate is `NIDIUM_WEBGPU`, enabled by default on macOS and, since 2026-12-18, on Windows (Dawn on Direct3D 12, next to a window drawn with OpenGL). Native WebGPU on Linux remains open.
 
 - [x] Metal-only Dawn dependency and generated API from the WebGPU IDL. See `cmake/Dependencies.cmake`, `tools/webgpu/generate.py` and `src/Binding/JSWebGPU.cpp`.
 - [x] `__nidium__.gpu`, standard DOM `navigator.gpu`, WGSL compute and render pipelines, mapped buffers, texture uploads and `canvas.getContext("webgpu")`. See `tests/jsunittest/WebGPU.js` and the three.js WebGPU showcase.
 - [x] GPU composition on macOS. `src/Graphics/GPUSwapChain.{h,cpp}` alternates two IOSurfaces between Dawn textures and Skia images. The queues are separate and ordered at presentation.
+- [x] **2026-12-18** — WebGPU on Windows. Dawn is built with its Direct3D 12 backend (`cmake/Dependencies.cmake`: the headers of DirectX-Headers before the ones of the SDK of the Build Tools, the Direct3D components of System32, no C++ modules). `src/Graphics/GPUSwapChain_win.cpp` shares a Direct3D 11 texture with Dawn by a handle of NT, waits for the fence of its queue, and gives what was drawn to Skia through `WGL_NV_DX_interop2` (a copy by Direct3D 11 into a texture OpenGL accepts, then one by Skia), or through the CPU without the extension and for the first image. The 25 tests of `tests/jsunittest/WebGPU.js` pass both ways and with the collector under stress, the frontend suite is at 843 of 843, and three.js draws with its WebGPU renderer (`tests/dom/run.sh targets`: `three-scene` 9 of 9).
+- [ ] **Later** — Windows: measure a WebGPU canvas that fills a large window (two copies by the GPU per image, and a wait until the GPU drew it), and try the path on the drivers of AMD and Intel (only NVIDIA was run). Dawn compiles its shaders with FXC there: shipping DXC would give `shader-f16` and faster compilations.
 - [x] The [WebGPU guide](../../../docs/en/guide/graphics/webgpu.md) and [API reference source](../../../docs/JSWebGPU.cpp.py) cover entry points, formats, supported sources and limits.
 - [ ] **Next** — run the frontend suite with `sanitize-frontend` on macOS. Exercise buffer mapping, compute readback, canvas presentation, resize, teardown and external image copies. ASan and UBSan cover the binding and swap chain. Dawn itself is outside that instrumentation. Record the results.
 - [ ] **Later** — implement true video external textures. `GPUDevice.importExternalTexture()` is unsupported in `tools/webgpu/rules.py`. A video can already be copied with `copyExternalImageToTexture()`.

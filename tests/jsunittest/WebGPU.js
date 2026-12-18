@@ -1369,15 +1369,14 @@ test("canvas on the window", async function() {
     assertPixel(screen(20, 15), [0, 255, 0, 255], "What is drawn");
     assertPixel(screen(60, 30), [0, 0, 0, 255], "Over black : the alpha of an opaque canvas is ignored");
 
-    // Its size follows the one of the canvas, which the layout gives during the next frame :
-    // what is drawn before is shown as it is
+    // Its size follows the one of the canvas. A size the application sets is the one of the next
+    // texture at once (CanvasHandler::resizeContextNow(), as for the other contexts), one the layout
+    // works out during the next frame : what was shown stays, at the size it had, until something is
+    // drawn at the new one
     canvas.width = 30;
-
-    const stale = render(device, context, [0, 1, 1, 1]);
-
-    Assert.equal(stale.width, 60 * RATIO, "The size of the canvas is the one of its last layout");
     screen = await readScreen();
-    assertPixel(screen(35, 30), [0, 255, 255, 255], "What was drawn before the layout is shown");
+    assertPixel(screen(15, 15), [0, 255, 0, 255], "What it showed stays until it's drawn at its new size");
+    assertPixel(screen(60, 30), [0, 0, 0, 255], "At the size it had");
 
     const smaller = render(device, context, [1, 1, 0, 1]);
 
@@ -1414,27 +1413,40 @@ test("canvas formats and alpha", async function() {
     screen = await readScreen();
     assertPixel(screen(40, 30), [255, 255, 255, 255], "Transparent");
 
-    // The other formats a canvas can have
+    // The other formats a canvas can have. Two images of each : where the first one of a
+    // configuration doesn't get to the window the way the next ones do (Windows), both are seen
     context.configure({ device: device, format: "rgba8unorm" });
     render(device, context, [1, 0.5, 0, 1]);
     screen = await readScreen();
     assertPixel(screen(40, 30), [255, 128, 0, 255], "rgba8unorm");
+    render(device, context, [0, 0.5, 1, 0.2]);
+    screen = await readScreen();
+    assertPixel(screen(40, 30), [0, 128, 255, 255], "rgba8unorm, the next image");
 
     context.configure({ device: device, format: "rgba16float" });
     render(device, context, [0, 4, 0.25, 0.1]);
     screen = await readScreen();
     assertPixel(screen(40, 30), [0, 255, 64, 255], "rgba16float, what is brighter than white is white");
+    render(device, context, [0.25, 0, 4, 0.1]);
+    screen = await readScreen();
+    assertPixel(screen(40, 30), [64, 0, 255, 255], "rgba16float, the next image");
 
     context.configure({ device: device, format: "rgba16float", alphaMode: "premultiplied" });
     render(device, context, [0.5, 0, 0, 0.5]);
     screen = await readScreen();
     assertPixel(screen(40, 30), [255, 128, 128, 255], "rgba16float with an alpha");
+    render(device, context, [0, 0.5, 0, 0.5]);
+    screen = await readScreen();
+    assertPixel(screen(40, 30), [128, 255, 128, 255], "rgba16float with an alpha, the next image");
 
     // Drawn through a view of another format : what is written is encoded
     context.configure({ device: device, format: "bgra8unorm", viewFormats: ["bgra8unorm-srgb"] });
     render(device, context, [0.5, 0.5, 0.5, 1], null, { format: "bgra8unorm-srgb" });
     screen = await readScreen();
     assertPixel(screen(40, 30), [188, 188, 188, 255], "A view in sRGB");
+    render(device, context, [0.5, 0, 1, 1], null, { format: "bgra8unorm-srgb" });
+    screen = await readScreen();
+    assertPixel(screen(40, 30), [188, 0, 255, 255], "A view in sRGB, the next image");
 
     // What a canvas can be used for : written, and sampled
     context.configure({

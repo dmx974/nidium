@@ -375,12 +375,17 @@ if(NIDIUM_WEBGPU)
         VERBATIM)
 
     target_sources(nidiumfrontend PRIVATE Binding/JSWebGPU.cpp Binding/JSWebGPUCanvas.cpp
-                                          Graphics/GPUSwapChain.cpp
                                           ${webgpu_gen}/Binding/JSWebGPUGenerated.cpp)
 
-    # What ANGLE draws is given to Skia the same way
-    if(NOT (NIDIUM_WEBGL AND NIDIUM_WEBGL_ANGLE))
-        target_sources(nidiumfrontend PRIVATE Graphics/IOSurfaceImage.cpp)
+    # What a canvas shows : memory that Dawn and Skia both have, which is what each platform has for that
+    if(WIN32)
+        target_sources(nidiumfrontend PRIVATE Graphics/GPUSwapChain_win.cpp)
+    else()
+        target_sources(nidiumfrontend PRIVATE Graphics/GPUSwapChain.cpp)
+        # What ANGLE draws is given to Skia the same way
+        if(NOT (NIDIUM_WEBGL AND NIDIUM_WEBGL_ANGLE))
+            target_sources(nidiumfrontend PRIVATE Graphics/IOSurfaceImage.cpp)
+        endif()
     endif()
     target_include_directories(nidiumfrontend PRIVATE ${webgpu_gen})
     target_link_libraries(nidiumfrontend PUBLIC dep::dawn)

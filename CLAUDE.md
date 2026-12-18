@@ -176,7 +176,7 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on Windows (release, OpenGL, 2026-12-18): the 235 server tests and the 818 frontend ones (58 suites) all
+Expected on Windows (release, OpenGL, 2026-12-18): the 235 server tests and the 843 frontend ones (59 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS upstream's
 `v8` branch passed, before the merge, the 203 server tests and 418 of the 420 frontend ones (`V8_PORT.md`; one
 less with `-DNIDIUM_STYLO=OFF`: the styled tree of `Display.js`), with Metal; its two OpenGL builds (see
@@ -826,7 +826,8 @@ as URL of a GitHub archive, only a commit.
 | SDL | 3.4.22 | |
 | FFmpeg | 9.1 | installed in `build/deps/ffmpeg/out`: its root has a `VERSION` file that `#include <version>` would pick |
 | ANGLE | chromium/8154 | the branch of Chrome 159, like Skia (both from their GitHub mirrors, pinned to a commit). The translator (ESSL and GLSL outputs), and on macOS `libangle_metal.a`: GLES on Metal, for WebGL |
-| Dawn | chromium/8154 | WebGPU (`NIDIUM_WEBGPU`), the branch of Chrome 159 too. No release, no archive, and no such branch on its GitHub mirror: `tools/dawn/fetch.sh` gets a commit from googlesource with git, and what its `DEPS` file names (abseil, the headers of SPIR-V and WebGPU, jinja2 for its generators, the IDL of the specification). Built by its own CMake files, Metal only, as one `libwebgpu_dawn.a` |
+| Dawn | chromium/8154 | WebGPU (`NIDIUM_WEBGPU`), the branch of Chrome 159 too. No release, no archive, and no such branch on its GitHub mirror: `tools/dawn/fetch.sh` gets a commit from googlesource with git, and what its `DEPS` file names (abseil, the headers of SPIR-V and WebGPU, jinja2 for its generators, the IDL of the specification). Built by its own CMake files as one static library, with the backend of the platform only: Metal on macOS, Direct3D 12 on Windows (see the Windows section) |
+| DirectX-Headers | 1.721.2 | Windows, with `NIDIUM_WEBGPU`: the declarations of Direct3D 12 that Microsoft publishes apart, given to Dawn before the ones of the SDK, which is older than what its backend is written for |
 | llhttp | v9.5.0 | replaces http-parser, compiled in libnidiumcore |
 | ada | 4.1.1 | the URL parser of the `URL` class (the two files of its release), compiled in libnidiumcore |
 | leveldb, jsoncpp, libzip | 1.23, 1.9.8, 1.12.1 | leveldb and libzip are built with cmake |
@@ -1064,8 +1065,12 @@ compare the rendering of a few apps, not only the tests.
 
 ## WebGPU (work in progress, December 2026)
 
-`NIDIUM_WEBGPU` (macOS only, on by default there) adds WebGPU, with Dawn on Metal: the API of the
-specification, canvases with a `webgpu` context, and three.js drawing with its WebGPU renderer (a test target).
+`NIDIUM_WEBGPU` (macOS and Windows, on by default there) adds WebGPU with Dawn, on Metal on macOS and on
+Direct3D 12 on Windows (since 2026-12-18): the API of the specification, canvases with a `webgpu` context, and
+three.js drawing with its WebGPU renderer (a test target). Everything but what a canvas shows
+(`Graphics::GPUSwapChain`, one file per platform) is the same code. A build directory configured before has
+`NIDIUM_WEBGPU=OFF` in its cache: `cmake --preset release -DNIDIUM_WEBGPU=ON`. Not on Linux: it needs the
+Vulkan backend of Dawn and a swap chain (the roadmap).
 See the [WebGPU milestones and remaining work](obsidian/Nidium/Roadmap/MasterRoadmap.md#phase-5--webgpu-on-dawn).
 
 - `__nidium__.gpu` is the `GPU` object (what `navigator.gpu` is on the web), and the classes and constants of
@@ -1110,7 +1115,7 @@ See the [WebGPU milestones and remaining work](obsidian/Nidium/Roadmap/MasterRoa
 - Canvases: `canvas.getContext("webgpu")` gives a `GPUCanvasContext` (`Binding/JSWebGPUCanvas.cpp`, written
   by hand; a `CanvasContext` of mode `CONTEXT_WEBGPU`), for the canvases of nidium and the `<canvas>` of the
   DOM, where `navigator.gpu` is the `GPU` object.
-  - What a configured canvas shows is a `Graphics::GPUSwapChain`: two IOSurfaces, each imported in Dawn as
+  - What a configured canvas shows is a `Graphics::GPUSwapChain`. On macOS: two IOSurfaces, each imported in Dawn as
     shared texture memory (the device gets the `SharedTextureMemoryIOSurface` and `SharedFenceMTLSharedEvent`
     features of Dawn when it's asked for, without listing them: they have no name in WebGPU).
     `getCurrentTexture()` begins an access to the surface that isn't shown and gives its texture
@@ -1131,9 +1136,27 @@ See the [WebGPU milestones and remaining work](obsidian/Nidium/Roadmap/MasterRoa
   - A texture nothing was drawn in is cleared (the surface is zeroed by the CPU). A canvas that is
     configured and has no image yet tells the frame it has nothing to show (`Composed::empty`): it isn't
     a canvas to draw directly (`preComposeOn()`).
+  - On Windows (`Graphics/GPUSwapChain_win.cpp`) Dawn draws with Direct3D 12 and Skia with OpenGL, and what
+    they have in common is Direct3D 11. A device of ours, on the adapter of the device of Dawn
+    (`dawn::native::d3d::GetDXGIAdapter()`), makes a texture shared by a handle of NT, which Dawn imports as
+    shared texture memory (the `SharedTextureMemoryDXGISharedHandle` and `SharedFenceDXGISharedHandle`
+    features). One texture for every image: `present()` ends the access and waits for the fence of the queue
+    of Dawn (opened by Direct3D 11, 500 ms at most: until the GPU drew, not until it's scheduled), and
+    `image()` makes an image of Skia of what was drawn. Direct3D 11 copies the texture in a second one,
+    which OpenGL has through `WGL_NV_DX_interop2` (not the first: the driver of NVIDIA refuses a texture that
+    has a handle of NT, `ERROR_OPEN_FAILED`, and Direct3D 12 opens no other), and Skia copies that one in a
+    texture of its own while it's locked, as for the frames of a video. An opaque canvas gets its alpha of
+    one in that copy (a runtime shader). The texture is read by the CPU instead (a staging texture, then a
+    picture Skia uploads) without the extension, with `NIDIUM_NO_DX_INTEROP=1`, for the first image of a swap
+    chain (the one OpenGL sometimes reads black, as for the videos), and when the next texture is asked
+    before a frame took the image. `present()` only uses Direct3D: JS calls it when it resizes a canvas,
+    where OpenGL and Skia can't be used. A swap chain presented without anything drawn shows a picture of
+    zeros. `NIDIUM_WEBGPU_DEBUG=1` prints how each image got to Skia.
   - Size: the texture has the size of the bitmap of the canvas. A canvas of nidium gets its size from the
     layout, during the frame and after the `requestAnimationFrame()` callbacks: what was drawn before is
-    presented and stays shown (`m_Previous`, stretched) until something is drawn at the new size. The
+    presented and stays shown (`m_Previous`, at the size it had) until something is drawn at the new size.
+    On this fork a size the application sets (`canvas.width = 30`) is the one of the context at once
+    (`CanvasHandler::resizeContextNow()`), so its next texture has it. The
     `<canvas>` of the DOM has the size its `width` and `height` say, at once.
   - A device that is destroyed, a context that is configured again or dropped with a texture that waits:
     all tested (`canvas of a device that is destroyed`, `canvases that are dropped`).
@@ -1156,7 +1179,9 @@ See the [WebGPU milestones and remaining work](obsidian/Nidium/Roadmap/MasterRoa
   canvases are read on the window). Its tests are async functions (`test()` there explains what the runner
   needs for that). `tests/dom/run.sh display` has the `<canvas>` and the elements as pictures. After a
   change, also run the suite with the two OpenGL builds (the IOSurface paths differ) and the debug engine
-  with the collector under stress (`NIDIUM_V8_FLAGS`, see the V8 section).
+  with the collector under stress (`NIDIUM_V8_FLAGS`, see the V8 section). On Windows: with and without
+  `NIDIUM_NO_DX_INTEROP=1` (the 25 tests pass both ways, and under `--gc-interval=300` and
+  `--stress-compaction`), and `tests/dom/run.sh targets` for three.js (`three-scene` 9 of 9).
 
 ## WebGL
 
@@ -1929,12 +1954,13 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-18): the 235 server tests, the C++ tests (155, and the 73 of `src/Loop`) and the 818
-  frontend tests in 58 suites all pass. The checkout needs `git config core.symlinks true` (then delete
+- Results on V8 (2026-12-18): the 235 server tests, the C++ tests (155, and the 73 of `src/Loop`) and the 843
+  frontend tests in 59 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.
   `tests/dom/run.sh` (it runs there since 2026-12-18, see `tests/platform.sh`): `react-todo`, `vue-todo` and
-  `vue-sfc` 8 of 8, `interact` 61 of 61; `display` doesn't pass yet (see the roadmap). An NML of the DOM asks for
+  `vue-sfc` 8 of 8, `three-scene` (three.js on WebGPU) 9 of 9, `interact` 61 of 61; `display` doesn't pass yet
+  (see the roadmap). An NML of the DOM asks for
   it (`<application dom="standard">`): the framework is the default here.
   The socket suites use fixed ports (9027-9105) and `Store.js` one database: one run of the suites at a time, a
   second one fails to listen or to open it.
@@ -2009,6 +2035,25 @@ Frontend:
   texture shared with OpenGL (`WGL_NV_DX_interop2`, `Graphics/VideoFrameImage_win.cpp`), so it never leaves the GPU.
   Without the extension the frames are copied to memory; the rest (10 bits H.264, Theora...) is decoded by the CPU.
   `video.decoder` tells the path (`"gpu"`, `"gpu-copy"`, `"cpu"`), `NIDIUM_NO_HW_DECODING=1` forces the CPU.
+- WebGPU (`NIDIUM_WEBGPU`, on by default): Dawn with its Direct3D 12 backend only, built by its own CMake files
+  as `webgpu_dawn.lib` (3 minutes with 12 jobs). What its build needed there, all in `cmake/Dependencies.cmake`:
+  - The SDK of the Build Tools (10.0.20348) is older than what the backend is written for
+    (`D3D12_FEATURE_DATA_D3D12_OPTIONS13`, the shader models 6.8 and 6.9): the `directx-headers` dependency is
+    given to Dawn before the headers of the SDK (`CMAKE_CXX_STANDARD_INCLUDE_DIRECTORIES`). Declarations
+    only: what an older Windows doesn't know is asked at run time and refused there.
+  - `DAWN_FORCE_SYSTEM_COMPONENT_LOAD`: `d3d12.dll`, `dxgi.dll` and the shader compiler
+    (`d3dcompiler_47.dll`, FXC) are the ones of System32, which Windows Update keeps current (May 2025 on
+    this machine; the one of the SDK is from 2021). Without it Dawn wants a `d3dcompiler_47.dll` next to the
+    executable and a device fails with `DynamicLib.Open: d3dcompiler_47.dll Windows Error: 87`. Nothing is
+    shipped with nidium this way. No DXC, so no `shader-f16`.
+  - `DAWN_SUPPORTS_CXX_MODULES=OFF`: clang-cl compiles a C++ module, and CMake then refuses the target Dawn
+    makes of one (it can't scan what clang-cl imports).
+  - `fetch.sh` gives git its sparse checkout patterns as they are (`MSYS2_ARG_CONV_EXCL`), and the
+    namespace of abseil is set with `sed` (the Perl of Windows doesn't edit in place without a backup).
+    Linked with `onecore_apiset` (`CompareObjectHandles()`), `dxguid`, `dxgi` and `d3d11`.
+  - The dependencies of the build directories are frozen (`NIDIUM_DEPS_FROZEN`, see Build): after a change of
+    the description of Dawn, delete `build/deps/.stamp/dawn.build` and configure.
+  How a canvas gets to the window is in the WebGPU section (`Graphics/GPUSwapChain_win.cpp`).
 - What the driver of NVIDIA does and the one of Apple doesn't: new textures aren't zeroed (`CanvasSurface` clears the
   new surfaces), and its GLSL compiler removes what is multiplied by `0.0` (the uniform or the attribute becomes
   inactive: -1, `INVALID_VALUE` for `enableVertexAttribArray(-1)`). Skia uses sampler objects (OpenGL 3.3), which

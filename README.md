@@ -226,7 +226,7 @@ Key upcoming milestones (tracked in [obsidian/Nidium/Roadmap/MasterRoadmap.md](o
 
 1. **Audio 2** ([Audio2.md](obsidian/Nidium/Architecture/Audio2.md)): Lock-free real-time core running directly in the device callback, multi-core live/prefetch paths, DAW timeline & disk streaming, ASIO/CoreAudio/PipeWire drivers, and CLAP/VST3/AU plugins.
 2. **Native UI and reactivity** — [incremental frames, shared styles, Yoga text and NSS 2](obsidian/Nidium/Design/NSS-NML-Engine.md), [native signals, stores and `nidium pack`](obsidian/Nidium/Design/Reactive-Platform.md). TypeScript stripping with `oxc` is available today.
-3. **Graphics** — harden [Dawn WebGPU on macOS](docs/en/guide/graphics/webgpu.md), bring up Linux graphics and evaluate Skia Graphite for D3D12, Vulkan and Metal.
+3. **Graphics** — harden [Dawn WebGPU](docs/en/guide/graphics/webgpu.md) (macOS on Metal, Windows on Direct3D 12), bring up Linux graphics and evaluate Skia Graphite for D3D12, Vulkan and Metal.
 
 ---
 
