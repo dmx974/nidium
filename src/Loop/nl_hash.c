@@ -62,6 +62,13 @@ static unsigned nl_hash_bucket_int(const nl_htable_t *htbl, uint64_t key)
     return (unsigned)key & (htbl->size - 1);
 }
 
+/*
+    The bucket of an entry, again (the table grows). A string key is hashed
+    with strlen() of the copy kept : this assumes that the key_len given to
+    hashtbl_append*() is strlen(key), as Core::Hash (the only caller) gives.
+    A key with a NUL inside, or a key_len shorter than the string, would be
+    put back in another bucket than the one it's looked for in.
+*/
 static unsigned nl_hash_bucket_of(const nl_htable_t *htbl,
                                   const nl_htable_item_t *item)
 {
