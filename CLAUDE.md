@@ -95,9 +95,12 @@ cmake --build --preset release    # desktop and server in bin/
   stamp says, and only what isn't there yet is fetched and built.
 - The build directories of this checkout on Windows are configured with `NIDIUM_DEPS_FROZEN=ON`, and must stay so
   until someone means otherwise: their dependencies were built before the merge with upstream's `v8` branch, which
-  changed the description of several of them (`cmake/skia`...). Only V8 and Yoga (for its patch) were built
-  since. Without the option the next configure builds the others again, which wasn't done on Windows since the
-  merge (see the roadmap). To build one of them again there: delete its two stamps, as above.
+  changed the description of several of them (`cmake/skia`...). Only V8, Yoga (for its patch) and Dawn were built
+  since. Without the option the next configure builds the others again. To build one of them again there: delete
+  its two stamps, as above.
+  Everything builds from a clean clone there (2026-12-18, `cmake --preset release -DNIDIUM_UNIT_TESTS=ON` in
+  another directory: 35 minutes with the downloads, 6 GB), and its executables pass the same tests as the ones
+  of this checkout: the option is only kept for the time the others take to build.
 - The frontend finds `src/Embed` relatively to its bundle (`<root>/<dir>/nidium.app`), so the executables must be in a
   directory of the root of the sources, unless `NIDIUM_EMBED` is used: `src/Embed` is then an image in the
   executable (packed by `dir2nvfs`), which runs from anywhere. A script read from it keeps its URL as a name
@@ -176,7 +179,7 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on Windows (release, OpenGL, 2026-12-18): the 235 server tests and the 850 frontend ones (59 suites) all
+Expected on Windows (release, OpenGL, 2026-12-18): the 236 server tests and the 850 frontend ones (59 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS upstream's
 `v8` branch passed, before the merge, the 203 server tests and 418 of the 420 frontend ones (`V8_PORT.md`; one
 less with `-DNIDIUM_STYLO=OFF`: the styled tree of `Display.js`), with Metal; its two OpenGL builds (see
@@ -2032,7 +2035,7 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-18): the 235 server tests, the C++ tests (155, and the 73 of `src/Loop`) and the 850
+- Results on V8 (2026-12-18): the 236 server tests, the C++ tests (155, and the 73 of `src/Loop`) and the 850
   frontend tests in 59 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.
