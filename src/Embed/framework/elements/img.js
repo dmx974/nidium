@@ -8,6 +8,38 @@
     const Elements = require("Elements");
     const { StyleContainer, ElementStyle } = require("ElementsStyles");
 
+    /*
+        One Image per URL, shared by the elements that show it (an icon used a
+        hundred times is read and decoded once). Kept while it fits in 64 URLs,
+        the oldest first out; an element keeps the Image it was given.
+    */
+    const images = new Map();
+    const MAX_IMAGES = 64;
+
+    function imageOf(url) {
+        let entry = typeof url == "string" ? images.get(url) : null;
+
+        if (!entry) {
+            const img = new Image();
+            entry = { img, loaded: false, waiting: [] };
+            if (typeof url == "string") {
+                if (images.size >= MAX_IMAGES) {
+                    images.delete(images.keys().next().value);
+                }
+                images.set(url, entry);
+            }
+            img.onload = () => {
+                entry.loaded = true;
+                const waiting = entry.waiting;
+                entry.waiting = [];
+                for (const fn of waiting) fn();
+            };
+            img.src = url;
+        }
+
+        return entry;
+    }
+
     Elements.img = class extends Elements.Element {
         constructor(attributes={}) {
             super(attributes);
@@ -26,10 +58,11 @@
             if (!value) return;
 
             this._src = value;
-            this._img = new Image();
-            this._img.src = value;
+            const entry = imageOf(value);
+            this._img = entry.img;
 
-            this._img.onload = () => {
+            const onload = () => {
+                if (this._img !== entry.img) return;
                 var w = this._img.width;
                 var h = this._img.height;
 
@@ -47,6 +80,14 @@
                 }
 
                 this.requestPaint();
+            };
+
+            this._loaded = false;
+            if (entry.loaded) {
+                /* Already decoded: told right after the constructor, not in it */
+                Promise.resolve().then(onload);
+            } else {
+                entry.waiting.push(onload);
             }
         }
 
