@@ -454,6 +454,9 @@ JSAudioNodeBuffers::JSAudioNodeBuffers(JSAudioContext *audioCtx,
     v8::Local<v8::Object> frames = JSUtils::NewArray(cx, 0);
 
     m_DataArray.set(cx, frames);
+    // The arrays the node made: a processor can replace the ones of |data|
+    v8::Local<v8::Object> own = JSUtils::NewArray(cx, 0);
+    m_OwnArrays.set(cx, own);
 
     for (unsigned int i = 0; i < m_Count; i++) {
         v8::Local<v8::ArrayBuffer> arrBuff;
@@ -471,6 +474,7 @@ JSAudioNodeBuffers::JSAudioNodeBuffers(JSAudioContext *audioCtx,
             = v8::Float32Array::New(arrBuff, 0, m_Size / sizeof(float));
 
         JSUtils::DefineElement(cx, frames, i, arr);
+        JSUtils::DefineElement(cx, own, i, arr);
     }
 
     v8::Local<v8::Value> vFrames = frames;
@@ -489,6 +493,31 @@ void JSAudioNodeBuffers::load(float **framesData)
 {
     for (unsigned int i = 0; i < m_Count; i++) {
         memcpy(m_Stores[i]->Data(), framesData[i], m_Size);
+    }
+
+    // Give the processor the arrays of the node again where the one of the
+    // block before replaced one, or changed the length of |data|
+    v8::Isolate *cx = this->getJSContext();
+    v8::Local<v8::Object> data = m_DataArray.get(cx);
+    v8::Local<v8::Object> own  = m_OwnArrays.get(cx);
+    if (data.IsEmpty() || own.IsEmpty()) {
+        return;
+    }
+    v8::Local<v8::Context> ctx = cx->GetCurrentContext();
+    if (data->IsArray()
+        && data.As<v8::Array>()->Length() != m_Count) {
+        data->Set(ctx, v8::String::NewFromUtf8Literal(cx, "length"),
+                  v8::Number::New(cx, m_Count))
+            .Check();
+    }
+    for (unsigned int i = 0; i < m_Count; i++) {
+        v8::Local<v8::Value> mine, current;
+        if (!own->Get(ctx, i).ToLocal(&mine)) {
+            continue;
+        }
+        if (!data->Get(ctx, i).ToLocal(&current) || !current->StrictEquals(mine)) {
+            JSUtils::DefineElement(cx, data, i, mine);
+        }
     }
 }
 

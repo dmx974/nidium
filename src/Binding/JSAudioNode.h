@@ -483,7 +483,8 @@ public:
                        JSAudioNodeCustomBase *node,
                        AV::AudioParameters *params);
 
-    /* Copy the channels of the block to give to the processor */
+    /* Copy the channels of the block to give to the processor. The arrays
+       are the same from a block to the next: a processor copies what it keeps */
     void load(float **framesData);
     float *getBuffer(unsigned int idx);
     // Return the number of frame
@@ -500,12 +501,15 @@ public:
     NIDIUM_DECL_JSTRACER()
     {
         m_DataArray.trace(trc);
+        m_OwnArrays.trace(trc);
     }
 
 private:
     unsigned int m_Count = 0;
     unsigned int m_Size  = 0;
     JSHeap<v8::Object> m_DataArray;
+    /* The arrays the node made, put back in |data| at each block */
+    JSHeap<v8::Object> m_OwnArrays;
     /* The memory of the arrays of |data|, kept as long as this object */
     std::vector<std::shared_ptr<v8::BackingStore>> m_Stores;
 };

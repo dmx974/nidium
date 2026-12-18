@@ -235,7 +235,10 @@ and writes its outputs in place. `this.send()` takes anything a structured clone
 function on the audio thread. `performance.now()` there is the clock of the main thread (the same `timeOrigin`), so
 a time measured by a node compares with the ones of the application; it allocates nothing.
 
-Each call copies the buffers into new arrays: a few custom nodes that do a lot cost less than many small ones.
+Each call copies the block into the arrays of the node: they are the same objects from one call to the next, so a
+processor that keeps `frames.data[0]` to read it later reads the current block. Copy what you keep
+(`this.last = frames.data[0].slice()`). An element of `frames.data` the processor replaces is replaced for that block
+only: the next one has the arrays of the node again. A few custom nodes that do a lot cost less than many small ones.
 
 ### The DSP library
 
