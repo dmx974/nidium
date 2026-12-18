@@ -625,8 +625,18 @@ Other tools:
   until the client resumes. Nothing else runs meanwhile (timers, frames, other sockets), `window.keepResponsive()`
   keeps Windows from marking the window as hung, and nothing pauses while a message of the protocol is handled.
   `tests/jsunittest/Debugger.js`: the client sends what the pause must do before running the code that pauses.
-  Only the main context is debugged, and only the protocol client of the tests was used so far, not a DevTools
-  window (the roadmap has the known gaps).
+  Only the main context is debugged (the roadmap has the known gaps). What the clients are told is URLs: V8
+  names a script by its path, and DevTools shows the files of a URL in their directories and a path as one
+  name without a domain, so `Debugger.scriptParsed` and the frames of a pause get `toURL()`, and a breakpoint
+  asked by a URL is given to V8 by the name it knows (`v8.names`). `parseStack()` reads the stacks of V8 and
+  the ones of SpiderMonkey: the place of a message of the console and the stack of an error come from it.
+  Checked on 2026-12-18 with the DevTools of a real Edge (159): its frontend runs in a headless Edge started
+  with `--remote-debugging-port`, loaded from `http://127.0.0.1:<port>/devtools/devtools_app.html?ws=...` as
+  `--inspect` opens it, and is driven through the protocol of that browser (its modules are imported from the
+  page: `core/sdk/sdk.js`), which also gives what its own console says: an answer it doesn't expect is an
+  exception there. A method that isn't known is answered an empty result (`dispatch()`): right for the ones
+  that return nothing, so one that returns something gets a handler when the frontend calls it
+  (`Network.emulateNetworkConditionsByRule`).
 - `src/Loop` (C, the `nidiumloop` library): event loop, timers, sockets, DNS, TLS, WebSocket frames. Everything,
   rendering included, is driven by its timers. It was a git submodule until December 2026: its names have the
   prefix `NL_`/`nl_`, a variable that is the global of the loop (`nl_global`) is named `net`, and its tests are

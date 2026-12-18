@@ -19,6 +19,8 @@
     const pending = new Map();
     const replies = new Map();
     let events = [];
+    let logged = [];
+    let scriptURL = null;
     let scriptId = null;
     let lines = [];
 
@@ -90,6 +92,10 @@
         return twice;
     }
 
+    function says(text) {
+        console.log(text); /* CONSOLE */
+    }
+
     Tests.registerAsync("Debugger - connect, breakpoint locations", function(next) {
         /* The server has no embed:// : the file of the sources */
         try {
@@ -113,8 +119,13 @@
                     pending.delete(m.id);
                 }
             } else if (m.method == "Debugger.scriptParsed") {
-                if (/\/Debugger\.js$/.test(m.params.url)) scriptId = m.params.scriptId;
-            } else if (m.method != "Runtime.consoleAPICalled") {
+                if (/\/Debugger\.js$/.test(m.params.url)) {
+                    scriptId = m.params.scriptId;
+                    scriptURL = m.params.url;
+                }
+            } else if (m.method == "Runtime.consoleAPICalled") {
+                logged.push(m);
+            } else {
                 events.push(m);
             }
         };
@@ -122,6 +133,8 @@
             await call("Runtime.enable");
             await call("Debugger.enable");
             Assert.notEqual(scriptId, null, "scriptParsed of this file");
+            /* Not the path V8 names it by : DevTools shows the files of a URL in their directories */
+            Assert.ok(/^file:\/\/\//.test(scriptURL), "a script is told by its URL : " + scriptURL);
 
             const src = await call("Debugger.getScriptSource", { scriptId });
             lines = src.result.scriptSource.split("\n");
@@ -250,6 +263,46 @@
                     Assert.equal(p[0].params.data.className, "SyntaxError");
                     next();
                 });
+            });
+        })();
+    }, 5000);
+
+    /*
+        The stacks are the ones of V8 ("at fn (file:line:column)") : until 2026-12-18 they were read as the
+        ones of SpiderMonkey, so a message of the console had no place and an error no stack.
+    */
+    Tests.registerAsync("Debugger - a console message and an error say where they come from", function(next) {
+        (async () => {
+            logged = [];
+            says("where from");
+
+            const thrown = await call("Runtime.evaluate", {
+                expression: "(function failing() { throw new Error('nope'); })()"
+            });
+
+            later(() => {
+                const message = logged.find(m => m.params.args.length && m.params.args[0].value == "where from");
+                Assert.ok(!!message, "the message of the console");
+
+                const frames = message.params.stackTrace ? message.params.stackTrace.callFrames : [];
+                Assert.ok(frames.length > 0, "its stack");
+                Assert.equal(frames[0].functionName, "says");
+                Assert.equal(frames[0].url, scriptURL);
+                Assert.equal(frames[0].scriptId, scriptId);
+                Assert.equal(frames[0].lineNumber, lineOf("CONSOLE"));
+
+                const details = thrown.result.exceptionDetails;
+                Assert.ok(!!details, "the details of the exception");
+                Assert.ok(!!details.stackTrace && details.stackTrace.callFrames.length > 0, "its stack");
+                Assert.equal(details.stackTrace.callFrames[0].functionName, "failing");
+
+                /* A breakpoint asked by the URL the script was told by is one of V8, which names it by its path */
+                call("Debugger.setBreakpointByUrl", { lineNumber: lineOf("CONSOLE"), url: scriptURL }).then((bp) => {
+                    Assert.equal(bp.result.locations.length, 1, "a breakpoint by the URL of the script");
+                    Assert.equal(bp.result.locations[0].scriptId, scriptId);
+
+                    return call("Debugger.removeBreakpoint", { breakpointId: bp.result.breakpointId });
+                }).then(() => next());
             });
         })();
     }, 5000);

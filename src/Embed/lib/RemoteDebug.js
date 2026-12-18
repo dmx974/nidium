@@ -105,19 +105,50 @@ function fromURL(url) {
     return url;
 }
 
-/* SpiderMonkey's "fn@url:line:col" lines -> call frames (0-based lines) */
+/*
+    The lines of error.stack -> call frames (0-based lines). The ones of V8 :
+
+        at fn (url:line:col)        at url:line:col        at async fn (url:line:col)
+        at new Class (url:line:col)                        at Class.fn [as name] (url:line:col)
+        at eval (eval at fn (url:line:col), <anonymous>:line:col)
+
+    and the "fn@url:line:col" of SpiderMonkey, which this was written for : until 2026-12-18 nothing
+    was read of a stack of V8, so a message of the console had no place and an error no stack.
+    A frame without a place ("at Array.map (<anonymous>)", native code) is left out.
+*/
 function parseStack(stack, skip = 0) {
     const frames = [];
     if (typeof stack != "string") return frames;
 
-    for (const line of stack.split("\n")) {
-        const m = /^(.*)@(.*):(\d+):(\d+)$/.exec(line.trim());
-        if (!m) continue;
+    for (const text of stack.split("\n")) {
+        const line = text.trim();
+        let name, url, m;
+
+        if (line.startsWith("at ")) {
+            const body = line.slice(3);
+
+            if ((m = /^(.*?)\s*\((.*):(\d+):(\d+)\)$/.exec(body))) {
+                name = m[1].replace(/^(async|new) /, "").replace(/ \[as [^\]]*\]$/, "");
+                /* Code made by eval() has no file */
+                url = /^eval at /.test(m[2]) ? "" : m[2];
+            } else if ((m = /^(.*):(\d+):(\d+)$/.exec(body))) {
+                name = "";
+                url = m[1].replace(/^async /, "");
+            } else {
+                continue;
+            }
+        } else if ((m = /^(.*)@(.*):(\d+):(\d+)$/.exec(line))) {
+            name = m[1].replace(/[<\/*]+$/, "");
+            url = m[2];
+        } else {
+            continue;
+        }
+
         frames.push({
-            functionName: m[1].replace(/[<\/*]+$/, ""),
-            url: toURL(m[2]),
-            lineNumber: Math.max(0, parseInt(m[3]) - 1),
-            columnNumber: Math.max(0, parseInt(m[4]) - 1)
+            functionName: name == "<anonymous>" ? "" : name,
+            url: toURL(url),
+            lineNumber: Math.max(0, parseInt(m[m.length - 2]) - 1),
+            columnNumber: Math.max(0, parseInt(m[m.length - 1]) - 1)
         });
     }
 
@@ -1423,6 +1454,12 @@ class RemoteDebug {
         const calls = new Map();
         let nextId = 1;
         const v8 = this.v8 = {
+            /*
+                The scripts of V8 are named by their path ("C:/app/main.js", "js/app.js") and the clients
+                are told URLs, as for everything else (toURL()) : DevTools shows the files of a URL in
+                their directories, and a path as one name without a domain. The URL told -> the name of V8.
+            */
+            names: new Map(),
             paused: null,
             /* A resume or a step was sent : what comes after waits (see dispatch()) */
             stepping: false,
@@ -1442,7 +1479,26 @@ class RemoteDebug {
                 if (v8.paused && /^Debugger\.(resume|stepOver|stepInto|stepOut|continueToLocation)$/.test(msg.method)) {
                     v8.stepping = true;
                 }
+                /* V8 then tells every script it has, each with the stack of now : the one of this file */
+                v8.enabling = msg.method == "Debugger.enable";
+                if (msg.method == "Debugger.setBreakpointByUrl" && typeof params.url == "string") {
+                    const name = v8.names.get(params.url);
+
+                    if (name !== undefined) {
+                        params.url = name;
+                    } else if (params.url.startsWith("file:///")) {
+                        /* A script V8 didn't tell yet (a breakpoint of an earlier session) : its path, or what toURL() made a URL of */
+                        const names = [fromURL(params.url)];
+                        if (appBase && params.url.startsWith(appBase)) {
+                            const relative = params.url.slice(appBase.length);
+                            names.push(relative, "./" + relative);
+                        }
+                        params.urlRegex = "^(" + names.map(n => n.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&")).join("|") + ")$";
+                        delete params.url;
+                    }
+                }
                 inspector.dispatch(JSON.stringify({ id, method: msg.method, params }));
+                v8.enabling = false;
             },
             /* V8 answers what it's asked during dispatch() : a call of our own, without a client */
             call: (method, params = {}) => {
@@ -1528,12 +1584,21 @@ class RemoteDebug {
             /* The console and the contexts are told by the JS side */
             const domain = String(m.method).split(".")[0];
             if (domain == "Runtime") return;
-            if (m.method == "Debugger.scriptParsed" && m.params.url) {
-                /* For the frames of the Profiler domain (require("Profiler") gives urls) */
+            if ((m.method == "Debugger.scriptParsed" || m.method == "Debugger.scriptFailedToParse") && m.params.url) {
                 const url = toURL(m.params.url);
-                if (!this.scriptIdByURL.has(url)) this.scriptIdByURL.set(url, m.params.scriptId);
+                if (url != m.params.url) v8.names.set(url, m.params.url);
+                m.params.url = url;
+                /* Not where the script comes from (DevTools would say "From RemoteDebug.js") */
+                if (v8.enabling) delete m.params.stackTrace;
+                /* For the frames of the Profiler domain (require("Profiler") gives urls) and of the console */
+                if (m.method == "Debugger.scriptParsed" && !this.scriptIdByURL.has(url)) {
+                    this.scriptIdByURL.set(url, m.params.scriptId);
+                }
             }
             if (m.method == "Debugger.paused") {
+                for (const frame of m.params.callFrames || []) {
+                    if (frame.url) frame.url = toURL(frame.url);
+                }
                 v8.paused = m.params;
                 v8.stepping = false;
             } else if (m.method == "Debugger.resumed") {
@@ -3724,6 +3789,15 @@ remoteDebug.handle("Browser.getVersion", () => ({
 remoteDebug.handle("Storage.getStorageKeyForFrame", () => ({ storageKey: remoteDebug.appURL() }));
 remoteDebug.handle("Storage.getStorageKey", () => ({ storageKey: remoteDebug.appURL() }));
 remoteDebug.handle("Network.getResponseBody", () => { throw new Error("No resource with given identifier found"); });
+/*
+    What DevTools asks when it starts and reads the answer of without looking : a method that isn't known is
+    answered an empty result (dispatch()), which is right for the ones that return nothing (enable, set...)
+    and an exception in the frontend for these.
+*/
+remoteDebug.handle("Network.emulateNetworkConditionsByRule", () => ({ ruleIds: [] }));
+/* Selectors aren't matched here : nothing is found (the search of the Elements panel is DOM.performSearch) */
+remoteDebug.handle("DOM.querySelector", () => ({ nodeId: 0 }));
+remoteDebug.handle("DOM.querySelectorAll", () => ({ nodeIds: [] }));
 remoteDebug.handle("Profiler.takePreciseCoverage", () => ({ result: [], timestamp: 0 }));
 remoteDebug.handle("HeapProfiler.getSamplingProfile", () => ({ profile: { head: { callFrame: {}, selfSize: 0, id: 1, children: [] }, samples: [] } }));
 remoteDebug.handle("Rendering.setShowFPSCounter", (params) => {
