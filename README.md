@@ -131,7 +131,8 @@ cmake --build --preset release
 - Use `tools\windows\link.ps1 [-Preset release] [-Target nidium]` to rebuild while another `nidium` instance is running.
 - Use forward slashes for relative asset paths. Windows uses a UTF-8 process code page.
 - Unhandled crashes print a symbolized stack trace from `.pdb` to stderr (`NIDIUM_NO_CRASH_HANDLER=1` disables it for external debuggers).
-- The server runs JS in the main process (`NIDIUM_SERVER_NO_FORK=ON`, no `--daemon`, no `ctypes`, no `process.setOwner()`).
+- The server runs JS in the main process (`NIDIUM_SERVER_NO_FORK=ON`, no `--daemon`, no `ctypes`). `process.setOwner()` only accepts the user the process already runs as.
+- One test fixture is a symbolic link: clone with `git clone -c core.symlinks=true` (needs Developer Mode, or an administrator account). Without it three tests fail and say why.
 
 ### Linux (Experimental)
 
@@ -183,19 +184,19 @@ python3 server.py --ssl
 Run the JavaScript test suites:
 
 ```sh
-# Server suite (121 tests; 117/121 on Windows due to symlinks & setOwner)
+# Server suite (221 tests)
 cd tests/jsunittest
 nidium-server unittests.js
 nidium-server unittests.js --file File/File.js
 
-# Frontend suite (~470 tests including AV, DSP, UIKit, NML 2, RichText, Debugger, WebGL 2)
+# Frontend suite (785 tests including AV, DSP, UIKit, NML 2, RichText, Debugger)
 nidium unittests.nml --frontend
 ```
 
 Run C++ unit tests (with `-DNIDIUM_UNIT_TESTS=ON`):
 
-- `bin/libnidiumcore-unittests` (108 tests)
-- `bin/network-unittests` (67 tests)
+- `bin/libnidiumcore-unittests` (146 tests)
+- `bin/network-unittests` (71 tests)
 
 Additional checks:
 

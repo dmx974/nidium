@@ -501,26 +501,48 @@ void Path::invalidatePath()
 static std::vector<std::string> g_AllowedDirs;
 static std::vector<std::string> g_AllowedFiles;
 
-bool Path::AllowFile(const char *file)
+/*
+    What an application asks for is compared as it's written (Path::parse() follows no
+    link), so a path is allowed twice when the two differ : as realpath() gives it, its
+    links followed, and as it was given. A directory named through a link (a junction, a
+    drive that stands for a directory) is meant to be reached through it.
+*/
+static bool AllowPath(std::vector<std::string> &list, const char *given, bool dir)
 {
-    if (!file || !*file) {
-        return false;
-    }
-
-    char *real = realpath(file, nullptr);
+    char *real = realpath(given, nullptr);
 
     if (!real) {
         return false;
     }
 
-    std::string allowed(real);
-    free(real);
+    char *written = Path::Sanitize(given);
 
-    if (std::find(g_AllowedFiles.begin(), g_AllowedFiles.end(), allowed) == g_AllowedFiles.end()) {
-        g_AllowedFiles.push_back(allowed);
+    for (const char *one : { static_cast<const char *>(real), static_cast<const char *>(written) }) {
+        if (!one || !Path::IsAbsolutePath(one)) {
+            continue;
+        }
+
+        std::string allowed(one);
+
+        /* "/a/app/" doesn't allow "/a/apple" */
+        if (dir && allowed.back() != '/') {
+            allowed += '/';
+        }
+
+        if (std::find(list.begin(), list.end(), allowed) == list.end()) {
+            list.push_back(allowed);
+        }
     }
 
+    free(real);
+    free(written);
+
     return true;
+}
+
+bool Path::AllowFile(const char *file)
+{
+    return file && *file && AllowPath(g_AllowedFiles, file, false);
 }
 
 bool Path::AllowDir(const char *dir)
@@ -536,25 +558,7 @@ bool Path::AllowDir(const char *dir)
     }
     full += dir;
 
-    char *real = realpath(full.c_str(), nullptr);
-
-    if (!real) {
-        return false;
-    }
-
-    std::string allowed(real);
-    free(real);
-
-    /* "/a/app/" doesn't allow "/a/apple" */
-    if (allowed.empty() || allowed.back() != '/') {
-        allowed += '/';
-    }
-
-    if (std::find(g_AllowedDirs.begin(), g_AllowedDirs.end(), allowed) == g_AllowedDirs.end()) {
-        g_AllowedDirs.push_back(allowed);
-    }
-
-    return true;
+    return AllowPath(g_AllowedDirs, full.c_str(), true);
 }
 
 bool Path::InAllowedDir(const char *path)

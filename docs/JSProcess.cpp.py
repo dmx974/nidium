@@ -52,6 +52,8 @@ FunctionDoc("NidiumProcess.setOwner", """Set a user (and optional a group) to a 
 
 The `setOwner` function is permitted if the effective user/group name is that of the super user, or if the specified user/group name is the same as the effective user/group name.
 
+On Windows a process can't become another user: only the user and the primary group it already has are accepted. The ids are the last number of the SID of an account.
+
 On failure this function throws an exception.""",
     SeesDocs("global.process|NidiumProcess|NidiumProcess.getOwner"),
     [ExampleDoc("""NidiumProcess.setOwner('daemon', 'www-data');""")],

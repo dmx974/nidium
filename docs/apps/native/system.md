@@ -114,8 +114,8 @@ the console of the web: `debug()`, `dir()` and `table()` (which log their argume
 | `process.exit([code])` | ends the process at once, with this code (0 by default). Nothing after it runs, no event is fired |
 | `process.shutdown()` | stops the event loop: the server worker then ends (with the code 1) |
 | `process.setSignalHandler(fn)` | server: called on SIGINT, SIGTERM or SIGQUIT. Return `false` to keep running; anything else lets the process end |
-| `process.getOwner()` | `{ uid, gid, user, group }` |
-| `process.setOwner(user [, group])` | changes the user (and group) of the process, by name or id: drop root privileges after binding a port below 1024 |
+| `process.getOwner()` | `{ uid, gid, user, group }`. On Windows the ids are the last number of the SID of the account (1001...) and `group` is its primary group |
+| `process.setOwner(user [, group])` | changes the user (and group) of the process, by name or id: drop root privileges after binding a port below 1024. Throws when the process isn't allowed to: for a user that isn't root, and on Windows, for anyone but the user it already runs as |
 
 ## OS
 

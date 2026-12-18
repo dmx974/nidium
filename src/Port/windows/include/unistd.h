@@ -36,8 +36,21 @@ int usleep(unsigned int usec);
 */
 struct timespec;
 int nanosleep(const struct timespec *req, struct timespec *rem);
-/* There is no user id : always 0 */
+/*
+    The user and the primary group of the process, as the last number of their SID (see
+    "Users and groups" in Port.cpp). A process can't become someone else : setuid() and
+    setgid() accept these ids and fail with EPERM for any other.
+*/
 unsigned int getuid(void);
+unsigned int getgid(void);
+int setuid(unsigned int uid);
+int setgid(unsigned int gid);
+/*
+    A symbolic link, to a file or to a directory (Windows has one kind for each : |target|
+    is looked at, a target that doesn't exist gets a link to a file). EPERM without the
+    right to make one : an account that isn't an administrator needs the developer mode.
+*/
+int symlink(const char *target, const char *linkpath);
 
 #ifdef __cplusplus
 }

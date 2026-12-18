@@ -21,13 +21,9 @@ $server = Join-Path $root 'bin\nidium-server.exe'
 # Windows of nidium (the demos, run by demos-smoke.ps1) are shown behind the windows of the user, never active
 $env:NIDIUM_BACKGROUND = "1"
 
-# Server tests that fail on Windows by design: symbolic links, and process.setOwner() which Windows doesn't have
-$expectedFailures = @(
-    'Global.load symlink',
-    'Global.require',
-    'process.setOwner(uid, gid)/getOwner',
-    'process.setOwner(user, group)/getOwner'
-)
+# Server tests that are known to fail on Windows: none since 2026-12-18. The three that need a symbolic link fail,
+# saying so, in a checkout made without core.symlinks (see the Windows section of CLAUDE.md): that is to fix, not to expect.
+$expectedFailures = @()
 
 $failed = $false
 

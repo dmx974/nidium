@@ -12,10 +12,8 @@
 
 #include <nl_netlib.h>
 
-#ifndef _WIN32
 #include <pwd.h>
 #include <grp.h>
-#endif
 
 #include "Core/Path.h"
 #include "Core/Utils.h"
@@ -56,38 +54,11 @@ static int nl_kill_handler(int code, nl_global *net)
 // }}}
 
 // {{{ Implementation
-#ifdef _WIN32
-// No user and group ids : the name of the user, and ids of 0
-bool JSProcess::JS_getOwner(v8::Isolate *cx, JSCallArgs &args)
-{
-    const char *user = getenv("USERNAME");
-
-    v8::Local<v8::Object> obj = JSUtils::NewObject(cx);
-
-    v8::Local<v8::String> userStr  = JSUtils::NewString(cx, user ? user : "");
-    v8::Local<v8::String> groupStr = JSUtils::NewString(cx, "");
-
-    JSUtils::DefineProperty(cx, obj, "uid", 0,
-                      JSPROP_PERMANENT | JSPROP_READONLY | JSPROP_ENUMERATE);
-    JSUtils::DefineProperty(cx, obj, "gid", 0,
-                      JSPROP_PERMANENT | JSPROP_READONLY | JSPROP_ENUMERATE);
-    JSUtils::DefineProperty(cx, obj, "user", userStr,
-                      JSPROP_PERMANENT | JSPROP_READONLY | JSPROP_ENUMERATE);
-    JSUtils::DefineProperty(cx, obj, "group", groupStr,
-                      JSPROP_PERMANENT | JSPROP_READONLY | JSPROP_ENUMERATE);
-
-    args.rval().setObject(obj);
-
-    return true;
-}
-
-bool JSProcess::JS_setOwner(v8::Isolate *cx, JSCallArgs &args)
-{
-    JSUtils::ReportError(cx, "setOwner() isn't supported on Windows");
-
-    return false;
-}
-#else
+/*
+    The owner of the process. On Windows the ids are the last number of the SID of
+    the account, and the process can only be given the owner it has : see "Users
+    and groups" in Port/windows/Port.cpp, which has these functions of POSIX.
+*/
 bool JSProcess::JS_getOwner(v8::Isolate *cx, JSCallArgs &args)
 {
     int uid                 = getuid();
@@ -233,7 +204,6 @@ bool JSProcess::JS_setOwner(v8::Isolate *cx, JSCallArgs &args)
 
     return true;
 }
-#endif
 
 bool JSProcess::JS_setSignalHandler(v8::Isolate *cx, JSCallArgs &args)
 {

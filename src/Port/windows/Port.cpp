@@ -17,10 +17,13 @@
 #include <time.h>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #include <dirent.h>
 #include <getopt.h>
+#include <grp.h>
 #include <dlfcn.h>
+#include <pwd.h>
 #include <pthread.h>
 #include <semaphore.h>
 #include <sys/mman.h>
@@ -126,6 +129,34 @@ extern "C" char *realpath(const char *path, char *resolved)
         errno = ENOENT;
         return nullptr;
     }
+
+    /*
+        The path the file has once its links are followed (symbolic links, junctions),
+        with the names as the disk has them : what tells that two paths are one file,
+        which is what realpath() is called for. The file itself is asked, opened for
+        nothing but its attributes : that works on a directory, and on a file another
+        process locked.
+    */
+    HANDLE file = CreateFileA(full, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (file != INVALID_HANDLE_VALUE) {
+        char target[PATH_MAX];
+        DWORD tlen = GetFinalPathNameByHandleA(file, target, sizeof(target),
+                                               FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+        CloseHandle(file);
+
+        /*
+            "\\?\C:\dir\file" : a file of a drive. What is elsewhere (a share, which
+            comes as "\\?\UNC\server\...", a volume without a letter) keeps the path it
+            was given : nothing here reads such names.
+        */
+        if (tlen > 6 && tlen < sizeof(target) && strncmp(target, "\\\\?\\", 4) == 0
+            && target[5] == ':' && target[6] == '\\') {
+            len = tlen - 4;
+            memcpy(full, target + 4, len + 1);
+        }
+    }
+
     for (char *c = full; *c; c++) {
         if (*c == '\\') *c = '/';
     }
@@ -135,6 +166,53 @@ extern "C" char *realpath(const char *path, char *resolved)
     }
 
     return _strdup(full);
+}
+
+extern "C" int symlink(const char *target, const char *linkpath)
+{
+    /* A relative target is relative to the link, as the system reads it */
+    std::string from(target);
+
+    if (!(from.size() > 1 && from[1] == ':') && from[0] != '/' && from[0] != '\\') {
+        std::string dir(linkpath);
+        size_t slash = dir.find_last_of("/\\");
+
+        from = (slash == std::string::npos ? std::string() : dir.substr(0, slash + 1)) + from;
+    }
+
+    DWORD attributes = GetFileAttributesA(from.c_str());
+    DWORD flags      = 0x2; /* SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE */
+
+    if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        flags |= SYMBOLIC_LINK_FLAG_DIRECTORY;
+    }
+
+    /* The target is kept as it was given, but with the separators of Windows */
+    std::string kept(target);
+
+    for (char &c : kept) {
+        if (c == '/') c = '\\';
+    }
+
+    if (CreateSymbolicLinkA(linkpath, kept.c_str(), flags)) {
+        return 0;
+    }
+
+    switch (GetLastError()) {
+        case ERROR_PRIVILEGE_NOT_HELD:
+        case ERROR_ACCESS_DENIED:
+            errno = EPERM;
+            break;
+        case ERROR_ALREADY_EXISTS:
+        case ERROR_FILE_EXISTS:
+            errno = EEXIST;
+            break;
+        default:
+            errno = ENOENT;
+            break;
+    }
+
+    return -1;
 }
 
 extern "C" unsigned int sleep(unsigned int seconds)
@@ -203,9 +281,263 @@ extern "C" int nanosleep(const struct timespec *req, struct timespec *rem)
     return 0;
 }
 
+// }}}
+
+// {{{ Users and groups
+/*
+    Windows has no user and group ids : an account is a SID. The id of an account is
+    here the last number of its SID (1001 ; 500 for the administrator of a machine, 513
+    for the group of its users), which tells apart the accounts of one domain. So an id
+    or a name is only looked up in the domain of the user the process runs as (the
+    machine, or the domain it logged on) : anywhere else two accounts could have the
+    same id.
+
+    A process can't become another user. setuid() and setgid() accept who the process
+    already is and refuse anything else (EPERM) : what they do on POSIX for a user that
+    isn't root.
+*/
+namespace {
+
+/* The SID of the user (TokenUser) or of the primary group (TokenPrimaryGroup) of the process */
+bool TokenSid(TOKEN_INFORMATION_CLASS what, std::vector<BYTE> &sid)
+{
+    HANDLE token;
+
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+        return false;
+    }
+
+    DWORD size = 0;
+    GetTokenInformation(token, what, nullptr, 0, &size);
+
+    std::vector<BYTE> info(size);
+    bool ok = size && GetTokenInformation(token, what, info.data(), size, &size);
+
+    CloseHandle(token);
+
+    if (!ok) {
+        return false;
+    }
+
+    PSID found = what == TokenUser
+                     ? reinterpret_cast<TOKEN_USER *>(info.data())->User.Sid
+                     : reinterpret_cast<TOKEN_PRIMARY_GROUP *>(info.data())->PrimaryGroup;
+    BYTE *bytes = static_cast<BYTE *>(found);
+
+    sid.assign(bytes, bytes + GetLengthSid(found));
+
+    return true;
+}
+
+unsigned int IdOfSid(PSID sid)
+{
+    return *GetSidSubAuthority(sid, *GetSidSubAuthorityCount(sid) - 1);
+}
+
+bool IsUser(SID_NAME_USE use)
+{
+    return use == SidTypeUser;
+}
+
+/* The primary group of an account can be a group of any kind, or a user (itself) */
+bool IsGroup(SID_NAME_USE use)
+{
+    return use == SidTypeGroup || use == SidTypeAlias || use == SidTypeWellKnownGroup
+           || use == SidTypeUser;
+}
+
+bool NameOfSid(PSID sid, std::string &name, SID_NAME_USE &use)
+{
+    char account[512], domain[512];
+    DWORD alen = sizeof(account), dlen = sizeof(domain);
+
+    if (!LookupAccountSidA(nullptr, sid, account, &alen, domain, &dlen, &use)) {
+        return false;
+    }
+
+    name = account;
+
+    return true;
+}
+
+/*
+    The account that has this id : the one of the process (its user, or its primary
+    group when |group| is set), or one of the domain of its user
+*/
+bool AccountOfId(unsigned int id, bool group, std::string &name)
+{
+    std::vector<BYTE> sid;
+    SID_NAME_USE use;
+
+    if (!TokenSid(group ? TokenPrimaryGroup : TokenUser, sid)) {
+        return false;
+    }
+
+    if (IdOfSid(sid.data()) != id) {
+        if (!TokenSid(TokenUser, sid)) {
+            return false;
+        }
+        *GetSidSubAuthority(sid.data(), *GetSidSubAuthorityCount(sid.data()) - 1) = id;
+    }
+
+    return NameOfSid(sid.data(), name, use) && (group ? IsGroup(use) : IsUser(use));
+}
+
+/* The id of the account that has this name, with the name as the system writes it */
+bool AccountOfName(const char *wanted, bool group, unsigned int &id, std::string &name)
+{
+    BYTE found[SECURITY_MAX_SID_SIZE];
+    char domain[512];
+    DWORD flen = sizeof(found), dlen = sizeof(domain);
+    SID_NAME_USE use;
+    std::vector<BYTE> own, user;
+
+    if (!wanted || !TokenSid(group ? TokenPrimaryGroup : TokenUser, own)
+        || !TokenSid(TokenUser, user)) {
+        return false;
+    }
+
+    /*
+        The account of the process first, by its name alone : a user that has the name
+        of its machine would be found as the machine
+    */
+    if (NameOfSid(own.data(), name, use) && _stricmp(name.c_str(), wanted) == 0) {
+        id = IdOfSid(own.data());
+        return true;
+    }
+
+    if (!LookupAccountNameA(nullptr, wanted, found, &flen, domain, &dlen, &use)
+        || !(group ? IsGroup(use) : IsUser(use)) || !EqualPrefixSid(found, user.data())) {
+        return false;
+    }
+
+    id = IdOfSid(found);
+
+    return NameOfSid(found, name, use);
+}
+
+thread_local std::string t_UserName, t_UserDir, t_GroupName;
+thread_local struct passwd t_User;
+thread_local struct group t_Group;
+thread_local char t_Empty[1];
+thread_local char *t_NoMembers[1];
+
+struct passwd *UserEntry(unsigned int id)
+{
+    const char *profile = id == getuid() ? getenv("USERPROFILE") : nullptr;
+
+    t_UserDir = profile ? profile : "";
+
+    t_User.pw_name   = &t_UserName[0];
+    t_User.pw_passwd = t_Empty;
+    t_User.pw_uid    = id;
+    /* The group of another user isn't looked up */
+    t_User.pw_gid   = id == getuid() ? getgid() : static_cast<unsigned int>(-1);
+    t_User.pw_gecos = t_Empty;
+    t_User.pw_dir   = &t_UserDir[0];
+    t_User.pw_shell = t_Empty;
+
+    return &t_User;
+}
+
+struct group *GroupEntry(unsigned int id)
+{
+    t_Group.gr_name   = &t_GroupName[0];
+    t_Group.gr_passwd = t_Empty;
+    t_Group.gr_gid    = id;
+    t_Group.gr_mem    = t_NoMembers;
+
+    return &t_Group;
+}
+
+} // namespace
+
 extern "C" unsigned int getuid(void)
 {
+    static unsigned int uid = []() {
+        std::vector<BYTE> sid;
+        return TokenSid(TokenUser, sid) ? IdOfSid(sid.data()) : 0;
+    }();
+
+    return uid;
+}
+
+extern "C" unsigned int getgid(void)
+{
+    static unsigned int gid = []() {
+        std::vector<BYTE> sid;
+        return TokenSid(TokenPrimaryGroup, sid) ? IdOfSid(sid.data()) : 0;
+    }();
+
+    return gid;
+}
+
+extern "C" int setuid(unsigned int uid)
+{
+    if (uid != getuid()) {
+        errno = EPERM;
+        return -1;
+    }
+
     return 0;
+}
+
+extern "C" int setgid(unsigned int gid)
+{
+    if (gid != getgid()) {
+        errno = EPERM;
+        return -1;
+    }
+
+    return 0;
+}
+
+/* The groups of a process are the ones of its token, which it can't replace */
+extern "C" int setgroups(size_t size, const unsigned int *list)
+{
+    errno = EPERM;
+
+    return -1;
+}
+
+extern "C" int initgroups(const char *user, unsigned int group)
+{
+    errno = EPERM;
+
+    return -1;
+}
+
+/* An account that isn't found leaves errno to 0, as POSIX says */
+extern "C" struct passwd *getpwuid(unsigned int uid)
+{
+    errno = 0;
+
+    return AccountOfId(uid, false, t_UserName) ? UserEntry(uid) : nullptr;
+}
+
+extern "C" struct passwd *getpwnam(const char *name)
+{
+    unsigned int id;
+
+    errno = 0;
+
+    return AccountOfName(name, false, id, t_UserName) ? UserEntry(id) : nullptr;
+}
+
+extern "C" struct group *getgrgid(unsigned int gid)
+{
+    errno = 0;
+
+    return AccountOfId(gid, true, t_GroupName) ? GroupEntry(gid) : nullptr;
+}
+
+extern "C" struct group *getgrnam(const char *name)
+{
+    unsigned int id;
+
+    errno = 0;
+
+    return AccountOfName(name, true, id, t_GroupName) ? GroupEntry(id) : nullptr;
 }
 // }}}
 

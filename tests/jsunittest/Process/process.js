@@ -4,6 +4,8 @@
    that can be found in the LICENSE file.
 */
 
+import OS from "OS";
+
 Tests.register("process.setOwner (invalid calls)", function() {
     try {
         process.setOwner();
@@ -17,13 +19,20 @@ Tests.register("process.setOwner (invalid calls)", function() {
         Assert(("" + e).indexOf("Error") == 0);
     }
 
+    // Somebody else, who always exists : root, or on Windows the administrator of the
+    // machine, which is the id 500 whatever its name is
+    var other = OS.platform == "windows" ? 500 : "root";
     var owner = process.getOwner();
-    if (owner.uid != 0) {
+    if (owner.uid != 0 && owner.uid !== other) {
+        var error = null;
         try {
-            process.setOwner("root");
+            process.setOwner(other);
         } catch(e) {
-            Assert(("" + e).indexOf("Operation not permitted") != -1);
+            error = e;
         }
+        Assert(error !== null, "Becoming another user must throw");
+        Assert(("" + error).indexOf("Operation not permitted") != -1, "" + error);
+        Assert.equal(process.getOwner().uid, owner.uid);
     }
 });
 

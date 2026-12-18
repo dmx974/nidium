@@ -6,6 +6,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
+#include <unistd.h>
+#include <sys/stat.h>
+#include <string>
 
 #include <gtest/gtest.h>
 
@@ -297,6 +300,65 @@ TEST(Path, HttpNoChroot)
     ASSERT_STREQ(TEST_URL_FILE, path.path());
 }
 
+// }}}
+
+// {{{ Links
+/*
+    realpath() follows links, and a directory an application was allowed through a link
+    is allowed as it was written and as it's reached : what is asked afterwards is compared
+    as it's written.
+*/
+TEST(Path, AllowedThroughALink)
+{
+    char here[PATH_MAX];
+
+    ASSERT_NE(realpath(".", here), nullptr);
+
+    std::string base(here);
+    if (base.back() != '/') {
+        base += '/';
+    }
+
+    std::string dir  = base + "nidium_path_test_dir";
+    std::string link = base + "nidium_path_test_link";
+
+    rmdir(link.c_str());
+    unlink(link.c_str());
+    rmdir(dir.c_str());
+
+    ASSERT_EQ(mkdir(dir.c_str(), 0700), 0);
+
+    if (symlink(dir.c_str(), link.c_str()) != 0) {
+        int error = errno;
+
+        rmdir(dir.c_str());
+        ASSERT_EQ(error, EPERM);
+        // Windows, for an account that can't make links
+        GTEST_SKIP() << "No right to make a symbolic link";
+    }
+
+    char resolved[PATH_MAX];
+    ASSERT_NE(realpath(link.c_str(), resolved), nullptr);
+    EXPECT_STREQ(dir.c_str(), resolved);
+
+    EXPECT_FALSE(Path::InAllowedDir((link + "/file").c_str()));
+    EXPECT_FALSE(Path::InAllowedDir((dir + "/file").c_str()));
+
+    EXPECT_TRUE(Path::AllowDir(link.c_str()));
+
+    EXPECT_TRUE(Path::InAllowedDir((link + "/file").c_str()));
+    EXPECT_TRUE(Path::InAllowedDir((dir + "/file").c_str()));
+    // The directory itself, and nothing that only starts like it
+    EXPECT_TRUE(Path::InAllowedDir(link.c_str()));
+    EXPECT_FALSE(Path::InAllowedDir((link + "_other/file").c_str()));
+    EXPECT_FALSE(Path::InAllowedDir((dir + "_other/file").c_str()));
+
+    // A link to a directory is a directory on Windows, a file elsewhere
+    if (rmdir(link.c_str()) != 0) {
+        unlink(link.c_str());
+    }
+    rmdir(dir.c_str());
+}
 // }}}
 
 // {{{ cd & Chroot (local)
