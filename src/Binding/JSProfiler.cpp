@@ -47,6 +47,23 @@ const char *const kSpecialNames[kNode_Count]
 /* The deepest stack recorded : the oldest frames are dropped */
 const uint32_t kMaxFrames = 128;
 
+/*
+    The shortest interval the sampler sleeps for, in µs : under it, it waits
+    for the time of each sample without sleeping, and a core is busy for as
+    long as the profile runs. The timers of Windows (the high resolution ones
+    too, see nanosleep() in Port) end a wait on a tick of the clock of the
+    system, and the ticks are 0.51 ms apart or a millisecond, depending on what
+    else runs : a profile asked at 500 µs had a sample per interval or one
+    every two, for a whole run, one run in three. Waking up earlier to get the
+    tick before fixes the first case, nothing fixes the second. The profiler of
+    V8 does the same there for the same reason (its precise sampling).
+*/
+#ifdef _WIN32
+const int64_t kShortestSleep = 1000;
+#else
+const int64_t kShortestSleep = 0;
+#endif
+
 /* The clock of performance.now(), in µs : the frames of nidium use it too */
 int64_t NowMicroseconds()
 {
@@ -280,11 +297,18 @@ void SamplerThread(Session *s)
             next = now + s->interval;
         }
 
-        struct timespec ts;
-        int64_t wait = next - now;
-        ts.tv_sec    = static_cast<time_t>(wait / 1000000);
-        ts.tv_nsec   = static_cast<long>((wait % 1000000) * 1000);
-        nanosleep(&ts, nullptr);
+        if (s->interval < kShortestSleep) {
+            /* Other threads that are ready run first : the sample is then late */
+            while (NowMicroseconds() < next && s->running.load()) {
+                std::this_thread::yield();
+            }
+        } else {
+            struct timespec ts;
+            int64_t wait = next - now;
+            ts.tv_sec    = static_cast<time_t>(wait / 1000000);
+            ts.tv_nsec   = static_cast<long>((wait % 1000000) * 1000);
+            nanosleep(&ts, nullptr);
+        }
         now = NowMicroseconds();
 
         if (!s->running.load()) {

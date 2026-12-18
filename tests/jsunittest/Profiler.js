@@ -194,6 +194,11 @@
                 ws.close();
                 next();
             } catch (e) {
+                /*
+                    The client goes : left there with its Debugger domain enabled, the
+                    next debugger statement of the suites would wait for it to resume
+                */
+                ws.close();
                 Tests._reportTest(false);
                 throw e;
             }

@@ -27,7 +27,7 @@ console.log(JSON.stringify(counts));""")],
 
 FunctionDoc("Profiler.start", """Starts recording, in the main thread only.
 
-Windows doesn't wake a thread up more often than every 0.5 ms: a shorter interval gives fewer samples than asked.""",
+On Windows the timers of the system are too coarse for an interval under a millisecond: the thread then waits for the time of each sample without sleeping, and a core is busy for as long as the profile records.""",
     NO_Sees,
     NO_Examples,
     IS_Static, IS_Public, IS_Fast,
