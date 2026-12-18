@@ -1773,6 +1773,12 @@ count isn't a goal). Ask before adding what no target application uses.
   - `system-ui`, `-apple-system`, `ui-sans-serif` are the font of macOS (San Francisco, `.AppleSystemUIFont`
     for CoreText: it has no family that is listed) and `ui-monospace` its monospaced one; `sans-serif` stays
     Helvetica Neue. The form controls use `system-ui` by default.
+  - What the generic families of CSS are is a table per platform (`dom/fonts.js`: one for the text, one for
+    the 2D context of a `<canvas>`, and the font of a text that names none). Windows has what the browsers
+    have there (Arial, Times New Roman, Consolas, Comic Sans MS, Impact, Segoe UI for `system-ui` and the
+    like), Linux leaves the generic names to fontconfig and only names the `ui-` ones. A name the system
+    doesn't know gives its default font: until 2026-12-18 the table was the one of macOS everywhere, and
+    `monospace` (Menlo) was Arial on Windows.
   - The text properties that are applied: `font-family` (the whole list), `font-size`, `font-weight`,
     `font-style`, `color`, `line-height`, `letter-spacing`, `word-spacing`, `text-align` (`justify` too),
     `direction`, `white-space`, `text-transform`, `text-decoration-*` (but the thickness), `text-shadow`,
@@ -1832,11 +1838,18 @@ count isn't a goal). Ask before adding what no target application uses.
     `createPattern()`, `texImage2D()` and `texSubImage2D()` take a `<canvas>` or an `<img>` (wrapped once on
     the prototypes of nidium, `wrapSources()`).
   - What the 2D context of nidium doesn't have of the one of HTML is added to its prototype
-    (`completeContext2D()`): `font` (a font of CSS: its size, its first family, bold and italic set
-    `fontSize`, `fontFamily` and `fontStyle`; the text is kept by nidium with the state, `fontText`),
-    `resetTransform()` and `ellipse()`. The properties of the native classes can't be redefined (they are
-    permanent): what the DOM changes has to have another name there. `setShader()` (`additions/Context.js`,
-    loaded for standard applications too) puts a fragment shader over what a 2D context drew.
+    (`completeContext2D()`): `resetTransform()` and `ellipse()`. The properties of the native classes can't
+    be redefined (they are permanent): what the DOM changes has to have another name there. `setShader()`
+    (`additions/Context.js`, loaded for standard applications too) puts a fragment shader over what a 2D
+    context drew.
+  - `font` is the one of HTML on the contexts a `<canvas>` gives: a font of CSS, whose generic families are
+    the ones of `dom/fonts.js`, read back as it was written (nidium keeps the text with the state,
+    `fontText`), and left as it was when it isn't a font. The 2D context of this fork has a native `font`
+    (`"italic 300 24px Georgia, serif"`, which reads back as it was understood: `"700 20px Menlo"`), that
+    its class keeps for the canvases of the framework: the one of HTML is a property of each context
+    `getContext()` gives (`contextFont` in `html.js`), which gives the native one the weight as a number and
+    the whole list of families. Without a native `font` (upstream) it's on the prototype and sets
+    `fontSize`, `fontFamily` (the first family) and `fontStyle`.
   - The surface is the only child of the canvas of the box, in its flow: out of the flow Yoga would place it
     in the closest parent that is positioned, which isn't its box.
   - Mouse events have `offsetX`/`offsetY` (from the inside of the borders of the target, `Display.fire()`).

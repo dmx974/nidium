@@ -20,6 +20,7 @@ import * as images from "./images.js";
 import * as values from "./cssvalues.js";
 import * as media from "./media.js";
 import * as uievents from "./uievents.js";
+import * as fonts from "./fonts.js";
 
 const { Element, DocumentFragment, HTMLCollection } = tree;
 const { defineEventHandler, finishInterface } = events;
@@ -769,6 +770,10 @@ class HTMLCanvasElement extends HTMLElement {
         Object.defineProperty(context, "canvas", { value: this, enumerable: true, configurable: true });
 
         if (type === "2d") {
+            if (contextFont !== null) {
+                Object.defineProperty(context, "font", contextFont);
+            }
+
             /* The font a context of HTML starts with */
             context.font = "10px sans-serif";
         }
@@ -963,14 +968,6 @@ function wrapSources(cls, names) {
     }
 }
 
-/* The fonts the names of CSS are for the 2D context, which has one font and no list : the ones of macOS */
-const contextFonts = {
-    "serif": "Times New Roman", "monospace": "Menlo", "ui-monospace": "Menlo", "cursive": "Apple Chancery",
-    "fantasy": "Papyrus", "sans-serif": "Helvetica Neue", "system-ui": "Helvetica Neue",
-    "ui-sans-serif": "Helvetica Neue", "-apple-system": "Helvetica Neue", "ui-serif": "Times New Roman",
-    "ui-rounded": "Helvetica Neue"
-};
-
 /* The size of a font of CSS in pixels : undefined for what isn't known without an element */
 function fontPixels(size) {
     const match = /^([0-9.]+)(px|pt|pc|in|cm|mm|q|em|rem)?$/i.exec(size);
@@ -984,8 +981,14 @@ function fontPixels(size) {
 }
 
 /*
-    What the 2D context of HTML has and the one of nidium doesn't : "font" (a font of CSS : its size,
-    its first family, bold and italic), resetTransform() and ellipse().
+    The "font" of a context whose class has one of nidium : the one of HTML, which each context of a
+    <canvas> gets as a property of its own (getContext()). null when the class has none.
+*/
+let contextFont = null;
+
+/*
+    What the 2D context of HTML has and the one of nidium doesn't : "font" (a font of CSS, read back as
+    it was written, whose generic families are the fonts of the system), resetTransform() and ellipse().
 */
 function completeContext2D(cls) {
     if (typeof cls != "function") {
@@ -993,45 +996,67 @@ function completeContext2D(cls) {
     }
 
     const proto = cls.prototype;
+    /*
+        A context of nidium can have a "font" too ("italic 300 24px Georgia, serif" : the faces of the
+        families by their weight), which reads back as it was understood ("700 20px Menlo" for a bold
+        one) and can't be redefined on its class. The font is then given to it.
+    */
+    const native = Object.getOwnPropertyDescriptor(proto, "font");
+    const font = {
+        get() {
+            /* What it was set to : nidium keeps it with the state of the context */
+            return this.fontText || "10px sans-serif";
+        },
+        set(value) {
+            const parts = [];
 
-    if (!("font" in proto)) {
-        Object.defineProperty(proto, "font", {
-            get() {
-                /* What it was set to : nidium keeps it with the state of the context */
-                return this.fontText || "10px sans-serif";
-            },
-            set(value) {
-                const parts = [];
+            value = String(value);
 
-                value = String(value);
+            if (!values.expand("font", value, parts)) {
+                /* Not a font : it stays what it was */
+                return;
+            }
 
-                if (!values.expand("font", value, parts)) {
-                    /* Not a font : it stays what it was */
-                    return;
-                }
+            const font = {};
 
-                const font = {};
+            for (let i = 0; i < parts.length; i += 2) {
+                font[parts[i]] = parts[i + 1];
+            }
 
-                for (let i = 0; i < parts.length; i += 2) {
-                    font[parts[i]] = parts[i + 1];
-                }
+            const size = fontPixels(font["font-size"]);
+            const families = values.split(font["font-family"], ",")
+                .map((name) => name.trim().replace(/^(["'])(.*)\1$/, "$2"))
+                .filter((name) => name !== "")
+                .map((name) => fonts.context[name.toLowerCase()] || name);
+            const weight = font["font-weight"];
+            const italic = font["font-style"] !== "normal";
 
-                const size = fontPixels(font["font-size"]);
-                const family = values.split(font["font-family"], ",")[0].trim().replace(/^(["'])(.*)\1$/, "$2");
-                const weight = font["font-weight"];
+            if (size === undefined || families.length === 0) {
+                return;
+            }
+
+            if (native !== undefined && typeof native.set == "function") {
+                const number = weight === "bold" || weight === "bolder" ? 700
+                               : weight === "lighter" ? 300 : Number(weight) || 400;
+
+                native.set.call(this, `${italic ? "italic " : ""}${number} ${size}px ${families.join(", ")}`);
+            } else {
                 const bold = weight === "bold" || weight === "bolder" || Number(weight) >= 600;
 
-                if (size === undefined || family === "") {
-                    return;
-                }
-
                 this.fontSize = size;
-                this.fontFamily = contextFonts[family.toLowerCase()] || family;
-                this.fontStyle = `${bold ? "bold" : ""} ${font["font-style"] === "normal" ? "" : "italic"}`;
-                this.fontText = value;
-            },
-            enumerable: true, configurable: true
-        });
+                this.fontFamily = families[0];
+                this.fontStyle = `${bold ? "bold" : ""} ${italic ? "italic" : ""}`;
+            }
+
+            this.fontText = value;
+        },
+        enumerable: true, configurable: true
+    };
+
+    if (!("font" in proto)) {
+        Object.defineProperty(proto, "font", font);
+    } else {
+        contextFont = font;
     }
 
     if (proto.resetTransform === undefined) {

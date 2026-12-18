@@ -32,12 +32,12 @@
     - an inline box that has a block inside is displayed as a block.
 */
 
-import OS from "OS";
 import * as tree from "./tree.js";
 import * as html from "./html.js";
 import * as css from "./css.js";
 import * as values from "./cssvalues.js";
 import * as cascade from "./cascade.js";
+import * as fonts from "./fonts.js";
 import * as selectors from "./selectors.js";
 import * as events from "./events.js";
 import * as uievents from "./uievents.js";
@@ -136,22 +136,7 @@ function keyword(value, fallback) {
 /* }}} */
 
 /* {{{ Text */
-const genericFonts = {
-    "serif": "Times New Roman", "monospace": "Menlo", "ui-monospace": "Menlo", "cursive": "Apple Chancery",
-    "sans-serif": "Helvetica Neue", "system-ui": "Helvetica Neue", "ui-sans-serif": "Helvetica Neue",
-    "-apple-system": "Helvetica Neue", "blinkmacsystemfont": "Helvetica Neue"
-};
-
-if (["mac", "osx", "darwin"].includes(`${OS.platform}`.toLowerCase())) {
-    /* The font of the system (San Francisco) has no family that is listed : CoreText knows it by these names */
-    for (const name of ["system-ui", "ui-sans-serif", "-apple-system", "blinkmacsystemfont"]) {
-    genericFonts[name] = ".AppleSystemUIFont";
-    }
-
-    genericFonts["ui-monospace"] = ".AppleSystemUIFontMonospaced";
-}
-
-/* The fonts of a font-family, as the system (or document.loadFont()) names them */
+/* The fonts of a font-family, as the system (or document.loadFont()) names them : fonts.js has the generic ones */
 function fontFamilies(list) {
     const families = [];
 
@@ -159,7 +144,7 @@ function fontFamilies(list) {
     const name = item.trim().replace(/^["']|["']$/g, "");
 
     if (name !== "") {
-        families.push(genericFonts[name.toLowerCase()] || name);
+        families.push(fonts.text[name.toLowerCase()] || name);
     }
     }
 
@@ -219,7 +204,7 @@ function textStyleOf(style) {
     }
 
     text = inh.text = {
-        size, family: families[0] || "Helvetica Neue",
+        size, family: families[0] || fonts.fallback,
         lineHeight: Math.round(lineHeight > 0 ? lineHeight : size * 1.2),
         fontStyle: number >= 600 ? (italic ? "bold italic" : "bold") : (italic ? "italic" : "normal"),
         color, align: valueOf(style, "text-align"), hidden,
