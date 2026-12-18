@@ -76,9 +76,21 @@ class Scope {
     constructor(vars, parent = null) {
         this.vars = vars;
         this.parent = parent;
-        const self = this;
         this._raw = null;
-        this.proxy = new Proxy(Object.create(null), {
+        this._proxy = null;
+    }
+
+    /* What with() sees : handlers and assignments (expressions are compiled, see compile()) */
+    get proxy() {
+        if (!this._proxy) {
+            this._proxy = this.makeProxy();
+        }
+        return this._proxy;
+    }
+
+    makeProxy() {
+        const self = this;
+        return new Proxy(Object.create(null), {
             has(t, k) {
                 return typeof k == "string" && self.find(k) !== null;
             },
@@ -152,6 +164,202 @@ const s_Root = new Scope({});
 
 const s_Compiled = new Map();
 
+/*
+    An expression is a function of the scope that reads its free names once
+    (the identifiers that aren't a property, a keyword nor a literal) as variables
+    of the function, from the scopes, then runs. with (proxy) did the same
+    through the traps of a Proxy at each name, 10 to 100 times slower. A name
+    that no scope has is the global of that name, as it was.
+
+    The names are all read before the expression runs, not as it reaches
+    them. A computed that throws only when what a condition guards is false
+    (ready ? data : 0) would throw for nothing: a read that throws is then
+    recorded, and the expression runs again with the Proxy, which reads as it
+    goes. A code the scan doesn't understand (a regular expression, a string it
+    can't close) runs with the Proxy only.
+*/
+const KEYWORDS = new Set(("break case catch class const continue debugger default delete do else enum export extends " +
+    "false finally for function if import in instanceof let new null return super switch this throw true try typeof " +
+    "var void while with yield await arguments eval undefined NaN Infinity").split(" "));
+
+/* The free names of |code|, or null when it can't be scanned */
+function freeNames(code) {
+    const names = new Set();
+    const n = code.length;
+    /* The ends of the `${ }` we are in */
+    const stack = [];
+    let i = 0;
+    let depth = 0;
+    let prev = "";      /* The last significant character */
+
+    const template = () => {
+        /* Inside the text of a template literal, from after the quote or the } of a ${ } */
+        while (i < n) {
+            const c = code[i];
+            if (c == "\\") { i += 2; continue; }
+            if (c == "`") { i++; return true; }
+            if (c == "$" && code[i + 1] == "{") {
+                i += 2;
+                stack.push(depth);
+                depth = 0;
+                return false;
+            }
+            i++;
+        }
+        return null;
+    };
+
+    while (i < n) {
+        const c = code[i];
+
+        if (c == "'" || c == '"') {
+            i++;
+            while (i < n && code[i] != c) {
+                if (code[i] == "\\") i++;
+                if (code[i] == "\n") return null;
+                i++;
+            }
+            if (i >= n) return null;
+            i++;
+            prev = "a";
+            continue;
+        }
+        if (c == "`") {
+            i++;
+            const r = template();
+            if (r === null) return null;
+            prev = r ? "a" : "{";
+            continue;
+        }
+        if (c == "/") {
+            const d = code[i + 1];
+            if (d == "/") { while (i < n && code[i] != "\n") i++; continue; }
+            if (d == "*") {
+                const e = code.indexOf("*/", i + 2);
+                if (e < 0) return null;
+                i = e + 2;
+                continue;
+            }
+            /* A division follows a value, a regular expression does not */
+            if (prev == "" || "(,=:[!&|?{};+-*%<>~^".indexOf(prev) >= 0) {
+                return null;
+            }
+            prev = "/";
+            i++;
+            continue;
+        }
+        if (c == "{") { depth++; prev = "{"; i++; continue; }
+        if (c == "}") {
+            if (depth == 0 && stack.length) {
+                depth = stack.pop();
+                i++;
+                const r = template();
+                if (r === null) return null;
+                prev = r ? "a" : "{";
+                continue;
+            }
+            depth--;
+            prev = "}";
+            i++;
+            continue;
+        }
+        if (c >= "0" && c <= "9") {
+            /* 12, 1.5e3, 0xff, 10n (a . followed by a digit is a decimal point) */
+            i++;
+            while (i < n && /[\w.]/.test(code[i])) i++;
+            prev = "a";
+            continue;
+        }
+        if (/[A-Za-z_$]/.test(c)) {
+            let j = i + 1;
+            while (j < n && /[\w$]/.test(code[j])) j++;
+            const word = code.slice(i, j);
+            const isMember = prev == "." ;
+            if (!isMember && !KEYWORDS.has(word) && word != "$g" && word != "$s") {
+                names.add(word);
+            }
+            i = j;
+            prev = "a";
+            continue;
+        }
+        if (c == ".") {
+            /* ... (spread) is not a member access */
+            if (code[i + 1] == "." && code[i + 2] == ".") {
+                i += 3;
+                prev = "(";
+                continue;
+            }
+            prev = ".";
+            i++;
+            continue;
+        }
+        if (c == " " || c == "\t" || c == "\n" || c == "\r") { i++; continue; }
+        prev = c;
+        i++;
+    }
+
+    return stack.length || depth ? null : Array.from(names);
+}
+
+const s_Own = Object.prototype.hasOwnProperty;
+let s_ReadFailed = false;
+
+/* The value of |k| in |scope| (refs unwrapped), or the global of that name */
+function lookup(scope, k) {
+    for (let s = scope; s; s = s.parent) {
+        if (s_Own.call(s.vars, k)) {
+            const v = s.vars[k];
+            if (R.isRef(v)) {
+                try {
+                    return v.value;
+                } catch (e) {
+                    s_ReadFailed = true;
+                    return undefined;
+                }
+            }
+            return v;
+        }
+    }
+    return globalThis[k];
+}
+
+function compileExpression(code) {
+    const slow = new Function("$s", `with ($s) { return (${code}\n); }`);
+    const names = freeNames(code);
+    if (names === null) {
+        return (scope) => slow(scope.proxy);
+    }
+
+    /* Compiled apart, so that a syntax error is the one of the slow function */
+    const decl = names.map((k) => `var ${k} = $g($s, ${JSON.stringify(k)});`).join("\n");
+    let fast;
+    try {
+        fast = new Function("$g", "$s", `${decl}\nreturn (${code}\n);`);
+    } catch (e) {
+        return (scope) => slow(scope.proxy);
+    }
+
+    return (scope) => {
+        const failed = s_ReadFailed;
+        s_ReadFailed = false;
+        let result, error = null;
+        try {
+            result = fast(lookup, scope);
+        } catch (e) {
+            error = e;
+        }
+        if (s_ReadFailed) {
+            s_ReadFailed = failed;
+            return slow(scope.proxy);
+        }
+        s_ReadFailed = failed;
+        if (error) {
+            throw error;
+        }
+        return result;
+    };
+}
+
 function compile(code, kind) {
     const key = kind + "\u0000" + code;
     let fn = s_Compiled.get(key);
@@ -162,7 +370,7 @@ function compile(code, kind) {
     try {
         switch (kind) {
             case "expr":
-                fn = new Function("$s", `with ($s) { return (${code}\n); }`);
+                fn = compileExpression(code);
                 break;
             case "handler":
                 try {
@@ -186,7 +394,7 @@ function compile(code, kind) {
 
 function evaluate(code, scope) {
     try {
-        return compile(code, "expr")(scope.proxy);
+        return compile(code, "expr")(scope);
     } catch (e) {
         console.error(`Template: "${code}" : ${e}`);
         return undefined;

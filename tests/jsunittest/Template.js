@@ -33,6 +33,46 @@ function TplLater(fn) {
     setTimeout(fn, 0);
 }
 
+Tests.register("Template expressions : names, members, literals and what is not a name", function() {
+    var ev = function(code, vars) { return TPL.evaluate(code, vars); };
+
+    Assert.equal(ev("a + b * c", { a: 1, b: 2, c: 3 }), 7);
+    /* A member is not a name of the scope */
+    Assert.equal(ev("user.name", { name: "scope", user: { name: "member" } }), "member");
+    Assert.equal(ev("user?.name", { name: "scope", user: { name: "member" } }), "member");
+    Assert.equal(ev("{ name: 5 }.name", { name: "x" }), 5);
+    /* Strings, template literals and their ${ } */
+    Assert.equal(ev("'name' + \"name\"", { name: "x" }), "namename");
+    Assert.equal(ev("`n ${name} ${ items.length + 1 } n`", { name: "x", items: [1, 2] }), "n x 3 n");
+    Assert.equal(ev("`a${ `b${ name }` }`", { name: "x" }), "abx");
+    /* Arrows and their parameters, shorthand properties, spread */
+    Assert.equal(ev("items.map(x => x * k).join()", { k: 2, items: [1, 2, 3] }), "2,4,6");
+    Assert.equal(ev("JSON.stringify({ a, b })", { a: 1, b: 2 }), "{\"a\":1,\"b\":2}");
+    Assert.equal(ev("Math.max(...items)", { items: [3, 9, 4] }), 9);
+    /* A ref is unwrapped, the scope wins over the global of the same name */
+    Assert.equal(ev("count + 1", { count: TR.ref(4) }), 5);
+    Assert.equal(ev("Math", { Math: "mine" }), "mine");
+    Assert.equal(ev("typeof Math", {}), "object");
+    /* A name that no scope has */
+    Assert.equal(ev("missing", {}), undefined);
+    Assert.equal(ev("typeof missing", {}), "undefined");
+    /* Numbers, a division and a regular expression (read with the Proxy) */
+    Assert.equal(ev("1e3 / a + 0x10 + 1.5", { a: 10 }), 117.5);
+    Assert.equal(ev("/a+/.test(text)", { text: "baab" }), true);
+    Assert.equal(ev("a / b / c", { a: 8, b: 2, c: 2 }), 2);
+});
+
+Tests.register("Template expressions : a computed that throws where a condition guards it", function() {
+    var open = TR.ref(false);
+    var data = TR.computed(function() {
+        if (!open.value) throw new Error("not open");
+        return 42;
+    });
+    Assert.equal(TPL.evaluate("open ? data : 0", { open: open, data: data }), 0);
+    open.value = true;
+    Assert.equal(TPL.evaluate("open ? data : 0", { open: open, data: data }), 42);
+});
+
 Tests.registerAsync("Template {{ }} in text follows refs", function(next) {
     var name = TR.ref("Ada");
     var box = TplMount('<span>Hello {{ name }}, {{ 1 + 2 }}!</span>', { name: name });
