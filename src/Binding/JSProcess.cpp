@@ -171,6 +171,9 @@ bool JSProcess::JS_setOwner(v8::Isolate *cx, JSCallArgs &args)
     }
 
     /*
+        The groups come first, the user last : only root sets groups, and a
+        process that changed its user isn't root anymore.
+
         When dropping privileges from root, the setgroups call will
         remove any extraneous groups. If we don't call this, then
         even though our uid has dropped, we may still have groups
@@ -179,6 +182,27 @@ bool JSProcess::JS_setOwner(v8::Isolate *cx, JSCallArgs &args)
         is just done as an optimistic privilege dropping function.
     */
     setgroups(0, NULL);
+
+    /*
+        With a group, the process gets the groups of the user and that one.
+        A process that isn't root isn't allowed to (EPERM) and keeps the
+        groups it has : it can only be given the user and the group it
+        already has, which setgid() and setuid() check below.
+
+        Until December 2026 this was called after setuid(), where it could
+        only fail, and its failure was read as a success : a process that
+        dropped root was left without the groups of its user, and one that
+        stayed root got an error.
+    */
+    if (groupInfo != nullptr
+        && initgroups(userInfo->pw_name, groupInfo->gr_gid) != 0
+        && errno != EPERM) {
+        JSUtils::ReportError(cx,
+                       "Failed to initialize supplementary group access "
+                       "list. Error : %s",
+                       strerror(errno));
+        return false;
+    }
 
     if (groupInfo != nullptr && setgid(groupInfo->gr_gid) != 0) {
         JSUtils::ReportError(cx, "Failed to set group ID to \"%d\" error : %s",
@@ -190,16 +214,6 @@ bool JSProcess::JS_setOwner(v8::Isolate *cx, JSCallArgs &args)
         JSUtils::ReportError(cx, "Failed to set user ID to \"%d\", error : %s",
                        userInfo->pw_uid, strerror(errno));
         return false;
-    }
-
-    if (groupInfo != nullptr) {
-        if (initgroups(userInfo->pw_name, groupInfo->gr_gid) == 0) {
-            JSUtils::ReportError(cx,
-                           "Failed to initialize supplementary group access "
-                           "list. Error : %s",
-                           strerror(errno));
-            return false;
-        }
     }
 
     return true;
