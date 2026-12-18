@@ -7,7 +7,6 @@
 #define binding_jshttp_h__
 
 #include <nl_netlib.h>
-#include <nl_array.h>
 
 #include "Binding/ClassMapperWithEvents.h"
 #include "Net/HTTP.h"

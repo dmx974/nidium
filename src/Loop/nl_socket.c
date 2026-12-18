@@ -79,8 +79,6 @@ static __inline void nl_socket_would_block(nl_socket *socket)
     events_want_write(&socket->s, socket->net);
 }
 
-int _nco = 0, _ndec = 0;
-
 static nl_socket_jobs_t *nl_socket_job_get_slot(nl_socket *socket, int type);
 static nl_pool_list_t *nl_socket_new_packet_queue(size_t n);
 static int nl_socket_queue_data(nl_socket *socket, unsigned char *data,
@@ -150,7 +148,6 @@ nl_socket *NL_socket_new(uint8_t pt, int from, nl_global *net)
         proto = (pt == NL_SOCKET_PT_UDP ? SOCK_DGRAM : SOCK_STREAM);
     nl_socket *ret;
 
-    _nco++;
 
     if ((sock == 0
          && (sock
@@ -695,7 +692,6 @@ static void nl_socket_job_pool_cleaner(nl_pool_t *pool, void *ctx)
 static int nl_socket_free(void *arg)
 {
     nl_socket *socket = arg;
-    _ndec++;
 
     if (socket->SSL.issecure) {
         nl_ssl_destroy(socket->SSL.ssl);

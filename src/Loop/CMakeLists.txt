@@ -11,7 +11,6 @@
 # its README), on macOS by kqueue and on Linux by epoll.
 
 add_library(nidiumloop STATIC
-    nl_array.c
     nl_buffer.c
     nl_dns.c
     nl_event_epoll.c
@@ -57,7 +56,6 @@ if(NIDIUM_UNIT_TESTS)
         tests/unittest_common.cpp
         tests/unittest_buffer.cpp
         tests/unittest_pool.cpp
-        tests/unittest_array.cpp
         tests/unittest_hash.cpp
         tests/unittest_netlib.cpp
         tests/unittest_events.cpp
