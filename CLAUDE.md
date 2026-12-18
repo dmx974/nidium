@@ -1171,9 +1171,14 @@ changing what they share (`Canvas3DContext`, the canvases; the `build/gl` direct
   (`Binding/JSWebGLCall.h`), which makes the context current (`useANGLE()`): the current context of ANGLE has
   nothing to do with the one of OpenGL. Shaders are given as they are: ANGLE does what WebGL has and OpenGL
   doesn't. **Its binding is generated from the IDL** (below).
-- Off: WebGL 1 only (`"webgl2"` is null). A context of the OpenGL of the system, sharing its objects with the main one, drawn by `preComposeOn()`;
+- Off: WebGL 1, and on this fork WebGL 2 (upstream's has none: `"webgl2"` is null there). A context of the
+  OpenGL of the system, sharing its objects with the main one, drawn by `preComposeOn()`;
   shaders are translated by the translator of ANGLE (see OpenGL, in the Skia section). Its binding is the one
   of 2016, written by hand (`Binding/JSWebGLLegacy.{h,cpp}`): it's only fixed, what is new goes in the other.
+  `Binding/JSWebGL2Legacy.cpp` is what this fork added to it, and what Windows builds: WebGL 2 (a context of
+  version 2 of the same native class, whose prototype has the methods of both lists), the extensions, and
+  what OpenGL ES 3 has and OpenGL doesn't (formats of textures, `texStorage*()` before OpenGL 4.2, the default
+  framebuffer and vertex array). `tests/jsunittest/WebGL2.js` is its suite.
   What is bound to a target is in a table of the context (`setBound()`, `getBound()`, traced by it: what is
   bound lives as long as it's bound), not in a JS object per type.
 
@@ -1318,8 +1323,9 @@ The binding of the ANGLE implementation (`Binding/JSWebGL.{h,cpp}` and what is g
   until the application cleared.
 - Kept from the binding of 2016: `gl.viewport()` is in the units of the canvas (points for a canvas of nidium
   that follows its layout, see `getPixelRatio()`), `gl.scissor()` in pixels.
-- `getContext("webgl")` and `"experimental-webgl"` give WebGL 1, `"webgl2"` WebGL 2 (null without ANGLE: it
-  gave a WebGL 1 context before, and what asks for it believes what it gets). A canvas has one context: asking
+- `getContext("webgl")` and `"experimental-webgl"` give WebGL 1, `"webgl2"` WebGL 2 (of ANGLE, or of
+  `JSWebGL2Legacy.cpp` with the OpenGL of the system; upstream's OpenGL binding gives null, where it gave a
+  WebGL 1 context before, and what asks for it believes what it gets). A canvas has one context: asking
   for the other version then gives null. `docs/en/guide/graphics/webgl.md` is what an application has to know.
 - Tests: `tests/webgl` (the conformance tests of Khronos, see Tests). After a change of the binding:
   `tests/webgl/run.sh` and `tests/webgl/run.sh --version 2`, which fail when a page passes less checks than
