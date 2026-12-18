@@ -9,8 +9,12 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "include/gpu/ganesh/GrDirectContext.h"
+
 #include "Graphics/CanvasContext.h"
 #include "Graphics/GLHeader.h"
+#include "Graphics/SkiaContext.h"
+#include "Interface/UIInterface.h"
 
 using Nidium::Frontend::Context;
 using Nidium::Interface::UIInterface;
@@ -19,6 +23,25 @@ using Nidium::Interface::UIInterface;
 
 namespace Nidium {
 namespace Graphics {
+
+/*
+    The vertex array and the buffers of a state are objects of the main
+    context, whatever context the state has : they are bound there when they
+    are made or changed, and OpenGL unbinds the ones that are deleted. Skia
+    draws with that context and remembers what it bound : it's told to forget
+    it. This happens at any time (a canvas is made by a script, destroyed by
+    the collector), not only where a frame expects it : Skia then draws with
+    no vertex array, which the driver of NVIDIA reads at a null address.
+*/
+static void MainContextChanged()
+{
+    Frontend::LocalContext *lc = Frontend::LocalContext::Get();
+    GrDirectContext *gr        = lc ? lc->getGrContext() : nullptr;
+
+    if (gr) {
+        gr->resetContext(kAll_GrBackendState);
+    }
+}
 
 GLState::GLState(UIInterface *ui, bool withProgram, bool webgl) : m_Shared(true)
 {
@@ -72,6 +95,8 @@ void GLState::setVertexDeformation(uint32_t vertex, float x, float y)
     NIDIUM_GL_CALL_MAIN(BufferSubData(
         GL_ARRAY_BUFFER, (sizeof(Vertex) * vertex) + offsetof(Vertex, Modifier),
         sizeof(((Vertex *)0)->Modifier), &mod));
+
+    MainContextChanged();
 }
 
 bool GLState::initGLBase(bool withProgram)
@@ -142,6 +167,8 @@ bool GLState::initGLBase(bool withProgram)
 
     NIDIUM_GL_CALL_MAIN(BindVertexArray(0));
 
+    MainContextChanged();
+
     return true;
 }
 
@@ -174,6 +201,17 @@ GLState::~GLState()
     if (m_GLContext) {
         delete m_GLContext;
     }
+
+    /*
+        m_Resources deletes the objects once this returns, with the context
+        that is current : the main one, where they were made. The context of
+        a WebGL canvas that was used last has a vertex array of the same name.
+    */
+    if (Interface::__NidiumUI) {
+        Interface::__NidiumUI->makeMainGLCurrent();
+    }
+
+    MainContextChanged();
 }
 
 } // namespace Graphics

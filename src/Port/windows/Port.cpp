@@ -963,6 +963,153 @@ static void PrintStack(CONTEXT *ctx, const char *reason)
             fprintf(stderr, "  #%-2u 0x%llx\n", i, addr);
         }
     }
+
+    /*
+        A jump to an address that has no code (a function pointer or a vtable
+        of an object that was freed) leaves nothing to walk when the return
+        address isn't where the stack pointer is. What the stack has that
+        looks like a return address is then printed : not a stack, but the
+        functions that were running are among them, the callers first.
+    */
+    if (ctx && count <= 1 && SymGetModuleBase64(process, ctx->Rip) == 0) {
+        fprintf(stderr, "  thread %lu, rsp %p : addresses of code found on the stack\n",
+                GetCurrentThreadId(), reinterpret_cast<void *>(ctx->Rsp));
+
+        /* The ones of the executable are what tells : a few of the others (a driver) */
+        DWORD64 self = SymGetModuleBase64(
+            process, reinterpret_cast<DWORD64>(GetModuleHandleW(nullptr)));
+        int found  = 0;
+        int others = 0;
+        for (int i = 0; i < 16384 && found < 48; i++) {
+            DWORD64 value = 0;
+            SIZE_T read   = 0;
+
+            if (!ReadProcessMemory(process, reinterpret_cast<void *>(ctx->Rsp + i * 8),
+                                   &value, sizeof(value), &read)
+                || read != sizeof(value)) {
+                break;
+            }
+
+            DWORD64 base = value ? SymGetModuleBase64(process, value) : 0;
+            if (base == 0 || (base != self && ++others > 8)) {
+                continue;
+            }
+
+            DWORD64 offset = 0;
+            DWORD lineOffset = 0;
+            IMAGEHLP_LINE64 line = { sizeof(line) };
+
+            symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+            symbol->MaxNameLen   = 255;
+
+            if (!SymFromAddr(process, value, &offset, symbol)) {
+                continue;
+            }
+            if (SymGetLineFromAddr64(process, value, &lineOffset, &line)) {
+                fprintf(stderr, "  ?%-2d [rsp+0x%x] %s+0x%llx %s:%lu\n", found, i * 8,
+                        symbol->Name, offset, line.FileName, line.LineNumber);
+            } else {
+                fprintf(stderr, "  ?%-2d [rsp+0x%x] %s+0x%llx\n", found, i * 8,
+                        symbol->Name, offset);
+            }
+            found++;
+        }
+    }
+    fflush(stderr);
+}
+
+/*
+    The thread that started the process, which runs the loop : when another one
+    crashes (a thread of the OpenGL driver, which runs the calls of the main
+    thread later), its stack is what tells what nidium was doing.
+*/
+static HANDLE g_MainThread  = nullptr;
+static DWORD g_MainThreadId = 0;
+
+/*
+    The frames of the main thread, from its context. Called while it's stopped,
+    and it may have been stopped with the lock of the heap or of stderr : this
+    only reads the unwind tables and the stack, and neither allocates nor
+    prints. A stack that can't be read ends the walk (SEH : no C++ object here).
+*/
+static int CollectFrames(CONTEXT *ctx, DWORD64 *frames, int max)
+{
+    int count = 0;
+
+    __try {
+        while (count < max && ctx->Rip != 0) {
+            frames[count++] = ctx->Rip;
+
+            DWORD64 base          = 0;
+            PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(ctx->Rip, &base, nullptr);
+
+            if (!fn) {
+                /* A leaf function : its return address is where the stack pointer is */
+                ctx->Rip = *reinterpret_cast<DWORD64 *>(ctx->Rsp);
+                ctx->Rsp += 8;
+            } else {
+                void *handlerData   = nullptr;
+                DWORD64 establisher = 0;
+
+                RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, ctx->Rip, fn, ctx,
+                                 &handlerData, &establisher, nullptr);
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+
+    return count;
+}
+
+static void PrintMainThreadStack()
+{
+    if (!g_MainThread || GetCurrentThreadId() == g_MainThreadId) {
+        return;
+    }
+
+    CONTEXT copy = {};
+    DWORD64 frames[64];
+    int count = 0;
+
+    copy.ContextFlags = CONTEXT_FULL;
+
+    if (SuspendThread(g_MainThread) == static_cast<DWORD>(-1)) {
+        return;
+    }
+    if (GetThreadContext(g_MainThread, &copy)) {
+        count = CollectFrames(&copy, frames, 64);
+    }
+    /* It runs again before anything is printed : see CollectFrames() */
+    ResumeThread(g_MainThread);
+
+    if (count == 0) {
+        return;
+    }
+
+    fprintf(stderr, "  main thread (%lu) :\n", g_MainThreadId);
+
+    HANDLE process = GetCurrentProcess();
+    char buffer[sizeof(SYMBOL_INFO) + 256];
+    SYMBOL_INFO *symbol = reinterpret_cast<SYMBOL_INFO *>(buffer);
+
+    for (int i = 0; i < count; i++) {
+        DWORD64 addr     = frames[i];
+        DWORD64 offset   = 0;
+        DWORD lineOffset = 0;
+        IMAGEHLP_LINE64 line = { sizeof(line) };
+
+        symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+        symbol->MaxNameLen   = 255;
+
+        if (!SymFromAddr(process, addr, &offset, symbol)) {
+            fprintf(stderr, "  m%-2d 0x%llx\n", i, addr);
+        } else if (SymGetLineFromAddr64(process, addr, &lineOffset, &line)) {
+            fprintf(stderr, "  m%-2d %s+0x%llx %s:%lu\n", i, symbol->Name, offset,
+                    line.FileName, line.LineNumber);
+        } else {
+            fprintf(stderr, "  m%-2d %s+0x%llx\n", i, symbol->Name, offset);
+        }
+    }
     fflush(stderr);
 }
 
@@ -970,10 +1117,24 @@ static LONG WINAPI OnUnhandledException(EXCEPTION_POINTERS *info)
 {
     char reason[96];
 
-    snprintf(reason, sizeof(reason), "exception 0x%08lx at %p",
-             info->ExceptionRecord->ExceptionCode,
-             info->ExceptionRecord->ExceptionAddress);
+    if (info->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION
+        && info->ExceptionRecord->NumberParameters >= 2) {
+        // What was done (0 : read, 1 : write, 8 : execute) and to which address
+        ULONG_PTR what = info->ExceptionRecord->ExceptionInformation[0];
+
+        snprintf(reason, sizeof(reason), "exception 0x%08lx at %p (%s %p)",
+                 info->ExceptionRecord->ExceptionCode,
+                 info->ExceptionRecord->ExceptionAddress,
+                 what == 0 ? "reads" : what == 1 ? "writes" : "runs",
+                 reinterpret_cast<void *>(
+                     info->ExceptionRecord->ExceptionInformation[1]));
+    } else {
+        snprintf(reason, sizeof(reason), "exception 0x%08lx at %p",
+                 info->ExceptionRecord->ExceptionCode,
+                 info->ExceptionRecord->ExceptionAddress);
+    }
     PrintStack(info->ContextRecord, reason);
+    PrintMainThreadStack();
 
     return EXCEPTION_CONTINUE_SEARCH;
 }
@@ -1006,6 +1167,10 @@ static struct CrashHandler
         if (off && *off && strcmp(off, "0") != 0) {
             return;
         }
+        g_MainThreadId = GetCurrentThreadId();
+        DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(),
+                        &g_MainThread, 0, FALSE, DUPLICATE_SAME_ACCESS);
+
         SetUnhandledExceptionFilter(OnUnhandledException);
         signal(SIGABRT, OnAbort);
         _set_invalid_parameter_handler(OnInvalidParameter);
