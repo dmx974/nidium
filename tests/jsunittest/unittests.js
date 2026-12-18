@@ -46,8 +46,9 @@ if (args["regex"]) {
     tr.setTestRegex(args["regex"]);
 }
 
+/* --save, or --save=platform : records what the picture tests show as their references */
 if (args["save"]) {
-    tr.setSaveVisualDiff(true);
+    tr.setSavePictures(args["save"]);
 }
 
 if (args["tests-server"]) {

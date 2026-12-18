@@ -44,22 +44,157 @@ function clear() {
         children.removeFromParent();
     }
 
-    // Clear the root canvas
-    document.canvas.ctx.clearRect(0, 0, document.canvas.width, document.canvas.height);
+    // Clear the root canvas, when something drew on it : it has no context before
+    var ctx = document.canvas.ctx;
+    if (ctx) {
+        ctx.clearRect(0, 0, document.canvas.width, document.canvas.height);
+    }
 }
 
 function sanitize(str) {
-    return str.replace(/[^a-zA-Z0-9-]/, "_");
+    return str.replace(/[^a-zA-Z0-9-]/g, "_");
 }
 
-function shot(path) {
-    var canvas = document.toDataArray();
+// {{{ Picture tests
+/*
+    A picture test (registerVisual) draws, then calls the function it was given : what the
+    window shows by then is compared, pixel by pixel, with a reference picture. A reference
+    is a PNG of the window at one pixel per point : gr/base/<test>.png, or
+    gr/base/<test>.<platform>.png where a platform draws something of its own (a text, with
+    its fonts). What was shown is kept in gr/comparison/, and a failure leaves a picture of
+    what differs in gr/results/.
+
+    --save records what is shown as the reference of every platform, --save=platform as the
+    one of this platform only. Look at the picture before committing it.
+
+    For what a few pixels tell (a color, an edge) CanvasPixels.js is the place : a whole
+    window is for what a list of pixels wouldn't describe.
+*/
+const PICTURES = "gr/";
+// What a channel can differ by : what two GPUs make of the same color
+const PICTURE_TOLERANCE = 3;
+
+function writeFile(path, bytes) {
     var f = new File(path);
 
     f.openSync("w+");
-    f.writeSync(canvas.data.buffer);
+    f.writeSync(bytes);
     f.closeSync();
 }
+
+// The pixels of a PNG (a path, or its bytes), as an ImageData
+function decodePicture(source) {
+    return new Promise(function(resolve, reject) {
+        var img = new Image();
+
+        img.onload = function() {
+            var canvas = new Canvas(img.width, img.height);
+            // A pixel of the picture is a pixel of the surface, whatever the display
+            canvas.setSurfaceSize(img.width, img.height);
+
+            var ctx = canvas.getContext("2d");
+            ctx.drawImage(img, 0, 0);
+
+            resolve(ctx.getImageData(0, 0, img.width, img.height));
+        };
+        img.onerror = function(ev) {
+            reject(new Error((ev && ev.error) || "Not a picture"));
+        };
+        img.src = source;
+    });
+}
+
+// The PNG of pixels
+function encodePicture(pixels) {
+    var canvas = new Canvas(pixels.width, pixels.height);
+    canvas.setSurfaceSize(pixels.width, pixels.height);
+
+    var ctx = canvas.getContext("2d");
+    var data = ctx.createImageData(pixels.width, pixels.height);
+    data.data.set(pixels.data);
+    ctx.putImageData(data, 0, 0);
+
+    var encoded = atob(canvas.toDataURL().split(",")[1] || "");
+    var bytes = new Uint8Array(encoded.length);
+
+    for (var i = 0; i < encoded.length; i++) {
+        bytes[i] = encoded.charCodeAt(i);
+    }
+
+    return bytes.buffer;
+}
+
+/*
+    Compares what is shown with its reference. A display with several pixels per point shows
+    a picture that many times bigger : the pixel in the middle of each block is the one of
+    the reference. Returns null when they are the same, otherwise what to say and the
+    picture of the difference : the reference faded, with what differs in red.
+*/
+function comparePictures(shown, expected) {
+    var ratio = shown.width / expected.width;
+
+    if (ratio < 1 || ratio != Math.floor(ratio) || shown.height != expected.height * ratio) {
+        return {
+            message: "the window is " + shown.width + "x" + shown.height
+                + " and its reference " + expected.width + "x" + expected.height
+        };
+    }
+
+    var width = expected.width, height = expected.height;
+    var a = shown.data, e = expected.data, middle = Math.floor(ratio / 2);
+    var diff = new Uint8ClampedArray(width * height * 4);
+    var count = 0, first = null;
+    var bounds = {left: width, top: height, right: -1, bottom: -1};
+
+    for (var y = 0; y < height; y++) {
+        for (var x = 0; x < width; x++) {
+            var i = (y * width + x) * 4;
+            var j = ((y * ratio + middle) * shown.width + x * ratio + middle) * 4;
+            var same = true;
+
+            for (var c = 0; c < 4; c++) {
+                if (Math.abs(a[j + c] - e[i + c]) > PICTURE_TOLERANCE) {
+                    same = false;
+                }
+            }
+
+            if (same) {
+                // A quarter of the reference, over white
+                for (var c = 0; c < 3; c++) {
+                    diff[i + c] = 191 + (e[i + c] >> 2);
+                }
+                diff[i + 3] = 255;
+                continue;
+            }
+
+            diff[i] = 255;
+            diff[i + 1] = diff[i + 2] = 0;
+            diff[i + 3] = 255;
+
+            if (!first) {
+                first = "at " + x + "x" + y + " : rgba(" + Array.from(a.slice(j, j + 4))
+                    + ") where the reference has rgba(" + Array.from(e.slice(i, i + 4)) + ")";
+            }
+            bounds.left   = Math.min(bounds.left, x);
+            bounds.top    = Math.min(bounds.top, y);
+            bounds.right  = Math.max(bounds.right, x);
+            bounds.bottom = Math.max(bounds.bottom, y);
+            count++;
+        }
+    }
+
+    if (!count) {
+        return null;
+    }
+
+    return {
+        message: count + " of " + (width * height) + " pixels differ, between "
+            + bounds.left + "x" + bounds.top + " and " + bounds.right + "x" + bounds.bottom
+            + ", the first one " + first,
+        picture: {width: width, height: height, data: diff}
+    };
+}
+// }}}
 
 const TestsRunner = function() {
     this.tests = [];
@@ -71,10 +206,10 @@ const TestsRunner = function() {
         "suites": 0
     };
     this.failedTests = [];
-    this.visualTests = {};
-    this.hasVisualTests = false;
-
-    this.visualTestsReport = "";
+    // The names of the pictures : two tests must not have the same
+    this.pictures = {};
+    // false, true (the references of every platform) or "platform"
+    this.savePictures = false;
 
     this.lastException = {
         "trace": [],
@@ -169,8 +304,10 @@ TestsRunner.prototype = {
         this.testRegex = regex;
     },
 
-    setSaveVisualDiff: function(enabled) {
-        this.saveVisualDiff = enabled;
+    // Records what the picture tests show as their reference : for every platform
+    // (true), or for this one only ("platform")
+    setSavePictures: function(how) {
+        this.savePictures = how === "platform" ? "platform" : !!how;
     },
 
     // The suites are modules, relative to |base| (the import.meta.url of who asks)
@@ -215,16 +352,14 @@ TestsRunner.prototype = {
         if (success) {
             log.success("\r[ SUCCESS ]");
             console.write("\n");
-            if (!test.visual) {
-                this.counters.success++;
-            }
+            this.counters.success++;
         } else {
             log.error("\r[  ERROR  ]");
             console.write("\n");
             this.reportLastException();
             // XXX : Should we exit here ? 
             this.counters.fails++;
-            this.failedTests.push(this.currentTest);
+            this.failedTests.push(test);
         }
 
         this.currentTest = null;
@@ -232,132 +367,85 @@ TestsRunner.prototype = {
         setImmediate(this._nextTest.bind(this));
     },
 
+    // What a picture test called once it had drawn
     _finalizeVisualTest: function(test) {
+        // A few frames, for what was drawn to be on the window
         setTimeout(function() {
-            var sanitizedName = sanitize(test.name);
-
-            shot("gr/comparison/" + sanitizedName + ".png");
-
-            if (this.saveVisualDiff) {
-                shot("gr/base/" + OS.platform + "/" + sanitizedName + ".png");
-            }
-
-            clear();
-
-            if (this.visualTests[sanitizedName]) {
-                throw new Error("Duplicate unit-tests name " + test.name + "(sanitized name is " + sanitizedName + ")");
-            }
-
-            this.visualTests[sanitizedName] = test;
-            this.hasVisualTests = true;
-
-            this._reportTest(true, test);
+            this._comparePicture(test).then(function() {
+                clear();
+                this._reportTest(true, test);
+            }.bind(this), function(error) {
+                clear();
+                this.lastException.exception = error;
+                this._reportTest(false, test);
+            }.bind(this));
         }.bind(this), 16 * 4);
     },
 
-    _runSkDiff: function() {
-        var baseDir = import.meta.dirname + "/jsunittest/";
-        var cmd = baseDir + "gr/skdiff " +
-                    "--listfilenames ";
-        if (this.testRegex) {
-            cmd += "--match " + this.testRegex + " ";
+    _comparePicture: async function(test) {
+        var name = sanitize(test.name);
+
+        if (this.pictures[name]) {
+            throw new Error("Two picture tests are named " + name);
         }
-        cmd += baseDir + "gr/base/" + OS.platform + "/ " + 
-               baseDir + "gr/comparison/ " + 
-               baseDir + "gr/results/";
+        this.pictures[name] = true;
 
-        var out = window.exec(cmd);
-        var lines = out.split("\n");
-        var k = 0;
-        var results = {};
-        var processReport = false;
+        var png = document.toDataArray();
+        if (!png) {
+            throw new Error("The window can't be read");
+        }
 
-        for (var line of lines) {
-            if (/^\[/.test(line)) {
-                this.visualTestsReport += "    " + line + "\n";
+        var shown = PICTURES + "comparison/" + name + ".png";
+        var shared = PICTURES + "base/" + name + ".png";
+        var own = PICTURES + "base/" + name + "." + OS.platform + ".png";
 
-                var tmp = line.substr(line.indexOf(":") + 2).split(" ");
-                for (var file of tmp) {
-                    if (!file) continue;
-                    var name = file.replace(".png", "")
+        writeFile(shown, png.data.buffer);
 
-                    results[name] = k;
+        if (this.savePictures) {
+            var pixels = await decodePicture(png.data.buffer);
 
-                    if (k > 0) processReport = true;
-                }
+            if (pixels.width != window.innerWidth) {
+                // A reference is one pixel per point : it's then good for any display
+                throw new Error("References are recorded on a display that has one pixel per point");
+            }
 
-                k++;
+            writeFile(this.savePictures == "platform" ? own : shared, png.data.buffer);
+            log.info("Recorded " + (this.savePictures == "platform" ? own : shared) + "\n");
+
+            return;
+        }
+
+        var expected = null, reference = own;
+
+        try {
+            expected = await decodePicture(own);
+        } catch (e) {
+            reference = shared;
+            try {
+                expected = await decodePicture(shared);
+            } catch (e) {
+                throw new Error("No reference picture (" + shared + ") : look at " + shown
+                    + ", then record it with --save");
             }
         }
 
-        if (processReport) {
-            var f = new File(baseDir + "/gr/results/index.html", {encoding: "utf8"});
-            f.openSync("r+");
-            var data = f.readSync();
-            data = data.replace(/="([^"]+)tests\/jsunittest\/gr\/([^"]+)"/gm, "=\"../$2\"");
-            f.seekSync(0);
-            f.writeSync(data);
-            f.closeSync();
+        var difference = comparePictures(await decodePicture(png.data.buffer), expected);
+
+        if (!difference) {
+            return;
         }
 
-        this._processSkDiff(results);
-    },
+        var message = "The window isn't " + reference + " : " + difference.message
+            + ". What it showed is " + shown;
 
-    _processSkDiff: function(results) {
-        // {{{ Utils (fail & success)
-        var self = this;
-        function fail(msg) {
-            log.error(msg + "\n");
-            log.error("\r[  ERROR  ]");
-            console.write("\n");
-            self.counters.fails++;
-            self.failedTests.push(test);
+        if (difference.picture) {
+            var result = PICTURES + "results/" + name + ".png";
+
+            writeFile(result, encodePicture(difference.picture));
+            message += ", what differs is in red in " + result;
         }
 
-        function success() {
-            log.success("\r[ SUCCESS ]");
-            console.write("\n");
-            self.counters.success++;
-        }
-        // }}}
-
-        for (var name in this.visualTests) {
-            var test = this.visualTests[name];
-            var state = results[name];
-
-            console.write("[ RUNNING ] " + test.name + "\n");
-
-            switch (state) {
-                // Bits match
-                case 0:
-                    success();
-                break;
-                // Pixels match
-                case 1:
-                    fail("Pixels match, but bits doesn't");
-                break;
-                // Different pixels
-                case 2:
-                    fail("Pixels doesn't match");
-                break;
-                // Different dimensions
-                case 3:
-                    fail("Dimension doesn't match");
-                break;
-                // Comparison failed
-                case 4:
-                    fail("Comparison failed");
-                break;
-                // Not compared
-                case 5:
-                case "undefined":
-                    fail("Not compared");
-                break;
-                default:
-                    fail("Unknown status returned " + state);
-                break;
-            }
-        }
+        throw new Error(message);
     },
 
     _nextTest: function() {
@@ -366,11 +454,6 @@ TestsRunner.prototype = {
 
         if (!test) {
             // All tests are finished
-            if (this.hasVisualTests) {
-                // Run skdiff to create a report for visual unit-tests
-                this._runSkDiff();
-            }
-
             if (this.completionCallback) this.completionCallback();
             return;
         }
@@ -453,11 +536,6 @@ TestsRunner.prototype = {
                 } catch (e) {
                     log.info(e);
                 }
-            }
-
-            if (this.visualTestsReport) {
-                log.info("Visual tests report : \n");
-                console.write(this.visualTestsReport);
             }
         }
 
