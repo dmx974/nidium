@@ -3041,15 +3041,6 @@ void JSWebGLExtension::JS_queryCounterEXT(JSWebGLQuery &query, GLenum target)
 
 #endif
 
-/* The context is never lost */
-void JSWebGLExtension::JS_loseContext()
-{
-}
-
-void JSWebGLExtension::JS_restoreContext()
-{
-}
-
 // clang-format off
 /* The methods of an extension : in a member, the natives are protected members */
 JSFunctionSpec *JSWebGLExtension::Methods(int which)
@@ -3082,18 +3073,11 @@ JSFunctionSpec *JSWebGLExtension::Methods(int which)
         JS_FS_END
     };
 
-    static JSFunctionSpec g_LoseContext[] = {
-        CLASSMAPPER_FN_TYPED(JSWebGLExtension, loseContext),
-        CLASSMAPPER_FN_TYPED(JSWebGLExtension, restoreContext),
-        JS_FS_END
-    };
-
     switch (which) {
         case kInstancedArrays: return g_InstancedArrays;
         case kVertexArrayObject: return g_VertexArrayObject;
         case kDrawBuffers: return g_DrawBuffers;
         case kTimerQuery: return g_TimerQuery;
-        case kLoseContext: return g_LoseContext;
     }
 
     return nullptr;
@@ -3210,7 +3194,11 @@ static const struct
     { "WEBGL_debug_renderer_info", 3, JSWebGLExtension::kNoMethods, g_DebugRendererInfoConsts, nullptr },
     { "WEBGL_depth_texture", 1, JSWebGLExtension::kNoMethods, g_DepthTextureConsts, nullptr },
     { "WEBGL_draw_buffers", 1, JSWebGLExtension::kDrawBuffers, g_DrawBuffersConsts, nullptr },
-    { "WEBGL_lose_context", 3, JSWebGLExtension::kLoseContext, nullptr, nullptr },
+    /*
+        Not WEBGL_lose_context : a context of the OpenGL of the system is never lost, and nothing here
+        makes one behave as if it were (the generated binding does, see JSWebGL.cpp). An extension that
+        is there and does nothing leaves who asks waiting for events that never come.
+    */
 };
 // clang-format on
 

@@ -1204,6 +1204,9 @@ changing what they share (`Canvas3DContext`, the canvases; the `build/gl` direct
   version 2 of the same native class, whose prototype has the methods of both lists), the extensions, and
   what OpenGL ES 3 has and OpenGL doesn't (formats of textures, `texStorage*()` before OpenGL 4.2, the default
   framebuffer and vertex array). `tests/jsunittest/WebGL2.js` is its suite.
+  It has no `WEBGL_lose_context`: a context of the system is never lost, and nothing there makes one behave as
+  if it were (until 2026-12-18 it listed the extension with methods that did nothing, and who lost a context
+  waited for events that never came: `tests/dom/run.sh display` never ended on Windows).
   What is bound to a target is in a table of the context (`setBound()`, `getBound()`, traced by it: what is
   bound lives as long as it's bound), not in a JS object per type.
 

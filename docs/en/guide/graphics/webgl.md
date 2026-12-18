@@ -140,6 +140,9 @@ lose.loseContext();
 As in a browser the context is lost at once and the events come later, `gl.isContextLost()` tells, and
 the objects made before are the ones of no context anymore.
 
+On the OpenGL of the system (Windows, Linux) a context is never lost and the extension isn't there:
+`gl.getExtension("WEBGL_lose_context")` is `null`, check it before using it.
+
 ## Where the CPU waits for the GPU (OpenGL)
 
 The GL calls of a frame don't run when JS makes them: the driver queues them, and the GPU runs them later, while the

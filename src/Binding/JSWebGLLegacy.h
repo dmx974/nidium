@@ -655,8 +655,7 @@ public:
         kInstancedArrays,
         kVertexArrayObject,
         kDrawBuffers,
-        kTimerQuery,
-        kLoseContext
+        kTimerQuery
     };
     static JSFunctionSpec *Methods(int which);
 
@@ -669,8 +668,6 @@ public:
     void JS_bindVertexArrayOES(v8::Isolate *cx, JSWebGLVertexArrayObject *vao);
     NIDIUM_DECL_JSCALL(drawBuffersWEBGL);
     void JS_queryCounterEXT(JSWebGLQuery &query, GLenum target);
-    void JS_loseContext();
-    void JS_restoreContext();
 
     JSWebGLRenderingContext *m_Ctx;
 };

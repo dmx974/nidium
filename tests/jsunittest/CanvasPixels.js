@@ -1463,6 +1463,12 @@ Tests.register("WebGL multi draw and the state of the small extensions", functio
 
 Tests.registerAsync("WebGL context that is lost and restored", function(next) {
     if (!generatedWebGL()) {
+        // A context of the OpenGL of the system is never lost : it has no extension that says it can be
+        var plain = new Canvas(10, 10).getContext("webgl");
+
+        Assert.strictEqual(plain.getExtension("WEBGL_lose_context"), null, "No WEBGL_lose_context");
+        Assert.equal(plain.getSupportedExtensions().indexOf("WEBGL_lose_context"), -1, "Not listed");
+        Assert.strictEqual(plain.isContextLost(), false);
         next();
         return;
     }
