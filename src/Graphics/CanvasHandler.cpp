@@ -458,6 +458,36 @@ static double SnapScroll(double value, double *rest)
     return snapped;
 }
 
+/*
+    A position kept between 0 and |max|. At an end, what is left of a pixel is
+    only kept when it comes back from the end : what would go further out is
+    dropped. A slow scroll that starts at an end (less than a pixel at a time,
+    which is every one of them on a display with one pixel per point) then
+    adds up like any other ; the rest was dropped at each step, and the
+    content never moved.
+*/
+static double BoundScroll(double pos, double max, double *rest)
+{
+    if (pos >= max) {
+        if (pos > max || *rest > 0) {
+            *rest = 0;
+        }
+
+        pos = max;
+    }
+
+    if (pos <= 0) {
+        if (pos < 0 || *rest < 0) {
+            *rest = 0;
+        }
+
+        /* Not the negative zero a position rounded from under zero is */
+        pos = 0;
+    }
+
+    return pos;
+}
+
 void CanvasHandler::setScrollLeft(double value)
 {
     if (value < 0 && !m_AllowNegativeScroll) value = 0;
@@ -1282,10 +1312,8 @@ void CanvasHandler::scroll(double relX, double relY)
         double max = nidium_max(0, this->getContentHeight() - this->getComputedHeight());
         double pos = SnapScroll(m_Content.scrollTop + relY, &m_ScrollRestY);
 
-        if (!m_AllowNegativeScroll && (pos <= 0 || pos >= max)) {
-            /* At an end: nothing is left to add later */
-            pos           = nidium_clamp(pos, 0, max);
-            m_ScrollRestY = 0;
+        if (!m_AllowNegativeScroll) {
+            pos = BoundScroll(pos, max, &m_ScrollRestY);
         }
 
         this->setScrollTop(pos);
@@ -1295,9 +1323,8 @@ void CanvasHandler::scroll(double relX, double relY)
         double max = nidium_max(0, this->getContentWidth() - this->getComputedWidth());
         double pos = SnapScroll(m_Content.scrollLeft + relX, &m_ScrollRestX);
 
-        if (!m_AllowNegativeScroll && (pos <= 0 || pos >= max)) {
-            pos           = nidium_clamp(pos, 0, max);
-            m_ScrollRestX = 0;
+        if (!m_AllowNegativeScroll) {
+            pos = BoundScroll(pos, max, &m_ScrollRestX);
         }
 
         this->setScrollLeft(pos);

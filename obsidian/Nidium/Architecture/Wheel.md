@@ -16,7 +16,7 @@ For a deliberate user preference, set `window.scrollDirection = "reverse"` in Ja
 ## Regression checks
 
 1. Rebuild the frontend and reopen all test windows when a native change lands. Ctrl+R reloads JS in the current executable.
-2. Run `tests/jsunittest/Mouse.js` and `UIKit.js`. The latter mounts a plain ScrollArea, injects a physical wheel step through `_systemEvent`, and checks the content position and the thumb, including over the scrollbar.
+2. Run `tests/jsunittest/Mouse.js` and `UIKit.js`. `Mouse.js` also scrolls by gestures of 0.4 point a step (`window.scrollWheel()`), from the start and back from the end: what is left of a pixel adds up there too (`BoundScroll()` in `CanvasHandler.cpp`), which a display with one pixel per point needs for any slow trackpad scroll. The latter mounts a plain ScrollArea, injects a physical wheel step through `_systemEvent`, and checks the content position and the thumb, including over the scrollbar.
 3. Check Styles → Layout, the tree and Scripts in the inspector. Start at the top of an overflowing list. Wheel down should reveal later rows. Test wheel up from the middle.
 
 See [[Architecture]] and [[now]].

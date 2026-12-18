@@ -1483,7 +1483,9 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   its events are applied at the start of the frame (`Context::scrollLatched()`), without the canvas under
   the mouse (which is only known once the canvases are drawn, a frame later), so they also go on with the
   mouse out of the window. Distances and positions are doubles: `scrollTop` is kept on a pixel of the
-  display, what is left is added to the next scroll (`m_ScrollRestX/Y`). No bounce at the ends yet
+  display, what is left is added to the next scroll (`m_ScrollRestX/Y`), from an end too: there only what
+  would go further out is dropped (`BoundScroll()`; until 2026-12-18 all of it was, and with one pixel per
+  point a slow gesture, less than a pixel at a time, never left the start). No bounce at the ends yet
   (see the roadmap). On Linux the distance is the notches of SDL (`getScrollWheelStep()`), without gestures.
   A finger on a touch screen scrolls too (`Interface/TouchScroll`, where the system only says where the fingers are:
   Linux): SDL makes mouse events of the first finger, which is what an application sees of a touch (a press, a drag);

@@ -149,6 +149,47 @@ Tests.registerAsync("Mouse simulated wheel scrolls a scrollable canvas", functio
     });
 }, 3000);
 
+/*
+    A slow scroll (a trackpad : less than a pixel at a time) adds up, from an end too. On a display with
+    one pixel per point, what was left of a pixel was dropped at each step while the canvas was at an
+    end : its content never moved.
+*/
+Tests.registerAsync("Mouse a slow scroll adds up, from an end too", function(next) {
+    var root = document.canvas;
+    var box = MouseCanvas(root, 20, 20, 100, 100);
+    box.overflow = false;
+    box.scrollableY = true;
+    var content = new Canvas(100, 400);
+    box.add(content);
+
+    var START = 0, MOVE = 1, END = 2, GESTURE = 1;
+    // A gesture as the system tells it : ten steps of |dy| points
+    var slow = function(dy) {
+        window.scrollWheel(50, 70, 0, dy, START, GESTURE);
+
+        for (var i = 0; i < 9; i++) {
+            window.scrollWheel(50, 70, 0, dy, MOVE, GESTURE);
+        }
+
+        window.scrollWheel(50, 70, 0, 0, END, GESTURE);
+    };
+
+    MouseSteps([
+        // A frame first : what is under the mouse is known once it was drawn
+        function() {},
+        function() { slow(0.4); },
+        function() {
+            Assert.equal(box.scrollTop, 4, "ten times 0.4 from the start");
+            box.scrollTop = 300;
+        },
+        function() { slow(-0.4); }
+    ], function() {
+        Assert.equal(box.scrollTop, 296, "and back from the end");
+        box.removeFromParent();
+        next();
+    });
+}, 3000);
+
 Tests.registerAsync("Mouse events on a transformed canvas", function(next) {
     var root = document.canvas;
     // 100..140, twice as big around its center : 80..160 on the window
