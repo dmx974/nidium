@@ -56,23 +56,12 @@ const { setAnimation, Easing } = require("AnimationBlock");
     })
 
     Object.defineProperty(Canvas.prototype, "inherit", {
+        /*
+            The inherited styles this canvas sets itself (ElementStyle reads
+            walk up the parents until one has the value)
+        */
         get: function() {
-            if (!this.__inheritProxy) {
-                this.__inheritProxy = new Proxy({}, {
-                    get: (target, prop, rcv) => {
-                        if (prop in target && target[prop] != undefined) {
-                            return target[prop];
-                        }
-
-                        let parent = this.getParent();
-                        if (parent) {
-                            return parent.inherit[prop];
-                        }
-                    }
-                });
-            }
-
-            return this.__inheritProxy;
+            return this.__inheritOwn || (this.__inheritOwn = {});
         }
     });
 

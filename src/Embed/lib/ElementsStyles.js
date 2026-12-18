@@ -28,6 +28,7 @@ const AutoSizes = new Set(["width", "height", "minWidth", "minHeight", "maxWidth
 class ElementStyle {
     constructor(name, options) {
         this.name = name;
+        this.key = `_Style_${name}`;
         this.isNative = options.isNative || false;
         this.inherit = options.inherit || false;
         this.repaint = options.repaint || false;
@@ -90,7 +91,17 @@ class ElementStyle {
     }
 
     readInherit(element) {
-        return element.inherit[`_Style_${this.name}`];
+        const key = this.key;
+
+        for (let el = element; el; el = el.getParent()) {
+            const own = el.__inheritOwn;
+            if (own) {
+                const value = own[key];
+                if (value != undefined) {
+                    return value;
+                }
+            }
+        }
     }
 
     writeNative(element, value) {
@@ -115,7 +126,7 @@ class ElementStyle {
     }
 
     writeInherit(element, value) {
-        const key = `_Style_${this.name}`;
+        const key = this.key;
 
         element.inherit[key] = value;
 
@@ -123,10 +134,13 @@ class ElementStyle {
             /* The children that don't set it read it from |element| (their
                text nodes) : they paint again too */
             (function repaint(el) {
-                el.requestPaint();
+                /* A box painted by nidium has no text of its own to draw again */
+                if (!el.__nativeBox) {
+                    el.requestPaint();
+                }
                 const children = el.getChildren ? el.getChildren() : [];
                 for (const child of children) {
-                    if (!child.inherit || !Object.prototype.hasOwnProperty.call(child.inherit, key)) {
+                    if (!child.__inheritOwn || !Object.prototype.hasOwnProperty.call(child.__inheritOwn, key)) {
                         repaint(child);
                     }
                 }

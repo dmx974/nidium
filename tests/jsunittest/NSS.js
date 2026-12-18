@@ -91,6 +91,28 @@ Tests.registerAsync("NSS inline style over the class", function(next) {
     });
 }, 2000);
 
+Tests.register("NSS inherited properties follow the tree", function() {
+    const a = Elements.Create("section", {});
+    const b = Elements.Create("section", {});
+    const mid = Elements.Create("section", {});
+    const leaf = Elements.Create("section", {});
+    a.style.color = "#112233";
+    b.style.color = "#445566";
+    a.add(mid);
+    mid.add(leaf);
+    Assert.equal(leaf.style.color, "#112233", "from the grand parent");
+    mid.style.color = "#aabbcc";
+    Assert.equal(leaf.style.color, "#aabbcc", "from the closest parent that sets it");
+    leaf.style.color = "#010203";
+    Assert.equal(leaf.style.color, "#010203", "its own value");
+    leaf.style.color = undefined;
+    mid.removeFromParent();
+    b.add(mid);
+    mid.style.color = undefined;
+    Assert.equal(leaf.style.color, "#445566", "from the new grand parent once moved");
+    b.removeFromParent();
+});
+
 Tests.registerAsync("NSS inherited properties", function(next) {
     var cls = name("parent"), id = name("child");
     create(`<nss>${cls}: { color: "#00ff00", fontSize: 21 }</nss>` +
