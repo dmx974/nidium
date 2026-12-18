@@ -101,8 +101,11 @@
         set src(value) {
             if (!value) return;
 
+            /* The URL it shows, set again: read again. Another URL takes the shared Image. */
+            const again = this._built === true && value === this._src;
+
             this._src = value;
-            const entry = imageOf(value, this._built === true && value === this._src);
+            const entry = imageOf(value, again);
             this._img = entry.img;
 
             const onload = () => {

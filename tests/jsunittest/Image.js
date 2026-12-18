@@ -309,6 +309,20 @@ Tests.registerAsync("Image.src (more pictures than the budget of decoded pixels)
         });
     }, 5000);
 
+    Tests.registerAsync("Elements.img (a src given later takes the Image that is shared)", function(next) {
+        remove();
+        write(12, 8);
+
+        shown(PATH, function(first) {
+            var later = new Elements.img({});
+
+            later.src = PATH;
+            remove();
+            Assert(later._img === first._img, "The Image of the element that shows the same file");
+            next();
+        });
+    }, 5000);
+
     Tests.registerAsync("Elements.img (a file that failed loads once it exists)", function(next) {
         remove();
 
