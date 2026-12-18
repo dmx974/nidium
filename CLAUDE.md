@@ -176,7 +176,7 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on Windows (release, OpenGL, 2026-12-18): the 221 server tests and the 785 frontend ones (58 suites) all
+Expected on Windows (release, OpenGL, 2026-12-18): the 235 server tests and the 806 frontend ones (58 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS upstream's
 `v8` branch passed, before the merge, the 203 server tests and 418 of the 420 frontend ones (`V8_PORT.md`; one
 less with `-DNIDIUM_STYLO=OFF`: the styled tree of `Display.js`), with Metal; its two OpenGL builds (see
@@ -220,7 +220,7 @@ with `cts.expected` as `tests/dom/run.sh wpt` does with `wpt.expected`; `run.sh 
 pages of WebGL 2 on a WebGL 2 context and compares with `cts2.expected`.
 
 C++ tests (gtest, `tests/gunittest` and `src/Loop/tests`) are built by `-DNIDIUM_UNIT_TESTS=ON`:
-`libnidiumcore-unittests` (146 tests) and `network-unittests` (the loop: 71 tests) in the directory of the executables, all pass.
+`libnidiumcore-unittests` (147 tests) and `network-unittests` (the loop: 73 tests) in the directory of the executables, all pass.
 
 Sanitizers (only nidium and its loop are instrumented, not the dependencies), on macOS and Linux. They weren't
 run on this fork since the merge: upstream ran the first one on V8 (the server tests and the gtest targets,
@@ -290,6 +290,9 @@ Other tools:
   life isn't bound to the one of the object keeps a `Messages::Handle` (`messagesHandle()`), never a pointer: the
   sources of `src/AV` send their events this way (`AVSourceEventInterface::setEventTarget()`). Messages are always
   given to `onMessage()` by the thread of the loop, so the object must be destroyed by that thread.
+  The list of the messages that wait is linked both ways, and each target has the chain of its own
+  (`SharedMessages::Chain`, under the lock of the list): an object that goes takes its messages out without
+  going through the ones of the others.
 - `src/Style`: a style engine that is C++ and the standard library only, and knows nothing of the DOM of
   nidium (what is native must be useful to an application that doesn't use the DOM, and the DOM be one user
   of it). What is there: `Style::Node`, a node of a tree with a name, an id,
@@ -327,7 +330,9 @@ Other tools:
 - `src/IO`, `src/Net`: streams. `Path::CreateStream()` picks the `Stream` class from the scheme: `file://`, `http://`,
   `embed://`, `user://`, `private://`, ...
   `HTTPStream` keeps the body in anonymous memory that never moves (packets are read by the audio thread while data
-  arrives). Without `Content-Length` it reserves 1 GB of address space; a stream read by packets discards what was read.
+  arrives). Without `Content-Length` it reserves 1 GB of address space, committed as the body comes
+  (`HTTPStream::commitBuffer()`, by steps of 1 MB: `mmap(PROT_NONE)` then `mprotect()`, which Port makes
+  `VirtualAlloc()` reserve, then commit, on Windows); a stream read by packets discards what was read.
 - HTTP (`src/Net`): `HTTPParser` (`HTTPParser.h`) is the only code that calls llhttp, for the client (`HTTP`), the
   connections of the server (`HTTPClientConnection`) and the handshake of a WebSocket client. `parse()` is given
   what was received and stops at the end of each message (llhttp is paused in `on_message_complete`): what a
@@ -343,6 +348,14 @@ Other tools:
     anymore). Interim responses (1xx) are skipped, redirections (301, 302, 303, 307, 308) are followed in
     `responseEnded()`, the timeout is about silence (`m_LastActivity`), and a kept connection the server closed
     before any byte of the response is replaced once (`m_Reused`).
+    A connection the server keeps goes to a pool of the thread when the response ends (`ConnectionPool` in
+    `HTTP.cpp`: 6 per origin, 32 in all, closed after 30 s, or when the server sends anything or closes it
+    meanwhile), and the next request to the same origin takes it, whichever object makes it (the `HTTP` of JS,
+    an `HTTPStream`); one that wasn't verified isn't given to a request that wants it to be, and `stop()`
+    closes the one its object kept last unless another took it. The `HTTP` of JS asks for `gzip` and `deflate`
+    (`HTTPRequest::setDecodeContent()`) and gives the body decoded as it comes (`HTTP::decodeBody()`, zlib): a
+    compressed body that ends before its data does is `ERROR_RESPONSE`, a part of one (206) is given as it's
+    sent, and so is the body of a request that has its own `Accept-Encoding`. Streams don't ask for it.
   - Server: the requests of a connection are handled one at a time. What a client sends while its response isn't
     ended waits in `m_Backlog` (1 MB at most) and is read from a timer of 0 ms once it is (`Drain`). It also
     waits while the client has more than 1 MB of responses to read (`outputBlocked()`, what the socket still has
@@ -378,7 +391,9 @@ Other tools:
   (`NidiumJS::LoadModule*()`, `LoadScript()`). The errors nobody handles are reported like any unhandled rejection.
   **`require()` and CommonJS are still there on this fork** (`Binding/JSModules.cpp`; upstream removed them in
   December 2026): `require()` takes a native module (`require("OS")`), a file, or a package of the `node_modules`
-  of the parent directories, in a classic script as in a module. `import` takes a CommonJS file as its default
+  of the parent directories, in a classic script as in a module. What a name resolves to is kept by where it's
+  asked from (`JSModules::m_Resolved`: the current directory, the file or the module that asks, the name), so a
+  `require()` inside a function costs a lookup from the second time on. `import` takes a CommonJS file as its default
   export when it's a `.cjs` file, or a file of a package (`node_modules`, `modules`) whose `package.json` says
   `"type": "commonjs"` or which reads like one (`module.exports`, `exports.`, `require(`, and no `import` nor
   `export`): React from npm is imported as it's published. Any other file is read as a module, where `module`
@@ -580,7 +595,9 @@ Other tools:
   The JS of the `custom` and `custom-source` nodes runs on the queue thread, in a context of its own
   (`JSAudioContext::createContext()`) that has the standard classes, `console` and `ctypes`: a node can ask a
   native library for its samples at each block (how `~/dev/nidium-demo/onde-vue` plays what a library decodes),
-  `AV/Graph.js` has a test of it.
+  `AV/Graph.js` has a test of it. The `frames` object of a processor and its arrays are made once per node and
+  filled at each block (`JSAudioNodeBuffers::load()`): nothing is allocated on the audio thread, a processor
+  copies what it keeps, and an element of `frames.data` it replaces is the one of the node again at the next block.
   After changing `src/AV`, also run its suites with the other output: `cmake --preset release -B build/portaudio
   -DNIDIUM_AUDIO_BACKEND=portaudio -DNIDIUM_SERVER=OFF -DNIDIUM_BIN_DIR=$PWD/bin-portaudio`.
   A source (a `source` node, a `Video`) does one seek at a time, in its decode thread: `position` set meanwhile
@@ -622,10 +639,23 @@ Other tools:
   should have run, not from the time it did. The loop sleeps with a timeout in nanoseconds.
   Sockets have `TCP_NODELAY`. A message written in several parts goes between `NL_socket_cork()` and
   `NL_socket_uncork()`: it's then one packet and one TLS record (up to 64 kB, more is sent directly).
+  What a socket reads is given to `on_read` in parts of 256 kB at most, and a read buffer that grew over 64 kB
+  is freed once given (`nl_socket_read()`); an idle TLS connection keeps no buffer (`SSL_MODE_RELEASE_BUFFERS`).
+  What can't be written at once waits in the jobs of the socket (writes, a file, a shutdown), which are the
+  slots of its list from the head to the current one (`nl_socket_job_get_slot()`, `nl_socket_do_jobs()`): a
+  slot gets the type of its new job only, and the last one done stays the head. A file sent where `sendfile()`
+  can't be used (Windows, TLS) is such a job, which reads a chunk of 64 kB when the socket can take it
+  (`nl_socket_send_file_data()`); the TLS path has no test (nidium has no TLS server socket). A name is
+  connected to its next IPv4 address when a connection fails (`nl_socket_connect_next()`, 8 addresses in all);
+  `CARES_HOSTS` names another hosts file, which is how its test gives a name two addresses.
   A WebSocket message can come in several frames (`nl_websocket.c`): they are gathered (`websocket_state::message`)
   and `on_frame` is called once with the whole message, which has the limit of a frame (64 MB). A client masks what
   it sends in a copy, the data it's given is left as it is. `nl_ws_release()` frees what a connection that goes left
-  of a frame or of a message. The keys of a hash table (`nl_hash.c`, `Core::Hash`) are compared byte for byte.
+  of a frame or of a message. A payload is masked and unmasked 8 bytes at a time (`nl_ws_mask()`), with keys
+  read from the system 64 at a time. The keys of a hash table (`nl_hash.c`, `Core::Hash`) are compared byte for
+  byte; a table has a power of two buckets, 16 to start with, and doubles once it has more entries than
+  buckets (a string key is hashed again from its `strlen()`: what every caller gives as its length), and
+  integer keys, which are pointers, are mixed first.
 - `docs/*.py`: API reference, parsed by `dokumentor.py` (https://github.com/nidium/NidiumTools, Python 3).
   `tools/doc2md.py` writes it as markdown in `docs/en/api`
 
@@ -693,6 +723,13 @@ Rules for the code using it (`Binding/JSApi.h` and `Binding/ClassMapper.h` say t
   `CanvasHandler::m_JsObj`, traced by its parent and by its context.
 - Event listeners aren't roots: they are traced by their target (`ClassMapperWithEvents::traceEvents()`), so a target
   nobody references is collected with its listeners. One that waits for something calls `root()` until it's done.
+- A mouse or scroll event is only built for a canvas that has a listener for it or an `on<name>` function
+  (`ClassMapperWithEvents::hasJSListener()`): a move reaches every canvas under the mouse. What a native names
+  by a C string is internalized once per isolate (`JSUtils::Name()`, `NidiumLocalContext::m_Names`, 4096 names
+  at most), and `JSObjectBuilder` sets plain data properties: what an event has can be changed by who gets it
+  (its properties were read only until 2026-12-18), and a property set twice has its last value.
+- A typed array of 64 bytes or less lives in the heap of V8: `JSUtils::ReadView()` and `ReadBufferData()` read
+  it where it is (a copy in a `ViewStorage` on the stack), `GetBufferData()` moves it out for good.
 - The slots of an object (`NIDIUM_JSCLASS_HAS_SLOTS(n)`, `JSUtils::GetSlot()` and `SetSlot()`) are internal
   fields of V8. The first field isn't a slot: it tells an object of nidium from any other.
 - A class is a template of its isolate: `CreateObject()` gives nothing for a class that wasn't registered in the
@@ -913,6 +950,11 @@ headers from its root (`"include/core/SkCanvas.h"`).
 - Images are decoded by CoreGraphics on macOS (`Image::CreateFromEncoded`) and PNG are encoded by it
   (`cmake/skia/SkPngEncoder_CG.cpp`). On Linux Skia has the codecs of libpng, libjpeg and libwebp of the system
   (no GIF), its fonts are the ones of fontconfig read by FreeType, and its OpenGL functions come from GLX.
+- An `Image` is decoded by a worker before its `load` event (`JSImage::DecodeTask()`: the pixels and their
+  mipmaps, so that the first `drawImage()` only uploads them), within a budget of 256 MB of decoded pixels for
+  the process (`kPinnedBudget`, given back when the `Image` goes or gets another `src`). Over it an image stays
+  lazy, decoded by its first draw, as all were. A file whose header reads and whose data is cut gives `error`
+  when it's decoded there, and `load` when it's over the budget.
 - Text: `Graphics::Paragraph` is the rich text of Skia (skparagraph: styles, line breaking, bidi, fonts with fallback,
   placeholders, shaped by HarfBuzz), exposed to JS as `Paragraph` and `TextStyle` (`Binding/JSParagraph.cpp`,
   documented in `docs/JSParagraph.cpp.py`, tested by `tests/jsunittest/Paragraph.js`). `ctx.drawParagraph()` draws
@@ -986,7 +1028,9 @@ OpenGL (compositor & WebGL):
 - What WebGL has but not the core profile is emulated in `JSWebGLLegacy.cpp` (luminance & alpha textures, some parameters).
 - A canvas drawn with `preComposeOn()` (`Canvas2DContext::drawTexture()`) is sampled with the parameters of
   its texture: Skia leaves the sampler it last drew with on the unit, which wins over them, so it's unbound
-  for the draw and put back after (Skia remembers what it bound). A 2D canvas with a shader has a
+  for the draw. Nothing is put back, and nothing is asked to the driver around a uniform either
+  (`AutoGLProgram`): Skia is told that everything changed after each such canvas
+  (`resetGrBackendContext()` in `Context::frame()`), and of the program after a uniform. A 2D canvas with a shader has a
   transparent border (what its shader reads out of the canvas is nothing), a WebGL canvas is clamped to its
   edge (one that is stretched would fade along its sides). In the shader of a 2D canvas `gl_FragCoord` is
   relative to the canvas, from its bottom left corner, in pixels, as with Metal (`getCoopFragmentShader()`
@@ -1111,6 +1155,8 @@ changing what they share (`Canvas3DContext`, the canvases; the `build/gl` direct
 - Off: WebGL 1 only (`"webgl2"` is null). A context of the OpenGL of the system, sharing its objects with the main one, drawn by `preComposeOn()`;
   shaders are translated by the translator of ANGLE (see OpenGL, in the Skia section). Its binding is the one
   of 2016, written by hand (`Binding/JSWebGLLegacy.{h,cpp}`): it's only fixed, what is new goes in the other.
+  What is bound to a target is in a table of the context (`setBound()`, `getBound()`, traced by it: what is
+  bound lives as long as it's bound), not in a JS object per type.
 
 The binding of the ANGLE implementation (`Binding/JSWebGL.{h,cpp}` and what is generated):
 
@@ -1291,6 +1337,15 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
 - `position: "relative"` takes the element out of the flow (placed by `left`/`top` in its parent), `"absolute"` is relative to the
   window. In the flow, `top`/`left` are offsets.
 - Text nodes have no width of their own, they take the one given by their parent. `<button>` doesn't grow with its label.
+- The UI kit is read by parts: `framework/ui/index.js` has the table of its files (`FILES`: what each one adds
+  to `UI` and to `Elements`), and a file is loaded when one of these is first asked for (`UI.loadAll()` reads
+  them all, `UI.files()` lists them). A new `ui/*.js` file is added to the table: `UIKit.js` fails otherwise.
+  `nunjucks` is read when a template is first compiled, and `dom/standard.js` only for `dom="standard"`
+  (`preload.js` requires it from `__nidiumPreload()`).
+- Inline `style=` and `on:` attributes are compiled once per text (`framework/core/inline.js`). An inherited
+  style (`color`, `fontSize`...) is read by walking up the parents (`ElementStyle.readInherit()`;
+  `canvas.inherit` is what the canvas sets itself), and setting one paints the text under it again, not the
+  boxes nidium paints. The registries of a shadow root (tags, ids) hold their elements weakly.
 - A custom element is a class extending `Elements.Element`, registered with `Elements.name = cls` then `ElementStyle.Inherit(cls)`
   (also needed for an intermediate base class). Define them in an `<assets>` script, it runs before the layout is created.
 - Scripts share one global scope: `const` at the top level of two scripts collide.
@@ -1846,7 +1901,7 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-18): the 221 server tests, the C++ tests (146, and the 71 of `src/Loop`) and the 785
+- Results on V8 (2026-12-18): the 235 server tests, the C++ tests (147, and the 73 of `src/Loop`) and the 806
   frontend tests in 58 suites all pass. The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.
@@ -1923,7 +1978,7 @@ Frontend:
 - `src/Interface/windows`: `UIWindowsInterface`, whose display link is a thread waiting for the vertical blank of the
   display of the window (`IDXGIOutput::WaitForVBlank()`), and `System` (`src/Embed` is found from the executable,
   the frontend binary). `nidium` is a Windows application (no console window, also when opened from the desktop): its logs go to the pipe or file it is given, else to the console of the terminal that started it (`AttachConsole()`, `Frontend/app/windows/main.cpp`), and `--console` or `NIDIUM_CONSOLE=1` opens one. An interactive `cmd` doesn't wait for it (bash and a pipe do): `start /wait`. `NIDIUM_BACKGROUND=1` is silent (the gain of the audio output is 0 unless `NIDIUM_AUDIO_SOUND=1`; `NIDIUM_AUDIO_VOLUME=<0..1>` sets it in any run) and its window is invisible to the user: never active, behind the other windows, fully transparent and click-through (a layered window with an alpha of 0, `WS_EX_TRANSPARENT`), and owned by a hidden window so it's neither in the taskbar nor in Alt+Tab (`UIWindowsInterface::onWindowCreated()`). Its alerts (`window.alert()`, a missing NML) are written to stderr as `[alert] ...`, never shown in a box. It's still drawn and composed by DWM: tests and tools drive it with `simulateMouse()` and capture it with `tools/windows/screenshot.ps1` (`PrintWindow`, which gives its content). Not out of the screens: DWM then doesn't keep the content, `PrintWindow` gives a white window. Never move the real mouse nor send keys at the system level: the user works on the machine. `window.exec()` runs `cmd.exe /c` without a console window.
-- Startup: 190 ms from the process to the first picture of a UI kit application (250 before), and the window is never seen empty. `NIDIUM_STARTUP_TIMING=1` prints each step with the time since the process was created (`Core::Utils::StartupMark()`): read it before and after changing what runs at startup. The two long steps run at the same time: a thread started by the first line of `main()` loads the OpenGL driver (`WarmUpOpenGL()`, `Interface/windows/GLWarmUp.cpp`: 110 ms with the driver of NVIDIA, paid by whoever first asks for a pixel format, and kept for the process) while the main thread loads the framework (60 ms of JS). So the window is only created once the framework is loaded (`UIInterface::createsWindowLate()`, `createWindow()`, `ensureWindow()`): until then the application has its JS objects and its root canvas (`Context::setUIObject(ui, false)`) but no window nor graphics context, `isContextReady()` is false and no frame runs; `Context::initGraphics()` then makes the GL state and the context of the root canvas. `Frontend::Context::getUI()` and `getGLState()` create the window first when it's to come: native code is never given a UI without its window, and what asks too soon only loses the time that was to be saved (the `window asked` line of the timing then comes before `framework loaded`: an `abort()` in `Context::createPendingWindow()` prints who, there is no debugger). What the preload reads at each startup uses `peekUI()` instead (`window.customTitleBar`, which is what the NML asks for until the window has it: `wantsCustomTitleBar()`; `window._inspectorSession()`). The scripts of the application always run with the window (`NML::onAssetsItemReady()`). The window is created hidden and shown by the first frame that is drawn after `ready` (`showsWindowWhenDrawn()`, `showPendingWindow()` in `tick()`, between the drawing and the swap; after 1 s anyway): shown when created, it was seen empty, with the frame and the title bar of the system, for the 100 ms the framework and the layout took. `NIDIUM_NO_GL_WARMUP=1`, `NIDIUM_NO_LATE_WINDOW=1` and `NIDIUM_SHOW_WINDOW_AT_ONCE=1` do as before, to compare. An application replaced in its window (`document.run()`, the dev mode) keeps the window: nothing is late there. macOS and Linux create and show their window as they did (the three functions are virtual and false there). The first run of an executable that was just linked spends about 200 ms more in `SDL_Init()` (seen after each build, not explained): measure the second one.
+- Startup: 190 ms from the process to the first picture of a UI kit application (250 before), and the window is never seen empty. `NIDIUM_STARTUP_TIMING=1` prints each step with the time since the process was created (`Core::Utils::StartupMark()`): read it before and after changing what runs at startup. The two long steps run at the same time: a thread started by the first line of `main()` loads the OpenGL driver (`WarmUpOpenGL()`, `Interface/windows/GLWarmUp.cpp`: 110 ms with the driver of NVIDIA, paid by whoever first asks for a pixel format, and kept for the process) while the main thread loads the framework (30 ms of JS since 2026-12-18, when the UI kit, nunjucks and the DOM of the web became read on demand; 70 before. The framework is now loaded 67 ms after the process starts, and the window, created at 157 ms, is what waits for the driver). So the window is only created once the framework is loaded (`UIInterface::createsWindowLate()`, `createWindow()`, `ensureWindow()`): until then the application has its JS objects and its root canvas (`Context::setUIObject(ui, false)`) but no window nor graphics context, `isContextReady()` is false and no frame runs; `Context::initGraphics()` then makes the GL state and the context of the root canvas. `Frontend::Context::getUI()` and `getGLState()` create the window first when it's to come: native code is never given a UI without its window, and what asks too soon only loses the time that was to be saved (the `window asked` line of the timing then comes before `framework loaded`: an `abort()` in `Context::createPendingWindow()` prints who, there is no debugger). What the preload reads at each startup uses `peekUI()` instead (`window.customTitleBar`, which is what the NML asks for until the window has it: `wantsCustomTitleBar()`; `window._inspectorSession()`). The scripts of the application always run with the window (`NML::onAssetsItemReady()`). The window is created hidden and shown by the first frame that is drawn after `ready` (`showsWindowWhenDrawn()`, `showPendingWindow()` in `tick()`, between the drawing and the swap; after 1 s anyway): shown when created, it was seen empty, with the frame and the title bar of the system, for the 100 ms the framework and the layout took. `NIDIUM_NO_GL_WARMUP=1`, `NIDIUM_NO_LATE_WINDOW=1` and `NIDIUM_SHOW_WINDOW_AT_ONCE=1` do as before, to compare. An application replaced in its window (`document.run()`, the dev mode) keeps the window: nothing is late there. macOS and Linux create and show their window as they did (the three functions are virtual and false there). The first run of an executable that was just linked spends about 200 ms more in `SDL_Init()` (seen after each build, not explained): measure the second one.
 - Video: H.264/HEVC/VP9/AV1 are decoded by D3D11VA; the D3D11 video processor converts each frame to RGBA in a
   texture shared with OpenGL (`WGL_NV_DX_interop2`, `Graphics/VideoFrameImage_win.cpp`), so it never leaves the GPU.
   Without the extension the frames are copied to memory; the rest (10 bits H.264, Theora...) is decoded by the CPU.
