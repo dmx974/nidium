@@ -48,6 +48,33 @@ function width(button) {
 }
 
 /*
+    A file of the kit is read when it's first needed, so after the scripts of the
+    application: one that made a global named load (a function declared in a block of
+    a classic script is one) must not keep the kit from loading. Before UI.loadAll().
+*/
+Tests.register("A file of the UI kit loads whatever the global load() became", function() {
+    const table = UI.files();
+    let pending = null;
+
+    for (const file in table) {
+        const tag = table[file][1].split(" ")[0];
+        const d = Object.getOwnPropertyDescriptor(Elements, tag);
+        if (d && d.get) {
+            pending = tag;
+        }
+    }
+    Assert(pending !== null, "A file of the kit wasn't read yet (this test runs before UI.loadAll())");
+
+    const native = globalThis.load;
+    globalThis.load = function() {};
+    try {
+        Assert.equal(typeof Elements[pending], "function", "<" + pending + "> has its class");
+    } finally {
+        globalThis.load = native;
+    }
+});
+
+/*
     The files of the kit are loaded when something they add is read: the table of
     framework/ui/index.js must list every tag and every name of UI that a file adds.
 */

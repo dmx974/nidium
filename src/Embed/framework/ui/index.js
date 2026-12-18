@@ -19,6 +19,13 @@ load("embed://framework/ui/base.js");
 (function() {
     const Elements = require("Elements");
 
+    /*
+        load() as nidium made it. The files are read long after the scripts of the
+        application ran, and the global of that name can be theirs by then: in a
+        classic script, a function declared in a block replaces it.
+    */
+    const loadScript = load;
+
     const FILES = {
     "button": [ "Button", "ui-button" ],
     "toggle": [ "Toggle", "ui-toggle" ],
@@ -104,7 +111,7 @@ load("embed://framework/ui/base.js");
         loaded.add(file);
 
         try {
-            load(`embed://framework/ui/${file}.js`);
+            loadScript(`embed://framework/ui/${file}.js`);
         } catch (e) {
             /* One component that fails does not take the others with it */
             console.error(`framework/ui/${file}.js : ${e}`);
