@@ -176,7 +176,7 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on Windows (release, OpenGL, 2026-12-18): the 235 server tests and the 806 frontend ones (58 suites) all
+Expected on Windows (release, OpenGL, 2026-12-18): the 235 server tests and the 818 frontend ones (58 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS upstream's
 `v8` branch passed, before the merge, the 203 server tests and 418 of the 420 frontend ones (`V8_PORT.md`; one
 less with `-DNIDIUM_STYLO=OFF`: the styled tree of `Display.js`), with Metal; its two OpenGL builds (see
@@ -1340,6 +1340,9 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
 - The UI kit is read by parts: `framework/ui/index.js` has the table of its files (`FILES`: what each one adds
   to `UI` and to `Elements`), and a file is loaded when one of these is first asked for (`UI.loadAll()` reads
   them all, `UI.files()` lists them). A new `ui/*.js` file is added to the table: `UIKit.js` fails otherwise.
+  A file is read long after the scripts of the application ran: the loader keeps the `load()` it found when the
+  framework was loaded (a classic script that declares a function named `load` in a block replaces the global
+  one, as `demos/starters/sheet` does), and a file of the kit declares nothing in the global scope.
   `nunjucks` is read when a template is first compiled, and `dom/standard.js` only for `dom="standard"`
   (`preload.js` requires it from `__nidiumPreload()`).
 - Inline `style=` and `on:` attributes are compiled once per text (`framework/core/inline.js`). An inherited
@@ -1901,7 +1904,7 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-18): the 235 server tests, the C++ tests (147, and the 73 of `src/Loop`) and the 806
+- Results on V8 (2026-12-18): the 235 server tests, the C++ tests (147, and the 73 of `src/Loop`) and the 818
   frontend tests in 58 suites all pass. The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.
