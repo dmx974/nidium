@@ -32,6 +32,14 @@ namespace Binding {
     compiles lazily, not only the top level. Only the context that was given
     one has a cache (NidiumJS::setCodeCache()), the main one of the frontend.
 
+    Only the content of files is given (what load(), require() and import
+    read, the scripts of an NML), never a string made at run time (what a
+    console or a debugger evaluates, VM.run()) : each would be a file. Nor a
+    source under kMinSize bytes : with Windows on an SSD, a miss costs 10 us
+    (fopen()), writing the file 250 to 350 us, and a hit beats compiling
+    only from 500 bytes of code that runs (from 20 KB of code that doesn't,
+    which V8 only preparses) : under 1 KB a hit saves 10 us at best.
+
     What other code makes of a text and is long to make again (a shader of
     WebGL translated) is kept the same way : get() and put().
 
@@ -41,6 +49,18 @@ class JSCodeCache
 {
 public:
     static const uint64_t kDelayMs = 2000;
+    /* What a smaller source costs to compile is what a hit costs */
+    static const size_t kMinSize = 1024;
+
+    /* What the cache did since it was created (for the tests) */
+    struct Stats
+    {
+        /* Code given to V8 and accepted */
+        uint64_t consumed = 0;
+        /* Files refused : by V8, or altered, or truncated */
+        uint64_t rejected = 0;
+        uint64_t written  = 0;
+    };
 
     /* |dir| is created if needed. Null : no cache */
     static JSCodeCache *Create(const char *dir);
@@ -52,8 +72,8 @@ public:
 
     /*
         A compilation of |len| bytes of UTF-8 at |data| (what the source
-        string is made of; null : not cached). |kind| tells apart the ways a
-        source is compiled.
+        string is made of; null, or under kMinSize : not cached, and no file
+        is looked for). |kind| tells apart the ways a source is compiled.
     */
     class Compilation
     {
@@ -113,6 +133,11 @@ public:
     /* Writes what waited for long enough (all of it if |all|) */
     void flush(v8::Isolate *cx, bool all = false);
 
+    const Stats &stats() const
+    {
+        return m_Stats;
+    }
+
     /*
         What was put() for |key| and |kind| (a letter that isn't one of
         Compilation::Kind), from this run or an earlier one. |key| has
@@ -139,11 +164,12 @@ private:
     /* The file of |len| bytes at |data| compiled or made as |kind| */
     std::string fileOf(const char *data, size_t len, char kind) const;
     /* What a file has, checked; false (and the file removed) otherwise */
-    static bool Read(const std::string &file, uint8_t **bytes, int *length);
+    bool read(const std::string &file, uint8_t **bytes, int *length);
     void write(const std::string &file, const uint8_t *data, int length);
 
     std::string m_Dir;
     std::vector<Pending *> m_Pending;
+    Stats m_Stats;
 };
 
 } // namespace Binding

@@ -116,6 +116,12 @@ extern "C" int setenv(const char *name, const char *value, int overwrite)
     return _putenv_s(name, value) == 0 ? 0 : -1;
 }
 
+/* An empty value removes the variable */
+extern "C" int unsetenv(const char *name)
+{
+    return _putenv_s(name, "") == 0 ? 0 : -1;
+}
+
 extern "C" char *realpath(const char *path, char *resolved)
 {
     char full[PATH_MAX];

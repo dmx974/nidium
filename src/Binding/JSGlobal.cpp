@@ -190,7 +190,7 @@ bool JSGlobal::JS_load(v8::Isolate *cx, JSCallArgs &args)
         return JSUtils::ReportError(cx, "load() failed read script");
     }
 
-    if (!m_JS->LoadScriptContent(content, len, scriptpath.path())) {
+    if (!m_JS->LoadScriptContent(content, len, scriptpath.path(), true)) {
         /* What the script threw goes up to who called load() */
         if (!cx->HasPendingException()) {
             JSUtils::ReportError(cx, "load() failed to load script");

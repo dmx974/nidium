@@ -169,7 +169,7 @@ std::string JSCodeCache::fileOf(const char *data, size_t len, char kind) const
     return m_Dir + name;
 }
 
-bool JSCodeCache::Read(const std::string &file, uint8_t **bytes, int *length)
+bool JSCodeCache::read(const std::string &file, uint8_t **bytes, int *length)
 {
     FILE *fd = fopen(file.c_str(), "rb");
 
@@ -209,6 +209,7 @@ bool JSCodeCache::Read(const std::string &file, uint8_t **bytes, int *length)
 
     /* Made again */
     if (!*bytes) {
+        m_Stats.rejected++;
         remove(file.c_str());
     }
 
@@ -229,7 +230,7 @@ bool JSCodeCache::get(const std::string &key, char kind, std::string *value)
     uint8_t *bytes;
     int length;
 
-    if (!Read(file, &bytes, &length)) {
+    if (!this->read(file, &bytes, &length)) {
         return false;
     }
 
@@ -293,8 +294,11 @@ void JSCodeCache::write(const std::string &file, const uint8_t *data, int length
 
         if (rename(tmp.c_str(), file.c_str()) != 0) {
             remove(tmp.c_str());
+            return;
         }
     }
+
+    m_Stats.written++;
 }
 // }}}
 
@@ -305,7 +309,8 @@ JSCodeCache::Compilation::Compilation(v8::Isolate *cx,
                                       Kind kind)
     : m_Cx(cx), m_Cache(JSCodeCache::Get(cx))
 {
-    if (!m_Cache || !data) {
+    /* No file is looked for */
+    if (!m_Cache || !data || len < kMinSize) {
         m_Cache = nullptr;
         return;
     }
@@ -315,7 +320,7 @@ JSCodeCache::Compilation::Compilation(v8::Isolate *cx,
     uint8_t *bytes;
     int length;
 
-    if (Read(m_File, &bytes, &length)) {
+    if (m_Cache->read(m_File, &bytes, &length)) {
         m_Data = new v8::ScriptCompiler::CachedData(
             bytes, length, v8::ScriptCompiler::CachedData::BufferOwned);
         m_Consuming = true;
@@ -338,12 +343,19 @@ bool JSCodeCache::Compilation::needed(const v8::ScriptCompiler::Source &source)
         const v8::ScriptCompiler::CachedData *data = source.GetCachedData();
 
         if (!data || !data->rejected) {
+            m_Cache->m_Stats.consumed++;
             return false;
         }
 
+        m_Cache->m_Stats.rejected++;
         remove(m_File.c_str());
     }
 
+    /*
+        Once per file : a script given to load() a thousand times before it's
+        written waits here once (and is read from its file once it is). A
+        list, scanned : it only has what was compiled in the last seconds.
+    */
     for (Pending *pending : m_Cache->m_Pending) {
         if (pending->file == m_File) {
             return false;

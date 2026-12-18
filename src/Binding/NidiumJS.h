@@ -123,7 +123,15 @@ public:
     static int LoadScriptReturn(v8::Isolate *cx,
                                 const char *filename,
                                 v8::Local<v8::Value> *ret);
-    int LoadScriptContent(const char *data, size_t len, const char *filename);
+    /*
+        |cached| : what V8 compiles is kept on the disk (Binding/JSCodeCache.h),
+        for the content of a file (or of the inline script of an NML), never
+        for a string made at run time (a console, a debugger, a shortcut)
+    */
+    int LoadScriptContent(const char *data,
+                          size_t len,
+                          const char *filename,
+                          bool cached = false);
 
     char *LoadScriptContentAndGetResult(const char *data,
                                         size_t len,
@@ -212,7 +220,8 @@ private:
     bool evaluate(const char *data,
                   size_t len,
                   const char *filename,
-                  v8::Local<v8::Value> *rval);
+                  v8::Local<v8::Value> *rval,
+                  bool cached);
 
     JSModuleLoader *m_ModuleLoader = nullptr;
     JSModules *m_Modules           = nullptr;

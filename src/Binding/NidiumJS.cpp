@@ -824,7 +824,8 @@ int NidiumJS::LoadScriptReturn(v8::Isolate *cx,
 
 int NidiumJS::LoadScriptContent(const char *data,
                                 size_t len,
-                                const char *filename)
+                                const char *filename,
+                                bool cached)
 {
     if (!len) {
         /* silently success */
@@ -833,13 +834,14 @@ int NidiumJS::LoadScriptContent(const char *data,
 
     v8::HandleScope scope(m_Cx);
 
-    return this->evaluate(data, len, filename, nullptr) ? 1 : 0;
+    return this->evaluate(data, len, filename, nullptr, cached) ? 1 : 0;
 }
 
 bool NidiumJS::evaluate(const char *data,
                         size_t len,
                         const char *filename,
-                        v8::Local<v8::Value> *rval)
+                        v8::Local<v8::Value> *rval,
+                        bool cached)
 {
     JSAutoEntry entry(m_Cx);
 
@@ -882,7 +884,7 @@ bool NidiumJS::evaluate(const char *data,
     v8::ScriptOrigin origin(JSUtils::NewString(m_Cx, filename));
     v8::Local<v8::Script> script;
     v8::Local<v8::Value> result;
-    JSCodeCache::Compilation cache(m_Cx, data, len,
+    JSCodeCache::Compilation cache(m_Cx, cached ? data : nullptr, len,
                                    m_JSStrictMode
                                        ? JSCodeCache::Compilation::kKind_StrictScript
                                        : JSCodeCache::Compilation::kKind_Script);
@@ -918,7 +920,8 @@ char *NidiumJS::LoadScriptContentAndGetResult(const char *data,
     v8::HandleScope scope(m_Cx);
     v8::Local<v8::Value> rval;
 
-    if (!this->evaluate(data, len, filename, &rval)) {
+    /* What a prompt evaluates : never kept */
+    if (!this->evaluate(data, len, filename, &rval, false)) {
         return NULL;
     }
 
@@ -981,7 +984,7 @@ int NidiumJS::LoadScript(const char *filename)
         return 0;
     }
 
-    int ret = this->LoadScriptContent(data, len, filename);
+    int ret = this->LoadScriptContent(data, len, filename, true);
 
     free(data);
 

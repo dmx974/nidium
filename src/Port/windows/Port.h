@@ -85,6 +85,7 @@ char *strcasestr(const char *haystack, const char *needle);
 int asprintf(char **strp, const char *fmt, ...);
 int vasprintf(char **strp, const char *fmt, va_list ap);
 int setenv(const char *name, const char *value, int overwrite);
+int unsetenv(const char *name);
 /* The absolute path, with '/' as separator. NULL if it doesn't exist */
 char *realpath(const char *path, char *resolved);
 

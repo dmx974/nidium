@@ -529,7 +529,7 @@ void NML::onAssetsItemReady(Assets::Item *item)
                                              item->m_IsInline);
                 } else {
                     m_Njs->LoadScriptContent((char *)data, len,
-                                             item->getName());
+                                             item->getName(), true);
                 }
 
                 Core::Utils::StartupMark(item->getName() ? item->getName() : "script");
