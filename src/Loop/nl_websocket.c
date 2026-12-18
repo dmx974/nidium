@@ -21,6 +21,9 @@
 #define WS_GUID "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 enum {
+    WS_FRAME_CONTINUATION = 0x0,
+    WS_FRAME_TEXT         = 0x1,
+    WS_FRAME_BINARY       = 0x2,
     WS_CTRL_FRAME_CLOSE = 0x8,
     WS_CTRL_FRAME_PING  = 0x9,
     WS_CTRL_FRAME_PONG  = 0xA
@@ -48,6 +51,10 @@ void nl_ws_init(websocket_state *state, int isclient)
     state->step       = WS_STEP_START;
     state->data       = NULL;
     state->error      = 0;
+
+    state->message        = NULL;
+    state->message_len    = 0;
+    state->message_opcode = 0;
     state->key.pos    = 0;
     state->close_sent = 0;
     state->is_client  = isclient;
@@ -56,6 +63,23 @@ void nl_ws_init(websocket_state *state, int isclient)
     state->frame_payload.extended_length = 0;
     state->frame_pos                     = 0;
     state->data_inkey                    = 0;
+}
+
+static void nl_ws_drop_message(websocket_state *state)
+{
+    free(state->message);
+
+    state->message        = NULL;
+    state->message_len    = 0;
+    state->message_opcode = 0;
+}
+
+void nl_ws_release(websocket_state *state)
+{
+    free(state->data);
+    state->data = NULL;
+
+    nl_ws_drop_message(state);
 }
 
 char *nl_ws_compute_key(const char *key, unsigned int key_len)
@@ -83,12 +107,43 @@ char *nl_ws_compute_key(const char *key, unsigned int key_len)
     return b64; /* must be released */
 }
 
+/* What a socket does of data it was given, when it isn't the one written */
+static void nl_ws_release_data(unsigned char *data,
+                                   nl_socket_data_autorelease data_type)
+{
+    if (data_type == NL_DATA_AUTORELEASE) {
+        free(data);
+    }
+}
+
 void nl_ws_write(websocket_state *state, unsigned char *data, size_t len,
                   int binary, nl_socket_data_autorelease data_type)
 {
     unsigned char payload_head[32] = { 0x80 | (binary ? 0x02 : 0x01) };
     size_t payload_length          = 0;
     nl_socket *socket_client      = state->socket;
+    unsigned char *masked          = NULL;
+    uint32_t cipherKey             = 0;
+
+    if (state->is_client /* Masking */ && socket_client != NULL) {
+        const uint8_t *key;
+
+        /*
+            Masked in a copy, made before anything is written : the data is
+            the one of the caller, which must find it as it was.
+        */
+        if ((masked = malloc(len ? len : 1)) == NULL) {
+            nl_ws_release_data(data, data_type);
+            return;
+        }
+
+        cipherKey = nl_random32(socket_client->net);
+        key       = (const uint8_t *)&cipherKey;
+
+        for (size_t i = 0; i < len; i++) {
+            masked[i] = data[i] ^ key[i % 4];
+        }
+    }
 
     if (len <= 125) {
         payload_head[1] = (unsigned char)len & 0x7F;
@@ -123,17 +178,15 @@ void nl_ws_write(websocket_state *state, unsigned char *data, size_t len,
     NL_socket_write(socket_client, payload_head, payload_length,
                      NL_DATA_COPY);
 
-    if (state->is_client /* Masking */) {
-        uint32_t cipherKey = nl_random32(socket_client->net);
-        /* in-place ciphering */
-        for (int i = 0; i < len; i++) {
-            data[i] ^= ((uint8_t *)&cipherKey)[i % 4];
-        }
-
+    if (masked != NULL) {
         NL_socket_write(socket_client, &cipherKey, sizeof(uint32_t),
                          NL_DATA_COPY);
+        /* The socket frees the copy, and the data if it was given to it */
+        NL_socket_write(socket_client, masked, len, NL_DATA_AUTORELEASE);
+        nl_ws_release_data(data, data_type);
+    } else {
+        NL_socket_write(socket_client, data, len, data_type);
     }
-    NL_socket_write(socket_client, data, len, data_type);
     NL_socket_uncork(socket_client);
 }
 
@@ -212,14 +265,60 @@ static int nl_ws_refuse_frame(websocket_state *websocket)
 {
     nl_ws_close(websocket);
 
-    if (websocket->data) {
-        free(websocket->data);
-        websocket->data = NULL;
-    }
+    nl_ws_release(websocket);
 
     websocket->step = WS_STEP_END;
 
     return 0;
+}
+
+/*
+    Adds the frame that ends to the message it continues.
+    Returns 0 if it can't be.
+*/
+static int nl_ws_append_to_message(websocket_state *websocket)
+{
+    size_t len = websocket->data_inkey;
+    unsigned char *message;
+
+    if (len == 0) {
+        return 1;
+    }
+
+    if (len > NL_WS_MAX_PAYLOAD_SIZE - websocket->message_len) {
+        return 0;
+    }
+
+    message = realloc(websocket->message, websocket->message_len + len + 1);
+    if (message == NULL) {
+        return 0;
+    }
+
+    memcpy(message + websocket->message_len, websocket->data, len);
+
+    websocket->message      = message;
+    websocket->message_len += len;
+
+    message[websocket->message_len] = '\0';
+
+    return 1;
+}
+
+/* The last frame of a message came : the message is given as one frame is */
+static void nl_ws_deliver_message(websocket_state *websocket)
+{
+    unsigned char *message = websocket->message;
+    size_t len             = websocket->message_len;
+    int binary             = websocket->message_opcode == WS_FRAME_BINARY;
+
+    /* Nothing of it is in the state while the callback runs */
+    websocket->message        = NULL;
+    websocket->message_len    = 0;
+    websocket->message_opcode = 0;
+
+    websocket->on_frame(websocket, message, len, binary);
+
+    free(message);
 }
 
 static int nl_ws_process_end_message(websocket_state *websocket);
@@ -231,6 +330,13 @@ static int nl_ws_process_end_message(websocket_state *websocket);
 static int nl_ws_length_done(websocket_state *websocket)
 {
     if (websocket->frame_payload.extended_length > NL_WS_MAX_PAYLOAD_SIZE) {
+        return nl_ws_refuse_frame(websocket);
+    }
+
+    /* A message in several frames has the limit of one in a frame */
+    if ((websocket->frame_payload.start & 0x0F) == WS_FRAME_CONTINUATION
+        && websocket->frame_payload.extended_length
+               > NL_WS_MAX_PAYLOAD_SIZE - websocket->message_len) {
         return nl_ws_refuse_frame(websocket);
     }
 
@@ -251,25 +357,51 @@ static int nl_ws_length_done(websocket_state *websocket)
 static int nl_ws_process_end_message(websocket_state *websocket)
 {
     unsigned char opcode = websocket->frame_payload.start & 0x0F;
+    int fin              = websocket->frame_payload.start & 0x80;
     int retval           = 1;
 
     switch (opcode) {
-        case 0x8: /* Close frame */
+        case WS_CTRL_FRAME_CLOSE:
             nl_ws_close(websocket);
             retval = 0; /* Don't process anything more */
             break;
-        case 0x9: /* Ping frame */
+        case WS_CTRL_FRAME_PING:
             nl_ws_pong(websocket);
             break;
-        case 0xA: /* Pong frame */
+        case WS_CTRL_FRAME_PONG:
             break;
-        case 0x1: /* ASCII frame */
-            websocket->on_frame(websocket, websocket->data,
-                                websocket->data_inkey, 0);
+        case WS_FRAME_TEXT:
+        case WS_FRAME_BINARY:
+            if (websocket->message_opcode) {
+                /*
+                    The message before didn't end : only control frames
+                    come between the frames of a message
+                */
+                return nl_ws_refuse_frame(websocket);
+            }
+
+            if (fin) {
+                websocket->on_frame(websocket, websocket->data,
+                                    websocket->data_inkey,
+                                    opcode == WS_FRAME_BINARY);
+            } else {
+                /* The first frame of a message : kept until its last one */
+                websocket->message        = websocket->data;
+                websocket->message_len    = websocket->data_inkey;
+                websocket->message_opcode = opcode;
+                websocket->data           = NULL;
+            }
             break;
-        case 0x2: /* Binary frame */
-            websocket->on_frame(websocket, websocket->data,
-                                websocket->data_inkey, 1);
+        case WS_FRAME_CONTINUATION:
+            if (!websocket->message_opcode
+                || !nl_ws_append_to_message(websocket)) {
+                /* Nothing to continue, or more than a message can have */
+                return nl_ws_refuse_frame(websocket);
+            }
+
+            if (fin) {
+                nl_ws_deliver_message(websocket);
+            }
             break;
         default:
             NL_ERROR("loop", "[Websocket] Got an unknown frame with opcode %.2x\n", opcode);

@@ -81,6 +81,9 @@ WebSocketClient::WebSocketClient(uint16_t port,
                     &rdata[0], NIDIUM_WEBSOCKET_KEY_BYTES);
 
     m_ComputedKey = nl_ws_compute_key(m_HandShakeKey, strlen(m_HandShakeKey));
+
+    /* Nothing to release until a connection made something of it */
+    nl_ws_init(&m_WSState, 1);
 }
 
 bool WebSocketClient::connect(bool ssl, nl_global *net, bool verifyCertificate)
@@ -166,12 +169,16 @@ WebSocketClient::~WebSocketClient()
         NL_socket_remove_callbacks(m_Socket);
         NL_socket_shutdown_now(m_Socket);
     }
+
+    /* A frame or a message the server didn't end */
+    nl_ws_release(&m_WSState);
 }
 // }}}
 
 // {{{ WebSocketClient events
 void WebSocketClient::onConnected()
 {
+    nl_ws_release(&m_WSState);
     nl_ws_init(&m_WSState, 1);
     m_WSState.socket   = m_Socket;
     m_WSState.on_frame = nidium_on_ws_client_frame;
