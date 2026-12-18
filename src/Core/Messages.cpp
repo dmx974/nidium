@@ -81,7 +81,7 @@ public:
         msg->setDest(this);
         m_Pending++;
 
-        g_MessagesList->postMessage(msg);
+        g_MessagesList->postMessage(msg, &m_Chain);
 
         return true;
     }
@@ -125,6 +125,8 @@ public:
 
     /* Messages in the list */
     std::atomic<int32_t> m_Pending{0};
+    /* The same, for the list (its lock) : removed without a search */
+    SharedMessages::Chain m_Chain;
     /* The thread that created the object */
     const pthread_t m_Genesis;
 
@@ -250,7 +252,7 @@ void Messages::cleanupMessages()
 
     /* Nothing can be added anymore : the list is only read when needed */
     if (m_Target->m_Pending != 0 && g_MessagesList) {
-        g_MessagesList->delMessagesForDest(m_Target);
+        g_MessagesList->delMessagesOfChain(&m_Target->m_Chain);
     }
 }
 
@@ -383,7 +385,7 @@ void Messages::listenFor(Events *obj, bool enable)
 void Messages::delMessages(int event)
 {
     if (m_Target->m_Pending != 0 && g_MessagesList) {
-        g_MessagesList->delMessagesForDest(m_Target, event);
+        g_MessagesList->delMessagesOfChain(&m_Target->m_Chain, event);
     }
 }
 

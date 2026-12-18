@@ -372,3 +372,33 @@ TEST_F(MessagesTest, NoReader)
 
     Messages::InitReader(net);
 }
+
+TEST_F(MessagesTest, ObjectGoingAmongTheMessagesOfOthers)
+{
+    Stats stats, otherStats;
+    Receiver other(&otherStats);
+    Receiver *receiver = new Receiver(&stats);
+
+    /* Interleaved : the ones of |receiver| are taken out of the middle */
+    for (int i = 0; i < 100; i++) {
+        other.postMessage(NewPayload(i), Receiver::kPayload, true);
+        receiver->postMessage(NewPayload(i), Receiver::kPayload, true);
+        receiver->postMessage(NewPayload(i), Receiver::kOther, true);
+    }
+
+    receiver->delMessages(Receiver::kOther);
+    EXPECT_EQ(stats.lost, 100);
+
+    delete receiver;
+    EXPECT_EQ(stats.lost, 200);
+
+    other.postMessage(static_cast<void *>(nullptr), Receiver::kStop, true);
+    run();
+
+    EXPECT_EQ(stats.delivered, 0);
+    ASSERT_EQ(otherStats.values.size(), 100u);
+    for (int i = 0; i < 100; i++) {
+        EXPECT_EQ(otherStats.values[i], i);
+    }
+    EXPECT_FALSE(other.hasPendingMessages());
+}

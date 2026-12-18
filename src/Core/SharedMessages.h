@@ -30,6 +30,19 @@ typedef struct _nidium_shared_message
 class SharedMessages
 {
 public:
+    class Message;
+
+    /*
+        The messages of one receiver, in the order they were posted : what
+        delMessages() goes through, instead of the whole list. Only used
+        with the lock of the list held.
+    */
+    struct Chain
+    {
+        Message *first = nullptr;
+        Message *last  = nullptr;
+    };
+
     class Message
     {
     public:
@@ -91,9 +104,16 @@ public:
             return m_Type;
         }
 
+        /* The message posted after this one, and the one before */
         Message *prev;
+        Message *next = nullptr;
         Args m_Args;
         uint32_t m_Priv;
+
+        /* The messages of the same receiver, when it has a chain */
+        Chain *m_Chain        = nullptr;
+        Message *m_ChainPrev = nullptr;
+        Message *m_ChainNext = nullptr;
 
     private:
         union
@@ -114,10 +134,15 @@ public:
     ~SharedMessages();
 
     void postMessage(Message *msg);
+    /* A message that is also added to |chain| */
+    void postMessage(Message *msg, Chain *chain);
     void postMessage(void *dataptr, int event);
     void postMessage(uint64_t dataint, int event);
     Message *readMessage(bool stopOnAsync = false);
+    /* Goes through the whole list */
     void delMessagesForDest(void *dest, int event = -1);
+    /* Only through |chain| */
+    void delMessagesOfChain(Chain *chain, int event = -1);
     void setCleaner(nidium_shared_message_cleaner cleaner)
     {
         m_Cleaner = cleaner;
@@ -147,7 +172,10 @@ private:
 
     nidium_shared_message_cleaner m_Cleaner;
 
-    void addMessage(Message *msg);
+    void addMessage(Message *msg, Chain *chain = nullptr);
+    /* Out of the list (and of its chain), the lock held */
+    void unlink(Message *msg);
+    void drop(Message *msg);
 };
 
 } // namespace Core
