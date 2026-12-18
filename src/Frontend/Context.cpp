@@ -725,7 +725,15 @@ bool Context::frame(bool draw)
 
     LayerizeContext ctx;
     Canvas2DContext *rootctx;
-    std::vector<ComposeContext> compList;
+    /*
+        The lists of a frame are the same size as the one before : they keep
+        their memory from a frame to the next (a frame is only run by the
+        thread of the loop).
+    */
+    static std::vector<ComposeContext> compListScratch;
+    std::vector<ComposeContext> &compList = compListScratch;
+
+    compList.clear();
 
     /* isInFrame() until any return */
     struct InFrame
@@ -883,8 +891,25 @@ bool Context::frame(bool draw)
 
     float ratio = Interface::SystemInterface::GetInstance()->backingStorePixelRatio();
 
-    std::vector<Composed> composed(compList.size());
-    std::vector<Composition> composition;
+    static std::vector<Composed> composedScratch;
+    static std::vector<Composition> compositionSpare;
+
+    /* What a frame holds (pictures, images) isn't kept past it */
+    struct ReleaseComposed
+    {
+        std::vector<Composed> &m_List;
+        ~ReleaseComposed()
+        {
+            m_List.clear();
+        }
+    } releaseComposed{ composedScratch };
+
+    std::vector<Composed> &composed = composedScratch;
+    std::vector<Composition> composition = std::move(compositionSpare);
+
+    composed.clear();
+    composed.resize(compList.size());
+    composition.clear();
     /* Every canvas tells whether its pixels changed */
     bool known = true;
 
@@ -1250,14 +1275,16 @@ bool Context::frame(bool draw)
 
         if (!whole && damage.isEmpty()) {
             /* What changed has no pixel in the window (out of its clip, no size) */
-            m_Drawn = std::move(composition);
-            drawn   = false;
+            compositionSpare = std::move(m_Drawn);
+            m_Drawn          = std::move(composition);
+            drawn            = false;
         }
     }
 
     if (drawn) {
         m_DrawnTimes = same ? m_DrawnTimes + 1 : 1;
         m_DrawnKnown = known;
+        compositionSpare = std::move(m_Drawn);
         m_Drawn      = std::move(composition);
         m_ForceDraw  = false;
         m_DrawnFrameCount++;
