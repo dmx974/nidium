@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <algorithm>
 #include <string>
 #include <utility>
 #include <vector>
@@ -165,6 +166,43 @@ TEST(Websocket, MaskedMessageInSeveralFrames)
     EXPECT_EQ(ws_messages[0].second, 1);
 
     nl_ws_release(&wss);
+}
+
+/*
+    A masked payload given in pieces of any size : it's unmasked by words,
+    from the byte of the key each piece starts at.
+*/
+TEST(Websocket, MaskedPayloadInPieces)
+{
+    websocket_state wss;
+    const unsigned char key[4] = { 0x12, 0x34, 0x56, 0x78 };
+    std::string payload;
+    std::vector<char> frame = { '\x82', '\xFE', 0x03, '\xE8' }; /* 1000 */
+
+    for (int i = 0; i < 1000; i++) {
+        payload += static_cast<char>(i * 31 + 7);
+    }
+
+    frame.insert(frame.end(), key, key + 4);
+    for (size_t i = 0; i < payload.size(); i++) {
+        frame.push_back(static_cast<char>(payload[i] ^ key[i % 4]));
+    }
+
+    for (size_t step = 1; step <= 13; step++) {
+        ws_start(&wss);
+
+        for (size_t pos = 0; pos < frame.size(); pos += step) {
+            nl_ws_process_frame(&wss, frame.data() + pos,
+                                std::min(step, frame.size() - pos));
+        }
+
+        ASSERT_EQ(ws_frames, 1) << step;
+        EXPECT_TRUE(ws_messages[0].first == payload) << step;
+        EXPECT_EQ(ws_messages[0].second, 1);
+        EXPECT_EQ(wss.step, WS_STEP_START);
+
+        nl_ws_release(&wss);
+    }
 }
 
 TEST(Websocket, FramesOutOfOrder)

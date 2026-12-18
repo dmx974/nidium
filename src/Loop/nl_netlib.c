@@ -83,6 +83,7 @@ nl_global *NL_init()
 
     net->failed_write_count    = 0;
     net->total_memory_buffered = 0;
+    net->ws_keys.left          = 0;
 
 #ifdef _WIN32
     /* nl_random_bytes() */

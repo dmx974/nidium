@@ -31,18 +31,51 @@ enum {
 
 static void nl_ws_send_frame(websocket_state *state, int opcode);
 
+/* A key to mask a frame : the system gives them 64 at a time */
 static uint32_t nl_random32(nl_global *net)
 {
-    uint32_t ret;
-
+    if (net->ws_keys.left == 0) {
 #ifdef _WIN32
-    (void)net;
-    nl_random_bytes(&ret, sizeof(uint32_t));
+        nl_random_bytes(net->ws_keys.keys, sizeof(net->ws_keys.keys));
 #else
-    read(net->urandom_fd, &ret, sizeof(uint32_t));
+        if (read(net->urandom_fd, net->ws_keys.keys, sizeof(net->ws_keys.keys))
+            != (ssize_t)sizeof(net->ws_keys.keys)) {
+            NL_ERROR("loop", "[Websocket] Failed to read random bytes\n");
+        }
 #endif
+        net->ws_keys.left = sizeof(net->ws_keys.keys) / sizeof(uint32_t);
+    }
 
-    return ret;
+    return net->ws_keys.keys[--net->ws_keys.left];
+}
+
+/*
+    dst = src xor the key, from the byte "phase" of the key on, 8 bytes at a
+    time (dst and src can be the same).
+*/
+static void nl_ws_mask(unsigned char *dst, const unsigned char *src,
+                       size_t len, const unsigned char key[4], size_t phase)
+{
+    unsigned char k[8];
+    uint64_t k64;
+    size_t i;
+
+    for (i = 0; i < 8; i++) {
+        k[i] = key[(phase + i) % 4];
+    }
+    memcpy(&k64, k, 8);
+
+    for (i = 0; i + 8 <= len; i += 8) {
+        uint64_t w;
+
+        memcpy(&w, src + i, 8);
+        w ^= k64;
+        memcpy(dst + i, &w, 8);
+    }
+
+    for (; i < len; i++) {
+        dst[i] = src[i] ^ k[i % 4];
+    }
 }
 
 void nl_ws_init(websocket_state *state, int isclient)
@@ -126,8 +159,6 @@ void nl_ws_write(websocket_state *state, unsigned char *data, size_t len,
     uint32_t cipherKey             = 0;
 
     if (state->is_client /* Masking */ && socket_client != NULL) {
-        const uint8_t *key;
-
         /*
             Masked in a copy, made before anything is written : the data is
             the one of the caller, which must find it as it was.
@@ -138,11 +169,8 @@ void nl_ws_write(websocket_state *state, unsigned char *data, size_t len,
         }
 
         cipherKey = nl_random32(socket_client->net);
-        key       = (const uint8_t *)&cipherKey;
 
-        for (size_t i = 0; i < len; i++) {
-            masked[i] = data[i] ^ key[i % 4];
-        }
+        nl_ws_mask(masked, data, len, (const unsigned char *)&cipherKey, 0);
     }
 
     if (len <= 125) {
@@ -522,15 +550,30 @@ void nl_ws_process_frame(websocket_state *websocket, const char *buf,
                     }
                 }
 
-                websocket->data[websocket->data_inkey]
-                    = websocket->mask
-                          ? *pData
-                                ^ websocket->key.val[websocket->data_inkey % 4]
-                          : *pData;
+            {
+                /* What this buffer has of the payload, at once */
+                size_t n = len - pos;
 
-                websocket->data_inkey++;
+                if (n > websocket->frame_payload.extended_length) {
+                    n = (size_t)websocket->frame_payload.extended_length;
+                }
 
-                if (--websocket->frame_payload.extended_length == 0) {
+                if (websocket->mask) {
+                    nl_ws_mask(websocket->data + websocket->data_inkey, pData,
+                               n, websocket->key.val,
+                               (size_t)websocket->data_inkey);
+                } else {
+                    memcpy(websocket->data + websocket->data_inkey, pData, n);
+                }
+
+                websocket->data_inkey += (int)n;
+                websocket->frame_payload.extended_length -= n;
+
+                /* The loop moves by the last one */
+                pos += n - 1;
+                pData += n - 1;
+
+                if (websocket->frame_payload.extended_length == 0) {
                     websocket->data[websocket->data_inkey] = '\0';
 
                     if (!nl_ws_process_end_message(websocket)) {
@@ -540,6 +583,7 @@ void nl_ws_process_frame(websocket_state *websocket, const char *buf,
                     websocket->frame_pos = -1;
                 }
                 break;
+            }
             default:
                 break;
         }

@@ -98,6 +98,16 @@ struct _nl_global {
     } turn;
 
     int urandom_fd;
+
+    /*
+        The masking keys of the WebSocket clients, read from the system 64
+        at a time : not a system call for each frame.
+    */
+    struct {
+        uint32_t keys[64];
+        unsigned int left;
+    } ws_keys;
+
     nl_logger_t logger;
 };
 
