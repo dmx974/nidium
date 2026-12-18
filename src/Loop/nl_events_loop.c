@@ -153,7 +153,8 @@ static void nl_loop_dispatch_socket(nl_global *net,
 
                     nl_socket_connected(cursocket);
 
-                } else {
+                } else if (!nl_socket_connect_next(cursocket)) {
+                    /* No other address of the name to try */
                     nl_socket_destroy(cursocket);
                 }
             }

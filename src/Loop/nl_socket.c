@@ -453,6 +453,51 @@ retry_connect:
     return 0;
 }
 
+/*
+    The connection failed : the next address of the name, on a new
+    descriptor (one that failed to connect can't connect again everywhere).
+    0 when there is none left : the caller closes the socket. Otherwise the
+    attempt is made, and the socket is closed if it fails at once.
+*/
+int nl_socket_connect_next(nl_socket *sock)
+{
+    nl_global *net = sock->net;
+    char ip[INET_ADDRSTRLEN];
+    int fd, nodelay = 1;
+
+    if (sock->dns_next.next >= sock->dns_next.count
+        || (sock->states.proto != NL_SOCKET_PT_TCP
+            && sock->states.proto != NL_SOCKET_PT_SSL)) {
+        return 0;
+    }
+
+    if (inet_ntop(AF_INET, &sock->dns_next.addrs[sock->dns_next.next++],
+                  ip, sizeof(ip))
+            == NULL
+        || (fd = socket(AF_INET, SOCK_STREAM, 0)) == -1) {
+        return 0;
+    }
+
+    if (setnonblocking(fd) == -1) {
+        sclose(fd);
+        return 0;
+    }
+
+    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, (char *)&nodelay, sizeof(nodelay));
+
+    NL_DEBUG("loop", "[Socket] Can't connect, trying %s\n", ip);
+
+    events_del(sock->s.fd, net);
+    sclose(sock->s.fd);
+
+    sock->s.fd = fd;
+
+    /* Closes the socket when it fails */
+    nl_socket_connect_ready_to_connect(ip, sock, ARES_SUCCESS);
+
+    return 1;
+}
+
 int NL_socket_connect(nl_socket *socket, uint16_t port,
                        const char *remote_ip_host, uint16_t localport)
 {
@@ -478,9 +523,12 @@ int NL_socket_connect(nl_socket *socket, uint16_t port,
     }
 
 #ifdef _HAS_ARES_SUPPORT
-    socket->dns_state
-        = nl_gethostbyname(remote_ip_host, nl_socket_connect_ready_to_connect,
-                            socket, socket->net);
+    socket->dns_next.next = 0;
+
+    socket->dns_state = nl_gethostbyname_all(
+        remote_ip_host, nl_socket_connect_ready_to_connect, socket,
+        socket->net, socket->dns_next.addrs, &socket->dns_next.count,
+        sizeof(socket->dns_next.addrs) / sizeof(socket->dns_next.addrs[0]));
 
     /*
         The callback can be executed right away (IP address, name in

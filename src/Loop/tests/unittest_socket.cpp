@@ -447,3 +447,81 @@ TEST(Socket, BulkRead)
 
     NL_destroy(g_net);
 }
+
+/* The loop's tests don't have the POSIX functions of src/Port on Windows */
+#ifdef _WIN32
+#define test_setenv(name, value) _putenv_s(name, value)
+#define test_unsetenv(name) _putenv_s(name, "")
+#else
+#define test_setenv(name, value) setenv(name, value, 1)
+#define test_unsetenv(name) unsetenv(name)
+#endif
+
+struct next_test
+{
+    int connected;
+    int disconnected;
+};
+
+static void next_connected(nl_socket *s, nl_global *net, void *arg)
+{
+    ((struct next_test *)arg)->connected++;
+    NL_loop_stop();
+}
+
+static void next_disconnected(nl_socket *s, nl_global *net, void *arg)
+{
+    ((struct next_test *)arg)->disconnected++;
+    NL_loop_stop();
+}
+
+/*
+    A name with two addresses, of which the first refuses : the second one
+    is tried. The name is given by a hosts file of the test (CARES_HOSTS).
+*/
+TEST(Socket, NextAddress)
+{
+    struct next_test t = { 0, 0 };
+    const char *tmp    = getenv("TEMP") ? getenv("TEMP") : "/tmp";
+    std::string hosts  = std::string(tmp) + "/nl-unittest-hosts";
+    FILE *fp           = fopen(hosts.c_str(), "w");
+
+    ASSERT_TRUE(fp != NULL);
+    fputs("127.0.0.2 next.nl.test\n127.0.0.1 next.nl.test\n", fp);
+    fclose(fp);
+
+    test_setenv("CARES_HOSTS", hosts.c_str());
+
+    nl_global *g_net = NL_init();
+    nl_socket *server, *client;
+
+    /* Only on 127.0.0.1 : 127.0.0.2 refuses */
+    server = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_net);
+    ASSERT_NE(NL_socket_listen(server, 47332, "127.0.0.1", 0, 1), -1);
+
+    client = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_net);
+    client->callbacks.on_connected  = next_connected;
+    client->callbacks.on_disconnect = next_disconnected;
+    client->callbacks.arg           = &t;
+    ASSERT_NE(NL_socket_connect(client, 47332, "next.nl.test", 0), -1);
+
+    NL_timer_create(g_net, 10000, cork_stop, NULL);
+
+    auto start = std::chrono::steady_clock::now();
+    nl_running = 1;
+    NL_loop_run(g_net);
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                  std::chrono::steady_clock::now() - start)
+                  .count();
+
+    printf("[ NextAddress ] connected %d, disconnected %d, %lld ms\n",
+           t.connected, t.disconnected, (long long)ms);
+
+    EXPECT_EQ(t.connected, 1);
+    EXPECT_EQ(t.disconnected, 0);
+
+    test_unsetenv("CARES_HOSTS");
+    remove(hosts.c_str());
+
+    NL_destroy(g_net);
+}

@@ -150,6 +150,16 @@ struct _nl_socket
     nl_timer_t *delay_timer;
 
     struct _nl_dns_cb_argv *dns_state;
+    /*
+        The other addresses of the name it connects to, tried in turn when
+        a connection fails (nl_socket_connect_next())
+    */
+    struct
+    {
+        struct in_addr addrs[7];
+        uint8_t count;
+        uint8_t next;
+    } dns_next;
 
     struct
     {
@@ -287,6 +297,7 @@ char *NL_socket_ipv4(nl_socket *socket);
 
 int nl_socket_destroy(nl_socket *socket);
 int nl_socket_do_jobs(nl_socket *socket);
+int nl_socket_connect_next(nl_socket *socket);
 int nl_socket_accept(nl_socket *socket);
 int nl_socket_read(nl_socket *socket);
 int nl_socket_read_udp(nl_socket *socket);

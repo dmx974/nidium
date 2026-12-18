@@ -196,6 +196,22 @@ static void ares_getaddrinfo_cb(void *arg, int status, int timeouts,
          node != NULL && node->ai_family != AF_INET; node = node->ai_next) {
     }
 
+    if (node != NULL && params->more_count != NULL) {
+        /* The others, for when the first one doesn't answer */
+        struct ares_addrinfo_node *other;
+        int count = 0;
+
+        for (other = node->ai_next; other != NULL && count < params->more_max;
+             other = other->ai_next) {
+            if (other->ai_family == AF_INET) {
+                params->more[count++]
+                    = ((struct sockaddr_in *)other->ai_addr)->sin_addr;
+            }
+        }
+
+        *params->more_count = count;
+    }
+
     if (node != NULL
         && inet_ntop(AF_INET, &((struct sockaddr_in *)node->ai_addr)->sin_addr,
                      ret, sizeof(ret))
@@ -217,7 +233,20 @@ nl_dns_state *nl_gethostbyname(const char *host,
                                  nl_gethostbyname_callback callback, void *arg,
                                  nl_global *net)
 {
+    return nl_gethostbyname_all(host, callback, arg, net, NULL, NULL, 0);
+}
+
+nl_dns_state *nl_gethostbyname_all(const char *host,
+                                     nl_gethostbyname_callback callback,
+                                     void *arg, nl_global *net,
+                                     struct in_addr *more, uint8_t *count,
+                                     int max)
+{
     struct in_addr addr4;
+
+    if (count != NULL) {
+        *count = 0;
+    }
 
     if (inet_pton(AF_INET, host, &addr4) == 1) {
         callback(host, arg, ARES_SUCCESS);
@@ -227,11 +256,19 @@ nl_dns_state *nl_gethostbyname(const char *host,
         struct _nl_dns_cb_argv *cb = malloc(sizeof(*cb));
         struct ares_addrinfo_hints hints;
 
-        /* The sockets only handle IPv4 */
+        /*
+            The sockets only handle IPv4. CARES_HOSTS names another hosts
+            file (the tests give a name several addresses with it) : only
+            when it's set, c-ares fails without it.
+        */
         memset(&hints, 0, sizeof(hints));
         hints.ai_family   = AF_INET;
         hints.ai_socktype = SOCK_STREAM;
         hints.ai_flags    = ARES_AI_NOSORT;
+
+        if (getenv("CARES_HOSTS") != NULL) {
+            hints.ai_flags |= ARES_AI_ENVHOSTS;
+        }
 
         cb->net        = net;
         cb->callback   = callback;
@@ -239,6 +276,9 @@ nl_dns_state *nl_gethostbyname(const char *host,
         cb->arg        = arg;
         cb->invalidate = 0;
         cb->done       = 0;
+        cb->more       = more;
+        cb->more_count = count;
+        cb->more_max   = max;
 
         ares_getaddrinfo(net->dns.channel, host, NULL, &hints,
                          ares_getaddrinfo_cb, cb);

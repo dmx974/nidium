@@ -30,6 +30,10 @@ typedef struct _nl_dns_cb_argv {
     void *arg;
     int invalidate : 4;
     int done : 4;
+    /* Where the addresses after the first one go (nl_gethostbyname_all()) */
+    struct in_addr *more;
+    uint8_t *more_count;
+    int more_max;
 } nl_dns_state;
 
 void nl_dns_invalidate(nl_dns_state *state);
@@ -38,6 +42,17 @@ int nl_dns_init(nl_global *net);
 nl_dns_state *nl_gethostbyname(const char *host,
                                  nl_gethostbyname_callback callback, void *arg,
                                  nl_global *net);
+
+/*
+    The same, and the other IPv4 addresses of the name (|max| at most) are
+    written in |more| (their number in |*count|) before |callback| is given
+    the first one. Nothing is written once the state is invalidated.
+*/
+nl_dns_state *nl_gethostbyname_all(const char *host,
+                                     nl_gethostbyname_callback callback,
+                                     void *arg, nl_global *net,
+                                     struct in_addr *more, uint8_t *count,
+                                     int max);
 
 #ifdef __cplusplus
 }
