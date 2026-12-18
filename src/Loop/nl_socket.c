@@ -1639,6 +1639,32 @@ static int nl_socket_read_lz4_stream(nl_socket *socket)
     return 0;
 }
 
+/* Gives what was read to on_read. Returns -1 on an error of the LZ4 stream */
+static int nl_socket_dispatch_read(nl_socket *socket)
+{
+    int ret = 0;
+
+    if (socket->data_in.used == 0) {
+        return 0;
+    }
+
+    if (socket->callbacks.on_read != NULL
+        && socket->states.state != NL_SOCKET_ST_SHUTDOWN) {
+
+        if (NL_SOCKET_IS_LZ4(socket, rx)) {
+            ret = nl_socket_read_lz4_stream(socket);
+        } else {
+            socket->callbacks.on_read(socket, socket->data_in.data,
+                                      socket->data_in.used, socket->net,
+                                      socket->callbacks.arg);
+        }
+    }
+
+    socket->data_in.used = 0;
+
+    return ret;
+}
+
 /* Consume socket buffer */
 int nl_socket_read(nl_socket *socket)
 {
@@ -1655,15 +1681,24 @@ int nl_socket_read(nl_socket *socket)
         return 0;
     }
     do {
-        /* TODO : avoid extra calling (avoid realloc) */
-        buffer_prepare(&socket->data_in, 2048);
+        size_t room;
+
+        buffer_prepare(&socket->data_in, NL_SOCKET_READ_CHUNK);
+
+        /* Not past NL_SOCKET_READ_MAX in one call */
+        room = socket->data_in.size - socket->data_in.used;
+        if (socket->data_in.used + room > NL_SOCKET_READ_MAX) {
+            room = nl_max(NL_SOCKET_READ_MAX - nl_min(socket->data_in.used,
+                                                      NL_SOCKET_READ_MAX),
+                          NL_SOCKET_READ_CHUNK);
+        }
 
         if (NL_SOCKET_ISSECURE(socket)) {
             ERR_clear_error();
 
             nread = nl_ssl_read(socket->SSL.ssl,
                                  socket->data_in.data + socket->data_in.used,
-                                 socket->data_in.size - socket->data_in.used);
+                                 room);
 
             if (nread < 0) {
                 unsigned long err = SSL_get_error(socket->SSL.ssl->con, nread);
@@ -1686,8 +1721,7 @@ int nl_socket_read(nl_socket *socket)
 
         socket_reread:
             nread = sread(socket->s.fd,
-                          socket->data_in.data + socket->data_in.used,
-                          socket->data_in.size - socket->data_in.used);
+                          socket->data_in.data + socket->data_in.used, room);
 
             if (nread == -1) {
                 switch (SOCKERRNO) {
@@ -1707,24 +1741,26 @@ int nl_socket_read(nl_socket *socket)
 
         }
 
-    } while (nread > 0);
-
-    if (socket->data_in.used != 0) {
-        if (socket->callbacks.on_read != NULL
-            && socket->states.state != NL_SOCKET_ST_SHUTDOWN) {
-
-            if (NL_SOCKET_IS_LZ4(socket, rx)) {
-                if (nl_socket_read_lz4_stream(socket) != 0) {
-                    io_error = 1;
-                }
-            } else {
-                socket->callbacks.on_read(socket, socket->data_in.data,
-                                          socket->data_in.used, socket->net,
-                                          socket->callbacks.arg);
+        /* Given as it comes : the buffer doesn't hold all that is there */
+        if (nread > 0 && socket->data_in.used >= NL_SOCKET_READ_MAX) {
+            if (nl_socket_dispatch_read(socket) != 0) {
+                io_error = 1;
+                break;
+            }
+            if (socket->states.state != NL_SOCKET_ST_ONLINE) {
+                return 0;
             }
         }
 
-        socket->data_in.used = 0;
+    } while (nread > 0);
+
+    if (nl_socket_dispatch_read(socket) != 0) {
+        io_error = 1;
+    }
+
+    if (socket->data_in.size > NL_SOCKET_READ_KEEP) {
+        free(socket->data_in.data);
+        buffer_init(&socket->data_in);
     }
 
     if ((nread == 0 || io_error)

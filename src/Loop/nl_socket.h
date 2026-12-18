@@ -39,6 +39,16 @@
 */
 #define NL_SOCKET_CORK_MAX_SIZE (64 * 1024)
 
+/*
+    What is read is given to on_read once this much is there (and when there
+    is nothing more to read), and a read buffer bigger than NL_SOCKET_READ_KEEP
+    is freed once it was given : a socket that received a lot once doesn't
+    keep its memory
+*/
+#define NL_SOCKET_READ_MAX (256 * 1024)
+#define NL_SOCKET_READ_KEEP (64 * 1024)
+#define NL_SOCKET_READ_CHUNK (16 * 1024)
+
 
 enum nl_socket_flags
 {

@@ -83,6 +83,7 @@ TEST(Socket, Simple)
 }
 
 
+#include <algorithm>
 #include <chrono>
 #include <string>
 #include <vector>
@@ -347,6 +348,102 @@ TEST(Socket, RunSockets)
 
     EXPECT_EQ(t.timer_ran, 1);
     EXPECT_EQ(t.other_connected, 1);
+
+    NL_destroy(g_net);
+}
+
+struct bulk_test
+{
+    std::string sent;
+    size_t received;
+    bool ordered;
+    int reads;
+    size_t biggest_read;
+    size_t biggest_buffer;
+    nl_socket *accepted;
+};
+
+static void bulk_server_read(nl_socket *client,
+                             const uint8_t *data,
+                             size_t len,
+                             nl_global *net,
+                             void *arg)
+{
+    struct bulk_test *t = (struct bulk_test *)arg;
+
+    t->accepted = client;
+    t->reads++;
+    t->biggest_read   = std::max(t->biggest_read, len);
+    t->biggest_buffer = std::max(t->biggest_buffer, client->data_in.size);
+
+    if (t->ordered
+        && memcmp(data, t->sent.data() + t->received, len) != 0) {
+        t->ordered = false;
+    }
+    t->received += len;
+
+    if (t->received >= t->sent.size()) {
+        NL_loop_stop();
+    }
+}
+
+static void bulk_client_connected(nl_socket *s, nl_global *net, void *arg)
+{
+    struct bulk_test *t = (struct bulk_test *)arg;
+
+    NL_socket_write(s, (void *)t->sent.data(), t->sent.size(), NL_DATA_COPY);
+}
+
+/*
+    16 MB through a socket : what is read is given as it comes, in parts of
+    a bounded size, and the buffer of the socket doesn't keep its size
+*/
+TEST(Socket, BulkRead)
+{
+    struct bulk_test t;
+    nl_global *g_net = NL_init();
+    nl_socket *server, *client;
+
+    t.sent.resize(16 * 1024 * 1024);
+    for (size_t i = 0; i < t.sent.size(); i++) {
+        t.sent[i] = (char)(i * 7 + (i >> 13));
+    }
+    t.received       = 0;
+    t.ordered        = true;
+    t.reads          = 0;
+    t.biggest_read   = 0;
+    t.biggest_buffer = 0;
+    t.accepted       = NULL;
+
+    server = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_net);
+    server->callbacks.on_read = bulk_server_read;
+    server->callbacks.arg     = &t;
+    ASSERT_NE(NL_socket_listen(server, 47331, "127.0.0.1", 0, 1), -1);
+
+    client = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_net);
+    client->callbacks.on_connected = bulk_client_connected;
+    client->callbacks.arg          = &t;
+    ASSERT_NE(NL_socket_connect(client, 47331, "127.0.0.1", 0), -1);
+
+    NL_timer_create(g_net, 10000, cork_stop, NULL);
+
+    auto start = std::chrono::steady_clock::now();
+    nl_running = 1;
+    NL_loop_run(g_net);
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                  std::chrono::steady_clock::now() - start)
+                  .count();
+
+    printf("[ BulkRead ] %d reads, biggest %zu, buffer up to %zu, %zu after, "
+           "%lld ms\n",
+           t.reads, t.biggest_read, t.biggest_buffer,
+           t.accepted ? t.accepted->data_in.size : 0, (long long)ms);
+
+    EXPECT_EQ(t.received, t.sent.size());
+    EXPECT_TRUE(t.ordered);
+    EXPECT_LE(t.biggest_read, (size_t)NL_SOCKET_READ_MAX + 65536);
+    ASSERT_TRUE(t.accepted != NULL);
+    EXPECT_LE(t.accepted->data_in.size, (size_t)NL_SOCKET_READ_KEEP);
 
     NL_destroy(g_net);
 }
