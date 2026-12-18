@@ -654,11 +654,26 @@ JSUtils::NewStringUTF16(v8::Isolate *cx, const char16_t *str, size_t len)
 
 v8::Local<v8::String> JSUtils::Name(v8::Isolate *cx, const char *name)
 {
+    NidiumLocalContext *nlc = NidiumLocalContext::Get();
+    std::string_view view(name);
     v8::Local<v8::String> out;
 
-    if (!v8::String::NewFromUtf8(cx, name, v8::NewStringType::kInternalized)
+    if (nlc && nlc->cx == cx) {
+        out = nlc->getName(view);
+
+        if (!out.IsEmpty()) {
+            return out;
+        }
+    }
+
+    if (!v8::String::NewFromUtf8(cx, name, v8::NewStringType::kInternalized,
+                                 static_cast<int>(view.size()))
              .ToLocal(&out)) {
         return v8::String::Empty(cx);
+    }
+
+    if (nlc && nlc->cx == cx && !nlc->isShuttingDown()) {
+        nlc->addName(view, out);
     }
 
     return out;

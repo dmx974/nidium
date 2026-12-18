@@ -87,6 +87,11 @@ public:
         free(m_Name);
     }
 
+    bool hasListeners() const
+    {
+        return m_Head != NULL && !m_DeleteAfterFire;
+    }
+
     /* Called when the object owning the listeners is traced by the GC */
     void trace(JSTracer *trc)
     {

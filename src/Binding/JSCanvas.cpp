@@ -769,20 +769,20 @@ bool JSCanvas::JS_getDimensions(v8::Isolate *cx, JSCallArgs &args)
         }
     }
 
-    v8::Local<v8::Object> out = JSUtils::NewObject(cx);
+    JSObjectBuilder out(cx);
 
-    NIDIUM_JSOBJ_SET_PROP_FLOAT(out, "width", width);
-    NIDIUM_JSOBJ_SET_PROP_FLOAT(out, "height", height);
-    NIDIUM_JSOBJ_SET_PROP_FLOAT(out, "left", left);
-    NIDIUM_JSOBJ_SET_PROP_FLOAT(out, "top", top);
+    out.set("width", static_cast<double>(width));
+    out.set("height", static_cast<double>(height));
+    out.set("left", static_cast<double>(left));
+    out.set("top", static_cast<double>(top));
 
     /* In the area of the application (see Frontend::Context::getContentTop()) */
     atop -= ContentTop(cx);
 
-    NIDIUM_JSOBJ_SET_PROP_FLOAT(out, "aleft", aleft);
-    NIDIUM_JSOBJ_SET_PROP_FLOAT(out, "atop", atop);
+    out.set("aleft", static_cast<double>(aleft));
+    out.set("atop", static_cast<double>(atop));
 
-    args.rval().setObject(out);
+    args.rval().setObject(out.obj());
 
     return true;
 }
@@ -896,23 +896,18 @@ bool JSCanvas::JS_getChildren(v8::Isolate *cx, JSCallArgs &args)
 bool JSCanvas::JS_getVisibleRect(v8::Isolate *cx, JSCallArgs &args)
 {
     Rect rect = m_CanvasHandler->getVisibleRect();
-    v8::Local<v8::Object> ret = JSUtils::NewObject(cx);
+    JSObjectBuilder ret(cx);
     int contentTop = ContentTop(cx);
 
     rect.m_fTop -= contentTop;
     rect.m_fBottom -= contentTop;
 
-#define SET_PROP(where, name, val)                        \
-    JSUtils::DefineProperty(cx, where, (const char *)name, val, \
-                      JSPROP_PERMANENT | JSPROP_READONLY | JSPROP_ENUMERATE)
+    ret.set("left", static_cast<double>(rect.m_fLeft));
+    ret.set("top", static_cast<double>(rect.m_fTop));
+    ret.set("width", static_cast<double>(nidium_max(0, rect.m_fRight - rect.m_fLeft)));
+    ret.set("height", static_cast<double>(nidium_max(0, rect.m_fBottom - rect.m_fTop)));
 
-    SET_PROP(ret, "left", rect.m_fLeft);
-    SET_PROP(ret, "top", rect.m_fTop);
-    SET_PROP(ret, "width", nidium_max(0, rect.m_fRight - rect.m_fLeft));
-    SET_PROP(ret, "height", nidium_max(0, rect.m_fBottom - rect.m_fTop));
-#undef SET_PROP
-
-    args.rval().setObjectOrNull(ret);
+    args.rval().setObjectOrNull(ret.obj());
 
     return true;
 }
@@ -2876,6 +2871,10 @@ void JSCanvas::onMessage(const SharedMessages::Message &msg)
             ndm_log(NDM_LOG_DEBUG, "JSCanvas", "Drag event detected");
         }
         case NIDIUM_EVENT(CanvasHandler, MOUSE_EVENT): {
+            if (!this->hasJSListener(InputEvent::GetName(msg.m_Args[1].toInt()))) {
+                break;
+            }
+
             v8::Local<v8::Object> eventObj = JSEvents::CreateEventObject(m_Cx);
             CanvasHandler *target
                 = static_cast<CanvasHandler *>(msg.m_Args[8].toPtr());
@@ -2902,8 +2901,7 @@ void JSCanvas::onMessage(const SharedMessages::Message &msg)
 
             /*
                 Something dragged over this canvas, or dropped on it : the canvas
-                is the target, and what is dragged the source. A property of an
-                event is defined once (it can't be changed).
+                is the target, and what is dragged the source.
             */
             if (evtype == InputEvent::kMouseDragOver_Type || evtype == InputEvent::kMouseDrop_Type) {
                 obj.set("source", target->m_JsObj.get(m_Cx));
@@ -2961,6 +2959,10 @@ void JSCanvas::onMessage(const SharedMessages::Message &msg)
             }
         } break;
         case NIDIUM_EVENT(CanvasHandler, SCROLL_EVENT): {
+            if (!this->hasJSListener(InputEvent::GetName(msg.m_Args[1].toInt()))) {
+                break;
+            }
+
             v8::Local<v8::Object> eventObj = JSEvents::CreateEventObject(m_Cx);
 
             JSObjectBuilder obj(m_Cx, eventObj);

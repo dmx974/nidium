@@ -6,6 +6,8 @@
 #ifndef binding_threadlocalcontext_h__
 #define binding_threadlocalcontext_h__
 
+#include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include "Binding/JSApi.h"
@@ -53,6 +55,30 @@ struct NidiumLocalContext {
         m_MainContext.Reset();
         m_Templates.clear();
         m_RootedThingsRef.clear();
+        m_Names.clear();
+    }
+
+    /*
+        The names of properties given by natives as C strings
+        (JSUtils::Name()), internalized once : a string the engine would
+        otherwise decode, hash and look up in its table at each call.
+        kMaxNames at most, the ones after are internalized each time.
+    */
+    static const size_t kMaxNames = 4096;
+
+    v8::Local<v8::String> getName(std::string_view name) const
+    {
+        auto it = m_Names.find(name);
+
+        return it == m_Names.end() ? v8::Local<v8::String>()
+                                   : it->second.Get(cx);
+    }
+
+    void addName(std::string_view name, v8::Local<v8::String> str)
+    {
+        if (m_Names.size() < kMaxNames) {
+            m_Names.emplace(std::string(name), v8::Global<v8::String>(cx, str));
+        }
     }
 
     /*
@@ -145,6 +171,23 @@ struct NidiumLocalContext {
         m_Templates;
     v8::Global<v8::Context> m_MainContext;
     std::unordered_map<uint64_t, nidiumRootedThingRef> m_RootedThingsRef;
+
+    /* Looked up with a string_view, without making a std::string */
+    struct NameHash
+    {
+        using is_transparent = void;
+
+        size_t operator()(std::string_view name) const
+        {
+            return std::hash<std::string_view>()(name);
+        }
+    };
+
+    std::unordered_map<std::string,
+                       v8::Global<v8::String>,
+                       NameHash,
+                       std::equal_to<>>
+        m_Names;
 
     uint64_t m_UniqueId = 0;
 };

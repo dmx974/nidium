@@ -51,6 +51,48 @@ Tests.registerAsync("Mouse simulated click reaches the canvas under it", functio
     });
 }, 3000);
 
+/*
+    An event is only made for a canvas that has a listener or an on<name>
+    function, both read when the event comes: what is under the mouse and
+    listens to nothing doesn't stop it from bubbling to what listens.
+*/
+Tests.registerAsync("Mouse events reach on<name> functions and listeners added later, through canvases that don't listen", function(next) {
+    var root = document.canvas;
+    var outer = MouseCanvas(root, 20, 20, 100, 100);
+    var inner = new Canvas(60, 60);
+    inner.position = "relative";
+    inner.left = 10;
+    inner.top = 10;
+    outer.add(inner);
+
+    var got = [];
+    outer.onmousemove = function(e) {
+        got.push(["outer", e.type, e.target === inner, e.layerX, e.layerY]);
+        /* What an event has can be changed by who gets it */
+        e.x = -1;
+        got.push(["written", e.x]);
+    };
+
+    MouseSteps([
+        function() { window.simulateMouse("move", 40, 50); },
+        function() {
+            inner.on("mousemove", function(e) { got.push(["inner", e.layerX, e.layerY]); });
+        },
+        function() { window.simulateMouse("move", 41, 50); },
+        function() { outer.onmousemove = null; },
+        function() { window.simulateMouse("move", 42, 50); }
+    ], function() {
+        Assert.equal(JSON.stringify(got), JSON.stringify([
+            ["outer", "mousemove", true, 10, 20], ["written", -1],
+            ["inner", 11, 20],
+            ["outer", "mousemove", true, 11, 20], ["written", -1],
+            ["inner", 12, 20]
+        ]), "events of the canvases");
+        outer.removeFromParent();
+        next();
+    });
+}, 3000);
+
 Tests.registerAsync("Mouse goes through a canvas without pointerEvents", function(next) {
     var root = document.canvas;
     var below = MouseCanvas(root, 20, 20, 60, 60);

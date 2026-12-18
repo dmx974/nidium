@@ -931,7 +931,11 @@ public:
 // }}}
 
 // {{{ JSObjectBuilder
-/* On the stack only : it keeps a handle */
+/*
+    On the stack only : it keeps a handle. What it sets are plain data
+    properties (writable, enumerable, configurable) : defining them with
+    other attributes is the slow path of the engine, a few times longer.
+*/
 class JSObjectBuilder
 {
 public:
@@ -944,37 +948,39 @@ public:
     template <typename T>
     void set(const char *name, v8::Local<T> value)
     {
-        NIDIUM_JSOBJ_SET_PROP(m_Obj, name, value);
+        this->setValue(name, value.IsEmpty()
+                                 ? v8::Local<v8::Value>(v8::Undefined(m_Cx))
+                                 : v8::Local<v8::Value>(value));
     }
 
     void set(const char *name, const JSInstancePtr &jobj)
     {
-        NIDIUM_JSOBJ_SET_PROP(m_Obj, name, jobj.get(m_Cx));
+        this->set(name, jobj.get(m_Cx));
     }
 
     void set(const char *name, const char *value)
     {
-        NIDIUM_JSOBJ_SET_PROP_CSTR(m_Obj, name, value);
+        this->setValue(name, JSUtils::NewString(m_Cx, value));
     }
 
     void set(const char *name, uint32_t value)
     {
-        NIDIUM_JSOBJ_SET_PROP_INT(m_Obj, name, value);
+        this->setValue(name, v8::Integer::NewFromUnsigned(m_Cx, value));
     }
 
     void set(const char *name, int32_t value)
     {
-        NIDIUM_JSOBJ_SET_PROP_INT(m_Obj, name, value);
+        this->setValue(name, v8::Integer::New(m_Cx, value));
     }
 
     void set(const char *name, double value)
     {
-        NIDIUM_JSOBJ_SET_PROP(m_Obj, name, value);
+        this->setValue(name, v8::Number::New(m_Cx, value));
     }
 
     void set(const char *name, bool value)
     {
-        NIDIUM_JSOBJ_SET_PROP(m_Obj, name, value);
+        this->setValue(name, v8::Boolean::New(m_Cx, value));
     }
 
     v8::Local<v8::Object> obj() const
@@ -998,6 +1004,12 @@ public:
     }
 
 private:
+    void setValue(const char *name, v8::Local<v8::Value> value)
+    {
+        (void)m_Obj->CreateDataProperty(m_Cx->GetCurrentContext(),
+                                        JSUtils::Name(m_Cx, name), value);
+    }
+
     v8::Local<v8::Object> m_Obj;
     v8::Isolate *m_Cx;
 };

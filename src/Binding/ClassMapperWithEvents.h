@@ -6,6 +6,10 @@
 #ifndef binding_classmapperwithevents_h__
 #define binding_classmapperwithevents_h__
 
+#include <stdio.h>
+
+#include <string>
+
 #include "Binding/JSApi.h"
 
 #include "Binding/ClassMapper.h"
@@ -184,6 +188,43 @@ public:
         this->jsTrace(trc);
     }
 
+    /*
+        Whether fireJSEvent() would call something for |name| : a listener, or
+        an on<name> function. What a frequent event is made of is only built
+        then (a mouse move reaches every canvas under the mouse).
+    */
+    bool hasJSListener(const char *name)
+    {
+        if (m_Events) {
+            JSEvents *events = m_Events->get(name);
+
+            if (events && events->hasListeners()) {
+                return true;
+            }
+        }
+
+        v8::HandleScope scope(m_Cx);
+        v8::Local<v8::Object> thisobj = m_Instance.get(m_Cx);
+
+        if (thisobj.IsEmpty()) {
+            return false;
+        }
+
+        char onEv[64];
+        v8::Local<v8::Value> callback;
+
+        if (snprintf(onEv, sizeof(onEv), "on%s", name)
+            >= static_cast<int>(sizeof(onEv))) {
+            return true;
+        }
+
+        /* The getter can throw : fireJSEvent() then reports it */
+        JSAutoCatch tc(m_Cx);
+
+        return !JSUtils::GetProperty(m_Cx, thisobj, onEv, &callback)
+               || JSUtils::IsCallable(callback);
+    }
+
     bool fireJSEvent(const char *name, v8::Local<v8::Value> ev)
     {
         v8::HandleScope scope(m_Cx);
@@ -199,7 +240,16 @@ public:
 
         v8::Local<v8::Value> params[1] = { ev };
         v8::Local<v8::Value> callback;
-        std::string onEv = "on" + std::string(name);
+        /* "on" and the name, without an allocation for a short name */
+        char shortName[64];
+        std::string longName;
+        const char *onEv = shortName;
+
+        if (snprintf(shortName, sizeof(shortName), "on%s", name)
+            >= static_cast<int>(sizeof(shortName))) {
+            longName = std::string("on") + name;
+            onEv     = longName.c_str();
+        }
 
         {
             /*
@@ -215,12 +265,12 @@ public:
                 if (JSUtils::GetProperty(m_Cx, evObj, "type", &type)
                     && type->IsUndefined()) {
                     JSUtils::SetProperty(m_Cx, evObj, "type",
-                                         JSUtils::NewString(m_Cx, name));
+                                         JSUtils::Name(m_Cx, name));
                 }
             }
 
             // The getter can throw
-            if (JSUtils::GetProperty(m_Cx, thisobj, onEv.c_str(), &callback)
+            if (JSUtils::GetProperty(m_Cx, thisobj, onEv, &callback)
                 && JSUtils::IsCallable(callback)) {
                 JSUtils::CallFunctionValue(m_Cx, thisobj, callback, params,
                                            nullptr);
