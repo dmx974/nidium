@@ -16,6 +16,8 @@
 #include <ada.h>
 #include <zlib.h>
 
+#include <vector>
+
 #include "Core/Utils.h"
 
 using Nidium::Core::Utils;
@@ -228,6 +230,175 @@ std::string HTTPURL::authority() const
 }
 // }}}
 
+// {{{ ConnectionPool
+/*
+    The connections kept between two requests, for whichever HTTP object of
+    the thread asks next for the same origin : an object made for each
+    request (an image, HTTP.get()) doesn't connect, nor go through a TLS
+    handshake, each time. A connection is given back when a response ended
+    and the server keeps it (responseEnded()), and taken by startRequest().
+    While it waits here nobody reads it : what the server sends then (it
+    shouldn't) closes it, and so does its being idle for kIdleMs. One loop
+    per thread : the pool is the thread's.
+*/
+class ConnectionPool
+{
+public:
+    static const size_t kMaxPerOrigin = 6;
+    static const size_t kMax          = 32;
+    static const uint64_t kIdleMs     = 30000;
+
+    static ConnectionPool &Get()
+    {
+        static thread_local ConnectionPool pool;
+
+        return pool;
+    }
+
+    void put(nl_socket *socket, const HTTPURL &origin)
+    {
+        size_t sameOrigin = 0;
+
+        for (const Idle &idle : m_Idle) {
+            if (idle.origin.sameOrigin(origin)) {
+                sameOrigin++;
+            }
+        }
+
+        if (sameOrigin >= kMaxPerOrigin || m_Idle.size() >= kMax) {
+            /* The one that waited the longest goes */
+            for (size_t i = 0; i < m_Idle.size(); i++) {
+                if (m_Idle.size() < kMax
+                    && !m_Idle[i].origin.sameOrigin(origin)) {
+                    continue;
+                }
+
+                this->close(i);
+                break;
+            }
+        }
+
+        socket->ctx                     = NULL;
+        socket->callbacks.on_read       = ConnectionPool::OnRead;
+        socket->callbacks.on_disconnect = ConnectionPool::OnDisconnect;
+
+        m_Idle.push_back({ socket, origin, Utils::GetTick(true) });
+
+        if (m_Timer == 0) {
+            m_Timer = NL_timer_getid(
+                NL_timer_create(socket->net, 1000, ConnectionPool::Sweep, this));
+        }
+    }
+
+    /*
+        The connection kept last for the origin of |url|, on the loop |net|.
+        One that wasn't verified isn't given to a request that wants it to
+        be (|verified|).
+    */
+    nl_socket *take(nl_global *net, const HTTPURL &url, bool verified)
+    {
+        for (size_t i = m_Idle.size(); i-- > 0;) {
+            nl_socket *socket = m_Idle[i].socket;
+
+            if (socket->net != net || !m_Idle[i].origin.sameOrigin(url)
+                || (verified && !socket->SSL.verify)) {
+                continue;
+            }
+
+            m_Idle.erase(m_Idle.begin() + i);
+
+            if (!NL_socket_is_online(socket)) {
+                NL_socket_shutdown_now(socket);
+                continue;
+            }
+
+            socket->callbacks.on_read       = NULL;
+            socket->callbacks.on_disconnect = NULL;
+
+            return socket;
+        }
+
+        return NULL;
+    }
+
+    /* Close |socket| if it's still here */
+    void close(nl_socket *socket)
+    {
+        for (size_t i = 0; i < m_Idle.size(); i++) {
+            if (m_Idle[i].socket == socket) {
+                this->close(i);
+                return;
+            }
+        }
+    }
+
+private:
+    struct Idle
+    {
+        nl_socket *socket;
+        HTTPURL origin;
+        uint64_t since;
+    };
+
+    void close(size_t index)
+    {
+        nl_socket *socket = m_Idle[index].socket;
+
+        m_Idle.erase(m_Idle.begin() + index);
+
+        NL_socket_shutdown_now(socket);
+    }
+
+    void forget(nl_socket *socket)
+    {
+        for (size_t i = 0; i < m_Idle.size(); i++) {
+            if (m_Idle[i].socket == socket) {
+                m_Idle.erase(m_Idle.begin() + i);
+                return;
+            }
+        }
+    }
+
+    static void OnRead(nl_socket *socket,
+                       const uint8_t *data,
+                       size_t len,
+                       nl_global *net,
+                       void *arg)
+    {
+        /* Nothing was asked : it would be read as the next response */
+        ConnectionPool::Get().close(socket);
+    }
+
+    static void OnDisconnect(nl_socket *socket, nl_global *net, void *arg)
+    {
+        ConnectionPool::Get().forget(socket);
+    }
+
+    static int Sweep(void *arg)
+    {
+        ConnectionPool *pool = static_cast<ConnectionPool *>(arg);
+        uint64_t now         = Utils::GetTick(true);
+
+        for (size_t i = pool->m_Idle.size(); i-- > 0;) {
+            if (now - pool->m_Idle[i].since >= kIdleMs) {
+                pool->close(i);
+            }
+        }
+
+        if (pool->m_Idle.empty()) {
+            pool->m_Timer = 0;
+
+            return 0;
+        }
+
+        return 1000;
+    }
+
+    std::vector<Idle> m_Idle;
+    uint64_t m_Timer = 0;
+};
+// }}}
+
 // {{{ HTTP callbacks (connect/disconnect/read)
 void HTTP::OnConnected(nl_socket *s, nl_global *net, void *arg)
 {
@@ -386,6 +557,10 @@ void HTTP::dropConnection(bool now)
     m_Connected   = false;
     socket->ctx   = NULL;
 
+    if (socket == m_Pooled) {
+        m_Pooled = NULL;
+    }
+
     if (now) {
         NL_socket_shutdown_now(socket);
     } else {
@@ -490,15 +665,35 @@ bool HTTP::startRequest(bool forceNewConnection)
         A connection that is kept is used again for the same server, unless
         it's a secure one that wasn't verified and this request wants it to be.
     */
-    bool reuse = m_CurrentSock != NULL && !forceNewConnection && m_Connected
+    bool verified = m_Request->isSSL() && m_Request->verifyCertificate();
+    bool reuse    = m_CurrentSock != NULL && !forceNewConnection && m_Connected
                  && NL_socket_is_online(m_CurrentSock)
                  && m_Peer.sameOrigin(m_Request->getURL())
-                 && !(m_Request->isSSL() && m_Request->verifyCertificate()
-                      && !m_CurrentSock->SSL.verify);
+                 && !(verified && !m_CurrentSock->SSL.verify);
+
+    nl_socket *pooled = NULL;
 
     if (!reuse) {
         this->dropConnection(true);
 
+        if (!forceNewConnection) {
+            pooled = ConnectionPool::Get().take(m_Net, m_Request->getURL(),
+                                                verified);
+        }
+    }
+
+    if (pooled) {
+        pooled->callbacks.on_connected  = HTTP::OnConnected;
+        pooled->callbacks.on_read       = HTTP::OnRead;
+        pooled->callbacks.on_disconnect = HTTP::OnDisconnect;
+        pooled->ctx                     = this;
+
+        m_CurrentSock = pooled;
+        m_Connected   = true;
+        m_Peer        = m_Request->getURL();
+
+        reuse = true;
+    } else if (!reuse) {
         if (!this->createConnection()) {
             m_Requesting = false;
 
@@ -953,6 +1148,8 @@ void HTTP::responseEnded(bool connectionEnded)
 
     if (!keepAlive) {
         this->dropConnection(false);
+    } else {
+        this->releaseConnection();
     }
 
     if (m_Redirect.enabled) {
@@ -1013,7 +1210,7 @@ void HTTP::stopRequest(bool timeout)
     bool requesting = m_Requesting;
 
     this->clearTimeout();
-    this->dropConnection(true);
+    this->close(true);
 
     if (!requesting) {
         return;
@@ -1028,6 +1225,33 @@ void HTTP::stopRequest(bool timeout)
 
     if (timeout && m_Delegate) {
         m_Delegate->onError(ERROR_TIMEOUT);
+    }
+}
+
+/* The connection is kept for the next request to its origin, of anyone */
+void HTTP::releaseConnection()
+{
+    nl_socket *socket = m_CurrentSock;
+
+    if (socket == NULL) {
+        return;
+    }
+
+    m_CurrentSock = NULL;
+    m_Connected   = false;
+    m_Pooled      = socket;
+
+    ConnectionPool::Get().put(socket, m_Peer);
+}
+
+void HTTP::close(bool now)
+{
+    this->dropConnection(now);
+
+    /* The one it kept last, if nobody took it since */
+    if (m_Pooled) {
+        ConnectionPool::Get().close(m_Pooled);
+        m_Pooled = NULL;
     }
 }
 

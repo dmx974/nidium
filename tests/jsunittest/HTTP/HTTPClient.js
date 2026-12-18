@@ -920,16 +920,17 @@ Tests.registerAsync("HTTP response followed by something nobody asked for", func
 }, 4000);
 
 Tests.registerAsync("HTTP objects are collected once their request is over", function(next) {
-    var closed = 0, answered = 0, count = 20;
+    var closed = 0, answered = 0, collected = 0, count = 20;
     var server = fakeServer(function(req, client) {
         reply(client, "200 OK", {"Content-Type": "text/plain"}, "ok");
     });
+    var registry = new FinalizationRegistry(() => collected++);
 
-    // A connection is kept by its object : closed when the object is collected
+    // The connections the pool doesn't keep (6 per origin) are closed at once
     server.ondisconnect = () => closed++;
 
     for (let i = 0; i < count; i++) {
-        new HTTP(server.url, {data: "x".repeat(1000)}, () => answered++);
+        registry.register(new HTTP(server.url, {data: "x".repeat(1000)}, () => answered++), i);
     }
 
     var timer = setInterval(function() {
@@ -939,7 +940,9 @@ Tests.registerAsync("HTTP objects are collected once their request is over", fun
             garbage.push({i});
         }
 
-        if (answered == count && closed == count) {
+        if (answered == count && collected == count && closed == count - 6) {
+            // Alive until then : a registry that is collected calls nothing
+            registry = null;
             clearInterval(timer);
             server.disconnect();
             next();
@@ -1302,6 +1305,66 @@ Tests.registerAsync("HTTP gzip response that isn't gzip", function(next) {
         Assert.equal(ev.errorCode, 2, "Unexpected result " + JSON.stringify(ev));
         server.disconnect();
         next();
+    });
+}, 4000);
+
+// }}}
+
+// {{{ Connections kept for any object
+
+Tests.registerAsync("HTTP objects share the connections that are kept", function(next) {
+    var server = fakeServer(function(req, client) {
+        reply(client, "200 OK", {"Content-Type": "text/plain"}, req.url);
+    });
+
+    new HTTP(server.url + "/first", function(ev) {
+        Assert.equal(ev.data, "/first");
+
+        // Another object, the same origin : the connection of the first one
+        new HTTP(server.url + "/second", function(ev) {
+            Assert.equal(ev.data, "/second");
+            Assert.equal(server.connections, 1, "The connection should have been used again");
+            server.disconnect();
+            next();
+        });
+    });
+}, 4000);
+
+Tests.registerAsync("HTTP stop() closes the connection it kept", function(next) {
+    var server = fakeServer(function(req, client) {
+        reply(client, "200 OK", {"Content-Type": "text/plain"}, req.url);
+    });
+    var h = new HTTP(server.url + "/first", function(ev) {
+        h.stop();
+
+        new HTTP(server.url + "/second", function(ev) {
+            Assert.equal(ev.data, "/second");
+            Assert.equal(server.connections, 2, "A closed connection was used again");
+            server.disconnect();
+            next();
+        });
+    });
+}, 4000);
+
+Tests.registerAsync("HTTP connection kept, that the server closes", function(next) {
+    var server = fakeServer(function(req, client) {
+        reply(client, "200 OK", {"Content-Type": "text/plain"}, req.url);
+
+        // Closed while it waits in the pool
+        if (req.url == "/first") {
+            setTimeout(() => client.disconnect(), 20);
+        }
+    });
+
+    new HTTP(server.url + "/first", function(ev) {
+        setTimeout(function() {
+            new HTTP(server.url + "/second", function(ev) {
+                Assert.equal(ev.data, "/second");
+                Assert.equal(server.connections, 2);
+                server.disconnect();
+                next();
+            });
+        }, 200);
     });
 }, 4000);
 

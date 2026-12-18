@@ -354,11 +354,11 @@ public:
         m_Timeout = ms;
     }
 
-    /* Close the connection, also one that is kept for the next request */
-    void close(bool now = false)
-    {
-        this->dropConnection(now);
-    }
+    /*
+        Close the connection, also the one it kept for the next request
+        (unless another object took it since)
+    */
+    void close(bool now = false);
 
     /*
         Send |req|, which then belongs to this object (the same request can
@@ -413,6 +413,7 @@ private:
     bool createConnection();
     void sendRequest();
     void dropConnection(bool now);
+    void releaseConnection();
     void read(const char *data, size_t len);
     void disconnected(const char *certificateError);
     void responseEnded(bool connectionEnded);
@@ -452,6 +453,12 @@ private:
     bool m_InflateEnded = false;
     /* "deflate" : its first byte tells whether it has a zlib header */
     bool m_InflateRaw = false;
+
+    /*
+        The connection it gave to the pool last : only compared, it can be
+        another object's by now
+    */
+    nl_socket *m_Pooled = NULL;
 
     uint64_t m_TimeoutTimer = 0;
     uint64_t m_LastActivity = 0;
