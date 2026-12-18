@@ -13,21 +13,21 @@
 
 TEST(Netlib, Simple)
 {
-    nl_global *g_ape;
+    nl_global *g_net;
 
-    g_ape = NULL;
+    g_net = NULL;
 
-    g_ape = NL_init();
-    EXPECT_TRUE(g_ape != NULL);
-    EXPECT_EQ(g_ape->is_running, 1);
-    EXPECT_EQ(g_ape->timersng.run_in_low_resolution, 0);
-    EXPECT_EQ(g_ape->timersng.last_identifier, 0);
-    EXPECT_TRUE(g_ape->timersng.heap_len == 0);
-    EXPECT_TRUE(g_ape->timersng.pending == NULL);
-    EXPECT_TRUE(g_ape->ctx == NULL);
+    g_net = NL_init();
+    EXPECT_TRUE(g_net != NULL);
+    EXPECT_EQ(g_net->is_running, 1);
+    EXPECT_EQ(g_net->timersng.run_in_low_resolution, 0);
+    EXPECT_EQ(g_net->timersng.last_identifier, 0);
+    EXPECT_TRUE(g_net->timersng.heap_len == 0);
+    EXPECT_TRUE(g_net->timersng.pending == NULL);
+    EXPECT_TRUE(g_net->ctx == NULL);
 
-    nl_running = g_ape->is_running = 0;
+    nl_running = g_net->is_running = 0;
 
-    NL_destroy(g_ape);
+    NL_destroy(g_net);
 }
 

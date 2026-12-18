@@ -15,18 +15,18 @@ extern "C" unsigned long _nl_seed;
 #define NIDIUMJS_FIXTURE(name) \
 class  name: public ::testing::Test {\
 protected:\
-    nl_global *ape;\
+    nl_global *net;\
     ::Nidium::Binding::NidiumJS *njs;\
     ::Nidium::Core::Context *context;\
     name(){\
-        ape = NL_init();\
-        EXPECT_TRUE(ape != NULL); \
-        context = new ::Nidium::Core::Context(ape);\
+        net = NL_init();\
+        EXPECT_TRUE(net != NULL); \
+        context = new ::Nidium::Core::Context(net);\
         njs = context->getNJS();\
     };\
     ~name() {\
         delete context;\
-        NL_destroy(ape);\
+        NL_destroy(net);\
     };\
 };
 

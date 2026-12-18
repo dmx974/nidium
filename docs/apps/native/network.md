@@ -137,7 +137,7 @@ A UDP "connected" socket sends with `write()` and receives in `onmessage`.
 ### LZ4 sockets
 
 `listen("tcp-lz4")` and `connect("tcp-lz4")` compress everything in both directions with LZ4 (a stream format of
-libapenetwork, not a standard): only useful between two nidium processes, for large text-like payloads over a slow
+nidium, not a standard): only useful between two nidium processes, for large text-like payloads over a slow
 link. `sendFile()` goes through the compression too.
 
 ## HTTP client

@@ -31,16 +31,16 @@ TEST_F(JSHTTPServer, Simple)
 /*
 TEST_F(JSServer, Connection)
 {
-    nl_global * g_ape = NL_init();
-    Nidium::Binding::NidiumJS njs(g_ape);
-    nl_socket *socket = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_ape);
+    nl_global * g_net = NL_init();
+    Nidium::Binding::NidiumJS njs(g_net);
+    nl_socket *socket = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_net);
     v8::Local<v8::Value> args;
     v8::Local<v8::Object> ret = JS_NewObjectForConstructor(cx, &HTTPServer_class, args);
     Nidium::Binding::JSHTTPServer server(ret, 8080, "0.0.0.0");
     Nidium::Binding::JSHTTPClientConnection conn(njs->m_Cx, &server, socket);
     EXPECT_EQ(conn.getHTTPServer(), &server);
 
-    NL_destroy(g_ape);
+    NL_destroy(g_net);
 }
 */
 

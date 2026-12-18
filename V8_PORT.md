@@ -58,10 +58,8 @@ For who takes this up:
   (`tools/v8/fetch.sh` and `build.sh`, in `build/deps/v8`: half a GB of sources fetched in two minutes, then
   six minutes of build on 18 cores, for the release one and again for the debug one).
   `NIDIUM_V8_FLAGS` gives flags to V8 (`--gc-interval=300`, `--stress-compaction`, `--jitless`).
-- The loop is in the tree (`src/Loop`, the `nidiumloop` library, `NL_`/`nl_` names) since the
-  `no-libapenetwork` branch was merged here: there is no submodule anymore, and the hooks of the loop this
-  port needs (`turn.begin`/`turn.end`) are part of it. Where this file says libapenetwork or `APE_`, read the
-  loop and `NL_`.
+- The loop is in the tree (`src/Loop`, the `nidiumloop` library, `NL_`/`nl_` names): there is no submodule
+  anymore, and the hooks of the loop this port needs (`turn.begin`/`turn.end`) are part of it.
 - On Linux (the `ubuntu` machine of OrbStack, as `CLAUDE.md` says for `master`): the build directories are
   `~/nidium-v8-build/release` and `server`, the dependencies `~/nidium-v8-deps`, the executables `bin-linux/`.
 - To compare with SpiderMonkey, a build of `master` is needed beside (another checkout: the two can't share
@@ -93,7 +91,7 @@ What turned out otherwise than planned:
   `m_Instance`, which is a weak `Global`: a class that says so (`kTracedByOthers`) keeps a `JSHeap` of its
   own object, which its cell traces, and the others call `native->traceInstance(trc)` (`JSStyleNode`,
   `JSDisplayNode`). A canvas has `CanvasHandler::m_JsObj`, traced by its parent and by its context.
-- Handles: the loop of libapenetwork got hooks around each turn (`ape->turn`), where a `HandleScope` is opened
+- Handles: the loop got hooks around each turn (`net->turn`), where a `HandleScope` is opened
   and closed, so a callback of the loop makes handles without a scope of its own.
 - Modules: V8 links a graph in one call and can't wait for a file, so the loader fetches the whole graph
   first, then links and evaluates. `import.meta.native` is gone.
@@ -152,7 +150,7 @@ still cloned, for `Thread`); the text of error messages and of `error.stack`; `D
 
 ## What there is to port
 
-Counted in `src`, `tests/gunittest` and `tools` (libapenetwork has no JS):
+Counted in `src`, `tests/gunittest` and `tools` (the loop has no JS):
 
 | | |
 |---|---:|
@@ -355,7 +353,7 @@ Then the spike:
 - V8 15.9 as a static library on macOS arm64 with Xcode, and on Linux arm64 in a machine of OrbStack that has
   the system of the device (the `ubuntu` one builds for a newer glibc than an older system has). Build time,
   size of a stripped executable that links it.
-- A host of a few hundred lines on libapenetwork: V8's foreground tasks run by the loop (`APE_loop_wakeup()`
+- A host of a few hundred lines on the loop: V8's foreground tasks run by the loop (`NL_loop_wakeup()`
   from its task runner, delayed tasks as timers), a context, `console.log`.
 - `ClassMapper` in small, with the cell: a class with listeners that refer to their target (collected?), a tree
   of nodes that trace each other, `root()`, an object deleted by hand, a message that reaches an object the

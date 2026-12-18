@@ -74,12 +74,12 @@ struct _nl_global {
     uint32_t failed_write_count;
     uint64_t total_memory_buffered;
 
-    int (*kill_handler)(int code, struct _nl_global *ape);
+    int (*kill_handler)(int code, struct _nl_global *net);
 
     /* See NL_loop_wakeup() */
     struct {
         struct {
-            void (*callback)(struct _nl_global *ape, void *arg);
+            void (*callback)(struct _nl_global *net, void *arg);
             void *arg;
         } callbacks[NL_WAKEUP_CALLBACKS_MAX];
         int pending; /* atomic */
@@ -92,8 +92,8 @@ struct _nl_global {
         callbacks of a turn.
     */
     struct {
-        void (*begin)(struct _nl_global *ape, void *arg);
-        void (*end)(struct _nl_global *ape, void *arg);
+        void (*begin)(struct _nl_global *net, void *arg);
+        void (*end)(struct _nl_global *net, void *arg);
         void *arg;
     } turn;
 

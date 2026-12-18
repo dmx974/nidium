@@ -26,20 +26,20 @@ namespace Core {
 static void context_log(void *ctx, void *cb_args, nl_log_lvl_t lvl,
     const char *tag, const char *buff);
 
-Context::Context(nl_global *ape) : m_APECtx(ape)
+Context::Context(nl_global *net) : m_Net(net)
 {
-    m_JS = g_nidiumjs = new NidiumJS(ape, this);
+    m_JS = g_nidiumjs = new NidiumJS(net, this);
 
     Path::RegisterScheme(SCHEME_DEFINE("file://", FileStream, false), true);
     Path::RegisterScheme(SCHEME_DEFINE("http://", HTTPStream, true));
     Path::RegisterScheme(SCHEME_DEFINE("https://", HTTPStream, true));
 
     TaskManager::CreateManager();
-    Messages::InitReader(ape);
+    Messages::InitReader(net);
 
     m_JS->loadGlobalObjects();
 
-    m_PingTimer = NL_timer_create(ape, 1, Ping, (void *)m_JS);
+    m_PingTimer = NL_timer_create(net, 1, Ping, (void *)m_JS);
 #ifdef DEBUG
     nl_log_lvl_t verblvl = NL_LOG_DEBUG;
 #else
@@ -105,7 +105,7 @@ static void context_log(void *ctx, void *cb_args, nl_log_lvl_t lvl,
 
 Context::~Context()
 {
-    NL_timer_destroy(m_APECtx, m_PingTimer);
+    NL_timer_destroy(m_Net, m_PingTimer);
     destroyJS();
 
     /*

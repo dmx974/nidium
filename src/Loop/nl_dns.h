@@ -24,7 +24,7 @@ struct _ares_sockets {
 };
 
 typedef struct _nl_dns_cb_argv {
-    nl_global *ape;
+    nl_global *net;
     nl_gethostbyname_callback callback;
     const char *origin;
     void *arg;
@@ -33,11 +33,11 @@ typedef struct _nl_dns_cb_argv {
 } nl_dns_state;
 
 void nl_dns_invalidate(nl_dns_state *state);
-int nl_dns_init(nl_global *ape);
+int nl_dns_init(nl_global *net);
 
 nl_dns_state *nl_gethostbyname(const char *host,
                                  nl_gethostbyname_callback callback, void *arg,
-                                 nl_global *ape);
+                                 nl_global *net);
 
 #ifdef __cplusplus
 }

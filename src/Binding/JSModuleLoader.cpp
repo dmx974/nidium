@@ -1153,7 +1153,7 @@ public:
             The stream is calling : it can't be deleted now. The timer is
             not protected, so it doesn't outlive the JS context.
         */
-        nl_global *ape = static_cast<nl_global *>(
+        nl_global *net = static_cast<nl_global *>(
             NidiumJS::GetContextPrivate(m_Loader->m_Cx));
 
         timer_dispatch_async_unprotected(Fetch::Ready, this);

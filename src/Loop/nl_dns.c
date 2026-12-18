@@ -25,7 +25,7 @@
     c-ares closes its sockets itself, and tells us about it with
     ares_socket_cb(read = 0, write = 0)
 */
-static void ares_io(int fd, int ev, void *data, nl_global *ape)
+static void ares_io(int fd, int ev, void *data, nl_global *net)
 {
     ares_fd_events_t event;
 
@@ -33,29 +33,29 @@ static void ares_io(int fd, int ev, void *data, nl_global *ape)
     event.events = (ev & EVENT_READ ? ARES_FD_EVENT_READ : 0)
                    | (ev & EVENT_WRITE ? ARES_FD_EVENT_WRITE : 0);
 
-    ares_process_fds(ape->dns.channel, &event, 1, ARES_PROCESS_FLAG_NONE);
+    ares_process_fds(net->dns.channel, &event, 1, ARES_PROCESS_FLAG_NONE);
 }
 
 static void ares_socket_cb(void *data, ares_socket_t s, int read, int write)
 {
-    nl_global *ape = data;
+    nl_global *net = data;
     struct _ares_sockets *slot = NULL;
     size_t i;
 
     int listenfor = (read ? EVENT_READ : 0) | (write ? EVENT_WRITE : 0);
 
-    for (i = 0; i < ape->dns.sockets.size; i++) {
-        struct _ares_sockets *cur = &ape->dns.sockets.list[i];
+    for (i = 0; i < net->dns.sockets.size; i++) {
+        struct _ares_sockets *cur = &net->dns.sockets.list[i];
 
         if (cur->s.fd == s) {
             /* Modify or delete the object (+ return) */
             if (!listenfor) {
-                events_del(s, ape);
+                events_del(s, net);
                 cur->s.fd = 0;
-                ape->dns.sockets.used--;
+                net->dns.sockets.used--;
             } else {
                 events_mod((nl_event_descriptor *)cur, listenfor | EVENT_LEVEL,
-                           ape);
+                           net);
             }
             return;
         } else if (slot == NULL && cur->s.fd == 0) {
@@ -73,7 +73,7 @@ static void ares_socket_cb(void *data, ares_socket_t s, int read, int write)
             c-ares uses one or two sockets per name server.
         */
         NL_ERROR("loop", "[DNS] Too many sockets (%d)\n",
-                  (int)ape->dns.sockets.size);
+                  (int)net->dns.sockets.size);
         return;
     }
 
@@ -81,9 +81,9 @@ static void ares_socket_cb(void *data, ares_socket_t s, int read, int write)
     slot->s.type = NL_EVENT_DELEGATE;
     slot->on_io  = ares_io;
     slot->data   = NULL;
-    ape->dns.sockets.used++;
+    net->dns.sockets.used++;
 
-    events_add((nl_event_descriptor *)slot, listenfor | EVENT_LEVEL, ape);
+    events_add((nl_event_descriptor *)slot, listenfor | EVENT_LEVEL, net);
 }
 
 /*
@@ -92,26 +92,26 @@ static void ares_socket_cb(void *data, ares_socket_t s, int read, int write)
 */
 static int ares_timer_cleared(void *arg)
 {
-    nl_global *ape = arg;
+    nl_global *net = arg;
 
-    ape->dns.timer = NULL;
+    net->dns.timer = NULL;
 
     return 0;
 }
 
 static int ares_timer(void *arg)
 {
-    nl_global *ape = arg;
+    nl_global *net = arg;
     struct timeval tv, *ptv;
 
-    ares_process_fds(ape->dns.channel, NULL, 0, ARES_PROCESS_FLAG_NONE);
+    ares_process_fds(net->dns.channel, NULL, 0, ARES_PROCESS_FLAG_NONE);
 
-    if (ares_queue_active_queries(ape->dns.channel) == 0) {
+    if (ares_queue_active_queries(net->dns.channel) == 0) {
         /* Returning 0 destroys the timer, see ares_timer_cleared() */
         return 0;
     }
 
-    ptv = ares_timeout(ape->dns.channel, NULL, &tv);
+    ptv = ares_timeout(net->dns.channel, NULL, &tv);
     if (ptv == NULL) {
         return 250;
     }
@@ -120,24 +120,24 @@ static int ares_timer(void *arg)
                                            + ptv->tv_usec / 1000 + 1)));
 }
 
-static void ares_timer_start(nl_global *ape)
+static void ares_timer_start(nl_global *net)
 {
     nl_timer_t *timer;
 
-    if (ape->dns.timer != NULL
-        || ares_queue_active_queries(ape->dns.channel) == 0) {
+    if (net->dns.timer != NULL
+        || ares_queue_active_queries(net->dns.channel) == 0) {
         return;
     }
 
-    if ((timer = NL_timer_create(ape, 50, ares_timer, ape)) == NULL) {
+    if ((timer = NL_timer_create(net, 50, ares_timer, net)) == NULL) {
         return;
     }
 
     NL_timer_setclearfunc(timer, ares_timer_cleared);
-    ape->dns.timer = timer;
+    net->dns.timer = timer;
 }
 
-int nl_dns_init(nl_global *ape)
+int nl_dns_init(nl_global *net)
 {
     struct ares_options opt;
     int ret;
@@ -148,16 +148,16 @@ int nl_dns_init(nl_global *ape)
 
     memset(&opt, 0, sizeof(opt));
 
-    ape->dns.sockets.list = calloc(32, sizeof(struct _ares_sockets));
-    ape->dns.sockets.size = 32;
-    ape->dns.sockets.used = 0;
-    ape->dns.timer        = NULL;
+    net->dns.sockets.list = calloc(32, sizeof(struct _ares_sockets));
+    net->dns.sockets.size = 32;
+    net->dns.sockets.used = 0;
+    net->dns.timer        = NULL;
 
     opt.sock_state_cb      = ares_socket_cb;
-    opt.sock_state_cb_data = ape;
+    opt.sock_state_cb_data = net;
 
     /* At the moment we only use one dns channel */
-    if ((ret = ares_init_options(&ape->dns.channel, &opt,
+    if ((ret = ares_init_options(&net->dns.channel, &opt,
                                  ARES_OPT_SOCK_STATE_CB))
         != ARES_SUCCESS) {
 
@@ -179,7 +179,7 @@ static void ares_getaddrinfo_cb(void *arg, int status, int timeouts,
     struct _nl_dns_cb_argv *params = arg;
     struct ares_addrinfo_node *node;
     char ret[46];
-    nl_global *ape = params->ape;
+    nl_global *net = params->net;
 
     params->done = 1;
 
@@ -215,7 +215,7 @@ static void ares_getaddrinfo_cb(void *arg, int status, int timeouts,
 
 nl_dns_state *nl_gethostbyname(const char *host,
                                  nl_gethostbyname_callback callback, void *arg,
-                                 nl_global *ape)
+                                 nl_global *net)
 {
     struct in_addr addr4;
 
@@ -233,17 +233,17 @@ nl_dns_state *nl_gethostbyname(const char *host,
         hints.ai_socktype = SOCK_STREAM;
         hints.ai_flags    = ARES_AI_NOSORT;
 
-        cb->ape        = ape;
+        cb->net        = net;
         cb->callback   = callback;
         cb->origin     = host;
         cb->arg        = arg;
         cb->invalidate = 0;
         cb->done       = 0;
 
-        ares_getaddrinfo(ape->dns.channel, host, NULL, &hints,
+        ares_getaddrinfo(net->dns.channel, host, NULL, &hints,
                          ares_getaddrinfo_cb, cb);
 
-        ares_timer_start(ape);
+        ares_timer_start(net);
 
         if (cb->done) {
             return NULL;

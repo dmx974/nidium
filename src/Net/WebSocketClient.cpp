@@ -21,24 +21,24 @@ namespace Nidium {
 namespace Net {
 
 // {{{ Callbacks
-static void nidium_ws_connected(nl_socket *s, nl_global *ape, void *arg)
+static void nidium_ws_connected(nl_socket *s, nl_global *net, void *arg)
 {
     static_cast<WebSocketClient *>(arg)->onConnected();
 }
 
 static void nidium_ws_read_handshake(
-    nl_socket *s, const uint8_t *data, size_t len, nl_global *ape, void *arg)
+    nl_socket *s, const uint8_t *data, size_t len, nl_global *net, void *arg)
 {
     static_cast<WebSocketClient *>(arg)->onDataHandshake(data, len);
 }
 
 static void nidium_ws_read_ws(
-    nl_socket *s, const uint8_t *data, size_t len, nl_global *ape, void *arg)
+    nl_socket *s, const uint8_t *data, size_t len, nl_global *net, void *arg)
 {
     static_cast<WebSocketClient *>(arg)->onDataWS(data, len);
 }
 
-static void nidium_ws_disconnect(nl_socket *s, nl_global *ape, void *arg)
+static void nidium_ws_disconnect(nl_socket *s, nl_global *net, void *arg)
 {
     static_cast<WebSocketClient *>(arg)->onClose();
 }
@@ -83,14 +83,14 @@ WebSocketClient::WebSocketClient(uint16_t port,
     m_ComputedKey = nl_ws_compute_key(m_HandShakeKey, strlen(m_HandShakeKey));
 }
 
-bool WebSocketClient::connect(bool ssl, nl_global *ape, bool verifyCertificate)
+bool WebSocketClient::connect(bool ssl, nl_global *net, bool verifyCertificate)
 {
     if (m_Socket) {
         return false;
     }
 
     m_Socket
-        = NL_socket_new(ssl ? NL_SOCKET_PT_SSL : NL_SOCKET_PT_TCP, 0, ape);
+        = NL_socket_new(ssl ? NL_SOCKET_PT_SSL : NL_SOCKET_PT_TCP, 0, net);
 
     if (m_Socket == NULL) {
         return false;

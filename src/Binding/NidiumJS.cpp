@@ -97,7 +97,7 @@ namespace Nidium {
 namespace Binding {
 
 // {{{ Preamble
-static pthread_key_t gAPE;
+static pthread_key_t gNetKey;
 static pthread_key_t gJS;
 
 static v8::Platform *g_Platform = nullptr;
@@ -384,18 +384,18 @@ void NidiumJS::ReportUnhandledRejections(v8::Isolate *cx)
 
 nl_global *NidiumJS::GetNet()
 {
-    return static_cast<nl_global *>(pthread_getspecific(gAPE));
+    return static_cast<nl_global *>(pthread_getspecific(gNetKey));
 }
 
 void NidiumJS::InitNet(nl_global *net)
 {
-    if (pthread_key_create(&gAPE, NULL) != 0) {
+    if (pthread_key_create(&gNetKey, NULL) != 0) {
         printf("pthread_key_create() error\n");
         exit(1);
         return;
     }
 
-    pthread_setspecific(gAPE, net);
+    pthread_setspecific(gNetKey, net);
 }
 
 v8::Local<v8::Context> NidiumJS::CreateJSGlobal(v8::Isolate *cx, NidiumJS *njs)
@@ -603,7 +603,7 @@ void reportError(v8::Isolate *cx,
 }
 
 // {{{ The turns of the loop
-static void turnBegin(nl_global *ape, void *arg)
+static void turnBegin(nl_global *net, void *arg)
 {
     v8::Isolate *cx      = static_cast<v8::Isolate *>(arg);
     ContextPrivate *priv = PrivateOf(cx);
@@ -614,7 +614,7 @@ static void turnBegin(nl_global *ape, void *arg)
     }
 }
 
-static void turnEnd(nl_global *ape, void *arg)
+static void turnEnd(nl_global *net, void *arg)
 {
     v8::Isolate *cx      = static_cast<v8::Isolate *>(arg);
     ContextPrivate *priv = PrivateOf(cx);

@@ -57,11 +57,11 @@ Portable Windows build tools used for the initial port
 - [x] googletest (`NIDIUM_UNIT_TESTS`)
 - [x] Frontend dependencies: yoga, HarfBuzz 15.2, SDL3, libzip, rapidxml, Skia, ANGLE (shader translator), PortAudio, FFmpeg 9.1
 
-### Phase 2 — libapenetwork on Windows ✅ (2026-12-10)
+### Phase 2 — the loop on Windows ✅ (2026-12-10)
 
-- [x] `ape_event_wepoll.c`: reads level-triggered, `EPOLLOUT` only while a write would block (`events_want_write()`), cleared once reported
-- [x] Winsock: `port/windows.h` + `ape_port_windows.c` (WSA errors → errno, `writev` → `WSASend`, `vasprintf`, random bytes), no `sendfile()`
-- [x] `APE_loop_wakeup()`: pair of loopback UDP sockets; `timeBeginPeriod(1)` for the timers. Since 2026-12-17 (`src/Loop`, `NL_loop_wakeup()`): a packet posted to the completion port of wepoll (`epoll_wake()`), 1.7 µs instead of 4.7 µs (`tests/bench/loop-wake`)
+- [x] `nl_event_wepoll.c`: reads level-triggered, `EPOLLOUT` only while a write would block (`events_want_write()`), cleared once reported
+- [x] Winsock: `port/windows.h` + `nl_port_windows.c` (WSA errors → errno, `writev` → `WSASend`, `vasprintf`, random bytes), no `sendfile()`
+- [x] `NL_loop_wakeup()`: pair of loopback UDP sockets; `timeBeginPeriod(1)` for the timers. Since 2026-12-17: a packet posted to the completion port of wepoll (`epoll_wake()`), 1.7 µs instead of 4.7 µs (`tests/bench/loop-wake`)
 - [x] Clock: `QueryPerformanceCounter`
 - [x] `network-unittests`: 67 / 67
 
@@ -84,7 +84,7 @@ Portable Windows build tools used for the initial port
 - [x] Audio & video: native WASAPI output (`IAudioClient3`/MMCSS) + PortAudio fallback, FFmpeg 9.1 with clang-cl, D3D11VA zero-copy GPU video decoding (`WGL_NV_DX_interop2`), 17 native DSP nodes, MIDI input
 - [x] Frontend tests (~470 including AV/DSP/UIKit/WebGL 2/NML 2/RichText/Debugger): all pass except the 4 server ones, `Canvas.fillRect`/`Canvas.left`, and the 2 `SourceNode open in*` (as on macOS)
 - [ ] HiDPI: `backingStorePixelRatio()` is 1 (the window has the size of the application in pixels)
-- [ ] **Later** — verify Windows system root certificates from a clean checkout. `src/Loop/nl_ssl.c` reads the Windows ROOT store (the code of libapenetwork `ab5b1ad`, in the tree since 2026-12-17). Test trust and rejection before closing this item.
+- [ ] **Later** — verify Windows system root certificates from a clean checkout. `src/Loop/nl_ssl.c` reads the Windows ROOT store. Test trust and rejection before closing this item.
 
 Bugs found by the port, on every system: the GL coop shader didn't make `gl_FragCoord` relative to the canvas, `JSImage` deleted its path twice when the stream couldn't be created, new surfaces weren't cleared.
 
@@ -220,13 +220,13 @@ The standard DOM targets React and Vue compatibility. It remains opt-in via `<ap
 
 ## Runtime and network
 
-- [x] **2026-12-17** — the loop is `src/Loop` (`nidiumloop`), no submodule: branch `no-libapenetwork`, merged in `v8`. Windows wakes it through its completion port.
+- [x] **2026-12-17** — the loop is `src/Loop` (`nidiumloop`), no submodule. Windows wakes it through its completion port.
 - [ ] **Next** — V8 15.9 replaces SpiderMonkey on branch `v8` (upstream's port merged with the fork). Server and frontend build, link and pass their suites on Windows but for the items below; see [[now]] for the numbers.
 - [x] **2026-12-17** — DevTools on V8: the Debugger, Profiler and HeapProfiler domains are V8's inspector (`src/Binding/JSInspector`, `require("Inspector")`), forwarded by `lib/RemoteDebug.js`. `Debugger.js` and `Profiler.js` pass.
 - [ ] **Next** — try DevTools on V8 with a real Chrome or Edge window (`--inspect`): breakpoints, stepping, scopes, a CPU profile, a heap snapshot. Only the protocol client of the tests was used. Known gaps (`lib/RemoteDebug.js`, `src/Binding/JSInspector.cpp`): the HeapProfiler domain is forwarded but has no test; `Debugger.setVariableValue`, `restartFrame` and `setScriptSource` go to V8 untested; `Runtime.callFunctionOn` and `getProperties` on V8's objects were only used through the scopes of `Debugger.js`; V8's own `executionContextCreated` is dropped, so an evaluation that names V8's context id is not routed; only the main context is debugged, not the scripts of a `Thread`; the Profiler finds where a function starts by scanning for its brace (strings and comments are not skipped); a pause during a frame prints no warning as the SpiderMonkey path did.
 - [ ] **Next** — build the dependencies of `v8` from a clean clone on Windows (the branch was built with `NIDIUM_DEPS_FROZEN` on the ones of `master`): V8 itself by `tools/v8`, Skia with the changed `cmake/skia`, Yoga with `patch/yoga_flex_freeze.patch`.
 - [ ] **Next** — build and test `v8` on macOS and Linux: upstream did before the merge, nobody after.
-- [ ] **Next** — V8, frontend: a crash after an explicit `gc()` (`NIDIUM_V8_FLAGS=--expose-gc`), 3 runs of 3 on Windows. In a timer of a framework application: `var c = new Canvas(10, 10); c.getContext("2d").getImageData(0, 0, 2, 2)`, `new Canvas(10, 10).getContext("webgl")`, read `document.canvas._ctx` (the root element then has a 2D context and paints), keep neither canvas, then `gc(); gc()`: `0xc0000005` at an address outside every module within 300 ms, with `--jitless` too (so it isn't compiled JS; the crash handler finds no stack). Without the `_ctx` read it doesn't crash. The collections the runtime starts itself don't crash: the same script without `gc()` sees its four objects finalized (`FinalizationRegistry`) and runs on through the next cycles, and the suites pass with `--stress-compaction`. Not compared with `master`, which has no `gc()`. Suspected, not shown: a finalizer that runs inside the JS call when the collection is synchronous (the GL context it leaves current, or a surface released while the root still draws).
+- [x] **2026-12-17** — V8, frontend: the crash after an explicit `gc()` (`NIDIUM_V8_FLAGS=--expose-gc`). A `GLState` (the vertex array and the buffers a WebGL canvas, or a 2D canvas with a shader, is composed with) makes, binds and deletes its objects in the main OpenGL context, which is the one Skia draws with, and Skia remembers what it bound: a state made by a script or destroyed by the collector left Skia with a buffer binding that was no more, and the next frame drew with a null one (the driver of NVIDIA crashed in one of its threads). `GLState` now tells Skia each time (`MainContextChanged()`), and its objects are deleted with the main context current, not the one that was used last. It wasn't specific to `gc()` nor to V8: `gc()` only runs the finalizers at a time nothing else does. Found with the crash handler, which now prints the stack of the main thread when another one crashes (`src/Port/windows/Port.cpp`).
 - [ ] **Next** — Windows: the images of the DOM don't load (`<img>`, `background-image`; on `master` too). `document.baseURI` is the path of the NML, `C:/dir/`, which the `URL` class reads as a URL whose scheme is `c:` and writes back in lower case; `images.js` gives `c:/dir/pixels.png` to the `Image` of nidium, and `Stream::Create()` refuses it (`Invalid path`: `C:/dir/pixels.png` loads). Either the base of a document is a `file:///C:/dir/` URL, or `Core::Path` takes a drive letter in any case. `tests/dom/display` has 17 failing checks on Windows, most of them from this and from the fonts and keys of macOS it expects; it also never ends there.
 - [ ] **Decision** — `Temporal` on V8: SpiderMonkey 153 had it, this build of V8 doesn't (`v8_enable_temporal_support = false` in `tools/v8/build.sh`: it needs the Rust toolchain of V8). Nothing in `src/Embed`, the demos or the tests uses it.
 - [ ] **Later** — fetch the ICU sources Skia needs alone: the SpiderMonkey archive is still downloaded for them (`cmake/Dependencies.cmake`), nothing of it is built.

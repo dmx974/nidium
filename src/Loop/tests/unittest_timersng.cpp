@@ -48,97 +48,97 @@ static int shutdown_loop_on_timeout(void *param)
 
 TEST(TimersNg, Timer)
 {
-    nl_global *g_ape;
+    nl_global *g_net;
     nl_timer_t *timer1, *timer2, *dummy;
     int val1, val2, *dv;
 
     val1 = 20;
     val2 = 10;
 
-    g_ape = NL_init();
+    g_net = NL_init();
 
     // see if we can find some none exisiting id
-    dummy = NL_timer_getbyid(g_ape, 1);
+    dummy = NL_timer_getbyid(g_net, 1);
     EXPECT_TRUE(dummy == NULL);
 
     // see if we can find some none exisiting id, 0 is the first right?
-    dummy = NL_timer_getbyid(g_ape, 0);
+    dummy = NL_timer_getbyid(g_net, 0);
     EXPECT_TRUE(dummy == NULL);
 
     // let's add a timer
     timer1
-        = NL_timer_create(g_ape, val1, shutdown_loop_on_timer, (void *)&val1);
+        = NL_timer_create(g_net, val1, shutdown_loop_on_timer, (void *)&val1);
     EXPECT_EQ(NL_timer_getid(timer1), 1);
-    dummy = NL_timer_getbyid(g_ape, 1);
+    dummy = NL_timer_getbyid(g_net, 1);
     dv = (int *)NL_timer_getarg(dummy);
     EXPECT_EQ(*dv, val1);
 
     // let's add a another timer
     timer2
-        = NL_timer_create(g_ape, val2, shutdown_loop_on_timer, (void *)&val2);
+        = NL_timer_create(g_net, val2, shutdown_loop_on_timer, (void *)&val2);
     EXPECT_EQ(NL_timer_getid(timer2), 2);
-    dummy = NL_timer_getbyid(g_ape, 2);
+    dummy = NL_timer_getbyid(g_net, 2);
     dv = (int *)NL_timer_getarg(dummy);
     EXPECT_EQ(*dv, val2);
 
     // can we still find the correct one?
-    dummy = NL_timer_getbyid(g_ape, 2);
+    dummy = NL_timer_getbyid(g_net, 2);
     EXPECT_EQ(dummy, timer2);
 
     // let's delete a timer
-    NL_timer_destroy(g_ape, dummy);
-    dummy = NL_timer_getbyid(g_ape, 2);
+    NL_timer_destroy(g_net, dummy);
+    dummy = NL_timer_getbyid(g_net, 2);
     EXPECT_TRUE(dummy == NULL);
 
     // let's add it again
     timer2
-        = NL_timer_create(g_ape, val2, shutdown_loop_on_timer, (void *)&val2);
+        = NL_timer_create(g_net, val2, shutdown_loop_on_timer, (void *)&val2);
     EXPECT_EQ(NL_timer_getid(timer2), 3);
 
-    nl_running = g_ape->is_running = 0;
-    NL_loop_run(g_ape);
+    nl_running = g_net->is_running = 0;
+    NL_loop_run(g_net);
 
     // all timers should be clear
-    dummy = NL_timer_getbyid(g_ape, 2);
+    dummy = NL_timer_getbyid(g_net, 2);
     EXPECT_TRUE(dummy == NULL);
 
     // Add one and clear it
     timer2
-        = NL_timer_create(g_ape, val2, shutdown_loop_on_timer, (void *)&val2);
+        = NL_timer_create(g_net, val2, shutdown_loop_on_timer, (void *)&val2);
     EXPECT_EQ(NL_timer_getid(timer2), 4);
     timer1
-        = NL_timer_create(g_ape, val2, shutdown_loop_on_timer, (void *)&val2);
+        = NL_timer_create(g_net, val2, shutdown_loop_on_timer, (void *)&val2);
     EXPECT_EQ(NL_timer_getid(timer1), 5);
-    NL_timer_clearbyid(g_ape, NL_timer_getid(timer2), 4);
+    NL_timer_clearbyid(g_net, NL_timer_getid(timer2), 4);
 
-    dummy = NL_timer_getbyid(g_ape, 5);
+    dummy = NL_timer_getbyid(g_net, 5);
     EXPECT_TRUE(dummy == timer1);
 
-    NL_destroy(g_ape);
+    NL_destroy(g_net);
 }
 
 TEST(TimersNg, Interval)
 {
-    nl_global *g_ape;
+    nl_global *g_net;
     nl_timer_t *interval, *dummy;
     int val;
 
     val   = 199;
-    g_ape = NL_init();
+    g_net = NL_init();
 
     // let's add a timeout
-    interval = NL_timer_create(g_ape, 1, shutdown_loop_on_timeout, &val);
+    interval = NL_timer_create(g_net, 1, shutdown_loop_on_timeout, &val);
     EXPECT_EQ(NL_timer_getid(interval), 1);
 
     counter     = 200;
     nl_running = 1;
-    NL_loop_run(g_ape);
+    NL_loop_run(g_net);
 
     // all timers should be clear
-    dummy = NL_timer_getbyid(g_ape, 2);
+    dummy = NL_timer_getbyid(g_net, 2);
     EXPECT_TRUE(dummy == NULL);
 
-    NL_destroy(g_ape);
+    NL_destroy(g_net);
 }
 
 
@@ -177,7 +177,7 @@ static int order_cb(void *param)
 // The timers are executed by schedule, whatever the order they were created in
 TEST(TimersNg, Order)
 {
-    nl_global *g_ape = NL_init();
+    nl_global *g_net = NL_init();
     std::vector<int> order;
     std::vector<order_timer> timers(300);
 
@@ -187,13 +187,13 @@ TEST(TimersNg, Order)
         t.order = &order;
         t.ms    = 1 + rand() % 40;
 
-        NL_timer_create(g_ape, t.ms, order_cb, &t);
+        NL_timer_create(g_net, t.ms, order_cb, &t);
     }
 
-    NL_timer_create(g_ape, 80, stop_loop, NULL);
+    NL_timer_create(g_net, 80, stop_loop, NULL);
 
     nl_running = 1;
-    NL_loop_run(g_ape);
+    NL_loop_run(g_net);
 
     ASSERT_EQ(order.size(), timers.size());
 
@@ -201,11 +201,11 @@ TEST(TimersNg, Order)
         EXPECT_LE(order[i - 1], order[i]) << "at " << i;
     }
 
-    NL_destroy(g_ape);
+    NL_destroy(g_net);
 }
 
 struct churn_state {
-    nl_global *ape;
+    nl_global *net;
     std::vector<uint64_t> ids;
     int fired;
     int cleared;
@@ -229,18 +229,18 @@ static int churn_cb(void *param)
     if (!st->ids.empty()) {
         size_t idx = rand() % st->ids.size();
 
-        if (NL_timer_getbyid(st->ape, st->ids[idx]) != NULL) {
+        if (NL_timer_getbyid(st->net, st->ids[idx]) != NULL) {
             st->cleared++;
         }
 
-        NL_timer_clearbyid(st->ape, st->ids[idx], 1);
+        NL_timer_clearbyid(st->net, st->ids[idx], 1);
         st->ids.erase(st->ids.begin() + idx);
     }
 
     // And create one from the callback, sometimes
     if (rand() % 3 == 0) {
         nl_timer_t *timer
-            = NL_timer_create(st->ape, rand() % 10, churn_cb, st);
+            = NL_timer_create(st->net, rand() % 10, churn_cb, st);
 
         NL_timer_setclearfunc(timer, churn_cleared);
         st->ids.push_back(NL_timer_getid(timer));
@@ -255,7 +255,7 @@ TEST(TimersNg, Churn)
     struct churn_state st;
     int created = 0;
 
-    st.ape     = NL_init();
+    st.net     = NL_init();
     st.fired   = 0;
     st.cleared = 0;
     st.clearfunc = 0;
@@ -264,31 +264,31 @@ TEST(TimersNg, Churn)
 
     for (int i = 0; i < 500; i++) {
         nl_timer_t *timer
-            = NL_timer_create(st.ape, rand() % 30, churn_cb, &st);
+            = NL_timer_create(st.net, rand() % 30, churn_cb, &st);
 
         NL_timer_setclearfunc(timer, churn_cleared);
         st.ids.push_back(NL_timer_getid(timer));
         created++;
     }
 
-    NL_timer_create(st.ape, 60, stop_loop, NULL);
+    NL_timer_create(st.net, 60, stop_loop, NULL);
 
     nl_running = 1;
-    NL_loop_run(st.ape);
+    NL_loop_run(st.net);
 
     EXPECT_GT(st.fired, 500);
     EXPECT_GT(st.cleared, 0);
 
-    uint64_t last = st.ape->timersng.last_identifier;
+    uint64_t last = st.net->timersng.last_identifier;
 
-    NL_destroy(st.ape);
+    NL_destroy(st.net);
 
     // One clear function call per timer created (all but the one stopping the loop)
     EXPECT_EQ((uint64_t)st.clearfunc, last - 1);
 }
 
 struct inpass_state {
-    nl_global *ape;
+    nl_global *net;
     int outer;
     int inner;
     int inner_when_outer_returned;
@@ -308,7 +308,7 @@ static int inpass_outer(void *param)
     st->outer++;
 
     // Already due, but must wait for the next nl_timers_process()
-    NL_timer_create(st->ape, 0, inpass_inner, st);
+    NL_timer_create(st->net, 0, inpass_inner, st);
 
     return 0;
 }
@@ -317,24 +317,24 @@ TEST(TimersNg, CreatedDuringProcess)
 {
     struct inpass_state st = { NL_init(), 0, 0, 0 };
 
-    NL_timer_create(st.ape, 0, inpass_outer, &st);
+    NL_timer_create(st.net, 0, inpass_outer, &st);
 
-    nl_timers_process(st.ape);
+    nl_timers_process(st.net);
 
     EXPECT_EQ(st.outer, 1);
     EXPECT_EQ(st.inner, 0);
 
-    nl_timers_process(st.ape);
+    nl_timers_process(st.net);
 
     EXPECT_EQ(st.inner, 1);
-    EXPECT_EQ(st.ape->timersng.heap_len, 0u);
-    EXPECT_TRUE(st.ape->timersng.pending == NULL);
+    EXPECT_EQ(st.net->timersng.heap_len, 0u);
+    EXPECT_TRUE(st.net->timersng.pending == NULL);
 
-    NL_destroy(st.ape);
+    NL_destroy(st.net);
 }
 
 struct self_state {
-    nl_global *ape;
+    nl_global *net;
     nl_timer_t *timer;
     int count;
     int cleared;
@@ -355,9 +355,9 @@ static int self_cb(void *param)
     st->count++;
 
     if (st->mode == 0) {
-        NL_timer_clearbyid(st->ape, NL_timer_getid(st->timer), 1);
+        NL_timer_clearbyid(st->net, NL_timer_getid(st->timer), 1);
     } else {
-        NL_timer_destroy(st->ape, st->timer);
+        NL_timer_destroy(st->net, st->timer);
     }
 
     // Still asks to be called again
@@ -370,18 +370,18 @@ TEST(TimersNg, ClearItself)
     for (int mode = 0; mode < 2; mode++) {
         struct self_state st = { NL_init(), NULL, 0, 0, mode };
 
-        st.timer = NL_timer_create(st.ape, 1, self_cb, &st);
+        st.timer = NL_timer_create(st.net, 1, self_cb, &st);
         NL_timer_setclearfunc(st.timer, self_cleared);
 
-        NL_timer_create(st.ape, 20, stop_loop, NULL);
+        NL_timer_create(st.net, 20, stop_loop, NULL);
 
         nl_running = 1;
-        NL_loop_run(st.ape);
+        NL_loop_run(st.net);
 
         EXPECT_EQ(st.count, 1);
         EXPECT_EQ(st.cleared, 1);
 
-        NL_destroy(st.ape);
+        NL_destroy(st.net);
     }
 }
 
@@ -405,16 +405,16 @@ static int interval_cb(void *param)
 // An interval doesn't drift, and a timer is on time to a fraction of a millisecond
 TEST(TimersNg, IntervalWithoutDrift)
 {
-    nl_global *g_ape = NL_init();
+    nl_global *g_net = NL_init();
     struct interval_state st;
 
     st.start = test_now_ns();
 
-    NL_timer_create(g_ape, 5, interval_cb, &st);
-    NL_timer_create(g_ape, 130, stop_loop, NULL);
+    NL_timer_create(g_net, 5, interval_cb, &st);
+    NL_timer_create(g_net, 130, stop_loop, NULL);
 
     nl_running = 1;
-    NL_loop_run(g_ape);
+    NL_loop_run(g_net);
 
     ASSERT_EQ(st.times.size(), 20u);
 
@@ -425,7 +425,7 @@ TEST(TimersNg, IntervalWithoutDrift)
     EXPECT_GT(last, 99.5);
     EXPECT_LT(last, 115.);
 
-    NL_destroy(g_ape);
+    NL_destroy(g_net);
 }
 
 // {{{ Index of the timers by identifier
@@ -450,59 +450,59 @@ static int count_cleared(void *param)
 // until it's destroyed, and only then
 TEST(TimersNg, ClearByIdIndex)
 {
-    nl_global *g_ape = NL_init();
+    nl_global *g_net = NL_init();
     std::mt19937 gen(483);
     std::vector<uint64_t> ids;
     int cleared = 0;
 
     for (int i = 0; i < 5000; i++) {
         // Odd identifiers : the ones that stay
-        NL_timer_create(g_ape, 60000 + gen() % 10000, never_called, NULL);
+        NL_timer_create(g_net, 60000 + gen() % 10000, never_called, NULL);
 
         // Even : the ones that are cleared (the clear function gets the argument)
-        nl_timer_t *timer = NL_timer_create(g_ape, 60000 + gen() % 10000, never_called, &cleared);
+        nl_timer_t *timer = NL_timer_create(g_net, 60000 + gen() % 10000, never_called, &cleared);
         NL_timer_setclearfunc(timer, count_cleared);
         ids.push_back(NL_timer_getid(timer));
     }
 
-    nl_timer_t *first = NL_timer_getbyid(g_ape, 1);
+    nl_timer_t *first = NL_timer_getbyid(g_net, 1);
     ASSERT_TRUE(first != NULL);
     EXPECT_EQ(NL_timer_getid(first), 1u);
 
     std::shuffle(ids.begin(), ids.end(), gen);
 
     for (size_t i = 0; i < ids.size(); i++) {
-        ASSERT_TRUE(NL_timer_getbyid(g_ape, ids[i]) != NULL);
+        ASSERT_TRUE(NL_timer_getbyid(g_net, ids[i]) != NULL);
         // Protected : only cleared when forced
-        NL_timer_clearbyid(g_ape, ids[i], 0);
-        ASSERT_TRUE(NL_timer_getbyid(g_ape, ids[i]) != NULL);
-        NL_timer_clearbyid(g_ape, ids[i], 1);
+        NL_timer_clearbyid(g_net, ids[i], 0);
+        ASSERT_TRUE(NL_timer_getbyid(g_net, ids[i]) != NULL);
+        NL_timer_clearbyid(g_net, ids[i], 1);
     }
 
     // Destroyed by the next process : the others are still there
-    EXPECT_EQ(g_ape->timersng.heap_len, 5000u);
+    EXPECT_EQ(g_net->timersng.heap_len, 5000u);
     EXPECT_EQ(cleared, 0);
 
-    nl_timers_process_ns(g_ape);
+    nl_timers_process_ns(g_net);
 
     EXPECT_EQ(cleared, 5000);
-    EXPECT_EQ(g_ape->timersng.index_len, 5000u);
+    EXPECT_EQ(g_net->timersng.index_len, 5000u);
 
     for (size_t i = 0; i < ids.size(); i++) {
-        EXPECT_TRUE(NL_timer_getbyid(g_ape, ids[i]) == NULL);
+        EXPECT_TRUE(NL_timer_getbyid(g_net, ids[i]) == NULL);
     }
     for (uint64_t id = 1; id <= 10000; id += 2) {
-        ASSERT_TRUE(NL_timer_getbyid(g_ape, id) != NULL);
-        EXPECT_EQ(NL_timer_getid(NL_timer_getbyid(g_ape, id)), id);
+        ASSERT_TRUE(NL_timer_getbyid(g_net, id) != NULL);
+        EXPECT_EQ(NL_timer_getid(NL_timer_getbyid(g_net, id)), id);
     }
-    EXPECT_TRUE(NL_timer_getbyid(g_ape, 10001) == NULL);
-    EXPECT_TRUE(NL_timer_getbyid(g_ape, 0) == NULL);
+    EXPECT_TRUE(NL_timer_getbyid(g_net, 10001) == NULL);
+    EXPECT_TRUE(NL_timer_getbyid(g_net, 0) == NULL);
 
-    NL_timers_destroy_all(g_ape);
+    NL_timers_destroy_all(g_net);
 
-    EXPECT_EQ(g_ape->timersng.index_len, 0u);
-    EXPECT_TRUE(g_ape->timersng.index == NULL);
+    EXPECT_EQ(g_net->timersng.index_len, 0u);
+    EXPECT_TRUE(g_net->timersng.index == NULL);
 
-    NL_destroy(g_ape);
+    NL_destroy(g_net);
 }
 // }}}

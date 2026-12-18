@@ -29,7 +29,7 @@
 
 #define _NL_FD_DELEGATE_TPL                                                   \
     nl_event_descriptor s;                                                    \
-    void (*on_io)(int fd, int ev, void *data, nl_global *ape);                \
+    void (*on_io)(int fd, int ev, void *data, nl_global *net);                \
     void *data;
 
 typedef enum {
@@ -101,15 +101,15 @@ struct _fdevent {
 extern "C" {
 #endif
 
-int events_init(nl_global *ape);
-int events_add(nl_event_descriptor *evd, int bitadd, nl_global *ape);
-int events_mod(nl_event_descriptor *evd, int bitadd, nl_global *ape);
-int events_del(int fd, nl_global *ape);
+int events_init(nl_global *net);
+int events_add(nl_event_descriptor *evd, int bitadd, nl_global *net);
+int events_mod(nl_event_descriptor *evd, int bitadd, nl_global *net);
+int events_del(int fd, nl_global *net);
 /*
     A write on |evd| would block : tell it when it is writable again. Nothing
     to do with the edge triggered handlers (kqueue, epoll), which already do.
 */
-void events_want_write(nl_event_descriptor *evd, nl_global *ape);
+void events_want_write(nl_event_descriptor *evd, nl_global *net);
 nl_event_descriptor *events_get_current_evd(struct _fdevent *ev, int i);
 int events_poll(struct _fdevent *ev, int64_t timeout_ns);
 void events_shrink(struct _fdevent *ev);

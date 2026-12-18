@@ -678,7 +678,7 @@ protected:
     /* The window is on another display */
     virtual void onDisplayChanged() {}
 
-    static void DisplayWakeup(nl_global *ape, void *arg);
+    static void DisplayWakeup(nl_global *net, void *arg);
 
     std::atomic<uint64_t> m_DisplayTickTime{ 0 };
     std::atomic<bool> m_DisplayTickPending{ false };

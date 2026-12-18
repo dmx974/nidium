@@ -771,7 +771,7 @@ void UIInterface::displayTick(uint64_t time)
 }
 
 /* The loop was woken up, maybe by something else */
-void UIInterface::DisplayWakeup(nl_global *ape, void *arg)
+void UIInterface::DisplayWakeup(nl_global *net, void *arg)
 {
     UIInterface *uii = static_cast<UIInterface *>(arg);
 

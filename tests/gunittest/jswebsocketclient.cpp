@@ -39,6 +39,6 @@ TEST_F(JSWebsocketClient, Simple)
     EXPECT_TRUE(JSVAL_IS_VOID(rval) == true);
 
     nl_running = 0;
-    NL_loop_run(g_ape);
+    NL_loop_run(g_net);
 }
 

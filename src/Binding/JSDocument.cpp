@@ -82,7 +82,7 @@ bool JSDocument::JS_run(v8::Isolate *cx, JSCallArgs &args)
     ndra->location = strdup(locationstr.ptr());
     ndra->ui       = NUI;
 
-    nl_global *ape = NidiumJS::GetObject(cx)->m_Net;
+    nl_global *net = NidiumJS::GetObject(cx)->m_Net;
     timer_dispatch_async(nidium_document_restart, ndra);
 
     return true;

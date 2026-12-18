@@ -134,7 +134,7 @@ void Assets::Item::setContent(const char *data, size_t len, bool async)
     m_Data.len = len;
     if (m_Assets) {
         if (async) {
-            nl_global *ape = m_Net;
+            nl_global *net = m_Net;
             timer_dispatch_async_unprotected(Assets_pendingListUpdate,
                                              m_Assets);
         } else {
@@ -177,7 +177,7 @@ static int Assets_deleteItem(void *arg)
     return 0;
 }
 
-void Assets::endListUpdate(nl_global *ape)
+void Assets::endListUpdate(nl_global *net)
 {
     if (m_Nitems == 0) {
         timer_dispatch_async_unprotected(Assets_pendingListUpdate, this);
@@ -207,7 +207,7 @@ void Assets::pendingListUpdate()
         }
 
         ilnext          = il->next;
-        nl_global *ape = il->item->m_Net;
+        nl_global *net = il->item->m_Net;
 
         timer_dispatch_async_unprotected(Assets_deleteItem, il->item);
         free(il);

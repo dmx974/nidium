@@ -2,13 +2,13 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-**This branch is the port of nidium to V8: the JS engine here is V8 15.9, not SpiderMonkey, and the loop is in the
-tree (`src/Loop`, no submodule).** It is upstream's `v8` branch (nidium/Nidium) merged with this fork, then with
-`no-libapenetwork`; `V8_PORT.md` describes the engine side (read "Where it is", then "Rules that change for who writes
-bindings"). What this file says of SpiderMonkey (its section, the debug engine, `JS_GC_ZEAL`, `JS::Heap`, `JSAutoEntry`)
-describes `master` and waits to be written again. Measured on Windows only (release, OpenGL, 2026-12-17): the server
+**Since 2026-12-17 the JS engine of nidium is V8 15.9, not SpiderMonkey, and the loop is in the tree (`src/Loop`,
+no submodule).** It is upstream's `v8` branch (nidium/Nidium) merged with this fork; `V8_PORT.md` describes the engine
+side (read "Where it is", then "Rules that change for who writes bindings"). What this file says of SpiderMonkey (its
+section, the debug engine, `JS_GC_ZEAL`, `JS::Heap`, `JSAutoEntry`) describes the engine before (the last commit on it
+is `633f95f2`) and waits to be written again. Measured on Windows only (release, OpenGL, 2026-12-17): the server
 passes 216 of its 221 tests and the frontend 777 of the 785 frontend tests in 58 suites, see the Windows section; macOS and Linux were not built
-after the merge, and the dependencies were not rebuilt for it (`NIDIUM_DEPS_FROZEN` on the ones `master` built, plus V8).
+after the merge, and the dependencies were not rebuilt for it (`NIDIUM_DEPS_FROZEN` on the ones built for SpiderMonkey, plus V8).
 DevTools: Console, Elements and Sources are written in JS (`lib/RemoteDebug.js`); the Debugger, Profiler and HeapProfiler
 domains, which were written over SpiderMonkey's Debugger API, are the inspector of V8 here (`Binding/JSInspector`,
 `require("Inspector")`: `connect(onMessage)`, `dispatch(message)`, `setPump(fn)`), which RemoteDebug forwards them to.
@@ -16,7 +16,7 @@ A pause runs `runMessageLoopOnPause()`, which calls the pump of RemoteDebug (the
 client resumes. Upstream removed the framework of 2016 and made
 the DOM the default; on this fork the framework stays the default (see "Writing apps with the framework"), and what
 upstream removed of its native support outside of the conflicts of the merge had to be found by its effects (NSS, the
-wheel of the elements that scroll by themselves): compare with `master` first when an application breaks here.
+wheel of the elements that scroll by themselves): compare with `633f95f2` first when an application breaks here.
 
 ## What this is
 
@@ -31,7 +31,7 @@ Two products share the same core:
 The code dates from 2016-2018. In December 2026 it was ported to arm64 macOS / Python 3, then to SpiderMonkey 153 and
 Skia m159, and built again on Linux (Ubuntu 26.04 arm64, see Build). Intel macs weren't tested since.
 Android isn't supported anymore: SpiderMonkey 153 wasn't ported to it, and its sources were removed (git has them, before
-December 2026). The old Windows code of libapenetwork (now `src/Loop`), which never built, was removed too; in December 2026 the server
+December 2026). The old Windows code of the loop (`src/Loop`), which never built, was removed too; in December 2026 the server
 and the frontend (OpenGL, with audio and video) were ported to Windows (see the Windows section).
 
 ## Git & Obsidian Workflow
@@ -556,9 +556,9 @@ Other tools:
   keeps Windows from marking the window as hung, and nothing pauses while a message of the protocol is handled.
   `tests/jsunittest/Debugger.js`: the client sends what the pause must do before running the code that pauses.
 - `src/Loop` (C, the `nidiumloop` library): event loop, timers, sockets, DNS, TLS, WebSocket frames. Everything,
-  rendering included, is driven by its timers. It was libapenetwork, a git submodule, until December 2026: the code
-  is the same, its names have the prefix `NL_`/`nl_` instead of `APE_`/`ape_` (`tools/loop/rename_ape.py` renames
-  a branch made before), and its tests are `network-unittests`. `nl_global::turn` has hooks called around what a
+  rendering included, is driven by its timers. It was a git submodule until December 2026: its names have the
+  prefix `NL_`/`nl_`, a variable that is the global of the loop (`nl_global`) is named `net`, and its tests are
+  `network-unittests`. `nl_global::turn` has hooks called around what a
   turn of the loop runs (`begin` after the wait, `end` after the timers), and TLS clients resume the sessions of the
   servers whose certificate they verified (`nl_ssl.c`).
   `NL_loop_wakeup()` is its only thread safe function: it interrupts the wait of the loop (`EVFILT_USER` with kqueue, an
@@ -659,7 +659,7 @@ as URL of a GitHub archive, only a commit.
 | OpenSSL | 4.1.1 | supported until 2027-11-23. The LTS is 3.5 (2030-04-08) and builds the same way |
 | c-ares | 1.34.9 | |
 | zlib | 1.4 | SpiderMonkey has its own copy |
-| LZ4 | 1.10.0 | only for the `"tcp-lz4"` sockets (libapenetwork had a copy of 1.7.1) |
+| LZ4 | 1.10.0 | only for the `"tcp-lz4"` sockets (the loop had a copy of 1.7.1) |
 | Yoga | v3.2.2 | built by `cmake/yoga` (upstream uses `-Werror`), with one patch (see below) |
 | HarfBuzz | 15.2.0 | text shaping. Built by `cmake/harfbuzz` from its amalgamation (`src/harfbuzz.cc`), the shaper alone: no FreeType, ICU nor text API of the system. Shared by both `Graphics::TextShaper` (`TextLayout`) and Skia's `skshaper`/`skparagraph` |
 | SDL | 3.4.22 | |
@@ -682,8 +682,8 @@ anymore (unused or dead recipes), libnotify is the one of the system (Linux).
   key share of TLS 1.3 is now post-quantum (X25519MLKEM768, a ClientHello over 1 kB): a few old servers reset such
   connections, which gives "Disconnected" instead of a TLS error.
 - SHA-1, HMAC and Base64 are the ones of OpenSSL (`Core::Utils`, WebSocket handshake).
-- DNS (`ape_dns.c`) uses `ares_getaddrinfo()`, IPv4 only. A timer runs while queries are pending, so an unreachable resolver
-  ends with an error after about 10s. `APE_socket_connect()` returns -1 when the resolution fails synchronously.
+- DNS (`nl_dns.c`) uses `ares_getaddrinfo()`, IPv4 only. A timer runs while queries are pending, so an unreachable resolver
+  ends with an error after about 10s. `NL_socket_connect()` returns -1 when the resolution fails synchronously.
 - llhttp is only called by `Net::HTTPParser` (see HTTP, in Architecture). It stays in error after a parse error
   (the connection is closed), and what it reports by pausing (the end of a message, an upgrade) leaves the rest
   of the data at `llhttp_get_error_pos()`.
@@ -840,7 +840,13 @@ headers from its root (`"include/core/SkCanvas.h"`).
   `GLContext::iface()` therefore wraps every GL function given to Skia to first switch the context. The list is in
   `GLInterfaceFunctions.inc`; `GLContext.cpp` doesn't compile if it doesn't match the one of Skia after an update.
 - nidium's own GL calls use `NIDIUM_GL_CALL*`, which switches the context too. After changing the state of the main context,
-  call `SkiaContext::resetGrBackendContext()`.
+  call `SkiaContext::resetGrBackendContext()`. A `GLState` (the vertex array, the buffers and the program a canvas is
+  composed with: the one of each WebGL canvas, of each 2D canvas with a shader) has its objects in the main context
+  whatever context it has, and tells Skia itself when it's made, changed or destroyed (`MainContextChanged()` in
+  `GLState.cpp`): that happens at any time, the collector destroys them, and Skia then drew the next frame with
+  the buffer of a state that was gone (the driver of NVIDIA read a null address).
+  `NIDIUM_V8_FLAGS=--expose-gc` gives scripts a `gc()` that runs the finalizers before it returns: what a
+  finalizer breaks is then seen at once.
 - Big paths are drawn by the CPU (0.2ms each) unless the surface supports multisampling, which needs ~40 bytes per pixel. Every
   element is a canvas, so it's only enabled for the ones that draw a lot of them, see `SkiaContext::updateMultisampling()`.
 - The path of a canvas (`m_CurrentPath`) is in device pixels: points are transformed when they are added. Reset the matrix
@@ -1718,7 +1724,7 @@ The certificate of the tests server is self-signed, so its tests use this option
 A client keeps the sessions the servers give it and offers one at its next connection to the same name, which then
 skips the certificates and their verification (what a handshake costs most: 10 ms and more of the main thread on a
 small processor, for each picture of a page when each one has its connection). They're kept with the `SSL_CTX` of the
-clients (`ape_ssl_sessions_t` in `ape_ssl.c`): 16 names, 8 sessions each, the name used the longest ago goes first.
+clients (`nl_ssl_sessions_t` in `nl_ssl.c`): 16 names, 8 sessions each, the name used the longest ago goes first.
 Only a session of a connection that was verified is kept, and only such a connection is offered one: nothing is
 resumed with `rejectUnauthorized: false`, nor to an address without a name. A session of TLS 1.3 is used once, but
 the last one of a name, which stays until the server gives another (a burst of connections would find none
@@ -1763,8 +1769,11 @@ as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see be
 - The loop (`src/Loop`): wepoll is level-triggered only. `EPOLLOUT` is only asked while a write would block: code that sets
   `NL_SOCKET_WOULD_BLOCK` calls `nl_socket_would_block()`. Winsock errors are mapped to `errno` values by
   `SOCKERRNO`, socket options are `int`s.
-- A crash prints its stack (`[crash]` on stderr, from the `.pdb`): there is no debugger on the machine.
-  `NIDIUM_NO_CRASH_HANDLER=1` disables it.
+- A crash prints its stack (`[crash]` on stderr, from the `.pdb`): there is no debugger on the machine. An access
+  violation says what was read, written or run. A crash where no stack can be walked (in code without unwind
+  information: a driver, compiled JS) lists the addresses of code found on the stack instead, and a crash of
+  another thread (the ones of the OpenGL driver) also prints the stack of the main one, which is usually where
+  the cause is. `NIDIUM_NO_CRASH_HANDLER=1` disables it.
 - `tools\windows\link.ps1 [-Preset release] [-Target t]` builds while nidium runs: the executables of `bin\` in
   use are renamed to `<name>.old-<n>.exe` (Windows allows it, the processes keep running), the next runs delete them.
 - The session of Claude Code sets `NoDefaultCurrentDirectoryInExePath=1`: in `cmd`, run `.\prog.exe`.

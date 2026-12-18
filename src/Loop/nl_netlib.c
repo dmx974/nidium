@@ -26,11 +26,11 @@
 int nl_running = 1;
 
 /* The instance of the current thread */
-static _Thread_local nl_global *g_APEThreadContext = NULL;
+static _Thread_local nl_global *g_NLThreadContext = NULL;
 
 nl_global *NL_init()
 {
-    nl_global *ape;
+    nl_global *net;
     struct _fdevent *fdev;
 
 #ifdef _WIN32
@@ -39,8 +39,8 @@ nl_global *NL_init()
     signal(SIGPIPE, SIG_IGN);
 #endif
 
-    if ((ape = malloc(sizeof(*ape))) == NULL) return NULL;
-    fdev          = &ape->events;
+    if ((net = malloc(sizeof(*net))) == NULL) return NULL;
+    fdev          = &net->events;
     fdev->handler = EVENT_UNKNOWN;
 #ifdef USE_EPOLL_HANDLER
     fdev->handler = EVENT_EPOLL;
@@ -52,107 +52,107 @@ nl_global *NL_init()
     fdev->handler = EVENT_WEPOLL;
 #endif
 
-    ape->is_running = 1;
+    net->is_running = 1;
 
-    ape->timersng.run_in_low_resolution = 0;
-    ape->timersng.heap                  = NULL;
-    ape->timersng.heap_len              = 0;
-    ape->timersng.heap_size             = 0;
-    ape->timersng.pending               = NULL;
-    ape->timersng.processing            = 0;
-    ape->timersng.head_async            = NULL;
-    ape->timersng.last_identifier       = 0;
-    ape->timersng.index                 = NULL;
-    ape->timersng.index_len             = 0;
-    ape->timersng.index_size            = 0;
+    net->timersng.run_in_low_resolution = 0;
+    net->timersng.heap                  = NULL;
+    net->timersng.heap_len              = 0;
+    net->timersng.heap_size             = 0;
+    net->timersng.pending               = NULL;
+    net->timersng.processing            = 0;
+    net->timersng.head_async            = NULL;
+    net->timersng.last_identifier       = 0;
+    net->timersng.index                 = NULL;
+    net->timersng.index_len             = 0;
+    net->timersng.index_size            = 0;
 
-    ape->ctx          = NULL;
-    ape->kill_handler = NULL;
+    net->ctx          = NULL;
+    net->kill_handler = NULL;
 
-    memset(&ape->wakeup, 0, sizeof(ape->wakeup));
-    memset(&ape->turn, 0, sizeof(ape->turn));
+    memset(&net->wakeup, 0, sizeof(net->wakeup));
+    memset(&net->turn, 0, sizeof(net->turn));
 
-    nl_dns_init(ape);
+    nl_dns_init(net);
 
     nl_ssl_library_init();
-    if ((ape->ssl_global_ctx = nl_ssl_init_global_client_ctx()) == NULL) {
+    if ((net->ssl_global_ctx = nl_ssl_init_global_client_ctx()) == NULL) {
         printf("[Error] SSL: failed to init global CTX\n");
     }
 
-    events_init(ape);
+    events_init(net);
 
-    ape->failed_write_count    = 0;
-    ape->total_memory_buffered = 0;
+    net->failed_write_count    = 0;
+    net->total_memory_buffered = 0;
 
 #ifdef _WIN32
     /* nl_random_bytes() */
-    ape->urandom_fd = -1;
+    net->urandom_fd = -1;
 #else
-    ape->urandom_fd = open("/dev/urandom", O_RDONLY);
+    net->urandom_fd = open("/dev/urandom", O_RDONLY);
 
-    if (ape->urandom_fd == -1) {
+    if (net->urandom_fd == -1) {
         printf("Can not open /dev/urandom\n");
         return NULL;
     }
 #endif
-    memset(&ape->logger, 0, sizeof(ape->logger));
+    memset(&net->logger, 0, sizeof(net->logger));
 
-    /* Store ape in a Thread local storage */
-    if (g_APEThreadContext != NULL) {
+    /* Store net in a Thread local storage */
+    if (g_NLThreadContext != NULL) {
         printf("[Error] An instance of the loop already exists in the current thread\n");
         return NULL;
     }
 
-    g_APEThreadContext = ape;
+    g_NLThreadContext = net;
 
-    return ape;
+    return net;
 }
 
 nl_global *NL_get()
 {
-    return g_APEThreadContext;
+    return g_NLThreadContext;
 }
 
-void NL_destroy(nl_global *ape)
+void NL_destroy(nl_global *net)
 {
     //  destroying dns
     struct _ares_sockets *as;
     size_t i;
 
-    ares_cancel(ape->dns.channel);
-    as = ape->dns.sockets.list;
+    ares_cancel(net->dns.channel);
+    as = net->dns.sockets.list;
 
-    for (i = 0; i < ape->dns.sockets.size; i++) {
-        events_del(as->s.fd, ape);
+    for (i = 0; i < net->dns.sockets.size; i++) {
+        events_del(as->s.fd, net);
         as++;
     }
 
-    free(ape->dns.sockets.list);
-    ape->dns.sockets.size = 0;
-    ape->dns.sockets.used = 0;
-    ares_destroy(ape->dns.channel);
+    free(net->dns.sockets.list);
+    net->dns.sockets.size = 0;
+    net->dns.sockets.used = 0;
+    ares_destroy(net->dns.channel);
     ares_library_cleanup();
 
     //  destroying events
-    events_destroy(&ape->events);
+    events_destroy(&net->events);
     // destroying timers
-    NL_timers_destroy_all(ape);
+    NL_timers_destroy_all(net);
 
-    if (ape->ssl_global_ctx) {
-        nl_ssl_shutdown(ape->ssl_global_ctx);
-        nl_ssl_destroy(ape->ssl_global_ctx);
+    if (net->ssl_global_ctx) {
+        nl_ssl_shutdown(net->ssl_global_ctx);
+        nl_ssl_destroy(net->ssl_global_ctx);
     }
     nl_ssl_library_destroy();
 
 #ifndef _WIN32
-    close(ape->urandom_fd);
+    close(net->urandom_fd);
 #endif
-    if (ape->logger.cleanup) {
-        ape->logger.cleanup(ape->logger.ctx, ape->logger.cb_args);
+    if (net->logger.cleanup) {
+        net->logger.cleanup(net->logger.ctx, net->logger.cb_args);
     }
     //  destroying rest
-    free(ape);
+    free(net);
 
-    g_APEThreadContext = NULL;
+    g_NLThreadContext = NULL;
 }
 

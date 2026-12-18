@@ -380,12 +380,12 @@ protected:
     bool onHTTPBody(const char *data, size_t len) override;
 
 private:
-    static void OnConnected(nl_socket *s, nl_global *ape, void *arg);
-    static void OnDisconnect(nl_socket *s, nl_global *ape, void *arg);
+    static void OnConnected(nl_socket *s, nl_global *net, void *arg);
+    static void OnDisconnect(nl_socket *s, nl_global *net, void *arg);
     static void OnRead(nl_socket *s,
                        const uint8_t *data,
                        size_t len,
-                       nl_global *ape,
+                       nl_global *net,
                        void *arg);
     static int OnTimeout(void *arg);
 

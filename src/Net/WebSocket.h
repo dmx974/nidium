@@ -44,7 +44,7 @@ public:
     WebSocketServer(uint16_t port, const char *ip = "0.0.0.0");
 
     virtual HTTPClientConnection *onClientConnect(nl_socket *client,
-        nl_global *ape) override;
+        nl_global *net) override;
 
     /*
         A request that isn't the handshake of a WebSocket : the application
@@ -70,7 +70,7 @@ public:
                nl_socket_data_autorelease type = NL_DATA_COPY);
 
     virtual void onHeaderEnded() override;
-    virtual void onDisconnect(nl_global *ape) override;
+    virtual void onDisconnect(nl_global *net) override;
     virtual bool onUpgrade(const char *to) override;
     virtual void onContent(const char *data, size_t len) override;
 

@@ -187,13 +187,13 @@ static void Messages_handle()
         messages.
     */
     if (nread == MAX_MSG_IN_ROW) {
-        if (nl_global *ape = g_MessagesLoop) {
-            NL_loop_wakeup(ape);
+        if (nl_global *net = g_MessagesLoop) {
+            NL_loop_wakeup(net);
         }
     }
 }
 
-static void Messages_wakeup(nl_global *ape, void *arg)
+static void Messages_wakeup(nl_global *net, void *arg)
 {
     Messages_handle();
 }
@@ -313,9 +313,9 @@ static bool Messages_post(Messages::Target *target,
         Messages_handle();
 
         g_PostingSyncMsg = nullptr;
-    } else if (nl_global *ape = g_MessagesLoop) {
+    } else if (nl_global *net = g_MessagesLoop) {
         /* Read by the loop, which may be waiting for events */
-        NL_loop_wakeup(ape);
+        NL_loop_wakeup(net);
     }
 
     return true;
@@ -336,7 +336,7 @@ bool Messages::postMessage(SharedMessages::Message *msg, bool forceAsync)
     return Messages_post(m_Target, msg, forceAsync);
 }
 
-void Messages::InitReader(nl_global *ape)
+void Messages::InitReader(nl_global *net)
 {
     if (g_MessagesList == nullptr) {
         g_MessagesList = new SharedMessages();
@@ -344,10 +344,10 @@ void Messages::InitReader(nl_global *ape)
     }
 
     g_ReaderThread = pthread_self();
-    g_MessagesLoop = ape;
+    g_MessagesLoop = net;
     g_ReaderActive = true;
 
-    NL_loop_add_wakeup_callback(ape, Messages_wakeup, nullptr);
+    NL_loop_add_wakeup_callback(net, Messages_wakeup, nullptr);
 }
 
 void Messages::listenFor(Events *obj, bool enable)
@@ -396,8 +396,8 @@ void Messages::DestroyReader()
     /* Nothing is posted after that */
     g_ReaderActive = false;
 
-    if (nl_global *ape = g_MessagesLoop.exchange(nullptr)) {
-        NL_loop_remove_wakeup_callback(ape, Messages_wakeup, nullptr);
+    if (nl_global *net = g_MessagesLoop.exchange(nullptr)) {
+        NL_loop_remove_wakeup_callback(net, Messages_wakeup, nullptr);
     }
 
     /* Every message, whatever its object */

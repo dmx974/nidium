@@ -139,7 +139,7 @@ static bool HasToken(const char *list, const char *token)
 
 static void nidium_socket_onaccept(nl_socket *socket_server,
                                    nl_socket *socket_client,
-                                   nl_global *ape,
+                                   nl_global *net,
                                    void *socket_arg)
 {
     HTTPServer *http = static_cast<HTTPServer *>(socket_server->ctx);
@@ -152,7 +152,7 @@ static void nidium_socket_onaccept(nl_socket *socket_server,
         return;
     }
 
-    HTTPClientConnection *con = http->onClientConnect(socket_client, ape);
+    HTTPClientConnection *con = http->onClientConnect(socket_client, net);
     socket_client->ctx        = con;
 
     if (con) {
@@ -163,7 +163,7 @@ static void nidium_socket_onaccept(nl_socket *socket_server,
 static void nidium_socket_client_read(nl_socket *socket_client,
                                       const uint8_t *data,
                                       size_t len,
-                                      nl_global *ape,
+                                      nl_global *net,
                                       void *socket_arg)
 {
     HTTPClientConnection *con
@@ -172,11 +172,11 @@ static void nidium_socket_client_read(nl_socket *socket_client,
         return;
     }
 
-    con->onRead(reinterpret_cast<const char *>(data), len, ape);
+    con->onRead(reinterpret_cast<const char *>(data), len, net);
 }
 
 static void nidium_socket_client_disconnect(nl_socket *socket_client,
-                                            nl_global *ape,
+                                            nl_global *net,
                                             void *socket_arg)
 {
     HTTPClientConnection *con
@@ -185,7 +185,7 @@ static void nidium_socket_client_disconnect(nl_socket *socket_client,
         return;
     }
 
-    HTTPClientConnection::Disconnected(con, ape);
+    HTTPClientConnection::Disconnected(con, net);
 }
 
 // }}}
@@ -193,9 +193,9 @@ static void nidium_socket_client_disconnect(nl_socket *socket_client,
 // {{{ HTTPServer Implementation
 HTTPServer::HTTPServer(uint16_t port, const char *ip, bool secure)
 {
-    nl_global *ape = Binding::NidiumJS::GetNet();
+    nl_global *net = Binding::NidiumJS::GetNet();
     m_Socket = NL_socket_new(secure ? NL_SOCKET_PT_SSL : NL_SOCKET_PT_TCP, 0,
-                              ape);
+                              net);
 
     m_IP   = strdup(ip);
     m_Port = port;
@@ -266,7 +266,7 @@ HTTPServer::~HTTPServer()
 }
 
 HTTPClientConnection *HTTPServer::onClientConnect(nl_socket *client,
-                                                  nl_global *ape)
+                                                  nl_global *net)
 {
     HTTPClientConnection *con = new HTTPClientConnection(this, client);
 
@@ -293,19 +293,19 @@ HTTPClientConnection::HTTPClientConnection(HTTPServer *httpserver,
 
 void HTTPClientConnection::setTimeout(int val)
 {
-    nl_global *ape = Binding::NidiumJS::GetNet();
+    nl_global *net = Binding::NidiumJS::GetNet();
 
     m_ClientTimeoutMs = val < 0 ? 0 : val;
 
     if (m_TimeoutTimer) {
-        NL_timer_clearbyid(ape, m_TimeoutTimer, 1);
+        NL_timer_clearbyid(net, m_TimeoutTimer, 1);
         m_TimeoutTimer = 0;
     }
 
     /* No timer for a connection that is never timed out */
     if (m_ClientTimeoutMs) {
         m_TimeoutTimer = NL_timer_getid(NL_timer_create(
-            ape, m_ClientTimeoutMs, HTTPClientConnection::CheckTimeout, this));
+            net, m_ClientTimeoutMs, HTTPClientConnection::CheckTimeout, this));
     }
 }
 
@@ -365,7 +365,7 @@ int HTTPClientConnection::Drain(void *arg)
     return 0;
 }
 
-void HTTPClientConnection::onRead(const char *data, size_t len, nl_global *ape)
+void HTTPClientConnection::onRead(const char *data, size_t len, nl_global *net)
 {
     m_LastAcitivty = Utils::GetTick(true);
 
@@ -434,7 +434,7 @@ void HTTPClientConnection::scheduleDrain(int ms)
     }
 
     m_DrainTimer = NL_timer_getid(NL_timer_create(
-        m_SocketClient->ape, ms, HTTPClientConnection::Drain, this));
+        m_SocketClient->net, ms, HTTPClientConnection::Drain, this));
 }
 
 /* Can delete the connection */
@@ -722,7 +722,7 @@ void HTTPClientConnection::dettach()
 
 /* The socket was closed. Deletes the connection */
 void HTTPClientConnection::Disconnected(HTTPClientConnection *con,
-                                        nl_global *ape)
+                                        nl_global *net)
 {
     con->m_Closing = true;
 
@@ -743,7 +743,7 @@ void HTTPClientConnection::Disconnected(HTTPClientConnection *con,
         con->m_HTTPServer->onClientDisconnect(con);
     }
 
-    con->onDisconnect(ape);
+    con->onDisconnect(net);
 
     if (con->m_Response) {
         /* The response is told : nobody is there to get it */
@@ -774,17 +774,17 @@ void HTTPClientConnection::destroy()
 
 void HTTPClientConnection::teardown()
 {
-    nl_global *ape = Binding::NidiumJS::GetNet();
+    nl_global *net = Binding::NidiumJS::GetNet();
 
     m_Closing = true;
 
     if (m_TimeoutTimer) {
-        NL_timer_clearbyid(ape, m_TimeoutTimer, 1);
+        NL_timer_clearbyid(net, m_TimeoutTimer, 1);
         m_TimeoutTimer = 0;
     }
 
     if (m_DrainTimer) {
-        NL_timer_clearbyid(ape, m_DrainTimer, 1);
+        NL_timer_clearbyid(net, m_DrainTimer, 1);
         m_DrainTimer = 0;
     }
 

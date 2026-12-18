@@ -532,7 +532,7 @@ static nl_global *g_Net = nullptr;
 static std::mutex g_OrphansLock;
 static std::vector<WGPUBuffer> g_Orphans;
 
-static void Events_Wakeup(nl_global *ape, void *arg)
+static void Events_Wakeup(nl_global *net, void *arg)
 {
     std::vector<WGPUBuffer> orphans;
 

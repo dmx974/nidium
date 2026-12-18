@@ -27,13 +27,13 @@ static int shutdown_loop_on_resolve(const char *ip, void *arg, int status)
 
 TEST(DNS, Init)
 {
-    nl_global *g_ape;
+    nl_global *g_net;
 
-    g_ape = NL_init();
-    EXPECT_EQ(g_ape->dns.sockets.size, 32);
-    EXPECT_EQ(g_ape->dns.sockets.used, 0);
+    g_net = NL_init();
+    EXPECT_EQ(g_net->dns.sockets.size, 32);
+    EXPECT_EQ(g_net->dns.sockets.used, 0);
 
-    NL_destroy(g_ape);
+    NL_destroy(g_net);
 }
 
 TEST(DNS, Invalidate)
@@ -47,22 +47,22 @@ TEST(DNS, Invalidate)
 
 TEST(DNS, Resolve)
 {
-    nl_global *g_ape;
+    nl_global *g_net;
     nl_dns_state *dns_state;
 
-    g_ape = NL_init();
+    g_net = NL_init();
 
-    nl_running = g_ape->is_running = 1;
+    nl_running = g_net->is_running = 1;
     // A name that doesn't depend on the network : it's in the hosts file
     dns_state = nl_gethostbyname("localhost", shutdown_loop_on_resolve,
-                                  (void *)"127.0.0.1", g_ape);
-    NL_loop_run(g_ape);
+                                  (void *)"127.0.0.1", g_net);
+    NL_loop_run(g_net);
 
-    nl_running = g_ape->is_running = 1;
+    nl_running = g_net->is_running = 1;
     dns_state = nl_gethostbyname("212.83.162.183", shutdown_loop_on_resolve,
-                                  (void *)"212.83.162.183", g_ape);
-    NL_loop_run(g_ape);
+                                  (void *)"212.83.162.183", g_net);
+    NL_loop_run(g_net);
 
-    NL_destroy(g_ape);
+    NL_destroy(g_net);
 }
 

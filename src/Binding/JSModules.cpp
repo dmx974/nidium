@@ -474,7 +474,7 @@ JSModule::~JSModule()
     m_Exports.Reset();
 
     if (m_DLModule) {
-        nl_global *ape = (nl_global *)NidiumJS::GetContextPrivate(m_Cx);
+        nl_global *net = (nl_global *)NidiumJS::GetContextPrivate(m_Cx);
         timer_dispatch_async(close_module, m_DLModule);
     }
 

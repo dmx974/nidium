@@ -18,8 +18,8 @@ NIDIUMJS_FIXTURE(NidiumJS)
 TEST_F(NidiumJS, Simple)
 {
     //check the init
-    EXPECT_TRUE(njs->m_Net == ape);
-    EXPECT_TRUE(njs->GetNet() == ape);
+    EXPECT_TRUE(njs->m_Net == net);
+    EXPECT_TRUE(njs->GetNet() == net);
     EXPECT_TRUE(njs->m_Cx != NULL);
     EXPECT_TRUE(njs->getContext() == context);
     EXPECT_TRUE(njs->getJSContext() == njs->m_Cx);
@@ -70,7 +70,7 @@ TEST_F(NidiumJS, Loggers)
 
 TEST_F(NidiumJS, Quick)
 {
-    EXPECT_TRUE(njs->m_Net == ape);
-    EXPECT_TRUE(njs->GetNet() == ape);
+    EXPECT_TRUE(njs->m_Net == net);
+    EXPECT_TRUE(njs->GetNet() == net);
 }
 

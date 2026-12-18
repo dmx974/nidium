@@ -63,7 +63,7 @@ public:
     {
 
         v8::Isolate *cx   = static_cast<v8::Isolate *>(m_Args[0].toPtr());
-        nl_global *ape = (nl_global *)NidiumJS::GetContextPrivate(cx);
+        nl_global *net = (nl_global *)NidiumJS::GetContextPrivate(cx);
         v8::Local<v8::Value> params[2];
         params[0] = v8::Null(cx);
         params[1] = v8::Undefined(cx);
@@ -117,7 +117,7 @@ public:
 
         delete this;
 
-        NL_timer_create(ape, 0, JSFileAsyncReader::DeleteStream, stream);
+        NL_timer_create(net, 0, JSFileAsyncReader::DeleteStream, stream);
     }
 
     Core::Args m_Args;

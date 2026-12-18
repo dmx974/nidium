@@ -39,15 +39,15 @@ void NL_loop_stop()
 */
 #define NL_WAKEUP_POLL_INTERVAL_MS 8
 
-int NL_loop_add_wakeup_callback(nl_global *ape,
+int NL_loop_add_wakeup_callback(nl_global *net,
                                  nl_wakeup_callback_t callback, void *arg)
 {
     int i;
 
     for (i = 0; i < NL_WAKEUP_CALLBACKS_MAX; i++) {
-        if (ape->wakeup.callbacks[i].callback == NULL) {
-            ape->wakeup.callbacks[i].callback = callback;
-            ape->wakeup.callbacks[i].arg      = arg;
+        if (net->wakeup.callbacks[i].callback == NULL) {
+            net->wakeup.callbacks[i].callback = callback;
+            net->wakeup.callbacks[i].arg      = arg;
 
             return 1;
         }
@@ -56,29 +56,29 @@ int NL_loop_add_wakeup_callback(nl_global *ape,
     return 0;
 }
 
-void NL_loop_remove_wakeup_callback(nl_global *ape,
+void NL_loop_remove_wakeup_callback(nl_global *net,
                                      nl_wakeup_callback_t callback, void *arg)
 {
     int i;
 
     for (i = 0; i < NL_WAKEUP_CALLBACKS_MAX; i++) {
-        if (ape->wakeup.callbacks[i].callback == callback
-            && ape->wakeup.callbacks[i].arg == arg) {
-            ape->wakeup.callbacks[i].callback = NULL;
-            ape->wakeup.callbacks[i].arg      = NULL;
+        if (net->wakeup.callbacks[i].callback == callback
+            && net->wakeup.callbacks[i].arg == arg) {
+            net->wakeup.callbacks[i].callback = NULL;
+            net->wakeup.callbacks[i].arg      = NULL;
         }
     }
 }
 
-void NL_loop_wakeup(nl_global *ape)
+void NL_loop_wakeup(nl_global *net)
 {
     /* Already asked, and not handled yet : the loop is going to see it */
-    if (__atomic_exchange_n(&ape->wakeup.pending, 1, __ATOMIC_SEQ_CST)) {
+    if (__atomic_exchange_n(&net->wakeup.pending, 1, __ATOMIC_SEQ_CST)) {
         return;
     }
 
-    if (ape->events.wakeup) {
-        ape->events.wakeup(&ape->events);
+    if (net->events.wakeup) {
+        net->events.wakeup(&net->events);
     }
 }
 
@@ -86,7 +86,7 @@ void NL_loop_wakeup(nl_global *ape)
     The events |bitev| (EVENT_READ, EVENT_WRITE) of |cursocket|, as the loop
     handles them : accept, read, the jobs waiting to be written, connected
 */
-static void nl_loop_dispatch_socket(nl_global *ape,
+static void nl_loop_dispatch_socket(nl_global *net,
                                      nl_socket *cursocket,
                                      int bitev)
 {
@@ -134,7 +134,7 @@ static void nl_loop_dispatch_socket(nl_global *ape,
                 // EVENT_WRITE));
                 if (nl_socket_do_jobs(cursocket) == 1
                     && cursocket->callbacks.on_drain != NULL) {
-                    cursocket->callbacks.on_drain(cursocket, ape,
+                    cursocket->callbacks.on_drain(cursocket, net,
                                                   cursocket->callbacks.arg);
                 }
 
@@ -164,7 +164,7 @@ static void nl_loop_dispatch_socket(nl_global *ape,
      }*/
 }
 
-int NL_loop_run_sockets(nl_global *ape,
+int NL_loop_run_sockets(nl_global *net,
                          nl_socket **sockets,
                          int count,
                          int timeout_ms)
@@ -237,7 +237,7 @@ int NL_loop_run_sockets(nl_global *ape,
 
         /* Closed by the events of a socket before it in the list */
         if (bitev && polled[i]->states.state != NL_SOCKET_ST_OFFLINE) {
-            nl_loop_dispatch_socket(ape, polled[i], bitev);
+            nl_loop_dispatch_socket(net, polled[i], bitev);
             handled++;
         }
     }
@@ -251,7 +251,7 @@ done:
     return handled;
 }
 
-void NL_loop_run(nl_global *ape)
+void NL_loop_run(nl_global *net)
 {
     int nfd, fd, bitev;
 
@@ -260,50 +260,50 @@ void NL_loop_run(nl_global *ape)
     int64_t nexttimeout = 1000000;
 // uint64_t start_monotonic = mach_absolute_time(), end_monotonic;
 event_loop:
-    while (ape->is_running && nl_running) {
+    while (net->is_running && nl_running) {
         nl_socket *cursocket;
         int i;
 
-        events_shrink(&ape->events);
+        events_shrink(&net->events);
 
-        if (ape->events.wakeup == NULL
+        if (net->events.wakeup == NULL
             && nexttimeout > (int64_t)NL_WAKEUP_POLL_INTERVAL_MS * 1000000) {
             nexttimeout = (int64_t)NL_WAKEUP_POLL_INTERVAL_MS * 1000000;
         }
 
-        if ((nfd = events_poll(&ape->events, nexttimeout)) == -1) {
+        if ((nfd = events_poll(&net->events, nexttimeout)) == -1) {
             nfd = 0;
         }
 
-        if (ape->turn.begin) {
-            ape->turn.begin(ape, ape->turn.arg);
+        if (net->turn.begin) {
+            net->turn.begin(net, net->turn.arg);
         }
 
         for (i = 0; i < nfd; i++) {
-            if ((evd = events_get_current_evd(&ape->events, i)) == NULL) {
+            if ((evd = events_get_current_evd(&net->events, i)) == NULL) {
                 continue;
             }
 
             cursocket = NL_EVENT_SOCKET_PTR(evd);
 
-            bitev = events_revent(&ape->events, i);
+            bitev = events_revent(&net->events, i);
 
             /* assuming that nl_event_descriptor is the first member */
             fd = evd->fd;
 
             switch (evd->type) {
                 case NL_EVENT_SOCKET:
-                    nl_loop_dispatch_socket(ape, cursocket, bitev);
+                    nl_loop_dispatch_socket(net, cursocket, bitev);
                     break;
                 case NL_EVENT_DELEGATE:
                     ((struct _nl_fd_delegate *)evd)
                         ->on_io(fd, bitev,
                                 ((struct _nl_fd_delegate *)evd)->data,
-                                ape); /* punning */
+                                net); /* punning */
                     break;
                 case NL_EVENT_WAKEUP:
-                    if (ape->events.wakeup_ack) {
-                        ape->events.wakeup_ack(&ape->events);
+                    if (net->events.wakeup_ack) {
+                        net->events.wakeup_ack(&net->events);
                     }
                     break;
                 default:
@@ -315,24 +315,24 @@ event_loop:
             The flag is cleared before the callback runs : a wake up asked
             while it runs gives another call.
         */
-        if (__atomic_exchange_n(&ape->wakeup.pending, 0, __ATOMIC_SEQ_CST)) {
+        if (__atomic_exchange_n(&net->wakeup.pending, 0, __ATOMIC_SEQ_CST)) {
             for (i = 0; i < NL_WAKEUP_CALLBACKS_MAX; i++) {
                 /* A callback can remove itself, or another one */
-                if (ape->wakeup.callbacks[i].callback) {
-                    ape->wakeup.callbacks[i].callback(
-                        ape, ape->wakeup.callbacks[i].arg);
+                if (net->wakeup.callbacks[i].callback) {
+                    net->wakeup.callbacks[i].callback(
+                        net, net->wakeup.callbacks[i].arg);
                 }
             }
         }
 
-        nexttimeout = nl_timers_process_ns(ape);
+        nexttimeout = nl_timers_process_ns(net);
 
-        if (ape->turn.end) {
-            ape->turn.end(ape, ape->turn.arg);
+        if (net->turn.end) {
+            net->turn.end(net, net->turn.arg);
         }
     }
 
-    if (ape->is_running && ape->kill_handler && ape->kill_handler(0, ape)) {
+    if (net->is_running && net->kill_handler && net->kill_handler(0, net)) {
         nl_running = 1;
         goto event_loop;
     }

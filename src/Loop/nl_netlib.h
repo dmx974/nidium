@@ -17,7 +17,7 @@ extern "C" {
 #endif
 
 nl_global *NL_init();
-void NL_destroy(nl_global *ape);
+void NL_destroy(nl_global *net);
 
 /* Read back the value from thread local storage */
 nl_global *NL_get();

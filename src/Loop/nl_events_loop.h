@@ -14,7 +14,7 @@ extern "C" {
 #endif
 
 
-void NL_loop_run(nl_global *ape);
+void NL_loop_run(nl_global *net);
 void NL_loop_stop();
 
 /*
@@ -28,12 +28,12 @@ void NL_loop_stop();
     Returns the number of sockets that had events (0 : the time ran out),
     -1 on error.
 */
-int NL_loop_run_sockets(nl_global *ape,
+int NL_loop_run_sockets(nl_global *net,
                          struct _nl_socket **sockets,
                          int count,
                          int timeout_ms);
 
-typedef void (*nl_wakeup_callback_t)(nl_global *ape, void *arg);
+typedef void (*nl_wakeup_callback_t)(nl_global *net, void *arg);
 
 /*
     Ask the loop to call the wake up callbacks, as soon as possible if it's
@@ -43,15 +43,15 @@ typedef void (*nl_wakeup_callback_t)(nl_global *ape, void *arg);
     number of calls made before they run. All of them are called : each one
     has to check if it has something to do.
 */
-void NL_loop_wakeup(nl_global *ape);
+void NL_loop_wakeup(nl_global *net);
 
 /*
     From the thread of the loop only. At most NL_WAKEUP_CALLBACKS_MAX
     callbacks : returns 0 when there is no room left.
 */
-int NL_loop_add_wakeup_callback(nl_global *ape,
+int NL_loop_add_wakeup_callback(nl_global *net,
                                  nl_wakeup_callback_t callback, void *arg);
-void NL_loop_remove_wakeup_callback(nl_global *ape,
+void NL_loop_remove_wakeup_callback(nl_global *net,
                                      nl_wakeup_callback_t callback, void *arg);
 
 #ifdef __cplusplus

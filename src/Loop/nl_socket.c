@@ -76,7 +76,7 @@ static __inline int setnonblocking(int fd)
 static __inline void nl_socket_would_block(nl_socket *socket)
 {
     socket->states.flags |= NL_SOCKET_WOULD_BLOCK;
-    events_want_write(&socket->s, socket->ape);
+    events_want_write(&socket->s, socket->net);
 }
 
 int _nco = 0, _ndec = 0;
@@ -144,7 +144,7 @@ static void nl_socket_free_lz4(nl_socket *socket)
     }
 }
 
-nl_socket *NL_socket_new(uint8_t pt, int from, nl_global *ape)
+nl_socket *NL_socket_new(uint8_t pt, int from, nl_global *net)
 {
     int sock  = from,
         proto = (pt == NL_SOCKET_PT_UDP ? SOCK_DGRAM : SOCK_STREAM);
@@ -178,7 +178,7 @@ nl_socket *NL_socket_new(uint8_t pt, int from, nl_global *ape)
 
     ret = malloc(sizeof(*ret));
     memset(ret, 0, sizeof(*ret));
-    ret->ape = ape;
+    ret->net = net;
 
     ret->s.fd   = sock;
     ret->s.type = NL_EVENT_SOCKET;
@@ -360,7 +360,7 @@ int NL_socket_listen(nl_socket *socket, uint16_t port, const char *local_ip,
     socket->local_port   = port;
 
     events_add((nl_event_descriptor *)socket, EVENT_READ | EVENT_WRITE,
-               socket->ape);
+               socket->net);
 
     return 0;
 }
@@ -443,10 +443,10 @@ retry_connect:
                                                      : NL_SOCKET_ST_PROGRESS);
 
     events_add((nl_event_descriptor *)socket, EVENT_READ | EVENT_WRITE,
-               socket->ape);
+               socket->net);
 
     if (socket->states.proto == NL_SOCKET_PT_UDP) {
-        nl_global *ape = socket->ape;
+        nl_global *net = socket->net;
         timer_dispatch_async(nl_socket_connected, socket);
     }
 
@@ -480,7 +480,7 @@ int NL_socket_connect(nl_socket *socket, uint16_t port,
 #ifdef _HAS_ARES_SUPPORT
     socket->dns_state
         = nl_gethostbyname(remote_ip_host, nl_socket_connect_ready_to_connect,
-                            socket, socket->ape);
+                            socket, socket->net);
 
     /*
         The callback can be executed right away (IP address, name in
@@ -553,7 +553,7 @@ void NL_socket_shutdown_delay(nl_socket *socket, int ms)
     }
 
     socket->delay_timer =
-        NL_timer_create(socket->ape, ms, nl_socket_shutdown_delay_cb, socket);
+        NL_timer_create(socket->net, ms, nl_socket_shutdown_delay_cb, socket);
 }
 
 
@@ -593,22 +593,22 @@ void NL_socket_remove_callbacks(nl_socket *socket)
 
 static int nl_socket_close(nl_socket *socket)
 {
-    nl_global *ape;
+    nl_global *net;
 
     if (socket == NULL || socket->states.state == NL_SOCKET_ST_OFFLINE)
         return 0;
 
-    ape = socket->ape;
+    net = socket->net;
     nl_dns_invalidate(socket->dns_state);
     socket->states.state = NL_SOCKET_ST_OFFLINE;
 
     if (socket->callbacks.on_disconnect != NULL) {
-        socket->callbacks.on_disconnect(socket, ape, socket->callbacks.arg);
+        socket->callbacks.on_disconnect(socket, net, socket->callbacks.arg);
     }
 
     sclose(NL_SOCKET_FD(socket));
 
-    events_del(NL_SOCKET_FD(socket), ape);
+    events_del(NL_SOCKET_FD(socket), net);
 
     return 1;
 }
@@ -619,7 +619,7 @@ static void nl_socket_packet_pool_cleaner(nl_pool_t *pool, void *ctx)
     nl_socket *socket          = (nl_socket *)ctx;
 
     if (packet->pool.ptr.data != NULL) {
-        socket->ape->total_memory_buffered -= packet->len - packet->offset;
+        socket->net->total_memory_buffered -= packet->len - packet->offset;
         nl_socket_release_data(packet->pool.ptr.data, packet->data_type);
     }
 }
@@ -661,7 +661,7 @@ static int nl_socket_free(void *arg)
     free(socket->cork.data);
 
     if (socket->delay_timer) {
-        NL_timer_destroy(socket->ape, socket->delay_timer);
+        NL_timer_destroy(socket->net, socket->delay_timer);
     }
 
     free(socket);
@@ -682,12 +682,12 @@ static int _nl_socket_destroy(void *arg)
 
 static int nl_socket_destroy_async(nl_socket *socket)
 {
-    nl_global *ape;
+    nl_global *net;
 
     if (socket == NULL || socket->states.state == NL_SOCKET_ST_OFFLINE)
         return -1;
 
-    ape = socket->ape;
+    net = socket->net;
 
     timer_dispatch_async(_nl_socket_destroy, socket);
 
@@ -696,13 +696,13 @@ static int nl_socket_destroy_async(nl_socket *socket)
 
 int nl_socket_destroy(nl_socket *socket)
 {
-    nl_global *ape;
+    nl_global *net;
 
     if (!nl_socket_close(socket)) {
         return -1;
     }
 
-    ape = socket->ape;
+    net = socket->net;
     timer_dispatch_async(nl_socket_free, socket);
 
     return 0;
@@ -1193,7 +1193,7 @@ int nl_socket_do_jobs(nl_socket *socket)
                             return -1;
                         }
                     }
-                    socket->ape->total_memory_buffered -= n;
+                    socket->net->total_memory_buffered -= n;
                     socket->current_buffer_memory_bytes -= n;
 
                     packet = (nl_socket_packet_t *)plist->head;
@@ -1320,7 +1320,7 @@ static int nl_socket_queue_data(nl_socket *socket, unsigned char *data,
     list->current = packets->pool.next;
 
     socket->current_buffer_memory_bytes += len - offset;
-    socket->ape->total_memory_buffered += len - offset;
+    socket->net->total_memory_buffered += len - offset;
 
     /* Check whether we're exceeding the buffer max memory */
     if (socket->max_buffer_memory_mb != 0
@@ -1353,7 +1353,7 @@ int nl_socket_connected(void *arg)
 
     if (NL_SOCKET_ISSECURE(socket)) {
         socket->SSL.ssl
-            = nl_ssl_init_con(socket->ape->ssl_global_ctx, socket->s.fd, 0);
+            = nl_ssl_init_con(socket->net->ssl_global_ctx, socket->s.fd, 0);
 
         if (!nl_ssl_setup_client(socket->SSL.ssl, socket->SSL.hostname,
                                   socket->SSL.verify)) {
@@ -1363,7 +1363,7 @@ int nl_socket_connected(void *arg)
     }
 
     if (socket->callbacks.on_connected != NULL) {
-        socket->callbacks.on_connected(socket, socket->ape,
+        socket->callbacks.on_connected(socket, socket->net,
                                        socket->callbacks.arg);
     }
 
@@ -1387,7 +1387,7 @@ int nl_socket_accept(nl_socket *socket)
             break;
         }
 
-        client = NL_socket_new(socket->states.proto, fd, socket->ape);
+        client = NL_socket_new(socket->states.proto, fd, socket->net);
 
         memcpy(&client->sockaddr, &their_addr, sizeof(struct sockaddr_in));
 
@@ -1404,10 +1404,10 @@ int nl_socket_accept(nl_socket *socket)
         }
 
         events_add((nl_event_descriptor *)client, EVENT_READ | EVENT_WRITE,
-                   socket->ape);
+                   socket->net);
 
         if (socket->callbacks.on_connect != NULL) {
-            socket->callbacks.on_connect(socket, client, socket->ape,
+            socket->callbacks.on_connect(socket, client, socket->net,
                                          socket->callbacks.arg);
         }
     }
@@ -1436,7 +1436,7 @@ int nl_socket_read_udp(nl_socket *server)
         buff[rlen] = '\0';
 
         if (server->callbacks.on_message != NULL) {
-            server->callbacks.on_message(server, server->ape,
+            server->callbacks.on_message(server, server->net,
                                          (unsigned char *)buff, rlen, &address,
                                          server->callbacks.arg);
         }
@@ -1596,7 +1596,7 @@ static int nl_socket_read_lz4_stream(nl_socket *socket)
                                     socket->lz4.rx.dict_buffer.pos);
 
             socket->callbacks.on_read(socket, (const unsigned char *)tmpBuf, rc,
-                                      socket->ape, socket->callbacks.arg);
+                                      socket->net, socket->callbacks.arg);
 
             pLen -= socket->lz4.rx.current_block_size + sizeof(int);
             pData += socket->lz4.rx.current_block_size;
@@ -1719,7 +1719,7 @@ int nl_socket_read(nl_socket *socket)
                 }
             } else {
                 socket->callbacks.on_read(socket, socket->data_in.data,
-                                          socket->data_in.used, socket->ape,
+                                          socket->data_in.used, socket->net,
                                           socket->callbacks.arg);
             }
         }

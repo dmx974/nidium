@@ -13,8 +13,8 @@
 
 TEST(HTTPServer, Simple)
 {
-    nl_global *g_ape = NL_init();
-    Nidium::Binding::NidiumJS njs(g_ape);
+    nl_global *g_net = NL_init();
+    Nidium::Binding::NidiumJS njs(g_net);
 
     Nidium::Net::HTTPServer nl(8111);
 
@@ -26,8 +26,8 @@ TEST(HTTPServer, Simple)
     nl.stop();
 
     nl_running = 0;
-    NL_loop_run(g_ape);
+    NL_loop_run(g_net);
 
-    NL_destroy(g_ape);
+    NL_destroy(g_net);
 }
 

@@ -28,15 +28,15 @@ enum {
 
 static void nl_ws_send_frame(websocket_state *state, int opcode);
 
-static uint32_t nl_random32(nl_global *ape)
+static uint32_t nl_random32(nl_global *net)
 {
     uint32_t ret;
 
 #ifdef _WIN32
-    (void)ape;
+    (void)net;
     nl_random_bytes(&ret, sizeof(uint32_t));
 #else
-    read(ape->urandom_fd, &ret, sizeof(uint32_t));
+    read(net->urandom_fd, &ret, sizeof(uint32_t));
 #endif
 
     return ret;
@@ -124,7 +124,7 @@ void nl_ws_write(websocket_state *state, unsigned char *data, size_t len,
                      NL_DATA_COPY);
 
     if (state->is_client /* Masking */) {
-        uint32_t cipherKey = nl_random32(socket_client->ape);
+        uint32_t cipherKey = nl_random32(socket_client->net);
         /* in-place ciphering */
         for (int i = 0; i < len; i++) {
             data[i] ^= ((uint8_t *)&cipherKey)[i % 4];
@@ -183,7 +183,7 @@ static void nl_ws_send_frame(websocket_state *state, int opcode)
     NL_socket_write(state->socket, (void *)payload_head, 2, NL_DATA_COPY);
 
     if (state->is_client /* Masking */) {
-        uint32_t cipherKey = nl_random32(state->socket->ape);
+        uint32_t cipherKey = nl_random32(state->socket->net);
 
         NL_socket_write(state->socket, &cipherKey, sizeof(uint32_t),
                          NL_DATA_COPY);

@@ -2098,7 +2098,7 @@ static int nidium_window_quit(void *arg)
 
 bool JSWindow::JS_quit(v8::Isolate *cx, JSCallArgs &args)
 {
-    nl_global *ape
+    nl_global *net
         = static_cast<nl_global *>(NidiumJS::GetContextPrivate(cx));
     UIInterface *NUI = Context::GetObject<Frontend::Context>(cx)->getUI();
 

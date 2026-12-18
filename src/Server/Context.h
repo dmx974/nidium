@@ -17,7 +17,7 @@ class Worker;
 class Context : public Core::Context
 {
 public:
-    Context(nl_global *ape,
+    Context(nl_global *net,
             Worker *worker,
             bool jsstrict  = false,
             bool runInREPL = false);

@@ -894,24 +894,24 @@ void UIWindowsInterface::onSizeMove(bool started)
     }
 }
 
-static void PumpLoopSocketsOnce(nl_global *ape)
+static void PumpLoopSocketsOnce(nl_global *net)
 {
-    if (!ape) {
+    if (!net) {
         return;
     }
 
-    int nfd = events_poll(&ape->events, 0);
+    int nfd = events_poll(&net->events, 0);
     if (nfd <= 0) {
         return;
     }
 
     for (int i = 0; i < nfd; i++) {
-        nl_event_descriptor *evd = events_get_current_evd(&ape->events, i);
+        nl_event_descriptor *evd = events_get_current_evd(&net->events, i);
         if (!evd) {
             continue;
         }
 
-        int bitev = events_revent(&ape->events, i);
+        int bitev = events_revent(&net->events, i);
         int fd    = evd->fd;
 
         switch (evd->type) {
@@ -944,7 +944,7 @@ static void PumpLoopSocketsOnce(nl_global *ape)
                             if (nl_socket_do_jobs(cursocket) == 1
                                 && cursocket->callbacks.on_drain != NULL) {
                                 cursocket->callbacks.on_drain(
-                                    cursocket, ape, cursocket->callbacks.arg);
+                                    cursocket, net, cursocket->callbacks.arg);
                             }
                         } else if (cursocket->states.state == NL_SOCKET_ST_PROGRESS) {
                             int serror           = 0;
@@ -965,11 +965,11 @@ static void PumpLoopSocketsOnce(nl_global *ape)
             }
             case NL_EVENT_DELEGATE:
                 ((struct _nl_fd_delegate *)evd)
-                    ->on_io(fd, bitev, ((struct _nl_fd_delegate *)evd)->data, ape);
+                    ->on_io(fd, bitev, ((struct _nl_fd_delegate *)evd)->data, net);
                 break;
             case NL_EVENT_WAKEUP:
-                if (ape->events.wakeup_ack) {
-                    ape->events.wakeup_ack(&ape->events);
+                if (net->events.wakeup_ack) {
+                    net->events.wakeup_ack(&net->events);
                 }
                 break;
             default:

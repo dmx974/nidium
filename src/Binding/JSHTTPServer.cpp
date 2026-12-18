@@ -62,7 +62,7 @@ JSHTTPServer::~JSHTTPServer()
 }
 
 HTTPClientConnection *JSHTTPServer::onClientConnect(nl_socket *client,
-                                                    nl_global *ape)
+                                                    nl_global *net)
 {
     JSHTTPClientConnection *conn;
     conn = new JSHTTPClientConnection(this, client);

@@ -17,9 +17,9 @@
 #define NL_DEFAULT_EVENTS_SIZE 32
 
 
-int events_add(nl_event_descriptor *evd, int bitadd, nl_global *ape)
+int events_add(nl_event_descriptor *evd, int bitadd, nl_global *net)
 {
-    struct _fdevent *ev = &ape->events;
+    struct _fdevent *ev = &net->events;
 
     ev->nfd++;
 
@@ -36,29 +36,29 @@ int events_add(nl_event_descriptor *evd, int bitadd, nl_global *ape)
     return 1;
 }
 
-int events_mod(nl_event_descriptor *evd, int bitadd, nl_global *ape)
+int events_mod(nl_event_descriptor *evd, int bitadd, nl_global *net)
 {
-    struct _fdevent *ev = &ape->events;
+    struct _fdevent *ev = &net->events;
 
     return ev->mod ? ev->mod(ev, evd, bitadd) : -1;
 }
 
-void events_want_write(nl_event_descriptor *evd, nl_global *ape)
+void events_want_write(nl_event_descriptor *evd, nl_global *net)
 {
 #ifdef USE_WEPOLL_HANDLER
     if (!(evd->flags & NL_EVD_WANT_WRITE)) {
-        events_mod(evd, EVENT_READ | EVENT_WRITE, ape);
+        events_mod(evd, EVENT_READ | EVENT_WRITE, net);
     }
 #else
     (void)evd;
-    (void)ape;
+    (void)net;
 #endif
 }
 
-int events_del(int fd, nl_global *ape)
+int events_del(int fd, nl_global *net)
 {
-    struct _fdevent *ev = &ape->events;
-    ape->events.nfd--;
+    struct _fdevent *ev = &net->events;
+    net->events.nfd--;
 
     if (ev->del) {
         ev->del(ev, fd);
@@ -140,25 +140,25 @@ int events_reload(struct _fdevent *ev)
 }
 */
 
-int events_init(nl_global *ape)
+int events_init(nl_global *net)
 {
-    ape->events.basemem = NL_DEFAULT_EVENTS_SIZE;
-    ape->events.nfd     = 0;
+    net->events.basemem = NL_DEFAULT_EVENTS_SIZE;
+    net->events.nfd     = 0;
 
-    ape->events.wakeup          = NULL;
-    ape->events.wakeup_ack      = NULL;
-    ape->events.wakeup_evd.fd   = -1;
-    ape->events.wakeup_evd.type = NL_EVENT_WAKEUP;
+    net->events.wakeup          = NULL;
+    net->events.wakeup_ack      = NULL;
+    net->events.wakeup_evd.fd   = -1;
+    net->events.wakeup_evd.type = NL_EVENT_WAKEUP;
 
-    switch (ape->events.handler) {
+    switch (net->events.handler) {
         case EVENT_EPOLL:
-            return event_epoll_init(&ape->events);
+            return event_epoll_init(&net->events);
             break;
         case EVENT_KQUEUE:
-            return event_kqueue_init(&ape->events);
+            return event_kqueue_init(&net->events);
             break;
         case EVENT_WEPOLL:
-            return event_wepoll_init(&ape->events);
+            return event_wepoll_init(&net->events);
             break;
         case EVENT_UNKNOWN:
         case EVENT_DEVPOLL:

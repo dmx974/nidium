@@ -127,7 +127,7 @@ struct _nl_socket
 
     void *ctx;  /* public pointer */
     void *_ctx; /* internal public pointer */
-    nl_global *ape;
+    nl_global *net;
     nl_socket *parent; /* server socket in case of client */
 
     nl_timer_t *delay_timer;
@@ -229,7 +229,7 @@ void NL_socket_set_verify(nl_socket *socket, int verify);
 const char *NL_socket_get_verify_error(nl_socket *socket);
 
 
-nl_socket *NL_socket_new(uint8_t pt, int from, nl_global *ape);
+nl_socket *NL_socket_new(uint8_t pt, int from, nl_global *net);
 
 void NL_socket_enable_lz4(nl_socket *socket, int rxtx);
 void NL_socket_setBufferMaxSize(nl_socket *socket, size_t MB);
@@ -285,7 +285,7 @@ int nl_socket_write_udp(nl_socket *from,
 #endif
 
 /*int nl_socket_write_file(nl_socket *socket, const char *file,
-        nl_global *ape);
+        nl_global *net);
 */
 #endif
 

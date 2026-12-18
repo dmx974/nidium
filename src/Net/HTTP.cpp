@@ -228,7 +228,7 @@ std::string HTTPURL::authority() const
 // }}}
 
 // {{{ HTTP callbacks (connect/disconnect/read)
-void HTTP::OnConnected(nl_socket *s, nl_global *ape, void *arg)
+void HTTP::OnConnected(nl_socket *s, nl_global *net, void *arg)
 {
     HTTP *nhttp = static_cast<HTTP *>(s->ctx);
 
@@ -243,7 +243,7 @@ void HTTP::OnConnected(nl_socket *s, nl_global *ape, void *arg)
     }
 }
 
-void HTTP::OnDisconnect(nl_socket *s, nl_global *ape, void *arg)
+void HTTP::OnDisconnect(nl_socket *s, nl_global *net, void *arg)
 {
     HTTP *nhttp = static_cast<HTTP *>(s->ctx);
 
@@ -269,7 +269,7 @@ void HTTP::OnDisconnect(nl_socket *s, nl_global *ape, void *arg)
 void HTTP::OnRead(nl_socket *s,
                   const uint8_t *data,
                   size_t len,
-                  nl_global *ape,
+                  nl_global *net,
                   void *arg)
 {
     HTTP *nhttp = static_cast<HTTP *>(s->ctx);

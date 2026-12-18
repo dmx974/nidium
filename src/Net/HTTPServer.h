@@ -69,7 +69,7 @@ public:
 
     */
     virtual HTTPClientConnection *onClientConnect(nl_socket *client,
-                                                  nl_global *ape);
+                                                  nl_global *net);
 
     /*
         Callbacks for subclasses
@@ -324,7 +324,7 @@ public:
         return m_Body;
     }
 
-    void onRead(const char *data, size_t len, nl_global *ape);
+    void onRead(const char *data, size_t len, nl_global *net);
 
     void setContext(void *arg)
     {
@@ -381,12 +381,12 @@ public:
     void destroy();
 
     /* The socket of |con| was closed : deletes it */
-    static void Disconnected(HTTPClientConnection *con, nl_global *ape);
+    static void Disconnected(HTTPClientConnection *con, nl_global *net);
 
     virtual HTTPResponse *onCreateResponse();
 
     virtual void onHeaderEnded() {};
-    virtual void onDisconnect(nl_global *ape) {};
+    virtual void onDisconnect(nl_global *net) {};
     /*
         The client asks for another protocol. true when the connection
         switches to it : what comes next is given to onContent(). false to

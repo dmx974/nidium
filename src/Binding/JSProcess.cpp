@@ -33,7 +33,7 @@ namespace Binding {
 // {{{ Preamble
 
 
-static int nl_kill_handler(int code, nl_global *ape)
+static int nl_kill_handler(int code, nl_global *net)
 {
     NidiumJS *njs = NidiumJS::GetObject();
     v8::Isolate *cx = njs->m_Cx;

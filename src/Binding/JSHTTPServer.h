@@ -93,7 +93,7 @@ public:
 
     virtual Net::HTTPClientConnection *onClientConnect(
         nl_socket *client,
-        nl_global *ape) override;
+        nl_global *net) override;
 
     virtual void onClientDisconnect(Net::HTTPClientConnection *client) override;
     virtual void onData(Net::HTTPClientConnection *client,

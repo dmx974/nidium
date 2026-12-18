@@ -25,7 +25,7 @@ WebSocketServer::WebSocketServer(uint16_t port, const char *ip)
 }
 
 HTTPClientConnection *WebSocketServer::onClientConnect(nl_socket *client,
-    nl_global *ape)
+    nl_global *net)
 {
     return new WebSocketClientConnection(this, client);
 }
@@ -134,9 +134,9 @@ WebSocketClientConnection::~WebSocketClientConnection()
     }
 
     if (m_PingTimer) {
-        nl_global *ape = Binding::NidiumJS::GetNet();
+        nl_global *net = Binding::NidiumJS::GetNet();
 
-        NL_timer_clearbyid(ape, m_PingTimer, 1);
+        NL_timer_clearbyid(net, m_PingTimer, 1);
 
         m_PingTimer = 0;
     }
@@ -148,13 +148,13 @@ void WebSocketClientConnection::onHeaderEnded()
 {
 }
 
-void WebSocketClientConnection::onDisconnect(nl_global *ape)
+void WebSocketClientConnection::onDisconnect(nl_global *net)
 {
     Args args;
     args[0].set(this);
 
     if (m_PingTimer) {
-        NL_timer_clearbyid(ape, m_PingTimer, 1);
+        NL_timer_clearbyid(net, m_PingTimer, 1);
         m_PingTimer = 0;
     }
 
@@ -222,7 +222,7 @@ bool WebSocketClientConnection::onUpgrade(const char *to)
     args[0].set(this);
 
     nl_timer_t *timer
-        = NL_timer_create(m_SocketClient->ape, WEBSOCKET_PING_INTERVAL,
+        = NL_timer_create(m_SocketClient->net, WEBSOCKET_PING_INTERVAL,
                            WebSocketClientConnection::PingTimer, this);
 
     m_PingTimer = NL_timer_getid(timer);

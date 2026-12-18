@@ -51,7 +51,7 @@ int NFSStream_getContent(void *arg)
 
 void NFSStream::getContent()
 {
-    nl_global *ape = Binding::NidiumJS::GetNet();
+    nl_global *net = Binding::NidiumJS::GetNet();
     timer_dispatch_async_unprotected(NFSStream_getContent, this);
 }
 

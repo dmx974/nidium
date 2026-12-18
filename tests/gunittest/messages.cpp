@@ -110,14 +110,14 @@ protected:
     void SetUp() override
     {
         g_Payloads = 0;
-        ape        = NL_init();
-        Messages::InitReader(ape);
+        net        = NL_init();
+        Messages::InitReader(net);
     }
 
     void TearDown() override
     {
         Messages::DestroyReader();
-        NL_destroy(ape);
+        NL_destroy(net);
         nl_running = 1;
 
         EXPECT_EQ(g_Payloads, 0);
@@ -127,11 +127,11 @@ protected:
     void run()
     {
         nl_running = 1;
-        NL_loop_run(ape);
+        NL_loop_run(net);
         nl_running = 1;
     }
 
-    nl_global *ape = nullptr;
+    nl_global *net = nullptr;
 };
 
 } // namespace
@@ -314,7 +314,7 @@ TEST_F(MessagesTest, ThreadsPostingToObjectsBeingDestroyed)
     } round{ &objects, &handles, &handlesLock, &stats, &stopper };
 
     /* The reader destroys and replaces the objects while they are posted to */
-    NL_timer_create(ape, 1, [](void *arg) -> int {
+    NL_timer_create(net, 1, [](void *arg) -> int {
         Round *r = static_cast<Round *>(arg);
 
         for (int i = r->round % 3; i < kObjects; i += 3) {
@@ -364,11 +364,11 @@ TEST_F(MessagesTest, NoReader)
     FreePayload(payload);
 
     /* Messages posted before are lost with the reader */
-    Messages::InitReader(ape);
+    Messages::InitReader(net);
     EXPECT_TRUE(receiver.postMessage(NewPayload(2), Receiver::kPayload, true));
     Messages::DestroyReader();
     EXPECT_EQ(stats.lost, 1);
     EXPECT_FALSE(receiver.hasPendingMessages());
 
-    Messages::InitReader(ape);
+    Messages::InitReader(net);
 }

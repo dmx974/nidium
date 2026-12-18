@@ -133,7 +133,7 @@ public:
     bool hasPendingMessages() const;
 
     /* The calling thread becomes the reader : the one of the loop */
-    static void InitReader(nl_global *ape);
+    static void InitReader(nl_global *net);
     static void DestroyReader();
     /* Deliver queued cross-thread messages right now (used during Win32 modal loops) */
     static void DrainPending();

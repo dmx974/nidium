@@ -31,7 +31,7 @@ static void loglog(void *ctx, void *cb_args, nl_log_lvl_t lvl, const char * tag,
 
 static void *loginit(void *ctx)
 {
-    const char * tmp_file = "/tmp/test_ape_logging.log";
+    const char * tmp_file = "/tmp/test_nl_logging.log";
 
     FILE *file_h = fopen(tmp_file, "wb");
 
@@ -53,8 +53,8 @@ static void logcleanup (void *ctx, void * cb_args)
 
 TEST(Logger,  Logger)
 {
-    nl_global *g_ape;
-    g_ape = NL_init();
+    nl_global *g_net;
+    g_net = NL_init();
     int fwd;
 
     NL_setlogger(NL_LOG_ERROR, loginit, loglog, logcleanup, NULL);
@@ -67,8 +67,8 @@ TEST(Logger,  Logger)
     EXPECT_TRUE(fwd == 1);
     fwd = NL_log(NL_LOG_INFO, "tag", "should not print");
     EXPECT_TRUE(fwd == 0);
-    if (g_ape->logger.cleanup) {
-        g_ape->logger.cleanup(g_ape->logger.ctx, g_ape->logger.cb_args);
+    if (g_net->logger.cleanup) {
+        g_net->logger.cleanup(g_net->logger.ctx, g_net->logger.cb_args);
     }
 }
 

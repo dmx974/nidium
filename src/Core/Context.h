@@ -25,7 +25,7 @@ namespace Core  {
 class Context : public Nidium::Core::Messages
 {
 public:
-    Context(nl_global *ape);
+    Context(nl_global *net);
     virtual ~Context();
 
     template <typename T>
@@ -85,7 +85,7 @@ protected:
         }
     }
     Binding::NidiumJS *m_JS;
-    nl_global *m_APECtx;
+    nl_global *m_Net;
     nl_timer_t *m_PingTimer;
 
 };

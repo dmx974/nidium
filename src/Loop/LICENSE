@@ -2,7 +2,7 @@ This Software includes third-party libraries which are listed below with their
 respective licence.
 
 ###############################################################################
-libapenetwork - Fast cross-platform async network library 
+nidium loop (src/Loop) - Fast cross-platform async network library 
 ###############################################################################
 
 MIT License

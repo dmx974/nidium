@@ -216,7 +216,7 @@ JSSocketBase::~JSSocketBase()
 
 // {{{ Socket server/client common callbacks
 static void nidium_socket_wrapper_client_onmessage(nl_socket *socket_server,
-                                                   nl_global *ape,
+                                                   nl_global *net,
                                                    const unsigned char *packet,
                                                    size_t len,
                                                    struct sockaddr_in *addr,
@@ -275,7 +275,7 @@ static void nidium_socket_wrapper_client_onmessage(nl_socket *socket_server,
 // {{{ Socket server callbacks
 static void nidium_socket_wrapper_onaccept(nl_socket *socket_server,
                                            nl_socket *socket_client,
-                                           nl_global *ape,
+                                           nl_global *net,
                                            void *socket_arg)
 {
     v8::Isolate *m_Cx;
@@ -336,7 +336,7 @@ static void nidium_socket_wrapper_onaccept(nl_socket *socket_server,
 static void nidium_socket_wrapper_client_read(nl_socket *socket_client,
                                               const uint8_t *data,
                                               size_t len,
-                                              nl_global *ape,
+                                              nl_global *net,
                                               void *socket_arg)
 {
     JSSocket *client = static_cast<JSSocket *>(socket_client->ctx);
@@ -349,7 +349,7 @@ static void nidium_socket_wrapper_client_read(nl_socket *socket_client,
 }
 
 static void nidium_socket_wrapper_client_disconnect(nl_socket *socket_client,
-                                                    nl_global *ape,
+                                                    nl_global *net,
                                                     void *socket_arg)
 {
     v8::Isolate *cx;
@@ -697,7 +697,7 @@ bool JSSocket::JS_sendTo(v8::Isolate *cx, JSCallArgs &args)
 
 // {{{ Socket client callbacks
 static void nidium_socket_wrapper_onconnected(nl_socket *s,
-                                              nl_global *ape,
+                                              nl_global *net,
                                               void *socket_arg)
 {
     v8::Isolate *cx;
@@ -727,7 +727,7 @@ static void nidium_socket_wrapper_onconnected(nl_socket *s,
 static void nidium_socket_wrapper_read(nl_socket *s,
                                        const uint8_t *data,
                                        size_t len,
-                                       nl_global *ape,
+                                       nl_global *net,
                                        void *socket_arg)
 {
     JSSocket *nsocket = static_cast<JSSocket *>(s->ctx);
@@ -740,7 +740,7 @@ static void nidium_socket_wrapper_read(nl_socket *s,
 }
 
 static void nidium_socket_wrapper_disconnect(nl_socket *s,
-                                             nl_global *ape,
+                                             nl_global *net,
                                              void *socket_arg)
 {
     v8::Isolate *cx;
@@ -772,7 +772,7 @@ static void nidium_socket_wrapper_disconnect(nl_socket *s,
 }
 
 static void nidium_socket_wrapper_client_ondrain(nl_socket *socket_server,
-                                                 nl_global *ape,
+                                                 nl_global *net,
                                                  void *socket_arg)
 {
     v8::Isolate *cx;

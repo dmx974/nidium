@@ -453,7 +453,7 @@ void NML::onGetContent(const char *data, size_t len)
     /* Invalidate LST node since memory pool is free'd */
     m_LST = NULL;
     /* Stream has ended */
-    nl_global *ape = m_Net;
+    nl_global *net = m_Net;
     timer_dispatch_async(delete_stream, m_Stream);
     m_Stream = NULL;
 

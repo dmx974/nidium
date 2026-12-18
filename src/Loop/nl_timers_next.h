@@ -81,9 +81,9 @@ int64_t nl_timers_process_ns(nl_global *nl_ctx);
 #endif
 
 #define timer_dispatch_async(callback, params)                                 \
-    NL_timer_create(ape, 0, callback, params)
+    NL_timer_create(net, 0, callback, params)
 #define timer_dispatch_async_unprotected(callback, params)                     \
-    NL_timer_unprotect(NL_timer_create(ape, 0, callback, params))
+    NL_timer_unprotect(NL_timer_create(net, 0, callback, params))
 
 #endif
 

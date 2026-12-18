@@ -45,19 +45,19 @@
 
 TEST(Socket, Simple)
 {
-    nl_global *g_ape;
+    nl_global *g_net;
     nl_socket *socket;
     int ret;
     int proto;
 
     proto       = NL_SOCKET_PT_TCP;
-    g_ape       = NL_init();
-    nl_running = g_ape->is_running = 0;
+    g_net       = NL_init();
+    nl_running = g_net->is_running = 0;
     socket = NULL;
 
-    socket = NL_socket_new(proto, 0, g_ape);
+    socket = NL_socket_new(proto, 0, g_net);
     EXPECT_TRUE(socket != NULL);
-    EXPECT_EQ(socket->ape, g_ape);
+    EXPECT_EQ(socket->net, g_net);
     EXPECT_TRUE(socket->s.fd != 0);
     EXPECT_EQ(socket->s.type, NL_EVENT_SOCKET);
     EXPECT_EQ(socket->states.type, NL_SOCKET_TP_UNKNOWN);
@@ -79,7 +79,7 @@ TEST(Socket, Simple)
     ret = nl_socket_destroy(socket);
     EXPECT_EQ(ret, 0);
 
-    NL_destroy(g_ape);
+    NL_destroy(g_net);
 }
 
 
@@ -108,7 +108,7 @@ static int cork_stop(void *arg)
 }
 
 static void cork_server_read(nl_socket *client, const uint8_t *data, size_t len,
-                             nl_global *ape, void *arg)
+                             nl_global *net, void *arg)
 {
     struct cork_test *t = (struct cork_test *)arg;
 
@@ -120,7 +120,7 @@ static void cork_server_read(nl_socket *client, const uint8_t *data, size_t len,
     }
 }
 
-static void cork_client_connected(nl_socket *s, nl_global *ape, void *arg)
+static void cork_client_connected(nl_socket *s, nl_global *net, void *arg)
 {
     struct cork_test *t = (struct cork_test *)arg;
     socklen_t optlen    = sizeof(t->nodelay);
@@ -166,27 +166,27 @@ static void cork_client_connected(nl_socket *s, nl_global *ape, void *arg)
 
 static void cork_run(struct cork_test *t, uint16_t port)
 {
-    nl_global *g_ape = NL_init();
+    nl_global *g_net = NL_init();
     nl_socket *server, *client;
 
-    server = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_ape);
+    server = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_net);
     server->callbacks.on_read = cork_server_read;
     server->callbacks.arg     = t;
 
     ASSERT_NE(NL_socket_listen(server, port, "127.0.0.1", 0, 1), -1);
 
-    client = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_ape);
+    client = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_net);
     client->callbacks.on_connected = cork_client_connected;
     client->callbacks.arg          = t;
 
     ASSERT_NE(NL_socket_connect(client, port, "127.0.0.1", 0), -1);
 
-    NL_timer_create(g_ape, 3000, cork_stop, NULL);
+    NL_timer_create(g_net, 3000, cork_stop, NULL);
 
     nl_running = 1;
-    NL_loop_run(g_ape);
+    NL_loop_run(g_net);
 
-    NL_destroy(g_ape);
+    NL_destroy(g_net);
 }
 
 // The parts of a message written while the socket is corked are sent as one packet
@@ -242,7 +242,7 @@ struct run_sockets_test
 
 static void run_sockets_accept(nl_socket *server,
                                nl_socket *client,
-                               nl_global *ape,
+                               nl_global *net,
                                void *arg)
 {
     ((struct run_sockets_test *)arg)->accepted = client;
@@ -251,20 +251,20 @@ static void run_sockets_accept(nl_socket *server,
 static void run_sockets_read(nl_socket *client,
                              const uint8_t *data,
                              size_t len,
-                             nl_global *ape,
+                             nl_global *net,
                              void *arg)
 {
     ((struct run_sockets_test *)arg)->received.append((const char *)data, len);
 }
 
-static void run_sockets_connected(nl_socket *s, nl_global *ape, void *arg)
+static void run_sockets_connected(nl_socket *s, nl_global *net, void *arg)
 {
     ((struct run_sockets_test *)arg)->connected = 1;
     NL_socket_write(s, (void *)"ping", 4, NL_DATA_STATIC);
 }
 
 static void run_sockets_other_connected(nl_socket *s,
-                                        nl_global *ape,
+                                        nl_global *net,
                                         void *arg)
 {
     ((struct run_sockets_test *)arg)->other_connected = 1;
@@ -281,7 +281,7 @@ static int run_sockets_timer(void *arg)
 TEST(Socket, RunSockets)
 {
     struct run_sockets_test t;
-    nl_global *g_ape = NL_init();
+    nl_global *g_net = NL_init();
     nl_socket *server, *client, *other, *otherclient;
 
     t.accepted        = NULL;
@@ -289,31 +289,31 @@ TEST(Socket, RunSockets)
     t.other_connected = 0;
     t.timer_ran       = 0;
 
-    server                       = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_ape);
+    server                       = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_net);
     server->callbacks.on_connect = run_sockets_accept;
     server->callbacks.on_read    = run_sockets_read;
     server->callbacks.arg        = &t;
     ASSERT_NE(NL_socket_listen(server, 47321, "127.0.0.1", 0, 1), -1);
 
-    other = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_ape);
+    other = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_net);
     ASSERT_NE(NL_socket_listen(other, 47322, "127.0.0.1", 0, 1), -1);
 
-    client = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_ape);
+    client = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_net);
     client->callbacks.on_connected = run_sockets_connected;
     client->callbacks.arg          = &t;
     ASSERT_NE(NL_socket_connect(client, 47321, "127.0.0.1", 0), -1);
 
-    otherclient = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_ape);
+    otherclient = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_net);
     otherclient->callbacks.on_connected = run_sockets_other_connected;
     otherclient->callbacks.arg          = &t;
     ASSERT_NE(NL_socket_connect(otherclient, 47322, "127.0.0.1", 0), -1);
 
-    NL_timer_create(g_ape, 1, run_sockets_timer, &t);
+    NL_timer_create(g_net, 1, run_sockets_timer, &t);
 
     for (int i = 0; i < 100 && t.received.size() < 4; i++) {
         nl_socket *sockets[3] = { server, client, t.accepted };
 
-        EXPECT_GE(NL_loop_run_sockets(g_ape, sockets, t.accepted ? 3 : 2, 50),
+        EXPECT_GE(NL_loop_run_sockets(g_net, sockets, t.accepted ? 3 : 2, 50),
                   0);
     }
 
@@ -330,7 +330,7 @@ TEST(Socket, RunSockets)
         nl_socket *sockets[2] = { server, client };
         auto start             = std::chrono::steady_clock::now();
 
-        EXPECT_EQ(NL_loop_run_sockets(g_ape, sockets, 2, 60), 0);
+        EXPECT_EQ(NL_loop_run_sockets(g_net, sockets, 2, 60), 0);
         EXPECT_GE(std::chrono::duration_cast<std::chrono::milliseconds>(
                       std::chrono::steady_clock::now() - start)
                       .count(),
@@ -338,15 +338,15 @@ TEST(Socket, RunSockets)
     }
 
     // No socket : nothing to wait for
-    EXPECT_EQ(NL_loop_run_sockets(g_ape, NULL, 0, 1000), 0);
+    EXPECT_EQ(NL_loop_run_sockets(g_net, NULL, 0, 1000), 0);
 
     // The loop then handles what waited
-    NL_timer_create(g_ape, 300, cork_stop, NULL);
+    NL_timer_create(g_net, 300, cork_stop, NULL);
     nl_running = 1;
-    NL_loop_run(g_ape);
+    NL_loop_run(g_net);
 
     EXPECT_EQ(t.timer_ran, 1);
     EXPECT_EQ(t.other_connected, 1);
 
-    NL_destroy(g_ape);
+    NL_destroy(g_net);
 }
