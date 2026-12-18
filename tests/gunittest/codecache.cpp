@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -418,6 +419,108 @@ TEST(CodeCache, WhatIsntKept)
         EXPECT_EQ(run.cache()->stats().written, 0u);
     }
     EXPECT_EQ(Files(dir).size(), 0u);
+
+    RemoveDir(dir);
+}
+
+/* What is written at once has a limit : the thread of the isolate writes */
+TEST(CodeCache, AFlushHasABudget)
+{
+    std::string dir = TestDir("budget");
+
+    {
+        CodeCacheRun run(dir);
+        v8::Isolate *cx = run.m_JS->getJSContext();
+        v8::HandleScope scope(cx);
+
+        /* Code waits before it's written : nothing is due yet */
+        EXPECT_TRUE(run.load(Source(JSCodeCache::kMinSize + 200, 0)));
+        EXPECT_FALSE(run.cache()->flush(cx));
+        EXPECT_EQ(run.cache()->stats().written, 0u);
+
+        /* Nothing waits anymore, and one write is already over the budget */
+        run.cache()->setDelay(0);
+        run.cache()->setBudget(0);
+
+        for (int i = 1; i < 5; i++) {
+            EXPECT_TRUE(run.load(Source(JSCodeCache::kMinSize + 200, i)));
+        }
+
+        /* A file per call, which says that more is left until the last one */
+        for (int i = 0; i < 5; i++) {
+            EXPECT_EQ(run.cache()->flush(cx), i < 4);
+            EXPECT_EQ(run.cache()->stats().written,
+                      static_cast<uint64_t>(i + 1));
+        }
+
+        EXPECT_FALSE(run.cache()->flush(cx));
+        EXPECT_EQ(run.cache()->stats().written, 5u);
+    }
+    EXPECT_EQ(Files(dir).size(), 5u);
+
+    RemoveDir(dir);
+}
+
+/* |size| bytes, written |minutes| ago */
+static void MakeFile(const std::string &path, size_t size, int minutes)
+{
+    std::string bytes(size, 'x');
+    FILE *fd = fopen(path.c_str(), "wb");
+
+    ASSERT_TRUE(fd != nullptr);
+    fwrite(bytes.data(), 1, bytes.size(), fd);
+    fclose(fd);
+
+    std::error_code err;
+
+    std::filesystem::last_write_time(
+        std::filesystem::path(path),
+        std::filesystem::file_time_type::clock::now()
+            - std::chrono::minutes(minutes),
+        err);
+    ASSERT_FALSE(err);
+}
+
+static bool Exists(const std::string &path)
+{
+    return access(path.c_str(), F_OK) == 0;
+}
+
+/* Over its cap, the directory loses the files written the longest ago */
+TEST(CodeCache, TheDirectoryHasACap)
+{
+    std::string dir = TestDir("cap");
+    auto file       = [&dir](int i) {
+        return dir + "00000000000000000000000000000" + std::to_string(i)
+               + "s.v8";
+    };
+
+    /* Ten files of the cache of 1000 bytes, the first one the oldest */
+    for (int i = 0; i < 10; i++) {
+        MakeFile(file(i), 1000, 100 - i);
+    }
+    /* What a writer that ended left, what one is writing, and another file */
+    MakeFile(dir + "left.v8.1.tmp", 10, 60);
+    MakeFile(dir + "written.v8.2.tmp", 10, 0);
+    MakeFile(dir + "other.txt", 50000, 500);
+
+    /* Under the cap : only what was left goes */
+    JSCodeCache::Trim(dir, 10000);
+    EXPECT_EQ(Files(dir).size(), 12u);
+    EXPECT_FALSE(Exists(dir + "left.v8.1.tmp"));
+
+    /* Over it : the oldest go until three quarters of the cap are left */
+    JSCodeCache::Trim(dir, 6000);
+
+    for (int i = 0; i < 10; i++) {
+        EXPECT_EQ(Exists(file(i)), i >= 6) << "file " << i;
+    }
+    EXPECT_TRUE(Exists(dir + "written.v8.2.tmp"));
+    EXPECT_TRUE(Exists(dir + "other.txt"));
+
+    /* Nothing more goes once it's under */
+    JSCodeCache::Trim(dir, 6000);
+    EXPECT_EQ(Files(dir).size(), 6u);
 
     RemoveDir(dir);
 }

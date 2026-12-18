@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "Binding/JSApi.h"
@@ -43,6 +44,18 @@ namespace Binding {
     What other code makes of a text and is long to make again (a shader of
     WebGL translated) is kept the same way : get() and put().
 
+    Writing is done by the thread of the isolate, which serializes the code :
+    a flush() that isn't asked for everything stops once it took kBudgetUs,
+    and says that code is left, to be called again soon (an application that
+    starts has some fifty files to write, 250 to 350 us each on Windows).
+
+    A source that is edited leaves the file of what it was. A run that wrote
+    something looks at the directory once, from another thread : over
+    kMaxBytes, the files written the longest ago go until three quarters of
+    it are left (Trim()). One that is still used is among them when it was
+    written long ago : it's made again at the next run, and is then the
+    newest.
+
     NIDIUM_NO_CODE_CACHE=1 disables it.
 */
 class JSCodeCache
@@ -51,6 +64,10 @@ public:
     static const uint64_t kDelayMs = 2000;
     /* What a smaller source costs to compile is what a hit costs */
     static const size_t kMinSize = 1024;
+    /* What a flush() that isn't asked for everything takes at most */
+    static const uint64_t kBudgetUs = 1000;
+    /* What the directory can hold */
+    static const uint64_t kMaxBytes = 64 * 1024 * 1024;
 
     /* What the cache did since it was created (for the tests) */
     struct Stats
@@ -130,8 +147,31 @@ public:
         bool m_Consuming                       = false;
     };
 
-    /* Writes what waited for long enough (all of it if |all|) */
-    void flush(v8::Isolate *cx, bool all = false);
+    /*
+        Writes what waited for long enough, for the time of the budget (all
+        of it if |all|). True when code that waited for long enough is left :
+        to be called again soon.
+    */
+    bool flush(v8::Isolate *cx, bool all = false);
+
+    /* For the tests : how long the code waits, and what a flush() can take */
+    void setDelay(uint64_t ms)
+    {
+        m_DelayMs = ms;
+    }
+
+    void setBudget(uint64_t us)
+    {
+        m_BudgetUs = us;
+    }
+
+    /*
+        Removes the files of the cache of |dir| that were written the longest
+        ago, when they are more than |maxBytes| in all, until three quarters
+        of it are left, and what a writer that didn't end left there. Only
+        files : any thread can call it.
+    */
+    static void Trim(const std::string &dir, uint64_t maxBytes);
 
     const Stats &stats() const
     {
@@ -170,6 +210,11 @@ private:
     std::string m_Dir;
     std::vector<Pending *> m_Pending;
     Stats m_Stats;
+    uint64_t m_DelayMs  = kDelayMs;
+    uint64_t m_BudgetUs = kBudgetUs;
+    /* The directory was looked at by this run : by this thread, which ends */
+    bool m_Trimmed = false;
+    std::thread m_Trimmer;
 };
 
 } // namespace Binding

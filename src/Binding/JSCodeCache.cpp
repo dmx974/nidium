@@ -10,6 +10,11 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <system_error>
+
 #include "Binding/NidiumJS.h"
 #include "Core/Path.h"
 #include "Core/Utils.h"
@@ -102,6 +107,10 @@ JSCodeCache *JSCodeCache::Create(const char *dir)
 
 JSCodeCache::~JSCodeCache()
 {
+    if (m_Trimmer.joinable()) {
+        m_Trimmer.join();
+    }
+
     for (Pending *pending : m_Pending) {
         delete pending;
     }
@@ -114,22 +123,34 @@ JSCodeCache *JSCodeCache::Get(v8::Isolate *cx)
     return njs ? njs->getCodeCache() : nullptr;
 }
 
-void JSCodeCache::flush(v8::Isolate *cx, bool all)
+bool JSCodeCache::flush(v8::Isolate *cx, bool all)
 {
     if (m_Pending.empty()) {
-        return;
+        return false;
     }
 
-    uint64_t now = Core::Utils::GetTick(true);
+    uint64_t start = Core::Utils::GetTick();
+    uint64_t now   = start / 1000000;
+    size_t handled = 0;
+    bool left      = false;
     v8::HandleScope scope(cx);
 
     for (size_t i = 0; i < m_Pending.size();) {
         Pending *pending = m_Pending[i];
 
-        if (!all && now - pending->since < kDelayMs) {
+        if (!all && now - pending->since < m_DelayMs) {
             i++;
             continue;
         }
+
+        /* The rest at the next call : the first one is always written */
+        if (!all && handled != 0
+            && Core::Utils::GetTick() - start >= m_BudgetUs * 1000) {
+            left = true;
+            break;
+        }
+
+        handled++;
 
         v8::ScriptCompiler::CachedData *data = nullptr;
 
@@ -153,6 +174,98 @@ void JSCodeCache::flush(v8::Isolate *cx, bool all)
 
         m_Pending.erase(m_Pending.begin() + i);
         delete pending;
+    }
+
+    /*
+        Once per run, when it added to the directory and has nothing more to
+        add for now. Not by this thread : the directory can have thousands of
+        files.
+    */
+    if (!m_Trimmed && m_Stats.written != 0 && m_Pending.empty()) {
+        m_Trimmed = true;
+
+        m_Trimmer = std::thread(
+            [dir = m_Dir] { JSCodeCache::Trim(dir, kMaxBytes); });
+    }
+
+    return left;
+}
+
+void JSCodeCache::Trim(const std::string &dir, uint64_t maxBytes)
+{
+    namespace fs = std::filesystem;
+
+    struct Entry
+    {
+        fs::path path;
+        uint64_t size;
+        fs::file_time_type time;
+    };
+
+    std::vector<Entry> entries;
+    uint64_t total = 0;
+    std::error_code ec;
+    fs::file_time_type now = fs::file_time_type::clock::now();
+
+    for (fs::directory_iterator it(fs::path(dir), ec), end; !ec && it != end;
+         it.increment(ec)) {
+        std::error_code err;
+
+        if (!it->is_regular_file(err) || err) {
+            continue;
+        }
+
+        fs::path path           = it->path();
+        std::string extension   = path.extension().string();
+        fs::file_time_type time = it->last_write_time(err);
+
+        if (err) {
+            continue;
+        }
+
+        if (extension == ".tmp") {
+            /* What write() makes, of a process that ended before its rename */
+            if (now - time > std::chrono::minutes(10)) {
+                fs::remove(path, err);
+            }
+            continue;
+        }
+
+        /* Nothing but the files of the cache is looked at */
+        if (extension != ".v8") {
+            continue;
+        }
+
+        uint64_t size = it->file_size(err);
+
+        if (err) {
+            continue;
+        }
+
+        total += size;
+        entries.push_back({ path, size, time });
+    }
+
+    if (total <= maxBytes) {
+        return;
+    }
+
+    std::sort(entries.begin(), entries.end(),
+              [](const Entry &a, const Entry &b) { return a.time < b.time; });
+
+    uint64_t target = maxBytes / 4 * 3;
+
+    for (const Entry &entry : entries) {
+        if (total <= target) {
+            break;
+        }
+
+        std::error_code err;
+
+        /* One that can't be removed (it's being read) stays, and is counted */
+        if (fs::remove(entry.path, err) && !err) {
+            total -= entry.size;
+        }
     }
 }
 

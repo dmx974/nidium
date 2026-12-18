@@ -220,7 +220,7 @@ with `cts.expected` as `tests/dom/run.sh wpt` does with `wpt.expected`; `run.sh 
 pages of WebGL 2 on a WebGL 2 context and compares with `cts2.expected`.
 
 C++ tests (gtest, `tests/gunittest` and `src/Loop/tests`) are built by `-DNIDIUM_UNIT_TESTS=ON`:
-`libnidiumcore-unittests` (147 tests) and `network-unittests` (the loop: 73 tests) in the directory of the executables, all pass.
+`libnidiumcore-unittests` (155 tests) and `network-unittests` (the loop: 73 tests) in the directory of the executables, all pass.
 
 Sanitizers (only nidium and its loop are instrumented, not the dependencies), on macOS and Linux. They weren't
 run on this fork since the merge: upstream ran the first one on V8 (the server tests and the gtest targets,
@@ -680,6 +680,21 @@ wrong isolate...). To update it: change the version and the commit in `cmake/Dep
 `NIDIUM_V8_FLAGS` gives V8 any of its flags (`NIDIUM_V8_FLAGS="--expose-gc --gc-interval=300"`).
 `V8_PORT.md` is the account of the port from SpiderMonkey: what was measured, what turned out otherwise than
 planned, and how the files were converted (`tools/v8/port.py`, `fixup.py`).
+
+The frontend keeps what V8 compiled from one run to the next (`Binding/JSCodeCache.h`, `NidiumJS::setCodeCache()`):
+a file per source in `v8-code/` of the cache directory of the user, named after a hash of the source, of the
+version of V8 and of its flags, so an edited source, another V8 or other flags is another file. Only the content
+of files of 1 KB and more (what `load()`, `require()` and `import` read, the scripts of an NML), never a string
+made at run time (a console, the debugger, `VM.run()`). The code is written 2 s after the source was first
+compiled, so that it has the functions that ran by then and not only the top level, by the thread of the isolate
+(`NidiumJS::maybeGC()` calls `flush()`), for 1 ms at a time. A file V8 refuses, or whose content doesn't match the
+hash written after it, is deleted and made again. A run that wrote looks at the directory once, from another
+thread: over 64 MB, the files written the longest ago go (`Trim()`). The WebGL binding of 2016 keeps there what
+the translator of ANGLE makes of a shader (`get()`, `put()`: half a millisecond per shader otherwise). The server
+and the threads have none. `NIDIUM_NO_CODE_CACHE=1` disables it: to time what compiling costs, or when a stale
+file is suspected. On Windows the UI kit gallery shows its first picture 170 ms after the process starts instead
+of 182 (the framework loads in 28 ms of JS instead of 31: what is left is running its top level and reading its
+files). Tests: `CodeCache.*` of `libnidiumcore-unittests`.
 
 Rules for the code using it (`Binding/JSApi.h` and `Binding/ClassMapper.h` say them too, where they apply):
 
@@ -1908,7 +1923,7 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-18): the 235 server tests, the C++ tests (147, and the 73 of `src/Loop`) and the 818
+- Results on V8 (2026-12-18): the 235 server tests, the C++ tests (155, and the 73 of `src/Loop`) and the 818
   frontend tests in 58 suites all pass. The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.

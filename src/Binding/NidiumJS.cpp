@@ -225,8 +225,9 @@ void NidiumJS::gc()
     without allocating (an animation), has nothing new to collect.
 
     V8 runs it in steps, when the application allocates and from the tasks it
-    gives its platform : this also runs them. Returns true when some ran : call
-    it again soon.
+    gives its platform : this also runs them. Returns true when some ran, or
+    when the code cache has more to write (Binding/JSCodeCache.h) : call it
+    again soon.
 
     Once the application stayed idle for NIDIUM_GC_SHRINK_IDLE_MS, one
     collection gives back all the memory it can.
@@ -239,8 +240,9 @@ bool NidiumJS::maybeGC()
 
     bool ran = RunPlatformTasks(m_Cx);
 
-    if (m_CodeCache) {
-        m_CodeCache->flush(m_Cx);
+    /* What it couldn't write within its budget is for the next call */
+    if (m_CodeCache && m_CodeCache->flush(m_Cx)) {
+        ran = true;
     }
 
     if (!periodic) {
