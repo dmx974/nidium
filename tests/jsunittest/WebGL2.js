@@ -355,6 +355,52 @@ Tests.register("WebGL state : stencil, polygon offset, blend color, readPixels, 
     noError(gl);
 });
 
+/*
+    The context keeps what is bound to a target alive, nothing else refers to
+    it : run with NIDIUM_V8_FLAGS="--expose-gc" (or --gc-interval) for the
+    collector to come in between.
+*/
+Tests.registerAsync("WebGL the objects bound live as long as they are bound", function(next) {
+    var gl = context(2);
+
+    (function() {
+        gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+        gl.activeTexture(gl.TEXTURE3);
+        gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindSampler(2, gl.createSampler());
+        gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+    })();
+
+    var rounds = 0;
+    (function collect() {
+        var garbage = [];
+        for (var i = 0; i < 20000; i++) garbage.push({ i: i });
+        if (typeof gc == "function") gc();
+        if (++rounds < 3) {
+            setTimeout(collect, 20);
+            return;
+        }
+        Assert.ok(gl.isBuffer(gl.getParameter(gl.ARRAY_BUFFER_BINDING)), "buffer");
+        gl.activeTexture(gl.TEXTURE3);
+        Assert.ok(gl.isTexture(gl.getParameter(gl.TEXTURE_BINDING_2D)), "texture of unit 3");
+        gl.activeTexture(gl.TEXTURE0);
+        Assert.strictEqual(gl.getParameter(gl.TEXTURE_BINDING_2D), null, "nothing on unit 0");
+        gl.activeTexture(gl.TEXTURE2);
+        Assert.ok(gl.isSampler(gl.getParameter(gl.SAMPLER_BINDING)), "sampler of unit 2");
+        gl.activeTexture(gl.TEXTURE0);
+        Assert.ok(gl.isFramebuffer(gl.getParameter(gl.FRAMEBUFFER_BINDING)), "framebuffer");
+
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.bindSampler(2, null);
+        gl.activeTexture(gl.TEXTURE2);
+        Assert.strictEqual(gl.getParameter(gl.SAMPLER_BINDING), null, "sampler unbound");
+        gl.activeTexture(gl.TEXTURE0);
+        Assert.strictEqual(gl.getError(), gl.NO_ERROR, "no error");
+        next();
+    })();
+}, 5000);
+
 Tests.register("WebGL getParameter of the objects bound, getAttachedShaders", function() {
     var gl = context(1);
 

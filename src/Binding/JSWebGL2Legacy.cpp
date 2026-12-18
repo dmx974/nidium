@@ -1847,35 +1847,19 @@ v8::Local<v8::Value> JSWebGLRenderingContext::boundObject(v8::Isolate *cx, int t
         return v8::Null(cx);
     }
 
-    v8::Local<v8::Object> thisobj = this->getJSObject();
-    v8::Local<v8::Value> slot = JSUtils::GetSlot(thisobj, type);
-    if (!slot->IsObject()) {
-        return v8::Null(cx);
-    }
-
-    v8::Local<v8::Object> bound = slot.As<v8::Object>();
-    v8::Local<v8::Value> val;
-    char keyStr[16];
-
     /* The target asked first, then any other (a buffer of a VAO, FRAMEBUFFER for DRAW_FRAMEBUFFER...) */
-    snprintf(keyStr, sizeof(keyStr), "%d", key);
-    if (JSUtils::GetProperty(cx, bound, keyStr, &val) && val->IsObject()
-        && ResourceId(type, val.As<v8::Object>()) == static_cast<GLuint>(id)) {
+    v8::Local<v8::Object> val = this->getBound(type, key);
+    if (!val.IsEmpty() && ResourceId(type, val) == static_cast<GLuint>(id)) {
         return val;
     }
 
-    v8::TryCatch tryCatch(cx);
-    v8::Local<v8::Context> context = cx->GetCurrentContext();
-    v8::Local<v8::Array> ids;
-    if (!JSUtils::OwnKeys(cx, bound, &ids)) {
-        return v8::Null(cx);
-    }
+    for (auto &bound : m_Bound) {
+        if (static_cast<int>(bound.first >> 32) != type) {
+            continue;
+        }
 
-    for (uint32_t i = 0; i < ids->Length(); i++) {
-        v8::Local<v8::Value> name;
-        if (ids->Get(context, i).ToLocal(&name)
-            && bound->Get(context, name).ToLocal(&val) && val->IsObject()
-            && ResourceId(type, val.As<v8::Object>()) == static_cast<GLuint>(id)) {
+        val = bound.second.get(cx);
+        if (ResourceId(type, val) == static_cast<GLuint>(id)) {
             return val;
         }
     }
@@ -2402,9 +2386,7 @@ void JSWebGLRenderingContext::JS_beginQuery(GLenum target, JSWebGLQuery &query)
 
 void JSWebGLRenderingContext::JS_endQuery(GLenum target)
 {
-    v8::Local<v8::Object> thisobj = this->getJSObject();
-
-    WebGLResource::UnbindFrom(m_Cx, thisobj, WebGLResource::kQuery, target);
+    this->setBound(WebGLResource::kQuery, target, v8::Local<v8::Object>());
     GL_CALL(this, EndQuery(QueryTarget(target)));
 }
 
@@ -2417,22 +2399,9 @@ v8::Local<v8::Value> JSWebGLRenderingContext::JS_getQuery(v8::Isolate *cx, GLenu
     }
 
     /* CURRENT_QUERY : the one begun on |target| */
-    v8::Local<v8::Object> thisobj = this->getJSObject();
-    v8::Local<v8::Value> slot = JSUtils::GetSlot(thisobj, WebGLResource::kQuery);
-    if (!slot->IsObject()) {
-        return v8::Null(cx);
-    }
+    v8::Local<v8::Object> query = this->getBound(WebGLResource::kQuery, target);
 
-    v8::Local<v8::Object> bound = slot.As<v8::Object>();
-    v8::Local<v8::Value> query;
-    char targetStr[16];
-    snprintf(targetStr, sizeof(targetStr), "%d", target);
-
-    if (!JSUtils::GetProperty(cx, bound, targetStr, &query) || !query->IsObject()) {
-        return v8::Null(cx);
-    }
-
-    return query;
+    return JSUtils::ObjectOrNullValue(cx, query);
 }
 
 v8::Local<v8::Value> JSWebGLRenderingContext::JS_getQueryParameter(JSWebGLQuery &query, GLenum pname)
@@ -2491,8 +2460,7 @@ void JSWebGLRenderingContext::JS_bindSampler(GLuint unit, JSWebGLSampler *sample
         /* The key is the unit + 1 : 0 is no target */
         sampler->bindTo(unit + 1);
     } else {
-        v8::Local<v8::Object> thisobj = this->getJSObject();
-        WebGLResource::UnbindFrom(m_Cx, thisobj, WebGLResource::kSampler, unit + 1);
+        this->setBound(WebGLResource::kSampler, unit + 1, v8::Local<v8::Object>());
     }
     GL_CALL(this, BindSampler(unit, sampler ? sampler->id() : 0));
 }
@@ -2634,8 +2602,7 @@ void JSWebGLRenderingContext::JS_bindTransformFeedback(GLenum target, JSWebGLTra
     if (tf) {
         tf->bindTo(target);
     } else {
-        v8::Local<v8::Object> thisobj = this->getJSObject();
-        WebGLResource::UnbindFrom(m_Cx, thisobj, WebGLResource::kTransformFeedback, target);
+        this->setBound(WebGLResource::kTransformFeedback, target, v8::Local<v8::Object>());
     }
     GL_CALL(this, BindTransformFeedback(target, tf ? tf->id() : 0));
 }

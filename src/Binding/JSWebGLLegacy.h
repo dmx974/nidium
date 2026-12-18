@@ -7,6 +7,7 @@
 #define binding_jswebgllegacy_h__
 
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 
 #include "Binding/ClassMapper.h"
@@ -41,10 +42,14 @@ class JSWebGLRenderingContext : public ClassMapper<JSWebGLRenderingContext>,
                                 public Graphics::Canvas3DContext
 {
 public:
-    /* The context keeps its canvas alive */
+    /* The context keeps its canvas alive, and what is bound */
     void jsTrace(JSTracer *trc) override
     {
         this->traceHandler(trc);
+
+        for (auto &bound : m_Bound) {
+            bound.second.trace(trc);
+        }
     }
 
     /*
@@ -75,6 +80,15 @@ public:
     */
     std::unordered_set<WebGLResource *> m_Resources;
     std::unordered_set<JSWebGLSync *> m_Syncs;
+
+    /*
+        The objects bound to a target (WebGLResource::bindTo()), by type of
+        resource and key (the target, with the unit for a texture) : the
+        context keeps what is bound alive, as WebGL says. An empty |obj|
+        unbinds.
+    */
+    void setBound(int type, GLenum key, v8::Local<v8::Object> obj);
+    v8::Local<v8::Object> getBound(int type, GLenum key) const;
 
     static void RegisterObject(v8::Isolate *cx);
     static void RegisterAllObjects(v8::Isolate *cx);
@@ -397,6 +411,13 @@ public:
 	uint32_t blitTarget(int i, int width, int height);
 
 private:
+	static uint64_t BoundKey(int type, GLenum key)
+	{
+	    return (static_cast<uint64_t>(type) << 32) | key;
+	}
+
+	std::unordered_map<uint64_t, JSHeap<v8::Object>> m_Bound;
+
 	int m_Version;
 	/* The unit of activeTexture(), from 0 */
 	GLuint m_ActiveUnit = 0;
@@ -467,10 +488,6 @@ public:
     void bindTo(GLenum target);
     void unbind();
     void static Unbind(v8::Local<v8::Object> JSGLCtx, ResourceType type);
-    void static UnbindFrom(v8::Isolate *cx,
-                           v8::Local<v8::Object> JSGLCtx,
-                           ResourceType type,
-                           GLenum target);
 
     GLuint m_GlIdentifier;
     v8::Isolate *m_JSCx;

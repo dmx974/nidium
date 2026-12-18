@@ -611,24 +611,7 @@ void WebGLResource::bindTo(GLenum target)
 {
     if (!m_WebGLCtx) return;
 
-    v8::Local<v8::Object> webglObj = m_WebGLCtx->getJSObject();
-    v8::Local<v8::Value> slot = JSUtils::GetSlot(webglObj, m_Type);
-
-    /* An object per type : the objects bound, by target */
-    v8::Local<v8::Object> bindObject = JSUtils::ToObjectOrNull(slot);
-
-    if (bindObject.IsEmpty()) {
-        bindObject
-            = JSUtils::NewObject(m_JSCx);
-        JSUtils::SetSlot(webglObj, m_Type, bindObject);
-    }
-
-    v8::Local<v8::Value> val = this->getJSObject();
-
-    char targetStr[16];
-    snprintf(targetStr, 15, "%d", target);
-
-    JSUtils::SetProperty(m_JSCx, bindObject, targetStr, val);
+    m_WebGLCtx->setBound(m_Type, target, this->getJSObject());
 
     m_IsBound = true;
     m_Target  = target;
@@ -638,12 +621,10 @@ void WebGLResource::unbind()
 {
     if (!m_IsBound || !m_WebGLCtx) return;
 
-    v8::Local<v8::Object> obj = m_WebGLCtx->getJSObject();
-
     if (m_Target != NGL_NONE) {
-        WebGLResource::UnbindFrom(m_JSCx, obj, m_Type, m_Target);
+        m_WebGLCtx->setBound(m_Type, m_Target, v8::Local<v8::Object>());
     } else {
-        WebGLResource::Unbind(obj, m_Type);
+        WebGLResource::Unbind(m_WebGLCtx->getJSObject(), m_Type);
     }
 }
 
@@ -651,22 +632,24 @@ void WebGLResource::Unbind(v8::Local<v8::Object> JSGLCtx, ResourceType type)
 {
     JSUtils::SetSlot(JSGLCtx, type, v8::Null(v8::Isolate::GetCurrent()));
 }
+// }}}
 
-void WebGLResource::UnbindFrom(v8::Isolate *cx,
-                               v8::Local<v8::Object> JSGLCtx,
-                               ResourceType type,
-                               GLenum target)
+// {{{ What is bound to a target
+void JSWebGLRenderingContext::setBound(int type, GLenum key, v8::Local<v8::Object> obj)
 {
-    char targetStr[11];
-    snprintf(targetStr, 11, "%d", target);
+    if (obj.IsEmpty()) {
+        m_Bound.erase(BoundKey(type, key));
+        return;
+    }
 
-    v8::Local<v8::Value> boundValue = JSUtils::GetSlot(JSGLCtx, type);
-    if (boundValue->IsNullOrUndefined()) return;
+    m_Bound[BoundKey(type, key)].set(m_Cx, obj);
+}
 
-    v8::Local<v8::Object> bound = JSUtils::ToObjectOrNull(boundValue);
-    if (bound.IsEmpty()) return;
+v8::Local<v8::Object> JSWebGLRenderingContext::getBound(int type, GLenum key) const
+{
+    auto it = m_Bound.find(BoundKey(type, key));
 
-    JSUtils::SetProperty(cx, bound, targetStr, v8::Null(cx));
+    return it == m_Bound.end() ? v8::Local<v8::Object>() : it->second.get(m_Cx);
 }
 // }}}
 
@@ -813,8 +796,7 @@ void JSWebGLRenderingContext::JS_bindAttribLocation(v8::Isolate *cx, JSWebGLProg
 void JSWebGLRenderingContext::JS_bindBuffer(v8::Isolate *cx, GLenum target, JSWebGLBuffer *buffer)
 {
     if (buffer == nullptr) {
-        v8::Local<v8::Object> thisobj = this->getJSObject();
-        JSWebGLBuffer::UnbindFrom(cx, thisobj, WebGLResource::kBuffer, target);
+        this->setBound(WebGLResource::kBuffer, target, v8::Local<v8::Object>());
         GL_CALL(this, BindBuffer(target, 0));
 
         return;
@@ -831,12 +813,10 @@ void JSWebGLRenderingContext::JS_bindFramebuffer(v8::Isolate *cx, GLenum target,
         /*
            Bind to the default framebuffer
        */
-        v8::Local<v8::Object> thisobj = this->getJSObject();
         uint32_t fbo = this->getFrameBufferID();
         GL_CALL(this, BindFramebuffer(target, fbo));
 
-        JSWebGLFramebuffer::UnbindFrom(cx, thisobj, WebGLResource::kFramebuffer,
-                                       target);
+        this->setBound(WebGLResource::kFramebuffer, target, v8::Local<v8::Object>());
 
         return;
     }
@@ -849,10 +829,8 @@ void JSWebGLRenderingContext::JS_bindFramebuffer(v8::Isolate *cx, GLenum target,
 void JSWebGLRenderingContext::JS_bindRenderbuffer(v8::Isolate *cx, GLenum target, JSWebGLRenderbuffer *buffer)
 {
     if (buffer == nullptr) {
-        v8::Local<v8::Object> thisobj = this->getJSObject();
         GL_CALL(this, BindRenderbuffer(target, 0));
-        JSWebGLRenderbuffer::UnbindFrom(cx, thisobj,
-                                        WebGLResource::kRenderbuffer, target);
+        this->setBound(WebGLResource::kRenderbuffer, target, v8::Local<v8::Object>());
         return;
     }
 
@@ -864,10 +842,9 @@ void JSWebGLRenderingContext::JS_bindRenderbuffer(v8::Isolate *cx, GLenum target
 void JSWebGLRenderingContext::JS_bindTexture(v8::Isolate *cx, GLenum target, JSWebGLTexture *texture)
 {
     if (!texture) {
-        v8::Local<v8::Object> thisobj = this->getJSObject();
         GL_CALL(this, BindTexture(target, 0));
-        JSWebGLTexture::UnbindFrom(cx, thisobj, WebGLResource::kTexture,
-                                   this->textureKey(target));
+        this->setBound(WebGLResource::kTexture, this->textureKey(target),
+                       v8::Local<v8::Object>());
         return;
     }
 
