@@ -12,17 +12,56 @@
         One Image per URL, shared by the elements that show it (an icon used a
         hundred times is read and decoded once). Kept while it fits in 64 URLs,
         the oldest first out; an element keeps the Image it was given.
+
+        What is shared must not go stale: a URL that is a file of the disk is
+        checked against the file (size and time of the last write) the first
+        time it's asked in each job, so a file that was rewritten is read
+        again, and one that went is dropped. An entry whose load failed is
+        dropped, and setting the same src again on an element reloads it.
     */
     const images = new Map();
     const MAX_IMAGES = 64;
+    const MTIME_TOLERANCE = 2;
+    let checked = new Set();
 
-    function imageOf(url) {
-        let entry = typeof url == "string" ? images.get(url) : null;
+    function stat(url) {
+        try {
+            return File.statSync(url);
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function sameFile(a, b) {
+        return a.size == b.size &&
+               Math.abs(+a.mtime - +b.mtime) <= MTIME_TOLERANCE;
+    }
+
+    function valid(url, entry) {
+        if (!entry.stat || checked.has(url)) return true;
+
+        if (checked.size == 0) {
+            Promise.resolve().then(() => { checked = new Set(); });
+        }
+        checked.add(url);
+
+        const now = stat(url);
+        return !!now && sameFile(entry.stat, now);
+    }
+
+    function imageOf(url, reload) {
+        const shared = typeof url == "string";
+        let entry = shared ? images.get(url) : null;
+
+        if (entry && (reload || !valid(url, entry))) {
+            images.delete(url);
+            entry = null;
+        }
 
         if (!entry) {
             const img = new Image();
-            entry = { img, loaded: false, waiting: [] };
-            if (typeof url == "string") {
+            entry = { img, loaded: false, waiting: [], stat: shared ? stat(url) : null };
+            if (shared) {
                 if (images.size >= MAX_IMAGES) {
                     images.delete(images.keys().next().value);
                 }
@@ -33,6 +72,10 @@
                 const waiting = entry.waiting;
                 entry.waiting = [];
                 for (const fn of waiting) fn();
+            };
+            img.onerror = () => {
+                if (images.get(url) === entry) images.delete(url);
+                entry.waiting = [];
             };
             img.src = url;
         }
@@ -45,6 +88,7 @@
             super(attributes);
             this.src = attributes.src;
             this._loaded = false;
+            this._built = true;
 
             if (attributes.width) {
                 this.style.width = attributes.width;
@@ -58,7 +102,7 @@
             if (!value) return;
 
             this._src = value;
-            const entry = imageOf(value);
+            const entry = imageOf(value, this._built === true && value === this._src);
             this._img = entry.img;
 
             const onload = () => {

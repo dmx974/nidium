@@ -218,3 +218,112 @@ Tests.registerAsync("Image.src (more pictures than the budget of decoded pixels)
         img.src = big;
     }
 }, 20000);
+
+/*
+    The <img> element shares one Image per URL: what is shared must follow
+    the file (rewritten, appearing later) and a src set again reloads.
+*/
+(function() {
+    var Elements = require("Elements");
+    var PATH = "Image_cache_test.png";
+
+    function png(width, height) {
+        var url = new Canvas(width, height);
+        var ctx = url.getContext("2d");
+        ctx.fillStyle = "red";
+        ctx.fillRect(0, 0, width, height);
+        var data = url.toDataURL();
+        var binary = atob(data.slice(22)), bytes = new Uint8Array(binary.length);
+
+        for (var i = 0; i < binary.length; i++) {
+            bytes[i] = binary.charCodeAt(i);
+        }
+
+        return bytes;
+    }
+
+    function write(width, height) {
+        var f = new File(PATH);
+
+        f.openSync("w+");
+        f.writeSync(png(width, height).buffer);
+        f.closeSync();
+    }
+
+    function remove() {
+        try { new File(PATH).rm(); } catch (e) {}
+    }
+
+    function shown(src, fn) {
+        var el = new Elements.img({ src: src });
+        var tries = 0;
+
+        (function wait() {
+            if (el._loaded || tries++ > 100) return fn(el);
+            setTimeout(wait, 10);
+        })();
+
+        return el;
+    }
+
+    Tests.registerAsync("Elements.img (a file rewritten is shown again)", function(next) {
+        remove();
+        write(12, 8);
+
+        shown(PATH, function(first) {
+            Assert.equal(first._img.width + "x" + first._img.height, "12x8");
+
+            setTimeout(function() {
+                write(20, 10);
+
+                shown(PATH, function(second) {
+                    remove();
+                    Assert.equal(second._img.width + "x" + second._img.height, "20x10",
+                        "A new element reads the file as it is now");
+                    next();
+                });
+            }, 20);
+        });
+    }, 5000);
+
+    Tests.registerAsync("Elements.img (the same src set again reloads)", function(next) {
+        remove();
+        write(12, 8);
+
+        var el = shown(PATH, function(el) {
+            var before = el._img;
+
+            el.src = PATH;
+            Assert(el._img !== before, "Another Image");
+
+            var tries = 0;
+            (function wait() {
+                if (el._loaded || tries++ > 100) {
+                    remove();
+                    Assert(el._loaded, "Loaded again");
+                    next();
+                    return;
+                }
+                setTimeout(wait, 10);
+            })();
+        });
+    }, 5000);
+
+    Tests.registerAsync("Elements.img (a file that failed loads once it exists)", function(next) {
+        remove();
+
+        var first = new Elements.img({ src: PATH });
+
+        setTimeout(function() {
+            Assert(!first._loaded, "Nothing to show yet");
+            write(12, 8);
+
+            shown(PATH, function(second) {
+                remove();
+                Assert(second._loaded, "Shown once the file is there");
+                Assert.equal(second._img.width, 12);
+                next();
+            });
+        }, 300);
+    }, 5000);
+})();
