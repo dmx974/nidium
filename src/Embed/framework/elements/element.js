@@ -26,6 +26,28 @@
     let tailwind = null;
 
     /*
+        The elements that are pressed (enableActiveElement()). One listener
+        on the root releases them, whatever the number of elements : until
+        December 2026 each element added its own, which was never removed
+        and kept the element alive.
+    */
+    const pressed = new Set();
+    let releasedBy = null;
+
+    const listenForRelease = function() {
+        if (releasedBy === document.canvas) {
+            return;
+        }
+
+        releasedBy = document.canvas;
+        releasedBy.on("mouseup", () => {
+            for (const element of Array.from(pressed)) {
+                element.releaseElement();
+            }
+        });
+    };
+
+    /*
         Native painting : an element that doesn't paint itself (no paint(),
         onpaint(), paintBefore() nor paintAfter() of its own) gives its box
         (background, border, radius, shadow) to nidium, which draws it
@@ -251,14 +273,13 @@
             this.__activeenabled__ = true;
             this.__activetime__ = 0;
 
+            /* Enabled again after disableActiveElement() : it still listens */
+            if (this.__activelistens__) return;
+            this.__activelistens__ = true;
+
             this.on("mousedown", () => {
                 if (!this.__activeenabled__) return;
                 this.activeElement();
-            });
-
-            document.canvas.on("mouseup", () => {
-                if (!this.__activeenabled__) return;
-                this.releaseElement();
             });
         }
 
@@ -285,6 +306,9 @@
             this.__activated__ = true;
             this.__activedate__ = +new Date();
 
+            pressed.add(this);
+            listenForRelease();
+
             var node = this.getActiveElement();
 
             if (this.activeAnimation) {
@@ -306,7 +330,25 @@
             this.setActiveElementShader();
         }
 
+        /*
+            The layer of the press isn't shown anymore : the timer of its
+            shader stops. A press shorter than 50 ms fades nothing, and
+            nothing stopped the timer then : 60 times a second it ran a
+            frame that drew nothing, for as long as the application ran.
+        */
+        stopActiveElement() {
+            clearInterval(this.activeTimer);
+            this.activeTimer = null;
+
+            if (this.__activelayer__) {
+                this.__activelayer__.style.opacity = 0.0;
+                this.__activelayer__.hide();
+            }
+        }
+
         releaseElement() {
+            pressed.delete(this);
+
             if (!this.__activated__ || !this.__activelayer__) return false;
             this.__activated__ = false;
 
@@ -316,7 +358,7 @@
             this.activeAnimation.cancel();
 
             if (time<50) {
-                node.style.opacity = 0.0;
+                this.stopActiveElement();
             } else {
                 node.style.opacity = 0.75;
                 this.activeAnimation = setAnimation(
@@ -329,8 +371,7 @@
                 );
 
                 this.activeAnimation.onFinish = () => {
-                    clearInterval(this.activeTimer);
-                    this.__activelayer__.hide();
+                    this.stopActiveElement();
                 };
             }
         }

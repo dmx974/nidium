@@ -150,6 +150,74 @@ Tests.registerAsync("NML component slot", function(next) {
     });
 }, 2000);
 
+// The layer a <button> shows while it's pressed has a shader, moved by a timer : it stops with the press
+Tests.registerAsync("Button pressed and released leaves nothing running", function(next) {
+    var id = name("button");
+    create(`<button id="${id}">Press</button>`, function(container) {
+        var el = find(container, id);
+        var d = el.getDimensions();
+
+        Assert(d.width > 0 && d.height > 0, "the button has a box : " + JSON.stringify(d));
+
+        // Down and up at once : a press too short to fade
+        window.simulateMouse("click", d.aleft + d.width / 2, d.atop + d.height / 2);
+
+        // The canvases get it at the next frame
+        setTimeout(function() {
+            try {
+                Assert(el.__activelayer__, "the button was pressed");
+                Assert.equal(el.__activated__, false, "and released");
+
+                var before = document.getFrameStats();
+
+                setTimeout(function() {
+                    var after = document.getFrameStats();
+                    var frames = after.frames - before.frames;
+
+                    try {
+                        // 60 a second without end, before
+                        Assert(frames < 8, frames + " frames ran in 400 ms after the release");
+                    } catch (e) {
+                        container.removeFromParent();
+                        throw e;
+                    }
+                    held();
+                }, 400);
+            } catch (e) {
+                container.removeFromParent();
+                throw e;
+            }
+        }, 300);
+
+        // A press that lasts fades when it's released, and stops once it faded (800 ms)
+        var held = function() {
+            var x = d.aleft + d.width / 2, y = d.atop + d.height / 2;
+
+            window.simulateMouse("down", x, y);
+            setTimeout(function() {
+                window.simulateMouse("up", x, y);
+            }, 200);
+
+            setTimeout(function() {
+                var before = document.getFrameStats();
+
+                setTimeout(function() {
+                    var frames = document.getFrameStats().frames - before.frames;
+
+                    try {
+                        Assert.equal(el.__activated__, false, "released");
+                        Assert(frames < 8, frames + " frames ran in 400 ms after the fade");
+                    } catch (e) {
+                        container.removeFromParent();
+                        throw e;
+                    }
+                    done(container, next);
+                }, 400);
+            }, 200 + 1300);
+        };
+    });
+}, 6000);
+
 Tests.registerAsync("NSS changes that repaint", function(next) {
     var id = name("el");
     create(`<section id="${id}" style="{width: 20, height: 20, backgroundColor: 'red'}"></section>`,
