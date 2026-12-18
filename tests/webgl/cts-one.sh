@@ -1,7 +1,8 @@
 #!/bin/sh
 # Runs one page of the conformance tests in its own nidium, without a window : cts-one.sh <page>
 # Prints its "CTS <page> <passed>/<total> [note]" line (CRASH when it ends without one), and with CTS_VERBOSE=1
-# what failed. Used by run.sh.
+# what failed. Used by run.sh. A crash is a signal, or on Windows the report of nidium ("[crash]" on stderr, then
+# an exit code like any other).
 cd "$(dirname "$0")" || exit 1
 . ../platform.sh
 page=$1
@@ -18,6 +19,7 @@ pid=$!
 wait "$pid" 2>/dev/null
 code=$?
 out=$(sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' "$log" | grep -a -E '^CTS |^  FAIL ')
+grep -a -q '^\[crash\] ' "$log" && code=139
 rm -f "$log"
 
 case "$out" in

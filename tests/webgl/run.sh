@@ -6,6 +6,8 @@
 # Each page runs in its own nidium, without a window, several at once. NIDIUM=<path of the executable> selects
 # another build (default: bin/), CTS_TIMEOUT the seconds a page gets (20). Fails when a page passes less checks
 # than cts.expected says : after making WebGL better, --update and commit the file with the change.
+# A platform whose WebGL isn't the one of the others has its own file, cts.<platform>.expected (Windows : the
+# OpenGL of the system, not ANGLE), which is then the one compared with and updated.
 from=$PWD
 cd "$(dirname "$0")" || exit 1
 . ../platform.sh
@@ -29,14 +31,21 @@ done
 [ -d khronos/sdk/tests ] || { echo "run tests/webgl/setup.sh first"; exit 1; }
 
 case "$version" in
-    2) list=2.0.1; expected=cts2.expected; export CTS_VERSION=2 ;;
-    *) list=1.0.4; expected=cts.expected ;;
+    2) list=2.0.1; expected=cts2; export CTS_VERSION=2 ;;
+    *) list=1.0.4; expected=cts ;;
 esac
+
+if [ -f "$expected.$platform.expected" ]; then
+    expected=$expected.$platform.expected
+else
+    expected=$expected.expected
+fi
 
 # Another file to compare with (a build that isn't the default one), from where run.sh was started
 case "$given" in
     "") ;;
-    /*) expected=$given ;;
+    # Absolute, a path of Windows with its drive included
+    /*|[A-Za-z]:[/\\]*) expected=$given ;;
     *) expected=$from/$given ;;
 esac
 

@@ -21,6 +21,7 @@ usage: cts-pages.py SDK_TESTS_DIR OUT_DIR VERSION      (VERSION : 1.0.4, 2.0.1)
 
 import json
 import os
+import posixpath
 import sys
 
 from html.parser import HTMLParser
@@ -37,7 +38,9 @@ def version_tuple(text):
 
 def expand(root, listfile, version, out, lo=None, hi=None):
     """ The pages a list names, the lists it includes followed """
-    base = os.path.dirname(listfile)
+    # A page is known by its path in the suite, with the slashes of its lists on every system : it's
+    # the name cts.expected has, and what the runner makes URLs of
+    base = posixpath.dirname(listfile)
 
     with open(os.path.join(root, listfile), encoding="utf-8") as lines:
         for line in lines:
@@ -62,7 +65,7 @@ def expand(root, listfile, version, out, lo=None, hi=None):
             if (low and version < low) or (high and version > high):
                 continue
 
-            path = os.path.normpath(os.path.join(base, parts[0]))
+            path = posixpath.normpath(posixpath.join(base, parts[0]))
 
             if path.endswith(".txt"):
                 if os.path.exists(os.path.join(root, path)):
@@ -154,6 +157,9 @@ def write(name, text):
 def main():
     root, out, version = sys.argv[1], sys.argv[2], version_tuple(sys.argv[3])
     pages = []
+
+    # The list is read by a shell : no "\r\n" on Windows
+    sys.stdout.reconfigure(newline="\n")
 
     expand(root, "00_test_list.txt", version, pages)
 

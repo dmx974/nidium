@@ -16,6 +16,8 @@
         CTS_VERSION   2 for a WebGL 2 context (the "webglVersion" the pages read in their URL)
         CTS_TIMEOUT   seconds a page gets (20)
         CTS_VERBOSE   1 : prints the messages of what fails, and what the page logs
+        CTS_TRACE     1 : prints each check when it's made, and what the page says it does
+                      (debug()) : the last lines are where a page that crashes was
 
     Prints one line, then the failures when asked :
 
@@ -27,6 +29,7 @@
     const env = typeof process == "object" && process.env || {};
     const page = env.CTS_PAGE;
     const verbose = env.CTS_VERBOSE === "1";
+    const trace = env.CTS_TRACE === "1";
     const print = console.log.bind(console);
     const TESTS = "khronos/sdk/tests/";
     const origin = "file:///cts/";
@@ -108,7 +111,8 @@
                 What it writes in the page for who reads it : markup of HTML given to innerHTML, which
                 nidium reads as XML. Nobody reads the page here.
             */
-            globalThis._addSpan = () => {};
+            globalThis._addSpan = trace ? (text) => print("  : " + String(text).replace(/\s+/g, " ").slice(0, 200))
+                                        : () => {};
         }
     }
     /* }}} */
@@ -137,6 +141,10 @@
             }
 
             total++;
+
+            if (trace) {
+                print(`  ${success ? "pass" : "FAIL"} ${String(message).replace(/\s+/g, " ").slice(0, 200)}`);
+            }
 
             if (success) {
                 passed++;

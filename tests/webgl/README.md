@@ -21,6 +21,14 @@ WebGL 2 context (`CTS_VERSION=2`: what `create3DContext()` of the suite asks for
 a way it didn't (`TIMEOUT`, `THREW`, `CRASH`, `HANG`). After making WebGL better: check that nothing went down,
 then `--update` and commit `cts.expected` with the change.
 
+`cts.expected` and `cts2.expected` were recorded on macOS, where WebGL is ANGLE. A platform whose WebGL is
+another one has its own files, which `run.sh` compares with and updates when they are there:
+`cts.<platform>.expected` and `cts2.<platform>.expected`, with the name `OS.platform` gives (`mac`, `windows`,
+`linux`; `tests/platform.sh`). Windows has them: its WebGL is the binding on the OpenGL of the system
+(`src/Binding/JSWebGLLegacy.cpp`, `JSWebGL2Legacy.cpp`), recorded with the driver of NVIDIA (745 of the 940
+pages of WebGL 1 and 1559 of the 2072 of WebGL 2 pass every check). Another driver passes other checks:
+`--expected` names a file for it.
+
 ## How a page is run
 
 The tests are HTML pages, and nidium has no HTML parser:
@@ -39,6 +47,12 @@ The tests are HTML pages, and nidium has no HTML parser:
   or crash. `NIDIUM_HIDDEN_WINDOW=1` keeps the windows hidden; `run.sh` runs 6 at once (`--jobs`).
 - A page gets 20 seconds (`CTS_TIMEOUT`). One whose script stopped on an exception ends 3 seconds after it's
   loaded (`THREW`): what ends a page comes after.
+- A page alone: `./cts-one.sh conformance/...` prints its line, with `CTS_VERBOSE=1` the checks that failed
+  (once the page ended), and with `CTS_VERSION=2` it runs on a WebGL 2 context. `CTS_TRACE=1` (given to
+  nidium: `CTS_PAGE=conformance/... CTS_TRACE=1 nidium cts.nml`) prints each check as it's made and what the
+  page says between them: the last lines tell where a page that crashes (`CRASH`: a signal, or the `[crash]`
+  report nidium writes on Windows) or blocks (`HANG`) was.
+  `NIDIUM_WEBGL_DEBUG=1` adds the errors of WebGL as they are made.
 
 Not run: `deqp/` (the tests of dEQP ported to JS, for WebGL 2), and what a page needs that nidium doesn't have
 fails there (workers, `OffscreenCanvas`, `ImageBitmap`, iframes).

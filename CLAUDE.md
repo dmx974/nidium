@@ -176,7 +176,7 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on Windows (release, OpenGL, 2026-12-18): the 235 server tests and the 845 frontend ones (59 suites) all
+Expected on Windows (release, OpenGL, 2026-12-18): the 235 server tests and the 850 frontend ones (59 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS upstream's
 `v8` branch passed, before the merge, the 203 server tests and 418 of the 420 frontend ones (`V8_PORT.md`; one
 less with `-DNIDIUM_STYLO=OFF`: the styled tree of `Display.js`), with Metal; its two OpenGL builds (see
@@ -217,7 +217,9 @@ desktop somebody uses: `tests/webgl/run.sh` starts hundreds of them.
 `tests/webgl` runs the WebGL conformance tests of Khronos against the WebGL of nidium (see its README):
 `setup.sh` fetches them, `run.sh` runs the 940 pages of WebGL 1, each in its own hidden nidium, and compares
 with `cts.expected` as `tests/dom/run.sh wpt` does with `wpt.expected`; `run.sh --version 2` runs the 2072
-pages of WebGL 2 on a WebGL 2 context and compares with `cts2.expected`.
+pages of WebGL 2 on a WebGL 2 context and compares with `cts2.expected`. A platform whose WebGL isn't the one
+of the others has its own two files, `cts.<platform>.expected` and `cts2.<platform>.expected`, which `run.sh`
+then compares with and updates: `windows` (the OpenGL of the system, where the others were recorded with ANGLE).
 
 C++ tests (gtest, `tests/gunittest` and `src/Loop/tests`) are built by `-DNIDIUM_UNIT_TESTS=ON`:
 `libnidiumcore-unittests` (155 tests) and `network-unittests` (the loop: 73 tests) in the directory of the executables, all pass.
@@ -1219,6 +1221,43 @@ changing what they share (`Canvas3DContext`, the canvases; the `build/gl` direct
   waited for events that never came: `tests/dom/run.sh display` never ended on Windows).
   What is bound to a target is in a table of the context (`setBound()`, `getBound()`, traced by it: what is
   bound lives as long as it's bound), not in a JS object per type.
+  What OpenGL would do instead of refusing is refused by the binding (`generateError()`: an error of its own,
+  which `getError()` gives before the ones of OpenGL and `NIDIUM_WEBGL_DEBUG=1` writes on stderr with its
+  reason). All of it was found by `tests/webgl` as crashes in the driver, in one of its threads (2026-12-18):
+  - A vertex array keeps what it's given (`WebGLVertexArrayState`: the buffer of each attribute and the one of
+    its indices, traced; the context has the state of the default one). A buffer that only an attribute used
+    was collected and its name deleted, which unbinds it in OpenGL: the attribute was then a pointer of the
+    application, null, read at the next draw. A draw with an attribute that is enabled and has no buffer, or
+    with indices and no buffer for them, is an `INVALID_OPERATION` (`canDraw()`), and so is an offset given to
+    `vertexAttribPointer()` while no buffer is bound (`attribPointer()`).
+  - An object that is deleted is unbound where it's the one bound, and only there (`WebGLResource::unbind()`
+    unbound whatever had its last target since). A deleted buffer leaves the attributes of the vertex array
+    that is bound (`forgetBuffer()`) and isn't bound again; deleting the framebuffer that is bound binds the
+    one of the canvas, not the 0 of OpenGL.
+  - Pixels: an array too small for what `texImage*()`, `texSubImage*()` or `readPixels()` ask of it, with what
+    `pixelStorei()` says of its rows (the context remembers it: `WebGLPixelStore`, `PixelDataSize()`), is an
+    `INVALID_OPERATION`; a number as the pixels is a `TypeError` in WebGL 1, and an offset in the buffer of
+    pixels that must be bound in WebGL 2. A picture (an `Image`, a canvas) gives no more than it has
+    (`partColumns()`, `partRows()` in `texImage()`): the forms of WebGL 2 that have a size take the part that
+    starts at `UNPACK_SKIP_PIXELS` and `UNPACK_SKIP_ROWS`, the images of a 3D texture one under the other, and
+    the others the whole picture whatever these say. A canvas read by the CPU is flipped by
+    `UNPACK_FLIP_Y_WEBGL` (it only was when the GPU copied it, so when premultiplied).
+  - The contexts are made with robust buffer access (`SDL_GL_CONTEXT_ROBUST_ACCESS_FLAG`,
+    `UIInterface::createSharedContext()`; `NIDIUM_NO_ROBUST_GL=1` to compare): a draw that goes past the end
+    of its buffers reads nothing out of them, where the driver of NVIDIA read an empty buffer at address 0.
+    WebGL wants an error there, which this binding doesn't make: it doesn't know the indices.
+  - A transform feedback that records knows the vertices its buffers can still take (`m_Feedbacks`, by the
+    name of the object: `feedbackRoom()` when it begins, from the varyings of the program and from what is
+    bound at each index; `feedbackTakes()` at each draw). A draw it has no room for is an `INVALID_OPERATION`
+    and records nothing, and so is a draw with indices while it records, as OpenGL ES 3 says: OpenGL records
+    what fits, and the driver crashed on a number of vertices that overflows 32 bits.
+  - `copyTexImage2D()` from a level of the texture it writes goes through a texture of its own (the driver
+    divided by zero).
+  - What nidium does itself in the context of the application doesn't depend on what the application said
+    of its pixels: the picture of the canvas is read (`Canvas3DContext::getPixels()`: `toDataURL()`, a canvas
+    as a texture) with the pack parameters reset and no buffer to read in, and the texture of the drawing
+    buffer is made (`createFBO()`, at each resize) with no buffer bound for the pixels. Otherwise the rows
+    skipped were written past the end of the picture, and a resize ended the process ("fbo fatal error").
 
 The binding of the ANGLE implementation (`Binding/JSWebGL.{h,cpp}` and what is generated):
 
@@ -1372,7 +1411,12 @@ The binding of the ANGLE implementation (`Binding/JSWebGL.{h,cpp}` and what is g
   See the [remaining WebGL cases](obsidian/Nidium/Roadmap/MasterRoadmap.md#webgl).
   `CTS_VERSION=2` runs a page alone on a WebGL 2 context. A page alone, with what it prints:
   `CTS_PAGE=conformance/... CTS_VERBOSE=1 nidium cts.nml`
-  (with `NIDIUM_HIDDEN_WINDOW=1 NIDIUM_MUTE=1`).
+  (with `NIDIUM_HIDDEN_WINDOW=1 NIDIUM_MUTE=1`). `CTS_TRACE=1` prints each check as it's made, and what the
+  page says between them: the last lines tell where a page that crashes or hangs was.
+  On Windows (the OpenGL binding, the driver of NVIDIA, 2026-12-18) 745 of the 940 WebGL 1 pages and 1559 of the
+  2072 WebGL 2 pages pass every check, and none crashes (`cts.windows.expected`, `cts2.windows.expected`; 695
+  and 1259 before the fixes of that day, with 13 and 62 pages that crashed). A page that crashes there ends
+  with the exit code of the crash handler: `cts-one.sh` tells it by the `[crash]` report.
 
 ## Writing apps with the framework (`src/Embed`)
 
@@ -1986,7 +2030,7 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-18): the 235 server tests, the C++ tests (155, and the 73 of `src/Loop`) and the 845
+- Results on V8 (2026-12-18): the 235 server tests, the C++ tests (155, and the 73 of `src/Loop`) and the 850
   frontend tests in 59 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.
@@ -1996,6 +2040,11 @@ as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see be
   checks don't depend on the fonts nor on the keys of a platform: a height is asked to the paragraph, a
   shortcut is the one of `editing.js` for `OS.platform`). An NML of the DOM asks for
   it (`<application dom="standard">`): the framework is the default here.
+  `tests/webgl/run.sh` (the WebGL of Windows is the OpenGL binding: its own files, `cts.windows.expected` and
+  `cts2.windows.expected`): 745 of the 940 pages of WebGL 1 and 1559 of the 2072 of WebGL 2 pass every check, none
+  crashes. `khr-parallel-shader-compile` hangs once the driver has the shaders of the page in its cache: it
+  looks for a program that takes half a second to link, four times bigger at each try, and the next one
+  (3 MB) takes 25 s.
   The socket suites use fixed ports (9027-9105) and `Store.js` one database: one run of the suites at a time, a
   second one fails to listen or to open it.
 - FFmpeg's configure and make need GNU make: the `make.exe` of msys2 in MozillaBuild's `msys2\usr\bin` (`mozmake`
