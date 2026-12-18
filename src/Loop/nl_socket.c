@@ -671,21 +671,24 @@ static void nl_socket_packet_pool_cleaner(nl_pool_t *pool, void *ctx)
 
 static void nl_socket_job_pool_cleaner(nl_pool_t *pool, void *ctx)
 {
-    if (pool->flags & NL_SOCKET_JOB_ACTIVE) {
-        switch (pool->flags & ~(NL_POOL_ALL_FLAGS | NL_SOCKET_JOB_ACTIVE)) {
-            case NL_SOCKET_JOB_WRITEV: {
-                nl_pool_list_t *plist = (nl_pool_list_t *)pool->ptr.data;
+    switch (pool->flags & ~(NL_POOL_ALL_FLAGS | NL_SOCKET_JOB_ACTIVE)) {
+        case NL_SOCKET_JOB_WRITEV:
+            /* A slot that wrote keeps its list of packets, empty */
+            if (pool->ptr.data != NULL) {
                 nl_destroy_pool_list_with_cleaner(
-                    plist, nl_socket_packet_pool_cleaner, ctx);
-            } break;
-            case NL_SOCKET_JOB_SENDFILE:
+                    (nl_pool_list_t *)pool->ptr.data,
+                    nl_socket_packet_pool_cleaner, ctx);
+            }
+            break;
+        case NL_SOCKET_JOB_SENDFILE:
+            if (pool->flags & NL_SOCKET_JOB_ACTIVE) {
                 close(pool->ptr.fd);
                 /* Only a file sent as data has one (NULL otherwise) */
                 free(((nl_socket_jobs_t *)pool)->chunk);
-                break;
-            default:
-                break;
-        }
+            }
+            break;
+        default:
+            break;
     }
 }
 
@@ -1453,9 +1456,19 @@ int nl_socket_do_jobs(nl_socket *socket)
         }
 
         job->pool.flags &= ~NL_SOCKET_JOB_ACTIVE;
-        job = (nl_socket_jobs_t *)nl_pool_head_to_current(&socket->jobs);
-
         njobsdone++;
+
+        /*
+            The jobs that wait are the ones from the head to the current
+            slot. Once the last one is done the head is the current slot,
+            which the next job takes. Otherwise the slot done goes after
+            the spare ones, and the next job is the head.
+        */
+        if (job == (nl_socket_jobs_t *)socket->jobs.current) {
+            break;
+        }
+
+        job = (nl_socket_jobs_t *)nl_pool_head_to_queue(&socket->jobs);
     }
 
     return njobsdone;
@@ -1963,21 +1976,41 @@ static nl_socket_jobs_t *nl_socket_job_get_slot(nl_socket *socket, int type)
     nl_socket_jobs_t *jobs = (nl_socket_jobs_t *)socket->jobs.current;
 
     /* If we request a write job we can push the data to the iov list */
-    if ((type == NL_SOCKET_JOB_WRITEV
-         && (jobs->pool.flags & NL_SOCKET_JOB_WRITEV))
-        || !(jobs->pool.flags & NL_SOCKET_JOB_ACTIVE)) {
-
-        jobs->pool.flags |= NL_SOCKET_JOB_ACTIVE | type;
+    if (type == NL_SOCKET_JOB_WRITEV
+        && (jobs->pool.flags & NL_SOCKET_JOB_ACTIVE)
+        && (jobs->pool.flags & NL_SOCKET_JOB_WRITEV)) {
 
         return jobs;
     }
 
-    jobs = (nl_socket_jobs_t *)(jobs == (nl_socket_jobs_t *)socket->jobs.queue
-                                     ? nl_grow_pool(&socket->jobs, 2)
-                                     : jobs->pool.next);
+    if (jobs->pool.flags & NL_SOCKET_JOB_ACTIVE) {
+        jobs = (nl_socket_jobs_t *)(jobs
+                                            == (nl_socket_jobs_t *)
+                                                   socket->jobs.queue
+                                        ? nl_grow_pool(&socket->jobs, 2)
+                                        : jobs->pool.next);
 
-    socket->jobs.current = (nl_pool_t *)jobs;
-    jobs->pool.flags |= NL_SOCKET_JOB_ACTIVE | type;
+        socket->jobs.current = (nl_pool_t *)jobs;
+    }
+
+    /*
+        A slot keeps the type of its last job : a slot that wrote keeps its
+        list of packets (empty), which is only of use to another write.
+    */
+    if ((jobs->pool.flags & NL_SOCKET_JOB_WRITEV) && jobs->pool.ptr.data != NULL
+        && type != NL_SOCKET_JOB_WRITEV) {
+
+        nl_destroy_pool_list_with_cleaner((nl_pool_list_t *)jobs->pool.ptr.data,
+                                          nl_socket_packet_pool_cleaner, socket);
+    }
+
+    if (!(jobs->pool.flags & NL_SOCKET_JOB_WRITEV)
+        || type != NL_SOCKET_JOB_WRITEV) {
+        jobs->pool.ptr.data = NULL;
+    }
+
+    jobs->pool.flags = (jobs->pool.flags & NL_POOL_ALL_FLAGS)
+                       | NL_SOCKET_JOB_ACTIVE | type;
 
     return jobs;
 }
