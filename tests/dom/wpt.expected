@@ -1135,7 +1135,7 @@ skip dom/nodes/MutationObserver-cross-realm-callback-report-exception.html
 skip dom/nodes/MutationObserver-textContent.html
 0/17 dom/nodes/MutationObserver-transient-registered-observers.window.js
 5/5 dom/nodes/name-validation.html
-22/24 dom/nodes/namespaced-attribute-mutations.html
+23/24 dom/nodes/namespaced-attribute-mutations.html
 0/1 dom/nodes/Node-appendChild-cereactions-vs-script.window.js
 skip dom/nodes/node-appendchild-crash.html
 skip dom/nodes/Node-appendChild.html
@@ -1281,7 +1281,7 @@ skip dom/traversal/TreeWalker-acceptNode-filter-cross-realm.html
 6/6 encoding/api-replacement-encodings.any.js
 6/6 encoding/api-surrogates-utf8.any.js
 1/1 encoding/encodeInto-tail-unmodified.any.js
-56/111 encoding/encodeInto.any.js
+110/111 encoding/encodeInto.any.js
 0/1 encoding/idlharness.any.js
 0/38 encoding/iso-2022-jp-decoder.any.js
 0/12 encoding/replacement-encodings.any.js
@@ -1296,7 +1296,7 @@ skip dom/traversal/TreeWalker-acceptNode-filter-cross-realm.html
 2/4 encoding/textdecoder-ignorebom.any.js
 6/222 encoding/textdecoder-labels.any.js
 7/108 encoding/textdecoder-mistakes.any.js
-6/32 encoding/textdecoder-streaming.any.js
+12/32 encoding/textdecoder-streaming.any.js
 0/10 encoding/textdecoder-utf16-surrogates.any.js
 41/79 encoding/textencoder-constructor-non-utf.any.js
 7/7 encoding/textencoder-utf16-surrogates.any.js
@@ -1307,7 +1307,7 @@ skip dom/traversal/TreeWalker-acceptNode-filter-cross-realm.html
 skip hr-time/window-worker-timeOrigin.window.js
 380/380 html/webappapis/atob/base64.any.js
 skip html/webappapis/microtask-queuing/queue-microtask-exceptions.any.js
-4/5 html/webappapis/microtask-queuing/queue-microtask.any.js
+5/5 html/webappapis/microtask-queuing/queue-microtask.any.js
 0/2 html/webappapis/microtask-queuing/queue-microtask.window.js
 0/1 html/webappapis/structured-clone/structured-clone.any.js
 1/1 html/webappapis/timers/clearinterval-from-callback.any.js

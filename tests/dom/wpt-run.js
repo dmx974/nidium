@@ -333,7 +333,10 @@ async function runFile(file) {
 }
 
 async function main() {
-    const lines = read(EXPECTED).split("\n");
+    /* The ends of lines are the ones of the checkout : "\r\n" on Windows, which no line would match */
+    const text = read(EXPECTED);
+    const newline = text.includes("\r\n") ? "\r\n" : "\n";
+    const lines = text.split(/\r?\n/);
     const counters = { files: 0, passed: 0, total: 0, better: 0, worse: 0, skipped: 0 };
     const started = Date.now();
 
@@ -387,12 +390,18 @@ async function main() {
     }
 
     if (options.update) {
-        write(EXPECTED, lines.join("\n"));
+        write(EXPECTED, lines.join(newline));
     }
 
     console.log(`WPT files=${counters.files} passed=${counters.passed}/${counters.total}`
         + ` better=${counters.better} worse=${counters.worse} skipped=${counters.skipped}`
         + ` seconds=${Math.round((Date.now() - started) / 1000)}`);
+
+    if (counters.files + counters.skipped == 0) {
+        /* Nothing ran : not a success */
+        console.log(options.filter ? `WPT no file matches ${options.filter}` : `WPT no file is listed in ${EXPECTED}`);
+        process.exit(2);
+    }
 
     process.exit(counters.worse ? 1 : 0);
 }
