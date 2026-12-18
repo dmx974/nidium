@@ -72,6 +72,7 @@ private:
     void onError(HTTP::HTTPError err) override;
     void onHeader() override;
     void releaseBuffer();
+    bool commitBuffer(size_t len);
     void recycleBuffer();
     void startRequest(HTTPRequest *req);
 
@@ -79,12 +80,15 @@ private:
         The body, in anonymous memory : its address never changes, a packet
         returned by getNextPacket() can be read by another thread while more
         data is received. |size| is the Content-Length, or an address space
-        reserved for a body of unknown size.
+        reserved for a body of unknown size. Only the addresses are reserved :
+        |committed| bytes from the start can be written (commitBuffer()), the
+        memory of the system isn't taken for what never comes.
     */
     struct
     {
         void *addr;
         size_t size;
+        size_t committed;
     } m_Mapped;
 
     /* The response has a Content-Length */

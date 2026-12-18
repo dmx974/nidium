@@ -6,7 +6,8 @@
 /*
     What nidium maps (Port.cpp) : anonymous memory (VirtualAlloc(), committed
     when it's reserved : Windows has no overcommit, the pages are only given
-    when they are touched) and files read only (MapViewOfFile()).
+    when they are touched ; with PROT_NONE only the addresses are reserved,
+    and mprotect() commits a part) and files read only (MapViewOfFile()).
 */
 #ifndef port_windows_sys_mman_h__
 #define port_windows_sys_mman_h__
@@ -31,6 +32,7 @@ extern "C" {
 #define MAP_FAILED ((void *)-1)
 
 void *mmap(void *addr, size_t len, int prot, int flags, int fd, long long off);
+int mprotect(void *addr, size_t len, int prot);
 int munmap(void *addr, size_t len);
 
 #ifdef __cplusplus

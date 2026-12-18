@@ -27,6 +27,8 @@ namespace Net {
     read by packets : the data already read is then discarded.
 */
 #define SIZE_FOR_UNKNOWN_CONTENT_LENGTH (1024LL * 1024LL * 1024LL)
+/* What is made writable at once, as the body comes */
+#define COMMIT_STEP (1024 * 1024)
 #define RECYCLE_AFTER_BYTES_READ (1024LL * 1024LL * 16LL)
 
 #ifndef MAP_NORESERVE
@@ -41,8 +43,9 @@ HTTPStream::HTTPStream(const char *location)
       m_LastReadUntil(0)
 {
 
-    m_Mapped.addr = NULL;
-    m_Mapped.size = 0;
+    m_Mapped.addr      = NULL;
+    m_Mapped.size      = 0;
+    m_Mapped.committed = 0;
 
     m_Http = new HTTP(Binding::NidiumJS::GetNet());
 }
@@ -192,9 +195,35 @@ void HTTPStream::releaseBuffer()
 {
     if (m_Mapped.addr) {
         munmap(m_Mapped.addr, m_Mapped.size);
-        m_Mapped.addr = NULL;
-        m_Mapped.size = 0;
+        m_Mapped.addr      = NULL;
+        m_Mapped.size      = 0;
+        m_Mapped.committed = 0;
     }
+}
+
+/*
+    The first |len| bytes of the buffer can be written : committed by steps of
+    COMMIT_STEP (the start of the mapping is aligned on a page, so is each step)
+*/
+bool HTTPStream::commitBuffer(size_t len)
+{
+    if (len <= m_Mapped.committed) {
+        return true;
+    }
+
+    size_t end = ((len + COMMIT_STEP - 1) / COMMIT_STEP) * COMMIT_STEP;
+    if (end > m_Mapped.size) {
+        end = m_Mapped.size;
+    }
+
+    if (mprotect(static_cast<char *>(m_Mapped.addr) + m_Mapped.committed,
+                 end - m_Mapped.committed, PROT_READ | PROT_WRITE) != 0) {
+        return false;
+    }
+
+    m_Mapped.committed = end;
+
+    return true;
 }
 
 /*
@@ -301,7 +330,8 @@ void HTTPStream::onProgress(size_t offset,
                             HTTP::DataType)
 {
     /* overflow or invalid state */
-    if (!m_Mapped.addr || m_BytesBuffered + len > m_Mapped.size) {
+    if (!m_Mapped.addr || m_BytesBuffered + len > m_Mapped.size
+        || !this->commitBuffer(m_BytesBuffered + len)) {
         m_Http->resetData();
         return;
     }
@@ -375,7 +405,10 @@ void HTTPStream::onHeader()
     m_Mapped.size = (m_SizeKnown ? m_Http->m_HTTP.m_ContentLength
                                  : SIZE_FOR_UNKNOWN_CONTENT_LENGTH);
 
-    m_Mapped.addr = mmap(NULL, m_Mapped.size, PROT_READ | PROT_WRITE,
+    m_Mapped.committed = 0;
+
+    /* Reserved : commitBuffer() makes writable what is received */
+    m_Mapped.addr = mmap(NULL, m_Mapped.size, PROT_NONE,
                          MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
 
     if (m_Mapped.addr == MAP_FAILED) {

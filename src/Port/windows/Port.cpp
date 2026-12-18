@@ -1033,9 +1033,16 @@ extern "C" void *mmap(void *, size_t len, int prot, int flags, int fd,
     }
 
     if (flags & MAP_ANON) {
-        void *addr = VirtualAlloc(nullptr, len, MEM_RESERVE | MEM_COMMIT,
-                                  (prot & PROT_WRITE) ? PAGE_READWRITE
-                                                      : PAGE_READONLY);
+        /*
+            Committed pages count against the memory of the system at once
+            (no overcommit) : PROT_NONE only reserves the addresses, and
+            mprotect() commits what is used.
+        */
+        void *addr = prot == PROT_NONE
+                         ? VirtualAlloc(nullptr, len, MEM_RESERVE, PAGE_NOACCESS)
+                         : VirtualAlloc(nullptr, len, MEM_RESERVE | MEM_COMMIT,
+                                        (prot & PROT_WRITE) ? PAGE_READWRITE
+                                                            : PAGE_READONLY);
         if (!addr) {
             errno = ENOMEM;
             return MAP_FAILED;
@@ -1072,6 +1079,26 @@ extern "C" void *mmap(void *, size_t len, int prot, int flags, int fd,
     }
 
     return addr;
+}
+
+/* Anonymous memory only : commits the pages (decommits them for PROT_NONE) */
+extern "C" int mprotect(void *addr, size_t len, int prot)
+{
+    if (prot == PROT_NONE) {
+        if (!VirtualFree(addr, len, MEM_DECOMMIT)) {
+            errno = EINVAL;
+            return -1;
+        }
+        return 0;
+    }
+
+    if (!VirtualAlloc(addr, len, MEM_COMMIT,
+                      (prot & PROT_WRITE) ? PAGE_READWRITE : PAGE_READONLY)) {
+        errno = ENOMEM;
+        return -1;
+    }
+
+    return 0;
 }
 
 extern "C" int munmap(void *addr, size_t)
