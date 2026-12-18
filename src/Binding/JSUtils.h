@@ -636,7 +636,8 @@ public:
     /*
         Compile the body of a function, without arguments, encoded in UTF-8.
         If |scope| is given, it's added to the scope of the function.
-        Empty when it doesn't compile : a SyntaxError was thrown.
+        Empty when it doesn't compile : a SyntaxError was thrown. |cached| :
+        what V8 compiled is kept on the disk (for the files of require())
     */
     static v8::Local<v8::Function>
     CompileFunction(v8::Isolate *cx,
@@ -644,7 +645,8 @@ public:
                     const char *body,
                     size_t len,
                     v8::Local<v8::Object> scope = v8::Local<v8::Object>(),
-                    int line                    = 1);
+                    int line                    = 1,
+                    bool cached                 = false);
 
     /*
         Structured clone algorithm, with the additions of nidium (see

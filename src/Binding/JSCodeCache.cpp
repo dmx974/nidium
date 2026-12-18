@@ -1,0 +1,330 @@
+/*
+   Copyright 2026 Nidium Inc. All rights reserved.
+   Use of this source code is governed by a MIT license
+   that can be found in the LICENSE file.
+*/
+#include "Binding/JSCodeCache.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "Binding/NidiumJS.h"
+#include "Core/Path.h"
+#include "Core/Utils.h"
+
+namespace Nidium {
+namespace Binding {
+
+// {{{ Keys
+static inline uint64_t Mix(uint64_t h)
+{
+    h ^= h >> 33;
+    h *= 0xff51afd7ed558ccdULL;
+    h ^= h >> 33;
+    h *= 0xc4ceb9fe1a85ec53ULL;
+    h ^= h >> 33;
+
+    return h;
+}
+
+/* Not a hash for security : what tells a source from another, fast */
+static uint64_t Hash(const char *data, size_t len, uint64_t seed)
+{
+    uint64_t h = seed ^ (len * 0x9e3779b97f4a7c15ULL);
+    size_t i   = 0;
+
+    for (; i + 8 <= len; i += 8) {
+        uint64_t w;
+
+        memcpy(&w, data + i, 8);
+        w *= 0x87c37b91114253d5ULL;
+        w = (w << 31) | (w >> 33);
+        w *= 0x4cf5ad432745937fULL;
+        h ^= w;
+        h = ((h << 27) | (h >> 37)) * 5 + 0x52dce729;
+    }
+
+    uint64_t tail = 0;
+
+    memcpy(&tail, data + i, len - i);
+    h ^= Mix(tail ^ (len - i));
+
+    return Mix(h);
+}
+
+/* The seed of the hash of the content of a file, written after it */
+static const uint64_t kCheckSeed = 0x6e6964696d6d6363ULL;
+
+/* What the code depends on besides the source : V8 and its flags */
+static const std::string &Salt()
+{
+    static std::string salt;
+
+    if (salt.empty()) {
+        const char *flags = getenv("NIDIUM_V8_FLAGS");
+        const char *nojit = getenv("NIDIUM_NO_JIT");
+
+        salt = std::string(v8::V8::GetVersion()) + "\n" + (flags ? flags : "")
+               + "\n" + (nojit ? nojit : "");
+    }
+
+    return salt;
+}
+// }}}
+
+// {{{ JSCodeCache
+JSCodeCache::JSCodeCache(const std::string &dir) : m_Dir(dir)
+{
+}
+
+JSCodeCache *JSCodeCache::Create(const char *dir)
+{
+    if (!dir || !dir[0] || getenv("NIDIUM_NO_CODE_CACHE")) {
+        return nullptr;
+    }
+
+    std::string path = dir;
+
+    if (path.back() != '/') {
+        path += '/';
+    }
+
+    Core::Path::Makedirs(path.c_str());
+
+    if (access(path.c_str(), W_OK) != 0) {
+        return nullptr;
+    }
+
+    return new JSCodeCache(path);
+}
+
+JSCodeCache::~JSCodeCache()
+{
+    for (Pending *pending : m_Pending) {
+        delete pending;
+    }
+}
+
+JSCodeCache *JSCodeCache::Get(v8::Isolate *cx)
+{
+    NidiumJS *njs = NidiumJS::GetObject(cx);
+
+    return njs ? njs->getCodeCache() : nullptr;
+}
+
+void JSCodeCache::flush(v8::Isolate *cx, bool all)
+{
+    if (m_Pending.empty()) {
+        return;
+    }
+
+    uint64_t now = Core::Utils::GetTick(true);
+    v8::HandleScope scope(cx);
+
+    for (size_t i = 0; i < m_Pending.size();) {
+        Pending *pending = m_Pending[i];
+
+        if (!all && now - pending->since < kDelayMs) {
+            i++;
+            continue;
+        }
+
+        v8::ScriptCompiler::CachedData *data = nullptr;
+
+        if (!pending->script.IsEmpty()) {
+            data = v8::ScriptCompiler::CreateCodeCache(pending->script.Get(cx));
+        } else if (!pending->module.IsEmpty()) {
+            data = v8::ScriptCompiler::CreateCodeCache(pending->module.Get(cx));
+        } else if (!pending->function.IsEmpty()) {
+            data = v8::ScriptCompiler::CreateCodeCacheForFunction(
+                pending->function.Get(cx));
+        }
+
+        if (data) {
+            this->write(pending->file, data);
+            delete data;
+        }
+
+        m_Pending.erase(m_Pending.begin() + i);
+        delete pending;
+    }
+}
+
+/* Written apart then renamed : another process can read it meanwhile */
+void JSCodeCache::write(const std::string &file,
+                        v8::ScriptCompiler::CachedData *data)
+{
+    if (!data->data || data->length <= 0) {
+        return;
+    }
+
+    std::string tmp = file + "." + std::to_string(getpid()) + ".tmp";
+    FILE *fd        = fopen(tmp.c_str(), "wb");
+
+    if (!fd) {
+        return;
+    }
+
+    /* V8 only checks the length of what it's given, not its content */
+    uint64_t check = Hash(reinterpret_cast<const char *>(data->data),
+                          data->length, kCheckSeed);
+    size_t written = fwrite(data->data, 1, data->length, fd);
+
+    written += fwrite(&check, 1, sizeof(check), fd);
+
+    if (fclose(fd) != 0
+        || written != static_cast<size_t>(data->length) + sizeof(check)) {
+        remove(tmp.c_str());
+        return;
+    }
+
+    if (rename(tmp.c_str(), file.c_str()) != 0) {
+        /* Windows doesn't replace a file that exists */
+        remove(file.c_str());
+
+        if (rename(tmp.c_str(), file.c_str()) != 0) {
+            remove(tmp.c_str());
+        }
+    }
+}
+// }}}
+
+// {{{ Compilation
+JSCodeCache::Compilation::Compilation(v8::Isolate *cx,
+                                      const char *data,
+                                      size_t len,
+                                      Kind kind)
+    : m_Cx(cx), m_Cache(JSCodeCache::Get(cx))
+{
+    if (!m_Cache || !data) {
+        m_Cache = nullptr;
+        return;
+    }
+
+    const std::string &salt = Salt();
+    uint64_t seed           = Hash(salt.data(), salt.size(), kind);
+    char name[64];
+
+    snprintf(name, sizeof(name), "%016llx%016llx%c.v8",
+             static_cast<unsigned long long>(Hash(data, len, seed)),
+             static_cast<unsigned long long>(Hash(data, len, ~seed)),
+             static_cast<char>(kind));
+
+    m_File = m_Cache->m_Dir + name;
+
+    FILE *fd = fopen(m_File.c_str(), "rb");
+
+    if (!fd) {
+        return;
+    }
+
+    long size = -1;
+
+    if (fseek(fd, 0, SEEK_END) == 0) {
+        size = ftell(fd);
+    }
+
+    if (size > static_cast<long>(sizeof(uint64_t)) && size < INT32_MAX
+        && fseek(fd, 0, SEEK_SET) == 0) {
+        uint8_t *bytes = new uint8_t[size];
+        int length     = static_cast<int>(size - sizeof(uint64_t));
+        uint64_t check = 0;
+
+        if (fread(bytes, 1, size, fd) == static_cast<size_t>(size)) {
+            memcpy(&check, bytes + length, sizeof(check));
+        }
+
+        if (check != 0
+            && check == Hash(reinterpret_cast<const char *>(bytes), length,
+                             kCheckSeed)) {
+            m_Data = new v8::ScriptCompiler::CachedData(
+                bytes, length, v8::ScriptCompiler::CachedData::BufferOwned);
+            m_Consuming = true;
+        } else {
+            delete[] bytes;
+        }
+    }
+
+    fclose(fd);
+
+    /* Made again once compiled */
+    if (!m_Consuming) {
+        remove(m_File.c_str());
+    }
+}
+
+JSCodeCache::Compilation::~Compilation()
+{
+    delete m_Data;
+}
+
+/* Whether the code has to be written : there was none, or V8 refused it */
+bool JSCodeCache::Compilation::needed(const v8::ScriptCompiler::Source &source)
+{
+    if (!m_Cache) {
+        return false;
+    }
+
+    if (m_Consuming) {
+        const v8::ScriptCompiler::CachedData *data = source.GetCachedData();
+
+        if (!data || !data->rejected) {
+            return false;
+        }
+
+        remove(m_File.c_str());
+    }
+
+    for (Pending *pending : m_Cache->m_Pending) {
+        if (pending->file == m_File) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+void JSCodeCache::Compilation::done(const v8::ScriptCompiler::Source &source,
+                                    v8::Local<v8::UnboundScript> script)
+{
+    if (script.IsEmpty() || !this->needed(source)) {
+        return;
+    }
+
+    Pending *pending = new Pending{ m_File, Core::Utils::GetTick(true) };
+
+    pending->script.Reset(m_Cx, script);
+    m_Cache->m_Pending.push_back(pending);
+}
+
+void JSCodeCache::Compilation::done(const v8::ScriptCompiler::Source &source,
+                                    v8::Local<v8::UnboundModuleScript> script)
+{
+    if (script.IsEmpty() || !this->needed(source)) {
+        return;
+    }
+
+    Pending *pending = new Pending{ m_File, Core::Utils::GetTick(true) };
+
+    pending->module.Reset(m_Cx, script);
+    m_Cache->m_Pending.push_back(pending);
+}
+
+void JSCodeCache::Compilation::done(const v8::ScriptCompiler::Source &source,
+                                    v8::Local<v8::Function> function)
+{
+    if (function.IsEmpty() || !this->needed(source)) {
+        return;
+    }
+
+    Pending *pending = new Pending{ m_File, Core::Utils::GetTick(true) };
+
+    pending->function.Reset(m_Cx, function);
+    m_Cache->m_Pending.push_back(pending);
+}
+// }}}
+
+} // namespace Binding
+} // namespace Nidium

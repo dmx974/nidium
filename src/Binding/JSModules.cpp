@@ -439,7 +439,7 @@ bool JSModule::require(const char *name, v8::Local<v8::Value> *out)
                 }
 
                 v8::Local<v8::Function> fn = JSUtils::CompileFunction(
-                    cx, fpath, srcData, srcLen, expObj);
+                    cx, fpath, srcData, srcLen, expObj, 1, true);
                 v8::Local<v8::Value> rval;
 
                 if (fn.IsEmpty()) {

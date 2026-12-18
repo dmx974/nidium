@@ -19,6 +19,7 @@
 
 #include "Binding/JSApi.h"
 
+#include "Binding/JSCodeCache.h"
 #include "Binding/NidiumJS.h"
 #include "Binding/JSProfiler.h"
 #include "Binding/ThreadLocalContext.h"
@@ -920,7 +921,8 @@ v8::Local<v8::Function> JSUtils::CompileFunction(v8::Isolate *cx,
                                                  const char *body,
                                                  size_t len,
                                                  v8::Local<v8::Object> scope,
-                                                 int line)
+                                                 int line,
+                                                 bool cached)
 {
     v8::Local<v8::String> code;
     v8::Local<v8::Function> fn;
@@ -935,12 +937,20 @@ v8::Local<v8::Function> JSUtils::CompileFunction(v8::Isolate *cx,
 
     v8::ScriptOrigin origin(NewString(cx, filename ? filename : "(function)"),
                             line - 1);
-    v8::ScriptCompiler::Source source(code, origin);
+    /* Kept on the disk if |cached| (Binding/JSCodeCache.h) */
+    JSCodeCache::Compilation cache(cx, cached ? body : nullptr, len,
+                                   scope.IsEmpty()
+                                       ? JSCodeCache::Compilation::kKind_Function
+                                       : JSCodeCache::Compilation::kKind_ScopedFunction);
+    v8::ScriptCompiler::Source source(code, origin, cache.data());
 
-    (void)v8::ScriptCompiler::CompileFunction(cx->GetCurrentContext(), &source,
-                                              0, nullptr,
-                                              scope.IsEmpty() ? 0 : 1, &scope)
-        .ToLocal(&fn);
+    if (v8::ScriptCompiler::CompileFunction(cx->GetCurrentContext(), &source,
+                                            0, nullptr,
+                                            scope.IsEmpty() ? 0 : 1, &scope,
+                                            cache.options())
+            .ToLocal(&fn)) {
+        cache.done(source, fn);
+    }
 
     return fn;
 }

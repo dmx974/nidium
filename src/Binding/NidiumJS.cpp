@@ -33,6 +33,7 @@
 
 #include "Binding/JSApi.h"
 
+#include "Binding/JSCodeCache.h"
 #include "Binding/JSConsole.h"
 #include "Binding/JSGlobal.h"
 #include "Binding/JSEvents.h"
@@ -200,6 +201,12 @@ static void majorCollectionDone(v8::Isolate *cx, v8::GCType type,
     t_NativesAtCollection = local ? local->m_NativeObjects : 0;
 }
 
+void NidiumJS::setCodeCache(JSCodeCache *cache)
+{
+    delete m_CodeCache;
+    m_CodeCache = cache;
+}
+
 void NidiumJS::gc()
 {
     m_Cx->LowMemoryNotification();
@@ -231,6 +238,10 @@ bool NidiumJS::maybeGC()
     static const bool periodic = getenv("NIDIUM_NO_PERIODIC_GC") == nullptr;
 
     bool ran = RunPlatformTasks(m_Cx);
+
+    if (m_CodeCache) {
+        m_CodeCache->flush(m_Cx);
+    }
 
     if (!periodic) {
         return ran;
@@ -686,6 +697,8 @@ NidiumJS::~NidiumJS()
     m_ModuleLoader = nullptr;
     delete m_Modules;
     m_Modules = nullptr;
+    delete m_CodeCache;
+    m_CodeCache = nullptr;
 
     {
         v8::HandleScope scope(m_Cx);
@@ -869,10 +882,21 @@ bool NidiumJS::evaluate(const char *data,
     v8::ScriptOrigin origin(JSUtils::NewString(m_Cx, filename));
     v8::Local<v8::Script> script;
     v8::Local<v8::Value> result;
+    JSCodeCache::Compilation cache(m_Cx, data, len,
+                                   m_JSStrictMode
+                                       ? JSCodeCache::Compilation::kKind_StrictScript
+                                       : JSCodeCache::Compilation::kKind_Script);
+    v8::ScriptCompiler::Source compiled(source, origin, cache.data());
 
     /* V8 reports what is thrown here, when no JS is there to catch it */
-    if (!v8::Script::Compile(context, source, &origin).ToLocal(&script)
-        || !script->Run(context).ToLocal(&result)) {
+    if (!v8::ScriptCompiler::Compile(context, &compiled, cache.options())
+             .ToLocal(&script)) {
+        return false;
+    }
+
+    cache.done(compiled, script->GetUnboundScript());
+
+    if (!script->Run(context).ToLocal(&result)) {
         return false;
     }
 

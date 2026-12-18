@@ -1,0 +1,134 @@
+/*
+   Copyright 2026 Nidium Inc. All rights reserved.
+   Use of this source code is governed by a MIT license
+   that can be found in the LICENSE file.
+*/
+#ifndef binding_jscodecache_h__
+#define binding_jscodecache_h__
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include <string>
+#include <vector>
+
+#include "Binding/JSApi.h"
+
+namespace Nidium {
+namespace Binding {
+
+/*
+    What V8 compiled of a source, kept on the disk from one run to the next :
+    a script, a module or a function is then deserialized instead of parsed
+    and compiled again.
+
+    A file per source, in the directory given to Create(), named after
+    a hash of the source, of the version of V8 and of its flags
+    (NIDIUM_V8_FLAGS, NIDIUM_NO_JIT). V8 checks the data itself, and refuses
+    it when it doesn't match : the file is then deleted and made again.
+
+    The code is written some time after the source was first compiled
+    (kDelayMs) : it then has the functions that ran in the meantime, which V8
+    compiles lazily, not only the top level. Only the context that was given
+    one has a cache (NidiumJS::setCodeCache()), the main one of the frontend.
+
+    NIDIUM_NO_CODE_CACHE=1 disables it.
+*/
+class JSCodeCache
+{
+public:
+    static const uint64_t kDelayMs = 2000;
+
+    /* |dir| is created if needed. Null : no cache */
+    static JSCodeCache *Create(const char *dir);
+
+    ~JSCodeCache();
+
+    /* The cache of the isolate, null when it has none */
+    static JSCodeCache *Get(v8::Isolate *cx);
+
+    /*
+        A compilation of |len| bytes of UTF-8 at |data| (what the source
+        string is made of; null : not cached). |kind| tells apart the ways a
+        source is compiled.
+    */
+    class Compilation
+    {
+    public:
+        enum Kind
+        {
+            kKind_Script = 's',
+            /* A script with 'use strict' before it (--strict) */
+            kKind_StrictScript = 't',
+            kKind_Module = 'm',
+            kKind_Function = 'f',
+            /* A function with an object before the global one */
+            kKind_ScopedFunction = 'g'
+        };
+
+        Compilation(v8::Isolate *cx, const char *data, size_t len, Kind kind);
+
+        /*
+            What to give to the source (which owns it then), and the options
+            of the compilation
+        */
+        v8::ScriptCompiler::CachedData *data()
+        {
+            v8::ScriptCompiler::CachedData *ret = m_Data;
+
+            m_Data = nullptr;
+
+            return ret;
+        }
+
+        v8::ScriptCompiler::CompileOptions options() const
+        {
+            return m_Consuming ? v8::ScriptCompiler::kConsumeCodeCache
+                               : v8::ScriptCompiler::kNoCompileOptions;
+        }
+
+        /* Once compiled : the code is written later if there was none */
+        void done(const v8::ScriptCompiler::Source &source,
+                  v8::Local<v8::UnboundScript> script);
+        void done(const v8::ScriptCompiler::Source &source,
+                  v8::Local<v8::UnboundModuleScript> script);
+        void done(const v8::ScriptCompiler::Source &source,
+                  v8::Local<v8::Function> function);
+
+        ~Compilation();
+
+    private:
+        bool needed(const v8::ScriptCompiler::Source &source);
+
+        v8::Isolate *m_Cx;
+        JSCodeCache *m_Cache;
+        std::string m_File;
+        v8::ScriptCompiler::CachedData *m_Data = nullptr;
+        bool m_Consuming                       = false;
+    };
+
+    /* Writes what waited for long enough (all of it if |all|) */
+    void flush(v8::Isolate *cx, bool all = false);
+
+private:
+    explicit JSCodeCache(const std::string &dir);
+
+    struct Pending
+    {
+        std::string file;
+        uint64_t since;
+        v8::Global<v8::UnboundScript> script;
+        v8::Global<v8::UnboundModuleScript> module;
+        v8::Global<v8::Function> function;
+    };
+
+    void write(const std::string &file, v8::ScriptCompiler::CachedData *data);
+
+    std::string m_Dir;
+    std::vector<Pending *> m_Pending;
+};
+
+} // namespace Binding
+} // namespace Nidium
+
+#endif

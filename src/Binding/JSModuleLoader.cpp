@@ -21,6 +21,7 @@
 #include <nl_netlib.h>
 #include <nl_timers_next.h>
 
+#include "Binding/JSCodeCache.h"
 #include "Binding/JSModules.h"
 #include "Binding/JSUtils.h"
 #include "Binding/NidiumJS.h"
@@ -1341,14 +1342,19 @@ JSModuleLoader::Module *JSModuleLoader::compile(const char *data,
 
     v8::ScriptOrigin origin(url, 0, 0, false, -1, v8::Local<v8::Value>(), false,
                             false, true);
-    v8::ScriptCompiler::Source text(source, origin);
+    JSCodeCache::Compilation cache(cx, data ? data : "", data ? len : 0,
+                                   JSCodeCache::Compilation::kKind_Module);
+    v8::ScriptCompiler::Source text(source, origin, cache.data());
     v8::Local<v8::Module> module;
 
-    if (!v8::ScriptCompiler::CompileModule(cx, &text).ToLocal(&module)) {
+    if (!v8::ScriptCompiler::CompileModule(cx, &text, cache.options())
+             .ToLocal(&module)) {
         failure->error   = tc.exception();
         failure->message = tc.message();
         return nullptr;
     }
+
+    cache.done(text, module->GetUnboundModuleScript());
 
     return this->add(module, location, keep);
 }

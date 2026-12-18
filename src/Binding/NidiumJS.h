@@ -34,6 +34,7 @@ class Context;
 }
 namespace Binding {
 
+class JSCodeCache;
 class JSModuleLoader;
 class JSModules;
 template<typename T>class ClassMapper;
@@ -153,6 +154,14 @@ public:
         return m_Modules;
     }
 
+    /* What V8 compiled, kept on the disk (Binding/JSCodeCache.h). Owned */
+    void setCodeCache(JSCodeCache *cache);
+
+    JSCodeCache *getCodeCache() const
+    {
+        return m_CodeCache;
+    }
+
     void gc();
     bool maybeGC();
     void bindNetObject(nl_global *net);
@@ -207,6 +216,7 @@ private:
 
     JSModuleLoader *m_ModuleLoader = nullptr;
     JSModules *m_Modules           = nullptr;
+    JSCodeCache *m_CodeCache       = nullptr;
     bool m_JSStrictMode;
     /* State of the last collection asked by maybeGC() */
     uint64_t m_GCEntryCount = 0;

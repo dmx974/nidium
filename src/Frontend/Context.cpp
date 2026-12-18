@@ -17,6 +17,7 @@
 
 #include "Interface/SystemInterface.h"
 #include "Binding/JSCanvas2DContext.h"
+#include "Binding/JSCodeCache.h"
 #include "Binding/JSDocument.h"
 #include "Binding/JSProfiler.h"
 #include "Binding/JSCanvas.h"
@@ -264,6 +265,15 @@ Context::Context(nl_global *net)
 
     m_JS->setStructuredCloneAddition(Context::WriteStructuredCloneOp,
                                      Context::ReadStructuredCloneOp);
+
+    /* The scripts of the framework and of the application are compiled once */
+    const char *cacheDir
+        = Interface::SystemInterface::GetInstance()->getCacheDirectory();
+
+    if (cacheDir) {
+        m_JS->setCodeCache(Binding::JSCodeCache::Create(
+            (std::string(cacheDir) + "v8-code/").c_str()));
+    }
 
     v8::Local<v8::Object> globalObj = m_JS->m_Cx->GetCurrentContext()->Global();
 }
