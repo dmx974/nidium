@@ -51,9 +51,9 @@ SpiderMonkey either). SpiderMonkey is still fetched and built, for the sources o
 
 For who takes this up:
 
-- `CLAUDE.md` still describes `master`: its SpiderMonkey section and what it says of `JS::Heap`, `JSAutoEntry`
-  or `JS_GC_ZEAL` aren't true here. This file is what is, with `Binding/JSApi.h` (the names the bindings use),
-  `Binding/ClassMapper.h` (`JSCell`: the lifetime) and the table at the end. Everything else of `CLAUDE.md` holds.
+- `CLAUDE.md` describes V8 since 2026-12-18: its V8 section has the rules for the bindings, which this file
+  only has as the table at the end. The details are in `Binding/JSApi.h` (the names the bindings use) and
+  `Binding/ClassMapper.h` (`JSCell`: the lifetime). This file stays the account of the port.
 - It builds as `CLAUDE.md` says (`cmake --preset release`...), V8 being one more dependency
   (`tools/v8/fetch.sh` and `build.sh`, in `build/deps/v8`: half a GB of sources fetched in two minutes, then
   six minutes of build on 18 cores, for the release one and again for the debug one).
@@ -477,7 +477,8 @@ boundaries: V8 has a whole ICU in its library, with its data, which Skia could u
 (`SkUnicodes::ICU`), and the patch of the tokenizer of CoreFoundation would go. `NIDIUM_JS_PERF` becomes
 `--perf-prof`. `BINARY_SIZE.md` measured again. The SpiderMonkey section of `CLAUDE.md` written again as the
 rules of V8 (scopes, no handle outside of an entry, an inner `HandleScope` in a native that loops, traced
-references, what a destructor may touch), and the rest of `docs/apps`.
+references, what a destructor may touch: done on 2026-12-18, with the note about `cbindgen` and the Rust
+libraries), and the rest of `docs/apps`.
 
 Then compare, on the Cortex-A72 first and on the Mac: the pages of Onde as they were measured there,
 `tests/dom/run.sh bench`, `tests/bench`, the memory of `dom-showcase`, the time to start. That's where

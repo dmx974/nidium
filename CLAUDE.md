@@ -2,37 +2,40 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-**Since 2026-12-17 the JS engine of nidium is V8 15.9, not SpiderMonkey, and the loop is in the tree (`src/Loop`,
-no submodule).** It is upstream's `v8` branch (nidium/Nidium) merged with this fork; `V8_PORT.md` describes the engine
-side (read "Where it is", then "Rules that change for who writes bindings"). What this file says of SpiderMonkey (its
-section, the debug engine, `JS_GC_ZEAL`, `JS::Heap`, `JSAutoEntry`) describes the engine before (the last commit on it
-is `633f95f2`) and waits to be written again. Measured on Windows only (release, OpenGL, 2026-12-17): the server
-passes 216 of its 221 tests and the frontend 777 of the 785 frontend tests in 58 suites, see the Windows section; macOS and Linux were not built
-after the merge, and the dependencies were not rebuilt for it (`NIDIUM_DEPS_FROZEN` on the ones built for SpiderMonkey, plus V8).
-DevTools: Console, Elements and Sources are written in JS (`lib/RemoteDebug.js`); the Debugger, Profiler and HeapProfiler
-domains, which were written over SpiderMonkey's Debugger API, are the inspector of V8 here (`Binding/JSInspector`,
-`require("Inspector")`: `connect(onMessage)`, `dispatch(message)`, `setPump(fn)`), which RemoteDebug forwards them to.
-A pause runs `runMessageLoopOnPause()`, which calls the pump of RemoteDebug (the sockets of its server only) until the
-client resumes. Upstream removed the framework of 2016 and made
-the DOM the default; on this fork the framework stays the default (see "Writing apps with the framework"), and what
-upstream removed of its native support outside of the conflicts of the merge had to be found by its effects (NSS, the
-wheel of the elements that scroll by themselves): compare with `633f95f2` first when an application breaks here.
-
 ## What this is
 
-nidium is a C++ rendering engine/runtime for apps written in JavaScript, without a browser: SpiderMonkey 153 ESR (JS),
-Skia m159 (2D: on Metal on macOS, on OpenGL 3.2 core otherwise), ANGLE (WebGL: GLES on Metal on macOS, shader translation otherwise), Yoga 3 (layout), HarfBuzz 13 (text, through the paragraphs of Skia), SDL3 (window/input), FFmpeg 9 (audio/video), cubeb (audio output; PortAudio is an option) and its own event loop (`src/Loop`: sockets, TLS with OpenSSL 4, DNS with c-ares).
+nidium is a C++ rendering engine/runtime for apps written in JavaScript, without a browser: V8 15.9 (JS),
+Skia m159 (2D: on Metal on macOS, on OpenGL 3.2 core otherwise), ANGLE (WebGL: GLES on Metal on macOS, shader
+translation otherwise), Yoga 3 (layout), HarfBuzz 15 (text, through the paragraphs of Skia), SDL3 (window/input),
+FFmpeg 9 (audio/video), the audio output of each platform (cubeb, WASAPI on Windows; PortAudio is an option) and its
+own event loop (`src/Loop`: sockets, TLS with OpenSSL 4, DNS with c-ares).
 
 Two products share the same core:
 
 - **frontend**: `nidium`, runs `.nml` files (markup + JS)
 - **server**: `nidium-server`, headless, runs `.js` files (has a REPL with `-i`)
 
-The code dates from 2016-2018. In December 2026 it was ported to arm64 macOS / Python 3, then to SpiderMonkey 153 and
-Skia m159, and built again on Linux (Ubuntu 26.04 arm64, see Build). Intel macs weren't tested since.
-Android isn't supported anymore: SpiderMonkey 153 wasn't ported to it, and its sources were removed (git has them, before
-December 2026). The old Windows code of the loop (`src/Loop`), which never built, was removed too; in December 2026 the server
-and the frontend (OpenGL, with audio and video) were ported to Windows (see the Windows section).
+The code dates from 2016-2018. In December 2026 it was ported to arm64 macOS / Python 3, to SpiderMonkey 153 and
+Skia m159, built again on Linux (Ubuntu 26.04 arm64, see Build), ported to Windows (the server and the frontend, on
+OpenGL, with audio and video: see the Windows section), then to V8. Intel macs weren't tested since. Android isn't
+supported anymore: its sources were removed (git has them, before December 2026).
+
+This repository is a fork of nidium/Nidium (the `upstream` remote). What it has of its own:
+
+- **V8 since 2026-12-17**: upstream's `v8` branch merged with this fork. The V8 section has the rules for the
+  bindings; `V8_PORT.md` is upstream's account of the port and of what it measured. The last commit on SpiderMonkey
+  is `d7816adb`.
+- **The loop is in the tree** (`src/Loop`, the `nidiumloop` library): the submodule it was is gone.
+- **The framework of 2016 is what an NML file gets** (see "Writing apps with the framework"): upstream removed it
+  and made the DOM the default. What upstream removed of its native support outside of the conflicts of the merge
+  had to be found by its effects (NSS, the wheel of the elements that scroll by themselves): when an application
+  breaks here, compare with `d7816adb` first.
+- **`require()` and CommonJS files**, which upstream removed (see `src/Binding`, in Architecture).
+- **Windows is where it's built and tested** (release, OpenGL: the Windows section has the numbers). macOS and Linux
+  weren't built after the merge: what this file says of them, their test counts included, was measured by upstream
+  or on SpiderMonkey.
+- The applications this file names under `~/dev/nidium-demo/` are upstream's and aren't here: the ones of this fork
+  are in `demos/` and `examples/`.
 
 ## Git & Obsidian Workflow
 
@@ -62,18 +65,19 @@ and the frontend (OpenGL, with audio and video) were ported to Windows (see the 
 ## Build
 
 CMake only (3.25+, with Ninja): no other repository, no submodule, no `PYTHONPATH`.
-On macOS this needs Xcode, `cmake`, `ninja`, `python3`, `rust` and `cbindgen`.
+On macOS this needs Xcode, `cmake`, `ninja`, `python3`, `git` and `rust` (cargo builds the macOS backend of cubeb
+and the host of Stylo; `cbindgen` was for SpiderMonkey, which isn't built anymore). Windows: see its section.
 
 ```sh
-cmake --preset release            # build/release, also downloads and builds the dependencies (once, ~4 min on 18 cores)
+cmake --preset release            # build/release, also downloads and builds the dependencies (once; V8 is the long one)
 cmake --build --preset release    # desktop and server in bin/
 ```
 
-- Presets: `release` (RelWithDebInfo, `bin/`), `debug` (debug SpiderMonkey, `bin-debug/`), `server` (no frontend, so no
-  graphical dependency), `sanitize` and `sanitize-frontend` (see Tests). The builds are independent, all can be built
-  at any time.
+- Presets: `release` (RelWithDebInfo, `bin/`), `debug` (with a debug V8, which checks how its API is used;
+  `bin-debug/`; not built on Windows yet), `server` (no frontend, so no graphical dependency), `sanitize` and
+  `sanitize-frontend` (see Tests). The builds are independent, all can be built at any time.
 - Options: `NIDIUM_FRONTEND`, `NIDIUM_SERVER`, `NIDIUM_AUDIO`, `NIDIUM_AUDIO_BACKEND` (`cubeb`, the default, or `portaudio`), `NIDIUM_CUBEB_RUST`, `NIDIUM_STYLO`, `NIDIUM_WEBGL`, `NIDIUM_WEBGL_ANGLE`, `NIDIUM_WEBGPU`, `NIDIUM_METAL`, `NIDIUM_VULKAN`, `NIDIUM_UI_CONSOLE`, `NIDIUM_EMBED`,
-  `NIDIUM_GL_DEBUG`, `NIDIUM_SERVER_NO_FORK`, `NIDIUM_SANITIZE`, `NIDIUM_UNIT_TESTS`, `NIDIUM_DEPS_DIR`, `NIDIUM_BIN_DIR`.
+  `NIDIUM_GL_DEBUG`, `NIDIUM_SERVER_NO_FORK`, `NIDIUM_SANITIZE`, `NIDIUM_UNIT_TESTS`, `NIDIUM_DEPS_DIR`, `NIDIUM_DEPS_FROZEN`, `NIDIUM_BIN_DIR`.
 - The targets are in `src/CMakeLists.txt` (and `src/Loop/CMakeLists.txt`, the loop: `nidiumloop`). `libnidiumcore` is built once per product (`nidiumcore-server`, `nidiumcore-frontend`):
   some of its files depend on `NIDIUM_PRODUCT_FRONTEND`.
 - The dependencies are described in `cmake/Dependencies.cmake` with `nidium_dependency()` (`cmake/NidiumDependency.cmake`):
@@ -81,12 +85,19 @@ cmake --build --preset release    # desktop and server in bin/
   built **when cmake configures**, in `build/deps` (shared by all the presets, `NIDIUM_DEPS_DIR`), and used through the
   `dep::<name>` targets. Logs: `build/deps/.log/<name>.log`.
 - A dependency is fetched again when its description or one of its patches changes, and built again when its commands,
-  a dependency or a watched file (`cmake/skia`, `cmake/angle`, `cmake/yoga`, `cmake/harfbuzz`, `tools/mozjs`) changes: the stamps in
+  a dependency or a watched file (`cmake/skia`, `cmake/angle`, `cmake/yoga`, `cmake/harfbuzz`, `tools/v8`) changes: the stamps in
   `build/deps/.stamp` are hashes of all that, and ninja reruns cmake when one of these files changes. To force a
   dependency: delete its `.stamp/<name>.build` (or `.fetch`) and rerun `cmake --preset ...`.
 - The stamps have the paths of the sources (the scripts of `tools/`): another checkout (a git worktree)
-  configured with the same `NIDIUM_DEPS_DIR` fetches SpiderMonkey again there, which removes what was built for
-  the first one. Give a second checkout its own directory (the default), or build other commits in place.
+  configured with the same `NIDIUM_DEPS_DIR` fetches V8 again there, which removes what was built for
+  the first one. Give a second checkout its own directory (the default), build other commits in place, or
+  configure it with `-DNIDIUM_DEPS_FROZEN=ON`: what is built in the directory is then used as it is, whatever its
+  stamp says, and only what isn't there yet is fetched and built.
+- The build directories of this checkout on Windows are configured with `NIDIUM_DEPS_FROZEN=ON`, and must stay so
+  until someone means otherwise: their dependencies were built before the merge with upstream's `v8` branch, which
+  changed the description of several of them (`cmake/skia`...). Only V8 and Yoga (for its patch) were built
+  since. Without the option the next configure builds the others again, which wasn't done on Windows since the
+  merge (see the roadmap). To build one of them again there: delete its two stamps, as above.
 - The frontend finds `src/Embed` relatively to its bundle (`<root>/<dir>/nidium.app`), so the executables must be in a
   directory of the root of the sources, unless `NIDIUM_EMBED` is used: `src/Embed` is then an image in the
   executable (packed by `dir2nvfs`), which runs from anywhere. A script read from it keeps its URL as a name
@@ -101,7 +112,8 @@ cmake --build --preset release    # desktop and server in bin/
   ninja-build python3 pkg-config git curl m4 rustc cargo libgtk-3-dev libnotify-dev libx11-dev libxext-dev
   libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev libxkbcommon-dev libfontconfig-dev
   libfreetype-dev libgl-dev libegl-dev libgles-dev libdrm-dev libgbm-dev libasound2-dev libpulse-dev libpng-dev
-  libjpeg-dev libwebp-dev`, and `cargo install cbindgen` (SpiderMonkey wants 0.29.4 or later, Ubuntu has 0.29.2).
+  libjpeg-dev libwebp-dev`, and `libffi-dev` (ctypes calls with the libffi of the system; `cbindgen` was only
+  for SpiderMonkey).
   On the Mac the Linux build runs in the `ubuntu` machine of OrbStack (`orb -m ubuntu <command>`), on the sources
   of this tree (the machine sees `/Users`), with its own build and dependency directories on its disk, and the
   executables in `bin-linux/` (ignored by `.git/info/exclude`):
@@ -113,8 +125,9 @@ cmake --build --preset release    # desktop and server in bin/
   `xvfb-run -a -s "-screen 0 1600x1000x24" bin-linux/nidium ...`, with the OpenGL of Mesa. The tests server of
   the Mac is `host.orb.internal` from there: give `--tests-server host.orb.internal` to the suites (and
   `--tests-server-port`, `--tests-server-secure-port` when it doesn't listen on 8888 and 8443), their default
-  is 127.0.0.1. Expected: the 133 server tests, and 298 of the 308 frontend ones
-  (`ROADMAP.md` has the others; two tests more in each since, PUT and DELETE in `HTTP/HTTPClient.js`, the 7 of `Box.js` and of `Display.js` in the frontend, and the 51 of the HTTP client and server of 2026-12-15, whose two suites pass there: the whole run wasn't done again). On Linux the cache (`private://`) is `$XDG_CACHE_HOME/nidium/`.
+  is 127.0.0.1. Expected, as upstream measured on V8 before the merge (2026-12-16, `V8_PORT.md`): the 203 server
+  tests, and 386 of the 394 frontend ones (the two that compare screenshots, `WebGL points & lines` and five of
+  the composition). On Linux the cache (`private://`) is `$XDG_CACHE_HOME/nidium/`.
 - What is specific to Linux (`src/Interface/linux`, `src/Frontend/app/linux`):
   - Nothing calls X11 or GLX directly: the window, the events and the cursors are the ones of SDL, and Skia gets
     the OpenGL functions from `SDL_GL_GetProcAddress()` (`GLContext::createInterface()`), so the same executable
@@ -129,9 +142,10 @@ cmake --build --preset release    # desktop and server in bin/
     and write "0,5", and no `rgba()` color nor length would parse. `OS.language` is a BCP 47 tag made from
     `LC_MESSAGES` ("fr_FR.UTF-8" gives "fr-FR").
 - A process never ends with `exit()` nor by returning from `main()` once the JS engine runs:
-  `Core::Utils::Exit()` (`_exit()` after a flush). `exit()` runs the destructors of the globals while the
-  helper threads of SpiderMonkey wait on one of its mutexes, which glibc refuses to destroy: every exit
-  crashed on Linux (the frontend, the server on SIGTERM and `dir2nvfs`). macOS only hit it once in a while.
+  `Core::Utils::Exit()` (`_exit()` after a flush). `exit()` runs the destructors of the globals while the threads
+  of the engine still run: with SpiderMonkey every exit crashed on Linux (its helper threads waited on a mutex
+  glibc refused to destroy: the frontend, the server on SIGTERM and `dir2nvfs`), and macOS hit it once in a
+  while. The platform of V8 has worker threads too: the rule stays.
 
 ## Run
 
@@ -162,7 +176,12 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on macOS: the 195 server tests pass, and 410 of the 412 frontend ones (one less with `-DNIDIUM_STYLO=OFF`: the styled tree of `Display.js`), with Metal as with the two OpenGL builds (see `NIDIUM_METAL` in the Skia section). Known frontend failures:
+Expected on Windows (release, OpenGL, 2026-12-18): 216 of the 221 server tests and 778 of the 785 frontend ones,
+in 58 suites; the Windows section says which fail, and only one run of the suites at a time. On macOS upstream's
+`v8` branch passed, before the merge, the 203 server tests and 418 of the 420 frontend ones (`V8_PORT.md`; one
+less with `-DNIDIUM_STYLO=OFF`: the styled tree of `Display.js`), with Metal; its two OpenGL builds (see
+`NIDIUM_METAL` in the Skia section) weren't run again after its last merge. The counts differ because this fork
+has more tests. Known frontend failures everywhere:
 
 - `Canvas.fillRect` and `Canvas.left` compare screenshots with `skdiff`, which isn't built (the references are also 1x
   screenshots). Add new graphical tests to `CanvasPixels.js`, which checks the color of some pixels, and layout tests to
@@ -185,9 +204,11 @@ with `cts.expected` as `tests/dom/run.sh wpt` does with `wpt.expected`; `run.sh 
 pages of WebGL 2 on a WebGL 2 context and compares with `cts2.expected`.
 
 C++ tests (gtest, `tests/gunittest` and `src/Loop/tests`) are built by `-DNIDIUM_UNIT_TESTS=ON`:
-`libnidiumcore-unittests` (145 tests) and `network-unittests` (67 tests) in the directory of the executables, all pass.
+`libnidiumcore-unittests` (145 tests) and `network-unittests` (the loop: 71 tests) in the directory of the executables, all pass.
 
-Sanitizers (only nidium and its loop are instrumented, not the dependencies). All the runs below are clean:
+Sanitizers (only nidium and its loop are instrumented, not the dependencies), on macOS and Linux. They weren't
+run on this fork since the merge: upstream ran the first one on V8 (the server tests and the gtest targets,
+without a report), not the thread sanitizer nor the sanitized frontend:
 
 ```sh
 cmake --preset sanitize && cmake --build --preset sanitize        # ASan + UBSan : build/sanitize/bin (server, gtest)
@@ -202,6 +223,10 @@ ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1 nidium-server unitt
   frontend then needs a Skia built with it, which cmake builds next to the normal one (`out/Static-asan`). A crash in
   `GrGLInterface::validate()` at startup means the two don't match.
 - Leaks aren't detected on macOS (`detect_leaks` isn't supported by the clang of Xcode).
+- V8 isn't instrumented and has the containers of the same C++ library: the annotations of a `std::vector` are
+  sometimes made and sometimes not, which ASan reports in code that is all V8's, so a sanitized build doesn't
+  check them (`__asan_default_options()` in `NidiumJS.cpp`). On Linux `detect_stack_use_after_return=0` will be
+  needed too: the collector scans the stack for handles, and wouldn't find the ones ASan moved (not tried).
 
 Other tools:
 
@@ -211,10 +236,9 @@ Other tools:
   analyzer). `clang-tidy` isn't in Xcode: `brew install llvm`, then
   `run-clang-tidy -p build/release -extra-arg=-isysroot -extra-arg=$(xcrun --show-sdk-path) 'src/(Core|IO|Net)/'`.
 - `tests/bench` is a benchmark application (N canvases; static, moving, repainted or idle), see its README.
-- `NIDIUM_NO_JIT=1` runs the engine without anything that compiles to machine code
-  (`JS::DisableJitBackend()` before `JS_Init()`, `NidiumJS::Init()`): no baseline interpreter, no compiler,
-  no compiled regular expressions, no WebAssembly. What a platform that forbids it would have (iOS): to see
-  what an application costs there.
+- `NIDIUM_NO_JIT=1` runs the engine without anything that compiles to machine code (`--jitless`,
+  `NidiumJS::Init()`): the interpreter of bytecode alone, no compiler, no compiled regular expressions, no
+  WebAssembly. What a platform that forbids it would have (iOS): to see what an application costs there.
 - `NIDIUM_TRACE_FRAMES=1` prints a line each second, from the thread of the display (so also while the main
   one waits), with how many times each stage of a frame ran (`Interface/FrameTrace.h`): the refreshes of the
   display, the loop woken for them, the ticks, the frames needed, run and drawn, the images given to the
@@ -232,12 +256,8 @@ Other tools:
   `end()` (`__nidium__.profile.enabled` tells if anything is timed): `src/Embed/dom/profile.js` does it for
   what the DOM does (the rules an element matches, the styles computed, the boxes, the text, the paint...),
   by wrapping the methods of `StyleEngine` and `Display` when the profile is on, and only then.
-- `-DNIDIUM_JS_PERF=ON` (Linux) builds the engine with `--enable-jitdump`, in its own directory beside the release
-  one: with `IONPERF=func PERF_SPEW_DIR=/tmp/spew` it writes what it compiles in `jit-<pid>.dump`, and `perf` then
-  names the JS (function, file, line, and how it was compiled: Ion, baseline, an inline cache) where it only had
-  addresses: `perf record -k 1 -g -p <pid>`, `perf inject --jit -i perf.data -o jit.data`, `perf report -i jit.data`.
-  The stacks stop at compiled JS (it has no frame pointers): what is under a native called from JS isn't attributed
-  to its callers, `--call-graph dwarf` on a few events (`-e syscalls:sys_enter_ioctl`) is what says who asked.
+- `NIDIUM_V8_FLAGS` gives V8 any of its flags (see the V8 section). `-DNIDIUM_JS_PERF=ON`, which built SpiderMonkey
+  so that `perf` could name the JS it compiled, is still declared and does nothing: what V8 has for that isn't wired.
 
 ## Architecture
 
@@ -320,24 +340,33 @@ Other tools:
     request line), and `tests/jsunittest/HTTP`: the client against servers that are sockets, which answer exact
     bytes (`fakeServer()`), the server with clients that are sockets (`raw()`). A new case goes there, not to the
     tests server.
-- `src/Binding`: everything exposed to JS. `NidiumJS` owns the runtime. A class is exposed with `ClassMapper<T>`
+- `src/Binding`: everything exposed to JS. `NidiumJS` owns the engine of its thread (an isolate of V8 and its
+  context). A class is exposed with `ClassMapper<T>`
   (`ClassMapperWithEvents<T>` for event targets): declare with `NIDIUM_DECL_JSCALL(foo)`, implement `JS_foo()`, list it with
-  `CLASSMAPPER_FN`.
+  `CLASSMAPPER_FN`. The V8 section has the rules.
   A method that only needs its arguments is a typed native (`Binding/JSArgs.h`): declare it with C++ parameters
   (`void JS_drawArrays(GLenum mode, GLint first, GLsizei count)`) and list it with `CLASSMAPPER_FN_TYPED(cls, drawArrays)`.
-  The arguments are converted from the types of the parameters: numbers, `bool`, `JS::HandleString/Object/Value`,
+  The arguments are converted from the types of the parameters: numbers, `bool`, `v8::Local<v8::String>`,
+  `v8::Local<v8::Object>` (empty for null and undefined), `v8::Local<v8::Value>`,
   `Foo &` for a native object that must be given and `Foo *` when null is accepted ("Invalid argument" otherwise),
-  `std::optional<>` for the last arguments that can be left out, and `JSContext *` first if needed. What it returns
-  is the result (a null `JSObject *`/`JSString *` with a pending exception fails the call).
+  `std::optional<>` for the last arguments that can be left out, and `v8::Isolate *` first if needed. What it returns
+  is the result (an empty object or string is null for JS, or the failure of the native if the method threw).
   The other natives convert with `ConvertArgs(cx, args, required, &a, &b...)`, also chosen by the type of each
-  variable (a `JS::Rooted` for strings, objects and values); what isn't given is left untouched.
-  ES modules are loaded by `JSModuleLoader` (the load hook of the engine, used by static imports and `import()`):
+  variable (a `v8::Local` for strings, objects and values); what isn't given is left untouched.
+  ES modules are loaded by `JSModuleLoader` (static imports and `import()`):
   a module is known by the location `Core::Path` gives, files are read at once when their scheme allows it and through
-  the messages of their `Stream` otherwise (each file once, every import of it waits in its `Fetch`). The file given
-  to the server (whatever its extension), `preload.js` and the `<script type="module">` of `<assets>` are main modules
-  (`NidiumJS::LoadModule*()`); the errors nobody handles are reported like any unhandled rejection.
-  **There is no `require()` and no CommonJS** (removed in December 2026): a CommonJS file is read as a module, where
-  `module` doesn't exist, and a CommonJS package of npm (React) goes through a bundler (Vite, below). Plain names
+  the messages of their `Stream` otherwise (each file once, every import of it waits in its `Fetch`). V8 links a
+  graph in one call and can't wait for a file: the loader fetches the whole graph first, then links and evaluates.
+  `preload.js` and the `<script type="module">` of `<assets>` are main modules, and so is the file given to the
+  server when its name says so (`.mjs`, `.mts`) or when it imports or exports; otherwise it's a classic script
+  (`NidiumJS::LoadModule*()`, `LoadScript()`). The errors nobody handles are reported like any unhandled rejection.
+  **`require()` and CommonJS are still there on this fork** (`Binding/JSModules.cpp`; upstream removed them in
+  December 2026): `require()` takes a native module (`require("OS")`), a file, or a package of the `node_modules`
+  of the parent directories, in a classic script as in a module. `import` takes a CommonJS file as its default
+  export when it's a `.cjs` file, or a file of a package (`node_modules`, `modules`) whose `package.json` says
+  `"type": "commonjs"` or which reads like one (`module.exports`, `exports.`, `require(`, and no `import` nor
+  `export`): React from npm is imported as it's published. Any other file is read as a module, where `module`
+  and `exports` don't exist. Plain names
   are first the native modules of nidium (`JSModuleLoader::RegisterNative()`: `OS`, `VM`, `DB`): the object a
   module makes is the default export, and each of its own properties, the methods included, a named export
   (`import OS, { platform } from "OS"`, `loadNative()`). Then packages (`modules`, `node_modules`, `package.json`:
@@ -518,9 +547,9 @@ Other tools:
   in the sources of cubeb and built by cargo with the crates its `Cargo.lock` names (downloaded when cmake
   configures; bindgen needs the libclang of Xcode), without the private APIs of CoreAudio. The older one in
   C++ is in the library too, and is the only one with `-DNIDIUM_CUBEB_RUST=OFF` (`"cubeb/audiounit"`; cubeb
-  says it will remove it). The executable then has three Rust libraries, this one, the one of SpiderMonkey
-  and the host of Stylo (`NIDIUM_STYLO`), each with its copy of the standard library: the linker warns about two
-  duplicate symbols (`rust_eh_personality`, `EMPTY_PANIC`) and keeps one, which is fine as long as all are built
+  says it will remove it). The executable then has two Rust libraries, this one and the host of Stylo
+  (`NIDIUM_STYLO`; V8 is built without Rust), each with its copy of the standard library: the linker warns about two
+  duplicate symbols (`rust_eh_personality`, `EMPTY_PANIC`) and keeps one, which is fine as long as both are built
   by the same rustc.
   On Linux cubeb plays with its PulseAudio backend in C, patched (`patch/cubeb_pulse_latency.patch`): it
   asserted that the server never tells a negative latency, in a file that keeps its assertions in every build,
@@ -550,11 +579,17 @@ Other tools:
   (`dom/`) and the additions to the native classes (`additions/`), then `__nidiumPreload()` (called with the attributes
   of `<application>`) picks the document: the framework of 2016 (`framework/`: elements that are canvases, NSS,
   components, the UI kit) by default, the DOM of the web with `dom="standard"`, a bare native canvas with `dom="none"`.
-  The DevTools debugger (`lib/RemoteDebug.js`, `--inspect[=port][,edge|nidium|noopen]`) pauses inside a hook of the
-  Debugger API (with V8: inside `runMessageLoopOnPause()` of its inspector, `Binding/JSInspector`): `pauseLoop()` handles only the sockets of its server (`WebSocketServer.pump()`, `NL_loop_run_sockets()`)
+  DevTools (`lib/RemoteDebug.js`, `--inspect[=port][,edge|nidium|noopen]`): the Console, Elements and Sources
+  domains are written in JS there; the Debugger, Profiler and HeapProfiler domains are the inspector of V8
+  (`Binding/JSInspector`, `require("Inspector")`: `connect(onMessage)`, `dispatch(message)`, `setPump(fn)`), which
+  RemoteDebug forwards them to, with the object ids of V8 kept apart from its own. A pause runs inside
+  `runMessageLoopOnPause()` of the inspector, which calls the pump of RemoteDebug: `pauseLoop()` handles only the
+  sockets of its server (`WebSocketServer.pump()`, `NL_loop_run_sockets()`)
   until the client resumes. Nothing else runs meanwhile (timers, frames, other sockets), `window.keepResponsive()`
   keeps Windows from marking the window as hung, and nothing pauses while a message of the protocol is handled.
   `tests/jsunittest/Debugger.js`: the client sends what the pause must do before running the code that pauses.
+  Only the main context is debugged, and only the protocol client of the tests was used so far, not a DevTools
+  window (the roadmap has the known gaps).
 - `src/Loop` (C, the `nidiumloop` library): event loop, timers, sockets, DNS, TLS, WebSocket frames. Everything,
   rendering included, is driven by its timers. It was a git submodule until December 2026: its names have the
   prefix `NL_`/`nl_`, a variable that is the global of the loop (`nl_global`) is named `net`, and its tests are
@@ -577,73 +612,122 @@ Other tools:
 `libnidiumcore` (Core, IO, Net, most of Binding) is used by both products, `libnidium` is the graphical part.
 A file has to be listed in `src/CMakeLists.txt` to be built.
 
-## SpiderMonkey
+## V8
 
-`tools/mozjs/fetch.sh` extracts the JS engine from the sources of Firefox ESR, `tools/mozjs/build.sh` builds it with `mach`.
-To update it: change `MOZJS_VERSION` and `MOZJS_SHA256` in `cmake/Dependencies.cmake`.
+The JS engine is V8 15.9.128 (the branch of Chrome 159, as Skia, ANGLE and Dawn), a dependency like the others:
+`tools/v8/fetch.sh` gets a commit with git and what its `DEPS` file names (half a GB of sources), and
+`tools/v8/build.sh` builds it with its own build files (GN) and the compiler and the C++ library of the system
+(nidium and V8 must agree on the layout of what the headers of V8 have of the standard library), as one static
+library: V8, its platform, ICU with its data, abseil. With pointer compression, without the sandbox, and without
+Rust, so without `Temporal`. 6 minutes on the 18 cores of a Mac, 14 with 12 jobs on Windows, for each
+configuration: the `debug` preset has a debug V8, which checks how its API is used (a handle without a scope, the
+wrong isolate...). To update it: change the version and the commit in `cmake/Dependencies.cmake`.
 
-Rules for the code using it:
+`NIDIUM_V8_FLAGS` gives V8 any of its flags (`NIDIUM_V8_FLAGS="--expose-gc --gc-interval=300"`).
+`V8_PORT.md` is the account of the port from SpiderMonkey: what was measured, what turned out otherwise than
+planned, and how the files were converted (`tools/v8/port.py`, `fixup.py`).
 
-- Include `Binding/JSApi.h`, never `<jsapi.h>`.
-- **Calls from C++ to JS go through `JSUtils::CallFunction*()`** (or need a `JSAutoEntry` on the stack). Once the outermost
-  one returns, uncaught exceptions are reported and the jobs of the Promises are executed. The engine does neither by itself.
-- Objects have no private pointer: `JSUtils::GetPrivate()` uses the first reserved slot, so the slots of nidium are only
-  accessible with `JSUtils::GetSlot()/SetSlot()` and are declared with `NIDIUM_JSCLASS_HAS_SLOTS(n)`.
-- A `ClassMapper` deleted by the GC has a null `m_Instance`: check it in the destructors using the JS object. Destructors run
-  during the GC: they can't use other JS objects, nor be postponed after it (their `JS::Heap` members would be dangling).
-- A constructor that roots its object (a server that listens, a request already sent) sets `m_Instance` itself
-  first: `AssociateObject()`, which runs after it, keeps that root (until 2026-12-15 it forgot it, `unroot()`
-  then did nothing and every `WebSocket`, and every `HTTP` made with a callback, was kept for ever).
-- `m_Instance` is a weak pointer (`JSInstancePtr`), the JS object owns the native one. It also reads as null between the
-  time an incremental collection finds the object dead and the time its finalizer runs: native code reached without going
-  through JS (a message, a callback of the loop) must check it. `fireJSEvent()` does. An object waiting for
-  something calls `root()`, which avoids the question.
-- JS objects move (compacting collections, nursery). A native object never keeps a `JSObject *` or a `JS::Value`: it uses a
-  `JS::Heap` that it traces in `jsTrace()` (`NIDIUM_DECL_JSTRACER`, every class has the hook) or that is a root
-  (`NidiumLocalContext::RootObjectUntilShutdown()`), and reads it with `get()` or a conversion, not `unbarrieredGet()`.
-  The address of a JS object is never a key (the cache of prototypes uses the `JS::Realm`). `m_Instance` follows its
-  object through `ClassMapper::JSObjectMoved()`; a class with a second copy of it overrides `jsObjectMoved()` (`JSCanvas`).
-  The global of the current thread is `NidiumLocalContext::Get()->getMainGlobal()`.
-- `JSAutoByteString` is UTF-8, like the `JS_ReportErrorUTF8()` arguments must be: the engine drops the error otherwise. Use
-  `encodeLatin1()` for binary strings only, and `JSUtils::NewString()` for text coming from the system.
-- A native returning `true` must not leave an exception pending: check the result of `JS_GetProperty()`, `JS::ToInt32()`, ...
-- The contexts of the `Thread`s are children of the main one: `JSThread::StopAll()` must run before it's destroyed.
-- A context belongs to a thread. Create it with `NidiumJS::CreateJSContext()`, move values with `JSTransferable` or
-  `JSUtils::WriteStructuredClone()`. Even reading a `JS::Heap` of another thread is forbidden (`unbarrieredGet()`).
-- Compile functions with `JSUtils::CompileFunction()`: the UTF-8 version of `JS::CompileFunction()` breaks non-ASCII text.
-- The force-included `js-config.h` is generated by `build.sh` with defines missing from the one of mozilla. Without them
-  nidium and SpiderMonkey disagree on the layout of some classes.
-- `NidiumJS::maybeGC()` is called by the loop at each tick and starts a collection every 3s when some JS ran since the
+Rules for the code using it (`Binding/JSApi.h` and `Binding/ClassMapper.h` say them too, where they apply):
+
+- Include `Binding/JSApi.h`, never `<v8.h>`. The bindings kept the names they had: `cx` is the isolate of the
+  thread (`v8::Isolate *`), whose context is entered for as long as the thread runs JS; `JSCallArgs`, `JSRval`,
+  `JS_FN`, `JSFunctionSpec`, `JSPropertySpec` and `JSAutoByteString` are nidium's (`JSApi.h`). A static native
+  that isn't one of a class goes in a table as `JSNativeCall<fn>`.
+- A `v8::Local` is only valid in the `v8::HandleScope` it was made in. A native has one (V8 makes it), each call
+  from C++ to JS has one (`JSAutoEntry`), and each turn of the loop has one for what is made outside of both (the
+  `turn.begin` and `turn.end` hooks of the loop): a callback of the loop needs none of its own. A native that
+  loops over many values makes its own.
+- **Calls from C++ to JS go through `JSUtils::CallFunction*()`** (or need a `JSAutoEntry` on the stack). Once the
+  outermost one returns, the jobs of the promises are executed (`PerformMicrotaskCheckpoint()`), and V8 gives the
+  exceptions nobody caught to `JSUtils::ReportUncaught()`: the `_onuncaught` function of the global object, or the
+  console. The tests runner sets `_onuncaught`: a test that expects such an exception says so
+  (`Tests.expectUncaught`).
+- A native throws (`JSUtils::ReportError()`, `JSUtils::ThrowTypeError()`...) and returns false. A call into JS
+  that threw gives an empty `v8::MaybeLocal`: the helpers of `JSUtils` return false then, and the exception goes
+  on to whoever called. There is no pending exception to look at: `JSAutoCatch` (a `TryCatch`) is what looking
+  at it and clearing it was, and `JSAutoReport` (a verbose one) is for a call whose exception must not go up to
+  who called. A native that throws with no JS on the stack reports at once, unless a `JSAutoCatch` is there.
+- An empty `v8::Local` given as an argument crashes the engine: `JSUtils::CallFunctionValue()` fills them with
+  undefined.
+- A native object is plain C++ (`new`, `delete`) with a cell in the C++ heap of V8 (`JSCell`, cppgc), which is
+  what its JS object wraps: the JS object keeps the cell alive, the collector asks the cell what the native
+  object refers to (`jsTrace()`), and the native object is deleted with its cell, some time after its JS object
+  was found dead. Destructors therefore run when cppgc sweeps, on the thread of the isolate and **in any order**:
+  no JS there, and no other native object. A plain pointer to another native object may be one to an object that
+  is gone: the first to go tells the others (`WebGLResource::release()`, the items of a `DisplayTree`).
+- What a native object keeps of JS is a `JSHeap<T>` (a `v8::TracedReference`), shown to the collector in its
+  `jsTrace()` with `m_Value.trace(trc)` (`NIDIUM_DECL_JSTRACER`), or a `JSPersistent<T>` (a `v8::Global`: a
+  root). Never a `v8::Local` nor a raw pointer. `jsTrace()` is called on the thread of the isolate, at any time
+  it allocates, and only reads: the heap of cppgc is made with incremental marking only
+  (`NidiumJS::CreateJSContext()`), with the default it would run on the marker threads. Objects move, and
+  nothing has to follow them; the address of an object is never a key (`GetIdentityHash()`, or a handle).
+- `m_Instance` is a weak reference (`JSInstancePtr`): the JS object owns the native one. It can read as null
+  between the time the JS object is found dead and the time the native one is deleted: native code reached
+  without going through JS (a message, a callback of the loop) must check it, as `fireJSEvent()` does. An object
+  that waits for something calls `root()` (and `unroot()` once it's done), which avoids the question. A
+  constructor that roots its object (a server that listens, a request already sent) sets `m_Instance` itself
+  first: `AssociateObject()`, which runs after it, keeps that root.
+- A native that keeps the JS object of another native alive (a node of a tree and its parent) can't trace
+  `m_Instance`, which is weak: the class says `kTracedByOthers`, which gives it a traced reference to its own
+  object, and the others call `native->traceInstance(trc)` (`JSStyleNode`, `JSDisplayNode`). A canvas has
+  `CanvasHandler::m_JsObj`, traced by its parent and by its context.
+- Event listeners aren't roots: they are traced by their target (`ClassMapperWithEvents::traceEvents()`), so a target
+  nobody references is collected with its listeners. One that waits for something calls `root()` until it's done.
+- The slots of an object (`NIDIUM_JSCLASS_HAS_SLOTS(n)`, `JSUtils::GetSlot()` and `SetSlot()`) are internal
+  fields of V8. The first field isn't a slot: it tells an object of nidium from any other.
+- A class is a template of its isolate: `CreateObject()` gives nothing for a class that wasn't registered in the
+  isolate that asks. The audio thread registers what its nodes make (`JSAudioNodeBuffers`).
+- `JSAutoByteString` is UTF-8. Use `encodeLatin1()` for binary strings only, and `JSUtils::NewString()` for text
+  coming from the system.
+- Each thread has its isolate, independent of the others (`NidiumJS::CreateJSContext()`): a handle is never used
+  from another thread, values move with `JSTransferable` or `JSUtils::WriteStructuredClone()`, and
+  `JSThread::StopAll()` runs before the main one is destroyed. The audio thread makes its isolate and enters it
+  for good, with one context: its natives open a `HandleScope` (`JS_AUDIO_THREAD_PROLOGUE()`).
+- The contents of an `ArrayBuffer` can't be taken from it: what kept them (the data of an audio source) keeps the
+  backing store, and the buffer is detached. Memory of nidium given to JS is a backing store with a deleter.
+- The data of a function is its name (`JSUtils::DefineFunction()`, the methods of a class): the engine has no
+  "callee", and what tells which native runs (`NIDIUM_WEBGL_DEBUG`) reads it there.
+- V8 converts to no integer of 64 bits: `JSUtils::ToInt64()`.
+- `NidiumJS::maybeGC()` is called by the loop at each tick. It runs the tasks V8 gave its platform (the steps of
+  its incremental collections are some of them), and asks for a collection every 3 s when some JS ran since the
   last one and may have left garbage: native objects were created (`ClassMapper` objects, counted in
   `NidiumLocalContext::m_NativeObjects`; a class whose objects own nothing outside the JS heap sets `kCountedForGC`
   to false, as `JSEvent` and `JSPath2D` do), or the heap grew by 1 MB or 10% since the last major collection (whoever
   started it). The engine doesn't know the memory owned by the native objects (surfaces...), its heuristics alone would
-  keep them for a long time; an animation that allocates nothing isn't collected at all (it was, 2.4 ms every 3s).
-  The `gc` column of `NIDIUM_FRAME_TIMING` is the time of the slices of the collector run since the frame before,
-  wherever they ran. Collections of the main context are incremental: each call runs a slice of 2ms until it's done
-  (also for the ones the engine starts); the other threads collect in one go. After 10s without any JS, one
-  shrinking collection compacts the heap (it also discards the compiled code, so not while the application runs).
-  The other collections keep the compiled code of the main realm (`setPreserveJitCode()` in
-  `NidiumJS::CreateJSGlobal()`): without it the engine discards it, with what it learned of each script, at every
-  collection that isn't started from JS, so every 3 seconds an application ran interpreted again until it was
-  compiled again (a fifth of the processor of an application that changes its pages in a loop was the compiler;
-  its pages came one and a half to four times sooner once the code was kept, on a Cortex-A72).
-  `NIDIUM_NO_INCREMENTAL_GC=1` runs every collection in one go. Finalizers therefore run from the loop too, between
-  two callbacks: one that makes a GL context current leaves it so, raw GL calls must select theirs first.
-- Event listeners aren't roots: they are traced by their target (`ClassMapperWithEvents::traceEvents()`), so a target
-  nobody references is collected with its listeners. One that waits for something calls `root()` until it's done.
+  keep them for a long time; an idle application, or an animation that allocates nothing, isn't collected at all.
+  What is asked is a memory pressure notification, which starts an incremental collection unless one is in
+  progress (telling V8 the external memory instead is still to do). After 10 s without any JS, one collection
+  gives back all the memory it can. `NIDIUM_NO_PERIODIC_GC=1` leaves the collections to V8 alone,
+  `NIDIUM_NO_INCREMENTAL_GC=1` makes each one mark in one go. The `gc` column of `NIDIUM_FRAME_TIMING` is the
+  pauses V8 reports since the frame before, wherever they were.
+  Native objects are therefore deleted from the loop too, between two callbacks: a destructor that makes a GL
+  context current leaves it so, raw GL calls must select theirs first, and what changes the main context tells
+  Skia (see OpenGL, in the Skia section).
 
-Differences for the applications since SpiderMonkey 45: `--strict` forces the strict mode of the main script (it only enabled
-more warnings), `window.quit()` is asynchronous, bound functions can't be given to a `Thread` or serialized, and the Mozilla
-extensions of JS are gone (`for each`, array comprehensions, `toSource()`, ...). Native modules have to be ported and rebuilt.
+Differences for the applications since SpiderMonkey 153: the text of the error messages and of `error.stack`
+(`stack` is an own property of each error; nidium adds `lineNumber`, `columnNumber` and `fileName`, which
+SpiderMonkey had and the hot reload reads: `JSGlobal::DefineErrorLocation()`); no `Temporal`, no `InternalError`,
+no `WebAssembly.compileStreaming()` nor `instantiateStreaming()`; a function inside a cloned object throws (the
+function itself is still cloned, for `Thread`); `DebuggerCompartment` and the `debugger` option of `VM.run()` are
+gone, and so is `import.meta.native`; `--strict` is a prefix of the script. `ctypes` is nidium's
+(`Binding/JSCTypes.cpp`, with the libffi of the system; not on Windows): an array is a typed array with
+`address()`, an integer of 64 bits a number, and a number that doesn't fit its type wraps where js-ctypes threw.
+Since SpiderMonkey 45: `window.quit()` is asynchronous, and the Mozilla extensions of JS are gone (`for each`,
+array comprehensions, `toSource()`, ...). Native modules have to be ported and rebuilt.
 
-After changing bindings, run the tests with the debug engine, it detects most of the misuses of the API (wrong thread, wrong
-compartment, missing roots). `JS_GC_ZEAL` forces collections:
+After changing bindings, run the tests with the collector under stress: what a reference nobody traces or a
+handle out of its scope breaks is seen then.
 
 ```sh
-cmake --preset debug -DNIDIUM_SERVER_NO_FORK=ON && cmake --build --preset debug
-JS_GC_ZEAL=2,200 ../../bin-debug/nidium-server unittests.js ...     # also 7,10 (nursery), 10,200 (incremental), 14,50 (compacting)
+NIDIUM_V8_FLAGS="--gc-interval=300" nidium-server unittests.js ...   # also --stress-compaction, --stress-scavenge=50
+NIDIUM_V8_FLAGS="--expose-gc" nidium index.nml                       # gc() for the scripts: destructors run before it returns
+cmake --preset debug -DNIDIUM_SERVER_NO_FORK=ON && cmake --build --preset debug    # the debug V8, bin-debug/
 ```
+
+On Windows (2026-12-17) the server suite gives the same results with `--stress-compaction` and with
+`--gc-interval=300`, and the frontend suite runs with `--stress-compaction` without a crash (one test of the audio
+graph that counts timers fails under it). The debug V8 wasn't built there; upstream ran both suites with it on
+macOS (the one of the server also with `--stress-incremental-marking --verify-heap`).
 
 ## Other dependencies
 
@@ -658,7 +742,8 @@ as URL of a GitHub archive, only a commit.
 |---|---|---|
 | OpenSSL | 4.1.1 | supported until 2027-11-23. The LTS is 3.5 (2030-04-08) and builds the same way |
 | c-ares | 1.34.9 | |
-| zlib | 1.4 | SpiderMonkey has its own copy |
+| V8 | 15.9.128 | the JS engine, see its section |
+| zlib | 1.4 | |
 | LZ4 | 1.10.0 | only for the `"tcp-lz4"` sockets (the loop had a copy of 1.7.1) |
 | Yoga | v3.2.2 | built by `cmake/yoga` (upstream uses `-Werror`), with one patch (see below) |
 | HarfBuzz | 15.2.0 | text shaping. Built by `cmake/harfbuzz` from its amalgamation (`src/harfbuzz.cc`), the shaper alone: no FreeType, ICU nor text API of the system. Shared by both `Graphics::TextShaper` (`TextLayout`) and Skia's `skshaper`/`skparagraph` |
@@ -673,6 +758,7 @@ as URL of a GitHub archive, only a commit.
 | cubeb-coreaudio-rs | 840f69c | the macOS backend of cubeb, in Rust: the commit cubeb has as a submodule (`git ls-tree <commit> src/` in cubeb gives it), to update with it |
 | PortAudio | v19.7.0 | only with `-DNIDIUM_AUDIO_BACKEND=portaudio` (its last release, from 2021) |
 | googletest | 1.17.0 | only with `NIDIUM_UNIT_TESTS` |
+| SpiderMonkey | 153.9.0esr | not the engine anymore, and not built: its sources are still fetched with the frontend (`tools/mozjs/fetch.sh`) for the ICU that comes with them, of which Skia compiles the bidi files on macOS and reads the headers elsewhere. To do: fetch these alone |
 
 Not updated: rapidxml 1.13. libcoroutine, basekit and zita-resampler were removed with the coroutines of the audio
 sources (swresample resamples). giflib, gperftools, jemalloc, breakpad and the Android SDK aren't dependencies
@@ -823,8 +909,8 @@ headers from its root (`"include/core/SkCanvas.h"`).
     `begin()`. `layout(width)` does nothing for the width it already has, so call it before reading any geometry
     (the measure function may have laid it out for another width since).
   - On macOS the boundaries (lines, words, graphemes) come from CoreFoundation (`SK_UNICODE_APPLE_IMPLEMENTATION`)
-    and only the bidi files of ICU are compiled, from the sources that come with SpiderMonkey: the SDK has no ICU
-    headers, and the data of the ICU of SpiderMonkey has no break rules. The patch: Skia created a
+    and only the bidi files of ICU are compiled, from the sources that come with SpiderMonkey (still fetched for
+    that, see the dependencies): the SDK has no ICU headers, and the data of that ICU has no break rules. The patch: Skia created a
     `CFStringTokenizer` for each paragraph, which loads these rules each time (20 us, three quarters of the layout
     of a short text); each thread now keeps one per kind of boundary.
   - The fonts are one `FontCollection` for all the paragraphs (`Paragraph::Fonts()`): the ones loaded with
@@ -987,7 +1073,7 @@ See the [WebGPU milestones and remaining work](obsidian/Nidium/Roadmap/MasterRoa
   canvases are read on the window). Its tests are async functions (`test()` there explains what the runner
   needs for that). `tests/dom/run.sh display` has the `<canvas>` and the elements as pictures. After a
   change, also run the suite with the two OpenGL builds (the IOSurface paths differ) and the debug engine
-  with `JS_GC_ZEAL`.
+  with the collector under stress (`NIDIUM_V8_FLAGS`, see the V8 section).
 
 ## WebGL
 
@@ -1020,7 +1106,7 @@ The binding of the ANGLE implementation (`Binding/JSWebGL.{h,cpp}` and what is g
     this context, not deleted), then calls OpenGL. When the method and a function of ANGLE have the same name,
     the same number of parameters and types that pair, the call is generated (`gl.clear()` is `GL_Clear()`);
     otherwise the native calls a method of `WebGLContext` written by hand in `JSWebGL.cpp`, which has the
-    name of the one of the IDL and typed parameters (`void bindBuffer(JSContext *, GLenum, JSWebGLBuffer *)`):
+    name of the one of the IDL and typed parameters (`void bindBuffer(v8::Isolate *, GLenum, JSWebGLBuffer *)`):
     `rules.BY_HAND` lists them, with the reason.
   - `tools/webgl/rules.py` has everything that isn't deduced, as for WebGPU: what is by hand, the functions
     whose name differs (`GL_FUNCTIONS`), what a lost context returns (`LOST_RESULTS`), the extensions
@@ -1263,7 +1349,7 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   the mouse (which is only known once the canvases are drawn, a frame later), so they also go on with the
   mouse out of the window. Distances and positions are doubles: `scrollTop` is kept on a pixel of the
   display, what is left is added to the next scroll (`m_ScrollRestX/Y`). No bounce at the ends yet
-  (`ROADMAP.md`). On Linux the distance is the notches of SDL (`getScrollWheelStep()`), without gestures.
+  (see the roadmap). On Linux the distance is the notches of SDL (`getScrollWheelStep()`), without gestures.
   A finger on a touch screen scrolls too (`Interface/TouchScroll`, where the system only says where the fingers are:
   Linux): SDL makes mouse events of the first finger, which is what an application sees of a touch (a press, a drag);
   once the finger moved 10 points the gesture is started to ask the frame whether something scrolls that way under
@@ -1698,14 +1784,15 @@ count isn't a goal). Ask before adding what no target application uses.
 - In a standard application the global object becomes a `Window` (`dom/window.js`: its prototype is replaced, it's
   the last target of the events of the document) and the events of nidium's window are fired again as DOM events:
   `ready` (also named `load`), keys on `document.activeElement`. An exception nobody caught is first given to the `_onuncaught(error, promise)` function of the
-  global object (`JSUtils::ReportPendingException()`), which fires `error` or `unhandledrejection` on the
+  global object (`JSUtils::ReportUncaught()`), which fires `error` or `unhandledrejection` on the
   window: it's only written on the console if no listener cancels the event.
 - Natives for every context (`JSGlobal.cpp`, `JSWeb.cpp`): `queueMicrotask`, `structuredClone`, `atob`/`btoa`,
   `performance`, `self`, `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder` (UTF-8 only). The classes of
   `JSWeb.cpp` are JS over a few natives (`JSWebScript.h`), also registered in the threads.
   `JSGlobal::ThrowDOMException()` throws a `DOMException` when the class exists (frontend), a `TypeError` otherwise.
-- npm packages: `import` reads `package.json` (`exports`, `module`, `main`) and looks in the `node_modules` of the
-  parent directories; ES modules only (React, which is CommonJS, goes through Vite). `process.env.NODE_ENV` is
+- npm packages: `import` and `require()` read `package.json` (`exports`, `module`, `main`) and look in the
+  `node_modules` of the parent directories. A CommonJS file of a package is imported as its default export (React
+  from npm; see `src/Binding`, in Architecture), or goes through Vite. `process.env.NODE_ENV` is
   `"development"` unless set.
 - `requestAnimationFrame()` callbacks run in the order they were registered and get a time on the clock of
   `performance.now()`, which never goes back (`Context::callFrame()`): the display tells when its frame will be
@@ -1739,20 +1826,25 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-17): 216 of the 221 server tests (3 symbolic link ones and 2 `process.setOwner()`), the C++
-  tests (145, and the 71 of `src/Loop`), and 777 of the 785 frontend tests in 58 suites: the same 5, `Canvas.fillRect`/`Canvas.left` (skdiff), and `Layout flexShrink`, which needs `patch/yoga_flex_freeze.patch` (Yoga wasn't rebuilt).
-  `tests/dom` by hand: `react-todo` and `vue-todo` 8 of 8, `interact` 60 of 61, `display` the 17 failures `master` has on
-  Windows (the images of the DOM don't load there: a drive letter in lower case, see the roadmap) and 2 new checks
-  about images. An NML of the DOM asks for it (`<application dom="standard">`): the framework is the default here.
+- Results on V8 (2026-12-18): 216 of the 221 server tests (3 symbolic link ones and 2 `process.setOwner()`), the C++
+  tests (145, and the 71 of `src/Loop`), and 778 of the 785 frontend tests in 58 suites: the same 5, and
+  `Canvas.fillRect`/`Canvas.left` (skdiff).
+  `tests/dom` by hand (its `run.sh` names the macOS executable): `react-todo` and `vue-todo` 8 of 8, `interact` 60 of 61,
+  `display` the 17 failing checks SpiderMonkey had there too (the images of the DOM don't load on Windows: a drive
+  letter in lower case, see the roadmap) and 2 newer checks about images. `tests/webgl` and the
+  web-platform-tests weren't fetched. An NML of the DOM asks for it (`<application dom="standard">`): the framework
+  is the default here.
   The socket suites use fixed ports (9027-9105) and `Store.js` one database: one run of the suites at a time, a
-  second one fails to listen or to open it. On `master` with SpiderMonkey: 150 of 154 server tests.
+  second one fails to listen or to open it.
 - FFmpeg's configure and make need GNU make: the `make.exe` of msys2 in MozillaBuild's `msys2\usr\bin` (`mozmake`
   doesn't work for it).
 - The shell steps of `nidium_dependency()` run in the bash of MozillaBuild (`NIDIUM_SHELL`). Give it MSYS paths
   (`cygpath -u`) where a tool reads `C:` as a host (tar). Dependencies are built with `/MD` and produce `.lib` files
   (`lib_prefix`/`lib_suffix` in `cmake/Dependencies.cmake`).
-- SpiderMonkey: no ctypes (`JS_HAS_CTYPES` guards its use), `STATIC_JS_API` is in its `js-config.h`, and
-  `patch/mozilla_windows.patch` lets it configure without ATL/MFC. nidium is built like it: `/GR-`, `/Zc:sizedDealloc-`.
+- V8 (`tools/v8/build.sh`, in the bash of MozillaBuild) is built with clang-cl and lld-link, against the C++
+  library of Visual Studio and the dynamic CRT (`/MD`), as nidium is; `v8_monolith.lib` wants `winmm` and `dbghelp`
+  with it. What uses V8 is built like it, without RTTI (`/GR-`). No ctypes (`NIDIUM_NO_CTYPES`): it calls with the
+  libffi of the system, and Windows has none.
 - `src/Port/windows`: `Port.h` is force-included in every C++ file and must never include `<windows.h>`;
   `include/` has the POSIX headers (`pthread.h`, `unistd.h`, `dirent.h`, `sys/mman.h`, `getopt.h`...) implemented in
   `Port.cpp`. Extend them rather than adding `#ifdef _WIN32` to the code that uses POSIX. `<windows.h>` is
@@ -1788,7 +1880,8 @@ Frontend:
 
 - Skia is built by `cmake/skia` as on macOS: fonts by DirectWrite (`SkFontMgr_New_DirectWrite()`), images decoded by
   WIC (`SkImageGeneratorWIC`, COM is initialized on each thread that decodes, see `Image.cpp`) and PNG encoded by WIC
-  (`cmake/skia/SkPngEncoder_WIC.cpp`), Ganesh on the OpenGL of the driver (WGL through SDL3).
+  (`cmake/skia/SkPngEncoder_WIC.cpp`), Ganesh on the OpenGL of the driver (WGL through SDL3), and the boundaries
+  and the bidi of its paragraphs from the `icu.dll` of Windows (`cmake/skia/SkUnicode_icu_win.cpp`).
   `patch/skia_windows.patch`: the SDK of the Build Tools (10.0.20348) has no `IDWriteFontSet4`.
 - `opengl32.dll` only exports OpenGL 1.1. The functions that came after are pointers of the same name
   (`Graphics/GLFunctions_win.inc`), set by `LoadGLFunctions()` once the first context exists (`Graphics/GLHeader.h`):
