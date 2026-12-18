@@ -10,6 +10,7 @@
     const Elements = require("Elements");
     const drawer = require("../core/drawer.js");
     const VM = require("VM");
+    const inline = require("../core/inline.js");
 
     const defineStyleProperty = function(target, property, descriptor){
         let styler = new ElementStyle(property, descriptor);
@@ -246,9 +247,9 @@
             /* "height: 200px" as in CSS : nidium's sizes are pixels */
             nss = nss.replace(/(\d)px\b/g, "$1");
 
-            var style;
+            var style = inline.literalStyle(nss);
 
-            try {
+            if (!style) try {
                 style = VM.run("(" + nss + ")", {
                     scope: this[s_ShadowRoot].getJSScope()
                 });

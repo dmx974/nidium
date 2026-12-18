@@ -10,6 +10,7 @@
     const s_ShadowRoot  = require("../../Symbols.js").ElementShadowRoot;
     const s_ShadowHost  = require("../../Symbols.js").ElementShadowHost;
     const VM            = require("VM");
+    const inline        = require("../core/inline.js");
 
     let highlightCanvas = null;
 
@@ -70,7 +71,7 @@
 
                 value = "(" + value + ")";
 
-                const result = VM.run(value, options);
+                const result = isOn ? inline.handler(options.scope, value) : VM.run(value, options);
 
                 if (isOn) {
                     this["on" + attr] = function(ev) { result.call(ev) };

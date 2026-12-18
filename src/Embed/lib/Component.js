@@ -6,6 +6,7 @@
 
 const Elements          = require("Elements");
 const VM                = require("VM");
+const inline            = require("../framework/core/inline.js");
 const s_ComponentShadow = require("../Symbols.js").ComponentShadowRoot;
 const s_ShadowHost      = require("../Symbols.js").ElementShadowHost;
 const s_ShadowRoot      = require("../Symbols.js").ElementShadowRoot;
@@ -86,7 +87,7 @@ class Component extends Elements.Element {
 
         // Also parse style attributes
         if (this.attributes.style) {
-            var style = VM.run("(" + this.attributes.style + ")", {
+            var style = inline.literalStyle(String(this.attributes.style).trim()) || VM.run("(" + this.attributes.style + ")", {
                 scope: this[s_ShadowRoot].getJSScope()
             });
             tmp.push(style);
