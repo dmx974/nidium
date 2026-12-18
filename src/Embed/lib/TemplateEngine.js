@@ -46,11 +46,12 @@ class TemplateEngine {
 /*
     Default template engine (nunjucks)
 */
-const Nunjucks = require("../nunjucks.js");
+/* 208 KB: read when a template is compiled, not at every startup */
+let Nunjucks = null;
 
 TemplateEngine.Register("nunjucks", class extends TemplateEngine {
     compile(data) {
-        this.tpl = Nunjucks.compile(data);
+        this.tpl = (Nunjucks || (Nunjucks = require("../nunjucks.js"))).compile(data);
     }
 
     render(scope) {
