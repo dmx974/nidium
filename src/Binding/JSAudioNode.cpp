@@ -281,10 +281,14 @@ void JSAudioNodeCustomBase::Processor(const struct NodeEvent *ev)
 
     jsNode->initThreadedNode();
 
-    // XXX : We should re-use the same JSObject each time
-    JSAudioNodeBuffers *buffers
-        = new JSAudioNodeBuffers(audioContext, ev->data, jsNode,
-                                 audioContext->m_Audio->m_OutputParameters);
+    // The object and its arrays are made once, the block is copied in them
+    if (!jsNode->m_Buffers) {
+        jsNode->m_Buffers
+            = new JSAudioNodeBuffers(audioContext, jsNode,
+                                     audioContext->m_Audio->m_OutputParameters);
+    }
+    JSAudioNodeBuffers *buffers = jsNode->m_Buffers;
+    buffers->load(ev->data);
 
     v8::Local<v8::Object> obj = buffers->getJSObject();
     jsNode->defineMIDI(cx, obj);
@@ -404,6 +408,8 @@ void JSAudioNodeCustomBase::ShutdownCallback(AudioNode *nnode, void *custom)
     JSAudioNodeCustomBase *node = static_cast<JSAudioNodeCustomBase *>(custom);
 
     delete node->m_ThreadedNode;
+    delete node->m_Buffers;
+    node->m_Buffers = nullptr;
 
     for (int i = 0; i < END_FN; i++) {
         delete node->m_TransferableFuncs[i];
@@ -431,7 +437,6 @@ v8::Local<v8::Object> JSAudioNodeCustomBase::getThreadedObject()
 
 // {{{ JSAudioNodeBuffers
 JSAudioNodeBuffers::JSAudioNodeBuffers(JSAudioContext *audioCtx,
-                                       float **framesData,
                                        JSAudioNodeCustomBase *jsNode,
                                        AudioParameters *params)
 {
@@ -451,11 +456,19 @@ JSAudioNodeBuffers::JSAudioNodeBuffers(JSAudioContext *audioCtx,
     m_DataArray.set(cx, frames);
 
     for (unsigned int i = 0; i < m_Count; i++) {
-        // TODO : Avoid memcpy (custom allocator for AudioNode?)
-        v8::Local<v8::Object> arrBuff = JSUtils::NewArrayBufferWithCopiedContents(cx, m_Size, framesData[i]);
+        v8::Local<v8::ArrayBuffer> arrBuff;
+        if (!v8::ArrayBuffer::MaybeNew(
+                 cx, m_Size, v8::BackingStoreInitializationMode::kZeroInitialized)
+                 .ToLocal(&arrBuff)) {
+            JSUtils::ReportOutOfMemory(cx);
+            m_Stores.clear();
+            m_Count = 0;
+            break;
+        }
+        m_Stores.push_back(arrBuff->GetBackingStore());
 
-        v8::Local<v8::Object> arr = v8::Float32Array::New(
-            arrBuff.As<v8::ArrayBuffer>(), 0, m_Size / sizeof(float));
+        v8::Local<v8::Object> arr
+            = v8::Float32Array::New(arrBuff, 0, m_Size / sizeof(float));
 
         JSUtils::DefineElement(cx, frames, i, arr);
     }
@@ -467,6 +480,16 @@ JSAudioNodeBuffers::JSAudioNodeBuffers(JSAudioContext *audioCtx,
                       JSPROP_PERMANENT | JSPROP_ENUMERATE);
     JSUtils::DefineProperty(cx, obj, "size", vSize,
                       JSPROP_PERMANENT | JSPROP_ENUMERATE);
+
+    // Released by the node
+    this->root();
+}
+
+void JSAudioNodeBuffers::load(float **framesData)
+{
+    for (unsigned int i = 0; i < m_Count; i++) {
+        memcpy(m_Stores[i]->Data(), framesData[i], m_Size);
+    }
 }
 
 /*

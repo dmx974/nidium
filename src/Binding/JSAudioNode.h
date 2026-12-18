@@ -222,6 +222,7 @@ protected:
 
 // {{{ JSAudioNodeCustomBase
 class JSAudioNodeThreaded;
+class JSAudioNodeBuffers;
 class JSAudioNodeCustomBase : public JSAudioNode, virtual public Core::Messages
 {
 public:
@@ -289,6 +290,8 @@ protected:
 private:
     JSTransferableFunction *m_TransferableFuncs[END_FN];
     JSAudioNodeThreaded *m_ThreadedNode = nullptr;
+    /* Audio thread : the object given to the processor, made once */
+    JSAudioNodeBuffers *m_Buffers = nullptr;
 
     std::shared_ptr<AV::MIDIQueue> m_MIDI;
     std::atomic<int> m_MIDILatency{ -1 };
@@ -477,10 +480,11 @@ public:
     }
 
     JSAudioNodeBuffers(JSAudioContext *cx,
-                       float **data,
                        JSAudioNodeCustomBase *node,
                        AV::AudioParameters *params);
 
+    /* Copy the channels of the block to give to the processor */
+    void load(float **framesData);
     float *getBuffer(unsigned int idx);
     // Return the number of frame
     unsigned int getCount()
@@ -502,6 +506,8 @@ private:
     unsigned int m_Count = 0;
     unsigned int m_Size  = 0;
     JSHeap<v8::Object> m_DataArray;
+    /* The memory of the arrays of |data|, kept as long as this object */
+    std::vector<std::shared_ptr<v8::BackingStore>> m_Stores;
 };
 // }}}
 
