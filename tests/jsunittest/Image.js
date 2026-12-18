@@ -166,3 +166,55 @@ Tests.registerAsync("Image.src (bytes replace a pending load)", function(next) {
     img.src = solidBMP(9, 9, [0, 0, 0], 0).buffer;
     img.src = solidBMP(2, 2, [0, 0, 0], 0);
 }, 2000);
+
+/*
+    The pixels of the images that load are decoded and kept (a budget of 256 MB for the process):
+    the ones that don't fit stay lazy, decoded by their first draw. 20 images of 2000 x 2000 are
+    more than the budget : all of them load and draw the same.
+*/
+Tests.registerAsync("Image.src (more pictures than the budget of decoded pixels)", function(next) {
+    var side = 2000, count = 20;
+    var bmp = solidBMP(1, 1, [30, 90, 200], 0);
+    var big = new Uint8Array(54 + side * side * 3);
+    var stride = side * 3;
+
+    big.set(new Uint8Array(bmp.buffer, bmp.byteOffset, 54));
+    new DataView(big.buffer).setUint32(2, big.length, true);
+    new DataView(big.buffer).setInt32(18, side, true);
+    new DataView(big.buffer).setInt32(22, side, true);
+    for (var c = 0; c < 3; c++) {
+        // Every third byte, from the one of the channel : B, G, R in the file
+        var v = [200, 90, 30][c];
+        for (var i = 54 + c; i < big.length; i += 3) big[i] = v;
+    }
+
+    var imgs = [], loaded = 0;
+    var canvas = new Canvas(8, 8);
+    var ctx = canvas.getContext("2d");
+
+    function check() {
+        imgs.forEach(function(img, n) {
+            ctx.clearRect(0, 0, 8, 8);
+            ctx.drawImage(img, 0, 0, 8, 8);
+            var px = Array.from(ctx.getImageData(4, 4, 1, 1).data);
+            [30, 90, 200, 255].forEach(function(want, i) {
+                Assert(Math.abs(px[i] - want) <= 3, "image " + n + " drawn, got " + px);
+            });
+        });
+        next();
+    }
+
+    for (var n = 0; n < count; n++) {
+        var img = new Image();
+
+        img.onload = function() {
+            Assert.equal(this.width, side);
+            if (++loaded == count) check();
+        };
+        img.onerror = function(ev) {
+            throw new Error("Failed to decode the bytes : " + ev.error);
+        };
+        imgs.push(img);
+        img.src = big;
+    }
+}, 20000);

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <string>
+#include <atomic>
 
 #include <nl_netlib.h>
 
@@ -56,12 +57,43 @@ struct ImageDecoded
 {
     Image *image;
     uint32_t serial;
+    /* What the image holds of the budget below */
+    uint64_t pinned = 0;
 };
+
+/*
+    The pixels of the images a worker decoded are kept (with their mipmaps) for as long as the Image
+    lives, drawn or not: this is what is left of a budget for the whole process. An image that doesn't
+    fit stays lazy, as it was before : the caches of Skia (bounded, they evict) hold its pixels once it's
+    drawn. 256 MB is a few hundred of the pictures a UI has (a 256 x 256 one is 350 KB) or four photos
+    of 12 Mpixels.
+*/
+static const uint64_t kPinnedBudget = 256ull << 20;
+static std::atomic<uint64_t> g_Pinned{ 0 };
+
+static bool ReservePinned(uint64_t bytes)
+{
+    uint64_t used = g_Pinned.load();
+
+    while (used + bytes <= kPinnedBudget) {
+        if (g_Pinned.compare_exchange_weak(used, used + bytes)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static void ReleasePinned(uint64_t bytes)
+{
+    g_Pinned.fetch_sub(bytes);
+}
 
 void JSImage::onMessageLost(const SharedMessages::Message &msg)
 {
     if (msg.event() == kImageMessage_Decoded) {
         ImageDecoded *done = static_cast<ImageDecoded *>(msg.dataPtr());
+        ReleasePinned(done->pinned);
         delete done->image;
         delete done;
     }
@@ -151,16 +183,32 @@ void JSImage::DecodeTask(Core::Task *task)
 
     delete bytes;
 
-    /* The pixels are decoded here, not by the first draw */
+    uint64_t pinned = 0;
+
+    /* The pixels are decoded here, not by the first draw, when the budget has room for them */
     if (image && !image->m_Image->isTextureBacked()) {
-        sk_sp<SkImage> raster = image->m_Image->makeRasterImage();
+        /* The pixels and the mipmaps */
+        uint64_t cost = static_cast<uint64_t>(image->m_Image->width()) * image->m_Image->height() * 16 / 3;
+        sk_sp<SkImage> raster;
+
+        if (ReservePinned(cost)) {
+            raster = image->m_Image->makeRasterImage();
+            if (raster) {
+                pinned = cost;
+            } else {
+                ReleasePinned(cost);
+            }
+        } else {
+            /* Over the budget : it stays lazy, decoded by its first draw */
+            raster = image->m_Image;
+        }
 
         if (raster) {
             /*
                 A 2D context scales with mipmaps by default, and a recording
                 makes them on the first draw (20 ms for a photo) if they aren't there
             */
-            sk_sp<SkImage> mipmapped = raster->withDefaultMipmaps();
+            sk_sp<SkImage> mipmapped = pinned ? raster->withDefaultMipmaps() : nullptr;
 
             image->m_Image = mipmapped ? mipmapped : raster;
         } else {
@@ -171,9 +219,14 @@ void JSImage::DecodeTask(Core::Task *task)
     }
 
     ImageDecoded *done = new ImageDecoded{ image,
-                                           static_cast<uint32_t>(task->m_Args[1].toInt64()) };
+                                           static_cast<uint32_t>(task->m_Args[1].toInt64()),
+                                           image ? pinned : 0 };
+    if (!image) {
+        ReleasePinned(pinned);
+    }
 
     if (!self->postMessage(done, kImageMessage_Decoded, true)) {
+        ReleasePinned(done->pinned);
         delete done->image;
         delete done;
     }
@@ -187,10 +240,12 @@ void JSImage::onMessage(const SharedMessages::Message &msg)
             ImageDecoded *done = static_cast<ImageDecoded *>(msg.dataPtr());
             Image *image       = done->image;
             uint32_t serial    = done->serial;
+            uint64_t pinned    = done->pinned;
             delete done;
 
             if (serial != m_LoadSerial) {
                 /* Another |src| was given since */
+                ReleasePinned(pinned);
                 delete image;
                 break;
             }
@@ -206,7 +261,9 @@ void JSImage::onMessage(const SharedMessages::Message &msg)
             this->unroot();
             if (image) {
                 delete m_Image;
-                m_Image = image;
+                ReleasePinned(m_Pinned);
+                m_Image  = image;
+                m_Pinned = pinned;
                 this->fireJSEvent("load", eventValue);
             } else {
                 this->fireJSEvent("error", eventValue);
@@ -408,6 +465,7 @@ JSImage::~JSImage()
     if (m_Image != NULL) {
         delete m_Image;
     }
+    ReleasePinned(m_Pinned);
     if (m_Stream) {
         m_Stream->setListener(NULL);
         delete m_Stream;

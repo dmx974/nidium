@@ -62,6 +62,8 @@ private:
     uint32_t m_EncodedPending = 0;
     /* The |src| being decoded : an answer for another one is dropped */
     uint32_t m_LoadSerial = 0;
+    /* What this image takes of the budget of decoded pixels (JSImage.cpp) */
+    uint64_t m_Pinned = 0;
 };
 
 } // namespace Binding
