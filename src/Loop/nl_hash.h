@@ -23,7 +23,8 @@ typedef struct _nl_htable {
     nl_hash_type type;
     nl_hash_clean_callback cleaner;
 
-    unsigned size;
+    unsigned size; /* A power of two */
+    unsigned count;
 
 } nl_htable_t;
 

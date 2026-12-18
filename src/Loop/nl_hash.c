@@ -25,7 +25,13 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 
-#define HACH_TABLE_MAX 8209
+/*
+    A table has a power of two buckets, 16 to start with, and doubles once it
+    has more entries than buckets. It had 8209 from the start (64 kB), and no
+    more however many entries it had.
+*/
+#define NL_HASH_INITIAL_SIZE 16
+#define NL_HASH_MAX_SIZE (1u << 30)
 
 extern unsigned long _nl_seed;
 
@@ -35,18 +41,82 @@ uint32_t nl_hash_str(const void *key, int len, int max)
     return MurmurHash2(key, len, _nl_seed) % max;
 }
 
+static unsigned nl_hash_bucket_str(const nl_htable_t *htbl, const char *key,
+                                   int len)
+{
+    return MurmurHash2(key, len, _nl_seed) & (htbl->size - 1);
+}
+
+/*
+    The final mix of MurmurHash3 : the low bits of a pointer are the same for
+    all of them (alignment), and the bucket is the low bits of the hash.
+*/
+static unsigned nl_hash_bucket_int(const nl_htable_t *htbl, uint64_t key)
+{
+    key ^= key >> 33;
+    key *= 0xff51afd7ed558ccdULL;
+    key ^= key >> 33;
+    key *= 0xc4ceb9fe1a85ec53ULL;
+    key ^= key >> 33;
+
+    return (unsigned)key & (htbl->size - 1);
+}
+
+static unsigned nl_hash_bucket_of(const nl_htable_t *htbl,
+                                  const nl_htable_item_t *item)
+{
+    return htbl->type == NL_HASH_STR
+               ? nl_hash_bucket_str(htbl, item->key.str,
+                                    (int)strlen(item->key.str))
+               : nl_hash_bucket_int(htbl, item->key.integer);
+}
+
+/* An entry was added : twice as many buckets once there are more entries */
+static void nl_hash_added(nl_htable_t *htbl)
+{
+    nl_htable_item_t **table, *item;
+    unsigned size;
+
+    if (++htbl->count <= htbl->size || htbl->size >= NL_HASH_MAX_SIZE) {
+        return;
+    }
+
+    size  = htbl->size * 2;
+    table = calloc(size, sizeof(*table));
+    if (table == NULL) {
+        return; /* Longer chains, nothing else */
+    }
+
+    free(htbl->table);
+    htbl->table = table;
+    htbl->size  = size;
+
+    /* Every entry is in the list of all of them */
+    for (item = htbl->first; item != NULL; item = item->lnext) {
+        unsigned bucket = nl_hash_bucket_of(htbl, item);
+
+        item->next    = table[bucket];
+        table[bucket] = item;
+    }
+}
+
 nl_htable_t *hashtbl_init_with_size(nl_hash_type type, int table_size)
 {
     nl_htable_item_t **htbl_item;
     nl_htable_t *htbl;
+    unsigned size = 1;
+
+    /* What is asked is where it starts, rounded to a power of two */
+    while (size < (unsigned)table_size && size < NL_HASH_MAX_SIZE) {
+        size <<= 1;
+    }
 
     htbl = malloc(sizeof(*htbl));
 
-    htbl_item = (nl_htable_item_t **)malloc(sizeof(*htbl_item) * (table_size));
+    htbl_item = (nl_htable_item_t **)calloc(size, sizeof(*htbl_item));
 
-    memset(htbl_item, 0, sizeof(*htbl_item) * (table_size));
-
-    htbl->size    = table_size;
+    htbl->size    = size;
+    htbl->count   = 0;
     htbl->first   = NULL;
     htbl->table   = htbl_item;
     htbl->type    = type;
@@ -57,7 +127,7 @@ nl_htable_t *hashtbl_init_with_size(nl_hash_type type, int table_size)
 
 nl_htable_t *hashtbl_init(nl_hash_type type)
 {
-    return hashtbl_init_with_size(type, HACH_TABLE_MAX);
+    return hashtbl_init_with_size(type, NL_HASH_INITIAL_SIZE);
 }
 
 void hashtbl_set_cleaner(nl_htable_t *htbl, nl_hash_clean_callback cleaner)
@@ -98,7 +168,7 @@ void hashtbl_append64(nl_htable_t *htbl, uint64_t key, void *structaddr)
     unsigned int key_hash;
     nl_htable_item_t *hTmp, *hDbl;
 
-    key_hash = key % htbl->size;
+    key_hash = nl_hash_bucket_int(htbl, key);
 
     hTmp = (nl_htable_item_t *)malloc(sizeof(*hTmp));
 
@@ -135,6 +205,8 @@ void hashtbl_append64(nl_htable_t *htbl, uint64_t key, void *structaddr)
     htbl->first = hTmp;
 
     htbl->table[key_hash] = hTmp;
+
+    nl_hash_added(htbl);
 }
 
 
@@ -143,7 +215,7 @@ void hashtbl_erase64(nl_htable_t *htbl, uint64_t key)
     unsigned int key_hash;
     nl_htable_item_t *hTmp, *hPrev;
 
-    key_hash = key % htbl->size;
+    key_hash = nl_hash_bucket_int(htbl, key);
 
     hTmp  = htbl->table[key_hash];
     hPrev = NULL;
@@ -173,6 +245,7 @@ void hashtbl_erase64(nl_htable_t *htbl, uint64_t key)
             hTmp->key.integer = 0;
 
             free(hTmp);
+            htbl->count--;
             return;
         }
         hPrev = hTmp;
@@ -185,7 +258,7 @@ void *hashtbl_seek64(nl_htable_t *htbl, uint64_t key)
     unsigned int key_hash;
     nl_htable_item_t *hTmp;
 
-    key_hash = key % htbl->size;
+    key_hash = nl_hash_bucket_int(htbl, key);
 
     hTmp = htbl->table[key_hash];
 
@@ -209,7 +282,7 @@ void hashtbl_append_val32(nl_htable_t *htbl, const char *key, int key_len,
         return;
     }
 
-    key_hash = nl_hash_str(key, key_len, htbl->size);
+    key_hash = nl_hash_bucket_str(htbl, key, key_len);
 
     hTmp = (nl_htable_item_t *)malloc(sizeof(*hTmp));
 
@@ -246,6 +319,8 @@ void hashtbl_append_val32(nl_htable_t *htbl, const char *key, int key_len,
     htbl->first = hTmp;
 
     htbl->table[key_hash] = hTmp;
+
+    nl_hash_added(htbl);
 }
 
 void hashtbl_append(nl_htable_t *htbl, const char *key, int key_len,
@@ -258,7 +333,7 @@ void hashtbl_append(nl_htable_t *htbl, const char *key, int key_len,
         return;
     }
 
-    key_hash = nl_hash_str(key, key_len, htbl->size);
+    key_hash = nl_hash_bucket_str(htbl, key, key_len);
 
     hTmp = (nl_htable_item_t *)malloc(sizeof(*hTmp));
 
@@ -298,6 +373,8 @@ void hashtbl_append(nl_htable_t *htbl, const char *key, int key_len,
     htbl->first = hTmp;
 
     htbl->table[key_hash] = hTmp;
+
+    nl_hash_added(htbl);
 }
 
 
@@ -310,7 +387,7 @@ void hashtbl_erase(nl_htable_t *htbl, const char *key, int key_len)
         return;
     }
 
-    key_hash = nl_hash_str(key, key_len, htbl->size);
+    key_hash = nl_hash_bucket_str(htbl, key, key_len);
 
     hTmp  = htbl->table[key_hash];
     hPrev = NULL;
@@ -337,6 +414,7 @@ void hashtbl_erase(nl_htable_t *htbl, const char *key, int key_len)
 
             free(hTmp->key.str);
             free(hTmp);
+            htbl->count--;
             return;
         }
         hPrev = hTmp;
@@ -353,7 +431,7 @@ void *hashtbl_seek(nl_htable_t *htbl, const char *key, int key_len)
         return NULL;
     }
 
-    key_hash = nl_hash_str(key, key_len, htbl->size);
+    key_hash = nl_hash_bucket_str(htbl, key, key_len);
 
     hTmp = htbl->table[key_hash];
 
@@ -376,7 +454,7 @@ uint32_t hashtbl_seek_val32(nl_htable_t *htbl, const char *key, int key_len)
         return 0;
     }
 
-    key_hash = nl_hash_str(key, key_len, htbl->size);
+    key_hash = nl_hash_bucket_str(htbl, key, key_len);
 
     hTmp = htbl->table[key_hash];
 

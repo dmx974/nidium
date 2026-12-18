@@ -4,6 +4,8 @@
    that can be found in the LICENSE file.
 */
 
+#include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -200,3 +202,60 @@ TEST(Hash, HashTableStr)
 #undef KEY1
 #undef KEY2
 
+/* A table starts small and grows with what it has : nothing is lost */
+TEST(Hash, HashTableGrows)
+{
+    nl_htable_t *strings = hashtbl_init(NL_HASH_STR);
+    nl_htable_t *numbers = hashtbl_init_with_size(NL_HASH_INT, 1);
+    const int count      = 20000;
+    char key[32];
+
+    EXPECT_EQ(strings->size, 16u);
+    EXPECT_EQ(numbers->size, 1u);
+
+    for (int i = 0; i < count; i++) {
+        int len = snprintf(key, sizeof(key), "key-%d", i);
+
+        hashtbl_append(strings, key, len, (void *)(uintptr_t)(i + 1));
+        /* Pointers : the same low bits for all */
+        hashtbl_append64(numbers, 0x7f0000000000ULL + (uint64_t)i * 64,
+                         (void *)(uintptr_t)(i + 1));
+    }
+
+    EXPECT_EQ(strings->count, (unsigned)count);
+    EXPECT_GE(strings->size, (unsigned)count);
+    EXPECT_EQ(strings->size & (strings->size - 1), 0u);
+    EXPECT_GE(numbers->size, (unsigned)count);
+
+    /* Every other one goes */
+    for (int i = 0; i < count; i += 2) {
+        int len = snprintf(key, sizeof(key), "key-%d", i);
+
+        hashtbl_erase(strings, key, len);
+        hashtbl_erase64(numbers, 0x7f0000000000ULL + (uint64_t)i * 64);
+    }
+
+    EXPECT_EQ(strings->count, (unsigned)count / 2);
+    EXPECT_EQ(numbers->count, (unsigned)count / 2);
+
+    int found = 0, listed = 0;
+
+    for (int i = 0; i < count; i++) {
+        int len       = snprintf(key, sizeof(key), "key-%d", i);
+        void *wanted = i % 2 ? (void *)(uintptr_t)(i + 1) : NULL;
+
+        found += hashtbl_seek(strings, key, len) == wanted;
+        found += hashtbl_seek64(numbers, 0x7f0000000000ULL + (uint64_t)i * 64)
+                 == wanted;
+    }
+
+    for (nl_htable_item_t *item = strings->first; item; item = item->lnext) {
+        listed++;
+    }
+
+    EXPECT_EQ(found, count * 2);
+    EXPECT_EQ(listed, count / 2);
+
+    hashtbl_free(strings);
+    hashtbl_free(numbers);
+}
