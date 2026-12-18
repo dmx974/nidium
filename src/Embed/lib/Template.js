@@ -72,6 +72,8 @@ const DIRECTIVE = /^(:|@|n-)|^ref$/;
 
 /* {{{ Scope */
 
+const s_ScopeOf = Symbol("TemplateScopeOf");   /* Asked to the raw proxy of a scope : the scope */
+
 class Scope {
     constructor(vars, parent = null) {
         this.vars = vars;
@@ -129,6 +131,7 @@ class Scope {
                 },
                 get(t, k) {
                     if (k === Symbol.unscopables) return undefined;
+                    if (k === s_ScopeOf) return self;
                     const o = self.find(k);
                     return o ? o[k] : undefined;
                 },
@@ -474,6 +477,82 @@ function stripTSIfNeeded(code, lang, file) {
     return code;
 }
 
+/*
+    The code of a setup runs inside with (proxy) : each name it uses that isn't
+    its own (Math, console, a name of an enclosing scope, a macro) calls the traps of a
+    Proxy, for as long as its functions live (340 times a plain call). Where the
+    names the setup can see are known, they are variables of a function around it
+    instead: those the scopes and the macros have, by value as the setup starts.
+    A setup that assigns one of them (count++, name = 1 : the write must reach the
+    scope) keeps with.
+
+    |visible| : a Map of the names to read, |slow| : the function with with(), called
+    as slow(raw, macros) ; the result is a function of the same arguments.
+*/
+function assignsTo(code, name) {
+    const n = name.replace(/\$/g, "\\$");
+    return new RegExp("(^|[^\\w$.])" + n + "\\s*(\\+\\+|--|(\\*\\*|<<|>>>?|[-+*/%&|^])?=(?!=))|(\\+\\+|--)\\s*" + n + "(?![\\w$])").test(code);
+}
+
+function fastSetup(code, scope, macros, cache, sourceURL) {
+    let sig = null;
+    if (cache) {
+        const keys = [];
+        for (let s = scope; s; s = s.parent) {
+            keys.push(Reflect.ownKeys(s.vars).join(","));
+        }
+        for (const k in macros) keys.push(k);
+        sig = keys.join("|");
+        if (cache.has(sig)) {
+            return cache.get(sig);
+        }
+    }
+
+    const found = buildSetup(code, scope, macros, sourceURL);
+    if (cache) {
+        cache.set(sig, found);
+    }
+    return found;
+}
+
+function buildSetup(code, scope, macros, sourceURL) {
+    const names = [];
+    const seen = new Set();
+    const add = (k) => {
+        if (typeof k == "string" && !seen.has(k) && /^[A-Za-z_$][\w$]*$/.test(k) && !KEYWORDS.has(k)
+            && new RegExp("(^|[^\\w$])" + k.replace(/\$/g, "\\$") + "(?![\\w$])").test(code)) {
+            seen.add(k);
+            names.push(k);
+        }
+    };
+    for (let s = scope; s; s = s.parent) {
+        for (const k of Reflect.ownKeys(s.vars)) add(k);
+    }
+    for (const k in macros) add(k);
+
+    if (names.some((k) => assignsTo(code, k))) {
+        return null;
+    }
+
+    const body = names.map((k, i) => `var ${k} = $v[${i}];`).join("\n");
+    let fn;
+    try {
+        fn = new Function("$v", `${body}\nreturn (function() {\n${code}\n})();${sourceURL ? "\n//# sourceURL=" + sourceURL : ""}`);
+    } catch (e) {
+        return null;
+    }
+
+    return { names, fn };
+}
+
+function setupValues(names, scope, macros) {
+    return names.map((k) => {
+        if (macros && k in macros) return macros[k];
+        const o = scope.find(k);
+        return o ? o[k] : undefined;
+    });
+}
+
 function runSetup(node, scope, shadowRoot) {
     const src = node.attributes && node.attributes.src;
     const lang = node.attributes && node.attributes.lang;
@@ -490,7 +569,13 @@ function runSetup(node, scope, shadowRoot) {
     let vars = {};
     try {
         /* The scope of the enclosing setup is visible to this one */
-        vars = new Function("$s", "$import", `with ($s) { return (function() {\n${body}\n})(); }`)(scope.raw, $import);
+        const macros = { $import };
+        const fast = fastSetup(body, scope, macros, null, "");
+        if (fast) {
+            vars = fast.fn(setupValues(fast.names, scope, macros));
+        } else {
+            vars = new Function("$s", "$import", `with ($s) { return (function() {\n${body}\n})(); }`)(scope.raw, $import);
+        }
     } catch (e) {
         console.error(`Template: <script setup> : ${e}\n${e.stack || ""}`);
     }
@@ -1099,8 +1184,15 @@ function compileSetup(code, name, file) {
     // generated script a stable, single-line name for the source explorer.
     const url = encodeURI(file || name + ".nc").replace(/#/g, "%23");
     try {
-        return new Function("$s", "$m",
+        const slow = new Function("$s", "$m",
             `with ($s) { with ($m) { return (function() {\n${code}\n;return { ${names.join(", ")} };\n})(); } }\n//# sourceURL=nidium-sfc:///${url}`);
+        const body = `${code}\n;return { ${names.join(", ")} };`;
+        const cache = new Map();
+        return function(raw, macros) {
+            const scope = raw[s_ScopeOf];
+            const fast = scope ? fastSetup(body, scope, macros, cache, "nidium-sfc:///" + url) : null;
+            return fast ? fast.fn(setupValues(fast.names, scope, macros)) : slow(raw, macros);
+        };
     } catch (e) {
         console.error(`Template: <script setup> of <${name}> : ${e}`);
         return () => ({});

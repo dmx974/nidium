@@ -301,6 +301,31 @@ Tests.registerAsync("Template <script setup> gives its names to the template", f
     });
 }, 2000);
 
+Tests.registerAsync("Template <script setup> sees the enclosing scope, the globals and what it shadows", function(next) {
+    var base = TR.ref(10);
+    var box = TplMount(
+        '<script setup>\n' +
+        '    const root = Math.sqrt(16) + base.value + offset;\n' +
+        '    function later() { return Math.max(1, 2) + offset; }\n' +
+        '</script>' +
+        '<span>{{ root }} {{ later() }}</span>', { base: base, offset: 1000 });
+    Assert.equal(TplText(box)[0], "1014 1002");
+    box.removeFromParent();
+
+    /* A name the setup declares itself hides the one of the scope */
+    var box3 = TplMount('<script setup>\n    const shadow = (function() { const offset = 100; return offset + 1; })();\n</script><span>{{ shadow }}</span>', { offset: 1000 });
+    Assert.equal(TplText(box3)[0], "101");
+    box3.removeFromParent();
+
+    /* A setup that assigns a name of the enclosing scope writes to it */
+    var vars = { total: 1 };
+    var box2 = TplMount('<script setup>\n    total = total + 41;\n    const seen = total;\n</script><span>{{ seen }}</span>', vars);
+    Assert.equal(vars.total, 42);
+    Assert.equal(TplText(box2)[0], "42");
+    box2.removeFromParent();
+    next();
+}, 2000);
+
 Tests.registerAsync("Template removing an element stops the bindings of its subtree", function(next) {
     var x = TR.ref(1);
     var runs = 0;
