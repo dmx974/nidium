@@ -16,7 +16,7 @@
 
 /* What the window has whatever the document is : events, navigator... */
 import "./dom/index.js";
-import * as standard from "./dom/standard.js";
+/* The DOM of the web (25 files, 20 ms) is only read for dom="standard" */
 
 import "./additions/Context.js";
 import "./additions/HTTP.js";
@@ -229,7 +229,7 @@ Object.defineProperty(globalThis, "__nidiumPreload", {
         }
 
         if (options.dom == "standard") {
-            standardDocument = standard;
+            standardDocument = require("./dom/standard.js");
             standardDocument.install();
             return;
         }
