@@ -176,7 +176,7 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on Windows (release, OpenGL, 2026-12-18): the 235 server tests and the 843 frontend ones (59 suites) all
+Expected on Windows (release, OpenGL, 2026-12-18): the 235 server tests and the 845 frontend ones (59 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS upstream's
 `v8` branch passed, before the merge, the 203 server tests and 418 of the 420 frontend ones (`V8_PORT.md`; one
 less with `-DNIDIUM_STYLO=OFF`: the styled tree of `Display.js`), with Metal; its two OpenGL builds (see
@@ -1976,13 +1976,14 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-18): the 235 server tests, the C++ tests (155, and the 73 of `src/Loop`) and the 843
+- Results on V8 (2026-12-18): the 235 server tests, the C++ tests (155, and the 73 of `src/Loop`) and the 845
   frontend tests in 59 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.
   `tests/dom/run.sh` (it runs there since 2026-12-18, see `tests/platform.sh`): `react-todo`, `vue-todo` and
-  `vue-sfc` 8 of 8, `three-scene` (three.js on WebGPU) 9 of 9, `interact` 61 of 61; `display` doesn't pass yet
-  (see the roadmap). An NML of the DOM asks for
+  `vue-sfc` 8 of 8, `three-scene` (three.js on WebGPU) 9 of 9, `interact` 61 of 61, `display` 210 of 210 (its
+  checks don't depend on the fonts nor on the keys of a platform: a height is asked to the paragraph, a
+  shortcut is the one of `editing.js` for `OS.platform`). An NML of the DOM asks for
   it (`<application dom="standard">`): the framework is the default here.
   The socket suites use fixed ports (9027-9105) and `Store.js` one database: one run of the suites at a time, a
   second one fails to listen or to open it.

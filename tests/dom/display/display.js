@@ -149,7 +149,8 @@ window.addEventListener("load", async () => {
         check("background", pixel(30, 80), "0,160,0");
         check("absolute box", pixel(380, 640), "128,0,128");
         check("background of the body", pixel(395, 150), "240,240,240");
-        check("block with margin, border and padding", rect(card), "20,70 360x48");
+        /* As high as its text (a line of the font of the system), its paddings and its borders */
+        check("block with margin, border and padding", rect(card), `20,70 360x${place(document.getElementById("p")).height + 28}`);
         check("inline-block keeps the width of its content", place(button).width < 100, true);
 
         /* Text : a box that only has text is the canvas of its paragraph */
@@ -175,7 +176,17 @@ window.addEventListener("load", async () => {
         const a = place(atom);
         const g = place(big);
 
-        check("background of a span", pixel(mark.left + 1, mark.top + 2), "255,255,0");
+        /*
+            Behind its text, not over the whole height of its line, which an inline box of another font
+            can make higher than the text : somewhere above its first letter
+        */
+        const behind = [];
+
+        for (let y = 0; y < mark.height; y++) {
+            behind.push(pixel(mark.left + 1, mark.top + y));
+        }
+
+        check("background of a span", behind.includes("255,255,0") && behind.at(-1) !== "0,0,0", true);
         check("text is painted", pixel(g.aleft + 12, g.atop + 20), "0,0,255");
         check("an inline-block is in the line", a.aleft > mark.left && a.aleft - run().left == Math.round(kept[0])
                                                  && a.atop - run().top == Math.round(kept[1]), true);
@@ -195,7 +206,9 @@ window.addEventListener("load", async () => {
         check("inserted first", pixel(5, 5), "1,2,3");
         check("class removed", pixel(200, 45), "255,255,255");
         check("style attribute", pixel(30, 100), "0,0,255");
-        check("display: none removed", rect(card), "20,90 360x67");
+        /* One more text : the one that was hidden, after the block */
+        check("display: none removed", `${rect(card)} ${texts(card).length}`,
+              `20,90 360x${place(document.getElementById("p")).height + texts(card)[0].place.height + 28} 1`);
         extra.remove();
         await draw();
         check("removed", pixel(5, 5), "30,60,200");
@@ -294,6 +307,10 @@ window.addEventListener("load", async () => {
         };
         const type = (char) => window.fireEvent("keypress", { char });
         const state = (control) => `${control.value}|${control.selectionStart},${control.selectionEnd}`;
+        /* The keys of the system : commands are cmd on macOS and ctrl elsewhere, words alt and ctrl */
+        const mac = ["mac", "osx", "darwin", "ios"].includes(`${(await import("OS")).default.platform}`.toLowerCase());
+        const command = mac ? { metaKey: true } : { ctrlKey: true };
+        const byWord = mac ? { altKey: true } : { ctrlKey: true };
         const seen = [];
         let clipboard = "";
 
@@ -326,15 +343,15 @@ window.addEventListener("load", async () => {
         check("the arrows move the caret and select", state(field) + field.selectionDirection, "abcd|2,3backward");
         type("X");
         check("what is typed replaces the selection", state(field), "abXd|3,3");
-        key(90, { metaKey: true });
+        key(90, command);
         check("undo", state(field), "abcd|2,3");
-        key(65, { metaKey: true });
-        key(88, { metaKey: true });
+        key(65, command);
+        key(88, command);
         check("select all and cut", state(field) + clipboard, "|0,0abcd");
-        key(86, { metaKey: true });
-        key(86, { metaKey: true });
+        key(86, command);
+        key(86, command);
         check("paste", state(field), "abcdabcd|8,8");
-        key(8, { altKey: true });
+        key(8, byWord);
         type("é");
         check("a word is deleted", state(field), "é|1,1");
         window._ontextedit({ val: "´", start: 1, length: 0 });
@@ -388,7 +405,12 @@ window.addEventListener("load", async () => {
         key(9);
         check("the Tab key", document.activeElement === area && area.matches(":focus-visible"), true);
         check("a field that was left", seen.join(", "), "change field, focusout field, focusin area");
-        key(38, { metaKey: true });
+        /* To the start of the text : cmd and up on macOS, ctrl and Home elsewhere */
+        if (mac) {
+            key(38, { metaKey: true });
+        } else {
+            key(36, { ctrlKey: true });
+        }
         key(40);
         type("2");
         check("the caret goes down a line", state(area), "one\n2two|5,5");
@@ -859,9 +881,12 @@ window.addEventListener("load", async () => {
             padCtx.beginPath();
         };
 
+        /* A generic family is a font of the system : a monospaced one has the same width for every letter */
+        const widthOf = (text) => Math.round(padCtx.measureText(text).width);
+
         got = [padCtx.font];
-        padCtx.font = "bold 20px Menlo";
-        got.push(padCtx.font, Math.round(padCtx.measureText("mmmm").width));
+        padCtx.font = "bold 20px monospace";
+        got.push(padCtx.font, widthOf("mmmm") === widthOf("iiii") && widthOf("mmmm") > 40 && widthOf("mmmm") < 56);
         padCtx.font = "not a font";
         padCtx.save();
         padCtx.font = "italic 10px 'Helvetica Neue', sans-serif";
@@ -872,7 +897,7 @@ window.addEventListener("load", async () => {
         padCtx.textBaseline = "middle";
         got.push(padCtx.textAlign, padCtx.textBaseline);
         check("the font of a context", got.join(" | "),
-              "10px sans-serif | bold 20px Menlo | 48 | italic 10px 'Helvetica Neue', sans-serif | true | bold 20px Menlo | center | middle");
+              "10px sans-serif | bold 20px monospace | true | italic 10px 'Helvetica Neue', sans-serif | true | bold 20px monospace | center | middle");
 
         padCtx.lineWidth = 2;
         padCtx.setLineDash([4, 4]);
@@ -1026,17 +1051,19 @@ window.addEventListener("load", async () => {
                   "8x8 0,0,255 0,0,255");
             check("which is another one for the next image", context.getCurrentTexture() !== first, true);
 
+            /* A half is 127 or 128, as the GPU rounds */
+            const about = (x, y, color) => pixel(x, y).split(",").map((value, i) => Math.abs(value - color[i]) <= 2).join();
+
             /* Opaque by default : its alpha isn't one */
             clear([0, 0.5, 0, 0.5]);
             await draw();
-            check("its alpha is ignored", pixel(320, 460), "0,128,0");
+            check("its alpha is ignored", about(320, 460, [0, 128, 0]), "true,true,true");
 
             context.configure({ device, format, alphaMode: "premultiplied" });
             clear([0, 0.5, 0, 0.5]);
             await draw();
-            /* Half of it over white, rounded as the GPU does */
-            check("unless it's asked for",
-                  pixel(320, 460).split(",").map((value, i) => Math.abs(value - [128, 255, 128][i]) <= 2).join(), "true,true,true");
+            /* Half of it over white */
+            check("unless it's asked for", about(320, 460, [128, 255, 128]), "true,true,true");
 
             surface.width = 16;
 
