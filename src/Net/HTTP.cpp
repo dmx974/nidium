@@ -14,6 +14,7 @@
 #include <strings.h>
 
 #include <ada.h>
+#include <zlib.h>
 
 #include "Core/Utils.h"
 
@@ -337,6 +338,8 @@ void HTTP::clearResponse()
     buffer_destroy(m_HTTP.m_Data);
     m_HTTP.m_Data = NULL;
 
+    this->endDecoding();
+
     m_Redirect.enabled = false;
     m_Redirect.to.clear();
 
@@ -624,6 +627,8 @@ void HTTP::onHTTPMessageBegin()
 
     m_Redirect.enabled = false;
 
+    this->endDecoding();
+
     if (m_HTTP.m_Data) {
         m_HTTP.m_Data->used = 0;
     }
@@ -742,6 +747,12 @@ HTTPParser::HeadersAction HTTP::onHTTPHeaders()
         m_FileSize = m_HTTP.m_ContentLength;
     }
 
+    if (!this->startDecoding()) {
+        m_PendingError = ERROR_RESPONSE;
+
+        return kHeaders_Refuse;
+    }
+
     /* The delegate can stop the request : nothing of it is used after */
     m_Delegate->onHeader();
 
@@ -759,6 +770,16 @@ bool HTTP::onHTTPBody(const char *data, size_t len)
         m_HTTP.m_Data = buffer_new(2048);
     }
 
+    if (m_Inflate) {
+        if (!this->decodeBody(data, len)) {
+            m_PendingError = ERROR_RESPONSE;
+
+            return false;
+        }
+
+        return true;
+    }
+
     if (static_cast<uint64_t>(m_HTTP.m_Data->used) + len > HTTP_MAX_CL) {
         m_PendingError = ERROR_RESPONSE;
 
@@ -771,6 +792,147 @@ bool HTTP::onHTTPBody(const char *data, size_t len)
     /* The delegate can empty the buffer, or stop the request */
     m_Delegate->onProgress(m_HTTP.m_Data->used - len, len, &m_HTTP,
                            nidium_http_data_type);
+
+    return true;
+}
+
+/*
+    A body that the server compressed because the request said it could
+    (HTTPRequest::decodesContent()) : it's inflated as it comes, and the
+    delegate is only given what it decodes to, whose size isn't known
+    before the end (m_ContentLength is 0). Any other encoding is given as
+    it is.
+*/
+bool HTTP::startDecoding()
+{
+    this->endDecoding();
+
+    /* A part of a compressed body can't be inflated alone */
+    if (!m_Request->decodesContent() || m_HTTP.m_StatusCode == 206) {
+        return true;
+    }
+
+    const char *header = this->getHeader("content-encoding");
+
+    if (header == NULL) {
+        return true;
+    }
+
+    std::string encoding = Trimmed(header, header + strlen(header));
+    Lower(encoding);
+
+    bool deflate = encoding == "deflate";
+
+    if (!deflate && encoding != "gzip" && encoding != "x-gzip") {
+        return true;
+    }
+
+    m_Inflate = new z_stream();
+
+    /* gzip or zlib, which their header tells apart */
+    if (inflateInit2(m_Inflate, 15 + 32) != Z_OK) {
+        delete m_Inflate;
+        m_Inflate = nullptr;
+
+        return false;
+    }
+
+    /*
+        "deflate" is the zlib format, but some servers send the deflate
+        data alone : decodeBody() looks at the first byte
+    */
+    m_InflateRaw   = deflate;
+    m_InflateEnded = false;
+
+    m_HTTP.m_ContentLength = 0;
+    m_FileSize             = 0;
+
+    return true;
+}
+
+void HTTP::endDecoding()
+{
+    if (m_Inflate) {
+        inflateEnd(m_Inflate);
+        delete m_Inflate;
+        m_Inflate = nullptr;
+    }
+}
+
+bool HTTP::decodeBody(const char *data, size_t len)
+{
+    /* What follows the end of the compressed data is ignored */
+    if (m_InflateEnded) {
+        return true;
+    }
+
+    if (m_InflateRaw) {
+        unsigned char first = static_cast<unsigned char>(data[0]);
+
+        m_InflateRaw = false;
+
+        /* A zlib header : the method is 8 (deflate), the window 32 KB at most */
+        bool zlib = (first & 0x0f) == 8 && (first >> 4) <= 7
+                    && (len < 2
+                        || ((first << 8) | static_cast<unsigned char>(data[1]))
+                                   % 31
+                               == 0);
+
+        if (!zlib && inflateReset2(m_Inflate, -15) != Z_OK) {
+            return false;
+        }
+    }
+
+    buffer *out   = m_HTTP.m_Data;
+    size_t offset = out->used;
+
+    m_Inflate->next_in
+        = reinterpret_cast<Bytef *>(const_cast<char *>(data));
+    m_Inflate->avail_in = static_cast<uInt>(len);
+
+    for (;;) {
+        /* What is given can't grow beyond the limit of a body */
+        if (static_cast<uint64_t>(out->used) + 16384 > HTTP_MAX_CL) {
+            return false;
+        }
+
+        /* One more for the NUL that ends the data, as buffer_append_data() */
+        buffer_prepare(out, 16384 + 1);
+
+        uInt room = static_cast<uInt>(out->size - out->used - 1);
+
+        m_Inflate->next_out  = out->data + out->used;
+        m_Inflate->avail_out = room;
+
+        int ret = inflate(m_Inflate, Z_NO_FLUSH);
+
+        out->used += room - m_Inflate->avail_out;
+        out->data[out->used] = '\0';
+
+        if (ret == Z_STREAM_END) {
+            m_InflateEnded = true;
+            break;
+        }
+
+        if (ret != Z_OK && ret != Z_BUF_ERROR) {
+            return false;
+        }
+
+        /* All that came is decoded : the rest needs more of it */
+        if (m_Inflate->avail_in == 0 && m_Inflate->avail_out != 0) {
+            break;
+        }
+
+        if (ret == Z_BUF_ERROR && m_Inflate->avail_in == 0) {
+            break;
+        }
+    }
+
+    if (out->used > offset) {
+        /* The delegate can empty the buffer, or stop the request */
+        m_Delegate->onProgress(offset, out->used - offset, &m_HTTP,
+                               nidium_http_data_type);
+    }
 
     return true;
 }
@@ -1137,6 +1299,11 @@ buffer *HTTPRequest::getHeadersData() const
         buffer_append_string_n(ret, header.second.c_str(),
                                header.second.size());
         buffer_append_string_n(ret, CONST_STR_LEN("\r\n"));
+    }
+
+    if (this->decodesContent()) {
+        buffer_append_string_n(
+            ret, CONST_STR_LEN("Accept-Encoding: gzip, deflate\r\n"));
     }
 
     if (this->getHeader("Authorization") == NULL

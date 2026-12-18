@@ -18,6 +18,9 @@
 #include "Core/Messages.h"
 #include "Net/HTTPParser.h"
 
+/* zlib's z_stream */
+struct z_stream_s;
+
 namespace Nidium {
 namespace Net {
 
@@ -168,6 +171,22 @@ public:
         m_Datafree = datafree;
     }
 
+    /*
+        Ask for a compressed body (Accept-Encoding: gzip, deflate) and give
+        it decoded : the delegate never sees what was compressed. Not when
+        the request sets Accept-Encoding itself, whose body is then what the
+        server sent.
+    */
+    void setDecodeContent(bool decode)
+    {
+        m_DecodeContent = decode;
+    }
+
+    bool decodesContent() const
+    {
+        return m_DecodeContent && this->getHeader("Accept-Encoding") == NULL;
+    }
+
     /* The method sends the body */
     bool hasBody() const
     {
@@ -209,6 +228,7 @@ private:
     Headers m_Headers;
 
     bool m_VerifyCertificate = true;
+    bool m_DecodeContent     = false;
 };
 // }}}
 
@@ -401,6 +421,9 @@ private:
     void clearTimeout();
     void clearResponse();
     void readContentType();
+    bool startDecoding();
+    void endDecoding();
+    bool decodeBody(const char *data, size_t len);
 
     uint64_t m_FileSize;
     HTTPRequest *m_Request;
@@ -422,6 +445,13 @@ private:
     bool m_Interim = false;
     /* Why onHTTPHeaders() or onHTTPBody() refused the response */
     HTTPError m_PendingError = ERROR_NOERR;
+
+    /* What inflates a compressed body (zlib), while one is read */
+    struct z_stream_s *m_Inflate = nullptr;
+    /* The compressed stream ended : what comes after it is ignored */
+    bool m_InflateEnded = false;
+    /* "deflate" : its first byte tells whether it has a zlib header */
+    bool m_InflateRaw = false;
 
     uint64_t m_TimeoutTimer = 0;
     uint64_t m_LastActivity = 0;

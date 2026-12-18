@@ -73,6 +73,9 @@ JSHTTP *JSHTTP::Constructor(v8::Isolate *cx,
 
     HTTPRequest *req = new HTTPRequest(curl.ptr());
 
+    /* A compressed response is decoded, as a browser does */
+    req->setDecodeContent(true);
+
     if (!req->isValid()) {
         JSUtils::ReportError(cx, "Invalid URL");
 

@@ -1182,3 +1182,127 @@ Tests.registerAsync("HTTP stop() from a progress event", function(next) {
 }, 4000);
 
 // }}}
+
+// {{{ Compressed responses
+
+// "nidium " 1000 times, compressed three ways
+const NIDIUM_TEXT = "nidium ".repeat(1000);
+const COMPRESSED = {
+    gzip: "H4sIAIiyJGsC/+3FMQEAAAQAsCrCeRx8+kugwfZsKms7RpIkSZIkSZIkSdLfAaEMcUJYGwAA",
+    zlib: "eNrtxTEBAAAEALAqwnkcfPpLoMH2bCprO0aSJEmSJEmSJEnS3wHdx1kH",
+    raw: "7cUxAQAABACwKsJ5HHz6S6DB9mwqaztGkiRJkiRJkiRJ0t8B"
+};
+
+function bytesOf(base64) {
+    var str = atob(base64);
+    var bytes = new Uint8Array(str.length);
+
+    for (let i = 0; i < str.length; i++) {
+        bytes[i] = str.charCodeAt(i);
+    }
+
+    return bytes.buffer;
+}
+
+// The headers, then the body in parts : |parts| of them, 10 ms apart
+function replyCompressed(client, encoding, body, parts = 1, type = "text/plain") {
+    var bytes = new Uint8Array(body);
+    var size = Math.ceil(bytes.length / parts);
+
+    client.write("HTTP/1.1 200 OK\r\nContent-Type: " + type + "\r\nContent-Encoding: " + encoding +
+                 "\r\nContent-Length: " + bytes.length + "\r\n\r\n");
+
+    for (let i = 0; i < parts; i++) {
+        setTimeout(() => client.write(bytes.slice(i * size, (i + 1) * size).buffer), i * 10);
+    }
+}
+
+Tests.registerAsync("HTTP gzip response is decoded", function(next) {
+    var server = fakeServer(function(req, client) {
+        Assert.equal(req.headers["accept-encoding"], "gzip, deflate");
+        replyCompressed(client, "gzip", bytesOf(COMPRESSED.gzip));
+    });
+
+    new HTTP(server.url, function(ev) {
+        Assert.equal(ev.data, NIDIUM_TEXT);
+        server.disconnect();
+        next();
+    });
+}, 4000);
+
+Tests.registerAsync("HTTP gzip response that comes in parts", function(next) {
+    var server = fakeServer(function(req, client) {
+        replyCompressed(client, "gzip", bytesOf(COMPRESSED.gzip), 5);
+    });
+    var progress = "", events = 0;
+    var h = new HTTP(server.url);
+
+    h.addEventListener("error", unexpectedError);
+    h.addEventListener("progress", function(ev) {
+        events++;
+        progress += ev.data;
+        // The size of what it decodes to isn't known
+        Assert.equal(ev.total, 0);
+    });
+    h.addEventListener("response", function(ev) {
+        Assert.equal(ev.data, NIDIUM_TEXT);
+        Assert.equal(progress, NIDIUM_TEXT);
+        Assert(events >= 1, "No progress event");
+        server.disconnect();
+        next();
+    });
+
+    h.request();
+}, 4000);
+
+Tests.registerAsync("HTTP deflate response, with or without its zlib header", function(next) {
+    var server = fakeServer(function(req, client) {
+        replyCompressed(client, "deflate", bytesOf(req.url == "/zlib" ? COMPRESSED.zlib : COMPRESSED.raw));
+    });
+    var h = new HTTP(server.url + "/zlib");
+    var done = 0;
+
+    h.addEventListener("error", unexpectedError);
+    h.addEventListener("response", function(ev) {
+        Assert.equal(ev.data, NIDIUM_TEXT, "Wrong body after " + done + " responses");
+
+        if (++done == 1) {
+            setTimeout(() => h.request({path: "/raw"}), 0);
+        } else {
+            server.disconnect();
+            next();
+        }
+    });
+
+    h.request();
+}, 4000);
+
+Tests.registerAsync("HTTP request with its own Accept-Encoding gets the body as it was sent", function(next) {
+    var gz = bytesOf(COMPRESSED.gzip);
+    var server = fakeServer(function(req, client) {
+        Assert.equal(req.headers["accept-encoding"], "gzip");
+        replyCompressed(client, "gzip", gz, 1, "application/octet-stream");
+    });
+
+    new HTTP(server.url, {headers: {"Accept-Encoding": "gzip"}}, function(ev) {
+        Assert.equal(ev.type, "binary", JSON.stringify(ev));
+        Assert.equal(ev.data.byteLength, gz.byteLength);
+        Assert.equal(new Uint8Array(ev.data)[0], 0x1f);
+        server.disconnect();
+        next();
+    });
+}, 4000);
+
+Tests.registerAsync("HTTP gzip response that isn't gzip", function(next) {
+    var server = fakeServer(function(req, client) {
+        reply(client, "200 OK", {"Content-Type": "text/plain", "Content-Encoding": "gzip"}, "not compressed");
+    });
+
+    new HTTP(server.url, function(ev) {
+        Assert.equal(ev.errorCode, 2, "Unexpected result " + JSON.stringify(ev));
+        server.disconnect();
+        next();
+    });
+}, 4000);
+
+// }}}
