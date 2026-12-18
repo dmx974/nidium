@@ -364,6 +364,17 @@ Tests.register("NML script with attributes", function() {
     Assert.equal(children[2].type, "span", "what follows it");
 });
 
+// The ends of lines are the ones of XML, "\n", whatever the text has : a file written on Windows has "\r\n"
+Tests.register("NML line ends", function() {
+    var text = JSON.stringify(NML.parse("<section>\r\n<span>one\r\ntwo\rthree\nfour</span>\r\n</section>"));
+    Assert.ok(text.indexOf("one\\ntwo\\nthree\\nfour") >= 0, "one line feed for each : " + text);
+    Assert.equal(text.indexOf("\\r"), -1, "no carriage return is left");
+
+    var error = {};
+    Assert.strictEqual(NML.parse("<section>\r<span>a</span>\r<span>b</section>", error), null, "null");
+    Assert.equal(error.line, 3, "the lines of an error are counted the same way");
+});
+
 // An NML that can't be parsed : null, and the line and message of the error
 Tests.register("NML parse error line", function() {
     var error = {};

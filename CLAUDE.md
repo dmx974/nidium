@@ -1457,6 +1457,10 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   ends later: nothing waits for it.
 - An inline script can be a CDATA section (`<script type="module"><![CDATA[ ... ]]></script>`): what XML refuses
   (a `<` in the code) is allowed there. Otherwise the NML file doesn't parse.
+- The ends of lines of an NML, and of any markup `NML.parse()` or `innerHTML` reads, are the ones of XML: "\n"
+  for "\r\n" and for a "\r" alone (`NormalizeLineEnds()` in `NML.cpp`, before rapidxml, which doesn't do it).
+  A file checked out on Windows has "\r\n": the value of a `<textarea>` had them, and its offsets were off by
+  one per line.
 - **Vite** builds applications for nidium: `tools/vite-plugin-nidium` (see its README) writes `dist/index.nml`
   from the `index.html` Vite built (`html.js`: the scripts are the `<assets>`, the stylesheets and the body the
   `<layout>`, as XML), next to the modules. TypeScript, the single file components of Vue, JSX, CSS imported by a
