@@ -6,42 +6,138 @@
 
 /*
     The UI kit (<ui-*> components), see base.js. Each file defines its
-    components with UI.define(). A file listed here that doesn't exist yet is
-    skipped : the kit is written by several people at once.
+    components with UI.define().
+
+    A file is loaded the first time something it adds is read: a tag
+    (Elements["ui-button"], what <ui-button> and UI.create() ask for) or a name
+    of UI (UI.Button, UI.dialog()). Loading the 77 files at startup cost 40 ms.
+    FILES is what each one adds, [names added to UI, names added to Elements],
+    and the "UI kit" test checks that the table is complete.
 */
 load("embed://framework/ui/base.js");
 
-for (const file of [
-    /* Actions */
-    "button", "toggle", "toggle-group",
-    /* Forms */
-    "input", "textarea", "checkbox", "radio-group", "switch", "slider", "select", "combobox",
-    "number-input", "color-picker", "date-picker", "form",
-    "input-otp", "rating",
-    /* Display */
-    "text", "badge", "avatar", "card", "separator", "skeleton", "progress", "spinner", "kbd", "alert",
-    "table", "stat", "empty", "icon",
-    "data-table",
-    "timeline",
-    /* Navigation */
-    "tabs", "breadcrumb", "pagination", "menubar", "sidebar", "navigation",
-    "stepper",
-    /* Overlays */
-    "tooltip", "popover", "dialog", "sheet", "dropdown-menu", "context-menu", "toast", "command",
-    "hover-card",
-    "drawer",
-    /* Containers */
-    "accordion", "collapsible", "scroll-area", "carousel", "resizable", "aspect-ratio", "stack",
-    "grid", "list", "virtual-list", "sortable", "kanban",
-    "tree",
-    /* Rich */
-    "gl3d", "chart3d", "globe", "chart", "calendar", "chat", "video-player", "code-block", "code-editor", "markdown", "node-editor",
-    "rich-text"
-]) {
-    try {
-        load(`embed://framework/ui/${file}.js`);
-    } catch (e) {
-        /* One component that fails doesn't take the others with it */
-        console.error(`framework/ui/${file}.js : ${e}`);
+(function() {
+    const Elements = require("Elements");
+
+    const FILES = {
+    "button": [ "Button", "ui-button" ],
+    "toggle": [ "Toggle", "ui-toggle" ],
+    "toggle-group": [ "ToggleGroup", "ui-toggle-group" ],
+    "input": [ "inputSizes prefixWidths nearestIndex TextField Input", "ui-input" ],
+    "textarea": [ "Textarea", "ui-textarea" ],
+    "checkbox": [ "Checkbox", "ui-checkbox" ],
+    "radio-group": [ "Radio RadioGroup", "ui-radio ui-radio-group" ],
+    "switch": [ "Switch", "ui-switch" ],
+    "slider": [ "Slider", "ui-slider" ],
+    "select": [ "normalizeOptions ListPopup Select", "ui-select" ],
+    "combobox": [ "Combobox", "ui-combobox" ],
+    "number-input": [ "NumberInput", "ui-number-input" ],
+    "color-picker": [ "ColorPicker", "ui-color-picker" ],
+    "date-picker": [ "DatePicker", "ui-date-picker" ],
+    "form": [ "Field", "ui-field" ],
+    "input-otp": [ "InputOtp", "ui-input-otp" ],
+    "rating": [ "Rating", "ui-rating" ],
+    "text": [ "Text", "ui-text" ],
+    "badge": [ "Badge", "ui-badge" ],
+    "avatar": [ "Avatar", "ui-avatar" ],
+    "card": [ "Card CardHeader CardContent CardFooter", "ui-card ui-card-header ui-card-content ui-card-footer" ],
+    "separator": [ "Separator", "ui-separator" ],
+    "skeleton": [ "Skeleton", "ui-skeleton" ],
+    "progress": [ "Progress", "ui-progress" ],
+    "spinner": [ "Spinner", "ui-spinner" ],
+    "kbd": [ "Kbd", "ui-kbd" ],
+    "alert": [ "Alert", "ui-alert" ],
+    "table": [ "Table", "ui-table" ],
+    "stat": [ "Stat", "ui-stat" ],
+    "empty": [ "Empty", "ui-empty" ],
+    "icon": [ "Icon", "ui-icon" ],
+    "data-table": [ "DataTable", "ui-data-table" ],
+    "timeline": [ "TimelineItem Timeline", "ui-timeline-item ui-timeline" ],
+    "tabs": [ "Tab TabPanel Tabs", "ui-tab ui-tab-panel ui-tabs" ],
+    "breadcrumb": [ "Breadcrumb", "ui-breadcrumb" ],
+    "pagination": [ "Pagination", "ui-pagination" ],
+    "menubar": [ "MenubarPanel Menubar", "ui-menubar-panel ui-menubar" ],
+    "sidebar": [ "SidebarItem SidebarGroup Sidebar", "ui-sidebar-item ui-sidebar-group ui-sidebar" ],
+    "navigation": [ "Navbar", "ui-navbar" ],
+    "stepper": [ "Stepper", "ui-stepper" ],
+    "tooltip": [ "TooltipBubble tooltip Tooltip", "ui-tooltip-bubble ui-tooltip" ],
+    "popover": [ "Overlays PopoverPanel popover Popover", "ui-popover-panel ui-popover" ],
+    "dialog": [ "DialogSurface dialog Dialog", "ui-dialog-surface ui-dialog" ],
+    "sheet": [ "sheet Sheet", "ui-sheet" ],
+    "dropdown-menu": [ "MenuPanel menu DropdownMenu", "ui-menu-panel ui-dropdown-menu" ],
+    "context-menu": [ "contextMenu ContextMenu", "ui-context-menu" ],
+    "toast": [ "ToastItem toast", "ui-toast-item" ],
+    "command": [ "fuzzy CommandPanel command", "ui-command-panel" ],
+    "hover-card": [ "hoverCard HoverCard", "ui-hover-card" ],
+    "drawer": [ "DrawerPanel drawer Drawer", "ui-drawer-panel ui-drawer" ],
+    "accordion": [ "Accordion AccordionItem", "ui-accordion ui-accordion-item" ],
+    "collapsible": [ "Collapsible", "ui-collapsible" ],
+    "scroll-area": [ "Scroller ScrollBar ScrollArea", "ui-scroll-bar ui-scroll-area" ],
+    "carousel": [ "CarouselDots Carousel", "ui-carousel-dots ui-carousel" ],
+    "resizable": [ "ResizableHandle Resizable", "ui-resizable-handle ui-resizable" ],
+    "aspect-ratio": [ "AspectRatio", "ui-aspect-ratio" ],
+    "stack": [ "Stack", "ui-stack" ],
+    "grid": [ "Grid", "ui-grid" ],
+    "list": [ "ListItem List", "ui-list-item ui-list" ],
+    "virtual-list": [ "VirtualRow VirtualList", "ui-virtual-row ui-virtual-list" ],
+    "sortable": [ "sortable _sortSpring Sortable", "ui-sortable" ],
+    "kanban": [ "KanbanCard KanbanColumn Kanban", "ui-kanban-card ui-kanban-column ui-kanban" ],
+    "tree": [ "Tree", "ui-tree" ],
+    "gl3d": [ "GL3D GlOverlay Surface3D", "ui-gl-overlay" ],
+    "chart3d": [ "Chart3d", "ui-chart3d" ],
+    "globe": [ "Globe", "ui-globe" ],
+    "chart": [ "Chart", "ui-chart" ],
+    "calendar": [ "formatDate parseDate Calendar", "ui-calendar" ],
+    "chat": [ "ChatDay ChatMessage Chat", "ui-chat-day ui-chat-message ui-chat" ],
+    "video-player": [ "VideoPlayer", "ui-video-player" ],
+    "code-block": [ "highlight CodeBlock", "ui-code-block" ],
+    "code-editor": [ "CodeEditor", "ui-code-editor" ],
+    "markdown": [ "MdBlock Markdown markdown", "ui-md-block ui-markdown" ],
+    "node-editor": [ "NodeEditor", "ui-node-editor" ],
+    "rich-text": [ "RichText", "ui-rich-text" ],
+    };
+
+    const loaded = new Set();
+
+    function loadFile(file) {
+        if (loaded.has(file)) return;
+        loaded.add(file);
+
+        try {
+            load(`embed://framework/ui/${file}.js`);
+        } catch (e) {
+            /* One component that fails does not take the others with it */
+            console.error(`framework/ui/${file}.js : ${e}`);
+        }
     }
-}
+
+    function lazy(target, name, file) {
+        Object.defineProperty(target, name, {
+            configurable: true,
+            enumerable: true,
+            get() {
+                /* The file replaces this accessor by what it defines */
+                loadFile(file);
+                const d = Object.getOwnPropertyDescriptor(target, name);
+                return d && "value" in d ? d.value : undefined;
+            },
+            set(value) {
+                Object.defineProperty(target, name, {
+                    configurable: true, enumerable: true, writable: true, value
+                });
+            }
+        });
+    }
+
+    for (const file in FILES) {
+        const [ui, el] = FILES[file];
+        for (const name of ui.split(" ")) if (name) lazy(UI, name, file);
+        for (const name of el.split(" ")) if (name) lazy(Elements, name, file);
+    }
+
+    /* Loads every file now (the tests, a tool that lists the kit) */
+    UI.loadAll = function() {
+        for (const file in FILES) loadFile(file);
+    };
+    UI.files = () => FILES;
+})();

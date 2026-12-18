@@ -47,6 +47,39 @@ function width(button) {
     return Number(button.style.width);
 }
 
+/*
+    The files of the kit are loaded when something they add is read: the table of
+    framework/ui/index.js must list every tag and every name of UI that a file adds.
+*/
+Tests.register("The lazy table of the UI kit lists what each file adds", function() {
+    const table = UI.files();
+    const listed = new Set();
+    const listedTags = new Set();
+    for (const file in table) {
+        for (const n of table[file][0].split(" ")) listed.add(n);
+        for (const n of table[file][1].split(" ")) listedTags.add(n);
+    }
+
+    UI.loadAll();
+
+    for (const key of Object.getOwnPropertyNames(Elements)) {
+        if (key.startsWith("ui-")) {
+            Assert(listedTags.has(key), "Elements[\"" + key + "\"] is in the table");
+        }
+    }
+    for (const key of Object.getOwnPropertyNames(UI)) {
+        const v = UI[key];
+        if (typeof v == "function" && /^[A-Z]/.test(key) && v.prototype instanceof UI.Component) {
+            Assert(listed.has(key), "UI." + key + " is in the table");
+        }
+    }
+    for (const file in table) {
+        for (const n of table[file][1].split(" ")) {
+            if (n) Assert(typeof Elements[n] == "function", "Elements[\"" + n + "\"] is defined by " + file + ".js");
+        }
+    }
+});
+
 Tests.registerAsync("Lucide icons use NML classes and reactive names", function(next) {
     const id = name("lucide");
     create('<icon id="' + id + '" name="lucide:arrow-big-left" class="w-12 h-12"/>', function(container) {
