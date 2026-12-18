@@ -80,7 +80,6 @@ public:
 
 private:
     int32_t m_Program;
-    int32_t m_PreviousProgram;
 };
 
 class JSCanvasGLProgram : public ClassMapper<JSCanvasGLProgram>

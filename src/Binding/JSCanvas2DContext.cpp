@@ -29,6 +29,7 @@
 #include "Binding/JSImage.h"
 #include "Binding/JSParagraph.h"
 #include "Binding/JSPath2D.h"
+#include "include/gpu/ganesh/GrDirectContext.h"
 
 #ifdef NIDIUM_METAL
 #include "Graphics/ShaderLayer.h"
@@ -82,13 +83,23 @@ static const char *getCoopFragmentShader();
 AutoGLProgram::AutoGLProgram(int32_t program)
     : m_Program(program)
 {
-    NIDIUM_GL_CALL_MAIN(GetIntegerv(GL_CURRENT_PROGRAM, &m_PreviousProgram));
     NIDIUM_GL_CALL_MAIN(UseProgram(m_Program));
 }
 
+/*
+    The program that was bound isn't asked to the driver (a query that waits
+    for the commands before it) : it was Skia's, which is told it has to bind
+    its own again.
+*/
 AutoGLProgram::~AutoGLProgram()
 {
-    NIDIUM_GL_CALL_MAIN(UseProgram(m_PreviousProgram));
+    NIDIUM_GL_CALL_MAIN(UseProgram(0));
+
+    GrDirectContext *gr = SkiaContext::GetGrContext();
+
+    if (gr) {
+        gr->resetContext(kProgram_GrGLBackendState);
+    }
 }
 // }}}
 
@@ -2054,17 +2065,6 @@ void Canvas2DContext::drawTexture(uint32_t textureID, bool border)
     NIDIUM_GL_CALL_MAIN(ActiveTexture(GL_TEXTURE0));
     NIDIUM_GL_CALL_MAIN(BindSampler(0, 0));
     NIDIUM_GL_CALL_MAIN(BindTexture(GL_TEXTURE_2D, textureID));
-    /*
-        Skia leaves the sampler it last drew with on the unit, and a sampler
-        wins over the parameters of the texture : what a shader read out of
-        its canvas depended on what was drawn before it. Put back after, Skia
-        remembers what it bound.
-    */
-    GLint unit = GL_TEXTURE0, sampler = 0;
-
-    NIDIUM_GL_CALL_MAIN(GetIntegerv(GL_ACTIVE_TEXTURE, &unit));
-    NIDIUM_GL_CALL_MAIN(GetIntegerv(GL_SAMPLER_BINDING, &sampler));
-    NIDIUM_GL_CALL_MAIN(BindSampler(unit - GL_TEXTURE0, 0));
 
     // FIXME : OpenGLES2 does not define GL_CLAMP_TO_BORDER
     GLint wrap = border ? GL_CLAMP_TO_BORDER : GL_CLAMP_TO_EDGE;
@@ -2083,7 +2083,6 @@ void Canvas2DContext::drawTexture(uint32_t textureID, bool border)
                                      GL_UNSIGNED_INT, 0));
 
     NIDIUM_GL_CALL_MAIN(BindTexture(GL_TEXTURE_2D, 0));
-    NIDIUM_GL_CALL_MAIN(BindSampler(unit - GL_TEXTURE0, sampler));
 
     /* Unbind vertex array bound by resetGLContext() */
     NIDIUM_GL_CALL_MAIN(BindVertexArray(0));
