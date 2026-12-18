@@ -18,6 +18,14 @@
     const s_ShadowRoot  = require("../../Symbols.js").ElementShadowRoot;
 
     /*
+        Asked for once, when the first element has a class. A require() from a
+        file that was load()ed looks its caller up and resolves the name again
+        at each call (50 us) : in processClasses() that was nine tenths of what
+        an element with a class costs to make.
+    */
+    let tailwind = null;
+
+    /*
         Native painting : an element that doesn't paint itself (no paint(),
         onpaint(), paintBefore() nor paintAfter() of its own) gives its box
         (background, border, radius, shadow) to nidium, which draws it
@@ -184,7 +192,7 @@
             // Keep this.style as the single source of truth so _syncBox(), inline style="",
             // component <nss>, :host, reactive :class, and hover:/active:/focus: stay coherent.
             let tmp = [];
-            const Tailwind = require("Tailwind");
+            const Tailwind = tailwind || (tailwind = require("Tailwind"));
             const variants = [];
             for (let c of str.split(/\s+/)) {
                 if (!c) continue;
