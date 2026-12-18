@@ -622,6 +622,10 @@ Other tools:
   should have run, not from the time it did. The loop sleeps with a timeout in nanoseconds.
   Sockets have `TCP_NODELAY`. A message written in several parts goes between `NL_socket_cork()` and
   `NL_socket_uncork()`: it's then one packet and one TLS record (up to 64 kB, more is sent directly).
+  A WebSocket message can come in several frames (`nl_websocket.c`): they are gathered (`websocket_state::message`)
+  and `on_frame` is called once with the whole message, which has the limit of a frame (64 MB). A client masks what
+  it sends in a copy, the data it's given is left as it is. `nl_ws_release()` frees what a connection that goes left
+  of a frame or of a message. The keys of a hash table (`nl_hash.c`, `Core::Hash`) are compared byte for byte.
 - `docs/*.py`: API reference, parsed by `dokumentor.py` (https://github.com/nidium/NidiumTools, Python 3).
   `tools/doc2md.py` writes it as markdown in `docs/en/api`
 
