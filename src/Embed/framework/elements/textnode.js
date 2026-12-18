@@ -145,9 +145,6 @@
 
             if (!this.nodeValue || !this._textData) return false;
 
-            var p = this.getParent();
-            var dim = p.getDimensions();
-
             let fontSize    = this.style.fontSize || 20;
             let lineHeight  = this.style.lineHeight || 20;
             let color       = this.style.color || "#000000";
@@ -158,22 +155,20 @@
             ctx.fillStyle       = color;
             ctx.textBaseline    = "middle";
 
-            var ox = 0;
-            var w = 0;
+            /* The width of a line is only needed to place it when it isn't at the left */
+            const align = this.style.textAlign;
+            const placed = align == "center" || align == "right";
+            const lines = this._textData.lines;
 
-            let data = this._textData;
+            for (var i = 0; i < lines.length; i++) {
+                let ox = 0;
 
-            for (var i = 0; i<data.lines.length; i++) {
-                w = ctx.measureText(data.lines[i]).width;
-
-                if (this.style.textAlign == "center") {
-                    ox = (width-w)*0.5;
-                }
-                if (this.style.textAlign == "right") {
-                    ox = (width-w);
+                if (placed) {
+                    const w = ctx.measureText(lines[i]).width;
+                    ox = align == "center" ? (width - w) * 0.5 : width - w;
                 }
 
-                ctx.fillText(data.lines[i], ox, i*lineHeight + offset);
+                ctx.fillText(lines[i], ox, i*lineHeight + offset);
             }
 
             //if (data.lines.length==1) this.style.minWidth = w;
