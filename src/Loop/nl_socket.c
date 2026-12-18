@@ -635,6 +635,8 @@ static void nl_socket_job_pool_cleaner(nl_pool_t *pool, void *ctx)
             } break;
             case NL_SOCKET_JOB_SENDFILE:
                 close(pool->ptr.fd);
+                /* Only a file sent as data has one (NULL otherwise) */
+                free(((nl_socket_jobs_t *)pool)->chunk);
                 break;
             default:
                 break;
@@ -710,6 +712,90 @@ int nl_socket_destroy(nl_socket *socket)
 
 #define NL_SENDFILE_CHUNK_SIZE 65536
 
+/*
+    A file sent as data (TLS, or no sendfile() : Windows) : a chunk at a
+    time, read when the socket can take it, so that the file is never in
+    memory as a whole, nor read at once by the loop. 1 when it's sent, 0
+    when the socket would block (the job keeps what wasn't written), -1 on
+    an error.
+*/
+static int nl_socket_send_file_data(nl_socket *socket, nl_socket_jobs_t *job)
+{
+    for (;;) {
+        size_t left;
+        ssize_t n;
+
+        if (job->chunk_off == job->chunk_len) {
+            ssize_t nread;
+
+            if (job->chunk == NULL
+                && (job->chunk = malloc(NL_SENDFILE_CHUNK_SIZE)) == NULL) {
+                return -1;
+            }
+
+            do {
+                nread = read(job->pool.ptr.fd, job->chunk,
+                             NL_SENDFILE_CHUNK_SIZE);
+            } while (nread == -1 && errno == EINTR);
+
+            if (nread <= 0) {
+                return nread == 0 ? 1 : -1;
+            }
+
+            job->chunk_len = nread;
+            job->chunk_off = 0;
+        }
+
+        left = job->chunk_len - job->chunk_off;
+
+        if (NL_SOCKET_ISSECURE(socket)) {
+            ERR_clear_error();
+
+            /* Written as a whole, or again with the same bytes */
+            if ((n = nl_ssl_write(socket->SSL.ssl,
+                                   job->chunk + job->chunk_off, (int)left))
+                <= 0) {
+                switch (SSL_get_error(socket->SSL.ssl->con, (int)n)) {
+                    case SSL_ERROR_WANT_WRITE:
+                    case SSL_ERROR_WANT_READ:
+                        socket->SSL.need_write = 1;
+                        nl_socket_would_block(socket);
+                        return 0;
+                    default:
+                        return -1;
+                }
+            }
+        } else if ((n = swrite(socket->s.fd, job->chunk + job->chunk_off,
+                               left))
+                   < 0) {
+            if (SOCKERRNO == EAGAIN) {
+                nl_socket_would_block(socket);
+                return 0;
+            }
+            if (SOCKERRNO == EINTR) {
+                continue;
+            }
+
+            return -1;
+        }
+
+        job->chunk_off += n;
+    }
+}
+
+/* The file of the job is sent, or can't be : what it had is released */
+static void nl_socket_end_file_data(nl_socket_jobs_t *job)
+{
+    close(job->pool.ptr.fd);
+    free(job->chunk);
+
+    job->chunk         = NULL;
+    job->chunk_len     = 0;
+    job->chunk_off     = 0;
+    job->offset        = 0;
+    job->pool.ptr.data = NULL;
+}
+
 int NL_sendfile(nl_socket *socket, const char *file)
 {
     int fd;
@@ -728,16 +814,10 @@ int NL_sendfile(nl_socket *socket, const char *file)
         return 0;
     }
 
-#ifdef NL_NO_SENDFILE
-    /* No sendfile() (Windows) : always sent as data */
-    if (1) {
-#else
-    if (NL_SOCKET_ISSECURE(socket) || NL_SOCKET_IS_LZ4(socket, tx)) {
-#endif
+    if (NL_SOCKET_IS_LZ4(socket, tx)) {
         /*
-            sendfile() writes on the descriptor : the file would be sent in
-            clear in the middle of the TLS (or compressed) stream. Send its
-            content like any other data.
+            Compressed by NL_socket_write() : the whole file goes through it
+            (the "tcp-lz4" sockets only)
         */
         for (;;) {
             unsigned char *chunk = malloc(NL_SENDFILE_CHUNK_SIZE);
@@ -768,12 +848,44 @@ int NL_sendfile(nl_socket *socket, const char *file)
         return 1;
     }
 
+#ifdef NL_NO_SENDFILE
+    /* No sendfile() (Windows) : always sent as data */
+    if (1) {
+#else
+    if (NL_SOCKET_ISSECURE(socket)) {
+#endif
+        /*
+            sendfile() writes on the descriptor : the file would be sent in
+            clear in the middle of the TLS stream. Its content is sent as
+            data, by a job (nl_socket_send_file_data()).
+        */
+        int direct = !(socket->states.flags & NL_SOCKET_WOULD_BLOCK)
+                     && !(socket->jobs.head->flags & NL_SOCKET_JOB_ACTIVE);
+
+        job              = nl_socket_job_get_slot(socket, NL_SOCKET_JOB_SENDFILE);
+        job->pool.ptr.fd = fd;
+        job->offset      = 0;
+        job->chunk       = NULL;
+        job->chunk_len   = 0;
+        job->chunk_off   = 0;
+
+        if (direct) {
+            /* Until the socket would block : the rest from the loop */
+            nl_socket_do_jobs(socket);
+        } else {
+            nl_socket_would_block(socket);
+        }
+
+        return 1;
+    }
+
     if ((socket->states.flags & NL_SOCKET_WOULD_BLOCK)
         || (socket->jobs.head->flags & NL_SOCKET_JOB_ACTIVE)) {
 
         nl_socket_would_block(socket);
         job              = nl_socket_job_get_slot(socket, NL_SOCKET_JOB_SENDFILE);
         job->pool.ptr.fd = fd;
+        job->chunk       = NULL;
 
         return 1;
     }
@@ -801,6 +913,7 @@ int NL_sendfile(nl_socket *socket, const char *file)
         nl_socket_would_block(socket);
         job              = nl_socket_job_get_slot(socket, NL_SOCKET_JOB_SENDFILE);
         job->pool.ptr.fd = fd;
+        job->chunk       = NULL;
         /* BSD/OSX require offset */
         job->offset = offset_file;
     } else {
@@ -1230,7 +1343,30 @@ int nl_socket_do_jobs(nl_socket *socket)
             case NL_SOCKET_JOB_SENDFILE: {
                 off_t nwrite = 4096;
 #if defined(NL_NO_SENDFILE)
-                /* Not reached : NL_sendfile() never makes such a job */
+                if (1) {
+#else
+                if (NL_SOCKET_ISSECURE(socket)) {
+#endif
+                    int ret = nl_socket_send_file_data(socket, job);
+
+                    if (ret == 0) {
+                        return 0;
+                    }
+
+                    if (ret == -1) {
+                        NL_ERROR("loop", "[Socket] Can't send a file : disconnect\n");
+                        nl_socket_end_file_data(job);
+                        job->pool.flags &= ~NL_SOCKET_JOB_ACTIVE;
+                        NL_socket_shutdown_now(socket);
+
+                        return -1;
+                    }
+
+                    nl_socket_end_file_data(job);
+
+                    break;
+                }
+#if defined(NL_NO_SENDFILE)
                 nwrite = -1;
                 errno  = ENOSYS;
 #elif (defined(__APPLE__) || defined(__FREEBSD__))

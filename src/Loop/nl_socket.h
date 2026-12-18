@@ -122,6 +122,13 @@ typedef struct _nl_socket_jobs_t
 {
     nl_pool_t pool;
     off_t offset;
+    /*
+        A file sent as data (TLS, or no sendfile()) : the part read and not
+        written yet
+    */
+    unsigned char *chunk;
+    size_t chunk_len;
+    size_t chunk_off;
 } nl_socket_jobs_t;
 
 

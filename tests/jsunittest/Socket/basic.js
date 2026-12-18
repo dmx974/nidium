@@ -152,6 +152,48 @@ Tests.registerAsync("Socket lz4 sendFile", function(next) {
 
 }, 1000);
 
+Tests.registerAsync("Socket sendFile between two writes", function(next) {
+    // 2 MB : more than a socket takes at once, the rest is read as it's sent
+    var path = __dirname + "../AV/test.mp3";
+    var expected = new Uint8Array(File.readSync(path, {encoding: null}));
+    var server = new Socket("127.0.0.1", 9032).listen();
+    var client = new Socket("127.0.0.1", 9032).connect();
+    var received = new Uint8Array(expected.length + 2), got = 0;
+
+    client.binary = true;
+
+    server.onaccept = function(new_client) {
+        new_client.write("<");
+        new_client.sendFile(path);
+        new_client.write(">");
+    }
+
+    client.onread = function(data) {
+        var bytes = new Uint8Array(data);
+
+        Assert(got + bytes.length <= received.length, "More than what was sent");
+        received.set(bytes, got);
+        got += bytes.length;
+
+        if (got < received.length) {
+            return;
+        }
+
+        Assert.equal(received[0], "<".charCodeAt(0));
+        Assert.equal(received[received.length - 1], ">".charCodeAt(0));
+
+        for (let i = 0; i < expected.length; i++) {
+            if (received[i + 1] != expected[i]) {
+                throw new Error("The file differs at byte " + i);
+            }
+        }
+
+        client.disconnect();
+        server.disconnect();
+        next();
+    }
+}, 5000);
+
 Tests.registerAsync("Socket ssl (untrusted certificate)", function(next) {
     var connect = function(options, callback) {
         var socket = new Socket(TESTS_SERVER_HOST, TESTS_SERVER_SECURE_PORT), data = "";
