@@ -64,6 +64,11 @@ The methods take their arguments as Web IDL says, like a browser:
 WebGL: drawArrays: INVALID_OPERATION : Vertex buffer is not big enough for the draw call.
 ```
 
+On the OpenGL of the system (Windows, Linux) the variable writes the errors nidium makes itself, with their
+reason and without the method (`WebGL: INVALID_OPERATION : an attribute is enabled and has no buffer`), not the
+ones of OpenGL. There a draw whose indices or vertices go past the end of their buffers isn't an error: nothing
+is read out of the buffers, and what is drawn of these vertices isn't defined.
+
 `NIDIUM_WEBGL_SHADERS=1` prints the GLSL that the shaders are translated to on OpenGL.
 
 ## Extensions

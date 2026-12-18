@@ -9,6 +9,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 #include "Binding/ClassMapper.h"
 
@@ -37,6 +38,44 @@ class JSWebGLSync;
 class JSWebGLTransformFeedback;
 class WebGLResource;
 
+// {{{ WebGLVertexArrayState, WebGLPixelStore
+/*
+    What a vertex array has that OpenGL neither keeps alive nor checks for
+    the binding : the buffer of each attribute and the one of its indices,
+    and which attributes are enabled. A buffer that only a vertex array used
+    was collected and its name deleted, which unbinds it from the vertex
+    array that is bound : the attribute is then a pointer of the client,
+    null, that the driver reads when something is drawn. The context has the
+    state of the default vertex array, each WebGLVertexArrayObject its own.
+*/
+struct WebGLVertexArrayState
+{
+    /* The most attributes the masks can tell */
+    static constexpr GLuint kMaxAttribs = 64;
+
+    std::vector<JSHeap<v8::Object>> buffers;
+    JSHeap<v8::Object> elements;
+    /* Bit |i| : the attribute |i| is enabled, has a buffer */
+    uint64_t enabled = 0, buffered = 0;
+
+    void trace(JSTracer *trc) const
+    {
+        for (const auto &buffer : buffers) {
+            buffer.trace(trc);
+        }
+
+        elements.trace(trc);
+    }
+};
+
+/* What pixelStorei() set of where the pixels of an array are */
+struct WebGLPixelStore
+{
+    GLint alignment = 4, rowLength = 0, skipPixels = 0, skipRows = 0;
+    GLint imageHeight = 0, skipImages = 0;
+};
+// }}}
+
 // {{{ JSWebGLRenderingContext
 class JSWebGLRenderingContext : public ClassMapper<JSWebGLRenderingContext>,
                                 public Graphics::Canvas3DContext
@@ -50,6 +89,8 @@ public:
         for (auto &bound : m_Bound) {
             bound.second.trace(trc);
         }
+
+        m_DefaultArray.trace(trc);
     }
 
     /*
@@ -89,6 +130,27 @@ public:
     */
     void setBound(int type, GLenum key, v8::Local<v8::Object> obj);
     v8::Local<v8::Object> getBound(int type, GLenum key) const;
+    /* |obj| isn't bound anymore, to any target (a texture : of any unit) */
+    void unbindObject(int type, v8::Local<v8::Object> obj);
+
+    /*
+        An error of the binding itself, for what OpenGL would do instead of
+        refusing (read at an address that isn't one). getError() gives it
+        before the ones of OpenGL, and NIDIUM_WEBGL_DEBUG=1 writes it on
+        stderr with |why| when it's made.
+    */
+    void generateError(GLenum error, const char *why = nullptr);
+
+    /* The state of the vertex array that is bound */
+    WebGLVertexArrayState &arrayState();
+    /* MAX_VERTEX_ATTRIBS (WebGLVertexArrayState::kMaxAttribs at most) */
+    GLuint maxAttribs();
+
+    /*
+        The vertex array that is bound, null for the default one. It's kept
+        by a slot of the context, and tells when it goes.
+    */
+    JSWebGLVertexArrayObject *m_VertexArray = nullptr;
 
     static void RegisterObject(v8::Isolate *cx);
     static void RegisterAllObjects(v8::Isolate *cx);
@@ -195,7 +257,7 @@ protected:
 	void JS_flush();
 	v8::Local<v8::Object> JS_getUniformLocation(v8::Isolate *cx, JSWebGLProgram &program, v8::Local<v8::String> name);
 	NIDIUM_DECL_JSCALL(getShaderPrecisionFormat);
-	void JS_framebufferRenderbuffer(GLenum target, GLenum attachement, GLenum renderbuffertarget, JSWebGLRenderbuffer &renderbuffer);
+	void JS_framebufferRenderbuffer(GLenum target, GLenum attachement, GLenum renderbuffertarget, JSWebGLRenderbuffer *renderbuffer);
 	NIDIUM_DECL_JSCALL(framebufferTexture2D);
 	void JS_frontFace(GLuint mode);
 	void JS_generateMipmap(GLenum target);
@@ -399,6 +461,49 @@ public:
 	    return target + (m_ActiveUnit << 16);
 	}
 
+	/*
+	    False, with an INVALID_OPERATION, when a draw would read what isn't
+	    there : an attribute that is enabled and has no buffer, indices
+	    without a buffer for them
+	*/
+	bool canDraw(bool indexed);
+	/*
+	    A transform feedback that records (WebGL 2), by the name of its object
+	    (0 : the one of the context) : what its buffers can still take, in
+	    vertices. OpenGL records what fits and drops the rest, where WebGL
+	    says the draw is an error, and its driver doesn't take a number of
+	    vertices that overflows.
+	*/
+	struct Feedback {
+		bool paused   = false;
+		GLenum mode   = 0;
+		uint64_t room = 0;
+	};
+	/* The one that records now, if any */
+	Feedback *recordingFeedback();
+	/* Whether it has room for a draw, which is then counted */
+	bool feedbackTakes(GLenum mode, int64_t count, int64_t instances);
+	/* The vertices the buffers bound for the feedback of the current program take */
+	uint64_t feedbackRoom();
+	std::unordered_map<GLuint, Feedback> m_Feedbacks;
+
+	/* |buffer| is deleted : not bound anymore, where OpenGL unbinds it */
+	void forgetBuffer(JSWebGLBuffer *buffer);
+
+	/*
+	    vertexAttribPointer() and vertexAttribIPointer() : checks what WebGL
+	    refuses (false, with its error) and records the buffer of the
+	    attribute
+	*/
+	bool attribPointer(v8::Isolate *cx, GLuint index, GLint size, GLenum type, GLsizei stride, int64_t offset, bool integer);
+
+	/*
+	    The bytes OpenGL reads or writes for |width| x |height| x |depth|
+	    pixels, with what pixelStorei() set, the ones it skips first
+	    included. False for a format or a type WebGL doesn't have.
+	*/
+	static bool PixelDataSize(GLenum format, GLenum type, GLsizei width, GLsizei height, GLsizei depth, const WebGLPixelStore &store, uint64_t *size);
+
 	/* getAttachedShaders() : the program keeps the shaders attached to it */
 	void trackAttachedShader(JSWebGLProgram &program, JSWebGLShader &shader, bool attached);
 
@@ -417,6 +522,14 @@ private:
 	}
 
 	std::unordered_map<uint64_t, JSHeap<v8::Object>> m_Bound;
+
+	/* The state of the vertex array bound when the application binds none */
+	WebGLVertexArrayState m_DefaultArray;
+	GLuint m_MaxAttribs = 0;
+	GLenum m_Error      = 0;
+	WebGLPixelStore m_Unpack, m_Pack;
+	/* UNPACK_COLORSPACE_CONVERSION_WEBGL : BROWSER_DEFAULT_WEBGL */
+	GLenum m_ColorspaceConversion = 0x9244;
 
 	int m_Version;
 	/* The unit of activeTexture(), from 0 */
@@ -527,7 +640,38 @@ NIDIUM_WEBGL_DECL_RESOURCE_CLASS(WebGLFramebuffer, WebGLResource::kFramebuffer)
 NIDIUM_WEBGL_DECL_RESOURCE_CLASS(WebGLProgram, WebGLResource::kProgram)
 NIDIUM_WEBGL_DECL_RESOURCE_CLASS(WebGLRenderbuffer, WebGLResource::kRenderbuffer)
 NIDIUM_WEBGL_DECL_RESOURCE_CLASS(WebGLTexture, WebGLResource::kTexture)
-NIDIUM_WEBGL_DECL_RESOURCE_CLASS(WebGLVertexArrayObject, WebGLResource::kVertexArray)
+// {{{ JSWebGLVertexArrayObject
+class JSWebGLVertexArrayObject
+    : public ClassMapper<JSWebGLVertexArrayObject>
+    , public WebGLResource
+{
+public:
+    JSWebGLVertexArrayObject(GLuint id, JSWebGLRenderingContext *webglCtx)
+        : WebGLResource(id, WebGLResource::kVertexArray, webglCtx)
+    {
+    }
+    ~JSWebGLVertexArrayObject();
+
+    static void RegisterObject(v8::Isolate *cx)
+    {
+        JSWebGLVertexArrayObject::ExposeClass<0>(cx, "WebGLVertexArrayObject",
+                                                 NIDIUM_JSCLASS_HAS_SLOTS(1));
+    }
+
+    virtual v8::Local<v8::Object> getJSObject() override
+    {
+        return ClassMapper<JSWebGLVertexArrayObject>::getJSObject();
+    }
+
+    /* A vertex array keeps the buffers of its attributes and of its indices */
+    void jsTrace(JSTracer *trc) override
+    {
+        m_State.trace(trc);
+    }
+
+    WebGLVertexArrayState m_State;
+};
+// }}}
 NIDIUM_WEBGL_DECL_RESOURCE_CLASS(WebGLQuery, WebGLResource::kQuery)
 NIDIUM_WEBGL_DECL_RESOURCE_CLASS(WebGLSampler, WebGLResource::kSampler)
 NIDIUM_WEBGL_DECL_RESOURCE_CLASS(WebGLTransformFeedback, WebGLResource::kTransformFeedback)

@@ -1090,6 +1090,29 @@ SDL_GLContext UIInterface::createSharedContext(bool webgl)
 {
     SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 1);
 
+    if (webgl && !getenv("NIDIUM_NO_ROBUST_GL")) {
+        /*
+            The context of an application : a draw whose count or indices
+            go past the end of a buffer, which the binding doesn't check,
+            must not read out of it. With the driver of NVIDIA an empty
+            buffer was read at address 0. A driver without robust buffer
+            access gives no such context : the usual one then.
+        */
+        int flags = 0;
+
+        SDL_GL_GetAttribute(SDL_GL_CONTEXT_FLAGS, &flags);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS,
+                            flags | SDL_GL_CONTEXT_ROBUST_ACCESS_FLAG);
+
+        SDL_GLContext robust = SDL_GL_CreateContext(this->m_Win);
+
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, flags);
+
+        if (robust) {
+            return robust;
+        }
+    }
+
     SDL_GLContext created = SDL_GL_CreateContext(this->m_Win);
 
     return created;

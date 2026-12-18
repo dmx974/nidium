@@ -716,11 +716,57 @@ uint8_t *Canvas3DContext::getPixels()
     /* ReadPixels() doesn't work with multisampled framebuffers */
     GLint current;
 
+    /*
+        What the application said of the rows it reads isn't about these :
+        with rows skipped OpenGL wrote past the end of the pixels, and with a
+        buffer bound to read in (WebGL 2) it took them for an offset in it.
+    */
+    GLint buffer = 0, rowLength = 0, skipRows = 0, skipPixels = 0,
+          alignment = 4;
+
+    GL_CALL(GetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &buffer));
+    GL_CALL(GetIntegerv(GL_PACK_ROW_LENGTH, &rowLength));
+    GL_CALL(GetIntegerv(GL_PACK_SKIP_ROWS, &skipRows));
+    GL_CALL(GetIntegerv(GL_PACK_SKIP_PIXELS, &skipPixels));
+    GL_CALL(GetIntegerv(GL_PACK_ALIGNMENT, &alignment));
+
+    if (buffer) {
+        GL_CALL(BindBuffer(GL_PIXEL_PACK_BUFFER, 0));
+    }
+    if (rowLength) {
+        GL_CALL(PixelStorei(GL_PACK_ROW_LENGTH, 0));
+    }
+    if (skipRows) {
+        GL_CALL(PixelStorei(GL_PACK_SKIP_ROWS, 0));
+    }
+    if (skipPixels) {
+        GL_CALL(PixelStorei(GL_PACK_SKIP_PIXELS, 0));
+    }
+    if (alignment != 4) {
+        GL_CALL(PixelStorei(GL_PACK_ALIGNMENT, 4));
+    }
+
     GL_CALL(GetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &current));
     GL_CALL(BindFramebuffer(GL_READ_FRAMEBUFFER, m_GLObjects.fbo));
     GL_CALL(ReadPixels(0, 0, m_Device.width, m_Device.height, GL_RGBA,
                        GL_UNSIGNED_BYTE, m_CachedPixels.pixels));
     GL_CALL(BindFramebuffer(GL_READ_FRAMEBUFFER, current));
+
+    if (alignment != 4) {
+        GL_CALL(PixelStorei(GL_PACK_ALIGNMENT, alignment));
+    }
+    if (skipPixels) {
+        GL_CALL(PixelStorei(GL_PACK_SKIP_PIXELS, skipPixels));
+    }
+    if (skipRows) {
+        GL_CALL(PixelStorei(GL_PACK_SKIP_ROWS, skipRows));
+    }
+    if (rowLength) {
+        GL_CALL(PixelStorei(GL_PACK_ROW_LENGTH, rowLength));
+    }
+    if (buffer) {
+        GL_CALL(BindBuffer(GL_PIXEL_PACK_BUFFER, buffer));
+    }
 
     return m_CachedPixels.pixels;
 }
@@ -748,9 +794,26 @@ bool Canvas3DContext::createFBO(int width, int height)
     GL_CALL(TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER,
                           GL_LINEAR));
 
-    /* Allocate memory for the new texture */
+    /*
+        Allocate memory for the new texture. With a buffer the application
+        left bound for the pixels it gives (WebGL 2, a canvas that is
+        resized), NULL is an offset in it : the texture wasn't made, and the
+        framebuffer was incomplete.
+    */
+    GLint unpackBuffer = 0;
+
+    GL_CALL(GetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &unpackBuffer));
+
+    if (unpackBuffer) {
+        GL_CALL(BindBuffer(GL_PIXEL_UNPACK_BUFFER, 0));
+    }
+
     GL_CALL(TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0,
                        GL_RGBA, GL_UNSIGNED_BYTE, NULL));
+
+    if (unpackBuffer) {
+        GL_CALL(BindBuffer(GL_PIXEL_UNPACK_BUFFER, unpackBuffer));
+    }
 
     GL_CALL(BindTexture(GL_TEXTURE_2D, 0));
 

@@ -445,6 +445,242 @@ Tests.register("WebGL getParameter of the objects bound, getAttachedShaders", fu
     noError(gl);
 });
 
+/*
+    A buffer that only an attribute uses, or only the indices of a vertex
+    array : collected, it was deleted, and what was drawn next read at
+    address 0 in the driver. As above, the collector has to come in between.
+*/
+Tests.registerAsync("WebGL a vertex array keeps the buffers of its attributes and of its indices", function(next) {
+    var gl = context(1);
+    var p = program(gl, "attribute vec2 pos; void main() { gl_Position = vec4(pos, 0.0, 1.0); }",
+        "precision mediump float; void main() { gl_FragColor = vec4(0.0, 1.0, 0.0, 1.0); }");
+    var loc = gl.getAttribLocation(p, "pos");
+    var vao = gl.getExtension("OES_vertex_array_object");
+    var second;
+
+    (function() {
+        quad(gl, p);
+        gl.bindBuffer(gl.ARRAY_BUFFER, null);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array([0, 1, 2, 2, 1, 3]), gl.STATIC_DRAW);
+
+        // The same in a vertex array that isn't the one bound meanwhile
+        second = vao.createVertexArrayOES();
+        vao.bindVertexArrayOES(second);
+        quad(gl, p);
+        gl.bindBuffer(gl.ARRAY_BUFFER, null);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array([0, 1, 2, 2, 1, 3]), gl.STATIC_DRAW);
+        vao.bindVertexArrayOES(null);
+    })();
+
+    Assert.ok(gl.isBuffer(gl.getVertexAttrib(loc, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING)),
+        "an attribute tells its buffer");
+
+    function draws(msg) {
+        gl.clearColor(1, 0, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.drawElements(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0);
+        noError(gl, msg);
+        assertColor(readPixel(gl, 8, 8), [0, 255, 0, 255], msg);
+    }
+
+    var rounds = 0;
+    (function collect() {
+        var garbage = [];
+        for (var i = 0; i < 20000; i++) garbage.push({ i: i });
+        if (typeof gc == "function") gc();
+        if (++rounds < 3) {
+            setTimeout(collect, 20);
+            return;
+        }
+
+        draws("the default vertex array");
+        Assert.ok(gl.isBuffer(gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING)), "its indices");
+
+        var elements = gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING);
+        vao.bindVertexArrayOES(second);
+        Assert.ok(gl.isBuffer(gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING)), "the indices of another one");
+        Assert.notStrictEqual(gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING), elements, "which are its own");
+        draws("another vertex array");
+
+        vao.bindVertexArrayOES(null);
+        Assert.strictEqual(gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING), elements, "back to the first");
+        next();
+    })();
+}, 5000);
+
+Tests.register("WebGL a draw that would read what isn't there is an error", function() {
+    var gl = context(1);
+    var p = program(gl, "attribute vec2 pos; void main() { gl_Position = vec4(pos, 0.0, 1.0); }",
+        "precision mediump float; void main() { gl_FragColor = vec4(0.0, 1.0, 0.0, 1.0); }");
+    var loc = gl.getAttribLocation(p, "pos");
+
+    // OpenGL takes what such an attribute points to for an address of the application
+    gl.enableVertexAttribArray(loc);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    Assert.equal(gl.getError(), gl.INVALID_OPERATION, "an attribute enabled without a buffer");
+    Assert.equal(gl.getError(), gl.NO_ERROR, "told once");
+
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 8);
+    Assert.equal(gl.getError(), gl.INVALID_OPERATION, "an offset without a buffer");
+
+    quad(gl, p);
+    gl.clearColor(1, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    noError(gl, "with its buffer");
+    assertColor(readPixel(gl, 8, 8), [0, 255, 0, 255], "drawn");
+
+    gl.drawElements(gl.TRIANGLES, 3, gl.UNSIGNED_SHORT, 0);
+    Assert.equal(gl.getError(), gl.INVALID_OPERATION, "indices without a buffer");
+
+    // A count that goes past the end of the buffer : nothing is read out of it (and nothing says what is drawn)
+    gl.drawArrays(gl.TRIANGLES, 0, 30000);
+    gl.getError();
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(0), gl.STATIC_DRAW);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.getError();
+
+    // A buffer that is deleted isn't the one of the attribute anymore, nor bound
+    var buffer = gl.getParameter(gl.ARRAY_BUFFER_BINDING);
+    Assert.strictEqual(gl.getVertexAttrib(loc, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING), buffer);
+    gl.deleteBuffer(buffer);
+    Assert.strictEqual(gl.getParameter(gl.ARRAY_BUFFER_BINDING), null, "not bound once deleted");
+    Assert.strictEqual(gl.getVertexAttrib(loc, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING), null, "nor the one of the attribute");
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    Assert.equal(gl.getError(), gl.INVALID_OPERATION, "the buffer of the attribute was deleted");
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    Assert.equal(gl.getError(), gl.INVALID_OPERATION, "a deleted buffer isn't bound");
+    gl.deleteBuffer(buffer);
+    noError(gl, "deleted twice");
+
+    // Deleting a buffer that was bound once leaves what took its place
+    var a = gl.createBuffer(), b = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, a);
+    gl.bindBuffer(gl.ARRAY_BUFFER, b);
+    gl.deleteBuffer(a);
+    Assert.strictEqual(gl.getParameter(gl.ARRAY_BUFFER_BINDING), b, "the buffer that is bound stays");
+
+    var t = gl.createTexture(), u = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.bindTexture(gl.TEXTURE_2D, u);
+    gl.deleteTexture(t);
+    Assert.strictEqual(gl.getParameter(gl.TEXTURE_BINDING_2D), u, "the texture that is bound stays");
+
+    var q = gl.createProgram();
+    gl.deleteProgram(q);
+    Assert.strictEqual(gl.getParameter(gl.CURRENT_PROGRAM), p, "the program that is used stays");
+
+    // The framebuffer that is bound, deleted : the canvas is drawn in again
+    var fb = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.deleteFramebuffer(fb);
+    Assert.strictEqual(gl.getParameter(gl.FRAMEBUFFER_BINDING), null, "the canvas");
+    Assert.equal(gl.checkFramebufferStatus(gl.FRAMEBUFFER), gl.FRAMEBUFFER_COMPLETE, "which is complete");
+    quad(gl, p);
+    gl.clearColor(1, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    assertColor(readPixel(gl, 8, 8), [0, 255, 0, 255], "drawn in the canvas");
+    noError(gl);
+
+    Assert.throws(function() {
+        gl.getActiveUniform(null, 0);
+    }, "getActiveUniform() of no program");
+
+    // null detaches (it threw)
+    var attached = gl.createFramebuffer(), texture = gl.createTexture(), depth = gl.createRenderbuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, attached);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 4, 4, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, 4, 4);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+    Assert.equal(gl.checkFramebufferStatus(gl.FRAMEBUFFER), gl.FRAMEBUFFER_COMPLETE, "a texture and a depth buffer");
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, null);
+    Assert.equal(gl.checkFramebufferStatus(gl.FRAMEBUFFER), gl.FRAMEBUFFER_COMPLETE, "without the depth buffer");
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
+    Assert.equal(gl.checkFramebufferStatus(gl.FRAMEBUFFER), gl.FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT,
+        "without anything");
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    noError(gl, "attachments");
+});
+
+Tests.register("WebGL pixels : an array too small is an error, not what is next to it", function() {
+    var gl = context(1);
+
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 4, 4, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4 * 4 * 4 - 1));
+    Assert.equal(gl.getError(), gl.INVALID_OPERATION, "texImage2D : a byte is missing");
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 4, 4, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4 * 4 * 4));
+    noError(gl, "texImage2D");
+
+    // Rows of 9 bytes start every 12 with the alignment of 4 that is the default : 3 * 12 + 9
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 3, 4, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array(44));
+    Assert.equal(gl.getError(), gl.INVALID_OPERATION, "rows are aligned");
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 3, 4, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array(45));
+    noError(gl, "the last row isn't padded");
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 3, 4, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array(36));
+    noError(gl, "an alignment of 1");
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 2, 2, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array(11));
+    Assert.equal(gl.getError(), gl.INVALID_OPERATION, "texSubImage2D");
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 2, 2, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array(12));
+    noError(gl, "texSubImage2D");
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 2, 2, 0, gl.RGB, gl.UNSIGNED_SHORT_5_6_5, new Uint16Array(3));
+    Assert.equal(gl.getError(), gl.INVALID_OPERATION, "a pixel in a value of 16 bits");
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 2, 2, 0, gl.RGB, gl.UNSIGNED_SHORT_5_6_5, new Uint16Array(4));
+    noError(gl, "a pixel in a value of 16 bits");
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 3);
+    Assert.equal(gl.getError(), gl.INVALID_VALUE, "an alignment that isn't one");
+    Assert.equal(gl.getParameter(gl.UNPACK_ALIGNMENT), 1, "and changes nothing");
+
+    // A number was an address for OpenGL
+    Assert.throws(function() {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 4, 4, 0, gl.RGBA, gl.UNSIGNED_BYTE, 42);
+    }, "pixels that are a number");
+    Assert.throws(function() {
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 2, 2, gl.RGBA, gl.UNSIGNED_BYTE, "pixels");
+    }, "pixels that are a string");
+    noError(gl, "and nothing was asked to OpenGL");
+
+    // readPixels() wrote past the end of the array
+    gl.clearColor(0, 1, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    var small = new Uint8Array(4 * 4 * 4 - 1);
+    gl.readPixels(0, 0, 4, 4, gl.RGBA, gl.UNSIGNED_BYTE, small);
+    Assert.equal(gl.getError(), gl.INVALID_OPERATION, "readPixels : a byte is missing");
+    Assert.equal(small[1], 0, "and nothing is written");
+    var enough = new Uint8Array(4 * 4 * 4);
+    gl.readPixels(0, 0, 4, 4, gl.RGBA, gl.UNSIGNED_BYTE, enough);
+    noError(gl, "readPixels");
+    Assert.equal(enough[61], 255, "the last pixel");
+
+    // three.js sets it before each texture
+    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+    Assert.equal(gl.getParameter(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL), gl.NONE);
+    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.BROWSER_DEFAULT_WEBGL);
+    Assert.equal(gl.getParameter(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL), gl.BROWSER_DEFAULT_WEBGL);
+    noError(gl);
+
+    var gl2 = context(2);
+    gl2.bindTexture(gl2.TEXTURE_2D, gl2.createTexture());
+    gl2.texImage2D(gl2.TEXTURE_2D, 0, gl2.RGBA, 2, 2, 0, gl2.RGBA, gl2.UNSIGNED_BYTE, 0);
+    Assert.equal(gl2.getError(), gl2.INVALID_OPERATION, "an offset without a buffer of pixels");
+    gl2.readPixels(0, 0, 2, 2, gl2.RGBA, gl2.UNSIGNED_BYTE, 0);
+    Assert.equal(gl2.getError(), gl2.INVALID_OPERATION, "readPixels at an offset without a buffer");
+
+    // What is skipped counts : 2 rows of 4 pixels skipped, then 2 rows of 2 of the 4 pixels
+    gl2.pixelStorei(gl2.UNPACK_ROW_LENGTH, 4);
+    gl2.pixelStorei(gl2.UNPACK_SKIP_ROWS, 2);
+    gl2.texImage2D(gl2.TEXTURE_2D, 0, gl2.RGBA, 2, 2, 0, gl2.RGBA, gl2.UNSIGNED_BYTE, new Uint8Array(4 * 4 * 3 + 7));
+    Assert.equal(gl2.getError(), gl2.INVALID_OPERATION, "rows that are skipped");
+    gl2.texImage2D(gl2.TEXTURE_2D, 0, gl2.RGBA, 2, 2, 0, gl2.RGBA, gl2.UNSIGNED_BYTE, new Uint8Array(4 * 4 * 3 + 8));
+    noError(gl2, "rows that are skipped");
+});
+
 Tests.register("WebGL shader errors are in the log", function() {
     var gl = context(1);
     var shader = gl.createShader(gl.FRAGMENT_SHADER);
@@ -751,6 +987,72 @@ Tests.register("WebGL2 transform feedback", function() {
     gl.getBufferSubData(gl.TRANSFORM_FEEDBACK_BUFFER, 0, result);
     Assert.equal(Array.from(result).join(), "2,4,6,8", "transform feedback");
     noError(gl);
+
+    // A draw the buffer has no room for is an error and records nothing : OpenGL records what fits
+    function recorded() {
+        gl.bindBuffer(gl.TRANSFORM_FEEDBACK_BUFFER, out);
+        gl.getBufferSubData(gl.TRANSFORM_FEEDBACK_BUFFER, 0, result);
+        gl.bindBuffer(gl.TRANSFORM_FEEDBACK_BUFFER, null);
+        return Array.from(result).join();
+    }
+
+    gl.bindBuffer(gl.TRANSFORM_FEEDBACK_BUFFER, out);
+    gl.bufferData(gl.TRANSFORM_FEEDBACK_BUFFER, new Float32Array(4), gl.STATIC_READ);
+    gl.bindBuffer(gl.TRANSFORM_FEEDBACK_BUFFER, null);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array([0, 1, 2, 3]), gl.STATIC_DRAW);
+    gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, tf);
+    gl.enable(gl.RASTERIZER_DISCARD);
+
+    gl.beginTransformFeedback(gl.POINTS);
+    gl.drawArrays(gl.POINTS, 0, 3);
+    noError(gl, "three vertices of four");
+    gl.drawArrays(gl.POINTS, 0, 2);
+    Assert.equal(gl.getError(), gl.INVALID_OPERATION, "two more vertices than the buffer takes");
+    gl.drawElements(gl.POINTS, 1, gl.UNSIGNED_SHORT, 0);
+    Assert.equal(gl.getError(), gl.INVALID_OPERATION, "indices while it records");
+    // What overflowed 32 bits when multiplied crashed the driver
+    gl.drawArraysInstanced(gl.POINTS, 0, 1 << 16, 1 << 16);
+    Assert.equal(gl.getError(), gl.INVALID_OPERATION, "65536 times 65536 vertices");
+    gl.pauseTransformFeedback();
+    gl.drawElements(gl.POINTS, 1, gl.UNSIGNED_SHORT, 0);
+    noError(gl, "indices while it's paused");
+    gl.resumeTransformFeedback();
+    gl.drawArrays(gl.POINTS, 3, 1);
+    noError(gl, "the last vertex");
+    gl.deleteTransformFeedback(tf);
+    Assert.equal(gl.getError(), gl.INVALID_OPERATION, "deleted while it records");
+    gl.endTransformFeedback();
+    Assert.equal(recorded(), "2,4,6,8", "what was recorded");
+
+    // A part of the buffer : what bindBufferRange() gives
+    gl.bindBufferRange(gl.TRANSFORM_FEEDBACK_BUFFER, 0, out, 8, 8);
+    gl.beginTransformFeedback(gl.POINTS);
+    gl.drawArrays(gl.POINTS, 0, 3);
+    Assert.equal(gl.getError(), gl.INVALID_OPERATION, "three vertices in a range of two");
+    gl.drawArrays(gl.POINTS, 0, 2);
+    noError(gl, "two vertices in a range of two");
+    gl.endTransformFeedback();
+    Assert.equal(recorded(), "2,4,2,4", "what was recorded in the range");
+
+    gl.disable(gl.RASTERIZER_DISCARD);
+    gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
+    noError(gl, "after the feedbacks");
+
+    // A level of a texture copied from another level of the same one (the driver divided by zero)
+    var levels = gl.createTexture(), reader = gl.createFramebuffer();
+    gl.bindTexture(gl.TEXTURE_2D, levels);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 8, 8, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(8 * 8 * 4).fill(200));
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, reader);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, levels, 1);
+    Assert.equal(gl.checkFramebufferStatus(gl.FRAMEBUFFER), gl.FRAMEBUFFER_COMPLETE, "a level as a framebuffer");
+    gl.copyTexImage2D(gl.TEXTURE_2D, 2, gl.RGBA8, 0, 0, 2, 2, 0);
+    noError(gl, "a level copied to the next");
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, levels, 2);
+    assertColor(readPixel(gl, 1, 1), [200, 200, 200, 200], "the level that was copied");
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    noError(gl, "after the copy");
 });
 
 Tests.register("WebGL2 shaders : errors, non square matrices, antialias false", function() {
@@ -899,6 +1201,10 @@ Tests.register("WebGL texImage2D of a 2D canvas : on the GPU when premultiplied,
     assertColor(readPixel(gl, 4, 2), red, "read by the CPU : row 0 is the top");
     assertColor(readPixel(gl, 4, 13), blue, "read by the CPU : the bottom");
 
+    upload(false, true);
+    assertColor(readPixel(gl, 4, 2), blue, "read by the CPU, UNPACK_FLIP_Y_WEBGL : row 0 is the bottom");
+    assertColor(readPixel(gl, 4, 13), red, "read by the CPU, UNPACK_FLIP_Y_WEBGL : the top");
+
     upload(true, false);
     assertColor(readPixel(gl, 4, 2), red, "GPU : row 0 is the top");
     assertColor(readPixel(gl, 4, 13), blue, "GPU : the bottom");
@@ -911,6 +1217,55 @@ Tests.register("WebGL texImage2D of a 2D canvas : on the GPU when premultiplied,
     assertColor(readPixel(gl, 2, 2), [0, 0, 0, 0], "GPU, texSubImage2D : around");
     assertColor(readPixel(gl, 12, 10), red, "GPU, texSubImage2D : the top at 8, 8");
     assertColor(readPixel(gl, 12, 20), blue, "GPU, texSubImage2D : the bottom");
+
+    // A canvas gives no more than it has : OpenGL read what was after its pixels
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 64, 64, 0, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+    Assert.equal(gl.getError(), gl.INVALID_OPERATION, "64 by 64 of a canvas of 16 by 16");
+
+    // The images of a 3D texture are one under the other in it : two of 16 by 8 here
+    var layers = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, layers);
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, 16, 8, 3);
+    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, 0, 16, 8, 2, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+    noError(gl, "two images of a canvas");
+    gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, layers, 0, 0);
+    assertColor(readPixel(gl, 4, 4), red, "the first image : the top of the canvas");
+    gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, layers, 0, 1);
+    assertColor(readPixel(gl, 4, 4), blue, "the second : under it");
+    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, 0, 16, 8, 3, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+    Assert.equal(gl.getError(), gl.INVALID_OPERATION, "three images of a canvas that has two");
+
+    // A part of it : the rows are still the ones of the canvas
+    ctx.fillStyle = "#00ff00";
+    ctx.fillRect(8, 0, 8, 16);
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 8, 16, 0, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+    noError(gl, "the left half of a canvas");
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D,
+        gl.getParameter(gl.TEXTURE_BINDING_2D), 0);
+    assertColor(readPixel(gl, 6, 2), red, "the left half : its top");
+    assertColor(readPixel(gl, 6, 13), blue, "the left half : its bottom");
+
+    // From where UNPACK_SKIP_PIXELS and UNPACK_SKIP_ROWS say, and upside down when asked
+    gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 8);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 8, 16, 0, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+    noError(gl, "the right half of a canvas");
+    assertColor(readPixel(gl, 6, 2), [0, 255, 0, 255], "the right half");
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 9, 16, 0, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+    Assert.equal(gl.getError(), gl.INVALID_OPERATION, "9 columns from the ninth one of a canvas that has 16");
+    gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
+    gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 12);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 8, 4, 0, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+    noError(gl, "the last rows of a canvas upside down");
+    assertColor(readPixel(gl, 6, 2), red, "which are its first ones");
+    ctx.fillStyle = "#ff0000";
+    ctx.fillRect(0, 0, 16, 8);
+    ctx.fillStyle = "#0000ff";
+    ctx.fillRect(0, 8, 16, 8);
 
     // Translucent : premultiplied on the GPU, as the pixels read by the CPU are not
     ctx.clearRect(0, 0, 16, 16);
@@ -926,6 +1281,73 @@ Tests.register("WebGL texImage2D of a 2D canvas : on the GPU when premultiplied,
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     noError(gl, "end");
 });
+
+Tests.registerAsync("WebGL2 a part of an image as a texture : its rows, and no more than it has", function(next) {
+    var gl = context(2);
+
+    // 4 by 4, red on the left and green on the right (a BMP of 24 bits : BGR, rows of 12 bytes)
+    var bmp = new DataView(new ArrayBuffer(54 + 48));
+    bmp.setUint16(0, 0x424D);
+    bmp.setUint32(2, 102, true);
+    bmp.setUint32(10, 54, true);
+    bmp.setUint32(14, 40, true);
+    bmp.setInt32(18, 4, true);
+    bmp.setInt32(22, 4, true);
+    bmp.setUint16(26, 1, true);
+    bmp.setUint16(28, 24, true);
+    for (var y = 0; y < 4; y++) {
+        for (var x = 0; x < 4; x++) {
+            bmp.setUint8(54 + y * 12 + x * 3 + (x < 2 ? 2 : 1), 255);
+        }
+    }
+
+    var img = new Image();
+
+    img.onload = function() {
+        var tex = gl.createTexture();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+
+        // Rows of 2 pixels read every 4 : read one after the other, every other row was green
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 2, 4, 0, gl.RGBA, gl.UNSIGNED_BYTE, img);
+        noError(gl, "the left half of an image");
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+        for (var y = 0; y < 4; y++) {
+            assertColor(readPixel(gl, 1, y), [255, 0, 0, 255], "row " + y + " of the left half");
+        }
+
+        // The driver read what was after the pixels
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 64, 64, 0, gl.RGBA, gl.UNSIGNED_BYTE, img);
+        Assert.equal(gl.getError(), gl.INVALID_OPERATION, "64 by 64 of an image of 4 by 4");
+
+        // From where UNPACK_SKIP_PIXELS and UNPACK_SKIP_ROWS say
+        gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 2);
+        gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 1);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 2, 3, 0, gl.RGBA, gl.UNSIGNED_BYTE, img);
+        noError(gl, "the right half of an image");
+        for (var y = 0; y < 3; y++) {
+            assertColor(readPixel(gl, 0, y), [0, 255, 0, 255], "row " + y + " of the right half");
+        }
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 2, 4, 0, gl.RGBA, gl.UNSIGNED_BYTE, img);
+        Assert.equal(gl.getError(), gl.INVALID_OPERATION, "4 rows from the second one of an image that has 4");
+
+        // Whole, the parameters of the rows of an array aren't about it
+        gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 3);
+        gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 3);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+        noError(gl, "the whole image");
+        Assert.equal(gl.getParameter(gl.UNPACK_SKIP_ROWS), 3, "and they stay what they were");
+        assertColor(readPixel(gl, 0, 3), [255, 0, 0, 255], "its left");
+        assertColor(readPixel(gl, 3, 0), [0, 255, 0, 255], "its right");
+
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        next();
+    };
+    img.onerror = function(ev) {
+        throw new Error("Failed to decode the image : " + ev.error);
+    };
+    img.src = bmp.buffer;
+}, 3000);
 
 Tests.registerAsync("WebGL2 the framebuffers bound for reading and drawing stay bound across frames", function(next) {
     var canvas = new Canvas(16, 16);
@@ -977,6 +1399,20 @@ Tests.registerAsync("WebGL2 a canvas resized then drawn once shows that drawing,
     gl.bindTexture(gl.TEXTURE_2D, tex);
     var rb = gl.createRenderbuffer();
     gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+    // A buffer bound for pixels, and rows to skip : about the pixels of the application, not about the
+    // drawing buffer nidium makes and reads (the process ended on the resize, and wrote out of the picture)
+    var pixels = gl.createBuffer(), packed = gl.createBuffer();
+    gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, pixels);
+    gl.bufferData(gl.PIXEL_UNPACK_BUFFER, 16, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, packed);
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, 16, gl.STATIC_READ);
+    gl.pixelStorei(gl.PACK_SKIP_ROWS, 8);
+    gl.pixelStorei(gl.PACK_SKIP_PIXELS, 8);
+    Assert.equal(canvas.toDataURL().substr(0, 22), "data:image/png;base64,", "a picture of the canvas");
+    noError(gl, "a picture of the canvas");
+    gl.pixelStorei(gl.PACK_SKIP_ROWS, 0);
+    gl.pixelStorei(gl.PACK_SKIP_PIXELS, 0);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     gl.enable(gl.CULL_FACE);
     gl.frontFace(gl.CW);
 
@@ -997,6 +1433,8 @@ Tests.registerAsync("WebGL2 a canvas resized then drawn once shows that drawing,
 
         Assert.strictEqual(gl.getParameter(gl.TEXTURE_BINDING_2D), tex, "TEXTURE_BINDING_2D kept");
         Assert.strictEqual(gl.getParameter(gl.RENDERBUFFER_BINDING), rb, "RENDERBUFFER_BINDING kept");
+        Assert.strictEqual(gl.getParameter(gl.PIXEL_UNPACK_BUFFER_BINDING), pixels, "PIXEL_UNPACK_BUFFER_BINDING kept");
+        gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
         Assert.strictEqual(gl.getParameter(gl.CULL_FACE), true, "CULL_FACE kept");
         Assert.equal(gl.getParameter(gl.FRONT_FACE), gl.CW, "FRONT_FACE kept");
         Assert.deepEqual(Array.from(gl.getParameter(gl.COLOR_CLEAR_VALUE)), [0, 1, 0, 1], "COLOR_CLEAR_VALUE kept");

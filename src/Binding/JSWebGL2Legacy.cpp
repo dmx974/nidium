@@ -608,8 +608,46 @@ bool JSWebGLRenderingContext::texImage(v8::Isolate *cx, JSCallArgs &args, int di
         return false;
     }
 
-    /* The pixels of an Image or of a Canvas */
+    /* The pixels of an Image or of a Canvas, and the size of what was read of it */
     uint8_t *imagePixels = nullptr;
+    int srcWidth = 0, srcHeight = 0;
+    /*
+        The part of a picture that is asked, with the forms that have a size
+        (WebGL 2) : it starts at UNPACK_SKIP_PIXELS and UNPACK_SKIP_ROWS, and
+        the images of a 3D texture are one under the other,
+        UNPACK_IMAGE_HEIGHT rows apart. The forms of WebGL 1 take the whole
+        picture, whatever these say.
+    */
+    WebGLPixelStore part;
+
+    if (sized && m_Version >= 2) {
+        part.skipPixels = m_Unpack.skipPixels;
+        part.skipRows   = m_Unpack.skipRows;
+
+        if (dims == 3) {
+            part.imageHeight = m_Unpack.imageHeight;
+            part.skipImages  = m_Unpack.skipImages;
+        }
+    }
+
+    /* The columns and the rows of the picture OpenGL reads, from its first ones */
+    auto partColumns = [&]() -> int64_t {
+        return width > 0 && height > 0 && depth > 0
+                   ? static_cast<int64_t>(part.skipPixels) + width
+                   : 0;
+    };
+    auto partRows = [&]() -> int64_t {
+        if (width <= 0 || height <= 0 || depth <= 0) {
+            return 0;
+        }
+
+        int64_t apart = part.imageHeight ? part.imageHeight : height;
+
+        return (dims == 3 ? (static_cast<int64_t>(part.skipImages) + depth - 1)
+                                * apart
+                          : 0)
+               + part.skipRows + height;
+    };
 
 #ifndef NIDIUM_WEBGL_ANGLE
     /*
@@ -622,6 +660,12 @@ bool JSWebGLRenderingContext::texImage(v8::Isolate *cx, JSCallArgs &args, int di
 
         if (!image || dims != 2 || (format != GL_RGBA && format != GL_RGB) || type != GL_UNSIGNED_BYTE
             || (!opaque && !this->hasFlag(Canvas3DContext::kUNPACK_PREMULTIPLY_ALPHA_WEBGL_Flag))) {
+            return false;
+        }
+        /* A part of it : the copy is of the whole image */
+        if (sized
+            && (part.skipPixels || part.skipRows || width != image->width()
+                || height != image->height())) {
             return false;
         }
         if (target != GL_TEXTURE_2D
@@ -665,6 +709,8 @@ bool JSWebGLRenderingContext::texImage(v8::Isolate *cx, JSCallArgs &args, int di
                 height = img->getHeight();
             }
 
+            srcWidth    = img->getWidth();
+            srcHeight   = img->getHeight();
             imagePixels = static_cast<uint8_t *>(malloc(img->getSize()));
 
             if (!imagePixels
@@ -698,6 +744,8 @@ bool JSWebGLRenderingContext::texImage(v8::Isolate *cx, JSCallArgs &args, int di
 #endif
 
             /* Read back (a format the GPU copy doesn't give) : RGBA, opaque, at its size */
+            srcWidth  = frame->width();
+            srcHeight = frame->height();
             imagePixels = static_cast<uint8_t *>(malloc(static_cast<size_t>(frame->width()) * frame->height() * 4));
             SkImageInfo info = SkImageInfo::Make(frame->width(), frame->height(), kRGBA_8888_SkColorType,
                                                  kUnpremul_SkAlphaType);
@@ -748,14 +796,78 @@ bool JSWebGLRenderingContext::texImage(v8::Isolate *cx, JSCallArgs &args, int di
             }
 #endif
 
-            imagePixels = static_cast<uint8_t *>(malloc(width * height * 4));
+            /*
+                What is asked is read, from the first row and the first
+                column the part needs, and no more than the canvas has : the
+                sizes are the ones of the application.
+            */
+            int canvasWidth = 0, canvasHeight = 0;
+
+            ctx->getSize(&canvasWidth, &canvasHeight);
+
+            if (width < 0 || height < 0 || depth < 0) {
+                this->generateError(NGL_INVALID_VALUE, "a negative size");
+                return true;
+            }
+
+            int64_t columns = partColumns(), rows = partRows();
+
+            if (sized && (columns > canvasWidth || rows > canvasHeight)) {
+                this->generateError(NGL_INVALID_OPERATION,
+                                    "more pixels than the canvas has");
+                return true;
+            }
+
+            /* Zeros where the canvas has nothing */
+            size_t rowBytes = static_cast<size_t>(columns) * 4;
+            size_t bytes    = rowBytes * static_cast<size_t>(rows);
+
+            imagePixels = static_cast<uint8_t *>(calloc(1, bytes ? bytes : 1));
             if (!imagePixels) {
                 JSUtils::ReportOutOfMemory(cx);
                 return false;
             }
 
-            static_cast<Canvas2DContext *>(ctx)->getSkiaContext()->readPixels(
-                0, 0, width, height, imagePixels);
+            if (bytes) {
+                /*
+                    UNPACK_FLIP_Y_WEBGL : the picture is the canvas upside
+                    down, whose first rows are the last ones of the canvas
+                */
+                bool flip
+                    = this->hasFlag(Canvas3DContext::kUNPACK_FLIP_Y_WEBGL_Flag);
+                int top
+                    = flip && sized ? canvasHeight - static_cast<int>(rows) : 0;
+
+                static_cast<Canvas2DContext *>(ctx)
+                    ->getSkiaContext()
+                    ->readPixels(top, 0, static_cast<int>(columns),
+                                 static_cast<int>(rows), imagePixels);
+
+                if (flip) {
+                    for (int64_t first = 0, last = rows - 1; first < last;
+                         first++, last--) {
+                        std::swap_ranges(imagePixels + first * rowBytes,
+                                         imagePixels + (first + 1) * rowBytes,
+                                         imagePixels + last * rowBytes);
+                    }
+                }
+            }
+
+            srcWidth  = static_cast<int>(columns);
+            srcHeight = static_cast<int>(rows);
+        }
+    }
+
+    if (imagePixels) {
+        /* OpenGL reads what the size says, whatever was read of the picture */
+        if (width < 0 || height < 0 || depth < 0 || partColumns() > srcWidth
+            || partRows() > srcHeight) {
+            free(imagePixels);
+            this->generateError(width < 0 || height < 0 || depth < 0
+                                    ? NGL_INVALID_VALUE
+                                    : NGL_INVALID_OPERATION,
+                                "more pixels than the picture has");
+            return true;
         }
     }
 
@@ -771,14 +883,38 @@ bool JSWebGLRenderingContext::texImage(v8::Isolate *cx, JSCallArgs &args, int di
     const void *pixels = imagePixels;
     /* Where a small typed array of pixels is read */
     JSUtils::ViewStorage storage;
-
+    bool unpackBuffer
+        = !this->getBound(WebGLResource::kBuffer, GL_PIXEL_UNPACK_BUFFER)
+               .IsEmpty();
 
     if (!imagePixels) {
-        if (source->IsNumber()) {
-            /* An offset in the PIXEL_UNPACK_BUFFER */
-            pixels = reinterpret_cast<const void *>(static_cast<intptr_t>(source.As<v8::Number>()->Value()));
+        if (!source->IsObject() && !source->IsNullOrUndefined()) {
+            /*
+                A number, or what would be made one : an offset in the
+                PIXEL_UNPACK_BUFFER, which WebGL 1 doesn't have, and an
+                address for OpenGL when none is bound
+            */
+            double offset
+                = source->IsNumber() ? source.As<v8::Number>()->Value() : 0;
+
+            if (m_Version < 2) {
+                JSUtils::ThrowTypeError(cx,
+                                        "The pixels aren't an ArrayBufferView");
+                return false;
+            }
+
+            if (!unpackBuffer || !(offset >= 0)) {
+                this->generateError(
+                    offset >= 0 ? NGL_INVALID_OPERATION : NGL_INVALID_VALUE,
+                    "pixels at an offset and no PIXEL_UNPACK_BUFFER");
+                return true;
+            }
+
+            pixels
+                = reinterpret_cast<const void *>(static_cast<intptr_t>(offset));
         } else if (source->IsObject()) {
             WebGLBufferSource src;
+            uint64_t needed = 0;
 
             if (!ReadWebGLBufferSource(source, &storage, &src)
                 || srcOffset * src.elementSize > src.byteLength) {
@@ -786,10 +922,58 @@ bool JSWebGLRenderingContext::texImage(v8::Isolate *cx, JSCallArgs &args, int di
                 return false;
             }
 
+            /*
+                OpenGL reads what the size, the format and pixelStorei() say,
+                whatever the array has : past its end when it's too small
+            */
+            if (!PixelDataSize(format, type, width, height,
+                               dims == 3 ? depth : 1, m_Unpack, &needed)) {
+                this->generateError(NGL_INVALID_ENUM,
+                                    "the format or the type of the pixels");
+                return true;
+            }
+            if (unpackBuffer
+                || needed > src.byteLength - srcOffset * src.elementSize) {
+                this->generateError(NGL_INVALID_OPERATION,
+                                    "the array of pixels is too small (or a "
+                                    "PIXEL_UNPACK_BUFFER is bound)");
+                return true;
+            }
+
             pixels = src.data + srcOffset * src.elementSize;
         } else if (sub) {
             JSUtils::ReportError(cx, "Invalid pixels");
             return false;
+        }
+    }
+
+    /*
+        The pixels of a picture are its rows, one after the other, and the
+        part of it that is asked was checked above : what pixelStorei() says
+        of the rows of an array isn't about them (and OpenGL would read out
+        of them)
+    */
+    bool resetUnpack        = imagePixels
+                              && (m_Unpack.alignment > 4 || m_Unpack.rowLength
+                                  || m_Unpack.skipPixels || m_Unpack.skipRows
+                                  || m_Unpack.imageHeight || m_Unpack.skipImages
+                                  || unpackBuffer || width != srcWidth);
+    GLint boundUnpackBuffer = 0;
+
+    if (resetUnpack) {
+        GL_CALL(this, PixelStorei(GL_UNPACK_ALIGNMENT, 4));
+        /* A part of a picture : its rows are still the ones of the picture */
+        GL_CALL(this, PixelStorei(GL_UNPACK_ROW_LENGTH,
+                                  width != srcWidth ? srcWidth : 0));
+        GL_CALL(this, PixelStorei(GL_UNPACK_SKIP_PIXELS, part.skipPixels));
+        GL_CALL(this, PixelStorei(GL_UNPACK_SKIP_ROWS, part.skipRows));
+        GL_CALL(this, PixelStorei(GL_UNPACK_IMAGE_HEIGHT, part.imageHeight));
+        GL_CALL(this, PixelStorei(GL_UNPACK_SKIP_IMAGES, part.skipImages));
+
+        if (unpackBuffer) {
+            GL_CALL(this, GetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING,
+                                      &boundUnpackBuffer));
+            GL_CALL(this, BindBuffer(GL_PIXEL_UNPACK_BUFFER, 0));
         }
     }
 
@@ -811,6 +995,21 @@ bool JSWebGLRenderingContext::texImage(v8::Isolate *cx, JSCallArgs &args, int di
                                      border, uploadFormat, uploadType, pixels));
         }
 #endif
+    }
+
+    if (resetUnpack) {
+        GL_CALL(this, PixelStorei(GL_UNPACK_ALIGNMENT, m_Unpack.alignment));
+        GL_CALL(this, PixelStorei(GL_UNPACK_ROW_LENGTH, m_Unpack.rowLength));
+        GL_CALL(this, PixelStorei(GL_UNPACK_SKIP_PIXELS, m_Unpack.skipPixels));
+        GL_CALL(this, PixelStorei(GL_UNPACK_SKIP_ROWS, m_Unpack.skipRows));
+        GL_CALL(this,
+                PixelStorei(GL_UNPACK_IMAGE_HEIGHT, m_Unpack.imageHeight));
+        GL_CALL(this, PixelStorei(GL_UNPACK_SKIP_IMAGES, m_Unpack.skipImages));
+
+        if (unpackBuffer) {
+            GL_CALL(this,
+                    BindBuffer(GL_PIXEL_UNPACK_BUFFER, boundUnpackBuffer));
+        }
     }
 
     free(imagePixels);
@@ -989,7 +1188,19 @@ static bool CompressedTexImage(JSWebGLRenderingContext *ctx, v8::Isolate *cx, JS
 
 
     if (data->IsNumber()) {
-        /* compressedTexImage*D(..., imageSize, offset) with a PIXEL_UNPACK_BUFFER */
+        /*
+            compressedTexImage*D(..., imageSize, offset) with a
+            PIXEL_UNPACK_BUFFER : without one the offset is an address
+        */
+        if (ctx->version() < 2
+            || ctx->getBound(WebGLResource::kBuffer, GL_PIXEL_UNPACK_BUFFER)
+                   .IsEmpty()) {
+            ctx->generateError(
+                NGL_INVALID_OPERATION,
+                "compressed pixels at an offset and no PIXEL_UNPACK_BUFFER");
+            return true;
+        }
+
         size   = static_cast<GLsizei>(data.As<v8::Number>()->Value());
         pixels = reinterpret_cast<const void *>(static_cast<intptr_t>(srcOffset));
     } else {
@@ -1168,6 +1379,22 @@ bool JSWebGLRenderingContext::JS_readPixels(v8::Isolate *cx, JSCallArgs &args)
         type = GL_HALF_FLOAT;
     }
 
+    bool packBuffer
+        = !this->getBound(WebGLResource::kBuffer, GL_PIXEL_PACK_BUFFER)
+               .IsEmpty();
+
+    if (dst->IsNumber()) {
+        /* An offset in the PIXEL_PACK_BUFFER : an address OpenGL writes at when none is bound */
+        double offset = dst.As<v8::Number>()->Value();
+
+        if (m_Version < 2 || !packBuffer || !(offset >= 0)) {
+            this->generateError(
+                offset >= 0 ? NGL_INVALID_OPERATION : NGL_INVALID_VALUE,
+                "readPixels() at an offset and no PIXEL_PACK_BUFFER");
+            return true;
+        }
+    }
+
     GLint previous;
     this->bindReadFramebuffer(&previous);
 
@@ -1176,12 +1403,29 @@ bool JSWebGLRenderingContext::JS_readPixels(v8::Isolate *cx, JSCallArgs &args)
                                  reinterpret_cast<void *>(static_cast<intptr_t>(dst.As<v8::Number>()->Value()))));
     } else {
         WebGLBufferSource src;
+        uint64_t needed = 0;
 
         if (!dst->IsObject() || !GetWebGLBufferSource(dst, &src)
             || dstOffset * src.elementSize > src.byteLength) {
             this->restoreReadFramebuffer(previous);
             JSUtils::ReportError(cx, "Invalid pixels");
             return false;
+        }
+
+        /* OpenGL writes what the size and the format say, whatever the array has : past its end */
+        if (!PixelDataSize(format, type, width, height, 1, m_Pack, &needed)) {
+            this->restoreReadFramebuffer(previous);
+            this->generateError(NGL_INVALID_ENUM,
+                                "the format or the type of readPixels()");
+            return true;
+        }
+        if (packBuffer
+            || needed > src.byteLength - dstOffset * src.elementSize) {
+            this->restoreReadFramebuffer(previous);
+            this->generateError(NGL_INVALID_OPERATION,
+                                "the array of readPixels() is too small (or a "
+                                "PIXEL_PACK_BUFFER is bound)");
+            return true;
         }
 
         GL_CALL(this, ReadPixels(x, y, width, height, format, type,
@@ -2269,9 +2513,21 @@ v8::Local<v8::Value> JSWebGLRenderingContext::JS_getVertexAttrib(v8::Isolate *cx
             GL_CALL(this, GetVertexAttribiv(index, pname, &i));
             return v8::Boolean::New(cx, i != 0);
         }
-        case NGL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING:
-            /* TODO : the object of the buffer */
-            return v8::Null(cx);
+        case NGL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING: {
+            /* The one the vertex array keeps (attribPointer()) */
+            WebGLVertexArrayState &state = this->arrayState();
+
+            if (index >= state.buffers.size()) {
+                this->generateError(NGL_INVALID_VALUE,
+                                    "the index of an attribute");
+                return v8::Null(cx);
+            }
+
+            v8::Local<v8::Object> buffer = state.buffers[index].get(cx);
+
+            return buffer.IsEmpty() ? v8::Null(cx).As<v8::Value>()
+                                    : buffer.As<v8::Value>();
+        }
         default: {
             GLint i = 0;
             GL_CALL(this, GetVertexAttribiv(index, pname, &i));
@@ -2303,6 +2559,10 @@ void JSWebGLRenderingContext::JS_vertexAttribI4ui(GLuint index, GLuint x, GLuint
 
 void JSWebGLRenderingContext::JS_vertexAttribIPointer(GLuint index, GLint size, GLenum type, GLsizei stride, int64_t offset)
 {
+    if (!this->attribPointer(m_Cx, index, size, type, stride, offset, true)) {
+        return;
+    }
+
     GL_CALL(this, VertexAttribIPointer(index, size, type, stride,
                                        reinterpret_cast<void *>(static_cast<intptr_t>(offset))));
 }
@@ -2314,11 +2574,24 @@ void JSWebGLRenderingContext::JS_vertexAttribDivisor(GLuint index, GLuint diviso
 
 void JSWebGLRenderingContext::JS_drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLsizei instances)
 {
+    if (!this->canDraw(false) || !this->feedbackTakes(mode, count, instances)) {
+        return;
+    }
+
     GL_CALL(this, DrawArraysInstanced(mode, first, count, instances));
 }
 
 void JSWebGLRenderingContext::JS_drawElementsInstanced(GLenum mode, GLsizei count, GLenum type, int64_t offset, GLsizei instances)
 {
+    if (!this->canDraw(true)) {
+        return;
+    }
+
+    if (offset < 0) {
+        this->generateError(NGL_INVALID_VALUE, "a negative offset");
+        return;
+    }
+
     GL_CALL(this, DrawElementsInstanced(mode, count, type,
                                         reinterpret_cast<void *>(static_cast<intptr_t>(offset)),
                                         instances));
@@ -2326,6 +2599,15 @@ void JSWebGLRenderingContext::JS_drawElementsInstanced(GLenum mode, GLsizei coun
 
 void JSWebGLRenderingContext::JS_drawRangeElements(GLenum mode, GLuint start, GLuint end, GLsizei count, GLenum type, int64_t offset)
 {
+    if (!this->canDraw(true)) {
+        return;
+    }
+
+    if (offset < 0) {
+        this->generateError(NGL_INVALID_VALUE, "a negative offset");
+        return;
+    }
+
     GL_CALL(this, DrawRangeElements(mode, start, end, count, type,
                                     reinterpret_cast<void *>(static_cast<intptr_t>(offset))));
 }
@@ -2339,19 +2621,40 @@ v8::Local<v8::Object> JSWebGLRenderingContext::JS_createVertexArray(v8::Isolate 
     return JSWebGLVertexArrayObject::CreateObject(cx, new JSWebGLVertexArrayObject(vao, this));
 }
 
+JSWebGLVertexArrayObject::~JSWebGLVertexArrayObject()
+{
+    /* Its context, if it's still there, isn't told by release() that it was the one bound */
+    if (m_WebGLCtx && m_WebGLCtx->m_VertexArray == this) {
+        m_WebGLCtx->m_VertexArray = nullptr;
+    }
+}
+
 void JSWebGLRenderingContext::JS_bindVertexArray(v8::Isolate *cx, JSWebGLVertexArrayObject *vao)
 {
+    if (vao && vao->m_WebGLCtx != this) {
+        /* Deleted (OpenGL would bind none : nothing can be drawn then) or of another context */
+        this->generateError(
+            NGL_INVALID_OPERATION,
+            "a vertex array that was deleted, or of another context");
+        return;
+    }
+
     if (!vao) {
         v8::Local<v8::Object> thisobj = this->getJSObject();
         WebGLResource::Unbind(thisobj, WebGLResource::kVertexArray);
 
         /* The one of the context (see Canvas3DContext::getDefaultVertexArray()) */
         GL_CALL(this, BindVertexArray(this->getDefaultVertexArray()));
-        return;
+    } else {
+        vao->bind();
+        GL_CALL(this, BindVertexArray(vao->id()));
     }
 
-    vao->bind();
-    GL_CALL(this, BindVertexArray(vao->id()));
+    m_VertexArray = vao;
+
+    /* The buffer of the indices is the one of the vertex array */
+    this->setBound(WebGLResource::kBuffer, NGL_ELEMENT_ARRAY_BUFFER,
+                   this->arrayState().elements.get(cx));
 }
 
 void JSWebGLRenderingContext::JS_deleteVertexArray(v8::Isolate *cx, JSWebGLVertexArrayObject *vao)
@@ -2614,6 +2917,12 @@ v8::Local<v8::Object> JSWebGLRenderingContext::JS_createTransformFeedback(v8::Is
 
 void JSWebGLRenderingContext::JS_deleteTransformFeedback(JSWebGLTransformFeedback *tf)
 {
+    if (tf && m_Feedbacks.count(tf->id())) {
+        this->generateError(NGL_INVALID_OPERATION,
+                            "a transform feedback that records isn't deleted");
+        return;
+    }
+
     if (tf) {
         tf->release();
     }
@@ -2634,24 +2943,176 @@ void JSWebGLRenderingContext::JS_bindTransformFeedback(GLenum target, JSWebGLTra
     GL_CALL(this, BindTransformFeedback(target, tf ? tf->id() : 0));
 }
 
+/* The number of values of 4 bytes a varying of this type records */
+static uint64_t FeedbackComponents(GLenum type)
+{
+    switch (type) {
+        case GL_FLOAT_VEC2:
+        case GL_INT_VEC2:
+        case GL_UNSIGNED_INT_VEC2:
+            return 2;
+        case GL_FLOAT_VEC3:
+        case GL_INT_VEC3:
+        case GL_UNSIGNED_INT_VEC3:
+            return 3;
+        case GL_FLOAT_VEC4:
+        case GL_INT_VEC4:
+        case GL_UNSIGNED_INT_VEC4:
+        case GL_FLOAT_MAT2:
+            return 4;
+        case GL_FLOAT_MAT2x3:
+        case GL_FLOAT_MAT3x2:
+            return 6;
+        case GL_FLOAT_MAT2x4:
+        case GL_FLOAT_MAT4x2:
+            return 8;
+        case GL_FLOAT_MAT3:
+            return 9;
+        case GL_FLOAT_MAT3x4:
+        case GL_FLOAT_MAT4x3:
+            return 12;
+        case GL_FLOAT_MAT4:
+            return 16;
+        default:
+            return 1;
+    }
+}
+
+uint64_t JSWebGLRenderingContext::feedbackRoom()
+{
+    GLint program = 0, mode = 0, varyings = 0;
+
+    GL_CALL(this, GetIntegerv(GL_CURRENT_PROGRAM, &program));
+    if (!program) {
+        return 0;
+    }
+
+    GL_CALL(this,
+            GetProgramiv(program, GL_TRANSFORM_FEEDBACK_BUFFER_MODE, &mode));
+    GL_CALL(this,
+            GetProgramiv(program, GL_TRANSFORM_FEEDBACK_VARYINGS, &varyings));
+
+    /* The bytes the buffer bound at an index has, from where it's bound */
+    auto bytesAt = [this](GLuint index) -> uint64_t {
+        GLint buffer = 0, previous = 0;
+        GLint64 start = 0, size = 0, whole = 0;
+
+        GL_CALL(this, GetIntegeri_v(GL_TRANSFORM_FEEDBACK_BUFFER_BINDING, index,
+                                    &buffer));
+        if (!buffer) {
+            return 0;
+        }
+
+        GL_CALL(this, GetInteger64i_v(GL_TRANSFORM_FEEDBACK_BUFFER_START, index,
+                                      &start));
+        GL_CALL(this, GetInteger64i_v(GL_TRANSFORM_FEEDBACK_BUFFER_SIZE, index,
+                                      &size));
+
+        /* The binding of a target has the name of the target */
+        GL_CALL(this, GetIntegerv(GL_COPY_WRITE_BUFFER, &previous));
+        GL_CALL(this, BindBuffer(GL_COPY_WRITE_BUFFER, buffer));
+        GL_CALL(this, GetBufferParameteri64v(GL_COPY_WRITE_BUFFER,
+                                             GL_BUFFER_SIZE, &whole));
+        GL_CALL(this, BindBuffer(GL_COPY_WRITE_BUFFER, previous));
+
+        if (start < 0 || start >= whole) {
+            return 0;
+        }
+
+        /* bindBufferBase() : the whole buffer */
+        return static_cast<uint64_t>(size > 0 ? std::min(size, whole - start)
+                                              : whole - start);
+    };
+
+    uint64_t room = UINT64_MAX, interleaved = 0;
+
+    for (GLint i = 0; i < varyings; i++) {
+        char name[256];
+        GLsizei length = 0, size = 0;
+        GLenum type = 0;
+
+        GL_CALL(this, GetTransformFeedbackVarying(program, i, sizeof(name),
+                                                  &length, &size, &type, name));
+
+        uint64_t bytes = static_cast<uint64_t>(std::max<GLsizei>(size, 1))
+                         * FeedbackComponents(type) * 4;
+
+        if (mode == GL_SEPARATE_ATTRIBS) {
+            room = std::min(room, bytesAt(i) / bytes);
+        } else {
+            interleaved += bytes;
+        }
+    }
+
+    if (mode != GL_SEPARATE_ATTRIBS && interleaved) {
+        room = bytesAt(0) / interleaved;
+    }
+
+    return room == UINT64_MAX ? 0 : room;
+}
+
 void JSWebGLRenderingContext::JS_beginTransformFeedback(GLenum primitiveMode)
 {
+    /* GL_TRANSFORM_FEEDBACK_ACTIVE, which OpenGL 4.0 names otherwise */
+    static const GLenum kActive = 0x8E24;
+    GLint name                  = 0;
+    GLboolean was = GL_FALSE, active = GL_FALSE;
+
+    GL_CALL(this, GetIntegerv(GL_TRANSFORM_FEEDBACK_BINDING, &name));
+    GL_CALL(this, GetBooleanv(kActive, &was));
+
     GL_CALL(this, BeginTransformFeedback(primitiveMode));
+
+    /* Already recording : an error, and what it can take didn't change */
+    if (was) {
+        return;
+    }
+
+    GL_CALL(this, GetBooleanv(kActive, &active));
+
+    if (active) {
+        Feedback &feedback = m_Feedbacks[static_cast<GLuint>(name)];
+
+        feedback.paused = false;
+        feedback.mode   = primitiveMode;
+        feedback.room   = this->feedbackRoom();
+    }
 }
 
 void JSWebGLRenderingContext::JS_endTransformFeedback()
 {
+    GLint name = 0;
+
+    GL_CALL(this, GetIntegerv(GL_TRANSFORM_FEEDBACK_BINDING, &name));
     GL_CALL(this, EndTransformFeedback());
+
+    m_Feedbacks.erase(static_cast<GLuint>(name));
 }
 
 void JSWebGLRenderingContext::JS_pauseTransformFeedback()
 {
+    GLint name = 0;
+
+    GL_CALL(this, GetIntegerv(GL_TRANSFORM_FEEDBACK_BINDING, &name));
     GL_CALL(this, PauseTransformFeedback());
+
+    auto found = m_Feedbacks.find(static_cast<GLuint>(name));
+    if (found != m_Feedbacks.end()) {
+        found->second.paused = true;
+    }
 }
 
 void JSWebGLRenderingContext::JS_resumeTransformFeedback()
 {
+    GLint name = 0;
+
+    GL_CALL(this, GetIntegerv(GL_TRANSFORM_FEEDBACK_BINDING, &name));
     GL_CALL(this, ResumeTransformFeedback());
+
+    auto found = m_Feedbacks.find(static_cast<GLuint>(name));
+    if (found != m_Feedbacks.end()) {
+        found->second.paused = false;
+    }
 }
 
 bool JSWebGLRenderingContext::JS_transformFeedbackVaryings(v8::Isolate *cx, JSCallArgs &args)
