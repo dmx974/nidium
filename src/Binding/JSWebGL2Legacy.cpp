@@ -83,6 +83,24 @@ bool GetWebGLBufferSource(v8::Local<v8::Value> val, WebGLBufferSource *out)
     return true;
 }
 
+bool ReadWebGLBufferSource(v8::Local<v8::Value> val,
+                           JSUtils::ViewStorage *storage,
+                           WebGLBufferSource *out)
+{
+    uint8_t *data;
+    size_t length;
+
+    if (val.IsEmpty() || !JSUtils::ReadBufferData(val, storage, &data, &length)) {
+        return false;
+    }
+
+    out->data        = data;
+    out->byteLength  = length;
+    out->elementSize = val->IsTypedArray() ? TypedArrayElementSize(val) : 1;
+
+    return true;
+}
+
 [[maybe_unused]] static v8::Local<v8::Object> NewUint32Array(v8::Isolate *cx, const GLuint *values, size_t count)
 {
     v8::Local<v8::Object> obj = v8::Uint32Array::New(v8::ArrayBuffer::New(cx, (count) * 4), 0, count);
@@ -724,6 +742,8 @@ bool JSWebGLRenderingContext::texImage(v8::Isolate *cx, JSCallArgs &args, int di
     }
 
     const void *pixels = imagePixels;
+    /* Where a small typed array of pixels is read */
+    JSUtils::ViewStorage storage;
 
 
     if (!imagePixels) {
@@ -733,7 +753,7 @@ bool JSWebGLRenderingContext::texImage(v8::Isolate *cx, JSCallArgs &args, int di
         } else if (source->IsObject()) {
             WebGLBufferSource src;
 
-            if (!GetWebGLBufferSource(source, &src)
+            if (!ReadWebGLBufferSource(source, &storage, &src)
                 || srcOffset * src.elementSize > src.byteLength) {
                 JSUtils::ReportError(cx, "Invalid pixels");
                 return false;

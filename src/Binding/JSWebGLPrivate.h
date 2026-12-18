@@ -102,6 +102,11 @@ struct WebGLBufferSource
 
 bool GetWebGLBufferSource(v8::Local<v8::Value> val, WebGLBufferSource *out);
 
+/* The same for what is only read : a small typed array is copied in |storage| */
+bool ReadWebGLBufferSource(v8::Local<v8::Value> val,
+                           JSUtils::ViewStorage *storage,
+                           WebGLBufferSource *out);
+
 /*
     Translates a shader of WebGL (GLSL ES 1.00, or 3.00 with |webgl2|) to the
     GLSL of the OpenGL context. Null on failure, with the errors in |log|.

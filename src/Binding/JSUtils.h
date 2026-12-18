@@ -547,6 +547,49 @@ public:
         return false;
     }
 
+    /*
+        A typed array of kInHeapViewBytes or less lives in the JS heap (the
+        typed_array_max_size_in_heap of V8) : asking for its buffer (what
+        GetBufferData() and ViewData() do) moves it out of the heap, an
+        allocation and a copy, and it stays heavier. What only reads it gives
+        a storage of this size instead, where it's copied.
+    */
+    static const size_t kInHeapViewBytes = 64;
+
+    struct ViewStorage
+    {
+        alignas(16) uint8_t bytes[kInHeapViewBytes];
+    };
+
+    /*
+        The bytes of a view, to read them before JS runs again : in |storage|
+        when they are in the JS heap. Empty when its buffer was detached.
+    */
+    static std::span<uint8_t> ReadView(v8::Local<v8::Value> val,
+                                       ViewStorage *storage)
+    {
+        return val.As<v8::ArrayBufferView>()->GetContents(
+            std::span<uint8_t>(storage->bytes, sizeof(storage->bytes)));
+    }
+
+    /* GetBufferData(), with a view read by ReadView() */
+    static bool ReadBufferData(v8::Local<v8::Value> val,
+                               ViewStorage *storage,
+                               uint8_t **data,
+                               size_t *len)
+    {
+        if (val.IsEmpty() || !val->IsArrayBufferView()) {
+            return GetBufferData(val, data, len);
+        }
+
+        std::span<uint8_t> bytes = ReadView(val, storage);
+
+        *data = bytes.data();
+        *len  = bytes.size();
+
+        return true;
+    }
+
     /* The first byte of what a view shows of its buffer */
     static void *ViewData(v8::Local<v8::Value> val)
     {

@@ -956,8 +956,9 @@ bool JSWebGLRenderingContext::JS_bufferData(v8::Isolate *cx, JSCallArgs &args)
     }
 
     WebGLBufferSource src;
+    JSUtils::ViewStorage storage;
 
-    if (!GetWebGLBufferSource(data, &src)) {
+    if (!ReadWebGLBufferSource(data, &storage, &src)) {
         JSUtils::ReportError(cx, "Invalid argument");
         return false;
     }
@@ -998,8 +999,9 @@ bool JSWebGLRenderingContext::JS_bufferSubData(v8::Isolate *cx,
     }
 
     WebGLBufferSource src;
+    JSUtils::ViewStorage storage;
 
-    if (!GetWebGLBufferSource(array, &src)) {
+    if (!ReadWebGLBufferSource(array, &storage, &src)) {
         JSUtils::ReportError(cx, "Invalid argument");
         return false;
     }
@@ -2104,14 +2106,16 @@ static JSWebGLUniformLocation *NGL_uniformLocation(v8::Isolate *cx,
 
 /*
     Gives the content of |val| : a typed array of the right type, or a plain
-    array that is converted to one. |holder| owns the data, the caller must
-    not run JS until it's done with it.
+    array that is converted to one. |holder| owns the data, or |storage| when
+    it's a small array (JSUtils::ReadView()) : the caller must not run JS
+    until it's done with it.
 */
-template <typename T, typename IsFn, typename NewFn, typename DataFn>
+template <typename T, typename IsFn, typename NewFn>
 static bool NGL_arrayData(v8::Isolate *cx, v8::Local<v8::Value> val,
-                          v8::Local<v8::Object> *holder, T **data,
+                          v8::Local<v8::Object> *holder,
+                          JSUtils::ViewStorage *storage, T **data,
                           GLsizei *length, const char *typeName, IsFn isType,
-                          NewFn newFromArray, DataFn getData)
+                          NewFn newFromArray)
 {
     bool isarray = false;
 
@@ -2138,37 +2142,33 @@ static bool NGL_arrayData(v8::Isolate *cx, v8::Local<v8::Value> val,
         return false;
     }
 
-    *data   = static_cast<T *>(getData(*holder));
+    *data   = reinterpret_cast<T *>(JSUtils::ReadView(*holder, storage).data());
     *length = static_cast<GLsizei>(holder->As<v8::TypedArray>()->Length());
 
     return true;
 }
 
 static bool NGL_floatArray(v8::Isolate *cx, v8::Local<v8::Value> val,
-                           v8::Local<v8::Object> *holder, GLfloat **data,
+                           v8::Local<v8::Object> *holder,
+                           JSUtils::ViewStorage *storage, GLfloat **data,
                            GLsizei *length)
 {
-    return NGL_arrayData(cx, val, holder, data, length, "Float32",
+    return NGL_arrayData(cx, val, holder, storage, data, length, "Float32",
         [](v8::Local<v8::Object> obj) { return obj->IsFloat32Array(); },
         [](v8::Isolate *cx, v8::Local<v8::Object> arr) {
             return JSUtils::NewTypedArrayFrom<v8::Float32Array>(cx, arr);
-        },
-        [](v8::Local<v8::Object> obj) {
-            return static_cast<float *>(JSUtils::ViewData(obj));
         });
 }
 
 static bool NGL_intArray(v8::Isolate *cx, v8::Local<v8::Value> val,
-                         v8::Local<v8::Object> *holder, GLint **data,
+                         v8::Local<v8::Object> *holder,
+                         JSUtils::ViewStorage *storage, GLint **data,
                          GLsizei *length)
 {
-    return NGL_arrayData(cx, val, holder, data, length, "Int32",
+    return NGL_arrayData(cx, val, holder, storage, data, length, "Int32",
         [](v8::Local<v8::Object> obj) { return obj->IsInt32Array(); },
         [](v8::Isolate *cx, v8::Local<v8::Object> arr) {
             return JSUtils::NewTypedArrayFrom<v8::Int32Array>(cx, arr);
-        },
-        [](v8::Local<v8::Object> obj) {
-            return static_cast<int32_t *>(JSUtils::ViewData(obj));
         });
 }
 
@@ -2261,6 +2261,7 @@ bool NGL_uniformxfv(Canvas3DContext *glctx,
     GLsizei length;
     GLfloat *carray;
     v8::Local<v8::Object> holder;
+    JSUtils::ViewStorage storage;
 
     /* WebGL ignores a null location (a uniform the program doesn't use) */
 
@@ -2272,7 +2273,7 @@ bool NGL_uniformxfv(Canvas3DContext *glctx,
 
     JSWebGLUniformLocation *webglLocation = NGL_uniformLocation(cx, args.get(0));
     if (!webglLocation
-        || !NGL_floatArray(cx, args.get(1), &holder, &carray, &length)
+        || !NGL_floatArray(cx, args.get(1), &holder, &storage, &carray, &length)
         || !NGL_subRange(cx, args, 2, &carray, &length)) {
         return false;
     }
@@ -2356,6 +2357,7 @@ bool NGL_uniformxiv(Canvas3DContext *glctx,
     GLsizei length;
     GLint *carray;
     v8::Local<v8::Object> holder;
+    JSUtils::ViewStorage storage;
 
     /* WebGL ignores a null location (a uniform the program doesn't use) */
 
@@ -2367,7 +2369,7 @@ bool NGL_uniformxiv(Canvas3DContext *glctx,
 
     JSWebGLUniformLocation *webglLocation = NGL_uniformLocation(cx, args.get(0));
     if (!webglLocation
-        || !NGL_intArray(cx, args.get(1), &holder, &carray, &length)
+        || !NGL_intArray(cx, args.get(1), &holder, &storage, &carray, &length)
         || !NGL_subRange(cx, args, 2, &carray, &length)) {
         return false;
     }
@@ -2393,6 +2395,7 @@ bool NGL_uniformMatrixxfv(Canvas3DContext *glctx,
     GLsizei length;
     GLfloat *carray;
     v8::Local<v8::Object> holder;
+    JSUtils::ViewStorage storage;
 
     /* WebGL ignores a null location (a uniform the program doesn't use) */
 
@@ -2409,7 +2412,7 @@ bool NGL_uniformMatrixxfv(Canvas3DContext *glctx,
 
     GLboolean transpose = JSUtils::ToBoolean(cx, args.get(1));
 
-    if (!NGL_floatArray(cx, args.get(2), &holder, &carray, &length)
+    if (!NGL_floatArray(cx, args.get(2), &holder, &storage, &carray, &length)
         || !NGL_subRange(cx, args, 3, &carray, &length)) {
         return false;
     }
@@ -2489,6 +2492,7 @@ bool NGL_vertexAttribxfv(Canvas3DContext *glctx,
     GLfloat *carray;
     GLsizei length;
     v8::Local<v8::Object> holder;
+    JSUtils::ViewStorage storage;
 
     if (!args.get(0)->IsNumber()) {
         JSUtils::ReportError(cx, "Invalid argument");
@@ -2496,7 +2500,7 @@ bool NGL_vertexAttribxfv(Canvas3DContext *glctx,
     }
 
     if (!JSUtils::ToUint32(cx, args[0], &index)
-        || !NGL_floatArray(cx, args.get(1), &holder, &carray, &length)) {
+        || !NGL_floatArray(cx, args.get(1), &holder, &storage, &carray, &length)) {
         return false;
     }
 
@@ -2528,16 +2532,14 @@ bool NGL_vertexAttribxfv(Canvas3DContext *glctx,
 // {{{ WebGL 2 : unsigned uniforms, matrices that aren't square, integer attributes
 #ifndef NIDIUM_WEBGL_ANGLE
 static bool NGL_uintArray(v8::Isolate *cx, v8::Local<v8::Value> val,
-                          v8::Local<v8::Object> *holder, GLuint **data,
+                          v8::Local<v8::Object> *holder,
+                          JSUtils::ViewStorage *storage, GLuint **data,
                           GLsizei *length)
 {
-    return NGL_arrayData(cx, val, holder, data, length, "Uint32",
+    return NGL_arrayData(cx, val, holder, storage, data, length, "Uint32",
         [](v8::Local<v8::Object> obj) { return obj->IsUint32Array(); },
         [](v8::Isolate *cx, v8::Local<v8::Object> arr) {
             return JSUtils::NewTypedArrayFrom<v8::Uint32Array>(cx, arr);
-        },
-        [](v8::Local<v8::Object> obj) {
-            return static_cast<uint32_t *>(JSUtils::ViewData(obj));
         });
 }
 
@@ -2584,6 +2586,7 @@ static bool NGL_uniformxuiv(Canvas3DContext *glctx, v8::Isolate *cx,
     GLsizei length;
     GLuint *carray;
     v8::Local<v8::Object> holder;
+    JSUtils::ViewStorage storage;
 
     if (args.get(0)->IsNullOrUndefined()) {
         return true;
@@ -2591,7 +2594,7 @@ static bool NGL_uniformxuiv(Canvas3DContext *glctx, v8::Isolate *cx,
 
     JSWebGLUniformLocation *webglLocation = NGL_uniformLocation(cx, args.get(0));
     if (!webglLocation
-        || !NGL_uintArray(cx, args.get(1), &holder, &carray, &length)
+        || !NGL_uintArray(cx, args.get(1), &holder, &storage, &carray, &length)
         || !NGL_subRange(cx, args, 2, &carray, &length)) {
         return false;
     }
@@ -2615,6 +2618,7 @@ static bool NGL_uniformMatrixCxR(Canvas3DContext *glctx, v8::Isolate *cx,
     GLsizei length;
     GLfloat *carray;
     v8::Local<v8::Object> holder;
+    JSUtils::ViewStorage storage;
 
     if (args.get(0)->IsNullOrUndefined()) {
         return true;
@@ -2627,7 +2631,7 @@ static bool NGL_uniformMatrixCxR(Canvas3DContext *glctx, v8::Isolate *cx,
 
     GLboolean transpose = JSUtils::ToBoolean(cx, args.get(1));
 
-    if (!NGL_floatArray(cx, args.get(2), &holder, &carray, &length)
+    if (!NGL_floatArray(cx, args.get(2), &holder, &storage, &carray, &length)
         || !NGL_subRange(cx, args, 3, &carray, &length)) {
         return false;
     }
@@ -2674,9 +2678,10 @@ bool JSWebGLRenderingContext::JS_vertexAttribI4iv(v8::Isolate *cx, JSCallArgs &a
     GLint *carray;
     GLsizei length;
     v8::Local<v8::Object> holder;
+    JSUtils::ViewStorage storage;
 
     if (!JSUtils::ToUint32(cx, args.get(0), &index)
-        || !NGL_intArray(cx, args.get(1), &holder, &carray, &length)
+        || !NGL_intArray(cx, args.get(1), &holder, &storage, &carray, &length)
         || !NGL_subRange(cx, args, 2, &carray, &length)) {
         return false;
     }
@@ -2697,9 +2702,10 @@ bool JSWebGLRenderingContext::JS_vertexAttribI4uiv(v8::Isolate *cx, JSCallArgs &
     GLuint *carray;
     GLsizei length;
     v8::Local<v8::Object> holder;
+    JSUtils::ViewStorage storage;
 
     if (!JSUtils::ToUint32(cx, args.get(0), &index)
-        || !NGL_uintArray(cx, args.get(1), &holder, &carray, &length)
+        || !NGL_uintArray(cx, args.get(1), &holder, &storage, &carray, &length)
         || !NGL_subRange(cx, args, 2, &carray, &length)) {
         return false;
     }
