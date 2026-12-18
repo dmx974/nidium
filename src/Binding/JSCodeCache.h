@@ -32,6 +32,9 @@ namespace Binding {
     compiles lazily, not only the top level. Only the context that was given
     one has a cache (NidiumJS::setCodeCache()), the main one of the frontend.
 
+    What other code makes of a text and is long to make again (a shader of
+    WebGL translated) is kept the same way : get() and put().
+
     NIDIUM_NO_CODE_CACHE=1 disables it.
 */
 class JSCodeCache
@@ -110,6 +113,15 @@ public:
     /* Writes what waited for long enough (all of it if |all|) */
     void flush(v8::Isolate *cx, bool all = false);
 
+    /*
+        What was put() for |key| and |kind| (a letter that isn't one of
+        Compilation::Kind), from this run or an earlier one. |key| has
+        everything the value depends on.
+    */
+    bool get(const std::string &key, char kind, std::string *value);
+    /* Written with the code, at the next flush() */
+    void put(const std::string &key, char kind, const std::string &value);
+
 private:
     explicit JSCodeCache(const std::string &dir);
 
@@ -120,9 +132,15 @@ private:
         v8::Global<v8::UnboundScript> script;
         v8::Global<v8::UnboundModuleScript> module;
         v8::Global<v8::Function> function;
+        /* What put() was given */
+        std::string value;
     };
 
-    void write(const std::string &file, v8::ScriptCompiler::CachedData *data);
+    /* The file of |len| bytes at |data| compiled or made as |kind| */
+    std::string fileOf(const char *data, size_t len, char kind) const;
+    /* What a file has, checked; false (and the file removed) otherwise */
+    static bool Read(const std::string &file, uint8_t **bytes, int *length);
+    void write(const std::string &file, const uint8_t *data, int length);
 
     std::string m_Dir;
     std::vector<Pending *> m_Pending;

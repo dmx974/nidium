@@ -39,6 +39,7 @@
 #include "Graphics/SkiaContext.h"
 #include "Binding/JSCanvas.h"
 #include "Binding/JSCanvas2DContext.h"
+#include "Binding/JSCodeCache.h"
 #include "Binding/JSImage.h"
 #ifdef NIDIUM_AUDIO_ENABLED
 #include "Binding/JSVideo.h"
@@ -307,20 +308,46 @@ char *TranslateWebGLShader(const char *source,
     options.limitCallStackDepth = true;
     options.initGLPosition      = true;
 
-    if (!sh::Compile(compilers[v][t], &source, 1, options)) {
-        log = sh::GetInfoLog(compilers[v][t]);
-        return nullptr;
+    /*
+        What a source gives doesn't change from one run to the next for the
+        same translator, version, type, output and resources (the limits of
+        the GPU) : it's kept with the code of V8 (half a millisecond per
+        shader). Only what translated : an error is translated again.
+    */
+    static const char kShaderKind = 'h';
+    JSCodeCache *cache            = JSCodeCache::Get(NidiumJS::GetObject()->getJSContext());
+    std::string key;
+    std::string translated;
+
+    if (cache) {
+        key = std::to_string(ANGLE_SH_VERSION) + "\n" + std::to_string(v) + "\n"
+              + std::to_string(t) + "\n" + std::to_string(sh::GetShaderOutputType(compilers[v][t]))
+              + "\n" + std::string(reinterpret_cast<const char *>(&options), sizeof(options))
+              + "\n" + sh::GetBuiltInResourcesString(compilers[v][t]) + "\n" + source;
     }
 
-    const std::string &code = sh::GetObjectCode(compilers[v][t]);
+    if (cache && cache->get(key, kShaderKind, &translated)) {
+        /* What get() gives is what put() was given : the code alone */
+    } else {
+        if (!sh::Compile(compilers[v][t], &source, 1, options)) {
+            log = sh::GetInfoLog(compilers[v][t]);
+            return nullptr;
+        }
+
+        translated = sh::GetObjectCode(compilers[v][t]);
+
+        if (cache) {
+            cache->put(key, kShaderKind, translated);
+        }
+    }
 
     /* NIDIUM_WEBGL_SHADERS=1 : what OpenGL is given */
     static bool dump = getenv("NIDIUM_WEBGL_SHADERS") != nullptr;
     if (dump) {
-        fprintf(stderr, "[webgl] %s shader :\n%s\n", t == 0 ? "vertex" : "fragment", code.c_str());
+        fprintf(stderr, "[webgl] %s shader :\n%s\n", t == 0 ? "vertex" : "fragment", translated.c_str());
     }
 
-    return strdup(code.c_str());
+    return strdup(translated.c_str());
 }
 #endif
 // }}}

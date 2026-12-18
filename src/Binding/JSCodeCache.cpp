@@ -143,8 +143,12 @@ void JSCodeCache::flush(v8::Isolate *cx, bool all)
         }
 
         if (data) {
-            this->write(pending->file, data);
+            this->write(pending->file, data->data, data->length);
             delete data;
+        } else if (!pending->value.empty()) {
+            this->write(pending->file,
+                        reinterpret_cast<const uint8_t *>(pending->value.data()),
+                        static_cast<int>(pending->value.size()));
         }
 
         m_Pending.erase(m_Pending.begin() + i);
@@ -152,11 +156,114 @@ void JSCodeCache::flush(v8::Isolate *cx, bool all)
     }
 }
 
-/* Written apart then renamed : another process can read it meanwhile */
-void JSCodeCache::write(const std::string &file,
-                        v8::ScriptCompiler::CachedData *data)
+std::string JSCodeCache::fileOf(const char *data, size_t len, char kind) const
 {
-    if (!data->data || data->length <= 0) {
+    const std::string &salt = Salt();
+    uint64_t seed           = Hash(salt.data(), salt.size(), kind);
+    char name[64];
+
+    snprintf(name, sizeof(name), "%016llx%016llx%c.v8",
+             static_cast<unsigned long long>(Hash(data, len, seed)),
+             static_cast<unsigned long long>(Hash(data, len, ~seed)), kind);
+
+    return m_Dir + name;
+}
+
+bool JSCodeCache::Read(const std::string &file, uint8_t **bytes, int *length)
+{
+    FILE *fd = fopen(file.c_str(), "rb");
+
+    *bytes = nullptr;
+
+    if (!fd) {
+        return false;
+    }
+
+    long size = -1;
+
+    if (fseek(fd, 0, SEEK_END) == 0) {
+        size = ftell(fd);
+    }
+
+    if (size > static_cast<long>(sizeof(uint64_t)) && size < INT32_MAX
+        && fseek(fd, 0, SEEK_SET) == 0) {
+        uint8_t *data  = new uint8_t[size];
+        int len        = static_cast<int>(size - sizeof(uint64_t));
+        uint64_t check = 0;
+
+        if (fread(data, 1, size, fd) == static_cast<size_t>(size)) {
+            memcpy(&check, data + len, sizeof(check));
+        }
+
+        if (check != 0
+            && check == Hash(reinterpret_cast<const char *>(data), len,
+                             kCheckSeed)) {
+            *bytes  = data;
+            *length = len;
+        } else {
+            delete[] data;
+        }
+    }
+
+    fclose(fd);
+
+    /* Made again */
+    if (!*bytes) {
+        remove(file.c_str());
+    }
+
+    return *bytes != nullptr;
+}
+
+bool JSCodeCache::get(const std::string &key, char kind, std::string *value)
+{
+    std::string file = this->fileOf(key.data(), key.size(), kind);
+
+    for (Pending *pending : m_Pending) {
+        if (pending->file == file) {
+            *value = pending->value;
+            return true;
+        }
+    }
+
+    uint8_t *bytes;
+    int length;
+
+    if (!Read(file, &bytes, &length)) {
+        return false;
+    }
+
+    value->assign(reinterpret_cast<const char *>(bytes), length);
+    delete[] bytes;
+
+    return true;
+}
+
+void JSCodeCache::put(const std::string &key, char kind, const std::string &value)
+{
+    std::string file = this->fileOf(key.data(), key.size(), kind);
+
+    if (value.empty()) {
+        return;
+    }
+
+    for (Pending *pending : m_Pending) {
+        if (pending->file == file) {
+            return;
+        }
+    }
+
+    /* Nothing to wait for : written at the next flush() */
+    Pending *pending = new Pending{ file, 0 };
+
+    pending->value = value;
+    m_Pending.push_back(pending);
+}
+
+/* Written apart then renamed : another process can read it meanwhile */
+void JSCodeCache::write(const std::string &file, const uint8_t *data, int length)
+{
+    if (!data || length <= 0) {
         return;
     }
 
@@ -168,14 +275,14 @@ void JSCodeCache::write(const std::string &file,
     }
 
     /* V8 only checks the length of what it's given, not its content */
-    uint64_t check = Hash(reinterpret_cast<const char *>(data->data),
-                          data->length, kCheckSeed);
-    size_t written = fwrite(data->data, 1, data->length, fd);
+    uint64_t check = Hash(reinterpret_cast<const char *>(data), length,
+                          kCheckSeed);
+    size_t written = fwrite(data, 1, length, fd);
 
     written += fwrite(&check, 1, sizeof(check), fd);
 
     if (fclose(fd) != 0
-        || written != static_cast<size_t>(data->length) + sizeof(check)) {
+        || written != static_cast<size_t>(length) + sizeof(check)) {
         remove(tmp.c_str());
         return;
     }
@@ -203,55 +310,15 @@ JSCodeCache::Compilation::Compilation(v8::Isolate *cx,
         return;
     }
 
-    const std::string &salt = Salt();
-    uint64_t seed           = Hash(salt.data(), salt.size(), kind);
-    char name[64];
+    m_File = m_Cache->fileOf(data, len, static_cast<char>(kind));
 
-    snprintf(name, sizeof(name), "%016llx%016llx%c.v8",
-             static_cast<unsigned long long>(Hash(data, len, seed)),
-             static_cast<unsigned long long>(Hash(data, len, ~seed)),
-             static_cast<char>(kind));
+    uint8_t *bytes;
+    int length;
 
-    m_File = m_Cache->m_Dir + name;
-
-    FILE *fd = fopen(m_File.c_str(), "rb");
-
-    if (!fd) {
-        return;
-    }
-
-    long size = -1;
-
-    if (fseek(fd, 0, SEEK_END) == 0) {
-        size = ftell(fd);
-    }
-
-    if (size > static_cast<long>(sizeof(uint64_t)) && size < INT32_MAX
-        && fseek(fd, 0, SEEK_SET) == 0) {
-        uint8_t *bytes = new uint8_t[size];
-        int length     = static_cast<int>(size - sizeof(uint64_t));
-        uint64_t check = 0;
-
-        if (fread(bytes, 1, size, fd) == static_cast<size_t>(size)) {
-            memcpy(&check, bytes + length, sizeof(check));
-        }
-
-        if (check != 0
-            && check == Hash(reinterpret_cast<const char *>(bytes), length,
-                             kCheckSeed)) {
-            m_Data = new v8::ScriptCompiler::CachedData(
-                bytes, length, v8::ScriptCompiler::CachedData::BufferOwned);
-            m_Consuming = true;
-        } else {
-            delete[] bytes;
-        }
-    }
-
-    fclose(fd);
-
-    /* Made again once compiled */
-    if (!m_Consuming) {
-        remove(m_File.c_str());
+    if (Read(m_File, &bytes, &length)) {
+        m_Data = new v8::ScriptCompiler::CachedData(
+            bytes, length, v8::ScriptCompiler::CachedData::BufferOwned);
+        m_Consuming = true;
     }
 }
 
