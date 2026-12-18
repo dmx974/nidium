@@ -66,6 +66,51 @@ TEST(Hash, HashTableSimple)
     hashtbl_free(table);
 }
 
+/*
+    Keys that only differ by their case are two keys, wherever they fall : with
+    one bucket they are in the same one, where they were once compared without
+    case and took the place of each other.
+*/
+TEST(Hash, HashTableKeyCase)
+{
+    for (int size : { 1, 32, 8209 }) {
+        nl_htable_t *table = hashtbl_init_with_size(NL_HASH_STR, size);
+        int lower = 1, upper = 2, mixed = 3;
+
+        hashtbl_append(table, "load", 4, &lower);
+        hashtbl_append(table, "LOAD", 4, &upper);
+        hashtbl_append(table, "Load", 4, &mixed);
+
+        EXPECT_EQ(hashtbl_seek(table, "load", 4), &lower) << size;
+        EXPECT_EQ(hashtbl_seek(table, "LOAD", 4), &upper) << size;
+        EXPECT_EQ(hashtbl_seek(table, "Load", 4), &mixed) << size;
+        EXPECT_TRUE(hashtbl_seek(table, "loaD", 4) == NULL) << size;
+
+        hashtbl_erase(table, "LOAD", 4);
+
+        EXPECT_EQ(hashtbl_seek(table, "load", 4), &lower) << size;
+        EXPECT_TRUE(hashtbl_seek(table, "LOAD", 4) == NULL) << size;
+        EXPECT_EQ(hashtbl_seek(table, "Load", 4), &mixed) << size;
+
+        /* The same key again replaces its value */
+        hashtbl_append(table, "load", 4, &upper);
+        EXPECT_EQ(hashtbl_seek(table, "load", 4), &upper) << size;
+
+        hashtbl_free(table);
+    }
+
+    nl_htable_t *numbers = hashtbl_init_with_size(NL_HASH_STR, 1);
+
+    hashtbl_append_val32(numbers, "key", 3, 1);
+    hashtbl_append_val32(numbers, "KEY", 3, 2);
+
+    EXPECT_EQ(hashtbl_seek_val32(numbers, "key", 3), 1u);
+    EXPECT_EQ(hashtbl_seek_val32(numbers, "KEY", 3), 2u);
+    EXPECT_EQ(hashtbl_seek_val32(numbers, "Key", 3), 0u);
+
+    hashtbl_free(numbers);
+}
+
 struct dummy_t {
     int a;
 };

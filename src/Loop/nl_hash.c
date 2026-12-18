@@ -14,13 +14,12 @@
 
 #include "nl_hash.h"
 
-/* strcasecmp() is _stricmp() for Windows */
-#ifdef _WIN32
-#define strcasecmp _stricmp
-#define strncasecmp _strnicmp
-#else
-#include <strings.h>
-#endif
+/*
+    Keys are compared as they are hashed : byte for byte. They were compared
+    without case until December 2026, while the hash had it : "Load" and
+    "load" were two entries, or one when they fell in the same bucket.
+*/
+#define nl_hash_same_key(a, b) (strcmp((a), (b)) == 0)
 
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -228,7 +227,7 @@ void hashtbl_append_val32(nl_htable_t *htbl, const char *key, int key_len,
         hDbl = htbl->table[key_hash];
 
         while (hDbl != NULL) {
-            if (strcasecmp(hDbl->key.str, key) == 0) {
+            if (nl_hash_same_key(hDbl->key.str, key)) {
                 free(hTmp->key.str);
                 free(hTmp);
                 hDbl->content.scalar = val;
@@ -277,7 +276,7 @@ void hashtbl_append(nl_htable_t *htbl, const char *key, int key_len,
         hDbl = htbl->table[key_hash];
 
         while (hDbl != NULL) {
-            if (strcasecmp(hDbl->key.str, key) == 0) {
+            if (nl_hash_same_key(hDbl->key.str, key)) {
                 if (htbl->cleaner) {
                     htbl->cleaner(hTmp);
                 }
@@ -317,7 +316,7 @@ void hashtbl_erase(nl_htable_t *htbl, const char *key, int key_len)
     hPrev = NULL;
 
     while (hTmp != NULL) {
-        if (strcasecmp(hTmp->key.str, key) == 0) {
+        if (nl_hash_same_key(hTmp->key.str, key)) {
             if (htbl->cleaner) {
                 htbl->cleaner(hTmp);
             }
@@ -359,7 +358,7 @@ void *hashtbl_seek(nl_htable_t *htbl, const char *key, int key_len)
     hTmp = htbl->table[key_hash];
 
     while (hTmp != NULL) {
-        if (strcasecmp(hTmp->key.str, key) == 0) {
+        if (nl_hash_same_key(hTmp->key.str, key)) {
             return (void *)(hTmp->content.addrs);
         }
         hTmp = hTmp->next;
@@ -382,7 +381,7 @@ uint32_t hashtbl_seek_val32(nl_htable_t *htbl, const char *key, int key_len)
     hTmp = htbl->table[key_hash];
 
     while (hTmp != NULL) {
-        if (strcasecmp(hTmp->key.str, key) == 0) {
+        if (nl_hash_same_key(hTmp->key.str, key)) {
             return hTmp->content.scalar;
         }
         hTmp = hTmp->next;
