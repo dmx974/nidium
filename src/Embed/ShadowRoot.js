@@ -10,11 +10,17 @@ const Elements      = require("Elements");
 
 class ShadowRoot {
     constructor(host, options={}) {
-        // FIXME : Storing association with node instance will
-        // prevent any node instance to be garbage collected
+        /*
+            The registries hold their elements weakly: an element that nothing
+            else refers to (never added, or removed by something that doesn't
+            tell the shadow root) is collected.
+            id -> WeakRef of the element
+        */
         this.idAssociation = {};
-        /* Tag name -> Set of the elements */
+        /* Tag name -> Set of the WeakRefs of the elements */
         this.tagAssociation = {};
+        /* element -> its WeakRef, so that rmTag() finds what addTag() stored */
+        this.refs = new WeakMap();
         this.unique = {};
         this.name = options.name || undefined;
 
@@ -46,7 +52,16 @@ class ShadowRoot {
             this.tagAssociation[name] = new Set();
         }
 
-        this.tagAssociation[name].add(instance);
+        this.tagAssociation[name].add(this.ref(instance));
+    }
+
+    ref(instance) {
+        let r = this.refs.get(instance);
+        if (!r) {
+            r = new WeakRef(instance);
+            this.refs.set(instance, r);
+        }
+        return r;
     }
 
     addNSS(nss) {
@@ -61,15 +76,16 @@ class ShadowRoot {
     }
 
     addID(id, instance) {
-        if (this.idAssociation[id] && this.idAssociation[id] != instance) {
+        const previous = this.idAssociation[id] && this.idAssociation[id].deref();
+        if (previous && previous != instance) {
             console.warn(`[WARNING] shadowRoot already have an element with id "${id}". Reference to previous element will be lost.`);
         }
-        this.idAssociation[id] = instance;
+        this.idAssociation[id] = this.ref(instance);
     }
 
     rmTag(name, instance) {
         if (this.tagAssociation[name]) {
-            this.tagAssociation[name].delete(instance);
+            this.tagAssociation[name].delete(this.ref(instance));
         }
     }
 
@@ -136,14 +152,25 @@ class ShadowRoot {
     }
 
     findNodeById(id) {
-        return this.idAssociation[id];
+        const r = this.idAssociation[id];
+        return r ? r.deref() : undefined;
     }
 
     findNodesByTag(name) {
         let ret = this.tagAssociation[name];
         if (!ret) return [];
 
-        return Array.from(ret);
+        const found = [];
+        for (const r of ret) {
+            const el = r.deref();
+            if (el) {
+                found.push(el);
+            } else {
+                ret.delete(r);
+            }
+        }
+
+        return found;
     }
 
     /* The name an element is registered with */
