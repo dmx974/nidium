@@ -49,13 +49,21 @@ static int delete_stream(void *arg)
     return 0;
 }
 
-/* The bytes given to |src| (a std::string), decoded when the message arrives */
-static const int kImageMessage_Bytes = (1 << 22) | 1;
+/* What a worker decoded : the image (null when the bytes are no image), and the |src| it was for */
+static const int kImageMessage_Decoded = (1 << 22) | 1;
+
+struct ImageDecoded
+{
+    Image *image;
+    uint32_t serial;
+};
 
 void JSImage::onMessageLost(const SharedMessages::Message &msg)
 {
-    if (msg.event() == kImageMessage_Bytes) {
-        delete static_cast<std::string *>(msg.dataPtr());
+    if (msg.event() == kImageMessage_Decoded) {
+        ImageDecoded *done = static_cast<ImageDecoded *>(msg.dataPtr());
+        delete done->image;
+        delete done;
     }
 }
 
@@ -69,6 +77,8 @@ void JSImage::cancelLoad()
         m_Stream = nullptr;
     }
     this->delMessages();
+    /* What a worker is decoding for the previous |src| is dropped when it comes */
+    m_LoadSerial++;
 }
 
 /*
@@ -91,24 +101,99 @@ bool JSImage::setupWithBytes(v8::Local<v8::Object> obj)
 
     this->cancelLoad();
     this->root();
-
-    if (!this->postMessage(bytes, kImageMessage_Bytes, true)) {
-        delete bytes;
-        this->unroot();
-    }
+    this->decodeAsync(bytes);
 
     return true;
+}
+
+/*
+    The pictures are decoded when they are loaded, by a worker : a decoder
+    that is lazy would do it the first time the image is drawn, in the
+    frame of the main thread (tens of ms for a photo).
+*/
+void JSImage::decodeAsync(std::string *bytes)
+{
+    if (bytes->empty() || Image::IsSVG(bytes->data(), bytes->size())) {
+        /* A vector image has its fonts, loaded by the main thread */
+        ImageDecoded *done = new ImageDecoded{
+            bytes->empty() ? nullptr : Image::CreateFromEncoded(bytes->data(), bytes->size()),
+            m_LoadSerial
+        };
+
+        delete bytes;
+
+        if (!this->postMessage(done, kImageMessage_Decoded, true)) {
+            delete done->image;
+            delete done;
+            this->unroot();
+        }
+
+        return;
+    }
+
+    Core::Task *task = new Core::Task();
+    task->setFunction(JSImage::DecodeTask);
+    task->setDisposer([](Core::Task *dropped) {
+        delete static_cast<std::string *>(dropped->m_Args[0].toPtr());
+    });
+    task->m_Args[0].set(bytes);
+    task->m_Args[1].set(static_cast<uint64_t>(m_LoadSerial));
+
+    this->addTask(task);
+}
+
+/* In a worker */
+void JSImage::DecodeTask(Core::Task *task)
+{
+    JSImage *self      = static_cast<JSImage *>(task->getObject());
+    std::string *bytes = static_cast<std::string *>(task->m_Args[0].toPtr());
+    Image *image       = Image::CreateFromEncoded(bytes->data(), bytes->size());
+
+    delete bytes;
+
+    /* The pixels are decoded here, not by the first draw */
+    if (image && !image->m_Image->isTextureBacked()) {
+        sk_sp<SkImage> raster = image->m_Image->makeRasterImage();
+
+        if (raster) {
+            /*
+                A 2D context scales with mipmaps by default, and a recording
+                makes them on the first draw (20 ms for a photo) if they aren't there
+            */
+            sk_sp<SkImage> mipmapped = raster->withDefaultMipmaps();
+
+            image->m_Image = mipmapped ? mipmapped : raster;
+        } else {
+            /* Not a picture after all */
+            delete image;
+            image = nullptr;
+        }
+    }
+
+    ImageDecoded *done = new ImageDecoded{ image,
+                                           static_cast<uint32_t>(task->m_Args[1].toInt64()) };
+
+    if (!self->postMessage(done, kImageMessage_Decoded, true)) {
+        delete done->image;
+        delete done;
+    }
 }
 
 void JSImage::onMessage(const SharedMessages::Message &msg)
 {
 
     switch (msg.event()) {
-        case kImageMessage_Bytes: {
-            std::string *bytes = static_cast<std::string *>(msg.dataPtr());
-            Image *image = bytes->empty() ? nullptr
-                : Image::CreateFromEncoded(bytes->data(), bytes->size());
-            delete bytes;
+        case kImageMessage_Decoded: {
+            ImageDecoded *done = static_cast<ImageDecoded *>(msg.dataPtr());
+            Image *image       = done->image;
+            uint32_t serial    = done->serial;
+            delete done;
+
+            if (serial != m_LoadSerial) {
+                /* Another |src| was given since */
+                delete image;
+                break;
+            }
 
             v8::Local<v8::Object> eventObj = JSEvents::CreateEventObject(m_Cx);
             v8::Local<v8::Value> eventValue = JSUtils::ObjectOrNullValue(m_Cx, eventObj);
@@ -157,7 +242,7 @@ void JSImage::onMessage(const SharedMessages::Message &msg)
             eventValue = JSUtils::ObjectOrNullValue(m_Cx, eventObj);
 
             if (this->setupWithBuffer((buffer *)msg.m_Args[0].toPtr())) {
-                this->fireJSEvent("load", eventValue);
+                /* |load| comes once it is decoded */
             } else {
                 obj.set("error", "Invalid data");
                 this->fireJSEvent("error", eventValue);
@@ -179,18 +264,8 @@ bool JSImage::setupWithBuffer(buffer *buf)
         return false;
     }
 
-    Image *ImageObject = Image::CreateFromEncoded(buf->data, buf->used);
-
-    if (!ImageObject) {
-        this->unroot();
-
-        return false;
-    }
-
-    delete m_Image;
-    m_Image = ImageObject;
-
-    this->unroot();
+    /* Still rooted : the decoding ends with onMessage() */
+    this->decodeAsync(new std::string(reinterpret_cast<const char *>(buf->data), buf->used));
 
     return true;
 }
@@ -322,6 +397,8 @@ JSImage::JSImage()
 
 JSImage::~JSImage()
 {
+    /* A worker uses this object */
+    this->cancelTasks();
     /* The bytes of a pending |src| are released by onMessageLost() */
     this->cleanupMessages();
 
