@@ -226,8 +226,12 @@ nl_ssl_t *nl_ssl_init_ctx(const char *cert, const char *key)
     SSL_CTX_set_options(ssl->ctx, SSL_OP_ALL);
     SSL_CTX_set_read_ahead(ssl->ctx, 1);
 
-    /* see NL_socket_write() nl_socket.c */
-    SSL_CTX_set_mode(ssl->ctx, SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
+    /*
+        see NL_socket_write() nl_socket.c. The buffers of a connection
+        (some 40 KB) are freed while it has nothing to read nor to write
+    */
+    SSL_CTX_set_mode(ssl->ctx, SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER
+                                   | SSL_MODE_RELEASE_BUFFERS);
 
     /* TODO: what for? */
     // SSL_CTX_set_read_ahead(ssl->ctx, 1);
@@ -349,8 +353,12 @@ nl_ssl_t *nl_ssl_init_global_client_ctx()
     SSL_CTX_set_options(ssl->ctx, SSL_OP_ALL);
     SSL_CTX_set_read_ahead(ssl->ctx, 1);
 
-    /* see NL_socket_write() nl_socket.c */
-    SSL_CTX_set_mode(ssl->ctx, SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
+    /*
+        see NL_socket_write() nl_socket.c. The buffers of a connection
+        (some 40 KB) are freed while it has nothing to read nor to write
+    */
+    SSL_CTX_set_mode(ssl->ctx, SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER
+                                   | SSL_MODE_RELEASE_BUFFERS);
     // SSL_MODE_AUTO_RETRY
 
     SSL_CTX_set_min_proto_version(ssl->ctx, TLS1_2_VERSION);
