@@ -70,7 +70,7 @@ Portable Windows build tools used for the initial port
 - [x] `src/Port/windows`: POSIX compatibility layer (pthreads, semaphores, dirent, dlfcn, mmap, getopt_long, unistd...), force-included `Port.h`, crash stack printer
 - [x] No `fork()` (`NIDIUM_NO_FORK` forced), no daemon, REPL without linenoise
 - [x] `Core::Path`: drive prefixes, `Path::IsAbsolutePath()`; UTF-8 code page by manifest
-- [x] JS tests: 117 / 121 (2 symlinks, 2 `setOwner`: can't pass on Windows); `libnidiumcore-unittests` 108 / 108
+- [x] JS tests: 117 / 121 (2 symlinks, 2 `setOwner`: can't pass on Windows); `libnidiumcore-unittests` 108 / 108. They pass since 2026-12-18 (221 of 221): `realpath()` follows links, and the port has the user and group functions of POSIX
 - [ ] **Later** — reserve the 1 GiB mapping for unknown-length HTTP streams and commit pages as data arrives. `src/Net/HTTPStream.cpp` uses `MAP_NORESERVE`, but `src/Port/windows/Port.cpp` combines `MEM_RESERVE` and `MEM_COMMIT`.
 - [ ] **Later** — test Windows native modules. `dlopen()` delegates to `LoadLibraryA()` in the Windows port.
 
@@ -218,6 +218,47 @@ The standard DOM targets React and Vue compatibility. It remains opt-in via `<ap
 - [ ] **Decision** — determine whether worktrees should share dependency builds. `cmake/NidiumDependency.cmake` includes checkout paths in stamps. Avoid invalidating another tree's sources. A change to key generation would trigger a one-time rebuild.
 - [ ] **On hold** — continuous integration remains deferred.
 
+## Performance: what is slow by design (surveyed 2026-12-18)
+
+Three read-only surveys of the code that dates from 2016-2018 (`src/Embed/framework`, the core and the loop, bindings and graphics). "Measured" is a number taken on Windows (release, one run); "read" is a mechanism found in the code that nobody timed: measure before starting one. Fast paths that exist were checked first (timers, wakeups, NSS lookups, shaping and typeface caches, partial redraw). Effort: S hours, M days, L weeks.
+
+Startup and engine:
+
+- [x] **2026-12-18** — `require("Tailwind")` ran for each element with a class (`framework/elements/element.js`, `processClasses()`): 2000 elements in 126 ms, 16 ms once asked for once.
+- [ ] **Later** — `require()` from a file that was `load()`ed resolves again at each call, 50 us measured (`JSModule::require()`, `src/Binding/JSModules.cpp`: the caller looked up on the stack, a `Path` with `realpath()`, a `JSModule` and stream probes, and only then the cache). Cache the module by caller and name. Callers inside methods: `ui/hover-card.js`, `ui/select.js`, `ui/code-block.js`, `components/button.nc`. S-M.
+- [ ] **Later** — no V8 code cache: the framework is parsed and compiled at each start ("framework loaded" is 79 ms of the 190 ms to the first picture, measured) and TypeScript is transpiled again each time (`JSModuleLoader.cpp`). Keep `ScriptCompiler::CreateCodeCache()` per file, keyed by its content and the version of V8, next to `private://`. S-M; a startup snapshot later (L).
+- [ ] **Later** — the framework loads everything at startup: the 76 files of the UI kit (870 KB), `nunjucks.js` (208 KB, used by nothing), `lib/HotReload.js` and `lib/RemoteInput.js`, and `preload.js` imports the whole DOM (25 files, 840 KB; the step is 22 to 28 ms measured) in every mode. Load a UI kit file when its tag is first used, and the DOM only with `dom="standard"`. S-M.
+- [ ] **Later** — the collector: `maybeGC()` asks for a moderate memory pressure every 3 s while JS runs (`src/Binding/NidiumJS.cpp`), which V8 runs as a collection that reduces the footprint (minimal heap growth, new space shrunk, more compaction: `heap.cc`), and V8 knows nothing of what native objects hold (surfaces, images, video frames, WebGL). Tell it with `v8::ExternalMemoryAccounter`, then ask for ordinary collections or none. M. Read; measure with `--trace-gc`.
+
+Framework of 2016 and NML 2 (`src/Embed`):
+
+- [ ] **Later** — NML 2 templates and `<script setup>` run inside `with (Proxy)` (`lib/Template.js`): 15 us per expression against 0.02 on a plain object, measured; 263 uses in 47 demo files. Compile templates to functions that name their scope. M. (Code of 2026, not 2016.)
+- [ ] **Later** — a text node is a canvas painted by JS with its own 2D context (`framework/elements/textnode.js`): 8.5 us per paint, laid out twice (a 1 ms timer), painted twice when its value changes, and measuring gives the root canvas a JS paint. Use `Paragraph` with `canvas.setMeasure()` and `setBox(style, paragraph)`, as the display tree does. M.
+- [ ] **Later** — inherited styles (`color`, `fontSize`...) are read through a chain of Proxies, one per canvas (`additions/Canvas.js`, `lib/ElementsStyles.js`): 0.77 us at depth 23 against 0.023 native, and setting `color` on a parent of 200 text nodes is 179 us (the whole subtree is asked to paint), measured. Plain objects chained by prototype. S-M.
+- [ ] **Later** — inline `style=`, `on:` and `js:` attributes are compiled by `VM.run()` for each element (7.5 us, 18 with a scope, measured): cache by text. S.
+- [ ] **Later** — bug: the legacy `<button>` keeps frames running for good after a click shorter than 50 ms (a `setInterval(16)` only cleared on the other path; 165 frames a second, none drawn, measured) and adds a listener to the root per button. `<ui-button>` is not concerned. S.
+- [ ] **Later** — read, not measured: mouse events run a handler on every ancestor of the target (`elements/node.js`: a timer and two closures per ancestor at each press), `Canvas.prototype.getChildren` is wrapped with a filter (`lib/Template.js`), elements are never released from the registries of their shadow root (`ShadowRoot.js` has a FIXME), and `<img>` of the framework has no cache by URL.
+- [ ] **Later** — dead code to remove: `src/Embed/MVVM.js`, `modules/css-parse.js`, `framework/core/observer.js`, `lib/nidium.js` with `lib/Modal.js`; `src/Loop/nl_array.c`, the gzip and case helpers of `nl_buffer.c`, the `_nco`/`_ndec` counters.
+
+Graphics, audio and video (read, not measured, unless said):
+
+- [ ] **Later** — a `custom` or `custom-source` audio node makes new JS objects and copies each channel in and out at every block, on the audio thread (`JSAudioNodeCustomBase::Processor()`, which has an XXX about it): garbage for a context that collects in one go, so pauses there are underruns. Every demo that uses `Sound` runs it. Make the buffers once per node, over the frames of the node. S-M.
+- [ ] **Later** — Windows video: each frame waits for the GPU on the main thread (a spin on a D3D11 query, up to 100 ms), is copied two or three times on the GPU and resets the state of Skia three times (`Graphics/VideoFrameImage_win.cpp`, `JSVideo::frameCallback()`). A ring of shared targets given to the compositor as images, as IOSurfaces are on macOS. M.
+- [ ] **Later** — WebGL on Windows and Linux is the binding of 2016 (`JSWebGLLegacy.cpp`): a GL context per canvas switched around each call, a JS property written at each bind, uniforms parsed by hand, the translator run at each compile, a full reset of Skia after each canvas. The generated binding on ANGLE with Direct3D 11 would also give WebGL 2 (L); short of that, native binding slots and typed uniforms (M).
+- [ ] **Later** — each frame that runs walks the whole tree (`CanvasHandler::layerize()`, the composition lists allocated per frame, Yoga rounding the whole tree for one dirty node): what is skipped is the drawing, not the walk. Matters from a few thousand canvases. Dirty bits and kept subtrees (L); the vectors alone (S).
+- [ ] **Later** — small costs per call: events built by property name (a native object and a dozen string lookups per mouse move, `ClassMapperWithEvents::fireJSEvent()`), the setters of the 2D context that convert and allocate at each assignment and `font` resolving its typeface again, `save()` copying the whole state on the heap, typed arrays of 64 bytes or less moved off the heap the first time a native reads them (`JSUtils::GetBufferData()`: use `ArrayBufferView::GetContents()`), a full `resetGrBackendContext()` where one group of state changed. S each.
+- [ ] **Later** — images are decoded on the main thread the first time they are drawn, inside the frame (`Graphics/Image.cpp`): decode on a worker before `load`. M.
+- [ ] **Later** — an application at rest still wakes two threads at each refresh of the display (`UIInterface::displayTick()`): park the display link while no frame is needed. S-M.
+
+Network and core (read, not measured):
+
+- [ ] **Later** — HTTP client: a connection per object and no pool, no `Accept-Encoding`, no HTTP/2, a body buffer that starts at 2 KB whatever `Content-Length` says, three copies of each byte to a stream (`src/Net/HTTP.cpp`, `HTTPStream.cpp`). A keep-alive pool per origin (M), the body reserved and given straight to the stream (S), gzip with the zlib that is linked (M).
+- [ ] **Later** — sockets: reads into a buffer that starts at 2 KB and grows, everything read given at once without a cap, buffers that never shrink (`nl_socket_read()`); a TLS write per queued packet and no `SSL_MODE_RELEASE_BUFFERS`; `NL_sendfile()` reads the whole file on the thread of the loop on Windows and for TLS. S-M each.
+- [ ] **Later** — WebSocket (`src/Loop/nl_websocket.c`): frames are unmasked and masked byte by byte, a system call per frame for the mask, and two bugs: continuation frames (a fragmented message) are dropped as unknown, and masking changes the buffer of the caller. S-M.
+- [ ] **Later** — HTTP server: an upload is kept whole in `m_Body` even when JS reads it as it comes, and a client that reads slowly is polled every 20 ms because the loop never calls `on_drain` (`src/Net/HTTPServer.cpp`). S-M.
+- [ ] **Later** — `Core::Hash`/`nl_hash` have a fixed number of buckets (64 for the table of every native instance of a thread, with pointers as keys; 8209 by default, 64 KB each) and never grow; `Messages` has one lock, taken per message, and scans every queued message when an object goes. M each.
+- The 1 GB committed on Windows for an HTTP stream without `Content-Length` and IPv6 are above (Phase 3, Runtime and network).
+
 ## Runtime and network
 
 - [x] **2026-12-17** — the loop is `src/Loop` (`nidiumloop`), no submodule. Windows wakes it through its completion port.
@@ -236,6 +277,7 @@ The standard DOM targets React and Vue compatibility. It remains opt-in via `<ap
 - [ ] **Later** — replace the old gyp/konstructor module generator (`module_kreator.py` in NidiumTools) with a CMake module example. Test the Windows loader from Phase 3.
 - [ ] **Later** — reproduce startup of an HTTP-served application. Scripts and modules can run, but embedded framework dependencies such as `AnimationBlock` previously failed to resolve.
 - [ ] **Later** — guard resource loading on HTTP 4xx/5xx. `src/Net/HTTP.cpp` calls `onHeader()` with the status switch disabled. `HTTPStream::onError()` has an error branch, yet a missing script can still be passed its error body. Test script rejection and preserve access to status and body for general HTTP callers.
+- [ ] **Later** — POSIX, read on 2026-12-18 and not run: `process.setOwner()` calls `initgroups()` after `setuid()`, when only root can, and takes its success for a failure (`== 0`, `src/Binding/JSProcess.cpp`): a root process that keeps root gets an error, one that drops root keeps no supplementary group. Call it before `setgid()` and read it as `setgroups()` is. On Windows these functions are the ones of `src/Port/windows`, where a process only keeps the owner it has.
 - [ ] **Later** — replace `sem_init()` in `src/Server/REPL.cpp` on macOS and check that output arrives before the next prompt.
 - [ ] **Later** — connect SpiderMonkey's `FinalizationRegistry` cleanup hook to the job queue and test callbacks.
 - [ ] **Later** — support ES modules in `Thread`. `JSModuleLoader.cpp` currently rejects imports from a thread.

@@ -176,16 +176,32 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on Windows (release, OpenGL, 2026-12-18): 216 of the 221 server tests and 778 of the 785 frontend ones,
-in 58 suites; the Windows section says which fail, and only one run of the suites at a time. On macOS upstream's
+Expected on Windows (release, OpenGL, 2026-12-18): the 221 server tests and the 785 frontend ones (58 suites) all
+pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS upstream's
 `v8` branch passed, before the merge, the 203 server tests and 418 of the 420 frontend ones (`V8_PORT.md`; one
 less with `-DNIDIUM_STYLO=OFF`: the styled tree of `Display.js`), with Metal; its two OpenGL builds (see
 `NIDIUM_METAL` in the Skia section) weren't run again after its last merge. The counts differ because this fork
-has more tests. Known frontend failures everywhere:
+has more tests.
 
-- `Canvas.fillRect` and `Canvas.left` compare screenshots with `skdiff`, which isn't built (the references are also 1x
-  screenshots). Add new graphical tests to `CanvasPixels.js`, which checks the color of some pixels, and layout tests to
-  `Layout.js`, which checks the geometry computed by Yoga.
+Picture tests (`Tests.registerVisual()`: `Canvas.fillRect` and `Canvas.left`) compare the whole window with a
+reference picture, in the runner (`comparePictures()` in `tests/testrunner.js`). Until 2026-12-18 the runner ran
+`skdiff` for that, a tool of Skia that nothing built: the two tests failed everywhere.
+
+- A reference is a PNG of the window at one pixel per point: `gr/base/<test>.png`, shared by every platform, or
+  `gr/base/<test>.<platform>.png` where a platform draws something of its own (a text, with its fonts), which wins.
+  A display with several pixels per point is compared by the pixel in the middle of each block.
+- A channel can differ by 3 (`PICTURE_TOLERANCE`), no pixel by more. A failure says how many pixels differ, between
+  which corners, and the first one with its two colors; what was shown is kept in `gr/comparison/` and what
+  differs, in red over the reference, in `gr/results/` (both ignored by git).
+- `--save` records what is shown as the references, `--save=platform` as the ones of this platform only (on a
+  display with one pixel per point). Look at a picture before committing it: the references of macOS had red
+  where the tests draw blue from 2016 until they were removed.
+- A whole window is for what a list of pixels wouldn't describe. Otherwise add graphical tests to `CanvasPixels.js`,
+  which checks the color of some pixels, and layout tests to `Layout.js`, which checks the geometry computed by Yoga.
+
+`Global/dummy_symlink.js` is a symbolic link, the only one of the repository: git writes it as a text file where
+it can't make links (Windows with `core.symlinks=false`, which is what git chooses there when the account can't),
+and the three tests that use it then fail saying so. See the Windows section.
 
 The tests of `JS/JS_modules.js` need the `/http/module-*.js` routes of the tests server, and the PUT and DELETE ones of
 `HTTP/HTTPClient.js` its `/http/method` route: restart (or rebuild the Docker
@@ -204,7 +220,7 @@ with `cts.expected` as `tests/dom/run.sh wpt` does with `wpt.expected`; `run.sh 
 pages of WebGL 2 on a WebGL 2 context and compares with `cts2.expected`.
 
 C++ tests (gtest, `tests/gunittest` and `src/Loop/tests`) are built by `-DNIDIUM_UNIT_TESTS=ON`:
-`libnidiumcore-unittests` (145 tests) and `network-unittests` (the loop: 71 tests) in the directory of the executables, all pass.
+`libnidiumcore-unittests` (146 tests) and `network-unittests` (the loop: 71 tests) in the directory of the executables, all pass.
 
 Sanitizers (only nidium and its loop are instrumented, not the dependencies), on macOS and Linux. They weren't
 run on this fork since the merge: upstream ran the first one on V8 (the server tests and the gtest targets,
@@ -1826,9 +1842,10 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-18): 216 of the 221 server tests (3 symbolic link ones and 2 `process.setOwner()`), the C++
-  tests (145, and the 71 of `src/Loop`), and 778 of the 785 frontend tests in 58 suites: the same 5, and
-  `Canvas.fillRect`/`Canvas.left` (skdiff).
+- Results on V8 (2026-12-18): the 221 server tests, the C++ tests (146, and the 71 of `src/Loop`) and the 785
+  frontend tests in 58 suites all pass. The checkout needs `git config core.symlinks true` (then delete
+  `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
+  symbolic links: an administrator, or anyone with the developer mode of Windows on.
   `tests/dom` by hand (its `run.sh` names the macOS executable): `react-todo` and `vue-todo` 8 of 8, `interact` 60 of 61,
   `display` the 17 failing checks SpiderMonkey had there too (the images of the DOM don't load on Windows: a drive
   letter in lower case, see the roadmap) and 2 newer checks about images. `tests/webgl` and the
@@ -1854,6 +1871,18 @@ as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see be
   names of C++ variables, which macOS and Linux don't.
 - Windows paths may include a drive prefix (`getcwd()` gives `/`, `realpath()` of Port too); test with `Path::IsAbsolutePath()`, not
   `path[0] == '/'`. The process code page is UTF-8 (manifest), so the CRT takes UTF-8 paths.
+- `realpath()` of Port follows links (symbolic links, junctions, a drive that stands for a directory) and gives
+  the names as the disk has them, as on POSIX (`GetFinalPathNameByHandle()`; a path that isn't on a drive, a
+  share, keeps the one it was given): `require()` knows a file by it. What an application is allowed
+  (`Path::AllowDir()`, `AllowFile()`) is allowed as it was written and as `realpath()` gives it, on every
+  platform: what it asks afterwards is compared as it's written (`Path.AllowedThroughALink` in
+  `tests/gunittest/path.cpp`). `symlink()` is there too (`EPERM` for an account that can't make links).
+- Users and groups (`getuid()`, `getpwuid()`, `getgrnam()`, `setuid()`... in Port, with `<pwd.h>` and `<grp.h>`): an
+  id is the last number of the SID of an account (1001; 500 for the administrator of a machine, 513 for the group
+  of its users), looked up in the domain of the user of the process only. A process can't become someone else:
+  `setuid()` and `setgid()` accept who it is and fail with `EPERM` otherwise. So `process.getOwner()` gives these
+  ids with the names of the accounts, and `process.setOwner()` throws for anyone else ("Operation not
+  permitted"), as it does on POSIX for a user that isn't root.
 - A file that is open can't be removed, nor a read-only one; `setvbuf(_IOLBF)` needs a size (no line buffering).
 - stdout is unbuffered when it's a file or a pipe (`Frontend/app/windows/main.cpp`), and `fprintf()` of the CRT then
   writes each character with its own system call (4 ms for a line of 130, more when the disk is busy): format into a
