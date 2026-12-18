@@ -17,6 +17,7 @@
 */
 (function() {
     const Elements = require("Elements");
+    const { ElementShadowRoot } = require("../../Symbols.js");
     const O = UI.Overlays;
     const easeOutQuint = (t) => 1 - Math.pow(1 - t, 5);
 
@@ -145,7 +146,6 @@
         /* The children of the tag are the body of the sheet: created in a detached column (it comes with open()),
            so the n-for, n-if and bindings of a template keep their place */
         createTree(children) {
-            const { ElementShadowRoot } = require("../../Symbols.js");
             this._body = Elements.Create("element", {}, this[ElementShadowRoot]);
             this._body.style.flexDirection = "column";
             this._body.style.gap = 12;

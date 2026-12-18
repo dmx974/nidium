@@ -17,6 +17,7 @@
     UI.hoverCard(trigger, content, options) does the same on any element.
 */
 (function() {
+    const Elements = require("Elements");
     UI.hoverCard = function(trigger, content, options = {}) {
         const openDelay = options.openDelay === undefined ? 500 : options.openDelay;
         const closeDelay = options.closeDelay === undefined ? 250 : options.closeDelay;
@@ -125,7 +126,6 @@
         }
 
         _takeContent() {
-            const Elements = require("Elements");
             const children = this.getChildren().slice(1);
             if (children.length && !this._content) {
                 this._content = new Elements.element({});

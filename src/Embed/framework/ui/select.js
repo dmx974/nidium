@@ -23,6 +23,7 @@
     <ui-combobox>.
 */
 (function() {
+    const Elements = require("Elements");
     const ROW = 32, PAD = 4, MAX_ROWS = 8;
 
     /* "x" or { value, label, disabled } */
@@ -47,7 +48,7 @@
             return UI.Overlays.host();
         }
         if (!s_Host || !s_Host.getParent()) {
-            s_Host = new (require("Elements")).element({});
+            s_Host = new Elements.element({});
             Object.assign(s_Host.style, { position: "absolute", left: 0, top: 0, width: 0, height: 0 });
             document.canvas.add(s_Host);
         }

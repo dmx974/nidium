@@ -20,6 +20,7 @@
     function, type, property, variable, tag, attr, punct, plain.
 */
 (function() {
+    const Elements = require("Elements");
     const KEYWORDS = {
         js: "break case catch class const continue debugger default delete do else export extends finally for from function if import in instanceof let new of return static super switch this throw try typeof var void while with yield async await get set",
         cpp: "alignas auto break case catch class const constexpr continue default delete do else enum explicit extern for friend goto if inline namespace new noexcept nullptr operator override private protected public return sizeof static struct switch template this throw try typedef typename union using virtual volatile while true false",
@@ -245,7 +246,6 @@
                 max = Math.max(max, l.reduce((n, tk) => n + tk[1].length, 0));
             }
             if (!this.sizer) {
-                const Elements = require("Elements");
                 this.sizer = new Elements.element({});
                 this.sizer.style.position = "relative";
                 this.sizer.style.left = 0;
