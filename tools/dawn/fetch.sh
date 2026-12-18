@@ -24,8 +24,12 @@ get() {
     (
         cd "$dir"
         git init --quiet
+        # The files as they are in the repository, whatever git is told to do with the ends of lines
+        git config core.autocrlf false
         if [ $# -gt 0 ]; then
-            git sparse-checkout set --no-cone "$@"
+            # The patterns as they are : the shells of MSYS2 (Windows) would give
+            # git "/webgpu.idl" as a path of Windows
+            MSYS2_ARG_CONV_EXCL='*' git sparse-checkout set --no-cone "$@"
         fi
         # A server that doesn't filter sends everything, which only takes longer
         git fetch --quiet --depth 1 --filter=blob:none "$url" "$commit"

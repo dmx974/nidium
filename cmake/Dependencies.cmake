@@ -436,13 +436,15 @@ nidium_dependency(angle VERSION chromium/8154
 # are the ones of (chromium/8154, Chrome 159). Fetched with git (tools/dawn/fetch.sh) :
 # it has no archive, and its third party sources are other repositories. Built with its
 # own CMake files as one static library (Tint, the WGSL compiler, and abseil are in it),
-# with the Metal backend only : no SPIR-V, no other shading language, no tool.
+# with the backend of the platform only, Metal on macOS and Direct3D 12 on Windows : no
+# SPIR-V, no other shading language, no tool. On Windows its shaders are compiled by FXC, the
+# d3dcompiler_47.dll of the system : DXC, the compiler Chrome ships, isn't built.
 # Its abseil gets a namespace of its own (absl::dawn_absl) : V8 has abseil too, another
 # build of the same names, and the linker would keep one function of each for both
 # (the baseline compiler of V8 then crashed in a hash table of the other).
 if(NIDIUM_FRONTEND AND NIDIUM_WEBGPU)
-    if(NOT APPLE)
-        message(FATAL_ERROR "NIDIUM_WEBGPU is for macOS")
+    if(NOT APPLE AND NOT WIN32)
+        message(FATAL_ERROR "NIDIUM_WEBGPU is for macOS and Windows")
     endif()
     cmake_options(dawn_off OFF
         DAWN_ENABLE_NULL DAWN_ENABLE_VULKAN DAWN_ENABLE_DESKTOP_GL DAWN_ENABLE_OPENGLES
@@ -454,19 +456,59 @@ if(NIDIUM_FRONTEND AND NIDIUM_WEBGPU)
         TINT_BUILD_IR_BINARY BUILD_SHARED_LIBS)
     cmake_options(dawn_on ON DAWN_ENABLE_METAL TINT_BUILD_WGSL_READER TINT_BUILD_MSL_WRITER)
     set(dawn ${CMAKE_SOURCE_DIR}/tools/dawn)
-    nidium_dependency(dawn VERSION chromium/8154
-        FETCH "'${dawn}/fetch.sh' 0628d9c29036aa59b0a6a27b9586ae8bf5340719"
-        FETCH_WATCH ${dawn}/fetch.sh
-        BUILD_DIR out
-        BUILD "perl -pi -e 's/^(#define ABSL_OPTION_USE_INLINE_NAMESPACE) 0/$1 1/' ../third_party/abseil-cpp/absl/base/options.h"
-              "perl -pi -e 's/^(#define ABSL_OPTION_INLINE_NAMESPACE_NAME) head/$1 dawn_absl/' ../third_party/abseil-cpp/absl/base/options.h"
-              "${cmake_configure} ${dawn_off} ${dawn_on} -DDAWN_BUILD_MONOLITHIC_LIBRARY=STATIC .."
-              "${cmake_build} --target webgpu_dawn"
-        INCLUDES include out/gen/include
-        LIBRARIES out/src/dawn/native/libwebgpu_dawn.a
-        FILES src/dawn/dawn.json third_party/gpuweb/webgpu.idl
-        LINK "-framework Metal" "-framework IOSurface" "-framework QuartzCore"
-             "-framework Cocoa" "-framework IOKit")
+    if(APPLE)
+        nidium_dependency(dawn VERSION chromium/8154
+            FETCH "'${dawn}/fetch.sh' 0628d9c29036aa59b0a6a27b9586ae8bf5340719"
+            FETCH_WATCH ${dawn}/fetch.sh
+            BUILD_DIR out
+            BUILD "perl -pi -e 's/^(#define ABSL_OPTION_USE_INLINE_NAMESPACE) 0/$1 1/' ../third_party/abseil-cpp/absl/base/options.h"
+                  "perl -pi -e 's/^(#define ABSL_OPTION_INLINE_NAMESPACE_NAME) head/$1 dawn_absl/' ../third_party/abseil-cpp/absl/base/options.h"
+                  "${cmake_configure} ${dawn_off} ${dawn_on} -DDAWN_BUILD_MONOLITHIC_LIBRARY=STATIC .."
+                  "${cmake_build} --target webgpu_dawn"
+            INCLUDES include out/gen/include
+            LIBRARIES out/src/dawn/native/libwebgpu_dawn.a
+            FILES src/dawn/dawn.json third_party/gpuweb/webgpu.idl
+            LINK "-framework Metal" "-framework IOSurface" "-framework QuartzCore"
+                 "-framework Cocoa" "-framework IOKit")
+    else()
+        # The Direct3D 12 backend is written for the headers of a recent Windows SDK (the feature
+        # structures and the shader models that came since) : the ones Microsoft publishes apart
+        # are given to Dawn before the ones of the SDK, which then can be an older one (10.0.20348,
+        # the one of the Build Tools). Only declarations : what an older Windows doesn't know
+        # is asked at run time and refused there.
+        nidium_dependency(directx-headers VERSION 1.721.2
+            URL https://github.com/microsoft/DirectX-Headers/archive/6064ae312901a77e8700e84a2341470d050fcbca.tar.gz
+            SHA256 65419b6c8af46d2a8d7db65769cb6bc3c60e02dc0cf9d6f25b437d825778cceb
+            INCLUDES include/directx)
+        set(dawn_directx "-DCMAKE_CXX_STANDARD_INCLUDE_DIRECTORIES='${NIDIUM_DEPS_DIR}/directx-headers/include/directx'")
+        # sed and not perl : the one of Windows is a native Perl, which doesn't edit in place without a backup
+        # DAWN_SUPPORTS_CXX_MODULES is what Dawn finds out by compiling a module : clang-cl compiles
+        # one, and CMake then refuses the target made of it (it can't scan what clang-cl imports)
+        cmake_options(dawn_win_off OFF
+            DAWN_ENABLE_METAL DAWN_ENABLE_D3D11 DAWN_USE_BUILT_DXC DAWN_USE_WINDOWS_UI TINT_BUILD_MSL_WRITER
+            DAWN_SUPPORTS_CXX_MODULES)
+        # DAWN_FORCE_SYSTEM_COMPONENT_LOAD : the libraries Dawn loads (d3d12, dxgi, d3dcompiler_47) are
+        # the ones of System32, which Windows keeps up to date. Without it Dawn wants the
+        # d3dcompiler_47.dll of the SDK next to the executable, and the one of the SDK of the
+        # Build Tools is from 2021 : nothing has to be shipped with nidium this way.
+        cmake_options(dawn_win_on ON DAWN_ENABLE_D3D12 DAWN_FORCE_SYSTEM_COMPONENT_LOAD
+            TINT_BUILD_WGSL_READER TINT_BUILD_HLSL_WRITER)
+        nidium_dependency(dawn VERSION chromium/8154
+            FETCH "'${dawn}/fetch.sh' 0628d9c29036aa59b0a6a27b9586ae8bf5340719"
+            FETCH_WATCH ${dawn}/fetch.sh
+            BUILD_DIR out
+            BUILD "sed -i -E 's/^(#define ABSL_OPTION_USE_INLINE_NAMESPACE) 0/\\1 1/' ../third_party/abseil-cpp/absl/base/options.h"
+                  "sed -i -E 's/^(#define ABSL_OPTION_INLINE_NAMESPACE_NAME) head/\\1 dawn_absl/' ../third_party/abseil-cpp/absl/base/options.h"
+                  "${cmake_configure} ${dawn_off} ${dawn_win_off} ${dawn_win_on} ${dawn_directx} -DDAWN_BUILD_MONOLITHIC_LIBRARY=STATIC .."
+                  "${cmake_build} --target webgpu_dawn"
+            DEPENDS directx-headers
+            INCLUDES include out/gen/include
+            LIBRARIES out/src/dawn/native/webgpu_dawn.lib
+            FILES src/dawn/dawn.json third_party/gpuweb/webgpu.idl
+            # What its own build files link it with (onecore_apiset has CompareObjectHandles()),
+            # and Direct3D 11 for the texture a canvas shares with it
+            LINK user32 onecore_apiset dxguid dxgi d3d11)
+    endif()
 endif()
 
 # Stylo, behind the C interface of its host (tools/stylo-host, Rust) : built by cargo as a static library, with
