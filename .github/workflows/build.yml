@@ -190,6 +190,23 @@ jobs:
         run: |
           "$GITHUB_WORKSPACE/tools/ci/run.sh" server-tests "$BIN/nidium-server" unittests.js
 
+      # To remove once it's found: the first test of this suite times out on macOS one
+      # run in four, and says how far it went when it does. Doesn't decide of the run.
+      - name: The WebSocket echo, again and again
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'macOS' }}
+        working-directory: tests/jsunittest
+        timeout-minutes: 10
+        continue-on-error: true
+        env:
+          CI_BEFORE: 4
+        run: |
+          status=0
+          for i in $(seq 1 30); do
+              "$GITHUB_WORKSPACE/tools/ci/run.sh" "websocket-$i" "$BIN/nidium-server" unittests.js --file Socket/websocket-server.js \
+                  || status=1
+          done
+          exit $status
+
       # Not what decides of the run yet: nobody ran the whole suite on these two since
       # the merge with V8, and the OpenGL of Mesa on a processor draws a few pictures its
       # own way. What it finds is a notice of the job.
