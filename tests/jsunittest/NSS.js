@@ -377,6 +377,17 @@ const BOXES = [
     "{backgroundColor: '#ff8800', borderColor: '#0000ff', borderWidth: 3, radius: 5, coating: 3, opacity: 0.5}",
 ];
 
+/*
+    How much a channel can differ between the two. The last box is translucent
+    as a whole and has a border around round corners : JS draws it in a layer,
+    nidium gives the opacity to its background and to its border, which don't
+    overlap (CanvasHandler::drawBox() : a layer is 20 us for each such box).
+    They do share the antialiased pixels of the corners, where the two differ
+    by opacity * (1 - opacity) * what each covers of the pixel * the
+    difference between the background and what is behind : 0.25 * 0.25 * 128.
+*/
+const BOX_TOLERANCE = [2, 2, 2, 2, 2, 2, 10];
+
 Tests.registerAsync("NSS native painting, the same pixels as JS", function(next) {
     var ids = BOXES.map(() => [name("native"), name("js")]);
     var nml = BOXES.map(function(box, i) {
@@ -401,7 +412,7 @@ Tests.registerAsync("NSS native painting, the same pixels as JS", function(next)
                         for (var x = 5 + i * 95; x < 95 + i * 95; x++) {
                             var a = screen(x, y), b = screen(x, y + 100);
                             for (var c = 0; c < 4; c++) {
-                                if (Math.abs(a[c] - b[c]) > 2) {
+                                if (Math.abs(a[c] - b[c]) > BOX_TOLERANCE[i]) {
                                     differ++;
                                     first = first || [x, y, a, b];
                                     break;
