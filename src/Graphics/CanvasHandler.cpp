@@ -2337,8 +2337,6 @@ bool CanvasHandler::_handleEvent(InputEvent *ev)
 
 CanvasHandler::~CanvasHandler()
 {
-    CanvasHandler *cur = m_Children, *cnext;
-
     if (m_DisplayTree) {
         m_DisplayTree->hostIsGone();
     }
@@ -2356,7 +2354,15 @@ CanvasHandler::~CanvasHandler()
 
     removeFromParent();
 
-    /* all children got orphaned :(*/
+    /*
+        All children got orphaned. The list is read now : a display tree
+        that has this canvas as its host deletes the canvases it put in it
+        when it's told (hostIsGone()). Read before, as it was until
+        2026-12-19, the first child was one of them : freed memory, which
+        Linux had sometimes given back to the system by then.
+    */
+    CanvasHandler *cur = m_Children, *cnext;
+
     while (cur != NULL) {
         // ndm_logf(NDM_LOG_WARN, "CanvasHandler", "A canvas got orphaned (%p)", cur);
         cnext = cur->m_Next;
