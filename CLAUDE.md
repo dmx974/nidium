@@ -111,6 +111,10 @@ cmake --build --preset release    # desktop and server in bin/
   (with a delay up to 16s), and `lldb` with `follow-fork-mode` ends up with hundreds of processes.
 - `build/<preset>/compile_commands.json` is generated for the editors.
 - `tools/package.py frontend|server` builds a package in `build/package` (the `.dmg` step wasn't run since it was ported).
+  On macOS what it packages is signed with the hardened runtime and the entitlements of
+  `resources/osx/nidium.entitlements` (the JIT of V8, libraries nidium didn't sign for ctypes and native modules,
+  the microphone); `--sign IDENTITY` signs with a Developer ID and `--notarize [PROFILE]` has Apple notarize it
+  (upstream's `d5a09021`, here since 2026-12-19: never run on this fork, which has no Mac to run it on).
 - Linux (Ubuntu 26.04 arm64, clang 21): the packages are `build-essential clang lld llvm libclang-dev cmake
   ninja-build python3 pkg-config git curl m4 rustc cargo libgtk-3-dev libnotify-dev libx11-dev libxext-dev
   libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev libxkbcommon-dev libfontconfig-dev
