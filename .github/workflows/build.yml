@@ -197,13 +197,13 @@ jobs:
       - name: The tests of the server, again and again
         if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'macOS' }}
         working-directory: tests/jsunittest
-        timeout-minutes: 15
+        timeout-minutes: 30
         continue-on-error: true
         env:
           CI_BEFORE: 12
         run: |
           status=0
-          for i in $(seq 1 10); do
+          for i in $(seq 1 24); do
               "$GITHUB_WORKSPACE/tools/ci/run.sh" "server-tests-again-$i" "$BIN/nidium-server" unittests.js || status=1
           done
           exit $status
