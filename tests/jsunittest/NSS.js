@@ -160,6 +160,83 @@ Tests.registerAsync("NML getElementsByTagName and removal", function(next) {
     });
 }, 2000);
 
+// element.style knows its element, whatever is done with the object
+Tests.register("NSS a style object keeps its element", function() {
+    var a = Elements.Create("section", {}), b = Elements.Create("section", {});
+
+    Assert.strictEqual(a.style.elem, a, "style.elem is the element");
+    // Ignored, or an exception in strict code (a module, as this file)
+    try { a.style.elem = b; } catch (e) { }
+    Assert.strictEqual(a.style.elem, a, "it can't be set");
+    Assert(Object.keys(a.style).indexOf("elem") == -1, "it isn't listed");
+
+    var listed = [];
+    for (var k in a.style) listed.push(k);
+    Assert(listed.indexOf("elem") == -1 && listed.indexOf("width") != -1, "a loop lists the styles, not the element");
+
+    // A style copied in another one, or spread in an object given as a style, takes nothing of its element
+    Object.assign(a.style, b.style);
+    Object.assign(a.style, {...b.style});
+    a.style.width = 33;
+    a.style.backgroundColor = "#102030";
+    Assert.equal(a.width, 33, "a style set after a copy is set on its own element");
+    Assert(b.width != 33, "not on the element of the style that was copied : " + b.width);
+    Assert.equal(a.style.backgroundColor, "#102030");
+    Assert.equal(b.style.backgroundColor, undefined, "nor a style that isn't native");
+
+    // A proxy of a style reads and sets the styles of its element
+    var c = Elements.Create("section", {});
+    var proxy = new Proxy(c.style, {});
+    proxy.height = 44;
+    proxy.color = "#ff0000";
+    Assert.equal(c.height, 44, "a native style set through a proxy");
+    Assert.equal(proxy.height, 44, "and read through it");
+    Assert.equal(c.style.color, "#ff0000", "an inherited style set through a proxy");
+    Assert.strictEqual(proxy.elem, c, "the element, through a proxy");
+
+    // "auto" is no size, a number is one
+    a.style.width = "auto";
+    Assert(a.width === undefined || isNaN(a.width), "auto unsets a width : " + a.width);
+    a.style.width = 12;
+    Assert.equal(a.style.width, 12);
+});
+
+// The registries of a shadow root know an element from the time it's created, and don't keep it alive
+Tests.registerAsync("NML elements that were never added : listed while something refers to them", function(next) {
+    var shadow = document.canvas.shadowRoot;
+    var before = shadow.getElementsByTagName("h1").length;
+    var kept = [];
+
+    for (var i = 0; i < 40; i++) {
+        kept.push(Elements.Create("h1", { id: name("kept") }));
+        // Nothing refers to this one
+        Elements.Create("h1", { id: name("dropped") });
+    }
+
+    var list = shadow.getElementsByTagName("h1");
+    Assert(kept.every(el => list.indexOf(el) != -1), "the elements that are kept are listed, as themselves");
+    Assert(list.every(el => el && el.tagName == "h1"), "only <h1> are listed");
+    Assert(list.length >= before + 40 && list.length <= before + 80, "40 to 80 <h1> more : " + (list.length - before));
+    Assert.strictEqual(shadow.getElementById(kept[7].attributes.id), kept[7], "found by its id");
+    list = null;
+
+    // Later : an element that was just created waits for its box to be given to nidium
+    setTimeout(function() {
+        // With NIDIUM_V8_FLAGS=--expose-gc : the others are gone, and nothing is found in their place
+        if (typeof gc == "function") {
+            gc();
+            var left = shadow.getElementsByTagName("h1");
+            Assert.equal(left.length, before + 40, "what nothing refers to isn't listed after a collection");
+            Assert(kept.every(el => left.indexOf(el) != -1), "the elements that are kept are still listed");
+        }
+
+        kept[7].removeFromParent();
+        Assert.equal(shadow.getElementById(kept[7].attributes.id), undefined, "not found by its id once removed");
+        Assert(shadow.getElementsByTagName("h1").indexOf(kept[7]) == -1, "nor listed");
+        next();
+    }, 100);
+}, 2000);
+
 Tests.registerAsync("NML component slot", function(next) {
     var id = name("button");
     create(`<button id="${id}">Hello</button>`, function(container) {

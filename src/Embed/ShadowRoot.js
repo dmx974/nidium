@@ -8,19 +8,28 @@ const s_ShadowRoot  = require("./Symbols.js").ElementShadowRoot;
 const s_ShadowHost  = require("./Symbols.js").ElementShadowHost;
 const Elements      = require("Elements");
 
+/*
+    The registries of a shadow root hold their elements weakly: an element that
+    nothing else refers to (never added, or removed by something that doesn't
+    tell the shadow root) is collected. What they keep of an element is its
+    number (canvas.idx, which nidium never gives twice), and
+    document.getCanvasByIdx() tells which canvas has a number: none once the
+    collector found it dead.
+
+    They first kept a WeakRef of each element, found again through a WeakMap
+    (2026-12-18): making them was a third of the time an element without a
+    class takes to create (1 us of 3.5, see demos/perf).
+*/
+const byIdx = document.getCanvasByIdx.bind(document);
+
 class ShadowRoot {
     constructor(host, options={}) {
-        /*
-            The registries hold their elements weakly: an element that nothing
-            else refers to (never added, or removed by something that doesn't
-            tell the shadow root) is collected.
-            id -> WeakRef of the element
-        */
+        /* id -> key of the element (see key()) */
         this.idAssociation = {};
-        /* Tag name -> Set of the WeakRefs of the elements */
+        /* Tag name -> Set of the keys of the elements */
         this.tagAssociation = {};
-        /* element -> its WeakRef, so that rmTag() finds what addTag() stored */
-        this.refs = new WeakMap();
+        /* What isn't a canvas has no number: object -> its WeakRef */
+        this.refs = null;
         this.unique = {};
         this.name = options.name || undefined;
 
@@ -52,16 +61,35 @@ class ShadowRoot {
             this.tagAssociation[name] = new Set();
         }
 
-        this.tagAssociation[name].add(this.ref(instance));
+        this.tagAssociation[name].add(this.key(instance));
     }
 
-    ref(instance) {
+    /* What a registry keeps of an element, the same each time it's asked */
+    key(instance) {
+        const idx = instance.idx;
+        if (typeof idx == "number") {
+            return idx;
+        }
+
+        if (!this.refs) {
+            this.refs = new WeakMap();
+        }
+
         let r = this.refs.get(instance);
         if (!r) {
             r = new WeakRef(instance);
             this.refs.set(instance, r);
         }
         return r;
+    }
+
+    /* The element of a key, undefined once it was collected */
+    static Of(key) {
+        if (typeof key == "number") {
+            return byIdx(key) || undefined;
+        }
+
+        return key ? key.deref() : undefined;
     }
 
     addNSS(nss) {
@@ -76,16 +104,16 @@ class ShadowRoot {
     }
 
     addID(id, instance) {
-        const previous = this.idAssociation[id] && this.idAssociation[id].deref();
+        const previous = ShadowRoot.Of(this.idAssociation[id]);
         if (previous && previous != instance) {
             console.warn(`[WARNING] shadowRoot already have an element with id "${id}". Reference to previous element will be lost.`);
         }
-        this.idAssociation[id] = this.ref(instance);
+        this.idAssociation[id] = this.key(instance);
     }
 
     rmTag(name, instance) {
         if (this.tagAssociation[name]) {
-            this.tagAssociation[name].delete(this.ref(instance));
+            this.tagAssociation[name].delete(this.key(instance));
         }
     }
 
@@ -152,8 +180,7 @@ class ShadowRoot {
     }
 
     findNodeById(id) {
-        const r = this.idAssociation[id];
-        return r ? r.deref() : undefined;
+        return ShadowRoot.Of(this.idAssociation[id]);
     }
 
     findNodesByTag(name) {
@@ -161,12 +188,12 @@ class ShadowRoot {
         if (!ret) return [];
 
         const found = [];
-        for (const r of ret) {
-            const el = r.deref();
+        for (const key of ret) {
+            const el = ShadowRoot.Of(key);
             if (el) {
                 found.push(el);
             } else {
-                ret.delete(r);
+                ret.delete(key);
             }
         }
 

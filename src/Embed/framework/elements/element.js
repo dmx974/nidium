@@ -615,12 +615,32 @@
         }
     });
 
+    /*
+        style[name] = value, by a function compiled for the name. The merge
+        below sets the styles of a class one after the other : written as
+        style[prop] = value, with a name that changes at each turn, each one
+        took 0.18 us (the engine goes the long way to find the setter), four
+        times what it takes by its name. See demos/perf.
+    */
+    const s_Stores = new Map();
+
+    function StoreOf(prop) {
+        const store = new Function("style", "value", "style[" + JSON.stringify(prop) + "] = value;");
+        s_Stores.set(prop, store);
+
+        return store;
+    }
+
     Object.defineProperty(Elements.Element.prototype, "_mergeStyle", {
         value: function(stylesArray) {
+            const style = this.style;
+
             for (let styles of stylesArray) {
                 for (let prop in styles) {
-                    if (styles[prop] != undefined) {
-                        this.style[prop] = styles[prop]
+                    const value = styles[prop];
+
+                    if (value != undefined) {
+                        (s_Stores.get(prop) || StoreOf(prop))(style, value);
                     }
                 }
             }

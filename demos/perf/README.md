@@ -41,6 +41,23 @@ The steps of boxes add up to about 13.9 ms, which is the frame at 72 fps. Creati
 The timing lines are printed every 120 frames, so each run gives only two or three averages: the boxes fps varied by
 about 6 % between runs.
 
+On 2026-12-19, on V8 (same machine, the window not shown: `NIDIUM_BACKGROUND=1`), boxes runs at 116 to 118 fps
+(js 1.0, layout 2.3, layerize 0.5, composition 0.6, draw 2.8, flush 1.0) and creating the 10 000 boxes takes 38 ms.
+It took 72 to 87 ms that morning: the engine had changed since the table above, and with it what costs in the
+JavaScript of the framework. What was measured, in microseconds for one element:
+
+| | 2026-12-10 (SpiderMonkey) | V8, before | V8, 2026-12-19 |
+|---|---|---|---|
+| `new Canvas(6, 6)` | 0.80 | 0.65 | 0.65 |
+| `Elements.Create("span")` | 1.50 | 3.51 | 1.77 |
+| `Elements.Create("span", { class: "dot" })` (four styles) | 2.00 | 5.07 | 2.26 |
+| the loop of boxes: create, a background color, `add()` | 3.80 | 7.90 | 4.23 |
+
+Three things made the difference, none of them in native code: the registries of a shadow root kept a `WeakRef` of
+each element (1 us), each `element.style` was given its element with `Object.defineProperty()` (0.8 us), and a style
+was read and written by a name that changed at each call (`element[this.name]`, `style[prop]`: 0.2 us each, ten
+times what a property takes by its name). See `src/Embed/ShadowRoot.js` and `src/Embed/lib/ElementsStyles.js`.
+
 **The list and text numbers are the refresh rate of the display, not the speed of the engine:** the frames
 are paced by the display (164 Hz here), so they stop at the refresh rate. Their steps take well under 2 ms, which shows
 that the work fits in one refresh, not how much more it could do. The boxes benchmark is the one that is over the
