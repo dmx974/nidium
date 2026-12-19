@@ -228,6 +228,11 @@ The tests of `JS/JS_modules.js` need the `/http/module-*.js` routes of the tests
 `HTTP/HTTPClient.js` its `/http/method` route: restart (or rebuild the Docker
 image of) one started before they were added.
 
+An asynchronous test that can stop at several places tells the runner how far it went (`Tests.step("the client
+is connected")`): the message of its timeout then has the steps it reached with their times (`Timeout reached
+after: the server has a client +2 ms, ...`), and none when nothing happened at all. It's how a failure only a
+machine of the CI has is read.
+
 `NIDIUM_MUTE=1` makes the audio output silent (the graph runs as usual, the samples that go out are zeros): what runs
 tests or applications nobody listens to sets it, as `tests/dom/run.sh` does.
 `NIDIUM_HIDDEN_WINDOW=1` never shows the window, and on macOS the application has no icon and doesn't come to the
@@ -295,8 +300,22 @@ runner: it's built and tested by hand, as this file says.
   where the one before had 3.15.3 built everything again. The `Dependencies of <system>` notice of a job says
   what it found. A run that started isn't cancelled by a push
   (`cancel-in-progress: false`): the pushes that come meanwhile wait, and only the last one runs.
-- Not green yet (2026-12-19): these runs are the first builds of this fork on Linux and macOS since the merge
-  of V8. The roadmap has where it is.
+- Green on both since 2026-12-19, the first builds of this fork on Linux and macOS since the merge of V8: the
+  build, the two gtest targets, the 248 tests of the server (the 240 of Windows and the ones of ctypes),
+  `tests/dom/run.sh interact`, and ten suites of the frontend that need no real GPU, audio device nor font
+  (`Tests of the frontend that pass anywhere`). The whole frontend suite runs too and doesn't decide
+  (`continue-on-error`). On Linux it has a PulseAudio whose output goes nowhere, for that step only (the runner
+  has no sound card, and 60 tests failed without): 844 of its 854 tests pass, and what is left is two tests
+  that time the sound (a third one now and then), seven of text, with the only font of the runner (DejaVu),
+  and one of the UI kit. On macOS it stops in the WebGL suite, after three tests of text. The roadmap has them.
+- What crashes on Linux leaves its memory in `/tmp/cores` (`kernel.core_pattern`, `CI_CORES`), and
+  `tools/ci/run.sh` has gdb read it when its command was ended by a signal: the stack of the thread that
+  crashed is an annotation of the job (`<step>: the stack of the crash`), and the stacks of every thread are
+  in `<step>.crash.log` of the logs. Not seen at work yet: nothing crashed there since it was added.
+- Two bugs it found were in nidium and not in a test, and Windows never showed them: a socket whose listen
+  failed had its descriptor closed twice (see the loop), and a canvas that goes read a child its display tree
+  had just deleted (`~CanvasHandler()`: the list of the children is read once the tree was told). A test that
+  fails one run in eight there is to read as these were, not to run again.
 
 Other tools:
 
@@ -778,6 +797,11 @@ Other tools:
   the file (`nl_socket_sendfile_bsd()`, which Windows doesn't compile: the CI is what tells). A name is
   connected to its next IPv4 address when a connection fails (`nl_socket_connect_next()`, 8 addresses in all);
   `CARES_HOSTS` names another hosts file, which is how its test gives a name two addresses.
+  A socket whose `NL_socket_listen()` failed (its port is taken) has no descriptor anymore (`s.fd` is -1) and is
+  still to destroy by who made it. Until 2026-12-19 its number stayed in the socket and was closed again then: the
+  system had given it to whatever the process opened since, which lost its descriptor without an error nor an
+  event (a `Socket` of JS kept such a socket until its object was collected, so at any time). Whatever closes a
+  descriptor and keeps the socket takes the number out of it.
   A WebSocket message can come in several frames (`nl_websocket.c`): they are gathered (`websocket_state::message`)
   and `on_frame` is called once with the whole message, which has the limit of a frame (64 MB). A client masks what
   it sends in a copy, the data it's given is left as it is. `nl_ws_release()` frees what a connection that goes left
