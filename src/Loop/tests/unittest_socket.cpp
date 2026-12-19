@@ -580,3 +580,68 @@ TEST(Socket, NextAddress)
 
     NL_destroy(g_net);
 }
+
+struct listen_test
+{
+    int accepted;
+    int disconnected;
+};
+
+static void listen_accepted(nl_socket *server,
+                            nl_socket *client,
+                            nl_global *net,
+                            void *arg)
+{
+    ((struct listen_test *)arg)->accepted++;
+    NL_loop_stop();
+}
+
+static void listen_disconnected(nl_socket *s, nl_global *net, void *arg)
+{
+    ((struct listen_test *)arg)->disconnected++;
+    NL_loop_stop();
+}
+
+/*
+    A listen that fails (its port is taken) closes the descriptor of the
+    socket, which is still to destroy by who made it. Destroying it must not
+    close that number again : the system gave it to the next descriptor the
+    process opened, here the socket of a server that then never hears of its
+    clients.
+*/
+TEST(Socket, ListenThatFailsClosesItsDescriptorOnce)
+{
+    struct listen_test t = { 0, 0 };
+    nl_global *g_net     = NL_init();
+
+    nl_socket *first = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_net);
+    ASSERT_NE(NL_socket_listen(first, 47341, "127.0.0.1", 0, 0), -1);
+
+    nl_socket *failed = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_net);
+    ASSERT_EQ(NL_socket_listen(failed, 47341, "127.0.0.1", 0, 0), -1);
+
+    nl_socket *server            = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_net);
+    server->callbacks.on_connect = listen_accepted;
+    server->callbacks.arg        = &t;
+    ASSERT_NE(NL_socket_listen(server, 47342, "127.0.0.1", 0, 0), -1);
+
+    NL_socket_shutdown_now(failed);
+
+    nl_socket *client               = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_net);
+    client->callbacks.on_disconnect = listen_disconnected;
+    client->callbacks.arg           = &t;
+    ASSERT_NE(NL_socket_connect(client, 47342, "127.0.0.1", 0), -1);
+
+    NL_timer_create(g_net, 5000, cork_stop, NULL);
+
+    nl_running = 1;
+    NL_loop_run(g_net);
+
+    printf("[ ListenThatFails ] accepted %d, disconnected %d\n", t.accepted,
+           t.disconnected);
+
+    EXPECT_EQ(t.accepted, 1);
+    EXPECT_EQ(t.disconnected, 0);
+
+    NL_destroy(g_net);
+}

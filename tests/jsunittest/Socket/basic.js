@@ -268,12 +268,23 @@ Tests.registerAsync("Socket ssl (untrusted certificate)", function(next) {
 
 Tests.register("Socket listen twice on the same port fails", function() {
     var first = new Socket("127.0.0.1", 9043).listen();
+    var second = new Socket("127.0.0.1", 9043);
     var failed = false;
     try {
-        new Socket("127.0.0.1", 9043).listen();
+        second.listen();
     } catch (e) {
         failed = true;
     }
-    first.disconnect();
     Assert.strictEqual(failed, true, "the second listen() throws");
+
+    /*
+        A socket whose listen() failed has nothing left of it, and listens once
+        the port is free. Until 2026-12-19 it kept its native socket until it
+        was collected, and the loop then closed its descriptor a second time :
+        the one of whatever the process had opened since (the loop has the test
+        of that, Socket.ListenThatFailsClosesItsDescriptorOnce).
+    */
+    first.disconnect();
+    Assert.strictEqual(second.listen(), second, "listen() again, once the port is free");
+    second.disconnect();
 });

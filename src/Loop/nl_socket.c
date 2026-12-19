@@ -333,9 +333,18 @@ int NL_socket_listen(nl_socket *socket, uint16_t port, const char *local_ip,
           || socket->states.proto == NL_SOCKET_PT_SSL)
          && listen(socket->s.fd, NL_SOCKET_BACKLOG) == -1)) {
 
-        sclose(socket->s.fd);
         NL_ERROR("loop", "[Socket] bind(%s:%u) error : %s\n", local_ip, port,
                strerror(SOCKERRNO));
+
+        /*
+            The socket is still to destroy by who made it, and has no
+            descriptor anymore : closing that number again would close
+            whatever the process opened since, which the system gives the
+            lowest free number (nl_socket_close()).
+        */
+        sclose(socket->s.fd);
+        socket->s.fd = -1;
+
         return -1;
     }
     if (defer_accept) {
@@ -651,9 +660,12 @@ static int nl_socket_close(nl_socket *socket)
         socket->callbacks.on_disconnect(socket, net, socket->callbacks.arg);
     }
 
-    sclose(NL_SOCKET_FD(socket));
+    /* A socket whose listen failed has no descriptor, and was never added */
+    if (NL_SOCKET_FD(socket) != -1) {
+        sclose(NL_SOCKET_FD(socket));
 
-    events_del(NL_SOCKET_FD(socket), net);
+        events_del(NL_SOCKET_FD(socket), net);
+    }
 
     return 1;
 }
