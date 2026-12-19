@@ -380,8 +380,16 @@ TEST(CodeCache, AFileThatCantBeWritten)
     ASSERT_EQ(Files(dir).size(), 1u);
     file = Files(dir)[0];
     remove(file.c_str());
-    /* A directory where the file would go */
+    /*
+        A directory where the file would go, with something in it : on POSIX
+        the cache opens it as a file it can't read, and remove() takes an
+        empty directory away
+    */
     Nidium::Core::Path::Makedirs((file + "/").c_str());
+
+    if (FILE *kept = fopen((file + "/kept").c_str(), "wb")) {
+        fclose(kept);
+    }
 
     {
         CodeCacheRun run(dir);
@@ -393,6 +401,7 @@ TEST(CodeCache, AFileThatCantBeWritten)
         EXPECT_EQ(run.cache()->stats().written, 0u);
     }
 
+    remove((file + "/kept").c_str());
     rmdir(file.c_str());
     RemoveDir(dir);
 }

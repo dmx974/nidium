@@ -83,11 +83,18 @@ TEST(Port, MkdtempMakesADirectoryNobodyHas)
     EXPECT_EQ(stat(first.substr(0, first.size() - 1).c_str(), &st), 0);
     EXPECT_TRUE(S_ISDIR(st.st_mode));
 
+#if defined(_WIN32) || defined(__linux__)
+    /*
+        A template that doesn't end with six X is refused, as POSIX allows.
+        Not everywhere : the BSDs, macOS included, replace the X there are
+        at its end, none here, and make a directory of that name
+    */
     char bad[] = "/tmp/nidium-port-XXXXX-";
 
     errno = 0;
     EXPECT_EQ(mkdtemp(bad), nullptr);
     EXPECT_EQ(errno, EINVAL);
+#endif
 
     EXPECT_EQ(rmdir(first.c_str()), 0);
     EXPECT_EQ(rmdir(second.c_str()), 0);

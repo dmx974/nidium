@@ -142,6 +142,8 @@ TEST(TimersNg, Interval)
 }
 
 
+#include <algorithm>
+#include <cmath>
 #include <vector>
 #include <chrono>
 #include <thread>
@@ -385,47 +387,111 @@ TEST(TimersNg, ClearItself)
     }
 }
 
+struct late_state {
+    nl_global *net;
+    uint64_t due;
+    double worst;
+    int left;
+};
+
+static int late_cb(void *param)
+{
+    struct late_state *st = (struct late_state *)param;
+    uint64_t now          = test_now_ns();
+
+    if (now > st->due) {
+        st->worst = std::max(st->worst, (now - st->due) / 1000000.);
+    }
+
+    if (--st->left == 0) {
+        NL_loop_stop();
+        return 0;
+    }
+
+    st->due = now + 2000000;
+    NL_timer_create(st->net, 2, late_cb, st);
+
+    return 0;
+}
+
+// How late the loop of this machine runs a timer, in ms : the most of eight
+// timers of 2ms. A fraction of a millisecond, but on a virtual machine (the
+// macOS runners of the CI wake up 5 to 9ms late)
+static double loop_lateness()
+{
+    struct late_state st;
+
+    st.net   = NL_init();
+    st.worst = 0;
+    st.left  = 8;
+    st.due   = test_now_ns() + 2000000;
+
+    NL_timer_create(st.net, 2, late_cb, &st);
+    NL_timer_create(st.net, 2000, stop_loop, NULL);
+
+    nl_running = 1;
+    NL_loop_run(st.net);
+    NL_destroy(st.net);
+
+    return st.worst;
+}
+
 struct interval_state {
     uint64_t start;
+    int interval;
     std::vector<uint64_t> times;
 };
 
 static int interval_cb(void *param)
 {
     struct interval_state *st = (struct interval_state *)param;
+    uint64_t begin            = test_now_ns();
 
-    st->times.push_back(test_now_ns() - st->start);
+    st->times.push_back(begin - st->start);
 
-    // Some work : the next call must not be delayed by it
-    std::this_thread::sleep_for(std::chrono::microseconds(1500));
+    // Some work, 30% of the interval : the next call must not be delayed by it.
+    // Not a sleep, which lasts what the machine makes of it
+    while (test_now_ns() - begin < (uint64_t)st->interval * 300000) {
+    }
 
-    return st->times.size() == 20 ? 0 : 5;
+    if (st->times.size() == 20) {
+        NL_loop_stop();
+        return 0;
+    }
+
+    return st->interval;
 }
 
-// An interval doesn't drift, and a timer is on time to a fraction of a millisecond
+// An interval doesn't drift
 TEST(TimersNg, IntervalWithoutDrift)
 {
+    // 5ms where the loop is on time ; an interval the machine can keep otherwise
+    // (a call that is more than an interval late skips the ones it missed)
+    double late = loop_lateness();
+
     nl_global *g_net = NL_init();
     struct interval_state st;
 
-    st.start = test_now_ns();
+    st.interval = std::max(5, (int)ceil(late * 4));
+    st.start    = test_now_ns();
 
-    NL_timer_create(g_net, 5, interval_cb, &st);
-    NL_timer_create(g_net, 130, stop_loop, NULL);
+    NL_timer_create(g_net, st.interval, interval_cb, &st);
+    NL_timer_create(g_net, st.interval * 60, stop_loop, NULL);
 
     nl_running = 1;
     NL_loop_run(g_net);
+    NL_destroy(g_net);
 
-    ASSERT_EQ(st.times.size(), 20u);
+    ASSERT_EQ(st.times.size(), 20u) << "interval of " << st.interval
+                                    << "ms, the loop is " << late << "ms late";
 
-    // 20 calls of 1.5ms every 5ms : the last one 100ms after the start. It was 130ms
-    // when the interval was counted from the call (some margin for a busy machine)
+    // 20 calls every 5ms, each one 1.5ms of work : the last one 100ms after the
+    // start. It was 130ms when the interval was counted from the call (some
+    // margin for a busy machine)
     double last = st.times.back() / 1000000.;
 
-    EXPECT_GT(last, 99.5);
-    EXPECT_LT(last, 115.);
-
-    NL_destroy(g_net);
+    EXPECT_GT(last, st.interval * 20 - 0.5);
+    EXPECT_LT(last, st.interval * 23.) << "the loop is " << late << "ms late";
 }
 
 // {{{ Index of the timers by identifier
