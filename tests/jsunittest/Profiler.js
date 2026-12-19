@@ -41,6 +41,16 @@
         return counts;
     }
 
+    /* How far apart samples are, for the message of a count that isn't the one expected */
+    function gaps(times, deltas) {
+        const d = deltas ? deltas.slice(1) : times.slice(1).map((t, i) => t - times[i]);
+        if (!d.length) {
+            return "no gap";
+        }
+        d.sort((a, b) => a - b);
+        return "gaps: median " + Math.round(d[d.length >> 1]) + " µs, most " + Math.round(d[d.length - 1]) + " µs";
+    }
+
     Tests.register("Profiler - samples at the interval, the busy function on top", function() {
         const Profiler = require("Profiler");
 
@@ -59,7 +69,8 @@
         Assert.equal(raw.samples.length, raw.timestamps.length);
         /* ~1 per ms : the machines of the tests can be slow */
         Assert.ok(raw.samples.length >= 150 && raw.samples.length <= 400,
-                  "samples: " + raw.samples.length + " in " + duration + " µs " + JSON.stringify(leaves(raw)));
+                  "samples: " + raw.samples.length + " in " + duration + " µs " + JSON.stringify(leaves(raw)) +
+                  ", " + gaps(raw.timestamps));
 
         for (let i = 1; i < raw.timestamps.length; i++) {
             Assert.ok(raw.timestamps[i] >= raw.timestamps[i - 1], "ordered timestamps");
@@ -79,9 +90,10 @@
         const Profiler = require("Profiler");
         Profiler.start(1000);
         setTimeout(() => {
-            const counts = leaves(Profiler.stop());
+            const raw = Profiler.stop();
+            const counts = leaves(raw);
             Assert.ok((counts["(idle)"] || 0) + (counts["(program)"] || 0) > 100,
-                      "the loop waits: " + JSON.stringify(counts));
+                      "the loop waits: " + JSON.stringify(counts) + ", " + gaps(raw.timestamps));
             Assert.ok((counts.hot || 0) == 0, "no JavaScript ran");
             next();
         }, 200);
@@ -104,9 +116,9 @@
         Assert.ok(first.startTime >= before - 1000 && first.startTime <= before + 5000,
                   "startTime on the clock of performance.now(): " + first.startTime + " " + before);
         Assert.ok(raw.endTime <= after + 1000, "endTime " + raw.endTime + " " + after);
-        Assert.ok(first.samples.length >= 70, "first take: " + first.samples.length);
+        Assert.ok(first.samples.length >= 70, "first take: " + first.samples.length + ", " + gaps(first.timestamps));
         Assert.ok(second.timestamps.every(t => t > since), "only the samples after since");
-        Assert.ok(second.samples.length >= 120, "second take: " + second.samples.length);
+        Assert.ok(second.samples.length >= 120, "second take: " + second.samples.length + ", " + gaps(second.timestamps));
 
         /* Only the last 200 ms are kept */
         const span = raw.timestamps[raw.timestamps.length - 1] - raw.timestamps[0];
@@ -155,7 +167,7 @@
                 const res = await call("Profiler.stop");
                 const p = res.result.profile;
                 Assert.equal(p.samples.length, p.timeDeltas.length);
-                Assert.ok(p.samples.length > 200, "samples at 500 µs: " + p.samples.length);
+                Assert.ok(p.samples.length > 200, "samples at 500 µs: " + p.samples.length + ", " + gaps(null, p.timeDeltas));
                 Assert.equal(p.nodes[0].callFrame.functionName, "(root)");
 
                 const ids = new Set(p.nodes.map(n => n.id));

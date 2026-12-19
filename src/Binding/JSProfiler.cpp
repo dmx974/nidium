@@ -64,6 +64,21 @@ const int64_t kShortestSleep = 1000;
 const int64_t kShortestSleep = 0;
 #endif
 
+/*
+    Between two readings of the clock, while the sampler waits without sleeping :
+    the other threads that are ready run first (the sample is then late). Not
+    on macOS, where a thread that yields while its processor has something else
+    to run is given the lowest priority for a while (sched_yield() depresses
+    it, for up to a quantum) : on the runners of the CI a sampler that yielded
+    took 16 samples in 200 ms, less than when it slept.
+*/
+inline void WaitAwake()
+{
+#ifndef __APPLE__
+    std::this_thread::yield();
+#endif
+}
+
 /* The clock of performance.now(), in µs : the frames of nidium use it too */
 int64_t NowMicroseconds()
 {
@@ -315,9 +330,8 @@ void SamplerThread(Session *s)
             if (awake > 0) {
                 awake--;
             }
-            /* Other threads that are ready run first : the sample is then late */
             while (NowMicroseconds() < next && s->running.load()) {
-                std::this_thread::yield();
+                WaitAwake();
             }
             now = NowMicroseconds();
         } else {
