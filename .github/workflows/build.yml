@@ -190,23 +190,19 @@ jobs:
         run: |
           "$GITHUB_WORKSPACE/tools/ci/run.sh" server-tests "$BIN/nidium-server" unittests.js
 
-      # To remove once it's found: the echo test of the WebSocket server times out on
-      # macOS one run in four, and says how far it went when it does. Its suite alone
-      # passed thirty times of thirty: what it comes after matters, so the whole suite
-      # of the server runs again and again. Doesn't decide of the run.
-      - name: The tests of the server, again and again
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'macOS' }}
-        working-directory: tests/jsunittest
-        timeout-minutes: 30
+      # The runner of Linux has no sound card, and every test that opens the audio
+      # output failed for it: a sound server whose output goes nowhere, for the whole
+      # suite only. What decides of the run needs no device, and runs without.
+      - name: A sound output that goes nowhere
+        id: sound
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Linux' }}
         continue-on-error: true
-        env:
-          CI_BEFORE: 12
         run: |
-          status=0
-          for i in $(seq 1 24); do
-              "$GITHUB_WORKSPACE/tools/ci/run.sh" "server-tests-again-$i" "$BIN/nidium-server" unittests.js || status=1
-          done
-          exit $status
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q pulseaudio pulseaudio-utils
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=nowhere
+          pactl set-default-sink nowhere
+          pactl info | grep -i -E "server name|default sink"
 
       # Not what decides of the run yet: nobody ran the whole suite on these two since
       # the merge with V8, and the OpenGL of Mesa on a processor draws a few pictures its
@@ -221,6 +217,11 @@ jobs:
         run: |
           "$GITHUB_WORKSPACE/tools/ci/run.sh" frontend-tests \
               ${{ matrix.display }} "$NIDIUM" unittests.nml ${{ matrix.arguments }} --frontend
+
+      - name: No sound output anymore
+        if: ${{ !cancelled() && steps.sound.outcome == 'success' }}
+        continue-on-error: true
+        run: pulseaudio --kill
 
       # The suites that need no picture of a real GPU: these decide
       - name: Tests of the frontend that pass anywhere
