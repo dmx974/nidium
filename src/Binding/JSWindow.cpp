@@ -113,6 +113,12 @@ void JSWindow::onReady(v8::Local<v8::Object> layout)
 /* After the module scripts of <assets> (NML::onAssetsBlockReady()) */
 void JSWindow::onLoaded()
 {
+    Frontend::Context *context = Context::GetObject<Frontend::Context>(m_Cx);
+
+    /* What the window shows from now on is the application : one frame at least */
+    context->setApplicationReady();
+    context->requestFrame();
+
     v8::Local<v8::Object> obj = m_Instance;
     v8::Local<v8::Value> onloaded;
     if (JSUtils::GetProperty(m_Cx, obj, "_onloaded", &onloaded)

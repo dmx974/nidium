@@ -1051,6 +1051,17 @@ headers from its root (`"include/core/SkCanvas.h"`).
   kernel and 3 mappings): over `kMaxCopies` (4) rectangles, what holds them all is copied as one. SDL
   loads the library and gives the functions, nothing links with it. Not there: the shaders and the
   vertices of a 2D canvas (`attachFragmentShader()` throws): `ShaderLayer` is for Metal.
+  Without a window system (`SDL_VIDEODRIVER=kmsdrm`) the window is the display (upstream's `4519024f`, here since
+  2026-12-19, never built on this fork: `NIDIUM_VULKAN` is off in the CI): it has its size whatever the application
+  asks (`UIInterface::hasFixedSize()`: `setWindowSize()` and what makes it resizable do nothing, the root canvas
+  keeps the size of the display), and what the display had (the picture of a boot) stays until the files of the
+  application are loaded and a frame was drawn since (`m_Held`, `Context::isApplicationReady()`, set by
+  `JSWindow::onLoaded()`), 10 s at most. `NIDIUM_TURN=90`, `180` or `270` shows the window turned by these
+  degrees, counterclockwise, for a panel mounted on its side that no compositor turns: everything is laid out
+  and drawn upright (`m_Width` and `m_Height` are the ones of the picture), and two places know,
+  `VulkanContext::present()`, where Skia draws what changed, turned, in the image of the swapchain in the place
+  of the copy, and `UIInterface::turnEvent()`, which turns the events of the mouse and of the fingers before
+  they are handled. Upstream only tried 90.
   WebGL 1 and 2 are ANGLE there too (`NIDIUM_WEBGL_ANGLE`, the generated bindings), with its OpenGL backend on the
   OpenGL ES of the system, which `cmake/angle` builds on Linux (`libangle_gl.a`; it loads `libEGL.so.1` when a
   display is made, the "surfaceless" one of Mesa: no window, no X11 nor Wayland). What an IOSurface is on macOS is a

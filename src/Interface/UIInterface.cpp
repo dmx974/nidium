@@ -292,6 +292,27 @@ bool UIInterface::createWindowNow(int width, int height)
         }
         Core::Utils::StartupMark("SDL_Init");
 
+#ifdef NIDIUM_VULKAN
+        const char *turn = getenv("NIDIUM_TURN");
+
+        m_Turn = turn != nullptr ? atoi(turn) : 0;
+
+        if (m_Turn != 90 && m_Turn != 180 && m_Turn != 270) {
+            m_Turn = 0;
+        }
+#endif
+
+        bool side = m_Turn == 90 || m_Turn == 270;
+
+        if (this->hasFixedSize()) {
+            const SDL_DisplayMode *mode = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+
+            if (mode != nullptr) {
+                width  = side ? mode->h : mode->w;
+                height = side ? mode->w : mode->h;
+            }
+        }
+
         /* Ignored by SDL if it isn't initialized */
         this->setGLContextAttribute();
 
@@ -315,7 +336,7 @@ bool UIInterface::createWindowNow(int width, int height)
             pixel per point, and a compositor that scales (Wayland) enlarges
             it.
         */
-        m_Win = SDL_CreateWindow("nidium", width, height,
+        m_Win = SDL_CreateWindow("nidium", side ? height : width, side ? width : height,
 #ifdef NIDIUM_VULKAN
                                  SDL_WINDOW_VULKAN | hidden);
 #else
@@ -352,7 +373,7 @@ bool UIInterface::createWindowNow(int width, int height)
         }
 #elif defined(NIDIUM_VULKAN)
         /* No OpenGL context either */
-        if ((m_Renderer = Graphics::VulkanContext::Create(m_Win)) == NULL) {
+        if ((m_Renderer = Graphics::VulkanContext::Create(m_Win, m_Turn)) == NULL) {
             return false;
         }
 #else
@@ -395,6 +416,10 @@ bool UIInterface::createWindowNow(int width, int height)
 #endif
 
         Core::Utils::StartupMark("graphics context");
+
+        m_Held      = this->hasFixedSize();
+        m_HeldSince = SDL_GetTicks();
+
         this->initControls();
 
         /*
@@ -476,6 +501,62 @@ void UIInterface::scrollWheel(int x, int y, double dx, double dy, int state, int
     m_NidiumCtx->requestFrame();
 }
 
+bool UIInterface::hasFixedSize() const
+{
+    const char *driver = SDL_GetCurrentVideoDriver();
+
+    return driver != nullptr && strcmp(driver, "kmsdrm") == 0;
+}
+
+void UIInterface::turnEvent(SDL_Event *event) const
+{
+    if (m_Turn == 0) {
+        return;
+    }
+
+    /* From the window, |width| x |height|, to the picture. */
+    auto point = [this](float *x, float *y, float width, float height) {
+        float wx = *x, wy = *y;
+
+        *x = m_Turn == 90 ? height - wy : (m_Turn == 180 ? width - wx : wy);
+        *y = m_Turn == 90 ? wx : (m_Turn == 180 ? height - wy : width - wx);
+    };
+    auto vector = [this](float *x, float *y) {
+        float wx = *x, wy = *y;
+
+        *x = m_Turn == 90 ? -wy : (m_Turn == 180 ? -wx : wy);
+        *y = m_Turn == 90 ? wx : (m_Turn == 180 ? -wy : -wx);
+    };
+
+    bool side = m_Turn == 90 || m_Turn == 270;
+    /* The last pixel, not the edge : a position is in the pixel that has it */
+    float width  = (side ? m_Height : m_Width) - 1;
+    float height = (side ? m_Width : m_Height) - 1;
+
+    switch (event->type) {
+        case SDL_EVENT_FINGER_MOTION:
+        case SDL_EVENT_FINGER_DOWN:
+        case SDL_EVENT_FINGER_UP:
+            point(&event->tfinger.x, &event->tfinger.y, 1, 1);
+            vector(&event->tfinger.dx, &event->tfinger.dy);
+            break;
+        case SDL_EVENT_MOUSE_MOTION:
+            point(&event->motion.x, &event->motion.y, width, height);
+            vector(&event->motion.xrel, &event->motion.yrel);
+            break;
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            point(&event->button.x, &event->button.y, width, height);
+            break;
+        case SDL_EVENT_MOUSE_WHEEL:
+            /* How it's turned is how the content goes, whichever way the display is */
+            point(&event->wheel.mouse_x, &event->wheel.mouse_y, width, height);
+            break;
+        default:
+            break;
+    }
+}
+
 void UIInterface::handleEvent(const SDL_Event *event)
 {
     float pixelRatio = Interface::SystemInterface::GetInstance()->backingStorePixelRatio();
@@ -531,9 +612,7 @@ void UIInterface::handleEvent(const SDL_Event *event)
 
             this->pointedBy(true);
 
-            int width = 0, height = 0;
-
-            SDL_GetWindowSize(m_Win, &width, &height);
+            int width = m_Width, height = m_Height;
 
             /* SDL says where it is from 0 to 1 across the window, a little out of it at times */
             m_TouchScroll.finger(event->type == SDL_EVENT_FINGER_DOWN
@@ -823,6 +902,7 @@ void UIInterface::tick(uint64_t frameTime)
     FrameTrace::Count(FrameTrace::Ticks);
 
     while (SDL_PollEvent(&event)) {
+        uii->turnEvent(&event);
         uii->handleEvent(&event);
         gotEvents = true;
     }
@@ -892,6 +972,12 @@ void UIInterface::tick(uint64_t frameTime)
 
         if (uii->m_StartupFrames < 3) {
             Core::Utils::StartupMark("frame starts");
+        }
+
+        /* This frame is the first one that shows the application */
+        if (uii->m_Held
+            && (uii->m_NidiumCtx->isApplicationReady() || SDL_GetTicks() - uii->m_HeldSince > 10000)) {
+            uii->m_Held = false;
         }
 
         if (!uii->m_NidiumCtx->frame(true)) {
@@ -981,7 +1067,7 @@ void UIInterface::onNMLLoaded()
     SDL_SetWindowHitTest(this->m_Win, [](SDL_Window *, const SDL_Point *at, void *data) -> SDL_HitTestResult {
         UIInterface *ui = static_cast<UIInterface *>(data);
 
-        return ui->m_NidiumCtx && ui->m_NidiumCtx->isWindowDragAt(at->x, at->y) ? SDL_HITTEST_DRAGGABLE : SDL_HITTEST_NORMAL;
+        return ui->m_Turn == 0 && ui->m_NidiumCtx && ui->m_NidiumCtx->isWindowDragAt(at->x, at->y) ? SDL_HITTEST_DRAGGABLE : SDL_HITTEST_NORMAL;
     }, this);
 
     if (this->m_Nml->getMetaTitleBarHidden()) {
@@ -997,6 +1083,10 @@ bool UIInterface::makeMainGLCurrent()
 
 void UIInterface::present()
 {
+    if (m_Held) {
+        return;
+    }
+
 #ifdef NIDIUM_WINDOW_RENDERER
     if (m_Renderer) {
         m_Renderer->present(Graphics::SkiaContext::GetGrContext());
@@ -1279,8 +1369,16 @@ void UIInterface::getWindowPosition(int *x, int *y)
 
 void UIInterface::setWindowSize(int w, int h)
 {
+    if (this->hasFixedSize()) {
+        return;
+    }
+
     this->m_Width  = w;
     this->m_Height = h;
+
+    if (m_Turn == 90 || m_Turn == 270) {
+        std::swap(w, h);
+    }
 
     SDL_SetWindowSize(this->m_Win, w, h);
 }
@@ -1330,6 +1428,14 @@ bool UIInterface::isWindowMaximized() const
 
 void UIInterface::setWindowResizable(bool resizable, int minWidth, int minHeight)
 {
+    if (this->hasFixedSize()) {
+        return;
+    }
+
+    if (m_Turn == 90 || m_Turn == 270) {
+        std::swap(minWidth, minHeight);
+    }
+
     SDL_SetWindowResizable(this->m_Win, resizable);
 
     if (resizable) {
@@ -1360,7 +1466,10 @@ bool UIInterface::WatchEvents(void *arg, SDL_Event *event)
     if (event->type == SDL_EVENT_WINDOW_RESIZED
         && event->window.windowID == SDL_GetWindowID(UI->m_Win)) {
 
-        UI->windowResized(event->window.data1, event->window.data2);
+        bool side = UI->m_Turn == 90 || UI->m_Turn == 270;
+
+        UI->windowResized(side ? event->window.data2 : event->window.data1,
+                          side ? event->window.data1 : event->window.data2);
     } else if (event->type == SDL_EVENT_WINDOW_EXPOSED && event->window.data1 == 1
                && event->window.windowID == SDL_GetWindowID(UI->m_Win)) {
         /* SDL says so 60 times a second while an edge of the window is dragged */
