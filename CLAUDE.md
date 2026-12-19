@@ -283,9 +283,13 @@ runner: it's built and tested by hand, as this file says.
   logs of a run need an account; its jobs, their steps and their annotations don't
   (`api.github.com/repos/<owner>/<repo>/actions/runs`, `.../runs/<id>/jobs`, `.../check-runs/<job id>/annotations`,
   60 requests an hour): it's how a failure is read from a machine that isn't signed in.
-- `build/deps` is cached by system, toolchain and what describes the dependencies (`cmake/`, `patch/`, the
-  scripts of `tools/`), and saved even when the run fails after it built some: the first run of a runner builds
-  V8 and the others for hours, the next ones take what is there. A run that started isn't cancelled by a push
+- `build/deps` is cached by system, compiler, rustc and what describes the dependencies (`cmake/`, `patch/`, the
+  scripts of `tools/`), and saved even when the run fails after it built some: a job that finds nothing kept
+  builds V8 and the others for hours (2 h 40 on macOS), the next ones take what is there and last 10 minutes.
+  Nothing else of the toolchain names what is kept: until 2026-12-19 cmake, ninja, python and the target of the
+  compiler (which has the version of the system on macOS) did, and a job that got a runner with Python 3.15.2
+  where the one before had 3.15.3 built everything again. The `Dependencies of <system>` notice of a job says
+  what it found. A run that started isn't cancelled by a push
   (`cancel-in-progress: false`): the pushes that come meanwhile wait, and only the last one runs.
 - Not green yet (2026-12-19): these runs are the first builds of this fork on Linux and macOS since the merge
   of V8. The roadmap has where it is.

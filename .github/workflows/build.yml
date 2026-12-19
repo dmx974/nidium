@@ -95,12 +95,18 @@ jobs:
       # The dependencies (build/deps) take most of the time of a build: they are kept
       # from one run to the next. Their stamps say what has to be built again, so what a
       # run of an older commit kept is still used (restore-keys), but not what another
-      # compiler or another rustc built: the stamps don't know them.
+      # compiler or another rustc built: the stamps don't know their versions. These two
+      # are all of the toolchain that names what is kept. Not cmake, ninja nor python,
+      # and not the target of the compiler, which on macOS has the version of the system:
+      # the image of a runner changes one of them now and then, and what another image
+      # kept then wasn't found, which is hours to build everything again.
       - name: Toolchain
         id: toolchain
         run: |
           { ${CC:-cc} --version; rustc --version; cmake --version | head -1; ninja --version; python3 --version; } 2>&1 | tee toolchain.txt
-          echo "id=$(shasum -a 256 toolchain.txt | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          echo "id=$({ ${CC:-cc} --version | grep -v '^Target:'; rustc --version; } 2>&1 | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          # What was kept until 2026-12-19 is named after the whole list
+          echo "before=$(shasum -a 256 toolchain.txt | cut -c1-16)" >> "$GITHUB_OUTPUT"
           python3 tools/ci/annotate.py --level notice --title "Toolchain of ${{ matrix.name }}" --match '^$' --tail 20 toolchain.txt
           rm toolchain.txt
 
@@ -110,7 +116,13 @@ jobs:
         with:
           path: build/deps
           key: deps-${{ matrix.system }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('cmake/**', 'patch/**', 'tools/v8/**', 'tools/dawn/**', 'tools/mozjs/**', 'tools/stylo-host/src/**', 'tools/stylo-host/Cargo.*') }}
-          restore-keys: deps-${{ matrix.system }}-${{ steps.toolchain.outputs.id }}-
+          restore-keys: |
+            deps-${{ matrix.system }}-${{ steps.toolchain.outputs.id }}-
+            deps-${{ matrix.system }}-${{ steps.toolchain.outputs.before }}-
+
+      # A job that found nothing builds for hours: its annotations say so
+      - name: What was kept
+        run: echo "::notice title=Dependencies of ${{ matrix.name }}::${{ steps.cache.outputs.cache-matched-key || 'Nothing kept by a run before, everything is built' }}"
 
       # A step that is out of time fails, and the next ones still run: a job out of time
       # would keep nothing
