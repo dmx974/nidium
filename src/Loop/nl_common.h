@@ -66,6 +66,18 @@ struct _nl_global {
         } sockets;
         /* Runs while queries are pending, to handle their timeouts */
         void *timer;
+        /*
+            What tells that the name servers may not be the ones that were
+            read anymore : the file that names them, as it was then, and on
+            Windows, which has no such file, when they were last read (ms)
+        */
+        struct {
+            int64_t inode;
+            int64_t size;
+            int64_t seconds;
+            int64_t nanoseconds;
+            int64_t checked;
+        } config;
     } dns;
 
     nl_timers timersng;

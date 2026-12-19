@@ -39,6 +39,13 @@ typedef struct _nl_dns_cb_argv {
 void nl_dns_invalidate(nl_dns_state *state);
 int nl_dns_init(nl_global *net);
 
+/*
+    Reads the name servers of the system again, and gives them to the channel
+    when they aren't the ones it has. A lookup does it when the configuration
+    of the system may have changed, see nl_dns.c.
+*/
+void nl_dns_refresh(nl_global *net);
+
 nl_dns_state *nl_gethostbyname(const char *host,
                                  nl_gethostbyname_callback callback, void *arg,
                                  nl_global *net);

@@ -45,6 +45,49 @@ TEST(DNS, Invalidate)
     EXPECT_EQ(state.invalidate, 1);
 }
 
+/*
+    A process started before the network was there, or on another one, has
+    name servers that aren't the ones of the system : nl_dns_refresh(), which a
+    lookup calls when the configuration may have changed, gives it these.
+*/
+TEST(DNS, Refresh)
+{
+    nl_global *g_net;
+    ares_channel_t *fresh;
+    char *expected, *servers;
+
+    g_net = NL_init();
+
+    ASSERT_EQ(ares_init_options(&fresh, NULL, 0), ARES_SUCCESS);
+    expected = ares_get_servers_csv(fresh);
+    ares_destroy(fresh);
+    ASSERT_TRUE(expected != NULL);
+
+    // An address of documentation (TEST-NET-1) : no server is there
+    ASSERT_EQ(ares_set_servers_ports_csv(g_net->dns.channel, "192.0.2.1"),
+              ARES_SUCCESS);
+    servers = ares_get_servers_csv(g_net->dns.channel);
+    EXPECT_STRNE(servers, expected);
+    ares_free_string(servers);
+
+    nl_dns_refresh(g_net);
+
+    servers = ares_get_servers_csv(g_net->dns.channel);
+    EXPECT_STREQ(servers, expected);
+    ares_free_string(servers);
+
+    // The servers it has already : nothing changes
+    nl_dns_refresh(g_net);
+
+    servers = ares_get_servers_csv(g_net->dns.channel);
+    EXPECT_STREQ(servers, expected);
+    ares_free_string(servers);
+
+    ares_free_string(expected);
+
+    NL_destroy(g_net);
+}
+
 TEST(DNS, Resolve)
 {
     nl_global *g_net;

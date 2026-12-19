@@ -225,7 +225,7 @@ of the others has its own two files, `cts.<platform>.expected` and `cts2.<platfo
 then compares with and updates: `windows` (the OpenGL of the system, where the others were recorded with ANGLE).
 
 C++ tests (gtest, `tests/gunittest` and `src/Loop/tests`) are built by `-DNIDIUM_UNIT_TESTS=ON`:
-`libnidiumcore-unittests` (155 tests) and `network-unittests` (the loop: 73 tests) in the directory of the executables, all pass.
+`libnidiumcore-unittests` (155 tests) and `network-unittests` (the loop: 74 tests) in the directory of the executables, all pass.
 
 Sanitizers (only nidium and its loop are instrumented, not the dependencies), on macOS and Linux. They weren't
 run on this fork since the merge: upstream ran the first one on V8 (the server tests and the gtest targets,
@@ -864,6 +864,13 @@ anymore (unused or dead recipes), libnotify is the one of the system (Linux).
 - SHA-1, HMAC and Base64 are the ones of OpenSSL (`Core::Utils`, WebSocket handshake).
 - DNS (`nl_dns.c`) uses `ares_getaddrinfo()`, IPv4 only. A timer runs while queries are pending, so an unreachable resolver
   ends with an error after about 10s. `NL_socket_connect()` returns -1 when the resolution fails synchronously.
+  c-ares reads the name servers of the system when its channel is made and only follows them with its event thread,
+  which the loop replaces: a lookup reads them again (`nl_dns_refresh()`: another channel reads the configuration and
+  its servers are given to ours when they differ) when they may have changed, so a process started before the network
+  was up, or that outlives a change of network, resolves names once it's there. On macOS and Linux that is when
+  `/etc/resolv.conf` isn't what it was (its inode, size and time, as upstream does: libapenetwork `d5693f6`; not
+  compiled on this fork yet). Windows has no such file: 5 s after the time before (`NL_DNS_RECHECK_MS`; under a
+  millisecond each time).
 - llhttp is only called by `Net::HTTPParser` (see HTTP, in Architecture). It stays in error after a parse error
   (the connection is closed), and what it reports by pausing (the end of a message, an upgrade) leaves the rest
   of the data at `llhttp_get_error_pos()`.
@@ -2035,7 +2042,7 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-18): the 236 server tests, the C++ tests (155, and the 73 of `src/Loop`) and the 850
+- Results on V8 (2026-12-18): the 236 server tests, the C++ tests (155, and the 74 of `src/Loop`) and the 850
   frontend tests in 59 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.

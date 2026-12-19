@@ -20,6 +20,9 @@
 #include <stdio.h>
 
 #include <fcntl.h>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 /*
     c-ares closes its sockets itself, and tells us about it with
@@ -137,6 +140,101 @@ static void ares_timer_start(nl_global *net)
     net->dns.timer = timer;
 }
 
+/*
+    c-ares reads the name servers of the system when the channel is created.
+    It only follows them with its own event thread, which our event loop
+    replaces : a process started before the network was up, or still running
+    when the network changes, kept servers that don't answer. They are read
+    again, before a name is looked up, when they may have changed.
+
+    Where a file names them, that is when the file isn't what it was (its
+    inode, its size, its time). Windows has no such file, the servers are the
+    ones of its network adapters : they are read again NL_DNS_RECHECK_MS after
+    the time before, at the next lookup.
+*/
+#ifdef _WIN32
+#define NL_DNS_RECHECK_MS 5000
+
+static int ares_config_changed(nl_global *net)
+{
+    int64_t now = (int64_t)GetTickCount64();
+
+    if (net->dns.config.checked != 0
+        && now - net->dns.config.checked < NL_DNS_RECHECK_MS) {
+        return 0;
+    }
+
+    net->dns.config.checked = now;
+
+    return 1;
+}
+#else
+#define NL_DNS_CONFIG "/etc/resolv.conf"
+
+static int ares_config_changed(nl_global *net)
+{
+    struct stat st;
+    int64_t inode = 0, size = 0, seconds = 0, nanoseconds = 0;
+
+    /* A file that isn't there is a state like another */
+    if (stat(NL_DNS_CONFIG, &st) == 0) {
+        inode   = (int64_t)st.st_ino;
+        size    = (int64_t)st.st_size;
+        seconds = (int64_t)st.st_mtime;
+#ifdef __APPLE__
+        nanoseconds = (int64_t)st.st_mtimespec.tv_nsec;
+#else
+        nanoseconds = (int64_t)st.st_mtim.tv_nsec;
+#endif
+    }
+
+    if (net->dns.config.inode == inode && net->dns.config.size == size
+        && net->dns.config.seconds == seconds
+        && net->dns.config.nanoseconds == nanoseconds) {
+        return 0;
+    }
+
+    net->dns.config.inode       = inode;
+    net->dns.config.size        = size;
+    net->dns.config.seconds     = seconds;
+    net->dns.config.nanoseconds = nanoseconds;
+
+    return 1;
+}
+#endif
+
+/*
+    ares_reinit() reads the configuration on a thread of its own, and would
+    tell us about the sockets from there. Another channel reads it here, and
+    its servers are given to ours when they aren't the ones it has : c-ares
+    sends the pending queries of the servers that are gone to the new ones.
+*/
+void nl_dns_refresh(nl_global *net)
+{
+    ares_channel_t *fresh;
+    char *servers, *current;
+
+    if (ares_init_options(&fresh, NULL, 0) != ARES_SUCCESS) {
+        return;
+    }
+
+    servers = ares_get_servers_csv(fresh);
+    current = ares_get_servers_csv(net->dns.channel);
+
+    if (servers != NULL && (current == NULL || strcmp(servers, current) != 0)) {
+        ares_set_servers_ports_csv(net->dns.channel, servers);
+    }
+
+    if (servers != NULL) {
+        ares_free_string(servers);
+    }
+    if (current != NULL) {
+        ares_free_string(current);
+    }
+
+    ares_destroy(fresh);
+}
+
 int nl_dns_init(nl_global *net)
 {
     struct ares_options opt;
@@ -163,6 +261,10 @@ int nl_dns_init(nl_global *net)
 
         return -1;
     }
+
+    /* The servers were just read : what they are compared with starts here */
+    memset(&net->dns.config, 0, sizeof(net->dns.config));
+    ares_config_changed(net);
 
     return 0;
 }
@@ -279,6 +381,10 @@ nl_dns_state *nl_gethostbyname_all(const char *host,
         cb->more       = more;
         cb->more_count = count;
         cb->more_max   = max;
+
+        if (ares_config_changed(net)) {
+            nl_dns_refresh(net);
+        }
 
         ares_getaddrinfo(net->dns.channel, host, NULL, &hints,
                          ares_getaddrinfo_cb, cb);
