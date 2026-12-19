@@ -223,22 +223,21 @@ jobs:
           "$GITHUB_WORKSPACE/tools/ci/run.sh" frontend-tests \
               ${{ matrix.display }} "$NIDIUM" unittests.nml ${{ matrix.arguments }} --frontend
 
-      # To remove once it's found: the whole suite ends with a segmentation fault on
-      # Linux, in the test of the display tree that leaves trees to the collector or a
-      # few tests after it. Its suite alone, again and again, for the stack of the crash.
-      - name: The display tree, again and again
+      # To remove once it's known: the whole suite ended with a segmentation fault on
+      # Linux two runs out of four, in the test of the display tree that leaves trees to
+      # the collector or a few tests after it (a canvas that read a child its display
+      # tree had deleted). Five more runs of it tell whether that was all.
+      - name: The tests of the frontend, again and again
         if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Linux' }}
         working-directory: tests/jsunittest
-        timeout-minutes: 15
+        timeout-minutes: 25
         continue-on-error: true
         run: |
-          status=0
-          for i in $(seq 1 12); do
-              "$GITHUB_WORKSPACE/tools/ci/run.sh" "display-again-$i" \
-                  ${{ matrix.display }} "$NIDIUM" unittests.nml ${{ matrix.arguments }} --frontend --file=Display.js \
-                  || status=1
+          for i in $(seq 1 5); do
+              "$GITHUB_WORKSPACE/tools/ci/run.sh" "frontend-again-$i" \
+                  ${{ matrix.display }} "$NIDIUM" unittests.nml ${{ matrix.arguments }} --frontend
+              echo "::notice title=Tests of the frontend, run $i::exit $?"
           done
-          exit $status
 
       - name: No sound output anymore
         if: ${{ !cancelled() && steps.sound.outcome == 'success' }}
