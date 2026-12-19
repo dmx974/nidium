@@ -51,6 +51,16 @@ int setgid(unsigned int gid);
     right to make one : an account that isn't an administrator needs the developer mode.
 */
 int symlink(const char *target, const char *linkpath);
+/*
+    Reads at a place of the file, and leaves the place the next read() starts from where
+    it was. Returns what was read, 0 at the end of the file.
+*/
+#ifndef _SSIZE_T_DEFINED
+#define _SSIZE_T_DEFINED
+#include <stdint.h>
+typedef intptr_t ssize_t;
+#endif
+ssize_t pread(int fd, void *buf, size_t count, long long offset);
 
 #ifdef __cplusplus
 }

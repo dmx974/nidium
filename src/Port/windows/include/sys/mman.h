@@ -8,6 +8,9 @@
     when it's reserved : Windows has no overcommit, the pages are only given
     when they are touched ; with PROT_NONE only the addresses are reserved,
     and mprotect() commits a part) and files read only (MapViewOfFile()).
+    A file mapped MAP_PRIVATE to be written is a copy nobody else sees : it's
+    read at once in anonymous memory, and the file isn't kept (Windows doesn't
+    remove nor replace a file that is mapped).
 */
 #ifndef port_windows_sys_mman_h__
 #define port_windows_sys_mman_h__

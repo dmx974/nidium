@@ -89,6 +89,33 @@ int unsetenv(const char *name);
 /* The absolute path, with '/' as separator. NULL if it doesn't exist */
 char *realpath(const char *path, char *resolved);
 
+/*
+    rename() of the CRT fails when the new name exists : the one of POSIX replaces it, at
+    once for who opens the name (it fails while somebody has the file that is replaced open
+    without sharing its removal). <stdio.h> and <io.h> declare the one of the CRT : they come first.
+    Any function named rename() is renamed with it, the ones of <filesystem> included.
+*/
+#include <stdio.h>
+int nidium_rename(const char *from, const char *to);
+#define rename(...) nidium_rename(__VA_ARGS__)
+
+/*
+    A file opened with it isn't given to the processes this one starts : _O_NOINHERIT for
+    the CRT, whose <fcntl.h> doesn't have the name
+*/
+#ifndef O_CLOEXEC
+#define O_CLOEXEC 0x0080
+#endif
+
+/*
+    <sys/stat.h> : the times of an open file (when it was read last, and written), now when
+    |times| is NULL. The file can be one that was opened to be read.
+*/
+struct timespec;
+int futimens(int fd, const struct timespec times[2]);
+/* <stdlib.h> : makes a directory nobody has, named after a template that ends with XXXXXX */
+char *mkdtemp(char *tmpl);
+
 #ifdef __cplusplus
 }
 #endif

@@ -1029,6 +1029,183 @@ extern "C" const char *dlerror(void)
 }
 // }}}
 
+// {{{ Files
+/*
+    The handle of a file of the CRT, INVALID_HANDLE_VALUE and EBADF for what open() gives
+    when it fails. A number that isn't an open file ends the process with its stack, as it
+    does for read() and close() (OnInvalidParameter()).
+*/
+static HANDLE HandleOf(int fd)
+{
+    HANDLE file = fd < 0 ? INVALID_HANDLE_VALUE : reinterpret_cast<HANDLE>(_get_osfhandle(fd));
+
+    if (file == INVALID_HANDLE_VALUE) {
+        errno = EBADF;
+    }
+
+    return file;
+}
+
+extern "C" ssize_t pread(int fd, void *buf, size_t count, long long offset)
+{
+    HANDLE file = HandleOf(fd);
+
+    if (file == INVALID_HANDLE_VALUE) {
+        return -1;
+    }
+    if (offset < 0) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    /* ReadFile() at a place moves the place of the file : pread() doesn't */
+    long long place = _lseeki64(fd, 0, SEEK_CUR);
+
+    OVERLAPPED at = {};
+    at.Offset     = static_cast<DWORD>(offset & 0xffffffff);
+    at.OffsetHigh = static_cast<DWORD>(static_cast<unsigned long long>(offset) >> 32);
+
+    DWORD got = 0;
+    BOOL ok   = ReadFile(file, buf, static_cast<DWORD>(count > 0x7fffffff ? 0x7fffffff : count), &got, &at);
+    DWORD err = ok ? 0 : GetLastError();
+
+    if (place >= 0) {
+        _lseeki64(fd, place, SEEK_SET);
+    }
+
+    if (!ok) {
+        if (err == ERROR_HANDLE_EOF) {
+            return 0;
+        }
+        errno = EIO;
+        return -1;
+    }
+
+    return static_cast<ssize_t>(got);
+}
+
+/* 100 ns since 1601, from seconds and nanoseconds since 1970 */
+static FILETIME FileTimeOf(long long seconds, long nanoseconds)
+{
+    unsigned long long ticks = (static_cast<unsigned long long>(seconds) + 11644473600ull) * 10000000ull
+                               + static_cast<unsigned long long>(nanoseconds) / 100;
+    FILETIME time;
+
+    time.dwLowDateTime  = static_cast<DWORD>(ticks & 0xffffffff);
+    time.dwHighDateTime = static_cast<DWORD>(ticks >> 32);
+
+    return time;
+}
+
+extern "C" int futimens(int fd, const struct timespec times[2])
+{
+    HANDLE file = HandleOf(fd);
+
+    if (file == INVALID_HANDLE_VALUE) {
+        return -1;
+    }
+
+    FILETIME read, written;
+
+    if (times == nullptr) {
+        GetSystemTimeAsFileTime(&read);
+        written = read;
+    } else {
+        read    = FileTimeOf(times[0].tv_sec, times[0].tv_nsec);
+        written = FileTimeOf(times[1].tv_sec, times[1].tv_nsec);
+    }
+
+    /*
+        A handle that was opened to read the file can't set its times : another one of the
+        same file can, whoever has it open
+    */
+    HANDLE setter = ReOpenFile(file, FILE_WRITE_ATTRIBUTES,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0);
+
+    if (setter == INVALID_HANDLE_VALUE) {
+        errno = EACCES;
+        return -1;
+    }
+
+    BOOL ok = SetFileTime(setter, nullptr, &read, &written);
+
+    CloseHandle(setter);
+
+    if (!ok) {
+        errno = EACCES;
+        return -1;
+    }
+
+    return 0;
+}
+
+extern "C" int nidium_rename(const char *from, const char *to)
+{
+    /* The paths are UTF-8, as the code page of the process */
+    if (MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING)) {
+        return 0;
+    }
+
+    switch (GetLastError()) {
+        case ERROR_FILE_NOT_FOUND:
+        case ERROR_PATH_NOT_FOUND:
+        case ERROR_INVALID_NAME:
+            errno = ENOENT;
+            break;
+        case ERROR_NOT_SAME_DEVICE:
+            errno = EXDEV;
+            break;
+        case ERROR_DISK_FULL:
+            errno = ENOSPC;
+            break;
+        default:
+            /* The new name is a directory, or a file somebody has open, or read-only */
+            errno = EACCES;
+            break;
+    }
+
+    return -1;
+}
+
+extern "C" char *mkdtemp(char *tmpl)
+{
+    static const char letters[] = "abcdefghijklmnopqrstuvwxyz0123456789";
+    size_t len                  = tmpl ? strlen(tmpl) : 0;
+
+    if (len < 6 || strcmp(tmpl + len - 6, "XXXXXX") != 0) {
+        errno = EINVAL;
+        return nullptr;
+    }
+
+    LARGE_INTEGER counter;
+    QueryPerformanceCounter(&counter);
+
+    unsigned long long seed = static_cast<unsigned long long>(counter.QuadPart)
+                              ^ (static_cast<unsigned long long>(GetCurrentProcessId()) << 32)
+                              ^ GetCurrentThreadId();
+
+    for (int tries = 0; tries < 100; tries++) {
+        for (int i = 0; i < 6; i++) {
+            /* xorshift : a name nobody has, not a secret */
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            tmpl[len - 6 + i] = letters[seed % (sizeof(letters) - 1)];
+        }
+
+        if (_mkdir(tmpl) == 0) {
+            return tmpl;
+        }
+        if (errno != EEXIST) {
+            return nullptr;
+        }
+    }
+
+    errno = EEXIST;
+    return nullptr;
+}
+// }}}
+
 // {{{ Memory maps
 extern "C" void *mmap(void *, size_t len, int prot, int flags, int fd,
                       long long off)
@@ -1056,15 +1233,46 @@ extern "C" void *mmap(void *, size_t len, int prot, int flags, int fd,
         return addr;
     }
 
-    // Files are only mapped to be read
+    /*
+        A private mapping that is written is a copy of the file nobody else sees : the file
+        is read in anonymous memory, at once, and isn't kept (a file that is mapped can't be
+        removed nor replaced here). What is after the end of the file is zeros, as in a
+        mapping. munmap() frees it like any anonymous memory.
+    */
     if (prot & PROT_WRITE) {
-        errno = ENOTSUP;
-        return MAP_FAILED;
+        if (!(flags & MAP_PRIVATE)) {
+            // A file is only mapped MAP_SHARED to be read
+            errno = ENOTSUP;
+            return MAP_FAILED;
+        }
+
+        char *copy = static_cast<char *>(VirtualAlloc(nullptr, len, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+
+        if (!copy) {
+            errno = ENOMEM;
+            return MAP_FAILED;
+        }
+
+        for (size_t done = 0; done < len;) {
+            ssize_t got = pread(fd, copy + done, len - done, off + static_cast<long long>(done));
+
+            if (got < 0) {
+                // errno is the one of pread()
+                VirtualFree(copy, 0, MEM_RELEASE);
+                return MAP_FAILED;
+            }
+            if (got == 0) {
+                break;
+            }
+
+            done += static_cast<size_t>(got);
+        }
+
+        return copy;
     }
 
-    HANDLE file = reinterpret_cast<HANDLE>(_get_osfhandle(fd));
+    HANDLE file = HandleOf(fd);
     if (file == INVALID_HANDLE_VALUE) {
-        errno = EBADF;
         return MAP_FAILED;
     }
 

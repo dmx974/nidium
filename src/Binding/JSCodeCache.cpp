@@ -401,14 +401,10 @@ void JSCodeCache::write(const std::string &file, const uint8_t *data, int length
         return;
     }
 
+    /* Replaces the file there was, on Windows too (Port) */
     if (rename(tmp.c_str(), file.c_str()) != 0) {
-        /* Windows doesn't replace a file that exists */
-        remove(file.c_str());
-
-        if (rename(tmp.c_str(), file.c_str()) != 0) {
-            remove(tmp.c_str());
-            return;
-        }
+        remove(tmp.c_str());
+        return;
     }
 
     m_Stats.written++;

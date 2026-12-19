@@ -17,6 +17,7 @@ add_executable(libnidiumcore-unittests
     nfs.cpp
     nfsstream.cpp
     path.cpp
+    port.cpp
     sharedmessages.cpp
     streaminterface.cpp
     style.cpp
