@@ -13,6 +13,7 @@
 #include <string.h>
 #ifndef _WIN32
 #include <arpa/inet.h>
+#include <unistd.h>
 #endif
 
 #include <openssl/evp.h>
