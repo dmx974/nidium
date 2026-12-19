@@ -86,6 +86,46 @@ WebSocketClient::WebSocketClient(uint16_t port,
     nl_ws_init(&m_WSState, 1);
 }
 
+bool WebSocketClient::setHeader(const char *name, const char *value)
+{
+    if (!HTTPHeaders::IsValidName(name, strlen(name))
+        || !HTTPHeaders::IsValidValue(value, strlen(value))
+        || strncasecmp(name, "sec-websocket-", 14) == 0) {
+        return false;
+    }
+
+    for (const char *own : { "host", "connection", "upgrade", "content-length",
+                             "transfer-encoding" }) {
+        if (strcasecmp(name, own) == 0) {
+            return false;
+        }
+    }
+
+    std::string lower(name);
+
+    for (char &c : lower) {
+        if (c >= 'A' && c <= 'Z') {
+            c += 'a' - 'A';
+        }
+    }
+
+    m_HeaderNames.push_back(lower);
+    m_Headers += std::string(name) + ": " + value + "\r\n";
+
+    return true;
+}
+
+bool WebSocketClient::hasHeader(const char *name) const
+{
+    for (const std::string &given : m_HeaderNames) {
+        if (given == name) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 bool WebSocketClient::connect(bool ssl, nl_global *net, bool verifyCertificate)
 {
     if (m_Socket) {
@@ -204,19 +244,30 @@ void WebSocketClient::onConnected()
 
     request += "\r\n"
                "Connection: Upgrade\r\n"
-               "Pragma: no-cache\r\n"
                "Upgrade: websocket\r\n"
-               "Origin: file://\r\n"
-               "Sec-WebSocket-Version: 13\r\n"
-               "User-Agent: Mozilla/5.0 (Unknown arch) nidium/" NIDIUM_VERSION_STR
-               " (nidium, like Gecko) nidium/" NIDIUM_VERSION_STR "\r\n"
-               "Sec-WebSocket-Key: ";
+               "Sec-WebSocket-Version: 13\r\n";
+
+    /* What the application can say otherwise (setHeader()) */
+    if (!this->hasHeader("pragma")) {
+        request += "Pragma: no-cache\r\n";
+    }
+
+    if (!this->hasHeader("origin")) {
+        request += "Origin: file://\r\n";
+    }
+
+    if (!this->hasHeader("user-agent")) {
+        request += "User-Agent: Mozilla/5.0 (Unknown arch) nidium/" NIDIUM_VERSION_STR
+                   " (nidium, like Gecko) nidium/" NIDIUM_VERSION_STR "\r\n";
+    }
+
+    request += "Sec-WebSocket-Key: ";
 
     /*
         Send the handshake key
     */
     request += m_HandShakeKey;
-    request += "\r\n\r\n";
+    request += "\r\n" + m_Headers + "\r\n";
 
     /* Copied if it can't be sent at once */
     NL_socket_write(m_Socket, const_cast<char *>(request.data()),

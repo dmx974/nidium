@@ -179,7 +179,7 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on Windows (release, OpenGL, 2026-12-19): the 236 server tests and the 853 frontend ones (60 suites) all
+Expected on Windows (release, OpenGL, 2026-12-19): the 240 server tests and the 857 frontend ones (60 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS upstream's
 `v8` branch passed, before the merge, the 203 server tests and 418 of the 420 frontend ones (`V8_PORT.md`; one
 less with `-DNIDIUM_STYLO=OFF`: the styled tree of `Display.js`), with Metal; its two OpenGL builds (see
@@ -2098,7 +2098,7 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-19): the 236 server tests, the C++ tests (167, and the 74 of `src/Loop`) and the 853
+- Results on V8 (2026-12-19): the 240 server tests, the C++ tests (167, and the 74 of `src/Loop`) and the 857
   frontend tests in 60 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.

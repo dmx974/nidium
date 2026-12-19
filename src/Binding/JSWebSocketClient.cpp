@@ -24,14 +24,78 @@ namespace Nidium {
 namespace Binding {
 
 // {{{ JSBinding
-JSWebSocket::JSWebSocket(v8::Isolate *cx,
-                         const char *host,
+JSWebSocket::JSWebSocket(const char *host,
                          unsigned short port,
-                         const char *path,
-                         bool ssl,
-                         bool verifyCertificate)
+                         const char *path)
+    : m_WebSocketClient(new WebSocketClient(port, path, host))
 {
-    m_WebSocketClient = new WebSocketClient(port, path, host);
+}
+
+/* The headers of the handshake, as the ones of HTTP : null and undefined aren't sent */
+bool JSWebSocket::setHeaders(v8::Isolate *cx, v8::Local<v8::Value> headers)
+{
+    if (!headers->IsObject()) {
+        JSUtils::ReportError(cx, "The headers must be an object");
+        return false;
+    }
+
+    v8::Local<v8::Object> obj = headers.As<v8::Object>();
+    v8::Local<v8::Array> ids;
+
+    if (!JSUtils::OwnKeys(cx, obj, &ids)) {
+        return false;
+    }
+
+    for (uint32_t i = 0; i < ids->Length(); i++) {
+        v8::HandleScope each(cx);
+        v8::Local<v8::Value> id;
+        v8::Local<v8::Value> value;
+
+        if (!JSUtils::GetElement(cx, ids, i, &id)) {
+            return false;
+        }
+
+        v8::Local<v8::String> str = JSUtils::ToString(cx, id);
+
+        if (str.IsEmpty()) {
+            return false;
+        }
+
+        JSAutoByteString name(cx, str);
+
+        if (!name.ptr() || !JSUtils::GetProperty(cx, obj, id, &value)) {
+            return false;
+        }
+
+        if (value->IsNullOrUndefined()) {
+            continue;
+        }
+
+        str = JSUtils::ToString(cx, value);
+
+        if (str.IsEmpty()) {
+            return false;
+        }
+
+        /* The bytes of a header are the characters of its string */
+        JSAutoByteString text;
+
+        if (!text.encodeLatin1(cx, str)) {
+            return false;
+        }
+
+        if (strlen(text.ptr()) != text.length()
+            || !m_WebSocketClient->setHeader(name.ptr(), text.ptr())) {
+            JSUtils::ReportError(cx, "Invalid header \"%s\"", name.ptr());
+            return false;
+        }
+    }
+
+    return true;
+}
+
+void JSWebSocket::connect(v8::Isolate *cx, bool ssl, bool verifyCertificate)
+{
     bool ret = m_WebSocketClient->connect(
         ssl, static_cast<nl_global *>(NidiumJS::GetContextPrivate(cx)),
         verifyCertificate);
@@ -200,9 +264,21 @@ JSWebSocket *JSWebSocket::Constructor(v8::Isolate *cx, JSCallArgs &args,
         return nullptr;
     }
 
-    JSWebSocket *wss
-        = new JSWebSocket(cx, parsed.host.c_str(), parsed.port,
-                          parsed.path.c_str(), parsed.secure, verifyCertificate);
+    JSWebSocket *wss = new JSWebSocket(parsed.host.c_str(), parsed.port,
+                                       parsed.path.c_str());
+
+    if (!options.IsEmpty()) {
+        v8::Local<v8::Value> headers;
+
+        /* False : reading the option threw */
+        if (!JSUtils::GetProperty(cx, options, "headers", &headers)
+            || (!headers->IsNullOrUndefined() && !wss->setHeaders(cx, headers))) {
+            delete wss;
+            return nullptr;
+        }
+    }
+
+    wss->connect(cx, parsed.secure, verifyCertificate);
 
     /* Workaround so we can call root() within ::Constructor */
     wss->m_Instance = obj;

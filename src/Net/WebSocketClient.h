@@ -6,6 +6,9 @@
 #ifndef net_websocketclient_h__
 #define net_websocketclient_h__
 
+#include <string>
+#include <vector>
+
 #include <nl_websocket.h>
 
 #include "Core/Events.h"
@@ -28,6 +31,12 @@ public:
 
     WebSocketClient(uint16_t port, const char *url, const char *ip);
     bool connect(bool ssl, nl_global *net, bool verifyCertificate = true);
+    /*
+        A header of the handshake (Authorization...), before connect(). False
+        when it can't be one, or is one the handshake is made of. Origin,
+        User-Agent and Pragma replace the ones the handshake has otherwise.
+    */
+    bool setHeader(const char *name, const char *value);
     void write(uint8_t *data, size_t len, bool binary = false);
     void close();
     void ping();
@@ -58,6 +67,11 @@ private:
     uint16_t m_Port;
     bool m_SSL;
     bool m_HandShakeDone = false;
+    /* The lines of setHeader(), and their names in lower case */
+    std::string m_Headers;
+    std::vector<std::string> m_HeaderNames;
+
+    bool hasHeader(const char *name) const;
 
     websocket_state m_WSState;
 };

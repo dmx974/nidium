@@ -1616,8 +1616,16 @@ declare class HTTPServer {
     close?(): void;
 }
 
+interface WebSocketOptions {
+    /** false : the certificate of the server isn't verified */
+    rejectUnauthorized?: boolean;
+    /** Headers sent with the handshake (Authorization...) ; null and undefined are skipped */
+    headers?: Record<string, string | number | null | undefined>;
+}
+
 declare class WebSocket {
-    constructor(url: string, protocol?: string);
+    constructor(url: string, options?: WebSocketOptions);
+    constructor(url: string, protocol: string, options?: WebSocketOptions);
     onopen?: (event?: any) => void;
     onmessage?: (event: { data: string | ArrayBuffer }) => void;
     onclose?: (event?: any) => void;

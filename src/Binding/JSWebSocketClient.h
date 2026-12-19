@@ -18,13 +18,9 @@ namespace Binding {
 class JSWebSocket : public ClassMapper<JSWebSocket>, public Nidium::Core::Messages
 {
 public:
-    JSWebSocket(v8::Isolate *cx, const char *host,
-                unsigned short port,
-                const char *path,
-                bool ssl = false,
-                bool verifyCertificate = true);
+    JSWebSocket(const char *host, unsigned short port, const char *path);
     virtual ~JSWebSocket();
-    bool start();
+    void connect(v8::Isolate *cx, bool ssl, bool verifyCertificate);
     static void RegisterObject(v8::Isolate *cx);
     void onMessage(const Nidium::Core::SharedMessages::Message &msg);
 
@@ -41,6 +37,8 @@ protected:
     NIDIUM_DECL_JSCALL(close);
     NIDIUM_DECL_JSCALL(ping);
 private:
+    bool setHeaders(v8::Isolate *cx, v8::Local<v8::Value> headers);
+
     Nidium::Net::WebSocketClient *m_WebSocketClient;
 };
 
