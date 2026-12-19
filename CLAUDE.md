@@ -739,7 +739,10 @@ Other tools:
   slots of its list from the head to the current one (`nl_socket_job_get_slot()`, `nl_socket_do_jobs()`): a
   slot gets the type of its new job only, and the last one done stays the head. A file sent where `sendfile()`
   can't be used (Windows, TLS) is such a job, which reads a chunk of 64 kB when the socket can take it
-  (`nl_socket_send_file_data()`); the TLS path has no test (nidium has no TLS server socket). A name is
+  (`nl_socket_send_file_data()`); the TLS path has no test (nidium has no TLS server socket). The `sendfile()`
+  of the BSDs says in its length what it sent, also when it fails: until 2026-12-19 what was sent before the
+  socket was full was sent again on macOS, and a socket full before the first byte was taken for the end of
+  the file (`nl_socket_sendfile_bsd()`, which Windows doesn't compile: the CI is what tells). A name is
   connected to its next IPv4 address when a connection fails (`nl_socket_connect_next()`, 8 addresses in all);
   `CARES_HOSTS` names another hosts file, which is how its test gives a name two addresses.
   A WebSocket message can come in several frames (`nl_websocket.c`): they are gathered (`websocket_state::message`)

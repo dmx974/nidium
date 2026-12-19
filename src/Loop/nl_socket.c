@@ -843,6 +843,40 @@ static void nl_socket_end_file_data(nl_socket_jobs_t *job)
     job->pool.ptr.data = NULL;
 }
 
+#if !defined(NL_NO_SENDFILE) && (defined(__APPLE__) || defined(__FREEBSD__))
+/*
+    The file from |*offset| to its end, or until the socket takes no more :
+    0 once it's all sent, -1 otherwise (errno says why : EAGAIN to go on
+    later, from |*offset|).
+
+    The sendfile() of BSD says in its length what it sent, also when it
+    fails : until 2026-12-19 what was sent before an EAGAIN wasn't counted
+    and was sent again, and an EAGAIN before anything was sent was taken for
+    the end of the file.
+*/
+static off_t nl_socket_sendfile_bsd(nl_socket *socket, int fd, off_t *offset)
+{
+    for (;;) {
+        off_t sent = 4096;
+        int ret    = sendfile(fd, socket->s.fd, *offset, &sent, NULL, 0);
+
+        *offset += sent;
+
+        if (ret == 0) {
+            if (sent == 0) {
+                /* The end of the file */
+                return 0;
+            }
+            continue;
+        }
+
+        if (errno != EINTR) {
+            return -1;
+        }
+    }
+}
+#endif
+
 int NL_sendfile(nl_socket *socket, const char *file)
 {
     int fd;
@@ -933,6 +967,8 @@ int NL_sendfile(nl_socket *socket, const char *file)
         job              = nl_socket_job_get_slot(socket, NL_SOCKET_JOB_SENDFILE);
         job->pool.ptr.fd = fd;
         job->chunk       = NULL;
+        /* From its start, whatever the slot was used for (BSD gives the offset) */
+        job->offset = 0;
 
         return 1;
     }
@@ -941,16 +977,7 @@ int NL_sendfile(nl_socket *socket, const char *file)
     nwrite = -1;
     errno  = ENOSYS;
 #elif (defined(__APPLE__) || defined(__FREEBSD__))
-    nwrite = 4096;
-    while (sendfile(fd, socket->s.fd, offset_file, &nwrite, NULL, 0) == 0
-           && nwrite != 0) {
-        offset_file += nwrite;
-        nwrite = 4096;
-    }
-
-    if (nwrite != 0) {
-        nwrite = -1;
-    }
+    nwrite = nl_socket_sendfile_bsd(socket, fd, &offset_file);
 #else
     do {
         nwrite = sendfile(socket->s.fd, fd, NULL, 4096);
@@ -1417,16 +1444,8 @@ int nl_socket_do_jobs(nl_socket *socket)
                 nwrite = -1;
                 errno  = ENOSYS;
 #elif (defined(__APPLE__) || defined(__FREEBSD__))
-                while (sendfile(job->pool.ptr.fd, socket->s.fd, job->offset,
-                                &nwrite, NULL, 0)
-                           == 0
-                       && nwrite != 0) {
-                    job->offset += nwrite;
-                    nwrite = 4096;
-                }
-                if (nwrite != 0) {
-                    nwrite = -1;
-                }
+                nwrite = nl_socket_sendfile_bsd(socket, job->pool.ptr.fd,
+                                                &job->offset);
 #else
                 do {
                     nwrite
