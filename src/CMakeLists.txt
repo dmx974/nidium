@@ -315,7 +315,7 @@ target_include_directories(nidiumfrontend PUBLIC Interface AV)
 target_compile_definitions(nidiumfrontend PRIVATE NIDIUM_SVG)
 if(WIN32)
     # opengl32.dll only has OpenGL 1.1, see Graphics/GLHeader.h
-    target_sources(nidiumfrontend PRIVATE Graphics/GLLoader_win.cpp)
+    target_sources(nidiumfrontend PRIVATE Graphics/GLLoader_win.cpp Graphics/ImageGenerator_win.cpp)
 elseif(NOT NIDIUM_METAL)
     target_compile_definitions(nidiumfrontend PUBLIC GL_GLEXT_PROTOTYPES)
 endif()

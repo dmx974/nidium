@@ -155,6 +155,7 @@ if (args["file"]) {
         Suites = Suites.concat([
             'OS.js',
             'Image.js',
+            'ImageFormats.js',
             'Canvas.js',
             'CanvasPixels.js',
             'WebGL2.js',

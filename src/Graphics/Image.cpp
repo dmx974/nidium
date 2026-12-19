@@ -20,7 +20,7 @@
 #include "include/ports/SkImageGeneratorCG.h"
 #elif defined(_WIN32)
 #include <objbase.h>
-#include "include/ports/SkImageGeneratorWIC.h"
+#include "Graphics/ImageGenerator_win.h"
 #endif
 
 /* NIDIUM_SVG : Skia is built with its SVG module (cmake/skia) */
@@ -55,16 +55,16 @@ Image *Image::CreateFromEncoded(void *data, size_t len)
                      : nullptr;
 #elif defined(_WIN32)
     /*
-        Decoded by the Windows Imaging Component, as CoreGraphics does on macOS.
-        WIC is created through COM, which must be initialized on each thread
-        (once, until the thread ends). A thread already initialized in
-        another mode (RPC_E_CHANGED_MODE) can use it too.
+        Decoded by the Windows Imaging Component, as CoreGraphics does on macOS
+        (ImageGenerator_win.cpp : not the generator of Skia, which the WebP
+        decoder can't read from). WIC is created through COM, which must be
+        initialized on each thread (once, until the thread ends). A thread
+        already initialized in another mode (RPC_E_CHANGED_MODE) can use it too.
     */
     thread_local HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     (void)com;
 
-    std::unique_ptr<SkImageGenerator> generator
-        = SkImageGeneratorWIC::MakeFromEncodedWIC(skdata);
+    std::unique_ptr<SkImageGenerator> generator = MakeWICImageGenerator(skdata);
 
     return generator ? CreateFromSkImage(
                            SkImages::DeferredFromGenerator(std::move(generator)))

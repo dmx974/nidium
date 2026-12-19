@@ -183,7 +183,7 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on Windows (release, OpenGL, 2026-12-19): the 240 server tests and the 864 frontend ones (61 suites) all
+Expected on Windows (release, OpenGL, 2026-12-19): the 240 server tests and the 868 frontend ones (62 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS upstream's
 `v8` branch passed, before the merge, the 203 server tests and 418 of the 420 frontend ones (`V8_PORT.md`; one
 less with `-DNIDIUM_STYLO=OFF`: the styled tree of `Display.js`), with Metal; its two OpenGL builds (see
@@ -2128,8 +2128,8 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-19): the 240 server tests, the C++ tests (167, and the 74 of `src/Loop`) and the 864
-  frontend tests in 61 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
+- Results on V8 (2026-12-19): the 240 server tests, the C++ tests (167, and the 74 of `src/Loop`) and the 868
+  frontend tests in 62 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.
   `tests/dom/run.sh` (it runs there since 2026-12-18, see `tests/platform.sh`): `react-todo`, `vue-todo` and
@@ -2207,7 +2207,11 @@ as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see be
 Frontend:
 
 - Skia is built by `cmake/skia` as on macOS: fonts by DirectWrite (`SkFontMgr_New_DirectWrite()`), images decoded by
-  WIC (`SkImageGeneratorWIC`, COM is initialized on each thread that decodes, see `Image.cpp`) and PNG encoded by WIC
+  WIC (`Graphics/ImageGenerator_win.cpp`, COM is initialized on each thread that decodes, see `Image.cpp`: the
+  generator is nidium's since 2026-12-19, the one of Skia gives the decoders a stream that can't seek backwards from
+  where it is, and no WebP image was decoded; it reads the formats WIC has a decoder for, so WebP where the "WebP
+  Image Extension" of Microsoft is installed, which Windows 10 and 11 come with but LTSC and Server; `ImageFormats.js`
+  has a picture of each format, read from files) and PNG encoded by WIC
   (`cmake/skia/SkPngEncoder_WIC.cpp`), Ganesh on the OpenGL of the driver (WGL through SDL3), and the boundaries
   and the bidi of its paragraphs from the `icu.dll` of Windows (`cmake/skia/SkUnicode_icu_win.cpp`).
   `patch/skia_windows.patch`: the SDK of the Build Tools (10.0.20348) has no `IDWriteFontSet4`.
