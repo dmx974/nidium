@@ -230,14 +230,20 @@ jobs:
       - name: The tests of the frontend, again and again
         if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Linux' }}
         working-directory: tests/jsunittest
-        timeout-minutes: 25
+        timeout-minutes: 30
         continue-on-error: true
         run: |
-          for i in $(seq 1 5); do
+          # Its tests that fail there end a run with 1, and the shell of a step stops at that
+          set +e
+          # Of what a run says, only the stack of a crash: a step has ten annotations, and
+          # the tests that fail are the ones of the step before
+          for i in $(seq 1 6); do
               "$GITHUB_WORKSPACE/tools/ci/run.sh" "frontend-again-$i" \
-                  ${{ matrix.display }} "$NIDIUM" unittests.nml ${{ matrix.arguments }} --frontend
-              echo "::notice title=Tests of the frontend, run $i::exit $?"
+                  ${{ matrix.display }} "$NIDIUM" unittests.nml ${{ matrix.arguments }} --frontend \
+                  | grep "the stack of the crash"
+              echo "::notice title=Tests of the frontend, run $i::exit ${PIPESTATUS[0]}"
           done
+          exit 0
 
       - name: No sound output anymore
         if: ${{ !cancelled() && steps.sound.outcome == 'success' }}
