@@ -1,0 +1,232 @@
+name: Build
+
+# Builds nidium (the server, the frontend and the C++ tests) on Linux x86_64 and macOS
+# arm64, and runs the tests there: the C++ ones, the suites of the server and of the
+# frontend against the tests server of the repository, and the interactions of the DOM.
+# Windows is where nidium is developed, so it isn't built here.
+#
+# What a step prints is kept (tools/ci/run.sh): the logs are an artifact of the run, and
+# what failed is given as annotations of the job, which anyone can read through the API
+# (tools/ci/annotate.py says how).
+
+on:
+  push:
+    branches: [master]
+    paths-ignore: ["**.md", "docs/**", "obsidian/**", "demos/**", "examples/**", "LICENSE"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**", "obsidian/**", "demos/**", "examples/**", "LICENSE"]
+  workflow_dispatch:
+
+# A run that started ends: the first one of a runner builds the dependencies for hours,
+# and what it built is what the next ones start from. The pushes that come meanwhile
+# wait, and only the last one is built.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # display: what runs the frontend without anyone seeing it. On Linux a display
+          # that isn't one, with the OpenGL of Mesa; on macOS a window that is never shown.
+          - name: Linux x86_64
+            runner: ubuntu-26.04
+            system: ubuntu-26.04
+            artifact: linux-x86_64
+            nidium: bin/nidium
+            display: xvfb-run -a -s "-screen 0 1600x1000x24"
+            arguments: ""
+          - name: macOS arm64
+            runner: macos-26
+            system: macos-26
+            artifact: macos-arm64
+            nidium: bin/nidium.app/Contents/MacOS/nidium
+            display: env NIDIUM_HIDDEN_WINDOW=1
+            # AppKit would offer to restore the windows of a run that was killed
+            arguments: -ApplePersistenceIgnoreState YES
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    # 6 hours is what a job gets
+    timeout-minutes: 355
+    env:
+      NIDIUM_MUTE: 1
+      CI_LOGS: ${{ github.workspace }}/ci-logs
+      NIDIUM: ${{ github.workspace }}/${{ matrix.nidium }}
+      BIN: ${{ github.workspace }}/bin
+      # The report of a suite, with the tests that failed
+      CI_TAIL: 60
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # What CLAUDE.md lists for Ubuntu (Build), and what the tests need: a display, the
+      # OpenGL of Mesa, a font, ICU (Skia loads it when a paragraph is made), a Python
+      # with venv for the tests server. nasm is for the x86 assembly of FFmpeg.
+      - name: Compilers and packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q \
+              build-essential clang lld llvm libclang-dev cmake ninja-build python3 python3-venv \
+              pkg-config git curl m4 nasm xxd zstd file \
+              libgtk-3-dev libnotify-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
+              libxss-dev libxfixes-dev libxtst-dev libxkbcommon-dev libwayland-dev libdecor-0-dev \
+              libfontconfig-dev libfreetype-dev libgl-dev libegl-dev libgles-dev libdrm-dev libgbm-dev \
+              libasound2-dev libpulse-dev libpng-dev libjpeg-dev libwebp-dev libffi-dev libicu-dev \
+              xvfb xauth libgl1-mesa-dri fonts-dejavu-core
+          echo "CC=clang" >> "$GITHUB_ENV"
+          echo "CXX=clang++" >> "$GITHUB_ENV"
+
+      # cmake, ninja, python, rust and Xcode come with the runner of macOS. Its rustc is a
+      # proxy of rustup: the compiler itself comes first in the PATH, for what asks it
+      # where it is.
+      - name: Rust
+        if: runner.os == 'macOS'
+        run: |
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          dirname "$(rustup which rustc)" >> "$GITHUB_PATH"
+
+      # The dependencies (build/deps) take most of the time of a build: they are kept
+      # from one run to the next. Their stamps say what has to be built again, so what a
+      # run of an older commit kept is still used (restore-keys), but not what another
+      # compiler or another rustc built: the stamps don't know them.
+      - name: Toolchain
+        id: toolchain
+        run: |
+          { ${CC:-cc} --version; rustc --version; cmake --version | head -1; ninja --version; python3 --version; } 2>&1 | tee toolchain.txt
+          echo "id=$(shasum -a 256 toolchain.txt | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          python3 tools/ci/annotate.py --level notice --title "Toolchain of ${{ matrix.name }}" --match '^$' --tail 20 toolchain.txt
+          rm toolchain.txt
+          # What an annotation can hold, asked once: the three sizes end with END
+          python3 -c "
+          for size in (2000, 16000, 60000):
+              print('::notice title=size %d::' % size + ('x' * 99 + '%0A') * (size // 100) + 'END')
+          "
+
+      - name: Dependencies of a run before
+        id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: build/deps
+          key: deps-${{ matrix.system }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('cmake/**', 'patch/**', 'tools/v8/**', 'tools/dawn/**', 'tools/mozjs/**', 'tools/stylo-host/src/**', 'tools/stylo-host/Cargo.*') }}
+          restore-keys: deps-${{ matrix.system }}-${{ steps.toolchain.outputs.id }}-
+
+      # A step that is out of time fails, and the next ones still run: a job out of time
+      # would keep nothing
+      - name: Configure (downloads and builds the dependencies)
+        id: configure
+        timeout-minutes: 320
+        env:
+          CI_EXTRA_LOG: build/deps/.log
+        run: tools/ci/run.sh configure cmake --preset release -DNIDIUM_UNIT_TESTS=ON
+
+      # Before nidium is built: a build that fails keeps its dependencies. So does a
+      # configure that fails or is out of time, under a name of its own: the next run
+      # goes on from what was built (V8 is built by ninja). The archives are only read
+      # when a dependency is fetched again, which downloads them.
+      - name: Keep the dependencies
+        if: ${{ always() && steps.configure.outcome != 'skipped' && steps.cache.outputs.cache-hit != 'true' }}
+        run: rm -rf build/deps/.download
+      - if: ${{ always() && steps.configure.outcome != 'skipped' && steps.cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: build/deps
+          key: ${{ steps.cache.outputs.cache-primary-key }}${{ steps.configure.outcome != 'success' && format('-partial-{0}-{1}', github.run_id, github.run_attempt) || '' }}
+
+      # -k 0: every file that doesn't compile is known after one run
+      - name: Build
+        id: build
+        run: tools/ci/run.sh build cmake --build --preset release -- -k 0
+
+      - name: C++ tests of the core
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: tests/gunittest
+        timeout-minutes: 15
+        run: |
+          "$GITHUB_WORKSPACE/tools/ci/run.sh" core-unittests "$BIN/libnidiumcore-unittests"
+
+      - name: C++ tests of the loop
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: tests/gunittest
+        timeout-minutes: 15
+        run: |
+          "$GITHUB_WORKSPACE/tools/ci/run.sh" loop-unittests "$BIN/network-unittests"
+
+      # tests/tests-server: what the network tests of the suites talk to, on 127.0.0.1
+      - name: Tests server
+        id: server
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: tests/tests-server
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q -r requirements.txt
+          mkdir -p "$CI_LOGS"
+          nohup .venv/bin/python server.py --ssl > "$CI_LOGS/tests-server.log" 2>&1 &
+          for try in $(seq 1 30); do
+              if python3 -c "import socket; socket.create_connection(('127.0.0.1', 8888), 1)" 2> /dev/null; then
+                  exit 0
+              fi
+              sleep 1
+          done
+          python3 "$GITHUB_WORKSPACE/tools/ci/annotate.py" --title "The tests server doesn't listen" "$CI_LOGS/tests-server.log"
+          exit 1
+
+      - name: Tests of the server
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: tests/jsunittest
+        timeout-minutes: 20
+        run: |
+          "$GITHUB_WORKSPACE/tools/ci/run.sh" server-tests "$BIN/nidium-server" unittests.js
+
+      # Not what decides of the run yet: nobody ran the whole suite on these two since
+      # the merge with V8, and the OpenGL of Mesa on a processor draws a few pictures its
+      # own way. What it finds is a notice of the job.
+      - name: Tests of the frontend
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: tests/jsunittest
+        timeout-minutes: 30
+        continue-on-error: true
+        env:
+          CI_ALWAYS: 1
+        run: |
+          "$GITHUB_WORKSPACE/tools/ci/run.sh" frontend-tests \
+              ${{ matrix.display }} "$NIDIUM" unittests.nml ${{ matrix.arguments }} --frontend
+
+      # The suites that need no picture of a real GPU: these decide
+      - name: Tests of the frontend that pass anywhere
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: tests/jsunittest
+        timeout-minutes: 15
+        run: |
+          status=0
+          for suite in Global/Global_load.js File/File.js Process/process.js Thread.js \
+                       JS/JS_btoa.js JS/JS_timers.js JS/JS_async.js VM.js Paragraph.js Layout.js; do
+              "$GITHUB_WORKSPACE/tools/ci/run.sh" "frontend-$(basename $suite .js)" \
+                  ${{ matrix.display }} "$NIDIUM" unittests.nml ${{ matrix.arguments }} --frontend --file=$suite \
+                  || status=1
+          done
+          exit $status
+
+      # What somebody who uses a document does
+      - name: Tests of the DOM
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 10
+        run: tools/ci/run.sh dom-interact ${{ matrix.display }} tests/dom/run.sh interact
+
+      - name: Logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-${{ matrix.artifact }}
+          path: |
+            ci-logs
+            build/deps/.log
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 14
