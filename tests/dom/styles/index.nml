@@ -1,4 +1,4 @@
-<application>
+<application dom="standard">
     <meta>
         <title>dom styles</title>
         <viewport>400x300</viewport>
