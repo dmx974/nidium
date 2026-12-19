@@ -179,7 +179,7 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on Windows (release, OpenGL, 2026-12-18): the 236 server tests and the 850 frontend ones (59 suites) all
+Expected on Windows (release, OpenGL, 2026-12-19): the 236 server tests and the 851 frontend ones (60 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS upstream's
 `v8` branch passed, before the merge, the 203 server tests and 418 of the 420 frontend ones (`V8_PORT.md`; one
 less with `-DNIDIUM_STYLO=OFF`: the styled tree of `Display.js`), with Metal; its two OpenGL builds (see
@@ -225,7 +225,7 @@ of the others has its own two files, `cts.<platform>.expected` and `cts2.<platfo
 then compares with and updates: `windows` (the OpenGL of the system, where the others were recorded with ANGLE).
 
 C++ tests (gtest, `tests/gunittest` and `src/Loop/tests`) are built by `-DNIDIUM_UNIT_TESTS=ON`:
-`libnidiumcore-unittests` (155 tests) and `network-unittests` (the loop: 74 tests) in the directory of the executables, all pass.
+`libnidiumcore-unittests` (167 tests) and `network-unittests` (the loop: 74 tests) in the directory of the executables, all pass.
 
 Sanitizers (only nidium and its loop are instrumented, not the dependencies), on macOS and Linux. They weren't
 run on this fork since the merge: upstream ran the first one on V8 (the server tests and the gtest targets,
@@ -338,6 +338,24 @@ Other tools:
   arrives). Without `Content-Length` it reserves 1 GB of address space, committed as the body comes
   (`HTTPStream::commitBuffer()`, by steps of 1 MB: `mmap(PROT_NONE)` then `mprotect()`, which Port makes
   `VirtualAlloc()` reserve, then commit, on Windows); a stream read by packets discards what was read.
+  What an `HTTPStream` loads from its start is kept for the next time (`Net/HTTPCache.h`, upstream's `f64d8db4`,
+  here since 2026-12-19): an image, a font, a module, 16 MB at most, and not a stream read by packets that
+  discarded what it read (`m_StartPosition` isn't 0 when its response ends); not what the `HTTP` class
+  of JS asks. The rules are the ones of RFC 9111 for a private cache: a 200 to a GET without `Range` nor
+  credentials, that has no `Set-Cookie`, no `no-store`, no `Vary` but on `Accept-Encoding`, `Origin` or
+  `User-Agent`, and that says how long it's good (`max-age`, `Expires`) or how to confirm it (`ETag`,
+  `Last-Modified`). While it's fresh the server isn't asked; then it's confirmed (`If-None-Match`,
+  `If-Modified-Since`: a 304 renews it, or removes it when it says `no-store`), and it's what is given when the
+  server can't be reached, unless the response said `must-revalidate` or `no-cache`. One file per URL in `http/` of
+  the cache directory of the user (the body, what is known of it, a checksum; written apart then renamed, so
+  several processes share the directory), 256 MB in all: over it, another thread removes the ones used the longest
+  ago, down to 200 MB. Only the frontend enables it (`Frontend::Context`); `NIDIUM_HTTP_CACHE=0` leaves it off,
+  which is what to set when a server is being worked on and its responses say they can be kept. The body that is
+  kept is a private map of its file; on Windows that is a copy in memory (Port), the file is never held. The
+  content of a stream is given when its response ended, and kept then: a second read started from
+  `onavailabledata` of the first one asks the server again. Tests: `HTTPCache.*` of `libnidiumcore-unittests`
+  (the rules, the files) and `tests/jsunittest/HTTP/HTTPCache.js` (frontend: a stream against a socket that
+  counts what it's asked; it uses a URL nobody asked before and leaves nothing kept).
 - HTTP (`src/Net`): `HTTPParser` (`HTTPParser.h`) is the only code that calls llhttp, for the client (`HTTP`), the
   connections of the server (`HTTPClientConnection`) and the handshake of a WebSocket client. `parse()` is given
   what was received and stops at the end of each message (llhttp is paused in `on_message_complete`): what a
@@ -2042,13 +2060,13 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-18): the 236 server tests, the C++ tests (155, and the 74 of `src/Loop`) and the 850
-  frontend tests in 59 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
+- Results on V8 (2026-12-19): the 236 server tests, the C++ tests (167, and the 74 of `src/Loop`) and the 851
+  frontend tests in 60 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.
   `tests/dom/run.sh` (it runs there since 2026-12-18, see `tests/platform.sh`): `react-todo`, `vue-todo` and
-  `vue-sfc` 8 of 8, `three-scene` (three.js on WebGPU) 9 of 9, `wpt` 21688 of 35617 in 1102 files (what
-  `wpt.expected` says: no file passes less), `interact` 61 of 61, `display` 210 of 210 (its
+  `vue-sfc` 8 of 8, `three-scene` (three.js on WebGPU) 9 of 9, `wpt` 21694 of 35617 in 1102 files (no file
+  passes less than `wpt.expected` says), `styles` 71112 of 71112, `interact` 61 of 61, `display` 210 of 210 (its
   checks don't depend on the fonts nor on the keys of a platform: a height is asked to the paragraph, a
   shortcut is the one of `editing.js` for `OS.platform`). An NML of the DOM asks for
   it (`<application dom="standard">`): the framework is the default here.
@@ -2073,6 +2091,13 @@ as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see be
   `Port.cpp`. Extend them rather than adding `#ifdef _WIN32` to the code that uses POSIX. `<windows.h>` is
   included with `NOMINMAX WIN32_LEAN_AND_MEAN NOGDI`; a name it defines as a macro (`ERROR_TIMEOUT`, `DELETE`...) is
   `#undef`ined where nidium uses it.
+  `tests/gunittest/port.cpp` (`Port.*`) checks what was added on 2026-12-19 as POSIX has it, on every platform:
+  `rename()` replaces the file that has the new name (a macro to `nidium_rename()`, `MoveFileEx()`: the one of
+  the CRT fails; every function named `rename()` is renamed with it, the ones of `<filesystem>` included),
+  `pread()`, `futimens()` and `utimensat()` (with `AT_FDCWD` only), `truncate()`, `mkdtemp()`, `timegm()`,
+  `O_CLOEXEC`, and a file mapped `MAP_PRIVATE` with `PROT_WRITE`: read in anonymous memory at once, so the file can
+  be replaced or removed while it's "mapped". These and `mmap()` answer `EBADF` for what `open()` gives when it
+  fails; any other number that isn't an open file ends the process with its stack, as `read()` does there.
 - A C global used from C (`_nl_seed`, `nl_running`) is declared and defined `extern "C"`: the MSVC ABI decorates the
   names of C++ variables, which macOS and Linux don't.
 - Windows paths may include a drive prefix (`getcwd()` gives `/`, `realpath()` of Port too); test with `Path::IsAbsolutePath()`, not
