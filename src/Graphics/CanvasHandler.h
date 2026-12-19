@@ -336,6 +336,14 @@ public:
         Traced by the JSCanvas too, the engine drops a reference nobody traces.
     */
     JSHeap<v8::Object> m_JsObj;
+    /*
+        Its JSCanvas, null for a canvas that has no JS object. What finds a
+        canvas otherwise than by being given it by JS (its number, its id, the
+        tree) gets its object from JSCanvas::LiveObject(), not from m_JsObj :
+        once the collector found the object dead, and until the canvas is
+        deleted, m_JsObj refers to nothing that can be read.
+    */
+    Binding::JSCanvas *m_JsCanvas = nullptr;
     v8::Isolate *m_JsCx;
 
     struct

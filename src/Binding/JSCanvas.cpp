@@ -809,60 +809,36 @@ bool JSCanvas::JS_sendToBack()
 
 bool JSCanvas::JS_getParent(v8::Isolate *cx, JSCallArgs &args)
 {
-    CanvasHandler *parent = m_CanvasHandler->getParent();
-    if (parent) {
-        args.rval().setObjectOrNull(parent->m_JsObj);
-    } else {
-        args.rval().setNull();
-    }
+    /* A parent nothing refers to anymore can be dead and not deleted yet */
+    args.rval().setObjectOrNull(LiveObject(m_CanvasHandler->getParent()));
 
     return true;
 }
 
 bool JSCanvas::JS_getFirstChild(v8::Isolate *cx, JSCallArgs &args)
 {
-    CanvasHandler *val = m_CanvasHandler->getFirstChild();
-    if (val) {
-        args.rval().setObjectOrNull(val->m_JsObj);
-    } else {
-        args.rval().setNull();
-    }
+    args.rval().setObjectOrNull(LiveObject(m_CanvasHandler->getFirstChild()));
 
     return true;
 }
 
 bool JSCanvas::JS_getLastChild(v8::Isolate *cx, JSCallArgs &args)
 {
-    CanvasHandler *val = m_CanvasHandler->getLastChild();
-    if (val) {
-        args.rval().setObjectOrNull(val->m_JsObj);
-    } else {
-        args.rval().setNull();
-    }
+    args.rval().setObjectOrNull(LiveObject(m_CanvasHandler->getLastChild()));
 
     return true;
 }
 
 bool JSCanvas::JS_getNextSibling(v8::Isolate *cx, JSCallArgs &args)
 {
-    CanvasHandler *val = m_CanvasHandler->getNextSibling();
-    if (val) {
-        args.rval().setObjectOrNull(val->m_JsObj);
-    } else {
-        args.rval().setNull();
-    }
+    args.rval().setObjectOrNull(LiveObject(m_CanvasHandler->getNextSibling()));
 
     return true;
 }
 
 bool JSCanvas::JS_getPrevSibling(v8::Isolate *cx, JSCallArgs &args)
 {
-    CanvasHandler *val = m_CanvasHandler->getPrevSibling();
-    if (val) {
-        args.rval().setObjectOrNull(val->m_JsObj);
-    } else {
-        args.rval().setNull();
-    }
+    args.rval().setObjectOrNull(LiveObject(m_CanvasHandler->getPrevSibling()));
 
     return true;
 }
@@ -3040,6 +3016,7 @@ void JSCanvas::onMessageLost(const SharedMessages::Message &msg)
 JSCanvas::JSCanvas(CanvasHandler *handler)
     : m_CanvasHandler(handler)
 {
+    m_CanvasHandler->m_JsCanvas = this;
     m_CanvasHandler->addListener(this);
 
     /*
@@ -3081,6 +3058,16 @@ bool JSCanvas::fireInputEvent(int ev, v8::Local<v8::Object> evObj, const Core::S
 JSCanvas::~JSCanvas()
 {
     delete m_CanvasHandler;
+}
+
+v8::Local<v8::Object> JSCanvas::LiveObject(CanvasHandler *handler)
+{
+    if (!handler || !handler->m_JsCanvas) {
+        return v8::Local<v8::Object>();
+    }
+
+    /* m_Instance is weak : empty from the collection that found the object dead */
+    return handler->m_JsCanvas->getJSObject();
 }
 // }}}
 
