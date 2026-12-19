@@ -105,8 +105,6 @@ jobs:
         run: |
           { ${CC:-cc} --version; rustc --version; cmake --version | head -1; ninja --version; python3 --version; } 2>&1 | tee toolchain.txt
           echo "id=$({ ${CC:-cc} --version | grep -v '^Target:'; rustc --version; } 2>&1 | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
-          # What was kept until 2026-12-19 is named after the whole list
-          echo "before=$(shasum -a 256 toolchain.txt | cut -c1-16)" >> "$GITHUB_OUTPUT"
           python3 tools/ci/annotate.py --level notice --title "Toolchain of ${{ matrix.name }}" --match '^$' --tail 20 toolchain.txt
           rm toolchain.txt
 
@@ -116,9 +114,7 @@ jobs:
         with:
           path: build/deps
           key: deps-${{ matrix.system }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('cmake/**', 'patch/**', 'tools/v8/**', 'tools/dawn/**', 'tools/mozjs/**', 'tools/stylo-host/src/**', 'tools/stylo-host/Cargo.*') }}
-          restore-keys: |
-            deps-${{ matrix.system }}-${{ steps.toolchain.outputs.id }}-
-            deps-${{ matrix.system }}-${{ steps.toolchain.outputs.before }}-
+          restore-keys: deps-${{ matrix.system }}-${{ steps.toolchain.outputs.id }}-
 
       # A job that found nothing builds for hours: its annotations say so
       - name: What was kept
