@@ -21,6 +21,7 @@
 #include "Graphics/YogaEnums.h"
 #include "Interface/SystemInterface.h"
 #include "Binding/JSCanvas2DContext.h"
+#include "Binding/JSBackgroundEffect.h"
 #include "Binding/JSBoxStyle.h"
 #include "Binding/JSParagraph.h"
 #ifdef NIDIUM_WEBGL_ENABLED
@@ -1727,6 +1728,37 @@ bool JSCanvas::JSGetter_ctx(v8::Isolate *cx, JSRval vp)
     return true;
 }
 
+/*
+    What is drawn behind the canvas, in its rectangle, whatever draws in it (a context, a box, nothing) : a
+    BackgroundEffect, or null
+*/
+bool JSCanvas::JSGetter_backgroundEffect(v8::Isolate *cx, JSRval vp)
+{
+    vp.setObjectOrNull(m_BackgroundEffect.get(cx));
+
+    return true;
+}
+
+bool JSCanvas::JSSetter_backgroundEffect(v8::Isolate *cx, v8::Local<v8::Value> vp)
+{
+    JSBackgroundEffect *effect = JSBackgroundEffect::GetInstance(vp, cx);
+
+    if (!effect && !vp->IsNullOrUndefined()) {
+        JSUtils::ReportError(cx, "backgroundEffect is a BackgroundEffect, or null");
+        return false;
+    }
+
+    if (effect) {
+        m_BackgroundEffect.set(cx, vp.As<v8::Object>());
+    } else {
+        m_BackgroundEffect.reset();
+    }
+
+    m_CanvasHandler->setBackgroundEffect(effect ? effect->effect() : nullptr);
+
+    return true;
+}
+
 bool JSCanvas::JSGetter_opacity(v8::Isolate *cx, JSRval vp)
 {
     vp.setDouble(m_CanvasHandler->getPropOpacity());
@@ -2612,6 +2644,7 @@ JSPropertySpec *JSCanvas::ListProperties()
         CLASSMAPPER_PROP_GS(JSCanvas, allowNegativeScroll),
         CLASSMAPPER_PROP_GS(JSCanvas, width),
         CLASSMAPPER_PROP_GS(JSCanvas, coating),
+        CLASSMAPPER_PROP_GS(JSCanvas, backgroundEffect),
         CLASSMAPPER_PROP_GS(JSCanvas, height),
         CLASSMAPPER_PROP_GS(JSCanvas, maxWidth),
         CLASSMAPPER_PROP_GS(JSCanvas, maxHeight),
@@ -2680,6 +2713,8 @@ JSPropertySpec *JSCanvas::ListProperties()
 
 void JSCanvas::jsTrace(JSTracer *trc)
 {
+    m_BackgroundEffect.trace(trc);
+
     CanvasHandler *handler = this->getHandler();
 
     if (handler != NULL) {

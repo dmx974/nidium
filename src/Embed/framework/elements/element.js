@@ -75,6 +75,10 @@
         for (let el of elements) {
             try {
                 el._syncBox();
+                if (el.__backdrop) {
+                    /* Its corners are the ones of the box */
+                    el._syncBackdrop();
+                }
             } catch (e) {
                 error = error || e;
             }
@@ -92,6 +96,38 @@
             s_BoxesScheduled = true;
             Promise.resolve().then(FlushBoxes);
         }
+    }
+
+    /*
+        style.backdropFilter : what the window shows under the element, blurred
+        or with other colors, behind what the element paints. The filter
+        functions of CSS ("blur(20px) saturate(140%)"), "none", or a
+        BackgroundEffect of nidium (a shader, corners of its own), which the
+        frame draws. The effect of a text is made once for the elements that
+        have the same corners.
+    */
+    const s_Backdrops = new Map();
+
+    function BackdropOf(filter, radius) {
+        const key = radius + "|" + filter;
+        let effect = s_Backdrops.get(key);
+
+        if (effect === undefined) {
+            try {
+                effect = new BackgroundEffect({ filter, radius });
+            } catch (e) {
+                /* The rest of the application is still styled */
+                console.error("Invalid backdropFilter \"" + filter + "\" : " + e.message);
+                effect = null;
+            }
+
+            if (s_Backdrops.size >= 256) {
+                s_Backdrops.clear();
+            }
+            s_Backdrops.set(key, effect);
+        }
+
+        return effect;
     }
 
     /* A color nidium can parse : the other values (a gradient...) are painted by JS */
@@ -149,7 +185,32 @@
                 return;
             }
 
+            if (this.__backdrop) {
+                /* The style that changes can be its radius */
+                ScheduleBox(this);
+            }
+
             super.requestPaint();
+        }
+
+        /* Gives nidium what the element has behind it (style.backdropFilter) */
+        _syncBackdrop() {
+            const filter = this._styleDefault ? this._styleDefault.backdropFilter : undefined;
+            let effect = null;
+
+            /* Only a text follows the corners of the element */
+            this.__backdrop = false;
+
+            if (filter && typeof filter == "object") {
+                effect = filter;
+            } else if (filter && filter !== "none") {
+                this.__backdrop = true;
+                effect = BackdropOf(String(filter), Math.max(ToNumber(this.style.radius, 0), 0));
+            }
+
+            if (this.backgroundEffect !== effect) {
+                this.backgroundEffect = effect;
+            }
         }
 
         /* Gives the box of the element to nidium (see Elements.nativePaint) */
@@ -192,6 +253,9 @@
 
             this.__nativeBox = false;
             s_PendingBoxes.delete(this);
+            if (this.__backdrop) {
+                ScheduleBox(this);
+            }
             /* Also asks for a paint event */
             this.clearBox();
         }
@@ -759,6 +823,30 @@
             }
         });
     }
+
+    /* What is behind the element, see BackdropOf() */
+    Object.defineProperty(StyleContainer.Create(Elements.Element.prototype).prototype, "backdropFilter", {
+        enumerable: true,
+        get: function() {
+            const element = this.elem;
+
+            return element._styleDefault ? element._styleDefault.backdropFilter : undefined;
+        },
+        set: function(value) {
+            const element = this.elem;
+
+            if (value !== null && value !== undefined && typeof value != "string"
+                    && !(value instanceof BackgroundEffect)) {
+                throw new TypeError("backdropFilter is filter functions (\"blur(20px)\"), \"none\" or a BackgroundEffect");
+            }
+
+            if (!element._styleDefault) {
+                element._styleDefault = {};
+            }
+            element._styleDefault.backdropFilter = value;
+            element._syncBackdrop();
+        }
+    });
 
     ElementStyle.Inherit(Elements.element);
 })();

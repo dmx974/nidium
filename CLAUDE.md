@@ -179,7 +179,7 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on Windows (release, OpenGL, 2026-12-19): the 240 server tests and the 857 frontend ones (60 suites) all
+Expected on Windows (release, OpenGL, 2026-12-19): the 240 server tests and the 864 frontend ones (61 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS upstream's
 `v8` branch passed, before the merge, the 203 server tests and 418 of the 420 frontend ones (`V8_PORT.md`; one
 less with `-DNIDIUM_STYLO=OFF`: the styled tree of `Display.js`), with Metal; its two OpenGL builds (see
@@ -479,6 +479,24 @@ Other tools:
   record (`SkiaContext::takeRecord()`, a `CanvasRecord`: the picture and what the compositor needs to know of it,
   also what a 2D context that records has), which is much lighter than a context. No `paint` event, no JS when it's
   painted (`docs/apps/native/canvas.md` for applications).
+  A canvas can have something drawn behind it (`canvas.backgroundEffect`, the `effect` of a `BoxStyle`: a
+  `Graphics::BackgroundEffect`, `Binding/JSBackgroundEffect.cpp`; upstream's `2a31f2b7`, here since 2026-12-19):
+  what the window shows under it, blurred or with the filter functions of CSS, and/or an SkSL shader that can read
+  it (`uniform shader backdrop`), in round corners (its own, else the ones of the box), also around the canvas
+  (`spread`). Such a canvas is in the composition list whether it has a context or not, and the frame draws its
+  effect before the canvas (`compose()` in `Context::frame()`). What it read and filtered is an image its canvas
+  keeps (`CanvasHandler::backdrop()`), with a hash of everything that was drawn under it before it
+  (`Composed::under`: the keys of the canvases before it that touch what it reads): it's only made again when that
+  changes, so what moves over it or next to it costs no blur (`getFrameStats().backdrops` counts the times one was
+  made). The effect has its own part of the key (`Composition::effect`, `effectBounds`): a canvas drawn again
+  over its effect doesn't damage what the effect covers around it (`addChange()`), and a part that draws an effect
+  whose backdrop is to be made again is enlarged to all it reads, since the rest of the window image is an older
+  frame with what was over it. Of this fork: a canvas that is transformed has an effect of its shape (drawn through
+  its matrix, clipped in the space of its clip), reading what is at the same place of the window (the box that
+  holds the shape), and its matrix is in the key; a box given with the eight arguments of the framework gives its
+  radius (`getBackgroundRadius()`). A context that can't tell what it displays (`content` 0) under an effect makes
+  it filter at each frame drawn. Tests: `tests/jsunittest/BackgroundEffect.js` (pixels of the window, also with
+  `NIDIUM_VERIFY_REDRAW=1`).
   `Graphics/DisplayTree.{h,cpp}` makes such boxes from a tree of nodes (`DisplayTree`, `DisplayNode`,
   `DisplayStyle`; `Binding/JSDisplay.cpp` for JS, `docs/apps/native/display.md`): elements that have a style
   and texts, of which it makes the boxes, the runs (a paragraph for the text and the inline elements between two
@@ -500,7 +518,7 @@ Other tools:
   "foreign" box), painted and driven by the code of `display.js`, with a style read from Stylo. `getComputedStyle()`
   is answered by it too, pseudo-elements included (`cascade.setComputed()`, `node.computed(property, pseudo)`).
   It's meant to replace `display.js`, and isn't the default yet. After a change of either display, both must pass `tests/dom/run.sh interact` (61 checks
-  through what an application can ask), `run.sh display` (211 on `display.js`, 209 on this one: its checks
+  through what an application can ask), `run.sh display` (214 on `display.js`, 212 on this one: its checks
   ask whichever display is there through the helpers at the top of the test, `place()`, `texts()`...; two
   are about how `display.js` works) and `run.sh targets`: `NIDIUM_DISPLAY=stylo tests/dom/run.sh display`.
   A canvas and its context are two JS objects: the context traces its canvas, and each one tells the other when
@@ -1484,6 +1502,11 @@ asks for the DOM of the web (see the DOM section) or `<application dom="none">` 
 built with NML, NSS and custom elements (`hud/` also has shaders on canvases and a WebGL globe); `showcase/` uses WebGL, canvas shaders and the audio thread;
 `dom-showcase`, `dom-form`, `onde`, `vue` and `vite-vue` are standard DOM applications).
 
+- `style.backdropFilter` (NSS, inline styles, and the classes `backdrop-blur-*` of `lib/Tailwind.js`) is what an
+  element has behind it: the filter functions of CSS as a text (`"blur(20px) saturate(140%)"`, `"none"`), or a
+  `BackgroundEffect` given as it is. A text becomes one effect per text and radius (`BackdropOf()` in `element.js`,
+  256 kept), set as `element.backgroundEffect`, with the `radius` of the element whoever paints it: it's made again
+  when the radius changes (`_syncBackdrop()`, with the box). A text that isn't filters is reported on the console.
 - An element that doesn't paint itself is painted by nidium (`Elements.nativePaint`, `element.js`): its background,
   border, radius and shadow are given to `Canvas.setBox()` once per script that changed them (a microtask), and it
   has no 2D context nor `paint` event (10 000 boxes: 4 to 5x faster frames and memory than the JS painting).
@@ -1926,6 +1949,9 @@ count isn't a goal). Ask before adding what no target application uses.
   - `box-shadow`: any number of them, with spread, blur and `inset`. `ctx.boxShadow()` (native) draws one as
     CSS has it: around the box only (nothing under it, a transparent box stays so) or inside it only. The
     canvas of the box has a `coating` as wide as what its shadows and its outline need (`paint.reach`).
+  - `backdrop-filter` (every function but `drop-shadow()` and `url()`): a `BackgroundEffect` per filter and
+    radius (`effectOf()`), in the `BoxStyle` of a box nidium paints and on the canvas of the others
+    (`Display.around()`); see Graphics, in Architecture. A `<canvas>` has `backgroundEffect` too (of nidium).
   - Borders that are the same on the four sides are one stroke. The others are drawn by `ctx.boxBorders()`
     (native): what is between the round shape of the box and the one of what is inside, each side with its
     color up to the diagonals of its corners (so borders of a box without size draw a triangle). Only
@@ -2098,13 +2124,13 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-19): the 240 server tests, the C++ tests (167, and the 74 of `src/Loop`) and the 857
-  frontend tests in 60 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
+- Results on V8 (2026-12-19): the 240 server tests, the C++ tests (167, and the 74 of `src/Loop`) and the 864
+  frontend tests in 61 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.
   `tests/dom/run.sh` (it runs there since 2026-12-18, see `tests/platform.sh`): `react-todo`, `vue-todo` and
   `vue-sfc` 8 of 8, `three-scene` (three.js on WebGPU) 9 of 9, `wpt` 21694 of 35617 in 1102 files (no file
-  passes less than `wpt.expected` says), `styles` 71112 of 71112, `interact` 61 of 61, `display` 210 of 210 (its
+  passes less than `wpt.expected` says), `styles` 71112 of 71112, `interact` 61 of 61, `display` 213 of 213 (its
   checks don't depend on the fonts nor on the keys of a platform: a height is asked to the paragraph, a
   shortcut is the one of `editing.js` for `OS.platform`). An NML of the DOM asks for
   it (`<application dom="standard">`): the framework is the default here.

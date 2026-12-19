@@ -477,6 +477,8 @@ interface NidiumFrameStats {
     partial?: number;
     pixels?: number;
     mismatches?: number;
+    /** Times what is under a canvas was filtered for its background effect */
+    backdrops?: number;
     surfaces?: number;
     surfacesUsed?: number;
     surfaceBytes?: number;
@@ -597,6 +599,27 @@ declare class ImageData {
     readonly width: number;
     readonly height: number;
     readonly data: Uint8ClampedArray;
+}
+
+interface BackgroundEffectOptions {
+    /** The standard deviation of the blur, in points, as blur() in CSS */
+    blur?: number;
+    /** The filter functions of CSS, but drop-shadow() and url() */
+    filter?: string;
+    /** Of the four corners: points, or "N%" of the smallest side. Without it, the one of the box */
+    radius?: number | string;
+    /** How far around the canvas the effect is drawn too, in points */
+    spread?: number;
+    /** A program in SkSL: half4 main(float2 at), with the uniforms `resolution` and `backdrop` declared */
+    shader?: string;
+    uniforms?: Record<string, number | boolean | string | ArrayLike<number>>;
+}
+
+/** What is drawn behind a canvas: what the window shows under it, blurred or filtered, or what a shader gives */
+declare class BackgroundEffect {
+    constructor(options: BackgroundEffectOptions);
+    /** Each canvas that has the effect is drawn again */
+    setUniform(name: string, value: number | boolean | string | ArrayLike<number>): void;
 }
 
 declare class CanvasGradient {
@@ -1047,6 +1070,8 @@ declare class Canvas implements NidiumEventEmitter {
     ownSurface: boolean;
     overflow: boolean;
     pointerEvents: boolean;
+    /** What is drawn behind the canvas, in its box or around it */
+    backgroundEffect: BackgroundEffect | null;
     scrollable: boolean;
     scrollableX: boolean;
     scrollableY: boolean;
@@ -1214,6 +1239,8 @@ interface NidiumElementStyle {
     shadowColor?: NidiumColor;
     shadowOffsetX?: number;
     shadowOffsetY?: number;
+    /** What the window shows under the element, filtered: "blur(20px) saturate(140%)", "none", or an effect */
+    backdropFilter?: string | BackgroundEffect | null;
     nativePaint?: boolean;
     [key: string]: any;
 }

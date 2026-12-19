@@ -93,6 +93,7 @@ An element that has no `paint()` of its own is drawn by nidium from these styles
 | `radius` | number | Rounded corners of the background and of the border |
 | `shadowColor`, `shadowBlur` | color, number | The shadow of the background: both are needed, and a `backgroundColor` |
 | `shadowOffsetX`, `shadowOffsetY` | number | Where the shadow is, from the box |
+| `backdropFilter` | filter functions, `"none"`, a `BackgroundEffect` | What the window shows under the element, filtered, behind what the element paints: `"blur(20px) saturate(140%)"`, in the corners of its `radius`. See below |
 | `opacity` | 0 to 1 | Applied to the element and its children when the window is composed |
 | `overflow` | boolean | `false` clips the children to the box of the element. The default is `true` |
 | `coating` | number | A margin around the canvas of the element where it can draw too (a shadow, a glow), without changing its size |
@@ -100,6 +101,23 @@ An element that has no `paint()` of its own is drawn by nidium from these styles
 | `nativePaint` | boolean | `false`: the box is painted by the JavaScript of the framework (`Elements.Element.paint()`) instead of nidium, as for an element with its own `paint()` |
 
 Colors are strings: a name (`"white"`), `"#rgb"`, `"#rrggbb"`, `"rgb(r, g, b)"`, `"rgba(r, g, b, a)"`, or `"hsl(h, s, l)"` and `"hsla(h, s, l, a)"` with plain numbers (no percentages).
+
+### What is behind an element
+
+`backdropFilter` makes glass of an element: whatever is under it in the window is blurred, or gets other colors, and the element paints over that (a translucent `backgroundColor`, its children).
+
+```js
+panel: {
+    backgroundColor: "rgba(20, 20, 30, 0.4)",
+    radius: 16,
+    backdropFilter: "blur(20px) saturate(140%)"
+}
+```
+
+- The functions are the ones of CSS: `blur()`, `brightness()`, `contrast()`, `saturate()`, `grayscale()`, `sepia()`, `hue-rotate()`, `invert()`, `opacity()`. A text that isn't made of them is reported on the console and filters nothing.
+- The classes `backdrop-blur-xs`, `-sm`, `-md`, `-lg`, `-xl`, `-2xl`, `-3xl`, `backdrop-blur-[10px]` and `backdrop-blur-none` set it.
+- It follows the element when it's moved, scaled or rotated, and costs nothing while what is under it doesn't change: the filtered picture is kept. Something that moves under it at each frame makes it again at each frame.
+- For a shader, or corners that aren't the ones of the element, give it a [`BackgroundEffect`](../../../apps/native/canvas.md#background-effects-blur-filters-shaders), which is also what `element.backgroundEffect` takes.
 
 ## Text
 

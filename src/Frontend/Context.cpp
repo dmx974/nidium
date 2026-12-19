@@ -22,6 +22,7 @@
 #include "Binding/JSDocument.h"
 #include "Binding/JSProfiler.h"
 #include "Binding/JSCanvas.h"
+#include "Binding/JSBackgroundEffect.h"
 #include "Binding/JSBoxStyle.h"
 #include "Binding/JSDisplay.h"
 #include "Graphics/DisplayTree.h"
@@ -346,6 +347,7 @@ void Context::loadNativeObjects(int width, int height)
     JSTextLayout::RegisterObject(cx);
     JSTextStyle::RegisterObject(cx);
     JSParagraph::RegisterObject(cx);
+    JSBackgroundEffect::RegisterObject(cx);
     JSBoxStyle::RegisterObject(cx);
     JSDisplayTree::RegisterAllObjects(cx);
     JSImageData::RegisterObject(cx);
@@ -893,6 +895,22 @@ bool Context::frame(bool draw)
         }
     } giveBack{ this, compList, composed, composition };
 
+    auto mix = [](uint64_t hash, uint64_t value) {
+        /* The finalizer of splitmix64 */
+        hash += value + 0x9e3779b97f4a7c15;
+        hash = (hash ^ (hash >> 30)) * 0xbf58476d1ce4e5b9;
+        hash = (hash ^ (hash >> 27)) * 0x94d049bb133111eb;
+
+        return hash ^ (hash >> 31);
+    };
+    auto mixFloat = [&mix](uint64_t hash, float value) {
+        uint32_t bits;
+
+        memcpy(&bits, &value, sizeof(bits));
+
+        return mix(hash, bits);
+    };
+
     composed.clear();
     composed.resize(compList.size());
     composition.clear();
@@ -900,6 +918,8 @@ bool Context::frame(bool draw)
     bool known = true;
 
     composition.reserve(compList.size());
+
+    const SkISize windowSize = rootctx->getSkiaContext()->getCanvas()->getBaseLayerSize();
 
     for (size_t i = 0; i < compList.size(); i++) {
         const ComposeContext &com = compList[i];
@@ -963,7 +983,7 @@ bool Context::frame(bool draw)
                     area.setEmpty();
                 }
             } else {
-                /* The "paint" listener of another canvas took it away (setBox(null)) */
+                /* Only an effect, or the "paint" listener of another canvas took it away (setBox(null)) */
                 item.empty  = true;
                 key.kind   |= 8;
                 key.content = 1;
@@ -1080,6 +1100,104 @@ bool Context::frame(bool draw)
             key.bounds[3] = item.bounds.bottom();
         }
 
+        if (const BackgroundEffect *effect = com.handler->getBackgroundEffect()) {
+            const SkRect box = SkRect::MakeXYWH((com.left + com.handler->p_Coating) * ratio,
+                                                (com.top + com.handler->p_Coating) * ratio,
+                                                com.handler->getComputedWidth() * ratio,
+                                                com.handler->getComputedHeight() * ratio);
+            const float spread = static_cast<float>(effect->spread() * ratio);
+            /* Where it's drawn : around its box, as the canvas is transformed */
+            const SkRect whole = item.transformed ? item.matrix.mapRect(box.makeOutset(spread, spread))
+                                                  : box.makeOutset(spread, spread);
+            SkRect visible     = whole;
+
+            /* The clip of a transformed canvas is in a space of its own : applied when it's drawn */
+            if (visible.intersect(SkRect::Make(windowSize)) && (!clipHere || visible.intersect(item.clip))) {
+                item.effect    = effect;
+                item.effectBox = box;
+                key.effect     = mix(effect->version(), 1);
+
+                for (float value : { box.left(), box.top(), box.width(), box.height(),
+                                     static_cast<float>(com.handler->getBackgroundRadius()) }) {
+                    key.effect = mixFloat(key.effect, value);
+                }
+
+                if (item.transformed) {
+                    for (float value : key.matrix) {
+                        key.effect = mixFloat(key.effect, value);
+                    }
+                }
+
+                const SkIRect around = visible.roundOut().makeOutset(1, 1);
+
+                item.bounds.join(around);
+                key.effectBounds[0] = around.left();
+                key.effectBounds[1] = around.top();
+                key.effectBounds[2] = around.right();
+                key.effectBounds[3] = around.bottom();
+
+                if (effect->readsBackdrop()) {
+                    /*
+                        What it reads : everything that was drawn there before it. The same canvases with the same pixels
+                        at the same place give the same backdrop, that its canvas kept (and what is drawn over it, or next
+                        to it, doesn't matter).
+                    */
+                    item.backdrop = whole.roundOut();
+                    (void)item.backdrop.intersect(SkIRect::MakeSize(windowSize));
+                    item.under = mix(effect->filterId(), 2);
+                    item.under = mix(item.under, static_cast<uint64_t>(item.backdrop.left()) << 32 | static_cast<uint32_t>(item.backdrop.top()));
+                    item.under = mix(item.under, static_cast<uint64_t>(item.backdrop.right()) << 32 | static_cast<uint32_t>(item.backdrop.bottom()));
+
+                    bool sure = true;
+
+                    for (const Composition &before : composition) {
+                        if (before.content == 0) {
+                            sure = false;
+                            break;
+                        }
+
+                        auto reads = [&item](const int32_t *bounds) {
+                            return SkIRect::Intersects(item.backdrop, SkIRect::MakeLTRB(bounds[0], bounds[1], bounds[2], bounds[3]));
+                        };
+
+                        if (before.effect != 0 && reads(before.effectBounds)) {
+                            item.under = mix(item.under, before.effect);
+                            item.under = mixFloat(item.under, before.opacity);
+
+                            /* What of it shows */
+                            for (float value : before.clip) {
+                                item.under = mixFloat(item.under, value);
+                            }
+                        }
+
+                        if (!reads(before.bounds)) {
+                            continue;
+                        }
+
+                        item.under = mix(item.under, reinterpret_cast<uintptr_t>(before.context));
+                        item.under = mix(item.under, before.content);
+                        item.under = mix(item.under, static_cast<uint64_t>(before.x) << 32 | static_cast<uint32_t>(before.y));
+
+                        for (float value : { before.left, before.top, before.opacity, before.clip[0], before.clip[1], before.clip[2],
+                                             before.clip[3], before.stretchWidth, before.stretchHeight }) {
+                            item.under = mixFloat(item.under, value);
+                        }
+
+                        /* Its transformation (CanvasHandler::m_Transform) */
+                        for (float value : before.matrix) {
+                            item.under = mixFloat(item.under, value);
+                        }
+                    }
+
+                    key.effect = mix(key.effect, item.under);
+
+                    if (!sure) {
+                        item.under = 0;
+                    }
+                }
+            }
+        }
+
         composition.push_back(key);
     }
 
@@ -1092,11 +1210,31 @@ bool Context::frame(bool draw)
                             const std::vector<Composition> &after, SkRegion *out) {
         std::vector<SkIRect> rects;
 
-        auto add = [&rects](const Composition &item) {
-            SkIRect rect = SkIRect::MakeLTRB(item.bounds[0], item.bounds[1], item.bounds[2],
-                                             item.bounds[3]);
+        auto addBounds = [&rects](const int32_t *bounds) {
+            SkIRect rect = SkIRect::MakeLTRB(bounds[0], bounds[1], bounds[2], bounds[3]);
+
             if (!rect.isEmpty()) {
                 rects.push_back(rect);
+            }
+        };
+
+        auto add = [&addBounds](const Composition &item) {
+            addBounds(item.bounds);
+            addBounds(item.effectBounds);
+        };
+
+        /* What is over an effect changes far more often than the effect */
+        auto addChange = [&addBounds](const Composition &item, const Composition &now) {
+            /* Where it is, its clip and its opacity are the ones of both */
+            if (!item.sameContent(now)) {
+                addBounds(item.bounds);
+                addBounds(now.bounds);
+            }
+
+            if (!item.sameEffect(now) || item.opacity != now.opacity
+                || !std::equal(item.clip, item.clip + 4, now.clip)) {
+                addBounds(item.effectBounds);
+                addBounds(now.effectBounds);
             }
         };
 
@@ -1110,8 +1248,7 @@ bool Context::frame(bool draw)
         if (aligned) {
             for (size_t i = 0; i < before.size(); i++) {
                 if (!(before[i] == after[i])) {
-                    add(before[i]);
-                    add(after[i]);
+                    addChange(before[i], after[i]);
                 }
             }
         } else {
@@ -1149,8 +1286,7 @@ bool Context::frame(bool draw)
                 any        = true;
 
                 if (!(before[i] == item)) {
-                    add(before[i]);
-                    add(item);
+                    addChange(before[i], item);
                 }
             }
 
@@ -1234,7 +1370,6 @@ bool Context::frame(bool draw)
     uint32_t windowFBO = rootctx->getSkiaContext()->getWindowFBO();
     bool windowImage   = windowFBO != 0;
 #endif
-    SkISize windowSize = rootctx->getSkiaContext()->getCanvas()->getBaseLayerSize();
     bool sameSize = windowSize.width() == m_DrawnWidth && windowSize.height() == m_DrawnHeight;
     bool same     = known && !m_ForceDraw && draw && sameSize && composition == m_Drawn;
     bool drawn    = !same || m_DrawnTimes < NIDIUM_FRAMES_TO_FILL_WINDOW || continuous
@@ -1331,6 +1466,53 @@ bool Context::frame(bool draw)
                 }
             }
 
+            /*
+                An effect whose backdrop has to be made again reads pixels that are drawn by this frame : what is in the
+                window around a part is an older frame, with what was over the effect. The part where it's drawn has all
+                of what it reads. (An effect that kept its backdrop reads nothing.)
+            */
+            for (bool again = true; again;) {
+                again = false;
+
+                for (size_t i = 0; i < composed.size(); i++) {
+                    const Composed &item = composed[i];
+
+                    if (item.backdrop.isEmpty()
+                        || (item.under != 0 && compList[i].handler->backdrop().signature == item.under)) {
+                        continue;
+                    }
+
+                    /* With the pixels its edges are smoothed on : a part that has only these draws it too */
+                    SkIRect all = item.backdrop;
+                    bool drawn  = false;
+
+                    all.join(item.bounds);
+                    (void)all.intersect(window);
+
+                    for (const SkIRect &area : areas) {
+                        drawn = drawn || (SkIRect::Intersects(area, item.bounds) && !area.contains(all));
+                    }
+
+                    if (!drawn) {
+                        continue;
+                    }
+
+                    for (size_t j = 0; j < areas.size();) {
+                        if (SkIRect::Intersects(areas[j], all)) {
+                            all.join(areas[j]);
+                            areas.erase(areas.begin() + j);
+                            /* It's larger : the ones before may be in it now */
+                            j = 0;
+                        } else {
+                            j++;
+                        }
+                    }
+
+                    areas.push_back(all);
+                    again = true;
+                }
+            }
+
             if (areas.empty() || (areas.size() == 1 && areas[0] == window)) {
                 areas.clear();
             }
@@ -1344,7 +1526,7 @@ bool Context::frame(bool draw)
             drawn directly : Skia is flushed before and gets its state back
             after. |fbo| : the framebuffer of |canvas|, where these ones draw.
         */
-        auto compose = [&](SkCanvas *canvas, const SkIRect *area, uint32_t fbo) {
+        auto compose = [&](SkCanvas *canvas, const SkIRect *area, uint32_t fbo, bool fresh = false) {
             std::vector<SkCanvas::ImageSetEntry> images;
             images.reserve(compList.size());
             /* Made when a translucent record is drawn, see below */
@@ -1401,6 +1583,58 @@ bool Context::frame(bool draw)
                 }
 
                 m_Stats.composed++;
+
+                if (item.effect) {
+                    drawImages();
+
+                    BackgroundEffect::Backdrop apart;
+                    /* |fresh| : with nothing of what was kept, nor anything kept */
+                    BackgroundEffect::Backdrop &kept = fresh ? apart : com.handler->backdrop();
+
+                    if (!item.backdrop.isEmpty()
+                        && (fresh || item.under == 0 || kept.signature != item.under || !kept.image)) {
+                        kept.image     = item.effect->filter(canvas->getSurface(), item.backdrop, ratio, &kept);
+                        kept.signature = item.under;
+
+                        if (!fresh) {
+                            m_BackdropCount++;
+                        }
+                    }
+
+                    canvas->save();
+
+                    if (com.needClip && item.transformed) {
+                        /* In the space of its clip */
+                        canvas->setMatrix(item.clipMatrix);
+                        canvas->clipRect(item.clip, !item.clipMatrix.isIdentity());
+                        canvas->resetMatrix();
+                    } else if (com.needClip) {
+                        canvas->clipRect(item.clip);
+                    }
+
+                    /* From the points of the box to the pixels of the window */
+                    SkMatrix toWindow = item.transformed ? item.matrix : SkMatrix::I();
+                    SkMatrix fromWindow;
+
+                    toWindow.preTranslate(item.effectBox.left(), item.effectBox.top());
+                    toWindow.preScale(ratio, ratio);
+
+                    if (toWindow.invert(&fromWindow)) {
+                        /*
+                            What was read stays where it was in the window, whatever the transformation of
+                            the canvas is : only its shape follows it
+                        */
+                        fromWindow.preTranslate(item.backdrop.left(), item.backdrop.top());
+
+                        canvas->concat(toWindow);
+                        item.effect->draw(canvas, item.effectBox.width() / ratio, item.effectBox.height() / ratio,
+                                          com.handler->getBackgroundRadius(),
+                                          item.backdrop.isEmpty() ? nullptr : kept.image, fromWindow,
+                                          static_cast<float>(com.opacity));
+                    }
+
+                    canvas->restore();
+                }
 
                 /* |needClip| : the clip of the canvas is to be applied by what draws it */
                 auto drawItem = [&](bool needClip) {
@@ -1701,7 +1935,7 @@ bool Context::frame(bool draw)
                     verifyFBO = targetInfo.fFBOID;
                 }
 #endif
-                compose(m_VerifySurface->getCanvas(), nullptr, verifyFBO);
+                compose(m_VerifySurface->getCanvas(), nullptr, verifyFBO, true);
                 m_Stats.composed = composedItems;
 
                 if (shown->readPixels(info, partial.data(), size.width() * 4, 0, 0)

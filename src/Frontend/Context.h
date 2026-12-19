@@ -8,6 +8,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <algorithm>
 #include <vector>
 #include <deque>
 #include <unordered_map>
@@ -47,6 +48,7 @@ class UIInterface;
 
 namespace Graphics {
 class SkiaContext;
+class BackgroundEffect;
 class CanvasHandler;
 class CanvasContext;
 class DisplayTree;
@@ -217,6 +219,12 @@ public:
     uint64_t getPixelsDrawn() const
     {
         return m_PixelsDrawn;
+    }
+
+    /* How many times what is under a canvas was filtered for its background effect */
+    uint64_t getBackdropCount() const
+    {
+        return m_BackdropCount;
     }
 
     uint64_t getRedrawMismatches() const
@@ -470,8 +478,30 @@ private:
         float matrix[9];
         /* The size an image is stretched to, when it's not its own */
         float stretchWidth = 0, stretchHeight = 0;
+        /*
+            What is drawn behind it : its effect, and what that one reads of the window (0 without effect), in pixels
+            of its own (|bounds| are the ones of the canvas alone : what changes there doesn't change these)
+        */
+        uint64_t effect         = 0;
+        int32_t effectBounds[4] = { 0, 0, 0, 0 };
 
         bool operator==(const Composition &) const = default;
+
+        bool sameEffect(const Composition &other) const
+        {
+            return effect == other.effect && std::equal(effectBounds, effectBounds + 4, other.effectBounds);
+        }
+
+        /* But for its effect */
+        bool sameContent(const Composition &other) const
+        {
+            Composition copy = other;
+
+            copy.effect = effect;
+            std::copy(effectBounds, effectBounds + 4, copy.effectBounds);
+
+            return *this == copy;
+        }
     };
 
     /*
@@ -506,6 +536,18 @@ private:
         SkMatrix matrix, clipMatrix;
         /* A context that has nothing to show yet */
         bool empty = false;
+        /*
+            What is drawn behind it and around its box (pixels of the window, before its
+            transformation), which can be out of its clip
+        */
+        const Graphics::BackgroundEffect *effect = nullptr;
+        SkRect effectBox = SkRect::MakeEmpty();
+        /*
+            The pixels under it that the effect reads, empty when it reads none, and what they
+            are made of (0 : unknown)
+        */
+        SkIRect backdrop = SkIRect::MakeEmpty();
+        uint64_t under = 0;
     };
 
     std::vector<Composition> m_Drawn;
@@ -534,6 +576,7 @@ private:
     uint64_t m_DrawnFrameCount   = 0;
     uint64_t m_PartialFrameCount = 0;
     uint64_t m_PixelsDrawn       = 0;
+    uint64_t m_BackdropCount     = 0;
     uint64_t m_RedrawMismatches  = 0;
     std::deque<FrameRecord> m_FrameRecords;
 #ifndef NIDIUM_METAL

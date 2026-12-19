@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdlib>
 
+#include "Binding/JSBackgroundEffect.h"
 #include "Binding/JSOptions.h"
 
 namespace Nidium {
@@ -105,6 +106,11 @@ JSBoxStyle *JSBoxStyle::Constructor(v8::Isolate *cx, JSCallArgs &args, v8::Local
             style->outlineColor  = ColorOption(cx, outline, "color").value_or(0xFF000000);
         }
 
+        if (GetOption(cx, options, "effect", &value) && value->IsObject()) {
+            if (JSBackgroundEffect *effect = JSBackgroundEffect::GetInstance(value.As<v8::Object>(), cx)) {
+                style->effect = effect->effect();
+            }
+        }
     }
 
     self->m_Style = std::move(style);

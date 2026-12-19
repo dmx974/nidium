@@ -486,6 +486,29 @@ window.addEventListener("load", async () => {
         check("an image keeps its proportions", `${where.width}x${where.height} ${img.naturalWidth}x${img.naturalHeight} ${img.complete}`,
               "40x20 4x2 true");
         check("and is drawn", pixel(where.aleft + 5, where.atop + 10) + " " + pixel(where.aleft + 35, where.atop + 10), "255,0,0 0,0,255");
+        /* backdrop-filter : what the window shows under a box, filtered, in its corners */
+        const glass = document.createElement("div");
+
+        glass.style.cssText = `position: absolute; left: ${where.aleft}px; top: ${where.atop}px; width: 40px; height: 10px; `
+                              + "backdrop-filter: invert(1)";
+        document.body.appendChild(glass);
+        await draw();
+        check("backdrop-filter", `${pixel(where.aleft + 5, where.atop + 5)} ${pixel(where.aleft + 35, where.atop + 5)} `
+                                 + pixel(where.aleft + 5, where.atop + 15), "0,255,255 255,255,0 255,0,0");
+        /* Half of a color is 127 or 128 */
+        const about = (x, y, color) => rgb(x, y).every((value, i) => Math.abs(value - color[i]) <= 2);
+
+        glass.style.cssText += "; height: 20px; border-radius: 10px; background: rgba(0, 0, 0, 0.5)";
+        await draw();
+        check("behind what the box paints, in its round corners",
+              `${about(where.aleft + 10, where.atop + 10, [0, 128, 128])} ${pixel(where.aleft + 1, where.atop + 1)}`, "true 255,0,0");
+        glass.style.backdropFilter = "none";
+        await draw();
+        check("and none", `${about(where.aleft + 10, where.atop + 10, [128, 0, 0])} `
+                          + inner(() => boxOf(glass).canvas.backgroundEffect === null, true), "true true");
+        glass.remove();
+        await draw();
+
         where = placeOf("round");
         check("an image that paints nothing else has its round corners", pixel(where.aleft + 5, where.atop + 10) + " " + pixel(where.aleft + 1, where.atop + 1),
               "255,0,0 240,240,240");

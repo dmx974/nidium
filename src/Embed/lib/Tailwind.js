@@ -65,6 +65,11 @@
         none: 0, xs: 2, sm: 3, "": 4, md: 6, lg: 8, xl: 12, "2xl": 16, "3xl": 24, full: 9999
     };
 
+    /* backdrop-blur-* : the blur of what is under the element, in pixels (Tailwind v4) */
+    const BLURS = {
+        none: 0, xs: 4, sm: 8, "": 8, md: 12, lg: 16, xl: 24, "2xl": 40, "3xl": 64
+    };
+
     const SHADOWS = {
         none: { shadowBlur: 0, shadowColor: "rgba(0,0,0,0)" },
         xs:   { shadowColor: "rgba(0,0,0,0.18)", shadowBlur: 4, shadowOffsetY: 1 },
@@ -252,6 +257,15 @@
             } else if (!neg && (raw === "shadow" || raw.startsWith("shadow-"))) {
                 const rest = raw === "shadow" ? "" : raw.slice(7);
                 if (rest in SHADOWS) res = SHADOWS[rest];
+            } else if (!neg && (raw === "backdrop-blur" || raw.startsWith("backdrop-blur-"))) {
+                const rest = raw === "backdrop-blur" ? "" : raw.slice(14);
+                let v = NaN;
+                if (rest in BLURS) {
+                    v = BLURS[rest];
+                } else if (rest[0] === "[" && rest[rest.length - 1] === "]") {
+                    v = parseFloat(rest.slice(1, -1));
+                }
+                if (v >= 0) res = { backdropFilter: v ? "blur(" + v + "px)" : "none" };
             } else if (!neg && raw.startsWith("opacity-")) {
                 const v = parseFloat(raw.slice(8));
                 if (!isNaN(v)) res = { opacity: v > 1 ? v / 100 : v };
