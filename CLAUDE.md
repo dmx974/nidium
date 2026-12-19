@@ -197,7 +197,7 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on Windows (release, OpenGL, 2026-12-19): the 240 server tests and the 868 frontend ones (62 suites) all
+Expected on Windows (release, OpenGL, 2026-12-19): the 240 server tests and the 869 frontend ones (62 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS upstream's
 `v8` branch passed, before the merge, the 203 server tests and 418 of the 420 frontend ones (`V8_PORT.md`; one
 less with `-DNIDIUM_STYLO=OFF`: the styled tree of `Display.js`), with Metal; its two OpenGL builds (see
@@ -1357,6 +1357,21 @@ changing what they share (`Canvas3DContext`, the canvases; the `build/gl` direct
     what fits, and the driver crashed on a number of vertices that overflows 32 bits.
   - `copyTexImage2D()` from a level of the texture it writes goes through a texture of its own (the driver
     divided by zero).
+  - A query (`JSWebGLQuery`, since 2026-12-19) keeps the target it was first used with and isn't one before
+    (`isQuery()`); a call that is refused changes nothing (the query of a `beginQuery()` OpenGL refused had
+    become the current one), a query of another context is refused (`deleteQuery()` deleted it), and one that
+    is deleted while it runs is ended first (OpenGL keeps it running under a name that is nobody's, and the
+    next one can't begin). As WebGL 2 says and the guide of the applications tells, the result of a query
+    never comes in the turn of the loop it ended in, and a sync object isn't signaled in the one it was made
+    in (`LoopTurn()`, a counter a timer of 0 ms moves: what `WebGL::Turn()` is for the binding of ANGLE);
+    `clientWaitSync()` refuses a timeout over 0. A timestamp counter (`queryCounterEXT()`) is flushed when it's
+    made: the clock of the driver of NVIDIA ticks every 1024 ns and the counters of one batch of commands get
+    about the time of the batch, so two of them around a clear had the same time 4 times out of 10 (flushed:
+    15 us apart at least), which is what made a page of `tests/webgl` pass 67 or 68 checks from a run to the
+    next. Nothing else is flushed for the application (a fence, a result that is asked): it counts on what it
+    draws in a frame being one batch. The timestamps given to JS start a second before the first one the
+    process asked for (`TimestampForJS()`): the ones of the driver count from 1970, 1.8e18 ns, where a double
+    only tells 256 ns apart.
   - What nidium does itself in the context of the application doesn't depend on what the application said
     of its pixels: the picture of the canvas is read (`Canvas3DContext::getPixels()`: `toDataURL()`, a canvas
     as a texture) with the pack parameters reset and no buffer to read in, and the texture of the drawing
@@ -1517,9 +1532,9 @@ The binding of the ANGLE implementation (`Binding/JSWebGL.{h,cpp}` and what is g
   `CTS_PAGE=conformance/... CTS_VERBOSE=1 nidium cts.nml`
   (with `NIDIUM_HIDDEN_WINDOW=1 NIDIUM_MUTE=1`). `CTS_TRACE=1` prints each check as it's made, and what the
   page says between them: the last lines tell where a page that crashes or hangs was.
-  On Windows (the OpenGL binding, the driver of NVIDIA, 2026-12-18) 745 of the 940 WebGL 1 pages and 1559 of the
+  On Windows (the OpenGL binding, the driver of NVIDIA, 2026-12-19) 745 of the 940 WebGL 1 pages and 1563 of the
   2072 WebGL 2 pages pass every check, and none crashes (`cts.windows.expected`, `cts2.windows.expected`; 695
-  and 1259 before the fixes of that day, with 13 and 62 pages that crashed). A page that crashes there ends
+  and 1259 before the fixes of 2026-12-18, with 13 and 62 pages that crashed). A page that crashes there ends
   with the exit code of the crash handler: `cts-one.sh` tells it by the `[crash]` report.
 
 ## Writing apps with the framework (`src/Embed`)
@@ -2154,7 +2169,7 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-19): the 240 server tests, the C++ tests (167, and the 74 of `src/Loop`) and the 868
+- Results on V8 (2026-12-19): the 240 server tests, the C++ tests (167, and the 74 of `src/Loop`) and the 869
   frontend tests in 62 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.
@@ -2165,7 +2180,7 @@ as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see be
   shortcut is the one of `editing.js` for `OS.platform`). An NML of the DOM asks for
   it (`<application dom="standard">`): the framework is the default here.
   `tests/webgl/run.sh` (the WebGL of Windows is the OpenGL binding: its own files, `cts.windows.expected` and
-  `cts2.windows.expected`): 745 of the 940 pages of WebGL 1 and 1559 of the 2072 of WebGL 2 pass every check, none
+  `cts2.windows.expected`): 745 of the 940 pages of WebGL 1 and 1563 of the 2072 of WebGL 2 pass every check, none
   crashes. `khr-parallel-shader-compile` hangs once the driver has the shaders of the page in its cache: it
   looks for a program that takes half a second to link, four times bigger at each try, and the next one
   (3 MB) takes 25 s.

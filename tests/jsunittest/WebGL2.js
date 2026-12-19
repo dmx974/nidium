@@ -918,26 +918,18 @@ Tests.register("WebGL2 integers, samplers, queries, sync", function() {
     gl.endQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE);
     noError(gl, "draw");
 
+    // Their results come in another turn of the loop : see the test of the queries
     var sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     gl.finish();
-    Assert.equal(gl.getSyncParameter(sync, gl.SYNC_STATUS), gl.SIGNALED, "sync");
-    Assert(gl.clientWaitSync(sync, 0, 0) != gl.WAIT_FAILED, "clientWaitSync");
+    Assert.equal(gl.getSyncParameter(sync, gl.SYNC_STATUS), gl.UNSIGNALED, "sync");
+    Assert.equal(gl.clientWaitSync(sync, 0, 0), gl.TIMEOUT_EXPIRED, "clientWaitSync");
+    Assert.strictEqual(gl.isSync(sync), true);
     gl.deleteSync(sync);
+    Assert.strictEqual(gl.isSync(sync), false);
 
-    Assert.strictEqual(gl.getQueryParameter(occlusion, gl.QUERY_RESULT_AVAILABLE), true);
-    Assert.strictEqual(gl.getQueryParameter(occlusion, gl.QUERY_RESULT), true, "samples passed");
+    Assert.strictEqual(gl.getQueryParameter(occlusion, gl.QUERY_RESULT_AVAILABLE), false);
     assertColor(readPixel(gl, 2, 2), [255, 128, 0, 255], "integer texture, uniform and attribute");
 
-    var timer = gl.getExtension("EXT_disjoint_timer_query_webgl2");
-    if (timer) {
-        var q = gl.createQuery();
-        gl.beginQuery(timer.TIME_ELAPSED_EXT, q);
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-        gl.endQuery(timer.TIME_ELAPSED_EXT);
-        gl.finish();
-        Assert(gl.getQueryParameter(q, gl.QUERY_RESULT) >= 0, "time elapsed");
-        Assert.strictEqual(gl.getParameter(timer.GPU_DISJOINT_EXT), false, "GPU_DISJOINT_EXT");
-    }
     Assert.strictEqual(gl.getParameter(gl.SAMPLER_BINDING), sampler, "SAMPLER_BINDING");
     gl.bindSampler(0, null);
     Assert.strictEqual(gl.getParameter(gl.SAMPLER_BINDING), null, "SAMPLER_BINDING");
@@ -945,6 +937,145 @@ Tests.register("WebGL2 integers, samplers, queries, sync", function() {
     Assert.strictEqual(gl.isSampler(sampler), false);
     noError(gl);
 });
+
+Tests.registerAsync("WebGL2 queries and sync : what a query is, results that come in another turn of the loop", function(next) {
+    var gl = context(2, 8, 8);
+    var sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+
+    program(gl,
+        "#version 300 es\n layout(location = 0) in vec2 pos; void main() { gl_Position = vec4(pos, 0.0, 1.0); }",
+        "#version 300 es\n precision highp float; out vec4 outColor; void main() { outColor = vec4(1.0); }");
+    quad(gl);
+
+    // Not a query before it's used
+    var occlusion = gl.createQuery();
+    Assert.strictEqual(gl.isQuery(occlusion), false, "not a query before it's begun");
+    gl.beginQuery(gl.ANY_SAMPLES_PASSED, occlusion);
+    Assert.strictEqual(gl.isQuery(occlusion), true, "a query once begun");
+    noError(gl, "beginQuery");
+
+    // What is refused changes nothing
+    var other = gl.createQuery();
+    gl.beginQuery(gl.ANY_SAMPLES_PASSED, other);
+    Assert.equal(gl.getError(), gl.INVALID_OPERATION, "a query already runs");
+    gl.beginQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE, other);
+    Assert.equal(gl.getError(), gl.INVALID_OPERATION, "one occlusion query at a time");
+    Assert.strictEqual(gl.getQuery(gl.ANY_SAMPLES_PASSED, gl.CURRENT_QUERY), occlusion, "the current query stays");
+    Assert.strictEqual(gl.isQuery(other), false, "a query that never began");
+    gl.getQueryParameter(occlusion, gl.QUERY_RESULT_AVAILABLE);
+    Assert.equal(gl.getError(), gl.INVALID_OPERATION, "the result of a query that runs");
+
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.endQuery(gl.ANY_SAMPLES_PASSED);
+    Assert.strictEqual(gl.getQuery(gl.ANY_SAMPLES_PASSED, gl.CURRENT_QUERY), null, "ended : not current");
+    gl.endQuery(gl.ANY_SAMPLES_PASSED);
+    Assert.equal(gl.getError(), gl.INVALID_OPERATION, "no query runs");
+
+    // It keeps the target it was first used with
+    gl.beginQuery(gl.TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN, occlusion);
+    Assert.equal(gl.getError(), gl.INVALID_OPERATION, "a query keeps its target");
+    Assert.strictEqual(gl.getQuery(gl.TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN, gl.CURRENT_QUERY), null);
+
+    // A query of another context
+    var gl2 = context(2, 8, 8);
+    gl2.deleteQuery(occlusion);
+    Assert.equal(gl2.getError(), gl2.INVALID_OPERATION, "a query of another context");
+    Assert.strictEqual(gl.isQuery(occlusion), true, "still a query of its context");
+    Assert.strictEqual(gl2.isQuery(occlusion), false, "not a query of the other");
+
+    // One that runs and is deleted is ended : another one can begin
+    gl.beginQuery(gl.ANY_SAMPLES_PASSED, other);
+    gl.deleteQuery(other);
+    Assert.strictEqual(gl.getQuery(gl.ANY_SAMPLES_PASSED, gl.CURRENT_QUERY), null, "deleted : not current");
+    Assert.strictEqual(gl.isQuery(other), false, "deleted");
+    other = gl.createQuery();
+    gl.beginQuery(gl.ANY_SAMPLES_PASSED, other);
+    gl.endQuery(gl.ANY_SAMPLES_PASSED);
+    noError(gl, "a query begun after one that was deleted while it ran");
+    gl.deleteQuery(other);
+    gl.deleteQuery(other);
+    noError(gl, "deleted twice");
+
+    var timer = gl.getExtension("EXT_disjoint_timer_query_webgl2");
+    var elapsed = null, first = null, second = null;
+
+    if (timer) {
+        elapsed = gl.createQuery();
+        gl.beginQuery(timer.TIME_ELAPSED_EXT, elapsed);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        gl.endQuery(timer.TIME_ELAPSED_EXT);
+        noError(gl, "time elapsed");
+
+        gl.beginQuery(timer.TIMESTAMP_EXT, elapsed);
+        Assert.equal(gl.getError(), gl.INVALID_ENUM, "a timestamp isn't begun");
+        timer.queryCounterEXT(elapsed, timer.TIMESTAMP_EXT);
+        Assert.equal(gl.getError(), gl.INVALID_OPERATION, "a timer isn't a timestamp");
+
+        if (gl.getQuery(timer.TIMESTAMP_EXT, timer.QUERY_COUNTER_BITS_EXT) > 0) {
+            first  = gl.createQuery();
+            second = gl.createQuery();
+            // Nothing between them : the second one is still later
+            timer.queryCounterEXT(first, timer.TIMESTAMP_EXT);
+            timer.queryCounterEXT(second, timer.TIMESTAMP_EXT);
+            Assert.strictEqual(gl.isQuery(first), true, "a counter is a query");
+            Assert.strictEqual(gl.getQuery(timer.TIMESTAMP_EXT, gl.CURRENT_QUERY), null, "and never the current one");
+
+            // Nanoseconds JS has exactly : the origin of the driver (1970 for some) is too far for a double
+            var now = gl.getParameter(timer.TIMESTAMP_EXT);
+            Assert(now > 0 && Number.isSafeInteger(now), "TIMESTAMP_EXT : " + now);
+        }
+
+        Assert.strictEqual(gl.getParameter(timer.GPU_DISJOINT_EXT), false, "GPU_DISJOINT_EXT");
+        noError(gl, "timer queries");
+    }
+
+    // Nothing in the turn of the loop the queries ended in, whatever the GPU did meanwhile
+    gl.finish();
+    Assert.strictEqual(gl.getQueryParameter(occlusion, gl.QUERY_RESULT_AVAILABLE), false, "not in the same turn");
+    Assert.strictEqual(gl.getQueryParameter(occlusion, gl.QUERY_RESULT), false, "no result yet");
+    if (elapsed) {
+        Assert.strictEqual(gl.getQueryParameter(elapsed, gl.QUERY_RESULT_AVAILABLE), false, "nor the timer");
+    }
+    Assert.equal(gl.getSyncParameter(sync, gl.SYNC_STATUS), gl.UNSIGNALED, "nor a sync object");
+    Assert.equal(gl.clientWaitSync(sync, 0, 0), gl.TIMEOUT_EXPIRED, "clientWaitSync in the same turn");
+    noError(gl, "asking early isn't an error");
+
+    var queries = [occlusion, elapsed, first, second].filter(function(query) { return query; });
+    var tries   = 0;
+
+    (function check() {
+        var ready = queries.every(function(query) {
+            return gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE);
+        }) && gl.getSyncParameter(sync, gl.SYNC_STATUS) == gl.SIGNALED;
+
+        if (!ready) {
+            Assert(++tries < 400, "the results of the queries never came");
+            setTimeout(check, 5);
+            return;
+        }
+
+        Assert(tries > 0, "the results came in a later turn");
+        Assert.equal(gl.clientWaitSync(sync, 0, 0), gl.ALREADY_SIGNALED, "a sync object signaled stays so");
+        gl.deleteSync(sync);
+        Assert.strictEqual(gl.getQueryParameter(occlusion, gl.QUERY_RESULT), true, "samples passed");
+
+        if (elapsed) {
+            Assert(gl.getQueryParameter(elapsed, gl.QUERY_RESULT) >= 0, "time elapsed");
+        }
+
+        if (first) {
+            var before = gl.getQueryParameter(first, gl.QUERY_RESULT);
+            var after  = gl.getQueryParameter(second, gl.QUERY_RESULT);
+
+            Assert(Number.isSafeInteger(before) && Number.isSafeInteger(after),
+                "timestamps JS has exactly : " + before + ", " + after);
+            Assert(before > 0 && after > before, "two timestamps in a row : " + before + ", " + after);
+        }
+
+        noError(gl, "results");
+        next();
+    })();
+}, 8000);
 
 Tests.register("WebGL2 transform feedback", function() {
     var gl = context(2, 8, 8);

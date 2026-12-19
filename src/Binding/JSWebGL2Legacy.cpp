@@ -20,7 +20,10 @@
     default vertex array.
 */
 #include "Binding/JSWebGLPrivate.h"
+#include "Binding/NidiumJS.h"
 #include "SystemInterface.h"
+
+#include <nl_timers_next.h>
 
 #include <math.h>
 #include <cmath>
@@ -2680,6 +2683,106 @@ bool JSWebGLRenderingContext::JS_isVertexArray(JSWebGLVertexArrayObject *vao)
 // }}}
 
 // {{{ Queries
+/*
+    What OpenGL would do instead of refusing is refused here, as for the
+    rest of this binding, and what WebGL 2 says of queries that OpenGL
+    doesn't is done here :
+
+    - A query keeps the target it was first used with, and isn't one before
+      (isQuery()). OpenGL ES says so ; the driver of NVIDIA lets a timer
+      become a timestamp.
+    - A call that is refused changes nothing : the query that runs stays the
+      current one (it was replaced by the one of a beginQuery() that failed).
+    - A query of another context is refused (deleteQuery() deleted it).
+    - A query that runs and is deleted is ended first : OpenGL keeps it
+      running under a name that is nobody's, and the next one can't begin.
+    - The result of a query never comes in the turn of the loop it ended in,
+      and what a turn is answered doesn't change : who waits for it in a loop
+      waits whatever the driver does. Same rule as the binding of ANGLE
+      (WebGL::Turn() in JSWebGL2.cpp), and the same for a sync object, which
+      isn't signaled in the turn it was made in.
+*/
+static uint64_t g_LoopTurn  = 1;
+static bool g_LoopTurnTimer = false;
+
+static int NextLoopTurn(void *arg)
+{
+    g_LoopTurn++;
+    g_LoopTurnTimer = false;
+
+    return 0;
+}
+
+/* A timer : it runs once what runs now has returned to the loop */
+static uint64_t LoopTurn()
+{
+    if (!g_LoopTurnTimer) {
+        g_LoopTurnTimer = true;
+        NL_timer_create(NidiumJS::GetNet(), 0, NextLoopTurn, nullptr);
+    }
+
+    return g_LoopTurn;
+}
+
+/*
+    The timestamps of OpenGL are nanoseconds from an origin the driver chooses :
+    1970 for the one of NVIDIA, so numbers around 1.8e18, where a double (what
+    JS gets) only tells 256 ns apart. The ones given to JS start a second
+    before the first one the process asked for : integers JS has exactly for
+    104 days, and never zero. WebGL says nothing of the origin.
+*/
+static GLint64 g_TimestampBase = 0;
+static bool g_HasTimestampBase = false;
+
+static GLint64 TimestampBase(JSWebGLRenderingContext *ctx)
+{
+    if (!g_HasTimestampBase) {
+        GLint64 now = 0;
+
+        GL_CALL(ctx, GetInteger64v(GL_TIMESTAMP, &now));
+
+        g_TimestampBase    = now - 1000000000;
+        g_HasTimestampBase = true;
+    }
+
+    return g_TimestampBase;
+}
+
+static double TimestampForJS(JSWebGLRenderingContext *ctx, GLint64 timestamp)
+{
+    return static_cast<double>(timestamp - TimestampBase(ctx));
+}
+
+/* The targets a query is begun for : the ones of WebGL 2, and the timer of the extension */
+static bool IsQueryTarget(GLenum target)
+{
+    return target == GL_ANY_SAMPLES_PASSED
+           || target == GL_ANY_SAMPLES_PASSED_CONSERVATIVE
+           || target == GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN
+           || target == NGL_TIME_ELAPSED_EXT;
+}
+
+/* The conservative test is a GLES 3 one (OpenGL 4.3) : the exact one is also valid */
+static GLenum QueryTarget(GLenum target)
+{
+    return target == GL_ANY_SAMPLES_PASSED_CONSERVATIVE ? GL_ANY_SAMPLES_PASSED : target;
+}
+
+/* The two occlusion targets are one for OpenGL, and OpenGL ES has one of them at a time */
+static bool QueryRunsFor(const JSWebGLRenderingContext *ctx, GLenum target)
+{
+    if (target == GL_ANY_SAMPLES_PASSED
+        || target == GL_ANY_SAMPLES_PASSED_CONSERVATIVE) {
+        return !ctx->getBound(WebGLResource::kQuery, GL_ANY_SAMPLES_PASSED)
+                    .IsEmpty()
+               || !ctx->getBound(WebGLResource::kQuery,
+                                 GL_ANY_SAMPLES_PASSED_CONSERVATIVE)
+                       .IsEmpty();
+    }
+
+    return !ctx->getBound(WebGLResource::kQuery, target).IsEmpty();
+}
+
 v8::Local<v8::Object> JSWebGLRenderingContext::JS_createQuery(v8::Isolate *cx)
 {
     GLuint query = 0;
@@ -2691,31 +2794,90 @@ v8::Local<v8::Object> JSWebGLRenderingContext::JS_createQuery(v8::Isolate *cx)
 
 void JSWebGLRenderingContext::JS_deleteQuery(JSWebGLQuery *query)
 {
-    if (query) {
-        query->unbind();
-        query->release();
+    /* Null, or deleted already : nothing */
+    if (!query || !query->m_WebGLCtx) {
+        return;
     }
+
+    if (query->m_WebGLCtx != this) {
+        this->generateError(NGL_INVALID_OPERATION,
+                            "deleteQuery: a query of another context");
+        return;
+    }
+
+    if (query->m_Active) {
+        GL_CALL(this, EndQuery(QueryTarget(query->m_Target)));
+        query->m_Active = false;
+    }
+
+    query->unbind();
+    query->release();
 }
 
 bool JSWebGLRenderingContext::JS_isQuery(JSWebGLQuery *query)
 {
-    return query && query->id() != 0;
-}
-
-/* The conservative test is a GLES 3 one (OpenGL 4.3) : the exact one is also valid */
-static GLenum QueryTarget(GLenum target)
-{
-    return target == GL_ANY_SAMPLES_PASSED_CONSERVATIVE ? GL_ANY_SAMPLES_PASSED : target;
+    return query && query->id() != 0 && query->m_WebGLCtx == this
+           && query->m_Target != NGL_NONE;
 }
 
 void JSWebGLRenderingContext::JS_beginQuery(GLenum target, JSWebGLQuery &query)
 {
+    if (!IsQueryTarget(target)) {
+        this->generateError(NGL_INVALID_ENUM,
+                            "beginQuery: not a target of a query");
+        return;
+    }
+
+    if (query.m_WebGLCtx != this) {
+        this->generateError(
+            NGL_INVALID_OPERATION,
+            "beginQuery: a query that was deleted, or of another context");
+        return;
+    }
+
+    if (query.m_Target != NGL_NONE && query.m_Target != target) {
+        this->generateError(
+            NGL_INVALID_OPERATION,
+            "beginQuery: a query keeps the target it was first used with");
+        return;
+    }
+
+    if (QueryRunsFor(this, target)) {
+        this->generateError(NGL_INVALID_OPERATION,
+                            "beginQuery: a query already runs for this target");
+        return;
+    }
+
     query.bindTo(target);
+    query.m_Active    = true;
+    query.m_Available = false;
+    query.m_AskedTurn = 0;
+
     GL_CALL(this, BeginQuery(QueryTarget(target), query.id()));
 }
 
 void JSWebGLRenderingContext::JS_endQuery(GLenum target)
 {
+    if (!IsQueryTarget(target)) {
+        this->generateError(NGL_INVALID_ENUM,
+                            "endQuery: not a target of a query");
+        return;
+    }
+
+    v8::Local<v8::Object> bound = this->getBound(WebGLResource::kQuery, target);
+
+    if (bound.IsEmpty()) {
+        this->generateError(NGL_INVALID_OPERATION,
+                            "endQuery: no query runs for this target");
+        return;
+    }
+
+    if (JSWebGLQuery *query = JSWebGLQuery::GetInstance(bound)) {
+        query->m_Active  = false;
+        query->m_IsBound = false;
+        query->m_EndTurn = LoopTurn();
+    }
+
     this->setBound(WebGLResource::kQuery, target, v8::Local<v8::Object>());
     GL_CALL(this, EndQuery(QueryTarget(target)));
 }
@@ -2728,7 +2890,12 @@ v8::Local<v8::Value> JSWebGLRenderingContext::JS_getQuery(v8::Isolate *cx, GLenu
         return v8::Integer::New(cx, bits);
     }
 
-    /* CURRENT_QUERY : the one begun on |target| */
+    if (pname != GL_CURRENT_QUERY) {
+        this->generateError(NGL_INVALID_ENUM, "getQuery: not a parameter");
+        return v8::Null(cx);
+    }
+
+    /* The one begun on |target|. A counter ends at once : a timestamp is never the current query */
     v8::Local<v8::Object> query = this->getBound(WebGLResource::kQuery, target);
 
     return JSUtils::ObjectOrNullValue(cx, query);
@@ -2737,19 +2904,62 @@ v8::Local<v8::Value> JSWebGLRenderingContext::JS_getQuery(v8::Isolate *cx, GLenu
 v8::Local<v8::Value> JSWebGLRenderingContext::JS_getQueryParameter(JSWebGLQuery &query, GLenum pname)
 {
     v8::Isolate *cx = m_Cx;
-    if (pname == GL_QUERY_RESULT_AVAILABLE) {
-        GLuint available = 0;
-        GL_CALL(this, GetQueryObjectuiv(query.id(), pname, &available));
-        return v8::Boolean::New(cx, available != 0);
+
+    if (query.m_WebGLCtx != this) {
+        this->generateError(NGL_INVALID_OPERATION,
+                            "getQueryParameter: a query that was deleted, or "
+                            "of another context");
+        return v8::Null(cx);
     }
 
-    /* 64 bits : the nanoseconds of a timer */
+    if (query.m_Target == NGL_NONE || query.m_Active) {
+        this->generateError(
+            NGL_INVALID_OPERATION,
+            "getQueryParameter: a query that runs, or that never ran");
+        return v8::Null(cx);
+    }
+
+    if (pname != GL_QUERY_RESULT && pname != GL_QUERY_RESULT_AVAILABLE) {
+        this->generateError(NGL_INVALID_ENUM,
+                            "getQueryParameter: not a parameter");
+        return v8::Null(cx);
+    }
+
+    const uint64_t turn = LoopTurn();
+
+    if (!query.m_Available && query.m_AskedTurn != turn) {
+        query.m_AskedTurn = turn;
+
+        if (query.m_EndTurn != turn) {
+            GLuint available = 0;
+
+            GL_CALL(this,
+                    GetQueryObjectuiv(query.id(), GL_QUERY_RESULT_AVAILABLE,
+                                      &available));
+            query.m_Available = available != 0;
+        }
+    }
+
+    if (pname == GL_QUERY_RESULT_AVAILABLE) {
+        return v8::Boolean::New(cx, query.m_Available);
+    }
+
+    /* 64 bits : the nanoseconds of a timer. Nothing (0, false) until it's there : OpenGL would wait for it */
     GLuint64 result = 0;
-    GL_CALL(this, GetQueryObjectui64v(query.id(), pname, &result));
+
+    if (query.m_Available) {
+        GL_CALL(this,
+                GetQueryObjectui64v(query.id(), GL_QUERY_RESULT, &result));
+    }
 
     if (query.m_Target == GL_ANY_SAMPLES_PASSED
         || query.m_Target == GL_ANY_SAMPLES_PASSED_CONSERVATIVE) {
         return v8::Boolean::New(cx, result != 0);
+    }
+
+    if (query.m_Target == NGL_TIMESTAMP_EXT && query.m_Available) {
+        return v8::Number::New(
+            cx, TimestampForJS(this, static_cast<GLint64>(result)));
     }
 
     return v8::Number::New(cx, static_cast<double>(result));
@@ -2757,8 +2967,43 @@ v8::Local<v8::Value> JSWebGLRenderingContext::JS_getQueryParameter(JSWebGLQuery 
 
 void JSWebGLRenderingContext::JS_queryCounter(JSWebGLQuery &query, GLenum target)
 {
-    query.m_Target = target;
+    if (target != NGL_TIMESTAMP_EXT) {
+        this->generateError(NGL_INVALID_ENUM,
+                            "queryCounterEXT: not TIMESTAMP_EXT");
+        return;
+    }
+
+    if (query.m_WebGLCtx != this) {
+        this->generateError(
+            NGL_INVALID_OPERATION,
+            "queryCounterEXT: a query that was deleted, or of another context");
+        return;
+    }
+
+    if (query.m_Target != NGL_NONE && query.m_Target != NGL_TIMESTAMP_EXT) {
+        this->generateError(
+            NGL_INVALID_OPERATION,
+            "queryCounterEXT: a query keeps the target it was first used with");
+        return;
+    }
+
+    /* The origin of the timestamps given to JS is before any of them */
+    TimestampBase(this);
+
+    query.m_Target    = NGL_TIMESTAMP_EXT;
+    query.m_Available = false;
+    query.m_AskedTurn = 0;
+    query.m_EndTurn   = LoopTurn();
+
     GL_CALL(this, QueryCounter(query.id(), GL_TIMESTAMP));
+    /*
+        Sent at once : the counters of one batch of commands get the time of
+        the batch, more or less (the clock of the driver of NVIDIA ticks every
+        1024 ns : two counters around a clear had the same time 4 times out
+        of 10, where WebGL wants the second one later). Flushed, they are 15 us
+        apart at least.
+    */
+    GL_CALL(this, Flush());
 }
 // }}}
 
@@ -2855,7 +3100,16 @@ v8::Local<v8::Object> JSWebGLRenderingContext::JS_fenceSync(v8::Isolate *cx, GLe
 
     GL_CALL_RET(this, FenceSync(condition, flags), sync);
 
-    return JSWebGLSync::CreateObject(cx, new JSWebGLSync(sync, this));
+    /*
+        Not flushed : an application counts on what it draws around a fence
+        being sent as one batch. It gets to the GPU when the context of the
+        window is used again, at the latest.
+    */
+    JSWebGLSync *object = new JSWebGLSync(sync, this);
+
+    object->m_Turn = LoopTurn();
+
+    return JSWebGLSync::CreateObject(cx, object);
 }
 
 bool JSWebGLRenderingContext::JS_isSync(JSWebGLSync *sync)
@@ -2870,13 +3124,32 @@ void JSWebGLRenderingContext::JS_deleteSync(JSWebGLSync *sync)
     }
 }
 
-/* WebGL never waits : MAX_CLIENT_WAIT_TIMEOUT_WEBGL is 0 */
+/*
+    WebGL never waits : MAX_CLIENT_WAIT_TIMEOUT_WEBGL is 0. A sync object
+    isn't signaled in the turn of the loop it was made in, whatever the GPU
+    did meanwhile (see the queries).
+*/
 uint32_t JSWebGLRenderingContext::JS_clientWaitSync(JSWebGLSync &sync, GLbitfield flags, double timeout)
 {
     GLenum ret = GL_WAIT_FAILED;
 
+    if (timeout > 0) {
+        this->generateError(NGL_INVALID_OPERATION,
+                            "clientWaitSync: the timeout is more than "
+                            "MAX_CLIENT_WAIT_TIMEOUT_WEBGL");
+        return GL_WAIT_FAILED;
+    }
+
     if (sync.m_Sync) {
         GL_CALL_RET(this, ClientWaitSync(static_cast<GLsync>(sync.m_Sync), flags, 0), ret);
+    }
+
+    if (ret == GL_ALREADY_SIGNALED || ret == GL_CONDITION_SATISFIED) {
+        if (!sync.m_Signaled && sync.m_Turn == LoopTurn()) {
+            return GL_TIMEOUT_EXPIRED;
+        }
+
+        sync.m_Signaled = true;
     }
 
     return ret;
@@ -2900,6 +3173,14 @@ v8::Local<v8::Value> JSWebGLRenderingContext::JS_getSyncParameter(JSWebGLSync &s
     }
 
     GL_CALL(this, GetSynciv(static_cast<GLsync>(sync.m_Sync), pname, 1, &length, &value));
+
+    if (pname == GL_SYNC_STATUS && value == GL_SIGNALED) {
+        if (!sync.m_Signaled && sync.m_Turn == LoopTurn()) {
+            value = GL_UNSIGNALED;
+        } else {
+            sync.m_Signaled = true;
+        }
+    }
 
     return v8::Number::New(cx, static_cast<uint32_t>(value));
 }
@@ -3307,7 +3588,10 @@ bool JSWebGLRenderingContext::getParameter2(v8::Isolate *cx, GLenum name, v8::Lo
             case kInt64: {
                 GLint64 i = 0;
                 GL_CALL(this, GetInteger64v(name == NGL_TIMESTAMP_EXT ? GL_TIMESTAMP : name, &i));
-                *value = v8::Number::New(cx, static_cast<double>(i));
+                /* A timestamp has the origin of the ones of the queries (TimestampForJS()) */
+                *value = v8::Number::New(cx, name == NGL_TIMESTAMP_EXT
+                                                 ? TimestampForJS(this, i)
+                                                 : static_cast<double>(i));
                 break;
             }
             case kFloat: {

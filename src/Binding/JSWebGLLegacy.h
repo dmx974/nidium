@@ -672,7 +672,42 @@ public:
     WebGLVertexArrayState m_State;
 };
 // }}}
-NIDIUM_WEBGL_DECL_RESOURCE_CLASS(WebGLQuery, WebGLResource::kQuery)
+// {{{ JSWebGLQuery
+class JSWebGLQuery
+    : public ClassMapper<JSWebGLQuery>
+    , public WebGLResource
+{
+public:
+    JSWebGLQuery(GLuint id, JSWebGLRenderingContext *webglCtx)
+        : WebGLResource(id, WebGLResource::kQuery, webglCtx)
+    {
+    }
+
+    static void RegisterObject(v8::Isolate *cx)
+    {
+        JSWebGLQuery::ExposeClass<0>(cx, "WebGLQuery",
+                                     NIDIUM_JSCLASS_HAS_SLOTS(1));
+    }
+
+    virtual v8::Local<v8::Object> getJSObject() override
+    {
+        return ClassMapper<JSWebGLQuery>::getJSObject();
+    }
+
+    /*
+        m_Target is what it was first used for (TIMESTAMP_EXT for a counter),
+        and stays so : NONE until then, when it isn't a query yet (isQuery()).
+    */
+
+    /* Begun and not ended */
+    bool m_Active = false;
+    /* The turn of the loop it ended in : its result comes in another one */
+    uint64_t m_EndTurn = 0;
+    /* The last turn its result was asked in : what a turn is answered doesn't change */
+    uint64_t m_AskedTurn = 0;
+    bool m_Available     = false;
+};
+// }}}
 NIDIUM_WEBGL_DECL_RESOURCE_CLASS(WebGLSampler, WebGLResource::kSampler)
 NIDIUM_WEBGL_DECL_RESOURCE_CLASS(WebGLTransformFeedback, WebGLResource::kTransformFeedback)
 // {{{ JSWebGLSync
@@ -696,6 +731,11 @@ public:
     /* A GLsync */
     void *m_Sync;
     JSWebGLRenderingContext *m_WebGLCtx;
+
+    /* The turn of the loop it was made in : it isn't signaled before another one */
+    uint64_t m_Turn = 0;
+    /* It was told signaled once : it stays so */
+    bool m_Signaled = false;
 };
 // }}}
 // {{{ JSWebGLShader

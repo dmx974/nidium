@@ -916,7 +916,7 @@
 4/4 conformance2/context/context-sharing-texture2darray-texture3d-data-bug.html
 8/8 conformance2/context/context-type-test-2.html
 3/3 conformance2/context/context-resize-changes-buffer-binding-bug.html
-84/107 conformance2/context/incorrect-context-object-behaviour.html
+85/107 conformance2/context/incorrect-context-object-behaviour.html
 3/3 conformance2/context/methods-2.html
 2/2 conformance2/context/no-experimental-webgl2.html
 261/298 conformance2/extensions/ext-color-buffer-float.html
@@ -947,7 +947,7 @@
 6/11 conformance2/extensions/webgl-shader-pixel-local-storage.html
 81/89 conformance2/extensions/webgl-multi-draw-instanced-base-vertex-base-instance.html
 11/15 conformance2/extensions/webgl-stencil-texturing.html
-68/79 conformance2/extensions/ext-disjoint-timer-query-webgl2.html
+79/79 conformance2/extensions/ext-disjoint-timer-query-webgl2.html
 5/5 conformance2/glsl3/array-as-return-value.html
 3/3 conformance2/glsl3/array-assign.html
 3/3 conformance2/glsl3/array-assign-constructor.html
@@ -1027,8 +1027,8 @@
 13/13 conformance2/programs/gl-get-frag-data-location.html
 25/25 conformance2/programs/get-uniform-indices.html
 107/107 conformance2/programs/sampler-uniforms.html
-37/42 conformance2/query/query.html
-2/3 conformance2/query/occlusion-query.html
+42/42 conformance2/query/query.html
+18/18 conformance2/query/occlusion-query.html
 3776/4580 conformance2/misc/uninitialized-test-2.html
 110/110 conformance2/reading/format-r11f-g11f-b10f.html
 131/163 conformance2/reading/read-pixels-from-fbo-test.html
@@ -1101,7 +1101,7 @@
 86/89 conformance2/state/gl-get-calls.html
 7/7 conformance2/state/gl-getstring.html
 45/69 conformance2/state/gl-enum-tests.html
-9/11 conformance2/sync/sync-webgl-specific.html
+14/14 conformance2/sync/sync-webgl-specific.html
 4/4 conformance2/textures/misc/active-3d-texture-bug.html
 26/26 conformance2/textures/misc/angle-stuck-depth-textures.html
 10/17 conformance2/extensions/oes-draw-buffers-indexed.html TIMEOUT
@@ -1175,7 +1175,7 @@
 352/352 conformance2/textures/canvas/tex-2d-rgba16f-rgba-half_float.html
 352/352 conformance2/textures/canvas/tex-2d-rgba16f-rgba-float.html
 352/352 conformance2/textures/canvas/tex-2d-rgba32f-rgba-float.html
-253/318 conformance2/state/gl-object-get-calls.html TIMEOUT
+254/318 conformance2/state/gl-object-get-calls.html TIMEOUT
 98/98 conformance2/textures/canvas/tex-3d-r8-red-unsigned_byte.html
 2/5 conformance2/textures/misc/tex-image-with-bad-args-from-dom-elements.html TIMEOUT
 98/98 conformance2/textures/canvas/tex-3d-r16f-red-half_float.html
@@ -2033,7 +2033,7 @@
 1/1 conformance2/textures/image_bitmap_from_image_bitmap/tex-3d-rgba32f-rgba-float.html
 3/3 conformance2/transform_feedback/non-existent-varying.html
 1/1 conformance2/textures/image_bitmap_from_image_bitmap/tex-3d-rgba16f-rgba-float.html
-51/62 conformance2/transform_feedback/transform_feedback.html
+103/118 conformance2/transform_feedback/transform_feedback.html
 5/5 conformance2/transform_feedback/two-unreferenced-varyings.html
 126/132 conformance2/transform_feedback/too-small-buffers.html
 4/13 conformance2/transform_feedback/same-buffer-two-binding-points.html
