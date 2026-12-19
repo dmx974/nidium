@@ -103,11 +103,6 @@ jobs:
           echo "id=$(shasum -a 256 toolchain.txt | cut -c1-16)" >> "$GITHUB_OUTPUT"
           python3 tools/ci/annotate.py --level notice --title "Toolchain of ${{ matrix.name }}" --match '^$' --tail 20 toolchain.txt
           rm toolchain.txt
-          # What an annotation can hold, asked once: the three sizes end with END
-          python3 -c "
-          for size in (2000, 16000, 60000):
-              print('::notice title=size %d::' % size + ('x' * 99 + '%0A') * (size // 100) + 'END')
-          "
 
       - name: Dependencies of a run before
         id: cache

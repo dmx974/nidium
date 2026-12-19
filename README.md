@@ -91,10 +91,10 @@ On the first configure, CMake downloads and builds all dependencies into `build/
 
 ### macOS (Apple Silicon)
 
-**Prerequisites**: Xcode (with command-line tools), CMake 3.25+, Ninja, Python 3, Rust, and `cbindgen`.
+**Prerequisites**: Xcode (with command-line tools), CMake 3.25+, Ninja, Python 3 and Rust.
 
 ```sh
-brew install cmake ninja rust cbindgen
+brew install cmake ninja rust
 cmake --preset release
 cmake --build --preset release
 ```
@@ -105,7 +105,7 @@ nidium builds and runs natively on Windows with **clang-cl + CMake + Ninja** (no
 
 **Prerequisites**:
 1. Visual Studio 2022 (or Build Tools) with *Desktop development with C++* (MSVC headers/libs and Windows SDK).
-2. CMake 3.25+, Ninja, Python 3, Git, Rust (`rustup`, MSVC target), and `cargo install cbindgen`.
+2. CMake 3.25+, Ninja, Python 3, Git, and Rust (`rustup`, MSVC target).
 3. Portable build tools extracted into `%USERPROFILE%\nidium-tools` (or `%NIDIUM_TOOLS%`):
    - `llvm`: [LLVM](https://github.com/llvm/llvm-project/releases) `x86_64-pc-windows-msvc` (`clang-cl`, `lld-link` — required by SpiderMonkey).
    - `mozilla-build`: [MozillaBuild](https://wiki.mozilla.org/MozillaBuild) 4.2.1 (extract installer with 7-Zip without admin, then create `msys2\tmp`, `msys2\dev\shm`, `msys2\dev\mqueue`; if bash `fork()` fails, rebase `usr\bin\*.dll` excluding `msys-2.0.dll` with `usr\bin\rebase.exe -s -b 0x2000000000 -T <list>`).
@@ -140,7 +140,7 @@ Linux CMake rules are in place, though Linux has not yet been fully built and ve
 
 ```sh
 sudo apt-get install git cmake ninja-build clang make patch curl python3 pkg-config \
-    cargo cbindgen nasm libgtk-3-dev libnotify-dev libx11-dev libgl-dev \
+    cargo nasm libgtk-3-dev libnotify-dev libx11-dev libgl-dev \
     libfontconfig1-dev libfreetype-dev libasound2-dev
 ```
 

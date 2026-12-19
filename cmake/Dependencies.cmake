@@ -17,9 +17,9 @@ find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
 if(WIN32)
     # sh, make, patch... are the ones of MozillaBuild (NIDIUM_SHELL). Perl must be a
     # native one (Strawberry Perl) for OpenSSL, the one of MSYS gives paths it can't use.
-    set(programs cargo cbindgen perl nasm nmake llvm-lib)
+    set(programs cargo perl nasm nmake llvm-lib)
 else()
-    set(programs sh make patch curl tar cargo cbindgen)
+    set(programs sh make patch curl tar cargo)
     if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$" AND NIDIUM_FRONTEND)
         # Assembler of FFmpeg
         list(APPEND programs nasm)
@@ -37,7 +37,8 @@ if(missing)
     list(JOIN missing ", " missing)
     message(FATAL_ERROR
         "Needed to build the dependencies of nidium, and not found: ${missing}\n"
-        "cargo and cbindgen are used by SpiderMonkey (macOS: brew install rust cbindgen)\n"
+        "cargo builds what nidium has in Rust: the TypeScript transpiler, and on macOS the host\n"
+        "of Stylo and the backend of cubeb (macOS: brew install rust)\n"
         "On Windows, run cmake from the environment of tools\\windows\\devenv.cmd\n")
 endif()
 
