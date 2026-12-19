@@ -113,8 +113,15 @@ int nidium_rename(const char *from, const char *to);
 */
 struct timespec;
 int futimens(int fd, const struct timespec times[2]);
+/* The same for a path : relative to the current directory only (AT_FDCWD), |flags| is 0 */
+#ifndef AT_FDCWD
+#define AT_FDCWD -100
+#endif
+int utimensat(int dirfd, const char *path, const struct timespec times[2], int flags);
 /* <stdlib.h> : makes a directory nobody has, named after a template that ends with XXXXXX */
 char *mkdtemp(char *tmpl);
+/* <time.h> : the time of a date that is UTC */
+#define timegm _mkgmtime
 
 #ifdef __cplusplus
 }

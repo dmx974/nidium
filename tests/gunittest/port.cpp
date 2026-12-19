@@ -236,3 +236,61 @@ TEST(Port, APrivateMapOfAFileIsACopy)
     EXPECT_EQ(munmap(map, 8), 0);
     EXPECT_EQ(rmdir(dir.c_str()), 0);
 }
+
+TEST(Port, TruncateCutsAFileOrMakesItLonger)
+{
+    std::string dir  = TempDir();
+    std::string path = dir + "file";
+    struct stat st;
+
+    ASSERT_TRUE(WriteFile(path, "0123456789"));
+
+    ASSERT_EQ(truncate(path.c_str(), 4), 0);
+    EXPECT_EQ(ReadFile(path), "0123");
+
+    /* What is added is zeros */
+    ASSERT_EQ(truncate(path.c_str(), 6), 0);
+    EXPECT_EQ(ReadFile(path), std::string("0123\0\0", 6));
+
+    ASSERT_EQ(truncate(path.c_str(), 0), 0);
+    ASSERT_EQ(stat(path.c_str(), &st), 0);
+    EXPECT_EQ(st.st_size, 0);
+
+    errno = 0;
+    EXPECT_EQ(truncate((dir + "missing").c_str(), 0), -1);
+    EXPECT_EQ(errno, ENOENT);
+
+    EXPECT_EQ(unlink(path.c_str()), 0);
+    EXPECT_EQ(rmdir(dir.c_str()), 0);
+}
+
+TEST(Port, UtimensatSetsTheTimesOfAPath)
+{
+    std::string dir  = TempDir();
+    std::string path = dir + "file";
+    struct stat st;
+
+    ASSERT_TRUE(WriteFile(path, "content"));
+
+    struct timespec times[2];
+
+    times[0].tv_sec  = 1000000000;
+    times[0].tv_nsec = 0;
+    times[1]         = times[0];
+
+    ASSERT_EQ(utimensat(AT_FDCWD, path.c_str(), times, 0), 0);
+    ASSERT_EQ(stat(path.c_str(), &st), 0);
+    EXPECT_EQ(static_cast<long long>(st.st_mtime), 1000000000ll);
+    EXPECT_EQ(ReadFile(path), "content");
+
+    ASSERT_EQ(utimensat(AT_FDCWD, path.c_str(), NULL, 0), 0);
+    ASSERT_EQ(stat(path.c_str(), &st), 0);
+    EXPECT_LE(llabs(static_cast<long long>(st.st_mtime) - static_cast<long long>(time(NULL))), 5ll);
+
+    errno = 0;
+    EXPECT_EQ(utimensat(AT_FDCWD, (dir + "missing").c_str(), times, 0), -1);
+    EXPECT_EQ(errno, ENOENT);
+
+    EXPECT_EQ(unlink(path.c_str()), 0);
+    EXPECT_EQ(rmdir(dir.c_str()), 0);
+}

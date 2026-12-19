@@ -125,17 +125,17 @@ int HTTPStream::OnCacheTimer(void *arg)
 void HTTPStream::clearCacheTimer()
 {
     if (m_CacheTimer) {
-        APE_timer_clearbyid(Binding::NidiumJS::GetNet(), m_CacheTimer, 1);
+        NL_timer_clearbyid(Binding::NidiumJS::GetNet(), m_CacheTimer, 1);
         m_CacheTimer = 0;
     }
 }
 
 void HTTPStream::deliverCachedLater()
 {
-    ape_timer_t *timer = APE_timer_create(Binding::NidiumJS::GetNet(), 1, HTTPStream::OnCacheTimer, this);
+    nl_timer_t *timer = NL_timer_create(Binding::NidiumJS::GetNet(), 1, HTTPStream::OnCacheTimer, this);
 
-    APE_timer_unprotect(timer);
-    m_CacheTimer = APE_timer_getid(timer);
+    NL_timer_unprotect(timer);
+    m_CacheTimer = NL_timer_getid(timer);
 }
 
 void HTTPStream::useCached()

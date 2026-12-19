@@ -1097,11 +1097,11 @@ static FILETIME FileTimeOf(long long seconds, long nanoseconds)
     return time;
 }
 
-extern "C" int futimens(int fd, const struct timespec times[2])
+/* Sets the times of the file of |setter| (now without |times|) and closes it */
+static int SetTimesAndClose(HANDLE setter, const struct timespec times[2])
 {
-    HANDLE file = HandleOf(fd);
-
-    if (file == INVALID_HANDLE_VALUE) {
+    if (setter == INVALID_HANDLE_VALUE) {
+        errno = EACCES;
         return -1;
     }
 
@@ -1115,24 +1115,73 @@ extern "C" int futimens(int fd, const struct timespec times[2])
         written = FileTimeOf(times[1].tv_sec, times[1].tv_nsec);
     }
 
-    /*
-        A handle that was opened to read the file can't set its times : another one of the
-        same file can, whoever has it open
-    */
-    HANDLE setter = ReOpenFile(file, FILE_WRITE_ATTRIBUTES,
-                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0);
-
-    if (setter == INVALID_HANDLE_VALUE) {
-        errno = EACCES;
-        return -1;
-    }
-
     BOOL ok = SetFileTime(setter, nullptr, &read, &written);
 
     CloseHandle(setter);
 
     if (!ok) {
         errno = EACCES;
+        return -1;
+    }
+
+    return 0;
+}
+
+extern "C" int futimens(int fd, const struct timespec times[2])
+{
+    HANDLE file = HandleOf(fd);
+
+    if (file == INVALID_HANDLE_VALUE) {
+        return -1;
+    }
+
+    /*
+        A handle that was opened to read the file can't set its times : another one of the
+        same file can, whoever has it open
+    */
+    return SetTimesAndClose(ReOpenFile(file, FILE_WRITE_ATTRIBUTES,
+                                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0),
+                            times);
+}
+
+/* Relative to the current directory only (AT_FDCWD), and a link is followed */
+extern "C" int utimensat(int dirfd, const char *path, const struct timespec times[2], int flags)
+{
+    if (dirfd != AT_FDCWD || flags != 0) {
+        errno = ENOTSUP;
+        return -1;
+    }
+
+    /* FILE_FLAG_BACKUP_SEMANTICS : a directory can be opened */
+    HANDLE setter = CreateFileA(path, FILE_WRITE_ATTRIBUTES,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+
+    if (setter == INVALID_HANDLE_VALUE) {
+        DWORD err = GetLastError();
+
+        errno = err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND ? ENOENT : EACCES;
+        return -1;
+    }
+
+    return SetTimesAndClose(setter, times);
+}
+
+/* The file gets this size : cut, or longer with zeros */
+extern "C" int truncate(const char *path, long long length)
+{
+    int fd = _open(path, _O_WRONLY | _O_BINARY);
+
+    if (fd < 0) {
+        return -1;
+    }
+
+    errno_t err = length < 0 ? EINVAL : _chsize_s(fd, length);
+
+    _close(fd);
+
+    if (err != 0) {
+        errno = err;
         return -1;
     }
 

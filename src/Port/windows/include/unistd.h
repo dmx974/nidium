@@ -61,6 +61,8 @@ int symlink(const char *target, const char *linkpath);
 typedef intptr_t ssize_t;
 #endif
 ssize_t pread(int fd, void *buf, size_t count, long long offset);
+/* The file gets this size : cut, or longer with zeros */
+int truncate(const char *path, long long length);
 
 #ifdef __cplusplus
 }
