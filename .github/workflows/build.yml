@@ -79,9 +79,14 @@ jobs:
               libxss-dev libxfixes-dev libxtst-dev libxkbcommon-dev libwayland-dev libdecor-0-dev \
               libfontconfig-dev libfreetype-dev libgl-dev libegl-dev libgles-dev libdrm-dev libgbm-dev \
               libasound2-dev libpulse-dev libffi-dev libicu-dev \
-              xvfb xauth libgl1-mesa-dri fonts-dejavu-core
+              xvfb xauth libgl1-mesa-dri fonts-dejavu-core gdb
           echo "CC=clang" >> "$GITHUB_ENV"
           echo "CXX=clang++" >> "$GITHUB_ENV"
+          # What crashes leaves its memory there, and tools/ci/run.sh reads its stack
+          sudo mkdir -p /tmp/cores
+          sudo chmod 1777 /tmp/cores
+          sudo sysctl -q -w kernel.core_pattern='/tmp/cores/core.%E.%p'
+          echo "CI_CORES=/tmp/cores" >> "$GITHUB_ENV"
 
       # cmake, ninja, python, rust and Xcode come with the runner of macOS. Its rustc is a
       # proxy of rustup: the compiler itself comes first in the PATH, for what asks it
@@ -217,6 +222,23 @@ jobs:
         run: |
           "$GITHUB_WORKSPACE/tools/ci/run.sh" frontend-tests \
               ${{ matrix.display }} "$NIDIUM" unittests.nml ${{ matrix.arguments }} --frontend
+
+      # To remove once it's found: the whole suite ends with a segmentation fault on
+      # Linux, in the test of the display tree that leaves trees to the collector or a
+      # few tests after it. Its suite alone, again and again, for the stack of the crash.
+      - name: The display tree, again and again
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Linux' }}
+        working-directory: tests/jsunittest
+        timeout-minutes: 15
+        continue-on-error: true
+        run: |
+          status=0
+          for i in $(seq 1 12); do
+              "$GITHUB_WORKSPACE/tools/ci/run.sh" "display-again-$i" \
+                  ${{ matrix.display }} "$NIDIUM" unittests.nml ${{ matrix.arguments }} --frontend --file=Display.js \
+                  || status=1
+          done
+          exit $status
 
       - name: No sound output anymore
         if: ${{ !cancelled() && steps.sound.outcome == 'success' }}
