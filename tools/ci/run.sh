@@ -15,7 +15,9 @@
 #
 # CI_ALWAYS=1 gives the end of the log as a notice when the command succeeds too: what a
 # step that never fails the job (continue-on-error) found. CI_TAIL is how many lines of
-# the end of the log are given (30): the report of a suite of tests is longer.
+# the end of the log are given (30): the report of a suite of tests is longer. CI_BEFORE
+# is how many lines are given before each one that says something went wrong (0): what a
+# test printed before it failed, and its name.
 
 name=$1
 shift
@@ -29,7 +31,8 @@ log=$logs/$name.log
 status=${PIPESTATUS[0]}
 
 if [ "$status" != 0 ]; then
-    python3 "$here/annotate.py" --title "$name: exit $status" --tail "${CI_TAIL:-30}" "$log"
+    python3 "$here/annotate.py" --title "$name: exit $status" --tail "${CI_TAIL:-30}" \
+        --before "${CI_BEFORE:-0}" "$log"
     extra=$CI_EXTRA_LOG
     if [ -d "$extra" ]; then
         extra=$(ls -t "$extra"/* 2>/dev/null | head -1)

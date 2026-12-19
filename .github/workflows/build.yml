@@ -176,6 +176,9 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         working-directory: tests/jsunittest
         timeout-minutes: 20
+        env:
+          # What a test printed before it failed
+          CI_BEFORE: 12
         run: |
           "$GITHUB_WORKSPACE/tools/ci/run.sh" server-tests "$BIN/nidium-server" unittests.js
 

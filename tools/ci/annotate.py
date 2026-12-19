@@ -9,7 +9,8 @@
     annotate.py --title "Build" build.log
 
 Prints workflow commands: the lines of the log that match (errors, by default) with the
-few lines after each, then the end of the log, cut in annotations.
+few lines after each (and before, when asked: what a test printed before it failed), then
+the end of the log, cut in annotations.
 
 The logs of a run are only given to who is signed in. Its annotations are given to
 anyone by the API of a public repository, so this is what a run tells who looks at it
@@ -31,7 +32,7 @@ ANSI = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]")
 ERRORS = (
     r"\berror\b[: ]|\bError\b[: ]|FAILED|fatal[: ]|undefined (reference|symbol)|Undefined symbols|"
     r"duplicate symbol|ld(\.lld)?: |No such file|not found|cannot find|Permission denied|"
-    r"\[ +FAILED +\]|Failure$|Assert|Exception|\[ ERROR \]|\[crash\]|Segmentation|Aborted|"
+    r"\[ +FAILED +\]|Failure$|Assert|Exception|\[ +ERROR +\]|\[ERROR|\[crash\]|Segmentation|Aborted|"
     r"timed out|Killed|Traceback"
 )
 
@@ -58,8 +59,9 @@ def read(path, width):
     return lines
 
 
-def excerpt(lines, pattern, after, tail, budget):
-    """The matching lines with `after` lines each, then the last `tail` lines, in `budget` bytes."""
+def excerpt(lines, pattern, before, after, tail, budget):
+    """The matching lines with `before` lines and `after` lines each, then the last `tail`
+    lines, in `budget` bytes."""
     last = lines[-tail:] if tail > 0 else []
     body = lines[: len(lines) - len(last)]
     room = budget - sum(len(line.encode()) + 1 for line in last) - 200
@@ -68,23 +70,30 @@ def excerpt(lines, pattern, after, tail, budget):
     seen = set()
     skipped = 0
     index = 0
+    # The first line that wasn't given yet
+    given = 0
     while index < len(body):
         if not pattern.search(body[index]):
             index += 1
             continue
-        block = body[index : index + 1 + after]
-        index += len(block)
+        start = max(given, index - before)
+        stop = min(len(body), index + 1 + after)
         # An error of a header comes once per file that includes it
-        key = "\n".join(block)
+        key = "\n".join(body[index:stop])
+        index = stop
         if key in seen:
             continue
         seen.add(key)
+        block = body[start:stop]
         size = sum(len(line.encode()) + 1 for line in block)
         if size > room:
             skipped += 1
             continue
         room -= size
+        if before and picked and start > given:
+            picked.append("[...]")
         picked.extend(block)
+        given = stop
 
     out = picked
     if skipped:
@@ -117,6 +126,7 @@ def main():
     parser.add_argument("--title", required=True)
     parser.add_argument("--level", default="error", choices=["error", "warning", "notice"])
     parser.add_argument("--match", default=ERRORS, help="regular expression of the lines to keep")
+    parser.add_argument("--before", type=int, default=0, help="lines kept before each match")
     parser.add_argument("--after", type=int, default=3, help="lines kept after each match")
     parser.add_argument("--tail", type=int, default=30, help="lines kept from the end of the log")
     parser.add_argument("--chunk", type=int, default=3500, help="bytes of an annotation")
@@ -131,7 +141,8 @@ def main():
             lines.append("=== %s" % path)
         lines.extend(read(path, args.width))
 
-    parts = list(chunks(excerpt(lines, pattern, args.after, args.tail, args.chunk * args.max), args.chunk))
+    found = excerpt(lines, pattern, args.before, args.after, args.tail, args.chunk * args.max)
+    parts = list(chunks(found, args.chunk))
     parts = parts[: args.max]
     for number, part in enumerate(parts, 1):
         title = args.title if len(parts) == 1 else "%s (%d/%d)" % (args.title, number, len(parts))

@@ -277,7 +277,9 @@ server suite against the tests server, the frontend suites and `tests/dom/run.sh
 runner: it's built and tested by hand, as this file says.
 
 - A step runs through `tools/ci/run.sh <name> <command>`, which keeps what it prints (the logs are an artifact
-  of the run) and, when it fails, gives the end of it as annotations of the job (`tools/ci/annotate.py`). The
+  of the run) and, when it fails, gives the end of it as annotations of the job (`tools/ci/annotate.py`: the
+  lines that say something went wrong with the ones after, and with `CI_BEFORE` the ones before, which is
+  what a test printed before it failed, and its name). The
   logs of a run need an account; its jobs, their steps and their annotations don't
   (`api.github.com/repos/<owner>/<repo>/actions/runs`, `.../runs/<id>/jobs`, `.../check-runs/<job id>/annotations`,
   60 requests an hour): it's how a failure is read from a machine that isn't signed in.
