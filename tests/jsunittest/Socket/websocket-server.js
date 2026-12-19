@@ -9,10 +9,12 @@ Tests.registerAsync("Websocket - Echo local server (plain)", function(next) {
     var done = false;
 
     server.onopen = function(client) {
+        Tests.step("the server has a client");
         client.send("hello !");
     }
 
     server.onmessage = function(client, ev) {
+        Tests.step("the server got the echo");
         Assert.equal(ev.data, "hello !");
 
         done = true;
@@ -27,15 +29,17 @@ Tests.registerAsync("Websocket - Echo local server (plain)", function(next) {
     var wsclient = new WebSocket("ws://127.0.0.1:9099/");
 
     wsclient.onopen = function() {
-        
+        Tests.step("the client is connected");
     }
 
     wsclient.onmessage = function(ev) {
+        Tests.step("the client got the message");
         Assert.equal(ev.data, "hello !");
         wsclient.send(ev.data);
     }
 
     wsclient.onclose = function() {
+        Tests.step("the client is closed");
     }
 
 }, 3000);

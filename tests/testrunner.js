@@ -294,6 +294,19 @@ TestsRunner.prototype = {
         this.register(name, fn, watchdogDelay, true);
     },
 
+    /*
+        What an asynchronous test got of what it waits for, with the time since
+        it started : a test that times out then says how far it went
+        ("Timeout reached after: the server has a client +3 ms, ...")
+    */
+    step: function(what) {
+        var test = this.currentTest;
+
+        if (test) {
+            (test.steps = test.steps || []).push(what + " +" + (Date.now() - test.started) + " ms");
+        }
+    },
+
     registerVisual: function(name, fn, watchdogDelay) {
         this.register(name, fn, watchdogDelay, true, true);
     },
@@ -491,6 +504,8 @@ TestsRunner.prototype = {
         console.write("[ " + (test.visual ? "PREPARING" : "RUNNING") + " ] " + test.name);
         console.write("\n");
 
+        test.started = Date.now();
+
         var success = false;
         (function() {
             try {
@@ -516,7 +531,7 @@ TestsRunner.prototype = {
                 return;
             }
             this.testWatchdogTimer = setTimeout(function() {
-                throw new Error("Timeout reached");
+                throw new Error("Timeout reached" + (test.steps ? " after: " + test.steps.join(", ") : ""));
             }, test.watchdogDelay);
         }
     },
