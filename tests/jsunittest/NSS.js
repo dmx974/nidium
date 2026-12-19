@@ -450,6 +450,47 @@ Tests.registerAsync("NSS native painting follows the style", function(next) {
     });
 }, 3000);
 
+/*
+    The shadow of a box nidium paints is drawn around its canvas, with or without a coating.
+    What is drawn again in it (here a round element that changes its color, next to the
+    box) must find the shadow again : it's a part of what the box can change in the window.
+*/
+Tests.registerAsync("NSS native painting, a shadow that something is drawn again in", function(next) {
+    var card = name("native"), dot = name("native");
+    create(`<section style="{position: 'relative', left: 0, top: 0, width: 400, height: 260, backgroundColor: '#e8eaee'}">` +
+           `<section id="${card}" style="{position: 'relative', left: 90, top: 60, width: 200, height: 120, radius: 14, ` +
+           `backgroundColor: '#ffffff', shadowBlur: 40, shadowColor: 'rgba(0, 0, 0, 0.5)', shadowOffsetY: 10}"></section>` +
+           `<section id="${dot}" style="{position: 'relative', left: 30, top: 90, width: 46, height: 46, radius: 23, ` +
+           `backgroundColor: '#ff0000'}"></section>` +
+           `</section>`, function(container) {
+        var el = find(container, dot);
+        // In the box of the round element, out of its shape, 16 pixels from the card
+        var corner = [74, 92];
+
+        Assert(find(container, card).__nativeBox && el.__nativeBox, "both painted by nidium");
+
+        readScreen(function(before) {
+            var shadow = before(corner[0], corner[1]);
+
+            el.style.backgroundColor = "#00a000";
+
+            readScreen(function(after) {
+                try {
+                    Assert(shadow[0] < 232 - 8, "the shadow of the card is there : " + shadow);
+                    Assert.equal(after(53, 113).join(","), "0,160,0,255", "the round element was drawn again");
+
+                    var now = after(corner[0], corner[1]);
+                    for (var c = 0; c < 4; c++) {
+                        Assert(Math.abs(now[c] - shadow[c]) <= 1, "the shadow is still there : " + now + ", was " + shadow);
+                    }
+                } finally {
+                    done(container, next);
+                }
+            });
+        });
+    });
+}, 3000);
+
 Tests.registerAsync("NSS painting by hand", function(next) {
     var a = name("el"), b = name("el"), c = name("el");
     create(`<section id="${a}" style="{width: 20, height: 20, backgroundColor: 'red'}"></section>` +

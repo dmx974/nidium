@@ -912,8 +912,14 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
             draw current context on top of the root layer
         */
         const BackgroundEffect *effect = this->getBackgroundEffect();
-        /* How far around it something of it is drawn */
-        const float reach = effect ? nidium_max(static_cast<float>(p_Coating), static_cast<float>(effect->spread())) : p_Coating;
+        /* How far around it something of it is drawn : its effect, the border and the shadow of a box */
+        float reach = effect ? nidium_max(static_cast<float>(p_Coating),
+                                          static_cast<float>(effect->spread()))
+                             : p_Coating;
+
+        if (m_HasBox && !m_Context) {
+            reach = nidium_max(reach, p_Coating + this->boxReach());
+        }
 
         willDraw = (!layerContext.m_Clip || m_CoordPosition == COORD_ABSOLUTE
                     || (layerContext.m_Clip->checkIntersect(
@@ -924,9 +930,9 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
         if (layerContext.m_Clip && (m_Transformed || !layerContext.m_ClipMatrix.isIdentity())) {
             /* Where it is on the window, and where the clip is */
             SkRect area = m_Matrix.mapRect(SkRect::MakeLTRB(
-                p_Left.getCachedValue() - p_Coating, p_Top.getCachedValue() - p_Coating,
-                p_Left.getCachedValue() + p_Coating + nwidth,
-                p_Top.getCachedValue() + p_Coating + nheight));
+                p_Left.getCachedValue() - reach, p_Top.getCachedValue() - reach,
+                p_Left.getCachedValue() + reach + nwidth,
+                p_Top.getCachedValue() + reach + nheight));
             SkRect clip = layerContext.m_ClipMatrix.mapRect(SkRect::MakeLTRB(
                 layerContext.m_Clip->m_fLeft, layerContext.m_Clip->m_fTop,
                 layerContext.m_Clip->m_fRight, layerContext.m_Clip->m_fBottom));
@@ -1720,133 +1726,99 @@ void CanvasHandler::boxArea(float ratio, float *width, float *height, uint64_t *
     *content = hash | 1;
 }
 
-void CanvasHandler::drawBox(SkCanvas *canvas, float ratio, float opacity) const
+bool CanvasHandler::boxAround(float ratio, SkRect *area) const
 {
     const Box &box = m_FrameBox;
-    float width    = this->getComputedWidth();
-    float height   = this->getComputedHeight();
-    float coating  = p_Coating;
-    bool fill      = box.fills();
     bool stroke    = box.strokes();
-    bool shadow    = fill && box.shadowBlur > 0 && SkColorGetA(box.shadowColor) != 0;
+    bool shadow    = box.fills() && box.shadowBlur > 0
+                     && SkColorGetA(box.shadowColor) != 0;
 
-    /*
-        Drawn as Elements.Element.paint() draws on the record of a 2D
-        context : the same transformation and the same paints, so both give
-        the same pixels.
-    */
-    canvas->save();
-    canvas->scale(ratio, ratio);
-    canvas->translate(coating, coating);
-
-    /*
-        Translucent : only needs an offscreen saveLayer when a shadow sits behind
-        the fill; the border stroke is drawn outside [0..w, 0..h] (inner edge at 0),
-        so fill + stroke do not overlap and can apply opacity directly to their paints.
-    */
-    bool layer   = opacity < 1.0f && shadow;
-    float alpha  = layer ? 1.0f : opacity;
-
-    if (layer) {
-        canvas->saveLayerAlphaf(nullptr, opacity);
-    }
-
-    if (fill) {
-        SkRect rect = SkRect::MakeWH(width, height);
-        SkPaint paint;
-
-        paint.setAntiAlias(true);
-        paint.setDither(true);
-        paint.setColor(box.background);
-        paint.setAlphaf(paint.getAlphaf() * alpha);
-
-        auto draw = [&](const SkPaint &p) {
-            if (box.radius > 0) {
-                canvas->drawRoundRect(rect, box.radius, box.radius, p);
-            } else {
-                canvas->drawRect(rect, p);
-            }
-        };
-
-        if (shadow) {
-            SkPaint shadowPaint(paint);
-
-            shadowPaint.setColor(box.shadowColor);
-            shadowPaint.setAlphaf(shadowPaint.getAlphaf() * paint.getAlphaf());
-            shadowPaint.setMaskFilter(SkMaskFilter::MakeBlur(
-                kNormal_SkBlurStyle, BoxBlurToSigma(box.shadowBlur), false));
-
-            canvas->save();
-            /* Neither the offset nor the blur are affected by the transformation */
-            canvas->setMatrix(canvas->getLocalToDeviceAs3x3().postTranslate(
-                box.shadowX, box.shadowY));
-            draw(shadowPaint);
-            canvas->restore();
-        }
-
-        draw(paint);
-    }
-
-    if (stroke) {
-        /* Around the box */
-        float half  = box.borderWidth * 0.5f;
-        SkRect rect = SkRect::MakeXYWH(-half, -half, width + box.borderWidth,
-                                       height + box.borderWidth);
-        float radius = box.radius >= 0 ? box.radius + half : 0;
-        SkPaint paint;
-
-        paint.setAntiAlias(true);
-        paint.setDither(true);
-        paint.setStyle(SkPaint::kStroke_Style);
-        paint.setStrokeWidth(box.borderWidth);
-        paint.setStrokeMiter(10);
-        paint.setColor(box.borderColor);
-        paint.setAlphaf(paint.getAlphaf() * alpha);
-
-        if (radius > 0) {
-            canvas->drawRoundRect(rect, radius, radius, paint);
-        } else {
-            canvas->drawRect(rect, paint);
-        }
-    }
-
-    if (layer) {
-        canvas->restore();
-    }
-
-    canvas->restore();
-}
-
-bool CanvasHandler::drawPlainBox(SkCanvas *canvas, float ratio, float opacity,
-                                 float x, float y) const
-{
-    const Box &box = m_FrameBox;
-    bool fill      = box.fills();
-    bool stroke    = box.strokes();
-    bool shadow    = fill && box.shadowBlur > 0 && SkColorGetA(box.shadowColor) != 0;
-
-    /* Translucent shadowed boxes need a saveLayer in drawBox() */
-    if (shadow && opacity < 1.0f) {
+    if (!stroke && !shadow) {
         return false;
     }
 
-    if (!fill && !stroke) {
-        return true;
+    float origin = p_Coating * ratio;
+    SkRect rect
+        = SkRect::MakeXYWH(origin, origin, this->getComputedWidth() * ratio,
+                           this->getComputedHeight() * ratio);
+
+    *area = rect;
+
+    if (stroke) {
+        /* Around the box */
+        area->outset(box.borderWidth * ratio, box.borderWidth * ratio);
     }
 
-    float coating = p_Coating;
-    float ox      = x + coating * ratio;
-    float oy      = y + coating * ratio;
-    float w       = this->getComputedWidth() * ratio;
-    float h       = this->getComputedHeight() * ratio;
+    if (shadow) {
+        /* Three standard deviations around the box, where it's moved : what paintBox() draws */
+        float pad = ceilf(BoxBlurToSigma(box.shadowBlur) * ratio * 3.0f);
+
+        area->join(
+            rect.makeOffset(box.shadowX, box.shadowY).makeOutset(pad, pad));
+    }
+
+    return true;
+}
+
+float CanvasHandler::boxReach() const
+{
+    SkRect around;
+
+    if (!this->composesBox() || !this->boxAround(1, &around)) {
+        return 0;
+    }
+
+    float width = this->getComputedWidth(), height = this->getComputedHeight(),
+          c = p_Coating;
+
+    return nidium_max(nidium_max(c - around.left(), c - around.top()),
+                      nidium_max(around.right() - (c + width),
+                                 around.bottom() - (c + height)));
+}
+
+void CanvasHandler::paintBox(SkCanvas *canvas,
+                             float ratio,
+                             float opacity,
+                             float x,
+                             float y) const
+{
+    const Box &box = m_FrameBox;
+    bool fill      = box.fills();
+    bool stroke    = box.strokes();
+    bool shadow    = fill && box.shadowBlur > 0 && SkColorGetA(box.shadowColor) != 0;
+    float coating  = p_Coating;
+    float ox       = x + coating * ratio;
+    float oy       = y + coating * ratio;
+    float w        = this->getComputedWidth() * ratio;
+    float h        = this->getComputedHeight() * ratio;
 
     if (shadow) {
-        float sigma = BoxBlurToSigma(box.shadowBlur) * ratio;
+        float sigma   = BoxBlurToSigma(box.shadowBlur) * ratio;
+        float radius  = box.radius > 0 ? box.radius * ratio : 0.0f;
         float bgAlpha = SkColorGetA(box.background) * (1.0f / 255.0f) * opacity;
-        if (!DrawAnalyticalShadow(canvas, ox + box.shadowX, oy + box.shadowY,
-                                  w, h, box.radius > 0 ? box.radius * ratio : 0.0f,
-                                  sigma, box.shadowColor, bgAlpha)) {
-            return false;
+
+        /*
+            A shader : each pixel is worked out alone, so a part of the window
+            drawn again gets the pixels the whole window would. A blurred mask
+            is made for what is drawn of it, and differs from a part to another.
+        */
+        if (!DrawAnalyticalShadow(canvas, ox + box.shadowX, oy + box.shadowY, w,
+                                  h, radius, sigma, box.shadowColor, bgAlpha)) {
+            SkRect rect
+                = SkRect::MakeXYWH(ox + box.shadowX, oy + box.shadowY, w, h);
+            SkPaint paint;
+
+            paint.setAntiAlias(true);
+            paint.setColor(box.shadowColor);
+            paint.setAlphaf(paint.getAlphaf() * bgAlpha);
+            paint.setMaskFilter(
+                SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, sigma, false));
+
+            if (radius > 0) {
+                canvas->drawRoundRect(rect, radius, radius, paint);
+            } else {
+                canvas->drawRect(rect, paint);
+            }
         }
     }
 
@@ -1868,6 +1840,7 @@ bool CanvasHandler::drawPlainBox(SkCanvas *canvas, float ratio, float opacity,
     }
 
     if (stroke) {
+        /* Around the box */
         float bw   = box.borderWidth * ratio;
         float half = bw * 0.5f;
         SkRect rect = SkRect::MakeXYWH(ox - half, oy - half, w + bw, h + bw);
@@ -1888,6 +1861,47 @@ bool CanvasHandler::drawPlainBox(SkCanvas *canvas, float ratio, float opacity,
             canvas->drawRect(rect, paint);
         }
     }
+}
+
+void CanvasHandler::drawBox(SkCanvas *canvas, float ratio, float opacity) const
+{
+    const Box &box = m_FrameBox;
+    bool shadow    = box.fills() && box.shadowBlur > 0
+                     && SkColorGetA(box.shadowColor) != 0;
+    /*
+        Translucent : as a whole when a shadow is behind the background. The
+        background and the border don't overlap (the border is around the
+        box), so the opacity is given to their paints otherwise : a layer is
+        20 us for each such box.
+    */
+    bool layer = opacity < 1.0f && shadow;
+
+    if (layer) {
+        canvas->saveLayerAlphaf(nullptr, opacity);
+    }
+
+    this->paintBox(canvas, ratio, layer ? 1.0f : opacity, 0, 0);
+
+    if (layer) {
+        canvas->restore();
+    }
+}
+
+bool CanvasHandler::drawPlainBox(SkCanvas *canvas,
+                                 float ratio,
+                                 float opacity,
+                                 float x,
+                                 float y) const
+{
+    const Box &box = m_FrameBox;
+
+    /* Translucent with a shadow : in a layer, see drawBox() */
+    if (opacity < 1.0f && box.fills() && box.shadowBlur > 0
+        && SkColorGetA(box.shadowColor) != 0) {
+        return false;
+    }
+
+    this->paintBox(canvas, ratio, opacity, x, y);
 
     return true;
 }

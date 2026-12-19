@@ -981,6 +981,16 @@ bool Context::frame(bool draw)
                 item.box     = true;
                 item.boxArea = SkRect::MakeWH(width, height);
 
+                /*
+                    Its border and its shadow are drawn around it, in its coating or not : a part of
+                    what it can change, or what is drawn again in its shadow would erase it there
+                */
+                SkRect around;
+
+                if (com.handler->boxAround(ratio, &around)) {
+                    item.boxArea.join(around);
+                }
+
                 area = item.boxArea.makeOffset(com.left * ratio, com.top * ratio);
 
                 if (clipHere && !area.intersect(item.clip)) {
@@ -1659,7 +1669,7 @@ bool Context::frame(bool draw)
                         }
 
                         canvas->translate(com.left * ratio, com.top * ratio);
-                        /* Nothing out of the surface a context would have */
+                        /* What it draws : a translucent one is drawn in a layer of this size */
                         canvas->clipRect(item.boxArea, item.transformed);
 
                         com.handler->drawBox(canvas, ratio, com.opacity);
@@ -1994,6 +2004,43 @@ bool Context::frame(bool draw)
                         }
 
                         fprintf(stderr, "\n");
+
+                        /* The canvases that draw where it differs */
+                        for (size_t i = 0; i < compList.size(); i++) {
+                            const ComposeContext &com = compList[i];
+                            const Composed &item      = composed[i];
+
+                            if (!SkIRect::Intersects(item.bounds, box)) {
+                                continue;
+                            }
+
+                            const char *what
+                                = item.box ? "box"
+                                  : item.picture
+                                      ? (com.opacity < 1.0 && item.flat
+                                                 && !item.transformed
+                                             ? "record (flat)"
+                                             : "record")
+                                  : item.image ? "image"
+                                  : item.empty ? "nothing"
+                                               : "program";
+
+                            fprintf(
+                                stderr,
+                                "[redraw]   #%zu canvas %llu : %s%s, opacity "
+                                "%g, %d,%d %dx%d%s%s, at %g,%g\n",
+                                i,
+                                static_cast<unsigned long long>(
+                                    com.handler->getIdentifier()),
+                                what, item.effect ? " + effect" : "",
+                                com.opacity, item.bounds.left(),
+                                item.bounds.top(), item.bounds.width(),
+                                item.bounds.height(),
+                                com.needClip ? ", clipped" : "",
+                                item.transformed ? ", transformed" : "",
+                                item.image ? item.dst.left() : com.left * ratio,
+                                item.image ? item.dst.top() : com.top * ratio);
+                        }
                     }
                 }
             }

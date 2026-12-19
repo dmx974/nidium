@@ -533,7 +533,10 @@ private:
         SkIRect bounds = SkIRect::MakeEmpty();
         /* Nothing of it is in its clip */
         bool hidden = false;
-        /* A box (CanvasHandler::drawBox()) : the size of its area */
+        /*
+            A box (CanvasHandler::drawBox()) : what it draws, from where its
+            canvas starts (its area, its border, its shadow)
+        */
         bool box = false;
         SkRect boxArea = SkRect::MakeEmpty();
         /* A record that draws nothing over itself */

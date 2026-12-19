@@ -860,14 +860,32 @@ public:
         changes with them
     */
     void boxArea(float ratio, float *width, float *height, uint64_t *content) const;
+    /*
+        Where the border and the shadow of the box are drawn, from where its
+        area starts (pixels) : around the box whatever the coating of the
+        canvas is, so they can be out of the area. False for a box that has
+        neither.
+    */
+    bool boxAround(float ratio, SkRect *area) const;
+    /* How far around the canvas (points) the box it's composed as draws, 0 without one */
+    float boxReach() const;
     /* Draws the box on |canvas|, whose origin is the one of the area */
     void drawBox(SkCanvas *canvas, float ratio, float opacity) const;
     /*
-        A box that is only a background (no border, no shadow) is drawn
-        directly at |x, y| (pixels of the window) : no save(), no clip, no
-        transformation. Returns false for the other boxes (drawBox()).
+        The same box drawn directly at |x, y| (pixels of the window) : no
+        save(), no clip, no transformation. Returns false for the one that
+        is drawn as a whole, translucent with a shadow (drawBox()).
     */
     bool drawPlainBox(SkCanvas *canvas, float ratio, float opacity, float x, float y) const;
+    /*
+        What both draw : the shadow, the background and the border of the
+        box, whose area starts at |x, y|, each with |opacity|
+    */
+    void paintBox(SkCanvas *canvas,
+                  float ratio,
+                  float opacity,
+                  float x,
+                  float y) const;
 
     CanvasHandler *m_Parent;
     CanvasHandler *m_Children;

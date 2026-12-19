@@ -197,7 +197,7 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on Windows (release, OpenGL, 2026-12-19): the 240 server tests and the 869 frontend ones (62 suites) all
+Expected on Windows (release, OpenGL, 2026-12-19): the 240 server tests and the 870 frontend ones (62 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS upstream's
 `v8` branch passed, before the merge, the 203 server tests and 418 of the 420 frontend ones (`V8_PORT.md`; one
 less with `-DNIDIUM_STYLO=OFF`: the styled tree of `Display.js`), with Metal; its two OpenGL builds (see
@@ -483,6 +483,15 @@ Other tools:
   translucent as a whole and has a border: its background and its border get the opacity each, without a
   layer (20 us), and where they share antialiased pixels, around round corners, these differ by 8 of 255 at
   most (`NSS.js`, "NSS native painting, the same pixels as JS").
+  The border and the shadow of such a box are drawn around its canvas whether it has a coating or not
+  (`paintBox()`, what `drawBox()` and `drawPlainBox()` both draw; the UI kit gives a coating, the `shadow-*`
+  classes of `lib/Tailwind.js` don't), and they are a part of what it can change in the window (`boxAround()`,
+  joined to `Composed::boxArea`; `boxReach()` in `layerize()`). Until 2026-12-19 they weren't in its `bounds`:
+  something drawn again in the shadow of a box, next to it, erased the shadow there (by 34 of 255 for a blur
+  of 40), and a box that was clipped had no shadow out of its coating while the others had. The shadow is a
+  shader that works out each pixel alone (`DrawAnalyticalShadow()`), on both paths: the blurred mask Skia
+  makes otherwise is made for what is drawn of it, and a part of the window drawn again then differed from
+  the whole by a level or two.
   A 2D canvas with `ownSurface = false` (every element of the framework but `<canvas>`) has no surface: its
   `SkiaContext` records what is drawn (`CreateRecording()`), and the frame draws the record on the window
   (`composePicture()`), clipped to the size the surface would have. Repainting it costs no render pass, and it has no
@@ -599,11 +608,16 @@ Other tools:
   `Composition` (the key that is compared) and inside its `bounds`: something drawn on the window that isn't there
   stays wrong on screen. `NIDIUM_VERIFY_REDRAW=1` checks it: each frame that drew a part of the window is compared,
   pixel by pixel, with the whole window drawn apart, and a difference prints a `[redraw] MISMATCH` line (also
-  counted in `document.getFrameStats().mismatches`). Run the frontend tests and a few applications with it after
+  counted in `document.getFrameStats().mismatches`), followed by the canvases that draw where the two pictures
+  differ, in their order (`[redraw]   #2 canvas 143 : record, opacity 1, -33,5 114x150, at -32,6`: what each
+  one displays, its bounds, whether it's clipped or transformed). Run the frontend tests and a few applications with it after
   changing the composition; `NIDIUM_NO_PARTIAL_REDRAW=1` draws the whole window, to compare. Known
   differences, which aren't forgotten parts: a background with round corners that is a gradient or an image
   (`dom/paint.js` clips to the round shape, then fills a rectangle) is smoothed differently by Skia when
-  another clip is there, so the pixels of such corners differ a little (`dom-showcase`, Animation page).
+  another clip is there, so the pixels of such corners differ a little (`dom-showcase`, Animation page);
+  and a record with a blurred shadow (what JS paints with `shadowBlur`: Skia blurs a mask it makes for what
+  is drawn of it) that is drawn in parts before it's kept as an image, 3 frames after it was painted, which
+  differs by 1 to 3 of 255 (`UIKit.js` prints four such lines: the hover card, and a tag created bare).
   With OpenGL the
   image of the window is only one (see above), it already shows the last frame: only what changed since is drawn in
   it, and the canvases with their own OpenGL program (`preComposeOn()`) get the part drawn as their scissor.
@@ -2180,7 +2194,7 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-19): the 240 server tests, the C++ tests (167, and the 74 of `src/Loop`) and the 869
+- Results on V8 (2026-12-19): the 240 server tests, the C++ tests (167, and the 74 of `src/Loop`) and the 870
   frontend tests in 62 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.
