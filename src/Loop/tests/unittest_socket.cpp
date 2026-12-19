@@ -12,6 +12,13 @@
 #include <nl_netlib.h>
 #include <nl_socket.h>
 
+#ifdef __APPLE__
+#include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#endif
+
 //@TODO: int NL_socket_listen(nl_socket *socket, uint16_t port, const char
 //*local_ip, int defer_accept, int reuse_port);
 //@TODO: int NL_socket_connect(nl_socket *socket, uint16_t port, const char
@@ -463,6 +470,48 @@ struct next_test
     int disconnected;
 };
 
+/*
+    An address of this machine where nothing listens, so that refuses at
+    once. Any of 127.0.0.0/8 but 127.0.0.1 where the loopback has them all
+    (Linux, Windows). The loopback of macOS only has 127.0.0.1 : what is sent
+    to another one gets no answer, and the connection waits instead of being
+    refused. The address of another interface there, none on a machine that
+    has no network.
+*/
+static std::string refusing_address()
+{
+#ifdef __APPLE__
+    struct ifaddrs *list = NULL;
+    std::string found;
+
+    if (getifaddrs(&list) != 0) {
+        return found;
+    }
+
+    for (struct ifaddrs *cur = list; cur != NULL; cur = cur->ifa_next) {
+        char text[INET_ADDRSTRLEN];
+
+        if (cur->ifa_addr == NULL || cur->ifa_addr->sa_family != AF_INET
+            || !(cur->ifa_flags & IFF_UP) || (cur->ifa_flags & IFF_LOOPBACK)) {
+            continue;
+        }
+
+        if (inet_ntop(AF_INET, &((struct sockaddr_in *)cur->ifa_addr)->sin_addr,
+                      text, sizeof(text))
+            != NULL) {
+            found = text;
+            break;
+        }
+    }
+
+    freeifaddrs(list);
+
+    return found;
+#else
+    return "127.0.0.2";
+#endif
+}
+
 static void next_connected(nl_socket *s, nl_global *net, void *arg)
 {
     ((struct next_test *)arg)->connected++;
@@ -484,10 +533,16 @@ TEST(Socket, NextAddress)
     struct next_test t = { 0, 0 };
     const char *tmp    = getenv("TEMP") ? getenv("TEMP") : "/tmp";
     std::string hosts  = std::string(tmp) + "/nl-unittest-hosts";
-    FILE *fp           = fopen(hosts.c_str(), "w");
+    std::string refuses = refusing_address();
+
+    if (refuses.empty()) {
+        GTEST_SKIP() << "No address of this machine but 127.0.0.1";
+    }
+
+    FILE *fp = fopen(hosts.c_str(), "w");
 
     ASSERT_TRUE(fp != NULL);
-    fputs("127.0.0.2 next.nl.test\n127.0.0.1 next.nl.test\n", fp);
+    fprintf(fp, "%s next.nl.test\n127.0.0.1 next.nl.test\n", refuses.c_str());
     fclose(fp);
 
     test_setenv("CARES_HOSTS", hosts.c_str());
@@ -495,7 +550,7 @@ TEST(Socket, NextAddress)
     nl_global *g_net = NL_init();
     nl_socket *server, *client;
 
-    /* Only on 127.0.0.1 : 127.0.0.2 refuses */
+    /* Only on 127.0.0.1 : the other address refuses */
     server = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_net);
     ASSERT_NE(NL_socket_listen(server, 47332, "127.0.0.1", 0, 1), -1);
 

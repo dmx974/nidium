@@ -67,8 +67,8 @@ TEST(Logger,  Logger)
     EXPECT_TRUE(fwd == 1);
     fwd = NL_log(NL_LOG_INFO, "tag", "should not print");
     EXPECT_TRUE(fwd == 0);
-    if (g_net->logger.cleanup) {
-        g_net->logger.cleanup(g_net->logger.ctx, g_net->logger.cb_args);
-    }
+
+    /* Which calls the cleanup of the logger : its file is closed once */
+    NL_destroy(g_net);
 }
 
