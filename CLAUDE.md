@@ -246,7 +246,11 @@ C++ tests (gtest, `tests/gunittest` and `src/Loop/tests`) are built by `-DNIDIUM
 `libnidiumcore-unittests` (167 tests) and `network-unittests` (the loop: 74 tests) in the directory of the executables, all pass.
 A test of the loop that stops at a failed assertion leaves its loop, and a thread has one: it's destroyed after
 each test (`unittest_0.cpp`), the next one crashed otherwise. A test that is about time asks the machine first
-(`loop_lateness()` in `unittest_timersng.cpp`): the loop of a virtual machine wakes up milliseconds late.
+(`loop_lateness()` in `unittest_timersng.cpp`): the loop of a virtual machine wakes up milliseconds late. The
+tests of `Profiler.js` count samples, which is what the machine let the thread of the sampler take: a profile
+that hasn't the samples a test counts on is taken again, three times in all (`steady()`, `retake()`; on the
+macOS runners of the CI that thread isn't run for tens of milliseconds now and then). A sampler that is late
+by itself is late each time.
 
 Sanitizers (only nidium and its loop are instrumented, not the dependencies), on macOS and Linux. They weren't
 run on this fork since the merge: upstream ran the first one on V8 (the server tests and the gtest targets,

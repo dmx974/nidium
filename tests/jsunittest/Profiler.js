@@ -48,7 +48,37 @@
             return "no gap";
         }
         d.sort((a, b) => a - b);
-        return "gaps: median " + Math.round(d[d.length >> 1]) + " µs, most " + Math.round(d[d.length - 1]) + " µs";
+        const median = d[d.length >> 1];
+        const long = d.filter(gap => gap > 3 * median);
+        return "gaps: median " + Math.round(median) + " µs, most " + Math.round(d[d.length - 1]) + " µs, " +
+               long.length + " of " + d.length + " over 3 medians, " +
+               Math.round(long.reduce((a, b) => a + b, 0) / 1000) + " ms in all";
+    }
+
+    /*
+        How many samples a profile has is what the machine let the thread of the
+        sampler take. A virtual machine doesn't run it for tens of milliseconds
+        now and then (the macOS runners of the CI : 102 samples in 200 ms, half
+        of them a millisecond apart and two of them 30) : a profile that hasn't
+        the samples a test counts on is taken again, three times in all. A
+        sampler that is late by itself is late each time.
+    */
+    const ATTEMPTS = 3;
+
+    function retake(left, what) {
+        if (left > 1) {
+            console.log("[profiler] taken again, " + what);
+        }
+        return left > 1;
+    }
+
+    function steady(take, enough, describe) {
+        for (let left = ATTEMPTS;; left--) {
+            const taken = take();
+            if (enough(taken) || !retake(left, describe(taken))) {
+                return taken;
+            }
+        }
     }
 
     Tests.register("Profiler - samples at the interval, the busy function on top", function() {
@@ -57,20 +87,23 @@
         Assert.equal(Profiler.isRunning(), false);
         Assert.equal(Profiler.stop(), null, "stop() without start()");
 
-        Assert.equal(Profiler.start(1000), true);
-        Assert.equal(Profiler.start(1000), false, "one profile at a time");
-        Assert.equal(Profiler.isRunning(), true);
-        busy(300);
-        const raw = Profiler.stop();
-        Assert.equal(Profiler.isRunning(), false);
+        const said = raw => "samples: " + raw.samples.length + " in " + (raw.endTime - raw.startTime) + " µs " +
+                            JSON.stringify(leaves(raw)) + ", " + gaps(raw.timestamps);
+        const raw = steady(() => {
+            Assert.equal(Profiler.start(1000), true);
+            Assert.equal(Profiler.start(1000), false, "one profile at a time");
+            Assert.equal(Profiler.isRunning(), true);
+            busy(300);
+            const taken = Profiler.stop();
+            Assert.equal(Profiler.isRunning(), false);
+            return taken;
+        }, raw => raw.samples.length >= 150, said);
 
         const duration = raw.endTime - raw.startTime;
         Assert.ok(duration >= 290000, "lasts what the code ran (Date.now() is in ms): " + duration);
         Assert.equal(raw.samples.length, raw.timestamps.length);
         /* ~1 per ms : the machines of the tests can be slow */
-        Assert.ok(raw.samples.length >= 150 && raw.samples.length <= 400,
-                  "samples: " + raw.samples.length + " in " + duration + " µs " + JSON.stringify(leaves(raw)) +
-                  ", " + gaps(raw.timestamps));
+        Assert.ok(raw.samples.length >= 150 && raw.samples.length <= 400, said(raw));
 
         for (let i = 1; i < raw.timestamps.length; i++) {
             Assert.ok(raw.timestamps[i] >= raw.timestamps[i - 1], "ordered timestamps");
@@ -88,37 +121,50 @@
 
     Tests.registerAsync("Profiler - idle time", function(next) {
         const Profiler = require("Profiler");
-        Profiler.start(1000);
-        setTimeout(() => {
-            const raw = Profiler.stop();
-            const counts = leaves(raw);
-            Assert.ok((counts["(idle)"] || 0) + (counts["(program)"] || 0) > 100,
-                      "the loop waits: " + JSON.stringify(counts) + ", " + gaps(raw.timestamps));
-            Assert.ok((counts.hot || 0) == 0, "no JavaScript ran");
-            next();
-        }, 200);
+        const wait = (left) => {
+            Profiler.start(1000);
+            setTimeout(() => {
+                const raw = Profiler.stop();
+                const counts = leaves(raw);
+                const waited = (counts["(idle)"] || 0) + (counts["(program)"] || 0);
+                const said = "the loop waits: " + JSON.stringify(counts) + ", " + gaps(raw.timestamps);
+                if (waited <= 100 && retake(left, said)) {
+                    wait(left - 1);
+                    return;
+                }
+                Assert.ok(waited > 100, said);
+                Assert.ok((counts.hot || 0) == 0, "no JavaScript ran");
+                next();
+            }, 200);
+        };
+        wait(ATTEMPTS);
     }, 3000);
 
     Tests.register("Profiler - clock of performance.now(), rolling profile", function() {
         const Profiler = require("Profiler");
 
-        const before = performance.now() * 1000;
-        Assert.equal(Profiler.start(1000, { ring: 0.2 }), true);
-        busy(150);
-        const first = Profiler.take();
-        busy(250);
-        const since = first.timestamps[first.timestamps.length - 1];
-        const second = Profiler.take(since);
-        Assert.equal(Profiler.isRunning(), true, "take() doesn't stop it");
-        const raw = Profiler.stop();
-        const after = performance.now() * 1000;
+        const said = p => "first take: " + p.first.samples.length + ", " + gaps(p.first.timestamps) +
+                          "; second take: " + p.second.samples.length + ", " + gaps(p.second.timestamps);
+        const { before, first, since, second, raw, after } = steady(() => {
+            const p = { before: performance.now() * 1000 };
+            Assert.equal(Profiler.start(1000, { ring: 0.2 }), true);
+            busy(150);
+            p.first = Profiler.take();
+            busy(250);
+            p.since = p.first.timestamps[p.first.timestamps.length - 1];
+            p.second = Profiler.take(p.since);
+            Assert.equal(Profiler.isRunning(), true, "take() doesn't stop it");
+            p.raw = Profiler.stop();
+            p.after = performance.now() * 1000;
+            return p;
+        }, p => p.first.samples.length >= 70 && p.second.samples.length >= 120, said);
 
         Assert.ok(first.startTime >= before - 1000 && first.startTime <= before + 5000,
                   "startTime on the clock of performance.now(): " + first.startTime + " " + before);
         Assert.ok(raw.endTime <= after + 1000, "endTime " + raw.endTime + " " + after);
-        Assert.ok(first.samples.length >= 70, "first take: " + first.samples.length + ", " + gaps(first.timestamps));
+        Assert.ok(first.samples.length >= 70, said({ first, second }));
         Assert.ok(second.timestamps.every(t => t > since), "only the samples after since");
-        Assert.ok(second.samples.length >= 120, "second take: " + second.samples.length + ", " + gaps(second.timestamps));
+        Assert.ok(second.samples.length >= 120, said({ first, second }));
 
         /* Only the last 200 ms are kept */
         const span = raw.timestamps[raw.timestamps.length - 1] - raw.timestamps[0];
@@ -159,15 +205,22 @@
                 await call("Debugger.enable");
                 await call("Profiler.enable");
                 await call("Profiler.setSamplingInterval", { interval: 500 });
-                const started = await call("Profiler.start");
-                Assert.ok(!!started.result, "started: " + JSON.stringify(started.error));
+                let p, said;
+                for (let left = ATTEMPTS;; left--) {
+                    const started = await call("Profiler.start");
+                    Assert.ok(!!started.result, "started: " + JSON.stringify(started.error));
 
-                busy(200);
+                    busy(200);
 
-                const res = await call("Profiler.stop");
-                const p = res.result.profile;
+                    const res = await call("Profiler.stop");
+                    p = res.result.profile;
+                    said = "samples at 500 µs: " + p.samples.length + ", " + gaps(null, p.timeDeltas);
+                    if (p.samples.length > 200 || !retake(left, said)) {
+                        break;
+                    }
+                }
                 Assert.equal(p.samples.length, p.timeDeltas.length);
-                Assert.ok(p.samples.length > 200, "samples at 500 µs: " + p.samples.length + ", " + gaps(null, p.timeDeltas));
+                Assert.ok(p.samples.length > 200, said);
                 Assert.equal(p.nodes[0].callFrame.functionName, "(root)");
 
                 const ids = new Set(p.nodes.map(n => n.id));
