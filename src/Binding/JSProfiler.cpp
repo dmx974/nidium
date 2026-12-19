@@ -100,6 +100,8 @@ struct Session
     int64_t startTime = 0;
     /* Only the samples of the last |ring| µs are kept (0 : all of them) */
     int64_t ring = 0;
+    /* Some went out of the ring : what is kept starts after |startTime| (under |lock|) */
+    bool dropped = false;
 
     std::thread thread;
     std::atomic<bool> running{ false };
@@ -128,6 +130,7 @@ void AddSample(Session *s, int node, int64_t time)
     if (s->ring) {
         while (!s->samples.empty() && s->samples.front().time < time - s->ring) {
             s->samples.pop_front();
+            s->dropped = true;
         }
     }
 }
@@ -284,6 +287,17 @@ int OutsideNode(Session *s)
 void SamplerThread(Session *s)
 {
     int64_t next = NowMicroseconds();
+    /*
+        How late the last sleep of a sampler ended, in µs, kept from a profile to
+        the next. A sleep that ends more than an interval late skips samples : a
+        virtual machine does that at any interval (1 ms asked lasts 7 on the macOS
+        runners of the CI : a sample in seven), and Windows now and then at a
+        millisecond. The sampler then waits without sleeping, as it does under
+        kShortestSleep, and tries a sleep again once the samples it would lose are
+        a sixteenth of the ones taken since, at most.
+    */
+    static std::atomic<int64_t> s_Late{ 0 };
+    int64_t awake = 16 * (s_Late.load() / s->interval);
 
     while (s->running.load()) {
         next += s->interval;
@@ -297,19 +311,30 @@ void SamplerThread(Session *s)
             next = now + s->interval;
         }
 
-        if (s->interval < kShortestSleep) {
+        if (s->interval < kShortestSleep || awake > 0) {
+            if (awake > 0) {
+                awake--;
+            }
             /* Other threads that are ready run first : the sample is then late */
             while (NowMicroseconds() < next && s->running.load()) {
                 std::this_thread::yield();
             }
+            now = NowMicroseconds();
         } else {
             struct timespec ts;
             int64_t wait = next - now;
             ts.tv_sec    = static_cast<time_t>(wait / 1000000);
             ts.tv_nsec   = static_cast<long>((wait % 1000000) * 1000);
             nanosleep(&ts, nullptr);
+
+            now = NowMicroseconds();
+
+            int64_t late = std::max<int64_t>(now - next, 0);
+            s_Late.store(late);
+            if (late >= s->interval) {
+                awake = std::max<int64_t>(64, 16 * (late / s->interval));
+            }
         }
-        now = NowMicroseconds();
 
         if (!s->running.load()) {
             break;
@@ -552,8 +577,13 @@ bool JSProfiler::JSStatic_stop(v8::Isolate *cx, JSCallArgs &args)
     }
 
     std::vector<Sample> taken(s->samples.begin(), s->samples.end());
+    /*
+        The profile starts when it was asked, however late its first sample came
+        (the first sleep of the sampler, on a machine whose sleeps are late), unless
+        the samples kept aren't the first ones
+    */
     int64_t startTime = s->startTime;
-    if (s->ring && !taken.empty()) {
+    if (s->dropped && !taken.empty()) {
         startTime = std::max(startTime, taken.front().time - s->interval);
     }
 
@@ -589,7 +619,12 @@ bool JSProfiler::JSStatic_take(v8::Isolate *cx, JSCallArgs &args)
         auto it = std::upper_bound(s->samples.begin(), s->samples.end(), static_cast<int64_t>(since),
                                    [](int64_t t, const Sample &sample) { return t < sample.time; });
         taken.assign(it, s->samples.end());
-        first = s->samples.empty() ? endTime : s->samples.front().time - s->interval;
+        if (s->samples.empty()) {
+            first = endTime;
+        } else {
+            first = s->dropped ? s->samples.front().time - s->interval
+                               : s->startTime;
+        }
     }
 
     int64_t startTime = std::max({ static_cast<int64_t>(since), s->startTime, first });

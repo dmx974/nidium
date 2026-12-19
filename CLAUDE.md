@@ -696,7 +696,10 @@ Other tools:
   domains are written in JS there, and so is the Profiler one, over the sampling profiler of nidium
   (`require("Profiler")`, `Binding/JSProfiler.cpp`: a thread that asks the engine for its stack at each interval;
   on Windows it waits without sleeping when the interval is under a millisecond, the timers of the system being
-  coarser, and a core is then busy for as long as the profile records); the Debugger and HeapProfiler domains are
+  coarser, and a core is then busy for as long as the profile records; anywhere, once a sleep ended more than
+  an interval late, which skips samples (a virtual machine: 1 ms asked lasts 7 on the macOS runners of the CI),
+  it waits the same way, and tries a sleep again once what that would lose is a sixteenth of the samples taken
+  since; a profile starts when it was asked, however late its first sample came); the Debugger and HeapProfiler domains are
   the inspector of V8
   (`Binding/JSInspector`, `require("Inspector")`: `connect(onMessage)`, `dispatch(message)`, `setPump(fn)`), which
   RemoteDebug forwards them to, with the object ids of V8 kept apart from its own. A pause runs inside
