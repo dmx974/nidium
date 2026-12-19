@@ -231,6 +231,11 @@ if(NIDIUM_SERVER)
     else()
         # The symbols of the executable are used by the native modules
         target_link_options(nidium-server PRIVATE -rdynamic)
+        if(NOT APPLE)
+            # It only asks for the shared libraries it calls (pkg-config names more) : one
+            # that another distribution doesn't have isn't an executable that doesn't start
+            target_link_options(nidium-server PRIVATE -Wl,--as-needed)
+        endif()
     endif()
 endif()
 
@@ -551,9 +556,12 @@ else()
     target_include_directories(nidium PRIVATE Interface/linux)
 
     find_package(PkgConfig REQUIRED)
-    pkg_check_modules(GTK REQUIRED IMPORTED_TARGET gtk+-3.0 libnotify fontconfig freetype2 gl)
+    # libnotify isn't there : it's loaded when a notification is sent (Interface/linux/System.cpp)
+    pkg_check_modules(GTK REQUIRED IMPORTED_TARGET gtk+-3.0 fontconfig freetype2 gl)
     target_compile_definitions(nidium PRIVATE NIDIUM_USE_GTK)
     target_link_libraries(nidium PRIVATE nidiumfrontend PkgConfig::GTK -lrt -ldl)
+    # Only the shared libraries it calls, as the server
+    target_link_options(nidium PRIVATE -Wl,--as-needed)
 endif()
 
 set_source_files_properties(Frontend/app/osx/AppDelegate.mm PROPERTIES

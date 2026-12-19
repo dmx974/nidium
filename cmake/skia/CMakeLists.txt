@@ -8,7 +8,8 @@
 #   - Ganesh on OpenGL and, on Apple platforms, on Metal (Vulkan on Linux) as GPU backends
 #   - CoreText (macOS), DirectWrite (Windows) or FreeType and fontconfig (Linux) for the fonts
 #   - CoreGraphics (macOS) or WIC (Windows) to decode & encode images, or the libpng,
-#     libjpeg and libwebp of the system (Linux)
+#     libjpeg-turbo and libwebp nidium builds (Linux : IMAGES_SRC is the directory that has
+#     the three)
 #   - SVG (modules/svg, drawn by SkSVGDOM) with SkXMLParser_nidium.cpp instead of expat
 #   - Text modules : skparagraph, skshaper (HarfBuzz, linked from dep::harfbuzz) and
 #     skunicode (CoreFoundation + ICU bidi on macOS, system icu.dll on Windows, the ICU
@@ -17,6 +18,7 @@
 #
 # usage: cmake -G Ninja -DSKIA_SRC=path/to/skia -DHARFBUZZ_SRC=path/to/harfbuzz
 #              -DICU_SRC=path/to/icu/source -DVMA_SRC=path/to/vulkanmemoryallocator (Linux)
+#              -DIMAGES_SRC=path/to/the/dependencies (Linux)
 #              path/to/this/dir
 
 cmake_minimum_required(VERSION 3.20)
@@ -121,8 +123,7 @@ else()
         src/ports/SkLog_stdio.cpp
         src/ports/SkOSFile_posix.cpp)
     find_package(PkgConfig REQUIRED)
-    pkg_check_modules(SYSTEM REQUIRED IMPORTED_TARGET
-        freetype2 fontconfig libpng libjpeg libwebp libwebpdemux libwebpmux gl)
+    pkg_check_modules(SYSTEM REQUIRED IMPORTED_TARGET freetype2 fontconfig gl)
     set(ENCODER "")
 endif()
 list(TRANSFORM PORT_SOURCES PREPEND ${SKIA_SRC}/)
@@ -141,6 +142,9 @@ list(APPEND SVG_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/SkXMLParser_nidium.cpp)
 add_library(skia STATIC ${ENCODER} ${SOURCES} ${FONT_SOURCES} ${PORT_SOURCES} ${SVG_SOURCES})
 if(NOT WIN32 AND NOT APPLE)
     target_include_directories(skia PRIVATE
+        ${IMAGES_SRC}/libpng ${IMAGES_SRC}/libpng/out
+        ${IMAGES_SRC}/libjpeg-turbo/src ${IMAGES_SRC}/libjpeg-turbo/out
+        ${IMAGES_SRC}/libwebp/src
         $<TARGET_PROPERTY:PkgConfig::SYSTEM,INTERFACE_INCLUDE_DIRECTORIES>)
 endif()
 

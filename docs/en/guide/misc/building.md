@@ -64,7 +64,7 @@ Linux has not yet been fully built and verified since the SpiderMonkey 153 / Ski
 
 ```sh
 sudo apt-get install git cmake ninja-build clang make patch curl python3 pkg-config \
-    cargo cbindgen nasm libgtk-3-dev libnotify-dev libx11-dev libgl-dev \
+    cargo nasm libgtk-3-dev libx11-dev libgl-dev \
     libfontconfig1-dev libfreetype-dev libasound2-dev
 ```
 

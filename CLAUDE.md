@@ -116,11 +116,11 @@ cmake --build --preset release    # desktop and server in bin/
   the microphone); `--sign IDENTITY` signs with a Developer ID and `--notarize [PROFILE]` has Apple notarize it
   (upstream's `d5a09021`, here since 2026-12-19: never run on this fork, which has no Mac to run it on).
 - Linux (Ubuntu 26.04 arm64, clang 21): the packages are `build-essential clang lld llvm libclang-dev cmake
-  ninja-build python3 pkg-config git curl m4 rustc cargo libgtk-3-dev libnotify-dev libx11-dev libxext-dev
+  ninja-build python3 pkg-config git curl m4 nasm rustc cargo libgtk-3-dev libx11-dev libxext-dev
   libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev libxkbcommon-dev libfontconfig-dev
-  libfreetype-dev libgl-dev libegl-dev libgles-dev libdrm-dev libgbm-dev libasound2-dev libpulse-dev libpng-dev
-  libjpeg-dev libwebp-dev`, and `libffi-dev` (ctypes calls with the libffi of the system; `cbindgen` was only
-  for SpiderMonkey).
+  libfreetype-dev libgl-dev libegl-dev libgles-dev libdrm-dev libgbm-dev libasound2-dev libpulse-dev`, and
+  `libffi-dev` (ctypes calls with the libffi of the system; `cbindgen` was only for SpiderMonkey). Not libpng,
+  libjpeg, libwebp nor libnotify anymore (see below; `nasm` is for the libjpeg-turbo of x86_64).
   On the Mac the Linux build runs in the `ubuntu` machine of OrbStack (`orb -m ubuntu <command>`), on the sources
   of this tree (the machine sees `/Users`), with its own build and dependency directories on its disk, and the
   executables in `bin-linux/` (ignored by `.git/info/exclude`):
@@ -136,6 +136,20 @@ cmake --build --preset release    # desktop and server in bin/
   tests, and 386 of the 394 frontend ones (the two that compare screenshots, `WebGL points & lines` and five of
   the composition). On Linux the cache (`private://`) is `$XDG_CACHE_HOME/nidium/`.
 - What is specific to Linux (`src/Interface/linux`, `src/Frontend/app/linux`):
+  - An executable is meant to run on other distributions than the one that built it (upstream's `495461c3`, here
+    since 2026-12-19, not built on this fork yet: the CI is what tells). The image libraries Skia decodes with are
+    dependencies nidium builds, static (libpng, libjpeg-turbo, libwebp: Debian and Ubuntu have `libjpeg.so.8`, the
+    others `libjpeg.so.62`, and an executable linked with one doesn't start where the other is); it only asks
+    for the shared libraries it calls (`-Wl,--as-needed`); libnotify is loaded when the first notification is
+    sent (`Interface/linux/System.cpp`), and a system without ICU gets a message instead of an abort in Skia.
+    What it asks the system for is then libc, libm, libstdc++, GTK 3 with GLib, fontconfig, FreeType and libGL,
+    and it loads X11 or Wayland, PulseAudio or ALSA, ICU and libnotify. Upstream also puts the C++ library in the
+    executable (`-static-libstdc++`): not here, where the executables export every symbol for the native modules
+    (`-rdynamic`), the ones of that library included, which the C++ libraries of the system (ICU, Mesa) would
+    then use instead of their own; it needs the list of exports upstream has (`d0df62cb`), written for V8.
+    `tools/ci/linux-env.sh` installs what builds a release in a container of Ubuntu 22.04 (glibc 2.35: an
+    executable runs with the C library it was built with and the later ones), and
+    `tools/ci/linux-distro-test.sh` runs an executable in the container of another distribution.
   - Nothing calls X11 or GLX directly: the window, the events and the cursors are the ones of SDL, and Skia gets
     the OpenGL functions from `SDL_GL_GetProcAddress()` (`GLContext::createInterface()`), so the same executable
     runs with X11 (GLX) and Wayland (EGL). SDL is asked for X11 first, then Wayland (`SDL_HINT_VIDEO_DRIVER`
@@ -916,11 +930,12 @@ as URL of a GitHub archive, only a commit.
 | cubeb-coreaudio-rs | 840f69c | the macOS backend of cubeb, in Rust: the commit cubeb has as a submodule (`git ls-tree <commit> src/` in cubeb gives it), to update with it |
 | PortAudio | v19.7.0 | only with `-DNIDIUM_AUDIO_BACKEND=portaudio` (its last release, from 2021) |
 | googletest | 1.17.0 | only with `NIDIUM_UNIT_TESTS` |
+| libpng, libjpeg-turbo, libwebp | 1.6.59, 3.2.2, 1.6.0 | Linux only: the image codecs of Skia, static (macOS decodes with CoreGraphics, Windows with WIC) |
 | SpiderMonkey | 153.9.0esr | not the engine anymore, and not built: its sources are still fetched with the frontend (`tools/mozjs/fetch.sh`) for the ICU that comes with them, of which Skia compiles the bidi files on macOS and reads the headers elsewhere. To do: fetch these alone |
 
 Not updated: rapidxml 1.13. libcoroutine, basekit and zita-resampler were removed with the coroutines of the audio
 sources (swresample resamples). giflib, gperftools, jemalloc, breakpad and the Android SDK aren't dependencies
-anymore (unused or dead recipes), libnotify is the one of the system (Linux).
+anymore (unused or dead recipes), libnotify is the one of the system (Linux), loaded when it's needed.
 
 - OpenSSL is built with `no-deprecated` and nidium with `OPENSSL_NO_DEPRECATED`: only the current API compiles. The default
   key share of TLS 1.3 is now post-quantum (X25519MLKEM768, a ClientHello over 1 kB): a few old servers reset such
@@ -1056,8 +1071,8 @@ headers from its root (`"include/core/SkCanvas.h"`).
   in the textures Skia makes of the 10 bits videos (`VUID-vkCmdCopyBufferToImage-pRegions-00173`, llvmpipe).
   The tests that fail are the ones of the shaders of a canvas, and the ones after them that find what they left.
 - Images are decoded by CoreGraphics on macOS (`Image::CreateFromEncoded`) and PNG are encoded by it
-  (`cmake/skia/SkPngEncoder_CG.cpp`). On Linux Skia has the codecs of libpng, libjpeg and libwebp of the system
-  (no GIF), its fonts are the ones of fontconfig read by FreeType, and its OpenGL functions come from GLX.
+  (`cmake/skia/SkPngEncoder_CG.cpp`). On Linux Skia has the codecs of the libpng, libjpeg-turbo and libwebp
+  nidium builds (no GIF), its fonts are the ones of fontconfig read by FreeType, and its OpenGL functions come from GLX.
 - An `Image` is decoded by a worker before its `load` event (`JSImage::DecodeTask()`: the pixels and their
   mipmaps, so that the first `drawImage()` only uploads them), within a budget of 256 MB of decoded pixels for
   the process (`kPinnedBudget`, given back when the `Image` goes or gets another `src`). Over it an image stays

@@ -140,7 +140,7 @@ Linux CMake rules are in place, though Linux has not yet been fully built and ve
 
 ```sh
 sudo apt-get install git cmake ninja-build clang make patch curl python3 pkg-config \
-    cargo nasm libgtk-3-dev libnotify-dev libx11-dev libgl-dev \
+    cargo nasm libgtk-3-dev libx11-dev libgl-dev \
     libfontconfig1-dev libfreetype-dev libasound2-dev
 ```
 

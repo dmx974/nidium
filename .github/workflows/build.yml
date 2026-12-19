@@ -75,10 +75,10 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q \
               build-essential clang lld llvm libclang-dev cmake ninja-build python3 python3-venv \
               pkg-config git curl m4 nasm xxd zstd file \
-              libgtk-3-dev libnotify-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
+              libgtk-3-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
               libxss-dev libxfixes-dev libxtst-dev libxkbcommon-dev libwayland-dev libdecor-0-dev \
               libfontconfig-dev libfreetype-dev libgl-dev libegl-dev libgles-dev libdrm-dev libgbm-dev \
-              libasound2-dev libpulse-dev libpng-dev libjpeg-dev libwebp-dev libffi-dev libicu-dev \
+              libasound2-dev libpulse-dev libffi-dev libicu-dev \
               xvfb xauth libgl1-mesa-dri fonts-dejavu-core
           echo "CC=clang" >> "$GITHUB_ENV"
           echo "CXX=clang++" >> "$GITHUB_ENV"
