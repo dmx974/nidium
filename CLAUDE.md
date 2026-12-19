@@ -179,7 +179,7 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on Windows (release, OpenGL, 2026-12-19): the 236 server tests and the 851 frontend ones (60 suites) all
+Expected on Windows (release, OpenGL, 2026-12-19): the 236 server tests and the 853 frontend ones (60 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS upstream's
 `v8` branch passed, before the merge, the 203 server tests and 418 of the 420 frontend ones (`V8_PORT.md`; one
 less with `-DNIDIUM_STYLO=OFF`: the styled tree of `Display.js`), with Metal; its two OpenGL builds (see
@@ -248,6 +248,24 @@ ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1 nidium-server unitt
   sometimes made and sometimes not, which ASan reports in code that is all V8's, so a sanitized build doesn't
   check them (`__asan_default_options()` in `NidiumJS.cpp`). On Linux `detect_stack_use_after_return=0` will be
   needed too: the collector scans the stack for handles, and wouldn't find the ones ASan moved (not tried).
+
+CI (`.github/workflows/build.yml`, GitHub Actions, since 2026-12-19): each push to `master` that changes more
+than documents or demos configures, builds and tests Linux x86_64 (`ubuntu-26.04`, the frontend under Xvfb
+with the OpenGL of Mesa) and macOS arm64 (`macos-26`, `NIDIUM_HIDDEN_WINDOW=1`): the two gtest targets, the
+server suite against the tests server, the frontend suites and `tests/dom/run.sh interact`. Windows has no
+runner: it's built and tested by hand, as this file says.
+
+- A step runs through `tools/ci/run.sh <name> <command>`, which keeps what it prints (the logs are an artifact
+  of the run) and, when it fails, gives the end of it as annotations of the job (`tools/ci/annotate.py`). The
+  logs of a run need an account; its jobs, their steps and their annotations don't
+  (`api.github.com/repos/<owner>/<repo>/actions/runs`, `.../runs/<id>/jobs`, `.../check-runs/<job id>/annotations`,
+  60 requests an hour): it's how a failure is read from a machine that isn't signed in.
+- `build/deps` is cached by system, toolchain and what describes the dependencies (`cmake/`, `patch/`, the
+  scripts of `tools/`), and saved even when the run fails after it built some: the first run of a runner builds
+  V8 and the others for hours, the next ones take what is there. A run that started isn't cancelled by a push
+  (`cancel-in-progress: false`): the pushes that come meanwhile wait, and only the last one runs.
+- Not green yet (2026-12-19): these runs are the first builds of this fork on Linux and macOS since the merge
+  of V8. The roadmap has where it is.
 
 Other tools:
 
@@ -438,7 +456,10 @@ Other tools:
   A canvas without context but with a box (`CanvasHandler::setBox()`: background, border, radius, shadow, given by
   the elements that don't paint themselves) gets no `paint` event: the frame draws its box
   (`CanvasHandler::drawBox()`, the same Skia calls as `Elements.Element.paint()` on a record), identified in the
-  composition by a hash of the box and of its size (`boxArea()`).
+  composition by a hash of the box and of its size (`boxArea()`). The pixels are the same, but for a box that is
+  translucent as a whole and has a border: its background and its border get the opacity each, without a
+  layer (20 us), and where they share antialiased pixels, around round corners, these differ by 8 of 255 at
+  most (`NSS.js`, "NSS native painting, the same pixels as JS").
   A 2D canvas with `ownSurface = false` (every element of the framework but `<canvas>`) has no surface: its
   `SkiaContext` records what is drawn (`CreateRecording()`), and the frame draws the record on the window
   (`composePicture()`), clipped to the size the surface would have. Repainting it costs no render pass, and it has no
@@ -774,7 +795,10 @@ Rules for the code using it (`Binding/JSApi.h` and `Binding/ClassMapper.h` say t
 - A native that keeps the JS object of another native alive (a node of a tree and its parent) can't trace
   `m_Instance`, which is weak: the class says `kTracedByOthers`, which gives it a traced reference to its own
   object, and the others call `native->traceInstance(trc)` (`JSStyleNode`, `JSDisplayNode`). A canvas has
-  `CanvasHandler::m_JsObj`, traced by its parent and by its context.
+  `CanvasHandler::m_JsObj`, traced by its parent and by its context. It's only for them to trace: what finds
+  a canvas otherwise than by being given it by JS (its number, its id, the canvas above or next to another)
+  gives JS `JSCanvas::LiveObject(handler)`, which is empty for a canvas the collector found dead and didn't
+  delete yet, where `m_JsObj` refers to nothing that can be read.
 - Event listeners aren't roots: they are traced by their target (`ClassMapperWithEvents::traceEvents()`), so a target
   nobody references is collected with its listeners. One that waits for something calls `root()` until it's done.
 - A mouse or scroll event is only built for a canvas that has a listener for it or an `on<name>` function
@@ -1097,10 +1121,12 @@ OpenGL (compositor & WebGL):
   edge (one that is stretched would fade along its sides). In the shader of a 2D canvas `gl_FragCoord` is
   relative to the canvas, from its bottom left corner, in pixels, as with Metal (`getCoopFragmentShader()`
   defines it; from 2017 to December 2026 it was the one of the window).
-- An asynchronous test that cleans up after a failed assertion must not call `next()` before it throws
-  again: the runner then prints the test as a success and only logs the exception. Three tests of
-  `CanvasPixels.js` did (`done(true)` there removes what is displayed and leaves the result to the
-  exception), which hid the two bugs above on the OpenGL builds.
+- An asynchronous test is reported once what called its `next()` returned (`TestsRunner._endTest()`, since
+  2026-12-19): one that ends itself while it cleans up after a failed assertion (`finally { next(); }`) is
+  still failed by the exception that follows. Before, the runner printed such a test as a success and only
+  logged the exception: three tests of `CanvasPixels.js` hid the two bugs above on the OpenGL builds that
+  way, and one of `NSS.js` a difference of pixels for eight days. A count of tests that all pass says nothing
+  of a line `Uncaught` in the log: look for them.
 
 To update Skia: change the commit in `cmake/Dependencies.cmake`, fix the lists of `cmake/skia/CMakeLists.txt` if CMake complains, then
 compare the rendering of a few apps, not only the tests.
@@ -1483,9 +1509,21 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   `nunjucks` is read when a template is first compiled, and `dom/standard.js` only for `dom="standard"`
   (`preload.js` requires it from `__nidiumPreload()`).
 - Inline `style=` and `on:` attributes are compiled once per text (`framework/core/inline.js`). An inherited
-  style (`color`, `fontSize`...) is read by walking up the parents (`ElementStyle.readInherit()`;
+  style (`color`, `fontSize`...) is read by walking up the parents (`ElementStyle.accessors()`;
   `canvas.inherit` is what the canvas sets itself), and setting one paints the text under it again, not the
-  boxes nidium paints. The registries of a shadow root (tags, ids) hold their elements weakly.
+  boxes nidium paints. The registries of a shadow root (tags, ids) hold their elements weakly: by the number
+  of their canvas (`canvas.idx`), which `document.getCanvasByIdx()` gives the element of, and nothing once
+  the collector found it dead (`ShadowRoot.key()`, `ShadowRoot.Of()`).
+- What runs for each element that is created is measured (`demos/perf/README.md` has the numbers: 1.8 us
+  for `Elements.Create("span")`, 2.3 with a class of four styles). Three things cost more than the rest
+  of it together until 2026-12-19, and are what not to write there again: a `WeakRef` per element (1 us:
+  the engine keeps each target until the end of the job), a property made by `Object.defineProperty()` in
+  a constructor (0.8 us: `element.style` knows its element by a private field, `StyleBase` in
+  `lib/ElementsStyles.js`), and a property read or written by a name that changes at each call in code
+  every style shares (`element[this.name]`, `style[prop]`: 0.2 us each, ten times a name written in the
+  code). The accessors of a style are therefore compiled for it (`ElementStyle.accessors()`, a
+  `new Function` per style when the framework loads, half a millisecond in all), and `_mergeStyle()`
+  stores each style of a class through a function compiled for its name.
 - A custom element is a class extending `Elements.Element`, registered with `Elements.name = cls` then `ElementStyle.Inherit(cls)`
   (also needed for an intermediate base class). Define them in an `<assets>` script, it runs before the layout is created.
 - Scripts share one global scope: `const` at the top level of two scripts collide.
@@ -2060,7 +2098,7 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-19): the 236 server tests, the C++ tests (167, and the 74 of `src/Loop`) and the 851
+- Results on V8 (2026-12-19): the 236 server tests, the C++ tests (167, and the 74 of `src/Loop`) and the 853
   frontend tests in 60 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.
