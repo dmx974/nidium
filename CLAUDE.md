@@ -110,7 +110,7 @@ cmake --build --preset release    # desktop and server in bin/
   the image. It's what a package has (`tools/package.py`) and what iOS runs. Checked on Windows (2026-12-21,
   `cmake --preset release -B build/embed -DNIDIUM_EMBED=ON -DNIDIUM_DEPS_FROZEN=ON -DNIDIUM_SERVER=OFF
   -DNIDIUM_BIN_DIR=<root>/build/embed/bin`, then `NIDIUM=build/embed/bin/nidium.exe tests/dom/run.sh`): the
-  879 frontend tests, also with `NIDIUM_NO_JIT=1`, and every suite of `tests/dom`, as with the files on disk.
+  frontend tests, also with `NIDIUM_NO_JIT=1`, and every suite of `tests/dom`, as with the files on disk.
   Until then a standard application didn't start in such a build: `require()` read every file of `embed://`
   as CommonJS, and `preload.js` requires `dom/standard.js`, a module (`JSModules.cpp`: a file that has the
   syntax of a module is one wherever it's read from). Not built so on Linux nor macOS since the merge of V8.
@@ -205,7 +205,7 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on Windows (release, OpenGL, 2026-12-21): the 240 server tests and the 879 frontend ones (62 suites) all
+Expected on Windows (release, OpenGL, 2026-12-21): the 241 server tests and the 880 frontend ones (62 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS upstream's
 `v8` branch passed, before the merge, the 203 server tests and 418 of the 420 frontend ones (`V8_PORT.md`; one
 less with `-DNIDIUM_STYLO=OFF`: the styled tree of `Display.js`), with Metal; its two OpenGL builds (see
@@ -313,7 +313,7 @@ runner: it's built and tested by hand, as this file says.
   what it found. A run that started isn't cancelled by a push
   (`cancel-in-progress: false`): the pushes that come meanwhile wait, and only the last one runs.
 - Green on both since 2026-12-19, the first builds of this fork on Linux and macOS since the merge of V8: the
-  build, the two gtest targets, the 248 tests of the server (the 240 of Windows and the ones of ctypes),
+  build, the two gtest targets, the tests of the server (the 241 of Windows and the 8 of ctypes),
   `tests/dom/run.sh interact`, and ten suites of the frontend that need no real GPU, audio device nor font
   (`Tests of the frontend that pass anywhere`). The whole frontend suite runs too and doesn't decide
   (`continue-on-error`). On Linux it has a PulseAudio whose output goes nowhere, for that step only (the runner
@@ -340,7 +340,7 @@ Other tools:
 - `NIDIUM_NO_JIT=1` runs the engine without anything that compiles to machine code (`--jitless`,
   `NidiumJS::Init()`): the interpreter of bytecode alone, no compiler, no compiled regular expressions, no
   WebAssembly. What a platform that forbids it would have (iOS): to see what an application costs there.
-  Everything passes with it on Windows (2026-12-21): the 240 server tests, the 879 frontend ones, and
+  Everything passes with it on Windows (2026-12-21): the server tests, the frontend ones, and
   `tests/dom/run.sh` (`interact`, `display`, `styles`, the four targets, and `wpt` without a file that passes
   less: an expectation of `wpt.expected` can end with `needs=WebAssembly`, and its file isn't run by an engine
   that has none; two files of `encoding/` take the `SharedArrayBuffer` constructor from it).
@@ -970,6 +970,17 @@ Rules for the code using it (`Binding/JSApi.h` and `Binding/ClassMapper.h` say t
 - The data of a function is its name (`JSUtils::DefineFunction()`, the methods of a class): the engine has no
   "callee", and what tells which native runs (`NIDIUM_WEBGL_DEBUG`) reads it there.
 - V8 converts to no integer of 64 bits: `JSUtils::ToInt64()`.
+- What V8 posts for the thread of an isolate (the steps and the end of a collection, `FinalizationRegistry`, the
+  timeout of `Atomics.waitAsync()`, its memory reducer) is run at the end of each turn of the loop
+  (`NidiumJS::RunPlatformTasks()`), and wakes the loop up when it's posted (`Binding/LoopPlatform.h`, upstream's
+  `98ed7609`, here since 2026-12-21): the platform V8 is given wraps the default one, a task posted for an isolate
+  that has a loop calls `NL_loop_wakeup()` from whatever thread posts it, and a delayed one has a timer of the loop
+  at its time (`armDelayed()`, at the end of a turn). Until then nothing made the loop turn for a task: it ran when
+  something else did (up to the tick of an idle application), and on an idle server never, so the promise of a
+  `waitAsync()` with a timeout was never settled. The jobs of the promises a task settles run after the tasks
+  (`JSAutoEntry::RunJobs()`), not at the next call into JS; they aren't counted as JS that ran (the frames, the
+  periodic collection). A `Thread` has no loop: its tasks run as before. An application at rest stays at rest
+  (measured on Windows: no frame run, and the processor time of 20 s is the same with and without).
 - `NidiumJS::maybeGC()` is called by the loop at each tick. It runs the tasks V8 gave its platform (the steps of
   its incremental collections are some of them), and asks for a collection every 3 s when some JS ran since the
   last one and may have left garbage: native objects were created (`ClassMapper` objects, counted in
@@ -2372,7 +2383,7 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-21): the 240 server tests, the C++ tests (167, and the 79 of `src/Loop`) and the 879
+- Results on V8 (2026-12-21): the 241 server tests, the C++ tests (167, and the 79 of `src/Loop`) and the 880
   frontend tests in 62 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.
