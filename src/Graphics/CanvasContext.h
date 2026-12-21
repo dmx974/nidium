@@ -22,6 +22,8 @@
 #include "Graphics/GLState.h"
 #include "Graphics/GLContext.h"
 
+class SkSurface;
+
 namespace Nidium {
 namespace Binding {
 class Canvas2DContext;
@@ -241,9 +243,56 @@ public:
             isn't to be drawn with preComposeOn() either)
         */
         bool empty = false;
+        /*
+            Set with a null image : the image is made when the canvas is
+            drawn, from what the window shows under it by then
+            (composeLate() : a shader that reads n_backdrop, without OpenGL).
+            |size| is the one the image will have, |surface| the one of what
+            the canvas draws on, |reach| how far around the canvas it reads,
+            in pixels.
+        */
+        bool late        = false;
+        SkISize size     = { 0, 0 };
+        SkISize surface  = { 0, 0 };
+        float reach      = 0;
     };
 
     virtual sk_sp<SkImage> composeImage(Composed *info)
+    {
+        return nullptr;
+    }
+
+    /* What a late image reads of the window */
+    struct Backdrop
+    {
+        /* The window as it's drawn so far, null when it's only asked about */
+        SkSurface *window = nullptr;
+        SkISize windowSize = { 0, 0 };
+        /* The pixels that are read, from the top of the window ; empty : none */
+        SkIRect rect = SkIRect::MakeEmpty();
+        /* Where the surface of the canvas is in the window (what holds it, when it's transformed) */
+        SkRect at = SkRect::MakeEmpty();
+        /* What these pixels are made of : the same number is the same pixels. 0 : unknown */
+        uint64_t under = 0;
+    };
+
+    /*
+        For a late image. lateContent() : what composeImage() says in
+        Composed::content, for what the image will be once made from this
+        backdrop. lateReads() : whether making it reads the window again (the
+        pixels of the same |under| are kept). composeLate() makes the image.
+    */
+    virtual uint64_t lateContent(const Backdrop &backdrop)
+    {
+        return 0;
+    }
+
+    virtual bool lateReads(const Backdrop &backdrop)
+    {
+        return true;
+    }
+
+    virtual sk_sp<SkImage> composeLate(const Backdrop &backdrop)
     {
         return nullptr;
     }

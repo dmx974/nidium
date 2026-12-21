@@ -125,9 +125,10 @@ public:
     /*
         A texture of the context (the current one) that is |texture|, an
         id<MTLTexture> of the device of nidium : the same memory. The last one
-        is kept, 0 if it can't be done.
+        of each |slot| (0 or 1) is kept, 0 if it can't be done. It's left
+        bound to the texture unit that is active.
     */
-    uint32_t wrapMetalTexture(void *texture);
+    uint32_t wrapMetalTexture(void *texture, int slot = 0);
 
     /*
         What the context (the current one) draws from now on is executed by
@@ -191,9 +192,9 @@ private:
 #endif
 
     /* wrapMetalTexture() : the id<MTLTexture>, its EGLImage and its texture */
-    void *m_Wrapped         = nullptr;
-    void *m_WrappedImage    = nullptr;
-    uint32_t m_WrappedTexture = 0;
+    void *m_Wrapped[2]           = { nullptr, nullptr };
+    void *m_WrappedImage[2]      = { nullptr, nullptr };
+    uint32_t m_WrappedTexture[2] = { 0, 0 };
 };
 
 } // namespace Graphics

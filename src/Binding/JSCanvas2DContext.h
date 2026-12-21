@@ -172,6 +172,12 @@ public:
 
     void drawTexture(uint32_t textureID, bool border);
     sk_sp<SkImage> composeImage(Composed *info) override;
+#ifdef NIDIUM_METAL
+    /* A shader that reads n_backdrop : its image is made when the canvas is drawn */
+    uint64_t lateContent(const Backdrop &backdrop) override;
+    bool lateReads(const Backdrop &backdrop) override;
+    sk_sp<SkImage> composeLate(const Backdrop &backdrop) override;
+#endif
     sk_sp<SkPicture> composePicture(double opacity, bool *flat) override;
 
 

@@ -12,9 +12,10 @@
 
 #include "include/core/SkImage.h"
 #include "include/core/SkPoint.h"
+#include "include/core/SkRect.h"
 #include "include/core/SkRefCnt.h"
-
-class SkSurface;
+#include "include/core/SkSize.h"
+#include "include/core/SkSurface.h"
 
 namespace Nidium {
 namespace Graphics {
@@ -32,6 +33,15 @@ struct _Vertices;
     used as it is) in an IOSurface, which the compositor draws as the image
     of the canvas. A shader sees what it does with OpenGL (n_texture,
     n_Resolution, n_Padding, gl_FragCoord relative to the canvas).
+
+    A shader that reads n_backdrop gets what the window shows under the
+    canvas : the program is then run when the canvas is drawn in the window,
+    once what is under it was (Backdrop, CanvasContext::composeLate()). Skia
+    copies that part of the window, upside down as OpenGL has its textures,
+    in a surface ANGLE reads, and ANGLE copies it in a texture of its own to
+    make its mipmaps (the blurs of texture2D(n_backdrop, uv, bias)). The copy
+    is kept with what identifies its pixels : the program run again over the
+    same backdrop reads nothing of the window.
 
     The IOSurface has the size of the canvas, plus what the vertices moved
     out of it need on each side : the image then starts before the canvas.
@@ -68,13 +78,44 @@ public:
         return m_DrawCount;
     }
 
+    /* What the program reads of the window, see CanvasContext::Backdrop */
+    struct Backdrop
+    {
+        SkSurface *window  = nullptr;
+        SkISize windowSize = { 0, 0 };
+        SkIRect rect       = SkIRect::MakeEmpty();
+        SkRect at          = SkRect::MakeEmpty();
+        uint64_t under     = 0;
+    };
+
+    /* The shader reads n_backdrop : render() is to be given one */
+    bool readsBackdrop() const
+    {
+        return m_Uniforms.backdrop != -1;
+    }
+
+    /* The backdrop render() would use as it is */
+    bool hasBackdrop(const Backdrop &backdrop) const;
+
+    /*
+        The size of the image render() gives for |content|, and its |origin|,
+        without running anything
+    */
+    SkISize measure(SkSurface *content, float padding, float windowWidth,
+                    float windowHeight, SkIPoint *origin);
+
+    /* Whether render() would run the program : false, the image it gave last is still right */
+    bool pending(SkSurface *content, float padding, float windowWidth,
+                 float windowHeight, const Backdrop *backdrop = nullptr);
+
     /*
         Runs the program over |content|. |padding| is in pixels, as the size
         of the window. |origin| : where the image is, relative to the canvas
         (negative when vertices are out of it).
     */
     sk_sp<SkImage> render(SkSurface *content, float padding, float windowWidth,
-                          float windowHeight, SkIPoint *origin);
+                          float windowHeight, SkIPoint *origin,
+                          const Backdrop *backdrop = nullptr);
 
     ShaderLayer() = default;
 
@@ -82,6 +123,8 @@ private:
     bool link(const char *fragment[], int count);
     /* Updates m_Outsets for a canvas of this size */
     void updateOutsets(int width, int height, float windowWidth, float windowHeight);
+    /* The same place of the canvas in the same backdrop : the uniforms about it are the same */
+    bool samePlace(const Backdrop *backdrop) const;
 
     ANGLEContext *m_ANGLE     = nullptr;
     struct _Vertices *m_Grid  = nullptr;
@@ -105,6 +148,22 @@ private:
     */
     int m_Outsets[4]          = { 0, 0, 0, 0 };
 
+    /*
+        The backdrop : the surface Skia copies the window in, the texture of
+        the context that has its mipmaps with the framebuffer it's copied
+        through, and what the last copy was (0 : none, or unknown pixels)
+    */
+    sk_sp<SkSurface> m_BackdropSurface;
+    uint32_t m_BackdropTexture     = 0;
+    uint32_t m_BackdropFramebuffer = 0;
+    int m_BackdropSize[2]          = { 0, 0 };
+    uint64_t m_BackdropUnder       = 0;
+    /* What the uniforms were set for */
+    bool m_BackdropGiven           = false;
+    SkIRect m_BackdropRect         = SkIRect::MakeEmpty();
+    SkRect m_BackdropAt            = SkRect::MakeEmpty();
+    SkISize m_BackdropWindow       = { 0, 0 };
+
     struct
     {
         int32_t resolution    = -1;
@@ -113,6 +172,9 @@ private:
         int32_t modifierScale = -1;
         int32_t layerScale    = -1;
         int32_t layerOffset   = -1;
+        int32_t backdrop      = -1;
+        int32_t backdropRect  = -1;
+        int32_t backdropMap   = -1;
     } m_Uniforms;
 };
 

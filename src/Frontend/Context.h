@@ -579,6 +579,16 @@ private:
         */
         SkIRect backdrop = SkIRect::MakeEmpty();
         uint64_t under = 0;
+        /*
+            An image that is made when it's drawn, from the window under it
+            (CanvasContext::composeLate()) : what it reads, and whether it has
+            to read it again
+        */
+        bool late = false;
+        bool readsAgain = false;
+        SkIRect reads = SkIRect::MakeEmpty();
+        SkRect readsAt = SkRect::MakeEmpty();
+        uint64_t readsUnder = 0;
     };
 
     std::vector<Composition> m_Drawn;

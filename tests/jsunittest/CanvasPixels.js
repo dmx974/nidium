@@ -2352,23 +2352,35 @@ Tests.registerAsync("Canvas shader, n_backdrop", function(next) {
     program.uniform1f(program.getUniformLocation("shift"), 70 * RATIO);
 
     readScreen(function(screen) {
-        [box, over, beside].forEach(function(c) { c.removeFromParent(); });
-
-        // Metal builds don't give the backdrop yet : the shaders compile, n_backdrop is black
-        var black = [0, 0, 0, 255];
-        if (screen(60, 380).join() == black.join() && screen(40, 380).join() == black.join()) {
-            console.log("n_backdrop isn't given by this build (Metal) : skipped");
-            next();
-            return;
+        try {
+            assertColor(screen(20, 380), RED, "the box, out of the shader canvas");
+            assertColor(screen(40, 380), GREEN, "the box, under the shader canvas");
+            assertColor(screen(60, 380), WHITE, "the window, under the shader canvas");
+            // 70 pixels on the left : the box as the window shows it, under the other shader canvas (green)
+            assertColor(screen(115, 380), RED, "what the window shows, read in the margin");
+            assertColor(screen(140, 380), WHITE, "the window, read in the margin");
+        } catch (e) {
+            [box, over, beside].forEach(function(c) { c.removeFromParent(); });
+            throw e;
         }
 
-        assertColor(screen(20, 380), RED, "the box, out of the shader canvas");
-        assertColor(screen(40, 380), GREEN, "the box, under the shader canvas");
-        assertColor(screen(60, 380), WHITE, "the window, under the shader canvas");
-        // 70 pixels on the left : the box as the window shows it, under the other shader canvas (green)
-        assertColor(screen(115, 380), RED, "what the window shows, read in the margin");
-        assertColor(screen(140, 380), WHITE, "the window, read in the margin");
-        next();
+        // What is under changes and the shader canvases don't : they show it (a backdrop that is kept is the same pixels)
+        ctx.fillStyle = "#00ff00";
+        ctx.fillRect(0, 0, 40, 40);
+
+        readScreen(function(screen) {
+            var mismatches = document.getFrameStats().mismatches;
+
+            [box, over, beside].forEach(function(c) { c.removeFromParent(); });
+
+            assertColor(screen(20, 380), GREEN, "the box drawn again, out of the shader canvas");
+            assertColor(screen(40, 380), RED, "the box drawn again, under the shader canvas");
+            assertColor(screen(60, 380), WHITE, "the window, still, under the shader canvas");
+            assertColor(screen(115, 380), GREEN, "the box drawn again, read in the margin");
+            // NIDIUM_VERIFY_REDRAW=1 : the parts that were drawn are the window drawn as a whole
+            Assert(!mismatches, mismatches + " frames drew a part of the window that isn't what the whole window is");
+            next();
+        });
     });
 }, 3000);
 

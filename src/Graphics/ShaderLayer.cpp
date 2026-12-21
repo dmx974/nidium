@@ -22,6 +22,15 @@
 
 #include <angle_entry_points.h>
 
+#include <ctype.h>
+#include <string.h>
+
+#include <string>
+
+#include "include/core/SkCanvas.h"
+#include "include/core/SkPaint.h"
+#include "include/core/SkSurface.h"
+
 /* As the GLState */
 #define SHADER_LAYER_GRID_RESOLUTION 4
 /* The room for the vertices out of the canvas grows by steps, in pixels */
@@ -67,6 +76,23 @@ static const char *g_FragmentPrologue
       "uniform vec2 n_Position;\n"
       "uniform vec2 n_Resolution;\n"
       "uniform float n_Padding;\n"
+      /*
+          What the window shows under the canvas and around it. n_BackdropRect :
+          where, in pixels of the window from its bottom left ; n_BackdropCoord :
+          the current fragment in it. _nm_BackdropMap : from a pixel of the
+          framebuffer to one of the window. Its edge is repeated out of it, as
+          with OpenGL : setShader() gives its reads to _nm_backdrop2D().
+      */
+      "uniform sampler2D n_backdrop;\n"
+      "uniform vec4 n_BackdropRect;\n"
+      "uniform vec4 _nm_BackdropMap;\n"
+      "vec2 n_BackdropCoord;\n"
+      "vec4 _nm_backdrop2D(sampler2D s, vec2 uv) {\n"
+      "    return texture2D(s, uv);\n"
+      "}\n"
+      "vec4 _nm_backdrop2D(sampler2D s, vec2 uv, float bias) {\n"
+      "    return texture2D(s, uv, bias);\n"
+      "}\n"
       "varying vec2 n_TexCoord;\n"
       "vec4 _nm_gl_FragCoord;\n"
       "bool _nm_outside(vec2 uv) {\n"
@@ -88,6 +114,8 @@ static const char *g_FragmentPrologue
       "    _nm_gl_FragCoord.y > n_Resolution.y) {\n"
       "     gl_FragColor = texture2D(n_texture, n_TexCoord.xy);\n"
       "} else {\n"
+      "    n_BackdropCoord = (gl_FragCoord.xy * _nm_BackdropMap.xy + _nm_BackdropMap.zw"
+      " - n_BackdropRect.xy) / n_BackdropRect.zw;\n"
       "    user_redefined_main();\n"
       "}\n"
       "}\n"
@@ -248,6 +276,17 @@ bool ShaderLayer::link(const char *fragment[], int count)
     m_Uniforms.modifierScale = GL_GetUniformLocation(program, "u_modifierScale");
     m_Uniforms.layerScale    = GL_GetUniformLocation(program, "u_layerScale");
     m_Uniforms.layerOffset   = GL_GetUniformLocation(program, "u_layerOffset");
+    m_Uniforms.backdrop      = GL_GetUniformLocation(program, "n_backdrop");
+    m_Uniforms.backdropRect  = GL_GetUniformLocation(program, "n_BackdropRect");
+    m_Uniforms.backdropMap   = GL_GetUniformLocation(program, "_nm_BackdropMap");
+
+    if (m_Uniforms.backdrop != -1) {
+        /* The canvas is on the unit 0 */
+        GL_Uniform1i(m_Uniforms.backdrop, 1);
+    }
+
+    /* Nothing was given to this program yet */
+    m_BackdropGiven = false;
 
     return true;
 }
@@ -258,7 +297,45 @@ bool ShaderLayer::setShader(const char *source)
         return false;
     }
 
-    const char *sources[] = { g_FragmentPrologue, source };
+    /*
+        texture2D() is the one of the prologue for the shader, which gives
+        nothing out of a texture : the backdrop is read as it is
+    */
+    std::string text(source);
+    const char *sampler = "n_backdrop";
+    auto named = [](char c) {
+        return isalnum(static_cast<unsigned char>(c)) || c == '_';
+    };
+
+    for (size_t at = text.find("texture2D"); at != std::string::npos;
+         at = text.find("texture2D", at + 1)) {
+        size_t next = at + strlen("texture2D");
+
+        if (at > 0 && named(text[at - 1])) {
+            continue;
+        }
+
+        while (next < text.size() && isspace(static_cast<unsigned char>(text[next]))) {
+            next++;
+        }
+
+        if (next >= text.size() || text[next] != '(') {
+            continue;
+        }
+
+        for (next++; next < text.size() && isspace(static_cast<unsigned char>(text[next]));) {
+            next++;
+        }
+
+        if (text.compare(next, strlen(sampler), sampler) != 0
+            || (next + strlen(sampler) < text.size() && named(text[next + strlen(sampler)]))) {
+            continue;
+        }
+
+        text.replace(at, strlen("texture2D"), "_nm_backdrop2D");
+    }
+
+    const char *sources[] = { g_FragmentPrologue, text.c_str() };
 
     return this->link(sources, 2);
 }
@@ -333,9 +410,73 @@ void ShaderLayer::updateOutsets(int width, int height, float windowWidth,
     }
 }
 
+bool ShaderLayer::hasBackdrop(const Backdrop &backdrop) const
+{
+    return backdrop.under != 0 && backdrop.under == m_BackdropUnder && m_BackdropTexture
+           && m_BackdropSize[0] == backdrop.rect.width()
+           && m_BackdropSize[1] == backdrop.rect.height();
+}
+
+bool ShaderLayer::samePlace(const Backdrop *backdrop) const
+{
+    if (!backdrop || !this->readsBackdrop()) {
+        return true;
+    }
+
+    return m_BackdropGiven && m_BackdropRect == backdrop->rect && m_BackdropAt == backdrop->at
+           && m_BackdropWindow == backdrop->windowSize;
+}
+
+SkISize ShaderLayer::measure(SkSurface *content, float padding, float windowWidth,
+                             float windowHeight, SkIPoint *origin)
+{
+    if (!content) {
+        return SkISize::MakeEmpty();
+    }
+
+    bool sameGeometry = !m_Dirty && m_Geometry[0] == padding && m_Geometry[1] == windowWidth
+                        && m_Geometry[2] == windowHeight;
+
+    if (!sameGeometry) {
+        /* As render() will : it only grows */
+        this->updateOutsets(content->width(), content->height(), windowWidth, windowHeight);
+    }
+
+    origin->set(-m_Outsets[0], -m_Outsets[1]);
+
+    return SkISize::Make(content->width() + m_Outsets[0] + m_Outsets[2],
+                         content->height() + m_Outsets[1] + m_Outsets[3]);
+}
+
+bool ShaderLayer::pending(SkSurface *content, float padding, float windowWidth,
+                          float windowHeight, const Backdrop *backdrop)
+{
+    SkIPoint origin;
+    void *texture = MetalContext::TextureOf(content);
+
+    if (!texture || !m_Program) {
+        return false;
+    }
+
+    SkISize size = this->measure(content, padding, windowWidth, windowHeight, &origin);
+
+    if (m_Dirty || m_Geometry[0] != padding || m_Geometry[1] != windowWidth
+        || m_Geometry[2] != windowHeight || texture != m_ContentTexture
+        || content->generationID() != m_ContentVersion || m_ANGLE->width() != size.width()
+        || m_ANGLE->height() != size.height()) {
+        return true;
+    }
+
+    if (!backdrop || !this->readsBackdrop()) {
+        return false;
+    }
+
+    return !this->samePlace(backdrop) || (!backdrop->rect.isEmpty() && !this->hasBackdrop(*backdrop));
+}
+
 sk_sp<SkImage> ShaderLayer::render(SkSurface *content, float padding,
                                    float windowWidth, float windowHeight,
-                                   SkIPoint *origin)
+                                   SkIPoint *origin, const Backdrop *backdrop)
 {
     GrDirectContext *gr = SkiaContext::GetGrContext();
     /* Also has Skia draw what the canvas still waits for */
@@ -343,6 +484,10 @@ sk_sp<SkImage> ShaderLayer::render(SkSurface *content, float padding,
 
     if (!gr || !texture || !m_Program) {
         return nullptr;
+    }
+
+    if (!this->readsBackdrop()) {
+        backdrop = nullptr;
     }
 
     int width  = content->width();
@@ -365,8 +510,11 @@ sk_sp<SkImage> ShaderLayer::render(SkSurface *content, float padding,
     uint32_t version = content->generationID();
     bool sameContent = texture == m_ContentTexture && version == m_ContentVersion;
     bool sameSize    = m_ANGLE->width() == layerWidth && m_ANGLE->height() == layerHeight;
+    /* The window is read : it shows something else under the canvas, or nobody knows what */
+    bool reads = backdrop && backdrop->window && !backdrop->rect.isEmpty()
+                 && !this->hasBackdrop(*backdrop);
 
-    if (sameContent && sameSize && sameGeometry) {
+    if (sameContent && sameSize && sameGeometry && !reads && this->samePlace(backdrop)) {
         /* Nothing changed since the last frame : what was drawn is still right */
         return m_ANGLE->image();
     }
@@ -377,6 +525,52 @@ sk_sp<SkImage> ShaderLayer::render(SkSurface *content, float padding,
         of the last frame.
     */
     uint64_t drawn = sameContent ? 0 : MetalContext::SignalWhenDrawn(gr, content);
+    void *under    = nullptr;
+
+    if (reads) {
+        const int w = backdrop->rect.width(), h = backdrop->rect.height();
+
+        if (!m_BackdropSurface || m_BackdropSurface->width() != w
+            || m_BackdropSurface->height() != h) {
+            m_BackdropSurface = backdrop->window->makeSurface(
+                backdrop->window->imageInfo().makeWH(w, h));
+        }
+
+        /* The window itself when it can be a texture, or a copy of this part */
+        sk_sp<SkImage> image = backdrop->window->makeTemporaryImage();
+        SkRect from          = SkRect::Make(backdrop->rect);
+
+        if (!image) {
+            image = backdrop->window->makeImageSnapshot(backdrop->rect);
+            from  = SkRect::MakeIWH(w, h);
+        }
+
+        if (m_BackdropSurface && image) {
+            SkCanvas *canvas = m_BackdropSurface->getCanvas();
+            SkPaint paint;
+
+            paint.setBlendMode(SkBlendMode::kSrc);
+
+            /* The first row of a texture of OpenGL is the bottom of the picture */
+            canvas->save();
+            canvas->resetMatrix();
+            canvas->translate(0, h);
+            canvas->scale(1, -1);
+            canvas->drawImageRect(image, from, SkRect::MakeIWH(w, h), SkSamplingOptions(),
+                                  &paint, SkCanvas::kStrict_SrcRectConstraint);
+            canvas->restore();
+
+            /* Nothing else is drawn on the window while it's read */
+            image.reset();
+
+            if ((under = MetalContext::TextureOf(m_BackdropSurface.get()))) {
+                uint64_t copied = MetalContext::SignalWhenDrawn(gr, m_BackdropSurface.get());
+
+                /* Signaled in their order : the last one is after the others */
+                drawn = copied ? copied : drawn;
+            }
+        }
+    }
 
     if (!m_ANGLE->makeCurrent()) {
         return nullptr;
@@ -403,6 +597,44 @@ sk_sp<SkImage> ShaderLayer::render(SkSurface *content, float padding,
 
     if (!source) {
         return nullptr;
+    }
+
+    if (under) {
+        const int w = backdrop->rect.width(), h = backdrop->rect.height();
+        uint32_t copy = m_ANGLE->wrapMetalTexture(under, 1);
+
+        if (copy) {
+            if (!m_BackdropTexture) {
+                GL_GenTextures(1, &m_BackdropTexture);
+                GL_GenFramebuffers(1, &m_BackdropFramebuffer);
+            }
+
+            GL_BindFramebuffer(GL_FRAMEBUFFER, m_BackdropFramebuffer);
+            GL_FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, copy, 0);
+
+            GL_ActiveTexture(GL_TEXTURE1);
+            GL_BindTexture(GL_TEXTURE_2D, m_BackdropTexture);
+
+            if (m_BackdropSize[0] != w || m_BackdropSize[1] != h) {
+                GL_TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                              nullptr);
+                GL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+                GL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                GL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                GL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+                m_BackdropSize[0] = w;
+                m_BackdropSize[1] = h;
+            }
+
+            /* A texture of its own : the mipmaps make a cheap blur, texture2D(n_backdrop, uv, bias) */
+            GL_CopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
+            GL_GenerateMipmap(GL_TEXTURE_2D);
+
+            GL_ActiveTexture(GL_TEXTURE0);
+
+            m_BackdropUnder = backdrop->under;
+        }
     }
 
     GL_BindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -432,6 +664,37 @@ sk_sp<SkImage> ShaderLayer::render(SkSurface *content, float padding,
     if (m_Uniforms.modifierScale != -1) {
         /* The deformations are relative to the window, as with OpenGL */
         GL_Uniform2f(m_Uniforms.modifierScale, windowWidth / width, windowHeight / height);
+    }
+
+    if (backdrop) {
+        const SkIRect &rect = backdrop->rect;
+        /* Counted from the bottom of the window, as gl_FragCoord is */
+        const float windowBottom = static_cast<float>(backdrop->windowSize.height());
+
+        if (m_Uniforms.backdropRect != -1) {
+            if (rect.isEmpty()) {
+                /* Nothing of it is in the window */
+                GL_Uniform4f(m_Uniforms.backdropRect, 0, 0, 1, 1);
+            } else {
+                GL_Uniform4f(m_Uniforms.backdropRect, rect.left(), windowBottom - rect.bottom(),
+                             rect.width(), rect.height());
+            }
+        }
+
+        if (m_Uniforms.backdropMap != -1) {
+            /* A pixel of the canvas is one of the window, unless the canvas is transformed */
+            const float scaleX = backdrop->at.width() / width;
+            const float scaleY = backdrop->at.height() / height;
+
+            GL_Uniform4f(m_Uniforms.backdropMap, scaleX, scaleY,
+                         backdrop->at.left() - m_Outsets[0] * scaleX,
+                         windowBottom - backdrop->at.bottom() - m_Outsets[3] * scaleY);
+        }
+
+        m_BackdropGiven  = true;
+        m_BackdropRect   = rect;
+        m_BackdropAt     = backdrop->at;
+        m_BackdropWindow = backdrop->windowSize;
     }
 
     /* The canvas is a part of the framebuffer : -1..1 of the canvas to the one of the layer */

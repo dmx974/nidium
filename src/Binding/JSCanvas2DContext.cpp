@@ -2153,8 +2153,24 @@ sk_sp<SkImage> Canvas2DContext::composeImage(Composed *info)
         Graphics::CanvasHandler *handler = this->getHandler();
         float ratio = Interface::SystemInterface::GetInstance()->backingStorePixelRatio();
         UIInterface *ui = Interface::__NidiumUI;
+        SkSurface *surface = m_Skia->getSurface().get();
 
-        image = m_ShaderLayer->render(m_Skia->getSurface().get(),
+        if (m_ShaderLayer->readsBackdrop() && surface) {
+            /*
+                It reads what the window shows under the canvas : run once
+                that is drawn, see composeLate()
+            */
+            info->size = m_ShaderLayer->measure(surface, handler ? handler->p_Coating * ratio : 0,
+                                                ui->getWidth() * ratio, ui->getHeight() * ratio,
+                                                &info->origin);
+            info->surface = SkISize::Make(surface->width(), surface->height());
+            info->reach   = (m_BackdropMargin > 0 ? m_BackdropMargin : 0.f) * ratio;
+            info->late    = !info->size.isEmpty();
+
+            return nullptr;
+        }
+
+        image = m_ShaderLayer->render(surface,
                                       handler ? handler->p_Coating * ratio : 0,
                                       ui->getWidth() * ratio, ui->getHeight() * ratio,
                                       &info->origin);
@@ -2186,6 +2202,63 @@ sk_sp<SkImage> Canvas2DContext::composeImage(Composed *info)
 }
 
 #ifdef NIDIUM_METAL
+static Graphics::ShaderLayer::Backdrop LayerBackdrop(const Graphics::CanvasContext::Backdrop &from)
+{
+    Graphics::ShaderLayer::Backdrop backdrop;
+
+    backdrop.window     = from.window;
+    backdrop.windowSize = from.windowSize;
+    backdrop.rect       = from.rect;
+    backdrop.at         = from.at;
+    backdrop.under      = from.under;
+
+    return backdrop;
+}
+
+uint64_t Canvas2DContext::lateContent(const Backdrop &from)
+{
+    if (!m_ShaderLayer || from.under == 0) {
+        /* Nobody knows what it reads : it's drawn again */
+        return 0;
+    }
+
+    Graphics::CanvasHandler *handler = this->getHandler();
+    float ratio = Interface::SystemInterface::GetInstance()->backingStorePixelRatio();
+    UIInterface *ui = Interface::__NidiumUI;
+    Graphics::ShaderLayer::Backdrop backdrop = LayerBackdrop(from);
+
+    /* What drawCount() will be once composeLate() ran */
+    return m_ShaderLayer->drawCount()
+           + (m_ShaderLayer->pending(m_Skia->getSurface().get(),
+                                     handler ? handler->p_Coating * ratio : 0,
+                                     ui->getWidth() * ratio, ui->getHeight() * ratio, &backdrop)
+                  ? 1 : 0);
+}
+
+bool Canvas2DContext::lateReads(const Backdrop &from)
+{
+    return !m_ShaderLayer || from.rect.isEmpty() ? false
+                                                 : !m_ShaderLayer->hasBackdrop(LayerBackdrop(from));
+}
+
+sk_sp<SkImage> Canvas2DContext::composeLate(const Backdrop &from)
+{
+    if (!m_ShaderLayer) {
+        return nullptr;
+    }
+
+    Graphics::CanvasHandler *handler = this->getHandler();
+    float ratio = Interface::SystemInterface::GetInstance()->backingStorePixelRatio();
+    UIInterface *ui = Interface::__NidiumUI;
+    Graphics::ShaderLayer::Backdrop backdrop = LayerBackdrop(from);
+    SkIPoint origin;
+
+    return m_ShaderLayer->render(m_Skia->getSurface().get(),
+                                 handler ? handler->p_Coating * ratio : 0,
+                                 ui->getWidth() * ratio, ui->getHeight() * ratio, &origin,
+                                 &backdrop);
+}
+
 bool Canvas2DContext::useShaderLayer()
 {
     if (!m_ShaderLayer) {
@@ -2200,16 +2273,10 @@ uint32_t Canvas2DContext::attachShader(const char *string)
 {
 #ifdef NIDIUM_METAL
     /*
-        No OpenGL : the program is run by ANGLE, see Graphics::ShaderLayer.
-        The backdrop isn't given there yet : n_backdrop is declared (and left
-        unbound) so that the shaders that read it compile.
+        No OpenGL : the program is run by ANGLE, see Graphics::ShaderLayer,
+        which also has what a shader is given (n_backdrop...)
     */
-    std::string source = std::string("uniform sampler2D n_backdrop;\n"
-                                     "#define n_BackdropRect vec4(0.0, 0.0, 1.0, 1.0)\n"
-                                     "#define n_BackdropCoord vec2(0.0)\n")
-                         + string;
-
-    if (!this->useShaderLayer() || !m_ShaderLayer->setShader(source.c_str())) {
+    if (!this->useShaderLayer() || !m_ShaderLayer->setShader(string)) {
         return 0;
     }
 

@@ -307,9 +307,11 @@ ANGLEContext::~ANGLEContext()
     EGLDisplay display = Display();
 
 #ifdef NIDIUM_METAL
-    if (m_WrappedImage && this->makeCurrent()) {
-        GL_DeleteTextures(1, &m_WrappedTexture);
-        EGL_DestroyImage(display, static_cast<EGLImage>(m_WrappedImage));
+    for (int slot = 0; slot < 2; slot++) {
+        if (m_WrappedImage[slot] && this->makeCurrent()) {
+            GL_DeleteTextures(1, &m_WrappedTexture[slot]);
+            EGL_DestroyImage(display, static_cast<EGLImage>(m_WrappedImage[slot]));
+        }
     }
 #endif
 
@@ -750,21 +752,23 @@ sk_sp<SkImage> ANGLEContext::image()
 #endif
 
 #ifdef NIDIUM_METAL
-uint32_t ANGLEContext::wrapMetalTexture(void *texture)
+uint32_t ANGLEContext::wrapMetalTexture(void *texture, int slot)
 {
     EGLDisplay display = Display();
 
-    if (texture == m_Wrapped && m_WrappedTexture) {
-        return m_WrappedTexture;
+    slot = slot ? 1 : 0;
+
+    if (texture == m_Wrapped[slot] && m_WrappedTexture[slot]) {
+        return m_WrappedTexture[slot];
     }
 
-    if (m_WrappedImage) {
-        GL_DeleteTextures(1, &m_WrappedTexture);
-        EGL_DestroyImage(display, static_cast<EGLImage>(m_WrappedImage));
+    if (m_WrappedImage[slot]) {
+        GL_DeleteTextures(1, &m_WrappedTexture[slot]);
+        EGL_DestroyImage(display, static_cast<EGLImage>(m_WrappedImage[slot]));
 
-        m_WrappedImage   = nullptr;
-        m_WrappedTexture = 0;
-        m_Wrapped        = nullptr;
+        m_WrappedImage[slot]   = nullptr;
+        m_WrappedTexture[slot] = 0;
+        m_Wrapped[slot]        = nullptr;
     }
 
     if (!texture) {
@@ -780,14 +784,14 @@ uint32_t ANGLEContext::wrapMetalTexture(void *texture)
         return 0;
     }
 
-    GL_GenTextures(1, &m_WrappedTexture);
-    GL_BindTexture(GL_TEXTURE_2D, m_WrappedTexture);
+    GL_GenTextures(1, &m_WrappedTexture[slot]);
+    GL_BindTexture(GL_TEXTURE_2D, m_WrappedTexture[slot]);
     GL_EGLImageTargetTexture2DOES(GL_TEXTURE_2D, image);
 
-    m_WrappedImage = image;
-    m_Wrapped      = texture;
+    m_WrappedImage[slot] = image;
+    m_Wrapped[slot]      = texture;
 
-    return m_WrappedTexture;
+    return m_WrappedTexture[slot];
 }
 
 void ANGLEContext::waitEvent(void *event, uint64_t value)

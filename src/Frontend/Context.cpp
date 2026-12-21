@@ -943,6 +943,60 @@ bool Context::frame(bool draw)
 
     composed.clear();
     composed.resize(compList.size());
+
+    /*
+        What the window shows in |rect| before a canvas is drawn : a number
+        made of everything that was drawn there before it (the canvases of
+        |composition| so far). The same canvases with the same pixels at the
+        same place give the same number. |sure| is left false when one of them
+        can't tell what it displays.
+    */
+    auto underOf = [&composition, &mix, &mixFloat](const SkIRect &rect, uint64_t under, bool *sure) {
+        under = mix(under, static_cast<uint64_t>(rect.left()) << 32 | static_cast<uint32_t>(rect.top()));
+        under = mix(under, static_cast<uint64_t>(rect.right()) << 32 | static_cast<uint32_t>(rect.bottom()));
+
+        for (const Composition &before : composition) {
+            if (before.content == 0) {
+                *sure = false;
+                break;
+            }
+
+            auto reads = [&rect](const int32_t *bounds) {
+                return SkIRect::Intersects(rect, SkIRect::MakeLTRB(bounds[0], bounds[1], bounds[2], bounds[3]));
+            };
+
+            if (before.effect != 0 && reads(before.effectBounds)) {
+                under = mix(under, before.effect);
+                under = mixFloat(under, before.opacity);
+
+                /* What of it shows */
+                for (float value : before.clip) {
+                    under = mixFloat(under, value);
+                }
+            }
+
+            if (!reads(before.bounds)) {
+                continue;
+            }
+
+            under = mix(under, reinterpret_cast<uintptr_t>(before.context));
+            under = mix(under, before.content);
+            under = mix(under, static_cast<uint64_t>(before.x) << 32 | static_cast<uint32_t>(before.y));
+
+            for (float value : { before.left, before.top, before.opacity, before.clip[0], before.clip[1], before.clip[2],
+                                 before.clip[3], before.stretchWidth, before.stretchHeight }) {
+                under = mixFloat(under, value);
+            }
+
+            /* Its transformation (CanvasHandler::m_Transform) */
+            for (float value : before.matrix) {
+                under = mixFloat(under, value);
+            }
+        }
+
+        return under;
+    };
+
     composition.clear();
     /* Every canvas tells whether its pixels changed */
     bool known = true;
@@ -1042,16 +1096,21 @@ bool Context::frame(bool draw)
         } else {
             CanvasContext::Composed info;
 
-            if ((item.image = canvasctx->composeImage(&info))) {
+            item.image = canvasctx->composeImage(&info);
+
+            if (item.image || info.late) {
+                /* A late image is made when the canvas is drawn : its size is known */
+                const SkISize imageSize = item.image ? item.image->dimensions() : info.size;
+
                 key.kind |= 4;
                 key.content = info.content;
                 key.x       = info.origin.x();
                 key.y       = info.origin.y();
-                key.width   = item.image->width();
-                key.height  = item.image->height();
+                key.width   = imageSize.width();
+                key.height  = imageSize.height();
 
                 /* The image starts before the canvas when it has more (deformed vertices) */
-                item.src = SkRect::MakeIWH(item.image->width(), item.image->height());
+                item.src = SkRect::Make(imageSize);
                 item.dst = item.src.makeOffset(com.left * ratio + info.origin.x(),
                                                com.top * ratio + info.origin.y());
 
@@ -1073,6 +1132,46 @@ bool Context::frame(bool draw)
                         stretchX = item.src.width() / item.dst.width();
                         stretchY = item.src.height() / item.dst.height();
                     }
+                }
+
+                if (info.late) {
+                    /*
+                        What it reads of the window : its canvas and |reach| around it, as everything
+                        that is drawn before it leaves them. The image is the same one while that is
+                        the same and the canvas has nothing else to show.
+                    */
+                    CanvasContext::Backdrop reads;
+
+                    reads.windowSize = windowSize;
+                    reads.at = com.handler->isStretched()
+                                   ? item.dst
+                                   : SkRect::MakeXYWH(com.left * ratio, com.top * ratio,
+                                                      info.surface.width(), info.surface.height());
+
+                    if (item.transformed) {
+                        /* What holds it : right for a canvas that is moved or scaled */
+                        reads.at = item.matrix.mapRect(reads.at);
+                    }
+
+                    reads.rect = reads.at.makeOutset(info.reach, info.reach).roundOut();
+
+                    if (!reads.rect.intersect(SkIRect::MakeSize(windowSize))) {
+                        reads.rect.setEmpty();
+                    }
+
+                    bool sure   = true;
+                    reads.under = underOf(reads.rect, 3, &sure);
+
+                    if (!sure) {
+                        reads.under = 0;
+                    }
+
+                    item.late       = true;
+                    item.reads      = reads.rect;
+                    item.readsAt    = reads.at;
+                    item.readsUnder = reads.under;
+                    item.readsAgain = canvasctx->lateReads(reads);
+                    key.content     = canvasctx->lateContent(reads);
                 }
 
                 if (item.hidden) {
@@ -1184,50 +1283,8 @@ bool Context::frame(bool draw)
                     */
                     item.backdrop = whole.roundOut();
                     (void)item.backdrop.intersect(SkIRect::MakeSize(windowSize));
-                    item.under = mix(effect->filterId(), 2);
-                    item.under = mix(item.under, static_cast<uint64_t>(item.backdrop.left()) << 32 | static_cast<uint32_t>(item.backdrop.top()));
-                    item.under = mix(item.under, static_cast<uint64_t>(item.backdrop.right()) << 32 | static_cast<uint32_t>(item.backdrop.bottom()));
-
-                    bool sure = true;
-
-                    for (const Composition &before : composition) {
-                        if (before.content == 0) {
-                            sure = false;
-                            break;
-                        }
-
-                        auto reads = [&item](const int32_t *bounds) {
-                            return SkIRect::Intersects(item.backdrop, SkIRect::MakeLTRB(bounds[0], bounds[1], bounds[2], bounds[3]));
-                        };
-
-                        if (before.effect != 0 && reads(before.effectBounds)) {
-                            item.under = mix(item.under, before.effect);
-                            item.under = mixFloat(item.under, before.opacity);
-
-                            /* What of it shows */
-                            for (float value : before.clip) {
-                                item.under = mixFloat(item.under, value);
-                            }
-                        }
-
-                        if (!reads(before.bounds)) {
-                            continue;
-                        }
-
-                        item.under = mix(item.under, reinterpret_cast<uintptr_t>(before.context));
-                        item.under = mix(item.under, before.content);
-                        item.under = mix(item.under, static_cast<uint64_t>(before.x) << 32 | static_cast<uint32_t>(before.y));
-
-                        for (float value : { before.left, before.top, before.opacity, before.clip[0], before.clip[1], before.clip[2],
-                                             before.clip[3], before.stretchWidth, before.stretchHeight }) {
-                            item.under = mixFloat(item.under, value);
-                        }
-
-                        /* Its transformation (CanvasHandler::m_Transform) */
-                        for (float value : before.matrix) {
-                            item.under = mixFloat(item.under, value);
-                        }
-                    }
+                    bool sure  = true;
+                    item.under = underOf(item.backdrop, mix(effect->filterId(), 2), &sure);
 
                     key.effect = mix(key.effect, item.under);
 
@@ -1517,13 +1574,24 @@ bool Context::frame(bool draw)
                 for (size_t i = 0; i < composed.size(); i++) {
                     const Composed &item = composed[i];
 
-                    if (item.backdrop.isEmpty()
-                        || (item.under != 0 && compList[i].handler->backdrop().signature == item.under)) {
+                    SkIRect read = SkIRect::MakeEmpty();
+
+                    if (!item.backdrop.isEmpty()
+                        && !(item.under != 0 && compList[i].handler->backdrop().signature == item.under)) {
+                        read = item.backdrop;
+                    }
+
+                    if (item.late && item.readsAgain) {
+                        /* A shader that reads the window, the same way */
+                        read.join(item.reads);
+                    }
+
+                    if (read.isEmpty()) {
                         continue;
                     }
 
                     /* With the pixels its edges are smoothed on : a part that has only these draws it too */
-                    SkIRect all = item.backdrop;
+                    SkIRect all = read;
                     bool drawn  = false;
 
                     all.join(item.bounds);
@@ -1615,7 +1683,7 @@ bool Context::frame(bool draw)
             for (size_t i = 0; i < compList.size(); i++) {
                 const ComposeContext &com = compList[i];
                 CanvasContext *canvasctx  = com.handler->m_Context;
-                const Composed &item      = composed[i];
+                Composed &item            = composed[i];
 
                 if (area && !SkIRect::Intersects(item.bounds, *area)) {
                     /* Not in this part of the window */
@@ -1674,6 +1742,24 @@ bool Context::frame(bool draw)
                     }
 
                     canvas->restore();
+                }
+
+                if (item.late && !item.image && !item.hidden && canvasctx) {
+                    /*
+                        Its image is made of what the window shows by now, its own effect included : once
+                        for the frame, the part that draws it has all of what it reads (see the areas)
+                    */
+                    CanvasContext::Backdrop reads;
+
+                    drawImages();
+
+                    reads.window     = canvas->getSurface();
+                    reads.windowSize = windowSize;
+                    reads.rect       = item.reads;
+                    reads.at         = item.readsAt;
+                    reads.under      = item.readsUnder;
+
+                    item.image = canvasctx->composeLate(reads);
                 }
 
                 /* |needClip| : the clip of the canvas is to be applied by what draws it */
