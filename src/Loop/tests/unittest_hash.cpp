@@ -259,3 +259,55 @@ TEST(Hash, HashTableGrows)
     hashtbl_free(strings);
     hashtbl_free(numbers);
 }
+
+static int g_hash_cleaned         = 0;
+static void *g_hash_last_cleaned  = NULL;
+
+static void Counting_Delete(nl_htable_item_t *item)
+{
+    g_hash_cleaned++;
+    g_hash_last_cleaned = item->content.addrs;
+}
+
+/*
+    A key given again replaces its value : with a cleaner, the value replaced
+    is the one cleaned, not the new one (until 2026-12-21 the new value was
+    cleaned and kept in the table, and the old one leaked)
+*/
+TEST(Hash, ReplacedValueIsCleaned)
+{
+    int first = 1, second = 2;
+
+    for (int type = 0; type < 2; type++) {
+        nl_htable_t *table = hashtbl_init(type ? NL_HASH_STR : NL_HASH_INT);
+
+        hashtbl_set_cleaner(table, Counting_Delete);
+        g_hash_cleaned      = 0;
+        g_hash_last_cleaned = NULL;
+
+        if (type) {
+            hashtbl_append(table, "replaced", 8, &first);
+            hashtbl_append(table, "replaced", 8, &second);
+            EXPECT_EQ(hashtbl_seek(table, "replaced", 8), &second);
+        } else {
+            hashtbl_append64(table, 42, &first);
+            hashtbl_append64(table, 42, &second);
+            EXPECT_EQ(hashtbl_seek64(table, 42), &second);
+        }
+
+        EXPECT_EQ(g_hash_cleaned, 1);
+        EXPECT_EQ(g_hash_last_cleaned, &first);
+
+        /* The same value again : nothing to clean */
+        if (type) {
+            hashtbl_append(table, "replaced", 8, &second);
+        } else {
+            hashtbl_append64(table, 42, &second);
+        }
+        EXPECT_EQ(g_hash_cleaned, 1);
+
+        hashtbl_free(table);
+        EXPECT_EQ(g_hash_cleaned, 2);
+        EXPECT_EQ(g_hash_last_cleaned, &second);
+    }
+}

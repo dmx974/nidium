@@ -192,8 +192,13 @@ void hashtbl_append64(nl_htable_t *htbl, uint64_t key, void *structaddr)
 
         while (hDbl != NULL) {
             if (key == hDbl->key.integer) {
-                if (htbl->cleaner) {
-                    htbl->cleaner(hTmp);
+                /*
+                    The value replaced goes, not the new one (until
+                    2026-12-21 the new one was cleaned and kept, the old
+                    one leaked)
+                */
+                if (htbl->cleaner && hDbl->content.addrs != structaddr) {
+                    htbl->cleaner(hDbl);
                 }
                 free(hTmp);
                 hDbl->content.addrs = (void *)structaddr;
@@ -359,8 +364,9 @@ void hashtbl_append(nl_htable_t *htbl, const char *key, int key_len,
 
         while (hDbl != NULL) {
             if (nl_hash_same_key(hDbl->key.str, key)) {
-                if (htbl->cleaner) {
-                    htbl->cleaner(hTmp);
+                /* The value replaced goes, not the new one */
+                if (htbl->cleaner && hDbl->content.addrs != structaddr) {
+                    htbl->cleaner(hDbl);
                 }
                 free(hTmp->key.str);
                 free(hTmp);
