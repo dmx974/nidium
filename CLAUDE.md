@@ -251,7 +251,7 @@ nidium unittests.nml --frontend
 
 Expected on Windows (release, OpenGL, 2026-12-21): the 243 server tests and the 890 frontend ones (63 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS
-(release, Metal, 2026-12-21): the 251 server tests (the 243 of Windows and the 8 of ctypes), the 899 frontend ones
+(release, Metal, 2026-12-21): the 251 server tests (the 243 of Windows and the 8 of ctypes), the 901 frontend ones
 (64 suites) and `tests/dom/run.sh` (`interact` 103, `display` 214, `styles` 71112, the four targets, `wpt` 21695
 of 35617 with no file that passes less) all pass; its two OpenGL builds (see `NIDIUM_METAL` in the Skia section),
 `tests/webgl` and `-DNIDIUM_STYLO=OFF` weren't run on this fork. The Mac has 2 pixels per point where the Windows
@@ -883,9 +883,11 @@ Other tools:
   The audio demos have self tests that count, never listen (`--selftest`: the load of a block, its peak,
   `AudioContext.underruns`): run them muted and hidden after a change of `src/AV`
   (`NIDIUM_MUTE=1 NIDIUM_HIDDEN_WINDOW=1 nidium demos/audio/<name>/index.nml --selftest`; the eight of
-  `demos/audio` pass on the Mac). `Audio.getContext()` without arguments while a context made with a block
-  size exists makes another context and ends the first one: something that only wants to read the context of
-  an application takes it from the application.
+  `demos/audio` pass on the Mac). `Audio.getContext()` without arguments is the context that exists, whatever
+  it was made with (an argument that is 0 or isn't given asks for nothing then): it's how `Sound`, `DSP` and
+  the video player read the context of their application. Until 2026-12-21 a block size that wasn't given
+  counted as another one, and the call ended a context made with `Audio.getContext(256, 2, 48000)`, with its
+  nodes.
   On Windows, native WASAPI (`WasapiOutput` + MMCSS Pro Audio) is the default (`AudioContext.backend` is `"wasapi"`), with `IAudioClient3` low-latency shared mode and optional exclusive mode (`NIDIUM_AUDIO_EXCLUSIVE=1`).
   cubeb follows the default device when it changes (not tried), PortAudio doesn't. What the threads of `src/AV`
   share without a lock is atomic (the flags of a source, its clock). The tests of what is played
