@@ -201,7 +201,9 @@
                 this.rows.add(row);
                 this._pool.push(row);
             }
-            const pos = Math.min(this.scroller.pos, this.scroller.max);
+            /* (the viewport has no size before its first layout : the position is then kept as it is) */
+            const max = this.scroller.max;
+            const pos = isNaN(max) ? (this.scroller.pos || 0) : Math.min(this.scroller.pos, max);
             /* The engine scrolls the viewport by round(pos) : the rows container cancels it */
             this.rows.style.top = Math.round(pos);
             this.rows.style.height = h;
