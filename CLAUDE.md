@@ -2016,7 +2016,8 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   parts of templates as HTML for `innerHTML`, which nidium reads as XML). `OS`, `DB` and `VM` stay imports
   (`resolveId`, external), typed by `vite-plugin-nidium/client` (`client.d.ts`). `run: true` starts nidium after each
   build, again after each one of `vite build --watch`. The dev server of Vite (HMR) doesn't work yet. Tested by
-  `node --test tools/vite-plugin-nidium/test` and the `react-todo` and `vue-sfc` targets of `tests/dom`.
+  `node --test "tools/vite-plugin-nidium/test/*.test.js"` (the files are named: Node 22 takes a directory for a
+  module to run) and the `react-todo` and `vue-sfc` targets of `tests/dom`.
 - **Scrolling** is what the system says, read as it is. On macOS `UICocoaInterface` listens to the scrolls of
   the window before SDL (a local monitor of `NSEvent`: SDL keeps a tenth of the distance and nothing of the
   gestures) and gives `UIInterface::scrollWheel()` the distance in points (`scrollingDeltaX/Y`: the

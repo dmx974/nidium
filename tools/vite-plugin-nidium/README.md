@@ -89,6 +89,6 @@ replacement) doesn't work yet: `--watch` with `run: true` instead.
 
 ## Tests
 
-`node --test tools/vite-plugin-nidium/test` checks the NML that is written. `tests/dom/run.sh targets` builds
+`node --test "tools/vite-plugin-nidium/test/*.test.js"` checks the NML that is written (the files are named: Node 22 takes a directory for a module to run). `tests/dom/run.sh targets` builds
 `tests/dom/apps/react-todo` (React with JSX and TypeScript) and `tests/dom/apps/vue-sfc` (Vue, single file
 components in TypeScript) with it, and drives them in nidium.
