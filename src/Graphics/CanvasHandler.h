@@ -804,6 +804,14 @@ public:
     }
     int32_t countChildren() const;
     bool containsPoint(float x, float y);
+    /*
+        The canvas an event of the mouse at (x, y) of the window would be given first, among
+        the ones in this one (the root) : what dispatchMouseEvents() answers during a frame,
+        asked at once, for what can't wait for a frame (a finger : the application says at once
+        whether it keeps it). From where the canvases were at the last frame : nothing is laid
+        out. Null when none takes it.
+    */
+    CanvasHandler *canvasAt(float x, float y);
     void layerize(LayerizeContext &layerContext,
         std::vector<ComposeContext> &compList, bool draw, uint64_t frame);
 
@@ -939,6 +947,8 @@ private:
 
     int32_t m_nChildren;
     void dispatchMouseEvents(LayerizeContext &layerContext);
+    /* canvasAt(), for this canvas and its children, in the clip of its parents */
+    CanvasHandler *hitTest(float x, float y, const Rect *clip, const SkMatrix &clipMatrix, bool layer);
     COORD_POSITION m_CoordPosition;
     Visibility m_Visibility;
 

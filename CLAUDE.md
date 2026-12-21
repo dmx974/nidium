@@ -198,7 +198,7 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on Windows (release, OpenGL, 2026-12-19): the 240 server tests and the 870 frontend ones (62 suites) all
+Expected on Windows (release, OpenGL, 2026-12-21): the 240 server tests and the 876 frontend ones (62 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS upstream's
 `v8` branch passed, before the merge, the 203 server tests and 418 of the 420 frontend ones (`V8_PORT.md`; one
 less with `-DNIDIUM_STYLO=OFF`: the styled tree of `Display.js`), with Metal; its two OpenGL builds (see
@@ -577,7 +577,7 @@ Other tools:
   layers, a box that scrolls) is a canvas of `display.js` given to the node as its box (`node.setCanvas()`, a
   "foreign" box), painted and driven by the code of `display.js`, with a style read from Stylo. `getComputedStyle()`
   is answered by it too, pseudo-elements included (`cascade.setComputed()`, `node.computed(property, pseudo)`).
-  It's meant to replace `display.js`, and isn't the default yet. After a change of either display, both must pass `tests/dom/run.sh interact` (61 checks
+  It's meant to replace `display.js`, and isn't the default yet. After a change of either display, both must pass `tests/dom/run.sh interact` (79 checks
   through what an application can ask), `run.sh display` (214 on `display.js`, 212 on this one: its checks
   ask whichever display is there through the helpers at the top of the test, `place()`, `texts()`...; two
   are about how `display.js` works) and `run.sh targets`: `NIDIUM_DISPLAY=stylo tests/dom/run.sh display`.
@@ -1768,8 +1768,15 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   would go further out is dropped (`BoundScroll()`; until 2026-12-18 all of it was, and with one pixel per
   point a slow gesture, less than a pixel at a time, never left the start). No bounce at the ends yet
   (see the roadmap). On Linux the distance is the notches of SDL (`getScrollWheelStep()`), without gestures.
-  A finger on a touch screen scrolls too (`Interface/TouchScroll`, where the system only says where the fingers are:
-  Linux): SDL makes mouse events of the first finger, which is what an application sees of a touch (a press, a drag);
+  A finger of a touch screen is given by its platform as it is (`UIInterface::finger()`, since 2026-12-21, upstream's
+  `4a3b5ee0`: SDL makes no mouse of a touch anymore, `SDL_HINT_TOUCH_MOUSE_EVENTS`), and three things are made of
+  it there. The application gets each finger: the `finger` event of the window (`JSWindow::finger()`: `phase`,
+  `id` from 1, the smallest number that is free, `x`, `y` in the application), at once, and keeps it with
+  `preventDefault()` (it then scrolls nothing, `TouchScroll::hold()`, and a start that is kept makes no mouse) or
+  lets it scroll along one axis by setting `pan` on the event (`TouchScroll::pan()`). The first finger is also the
+  mouse (`m_Primary`: a move, then a press, with `byFinger`; taps in a row within 500 ms and 20 points are clicks
+  in a row; a finger the system takes back is `mouseCancelled()`), which is what an application made for the mouse
+  sees of a touch. And it scrolls (`Interface/TouchScroll`):
   once the finger moved 10 points the gesture is started to ask the frame whether something scrolls that way under
   it (`InputHandler::getScrollGestures()` tells when it answered, an event being given to the canvases a frame or
   two after it's pushed). If nothing does it stays a drag. If something does, the press is let go without a click
@@ -1781,7 +1788,13 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   `wheel` of the DOM: the web has none for a finger either, and each one hovers what is under it), and the
   presses and releases made of it say so (`kMouse_Touch`, `touch` on the event): after the release the DOM
   hovers nothing (`Display.leave()`, what the mouse leaving the window does). Only the first
-  finger counts; a trackpad isn't one (`SDL_TOUCH_DEVICE_DIRECT`). A finger has no cursor either: the one of the
+  finger scrolls; a trackpad isn't one (`SDL_TOUCH_DEVICE_DIRECT`). A platform that scrolls by itself once a finger
+  left (iOS) says so (`TouchScroll::setSystemMomentum()`, `fingerMomentum()`, `fingerMomentumEnded()`,
+  `fingerCaught()`, `stopSystemMomentum()`: none does here yet). `window.touch(phase, id, x, y)` gives a finger as
+  the system does, for tests (`Mouse.js`, `tests/dom/interact`): what is made of it isn't the real input that
+  simulated input makes ignored (`JSWindow::mouseClick()` lets what has `kMouse_Touch` through: the press a finger
+  made is let go at a tick, not while `touch()` runs), and a real finger that comes down meanwhile is ignored where
+  it comes from (`SDLUIInterface`). A finger has no cursor either: the one of the
   mouse is hidden from the first event of a finger until a mouse moves (`UIInterface::pointedBy()`; a move that
   comes less than a second after a finger isn't one, the system moves its pointer where a finger is). The
   compositor has to give the touches: labwc turns them into a mouse when its `<touch mouseEmulation="yes">` says
@@ -2008,6 +2021,22 @@ count isn't a goal). Ask before adding what no target application uses.
   `<select>` only shows its value. The mouse events the canvases get become the ones of the DOM
   (`pointer*`, `mouse*`, `click`, `dblclick`, `contextmenu`, `wheel`), with `:hover` and `:active`. Clicks
   in a row (`detail`: a word, a line) are presses at the same place, 4 pixels at most from the one before.
+  A finger (`Display.finger()`, the `finger` event of the window, through `window.js`: `hooks.finger`) is a
+  pointer of its own (`pointerType` "touch", `pointerId` its number plus one, sent to what it came down on) and
+  the touch events (`touchstart`, `touchmove`, `touchend`, `touchcancel`), at once; the mouse the first finger
+  makes comes a frame later and gives the mouse events only (`fire()` makes no pointer event of it), after the
+  touches of a tap, as in a browser. What a finger comes down on is asked at once to
+  `document.getCanvasAt(x, y)` (`CanvasHandler::canvasAt()`: what `dispatchMouseEvents()` answers during a
+  frame, from the positions, the matrices and the clips the last frame left: change both together), where
+  upstream asks its display tree; an event of the mouse still comes with its canvas. The finger is kept (see
+  Scrolling) when its `touchstart` or `touchmove` is prevented or when `touch-action` says `none`
+  (`touchActionOf()`: the values of the element and of its parents, intersected; `pan-x` or `pan-y` let it scroll
+  along one axis, `computedOf()` reads them from the box, or from Stylo). A finger that scrolls gets
+  `pointercancel` (`cancelPointer()`, from the `mouseup` that is `cancelled`), its touches go on; one that stays
+  500 ms without moving fires `contextmenu` and its release clicks nothing (`longPress()`); the focus is given
+  when a finger lifts from a tap, not when it comes down (`this.tapped`). `setPointerCapture()`,
+  `releasePointerCapture()` and `hasPointerCapture()` are there (`this.captures`), for the mouse while a
+  button is down and for fingers.
   The cursor is the `cursor` of the element under the mouse (`Display.updateCursor()`, after the styles of
   what is hovered): `canvas.cursor` of the canvas that is there, which takes the names of CSS (`default`,
   `pointer`, `text`, `grab`, `grabbing`, `crosshair`, `col-resize`, `row-resize`..., `none`). A canvas
@@ -2265,13 +2294,13 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-19): the 240 server tests, the C++ tests (167, and the 79 of `src/Loop`) and the 870
+- Results on V8 (2026-12-21): the 240 server tests, the C++ tests (167, and the 79 of `src/Loop`) and the 876
   frontend tests in 62 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.
   `tests/dom/run.sh` (it runs there since 2026-12-18, see `tests/platform.sh`): `react-todo`, `vue-todo` and
   `vue-sfc` 8 of 8, `three-scene` (three.js on WebGPU) 9 of 9, `wpt` 21694 of 35617 in 1102 files (no file
-  passes less than `wpt.expected` says), `styles` 71112 of 71112, `interact` 61 of 61, `display` 213 of 213 (its
+  passes less than `wpt.expected` says), `styles` 71112 of 71112, `interact` 79 of 79, `display` 213 of 213 (its
   checks don't depend on the fonts nor on the keys of a platform: a height is asked to the paragraph, a
   shortcut is the one of `editing.js` for `OS.platform`). An NML of the DOM asks for
   it (`<application dom="standard">`): the framework is the default here.

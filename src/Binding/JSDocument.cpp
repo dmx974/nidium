@@ -10,6 +10,8 @@
 #include <stdbool.h>
 #include <ctype.h>
 
+#include <cmath>
+
 #include "include/core/SkData.h"
 #include "include/core/SkTypeface.h"
 
@@ -175,6 +177,28 @@ bool JSDocument::JS_getCanvasByIdx(v8::Isolate *cx, JSCallArgs &args)
     args.rval().setObjectOrNull(JSCanvas::LiveObject(elem));
 
     return true;
+}
+
+/*
+    getCanvasAt(x, y) : the canvas a press of the mouse at this point of the application would
+    be given first (the last one drawn that shows there and takes the events of the mouse), as of
+    the last frame, or null. What the events of the mouse say a frame later, for who is asked now :
+    the DOM finds what a finger comes down on with it.
+*/
+v8::Local<v8::Object> JSDocument::JS_getCanvasAt(v8::Isolate *cx, double x, double y)
+{
+    Frontend::Context *nctx = Context::GetObject<Frontend::Context>(cx);
+    CanvasHandler *root     = nctx->getRootHandler();
+
+    if (root == nullptr || std::isnan(x) || std::isnan(y)) {
+        return {};
+    }
+
+    /* From the area of the application to the window */
+    CanvasHandler *found = root->canvasAt(static_cast<float>(x), static_cast<float>(y) + nctx->getContentTop());
+
+    /* (empty, so null, for one the collector found dead and didn't delete yet) */
+    return found == nullptr ? v8::Local<v8::Object>() : JSCanvas::LiveObject(found);
 }
 
 bool JSDocument::JS_getScreenData(v8::Isolate *cx, JSCallArgs &args)
@@ -782,6 +806,7 @@ JSFunctionSpec *JSDocument::ListMethods()
         CLASSMAPPER_FN(JSDocument, getCanvasById, 1),
         CLASSMAPPER_FN(JSDocument, getCanvasByIdx, 1),
         CLASSMAPPER_FN(JSDocument, getScreenData, 0),
+        CLASSMAPPER_FN_TYPED(JSDocument, getCanvasAt),
         CLASSMAPPER_FN_TYPED(JSDocument, getFrameStats),
         CLASSMAPPER_FN_TYPED(JSDocument, getFrameRecords),
         CLASSMAPPER_FN_TYPED(JSDocument, getFrameChanges),

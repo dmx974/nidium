@@ -13,6 +13,7 @@
 #include <stdlib.h>
 
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Interface/TouchScroll.h"
@@ -209,11 +210,37 @@ public:
     void windowExposed();
     /* The user closes the window : the application can refuse */
     void windowCloseRequested();
-    /* A finger on a touch screen. |phase| is a TouchScroll::Finger, |id| what the system calls it */
+    /*
+        A finger on a touch screen (|phase| : a TouchScroll::Finger, |id| what the system calls it),
+        which is all a platform gives of it : the application gets each finger (the "finger" event of
+        the window, which the DOM makes its pointer and touch events of), the first one is also its
+        mouse (mouseMoved(), mouseButton() with |byFinger|), and TouchScroll scrolls with it. A
+        platform makes no mouse of a finger itself.
+    */
     void finger(int phase, uint64_t id, float x, float y);
-    /* |byFinger| : an event the system made of a finger */
+    /*
+        Where the system scrolls by itself once a finger left (TouchScroll::setSystemMomentum()) :
+        how much it moved, in points, and when it stopped
+    */
+    void fingerMomentum(double dx, double dy);
+    void fingerMomentumEnded();
+    /* The finger that comes next came down on what the system still moved (TouchScroll::caught()) */
+    void fingerCaught()
+    {
+        m_TouchScroll.caught();
+    }
+    /* What scrolls doesn't anymore (its end, a finger came down) : the system stops its momentum */
+    virtual void stopSystemMomentum()
+    {
+    }
+    /* |byFinger| : the mouse finger() makes of the first finger */
     void mouseMoved(int x, int y, float xrel, float yrel, bool byFinger = false);
     void mouseButton(int x, int y, bool down, int button, int clicks, bool byFinger = false);
+    /*
+        The button that is down is let go without being released by the user : the system took
+        the finger that made it (a gesture of its own, a call). Nothing is clicked.
+    */
+    void mouseCancelled(int x, int y, bool byFinger);
     /*
         |code| and |location| are the keyCode and the location of the DOM,
         |mods| the modifiers held (InputEvent::kKeyModifier_*), the key itself
@@ -885,6 +912,21 @@ protected:
     Graphics::WindowRenderer *m_Renderer = nullptr;
     /* The fingers of a touch screen */
     TouchScroll m_TouchScroll{ this };
+    /* The finger that is the mouse (finger()) : the first one that came down */
+    struct
+    {
+        bool down;
+        /* The application kept it (touchstart prevented) : no mouse */
+        bool held;
+        uint64_t id;
+        int x, y;
+        /* Taps in a row near each other are clicks in a row */
+        int clicks;
+        uint64_t pressedAt;
+        int pressedX, pressedY;
+    } m_Primary = {};
+    /* The fingers that are down, and the number the application knows each by (from 1) */
+    std::vector<std::pair<uint64_t, int>> m_Fingers;
     /* Size of m_FrameBuffer, in bytes */
     size_t m_FrameBufferSize = 0;
     SystemMenu m_SystemMenu;

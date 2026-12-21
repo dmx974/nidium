@@ -76,6 +76,7 @@ protected:
     NIDIUM_DECL_JSCALL(loadFont);
     NIDIUM_DECL_JSCALL(getCanvasById);
     NIDIUM_DECL_JSCALL(getCanvasByIdx);
+    v8::Local<v8::Object> JS_getCanvasAt(v8::Isolate *cx, double x, double y);
     NIDIUM_DECL_JSCALL(getScreenData);
     v8::Local<v8::Object> JS_getFrameStats(v8::Isolate *cx);
     v8::Local<v8::Object> JS_getFrameRecords(v8::Isolate *cx, std::optional<double> since, std::optional<bool> trace);

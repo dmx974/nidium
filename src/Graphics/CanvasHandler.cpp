@@ -798,6 +798,104 @@ void CanvasHandler::dispatchMouseEvents(LayerizeContext &layerContext)
     }
 }
 
+CanvasHandler *CanvasHandler::canvasAt(float x, float y)
+{
+    return this->hitTest(x, y, nullptr, SkMatrix::I(), true);
+}
+
+/*
+    What layerize() and dispatchMouseEvents() do for an event, without a frame : the same clips
+    and transformations, from the positions and the matrices the last frame left on the canvases
+    (change them together). The canvas an event is given first is the last one, in the order
+    they are drawn, that it's inside : the children are asked from the last one.
+*/
+CanvasHandler *CanvasHandler::hitTest(float x, float y, const Rect *clip, const SkMatrix &clipMatrix, bool layer)
+{
+    if (m_Visibility == CANVAS_VISIBILITY_HIDDEN || p_Opacity == 0.0) {
+        return nullptr;
+    }
+
+    const float left = p_Left.getCachedValue(), top = p_Top.getCachedValue();
+    const float width = p_Width.getCachedValue(), height = p_Height.getCachedValue();
+    bool takes = false;
+
+    /* (the canvas the window is drawn on, |layer|, gets no event) */
+    if (!layer && p_EventReceiver && m_PointerEvents) {
+        Rect seen;
+
+        seen.m_fLeft   = left;
+        seen.m_fTop    = top;
+        seen.m_fRight  = left + width;
+        seen.m_fBottom = top + height;
+
+        if (!m_Transformed && clipMatrix.isIdentity()) {
+            takes = (!clip || seen.intersect(clip->m_fLeft, clip->m_fTop, clip->m_fRight, clip->m_fBottom))
+                    && seen.contains(x, y);
+        } else {
+            /* Transformed : the point is brought back in the space of the canvas, and of its clip */
+            SkMatrix toLocal, toClip;
+
+            if (m_Matrix.invert(&toLocal) && clipMatrix.invert(&toClip)) {
+                SkPoint p = SkPoint::Make(x, y);
+                SkPoint c = toClip.mapPoint(p);
+                SkPoint l = toLocal.mapPoint(p);
+
+                takes = (!clip || clip->contains(c.x(), c.y())) && seen.contains(l.x(), l.y());
+            }
+        }
+    }
+
+    /* The clip of the children : the box of this canvas, in the clip it's in */
+    Rect inner;
+    const Rect *childClip = clip;
+    SkMatrix childClipMatrix = clipMatrix;
+
+    if (!m_Overflow) {
+        SkMatrix toClip;
+        bool sameSpace = clip == nullptr || clipMatrix == m_Matrix;
+        bool clipThis  = true;
+        SkRect box     = SkRect::MakeLTRB(left, top, left + width, top + height);
+
+        if (!sameSpace) {
+            if (clipMatrix.invert(&toClip)) {
+                toClip.preConcat(m_Matrix);
+                clipThis = toClip.rectStaysRect();
+                box      = toClip.mapRect(box);
+            } else {
+                clipThis = false;
+            }
+        }
+
+        if (!clipThis) {
+            /* Not clipped by this canvas */
+        } else if (clip == nullptr) {
+            childClipMatrix = m_Matrix;
+            inner.m_fLeft   = left;
+            inner.m_fTop    = top;
+            inner.m_fRight  = left + width;
+            inner.m_fBottom = top + height;
+            childClip       = &inner;
+        } else {
+            inner = *clip;
+
+            if (!inner.intersect(box.left(), box.top(), box.right(), box.bottom())) {
+                /* Nothing of the children shows */
+                return takes ? this : nullptr;
+            }
+
+            childClip = &inner;
+        }
+    }
+
+    for (CanvasHandler *cur = m_Last; cur != nullptr; cur = cur->m_Prev) {
+        if (CanvasHandler *found = cur->hitTest(x, y, childClip, childClipMatrix, false)) {
+            return found;
+        }
+    }
+
+    return takes ? this : nullptr;
+}
+
 void CanvasHandler::layerize(LayerizeContext &layerContext,
     std::vector<ComposeContext> &compList, bool draw, uint64_t frame)
 {

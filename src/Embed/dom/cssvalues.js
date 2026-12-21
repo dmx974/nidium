@@ -1185,6 +1185,7 @@ declare(RAW, false, `
     text-decoration-line none
     text-decoration-thickness auto
     text-overflow clip
+    touch-action auto
     transform none
     transition all
     translate none

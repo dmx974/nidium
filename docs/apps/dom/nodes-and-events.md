@@ -126,7 +126,7 @@ The event classes: `Event`, `CustomEvent`, `UIEvent`, `MouseEvent`, `PointerEven
 `KeyboardEvent`, `InputEvent`, `CompositionEvent`, `FocusEvent`, `ClipboardEvent` (with a `DataTransfer` that
 holds text), `SubmitEvent`, `ErrorEvent`, `PromiseRejectionEvent`, `MessageEvent`, `ProgressEvent`,
 `AnimationEvent`, `TransitionEvent`, `TouchEvent`, `WebGLContextEvent`. They hold what their constructor is given;
-some are never fired by nidium (touch, animation, transition, progress) and only exist for the libraries that
+some are never fired by nidium (animation, transition, progress) and only exist for the libraries that
 make them.
 
 What a click does is done by the element, after the listeners, unless one called `preventDefault()`: a checkbox
@@ -163,8 +163,46 @@ mouse (a span of text is found from the place of its characters):
   nothing is hovered.
 - The cursor is the `cursor` of the element under the mouse (see [css.md](css.md#properties)).
 - **No modifier keys**: `shiftKey`, `ctrlKey`, `altKey` and `metaKey` are false on mouse events.
-- No touch events, no drag and drop, no `setPointerCapture()`. To drag, listen to `pointermove`/`pointerup` on
-  `document` once the press started.
+- `element.setPointerCapture(pointerId)` gives the pointer events of that pointer to the element until
+  `releasePointerCapture(pointerId)` or the release (`gotpointercapture`, `lostpointercapture`,
+  `hasPointerCapture()`): what a slider or anything dragged does in `pointerdown`. The mouse is only captured
+  while a button is down. A pointer that isn't there is a `NotFoundError`.
+- No drag and drop.
+
+## Fingers
+
+On a touch screen each finger is a pointer of its own: `pointerdown`, `pointermove`, `pointerup` with
+`pointerType: "touch"`, a `pointerId` for each finger, and `isPrimary` for the first one. The pointer events of a
+finger go to what it came down on, wherever it moves. The touch events of the web come too (`touchstart`,
+`touchmove`, `touchend`, `touchcancel`, with `touches`, `targetTouches` and `changedTouches`), and the first
+finger is also the mouse, so a page made for the mouse works: `mousedown`, `mouseup` and `click` come after the
+touches of a tap, as in a browser.
+
+- A finger that drags what scrolls scrolls it: its pointer gets `pointercancel` (nothing is clicked), its touch
+  events go on. A finger that comes down on what still moves stops it, and presses nothing.
+- `preventDefault()` on `touchstart` keeps the finger: it scrolls nothing, and makes no mouse. On `touchmove`, it
+  keeps it from scrolling.
+- `touch-action` says what a finger that comes down on an element may scroll: `none` keeps it (a canvas that is
+  drawn on, a slider), `pan-x` or `pan-y` lets it scroll along one axis only, so a finger that goes the other way
+  is a drag whose pointer goes on (a list whose rows are swiped sideways). The values of the element and of its
+  parents are intersected.
+- A finger that stays down half a second without moving fires `contextmenu` (a `PointerEvent`), and its release
+  clicks nothing. Not in a text field.
+- A finger gives the focus when it lifts from a tap, not when it comes down: one that scrolls from a field
+  doesn't focus it, nor takes the focus from the field that is typed in.
+- After a finger leaves there is no pointer anymore: nothing is hovered.
+
+```js
+const fingers = new Map();
+
+pad.style.touchAction = "none";
+pad.addEventListener("pointerdown", (event) => fingers.set(event.pointerId, [event.clientX, event.clientY]));
+pad.addEventListener("pointermove", (event) => fingers.set(event.pointerId, [event.clientX, event.clientY]));
+pad.addEventListener("pointerup", (event) => fingers.delete(event.pointerId));
+pad.addEventListener("pointercancel", (event) => fingers.delete(event.pointerId));
+```
+
+Tests make fingers with `window.touch(phase, id, x, y)` ([native/window.md](../native/window.md#fingers)).
 
 ## The keyboard
 

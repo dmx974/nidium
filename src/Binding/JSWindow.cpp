@@ -392,6 +392,54 @@ void JSWindow::textInput(const char *data)
 }
 #undef EVENT_PROP
 
+bool JSWindow::finger(int phase, int id, float x, float y, int *pan)
+{
+    static const char *phases[] = { "start", "move", "end", "cancel" };
+
+    if (phase < 0 || phase > 3) {
+        return false;
+    }
+
+    /*
+        A finger that comes down on the title bar of the framework is for its buttons, which the
+        mouse made of it presses : the listeners of the window don't get it, as with a title bar
+        of the system (see mouseClick()). What follows of it is the one of a finger they don't know.
+    */
+    if (phase == 0 && OverTitleBar(m_Cx, static_cast<int>(y))) {
+        return false;
+    }
+
+    v8::Local<v8::Object> obje = JSEvents::CreateEventObject(m_Cx);
+
+    if (obje.IsEmpty()) {
+        return false;
+    }
+
+    JSObjectBuilder obj(m_Cx, obje);
+
+    obj.set("phase", phases[phase]);
+    obj.set("id", static_cast<int32_t>(id));
+    obj.set("x", static_cast<double>(x));
+    obj.set("y", static_cast<double>(y) - ContentTop(m_Cx));
+
+    v8::Local<v8::Value> evVal = obj.jsval();
+
+    this->fireJSEvent("finger", evVal);
+
+    /* What the finger may scroll (touch-action : pan-x, pan-y), set on the event by the document */
+    v8::Local<v8::Value> axis;
+
+    if (pan && JSUtils::GetProperty(m_Cx, obje, "pan", &axis) && axis->IsString()) {
+        JSAutoByteString value(m_Cx, axis.As<v8::String>());
+
+        *pan = value.ptr() && strcmp(value.ptr(), "x") == 0 ? 1 : value.ptr() && strcmp(value.ptr(), "y") == 0 ? 2 : 0;
+    }
+
+    v8::Local<v8::Value> prevented;
+
+    return JSUtils::GetProperty(m_Cx, obje, "defaultPrevented", &prevented) && prevented->IsTrue();
+}
+
 void JSWindow::onKeyUpDown(int keyCode, int location, int mod, bool repeat, bool isUpKey)
 {
     v8::Local<v8::Object> obje = JSEvents::CreateEventObject(m_Cx);
@@ -906,7 +954,12 @@ bool JSWindow::realMouseIgnored() const
 
 void JSWindow::mouseClick(int x, int y, int state, int button, int clicks, int flags)
 {
-    if (this->realMouseIgnored()) {
+    /*
+        What is made of a finger isn't asked again : the finger was let in, or not, when it came
+        down (SDLUIInterface), and the press it made is let go whenever it starts to scroll
+        (TouchScroll, at a tick : not while window.touch() runs)
+    */
+    if (!(flags & kMouse_Touch) && this->realMouseIgnored()) {
         return;
     }
 
@@ -1728,6 +1781,38 @@ void JSWindow::JS_scrollWheel(v8::Isolate *cx, double x, double y, double dx, do
 }
 
 /*
+    touch(phase, id, x, y) : a finger of a touch screen, as the system gives one ("start", "move",
+    "end", "cancel" ; |id| is any number that tells it from the others, x and y are in the area of
+    the application), for tests : the application gets it, its mouse and what scrolls with it.
+*/
+void JSWindow::JS_touch(v8::Isolate *cx, v8::Local<v8::String> phase, double id, double x, double y)
+{
+    JSAutoByteString name(cx, phase);
+    const char *what = name.ptr() ? name.ptr() : "";
+    int value        = strcmp(what, "start") == 0    ? Interface::TouchScroll::kDown
+                       : strcmp(what, "end") == 0    ? Interface::TouchScroll::kUp
+                       : strcmp(what, "cancel") == 0 ? Interface::TouchScroll::kCancel
+                                                     : Interface::TouchScroll::kMotion;
+
+    /* The mouse made of it is a simulated one : the real one is ignored meanwhile (simulateMouse()) */
+    m_Simulating = true;
+    UIInterface::SimulatedInput();
+
+    struct Done
+    {
+        bool &flag;
+        ~Done()
+        {
+            flag = false;
+        }
+    } done{ m_Simulating };
+
+    /* From the area of the application to the window */
+    Context::GetObject<Frontend::Context>(cx)->getUI()->finger(value, static_cast<uint64_t>(id), static_cast<float>(x),
+                                                               static_cast<float>(y) + ContentTop(cx));
+}
+
+/*
     Whether a press at this point of the window would move it : what the system is answered, as
     of the last frame (canvas.windowDrag, "app-region" in CSS). For tests : a press can't be made
     from a script.
@@ -2504,6 +2589,7 @@ JSFunctionSpec *JSWindow::ListMethods()
         CLASSMAPPER_FN(JSWindow, openURL, 1),
         CLASSMAPPER_FN_TYPED(JSWindow, setTextInputArea),
         CLASSMAPPER_FN_TYPED(JSWindow, scrollWheel),
+        CLASSMAPPER_FN_TYPED(JSWindow, touch),
         CLASSMAPPER_FN_TYPED(JSWindow, dragsWindowAt),
         CLASSMAPPER_FN_TYPED(JSWindow, resizeByUser),
         CLASSMAPPER_FN(JSWindow, exec, 1),

@@ -103,6 +103,10 @@ used for the four corners, `%` too), `box-shadow` (several, `inset`, spread, blu
 `ew-resize`, `ns-resize`, `e-resize`, `w-resize`, `n-resize`, `s-resize` (`move` and `all-scroll` are `grab`,
 `cell` is `crosshair`); a cursor image falls back to the keyword after it, anything else is `default`.
 
+`touch-action` says what a finger of a touch screen that comes down on the element may scroll: `auto`, `none`,
+`pan-x` (and `pan-left`, `pan-right`), `pan-y` (and `pan-up`, `pan-down`); `manipulation` and `pinch-zoom` are
+`auto`, nidium doesn't zoom. See [nodes-and-events.md](nodes-and-events.md#fingers).
+
 ## Computed but not applied
 
 These parse, cascade and show up in `getComputedStyle()`, but change nothing on screen:

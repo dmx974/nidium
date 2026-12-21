@@ -204,6 +204,26 @@ FunctionDoc( "Window.setTextInputArea", "Tells the system where the caret of the
     NO_Returns
 )
 
+FunctionDoc( "Window.touch", """Gives the application a finger of a touch screen, as the system does, for tests : the `finger` event of the window, the mouse the first finger makes, and what scrolls under a finger that moves.""",
+    SeesDocs( "Window.finger" ),
+    NO_Examples,
+    IS_Static, IS_Public, IS_Fast,
+    [ParamDoc( "phase", "`start`, `move`, `end` or `cancel`", "string", NO_Default, IS_Obligated ),
+    ParamDoc( "id", "Which finger : any number, the same one from its start to its end", "integer", NO_Default, IS_Obligated ),
+    ParamDoc( "x", "Where it is in the application, in points", "float", NO_Default, IS_Obligated ),
+    ParamDoc( "y", "Where it is in the application, in points", "float", NO_Default, IS_Obligated ) ],
+    NO_Returns
+)
+
+EventDoc( "Window.finger", """Event fired for each finger of a touch screen, at once. The first finger down is also the mouse (`mousedown`, `mouseup`... of the canvas under it, whose event says `touch`), and a finger that moves scrolls what scrolls under it. `preventDefault()` keeps the finger : on its start it makes no mouse and scrolls nothing, on a move it doesn't scroll. Setting `pan` to `x` or `y` on the start lets it scroll along that axis only.""",
+    SeesDocs( "Window.touch" ),
+    NO_Examples,
+    [ParamDoc( "event", "Event object", ObjectDoc([ ("phase", "`start`, `move`, `end`, or `cancel` (the system took it : a gesture of its own, a call)", "string"),
+                                                     ("id", "Which finger, from 1 : the same one from its start to its end", "integer"),
+                                                     ("x", "Where it is in the application, in points", "float"),
+                                                     ("y", "Where it is in the application, in points", "float")]), NO_Default, IS_Obligated ) ]
+)
+
 FunctionDoc( "Window.openURL", "Open an url in a new browser session.",
     SeesDocs( "global.window|Window|Window.exec|Window.openURL|Window.open|Window.close|Window.quit" ),
     NO_Examples,

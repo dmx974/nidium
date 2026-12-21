@@ -626,6 +626,13 @@ function makeStyloDisplay(Display, internals) {
         /* }}} */
 
         /* {{{ What display.js asks of the boxes */
+        /* The computed value of a property of |node|, "" when it isn't displayed */
+        computedOf(node, name) {
+            const native = node[s_Display];
+
+            return native === undefined ? "" : native.computed(name) || "";
+        }
+
         /* The element that displays what is at the place of an event of the mouse */
         targetOf(native) {
             const found = this.tree.nodeAt(native.x, native.y);

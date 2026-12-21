@@ -28,6 +28,15 @@ FunctionDoc( "NidiumDocument.getCanvasById", "Select an canvas element for furth
     ReturnDoc( "The selected element or null", "Canvas", nullable=True )
 )
 
+FunctionDoc( "NidiumDocument.getCanvasAt", """The canvas an event of the mouse at a point of the application would be given first : the topmost one that shows there and takes the events of the mouse. Asked at once, from where the canvases were at the last frame.""",
+    SeesDocs("global.document|NidiumDocument.getCanvasById" ),
+    NO_Examples,
+    IS_Static, IS_Public, IS_Fast,
+    [ ParamDoc( "x", "Horizontal position in the application, in points", "float", NO_Default, IS_Obligated ),
+      ParamDoc( "y", "Vertical position in the application, in points", "float", NO_Default, IS_Obligated ) ],
+    ReturnDoc( "The canvas that is there or null", "Canvas", nullable=True )
+)
+
 FunctionDoc( "NidiumDocument.getScreenData", "Provides information about an canvas object.",
     SeesDocs("global.document|NidiumDocument.getScreenData|NidiumDocument.getCanvasById" ),
     NO_Examples,

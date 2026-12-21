@@ -21,6 +21,8 @@ These functions give the application events as if they came from the system: the
 ```js
 window.simulateMouse("click", 120, 40);          // "move", "down", "up", "click", "dblclick"
 window.simulateMouse("wheel", 120, 300, 0, 200);  // deltaX, deltaY in pixels: a positive deltaY scrolls down
+window.touch("start", 1, 120, 40);                // a finger of a touch screen: "start", "move", "end", "cancel"
+window.touch("end", 1, 120, 40);                  // the second argument tells the fingers apart
 window.simulateKey("press", 13);                  // "down", "up" or "press" (down then up), a DOM keyCode
 window.simulateKey("down", 65, { shift: true, ctrl: false, alt: false, meta: false, location: 0, repeat: false });
 window.simulateText("héllo");                     // typed text: the "keypress" event and window._ontextinput
@@ -29,6 +31,7 @@ window.captureWindow("shot.png");                 // or a file, in a directory t
 ```
 
 - Coordinates are in the window, in CSS pixels. A mouse event reaches the canvas under it at the next frame, with bubbling and drags.
+- `touch()` gives a finger as a touch screen does: the `finger` event of the window at once (the pointer and touch events of a standard document), the mouse the first finger makes at the next frame, and what scrolls under a finger that moves.
 - `simulateKey()` fires the `keydown` and `keyup` events of `window` and the legacy `_onkeydown`/`_onkeyup` callbacks. The text a key types isn't part of it: `simulateText()` gives it, as a keyboard gives both.
 - The simulated keyboard holds its modifiers: after `simulateKey("down", 16)` (Shift), the keys and the mouse events have `shiftKey` until `simulateKey("up", 16)`. A Shift+click is a Shift down, a click and a Shift up.
 - While the application is driven this way, the real mouse (its wheel included) and the real keyboard are ignored until 1 s after the last simulated event (`simulateMouse()`, `simulateKey()`, `simulateText()`), so a user passing the cursor over the window doesn't move a hover, nor scroll it: Windows gives the wheel to the window under the cursor, even behind the others.

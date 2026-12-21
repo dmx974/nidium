@@ -101,6 +101,9 @@ bool SDLUIInterface::createWindowNow(int width, int height)
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "x11,wayland");
 #endif
 
+    /* A finger is given as it is : UIInterface::finger() makes the mouse of the first one */
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
         ndm_logf(NDM_LOG_ERROR, "UIInterface", "Can't init SDL:  %s", SDL_GetError());
         return false;
@@ -379,6 +382,7 @@ void SDLUIInterface::turnEvent(SDL_Event *event) const
         case SDL_EVENT_FINGER_MOTION:
         case SDL_EVENT_FINGER_DOWN:
         case SDL_EVENT_FINGER_UP:
+        case SDL_EVENT_FINGER_CANCELED:
             point(&event->tfinger.x, &event->tfinger.y, 1, 1);
             vector(&event->tfinger.dx, &event->tfinger.dy);
             break;
@@ -444,7 +448,8 @@ void SDLUIInterface::handleEvent(const SDL_Event *event)
             break;
         case SDL_EVENT_FINGER_MOTION:
         case SDL_EVENT_FINGER_DOWN:
-        case SDL_EVENT_FINGER_UP: {
+        case SDL_EVENT_FINGER_UP:
+        case SDL_EVENT_FINGER_CANCELED: {
             /*
                 A trackpad says where its fingers are too, and isn't a touch
                 screen : what they scroll comes as a wheel.
@@ -453,10 +458,22 @@ void SDLUIInterface::handleEvent(const SDL_Event *event)
                 break;
             }
 
+            /*
+                As the rest of the real input while simulated input drives the application : a
+                finger that comes down then isn't one. What follows of a finger that is known
+                always is, so that it's let go.
+            */
+            if (event->type == SDL_EVENT_FINGER_DOWN && RealInputIgnored()) {
+                break;
+            }
+
             /* SDL says where it is from 0 to 1 across the window, a little out of it at times */
             this->finger(event->type == SDL_EVENT_FINGER_DOWN
                              ? TouchScroll::kDown
-                             : (event->type == SDL_EVENT_FINGER_UP ? TouchScroll::kUp : TouchScroll::kMotion),
+                             : (event->type == SDL_EVENT_FINGER_UP
+                                    ? TouchScroll::kUp
+                                    : (event->type == SDL_EVENT_FINGER_CANCELED ? TouchScroll::kCancel
+                                                                               : TouchScroll::kMotion)),
                          event->tfinger.fingerID, nidium_clamp(event->tfinger.x, 0.0f, 1.0f) * m_Width,
                          nidium_clamp(event->tfinger.y, 0.0f, 1.0f) * m_Height);
         } break;
@@ -480,8 +497,10 @@ void SDLUIInterface::handleEvent(const SDL_Event *event)
             this->windowCloseRequested();
             break;
         case SDL_EVENT_MOUSE_MOTION:
-            this->mouseMoved(event->motion.x, event->motion.y, event->motion.xrel, event->motion.yrel,
-                             event->motion.which == SDL_TOUCH_MOUSEID);
+            /* (a touch makes none : SDL_HINT_TOUCH_MOUSE_EVENTS) */
+            if (event->motion.which != SDL_TOUCH_MOUSEID) {
+                this->mouseMoved(event->motion.x, event->motion.y, event->motion.xrel, event->motion.yrel, false);
+            }
             break;
         case SDL_EVENT_MOUSE_WHEEL: {
             /* As the rest of the mouse (JSWindow::realMouseIgnored()) */
@@ -513,8 +532,10 @@ void SDLUIInterface::handleEvent(const SDL_Event *event)
         }
         case SDL_EVENT_MOUSE_BUTTON_UP:
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
-            this->mouseButton(event->button.x, event->button.y, event->button.down, event->button.button,
-                              event->button.clicks, event->button.which == SDL_TOUCH_MOUSEID);
+            if (event->button.which != SDL_TOUCH_MOUSEID) {
+                this->mouseButton(event->button.x, event->button.y, event->button.down, event->button.button,
+                                  event->button.clicks, false);
+            }
             break;
         case SDL_EVENT_KEY_DOWN:
         case SDL_EVENT_KEY_UP: {

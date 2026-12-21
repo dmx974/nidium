@@ -362,3 +362,131 @@ Tests.registerAsync("Mouse the real mouse, wheel and keyboard are ignored for 1 
         }, 1100);
     });
 }, 5000);
+
+/*
+    window.touch() gives a finger as a touch screen does : the application gets each one (the "finger" event of
+    the window, with a number of its own from 1), the first one is also its mouse, and it scrolls what scrolls.
+*/
+Tests.registerAsync("Mouse a finger is given to the window, and makes the mouse of the canvas under it", function(next) {
+    var a = MouseCanvas(document.canvas, 20, 20, 60, 60);
+    var fingers = [], got = [];
+    var finger = function(e) { fingers.push([e.phase, e.id, e.x, e.y].join(":")); };
+
+    window.addEventListener("finger", finger);
+    a.on("mousedown", function(e) { got.push(["down", e.layerX, e.layerY, e.touch === true].join(":")); });
+    a.on("mouseup", function(e) { got.push(["up", e.touch === true, e.cancelled === true].join(":")); });
+
+    MouseSteps([
+        function() { window.touch("start", 41, 30, 40); },
+        function() { window.touch("move", 41, 32, 41); },
+        function() { window.touch("end", 41, 32, 41); },
+        // A second one while the first is down : another number, and no mouse
+        function() { window.touch("start", 41, 30, 40); window.touch("start", 42, 50, 50); },
+        function() { window.touch("end", 42, 50, 50); window.touch("cancel", 41, 30, 40); }
+    ], function() {
+        window.removeEventListener("finger", finger);
+        a.removeFromParent();
+        Assert.equal(fingers.join(" "), "start:1:30:40 move:1:32:41 end:1:32:41 start:1:30:40 start:2:50:50 end:2:50:50 cancel:1:30:40",
+                     "the fingers, numbered from 1");
+        Assert.equal(got.join(" "), "down:10:20:true up:true:false down:10:20:true up:true:true",
+                     "the mouse of the first finger : a tap, then a press the system took back");
+        next();
+    });
+}, 3000);
+
+Tests.registerAsync("Mouse a finger the application keeps makes no mouse", function(next) {
+    var a = MouseCanvas(document.canvas, 20, 20, 60, 60);
+    var got = [];
+    var keep = function(e) { if (e.phase == "start") e.preventDefault(); };
+
+    a.on("mousedown", function() { got.push("down"); });
+    a.on("mouseup", function() { got.push("up"); });
+    window.addEventListener("finger", keep);
+
+    MouseSteps([
+        function() { window.touch("start", 1, 30, 40); },
+        function() { window.touch("end", 1, 30, 40); },
+        function() { window.removeEventListener("finger", keep); },
+        function() { window.touch("start", 1, 30, 40); },
+        function() { window.touch("end", 1, 30, 40); }
+    ], function() {
+        window.removeEventListener("finger", keep);
+        a.removeFromParent();
+        Assert.equal(got.join(" "), "down up", "only the finger that wasn't kept pressed");
+        next();
+    });
+}, 3000);
+
+Tests.registerAsync("Mouse a finger scrolls what scrolls under it, and its press is let go", function(next) {
+    var box = MouseCanvas(document.canvas, 20, 20, 100, 100);
+    var content = new Canvas(100, 400);
+    var got = [];
+
+    box.overflow = false;
+    box.scrollableY = true;
+    box.add(content);
+    content.on("mousedown", function(e) { got.push("down"); });
+    content.on("mouseup", function(e) { got.push(e.cancelled === true ? "cancelled" : "up"); });
+
+    var steps = [function() { window.touch("start", 1, 60, 100); }];
+
+    [90, 80, 70, 60, 50, 40].forEach(function(y) {
+        steps.push(function() { window.touch("move", 1, 60, y); });
+    });
+
+    MouseSteps(steps, function() {
+        var scrolled = box.scrollTop;
+
+        window.touch("end", 1, 60, 40);
+        // A finger that comes down stops what the one before threw
+        window.touch("start", 1, 60, 100);
+        window.touch("end", 1, 60, 100);
+
+        setTimeout(function() {
+            box.removeFromParent();
+            Assert.ok(scrolled > 20, "scrolled by the finger : " + scrolled);
+            Assert.equal(got.slice(0, 2).join(" "), "down cancelled", "the press is let go without a click");
+            next();
+        }, 100);
+    });
+}, 5000);
+
+/* document.getCanvasAt() : the canvas an event of the mouse would be given first, asked without waiting for a frame */
+Tests.registerAsync("Mouse document.getCanvasAt() is the canvas the mouse would be on", function(next) {
+    var root = document.canvas;
+    var a = MouseCanvas(root, 20, 20, 100, 100);
+    var inner = MouseCanvas(a, 10, 10, 200, 30);
+    var over = MouseCanvas(root, 60, 60, 100, 100);
+    var turned = MouseCanvas(root, 300, 20, 100, 20);
+    var hidden = MouseCanvas(root, 20, 200, 50, 50);
+
+    a.overflow = false;
+    inner.position = "relative";
+    turned.rotate = 90;
+    hidden.visible = false;
+
+    // The places are the ones of the last frame
+    MouseSteps([function() {}, function() {}], function() {
+        var at = function(x, y) { return document.getCanvasAt(x, y); };
+        var seen = [
+            at(25, 25) === a, at(40, 40) === inner,
+            // What a parent clips isn't there
+            at(150, 40) === root,
+            // The last one drawn is over the others
+            at(80, 80) === over, at(170, 170) === root,
+            // Turned around its middle : 20 wide and 100 high
+            at(350, 70) === turned, at(310, 30) === root,
+            at(30, 210) === root,
+            // Out of the window
+            at(-5, 10) === null, at(100000, 10) === null
+        ];
+
+        over.pointerEvents = false;
+        seen.push(at(80, 80) === a);
+
+        [a, over, turned, hidden].forEach(function(c) { c.removeFromParent(); });
+        Assert.equal(seen.join(), "true,true,true,true,true,true,true,true,true,true,true", "the canvas at each place");
+        Assert.strictEqual(document.getCanvasAt(NaN, 0), null, "not a place");
+        next();
+    });
+}, 3000);

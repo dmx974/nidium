@@ -74,6 +74,13 @@ public:
     };
 
     void mouseClick(int x, int y, int state, int button, int clicks, int flags = 0);
+    /*
+        A finger of a touch screen : the "finger" event, { phase ("start", "move", "end",
+        "cancel"), id (from 1), x, y }, in the area of the application. True when the application
+        keeps the finger (preventDefault()) ; |pan| : what it may scroll (0 both, 1 horizontally,
+        2 vertically), which the document says by setting "pan" ("x", "y") on the event.
+    */
+    bool finger(int phase, int id, float x, float y, int *pan = nullptr);
     void systemMenuClicked(const char *id);
     bool onHardwareKey(Frontend::InputEvent::Type evType);
 
@@ -162,6 +169,7 @@ protected:
     bool JS_resizeByUser(v8::Isolate *cx, v8::Local<v8::Object> sizes);
     void JS_scrollWheel(v8::Isolate *cx, double x, double y, double dx, double dy,
                         std::optional<int32_t> state, std::optional<int32_t> flags);
+    void JS_touch(v8::Isolate *cx, v8::Local<v8::String> phase, double id, double x, double y);
     NIDIUM_DECL_JSCALL(exec);
     NIDIUM_DECL_JSCALL(openApplication);
     NIDIUM_DECL_JSCALL(openInspector);

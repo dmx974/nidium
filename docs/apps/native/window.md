@@ -131,6 +131,36 @@ The wheel scrolls canvases with `scrollableX`/`scrollableY`, and is a `mousewhee
 the mouse ([canvas.md](canvas.md#scrolling)). `window._onmousewheel(e)` is called first (`e.xrel`, `e.yrel`: points,
 positive away from the user; `e.x`, `e.y`). `window.scrollWheel()` scrolls as the system does, for tests.
 
+## Fingers
+
+On a touch screen the window gets each finger as a `finger` event, at once: `phase` (`"start"`, `"move"`,
+`"end"`, or `"cancel"` when the system took the finger back), `id` (which finger, from 1: the same number from
+its start to its end, the smallest one that is free), `x`, `y` (points, in the application).
+
+```js
+window.addEventListener("finger", (e) => {
+    if (e.phase == "start" && document.getCanvasAt(e.x, e.y) === pad) {
+        e.preventDefault();     // kept : it scrolls nothing and makes no mouse
+    }
+});
+```
+
+- The first finger down is also the mouse: the canvas under it gets `mousemove`, `mousedown` and `mouseup` at
+  the next frame, whose event says `touch: true`, so an application made for the mouse works. Taps in a row at
+  the same place (within 20 points and half a second) are clicks in a row: the second one is a `dblclick`.
+  The other fingers make no mouse.
+- A finger that moves 10 points scrolls what scrolls that way under it ([canvas.md](canvas.md#scrolling)), with
+  a momentum when it leaves. The press it made is then let go: a `mouseup` whose `cancelled` is true, which
+  clicks nothing. A finger that comes down on what still moves stops it and presses nothing.
+- `preventDefault()` on the start keeps the finger: no mouse, no scroll. On a move, it keeps it from scrolling.
+  Setting `e.pan` to `"x"` or `"y"` on the start lets it scroll along that axis only.
+- A touch has no cursor: the one of the mouse is hidden from the first finger until a mouse moves.
+- `window.touch(phase, id, x, y)` gives a finger as the system does, for tests: `id` is any number that tells
+  it from the others.
+
+In a standard application these are the pointer and touch events of the DOM
+([dom/nodes-and-events.md](../dom/nodes-and-events.md#fingers)).
+
 ## Dialogs, notifications, system
 
 | Method | |
@@ -180,6 +210,7 @@ The native `document` (class `NidiumDocument`):
 | `getScreenData()` | The pixels of the window: `{ width, height, data }`, in pixels of the display, RGBA. Call it once, wait a frame or two (a `setTimeout` of 100 ms), and call it again: that works with every build. Reads back the whole window from the GPU: for tests, not for each frame. |
 | `toDataArray()` | `{ width, height, data }` where `data` holds a PNG of the window. |
 | `getCanvasById(id)`, `getCanvasByIdx(idx)` | A canvas by its `id` or `idx`, or `null`. |
+| `getCanvasAt(x, y)` | The canvas an event of the mouse at this point of the application would be given first (the topmost one that shows there, see [canvas.md](canvas.md#events)), or `null`: asked at once, from where the canvases were at the last frame. |
 | `showFPS(true)` | Shows a bar with the frame rate at the bottom of the window. |
 | `run(path)` | Stops the application and starts the NML file at `path` (or the same one again). |
 | `parseNML(string)` | The layout tree of an NML string, as nidium reads the `<layout>` of an NML file (XML). |

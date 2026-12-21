@@ -266,15 +266,139 @@ void UIInterface::windowCloseRequested()
 
 void UIInterface::finger(int phase, uint64_t id, float x, float y)
 {
-    /* What a finger on a touch screen does to what scrolls (TouchScroll) */
     this->pointedBy(true);
 
-    /* It can let a press go (a mouseup for the application) */
+    /* The application is told (its listeners can draw), and a press can be let go */
     if (this->isContextReady()) {
         this->makeMainGLCurrent();
     }
 
+    /* The number of the finger for the application : the smallest one that is free, from 1 */
+    int number = 0;
+
+    for (auto &known : m_Fingers) {
+        if (known.first == id) {
+            number = known.second;
+        }
+    }
+
+    if (number == 0) {
+        if (phase != TouchScroll::kDown) {
+            return;
+        }
+
+        for (number = 1;; number++) {
+            bool used = false;
+
+            for (auto &known : m_Fingers) {
+                used = used || known.second == number;
+            }
+
+            if (!used) {
+                break;
+            }
+        }
+
+        m_Fingers.push_back({ id, number });
+    }
+
+    /* The application gets every finger, and may keep it (its touchstart or touchmove prevented, touch-action) */
+    bool kept = false;
+    int pan   = 0;
+
+    if (JSWindow *window = this->eventWindow()) {
+        kept = window->finger(phase, number, x, y - NIDIUM_TITLEBAR_HEIGHT, &pan);
+    }
+
+    if (phase == TouchScroll::kUp || phase == TouchScroll::kCancel) {
+        for (auto known = m_Fingers.begin(); known != m_Fingers.end(); ++known) {
+            if (known->first == id) {
+                m_Fingers.erase(known);
+                break;
+            }
+        }
+    }
+
+    /*
+        The first one is also the mouse, as the web makes one of a touch : it moves where the finger is,
+        then presses (TouchScroll::passes() relies on this order, before the finger is told). Moves in
+        whole points : a slow one adds up instead of being 0 each time. Taps in a row near each other
+        are clicks in a row (a double tap is a dblclick).
+    */
+    const int wholeX = static_cast<int>(lroundf(x)), wholeY = static_cast<int>(lroundf(y));
+
+    switch (phase) {
+        case TouchScroll::kDown:
+            if (!m_Primary.down && kept) {
+                /* As the web does : a touchstart prevented makes no mouse */
+                m_Primary.down = true;
+                m_Primary.held = true;
+                m_Primary.id   = id;
+            } else if (!m_Primary.down) {
+                uint64_t now = Core::Utils::GetTick();
+                bool again   = now - m_Primary.pressedAt < 500 * 1000000ULL && abs(wholeX - m_Primary.pressedX) <= 20
+                               && abs(wholeY - m_Primary.pressedY) <= 20;
+
+                m_Primary.down      = true;
+                m_Primary.held      = false;
+                m_Primary.id        = id;
+                m_Primary.x         = wholeX;
+                m_Primary.y         = wholeY;
+                m_Primary.clicks    = again ? m_Primary.clicks + 1 : 1;
+                m_Primary.pressedAt = now;
+                m_Primary.pressedX  = wholeX;
+                m_Primary.pressedY  = wholeY;
+
+                this->mouseMoved(wholeX, wholeY, 0, 0, true);
+                this->mouseButton(wholeX, wholeY, true, 1, m_Primary.clicks, true);
+            }
+            break;
+        case TouchScroll::kMotion:
+            if (m_Primary.down && !m_Primary.held && m_Primary.id == id
+                && (wholeX != m_Primary.x || wholeY != m_Primary.y)) {
+                int dx = wholeX - m_Primary.x, dy = wholeY - m_Primary.y;
+
+                m_Primary.x = wholeX;
+                m_Primary.y = wholeY;
+                this->mouseMoved(wholeX, wholeY, dx, dy, true);
+            }
+            break;
+        case TouchScroll::kUp:
+        case TouchScroll::kCancel:
+            if (m_Primary.down && m_Primary.id == id) {
+                m_Primary.down = false;
+
+                if (m_Primary.held) {
+                    break;
+                }
+
+                if (phase == TouchScroll::kCancel) {
+                    this->mouseCancelled(wholeX, wholeY, true);
+                } else {
+                    this->mouseButton(wholeX, wholeY, false, 1, m_Primary.clicks, true);
+                }
+            }
+            break;
+    }
+
+    /* What it does to what scrolls : nothing, when the application keeps it */
     m_TouchScroll.finger(static_cast<TouchScroll::Finger>(phase), id, x, y - NIDIUM_TITLEBAR_HEIGHT);
+
+    if (kept) {
+        m_TouchScroll.hold(id);
+    } else if (pan != 0) {
+        m_TouchScroll.pan(id, pan == 1 ? TouchScroll::kPan_Horizontal : TouchScroll::kPan_Vertical);
+    }
+}
+
+void UIInterface::fingerMomentum(double dx, double dy)
+{
+    m_TouchScroll.momentum(dx, dy);
+}
+
+void UIInterface::fingerMomentumEnded()
+{
+    m_TouchScroll.momentumEnded();
 }
 
 void UIInterface::mouseMoved(int x, int y, float xrel, float yrel, bool byFinger)
@@ -283,7 +407,7 @@ void UIInterface::mouseMoved(int x, int y, float xrel, float yrel, bool byFinger
         this->pointedBy(false);
     }
 
-    /* The ones the system makes of a finger : not for the application while that finger scrolls */
+    /* The ones made of a finger : not for the application while that finger scrolls */
     if (byFinger && !m_TouchScroll.passes(TouchScroll::kMove)) {
         return;
     }
@@ -297,18 +421,39 @@ void UIInterface::mouseMoved(int x, int y, float xrel, float yrel, bool byFinger
 
 void UIInterface::mouseButton(int x, int y, bool down, int button, int clicks, bool byFinger)
 {
-    /* The ones the system makes of a finger : not for the application while that finger scrolls */
+    /* The ones made of a finger : not for the application while that finger scrolls */
     if (byFinger && !m_TouchScroll.passes(down ? TouchScroll::kPress : TouchScroll::kRelease)) {
         return;
     }
 
-    this->captureMouse(down);
+    /* (a finger is followed out of the window by the system itself) */
+    if (!byFinger) {
+        this->captureMouse(down);
+    }
 
     JSWindow *window = this->eventWindow();
 
     if (window) {
         window->mouseClick(x, y - NIDIUM_TITLEBAR_HEIGHT, down ? 1 : 0, button, clicks,
                            byFinger ? JSWindow::kMouse_Touch : 0);
+    }
+}
+
+void UIInterface::mouseCancelled(int x, int y, bool byFinger)
+{
+    if (byFinger && !m_TouchScroll.passes(TouchScroll::kRelease)) {
+        return;
+    }
+
+    if (!byFinger) {
+        this->captureMouse(false);
+    }
+
+    JSWindow *window = this->eventWindow();
+
+    if (window) {
+        window->mouseClick(x, y - NIDIUM_TITLEBAR_HEIGHT, 0, 1, 1,
+                           JSWindow::kMouse_Cancelled | (byFinger ? JSWindow::kMouse_Touch : 0));
     }
 }
 
