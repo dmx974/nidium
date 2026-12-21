@@ -43,6 +43,14 @@
         get acceptsText() { return !this.disabled; }
         cursorStyle() { return "text"; }
 
+        /* The keyboard of a screen : digits for a code of digits, and nothing corrected */
+        textInputOptions() {
+            return {
+                type: this.pattern == "digits" ? "number" : "text",
+                enterKey: "done", autocapitalize: "none", autocorrect: false
+            };
+        }
+
         constructor(attributes) {
             super(attributes);
             this.style.flexShrink = 0;

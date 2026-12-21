@@ -138,7 +138,7 @@ What the system says of where the application is shown. On a desktop only the fi
 | Property | |
 |---|---|
 | `colorScheme` | `"dark"` when the system is in its dark appearance, `"light"` otherwise. The window fires `colorschemechange` (`e.scheme`) when the user changes it. `NIDIUM_COLOR_SCHEME=dark` (or `light`) says it in the place of the system. |
-| `safeAreaInsets` | `{ top, right, bottom, left }`, in points: what the system covers at the edges of the window (the status bar, the camera, the bar to go home of a phone). Zeros on a desktop. The window fires `safeareachange` (with the four numbers) when they change. |
+| `safeAreaInsets` | `{ top, right, bottom, left }`, in points: what the system covers at the edges of the window (the status bar, the camera, the bar to go home of a phone). Zeros on a desktop. The window fires `safeareachange` (with the four numbers) when they change. In an application of the framework `top` is 0: see below. |
 | `keyboardRect` | `{ x, y, width, height }`: where the keyboard of the screen is, or goes while it moves; zeros when it isn't there, so always with a real keyboard. The window fires `keyboardchange` (the same four, and `duration`: how long it takes to get there, in seconds) when it starts to move. |
 | `keyboardResize` | What the window does while that keyboard comes or goes: `"animated"` (the default: its height follows the keyboard at each frame), `"once"` (it changes when the keyboard starts to move) or `"none"` (it doesn't: the keyboard is over the application, which reads `keyboardRect`). |
 
@@ -146,6 +146,15 @@ What the system says of where the application is shown. On a desktop only the fi
 window.addEventListener("colorschemechange", (e) => applyTheme(e.scheme));
 applyTheme(window.colorScheme);
 ```
+
+**The top of the safe area.** `window.keepSafeArea()` keeps what the system covers at the top of the window out
+of the application, as the title bar of the framework is: the window the application sees starts under it
+(`window.contentTop` has the two), so `innerHeight`, the `resize` event, the mouse, the fingers and the places of
+the canvases are the ones of what is left, and `safeAreaInsets.top` is 0. The other sides stay to the application:
+what is at the bottom of a phone is a bar it can draw under, and it reads `safeAreaInsets.bottom` for what must
+stay reachable. The framework calls it for its applications; one that draws under the status bar says
+`<application safearea="manual">` and gets the window as it is. `window.keepSafeArea(false)` gives it back.
+A standard application isn't asked for it: it has `env(safe-area-inset-top)` in its styles.
 
 **The keyboard of a screen.** With a keyboard, typed text always comes. Where the keyboard is on the screen it
 comes when the application says a field has the focus, and goes when it says none has:
@@ -162,7 +171,9 @@ comes when the application says a field has the focus, and goes when it says non
   `Paragraph` at `x`, `y` in `canvas`. It returns true when the system draws the caret and the selection itself
   (with its handles and its menu): the application then doesn't. False everywhere but there.
 
-The fields of a standard application do all of it. On a desktop these calls do nothing.
+The fields of a standard application do all of it, and the components of the UI kit that take text start and
+stop it (`UI.focus()`, with what the `textInputOptions()` of the component says: an `<ui-input type="password">`
+gets a keyboard that corrects nothing). On a desktop these calls do nothing.
 
 Tests say what the system would: `window._systemEvent("colorscheme", 1)` (0: light),
 `window._systemEvent("safearea", top, right, bottom, left)`, `window._systemEvent("keyboard", x, y, width, height)`,

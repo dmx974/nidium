@@ -452,6 +452,57 @@ Tests.registerAsync("Mouse a finger scrolls what scrolls under it, and its press
 }, 5000);
 
 /* document.getCanvasAt() : the canvas an event of the mouse would be given first, asked without waiting for a frame */
+/*
+    What the system covers at the top of the window (the status bar of a phone) is out of the application of
+    the framework, as its title bar is : the window JS sees starts under it. window._systemEvent() says
+    what a phone would.
+*/
+Tests.registerAsync("Mouse the top of the safe area is out of the application, as a title bar", function(next) {
+    var a = MouseCanvas(document.canvas, 20, 0, 60, 30);
+    var top = window.contentTop, height = window.innerHeight;
+    var seen = [], got = [];
+    var resized = function(e) { seen.push("resize:" + (height - e.height)); };
+    var safe = function(e) { seen.push("safe:" + [e.top, e.right, e.bottom, e.left].join(",")); };
+    var state = function() {
+        var d = a.getDimensions();
+
+        return [window.contentTop - top, height - window.innerHeight, d.atop, a.__top,
+                Object.keys(window.safeAreaInsets).map(function(k) { return window.safeAreaInsets[k]; }).join(",")].join(":");
+    };
+    var states = [];
+
+    window.addEventListener("resize", resized);
+    window.addEventListener("safeareachange", safe);
+    a.on("mousedown", function(e) { got.push([e.x, e.y, e.layerX, e.layerY].join(",")); });
+
+    MouseSteps([
+        // The canvas has a place once a frame laid it out
+        function() {},
+        function() { states.push(state()); window._systemEvent("safearea", 47, 3, 34, 0); },
+        function() { states.push(state()); window.simulateMouse("click", 30, 10); },
+        function() { states.push(document.getCanvasAt(30, 10) === a); window.touch("start", 1, 40, 20); },
+        function() { window.touch("end", 1, 40, 20); },
+        // Left to the application : the top comes back, and the window is as it was
+        function() { window.keepSafeArea(false); },
+        function() { states.push(state()); window.keepSafeArea(); },
+        function() { window._systemEvent("safearea", 0, 0, 0, 0); },
+        function() { states.push(state()); }
+    ], function() {
+        window.removeEventListener("resize", resized);
+        window.removeEventListener("safeareachange", safe);
+        window._systemEvent("safearea", 0, 0, 0, 0);
+        window.keepSafeArea();
+        a.removeFromParent();
+
+        Assert.equal(states.join(" "), "0:0:0:0:0,0,0,0 47:47:0:0:0,3,34,0 true 0:0:0:0:47,3,34,0 0:0:0:0:0,0,0,0",
+                     "where the application starts, what it lost in height, where a canvas at its top is, what is still covered");
+        Assert.equal(seen.join(" "), "resize:47 safe:0,3,34,0 resize:0 resize:47 resize:0 safe:0,0,0,0",
+                     "the application is told its height, then what is still covered");
+        Assert.equal(got.join(" "), "30,10,10,10 40,20,20,20", "the mouse and a finger, in the application");
+        next();
+    });
+}, 4000);
+
 Tests.registerAsync("Mouse document.getCanvasAt() is the canvas the mouse would be on", function(next) {
     var root = document.canvas;
     var a = MouseCanvas(root, 20, 20, 100, 100);

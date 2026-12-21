@@ -103,6 +103,10 @@
 
         get focusable() { return true; }
         get acceptsText() { return !this.readOnly; }
+        /* The keyboard of a screen : code is typed as it is */
+        textInputOptions() {
+            return { multiline: true, autocapitalize: "none", autocorrect: false };
+        }
         /* Tab indents (base.js doesn't move the focus) */
         get wantsTab() { return !this.readOnly; }
         cursorStyle() { return "text"; }

@@ -198,7 +198,7 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on Windows (release, OpenGL, 2026-12-21): the 240 server tests and the 876 frontend ones (62 suites) all
+Expected on Windows (release, OpenGL, 2026-12-21): the 240 server tests and the 879 frontend ones (62 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS upstream's
 `v8` branch passed, before the merge, the 203 server tests and 418 of the 420 frontend ones (`V8_PORT.md`; one
 less with `-DNIDIUM_STYLO=OFF`: the styled tree of `Display.js`), with Metal; its two OpenGL builds (see
@@ -1802,12 +1802,14 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   A finger isn't a pointer that stays where it was: its scrolls have no wheel event (`kMouseWheel_Type`, the
   `wheel` of the DOM: the web has none for a finger either, and each one hovers what is under it), and the
   presses and releases made of it say so (`kMouse_Touch`, `touch` on the event): after the release the DOM
-  hovers nothing (`Display.leave()`, what the mouse leaving the window does). Only the first
+  hovers nothing (`Display.leave()`, what the mouse leaving the window does), and neither does the UI kit (the
+  `mouseup` of `ui/base.js`, where a mouse that clicked still hovers what it's on). Only the first
   finger scrolls; a trackpad isn't one (`SDL_TOUCH_DEVICE_DIRECT`). A platform that scrolls by itself once a finger
   left (iOS) says so (`TouchScroll::setSystemMomentum()`, `fingerMomentum()`, `fingerMomentumEnded()`,
   `fingerCaught()`, `stopSystemMomentum()`: none does here yet). `window.touch(phase, id, x, y)` gives a finger as
   the system does, for tests (`Mouse.js`, `tests/dom/interact`): what is made of it isn't the real input that
-  simulated input makes ignored (`JSWindow::mouseClick()` lets what has `kMouse_Touch` through: the press a finger
+  simulated input makes ignored (`JSWindow::mouseClick()` lets what has `kMouse_Touch` through, and
+  `mouseMove()` the move a finger makes: the press a finger
   made is let go at a tick, not while `touch()` runs), and a real finger that comes down meanwhile is ignored where
   it comes from (`SDLUIInterface`). A finger has no cursor either: the one of the
   mouse is hidden from the first event of a finger until a mouse moves (`UIInterface::pointedBy()`; a move that
@@ -1834,8 +1836,20 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   end)` and `window.setTextInputLayout(canvas, paragraph, x, y[, caretColor])` are for a system that edits a
   copy of the field and shows its caret and its selection itself (iOS: no platform here does yet; the second
   returns true there, false otherwise), and `window._ontextselect({ start, end })` is called when the system
-  selects in the field. What has fields calls them: `dom/editing.js` does.
+  selects in the field. What has fields calls them: `dom/editing.js` does, and the UI kit starts and stops text
+  input (`UI.focus()` in `ui/base.js`, `askKeyboard()`: when what has the focus takes text, `acceptsText`, with
+  what its `textInputOptions()` says: the type of an `<ui-input>`, digits for an `<ui-input-otp>`, nothing
+  corrected in a password or in code), without the state nor the layout: its fields draw their caret themselves.
 - The clipboard of the system: `document.setPasteBuffer(text)` and `document.getPasteBuffer()` (text only, SDL).
+- What the system covers at the top of the window (the status bar of a phone, `safeAreaInsets.top`) is out of an
+  application of the framework the same way as the title bar below, and by the same code: `window.keepSafeArea()`
+  (`Frontend::Context::keepSafeArea()`, which `legacy()` of `preload.js` calls unless the NML says
+  `<application safearea="manual">`) adds it to what `getContentTop()` gives, which is then the bar and it
+  (`applyContentTop()`), so every binding that converts for the bar converts for it. `safeAreaInsets.top` and the
+  `top` of `safeareachange` are then 0, and the window fires `resize` first when its top moved. Only the top: the
+  other sides are left to the application, a standard one has `env()` and isn't asked, and nothing paints what is
+  above (the color the window is cleared with shows). The roadmap has what is left to decide with a phone.
+  `Mouse.js` has it, with `window._systemEvent("safearea", ...)`.
 - `<titlebar>nidium</titlebar>` in `<meta>` (the default of a window on Windows): the title bar of the framework, with an acrylic backdrop and corners of 10 unless the meta gives others; `window.titleBarStyle` tells `"system"`, `"custom"` or `"nidium"`. `preload.js` adds a translucent `<windowbar>` to the root canvas of the window, over the document, unless the `<layout>` has its own, before the scripts of the application run. The application is the window under the bar, as with a title bar of the system: `window.contentTop` is the height of the bar (`Frontend::Context::setContentTop()`, 0 without it, so always on macOS and Linux), the root canvas keeps it free (a padding of Yoga: the document is in its flow then) and the bindings give JS the window without it: `innerHeight`, the `resize` event, the mouse, scroll and touch events, `__top`, `getVisibleRect()`, `getDimensions().atop`, `simulateMouse()`, `setTextInputArea()`; a canvas with `position: "absolute"` starts under the bar. So a canvas a script adds at (0, 0) with the size of the window is under the bar, not behind it. Natively the canvases, the events and the frame stay in the coordinates of the window (`ContentTop()` in `JSWindow.cpp` and `JSCanvas.cpp` converts): a binding that gives JS a place in the window, or takes one, converts too. `document.getScreenData()` is the application too (the rows of the bar are left out). `window.setTitleBarArea()`, `window._systemEvent()` and `window.captureWindow()` are the whole window, and so is what the control channel and DevTools give and take (`lib/RemoteInput.js`, `lib/RemoteDebug.js`: the rectangles of the tree, the clicks and the box models are in the window as it's captured, they convert with `window.contentTop`). The bar is the second canvas of the root, after the document: `CanvasHandler::dispatchMouseEvents()` gives the moves and the releases that are out of every canvas to the first one only (the document: a drag that leaves the window), and the bar leaves the document the move and the release of a press that started in it; its events don't come up to `document.canvas`, so `windowbar.js` listens to both. A press or the wheel over the bar isn't given to the listeners of the window (`JSWindow::mouseClick()`).
 - `<titlebar>custom</titlebar>` in `<meta>` (Windows only for now): the window has no frame nor title bar, the
   application draws its own, usually with the `<windowbar>` element (`framework/elements/windowbar.js`, styled by
@@ -2343,7 +2357,7 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-21): the 240 server tests, the C++ tests (167, and the 79 of `src/Loop`) and the 876
+- Results on V8 (2026-12-21): the 240 server tests, the C++ tests (167, and the 79 of `src/Loop`) and the 879
   frontend tests in 62 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.

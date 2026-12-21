@@ -2992,5 +2992,90 @@ Tests.registerAsync("UIKit globe : markers hover, a click gives lat/lon, flyTo, 
 }, 9000);
 
 // }}}
+// {{{ What a phone has
+
+/*
+    The keyboard of a screen comes for the component that takes text, and a finger leaves nothing
+    hovered. A desktop has neither : the natives are replaced and the finger is window.touch()
+*/
+Tests.registerAsync("UIKit the keyboard of a screen is asked for what takes text, made for it", function(next) {
+    const ids = { text: name("kb"), password: name("kb"), area: name("kb"), button: name("kb"), otp: name("kb") };
+    const start = window.startTextInput, stop = window.stopTextInput;
+    const asked = [];
+
+    mouseCreate(`<ui-input id="${ids.text}"></ui-input><ui-input id="${ids.password}" type="password"></ui-input>
+                 <ui-textarea id="${ids.area}"></ui-textarea><ui-button id="${ids.button}">Go</ui-button>
+                 <ui-input-otp id="${ids.otp}"></ui-input-otp>`, function(container) {
+        const el = function(which) { return find(container, ids[which]); };
+
+        window.startTextInput = function(options) {
+            asked.push([options.type, options.multiline === true, options.enterKey, options.autocapitalize,
+                        options.autocorrect].join(":"));
+        };
+        window.stopTextInput = function() { asked.push("stop"); };
+
+        try {
+            UI.focus(el("text"));
+            // From a field to another : the keyboard changes, and doesn't leave
+            UI.focus(el("password"));
+            UI.focus(el("area"));
+            UI.focus(el("otp"));
+            UI.focus(el("button"));
+            // Nothing more for what takes no text
+            UI.blur();
+            el("text").readonly = true;
+            UI.focus(el("text"));
+            UI.blur();
+            el("text").readonly = false;
+            UI.focus(el("text"));
+            UI.blur();
+
+            Assert.equal(asked.join(" "),
+                         "text:false:enter:sentences:true password:false:enter:none:false text:true:enter:sentences:true "
+                         + "number:false:done:none:false stop text:false:enter:sentences:true stop",
+                         "what the system was asked");
+        } finally {
+            window.startTextInput = start;
+            window.stopTextInput = stop;
+            UI.blur();
+            done(container, next);
+        }
+    });
+}, 3000);
+
+Tests.registerAsync("UIKit a finger that lifted leaves nothing hovered, the mouse does", function(next) {
+    const id = name("tap");
+
+    mouseCreate(`<ui-button id="${id}">Tap</ui-button>`, function(container) {
+        const button = find(container, id);
+        const b = UI.bounds(button);
+        const x = Math.round(b.left + b.width / 2), y = Math.round(b.top + b.height / 2);
+        const seen = [];
+        let clicks = 0;
+
+        button.on("click", function() { clicks++; });
+
+        MouseSteps([
+            function() { window.simulateMouse("move", x, y); },
+            function() { window.simulateMouse("click", x, y); },
+            function() { seen.push("clicked:" + button.hovered); window.simulateMouse("move", 290, 190); },
+            function() { seen.push("away:" + button.hovered); window.touch("start", 1, x, y); },
+            function() {},
+            function() { seen.push("finger:" + button.hovered); window.touch("end", 1, x, y); },
+            function() {}
+        ], function() {
+            try {
+                seen.push("lifted:" + button.hovered);
+                Assert.equal(seen.join(" "), "clicked:true away:false finger:true lifted:false",
+                             "hovered under the mouse after its click, and under the finger only while it's down");
+                Assert.equal(clicks, 2, "a click of the mouse and a tap");
+            } finally {
+                done(container, next);
+            }
+        });
+    });
+}, 4000);
+
+// }}}
 
 })();

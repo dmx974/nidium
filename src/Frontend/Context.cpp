@@ -427,8 +427,34 @@ void Context::sizeChanged(int w, int h)
 
 void Context::setContentTop(int top)
 {
-    if (top < 0) {
-        top = 0;
+    m_BarTop = top < 0 ? 0 : top;
+
+    this->applyContentTop();
+}
+
+void Context::keepSafeArea(bool keep)
+{
+    m_KeepsSafeArea = keep;
+
+    this->applyContentTop();
+}
+
+bool Context::safeAreaChanged()
+{
+    int before = m_ContentTop;
+
+    this->applyContentTop();
+
+    return m_ContentTop != before;
+}
+
+void Context::applyContentTop()
+{
+    int top = m_BarTop;
+
+    if (m_KeepsSafeArea && m_UI != NULL) {
+        /* Whole points : what is under a part of a point is covered too */
+        top += static_cast<int>(ceilf(nl_max(m_UI->getSafeArea()[0], 0.f)));
     }
 
     if (top == m_ContentTop || m_RootHandler == NULL) {

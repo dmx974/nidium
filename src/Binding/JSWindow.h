@@ -70,7 +70,8 @@ public:
     void fireResize(int width, int height);
     void mouseWheel(double xrel, double yrel, int x, int y);
     bool reverseScroll() const { return m_ReverseScroll; }
-    void mouseMove(int x, int y, int xrel, int yrel);
+    /* |byFinger| : the mouse a finger makes, which simulated input doesn't make ignored (as its presses) */
+    void mouseMove(int x, int y, int xrel, int yrel, bool byFinger = false);
     /* What a press or a release of the mouse can be, besides what it says (|flags| of mouseClick()) */
     enum MouseFlags {
         /* A release that isn't the end of a click : what was pressed is scrolled instead */
@@ -175,6 +176,7 @@ protected:
     void JS_setTextInputArea(v8::Isolate *cx, double x, double y, double width, double height);
     NIDIUM_DECL_JSCALL(startTextInput);
     void JS_stopTextInput(v8::Isolate *cx);
+    void JS_keepSafeArea(v8::Isolate *cx, std::optional<bool> keep);
     bool JS_setTextInputLayout(v8::Isolate *cx,
                                class JSCanvas *canvas,
                                class JSParagraph *paragraph,

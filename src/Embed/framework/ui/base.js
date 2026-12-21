@@ -403,6 +403,14 @@
                 s_Drag = null;
                 drag.end(e.x - drag.x, e.y - drag.y, e);
             }
+            if (e.touch) {
+                /*
+                    The mouse a finger made (a touch screen) : once it lifts
+                    there is no pointer anymore, and nothing stays hovered
+                */
+                s_Mouse = null;
+                updateHover(null);
+            }
         });
 
         root.on("mousedown", (e) => {
@@ -493,6 +501,24 @@
     /* {{{ Focus */
 
     let s_Focused = null;
+    let s_Typing  = false;    /* the system was asked for its keyboard */
+
+    /*
+        Where the keyboard is on the screen (a phone), it comes when what has
+        the focus takes text, made for what the component says
+        (textInputOptions() : see window.startTextInput()), and goes when it
+        doesn't. With a keyboard, neither does anything.
+    */
+    function askKeyboard(el) {
+        const typing = Boolean(el && el.acceptsText);
+
+        if (typing && typeof window.startTextInput == "function") {
+            window.startTextInput(el.textInputOptions());
+        } else if (s_Typing && !typing && typeof window.stopTextInput == "function") {
+            window.stopTextInput();
+        }
+        s_Typing = typing;
+    }
 
     UI.focus = function(el) {
         install();
@@ -511,6 +537,8 @@
             el.onFocus();
             el.emit("focus", {});
         }
+        /* What the listeners left focused */
+        askKeyboard(s_Focused);
     };
 
     UI.blur = function() {
@@ -898,6 +926,12 @@
         get focusable() { return false; }
         /* The focused component gets the typed text (onText()) */
         get acceptsText() { return false; }
+        /*
+            What the keyboard of a screen is made for while the component has
+            the focus : { type, enterKey, autocapitalize, autocorrect,
+            multiline } of window.startTextInput(), all optional
+        */
+        textInputOptions() { return {}; }
 
         cursorStyle() {
             return this.interactive ? "pointer" : "default";

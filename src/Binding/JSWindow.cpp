@@ -208,8 +208,27 @@ void JSWindow::windowBlur()
     The "safeareachange" event, with what the system covers now at the edges of the window :
     { top, right, bottom, left }, in points
 */
+/*
+    What the system covers at the top of the area of the application : nothing once that is kept
+    out of it (window.keepSafeArea(), see Frontend::Context::getContentTop())
+*/
+static double SafeTop(Frontend::Context *nctx, const float *area)
+{
+    return nctx->keepsSafeArea() ? 0 : static_cast<double>(area[0]);
+}
+
 void JSWindow::safeAreaChanged(const float *area)
 {
+    Frontend::Context *nctx = Context::GetObject<Frontend::Context>(m_Cx);
+    /* The application has another height when its top moved : it's told first */
+    bool moved = nctx->safeAreaChanged();
+
+    if (moved) {
+        if (Interface::UIInterface *ui = nctx->peekUI()) {
+            this->fireResize(ui->getWidth(), ui->getHeight());
+        }
+    }
+
     v8::Local<v8::Object> obje = JSEvents::CreateEventObject(m_Cx);
 
     if (obje.IsEmpty()) {
@@ -218,7 +237,7 @@ void JSWindow::safeAreaChanged(const float *area)
 
     JSObjectBuilder obj(m_Cx, obje);
 
-    obj.set("top", static_cast<double>(area[0]));
+    obj.set("top", SafeTop(nctx, area));
     obj.set("right", static_cast<double>(area[1]));
     obj.set("bottom", static_cast<double>(area[2]));
     obj.set("left", static_cast<double>(area[3]));
@@ -1270,9 +1289,9 @@ void JSWindow::fireResize(int width, int height)
     this->fireJSEvent("resize", evVal);
 }
 
-void JSWindow::mouseMove(int x, int y, int xrel, int yrel)
+void JSWindow::mouseMove(int x, int y, int xrel, int yrel, bool byFinger)
 {
-    if (this->realMouseIgnored()) {
+    if (!byFinger && this->realMouseIgnored()) {
         return;
     }
 
@@ -1388,7 +1407,7 @@ bool JSWindow::JSGetter_safeAreaInsets(v8::Isolate *cx, JSRval vp)
 
     JSObjectBuilder obj(cx, obje);
 
-    obj.set("top", static_cast<double>(area[0]));
+    obj.set("top", SafeTop(Context::GetObject<Frontend::Context>(cx), area));
     obj.set("right", static_cast<double>(area[1]));
     obj.set("bottom", static_cast<double>(area[2]));
     obj.set("left", static_cast<double>(area[3]));
@@ -2594,6 +2613,27 @@ void JSWindow::JS_stopTextInput(v8::Isolate *cx)
 }
 
 /*
+    keepSafeArea([keep = true]) : what the system covers at the top of the window (the status bar
+    of a phone) is kept out of the application, as the title bar of the framework is : the area
+    of the application starts under it (window.contentTop has both), and safeAreaInsets.top is
+    then 0. The other sides are left to the application. The framework asks for it, unless the
+    NML says <application safearea="manual">. Nothing changes where the system covers nothing.
+*/
+void JSWindow::JS_keepSafeArea(v8::Isolate *cx, std::optional<bool> keep)
+{
+    Frontend::Context *nctx = Context::GetObject<Frontend::Context>(cx);
+    int before              = nctx->getContentTop();
+
+    nctx->keepSafeArea(keep.value_or(true));
+
+    if (nctx->getContentTop() != before) {
+        if (Interface::UIInterface *ui = nctx->peekUI()) {
+            this->fireResize(ui->getWidth(), ui->getHeight());
+        }
+    }
+}
+
+/*
     setTextInputLayout(canvas, paragraph, x, y[, caretColor]) : where the text of the field that
     has the focus is drawn, |paragraph| at |x|, |y| in |canvas| (null : not known). Returns true
     when the system draws the caret and the selection (iOS), with its handles : the field doesn't.
@@ -2910,6 +2950,7 @@ JSFunctionSpec *JSWindow::ListMethods()
         CLASSMAPPER_FN_TYPED(JSWindow, setTextInputArea),
         CLASSMAPPER_FN(JSWindow, startTextInput, 0),
         CLASSMAPPER_FN_TYPED(JSWindow, stopTextInput),
+        CLASSMAPPER_FN_TYPED(JSWindow, keepSafeArea),
         CLASSMAPPER_FN_TYPED(JSWindow, setTextInputState),
         CLASSMAPPER_FN_TYPED(JSWindow, setTextInputLayout),
         CLASSMAPPER_FN_TYPED(JSWindow, scrollWheel),

@@ -216,6 +216,14 @@ FunctionDoc( "Window.startTextInput", """Says that a field text is typed in has 
     NO_Returns
 )
 
+FunctionDoc( "Window.keepSafeArea", """Keeps what the system covers at the top of the window (the status bar of a phone) out of the application, as the title bar of the framework is : the window the application sees starts under it, and `safeAreaInsets.top` is 0. The framework calls it for its applications unless the NML says `<application safearea="manual">`. Nothing changes where the system covers nothing.""",
+    SeesDocs( "Window.safeAreaInsets|Window.contentTop" ),
+    NO_Examples,
+    IS_Static, IS_Public, IS_Fast,
+    [ParamDoc( "keep", "false gives the top of the window back to the application", "boolean", 'true', IS_Optional ) ],
+    NO_Returns
+)
+
 FunctionDoc( "Window.stopTextInput", "Says that no field has the focus anymore : the keyboard of the screen goes.",
     SeesDocs( "Window.startTextInput" ),
     NO_Examples,

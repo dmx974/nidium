@@ -1755,6 +1755,8 @@ A component extends `UI.Component`, declares its props, measures itself and pain
 - `paint(ctx, w, h)` draws the component. Read the tokens of `UI.theme` there: a theme change paints it again. Call `this.requestPaint()` when something else changes.
 - `this.tween("hover", target, ms)` returns the current value of an animation and paints again until it reaches the target. Nothing animates at rest: never keep a timer or a `requestAnimationFrame` loop alive for a component that does not move.
 - `get interactive()`, `get focusable()` and `get acceptsText()` turn on the hover and press states, the keyboard focus and the typed text. Then override `onPress(e)`, `onPointerDown(e)`, `onPointerMove(dx, dy, e)`, `onPointerUp(dx, dy, e)`, `onKeyDown(e)` and `onText(text)`.
+- `textInputOptions()` says what the keyboard of a touch screen is made for while a component that takes text has the focus: `{ type, enterKey, autocapitalize, autocorrect, multiline }`, the options of `window.startTextInput()`. `UI.focus()` asks for that keyboard and lets it go when the focus moves to what takes no text. With a real keyboard nothing happens.
+- On a touch screen a component is hovered while a finger is on it, and nothing is once it lifted: don't show on hover what the user must reach.
 - Floating things go in `UI.layer()`, placed with `UI.bounds(anchor)`. Their position is in window coordinates.
 - `UI.windowRect(el)` is where the last frame placed `el` on the window, the scroll of its parents included. A
   transformed element (`scale`, `rotate`, of it or of a parent) gives the box that contains it, computed with the

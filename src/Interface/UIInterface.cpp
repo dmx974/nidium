@@ -415,7 +415,8 @@ void UIInterface::mouseMoved(int x, int y, float xrel, float yrel, bool byFinger
     JSWindow *window = this->eventWindow();
 
     if (window) {
-        window->mouseMove(x, y - NIDIUM_TITLEBAR_HEIGHT, static_cast<int>(xrel), static_cast<int>(yrel));
+        window->mouseMove(x, y - NIDIUM_TITLEBAR_HEIGHT, static_cast<int>(xrel), static_cast<int>(yrel),
+                          byFinger);
     }
 }
 

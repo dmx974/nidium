@@ -359,12 +359,25 @@ public:
         mouse, where the canvases are), as with a title bar of the system.
         The canvases, the events and the frame stay in the coordinates of the
         window : the bindings convert. 0 without such a bar.
+
+        What the system covers at the top of the window (the status bar of a
+        phone : UIInterface::getSafeArea()) is above the application the same
+        way once it's asked to be kept free (window.keepSafeArea(), which the
+        framework asks) : the area starts under the two.
     */
     int getContentTop() const
     {
         return m_ContentTop;
     }
     void setContentTop(int top);
+
+    void keepSafeArea(bool keep);
+    bool keepsSafeArea() const
+    {
+        return m_KeepsSafeArea;
+    }
+    /* The system said another safe area : true when the area of the application changed */
+    bool safeAreaChanged();
 
     /*
         Makes the root canvas and the objects of JS. Without |graphics| what
@@ -453,6 +466,10 @@ private:
     Graphics::CanvasHandler *m_RootHandler;
     Graphics::CanvasHandler *m_DebugHandler;
     int m_ContentTop = 0;
+    int m_BarTop     = 0;
+    bool m_KeepsSafeArea = false;
+
+    void applyContentTop();
 #ifdef DEBUG
     Graphics::CanvasHandler *m_Debug2Handler;
 #endif

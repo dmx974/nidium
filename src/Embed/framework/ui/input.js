@@ -91,6 +91,20 @@
         get acceptsText() { return !this.readonly && !this.disabled; }
         cursorStyle() { return "text"; }
 
+        /* The keyboard of a screen : the one of its type, and nothing corrected in an address or a password */
+        textInputOptions() {
+            const type = ["email", "url", "tel", "number", "decimal", "search", "password"].includes(this.type)
+                         ? this.type : "text";
+            const verbatim = type == "email" || type == "url" || type == "password";
+
+            return {
+                type, multiline: this.multiline,
+                enterKey: type == "search" ? "search" : "enter",
+                autocapitalize: verbatim ? "none" : "sentences",
+                autocorrect: !verbatim
+            };
+        }
+
         constructor(attributes) {
             super(attributes);
             this.coating = 4;

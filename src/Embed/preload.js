@@ -197,6 +197,16 @@ function legacy(options, lst) {
     load("embed://framework/index.js");
 
     __nidiumWindowBar.add(lst);
+
+    /*
+        What the system covers at the top of the window (the status bar of a phone) stays out of the
+        application, as the title bar of the framework does : the window an application of the framework
+        sees starts under it. One that draws there says <application safearea="manual"> and reads
+        window.safeAreaInsets itself. A desktop covers nothing : nothing changes there.
+    */
+    if (options.safearea != "manual") {
+        window.keepSafeArea();
+    }
 }
 
 /* A canvas of the size of the window, which follows it : what an application without DOM draws in */

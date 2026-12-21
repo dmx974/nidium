@@ -171,6 +171,8 @@
         }
         get focusable() { return this.editable || this.selectable; }
         get acceptsText() { return this.editable; }
+        /* The keyboard of a screen : return makes a line */
+        textInputOptions() { return { multiline: true }; }
         get wantsTab() { return this.editable; }
         cursorStyle() { return this.editable || this.selectable ? "text" : "default"; }
 
