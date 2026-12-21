@@ -429,7 +429,7 @@ export class Scene {
         this.drawCalls = 0;
         this.vertices = 0;
 
-        gl.viewport(0, 0, w, h);
+        gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
         gl.disable(gl.CULL_FACE);
         gl.disable(gl.BLEND);
         gl.disable(gl.DEPTH_TEST);

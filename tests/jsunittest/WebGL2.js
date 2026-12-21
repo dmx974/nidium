@@ -9,6 +9,7 @@
 (function() {
 
 // Pixels are read in device pixels
+// Of the window, which is read : a WebGL canvas has one pixel per point unless its context asks for more
 const RATIO = window.devicePixelRatio;
 
 function context(version, width, height, attributes) {
@@ -90,6 +91,33 @@ Tests.register("WebGL extensions : list", function() {
     noError(gl);
 });
 
+/*
+    Everything of WebGL counts in pixels of the drawing buffer (the viewport, the scissor, gl_FragCoord,
+    readPixels(), the textures an application sizes after its canvas). A canvas of nidium has one per point,
+    whatever the display has, unless its context asks for more : until 2026-12-21 it had the pixels of the
+    display and gl.viewport() alone was multiplied by them, for the framebuffers of the application too.
+*/
+Tests.register("WebGL a drawing buffer has one pixel per point, or what its context asks for", function() {
+    var viewport = function(gl) { return Array.from(gl.getParameter(gl.VIEWPORT)).join(); };
+    var plain = new Canvas(16, 12).getContext("webgl");
+
+    Assert.equal(plain.drawingBufferWidth + "x" + plain.drawingBufferHeight, "16x12", "one pixel per point");
+    Assert.equal(viewport(plain), "0,0,16,12");
+    plain.viewport(1, 2, 8, 6);
+    Assert.equal(viewport(plain), "1,2,8,6", "the viewport is in pixels of the buffer");
+
+    var dense = new Canvas(16, 12).getContext("webgl", { pixelRatio: 3 });
+
+    Assert.equal(dense.drawingBufferWidth + "x" + dense.drawingBufferHeight, "48x36", "three pixels per point");
+    Assert.equal(viewport(dense), "0,0,48,36");
+    dense.viewport(0, 0, 8, 6);
+    Assert.equal(viewport(dense), "0,0,8,6", "in pixels there too");
+
+    var odd = new Canvas(16, 12).getContext("webgl", { pixelRatio: -2 });
+
+    Assert.equal(odd.drawingBufferWidth + "x" + odd.drawingBufferHeight, "16x12", "not a ratio : one");
+});
+
 Tests.register("WebGL ANGLE_instanced_arrays and OES_element_index_uint", function() {
     var gl = context(1, 16, 16);
     var ext = gl.getExtension("ANGLE_instanced_arrays");
@@ -127,7 +155,7 @@ Tests.register("WebGL ANGLE_instanced_arrays and OES_element_index_uint", functi
     noError(gl, "after drawElementsInstancedANGLE");
 
     var w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
-    Assert.equal(w, 16 * RATIO);
+    Assert.equal(w, 16);
     assertColor(readPixel(gl, w / 4, h / 2), [255, 0, 0, 255], "first instance");
     assertColor(readPixel(gl, w * 3 / 4, h / 2), [0, 0, 255, 255], "second instance");
 
@@ -188,7 +216,7 @@ Tests.register("WebGL OES_texture_float, render to float, depth textures", funct
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.TEXTURE_2D, depth, 0);
     Assert.equal(gl.checkFramebufferStatus(gl.FRAMEBUFFER), gl.FRAMEBUFFER_COMPLETE, "float framebuffer");
 
-    gl.viewport(0, 0, 8 / RATIO, 8 / RATIO);
+    gl.viewport(0, 0, 8, 8);
     gl.clearColor(2.5, -1, 1000, 0.25);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     assertColor(readPixel(gl, 2, 2, gl.FLOAT), [2.5, -1, 1000, 0.25], "float values", 0.001);
@@ -244,7 +272,7 @@ Tests.register("WebGL WEBGL_draw_buffers", function() {
         "#extension GL_EXT_draw_buffers : require\n precision mediump float;" +
         "void main() { gl_FragData[0] = vec4(1.0, 0.0, 0.0, 1.0); gl_FragData[1] = vec4(0.0, 0.0, 1.0, 1.0); }");
     quad(gl, p);
-    gl.viewport(0, 0, 8 / RATIO, 8 / RATIO);
+    gl.viewport(0, 0, 8, 8);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     noError(gl, "after drawing");
 
@@ -869,7 +897,7 @@ Tests.register("WebGL2 textures : storage, 3D, arrays, float render targets, MRT
     gl.uniform1i(gl.getUniformLocation(p, "volume"), 0);
     gl.uniform1i(gl.getUniformLocation(p, "layers"), 1);
     quad(gl);
-    gl.viewport(0, 0, 8 / RATIO, 8 / RATIO);
+    gl.viewport(0, 0, 8, 8);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     noError(gl, "draw MRT");
 
@@ -1624,8 +1652,8 @@ Tests.registerAsync("WebGL2 a canvas resized then drawn once shows that drawing,
         // In one frame : a new size, then one drawing, nothing after
         canvas.width = 64;
         canvas.height = 48;
-        Assert.equal(gl.drawingBufferWidth, 64 * RATIO, "drawingBufferWidth at once");
-        Assert.equal(gl.drawingBufferHeight, 48 * RATIO, "drawingBufferHeight at once");
+        Assert.equal(gl.drawingBufferWidth, 64, "drawingBufferWidth at once");
+        Assert.equal(gl.drawingBufferHeight, 48, "drawingBufferHeight at once");
         gl.clearColor(0, 1, 0, 1);
         gl.clear(gl.COLOR_BUFFER_BIT);
 
@@ -1646,7 +1674,7 @@ Tests.registerAsync("WebGL2 a canvas resized then drawn once shows that drawing,
                 return Array.from(screen.data.slice(i, i + 4));
             }
             try {
-                assertColor(readPixel(gl, 60 * RATIO, 44 * RATIO), [0, 255, 0, 255], "readPixels in the new part");
+                assertColor(readPixel(gl, 60, 44), [0, 255, 0, 255], "readPixels in the new part");
                 assertColor(at(10, 10), [0, 255, 0, 255], "on the window, where it was");
                 assertColor(at(60, 44), [0, 255, 0, 255], "on the window, in the new part");
             } finally {
@@ -1691,7 +1719,7 @@ Tests.registerAsync("WebGL2 a canvas is shown, read and copied while RASTERIZER_
 
         // Read at once, and as the source of a texture
         var blue = [0, 0, 255, 255];
-        assertColor(readPixel(gl, 8 * RATIO, 8 * RATIO), blue, "readPixels of the canvas");
+        assertColor(readPixel(gl, 8, 8), blue, "readPixels of the canvas");
 
         var tex = gl.createTexture(), fb = gl.createFramebuffer();
         gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -1727,7 +1755,7 @@ Tests.registerAsync("WebGL2 a canvas is shown, read and copied while RASTERIZER_
 
                 // A new drawing buffer is empty, whatever the application discards
                 canvas.width = 48;
-                assertColor(readPixel(gl, 8 * RATIO, 8 * RATIO), [0, 0, 0, 0], "a new drawing buffer");
+                assertColor(readPixel(gl, 8, 8), [0, 0, 0, 0], "a new drawing buffer");
                 Assert.strictEqual(gl.isEnabled(gl.RASTERIZER_DISCARD), true, "RASTERIZER_DISCARD after a resize");
                 noError(gl, "end");
             } finally {

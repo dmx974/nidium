@@ -1548,14 +1548,15 @@ bool WebGLContext::uniformNameIsValid(v8::Local<v8::String> name, const char *fu
 // {{{ State
 void WebGLContext::viewport(v8::Isolate *cx, GLint x, GLint y, GLsizei width, GLsizei height)
 {
-    /* The units of a canvas of nidium that follows its layout are points */
-    float ratio = this->getPixelRatio();
-
-    if (ratio == 1) {
-        GL(Viewport(x, y, width, height));
-    } else {
-        GL(Viewport(x * ratio, y * ratio, width * ratio, height * ratio));
-    }
+    /*
+        Pixels of the framebuffer, as everything of WebGL. Until 2026-12-21 a
+        canvas of nidium that follows its layout had them multiplied by the
+        pixels of a point of the display, for the textures of the application
+        too : with 2 pixels per point what was drawn in a texture, or with the
+        size of the drawing buffer, was twice too big. Such a canvas now has
+        one pixel per point unless its context asks for more (pixelRatio).
+    */
+    GL(Viewport(x, y, width, height));
 }
 
 void WebGLContext::pixelStorei(v8::Isolate *cx, GLenum pname, GLint param)

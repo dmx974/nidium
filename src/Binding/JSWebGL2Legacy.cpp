@@ -782,7 +782,7 @@ bool JSWebGLRenderingContext::texImage(v8::Isolate *cx, JSCallArgs &args, int di
                 if (!std::isfinite(handler->getComputedWidth()) || !std::isfinite(handler->getComputedHeight())) {
                     /* Not laid out (not in the document) : the size of its surface */
                     int w = 0, h = 0;
-                    float ratio = Interface::SystemInterface::GetInstance()->backingStorePixelRatio();
+                    float ratio = ctx->getPixelRatio();
                     ctx->getSize(&w, &h);
                     width  = static_cast<GLint>(w / ratio);
                     height = static_cast<GLint>(h / ratio);

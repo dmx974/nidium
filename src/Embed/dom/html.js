@@ -711,8 +711,10 @@ const s_Fitted = Symbol("fitted");
     A <canvas> is a bitmap of "width" by "height" pixels, as in HTML : what is drawn has these pixels
     as units, and the bitmap is stretched to the box of the element (on a display that has two pixels
     per point, a bitmap twice as big as its box is as sharp as the rest). With the "autosize"
-    attribute (of nidium, read when the first context is asked) the bitmap is the box instead : it
-    has the pixels of the display, follows the size of the box, and a unit is a point.
+    attribute (of nidium, read when the first context is asked) the bitmap is the box instead, as
+    for a canvas of nidium : it follows the size of the box, a 2D context has the pixels of the
+    display and a unit of it is a point, and a WebGL context has one pixel per point unless it's
+    asked for more ("pixelRatio" in its attributes).
 */
 class HTMLCanvasElement extends HTMLElement {
     constructor() {

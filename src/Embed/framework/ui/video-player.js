@@ -759,7 +759,7 @@
                 this.overlay.removeFromParent();
                 this.add(this.overlay);
 
-                const gl = this.glCanvas.getContext("webgl2");
+                const gl = this.glCanvas.getContext("webgl2", { pixelRatio: window.devicePixelRatio || 1 });
                 if (!gl) return false;
                 this._gl = gl;
 
@@ -856,7 +856,7 @@
             }
 
             try {
-                gl.viewport(0, 0, cw, ch);
+                gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
                 gl.activeTexture(gl.TEXTURE0);
                 gl.bindTexture(gl.TEXTURE_2D, this._glTex);
                 gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this._video);

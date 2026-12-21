@@ -1058,8 +1058,8 @@ bool Context::frame(bool draw)
                 /* How many pixels of the image a pixel of the window is */
                 float stretchX = 1, stretchY = 1;
 
-                if (com.handler->hasSurfaceSize()) {
-                    /* A surface with its own size is stretched to its canvas */
+                if (com.handler->isStretched()) {
+                    /* A surface with its own size, or its own pixels per point, is stretched to its canvas */
                     item.dst = SkRect::MakeXYWH(com.left * ratio, com.top * ratio,
                                                 com.handler->getComputedWidth() * ratio,
                                                 com.handler->getComputedHeight() * ratio);

@@ -1129,7 +1129,7 @@ Tests.registerAsync("Canvas.toDataURL, and a WebGL canvas drawn on a 2D one", fu
     gl.clearColor(0, 0.5, 0, 0.5);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.enable(gl.SCISSOR_TEST);
-    gl.scissor(0, 0, 5 * RATIO, 5 * RATIO);
+    gl.scissor(0, 0, 5, 5);
     gl.clearColor(0, 0, 1, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
 
@@ -1153,7 +1153,7 @@ Tests.registerAsync("Canvas.toDataURL, and a WebGL canvas drawn on a 2D one", fu
             load(new Uint8Array([1, 2, 3, 4]).buffer, function(broken) {
                 Assert(fromGL && from2D, "The pictures are loaded");
                 Assert.strictEqual(broken, null, "Bytes that aren't a picture : an error event");
-                Assert.equal(fromGL.width + "x" + fromGL.height, 20 * RATIO + "x" + 10 * RATIO);
+                Assert.equal(fromGL.width + "x" + fromGL.height, "20x10", "the pixels of the drawing buffer : one per point");
 
                 var back = create(60, 10);
 
@@ -1229,9 +1229,10 @@ Tests.registerAsync("WebGL drawing buffer that isn't preserved", function(next) 
             // What only reads changes nothing of what is shown ; what draws a part shows that part alone
             var gl = contexts[1];
 
-            // A scissor is in pixels : two points of the corner, on any display
+            // A scissor is in pixels of the drawing buffer, which has one per point : four of them from the
+            // corner, read in their middle (the buffer is stretched to the pixels of the display, and smoothed)
             gl.enable(gl.SCISSOR_TEST);
-            gl.scissor(0, 0, 2 * RATIO, 2 * RATIO);
+            gl.scissor(0, 0, 4, 4);
             gl.clearColor(0, 1, 0, 1);
             gl.clear(gl.COLOR_BUFFER_BIT);
             Assert.equal(gl.getError(), 0);
@@ -1244,7 +1245,7 @@ Tests.registerAsync("WebGL drawing buffer that isn't preserved", function(next) 
             try {
                 assertColor(screen(30, 30), [255, 0, 0, 255], "Nothing was drawn : what is shown stays");
                 assertColor(screen(80, 30), [0, 0, 0, 255], "A part was drawn : the rest is empty");
-                assertColor(screen(61, 48), [0, 255, 0, 255], "A part was drawn : the part");
+                assertColor(screen(62, 48), [0, 255, 0, 255], "A part was drawn : the part");
                 assertColor(readGL(contexts[1], 1, 1), [0, 0, 0, 255], "And the buffer is empty again");
             } catch (e) {
                 done(e);

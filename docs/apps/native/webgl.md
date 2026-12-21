@@ -108,17 +108,26 @@ Either kind of canvas can ask for the other value explicitly.
 
 The drawing buffer has `gl.drawingBufferWidth` by `gl.drawingBufferHeight` pixels.
 
-**A `Canvas` of nidium** follows its layout: its buffer is its size multiplied by the pixel ratio of the display
-(`window.devicePixelRatio`, 2 on a Retina display). A `new Canvas(200, 100)` has a 400x200 buffer. When the
-layout resizes it, it gets a new, empty buffer, and nidium sets the viewport for you.
+Everything of WebGL counts in **pixels of the drawing buffer**, as on the web: `gl.viewport()`, `gl.scissor()`,
+`gl.getParameter(gl.VIEWPORT)`, `gl.readPixels()`, `gl_FragCoord`, `gl_PointSize`.
 
-- `gl.viewport()` takes **points** (the units of the canvas): `gl.viewport(0, 0, canvas.width, canvas.height)`
-  covers it on any display. The default viewport is already right: leave it alone unless you need another one.
-  Passing the size in device pixels draws twice too big.
-- `gl.scissor()`, `gl.getParameter(gl.VIEWPORT)`, `gl.readPixels()` and `gl_FragCoord` are in **pixels**.
+**A `Canvas` of nidium** follows its layout, and its buffer has **one pixel per point** whatever the display
+has: a `new Canvas(200, 100)` has a 200x100 buffer, stretched (and smoothed) to the pixels of the display when
+the window is composed. So what is written where a point is a pixel draws the same on a display with 2 or 3
+pixels per point: a size of the canvas is a size of the buffer, and a texture sized after the canvas is the
+right one. When the layout resizes the canvas, it gets a new, empty buffer, and nidium sets the viewport for
+you.
+
+- For a sharp picture, ask for the pixels of the display when the context is made:
+  `canvas.getContext("webgl2", { pixelRatio: window.devicePixelRatio })`. The buffer is then the size of the
+  canvas multiplied by it (400x200 for a ratio of 2), and everything is still in pixels of the buffer: use
+  `gl.drawingBufferWidth` and `gl.drawingBufferHeight`, never `canvas.width`, for the viewport, the scissor,
+  the uniforms that hold a resolution and the textures you render to. Any number from 0.125 to 8 is taken
+  (0.5 draws a heavy shader on a quarter of the pixels).
 - `canvas.setSurfaceSize(w, h)` before the first `getContext()` gives the canvas a buffer of exactly `w` by `h`
-  pixels that the layout leaves alone and the frame stretches to the canvas. Its units are then pixels
-  everywhere (`viewport()` included).
+  pixels that the layout leaves alone and the frame stretches to the canvas.
+- Until 2026-12-21 the buffer had the pixels of the display and `gl.viewport()` alone took points, also for the
+  framebuffers of the application: with 2 pixels per point, what was drawn to a texture was twice too big.
 
 **A DOM `<canvas>`** is the canvas of the web: the `width` and `height` attributes (300 by 150 by default) are
 the pixels of the buffer, stretched to the CSS box. For a sharp picture on a display with a ratio of 2, make
@@ -127,9 +136,9 @@ the attributes twice the CSS size. `gl.viewport()` takes pixels, as on the web.
 - Setting `width` or `height` to another size gives a new, empty buffer. Nothing else changes, **the viewport
   included**: call `gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight)` yourself. Setting the same
   size changes nothing (unlike a 2D canvas, it doesn't clear).
-- With the `autosize` attribute (nidium only, read when the context is created) the buffer follows the box in
-  pixels of the display and the units are points, like a `Canvas` of nidium; the element gets a `resize` event
-  when its box changes size, and `drawingBufferWidth`/`Height` then report points, not pixels.
+- With the `autosize` attribute (nidium only, read when the context is created) the buffer follows the box,
+  like a `Canvas` of nidium: one pixel per point unless the context is asked for more (`pixelRatio`). The
+  element gets a `resize` event when its box changes size.
 
 **Limits**: a buffer more than 16384 pixels on a side, or more than 64 million pixels, is scaled down by steps
 of 0.75 until it fits (a canvas of 20000x100 pixels gets a 15000x75 buffer): read `drawingBufferWidth` and
@@ -342,8 +351,8 @@ three.js in nidium is its WebGPU renderer, see [webgpu.md](webgpu.md#threejs).
 
 - `getContext("webgl2")` is `null` on Linux and in OpenGL builds; there, `getExtension()` is always `null` and
   `getSupportedExtensions()`, `getContextAttributes()` and `drawingBufferWidth` don't exist.
-- `gl.viewport()` is in points on a `Canvas` of nidium (and an `autosize` `<canvas>`), in pixels on a plain DOM
-  `<canvas>`. `gl.scissor()` and `readPixels()` are always in pixels.
+- A `Canvas` of nidium (and an `autosize` `<canvas>`) has one pixel per point unless its context is asked
+  for more (`pixelRatio`): on a dense display it's soft, not wrong. Everything is in pixels of the buffer.
 - Resizing a DOM `<canvas>` doesn't change the viewport: set it after changing `width`/`height`.
 - `preserveDrawingBuffer` defaults differ: `true` on a `Canvas` of nidium, `false` on a `<canvas>`. Code written
   for the web that reads pixels after a frame gets an empty buffer on a `<canvas>`, as in a browser.

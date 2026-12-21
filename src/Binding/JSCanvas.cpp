@@ -1220,6 +1220,35 @@ bool JSCanvas::JS_getContext(v8::Isolate *cx, JSCallArgs &args)
 
     /* The context is lazy-created */
     if (canvasctx == NULL) {
+        if (ctxmode == CanvasContext::CONTEXT_WEBGL && !m_CanvasHandler->hasSurfaceSize()) {
+            /*
+                getContext("webgl", { pixelRatio: window.devicePixelRatio }) : the
+                pixels of the drawing buffer a point of the canvas has, 1 unless
+                asked (CanvasHandler::setSurfaceRatio() says why). Of nidium, for
+                a canvas that follows its layout ; one with its own surface size
+                (the <canvas> of the DOM) has the pixels it was given.
+            */
+            double pixelRatio = 1;
+
+            if (args.length() > 1 && args[1]->IsObject()) {
+                v8::Local<v8::Value> value;
+
+                if (!JSUtils::GetProperty(cx, args[1].As<v8::Object>(), "pixelRatio", &value)) {
+                    return false;
+                }
+
+                if (value->IsNumber()) {
+                    pixelRatio = value.As<v8::Number>()->Value();
+                }
+            }
+
+            if (!(pixelRatio >= 0.125 && pixelRatio <= 8)) {
+                pixelRatio = 1;
+            }
+
+            m_CanvasHandler->setSurfaceRatio(static_cast<float>(pixelRatio));
+        }
+
         if (isnan(m_CanvasHandler->p_Width.getCachedValue())) {
             m_CanvasHandler->p_Width.setCachedValue(1.f);
         }
@@ -1298,6 +1327,7 @@ bool JSCanvas::JS_getContext(v8::Isolate *cx, JSCallArgs &args)
                     /* No GPU that can : null, as the web says, not a context that draws nothing */
                     if (!ctxWebGL2->useANGLE()) {
                         delete ctxWebGL2;
+                        m_CanvasHandler->setSurfaceRatio(0);
                         args.rval().setNull();
                         return true;
                     }
@@ -1318,6 +1348,7 @@ bool JSCanvas::JS_getContext(v8::Isolate *cx, JSCallArgs &args)
 #ifdef NIDIUM_WEBGL_ANGLE
                 if (!ctxWebGL->useANGLE()) {
                     delete ctxWebGL;
+                    m_CanvasHandler->setSurfaceRatio(0);
                     args.rval().setNull();
                     return true;
                 }

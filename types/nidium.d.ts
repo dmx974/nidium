@@ -89,6 +89,23 @@ interface NidiumRect {
     height: number;
 }
 
+/**
+ * The context attributes of WebGL, and `pixelRatio`: the pixels of the drawing buffer per point of the
+ * canvas. 1 by default whatever the display has (the buffer is stretched to it); give
+ * `window.devicePixelRatio` for a sharp picture, and then size viewports and textures with
+ * `gl.drawingBufferWidth` and `gl.drawingBufferHeight`. From 0.125 to 8.
+ */
+interface NidiumWebGLContextOptions {
+    alpha?: boolean;
+    depth?: boolean;
+    stencil?: boolean;
+    antialias?: boolean;
+    premultipliedAlpha?: boolean;
+    preserveDrawingBuffer?: boolean;
+    pixelRatio?: number;
+    [name: string]: any;
+}
+
 interface NidiumDimensions extends NidiumRect {
     right?: number;
     bottom?: number;
@@ -1147,8 +1164,8 @@ declare class Canvas implements NidiumEventEmitter {
     replaceWith(nml: string | NMLASTNode[]): Canvas[];
     cursor(name: NidiumCursor): void;
     getContext(type: "2d", options?: Record<string, any>): CanvasRenderingContext2D;
-    getContext(type: "webgl" | "experimental-webgl", options?: Record<string, any>): WebGLRenderingContext;
-    getContext(type: "webgl2", options?: Record<string, any>): WebGL2RenderingContext;
+    getContext(type: "webgl" | "experimental-webgl", options?: NidiumWebGLContextOptions): WebGLRenderingContext;
+    getContext(type: "webgl2", options?: NidiumWebGLContextOptions): WebGL2RenderingContext;
     getContext(type: "webgpu", options?: Record<string, any>): GPUCanvasContext;
     getContext(type: string, options?: Record<string, any>): any;
     setContext(ctx: any): void;

@@ -285,7 +285,8 @@ void main() {
         canvas.left = 0;
         canvas.top = 0;
         document.canvas.add(canvas);
-        const gl = canvas.getContext("webgl2");
+        /* The pixels of the display : the sizes below are the ones of the drawing buffer */
+        const gl = canvas.getContext("webgl2", { pixelRatio: window.devicePixelRatio || 1 });
         if (!gl || !gl.createVertexArray) {
             canvas.removeFromParent();
             return Promise.resolve(false);

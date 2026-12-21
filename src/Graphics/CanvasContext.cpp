@@ -312,7 +312,7 @@ CanvasContext::CanvasContext(CanvasHandler *handler)
 
 void CanvasContext::getComposedSize(int *width, int *height) const
 {
-    if (m_Handler && m_Handler->hasSurfaceSize()) {
+    if (m_Handler && m_Handler->isStretched()) {
         float ratio = SystemInterface::GetInstance()->backingStorePixelRatio();
 
         *width  = roundf(m_Handler->getComputedWidth() * ratio);

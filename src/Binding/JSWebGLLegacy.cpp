@@ -3527,9 +3527,8 @@ void JSWebGLRenderingContext::JS_useProgram(v8::Isolate *cx, JSWebGLProgram *pro
 
 void JSWebGLRenderingContext::JS_viewport(GLint x, GLint y, GLint w, GLint h)
 {
-    float ratio = this->getPixelRatio();
-
-    GL_CALL(this, Viewport(x * ratio, y * ratio, w * ratio, h * ratio));
+    /* Pixels of the framebuffer, as in the binding of ANGLE (WebGLContext::viewport()) */
+    GL_CALL(this, Viewport(x, y, w, h));
 }
 
 uint32_t JSWebGLRenderingContext::JS_getError()

@@ -696,6 +696,26 @@ public:
     /* How many pixels of its surface a unit of the contexts of the canvas is */
     float getPixelRatio() const;
 
+    /*
+        The pixels of its surface a point of the canvas has, when that isn't
+        what the display has (0, the default) : the surface still follows the
+        layout, and is stretched to the canvas when it's composed. A WebGL
+        context has one pixel per point unless it asks for more (see
+        JSCanvas::JS_getContext()) : everything of WebGL counts in pixels of
+        the drawing buffer (the viewport, the scissor, gl_FragCoord,
+        readPixels(), the textures an application sizes after its canvas), so
+        an application written where a point is a pixel draws the same
+        anywhere. Chosen before the canvas has a context.
+    */
+    void setSurfaceRatio(float ratio)
+    {
+        m_SurfaceRatio = ratio;
+    }
+    /* True when its surface hasn't the pixels its place in the window has */
+    bool isStretched() const;
+
+    float m_SurfaceRatio = 0;
+
     int m_SurfaceWidth  = 0;
     int m_SurfaceHeight = 0;
 

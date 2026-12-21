@@ -41,11 +41,13 @@ gl.clear(gl.COLOR_BUFFER_BIT);
   changes, as in a browser: the viewport stays what it was, call `gl.viewport()`. A size the GPU can't have
   gives a smaller buffer: read `gl.drawingBufferWidth` and `gl.drawingBufferHeight`.
 - Its size is the one of the bitmap of the canvas, in pixels (`gl.drawingBufferWidth`,
-  `gl.drawingBufferHeight`): the `width` and `height` of a `<canvas>`, and the size of a `Canvas` of nidium
-  multiplied by the pixel ratio of the display.
-- `gl.viewport()` is in the units of the canvas: pixels of the bitmap for a `<canvas>`, as on the web, and
-  points for a `Canvas` of nidium (`gl.viewport(0, 0, canvas.width, canvas.height)` covers it on any display).
-  `gl.scissor()`, `gl.getParameter(gl.VIEWPORT)`, `gl.readPixels()` and `gl_FragCoord` are in pixels.
+  `gl.drawingBufferHeight`): the `width` and `height` of a `<canvas>`, and the size of a `Canvas` of nidium,
+  which has one pixel per point whatever the display has. Such a canvas is stretched to the pixels of the
+  display; `getContext("webgl2", { pixelRatio: window.devicePixelRatio })` gives it as many pixels as the
+  display has (any number from 0.125 to 8), for a sharp picture.
+- Everything is in pixels of the drawing buffer, as on the web: `gl.viewport()`, `gl.scissor()`,
+  `gl.getParameter(gl.VIEWPORT)`, `gl.readPixels()` and `gl_FragCoord`. With a `pixelRatio`, size the viewport
+  and your textures with `gl.drawingBufferWidth` and `gl.drawingBufferHeight`, not with the size of the canvas.
 - A canvas nothing was drawn in since the last frame costs nothing: the window isn't drawn again.
 
 ## Arguments and errors

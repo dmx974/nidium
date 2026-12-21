@@ -391,9 +391,19 @@ bool CanvasHandler::setSurfaceSize(int width, int height)
 
 float CanvasHandler::getPixelRatio() const
 {
+    if (this->hasSurfaceSize()) {
+        return 1.f;
+    }
+
+    return m_SurfaceRatio > 0 ? m_SurfaceRatio
+                              : Interface::SystemInterface::GetInstance()->backingStorePixelRatio();
+}
+
+bool CanvasHandler::isStretched() const
+{
     return this->hasSurfaceSize()
-               ? 1.f
-               : Interface::SystemInterface::GetInstance()->backingStorePixelRatio();
+           || (m_SurfaceRatio > 0
+               && m_SurfaceRatio != Interface::SystemInterface::GetInstance()->backingStorePixelRatio());
 }
 
 void CanvasHandler::deviceSetSize(float width, float height)

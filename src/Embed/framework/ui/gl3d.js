@@ -433,7 +433,8 @@ void main() {
             c.top = 0;
             this.add(c);
 
-            const gl = this._gl = c.getContext("webgl2", { antialias: true });
+            /* The pixels of the display : everything below counts in pixels of the drawing buffer */
+            const gl = this._gl = c.getContext("webgl2", { antialias: true, pixelRatio: window.devicePixelRatio || 1 });
             if (!gl) {
                 console.error("ui-gl: WebGL 2 is not available");
                 return;
@@ -663,7 +664,7 @@ void main() {
             const vp = G.mul(G.perspective(0.62, w / h, Math.max(0.05, dist * 0.04), dist * 8), G.lookAt(eye, target));
             const state = this._camState = { vp, inv: G.invert(vp), eye, target, w, h, dist };
 
-            gl.viewport(0, 0, w, h);
+            gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
             gl.clearColor(0, 0, 0, 0);
             gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
             gl.enable(gl.DEPTH_TEST);
@@ -684,7 +685,7 @@ void main() {
             gl.useProgram(points ? this._pts : this._lit);
             if (points) {
                 gl.uniformMatrix4fv(this._loc.pvp, false, state.vp);
-                gl.uniform1f(this._loc.scale, state.h * 0.5 / Math.tan(0.31));
+                gl.uniform1f(this._loc.scale, gl.drawingBufferHeight * 0.5 / Math.tan(0.31));
             } else {
                 gl.uniformMatrix4fv(this._loc.vp, false, state.vp);
                 gl.uniform3f(this._loc.eye, state.eye[0], state.eye[1], state.eye[2]);

@@ -96,7 +96,7 @@ export class Engine {
             canvas.top = 0;
             host.add(canvas);
 
-            const gl = canvas.getContext("webgl", { antialias: true, alpha: false });
+            const gl = canvas.getContext("webgl", { antialias: true, alpha: false, pixelRatio: window.devicePixelRatio || 1 });
             if (!gl) {
                 throw new Error("this build has no WebGL context");
             }

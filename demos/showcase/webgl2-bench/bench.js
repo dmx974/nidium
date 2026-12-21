@@ -366,12 +366,11 @@ class Bench {
         });
     }
 
-    // The size of the drawing buffer, and what gl.viewport() takes for it (it multiplies by the pixel ratio)
+    // The size of the drawing buffer, which is what gl.viewport() counts in
     size() {
         const gl = this.gl;
         const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
-        const ratio = w / this.canvas.width;
-        return { w, h, vw: w / ratio, vh: h / ratio };
+        return { w, h, vw: w, vh: h };
     }
 
     // {{{ Scenes
