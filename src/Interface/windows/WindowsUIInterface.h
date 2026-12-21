@@ -81,6 +81,8 @@ protected:
     void onDisplayChanged() override;
     void onNMLLoaded() override;
     void onWindowCreated() override;
+    /* The size of the client area there too */
+    void applyUserResize(int width, int height) override;
     void resizeClientArea(int w, int h);
 
 private:

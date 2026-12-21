@@ -642,6 +642,25 @@ void UIWindowsInterface::setWindowSize(int w, int h)
     this->resizeClientArea(w, h);
 }
 
+/* window.resizeByUser() : the sizes of a drag of an edge, for tests */
+void UIWindowsInterface::applyUserResize(int width, int height)
+{
+    HWND hwnd = m_Win ? WindowHandle(m_Win) : nullptr;
+
+    if (!m_CustomTitleBar || !hwnd || IsZoomed(hwnd)) {
+        SDLUIInterface::applyUserResize(width, height);
+        return;
+    }
+
+    /*
+        As in setWindowSize() : SDL would add the frame of the system to the
+        size, and the window would be that much bigger than what nidium was
+        told (which a maximize and a restore then showed)
+    */
+    this->resizeClientArea(width, height);
+    this->windowResized(width, height);
+}
+
 /*
     Rounded corners. Windows 11 rounds the window itself (antialiased, with
     its shadow). Windows 10 can't : a region cuts the corners (the edge isn't
