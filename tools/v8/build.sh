@@ -25,7 +25,12 @@
 # PATH): tools/windows/mozbash.cmd. V8 is then built with clang-cl and lld-link,
 # against the C++ library of Visual Studio and the dynamic CRT (/MD), as nidium is.
 #
-# usage: build.sh [release|debug]
+# usage: build.sh [release|debug|ios|ios-sim]
+#
+# ios and ios-sim : a release build for the devices and the simulator of iOS (arm64), which
+# compiles nothing to machine code at run time (jitless : an application of the App Store
+# may not make memory executable), without WebAssembly (which needs it). On a Mac, with the
+# clang of Xcode and the llvm-ar of an LLVM (brew install llvm, or NIDIUM_LLVM_AR).
 
 set -e
 
@@ -68,6 +73,23 @@ fi
 # does, the one of GCC only has std::size_t there
 header=third_party/partition_alloc/src/partition_alloc/internal_allocator_forward.h
 grep -q '<cstddef>' $header || perl -pi -e 's/^#include <new>$/#include <cstddef>\n#include <new>/' $header
+
+case $MODE in
+    ios | ios-sim)
+        # The tools made for the Mac while building for iOS (mksnapshot, torque) are linked with
+        # lld, which Xcode doesn't have : with its linker, as the build for the Mac is. A change
+        # of the sources, made once ; a line that isn't there anymore (V8 was updated) stops
+        # the build instead of building without it
+        toolchain=build/toolchain/mac/BUILD.gn
+        if ! grep -qF 'use_lld = false  # nidium' $toolchain; then
+            perl -0pi -e 's/^(\s*)use_lld = (true|false)$/$1use_lld = false  # nidium/m' $toolchain
+            if ! grep -qF 'use_lld = false  # nidium' $toolchain; then
+                echo "build.sh : $toolchain isn't what was expected, the change doesn't apply" >&2
+                exit 1
+            fi
+        fi
+        ;;
+esac
 
 # What gclient writes from DEPS (gclient_gn_args), only read for Android
 {
@@ -165,6 +187,25 @@ if [ "$(uname -s)" = "Linux" ]; then
     clang_base=$layout
 fi
 
+if [ "$(uname -s)" = "Darwin" ] && [ "$MODE" != "${MODE#ios}" ]; then
+    # For iOS the build files archive with llvm-ar, which Xcode doesn't have : the clang
+    # of Xcode, and the llvm-ar of an LLVM (brew install llvm, or NIDIUM_LLVM_AR)
+    llvm_ar=${NIDIUM_LLVM_AR:-$(command -v llvm-ar || echo /opt/homebrew/opt/llvm/bin/llvm-ar)}
+    if [ ! -x "$llvm_ar" ]; then
+        echo "V8 for iOS needs llvm-ar : brew install llvm, or NIDIUM_LLVM_AR=/path/to/llvm-ar" >&2
+        exit 1
+    fi
+    layout=$SRC/out/clang-xcode
+    rm -rf "$layout"
+    mkdir -p "$layout/bin"
+    for tool in "$clang_base"/bin/*; do
+        ln -s "$tool" "$layout/bin/$(basename "$tool")"
+    done
+    ln -sf "$llvm_ar" "$layout/bin/llvm-ar"
+    ln -s "$clang_base/lib" "$layout/lib"
+    clang_base=$layout
+fi
+
 mkdir -p "$OUT"
 {
     if [ "$MODE" = "debug" ]; then
@@ -177,6 +218,40 @@ mkdir -p "$OUT"
         echo 'is_debug = false'
         echo 'symbol_level = 0'
     fi
+
+    case $MODE in
+        ios | ios-sim)
+            echo 'target_os = "ios"'
+            echo 'target_cpu = "arm64"'
+            if [ "$MODE" = "ios" ]; then
+                echo 'target_environment = "device"'
+            else
+                echo 'target_environment = "simulator"'
+            fi
+            # The version nidium is built for : arm64-apple-ios18.0[-simulator]
+            ios_target=${NIDIUM_IOS_TRIPLE#arm64-apple-ios}
+            ios_target=${ios_target%-simulator}
+            echo "ios_deployment_target = \"${ios_target:-18.0}\""
+            # A library, not an application : nothing to sign
+            echo 'ios_enable_code_signing = false'
+            # Ignition only : no Sparkplug, Maglev nor Turbofan, nothing made executable
+            echo 'v8_jitless = true'
+            echo 'v8_enable_sparkplug = false'
+            echo 'v8_enable_maglev = false'
+            echo 'v8_enable_turbofan = false'
+            echo 'v8_enable_webassembly = false'
+            # Not the lite mode the build of V8 gives iOS without Blink : without it the JS is 10%
+            # faster for the same heap (measured by upstream on an iPhone)
+            echo 'v8_enable_lite_mode = false'
+            # The cage of the compressed pointers reserves 4 GB of addresses at once, which iOS
+            # refuses to an application without the entitlement of extended addressing,
+            echo 'v8_enable_pointer_compression = false'
+            # and so does the cage of the C++ heap (cppgc)
+            echo 'cppgc_enable_caged_heap = false'
+            # The tools made for the machine that builds (mksnapshot, torque) : with its C++ library
+            echo 'use_custom_libcxx_for_host = false'
+            ;;
+    esac
 
     echo 'is_component_build = false'
     echo 'v8_monolithic = true'

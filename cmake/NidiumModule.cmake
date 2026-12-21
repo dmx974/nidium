@@ -77,9 +77,9 @@ function(nidium_cargo_library name)
     if(NIDIUM_IOS)
         list(APPEND cargo_args --target ${NIDIUM_RUST_TARGET})
         set(library ${target_dir}/${NIDIUM_RUST_TARGET}/release/lib${arg_LIB}.a)
-        # The cargo and the rustc of rustup that have the standard library of iOS, the compiler of the C of
-        # the crates for the target, and the version of iOS (see cmake/Dependencies.cmake)
-        list(APPEND env ${rust_ios_env} "PATH=${NIDIUM_DEPS_PATH}:$ENV{PATH}")
+        # The version of iOS (see cmake/Dependencies.cmake, which also checks that the Rust of the PATH
+        # has the standard library of iOS)
+        list(APPEND env ${rust_ios_env})
     else()
         set(library ${target_dir}/release/lib${arg_LIB}.a)
         list(APPEND env MACOSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET})

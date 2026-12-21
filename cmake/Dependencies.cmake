@@ -53,14 +53,6 @@ endif()
 
 # --- Environment & commands ----------------------------------------------------------
 
-set(NIDIUM_DEPS_ENV CC=${CMAKE_C_COMPILER} CXX=${CMAKE_CXX_COMPILER})
-if(APPLE)
-    set(min_version -mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET})
-    list(APPEND NIDIUM_DEPS_ENV
-        MACOSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}
-        CPPFLAGS=${min_version} CXXFLAGS=${min_version} LDFLAGS=${min_version})
-endif()
-
 set(make "make -j${NIDIUM_JOBS}")
 # The dependencies are always optimized, whatever the configuration of nidium is
 set(cmake_configure "'${CMAKE_COMMAND}' -G '${CMAKE_GENERATOR}' -DCMAKE_BUILD_TYPE=Release")
@@ -71,6 +63,75 @@ if(WIN32)
     # The C library of SpiderMonkey (the DLL one, also in debug), used by everything
     string(APPEND cmake_configure
         " -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL")
+endif()
+# What a configure script that cross-compiles is given (--host)
+set(autoconf_host "")
+# What the builds of Rust get in their environment besides
+set(rust_ios_env "")
+
+if(NIDIUM_IOS)
+    # Everything is cross-compiled for iOS or its simulator (arm64). The compiler of each dependency is a
+    # script that gives the target and the SDK to the clang of Xcode : autoconf, make, CMake and the
+    # crates of Rust (the cc crate) then build for iOS without flags in CFLAGS, which the tools a build
+    # makes for itself (and the crates built for the machine) would get too.
+    if(CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator")
+        set(ios_sdk_name iphonesimulator)
+        set(ios_triple arm64-apple-ios${CMAKE_OSX_DEPLOYMENT_TARGET}-simulator)
+        set(NIDIUM_RUST_TARGET aarch64-apple-ios-sim)
+    else()
+        set(ios_sdk_name iphoneos)
+        set(ios_triple arm64-apple-ios${CMAKE_OSX_DEPLOYMENT_TARGET})
+        set(NIDIUM_RUST_TARGET aarch64-apple-ios)
+    endif()
+    execute_process(COMMAND xcrun --sdk ${ios_sdk_name} --show-sdk-path
+        OUTPUT_VARIABLE ios_sdk OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE result)
+    execute_process(COMMAND xcrun --sdk ${ios_sdk_name} --find clang
+        OUTPUT_VARIABLE ios_clang OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(NOT result EQUAL 0 OR NOT IS_DIRECTORY "${ios_sdk}")
+        message(FATAL_ERROR "The SDK ${ios_sdk_name} isn't there (the whole Xcode with its iOS platform, xcode-select)")
+    endif()
+    set(ios_toolchain ${NIDIUM_DEPS_DIR}/.toolchain)
+    foreach(tool cc c++)
+        set(compiler "${ios_clang}")
+        if(tool STREQUAL "c++")
+            set(compiler "${ios_clang}++")
+        endif()
+        file(WRITE ${ios_toolchain}/${tool}
+            "#!/bin/sh\nexec '${compiler}' -target ${ios_triple} -isysroot '${ios_sdk}' \"$@\"\n")
+        file(CHMOD ${ios_toolchain}/${tool} PERMISSIONS
+            OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+    endforeach()
+
+    # The standard library of Rust for iOS comes with rustup (the Rust of Homebrew has none) : the
+    # rustc of the PATH must have it
+    execute_process(COMMAND rustc --print sysroot
+        OUTPUT_VARIABLE rust_sysroot OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE result)
+    if(NOT result EQUAL 0 OR NOT IS_DIRECTORY "${rust_sysroot}/lib/rustlib/${NIDIUM_RUST_TARGET}")
+        message(FATAL_ERROR "The Rust of the PATH can't build for iOS : rustup target add ${NIDIUM_RUST_TARGET}\n"
+            "(with the rustc and the cargo of rustup first in the PATH : the Rust of Homebrew has no such target)")
+    endif()
+
+    set(NIDIUM_DEPS_ENV
+        CC=${ios_toolchain}/cc CXX=${ios_toolchain}/c++
+        # The ones the crates of Rust use for what they build for the machine that builds
+        HOST_CC=/usr/bin/cc HOST_CXX=/usr/bin/c++
+        # For the scripts of tools/ (and in the keys of the builds : another target, another build)
+        NIDIUM_IOS_TRIPLE=${ios_triple} NIDIUM_IOS_SDK=${ios_sdk} NIDIUM_RUST_TARGET=${NIDIUM_RUST_TARGET})
+    string(APPEND cmake_configure " -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_SYSTEM_PROCESSOR=arm64"
+        " -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_SYSROOT='${ios_sdk}'"
+        " -DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}")
+    # The minimum version for rustc and the cc crate. Only theirs : the clang of Xcode builds for iOS
+    # whatever it builds when it's in the environment, the tools a build makes for itself included
+    set(rust_ios_env IPHONEOS_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET})
+    set(autoconf_host " --host=aarch64-apple-darwin")
+else()
+    set(NIDIUM_DEPS_ENV CC=${CMAKE_C_COMPILER} CXX=${CMAKE_CXX_COMPILER})
+    if(APPLE)
+        set(min_version -mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET})
+        list(APPEND NIDIUM_DEPS_ENV
+            MACOSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}
+            CPPFLAGS=${min_version} CXXFLAGS=${min_version} LDFLAGS=${min_version})
+    endif()
 endif()
 set(cmake_build "'${CMAKE_COMMAND}' --build . --parallel ${NIDIUM_JOBS}")
 
@@ -145,7 +206,7 @@ else()
     nidium_dependency(c-ares VERSION 1.34.9
         URL ${cares_url}
         SHA256 ${cares_sha256}
-        BUILD "./configure --enable-shared=no --disable-tests"
+        BUILD "./configure --enable-shared=no --disable-tests${autoconf_host}"
               "${make}"
         INCLUDES include
         LIBRARIES src/lib/.libs/libcares.a)
@@ -172,10 +233,17 @@ else()
     if(NOT APPLE)
         string(APPEND openssl_options " -fPIC")
     endif()
+    # Its target, where it isn't the machine that builds (the compiler is the one of NIDIUM_DEPS_ENV)
+    set(openssl_target "")
+    if(NIDIUM_IOS AND NIDIUM_RUST_TARGET MATCHES "sim$")
+        set(openssl_target "iossimulator-arm64-xcrun ")
+    elseif(NIDIUM_IOS)
+        set(openssl_target "ios64-xcrun ")
+    endif()
     nidium_dependency(openssl VERSION 4.1.1
         URL ${openssl_url}
         SHA256 ${openssl_sha256}
-        BUILD "./Configure ${openssl_options}"
+        BUILD "./Configure ${openssl_target}${openssl_options}"
               "${make} build_libs"
         INCLUDES include
         LIBRARIES libssl.a libcrypto.a)
@@ -188,7 +256,12 @@ endif()
 # builds it with its own build files (GN) and the compiler of the system. The debug
 # configuration of nidium has a debug build of the engine : the checks of its API.
 set(v8 ${CMAKE_SOURCE_DIR}/tools/v8)
-if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+if(NIDIUM_IOS AND NIDIUM_RUST_TARGET MATCHES "sim$")
+    # For iOS : without anything that compiles to machine code, see build.sh
+    set(v8_variant ios-sim)
+elseif(NIDIUM_IOS)
+    set(v8_variant ios)
+elseif(CMAKE_BUILD_TYPE STREQUAL "Debug")
     set(v8_variant debug)
 else()
     set(v8_variant release)
@@ -207,6 +280,11 @@ target_compile_definitions(dep::v8 INTERFACE V8_GN_HEADER)
 if(APPLE)
     # The time zones of abseil, which comes with V8
     target_link_libraries(dep::v8 INTERFACE "-framework CoreFoundation")
+    if(NIDIUM_IOS)
+        # From iOS 17.4 V8 calls the write protection of the code of BrowserEngineCore (a framework of
+        # the SDK). Without JIT it makes no code, but it links them
+        target_link_libraries(dep::v8 INTERFACE "-framework BrowserEngineCore")
+    endif()
 elseif(WIN32)
     # What the library doesn't name itself (/DEFAULTLIB): the symbols of the stack
     # traces, and timeGetTime()
@@ -326,7 +404,11 @@ if(NIDIUM_SANITIZE MATCHES "address")
 endif()
 set(skia_patches ${patches}/skia_tokenizer.patch)
 set(skia_images "")
-if(APPLE)
+if(NIDIUM_IOS)
+    # What AppKit brings on macOS : fonts, images
+    set(skia_link "-framework Metal" "-framework Foundation" "-framework CoreText" "-framework CoreGraphics"
+        "-framework ImageIO" "-framework CoreFoundation" "-framework MobileCoreServices")
+elseif(APPLE)
     set(skia_link "-framework Metal" "-framework Foundation")
 elseif(WIN32)
     # DirectWrite is loaded at run time, WIC is created by COM
@@ -422,7 +504,12 @@ if(NIDIUM_FRONTEND AND "${NIDIUM_SANITIZE}" MATCHES "address")
         string(APPEND angle_flags " -DCMAKE_${lang}_FLAGS=-fsanitize=address")
     endforeach()
 endif()
-if(APPLE)
+if(NIDIUM_IOS)
+    set(angle_metal ${angle_out}/libangle_metal.a)
+    set(angle_metal_includes ${angle_out}/include)
+    set(angle_link LINK "-framework Metal" "-framework IOSurface" "-framework QuartzCore"
+                        "-framework UIKit")
+elseif(APPLE)
     set(angle_metal ${angle_out}/libangle_metal.a)
     set(angle_metal_includes ${angle_out}/include)
     set(angle_link LINK "-framework Metal" "-framework IOSurface" "-framework QuartzCore"
@@ -477,9 +564,20 @@ if(NIDIUM_FRONTEND AND NIDIUM_WEBGPU)
     cmake_options(dawn_on ON DAWN_ENABLE_METAL TINT_BUILD_WGSL_READER TINT_BUILD_MSL_WRITER)
     set(dawn ${CMAKE_SOURCE_DIR}/tools/dawn)
     if(APPLE)
+        if(NIDIUM_IOS)
+            set(dawn_link "-framework Metal" "-framework IOSurface" "-framework QuartzCore" "-framework UIKit")
+            # Dawn gives no vendor to a GPU of iOS (0, no name, and none of what it does for Apple's GPUs) : every
+            # one is Apple's. Only on iOS, so that the desktop doesn't fetch and build Dawn again for nothing
+            set(dawn_patches PATCHES ${patches}/dawn_ios_vendor.patch)
+        else()
+            set(dawn_link "-framework Metal" "-framework IOSurface" "-framework QuartzCore"
+                "-framework Cocoa" "-framework IOKit")
+            set(dawn_patches "")
+        endif()
         nidium_dependency(dawn VERSION chromium/8154
             FETCH "'${dawn}/fetch.sh' 0628d9c29036aa59b0a6a27b9586ae8bf5340719"
             FETCH_WATCH ${dawn}/fetch.sh
+            ${dawn_patches}
             BUILD_DIR out
             BUILD "perl -pi -e 's/^(#define ABSL_OPTION_USE_INLINE_NAMESPACE) 0/$1 1/' ../third_party/abseil-cpp/absl/base/options.h"
                   "perl -pi -e 's/^(#define ABSL_OPTION_INLINE_NAMESPACE_NAME) head/$1 dawn_absl/' ../third_party/abseil-cpp/absl/base/options.h"
@@ -488,8 +586,7 @@ if(NIDIUM_FRONTEND AND NIDIUM_WEBGPU)
             INCLUDES include out/gen/include
             LIBRARIES out/src/dawn/native/libwebgpu_dawn.a
             FILES src/dawn/dawn.json third_party/gpuweb/webgpu.idl
-            LINK "-framework Metal" "-framework IOSurface" "-framework QuartzCore"
-                 "-framework Cocoa" "-framework IOKit")
+            LINK ${dawn_link})
     else()
         # The Direct3D 12 backend is written for the headers of a recent Windows SDK (the feature
         # structures and the shader models that came since) : the ones Microsoft publishes apart
@@ -537,6 +634,9 @@ endif()
 if(NIDIUM_FRONTEND AND NIDIUM_STYLO)
     set(stylo_host ${CMAKE_SOURCE_DIR}/tools/stylo-host)
     set(stylo_cargo "--release --locked --manifest-path '${stylo_host}/Cargo.toml'")
+    if(NIDIUM_IOS)
+        message(FATAL_ERROR "NIDIUM_STYLO isn't built for iOS yet (its host, tools/stylo-host)")
+    endif()
     nidium_dependency(stylo-host VERSION 1660a7f
         FETCH "mkdir -p target"
         BUILD "cargo fetch --locked --manifest-path '${stylo_host}/Cargo.toml'"
@@ -580,7 +680,8 @@ nidium_dependency(libzip VERSION 1.12.1
     INCLUDES lib out
     LIBRARIES out/lib/${lib_prefix}zip${lib_suffix})
 
-# Window, events and OpenGL context only
+# Window, events and OpenGL context only. Not on iOS, where the window is the one of UIKit (Interface/ios)
+if(NOT NIDIUM_IOS)
 cmake_options(sdl_options OFF
     SDL_SHARED SDL_TEST_LIBRARY SDL_TESTS SDL_EXAMPLES SDL_INSTALL
     SDL_AUDIO SDL_CAMERA SDL_JOYSTICK SDL_HAPTIC SDL_HIDAPI SDL_SENSOR SDL_GPU)
@@ -606,6 +707,7 @@ elseif(WIN32)
     target_link_libraries(dep::SDL3 INTERFACE
         user32 gdi32 winmm imm32 ole32 oleaut32 version uuid advapi32 setupapi shell32)
 endif()
+endif()
 
 if(NOT NIDIUM_AUDIO)
     return()
@@ -614,7 +716,13 @@ endif()
 # --- Audio & video -------------------------------------------------------------------
 
 # What plays the sound, see src/AV/AudioOutput.h. Only the one that is chosen is fetched
-if(NIDIUM_AUDIO_BACKEND STREQUAL "wasapi")
+if(NIDIUM_AUDIO_BACKEND STREQUAL "audiounit")
+    # iOS : the AudioUnit of the system and the session of the application (AV/AudioUnit.mm), nothing to fetch
+    add_library(nidium-audiounit INTERFACE)
+    target_link_libraries(nidium-audiounit INTERFACE
+        "-framework AudioToolbox" "-framework AVFoundation" "-framework CoreAudio")
+    add_library(dep::audio-output ALIAS nidium-audiounit)
+elseif(NIDIUM_AUDIO_BACKEND STREQUAL "wasapi")
     # Windows native WASAPI + MMCSS (AV/WasapiOutput.cpp), no external audio library
     add_library(dep::wasapi INTERFACE IMPORTED)
     target_link_libraries(dep::wasapi INTERFACE winmm avrt ole32)
@@ -745,6 +853,11 @@ string(JOIN " " ffmpeg_options
     "--enable-decoder=${ffmpeg_decoders}"
     "--enable-parser=${ffmpeg_parsers}"
     "--enable-demuxer=${ffmpeg_demuxers}")
+if(NIDIUM_IOS)
+    # The compiler of NIDIUM_DEPS_ENV, for the target ; what FFmpeg builds for itself with the one of the machine
+    string(APPEND ffmpeg_options " --enable-cross-compile --target-os=darwin --arch=aarch64"
+        " --cc='${ios_toolchain}/cc' --cxx='${ios_toolchain}/c++' --host-cc=/usr/bin/cc")
+endif()
 if(APPLE)
     string(APPEND ffmpeg_options " --disable-autodetect --enable-videotoolbox --enable-audiotoolbox")
 elseif(WIN32)
