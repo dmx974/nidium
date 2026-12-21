@@ -2925,15 +2925,26 @@ Tests.register("Canvas2D.ellipse()", function() {
     dtx.fillStyle = "red";
     dtx.fill(p);
     draw(45, 25, 0.6, 0.3, 5.1);
-    // One is made of points in pixels, the other is scaled when it's drawn : the same numbers where a point times
-    // the ratio is exact (1, 2), and the edge off by a level or two of its antialiasing where it isn't (3)
-    var a = ctx.getImageData(0, 0, 120, 80).data, b = dtx.getImageData(0, 0, 120, 80).data, diff = 0, worst = 0;
-    for (var i = 0; i < a.length; i++) {
-        diff += a[i] != b[i];
-        worst = Math.max(worst, Math.abs(a[i] - b[i]));
+    // The two are the same path (a Path2D transformed beforehand gives the pixels of the context, whatever the
+    // scale), drawn two ways : the context adds points in pixels, a Path2D is scaled when it's drawn. Skia cuts a
+    // curve in lines that stay within a quarter of a pixel of it, and cuts it in the same lines both ways where the
+    // scale is a power of two (1 and 2 pixels per point : the same numbers). Elsewhere (3, a phone) the two edges
+    // are each within that quarter, so half a pixel apart at most (65 levels in the simulator of iOS, 91 on a Mac
+    // under a scale of 1.5), and what is inside is the same. Colors aren't compared on the edge : a pixel that is
+    // transparent in one has no color there.
+    var a = ctx.getImageData(0, 0, 120, 80).data, b = dtx.getImageData(0, 0, 120, 80).data, diff = 0, edge = 0, inside = 0;
+    for (var i = 0; i < a.length; i += 4) {
+        for (var k = 0; k < 4; k++) {
+            diff += a[i + k] != b[i + k];
+        }
+        edge = Math.max(edge, Math.abs(a[i + 3] - b[i + 3]));
+        if (a[i + 3] == 255 && b[i + 3] == 255) {
+            inside = Math.max(inside, Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2]));
+        }
     }
-    Assert.ok(RATIO == 1 || RATIO == 2 ? diff == 0 : worst <= 4,
-              "the same pixels as Path2D.ellipse() : " + diff + " values differ, by " + worst + " at most");
+    Assert.ok(RATIO == 1 || RATIO == 2 ? diff == 0 : edge <= 128 && inside == 0,
+              "the same pixels as Path2D.ellipse() : " + diff + " values differ, the edge by " + edge + " at most, the inside by "
+              + inside);
 
     Assert.throws(function() { ctx.ellipse(10, 10, -1, 5, 0, 0, 1); }, "a negative radius throws");
 });
