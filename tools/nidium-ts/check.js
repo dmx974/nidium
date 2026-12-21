@@ -545,9 +545,16 @@ function runCheck(opts) {
           ? toPosix(path.relative(cacheDir, BASE_TSCONFIG))
           : undefined;
 
+    // A document of src/Embed names its modules from the root of embed:// ("/default/src/store.ts":
+    // where the runtime finds them when src/Embed is an image in the executable). They are the
+    // files of the directory that is checked, and what was extracted of its components.
+    const embedded = path.resolve(path.dirname(rootDir)) === path.join(REPO_ROOT, "src", "Embed");
+    const embedPaths = embedded ? { paths: { ["/" + path.basename(rootDir) + "/*"]: ["../*", "./ts/*"] } } : {};
+
     const tsconfigObj = {
         ...(extendsTarget ? { extends: extendsTarget } : {}),
         compilerOptions: {
+            ...embedPaths,
             strict: true,
             target: "ES2022",
             lib: ["ES2022"],
@@ -567,6 +574,7 @@ function runCheck(opts) {
     // If extending a project tsconfig.json, don't clobber its compilerOptions except essential check flags
     if (fs.existsSync(projectTsConfig)) {
         tsconfigObj.compilerOptions = {
+            ...embedPaths,
             noEmit: true,
             skipLibCheck: true,
             allowImportingTsExtensions: true,

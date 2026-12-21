@@ -113,7 +113,8 @@ cmake --build --preset release    # desktop and server in bin/
   directory of the root of the sources, unless `NIDIUM_EMBED` is used: `src/Embed` is then an image in the
   executable, which runs from anywhere. `tools/dir2nvfs.py` packs it (upstream's, here since 2026-12-21: a
   script, since a build for iOS can't run what it makes, and no shell nor `xxd` on Windows; the tool in C++ it
-  replaces is gone). A script read from it keeps its URL as a name
+  replaces is gone), but what has a name that starts with a dot: the `.nidium-cache` a type check leaves, a
+  `.DS_Store`. A script read from it keeps its URL as a name
   (`embed://preload.js`, `Assets::Item::download()`), so that its `import "./dom/index.js"` is looked for in
   the image. It's what a package has (`tools/package.py`) and what iOS runs. Checked on Windows (2026-12-21,
   `cmake --preset release -B build/embed -DNIDIUM_EMBED=ON -DNIDIUM_DEPS_FROZEN=ON -DNIDIUM_SERVER=OFF

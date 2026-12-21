@@ -31,6 +31,11 @@ def entries(root, virtual):
     count = 0
 
     for name in sorted(os.listdir(root)):
+        # What tools leave next to the sources isn't a part of them : the .nidium-cache of the type
+        # checker (tools/nidium-ts), the .DS_Store of the Finder. No source has such a name.
+        if name.startswith("."):
+            continue
+
         path = os.path.join(root, name)
         vpath = virtual + "/" + name
 
