@@ -111,6 +111,16 @@ interface NidiumDimensions extends NidiumRect {
     bottom?: number;
 }
 
+/**
+ * What `getDimensions()` gives: the box of the last layout in its parent, and where it is in the
+ * application (`aleft`, `atop`: under the title bar of the framework when there is one). All NaN
+ * before the first layout, and after `bringToFront()` until the next frame.
+ */
+interface NidiumLayoutBox extends NidiumRect {
+    aleft: number;
+    atop: number;
+}
+
 type NidiumLength = number | string | "auto";
 type NidiumColor = string;
 type NidiumMatrix2D =
@@ -1151,7 +1161,7 @@ declare class Canvas implements NidiumEventEmitter {
     getNextSibling(): Canvas | null;
     getPrevSibling(): Canvas | null;
     getChildren(): Canvas[];
-    getDimensions(): NidiumDimensions;
+    getDimensions(): NidiumLayoutBox;
     getVisibleRect(): NidiumRect;
     setCoordinates(x: number, y: number): void;
     translate(x: number, y: number): void;

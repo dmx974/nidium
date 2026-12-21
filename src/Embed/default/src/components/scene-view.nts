@@ -46,7 +46,7 @@
             return false;
         }
         /* aleft, atop: where it is in the window */
-        const box = el.getDimensions() as unknown as { aleft: number; atop: number; width: number; height: number };
+        const box = el.getDimensions();
         return x >= box.aleft && x < box.aleft + box.width && y >= box.atop && y < box.atop + box.height;
     }
 
