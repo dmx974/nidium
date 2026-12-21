@@ -1917,6 +1917,11 @@ count isn't a goal). Ask before adding what no target application uses.
   (`MouseEvent`, `KeyboardEvent`...), which only hold what their constructor is given. What a click does (a
   checkbox, a submit button, a label) is the `s_Activation` method of the element, with `s_PreActivation` and
   `s_CanceledActivation` for what changes before the listeners run; only a `MouseEvent` does it.
+  A class that has to know when it's listened to defines `s_ListenersChanged` (called with the type when a
+  listener of it comes, goes or changes). `AbortSignal` does: a signal `any()` made is known by what it follows
+  through a weak reference, and kept by it (`holdDependent()`) only while it has a listener or an algorithm,
+  as the standard says. Until 2026-12-21 nothing kept it: its listeners refer to nothing but it, and a
+  collection before it aborted took it with them.
 - `dom/selectors.js` parses selectors (cached by their text) and matches them from right to left; it's what
   `querySelector()`, `matches()` and `closest()` use (`dom/markup.js`) and what the stylesheets will. The states it
   can't know (`:hover`, `:focus`, `:checked`...) are asked to its `hooks`.

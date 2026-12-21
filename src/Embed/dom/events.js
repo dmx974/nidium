@@ -16,6 +16,8 @@ import DOMException from "./DOMException.js";
 
 const s_Listeners = Symbol("listeners");
 const s_Handlers = Symbol("handlers");
+/* A method a class can have : called with a type when a listener of it came, went or changed */
+const s_ListenersChanged = Symbol("listenersChanged");
 const s_GetParent = Symbol("getParent");
 const s_Activation = Symbol("activationBehavior");
 const s_PreActivation = Symbol("legacyPreActivationBehavior");
@@ -314,6 +316,10 @@ class EventTarget {
                 removeListener(self, type, listener);
             });
         }
+
+        if (self[s_ListenersChanged] !== undefined) {
+            self[s_ListenersChanged](type);
+        }
     }
 
     removeEventListener(type, callback, options = undefined) {
@@ -393,6 +399,10 @@ function removeListener(target, type, listener) {
             const copy = list.slice();
             copy.splice(index, 1);
             all.set(type, copy);
+        }
+
+        if (target[s_ListenersChanged] !== undefined) {
+            target[s_ListenersChanged](type);
         }
     }
 }
@@ -635,6 +645,11 @@ function defineEventHandler(proto, type) {
 
             if (handler) {
                 handler.value = value;
+
+                if (this[s_ListenersChanged] !== undefined) {
+                    this[s_ListenersChanged](type);
+                }
+
                 return;
             }
 
@@ -657,6 +672,10 @@ function defineEventHandler(proto, type) {
 
             /* A new list : see invoke() */
             all.set(type, list ? list.concat(listener) : [listener]);
+
+            if (this[s_ListenersChanged] !== undefined) {
+                this[s_ListenersChanged](type);
+            }
         }
     });
 }
@@ -669,6 +688,8 @@ const s_Reason = Symbol("reason");
 const s_Algorithms = Symbol("algorithms");
 const s_Sources = Symbol("sources");
 const s_Dependents = Symbol("dependents");
+const s_Kept = Symbol("kept");
+const s_Held = Symbol("held");
 const s_Signal = Symbol("signal");
 
 let g_Constructing = false;
@@ -680,6 +701,68 @@ function createSignal() {
         return new AbortSignal();
     } finally {
         g_Constructing = false;
+    }
+}
+
+/*
+    A signal that follows others (AbortSignal.any()) is known by them through a weak reference : the ones
+    nobody listens to go while their sources live. One that has something to do when it aborts (a listener,
+    an "onabort", an algorithm) must not go before it did it, as the specification says : its sources keep it
+    for as long as it has. Otherwise it was collected with its listeners, which refer to nothing else than
+    it, and they were never told (a timeout given to any(), then a collection before the time).
+*/
+function holdDependent(signal) {
+    const sources = signal[s_Sources];
+
+    if (sources === null || signal[s_Aborted]) {
+        return;
+    }
+
+    const algorithms = signal[s_Algorithms];
+    const list = signal[s_Listeners] ? signal[s_Listeners].get("abort") : undefined;
+    let held = algorithms !== null && algorithms.length > 0;
+
+    if (!held && list !== undefined) {
+        for (const listener of list) {
+            /* An "onabort" that was set to null keeps its place in the list */
+            if (!listener.handler || listener.callback.value) {
+                held = true;
+                break;
+            }
+        }
+    }
+
+    if (held == signal[s_Held]) {
+        return;
+    }
+
+    signal[s_Held] = held;
+
+    for (const source of sources) {
+        if (held) {
+            if (!source[s_Kept]) {
+                source[s_Kept] = new Set();
+            }
+            source[s_Kept].add(signal);
+        } else if (source[s_Kept]) {
+            source[s_Kept].delete(signal);
+        }
+    }
+}
+
+/* A signal that aborted : nothing follows it anymore, and its sources have nothing to tell it */
+function releaseSignal(signal) {
+    signal[s_Dependents] = null;
+    signal[s_Kept] = null;
+
+    if (signal[s_Held]) {
+        signal[s_Held] = false;
+
+        for (const source of signal[s_Sources]) {
+            if (source[s_Kept]) {
+                source[s_Kept].delete(signal);
+            }
+        }
     }
 }
 
@@ -706,6 +789,11 @@ function signalAbort(signal, reason) {
                 mark(dependent);
             }
         }
+    }
+
+    /* (the list keeps them until they are told) */
+    for (const target of toFire) {
+        releaseSignal(target);
     }
 
     for (const target of toFire) {
@@ -736,6 +824,9 @@ class AbortSignal extends EventTarget {
         this[s_Algorithms] = null;
         this[s_Sources] = null;
         this[s_Dependents] = null;
+        /* The signals that follow this one and have something to do when it aborts : see holdDependent() */
+        this[s_Kept] = null;
+        this[s_Held] = false;
     }
 
     static abort(reason = undefined) {
@@ -844,6 +935,13 @@ class AbortSignal extends EventTarget {
         }
 
         this[s_Algorithms].push(algorithm);
+        holdDependent(this);
+    }
+
+    [s_ListenersChanged](type) {
+        if (type == "abort") {
+            holdDependent(this);
+        }
     }
 }
 

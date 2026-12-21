@@ -191,6 +191,73 @@ if (typeof requestAnimationFrame == "function") {
     }, 1000);
 }
 
+if (typeof AbortSignal == "function" && typeof AbortSignal.any == "function") {
+    /* Each signal in a scope of its own : what a listener closes over is what would keep the others */
+    function FollowingSignal(sources, told, name, listen) {
+        const signal = AbortSignal.any(sources);
+
+        listen(signal, () => {
+            told.push(name + " " + signal.reason.name);
+        });
+
+        return new WeakRef(signal);
+    }
+
+    /*
+        A signal any() made is only referred to by its own listeners, and weakly by what it follows :
+        until 2026-12-21 a collection before it aborted took it, and its listeners were never told
+        (which a file of web-platform-tests saw in one run out of a few). With
+        NIDIUM_V8_FLAGS=--expose-gc the collection is made here, between the signals and their timeout ;
+        without it this only checks who is told.
+    */
+    Tests.registerAsync("AbortSignal.any(): a signal that has a listener is kept until it aborts", function(next) {
+        const told = [];
+        const controller = new AbortController();
+        const collect = typeof gc == "function";
+
+        FollowingSignal([new AbortController().signal, AbortSignal.timeout(60)], told, "onabort", (signal, fn) => {
+            signal.onabort = fn;
+        });
+        FollowingSignal([controller.signal, AbortSignal.timeout(60)], told, "listener", (signal, fn) => {
+            signal.addEventListener("abort", fn);
+        });
+
+        /* The ones that have nothing to do when they abort go, while what they follow lives */
+        const removed = FollowingSignal([controller.signal], told, "removed", (signal, fn) => {
+            signal.addEventListener("abort", fn);
+            signal.removeEventListener("abort", fn);
+        });
+        const cleared = FollowingSignal([controller.signal], told, "cleared", (signal, fn) => {
+            signal.onabort = fn;
+            signal.onabort = null;
+        });
+        const silent = FollowingSignal([controller.signal], told, "silent", () => {});
+
+        /* In another task : a WeakRef keeps what it refers to until the end of the one that made it */
+        setTimeout(() => {
+            if (collect) {
+                gc();
+            }
+        }, 5);
+
+        setTimeout(() => {
+            Assert.equal(told.sort().join(), "listener TimeoutError,onabort TimeoutError");
+
+            if (collect) {
+                Assert(removed.deref() === undefined, "A signal whose listener was removed is collected");
+                Assert(cleared.deref() === undefined, "A signal whose onabort was set to null is collected");
+                Assert(silent.deref() === undefined, "A signal nobody listens to is collected");
+            }
+
+            /* The ones that aborted follow nothing anymore */
+            controller.abort();
+            Assert.equal(told.length, 2);
+
+            next();
+        }, 250);
+    }, 3000);
+}
+
 Tests.register("URL", function() {
     const url = new URL("../a/b?x=1&y=2#h", "https://user:pw@Example.COM:8080/base/dir/file");
 
