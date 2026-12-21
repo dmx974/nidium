@@ -99,9 +99,16 @@ cmake --build --preset release    # desktop and server in bin/
   changed the description of several of them (`cmake/skia`...). Only V8, Yoga (for its patch) and Dawn were built
   since. Without the option the next configure builds the others again. To build one of them again there: delete
   its two stamps, as above.
-  Everything builds from a clean clone there (2026-12-18, `cmake --preset release -DNIDIUM_UNIT_TESTS=ON` in
-  another directory: 35 minutes with the downloads, 6 GB), and its executables pass the same tests as the ones
-  of this checkout: the option is only kept for the time the others take to build.
+  Everything builds from nothing there, and its executables pass the same tests as the ones of this checkout:
+  the option is only kept for the time the others take to build. A clean clone on 2026-12-18
+  (`cmake --preset release -DNIDIUM_UNIT_TESTS=ON` in another directory: 35 minutes with the downloads, 6 GB),
+  and on 2026-12-21, once Skia took its ICU from V8 and the build files had iOS, another dependency directory
+  of this checkout (`cmake --preset release -B build/clean -DNIDIUM_DEPS_DIR=<root>/build/clean-deps
+  -DNIDIUM_BIN_DIR=<root>/build/clean/bin -DNIDIUM_EMBED=ON -DNIDIUM_SERVER=OFF`, with `V8_JOBS=12`: 26 minutes
+  with the archives copied from `build/deps/.download`, V8 and Dawn being fetched, and 3.1 GB without the
+  sources of SpiderMonkey; the frontend suites and `tests/dom/run.sh` `interact`, `display` and `targets` pass
+  with its executable). It's how a change of the description of a dependency made on another machine is
+  checked here without building the frozen ones again.
 - The frontend finds `src/Embed` relatively to its bundle (`<root>/<dir>/nidium.app`), so the executables must be in a
   directory of the root of the sources, unless `NIDIUM_EMBED` is used: `src/Embed` is then an image in the
   executable, which runs from anywhere. `tools/dir2nvfs.py` packs it (upstream's, here since 2026-12-21: a
@@ -2522,7 +2529,7 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-21): the 243 server tests, the C++ tests (167, and the 79 of `src/Loop`) and the 885
+- Results on V8 (2026-12-21): the 243 server tests, the C++ tests (167, and the 82 of `src/Loop`) and the 885
   frontend tests in 63 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.
