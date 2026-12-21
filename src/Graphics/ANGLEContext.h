@@ -73,6 +73,14 @@ public:
     /* The longest side a context can have : what the GPU draws in, and what Skia has as a texture */
     static int MaxSize();
 
+    /*
+        Whether a context can have several samples per pixel. Not in the simulator of iOS : its
+        Metal can't store the samples and resolve them in one pass (a GPU of the family "Apple2"),
+        and ANGLE then only resolves the surface of a window, when it's swapped. A surface that is
+        an IOSurface was never resolved : nothing was shown, and readPixels() lost the context.
+    */
+    static bool Antialiases();
+
     /* The size is in pixels. Null if the context can't be created. */
     static ANGLEContext *Create(int width, int height, const Attributes &attributes);
 

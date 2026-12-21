@@ -193,6 +193,15 @@ static EGLConfig ConfigFor(EGLDisplay display, const ANGLEContext::Attributes &a
     return configs[index];
 }
 
+bool ANGLEContext::Antialiases()
+{
+#if defined(__APPLE__) && TARGET_OS_SIMULATOR
+    return false;
+#else
+    return true;
+#endif
+}
+
 int ANGLEContext::MaxSize()
 {
 #ifdef __APPLE__
@@ -236,8 +245,14 @@ ANGLEContext *ANGLEContext::Create(int width, int height, bool plain)
     return Create(width, height, attributes);
 }
 
-ANGLEContext *ANGLEContext::Create(int width, int height, const Attributes &attributes)
+ANGLEContext *ANGLEContext::Create(int width, int height, const Attributes &asked)
 {
+    Attributes attributes = asked;
+
+    if (!Antialiases()) {
+        attributes.antialias = false;
+    }
+
     EGLDisplay display = Display();
 
     if (display == EGL_NO_DISPLAY) {

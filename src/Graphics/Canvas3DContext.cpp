@@ -114,6 +114,12 @@ Canvas3DContext::Canvas3DContext(CanvasHandler *handler,
 #ifndef NIDIUM_WEBGL_ANGLE
     /* The framebuffer of createFBO() */
     m_Attributes.stencil = true;
+#else
+    if (!ANGLEContext::Antialiases()) {
+        /* What getContextAttributes() tells : antialiasing is asked for, not promised */
+        m_Attributes.antialias = false;
+        m_Samples              = 0;
+    }
 #endif
 
     memset(&m_CachedPixels, 0, sizeof(m_CachedPixels));
