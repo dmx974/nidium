@@ -27,6 +27,9 @@
 #include "Binding/JSCanvas.h"
 #include "Binding/JSCanvas2DContext.h"
 #include "Binding/JSImage.h"
+#ifdef NIDIUM_AUDIO_ENABLED
+#include "Binding/JSVideo.h"
+#endif
 #include "Binding/JSWebGLInternal.h"
 #include "Graphics/Image.h"
 #include "Graphics/SkiaContext.h"
@@ -2991,8 +2994,8 @@ static bool ReadImage(SkImage *image, bool premultiplied, std::vector<uint8_t> *
 }
 
 /*
-    A picture : an Image of nidium, a canvas (2D, WebGL), or pixels as an
-    ImageData has them ({ data, width, height }). The elements of the DOM give
+    A picture : an Image of nidium, a Video (its last frame), a canvas (2D,
+    WebGL), or pixels as an ImageData has them ({ data, width, height }). The elements of the DOM give
     one of these (html.js). False with an exception for what isn't a picture,
     with an error of WebGL for one that has no pixels yet.
 */
@@ -3022,6 +3025,30 @@ bool WebGLContext::readSource(v8::Isolate *cx, v8::Local<v8::Value> source, Pixe
 
         return true;
     }
+
+#ifdef NIDIUM_AUDIO_ENABLED
+    if (JSVideo::InstanceOf(obj)) {
+        /* The last frame displayed, at the size of the video. A video is opaque */
+        JSVideo *video       = JSVideo::GetInstance(obj);
+        sk_sp<SkImage> frame = video ? video->frameImage() : nullptr;
+
+        if (!frame) {
+            /* An exception, as the binding of OpenGL does : who gives a video waits for its frames */
+            JSUtils::ReportError(cx, "No frame of the video yet (wait for its \"frame\" event)");
+            return false;
+        }
+
+        pixels->width  = frame->width();
+        pixels->height = frame->height();
+
+        if (!ReadImage(frame.get(), false, &pixels->rgba)) {
+            this->generateError(WGL::INVALID_OPERATION, "the frame of the video can't be read");
+            return false;
+        }
+
+        return true;
+    }
+#endif
 
     if (JSCanvas::InstanceOf(obj)) {
         CanvasHandler *handler            = JSCanvas::GetInstance(obj)->getHandler();

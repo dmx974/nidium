@@ -1607,6 +1607,7 @@ Tests.registerAsync("WebGL texImage2D of a video : its last frame, FLIP_Y, scale
     var fb = gl.createFramebuffer();
     var done = false;
 
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
     Assert.throws(function() {
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
     }, "no frame yet");
