@@ -369,7 +369,6 @@
 
         activeElement() {
             this.__activated__ = true;
-            this.__activedate__ = +new Date();
 
             pressed.add(this);
             listenForRelease();
@@ -393,6 +392,14 @@
 
             this.__activelayer__ = node;
             this.setActiveElementShader();
+
+            /*
+                A press lasts from here : what the first one costs (the
+                layer, its shader to compile) isn't time the button was
+                held, and a click that took 60 ms to get here faded as a
+                long press does, 800 ms of frames.
+            */
+            this.__activedate__ = +new Date();
         }
 
         /*
