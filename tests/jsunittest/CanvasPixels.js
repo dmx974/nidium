@@ -14,11 +14,7 @@ const TRANSPARENT = [0, 0, 0, 0], BLACK = [0, 0, 0, 255], WHITE = [255, 255, 255
 const RED = [255, 0, 0, 255], GREEN = [0, 255, 0, 255], BLUE = [0, 0, 255, 255];
 
 // Pixels are read in device pixels, everything else is in logical ones
-const RATIO = (function() {
-    var ctx = new Canvas(10, 10).getContext("2d");
-    ctx.fillRect(0, 0, 10, 10);
-    return ctx.getImageData(15, 15, 1, 1).data[3] ? 2 : 1;
-})();
+const RATIO = window.devicePixelRatio;
 
 function create(width, height) {
     return new Canvas(width || 100, height || 100).getContext("2d");
@@ -958,12 +954,13 @@ Tests.registerAsync("WebGL context attributes", function(next) {
     // The defaults of the web
     var gl = new Canvas(10, 10).getContext("webgl"), has = gl.getContextAttributes();
 
-    Assert.equal([has.alpha, has.depth, has.stencil, has.antialias, has.premultipliedAlpha].join(),
-        "true,true,false,true,true");
+    // Antialiasing is asked for, not promised : the attributes tell what the buffer has (none in the simulator of iOS)
+    Assert.equal([has.alpha, has.depth, has.stencil, has.premultipliedAlpha].join(), "true,true,false,true");
+    Assert(has.antialias || OS.platform == "ios", "Antialiasing by default");
     Assert.equal(gl.getParameter(gl.ALPHA_BITS), 8);
     Assert.equal(gl.getParameter(gl.STENCIL_BITS), 0, "No stencil buffer unless it's asked for");
     Assert(gl.getParameter(gl.DEPTH_BITS) >= 16);
-    Assert(gl.getParameter(gl.SAMPLES) > 1, "Antialiasing");
+    Assert.equal(gl.getParameter(gl.SAMPLES) > 1, has.antialias, "The samples are what the attributes tell");
 
     gl = new Canvas(10, 10).getContext("webgl", { alpha: false, depth: false, stencil: true, antialias: false });
     has = gl.getContextAttributes();

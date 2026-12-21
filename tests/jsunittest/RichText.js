@@ -42,11 +42,7 @@ function near(a, b, tolerance, msg) {
         (msg || "value") + " : expected " + b + " but got " + a);
 }
 
-const RATIO = (function() {
-    var ctx = new Canvas(10, 10).getContext("2d");
-    ctx.fillRect(0, 0, 10, 10);
-    return ctx.getImageData(15, 15, 1, 1).data[3] ? 2 : 1;
-})();
+const RATIO = window.devicePixelRatio;
 
 // Number of pixels with something drawn in a rectangle of a context
 function ink(ctx, x, y, width, height) {

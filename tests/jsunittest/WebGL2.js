@@ -9,11 +9,7 @@
 (function() {
 
 // Pixels are read in device pixels
-const RATIO = (function() {
-    var ctx = new Canvas(10, 10).getContext("2d");
-    ctx.fillRect(0, 0, 10, 10);
-    return ctx.getImageData(15, 15, 1, 1).data[3] ? 2 : 1;
-})();
+const RATIO = window.devicePixelRatio;
 
 function context(version, width, height, attributes) {
     var canvas = new Canvas(width || 16, height || 16);

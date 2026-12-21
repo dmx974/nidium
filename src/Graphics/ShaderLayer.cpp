@@ -26,8 +26,8 @@
 #define SHADER_LAYER_GRID_RESOLUTION 4
 /* The room for the vertices out of the canvas grows by steps, in pixels */
 #define SHADER_LAYER_OUTSET_STEP 64
-/* Textures of Metal : 16384 at most */
-#define SHADER_LAYER_MAX_SIZE 16384
+/* What a texture of Metal can have : 16384, 8192 in the simulator of iOS */
+#define SHADER_LAYER_MAX_SIZE ANGLEContext::MaxSize()
 
 namespace Nidium {
 namespace Graphics {

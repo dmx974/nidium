@@ -204,7 +204,10 @@ bool ANGLEContext::Antialiases()
 
 int ANGLEContext::MaxSize()
 {
-#ifdef __APPLE__
+#if defined(__APPLE__) && TARGET_OS_SIMULATOR
+    /* A texture of the Metal of the simulator, which ends the process when it's asked for a larger one */
+    return 8192;
+#elif defined(__APPLE__)
     /* A texture of Metal */
     return 16384;
 #else
