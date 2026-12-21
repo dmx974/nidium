@@ -919,6 +919,11 @@ public:
         timer runs tick() every 8ms and the swap waits for the display.
     */
     void displayTick(uint64_t time /* Utils::GetTick() clock */);
+    /*
+        The same, from a display link on the thread of the loop (a platform whose system owns that
+        thread) : the frame runs now, with no wake up of the loop in between
+    */
+    void displayRefresh(uint64_t time /* Utils::GetTick() clock */);
     bool isPacedByDisplay() const
     {
         return m_DisplayPaced;

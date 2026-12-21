@@ -418,7 +418,8 @@ AudioInput *AudioInput::CreateSystem(const std::string &id, std::string *error)
     return new AudioInputPortAudio(id, device);
 }
 // }}}
-#elif !defined(_WIN32)
+#elif !defined(_WIN32) && !defined(NIDIUM_AUDIO_AUDIOUNIT)
+/* (With the AudioUnit of iOS, AudioUnit.mm has them) */
 void AudioInput::ListSystem(std::vector<Device> &list)
 {
     (void)list;

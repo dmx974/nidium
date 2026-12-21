@@ -1,0 +1,166 @@
+/*
+   Copyright 2026 Nidium Inc. All rights reserved.
+   Use of this source code is governed by a MIT license
+   that can be found in the LICENSE file.
+*/
+#ifndef interface_ios_uikituiinterface_h__
+#define interface_ios_uikituiinterface_h__
+
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "Interface/UIInterface.h"
+
+namespace Nidium {
+namespace Interface {
+
+/*
+    The window of iOS : a view of UIKit (NidiumView) whose layer is the host of
+    the one MetalContext draws in. No SDL.
+
+    UIKit owns the main thread : the loop of nidium (src/Loop) is driven by
+    the run loop of the system (its kqueue is a source of it, a timer of it waits
+    for the next timer of nidium), instead of keeping the thread. A CADisplayLink
+    paces the frames (displayTick()).
+
+    What the view gets (touches, keys, its size) waits in a queue and is given to
+    the application at the next tick, as SDL's events are on the other platforms.
+*/
+class UIKitUIInterface : public UIInterface
+{
+public:
+    UIKitUIInterface();
+    ~UIKitUIInterface() override;
+
+    /*
+        The view the application is drawn in (a NidiumView, retained), before runApplication() ;
+        another one when a scene of iOS connects again, null when it's gone
+    */
+    void setView(void *view);
+
+    /* What the controller allows (UIInterfaceOrientationMask) : what the application asked for */
+    static unsigned long SupportedOrientations()
+    {
+        return s_Orientations;
+    }
+
+    /* Doesn't block : the loop is now driven by the run loop of the main thread */
+    void runLoop() override;
+    void quitApplication() override;
+    void openFileDialog(const char *files[],
+                        void (*cb)(void *nof, const char *lst[], uint32_t len),
+                        void *arg,
+                        int flags = 0) override;
+    UIConsole *getConsole(bool create = false, bool *created = NULL) override
+    {
+        return nullptr;
+    }
+    /* The window is the screen (or the part of it the system gives) : its size is the one of the view */
+    bool hasFixedSize() const override
+    {
+        return true;
+    }
+    void getScreenSize(int *width, int *height) override;
+    void setClipboardText(const char *text) override;
+    char *getClipboardText() override;
+    /* What the menu pastes, read when the user asked (later the system would ask) : the next getClipboardText() */
+    void setPasted(const char *text)
+    {
+        m_Pasted    = text;
+        m_HasPasted = true;
+    }
+
+    /* From the main thread : given to the application at the next tick */
+    void queueEvent(std::function<void()> event);
+    /*
+        What the system did in the field typed in (NidiumTextInput) : while some of it is still on its
+        way, what the application says of the field is older than the copy, and isn't taken
+        (setTextInputState())
+    */
+    void queueTextEvent(std::function<void()> event)
+    {
+        m_TextPending++;
+        this->queueEvent([this, event] {
+            m_TextPending--;
+            event();
+        });
+    }
+    /* The view has another size (rotation, split view), in points. Its safe area : UIInterface::setSafeArea() */
+    void viewResized(int width, int height);
+    /* In the background nothing is drawn (the GPU can't be used there) : UIInterface::m_Suspended */
+    void setActive(bool active);
+    /* From the display link */
+    void displayRefreshed(uint64_t time);
+    /* The system needs memory */
+    void memoryWarning();
+
+    /* One turn of the loop of nidium, from the run loop */
+    void stepLoop();
+
+    void stopSystemMomentum() override;
+    /* The bars of the system : the controller of the window answers UIKit from them */
+    void setSystemBars(const SystemBars &bars) override;
+    /*
+        Says it on the screen, and the process goes on : one that ends looks like a crash. Also when
+        an alert was to say it (|told|) : the alerts of this platform are only logged (System::alert())
+    */
+    void applicationFailed(const char *reason, bool told = false) override;
+    /* The feedback generators of UIKit, and Core Haptics for a pattern */
+    bool haptic(Haptic kind, float intensity) override;
+    bool hapticPattern(const std::vector<HapticEvent> &events) override;
+    /* The display link ticks again (it stops once nothing was drawn for a while) */
+    void wakeDisplay() override;
+
+    /* A field has the focus : NidiumTextInput is the first responder, the keyboard of the screen comes */
+    void startTextInput(const TextInputOptions &options) override;
+    void stopTextInput() override;
+    void setTextInputArea(int x, int y, int width, int height) override;
+    void setTextInputState(const char *text, int start, int end) override;
+    bool setTextInputLayout(uint64_t canvas,
+                            std::shared_ptr<Graphics::Paragraph> paragraph,
+                            float x,
+                            float y,
+                            int64_t caretColor) override;
+
+protected:
+    void setSystemCursor(CURSOR_TYPE cursor) override
+    {
+    }
+    bool pollEvents() override;
+    /* The window is the view it was given (setView()) : what draws in it is made here */
+    bool createWindowNow(int width, int height) override;
+
+private:
+    void startDisplayLink();
+    void fitApplication();
+    void stopDisplayLink();
+
+    void *m_View        = nullptr; /* NidiumView */
+    void *m_DisplayLink = nullptr; /* CADisplayLink (and its target) */
+    void *m_LinkTarget  = nullptr;
+    void *m_LoopFD      = nullptr; /* CFFileDescriptorRef */
+    void *m_LoopSource  = nullptr; /* CFRunLoopSourceRef */
+    void *m_LoopTimer   = nullptr; /* CFRunLoopTimerRef */
+    void *m_TextInput   = nullptr; /* NidiumTextInput : a field is typed in */
+    /* A turn of the loop or a frame runs : not another one inside it */
+    bool m_Busy = false;
+    /* Ticks of the display link in a row that drew nothing */
+    int m_IdleTicks = 0;
+
+    std::vector<std::function<void()>> m_Events;
+    /* Made once asked for, retained : the generators of the impacts (by style), of the notifications, of the selection, and the engine of the patterns */
+    void *m_Impacts[5]    = { nullptr, nullptr, nullptr, nullptr, nullptr };
+    void *m_Notifications = nullptr;
+    void *m_Selection     = nullptr;
+    void *m_HapticEngine  = nullptr;
+    static unsigned long s_Orientations;
+    std::string m_Pasted;
+    int m_TextPending = 0;
+    bool m_HasPasted  = false;
+};
+
+} // namespace Interface
+} // namespace Nidium
+
+#endif

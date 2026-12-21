@@ -722,6 +722,14 @@ Other tools:
   `UIInterface::applicationFailed(reason, told)` (since 2026-12-21, after upstream's `1cdfa1bc`): here an alert
   says why, unless one already said what is wrong (`told`: the error of the parser of the NML), and the process
   ends; a platform where a process that ends looks like a crash (a phone) overrides it to show the reason.
+  `displayRefresh(time)` is `displayTick()` for a display link that is on the thread of the loop (a platform
+  whose system owns that thread): the frame runs at once, the loop isn't woken up for it.
+  **iOS isn't built** (since 2026-12-21): `Interface/ios` (`UIKitUIInterface`, `NidiumView`, `NidiumTextInput`,
+  `System`), `Frontend/app/ios/main.mm`, `AV/AudioUnit.mm` and `resources/ios` are upstream's platform written
+  with the names of this fork (the loop, `createWindowNow()`, `applicationFailed(reason, told)`, the audio output
+  and input of this tree), and nothing compiled them: no preset, no target and no dependency is described for
+  iOS yet, a Mac with Xcode has to. The iOS section of the roadmap says what is there, what differs from
+  upstream's and what to do first.
 - `src/AV`: audio graph & video. Each audio source that reads a file or a stream has its decode thread
   (`AudioSource::decodeThread()`), which fills the ring buffer of the source and sleeps when it's full; `wakeup()` is
   called by what gives it work (open, seek, play, a block read by the graph). The reads of FFmpeg block in
@@ -759,7 +767,9 @@ Other tools:
   The sound goes out through an `AudioOutput` (`AudioOutput.h`): the default device of the system, opened when the
   `target` node is created, which asks for its samples in a callback of one of its threads. It's the only code
   that knows the library behind, one file each (`AudioOutputWasapi.cpp` on Windows by default, `AudioOutputCubeb.cpp` on macOS/Linux by default, `AudioOutputPortAudio.cpp`, chosen by
-  `NIDIUM_AUDIO_BACKEND`); the rest of `src/AV` builds without external output headers (`RingBuffer.h` is nidium's). Between the
+  `NIDIUM_AUDIO_BACKEND`; `AudioUnit.mm` is the one of iOS, the RemoteIO unit and the session of the application,
+  with its microphone, which no build lists yet: `AudioInput.cpp` leaves it the inputs of the system when
+  `NIDIUM_AUDIO_AUDIOUNIT` is defined); the rest of `src/AV` builds without external output headers (`RingBuffer.h` is nidium's). Between the
   graph and the device, a ring buffer of interleaved samples: the queue thread writes a block while less than
   what the device asks for at once plus one block waits there (`Audio::canWriteFrame()`), so a round that comes a
   period late isn't a gap. A block is 1024 frames by default and the sample rate is the one of the device
@@ -1185,7 +1195,10 @@ headers from its root (`"include/core/SkCanvas.h"`).
   such a build reaches is then a link error: what calls OpenGL is under `#ifndef NIDIUM_METAL` (or
   `NIDIUM_WINDOW_RENDERER`), or after the `return` a Metal build takes first. `MetalContext::Create(layer, view)`
   draws in a layer it's given and only asks AppKit under `TARGET_OS_OSX`: the view is the one SDL makes
-  (`SDLUIInterface::createWindowNow()`, which also destroys it).
+  (`SDLUIInterface::createWindowNow()`, which also destroys it). `setHost()` moves the layer into another one
+  (a scene of iOS that was connected again), and the layer takes the size of its host at each image: AppKit
+  makes it follow, UIKit doesn't. What names an IOSurface includes `<IOSurface/IOSurfaceRef.h>`, the header
+  both systems have.
   What the frame and the window ask `MetalContext` (the next image, what changed, present, read back) is the
   interface `Graphics::WindowRenderer`, for another backend to have it: what is there because the window isn't
   drawn with OpenGL is under `#ifdef NIDIUM_WINDOW_RENDERER`, what is about Metal, IOSurfaces or ANGLE on Metal

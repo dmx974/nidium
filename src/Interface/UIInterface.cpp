@@ -605,6 +605,17 @@ void UIInterface::displayTick(uint64_t time)
     }
 }
 
+void UIInterface::displayRefresh(uint64_t time)
+{
+    m_DisplayTickTime.store(time);
+    m_LastDisplayTick = Core::Utils::GetTick();
+
+    FrameTrace::Count(FrameTrace::DisplayTicks);
+    FrameTrace::Line(time);
+
+    this->tick(time);
+}
+
 /* The loop was woken up, maybe by something else */
 void UIInterface::DisplayWakeup(nl_global *net, void *arg)
 {
