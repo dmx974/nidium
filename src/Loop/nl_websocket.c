@@ -84,6 +84,7 @@ void nl_ws_init(websocket_state *state, int isclient)
     state->socket     = NULL;
     state->step       = WS_STEP_START;
     state->data       = NULL;
+    state->data_size  = 0;
     state->error      = 0;
 
     state->message        = NULL;
@@ -111,7 +112,8 @@ static void nl_ws_drop_message(websocket_state *state)
 void nl_ws_release(websocket_state *state)
 {
     free(state->data);
-    state->data = NULL;
+    state->data      = NULL;
+    state->data_size = 0;
 
     nl_ws_drop_message(state);
 }
@@ -284,6 +286,8 @@ static void nl_ws_reset_frame_state(websocket_state *websocket)
         free(websocket->data);
         websocket->data = NULL;
     }
+
+    websocket->data_size = 0;
 }
 
 /*
@@ -419,6 +423,7 @@ static int nl_ws_process_end_message(websocket_state *websocket)
                 websocket->message_len    = websocket->data_inkey;
                 websocket->message_opcode = opcode;
                 websocket->data           = NULL;
+                websocket->data_size      = 0;
             }
             break;
         case WS_FRAME_CONTINUATION:
@@ -540,23 +545,43 @@ void nl_ws_process_frame(websocket_state *websocket, const char *buf,
                 }
                 break;
             case WS_STEP_DATA:
-                if (websocket->data == NULL) {
-                    websocket->data = (unsigned char *)malloc(
-                        sizeof(char) * websocket->frame_payload.extended_length
-                        + 1);
-
-                    if (websocket->data == NULL) {
-                        (void)nl_ws_refuse_frame(websocket);
-                        return;
-                    }
-                }
-
             {
                 /* What this buffer has of the payload, at once */
                 size_t n = len - pos;
 
                 if (n > websocket->frame_payload.extended_length) {
                     n = (size_t)websocket->frame_payload.extended_length;
+                }
+
+                /*
+                    Room for what came and the final 0. The buffer grows as
+                    the payload comes, up to the length announced : until
+                    2026-12-21 it was allocated whole at the first byte, so a
+                    peer that announced 64 MB and sent one made us take them
+                */
+                if ((size_t)websocket->data_inkey + n + 1 > websocket->data_size) {
+                    size_t needed = (size_t)websocket->data_inkey + n + 1;
+                    size_t total  = (size_t)websocket->data_inkey
+                                    + (size_t)websocket->frame_payload.extended_length + 1;
+                    size_t size   = websocket->data_size ? websocket->data_size * 2 : 4096;
+                    unsigned char *grown;
+
+                    if (size < needed) {
+                        size = needed;
+                    }
+                    if (size > total) {
+                        size = total;
+                    }
+
+                    grown = (unsigned char *)realloc(websocket->data, size);
+
+                    if (grown == NULL) {
+                        (void)nl_ws_refuse_frame(websocket);
+                        return;
+                    }
+
+                    websocket->data      = grown;
+                    websocket->data_size = size;
                 }
 
                 if (websocket->mask) {

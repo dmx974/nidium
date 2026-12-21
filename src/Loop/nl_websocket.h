@@ -30,6 +30,11 @@ typedef struct _websocket_state {
     nl_socket *socket;
 
     unsigned char *data;
+    /*
+        What |data| has room for : it grows as the payload comes, so that a
+        length announced by the other end costs nothing until the data is there
+    */
+    size_t data_size;
 
     /*
         A message sent in several frames (a first one without FIN, then

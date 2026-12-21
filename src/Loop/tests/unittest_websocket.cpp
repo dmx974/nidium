@@ -285,6 +285,59 @@ TEST(Websocket, Release)
 }
 
 /*
+    A frame that announces a big payload costs what came of it : until
+    2026-12-21 the whole payload was allocated at its first byte, so a peer
+    that announced 64 MB, sent a byte and left made us take them.
+*/
+TEST(Websocket, BigFrameCostsWhatCame)
+{
+    websocket_state wss;
+    const unsigned int max = NL_WS_MAX_PAYLOAD_SIZE;
+    const char head[]      = { '\x82', 127, 0, 0, 0, 0,
+                               static_cast<char>(max >> 24),
+                               static_cast<char>(max >> 16),
+                               static_cast<char>(max >> 8),
+                               static_cast<char>(max), 'x' };
+    std::vector<char> payload(100000, 'y');
+
+    ws_start(&wss);
+    nl_ws_process_frame(&wss, head, sizeof(head));
+
+    EXPECT_EQ(ws_frames, 0);
+    EXPECT_TRUE(wss.data != NULL);
+    EXPECT_LE(wss.data_size, 4096u);
+
+    /* It grows with the data */
+    nl_ws_process_frame(&wss, payload.data(), payload.size());
+
+    EXPECT_EQ(ws_frames, 0);
+    EXPECT_GE(wss.data_size, 100001u);
+    EXPECT_LE(wss.data_size, 4u * 100001u);
+
+    nl_ws_release(&wss);
+
+    EXPECT_TRUE(wss.data == NULL);
+    EXPECT_EQ(wss.data_size, 0u);
+}
+
+/* A small frame takes what it has, a big one that comes at once one allocation */
+TEST(Websocket, FrameBufferIsItsSize)
+{
+    websocket_state wss;
+    const char small[] = { '\x01', 3, 'h', 'e', 'l' };
+
+    ws_start(&wss);
+    nl_ws_process_frame(&wss, small, sizeof(small));
+
+    /* The first frame of a message, kept : what it had and its final 0 */
+    EXPECT_TRUE(wss.message != NULL);
+    EXPECT_EQ(wss.message_len, 3u);
+    EXPECT_EQ(wss.data_size, 0u);
+
+    nl_ws_release(&wss);
+}
+
+/*
 //@TODO: nl_ws_write
 //@TODO: void nl_ws_ping(websocket_state *state)
 */
