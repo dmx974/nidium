@@ -249,6 +249,10 @@ public:
     virtual void stopSystemMomentum()
     {
     }
+    /* Something may need a frame : the display ticks again (m_DisplayIdle) */
+    virtual void wakeDisplay()
+    {
+    }
     /* |byFinger| : the mouse finger() makes of the first finger */
     void mouseMoved(int x, int y, float xrel, float yrel, bool byFinger = false);
     void mouseButton(int x, int y, bool down, int button, int clicks, bool byFinger = false);
@@ -699,6 +703,70 @@ public:
         return m_KeyboardRect;
     }
 
+    /*
+        The bars of the system over the window, on a phone (window.statusBarText...) : the color of
+        the text of the status bar (dark for a light application, light for a dark one, or the one
+        of the appearance of the system), whether it's hidden, whether the indicator of home hides
+        itself, and whether a swipe from an edge goes to the application before the system (a game).
+        The platform that has them overrides setSystemBars() to apply them ; nothing elsewhere,
+        where they are only kept.
+    */
+    enum StatusBarText
+    {
+        kStatusBarText_Auto,
+        kStatusBarText_Dark,
+        kStatusBarText_Light
+    };
+    struct SystemBars
+    {
+        StatusBarText statusBarText = kStatusBarText_Auto;
+        bool statusBarHidden        = false;
+        bool homeIndicatorHidden    = false;
+        bool edgeGesturesDeferred   = false;
+    };
+    virtual void setSystemBars(const SystemBars &bars)
+    {
+        m_SystemBars = bars;
+    }
+    const SystemBars &getSystemBars() const
+    {
+        return m_SystemBars;
+    }
+
+    /*
+        Haptic feedback (window.haptic()) : what the system has, an impact (with its intensity, 0
+        to 1), a notification or a selection that changes ; or a pattern of taps (duration 0) and
+        continuous buzzes, each with its time, duration (seconds), intensity and sharpness (0 to
+        1). False where there is none (a desktop, a phone without the engine of haptics).
+    */
+    enum Haptic
+    {
+        kHaptic_Light,
+        kHaptic_Medium,
+        kHaptic_Heavy,
+        kHaptic_Soft,
+        kHaptic_Rigid,
+        kHaptic_Success,
+        kHaptic_Warning,
+        kHaptic_Error,
+        kHaptic_Selection
+    };
+    struct HapticEvent
+    {
+        double time     = 0;
+        double duration = 0;
+        float intensity = 1;
+        float sharpness = 0.5;
+    };
+    virtual bool haptic(Haptic kind, float intensity)
+    {
+        return false;
+    }
+    virtual bool hapticPattern(const std::vector<HapticEvent> &events)
+    {
+        return false;
+    }
+
     virtual void hideWindow();
     virtual void showWindow();
 
@@ -1053,7 +1121,22 @@ protected:
     /* x, y, width, height (setKeyboardRect()) */
     float m_KeyboardRect[4]         = { 0, 0, 0, 0 };
     KeyboardResize m_KeyboardResize = kKeyboardResize_Animated;
+    SystemBars m_SystemBars;
     bool m_Dark                     = false;
+    /*
+        Nothing is to be drawn (an application of a phone in the background, where the GPU can't be
+        used) : the HandleEvents timer doesn't run frames, and the platform stops its display link.
+        No platform of this tree sets it yet.
+    */
+    bool m_Suspended = false;
+    /*
+        The display doesn't tick : nothing was drawn for a while, the platform stopped asking (a
+        phone, for the battery). HandleEvents() ticks seldom then, in case native code needs a
+        frame without waking it ; whatever wakes it up calls wakeDisplay().
+    */
+    bool m_DisplayIdle = false;
+    /* The last tick() ran a frame */
+    bool m_TickRanFrame = false;
     /* Size of m_FrameBuffer, in bytes */
     size_t m_FrameBufferSize = 0;
     SystemMenu m_SystemMenu;

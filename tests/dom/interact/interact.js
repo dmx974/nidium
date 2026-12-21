@@ -315,6 +315,24 @@ window.addEventListener("load", async () => {
         check("what the window does meanwhile is chosen", window.keyboardResize, "none");
         window.keyboardResize = "animated";
 
+        /* No haptics behind a desktop : a pattern of the web is asked as on a phone, and answered false */
+        const buzzes = [];
+        const haptic = Object.getOwnPropertyDescriptor(globalThis, "haptic");
+
+        globalThis.haptic = (events) => {
+            buzzes.push(...events.map((event) => `${event.time}+${event.duration}`));
+            return true;
+        };
+        const vibrated = [navigator.vibrate([100, 50, 200]), navigator.vibrate(0), navigator.vibrate([])];
+
+        if (haptic) {
+            Object.defineProperty(globalThis, "haptic", haptic);
+        } else {
+            delete globalThis.haptic;
+        }
+        check("navigator.vibrate() is a pattern of the haptics of the window", `${vibrated} ${buzzes} ${navigator.vibrate(100)}`,
+              "true,false,false 0+0.1,0.15+0.2 false");
+
         /* A desktop has a keyboard : nothing to show, and the fields draw their caret */
         window.startTextInput({ type: "email", enterKey: "go", autocapitalize: "none", autocorrect: false, multiline: false });
         window.setTextInputState("abc", 1, 2);

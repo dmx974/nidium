@@ -205,7 +205,7 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on Windows (release, OpenGL, 2026-12-21): the 243 server tests and the 883 frontend ones (63 suites) all
+Expected on Windows (release, OpenGL, 2026-12-21): the 243 server tests and the 884 frontend ones (63 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS upstream's
 `v8` branch passed, before the merge, the 203 server tests and 418 of the 420 frontend ones (`V8_PORT.md`; one
 less with `-DNIDIUM_STYLO=OFF`: the styled tree of `Display.js`), with Metal; its two OpenGL builds (see
@@ -608,7 +608,7 @@ Other tools:
   layers, a box that scrolls) is a canvas of `display.js` given to the node as its box (`node.setCanvas()`, a
   "foreign" box), painted and driven by the code of `display.js`, with a style read from Stylo. `getComputedStyle()`
   is answered by it too, pseudo-elements included (`cascade.setComputed()`, `node.computed(property, pseudo)`).
-  It's meant to replace `display.js`, and isn't the default yet. After a change of either display, both must pass `tests/dom/run.sh interact` (102 checks
+  It's meant to replace `display.js`, and isn't the default yet. After a change of either display, both must pass `tests/dom/run.sh interact` (103 checks
   through what an application can ask), `run.sh display` (214 on `display.js`, 212 on this one: its checks
   ask whichever display is there through the helpers at the top of the test, `place()`, `texts()`...; two
   are about how `display.js` works) and `run.sh targets`: `NIDIUM_DISPLAY=stylo tests/dom/run.sh display`.
@@ -698,7 +698,16 @@ Other tools:
   and `NIDIUM_COLOR_SCHEME=dark|light` says it in its place), `setSafeArea()` (`window.safeAreaInsets`,
   `safeareachange`) and `setKeyboardRect()` with `KeyboardResize` (`window.keyboardRect`, `keyboardchange`,
   `window.keyboardResize`): the last two are for a platform with a keyboard on the screen, none of these three
-  sets them yet. `UIInterface::environmentEvent()` is how tests say them
+  sets them yet. The other way, what the application asks of a phone is kept there and applied by the platform
+  that has it (since 2026-12-21, upstream's `0ca1613e` and `f1c8a15e`; none here does): `setSystemBars()`
+  (`UIInterface::SystemBars`: `window.statusBarText`, `statusBarHidden`, `homeIndicatorHidden`,
+  `edgeGesturesDeferred`, and `<statusbar>` in the `<meta>`, read in `onNMLLoaded()`), `haptic()` and
+  `hapticPattern()` (`window.haptic()`, false without haptics; `navigator.vibrate()` is a pattern of it), and
+  `<orientation>` (`NML::getMetaOrientation()`, which only a platform whose screen turns reads). A platform that
+  stops asking for frames says so with `m_Suspended` (in the background: `HandleEvents()` runs none) and
+  `m_DisplayIdle` (nothing was drawn for a while: `HandleEvents()` ticks every 500 ms, `tick()` says whether it
+  ran a frame in `m_TickRanFrame`, and what needs one calls `wakeDisplay()`); both stay false on the three
+  platforms of this tree. `UIInterface::environmentEvent()` is how tests say them
   (`window._systemEvent("colorscheme" | "safearea" | "keyboard" | "textselect", ...)`, before the platform's
   `systemEvent()`). The getters of the window read them with `peekUI()`: a document reads them while it's made,
   before the late window of Windows exists (the color scheme is then light until the window is there, and the
@@ -1943,7 +1952,7 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   current application in the same window.
 - `<resizable>true</resizable>` in `<meta>` lets the user resize the window (the default is a fixed size), down to
   320 by 240 points, or to what `<minsize>900x600</minsize>` says: what the layout of the application needs (under
-  it flex items shrink below their content). `minWidth` and `minHeight` in the Vite plugin. `<titlebar>hidden</titlebar>` (macOS; `titleBar: "hidden"` in the
+  it flex items shrink below their content). `minWidth` and `minHeight` in the Vite plugin, which also has `orientation` and `statusBar` for a phone. `<titlebar>hidden</titlebar>` (macOS; `titleBar: "hidden"` in the
   plugin) makes a window without title bar: the content view fills it (`NSWindowStyleMaskFullSizeContentView`, a
   title bar that is transparent and says nothing), and the three buttons of the system stay over what is drawn, where
   `<windowbuttons>x,y</windowbuttons>` says (`UICocoaInterface::applyTitleBar()` makes the title bar as high as it
@@ -2417,13 +2426,13 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-21): the 243 server tests, the C++ tests (167, and the 79 of `src/Loop`) and the 883
+- Results on V8 (2026-12-21): the 243 server tests, the C++ tests (167, and the 79 of `src/Loop`) and the 884
   frontend tests in 63 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.
   `tests/dom/run.sh` (it runs there since 2026-12-18, see `tests/platform.sh`): `react-todo`, `vue-todo` and
   `vue-sfc` 8 of 8, `three-scene` (three.js on WebGPU) 9 of 9, `wpt` 21695 of 35617 in 1102 files (no file
-  passes less than `wpt.expected` says), `styles` 71112 of 71112, `interact` 102 of 102, `display` 213 of 213 (its
+  passes less than `wpt.expected` says), `styles` 71112 of 71112, `interact` 103 of 103, `display` 213 of 213 (its
   checks don't depend on the fonts nor on the keys of a platform: a height is asked to the paragraph, a
   shortcut is the one of `editing.js` for `OS.platform`). An NML of the DOM asks for
   it (`<application dom="standard">`): the framework is the default here.

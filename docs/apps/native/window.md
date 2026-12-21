@@ -141,6 +141,13 @@ What the system says of where the application is shown. On a desktop only the fi
 | `safeAreaInsets` | `{ top, right, bottom, left }`, in points: what the system covers at the edges of the window (the status bar, the camera, the bar to go home of a phone). Zeros on a desktop. The window fires `safeareachange` (with the four numbers) when they change. In an application of the framework `top` is 0: see below. |
 | `keyboardRect` | `{ x, y, width, height }`: where the keyboard of the screen is, or goes while it moves; zeros when it isn't there, so always with a real keyboard. The window fires `keyboardchange` (the same four, and `duration`: how long it takes to get there, in seconds) when it starts to move. |
 | `keyboardResize` | What the window does while that keyboard comes or goes: `"animated"` (the default: its height follows the keyboard at each frame), `"once"` (it changes when the keyboard starts to move) or `"none"` (it doesn't: the keyboard is over the application, which reads `keyboardRect`). |
+| `statusBarText` | The color of the text of the status bar of a phone: `"dark"` (for a light application), `"light"` (for a dark one) or `"auto"` (the default: the one of the appearance of the system). Any other text is ignored. `<statusbar>` in the `<meta>` says it from the start. |
+| `statusBarHidden` | `true` hides that status bar: what it covered is the application's (`safeAreaInsets`). |
+| `homeIndicatorHidden` | `true`: the bar to go home hides itself a moment after the screen was last touched. |
+| `edgeGesturesDeferred` | `true`: a swipe from an edge of the screen goes to the application first, and to the system (home, notifications) only when it's done again. For a game. |
+
+These four are kept and read back on every platform, and only do something where the system has such bars: none of
+the platforms nidium is built for today has (a phone is to come).
 
 ```js
 window.addEventListener("colorschemechange", (e) => applyTheme(e.scheme));
@@ -218,6 +225,8 @@ In a standard application these are the pointer and touch events of the DOM
 | `alert(message)` | A modal alert box: the loop is blocked until it's closed. |
 | `notify(title, body, sound)` | A notification of the system; `sound` is a boolean. |
 | `openURL(url)` | Opens a URL in the browser of the system. |
+| `haptic(kind, intensity)` | Haptic feedback, on a phone: an impact (`"light"`, `"medium"`, `"heavy"`, `"soft"`, `"rigid"`, with an intensity of 0 to 1, 1 by default), a notification (`"success"`, `"warning"`, `"error"`) or `"selection"` (a picker moved to its next value). Returns `true` when it's played: `false` where there are no haptics, so on every desktop. Another kind throws. |
+| `haptic(pattern)` | A pattern: an array of `{ time, duration, intensity, sharpness }` (seconds, and 0 to 1; a `duration` of 0, the default, is a tap; `intensity` is 1 and `sharpness` 0.5 by default). `false` for an empty one and where there are no haptics. In a standard application `navigator.vibrate()` plays the pattern of the web with it. |
 | `exec(command)` | Runs a shell command (`/bin/sh -c`) and returns what it wrote on its standard output. Blocks the loop until it ends. |
 | `setSystemTray({ icon, menu })` | An icon in the menu bar (macOS only; does nothing on Linux): `icon` an `Image`, `menu` an array of `{ title, id }`. A click calls `window._onsystemtrayclick({ id })`. |
 

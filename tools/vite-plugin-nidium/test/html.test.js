@@ -36,6 +36,12 @@ test("the page Vite builds", () => {
     assert.match(htmlToNML("<html><body></body></html>", { minWidth: 900, minHeight: 600 }), /<minsize>900x600<\/minsize>/);
     assert.match(htmlToNML("<html><body></body></html>", { minWidth: 900 }), /<minsize>900x240<\/minsize>/);
     assert.doesNotMatch(htmlToNML("<html><body></body></html>", { minWidth: 900, resizable: false }), /minsize/);
+    /* What a phone is asked: the way the window turns, its status bar */
+    assert.doesNotMatch(nml, /orientation|statusbar/);
+    assert.match(htmlToNML("<html><body></body></html>", { orientation: "landscape" }), /<orientation>landscape<\/orientation>/);
+    assert.doesNotMatch(htmlToNML("<html><body></body></html>", { orientation: "sideways" }), /orientation/);
+    assert.match(htmlToNML("<html><body></body></html>", { statusBar: "light" }), /<statusbar>light<\/statusbar>/);
+    assert.doesNotMatch(htmlToNML("<html><body></body></html>", { statusBar: "blue" }), /statusbar/);
     /* No title bar, and where the buttons of the window are */
     assert.doesNotMatch(nml, /titlebar|windowbuttons/);
     assert.match(htmlToNML("<html><body></body></html>", { titleBar: "hidden", windowButtons: [20, 24] }),

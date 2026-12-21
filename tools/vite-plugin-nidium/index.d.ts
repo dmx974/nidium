@@ -9,6 +9,13 @@ export interface NidiumOptions {
     /** The smallest size the user can give the window, in points (default 320 x 240): what the layout needs */
     minWidth?: number;
     minHeight?: number;
+    /** Where the screen turns (a phone): the only way the window does. Without it, both. */
+    orientation?: "landscape" | "portrait";
+    /**
+     * The status bar of a phone from the start: the color of its text ("dark" for a light application,
+     * "light" for a dark one), or "hidden". `window.statusBarText` and `window.statusBarHidden` change it.
+     */
+    statusBar?: "dark" | "light" | "hidden";
     /**
      * "hidden": the window has no title bar, the page fills it and the buttons of the system stay over it
      * (macOS). The window is then moved from what has `app-region: drag` in CSS.

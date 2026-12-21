@@ -257,6 +257,8 @@ and the event classes, a standard application has:
   asks), `window.safeAreaInsets` (with `safeareachange`: what `env(safe-area-inset-*)` gives, see
   [css.md](css.md#the-safe-area-env)), and on a phone `window.keyboardRect` (with `keyboardchange`, whose
   `duration` is how long the keyboard of the screen takes to get there).
+- `navigator.vibrate(pattern)` plays the durations of the web (vibrate, pause, vibrate... in ms, or one number)
+  with the haptics of the phone (`window.haptic()`), and returns `false` where there are none: every desktop.
 
 `history` only keeps the state it's given (`state`, `pushState()`, `replaceState()`; `length` is 1, `back()`,
 `forward()` and `go()` do nothing, no `popstate`): there are no pages to go back to. It's what a router that keeps

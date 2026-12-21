@@ -113,6 +113,32 @@ public:
     {
         return m_Meta.backdrop[0] ? m_Meta.backdrop : nullptr;
     }
+    /* <orientation> : the way the window turns on a phone, the only one when it says */
+    enum Orientation
+    {
+        kOrientation_Any,
+        kOrientation_Portrait,
+        kOrientation_Landscape
+    };
+    Orientation getMetaOrientation() const
+    {
+        return m_Meta.orientation;
+    }
+    /*
+        <statusbar>light</statusbar> : the status bar of a phone from the start, before a script
+        says (window.statusBarText) : "dark" or "light" (the color of its text), "hidden"
+    */
+    enum StatusBar
+    {
+        kStatusBar_Default,
+        kStatusBar_Dark,
+        kStatusBar_Light,
+        kStatusBar_Hidden
+    };
+    StatusBar getMetaStatusBar() const
+    {
+        return m_Meta.statusBar;
+    }
     /*
         <titlebar>hidden</titlebar> : the window has no title bar, what the application draws
         fills it, and the buttons of the system stay over it. <windowbuttons>20,24</windowbuttons>
@@ -212,6 +238,8 @@ private:
         int cornerRadius;
         char backdrop[16];
         bool titleBarHidden;
+        Orientation orientation;
+        StatusBar statusBar;
         struct
         {
             int x;

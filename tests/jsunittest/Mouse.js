@@ -503,6 +503,50 @@ Tests.registerAsync("Mouse the top of the safe area is out of the application, a
     });
 }, 4000);
 
+Tests.register("Mouse the bars of a phone are kept where there are none, and nothing vibrates", function() {
+    var was = [window.statusBarText, window.statusBarHidden, window.homeIndicatorHidden, window.edgeGesturesDeferred];
+
+    Assert.equal(was.join(), "auto,false,false,false", "what a window says before anything asked");
+
+    window.statusBarText = "light";
+    window.statusBarHidden = 1;
+    window.homeIndicatorHidden = true;
+    window.edgeGesturesDeferred = "yes";
+    Assert.equal([window.statusBarText, window.statusBarHidden, window.homeIndicatorHidden, window.edgeGesturesDeferred].join(),
+                 "light,true,true,true", "what was asked is read back");
+
+    // A text that isn't one is ignored, as a value CSS doesn't know
+    window.statusBarText = "purple";
+    Assert.equal(window.statusBarText, "light");
+    window.statusBarText = "dark";
+    Assert.equal(window.statusBarText, "dark");
+
+    window.statusBarText = "auto";
+    window.statusBarHidden = false;
+    window.homeIndicatorHidden = false;
+    window.edgeGesturesDeferred = false;
+    Assert.equal([window.statusBarText, window.statusBarHidden, window.homeIndicatorHidden, window.edgeGesturesDeferred].join(),
+                 was.join());
+
+    // No engine of haptics behind a desktop : asked as on a phone, answered false
+    Assert.strictEqual(window.haptic("light"), false);
+    Assert.strictEqual(window.haptic("success", 0.5), false);
+    Assert.strictEqual(window.haptic([{ time: 0, duration: 0.1, intensity: 1, sharpness: 0.5 }, { time: 0.2 }]), false);
+    Assert.strictEqual(window.haptic([]), false, "an empty pattern");
+
+    var thrown = [];
+
+    [function() { window.haptic("thump"); }, function() { window.haptic([1]); }].forEach(function(fn) {
+        try {
+            fn();
+            thrown.push("nothing");
+        } catch (e) {
+            thrown.push(/isn't a feedback|is an object/.test(e.message));
+        }
+    });
+    Assert.equal(thrown.join(), "true,true", "what isn't a feedback nor a pattern throws");
+});
+
 Tests.registerAsync("Mouse document.getCanvasAt() is the canvas the mouse would be on", function(next) {
     var root = document.canvas;
     var a = MouseCanvas(root, 20, 20, 100, 100);

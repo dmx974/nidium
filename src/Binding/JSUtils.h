@@ -84,8 +84,11 @@ public:
         }
 
         v8::Local<v8::TypedArray> array = value.As<v8::TypedArray>();
-        /* Buffer() gives the array a store of its own (a small one is in the heap of JS until then) */
-        uint8_t *bytes = static_cast<uint8_t *>(array->Buffer()->Data());
+        /*
+            GetBuffer() gives the array a store of its own (a small one is in the heap of JS until
+            then), which is shared or not
+        */
+        uint8_t *bytes = BufferBytes(array->GetBuffer());
 
         *length = array->Length();
 

@@ -1503,6 +1503,131 @@ bool JSWindow::JSSetter_keyboardResize(v8::Isolate *cx, v8::Local<v8::Value> vp)
     return true;
 }
 
+// {{{ The bars of the system (a phone)
+/*
+    statusBarText : the color of the text of the status bar, "dark" (for a light application),
+    "light" (for a dark one) or "auto" (the one of the appearance of the system)
+*/
+bool JSWindow::JSGetter_statusBarText(v8::Isolate *cx, JSRval vp)
+{
+    const UIInterface::StatusBarText text
+        = Context::GetObject<Frontend::Context>(cx)
+              ->peekUI()
+              ->getSystemBars()
+              .statusBarText;
+    v8::Local<v8::String> str = JSUtils::NewString(
+        cx, text == UIInterface::kStatusBarText_Dark    ? "dark"
+            : text == UIInterface::kStatusBarText_Light ? "light"
+                                                        : "auto");
+
+    if (str.IsEmpty()) {
+        return false;
+    }
+
+    vp.setString(str);
+
+    return true;
+}
+
+bool JSWindow::JSSetter_statusBarText(v8::Isolate *cx, v8::Local<v8::Value> vp)
+{
+    UIInterface *ui = Context::GetObject<Frontend::Context>(cx)->peekUI();
+    v8::Local<v8::String> str = JSUtils::ToString(cx, vp);
+
+    if (str.IsEmpty()) {
+        return false;
+    }
+
+    JSAutoByteString text(cx, str);
+    UIInterface::SystemBars bars = ui->getSystemBars();
+
+    if (!text.ptr()) {
+        return true;
+    }
+
+    if (strcmp(text.ptr(), "dark") == 0) {
+        bars.statusBarText = UIInterface::kStatusBarText_Dark;
+    } else if (strcmp(text.ptr(), "light") == 0) {
+        bars.statusBarText = UIInterface::kStatusBarText_Light;
+    } else if (strcmp(text.ptr(), "auto") == 0) {
+        bars.statusBarText = UIInterface::kStatusBarText_Auto;
+    } else {
+        /* Ignored, as a value CSS doesn't know */
+        return true;
+    }
+
+    ui->setSystemBars(bars);
+
+    return true;
+}
+
+/* A flag of the bars : read, and given back to the platform once changed */
+static bool SystemBarFlag(v8::Isolate *cx,
+                          bool UIInterface::SystemBars::*flag,
+                          v8::Local<v8::Value> *set,
+                          JSRval *get)
+{
+    UIInterface *ui = Context::GetObject<Frontend::Context>(cx)->peekUI();
+
+    if (get) {
+        get->setBoolean(ui->getSystemBars().*flag);
+        return true;
+    }
+
+    UIInterface::SystemBars bars = ui->getSystemBars();
+
+    bars.*flag = JSUtils::ToBoolean(cx, *set);
+    ui->setSystemBars(bars);
+
+    return true;
+}
+
+/* statusBarHidden : the status bar is hidden (what it covered is the application's : safeAreaInsets) */
+bool JSWindow::JSGetter_statusBarHidden(v8::Isolate *cx, JSRval vp)
+{
+    return SystemBarFlag(cx, &UIInterface::SystemBars::statusBarHidden, nullptr,
+                         &vp);
+}
+
+bool JSWindow::JSSetter_statusBarHidden(v8::Isolate *cx,
+                                        v8::Local<v8::Value> vp)
+{
+    return SystemBarFlag(cx, &UIInterface::SystemBars::statusBarHidden, &vp,
+                         nullptr);
+}
+
+/* homeIndicatorHidden : the bar to go home hides itself a moment after the screen was last touched */
+bool JSWindow::JSGetter_homeIndicatorHidden(v8::Isolate *cx, JSRval vp)
+{
+    return SystemBarFlag(cx, &UIInterface::SystemBars::homeIndicatorHidden,
+                         nullptr, &vp);
+}
+
+bool JSWindow::JSSetter_homeIndicatorHidden(v8::Isolate *cx,
+                                            v8::Local<v8::Value> vp)
+{
+    return SystemBarFlag(cx, &UIInterface::SystemBars::homeIndicatorHidden, &vp,
+                         nullptr);
+}
+
+/*
+    edgeGesturesDeferred : a swipe from an edge of the screen goes to the application first, and to
+    the system (home, notifications) only when it's done again (a game)
+*/
+bool JSWindow::JSGetter_edgeGesturesDeferred(v8::Isolate *cx, JSRval vp)
+{
+    return SystemBarFlag(cx, &UIInterface::SystemBars::edgeGesturesDeferred,
+                         nullptr, &vp);
+}
+
+bool JSWindow::JSSetter_edgeGesturesDeferred(v8::Isolate *cx,
+                                             v8::Local<v8::Value> vp)
+{
+    return SystemBarFlag(cx, &UIInterface::SystemBars::edgeGesturesDeferred,
+                         &vp, nullptr);
+}
+// }}}
+
 bool JSWindow::JSGetter_contentTop(v8::Isolate *cx, JSRval vp)
 {
     vp.setInt32(ContentTop(cx));
@@ -2103,6 +2228,95 @@ bool JSWindow::JS_setSize(v8::Isolate *cx, JSCallArgs &args)
     Context::GetObject<Frontend::Context>(cx)->setWindowSize(w, h + ContentTop(cx));
 
     return true;
+}
+
+/*
+    haptic(kind, intensity) : the feedback of the system ("light", "medium", "heavy", "soft", "rigid" : an
+    impact, of intensity 0 to 1 ; "success", "warning", "error" ; "selection"), or haptic([events]) : a pattern,
+    each event { time, duration, intensity, sharpness } (seconds, and 0 to 1 ; a duration of 0 is a tap). True
+    when it's played : false where there is no haptics (a desktop).
+*/
+bool JSWindow::JS_haptic(v8::Isolate *cx, JSCallArgs &args)
+{
+    UIInterface *ui = Context::GetObject<Frontend::Context>(cx)->peekUI();
+    v8::Local<v8::Context> context = cx->GetCurrentContext();
+
+    if (args[0]->IsArray()) {
+        v8::Local<v8::Array> list = args[0].As<v8::Array>();
+        std::vector<UIInterface::HapticEvent> events;
+
+        for (uint32_t i = 0; i < list->Length() && i < 4096; i++) {
+            v8::Local<v8::Value> item;
+
+            if (!list->Get(context, i).ToLocal(&item) || !item->IsObject()) {
+                return JSUtils::ReportError(
+                    cx, "haptic() : each event of a pattern is an object");
+            }
+
+            UIInterface::HapticEvent event;
+            v8::Local<v8::Object> obj = item.As<v8::Object>();
+            auto number               = [&](const char *name, double fallback) {
+                v8::Local<v8::Value> value;
+                double out = fallback;
+
+                if (JSUtils::GetProperty(cx, obj, name, &value)
+                    && value->IsNumber()) {
+                    out = value.As<v8::Number>()->Value();
+                }
+
+                return std::isfinite(out) ? out : fallback;
+            };
+
+            event.time      = std::max(number("time", 0), 0.0);
+            event.duration  = std::max(number("duration", 0), 0.0);
+            event.intensity = static_cast<float>(
+                std::min(std::max(number("intensity", 1), 0.0), 1.0));
+            event.sharpness = static_cast<float>(
+                std::min(std::max(number("sharpness", 0.5), 0.0), 1.0));
+            events.push_back(event);
+        }
+
+        args.rval().setBoolean(!events.empty() && ui->hapticPattern(events));
+
+        return true;
+    }
+
+    static const char *const kinds[]
+        = { "light",   "medium",  "heavy", "soft",     "rigid",
+            "success", "warning", "error", "selection" };
+    v8::Local<v8::String> str = JSUtils::ToString(cx, args[0]);
+
+    if (str.IsEmpty()) {
+        return false;
+    }
+
+    JSAutoByteString kind(cx, str);
+    double intensity = 1;
+
+    if (args.length() > 1 && args[1]->IsNumber()) {
+        intensity = args[1].As<v8::Number>()->Value();
+    }
+
+    for (size_t i = 0; kind.ptr() && i < sizeof(kinds) / sizeof(kinds[0]);
+         i++) {
+        if (strcmp(kind.ptr(), kinds[i]) == 0) {
+            const float level = static_cast<float>(
+                std::isfinite(intensity)
+                    ? std::min(std::max(intensity, 0.0), 1.0)
+                    : 1.0);
+
+            args.rval().setBoolean(
+                ui->haptic(static_cast<UIInterface::Haptic>(i), level));
+
+            return true;
+        }
+    }
+
+    return JSUtils::ReportError(cx,
+                                "haptic() : \"%s\" isn't a feedback (light, "
+                                "medium, heavy, soft, rigid, "
+                                "success, warning, error, selection)",
+                                kind.ptr() ? kind.ptr() : "");
 }
 
 bool JSWindow::JS_openURL(v8::Isolate *cx, JSCallArgs &args)
@@ -2908,6 +3122,10 @@ JSPropertySpec *JSWindow::ListProperties()
         CLASSMAPPER_PROP_G(JSWindow, keyboardRect),
         CLASSMAPPER_PROP_G(JSWindow, colorScheme),
         CLASSMAPPER_PROP_GS(JSWindow, keyboardResize),
+        CLASSMAPPER_PROP_GS(JSWindow, statusBarText),
+        CLASSMAPPER_PROP_GS(JSWindow, statusBarHidden),
+        CLASSMAPPER_PROP_GS(JSWindow, homeIndicatorHidden),
+        CLASSMAPPER_PROP_GS(JSWindow, edgeGesturesDeferred),
         CLASSMAPPER_PROP_GS(JSWindow, top),
         CLASSMAPPER_PROP_GS(JSWindow, left),
         CLASSMAPPER_PROP_GS(JSWindow, innerWidth),
@@ -2947,6 +3165,7 @@ JSFunctionSpec *JSWindow::ListMethods()
         CLASSMAPPER_FN(JSWindow, open, 0),
         CLASSMAPPER_FN(JSWindow, setSystemTray, 1),
         CLASSMAPPER_FN(JSWindow, openURL, 1),
+        CLASSMAPPER_FN(JSWindow, haptic, 1),
         CLASSMAPPER_FN_TYPED(JSWindow, setTextInputArea),
         CLASSMAPPER_FN(JSWindow, startTextInput, 0),
         CLASSMAPPER_FN_TYPED(JSWindow, stopTextInput),

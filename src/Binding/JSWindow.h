@@ -173,6 +173,7 @@ protected:
     NIDIUM_DECL_JSCALL(open);
     NIDIUM_DECL_JSCALL(setSystemTray);
     NIDIUM_DECL_JSCALL(openURL);
+    NIDIUM_DECL_JSCALL(haptic);
     void JS_setTextInputArea(v8::Isolate *cx, double x, double y, double width, double height);
     NIDIUM_DECL_JSCALL(startTextInput);
     void JS_stopTextInput(v8::Isolate *cx);
@@ -221,6 +222,10 @@ protected:
     NIDIUM_DECL_JSGETTER(keyboardRect);
     NIDIUM_DECL_JSGETTER(colorScheme);
     NIDIUM_DECL_JSGETTERSETTER(keyboardResize);
+    NIDIUM_DECL_JSGETTERSETTER(statusBarText);
+    NIDIUM_DECL_JSGETTERSETTER(statusBarHidden);
+    NIDIUM_DECL_JSGETTERSETTER(homeIndicatorHidden);
+    NIDIUM_DECL_JSGETTERSETTER(edgeGesturesDeferred);
     NIDIUM_DECL_JSCALL(setAspectRatio);
 
 private:

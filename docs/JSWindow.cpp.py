@@ -310,6 +310,49 @@ EventDoc( "Window.keyboardchange", "Event fired when the keyboard of the screen 
                                                      ("duration", "How long it takes to get there, in seconds", "float")]), NO_Default, IS_Obligated ) ]
 )
 
+FieldDoc( "Window.statusBarText", """The color of the text of the status bar of a phone : `dark` (for a light application), `light` (for a dark one) or `auto` (the one of the appearance of the system). Another text is ignored. Kept and read back on every platform, applied where the system has such a bar. `<statusbar>` in the `<meta>` of the NML says it from the start (`dark`, `light` or `hidden`).""",
+    SeesDocs( "Window.statusBarHidden|Window.homeIndicatorHidden|Window.edgeGesturesDeferred|Window.safeAreaInsets" ),
+    NO_Examples,
+    IS_Static, IS_Public, IS_ReadWrite,
+    "string",
+    "auto"
+)
+
+FieldDoc( "Window.statusBarHidden", """The status bar of a phone is hidden : what it covered is the application's (`Window.safeAreaInsets`).""",
+    SeesDocs( "Window.statusBarText|Window.safeAreaInsets" ),
+    NO_Examples,
+    IS_Static, IS_Public, IS_ReadWrite,
+    "boolean",
+    "false"
+)
+
+FieldDoc( "Window.homeIndicatorHidden", """The bar to go home of a phone hides itself a moment after the screen was last touched.""",
+    SeesDocs( "Window.statusBarHidden|Window.edgeGesturesDeferred" ),
+    NO_Examples,
+    IS_Static, IS_Public, IS_ReadWrite,
+    "boolean",
+    "false"
+)
+
+FieldDoc( "Window.edgeGesturesDeferred", """A swipe from an edge of the screen of a phone goes to the application first, and to the system (home, notifications) only when it's done again. For a game.""",
+    SeesDocs( "Window.homeIndicatorHidden|Window.finger" ),
+    NO_Examples,
+    IS_Static, IS_Public, IS_ReadWrite,
+    "boolean",
+    "false"
+)
+
+FunctionDoc( "Window.haptic", """Haptic feedback, on a phone : what the system plays for its own controls. An impact (`light`, `medium`, `heavy`, `soft`, `rigid`, with its intensity), a notification (`success`, `warning`, `error`) or `selection` ; or a pattern, an array of `{ time, duration, intensity, sharpness }` (seconds, and 0 to 1 ; a duration of 0 is a tap). Another kind throws.""",
+    SeesDocs( "Window.finger" ),
+    [ExampleDoc("""window.haptic("selection");
+window.haptic("heavy", 0.6);
+window.haptic([{ time: 0, intensity: 0.8 }, { time: 0.1, duration: 0.3, intensity: 0.4, sharpness: 0.2 }]);""")],
+    IS_Static, IS_Public, IS_Fast,
+    [ParamDoc( "kind", "The feedback, or the events of a pattern", "string|[Object]", NO_Default, IS_Obligated ),
+     ParamDoc( "intensity", "The intensity of an impact, 0 to 1", "float", 1, IS_Optional ) ],
+    ReturnDoc( "true when it's played : false where there are no haptics (a desktop)", "boolean" )
+)
+
 FieldDoc( "Window.keyboardResize", """What the window does while the keyboard of the screen comes or goes : `animated` (its height follows the keyboard at each frame), `once` (it changes when the keyboard starts to move) or `none` (it doesn't : the keyboard is over the application, which reads `Window.keyboardRect`).""",
     SeesDocs( "Window.keyboardRect|Window.keyboardchange" ),
     NO_Examples,

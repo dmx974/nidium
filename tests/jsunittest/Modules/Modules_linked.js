@@ -58,6 +58,13 @@ if (!linked) {
         // A small one lives in the heap of JS, a part of a buffer starts at its offset
         Assert.equal(h.sum(new Float32Array(new Float32Array([8, 1, 2, 4]).buffer, 4, 2)), 3);
         Assert.equal(h.sum(new Float32Array(0)), 0);
+        // Over memory that is shared with the threads
+        if (typeof SharedArrayBuffer == "function") {
+            var shared = new Float32Array(new SharedArrayBuffer(16));
+
+            shared.set([1, 2, 4, 8]);
+            Assert.equal(h.sum(shared), 15);
+        }
 
         for (var other of [new Float64Array([1]), [1, 2], null]) {
             try {

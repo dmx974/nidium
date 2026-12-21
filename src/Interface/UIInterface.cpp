@@ -629,6 +629,17 @@ int UIInterface::HandleEvents(void *arg)
         return 16;
     }
 
+    if (uii->m_Suspended) {
+        return 100;
+    }
+
+    if (uii->m_DisplayIdle) {
+        /* Whatever needs a frame wakes the display : this is in case something didn't */
+        uii->tick(0);
+
+        return 500;
+    }
+
     if (uii->m_DisplayPaced
         && Core::Utils::GetTick() - uii->m_LastDisplayTick
                < NIDIUM_DISPLAY_TICK_TIMEOUT_NS) {
@@ -704,8 +715,16 @@ void UIInterface::tick(uint64_t frameTime)
 
         /* Nothing changed : what is displayed is kept */
         if (!uii->m_NidiumCtx->needsFrame()) {
+            uii->m_TickRanFrame = false;
             uii->presentPending();
             return;
+        }
+
+        uii->m_TickRanFrame = true;
+
+        if (uii->m_DisplayIdle) {
+            /* Something needed a frame that didn't wake the display */
+            uii->wakeDisplay();
         }
 
         FrameTrace::Count(FrameTrace::Needed);
@@ -807,6 +826,21 @@ void UIInterface::onNMLLoaded()
                                 + NIDIUM_TITLEBAR_HEIGHT)) {
         this->applicationFailed("no window could be made");
         return;
+    }
+
+    /* The status bar of a phone (<statusbar>) : kept here, applied by the platform that has one */
+    const Frontend::NML::StatusBar statusBar = this->m_Nml->getMetaStatusBar();
+
+    if (statusBar != Frontend::NML::kStatusBar_Default) {
+        SystemBars bars = m_SystemBars;
+
+        bars.statusBarHidden = statusBar == Frontend::NML::kStatusBar_Hidden;
+        bars.statusBarText   = statusBar == Frontend::NML::kStatusBar_Dark
+                                   ? kStatusBarText_Dark
+                                   : statusBar == Frontend::NML::kStatusBar_Light
+                                         ? kStatusBarText_Light
+                                         : kStatusBarText_Auto;
+        this->setSystemBars(bars);
     }
 
     if (m_WindowPending) {
