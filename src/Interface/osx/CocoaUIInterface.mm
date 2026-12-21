@@ -630,6 +630,77 @@ void UICocoaInterface::openFileDialog(const char *files[],
     this->makeMainGLCurrent();
 }
 
+/*
+    What is thrown under the loop, which AppKit would swallow without a word :
+    the loop runs in a callback of AppKit (the notification that the application
+    launched, itself in the handler of the Apple event that opened a file), and
+    the frames that are there to catch what is thrown end the callback, so the
+    loop, and go on with a window nothing runs anymore. It was seen on
+    2026-12-21 : a window that stays, white or with its last picture, whose
+    buttons do nothing (they are events nidium reads), while Cmd+Q quits
+    (the menu is AppKit's).
+
+    The exception is written on stderr and at the end of
+    ~/Library/Logs/nidium/exceptions.log, with the stack it was thrown from :
+    an application opened from the Finder has no terminal to say it in.
+*/
+static void ReportThrown(const char *where, NSException *exception, const char *what)
+{
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSMutableString *text   = [NSMutableString string];
+
+    [text appendFormat:@"%@ nidium[%d], thrown in %s : ", [NSDate date], getpid(), where];
+
+    if (exception) {
+        [text appendFormat:@"%@ : %@\n", [exception name], [exception reason]];
+
+        for (NSString *frame in [exception callStackSymbols]) {
+            [text appendFormat:@"    %@\n", frame];
+        }
+    } else {
+        [text appendFormat:@"%s\n", what ? what : "something that is no exception of C++ nor of Objective-C"];
+    }
+
+    fprintf(stderr, "[exception] %s", [text UTF8String]);
+    fflush(stderr);
+
+    NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Logs/nidium"];
+
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir
+                              withIntermediateDirectories:YES
+                                               attributes:nil
+                                                    error:nil];
+
+    FILE *fd = fopen([[dir stringByAppendingPathComponent:@"exceptions.log"] UTF8String], "a");
+
+    if (fd) {
+        fputs([text UTF8String], fd);
+        fclose(fd);
+    }
+
+    [pool release];
+}
+
+/*
+    SDL reads the events of AppKit and has it dispatch them
+    ([NSApp sendEvent:]) without what [NSApp run] has around each event : an
+    exception one of them throws is reported, and the next event is handled.
+*/
+bool UICocoaInterface::pollEvents()
+{
+    @try {
+        try {
+            return SDLUIInterface::pollEvents();
+        } catch (const std::exception &e) {
+            ReportThrown("the events of the system", nil, e.what());
+        }
+    } @catch (NSException *exception) {
+        ReportThrown("the events of the system", exception, nullptr);
+    }
+
+    return true;
+}
+
 void UICocoaInterface::runLoop()
 {
     /*
@@ -639,7 +710,32 @@ void UICocoaInterface::runLoop()
     this->startDisplayLink();
 
     NL_timer_create(m_Gnet, 1, UIInterface::HandleEvents, static_cast<void *>(this));
-    NL_loop_run(m_Gnet);
+
+    bool thrown = false;
+
+    @try {
+        try {
+            NL_loop_run(m_Gnet);
+        } catch (const std::exception &e) {
+            ReportThrown("the loop", nil, e.what());
+            thrown = true;
+        }
+    } @catch (NSException *exception) {
+        ReportThrown("the loop", exception, nullptr);
+        thrown = true;
+    } @catch (...) {
+        ReportThrown("the loop", nil, nullptr);
+        thrown = true;
+    }
+
+    if (thrown) {
+        /*
+            A turn of the loop was left in its middle (its timers, the handles
+            of the engine) : it can't be run again. Say it and end, where
+            AppKit would keep a window that does nothing.
+        */
+        this->applicationFailed("an exception ended its loop (~/Library/Logs/nidium/exceptions.log has it)");
+    }
 }
 
 void UICocoaInterface::setWindowFrame(int x, int y, int w, int h)
