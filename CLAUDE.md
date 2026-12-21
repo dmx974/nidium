@@ -76,8 +76,8 @@ cmake --build --preset release    # desktop and server in bin/
 
 - Presets: `release` (RelWithDebInfo, `bin/`), `debug` (with a debug V8, which checks how its API is used;
   `bin-debug/`; not built on Windows yet), `server` (no frontend, so no graphical dependency), `sanitize` and
-  `sanitize-frontend` (see Tests). The builds are independent, all can be built at any time.
-- Options: `NIDIUM_FRONTEND`, `NIDIUM_SERVER`, `NIDIUM_AUDIO`, `NIDIUM_AUDIO_BACKEND` (`cubeb`, the default, or `portaudio`), `NIDIUM_CUBEB_RUST`, `NIDIUM_STYLO`, `NIDIUM_WEBGL`, `NIDIUM_WEBGL_ANGLE`, `NIDIUM_WEBGPU`, `NIDIUM_METAL`, `NIDIUM_VULKAN`, `NIDIUM_UI_CONSOLE`, `NIDIUM_EMBED`,
+  `sanitize-frontend` (see Tests), `ios-sim` and `ios` (see iOS, below). The builds are independent, all can be built at any time.
+- Options: `NIDIUM_FRONTEND`, `NIDIUM_SERVER`, `NIDIUM_AUDIO`, `NIDIUM_AUDIO_BACKEND` (`cubeb`, the default, or `portaudio`; `wasapi` on Windows, `audiounit` on iOS), `NIDIUM_CUBEB_RUST`, `NIDIUM_STYLO`, `NIDIUM_WEBGL`, `NIDIUM_WEBGL_ANGLE`, `NIDIUM_WEBGPU`, `NIDIUM_METAL`, `NIDIUM_VULKAN`, `NIDIUM_UI_CONSOLE`, `NIDIUM_EMBED`,
   `NIDIUM_GL_DEBUG`, `NIDIUM_SERVER_NO_FORK`, `NIDIUM_SANITIZE`, `NIDIUM_UNIT_TESTS`, `NIDIUM_MODULES`, `NIDIUM_DEPS_DIR`, `NIDIUM_DEPS_FROZEN`, `NIDIUM_BIN_DIR`.
 - The targets are in `src/CMakeLists.txt` (and `src/Loop/CMakeLists.txt`, the loop: `nidiumloop`). `libnidiumcore` is built once per product (`nidiumcore-server`, `nidiumcore-frontend`):
   some of its files depend on `NIDIUM_PRODUCT_FRONTEND`.
@@ -171,6 +171,36 @@ cmake --build --preset release    # desktop and server in bin/
     (`gtk_disable_setlocale()`): with a decimal comma (fr_FR, de_DE...) `strtod()` and `printf()` would read
     and write "0,5", and no `rgba()` color nor length would parse. `OS.language` is a BCP 47 tag made from
     `LC_MESSAGES` ("fr_FR.UTF-8" gives "fr-FR").
+- iOS (since 2026-12-21, on a Mac with the whole Xcode, its iOS platform, `brew install llvm` for `llvm-ar`, and
+  the Rust of rustup with `rustup target add aarch64-apple-ios-sim aarch64-apple-ios`):
+  `cmake --preset ios-sim && cmake --build --preset ios-sim` makes `bin-ios-sim/nidium.app` for the simulator
+  (arm64, iOS 18.0 and later), the `ios` preset `bin-ios/nidium.app` for devices. `CMAKE_SYSTEM_NAME` is iOS
+  (`NIDIUM_IOS`): only the frontend, with Metal, `NIDIUM_EMBED`, `NIDIUM_AUDIO_BACKEND=audiounit`, no SDL, no
+  ctypes, no Stylo, no server nor unit tests (the root `CMakeLists.txt` refuses the rest).
+  - Every dependency is cross-compiled, in a directory of its own (`build/deps-ios-sim`, `build/deps-ios`:
+    2.4 GB each, 25 minutes, most of them V8). Its compiler is a script (`<deps>/.toolchain/cc`, `c++`) that gives the target
+    and the SDK to the clang of Xcode, so nothing is in `CFLAGS`, which the tools a build makes for the Mac
+    would get too; `NIDIUM_DEPS_ENV` also names the compiler of the Mac for the crates of Rust (`HOST_CC`).
+    CMake projects get the system, the SDK and the deployment target (`cmake_configure`), configure scripts
+    `--host` (`autoconf_host`), OpenSSL its `iossimulator-arm64-xcrun` or `ios64-xcrun` target, FFmpeg
+    `--enable-cross-compile`. No SDL3 and no cubeb there; Dawn gets `patch/dawn_ios_vendor.patch`, only for iOS.
+  - V8 is `tools/v8/build.sh ios-sim` (or `ios`): `target_os = "ios"`, `v8_jitless` (the interpreter alone, no
+    WebAssembly: an application of the App Store may not make memory executable), no pointer compression and
+    no caged heap (the cages reserve 4 GB of addresses, which iOS refuses), the tools it builds for the Mac
+    linked with the linker of Xcode (a line of `build/toolchain/mac/BUILD.gn` is changed, the build stops if
+    it isn't there anymore), archived with the `llvm-ar` of an LLVM (`NIDIUM_LLVM_AR`, or the one of Homebrew).
+    45 MB. It links `BrowserEngineCore`.
+  - The application (`if(NIDIUM_IOS)` in `src/CMakeLists.txt`) is a flat bundle: `Interface/ios`,
+    `Frontend/app/ios/main.mm`, `resources/ios/Info.plist` (through `configure_file()`), the privacy manifest,
+    signed without identity, which is what the simulator runs. It runs the NML it's given as an argument,
+    else `embed://default.nml`. `-DNIDIUM_APP=<dir>` makes the bundle of an application: its files in `app/`,
+    the `<identifier>` and the `<title>` of its NML (`NIDIUM_APP_NML`, `index.nml`), its `icon.png` (`actool`),
+    its native modules (`<dir>/native/*/CMakeLists.txt`, linked as the ones of `NIDIUM_MODULES`). A device needs
+    `NIDIUM_IOS_PROFILE`, `NIDIUM_IOS_TEAM` and `NIDIUM_IOS_SIGN_IDENTITY`. `third-party/nidium-ts` is built by
+    cargo for the target of Rust (`NIDIUM_RUST_TARGET`).
+  - A change of `cmake/`, `patch/` or `tools/v8/` for iOS must leave the commands and the environment of the
+    desktop as they are (they are the keys of its dependencies): what is for iOS is added in a variable that
+    is empty elsewhere (`${autoconf_host}`, `${openssl_target}`, `${dawn_patches}`).
 - A process never ends with `exit()` nor by returning from `main()` once the JS engine runs:
   `Core::Utils::Exit()` (`_exit()` after a flush). `exit()` runs the destructors of the globals while the threads
   of the engine still run: with SpiderMonkey every exit crashed on Linux (its helper threads waited on a mutex
@@ -208,7 +238,7 @@ nidium unittests.nml --frontend
 
 Expected on Windows (release, OpenGL, 2026-12-21): the 243 server tests and the 885 frontend ones (63 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS
-(release, Metal, 2026-12-21): the 251 server tests (the 243 of Windows and the 8 of ctypes), the 894 frontend ones
+(release, Metal, 2026-12-21): the 251 server tests (the 243 of Windows and the 8 of ctypes), the 895 frontend ones
 (64 suites) and `tests/dom/run.sh` (`interact` 103, `display` 214, `styles` 71112, the four targets, `wpt` 21695
 of 35617 with no file that passes less) all pass; its two OpenGL builds (see `NIDIUM_METAL` in the Skia section),
 `tests/webgl` and `-DNIDIUM_STYLO=OFF` weren't run on this fork. The Mac has 2 pixels per point where the Windows
@@ -728,12 +758,14 @@ Other tools:
   ends; a platform where a process that ends looks like a crash (a phone) overrides it to show the reason.
   `displayRefresh(time)` is `displayTick()` for a display link that is on the thread of the loop (a platform
   whose system owns that thread): the frame runs at once, the loop isn't woken up for it.
-  **iOS isn't built** (since 2026-12-21): `Interface/ios` (`UIKitUIInterface`, `NidiumView`, `NidiumTextInput`,
-  `System`), `Frontend/app/ios/main.mm`, `AV/AudioUnit.mm` and `resources/ios` are upstream's platform written
-  with the names of this fork (the loop, `createWindowNow()`, `applicationFailed(reason, told)`, the audio output
-  and input of this tree), and nothing compiled them: no preset, no target and no dependency is described for
-  iOS yet, a Mac with Xcode has to. The iOS section of the roadmap says what is there, what differs from
-  upstream's and what to do first.
+  **iOS builds and was never run** (2026-12-21): `Interface/ios` (`UIKitUIInterface`, `NidiumView`,
+  `NidiumTextInput`, `System`), `Frontend/app/ios/main.mm`, `AV/AudioUnit.mm` and `resources/ios` are upstream's
+  platform written with the names of this fork (the loop, `createWindowNow()`, `applicationFailed(reason, told)`,
+  the audio output and input of this tree). The `ios-sim` and `ios` presets compile and link them (see iOS, in
+  Build): nothing was started in the simulator nor on a device yet, so what this file says of a phone is still
+  what upstream measured or what the desktop plays of it (`Mouse.js`, `tests/dom/run.sh interact`). The iOS
+  section of the roadmap says what to check first. Both presets were built from nothing on the Mac
+  (2026-12-21): the one of devices is signed without identity there, which no device runs.
 - `src/AV`: audio graph & video. Each audio source that reads a file or a stream has its decode thread
   (`AudioSource::decodeThread()`), which fills the ring buffer of the source and sleeps when it's full; `wakeup()` is
   called by what gives it work (open, seek, play, a block read by the graph). The reads of FFmpeg block in
@@ -1127,9 +1159,12 @@ anymore (unused or dead recipes), libnotify is the one of the system (Linux), lo
   which the loop replaces: a lookup reads them again (`nl_dns_refresh()`: another channel reads the configuration and
   its servers are given to ours when they differ) when they may have changed, so a process started before the network
   was up, or that outlives a change of network, resolves names once it's there. On macOS and Linux that is when
-  `/etc/resolv.conf` isn't what it was (its inode, size and time, as upstream does: libapenetwork `d5693f6`; not
-  compiled on this fork yet). Windows has no such file: 5 s after the time before (`NL_DNS_RECHECK_MS`; under a
-  millisecond each time).
+  `/etc/resolv.conf` isn't what it was (its inode, size and time, as upstream does: libapenetwork `d5693f6`;
+  built on macOS since 2026-12-21). Windows has no such file, and neither has iOS, where c-ares asks the system
+  for its configuration (`NL_DNS_NO_CONFIG_FILE`): 5 s after the time before (`NL_DNS_RECHECK_MS`; under a
+  millisecond each time on Windows, not measured on iOS). c-ares stays the resolver on iOS, where upstream took
+  the one of the system (`DNSServiceGetAddrInfo`, libapenetwork `be143c9`): the roadmap says what that leaves
+  open (a network that only has IPv6).
 - llhttp is only called by `Net::HTTPParser` (see HTTP, in Architecture). It stays in error after a parse error
   (the connection is closed), and what it reports by pausing (the end of a message, an upgrade) leaves the rest
   of the data at `llhttp_get_error_pos()`.
@@ -2454,9 +2489,17 @@ count isn't a goal). Ask before adding what no target application uses.
 ## TLS
 
 Clients (`HTTP`, `WebSocket`, `Socket.connect("ssl")`, images, ...) verify the certificate and the name of the server, see
-`nl_ssl_setup_client()`. The authorities are the ones of the system (`ca_files` in `nl_ssl.c`), or the file in the
-`SSL_CERT_FILE` environment variable. The `rejectUnauthorized: false` option of a connection disables the verification.
-The certificate of the tests server is self-signed, so its tests use this option.
+`nl_ssl_setup_client()`. On Linux the authorities are the ones of the system (`ca_files` in `nl_ssl.c`), on Windows
+its store of roots. On macOS and iOS the system checks the certificate itself (since 2026-12-21,
+`nl_ssl_system_verify()`, the verify callback of the client context, upstream's libapenetwork `f1e22b9`): the chain
+the server sent and the name asked for go to `SecTrust` with an SSL policy, so its trust store counts, with what the
+user added (iOS has no file of authorities) and what it knows to be revoked; a refusal is the error of OpenSSL that
+says it (expired, not yet valid, name, revoked, self-signed, not trusted). Its answer may need the network (an
+intermediate authority the server didn't send), and the loop waits for it. `SSL_CERT_FILE` (or `SSL_CERT_DIR`), when
+set, is used instead everywhere. The `rejectUnauthorized: false` option of a connection disables the verification.
+The certificate of the tests server is self-signed, so its tests use this option: what the system answers was
+checked by hand on macOS against public servers (valid ones, and the expired, wrong name, self-signed and unknown
+root ones of badssl.com, which now and then closes a connection instead: "Disconnected").
 
 A client keeps the sessions the servers give it and offers one at its next connection to the same name, which then
 skips the certificates and their verification (what a handshake costs most: 10 ms and more of the main thread on a
