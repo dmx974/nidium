@@ -206,7 +206,7 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on Windows (release, OpenGL, 2026-12-21): the 243 server tests and the 884 frontend ones (63 suites) all
+Expected on Windows (release, OpenGL, 2026-12-21): the 243 server tests and the 885 frontend ones (63 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS
 (release, Metal, 2026-12-21): the 251 server tests (the 243 of Windows and the 8 of ctypes), the 894 frontend ones
 (64 suites) and `tests/dom/run.sh` (`interact` 103, `display` 214, `styles` 71112, the four targets, `wpt` 21695
@@ -1576,6 +1576,15 @@ changing what they share (`Canvas3DContext`, the canvases; the `build/gl` direct
     as a texture) with the pack parameters reset and no buffer to read in, and the texture of the drawing
     buffer is made (`createFBO()`, at each resize) with no buffer bound for the pixels. Otherwise the rows
     skipped were written past the end of the picture, and a resize ended the process ("fbo fatal error").
+  - Nor on what it discards. While `RASTERIZER_DISCARD` is enabled (an application leaves it so around a
+    transform feedback) OpenGL ignores a clear, and the driver of NVIDIA copies nothing with
+    `glBlitFramebuffer()`, which OpenGL doesn't say: the samples of the canvas weren't resolved
+    (`Canvas3DContext::flush()`), so the window, `readPixels()` and a copy of the canvas had the picture of
+    before, and the `blitFramebuffer()` of the application did nothing, where WebGL 2 has it copy. The
+    resolve, the clear of a new drawing buffer (`createFBO()`), the upload of a canvas
+    (`copyImageToTexture()`) and the blit of the application (`BlitUndiscarded` in `JSWebGL2Legacy.cpp`)
+    disable it for their time (since 2026-12-21; `WebGL2.js`, "a canvas is shown, read and copied while
+    RASTERIZER_DISCARD is enabled"). `copyTexImage2D()` and `copyTexSubImage2D()` copy with it enabled.
 
 The binding of the ANGLE implementation (`Binding/JSWebGL.{h,cpp}` and what is generated):
 
@@ -2466,7 +2475,7 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-21): the 243 server tests, the C++ tests (167, and the 79 of `src/Loop`) and the 884
+- Results on V8 (2026-12-21): the 243 server tests, the C++ tests (167, and the 79 of `src/Loop`) and the 885
   frontend tests in 63 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.

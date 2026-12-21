@@ -1647,6 +1647,86 @@ Tests.registerAsync("WebGL2 a canvas resized then drawn once shows that drawing,
 });
 
 /*
+    RASTERIZER_DISCARD is about what the application draws and clears : an application that leaves it
+    enabled (around a transform feedback) still has its canvas shown, read and copied. With OpenGL the
+    canvas is resolved by a blit, which the driver of NVIDIA doesn't do while it's enabled.
+*/
+Tests.registerAsync("WebGL2 a canvas is shown, read and copied while RASTERIZER_DISCARD is enabled", function(next) {
+    var canvas = new Canvas(32, 32);
+    canvas.position = "absolute";
+    canvas.left = 0;
+    canvas.top = 0;
+    document.canvas.add(canvas);
+    var gl = canvas.getContext("webgl2");
+
+    gl.clearColor(1, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    var frames = 0;
+    requestAnimationFrame(function step() {
+        if (++frames < 3) {
+            requestAnimationFrame(step);
+            return;
+        }
+
+        gl.clearColor(0, 0, 1, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.enable(gl.RASTERIZER_DISCARD);
+
+        // A clear of the application is discarded, as OpenGL ES 3 says
+        gl.clearColor(1, 1, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+
+        // Read at once, and as the source of a texture
+        var blue = [0, 0, 255, 255];
+        assertColor(readPixel(gl, 8 * RATIO, 8 * RATIO), blue, "readPixels of the canvas");
+
+        var tex = gl.createTexture(), fb = gl.createFramebuffer();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 0, 0, 16, 16, 0);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+        assertColor(readPixel(gl, 8, 8), blue, "copyTexImage2D of the canvas");
+
+        // Copied into another framebuffer, and back
+        var other = gl.createFramebuffer(), rb = gl.createRenderbuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+        gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, 16, 16);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, other);
+        gl.framebufferRenderbuffer(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, rb);
+        gl.blitFramebuffer(0, 0, 16, 16, 0, 0, 16, 16, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, other);
+        assertColor(readPixel(gl, 8, 8), blue, "blitFramebuffer between two framebuffers");
+
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        Assert.strictEqual(gl.isEnabled(gl.RASTERIZER_DISCARD), true, "RASTERIZER_DISCARD is still enabled");
+        noError(gl, "with RASTERIZER_DISCARD");
+
+        // The window, a few frames later : what was drawn before it was enabled
+        document.getScreenData();
+        setTimeout(function() {
+            var screen = document.getScreenData();
+            function at(x, y) {
+                var i = (y * RATIO * screen.width + x * RATIO) * 4;
+                return Array.from(screen.data.slice(i, i + 4));
+            }
+            try {
+                assertColor(at(10, 10), blue, "on the window");
+
+                // A new drawing buffer is empty, whatever the application discards
+                canvas.width = 48;
+                assertColor(readPixel(gl, 8 * RATIO, 8 * RATIO), [0, 0, 0, 0], "a new drawing buffer");
+                Assert.strictEqual(gl.isEnabled(gl.RASTERIZER_DISCARD), true, "RASTERIZER_DISCARD after a resize");
+                noError(gl, "end");
+            } finally {
+                canvas.removeFromParent();
+            }
+            next();
+        }, 200);
+    });
+});
+
+/*
     A frame of a video in a texture, without leaving the GPU (D3D11VA, VideoToolbox) or drawn by it from
     its planes (YUV decoded by the CPU). AV/colors-709.mp4 : 320x240, red, green, blue and gray quadrants.
 */

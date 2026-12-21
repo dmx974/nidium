@@ -1475,6 +1475,36 @@ uint32_t JSWebGLRenderingContext::blitTarget(int i, int width, int height)
     return target.fbo;
 }
 
+namespace {
+/*
+    A blit copies whether the application discards what it rasterizes or not
+    (RASTERIZER_DISCARD is about primitives and clears, in OpenGL as in
+    OpenGL ES 3) : the driver of NVIDIA copies nothing while it's enabled.
+*/
+class BlitUndiscarded
+{
+public:
+    explicit BlitUndiscarded(JSWebGLRenderingContext *gl) : m_GL(gl)
+    {
+        GL_CALL(m_GL, GetBooleanv(GL_RASTERIZER_DISCARD, &m_Discard));
+        if (m_Discard) {
+            GL_CALL(m_GL, Disable(GL_RASTERIZER_DISCARD));
+        }
+    }
+
+    ~BlitUndiscarded()
+    {
+        if (m_Discard) {
+            GL_CALL(m_GL, Enable(GL_RASTERIZER_DISCARD));
+        }
+    }
+
+private:
+    JSWebGLRenderingContext *m_GL;
+    GLboolean m_Discard = GL_FALSE;
+};
+} // namespace
+
 /*
     The canvas, when it's antialiased, is a multisampled framebuffer : OpenGL
     only copies into it from a framebuffer with the same rectangles, and with
@@ -1488,6 +1518,7 @@ void JSWebGLRenderingContext::JS_blitFramebuffer(GLint srcX0, GLint srcY0, GLint
 {
     GLint draw = 0, read = 0;
     const GLuint canvas = this->getFrameBufferID();
+    BlitUndiscarded undiscarded(this);
 
     GL_CALL(this, GetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw));
     GL_CALL(this, GetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read));

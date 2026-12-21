@@ -495,13 +495,23 @@ void Canvas3DContext::flush()
     GL_CALL(BindFramebuffer(GL_READ_FRAMEBUFFER, m_GLObjects.fbo_sampled));
     GL_CALL(BindFramebuffer(GL_DRAW_FRAMEBUFFER, m_GLObjects.fbo));
 
-    /* The scissor of the application clips a blit too : only its part was copied */
-    GLboolean scissor = GL_FALSE;
+    /*
+        The scissor of the application clips a blit too : only its part was
+        copied. And while the application discards what it rasterizes
+        (RASTERIZER_DISCARD, around a transform feedback) the driver of NVIDIA
+        copies nothing at all : the canvas kept the picture it had, and what
+        was read of it was the one before
+    */
+    GLboolean scissor = GL_FALSE, discard = GL_FALSE;
 
     GL_CALL_RET(IsEnabled(GL_SCISSOR_TEST), scissor);
+    GL_CALL_RET(IsEnabled(GL_RASTERIZER_DISCARD), discard);
 
     if (scissor) {
         GL_CALL(Disable(GL_SCISSOR_TEST));
+    }
+    if (discard) {
+        GL_CALL(Disable(GL_RASTERIZER_DISCARD));
     }
 
     GL_CALL(BlitFramebuffer(0, 0, m_Device.width, m_Device.height, 0, 0,
@@ -510,6 +520,9 @@ void Canvas3DContext::flush()
 
     if (scissor) {
         GL_CALL(Enable(GL_SCISSOR_TEST));
+    }
+    if (discard) {
+        GL_CALL(Enable(GL_RASTERIZER_DISCARD));
     }
 
     /* Could be ones created by the application, not the same for reading and drawing */
@@ -864,11 +877,13 @@ bool Canvas3DContext::createFBO(int width, int height)
     GL_CALL(BindRenderbuffer(GL_RENDERBUFFER, 0));
     /*
         The new framebuffer starts cleared (the driver doesn't clear new
-        buffers), whatever the masks and the scissor of the application
+        buffers), whatever the masks and the scissor of the application, and
+        whether it discards what it rasterizes or not : a clear is ignored
+        while it does
     */
     {
         GLboolean scissor = GL_FALSE, colorMask[4] = { GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE };
-        GLboolean depthMask = GL_TRUE;
+        GLboolean depthMask = GL_TRUE, discard = GL_FALSE;
         GLint stencilMask = ~0, stencilBackMask = ~0;
         static const GLfloat transparent[4] = { 0, 0, 0, 0 };
 
@@ -877,8 +892,10 @@ bool Canvas3DContext::createFBO(int width, int height)
         GL_CALL(GetBooleanv(GL_DEPTH_WRITEMASK, &depthMask));
         GL_CALL(GetIntegerv(GL_STENCIL_WRITEMASK, &stencilMask));
         GL_CALL(GetIntegerv(GL_STENCIL_BACK_WRITEMASK, &stencilBackMask));
+        GL_CALL(GetBooleanv(GL_RASTERIZER_DISCARD, &discard));
 
         GL_CALL(Disable(GL_SCISSOR_TEST));
+        GL_CALL(Disable(GL_RASTERIZER_DISCARD));
         GL_CALL(ColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE));
         GL_CALL(DepthMask(GL_TRUE));
         GL_CALL(StencilMask(~0u));
@@ -888,6 +905,9 @@ bool Canvas3DContext::createFBO(int width, int height)
 
         if (scissor) {
             GL_CALL(Enable(GL_SCISSOR_TEST));
+        }
+        if (discard) {
+            GL_CALL(Enable(GL_RASTERIZER_DISCARD));
         }
         GL_CALL(ColorMask(colorMask[0], colorMask[1], colorMask[2], colorMask[3]));
         GL_CALL(DepthMask(depthMask));
