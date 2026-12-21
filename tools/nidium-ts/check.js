@@ -547,9 +547,20 @@ function runCheck(opts) {
 
     // A document of src/Embed names its modules from the root of embed:// ("/default/src/store.ts":
     // where the runtime finds them when src/Embed is an image in the executable). They are the
-    // files of the directory that is checked, and what was extracted of its components.
-    const embedded = path.resolve(path.dirname(rootDir)) === path.join(REPO_ROOT, "src", "Embed");
-    const embedPaths = embedded ? { paths: { ["/" + path.basename(rootDir) + "/*"]: ["../*", "./ts/*"] } } : {};
+    // files of the document: the ones of the directory that is checked, with what was extracted of
+    // its components, and the rest of the document when a part of it is checked (the pre-commit
+    // hook checks the directory of the file that changed).
+    const embedRoot = path.join(REPO_ROOT, "src", "Embed");
+    const inEmbed = toPosix(path.relative(embedRoot, path.resolve(rootDir)));
+    const embedPaths = {};
+    if (inEmbed && !inEmbed.startsWith("..") && !path.isAbsolute(inEmbed)) {
+        const documentName = inEmbed.split("/")[0];
+        embedPaths.paths = { ["/" + inEmbed + "/*"]: ["../*", "./ts/*"] };
+        if (documentName !== inEmbed) {
+            const documentDir = toPosix(path.relative(cacheDir, path.join(embedRoot, documentName)));
+            embedPaths.paths["/" + documentName + "/*"] = [documentDir + "/*"];
+        }
+    }
 
     const tsconfigObj = {
         ...(extendsTarget ? { extends: extendsTarget } : {}),
