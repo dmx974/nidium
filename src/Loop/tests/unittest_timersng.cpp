@@ -163,25 +163,36 @@ static int stop_loop(void *param)
 }
 
 struct order_timer {
-    std::vector<int> *order;
+    std::vector<order_timer *> *order;
     int ms;
+    /* When it's due : the loop read its clock between these two */
+    uint64_t earliest, latest;
 };
 
 static int order_cb(void *param)
 {
     struct order_timer *t = (struct order_timer *)param;
 
-    t->order->push_back(t->ms);
+    t->order->push_back(t);
 
     return 0;
 }
 
-// The timers are executed by schedule, whatever the order they were created in
+/*
+    The timers are executed by schedule, whatever the order they were
+    created in. A schedule is the time a timer was created at and its delay,
+    and creating 300 of them takes the time the machine gives : on a macOS
+    runner of the CI the thread was stopped twice meanwhile, for 12 and 23
+    ms (2026-12-21), and the timers created after were rightly run after
+    ones with a longer delay, which the test compared until then.
+*/
 TEST(TimersNg, Order)
 {
     nl_global *g_net = NL_init();
-    std::vector<int> order;
+    std::vector<order_timer *> order;
     std::vector<order_timer> timers(300);
+    /* The clock of the loop and this one are two clocks */
+    const uint64_t slack = 100000;
 
     srand(42);
 
@@ -189,7 +200,9 @@ TEST(TimersNg, Order)
         t.order = &order;
         t.ms    = 1 + rand() % 40;
 
+        t.earliest = test_now_ns() + t.ms * 1000000ULL;
         NL_timer_create(g_net, t.ms, order_cb, &t);
+        t.latest = test_now_ns() + t.ms * 1000000ULL;
     }
 
     NL_timer_create(g_net, 80, stop_loop, NULL);
@@ -200,7 +213,10 @@ TEST(TimersNg, Order)
     ASSERT_EQ(order.size(), timers.size());
 
     for (size_t i = 1; i < order.size(); i++) {
-        EXPECT_LE(order[i - 1], order[i]) << "at " << i;
+        /* Not one that was due after the next one */
+        EXPECT_LE(order[i - 1]->earliest, order[i]->latest + slack)
+            << "at " << i << " : " << order[i - 1]->ms << " ms then "
+            << order[i]->ms << " ms";
     }
 
     NL_destroy(g_net);
