@@ -31,9 +31,10 @@ This repository is a fork of nidium/Nidium (the `upstream` remote). What it has 
   had to be found by its effects (NSS, the wheel of the elements that scroll by themselves): when an application
   breaks here, compare with `d7816adb` first.
 - **`require()` and CommonJS files**, which upstream removed (see `src/Binding`, in Architecture).
-- **Windows is where it's built and tested** (release, OpenGL: the Windows section has the numbers). macOS and Linux
-  weren't built after the merge: what this file says of them, their test counts included, was measured by upstream
-  or on SpiderMonkey.
+- **Windows is where it's built and tested** (release, OpenGL: the Windows section has the numbers). macOS is built and
+  tested by hand since 2026-12-21 (a MacBook Pro, arm64, Metal, a display with 2 pixels per point: Tests has the
+  numbers), Linux by the CI only: what this file says of Linux, and of macOS where it doesn't say otherwise, was
+  measured by upstream or on SpiderMonkey.
 - The applications this file names under `~/dev/nidium-demo/` are upstream's and aren't here: the ones of this fork
   are in `demos/` and `examples/`.
 
@@ -121,7 +122,7 @@ cmake --build --preset release    # desktop and server in bin/
   On macOS what it packages is signed with the hardened runtime and the entitlements of
   `resources/osx/nidium.entitlements` (the JIT of V8, libraries nidium didn't sign for ctypes and native modules,
   the microphone); `--sign IDENTITY` signs with a Developer ID and `--notarize [PROFILE]` has Apple notarize it
-  (upstream's `d5a09021`, here since 2026-12-19: never run on this fork, which has no Mac to run it on).
+  (upstream's `d5a09021`, here since 2026-12-19: never run on this fork).
 - Linux (Ubuntu 26.04 arm64, clang 21): the packages are `build-essential clang lld llvm libclang-dev cmake
   ninja-build python3 pkg-config git curl m4 nasm rustc cargo libgtk-3-dev libx11-dev libxext-dev
   libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev libxkbcommon-dev libfontconfig-dev
@@ -206,11 +207,13 @@ nidium unittests.nml --frontend
 ```
 
 Expected on Windows (release, OpenGL, 2026-12-21): the 243 server tests and the 884 frontend ones (63 suites) all
-pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS upstream's
-`v8` branch passed, before the merge, the 203 server tests and 418 of the 420 frontend ones (`V8_PORT.md`; one
-less with `-DNIDIUM_STYLO=OFF`: the styled tree of `Display.js`), with Metal; its two OpenGL builds (see
-`NIDIUM_METAL` in the Skia section) weren't run again after its last merge. The counts differ because this fork
-has more tests.
+pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS
+(release, Metal, 2026-12-21): the 251 server tests (the 243 of Windows and the 8 of ctypes), the 894 frontend ones
+(64 suites) and `tests/dom/run.sh` (`interact` 103, `display` 214, `styles` 71112, the four targets, `wpt` 21695
+of 35617 with no file that passes less) all pass; its two OpenGL builds (see `NIDIUM_METAL` in the Skia section),
+`tests/webgl` and `-DNIDIUM_STYLO=OFF` weren't run on this fork. The Mac has 2 pixels per point where the Windows
+machine has 1: a test that reads pixels or sizes gives a canvas its bitmap (`setSurfaceSize()`) or counts in
+points times the ratio, and what was only run on one of the two is to run on the other.
 
 Picture tests (`Tests.registerVisual()`: `Canvas.fillRect` and `Canvas.left`) compare the whole window with a
 reference picture, in the runner (`comparePictures()` in `tests/testrunner.js`). Until 2026-12-18 the runner ran
@@ -256,7 +259,7 @@ of the others has its own two files, `cts.<platform>.expected` and `cts2.<platfo
 then compares with and updates: `windows` (the OpenGL of the system, where the others were recorded with ANGLE).
 
 C++ tests (gtest, `tests/gunittest` and `src/Loop/tests`) are built by `-DNIDIUM_UNIT_TESTS=ON`:
-`libnidiumcore-unittests` (167 tests) and `network-unittests` (the loop: 79 tests) in the directory of the executables, all pass.
+`libnidiumcore-unittests` (167 tests) and `network-unittests` (the loop: 79 tests on Windows, 78 elsewhere: one is about its completion port) in the directory of the executables, all pass.
 A test of the loop that stops at a failed assertion leaves its loop, and a thread has one: it's destroyed after
 each test (`unittest_0.cpp`), the next one crashed otherwise. A test that is about time asks the machine first
 (`loop_lateness()` in `unittest_timersng.cpp`): the loop of a virtual machine wakes up milliseconds late, and
@@ -676,7 +679,8 @@ Other tools:
   another clip is there, so the pixels of such corners differ a little (`dom-showcase`, Animation page);
   and a record with a blurred shadow (what JS paints with `shadowBlur`: Skia blurs a mask it makes for what
   is drawn of it) that is drawn in parts before it's kept as an image, 3 frames after it was painted, which
-  differs by 1 to 3 of 255 (`UIKit.js` prints four such lines: the hover card, and a tag created bare).
+  differs by 1 to 3 of 255 (`UIKit.js` prints four such lines: the hover card, and a tag created bare;
+  nine, by 4 at most, with 2 pixels per point, where the blur is twice as wide).
   With OpenGL the
   image of the window is only one (see above), it already shows the last frame: only what changed since is drawn in
   it, and the canvases with their own OpenGL program (`preComposeOn()`) get the part drawn as their scissor.
@@ -774,7 +778,8 @@ Other tools:
   what the device asks for at once plus one block waits there (`Audio::canWriteFrame()`), so a round that comes a
   period late isn't a gap. A block is 1024 frames by default and the sample rate is the one of the device
   (`Audio.getContext(bufferSize, channels, sampleRate)` chooses otherwise). `Audio::getLatency()` is what waits
-  there plus what the device says it takes (`AudioContext.latency`; 0.11 s with the speakers of a display, most of
+  there plus what the device says it takes, or what it was asked to take at once until it says (cubeb answers 0
+  frames before the first callback of a stream) (`AudioContext.latency`; 0.11 s with the speakers of a display, most of
   it the device), and is what the clock of a source subtracts. `AudioContext.underruns` counts the times the
   device got less than it asked for while a source played: tests can tell a gap without hearing it. It counts from
   the first block of what plays that is given to the device (`Audio::m_Feeding`, set once that block is written)
@@ -1278,7 +1283,10 @@ headers from its root (`"include/core/SkCanvas.h"`).
   documented in `docs/JSParagraph.cpp.py`, tested by `tests/jsunittest/Paragraph.js`). `ctx.drawParagraph()` draws
   one, and `canvas.setMeasure(paragraph)` makes it the measure function of the Yoga node of a canvas, which must be a
   leaf: the height of a text is known during the layout, and its first baseline is the one of the canvas.
-  The 2D context keeps its own text functions (`fillText()`, `measureText()`: one font, no shaping).
+  The 2D context keeps its own text functions (`fillText()`, `measureText()`: one font, no shaping). When it
+  names no font, a generic family (`sans-serif`, `serif`, `monospace`, `system-ui`) or a name the system doesn't
+  have, its font is the one `TextLayout::ResolveTypeface()` gives (`SkiaContext::updateTypeface()`, since
+  2026-12-21: macOS answered Helvetica for a regular "sans-serif", and Helvetica Neue for the other faces).
   - Offsets are UTF-16 code units, as in JS. Skia only gives the geometry of whole characters (grapheme clusters: an
     emoji made of several, a letter and its accent): a range that cuts one has no rectangle. `Paragraph::cluster()`
     gives the character of a code unit, `caret()` uses it, and `offsetAt()` (the offset at a point) gives a side
@@ -1331,6 +1339,11 @@ headers from its root (`"include/core/SkCanvas.h"`).
   (`setLineDash()`, `lineDashOffset`: a path effect of the paint of the strokes, saved with the state) are scaled
   by it, while the points keep the transform they were added with (`drawCurrentPath()` brings the path back to the
   units of the context). Before December 2026 the width only had the ratio of the display.
+- A shadow is in the units of what casts it and isn't changed by a transform: the one of a 2D context
+  (`shadowOffsetX`, `shadowOffsetY`, `shadowBlur`: `drawWithShadow()` and `drawImageWithShadow()` scale them by the
+  ratio of the context) and the one of a box nidium paints (`CanvasHandler::paintBox()`, whose `boxAround()` has
+  the same numbers). Until 2026-12-21 the first was in pixels of the display, and so was the offset of the
+  second: with 2 pixels per point they were half as far, and the two didn't give the same pixels.
 - `window.devicePixelRatio` is the ratio of the display (it was always 1): what a standard application sizes the
   bitmap of a `<canvas>` with.
 
@@ -1504,6 +1517,8 @@ changing what they share (`Canvas3DContext`, the canvases; the `build/gl` direct
   version 2 of the same native class, whose prototype has the methods of both lists), the extensions, and
   what OpenGL ES 3 has and OpenGL doesn't (formats of textures, `texStorage*()` before OpenGL 4.2, the default
   framebuffer and vertex array). `tests/jsunittest/WebGL2.js` is its suite.
+  A vertex array is one once it was bound (`JSWebGLVertexArrayObject::m_Used`), and the result of an occlusion
+  query is a number, 0 or 1, as in the other binding (2026-12-21, written on macOS and not run on Windows yet).
   It has no `WEBGL_lose_context`: a context of the system is never lost, and nothing there makes one behave as
   if it were (until 2026-12-18 it listed the extension with methods that did nothing, and who lost a context
   waited for events that never came: `tests/dom/run.sh display` never ended on Windows).
@@ -1617,7 +1632,8 @@ The binding of the ANGLE implementation (`Binding/JSWebGL.{h,cpp}` and what is g
   registry says it's in the core of WebGL 2, or removed there); `"versions"` in its rule says otherwise, and
   `"gl2"` what it needs of ANGLE in a context of OpenGL ES 3 when that differs (what is core there).
   `WEBGL_multi_draw` reads each of its lists from an offset (`drawList()`), ANGLE draws.
-- Pixels: `texImage2D()` and `texSubImage2D()` take a typed array, or a picture: an `Image`, a canvas with a 2D
+- Pixels: `texImage2D()` and `texSubImage2D()` take a typed array, or a picture: an `Image`, a `Video` (its
+  last frame, an exception before the first one, as the other binding), a canvas with a 2D
   or a WebGL context, pixels as an `ImageData` has them (and in a standard application an `<img>`, a `<canvas>`
   or a `<video>`, wrapped in `html.js`). A picture is read by the CPU as RGBA and converted to the format and
   the type asked. `UNPACK_FLIP_Y_WEBGL` and `UNPACK_PREMULTIPLY_ALPHA_WEBGL` are done by the CPU on a copy,
@@ -1698,6 +1714,17 @@ The binding of the ANGLE implementation (`Binding/JSWebGL.{h,cpp}` and what is g
   - The objects a transform feedback or a vertex array keeps are tracked like the others (read back from
     OpenGL after each call, `syncIndexedBuffer()`), and `getIndexedParameter()` gives the tracked object: a
     buffer that was deleted has no name anymore.
+- `blitFramebuffer()` into the canvas when it's antialiased is done by hand (`WebGLContext::blitToCanvas()` in
+  `JSWebGL2.cpp`, since 2026-12-21), as the other binding does it: OpenGL ES 3 refuses any blit into a framebuffer
+  that has samples, and so does a browser. The colors are copied to a texture, at the place they have in what is
+  read (samples are only resolved there), and the texture is drawn in the canvas with the filter and the scissor
+  of the application, whose state is put back (program, vertex array, the texture and the sampler of the first
+  unit, viewport, color mask, blending, tests, culling, discard, a transform feedback that records). Names of
+  OpenGL that are no objects of WebGL (`m_CanvasBlit`), forgotten when the context is replaced (`setup()`). A
+  mask with the depth or the stencil is left to ANGLE, which refuses it; where the rectangle read is out of its
+  framebuffer the canvas gets transparent pixels.
+- A uniform set with a null location does nothing, whatever program is used: the generated natives return
+  before the call (ANGLE refuses the location -1 without a program).
 - A drawing buffer starts with a depth of one and a stencil of zero, as WebGL says, cleared when it's made
   (`Canvas3DContext::createFBO()`): the surface of ANGLE starts with zeros, and nothing passed the depth test
   until the application cleared.
