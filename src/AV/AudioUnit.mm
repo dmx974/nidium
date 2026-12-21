@@ -529,8 +529,9 @@ public:
         }
 
         if (m_Observer) {
-            [[NSNotificationCenter defaultCenter] removeObserver:(id)m_Observer];
-            [(id)m_Observer release];
+            /* ::id : in this class |id| is the one of AudioOutput */
+            [[NSNotificationCenter defaultCenter] removeObserver:(::id)m_Observer];
+            [(::id)m_Observer release];
             m_Observer = nullptr;
         }
 
