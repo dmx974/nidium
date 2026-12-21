@@ -1518,7 +1518,7 @@ changing what they share (`Canvas3DContext`, the canvases; the `build/gl` direct
   what OpenGL ES 3 has and OpenGL doesn't (formats of textures, `texStorage*()` before OpenGL 4.2, the default
   framebuffer and vertex array). `tests/jsunittest/WebGL2.js` is its suite.
   A vertex array is one once it was bound (`JSWebGLVertexArrayObject::m_Used`), and the result of an occlusion
-  query is a number, 0 or 1, as in the other binding (2026-12-21, written on macOS and not run on Windows yet).
+  query is a number, 0 or 1, as in the other binding (2026-12-21, written on macOS, run on Windows since).
   It has no `WEBGL_lose_context`: a context of the system is never lost, and nothing there makes one behave as
   if it were (until 2026-12-18 it listed the extension with methods that did nothing, and who lost a context
   waited for events that never came: `tests/dom/run.sh display` never ended on Windows).
@@ -1752,7 +1752,7 @@ The binding of the ANGLE implementation (`Binding/JSWebGL.{h,cpp}` and what is g
   `CTS_PAGE=conformance/... CTS_VERBOSE=1 nidium cts.nml`
   (with `NIDIUM_HIDDEN_WINDOW=1 NIDIUM_MUTE=1`). `CTS_TRACE=1` prints each check as it's made, and what the
   page says between them: the last lines tell where a page that crashes or hangs was.
-  On Windows (the OpenGL binding, the driver of NVIDIA, 2026-12-19) 745 of the 940 WebGL 1 pages and 1563 of the
+  On Windows (the OpenGL binding, the driver of NVIDIA, 2026-12-21) 745 of the 940 WebGL 1 pages and 1565 of the
   2072 WebGL 2 pages pass every check, and none crashes (`cts.windows.expected`, `cts2.windows.expected`; 695
   and 1259 before the fixes of 2026-12-18, with 13 and 62 pages that crashed). A page that crashes there ends
   with the exit code of the crash handler: `cts-one.sh` tells it by the `[crash]` report.
@@ -2486,10 +2486,12 @@ as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see be
   shortcut is the one of `editing.js` for `OS.platform`). An NML of the DOM asks for
   it (`<application dom="standard">`): the framework is the default here.
   `tests/webgl/run.sh` (the WebGL of Windows is the OpenGL binding: its own files, `cts.windows.expected` and
-  `cts2.windows.expected`): 745 of the 940 pages of WebGL 1 and 1563 of the 2072 of WebGL 2 pass every check, none
+  `cts2.windows.expected`): 745 of the 940 pages of WebGL 1 and 1565 of the 2072 of WebGL 2 pass every check, none
   crashes. `khr-parallel-shader-compile` hangs once the driver has the shaders of the page in its cache: it
   looks for a program that takes half a second to link, four times bigger at each try, and the next one
-  (3 MB) takes 25 s.
+  (3 MB) takes 25 s. It's recorded as a page that hangs, and so is what a page that needs the network passes
+  without it (`origin-clean-conformance-offscreencanvas.html` loads a picture from another host): `--update`
+  writes what the run got of every page, so look at the difference of the two files before committing them.
   The socket suites use fixed ports (9027-9105) and `Store.js` one database: one run of the suites at a time, a
   second one fails to listen or to open it.
 - FFmpeg's configure and make need GNU make: the `make.exe` of msys2 in MozillaBuild's `msys2\usr\bin` (`mozmake`

@@ -26,7 +26,7 @@ another one has its own files, which `run.sh` compares with and updates when the
 `cts.<platform>.expected` and `cts2.<platform>.expected`, with the name `OS.platform` gives (`mac`, `windows`,
 `linux`; `tests/platform.sh`). Windows has them: its WebGL is the binding on the OpenGL of the system
 (`src/Binding/JSWebGLLegacy.cpp`, `JSWebGL2Legacy.cpp`), recorded with the driver of NVIDIA (745 of the 940
-pages of WebGL 1 and 1563 of the 2072 of WebGL 2 pass every check). Another driver passes other checks:
+pages of WebGL 1 and 1565 of the 2072 of WebGL 2 pass every check). Another driver passes other checks:
 `--expected` names a file for it.
 
 ## How a page is run

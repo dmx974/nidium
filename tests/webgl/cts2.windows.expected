@@ -1046,7 +1046,7 @@
 30/33 conformance2/renderbuffers/readbuffer.html
 512/642 conformance2/rendering/blitframebuffer-filter-outofbounds.html
 8/8 conformance2/renderbuffers/multisample-draws-between-blits.html
-263/519 conformance2/query/occlusion-query-scissor.html
+519/519 conformance2/query/occlusion-query-scissor.html
 39/102 conformance2/rendering/attrib-type-match.html
 410/410 conformance2/rendering/blitframebuffer-filter-srgb.html
 10/10 conformance2/rendering/blitframebuffer-multisampled-readbuffer.html
@@ -2048,7 +2048,7 @@
 8/8 conformance2/uniforms/simple-buffer-change.html
 7/7 conformance2/uniforms/uniform-blocks-with-arrays.html
 8/8 conformance2/uniforms/dependent-buffer-change.html
-34/35 conformance2/vertex_arrays/vertex-array-object.html
+35/35 conformance2/vertex_arrays/vertex-array-object.html
 1634/5468 conformance2/uniforms/incompatible-texture-type-for-sampler.html
 7/7 conformance2/vertex_arrays/vertex-array-object-and-disabled-attributes.html
 8/8 conformance2/uniforms/large-uniform-buffers.html
