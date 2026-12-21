@@ -84,7 +84,7 @@ static bool IsBackground()
 // }}}
 
 // {{{ UIWindowsInterface
-UIWindowsInterface::UIWindowsInterface() : UIInterface()
+UIWindowsInterface::UIWindowsInterface() : SDLUIInterface()
 {
 }
 
@@ -184,7 +184,7 @@ void UIWindowsInterface::quit()
 {
     this->stopDisplayLink();
     this->stopApplication();
-    SDL_Quit();
+    this->shutdownWindowSystem();
 
     exit(0);
 }
@@ -452,7 +452,7 @@ void UIWindowsInterface::onNMLLoaded()
     m_CustomTitleBarPending = !m_Initialized && this->createsWindowLate()
                               && m_Nml->getMetaCustomTitleBar();
 
-    UIInterface::onNMLLoaded();
+    SDLUIInterface::onNMLLoaded();
 
     if (!m_WindowPending) {
         this->applyWindowMeta();
@@ -630,11 +630,11 @@ void UIWindowsInterface::setWindowSize(int w, int h)
     HWND hwnd = m_Win ? WindowHandle(m_Win) : nullptr;
 
     if (!m_CustomTitleBar || !hwnd || IsZoomed(hwnd)) {
-        UIInterface::setWindowSize(w, h);
+        SDLUIInterface::setWindowSize(w, h);
         return;
     }
 
-    /* As UIInterface::setWindowSize() : the caller resizes the root canvas */
+    /* As SDLUIInterface::setWindowSize() : the caller resizes the root canvas */
     m_Width  = w;
     m_Height = h;
 

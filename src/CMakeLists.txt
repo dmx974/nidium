@@ -490,8 +490,9 @@ if(NIDIUM_AUDIO)
         dep::audio-output dep::ffmpeg)
 endif()
 
-# The application : the window and the integration with the system
-set(app_sources Interface/UIInterface.cpp Interface/TouchScroll.cpp)
+# The application : the window and the integration with the system. The window and its
+# events are made by SDL on Windows, macOS and Linux (Interface/sdl)
+set(app_sources Interface/UIInterface.cpp Interface/TouchScroll.cpp Interface/sdl/SDLUIInterface.cpp)
 if(APPLE)
     list(APPEND app_sources
         Frontend/app/osx/AppDelegate.mm

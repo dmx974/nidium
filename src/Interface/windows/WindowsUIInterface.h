@@ -10,13 +10,13 @@
 #include <thread>
 #include <stdint.h>
 
-#include "UIInterface.h"
+#include "Interface/sdl/SDLUIInterface.h"
 
 namespace Nidium {
 namespace Interface {
 
 // {{{ UIWindowsInterface
-class UIWindowsInterface : public UIInterface
+class UIWindowsInterface : public SDLUIInterface
 {
 public:
     UIWindowsInterface();

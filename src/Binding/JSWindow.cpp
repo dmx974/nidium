@@ -710,7 +710,7 @@ bool JSWindow::JS_simulateText(v8::Isolate *cx, v8::Local<v8::String> text)
 
 /*
     For the tests : an event of the mouse, its wheel or the keyboard given
-    as the system gives it (UIInterface::handleEvent()), which simulated
+    as the system gives it (SDLUIInterface::handleEvent()), which simulated
     input makes ignored for 1 s :
         _systemEvent("move", x, y)
         _systemEvent("wheel", x, y, dx, dy)      in steps of the wheel

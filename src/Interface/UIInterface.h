@@ -20,10 +20,7 @@
 #define NIDIUM_WINDOWPOS_UNDEFINED_MASK 0xFFFFFFF0
 #define NIDIUM_WINDOWPOS_CENTER_MASK 0xFFFFFFF1
 
-struct SDL_Window;
 typedef struct _nl_global nl_global;
-typedef union SDL_Event SDL_Event;
-typedef struct SDL_GLContextState *SDL_GLContext;
 
 namespace Nidium {
 namespace Frontend {
@@ -40,6 +37,12 @@ class WindowRenderer;
 namespace Interface {
 
 class UIInterface;
+
+/*
+    An OpenGL context of the platform (the SDL_GLContext of SDL), which only
+    the platform knows : the others keep it and give it back
+*/
+typedef struct NativeGLContextState *NativeGLContext;
 
 // {{{ SystemMenuItem
 class SystemMenuItem
@@ -143,6 +146,13 @@ private:
 // }}}
 
 // {{{ UIInterface
+/*
+    The window of an application, its graphics contexts and its events, for
+    the rest of nidium. Nothing here knows who makes them : a platform derives
+    from it (Interface/sdl where SDL does, which Windows, macOS and Linux
+    build on), and turns the events of its system into the calls below
+    (windowFocused(), mouseMoved(), finger(), keyEvent(), textInput()...).
+*/
 class UIInterface
 {
 public:
@@ -153,6 +163,11 @@ public:
         mouse events as shiftKey, ctrlKey, altKey and metaKey
     */
     static int GetKeyModifiers();
+    /* The ones the system says are held, for GetKeyModifiers() */
+    virtual int keyModifiers() const
+    {
+        return 0;
+    }
 
     /*
         The modifier keys held by simulated input (window.simulateKey()). While
@@ -173,11 +188,41 @@ public:
     static bool RealInputIgnored();
 
     /*
-        For the tests : an event given to handleEvent() as if it came from
+        For the tests : an event given to the platform as if it came from
         the system ("move" x y, "wheel" x y dx dy, "keydown"/"keyup" with the
-        keycode of SDL in |a|, "text"). False for an unknown type.
+        keycode of SDL in |a|, "text"). False for an unknown type, and where
+        the platform has no such events.
     */
-    bool systemEvent(const char *type, int a, int b, int c, int d, const char *text);
+    virtual bool systemEvent(const char *type, int a, int b, int c, int d, const char *text)
+    {
+        return false;
+    }
+
+    /*
+        What a platform turns the events of its system into. Positions are in
+        points, from the top left corner of the window.
+    */
+    void windowFocused(bool focused);
+    /* No mouse event comes anymore (the mouse left the window) */
+    void windowMouseLeft();
+    /* What the window shows may be lost : it's drawn again whatever changed */
+    void windowExposed();
+    /* The user closes the window : the application can refuse */
+    void windowCloseRequested();
+    /* A finger on a touch screen. |phase| is a TouchScroll::Finger, |id| what the system calls it */
+    void finger(int phase, uint64_t id, float x, float y);
+    /* |byFinger| : an event the system made of a finger */
+    void mouseMoved(int x, int y, float xrel, float yrel, bool byFinger = false);
+    void mouseButton(int x, int y, bool down, int button, int clicks, bool byFinger = false);
+    /*
+        |code| and |location| are the keyCode and the location of the DOM,
+        |mods| the modifiers held (InputEvent::kKeyModifier_*), the key itself
+        included
+    */
+    void keyEvent(int code, int location, int mods, bool repeat, bool up);
+    void textInput(const char *text);
+    /* The text being composed (a dead key, an input method), empty once it ends */
+    void textEditing(const char *text, int start, int length);
 
     enum CURSOR_TYPE
     {
@@ -220,25 +265,27 @@ public:
 
 
     /*
-        Set OpenGL context attribute
-     */
-    virtual void setGLContextAttribute();
-
-    /*
-        Create the initial window
-        ::onWindowCreated() is then called on the subclass
+        Create the initial window : now, or once the framework is loaded
+        (createsWindowLate(), ensureWindow()). The platform makes it in
+        createWindowNow(), and ::onWindowCreated() is then called on the
+        subclass.
     */
     virtual bool createWindow(int width, int height);
 
     /*
         Set the system window title
     */
-    virtual void setWindowTitle(const char *title);
+    virtual void setWindowTitle(const char *title)
+    {
+    }
 
     /*
         Get the system window title
     */
-    virtual const char *getWindowTitle() const;
+    virtual const char *getWindowTitle() const
+    {
+        return "";
+    }
 
     /*
         Shutdown the application
@@ -278,7 +325,9 @@ public:
     */
     virtual void setCursor(CURSOR_TYPE);
 
-    virtual void hideCursor(bool state);
+    virtual void hideCursor(bool state)
+    {
+    }
 
     /*
         What points is a finger on a touch screen, or a mouse : a finger has
@@ -287,7 +336,8 @@ public:
     void pointedBy(bool finger);
 
     /*
-        Change the window width and height
+        Change the window width and height. Here : the size nidium has for
+        it, which the platform then gives its window.
     */
     virtual void setWindowSize(int w, int h);
 
@@ -307,13 +357,20 @@ public:
         The window alone on its display, without its title bar nor what the desktop has around
         it; or back to what it was. The system tells its new size as it does for any resize.
     */
-    virtual void setWindowFullscreen(bool on);
-    bool isWindowFullscreen() const;
+    virtual void setWindowFullscreen(bool on)
+    {
+    }
+    virtual bool isWindowFullscreen() const
+    {
+        return false;
+    }
 
     /*
         Let the user resize the window, down to a size (0: the default one)
     */
-    virtual void setWindowResizable(bool resizable, int minWidth = 0, int minHeight = 0);
+    virtual void setWindowResizable(bool resizable, int minWidth = 0, int minHeight = 0)
+    {
+    }
 
     std::vector<int> m_UserResize;
 
@@ -376,7 +433,7 @@ public:
     {
         return false;
     }
-    /* Locked content aspect ratio (width / contentHeight, <= 0 = unlocked) */
+    /* Locked content aspect ratio (width / contentHeight, <= 0 = unlocked). Here : the ratio is kept */
     virtual void setWindowAspectRatio(float ratio);
     float getWindowAspectRatio() const
     {
@@ -394,10 +451,19 @@ public:
     */
     virtual void keepResponsive(){};
 
-    virtual void minimizeWindow();
-    virtual void maximizeWindow();
-    virtual void restoreWindow();
-    virtual bool isWindowMaximized() const;
+    virtual void minimizeWindow()
+    {
+    }
+    virtual void maximizeWindow()
+    {
+    }
+    virtual void restoreWindow()
+    {
+    }
+    virtual bool isWindowMaximized() const
+    {
+        return false;
+    }
 
     /*
         While the user drags an edge of the window the system keeps the loop : nothing calls
@@ -421,10 +487,18 @@ public:
     virtual void
     setTitleBarRGBAColor(uint8_t r, uint8_t g, uint8_t b, uint8_t a){};
     virtual void setWindowControlsOffset(double x, double y){};
-    virtual void setClipboardText(const char *text);
+    virtual void setClipboardText(const char *text)
+    {
+    }
     /* Where text is typed in the window : the windows of the input methods open next to it */
-    virtual void setTextInputArea(int x, int y, int width, int height);
-    virtual char *getClipboardText();
+    virtual void setTextInputArea(int x, int y, int width, int height)
+    {
+    }
+    /* The text of the clipboard, to free(), or null */
+    virtual char *getClipboardText()
+    {
+        return nullptr;
+    }
     virtual void
     openFileDialog(const char *files[],
                    void (*cb)(void *nof, const char *lst[], uint32_t len),
@@ -432,10 +506,23 @@ public:
                    int flags = 0)
         = 0;
 
-    virtual void getScreenSize(int *width, int *height);
-    virtual void setWindowPosition(int x, int y);
-    virtual void getWindowPosition(int *x, int *y);
-    virtual void centerWindow();
+    virtual void getScreenSize(int *width, int *height)
+    {
+        if (width) *width = 0;
+        if (height) *height = 0;
+    }
+    /* |x|, |y| : a position, NIDIUM_WINDOWPOS_UNDEFINED_MASK or NIDIUM_WINDOWPOS_CENTER_MASK */
+    virtual void setWindowPosition(int x, int y)
+    {
+    }
+    virtual void getWindowPosition(int *x, int *y)
+    {
+        if (x) *x = 0;
+        if (y) *y = 0;
+    }
+    virtual void centerWindow()
+    {
+    }
 
     virtual void refresh();
 
@@ -459,7 +546,10 @@ public:
     }
 
     /* Without window system the window is the display, whatever size is asked */
-    bool hasFixedSize() const;
+    virtual bool hasFixedSize() const
+    {
+        return false;
+    }
 
     virtual void hideWindow();
     virtual void showWindow();
@@ -482,15 +572,45 @@ public:
     */
     void ensureWindow();
 
-    virtual bool makeMainGLCurrent();
-    virtual bool makeGLCurrent(SDL_GLContext ctx);
-    virtual SDL_GLContext getCurrentGLContext();
+    /*
+        The OpenGL contexts, which the platform makes : the one of the window
+        (the "main" one) and the ones that share its objects. Nothing of it
+        where the window isn't drawn with OpenGL (NIDIUM_WINDOW_RENDERER).
+    */
+    virtual bool makeMainGLCurrent()
+    {
+        return false;
+    }
+    virtual bool makeGLCurrent(NativeGLContext ctx)
+    {
+        return false;
+    }
+    virtual NativeGLContext getCurrentGLContext()
+    {
+        return nullptr;
+    }
+    /* The function of OpenGL of this name, for the context that is current */
+    virtual void *getGLProcAddress(const char *name)
+    {
+        return nullptr;
+    }
+    /* Shows what was drawn in the framebuffer of the window */
+    virtual void swapGLBuffers()
+    {
+    }
+    /* 0 : a swap doesn't wait for the display */
+    virtual void setGLSwapInterval(int interval)
+    {
+    }
+    virtual int getGLSwapInterval()
+    {
+        return 0;
+    }
     virtual int useOffScreenRendering(bool val);
     virtual void toggleOfflineBuffer(bool val);
     virtual void enableSysTray(){};
     virtual void disableSysTray(){};
 
-    virtual void handleEvent(const SDL_Event *ev);
     /* See UIInterface.cpp: |state| is an InputEvent::ScrollState, |flags| InputEvent::ScrollFlags */
     /* |wheel| : false when it isn't a wheel for the application (its "wheel" event), only what scrolls */
     void scrollWheel(int x, int y, double dx, double dy, int state, int flags, bool wheel = true);
@@ -506,7 +626,7 @@ public:
         return m_ReadPixelInBuffer;
     }
 
-    SDL_GLContext getGLContext()
+    NativeGLContext getGLContext()
     {
         return m_MainGLCtx;
     }
@@ -541,10 +661,15 @@ public:
     /* Show the one that couldn't be (WindowRenderer::presentPending()), if any */
     void presentPending();
 
-    SDL_GLContext createSharedContext(bool webgl = false);
+    /* |webgl| : the context of an application, which must not read out of its buffers */
+    virtual NativeGLContext createSharedContext(bool webgl = false)
+    {
+        return nullptr;
+    }
 
-
-    void deleteGLContext(SDL_GLContext ctx);
+    virtual void deleteGLContext(NativeGLContext ctx)
+    {
+    }
 
     int getFBO() const
     {
@@ -582,7 +707,6 @@ public:
     {
         return m_DisplayPaced;
     }
-    static bool WatchEvents(void *arg, SDL_Event *event);
 
     static void OnNMLLoaded(void *arg);
 
@@ -601,7 +725,6 @@ public:
 
     Frontend::Context *m_NidiumCtx;
     Frontend::NML *m_Nml;
-    SDL_Window *m_Win;
     nl_global *m_Gnet;
     int m_Argc    = 0;
     char **m_Argv = nullptr;
@@ -629,15 +752,48 @@ protected:
     }
 
     /*
+        What a platform has to do for the code that is the same everywhere
+    */
+    /* Makes the window, its graphics context (m_MainGLCtx or m_Renderer) and what gives its events */
+    virtual bool createWindowNow(int width, int height) = 0;
+    /* Gives the events the system has for the window to the calls above. True if there was any */
+    virtual bool pollEvents()
+    {
+        return false;
+    }
+    /* The window takes this size as it does when the user drags its edge (resizeByUser()) */
+    virtual void applyUserResize(int width, int height)
+    {
+        this->windowResized(width, height);
+    }
+    /* Shows a window that was created hidden (showPendingWindow()) */
+    virtual void revealWindow()
+    {
+    }
+    /*
+        A button of the mouse was pressed or released, and the application is
+        about to be told : where the system can, the window keeps the mouse
+        while a button is down (a drag goes on out of the window)
+    */
+    virtual void captureMouse(bool pressed)
+    {
+    }
+    /* The application ends : what the platform opened to make windows is closed */
+    virtual void shutdownWindowSystem()
+    {
+    }
+
+    /* The window of JS the events are for, with its graphics context current. Null while there is none */
+    Binding::JSWindow *eventWindow();
+
+    /*
         On a display without window system, what was there (the picture of
         the boot) stays until the application has something to show : its
         files are loaded, and a frame was drawn since. For 10 s at most.
     */
     bool m_Held          = false;
+    /* Core::Utils::GetTick() */
     uint64_t m_HeldSince = 0;
-
-    /* An event of SDL as if the window wasn't shown turned (m_Turn) */
-    void turnEvent(SDL_Event *event) const;
 
     int m_Width;
     int m_Height;
@@ -676,7 +832,6 @@ protected:
     {
         return false;
     }
-    bool createWindowNow(int width, int height);
     /* What onNMLLoaded() does to the window, for a window that was created late */
     virtual void onLateWindowCreated();
     bool m_WindowPending         = false;
@@ -726,7 +881,7 @@ protected:
 
 
     UIConsole *m_Console;
-    SDL_GLContext m_MainGLCtx;
+    NativeGLContext m_MainGLCtx;
     Graphics::WindowRenderer *m_Renderer = nullptr;
     /* The fingers of a touch screen */
     TouchScroll m_TouchScroll{ this };

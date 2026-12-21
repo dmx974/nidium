@@ -8,6 +8,8 @@ This is the single planning document for all platforms. The 2026-12-12 review co
 
 ## Now
 
+- **iOS port** — upstream's port, taken by areas with everything of this fork kept (NSS, NML, the framework of 2016, the JS style engine, TypeScript, Vue). The steps that need no Mac are done on Windows first. See the iOS section under Platform bring-up.
+
 0. **V8 and the in-tree loop (on `master` since 2026-12-18, pushed)** — what is left to verify: macOS and Linux builds. Checked on Windows on 2026-12-18: DevTools with the frontend of a real Edge, `tests/dom`, `tests/webgl`, and a build of everything from a clean clone. See [[now]] and the Runtime section below.
 1. **Audio 2** — finish the Phase 1 kernel and parameter work, native file decoding and DAW peak mipmaps before moving mixing into the device callback. See [[Audio2]].
 2. **Native UI** — measure the incremental frame work in [[NSS-NML-Engine]] and the native signal prototype at gate R0 in [[Reactive-Platform]]. Add the nested `demos/showcase/photoreal/` scenes to `demos/launcher/catalog.js`.
@@ -26,6 +28,7 @@ This is the single planning document for all platforms. The 2026-12-12 review co
 | macOS arm64 | Ganesh on Metal, ANGLE on Metal with generated WebGL 1 and 2, Dawn WebGPU, VideoToolbox and cubeb | Sanitizers, display changes, device loss and packaging |
 | Windows x64 | WGL and Ganesh, system OpenGL WebGL 1 and 2 with ANGLE shader translation, Dawn WebGPU on Direct3D 12, D3D11VA, WASAPI and optional PortAudio | DPI, large streams, native modules and certificate trust on a clean checkout |
 | Linux | CMake support and the system OpenGL path are present. No post-port build is recorded. | Build the server, then the GTK/X11 frontend before replacing graphics backends |
+| iOS | Not built. The shared code is being prepared on Windows (see the iOS section). | Presets, dependencies and `src/Interface/ios` on a Mac with Xcode |
 | Intel Mac and Android | Intel Mac is unverified. Android sources were removed. | Retest Intel Mac later. Keep Android on hold pending a SpiderMonkey 153 port. |
 
 Two products share the C++ core. The frontend runs NML and the headless server runs JS and ES modules. The December port uses V8 15.9 (SpiderMonkey 153 ESR until 2026-12-17), Skia m159, Yoga 3, HarfBuzz 15.2, SDL3, FFmpeg 9.1, OpenSSL 4, CMake and Ninja. Check `CMakeLists.txt`, `src/CMakeLists.txt` and `cmake/Dependencies.cmake` for platform gates.
@@ -219,6 +222,22 @@ The standard DOM targets React and Vue compatibility. It remains opt-in via `<ap
 - [ ] **Later** — track remaining layout, scrolling, text, painting, canvas and text-field compatibility limits alongside the DOM sections of [CLAUDE.md](../../../CLAUDE.md). Preserve [[Wheel]] across both paths.
 
 ## Platform bring-up and distribution
+
+### iOS (in progress since 2026-12-21)
+
+Upstream (nidium/Nidium `master` at `6054e087`) runs on iOS: UIKit owns the main thread, Metal draws, V8 runs without JIT, the embed is an image in the executable. Its 24 commits sit on a Stylo-only DOM and on `libapenetwork`, so they are ported by areas. `git merge upstream/master` is never the way: 159 conflicted files, and it deletes `src/Embed/dom/cascade.js`, `css.js`, `src/Style` and the framework of 2016 without a conflict.
+
+- [x] **A. `UIInterface` without SDL** (2026-12-21, the first half of `f5e59160`). `Interface/sdl/SDLUIInterface` is the platform of the three desktop systems. Verified on Windows (870 frontend tests, `tests/dom`). macOS and Linux: the CI.
+- [ ] **Next. A2. A Metal build has no OpenGL at all** (the second half of `f5e59160`): `GLContext.cpp` and `GLState.cpp` out of a Metal build, `NIDIUM_GL_CALL` does nothing there, `MetalContext::Create(layer, view)`. Only compiled by the macOS job of the CI.
+- [ ] **Next. B. `NL_loop_step()` and `NL_loop_fd()`** in `src/Loop/nl_events_loop.{c,h}` (libapenetwork `25e4c9f`): one turn of the loop for a loop of the system that owns the thread, `NL_loop_run()` being a loop of steps. With a test in `network-unittests`.
+- [ ] **Next. C. Fingers and the tactile DOM** (`4a3b5ee0` and after): `finger()` with the first finger as the mouse, momentum, `mouseCancelled()`, `window.touch()` for tests, pointer and touch events of the DOM, `touch-action`, `setPointerCapture()`. Upstream's `tests/dom/interact` has 87 checks, this fork 61.
+- [ ] **Next. D. The JS style engine**: `touch-action`, `env(safe-area-inset-*)`, the `pointer` and `hover` media features from the system, `prefers-color-scheme`, `Element.scrollIntoView()`, `window.safeAreaInsets`, `window.startTextInput()` and `stopTextInput()` (nothing to do on a desktop).
+- [ ] **Next. E. The framework of 2016 on a phone**: `UI.focus()` asks for the keyboard, the safe area, no hover left after a finger. No effect on a desktop.
+- [ ] **Next. F. The suites with `-DNIDIUM_EMBED=ON` and with `NIDIUM_NO_JIT=1`**, which is what iOS runs.
+- [ ] **Needs the Mac.** Presets `ios` and `ios-sim`, the dependencies and V8 cross-compiled, `src/Interface/ios`, `src/Frontend/app/ios/main.mm`, the audio unit, DNS and TLS of the system.
+- [ ] **Later.** System bars, haptics, the bundle for the App Store.
+- Not taken: the commits that are only about Stylo (`6092ab53` to `a219dba1`) and upstream's microphone (`3d709807`). The change of the timers (`ea7329e5`) is to evaluate apart.
+- Found on the way, not fixed yet: `window.resizeByUser()` (tests only) gives a window with a custom title bar the frame of the system on top of the size asked (SDL adds it, as `UIWindowsInterface::setWindowSize()` says): 16 by 39 pixels more show after a maximize and a restore.
 
 - [ ] **Later** — build Linux after the December port. Start with the headless server in a container, then test GTK/X11, SDL3 X11 integration and the Skia GN build on a graphics-capable machine. Evaluate reusing `cmake/skia`. This gates Linux ANGLE, Dawn, video and audio work.
 - [ ] **Later** — retest Intel Macs and run the macOS DMG step in `tools/package.py`. Validate Windows packaging and the installer independently.

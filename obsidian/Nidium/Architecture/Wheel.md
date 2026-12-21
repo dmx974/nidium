@@ -7,7 +7,7 @@
 | Down, towards you | −1 | positive | increases | up | down |
 | Up, away from you | +1 | negative | decreases | down | up |
 
-The engine inverts the vertical SDL axis once in `src/Interface/UIInterface.cpp`. On Windows one notch is 64 logical pixels. Both the canvas scroll event and the window wheel event use this convention. An input already expressed in pixels, such as `window.simulateMouse("wheel", x, y, 0, 64)`, already has the desired sign.
+The engine inverts the vertical SDL axis once in `src/Interface/sdl/SDLUIInterface.cpp` (`handleEvent()`). On Windows one notch is 64 logical pixels. Both the canvas scroll event and the window wheel event use this convention. An input already expressed in pixels, such as `window.simulateMouse("wheel", x, y, 0, 64)`, already has the desired sign.
 
 `<ui-scroll-area>` and `<ui-virtual-list>` work with **no direction attributes**. Leave `UI.Scroller.invert` and per-widget `invert` false. A component should add the received delta to its scroll offset. Do not copy a workaround that negates it again.
 

@@ -151,9 +151,10 @@ cmake --build --preset release    # desktop and server in bin/
     executable runs with the C library it was built with and the later ones), and
     `tools/ci/linux-distro-test.sh` runs an executable in the container of another distribution.
   - Nothing calls X11 or GLX directly: the window, the events and the cursors are the ones of SDL, and Skia gets
-    the OpenGL functions from `SDL_GL_GetProcAddress()` (`GLContext::createInterface()`), so the same executable
+    the OpenGL functions from `SDL_GL_GetProcAddress()` (`GLContext::createInterface()`, through
+    `UIInterface::getGLProcAddress()`), so the same executable
     runs with X11 (GLX) and Wayland (EGL). SDL is asked for X11 first, then Wayland (`SDL_HINT_VIDEO_DRIVER`
-    in `UIInterface::createWindow()`): X11 is what the tests run with, `SDL_VIDEODRIVER=wayland` forces the
+    in `SDLUIInterface::createWindowNow()`): X11 is what the tests run with, `SDL_VIDEODRIVER=wayland` forces the
     other (checked in a headless weston only). The window has one pixel per point (no
     `SDL_WINDOW_HIGH_PIXEL_DENSITY` and a pixel ratio of 1): a compositor that scales enlarges it.
   - GTK (dialogs, the console window) is initialized with `gtk_init_check()` after the window exists; without a
@@ -236,7 +237,7 @@ machine of the CI has is read.
 `NIDIUM_MUTE=1` makes the audio output silent (the graph runs as usual, the samples that go out are zeros): what runs
 tests or applications nobody listens to sets it, as `tests/dom/run.sh` does.
 `NIDIUM_HIDDEN_WINDOW=1` never shows the window, and on macOS the application has no icon and doesn't come to the
-front (`UIInterface::createWindow()`): everything else runs as usual, frames are drawn at each refresh and the
+front (`SDLUIInterface::createWindowNow()`): everything else runs as usual, frames are drawn at each refresh and the
 window can be read back (`getScreenData()`), so the tests that read pixels pass with it. For test runs on a
 desktop somebody uses: `tests/webgl/run.sh` starts hundreds of them.
 
@@ -653,7 +654,19 @@ Other tools:
   buffers are swapped without waiting (swap interval 0), so the loop is never blocked by the display.
   `requestAnimationFrame()` callbacks get the time the frame will be displayed at. When the link doesn't tick (display
   asleep, or `NIDIUM_NO_DISPLAY_LINK=1`), the `HandleEvents` timer runs `tick()` every 8ms as before
-- `src/Interface`: window/OS integration, one directory per platform
+- `src/Interface`: window/OS integration, one directory per platform. `UIInterface` is what the rest of nidium
+  knows of a window, and knows no SDL (since 2026-12-21, the shape of upstream's `f5e59160`, for a platform
+  whose window isn't made by SDL: iOS): the frames, their pacing, the late window of Windows, the title bar
+  area, and what a platform turns the events of its system into (`windowFocused()`, `windowExposed()`,
+  `windowCloseRequested()`, `finger()`, `mouseMoved()`, `mouseButton()`, `keyEvent()` with the keyCode of the
+  DOM, `textInput()`, `textEditing()`, `scrollWheel()`). Ctrl+R and the shortcut of DevTools (Ctrl+D, Cmd+D,
+  F12) are in `keyEvent()`. A platform gives `createWindowNow()`, `pollEvents()` and what the window is asked
+  (title, size, position, clipboard, the OpenGL contexts as `NativeGLContext`, `getGLProcAddress()`,
+  `swapGLBuffers()`...), which all do nothing by default. `Interface/sdl/SDLUIInterface` is that platform for
+  Windows, macOS and Linux: everything that calls SDL for the window (`handleEvent()`, `turnEvent()`,
+  `WatchEvents()`, `systemEvent()`, the mouse capture, the hit test of `onNMLLoaded()`), and
+  `UIWindowsInterface`, `UICocoaInterface` and `UIX11Interface` derive from it. A behavior that is the same
+  whatever makes the window goes in `UIInterface`, never in the SDL class.
 - `src/AV`: audio graph & video. Each audio source that reads a file or a stream has its decode thread
   (`AudioSource::decodeThread()`), which fills the ring buffer of the source and sleeps when it's full; `wakeup()` is
   called by what gives it work (open, seek, play, a block read by the graph). The reads of FFmpeg block in
@@ -1024,7 +1037,7 @@ anymore (unused or dead recipes), libnotify is the one of the system (Linux), lo
   or `"absolute"` in nidium) without `left` (or `top`) starts at the edge of its parent, not after its padding, as
   with the Yoga of 2017 (the framework of 2016 relies on it). Its size in percents is relative
   to the padding box of its parent, it was the content box with the old Yoga.
-- SDL3 is built without its audio (`SDL_AUDIO=OFF`): window and events only. It doesn't enable text input by default: `UIInterface` calls `SDL_StartTextInput()`. Native handles come from the
+- SDL3 is built without its audio (`SDL_AUDIO=OFF`): window and events only. It doesn't enable text input by default: `SDLUIInterface` calls `SDL_StartTextInput()`. Native handles come from the
   properties of the window (`SDL_PROP_WINDOW_COCOA_WINDOW_POINTER`...); nothing asks for them on Linux.
   Its video drivers are the ones whose headers were installed when it was built (X11, Wayland, KMS), loaded at
   run time.
@@ -1120,7 +1133,7 @@ headers from its root (`"include/core/SkCanvas.h"`).
   degrees, counterclockwise, for a panel mounted on its side that no compositor turns: everything is laid out
   and drawn upright (`m_Width` and `m_Height` are the ones of the picture), and two places know,
   `VulkanContext::present()`, where Skia draws what changed, turned, in the image of the swapchain in the place
-  of the copy, and `UIInterface::turnEvent()`, which turns the events of the mouse and of the fingers before
+  of the copy, and `SDLUIInterface::turnEvent()`, which turns the events of the mouse and of the fingers before
   they are handled. Upstream only tried 90.
   WebGL 1 and 2 are ANGLE there too (`NIDIUM_WEBGL_ANGLE`, the generated bindings), with its OpenGL backend on the
   OpenGL ES of the system, which `cmake/angle` builds on Linux (`libangle_gl.a`; it loads `libEGL.so.1` when a
@@ -1407,7 +1420,7 @@ changing what they share (`Canvas3DContext`, the canvases; the `build/gl` direct
     the others the whole picture whatever these say. A canvas read by the CPU is flipped by
     `UNPACK_FLIP_Y_WEBGL` (it only was when the GPU copied it, so when premultiplied).
   - The contexts are made with robust buffer access (`SDL_GL_CONTEXT_ROBUST_ACCESS_FLAG`,
-    `UIInterface::createSharedContext()`; `NIDIUM_NO_ROBUST_GL=1` to compare): a draw that goes past the end
+    `SDLUIInterface::createSharedContext()`; `NIDIUM_NO_ROBUST_GL=1` to compare): a draw that goes past the end
     of its buffers reads nothing out of them, where the driver of NVIDIA read an empty buffer at address 0.
     WebGL wants an error there, which this binding doesn't make: it doesn't know the indices.
   - A transform feedback that records knows the vertices its buffers can still take (`m_Feedbacks`, by the
@@ -1665,7 +1678,7 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
 - There is no hover event: `mousemove` on a parent gives the element under the mouse in `e.target`. Scroll events are named
   `scroll` and only sent to elements with `scrollableY`.
 - **Default wheel direction in Nidium**. Rolling the wheel **down** must move page content **up** and the scrollbar
-  thumb **down**. Convert SDL's negative Y once in `UIInterface::handleEvent` to positive `relY`, increasing `scrollTop`.
+  thumb **down**. Convert SDL's negative Y once in `SDLUIInterface::handleEvent` to positive `relY`, increasing `scrollTop`.
   Wheel up does the reverse. Keep Canvas, DOM, UI.Scroller, Tree and Inspector on that engine default. Leave
   `invert` off by default. JS can set `window.scrollDirection = "reverse"` for this window or restore `"normal"`
   (the default). Simulated wheel deltas are already in pixels and keep their requested direction.
@@ -1759,7 +1772,7 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   (`tests/dom/display`), since a real wheel can't be driven.
 - Typed text arrives in `window._ontextinput` (`e.val`), keys in the `keydown` event of `window` (`keyCode` 13, 8, 9, 27...).
   The `keyCode` is the one of the DOM, made from the key of SDL by `SDLKeycodeToDOMCode()`
-  (`src/Interface/SDL_keycode_translate.h`), with `location` 1 and 2 for the left and right modifiers and 3 for
+  (`src/Interface/sdl/SDL_keycode_translate.h`), with `location` 1 and 2 for the left and right modifiers and 3 for
   the keypad. A key of SDL is either the character it types without a modifier or a key number with
   `SDLK_SCANCODE_MASK`: the two overlap once the mask is removed (Home is 'J', '9' is Caps Lock), so they aren't
   looked up together. ASCII punctuation that has no code of its own gives 0 ('$' is the code of Home, which an
@@ -1814,7 +1827,7 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   parent says), which `app-region: drag | no-drag` sets in a standard application (`Display.region()`; links and
   form controls are `no-drag` in the default stylesheet). Each frame lists the canvases that show with what they
   say (`Context::addDragRegion()`, only once a canvas said something), and the hit test of SDL
-  (`SDL_SetWindowHitTest()` in `UIInterface::onNMLLoaded()`) asks `Context::isWindowDragAt()` at each press: SDL
+  (`SDL_SetWindowHitTest()` in `SDLUIInterface::onNMLLoaded()`) asks `Context::isWindowDragAt()` at each press: SDL
   then lets AppKit move the window, and the press isn't one for the application. `window.dragsWindowAt(x, y)` is
   the same question, for tests. The root canvas
   follows, the layout is computed again and a frame is drawn at each step of the resize (with Metal, AppKit sends

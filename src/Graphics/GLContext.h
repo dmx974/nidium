@@ -13,7 +13,6 @@
 
 #include "Frontend/Context.h"
 
-typedef struct SDL_GLContextState *SDL_GLContext;
 struct GrGLInterface;
 
 namespace Nidium {
@@ -76,13 +75,13 @@ public:
         resources with the main one
     */
     GLContext(Interface::UIInterface *ui,
-              SDL_GLContext wrappedCtx = NULL,
+              Interface::NativeGLContext wrappedCtx = NULL,
               bool webgl = false);
     ~GLContext();
 
-    inline SDL_GLContext getGLContext() const
+    inline Interface::NativeGLContext getGLContext() const
     {
-        return m_SDLGLCtx;
+        return m_NativeGLCtx;
     }
 
     /*
@@ -93,7 +92,7 @@ public:
 
     inline bool makeCurrent()
     {
-        return m_UI->makeGLCurrent(m_SDLGLCtx);
+        return m_UI->makeGLCurrent(m_NativeGLCtx);
     }
 
     Interface::UIInterface *getUI() const
@@ -104,7 +103,7 @@ public:
 private:
     void createInterface();
 
-    SDL_GLContext m_SDLGLCtx;
+    Interface::NativeGLContext m_NativeGLCtx;
     Interface::UIInterface *m_UI;
     bool m_Wrapped;
     sk_sp<const GrGLInterface> m_NativeInterface;

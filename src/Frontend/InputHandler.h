@@ -15,8 +15,6 @@
 
 #include "Graphics/Geometry.h"
 
-typedef uint64_t SDL_FingerID;
-
 namespace Nidium {
 namespace Graphics {
     class CanvasHandler;
@@ -185,7 +183,7 @@ class InputTouch
 {
 public:
     friend class InputHandler;
-    typedef SDL_FingerID TouchID;
+    typedef uint64_t TouchID;
 
     InputTouch(unsigned int x, unsigned int y, TouchID id)
         : x(x), y(y), m_TouchID(id) { }
