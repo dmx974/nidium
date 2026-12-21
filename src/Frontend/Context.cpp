@@ -2161,6 +2161,9 @@ void Context::triggerEvents()
     nl_pool_rewind(&m_CanvasEventsCanvas);
 }
 
+#ifndef NIDIUM_WINDOW_RENDERER
+/* The shaders of the canvases are translated for the OpenGL of the window */
+
 // From Mozilla gfx/gl/GLContext.cpp
 static int GetGLSLVersion()
 {
@@ -2352,6 +2355,7 @@ bool Context::initShaderLang()
 
     return true;
 }
+#endif
 
 void Context::initHandlers(int width, int height)
 {
@@ -2482,7 +2486,10 @@ Context::~Context()
     */
     destroyJS();
 
+#ifndef NIDIUM_METAL
+    /* Without OpenGL (Metal) there is none */
     delete m_GLState;
+#endif
     nl_destroy_pool_ordered(m_CanvasEventsCanvas.head, NULL, NULL);
     m_InputHandler.clear();
 

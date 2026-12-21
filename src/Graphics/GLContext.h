@@ -45,6 +45,23 @@ namespace Graphics {
     } while (false)
 #endif
 
+#ifdef NIDIUM_METAL
+/*
+    No OpenGL at all with Metal (and none on iOS) : nothing has a context of
+    it, GLContext.cpp and GLState.cpp aren't built, and these calls are never
+    reached. The program of a canvas is run by ANGLE (ShaderLayer).
+*/
+#define NIDIUM_GL_CALL(IFACE, X)                                           \
+    do {                                                                   \
+        ndm_logf(NDM_LOG_ERROR, "GLContext", "gl%s() without OpenGL", #X); \
+    } while (false)
+
+#define NIDIUM_GL_CALL_RET(IFACE, X, RET)                                  \
+    do {                                                                   \
+        ndm_logf(NDM_LOG_ERROR, "GLContext", "gl%s() without OpenGL", #X); \
+        (RET) = {};                                                        \
+    } while (false)
+#else
 #define NIDIUM_GL_CALL(IFACE, X)     \
     do {                             \
         (IFACE)->makeCurrent();      \
@@ -58,6 +75,7 @@ namespace Graphics {
         (RET) = gl##X;                    \
         NIDIUM_GL_CHECK_ERROR(X);         \
     } while (false)
+#endif
 
 #define NIDIUM_GL_CALL_MAIN(X) NIDIUM_GL_CALL((NIDIUM_GL_MAIN_IFACE), X)
 

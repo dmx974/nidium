@@ -1093,7 +1093,13 @@ headers from its root (`"include/core/SkCanvas.h"`).
   stays the surface of the root canvas until the next frame, so the window can be read back (`readScreenPixel()`).
   The IOSurfaces of WebGL and of the video frames are wrapped as
   textures of Metal (`MetalContext::WrapIOSurface()`). `Context::getGLState()` and the `m_GLState` of the contexts
-  are null in such a build, and nothing may call OpenGL.
+  are null in such a build, and nothing may call OpenGL: it has none at all, as iOS (since 2026-12-21, upstream's
+  `f5e59160`). `GLContext.cpp` and `GLState.cpp` aren't built, `NIDIUM_GL_CALL` only logs, `GLHeader.h` takes the
+  OpenGL ES headers of ANGLE for the types and the names, and `OpenGL.framework` isn't linked. A raw `gl...()` call
+  such a build reaches is then a link error: what calls OpenGL is under `#ifndef NIDIUM_METAL` (or
+  `NIDIUM_WINDOW_RENDERER`), or after the `return` a Metal build takes first. `MetalContext::Create(layer, view)`
+  draws in a layer it's given and only asks AppKit under `TARGET_OS_OSX`: the view is the one SDL makes
+  (`SDLUIInterface::createWindowNow()`, which also destroys it).
   What the frame and the window ask `MetalContext` (the next image, what changed, present, read back) is the
   interface `Graphics::WindowRenderer`, for another backend to have it: what is there because the window isn't
   drawn with OpenGL is under `#ifdef NIDIUM_WINDOW_RENDERER`, what is about Metal, IOSurfaces or ANGLE on Metal

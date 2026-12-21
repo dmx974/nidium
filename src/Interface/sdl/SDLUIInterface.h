@@ -89,6 +89,8 @@ protected:
     static bool WatchEvents(void *arg, SDL_Event *event);
 
     SDL_Window *m_Win = nullptr;
+    /* The view of the window where the layer of Metal is (SDL_MetalView) */
+    void *m_MetalView = nullptr;
 };
 
 } // namespace Interface

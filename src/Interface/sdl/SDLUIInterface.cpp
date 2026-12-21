@@ -11,6 +11,9 @@
 #include <utility>
 
 #include <SDL3/SDL.h>
+#ifdef NIDIUM_METAL
+#include <SDL3/SDL_metal.h>
+#endif
 
 #include "Core/Utils.h"
 #include "Binding/JSWindow.h"
@@ -177,8 +180,23 @@ bool SDLUIInterface::createWindowNow(int width, int height)
     m_Height = height;
 
 #ifdef NIDIUM_METAL
-    /* No OpenGL context : the window is a layer of Metal */
-    if ((m_Renderer = Graphics::MetalContext::Create(m_Win)) == NULL) {
+    /*
+        No OpenGL context : the window is a layer of Metal. Its view is the
+        one SDL makes, none of its drawables is ever asked.
+    */
+    SDL_MetalView view = SDL_Metal_CreateView(m_Win);
+
+    if (!view) {
+        ndm_logf(NDM_LOG_ERROR, "UIInterface",
+                 "Can't create the Metal view : %s", SDL_GetError());
+        return false;
+    }
+
+    m_MetalView = view;
+
+    if ((m_Renderer
+         = Graphics::MetalContext::Create(SDL_Metal_GetLayer(view), view))
+        == NULL) {
         return false;
     }
 #elif defined(NIDIUM_VULKAN)
@@ -321,6 +339,12 @@ void SDLUIInterface::revealWindow()
 
 void SDLUIInterface::shutdownWindowSystem()
 {
+#ifdef NIDIUM_METAL
+    if (m_MetalView) {
+        SDL_Metal_DestroyView(static_cast<SDL_MetalView>(m_MetalView));
+        m_MetalView = nullptr;
+    }
+#endif
     SDL_Quit();
 }
 // }}}

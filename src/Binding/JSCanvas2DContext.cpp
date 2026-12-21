@@ -2057,6 +2057,7 @@ uint32_t Canvas2DContext::compileCoopFragmentShader(const char *glslversion)
 
 void Canvas2DContext::drawTexture(uint32_t textureID, bool border)
 {
+#ifndef NIDIUM_METAL
     /*
         Skia uses sampler objects (OpenGL 3.3) : one left bound to the unit
         overrides the parameters of the texture below. Skia's state is reset
@@ -2086,6 +2087,7 @@ void Canvas2DContext::drawTexture(uint32_t textureID, bool border)
 
     /* Unbind vertex array bound by resetGLContext() */
     NIDIUM_GL_CALL_MAIN(BindVertexArray(0));
+#endif
 }
 
 sk_sp<SkPicture> Canvas2DContext::composePicture(double opacity, bool *flat)
