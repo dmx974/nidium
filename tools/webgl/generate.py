@@ -384,6 +384,13 @@ class Generator:
             if checks:
                 lines += ["", "if (" + "\n        || ".join(checks) + ") {", "    return true;", "}"]
 
+            # WebGL : what sets a uniform with no location (a uniform that isn't in the program) does
+            # nothing. OpenGL ES says so of the location -1 too, but refuses it without a program in use
+            for argument, kind in zip(operation.args, kinds):
+                if (kind.kind == "object" and kind.interface == "WebGLUniformLocation"
+                        and operation.name.startswith("uniform")):
+                    lines += ["", "if (%s == nullptr) {" % argument.name, "    return true;", "}"]
+
         # WebGL : an offset or a size (GLintptr, GLsizeiptr) that is negative is an INVALID_VALUE,
         # which OpenGL can't tell once it's a pointer
         for argument, kind in zip(operation.args, kinds):
