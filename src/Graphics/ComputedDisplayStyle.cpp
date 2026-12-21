@@ -13,6 +13,7 @@
 #include "Graphics/BoxContext.h"
 #include "Graphics/CanvasHandler.h"
 #include "Graphics/SkiaContext.h"
+#include "Graphics/TextLayout.h"
 
 using namespace skia::textlayout;
 
@@ -586,6 +587,11 @@ std::vector<SkString> Families(const std::string &list)
 
         /* The fonts the application loaded are named in lower case */
         families.emplace_back(Paragraph::HasTypeface(lower) ? lower.c_str() : name.c_str());
+
+        /* A font this system may not have : its font of the same kind is looked for next */
+        if (const char *like = TextLayout::FamilyLike(name.c_str())) {
+            families.emplace_back(like);
+        }
     }
 
     return families;

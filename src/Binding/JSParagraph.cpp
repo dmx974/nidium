@@ -13,6 +13,7 @@
 #include "Binding/JSOptions.h"
 #include "Binding/JSUtils.h"
 #include "Graphics/SkiaContext.h"
+#include "Graphics/TextLayout.h"
 
 using namespace skia::textlayout;
 using Nidium::Graphics::SkiaContext;
@@ -44,6 +45,11 @@ static void AddFamily(v8::Isolate *cx, v8::Local<v8::Value> value, std::vector<S
     }
 
     families->emplace_back(Graphics::Paragraph::HasTypeface(lower) ? lower.c_str() : text.ptr());
+
+    /* A font this system may not have : its font of the same kind is looked for next */
+    if (const char *like = Graphics::TextLayout::FamilyLike(text.ptr())) {
+        families->emplace_back(like);
+    }
 }
 
 JSTextStyle *JSTextStyle::Constructor(v8::Isolate *cx, JSCallArgs &args, v8::Local<v8::Object> obj)

@@ -2497,9 +2497,15 @@ void SkiaContext::updateTypeface()
             */
             static sk_sp<SkTypeface> systemDefault = GetFontMgr()->legacyMakeTypeface(nullptr, SkFontStyle());
 
-            if (!tf || (systemDefault && tf->uniqueID() == systemDefault->uniqueID()
-                        && !GetFontMgr()->matchFamilyStyle(str, SkFontStyle()))) {
-                tf = TextLayout::ResolveTypeface("", 400, false, true);
+            /*
+                And a font another system has ("Consolas" on macOS) gets the
+                one of this system that is the same kind : what is laid out
+                in columns counts on a monospaced font.
+            */
+            if (!tf || (!GetFontMgr()->matchFamilyStyle(str, SkFontStyle())
+                        && (TextLayout::FamilyLike(str)
+                            || (systemDefault && tf->uniqueID() == systemDefault->uniqueID())))) {
+                tf = TextLayout::ResolveTypeface(first, 400, false, true);
             }
 
             if (systemFonts.size() >= 256) {

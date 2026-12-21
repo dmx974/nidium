@@ -484,6 +484,33 @@ Tests.register("Canvas2D text has the ligatures of its font", function() {
     Assert(Math.abs(merged.right - (20 + merged.width)) < 6, "The ink ends at the width");
 });
 
+Tests.register("Canvas2D a monospaced font another system has", function() {
+    // An application names the font of the system it was written on (Consolas, Menlo, DejaVu Sans Mono) and lays out
+    // columns with it : where that font isn't installed it gets the monospaced one of this system, not its default font
+    var ctx = create(100, 100);
+
+    ["Consolas", "Menlo", "DejaVu Sans Mono", "Courier New"].forEach(function(family) {
+        ctx.fontFamily = family;
+        ctx.fontSize = 20;
+
+        var narrow = ctx.measureText("iiii").width, wide = ctx.measureText("MMMM").width;
+
+        Assert(narrow > 0 && Math.abs(narrow - wide) < 0.01, family + " : \"iiii\" is " + narrow + " wide, \"MMMM\" " + wide);
+
+        ctx.font = "700 20px " + family;
+        narrow = ctx.measureText("iiii").width;
+        wide = ctx.measureText("MMMM").width;
+
+        Assert(narrow > 0 && Math.abs(narrow - wide) < 0.01, family + " bold : \"iiii\" is " + narrow + " wide, \"MMMM\" " + wide);
+        ctx.font = "400 20px sans-serif";
+    });
+
+    // A name nobody knows is still the default font
+    ctx.fontFamily = "No Such Font";
+    ctx.fontSize = 20;
+    Assert(ctx.measureText("iiii").width < ctx.measureText("MMMM").width, "the default font isn't monospaced");
+});
+
 Tests.register("Canvas2D measureText is what fillText draws", function() {
     // A text drawn in two parts, the second one where the first one ends, is the text drawn at once
     ["sans-serif", "serif", "monospace"].forEach(function(family) {

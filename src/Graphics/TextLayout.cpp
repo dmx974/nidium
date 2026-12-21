@@ -192,6 +192,42 @@ static SkFontStyle FontStyleOf(int weight, bool italic)
                               : SkFontStyle::kUpright_Slant);
 }
 
+const char *TextLayout::FamilyLike(const char *name)
+{
+    static const char *const mono[] = {
+        "Consolas", "Cascadia Code", "Cascadia Mono", "Courier New", "Courier", "Lucida Console",
+        "Menlo", "Monaco", "SF Mono", "Andale Mono", "DejaVu Sans Mono", "Liberation Mono",
+        "Ubuntu Mono", "Noto Sans Mono", "Source Code Pro", "Fira Code", "Fira Mono",
+        "JetBrains Mono", "Roboto Mono", "IBM Plex Mono", "Inconsolata"
+    };
+    static const char *const serif[] = {
+        "Times New Roman", "Times", "Georgia", "Cambria", "Constantia", "Palatino",
+        "Palatino Linotype", "Book Antiqua", "Garamond", "Baskerville", "Didot",
+        "DejaVu Serif", "Liberation Serif", "Noto Serif"
+    };
+
+    if (!name || !*name) {
+        return nullptr;
+    }
+
+    const char *like = nullptr;
+
+    for (const char *known : mono) {
+        if (strcasecmp(name, known) == 0) {
+            like = NIDIUM_TEXT_MONO;
+            break;
+        }
+    }
+
+    for (size_t i = 0; !like && i < sizeof(serif) / sizeof(serif[0]); i++) {
+        if (strcasecmp(name, serif[i]) == 0) {
+            like = NIDIUM_TEXT_SERIF;
+        }
+    }
+
+    return like && strcasecmp(like, name) != 0 ? like : nullptr;
+}
+
 /*
     The first family of the list ("Georgia, serif") that exists : a font of
     the document (document.loadFont()), then one of the system, in the face
@@ -259,6 +295,15 @@ sk_sp<SkTypeface> TextLayout::ResolveTypeface(const std::string &families, int w
         }
 
         sk_sp<SkTypeface> tf = mgr->matchFamilyStyle(name.c_str(), style);
+
+        /* A font of another system : the one of this system that is the same kind */
+        if (!tf) {
+            const char *like = FamilyLike(name.c_str());
+
+            if (like) {
+                tf = mgr->matchFamilyStyle(like, style);
+            }
+        }
 
         if (systemFonts.size() >= 512) {
             systemFonts.clear();

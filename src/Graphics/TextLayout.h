@@ -384,6 +384,14 @@ public:
     /* The typeface of a list of families ("Georgia, serif"), also used by the 2D context */
     static sk_sp<SkTypeface> ResolveTypeface(const std::string &families, int weight,
                                              bool italic, bool orDefault = true);
+    /*
+        The family of this system that is what |name| is on another one : its
+        monospaced font for "Consolas" or "Menlo", its serif one for "Georgia".
+        Null for a name that says nothing, and for that family itself. What
+        looks for a font by its name tries it after the name : a text laid out
+        in columns keeps them where its font isn't installed.
+    */
+    static const char *FamilyLike(const char *name);
 
 private:
     struct Run
