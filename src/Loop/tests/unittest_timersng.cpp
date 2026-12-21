@@ -478,32 +478,66 @@ static int interval_cb(void *param)
     return st->interval;
 }
 
+// 20 calls of an interval of |interval| ms, or the ones it had after 60 intervals
+static void run_interval(struct interval_state *st, int interval)
+{
+    nl_global *net = NL_init();
+
+    st->interval = interval;
+    st->times.clear();
+    st->start = test_now_ns();
+
+    NL_timer_create(net, interval, interval_cb, st);
+    NL_timer_create(net, interval * 60, stop_loop, NULL);
+
+    nl_running = 1;
+    NL_loop_run(net);
+    NL_destroy(net);
+}
+
+// 20 calls, each one 30% of work : the last one 20 intervals after the start.
+// It was 26 when the interval was counted from the call (some margin for a
+// busy machine)
+static bool interval_kept(const struct interval_state &st)
+{
+    if (st.times.size() != 20) {
+        return false;
+    }
+
+    double last = st.times.back() / 1000000.;
+
+    return last > st.interval * 20 - 0.5 && last < st.interval * 23.;
+}
+
 // An interval doesn't drift
 TEST(TimersNg, IntervalWithoutDrift)
 {
     // 5ms where the loop is on time ; an interval the machine can keep otherwise
     // (a call that is more than an interval late skips the ones it missed)
     double late = loop_lateness();
-
-    nl_global *g_net = NL_init();
     struct interval_state st;
+    int interval = std::max(5, (int)ceil(late * 4));
 
-    st.interval = std::max(5, (int)ceil(late * 4));
-    st.start    = test_now_ns();
+    // What a machine does to the loop isn't steady : a runner of the CI was on
+    // time for the 16ms of loop_lateness(), then late enough during the 300 of
+    // the test to skip calls (18 of 20 in 60 intervals). A timer that drifts is
+    // late by a part of its interval, whatever the interval ; a machine is late
+    // by milliseconds, which are less of a longer one. An interval the machine
+    // didn't keep is tried again four times longer, three times in all.
+    for (int attempt = 0; attempt < 3; attempt++, interval *= 4) {
+        run_interval(&st, interval);
 
-    NL_timer_create(g_net, st.interval, interval_cb, &st);
-    NL_timer_create(g_net, st.interval * 60, stop_loop, NULL);
+        if (interval_kept(st)) {
+            break;
+        }
 
-    nl_running = 1;
-    NL_loop_run(g_net);
-    NL_destroy(g_net);
+        printf("[ Interval ] %dms : %d calls, the last one after %.1fms\n", st.interval,
+               (int)st.times.size(), st.times.empty() ? 0. : st.times.back() / 1000000.);
+    }
 
     ASSERT_EQ(st.times.size(), 20u) << "interval of " << st.interval
                                     << "ms, the loop is " << late << "ms late";
 
-    // 20 calls every 5ms, each one 1.5ms of work : the last one 100ms after the
-    // start. It was 130ms when the interval was counted from the call (some
-    // margin for a busy machine)
     double last = st.times.back() / 1000000.;
 
     EXPECT_GT(last, st.interval * 20 - 0.5);

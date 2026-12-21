@@ -252,7 +252,11 @@ C++ tests (gtest, `tests/gunittest` and `src/Loop/tests`) are built by `-DNIDIUM
 `libnidiumcore-unittests` (167 tests) and `network-unittests` (the loop: 79 tests) in the directory of the executables, all pass.
 A test of the loop that stops at a failed assertion leaves its loop, and a thread has one: it's destroyed after
 each test (`unittest_0.cpp`), the next one crashed otherwise. A test that is about time asks the machine first
-(`loop_lateness()` in `unittest_timersng.cpp`): the loop of a virtual machine wakes up milliseconds late. The
+(`loop_lateness()` in `unittest_timersng.cpp`): the loop of a virtual machine wakes up milliseconds late, and
+not steadily (a macOS runner was on time while it was asked, then late enough to skip calls of the interval
+that followed): `TimersNg.IntervalWithoutDrift` tries an interval the machine didn't keep again four times
+longer, three times in all, since a timer that drifts is late by a part of its interval whatever the interval,
+and `TimersNg.Order` compares the schedules of the timers, not their delays. The
 tests of `Profiler.js` count samples, which is what the machine let the thread of the sampler take: a profile
 that hasn't the samples a test counts on is taken again, three times in all (`steady()`, `retake()`; on the
 macOS runners of the CI that thread isn't run for tens of milliseconds now and then). A sampler that is late
