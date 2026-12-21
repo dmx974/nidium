@@ -224,6 +224,12 @@ nidium-server script.js
 
 Cocoa handles any argument that doesn't start with `-` as a file to open.
 The frontend reads its JS (`preload.js`, the DOM) from `src/Embed/` at runtime (`embed://`), so changes to these files need no build.
+The default document (`src/Embed/default.nml`, `src/Embed/default/src`, since 2026-12-21) is a diagnostic
+dashboard of the runtime, laid out as `demos/boilerplate` (TypeScript, a store, single file components): a
+WebGL 1 scene, four dials and three tabs of real values. It names its files by their `embed://` URL (a
+relative path isn't found when `src/Embed` is an image in the executable), keeps what a phone covers free
+itself (`safearea="manual"`), and is what a build without an application shows, the simulator of iOS included.
+The bare executable has no `--help`: it opens that document in a window.
 
 ## Tests
 
@@ -245,12 +251,17 @@ nidium unittests.nml --frontend
 
 Expected on Windows (release, OpenGL, 2026-12-21): the 243 server tests and the 886 frontend ones (63 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS
-(release, Metal, 2026-12-21): the 251 server tests (the 243 of Windows and the 8 of ctypes), the 895 frontend ones
+(release, Metal, 2026-12-21): the 251 server tests (the 243 of Windows and the 8 of ctypes), the 899 frontend ones
 (64 suites) and `tests/dom/run.sh` (`interact` 103, `display` 214, `styles` 71112, the four targets, `wpt` 21695
 of 35617 with no file that passes less) all pass; its two OpenGL builds (see `NIDIUM_METAL` in the Skia section),
 `tests/webgl` and `-DNIDIUM_STYLO=OFF` weren't run on this fork. The Mac has 2 pixels per point where the Windows
 machine has 1: a test that reads pixels or sizes gives a canvas its bitmap (`setSurfaceSize()`) or counts in
-points times the ratio, and what was only run on one of the two is to run on the other.
+points times the ratio, and what was only run on one of the two is to run on the other. The simulator of iOS
+has 3 (2026-12-21: 887 frontend tests pass there, see iOS in Architecture): a ratio that isn't a power of two,
+where a point times the ratio is no exact number of pixels, and where Skia cuts the curves of a path drawn
+with a matrix and of the same path in pixels in different lines, a quarter of a pixel from the curve each
+(`Canvas2D.ellipse()` of `CanvasPixels.js`). A test takes the ratio from `window.devicePixelRatio`, never from
+what it finds in the pixels.
 
 Picture tests (`Tests.registerVisual()`: `Canvas.fillRect` and `Canvas.left`) compare the whole window with a
 reference picture, in the runner (`comparePictures()` in `tests/testrunner.js`). Until 2026-12-18 the runner ran
@@ -296,7 +307,7 @@ of the others has its own two files, `cts.<platform>.expected` and `cts2.<platfo
 then compares with and updates: `windows` (the OpenGL of the system, where the others were recorded with ANGLE).
 
 C++ tests (gtest, `tests/gunittest` and `src/Loop/tests`) are built by `-DNIDIUM_UNIT_TESTS=ON`:
-`libnidiumcore-unittests` (167 tests) and `network-unittests` (the loop: 82 tests on Windows, 81 elsewhere: one is about its completion port) in the directory of the executables, all pass.
+`libnidiumcore-unittests` (168 tests) and `network-unittests` (the loop: 82 tests on Windows, 81 elsewhere: one is about its completion port) in the directory of the executables, all pass.
 A test of the loop that stops at a failed assertion leaves its loop, and a thread has one: it's destroyed after
 each test (`unittest_0.cpp`), the next one crashed otherwise. A test that is about time asks the machine first
 (`loop_lateness()` in `unittest_timersng.cpp`): the loop of a virtual machine wakes up milliseconds late, and
@@ -659,7 +670,10 @@ Other tools:
   leaves it alone, the frame stretches it to the canvas (`Context::frame()`, and `getComposedSize()` for the ones
   drawn with `preComposeOn()`), and a unit of its contexts is a pixel of it. Each context therefore has its
   pixel ratio (`CanvasContext::getPixelRatio()`, `SkiaContext::m_Ratio`): what a context draws or measures never
-  asks the system for the one of the display.
+  asks the system for the one of the display. A surface can also have its own pixels per point
+  (`CanvasHandler::setSurfaceRatio()`, since 2026-12-21: what a WebGL context of such a canvas has, 1 unless it
+  asks otherwise, see the WebGL section): it follows the layout and is stretched the same way
+  (`CanvasHandler::isStretched()` is what the frame asks, for both).
   A canvas without context has no surface: it's laid out, gets the mouse events and the `paint` event, but isn't
   composed. The surfaces are kept by `SurfaceCache`: the one of a destroyed canvas is given to the next canvas of the
   same size, or released after 1 to 2s (`SurfaceCache::sweep()`). What a context does to the SkCanvas of its
@@ -765,14 +779,30 @@ Other tools:
   ends; a platform where a process that ends looks like a crash (a phone) overrides it to show the reason.
   `displayRefresh(time)` is `displayTick()` for a display link that is on the thread of the loop (a platform
   whose system owns that thread): the frame runs at once, the loop isn't woken up for it.
-  **iOS builds and was never run** (2026-12-21): `Interface/ios` (`UIKitUIInterface`, `NidiumView`,
-  `NidiumTextInput`, `System`), `Frontend/app/ios/main.mm`, `AV/AudioUnit.mm` and `resources/ios` are upstream's
-  platform written with the names of this fork (the loop, `createWindowNow()`, `applicationFailed(reason, told)`,
-  the audio output and input of this tree). The `ios-sim` and `ios` presets compile and link them (see iOS, in
-  Build): nothing was started in the simulator nor on a device yet, so what this file says of a phone is still
-  what upstream measured or what the desktop plays of it (`Mouse.js`, `tests/dom/run.sh interact`). The iOS
-  section of the roadmap says what to check first. Both presets were built from nothing on the Mac
-  (2026-12-21): the one of devices is signed without identity there, which no device runs.
+  **iOS runs in the simulator** (2026-12-21; never on a device): `Interface/ios` (`UIKitUIInterface`,
+  `NidiumView`, `NidiumTextInput`, `System`), `Frontend/app/ios/main.mm`, `AV/AudioUnit.mm` and `resources/ios`
+  are upstream's platform written with the names of this fork (the loop, `createWindowNow()`,
+  `applicationFailed(reason, told)`, the audio output and input of this tree), built by the `ios-sim` and `ios`
+  presets (see iOS, in Build). In the simulator (an iPhone, iOS 27.3, 3 pixels per point, the interpreter
+  alone) the default document runs at 60 frames a second, a finger scrolls, drags and taps, a field of the UI
+  kit takes what the keyboard types, `tests/dom/interact` passes its 103 checks and the frontend suite its 887
+  tests (886 in one run of all of it, and the last one, `Canvas2D.ellipse()`, since its fix; `Tests of the
+  simulator`, below). What a device has and the simulator doesn't was never run: the
+  preset of devices is signed without identity, which no device runs, and haptics, the microphone, the
+  orientation and a network that only has IPv6 are what the roadmap lists (steps H5 and H6).
+  - Tests of the simulator: an application there only reads its own files, so the suites are copied in the
+    documents of the application and given as its arguments (`xcrun simctl install <device>
+    bin-ios-sim/nidium.app`, `tests/jsunittest`, `tests/testrunner.js` and `tests/assert.js` copied to
+    `$(xcrun simctl get_app_container <device> org.nidium.app data)/Documents/tests/`, `README.md` next to
+    `tests`, then `xcrun simctl launch --console --terminate-running-process <device> org.nidium.app
+    tests/jsunittest/unittests.nml --frontend`). `src/Embed` is an image in the executable there
+    (`NIDIUM_EMBED`): a change of the framework needs a build and an install, a change of a test only a copy.
+    The picture tests aren't run (the window is the screen). The simulator has the network of the Mac: the
+    tests server of the Mac is its 127.0.0.1.
+  - What the simulator isn't: its Metal resolves no samples into an IOSurface (a WebGL context has one sample
+    per pixel there, `ANGLEContext::Antialiases()`), has no texture over 8192 (`ANGLEContext::MaxSize()`), no
+    `OES_texture_float_linear`, and VideoToolbox decodes nothing (the CPU does). The process runs as the user
+    of the Mac, whom the system of the simulator has no name for (`process.getOwner()` gives the ids alone).
 - `src/AV`: audio graph & video. Each audio source that reads a file or a stream has its decode thread
   (`AudioSource::decodeThread()`), which fills the ring buffer of the source and sleeps when it's full; `wakeup()` is
   called by what gives it work (open, seek, play, a block read by the graph). The reads of FFmpeg block in
@@ -1269,6 +1299,21 @@ headers from its root (`"include/core/SkCanvas.h"`).
   didn't change either keeps its image. Vertices moved out of the canvas (`setVertexOffset()`) make the IOSurface
   bigger than the canvas, by steps of 64 pixels on the sides that need it: `composeImage()` then gives where the
   image starts (`Composed::origin`). Difference with OpenGL: `u_opacity` doesn't exist (Skia applies the opacity).
+  A shader that reads what the window shows under its canvas (`n_backdrop`, `n_BackdropCoord`, `n_BackdropRect`,
+  and `{ backdropMargin }` of `attachFragmentShader()`: the film look of `demos/showcase/reel`, the glass of the
+  HUDs) gets it there too since 2026-12-21 (it was black: the Reel demo was a black window on a Mac). OpenGL copies
+  the framebuffer just before it draws the canvas; here the image of such a canvas can't be made when the frame
+  lists what it shows, so it's a late image (`CanvasContext::Composed::late`, `lateContent()`, `lateReads()`,
+  `composeLate()`): the frame knows its size, where it reads (`Composed::reads`) and a number for what is drawn
+  there before it (`underOf()`, what the backdrop of a `BackgroundEffect` has too), and has it made when the
+  canvas is drawn, once what is under it was. Skia copies that part of the window, upside down as OpenGL has its
+  textures, in a surface of the layer, ANGLE copies it in a texture of its own to make the mipmaps
+  (`texture2D(n_backdrop, uv, bias)` is a blur), and the copy is kept with its number: a program run again over
+  the same backdrop reads nothing, and a part of the window that draws a canvas which has to read again is
+  enlarged to all it reads, as for an effect. The edge of the backdrop is repeated out of it
+  (`_nm_backdrop2D()`: `setShader()` rewrites the reads of `n_backdrop`, the `texture2D()` of the prologue gives
+  nothing out of a texture). A canvas that is rotated reads the rectangle that holds it. Tests: "Canvas shader,
+  n_backdrop" of `CanvasPixels.js`, also with `NIDIUM_VERIFY_REDRAW=1`.
   The images of the window keep what was drawn in them: a frame only draws what changed (see the frames, in
   Architecture).
 - `NIDIUM_VULKAN` (Linux only, off by default, with `-DNIDIUM_WEBGL_ANGLE=ON` or `-DNIDIUM_WEBGL=OFF`) builds a frontend that draws with Vulkan 1.1:
@@ -1332,6 +1377,11 @@ headers from its root (`"include/core/SkCanvas.h"`).
   names no font, a generic family (`sans-serif`, `serif`, `monospace`, `system-ui`) or a name the system doesn't
   have, its font is the one `TextLayout::ResolveTypeface()` gives (`SkiaContext::updateTypeface()`, since
   2026-12-21: macOS answered Helvetica for a regular "sans-serif", and Helvetica Neue for the other faces).
+  A font another system comes with gets the one of this system that is the same kind
+  (`TextLayout::FamilyLike()`: "Consolas" is Menlo on a Mac, "Menlo" Consolas on Windows, "Georgia" a serif
+  where it's missing), for the 2D context, the paragraphs and the display tree: an application lays out columns
+  with the monospaced font it names (`demos/audio/tracker`, the code of `demos/starters/ide`), and the default
+  font isn't one.
   - Offsets are UTF-16 code units, as in JS. Skia only gives the geometry of whole characters (grapheme clusters: an
     emoji made of several, a letter and its accent): a range that cuts one has no rectangle. `Paragraph::cluster()`
     gives the character of a code unit, `caret()` uses it, and `offsetAt()` (the offset at a point) gives a side
@@ -1372,6 +1422,9 @@ headers from its root (`"include/core/SkCanvas.h"`).
 - The path of a canvas (`m_CurrentPath`) is in device pixels: points are transformed when they are added. Reset the matrix
   before using it.
 - What `save()` must preserve goes in `_State`.
+- A canvas given to `drawImage()` is drawn in its own units (its points, or the pixels of a surface it was
+  given a size for), and so is the part the form with nine arguments takes, as for an `Image` (since
+  2026-12-21: both were in pixels of the surface, twice too big with 2 pixels per point).
 - `Graphics::TextLayout` (`Binding/JSTextLayout.cpp`, used by `<ui-rich-text>`) lays out paragraphs of styled runs
   in frames (columns) around exclusions (rectangles, ellipses, paths) and draws them on a `SkiaContext` (a friend:
   it calls `willDraw()`). Moving an exclusion lays out again only the lines it touches; `RichText.js` checks that an
@@ -1783,8 +1836,17 @@ The binding of the ANGLE implementation (`Binding/JSWebGL.{h,cpp}` and what is g
 - A drawing buffer starts with a depth of one and a stencil of zero, as WebGL says, cleared when it's made
   (`Canvas3DContext::createFBO()`): the surface of ANGLE starts with zeros, and nothing passed the depth test
   until the application cleared.
-- Kept from the binding of 2016: `gl.viewport()` is in the units of the canvas (points for a canvas of nidium
-  that follows its layout, see `getPixelRatio()`), `gl.scissor()` in pixels.
+- The drawing buffer of a canvas of nidium that follows its layout (and of an `autosize` `<canvas>`) has **one
+  pixel per point**, whatever the display has, stretched to the canvas when the window is composed, and
+  `gl.viewport()` counts in pixels of what it draws in, as `gl.scissor()` and the rest of WebGL do (both
+  bindings, since 2026-12-21). What wants the pixels of the display asks for them:
+  `canvas.getContext("webgl2", { pixelRatio: window.devicePixelRatio })` (0.125 to 8, anything else is 1;
+  `JSCanvas::JS_getContext()`, `CanvasHandler::setSurfaceRatio()`), as the 3D of the UI kit, the video player,
+  the default document and the intro of the launcher do. Until then the buffer had the pixels of the display
+  and the viewport was in points, whatever it drew in (the binding of 2016): what was written with one pixel
+  per point (a viewport of the size of the canvas, a framebuffer texture of that size, which is most of the
+  demos) drew four times too big on a Mac, and twice too big in its own framebuffers. The cost is a 3D picture
+  that is softer on such a display until its application asks. A WebGPU canvas isn't changed.
 - `getContext("webgl")` and `"experimental-webgl"` give WebGL 1, `"webgl2"` WebGL 2 (of ANGLE, or of
   `JSWebGL2Legacy.cpp` with the OpenGL of the system; upstream's OpenGL binding gives null, where it gave a
   WebGL 1 context before, and what asks for it believes what it gets). A canvas has one context: asking
@@ -1943,6 +2005,9 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   would go further out is dropped (`BoundScroll()`; until 2026-12-18 all of it was, and with one pixel per
   point a slow gesture, less than a pixel at a time, never left the start). No bounce at the ends yet
   (see the roadmap). On Linux the distance is the notches of SDL (`getScrollWheelStep()`), without gestures.
+  A canvas takes a scroll along the axis it scrolls only (`CanvasHandler::scrollsAlong()`, since 2026-12-21):
+  what goes across a list is left to what scrolls that way around it, and to the application when nothing
+  does, so a finger that goes sideways on a slider inside a scroll area drags the slider.
   A finger of a touch screen is given by its platform as it is (`UIInterface::finger()`, since 2026-12-21, upstream's
   `4a3b5ee0`: SDL makes no mouse of a touch anymore, `SDL_HINT_TOUCH_MOUSE_EVENTS`), and three things are made of
   it there. The application gets each finger: the `finger` event of the window (`JSWindow::finger()`: `phase`,
@@ -2036,10 +2101,18 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   silent but the engine runs: tests read `Sound.meter`. `--volume=<0..1>` and `--mute` scale any application.
 - An application only reads and writes the files of its directory (`File`, `DB`, `require()`...), the ones of
   the directories its `<meta>` lists with `<access>../apps</access>` (one tag each, relative to the NML or absolute;
-  `Path::AllowDir()`, checked with `Path::InAllowedDir()` for the `file` scheme), and what the user chooses:
+  `Path::AllowDir()`, checked with `Path::InAllowedDir()` for the `file` scheme; a directory that doesn't exist
+  yet is allowed as it's written, since 2026-12-21: the folder a demo downloads its assets in, which it asks
+  about before they are there), and what the user chooses:
   a file given by `window.openFileDialog()`, that file only, not its directory (`Path::AllowFile()`, as the
   security-scoped access of macOS), and a directory given by `window.openDirDialog()`. `window.simulateFileDialog(paths)`
   makes the next dialog give `paths` without showing it (null: cancelled), for the tests (`OS.js`).
+- `require("AssetNotice")` (`src/Embed/lib/AssetNotice.js`, `docs/en/guide/getting-started/installing.md`) tells
+  who runs an application that the files its `install.bat` and `install.sh` download aren't there:
+  `check({ name, files, required, detail })` is true when they all are, otherwise it writes what is missing on
+  the console (`[assets] ...`) and shows the command to run over the application, a panel when `required`, a
+  card at the bottom of the window that goes after 20 s or when clicked otherwise. Every demo that downloads
+  something asks it before it reads its files: a new one does too.
 - `private://` is the directory of the application in the cache of the user (`IO::PrivateStream`): the one of its
   `<identifier>` (`com.example.app` → `com/example/app`), else `apps/<directory>-<hash of its path>`.
 - `window.openApplication(path)` starts another nidium (its own process and window) on an NML, relative to the
@@ -2077,8 +2150,9 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   `ctx.fontWeight`, `ctx.fontStyle`, pick the real face of the family (`SkiaContext::updateTypeface()`): bold and italic are
   only faked when the family has no such face.
 - A canvas shader reads what was drawn on its canvas in `n_texture` and can output transparent pixels (premultiplied).
-- A `new Canvas()` with a WebGL context can be added in an element. Leave its viewport alone: the default is right, and
-  `gl.viewport()` with the size in device pixels (what `gl.getParameter(gl.VIEWPORT)` and `gl_FragCoord` use) draws twice too big.
+- A `new Canvas()` with a WebGL context can be added in an element. Its drawing buffer has one pixel per point
+  unless its context asks for more (`{ pixelRatio }`, see the WebGL section): size the viewport and the
+  framebuffers after `gl.drawingBufferWidth` and `gl.drawingBufferHeight`, which is right either way.
 
 ## DOM (work in progress, December 2026)
 
@@ -2369,8 +2443,9 @@ count isn't a goal). Ask before adding what no target application uses.
     WebGL section).
   - `autosize` (attribute, `autoSize` property: of nidium, read when the first context is asked) is what the
     canvases of the framework of 2016 did: the bitmap is the box, with the pixels of the display, a unit is a
-    point (also for `gl.viewport()`), and it follows the size of the box: the element then gets a `resize`
-    event, what was drawn has to be drawn again.
+    point, and it follows the size of the box: the element then gets a `resize` event, what was drawn has to
+    be drawn again. With a WebGL context its drawing buffer has one pixel per point unless the context asks
+    otherwise (`{ pixelRatio }`, see the WebGL section).
   - `ctx.canvas` is the element, a WebGL context has `drawingBufferWidth`/`Height`, and `drawImage()`,
     `createPattern()`, `texImage2D()` and `texSubImage2D()` take a `<canvas>` or an `<img>` (wrapped once on
     the prototypes of nidium, `wrapSources()`).
