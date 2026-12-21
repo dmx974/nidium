@@ -17,6 +17,10 @@
 #pragma comment(lib, "crypt32.lib")
 #endif
 
+#ifdef __APPLE__
+#include <Security/Security.h>
+#endif
+
 /*
     aNULL : ciphers without authentication. The server doesn't need a certificate with
     them, so there would be nothing to verify.
@@ -26,6 +30,8 @@
 /*
     Certificates of the authorities trusted by the system. The default paths of OpenSSL
     are the ones of its own installation, which doesn't exist when it's linked statically.
+    Not read on Apple's systems, where the system checks the certificates itself
+    (nl_ssl_system_verify()), nor on Windows when its store of roots could be read.
 */
 static const char *ca_files[] = {
     "/etc/ssl/cert.pem",                                 /* macOS, Alpine, BSD */
@@ -270,6 +276,127 @@ nl_ssl_t *nl_ssl_init_ctx(const char *cert, const char *key)
     return ssl;
 }
 
+#ifdef __APPLE__
+/* SSL_CERT_FILE or SSL_CERT_DIR is set : OpenSSL checks the certificates against them, as elsewhere */
+static int nl_ssl_authorities_given(void)
+{
+    return getenv(X509_get_default_cert_file_env()) != NULL || getenv(X509_get_default_cert_dir_env()) != NULL;
+}
+
+/*
+    On Apple's systems (macOS, iOS) the certificate of a server is checked by the system, not by OpenSSL
+    against a file : its trust store, with the authorities the user added (iOS has no file of them), and what
+    it knows to be revoked. The chain the server sent and the name it was asked for go to SecTrust ; a
+    refusal is told as the error of OpenSSL that says it (nl_ssl_get_verify_error()).
+
+    SecTrustEvaluateWithError() waits for its answer, which may need the network (an intermediate authority
+    the server didn't send) : the loop waits too, as it does for the handshake's computations.
+*/
+static int nl_ssl_error_of(CFIndex code, CFIndex count, X509 *leaf)
+{
+    switch (code) {
+        case errSecCertificateExpired:
+            return X509_V_ERR_CERT_HAS_EXPIRED;
+        case errSecCertificateNotValidYet:
+            return X509_V_ERR_CERT_NOT_YET_VALID;
+        case errSecHostNameMismatch:
+            return X509_V_ERR_HOSTNAME_MISMATCH;
+        case errSecCertificateRevoked:
+            return X509_V_ERR_CERT_REVOKED;
+        default:
+            /* Alone and signed by itself : "self-signed certificate", as OpenSSL says */
+            if (count == 1 && X509_check_issued(leaf, leaf) == X509_V_OK) {
+                return X509_V_ERR_DEPTH_ZERO_SELF_SIGNED_CERT;
+            }
+
+            return X509_V_ERR_CERT_UNTRUSTED;
+    }
+}
+
+static int nl_ssl_system_verify(X509_STORE_CTX *store, void *arg)
+{
+    SSL *con              = X509_STORE_CTX_get_ex_data(store, SSL_get_ex_data_X509_STORE_CTX_idx());
+    X509 *leaf            = X509_STORE_CTX_get0_cert(store);
+    STACK_OF(X509) *chain = X509_STORE_CTX_get0_untrusted(store);
+    CFMutableArrayRef certificates;
+    CFStringRef name  = NULL;
+    SecPolicyRef policy;
+    SecTrustRef trust = NULL;
+    CFErrorRef error  = NULL;
+    char *ip          = NULL;
+    const char *host;
+    int trusted = 0, i;
+
+    (void)arg;
+
+    /* Not checked (verify off) : nothing to ask */
+    if (con == NULL || leaf == NULL || SSL_get_verify_mode(con) == SSL_VERIFY_NONE) {
+        return 1;
+    }
+
+    certificates = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+
+    /* The certificate of the server first, then the others it sent */
+    for (i = -1; certificates != NULL && i < (chain != NULL ? sk_X509_num(chain) : 0); i++) {
+        X509 *one          = i < 0 ? leaf : sk_X509_value(chain, i);
+        unsigned char *der = NULL;
+        int length;
+
+        if (i >= 0 && X509_cmp(one, leaf) == 0) {
+            continue;
+        }
+
+        if ((length = i2d_X509(one, &der)) > 0) {
+            CFDataRef data              = CFDataCreate(NULL, der, length);
+            SecCertificateRef converted = data != NULL ? SecCertificateCreateWithData(NULL, data) : NULL;
+
+            if (converted != NULL) {
+                CFArrayAppendValue(certificates, converted);
+                CFRelease(converted);
+            }
+
+            if (data != NULL) {
+                CFRelease(data);
+            }
+        }
+
+        OPENSSL_free(der);
+    }
+
+    /* The name (or address) it was asked for : nl_ssl_setup_client() */
+    host = X509_VERIFY_PARAM_get0_host(SSL_get0_param(con), 0);
+
+    if (host == NULL) {
+        host = ip = X509_VERIFY_PARAM_get1_ip_asc(SSL_get0_param(con));
+    }
+
+    if (host != NULL) {
+        name = CFStringCreateWithCString(NULL, host, kCFStringEncodingUTF8);
+    }
+
+    policy = SecPolicyCreateSSL(true, name);
+
+    if (certificates != NULL && CFArrayGetCount(certificates) > 0 && policy != NULL
+        && SecTrustCreateWithCertificates(certificates, policy, &trust) == errSecSuccess) {
+        trusted = SecTrustEvaluateWithError(trust, &error);
+    }
+
+    X509_STORE_CTX_set_error(store, trusted ? X509_V_OK
+                                            : nl_ssl_error_of(error != NULL ? CFErrorGetCode(error) : 0,
+                                                              certificates != NULL ? CFArrayGetCount(certificates) : 0,
+                                                              leaf));
+
+    if (error != NULL) CFRelease(error);
+    if (trust != NULL) CFRelease(trust);
+    if (policy != NULL) CFRelease(policy);
+    if (name != NULL) CFRelease(name);
+    if (certificates != NULL) CFRelease(certificates);
+    OPENSSL_free(ip);
+
+    return trusted;
+}
+#endif
+
 /*
     As usual with OpenSSL, the SSL_CERT_FILE and SSL_CERT_DIR environment variables
     replace the authorities of the system.
@@ -311,6 +438,13 @@ static void nl_ssl_load_authorities(SSL_CTX *ctx)
     int i;
     const char *file = getenv(X509_get_default_cert_file_env());
     const char *dir  = getenv(X509_get_default_cert_dir_env());
+
+#ifdef __APPLE__
+    /* The system checks them (nl_ssl_system_verify()) */
+    if (file == NULL && dir == NULL) {
+        return;
+    }
+#endif
 
     if (file != NULL || dir != NULL) {
         if (SSL_CTX_load_verify_locations(ctx, file, dir) != 1) {
@@ -363,6 +497,12 @@ nl_ssl_t *nl_ssl_init_global_client_ctx()
 
     SSL_CTX_set_min_proto_version(ssl->ctx, TLS1_2_VERSION);
     SSL_CTX_set_verify(ssl->ctx, SSL_VERIFY_PEER, NULL);
+
+#ifdef __APPLE__
+    if (!nl_ssl_authorities_given()) {
+        SSL_CTX_set_cert_verify_callback(ssl->ctx, nl_ssl_system_verify, NULL);
+    }
+#endif
 
     if (SSL_CTX_set_cipher_list(ssl->ctx, CIPHER_LIST) <= 0) {
         NL_ERROR("loop", "[SSL] Failed to set cipher\n");
