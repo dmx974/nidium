@@ -106,6 +106,14 @@ public:
             latencyFrames = static_cast<int>(lowest);
         }
 
+        /*
+            What the device takes at once, until it tells its latency : the
+            backends of macOS and of PulseAudio only know it once their
+            callback ran, and answer 0 frames meanwhile, which was the
+            latency of a context for its first milliseconds.
+        */
+        m_Latency.store(latencyFrames, std::memory_order_relaxed);
+
         int error = cubeb_stream_init(m_Context, &m_Stream, "nidium", nullptr,
                                       nullptr, nullptr, &params, latencyFrames,
                                       &CubebOutput::OnData,
@@ -152,11 +160,12 @@ public:
 
         /*
             A device can't always tell (PulseAudio when the stream has run
-            dry) : what it said last then, so that a clock made from it
+            dry, any of them before its first callback, where the answer is
+            0 frames) : what it said last then, so that a clock made from it
             doesn't jump for the time of one answer. Asked from the audio
             thread and from the main one.
         */
-        if (cubeb_stream_get_latency(m_Stream, &frames) == CUBEB_OK) {
+        if (cubeb_stream_get_latency(m_Stream, &frames) == CUBEB_OK && frames > 0) {
             m_Latency.store(frames, std::memory_order_relaxed);
         } else {
             frames = m_Latency.load(std::memory_order_relaxed);
