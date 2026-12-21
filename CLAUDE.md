@@ -128,7 +128,12 @@ cmake --build --preset release    # desktop and server in bin/
   throws is caught where SDL has AppKit dispatch it (`UICocoaInterface::pollEvents()`) and the next event is
   handled; anything else thrown under the loop ends the application with the reason. Both write the
   exception and its stack on stderr and in `~/Library/Logs/nidium/exceptions.log`: the first thing to read
-  when a window freezes there.
+  when a window freezes there. What it found the first day: SDL takes the aspect ratio of a window away with
+  a ratio of 0 by 0, and AppKit then gives the next size of a window that shows a height that is no number
+  (`UICocoaInterface::setWindowAspectRatio()` takes it away with resize increments instead). Every
+  application that ends has its ratio taken away, so `document.run()` to an application of another size,
+  which is what the launcher of the demos does, left a white window. A hidden window doesn't throw: no test
+  sees it, try the launcher and a demo of another size with a window that shows.
 - `-DNIDIUM_SERVER_NO_FORK=ON` runs the JS in the main process. Use it to debug: otherwise a crashed worker is restarted
   (with a delay up to 16s), and `lldb` with `follow-fork-mode` ends up with hundreds of processes.
 - `build/<preset>/compile_commands.json` is generated for the editors.
