@@ -71,7 +71,7 @@ const ready = AssetNotice.check({
 });
 ```
 
-`folder` names where `install.bat` and `install.sh` are (the folder of the application by default), `timeout` how many seconds an optional notice stays (20; 0 keeps it). `AssetNotice.missing(files)` only lists what isn't there, `AssetNotice.show({ name, missing })` shows the notice for a list the application made itself, and `AssetNotice.close()` removes it.
+`folder` names where `install.bat` and `install.sh` are (the folder of the application by default), `timeout` how many seconds an optional notice stays (20; 0 keeps it). `AssetNotice.missing(files)` only lists what isn't there, `AssetNotice.show({ name, missing })` shows the notice for a list the application made itself, `AssetNotice.command({ folder })` is the line to run on this platform (what the notice shows and a click copies), and `AssetNotice.close()` removes it.
 
 ## 3. Run a demo
 
