@@ -43,6 +43,11 @@ tests/dom/run.sh bench
 passes less stages than the number written in `run.sh`. After making the DOM better: check that nothing went down,
 then `--update` and commit `wpt.expected` with the change.
 
+A line of `wpt.expected` can end with `needs=WebAssembly` (any global): its file isn't run by an engine that
+doesn't have it, and counts as skipped. Without a JIT (`NIDIUM_NO_JIT=1`, what iOS runs) the engine has no
+WebAssembly, which two files of `encoding/` take the `SharedArrayBuffer` constructor from; everything else is
+expected to pass the same there, where the rules are matched by the native style engine.
+
 ## How the files of web-platform-tests are run
 
 One after the other in the same application (`wpt.nml`), not one document each as a browser does:

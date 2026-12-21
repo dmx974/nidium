@@ -1060,22 +1060,27 @@ bool MatchSimple(const Node *node, const Simple &simple, const Selector::Context
             return node->parent() == nullptr;
         case Simple::kEmpty:
             return node->first() == nullptr && !node->hasContent();
+        /*
+            A place among siblings, and a node without a parent has one : it's the first, the last
+            and the only one (Selectors 4 ; level 3 wanted a parent). The root of a document is
+            such a node, and "html:first-child > body" a rule that applies.
+        */
         case Simple::kFirstChild:
-            return node->parent() && node->previous() == nullptr;
+            return node->previous() == nullptr;
         case Simple::kLastChild:
-            return node->parent() && node->next() == nullptr;
+            return node->next() == nullptr;
         case Simple::kOnlyChild:
-            return node->parent() && node->previous() == nullptr && node->next() == nullptr;
+            return node->previous() == nullptr && node->next() == nullptr;
         case Simple::kFirstOfType:
-            return node->parent() && OnlyOfType(node, true, false);
+            return OnlyOfType(node, true, false);
         case Simple::kLastOfType:
-            return node->parent() && OnlyOfType(node, false, true);
+            return OnlyOfType(node, false, true);
         case Simple::kOnlyOfType:
-            return node->parent() && OnlyOfType(node, true, true);
+            return OnlyOfType(node, true, true);
         case Simple::kNthChild:
         case Simple::kNthLastChild:
             /* With "of S" the node is one of the ones that are counted */
-            if (!node->parent() || (simple.list && simple.list->match(node, context) < 0)) {
+            if (simple.list && simple.list->match(node, context) < 0) {
                 return false;
             }
 
@@ -1083,9 +1088,8 @@ bool MatchSimple(const Node *node, const Simple &simple, const Selector::Context
                             simple.a, simple.b);
         case Simple::kNthOfType:
         case Simple::kNthLastOfType:
-            return node->parent()
-                   && MatchNth(IndexAmong(node, simple, simple.pseudo == Simple::kNthLastOfType, true, context),
-                               simple.a, simple.b);
+            return MatchNth(IndexAmong(node, simple, simple.pseudo == Simple::kNthLastOfType, true, context),
+                            simple.a, simple.b);
         case Simple::kIs:
         case Simple::kWhere:
             return simple.list && simple.list->match(node, context) >= 0;

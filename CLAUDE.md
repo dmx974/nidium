@@ -333,6 +333,10 @@ Other tools:
 - `NIDIUM_NO_JIT=1` runs the engine without anything that compiles to machine code (`--jitless`,
   `NidiumJS::Init()`): the interpreter of bytecode alone, no compiler, no compiled regular expressions, no
   WebAssembly. What a platform that forbids it would have (iOS): to see what an application costs there.
+  Everything passes with it on Windows (2026-12-21): the 240 server tests, the 879 frontend ones, and
+  `tests/dom/run.sh` (`interact`, `display`, `styles`, the four targets, and `wpt` without a file that passes
+  less: an expectation of `wpt.expected` can end with `needs=WebAssembly`, and its file isn't run by an engine
+  that has none; two files of `encoding/` take the `SharedArrayBuffer` constructor from it).
 - `NIDIUM_TRACE_FRAMES=1` prints a line each second, from the thread of the display (so also while the main
   one waits), with how many times each stage of a frame ran (`Interface/FrameTrace.h`): the refreshes of the
   display, the loop woken for them, the ticks, the frames needed, run and drawn, the images given to the
@@ -2005,6 +2009,10 @@ count isn't a goal). Ask before adding what no target application uses.
   variable it's `native` when the engine of JS has no JIT (`NIDIUM_NO_JIT`) and `js` otherwise: with
   the JIT, keeping the nodes takes back what the matching gives. `check` does both for each element and prints `[style] MISMATCH` with the element and the
   two lists when they differ: run the suites of `tests/dom` with it after changing either (0 today).
+  Without a JIT `native` is what runs, so `NIDIUM_NO_JIT=1 tests/dom/run.sh` is its test: until 2026-12-21
+  `run.sh styles` failed 43 checks of 71112 that way, the native selectors wanting a parent for a place among
+  siblings (`:first-child`, `:nth-child()`...), which the root of a document hasn't (Selectors 4 doesn't ask
+  for one, nor does `selectors.js`): `html:first-child > body` styled nothing.
   What native needs: the rules, given to a `StyleRules` when the index is made (`buildNative()`: the
   resolved text of each rule, its origin and layer as one number; `signature()` then gives a number for the
   set of rules, whose entries and cache key are made once, `native.sets`); a rule it would read another
@@ -2362,7 +2370,7 @@ as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see be
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.
   `tests/dom/run.sh` (it runs there since 2026-12-18, see `tests/platform.sh`): `react-todo`, `vue-todo` and
-  `vue-sfc` 8 of 8, `three-scene` (three.js on WebGPU) 9 of 9, `wpt` 21694 of 35617 in 1102 files (no file
+  `vue-sfc` 8 of 8, `three-scene` (three.js on WebGPU) 9 of 9, `wpt` 21695 of 35617 in 1102 files (no file
   passes less than `wpt.expected` says), `styles` 71112 of 71112, `interact` 102 of 102, `display` 213 of 213 (its
   checks don't depend on the fonts nor on the keys of a platform: a height is asked to the paragraph, a
   shortcut is the one of `editing.js` for `OS.platform`). An NML of the DOM asks for

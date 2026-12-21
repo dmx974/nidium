@@ -316,7 +316,7 @@ skip css/cssom/CSSStyleSheet-template-adoption.html
 1/7 css/cssom/functional-values-comma.html
 0/1 css/cssom/getComputedStyle-animations-replaced-into-ib-split.html
 4/4 css/cssom/getComputedStyle-basic.html
-3/5 css/cssom/getComputedStyle-calc.html
+4/5 css/cssom/getComputedStyle-calc.html
 skip css/cssom/getComputedStyle-detached-subtree.html
 0/2 css/cssom/getComputedStyle-display-none-001.html
 0/1 css/cssom/getComputedStyle-display-none-002.html
@@ -653,7 +653,7 @@ skip css/selectors/invalidation/fullscreen-pseudo-class-in-has.html
 0/1 css/selectors/invalidation/has-invalidation-after-removing-non-first-element.html
 0/1 css/selectors/invalidation/has-invalidation-first-in-sibling-chain.html
 0/1 css/selectors/invalidation/has-invalidation-for-wiping-an-element.html
-0/6 css/selectors/invalidation/has-non-identifying-compound-insertion.html
+6/6 css/selectors/invalidation/has-non-identifying-compound-insertion.html
 0/4 css/selectors/invalidation/has-pseudo-element-subject-child-mutation.html
 0/1 css/selectors/invalidation/has-pseudoclass-only.html
 0/2 css/selectors/invalidation/has-shared-argument-multiple-rules.html
@@ -1281,7 +1281,7 @@ skip dom/traversal/TreeWalker-acceptNode-filter-cross-realm.html
 6/6 encoding/api-replacement-encodings.any.js
 6/6 encoding/api-surrogates-utf8.any.js
 1/1 encoding/encodeInto-tail-unmodified.any.js
-110/111 encoding/encodeInto.any.js
+110/111 encoding/encodeInto.any.js needs=WebAssembly
 0/1 encoding/idlharness.any.js
 0/38 encoding/iso-2022-jp-decoder.any.js
 0/12 encoding/replacement-encodings.any.js
@@ -1296,7 +1296,7 @@ skip dom/traversal/TreeWalker-acceptNode-filter-cross-realm.html
 2/4 encoding/textdecoder-ignorebom.any.js
 6/222 encoding/textdecoder-labels.any.js
 7/108 encoding/textdecoder-mistakes.any.js
-12/32 encoding/textdecoder-streaming.any.js
+12/32 encoding/textdecoder-streaming.any.js needs=WebAssembly
 0/10 encoding/textdecoder-utf16-surrogates.any.js
 41/79 encoding/textencoder-constructor-non-utf.any.js
 7/7 encoding/textencoder-utf16-surrogates.any.js

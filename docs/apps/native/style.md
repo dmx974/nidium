@@ -202,6 +202,8 @@ have, `:where()` for nothing.
 - Names are compared as they are unless the node `foldsCase`: `Item` isn't `item`.
 - Ids and classes always have a case.
 - A namespace that would have to be declared (`svg|a`) isn't a selector: only `*|a` and `|a` are.
-- `:root` is any node without a parent: a node that was just made, or removed, is one.
+- `:root` is any node without a parent: a node that was just made, or removed, is one. Such a node has no
+  sibling, so it's also `:first-child`, `:last-child`, `:only-child` and `:nth-child(1)`, as Selectors 4 says
+  (`root:first-child > item` matches the items of a root).
 - Nothing tells you when what a node matches changes: ask again after you changed the tree or a state.
 - Numbers in `an+b` are kept up to a billion.

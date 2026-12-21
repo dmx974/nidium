@@ -213,7 +213,15 @@ TEST(Style, TreePseudoClasses)
     EXPECT_FALSE(Matches(t.b, ":first-child"));
     EXPECT_TRUE(Matches(t.note, ":last-child"));
     EXPECT_TRUE(Matches(t.label, ":only-child"));
-    EXPECT_FALSE(Matches(t.root, ":first-child"));
+    /* A node without a parent has no sibling : the first, the last, the only one (Selectors 4) */
+    EXPECT_TRUE(Matches(t.root, ":first-child"));
+    EXPECT_TRUE(Matches(t.root, ":last-child"));
+    EXPECT_TRUE(Matches(t.root, ":only-child"));
+    EXPECT_TRUE(Matches(t.root, ":only-of-type"));
+    EXPECT_TRUE(Matches(t.root, ":nth-child(1)"));
+    EXPECT_FALSE(Matches(t.root, ":nth-child(2)"));
+    EXPECT_TRUE(Matches(t.root, ":nth-last-of-type(odd)"));
+    EXPECT_TRUE(Matches(t.list, ":first-child > list"));
     EXPECT_TRUE(Matches(t.c, ":last-of-type"));
     EXPECT_TRUE(Matches(t.note, ":only-of-type"));
     EXPECT_TRUE(Matches(t.a, ":first-of-type"));

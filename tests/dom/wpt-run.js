@@ -9,7 +9,12 @@
     compares the number of tests each one passes with wpt.expected :
 
         <passed>/<total> <file>
+        <passed>/<total> <file> needs=WebAssembly
         skip <file>             (not run : hangs, or needs what can't be given)
+
+    A file that needs something of the engine isn't run where the engine doesn't have
+    it : WebAssembly without a JIT (NIDIUM_NO_JIT=1, and iOS), which two files of
+    encoding/ take the SharedArrayBuffer constructor from, as the tests of the web do.
 
     Options : --filter <text> (files whose path has it), --verbose (the tests
     that fail), --update (writes wpt.expected again, for the files that ran)
@@ -355,6 +360,16 @@ async function main() {
 
         if (match[1] == "skip") {
             counters.skipped++;
+            continue;
+        }
+
+        const needs = /\bneeds=(\w+)/.exec(match[5]);
+
+        if (needs && typeof globalThis[needs[1]] == "undefined") {
+            counters.skipped++;
+            if (options.verbose) {
+                console.log(`skipped ${file}: this engine has no ${needs[1]}`);
+            }
             continue;
         }
 
