@@ -1042,6 +1042,8 @@ bool Canvas2DContext::JS_drawImage(v8::Isolate *cx, JSCallArgs &args)
     double x, y, width, height;
     int sx, sy, swidth, sheight;
     int need_free = 0;
+    /* The pixels a unit of the source has : one for an image, what its context says for a canvas */
+    double sourceRatio = 1;
 
     NIDIUM_LOG_2D_CALL();
     v8::Local<v8::Object> jsimage;
@@ -1072,6 +1074,17 @@ bool Canvas2DContext::JS_drawImage(v8::Isolate *cx, JSCallArgs &args)
         }
 
         need_free = 1;
+
+        /*
+            A canvas is drawn as it is : its size and the part that is taken
+            of it are in its own units, whatever pixels its surface has for
+            each (two or three on some displays). Until 2026-12-21 they were
+            pixels of the surface : without a size a canvas came out two or
+            three times as big, and a part of it was another part.
+        */
+        if (drawctx->getPixelRatio() > 0) {
+            sourceRatio = drawctx->getPixelRatio();
+        }
     } else if (jsimage.IsEmpty() || !JSImage::InstanceOf(jsimage)
                || (image = JSImage::JSObjectToImage(jsimage)) == NULL) {
 
@@ -1081,14 +1094,19 @@ bool Canvas2DContext::JS_drawImage(v8::Isolate *cx, JSCallArgs &args)
 
     switch (args.length()) {
         case 3:
-            m_Skia->drawImage(image, x, y);
+            if (sourceRatio != 1) {
+                m_Skia->drawImage(image, x, y, image->getWidth() / sourceRatio, image->getHeight() / sourceRatio);
+            } else {
+                m_Skia->drawImage(image, x, y);
+            }
             break;
         case 5:
             m_Skia->drawImage(image, x, y, width, height);
             break;
         case 9:
-            m_Skia->drawImage(image, sx, sy, swidth, sheight, x, y, width,
-                               height);
+            m_Skia->drawImage(image, static_cast<int>(lround(sx * sourceRatio)), static_cast<int>(lround(sy * sourceRatio)),
+                              static_cast<int>(lround(swidth * sourceRatio)), static_cast<int>(lround(sheight * sourceRatio)),
+                              x, y, width, height);
             break;
         default:
             break;

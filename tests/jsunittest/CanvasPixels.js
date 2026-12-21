@@ -321,6 +321,21 @@ Tests.register("Canvas2D drawImage (Canvas)", function() {
     ctx.drawImage(canvas, 10, 10, 50, 50);
     assertPixel(ctx, 30, 30, RED);
     assertPixel(ctx, 70, 70, TRANSPARENT);
+
+    // Without a size a canvas is drawn at its own, whatever pixels its surface has for each of its units
+    ctx = create();
+    ctx.drawImage(canvas, 10, 10);
+    assertPixel(ctx, 27, 27, RED, "a canvas at its own size");
+    assertPixel(ctx, 33, 33, TRANSPARENT, "and no more");
+
+    // And a part of it is taken in its units
+    source.fillStyle = "blue";
+    source.fillRect(10, 10, 10, 10);
+    ctx = create();
+    ctx.drawImage(canvas, 10, 10, 10, 10, 0, 0, 40, 40);
+    assertPixel(ctx, 4, 4, BLUE, "a part of a canvas");
+    assertPixel(ctx, 36, 36, BLUE, "a part of a canvas, its other corner");
+    assertPixel(ctx, 44, 44, TRANSPARENT, "the part, stretched to what is asked");
 });
 
 Tests.register("Canvas2D arc & arcTo (fractional coordinates)", function() {
@@ -873,8 +888,9 @@ Tests.registerAsync("WebGL contexts", function(next) {
         assertColor(screen(120, 60), RED, "triangle");
         assertColor(screen(160, 20), BLUE, "out of the triangle");
 
-        // The edge goes through the middle of these pixels : some of their samples are covered
-        for (var i = 10; i < 50; i += 10) {
+        // The edge goes through the middle of these pixels : some of their samples are covered, where a canvas
+        // has samples (not in the simulator of iOS : the attributes of a context tell)
+        for (var i = 10; first.gl.getContextAttributes().antialias && i < 50; i += 10) {
             var color = screen(110 + i, 10 + i);
             Assert(color[0] > 40 && color[0] < 215 && color[2] > 40 && color[2] < 215,
                 "The edge of the triangle isn't antialiased : " + color);
@@ -1213,8 +1229,9 @@ Tests.registerAsync("WebGL drawing buffer that isn't preserved", function(next) 
             // What only reads changes nothing of what is shown ; what draws a part shows that part alone
             var gl = contexts[1];
 
+            // A scissor is in pixels : two points of the corner, on any display
             gl.enable(gl.SCISSOR_TEST);
-            gl.scissor(0, 0, 4, 4);
+            gl.scissor(0, 0, 2 * RATIO, 2 * RATIO);
             gl.clearColor(0, 1, 0, 1);
             gl.clear(gl.COLOR_BUFFER_BIT);
             Assert.equal(gl.getError(), 0);
@@ -2061,9 +2078,9 @@ Tests.register("Canvas2D arguments", function() {
 
     ctx.beginPath();
     ctx.rect(10, 10, 20, 20);
-    // The point is in device pixels : these two give the same answer at 1x and 2x
-    Assert.strictEqual(ctx.isPointInPath(25, 25), true, "isPointInPath() inside");
-    Assert.strictEqual(ctx.isPointInPath(45, 15), false, "isPointInPath() outside");
+    // The point is in device pixels
+    Assert.strictEqual(ctx.isPointInPath(20 * RATIO, 20 * RATIO), true, "isPointInPath() inside");
+    Assert.strictEqual(ctx.isPointInPath(45 * RATIO, 15 * RATIO), false, "isPointInPath() outside");
 });
 
 Tests.register("WebGL arguments", function() {
@@ -2868,9 +2885,15 @@ Tests.register("Canvas2D.ellipse()", function() {
     dtx.fillStyle = "red";
     dtx.fill(p);
     draw(45, 25, 0.6, 0.3, 5.1);
-    var a = ctx.getImageData(0, 0, 120, 80).data, b = dtx.getImageData(0, 0, 120, 80).data, diff = 0;
-    for (var i = 0; i < a.length; i++) diff += a[i] != b[i];
-    Assert.strictEqual(diff, 0, "the same pixels as Path2D.ellipse()");
+    // One is made of points in pixels, the other is scaled when it's drawn : the same numbers where a point times
+    // the ratio is exact (1, 2), and the edge off by a level or two of its antialiasing where it isn't (3)
+    var a = ctx.getImageData(0, 0, 120, 80).data, b = dtx.getImageData(0, 0, 120, 80).data, diff = 0, worst = 0;
+    for (var i = 0; i < a.length; i++) {
+        diff += a[i] != b[i];
+        worst = Math.max(worst, Math.abs(a[i] - b[i]));
+    }
+    Assert.ok(RATIO == 1 || RATIO == 2 ? diff == 0 : worst <= 4,
+              "the same pixels as Path2D.ellipse() : " + diff + " values differ, by " + worst + " at most");
 
     Assert.throws(function() { ctx.ellipse(10, 10, -1, 5, 0, 0, 1); }, "a negative radius throws");
 });
