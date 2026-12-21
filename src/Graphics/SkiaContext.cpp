@@ -1154,11 +1154,16 @@ void SkiaContext::drawWithShadow(const SkPaint &paint, F draw)
         shadowPaint.setAlphaf(shadowPaint.getAlphaf() * paint.getAlphaf());
         shadowPaint.setShader(nullptr);
         shadowPaint.setMaskFilter(SkMaskFilter::MakeBlur(
-            kNormal_SkBlurStyle, BlurToSigma(shadow.m_Blur), false));
+            kNormal_SkBlurStyle, BlurToSigma(shadow.m_Blur) * m_Ratio, false));
 
         canvas->save();
-        /* Neither the offset nor the blur are affected by the transformation */
-        canvas->setMatrix(getMatrix().postTranslate(shadow.m_X, shadow.m_Y));
+        /*
+            Neither the offset nor the blur are affected by the transformation.
+            They are in the units of the context, so in pixels of the display
+            here : with 2 pixels per point a shadow was half as far and half
+            as blurred as the one of a box nidium paints.
+        */
+        canvas->setMatrix(getMatrix().postTranslate(shadow.m_X * m_Ratio, shadow.m_Y * m_Ratio));
         draw(canvas, shadowPaint);
         canvas->restore();
     }
@@ -2077,11 +2082,12 @@ void SkiaContext::drawImageWithShadow(Image *image, F draw)
     if (shadow.m_Blur > 0 && SkColorGetA(shadow.m_Color) != 0) {
         /* The shadow follows the transparency of the image */
         SkMatrix matrix = getMatrix();
-        SkScalar sigma  = BlurToSigma(shadow.m_Blur);
+        SkScalar sigma  = BlurToSigma(shadow.m_Blur) * m_Ratio;
         SkPaint layerPaint(paint);
 
+        /* In pixels of the display : the layer has no matrix */
         layerPaint.setImageFilter(SkImageFilters::DropShadowOnly(
-            shadow.m_X, shadow.m_Y, sigma, sigma, shadow.m_Color, nullptr));
+            shadow.m_X * m_Ratio, shadow.m_Y * m_Ratio, sigma, sigma, shadow.m_Color, nullptr));
 
         canvas->save();
         canvas->resetMatrix();

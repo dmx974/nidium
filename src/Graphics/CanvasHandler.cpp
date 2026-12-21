@@ -1852,7 +1852,7 @@ bool CanvasHandler::boxAround(float ratio, SkRect *area) const
         float pad = ceilf(BoxBlurToSigma(box.shadowBlur) * ratio * 3.0f);
 
         area->join(
-            rect.makeOffset(box.shadowX, box.shadowY).makeOutset(pad, pad));
+            rect.makeOffset(box.shadowX * ratio, box.shadowY * ratio).makeOutset(pad, pad));
     }
 
     return true;
@@ -1900,10 +1900,11 @@ void CanvasHandler::paintBox(SkCanvas *canvas,
             drawn again gets the pixels the whole window would. A blurred mask
             is made for what is drawn of it, and differs from a part to another.
         */
-        if (!DrawAnalyticalShadow(canvas, ox + box.shadowX, oy + box.shadowY, w,
-                                  h, radius, sigma, box.shadowColor, bgAlpha)) {
-            SkRect rect
-                = SkRect::MakeXYWH(ox + box.shadowX, oy + box.shadowY, w, h);
+        /* The offset is in points as the blur is : it was in pixels of the display */
+        float sx = box.shadowX * ratio, sy = box.shadowY * ratio;
+
+        if (!DrawAnalyticalShadow(canvas, ox + sx, oy + sy, w, h, radius, sigma, box.shadowColor, bgAlpha)) {
+            SkRect rect = SkRect::MakeXYWH(ox + sx, oy + sy, w, h);
             SkPaint paint;
 
             paint.setAntiAlias(true);

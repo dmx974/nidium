@@ -149,7 +149,8 @@ Tests.register("Canvas2D shadows", function() {
     ctx.fillStyle = "red";
     ctx.shadowColor = "blue";
     ctx.shadowBlur = 2;
-    ctx.shadowOffsetX = 30 * RATIO;
+    // In the units of the context, as the rectangle is (in pixels of the display until 2026-12-21)
+    ctx.shadowOffsetX = 30;
     ctx.fillRect(10, 10, 20, 20);
     assertPixel(ctx, 20, 20, RED);
     assertPixel(ctx, 50, 20, BLUE, "shadow");
@@ -632,7 +633,7 @@ Tests.registerAsync("Canvas2D drawImage & patterns", function(next) {
         ctx = create();
         ctx.shadowColor = "lime";
         ctx.shadowBlur = 1;
-        ctx.shadowOffsetX = 50 * RATIO;
+        ctx.shadowOffsetX = 50;
         ctx.drawImage(img, 0, 0, 40, 40);
         assertPixel(ctx, 20, 10, pixel(ctx, 20, 30), "image with a shadow");
         assertPixel(ctx, 70, 20, GREEN, "shadow of an image");
@@ -3185,7 +3186,7 @@ Tests.registerAsync("Canvas without surface, record kept as an image", function(
     ctx.fillStyle = "red";
     ctx.shadowColor = "blue";
     ctx.shadowBlur = 2;
-    ctx.shadowOffsetY = 20 * RATIO;
+    ctx.shadowOffsetY = 20;
     ctx.fillRect(0, 0, 40, 10);
 
     // Frames are only drawn when something happens
