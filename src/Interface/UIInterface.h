@@ -350,6 +350,13 @@ public:
         Run the NML at the specified path
     */
     virtual bool runApplication(const char *path);
+    /*
+        The application can't be run (its NML is missing, can't be read or isn't valid, there is no
+        window) : |reason| says why, and |told| that an alert already said what is wrong (the error
+        of a parser). Here an alert says it, unless one did, and the process ends ; a platform where
+        a process that ends looks like a crash (a phone) shows it instead and goes on.
+    */
+    virtual void applicationFailed(const char *reason, bool told = false);
 
     /*
         Stop the current running nml application
@@ -1064,6 +1071,9 @@ private:
     unsigned m_FrameFenceIdx = 0;
 };
 // }}}
+
+/* The interface of the window of the process (set by its main()) */
+extern UIInterface *__NidiumUI;
 
 } // namespace Interface
 } // namespace Nidium

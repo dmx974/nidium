@@ -692,7 +692,11 @@ Other tools:
   Windows, macOS and Linux: everything that calls SDL for the window (`handleEvent()`, `turnEvent()`,
   `WatchEvents()`, `systemEvent()`, the mouse capture, the hit test of `onNMLLoaded()`), and
   `UIWindowsInterface`, `UICocoaInterface` and `UIX11Interface` derive from it. A behavior that is the same
-  whatever makes the window goes in `UIInterface`, never in the SDL class.
+  whatever makes the window goes in `UIInterface`, never in the SDL class. An application that can't be run
+  (its NML is missing, can't be read or isn't valid, no window could be made) goes through
+  `UIInterface::applicationFailed(reason, told)` (since 2026-12-21, after upstream's `1cdfa1bc`): here an alert
+  says why, unless one already said what is wrong (`told`: the error of the parser of the NML), and the process
+  ends; a platform where a process that ends looks like a crash (a phone) overrides it to show the reason.
 - `src/AV`: audio graph & video. Each audio source that reads a file or a stream has its decode thread
   (`AudioSource::decodeThread()`), which fills the ring buffer of the source and sleeps when it's full; `wakeup()` is
   called by what gives it work (open, seek, play, a block read by the graph). The reads of FFmpeg block in
