@@ -439,14 +439,23 @@ window.addEventListener("load", async () => {
 
         inner.style.cssText = "display: block; width: 150px; height: 40px; border: 0; padding: 0; margin: 0;";
         scroller.insertBefore(inner, scroller.children[1]);
-        window.touch("start", 1, 100, 200);
-        window.touch("end", 1, 100, 200);
+
+        /*
+            What stops the scroll the finger before threw, next to the field (which is 150 wide) : on a
+            machine slow enough for that scroll to have ended, it's a tap, which focuses what it's on
+            (a macOS runner of the CI, where these two checks failed while the tap was on the field)
+        */
+        const stop = () => {
+            window.touch("start", 1, 180, 200);
+            window.touch("end", 1, 180, 200);
+        };
+
+        stop();
         scroller.scrollTop = 0;
         await draw();
         await upwards();
         check("a finger that scrolls from a field doesn't focus it", `${scroller.scrollTop > 20} ${document.activeElement === inner}`, "true false");
-        window.touch("start", 1, 100, 200);
-        window.touch("end", 1, 100, 200);
+        stop();
         scroller.scrollTop = 0;
         await draw();
         window.touch("start", 1, 100, 200);
