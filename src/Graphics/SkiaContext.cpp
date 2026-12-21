@@ -718,8 +718,8 @@ sk_sp<SkTypeface> SkiaContext::CreateTypeface(const void *data, size_t len)
 
 void SkiaContext::initPaints()
 {
-    static sk_sp<SkTypeface> defaultTypeface
-        = GetFontMgr()->legacyMakeTypeface("sans-serif", SkFontStyle());
+    /* The font of a text that names none, the same as rich text has */
+    static sk_sp<SkTypeface> defaultTypeface = TextLayout::ResolveTypeface("sans-serif", 400, false, true);
 
     for (SkPaint *paint : { PAINT, PAINT_STROKE }) {
         paint->setColor(SK_ColorBLACK);
@@ -2429,6 +2429,18 @@ static std::string FirstFamily(const std::string &families)
     return families.substr(a, b - a);
 }
 
+/* The names TextLayout::ResolveTypeface() gives a family of the platform */
+static bool IsGenericFamily(const std::string &name)
+{
+    for (const char *generic : { "sans-serif", "serif", "monospace", "system-ui" }) {
+        if (strcasecmp(name.c_str(), generic) == 0) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void SkiaContext::updateTypeface()
 {
     const std::string families = m_State->m_FontFamily.empty() ? "sans-serif" : m_State->m_FontFamily;
@@ -2437,16 +2449,19 @@ void SkiaContext::updateTypeface()
     JSDocument *doc            = JSDocument::GetInstanceSingleton();
     sk_sp<SkTypeface> tf;
 
-    if (weight != 400 || italic || families.find(',') != std::string::npos) {
+    std::string first = FirstFamily(families);
+    const char *str   = first.c_str();
+
+    if (weight != 400 || italic || families.find(',') != std::string::npos || IsGenericFamily(first)) {
         /*
             The face of the family that has this weight and this style, in
-            the first family of the list that exists.
+            the first family of the list that exists. A generic family is
+            the one rich text has for it : the system knows no "sans-serif"
+            (macOS answered Helvetica for the regular face, where the bold
+            one and every other text had Helvetica Neue).
         */
         tf = TextLayout::ResolveTypeface(families, weight, italic, false);
     }
-
-    std::string first = FirstFamily(families);
-    const char *str   = first.c_str();
 
     /* The name alone, as before the weights : it can be the name of a face ("Segoe UI Semibold") */
     if (!tf && doc && !first.empty()) {
@@ -2466,8 +2481,20 @@ void SkiaContext::updateTypeface()
         if (found != systemFonts.end()) {
             tf = found->second;
         } else {
-            /* Returns the default font when there is no font named |str| */
+            /* Returns the default font of the system when there is no font named |str| */
             tf = GetFontMgr()->legacyMakeTypeface(str, SkFontStyle());
+
+            /*
+                Which isn't always the one a text without a font has (macOS :
+                Helvetica, where it's Helvetica Neue) : a name that is no
+                family of the system gets that one, as rich text does.
+            */
+            static sk_sp<SkTypeface> systemDefault = GetFontMgr()->legacyMakeTypeface(nullptr, SkFontStyle());
+
+            if (!tf || (systemDefault && tf->uniqueID() == systemDefault->uniqueID()
+                        && !GetFontMgr()->matchFamilyStyle(str, SkFontStyle()))) {
+                tf = TextLayout::ResolveTypeface("", 400, false, true);
+            }
 
             if (systemFonts.size() >= 256) {
                 systemFonts.clear();

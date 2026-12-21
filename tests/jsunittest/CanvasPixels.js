@@ -383,17 +383,26 @@ function textInk(text, setup, method) {
     return b;
 }
 
-// The first family whose font does |what| to |text| : fewer glyphs ("liga"), or a narrower line ("kern")
+// The first family whose font does |what| to |text| : fewer glyphs ("liga"), or a narrower line ("kern").
+// A ligature that has another width than its letters first : it's then a glyph of its own for sure, where
+// the "fi" of Helvetica Neue is drawn as its two letters are, pixel for pixel
 function fontThat(what, text) {
     var probe = new TextLayout({});
     var names = ["sans-serif", "Calibri", "Times New Roman", "Helvetica Neue", "Hoefler Text", "Baskerville", "Georgia", "serif"];
+    var merged;
 
     for (var i = 0; i < names.length; i++) {
         var r = probe.__shape(text, {font: names[i], size: 60});
-        if (what == "liga" ? r.glyphs < text.length : r.width < r.plain.width - 6) {
-            return names[i];
+
+        if (what == "kern") {
+            if (r.width < r.plain.width - 6) return names[i];
+        } else if (r.glyphs < text.length) {
+            if (Math.abs(r.width - r.plain.width) > 0.5) return names[i];
+            merged = merged || names[i];
         }
     }
+
+    return merged;
 }
 
 Tests.register("Canvas2D text is kerned", function() {
