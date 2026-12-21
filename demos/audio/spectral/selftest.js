@@ -537,6 +537,16 @@ SpectralApp.on("boot", () => {
         Spectral.allOff();
         await sleep(300);
 
+        // What this display gives, counted while nothing sounds: the two checks below ask the view for nearly every frame
+        // of it (they asked for 150 and 155 frames a second, which a display of 120 Hz never shows)
+        let shown = 0, counting = true;
+        const count = () => { if (counting) { shown++; requestAnimationFrame(count); } };
+        const counted = performance.now();
+        requestAnimationFrame(count);
+        await sleep(700);
+        counting = false;
+        const displayFps = shown * 1000 / (performance.now() - counted);
+
         // The load: 8 low keys of the heaviest preset, 16 384 partials on the audio thread while the view draws them
         App.preset(7);
         Spectral.param("gain", 0.05, 0);
@@ -550,9 +560,9 @@ SpectralApp.on("boot", () => {
         await sleep(quick ? 2300 : 4300);
         const heavy = Spectral.report, load = loads.length ? loads.reduce((s, v) => s + v, 0) / loads.length : 0, under = Spectral.dsp ? Spectral.dsp.underruns - under0 : 0, budget = Spectral.block / Spectral.sampleRate * 1e6;
         const fpsHeavy = fpsSeen.slice();
-        say("load", heavy.voices == 8 && heavy.partials > 12000 && load < budget * 0.8 && under == 0 && Math.min(...fpsHeavy) > 150,
+        say("load", heavy.voices == 8 && heavy.partials > 12000 && load < budget * 0.8 && under == 0 && Math.min(...fpsHeavy) > Math.min(150, displayFps * 0.9),
             heavy.voices + " voices, " + heavy.partials + " partials sounding: the audio thread takes " + load.toFixed(0) + " us of the " + budget.toFixed(0) + " of a block (" + (load / budget * 100).toFixed(0) + " %" +
-            (Spectral.perf ? "" : ", a mean: its clock counts milliseconds") + "), " + under + " underruns; the view: " + fpsHeavy.map((f) => f.toFixed(0)).join(", ") + " fps");
+            (Spectral.perf ? "" : ", a mean: its clock counts milliseconds") + "), " + under + " underruns; the view: " + fpsHeavy.map((f) => f.toFixed(0)).join(", ") + " fps (the display: " + displayFps.toFixed(0) + ")");
         Spectral.allOff();
         Spectral.param("gain", 0.2, 0);
         App.preset(0);
@@ -563,7 +573,7 @@ SpectralApp.on("boot", () => {
         mouse("click", ...center(ui.perform).slice(0, 2), 1);
         await sleep(quick ? 3000 : 8000);
         const live = Spectral.report, morphShown = ui.morph.value, vowelShown = ui.vowel.value;
-        say("performance, live", SpectralPerformance.playing && live.voices >= 5 && vowelShown > 2.5 && (quick || (morphShown > 0.4 && morphShown < 0.95 && Math.abs(Spectral.values.morph - 1) < 1e-9)) && Math.min(...fpsSeen) > 155,
+        say("performance, live", SpectralPerformance.playing && live.voices >= 5 && vowelShown > 2.5 && (quick || (morphShown > 0.4 && morphShown < 0.95 && Math.abs(Spectral.values.morph - 1) < 1e-9)) && Math.min(...fpsSeen) > Math.min(155, displayFps * 0.93),
             (quick ? 3 : 8) + " s in: " + live.voices + " voices, " + live.partials + " partials, the vowel knob at " + vowelShown.toFixed(2) + ", the morph knob at " + morphShown.toFixed(2) + " on its way to " + Spectral.values.morph +
             "; " + fpsSeen.map((f) => f.toFixed(0)).join(", ") + " fps");
         mouse("click", ...center(ui.perform).slice(0, 2), 1);

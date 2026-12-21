@@ -21,6 +21,11 @@ const SpectralGPU = {
         if (!gl.getExtension("EXT_color_buffer_float")) return null;
         const t0 = performance.now(), K = N / 2, bits = Math.round(Math.log2(N)), frames = Math.max(2, Math.floor((pcm.length - N) / hop) + 1);
         const S = this.setup(gl), PW = 4096, PH = Math.ceil(((frames - 1) * hop + N) / PW);
+        // The arrays are numbers, not a picture: uploaded as they are, whatever the context was left with. WebGL
+        // flips and multiplies by its alpha an array too (the table has its twiddles in its alpha): with
+        // UNPACK_PREMULTIPLY_ALPHA_WEBGL left on, the transform was wrong where the binding does as WebGL says.
+        const unpack = [gl.UNPACK_FLIP_Y_WEBGL, gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL].map((name) => [name, gl.getParameter(name)]);
+        for (const [name] of unpack) gl.pixelStorei(name, false);
         const tex = (internal, w, h, format, data) => {
             const t = gl.createTexture();
             gl.bindTexture(gl.TEXTURE_2D, t);
@@ -86,6 +91,7 @@ const SpectralGPU = {
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.bindVertexArray(null);
         gl.depthMask(true);
+        for (const [name, value] of unpack) gl.pixelStorei(name, value);
         for (const t of [sound, tab, a, b, out]) gl.deleteTexture(t);
         for (const f of fbo) gl.deleteFramebuffer(f);
         const t2 = performance.now();
