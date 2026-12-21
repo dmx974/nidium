@@ -701,6 +701,29 @@ bool UICocoaInterface::pollEvents()
     return true;
 }
 
+/*
+    SDL takes a ratio away by giving AppKit a ratio of 0 by 0
+    (Cocoa_SetWindowAspectRatio()). AppKit then works out the next frame of a
+    window that shows with it : a height that is no number, and an exception
+    ("frame={{388, nan}, {1600, nan}}"). Every application that ends has its
+    ratio taken away (stopApplication()), so the next one that had another
+    size, which is what document.run() and the launcher of the demos do, never
+    came : the window stayed and nothing ran in it (until 2026-12-21, with a
+    window that shows only).
+
+    A ratio is taken away as AppKit says : with resize increments, which cancel it.
+*/
+void UICocoaInterface::setWindowAspectRatio(float ratio)
+{
+    SDLUIInterface::setWindowAspectRatio(ratio);
+
+    if (m_Win && m_AspectRatio <= 0.0f) {
+        NSWindow *window = NidiumCocoaWindow(m_Win);
+
+        [window setContentResizeIncrements:NSMakeSize(1.0, 1.0)];
+    }
+}
+
 void UICocoaInterface::runLoop()
 {
     /*

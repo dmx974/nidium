@@ -29,6 +29,8 @@ public:
     void runLoop();
     /* The events of the system, with what AppKit does of an exception one of them throws */
     bool pollEvents() override;
+    /* No ratio is said to AppKit its way : SDL's leaves a ratio of 0 by 0 */
+    void setWindowAspectRatio(float ratio) override;
     void setTitleBarRGBAColor(uint8_t r, uint8_t g, uint8_t b, uint8_t a);
     void setWindowControlsOffset(double x, double y);
     void setTitleBarHidden(int buttonsX, int buttonsY) override;
