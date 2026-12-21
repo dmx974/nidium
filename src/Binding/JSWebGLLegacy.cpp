@@ -1036,6 +1036,134 @@ bool JSWebGLRenderingContext::PixelDataSize(GLenum format,
 
     return true;
 }
+
+/*
+    What WebGL does to an array of pixels and OpenGL doesn't :
+    UNPACK_FLIP_Y_WEBGL (its last row is the first one) and
+    UNPACK_PREMULTIPLY_ALPHA_WEBGL (the colors are multiplied by their alpha,
+    for the types the binding of ANGLE does it for : preparePixels() in
+    JSWebGL.cpp, change both). Until 2026-12-21 this binding only did them
+    to pictures : an array uploaded while one of them was set went as it
+    was, so the same application had other textures here than with ANGLE.
+
+    |out| gets the rows that are taken of |data|, one after the other at the
+    alignment of |store| : nothing else of |store| is about them then. False
+    when there is nothing to copy (no pixel, a format PixelDataSize()
+    doesn't have), and the array is given as it is. |data| has the bytes
+    PixelDataSize() counts for the same arguments.
+*/
+bool JSWebGLRenderingContext::UnpackRows(const uint8_t *data,
+                                         GLenum format,
+                                         GLenum type,
+                                         GLsizei width,
+                                         GLsizei height,
+                                         const WebGLPixelStore &store,
+                                         bool flip,
+                                         bool premultiply,
+                                         std::vector<uint8_t> *out)
+{
+    WebGLPixelStore one;
+    uint64_t pixel = 0;
+
+    one.alignment = 1;
+
+    if (width <= 0 || height <= 0
+        || !PixelDataSize(format, type, 1, 1, 1, one, &pixel) || !pixel) {
+        return false;
+    }
+
+    /*
+        The rows as OpenGL would read them : longer than what is taken of
+        them, with a part skipped (WebGL 2)
+    */
+    size_t bytes    = static_cast<size_t>(pixel);
+    size_t align    = store.alignment > 0 ? store.alignment : 4;
+    size_t rowBytes = static_cast<size_t>(width) * bytes;
+    size_t stride   = (rowBytes + align - 1) / align * align;
+    size_t given
+        = static_cast<size_t>(store.rowLength > 0 ? store.rowLength : width)
+          * bytes;
+    size_t from    = (given + align - 1) / align * align;
+    size_t skipped = static_cast<size_t>(store.skipRows) * from
+                     + static_cast<size_t>(store.skipPixels) * bytes;
+
+    out->assign(stride * static_cast<size_t>(height), 0);
+
+    for (GLsizei row = 0; row < height; row++) {
+        size_t source = static_cast<size_t>(flip ? height - 1 - row : row);
+
+        memcpy(out->data() + row * stride, data + skipped + source * from,
+               rowBytes);
+    }
+
+    if (!premultiply) {
+        return true;
+    }
+
+    for (GLsizei row = 0; row < height; row++) {
+        uint8_t *p = out->data() + row * stride;
+
+        if (type == NGL_UNSIGNED_BYTE
+            && (format == NGL_RGBA || format == NGL_SRGB_ALPHA_EXT)) {
+            for (GLsizei x = 0; x < width; x++, p += 4) {
+                unsigned alpha = p[3];
+
+                if (alpha != 255) {
+                    p[0] = static_cast<uint8_t>((p[0] * alpha + 127) / 255);
+                    p[1] = static_cast<uint8_t>((p[1] * alpha + 127) / 255);
+                    p[2] = static_cast<uint8_t>((p[2] * alpha + 127) / 255);
+                }
+            }
+        } else if (type == NGL_UNSIGNED_BYTE
+                   && format == NGL_LUMINANCE_ALPHA) {
+            for (GLsizei x = 0; x < width; x++, p += 2) {
+                p[0] = static_cast<uint8_t>((p[0] * p[1] + 127) / 255);
+            }
+        } else if (type == NGL_UNSIGNED_SHORT_4_4_4_4) {
+            for (GLsizei x = 0; x < width; x++, p += 2) {
+                uint16_t value;
+
+                memcpy(&value, p, 2);
+
+                unsigned a = value & 0xf;
+                unsigned r = ((value >> 12) & 0xf) * a / 15,
+                         g = ((value >> 8) & 0xf) * a / 15,
+                         b = ((value >> 4) & 0xf) * a / 15;
+
+                value = static_cast<uint16_t>((r << 12) | (g << 8) | (b << 4)
+                                              | a);
+                memcpy(p, &value, 2);
+            }
+        } else if (type == NGL_UNSIGNED_SHORT_5_5_5_1) {
+            /* An alpha of one bit : the color, or nothing */
+            for (GLsizei x = 0; x < width; x++, p += 2) {
+                uint16_t value;
+
+                memcpy(&value, p, 2);
+
+                if ((value & 1) == 0) {
+                    value = 0;
+                    memcpy(p, &value, 2);
+                }
+            }
+        } else if (type == NGL_FLOAT && format == NGL_RGBA) {
+            for (GLsizei x = 0; x < width; x++, p += 16) {
+                float values[4];
+
+                memcpy(values, p, 16);
+                values[0] *= values[3];
+                values[1] *= values[3];
+                values[2] *= values[3];
+                memcpy(p, values, 16);
+            }
+        } else {
+            /* A format without alpha, or a type WebGL has no array of for it */
+            break;
+        }
+    }
+
+    return true;
+}
 // }}}
 
 // {{{ JSWebGLActiveInfo Implementation

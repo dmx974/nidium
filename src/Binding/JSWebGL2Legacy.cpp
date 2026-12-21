@@ -886,6 +886,39 @@ bool JSWebGLRenderingContext::texImage(v8::Isolate *cx, JSCallArgs &args, int di
     const void *pixels = imagePixels;
     /* Where a small typed array of pixels is read */
     JSUtils::ViewStorage storage;
+    /*
+        The rows of an array once flipped or multiplied by their alpha
+        (UnpackRows()) : what pixelStorei() says of the rows of the array
+        isn't about them anymore, but their alignment
+    */
+    std::vector<uint8_t> unpacked;
+    bool tightRows = false;
+    bool flipRows  = this->hasFlag(Canvas3DContext::kUNPACK_FLIP_Y_WEBGL_Flag);
+    bool premultiplyRows
+        = this->hasFlag(Canvas3DContext::kUNPACK_PREMULTIPLY_ALPHA_WEBGL_Flag);
+    /*
+        WebGL 2 : what is skipped and taken of a row is in the row, and of
+        the rows of an image of a volume in the image. OpenGL goes on in the
+        next one.
+    */
+    auto unpackIsValid = [&]() {
+        int64_t rowLength = m_Unpack.rowLength > 0 ? m_Unpack.rowLength : width;
+        int64_t imageHeight
+            = m_Unpack.imageHeight > 0 ? m_Unpack.imageHeight : height;
+
+        if (m_Version < 2
+            || (static_cast<int64_t>(m_Unpack.skipPixels) + width <= rowLength
+                && (dims != 3
+                    || static_cast<int64_t>(m_Unpack.skipRows) + height
+                           <= imageHeight))) {
+            return true;
+        }
+
+        this->generateError(NGL_INVALID_OPERATION,
+                            "more is skipped and taken than a row (or an "
+                            "image) has");
+        return false;
+    };
     bool unpackBuffer
         = !this->getBound(WebGLResource::kBuffer, GL_PIXEL_UNPACK_BUFFER)
                .IsEmpty();
@@ -913,6 +946,19 @@ bool JSWebGLRenderingContext::texImage(v8::Isolate *cx, JSCallArgs &args, int di
                 return true;
             }
 
+            if (!unpackIsValid()) {
+                return true;
+            }
+
+            /* What WebGL does to the rows it's given, it doesn't do to the ones of a buffer */
+            if (flipRows || premultiplyRows) {
+                this->generateError(NGL_INVALID_OPERATION,
+                                    "UNPACK_FLIP_Y_WEBGL and "
+                                    "UNPACK_PREMULTIPLY_ALPHA_WEBGL aren't "
+                                    "for a buffer");
+                return true;
+            }
+
             pixels
                 = reinterpret_cast<const void *>(static_cast<intptr_t>(offset));
         } else if (source->IsObject()) {
@@ -925,12 +971,36 @@ bool JSWebGLRenderingContext::texImage(v8::Isolate *cx, JSCallArgs &args, int di
                 return false;
             }
 
+            if (!unpackIsValid()) {
+                return true;
+            }
+
+            /* Nor to the ones of a volume */
+            if (dims == 3 && (flipRows || premultiplyRows)) {
+                this->generateError(NGL_INVALID_OPERATION,
+                                    "UNPACK_FLIP_Y_WEBGL and "
+                                    "UNPACK_PREMULTIPLY_ALPHA_WEBGL are for "
+                                    "2D");
+                return true;
+            }
+
             /*
                 OpenGL reads what the size, the format and pixelStorei() say,
                 whatever the array has : past its end when it's too small
             */
+            /*
+                The images that are skipped, and how far apart they are, are
+                about a volume : OpenGL ignores them for a 2D texture
+            */
+            WebGLPixelStore read = m_Unpack;
+
+            if (dims != 3) {
+                read.imageHeight = 0;
+                read.skipImages  = 0;
+            }
+
             if (!PixelDataSize(format, type, width, height,
-                               dims == 3 ? depth : 1, m_Unpack, &needed)) {
+                               dims == 3 ? depth : 1, read, &needed)) {
                 this->generateError(NGL_INVALID_ENUM,
                                     "the format or the type of the pixels");
                 return true;
@@ -944,6 +1014,19 @@ bool JSWebGLRenderingContext::texImage(v8::Isolate *cx, JSCallArgs &args, int di
             }
 
             pixels = src.data + srcOffset * src.elementSize;
+
+            /*
+                As WebGL says, and as the binding of ANGLE does : the two
+                are about an array as they are about a picture
+            */
+            if ((flipRows || premultiplyRows)
+                && UnpackRows(static_cast<const uint8_t *>(pixels), format,
+                              type, width, height, m_Unpack, flipRows,
+                              premultiplyRows, &unpacked)) {
+                pixels    = unpacked.data();
+                tightRows = m_Unpack.rowLength || m_Unpack.skipPixels
+                            || m_Unpack.skipRows;
+            }
         } else if (sub) {
             JSUtils::ReportError(cx, "Invalid pixels");
             return false;
@@ -980,6 +1063,12 @@ bool JSWebGLRenderingContext::texImage(v8::Isolate *cx, JSCallArgs &args, int di
         }
     }
 
+    if (tightRows) {
+        GL_CALL(this, PixelStorei(GL_UNPACK_ROW_LENGTH, 0));
+        GL_CALL(this, PixelStorei(GL_UNPACK_SKIP_PIXELS, 0));
+        GL_CALL(this, PixelStorei(GL_UNPACK_SKIP_ROWS, 0));
+    }
+
     if (dims == 2) {
         if (sub) {
             GL_CALL(this, TexSubImage2D(target, level, xoffset, yoffset, width, height,
@@ -998,6 +1087,12 @@ bool JSWebGLRenderingContext::texImage(v8::Isolate *cx, JSCallArgs &args, int di
                                      border, uploadFormat, uploadType, pixels));
         }
 #endif
+    }
+
+    if (tightRows) {
+        GL_CALL(this, PixelStorei(GL_UNPACK_ROW_LENGTH, m_Unpack.rowLength));
+        GL_CALL(this, PixelStorei(GL_UNPACK_SKIP_PIXELS, m_Unpack.skipPixels));
+        GL_CALL(this, PixelStorei(GL_UNPACK_SKIP_ROWS, m_Unpack.skipRows));
     }
 
     if (resetUnpack) {

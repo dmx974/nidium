@@ -126,8 +126,12 @@ the buffer bound to `PIXEL_UNPACK_BUFFER`), or as a picture:
 - a `<video>`: the picture it shows
 - an `ImageData`, or any object with `data` (RGBA bytes, not premultiplied), `width` and `height`
 
-`gl.pixelStorei()` has `UNPACK_FLIP_Y_WEBGL` and `UNPACK_PREMULTIPLY_ALPHA_WEBGL`. As in WebGL 1, a texture
-whose size isn't a power of two is only drawn with `CLAMP_TO_EDGE` and without mipmaps.
+`gl.pixelStorei()` has `UNPACK_FLIP_Y_WEBGL` and `UNPACK_PREMULTIPLY_ALPHA_WEBGL`. They are about a typed
+array as they are about a picture: a table of numbers uploaded while one of them is still set is turned
+upside down, or has its first three components multiplied by the fourth. Set them back to `false` after the
+upload that wanted them. In WebGL 2 they are refused (`INVALID_OPERATION`) for the array of a 3D texture and
+for the pixels of a buffer. As in WebGL 1, a texture whose size isn't a power of two is only drawn with
+`CLAMP_TO_EDGE` and without mipmaps.
 
 ## A context that is lost
 

@@ -699,7 +699,7 @@
 2/2 conformance/textures/misc/cube-map-uploads-out-of-order.html
 1/1 conformance/textures/misc/image-decoder-to-texture.html
 5/5 conformance/textures/misc/mipmap-fbo.html
-3050/8090 conformance/textures/misc/tex-image-and-sub-image-2d-with-array-buffer-view.html
+8090/8090 conformance/textures/misc/tex-image-and-sub-image-2d-with-array-buffer-view.html
 2/2 conformance/rendering/texture-switch-performance.html
 5/6 conformance/textures/misc/tex-image-and-uniform-binding-bugs.html
 2/2 conformance/textures/misc/tex-image-canvas-corruption.html

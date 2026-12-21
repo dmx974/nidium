@@ -718,6 +718,149 @@ Tests.register("WebGL pixels : an array too small is an error, not what is next 
     noError(gl2, "rows that are skipped");
 });
 
+/*
+    UNPACK_FLIP_Y_WEBGL and UNPACK_PREMULTIPLY_ALPHA_WEBGL are about an array of pixels as they are about a picture.
+    Until 2026-12-21 the binding of the OpenGL of the system only did them to pictures : an application that left one
+    of them set had other textures with it than with the binding of ANGLE (a table of floats with something else
+    than an opacity in its alpha, in demos/audio/spectral).
+*/
+Tests.register("WebGL pixels : an array is flipped and multiplied by its alpha when asked, as a picture is", function() {
+    var gl = context(1);
+    var tex = gl.createTexture();
+
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+
+    // Two rows of two pixels : red and a translucent green, then blue and white
+    var pixels = new Uint8Array([
+        255, 0, 0, 255,   0, 255, 0, 128,
+        0, 0, 255, 255,   255, 255, 255, 255
+    ]);
+
+    function upload(flip, premultiply, sub) {
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flip);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, premultiply);
+        if (sub) {
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 2, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 2, 2, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        } else {
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 2, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        }
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+        noError(gl, "an array, flipped " + flip + ", premultiplied " + premultiply);
+    }
+
+    upload(false, false);
+    assertColor(readPixel(gl, 0, 0), [255, 0, 0, 255], "as it is : its first row");
+    assertColor(readPixel(gl, 1, 0), [0, 255, 0, 128], "as it is : not multiplied", 1);
+    assertColor(readPixel(gl, 0, 1), [0, 0, 255, 255], "as it is : its second row");
+
+    upload(true, false);
+    assertColor(readPixel(gl, 0, 0), [0, 0, 255, 255], "UNPACK_FLIP_Y_WEBGL : the last row is the first one");
+    assertColor(readPixel(gl, 1, 1), [0, 255, 0, 128], "UNPACK_FLIP_Y_WEBGL : the first row is the last one", 1);
+
+    upload(false, true);
+    assertColor(readPixel(gl, 1, 0), [0, 128, 0, 128], "UNPACK_PREMULTIPLY_ALPHA_WEBGL", 1);
+    assertColor(readPixel(gl, 0, 0), [255, 0, 0, 255], "UNPACK_PREMULTIPLY_ALPHA_WEBGL : an opaque pixel");
+
+    upload(true, true, true);
+    assertColor(readPixel(gl, 1, 1), [0, 128, 0, 128], "both, with texSubImage2D", 1);
+    assertColor(readPixel(gl, 0, 0), [0, 0, 255, 255], "both, with texSubImage2D : the last row is the first one");
+    Assert.equal(pixels[5], 255, "the array of the application is left as it is");
+
+    // Rows that are aligned : three pixels of three bytes start every 12 bytes, and the last row has 9
+    var rgb = new Uint8Array(12 + 9);
+
+    rgb.set([255, 0, 0, 255, 0, 0, 255, 0, 0], 0);
+    rgb.set([0, 0, 255, 0, 0, 255, 0, 255, 0], 12);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 3, 2, 0, gl.RGB, gl.UNSIGNED_BYTE, rgb);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    noError(gl, "aligned rows, flipped");
+    assertColor(readPixel(gl, 2, 0), [0, 255, 0, 255], "aligned rows, flipped : the end of the last row");
+    assertColor(readPixel(gl, 2, 1), [255, 0, 0, 255], "aligned rows, flipped : the end of the first row");
+
+    // WebGL 2 : a part of longer rows, and floats
+    var gl2 = context(2);
+    var tex2 = gl2.createTexture();
+
+    gl2.bindTexture(gl2.TEXTURE_2D, tex2);
+    gl2.bindFramebuffer(gl2.FRAMEBUFFER, gl2.createFramebuffer());
+
+    // Rows of 3 pixels, of which the last two are taken, after a row that is skipped
+    var rows = new Uint8Array(3 * 3 * 4);
+
+    rows.set([9, 9, 9, 9, 255, 0, 0, 255, 0, 255, 0, 128], 12);
+    rows.set([9, 9, 9, 9, 0, 0, 255, 255, 255, 255, 255, 255], 24);
+    gl2.pixelStorei(gl2.UNPACK_ROW_LENGTH, 3);
+    gl2.pixelStorei(gl2.UNPACK_SKIP_PIXELS, 1);
+    gl2.pixelStorei(gl2.UNPACK_SKIP_ROWS, 1);
+    gl2.pixelStorei(gl2.UNPACK_FLIP_Y_WEBGL, true);
+    gl2.pixelStorei(gl2.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl2.texImage2D(gl2.TEXTURE_2D, 0, gl2.RGBA, 2, 2, 0, gl2.RGBA, gl2.UNSIGNED_BYTE, rows);
+    gl2.framebufferTexture2D(gl2.FRAMEBUFFER, gl2.COLOR_ATTACHMENT0, gl2.TEXTURE_2D, tex2, 0);
+    noError(gl2, "a part of longer rows, flipped and premultiplied");
+    assertColor(readPixel(gl2, 0, 0), [0, 0, 255, 255], "a part of longer rows : the last row is the first one");
+    assertColor(readPixel(gl2, 1, 1), [0, 128, 0, 128], "a part of longer rows : multiplied", 1);
+    Assert.equal(gl2.getParameter(gl2.UNPACK_ROW_LENGTH), 3, "UNPACK_ROW_LENGTH is what the application set");
+    Assert.equal(gl2.getParameter(gl2.UNPACK_SKIP_PIXELS), 1, "UNPACK_SKIP_PIXELS is what the application set");
+
+    // What is skipped and taken of a row is in the row
+    gl2.pixelStorei(gl2.UNPACK_SKIP_PIXELS, 2);
+    gl2.texImage2D(gl2.TEXTURE_2D, 0, gl2.RGBA, 2, 2, 0, gl2.RGBA, gl2.UNSIGNED_BYTE, new Uint8Array(64));
+    Assert.equal(gl2.getError(), gl2.INVALID_OPERATION, "two pixels after the second one of a row of three");
+    gl2.pixelStorei(gl2.UNPACK_ROW_LENGTH, 0);
+    gl2.pixelStorei(gl2.UNPACK_SKIP_PIXELS, 0);
+    gl2.pixelStorei(gl2.UNPACK_SKIP_ROWS, 0);
+
+    // The two aren't for a volume, nor for the pixels of a buffer
+    gl2.bindTexture(gl2.TEXTURE_3D, gl2.createTexture());
+    gl2.texImage3D(gl2.TEXTURE_3D, 0, gl2.RGBA, 2, 2, 1, 0, gl2.RGBA, gl2.UNSIGNED_BYTE, pixels);
+    Assert.equal(gl2.getError(), gl2.INVALID_OPERATION, "an array for a volume while they are set");
+    gl2.texImage3D(gl2.TEXTURE_3D, 0, gl2.RGBA, 2, 2, 1, 0, gl2.RGBA, gl2.UNSIGNED_BYTE, null);
+    noError(gl2, "a volume without pixels while they are set");
+
+    var buffer = gl2.createBuffer();
+
+    gl2.bindBuffer(gl2.PIXEL_UNPACK_BUFFER, buffer);
+    gl2.bufferData(gl2.PIXEL_UNPACK_BUFFER, pixels, gl2.STATIC_DRAW);
+    gl2.texImage2D(gl2.TEXTURE_2D, 0, gl2.RGBA, 2, 2, 0, gl2.RGBA, gl2.UNSIGNED_BYTE, 0);
+    Assert.equal(gl2.getError(), gl2.INVALID_OPERATION, "the pixels of a buffer while they are set");
+    gl2.pixelStorei(gl2.UNPACK_FLIP_Y_WEBGL, false);
+    gl2.pixelStorei(gl2.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl2.texImage2D(gl2.TEXTURE_2D, 0, gl2.RGBA, 2, 2, 0, gl2.RGBA, gl2.UNSIGNED_BYTE, 0);
+    noError(gl2, "the pixels of a buffer");
+    gl2.bindBuffer(gl2.PIXEL_UNPACK_BUFFER, null);
+
+    // The images that are skipped are the ones of a volume : a 2D texture takes its array from its start
+    gl2.pixelStorei(gl2.UNPACK_SKIP_IMAGES, 1);
+    gl2.texImage2D(gl2.TEXTURE_2D, 0, gl2.RGBA, 2, 2, 0, gl2.RGBA, gl2.UNSIGNED_BYTE, pixels);
+    noError(gl2, "UNPACK_SKIP_IMAGES and a 2D texture");
+    gl2.pixelStorei(gl2.UNPACK_SKIP_IMAGES, 0);
+    gl2.framebufferTexture2D(gl2.FRAMEBUFFER, gl2.COLOR_ATTACHMENT0, gl2.TEXTURE_2D, tex2, 0);
+    assertColor(readPixel(gl2, 0, 0), [255, 0, 0, 255], "UNPACK_SKIP_IMAGES and a 2D texture : its first pixel");
+
+    // Floats : what a table has in its alpha multiplies the rest, when asked
+    if (gl2.getExtension("EXT_color_buffer_float")) {
+        var table = new Float32Array([0.5, 1, 2, 0.5]);
+
+        gl2.pixelStorei(gl2.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+        gl2.texImage2D(gl2.TEXTURE_2D, 0, gl2.RGBA32F, 1, 1, 0, gl2.RGBA, gl2.FLOAT, table);
+        gl2.pixelStorei(gl2.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        gl2.framebufferTexture2D(gl2.FRAMEBUFFER, gl2.COLOR_ATTACHMENT0, gl2.TEXTURE_2D, tex2, 0);
+        noError(gl2, "floats, premultiplied");
+        assertColor(readPixel(gl2, 0, 0, gl2.FLOAT), [0.25, 0.5, 1, 0.5], "floats, premultiplied", 0.001);
+
+        gl2.texImage2D(gl2.TEXTURE_2D, 0, gl2.RGBA32F, 1, 1, 0, gl2.RGBA, gl2.FLOAT, table);
+        assertColor(readPixel(gl2, 0, 0, gl2.FLOAT), [0.5, 1, 2, 0.5], "floats, as they are", 0.001);
+    }
+
+    noError(gl2, "end");
+});
+
 Tests.register("WebGL shader errors are in the log", function() {
     var gl = context(1);
     var shader = gl.createShader(gl.FRAGMENT_SHADER);

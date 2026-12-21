@@ -504,6 +504,13 @@ public:
 	*/
 	static bool PixelDataSize(GLenum format, GLenum type, GLsizei width, GLsizei height, GLsizei depth, const WebGLPixelStore &store, uint64_t *size);
 
+	/*
+	    The rows of an array of pixels as WebGL gives them to OpenGL when
+	    UNPACK_FLIP_Y_WEBGL or UNPACK_PREMULTIPLY_ALPHA_WEBGL is set, in
+	    |out|. False when the array is to be given as it is.
+	*/
+	static bool UnpackRows(const uint8_t *data, GLenum format, GLenum type, GLsizei width, GLsizei height, const WebGLPixelStore &store, bool flip, bool premultiply, std::vector<uint8_t> *out);
+
 	/* getAttachedShaders() : the program keeps the shaders attached to it */
 	void trackAttachedShader(JSWebGLProgram &program, JSWebGLShader &shader, bool attached);
 

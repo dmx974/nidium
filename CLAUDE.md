@@ -256,7 +256,7 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on Windows (release, OpenGL, 2026-12-21): the 243 server tests and the 891 frontend ones (63 suites) all
+Expected on Windows (release, OpenGL, 2026-12-21): the 243 server tests and the 892 frontend ones (63 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS
 (release, Metal, 2026-12-21): the 251 server tests (the 243 of Windows and the 8 of ctypes), the 901 frontend ones
 (64 suites) and `tests/dom/run.sh` (`interact` 103, `display` 214, `styles` 71112, the four targets, `wpt` 21695
@@ -1670,6 +1670,15 @@ changing what they share (`Canvas3DContext`, the canvases; the `build/gl` direct
     starts at `UNPACK_SKIP_PIXELS` and `UNPACK_SKIP_ROWS`, the images of a 3D texture one under the other, and
     the others the whole picture whatever these say. A canvas read by the CPU is flipped by
     `UNPACK_FLIP_Y_WEBGL` (it only was when the GPU copied it, so when premultiplied).
+  - `UNPACK_FLIP_Y_WEBGL` and `UNPACK_PREMULTIPLY_ALPHA_WEBGL` are about an array of pixels as they are about a
+    picture (since 2026-12-21, `UnpackRows()` in `JSWebGLLegacy.cpp`: the rows that are taken, copied, flipped
+    and multiplied by their alpha for the types `preparePixels()` of the other binding does it for; change
+    both). Until then only pictures were, and an application that left one of them set had other textures
+    here than with ANGLE. As WebGL 2 says they are an `INVALID_OPERATION` for the array of a volume and for the
+    pixels of a buffer, and so is what is skipped and taken of a row when it isn't in the row
+    (`unpackIsValid` in `texImage()`); the images that are skipped are about a volume, and aren't counted in
+    what a 2D texture needs of its array. `WebGL2.js` has all of it ("an array is flipped and multiplied by
+    its alpha when asked, as a picture is").
   - The contexts are made with robust buffer access (`SDL_GL_CONTEXT_ROBUST_ACCESS_FLAG`,
     `SDLUIInterface::createSharedContext()`; `NIDIUM_NO_ROBUST_GL=1` to compare): a draw that goes past the end
     of its buffers reads nothing out of them, where the driver of NVIDIA read an empty buffer at address 0.
@@ -1768,8 +1777,9 @@ The binding of the ANGLE implementation (`Binding/JSWebGL.{h,cpp}` and what is g
   `WEBGL_multi_draw` reads each of its lists from an offset (`drawList()`), ANGLE draws.
 - `UNPACK_FLIP_Y_WEBGL` and `UNPACK_PREMULTIPLY_ALPHA_WEBGL` apply to a typed array too, as WebGL says: a
   float table uploaded while one of them was left on is flipped or multiplied by its alpha. The binding of 2016
-  only applies them to pictures (the two disagree, see the roadmap): `demos/audio/spectral` left the second
-  one on after its labels, and its transform on the GPU was wrong on a Mac and right on Windows.
+  only applied them to pictures until 2026-12-21 (its `UnpackRows()` now does what `preparePixels()` does
+  here: change both): `demos/audio/spectral` left the second one on after its labels, and its transform on
+  the GPU was wrong on a Mac and right on Windows.
 - Pixels: `texImage2D()` and `texSubImage2D()` take a typed array, or a picture: an `Image`, a `Video` (its
   last frame, an exception before the first one, as the other binding), a canvas with a 2D
   or a WebGL context, pixels as an `ImageData` has them (and in a standard application an `<img>`, a `<canvas>`
@@ -1890,7 +1900,7 @@ The binding of the ANGLE implementation (`Binding/JSWebGL.{h,cpp}` and what is g
   `CTS_PAGE=conformance/... CTS_VERBOSE=1 nidium cts.nml`
   (with `NIDIUM_HIDDEN_WINDOW=1 NIDIUM_MUTE=1`). `CTS_TRACE=1` prints each check as it's made, and what the
   page says between them: the last lines tell where a page that crashes or hangs was.
-  On Windows (the OpenGL binding, the driver of NVIDIA, 2026-12-21) 745 of the 940 WebGL 1 pages and 1565 of the
+  On Windows (the OpenGL binding, the driver of NVIDIA, 2026-12-21) 746 of the 940 WebGL 1 pages and 1567 of the
   2072 WebGL 2 pages pass every check, and none crashes (`cts.windows.expected`, `cts2.windows.expected`; 695
   and 1259 before the fixes of 2026-12-18, with 13 and 62 pages that crashed). A page that crashes there ends
   with the exit code of the crash handler: `cts-one.sh` tells it by the `[crash]` report.
@@ -2638,7 +2648,7 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-21): the 243 server tests, the C++ tests (168, and the 82 of `src/Loop`) and the 891
+- Results on V8 (2026-12-21): the 243 server tests, the C++ tests (168, and the 82 of `src/Loop`) and the 892
   frontend tests in 63 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.
@@ -2649,7 +2659,7 @@ as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see be
   shortcut is the one of `editing.js` for `OS.platform`). An NML of the DOM asks for
   it (`<application dom="standard">`): the framework is the default here.
   `tests/webgl/run.sh` (the WebGL of Windows is the OpenGL binding: its own files, `cts.windows.expected` and
-  `cts2.windows.expected`): 745 of the 940 pages of WebGL 1 and 1565 of the 2072 of WebGL 2 pass every check, none
+  `cts2.windows.expected`): 746 of the 940 pages of WebGL 1 and 1567 of the 2072 of WebGL 2 pass every check, none
   crashes. `khr-parallel-shader-compile` hangs once the driver has the shaders of the page in its cache: it
   looks for a program that takes half a second to link, four times bigger at each try, and the next one
   (3 MB) takes 25 s. It's recorded as a page that hangs, and so is what a page that needs the network passes
