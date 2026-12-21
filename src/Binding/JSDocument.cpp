@@ -208,13 +208,35 @@ bool JSDocument::JS_getScreenData(v8::Isolate *cx, JSCallArgs &args)
     Canvas2DContext *context
         = static_cast<Canvas2DContext *>(rootHandler->getContext());
 
-    int width, height;
-    context->getSize(&width, &height);
-
+    int width = 0, height = 0;
 
     Context *nctx = Context::GetObject<Frontend::Context>(cx);
 
-    uint8_t *fb = nctx->getUI()->readScreenPixel();
+    /*
+        The size is the one that was read : the surface of the root canvas can have another
+        one (a phone whose application is scaled to fit its screen had more pixels than the
+        window, and the copy below went past the end of what was read)
+    */
+    uint8_t *fb = nctx->getUI()->readScreenPixel(&width, &height);
+
+    if (fb == nullptr || width <= 0 || height <= 0) {
+        args.rval().setNull();
+
+        return true;
+    }
+
+    {
+        int surfaceWidth = 0, surfaceHeight = 0;
+
+        if (context) {
+            context->getSize(&surfaceWidth, &surfaceHeight);
+        }
+
+        if (surfaceWidth != width || surfaceHeight != height) {
+            ndm_logf(NDM_LOG_DEBUG, "JSDocument", "getScreenData() : the window is %dx%d, its surface %dx%d",
+                     width, height, surfaceWidth, surfaceHeight);
+        }
+    }
 
     /*
         The window of the application : without the title bar the framework

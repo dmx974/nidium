@@ -833,7 +833,11 @@ public:
 
     virtual void quit();
 
-    uint8_t *readScreenPixel();
+    /*
+        The window as it's shown, in RGBA : |width| and |height| are told what was read (the
+        pixels of the window, which is what the buffer has room for : who copies it asks)
+    */
+    uint8_t *readScreenPixel(int *readWidth = nullptr, int *readHeight = nullptr);
 
     void initPBOs();
 
