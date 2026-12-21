@@ -11,8 +11,8 @@
 
 cmake_minimum_required(VERSION 3.25)
 
-# Before project() : it is also the one of the dependencies
-set(CMAKE_OSX_DEPLOYMENT_TARGET 11.0 CACHE STRING "Minimum version of macOS")
+# Before project() : it is also the one of the dependencies. The one of iOS (18.0) is given by its presets
+set(CMAKE_OSX_DEPLOYMENT_TARGET 11.0 CACHE STRING "Minimum version of macOS (or of iOS)")
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     # Optimized, with the symbols
@@ -36,25 +36,46 @@ else()
     set(bin bin)
 endif()
 
+# iOS (the presets ios and ios-sim) : everything is cross-compiled, the dependencies included
+# (cmake/Dependencies.cmake), and only the frontend is built
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(NIDIUM_IOS ON)
+    set(not_ios OFF)
+else()
+    set(NIDIUM_IOS OFF)
+    set(not_ios ON)
+endif()
+if(APPLE AND NOT NIDIUM_IOS)
+    set(macos ON)
+else()
+    set(macos OFF)
+endif()
+
 option(NIDIUM_FRONTEND "Build the frontend (nidium.app)" ON)
-option(NIDIUM_SERVER "Build nidium-server" ON)
+option(NIDIUM_SERVER "Build nidium-server (not on iOS)" ${not_ios})
 option(NIDIUM_AUDIO "Frontend: audio and video" ON)
-# What plays the sound (src/AV/AudioOutput.h) : wasapi on Windows, cubeb elsewhere, or portaudio
+# What plays the sound (src/AV/AudioOutput.h) : wasapi on Windows, the AudioUnit of the system on iOS,
+# cubeb elsewhere, or portaudio
 if(WIN32)
     set(_default_audio_backend "wasapi")
+elseif(NIDIUM_IOS)
+    set(_default_audio_backend "audiounit")
 else()
     set(_default_audio_backend "cubeb")
 endif()
-set(NIDIUM_AUDIO_BACKEND "${_default_audio_backend}" CACHE STRING "Frontend: the library of the audio output (wasapi, cubeb, portaudio)")
-set_property(CACHE NIDIUM_AUDIO_BACKEND PROPERTY STRINGS wasapi cubeb portaudio)
+set(NIDIUM_AUDIO_BACKEND "${_default_audio_backend}" CACHE STRING "Frontend: the library of the audio output (wasapi, cubeb, portaudio ; audiounit on iOS)")
+set_property(CACHE NIDIUM_AUDIO_BACKEND PROPERTY STRINGS wasapi cubeb portaudio audiounit)
 # cubeb has two backends for macOS : the one in Rust, which is the one Firefox uses and the one that is
 # maintained, and the older one in C++, which cubeb keeps for now and which needs neither cargo nor crates
-option(NIDIUM_CUBEB_RUST "cubeb: build its backend in Rust (macOS)" ${APPLE})
-if(NOT NIDIUM_AUDIO_BACKEND MATCHES "^(wasapi|cubeb|portaudio)$")
-    message(FATAL_ERROR "NIDIUM_AUDIO_BACKEND is wasapi, cubeb or portaudio, not '${NIDIUM_AUDIO_BACKEND}'")
+option(NIDIUM_CUBEB_RUST "cubeb: build its backend in Rust (macOS)" ${macos})
+if(NOT NIDIUM_AUDIO_BACKEND MATCHES "^(wasapi|cubeb|portaudio|audiounit)$")
+    message(FATAL_ERROR "NIDIUM_AUDIO_BACKEND is wasapi, cubeb, portaudio or audiounit, not '${NIDIUM_AUDIO_BACKEND}'")
 endif()
 if(NIDIUM_AUDIO_BACKEND STREQUAL "wasapi" AND NOT WIN32)
     message(FATAL_ERROR "NIDIUM_AUDIO_BACKEND=wasapi is for Windows")
+endif()
+if(NIDIUM_AUDIO_BACKEND STREQUAL "audiounit" AND NOT NIDIUM_IOS)
+    message(FATAL_ERROR "NIDIUM_AUDIO_BACKEND=audiounit is the one of iOS")
 endif()
 option(NIDIUM_WEBGL_ANGLE "WebGL contexts are GLES contexts of ANGLE : on Metal (macOS), on the OpenGL ES of the system with NIDIUM_VULKAN (Linux)" ${APPLE})
 option(NIDIUM_WEBGL "Frontend: WebGL" ON)
@@ -65,7 +86,7 @@ if(APPLE AND (NIDIUM_WEBGL_ANGLE OR NOT NIDIUM_WEBGL))
 else()
     set(metal OFF)
 endif()
-option(NIDIUM_METAL "Frontend: draw with Metal instead of OpenGL (macOS only)" ${metal})
+option(NIDIUM_METAL "Frontend: draw with Metal instead of OpenGL (macOS, and iOS where it's the only way)" ${metal})
 option(NIDIUM_VULKAN "Frontend: draw with Vulkan instead of OpenGL (Linux only; WebGL then needs NIDIUM_WEBGL_ANGLE)" OFF)
 # WebGPU is Dawn, the implementation of Chrome : on Metal on macOS, on Direct3D 12 on Windows. Not on
 # Linux yet (it needs the Vulkan backend of Dawn, and a way to give its textures to Skia)
@@ -77,10 +98,10 @@ endif()
 option(NIDIUM_WEBGPU "Frontend: WebGPU (macOS and Windows)" ${webgpu})
 # Stylo is the style engine of Servo and Firefox : what styles a document nidium displays itself
 # (NIDIUM_DISPLAY=stylo). Its host (tools/stylo-host) is built by cargo and linked in the
-# frontend. Not tried on Linux yet.
-option(NIDIUM_STYLO "Frontend: the style engine of Servo, for the documents nidium displays itself" ${APPLE})
+# frontend. Not tried on Linux yet, and not built for iOS.
+option(NIDIUM_STYLO "Frontend: the style engine of Servo, for the documents nidium displays itself" ${macos})
 option(NIDIUM_UI_CONSOLE "Frontend: console window" ON)
-option(NIDIUM_EMBED "Frontend: package src/Embed in the executable, instead of reading it at run time" OFF)
+option(NIDIUM_EMBED "Frontend: package src/Embed in the executable, instead of reading it at run time" ${NIDIUM_IOS})
 option(NIDIUM_GL_DEBUG "Frontend: check the errors of OpenGL after each call" ${debug})
 option(NIDIUM_SERVER_NO_FORK "Server: run the JS in the main process, to debug it" OFF)
 option(NIDIUM_ASAN "Build nidium with the address sanitizer (same as NIDIUM_SANITIZE=address)" OFF)
@@ -100,13 +121,31 @@ option(NIDIUM_JS_PERF "The JS engine tells perf the names of the code it compile
 set(NIDIUM_BIN_DIR "${CMAKE_SOURCE_DIR}/${bin}" CACHE PATH "Where the executables are built")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${NIDIUM_BIN_DIR}")
 
-# The one of SpiderMonkey
+# What the headers of V8 need
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_OBJCXX_STANDARD 20)
 set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 set(CMAKE_OBJCXX_EXTENSIONS OFF)
+
+if(NIDIUM_IOS)
+    if(NOT NIDIUM_FRONTEND OR NIDIUM_SERVER OR NIDIUM_UNIT_TESTS)
+        message(FATAL_ERROR "iOS : only the frontend (nidium-server forks, the tests are executables)")
+    endif()
+    if(NOT NIDIUM_METAL OR NIDIUM_VULKAN)
+        message(FATAL_ERROR "iOS : Metal only, there is no OpenGL")
+    endif()
+    if(NOT NIDIUM_EMBED)
+        message(FATAL_ERROR "iOS : NIDIUM_EMBED, src/Embed has to be in the application")
+    endif()
+    if(NIDIUM_AUDIO AND NOT NIDIUM_AUDIO_BACKEND STREQUAL "audiounit")
+        message(FATAL_ERROR "iOS : NIDIUM_AUDIO_BACKEND=audiounit (cubeb and PortAudio don't build for iOS)")
+    endif()
+    if(NIDIUM_STYLO)
+        message(FATAL_ERROR "iOS : NIDIUM_STYLO isn't built there yet")
+    endif()
+endif()
 
 include(cmake/Dependencies.cmake)
 include(cmake/NidiumModule.cmake)

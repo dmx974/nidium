@@ -15,7 +15,9 @@
 
 set(third_party ${CMAKE_SOURCE_DIR}/third-party)
 
-if(APPLE)
+if(NIDIUM_IOS)
+    set(platform ios)
+elseif(APPLE)
     set(platform mac)
 elseif(WIN32)
     set(platform windows)
@@ -123,14 +125,20 @@ set(core_sources
 
 # Native TypeScript transpiler (oxc Rust staticlib in third-party/nidium-ts)
 set(nidium_ts_dir ${third_party}/nidium-ts)
+set(nidium_ts_cargo cargo build --release --manifest-path ${nidium_ts_dir}/Cargo.toml)
 if(WIN32)
     set(nidium_ts_lib ${nidium_ts_dir}/target/release/nidium_ts.lib)
+elseif(NIDIUM_IOS)
+    # Cross-compiled : the target of Rust and the version of iOS (cmake/Dependencies.cmake), in a
+    # directory of the target
+    set(nidium_ts_lib ${nidium_ts_dir}/target/${NIDIUM_RUST_TARGET}/release/libnidium_ts.a)
+    set(nidium_ts_cargo ${CMAKE_COMMAND} -E env ${rust_ios_env} ${nidium_ts_cargo} --target ${NIDIUM_RUST_TARGET})
 else()
     set(nidium_ts_lib ${nidium_ts_dir}/target/release/libnidium_ts.a)
 endif()
 add_custom_command(
     OUTPUT ${nidium_ts_lib}
-    COMMAND cargo build --release --manifest-path ${nidium_ts_dir}/Cargo.toml
+    COMMAND ${nidium_ts_cargo}
     DEPENDS ${nidium_ts_dir}/Cargo.toml ${nidium_ts_dir}/src/lib.rs
     COMMENT "Building native TypeScript transpiler (oxc)"
     VERBATIM)
@@ -174,8 +182,8 @@ function(nidium_core target product)
         target_link_options(${target} PUBLIC -Wl,--gc-sections)
     endif()
     # ctypes calls with the libffi of the system : Windows has none, and no ctypes
-    # (it had none with SpiderMonkey either)
-    if(WIN32)
+    # (it had none with SpiderMonkey either). Not on iOS either, where nothing loads a library
+    if(WIN32 OR NIDIUM_IOS)
         target_compile_definitions(${target} PUBLIC NIDIUM_NO_CTYPES)
     else()
         target_sources(${target} PRIVATE Binding/JSCTypes.cpp)
@@ -321,7 +329,11 @@ elseif(NOT NIDIUM_METAL)
 endif()
 target_link_libraries(nidiumfrontend PUBLIC
     nidiumcore-frontend
-    dep::skia dep::yoga dep::angle dep::SDL3 dep::libzip dep::rapidxml dep::harfbuzz)
+    dep::skia dep::yoga dep::angle dep::libzip dep::rapidxml dep::harfbuzz)
+if(NOT NIDIUM_IOS)
+    # The window and the events (Interface/sdl)
+    target_link_libraries(nidiumfrontend PUBLIC dep::SDL3)
+endif()
 
 if(NIDIUM_WEBGL)
     target_compile_definitions(nidiumfrontend PRIVATE NIDIUM_WEBGL_ENABLED)
@@ -410,7 +422,7 @@ endif()
 # Skia draws with Metal, in a layer of Metal : no OpenGL context at all
 if(NIDIUM_METAL)
     if(NOT APPLE)
-        message(FATAL_ERROR "NIDIUM_METAL is for macOS")
+        message(FATAL_ERROR "NIDIUM_METAL is for macOS and iOS")
     endif()
     if(NIDIUM_WEBGL AND NOT NIDIUM_WEBGL_ANGLE)
         message(FATAL_ERROR "NIDIUM_METAL : WebGL needs NIDIUM_WEBGL_ANGLE, there is no OpenGL context")
@@ -479,7 +491,11 @@ if(NIDIUM_AUDIO)
         target_link_libraries(nidiumfrontend PUBLIC winmm avrt ole32)
     endif()
     # The file of the library that plays the sound
-    if(NIDIUM_AUDIO_BACKEND STREQUAL "wasapi")
+    if(NIDIUM_AUDIO_BACKEND STREQUAL "audiounit")
+        # iOS : the output and the microphone are one unit of the system (AV/AudioInput.cpp leaves it the inputs)
+        target_sources(nidiumfrontend PRIVATE AV/AudioUnit.mm)
+        target_compile_definitions(nidiumfrontend PRIVATE NIDIUM_AUDIO_AUDIOUNIT)
+    elseif(NIDIUM_AUDIO_BACKEND STREQUAL "wasapi")
         target_sources(nidiumfrontend PRIVATE AV/AudioOutputWasapi.cpp)
         target_compile_definitions(nidiumfrontend PRIVATE NIDIUM_AUDIO_WASAPI)
     elseif(NIDIUM_AUDIO_BACKEND STREQUAL "cubeb")
@@ -491,6 +507,171 @@ if(NIDIUM_AUDIO)
     target_compile_definitions(nidiumfrontend PRIVATE NIDIUM_AUDIO_ENABLED)
     target_link_libraries(nidiumfrontend PUBLIC
         dep::audio-output dep::ffmpeg)
+endif()
+
+if(NIDIUM_IOS)
+    # The application of iOS : a scene of UIKit and its view (Interface/ios), no SDL. A bundle, flat as
+    # iOS has them, signed without identity (what the simulator runs : a device needs a team and a profile)
+    set(NIDIUM_IOS_BUNDLE_ID "org.nidium.app" CACHE STRING "iOS : the identifier of the application")
+    set(app_sources
+        Interface/UIInterface.cpp
+        Interface/TouchScroll.cpp
+        Interface/ios/NidiumTextInput.mm
+        Interface/ios/NidiumView.mm
+        Interface/ios/UIKitUIInterface.mm
+        Interface/ios/System.mm
+        Frontend/app/ios/main.mm)
+    add_executable(nidium MACOSX_BUNDLE ${app_sources})
+    target_include_directories(nidium PRIVATE Interface/ios)
+
+    # An application of its own (-DNIDIUM_APP=<dir> : the directory of its NML, or what Vite built) : its files
+    # are in the bundle and run at launch, the <identifier> and the <title> of its NML are the ones of the
+    # bundle, its native modules (<dir>/native/*/CMakeLists.txt) are linked, its icon.png (1024 x 1024) is the
+    # icon, its PrivacyInfo.xcprivacy replaces nidium's. Without it, the application runs the NML it's given
+    # as argument (a development build : NIDIUM_IOS_BUNDLE_ID)
+    set(NIDIUM_APP "" CACHE PATH "iOS : the directory of the application the bundle is made of (its NML and its files)")
+    set(NIDIUM_APP_NML "index.nml" CACHE STRING "iOS : the NML of NIDIUM_APP that runs at launch")
+    set(ios_name nidium)
+    set(ios_bundle_id ${NIDIUM_IOS_BUNDLE_ID})
+    set(ios_application "")
+    set(ios_privacy ${CMAKE_SOURCE_DIR}/resources/ios/PrivacyInfo.xcprivacy)
+    if(NIDIUM_APP)
+        get_filename_component(app_dir ${NIDIUM_APP} ABSOLUTE)
+        set(app_nml ${app_dir}/${NIDIUM_APP_NML})
+        if(NOT EXISTS ${app_nml})
+            message(FATAL_ERROR "NIDIUM_APP : ${app_nml} isn't there")
+        endif()
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${app_nml})
+        file(READ ${app_nml} nml)
+        if(NOT nml MATCHES "<identifier>[ \t\r\n]*([^< \t\r\n]+)[ \t\r\n]*</identifier>")
+            message(FATAL_ERROR "NIDIUM_APP : ${app_nml} has no <identifier>, which is the identifier of its bundle")
+        endif()
+        set(ios_bundle_id ${CMAKE_MATCH_1})
+        if(NOT ios_bundle_id MATCHES "^[A-Za-z0-9.-]+$")
+            message(FATAL_ERROR "NIDIUM_APP : <identifier>${ios_bundle_id}</identifier> isn't one of a bundle (letters, digits, dots and dashes)")
+        endif()
+        if(nml MATCHES "<title>([^<]+)</title>")
+            string(STRIP "${CMAKE_MATCH_1}" ios_name)
+            string(REPLACE "&" "&amp;" ios_name "${ios_name}")
+        endif()
+        set(ios_application "app/${NIDIUM_APP_NML}")
+        if(EXISTS ${app_dir}/PrivacyInfo.xcprivacy)
+            set(ios_privacy ${app_dir}/PrivacyInfo.xcprivacy)
+        endif()
+        # Its native modules, linked as the ones of NIDIUM_MODULES
+        file(GLOB app_natives LIST_DIRECTORIES true ${app_dir}/native/*)
+        foreach(module ${app_natives})
+            if(EXISTS ${module}/CMakeLists.txt)
+                if(CMAKE_VERSION VERSION_LESS 3.27)
+                    message(FATAL_ERROR "The native modules of NIDIUM_APP need CMake 3.27 or later")
+                endif()
+                list(APPEND NIDIUM_MODULES ${module})
+            endif()
+        endforeach()
+        message(STATUS "iOS application : ${ios_name} (${ios_bundle_id}), from ${app_dir}")
+    endif()
+
+    # The variables of Info.plist
+    set(EXECUTABLE_NAME nidium)
+    if(NIDIUM_RUST_TARGET MATCHES "sim$")
+        set(ios_platform iPhoneSimulator)
+    else()
+        set(ios_platform iPhoneOS)
+    endif()
+    configure_file(${CMAKE_SOURCE_DIR}/resources/ios/Info.plist Info.plist)
+    set_target_properties(nidium PROPERTIES MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_BINARY_DIR}/Info.plist)
+
+    target_link_libraries(nidium PRIVATE nidiumfrontend
+        "-framework UIKit" "-framework QuartzCore" "-framework Metal" "-framework IOSurface" "-framework CoreHaptics"
+        "-framework CoreVideo" "-framework Foundation")
+    # The native modules of the application (NIDIUM_MODULES) : on iOS, the only way to have native code
+    nidium_link_modules(nidium)
+    # Nothing loads a library there : what nothing refers to goes, and nothing is exported but main
+    # (the symbols of everything were 7.4 MB of the stripped executable, which strip can't remove)
+    target_link_options(nidium PRIVATE -Wl,-dead_strip -Wl,-exported_symbol,_main)
+
+    # (The certificates of servers : src/Loop/nl_ssl.c)
+
+    # What the bundle has besides the executable, before the signature : the privacy manifest (the reasons of
+    # the APIs Apple asks them for), and the application with its icon
+    set(bundle $<TARGET_BUNDLE_DIR:nidium>)
+    add_custom_command(TARGET nidium POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy ${ios_privacy} ${bundle}/PrivacyInfo.xcprivacy
+        VERBATIM)
+    if(NIDIUM_APP)
+        add_custom_command(TARGET nidium POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E rm -rf ${bundle}/app
+            COMMAND ${CMAKE_COMMAND} -E copy_directory ${app_dir} ${bundle}/app
+            # Built into the executable, not files of the application
+            COMMAND ${CMAKE_COMMAND} -E rm -rf ${bundle}/app/native ${bundle}/app/PrivacyInfo.xcprivacy
+            COMMENT "The application ${ios_name} in nidium.app"
+            VERBATIM)
+        if(EXISTS ${app_dir}/icon.png)
+            # Its icon : an asset catalog compiled as Xcode does (actool), what it adds to Info.plist merged in
+            set(catalog ${CMAKE_CURRENT_BINARY_DIR}/Assets.xcassets)
+            file(WRITE ${catalog}/Contents.json "{ \"info\" : { \"author\" : \"nidium\", \"version\" : 1 } }\n")
+            file(WRITE ${catalog}/AppIcon.appiconset/Contents.json "{
+  \"images\" : [ { \"filename\" : \"icon.png\", \"idiom\" : \"universal\", \"platform\" : \"ios\", \"size\" : \"1024x1024\" } ],
+  \"info\" : { \"author\" : \"nidium\", \"version\" : 1 }
+}
+")
+            if(ios_platform STREQUAL "iPhoneSimulator")
+                set(actool_platform iphonesimulator)
+            else()
+                set(actool_platform iphoneos)
+            endif()
+            add_custom_command(TARGET nidium POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy ${app_dir}/icon.png ${catalog}/AppIcon.appiconset/icon.png
+                COMMAND xcrun actool ${catalog} --compile ${bundle} --platform ${actool_platform}
+                        --minimum-deployment-target ${CMAKE_OSX_DEPLOYMENT_TARGET} --app-icon AppIcon
+                        --target-device iphone --target-device ipad
+                        --output-partial-info-plist ${CMAKE_CURRENT_BINARY_DIR}/icon.plist --compress-pngs
+                COMMAND /usr/libexec/PlistBuddy -c "Merge ${CMAKE_CURRENT_BINARY_DIR}/icon.plist" ${bundle}/Info.plist
+                COMMAND ${CMAKE_COMMAND} -E rm -f ${bundle}/app/icon.png
+                COMMENT "The icon of ${ios_name}"
+                VERBATIM)
+        endif()
+    endif()
+
+    # A device runs what a team signed, with a provisioning profile that lists it (Xcode makes them : the
+    # wildcard one of the team does, for a development identifier). Without a profile, signed without
+    # identity : what the simulator runs
+    set(NIDIUM_IOS_PROFILE "" CACHE FILEPATH "iOS : the provisioning profile (.mobileprovision) a device build is signed with")
+    set(NIDIUM_IOS_TEAM "" CACHE STRING "iOS : the identifier of the team of the profile")
+    set(NIDIUM_IOS_SIGN_IDENTITY "Apple Development" CACHE STRING "iOS : the certificate a device build is signed with")
+    if(NIDIUM_IOS_PROFILE)
+        if(NOT NIDIUM_IOS_TEAM)
+            message(FATAL_ERROR "iOS : NIDIUM_IOS_PROFILE needs NIDIUM_IOS_TEAM")
+        endif()
+        # What the profile allows : a debugger can attach to a development build, not to one signed for
+        # the App Store (an identity "Apple Distribution", which refuses get-task-allow)
+        if(NIDIUM_IOS_SIGN_IDENTITY MATCHES "Distribution")
+            set(ios_debuggable false)
+        else()
+            set(ios_debuggable true)
+        endif()
+        set(ios_entitlements ${CMAKE_CURRENT_BINARY_DIR}/nidium.entitlements)
+        file(WRITE ${ios_entitlements} "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\"><dict>
+<key>application-identifier</key><string>${NIDIUM_IOS_TEAM}.${ios_bundle_id}</string>
+<key>com.apple.developer.team-identifier</key><string>${NIDIUM_IOS_TEAM}</string>
+<key>get-task-allow</key><${ios_debuggable}/>
+</dict></plist>
+")
+        add_custom_command(TARGET nidium POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy ${NIDIUM_IOS_PROFILE} $<TARGET_BUNDLE_DIR:nidium>/embedded.mobileprovision
+            COMMAND codesign --force --sign ${NIDIUM_IOS_SIGN_IDENTITY} --entitlements ${ios_entitlements}
+                    --timestamp=none $<TARGET_BUNDLE_DIR:nidium>
+            COMMENT "Signing nidium.app (${NIDIUM_IOS_SIGN_IDENTITY}, team ${NIDIUM_IOS_TEAM})"
+            VERBATIM)
+    else()
+        add_custom_command(TARGET nidium POST_BUILD
+            COMMAND codesign --force --sign - --timestamp=none $<TARGET_BUNDLE_DIR:nidium>
+            COMMENT "Signing nidium.app (no identity)"
+            VERBATIM)
+    endif()
+    return()
 endif()
 
 # The application : the window and the integration with the system. The window and its
