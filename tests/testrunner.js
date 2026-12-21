@@ -308,6 +308,12 @@ TestsRunner.prototype = {
     },
 
     registerVisual: function(name, fn, watchdogDelay) {
+        if (OS.platform == "ios") {
+            // A reference is the picture of a window of the size its document asks for : the one of a phone is its screen
+            console.log("Not run, the window is the screen : " + name);
+            return;
+        }
+
         this.register(name, fn, watchdogDelay, true, true);
     },
 

@@ -1073,6 +1073,12 @@ Tests.registerAsync("UIKit hover card opens after its delay, stays on the card, 
 }, 5000);
 
 Tests.registerAsync("UIKit default ScrollArea: wheel down moves rows up and the thumb down", function(next) {
+    if (require("OS").platform == "ios") {
+        // The wheel of SDL : a phone has none, and what a finger scrolls is in Mouse.js
+        next();
+        return;
+    }
+
     overlayRoot(function(container) {
         const area = Elements.Create("ui-scroll-area", {});
         area.style.width = 200;

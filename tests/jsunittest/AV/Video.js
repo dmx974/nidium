@@ -8,7 +8,8 @@ var c = new Canvas(1280, 1024);
 var ctx = c.getContext("2d");
 var dsp = Audio.getContext();
 var target = dsp.createNode("target", 2, 0);
-document.canvas.add(c);
+// Not in the document : it would cover the window for the suites that follow. Until 2026-12-21 it was added
+// here, and only the picture tests of Canvas.js, which empty the document before they draw, took it out
 var video = new Video(c);
 
 Tests.registerAsync("Video.open(invalid file)", function(next) {

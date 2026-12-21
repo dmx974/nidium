@@ -58,6 +58,16 @@ function noError(gl, msg) {
     Assert.equal(gl.getError(), gl.NO_ERROR, "Unexpected GL error " + (msg || ""));
 }
 
+/*
+    What the GPU of a phone may not have : the simulator of iOS, and the older chips of Apple, don't filter textures
+    of 32 bits floats, and the simulator has one sample per pixel whatever is asked (getContextAttributes() tells)
+*/
+const PHONE = require("OS").platform == "ios";
+
+function everywhere(extension) {
+    return !PHONE || extension != "OES_texture_float_linear";
+}
+
 // {{{ WebGL 1 : extensions
 Tests.register("WebGL extensions : list", function() {
     var gl = context(1);
@@ -67,7 +77,7 @@ Tests.register("WebGL extensions : list", function() {
      "OES_texture_float_linear", "OES_texture_half_float", "OES_texture_half_float_linear", "WEBGL_depth_texture",
      "EXT_shader_texture_lod", "OES_standard_derivatives", "EXT_texture_filter_anisotropic", "WEBGL_draw_buffers",
      "EXT_sRGB", "WEBGL_color_buffer_float", "EXT_color_buffer_half_float", "EXT_frag_depth", "EXT_blend_minmax"
-    ].forEach(function(name) {
+    ].filter(everywhere).forEach(function(name) {
         Assert(list.indexOf(name) >= 0, name + " is supported");
         var ext = gl.getExtension(name);
         Assert(ext && typeof ext == "object", name + " gives an object");
@@ -347,7 +357,7 @@ Tests.register("WebGL state : stencil, polygon offset, blend color, readPixels, 
     assertColor(readPixel(gl, 1, 1), [0, 255, 0, 255], "canvas");
 
     var attributes = gl.getContextAttributes();
-    Assert.strictEqual(attributes.antialias, true);
+    Assert.strictEqual(attributes.antialias || PHONE, true);
     Assert.strictEqual(attributes.depth, true);
     Assert.strictEqual(gl.canvas instanceof Canvas, true, "canvas");
     Assert(/^WebGL 1\.0/.test(gl.getParameter(gl.VERSION)), gl.getParameter(gl.VERSION));
@@ -715,7 +725,7 @@ Tests.register("WebGL2 context", function() {
     gl.getError();
 
     var list = gl.getSupportedExtensions();
-    ["EXT_color_buffer_float", "EXT_texture_filter_anisotropic", "OES_texture_float_linear"].forEach(function(name) {
+    ["EXT_color_buffer_float", "EXT_texture_filter_anisotropic", "OES_texture_float_linear"].filter(everywhere).forEach(function(name) {
         Assert(list.indexOf(name) >= 0, name);
     });
     Assert.strictEqual(gl.getExtension("OES_vertex_array_object"), null, "WebGL 1 only");
@@ -1223,6 +1233,12 @@ Tests.register("WebGL2 shaders : errors, non square matrices, antialias false", 
 
 Tests.register("WebGL2 blitFramebuffer into an antialiased canvas", function() {
     var gl = context(2, 16, 16);
+
+    if (PHONE && !gl.getContextAttributes().antialias) {
+        // No canvas has samples there
+        return;
+    }
+
     Assert.strictEqual(gl.getContextAttributes().antialias, true);
     Assert.equal(gl.getParameter(gl.SAMPLES), 4, "the canvas is multisampled");
 
