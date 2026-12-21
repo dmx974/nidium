@@ -87,3 +87,19 @@ Tests.register("AudioContext.latency and underruns", function() {
     Assert(ctx.latency > 0 && ctx.latency < 1, "Unexpected latency " + ctx.latency);
     Assert.equal(typeof ctx.underruns, "number");
 });
+
+// A library reads the context of its application this way: it must not get another one, the nodes of the first would be gone
+Tests.register("Audio.getContext() without arguments is the context that exists", function() {
+    var ctx = Audio.getContext(256, 2, 48000);
+
+    Assert.equal(ctx.bufferSize, 256);
+    Assert.strictEqual(Audio.getContext(), ctx, "no argument");
+    Assert.strictEqual(Audio.getContext(0, 2), ctx, "a block size of 0 and the channels it has");
+    Assert.strictEqual(Audio.getContext(0, 0, 48000), ctx, "the sample rate it has");
+    Assert.equal(Audio.getContext().bufferSize, 256);
+
+    var other = Audio.getContext(512, 2, 48000);
+    Assert.notStrictEqual(other, ctx, "another block size is another context");
+    Assert.equal(other.bufferSize, 512);
+    Assert.strictEqual(Audio.getContext(), other);
+});

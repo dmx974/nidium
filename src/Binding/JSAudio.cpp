@@ -112,7 +112,14 @@ bool JSAudio::JS_getContext(v8::Isolate *cx, JSCallArgs &args)
 
     if (jaudio) {
         AudioParameters *params = jaudio->m_Audio->m_OutputParameters;
-        if (params->m_AskedBufferSize != bufferSize
+        /*
+            What isn't given is whatever the context has. Until 2026-12-21 a
+            block size that wasn't given was one : getContext() without
+            arguments, which is how a library reads the context of its
+            application (Sound, DSP, the video player), ended a context made
+            with a block size and gave another, without the nodes of the first.
+        */
+        if ((bufferSize != 0 && params->m_AskedBufferSize != bufferSize)
             || (channels != 0 && params->m_Channels != channels)
             || (sampleRate != 0 && params->m_SampleRate != sampleRate)) {
             paramsChanged = true;

@@ -302,7 +302,7 @@ FunctionDoc( "Audio.getContext", """Create or retrieve the current AudioContext.
 An argument that is 0 or isn't given gets its default : blocks of 1024 samples (512 on Windows WASAPI), 2 channels, and the sample rate of the output device (44100 when it can't be told), so that what is played isn't converted twice.
 
 The buffer size is how many samples the graph processes at once, per channel (a power of two, from 32 to 16384) : fewer is less latency (see `AudioContext.latency`) and more work, and gaps when a custom node takes too long (see `AudioContext.underruns`).
-> You can only have one `AudioContext`, if you call `getContext` multiple times with different parameters the previous `AudioContext` will become invalid. Calling `getContext` without arguments will return the current `AudioContext`
+> You can only have one `AudioContext`, if you call `getContext` multiple times with different parameters the previous `AudioContext` will become invalid. Calling `getContext` without arguments will return the current `AudioContext`, whatever it was made with: an argument that is 0 or isn't given asks for nothing when a context exists.
 
 On Windows the output is native WASAPI (with MMCSS Pro Audio): at the rate of the device (the default) and with small buffers, the period of the mixer is lowered to the buffer (`IAudioClient3`).""",
     SeesDocs( "Audio|AudioContext|AudioContext.latency|AudioContext.underruns" ),
