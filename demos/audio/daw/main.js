@@ -333,7 +333,19 @@ async function selftest(app) {
         window.captureWindow("private://" + name + ".png");
     };
     const log = (s) => console.log("selftest: " + s);
-    const budget = 1000 / 165;
+    // The time of a frame of this display, counted over half a second (it was the 6.06 ms of a display of 165 Hz
+    // everywhere: a display of 120 Hz has 8 ms, and its frames aren't late at 7)
+    let budget = 1000 / 165;
+    {
+        let shown = 0, counting = true;
+        const count = () => { if (counting) { shown++; requestAnimationFrame(count); } };
+        const from = performance.now();
+        requestAnimationFrame(count);
+        await sleep(500);
+        counting = false;
+        const hz = shown * 1000 / (performance.now() - from);
+        if (hz > 30) budget = 1000 / hz;
+    }
     let failed = 0;
     const check = (ok, what) => {
         if (!ok) failed++;
@@ -424,7 +436,8 @@ async function selftest(app) {
         const partial = records.filter((r) => r.drawn && r.partial).length;
         const fps = drawn / p.seconds;
         const area = records.filter((r) => r.drawn && r.pixels !== undefined).map((r) => r.pixels).sort((x, y) => x - y);
-        const share = percentile(area, 0.5) / (window.innerWidth * window.innerHeight);
+        // (a frame record counts pixels of the display, the window is measured in points)
+        const share = percentile(area, 0.5) / (window.innerWidth * window.innerHeight * window.devicePixelRatio * window.devicePixelRatio);
         log(p.name + ": " + records.length + " frames, " + drawn + " drawn (" + fps.toFixed(0) + " per second, " + partial + " partly, "
             + (share * 100).toFixed(1) + "% of the window at the median), "
             + "CPU median " + percentile(cpu, 0.5).toFixed(2) + " ms, 99% " + percentile(cpu, 0.99).toFixed(2) + ", max " + (cpu[cpu.length - 1] || 0).toFixed(2)
