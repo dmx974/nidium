@@ -355,6 +355,300 @@ void WebGLContext::framebufferTextureLayer(v8::Isolate *cx, GLenum target, GLenu
     }
 }
 
+/*
+    blitFramebuffer() into the canvas when it's antialiased. OpenGL ES 3
+    refuses any blit into a framebuffer that has samples, and so does a
+    browser, where an application asks for a canvas without antialiasing to
+    do it. The OpenGL binding of nidium does it (JSWebGL2Legacy.cpp, through
+    framebuffers without samples), so this one does : the colors are copied
+    to a texture, at the place they have in what is read (samples are only
+    resolved at the same place), and the texture is drawn in the canvas where
+    the blit goes, with its filter. What the application set is put back.
+
+    What differs from a blit : where the rectangle that is read is out of
+    its framebuffer the canvas gets transparent pixels (a blit leaves it
+    alone), and a query that counts samples counts these. The depth and the
+    stencil aren't copied : a mask that has them is left to OpenGL, which
+    refuses it.
+*/
+static const char *kCanvasBlitVertex = R"(#version 300 es
+uniform vec4 u_to;
+uniform vec4 u_from;
+out vec2 v_from;
+
+void main() {
+    vec2 corner = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1));
+
+    v_from = mix(u_from.xy, u_from.zw, corner);
+    gl_Position = vec4(mix(u_to.xy, u_to.zw, corner), 0.0, 1.0);
+}
+)";
+
+static const char *kCanvasBlitFragment = R"(#version 300 es
+precision highp float;
+uniform sampler2D u_colors;
+in vec2 v_from;
+out vec4 color;
+
+void main() {
+    color = texture(u_colors, v_from);
+}
+)";
+
+/* The program, the vertex array, and a texture of this size in a framebuffer, bound to TEXTURE_2D */
+bool WebGLContext::prepareCanvasBlit(GLsizei width, GLsizei height)
+{
+    CanvasBlit &blit = m_CanvasBlit;
+
+    if (blit.program == 0) {
+        GLuint program = GL_CreateProgram();
+        GLint linked   = 0;
+
+        for (int i = 0; i < 2; i++) {
+            GLuint shader      = GL_CreateShader(i == 0 ? WGL::VERTEX_SHADER : WGL::FRAGMENT_SHADER);
+            const char *source = i == 0 ? kCanvasBlitVertex : kCanvasBlitFragment;
+
+            GL_ShaderSource(shader, 1, &source, nullptr);
+            GL_CompileShader(shader);
+            GL_AttachShader(program, shader);
+            /* Kept by the program */
+            GL_DeleteShader(shader);
+        }
+
+        GL_LinkProgram(program);
+        GL_GetProgramiv(program, WGL::LINK_STATUS, &linked);
+
+        if (!linked) {
+            GL_DeleteProgram(program);
+            return false;
+        }
+
+        blit.program = program;
+        blit.to      = GL_GetUniformLocation(program, "u_to");
+        blit.from    = GL_GetUniformLocation(program, "u_from");
+
+        GL_GenVertexArrays(1, &blit.vertexArray);
+        GL_GenFramebuffers(1, &blit.framebuffer);
+    }
+
+    if (blit.texture == 0 || blit.width != width || blit.height != height) {
+        GLint draw = 0;
+
+        if (blit.texture) {
+            GL_DeleteTextures(1, &blit.texture);
+        }
+
+        /* Storage and no pixels : a buffer bound for the pixels would be read otherwise */
+        GL_GenTextures(1, &blit.texture);
+        GL_BindTexture(WGL::TEXTURE_2D, blit.texture);
+        GL_TexStorage2D(WGL::TEXTURE_2D, 1, WGL::RGBA8, width, height);
+        GL_TexParameteri(WGL::TEXTURE_2D, WGL::TEXTURE_WRAP_S, WGL::CLAMP_TO_EDGE);
+        GL_TexParameteri(WGL::TEXTURE_2D, WGL::TEXTURE_WRAP_T, WGL::CLAMP_TO_EDGE);
+
+        GL_GetIntegerv(WGL::DRAW_FRAMEBUFFER_BINDING, &draw);
+        GL_BindFramebuffer(WGL::DRAW_FRAMEBUFFER, blit.framebuffer);
+        GL_FramebufferTexture2D(WGL::DRAW_FRAMEBUFFER, WGL::COLOR_ATTACHMENT0, WGL::TEXTURE_2D, blit.texture, 0);
+        GL_BindFramebuffer(WGL::DRAW_FRAMEBUFFER, draw);
+
+        blit.width  = width;
+        blit.height = height;
+    } else {
+        GL_BindTexture(WGL::TEXTURE_2D, blit.texture);
+    }
+
+    return true;
+}
+
+/* False when the blit isn't one into an antialiased canvas, or can't be done here : it's then OpenGL's */
+bool WebGLContext::blitToCanvas(GLint srcX0, GLint srcY0, GLint srcX1, GLint srcY1, GLint dstX0, GLint dstY0,
+                                GLint dstX1, GLint dstY1, GLbitfield mask, GLenum filter)
+{
+    GLint draw = 0, read = 0, sampled = 0, limit = 0, program = 0, deleted = 0;
+
+    if (mask != WGL::COLOR_BUFFER_BIT || (filter != WGL::NEAREST && filter != WGL::LINEAR) || !this->useANGLE()) {
+        return false;
+    }
+
+    GL_GetIntegerv(WGL::DRAW_FRAMEBUFFER_BINDING, &draw);
+    GL_GetIntegerv(WGL::READ_FRAMEBUFFER_BINDING, &read);
+
+    if (draw != 0 || read == 0) {
+        return false;
+    }
+
+    GL_GetIntegerv(WGL::SAMPLE_BUFFERS, &sampled);
+    GL_GetIntegerv(WGL::MAX_TEXTURE_SIZE, &limit);
+    GL_GetIntegerv(WGL::CURRENT_PROGRAM, &program);
+
+    if (program) {
+        /* A program that was deleted lasts as long as it's the current one : it can't be replaced */
+        GL_GetProgramiv(program, WGL::DELETE_STATUS, &deleted);
+    }
+
+    if (sampled == 0 || deleted) {
+        return false;
+    }
+
+    const GLsizei width = std::min(std::max(srcX0, srcX1), limit), height = std::min(std::max(srcY0, srcY1), limit);
+    const int canvasWidth = this->drawingBufferWidth(), canvasHeight = this->drawingBufferHeight();
+
+    if (width <= 0 || height <= 0 || dstX0 == dstX1 || dstY0 == dstY1 || canvasWidth <= 0 || canvasHeight <= 0) {
+        /* Nothing is read, or nothing is written */
+        return true;
+    }
+
+    GLint unit = 0, texture = 0, sampler = 0;
+
+    GL_GetIntegerv(WGL::ACTIVE_TEXTURE, &unit);
+    GL_ActiveTexture(WGL::TEXTURE0);
+    GL_GetIntegerv(WGL::TEXTURE_BINDING_2D, &texture);
+    GL_GetIntegerv(WGL::SAMPLER_BINDING, &sampler);
+
+    auto restoreTexture = [&]() {
+        GL_BindTexture(WGL::TEXTURE_2D, texture);
+        GL_ActiveTexture(unit);
+    };
+
+    if (!this->prepareCanvasBlit(width, height)) {
+        restoreTexture();
+        return false;
+    }
+
+    /* The scissor is the one of the canvas, not of what is in between */
+    const GLboolean scissor = GL_IsEnabled(WGL::SCISSOR_TEST);
+
+    if (scissor) {
+        GL_Disable(WGL::SCISSOR_TEST);
+    }
+
+    GL_BindFramebuffer(WGL::DRAW_FRAMEBUFFER, m_CanvasBlit.framebuffer);
+
+    /* What OpenGL refuses of the blit (a framebuffer that isn't complete, integers) is the error of the call */
+    const bool copied = this->attempt([&]() {
+        GL_BlitFramebuffer(srcX0, srcY0, srcX1, srcY1, srcX0, srcY0, srcX1, srcY1, WGL::COLOR_BUFFER_BIT,
+                           WGL::NEAREST);
+    });
+
+    GL_BindFramebuffer(WGL::DRAW_FRAMEBUFFER, 0);
+
+    if (scissor) {
+        GL_Enable(WGL::SCISSOR_TEST);
+    }
+
+    if (!copied) {
+        restoreTexture();
+        return true;
+    }
+
+    /* What a draw depends on and a blit doesn't */
+    static const GLenum kStates[] = { WGL::DEPTH_TEST,      WGL::STENCIL_TEST,    WGL::CULL_FACE,
+                                      WGL::DITHER,          WGL::SAMPLE_COVERAGE, WGL::SAMPLE_ALPHA_TO_COVERAGE,
+                                      WGL::RASTERIZER_DISCARD };
+    constexpr size_t kStateCount = sizeof(kStates) / sizeof(kStates[0]);
+    const bool indexed           = this->hasIndexedColorMasks();
+    GLboolean enabled[kStateCount];
+    GLboolean colors[4] = { GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE }, feedback = GL_FALSE, paused = GL_FALSE;
+    GLint vertexArray = 0, viewport[4] = { 0, 0, 0, 0 };
+    /* With blend states per buffer, the first one is the only one of the canvas */
+    const GLboolean blend = indexed ? GL_IsEnablediOES(WGL::BLEND, 0) : GL_IsEnabled(WGL::BLEND);
+
+    for (size_t i = 0; i < kStateCount; i++) {
+        enabled[i] = GL_IsEnabled(kStates[i]);
+
+        if (enabled[i]) {
+            GL_Disable(kStates[i]);
+        }
+    }
+
+    if (blend) {
+        if (indexed) {
+            GL_DisableiOES(WGL::BLEND, 0);
+        } else {
+            GL_Disable(WGL::BLEND);
+        }
+    }
+
+    GL_GetBooleanv(WGL::COLOR_WRITEMASK, colors);
+    GL_GetIntegerv(WGL::VERTEX_ARRAY_BINDING, &vertexArray);
+    GL_GetIntegerv(WGL::VIEWPORT, viewport);
+    GL_GetBooleanv(WGL::TRANSFORM_FEEDBACK_ACTIVE, &feedback);
+    GL_GetBooleanv(WGL::TRANSFORM_FEEDBACK_PAUSED, &paused);
+
+    if (feedback && !paused) {
+        /* It would record the draw, and keeps its program */
+        GL_PauseTransformFeedback();
+    }
+
+    if (indexed) {
+        GL_ColorMaskiOES(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    } else {
+        GL_ColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    }
+
+    GL_BindSampler(0, 0);
+    GL_TexParameteri(WGL::TEXTURE_2D, WGL::TEXTURE_MIN_FILTER, filter);
+    GL_TexParameteri(WGL::TEXTURE_2D, WGL::TEXTURE_MAG_FILTER, filter);
+
+    GL_UseProgram(m_CanvasBlit.program);
+    GL_BindVertexArray(m_CanvasBlit.vertexArray);
+    GL_Viewport(0, 0, canvasWidth, canvasHeight);
+
+    /*
+        The rectangle of the canvas from its lowest corner, and what is read
+        for each of its corners : a blit that goes backwards reads backwards
+    */
+    const float left = std::min(dstX0, dstX1), right = std::max(dstX0, dstX1);
+    const float bottom = std::min(dstY0, dstY1), top = std::max(dstY0, dstY1);
+    const float fromLeft = dstX0 < dstX1 ? srcX0 : srcX1, fromRight = dstX0 < dstX1 ? srcX1 : srcX0;
+    const float fromBottom = dstY0 < dstY1 ? srcY0 : srcY1, fromTop = dstY0 < dstY1 ? srcY1 : srcY0;
+
+    GL_Uniform4f(m_CanvasBlit.to, left / canvasWidth * 2 - 1, bottom / canvasHeight * 2 - 1,
+                 right / canvasWidth * 2 - 1, top / canvasHeight * 2 - 1);
+    GL_Uniform4f(m_CanvasBlit.from, fromLeft / width, fromBottom / height, fromRight / width, fromTop / height);
+    GL_DrawArrays(WGL::TRIANGLE_STRIP, 0, 4);
+
+    GL_UseProgram(program);
+    GL_BindVertexArray(vertexArray);
+    GL_Viewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+
+    if (feedback && !paused) {
+        GL_ResumeTransformFeedback();
+    }
+
+    if (indexed) {
+        GL_ColorMaskiOES(0, colors[0], colors[1], colors[2], colors[3]);
+    } else {
+        GL_ColorMask(colors[0], colors[1], colors[2], colors[3]);
+    }
+
+    if (blend) {
+        if (indexed) {
+            GL_EnableiOES(WGL::BLEND, 0);
+        } else {
+            GL_Enable(WGL::BLEND);
+        }
+    }
+
+    for (size_t i = 0; i < kStateCount; i++) {
+        if (enabled[i]) {
+            GL_Enable(kStates[i]);
+        }
+    }
+
+    GL_BindSampler(0, sampler);
+    restoreTexture();
+
+    return true;
+}
+
+void WebGLContext::blitFramebuffer(v8::Isolate *cx, GLint srcX0, GLint srcY0, GLint srcX1, GLint srcY1, GLint dstX0,
+                                   GLint dstY0, GLint dstX1, GLint dstY1, GLbitfield mask, GLenum filter)
+{
+    if (!this->blitToCanvas(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter)) {
+        GL(BlitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter));
+    }
+}
+
 void WebGLContext::invalidateFramebuffer(v8::Isolate *cx, GLenum target, const std::vector<uint32_t> &attachments)
 {
     GL(InvalidateFramebuffer(target, attachments.size(), attachments.data()));

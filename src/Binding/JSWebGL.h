@@ -584,6 +584,22 @@ private:
     void resetUnpack();
     void restoreUnpack();
 
+    /*
+        blitFramebuffer() into the canvas when it's antialiased (JSWebGL2.cpp) :
+        names of OpenGL that are no objects of WebGL, made when they are needed
+        and gone with the context.
+    */
+    struct CanvasBlit
+    {
+        GLuint program = 0, vertexArray = 0, framebuffer = 0, texture = 0;
+        GLint to = -1, from = -1;
+        GLsizei width = 0, height = 0;
+    };
+    CanvasBlit m_CanvasBlit;
+    bool blitToCanvas(GLint srcX0, GLint srcY0, GLint srcX1, GLint srcY1, GLint dstX0, GLint dstY0, GLint dstX1,
+                      GLint dstY1, GLbitfield mask, GLenum filter);
+    bool prepareCanvasBlit(GLsizei width, GLsizei height);
+
     int m_Version;
     bool m_Lost               = false;
     bool m_LostErrorGiven     = false;

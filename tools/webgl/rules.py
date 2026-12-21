@@ -101,6 +101,7 @@ BY_HAND = {
     "bindVertexArray": "the context keeps what is bound",
     "beginQuery": "the context keeps the query", "endQuery": "the context keeps the query",
     "framebufferTextureLayer": "the framebuffer keeps what is attached",
+    "blitFramebuffer": "into an antialiased canvas, which OpenGL ES 3 refuses",
     "vertexAttribIPointer": "the vertex array keeps the buffer",
     # What returns anything, an object or a string
     "getQuery": "an object", "getQueryParameter": "returns anything", "getSamplerParameter": "returns anything",
@@ -128,7 +129,7 @@ BY_HAND = {
 # (the ones of OpenGL ES 3.0 are all declared)
 GL_BY_HAND = [
     "BindVertexArrayOES", "DeleteVertexArraysOES", "GenVertexArraysOES", "IsVertexArrayOES",
-    "DrawBuffersEXT", "GetTranslatedShaderSourceANGLE",
+    "DrawBuffersEXT", "GetTranslatedShaderSourceANGLE", "IsEnablediOES",
     "MultiDrawArraysANGLE", "MultiDrawArraysInstancedANGLE", "MultiDrawElementsANGLE",
     "MultiDrawElementsInstancedANGLE", "MultiDrawArraysInstancedBaseInstanceANGLE",
     "MultiDrawElementsInstancedBaseVertexBaseInstanceANGLE",

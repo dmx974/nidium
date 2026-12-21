@@ -164,6 +164,9 @@ vertex array objects, instancing, uniform buffers, 3D and array textures, sized 
 draw buffers, multisampled renderbuffers and `blitFramebuffer()`, pixel buffers, samplers, queries, sync
 objects, transform feedback.
 
+- `blitFramebuffer()` copies the colors of a framebuffer into the canvas when the canvas is antialiased too (the
+  default), where a browser refuses: from any number of samples, scaled, flipped, into a part of it. The depth
+  and the stencil only go into a canvas made with `antialias: false`.
 - Extensions that became core aren't extensions anymore: `getExtension("OES_vertex_array_object")`,
   `"ANGLE_instanced_arrays"`, `"WEBGL_draw_buffers"`, `"OES_texture_float"`... return `null` on a WebGL 2 context.
 - Results the GPU gives later are never available in the turn of the event loop that asked, as in browsers:

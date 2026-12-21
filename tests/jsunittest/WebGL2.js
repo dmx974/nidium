@@ -1294,6 +1294,55 @@ Tests.register("WebGL2 blitFramebuffer into an antialiased canvas", function() {
     // The bindings are the ones of the application
     Assert.strictEqual(gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), null, "DRAW_FRAMEBUFFER_BINDING");
     noError(gl, "end");
+
+    // And so is the rest of what it set, which a blit doesn't depend on : here the texture is blended
+    // nowhere, culled nowhere, and drawn whatever the masks and the viewport say
+    var p = program(gl, "#version 300 es\nvoid main() { gl_Position = vec4(0.0); }",
+                    "#version 300 es\nprecision mediump float; out vec4 c; void main() { c = vec4(1.0); }");
+    var tex = gl.createTexture(), sampler = gl.createSampler(), vao = gl.createVertexArray();
+    var cyan = target(4, [0, 1, 1, 1]);
+    gl.useProgram(p);
+    gl.bindVertexArray(vao);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.bindSampler(0, sampler);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.viewport(1, 2, 3, 4);
+    // Read back in pixels, set in the units of the canvas
+    var viewport = Array.from(gl.getParameter(gl.VIEWPORT)).join(",");
+    gl.colorMask(true, false, true, false);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ZERO, gl.ZERO);
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.FRONT_AND_BACK);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.NEVER);
+    gl.enable(gl.RASTERIZER_DISCARD);
+
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, cyan);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    gl.blitFramebuffer(0, 0, 16, 16, 0, 0, 16, 16, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    noError(gl, "blit with the state of an application");
+
+    Assert.strictEqual(gl.getParameter(gl.CURRENT_PROGRAM), p, "CURRENT_PROGRAM");
+    Assert.strictEqual(gl.getParameter(gl.VERTEX_ARRAY_BINDING), vao, "VERTEX_ARRAY_BINDING");
+    Assert.strictEqual(gl.getParameter(gl.ACTIVE_TEXTURE), gl.TEXTURE3, "ACTIVE_TEXTURE");
+    Assert.strictEqual(gl.getParameter(gl.TEXTURE_BINDING_2D), tex, "TEXTURE_BINDING_2D of the active unit");
+    gl.activeTexture(gl.TEXTURE0);
+    Assert.strictEqual(gl.getParameter(gl.TEXTURE_BINDING_2D), tex, "TEXTURE_BINDING_2D of the first unit");
+    Assert.strictEqual(gl.getParameter(gl.SAMPLER_BINDING), sampler, "SAMPLER_BINDING");
+    Assert.equal(Array.from(gl.getParameter(gl.VIEWPORT)).join(","), viewport, "VIEWPORT");
+    Assert.equal(gl.getParameter(gl.COLOR_WRITEMASK).join(","), "true,false,true,false", "COLOR_WRITEMASK");
+    ["BLEND", "CULL_FACE", "DEPTH_TEST", "RASTERIZER_DISCARD"].forEach(function(name) {
+        Assert.strictEqual(gl.isEnabled(gl[name]), true, name);
+    });
+    Assert.strictEqual(gl.isEnabled(gl.SCISSOR_TEST), false, "SCISSOR_TEST");
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    assertColor(readPixel(gl, 8, 8), [0, 255, 255, 255], "the blit went through all of it");
+    noError(gl, "the state of an application");
 });
 
 Tests.register("WebGL texImage2D of a 2D canvas : on the GPU when premultiplied, the same pixels", function() {

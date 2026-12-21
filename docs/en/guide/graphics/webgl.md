@@ -96,6 +96,9 @@ extension adds isn't there until it's asked for: a float texture is refused befo
 textures and arrays of textures, textures with a sized format and integers, several draw buffers, multisampled
 renderbuffers and `blitFramebuffer()`, pixel buffers, samplers, queries, sync objects, transform feedback.
 
+- `blitFramebuffer()` copies the colors of a framebuffer into the canvas when the canvas is antialiased too (the
+  default), where a browser refuses: from any number of samples, scaled, flipped, into a part of it. The depth
+  and the stencil only go into a canvas made with `antialias: false`.
 - With multisampling, declare varyings `centroid` (`centroid out` / `centroid in`) on thin triangles and float
   targets to avoid extrapolation outside the triangle; declare per-instance/per-triangle IDs `flat`.
 - What was an extension of WebGL 1 and is a part of WebGL 2 isn't an extension there: `getExtension()` gives

@@ -368,6 +368,8 @@ void WebGLContext::setup()
 
     m_ReadFramebuffer   = nullptr;
     m_TransformFeedback = nullptr;
+    /* Its names were the ones of the context before */
+    m_CanvasBlit        = CanvasBlit();
     m_Buffers.clear();
     m_Queries.clear();
     m_DepthStencilRenderbuffers.clear();
