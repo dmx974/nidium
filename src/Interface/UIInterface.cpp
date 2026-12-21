@@ -510,6 +510,32 @@ void UIInterface::textInput(const char *text)
     }
 }
 
+void UIInterface::textSelect(int start, int end)
+{
+    if (JSWindow *window = this->eventWindow()) {
+        window->textSelect(start, end);
+    }
+}
+
+bool UIInterface::environmentEvent(const char *type, int a, int b, int c, int d)
+{
+    if (!strcmp(type, "colorscheme")) {
+        this->setColorScheme(a != 0);
+    } else if (!strcmp(type, "safearea")) {
+        this->setSafeArea(static_cast<float>(a), static_cast<float>(b), static_cast<float>(c),
+                          static_cast<float>(d));
+    } else if (!strcmp(type, "keyboard")) {
+        this->setKeyboardRect(static_cast<float>(a), static_cast<float>(b), static_cast<float>(c),
+                              static_cast<float>(d), 0.25);
+    } else if (!strcmp(type, "textselect")) {
+        this->textSelect(a, b);
+    } else {
+        return false;
+    }
+
+    return true;
+}
+
 void UIInterface::textEditing(const char *text, int start, int length)
 {
     JSWindow *window = this->eventWindow();
@@ -951,6 +977,59 @@ void UIInterface::signalHandler(int sig)
             this->m_DoRefresh = true;;
             break;
 #endif
+    }
+}
+
+void UIInterface::setSafeArea(float top, float right, float bottom, float left)
+{
+    const float area[4] = { top, right, bottom, left };
+
+    if (memcmp(area, m_SafeArea, sizeof(area)) == 0) {
+        return;
+    }
+
+    memcpy(m_SafeArea, area, sizeof(area));
+
+    /* The application is told ("safeareachange") : a document computes the styles that use it again */
+    if (JSWindow *window = this->eventWindow()) {
+        window->safeAreaChanged(m_SafeArea);
+    }
+
+    if (m_NidiumCtx) {
+        m_NidiumCtx->requestFrame();
+    }
+}
+
+void UIInterface::setKeyboardRect(float x, float y, float width, float height, double duration)
+{
+    const float rect[4] = { x, y, width, height };
+
+    if (memcmp(rect, m_KeyboardRect, sizeof(rect)) == 0) {
+        return;
+    }
+
+    memcpy(m_KeyboardRect, rect, sizeof(rect));
+
+    if (JSWindow *window = this->eventWindow()) {
+        window->keyboardChanged(m_KeyboardRect, duration);
+    }
+}
+
+void UIInterface::setColorScheme(bool dark)
+{
+    if (dark == m_Dark) {
+        return;
+    }
+
+    m_Dark = dark;
+
+    /* The application is told ("colorschemechange") : a document asks its media queries again */
+    if (JSWindow *window = this->eventWindow()) {
+        window->colorSchemeChanged(dark);
+    }
+
+    if (m_NidiumCtx) {
+        m_NidiumCtx->requestFrame();
     }
 }
 

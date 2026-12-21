@@ -190,6 +190,9 @@ function install(doc) {
         if ((!fireKey(doc, "keydown", native) || keyDefault(doc, native)) && typeof native.preventDefault == "function") {
             native.preventDefault();
         }
+
+        /* What the system has of the field (a keyboard on the screen) is the field again */
+        editing.syncTextInput(focusing.activeOf(doc), true);
     });
 
     listen.call(globalThis, "keyup", (native) => {
@@ -218,6 +221,8 @@ function install(doc) {
         if (allowed && target !== null && code >= 32 && code != 127) {
             editing.insert(target, char);
         }
+
+        editing.syncTextInput(target, true);
     });
 
     /* Text that is being composed (see editing.js) */
@@ -226,6 +231,17 @@ function install(doc) {
 
         if (target !== null) {
             editing.compose(target, `${native.val}`, typeof native.start == "number" ? native.start : -1);
+            editing.syncTextInput(target, true);
+        }
+    });
+
+    /* The system selected in the field (a correction, the caret moved on the keyboard of the screen) */
+    expose("_ontextselect", (native) => {
+        const target = focusing.activeOf(doc);
+
+        if (target !== null) {
+            editing.selectRange(target, native.start, native.end);
+            editing.syncTextInput(target, true);
         }
     });
 
@@ -241,6 +257,30 @@ function install(doc) {
         if (hooks.finger(native) && typeof native.preventDefault == "function") {
             native.preventDefault();
         }
+    });
+
+    /*
+        The system became dark, or light : the styles and the media queries of the scripts are asked
+        again (prefers-color-scheme), then the scripts are told
+    */
+    listen.call(globalThis, "colorschemechange", () => {
+        hooks.media();
+        fire(globalThis, new Event("colorschemechange"));
+    });
+
+    /* What the system covers at the edges of the window changed : env(safe-area-inset-*), window.safeAreaInsets */
+    listen.call(globalThis, "safeareachange", () => {
+        hooks.media();
+        fire(globalThis, new Event("safeareachange"));
+    });
+
+    /* The keyboard of the screen starts to move : window.keyboardRect is where it goes */
+    listen.call(globalThis, "keyboardchange", (native) => {
+        const event = new Event("keyboardchange");
+
+        /* How long it takes to get there, in seconds */
+        Object.defineProperty(event, "duration", { value: native.duration, enumerable: true });
+        fire(globalThis, event);
     });
 
     globalThis._onfocus = () => {
@@ -339,7 +379,9 @@ function loaded(doc) {
 /* What the display of the document does (display.js sets them) */
 const hooks = {
     /* A finger of a touch screen : true when it's kept (Display.finger()) */
-    finger: (native) => false
+    finger: (native) => false,
+    /* What the styles and the media queries are answered with may have changed (the display tells the engine) */
+    media: () => {}
 };
 
 export { Window, install, loaded, hooks };

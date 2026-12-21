@@ -173,6 +173,9 @@ window.addEventListener("load", async () => {
         check("typing", `${field.value} ${inputs.join(" ")}`, "abcde insertText insertText");
         window.fireEvent("keydown", { keyCode: 8 });
         check("deleting", field.value, "abcd");
+        /* What the keyboard of a screen does when its caret is moved, or a word corrected */
+        window._systemEvent("textselect", 1, 3);
+        check("the system selects in the field", `${field.selectionStart} ${field.selectionEnd}`, "1 3");
         mouse("mousedown", 300, 500);
         mouse("mouseup", 300, 500);
         await draw();
@@ -213,6 +216,111 @@ window.addEventListener("load", async () => {
         await draw();
         check("a press under its thumb is a page", scroller.scrollTop, 130);
         check("which nothing else gets", document.activeElement === document.body || document.activeElement === null, true);
+
+        /* scrollIntoView() : rows of 40, a box of 100 that scrolls up to 140 */
+        const rows = scroller.children;
+
+        rows[5].scrollIntoView();
+        await draw();
+        check("scrollIntoView(), in its limits", scroller.scrollTop, 140);
+        rows[0].scrollIntoView({ block: "nearest" });
+        await draw();
+        check("nearest, above", scroller.scrollTop, 0);
+        rows[2].scrollIntoView({ block: "center" });
+        await draw();
+        check("center", scroller.scrollTop, 50);
+        rows[3].scrollIntoView({ block: "nearest" });
+        await draw();
+        check("nearest, below", scroller.scrollTop, 60);
+        rows[3].scrollIntoView({ block: "nearest" });
+        await draw();
+        check("nearest, already seen", scroller.scrollTop, 60);
+        rows[2].scrollIntoView(false);
+        await draw();
+        check("false is the end", scroller.scrollTop, 20);
+
+        /* A span has no box of its own : it's where its text is */
+        const far = document.createElement("div");
+
+        far.innerHTML = "a line <span>and a span</span>";
+        scroller.appendChild(far);
+        far.firstElementChild.scrollIntoView();
+        await draw();
+        check("a span that was just added", scroller.scrollTop, 180);
+        far.remove();
+        scroller.scrollTop = 0;
+        await draw();
+
+        /* {{{ What the system says of where the application is shown */
+        const safe = $("safe"), was = window.colorScheme;
+        const told = [];
+
+        check("prefers-color-scheme is window.colorScheme",
+              `${matchMedia("(prefers-color-scheme: dark)").matches} ${matchMedia("(prefers-color-scheme: light)").matches}`,
+              `${was === "dark"} ${was === "light"}`);
+        check("a desktop has a fine pointer that hovers", matchMedia("(pointer: fine) and (hover: hover)").matches, true);
+        check("and nothing of its window is covered", JSON.stringify(window.safeAreaInsets), `{"top":0,"right":0,"bottom":0,"left":0}`);
+        check("env() without what the system covers",
+              ["padding-top", "padding-left", "margin-bottom", "border-left-width"].map((name) => getComputedStyle(safe)[name]).join(" "),
+              "0px 7px 1px 0px");
+
+        /* A list that is only listened to : nothing else refers to it */
+        matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (event) => told.push(`list ${event.matches}`));
+        window.addEventListener("colorschemechange", () => told.push(`window ${window.colorScheme}`));
+
+        if (typeof gc == "function") {
+            await new Promise((done) => setTimeout(done, 0));
+            gc();
+        }
+
+        window._systemEvent("colorscheme", was === "dark" ? 0 : 1);
+        await draw();
+        check("the system changes its appearance", told.join(", "),
+              was === "dark" ? "list false, window light" : "list true, window dark");
+        check("the rules of the other one apply", getComputedStyle(safe).backgroundColor,
+              was === "dark" ? "rgb(1, 1, 1)" : "rgb(2, 2, 2)");
+        check("and are drawn", pixel(15, 480), was === "dark" ? "1,1,1" : "2,2,2");
+        window._systemEvent("colorscheme", was === "dark" ? 1 : 0);
+        await draw();
+        check("and back", `${told.length} ${window.colorScheme} ${getComputedStyle(safe).backgroundColor}`,
+              `4 ${was} ${was === "dark" ? "rgb(2, 2, 2)" : "rgb(1, 1, 1)"}`);
+
+        let areas = 0;
+
+        window.addEventListener("safeareachange", () => areas++);
+        safe.style.paddingRight = "env(safe-area-inset-right, 3px)";
+        window._systemEvent("safearea", 47, 5, 34, 0);
+        await draw();
+        check("the system covers the edges of the window",
+              `${areas} ${window.safeAreaInsets.top} ${window.safeAreaInsets.bottom}`, "1 47 34");
+        check("env() follows, in a rule and in a style attribute",
+              ["padding-top", "padding-left", "margin-bottom", "padding-right"].map((name) => getComputedStyle(safe)[name]).join(" "),
+              "47px 7px 35px 5px");
+        check("and the box is laid out again", safe.clientHeight, 67);
+        window._systemEvent("safearea", 0, 0, 0, 0);
+        await draw();
+        check("nothing is covered anymore", `${areas} ${getComputedStyle(safe).paddingTop} ${getComputedStyle(safe).paddingRight} ${safe.clientHeight}`,
+              "2 0px 0px 20");
+        safe.style.paddingRight = "";
+
+        const keyboards = [];
+
+        window.addEventListener("keyboardchange", (event) => keyboards.push(`${event.duration} ${JSON.stringify(window.keyboardRect)}`));
+        window._systemEvent("keyboard", 0, 400, 400, 200);
+        window._systemEvent("keyboard", 0, 0, 0, 0);
+        check("the keyboard of a screen comes and goes", keyboards.join(" "),
+              `0.25 {"x":0,"y":400,"width":400,"height":200} 0.25 {"x":0,"y":0,"width":0,"height":0}`);
+
+        window.keyboardResize = "none";
+        check("what the window does meanwhile is chosen", window.keyboardResize, "none");
+        window.keyboardResize = "animated";
+
+        /* A desktop has a keyboard : nothing to show, and the fields draw their caret */
+        window.startTextInput({ type: "email", enterKey: "go", autocapitalize: "none", autocorrect: false, multiline: false });
+        window.setTextInputState("abc", 1, 2);
+        check("the field draws its caret itself", window.setTextInputLayout(null, null, 0, 0), false);
+        window.stopTextInput();
+        /* }}} */
 
         /* {{{ Fingers (window.touch() : as a touch screen gives them) */
         const seen2 = [];

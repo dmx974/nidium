@@ -51,7 +51,8 @@ the tree changed: read them once into a variable in a loop that doesn't change t
   `getAttributeNames()`, the `NS` variants, `getAttributeNode()`, `matches()`, `closest()`,
   `insertAdjacentElement()`, `insertAdjacentText()`, `insertAdjacentHTML()`, `innerHTML`, `outerHTML`.
 - Scrolling: `scrollTop`, `scrollLeft`, `scrollWidth`, `scrollHeight`, `clientWidth`, `clientHeight`,
-  `scrollTo()`, `scroll()`, `scrollBy()` (see [layout-and-text.md](layout-and-text.md#scrolling)).
+  `scrollTo()`, `scroll()`, `scrollBy()`, `scrollIntoView()` (see
+  [layout-and-text.md](layout-and-text.md#scrolling)).
 - `HTMLElement`: `style` (a `CSSStyleDeclaration` kept in the `style` attribute), `dataset`, `hidden`, `title`,
   `lang`, `dir`, `tabIndex`, `autofocus`, `inert`, `innerText` (the same as `textContent` here), `focus()`,
   `blur()`, `click()`, and an `on<event>` property for every event (`onclick = fn`).
@@ -251,6 +252,11 @@ and the event classes, a standard application has:
 - Events of the window: `ready` and `load` (once the layout is there), `resize` (the size of the window changed,
   fired before the layout of the frame), `focus` and `blur` (the window got or lost the focus of the system),
   `error`, `unhandledrejection`.
+- What the system says of where the application is shown ([native/window.md](../native/window.md#the-system-around-the-window)):
+  `window.colorScheme` (`"dark"` or `"light"`, with the `colorschemechange` event: what `prefers-color-scheme`
+  asks), `window.safeAreaInsets` (with `safeareachange`: what `env(safe-area-inset-*)` gives, see
+  [css.md](css.md#the-safe-area-env)), and on a phone `window.keyboardRect` (with `keyboardchange`, whose
+  `duration` is how long the keyboard of the screen takes to get there).
 
 `history` only keeps the state it's given (`state`, `pushState()`, `replaceState()`; `length` is 1, `back()`,
 `forward()` and `go()` do nothing, no `popstate`): there are no pages to go back to. It's what a router that keeps

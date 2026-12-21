@@ -23,6 +23,7 @@ import * as css from "./css.js";
 import * as cascade from "./cascade.js";
 import * as display from "./display.js";
 import { fileURL, filePath } from "./files.js";
+import OS from "OS";
 /* Times what the two above do, when nidium is asked for a profile */
 import "./profile.js";
 
@@ -178,10 +179,21 @@ function install() {
     /* What media queries and the lengths relative to the window are computed with */
     const nativeWindow = globalThis;
 
-    css.hooks.environment = () => ({
-        width: Number(nativeWindow.innerWidth) || 0, height: Number(nativeWindow.innerHeight) || 0,
-        resolution: Number(nativeWindow.devicePixelRatio) || 1, dark: false
-    });
+    /* A phone : what points is a finger */
+    const coarse = ["ios", "android"].includes(`${OS.platform}`.toLowerCase());
+
+    css.hooks.environment = () => {
+        /* What the system covers at the edges of the window : env(safe-area-inset-*) */
+        const area = nativeWindow.safeAreaInsets;
+
+        return {
+            width: Number(nativeWindow.innerWidth) || 0, height: Number(nativeWindow.innerHeight) || 0,
+            resolution: Number(nativeWindow.devicePixelRatio) || 1,
+            /* The appearance of the system : prefers-color-scheme */
+            dark: nativeWindow.colorScheme === "dark", coarse,
+            safeArea: area === undefined || area === null ? [0, 0, 0, 0] : [area.top, area.right, area.bottom, area.left]
+        };
+    };
 
     /* The sheets of <link> and @import : only the files of the application */
     css.hooks.read = (url) => {

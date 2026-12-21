@@ -37,6 +37,26 @@ using Nidium::Frontend::InputEvent;
 namespace Nidium {
 namespace Interface {
 
+/*
+    Whether the system is in its dark appearance. NIDIUM_COLOR_SCHEME=dark (or
+    light) says it in its place : to see what an application has for the one
+    the system isn't in.
+*/
+static bool SystemIsDark()
+{
+    const char *forced = getenv("NIDIUM_COLOR_SCHEME");
+
+    if (forced && strcmp(forced, "dark") == 0) {
+        return true;
+    }
+
+    if (forced && strcmp(forced, "light") == 0) {
+        return false;
+    }
+
+    return SDL_GetSystemTheme() == SDL_SYSTEM_THEME_DARK;
+}
+
 SDLUIInterface::SDLUIInterface()
 {
 }
@@ -257,10 +277,14 @@ bool SDLUIInterface::createWindowNow(int width, int height)
     this->initControls();
 
     /*
-        Text input isn't enabled by default (SDL3) : without this,
-        only the key events are sent
+        Text input isn't enabled by default (SDL3) : without this, only the
+        key events are sent. Where the keyboard is on the screen it would
+        come now : it comes when a field has the focus instead
+        (startTextInput()).
     */
-    SDL_StartTextInput(m_Win);
+    if (!SDL_HasScreenKeyboardSupport()) {
+        SDL_StartTextInput(m_Win);
+    }
 
 #ifndef NIDIUM_WINDOW_RENDERER
     /*
@@ -272,6 +296,9 @@ bool SDLUIInterface::createWindowNow(int width, int height)
 
     ndm_logf(NDM_LOG_INFO, "UIInterface", "OpenGL version : %s", glGetString(GL_VERSION));
 #endif
+
+    /* Whether the system is dark (prefers-color-scheme), and later when it changes */
+    this->setColorScheme(SystemIsDark());
 
     this->onWindowCreated();
     Core::Utils::StartupMark("window set up");
@@ -435,6 +462,9 @@ void SDLUIInterface::handleEvent(const SDL_Event *event)
         case SDL_EVENT_WINDOW_MOUSE_LEAVE:
             /* Also when the mouse goes to the title bar of the system */
             this->windowMouseLeft();
+            break;
+        case SDL_EVENT_SYSTEM_THEME_CHANGED:
+            this->setColorScheme(SystemIsDark());
             break;
         case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
             this->onDisplayChanged();
@@ -780,6 +810,51 @@ void SDLUIInterface::setClipboardText(const char *text)
 char *SDLUIInterface::getClipboardText()
 {
     return SDL_GetClipboardText();
+}
+
+void SDLUIInterface::startTextInput(const TextInputOptions &options)
+{
+    /* With a keyboard, text input is always on (createWindowNow()) */
+    if (!m_Win || !SDL_HasScreenKeyboardSupport()) {
+        return;
+    }
+
+    SDL_TextInputType type = SDL_TEXTINPUT_TYPE_TEXT;
+
+    if (options.type == "email") {
+        type = SDL_TEXTINPUT_TYPE_TEXT_EMAIL;
+    } else if (options.type == "password") {
+        type = SDL_TEXTINPUT_TYPE_TEXT_PASSWORD_HIDDEN;
+    } else if (options.type == "number" || options.type == "decimal" || options.type == "tel") {
+        type = SDL_TEXTINPUT_TYPE_NUMBER;
+    }
+
+    SDL_Capitalization capitalize = SDL_CAPITALIZE_SENTENCES;
+
+    if (options.autocapitalize == "none") {
+        capitalize = SDL_CAPITALIZE_NONE;
+    } else if (options.autocapitalize == "words") {
+        capitalize = SDL_CAPITALIZE_WORDS;
+    } else if (options.autocapitalize == "characters") {
+        capitalize = SDL_CAPITALIZE_LETTERS;
+    }
+
+    SDL_PropertiesID props = SDL_CreateProperties();
+
+    SDL_SetNumberProperty(props, SDL_PROP_TEXTINPUT_TYPE_NUMBER, type);
+    SDL_SetNumberProperty(props, SDL_PROP_TEXTINPUT_CAPITALIZATION_NUMBER, capitalize);
+    SDL_SetBooleanProperty(props, SDL_PROP_TEXTINPUT_AUTOCORRECT_BOOLEAN, options.autocorrect);
+    SDL_SetBooleanProperty(props, SDL_PROP_TEXTINPUT_MULTILINE_BOOLEAN, options.multiline);
+
+    SDL_StartTextInputWithProperties(m_Win, props);
+    SDL_DestroyProperties(props);
+}
+
+void SDLUIInterface::stopTextInput()
+{
+    if (m_Win && SDL_HasScreenKeyboardSupport()) {
+        SDL_StopTextInput(m_Win);
+    }
 }
 
 void SDLUIInterface::setTextInputArea(int x, int y, int width, int height)

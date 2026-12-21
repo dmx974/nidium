@@ -12,7 +12,7 @@
 */
 
 import DOMException from "./DOMException.js";
-import { EventTarget, Event, finishInterface } from "./events.js";
+import { EventTarget, Event, finishInterface, symbols as eventSymbols } from "./events.js";
 import * as selectors from "./selectors.js";
 import * as styles from "./style.js";
 import * as values from "./cssvalues.js";
@@ -48,7 +48,7 @@ const hooks = {
     return null;
     },
     environment() {
-    return { width: 0, height: 0, resolution: 1, dark: false };
+    return { width: 0, height: 0, resolution: 1, dark: false, coarse: false, safeArea: [0, 0, 0, 0] };
     }
 };
 
@@ -202,8 +202,9 @@ function featureKeyword(name, env) {
     case "prefers-reduced-motion": case "prefers-contrast": case "prefers-reduced-transparency":
     case "prefers-reduced-data":
         return "no-preference";
-    case "hover": case "any-hover": return "hover";
-    case "pointer": case "any-pointer": return "fine";
+    /* What points : a mouse, or a finger (a phone), which hovers nothing */
+    case "hover": case "any-hover": return env.coarse ? "none" : "hover";
+    case "pointer": case "any-pointer": return env.coarse ? "coarse" : "fine";
     case "display-mode": return "standalone";
     case "forced-colors": case "inverted-colors": return "none";
     case "scripting": return "enabled";
@@ -532,6 +533,23 @@ class MediaQueryList extends EventTarget {
     removeListener(listener) {
     this.removeEventListener("change", listener);
     }
+
+    /*
+        A list that is listened to stays alive, as in browsers : a script may keep its listener only
+        (matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ...)), and nothing
+        else refers to the list but a weak reference
+    */
+    [eventSymbols.s_ListenersChanged](type) {
+    if (type === "change") {
+        const all = this[eventSymbols.s_Listeners];
+
+        if (all !== null && all !== undefined && all.has("change")) {
+            listened.add(this);
+        } else {
+            listened.delete(this);
+        }
+    }
+    }
 }
 
 const eventHandlers = new WeakMap();
@@ -574,8 +592,9 @@ class MediaQueryListEvent extends Event {
     }
 }
 
-/* The lists that have listeners must stay alive, the others are only reached while a script has them */
+/* The lists, reached while a script has them ; and the ones that are listened to, kept alive */
 const queryLists = new Set();
+const listened = new Set();
 
 function createMediaQueryList(query) {
     const list = Reflect.construct(EventTarget, [], MediaQueryList);
@@ -587,7 +606,10 @@ function createMediaQueryList(query) {
     return list;
 }
 
-/* The window changed (its size...) : tells the lists whose answer isn't the same anymore */
+/*
+    The window changed (its size, the appearance of the system...) : tells the lists whose answer isn't
+    the same anymore
+*/
 function updateMediaQueryLists() {
     for (const ref of queryLists) {
     const list = ref.deref();

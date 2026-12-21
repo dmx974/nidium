@@ -131,6 +131,43 @@ The wheel scrolls canvases with `scrollableX`/`scrollableY`, and is a `mousewhee
 the mouse ([canvas.md](canvas.md#scrolling)). `window._onmousewheel(e)` is called first (`e.xrel`, `e.yrel`: points,
 positive away from the user; `e.x`, `e.y`). `window.scrollWheel()` scrolls as the system does, for tests.
 
+## The system around the window
+
+What the system says of where the application is shown. On a desktop only the first one ever changes.
+
+| Property | |
+|---|---|
+| `colorScheme` | `"dark"` when the system is in its dark appearance, `"light"` otherwise. The window fires `colorschemechange` (`e.scheme`) when the user changes it. `NIDIUM_COLOR_SCHEME=dark` (or `light`) says it in the place of the system. |
+| `safeAreaInsets` | `{ top, right, bottom, left }`, in points: what the system covers at the edges of the window (the status bar, the camera, the bar to go home of a phone). Zeros on a desktop. The window fires `safeareachange` (with the four numbers) when they change. |
+| `keyboardRect` | `{ x, y, width, height }`: where the keyboard of the screen is, or goes while it moves; zeros when it isn't there, so always with a real keyboard. The window fires `keyboardchange` (the same four, and `duration`: how long it takes to get there, in seconds) when it starts to move. |
+| `keyboardResize` | What the window does while that keyboard comes or goes: `"animated"` (the default: its height follows the keyboard at each frame), `"once"` (it changes when the keyboard starts to move) or `"none"` (it doesn't: the keyboard is over the application, which reads `keyboardRect`). |
+
+```js
+window.addEventListener("colorschemechange", (e) => applyTheme(e.scheme));
+applyTheme(window.colorScheme);
+```
+
+**The keyboard of a screen.** With a keyboard, typed text always comes. Where the keyboard is on the screen it
+comes when the application says a field has the focus, and goes when it says none has:
+
+- `window.startTextInput({ type, enterKey, autocapitalize, autocorrect, multiline })`: `type` is `"text"`,
+  `"email"`, `"url"`, `"tel"`, `"number"`, `"decimal"`, `"search"` or `"password"`; `enterKey` what the return key
+  says (`"enter"`, `"done"`, `"go"`, `"next"`, `"previous"`, `"search"`, `"send"`); `autocapitalize` `"none"`,
+  `"sentences"`, `"words"` or `"characters"`; `autocorrect` and `multiline` booleans. All optional.
+- `window.stopTextInput()`.
+- `window.setTextInputState(text, selectionStart, selectionEnd)`: the field as it is now, for a system that
+  edits a copy of it (its corrections, its input methods), and `window._ontextselect(e)` (`e.start`, `e.end`)
+  when the system selects in it.
+- `window.setTextInputLayout(canvas, paragraph, x, y[, caretColor])`: where the text of the field is drawn, a
+  `Paragraph` at `x`, `y` in `canvas`. It returns true when the system draws the caret and the selection itself
+  (with its handles and its menu): the application then doesn't. False everywhere but there.
+
+The fields of a standard application do all of it. On a desktop these calls do nothing.
+
+Tests say what the system would: `window._systemEvent("colorscheme", 1)` (0: light),
+`window._systemEvent("safearea", top, right, bottom, left)`, `window._systemEvent("keyboard", x, y, width, height)`,
+`window._systemEvent("textselect", start, end)`.
+
 ## Fingers
 
 On a touch screen the window gets each finger as a `finger` event, at once: `phase` (`"start"`, `"move"`,
@@ -270,6 +307,7 @@ its value (`NIDIUM_NO_FRAME_SKIP=0` turns it on).
 |---|---|
 | `NIDIUM_HIDDEN_WINDOW=1` | The window is never shown; on macOS the application has no icon and doesn't come to the front. Frames are still drawn and the window can be read back: for tests on a desktop somebody uses. `0` or empty: off. |
 | `NIDIUM_MUTE=1` | The audio output is silent (the audio graph runs as usual). `0` or empty: off. |
+| `NIDIUM_COLOR_SCHEME=dark` | The system is taken as dark (`light`: as light), whatever it is: to see an application in the appearance the system isn't in. |
 | `NIDIUM_VERIFY_REDRAW` | Each partially drawn frame is compared with a full redraw; a difference prints `[redraw] MISMATCH` and counts in `getFrameStats().mismatches`. Slow; for checking. |
 | `NIDIUM_NO_PARTIAL_REDRAW` | Draws the whole window at each frame drawn (macOS). |
 | `NIDIUM_NO_FRAME_SKIP` | Draws every frame that runs, even when the picture is the same. |

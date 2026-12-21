@@ -60,6 +60,12 @@ public:
     void windowFocus();
     void windowBlur();
     void windowMouseLeave();
+    /* What the system covers at the edges of the window changed : "safeareachange" */
+    void safeAreaChanged(const float *area);
+    /* The keyboard of the screen starts to move : "keyboardchange" */
+    void keyboardChanged(const float *rect, double duration);
+    /* The system became dark, or light : "colorschemechange" */
+    void colorSchemeChanged(bool dark);
     void resized(int width, int height);
     void fireResize(int width, int height);
     void mouseWheel(double xrel, double yrel, int x, int y);
@@ -92,6 +98,8 @@ public:
 
     void textInput(const char *data);
     void textEdit(const char *data, int start = -1, int length = -1);
+    /* The system selected in the field : "_ontextselect" */
+    void textSelect(int start, int end);
     void keyupdown(int keycode, int mod, int state, int repeat, int location);
 
     void onKeyUpDown(int keyCode, int location, int mod, bool repeat, bool isUpKey);
@@ -165,6 +173,15 @@ protected:
     NIDIUM_DECL_JSCALL(setSystemTray);
     NIDIUM_DECL_JSCALL(openURL);
     void JS_setTextInputArea(v8::Isolate *cx, double x, double y, double width, double height);
+    NIDIUM_DECL_JSCALL(startTextInput);
+    void JS_stopTextInput(v8::Isolate *cx);
+    bool JS_setTextInputLayout(v8::Isolate *cx,
+                               class JSCanvas *canvas,
+                               class JSParagraph *paragraph,
+                               double x,
+                               double y,
+                               std::optional<double> caretColor);
+    void JS_setTextInputState(v8::Isolate *cx, v8::Local<v8::String> text, double start, double end);
     bool JS_dragsWindowAt(v8::Isolate *cx, double x, double y);
     bool JS_resizeByUser(v8::Isolate *cx, v8::Local<v8::Object> sizes);
     void JS_scrollWheel(v8::Isolate *cx, double x, double y, double dx, double dy,
@@ -198,6 +215,10 @@ protected:
     NIDIUM_DECL_JSGETTERSETTER(cornerRadius);
     NIDIUM_DECL_JSGETTERSETTER(aspectRatio);
     NIDIUM_DECL_JSGETTERSETTER(scrollDirection);
+    NIDIUM_DECL_JSGETTER(safeAreaInsets);
+    NIDIUM_DECL_JSGETTER(keyboardRect);
+    NIDIUM_DECL_JSGETTER(colorScheme);
+    NIDIUM_DECL_JSGETTERSETTER(keyboardResize);
     NIDIUM_DECL_JSCALL(setAspectRatio);
 
 private:

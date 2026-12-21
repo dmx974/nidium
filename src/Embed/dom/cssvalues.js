@@ -696,8 +696,11 @@ function serializeColor(color) {
 /* {{{ Lengths */
 const reLength = /^([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)([a-z%]*)$/i;
 
-/* A length relative to the size of the window was computed : the styles depend on it (see StyleEngine.resized()) */
-const usage = { viewport: false };
+/*
+    A length relative to the size of the window was computed, or an env() was read in a declaration :
+    the styles depend on it (see StyleEngine.resized())
+*/
+const usage = { viewport: false, environment: false };
 
 /* The pixels of one |unit|, NaN if it isn't an absolute or relative length */
 function unitToPx(unit, ctx) {

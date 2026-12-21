@@ -577,7 +577,7 @@ Other tools:
   layers, a box that scrolls) is a canvas of `display.js` given to the node as its box (`node.setCanvas()`, a
   "foreign" box), painted and driven by the code of `display.js`, with a style read from Stylo. `getComputedStyle()`
   is answered by it too, pseudo-elements included (`cascade.setComputed()`, `node.computed(property, pseudo)`).
-  It's meant to replace `display.js`, and isn't the default yet. After a change of either display, both must pass `tests/dom/run.sh interact` (79 checks
+  It's meant to replace `display.js`, and isn't the default yet. After a change of either display, both must pass `tests/dom/run.sh interact` (102 checks
   through what an application can ask), `run.sh display` (214 on `display.js`, 212 on this one: its checks
   ask whichever display is there through the helpers at the top of the test, `place()`, `texts()`...; two
   are about how `display.js` works) and `run.sh targets`: `NIDIUM_DISPLAY=stylo tests/dom/run.sh display`.
@@ -659,8 +659,19 @@ Other tools:
   whose window isn't made by SDL: iOS): the frames, their pacing, the late window of Windows, the title bar
   area, and what a platform turns the events of its system into (`windowFocused()`, `windowExposed()`,
   `windowCloseRequested()`, `finger()`, `mouseMoved()`, `mouseButton()`, `keyEvent()` with the keyCode of the
-  DOM, `textInput()`, `textEditing()`, `scrollWheel()`). Ctrl+R and the shortcut of DevTools (Ctrl+D, Cmd+D,
-  F12) are in `keyEvent()`. A platform gives `createWindowNow()`, `pollEvents()` and what the window is asked
+  DOM, `textInput()`, `textEditing()`, `textSelect()`, `scrollWheel()`). Ctrl+R and the shortcut of DevTools (Ctrl+D, Cmd+D,
+  F12) are in `keyEvent()`. It also keeps what a platform says of where the application is shown (since
+  2026-12-21, upstream's `7eb72a9a`, `d0d7bd8d` and the ones of the keyboard of iOS), and tells the window
+  object when it changes: `setColorScheme()` (the appearance of the system: `window.colorScheme`,
+  `colorschemechange`; the SDL platform says it when the window is made and on `SDL_EVENT_SYSTEM_THEME_CHANGED`,
+  and `NIDIUM_COLOR_SCHEME=dark|light` says it in its place), `setSafeArea()` (`window.safeAreaInsets`,
+  `safeareachange`) and `setKeyboardRect()` with `KeyboardResize` (`window.keyboardRect`, `keyboardchange`,
+  `window.keyboardResize`): the last two are for a platform with a keyboard on the screen, none of these three
+  sets them yet. `UIInterface::environmentEvent()` is how tests say them
+  (`window._systemEvent("colorscheme" | "safearea" | "keyboard" | "textselect", ...)`, before the platform's
+  `systemEvent()`). The getters of the window read them with `peekUI()`: a document reads them while it's made,
+  before the late window of Windows exists (the color scheme is then light until the window is there, and the
+  first layout asks again). A platform gives `createWindowNow()`, `pollEvents()` and what the window is asked
   (title, size, position, clipboard, the OpenGL contexts as `NativeGLContext`, `getGLProcAddress()`,
   `swapGLBuffers()`...), which all do nothing by default. `Interface/sdl/SDLUIInterface` is that platform for
   Windows, macOS and Linux: everything that calls SDL for the window (`handleEvent()`, `turnEvent()`,
@@ -1811,6 +1822,15 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   A text being composed (the accent of a dead key, an input method) comes in `window._ontextedit` (`e.val`, and
   `e.start`: its caret) until it's typed; an empty one ends it. `window.setTextInputArea(x, y, w, h)` tells the
   system where the caret is, for what it shows next to it.
+  Where the keyboard is on the screen (`SDL_HasScreenKeyboardSupport()`: iOS, Android, Wayland without a
+  keyboard, the one of Steam) text input isn't started with the window, where it would show the keyboard for
+  good: `window.startTextInput({ type, enterKey, autocapitalize, autocorrect, multiline })` starts it when a
+  field has the focus and `window.stopTextInput()` ends it (`UIInterface::startTextInput()`,
+  `Interface::TextInputOptions`), which do nothing with a keyboard. `window.setTextInputState(text, start,
+  end)` and `window.setTextInputLayout(canvas, paragraph, x, y[, caretColor])` are for a system that edits a
+  copy of the field and shows its caret and its selection itself (iOS: no platform here does yet; the second
+  returns true there, false otherwise), and `window._ontextselect({ start, end })` is called when the system
+  selects in the field. What has fields calls them: `dom/editing.js` does.
 - The clipboard of the system: `document.setPasteBuffer(text)` and `document.getPasteBuffer()` (text only, SDL).
 - `<titlebar>nidium</titlebar>` in `<meta>` (the default of a window on Windows): the title bar of the framework, with an acrylic backdrop and corners of 10 unless the meta gives others; `window.titleBarStyle` tells `"system"`, `"custom"` or `"nidium"`. `preload.js` adds a translucent `<windowbar>` to the root canvas of the window, over the document, unless the `<layout>` has its own, before the scripts of the application run. The application is the window under the bar, as with a title bar of the system: `window.contentTop` is the height of the bar (`Frontend::Context::setContentTop()`, 0 without it, so always on macOS and Linux), the root canvas keeps it free (a padding of Yoga: the document is in its flow then) and the bindings give JS the window without it: `innerHeight`, the `resize` event, the mouse, scroll and touch events, `__top`, `getVisibleRect()`, `getDimensions().atop`, `simulateMouse()`, `setTextInputArea()`; a canvas with `position: "absolute"` starts under the bar. So a canvas a script adds at (0, 0) with the size of the window is under the bar, not behind it. Natively the canvases, the events and the frame stay in the coordinates of the window (`ContentTop()` in `JSWindow.cpp` and `JSCanvas.cpp` converts): a binding that gives JS a place in the window, or takes one, converts too. `document.getScreenData()` is the application too (the rows of the bar are left out). `window.setTitleBarArea()`, `window._systemEvent()` and `window.captureWindow()` are the whole window, and so is what the control channel and DevTools give and take (`lib/RemoteInput.js`, `lib/RemoteDebug.js`: the rectangles of the tree, the clicks and the box models are in the window as it's captured, they convert with `window.contentTop`). The bar is the second canvas of the root, after the document: `CanvasHandler::dispatchMouseEvents()` gives the moves and the releases that are out of every canvas to the first one only (the document: a drag that leaves the window), and the bar leaves the document the move and the release of a press that started in it; its events don't come up to `document.canvas`, so `windowbar.js` listens to both. A press or the wheel over the bar isn't given to the listeners of the window (`JSWindow::mouseClick()`).
 - `<titlebar>custom</titlebar>` in `<meta>` (Windows only for now): the window has no frame nor title bar, the
@@ -1986,6 +2006,16 @@ count isn't a goal). Ask before adding what no target application uses.
   query of the rules changed (`Index.queries`) or a style has a length in `vw`, `vh`... (`cssvalues.usage`):
   new styles are new text styles, and every paragraph is then made and shaped again (32 ms a frame for the
   long text of `dom-showcase`, 2 ms without).
+  What the system says is in the same environment (`css.hooks.environment()`, set in `standard.js`: `dark`
+  from `window.colorScheme` for `prefers-color-scheme`, `coarse` on a phone for `pointer` and `hover`,
+  `safeArea` from `window.safeAreaInsets`), and `resized()` is also what is called when it changes
+  (`windowing.hooks.media`, from the `colorschemechange` and `safeareachange` events of nidium, which
+  `window.js` fires again as DOM events) and at the first layout. `env(safe-area-inset-*)` is the same for
+  every element: it's replaced when declarations are read (`expandDeclarations()`, by `substitute()` with
+  `"env("`; an unknown name takes its fallback, or drops the declaration), `cssvalues.usage.environment` tells
+  one was read, and a change of the safe area then computes everything again and empties the cache of the
+  `style` attributes (`inlineCache`). A `MediaQueryList` that has a `change` listener is kept alive (`listened`
+  in `css.js`, through `s_ListenersChanged`): scripts keep the listener, not the list.
   An element whose `style` attribute alone changes (an animation: `el.style.left = ...` at each frame) isn't
   computed again: the engine remembers what the last style of each element came from (`s_Last`: the rules it
   matched, its parent context, its declarations), and `derive()` makes the next one from it when the same
@@ -2063,7 +2093,14 @@ count isn't a goal). Ask before adding what no target application uses.
   added over a box that isn't a part of what it has (its bar) is `position: "fixed"` for `setLayout()`, which
   is neither scrolled nor counted. A box with `position: fixed` in CSS is given as `absolute`. It's also where the absolutely positioned boxes it has are placed
   (`relative` for Yoga, even when it's `static` in CSS): its canvas scrolls and clips them anyway, and its bar
-  is one of them. Not done: `scrollIntoView()`, `window.scrollY` and `scrollTo()`,
+  is one of them. `element.scrollIntoView()` (`Display.scrollIntoView()`, `bringIntoView()`: `block` and
+  `inline` are `start`, `center`, `end` or `nearest`) is done at the next frame, from the last layout (tried
+  again for three frames for what was just added), on the boxes that scroll around the element, then the
+  window; `Display.boundsOf()` is where an element is (its canvas, or for a span the rectangles of its text in
+  the paragraph of its run; the Stylo display asks its node). The text field that has the focus is shown the
+  same way when the focus comes, its caret moves or the window gets another size (`revealFocus`,
+  `showFocus()`: the keyboard of a phone makes the window shorter), and of a field that is larger than what is
+  seen, the line of its caret. Not done: `window.scrollY` and `scrollTo()`,
   smooth scrolling, a bar for what is scrolled sideways, `position: sticky`, the horizontal scrolling of a text that
   doesn't wrap (its canvas is as wide as its box), and the clip follows the box, not its round corners.
 - Text is laid out by paragraphs (see Text in the Skia section). What a box has of text and inline boxes between
@@ -2242,6 +2279,14 @@ count isn't a goal). Ask before adding what no target application uses.
   - Tests give keys as nidium does: `window.fireEvent("keydown", { keyCode, shiftKey, metaKey... })`,
     `window.fireEvent("keypress", { char })`, `window._ontextedit({ val, start })`. One that copies or pastes
     replaces `document.setPasteBuffer` and `getPasteBuffer` first: they are the clipboard of who runs it.
+  - The keyboard of the system (see Typed text, in Applications): a field that gets the focus starts text input
+    with what its attributes say (`textInputOptions()`: `type`, `inputmode`, `enterkeyhint`, `autocapitalize`,
+    `autocorrect`), and it's stopped in a microtask once no field has it (not between two fields).
+    `syncTextInput()` gives the system the value and the selection when they changed (from the paint of the
+    field) and after each key, text or composition it gave (`window.js`: what the system did, the field may
+    not have); `selectRange()` is the selection the system made (`_ontextselect`). `paintField()` tells where
+    the text is (`setTextInputLayout()`), and when the system draws the caret and the selection
+    (`field.system`) it draws neither, doesn't blink, and a press doesn't move the caret.
   - Not done: `<select>`, `contenteditable`, the selection of the text of the page, `type="number"` as more
     than text, scrollbars, drag and drop of text, spell checking.
 - What Vite and the routers ask of the window and of `<link>`, found with a Vue application that uses Pinia and
@@ -2300,7 +2345,7 @@ as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see be
   symbolic links: an administrator, or anyone with the developer mode of Windows on.
   `tests/dom/run.sh` (it runs there since 2026-12-18, see `tests/platform.sh`): `react-todo`, `vue-todo` and
   `vue-sfc` 8 of 8, `three-scene` (three.js on WebGPU) 9 of 9, `wpt` 21694 of 35617 in 1102 files (no file
-  passes less than `wpt.expected` says), `styles` 71112 of 71112, `interact` 79 of 79, `display` 213 of 213 (its
+  passes less than `wpt.expected` says), `styles` 71112 of 71112, `interact` 102 of 102, `display` 213 of 213 (its
   checks don't depend on the fonts nor on the keys of a platform: a height is asked to the paragraph, a
   shortcut is the one of `editing.js` for `OS.platform`). An NML of the DOM asks for
   it (`<application dom="standard">`): the framework is the default here.

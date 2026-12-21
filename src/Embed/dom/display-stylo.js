@@ -481,11 +481,14 @@ function makeStyloDisplay(Display, internals) {
         /* {{{ Once per frame */
         /* Before the layout, and before nidium styles what changed */
         flush() {
-            const engine = this.engine;
             const width = globalThis.innerWidth, height = globalThis.innerHeight;
             let idle = !this.scrollPass();
 
             this.passes = 0;
+
+            if (this.viewPass()) {
+                idle = false;
+            }
 
             if (width !== this.width || height !== this.height) {
                 const first = this.width == -1;
@@ -494,12 +497,7 @@ function makeStyloDisplay(Display, internals) {
                 this.width = width;
                 this.height = height;
                 this.dirty = true;
-
-                if (!first) {
-                    engine.resized();
-                    css.updateMediaQueryLists();
-                    events.fire(globalThis, new events.Event("resize"));
-                }
+                this.windowSized(first);
             }
 
             if (this.sync()) {
@@ -631,6 +629,14 @@ function makeStyloDisplay(Display, internals) {
             const native = node[s_Display];
 
             return native === undefined ? "" : native.computed(name) || "";
+        }
+
+        /* Where |element| is in the window, whether it has a canvas or is drawn in its parent's */
+        boundsOf(element) {
+            const native = element[s_Display];
+            const at = native === undefined ? null : native.getBounds();
+
+            return at === null ? null : [at.left, at.top, at.left + at.width, at.top + at.height];
         }
 
         /* The element that displays what is at the place of an event of the mouse */

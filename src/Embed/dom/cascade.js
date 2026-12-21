@@ -628,19 +628,30 @@ function expandDeclarations(declarations) {
     const declaration = declarations[i];
     const out = declaration.important ? important : normal;
     const name = declaration.name;
+    let value = declaration.value;
+
+    if (value.includes("env(")) {
+        values.usage.environment = true;
+        value = substitute(value, environmentLookup, 0, "env(");
+
+        if (value === null) {
+            /* A name the system doesn't have, without a fallback */
+            continue;
+        }
+    }
 
     if (name.charCodeAt(0) == 0x2d && name.charCodeAt(1) == 0x2d) {
-        out.push(name, declaration.value);
+        out.push(name, value);
         continue;
     }
 
     if (name === "all") {
-        out.push(name, declaration.value.toLowerCase());
+        out.push(name, value.toLowerCase());
         continue;
     }
 
-    if (declaration.value.includes("var(") && values.isShorthand(name)) {
-        const pending = { shorthand: values.aliases.get(name) || name, value: declaration.value };
+    if (value.includes("var(") && values.isShorthand(name)) {
+        const pending = { shorthand: values.aliases.get(name) || name, value };
 
         for (const longhand of values.shorthands.get(pending.shorthand).names) {
             out.push(longhand, pending);
@@ -649,7 +660,7 @@ function expandDeclarations(declarations) {
         continue;
     }
 
-    values.expand(name, declaration.value, out);
+    values.expand(name, value, out);
     }
 
     return { normal, important };
@@ -698,15 +709,15 @@ function createRootContext(engine) {
 }
 
 /*
-    Replaces the var() of |text|. Returns null when a variable has no value
-    and no fallback : the declaration is then invalid at computed-value time.
+    Replaces the var() of |text| (or what |opener| names : "env("). Returns null when a variable
+    has no value and no fallback : the declaration is then invalid at computed-value time.
 */
-function substitute(text, lookup, depth) {
+function substitute(text, lookup, depth, opener = "var(") {
     let result = "";
     let pos = 0;
 
     for (;;) {
-        const start = text.indexOf("var(", pos);
+        const start = text.indexOf(opener, pos);
 
         if (start == -1) {
             return result + text.substring(pos);
@@ -751,7 +762,7 @@ function substitute(text, lookup, depth) {
                 return null;
             }
 
-            value = substitute(inside.substring(comma + 1).trim(), lookup, depth + 1);
+            value = substitute(inside.substring(comma + 1).trim(), lookup, depth + 1, opener);
 
             if (value === null) {
                 return null;
@@ -761,6 +772,36 @@ function substitute(text, lookup, depth) {
         result += text.substring(pos, start) + value;
         pos = end;
     }
+}
+
+/*
+    env() : what the system says of where the application is shown. The same for every element, so
+    it's replaced when declarations are read (expandDeclarations()), not for each style ; when it
+    changes, what was read with it is read again (StyleEngine.resized()).
+*/
+const environmentValues = new Map([
+    ["safe-area-inset-top", "0px"], ["safe-area-inset-right", "0px"],
+    ["safe-area-inset-bottom", "0px"], ["safe-area-inset-left", "0px"]
+]);
+
+const environmentLookup = (name) => environmentValues.get(name);
+
+/* What the window says now (css.hooks.environment()). True when an env() has another value */
+function setEnvironmentValues(env) {
+    const area = env.safeArea || [0, 0, 0, 0];
+    let changed = false;
+
+    ["top", "right", "bottom", "left"].forEach((side, index) => {
+        const name = `safe-area-inset-${side}`;
+        const value = `${Number(area[index]) || 0}px`;
+
+        if (environmentValues.get(name) !== value) {
+            environmentValues.set(name, value);
+            changed = true;
+        }
+    });
+
+    return changed;
 }
 
 function computeFontSize(value, parentSize, ctx) {
@@ -1433,6 +1474,7 @@ class StyleEngine {
         /* Changes with anything but a style attribute : the rules an element matched are still the ones it matches */
         this.shape = 1;
         this.environment = css.hooks.environment();
+        setEnvironmentValues(this.environment);
         this.root = createRootContext(this);
         this.rootFontSize = 16;
         this.sheets = null;
@@ -2026,16 +2068,26 @@ class StyleEngine {
     }
 
     /*
-        The window was resized. Only a media query whose result changed, or a length relative to the
-        window, makes the styles computed again : otherwise every paragraph would be shaped again
+        The window was resized, or what it's shown in changed (the appearance of the system, what it
+        covers at the edges). Only a media query whose result changed, a length relative to the window
+        or an env() makes the styles computed again : otherwise every paragraph would be shaped again
     */
     resized() {
         const env = css.hooks.environment();
+        const before = this.environment;
         const index = this.index;
 
         this.environment = env;
 
-        if (values.usage.viewport
+        const sized = env.width !== before.width || env.height !== before.height;
+        const covered = setEnvironmentValues(env) && values.usage.environment;
+
+        if (covered) {
+            /* The declarations of the style attributes that were read with the values before */
+            inlineCache.clear();
+        }
+
+        if ((sized && values.usage.viewport) || covered
             || (index !== null && index.queries.some((query) => css.matchMedia(query.text, env) !== query.matches))) {
             this.reset();
         }
@@ -2058,6 +2110,11 @@ class StyleEngine {
         this.shape++;
         this.root = createRootContext(this);
         this.environment = css.hooks.environment();
+
+        if (setEnvironmentValues(this.environment) && values.usage.environment) {
+            inlineCache.clear();
+        }
+
         this.invalidateAll();
     }
 
@@ -2415,7 +2472,8 @@ class StyleEngine {
 
             const property = derivableProperty(name);
 
-            if (property === null || text.includes("var(") || values.wide.has(text.toLowerCase())) {
+            if (property === null || text.includes("var(") || text.includes("env(")
+                || values.wide.has(text.toLowerCase())) {
                 return null;
             }
 

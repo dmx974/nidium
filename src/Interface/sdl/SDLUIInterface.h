@@ -47,6 +47,8 @@ public:
     void setClipboardText(const char *text) override;
     char *getClipboardText() override;
     void setTextInputArea(int x, int y, int width, int height) override;
+    void startTextInput(const TextInputOptions &options) override;
+    void stopTextInput() override;
 
     bool makeMainGLCurrent() override;
     bool makeGLCurrent(NativeGLContext ctx) override;

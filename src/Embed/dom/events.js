@@ -969,7 +969,7 @@ finishInterface(AbortController, "AbortController");
 const currentEvent = () => g_CurrentEvent;
 const symbols = {
     s_Listeners, s_Handlers, s_GetParent, s_Activation, s_PreActivation, s_CanceledActivation, s_IsMouseEvent, s_Type, s_Target, s_CurrentTarget, s_Flags, s_Trusted,
-    s_AddAlgorithm
+    s_AddAlgorithm, s_ListenersChanged
 };
 
 export { Event, CustomEvent, EventTarget, AbortController, AbortSignal, dispatch, fire, defineEventHandler,

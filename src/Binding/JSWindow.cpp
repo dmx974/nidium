@@ -31,6 +31,7 @@
 #include "Graphics/SkiaContext.h"
 #include "Binding/JSCanvas.h"
 #include "Binding/JSImage.h"
+#include "Binding/JSParagraph.h"
 #include "Binding/JSCanvas2DContext.h"
 
 #include "include/core/SkBitmap.h"
@@ -203,6 +204,80 @@ void JSWindow::windowBlur()
     }
 }
 
+/*
+    The "safeareachange" event, with what the system covers now at the edges of the window :
+    { top, right, bottom, left }, in points
+*/
+void JSWindow::safeAreaChanged(const float *area)
+{
+    v8::Local<v8::Object> obje = JSEvents::CreateEventObject(m_Cx);
+
+    if (obje.IsEmpty()) {
+        return;
+    }
+
+    JSObjectBuilder obj(m_Cx, obje);
+
+    obj.set("top", static_cast<double>(area[0]));
+    obj.set("right", static_cast<double>(area[1]));
+    obj.set("bottom", static_cast<double>(area[2]));
+    obj.set("left", static_cast<double>(area[3]));
+
+    v8::Local<v8::Value> evVal = obj.jsval();
+
+    this->fireJSEvent("safeareachange", evVal);
+}
+
+/* A place of the keyboard of the screen in the area of the application : nothing when it isn't there */
+static double KeyboardTop(v8::Isolate *cx, const float *rect)
+{
+    return rect[2] > 0 && rect[3] > 0 ? static_cast<double>(rect[1]) - ContentTop(cx) : 0;
+}
+
+/*
+    The "keyboardchange" event : where the keyboard of the screen goes (x, y, width, height in the
+    area of the application, 0 when it leaves) and in how long (duration, in seconds), when it
+    starts to move
+*/
+void JSWindow::keyboardChanged(const float *rect, double duration)
+{
+    v8::Local<v8::Object> obje = JSEvents::CreateEventObject(m_Cx);
+
+    if (obje.IsEmpty()) {
+        return;
+    }
+
+    JSObjectBuilder obj(m_Cx, obje);
+
+    obj.set("x", static_cast<double>(rect[0]));
+    obj.set("y", KeyboardTop(m_Cx, rect));
+    obj.set("width", static_cast<double>(rect[2]));
+    obj.set("height", static_cast<double>(rect[3]));
+    obj.set("duration", duration);
+
+    v8::Local<v8::Value> evVal = obj.jsval();
+
+    this->fireJSEvent("keyboardchange", evVal);
+}
+
+/* The "colorschemechange" event : { scheme : "light" or "dark" } */
+void JSWindow::colorSchemeChanged(bool dark)
+{
+    v8::Local<v8::Object> obje = JSEvents::CreateEventObject(m_Cx);
+
+    if (obje.IsEmpty()) {
+        return;
+    }
+
+    JSObjectBuilder obj(m_Cx, obje);
+
+    obj.set("scheme", dark ? "dark" : "light");
+
+    v8::Local<v8::Value> evVal = obj.jsval();
+
+    this->fireJSEvent("colorschemechange", evVal);
+}
+
 /* The mouse left the window, or went to the part of the title bar that drags it */
 void JSWindow::windowMouseLeave()
 {
@@ -362,6 +437,25 @@ void JSWindow::textEdit(const char *data, int start, int length)
         && JSUtils::IsCallable(ontextedit.As<v8::Object>())) {
         v8::Local<v8::Value> rval;
         JSUtils::CallFunctionValue(m_Cx, event, ontextedit, jevent, &rval);
+    }
+}
+
+void JSWindow::textSelect(int start, int end)
+{
+    v8::Local<v8::Object> event = JSUtils::NewObject(m_Cx);
+    EVENT_PROP("start", start);
+    EVENT_PROP("end", end);
+
+    v8::Local<v8::Value> jevent[1];
+    jevent[0] = JSUtils::ObjectOrNullValue(m_Cx, event);
+
+    v8::Local<v8::Value> ontextselect;
+    v8::Local<v8::Object> obj = m_Instance;
+    if (JSUtils::GetProperty(m_Cx, obj, "_ontextselect", &ontextselect)
+        && ontextselect->IsObject()
+        && JSUtils::IsCallable(ontextselect.As<v8::Object>())) {
+        v8::Local<v8::Value> rval;
+        JSUtils::CallFunctionValue(m_Cx, event, ontextselect, jevent, &rval);
     }
 }
 
@@ -764,6 +858,12 @@ bool JSWindow::JS_simulateText(v8::Isolate *cx, v8::Local<v8::String> text)
         _systemEvent("wheel", x, y, dx, dy)      in steps of the wheel
         _systemEvent("keydown" | "keyup", key[, mod])   SDL keycode and modifiers
         _systemEvent("text", "typed")
+    and what a platform tells of where the application is shown (UIInterface::environmentEvent()),
+    in the points of the window :
+        _systemEvent("colorscheme", dark)        1 : the system is dark, 0 : light
+        _systemEvent("safearea", top, right, bottom, left)
+        _systemEvent("keyboard", x, y, width, height)   the keyboard of the screen, zeros when it goes
+        _systemEvent("textselect", start, end)   the system selected in the field that has the focus
 */
 bool JSWindow::JS__systemEvent(v8::Isolate *cx,
                                v8::Local<v8::String> type,
@@ -792,9 +892,15 @@ bool JSWindow::JS__systemEvent(v8::Isolate *cx,
         }
     }
 
-    return Context::GetObject<Frontend::Context>(cx)->getUI()->systemEvent(
-        ctype.ptr(), ia, b ? static_cast<int>(*b) : 0, c ? static_cast<int>(*c) : 0,
-        d ? static_cast<int>(*d) : 0, ctext.ptr());
+    UIInterface *ui = Context::GetObject<Frontend::Context>(cx)->getUI();
+    const int ib = b ? static_cast<int>(*b) : 0, ic = c ? static_cast<int>(*c) : 0, id = d ? static_cast<int>(*d) : 0;
+
+    /* What any platform tells of where the application is shown, then the events of this one */
+    if (!ctext.ptr() && ui->environmentEvent(ctype.ptr(), ia, ib, ic, id)) {
+        return true;
+    }
+
+    return ui->systemEvent(ctype.ptr(), ia, ib, ic, id, ctext.ptr());
 }
 
 // The WIC and CoreGraphics Skia adapters ignore PNG filter/compression
@@ -1264,6 +1370,120 @@ bool JSWindow::JSGetter_titleBarStyle(v8::Isolate *cx, JSRval vp)
     places of the canvases are relative to what is left of the window. Set by
     the framework, before the scripts of the application run.
 */
+/*
+    safeAreaInsets : what the system covers at the edges of the window (the status bar, the
+    camera, the bar to go home), { top, right, bottom, left } in points. Zeros on a desktop.
+
+    These three are read while an application starts, by its document : from what the window
+    object knows (peekUI()), without making a window that is to come.
+*/
+bool JSWindow::JSGetter_safeAreaInsets(v8::Isolate *cx, JSRval vp)
+{
+    const float *area         = Context::GetObject<Frontend::Context>(cx)->peekUI()->getSafeArea();
+    v8::Local<v8::Object> obje = JSUtils::NewObject(cx);
+
+    if (obje.IsEmpty()) {
+        return false;
+    }
+
+    JSObjectBuilder obj(cx, obje);
+
+    obj.set("top", static_cast<double>(area[0]));
+    obj.set("right", static_cast<double>(area[1]));
+    obj.set("bottom", static_cast<double>(area[2]));
+    obj.set("left", static_cast<double>(area[3]));
+
+    vp.set(obj.jsval());
+
+    return true;
+}
+
+/*
+    keyboardRect : where the keyboard of the screen is (or goes, while it moves), { x, y, width,
+    height } in the area of the application, all 0 when it isn't there. Zeros on a desktop.
+*/
+bool JSWindow::JSGetter_keyboardRect(v8::Isolate *cx, JSRval vp)
+{
+    const float *rect          = Context::GetObject<Frontend::Context>(cx)->peekUI()->getKeyboardRect();
+    v8::Local<v8::Object> obje = JSUtils::NewObject(cx);
+
+    if (obje.IsEmpty()) {
+        return false;
+    }
+
+    JSObjectBuilder obj(cx, obje);
+
+    obj.set("x", static_cast<double>(rect[0]));
+    obj.set("y", KeyboardTop(cx, rect));
+    obj.set("width", static_cast<double>(rect[2]));
+    obj.set("height", static_cast<double>(rect[3]));
+
+    vp.set(obj.jsval());
+
+    return true;
+}
+
+/* colorScheme : "dark" when the system is (its appearance), "light" otherwise */
+bool JSWindow::JSGetter_colorScheme(v8::Isolate *cx, JSRval vp)
+{
+    const bool dark           = Context::GetObject<Frontend::Context>(cx)->peekUI()->isDark();
+    v8::Local<v8::String> str = JSUtils::NewString(cx, dark ? "dark" : "light");
+
+    if (str.IsEmpty()) {
+        return false;
+    }
+
+    vp.setString(str);
+
+    return true;
+}
+
+/*
+    keyboardResize : what the window does while the keyboard of the screen comes or goes (a
+    phone) : "animated" (its height follows the keyboard at each frame), "once" (it changes when
+    the keyboard starts to move) or "none" (it doesn't : the keyboard is over it, keyboardRect
+    says where)
+*/
+bool JSWindow::JSGetter_keyboardResize(v8::Isolate *cx, JSRval vp)
+{
+    const UIInterface::KeyboardResize resize
+        = Context::GetObject<Frontend::Context>(cx)->peekUI()->getKeyboardResize();
+    const char *mode = resize == UIInterface::kKeyboardResize_Once
+                           ? "once"
+                           : resize == UIInterface::kKeyboardResize_None ? "none" : "animated";
+    v8::Local<v8::String> str = JSUtils::NewString(cx, mode);
+
+    if (str.IsEmpty()) {
+        return false;
+    }
+
+    vp.setString(str);
+
+    return true;
+}
+
+bool JSWindow::JSSetter_keyboardResize(v8::Isolate *cx, v8::Local<v8::Value> vp)
+{
+    UIInterface *ui           = Context::GetObject<Frontend::Context>(cx)->peekUI();
+    v8::Local<v8::String> str = JSUtils::ToString(cx, vp);
+
+    if (str.IsEmpty()) {
+        return false;
+    }
+
+    JSAutoByteString mode(cx, str);
+
+    if (mode.ptr() && strcmp(mode.ptr(), "once") == 0) {
+        ui->setKeyboardResize(UIInterface::kKeyboardResize_Once);
+    } else if (mode.ptr() && strcmp(mode.ptr(), "animated") == 0) {
+        ui->setKeyboardResize(UIInterface::kKeyboardResize_Animated);
+    } else if (mode.ptr() && strcmp(mode.ptr(), "none") == 0) {
+        ui->setKeyboardResize(UIInterface::kKeyboardResize_None);
+    }
+
+    return true;
+}
+
 bool JSWindow::JSGetter_contentTop(v8::Isolate *cx, JSRval vp)
 {
     vp.setInt32(ContentTop(cx));
@@ -2315,6 +2535,102 @@ void JSWindow::JS_setTextInputArea(v8::Isolate *cx, double x, double y, double w
 }
 
 /*
+    startTextInput(options) : a field that text is typed in has the focus. Where the keyboard
+    is on the screen it comes, made for what |options| says : { type, enterKey,
+    autocapitalize (strings), autocorrect, multiline (booleans) } (Interface::TextInputOptions).
+    stopTextInput() : no field has it anymore, the keyboard of the screen goes.
+*/
+bool JSWindow::JS_startTextInput(v8::Isolate *cx, JSCallArgs &args)
+{
+    Interface::TextInputOptions options;
+
+    if (args.length() > 0 && args[0]->IsObject()) {
+        v8::Local<v8::Object> obj = args[0].As<v8::Object>();
+        v8::Local<v8::Value> val;
+
+        auto string = [&](const char *name, std::string *out) -> bool {
+            if (!JSUtils::GetProperty(cx, obj, name, &val)) {
+                return false;
+            }
+
+            if (val->IsString()) {
+                v8::Local<v8::String> str = val.As<v8::String>();
+                JSAutoByteString bytes(cx, str);
+
+                if (bytes.ptr()) {
+                    *out = bytes.ptr();
+                }
+            }
+
+            return true;
+        };
+        auto boolean = [&](const char *name, bool *out) -> bool {
+            if (!JSUtils::GetProperty(cx, obj, name, &val)) {
+                return false;
+            }
+
+            if (val->IsBoolean()) {
+                *out = val->IsTrue();
+            }
+
+            return true;
+        };
+
+        if (!string("type", &options.type) || !string("enterKey", &options.enterKey)
+            || !string("autocapitalize", &options.autocapitalize) || !boolean("autocorrect", &options.autocorrect)
+            || !boolean("multiline", &options.multiline)) {
+            return false;
+        }
+    }
+
+    Context::GetObject<Frontend::Context>(cx)->getUI()->startTextInput(options);
+
+    return true;
+}
+
+void JSWindow::JS_stopTextInput(v8::Isolate *cx)
+{
+    Context::GetObject<Frontend::Context>(cx)->getUI()->stopTextInput();
+}
+
+/*
+    setTextInputLayout(canvas, paragraph, x, y[, caretColor]) : where the text of the field that
+    has the focus is drawn, |paragraph| at |x|, |y| in |canvas| (null : not known). Returns true
+    when the system draws the caret and the selection (iOS), with its handles : the field doesn't.
+*/
+bool JSWindow::JS_setTextInputLayout(v8::Isolate *cx,
+                                     JSCanvas *canvas,
+                                     JSParagraph *paragraph,
+                                     double x,
+                                     double y,
+                                     std::optional<double> caretColor)
+{
+    UIInterface *ui = Context::GetObject<Frontend::Context>(cx)->getUI();
+    /* 0xRRGGBBAA, or the one of the system */
+    const int64_t caret
+        = caretColor && *caretColor >= 0 && *caretColor <= 0xffffffff ? static_cast<int64_t>(*caretColor) : -1;
+
+    if (!canvas || !canvas->getHandler() || !paragraph) {
+        return ui->setTextInputLayout(0, nullptr, 0, 0, caret);
+    }
+
+    return ui->setTextInputLayout(canvas->getHandler()->getIdentifier(), paragraph->paragraph(),
+                                  static_cast<float>(x), static_cast<float>(y), caret);
+}
+
+/*
+    setTextInputState(text, selectionStart, selectionEnd) : the field that has the focus, as it is
+    now (UTF-16 offsets). The system keeps a copy of it where it edits it itself (iOS).
+*/
+void JSWindow::JS_setTextInputState(v8::Isolate *cx, v8::Local<v8::String> text, double start, double end)
+{
+    JSAutoByteString bytes(cx, text);
+
+    Context::GetObject<Frontend::Context>(cx)->getUI()->setTextInputState(
+        bytes.ptr() ? bytes.ptr() : "", static_cast<int>(start), static_cast<int>(end));
+}
+
+/*
     setFullscreen(on) : the window alone on its display, or back to what it was. Its size
     changes as when the user resizes it, a moment later (the system does it).
 */
@@ -2548,6 +2864,10 @@ JSPropertySpec *JSWindow::ListProperties()
         CLASSMAPPER_PROP_GS(JSWindow, cornerRadius),
         CLASSMAPPER_PROP_GS(JSWindow, aspectRatio),
         CLASSMAPPER_PROP_GS(JSWindow, scrollDirection),
+        CLASSMAPPER_PROP_G(JSWindow, safeAreaInsets),
+        CLASSMAPPER_PROP_G(JSWindow, keyboardRect),
+        CLASSMAPPER_PROP_G(JSWindow, colorScheme),
+        CLASSMAPPER_PROP_GS(JSWindow, keyboardResize),
         CLASSMAPPER_PROP_GS(JSWindow, top),
         CLASSMAPPER_PROP_GS(JSWindow, left),
         CLASSMAPPER_PROP_GS(JSWindow, innerWidth),
@@ -2588,6 +2908,10 @@ JSFunctionSpec *JSWindow::ListMethods()
         CLASSMAPPER_FN(JSWindow, setSystemTray, 1),
         CLASSMAPPER_FN(JSWindow, openURL, 1),
         CLASSMAPPER_FN_TYPED(JSWindow, setTextInputArea),
+        CLASSMAPPER_FN(JSWindow, startTextInput, 0),
+        CLASSMAPPER_FN_TYPED(JSWindow, stopTextInput),
+        CLASSMAPPER_FN_TYPED(JSWindow, setTextInputState),
+        CLASSMAPPER_FN_TYPED(JSWindow, setTextInputLayout),
         CLASSMAPPER_FN_TYPED(JSWindow, scrollWheel),
         CLASSMAPPER_FN_TYPED(JSWindow, touch),
         CLASSMAPPER_FN_TYPED(JSWindow, dragsWindowAt),

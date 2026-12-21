@@ -133,7 +133,7 @@ These parse, cascade and show up in `getComputedStyle()`, but change nothing on 
 
 | Rule | |
 |---|---|
-| `@media` | applied, evaluated again when the window is resized |
+| `@media` | applied, evaluated again when the window is resized or the appearance of the system changes |
 | `@supports` | applied (`selector()` too) |
 | `@layer` | applied (blocks and statements) |
 | `@import` | local files only |
@@ -160,13 +160,39 @@ The CSSOM: `document.styleSheets`, `element.sheet` of a `<style>`/`<link>`, `CSS
 ## Media queries
 
 Features: `width`, `height`, `aspect-ratio` (and `min-`/`max-`, and the range syntax `(400px <= width < 800px)`),
-`orientation`, `resolution` (the pixel ratio of the display: `2dppx` on Retina), `color`. Fixed answers:
-`prefers-color-scheme: light`, `prefers-reduced-motion: no-preference`, `hover: hover`, `pointer: fine`,
-`display-mode: standalone`, `color-gamut: srgb`. The media types `all` and `screen` match, `print` doesn't.
+`orientation`, `resolution` (the pixel ratio of the display: `2dppx` on Retina), `color`, and what the system
+says:
+
+- `prefers-color-scheme` is the appearance of the system, `dark` or `light` (`window.colorScheme`). When the
+  user changes it the rules are applied again, the lists of `matchMedia()` fire `change`, and the window fires
+  `colorschemechange`. `NIDIUM_COLOR_SCHEME=dark` (or `light`) starts an application as if the system were.
+- `pointer` and `hover` (and `any-pointer`, `any-hover`) are `fine` and `hover` on a desktop, `coarse` and `none`
+  on a phone, where what points is a finger.
+
+Fixed answers: `prefers-reduced-motion: no-preference`, `display-mode: standalone`, `color-gamut: srgb`. The media
+types `all` and `screen` match, `print` doesn't.
 
 `matchMedia(query)` gives a `MediaQueryList` with `matches`, and fires `change` (or calls its `addListener()`
-callbacks) when the window is resized across the query. A resize only recomputes the styles when the result of a
-media query of the sheets changed or a style uses `vw`/`vh` lengths.
+callbacks) when the window is resized across the query, or when the system changes what it asks. A list that is
+listened to is kept: `matchMedia("(prefers-color-scheme: dark)").addEventListener("change", fn)` works without
+keeping the list. A resize only recomputes the styles when the result of a media query of the sheets changed or a
+style uses `vw`/`vh` lengths.
+
+## The safe area: env()
+
+On a phone the system covers the edges of the window: the status bar, the camera, the bar to go home.
+`env(safe-area-inset-top)`, `-right`, `-bottom` and `-left` are how much, in pixels, in any declaration (a rule,
+a `style` attribute, inside `calc()`), with a fallback as `var()` has: `env(safe-area-inset-top, 20px)`. On a
+desktop they are `0px`. An `env()` of another name takes its fallback, and its declaration is ignored without
+one.
+
+```css
+.toolbar { padding-top: calc(8px + env(safe-area-inset-top)); }
+.page    { padding-bottom: env(safe-area-inset-bottom); }
+```
+
+`window.safeAreaInsets` is the same as numbers (`{ top, right, bottom, left }`), and the window fires
+`safeareachange` when they change (the device was turned): the styles that use `env()` are computed again.
 
 ## Pitfalls
 

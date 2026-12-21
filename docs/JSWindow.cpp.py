@@ -204,6 +204,112 @@ FunctionDoc( "Window.setTextInputArea", "Tells the system where the caret of the
     NO_Returns
 )
 
+FunctionDoc( "Window.startTextInput", """Says that a field text is typed in has the focus. Where the keyboard is on the screen (a touch screen) it comes, made for what the options say. With a keyboard, typed text always comes and this does nothing.""",
+    SeesDocs( "Window.stopTextInput|Window.setTextInputState|Window.setTextInputLayout|Window._ontextinput" ),
+    NO_Examples,
+    IS_Static, IS_Public, IS_Fast,
+    [ParamDoc( "options", "What is typed", ObjectDoc([ ("type", "`text`, `email`, `url`, `tel`, `number`, `decimal`, `search` or `password`", "string"),
+                                                       ("enterKey", "What the return key says : `enter`, `done`, `go`, `next`, `previous`, `search` or `send`", "string"),
+                                                       ("autocapitalize", "`none`, `sentences`, `words` or `characters`", "string"),
+                                                       ("autocorrect", "Whether the system corrects what is typed", "boolean"),
+                                                       ("multiline", "Whether return makes a new line", "boolean")]), NO_Default, IS_Optional ) ],
+    NO_Returns
+)
+
+FunctionDoc( "Window.stopTextInput", "Says that no field has the focus anymore : the keyboard of the screen goes.",
+    SeesDocs( "Window.startTextInput" ),
+    NO_Examples,
+    IS_Static, IS_Public, IS_Fast,
+    NO_Params,
+    NO_Returns
+)
+
+FunctionDoc( "Window.setTextInputState", """Gives the system the field that has the focus as it is now. Where the system edits a copy of the field itself (its corrections, its input methods : iOS), the copy is this again.""",
+    SeesDocs( "Window.startTextInput|Window._ontextselect" ),
+    NO_Examples,
+    IS_Static, IS_Public, IS_Fast,
+    [ParamDoc( "text", "The text of the field", "string", NO_Default, IS_Obligated ),
+    ParamDoc( "selectionStart", "Start of its selection, in UTF-16 code units", "integer", NO_Default, IS_Obligated ),
+    ParamDoc( "selectionEnd", "End of its selection (its caret when it's the start)", "integer", NO_Default, IS_Obligated ) ],
+    NO_Returns
+)
+
+FunctionDoc( "Window.setTextInputLayout", """Tells the system where the text of the field that has the focus is drawn. Where the system shows the caret and the selection itself, with its handles, its magnifier and its menu (iOS), it asks the paragraph where the text is, and the application doesn't draw them.""",
+    SeesDocs( "Window.startTextInput|Window.setTextInputState" ),
+    NO_Examples,
+    IS_Static, IS_Public, IS_Fast,
+    [ParamDoc( "canvas", "The canvas of the field (null : not known)", "Canvas", NO_Default, IS_Obligated ),
+    ParamDoc( "paragraph", "The paragraph that draws its text, whose offsets are the ones of the text", "Paragraph", NO_Default, IS_Obligated ),
+    ParamDoc( "x", "Left of the paragraph in the canvas", "float", NO_Default, IS_Obligated ),
+    ParamDoc( "y", "Top of the paragraph in the canvas", "float", NO_Default, IS_Obligated ),
+    ParamDoc( "caretColor", "Color of the caret, 0xRRGGBBAA (the one of the system when it isn't given)", "integer", NO_Default, IS_Optional ) ],
+    ReturnDoc( "True when the system draws the caret and the selection", "boolean" )
+)
+
+EventDoc( "Window._ontextselect", "Function that is called when the system selects in the field that has the focus : a correction, the caret moved on the keyboard of the screen.",
+    SeesDocs( "Window.setTextInputState" ),
+    NO_Examples,
+    [ParamDoc( "event", "Event object", ObjectDoc([ ("start", "Start of the selection, in UTF-16 code units of the text given by `Window.setTextInputState`", "integer"),
+                                                     ("end", "End of the selection", "integer")]), NO_Default, IS_Obligated ) ]
+)
+
+FieldDoc( "Window.colorScheme", """`dark` when the system is in its dark appearance, `light` otherwise : what `prefers-color-scheme` asks in a standard application. `NIDIUM_COLOR_SCHEME=dark` (or `light`) says it in the place of the system.""",
+    SeesDocs( "Window.colorschemechange" ),
+    NO_Examples,
+    IS_Static, IS_Public, IS_Readonly,
+    "string",
+    NO_Default
+)
+
+EventDoc( "Window.colorschemechange", "Event fired when the appearance of the system becomes dark, or light.",
+    SeesDocs( "Window.colorScheme" ),
+    NO_Examples,
+    [ParamDoc( "event", "Event object", ObjectDoc([ ("scheme", "`dark` or `light`", "string")]), NO_Default, IS_Obligated ) ]
+)
+
+FieldDoc( "Window.safeAreaInsets", """What the system covers at the edges of the window (the status bar, the camera, the bar to go home of a phone) : `{ top, right, bottom, left }`, in points. Zeros on a desktop. What `env(safe-area-inset-*)` gives in a standard application.""",
+    SeesDocs( "Window.safeareachange" ),
+    NO_Examples,
+    IS_Static, IS_Public, IS_Readonly,
+    "object",
+    NO_Default
+)
+
+EventDoc( "Window.safeareachange", "Event fired when what the system covers at the edges of the window changes (the device was turned).",
+    SeesDocs( "Window.safeAreaInsets" ),
+    NO_Examples,
+    [ParamDoc( "event", "Event object", ObjectDoc([ ("top", "Points covered at the top", "float"),
+                                                     ("right", "Points covered on the right", "float"),
+                                                     ("bottom", "Points covered at the bottom", "float"),
+                                                     ("left", "Points covered on the left", "float")]), NO_Default, IS_Obligated ) ]
+)
+
+FieldDoc( "Window.keyboardRect", """Where the keyboard of the screen is, or goes while it moves : `{ x, y, width, height }` in the application, zeros when it isn't there (always, with a real keyboard).""",
+    SeesDocs( "Window.keyboardchange|Window.keyboardResize" ),
+    NO_Examples,
+    IS_Static, IS_Public, IS_Readonly,
+    "object",
+    NO_Default
+)
+
+EventDoc( "Window.keyboardchange", "Event fired when the keyboard of the screen starts to come, to go or to change its size.",
+    SeesDocs( "Window.keyboardRect|Window.keyboardResize" ),
+    NO_Examples,
+    [ParamDoc( "event", "Event object", ObjectDoc([ ("x", "Left of the keyboard once there", "float"),
+                                                     ("y", "Top of the keyboard once there", "float"),
+                                                     ("width", "Its width, 0 when it goes", "float"),
+                                                     ("height", "Its height, 0 when it goes", "float"),
+                                                     ("duration", "How long it takes to get there, in seconds", "float")]), NO_Default, IS_Obligated ) ]
+)
+
+FieldDoc( "Window.keyboardResize", """What the window does while the keyboard of the screen comes or goes : `animated` (its height follows the keyboard at each frame), `once` (it changes when the keyboard starts to move) or `none` (it doesn't : the keyboard is over the application, which reads `Window.keyboardRect`).""",
+    SeesDocs( "Window.keyboardRect|Window.keyboardchange" ),
+    NO_Examples,
+    IS_Static, IS_Public, IS_ReadWrite,
+    "string",
+    "animated"
+)
+
 FunctionDoc( "Window.touch", """Gives the application a finger of a touch screen, as the system does, for tests : the `finger` event of the window, the mouse the first finger makes, and what scrolls under a finger that moves.""",
     SeesDocs( "Window.finger" ),
     NO_Examples,

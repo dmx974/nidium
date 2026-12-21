@@ -112,6 +112,20 @@ function pixels(value) {
     return number === number ? number : 0;
 }
 
+/* caret-color as 0xRRGGBBAA, for the caret the system draws ; undefined for "auto" (its own tint) */
+function caretColorOf(style) {
+    const value = valueOf(style, "caret-color");
+    const parsed = value === "auto" ? null : values.parseColor(value);
+
+    if (parsed === null || parsed === values.CURRENT) {
+        return undefined;
+    }
+
+    const channel = (v) => Math.max(Math.min(Math.round(v), 255), 0);
+
+    return (channel(parsed.r) * 0x1000000) + channel(parsed.g) * 0x10000 + channel(parsed.b) * 0x100 + channel(parsed.a * 255);
+}
+
 const colors = new Map();
 
 /* A computed color as the canvas takes it, null when nothing would be drawn */
@@ -1120,6 +1134,10 @@ class Display {
         this.tapped = null;
         /* A long press showed a menu (longPress()) : its release clicks nothing */
         this.pressedLong = false;
+        /* The text field that has the focus is to be seen at the next frame (showFocus()) */
+        this.revealFocus = false;
+        /* What scrollIntoView() asked : {element, block, inline, frames}, done at the next frame */
+        this.intoView = null;
         this.caretOn = true;
         this.blinker = null;
         this.windowActive = true;
@@ -2562,6 +2580,241 @@ class Display {
         this.moved = true;
         requestAnimationFrame(() => {});
     }
+
+    /*
+        Where |element| is in the window as of the last layout : [left, top, right, bottom], null when
+        it has no place (not displayed, or not laid out yet). An element without a canvas is a span :
+        where its text is in the paragraph it's a part of.
+    */
+    boundsOf(element) {
+        let box = element[s_Box];
+
+        if (box === undefined || box.dead) {
+            return null;
+        }
+
+        const span = box.canvas === null ? box : null;
+
+        while (box.canvas === null && box.up !== null && box.up !== undefined) {
+            box = box.up;
+        }
+
+        if (box.canvas === null || box.dead) {
+            return null;
+        }
+
+        if (span !== null) {
+            for (const run of box.runs) {
+                const spans = run.spans;
+
+                for (let i = 0; !run.dead && run.leaf !== null && i < spans.length; i += 3) {
+                    if (spans[i] !== span || spans[i + 2] <= spans[i + 1]) {
+                        continue;
+                    }
+
+                    const place = run.leaf.getDimensions();
+                    const insets = run.self ? insetsOf(box.style) : null;
+                    const rects = run.paragraph.rects(spans[i + 1], spans[i + 2]);
+                    const left = place.aleft + (insets === null ? 0 : insets.left);
+                    const top = place.atop + (insets === null ? 0 : insets.top);
+                    const out = [Infinity, Infinity, -Infinity, -Infinity];
+
+                    for (let r = 0; r < rects.length; r += 4) {
+                        out[0] = Math.min(out[0], left + rects[r]);
+                        out[1] = Math.min(out[1], top + rects[r + 1]);
+                        out[2] = Math.max(out[2], left + rects[r] + rects[r + 2]);
+                        out[3] = Math.max(out[3], top + rects[r + 1] + rects[r + 3]);
+                    }
+
+                    if (out[0] <= out[2] && out[1] <= out[3] && place.aleft === place.aleft) {
+                        return out;
+                    }
+                }
+            }
+        }
+
+        const place = box.canvas.getDimensions();
+
+        /* NaN until the first layout */
+        return place.aleft === place.aleft && place.atop === place.atop && place.width === place.width
+               ? [place.aleft, place.atop, place.aleft + place.width, place.atop + place.height] : null;
+    }
+
+    /*
+        |element| is seen : the boxes that scroll around it, then the window, are scrolled so that it's
+        where |block| (vertically) and |inline| (horizontally) say : "start", "center", "end", or
+        "nearest" (just enough, and not at all when it's seen). From the last layout : false when the
+        element has no place yet (just added). |inner| is a part of it ([left, top, right, bottom], the
+        caret of a field) : what "nearest" shows of an element that is larger than what is seen.
+    */
+    bringIntoView(element, block = "nearest", inline = "nearest", margin = 0, inner = null) {
+        const at = this.boundsOf(element);
+
+        if (at === null) {
+            return false;
+        }
+
+        const rect = [at[0] - margin, at[1] - margin, at[2] + margin, at[3] + margin];
+
+        /* How far to scroll for [start, end] to be where |how| says in [from, to] */
+        const align = (start, end, from, to, how) => {
+            switch (how) {
+                case "start":
+                    return start - from;
+                case "end":
+                    return end - to;
+                case "center":
+                    return (start + end) / 2 - (from + to) / 2;
+                default:
+                    /* Larger than what is seen : its start */
+                    return start < from || end - start > to - from ? start - from : (end > to ? end - to : 0);
+            }
+        };
+
+        const show = (scroller, view) => {
+            for (const vertical of [true, false]) {
+                if (!(vertical ? scroller.scrolls.y : scroller.scrolls.x)) {
+                    continue;
+                }
+
+                const [a, b] = vertical ? [1, 3] : [0, 2];
+                const how = vertical ? block : inline;
+                /* The part of an element that doesn't fit, when one is to be seen */
+                const part = inner !== null && how === "nearest" && rect[b] - rect[a] > view[b] - view[a];
+                const by = part ? align(inner[a], inner[b], view[a], view[b], how)
+                                : align(rect[a], rect[b], view[a], view[b], how);
+
+                if (by === 0) {
+                    continue;
+                }
+
+                const canvas = scroller.canvas;
+                const before = vertical ? canvas.scrollTop : canvas.scrollLeft;
+                const most = Math.max(this.contentOf(scroller)[vertical ? 1 : 0] - (view[b] - view[a]), 0);
+                const after = Math.min(Math.max(Math.round(before + by), 0), Math.max(most, before));
+
+                if (after === before) {
+                    continue;
+                }
+
+                this.scrollTo(scroller, vertical ? undefined : after, vertical ? after : undefined);
+                rect[a] -= after - before;
+                rect[b] -= after - before;
+
+                if (inner !== null) {
+                    inner[a] -= after - before;
+                    inner[b] -= after - before;
+                }
+            }
+        };
+
+        for (let parent = element.parentElement; parent !== null && parent !== this.doc.documentElement;
+             parent = parent.parentElement) {
+            const outer = parent[s_Box];
+
+            if (outer !== undefined && !outer.dead && outer.canvas !== null && outer.scrolls !== null) {
+                const place = outer.canvas.getDimensions();
+
+                if (place.aleft === place.aleft) {
+                    show(outer, [place.aleft, place.atop, place.aleft + place.width, place.atop + place.height]);
+                }
+            }
+        }
+
+        if (this.root.scrolls !== null && this.root.canvas !== null) {
+            show(this.root, [0, 0, this.width, this.height]);
+        }
+
+        return true;
+    }
+
+    /*
+        The text field that has the focus is seen, as a browser does for a field the keyboard of a
+        phone would cover ; of one that is larger than what is seen, the line its caret is on
+    */
+    showFocus() {
+        const element = focusing.activeOf(this.doc);
+
+        if (element === null || !focusing.isTextField(element)) {
+            return;
+        }
+
+        const box = element[s_Box];
+        let caret = null;
+
+        if (box !== undefined && !box.dead && box.canvas !== null && box.field !== null && box.field !== undefined) {
+            const place = this.fieldPlace(box);
+            const at = box.canvas.getDimensions();
+            const where = place.paragraph.caret(place.field.placeholder ? 0 : editing.focusOf(selectionOf(element)));
+
+            if (where !== null && at.aleft === at.aleft) {
+                const left = at.aleft + place.left - place.field.x + where[0];
+                const top = at.atop + place.top - place.field.y + where[1];
+
+                caret = [left - 8, top - 8, left + 9, top + where[2] + 8];
+            }
+        }
+
+        this.bringIntoView(element, "nearest", "nearest", 8, caret);
+    }
+
+    /* Element.scrollIntoView() : at the next frame, once what was just changed is laid out */
+    scrollIntoView(element, block, inline) {
+        this.intoView = { element, block, inline, frames: 0 };
+        requestAnimationFrame(() => {});
+    }
+
+    /* At each frame, from the last layout : what was asked to be seen. True when something was */
+    viewPass() {
+        let done = false;
+
+        if (this.revealFocus) {
+            /* Laid out in the size it has now */
+            done = true;
+            this.revealFocus = false;
+            this.showFocus();
+        }
+
+        if (this.intoView !== null) {
+            const asked = this.intoView;
+
+            done = true;
+            this.intoView = null;
+
+            if (asked.element.isConnected && !this.bringIntoView(asked.element, asked.block, asked.inline)
+                && ++asked.frames < 3) {
+                /* Not laid out yet */
+                this.intoView = asked;
+                requestAnimationFrame(() => {});
+            }
+        }
+
+        return done;
+    }
+
+    /* The window has another size (|first| : the one of its first layout) */
+    windowSized(first) {
+        /*
+            What depends on the size of the window : media queries, vw and vh. Also at the first
+            layout : the styles and a list made before it (by a script of the page) have the answer
+            of the size of the NML, and the window can have another one (a phone)
+        */
+        this.engine.resized();
+        css.updateMediaQueryLists();
+
+        if (!first) {
+            events.fire(globalThis, new events.Event("resize"));
+
+            /* The keyboard of a phone came and the window is shorter : the field typed in stays seen */
+            const active = focusing.activeOf(this.doc);
+
+            if (active !== null && focusing.isTextField(active)) {
+                /* At the next frame, once laid out in this size */
+                this.revealFocus = true;
+                requestAnimationFrame(() => {});
+            }
+        }
+    }
     /* }}} */
 
     /* {{{ What the engine of the styles and the document tell */
@@ -2654,6 +2907,10 @@ class Display {
 
         this.passes = 0;
 
+        if (this.viewPass()) {
+            idle = false;
+        }
+
         if (width !== this.width || height !== this.height) {
             idle = false;
 
@@ -2662,13 +2919,7 @@ class Display {
             this.width = width;
             this.height = height;
             this.moved = true;
-
-            if (!first) {
-                /* What depends on the size of the window : media queries, vw and vh */
-                engine.resized();
-                css.updateMediaQueryLists();
-                events.fire(globalThis, new events.Event("resize"));
-            }
+            this.windowSized(first);
         }
 
         if (!engine.everything && engine.pending.length == 0 && this.structure.size == 0) {
@@ -3252,6 +3503,11 @@ class Display {
         const caret = focused || field.reveal
                       ? paragraph.caret(field.placeholder ? 0 : editing.focusOf(selection)) : null;
 
+        if (focused) {
+            /* What the system has of the field (iOS) */
+            editing.syncTextInput(node);
+        }
+
         if (field.reveal) {
             /* The caret moved : the text is scrolled to where it is */
             field.reveal = false;
@@ -3285,12 +3541,23 @@ class Display {
         const x = place.left - field.x, y = place.top - field.y;
         const insets = insetsOf(box.style);
 
+        /*
+            Where the system shows the caret and the selection itself, with its handles, its magnifier and
+            its menu (iOS), it's told where the text is, and the field doesn't draw them. A password too :
+            its paragraph has a dot for each UTF-16 unit of the text, so its offsets are the ones of the text.
+            The caret has the color of caret-color ("auto" : the tint of the system)
+        */
+        const system = focused && typeof globalThis.setTextInputLayout == "function"
+                       && globalThis.setTextInputLayout(box.canvas, paragraph, x, y, caretColorOf(box.style)) === true;
+
+        field.system = system;
+
         ctx.save();
         ctx.beginPath();
         ctx.rect(place.left, multiline ? insets.top : 0, place.width, multiline ? place.height : box.canvas.layoutHeight || 0);
         ctx.clip();
 
-        if (focused && !field.placeholder && selection.start < selection.end) {
+        if (focused && !system && !field.placeholder && selection.start < selection.end) {
             const rects = paragraph.rects(selection.start, selection.end);
 
             ctx.fillStyle = "rgba(10, 132, 255, 0.35)";
@@ -3302,7 +3569,7 @@ class Display {
 
         ctx.drawParagraph(paragraph, x, y);
 
-        if (focused && this.caretOn && selection.start === selection.end && editing.isEditable(node)) {
+        if (focused && !system && this.caretOn && selection.start === selection.end && editing.isEditable(node)) {
             const color = valueOf(box.style, "caret-color");
 
             ctx.fillStyle = (color === "auto" ? null : paintColor(color)) || textStyleOf(box.style).color || "rgba(0, 0, 0, 1)";
@@ -3328,6 +3595,12 @@ class Display {
             this.fieldOf(box).reveal = true;
             box.canvas.requestPaint();
         }
+
+        if (focusing.activeOf(this.doc) === element) {
+            /* The focus came to it, or its caret moved : the field is seen, at the next frame */
+            this.revealFocus = true;
+            requestAnimationFrame(() => {});
+        }
     }
 
     blink() {
@@ -3343,6 +3616,13 @@ class Display {
         }
 
         const box = active[s_Box];
+
+        if (box !== undefined && !box.dead && box.field && box.field.system) {
+            /* The system blinks its own caret */
+            this.caretOn = true;
+
+            return;
+        }
 
         this.caretOn = !this.caretOn;
 
@@ -3875,12 +4155,18 @@ class Display {
             return;
         }
 
+        const box = element[s_Box];
+        /*
+            A field typed in whose caret and selection the system shows (iOS) : its own gestures place the
+            caret, select, and move the handles ; a press here would put the caret under the finger
+        */
+        const system = focusing.activeOf(this.doc) === element && box !== undefined && !box.dead
+                       && box.field !== null && box.field !== undefined && box.field.system === true;
+
         focusing.focus(element, "mouse");
 
-        const box = element[s_Box];
-
-        if (focusing.activeOf(this.doc) === element && focusing.isTextField(element) && box !== undefined && !box.dead
-            && box.canvas !== null) {
+        if (!system && focusing.activeOf(this.doc) === element && focusing.isTextField(element) && box !== undefined
+            && !box.dead && box.canvas !== null) {
             this.selecting = {
                 box, clicks: this.clicks,
                 anchor: editing.press(element, this.offsetIn(box, native), this.clicks, Boolean(native.shiftKey))
@@ -4135,6 +4421,24 @@ function defineScrolling() {
         clientHeight: { get: client("layoutHeight", "top", "bottom"), enumerable: true, configurable: true },
         scrollTo: { value: scrollTo, writable: true, enumerable: true, configurable: true },
         scroll: { value: scrollTo, writable: true, enumerable: true, configurable: true },
+        scrollIntoView: {
+            value: function scrollIntoView(arg = true) {
+                const positions = ["start", "center", "end", "nearest"];
+                let block = "start", inline = "nearest";
+
+                if (arg === false) {
+                    block = "end";
+                } else if (arg !== null && typeof arg == "object") {
+                    block = positions.includes(arg.block) ? arg.block : "start";
+                    inline = positions.includes(arg.inline) ? arg.inline : "nearest";
+                }
+
+                if (main !== null && this.isConnected) {
+                    main.scrollIntoView(this, block, inline);
+                }
+            },
+            writable: true, enumerable: true, configurable: true
+        },
         setPointerCapture: {
             value: function setPointerCapture(pointerId) {
                 if (main !== null) {
@@ -4207,6 +4511,11 @@ function install(doc) {
 
     /* The fingers of a touch screen */
     windowing.hooks.finger = (native) => main.finger(native);
+    /* The system became dark or light, or covers something else of the window : the styles, then the lists of the scripts */
+    windowing.hooks.media = () => {
+        main.engine.resized();
+        css.updateMediaQueryLists();
+    };
 
     /* What the focus and the text fields ask */
     focusing.hooks.rendered = (element) => main.rendered !== undefined ? main.rendered(element)

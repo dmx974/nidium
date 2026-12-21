@@ -7,6 +7,7 @@
 #define interface_uiinterface_h__
 
 #include <atomic>
+#include <memory>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -33,11 +34,26 @@ class JSWindow;
 }
 namespace Graphics {
 class WindowRenderer;
+class Paragraph;
 }
 
 namespace Interface {
 
 class UIInterface;
+
+/* What is typed in a field (startTextInput()) : what a keyboard on the screen is made for */
+struct TextInputOptions
+{
+    /* "text", "email", "url", "tel", "number", "decimal", "search", "password" */
+    std::string type = "text";
+    /* What the return key says : "enter", "done", "go", "next", "previous", "search", "send" */
+    std::string enterKey = "enter";
+    /* "none", "sentences", "words", "characters" */
+    std::string autocapitalize = "sentences";
+    bool autocorrect           = true;
+    /* Return makes a new line */
+    bool multiline = false;
+};
 
 /*
     An OpenGL context of the platform (the SDL_GLContext of SDL), which only
@@ -250,6 +266,17 @@ public:
     void textInput(const char *text);
     /* The text being composed (a dead key, an input method), empty once it ends */
     void textEditing(const char *text, int start, int length);
+    /*
+        The system selected in the field that has the focus, from |start| to |end| (UTF-16 offsets
+        of its text) : a correction, the caret moved on the keyboard of the screen
+    */
+    void textSelect(int start, int end);
+    /*
+        For the tests : what a platform tells of where the application is shown, as if the system
+        said it ("colorscheme" dark, "safearea" top right bottom left, "keyboard" x y width height,
+        "textselect" start end). False for anything else.
+    */
+    bool environmentEvent(const char *type, int a, int b, int c, int d);
 
     enum CURSOR_TYPE
     {
@@ -521,6 +548,40 @@ public:
     virtual void setTextInputArea(int x, int y, int width, int height)
     {
     }
+    /*
+        A field that text is typed in has the focus, or doesn't anymore : where the keyboard is on
+        the screen (a touch screen) it's shown, or hidden. Where there's a keyboard, text is typed
+        whether a field has the focus or not.
+    */
+    virtual void startTextInput(const TextInputOptions &options)
+    {
+    }
+    virtual void stopTextInput()
+    {
+    }
+    /*
+        The field that has the focus : its text (UTF-8) and its selection (UTF-16 offsets). Where
+        the system edits a copy of it (iOS), the copy is this again.
+    */
+    virtual void setTextInputState(const char *text, int start, int end)
+    {
+    }
+    /*
+        Where the text of that field is drawn : |paragraph| (its offsets are the ones of the text)
+        at |x|, |y| in the canvas whose identifier is |canvas|, which is the field (0 : not known).
+        Where the system shows the selection itself, with its handles, its magnifier and its menu
+        (iOS), it asks the paragraph where the text is. True when the system draws the caret and
+        the selection : the field doesn't. |caretColor| is the one of its caret (caret-color,
+        0xRRGGBBAA), -1 for the one of the system.
+    */
+    virtual bool setTextInputLayout(uint64_t canvas,
+                                    std::shared_ptr<Graphics::Paragraph> paragraph,
+                                    float x,
+                                    float y,
+                                    int64_t caretColor = -1)
+    {
+        return false;
+    }
     /* The text of the clipboard, to free(), or null */
     virtual char *getClipboardText()
     {
@@ -576,6 +637,59 @@ public:
     virtual bool hasFixedSize() const
     {
         return false;
+    }
+
+    /*
+        What the system covers at the edges of the window (the status bar, the camera, the bar to
+        go home...), in points : top, right, bottom, left. What env(safe-area-inset-*) and
+        window.safeAreaInsets give. Set by the platform that has such things (iOS), 0 elsewhere.
+    */
+    void setSafeArea(float top, float right, float bottom, float left);
+    const float *getSafeArea() const
+    {
+        return m_SafeArea;
+    }
+
+    /*
+        Whether the system is dark (its appearance : prefers-color-scheme, window.colorScheme). Set
+        by the platform when it knows, and each time it changes.
+    */
+    void setColorScheme(bool dark);
+    bool isDark() const
+    {
+        return m_Dark;
+    }
+
+    /*
+        What the window does while the keyboard of the screen comes or goes
+        (window.keyboardResize) : its height follows the keyboard at each frame, or changes once,
+        when it starts to move, or doesn't change (the keyboard is over the application, which
+        knows where : keyboardRect). For the platform that has such a keyboard.
+    */
+    enum KeyboardResize
+    {
+        kKeyboardResize_Animated,
+        kKeyboardResize_Once,
+        kKeyboardResize_None
+    };
+    void setKeyboardResize(KeyboardResize mode)
+    {
+        m_KeyboardResize = mode;
+    }
+    KeyboardResize getKeyboardResize() const
+    {
+        return m_KeyboardResize;
+    }
+
+    /*
+        Where the keyboard of the screen goes, in the points of the window : x, y, width, height,
+        all 0 when it isn't there, and how long it takes to get there, in seconds. Told by the
+        platform when the keyboard starts to move ; the application is told ("keyboardchange").
+    */
+    void setKeyboardRect(float x, float y, float width, float height, double duration);
+    const float *getKeyboardRect() const
+    {
+        return m_KeyboardRect;
     }
 
     virtual void hideWindow();
@@ -927,6 +1041,12 @@ protected:
     } m_Primary = {};
     /* The fingers that are down, and the number the application knows each by (from 1) */
     std::vector<std::pair<uint64_t, int>> m_Fingers;
+    /* top, right, bottom, left (setSafeArea()) */
+    float m_SafeArea[4] = { 0, 0, 0, 0 };
+    /* x, y, width, height (setKeyboardRect()) */
+    float m_KeyboardRect[4]         = { 0, 0, 0, 0 };
+    KeyboardResize m_KeyboardResize = kKeyboardResize_Animated;
+    bool m_Dark                     = false;
     /* Size of m_FrameBuffer, in bytes */
     size_t m_FrameBufferSize = 0;
     SystemMenu m_SystemMenu;

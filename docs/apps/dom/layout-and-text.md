@@ -94,7 +94,14 @@ What comes later in the document is drawn above. An overlay is the last child of
   documentElement.scrollTop = 0`). The sizes are those of the last layout; a position that is set is kept in
   bounds after the next layout, so `box.scrollTop = box.scrollHeight` right after adding rows goes to the end of
   them.
-- Not done: `scrollIntoView()`, `window.scrollX`/`scrollY`/`window.scrollTo()`, smooth scrolling, a bar for
+- `element.scrollIntoView()` scrolls the boxes around the element, then the window, so that it's seen: its top
+  at the top of what scrolls (`scrollIntoView()`, or `{ block: "start" }`), its bottom at the bottom (`false`,
+  `{ block: "end" }`), in the middle (`"center"`), or just enough and not at all when it's already seen
+  (`"nearest"`); `inline` is the same sideways (`"nearest"` by default). It's done at the next frame, from the
+  layout of what was just added. A span is where its text is. No `behavior: "smooth"`.
+- A text field that gets the focus, or whose caret moves, is scrolled into view the same way (`"nearest"`): of
+  a `<textarea>` that is higher than what is seen, the line the caret is on.
+- Not done: `window.scrollX`/`scrollY`/`window.scrollTo()`, smooth scrolling, a bar for
   horizontal scrolling (the box still scrolls sideways), `position: sticky`, scrolling clipped to round corners.
 
 A scrolling box has to have a bounded height: in a flex column give it `flex: 1; min-height: 0`, or a `height`.

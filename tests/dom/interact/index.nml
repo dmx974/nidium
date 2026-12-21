@@ -35,6 +35,11 @@
             #tile { left: 230px; top: 10px; width: 40px; height: 40px; background-image: radial-gradient(circle, rgb(255, 0, 0) 0 20%, rgb(0, 0, 255) 25%);
                     background-size: 200% 200%; background-position: center; background-repeat: no-repeat; }
             #clamp { top: 420px; margin: 0; width: 100px; line-height: 20px; line-clamp: 2; overflow: hidden; }
+            /* What the system says of where the application is shown */
+            #safe { top: 470px; width: 20px; height: 20px; padding-top: env(safe-area-inset-top); padding-left: env(nothing-known, 7px);
+                    margin-bottom: calc(env(safe-area-inset-bottom) + 1px); border-left: env(nothing-known) solid black;
+                    background: rgb(1, 1, 1); }
+            @media (prefers-color-scheme: dark) { #safe { background: rgb(2, 2, 2); } }
         </style>
         <button id="btn" class="at"></button>
         <div id="grad" class="at"></div>
@@ -45,6 +50,7 @@
         <div id="sized" class="at"></div>
         <div id="bar" class="at"><button id="inbar"></button></div>
         <div id="tile" class="at"></div>
+        <div id="safe" class="at"></div>
         <p id="clamp" class="at">Words that need a lot more than two lines of a box that is this narrow to be shown.</p>
         <p id="text" class="at">Some text with <a id="link" href="#">a link</a> in it.</p>
     </layout>

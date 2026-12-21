@@ -63,6 +63,17 @@ text: no arrows, no check of the value) are edited by the user.
   a blinking caret of `caret-color`, a bullet per character for a password. The wheel scrolls a `<textarea>`
   that has more than it shows.
 - The mouse: a press puts the caret, a drag selects, a double click selects a word, a triple click the line.
+- A field that gets the focus, or whose caret moves, is scrolled into view (see
+  [layout-and-text.md](layout-and-text.md#scrolling)); it stays seen when the window gets shorter under it (the
+  keyboard of a phone).
+- Where the keyboard is on the screen (a phone), it comes when a field gets the focus and goes when none has it,
+  made for what the field says, as in a browser: its `type` (`email`, `url`, `tel`, `number`, `search`,
+  `password`) or its `inputmode` (`decimal`, `numeric`, `tel`, `search`, `email`, `url`, `text`), `enterkeyhint`
+  (`enter`, `done`, `go`, `next`, `previous`, `search`, `send`), `autocapitalize` (`none`/`off`, `sentences`/`on`,
+  `words`, `characters`) and `autocorrect` or `spellcheck`. Addresses and passwords are typed as they are unless
+  the field says otherwise. With a keyboard none of this does anything. Where the system shows the caret and the
+  selection itself, with its handles (iOS), the field doesn't draw them, and the caret has the color of
+  `caret-color`.
 
 React's controlled inputs and Vue's `v-model` work: the field changes its value as the user does, without going
 through the `value` property that React replaces to know what it wrote itself.
