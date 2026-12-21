@@ -418,7 +418,11 @@
             this.__mousehold__ = false;
             return;
         }
-        if (o && dist<10) {
+        /*
+            A press that was taken back (e.cancelled : the finger that made it scrolls what is
+            under it, or the system took it) is let go without a click
+        */
+        if (o && dist<10 && !e.cancelled) {
             this.fireEvent("click", e);
         }
     };

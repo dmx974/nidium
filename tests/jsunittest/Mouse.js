@@ -451,6 +451,63 @@ Tests.registerAsync("Mouse a finger scrolls what scrolls under it, and its press
     });
 }, 5000);
 
+/*
+    The click of an element of the framework is made from its mouseup (elements/node.js) : the one of a
+    press a scroll took has "cancelled" and is none. Until 2026-12-21 a list scrolled by a finger
+    clicked the row the finger came down on (seen in the simulator of iOS, the first platform with fingers).
+*/
+Tests.registerAsync("Mouse a press a scroll lets go is no click for an element, a tap is one", function(next) {
+    const Elements = require("Elements");
+    var box = Elements.Create("section", {});
+    var content = Elements.Create("section", {});
+    var got = [];
+
+    box.style.position = "absolute";
+    box.style.left = 20;
+    box.style.top = 20;
+    box.style.width = 100;
+    box.style.height = 100;
+    box.overflow = false;
+    box.scrollableY = true;
+    content.style.width = 100;
+    content.style.height = 400;
+    content.style.backgroundColor = "#444";
+    box.add(content);
+    document.canvas.add(box);
+
+    content.on("click", function(e) { got.push("click"); });
+    content.on("mouseup", function(e) { got.push(e.cancelled === true ? "cancelled" : "up"); });
+
+    var steps = [function() {}, function() { window.touch("start", 1, 60, 100); }];
+
+    [96, 92, 88, 84, 80, 70, 60, 50].forEach(function(y) {
+        steps.push(function() { window.touch("move", 1, 60, y); });
+    });
+
+    steps.push(function() { window.touch("end", 1, 60, 50); });
+    steps.push(function() { got.push("|"); });
+    // A finger that comes down stops what the one before threw (it presses nothing while that moves)
+    steps.push(function() { window.touch("start", 1, 60, 60); });
+    steps.push(function() { window.touch("end", 1, 60, 60); });
+    steps.push(function() {});
+    steps.push(function() { got.push("|"); });
+    steps.push(function() { window.touch("start", 1, 60, 60); });
+    steps.push(function() { window.touch("end", 1, 60, 60); });
+    steps.push(function() {});
+
+    MouseSteps(steps, function() {
+        var scrolled = box.scrollTop;
+
+        box.removeFromParent();
+        Assert.ok(scrolled > 10, "scrolled by the finger : " + scrolled);
+        var parts = got.join(" ").split(" | ");
+
+        Assert.equal(parts[0], "cancelled", "the press the scroll took is no click");
+        Assert.equal(parts[2], "click up", "a tap is one");
+        next();
+    });
+}, 5000);
+
 /* document.getCanvasAt() : the canvas an event of the mouse would be given first, asked without waiting for a frame */
 /*
     What the system covers at the top of the window (the status bar of a phone) is out of the application of
