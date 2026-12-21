@@ -727,7 +727,9 @@ protected:
             return;
         }
 
-        (CppObj->*U)(cx, args);
+        JSNativeScope scope(cx);
+
+        scope.returned((CppObj->*U)(cx, args));
     }
 
     template <auto U>
@@ -742,6 +744,8 @@ protected:
         if (!CppObj) {
             return;
         }
+
+        JSNativeScope scope(cx);
 
         typednative::Call(cx, CppObj, U, args);
     }
@@ -758,7 +762,9 @@ protected:
             return;
         }
 
-        (*U)(cx, args);
+        JSNativeScope scope(cx);
+
+        scope.returned((*U)(cx, args));
     }
 
     template <JSGetterCallback U>
@@ -772,7 +778,9 @@ protected:
             return;
         }
 
-        (CppObj->*U)(cx, JSRval(info.GetReturnValue()));
+        JSNativeScope scope(cx);
+
+        scope.returned((CppObj->*U)(cx, JSRval(info.GetReturnValue())));
     }
 
     template <JSSetterCallback U>
@@ -786,8 +794,10 @@ protected:
             return;
         }
 
+        JSNativeScope scope(cx);
+
         /* undefined without argument */
-        (CppObj->*U)(cx, info[0]);
+        scope.returned((CppObj->*U)(cx, info[0]));
     }
 
     static JSFunctionSpec *ListMethods()

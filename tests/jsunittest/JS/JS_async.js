@@ -60,3 +60,26 @@ Tests.registerAsync("Atomics.waitAsync timeout, on time", function(next) {
 
     wait();
 }, 3000);
+
+/*
+    A native given to then() is called with no JS under it : what it throws rejects the promise of then(), as a
+    function of JS would (it was reported as an uncaught exception, and the promise was resolved with undefined)
+*/
+Tests.registerAsync("A native that throws as the reaction of a promise rejects it", function(next) {
+    var file = new File("does_not_exist");
+    var seen = [];
+
+    // A function of the global object (a TypeError on the server, a DOMException in the frontend), and a method of a native class
+    Promise.resolve("\u20ac").then(btoa).then(
+        (value) => seen.push("btoa resolved with " + value),
+        (error) => seen.push("btoa " + /Latin1/.test(error.message)));
+
+    Promise.resolve(undefined).then(file.seekSync.bind(file)).then(
+        (value) => seen.push("seekSync resolved with " + value),
+        (error) => seen.push("seekSync " + error.message));
+
+    setTimeout(function() {
+        Assert.equal(seen.join(", "), "btoa true, seekSync First argument must be a number");
+        next();
+    }, 20);
+}, 1000);

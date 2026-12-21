@@ -205,7 +205,7 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on Windows (release, OpenGL, 2026-12-21): the 241 server tests and the 880 frontend ones (62 suites) all
+Expected on Windows (release, OpenGL, 2026-12-21): the 242 server tests and the 881 frontend ones (62 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS upstream's
 `v8` branch passed, before the merge, the 203 server tests and 418 of the 420 frontend ones (`V8_PORT.md`; one
 less with `-DNIDIUM_STYLO=OFF`: the styled tree of `Display.js`), with Metal; its two OpenGL builds (see
@@ -313,7 +313,7 @@ runner: it's built and tested by hand, as this file says.
   what it found. A run that started isn't cancelled by a push
   (`cancel-in-progress: false`): the pushes that come meanwhile wait, and only the last one runs.
 - Green on both since 2026-12-19, the first builds of this fork on Linux and macOS since the merge of V8: the
-  build, the two gtest targets, the tests of the server (the 241 of Windows and the 8 of ctypes),
+  build, the two gtest targets, the tests of the server (the 242 of Windows and the 8 of ctypes),
   `tests/dom/run.sh interact`, and ten suites of the frontend that need no real GPU, audio device nor font
   (`Tests of the frontend that pass anywhere`). The whole frontend suite runs too and doesn't decide
   (`continue-on-error`). On Linux it has a PulseAudio whose output goes nowhere, for that step only (the runner
@@ -918,7 +918,12 @@ Rules for the code using it (`Binding/JSApi.h` and `Binding/ClassMapper.h` say t
   that threw gives an empty `v8::MaybeLocal`: the helpers of `JSUtils` return false then, and the exception goes
   on to whoever called. There is no pending exception to look at: `JSAutoCatch` (a `TryCatch`) is what looking
   at it and clearing it was, and `JSAutoReport` (a verbose one) is for a call whose exception must not go up to
-  who called. A native that throws with no JS on the stack reports at once, unless a `JSAutoCatch` is there.
+  who called. A native runs under a `JSNativeScope`, which its trampoline opens (`JSNativeCall<>`, the ones of
+  `ClassMapper`): what it throws goes to whoever called it, JS or the engine. A native given as it is to
+  `promise.then()` has no JS under it, and its error rejects the promise (until 2026-12-21 it was reported as
+  uncaught and the promise was resolved with undefined: `JS/JS_async.js`). Only what throws outside of any
+  native, with no JS on the stack and no `JSAutoCatch`, reports at once. A native that returns false without
+  throwing gives JS undefined: a debug build (`NIDIUM_DEBUG`) stops there.
 - An empty `v8::Local` given as an argument crashes the engine: `JSUtils::CallFunctionValue()` fills them with
   undefined.
 - A native object is plain C++ (`new`, `delete`) with a cell in the C++ heap of V8 (`JSCell`, cppgc), which is
@@ -2383,7 +2388,7 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-21): the 241 server tests, the C++ tests (167, and the 79 of `src/Loop`) and the 880
+- Results on V8 (2026-12-21): the 242 server tests, the C++ tests (167, and the 79 of `src/Loop`) and the 881
   frontend tests in 62 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.

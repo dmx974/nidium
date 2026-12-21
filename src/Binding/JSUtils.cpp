@@ -176,6 +176,13 @@ int &JSAutoCatch::Depth()
     return depth;
 }
 
+int &JSNativeScope::Depth()
+{
+    static thread_local int depth = 0;
+
+    return depth;
+}
+
 bool JSUtils::Throw(v8::Isolate *cx, v8::Local<v8::Value> exception)
 {
     if (exception.IsEmpty()) {
@@ -187,7 +194,7 @@ bool JSUtils::Throw(v8::Isolate *cx, v8::Local<v8::Value> exception)
         the next call, which drops it : nobody would be told.
     */
     if (!cx->HasPendingException() && JSAutoCatch::Depth() == 0
-        && !HasCaller(cx)) {
+        && JSNativeScope::Depth() == 0 && !HasCaller(cx)) {
         v8::HandleScope scope(cx);
 
         ReportUncaught(cx, exception, v8::Local<v8::Message>());

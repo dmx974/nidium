@@ -24,6 +24,7 @@
     - What a native object keeps of JS is a v8::TracedReference, visited in its
       jsTrace() (see ClassMapper.h), never a v8::Local nor a raw pointer.
 */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -549,6 +550,56 @@ private:
     v8::Global<T> m_Ref;
 };
 
+namespace Nidium {
+namespace Binding {
+
+/*
+    Around the call of a native by its trampoline (JSNativeCall, ClassMapper) :
+
+    - JSUtils::Throw() throws to the caller while one is there, instead of
+      guessing from the stack whether anything would catch (a native given to
+      promise.then() has no JS under it, and its error has to reject).
+    - A native that returns false has thrown, or the isolate is terminating :
+      one that returns false without throwing gives undefined to JS, which
+      debug builds stop at.
+*/
+class JSNativeScope
+{
+public:
+    explicit JSNativeScope(v8::Isolate *cx) : m_Cx(cx)
+    {
+        Depth()++;
+    }
+
+    ~JSNativeScope()
+    {
+        Depth()--;
+    }
+
+    void returned(bool ok) const
+    {
+#ifdef NIDIUM_DEBUG
+        if (!ok && !m_Cx->HasPendingException()
+            && !m_Cx->IsExecutionTerminating()) {
+            fprintf(stderr,
+                    "nidium: a native returned false without throwing\n");
+            abort();
+        }
+#else
+        (void)ok;
+#endif
+    }
+
+    /* How many of them the thread has (JSUtils.cpp) */
+    static int &Depth();
+
+private:
+    v8::Isolate *m_Cx;
+};
+
+} // namespace Binding
+} // namespace Nidium
+
 /*
     A function of V8 from a native that isn't a method of a class :
 
@@ -559,8 +610,9 @@ template <bool (*Native)(v8::Isolate *, JSCallArgs &)>
 void JSNativeCall(const v8::FunctionCallbackInfo<v8::Value> &info)
 {
     JSCallArgs args(info);
+    Nidium::Binding::JSNativeScope scope(info.GetIsolate());
 
-    Native(info.GetIsolate(), args);
+    scope.returned(Native(info.GetIsolate(), args));
 }
 
 #endif
