@@ -6,9 +6,9 @@
 
 /*
     The functions of the ICU of the system, loaded when skunicode needs them
-    (Linux). SpiderMonkey has an ICU of its own, without the break iterators
-    (it segments text with ICU4X) : the boundaries of lines, words and graphemes
-    and the bidi of the paragraphs are the ones of the system's.
+    (Linux) : the boundaries of lines, words and graphemes and the bidi of the
+    paragraphs are the ones of the system's. V8 has an ICU of its own in the
+    executable, whose symbols are its own : the two never mix.
 
     What SkUnicode_icu_runtime.cpp of Skia does, but it only opens libicuuc.so,
     the link of the development package : the library of a version is tried too.

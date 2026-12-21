@@ -118,7 +118,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: build/deps
-          key: deps-${{ matrix.system }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('cmake/**', 'patch/**', 'tools/v8/**', 'tools/dawn/**', 'tools/mozjs/**', 'tools/stylo-host/src/**', 'tools/stylo-host/Cargo.*') }}
+          key: deps-${{ matrix.system }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('cmake/**', 'patch/**', 'tools/v8/**', 'tools/dawn/**', 'tools/stylo-host/src/**', 'tools/stylo-host/Cargo.*') }}
           restore-keys: deps-${{ matrix.system }}-${{ steps.toolchain.outputs.id }}-
 
       # A job that found nothing builds for hours: its annotations say so

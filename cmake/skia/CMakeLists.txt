@@ -234,7 +234,7 @@ gni_sources(TEXT_SOURCES
     modules/skunicode/skunicode.gni:skia_unicode_icu_bidi_sources)
 if(APPLE)
     # The boundaries of CoreFoundation, and the bidi files of ICU built below. Their
-    # names get a suffix : SpiderMonkey has a whole ICU of its own
+    # names get a suffix : V8 has a whole ICU of its own in the executable
     gni_sources(UNICODE_SOURCES
         modules/skunicode/skunicode.gni:skia_unicode_apple_sources
         modules/skunicode/skunicode.gni:skia_unicode_bidi_subset_sources)
@@ -251,9 +251,8 @@ elseif(WIN32)
     list(APPEND UNICODE_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/SkUnicode_icu_win.cpp)
     set(ICU_DEFINES U_USING_ICU_NAMESPACE=0 U_DISABLE_RENAMING=1)
 else()
-    # The ICU of the system, loaded at run time (SkUnicode_icu_runtime_linux.cpp) : the
-    # one of SpiderMonkey has no break iterators, nor their rules. Only the headers
-    # of the sources that come with SpiderMonkey are used, for the types
+    # The ICU of the system, loaded at run time (SkUnicode_icu_runtime_linux.cpp). Only the
+    # headers of ICU_SRC are used, for the types
     gni_sources(UNICODE_SOURCES
         modules/skunicode/skunicode.gni:skia_unicode_icu_sources
         modules/skunicode/skunicode.gni:skia_unicode_bidi_full_sources)

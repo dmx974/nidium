@@ -6,7 +6,7 @@
 /*
     Runtime ICU loader for Skia's SkUnicode_icu on Windows, backed by the
     system icu.dll (built into Windows 10 1903+ and Windows 11). Avoids
-    bundling a second copy of ICU alongside SpiderMonkey's.
+    bundling a second copy of ICU alongside the one V8 has.
 */
 #include "include/core/SkTypes.h"
 #include "modules/skunicode/src/SkUnicode_icupriv.h"

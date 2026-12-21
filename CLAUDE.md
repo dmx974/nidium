@@ -1111,7 +1111,7 @@ as URL of a GitHub archive, only a commit.
 | PortAudio | v19.7.0 | only with `-DNIDIUM_AUDIO_BACKEND=portaudio` (its last release, from 2021) |
 | googletest | 1.17.0 | only with `NIDIUM_UNIT_TESTS` |
 | libpng, libjpeg-turbo, libwebp | 1.6.59, 3.2.2, 1.6.0 | Linux only: the image codecs of Skia, static (macOS decodes with CoreGraphics, Windows with WIC) |
-| SpiderMonkey | 153.9.0esr | not the engine anymore, and not built: its sources are still fetched with the frontend (`tools/mozjs/fetch.sh`) for the ICU that comes with them, of which Skia compiles the bidi files on macOS and reads the headers elsewhere. To do: fetch these alone |
+| ICU | 78.2 | the one that comes with V8 (`build/deps/v8/third_party/icu`): Skia compiles its bidi files on macOS and reads its headers elsewhere, where the library is the one of the system (`icu.dll`, `libicuuc.so`). Until 2026-12-21 these came from the sources of SpiderMonkey 153, an archive of 800 MB fetched for them alone |
 
 Not updated: rapidxml 1.13. libcoroutine, basekit and zita-resampler were removed with the coroutines of the audio
 sources (swresample resamples). giflib, gperftools, jemalloc, breakpad and the Android SDK aren't dependencies
@@ -1297,8 +1297,9 @@ headers from its root (`"include/core/SkCanvas.h"`).
     `begin()`. `layout(width)` does nothing for the width it already has, so call it before reading any geometry
     (the measure function may have laid it out for another width since).
   - On macOS the boundaries (lines, words, graphemes) come from CoreFoundation (`SK_UNICODE_APPLE_IMPLEMENTATION`)
-    and only the bidi files of ICU are compiled, from the sources that come with SpiderMonkey (still fetched for
-    that, see the dependencies): the SDK has no ICU headers, and the data of that ICU has no break rules. The patch: Skia created a
+    and only the bidi files of ICU are compiled, from the ICU that comes with V8 (`third_party/icu/source` of
+    its checkout, the ICU of Chromium, which the build files of Skia itself take; `ICU_SRC` in
+    `cmake/Dependencies.cmake`): the SDK has no ICU headers. The patch: Skia created a
     `CFStringTokenizer` for each paragraph, which loads these rules each time (20 us, three quarters of the layout
     of a short text); each thread now keeps one per kind of boundary.
   - The fonts are one `FontCollection` for all the paragraphs (`Paragraph::Fonts()`): the ones loaded with
@@ -1307,8 +1308,8 @@ headers from its root (`"include/core/SkCanvas.h"`).
     without a default each character would get the font the system finds for it alone.
   - On Linux they come from the ICU of the system (`SkUnicodes::ICU`), which `cmake/skia/SkUnicode_icu_runtime_linux.cpp`
     loads when the first paragraph is made (`libicuuc.so`, or the library of a version, and the symbols with
-    their suffix): the ICU of SpiderMonkey has no break iterators (it segments with ICU4X). The headers are the
-    ones that come with SpiderMonkey, for the types only. Nothing is linked to the system's, so the two never mix.
+    their suffix). The headers are the ones of the ICU that comes with V8, for the types only. Nothing is
+    linked to the system's, and the ICU V8 has in the executable keeps its own symbols: the two never mix.
 - WebGL has two implementations, chosen when building (`NIDIUM_WEBGL_ANGLE`): see the WebGL section.
 - With OpenGL, WebGL canvases have their own GL context, and Skia expects its own to be current whenever it's used, GC included.
   `GLContext::iface()` therefore wraps every GL function given to Skia to first switch the context. The list is in

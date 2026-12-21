@@ -183,27 +183,6 @@ endif()
 
 # --- Core ----------------------------------------------------------------------------
 
-if(NIDIUM_FRONTEND)
-    # SpiderMonkey isn't the JS engine anymore (V8 is, below): nothing of it is built nor
-    # linked. Its sources are still fetched for the frontend, for one directory: cmake/skia
-    # compiles the bidi files of the ICU that comes with them (ICU_SRC), or reads its headers.
-    # To do: fetch these sources alone. The variant only keeps the name of the stamp, so
-    # that a directory where the engine was built before is used as it is.
-    set(MOZJS_VERSION 153.9.0esr)
-    set(MOZJS_SHA256 ddfc6ee6a3c1ee1af70630a09e1273325dfaec3de3ee42dd56e0c5397b04fd56)
-    set(mozjs ${CMAKE_SOURCE_DIR}/tools/mozjs)
-    if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-        set(mozjs_variant debug)
-    else()
-        set(mozjs_variant release)
-    endif()
-    nidium_dependency(spidermonkey VERSION ${MOZJS_VERSION}
-        FETCH "'${mozjs}/fetch.sh' ${MOZJS_VERSION} ${MOZJS_SHA256} '${NIDIUM_DEPS_DIR}/.download'"
-        FETCH_WATCH ${mozjs}/fetch.sh
-        PATCHES ${patches}/mozilla_macos.patch ${patches}/mozilla_windows.patch
-        VARIANT ${mozjs_variant})
-endif()
-
 # V8 has no release and no archive : fetch.sh gets a commit with git (the branch of Chrome 159,
 # as Skia, ANGLE and Dawn) and what its DEPS file names of the other repositories, build.sh
 # builds it with its own build files (GN) and the compiler of the system. The debug
@@ -398,11 +377,12 @@ else()
     set(skia_link dep::libpng dep::libjpeg-turbo dep::libwebp PkgConfig::SKIA_SYSTEM ${CMAKE_DL_LIBS})
 endif()
 # cmake/skia replaces GN : no depot_tools, no third party sources.
-# The bidi files of ICU are the ones that come with SpiderMonkey (fetched above ;
-# not a dependency of the build, which would build Skia again for each variant
-# of SpiderMonkey)
+# The ICU whose bidi files it compiles (macOS), or whose headers it reads (Windows, Linux :
+# the library is the one of the system), is the one that comes with V8 (third_party/icu,
+# the ICU of Chromium, which is also the one Skia's own build takes). Fetched above ; not a
+# dependency of the build, which would build Skia again for each variant of V8
 string(CONCAT skia_text " -DHARFBUZZ_SRC='${NIDIUM_DEPS_DIR}/harfbuzz'"
-    " -DICU_SRC='${NIDIUM_DEPS_DIR}/spidermonkey/intl/icu/source'")
+    " -DICU_SRC='${NIDIUM_DEPS_DIR}/v8/third_party/icu/source'")
 if(skia_vulkan)
     string(APPEND skia_text " -DVMA_SRC='${NIDIUM_DEPS_DIR}/vulkanmemoryallocator'")
 endif()
