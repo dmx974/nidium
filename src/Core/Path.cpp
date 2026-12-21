@@ -511,7 +511,13 @@ static bool AllowPath(std::vector<std::string> &list, const char *given, bool di
 {
     char *real = realpath(given, nullptr);
 
-    if (!real) {
+    /*
+        A directory that isn't there is allowed as it's written : what an
+        application installs later (the assets a script downloads), and a file
+        asked there meanwhile is one that is missing, not one that is refused
+        (an Image gets "error", where its src threw "Invalid path").
+    */
+    if (!real && !dir) {
         return false;
     }
 
@@ -534,10 +540,12 @@ static bool AllowPath(std::vector<std::string> &list, const char *given, bool di
         }
     }
 
+    bool allowed = real || (written && Path::IsAbsolutePath(written));
+
     free(real);
     free(written);
 
-    return true;
+    return allowed;
 }
 
 bool Path::AllowFile(const char *file)

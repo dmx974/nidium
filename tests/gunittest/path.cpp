@@ -308,6 +308,44 @@ TEST(Path, HttpNoChroot)
     is allowed as it was written and as it's reached : what is asked afterwards is compared
     as it's written.
 */
+/*
+    A directory an application names in its <access> and that isn't there yet (the
+    assets a script of the application downloads) is allowed as it's written : a
+    file asked there is one that is missing, which what loads it reports, and it's
+    found once the directory was made. A file that isn't there isn't allowed.
+*/
+TEST(Path, AllowedBeforeItExists)
+{
+    char here[PATH_MAX];
+
+    ASSERT_NE(realpath(".", here), nullptr);
+
+    std::string base(here);
+    if (base.back() != '/') {
+        base += '/';
+    }
+
+    std::string dir = base + "nidium_path_test_later";
+
+    rmdir(dir.c_str());
+
+    EXPECT_FALSE(Path::InAllowedDir((dir + "/file").c_str()));
+    EXPECT_FALSE(Path::AllowFile((dir + "/file").c_str()));
+    EXPECT_FALSE(Path::InAllowedDir((dir + "/file").c_str()));
+
+    EXPECT_TRUE(Path::AllowDir(dir.c_str()));
+    EXPECT_TRUE(Path::InAllowedDir((dir + "/file").c_str()));
+    EXPECT_TRUE(Path::InAllowedDir((dir + "/sub/file").c_str()));
+    EXPECT_FALSE(Path::InAllowedDir((dir + "_other/file").c_str()));
+
+    ASSERT_EQ(mkdir(dir.c_str(), 0700), 0);
+    EXPECT_TRUE(Path::InAllowedDir((dir + "/file").c_str()));
+    rmdir(dir.c_str());
+
+    // A name that isn't absolute names nothing
+    EXPECT_FALSE(Path::AllowDir("nidium_path_test_relative_and_missing"));
+}
+
 TEST(Path, AllowedThroughALink)
 {
     char here[PATH_MAX];
