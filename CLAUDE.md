@@ -869,6 +869,23 @@ Other tools:
   process ended with `Assertion '!negative' failed`). The call fails instead, and the output gives the latency
   it was told last (`AudioOutputCubeb.cpp`), so that the clocks don't jump. Not reproduced on purpose: the
   patched build wasn't seen getting such an answer.
+  The queue thread has a deadline, a block per period, and the system must know it. On Windows it has the
+  "Pro Audio" priority of MMCSS. On macOS and iOS (since 2026-12-21, `BoostGraphThread()` in `Audio.cpp`) it's a
+  real time thread (a time constraint: half a period of work every period) with a work interval of its own
+  (`AudioWorkIntervalCreate()`, what the system asks of a thread whose cadence isn't the IO cycle of the
+  device: this one feeds a ring buffer), started and finished around each burst of blocks
+  (`BeginGraphWork()`, `EndGraphWork()`). Until then it only had a quality of service, and an Apple processor
+  leaves a thread that works in short bursts on a slow core while nothing else keeps the machine busy: the
+  piano demo took 1.7 ms a block at rest, 3.7 at worst, with rounds longer than a block, for 0.7 ms while
+  every core was loaded; it's now 1.2 ms and 1.45 at worst, at rest. `NIDIUM_NO_AUDIO_REALTIME=1` is the thread
+  as it was, to compare, and `NIDIUM_AUDIO_DEBUG=1` says what the system answered. Linux has neither (its
+  thread has the default priority: the roadmap).
+  The audio demos have self tests that count, never listen (`--selftest`: the load of a block, its peak,
+  `AudioContext.underruns`): run them muted and hidden after a change of `src/AV`
+  (`NIDIUM_MUTE=1 NIDIUM_HIDDEN_WINDOW=1 nidium demos/audio/<name>/index.nml --selftest`; the eight of
+  `demos/audio` pass on the Mac). `Audio.getContext()` without arguments while a context made with a block
+  size exists makes another context and ends the first one: something that only wants to read the context of
+  an application takes it from the application.
   On Windows, native WASAPI (`WasapiOutput` + MMCSS Pro Audio) is the default (`AudioContext.backend` is `"wasapi"`), with `IAudioClient3` low-latency shared mode and optional exclusive mode (`NIDIUM_AUDIO_EXCLUSIVE=1`).
   cubeb follows the default device when it changes (not tried), PortAudio doesn't. What the threads of `src/AV`
   share without a lock is atomic (the flags of a source, its clock). The tests of what is played
@@ -1740,6 +1757,10 @@ The binding of the ANGLE implementation (`Binding/JSWebGL.{h,cpp}` and what is g
   registry says it's in the core of WebGL 2, or removed there); `"versions"` in its rule says otherwise, and
   `"gl2"` what it needs of ANGLE in a context of OpenGL ES 3 when that differs (what is core there).
   `WEBGL_multi_draw` reads each of its lists from an offset (`drawList()`), ANGLE draws.
+- `UNPACK_FLIP_Y_WEBGL` and `UNPACK_PREMULTIPLY_ALPHA_WEBGL` apply to a typed array too, as WebGL says: a
+  float table uploaded while one of them was left on is flipped or multiplied by its alpha. The binding of 2016
+  only applies them to pictures (the two disagree, see the roadmap): `demos/audio/spectral` left the second
+  one on after its labels, and its transform on the GPU was wrong on a Mac and right on Windows.
 - Pixels: `texImage2D()` and `texSubImage2D()` take a typed array, or a picture: an `Image`, a `Video` (its
   last frame, an exception before the first one, as the other binding), a canvas with a 2D
   or a WebGL context, pixels as an `ImageData` has them (and in a standard application an `<img>`, a `<canvas>`
