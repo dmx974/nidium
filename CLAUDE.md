@@ -289,7 +289,7 @@ of the others has its own two files, `cts.<platform>.expected` and `cts2.<platfo
 then compares with and updates: `windows` (the OpenGL of the system, where the others were recorded with ANGLE).
 
 C++ tests (gtest, `tests/gunittest` and `src/Loop/tests`) are built by `-DNIDIUM_UNIT_TESTS=ON`:
-`libnidiumcore-unittests` (167 tests) and `network-unittests` (the loop: 79 tests on Windows, 78 elsewhere: one is about its completion port) in the directory of the executables, all pass.
+`libnidiumcore-unittests` (167 tests) and `network-unittests` (the loop: 82 tests on Windows, 81 elsewhere: one is about its completion port) in the directory of the executables, all pass.
 A test of the loop that stops at a failed assertion leaves its loop, and a thread has one: it's destroyed after
 each test (`unittest_0.cpp`), the next one crashed otherwise. A test that is about time asks the machine first
 (`loop_lateness()` in `unittest_timersng.cpp`): the loop of a virtual machine wakes up milliseconds late, and
@@ -932,11 +932,14 @@ Other tools:
   A WebSocket message can come in several frames (`nl_websocket.c`): they are gathered (`websocket_state::message`)
   and `on_frame` is called once with the whole message, which has the limit of a frame (64 MB). A client masks what
   it sends in a copy, the data it's given is left as it is. `nl_ws_release()` frees what a connection that goes left
-  of a frame or of a message. A payload is masked and unmasked 8 bytes at a time (`nl_ws_mask()`), with keys
+  of a frame or of a message. The buffer of a frame grows as its payload comes (`websocket_state::data_size`: until
+  2026-12-21 it was allocated whole at the first byte, 64 MB for a peer that announced them and sent one). A payload is masked and unmasked 8 bytes at a time (`nl_ws_mask()`), with keys
   read from the system 64 at a time. The keys of a hash table (`nl_hash.c`, `Core::Hash`) are compared byte for
   byte; a table has a power of two buckets, 16 to start with, and doubles once it has more entries than
   buckets (a string key is hashed again from its `strlen()`: what every caller gives as its length), and
-  integer keys, which are pointers, are mixed first.
+  integer keys, which are pointers, are mixed first. A key given again replaces its value, and a table with a
+  cleaner (`Core::Hash::setAutoDelete()`) cleans the one replaced (until 2026-12-21 it cleaned the new one and
+  kept it).
 - `docs/*.py`: API reference, parsed by `dokumentor.py` (https://github.com/nidium/NidiumTools, Python 3).
   `tools/doc2md.py` writes it as markdown in `docs/en/api`
 
