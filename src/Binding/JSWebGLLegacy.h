@@ -670,6 +670,8 @@ public:
     }
 
     WebGLVertexArrayState m_State;
+    /* Not a vertex array before it's bound once (isVertexArray()), as OpenGL ES says */
+    bool m_Used = false;
 };
 // }}}
 // {{{ JSWebGLQuery

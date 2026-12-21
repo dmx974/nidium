@@ -139,8 +139,9 @@ Tests.register("WebGL OES_vertex_array_object", function() {
         "precision mediump float; uniform vec4 color; void main() { gl_FragColor = color; }");
 
     var vao = ext.createVertexArrayOES();
-    Assert.equal(ext.isVertexArrayOES(vao), true);
+    Assert.strictEqual(ext.isVertexArrayOES(vao), false, "not a vertex array before it's bound");
     ext.bindVertexArrayOES(vao);
+    Assert.strictEqual(ext.isVertexArrayOES(vao), true, "a vertex array once bound");
     Assert.strictEqual(gl.getParameter(ext.VERTEX_ARRAY_BINDING_OES), vao, "VERTEX_ARRAY_BINDING_OES");
     quad(gl, p);
     ext.bindVertexArrayOES(null);
@@ -1032,7 +1033,7 @@ Tests.registerAsync("WebGL2 queries and sync : what a query is, results that com
     // Nothing in the turn of the loop the queries ended in, whatever the GPU did meanwhile
     gl.finish();
     Assert.strictEqual(gl.getQueryParameter(occlusion, gl.QUERY_RESULT_AVAILABLE), false, "not in the same turn");
-    Assert.strictEqual(gl.getQueryParameter(occlusion, gl.QUERY_RESULT), false, "no result yet");
+    Assert.strictEqual(gl.getQueryParameter(occlusion, gl.QUERY_RESULT), 0, "no result yet");
     if (elapsed) {
         Assert.strictEqual(gl.getQueryParameter(elapsed, gl.QUERY_RESULT_AVAILABLE), false, "nor the timer");
     }
@@ -1057,7 +1058,7 @@ Tests.registerAsync("WebGL2 queries and sync : what a query is, results that com
         Assert(tries > 0, "the results came in a later turn");
         Assert.equal(gl.clientWaitSync(sync, 0, 0), gl.ALREADY_SIGNALED, "a sync object signaled stays so");
         gl.deleteSync(sync);
-        Assert.strictEqual(gl.getQueryParameter(occlusion, gl.QUERY_RESULT), true, "samples passed");
+        Assert.strictEqual(gl.getQueryParameter(occlusion, gl.QUERY_RESULT), 1, "samples passed : a number, 0 or 1");
 
         if (elapsed) {
             Assert(gl.getQueryParameter(elapsed, gl.QUERY_RESULT) >= 0, "time elapsed");

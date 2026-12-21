@@ -2650,6 +2650,7 @@ void JSWebGLRenderingContext::JS_bindVertexArray(v8::Isolate *cx, JSWebGLVertexA
         GL_CALL(this, BindVertexArray(this->getDefaultVertexArray()));
     } else {
         vao->bind();
+        vao->m_Used = true;
         GL_CALL(this, BindVertexArray(vao->id()));
     }
 
@@ -2678,7 +2679,7 @@ void JSWebGLRenderingContext::JS_deleteVertexArray(v8::Isolate *cx, JSWebGLVerte
 
 bool JSWebGLRenderingContext::JS_isVertexArray(JSWebGLVertexArrayObject *vao)
 {
-    return vao && vao->id() != 0;
+    return vao && vao->id() != 0 && vao->m_Used;
 }
 // }}}
 
@@ -2952,9 +2953,10 @@ v8::Local<v8::Value> JSWebGLRenderingContext::JS_getQueryParameter(JSWebGLQuery 
                 GetQueryObjectui64v(query.id(), GL_QUERY_RESULT, &result));
     }
 
+    /* A number for every target, as WebGL 2 says (GLuint) : 0 or 1 for the samples that passed */
     if (query.m_Target == GL_ANY_SAMPLES_PASSED
         || query.m_Target == GL_ANY_SAMPLES_PASSED_CONSERVATIVE) {
-        return v8::Boolean::New(cx, result != 0);
+        return v8::Integer::New(cx, result != 0 ? 1 : 0);
     }
 
     if (query.m_Target == NGL_TIMESTAMP_EXT && query.m_Available) {
