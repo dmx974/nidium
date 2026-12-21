@@ -195,6 +195,8 @@ static const NSTimeInterval kRepeatInterval = 1.0 / 30;
     NidiumView *m_View; /* Not retained : it owns this */
     /* What the system gets of what was pressed (in a field, what types) */
     NSMutableSet<UIPress *> *m_System;
+    /* The ones of these the system gives back as a key itself (Return, Backspace) : no key event here */
+    NSMutableSet<UIPress *> *m_Given;
     /* The key that repeats (not retained : only compared), and with what */
     NSTimer *m_Repeat;
     UIPress *m_RepeatPress;
@@ -208,6 +210,7 @@ static const NSTimeInterval kRepeatInterval = 1.0 / 30;
     if (self) {
         m_View   = view;
         m_System = [[NSMutableSet alloc] init];
+        m_Given  = [[NSMutableSet alloc] init];
     }
 
     return self;
@@ -217,6 +220,7 @@ static const NSTimeInterval kRepeatInterval = 1.0 / 30;
 {
     [self stop];
     [m_System release];
+    [m_Given release];
     [super dealloc];
 }
 
@@ -275,6 +279,22 @@ static const NSTimeInterval kRepeatInterval = 1.0 / 30;
         int code     = KeyCode(key, &location);
         int mods     = KeyModifiers(key.modifierFlags, code);
 
+        if (field && !composing && mods == 0 && (code == 13 || code == 8)) {
+            /*
+                Return and Backspace, in a field : the system gets them as it gets what types, and
+                gives them back in their place among the text it still owes (insertText: with a line
+                feed, deleteBackward : NidiumTextInput makes the key of them, as for the keyboard of
+                the screen). While that keyboard shows, the text of a press comes some turns of the
+                run loop after it : sent from here, a Return typed right after letters came before
+                them, and the field was sent without its end. With a modifier they are what they
+                were : a shortcut of the application, sent at once.
+            */
+            [m_System addObject:press];
+            [m_Given addObject:press];
+            [others addObject:press];
+            continue;
+        }
+
         ui->queueEvent([ui, code, location, mods] { ui->keyEvent(code, location, mods, false, false); });
 
         NSString *typed = KeyText(key);
@@ -327,6 +347,12 @@ static const NSTimeInterval kRepeatInterval = 1.0 / 30;
 
             if (!field) {
                 [m_System removeObject:press];
+                [m_Given removeObject:press];
+                continue;
+            }
+
+            if ([m_Given containsObject:press]) {
+                /* Pressed and released by what the system made of it */
                 continue;
             }
         }
