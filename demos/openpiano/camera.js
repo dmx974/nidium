@@ -1,19 +1,19 @@
 import {Matrix4} from "./vendor/geometry.js";
 import {V} from "./model.js";
-import {limit, mix} from "./motion/action.js";
+import {after, ease, limit, mix} from "./motion/action.js";
 
 // yaw, elevation, distance, target X Y Z, vertical field of view
 export const shots = [
     ["Keyboard", 1.19,.78,746, 0,16,-48,35],
     ["Pianist", 1.80,.34,1770, 38,160,150,38],
     ["Concert", 1.14,.38,4110, 0,-40,-467,37],
-    ["Overhead", 0,1.535,1030,0,8,-29,39],
+    ["Overhead", 0,1.558,945,0,16,-12,30],
     ["Key level",-1.08,.245,679, -42,24,-38,31],
     ["Action",.82,.16,624,0,64,-338,30],
     ["Director",.76,.66,735,0,27,-46,34],
     ["Left hand",-.77,.57,344,0,23,-34,35],
     ["Right hand",.79,.55,344,0,23,-34,35],
-    ["Portrait",2.48,.025,682,0,453,218,35],
+    ["Portrait",2.84,-.115,683,0,437,208,35],
 ];
 export const view = (eye,target) => new Matrix4().lookAt(eye,target,V(0,1,0)).setPosition(eye).invert();
 
@@ -26,6 +26,39 @@ function offset(yaw,pitch,x,y,fov){
 const back=(yaw,pitch)=>V(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch));
 const handShot=i=>i===7||i===8;
 const defaultAperture=1.65;
+
+// Frame the phrase instead of chasing every finger. A leap opens the
+// shot in advance. Keep the keys level while the hands exchange registers.
+function overhead(player,aspect,a){
+    const t=player.time||0;
+    let sum=0,total=0;
+    for(const part of player.parts){
+        const cs=part.clusters;
+        for(let i=after(cs,t-.85);i<cs.length&&cs[i].time<t+1.22;i++){
+            const c=cs[i],w=ease(1-Math.abs(c.time-t-.18)/1.03);
+            sum+=part.side*c.x*w;total+=w;
+        }
+    }
+    const middle=limit(sum/(total+.01),-295,295);
+    let lo=middle-265,hi=middle+265;
+    for(const part of player.parts){
+        const cs=part.clusters;
+        for(let i=after(cs,t-.74);i<cs.length&&cs[i].time<t+1.06;i++){
+            const c=cs[i],w=ease((.9-Math.abs(c.time-t-.16))/.54);
+            for(const n of c.notes){
+                const x=mix(middle,n.x,w);
+                lo=Math.min(lo,x);hi=Math.max(hi,x);
+            }
+        }
+    }
+    for(const h of [player.left,player.right])for(const p of h.pads){
+        const x=h===player.left?-p.x:p.x;
+        lo=Math.min(lo,x+38);hi=Math.max(hi,x-38);
+    }
+    const width=Math.max(775,hi-lo+232);
+    a[3]=limit((lo+hi)/2,-311,311);
+    a[2]=Math.max(790,width/(2*Math.tan(a[6]*Math.PI/360)*aspect));
+}
 
 export class Camera {
     index=0;
@@ -150,6 +183,7 @@ export class Camera {
         const i=auto?[0,4,1,2,3][Math.floor(this.age/11)%5]:this.index;
         if(auto) this.goal=shots[i].slice(1);
         const a=this.goal.slice(), cur=this.current;
+        if(i===1&&!this.manual)a[2]*=Math.max(1,.96/aspect);
         if(i===2&&!this.manual)a[2]*=Math.max(1,1.47/aspect);
         if(handShot(i)&&!this.pan){
             const h=i===7?player.left:player.right;
@@ -169,7 +203,8 @@ export class Camera {
             a[4]=this.follow.y+this.followOffset.y;
             a[5]=this.follow.z+this.followOffset.z;
         }
-        const keyShot=i===0||i===4||i===3;
+        if(i===3&&!this.manual)overhead(player,aspect,a);
+        const keyShot=i===0||i===4;
         if(!this.manual && (keyShot||i===5)) {
             a[3]+=limit(center,-428,428);
             if(keyShot) a[2]=Math.max(a[2],(span+268)/Math.min(1.12,aspect*.59));

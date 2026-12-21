@@ -43,8 +43,12 @@ class Ring {
         while(this.queue.length && time-this.queue[0].time>32)this.retired.push(this.queue.shift().slot);
         this.queue.push({slot,time,input,lens});
     }
-    advance(){
+    advance(now){
         if(!this.queue.length)return;
+        // Absorb a pair of fence completions arriving together. Drop
+        // stale poses after a stall without starving the next refresh.
+        if(now!==undefined)while(this.queue.length>1&&now-this.queue[0].time>20)
+            this.retired.push(this.queue.shift().slot);
         // Present successive camera samples at display cadence even if
         // several completions arrive together in one network callback.
         const frame=this.queue.shift();
@@ -201,7 +205,7 @@ export class Stage {
     }
     present(){
         const now=performance.now();
-        const time=this.ring?this.ring.advance():this.frame?this.sent:undefined;
+        const time=this.ring?this.ring.advance(this.app.portraitStudio?now:undefined):this.frame?this.sent:undefined;
         if(time===undefined){
             // A late completion should not also cost a missed submission.
             // Use one extra slot until the producer has recovered.
@@ -252,25 +256,25 @@ export class Stage {
     submit(t,pedal){
         if(!this.ready||this.frame)return;
         const a=this.app,c=a.cam;
-        const capacity=performance.now()<this.reserveUntil?4:3;
+        const capacity=!a.portraitStudio&&performance.now()<this.reserveUntil?4:3;
         if(this.ring?this.pending+this.ring.queue.length>=capacity:this.pending)return;
         if(a.portraitStudio){
             const ratio=a.width*this.h/(Math.max(1,a.height)*this.w);
             const state=a.frameState(ratio);
             this.pending++;
             this.sent=performance.now();
-            if(this.ring)Object.assign(state,{gpu:true,time:this.sent,retired:this.ring.recycle()});
+            if(this.ring)Object.assign(state,{gpu:true,time:this.sent,input:a.input,retired:this.ring.recycle(),stats:this.stats});
             this.socket.send(JSON.stringify(state));
             return;
         }
-        const state=gesture(a.player,t,a.elapsed,a.activity,pedal);
+        const state=gesture(a.player,t,a.elapsed,a.activity,pedal,a.sampler);
         if(this.motionStats){state.motionStats=this.motionStats;this.motionStats=null;}
         // The shared allocation stays fixed as the window changes. Compensate
         // for the crop so both lenses retain the same vertical field of view.
         const ratio=a.width*this.h/(Math.max(1,a.height)*this.w);
         const camera=nativeLens(c.current,ratio);
         Object.assign(state,{keys:Array.from(a.action.data),camera,cut:c.cutaway,
-            light:this.light,aperture:c.aperture,exposure:c.exposure});
+            light:this.light,aperture:c.index===3&&!c.manual&&!c.pick?c.aperture*.28:c.aperture,exposure:c.exposure});
         state.portrait=c.index===9&&!c.pan;
         if(c.pick){
             const [seq,u,v]=c.pick;

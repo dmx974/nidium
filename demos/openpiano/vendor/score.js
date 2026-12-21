@@ -144,6 +144,7 @@ function parseMidi(data, fileName, includePercussion = false) {
   let seconds = 0;
   let previousTick = 0;
   let step2 = fixedStep || 0.5 / division;
+  const tempos = [{time:0,bpm:120}];
   function lift(channel) {
     const start = damper.get(channel);
     if (start == null) return;
@@ -160,6 +161,10 @@ function parseMidi(data, fileName, includePercussion = false) {
     seconds += (tick - previousTick) * step2;
     previousTick = tick;
     if (status === 255) {
+      const bpm=60000000/value;
+      const last=tempos.at(-1);
+      if(seconds===last.time)last.bpm=bpm;
+      else if(bpm!==last.bpm)tempos.push({time:seconds,bpm});
       if (!fixedStep) step2 = value / 1e6 / division;
       continue;
     }
@@ -236,7 +241,7 @@ function parseMidi(data, fileName, includePercussion = false) {
   }
   pedals.sort((a, b) => a.time - b.time || a.channel - b.channel);
   for (const pedal of pedals) duration = Math.max(duration, pedal.time + pedal.duration);
-  return { notes, pedals, title: titleFor(title, fileName), duration: duration + tail, warnings };
+  return { notes, pedals, tempos, title: titleFor(title, fileName), duration: duration + tail, warnings };
 }
 
 // fingering/src/reach.ts
@@ -503,7 +508,9 @@ function groupAttacks(source) {
       } else if (note.time + note.duration > other.time + other.duration) {
         unique.set(note.pitch, { ...other, duration: note.time + note.duration - other.time });
       }
-    } while (i < ordered.length && ordered[i].time - time < 0.03);
+    // Keep consecutive attacks in fast scales distinct. Grouping a
+    // 27 ms run in pairs makes the hand solver drop playable notes.
+    } while (i < ordered.length && ordered[i].time - time < 0.018);
     let notes = [...unique.values()].sort((a, b) => a.pitch - b.pitch);
     let options = splits(notes);
     if (options.length === 0) {
@@ -630,6 +637,12 @@ function motion(last, current) {
   const urgency = dt > 1.5 ? 0 : Math.min(2.6, 0.25 / Math.max(0.06, dt));
   const span = Math.max(last.high, current.high) - Math.min(last.low, current.low);
   let cost = urgency * (0.055 * move + 0.08 * Math.max(0, gap - 3) + 0.095 * square(Math.max(0, move - 5))) + moveEffort(span, Math.max(0, current.first - last.last));
+  // A single displaced voice between two octave chords can cost a
+  // complete hand inversion. Prefer alternating the hands when one can
+  // cover the entire neighbouring chord within its comfortable span.
+  if (dt < .11 && move > 2) {
+    cost += Math.min(12, (.11 - dt) * 32 * (move - 2) * Math.max(0, span - 5));
+  }
   for (const prior of last.held) {
     const overlap = prior.time + prior.duration - current.time;
     if (overlap < 0.025 || current.notes.some((n) => n.pitch === prior.pitch)) continue;
@@ -1160,7 +1173,14 @@ function assign(hand, parts, other) {
   const preferred = runFingers(hand, parts);
   let paths = [];
   for (let i = 0; i < parts.length; i++) {
-    const next = poses(parts[i], hand, limits[i]);
+    let next = poses(parts[i], hand, limits[i]);
+    // A run of fast parallel octaves can use the same open frame.
+    // Avoid tucking the index under the thumb for a single black octave.
+    if (parts[i].notes.length===2 && parts[i].notes[1].pitch-parts[i].notes[0].pitch===12 &&
+        (parts[i].time-parts[i-1]?.time<.09 || parts[i+1]?.time-parts[i].time<.09)) {
+      const open=next.filter(({keys})=>keys[0].finger===1 && keys[1].finger===5);
+      if(open.length)next=open;
+    }
     if (preferred[i]) {
       for (const pose of next) {
         if (pose.keys[0].finger !== preferred[i]) pose.score += 2.6;
@@ -1411,7 +1431,9 @@ function rollChords(parts, notes) {
           }
         }
         if (crosses) continue;
-        const penalty = grips2[0].stretchPenalty + span * 0.5;
+        // Prefer the matching onset over another playable chord one
+        // attack earlier. The latter can invert two consecutive octaves.
+        const penalty = grips2[0].stretchPenalty + span * 0.5 + 500*Math.abs(note.time-part.time);
         if (!best || penalty < best.penalty) best = { hand, index: i, penalty };
       }
     }

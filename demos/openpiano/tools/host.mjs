@@ -24,7 +24,8 @@ function poll(){
     while(pending.length&&pending[0].fence<=completed){
         const frame=pending.shift();
         sent.add(frame.slot);
-        send({done:true,slot:frame.slot,time:frame.time,input:frame.input,points:frame.points});
+        const points=renderer.portrait?renderer.actor.pointsFor(frame.slot):undefined;
+        send({done:true,slot:frame.slot,time:frame.time,input:frame.input,points});
     }
     // A long submission may finish the preceding frame before timers run.
     // Drain it here as well as from the timer, using only one outstanding poll.
@@ -41,7 +42,7 @@ function submit(state){
         const slot=free.pop();
         const {fence,propTriangles,visiblePropTriangles}=renderer.render(state,slot);
         if(state.stats)renderer.ranges=[visiblePropTriangles,propTriangles];
-        pending.push({slot,fence,time:state.time,input:state.input,points:renderer.actor.points});
+        pending.push({slot,fence,time:state.time,input:state.input});
         poll();
         submissions++;
     }else{

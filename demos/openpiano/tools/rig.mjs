@@ -2,6 +2,7 @@
 // points here are millimetres in Kaldron's left-handed coordinate system.
 import {Vector3,Matrix4,Quaternion,Euler} from "../vendor/geometry.js";
 import {digit,settleHand} from "./fingers.mjs";
+import {bindFace,portraitChannels} from "./face.mjs";
 const V=(...a)=>new Vector3(...a),Q=()=>new Quaternion();
 const degrees=180/Math.PI;
 const names=["thumb","index","middle","ring","pinky"];
@@ -23,29 +24,81 @@ function channel(b,parent,world){
     return [e.x*degrees,e.y*degrees,e.z*degrees];
 }
 const transform=(p,base,at,q)=>forward(base,p).applyQuaternion(q).add(at);
-// Follow the score-space guide without filtering its travel. Only the
-// correction supplied by the IK solver has inertia. Releasing a chord
-// removes its constraint gradually, even when several fingers change.
-function guidePalm(rig,pins,points,C,q,previous,dt,lastPose,velocity){
+// The transferable pose lives in the installed figure's joint space. Fit
+// two grips once, ahead of their attacks, rather than discovering the
+// necessary finger spread for the first time on the landing frame.
+function plannedGrip(cache,shape,rig,c,first,s){
+    const key=JSON.stringify(shape);
+    const hit=cache.get(key);
+    if(hit)return hit;
+    const pt=([x,y,z])=>V(x*s,y+733,z);
+    const C=pt(shape.origin);
+    const [index,middle,pinky]=shape.roots.map(pt);
+    const q=align(unit(c,first[2]),unit(first[1],first[4]),unit(C,middle),unit(index,pinky));
+    C.addScaledVector(forward(transform(first[2],c,C,q),middle),.89);
+    C.x+=s*shape.lead;
+    const points=shape.pads.map((p,d)=>{
+        const chain=[null,null,null,pt(p)],seat=shape.seats[d];
+        if(seat)chain.contact={y:733+seat[0],slope:seat[1],weight:seat[2],original:chain[3].y};
+        return chain;
+    });
+    const fan=settleHand(rig,shape.pins,points,C,q);
+    const pose={},inv=q.clone().invert();
+    for(let d=0;d<5;d++)rig[d].project(forward(C,points[d][3]).applyQuaternion(inv),pose,shape.pins[d],{C,palm:q});
+    const grip={C,q,pose,fan,pins:shape.pins};
+    if(cache.size>=24)cache.delete(cache.keys().next().value);
+    cache.set(key,grip);
+    return grip;
+}
+function anticipate(transfer,cache,rig,c,first,s){
+    if(!transfer?.weight)return;
+    const {from,to,u,duration}=transfer;
+    const grip=x=>plannedGrip(cache,x,rig,c,first,s);
+    const a=grip(from||to),b=from&&to?grip(to):a;
+    const C=a.C.clone().lerp(b.C,u),q=a.q.clone().slerp(b.q,u);
+    const reach=a.C.distanceTo(b.C);
+    const lift=16*u*u*(1-u)*(1-u)*Math.min(19,Math.max(0,duration*340),reach*.085);
+    C.y+=lift;
+    const burst=duration>0?Math.min(1,Math.max(0,(.052-duration)/.022)):0;
+    const run=transfer.span>0?Math.min(1,Math.max(0,(.066-transfer.span)/.029)):0;
+    return {C,q,a:a.pose,b:b.pose,landing:b.pins,u,weight:transfer.weight,fan:a.fan+u*(b.fan-a.fan),burst,run};
+}
+// Pass the planned lateral travel through immediately. Filter the remaining
+// IK correction, including the vertical impulse of a change in fingering.
+function guidePalm(rig,pins,points,C,q,previous,dt,lastPose,velocity,fingerDt,pace,plan){
+    const weight=plan?.weight||0;
+    if(plan){
+        C.lerp(plan.C,weight);q.slerp(plan.q,weight);
+        pins=pins.map(x=>x===1?x:x*(1-weight*Math.max(plan.burst,Math.min(1,6*(1-x)))));
+    }
+    // A paused transfer can still be rendered while the torso breathes.
+    // Keep the last solved wrist, including the speed-limited correction.
+    if(previous&&dt===0&&C.equals(previous.origin)){
+        C.copy(previous.C);q.copy(previous.q);
+        return previous;
+    }
     const origin=C.clone(),rotation=q.clone();
     if(previous){
-        const keep=Math.exp(-dt*(24+10*velocity));
+        const keep=Math.exp(-dt*(24+10*velocity+60*pace+45*weight+weight*200*(plan?.run||0)));
         C.addScaledVector(previous.shift,keep);
         q.multiply(Q().slerp(previous.turn,keep));
     }
-    if(!previous||dt>0)settleHand(rig,pins,points,C,q,lastPose,dt);
+    if(!previous||dt>0)settleHand(rig,pins,points,C,q,lastPose,fingerDt,plan);
     // Store only the IK correction. Feeding the speed limiter's lag into
     // the next solve made the hand chase the last chord on a fast leap.
     const shift=C.clone().sub(origin),turn=rotation.invert().multiply(q);
     if(previous&&dt>0){
+        const carry=origin.x-previous.origin.x;
+        const leap=Math.min(1,Math.abs(carry)/(dt*2100));
         const move=C.clone().sub(previous.C);
-        const distance=Math.abs(origin.x-previous.origin.x);
-        const leap=Math.min(1,distance/(dt*2100));
-        const rate=155+65*velocity+100*leap;
-        const speed=2450+800*velocity+leap*(1560+920*velocity);
-        const step=Math.min(1-Math.exp(-dt*rate),speed*dt/Math.max(.001,move.length()));
-        C.copy(previous.C).addScaledVector(move,step);
-        q.slerp(previous.q,1-Math.min(1-Math.exp(-dt*(92+23*velocity)),(8.5+1.6*velocity+2*leap)*dt/Math.max(.001,q.angleTo(previous.q))));
+        const rate=152+45*velocity+36*leap+pace*270;
+        const speed=2700+800*velocity+leap*(2700+920*velocity)+pace*3800+2000*Math.max(0,pace-1);
+        move.x-=carry;
+        move.multiplyScalar(1-(1-weight)*Math.exp(-dt*rate));
+        move.x+=carry;
+        C.copy(previous.C).add(move.clampLength(0,speed*dt));
+        const turnRate=14+1.6*velocity+4*leap+pace*37;
+        q.slerp(previous.q,1-Math.min(1-(1-weight)*Math.exp(-dt*(165+23*velocity+pace*240)),turnRate*dt/Math.max(.001,q.angleTo(previous.q))));
     }
     return {C:C.clone(),q:q.clone(),origin,shift,turn};
 }
@@ -114,6 +167,7 @@ function clearArm(surface,A,B,C,axis,s,previous,dt){
     return {initial,clearance:best};
 }
 export class Musician {
+    previews=[new Map(),new Map()];
     constructor(k,f,meta){
         this.k=k;
         this.id=f.id;
@@ -142,12 +196,11 @@ export class Musician {
         for(let i=0;i<skin.length;i+=4)pads[skin[i]].push(V().fromArray(skin,i+1).multiplyScalar(1000));
         this.digits=[".l",".r"].map((tag,h)=>names.map((name,d)=>digit(joints,tag,name,d,pads[5*h+d])));
         k.setObjectPosition(f.rootObjectId,...this.base.toArray().map(x=>x*.001));
-        const expressions=meta.channels.filter(c=>c.category==="Pose"&&c.id.startsWith("facs_bs_")).map(c=>c.id);
-        const indices=k.poseChannelIndices(this.id,expressions);
-        this.channels=new Map(expressions.map((id,i)=>[id.slice(8),indices[i]]).filter(([,channel])=>channel>=0));
+        this.channels=bindFace(k,this.id,meta).channels;
+        this.hasJaw=meta.bones.some(b=>b.id==="jaw");
         this.expression={};
     }
-    update({torso,hands,pins,contacts,arms,pedal,face={},t,elapsed,velocity=0},faceVisible=true,expressionThreshold=.008){
+    update({torso,hands,pins,approach,contacts,arms,pedal,face={},t,elapsed,velocity=0,transfers},faceVisible=true,expressionThreshold=.008){
         const k=this.k,j=this.joints;
         const dt=t-this.t;
         const continuous=dt>=0&&dt<.18;
@@ -208,9 +261,14 @@ export class Musician {
             const offset=forward(transform(first[2],c,C,palm),points[2][0]);
             C.addScaledVector(offset,.89);
             const handRig=this.digits[i];
-            this.grip[i]=guidePalm(handRig,pins[i],points,C,palm,this.grip[i],dt,lastPose,velocity);
+            // Give the palm fit and the final finger projection the same
+            // angular budget. Keep the actual frame time for all damping.
+            const pace=arms[i][2]??0;
+            const fingerDt=dt*(1+6*pace*Math.min(1,Math.max(0,(pace-.12)/.25)));
+            const plan=anticipate(transfers?.[i],this.previews[i],handRig,c,first,s);
+            this.grip[i]=guidePalm(handRig,pins[i],points,C,palm,this.grip[i],dt,lastPose,velocity,fingerDt,pace,plan);
             const l1=a.distanceTo(b),l2=b.distanceTo(c);
-            return {i,s,tag,upper,fore,hand,a,b,c,C,palm,points,handRig,l1,l2};
+            return {i,s,tag,upper,fore,hand,a,b,c,C,palm,points,handRig,l1,l2,fingerDt,plan};
         });
         // A backward sway can put a wrist out of reach. Return weight to
         // the keyboard before extending either elbow, keeping the two arms
@@ -238,7 +296,7 @@ export class Musician {
             point.toArray(surface,i);
         }
         this.chest=chest;
-        for(const {i,s,tag,upper,fore,hand,a,b,c,C,palm,points,handRig,l1,l2} of targets){
+        for(const {i,s,tag,upper,fore,hand,a,b,c,C,palm,points,handRig,l1,l2,fingerDt,plan} of targets){
             const A=frame(upper).at;
             const axis=unit(A,C);
             const dist=Math.min(l1+l2-2.3,A.distanceTo(C));
@@ -289,7 +347,8 @@ export class Musician {
             for(let d=0;d<5;d++){
                 const pin=pins[i][d];
                 const offset=forward(C,points[d][3]).applyQuaternion(palm.clone().invert());
-                const error=handRig[d].project(offset,pose,pin,{lastPose,dt,C,palm}).length();
+                const arrival=approach?.[i][d]||0;
+                const error=handRig[d].project(offset,pose,pin,{lastPose,dt,C,palm,fingerDt,plan,arrival}).length();
                 if(pin===1){
                     this.padErrors.push(error);
                     this.byFinger[names[d]+tag]=error;
@@ -298,15 +357,9 @@ export class Musician {
         }
         const eyes=["eye.l","eye.r"].map(n=>frame(n).at);
         this.eyes=eyes[0].clone().lerp(eyes[1],.5);
-        const channels=[];
-        if(faceVisible)for(const [name,value] of Object.entries(face)){
-            const index=this.channels.get(name);
-            const threshold=name.startsWith("EyeBlink")?.008:expressionThreshold;
-            if(index===undefined||Math.abs(value-(this.expression[name]||0))<threshold)continue;
-            this.expression[name]=value;
-            channels.push(index,value);
-        }
-        k.performPose(this.id,Object.keys(pose),Object.values(pose).flat(),channels);
+        const channels=faceVisible?portraitChannels(face,this.channels,this.expression,expressionThreshold):[];
+        if(this.hasJaw)pose["+jaw"]=[0,0,-.64*(face.JawForward||0)];
+        k.performPose(this.id,Object.keys(pose),Object.values(pose).flat(),channels,true);
     }
     errors(){
         return this.expected.map(({hand,at})=>at.distanceTo(V(...this.k.getBoneWorldPosition(this.id,hand)).multiplyScalar(1000)));

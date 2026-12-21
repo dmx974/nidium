@@ -3,6 +3,9 @@ import { Vector3 } from "../vendor/geometry.js";
 export const keys = JSON.parse(File.readSync("motion/keys.json", { encoding: "utf8" }));
 export const limit = (x, a = 0, b = 1) => Math.max(a, Math.min(x, b));
 export const mix = (a, b, t) => a + (b - a) * t;
+// Millimetres available outside contact. Both wrist planning and knuckle
+// reach need to release the old chord at the same rate during a leap.
+export const travelAllowance = seconds => seconds * (300 + 15000 * seconds);
 export function ease(x) {
   const t = limit(x);
   return t * t * (3 - 2 * t);
@@ -79,11 +82,35 @@ export function* prepareSteps(notes) {
       touchZ: 0,
       center: 0
     };
+    // Give incompatible grips a flight phase. At 28 ms per attack the
+    // usual 18 ms release plus a 23 ms descent would pin both voicings at
+    // once. A released key can finish returning after the pad has lifted.
+    for(let i=events.length-1;i>=0;i--){
+      const prior=events[i],dt=start-prior.time;
+      if(dt>.155)break;
+      if(dt<.018||prior.hand!==n.hand||prior.release>=start-.001)continue;
+      const dx=(n.x-prior.x)*(n.hand==="right"?1:-1);
+      const required=Math.abs(dx-22*(n.finger-prior.finger));
+      const pressure=ease((required-14)/55)*ease((.155-dt)/.058);
+      if(pressure>0){
+        // A very fast leap is a staccato stroke. Leave the key as soon
+        // as it sounds, using both sides of the gap for horizontal travel.
+        // Allow for the thumb and little finger already spanning an
+        // octave. Parallel octaves a step apart need no extra shortening.
+        const travel=Math.min(Math.abs(dx),Math.abs(dx-40*(n.finger-prior.finger)));
+        const leap=ease((travel-82)/48)*ease((.066-dt)/.032);
+        const takeoff=prior.time+dt*mix(mix(.46,.29,pressure),.12,leap);
+        prior.release=Math.min(prior.release,prior.time+dt*mix(.46,.29,pressure));
+        prior.leave=Math.min(prior.leave,takeoff);
+        prior.up=Math.min(prior.up,prior.release+.042);
+        n.earliest=Math.max(n.earliest,start-dt*mix(mix(.31,.2,pressure),.12,leap));
+      }
+    }
     strikeTime(n,note.velocity);
     if (other) {
       n.down = Math.max(n.down, mix(other.release, start, 0.49));
       other.up = Math.min(other.up, n.down);
-      n.earliest=Math.max(other.up,mix(other.release,start,.49));
+      n.earliest=Math.max(n.earliest,other.up,mix(other.release,start,.49));
     }
     if (before) {
       if (before.pitch !== n.pitch) {
@@ -91,7 +118,12 @@ export function* prepareSteps(notes) {
         const cut = before.release + Math.max(gap * 0.7, gap - Math.max(0.018, gap * 0.223));
         n.down = Math.max(n.down, cut);
         n.earliest=Math.max(n.earliest,cut);
-        before.up = Math.min(before.up, before.release + gap * 0.29);
+        // A new pitch only shortens contact. Cutting the spring return
+        // to the same interval made a fast octave vanish between frames.
+        // Only a repeat of this key (above) needs an earlier reset.
+        const lift = Math.min(before.up, before.release + gap * 0.29);
+        const jump=ease((Math.abs(n.x-before.x)-24)/66)*ease((.135-gap)/.08);
+        before.leave=Math.min(before.leave,mix(lift,before.release,jump));
       }
     }
     if (before) before.leave = Math.min(before.leave, before.up);
@@ -114,13 +146,18 @@ export class Action {
   constructor(byKey) {
     this.byKey = byKey;
   }
-  at(t) {
+  at(t,take) {
     for (let i = 0; i < 88; ++i) {
       const list = this.byKey[i];
       let key = 0, hammer = 0;
       const stop = after(list, t + 0.13);
-      for (let k = Math.max(0, stop - 3); k < stop; k++) {
+      // A trill can contain more than three attacks inside the lookahead.
+      let start=stop-1;
+      while(start>0&&list[start].time>t-.041)start--;
+      for (let k = Math.max(0,start); k < stop; k++) {
         const a = list[k];
+        if(a.independent)strikeTime(a,take?.velocities?.[a.id]??a.velocity,
+          take?.groove?take.groove*take.offsets[a.id]:0);
         if (t < a.down || t > a.up) continue;
         const d = depression(a, t);
         key = Math.max(key, d);
@@ -230,7 +267,7 @@ export class Part {
     const groups = [];
     for (const n of this.all) {
       const last = groups[groups.length - 1];
-      if (last && n.time - last[0].time < 0.035) last.push(n);
+      if (last && n.time - last[0].time < 0.018) last.push(n);
       else groups.push([n]);
     }
     const clusters=[];
@@ -490,8 +527,8 @@ export class Part {
       // (while the reach envelope below keeps held fingers comfortably anchored).
       const waitHold = smoother((holdDur - 0.55) / 0.45) * smoother(freeGap / 0.14);
       const tStart = mix(prev.time, Math.max(prev.time, prev.leave - 0.12), waitHold);
-      const tEnd = Math.max(tStart + 0.04, next.time);
-      const span = tEnd - tStart;
+      // Adjacent clusters can be just 35 ms apart. Finish on the attack.
+      const span = next.time - tStart;
       const u = limit((t - tStart) / span);
       // Fritsch-Carlson monotone Hermite tangents carry momentum smoothly through multi-note
       // phrases and arpeggios up to ~0.85 s/note without pausing on every note or overshooting turns.
@@ -537,7 +574,7 @@ export class Part {
     for (const n of recent) {
       const gap = Math.max(n.down - t, t - n.release, 0);
       const p = n.x * this.side;
-      const move = (gap * 1.6) ** 2 * 1e3;
+      const move = travelAllowance(gap);
       low = Math.max(low, p - reachMinOffset[n.finger - 1] - move);
       high = Math.min(high, p - reachMaxOffset[n.finger - 1] + move);
     }

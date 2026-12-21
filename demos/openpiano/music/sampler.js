@@ -1,9 +1,23 @@
 // Native Nidium sampler. Sound times are score seconds, sampler positions are
 // 48 kHz stereo frames. A speed change only retimes the start and damper events.
 import { audioWorker, calibration, timbres } from "./sequence.js";
+import { Rack } from "./rack.js";
+import { rackCommand, rackBlock, coefficients, lookahead } from "./effects.js";
 
 export const maxVariation=24;
 export const maxGroove=40;
+// Gain by played key, including its overtones. Taper each control over
+// two octaves towards middle C, with a flat slope at both ends.
+export function registerLevels(bass,treble){
+    const levels=new Float64Array(128).fill(1);
+    for(let pitch=21;pitch<=108;pitch++){
+        const u=Math.min(1,Math.abs(pitch-60)/24);
+        const weight=u*u*(3-2*u);
+        levels[pitch]=2**(weight*(pitch<60?bass:treble));
+    }
+    return levels;
+}
+
 // Locate mezzo-forte within this performance. The median MIDI velocity in
 // Clair de lune is only 36. A fixed split at 64 attenuates even its accents.
 export function dynamicCenter(notes){
@@ -44,10 +58,14 @@ export function grooveOffsets(notes,played,seed){
         while(j<notes.length&&notes[j].time-t<.018)j++;
         const common=.21*Math.sin(t*3.2+phase)+.16*random(~i);
         const spread=random(i^0x70000000);
+        // A 35 ms rubato window is larger than a note in a fast run.
+        // Scale the whole group together before separating repeated keys.
+        const interval=Math.min(i?t-notes[i-1].time:Infinity,j<notes.length?notes[j].time-notes[j-1].time:Infinity);
+        const window=Math.min(max,.14*interval);
         for(let k=i;k<j;k++){
             const n=notes[k],rank=j-i>1?2*(k-i)/(j-i-1)-1:0;
             const drift=common+.31*spread*rank+(.32+.24*(i+1===j))*random(n.id+1);
-            const delay=drift*max;
+            const delay=drift*window;
             shifts[n.id]=delay< -n.time?-delay:delay;
             separate(last[n.pitch],n);
             last[n.pitch]=n;
@@ -113,7 +131,17 @@ export function command(key, value, state) {
         state.offsets=value;
     } else if (key === "touch") {
         state.touch = value;
+    } else if (key === "registers") {
+        // Restart from the gain actually reached, even on a fast reversal.
+        state.levels??=new Float64Array(128).fill(1);
+        state.targetLevels=value;
+        state.ramp=state.run?1536:0; // 32 ms at 48 kHz
+        if(!state.ramp)state.levels.set(value);
     } else if (key === "play") {
+        if(state.ramp){
+            state.levels.set(state.targetLevels);
+            state.ramp=0;
+        }
         state.voices.length = 0;
         state.run = value;
         // Skip everything that cannot possibly be ringing at this seek.
@@ -219,14 +247,18 @@ export function mixBlock(frames, state) {
         if (stop <= base) continue;
         const start = Math.max(base, first);
         const decay = tailFrames ? Math.exp(-6.907755279 / tailFrames) : 1;
-        voices.push({data, start, stop, step, release, decay, modes,first,sampleEnd,tail:tailFrames,
+        voices.push({data, start, stop, step, release, decay, modes,first,sampleEnd,tail:tailFrames,pitch:e.pitch[i],
             pos: offset + (start - first) * step,
-            gain: level / 32768 * Math.pow(decay, Math.max(0, start - release))});
+            gain: .95 * level / 32768 * Math.pow(decay, Math.max(0, start - release))});
     }
     pending.length=retained;
+    const {levels,targetLevels,ramp}=state;
+    const span=Math.max(n,ramp||0);
     for (let k = voices.length - 1; k >= 0; k--) {
         const v = voices[k], s = v.data;
         let p = v.pos, gain = v.gain;
+        const level=levels?.[v.pitch]??1;
+        const slope=ramp?(targetLevels[v.pitch]-level)/span:0;
         const last = Math.min(n, Math.ceil(v.stop - base));
         for (let i = Math.max(0, v.start - base); i < last; i++) {
             // Four-point Hermite interpolation, shared phase for both channels.
@@ -234,8 +266,9 @@ export function mixBlock(frames, state) {
             const a = Math.max(0, b - 2), c = Math.min(s.length - 2, b + 2), d = Math.min(s.length - 2, b + 4);
             const w0 = -0.5 * f * (1 - f) * (1 - f), w3 = -0.5 * f * f * (1 - f);
             const w1 = 1 - 2.5 * f * f + 1.5 * f * f * f, w2 = 1 - w0 - w1 - w3;
-            left[i] += gain * (w0*s[a] + w1*s[b] + w2*s[c] + w3*s[d]);
-            right[i] += gain * (w0*s[a+1] + w1*s[b+1] + w2*s[c+1] + w3*s[d+1]);
+            const amplitude=gain*(level+slope*i);
+            left[i] += amplitude * (w0*s[a] + w1*s[b] + w2*s[c] + w3*s[d]);
+            right[i] += amplitude * (w0*s[a+1] + w1*s[b+1] + w2*s[c+1] + w3*s[d+1]);
             if (base + i >= v.release) gain *= v.decay;
             p += v.step;
         }
@@ -246,7 +279,7 @@ export function mixBlock(frames, state) {
             if(x*x+y*y<1e-14)continue;
             for(let i=Math.max(0,v.start-base);i<last;i++){
                 const a=base+i>=v.release?v.decay:1;
-                const wave=y*Math.min(1,(base+i-v.first)/780);
+                const wave=y*Math.min(1,(base+i-v.first)/780)*(level+slope*i);
                 left[i]+=wave;right[i]+=wave*m.pan;
                 const prev=x;
                 x=(x*m.a-y*m.b)*a;y=(prev*m.b+y*m.a)*a;
@@ -257,6 +290,13 @@ export function mixBlock(frames, state) {
             voices[k] = voices[voices.length - 1];
             voices.pop();
         }
+    }
+    // One clock for all voices of a key, including notes that start
+    // mid-block and release samples triggered during a pedal change.
+    if(ramp){
+        if(ramp<=n)levels.set(targetLevels);
+        else for(let p=21;p<=108;p++)levels[p]+=(targetLevels[p]-levels[p])*n/span;
+        state.ramp=Math.max(0,ramp-n);
     }
     for (let i = 0; i < n; i++) {
         const f = state.fade < 0 ? Math.min(1, (base + i) / 384) : Math.max(0, (state.fade - i) / 480);
@@ -270,51 +310,26 @@ export function mixBlock(frames, state) {
     state.frame = end;
 }
 
-// OpenPiano's deterministic stereo room (instrument.ts), with separate early reflections.
-export function impulse() {
-    let seed = 67483;
-    return [0, 1].map(channel => {
-        const data = new Float32Array(69600);
-        let previous = 0, power = 0;
-        for (let i = 1104; i < data.length; i++) {
-            const t = i / 48000;
-            seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
-            previous += (seed / 2147483648 - 1 - previous) * (0.55 - 0.26 * t);
-            data[i] = previous * Math.min(1, (t - 0.023) * 18) * Math.exp(-5.7 * t);
-            power += data[i] * data[i];
-        }
-        const scale = 0.84 / Math.sqrt(power);
-        for (let i = 0; i < data.length; i++) data[i] *= scale;
-        data[channel ? 816 : 624] = 0.45;
-        data[channel ? 1536 : 1776] = -0.26;
-        data[channel ? 2352 : 2592] = 0.18;
-        return data;
-    });
-}
-
-function master(frames, state) {
-    const target = this.get("level") || 0;
-    let level = state.level ?? target;
-    for (let i = 0; i < frames.size; i++) {
-        level += (target - level) * 0.002312;
-        for (let c = 0; c < 2; c++) {
-            const x = frames.data[c][i] * (1.22 * 1.5);
-            const excess = Math.abs(x) - 0.65;
-            frames.data[c][i] = level * (excess <= 0 ? x : Math.sign(x) * (0.65 + 0.33 * Math.tanh(excess / 0.33)));
-        }
-    }
-}
-
 export class Sampler {
     token = 0;
-    volume = 0.76;
+    volume = .71;
+    bass = -.22;
+    treble = .25;
+    sentBass = 0;
+    sentTreble = 0;
     muted = false;
     armed = false;
-    variation = .48;
-    range = 0;
-    groove = 0;
-    resonance = .26;
+    variation = 19.5/maxVariation;
+    range = -.35;
+    groove = 35/maxGroove;
+    resonance = .88;
+    peaks={left:0,right:0,guard:1,compression:1};
     flushTouch(){
+        if(this.bass!==this.sentBass||this.treble!==this.sentTreble){
+            this.source?.set("registers",registerLevels(this.bass,this.treble));
+            this.sentBass=this.bass;
+            this.sentTreble=this.treble;
+        }
         if(!this.notes)return;
         const {range,variation,resonance,seed,groove,center}=this;
         const prev=this.lastTouch;
@@ -330,6 +345,11 @@ export class Sampler {
     }
 
     constructor() {
+        let db;
+        if(typeof require==="function"){
+            try{const DB=require("DB");db=new DB("private://openpiano");}catch{ /* In-memory slots remain available. */ }
+        }
+        this.rack=new Rack((settings,bypass)=>this.out?.set("chain",coefficients(settings,bypass)),db);
         this.installed = !!File.statSync("assets/bank.json");
         if (!this.installed) return;
         try {
@@ -342,14 +362,14 @@ export class Sampler {
             const eq = ctx.createNode("eq", 2, 2);
             eq.set({"b0.on":1, "b0.type":"highpass", "b0.freq":22, "b0.q":1.035,
                 "b1.on":1, "b1.type":"highshelf", "b1.freq":6000, "b1.gain":-0.4});
-            const room = this.room = ctx.createNode("convolver", 2, 2);
-            room.set("mix", 0.22 / 1.22);
-            room.setImpulse(impulse());
             const out = this.out = ctx.createNode("custom", 2, 2);
-            out.assignProcessor(master);
+            out.assignSetter(rackCommand);
+            out.assignProcessor(rackBlock);
+            out.addEventListener("message",e=>this.peaks=e.data);
+            this.rack.flush();
             this.setLevel(this.volume);
             this.meter = ctx.createNode("analyser", 2, 2);
-            this.chain = [src, eq, room, out, this.meter, ctx.createNode("target", 2, 0)];
+            this.chain = [src, eq, out, this.meter, ctx.createNode("target", 2, 0)];
             for (let i = 1; i < this.chain.length; i++) {
                 for (let c = 0; c < 2; c++) ctx.connect(this.chain[i-1].output[c], this.chain[i].input[c]);
             }
@@ -416,6 +436,7 @@ export class Sampler {
 
     use(score,sounds,played){
         this.center=dynamicCenter(score.notes);
+        this.tempos=score.tempos;
         this.played=played;
         this.notes=score.notes;
         this.lastTouch=null;
@@ -462,7 +483,7 @@ export class Sampler {
         // currentTime advances by whole audio blocks. Interpolate between
         // callbacks, tracking the heard time without stepping the IK clock.
         const now = performance.now() * .001;
-        const heard = this.ctx.currentTime - this.start - this.ctx.latency;
+        const heard = this.ctx.currentTime - this.start - this.ctx.latency - lookahead/48000;
         const dt = now - this.lastFrame;
         this.lastFrame = now;
         const predicted = this.audioPhase + dt;

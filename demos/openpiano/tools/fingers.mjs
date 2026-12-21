@@ -118,15 +118,28 @@ export function digit(j,tag,name,d,skin){
             pose[ids[0]]=[0,y/rad,z/rad];
             pose[ids[1]]=flex(r);
             pose[ids[2]]=flex(r*k);
+            const plan=motion.plan;
+            const arriving=(motion.arrival||0)*(plan?.run||0);
+            if(plan&&pin!==1){
+                const {a,b,u,weight}=plan;
+                for(const id of ids)pose[id]=pose[id].map((x,i)=>{
+                    const prepare=plan.landing[d]?arriving*.76:0;
+                    const amount=u+.52*(1-u)*prepare;
+                    const angle=a[id][i]+amount*(b[id][i]-a[id][i]);
+                    return x+weight*Math.max(prepare,Math.min(1,5*(1-pin)))*(angle-x);
+                });
+            }
             if(motion.lastPose){
-                // A change of finger assignment can send the requested pad
-                // across the hand in one frame, including just before contact.
-                // Keep the joint speeds finite throughout the approach.
-                const keep=1-free*Math.exp(-motion.dt*64);
+                // A fast thumb should not fling four free fingers into
+                // the next grip. Reserve the full joint speed for contact,
+                // then ease each released finger at its own approach rate.
+                const relaxed=free*(1-(plan?.weight||0));
+                const keep=pin===1?1:1-(1-.58*arriving)*Math.exp(-motion.dt*(100-36*relaxed));
+                const travel=pin===1?motion.fingerDt:Math.min(motion.fingerDt,(1.6+2.8*arriving)*motion.dt);
                 let limited=false;
                 for(const id of ids){
                     const old=motion.lastPose[id];
-                    const step=motion.dt*(id===ids[0]?680-295*free:980-400*free);
+                    const step=travel*(id===ids[0]?680-295*relaxed:980-400*relaxed);
                     pose[id]=pose[id].map((x,i)=>{
                         const delta=x-old[i];
                         if(Math.abs(delta)>step)limited=true;
@@ -168,11 +181,12 @@ function solve(matrix){
     }
     return x;
 }
-export function settleHand(rig,pins,points,C,palm,lastPose,dt){
+export function settleHand(rig,pins,points,C,palm,lastPose,dt,plan){
     let width=0;
     for(let i=1;i<5;i++)for(let j=0;j<i;j++)
         width=Math.max(width,Math.abs(points[i][3].x-points[j][3].x)*pins[i]*pins[j]);
-    const fan=clamp((width-40)/93,0,1);
+    let fan=clamp((width-40)/93,0,1);
+    if(plan)fan+=(plan.fan-fan)*plan.weight;
     const solo=pins.filter(x=>x>.55).length===1;
     for(const finger of rig)finger.open(fan,solo?lastPose:null,dt);
     const pivot=rig[2].base.clone().multiplyScalar(.82);
@@ -242,6 +256,7 @@ export function settleHand(rig,pins,points,C,palm,lastPose,dt){
         const travel=pos.distanceTo(original);
         if(travel>63)pos.lerp(original,1-63/travel);
     }
+    return fan;
 }
 
 

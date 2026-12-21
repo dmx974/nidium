@@ -53,6 +53,7 @@ function resonanceSound(note, releaseTime) {
   const cal = keys[index];
   return {
     time: releaseTime,
+    pitch: note.pitch,
     sample: `harm${kind}-${res.root}`,
     speed: 2 ** ((note.pitch - res.root + cal.tune / 100) / 12),
     level: 0.065 * (0.12 + 0.88 * note.velocity) * attenuation,

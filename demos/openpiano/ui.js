@@ -2,6 +2,8 @@ import {shots} from "./camera.js";
 import {profiles} from "./kaldron.js";
 import {limit} from "./motion/action.js";
 import {maxVariation,maxGroove} from "./music/sampler.js";
+import {response,velocityValue} from "./velocity.js";
+import {RackPanel} from "./rack-ui.js";
 const cream="#fcf4e6", gold="#ecc28a", dim="#c5bdb3", ink="#151310";
 const clock=t=>Math.floor(t/60)+":"+String(Math.floor(t%60)).padStart(2,"0");
 const simplify=s=>s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/rachmaninov/g,"rachmaninoff");
@@ -18,6 +20,7 @@ export class Controls {
     offset=0;
     constructor(app,library){
         this.app=app;this.library=library;
+        this.rack=new RackPanel(this);
         const layer=this.layer=new Canvas(app.width,app.height);
         Object.assign(layer,{position:"relative",left:0,top:0,pointerEvents:false});
         document.canvas.add(layer);
@@ -26,6 +29,7 @@ export class Controls {
         // outside the canvas during SDL capture, for either mouse button.
         const move=e=>{
             this.idle=0;
+            if(app.rackOpen&&!this.drag)this.rack.move(e.x,e.y);
             if(this.drag)this.drag(e.x,e.y);
             this.mx=e.x;this.my=e.y;
             if(this.orbit)return;
@@ -41,11 +45,12 @@ export class Controls {
             this.flushDrag();
             this.mx=e.x;this.my=e.y;
             this.idle=0;
+            if(app.rackOpen&&e.x>=app.width)return this.rack.press(e.x,e.y,e.which);
             const hit=this.hits.slice().reverse().find(b=>this.over(...b.bounds));
             if(hit){
                 this.wake();
                 if(hit.slide)this.drag=hit.run;
-                return hit.run(e.x,e.y);
+                return hit.run(e.x,e.y,e.which);
             }
             if(this.menu){this.menu="";this.wake();return;}
             const pan=this.shift||e.which===3||e.which===2;
@@ -64,6 +69,7 @@ export class Controls {
             };
         });
         window.on("mouseup",e=>{
+            this.rack.release();
             if(this.orbit&&this.orbit.button!==e.which)return;
             if(this.orbit){move(e);if(this.moved)this.tail=this.orbit;}
             if(this.orbit&&!this.orbit.pan&&!this.moved&&!app.stage.loading){
@@ -75,11 +81,13 @@ export class Controls {
             this.wake();
         });
         const blur=window._onblur;
-        window._onblur=()=>{this.drag=this.orbit=this.tail=null;this.shift=false;blur?.();};
+        window._onblur=()=>{this.rack.release();this.drag=this.orbit=this.tail=null;this.shift=false;blur?.();};
         window.on("wheel",e=>{
             if(app.stage.loading||!e.yrel)return;
             this.idle=0;
-            if(this.menu==="library"){
+            if(app.rackOpen&&e.x>=app.width){
+                this.rack.scroll(Math.sign(e.yrel));
+            }else if(this.menu==="library"){
                 this.offset=limit(this.offset+Math.sign(e.yrel)*3,0,Math.max(0,this.matches.length-this.rows));
                 this.wake();
             }else if(!this.menu){
@@ -105,7 +113,12 @@ export class Controls {
         p.dx-=dx;p.dy-=dy;
         if(k===1)this.tail=null;
     }
-    resize(){this.layer.width=this.app.width;this.layer.height=this.app.height;this.wake();}
+    resize(){
+        this.layer.width=this.app.width;this.layer.height=this.app.height;
+        this.hits=[];this.drag=this.orbit=this.tail=null;
+        this.rack.resize();
+        this.wake();
+    }
     wake(){this.idle=0;this.dirty=true;}
     scoreChanged(){
         this.bins=new Float32Array(460);
@@ -117,6 +130,13 @@ export class Controls {
         this.wake();
     }
     choose(which){
+        if(which==="rack"){
+            this.menu="";
+            this.rack.browse=false;
+            this.app.rackOpen=!this.app.rackOpen;
+            this.app.resize();
+            return;
+        }
         this.menu=this.menu===which?"":which;
         if(this.menu==="library"){this.query="";this.offset=this.app.index;}
         this.wake();
@@ -126,7 +146,12 @@ export class Controls {
         this.wake();
         const a=this.app;
         if(k===16)this.shift=true;
-        if(k===27){this.menu="";return;}
+        if(k===27){
+            if(this.rack.browse){this.rack.browse=false;this.rack.dirty=true;}
+            else if(this.menu)this.menu="";
+            else if(a.rackOpen)this.choose("rack");
+            return;
+        }
         if(this.menu==="library"){
             if(k===8)this.query=this.query.slice(0,-1);
             else if(k===13&&this.matches[this.offset]!==undefined){this.menu="";a.load(this.matches[this.offset],true);return;}
@@ -140,6 +165,7 @@ export class Controls {
         else if(k===36)a.seek(0);
         else if(k===67)a.cam.choose((a.cam.index+1)%shots.length);
         else if(k===76)this.choose("library");
+        else if(k===69)this.choose("rack");
         else if(k===77)this.mute();
         else if(k===78||k===80)a.step(k===78?1:-1);
         else if(k===79)a.open();
@@ -182,6 +208,7 @@ export class Controls {
     draw(dt){
         const a=this.app,c=this.ctx,w=a.width,h=a.height;
         const now=performance.now(),stage=a.stage;
+        if(a.rackOpen)this.rack.draw();
         if(stage.loading){
             const step=Math.floor((now-stage.started)/70);
             const signature=[step,stage.index,w,h,stage.status,stage.progress].join("/");
@@ -212,7 +239,7 @@ export class Controls {
         const status=a.error||a.stage.status||(a.loading?
             (a.phase||"Reading MIDI")+"    ·    "+this.library[a.pendingIndex].title:
             !a.sampler.installed?"Run the installer for sound":"");
-        const signature=[status,a.index,a.cam.index,a.stage.index,a.playing,a.sampler.muted,a.cam.aperture,a.stage.show,Math.floor(a.time*12)].join("-");
+        const signature=[status,a.index,a.cam.index,a.stage.index,a.playing,a.sampler.muted,a.cam.aperture,a.stage.show,a.velocity,a.position,Math.floor(a.time*12)].join("-");
         const fps=a.stage.show?a.stage.fps:a.fps;
         const fade=limit(1-(now-(stage.reveal??-Infinity))/230);
         const mark=limit(1-(now-(this.mark??-Infinity))/740);
@@ -234,7 +261,7 @@ export class Controls {
             c.globalAlpha=1;
         }
         if(!this.alpha){
-            if(!this.hide)this.views(w,h);
+            if(!this.hide)this.views(w);
             return;
         }
         c.globalAlpha=this.alpha;
@@ -242,28 +269,26 @@ export class Controls {
         const gradient=c.createLinearGradient(0,0,0,h);
         for(const [pos,opacity] of [[0,.8],[.19,0],[.67,0],[1,.94]])gradient.addColorStop(pos,"rgba(8,7,8,"+opacity+")");
         c.fillStyle=gradient;c.fillRect(0,0,w,h);
-        for(let i=0;i<5;i++)this.rect(edge+i*5,56+Math.abs(i-2)*3,3,25-Math.abs(i-2)*5,1.4,gold);
-        if(w>670)this.text("OpenPiano",edge+35,68,26,cream,"left","Georgia");
+        const chipY=this.views(w);
         const chip=(x,len,label,id)=>{
-            const hover=this.hit(x,49,len,38,()=>this.choose(id));
-            this.rect(x,49,len,38,19,hover||this.menu===id?"#574331":"rgba(24,23,23,.80)");
-            this.text(label,x+16,68,14,cream,"left","Segoe UI",len-43);
-            this.path([[x+len-23,66],[x+len-19,70],[x+len-15,66]],gold);
+            const hover=this.hit(x,chipY,len,38,()=>this.choose(id));
+            this.rect(x,chipY,len,38,19,hover||this.menu===id?"#574331":"rgba(24,23,23,.80)");
+            this.text(label,x+16,chipY+19,14,cream,"left","Segoe UI",len-43);
+            this.path([[x+len-23,chipY+17],[x+len-19,chipY+21],[x+len-15,chipY+17]],gold);
         };
-        const right=w-edge,top=98;
-        chip(right-136,136,"Lighting","lighting");
-        chip(right-297,153,profiles[a.stage.index].label,"players");
-        chip(right-409,104,"Library","library");
-        if(status)this.text(status,edge,106,13,gold,"left","Segoe UI",w-2*edge);
+        const right=w-edge,top=chipY+49,unit=Math.min(1,(right-edge)/409);
+        chip(right-136*unit,136*unit,"Lighting","lighting");
+        chip(right-297*unit,153*unit,profiles[a.stage.index].label,"players");
+        chip(right-409*unit,104*unit,"Library","library");
+        if(status)this.text(status,edge,top+8,13,gold,"left","Segoe UI",w-2*edge);
         else if(a.stage.stats){
             const route=a.stage.show?(a.stage.ring?"DX12 shared":"DX12 readback"):"WebGL";
             const lag=a.stage.show?"    ·    "+Math.round(a.stage.delay*1000)+" ms":"";
             const size=a.stage.show?"    ·    "+a.stage.w+" × "+a.stage.h+(a.stage.photo?" Photo":" Live"):"";
-            this.text(route+size+"    ·    "+fps+" FPS"+lag,edge,106,13,gold,"left","Segoe UI",w-2*edge);
+            this.text(route+size+"    ·    "+fps+" FPS"+lag,edge,top+8,13,gold,"left","Segoe UI",w-2*edge);
         }
-        if(!this.hide)this.views(w,h);
         const title=a.piece;
-        if(title){
+        if(title&&w>135){
             const y=small?cy-60:cy;
             this.text(credit(title).toUpperCase().split("").join(" "),edge,y-17,11,gold,"left","Segoe UI",small?w-2*edge:center-edge-115);
             this.text(title.title,edge,y+12,small?21:28,cream,"left","Georgia",small?w-2*edge:center-edge-110);
@@ -282,13 +307,20 @@ export class Controls {
             const hover=this.hit(right-184,cy-18,77,36,()=>this.choose("speed"));
             this.text(a.speed.toFixed(2)+"×",right-145,cy,15,hover?gold:cream,"center");
         }
-        const sound=this.hit(right-100,cy-18,100,36,()=>this.choose("sound"));
-        this.rect(right-100,cy-18,100,36,18,sound?"#574331":"rgba(30,29,29,.85)");
-        for(let i=0;i<3;i++){
-            const x=right-84+5*i,off=[2,-3,0][i];
-            this.rect(x,cy-7,1,14,0,gold);this.rect(x-1,cy+off,3,3,1,gold);
+        if(w>=710)this.fxButton(right-243,cy);
+        else if(w>=320)this.fxButton(edge,cy);
+        if(w>=395){
+            const sound=this.hit(right-100,cy-18,100,36,()=>this.choose("sound"));
+            this.rect(right-100,cy-18,100,36,18,sound?"#574331":"rgba(30,29,29,.85)");
+            for(let i=0;i<3;i++){
+                const x=right-84+5*i,off=[2,-3,0][i];
+                this.rect(x,cy-7,1,14,0,gold);this.rect(x-1,cy+off,3,3,1,gold);
+            }
+            this.text(a.sampler.muted?"Muted":"Sound",right-61,cy,14);
+        }else if(w>=320){
+            this.hit(right-59,cy-17,59,34,()=>this.choose("sound"));
+            this.text("Sound",right,cy,13,gold,"right");
         }
-        this.text(a.sampler.muted?"Muted":"Sound",right-61,cy,14);
         const x=edge+58,length=w-2*x,yy=h-42;
         if(a.score){
             const ratio=a.time/a.score.duration;
@@ -306,44 +338,39 @@ export class Controls {
         }
         if(this.menu)this.popup(right,top,h,w);
     }
+    fxButton(x,y){
+        const selected=this.app.rackOpen;
+        const hover=this.hit(x,y-17,51,34,()=>this.choose("rack"));
+        this.rect(x,y-16,51,32,10,selected?gold:hover?"#574331":"#292623");
+        this.text("FX",x+21,y,13,selected?ink:cream,"center");
+        this.rect(x+35,y-3,6,6,3,this.app.sampler.rack.bypass?"#827972":selected?"#226155":"#8ae1bd");
+    }
     // Keep the views on the stage. These are vector symbols in the HUD,
     // independent of the player, the native renderer and its render queue.
-    views(w,h){
+    views(w,available=w){
         const a=this.app,c=this.ctx;
-        const top=h<610?91:122,bottom=h-(w<850?214:154);
-        const room=Math.max(100,bottom-top);
-        const rows=room<165?2:room<325?5:10;
-        const labels=w>=900&&rows===10;
-        const gap=room<400?4:6;
-        const cell=Math.min(39,Math.floor((room+gap)/rows)-gap);
-        const width=labels?124:cell+9;
         const left=w<850?16:38;
-        const start=Math.round(top+(room-rows*(cell+gap)+gap)/2);
+        const space=available-2*left,stack=space<860;
+        if(space<210)return 49;
+        const y=49,gap=space<610?3:6;
+        const cell=Math.min(38,Math.floor((space+gap)/shots.length)-gap);
         c.save();
         c.globalAlpha=.64+.36*this.alpha;
         for(let i=0;i<shots.length;i++){
-            const x=left+Math.floor(i/rows)*(width+gap),y=start+i%rows*(cell+gap);
+            const x=left+i*(cell+gap);
             const selected=a.cam.index===i;
-            const hover=this.hit(x,y,width,cell,()=>{
+            const hover=this.hit(x,y,cell,38,()=>{
                 this.menu="";
                 a.cam.choose(i);
                 this.wake();
             });
             const radius=Math.min(11,cell*.29);
-            this.rect(x,y,width,cell,radius,selected?"#ffdfac":hover?"#b29774":"rgba(215,198,176,.24)");
-            this.rect(x+1,y+1,width-2,cell-2,radius-1,selected?gold:hover?"#47362a":"rgba(13,12,14,.85)");
-            const mid=y+cell/2;
-            this.viewIcon(i,x+(labels?20:width/2),mid,selected?ink:gold);
-            if(labels){
-                this.text(shots[i][0],x+37,mid,13,selected?ink:cream);
-                this.text(String((i+1)%10),x+width-10,mid,11,selected?"#705030":dim,"right");
-            }else if(hover){
-                const xx=left+shots.length/rows*(width+gap);
-                this.rect(xx,y,96,cell,radius,ink);
-                this.text(shots[i][0],xx+48,mid,12,cream,"center");
-            }
+            this.rect(x,y,cell,38,radius,selected?"#ffdfac":hover?"#b29774":"rgba(215,198,176,.24)");
+            this.rect(x+1,y+1,cell-2,36,radius-1,selected?gold:hover?"#47362a":"rgba(13,12,14,.85)");
+            this.viewIcon(i,x+cell/2,y+19,selected?ink:gold);
         }
         c.restore();
+        return stack?y+46:y;
     }
     viewIcon(i,x,y,color){
         const c=this.ctx;
@@ -411,25 +438,28 @@ export class Controls {
     }
     popup(right,top,h,w){
         const a=this.app,id=this.menu;
-        const width=Math.min(right-12,id==="library"?450:284),x=right-width;
+        const split=id==="sound"&&right>=580;
+        const width=Math.min(right-12,id==="library"?450:split?568:284),x=right-width;
+        const column=split?width/2:width;
         const panel=(y,hh)=>{
             this.rect(x,y,width,hh,15,"rgba(20,18,17,.98)");
             this.hit(x,y,width,hh,()=>{});
         };
-        const row=(label,y,click,on=false,tip="")=>{
-            const hover=this.hit(x+7,y,width-14,31,click);
-            if(hover||on)this.rect(x+7,y,width-14,31,7,hover?"#4c3929":"#332b22");
-            this.text(label,x+18,y+15,14,on?gold:cream,"left","Segoe UI",width-66);
-            if(tip)this.text(tip,right-18,y+15,12,dim,"right");
+        const row=(label,y,click,on=false,tip="",size=column)=>{
+            const hover=this.hit(x+7,y,size-14,31,click);
+            if(hover||on)this.rect(x+7,y,size-14,31,7,hover?"#4c3929":"#332b22");
+            this.text(label,x+18,y+15,14,on?gold:cream,"left","Segoe UI",size-66);
+            if(tip)this.text(tip,x+size-18,y+15,12,dim,"right");
         };
-        const slider=(name,y,v,change,units,neutral)=>{
-            this.text(name,x+18,y,13,cream);
-            this.text(units,right-18,y,13,gold,"right");
-            this.hit(x+12,y+6,width-24,26,mx=>change(limit((mx-x-18)/(width-36))),true);
-            this.rect(x+18,y+17,width-36,3,1,"#4a433c");
-            this.rect(x+18,y+17,v*(width-36),3,1,gold);
-            if(neutral!==undefined)this.rect(x+17+neutral*(width-36),y+13,2,11,1,dim);
-            this.rect(x+13+v*(width-36),y+13,10,10,5,cream);
+        const slider=(name,y,v,change,units,neutral,start=x)=>{
+            const left=start+18,span=column-36;
+            this.text(name,left,y,13,cream);
+            this.text(units,left+span,y,13,gold,"right");
+            this.hit(left-6,y+6,span+12,26,mx=>change(limit((mx-left)/span)),true);
+            this.rect(left,y+17,span,3,1,"#4a433c");
+            this.rect(left,y+17,v*span,3,1,gold);
+            if(neutral!==undefined)this.rect(left-1+neutral*span,y+13,2,11,1,dim);
+            this.rect(left-5+v*span,y+13,10,10,5,cream);
         };
         if(id==="lighting"){
             panel(top,157);
@@ -444,32 +474,50 @@ export class Controls {
             panel(top,18+32*profiles.length);
             profiles.forEach((p,i)=>row(p.label,top+9+i*32,()=>{this.menu="";if(i!==a.stage.index)a.stage.select(i);},a.stage.index===i,p.file?"DX12":""));
         }else if(id==="sound"){
-            const s=a.sampler,y=h-433;
-            panel(y,300);
-            slider("Volume",y+24,s.volume,v=>s.setLevel(v),Math.round(s.volume*100)+"%");
-            slider("Velocity variation",y+73,s.variation,v=>s.variation=v,"±"+(s.variation*maxVariation).toFixed(1));
-            slider("Dynamic range",y+122,(s.range+2)/4,v=>s.range=Math.round((v-.5)*80)/20,
-                (s.range>0?"+":"")+s.range.toFixed(2),.5);
-            slider("Groove",y+171,s.groove,v=>s.groove=Math.round(v*maxGroove)/maxGroove,
-                s.groove?"±"+Math.round(s.groove*maxGroove)+" ms":"Off");
-            slider("String resonance",y+220,s.resonance,v=>s.resonance=v,Math.round(s.resonance*100)+"%");
-            row(s.muted?"Unmute":"Mute",y+257,()=>this.mute(),s.muted,"M");
+            const s=a.sampler,step=split?49:limit(Math.floor((h-272)/8),36,49);
+            const height=step*(split?4:8)+(split?120:157),y=Math.max(5,h-133-height);
+            const first=y+24,second=split?first:first+4*step,control=right-column;
+            panel(y,height);
+            if(split)this.rect(control,y+16,1,height-32,0,"#413831");
+            slider("Volume",first,s.volume,v=>s.setLevel(v),Math.round(s.volume*100)+"%");
+            const register=(name,key,top)=>{
+                const value=s[key];
+                slider(name,top,(value+1)/2,v=>s[key]=Math.abs(v-.5)<.008?0:Math.round(v*200-100)/100,
+                    (value>0?"+":"")+value.toFixed(2),.5);
+            };
+            register("Bass","bass",first+step);
+            register("Treble","treble",first+2*step);
+            slider("String resonance",first+3*step,s.resonance,v=>s.resonance=v,Math.round(s.resonance*100)+"%");
+            row(s.muted?"Unmute":"Mute",y+height-43,()=>this.mute(),s.muted,"M",column-69);
+            this.fxButton(x+column-69,y+height-28);
+            slider("Velocity variation",second,s.variation,v=>s.variation=v,"±"+(s.variation*maxVariation).toFixed(1),undefined,control);
+            slider("Dynamic range",second+step,(s.range+2)/4,v=>s.range=Math.round((v-.5)*80)/20,
+                (s.range>0?"+":"")+s.range.toFixed(2),.5,control);
+            slider("Groove",second+2*step,s.groove,v=>s.groove=Math.round(v*maxGroove)/maxGroove,
+                s.groove?"±"+Math.round(s.groove*maxGroove)+" ms":"Off",undefined,control);
+            const hand=second+3*step;
+            slider("Velocity  ·  hands & face",hand,(a.velocity+1)/2,v=>a.velocity=velocityValue(v),
+                Math.round(response(a.velocity)*100)+"%",.5,control);
+            for(const [i,label] of ["Smooth","Normal","Accurate"].entries()){
+                const xx=control+18+i*(column-36)/2;
+                this.text(label,xx,hand+44,12,a.velocity===i-1?gold:dim,["left","center","right"][i]);
+                this.hit(xx-29*i,hand+32,58,24,()=>a.velocity=i-1);
+            }
+            const position=a.position??.5,top=hand+Math.max(65,step+22);
+            slider("Position",top,position,v=>a.position=Math.round(100*v)/100,position.toFixed(2),.5,control);
+            for(const [i,label] of ["Strict","Natural","Random"].entries()){
+                const xx=control+18+i*(column-36)/2;
+                this.text(label,xx,top+46,12,position===i/2?gold:dim,["left","center","right"][i]);
+                this.hit(xx-29*i,top+33,58,26,()=>a.position=i/2);
+            }
         }else if(id==="speed"){
-            const y=h-314;
-            panel(y,170);
+            const y=h-226;
+            panel(y,89);
             slider("Tempo",y+22,(a.speed-.1)/1.9,v=>a.tempo(.1+1.9*v),a.speed.toFixed(2)+"×",.9/1.9);
             this.text("0.10×",x+18,y+66,12,dim);
             this.text("1.00×",x+18+(width-36)*.9/1.9,y+66,12,gold,"center");
             this.hit(x+18+(width-36)*.9/1.9-26,y+53,52,26,()=>a.tempo(1));
             this.text("2.00×",right-18,y+66,12,dim,"right");
-            slider("Velocity  ·  hands",y+101,(a.velocity+1)/2,v=>{
-                a.velocity=Math.abs(v-.5)<.022?0:Math.round(200*v-100)/100;
-            },(a.velocity>0?"+":"")+a.velocity.toFixed(2),.5);
-            for(const [i,label] of ["Smooth","Normal","Accurate"].entries()){
-                const xx=x+18+i*(width-36)/2;
-                this.text(label,xx,y+144,12,a.velocity===i-1?gold:dim,["left","center","right"][i]);
-                this.hit(xx-29*i,y+131,58,26,()=>a.velocity=i-1);
-            }
         }else if(id==="library"){
             this.matches=[];
             const query=simplify(this.query);

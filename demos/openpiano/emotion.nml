@@ -1,0 +1,13 @@
+<!-- Interactive portrait and expression studies using Kaldron's live rig. -->
+<application>
+    <meta>
+        <title>OpenPiano · Expressions</title>
+        <identifier>com.nidium.openpiano.emotion</identifier>
+        <viewport>1280x840</viewport>
+        <resizable>true</resizable>
+    </meta>
+    <assets>
+        <script type="module" src="emotion.js"></script>
+    </assets>
+    <layout></layout>
+</application>

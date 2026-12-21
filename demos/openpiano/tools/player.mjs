@@ -79,6 +79,10 @@ export function installPlayer(root,file,wear=outfit,portrait=false){
         if(source===file){
             if(!meta.bones.some(b=>b.id==="upperarm.l"))throw Error("Select a Nebula rig");
             profile.label=profile.file==="Kren V2.03 manual.nxn"?"Kren Manual":meta.label||meta.name;
+            // Older portraits lack these channels. Kaldron appends the
+            // compatible local pack at import without changing the NXN.
+            const detail="figure-morphs/"+meta.parts[0].cage_count+"/Aging Face Details HD.nxm";
+            if(fs.existsSync(path.join(root,detail)))copy(detail);
         }
         meta.textures.forEach((texture,i)=>{
             if(embedded.has(i))return;

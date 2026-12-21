@@ -13,7 +13,8 @@ if(process.platform!=="win32"||process.arch!=="x64")throw Error("Kaldron require
 const binary=path.join(source,"crates/nexus-node/nexus-engine.win32-x64-msvc.node");
 const k=createRequire(import.meta.url)(binary);
 for(const fn of ["performPose","renderPerformance","trackFrameSubject","createFrameTargets","getCompletedFrameFence",
-    "pickFramePoint","setPerformanceCloth","armContactSurface","boneContactSurface","poseChannelIndices"]){
+    "pickFramePoint","setPerformanceCloth","armContactSurface","boneContactSurface","poseChannelIndices",
+    "setPerformancePortrait","portraitPoints"]){
     if(typeof k[fn]!=="function")throw Error("Rebuild Kaldron's nexus-node module with "+fn+" first");
 }
 fs.mkdirSync(dest,{recursive:true});

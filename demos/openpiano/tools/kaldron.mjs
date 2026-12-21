@@ -59,7 +59,8 @@ export class Kaldron {
             rayTracedReflections:photo,tracedOcclusion:photo,screenReflections:true,
             textureDetail:1,wind:.018,windGusts:.04,sunStrength:.04,headLamp:0,volumetricDensity:.012,volumetricLight:photo,
             environmentIntensity:.34,backgroundIntensity:.28,volumeHalf:true,
-            bloom:true,temporalAntialiasing:true,toneMapper:"aces",vignette:.22,filmGrain:.025});
+            bloom:true,temporalAntialiasing:true,motionVectors:true,motionBlur:0,
+            toneMapper:"aces",vignette:.22,filmGrain:.025});
         this.lamps=presets.map((p,i)=>light(k,p,i));
         // The key casts the directional shadow. The other three spots are
         // broad fill sources. Keep screen-space contact shadows for the keys.
@@ -78,6 +79,7 @@ export class Kaldron {
         const profile=this.profiles[index];
         if(!profile?.wear.length)throw Error("Select a dressed Kaldron musician");
         if(this.root!==undefined){
+            if(this.portrait)k.setPerformancePortrait();
             k.setPerformanceCloth(false);
             for(const root of this.wornRoots)k.deleteObject(root);
             k.deleteObject(this.root);
@@ -93,6 +95,18 @@ export class Kaldron {
         const {meta}=metadata(file);
         const [f,...items]=await imports;
         this.root=f.rootObjectId;
+        // Live's broad fill lights can reach the tongue and gum line
+        // through the cheeks. Shade the inner mouth on this instance only.
+        if(!this.photo&&!this.portrait){
+            const teeth=meta.materials.find(m=>m.name==="Teeth");
+            if(teeth)for(const [index,m] of meta.materials.entries()){
+                if(m.part!==teeth.part||!["Teeth","Mouth"].includes(m.name))continue;
+                const enamel=m===teeth;
+                k.setFigureMaterials(f.id,[index],JSON.stringify({
+                    base_color:enamel?[.49,.46,.42]:[.13,.067,.062],translucency:enamel?.24:.09
+                }));
+            }
+        }
         this.actor=this.portrait?new Portrait(k,f,meta,this):new Musician(k,f,meta);
         this.poseTime=undefined;
         // Use the editor's Physics controls. Keep shape and volume dials
@@ -158,7 +172,8 @@ export class Kaldron {
             frames++;
         }while(remaining||frames<5||JSON.parse(k.hairWorn(f.id)).length<expected||
             (this.portrait&&k.hairLevels().filter(g=>g.strandsDrawn>0).length<expected));
-        if(!this.portrait)k.setPerformanceCloth(true);
+        if(this.portrait)this.actor.prepare();
+        else k.setPerformanceCloth(true);
         notify((this.portrait?"Framing ":"Seating ")+profile.label,.96);
         console.log(f.name,f.boneCount,"bones",JSON.parse(k.hairWorn(f.id)).map(h=>[h.name,h.strands]),
             this.garments.map(id=>k.getClothSettings(id)?.length),"cloth sections",Date.now()-start,"ms");
@@ -167,7 +182,7 @@ export class Kaldron {
         const {k}=this;
         // Skip expensive face shape changes only when the entire head is
         // outside the lens. Re-evaluate from score time on re-entry.
-        let visible=true,expressionThreshold=.008;
+        let visible=true,expressionThreshold=0;
         if(!this.photo&&this.actor.eyes){
             const [a,b,d,x,y,z,fov]=state.camera;
             const eye=this.actor.eyes;
@@ -177,7 +192,7 @@ export class Kaldron {
             const extent=Math.max(0,forward)*Math.tan(fov*rad*.5);
             // Skip less than a tenth of a pixel on a 10 mm facial motion.
             // Always preserve the fast motion of the eyelids.
-            expressionThreshold=Math.max(.008,Math.min(.026,.02*extent/this.height));
+            expressionThreshold=extent<400?0:Math.min(.026,.02*extent/this.height);
             visible=forward> -230&&Math.abs(Math.cos(a)*dx+Math.sin(a)*dz)<extent*this.width/this.height+230
                 &&Math.abs(dy*Math.cos(b)-along*Math.sin(b))<extent+260;
         }

@@ -6,6 +6,8 @@ import { Renderer } from "./renderer.js";
 import { Camera, shots } from "./camera.js";
 import { Stage,profiles } from "./kaldron.js";
 import { Controls } from "./ui.js";
+import { dockWidth } from "./rack-ui.js";
+import { concertVelocity } from "./velocity.js";
 
 const featured=["141","041","015","029","192","031"];
 const catalogue=JSON.parse(File.readSync("music/catalogue.json",{encoding:"utf8"}));
@@ -26,7 +28,8 @@ class Concert {
     loading=false;
     playing=false;
     speed=1;
-    velocity=0;
+    velocity=concertVelocity;
+    position=.5;
     time=0;
     elapsed=0;
     activity=0;
@@ -50,8 +53,9 @@ class Concert {
         window.addEventListener("resize",()=>this.resize());
     }
     resize(){
-        this.width=window.innerWidth;
-        this.height=window.innerHeight;
+        this.fullWidth=Math.max(1,window.innerWidth);
+        this.height=Math.max(1,window.innerHeight);
+        this.width=this.fullWidth-(this.rackOpen?dockWidth(this.fullWidth):0);
         this.renderer.resize(this.width,this.height);
         this.ui?.resize();
     }
@@ -194,11 +198,12 @@ class Concert {
             const t=this.waitingForMotion!==undefined?this.lastT??0:
                 this.time+this.restTime+(this.playing&&this.stage.show?this.speed*this.stage.delay:0);
             this.activity+=(Number(this.playing)-this.activity)*(1-Math.exp(-dt*3));
-            if(this.lastT!==t||this.touch!==this.sampler.lastTouch||this.player.velocity!==this.velocity){
+            if(this.lastT!==t||this.touch!==this.sampler.lastTouch||this.player.velocity!==this.velocity||
+                this.player.position!==this.position||this.player.seed!==(this.sampler.seed??0)){
                 this.touch=this.sampler.lastTouch;
-                this.player.articulate(t,this.sampler.velocities,this.sampler.offsets,this.sampler.groove);
+                this.player.articulate(t,this.sampler.velocities,this.sampler.offsets,this.sampler.groove,this.position,this.sampler.seed);
                 this.player.at(t,this.velocity);
-                this.action.at(t);
+                this.action.at(t,this.sampler);
                 this.lastT=t;
             }
             const pedals=this.score.pedals;

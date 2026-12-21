@@ -1,5 +1,6 @@
 // Adapted from qiao/openpiano (fd63b7a). MIT, see ../licenses/OpenPiano.txt.
 import { Euler, Matrix4, Quaternion, Vector3 } from "../vendor/geometry.js";
+import {placeStroke,posture} from "./posture.js";
 const skeleton = JSON.parse(File.readSync("motion/rig.json", { encoding: "utf8" }));
 const pads = JSON.parse(File.readSync("motion/pads.json", { encoding: "utf8" }));
 import {
@@ -15,6 +16,7 @@ import {
   Part,
   pulse,
   strikeTime,
+  travelAllowance,
   smoother,
   surface
 } from "./action.js";
@@ -32,12 +34,16 @@ const digits = skeleton.map((points, i) => {
 });
 const fingerY = [13.2, 18.6, 19.3, 18.4, 16.5];
 const fingerZ = [-110, -158, -171, -161, -133];
-function goal(t, part, i, wrist, base) {
+function goal(t, part, i, wrist, base, flight) {
   const notes = part.fingers[i];
   let index = after(notes, t);
   while(index&&notes[index-1].onset>t)index--;
   while(index<notes.length&&notes[index].onset<=t)index++;
   const prev = notes[index - 1], next = notes[index];
+  if(flight){
+    if(prev&&prev.leave>flight.start)flight.start=prev.leave;
+    if(next&&next.down<flight.end)flight.end=next.down;
+  }
   const neutral = new Vector3(home[i], 0, fingerZ[i]).applyQuaternion(base).add(wrist.position);
   neutral.y = fingerY[i] + wrist.idle * 10 + wrist.leap + limit(wrist.position.y - 51, -3, 4) + 1.25 * Math.sin(t * 3.3 + i * 0.82);
   const a = prev ? t - prev.leave : Infinity;
@@ -55,9 +61,10 @@ function goal(t, part, i, wrist, base) {
     const p2 = exact(prev).lerp(exact(next), smoother(phase));
     if (prev.pitch === next.pitch) {
       // Stay over the key while it resets. The pad rises a few millimetres
-      // above the moving keytop, then presses through the next attack.
+      // above the moving keytop. Let the other fingers steer the wrist
+      // while it hovers, especially across a wide intervening chord.
       p2.y += Math.min(5, (a + b) * 26) * lift;
-      return { pos: p2, pin: 1, event: a < b ? prev : next, touch: false };
+      return { pos: p2, pin: 1 - .18 * lift, event: a < b ? prev : next, touch: false };
     }
     const leap = Math.min(11, Math.abs(prev.x - next.x) * 0.083);
     const pass = i === 0 && (prev.dark || next.dark) ? ease((Math.abs(prev.x - next.x) - 24) / 46) : 0;
@@ -184,7 +191,7 @@ function steer(part, t) {
       surface(n.dark, n.touchZ, depression(n, t)) + digits[i].radius,
       n.touchZ
     ).sub(root);
-    const far = digits[i].reach * (i === 0 ? 0.95 : 0.939) + dt * (143 + 4250 * dt);
+    const far = digits[i].reach * (i === 0 ? 0.95 : 0.939) + travelAllowance(dt);
     const near = digits[i].reach * (i === 0 ? 0.684 : 0.49) - dt * 180;
     anchors.push({ point, far, near, weight: smoother(1 - dt / 0.26) });
   }
@@ -252,6 +259,18 @@ function* settle(part) {
 // Choose once in score space, never per frame. A slight bias towards the
 // following note and correlated offsets keep repeated attacks in one area.
 function* landings(part) {
+  for(const c of part.clusters){
+    if(c.notes.length<3)continue;
+    const thumb=c.notes.find(n=>n.finger===1),index=c.notes.find(n=>n.finger===2);
+    const little=c.notes.find(n=>n.finger===5);
+    if(thumb&&little&&Math.abs(little.pitch-thumb.pitch)>=11){
+      // On a wide grip use the inside of the two outer keys. Leave
+      // room between the thumb and the index on neighbouring notes.
+      little.inset=-part.side*2.9;
+      thumb.inset=part.side*2;
+      if(index&&Math.abs(index.pitch-thumb.pitch)<3)index.inset=part.side*1.7;
+    }
+  }
   let seed = 0x23209 + part.side;
   const noise = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2147483648) - 1;
   for (const events of part.fingers) {
@@ -272,6 +291,8 @@ function* landings(part) {
       const [left, right] = narrow ? key.stem : key.limits;
       const margin = Math.min((right - left) * 0.41, narrow ? 4.45 : 7.8);
       n.x = limit(n.x + (noise() + heading * 0.32) * (narrow ? 1.05 : 2.3), left + margin, right - margin);
+      if(n.inset)n.x=limit(mix(n.x,key.x+n.inset,.78),left+margin,right-margin);
+      n.centerX=n.x;n.depth=-n.touchZ;
     }
   }
 }
@@ -392,18 +413,33 @@ function avoid(tips, joints) {
 function rotation(w, out = new Quaternion()) {
   return out.setFromEuler(rotEuler.set(w.pitch, w.yaw, w.roll, "YXZ"));
 }
-function reach(origin, roots, tips) {
+function reach(origin, roots, tips, t) {
   // A finger still in flight must not drag an anchored finger off its key.
   // Transfer across large leaps instead of trying to span both endpoints.
+  const pins = tips.map(tip => tip.pin);
   for(let d=0;d<5;d++){
     const free=tips[d];
     if(free.touch||free.pin<=0)continue;
     for(let i=0;i<5;i++){
       const other=tips[i];
-      if(i===d||!other.touch)continue;
+      if(i===d||pins[i]===0)continue;
+      // A repeated key can change fingers. Fade the departing pad out of
+      // the solve instead of trying to fit both fingertips on the same cap.
+      if(free.event.pitch===other.event.pitch){
+        const n=free.event;
+        const gap=Math.max(n.down-t,t-n.leave,0);
+        free.pin*=1-ease(gap/.024)*ease(pins[i]);
+      }
       const span=Math.abs(free.pos.x-other.pos.x);
       const room=Math.min(i,d)===0 ? [0,85,121,148,173][Math.max(d,i)] : 32+26*Math.abs(i-d);
-      free.pin*=1-smoother((span-room)/42);
+      const crossed=(free.pos.x-other.pos.x)*Math.sign(d-i);
+      const conflict=Math.max(smoother((span-room)/42),smoother((8-crossed)/29));
+      const airborne=Math.max(free.event.down-t,t-free.event.leave,0);
+      // Two near-unit pins used to fight each other even when one pad
+      // was already airborne. Keep the planted voice in charge until the
+      // free finger's final approach, then hand off continuously.
+      const priority=other.touch?ease(airborne/.016):smoother((pins[i]-pins[d])/.25);
+      free.pin*=1-conflict*priority;
     }
   }
   // Project the active knuckles onto the reachable side of each contact.
@@ -601,7 +637,7 @@ function intentPair(t, leftPart, leftWrist, rightPart, rightWrist) {
     const tips = digits.map((_, i) => goal(t, part, i, wrist, q));
     const roots = digits.map((d) => d.joints[0].clone().applyQuaternion(q));
     const joints = digits.map((d) => d.joints.map(() => new Vector3()));
-    reach(origin, roots, tips);
+    reach(origin, roots, tips, t);
     const shift = origin.clone().sub(wrist.position);
     for (let i = 0; i < 5; ++i) {
       const tip = tips[i];
@@ -656,6 +692,15 @@ class Gesture {
   constructor(evaluate) {
     this.evaluate = evaluate;
   }
+  sample(i) {
+    let pose = this.cache.get(i);
+    if (!pose) {
+      pose = this.evaluate(i / 50);
+      if (this.cache.size >= 96) this.cache.delete(this.cache.keys().next().value);
+      this.cache.set(i, pose);
+    }
+    return pose;
+  }
   at(t, velocity) {
     const center = t * 50;
     const width = velocity < 0 ? 1.44 - 1.21 * velocity : 1.44 - .56 * velocity;
@@ -666,12 +711,7 @@ class Gesture {
     }));
     let total = 0;
     for (let i = first; i < first + 12; i++) {
-      let pose = this.cache.get(i);
-      if (!pose) {
-        pose = this.evaluate(i / 50);
-        if (this.cache.size >= 96) this.cache.delete(this.cache.keys().next().value);
-        this.cache.set(i, pose);
-      }
+      const pose = this.sample(i);
       const weight = Math.exp(-(((i - center) / width) ** 2));
       total += weight;
       for (let k = 0; k < 2; k++) {
@@ -712,13 +752,15 @@ export class HandPose {
   tips = [];
   rot = new Quaternion();
   armRotation = new Quaternion();
-  prepare(t, part, wrist, path) {
+  prepare(t, part, wrist, path, gesture) {
+    this.posture=path.posture;
     const q = rotation(wrist, this.rot);
     const origin = this.origin.copy(path.origin);
     const stroke=keystroke(part,t);
     // Leave room for the heel of the palm even in a rapid octave run.
     origin.y+=Math.max(stroke,Math.min(0,31-origin.y));
-    const tips = this.tips = digits.map((_, i) => goal(t, part, i, wrist, q));
+    const flight={start:-Infinity,end:Infinity};
+    const tips = this.tips = digits.map((_, i) => goal(t, part, i, wrist, q, flight));
     const roots = digits.map((d) => d.joints[0].clone().applyQuaternion(q));
     for (let i = 0; i < 5; i++) {
       const tip = tips[i];
@@ -743,7 +785,27 @@ export class HandPose {
       p.y = Math.max(p.y, mix(p.y, floor, free));
     }
     openHand(tips);
-    reach(origin, roots, tips);
+    reach(origin, roots, tips, t);
+    // Bridge the two loaded grips only when every voice has released.
+    // Use actual contact times (including groove), and carry free pads
+    // together so opposing reach constraints cannot stall the wrist.
+    const {start,end}=flight;
+    if(gesture&&start<t&&t<end&&end-start<.32){
+      const side=part.side===1?1:0;
+      const a=gesture.sample(Math.floor(start*50))[side],b=gesture.sample(Math.ceil(end*50))[side];
+      const dt=end-start,u=(t-start)/dt;
+      const weight=ease((Math.abs(b.origin.x-a.origin.x)-55)/80)*ease((.32-dt)/.09);
+      const edge=Math.min(.024,dt*.3);
+      const blend=weight*ease((t-start)/edge)*ease((end-t)/edge);
+      const travel=ease(u);
+      origin.x=mix(origin.x,mix(a.origin.x,b.origin.x,travel),blend);
+      origin.z=mix(origin.z,mix(a.origin.z,b.origin.z,travel),blend);
+      for(let i=0;i<5;i++){
+        const tip=tips[i];
+        tip.pos.x=mix(tip.pos.x,mix(a.pads[i].x,b.pads[i].x,travel),blend);
+        tip.pin*=1-.5*weight*Math.sin(u*Math.PI)**2;
+      }
+    }
     for (let i = 0; i < 5; i++) this.handJoints[i][0].copy(origin).add(roots[i]);
     avoid(tips, this.handJoints);
   }
@@ -824,12 +886,15 @@ function withdraw(hand, rest) {
 }
 export class Performer {
   velocity = 0;
+  position = .5;
+  seed = 0;
   left = new HandPose();
   right = new HandPose();
   parts;
   paths;
   gesture;
   sway = new Map();
+  previews = new Map();
   lean = 0;
   /** `onKeys` starts the hands at the first notes, for a new score while the hands play. */
   constructor(notes, onKeys = false) {
@@ -851,14 +916,21 @@ export class Performer {
       return intentPair(t, this.parts[0], l, this.parts[1], r);
     });
   }
-  articulate(t,velocities,offsets,groove=0){
+  articulate(t,velocities,offsets,groove=0,position=.5,seed=0){
     if(!velocities)return;
-    // The chord plan and lateral landing sites stay fixed. Re-time only
-    // the upcoming contacts and their wrist impulses, even in a long score.
+    if(this.velocities!==velocities||this.offsets!==offsets||this.groove!==groove||this.seed!==seed||this.position!==position){
+      this.seed=seed;this.position=position;
+      this.velocities=velocities;this.offsets=offsets;this.groove=groove;
+      this.previews.clear();
+      this.gesture.cache.clear();
+      for(const path of this.paths)path.knots.clear();
+    }
+    // Include support for both the current gesture and its preview.
     const notes=this.notes;
-    for(let i=after(notes,t-.32);i<notes.length&&notes[i].time<t+.55;i++){
+    for(let i=after(notes,t-.78);i<notes.length&&notes[i].time<t+.86;i++){
       const n=notes[i];
       strikeTime(n,velocities[n.id]??n.velocity,groove?groove*offsets[n.id]:0);
+      placeStroke(n,seed,position,t);
     }
   }
   guides(t, velocity = 0) {
@@ -899,10 +971,7 @@ export class Performer {
     }
     return { l, r, toLap };
   }
-  at(t, velocity = 0) {
-    this.velocity = velocity = limit(velocity, -1, 1);
-    const [a, b] = this.parts;
-    const { l, r, toLap } = this.guides(t,velocity);
+  pathsAt(t,velocity,l,r){
     const path = this.gesture.at(t,velocity);
     // Follow a register change with the whole free hand. Keep the cached
     // collision solve and let prepare() pin the loaded pads independently.
@@ -911,9 +980,109 @@ export class Performer {
       const travel = wrist.position.x - hand.origin.x;
       const catchUp = ease((Math.abs(travel)-3)/27);
       const dx = travel * Math.min(1,(.34 + .33 * catchUp) * (1 + velocity));
-      hand.origin.x += dx;
-      for (const pad of hand.pads) pad.x += dx;
+      const pose=hand.posture=posture(this.parts[i],t,this.seed,this.position);
+      wrist.yaw+=pose.yaw;wrist.roll+=pose.roll;wrist.pitch+=pose.pitch;
+      hand.origin.x+=dx+pose.lateral;
+      hand.origin.z+=pose.depth;
+      hand.origin.y=Math.max(23,hand.origin.y+pose.rise);
+      for(let d=0;d<5;d++){
+        const pad=hand.pads[d],variation=pose.fingers[d];
+        pad.x+=dx+pose.lateral*.5+variation*(d-2)*2.3;
+        pad.z+=pose.depth*.53+variation*9;
+        pad.y+=variation*11;
+      }
     }
+    return path;
+  }
+  // Solve the shape of the whole hand on the next attack before beginning
+  // the transfer. Previewing never changes the pose being displayed.
+  preview(i,index,time){
+    const part=this.parts[i],cs=part.clusters,c=cs[index];
+    const cached=this.previews.get(c);
+    if(cached&&cached.velocity===this.velocity&&cached.time===time)return cached;
+    const {l,r}=this.guides(time,this.velocity);
+    const path=this.pathsAt(time,this.velocity,l,r);
+    const h=new HandPose();
+    h.prepare(time,part,i?r:l,path[i],this.gesture);
+    h.finalize(time,part,0,0);
+    // Bias the knuckles into the next register while the fingertips are
+    // still playing. The native fit keeps every loaded pad on its cap.
+    const toward=other=>{
+      if(!other)return 0;
+      const x=group=>group.notes.reduce((sum,n)=>sum+n.x,0)/group.notes.length;
+      const distance=(x(other)-x(c))*part.side;
+      return limit(distance*.36,-38,38)*ease((Math.abs(distance)-65)/65)*
+        ease((.115-Math.abs(other.time-c.time))/.062);
+    };
+    const lead=(toward(cs[index+1])+.64*toward(cs[index-1]))*(c.notes.length>=3?.25:1);
+    const result={time,lead,origin:h.origin.toArray(),velocity:this.velocity,
+      roots:[1,2,4].map(j=>h.handJoints[j][0].toArray()),
+      pads:h.pads.map(p=>p.toArray()),pins:h.tips.map(p=>p.touch?1:0),
+      seats:h.tips.map(p=>p.touch?p.seat:null)};
+    if(this.previews.size>=24)this.previews.delete(this.previews.keys().next().value);
+    this.previews.set(c,result);
+    return result;
+  }
+  transfer(i,t){
+    const cs=this.parts[i].clusters;
+    const bounds=c=>{
+      let first=Infinity,last=-Infinity,start=Infinity,end=-Infinity;
+      for(const n of c.notes){
+        first=Math.min(first,n.onset);last=Math.max(last,n.onset);
+        start=Math.min(start,n.down);end=Math.max(end,n.leave);
+      }
+      return {first,last,start,end};
+    };
+    let k=after(cs,t);
+    while(k&&bounds(cs[k-1]).first>t)k--;
+    while(k<cs.length&&bounds(cs[k]).first<=t)k++;
+    const a=cs[k-1],b=cs[k];
+    if(!a&&!b)return null;
+    const left=a&&bounds(a),right=b&&bounds(b);
+    // Give each grip the same influence on approach and departure. A
+    // wide chord takes longer to prepare than an individual finger.
+    const link=a&&b?ease((.365-(b.time-a.time))/.105):0;
+    const influence=(c,j,distance)=>{
+      if(!c||distance>.4)return 0;
+      const gap=Math.min((cs[j+1]?.time??Infinity)-c.time,c.time-(cs[j-1]?.time??-Infinity));
+      const wide=c.notes.length>1&&c.notes.at(-1).pitch-c.notes[0].pitch>=7;
+      const active=wide?1:ease((.118-gap)/.045);
+      return active*mix(ease((.15-distance)/.13),1,link);
+    };
+    const wa=influence(a,k-1,left&&t-left.last),wb=influence(b,k,right&&right.first-t);
+    if(!wa&&!wb)return null;
+    const from=wa?this.preview(i,k-1,left.last):null,to=wb?this.preview(i,k,right.last):null;
+    let u=left?0:1,duration=0;
+    if(left&&right){
+      const span=right.first-left.last;
+      const fast=ease((.053-span)/.022);
+      // The wrist leads the tips. Start easing it across the last few
+      // milliseconds of contact and roll into the next key's descent.
+      const start=mix(left.end,left.last,fast*.87),end=mix(right.start,right.first,fast*.73);
+      duration=end-start;
+      // On a short flight keep most of the travel at uniform speed.
+      // Parabolic entry and exit meet the central segment tangentially.
+      const phase=limit((t-start)/Math.max(.001,duration));
+      const edge=mix(.18,.29,ease((duration-.025)/.08));
+      const ramp=x=>x<edge?.5*x*x/edge:x-.5*edge;
+      const flight=phase<.5?ramp(phase)/(1-edge):1-ramp(1-phase)/(1-edge);
+      const swing=ease((t-left.last)/Math.max(.001,span));
+      // A short gap between two long contacts must not squeeze a whole
+      // change of fingering into the last few milliseconds. Carry the
+      // wrist through the playing fingers over the full inter-onset span.
+      const room=ease((duration/Math.max(.001,span)-.28)/.4);
+      u=mix(swing,flight,room*ease((duration-.009)/.014));
+    }
+    const weight=mix(wa,wb,u);
+    if(weight<.0001)return null;
+    return {from,to,u:wb*u/weight,weight,duration,span:left&&right?right.first-left.last:0};
+  }
+  at(t, velocity = 0) {
+    this.time=t;
+    this.velocity = velocity = limit(velocity, -1, 1);
+    const [a, b] = this.parts;
+    const { l, r, toLap } = this.guides(t,velocity);
+    const path=this.pathsAt(t,velocity,l,r);
     // Average the phrase so that short wrist movements leave the shoulders stable.
     let body = 0, weight = 0;
     const phase = t * 6 + 0.56;
@@ -922,7 +1091,12 @@ export class Performer {
       if (position === void 0) {
         if (this.sway.size >= 50) this.sway.delete(this.sway.keys().next().value);
         const x = (part) => mix(part.phrase(k / 6).position.x, 133, part.rest(k / 6));
-        position = limit((x(b) - x(a)) * 0.32, -154, 154);
+        const left=-x(a),right=x(b);
+        // A hand reaching across the centre of the keyboard pulls its
+        // shoulder further forward than an ordinary register change.
+        const reach=v=>Math.max(0,v+34)*ease((v+34)/120);
+        const cross=reach(left)-reach(-right);
+        position=limit((left+right)*.29+cross*.32,-171,171);
         this.sway.set(k, position);
       }
       const w = Math.exp(-(((k - phase) / 2.07) ** 2));
@@ -930,8 +1104,8 @@ export class Performer {
       weight += w;
     }
     this.lean = body / weight + 5 * Math.sin(t * 1.43);
-    this.left.prepare(t, a, l, path[0]);
-    this.right.prepare(t, b, r, path[1]);
+    this.left.prepare(t, a, l, path[0],this.gesture);
+    this.right.prepare(t, b, r, path[1],this.gesture);
     avoidHands(
       this.left.origin,
       this.left.tips,
