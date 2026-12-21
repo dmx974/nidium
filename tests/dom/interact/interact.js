@@ -6,6 +6,8 @@
 */
 let screen = null;
 let passed = 0, checks = 0;
+/* A phone shows the application on its whole screen, whatever size it asks for, and is used with fingers */
+const phone = require("OS").platform == "ios";
 
 function frames(count) {
     return new Promise((done) => {
@@ -85,9 +87,12 @@ window.addEventListener("load", async () => {
         check("to blue", color(108, 65)[2] > 200 && color(108, 65)[0] < 60, true);
         check("a background placed at the center of its box", color(250, 30)[0] > 200 && color(250, 30)[2] < 60, true);
         check("and away from it", color(232, 12)[2] > 200 && color(232, 12)[0] < 60, true);
-        check("the size of a box", `${$("sized").clientWidth}x${$("sized").clientHeight}`, "194x14");
+        /* The window has the size the document asks for, but on a phone, where it has the one of the screen */
+        const wide = phone ? window.innerWidth : 400;
+
+        check("the size of a box", `${$("sized").clientWidth}x${$("sized").clientHeight}`, `${Math.round(wide / 2 - 6)}x14`);
         check("a text clamped to two lines", $("clamp").clientHeight, 40);
-        check("the size of the document", document.documentElement.clientWidth, 400);
+        check("the size of the document", document.documentElement.clientWidth, wide);
         /* }}} */
 
         /* {{{ The mouse */
@@ -258,11 +263,20 @@ window.addEventListener("load", async () => {
         check("prefers-color-scheme is window.colorScheme",
               `${matchMedia("(prefers-color-scheme: dark)").matches} ${matchMedia("(prefers-color-scheme: light)").matches}`,
               `${was === "dark"} ${was === "light"}`);
-        check("a desktop has a fine pointer that hovers", matchMedia("(pointer: fine) and (hover: hover)").matches, true);
-        check("and nothing of its window is covered", JSON.stringify(window.safeAreaInsets), `{"top":0,"right":0,"bottom":0,"left":0}`);
-        check("env() without what the system covers",
+        const covered = window.safeAreaInsets;
+
+        if (phone) {
+            check("a phone has a coarse pointer that doesn't hover", matchMedia("(pointer: coarse) and (hover: none)").matches, true);
+            check("and says what of its screen is covered",
+                  ["top", "right", "bottom", "left"].every((side) => typeof covered[side] == "number" && covered[side] >= 0), true);
+        } else {
+            check("a desktop has a fine pointer that hovers", matchMedia("(pointer: fine) and (hover: hover)").matches, true);
+            check("and nothing of its window is covered", JSON.stringify(covered), `{"top":0,"right":0,"bottom":0,"left":0}`);
+        }
+
+        check("env() with what the system covers",
               ["padding-top", "padding-left", "margin-bottom", "border-left-width"].map((name) => getComputedStyle(safe)[name]).join(" "),
-              "0px 7px 1px 0px");
+              `${covered.top}px 7px ${covered.bottom + 1}px 0px`);
 
         /* A list that is only listened to : nothing else refers to it */
         matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (event) => told.push(`list ${event.matches}`));
