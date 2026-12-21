@@ -69,7 +69,7 @@ struct _nl_global {
         /*
             What tells that the name servers may not be the ones that were
             read anymore : the file that names them, as it was then, and on
-            Windows, which has no such file, when they were last read (ms)
+            Windows and iOS, which have no such file, when they were last read (ms)
         */
         struct {
             int64_t inode;

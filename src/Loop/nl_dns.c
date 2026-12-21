@@ -22,6 +22,18 @@
 #include <fcntl.h>
 #ifndef _WIN32
 #include <sys/stat.h>
+#include <time.h>
+#endif
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
+
+/*
+    Systems without a file that names the name servers : Windows, and iOS (c-ares asks
+    the configuration of the system there, as on macOS, which also keeps a file)
+*/
+#if defined(_WIN32) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+#define NL_DNS_NO_CONFIG_FILE 1
 #endif
 
 /*
@@ -149,15 +161,25 @@ static void ares_timer_start(nl_global *net)
 
     Where a file names them, that is when the file isn't what it was (its
     inode, its size, its time). Windows has no such file, the servers are the
-    ones of its network adapters : they are read again NL_DNS_RECHECK_MS after
+    ones of its network adapters, and neither has iOS, where a phone goes from
+    a network to another all day : they are read again NL_DNS_RECHECK_MS after
     the time before, at the next lookup.
 */
-#ifdef _WIN32
+#ifdef NL_DNS_NO_CONFIG_FILE
 #define NL_DNS_RECHECK_MS 5000
 
 static int ares_config_changed(nl_global *net)
 {
+#ifdef _WIN32
     int64_t now = (int64_t)GetTickCount64();
+#else
+    struct timespec ts;
+    int64_t now;
+
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    /* Never 0, which is "not read yet" */
+    now = (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000 + 1;
+#endif
 
     if (net->dns.config.checked != 0
         && now - net->dns.config.checked < NL_DNS_RECHECK_MS) {
