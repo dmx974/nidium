@@ -410,14 +410,50 @@ Tests.registerAsync("Video : the other sounds go on while a paused video seeks",
     });
 }, 5000);
 
+/* With NIDIUM_V8_FLAGS=--expose-gc : a collection that finds everything nothing refers to */
+function CollectNow() {
+    if (typeof gc == "function") {
+        gc();
+    }
+}
+
+Tests.registerAsync("Video : a paused video that seeks is kept until its event", function(next) {
+    /*
+        Nothing refers to this video but its own listeners, and it doesn't play : it was collected while its thread
+        did the seek, and the event never came (a timer that refers to nothing of the test asks for the collection)
+    */
+    var video = VideoWithSound("AV/short-sound.mp4", function() {
+        video.player.addEventListener("seek", function() {
+            Tests.step("the seek is done");
+            video.player.removeEventListener("seek");
+
+            // A second one, by another way : the picture before
+            video.player.addEventListener("seek", function() {
+                video.close();
+                next();
+            });
+            video.player.prevFrame();
+            setTimeout(CollectNow, 0);
+        });
+
+        video.player.position = 3;
+        setTimeout(CollectNow, 0);
+        Tests.step("the seek is asked");
+    });
+}, 5000);
+
 Tests.registerAsync("Video : plays from a place where the file has no sound", function(next) {
     // The sound is over at 0.5 s : the pictures waited for a sound that never came
     var video = VideoWithSound("AV/short-sound.mp4", function() {
+        Tests.step("the video is ready");
+
         video.player.addEventListener("seek", function() {
+            Tests.step("the seek is done, at " + video.player.position);
             video.player.removeEventListener("seek");
             video.player.play();
 
             setTimeout(function() {
+                Tests.step("half a second later the video is at " + video.player.position);
                 Assert(video.player.position >= 3.1 && video.player.position <= 3.55,
                        "Half a second after 3 s the video is at " + video.player.position);
             }, 500);

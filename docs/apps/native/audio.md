@@ -53,7 +53,7 @@ Properties of `AudioContext`:
 | `channels` | read only | channels of the output |
 | `sampleRate` | read only | sample rate of the graph and of the output, in Hz |
 | `latency` | read only | seconds between a block leaving the graph and its sound: what waits in nidium plus what the device says it takes. About 0.11 s with the speakers of a display, mostly the device. 0 until the output is opened |
-| `underruns` | read only | how many times the device got less than it asked for while a source played: a gap you can count in a test |
+| `underruns` | read only | how many times the device got less than it asked for while a source played, from the first block of that sound on: a gap you can count in a test |
 | `backend` | read only | `"cubeb/audiounit-rust"` on macOS (the default build), `"cubeb/audiounit"` with the older C++ backend, `"cubeb/<name>"` on Linux (PulseAudio, ALSA...), `"portaudio"` with the PortAudio build |
 | `volume` | read/write | master gain applied to what goes to the device (1 by default) |
 

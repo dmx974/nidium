@@ -206,6 +206,17 @@ void *Audio::queueThread(void *args)
                 audio->m_rBufferOut->write(
                     audio->m_Block, static_cast<size_t>(frames) * channels);
                 audio->m_FramesQueued.fetch_add(frames);
+
+                /*
+                    From its first block on, what plays must not leave the
+                    device without sound. What the device asked for while
+                    that block was being made isn't a gap : until 2026-12-21
+                    it counted as one (the flag was set before the block
+                    was made), for one sound in fourteen that started.
+                */
+                if (audio->m_RoundPlays) {
+                    audio->m_Feeding.store(true, std::memory_order_relaxed);
+                }
             }
         }
 
@@ -317,9 +328,11 @@ void Audio::processQueue()
         }
     }
 
-    m_Feeding.store(playing, std::memory_order_relaxed);
+    m_RoundPlays = playing;
 
     if (!playing) {
+        /* The device runs out of what it was given, and that isn't a gap */
+        m_Feeding.store(false, std::memory_order_relaxed);
         return;
     }
 

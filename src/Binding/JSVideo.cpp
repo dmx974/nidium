@@ -58,21 +58,45 @@ void JSVideo::onSourceMessage(const SharedMessages::Message &msg)
         case SOURCE_EVENT_ERROR:
             m_Opening = false;
             break;
+        case SOURCE_EVENT_SEEK:
+            /* The seeks the video took since are counted first */
+            this->updateRoot();
+
+            if (m_SeeksPending > 0) {
+                m_SeeksPending--;
+            }
+            break;
         default:
             break;
     }
 
-    this->updateRoot();
+    /*
+        What this event ends still keeps the object : the root is looked at
+        again once the listeners of the event ran (fireJSEvent()).
+    */
 }
 
 /*
-    A video that plays, or that is being opened, lives without anybody
-    referring to it : its events are waited for. One that is paused or
-    stopped is collected, with its canvas, when nothing refers to it.
+    A video that plays, that is being opened or that seeks lives without
+    anybody referring to it : its events are waited for. One that is paused
+    or stopped is collected, with its canvas, when nothing refers to it.
+
+    A seek is done by the thread of the video, and its "seek" event comes
+    later : until 2026-12-21 a paused video that only its own listeners
+    referred to could be collected meanwhile, and the event never came.
 */
 void JSVideo::updateRoot()
 {
-    if (m_Opening || m_Video->m_Playing) {
+    /* Each seek the video takes has a serial, and ends with one event */
+    int serial = m_Video->m_SeekSerial;
+
+    if (serial != m_SeekSerial) {
+        m_SeeksPending += serial - m_SeekSerial;
+        m_SeekSerial = serial;
+    }
+
+    if (m_Opening || m_Video->m_Playing || m_SeeksPending > 0
+        || m_Video->isSeeking()) {
         this->root();
     } else {
         this->unroot();
@@ -270,6 +294,9 @@ void JSVideo::JS_nextFrame()
 void JSVideo::JS_prevFrame()
 {
     this->m_Video->prevFrame();
+
+    /* A seek : until its event */
+    this->updateRoot();
 }
 
 bool JSVideo::JS_frameAt(v8::Isolate *cx, JSCallArgs &args)
@@ -282,6 +309,9 @@ bool JSVideo::JS_frameAt(v8::Isolate *cx, JSCallArgs &args)
     }
 
     this->m_Video->frameAt(time, keyframe);
+
+    /* A seek : until its event */
+    this->updateRoot();
 
     return true;
 }
@@ -440,8 +470,10 @@ bool JSVideo::JS_open(v8::Isolate *cx, JSCallArgs &args)
         return false;
     }
 
-    /* Until "ready" or "error" */
-    m_Opening = true;
+    /* Until "ready" or "error". What the video before was asked has no event anymore */
+    m_Opening      = true;
+    m_SeekSerial   = m_Video->m_SeekSerial;
+    m_SeeksPending = 0;
     this->updateRoot();
 
     return true;
@@ -466,7 +498,20 @@ bool JSVideo::JS_close(v8::Isolate *cx, JSCallArgs &args)
 
     bool ok = JSAVSourceBase::JS__close(cx, args);
 
-    m_Opening = false;
+    /* Nothing is waited for anymore : the seek that was going on has no event */
+    m_Opening      = false;
+    m_SeekSerial   = m_Video->m_SeekSerial;
+    m_SeeksPending = 0;
+    this->updateRoot();
+
+    return ok;
+}
+
+bool JSVideo::JSSetter_position(v8::Isolate *cx, v8::Local<v8::Value> vp)
+{
+    bool ok = JSAVSourceBase::JSSetter__position(cx, vp);
+
+    /* A seek : until its event */
     this->updateRoot();
 
     return ok;

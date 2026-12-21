@@ -711,7 +711,10 @@ Other tools:
   (`Audio.getContext(bufferSize, channels, sampleRate)` chooses otherwise). `Audio::getLatency()` is what waits
   there plus what the device says it takes (`AudioContext.latency`; 0.11 s with the speakers of a display, most of
   it the device), and is what the clock of a source subtracts. `AudioContext.underruns` counts the times the
-  device got less than it asked for while a source played: tests can tell a gap without hearing it.
+  device got less than it asked for while a source played: tests can tell a gap without hearing it. It counts from
+  the first block of what plays that is given to the device (`Audio::m_Feeding`, set once that block is written)
+  until a round finds nothing that plays: until 2026-12-21 the flag was set before the block was made, and what
+  the device asked for meanwhile counted as a gap, for one sound in fourteen that started.
   On macOS cubeb plays with its backend in Rust (`AudioContext.backend` is `"cubeb/audiounit-rust"`), the one
   Firefox uses and the only one that is maintained: a repository of its own, fetched as a dependency, copied
   in the sources of cubeb and built by cargo with the crates its `Cargo.lock` names (downloaded when cmake
@@ -745,7 +748,10 @@ Other tools:
   the pictures before that one are decoded and left out; a time less than a second after what was decoded is
   reached from there), the last one for a time after it. Its sound is paused from the time a seek is asked
   until that picture is displayed: a source that plays and has no block keeps the whole graph waiting
-  (`isReady()`), and every other sound with it. A `Video` that plays or is being opened is a root (`JSVideo::updateRoot()`); otherwise it's collected
+  (`isReady()`), and every other sound with it. A `Video` that plays, is being opened or seeks is a root (`JSVideo::updateRoot()`: a seek the video took is
+  counted from its serial until its `seek` event was given to the listeners, `m_SeeksPending`; until 2026-12-21 a
+  paused video that only its own listeners referred to was collected while its thread did the seek, and the event
+  never came, which the tests saw whenever a collection fell there); otherwise it's collected
   with its canvas when nothing refers to it. Durations are in seconds with their decimals (they were truncated)
 - `src/Embed`: the JS of the frontend. `preload.js` is the first module of an application: it imports the DOM
   (`dom/`) and the additions to the native classes (`additions/`), then `__nidiumPreload()` (called with the attributes

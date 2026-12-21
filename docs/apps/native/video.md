@@ -186,9 +186,10 @@ The sound of a video never makes the graph wait: if it has nothing ready, the ot
 
 ## Memory and garbage collection
 
-- A video that plays, or that is being opened, is a root: it lives without any reference from a script until it
-  is paused, stopped, ended or closed. Then it is collected, with its canvas and its threads, when nothing refers to
-  it. The video keeps its canvas alive.
+- A video that plays, that is being opened or that seeks is a root: it lives without any reference from a script
+  until it is paused, stopped, ended or closed, and until the `seek` event of a seek it was asked was given to its
+  listeners. Then it is collected, with its canvas and its threads, when nothing refers to it. The video keeps its
+  canvas alive.
 - `close()` releases the decoder and the threads at once; do it when a video is done rather than waiting for the
   collector (24 videos opened and dropped kept 97 threads until the next collections).
 - `open(arrayBuffer)` keeps the whole file in memory for as long as it is open.

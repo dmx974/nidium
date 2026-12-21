@@ -361,6 +361,13 @@ public:
     };
 
     virtual ~AVSource() {};
+
+    /* A seek was asked and isn't done yet (its thread does it) */
+    bool isSeeking() const
+    {
+        return m_DoSemek;
+    }
+
 protected:
     AVFormatContext *m_Container;
 

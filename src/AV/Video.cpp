@@ -1681,6 +1681,11 @@ void Video::closeInternal(bool reset)
     m_SourceDoOpen  = false;
     m_PlayWhenReady = false;
     m_Draining      = false;
+    /*
+        A seek that was asked and that the thread didn't take before it
+        ended : left there, the next file opened refused every seek.
+    */
+    m_DoSemek       = false;
 }
 
 Video::~Video()

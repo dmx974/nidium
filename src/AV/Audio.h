@@ -237,8 +237,13 @@ private:
     std::vector<AudioNode *> m_Order;
     /* The most frames the device asked for at once */
     std::atomic<int> m_PeriodFrames{ 0 };
-    /* A source was playing at the last round */
+    /*
+        The device has blocks made while a source played : from the first
+        one on, and until a round finds nothing that plays.
+    */
     std::atomic<bool> m_Feeding{ false };
+    /* A source was playing at the last round (the queue thread) */
+    bool m_RoundPlays = false;
     std::atomic<uint64_t> m_Underruns{ 0 };
     std::atomic<int64_t> m_SampleTime{ 0 };
     std::atomic<float> m_Load{ 0 };

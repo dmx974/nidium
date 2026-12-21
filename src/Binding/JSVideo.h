@@ -81,7 +81,7 @@ protected:
     NIDIUM_DECL_JSCALL(close);
 
     JSAV_PASSTHROUGH_G(JSAVSourceBase, position)
-    JSAV_PASSTHROUGH_S(JSAVSourceBase, position)
+    NIDIUM_DECL_JSSETTER(position);
     JSAV_PASSTHROUGH_G(JSAVSourceBase, duration)
     JSAV_PASSTHROUGH_G(JSAVSourceBase, metadata)
     JSAV_PASSTHROUGH_G(JSAVSourceBase, bitrate)
@@ -109,7 +109,15 @@ protected:
 
     bool fireJSEvent(const char *name, v8::Local<v8::Value> val) override
     {
-        return ClassMapperWithEvents<JSVideo>::fireJSEvent(name, val);
+        bool fired = ClassMapperWithEvents<JSVideo>::fireJSEvent(name, val);
+
+        /*
+            Once its listeners ran : what the event ends (an opening, a
+            seek) kept the object for them.
+        */
+        this->updateRoot();
+
+        return fired;
     }
 
     /*
@@ -129,6 +137,10 @@ private:
     sk_sp<SkColorFilter> m_FrameColorFilter;
     /* open() was called, neither "ready" nor "error" came yet */
     bool m_Opening = false;
+    /* The seeks the video took whose "seek" event didn't come yet */
+    int m_SeeksPending = 0;
+    /* The serial of the last seek of the video that was counted */
+    int m_SeekSerial = 0;
 };
 // }}}
 
