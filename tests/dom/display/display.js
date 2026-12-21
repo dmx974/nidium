@@ -1558,8 +1558,9 @@ window.addEventListener("load", async () => {
             window.scrollWheel(270, 25, 3, 20);
             window.scrollWheel(270, 25, 30.5, -2);
             await draw();
+            /* A position is kept on a pixel of the display : 31 with one per point, 30.5 with two, 30.67 with three */
             check("a wheel, one axis at a time", `${other.scrollTop} ${other.scrollLeft}`,
-                  `20 ${window.devicePixelRatio >= 2 ? 30.5 : 31}`);
+                  `20 ${Math.round(30.5 * window.devicePixelRatio) / window.devicePixelRatio}`);
 
             document.removeEventListener("wheel", wheel);
             outer.remove();
