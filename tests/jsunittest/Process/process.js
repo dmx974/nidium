@@ -45,6 +45,9 @@ Tests.register("process.setOwner(uid, gid)/getOwner", function() {
 
         Assert.equal(process.getOwner().uid, 1000);
         Assert.equal(process.getOwner().gid, 1000);
+    } else if (owner.user === null || owner.group === null) {
+        // Ids the system doesn't know (the simulator of iOS runs as the user of the Mac) : nobody to become
+        Assert.throws(function() { process.setOwner(owner.uid, owner.gid); });
     } else {
         console.log("Setting same user (non root caller)");
 
@@ -57,6 +60,12 @@ Tests.register("process.setOwner(uid, gid)/getOwner", function() {
 
 Tests.register("process.setOwner(user, group)/getOwner", function() {
     var owner = process.getOwner();
+
+    if (owner.user === null || owner.group === null) {
+        // Ids the system has no name for (the simulator of iOS runs as the user of the Mac)
+        Assert(owner.uid >= 0 && owner.gid >= 0);
+        return;
+    }
 
     process.setOwner(owner.user, owner.group);
 

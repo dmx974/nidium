@@ -66,15 +66,23 @@ bool JSProcess::JS_getOwner(v8::Isolate *cx, JSCallArgs &args)
     struct passwd *userInfo = getpwuid(uid);
     struct group *groupInfo = getgrgid(gid);
 
-    if (!userInfo || !groupInfo) {
-        JSUtils::ReportError(cx, "Failed to retrieve process owner");
-        return false;
-    }
-
+    /*
+        The ids are always known. Their names are what the system has for
+        them, and null when it has none : an application in the simulator of
+        iOS runs as the user of the Mac, whom the system of the simulator
+        doesn't know (this threw there, until 2026-12-21).
+    */
     v8::Local<v8::Object> obj = JSUtils::NewObject(cx);
 
-    v8::Local<v8::String> userStr = JSUtils::NewString(cx, userInfo->pw_name);
-    v8::Local<v8::String> groupStr = JSUtils::NewString(cx, groupInfo->gr_name);
+    v8::Local<v8::Value> userStr = v8::Null(cx);
+    v8::Local<v8::Value> groupStr = v8::Null(cx);
+
+    if (userInfo) {
+        userStr = JSUtils::NewString(cx, userInfo->pw_name);
+    }
+    if (groupInfo) {
+        groupStr = JSUtils::NewString(cx, groupInfo->gr_name);
+    }
 
     JSUtils::DefineProperty(cx, obj, "uid", uid,
                       JSPROP_PERMANENT | JSPROP_READONLY | JSPROP_ENUMERATE);
