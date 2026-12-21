@@ -271,6 +271,12 @@ function show(options = {}) {
     close();
 
     const list = options.missing || [];
+    const cmd = commands(folderOf(options))[0];
+
+    // Said on the console too : a window nobody looks at (a test, a terminal) tells the same
+    console.log(`[assets] ${options.name || "this application"}: ${list.length} file(s) missing (${list.slice(0, 4).join(", ")}`
+                + `${list.length > 4 ? ", ..." : ""}). Run: ${cmd.line}`);
+
     const canvas = new Canvas(16, 16);
     const state = {
         canvas, options, missing: list, folder: folderOf(options), copied: false,
@@ -340,11 +346,6 @@ function check(options = {}) {
     if (!list.length) {
         return true;
     }
-
-    const cmd = commands(folderOf(options))[0];
-
-    console.log(`[assets] ${options.name || "this application"}: ${list.length} file(s) missing (${list.slice(0, 4).join(", ")}`
-                + `${list.length > 4 ? ", ..." : ""}). Run: ${cmd.line}`);
 
     try {
         show(Object.assign({}, options, { missing: list }));
