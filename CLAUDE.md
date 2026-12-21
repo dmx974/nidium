@@ -122,6 +122,12 @@ cmake --build --preset release    # desktop and server in bin/
   Until then a standard application didn't start in such a build: `require()` read every file of `embed://`
   as CommonJS, and `preload.js` requires `dom/standard.js`, a module (`JSModules.cpp`: a file that has the
   syntax of a module is one wherever it's read from). Not built so on Linux nor macOS since the merge of V8.
+- macOS: the loop runs in a callback of AppKit, whose frames swallow what is thrown under it and go on with
+  a window nothing runs anymore (buttons dead, Cmd+Q quits). Since 2026-12-21 what an event of the system
+  throws is caught where SDL has AppKit dispatch it (`UICocoaInterface::pollEvents()`) and the next event is
+  handled; anything else thrown under the loop ends the application with the reason. Both write the
+  exception and its stack on stderr and in `~/Library/Logs/nidium/exceptions.log`: the first thing to read
+  when a window freezes there.
 - `-DNIDIUM_SERVER_NO_FORK=ON` runs the JS in the main process. Use it to debug: otherwise a crashed worker is restarted
   (with a delay up to 16s), and `lldb` with `follow-fork-mode` ends up with hundreds of processes.
 - `build/<preset>/compile_commands.json` is generated for the editors.
