@@ -1,0 +1,29 @@
+<template>
+    <section class="flex flex-col w-full gap-1.5">
+        <section class="flex flex-row items-center w-full h-4 gap-2">
+            <span class="flex-1 text-[12px] text-zinc-300 h-4 leading-none">{{ label }}</span>
+            <span class="w-20 text-right text-[12px] text-zinc-100 h-4 leading-none shrink-0">{{ display }}</span>
+        </section>
+        <ui-slider :min="min" :max="max" :step="step" :value="value" :track-width="store.sliderWidth" @input="emit('update', $event.value)" />
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useDiagStore } from "/default/src/store.ts";
+
+    /* A slider with its name and its value: as wide as the panel it is in */
+    defineProps({
+        label: { type: String, default: "" },
+        display: { type: String, default: "" },
+        value: { type: Number, default: 0 },
+        min: { type: Number, default: 0 },
+        max: { type: Number, default: 1 },
+        step: { type: Number, default: 0.01 }
+    });
+    const emit = defineEmits(["update"]);
+    const store = useDiagStore();
+</script>
+
+<style>
+    ":host": { flexDirection: "column", width: "100%", flexShrink: 0 }
+</style>

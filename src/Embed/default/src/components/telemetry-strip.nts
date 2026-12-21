@@ -1,0 +1,43 @@
+<template>
+    <section class="flex flex-row w-full h-full gap-2">
+        <section class="flex flex-row flex-1 h-full rounded-xl bg-[#0b0f17] border border-white/10" :padding="store.compact ? 4 : 8">
+            <dial-gauge label="FPS" :display="fpsText" :value="store.fps" :max="fpsMax" />
+            <dial-gauge label="RENDER" unit="ms" :display="renderText" :value="store.live ? store.renderMs : 0" :max="budget" />
+            <dial-gauge label="CPU" unit="%" :display="cpuText" :value="Math.max(0, store.cpuPercent)" :max="100" />
+            <dial-gauge label="JS HEAP" unit="MB" :display="heapText" :value="store.heapBytes" :max="heapMax" />
+        </section>
+        <section n-if="store.width >= 1100" class="flex flex-col h-full rounded-xl bg-[#0b0f17] border border-white/10 p-3 shrink-0" style="width: 300">
+            <spark-line />
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useDiagStore } from "/default/src/store.ts";
+
+    /* The four numbers that tell how the engine does, always in sight */
+    const store = useDiagStore();
+
+    const fpsText = computed((): string => (store.live ? String(Math.round(store.fps)) : "0"));
+    /* A display of 120 Hz has its own scale */
+    const fpsMax = computed((): number => (store.fps > 66 ? 120 : 60));
+
+    /* What nidium spent on its last frames, out of the time between two of them */
+    const renderText = computed((): string => (store.live ? store.renderMs.toFixed(store.renderMs < 10 ? 1 : 0) : "-"));
+    const budget = computed((): number => (store.frameMs > 0 ? store.frameMs : 16.7));
+
+    const cpuText = computed((): string => (store.cpuPercent >= 0 ? String(Math.round(store.cpuPercent)) : "-"));
+
+    const heapText = computed((): string => (store.heapBytes > 0 ? (store.heapBytes / 1048576).toFixed(1) : "-"));
+    const heapMax = computed((): number => {
+        let max = 8 * 1048576;
+        while (max < store.heapBytes) {
+            max *= 2;
+        }
+        return max;
+    });
+</script>
+
+<style>
+    ":host": { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "column", width: "100%" }
+</style>

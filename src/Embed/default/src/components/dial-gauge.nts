@@ -1,0 +1,87 @@
+<template>
+    <section ref="face" class="flex-1 w-full"></section>
+</template>
+
+<script setup lang="ts">
+    import { useDiagStore } from "/default/src/store.ts";
+
+    /*
+        A round gauge, painted by hand: an arc of 240 degrees filled up to value / max, the number
+        in its middle and its name under it. It is painted again when what it shows changes,
+        which is when the loop gives the store a sample, never at each frame.
+    */
+    const props = defineProps({
+        label: { type: String, default: "" },
+        /* What is written in the middle, and after it */
+        display: { type: String, default: "-" },
+        unit: { type: String, default: "" },
+        value: { type: Number, default: 0 },
+        max: { type: Number, default: 1 }
+    });
+
+    const store = useDiagStore();
+    const face = ref<NidiumElement | null>(null);
+
+    const START = Math.PI * 5 / 6;
+    const SWEEP = Math.PI * 4 / 3;
+
+    function paint(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+        const compact = h < 100;
+        const labelSize = compact ? 9 : 10;
+        const pad = compact ? 3 : 6;
+        /* The arc is one radius and a half high, and the name goes under its ends */
+        const radius = Math.max(8, Math.min(w / 2 - pad, (h - pad * 2 - labelSize - 3) / 1.5));
+        const stroke = Math.max(3, radius * 0.12);
+        const cx = w / 2, cy = pad + radius;
+        const r = radius - stroke / 2;
+        const ratio = props.max > 0 ? Math.max(0, Math.min(1, props.value / props.max)) : 0;
+
+        ctx.lineCap = "round";
+        ctx.lineWidth = stroke;
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, START, START + SWEEP, false);
+        ctx.stroke();
+
+        if (ratio > 0.004) {
+            ctx.strokeStyle = store.accentHex;
+            ctx.beginPath();
+            ctx.arc(cx, cy, r, START, START + SWEEP * ratio, false);
+            ctx.stroke();
+        }
+
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fontFamily = UI.theme.fontFamilyStrong;
+        ctx.fontSize = Math.round(Math.max(12, radius * (props.display.length > 4 ? 0.42 : 0.52)));
+        ctx.fillStyle = "#f4f4f5";
+        ctx.fillText(props.display, cx, cy - radius * 0.06);
+
+        ctx.fontFamily = UI.theme.fontFamily;
+        if (props.unit && radius >= 24) {
+            ctx.fontSize = Math.round(Math.max(9, radius * 0.2));
+            ctx.fillStyle = "#71717a";
+            ctx.fillText(props.unit, cx, cy + radius * 0.36);
+        }
+        ctx.fontSize = labelSize;
+        ctx.fillStyle = "#a1a1aa";
+        ctx.fillText(props.label, cx, cy + radius * 0.5 + 3 + labelSize * 0.5);
+    }
+
+    onMounted(() => {
+        const el = face.value;
+        if (!el) {
+            return;
+        }
+        el.paint = paint;
+        watchEffect(() => {
+            /* What the painting reads */
+            void [props.label, props.display, props.unit, props.value, props.max, store.accentHex];
+            el.requestPaint();
+        });
+    });
+</script>
+
+<style>
+    ":host": { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "column", height: "100%" }
+</style>

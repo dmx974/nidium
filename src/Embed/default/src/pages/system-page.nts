@@ -1,0 +1,51 @@
+<template>
+    <section class="flex flex-col w-full gap-3 p-4">
+        <span class="w-full text-[11px] font-semibold text-zinc-500 h-4 leading-none">RUNTIME</span>
+        <section class="flex flex-col w-full">
+            <fact-row n-for="fact in runtime" :key="fact.label" :label="fact.label" :value="fact.value" />
+        </section>
+
+        <span class="w-full text-[11px] font-semibold text-zinc-500 h-4 leading-none pt-2">WINDOW</span>
+        <section class="flex flex-col w-full">
+            <fact-row label="Size" :value="size" />
+            <fact-row label="Color scheme" :value="store.colorScheme || '-'" />
+            <fact-row label="Safe area" :value="safeArea" />
+            <fact-row label="Pointer" :value="pointer" />
+        </section>
+
+        <span class="w-full text-[11px] font-semibold text-zinc-500 h-4 leading-none pt-2">GRAPHICS</span>
+        <section class="flex flex-col w-full">
+            <fact-row n-for="fact in graphics" :key="fact.label" :label="fact.label" :value="clip(fact.value)" />
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useDiagStore } from "/default/src/store.ts";
+    import { useEngine } from "/default/src/loop.ts";
+    import { graphicsFacts, runtimeFacts } from "/default/src/telemetry.ts";
+
+    /* What the platform says of itself: read once, but the window, which changes */
+    const store = useDiagStore();
+    const runtime = runtimeFacts();
+    const graphics = graphicsFacts(useEngine().info);
+
+    const size = computed((): string => `${store.width} x ${store.height} pt at ${store.pixelRatio}x`);
+    const safeArea = computed((): string => {
+        const i = store.insets;
+        return `${i.top} ${i.right} ${i.bottom} ${i.left}`;
+    });
+    const pointer = computed((): string =>
+        store.touched ? `touch, ${store.fingers} ${store.fingers == 1 ? "finger" : "fingers"} down` : "mouse"
+    );
+
+    /* A long name (the renderer) ends where its row does */
+    function clip(text: string): string {
+        const room = Math.max(12, Math.floor((store.panelWidth - 140) / 6.4));
+        return text.length > room ? text.slice(0, room - 3) + "..." : text;
+    }
+</script>
+
+<style>
+    ":host": { flexDirection: "column", width: "100%", flexShrink: 0 }
+</style>

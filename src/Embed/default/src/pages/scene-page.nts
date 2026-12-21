@@ -1,0 +1,74 @@
+<template>
+    <section class="flex flex-col w-full gap-4 p-4">
+        <control-row label="Speed" :display="store.speed.toFixed(2) + 'x'" :value="store.speed" :min="0" :max="3" :step="0.05" @update="store.speed = $event" />
+        <control-row label="Particles" :display="particles" :value="store.particles" :min="0" :max="maxParticles" :step="50" @update="store.particles = $event" />
+        <control-row label="Turbulence" :display="percent(store.turbulence)" :value="store.turbulence" :min="0" :max="1" :step="0.01" @update="store.turbulence = $event" />
+        <control-row label="Glow" :display="percent(store.glow)" :value="store.glow" :min="0" :max="1" :step="0.01" @update="store.glow = $event" />
+        <control-row label="Zoom" :display="store.zoom.toFixed(2) + 'x'" :value="store.zoom" :min="0.6" :max="2.2" :step="0.01" @update="store.zoom = $event" />
+
+        <section class="flex flex-col w-full gap-2">
+            <span class="w-full text-[12px] text-zinc-300 h-4 leading-none">Shading</span>
+            <ui-tabs variant="pills" :value="store.shading" @input="store.setShading($event.value)">
+                <ui-tab value="solid" label="Solid"></ui-tab>
+                <ui-tab value="hybrid" label="Hybrid"></ui-tab>
+                <ui-tab value="wire" label="Wire"></ui-tab>
+            </ui-tabs>
+        </section>
+
+        <section class="flex flex-col w-full gap-2">
+            <span class="w-full text-[12px] text-zinc-300 h-4 leading-none">Accent</span>
+            <section class="flex flex-row items-center w-full h-9 gap-3">
+                <section
+                    n-for="accent in accents"
+                    :key="accent.id"
+                    class="w-8 h-8 rounded-full shrink-0"
+                    style="borderWidth: 2"
+                    :backgroundColor="accent.hex"
+                    :borderColor="store.accent === accent.id ? '#ffffff' : 'rgba(255, 255, 255, 0)'"
+                    @click="store.setAccent(accent.id)"></section>
+            </section>
+        </section>
+
+        <section class="flex flex-col w-full">
+            <section class="flex flex-row items-center w-full h-10 gap-2 border-b border-white/5">
+                <span class="flex-1 text-[13px] text-zinc-200 h-5 leading-tight">Auto-rotate</span>
+                <ui-switch :checked="store.autoRotate" @input="store.autoRotate = $event.checked" />
+            </section>
+            <section class="flex flex-row items-center w-full h-10 gap-2 border-b border-white/5">
+                <span class="flex-1 text-[13px] text-zinc-200 h-5 leading-tight">Gimbal rings</span>
+                <ui-switch :checked="store.rings" @input="store.rings = $event.checked" />
+            </section>
+            <section class="flex flex-row items-center w-full h-10 gap-2">
+                <span class="flex-1 text-[13px] text-zinc-200 h-5 leading-tight">Pause the animation</span>
+                <ui-switch :checked="store.paused" @input="store.paused = $event.checked" />
+            </section>
+        </section>
+
+        <section class="flex flex-row items-center w-full h-9 gap-2">
+            <ui-button size="sm" variant="outline" @press="store.resetControls()">Reset scene</ui-button>
+            <ui-button size="sm" variant="ghost" @press="engine.resetView()">Reset view</ui-button>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { ACCENTS, MAX_PARTICLES, useDiagStore } from "/default/src/store.ts";
+    import { useEngine } from "/default/src/loop.ts";
+    import { thousands } from "/default/src/telemetry.ts";
+
+    /* What drives the 3D view. Every control writes the store, which the loop follows */
+    const store = useDiagStore();
+    const engine = useEngine();
+    const accents = ACCENTS;
+    const maxParticles = MAX_PARTICLES;
+
+    const particles = computed((): string => thousands(store.particles));
+
+    function percent(ratio: number): string {
+        return Math.round(ratio * 100) + "%";
+    }
+</script>
+
+<style>
+    ":host": { flexDirection: "column", width: "100%", flexShrink: 0 }
+</style>

@@ -1,0 +1,66 @@
+<template>
+    <section class="flex flex-col flex-1 w-full h-full gap-1">
+        <section class="flex flex-row items-center w-full h-4 gap-2 shrink-0">
+            <span class="flex-1 text-[10px] text-zinc-400 h-4 leading-none">FRAME INTERVAL</span>
+            <span class="w-32 text-right text-[10px] text-zinc-500 h-4 leading-none shrink-0">{{ summary }}</span>
+        </section>
+        <section ref="plot" class="flex-1 w-full"></section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useDiagStore } from "/default/src/store.ts";
+    import { useEngine } from "/default/src/loop.ts";
+    import { HISTORY } from "/default/src/telemetry.ts";
+
+    /* The time between the last frames of the loop, as bars: an even row is a steady display */
+    const store = useDiagStore();
+    const sampler = useEngine().sampler;
+    const plot = ref<NidiumElement | null>(null);
+
+    const summary = computed((): string =>
+        store.live ? `${store.frameMs.toFixed(1)} ms, worst ${store.worstMs.toFixed(1)}` : "idle"
+    );
+
+    function paint(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+        const count = sampler.count;
+        /* The scale holds twice the usual interval at least */
+        let top = 20;
+        for (let i = 0; i < count; i++) {
+            if (sampler.history[i] > top) {
+                top = sampler.history[i];
+            }
+        }
+        top = Math.min(top * 1.1, 120);
+
+        const step = w / HISTORY;
+        const bar = Math.max(1, step - 1);
+        ctx.fillStyle = store.accentHex;
+        ctx.globalAlpha = store.live ? 0.85 : 0.3;
+        for (let i = 0; i < count; i++) {
+            /* The oldest on the left */
+            const interval = sampler.history[(sampler.head - count + i + HISTORY) % HISTORY];
+            const height = Math.max(1, Math.min(1, interval / top) * (h - 1));
+            ctx.fillRect((HISTORY - count + i) * step, h - height, bar, height);
+        }
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = "rgba(255, 255, 255, 0.10)";
+        ctx.fillRect(0, h - 1, w, 1);
+    }
+
+    onMounted(() => {
+        const el = plot.value;
+        if (!el) {
+            return;
+        }
+        el.paint = paint;
+        watchEffect(() => {
+            void [store.samples, store.accentHex, store.live];
+            el.requestPaint();
+        });
+    });
+</script>
+
+<style>
+    ":host": { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "column", height: "100%" }
+</style>

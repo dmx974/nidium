@@ -1,0 +1,56 @@
+<template>
+    <section class="flex flex-col w-full gap-3 p-4">
+        <span class="w-full text-[11px] font-semibold text-zinc-500 h-4 leading-none">LAST FRAMES</span>
+        <meter-row label="JavaScript" :display="ms(store.jsMs)" :value="store.jsMs" :max="budget" />
+        <meter-row label="Layout" :display="ms(store.layoutMs)" :value="store.layoutMs" :max="budget" />
+        <meter-row label="Composition" :display="ms(store.composeMs)" :value="store.composeMs" :max="budget" />
+        <meter-row label="Drawing" :display="ms(store.drawMs)" :value="store.drawMs" :max="budget" />
+        <meter-row label="Waiting for the GPU" :display="ms(store.gpuWaitMs)" :value="store.gpuWaitMs" :max="budget" />
+        <meter-row label="Garbage collection" :display="ms(store.gcMs)" :value="store.gcMs" :max="budget" />
+
+        <span class="w-full text-[11px] font-semibold text-zinc-500 h-4 leading-none pt-2">COUNTERS</span>
+        <section class="flex flex-col w-full">
+            <fact-row label="Frames" :value="frames" />
+            <fact-row label="Partial" :value="partial" />
+            <fact-row label="Canvases" :value="canvases" />
+            <fact-row label="Surfaces" :value="surfaces" />
+            <fact-row label="JS heap" :value="heap" />
+            <fact-row label="Process" :value="resident" />
+        </section>
+
+        <span class="w-full text-[11px] font-semibold text-zinc-500 h-4 leading-none pt-2">SCENE</span>
+        <section class="flex flex-col w-full">
+            <fact-row label="Draw calls" :value="String(store.drawCalls)" />
+            <fact-row label="Vertices" :value="vertices" />
+            <fact-row label="View" :value="store.sceneWidth + ' x ' + store.sceneHeight + ' pt'" />
+            <fact-row label="Buffer" :value="store.bufferWidth + ' x ' + store.bufferHeight + ' px'" />
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useDiagStore } from "/default/src/store.ts";
+    import { megabytes, milliseconds, thousands } from "/default/src/telemetry.ts";
+
+    /* What nidium says of its frames and of its memory, as the loop sampled it */
+    const store = useDiagStore();
+
+    /* The bars are shares of the time between two frames */
+    const budget = computed((): number => (store.frameMs > 0 ? store.frameMs : 16.7));
+
+    function ms(value: number): string {
+        return store.live ? milliseconds(value) : "-";
+    }
+
+    const frames = computed((): string => `${thousands(store.framesRun)} run, ${thousands(store.framesDrawn)} drawn`);
+    const canvases = computed((): string => `${thousands(store.canvases)}, ${thousands(store.composed)} composed`);
+    const surfaces = computed((): string => `${store.surfaces}, ${megabytes(store.surfaceBytes)}`);
+    const partial = computed((): string => `${thousands(store.framesPartial)} drew a part of the window`);
+    const resident = computed((): string => megabytes(store.rssBytes, 0));
+    const vertices = computed((): string => thousands(store.vertices));
+    const heap = computed((): string => megabytes(store.heapBytes));
+</script>
+
+<style>
+    ":host": { flexDirection: "column", width: "100%", flexShrink: 0 }
+</style>

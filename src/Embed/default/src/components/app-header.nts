@@ -1,0 +1,39 @@
+<template>
+    <section class="flex flex-row items-center w-full h-11 gap-3 shrink-0">
+        <img src="embed://resources/logo-128x128.png" class="shrink-0" style="width: 30, height: 30" />
+        <section class="flex flex-col flex-1 gap-0.5">
+            <span class="text-[15px] font-semibold text-zinc-100 h-5 leading-tight">nidium diagnostics</span>
+            <span class="text-[11px] text-zinc-500 h-4 leading-none">{{ subtitle }}</span>
+        </section>
+        <section class="flex flex-row items-center h-7 px-3 gap-2 rounded-full bg-white/5 border border-white/10 shrink-0">
+            <section class="w-2 h-2 rounded-full shrink-0" :backgroundColor="statusColor"></section>
+            <span class="text-[11px] font-semibold text-zinc-300 h-4 leading-none" :width="statusWidth">{{ status }}</span>
+        </section>
+        <ui-button size="sm" variant="outline" @press="store.togglePaused()">{{ store.paused ? "Resume" : "Pause" }}</ui-button>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useDiagStore } from "/default/src/store.ts";
+
+    const OS = require("OS");
+    const store = useDiagStore();
+    const version: string = (window.__nidium__ && window.__nidium__.version) || "";
+
+    /* One line: a narrow window only names the runtime */
+    const subtitle = computed((): string =>
+        store.width >= 560
+            ? `${OS.platform} runtime ${version}, ${store.width} x ${store.height} pt at ${store.pixelRatio}x`
+            : `${OS.platform} runtime ${version}`
+    );
+    /* Paused, a frame is only run when something is touched */
+    const status = computed((): string =>
+        store.paused ? "PAUSED" : store.live ? `${Math.round(store.fps)} FPS` : "STARTING"
+    );
+    const statusWidth = computed((): number => (store.paused || !store.live ? 58 : 44));
+    const statusColor = computed((): string => (store.paused ? "#71717a" : store.accentHex));
+</script>
+
+<style>
+    ":host": { flexDirection: "column", width: "100%", flexShrink: 0 }
+</style>

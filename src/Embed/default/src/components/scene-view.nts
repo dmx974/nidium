@@ -1,0 +1,116 @@
+<template>
+    <section ref="frame" class="flex flex-col flex-1 w-full justify-between p-3">
+        <!-- The WebGL canvas is added here: out of the flow, it fills the frame -->
+        <section ref="stage" style="position: 'relative', left: 0, top: 0, width: '100%', height: '100%'"></section>
+
+        <section class="flex flex-row items-center w-full h-5 gap-2">
+            <span class="flex-1 text-[11px] font-semibold text-zinc-300 h-4 leading-none">RUNTIME CORE</span>
+            <span class="text-right text-[11px] text-zinc-500 h-4 leading-none shrink-0" style="width: 150">{{ hint }}</span>
+        </section>
+        <span n-if="failure" class="w-full text-center text-[12px] text-zinc-400 h-4 leading-none">{{ failure }}</span>
+        <span class="w-full text-[11px] text-zinc-500 h-4 leading-none">{{ footer }}</span>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useDiagStore } from "/default/src/store.ts";
+    import { useEngine } from "/default/src/loop.ts";
+    import { thousands } from "/default/src/telemetry.ts";
+
+    /*
+        The 3D view: it hosts the WebGL canvas of the loop and turns the pointer into a camera.
+        A press that moves orbits (the mouse, or the first finger, which nidium makes a mouse
+        of), the wheel and two fingers zoom. The view is out of what scrolls, so a finger that
+        moves on it is never taken for a scroll.
+    */
+    const store = useDiagStore();
+    const engine = useEngine();
+    const frame = ref<NidiumElement | null>(null);
+    const stage = ref<NidiumElement | null>(null);
+    const failure = ref<string>("");
+
+    const hint = computed((): string => (store.touched ? "drag to orbit, pinch to zoom" : "drag to orbit, wheel to zoom"));
+    const footer = computed((): string =>
+        store.drawCalls
+            ? `${store.drawCalls} draw calls, ${thousands(store.vertices)} vertices, ${store.bufferWidth} x ${store.bufferHeight} px`
+            : ""
+    );
+
+    /* Two fingers that came down on the view: the distance between them is the zoom */
+    const fingers = new Map<number, { x: number; y: number }>();
+    let pinch = 0;
+
+    function inside(x: number, y: number): boolean {
+        const el = frame.value;
+        if (!el) {
+            return false;
+        }
+        /* aleft, atop: where it is in the window */
+        const box = el.getDimensions() as unknown as { aleft: number; atop: number; width: number; height: number };
+        return x >= box.aleft && x < box.aleft + box.width && y >= box.atop && y < box.atop + box.height;
+    }
+
+    function spread(): number {
+        const [a, b] = Array.from(fingers.values());
+        return Math.hypot(a.x - b.x, a.y - b.y);
+    }
+
+    function onFinger(e: { phase: string; id: number; x: number; y: number }): void {
+        if (e.phase == "start") {
+            if (inside(e.x, e.y) && fingers.size < 2) {
+                fingers.set(e.id, { x: e.x, y: e.y });
+                if (fingers.size == 2) {
+                    /* The first finger was orbiting: it stops where it is */
+                    engine.dragEnd(false);
+                    pinch = spread();
+                }
+            }
+        } else if (fingers.has(e.id)) {
+            if (e.phase == "move") {
+                fingers.set(e.id, { x: e.x, y: e.y });
+                if (fingers.size == 2) {
+                    const now = spread();
+                    if (pinch > 8 && now > 8) {
+                        engine.zoomBy(now / pinch);
+                    }
+                    pinch = now;
+                }
+            } else {
+                fingers.delete(e.id);
+            }
+        }
+    }
+
+    onMounted(() => {
+        const el = frame.value;
+        if (!el || !stage.value) {
+            return;
+        }
+        if (!engine.attach(stage.value)) {
+            failure.value = "No 3D view: " + engine.failure;
+        }
+
+        el.on("mousedown", (e: NidiumMouseEvent) => {
+            if (fingers.size > 1) {
+                return;
+            }
+            let x = 0, y = 0;
+            engine.dragStart();
+            UI.drag(e, (dx: number, dy: number) => {
+                if (fingers.size < 2) {
+                    engine.dragBy(dx - x, dy - y);
+                }
+                x = dx;
+                y = dy;
+            }, () => engine.dragEnd());
+        });
+        /* Positive away from the user: closer */
+        el.on("mousewheel", (e: any) => engine.zoomBy(Math.exp((e.yrel || 0) * 0.004)));
+
+        window.on("finger", onFinger);
+    });
+</script>
+
+<style>
+    ":host": { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "column", width: "100%" }
+</style>

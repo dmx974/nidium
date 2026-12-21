@@ -1,0 +1,33 @@
+<template>
+    <section class="flex flex-col w-full gap-1.5">
+        <section class="flex flex-row items-center w-full h-4 gap-2">
+            <span class="flex-1 text-[12px] text-zinc-400 h-4 leading-none">{{ label }}</span>
+            <span class="w-24 text-right text-[12px] text-zinc-100 h-4 leading-none shrink-0">{{ display }}</span>
+        </section>
+        <section class="flex flex-row w-full rounded-full bg-white/5" style="height: 4">
+            <section class="rounded-full" style="height: 4" :width="percent" :backgroundColor="store.accentHex"></section>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useDiagStore } from "/default/src/store.ts";
+
+    /* A time with a bar: its share of |max| */
+    const props = defineProps({
+        label: { type: String, default: "" },
+        display: { type: String, default: "" },
+        value: { type: Number, default: 0 },
+        max: { type: Number, default: 1 }
+    });
+    const store = useDiagStore();
+
+    const percent = computed((): string => {
+        const ratio = props.max > 0 ? Math.max(0, Math.min(1, props.value / props.max)) : 0;
+        return (ratio * 100).toFixed(1) + "%";
+    });
+</script>
+
+<style>
+    ":host": { flexDirection: "column", width: "100%", flexShrink: 0 }
+</style>
