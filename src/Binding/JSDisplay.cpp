@@ -253,6 +253,10 @@ bool JSDisplayNode::JS_insertBefore(v8::Isolate *cx, JSCallArgs &args)
         return false;
     }
 
+    /* Each one traces the other (jsTrace()) */
+    this->nativeLinked();
+    child->nativeLinked();
+
     args.rval().set(args[0]);
 
     return true;
@@ -271,6 +275,10 @@ bool JSDisplayNode::JS_appendChild(v8::Isolate *cx, JSCallArgs &args)
         JSUtils::ReportError(cx, "DisplayNode: the node can't be put there");
         return false;
     }
+
+    /* Each one traces the other (jsTrace()) */
+    this->nativeLinked();
+    child->nativeLinked();
 
     args.rval().set(args[0]);
 

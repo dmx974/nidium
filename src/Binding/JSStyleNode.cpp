@@ -434,6 +434,9 @@ bool JSStyleNode::JS_insertBefore(v8::Isolate *cx, JSCallArgs &args)
     }
 
     m_Node.insertBefore(&child->m_Node, before ? &before->m_Node : nullptr);
+    /* Each one traces the other (jsTrace()) */
+    this->nativeLinked();
+    child->nativeLinked();
     args.rval().set(args[0]);
 
     return true;
@@ -456,6 +459,9 @@ bool JSStyleNode::JS_appendChild(v8::Isolate *cx, JSCallArgs &args)
     }
 
     m_Node.insertBefore(&child->m_Node, nullptr);
+    /* Each one traces the other (jsTrace()) */
+    this->nativeLinked();
+    child->nativeLinked();
     args.rval().set(args[0]);
 
     return true;

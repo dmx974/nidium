@@ -142,6 +142,15 @@ public:
     }
 
     /*
+        The tag of the pointer to a cell in its JS object : V8 gives null to
+        Unwrap() with another tag (the objects of a module that wraps its own),
+        where it compresses its pointers (not on iOS, where only the internal
+        field below tells)
+    */
+    static constexpr v8::CppHeapPointerTag kTag
+        = static_cast<v8::CppHeapPointerTag>(0x4e44);
+
+    /*
         The cell of an object, null if it has none : it's not an object of a
         class of nidium, or its constructor didn't end.
     */
@@ -162,7 +171,7 @@ public:
     static inline JSCell *FromInstance(v8::Local<v8::Object> obj,
                                        v8::Isolate *cx)
     {
-        return v8::Object::Unwrap<v8::CppHeapPointerTag::kDefaultTag, JSCell>(
+        return v8::Object::Unwrap<kTag, JSCell>(
             cx ? cx : v8::Isolate::GetCurrent(), obj);
     }
 
@@ -374,8 +383,7 @@ public:
                 /* Nothing wraps this cell : it's a root */
                 obj->m_CellRoot = new cppgc::Persistent<JSCell>(cell);
             } else {
-                v8::Object::Wrap<v8::CppHeapPointerTag::kDefaultTag>(cx, jsobj,
-                                                                     cell);
+                v8::Object::Wrap<JSCell::kTag>(cx, jsobj, cell);
             }
         }
 
@@ -676,6 +684,27 @@ protected:
     void traceInstance(JSTracer *trc)
     {
         m_Traced.trace(trc);
+    }
+
+    /*
+        To call when this object got a link to another native object that its
+        jsTrace() follows (a child appended to it) : V8 marks while JS runs,
+        and a cell it already traced isn't traced again, so an object only
+        reachable through that new link would be collected. This makes V8
+        trace the cell again if it's marking (what a JSHeap does by itself
+        when it's set).
+    */
+    void nativeLinked()
+    {
+        using cppgc::subtle::HeapConsistency;
+
+        HeapConsistency::WriteBarrierParams params;
+
+        if (m_Cell
+            && HeapConsistency::GetWriteBarrierType(m_Cell, params)
+                   == HeapConsistency::WriteBarrierType::kMarking) {
+            HeapConsistency::SteeleWriteBarrier(params, m_Cell);
+        }
     }
 
     typedef bool (T::*JSCallback)(v8::Isolate *, JSCallArgs &);

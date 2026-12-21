@@ -33,6 +33,7 @@
 
 #include <cppgc/allocation.h>
 #include <cppgc/garbage-collected.h>
+#include <cppgc/heap-consistency.h>
 #include <cppgc/persistent.h>
 #include <cppgc/visitor.h>
 
@@ -131,8 +132,10 @@ public:
         m_Length = str->Utf8Length(cx);
         m_Bytes  = static_cast<char *>(malloc(m_Length + 1));
 
+        /* A lone surrogate (valid in JS) becomes U+FFFD, not bytes that aren't UTF-8 (the same length) */
         str->WriteUtf8(cx, m_Bytes, m_Length + 1,
-                         v8::String::WriteFlags::kNullTerminate);
+                       v8::String::WriteFlags::kNullTerminate
+                           | v8::String::WriteFlags::kReplaceInvalidUtf8);
 
         return m_Bytes;
     }

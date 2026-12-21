@@ -396,3 +396,14 @@ Tests.register("File.readSync utf8 skips a byte order mark", function() {
     new File("File/bom_test.txt").rm();
     Assert.equal(text, "ab");
 });
+
+// A string of JS can have half of a pair (a lone surrogate), which UTF-8 has no bytes for : it's written as U+FFFD
+Tests.register("File.writeSync utf8, a lone surrogate", function() {
+    var f = new File("File/surrogate_test.txt", {encoding: "utf8"});
+    f.openSync("w+");
+    f.writeSync("a\ud800b");
+    f.closeSync();
+    var bytes = new Uint8Array(File.readSync("File/surrogate_test.txt"));
+    new File("File/surrogate_test.txt").rm();
+    Assert.equal(Array.from(bytes).join(" "), "97 239 191 189 98");
+});

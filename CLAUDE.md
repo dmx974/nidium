@@ -205,7 +205,7 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on Windows (release, OpenGL, 2026-12-21): the 242 server tests and the 881 frontend ones (62 suites) all
+Expected on Windows (release, OpenGL, 2026-12-21): the 243 server tests and the 882 frontend ones (62 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS upstream's
 `v8` branch passed, before the merge, the 203 server tests and 418 of the 420 frontend ones (`V8_PORT.md`; one
 less with `-DNIDIUM_STYLO=OFF`: the styled tree of `Display.js`), with Metal; its two OpenGL builds (see
@@ -313,7 +313,7 @@ runner: it's built and tested by hand, as this file says.
   what it found. A run that started isn't cancelled by a push
   (`cancel-in-progress: false`): the pushes that come meanwhile wait, and only the last one runs.
 - Green on both since 2026-12-19, the first builds of this fork on Linux and macOS since the merge of V8: the
-  build, the two gtest targets, the tests of the server (the 242 of Windows and the 8 of ctypes),
+  build, the two gtest targets, the tests of the server (the 243 of Windows and the 8 of ctypes),
   `tests/dom/run.sh interact`, and ten suites of the frontend that need no real GPU, audio device nor font
   (`Tests of the frontend that pass anywhere`). The whole frontend suite runs too and doesn't decide
   (`continue-on-error`). On Linux it has a PulseAudio whose output goes nowhere, for that step only (the runner
@@ -932,6 +932,8 @@ Rules for the code using it (`Binding/JSApi.h` and `Binding/ClassMapper.h` say t
   was found dead. Destructors therefore run when cppgc sweeps, on the thread of the isolate and **in any order**:
   no JS there, and no other native object. A plain pointer to another native object may be one to an object that
   is gone: the first to go tells the others (`WebGLResource::release()`, the items of a `DisplayTree`).
+  The pointer to a cell in its JS object has a tag of nidium's (`JSCell::kTag`): `Unwrap()` gives null for an
+  object that something else wrapped (a native module with objects of its own).
 - What a native object keeps of JS is a `JSHeap<T>` (a `v8::TracedReference`), shown to the collector in its
   `jsTrace()` with `m_Value.trace(trc)` (`NIDIUM_DECL_JSTRACER`), or a `JSPersistent<T>` (a `v8::Global`: a
   root). Never a `v8::Local` nor a raw pointer. `jsTrace()` is called on the thread of the isolate, at any time
@@ -951,6 +953,12 @@ Rules for the code using it (`Binding/JSApi.h` and `Binding/ClassMapper.h` say t
   a canvas otherwise than by being given it by JS (its number, its id, the canvas above or next to another)
   gives JS `JSCanvas::LiveObject(handler)`, which is empty for a canvas the collector found dead and didn't
   delete yet, where `m_JsObj` refers to nothing that can be read.
+- A native object that gets a link to another one, which its `jsTrace()` follows without a `JSHeap` being set
+  (a child given to a canvas, to a node of a tree), calls `nativeLinked()` (`ClassMapper`): V8 marks while JS
+  runs, and a cell it already traced isn't traced again, so what is only reached through the new link would be
+  collected. A `JSHeap` does it by itself when it's set. `JSCanvas` (`add()`, `insertBefore()`, `insertAfter()`),
+  `JSDisplayNode` and `JSStyleNode` call it. Upstream's, here since 2026-12-21, and not seen failing without it:
+  thousands of canvases added while V8 marked, held by nothing else, were all kept by the build before.
 - Event listeners aren't roots: they are traced by their target (`ClassMapperWithEvents::traceEvents()`), so a target
   nobody references is collected with its listeners. One that waits for something calls `root()` until it's done.
 - A mouse or scroll event is only built for a canvas that has a listener for it or an `on<name>` function
@@ -964,8 +972,9 @@ Rules for the code using it (`Binding/JSApi.h` and `Binding/ClassMapper.h` say t
   fields of V8. The first field isn't a slot: it tells an object of nidium from any other.
 - A class is a template of its isolate: `CreateObject()` gives nothing for a class that wasn't registered in the
   isolate that asks. The audio thread registers what its nodes make (`JSAudioNodeBuffers`).
-- `JSAutoByteString` is UTF-8. Use `encodeLatin1()` for binary strings only, and `JSUtils::NewString()` for text
-  coming from the system.
+- `JSAutoByteString` is UTF-8, and always valid UTF-8: half of a surrogate pair, which a string of JS can have,
+  is U+FFFD there. Use `encodeLatin1()` for binary strings only, and `JSUtils::NewString()` for text coming
+  from the system.
 - Each thread has its isolate, independent of the others (`NidiumJS::CreateJSContext()`): a handle is never used
   from another thread, values move with `JSTransferable` or `JSUtils::WriteStructuredClone()`, and
   `JSThread::StopAll()` runs before the main one is destroyed. The audio thread makes its isolate and enters it
@@ -2388,7 +2397,7 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-21): the 242 server tests, the C++ tests (167, and the 79 of `src/Loop`) and the 881
+- Results on V8 (2026-12-21): the 243 server tests, the C++ tests (167, and the 79 of `src/Loop`) and the 882
   frontend tests in 62 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.
