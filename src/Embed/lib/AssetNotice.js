@@ -30,13 +30,16 @@
     install scripts are : the directory of the application by default), detail
     (a line of text : what is shown instead, or what is missing), timeout.
 
-    AssetNotice.missing(files) only lists what isn't there, and
-    AssetNotice.show(options) shows the notice for options.missing.
+    AssetNotice.missing(files) only lists what isn't there,
+    AssetNotice.show(options) shows the notice for options.missing, and
+    AssetNotice.command(options) is the line to run on this platform, which
+    is what the notice shows first and what a click copies.
 */
 
 const OS = require("OS");
 
-const WINDOWS = OS.platform == "win";
+/* OS.platform is "windows" there ("mac", "linux", "ios" elsewhere) */
+const WINDOWS = OS.platform == "windows";
 
 let current = null;
 
@@ -340,6 +343,10 @@ function show(options = {}) {
     return canvas;
 }
 
+function command(options = {}) {
+    return commands(folderOf(options))[0].line;
+}
+
 function check(options = {}) {
     const list = missing(options.files);
 
@@ -356,4 +363,4 @@ function check(options = {}) {
     return false;
 }
 
-module.exports = { check, missing, show, close, get shown() { return current !== null; } };
+module.exports = { check, missing, show, command, close, get shown() { return current !== null; } };

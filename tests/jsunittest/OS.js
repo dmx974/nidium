@@ -67,3 +67,38 @@ Tests.registerAsync("OS a file chosen in openFileDialog() can be read, only that
     });
     Assert(called, "the simulated choice is given at once, as the dialog gives it");
 }, 3000);
+
+/*
+    The notice of the assets an application downloads apart (require("AssetNotice")) gives the
+    command of the platform it runs on. OS.platform is "windows" there : the module compared it
+    with another name, and showed and copied "sh install.sh" for a Command Prompt.
+*/
+Tests.register("OS the notice of missing assets gives the command of the platform", function() {
+    const AssetNotice = require("AssetNotice");
+
+    const missing = AssetNotice.missing(["no/such/file.bin", ["no/such/file.bin", "unittests.nml"]]);
+    Assert.equal(missing.length, 1, "a file that is at one of its places isn't missing");
+    Assert.equal(missing[0], "no/such/file.bin", "what is missing is named by its first place");
+
+    const line = AssetNotice.command({ folder: "/apps/demo/" });
+
+    if (OS.platform == "windows") {
+        Assert.equal(line, 'cd /d "\\apps\\demo" && install.bat', "the command of a Command Prompt");
+    } else {
+        Assert.equal(line, 'cd "/apps/demo" && sh install.sh', "the command of a shell");
+    }
+
+    Assert.strictEqual(AssetNotice.check({ name: "The tests", files: ["unittests.nml"] }), true,
+                       "nothing is missing");
+    Assert.strictEqual(AssetNotice.shown, false, "and nothing is shown");
+
+    try {
+        Assert.strictEqual(AssetNotice.check({ name: "The tests", files: ["no/such/file.bin"], timeout: 0 }),
+                           false, "a file is missing");
+        Assert.strictEqual(AssetNotice.shown, true, "the notice is over the application");
+    } finally {
+        AssetNotice.close();
+    }
+
+    Assert.strictEqual(AssetNotice.shown, false, "close() takes the notice out");
+});
