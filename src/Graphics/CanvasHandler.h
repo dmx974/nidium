@@ -764,6 +764,20 @@ public:
         return (m_ScrollableX || m_ScrollableY);
     }
 
+    /*
+        True when it scrolls along the axis (x, y) scrolls the most, whatever it
+        has to scroll (an element that scrolls what it draws by itself) ; along
+        any axis for a scroll that says nothing yet
+    */
+    bool scrollsAlong(double x, double y)
+    {
+        if (x == 0 && y == 0) {
+            return this->isScrollable();
+        }
+
+        return fabs(y) >= fabs(x) ? m_ScrollableY : m_ScrollableX;
+    }
+
     void scroll(double x, double y);
     /* True when scrolling by (x, y) would move it, along the axis that is scrolled the most */
     bool canScrollBy(double x, double y);

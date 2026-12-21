@@ -6,6 +6,9 @@
 
 /* window.simulateMouse() and the pointerEvents of the canvases */
 
+/* A phone : fingers and no mouse, a screen the system covers a part of, an engine of haptics */
+const PHONE = require("OS").platform == "ios";
+
 function MouseCanvas(parent, left, top, width, height) {
     var c = new Canvas(width, height);
     c.position = "absolute";
@@ -292,6 +295,13 @@ Tests.registerAsync("Mouse window.on gets mousemove, mousedown, mouseup, wheel a
     the wheel) or a key typed in it. window._systemEvent() gives an event as the system does.
 */
 Tests.registerAsync("Mouse the real mouse, wheel and keyboard are ignored for 1 s after simulated input", function(next) {
+    if (PHONE) {
+        // The mouse, the wheel and the keys of SDL : a phone has its fingers, which the tests of touch give
+        Assert.strictEqual(window._systemEvent("move", 60, 61), false);
+        next();
+        return;
+    }
+
     var box = MouseCanvas(document.canvas, 20, 20, 100, 100);
     box.overflow = false;
     box.scrollableY = true;
@@ -452,6 +462,43 @@ Tests.registerAsync("Mouse a finger scrolls what scrolls under it, and its press
 }, 5000);
 
 /*
+    What scrolls takes a gesture along the axis it scrolls only : a finger that goes sideways on what is
+    in a list (a slider) is a drag of it. Until 2026-12-21 the list took it, scrolled by nothing, and the
+    press was let go (seen in the simulator of iOS).
+*/
+Tests.registerAsync("Mouse a finger that goes across what scrolls is a drag, not a scroll", function(next) {
+    var box = MouseCanvas(document.canvas, 20, 20, 200, 100);
+    var content = new Canvas(200, 400);
+    var got = [], moves = 0;
+
+    box.overflow = false;
+    box.scrollableY = true;
+    box.add(content);
+    content.on("mousedown", function(e) { got.push("down"); });
+    content.on("mousemove", function(e) { moves++; });
+    content.on("mouseup", function(e) { got.push(e.cancelled === true ? "cancelled" : "up"); });
+
+    var steps = [function() { window.touch("start", 1, 40, 60); }];
+
+    [50, 60, 70, 80, 90, 100, 110, 120].forEach(function(x) {
+        steps.push(function() { window.touch("move", 1, x, 60); });
+    });
+    steps.push(function() { window.touch("end", 1, 120, 60); });
+
+    MouseSteps(steps, function() {
+        var scrolled = box.scrollTop;
+
+        setTimeout(function() {
+            box.removeFromParent();
+            Assert.equal(scrolled, 0, "nothing scrolled");
+            Assert.equal(got.join(" "), "down up", "the press is kept until the finger lifts");
+            Assert.ok(moves >= 6, "the moves of the finger are the ones of the mouse : " + moves);
+            next();
+        }, 100);
+    });
+}, 5000);
+
+/*
     The click of an element of the framework is made from its mouseup (elements/node.js) : the one of a
     press a scroll took has "cancelled" and is none. Until 2026-12-21 a list scrolled by a finger
     clicked the row the finger came down on (seen in the simulator of iOS, the first platform with fingers).
@@ -516,7 +563,18 @@ Tests.registerAsync("Mouse a press a scroll lets go is no click for an element, 
 */
 Tests.registerAsync("Mouse the top of the safe area is out of the application, as a title bar", function(next) {
     var a = MouseCanvas(document.canvas, 20, 0, 60, 30);
+    // What the system covers for real (nothing on a desktop), which the test leaves as it found it
+    var sides = function() { return ["top", "right", "bottom", "left"].map(function(k) { return window.safeAreaInsets[k]; }); };
+
+    window.keepSafeArea(false);
+
+    var real = sides();
+
+    window.keepSafeArea();
+
     var top = window.contentTop, height = window.innerHeight;
+    // Where the application starts once the top is 47, and once it's left to the application, from where it is now
+    var kept = 47 - real[0], left = -real[0];
     var seen = [], got = [];
     var resized = function(e) { seen.push("resize:" + (height - e.height)); };
     var safe = function(e) { seen.push("safe:" + [e.top, e.right, e.bottom, e.left].join(",")); };
@@ -547,13 +605,15 @@ Tests.registerAsync("Mouse the top of the safe area is out of the application, a
     ], function() {
         window.removeEventListener("resize", resized);
         window.removeEventListener("safeareachange", safe);
-        window._systemEvent("safearea", 0, 0, 0, 0);
+        window._systemEvent("safearea", real[0], real[1], real[2], real[3]);
         window.keepSafeArea();
         a.removeFromParent();
 
-        Assert.equal(states.join(" "), "0:0:0:0:0,0,0,0 47:47:0:0:0,3,34,0 true 0:0:0:0:47,3,34,0 0:0:0:0:0,0,0,0",
+        Assert.equal(states.join(" "),
+                     [`0:0:0:0:0,${real.slice(1).join(",")}`, `${kept}:${kept}:0:0:0,3,34,0`, "true",
+                      `${left}:${left}:0:0:47,3,34,0`, `${left}:${left}:0:0:0,0,0,0`].join(" "),
                      "where the application starts, what it lost in height, where a canvas at its top is, what is still covered");
-        Assert.equal(seen.join(" "), "resize:47 safe:0,3,34,0 resize:0 resize:47 resize:0 safe:0,0,0,0",
+        Assert.equal(seen.join(" "), `resize:${kept} safe:0,3,34,0 resize:${left} resize:${kept} resize:${left} safe:0,0,0,0`,
                      "the application is told its height, then what is still covered");
         Assert.equal(got.join(" "), "30,10,10,10 40,20,20,20", "the mouse and a finger, in the application");
         next();
@@ -585,10 +645,12 @@ Tests.register("Mouse the bars of a phone are kept where there are none, and not
     Assert.equal([window.statusBarText, window.statusBarHidden, window.homeIndicatorHidden, window.edgeGesturesDeferred].join(),
                  was.join());
 
-    // No engine of haptics behind a desktop : asked as on a phone, answered false
-    Assert.strictEqual(window.haptic("light"), false);
-    Assert.strictEqual(window.haptic("success", 0.5), false);
-    Assert.strictEqual(window.haptic([{ time: 0, duration: 0.1, intensity: 1, sharpness: 0.5 }, { time: 0.2 }]), false);
+    // No engine of haptics behind a desktop : asked as on a phone, answered false. A phone says whether it has one
+    var answered = function(value) { return PHONE ? typeof value == "boolean" : value === false; };
+
+    Assert(answered(window.haptic("light")));
+    Assert(answered(window.haptic("success", 0.5)));
+    Assert(answered(window.haptic([{ time: 0, duration: 0.1, intensity: 1, sharpness: 0.5 }, { time: 0.2 }])));
     Assert.strictEqual(window.haptic([]), false, "an empty pattern");
 
     var thrown = [];
