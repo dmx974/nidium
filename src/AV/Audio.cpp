@@ -21,7 +21,13 @@
 #include <unistd.h>
 #include <pthread.h>
 #ifdef __APPLE__
+#include <TargetConditionals.h>
 #include <pthread/qos.h>
+#include <mach/mach.h>
+#include <mach/mach_time.h>
+#include <mach/thread_policy.h>
+#include <os/workgroup.h>
+#include <AudioToolbox/AudioWorkInterval.h>
 #endif
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -134,6 +140,124 @@ Audio::Audio(nl_global *n,
     pthread_create(&m_ThreadQueue, NULL, Audio::queueThread, this);
 }
 
+#ifdef __APPLE__
+/*
+    The thread of the graph works in bursts, a fraction of a millisecond every
+    few : for the scheduler of an Apple processor that is a thread with
+    little to do, which it leaves on an efficiency core or at a low frequency
+    as long as nothing else keeps the machine busy. A block then took twice
+    the time it takes while the other cores are loaded (the piano demo : 1.6 ms
+    of the 5.3 of a block at rest, 4 at worst, with rounds that took a whole
+    block, for 0.7 ms under load), and the device ran out now and then on a
+    machine that did nothing else. It needs what Windows gives it with MMCSS,
+    in the two ways the system has :
+    - the thread says it has a deadline (a time constraint : so much work
+      every period), which makes it a real time thread ;
+    - it has a work interval of its own (AudioWorkIntervalCreate(), what
+      <AudioToolbox/AudioWorkInterval.h> says of a thread whose cadence isn't
+      the one of the IO cycle : this one feeds a ring buffer the device reads
+      when it wants), and says when each burst of work starts, ends and was
+      due : the system then gives it the performance that meets it.
+*/
+struct GraphThreadPriority
+{
+    os_workgroup_interval_t interval = nullptr;
+    os_workgroup_join_token_s token;
+    /* A period (a block), in ticks of mach_absolute_time() */
+    uint64_t period = 0;
+    bool working    = false;
+};
+
+static void BoostGraphThread(double period, GraphThreadPriority *state)
+{
+    mach_timebase_info_data_t timebase;
+
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+    pthread_setname_np("nidium-audio");
+
+    /* NIDIUM_NO_AUDIO_REALTIME=1 : as it was until 2026-12-21, to compare */
+    if (getenv("NIDIUM_NO_AUDIO_REALTIME") || period <= 0
+        || mach_timebase_info(&timebase) != KERN_SUCCESS || !timebase.numer) {
+        return;
+    }
+
+    const bool debug = getenv("NIDIUM_AUDIO_DEBUG") != nullptr;
+    /* Ticks of mach_absolute_time() in a second (they aren't nanoseconds on arm64) */
+    const double ticks = 1e9 * timebase.denom / timebase.numer;
+    /* What the kernel takes : a computation of 50 us to 50 ms, no longer than its constraint */
+    const double work = std::min(std::max(period * 0.5, 100e-6), 20e-3);
+    thread_time_constraint_policy_data_t policy;
+
+    policy.period      = static_cast<uint32_t>(period * ticks);
+    policy.computation = static_cast<uint32_t>(work * ticks);
+    policy.constraint  = static_cast<uint32_t>(std::max(period, work) * ticks);
+    policy.preemptible = 1;
+
+    kern_return_t set
+        = thread_policy_set(pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY,
+                            reinterpret_cast<thread_policy_t>(&policy), THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+    int joined = -1;
+
+    if (__builtin_available(macOS 11.0, iOS 14.0, *)) {
+        os_workgroup_interval_t interval
+            = AudioWorkIntervalCreate("nidium-audio", OS_CLOCK_MACH_ABSOLUTE_TIME, nullptr);
+
+        if (interval) {
+            joined = os_workgroup_join(interval, &state->token);
+
+            if (joined == 0) {
+                state->interval = interval;
+                state->period   = static_cast<uint64_t>(period * ticks);
+            } else {
+                os_release(interval);
+            }
+        }
+    }
+
+    if (debug) {
+        fprintf(stderr, "[audio] the thread of the graph : a deadline every %.2f ms, %.2f ms of work (%s), "
+                        "a work interval (%s)\n",
+                period * 1e3, work * 1e3, set == KERN_SUCCESS ? "set" : "refused",
+                joined == 0 ? "joined" : joined == -1 ? "none" : strerror(joined));
+    }
+}
+
+/* A burst of work starts : the blocks the device has room for, due in a period */
+static inline void BeginGraphWork(GraphThreadPriority *state)
+{
+    if (state->interval && !state->working) {
+        if (__builtin_available(macOS 11.0, iOS 14.0, *)) {
+            uint64_t now = mach_absolute_time();
+
+            state->working = os_workgroup_interval_start(state->interval, now, now + state->period, nullptr) == 0;
+        }
+    }
+}
+
+static inline void EndGraphWork(GraphThreadPriority *state)
+{
+    if (state->working) {
+        if (__builtin_available(macOS 11.0, iOS 14.0, *)) {
+            (void)os_workgroup_interval_finish(state->interval, nullptr);
+        }
+        state->working = false;
+    }
+}
+
+static void RevertGraphThread(GraphThreadPriority *state)
+{
+    EndGraphWork(state);
+
+    if (state->interval) {
+        if (__builtin_available(macOS 11.0, iOS 14.0, *)) {
+            os_workgroup_leave(state->interval, &state->token);
+        }
+        os_release(state->interval);
+        state->interval = nullptr;
+    }
+}
+#endif
+
 void *Audio::queueThread(void *args)
 {
     Audio *audio = static_cast<Audio *>(args);
@@ -141,9 +265,13 @@ void *Audio::queueThread(void *args)
     /* The graph has a deadline of a block : the priority of the audio threads */
     void *priority = WasapiOutput::BoostThreadPriority();
 #elif defined(__APPLE__)
-    /* It feeds the device : before what can wait */
-    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
-    pthread_setname_np("nidium-audio");
+    /* It feeds the device, a block at a time : a thread with a deadline */
+    GraphThreadPriority priority;
+    BoostGraphThread(audio->m_OutputParameters->m_SampleRate > 0
+                         ? static_cast<double>(audio->m_OutputParameters->m_FramesPerBuffer)
+                               / audio->m_OutputParameters->m_SampleRate
+                         : 0,
+                     &priority);
 #endif
 
     while (true) {
@@ -182,6 +310,9 @@ void *Audio::queueThread(void *args)
                     break;
                 }
 
+#ifdef __APPLE__
+                BeginGraphWork(&priority);
+#endif
                 audio->processQueue();
 
                 if (!audio->m_Output->m_Processed) {
@@ -224,6 +355,10 @@ void *Audio::queueThread(void *args)
             pthread_mutex_unlock(&audio->m_RecurseLock);
         }
 
+#ifdef __APPLE__
+        EndGraphWork(&priority);
+#endif
+
         if (audio->m_ThreadShutdown) break;
 
         if (needSpace) {
@@ -245,6 +380,8 @@ void *Audio::queueThread(void *args)
     SPAM(("Exiting queueThread\n"));
 #ifdef _WIN32
     WasapiOutput::RevertThreadPriority(priority);
+#elif defined(__APPLE__)
+    RevertGraphThread(&priority);
 #endif
 
     return NULL;
