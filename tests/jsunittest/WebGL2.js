@@ -203,7 +203,9 @@ Tests.register("WebGL OES_texture_half_float, luminance", function() {
 
     var p = program(gl, "attribute vec2 pos; void main() { gl_Position = vec4(pos, 0.0, 1.0); }",
         "precision mediump float; uniform sampler2D tex; void main() { gl_FragColor = texture2D(tex, vec2(0.5)) * 0.5; }");
+    // Not filtered : that is another extension (OES_texture_half_float_linear), and the texture is black without it
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     quad(gl, p);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     assertColor(readPixel(gl, 2, 2), [191, 0, 128, 128], "half floats sampled");
@@ -711,7 +713,8 @@ Tests.register("WebGL2 context", function() {
     Assert(gl.getParameter(gl.MAX_3D_TEXTURE_SIZE) >= 256, "MAX_3D_TEXTURE_SIZE");
     Assert(gl.getParameter(gl.MAX_UNIFORM_BLOCK_SIZE) >= 16384, "MAX_UNIFORM_BLOCK_SIZE");
     Assert(gl.getParameter(gl.MAX_SAMPLES) >= 4, "MAX_SAMPLES");
-    Assert.equal(gl.getParameter(gl.MAX_ELEMENT_INDEX), 4294967295);
+    // 32 bits indices : all of them, or all but the one that restarts a primitive (Metal)
+    Assert(gl.getParameter(gl.MAX_ELEMENT_INDEX) >= 4294967294, "MAX_ELEMENT_INDEX : " + gl.getParameter(gl.MAX_ELEMENT_INDEX));
     Assert.strictEqual(gl.getParameter(0x1234), null, "unknown parameter");
     gl.getError();
 
@@ -1347,6 +1350,8 @@ Tests.register("WebGL2 blitFramebuffer into an antialiased canvas", function() {
 
 Tests.register("WebGL texImage2D of a 2D canvas : on the GPU when premultiplied, the same pixels", function() {
     var canvas = new Canvas(16, 16);
+    // 16 by 16 pixels whatever the display : the texture a canvas gives has its pixels, not its points
+    canvas.setSurfaceSize(16, 16);
     var ctx = canvas.getContext("2d");
     ctx.fillStyle = "#ff0000";
     ctx.fillRect(0, 0, 16, 8);

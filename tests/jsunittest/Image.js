@@ -229,6 +229,8 @@ Tests.registerAsync("Image.src (more pictures than the budget of decoded pixels)
 
     function png(width, height) {
         var url = new Canvas(width, height);
+        // A file of this size in pixels, whatever the display has per point
+        url.setSurfaceSize(width, height);
         var ctx = url.getContext("2d");
         ctx.fillStyle = "red";
         ctx.fillRect(0, 0, width, height);

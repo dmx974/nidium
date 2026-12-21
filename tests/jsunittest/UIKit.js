@@ -1345,13 +1345,14 @@ Tests.registerAsync("UIKit chart hover over the plot shows the hovered index", f
                 var b = UI.bounds(chart);
                 var d = chart.getDimensions();
                 var p = chart.plot(d.width, d.height);
-                // The middle of the plot : between the 2nd and 3rd of the 4 values
-                var x = b.left + p.x + p.w / 2, y = b.top + p.y + p.h / 2;
+                // Past the middle of the plot, closer to the 3rd of the 4 values than to the 2nd (the middle
+                // itself is where one becomes the other : which one it gave depended on a rounding)
+                var x = b.left + p.x + p.w * 0.6, y = b.top + p.y + p.h / 2;
                 Assert.equal(chart._hover, -1, "nothing hovered at first");
                 window.simulateMouse("move", x, y);
                 setTimeout(function() {
                     try {
-                        Assert.equal(chart._hover, 2, "the hovered index is the middle point : " + chart._hover);
+                        Assert.equal(chart._hover, 2, "the hovered index is the closest point : " + chart._hover);
                         window.simulateMouse("move", 290, 190);
                         setTimeout(function() {
                             try {
@@ -2712,11 +2713,12 @@ Tests.registerAsync("UIKit toggle group single : selected, n-model and required"
 
 // {{{ 3D components
 
+// The pixels of the drawing buffer, which has more than one per point of the canvas on some displays
 function glPixels(el) {
-    var gl = el._gl, c = el._canvas;
+    var gl = el._gl, w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
     el.render();
-    var out = new Uint8Array(c.width * c.height * 4);
-    gl.readPixels(0, 0, c.width, c.height, gl.RGBA, gl.UNSIGNED_BYTE, out);
+    var out = new Uint8Array(w * h * 4);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, out);
     return out;
 }
 
@@ -2891,7 +2893,7 @@ Tests.registerAsync("UIKit chart3d : a surface and a scatter", function(next) {
 }, 9000);
 
 function centerPixel(el) {
-    var px = glPixels(el), c = el._canvas, i = ((c.height >> 1) * c.width + (c.width >> 1)) * 4;
+    var px = glPixels(el), gl = el._gl, w = gl.drawingBufferWidth, i = ((gl.drawingBufferHeight >> 1) * w + (w >> 1)) * 4;
     return [px[i], px[i + 1], px[i + 2]];
 }
 

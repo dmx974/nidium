@@ -1380,7 +1380,10 @@ Tests.register("TextLayout draws the marks on their letters", function() {
 
     // o with a circumflex and a tilde above it : more ink, all of it over the letter
     var marked = draw("o\u0302\u0303");
-    near(marked.lineInfo(0).width, width, 0.5, "The marks take no room");
+    // The width of the letter alone. Within 2 : a font that has no such marks leaves the whole cluster to
+    // another one, whose "o" isn't as wide (Helvetica Neue, then Helvetica : 34.4 and 33.4 at this size),
+    // where a mark that took room would add a quarter of the size
+    near(marked.lineInfo(0).width, width, 2, "The marks take no room");
     Assert(ink(ctx, 0, 0, 200, 120) > letter * 1.15, "The marks are drawn");
     Assert.equal(ink(ctx, 10 + Math.ceil(width) + 6, 0, 100, 120), 0, "Nothing beside the letter");
     Assert.equal(ink(ctx, 0, 0, 4, 120), 0, "Nothing before the letter");
