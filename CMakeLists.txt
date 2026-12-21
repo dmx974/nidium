@@ -109,6 +109,7 @@ set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 set(CMAKE_OBJCXX_EXTENSIONS OFF)
 
 include(cmake/Dependencies.cmake)
+include(cmake/NidiumModule.cmake)
 add_subdirectory(src)
 if(NIDIUM_UNIT_TESTS)
     add_subdirectory(tests/gunittest)

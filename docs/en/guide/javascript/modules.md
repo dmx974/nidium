@@ -1,6 +1,7 @@
 # Modules
 
-Nidium only runs ES modules (`import` / `export`). There is no `require()`, no `module.exports` and no CommonJS.
+Nidium runs ES modules (`import` / `export`). `require()` and CommonJS files are still there too: see
+[The modules of nidium](#the-modules-of-nidium) for how both find what they are asked.
 
 ## Running a module
 
@@ -98,7 +99,10 @@ import { hello } from "./libhello.dylib";     // what the library registered: a 
 new hello("hi");
 ```
 
-It must be built against the version of nidium and of the JavaScript engine (V8 on the `v8` branch) that runs it.
+It must be built against the version of nidium and of the JavaScript engine (V8) that runs it.
+
+Where no library can be loaded (iOS, Windows), and to ship native code with an application, a module is linked
+into the application instead and imported by its name: see [Native modules](native-modules.md).
 
 ## npm packages
 
@@ -109,9 +113,12 @@ import { createApp, h } from "vue";
 import * as THREE from "three/webgpu";
 ```
 
-A package that is only CommonJS (React, as npm publishes it) can't be imported: build the application with a
-bundler that writes ES modules. `tools/vite-plugin-nidium` makes Vite write an application of nidium (an NML file
-and its modules), TypeScript, JSX and the single file components of Vue included: see its `README.md`.
+A package that is only CommonJS (React, as npm publishes it) is imported too: what it exports is the default
+export, and each of its properties a named export (`import { useState } from "react"`). A file is read as CommonJS
+when it's a `.cjs` file, or a file of a package whose `package.json` says `"type": "commonjs"` or that reads like
+one (`module.exports`, `exports.`, `require(`, and no `import` nor `export`). `tools/vite-plugin-nidium` makes Vite
+write an application of nidium (an NML file and its modules), TypeScript, JSX and the single file components of
+Vue included: see its `README.md`.
 
 `process.env.NODE_ENV`, that packages read to choose between their development and production builds, is
 `"development"` in the frontend unless the environment says otherwise.

@@ -77,7 +77,7 @@ cmake --build --preset release    # desktop and server in bin/
   `bin-debug/`; not built on Windows yet), `server` (no frontend, so no graphical dependency), `sanitize` and
   `sanitize-frontend` (see Tests). The builds are independent, all can be built at any time.
 - Options: `NIDIUM_FRONTEND`, `NIDIUM_SERVER`, `NIDIUM_AUDIO`, `NIDIUM_AUDIO_BACKEND` (`cubeb`, the default, or `portaudio`), `NIDIUM_CUBEB_RUST`, `NIDIUM_STYLO`, `NIDIUM_WEBGL`, `NIDIUM_WEBGL_ANGLE`, `NIDIUM_WEBGPU`, `NIDIUM_METAL`, `NIDIUM_VULKAN`, `NIDIUM_UI_CONSOLE`, `NIDIUM_EMBED`,
-  `NIDIUM_GL_DEBUG`, `NIDIUM_SERVER_NO_FORK`, `NIDIUM_SANITIZE`, `NIDIUM_UNIT_TESTS`, `NIDIUM_DEPS_DIR`, `NIDIUM_DEPS_FROZEN`, `NIDIUM_BIN_DIR`.
+  `NIDIUM_GL_DEBUG`, `NIDIUM_SERVER_NO_FORK`, `NIDIUM_SANITIZE`, `NIDIUM_UNIT_TESTS`, `NIDIUM_MODULES`, `NIDIUM_DEPS_DIR`, `NIDIUM_DEPS_FROZEN`, `NIDIUM_BIN_DIR`.
 - The targets are in `src/CMakeLists.txt` (and `src/Loop/CMakeLists.txt`, the loop: `nidiumloop`). `libnidiumcore` is built once per product (`nidiumcore-server`, `nidiumcore-frontend`):
   some of its files depend on `NIDIUM_PRODUCT_FRONTEND`.
 - The dependencies are described in `cmake/Dependencies.cmake` with `nidium_dependency()` (`cmake/NidiumDependency.cmake`):
@@ -205,7 +205,7 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on Windows (release, OpenGL, 2026-12-21): the 243 server tests and the 882 frontend ones (62 suites) all
+Expected on Windows (release, OpenGL, 2026-12-21): the 243 server tests and the 883 frontend ones (63 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS upstream's
 `v8` branch passed, before the merge, the 203 server tests and 418 of the 420 frontend ones (`V8_PORT.md`; one
 less with `-DNIDIUM_STYLO=OFF`: the styled tree of `Display.js`), with Metal; its two OpenGL builds (see
@@ -512,6 +512,22 @@ Other tools:
   directories of `NIDIUM_MODULE_PATH`. A shared library (`.dylib`, `.so`, `NIDIUM_JS_REGISTER_MODULE()`) is
   imported by its path. `load()` still runs a classic script in the global scope. See
   `docs/en/guide/javascript/modules.md`. Only the main context has a loader: `import()` is rejected in a `Thread`.
+  A native module can also be linked into the application (upstream's `0a2ded84`, here since 2026-12-21: the only
+  way where no library is loaded, iOS and Windows): its source ends with `NIDIUM_JS_MODULE("name", Register)`
+  (`Binding/NativeModule.h`: with `NIDIUM_LINKED_MODULE` it registers its name before `main()`,
+  `JSModuleLoader::RegisterLinked()`; without, it's the shared library above), its directory has a
+  `CMakeLists.txt` that calls `nidium_module(<name> SOURCES ...)` (`cmake/NidiumModule.cmake`: compiled with the
+  headers and the options of the core of the frontend, `$<COMPILE_ONLY>`, so CMake 3.27, and linked whole,
+  nothing calls it), and `-DNIDIUM_MODULES=<absolute directories>` lists the ones of a build. Its name is then
+  found after the native modules of nidium and before the packages, by `import`, by `require()`, and by the
+  `nativeModule(name)` function the frontend gives every context (the main one, a `Thread`, the thread of the
+  audio, where nothing is imported): all give the object `Register` filled, made once per context and kept on
+  the global object under a private symbol (`MakeLinked()`). `JSUtils::WithTypedArray<T>()` gives a native the
+  memory of a typed array. `nidium_cargo_library()` (a crate of Rust as a static library) is for the platforms
+  of Apple and was never run here. `tests/jsunittest/Modules` is a module (`hello.cpp`) and its suite
+  (`Modules_linked.js`, which only checks that the name isn't linked in a build without it): after a change,
+  configure a build with `-DNIDIUM_MODULES=<root>/tests/jsunittest/Modules` (the `build/embed` directory of this
+  checkout has it) and run the suite there, 6 tests. `docs/en/guide/javascript/native-modules.md` is the guide.
 - `src/Graphics`: `CanvasHandler` is the node of the tree of elements (position, Yoga layout, events) and owns a
   `CanvasContext`, either 2D (`SkiaContext`/`Canvas2DContext`), WebGL (`Canvas3DContext`) or WebGPU (`JSGPUCanvasContext`, see the WebGPU section). `Frontend::Context` composes the
   tree on screen (`Context::frame()`): Skia draws the 2D canvases in the framebuffer of the window, each run of them
@@ -2401,8 +2417,8 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-21): the 243 server tests, the C++ tests (167, and the 79 of `src/Loop`) and the 882
-  frontend tests in 62 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
+- Results on V8 (2026-12-21): the 243 server tests, the C++ tests (167, and the 79 of `src/Loop`) and the 883
+  frontend tests in 63 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.
   `tests/dom/run.sh` (it runs there since 2026-12-18, see `tests/platform.sh`): `react-todo`, `vue-todo` and

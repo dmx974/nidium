@@ -133,6 +133,23 @@ public:
     static void RegisterNative(const char *name, NativeCallback callback);
     static NativeCallback FindNative(const std::string &name);
 
+    /*
+        A native module linked into the application (NIDIUM_JS_MODULE(), Binding/NativeModule.h) :
+        imported by its name as the ones of nidium are (and given by require()), its |constructor|
+        fills the object it exports once per context. Registered before main() : the registry is made
+        when it's first asked for.
+    */
+    typedef bool (*ModuleConstructor)(v8::Isolate *cx, v8::Local<v8::Object> exports);
+    static bool RegisterLinked(const char *name, ModuleConstructor constructor);
+    static ModuleConstructor FindLinked(const std::string &name);
+    /* The object a linked module exports, made in |cx| (empty, with an exception, when it can't be) */
+    static v8::Local<v8::Object> MakeLinked(v8::Isolate *cx, const std::string &name);
+    /*
+        nativeModule(name), a function of |global| : what a module linked into the application exports,
+        where nothing can be imported (a Thread, the thread of the audio)
+    */
+    static bool DefineNativeModule(v8::Isolate *cx, v8::Local<v8::Object> global);
+
     /* An error of the loader, or what the engine threw */
     struct Failure
     {

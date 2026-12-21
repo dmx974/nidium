@@ -171,10 +171,11 @@ bool JSModule::initNativeEmbedded()
     JSModules::EmbeddedCallback registerCallback
         = JSModules::FindEmbedded(m_Name);
 
-    if (!registerCallback) return false;
-
     v8::HandleScope scope(m_Cx);
-    v8::Local<v8::Object> obj = registerCallback(m_Cx);
+    /* One of nidium, or one linked into the application (the object import and nativeModule() give) */
+    v8::Local<v8::Object> obj = registerCallback
+                                    ? registerCallback(m_Cx)
+                                    : JSModuleLoader::MakeLinked(m_Cx, m_Name);
     if (obj.IsEmpty()) return false;
 
     m_Exports.Reset(m_Cx, obj);
@@ -654,7 +655,9 @@ bool JSModule::findModulePath()
         modulePath = JSModules::FindModuleInPath(this, "embed://lib/");
 
         // Check if module is not a native embedded module
-        if (modulePath.empty() && JSModules::FindEmbedded(m_Name) != nullptr) {
+        if (modulePath.empty()
+            && (JSModules::FindEmbedded(m_Name) != nullptr
+                || JSModuleLoader::FindLinked(m_Name) != nullptr)) {
             m_ModuleType = JSModule::kModuleType_NativeEmbedded;
             modulePath = m_Name;
         }

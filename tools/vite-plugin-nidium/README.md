@@ -58,6 +58,7 @@ NIDIUM=/path/to/nidium/bin/nidium.app npx vite build --watch
 | `run` | `false` | start nidium after each build |
 | `nidium` | `$NIDIUM`, then `nidium` | the executable for `run` |
 | `args` | `[]` | more arguments for nidium |
+| `nativeModules` | `[]` | the names of the native modules linked into the application: they stay imports for nidium (see the guide of native modules) |
 
 ## What it does
 

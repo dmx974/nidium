@@ -178,6 +178,7 @@ if (args["file"]) {
             'Display.js',
             'DB.js', // Only for frontend, because server does not support "cache://"
             'HTTP/HTTPCache.js', // Only the frontend keeps what it loads by its URL
+            'Modules/Modules_linked.js', // Native modules linked into the application : nativeModule() is the frontend's
         ]);
 
         // A build option (NIDIUM_WEBGPU)

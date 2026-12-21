@@ -9,6 +9,7 @@
 #include <functional>
 #include <mutex>
 #include <span>
+#include <type_traits>
 #include <cmath>
 #include <vector>
 
@@ -40,6 +41,82 @@ typedef std::span<v8::Local<v8::Value>> JSCallValues;
 class JSUtils
 {
 public:
+    /* Is |value| a typed array of the kind of T (see TypedArrayData()) */
+    template<typename T>
+    static bool IsTypedArrayOf(v8::Local<v8::Value> value)
+    {
+        if (value.IsEmpty()) {
+            return false;
+        }
+        if constexpr (std::is_same_v<T, float>) {
+            return value->IsFloat32Array();
+        } else if constexpr (std::is_same_v<T, double>) {
+            return value->IsFloat64Array();
+        } else if constexpr (std::is_same_v<T, int32_t>) {
+            return value->IsInt32Array();
+        } else if constexpr (std::is_same_v<T, uint32_t>) {
+            return value->IsUint32Array();
+        } else if constexpr (std::is_same_v<T, int16_t>) {
+            return value->IsInt16Array();
+        } else if constexpr (std::is_same_v<T, uint16_t>) {
+            return value->IsUint16Array();
+        } else if constexpr (std::is_same_v<T, int8_t>) {
+            return value->IsInt8Array();
+        } else if constexpr (std::is_same_v<T, uint8_t>) {
+            return value->IsUint8Array();
+        }
+
+        return false;
+    }
+
+    /*
+        The memory of |value|, a typed array of the kind of T (float : Float32Array, double :
+        Float64Array, int32_t, uint32_t, int16_t, uint16_t, int8_t, uint8_t), and its length in
+        elements ; null when it's something else (nothing is thrown). The pointer is valid until
+        the array is detached or JS runs again. WithTypedArray() does it all.
+    */
+    template<typename T>
+    static T *TypedArrayData(v8::Local<v8::Value> value, size_t *length)
+    {
+        if (!IsTypedArrayOf<T>(value)) {
+            *length = 0;
+            return nullptr;
+        }
+
+        v8::Local<v8::TypedArray> array = value.As<v8::TypedArray>();
+        /* Buffer() gives the array a store of its own (a small one is in the heap of JS until then) */
+        uint8_t *bytes = static_cast<uint8_t *>(array->Buffer()->Data());
+
+        *length = array->Length();
+
+        return bytes ? reinterpret_cast<T *>(bytes + array->ByteOffset()) : nullptr;
+    }
+
+    /*
+        Calls |use|(data, length) with the memory of |value|, a typed array of the kind of T, without
+        a copy : how a native module gives one to C (docs/en/guide/javascript/native-modules.md).
+        |use| may not call the engine. False, with an exception thrown, when |value| isn't such an
+        array, and |use| isn't called. Give C the length too, always.
+    */
+    template<typename T, typename F>
+    static bool WithTypedArray(v8::Isolate *cx, v8::Local<v8::Value> value, F &&use)
+    {
+        if (!IsTypedArrayOf<T>(value)) {
+            JSUtils::ReportError(cx, "Not a typed array of the kind expected (a %s)",
+                                 std::is_same_v<T, float>    ? "Float32Array"
+                                 : std::is_same_v<T, double> ? "Float64Array"
+                                                             : "typed array");
+            return false;
+        }
+
+        size_t length = 0;
+        T *data       = TypedArrayData<T>(value, &length);
+
+        use(data, length);
+
+        return true;
+    }
+
     /*
         Define some read-only numbers. The list ends with a null name.
     */

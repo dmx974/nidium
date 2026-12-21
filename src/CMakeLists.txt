@@ -581,3 +581,5 @@ if(NOT WIN32)
     # The symbols of the executable are used by the native modules
     target_link_options(nidium PRIVATE -rdynamic)
 endif()
+# The native modules linked into the application (NIDIUM_MODULES, cmake/NidiumModule.cmake)
+nidium_link_modules(nidium)

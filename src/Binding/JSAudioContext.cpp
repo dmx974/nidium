@@ -3,6 +3,7 @@
    Use of this source code is governed by a MIT license
    that can be found in the LICENSE file.
 */
+#include "Binding/JSModuleLoader.h"
 #include "Binding/JSAudioContext.h"
 #include "Binding/JSAudioNode.h"
 #include "Binding/JSAudioNodeDSP.h"
@@ -503,6 +504,8 @@ bool JSAudioContext::createContext()
 #ifndef NIDIUM_NO_CTYPES
     JSCTypes::RegisterObject(cx);
 #endif
+    /* What plays may come from a native module linked into the application (a decoder) */
+    JSModuleLoader::DefineNativeModule(cx, cx->GetCurrentContext()->Global());
     JSAudioNodeThreaded::RegisterObject(cx);
     /* An object is made from the template of its class, which each isolate has */
     JSAudioNodeBuffers::RegisterObject(cx);

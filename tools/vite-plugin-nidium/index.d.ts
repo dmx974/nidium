@@ -28,6 +28,8 @@ export interface NidiumOptions {
     nidium?: string;
     /** More arguments for nidium */
     args?: string[];
+    /** The names of the native modules linked into the application: they stay imports, for nidium */
+    nativeModules?: string[];
 }
 
 export default function nidium(options?: NidiumOptions): Plugin;

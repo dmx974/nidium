@@ -43,6 +43,7 @@
     "folder": "javascript",
     "pages": [
         {"file": "modules", "title": "Modules"},
+        {"file": "native-modules", "title": "Native modules"},
         {"file": "devtools", "title": "Debugging with DevTools"},
         {"file": "automation", "title": "Automation: tools and agents"}
     ]

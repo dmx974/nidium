@@ -434,6 +434,10 @@ v8::Local<v8::Context> NidiumJS::CreateJSGlobal(v8::Isolate *cx, NidiumJS *njs)
         v8::Context::Scope cs(context);
 
         JSGlobal::RegisterObject(cx, context->Global(), njs);
+#ifdef NIDIUM_PRODUCT_FRONTEND
+        /* (import and require() work here : nativeModule() is there for the code that runs in a Thread too) */
+        JSModuleLoader::DefineNativeModule(cx, context->Global());
+#endif
     }
 
     return scope.Escape(context);

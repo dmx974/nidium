@@ -44,6 +44,9 @@ function executable(option) {
 }
 
 export default function nidium(options = {}) {
+    /* And the native modules linked into the application (nativeModules: ["greeter"]) */
+    const natives = new Set([...NATIVE_MODULES, ...(options.nativeModules || [])]);
+
     let config = null;
     let running = null;
     const written = [];
@@ -127,7 +130,7 @@ export default function nidium(options = {}) {
         resolveId: {
             order: "pre",
             handler(source) {
-                return NATIVE_MODULES.has(source) ? { id: source, external: true } : null;
+                return natives.has(source) ? { id: source, external: true } : null;
             }
         },
 
