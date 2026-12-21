@@ -150,9 +150,17 @@ GEO.dir = function(lon, lat) {
  */
 GEO.natural = function() {
     if (process.argv.indexOf("--procedural") != -1) return null;
+    // Not installed (install.bat, sh install.sh) : said in the window, and the continents drawn by hand are used
+    const dir = File.statSync("assets/naturalearth")?.isDir ? "assets/" : "../photoreal/assets/";
+    const installed = require("AssetNotice").check({
+        name: /orbit-3d[\\/]?$/.test(String(process.cwd())) ? "Kessler Watch" : "Helios Command",
+        files: [dir + "naturalearth/ne_50m_land.geojson"],
+        detail: "Without the coastlines of Natural Earth, the continents are outlines drawn by hand.",
+    });
+    if (!installed) return null;
     const read = (name) => {
         const out = [];
-        const json = JSON.parse(File.readSync((File.statSync("assets/naturalearth")?.isDir ? "assets/" : "../photoreal/assets/") + "naturalearth/" + name, { encoding: "utf8" }));
+        const json = JSON.parse(File.readSync(dir + "naturalearth/" + name, { encoding: "utf8" }));
         for (const f of json.features) {
             const g = f.geometry;
             if (g.type == "Polygon") out.push(g.coordinates);

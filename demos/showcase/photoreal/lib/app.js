@@ -15,6 +15,20 @@ import { Renderer } from "./renderer.js";
 import { HUD, formatCount } from "./hud.js";
 import { v3, clamp, smoothstep, lerp } from "./math.js";
 
+/*
+ * The assets a showcase downloads apart (install.bat, sh install.sh) : true when each one is there, in the assets
+ * folder of the showcase or in the one the showcases shared before. Otherwise a notice over the window says what is
+ * missing and the command that gets it (the AssetNotice module of nidium), and the showcase doesn't start : the caller
+ * returns. names : the directories under assets/, as "polyhaven/fern_02" or "khronos/CarConcept".
+ */
+export function assetsInstalled(name, names, shared = "../assets/") {
+    return require("AssetNotice").check({
+        name, required: true,
+        files: names.map((n) => ["assets/" + n, shared + n]),
+        detail: `Missing: ${names.length} models, textures and skies of Poly Haven and Khronos (CC0, CC-BY).`,
+    });
+}
+
 export const args = {
     get(name, def) {
         const a = process.argv.find((s) => s.startsWith("--" + name + "="));

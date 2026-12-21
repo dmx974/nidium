@@ -8,7 +8,7 @@
  * Events (globalThis.Photoreal): cut, control, time ({ angle }), lamps ({ on }), timelapse ({ on }).
  */
 
-import { App, args } from "../lib/app.js";
+import { App, args, assetsInstalled } from "../lib/app.js";
 import { loadGLTF, loadImage } from "../lib/gltf.js";
 import { Environment } from "../lib/ibl.js";
 import { Model, Material } from "../lib/renderer.js";
@@ -24,7 +24,17 @@ window.addEventListener("ready", () => {
     main().catch((e) => console.log(`[atelier] ${e.message}\n${e.stack}`));
 });
 
+// What install.bat and sh install.sh download (the entries of this showcase in tools/fetch-assets.js)
+const ASSET_DIRS = [
+    "polyhaven/kloofendal_48d_partly_cloudy_puresky", "polyhaven/Sofa_01", "polyhaven/mid_century_lounge_chair",
+    "polyhaven/modern_coffee_table_02", "polyhaven/potted_plant_02", "polyhaven/ceramic_vase_01",
+    "polyhaven/ceramic_vase_03", "polyhaven/book_encyclopedia_set_01", "polyhaven/modern_ceiling_lamp_01",
+    "polyhaven/wooden_bookshelf_worn", "polyhaven/herringbone_parquet", "polyhaven/white_plaster_02",
+];
+
 async function main() {
+    if (!assetsInstalled("Atelier", ASSET_DIRS)) return;
+
     const shot = (name, duration, p0, p1, t0, t1, fov, aperture) => ({ name, duration, from: { position: p0, target: t0, fov, aperture }, to: { position: p1, target: t1 || t0, fov, aperture } });
     const shots = [
         shot("Morning light", 10, [2.6, 1.5, 2.7], [-1.2, 1.45, 2.8], [-0.5, 1.2, -3], [0.6, 1.2, -3], 50, 1.5),

@@ -254,6 +254,13 @@ class App {
         const entries = [{ name: "copper dreams", builtin: true }];
         const done = () => {
             this.browser.note = entries.length > 1 ? "your own: assets/mods" : "none yet: install.bat or sh install.sh";
+            // No module but the one written in code : said in the window too
+            if (entries.length <= 1 && !flag("selftest")) {
+                require("AssetNotice").show({
+                    name: "Tracker", missing: ["assets/mods"],
+                    detail: "The classics of the demo scene come apart. One song written in code plays meanwhile.",
+                });
+            }
             this.browser.setEntries(entries);
             const asked = arg("song", null);
             let first = entries[0];

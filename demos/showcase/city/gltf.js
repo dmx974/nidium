@@ -14,6 +14,7 @@ const GLTF = {
     ARRAYS: { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array },
 
     load(gl, dir, file, options) {
+        if (!File.statSync(dir + file)) throw new Error(dir + file + " is missing");
         const json = JSON.parse(File.readSync(dir + file, { encoding: "utf8" }));
         const buffers = (json.buffers || []).map((b) => File.readSync(dir + decodeURI(b.uri)));
         return GLTF.parse(gl, json, buffers, dir, file, options);

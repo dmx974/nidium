@@ -163,6 +163,16 @@ async function main() {
         { name: "SUNSET", path: "venice_sunset/venice_sunset_2k.hdr", rotation: 2.4 },
         { name: "NIGHT", path: "modern_buildings_night/modern_buildings_night_2k.hdr", rotation: 0.6 },
     ];
+    // The skies come apart (install.bat, sh install.sh) : nothing is lit without them
+    if (!require("AssetNotice").check({
+        name: "Extrude", required: true,
+        files: ENVS.map((e) => ["assets/polyhaven/" + e.path, "../photoreal/assets/polyhaven/" + e.path]),
+        detail: "Missing: the four HDRI skies of Poly Haven (CC0) that light the scene.",
+    })) {
+        app.status("Assets not installed");
+        return;
+    }
+
     const envs = [];
     async function setEnv(i) {
         if (!envs[i]) {

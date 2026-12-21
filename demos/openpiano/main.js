@@ -15,6 +15,9 @@ const concertos=concerto.filter(p=>File.statSync("assets/"+p.path));
 const library=featured.map(id=>catalogue.find(e=>idOf(e)===id))
     .concat(catalogue.filter(p=>!featured.includes(idOf(p))&&File.statSync("assets/"+p.path)));
 library.splice(1,0,...concertos);
+// The samples come apart (install.bat, sh install.sh): said in the window, six scores play without a sound meanwhile.
+require("AssetNotice").check({name:"OpenPiano",files:["assets/bank.json"],
+    detail:"No sound without the samples of the piano (1.3 GB). Six scores play, silent, meanwhile."});
 
 function report(e){ console.log("[openpiano] "+e+"\n"+e.stack); }
 

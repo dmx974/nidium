@@ -7,7 +7,7 @@
  * Events (globalThis.Photoreal): cut, control, gust ({ strength }), time ({ hour }).
  */
 
-import { App, args } from "../lib/app.js";
+import { App, args, assetsInstalled } from "../lib/app.js";
 import { loadGLTF, loadImage } from "../lib/gltf.js";
 import { Environment } from "../lib/ibl.js";
 import { Model, Material } from "../lib/renderer.js";
@@ -34,7 +34,15 @@ window.addEventListener("ready", () => {
     main().catch((e) => console.log(`[forest] ${e.message}\n${e.stack}`));
 });
 
+// What install.bat and sh install.sh download (the entries of this showcase in tools/fetch-assets.js)
+const ASSET_DIRS = [
+    "polyhaven/misty_pines", "polyhaven/island_tree_02", "polyhaven/fern_02", "polyhaven/grass_medium_02",
+    "polyhaven/shrub_04", "polyhaven/dead_tree_trunk", "polyhaven/boulder_01", "polyhaven/forest_ground_04",
+];
+
 async function main() {
+    if (!assetsInstalled("Forest", ASSET_DIRS)) return;
+
     const P = (x, dy, z) => [x, height(x, z) + dy, z];
     const shot = (name, duration, p0, p1, t0, t1, fov, aperture) => ({
         name, duration, from: () => ({ position: P(...p0), target: P(...t0), fov, aperture }), to: () => ({ position: P(...p1), target: P(...(t1 || t0)), fov, aperture }),

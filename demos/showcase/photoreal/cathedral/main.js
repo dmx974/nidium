@@ -15,7 +15,7 @@
  * timelapse ({ on }), bell ({}) at the start of the crane shot.
  */
 
-import { App, args } from "../lib/app.js";
+import { App, args, assetsInstalled } from "../lib/app.js";
 import { loadGLTF } from "../lib/gltf.js";
 import { loadImage } from "../lib/gltf.js";
 import { Environment } from "../lib/ibl.js";
@@ -44,7 +44,16 @@ window.addEventListener("ready", () => {
     main().catch((e) => console.log(`[cathedral] ${e.message}\n${e.stack}`));
 });
 
+// What install.bat and sh install.sh download (the entries of this showcase in tools/fetch-assets.js)
+const ASSET_DIRS = [
+    "polyhaven/belfast_sunset_puresky", "polyhaven/large_sandstone_blocks", "polyhaven/marble_01",
+    "polyhaven/dark_wooden_planks", "polyhaven/brass_candleholders", "polyhaven/Chandelier_03",
+    "polyhaven/gothic_statue", "polyhaven/large_castle_door",
+];
+
 async function main() {
+    if (!assetsInstalled("Cathedral", ASSET_DIRS)) return;
+
     const shot = (name, duration, p0, p1, t0, t1, fov, aperture) => ({ name, duration, from: { position: p0, target: t0, fov, aperture }, to: { position: p1, target: t1 || t0, fov, aperture } });
     const shots = [
         shot("Crane down the nave", 14, [0.8, 24, -3], [0.6, 2.2, -27], [0, 14, -56], [0, 4, -56], 52, 0.3),

@@ -9,7 +9,7 @@
  * Events (globalThis.Photoreal): cut, control, rain ({ on }), lightning ({ strength }), flicker ({ sign, on }).
  */
 
-import { App, args } from "../lib/app.js";
+import { App, args, assetsInstalled } from "../lib/app.js";
 import { loadGLTF, loadImage } from "../lib/gltf.js";
 import { Environment } from "../lib/ibl.js";
 import { Model, Material } from "../lib/renderer.js";
@@ -33,7 +33,16 @@ window.addEventListener("ready", () => {
     main().catch((e) => console.log(`[night-city] ${e.message}\n${e.stack}`));
 });
 
+// What install.bat and sh install.sh download (the entries of this showcase in tools/fetch-assets.js)
+const ASSET_DIRS = [
+    "polyhaven/shanghai_bund", "polyhaven/modular_urban_apartments_facade", "polyhaven/street_lamp_01",
+    "polyhaven/metal_trash_can", "polyhaven/concrete_road_barrier", "polyhaven/fire_hydrant",
+    "polyhaven/covered_car", "polyhaven/asphalt_02", "polyhaven/brick_wall_10",
+];
+
 async function main() {
+    if (!assetsInstalled("Night City", ASSET_DIRS)) return;
+
     const shot = (name, duration, p0, p1, t0, t1, fov, aperture) => ({
         name, duration, from: { position: p0, target: t0, fov, aperture }, to: { position: p1, target: t1 || t0, fov, aperture },
     });

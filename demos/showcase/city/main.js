@@ -38,6 +38,17 @@ window.addEventListener("ready", () => {
     const R = new Renderer(document.canvas, W, H);
     const gl = R.gl;
 
+    // Without its assets (install.bat, sh install.sh) the city is plainer : said in the window
+    if (process.argv.indexOf("--no-assets") == -1) {
+        require("AssetNotice").check({
+            name: "Neon Bay",
+            files: ["khronos/CarConcept", "polyhaven/kloofendal_48d_partly_cloudy_puresky", "polyhaven/belfast_sunset_puresky",
+                    "polyhaven/kloppenheim_02_puresky", "polyhaven/asphalt_02", "polyhaven/brushed_concrete",
+                    "polyhaven/coast_sand_01", "polyhaven/concrete_wall_008"].map((n) => ASSETS + n),
+            detail: "A car of boxes, gradient skies and plain walls stand for the real ones meanwhile.",
+        });
+    }
+
     // The skies (Poly Haven, CC0): their sun gives the direction and the color of the light
     const HDRI = ASSETS + "polyhaven/";
     const skies = {

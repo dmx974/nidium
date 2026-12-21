@@ -10,7 +10,7 @@
  * Events (globalThis.Photoreal): cut, control, product ({ name }), variant ({ name }), turntable ({ speed }).
  */
 
-import { App, args } from "../lib/app.js";
+import { App, args, assetsInstalled } from "../lib/app.js";
 import { loadGLTF, loadImage } from "../lib/gltf.js";
 import { Environment } from "../lib/ibl.js";
 import { Model, Material, Geometry } from "../lib/renderer.js";
@@ -34,7 +34,15 @@ window.addEventListener("ready", () => {
     main().catch((e) => console.log(`[showroom] ${e.message}\n${e.stack}`));
 });
 
+// What install.bat and sh install.sh download (the entries of this showcase in tools/fetch-assets.js)
+const ASSET_DIRS = [
+    "khronos/CarConcept", "khronos/ChronographWatch", "khronos/ABeautifulGame", "polyhaven/studio_small_09",
+    "polyhaven/photo_studio_loft_hall", "polyhaven/concrete_floor_painted",
+];
+
 async function main() {
+    if (!assetsInstalled("Showroom", ASSET_DIRS)) return;
+
     const state = { product: 0, radius: 2.4, height: 1.4, spin: 0.12, angle: 0, model: null, variant: -1 };
     // The shots of each product, in units of the product (x and z times its radius, y times its height)
     const S_ = (name, duration, p0, p1, t0, t1, fov, aperture) => ({ name, duration, from: () => shot(p0, t0, fov, aperture), to: () => shot(p1, t1 || t0, fov, aperture) });

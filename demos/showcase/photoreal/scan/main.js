@@ -9,7 +9,7 @@
  * Events (globalThis.Photoreal): cut, control, specimen ({ name, triangles }), scan ({ pass }), light ({ yaw, pitch }).
  */
 
-import { App, args } from "../lib/app.js";
+import { App, args, assetsInstalled } from "../lib/app.js";
 import { loadGLTF, loadImage } from "../lib/gltf.js";
 import { Environment } from "../lib/ibl.js";
 import { Model, Material, Geometry } from "../lib/renderer.js";
@@ -32,7 +32,15 @@ window.addEventListener("ready", () => {
     main().catch((e) => console.log(`[scan] ${e.message}\n${e.stack}`));
 });
 
+// What install.bat and sh install.sh download (the entries of this showcase in tools/fetch-assets.js)
+const ASSET_DIRS = [
+    "polyhaven/monochrome_studio_02", "polyhaven/marble_bust_01", "polyhaven/lion_head",
+    "polyhaven/coast_rocks_02", "polyhaven/coastal_cliff_04", "polyhaven/granite_tile_02",
+];
+
 async function main() {
+    if (!assetsInstalled("Scan", ASSET_DIRS)) return;
+
     const state = { index: 0, model: null, h: 1, r: 0.5, light: { yaw: 0.9, pitch: 0.55, dist: 2.6 }, dragLight: false, scan: false, scanT: 0, scanPass: 0 };
     const C = () => [0, PLINTH + state.h * 0.5, 0];
     const shot = (name, duration, p0, p1, fov, aperture) => ({

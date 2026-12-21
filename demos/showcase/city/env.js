@@ -118,7 +118,8 @@ class Environment {
     constructor(gl, path, plain) {
         const t0 = Date.now();
         let hdr;
-        try { hdr = HDR.parse(File.readSync(path)); } catch (e) {
+        // (asked first: reading a file that isn't there is an error in the log, and the notice already said it)
+        try { if (!File.statSync(path)) throw new Error("missing"); hdr = HDR.parse(File.readSync(path)); } catch (e) {
             console.log("[city] " + path + " missing (install.bat or sh install.sh): a plain sky instead");
             hdr = Environment.plainSky(plain || {});
         }
