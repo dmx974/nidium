@@ -162,6 +162,175 @@ TEST(Events, WakeupFromTheCallback)
     NL_destroy(test.net);
 }
 
+// {{{ NL_loop_step()
+#ifndef _WIN32
+#include <poll.h>
+#endif
+
+struct step_test {
+    int timers;
+    int wakeups;
+};
+
+static int step_timer(void *arg)
+{
+    ((struct step_test *)arg)->timers++;
+
+    return 0;
+}
+
+static void step_wakeup(nl_global *net, void *arg)
+{
+    ((struct step_test *)arg)->wakeups++;
+}
+
+// A turn asked not to wait runs nothing that isn't due, and says when the next timer is
+TEST(Events, StepDoesNotWaitForATimer)
+{
+    nl_global *net        = NL_init();
+    struct step_test test = { 0, 0 };
+
+    NL_timer_create(net, 2000, step_timer, &test);
+
+    uint64_t start = wakeup_now_ms();
+    int64_t next   = NL_loop_step(net, 0);
+    uint64_t took  = wakeup_now_ms() - start;
+
+    EXPECT_EQ(test.timers, 0);
+    EXPECT_LT(took, 1000u);
+    EXPECT_GT(next, 0);
+    EXPECT_LE(next, 2000 * 1000000LL);
+
+    // A time that makes no sense is no time at all
+    start = wakeup_now_ms();
+    NL_loop_step(net, -1);
+    EXPECT_LT(wakeup_now_ms() - start, 1000u);
+    EXPECT_EQ(test.timers, 0);
+
+    NL_destroy(net);
+}
+
+// Turns driven from outside, each one waiting what the one before said : what
+// NL_loop_run() does, and what a loop of the system does with its own timer
+TEST(Events, StepsRunTheTimersThatAreDue)
+{
+    nl_global *net        = NL_init();
+    struct step_test test = { 0, 0 };
+
+    NL_timer_create(net, 30, step_timer, &test);
+
+    uint64_t start = wakeup_now_ms();
+    int64_t next   = 0;
+    int turns      = 0;
+
+    while (test.timers == 0 && wakeup_now_ms() - start < 5000) {
+        next = NL_loop_step(net, next);
+        turns++;
+    }
+
+    uint64_t took = wakeup_now_ms() - start;
+
+    EXPECT_EQ(test.timers, 1);
+    // Never before its time (the two readings of the clock are whole milliseconds)
+    EXPECT_GE(took, 29u);
+    EXPECT_LT(took, 5000u);
+    // It waited for it : a turn that doesn't wait would have been one of thousands
+    EXPECT_LT(turns, 100);
+
+    // Ran once
+    NL_loop_step(net, 0);
+    EXPECT_EQ(test.timers, 1);
+
+    NL_destroy(net);
+}
+
+// A wake up ends the wait of a turn, which calls the callbacks, whatever stops the loop says
+TEST(Events, StepIsWokenUp)
+{
+    nl_global *net        = NL_init();
+    struct step_test test = { 0, 0 };
+
+    NL_loop_add_wakeup_callback(net, step_wakeup, &test);
+
+    // Asked before the turn
+    NL_loop_wakeup(net);
+    NL_loop_step(net, 0);
+    EXPECT_EQ(test.wakeups, 1);
+
+    // Not asked : not called
+    NL_loop_step(net, 0);
+    EXPECT_EQ(test.wakeups, 1);
+
+    // A turn doesn't look at what stops NL_loop_run()
+    NL_loop_stop();
+    NL_loop_wakeup(net);
+    NL_loop_step(net, 0);
+    EXPECT_EQ(test.wakeups, 2);
+    nl_running = 1;
+
+    // Asked by another thread while the turn waits, for 10 s unless it's woken up
+    std::thread thread([net]() {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        NL_loop_wakeup(net);
+    });
+
+    uint64_t start = wakeup_now_ms();
+
+    while (test.wakeups == 2 && wakeup_now_ms() - start < 10000) {
+        NL_loop_step(net, (10000 - (int64_t)(wakeup_now_ms() - start)) * 1000000LL);
+    }
+
+    uint64_t took = wakeup_now_ms() - start;
+
+    thread.join();
+
+    EXPECT_EQ(test.wakeups, 3);
+    EXPECT_GE(took, 40u);
+    EXPECT_LT(took, 5000u);
+
+    NL_destroy(net);
+}
+
+// What a loop of the system watches to know when to run a turn
+TEST(Events, LoopDescriptor)
+{
+    nl_global *net = NL_init();
+    int fd         = NL_loop_fd(net);
+
+#ifdef _WIN32
+    // The loop waits on a completion port : nothing to watch
+    EXPECT_EQ(fd, -1);
+#else
+    struct step_test test = { 0, 0 };
+    struct pollfd pfd     = { fd, POLLIN, 0 };
+
+    EXPECT_GE(fd, 0);
+
+    if (fd >= 0) {
+        // Nothing to handle
+        EXPECT_EQ(poll(&pfd, 1, 0), 0);
+
+        NL_loop_add_wakeup_callback(net, step_wakeup, &test);
+        NL_loop_wakeup(net);
+
+        // A wake up is something to handle
+        pfd.revents = 0;
+        EXPECT_EQ(poll(&pfd, 1, 1000), 1);
+        EXPECT_TRUE(pfd.revents & POLLIN);
+
+        NL_loop_step(net, 0);
+        EXPECT_EQ(test.wakeups, 1);
+
+        // Handled
+        pfd.revents = 0;
+        EXPECT_EQ(poll(&pfd, 1, 0), 0);
+    }
+#endif
+
+    NL_destroy(net);
+}
+// }}}
+
 #ifdef _WIN32
 // A wake up is a packet of the completion port wepoll waits on (epoll_wake()) :
 // reported once per packet, with nothing to acknowledge, among the sockets

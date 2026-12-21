@@ -252,85 +252,107 @@ done:
     return handled;
 }
 
-void NL_loop_run(nl_global *net)
+int NL_loop_fd(nl_global *net)
+{
+#ifdef USE_KQUEUE_HANDLER
+    return net->events.kq_fd;
+#elif defined USE_EPOLL_HANDLER
+    return net->events.epoll_fd;
+#else
+    /* wepoll waits on a completion port, which nothing else can watch */
+    return -1;
+#endif
+}
+
+int64_t NL_loop_step(nl_global *net, int64_t timeout_ns)
 {
     int nfd, fd, bitev;
-
     nl_event_descriptor *evd;
+    nl_socket *cursocket;
+    int64_t nexttimeout;
+    int i;
+
+    if (timeout_ns < 0) {
+        timeout_ns = 0;
+    }
+
+    events_shrink(&net->events);
+
+    if (net->events.wakeup == NULL
+        && timeout_ns > (int64_t)NL_WAKEUP_POLL_INTERVAL_MS * 1000000) {
+        timeout_ns = (int64_t)NL_WAKEUP_POLL_INTERVAL_MS * 1000000;
+    }
+
+    if ((nfd = events_poll(&net->events, timeout_ns)) == -1) {
+        nfd = 0;
+    }
+
+    if (net->turn.begin) {
+        net->turn.begin(net, net->turn.arg);
+    }
+
+    for (i = 0; i < nfd; i++) {
+        if ((evd = events_get_current_evd(&net->events, i)) == NULL) {
+            continue;
+        }
+
+        cursocket = NL_EVENT_SOCKET_PTR(evd);
+
+        bitev = events_revent(&net->events, i);
+
+        /* assuming that nl_event_descriptor is the first member */
+        fd = evd->fd;
+
+        switch (evd->type) {
+            case NL_EVENT_SOCKET:
+                nl_loop_dispatch_socket(net, cursocket, bitev);
+                break;
+            case NL_EVENT_DELEGATE:
+                ((struct _nl_fd_delegate *)evd)
+                    ->on_io(fd, bitev, ((struct _nl_fd_delegate *)evd)->data,
+                            net); /* punning */
+                break;
+            case NL_EVENT_WAKEUP:
+                if (net->events.wakeup_ack) {
+                    net->events.wakeup_ack(&net->events);
+                }
+                break;
+            default:
+                break;
+        }
+    }
+
+    /*
+        The flag is cleared before the callback runs : a wake up asked
+        while it runs gives another call.
+    */
+    if (__atomic_exchange_n(&net->wakeup.pending, 0, __ATOMIC_SEQ_CST)) {
+        for (i = 0; i < NL_WAKEUP_CALLBACKS_MAX; i++) {
+            /* A callback can remove itself, or another one */
+            if (net->wakeup.callbacks[i].callback) {
+                net->wakeup.callbacks[i].callback(
+                    net, net->wakeup.callbacks[i].arg);
+            }
+        }
+    }
+
+    nexttimeout = nl_timers_process_ns(net);
+
+    if (net->turn.end) {
+        net->turn.end(net, net->turn.arg);
+    }
+
+    return nexttimeout;
+}
+
+void NL_loop_run(nl_global *net)
+{
     /* In nanoseconds */
     int64_t nexttimeout = 1000000;
-// uint64_t start_monotonic = mach_absolute_time(), end_monotonic;
+
 event_loop:
     while (net->is_running && nl_running) {
-        nl_socket *cursocket;
-        int i;
-
-        events_shrink(&net->events);
-
-        if (net->events.wakeup == NULL
-            && nexttimeout > (int64_t)NL_WAKEUP_POLL_INTERVAL_MS * 1000000) {
-            nexttimeout = (int64_t)NL_WAKEUP_POLL_INTERVAL_MS * 1000000;
-        }
-
-        if ((nfd = events_poll(&net->events, nexttimeout)) == -1) {
-            nfd = 0;
-        }
-
-        if (net->turn.begin) {
-            net->turn.begin(net, net->turn.arg);
-        }
-
-        for (i = 0; i < nfd; i++) {
-            if ((evd = events_get_current_evd(&net->events, i)) == NULL) {
-                continue;
-            }
-
-            cursocket = NL_EVENT_SOCKET_PTR(evd);
-
-            bitev = events_revent(&net->events, i);
-
-            /* assuming that nl_event_descriptor is the first member */
-            fd = evd->fd;
-
-            switch (evd->type) {
-                case NL_EVENT_SOCKET:
-                    nl_loop_dispatch_socket(net, cursocket, bitev);
-                    break;
-                case NL_EVENT_DELEGATE:
-                    ((struct _nl_fd_delegate *)evd)
-                        ->on_io(fd, bitev,
-                                ((struct _nl_fd_delegate *)evd)->data,
-                                net); /* punning */
-                    break;
-                case NL_EVENT_WAKEUP:
-                    if (net->events.wakeup_ack) {
-                        net->events.wakeup_ack(&net->events);
-                    }
-                    break;
-                default:
-                    break;
-            }
-        }
-
-        /*
-            The flag is cleared before the callback runs : a wake up asked
-            while it runs gives another call.
-        */
-        if (__atomic_exchange_n(&net->wakeup.pending, 0, __ATOMIC_SEQ_CST)) {
-            for (i = 0; i < NL_WAKEUP_CALLBACKS_MAX; i++) {
-                /* A callback can remove itself, or another one */
-                if (net->wakeup.callbacks[i].callback) {
-                    net->wakeup.callbacks[i].callback(
-                        net, net->wakeup.callbacks[i].arg);
-                }
-            }
-        }
-
-        nexttimeout = nl_timers_process_ns(net);
-
-        if (net->turn.end) {
-            net->turn.end(net, net->turn.arg);
-        }
+        nexttimeout = NL_loop_step(net, nexttimeout);
     }
 
     if (net->is_running && net->kill_handler && net->kill_handler(0, net)) {

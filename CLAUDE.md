@@ -249,7 +249,7 @@ of the others has its own two files, `cts.<platform>.expected` and `cts2.<platfo
 then compares with and updates: `windows` (the OpenGL of the system, where the others were recorded with ANGLE).
 
 C++ tests (gtest, `tests/gunittest` and `src/Loop/tests`) are built by `-DNIDIUM_UNIT_TESTS=ON`:
-`libnidiumcore-unittests` (167 tests) and `network-unittests` (the loop: 74 tests) in the directory of the executables, all pass.
+`libnidiumcore-unittests` (167 tests) and `network-unittests` (the loop: 79 tests) in the directory of the executables, all pass.
 A test of the loop that stops at a failed assertion leaves its loop, and a thread has one: it's destroyed after
 each test (`unittest_0.cpp`), the next one crashed otherwise. A test that is about time asks the machine first
 (`loop_lateness()` in `unittest_timersng.cpp`): the loop of a virtual machine wakes up milliseconds late. The
@@ -788,6 +788,12 @@ Other tools:
   `network-unittests`. `nl_global::turn` has hooks called around what a
   turn of the loop runs (`begin` after the wait, `end` after the timers), and TLS clients resume the sessions of the
   servers whose certificate they verified (`nl_ssl.c`).
+  `NL_loop_run()` is `NL_loop_step()` in a loop (since 2026-12-21, upstream's libapenetwork `25e4c9f`): one
+  turn, which waits for events for the time it's given at most (0: doesn't wait), handles them, calls the wake
+  up callbacks, runs the timers that are due and returns in how long the next one is. It's for a loop of the
+  system that owns the thread (UIKit's on iOS has to have the main one), which calls it when `NL_loop_fd()`
+  (the kqueue, or epoll; -1 on Windows, where the loop waits on a completion port) is readable or when the time
+  the turn before returned has passed. A turn doesn't look at `NL_loop_stop()`: who calls it does.
   `NL_loop_wakeup()` is its only thread safe function: it interrupts the wait of the loop (`EVFILT_USER` with kqueue, an
   eventfd with epoll, a packet posted to the completion port of wepoll on Windows: `epoll_wake()`, added to the copy
   of wepoll in `third-party/wepoll`, see `tests/bench/loop-wake`), which then calls the wake up callbacks
@@ -2242,7 +2248,7 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-19): the 240 server tests, the C++ tests (167, and the 74 of `src/Loop`) and the 870
+- Results on V8 (2026-12-19): the 240 server tests, the C++ tests (167, and the 79 of `src/Loop`) and the 870
   frontend tests in 62 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.

@@ -14,8 +14,29 @@ extern "C" {
 #endif
 
 
+/* Runs the loop until NL_loop_stop() : what calls it doesn't get back before */
 void NL_loop_run(nl_global *net);
 void NL_loop_stop();
+
+/*
+    One turn of the loop, for a loop of the system that drives this one (a
+    CFRunLoop, which has to own the main thread on iOS) : waits for events
+    for |timeout_ns| at most (0 : doesn't wait), handles them, calls the wake
+    up callbacks if a wake up was asked, and runs the timers that are due.
+    Returns in how many nanoseconds the next timer is due (0 if it's already
+    late) : the time to wait at most before the next turn.
+    NL_loop_run() is this in a loop. A turn doesn't look at what stops the
+    loop (NL_loop_stop()) : who calls it does.
+*/
+int64_t NL_loop_step(nl_global *net, int64_t timeout_ns);
+
+/*
+    A file descriptor that is readable when the loop has events to handle,
+    wake ups included (its kqueue, or epoll) : what a loop of the system
+    watches to call NL_loop_step(). -1 where there's none (Windows : the
+    loop waits on a completion port).
+*/
+int NL_loop_fd(nl_global *net);
 
 /*
     A nested loop limited to some sockets (a debugger paused in a callback of
