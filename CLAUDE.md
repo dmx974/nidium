@@ -103,10 +103,17 @@ cmake --build --preset release    # desktop and server in bin/
   of this checkout: the option is only kept for the time the others take to build.
 - The frontend finds `src/Embed` relatively to its bundle (`<root>/<dir>/nidium.app`), so the executables must be in a
   directory of the root of the sources, unless `NIDIUM_EMBED` is used: `src/Embed` is then an image in the
-  executable (packed by `dir2nvfs`), which runs from anywhere. A script read from it keeps its URL as a name
+  executable, which runs from anywhere. `tools/dir2nvfs.py` packs it (upstream's, here since 2026-12-21: a
+  script, since a build for iOS can't run what it makes, and no shell nor `xxd` on Windows; the tool in C++ it
+  replaces is gone). A script read from it keeps its URL as a name
   (`embed://preload.js`, `Assets::Item::download()`), so that its `import "./dom/index.js"` is looked for in
-  the image. Checked on Linux (2026-12-11: the DOM tests give the same results and `default.nml` starts), not on
-  macOS.
+  the image. It's what a package has (`tools/package.py`) and what iOS runs. Checked on Windows (2026-12-21,
+  `cmake --preset release -B build/embed -DNIDIUM_EMBED=ON -DNIDIUM_DEPS_FROZEN=ON -DNIDIUM_SERVER=OFF
+  -DNIDIUM_BIN_DIR=<root>/build/embed/bin`, then `NIDIUM=build/embed/bin/nidium.exe tests/dom/run.sh`): the
+  879 frontend tests, also with `NIDIUM_NO_JIT=1`, and every suite of `tests/dom`, as with the files on disk.
+  Until then a standard application didn't start in such a build: `require()` read every file of `embed://`
+  as CommonJS, and `preload.js` requires `dom/standard.js`, a module (`JSModules.cpp`: a file that has the
+  syntax of a module is one wherever it's read from). Not built so on Linux nor macOS since the merge of V8.
 - `-DNIDIUM_SERVER_NO_FORK=ON` runs the JS in the main process. Use it to debug: otherwise a crashed worker is restarted
   (with a delay up to 16s), and `lldb` with `follow-fork-mode` ends up with hundreds of processes.
 - `build/<preset>/compile_commands.json` is generated for the editors.

@@ -251,20 +251,16 @@ nidium_core(nidiumcore-frontend NIDIUM_PRODUCT_FRONTEND)
 target_link_libraries(nidiumcore-frontend PUBLIC dep::skia dep::rapidxml)
 
 if(NIDIUM_EMBED)
-    # src/Embed in a NFS image, included by IO/NFSStream.cpp as an array
-    add_executable(dir2nvfs Tools/dir2nvfs.cpp)
-    set_target_properties(dir2nvfs PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-    target_compile_definitions(dir2nvfs PRIVATE DIR2NFS_OUTPUT="${CMAKE_CURRENT_BINARY_DIR}/embed.bin")
-    target_link_libraries(dir2nvfs PRIVATE nidiumcore-server)
-
+    # src/Embed in a NFS image, included by IO/NFSStream.cpp as an array. Made by a script :
+    # nothing is built for the machine that builds (a build for iOS can't run what it makes),
+    # and no shell nor xxd is needed (Windows)
     file(GLOB_RECURSE embed_files CONFIGURE_DEPENDS Embed/*)
     set(embed_header ${CMAKE_CURRENT_BINARY_DIR}/nidium_embed_bin.h)
     add_custom_command(
         OUTPUT ${embed_header}
-        COMMAND dir2nvfs ${CMAKE_CURRENT_SOURCE_DIR}/Embed/
-        COMMAND sh -c "{ echo 'unsigned char embed_bin[] = {'; xxd -i < embed.bin; echo '};'; } > nidium_embed_bin.h"
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-        DEPENDS dir2nvfs ${embed_files}
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/dir2nvfs.py
+                --c-array embed_bin ${CMAKE_CURRENT_SOURCE_DIR}/Embed ${embed_header}
+        DEPENDS ${CMAKE_SOURCE_DIR}/tools/dir2nvfs.py ${embed_files}
         COMMENT "Packaging src/Embed"
         VERBATIM)
     target_sources(nidiumcore-frontend PRIVATE ${embed_header})

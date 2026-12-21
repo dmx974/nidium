@@ -410,8 +410,7 @@ bool JSModule::require(const char *name, v8::Local<v8::Value> *out)
                     and evaluate it synchronously through JSModuleLoader and
                     return its module namespace object.
                 */
-                if (strncmp(fpath, "embed://", 8) != 0
-                    && JSModuleLoader::HasESMSyntax(srcData, srcLen)) {
+                if (JSModuleLoader::HasESMSyntax(srcData, srcLen)) {
                     NidiumJS *njs = NidiumJS::GetObject(cx);
                     JSModuleLoader *loader = njs ? njs->getModuleLoader() : nullptr;
                     if (loader) {
