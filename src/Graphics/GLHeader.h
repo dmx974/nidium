@@ -18,6 +18,23 @@
 /* Only what exists in the core profile */
 #include <OpenGL/gl3.h>
 #include <OpenGL/gl3ext.h>
+
+/*
+    Names OpenGL 4.2 gave to what 4.0 and 3.1 had, which the headers of the
+    system (4.1) don't have : the binding of WebGL 2 on OpenGL asks for them.
+*/
+#ifndef GL_TRANSFORM_FEEDBACK_ACTIVE
+#define GL_TRANSFORM_FEEDBACK_ACTIVE 0x8E24
+#endif
+#ifndef GL_TRANSFORM_FEEDBACK_PAUSED
+#define GL_TRANSFORM_FEEDBACK_PAUSED 0x8E23
+#endif
+#ifndef GL_COPY_READ_BUFFER_BINDING
+#define GL_COPY_READ_BUFFER_BINDING 0x8F36
+#endif
+#ifndef GL_COPY_WRITE_BUFFER_BINDING
+#define GL_COPY_WRITE_BUFFER_BINDING 0x8F37
+#endif
 #elif defined(_WIN32)
 /*
     opengl32.dll only exports OpenGL 1.1. The functions that came after are
