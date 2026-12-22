@@ -72,11 +72,12 @@ fn cascadeSoft(p: vec3f, n: vec3f, i: i32, rnd: f32, count: i32) -> f32 {
     let unit = fr.detail.y; let texel = fr.split[i] * 2.0 * unit; let slope = 1.0 - max(dot(n, fr.key.xyz), 0.0);
     let q = fr.shadow[i] * vec4f(p + n * texel * (0.6 + 1.2 * slope), 1.0); let uv = q.xy * vec2f(0.5, -0.5) + 0.5;
     let least = select(1.2, 1.6, i == 0 || i == 3); var r = least;
-    if (i != 2 && count > 5) {
+    if (i == 0 || (i != 2 && count > 5)) {
         // How far what hides the sun is: the edge of its shadow widens with it, the sun is half a degree wide
-        let reach = min(0.35 / texel, 22.0); let size = vec2f(textureDimensions(shadowTex)); var sum = 0.0; var found = 0.0;
-        for (var k = 0; k < 5; k++) {
-            let a = (f32(k) + rnd) * 2.399963; let d = sqrt((f32(k) + rnd) / 5.0) * reach * unit;
+        // (a frond ten meters up: 9 cm). A phone looks at two places, near enough for a palm
+        let reads = select(5, 2, count == 5); let reach = min(select(0.35, 0.15, count == 5) / texel, 22.0); let size = vec2f(textureDimensions(shadowTex)); var sum = 0.0; var found = 0.0;
+        for (var k = 0; k < reads; k++) {
+            let a = (f32(k) + rnd) * 2.399963; let d = sqrt((f32(k) + rnd / 6.2831853) / f32(reads)) * reach * unit;
             let z = textureLoad(shadowTex, vec2i(clamp(uv + vec2f(cos(a), sin(a)) * d, vec2f(0.0), vec2f(0.9999)) * size), i, 0);
             if (z < q.z - (0.02 + texel) / SHADOW_DEPTH) { sum += z; found += 1.0; }
         }
