@@ -50,9 +50,11 @@ flat in vec4 vA;
 flat in vec4 vB;
 uniform sampler2D uSamples;
 uniform sampler2D uPeaks;
-// Texels per pixel, and the level they are read from (0: the samples)
+// Texels per point, and the level they are read from (0: the samples)
 uniform float uTpp;
 uniform int uLevel;
+// Pixels per point of the display: positions and widths are in points, an edge is smoothed over a pixel
+uniform float uRatio;
 out vec4 frag;
 
 // Distance to a rounded rectangle, negative inside
@@ -76,14 +78,14 @@ vec2 peakAt(float i) {
 void main() {
     int kind = int(vA.x);
     float edge = vA.y > 0.0 ? box(vPos, vRect.zw, vA.y) : -1000.0;
-    float alpha = vColor.a * clamp(0.5 - edge, 0.0, 1.0);
+    float alpha = vColor.a * clamp(0.5 - edge * uRatio, 0.0, 1.0);
     vec3 color = vColor.rgb;
 
     if (kind == 3) {
         // A line from the left of the rectangle, at the height vB.x, to its right, at vB.y; what is under it is tinted
         float slope = (vB.y - vB.x) / max(vRect.z, 0.001);
         float y = vB.x + slope * vPos.x;
-        float line = clamp(1.3 - abs(vPos.y - y) / sqrt(1.0 + slope * slope), 0.0, 1.0);
+        float line = clamp(0.5 + (0.8 - abs(vPos.y - y) / sqrt(1.0 + slope * slope)) * uRatio, 0.0, 1.0);
         alpha = vColor.a * max(line, vPos.y > y ? vB.z : 0.0);
         frag = vec4(color * alpha, alpha);
         return;
@@ -108,8 +110,8 @@ void main() {
             float gain = vA.z;
             // The amplitude this pixel is at, and the texels it covers
             float a = (center - vPos.y) / (halfH * gain);
-            float t0 = vB.y + (vPos.x - 0.5) * uTpp;
-            float t1 = t0 + uTpp;
+            float t0 = vB.y + (vPos.x - 0.5 / uRatio) * uTpp;
+            float t1 = t0 + uTpp / uRatio;
             float f0 = floor(t0);
             float lo;
             float hi;
@@ -143,10 +145,10 @@ void main() {
                 }
             }
 
-            // Pixels out of what the sound covers there: a line at least one pixel thick
+            // Points out of what the sound covers there: a line at least one point thick
             float d = max(lo - a, a - hi) * halfH * gain;
-            float wave = clamp(1.1 - d, 0.0, 1.0);
-            float zero = clamp(1.0 - abs(vPos.y - center), 0.0, 1.0) * 0.22;
+            float wave = clamp(0.5 + (0.6 - d) * uRatio, 0.0, 1.0);
+            float zero = clamp(0.5 + (0.5 - abs(vPos.y - center)) * uRatio, 0.0, 1.0) * 0.22;
             vec3 ink = mix(base, vec3(1.0), selected ? 0.8 : 0.55);
             color = mix(color, ink, max(wave * 0.95, zero));
 
@@ -156,15 +158,15 @@ void main() {
                 float n = floor(t + 0.5);
                 if (n >= 0.0 && n < vB.z) {
                     vec2 to = vec2((t - n) / uTpp, (a - sampleAt(n)) * halfH * gain);
-                    color = mix(color, vec3(1.0), clamp(3.0 - length(to), 0.0, 1.0));
+                    color = mix(color, vec3(1.0), clamp(0.5 + (2.5 - length(to)) * uRatio, 0.0, 1.0));
                 }
             }
         }
 
         if (selected) {
-            color = mix(color, vec3(1.0), clamp(1.5 + edge, 0.0, 1.0));
+            color = mix(color, vec3(1.0), clamp(0.5 + (1.0 + edge) * uRatio, 0.0, 1.0));
         } else {
-            color *= 1.0 - 0.45 * clamp(1.0 + edge, 0.0, 1.0);
+            color *= 1.0 - 0.45 * clamp(0.5 + (0.5 + edge) * uRatio, 0.0, 1.0);
         }
     }
 
@@ -173,7 +175,8 @@ void main() {
 
 class ArrangeGL {
     constructor(canvas) {
-        const gl = this.gl = canvas.getContext("webgl2", { antialias: false, alpha: false, depth: false, stencil: false });
+        const gl = this.gl = canvas.getContext("webgl2", { antialias: false, alpha: false, depth: false, stencil: false,
+            pixelRatio: window.devicePixelRatio || 1 });
 
         if (!gl) {
             throw new Error("WebGL 2 is not available");
@@ -201,7 +204,7 @@ class ArrangeGL {
         }
 
         this.uniforms = {};
-        for (const name of ["uView", "uSamples", "uPeaks", "uTpp", "uLevel"]) {
+        for (const name of ["uView", "uSamples", "uPeaks", "uTpp", "uLevel", "uRatio"]) {
             this.uniforms[name] = gl.getUniformLocation(program, name);
         }
 
@@ -294,6 +297,7 @@ class ArrangeGL {
     draw(background, tpp, level) {
         const gl = this.gl, u = this.uniforms;
 
+        gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
         gl.clearColor(background[0], background[1], background[2], 1);
         gl.clear(gl.COLOR_BUFFER_BIT);
 
@@ -302,6 +306,7 @@ class ArrangeGL {
         gl.useProgram(this.program);
         gl.uniform2f(u.uView, this.width, this.height);
         gl.uniform1f(u.uTpp, tpp);
+        gl.uniform1f(u.uRatio, gl.drawingBufferWidth / this.width);
         gl.uniform1i(u.uLevel, level);
         gl.uniform1i(u.uSamples, 0);
         gl.uniform1i(u.uPeaks, 1);

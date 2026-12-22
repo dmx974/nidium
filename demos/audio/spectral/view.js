@@ -59,6 +59,7 @@ class SpectralView {
             in vec3 v_w; in vec3 v_n; in vec3 v_k;
             uniform vec3 u_eye;
             uniform float u_phase, u_second, u_energy;
+            uniform float u_ratio;      // pixels per point: the lines are as wide on every display
             out vec4 o;
             void main() {
                 float h = v_k.y, age = -v_w.z / ZB;
@@ -74,8 +75,8 @@ class SpectralView {
                 float crest = smoothstep(0.003, 0.03, v_k.x) * smoothstep(0.05, 0.3, h);
                 col += mix(vec3(0.20, 0.85, 0.92), vec3(0.9, 1.0, 1.0), smoothstep(0.6, 1.0, h)) * crest * (0.35 + 0.8 * h);
                 // The floor: a line per decade of frequency, and one per second, which go with the sound
-                float t = log(20.0) / log(10.0) + 3.0 * (v_w.x - X0) / XW, d = abs(fract(t + 0.5) - 0.5) / max(1e-5, fwidth(t));
-                float dj = abs(mod(v_k.z - u_phase + 0.5 * u_second, u_second) - 0.5 * u_second) / max(1e-5, fwidth(v_k.z));
+                float t = log(20.0) / log(10.0) + 3.0 * (v_w.x - X0) / XW, d = abs(fract(t + 0.5) - 0.5) / max(1e-5, fwidth(t) * u_ratio);
+                float dj = abs(mod(v_k.z - u_phase + 0.5 * u_second, u_second) - 0.5 * u_second) / max(1e-5, fwidth(v_k.z) * u_ratio);
                 float grid = max(1.0 - smoothstep(0.0, 1.4, d), 0.6 * (1.0 - smoothstep(0.0, 1.2, dj)));
                 col += vec3(0.20, 0.30, 0.52) * grid * (1.0 - smoothstep(0.0, 0.25, h)) * 0.55;
                 // What is new glows, what is far goes into the dark
@@ -353,7 +354,8 @@ class SpectralView {
     /* ------------------------------------------------------------------------------------------- A frame */
     render() {
         const gl = this.gl, V = SpectralView;
-        gl.viewport(0, 0, this.w, this.h);
+        // (this.w and this.h are points, the drawing buffer has the pixels of the display)
+        gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
         gl.disable(gl.BLEND);
         gl.disable(gl.DEPTH_TEST);
         gl.depthMask(false);
@@ -375,6 +377,7 @@ class SpectralView {
         gl.uniform1f(this.terrain.u.u_second, this.rowRate);
         gl.uniform1f(this.terrain.u.u_phase, head % this.rowRate);
         gl.uniform1f(this.terrain.u.u_energy, this.energy);
+        gl.uniform1f(this.terrain.u.u_ratio, gl.drawingBufferWidth / this.w);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, this.hist);
         gl.bindVertexArray(this.stripVao);

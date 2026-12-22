@@ -358,14 +358,16 @@ async function selftest(app) {
         const x0 = Math.max(0, Math.ceil(a.xOf(clip.start)) + 2), x1 = Math.min(a.cw, Math.floor(a.xOf(clip.end)) - 2);
         const y0 = Math.round(row.y - a.scrollY) + T.clipHead + 3, h = row.h - T.clipHead - 8, w = Math.min(400, x1 - x0);
         if (w <= 0 || h <= 0) return -1;
-        const pixels = new Uint8Array(w * h * 4);
-        gl.readPixels(x0, a.ch - y0 - h, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        // (a clip is placed in points, the picture is read in pixels)
+        const s = gl.drawingBufferWidth / a.cw, pw = Math.round(w * s), ph = Math.round(h * s);
+        const pixels = new Uint8Array(pw * ph * 4);
+        gl.readPixels(Math.round(x0 * s), Math.round((a.ch - y0 - h) * s), pw, ph, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
         const body = clip.track.color.map((c) => c * 0.34 * 255);
         let count = 0;
         for (let i = 0; i < pixels.length; i += 4) {
             if (pixels[i] + pixels[i + 1] + pixels[i + 2] > body[0] + body[1] + body[2] + 60) count++;
         }
-        return count / (w * h);
+        return count / (pw * ph);
     };
 
     const phases = [];

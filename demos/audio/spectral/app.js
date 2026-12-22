@@ -59,7 +59,7 @@ window.addEventListener("ready", () => {
     Object.assign(canvas, { position: "relative", left: 0, top: 0 });
     stage.add(canvas);
     canvas.sendToBack();
-    const gl = canvas.getContext("webgl2", { antialias: true });
+    const gl = canvas.getContext("webgl2", { antialias: true, pixelRatio: window.devicePixelRatio || 1 });
     if (!gl) { console.log("[spectral] WebGL 2 is needed"); hint.textContent = "WebGL 2 is needed"; return; }
     const view = new SpectralView(gl);
     if (view.failed) { console.log("[spectral] the view could not be set up"); return; }
