@@ -2,6 +2,7 @@
  * Where each vertex of a car goes: its doors, its steering wheel, its wheels, what a crash did to it, then the body on
  * its springs, then the road. The same for the eye, the shadows and the frame before.
  */
+import { SOLID_REACH } from "../solid.ts";
 import { WGSL_PIVOTS } from "./crafts.ts";
 import { Joint } from "./parts.ts";
 
@@ -14,7 +15,10 @@ struct Car { p: vec4f, q: vec4f, pp: vec4f, col: vec4f, f: vec4f, d: vec4f, e: v
 `;
 
 export const WGSL_BODY = WGSL_PIVOTS + `
-struct CIn { @location(0) pos: vec3f, @location(1) n: vec2f, @location(2) what: vec4u, @location(3) id: u32 };
+struct CIn { @location(0) pos: vec4f, @location(1) n: vec2f, @location(2) what: u32, @location(3) id: u32 };
+fn placeOf(v: CIn) -> vec3f { return v.pos.xyz * ${SOLID_REACH}.0; }
+// Its part, its material (128 more for what is seen from far), its occlusion, the type of the car
+fn whatOf(v: CIn, c: Car) -> vec4u { let w = v.what >> 16u; return vec4u(w & 15u, ((w >> 4u) & 63u) | ((w >> 3u) & 128u), w >> 11u, u32(c.col.w)); }
 fn octDecode(e: vec2f) -> vec3f { let z = 1.0 - abs(e.x) - abs(e.y); let t = max(-z, 0.0); return normalize(vec3f(e.x + select(t, -t, e.x >= 0.0), e.y + select(t, -t, e.y >= 0.0), z)); }
 // Folds: sharp ridges in no order, between flat parts
 fn dents(p: vec3f) -> f32 {

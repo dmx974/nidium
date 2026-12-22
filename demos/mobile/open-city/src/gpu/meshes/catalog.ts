@@ -7,13 +7,15 @@ import { Material, MeshBuilder, Views } from "./builder.ts";
 import type { Mesh, MeshOptions } from "./builder.ts";
 import * as fittings from "./city/fittings.ts";
 import * as furniture from "./city/furniture.ts";
-import { agave, bush, palm, palmLow, tree } from "./plants.ts";
+import { Bush, Detail, LARGER, Palm, Tree, WIDER, agave, palmLow } from "./plants.ts";
+import type { Plant } from "./plants.ts";
+import { growthAt } from "../shaders/leaves.ts";
 import * as street from "./street.ts";
 
-export type MeshName = "box" | "pane" | "cylinder" | "strip" | "block" | "palm" | "palmFar" | "tree" | "treeFar" | "bush" | "lamp" | "signal"
+export type MeshName = "box" | "pane" | "cylinder" | "cylinderFar" | "poleFar" | "strip" | "block" | "palm" | "palmFar" | "tree" | "treeFar" | "bush" | "lamp" | "signal"
     | "parasol" | "parasolFar" | "lounger" | "hut" | "bench" | "bin" | "hydrant" | "table" | "tableFar" | "machine" | "tank" | "boat"
-    | "palmMiddle" | "treeMiddle" | "bushMiddle" | "bushFar" | "agave" | "planter" | "menu" | "news" | "meter" | "bicycle" | "rubbish"
-    | "palmLow" | "treeLow" | "cooler" | "pipe" | "wallLamp" | "meters" | "dish" | "pole" | "wire";
+    | "palmMiddle" | "palmThin" | "palmSparse" | "palmBare" | "treeMiddle" | "treeThin" | "treeSparse" | "bushMiddle" | "bushFar" | "agave" | "planter" | "menu" | "news" | "meter" | "bicycle" | "rubbish"
+    | "palmLow" | "treeLow" | "bushLow" | "cooler" | "pipe" | "wallLamp" | "meters" | "dish" | "pole" | "wire";
 
 export interface Catalog {
     readonly builder: MeshBuilder;
@@ -29,36 +31,62 @@ export function buildCatalog(seed: number): Catalog {
     };
     const { Eye, Near, Middle, Far, Env } = Views;
 
-    add("box", { radius: 0 }, () => mb.paint(Material.Matte, 1, 1, 1).box(0, 0, 0, 1, 1, 1));
-    /* A box one sees through: it has a pipeline of its own */
-    add("pane", { radius: 0 }, () => mb.paint(Material.Matte, 1, 1, 1).box(0, 0, 0, 1, 1, 1));
-    /* Its material (metal) tells the shader of the facades that the wall is round */
-    add("cylinder", { radius: 0 }, () => mb.paint(Material.Metal, 1, 1, 1).lathe(0, -0.5, 0, [[0.5, 0], [0.5, 1], [0, 1]], 32));
-    add("strip", { radius: 0, views: Eye | Env }, () => mb.paint(Material.Matte, 1, 1, 1).box(0, 0, 0, 1, 1, 1));
-    add("block", { views: Eye | Env }, () => street.block(mb));
-
     /* What replaces a mesh from a distance on; it can be replaced in its turn */
     const chain = (...list: readonly (readonly [mesh: Mesh, from: number])[]): void => list.forEach(([mesh], k) => {
         if (k + 1 < list.length) { mesh.next = list[k + 1][0].id; mesh.lodDistance = list[k + 1][1]; }
     });
-    chain(
-        [add("palm", { views: Eye | Near }, () => palm(mb, random, 34, 58, 12)), 0],
-        [add("palmMiddle", { views: Eye | Near | Middle }, () => palm(mb, random, 28, 42, 7)), 26],
-        [add("palmFar", { views: Eye | Middle }, () => palm(mb, random, 22, 22, 4)), 60],
-        [add("palmLow", { views: Eye | Far | Env }, () => palmLow(mb)), 190]
-    );
-    chain(
-        [add("tree", { views: Eye | Near }, () => tree(mb, random, 7200, 10)), 0],
-        [add("treeMiddle", { views: Eye | Near | Middle }, () => tree(mb, random, 4000, 6)), 26],
-        [add("treeFar", { views: Eye | Middle }, () => tree(mb, random, 1000, 4)), 55],
-        [add("treeLow", { views: Eye | Far | Env, far: 520 }, () => tree(mb, new Random(seed + 1), 110, 3, true)), 170]
-    );
-    chain(
-        [add("bush", { views: Eye | Near }, () => bush(mb, random, true, true)), 0],
-        [add("bushMiddle", { views: Eye | Near }, () => bush(mb, random, true)), 7],
-        [add("bushFar", { views: Eye | Near | Middle, far: 140 }, () => bush(mb, random, false)), 24]
-    );
-    add("agave", { views: Eye | Near, far: 70 }, () => agave(mb, random));
+    /*
+     * A plant: its fine mesh until "plain" meters, then the other one, all of its leaves, then this part of them; the
+     * last ones have a triangle per leaf. The leaves grow from "grows" meters on. They are the first meshes, what their
+     * leaves have besides is in a short buffer
+     */
+    type Less = readonly (readonly [name: MeshName, part: number])[];
+    const plant = (made: Plant, power: number, grows: number, plain: number, options: MeshOptions, fine: MeshName, whole: MeshName, less: Less, bare: Less): Mesh => {
+        const shares = [...less, ...bare].map(([, part]) => part), most = growthAt(shares[shares.length - 1], power);
+        const level = (part: number): MeshOptions => ({ ...options, leaves: { from: grows, least: part < 1 ? growthAt(part, power) : 1, most } });
+        made.make(mb, Detail.Fine)(0, made.leaves);
+        const first = all[fine] = mb.finish(fine, level(1));
+        first.fine = true;
+        /* The first leaves of the list are the ones that stay the longest */
+        const levels = (detail: Detail, list: Less): Mesh[] => {
+            const leaf = made.make(mb, detail), ends: number[] = [];
+            let done = 0;
+            for (const [, part] of [...list].reverse()) {
+                const to = Math.ceil(made.leaves * part);
+                leaf(done, to);
+                ends.unshift(mb.indices.length);
+                done = to;
+            }
+            const whole = all[list[0][0]] = mb.finish(list[0][0], level(list[0][1]));
+            return [whole, ...list.slice(1).map(([name, part], k) => all[name] = mb.beginning(name, whole, ends[k + 1], level(part)))];
+        };
+        const second = levels(Detail.Plain, [[whole, 1], ...less]), third = bare.length ? levels(Detail.Bare, bare) : [];
+        /* Another way to make the leaves: both for a while */
+        if (third.length) second[second.length - 1].fade = 0.15;
+        const others = [...second.slice(1), ...third];
+        chain([first, 0], [second[0], plain], ...others.map((mesh, k) => [mesh, grows * growthAt(shares[k], power)] as const));
+        return others[others.length - 1];
+    };
+    {
+        const last = plant(new Palm(random), WIDER, 30, 16, { views: Eye | Near | Middle }, "palm", "palmMiddle", [["palmFar", 0.6]], [["palmThin", 0.36], ["palmSparse", 0.22], ["palmBare", 0.15]]);
+        const low = add("palmLow", { views: Eye | Far | Env }, () => palmLow(mb));
+        chain([last, 0], [low, 230]);
+        last.fade = 0.15;
+    }
+    plant(new Tree(random), LARGER, 46, 14, { views: Views.Eye | Near | Middle | Far | Env, far: 520 }, "tree", "treeMiddle", [], [["treeFar", 0.9], ["treeThin", 0.45], ["treeSparse", 0.15], ["treeLow", 0.04]]);
+    plant(new Bush(random), LARGER, 10, 5, { views: Eye | Near | Middle, far: 140 }, "bush", "bushMiddle", [["bushFar", 0.25], ["bushLow", 0.07]], []);
+
+    add("box", { radius: 0 }, () => mb.paint(Material.Matte, 1, 1, 1).box(0, 0, 0, 1, 1, 1));
+    /* A box one sees through: it has a pipeline of its own */
+    add("pane", { radius: 0 }, () => mb.paint(Material.Matte, 1, 1, 1).box(0, 0, 0, 1, 1, 1));
+    /* Its material (metal) tells the shader of the facades that the wall is round */
+    const cylinder = (sides: number) => (): void => { mb.paint(Material.Metal, 1, 1, 1).lathe(0, -0.5, 0, [[0.5, 0], [0.5, 1], [0, 1]], sides); };
+    /* From this many times its radius its sides aren't seen */
+    chain([add("cylinder", { radius: 0 }, cylinder(32)), 0], [add("cylinderFar", { radius: 0 }, cylinder(12)), 60]);
+    add("strip", { radius: 0, views: Eye | Env }, () => mb.paint(Material.Matte, 1, 1, 1).box(0, 0, 0, 1, 1, 1));
+    add("block", { views: Eye | Env }, () => street.block(mb));
+
+    add("agave", { views: Eye | Near, far: 70, leaves: { from: 0, least: 1, most: 1 } }, () => agave(mb, random));
 
     add("lamp", { views: Eye | Near | Middle, far: 420 }, () => street.streetLamp(mb));
     add("signal", { views: Eye | Near | Middle, far: 260 }, () => street.trafficLight(mb));
@@ -86,7 +114,10 @@ export function buildCatalog(seed: number): Catalog {
     add("wallLamp", { views: Eye | Near, far: 80 }, () => fittings.wallLamp(mb));
     add("meters", { views: Eye | Near, far: 60 }, () => fittings.meters(mb));
     add("dish", { views: Eye | Near, far: 120 }, () => fittings.dish(mb));
-    add("pole", { views: Eye | Near | Middle, far: 320 }, () => fittings.pole(mb));
+    chain(
+        [add("pole", { views: Eye | Near }, () => fittings.pole(mb, true)), 0],
+        [add("poleFar", { views: Eye | Near | Middle, far: 320 }, () => fittings.pole(mb, false)), 22]
+    );
     add("wire", { views: Eye, far: 170 }, () => fittings.wire(mb));
     add("machine", { views: Eye | Middle, far: 260 }, () => street.roofMachine(mb));
     add("tank", { views: Eye | Middle | Far }, () => street.waterTank(mb));

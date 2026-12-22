@@ -23,17 +23,17 @@ fn offCraft(what: u32, p: vec3f, s: Shape) -> bool {
 
 const VS = `
 @vertex fn vs(v: CIn) -> COut {
-    let id = carOf(v.id); let c = cars[id]; let s = shapes[v.what.w]; let ln = octDecode(v.n);
-    let m = moved(v.pos, ln, v.what.x, c, s, c.q.w); let w = rotY(m.p, c.p.w) + c.p.xyz;
+    let id = carOf(v.id); let c = cars[id]; let what = whatOf(v, c); let s = shapes[what.w]; let ln = octDecode(v.n); let p = placeOf(v);
+    let m = moved(p, ln, what.x, c, s, c.q.w); let w = rotY(m.p, c.p.w) + c.p.xyz;
     var o: COut; o.wp = w; o.pos = fr.viewProj * vec4f(w, 1.0); o.cur = fr.viewProjU * vec4f(w, 1.0); o.prev = fr.prevViewProj * vec4f(rotY(m.p, c.pp.w) + c.pp.xyz, 1.0);
-    o.n = rotY(m.n, c.p.w); o.lp = v.pos; o.ln = ln; o.ao = f32(v.what.z) / 255.0; o.id = v.id; o.what = v.what; return o;
+    o.n = rotY(m.n, c.p.w); o.lp = p; o.ln = ln; o.ao = f32(what.z) / 31.0; o.id = v.id; o.what = what; return o;
 }`;
 
 export const WGSL_CARS_DEPTH = WGSL_FRAME + WGSL_SHAPE + WGSL_CAR_DATA + WGSL_BODY + WGSL_FADE + `
 struct DOut { @builtin(position) pos: vec4f, @location(0) lp: vec3f, @location(1) @interpolate(flat) what: vec4u };
 @vertex fn vs(v: CIn) -> DOut {
-    let c = cars[carOf(v.id)]; let m = moved(v.pos, vec3f(0.0, 1.0, 0.0), v.what.x, c, shapes[v.what.w], c.q.w);
-    return DOut(fr.viewProj * vec4f(rotY(m.p, c.p.w) + c.p.xyz, 1.0), v.pos, v.what);
+    let c = cars[carOf(v.id)]; let what = whatOf(v, c); let p = placeOf(v); let m = moved(p, vec3f(0.0, 1.0, 0.0), what.x, c, shapes[what.w], c.q.w);
+    return DOut(fr.viewProj * vec4f(rotY(m.p, c.p.w) + c.p.xyz, 1.0), p, what);
 }
 // The sun comes in by the windows of the near ones
 @fragment fn fsNear(i: DOut) { if (i.what.y == ${Stuff.Skin}u && min(glassCut(i.lp, shapes[i.what.w]), cockpit(i.lp, shapes[i.what.w])) < 0.0) { discard; } if (offCraft(i.what.y, i.lp, shapes[i.what.w])) { discard; } }`;

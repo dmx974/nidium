@@ -1,6 +1,7 @@
 /*
  * The roads, the sand, the rocks (one mesh), and the blocks with their sidewalks.
  */
+import { WGSL_WHICH } from "./leaves.ts";
 import { WGSL_LIGHT } from "./light.ts";
 import { Stuffs } from "./materials/make.ts";
 import { stuffBindings } from "./materials/read.ts";
@@ -163,13 +164,13 @@ fn look(i: VOut) -> Surf {
     return vec4f(haze(c, i.wp), 1.0);
 }`;
 
-export const WGSL_SLAB = WGSL_LIGHT + stuffBindings(1) + `
+export const WGSL_SLAB = WGSL_LIGHT + WGSL_WHICH + stuffBindings(1) + `
 struct Inst { a: vec4f, b: vec4f, c: vec4f, d: vec4f };
 @group(1) @binding(0) var<storage, read> insts: array<Inst>;
 struct VIn { @location(0) pos: vec3f, @location(1) n: vec4f, @location(2) col: vec4f, @location(3) id: u32 };
 struct VOut { @builtin(position) pos: vec4f, @location(0) wp: vec3f, @location(1) cur: vec4f, @location(2) prev: vec4f, @location(3) n: vec3f, @location(4) lp: vec3f, @location(5) @interpolate(flat) d: vec4f, @location(6) @interpolate(flat) size: vec4f };
 @vertex fn vs(v: VIn) -> VOut {
-    let i = insts[v.id]; var o: VOut; let p = v.pos * i.b.xyz + i.a.xyz;
+    let i = insts[whichOf(v.id)]; var o: VOut; let p = v.pos * i.b.xyz + i.a.xyz;
     o.wp = p; o.pos = fr.viewProj * vec4f(p, 1.0); o.cur = fr.viewProjU * vec4f(p, 1.0); o.prev = fr.prevViewProj * vec4f(p, 1.0);
     o.n = v.n.xyz; o.lp = v.pos * i.b.xyz; o.d = i.d; o.size = vec4f(i.c.xy, v.col.a, 0.0); return o;
 }

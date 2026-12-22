@@ -2,8 +2,10 @@
  * What doesn't move. The GPU finds what each view sees and fills the draws: a call per mesh, whatever the city has.
  */
 import type { Instances } from "../world/instances.ts";
+import type { Occluders } from "../world/occluders.ts";
 import type { Gpu } from "./gpu.ts";
-import { VERTEX_BYTES, Views as Seen } from "./meshes/builder.ts";
+import { Horizon } from "./horizon.ts";
+import { LEAF_BYTES, VERTEX_BYTES, Views as Seen } from "./meshes/builder.ts";
 import type { Catalog, MeshName } from "./meshes/catalog.ts";
 import { STUFF_SLOTS, stuffResources } from "./materials.ts";
 import type { Materials } from "./materials.ts";
@@ -16,14 +18,13 @@ import { CLOSE, CULL_BYTES, VIEWS } from "./views.ts";
 import type { Views } from "./views.ts";
 
 const SLABS: readonly MeshName[] = ["strip", "block"];
-/* The camera goes through them */
-const LEAVES: readonly MeshName[] = ["palm", "palmMiddle", "palmFar", "palmLow", "tree", "treeMiddle", "treeFar", "treeLow", "bush", "bushMiddle", "bushFar", "agave"];
 /* What has only one side, or is seen from both */
 const THIN: readonly MeshName[] = ["parasol", "parasolFar", "table", "tableFar", "lounger", "boat"];
 const ARGS = 5;
 /* On a phone, whose picture has fewer pixels, the lighter versions of a mesh come at this part of their distance */
-const SOONER = 0.5;
-const INFO = 8, INFO_LOD = 3;
+const SOONER = 0.7;
+const NONE = { from: 0, least: 1, most: 1 };
+const INFO = 12, INFO_LOD = 3, INFO_GROWS = 8;
 
 interface Draw { readonly mesh: number; readonly offset: number; readonly views: number; readonly kind: "solid" | "slab" | "thin" | "glass" | "leaves" }
 
@@ -33,6 +34,7 @@ const VERTICES: GPUVertexBufferLayout = {
         { shaderLocation: 2, offset: 16, format: "unorm8x4" }
     ]
 };
+const LEAF_VERTICES: GPUVertexBufferLayout = { arrayStride: LEAF_BYTES, attributes: [{ shaderLocation: 4, offset: 0, format: "snorm8x4" }] };
 /* The number of the instance */
 export const INSTANCE: GPUVertexBufferLayout = { arrayStride: 4, stepMode: "instance", attributes: [{ shaderLocation: 3, offset: 0, format: "uint32" }] };
 
@@ -42,7 +44,8 @@ export const INSTANCE: GPUVertexBufferLayout = { arrayStride: 4, stepMode: "inst
  */
 const ENTRIES: Record<Draw["kind"], string> = { solid: "fs", slab: "fs", thin: "fs", glass: "fsGlass", leaves: "fsLeaves" };
 const ORDER: Record<Draw["kind"], number> = { solid: 0, slab: 1, thin: 2, glass: 3, leaves: 4 };
-const kindOf = (name: MeshName): Draw["kind"] => SLABS.includes(name) ? "slab" : LEAVES.includes(name) ? "leaves" : THIN.includes(name) ? "thin" : name == "pane" ? "glass" : "solid";
+/* The plants have leaves the camera goes through, the last one of a palm too */
+const kindOf = (name: MeshName, leaves: boolean): Draw["kind"] => leaves || name == "palmLow" ? "leaves" : SLABS.includes(name) ? "slab" : THIN.includes(name) ? "thin" : name == "pane" ? "glass" : "solid";
 
 /* What of the city is drawn: what hides all that is behind it, or what the light goes through (glass, leaves) */
 export enum Part { All, Solid, Cut }
@@ -51,7 +54,10 @@ const partOf = (kind: Draw["kind"]): Part => kind == "glass" || kind == "leaves"
 type Kinds = Record<Draw["kind"], GPURenderPipeline>;
 
 export class CityPass {
+    /* What the buildings hide: the cars ask it too */
+    readonly horizon: Horizon;
     private readonly vertices: GPUBuffer;
+    private readonly leaves: GPUBuffer;
     private readonly indices: GPUBuffer;
     private readonly args: GPUBuffer;
     private readonly emptyArgs: GPUBuffer;
@@ -61,6 +67,7 @@ export class CityPass {
     private readonly group: GPUBindGroup;
     private readonly layout: GPUBindGroupLayout;
     private readonly draws: Draw[] = [];
+    private readonly meshes: Catalog["builder"]["meshes"];
     private readonly meshCount: number;
     private readonly room: number;
     private readonly infos: Float32Array<ArrayBuffer>;
@@ -70,9 +77,10 @@ export class CityPass {
     private cull!: GPUComputePipeline;
     private pipelines!: Record<Target.Eye | Target.Environment | Target.Shadow, Kinds>;
 
-    constructor(private readonly gpu: Gpu, catalog: Catalog, instances: Instances, materials: Materials) {
+    constructor(private readonly gpu: Gpu, catalog: Catalog, instances: Instances, materials: Materials, occluders: Occluders) {
         const { builder } = catalog, { meshes } = builder, storage = GPUBufferUsage.STORAGE;
         this.count = instances.count;
+        this.meshes = meshes;
         this.meshCount = meshes.length;
         /* The most there can be of each mesh, its far version included */
         const most = new Array<number>(meshes.length).fill(0);
@@ -81,15 +89,18 @@ export class CityPass {
         const infos = this.infos = new Float32Array(meshes.length * INFO), empty = new Uint32Array(VIEWS * meshes.length * ARGS);
         let base = 0;
         for (const m of meshes) {
-            infos.set([m.center, m.radius, m.next, m.lodDistance, m.far, m.views, base, 1], m.id * INFO);
+            const { from, least, most: end } = m.leaves || NONE;
+            infos.set([m.center, m.radius, m.next, m.lodDistance, m.far, m.views, base, 1, from, least, end, m.fade], m.id * INFO);
             for (let v = 0; v < VIEWS; v++) empty.set([m.count, 0, m.first, 0, 0], (v * meshes.length + m.id) * ARGS);
-            this.draws.push({ mesh: m.id, offset: base, views: m.views, kind: kindOf(m.name as MeshName) });
+            this.draws.push({ mesh: m.id, offset: base, views: m.views, kind: kindOf(m.name as MeshName, m.leaves != null) });
             base += most[m.id];
         }
         this.room = base;
         this.draws.sort((a, b) => ORDER[a.kind] - ORDER[b.kind]);
 
         this.vertices = gpu.buffer("city vertices", builder.vertices.byteLength, GPUBufferUsage.VERTEX, builder.vertices);
+        const { leafOffsets } = builder;
+        this.leaves = gpu.buffer("leaves", leafOffsets.byteLength, GPUBufferUsage.VERTEX, leafOffsets);
         const indices = new Uint32Array(builder.indices);
         this.indices = gpu.buffer("city indices", indices.byteLength, GPUBufferUsage.INDEX, indices);
         const data = instances.data.subarray(0, this.count * 16), ids = instances.meshes.subarray(0, this.count);
@@ -99,10 +110,12 @@ export class CityPass {
         this.emptyArgs = gpu.buffer("no draws", empty.byteLength, GPUBufferUsage.COPY_SRC, empty);
         this.visible = gpu.buffer("visible instances", VIEWS * base * 4, storage | GPUBufferUsage.VERTEX);
         this.views = gpu.uniform("culling of the city", VIEWS * CULL_BYTES / 4);
-        const layout = gpu.layout("culling", GPUShaderStage.COMPUTE, ["read", "read", "read", "write", "write", "view"]);
+        const horizon = this.horizon = new Horizon(gpu, occluders);
+        const layout = gpu.layout("culling", GPUShaderStage.COMPUTE, ["read", "read", "read", "write", "write", "view", "uniform", "uniform", "read"]);
         this.culling = {
             layout, group: gpu.group("culling", layout, [
-                { buffer: list }, { buffer: kinds }, { buffer: info }, { buffer: this.args }, { buffer: this.visible }, { buffer: this.views, size: CULL_BYTES }
+                { buffer: list }, { buffer: kinds }, { buffer: info }, { buffer: this.args }, { buffer: this.visible }, { buffer: this.views, size: CULL_BYTES },
+                { buffer: this.views, size: CULL_BYTES }, { buffer: horizon.look }, { buffer: horizon.rays }
             ])
         };
         this.layout = gpu.layout("instances", GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, ["read", ...STUFF_SLOTS]);
@@ -110,9 +123,9 @@ export class CityPass {
     }
 
     async prepare(scene: SceneGroup): Promise<void> {
-        const { gpu } = this, buffers = [VERTICES, INSTANCE];
+        const { gpu } = this;
         const make = (target: Target, kind: Draw["kind"]): Promise<GPURenderPipeline> => scenePipeline(gpu, {
-            label: "city " + kind, target, buffers, cull: kind == "thin" || kind == "leaves" ? "none" : "back", fragment: target == Target.Eye ? ENTRIES[kind] : undefined,
+            label: "city " + kind, target, buffers: kind == "leaves" ? [VERTICES, INSTANCE, LEAF_VERTICES] : [VERTICES, INSTANCE], vertex: kind == "leaves" ? "vsLeaves" : undefined, cull: kind == "thin" || kind == "leaves" ? "none" : "back", fragment: target == Target.Eye ? ENTRIES[kind] : undefined,
             code: target == Target.Shadow ? WGSL_STATIC_DEPTH : kind == "slab" ? WGSL_SLAB : WGSL_STATIC,
             layouts: [target == Target.Shadow ? scene.depthLayout : scene.layout, this.layout]
         });
@@ -121,7 +134,7 @@ export class CityPass {
             return { solid, slab, thin, glass, leaves };
         };
         const [eye, environment, shadow, cull] = await Promise.all([
-            all(Target.Eye), all(Target.Environment), all(Target.Shadow), gpu.compute("culling", WGSL_CULL, this.culling.layout)
+            all(Target.Eye), all(Target.Environment), all(Target.Shadow), gpu.compute("culling", WGSL_CULL, this.culling.layout), this.horizon.prepare()
         ]);
         this.pipelines = { [Target.Eye]: eye, [Target.Environment]: environment, [Target.Shadow]: shadow };
         this.cull = cull;
@@ -130,7 +143,10 @@ export class CityPass {
     /* How far the details are drawn, when the quality changes */
     private reach(sooner: number): void {
         if (sooner == this.sooner) return;
-        for (let o = INFO_LOD; o < this.infos.length; o += INFO) this.infos[o] *= sooner / this.sooner;
+        this.meshes.forEach(({ lodDistance, fine, leaves }, i) => {
+            this.infos[i * INFO + INFO_LOD] = fine && sooner < 1 ? 0 : lodDistance * sooner;
+            this.infos[i * INFO + INFO_GROWS] = (leaves || NONE).from * sooner;
+        });
         this.sooner = sooner;
         this.gpu.device.queue.writeBuffer(this.info, 0, this.infos);
     }
@@ -140,6 +156,7 @@ export class CityPass {
         views.sendCulling(this.views, this.count, this.meshCount, this.room);
         encoder.copyBufferToBuffer(this.emptyArgs, 0, this.args, 0, this.args.size);
         const pass = encoder.beginComputePass({ label: "culling" });
+        this.horizon.find(pass);
         pass.setPipeline(this.cull);
         for (let v = 0; v < VIEWS; v++) {
             if (!wanted(v)) continue;
@@ -154,6 +171,7 @@ export class CityPass {
         let current: GPURenderPipeline | null = null;
         pass.setBindGroup(1, this.group);
         pass.setVertexBuffer(0, this.vertices);
+        pass.setVertexBuffer(2, this.leaves);
         pass.setIndexBuffer(this.indices, "uint32");
         for (const d of this.draws) {
             if (!(d.views & (Seen.Eye << (view == CLOSE ? 1 : view)))) continue;

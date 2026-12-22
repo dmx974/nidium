@@ -5,6 +5,7 @@ import type { Random } from "../core/random.ts";
 import type { Colliders } from "./colliders.ts";
 import type { Instances, Rgb } from "./instances.ts";
 import type { Lamps } from "./lamps.ts";
+import type { Occluders } from "./occluders.ts";
 import type { Place } from "./places.ts";
 
 /* A place where a car is parked, and where it looks */
@@ -17,6 +18,7 @@ export interface Site {
     readonly random: Random;
     readonly instances: Instances;
     readonly colliders: Colliders;
+    readonly occluders: Occluders;
     readonly lamps: Lamps;
     readonly parking: ParkingSpot[];
     readonly footprints: Footprint[];

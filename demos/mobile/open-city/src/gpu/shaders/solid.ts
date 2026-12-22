@@ -11,6 +11,9 @@
  * and can read vol.kind (which solid), vol.type and vol.more.
  */
 
+/* The furthest a vertex can be from the middle of a solid, in meters */
+export const SOLID_REACH = 8;
+
 const HEAD = `
 struct Volume { origin: vec3f, cell: f32, size: vec3u, kind: u32, first: u32, room: u32, firstIndex: u32, roomIndex: u32, kindOf: u32, mirror: u32, slot: u32, coarse: u32, more: vec4f };
 @group(0) @binding(0) var<uniform> vol: Volume;
@@ -61,7 +64,7 @@ fn oct(n: vec3f) -> vec2f {
     if (mask == 0u) { cells[here] = 0u; return; }
     // How much of the sky is hidden by the solid itself
     var hidden = 0.0; for (var k = 1; k <= 4; k++) { let h = f32(k) * 0.035; hidden += clamp(h - solid(p + normal * h), 0.0, h) / h * 0.3 / f32(k); }
-    let ao = u32(255.0 * clamp(1.0 - hidden, 0.0, 1.0));
+    let ao = u32(31.0 * clamp(1.0 - hidden, 0.0, 1.0) + 0.5);
     let sides = 1u + vol.mirror; let each = countOneBits(mask);
     let at = atomicAdd(&counts[vol.slot * 4u], each * sides);
     if (at + each * sides > vol.room) { cells[here] = 0u; return; }
@@ -72,10 +75,9 @@ fn oct(n: vec3f) -> vec2f {
         let what = stuff(p, normal, b);
         for (var m = 0u; m < sides; m++) {
             let turn = select(vec3f(1.0), vec3f(-1.0, 1.0, 1.0), m == 1u);
-            let q = p * turn; let o = (vol.first + at + k + m * each) * 5u;
-            vertices[o] = bitcast<u32>(q.x); vertices[o + 1u] = bitcast<u32>(q.y); vertices[o + 2u] = bitcast<u32>(q.z);
-            vertices[o + 3u] = pack2x16snorm(oct(normal * turn));
-            vertices[o + 4u] = what.x | (what.y << 8u) | (ao << 16u) | (vol.kindOf << 24u);
+            let q = p * turn / ${SOLID_REACH}.0; let o = (vol.first + at + k + m * each) * 3u;
+            vertices[o] = pack2x16snorm(q.xy); vertices[o + 1u] = (pack2x16snorm(vec2f(q.z, 0.0)) & 0xffffu) | ((what.x | (((what.y & 63u) | ((what.y >> 7u) << 6u)) << 4u) | (ao << 11u)) << 16u);
+            vertices[o + 2u] = pack2x16snorm(oct(normal * turn));
         }
         k++;
     }

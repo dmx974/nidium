@@ -48,6 +48,9 @@ export interface Inside {
 /* The pixels of a point: 2 at most, a phone with 3 would have to fill more than twice as many for what nobody sees */
 const pixelRatio = (): number => Math.min(2, window.devicePixelRatio || 1);
 
+/* How many frames each map of the shadows is kept for: views.ts says when they are drawn */
+const WAITS = [1, 2, 6, 1] as const, BRISK_WAITS = [1, 4, 16, 1] as const;
+
 export class Renderer {
     readonly quality = new QualityControl();
     /* Left of it (0 to 1 of the width) the picture shows what was drawn, right of it what is made of it; -1 without */
@@ -70,9 +73,10 @@ export class Renderer {
         ]);
         const shadows = gpu.texture("shadows", SHADOW_SIZE, SHADOW_SIZE, DEPTH, { layers: CASCADES, usage: GPUTextureUsage.RENDER_ATTACHMENT });
         group.fill(sky, environment, shadows, pictures, city.lamps, probes);
-        const cars = new CarPass(gpu), people = new PeoplePass(gpu, mipmaps);
+        const buildings = new CityPass(gpu, catalog, city.instances, pictures.materials, city.occluders);
+        const cars = new CarPass(gpu, buildings.horizon), people = new PeoplePass(gpu, mipmaps);
         const passes: Passes = {
-            city: new CityPass(gpu, catalog, city.instances, pictures.materials), terrain: new TerrainPass(gpu, pictures.waves, pictures.materials), cars,
+            city: buildings, terrain: new TerrainPass(gpu, pictures.waves, pictures.materials), cars,
             people, effects: new EffectsPass(gpu, cars.cars, people.people)
         };
         const [post] = await Promise.all([Post.create(gpu, group, format, pictures.map, timings), ...Object.values(passes).map((pass) => pass.prepare(group))]);
@@ -131,10 +135,11 @@ export class Renderer {
         const encoder = gpu.device.createCommandEncoder({ label: "frame" });
         clock.begin();
         views.detail = this.quality.detail;
-        passes.cars.setDetail(this.quality.detail);
+        passes.cars.setDetail(this.quality.detail); passes.cars.look(scene, targets.height);
         passes.terrain.look(scene, targets.width / targets.height, this.quality.detail);
         views.alone = this.reconstruction == Reconstruction.Off;
         views.brisk = this.quality.pace.period < 10;
+        passes.city.horizon.turn(scene, targets.width, targets.height, views.brisk ? BRISK_WAITS : WAITS, milliseconds);
 
         sky.update(encoder, scene, clock);
         views.update(scene, targets.width, targets.height, sky.cloudTime);

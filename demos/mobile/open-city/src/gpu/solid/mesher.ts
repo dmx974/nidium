@@ -31,12 +31,15 @@ export interface SolidMesh {
     readonly indexCount: number;
 }
 
-/* Position, normal in an octahedron, then part, material, occlusion and the kind of its volume */
-export const SOLID_STRIDE = 20;
+/*
+ * A place in SOLID_REACH meters, 16 bits each way (a quarter of a millimeter); 16 bits for its part (4), its material (7)
+ * and its occlusion (5); its normal in an octahedron
+ */
+export const SOLID_STRIDE = 12;
 export const SOLID_VERTEX: GPUVertexBufferLayout = {
     arrayStride: SOLID_STRIDE, attributes: [
-        { shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "snorm16x2" },
-        { shaderLocation: 2, offset: 16, format: "uint8x4" }
+        { shaderLocation: 0, offset: 0, format: "snorm16x4" }, { shaderLocation: 1, offset: 8, format: "snorm16x2" },
+        { shaderLocation: 2, offset: 4, format: "uint32" }
     ]
 };
 
@@ -135,8 +138,8 @@ export class SolidMesher {
             ranges.push({ first, count, glass: index - first - count });
             slot += mesh.length;
         }
-        const vertices = this.gpu.buffer(label, Math.max(20, vertexCount * SOLID_STRIDE), GPUBufferUsage.VERTEX);
-        const indices = this.gpu.buffer(label, Math.max(4, index * 4), GPUBufferUsage.INDEX | GPUBufferUsage.STORAGE);
+        const vertices = this.gpu.buffer(label, Math.max(SOLID_STRIDE, vertexCount * SOLID_STRIDE), GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_SRC);
+        const indices = this.gpu.buffer(label, Math.max(4, index * 4), GPUBufferUsage.INDEX | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
         const encoder = device.createCommandEncoder({ label });
         share.forEach((s, v) => {
             const n = Math.min(counts[v * 4], s.room);

@@ -1,18 +1,23 @@
 /*
  * Where the mesher looks for each part of a car, and how finely: what one sees from a meter away has cells of a few
- * millimeters, the skin of 4 cm (its edges are cut by the shader), a car far away of 7 cm, then of 20.
+ * millimeters, the skin of 4 cm (its edges are cut by the shader).
  */
 import type { CarType } from "../../../physics/car-types.ts";
 import type { Volume } from "../../solid/mesher.ts";
 import { Part } from "../../shaders/vehicles/parts.ts";
-import { craftLevels, lighter, sized } from "./crafts.ts";
+import { craftLevels, sized } from "./crafts.ts";
 import { lookOf } from "./looks.ts";
 
 type Box = readonly [readonly [number, number, number], readonly [number, number, number]];
 
-/* The five levels of a type. fine: 1, more for bigger cells */
-export function levelsOf(t: CarType, type: number, fine: number): Volume[][] {
-    return (t.shape ? craftLevels(t, type, fine) : carLevels(t, type, fine)).map((level) => level.map(roomy));
+/* The two levels a machine with a bigger picture makes when the game starts, for the cars next to the eye */
+export const nearLevels = (t: CarType, type: number): Volume[][] => meshed(t, type).slice(0, 2);
+
+/* What tools/cars folds into the levels of assets/cars.bin: one that has all of its parts, and one to be seen from far */
+export const sources = (t: CarType, type: number): Volume[][] => meshed(t, type).slice(1);
+
+function meshed(t: CarType, type: number): Volume[][] {
+    return (t.shape ? craftLevels(t, type) : carLevels(t, type)).map((level) => level.map(roomy));
 }
 
 /* What is less than a cell from a side of its volume isn't meshed. A side at the middle stays there: the other half is its mirror */
@@ -21,17 +26,17 @@ function roomy(v: Volume): Volume {
     return { ...v, from: [x == 0 ? 0 : x - out, y - out, z - out], to: [v.to[0] + out, v.to[1] + out, v.to[2] + out] };
 }
 
-function carLevels(t: CarType, type: number, fine: number): Volume[][] {
-    const close = nearCar(t, type, fine), first = sized(close, 0);
+function carLevels(t: CarType, type: number): Volume[][] {
+    const close = nearCar(t, type), first = sized(close, 0);
     /* The frame of a windshield without a roof is as thin as the cells can be */
     const second = sized(close, 1).map((v, k) => (t.open && v.kind == Part.Skin ? first[k] : v));
-    return [first, second, lighter(second), farCar(t, type, [0.075, 0.058, 0.045]), farCar(t, type, [0.19, 0.125, 0.075])];
+    return [first, second, farCar(t, type, [0.045, 0.036, 0.024])];
 }
 
-function nearCar(t: CarType, type: number, fine: number): Volume[] {
+function nearCar(t: CarType, type: number): Volume[] {
     const look = lookOf(t), hl = t.L / 2, hw = t.W / 2, seat = t.seats[0], [wx, wy, wz] = t.wheelAt, out: Volume[] = [];
     const add = (kind: Part, [from, to]: Box, cell: number, mirror = false, more = 0): void => {
-        out.push({ kind, type, from, to, cell: cell * fine, mirror, more: [more, 0, 0, 0] });
+        out.push({ kind, type, from, to, cell, mirror, more: [more, 0, 0, 0] });
     };
     /* A bigger one has bigger cells, not more of them */
     const big = Math.max(1, Math.sqrt(t.L * t.H / 6.8));

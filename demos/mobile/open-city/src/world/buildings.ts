@@ -32,6 +32,7 @@ export function decoHotel(site: Site, lot: Lot, floors: number, name: number): v
     const middle = lot.d - 2 * round, facade = [seed, 1];
 
     add.box(lot.x + round / 2, FOOT, lot.z, lot.w - round, height, lot.d, Look.Deco, color, facade);
+    site.occluders.box(lot.x + round / 2, lot.z, lot.w - round, lot.d, FOOT + height);
     if (round) {
         add.box(front + round / 2, FOOT, lot.z, round, height, middle, Look.Deco, color, facade);
         for (const s of [-1, 1]) {
@@ -89,9 +90,11 @@ export function glassTower(site: Site, lot: Lot, floors: number): void {
     const podium = GLASS.ground + GLASS.floor * 2 + 0.6, height = GLASS.ground + floors * GLASS.floor + 0.6;
     const w = lot.w * random.range(0.56, 0.72), d = lot.d * random.range(0.56, 0.72);
     add.box(lot.x, FOOT, lot.z, lot.w, podium, lot.d, Look.Glass, tint, [seed, 1]);
+    site.occluders.box(lot.x, lot.z, lot.w, lot.d, FOOT + podium);
     parapet(site, lot, FOOT + podium, [0.55, 0.55, 0.54], 0);
     for (let k = 0; k < 5; k++) plantBush(site, lot.x + (k - 2) * lot.w * 0.18, lot.z + (lot.d / 2 - 1.5) * (k % 2 ? 1 : -1), FOOT + podium, 1.6);
     if (random.chance(0.3)) {
+        site.occluders.box(lot.x, lot.z, w * 0.7, w * 0.7, FOOT + height);
         add.add("cylinder", { at: [lot.x, FOOT + height / 2, lot.z], size: [w, height, w], look: Look.Glass, color: tint, params: [seed, 0] });
         add.add("cylinder", { at: [lot.x, FOOT + height + 0.5, lot.z], size: [w + 0.5, 1, w + 0.5], look: Look.PlainRound, color: [0.5, 0.5, 0.5] });
     } else {
@@ -99,6 +102,7 @@ export function glassTower(site: Site, lot: Lot, floors: number): void {
         const steps = random.int(1, 3);
         for (let s = 0; s < steps; s++) {
             const share = 1 - s / steps * 0.42, top = GLASS.ground + Math.round(floors * (s + 1) / steps) * GLASS.floor + 0.6;
+            site.occluders.box(lot.x, lot.z, w * share, d * share, FOOT + top);
             add.box(lot.x, FOOT, lot.z, w * share, top, d * share, Look.Glass, tint, [seed + s * 0.1, 0]);
             for (const a of [-1, 1]) for (const b of [-1, 1]) add.box(lot.x + a * w * share / 2, FOOT, lot.z + b * d * share / 2, 0.7, top + 1.4, 0.7, Look.Plain, [0.60, 0.60, 0.58]);
             add.box(lot.x, FOOT + top, lot.z, w * share + 0.3, 0.9, d * share + 0.3, Look.Plain, [0.5, 0.5, 0.49]);
@@ -117,6 +121,7 @@ export function condo(site: Site, lot: Lot, floors: number): void {
     const { random, instances: add } = site, color: Rgb = random.pick([[0.78, 0.77, 0.73], [0.74, 0.70, 0.62], [0.70, 0.75, 0.76]] as Rgb[]);
     const height = CONDO.ground + floors * CONDO.floor + 0.6, alongZ = lot.d > lot.w, long = Math.max(lot.w, lot.d) - 1.2;
     add.box(lot.x, FOOT, lot.z, lot.w, height, lot.d, Look.Condo, color, [random.next(), 1]);
+    site.occluders.box(lot.x, lot.z, lot.w, lot.d, FOOT + height);
     const out = (alongZ ? lot.w : lot.d) / 2;
     for (let f = 0; f < floors; f++) {
         const y = FOOT + CONDO.ground + f * CONDO.floor - 0.1, deep = 1.7 + 0.5 * Math.sin(f * 0.55 + lot.x);
@@ -155,6 +160,7 @@ export function house(site: Site, lot: Lot, floors: number, front: Side): void {
     const own = random.next();
     const awning = shop && shopFront(site, lot, front) ? front + 1 : 0;
     add.box(lot.x, FOOT, lot.z, lot.w, height, lot.d, Look.House, color, [own, shop ? 1 : 0, awning]);
+    site.occluders.box(lot.x, lot.z, lot.w, lot.d, FOOT + height);
     roofs(site, lot, FOOT + height);
     occupy(site, lot, height);
 }

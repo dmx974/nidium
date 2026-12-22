@@ -80,7 +80,7 @@ function sheet(mb: MeshBuilder, n: number, point: (u: number, v: number) => P3, 
 /* A parasol: its weight, its pole, eight ribs, a cloth that sags between them and its valance */
 export function parasol(mb: MeshBuilder, near: boolean): void {
     const sides = near ? 12 : 5, steps = near ? 5 : 1, across = near ? 4 : 1;
-    mb.paint(Material.Matte, 0.30, 0.29, 0.27, 0).lathe(0, 0, 0, [[0.27, 0], [0.27, 0.06], [0.24, 0.085], [0.05, 0.095], [0.045, 0.24], [0, 0.24]], near ? 20 : 8);
+    mb.paint(Material.Matte, 0.30, 0.29, 0.27, 0).lathe(0, 0, 0, near ? [[0.27, 0], [0.27, 0.06], [0.24, 0.085], [0.05, 0.095], [0.045, 0.24], [0, 0.24]] : [[0.27, 0], [0.26, 0.08], [0, 0.10]], near ? 20 : 7);
     mb.paint(Material.Gloss, 0.36, 0.23, 0.12, 0).cylinder(0, 0.08, 0, 0.022, 2.42, sides);
     if (near) mb.paint(Material.Metal, 0.5, 0.5, 0.5, 0).lathe(0, 1.62, 0, [[0.024, 0], [0.042, 0.01], [0.042, 0.07], [0.024, 0.08]], 12);
     const rim = 1.34, low = 1.98, top = 2.44;

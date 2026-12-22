@@ -10,6 +10,8 @@ What the demo has that it didn't make itself. Every file here was converted by t
 
 Their sizes: `people.bin` 3.9 MB (18 heads and bodies, worn in 97 ways), 100 pictures 13.7 MB, `motion.bin` 5.1 MB (872 seconds of motion).
 
+`cars.bin` (3.1 MB) has no author but this demo: the lighter levels of its own vehicles, which `tools/cars` folds from the meshes the game makes.
+
 The data of the CMU database was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.
 
 ## What was changed

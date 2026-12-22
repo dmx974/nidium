@@ -7,12 +7,15 @@ import { WGSL_FACADE } from "./city/facade.ts";
 import { WGSL_INTERIOR } from "./city/interior.ts";
 import { WGSL_LIGHT } from "./light.ts";
 import { Stuffs } from "./materials/make.ts";
+import { WGSL_WHICH } from "./leaves.ts";
 import { stuffBindings } from "./materials/read.ts";
 
-export const WGSL_STATIC_VS = `
+export const WGSL_STATIC_VS = WGSL_WHICH + `
 struct Inst { a: vec4f, b: vec4f, c: vec4f, d: vec4f };
 @group(1) @binding(0) var<storage, read> insts: array<Inst>;
 struct VIn { @location(0) pos: vec3f, @location(1) n: vec4f, @location(2) col: vec4f, @location(3) id: u32 };
+struct LeafIn { @location(0) pos: vec3f, @location(1) n: vec4f, @location(2) col: vec4f, @location(3) id: u32, @location(4) leaf: vec4f };
+fn leafOf(v: LeafIn) -> VIn { return VIn(grown(v.pos, v.leaf, v.id), v.n, v.col, v.id); }
 fn sway(p: vec3f, base: vec3f, w: f32, t: f32) -> vec3f {        // leaves and trunks in the wind
     let ph = dot(base.xz, vec2f(0.13, 0.17)); let g = 0.6 + 0.4 * sin(t * 0.37 + base.x * 0.02 + base.z * 0.03);
     let a = length(fr.wind.xy) * g;
@@ -29,17 +32,21 @@ fn place(v: VIn, i: Inst, t: f32) -> vec3f {
 `;
 
 export const WGSL_STATIC_DEPTH = WGSL_FRAME + WGSL_STATIC_VS + `
-@vertex fn vs(v: VIn) -> @builtin(position) vec4f { return fr.viewProj * vec4f(place(v, insts[v.id], fr.cam.w), 1.0); }
+fn seen(v: VIn) -> vec4f { return fr.viewProj * vec4f(place(v, insts[whichOf(v.id)], fr.cam.w), 1.0); }
+@vertex fn vs(v: VIn) -> @builtin(position) vec4f { return seen(v); }
+@vertex fn vsLeaves(v: LeafIn) -> @builtin(position) vec4f { return seen(leafOf(v)); }
 `;
 
 export const WGSL_STATIC = WGSL_LIGHT + WGSL_STATIC_VS + stuffBindings(1) + WGSL_INTERIOR + `
 struct VOut {
     @builtin(position) pos: vec4f, @location(0) wp: vec3f, @location(1) n: vec3f, @location(2) lp: vec3f, @location(3) col: vec4f,
     @location(4) @interpolate(flat) kind: vec2f, @location(5) @interpolate(flat) ic: vec4f, @location(6) @interpolate(flat) d: vec4f,
-    @location(7) cur: vec4f, @location(8) prev: vec4f, @location(9) @interpolate(flat) size: vec4f, @location(10) ln: vec3f
+    @location(7) cur: vec4f, @location(8) prev: vec4f, @location(9) @interpolate(flat) size: vec4f, @location(10) ln: vec3f, @location(11) @interpolate(flat) id: u32
 };
-@vertex fn vs(v: VIn) -> VOut {
-    let i = insts[v.id]; var o: VOut;
+@vertex fn vs(v: VIn) -> VOut { return made(v); }
+@vertex fn vsLeaves(v: LeafIn) -> VOut { return made(leafOf(v)); }
+fn made(v: VIn) -> VOut {
+    let i = insts[whichOf(v.id)]; var o: VOut; o.id = v.id;
     let p = place(v, i, fr.cam.w);
     o.wp = p; o.pos = fr.viewProj * vec4f(p, 1.0); o.cur = fr.viewProjU * vec4f(p, 1.0);
     o.prev = fr.prevViewProj * vec4f(place(v, i, fr.cam.w - fr.sun.w), 1.0);
@@ -126,6 +133,7 @@ fn look(i: VOut, front: bool) -> Surf {
 }
 // Leaves the camera goes through get out of its way
 @fragment fn fsLeaves(i: VOut, @builtin(front_facing) front: bool) -> GOut {
+    let part = partOf(i.id); if (part < 1.0) { let t = ign(i.pos.xy); if (select(t >= part, t < 1.0 - part, (i.id >> 31u) == 1u)) { discard; } }
     if (i.kind.y == 4.0 && i.kind.x != 14.0) { let near = distance(i.wp, fr.cam.xyz); if (near < 0.9 && ign(i.pos.xy) > smoothstep(0.30, 0.9, near)) { discard; } }
     return gout(rained(generic(i, normalize(fr.cam.xyz - i.wp), front, i.pos.xy)), i.wp, i.pos.xy, i.cur, i.prev);
 }

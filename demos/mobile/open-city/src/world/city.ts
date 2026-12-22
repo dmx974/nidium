@@ -9,6 +9,7 @@ import { Colliders } from "./colliders.ts";
 import { furnish } from "./fittings.ts";
 import { Instances } from "./instances.ts";
 import { Lamps } from "./lamps.ts";
+import { Occluders } from "./occluders.ts";
 import { PLACES } from "./places.ts";
 import { PLAN } from "./plan.ts";
 import { buildEdges, buildHorizon, buildMarina, furnishBeach } from "./seafront.ts";
@@ -19,7 +20,7 @@ export type City = Site;
 
 export function* buildCity(catalog: Catalog, seed: number): Generator<number, City> {
     const site: Site = {
-        random: new Random(seed), instances: new Instances(catalog), colliders: new Colliders(), lamps: new Lamps(), parking: [], footprints: [], places: PLACES
+        random: new Random(seed), instances: new Instances(catalog), colliders: new Colliders(), occluders: new Occluders(), lamps: new Lamps(), parking: [], footprints: [], places: PLACES
     };
     buildEdges(site);
     buildMarina(site);
