@@ -263,7 +263,7 @@ nidium unittests.nml --frontend
 
 Expected on Windows (release, OpenGL, 2026-12-21): the 243 server tests and the 892 frontend ones (63 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS
-(release, Metal, 2026-12-21): the 251 server tests (the 243 of Windows and the 8 of ctypes), the 902 frontend ones
+(release, Metal, 2026-12-21; the frontend 2026-12-22): the 251 server tests (the 243 of Windows and the 8 of ctypes), the 903 frontend ones
 (64 suites) and `tests/dom/run.sh` (`interact` 103, `display` 214, `styles` 71112, the four targets, `wpt` 21695
 of 35617 with no file that passes less) all pass; its two OpenGL builds (see `NIDIUM_METAL` in the Skia section),
 `tests/webgl` and `-DNIDIUM_STYLO=OFF` weren't run on this fork. The Mac has 2 pixels per point where the Windows
