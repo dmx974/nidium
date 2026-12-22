@@ -33,7 +33,7 @@ For live reload, use `nidium index.nml --dev`.
 - `nidium index.nml --scene=2 --seconds=10`
 - `nidium index.nml --cycle --seconds=30` — each scene for 10 s, then quits
 
-Keys: **1**, **2**, **3** change the scene, **space** pauses the animation. Options: `--instances=N`, `--triangles=N`, `--lights=N`.
+Keys: **1**, **2**, **3** change the scene, **space** pauses the animation. Options: `--instances=N`, `--triangles=N`, `--lights=N`, and `--ratio=N` for the pixels per point (the ones of the display by default: `--ratio=1` compares two machines on the same number of pixels).
 
 Once per second the log and the panel give:
 - the frames per second;

@@ -337,7 +337,7 @@ class Bench {
         this.canvas.top = 0;
         document.canvas.add(this.canvas);
 
-        const gl = this.gl = this.canvas.getContext("webgl2", { antialias: false });
+        const gl = this.gl = this.canvas.getContext("webgl2", { antialias: false, pixelRatio: args.num("ratio", window.devicePixelRatio || 1) });
         if (!gl) throw new Error("WebGL 2 is not available");
         if (!gl.getExtension("EXT_color_buffer_float")) throw new Error("EXT_color_buffer_float is missing");
         this.timer = gl.getExtension("EXT_disjoint_timer_query_webgl2");
