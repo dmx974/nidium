@@ -6,6 +6,7 @@ See [[MasterRoadmap]] · [[Architecture]] · [[Audio2]]
 
 ## Where we are
 
+- **Where the Mac session stopped (2026-12-22, evening), for the session that goes on with Windows.** Everything is pushed on `master`. Nothing native since `23a8ff5f` was built on Windows: "To run on Windows, from the second Mac session" in [[MasterRoadmap]] has the list, in order. The branch `santa-coralina-levels` has levels of detail that follow the size of a pixel: it waits for a measure on the iPhone, don't merge it before. **Waits on the Mac, not for Windows**: Santa Coralina to be timed on the iPhone (the version the user tried against the one of `master`), then installed; the user said of the version of `1be9c5bf` "it seems better", nothing was measured on the phone since the changes.
 - **The demos are too slow on the iPhone: what was found on 2026-12-22 (reported by the user, "every demo is slow, the sound too, the phone heats").** Read or measured on the Mac only: nothing of this was measured on the iPhone yet, and the aim of 120 pictures a second isn't reached.
   - The build is right: nidium, Skia, ANGLE, Dawn and V8 are compiled with optimizations and without assertions, the picture is drawn by Metal, the display is asked for 120 Hz. iOS doesn't let V8 compile, so JS runs about ten times slower.
   - **The sound**: the engine of `require("Sound")` is JS. A game's scene took 53 to 63% of a core with the interpreter alone (M3 Max). It ran at half of the rate there for some hours (33%); the engine is now native, see below.
