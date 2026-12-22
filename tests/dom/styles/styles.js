@@ -11,6 +11,10 @@
     are two implementations of the selectors : one that is wrong, or a change that isn't followed, shows as a
     difference between them.
 
+    Then custom properties that change at each step (a light that moves), on elements whose descendants use
+    them in all the ways they can : what is computed after each change has to be what the same document gives
+    when everything is computed again.
+
         SEED=<number> ROUNDS=<documents>       another series, a longer one
 */
 const rounds = +(process.env.ROUNDS || 40);
@@ -221,6 +225,98 @@ for (let round = 0; round < rounds; round++) {
         }
     }
 }
+
+/* {{{ Custom properties that are animated */
+const read = ["box-shadow", "opacity", "order", "background-color", "color", "letter-spacing", "border-top-left-radius",
+              "border-top-color", "z-index", "--x", "--y", "--z"];
+const uses = [
+    "box-shadow: calc(var(--x) * 2px) calc(var(--y) * -1.5px) 3px 0px rgba(0, 0, 0, 0.5)",
+    "box-shadow: inset calc(var(--x) * 1px) 2px #1a2b3c, calc(var(--y) * 1px) 0 calc(var(--x) * 3px) 1px red",
+    "box-shadow: calc(var(--x) * 1px) 1px currentcolor", "box-shadow: calc(var(--x) * 1em) 1px blue",
+    "box-shadow: 1px 1px calc(var(--x) * var(--y) * 1px) green", "box-shadow: inherit",
+    "opacity: calc(var(--x) / 4)", "order: var(--x)", "order: var(--none, var(--y))", "z-index: var(--none)",
+    "background-color: rgb(calc(var(--x) * 20), 0, 0)", "background-color: inherit", "opacity: inherit",
+    "color: rgb(0, calc(var(--y) * 30), 0)", "letter-spacing: calc(var(--x) * 1px)", "border-top-left-radius: calc(var(--y) * 1px)",
+    "border-radius: calc(var(--x) * 1px)", "border-top-color: currentcolor", "--z: calc(var(--x) * 2)", "order: var(--z)",
+    "--y: 3", "--x: var(--y)", "--x: initial", "order: 4", "opacity: 0.5 !important"
+];
+
+const computedNow = () => [...root.querySelectorAll("*")].map((element) => {
+    const style = getComputedStyle(element);
+
+    return read.map((name) => style.getPropertyValue(name).replace(/\s+/g, " "));
+});
+
+for (let round = 0; round < rounds; round++) {
+    const nodes = [root];
+    const lamps = [];
+
+    root.textContent = "";
+    root.removeAttribute("style");
+
+    for (let i = 0; i < 24; i++) {
+        const parent = pick(nodes), element = document.createElement("div");
+
+        element.className = Array.from({ length: random(3) + 1 }, () => pick(classes)).join(" ");
+        if (random(4) == 0) element.setAttribute("style", pick(uses).replace(" !important", ""));
+        if (random(4) == 0) lamps.push(element);
+        parent.append(element);
+        nodes.push(element);
+    }
+
+    lamps.push(root);
+    sheet.textContent = classes.map((name) => `.${name} { ${pick(uses)}; ${pick(uses)} }`).join("\n")
+        + `\n.${pick(classes)} .${pick(classes)} { ${pick(uses)} }`;
+    lamps.forEach((lamp) => lamp.style.setProperty("--x", "1"));
+
+    for (let i = 0; i < 10; i++) {
+        /* Of another kind too now and then, and with a frame in between : what is displayed takes them */
+        for (let n = random(6) + 1; n >= 0; n--) {
+            const lamp = pick(lamps);
+
+            switch (random(8)) {
+                case 0: pick(nodes).className = pick(classes); break;
+                case 1: lamp.style.opacity = random(10) / 10; break;
+                case 2: lamp.style.setProperty("--y", pick(["2", "red", "", "0.25"])); break;
+                default: lamp.style.setProperty("--x", String(random(40) / 8 - 1));
+            }
+
+            /* The change is followed from what was computed before it */
+            if (random(4)) {
+                computedNow();
+            }
+
+            if (random(6) == 0) {
+                await new Promise(requestAnimationFrame);
+            }
+        }
+
+        const followed = computedNow();
+        const text = sheet.textContent;
+
+        sheet.textContent = text + " ";
+
+        const whole = computedNow();
+
+        sheet.textContent = text;
+        computedNow();
+
+        followed.forEach((list, element) => list.forEach((value, property) => {
+            checks++;
+
+            if (value !== whole[element][property]) {
+                const key = `${read[property]} with a custom property that changes`;
+
+                differences++;
+
+                if (!found.has(key)) {
+                    found.set(key, `${value}, ${whole[element][property]} when it's computed again, element ${element} of ${root.innerHTML} with ${text}`);
+                }
+            }
+        }));
+    }
+}
+/* }}} */
 
 for (const [key, difference] of [...found].slice(0, 20)) {
     console.log(`  FAIL ${key}: ${difference}`);

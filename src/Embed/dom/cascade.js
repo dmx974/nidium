@@ -23,6 +23,7 @@ import * as selectors from "./selectors.js";
 import * as styles from "./style.js";
 import * as css from "./css.js";
 import * as values from "./cssvalues.js";
+import * as shadowing from "./shadows.js";
 
 const { s_NodeType, s_Parent, s_First, s_Next, s_Local, s_NS, s_Doc, s_Observer, s_Attrs, s_IsHTML, s_Data }
     = tree.symbols;
@@ -714,7 +715,13 @@ function createRootContext(engine) {
 
     return {
     values: inherited, custom: Object.create(null), fontSize: 16, color: "rgb(0, 0, 0)", children: new Map(),
-    derived: new Map(), engine
+    derived: new Map(), engine,
+    /* Its custom properties are the ones of an element alone, and change where they are : StyleEngine.spread() */
+    owned: false,
+    /* It's under one that is owned (or is) */
+    live: false,
+    /* An owned one : the names that changed since it was made */
+    moved: null
 };
 }
 
@@ -1029,6 +1036,19 @@ function computeStyle(engine, context, lists, flags, defaults) {
     /* The custom properties : the inherited ones in |variables|, on top of the ones of the parent */
     let variables = context.custom;
     const resolving = new Set();
+    /*
+        For the elements under one whose custom properties are animated (StyleEngine.spread()) : the names
+        that are read here, and the declarations that do it, [name, text, property...]. Null when something
+        else is worked out from them : the style is then computed again as a whole.
+    */
+    let reads = null;
+    let recipe = local === null && specified.all === undefined ? [] : null;
+
+    const read = (name) => {
+        (reads === null ? (reads = new Set()) : reads).add(name);
+
+        return lookup(name);
+    };
 
     const lookup = (name) => {
         const registered = index.properties.get(name);
@@ -1088,8 +1108,9 @@ function computeStyle(engine, context, lists, flags, defaults) {
             value = undefined;
         } else if (value.includes("var(")) {
             resolving.add(name);
-            value = substitute(value, lookup, 0);
+            value = substitute(value, read, 0);
             resolving.delete(name);
+            recipe = null;
         }
 
         own[name] = value === null || value === undefined ? null : { value };
@@ -1100,17 +1121,22 @@ function computeStyle(engine, context, lists, flags, defaults) {
     let customKey = "";
 
     if (custom !== null) {
-        let merged = null;
+        /*
+            One that is what the parent has isn't kept, unless the one of the parent can change without this style
+            being computed again (|live|)
+        */
+        const every = flags.owns || context.live;
+        let merged = flags.owns ? Object.create(context.custom) : null;
 
         for (const name in custom) {
             const value = resolveCustom(custom, name);
 
             if (value !== undefined) {
-                if (context.custom[name] !== value) {
+                if (every || context.custom[name] !== value) {
                     (merged === null ? (merged = Object.create(context.custom)) : merged)[name] = value;
                     customKey += name + ":" + value + ";";
                 }
-            } else if (custom[name] === HIDDEN && context.custom[name] !== undefined) {
+            } else if (custom[name] === HIDDEN && (every || context.custom[name] !== undefined)) {
                 (merged === null ? (merged = Object.create(context.custom)) : merged)[name] = undefined;
                 customKey += name + ";";
             }
@@ -1140,12 +1166,22 @@ function computeStyle(engine, context, lists, flags, defaults) {
             return undefined;
         }
 
+        if (recipe !== null && (typeof value != "string" || value.includes("var("))) {
+            const property = typeof value == "string" ? derivableProperty(name) : null;
+
+            if (property === null) {
+                recipe = null;
+            } else {
+                recipe.push(name, value, property);
+            }
+        }
+
         if (typeof value != "string") {
             /* A longhand of a shorthand that had var() */
             let longhands = expanded.get(value);
 
             if (longhands === undefined) {
-                const text = substitute(value.value, lookup, 0);
+                const text = substitute(value.value, read, 0);
                 const list = [];
 
                 longhands = Object.create(null);
@@ -1165,13 +1201,17 @@ function computeStyle(engine, context, lists, flags, defaults) {
                 return undefined;
             }
         } else if (value.includes("var(")) {
-            value = substitute(value, lookup, 0);
+            value = substitute(value, read, 0);
 
             if (value === null) {
                 return undefined;
             }
 
             value = value.trim();
+
+            if (values.wide.has(value.toLowerCase())) {
+                recipe = null;
+            }
         }
 
         return value;
@@ -1386,22 +1426,32 @@ function computeStyle(engine, context, lists, flags, defaults) {
     if (inheritedKey !== "" || customKey !== "") {
         const key = inheritedKey + "|" + customKey;
 
-        inh = context.derived.get(key);
+        inh = flags.owns ? undefined : context.derived.get(key);
 
         if (inh === undefined) {
             inh = {
                 values: inherited, custom: variables, fontSize, color, children: new Map(), derived: new Map(),
-                engine
+                engine, owned: flags.owns === true, live: flags.owns || context.live, moved: null
             };
-            context.derived.set(key, inh);
+
+            if (!flags.owns) {
+                if (context.derived.size >= 2048) {
+                    /* A color that is animated is another one each time */
+                    context.derived.clear();
+                }
+
+                context.derived.set(key, inh);
+            }
         }
     }
 
     return {
-        id: ++styleId, values: own, inh, local, display,
+        id: ++styleId, values: own, origin: own, inh, local, display,
         /* Its children are flex or grid items */
         container: display === "flex" || display === "inline-flex" || display === "grid" || display === "inline-grid",
-        lookup, declarations: null
+        lookup, declarations: null, reads, recipe: reads === null ? null : recipe,
+        /* A child took a value of it that isn't inherited ("inherit") : it changes with it */
+        lent: false
     };
 }
 /* }}} */
@@ -1500,6 +1550,38 @@ function aloneDeclarations(declarations) {
     }
 
     return sets.map((out) => !all && out.length == 1 && counts.get(out[0]) == 1);
+}
+
+/* What derive() answers for an element whose custom properties are animated and are still shared (see spread()) */
+const OWNS = Symbol("owns");
+
+/*
+    An object for the values of a style that is |style| but for a few of them : what differs from the values that
+    were computed as a whole (|origin|, its prototype), so nothing else is copied
+*/
+function valuesOver(style) {
+    const { values: own, origin } = style;
+    const next = Object.create(origin);
+
+    if (own !== origin) {
+        for (const name of Object.keys(own)) {
+            next[name] = own[name];
+        }
+    }
+
+    return next;
+}
+
+function readsAny(style, names) {
+    if (style.reads !== null) {
+        for (let i = 0; i < names.length; i++) {
+            if (style.reads.has(names[i])) {
+                return true;
+            }
+        }
+    }
+
+    return false;
 }
 
 class StyleEngine {
@@ -2280,7 +2362,7 @@ class StyleEngine {
         const item = parentStyle !== null && parentStyle.container;
         const root = parentStyle === null;
         const last = element[s_Last];
-        let matched, rules;
+        let matched, rules, owns = false;
 
         if (last !== undefined && last.shape === this.shape) {
             /* Nothing but style attributes changed since its last style : it matches the same rules */
@@ -2312,7 +2394,9 @@ class StyleEngine {
 
             const derived = this.derive(element, last, inline);
 
-            if (derived !== null) {
+            if (derived === OWNS) {
+                owns = true;
+            } else if (derived !== null) {
                 return derived;
             }
         }
@@ -2343,6 +2427,10 @@ class StyleEngine {
         }
 
         const remember = (style, usedParent) => {
+            if (usedParent && parentStyle !== null) {
+                parentStyle.lent = true;
+            }
+
             element[s_Last] = {
                 shape: this.shape, matched, rules, context, item, parent: parentStyle, usedParent, inline,
                 declarations: inlined ? flatDeclarations(styles.inlineDeclarations(element)) : null,
@@ -2352,7 +2440,7 @@ class StyleEngine {
             return style;
         };
 
-        let style = cache.get(key);
+        let style = owns ? undefined : cache.get(key);
 
         if (style !== undefined) {
             return remember(style, false);
@@ -2361,7 +2449,7 @@ class StyleEngine {
         /* A style that takes values of its parent that aren't inherited ("inherit") is the one of this parent only */
         const parentKey = parentStyle === null ? "" : key + "|parent" + parentStyle.id;
 
-        if (parentStyle !== null && (style = cache.get(parentKey)) !== undefined) {
+        if (parentStyle !== null && !owns && (style = cache.get(parentKey)) !== undefined) {
             return remember(style, true);
         }
 
@@ -2435,7 +2523,7 @@ class StyleEngine {
 
         const flags = {
             root, item, parentOwn: parentStyle === null ? null : parentStyle.values, defaults: defaultCount,
-            usedParent: false
+            usedParent: false, owns
         };
 
         style = computeStyle(this, context, lists, flags, defaults);
@@ -2444,7 +2532,9 @@ class StyleEngine {
             this.rootFontSize = style.inh.fontSize;
         }
 
-        cache.set(flags.usedParent ? parentKey : key, style);
+        if (!owns) {
+            cache.set(flags.usedParent ? parentKey : key, style);
+        }
 
         return remember(style, flags.usedParent);
     }
@@ -2491,7 +2581,7 @@ class StyleEngine {
         }
 
         const base = last.style;
-        let own = null, names = null, lengthContext = null;
+        let own = null, names = null, lengthContext = null, customs = null;
 
         for (let i = 0; i < declarations.length; i++) {
             const declaration = declarations[i];
@@ -2507,10 +2597,27 @@ class StyleEngine {
                 continue;
             }
 
+            if (text.includes("var(") || text.includes("env(") || before[i * 2 + 1].includes("var(")
+                || values.wide.has(text.toLowerCase())) {
+                return null;
+            }
+
+            if (name.startsWith("--")) {
+                if (this.index.properties.has(name) || (base.recipe === null && readsAny(base, [name]))) {
+                    return null;
+                }
+
+                if (!base.inh.owned) {
+                    return OWNS;
+                }
+
+                (customs === null ? (customs = []) : customs).push(name, text);
+                continue;
+            }
+
             const property = derivableProperty(name);
 
-            if (property === null || text.includes("var(") || text.includes("env(")
-                || values.wide.has(text.toLowerCase())) {
+            if (property === null) {
                 return null;
             }
 
@@ -2537,12 +2644,8 @@ class StyleEngine {
 
             if (computed !== base.values[name]) {
                 if (own === null) {
-                    own = Object.create(null);
+                    own = valuesOver(base);
                     names = [];
-
-                    for (const key in base.values) {
-                        own[key] = base.values[key];
-                    }
                 }
 
                 own[name] = computed;
@@ -2557,17 +2660,193 @@ class StyleEngine {
 
         last.inline = inline;
 
-        if (own === null) {
-            return base;
+        if (own !== null) {
+            last.style = this.variant(base, own, names);
         }
 
+        if (customs !== null && !this.spread(element, last, customs)) {
+            return null;
+        }
+
+        return last.style;
+    }
+
+    /* |base| with the values |own|, |names| being the ones that differ */
+    variant(base, own, names) {
         /* The one before isn't kept by the ones that follow it */
         base.delta = undefined;
 
-        return last.style = {
-            id: ++styleId, values: own, inh: base.inh, local: base.local, display: base.display,
-            container: base.container, lookup: base.lookup, declarations: null, delta: { from: base, names }
+        return {
+            id: ++styleId, values: own, origin: base.origin, inh: base.inh, local: base.local, display: base.display,
+            container: base.container, lookup: base.lookup, declarations: null, reads: base.reads, recipe: base.recipe,
+            lent: base.lent, delta: { from: base, names }
         };
+    }
+
+    /*
+        The custom properties of |element| have other values, |customs| ([name, value...]) : what an animation
+        that gives them to a part of a document does at each frame. The object its children inherit is its own
+        (OWNS), so it stays the same one and only has the new values : the styles under it are the ones they were,
+        but for the elements that read one of these names. These get a style with what they declare with them
+        computed again, and are queued for what displays the document. false when |element| has to be computed as
+        a whole.
+    */
+    spread(element, last, customs) {
+        const inh = last.style.inh;
+        const names = [];
+
+        if (inh.moved === null) {
+            const { lookup } = last.style;
+
+            inh.moved = new Set();
+            last.style.lookup = (name) => (inh.moved.has(name) ? inh.custom[name] : lookup(name));
+        }
+
+        for (let i = 0; i < customs.length; i += 2) {
+            inh.custom[customs[i]] = customs[i + 1];
+            inh.moved.add(customs[i]);
+            names.push(customs[i]);
+        }
+
+        /* Elements that share a style still do */
+        const recasts = new Map();
+
+        const recastOf = (style, context) => {
+            let next = recasts.get(style);
+
+            if (next === undefined) {
+                next = this.recast(style, context, names);
+                recasts.set(style, next);
+            }
+
+            return next;
+        };
+
+        if (readsAny(last.style, names)) {
+            /* Its recipe isn't null : derive() */
+            const style = last.style, delta = style.delta, next = this.recast(style, last.context, names);
+
+            if (next !== null && next !== style && delta !== undefined) {
+                /* It already differs from the one that is displayed */
+                next.delta = { from: delta.from, names: [...new Set([...delta.names, ...next.delta.names])] };
+            }
+
+            if (next === null) {
+                return false;
+            }
+
+            last.style = next;
+        }
+
+        /* The styles that are kept for the next elements */
+        const clean = (context) => {
+            for (const cache of [context.children, context.inlined]) {
+                if (cache !== undefined) {
+                    for (const [key, style] of cache) {
+                        if (readsAny(style, names)) {
+                            cache.delete(key);
+                        }
+                    }
+                }
+            }
+
+            for (const derived of context.derived.values()) {
+                clean(derived);
+            }
+        };
+
+        clean(inh);
+
+        const visit = (parent) => {
+            for (let node = parent[s_First]; node !== null; node = node[s_Next]) {
+                if (node[s_NodeType] !== ELEMENT_NODE) {
+                    continue;
+                }
+
+                const own = node[s_Last];
+
+                if (own !== undefined) {
+                    if (own.style.inh.owned) {
+                        /* The styles that are kept under another element that is animated */
+                        clean(own.style.inh);
+                    }
+
+                    if (readsAny(own.style, names)) {
+                        const next = own.style.recipe === null ? null : recastOf(own.style, own.context);
+
+                        if (next === null) {
+                            /* As a whole. What is under it is looked at too : it may inherit from the same object after */
+                            node[s_Last] = undefined;
+                            this.invalidate(node, SUBTREE);
+                        } else if (next !== own.style) {
+                            own.style = next;
+                            this.invalidate(node, SELF, true);
+                        }
+                    }
+                }
+
+                visit(node);
+            }
+        };
+
+        visit(element);
+
+        return true;
+    }
+
+    /*
+        |style| with what it declares with the custom properties |names| computed again, from what its context
+        has now : the same object when nothing differs, null when it can't be done
+    */
+    recast(style, context, names) {
+        const { inh, recipe, lookup } = style;
+        const lengthContext = {
+            fontSize: inh.fontSize, rootFontSize: this.rootFontSize,
+            viewportWidth: this.environment.width, viewportHeight: this.environment.height, lineHeight: 0
+        };
+        let own = null, changed = null;
+
+        for (let i = 0; i < recipe.length; i += 3) {
+            const name = recipe[i];
+            let computed = null, text = null;
+
+            if (name === "box-shadow") {
+                const template = shadowing.templateOf(recipe[i + 1]);
+
+                computed = template === null ? null : shadowing.shadowsFrom(template, lookup);
+            }
+
+            if (computed === null) {
+                computed = undefined;
+                text = substitute(recipe[i + 1], lookup, 0);
+            }
+
+            if (text !== null) {
+                const value = text.trim();
+
+                if (values.wide.has(value.toLowerCase())) {
+                    return null;
+                }
+
+                computed = computeValue(name, value, recipe[i + 2], lengthContext, inh.color, context.values);
+            }
+
+            if (computed !== style.values[name]) {
+                if (own === null) {
+                    own = valuesOver(style);
+                    changed = [];
+                }
+
+                own[name] = computed;
+                changed.push(name);
+            }
+        }
+
+        if (own === null) {
+            return style;
+        }
+
+        return this.variant(style, own, changed);
     }
 
     /* The computed style of an element of the document, as up to date as the document is */
@@ -3290,7 +3569,12 @@ function emptyChild(engine, style) {
 }
 
 function resolved(element, style, name, pseudoName) {
-    const value = valueOf(style, name);
+    let value = valueOf(style, name);
+
+    if (typeof value == "object") {
+        /* The shadows of a template */
+        value = value.toString();
+    }
 
     if (resolver !== null && pseudoName === null) {
         const used = resolver(element, style, name, value);

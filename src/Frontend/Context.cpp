@@ -2195,7 +2195,7 @@ bool Context::frame(bool draw)
                             }
 
                             const char *what
-                                = item.box ? "box"
+                                = item.box || item.quads ? "box"
                                   : item.picture
                                       ? (com.opacity < 1.0 && item.flat
                                                  && !item.transformed

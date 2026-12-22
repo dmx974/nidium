@@ -7,12 +7,16 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 
 #include "Binding/JSBackgroundEffect.h"
 #include "Binding/JSOptions.h"
 
 namespace Nidium {
 namespace Binding {
+
+/* What a shadow is in a Float64Array : x, y, blur, spread, its color (0xAARRGGBB), not 0 when it's inside */
+static constexpr size_t kShadowNumbers = 6;
 
 /* |one|(value, side) for the four sides : one value for all, or a list of them (top, right, bottom, left) */
 template <typename F>
@@ -75,7 +79,28 @@ JSBoxStyle *JSBoxStyle::Constructor(v8::Isolate *cx, JSCallArgs &args, v8::Local
             style->borderColors[side] = ColorValue(cx, color).value_or(0);
         });
 
-        if (GetOption(cx, options, "shadows", &value) && value->IsObject()) {
+        const bool hasShadows = GetOption(cx, options, "shadows", &value);
+
+        if (hasShadows && value->IsFloat64Array()) {
+            JSUtils::ViewStorage storage;
+            std::span<uint8_t> bytes = JSUtils::ReadView(value, &storage);
+            const size_t length      = bytes.size() / (kShadowNumbers * sizeof(double));
+
+            style->shadows.reserve(length);
+
+            for (size_t i = 0; i < length; i++) {
+                double numbers[kShadowNumbers];
+
+                memcpy(numbers, bytes.data() + i * sizeof(numbers), sizeof(numbers));
+
+                for (double &number : numbers) {
+                    number = std::isfinite(number) ? number : 0;
+                }
+
+                style->shadows.push_back({ numbers[0], numbers[1], std::max(numbers[2], 0.), numbers[3],
+                                           static_cast<uint32_t>(std::clamp(numbers[4], 0., 4294967295.)), numbers[5] != 0 });
+            }
+        } else if (hasShadows && value->IsObject()) {
             v8::Local<v8::Object> list = value.As<v8::Object>();
             v8::Local<v8::Value> item;
             uint32_t length = 0;
@@ -116,6 +141,21 @@ JSBoxStyle *JSBoxStyle::Constructor(v8::Isolate *cx, JSCallArgs &args, v8::Local
     self->m_Style = std::move(style);
 
     return self;
+}
+
+/* BoxStyle.color("rgba(0, 0, 0, 0.5)") : 0x80000000, the number nidium keeps for it */
+bool JSBoxStyle::JSStatic_color(v8::Isolate *cx, JSCallArgs &args)
+{
+    args.rval().setNumber(static_cast<double>(ColorValue(cx, args.get(0)).value_or(0)));
+
+    return true;
+}
+
+JSFunctionSpec *JSBoxStyle::ListStaticMethods()
+{
+    static JSFunctionSpec funcs[] = { CLASSMAPPER_FN_STATIC(JSBoxStyle, color, 1), JS_FS_END };
+
+    return funcs;
 }
 
 void JSBoxStyle::RegisterObject(v8::Isolate *cx)

@@ -118,6 +118,29 @@ test("Box borders", async (t) => {
     assertColor(at(250, 30), WHITE, "inside a round border");
 });
 
+test("Box shadows given as numbers", async (t) => {
+    /* x, y, blur, spread, color, inside */
+    const numbers = new Float64Array([10, 10, 0, 0, BoxStyle.color("red"), 0, 0, 6, 0, 0, BoxStyle.color("#0000ff"), 1]);
+
+    Assert.equal(BoxStyle.color("rgba(0, 0, 0, 0.5)"), 0x80000000, "the number of a color");
+    Assert.equal(BoxStyle.color(), 0, "of nothing");
+
+    const canvas = box(t, 20, 20, 60, 40, { background: "#ffffff", shadows: numbers });
+
+    /* It was read : the array is free for another style */
+    numbers.fill(NaN);
+    box(t, 110, 20, 60, 40, { background: "#00ff00", shadows: numbers });
+
+    const at = await readScreen();
+
+    Assert.equal(canvas.coating, 10, "a canvas is drawn as far as its shadow");
+    assertColor(at(85, 50), RED, "a shadow beside its box");
+    assertColor(at(50, 23), BLUE, "a shadow inside");
+    assertColor(at(50, 40), WHITE, "the box");
+    assertColor(at(140, 40), GREEN, "numbers that aren't numbers");
+    assertColor(at(175, 40), WHITE, "and nothing around");
+});
+
 test("Box shadows and outline", async (t) => {
     const under = box(t, 20, 20, 60, 40, { shadows: [{ x: 10, y: 10, color: "#ff0000" }] });
     /* The first shadow is over the others */

@@ -33,6 +33,23 @@ function resolve(length, base) {
     return length.px + length.percent * base / 100;
 }
 
+const numbers = new Map();
+
+/* A color made here ("rgba(...)"), as the number a BoxStyle takes */
+function numberOf(color) {
+    let number = numbers.get(color);
+
+    if (number === undefined) {
+        if (numbers.size >= 4096) {
+            numbers.clear();
+        }
+
+        numbers.set(color, number = BoxStyle.color(color));
+    }
+
+    return number;
+}
+
 /* An angle in radians, NaN when |text| isn't one */
 function angleOf(text) {
     const match = /^([-+]?(?:\d+\.?\d*|\.\d+))(deg|grad|rad|turn)$/i.exec(text);
@@ -587,70 +604,6 @@ function drawLayers(ctx, layers, width, height, radius, borders, padding, change
 }
 /* }}} */
 
-/* {{{ Shadows */
-/* The shadows of a box-shadow value : [{x, y, blur, spread, color, inset}], the first one above, null without any */
-function shadowsOf(value, current) {
-    if (value === "none" || value === "") {
-        return null;
-    }
-
-    const shadows = [];
-
-    for (const item of values.split(value, ",")) {
-        const numbers = [];
-        let color = null, inset = false;
-
-        for (const token of values.tokens(item)) {
-            if (token.toLowerCase() === "inset") {
-                inset = true;
-            } else if (/^[-+.\d]/.test(token)) {
-                numbers.push(parseFloat(token) || 0);
-            } else {
-                color = colorOf(token, current);
-            }
-        }
-
-        if (numbers.length < 2) {
-            continue;
-        }
-
-        if (color === null) {
-            color = colorOf(current, current);
-        }
-
-        if (color !== null) {
-            shadows.push({ x: numbers[0], y: numbers[1], blur: Math.max(numbers[2] || 0, 0), spread: numbers[3] || 0, color, inset });
-        }
-    }
-
-    return shadows.length === 0 ? null : shadows;
-}
-
-/* How far around a box its shadows go */
-function shadowReach(shadows) {
-    let reach = 0;
-
-    for (const shadow of shadows) {
-        if (!shadow.inset) {
-            reach = Math.max(reach, shadow.blur + shadow.spread + Math.max(Math.abs(shadow.x), Math.abs(shadow.y)));
-        }
-    }
-
-    return Math.max(Math.ceil(reach), 0);
-}
-
-/* Draws the shadows that are around a box (the ones that are inside it with |inset|) : the last one first */
-function drawShadows(ctx, shadows, inset, x, y, width, height, radius) {
-    for (let i = shadows.length - 1; i >= 0; i--) {
-        const shadow = shadows[i];
-
-        if (shadow.inset === inset) {
-            ctx.boxShadow(x, y, width, height, radius, shadow.x, shadow.y, shadow.blur, shadow.spread, shadow.color, inset);
-        }
-    }
-}
-/* }}} */
-
 /* {{{ Images in a box */
 /*
     Where object-fit and object-position put an image of this size in a box :
@@ -694,4 +647,4 @@ function fit(mode, position, imageWidth, imageHeight, width, height) {
 }
 /* }}} */
 
-export { layersOf, drawLayers, shadowsOf, shadowReach, drawShadows, fit, colorOf };
+export { layersOf, drawLayers, numberOf, fit, colorOf };

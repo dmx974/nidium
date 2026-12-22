@@ -26,6 +26,10 @@ namespace Binding {
             effect: new BackgroundEffect({ blur: 20 })      // behind it, with its corners
         })
 
+    What makes many of them gives their shadows as numbers : a Float64Array
+    of x, y, blur, spread, color (0xAARRGGBB) and 1 for one that is inside,
+    for each shadow. It's read at once and isn't kept.
+
     It can't be changed : the same object is given to every canvas that looks
     like this.
 */
@@ -33,12 +37,16 @@ class JSBoxStyle : public ClassMapper<JSBoxStyle>
 {
 public:
     static JSBoxStyle *Constructor(v8::Isolate *cx, JSCallArgs &args, v8::Local<v8::Object> obj);
+    static JSFunctionSpec *ListStaticMethods();
     static void RegisterObject(v8::Isolate *cx);
 
     const std::shared_ptr<const Graphics::BoxStyle> &style() const
     {
         return m_Style;
     }
+
+protected:
+    NIDIUM_DECL_JSCALL_STATIC(color);
 
 private:
     std::shared_ptr<const Graphics::BoxStyle> m_Style;

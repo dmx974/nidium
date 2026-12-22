@@ -303,6 +303,10 @@ canvas.setBox(card, label);        // what it paints
   box anymore. The text is inside the paddings and the border widths **of the layout**: give
   `setLayout()` the `border*Width` of the style if the text must stay inside its borders.
 - A `BoxStyle` can't be changed. Make one per look and share it; to change a box, give it another one.
+- `shadows` can be a `Float64Array` of six numbers per shadow: `x`, `y`, `blur`, `spread`, the color as
+  `0xAARRGGBB` (`BoxStyle.color("rgba(0, 0, 0, 0.5)")` gives it) and `1` when it's inside. It's read at once and
+  isn't kept, so the same array can be filled again: it's for what makes thousands of styles per frame (lights
+  that move).
 - A box is painted again when its size changes, when `setBox()` is called and after `requestPaint()`. Its
   `Paragraph` is read then: after changing it, call `setMeasure()` again (if it sizes the canvas) and
   `requestPaint()`; also `requestPaint()` after a `setLayout()` that moves the text without changing the

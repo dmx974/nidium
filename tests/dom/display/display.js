@@ -488,6 +488,21 @@ window.addEventListener("load", async () => {
         await draw();
         check("calc() in a shadow", `${pixel(where.aleft + 43, where.atop + 23)} ${pixel(where.aleft + 20, where.atop + 2)} `
                                     + pixel(where.aleft + 20, where.atop + 6), "0,0,255 255,255,0 255,255,255");
+
+        /* A light that moves : each step only gives the parent another value */
+        const beside = pixel(where.aleft - 3, where.atop + 23);
+
+        shadow.style.cssText = "box-shadow: calc(var(--lamp) * 3px) 6px #0000ff, inset 0 calc(var(--lamp) * 2px) 0 rgb(255, 255, 0)";
+        for (const lamp of ["1", "-3", "2"]) {
+            shadow.parentNode.style.setProperty("--lamp", lamp);
+            await draw();
+        }
+        check("a shadow follows a custom property of its parent",
+              `${pixel(where.aleft + 43, where.atop + 23)} ${pixel(where.aleft - 3, where.atop + 23)} `
+              + `${pixel(where.aleft + 20, where.atop + 2)} ${pixel(where.aleft + 20, where.atop + 6)}`,
+              `0,0,255 ${beside} 255,255,0 255,255,255`);
+        check("its computed value", getComputedStyle(shadow).boxShadow, "6px 6px #0000ff, inset 0 4px 0 rgb(255, 255, 0)");
+        shadow.parentNode.style.removeProperty("--lamp");
         shadow.removeAttribute("style");
 
         const sheet = document.createElement("link"), fromSheet = document.createElement("div");

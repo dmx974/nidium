@@ -2473,7 +2473,22 @@ count isn't a goal). Ask before adding what no target application uses.
   that differ) and is kept in no cache. `engine.shape` changes with anything that can change what an element
   matches (the tree, an attribute that isn't `style`, a state): until then the rules of an element aren't
   matched again. The styles of elements with a `style` attribute are in a cache of their own
-  (`context.inlined`), emptied when it has 2048 of them. Not there: pseudo-elements are only computed
+  (`context.inlined`), emptied when it has 2048 of them.
+  A custom property that an element is given at each frame (`el.style.setProperty("--x", ...)`: a light that moves,
+  a theme that slides) only costs the elements that read it (`StyleEngine.spread()`, since 2026-12-22). Such an
+  element gets an inherited context of its own the first time (`owned`), where the values then change without the
+  object being another one, so the styles under it stay the ones they are; a style knows the names it read
+  (`style.reads`) and the declarations that did (`style.recipe`, null when something else is worked out of them:
+  a font size, a color, another custom property; that element is then computed as a whole), and `recast()` makes the
+  next one from these alone, with a `delta`. A context under an owned one is `live`: what is declared there is kept
+  even when it's the value of the parent. The children of a box whose own values changed are left alone, unless one
+  took a value that isn't inherited from it (`style.lent`). `box-shadow` is a template there (`dom/shadows.js`):
+  `calc(var(--x) * 2px)` is parsed once, and is a multiplication after; such a value is an object in
+  `style.values`, whose text is only made for `getComputedStyle()`. The second part of `tests/dom/styles` compares,
+  after random changes, what was followed with the same document computed again: run it with a few `SEED`s and
+  `ROUNDS=100` after a change there. 3,000 boxes that get other shadows at each frame, in a document of 14,000
+  elements: 22 to 26 ms of JS a frame, about 110 before.
+  Not there: pseudo-elements are only computed
   (`getComputedStyle(e, "::before")`), no `@scope`, `@container`, animations nor transitions, and a declaration
   is kept as written (`el.style.margin` isn't normalized).
 - Display: `dom/display.js` gives a canvas to each element that has a box (none for `display: none`, nor for
@@ -2802,7 +2817,7 @@ as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see be
   symbolic links: an administrator, or anyone with the developer mode of Windows on.
   `tests/dom/run.sh` (it runs there since 2026-12-18, see `tests/platform.sh`): `react-todo`, `vue-todo` and
   `vue-sfc` 8 of 8, `three-scene` (three.js on WebGPU) 9 of 9, `wpt` 21695 of 35617 in 1102 files (no file
-  passes less than `wpt.expected` says), `styles` 71112 of 71112, `interact` 103 of 103, `display` 213 of 213 (its
+  passes less than `wpt.expected` says), `styles` 186312 of 186312, `interact` 103 of 103, `display` 217 of 217 (its
   checks don't depend on the fonts nor on the keys of a platform: a height is asked to the paragraph, a
   shortcut is the one of `editing.js` for `OS.platform`). An NML of the DOM asks for
   it (`<application dom="standard">`): the framework is the default here.

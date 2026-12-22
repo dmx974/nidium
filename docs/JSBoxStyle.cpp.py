@@ -29,11 +29,19 @@ ConstructorDoc( "BoxStyle", "Creates the style of a box.",
         ("radius", "Radius of its four corners in pixels, or a percentage of its smallest side ('50%')", "float"),
         ("borderWidth", "Width of its borders in pixels, or an array with the ones of the top, right, bottom and left sides", "float"),
         ("borderColor", "Color of its borders, or an array with the ones of the top, right, bottom and left sides", "string"),
-        ("shadows", "Shadows, the first one over the others : objects with `x`, `y`, `blur`, `spread` (0 by default), `color` (black) and `inset` (false), as in box-shadow", "[any]"),
+        ("shadows", "Shadows, the first one over the others : objects with `x`, `y`, `blur`, `spread` (0 by default), `color` (black) and `inset` (false), as in box-shadow. Or a `Float64Array` of six numbers for each one (`x`, `y`, `blur`, `spread`, the color as 0xAARRGGBB, 1 when it's inside), which is read much faster and isn't kept : for the styles that are made at each frame", "[any]"),
         ("outline", "A line around the box : an object with its `width`, its `offset` (how far from the box) and its `color`", "any"),
         ("effect", "What is drawn behind the box, in its corners", "BackgroundEffect")
     ]), NO_Default, IS_Optional ) ],
     ReturnDoc( "The style", "BoxStyle" )
+)
+
+FunctionDoc( "BoxStyle.color", "The number of a color, 0xAARRGGBB : what the shadows given as numbers have.",
+    SeesDocs( "BoxStyle" ),
+    [ExampleDoc( """BoxStyle.color("rgba(0, 0, 0, 0.5)"); // 0x80000000""" )],
+    IS_Static, IS_Public, IS_Fast,
+    [ ParamDoc( "color", "A color of CSS, as the 2D context takes it", "string", NO_Default, IS_Obligated ) ],
+    ReturnDoc( "The number, 0 when it isn't a text nor a number", "integer" )
 )
 
 FunctionDoc( "Canvas.setBox", """The canvas is a box of CSS : it paints a style, and a text inside its paddings and its borders (the ones of its layout), each time it has to. It has no 2D context and no `paint` event.

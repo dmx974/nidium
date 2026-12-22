@@ -44,6 +44,7 @@ import * as uievents from "./uievents.js";
 import * as focusing from "./focus.js";
 import * as editing from "./editing.js";
 import * as painting from "./paint.js";
+import * as shadowing from "./shadows.js";
 import * as images from "./images.js";
 import * as media from "./media.js";
 import { NativeDisplay } from "./display-native.js";
@@ -998,10 +999,11 @@ function boxStyleOf(paint, bare) {
         const { borders, colors, outline, shadows, background, effect } = paint;
 
         style = paint[key] = new BoxStyle({
-            background: bare ? null : background,
+            background: bare || background === null ? 0 : painting.numberOf(background),
             radius: paint.radiusPercent ? `${paint.radius}%` : paint.radius,
             borderWidth: borders === null ? 0 : [borders.top, borders.right, borders.bottom, borders.left],
-            borderColor: colors, shadows, outline, effect
+            borderColor: colors === null ? 0 : colors.map((color) => color === null ? 0 : painting.numberOf(color)),
+            shadows: shadows === null ? null : shadowing.pack(shadows), outline, effect
         });
     }
 
@@ -1024,16 +1026,16 @@ function paintOf(style) {
 
         const outline = outlineOf(style);
         const layers = painting.layersOf(style, valueOf, baseURL);
-        const shadows = painting.shadowsOf(valueOf(style, "box-shadow"), valueOf(style, "color"));
+        const shadows = shadowing.shadowsOf(valueOf(style, "box-shadow"), valueOf(style, "color"));
+        const line = outline === null ? 0 : Math.ceil(outline.width + Math.max(outline.offset, 0));
 
         const effect = effectOf(valueOf(style, "backdrop-filter"), radius.indexOf("%") != -1 ? radius : parseFloat(radius) || 0);
 
         paint = style.paint = !visible || (background === null && borders === null && outline === null && layers === null
                                            && shadows === null && effect === null) ? null : {
             background, borders, colors, outline, layers, shadows, effect,
-            /* How far around the box it draws */
-            reach: Math.max(outline === null ? 0 : Math.ceil(outline.width + Math.max(outline.offset, 0)),
-                            shadows === null ? 0 : painting.shadowReach(shadows)),
+            /* How far around the box its outline goes, and what it draws */
+            line, reach: Math.max(line, shadows === null ? 0 : shadowing.reachOf(shadows)),
             radius: parseFloat(radius) || 0,
             radiusPercent: radius.indexOf("%") != -1,
             uniform: borders !== null && borders.top === borders.right && borders.top === borders.bottom
@@ -1043,6 +1045,18 @@ function paintOf(style) {
     }
 
     return paint;
+}
+
+/* What paints a box that is as the one of |paint| was, but for its shadows */
+function withShadows(paint, style) {
+    const { background, borders, colors, outline, layers, effect, line, radius, radiusPercent, uniform } = paint;
+    const shadows = shadowing.shadowsOf(valueOf(style, "box-shadow"), valueOf(style, "color"));
+
+    return {
+        background, borders, colors, outline, layers, shadows, effect,
+        line, reach: Math.max(line, shadows === null ? 0 : shadowing.reachOf(shadows)),
+        radius, radiusPercent, uniform
+    };
 }
 /* }}} */
 
@@ -1443,6 +1457,11 @@ class Display {
             }
         }
 
+        if (names.length === 1 && names[0] === "box-shadow" && old.paint) {
+            /* A light that moves */
+            style.paint = withShadows(old.paint, style);
+        }
+
         box.style = style;
 
         if (kinds & LENGTHS) {
@@ -1506,6 +1525,8 @@ class Display {
 
         const old = box.style;
         const stale = box.stale;
+        /* What its children inherit is the same, whatever it has of its own */
+        let same = old === style;
 
         box.stale = false;
         box.up = parentBox;
@@ -1513,6 +1534,7 @@ class Display {
         if (old !== style && !created && !stale && style.delta !== undefined && style.delta.from === old
             && this.adjust(box, style, old, style.delta.names)) {
             /* Only where it is, how big, or what it paints : the rest of its style is the one it had */
+            same = !style.lent;
         } else if (old !== style) {
             const display = style.display;
             const position = valueOf(style, "position");
@@ -1556,7 +1578,7 @@ class Display {
         }
 
         if (!box.leaf) {
-            const sync = level === 2 || stale ? 2 : (old !== style ? (created ? 0 : 1) : -1);
+            const sync = level === 2 || stale ? 2 : (same ? -1 : created ? 0 : 1);
 
             if (sync >= 0) {
                 if (box.inline) {
@@ -2927,16 +2949,20 @@ class Display {
             return idle;
         }
 
-        const pending = engine.take();
-        const everything = engine.everything;
-
         this.moved = true;
 
-        engine.everything = false;
+        /* A style that is computed can queue the elements that read a custom property it changed (StyleEngine.spread()) */
+        do {
+            const pending = engine.take();
+            const everything = engine.everything;
 
-        if (everything) {
-            this.syncChildren(this.root, 2);
-        } else {
+            engine.everything = false;
+
+            if (everything) {
+                this.syncChildren(this.root, 2);
+                continue;
+            }
+
             for (let i = 0; i < pending.length; i += 2) {
                 const element = pending[i];
                 const parent = element[s_Parent];
@@ -2946,7 +2972,7 @@ class Display {
                     this.update(element, parentBox, pending[i + 1] >= SUBTREE ? 2 : 0, false);
                 }
             }
-        }
+        } while (engine.everything || engine.pending.length > 0);
 
         for (const box of this.structure) {
             /* A box that left the tree is looked at when it comes back */
@@ -3246,7 +3272,7 @@ class Display {
             radius = Math.min(radius, width / 2, height / 2);
 
             if (paint.shadows !== null) {
-                painting.drawShadows(ctx, paint.shadows, false, 0, 0, width, height, radius);
+                shadowing.draw(ctx, paint.shadows, false, 0, 0, width, height, radius);
             }
 
             if (paint.background !== null && box !== this.propagated) {
@@ -3265,8 +3291,8 @@ class Display {
                 /* Inside the borders */
                 const inside = borders === null ? { top: 0, right: 0, bottom: 0, left: 0 } : borders;
 
-                painting.drawShadows(ctx, paint.shadows, true, inside.left, inside.top, width - inside.left - inside.right,
-                                     height - inside.top - inside.bottom, Math.max(radius - inside.left, 0));
+                shadowing.draw(ctx, paint.shadows, true, inside.left, inside.top, width - inside.left - inside.right,
+                               height - inside.top - inside.bottom, Math.max(radius - inside.left, 0));
             }
 
             if (borders !== null) {
