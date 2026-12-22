@@ -1620,11 +1620,13 @@ declare class File {
     readonly filename: string;
 
     open(mode: string, callback: (err: string | null) => void): void;
-    openSync(mode: string): boolean;
+    /* Throws when it fails */
+    openSync(mode: string): void;
     read(bytes: number, callback: (err: string | null, buffer: string | ArrayBuffer) => void): void;
     readSync(bytes?: number): string | ArrayBuffer;
     write(buffer: string | ArrayBuffer, callback: (err: string | null) => void): void;
-    writeSync(buffer: string | ArrayBuffer): number;
+    /* Throws when it fails */
+    writeSync(buffer: string | ArrayBuffer): void;
     seek(offset: number, callback?: (err: string | null) => void): void;
     seekSync(offset: number): void;
     close(callback?: (err: string | null) => void): void;
