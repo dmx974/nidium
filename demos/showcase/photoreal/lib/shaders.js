@@ -200,6 +200,7 @@ uniform mat4 uView;
 uniform mat4 uViewProj;
 uniform float uTime;
 uniform vec2 uViewport;
+uniform float uRatio;         // pixels per point
 uniform samplerCube uSpecularEnv;
 uniform samplerCube uIrradiance;
 uniform sampler2D uBRDF;
@@ -612,7 +613,9 @@ void main() {
     if (uHasTransmissionMap == 1) trF *= texture(uTransmissionMap, tuv(0, 5)).r;
     {
         vec2 screen = gl_FragCoord.xy / uViewport;
-        float lod = log2(uViewport.x) * a * clamp(uIor * 2.0 - 2.0, 0.0, 1.0);
+        // (as many points of blur whatever the pixels of the display)
+        float lod = log2(uViewport.x / uRatio) * a * clamp(uIor * 2.0 - 2.0, 0.0, 1.0);
+        lod += log2(uRatio) * min(lod, 1.0);
         float envLod = roughness * (uEnvLevels - 1.0);
         vec3 behind;
 #ifdef VOLUME
@@ -796,9 +799,9 @@ void main() {
         float d = vWorld.y - uScanLine.x;
         float band = exp(-d * d / (uScanLine.y * uScanLine.y));
         float trail = d < 0.0 ? exp(d * 6.0) : 0.0;
-        vec2 g = abs(fract(vWorld.xz * uScanLine.w + 0.5) - 0.5) / fwidth(vWorld.xz * uScanLine.w);
+        vec2 g = abs(fract(vWorld.xz * uScanLine.w + 0.5) - 0.5) / (fwidth(vWorld.xz * uScanLine.w) * uRatio);
         float grid = 1.0 - clamp(min(g.x, g.y), 0.0, 1.0);
-        float rings = 1.0 - clamp(abs(fract(vWorld.y * uScanLine.w * 2.0) - 0.5) / fwidth(vWorld.y * uScanLine.w * 2.0), 0.0, 1.0);
+        float rings = 1.0 - clamp(abs(fract(vWorld.y * uScanLine.w * 2.0) - 0.5) / (fwidth(vWorld.y * uScanLine.w * 2.0) * uRatio), 0.0, 1.0);
         color += uScanColor * uScanLine.z * (band * 4.0 + trail * (grid + rings) * 0.35);
     }
 

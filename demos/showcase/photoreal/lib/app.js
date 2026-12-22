@@ -118,7 +118,7 @@ export class App {
         this.canvas.left = 0;
         this.canvas.top = 0;
         root.add(this.canvas);
-        const gl = this.gl = this.canvas.getContext("webgl2");
+        const gl = this.gl = this.canvas.getContext("webgl2", { pixelRatio: window.devicePixelRatio || 1 });
         if (!gl || !gl.createVertexArray) throw new Error("WebGL 2 is not available");
         this.renderer = new Renderer(gl, this.o.settings || {});
         // --set=volumetric:0,exposure:1 overrides settings (to compare, and for the screenshots)
@@ -126,7 +126,9 @@ export class App {
             const [k, v] = kv.split(":");
             this.renderer.settings[k] = isNaN(+v) ? v : +v;
         }
-        this.renderer.resize(W * this.scale, H * this.scale);
+        // The pixels of the display (--scale: more or fewer of them); what is blurred stays as wide in points
+        const ratio = () => this.gl.drawingBufferWidth / this.canvas.width;
+        this.renderer.resize(W * this.scale * ratio(), H * this.scale * ratio(), ratio());
         this.renderer.on("cut", (e) => this.events.emit("cut", e));
 
         this.hud = new HUD(root, { title: this.o.title, subtitle: this.o.subtitle, accent: this.o.accent, info: this.o.info || [] });
@@ -140,7 +142,7 @@ export class App {
             const w = window.innerWidth, h = window.innerHeight;
             this.canvas.width = w;
             this.canvas.height = h;
-            this.renderer.resize(w * this.scale, h * this.scale);
+            this.renderer.resize(w * this.scale * ratio(), h * this.scale * ratio(), ratio());
         });
         this.loading = this.hud.panel("loading", { title: "LOADING", anchor: "bl", x: 20, y: 76, w: 360 });
         this.loadingText = "";

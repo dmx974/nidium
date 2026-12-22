@@ -208,6 +208,7 @@ uniform vec2 uTexel;
 uniform float uBlend;        // weight of the history
 uniform int uReset;
 uniform vec2 uJitter;        // of the current frame, in uv
+uniform float uRatio;        // pixels per point
 vec3 toYCoCg(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), dot(c, vec3(0.5, 0.0, -0.5)), dot(c, vec3(-0.25, 0.5, -0.25))); }
 vec3 fromYCoCg(vec3 c) { return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
 vec3 tonemap(vec3 c) { c = any(isnan(c)) ? vec3(0.0) : clamp(c, vec3(0.0), vec3(60000.0)); return c / (1.0 + max(c.r, max(c.g, c.b))); }
@@ -263,12 +264,12 @@ void main() {
     float m = max(ts.x, max(ts.y, ts.z));
     if (m > 1.0) hist = center + off / m;
     hist = fromYCoCg(hist);
-    float motion = length((puv - uv) / uTexel);
+    float motion = length((puv - uv) / uTexel) / uRatio;
     float blend = uBlend * clamp(1.0 - motion * 0.02, 0.6, 1.0);
     color = vec4(untonemap(mix(cur, hist, blend)), 1.0);
 }`;
 
-// Circle of confusion (pixels, signed: < 0 in front of the focus) at the half resolution, with the color
+// Circle of confusion (points, signed: < 0 in front of the focus) at the half resolution, with the color
 export const DOF_PREPARE_FS = `#version 300 es
 in vec2 vUV;
 out vec4 color;
@@ -276,9 +277,9 @@ uniform sampler2D uScene;
 uniform sampler2D uDepth;
 uniform vec2 uClip;          // near, far
 uniform float uFocus;        // meters
-uniform float uAperture;     // pixels of CoC at infinity
+uniform float uAperture;     // points of CoC at infinity
 uniform float uMaxCoC;
-uniform vec2 uTexel;         // of the full resolution
+uniform vec2 uTexel;         // of a picture with one pixel per point
 float linearDepth(float d) { float z = d * 2.0 - 1.0; return 2.0 * uClip.x * uClip.y / (uClip.y + uClip.x - z * (uClip.y - uClip.x)); }
 void main() {
     vec3 c = vec3(0.0);
@@ -333,6 +334,17 @@ void main() {
     vec3 c = texture(uScene, vUV).rgb;
     float k = smoothstep(0.5, 2.0, abs(b.a));
     color = vec4(mix(c, b.rgb, k), 1.0);
+}`;
+
+// The picture at one pixel per point, each one the mean of the pixels it has
+export const POINT_FS = `#version 300 es
+in vec2 vUV;
+out vec4 color;
+uniform sampler2D uSource;
+uniform vec2 uTexel;         // of the target
+void main() {
+    vec2 q = uTexel * 0.25;
+    color = (texture(uSource, vUV + q) + texture(uSource, vUV - q) + texture(uSource, vUV + vec2(q.x, -q.y)) + texture(uSource, vUV + vec2(-q.x, q.y))) * 0.25;
 }`;
 
 // Bloom: 13 taps downsample (Jimenez 2014), Karis average on the first level to stop the fireflies
@@ -398,6 +410,7 @@ uniform float uTime;
 uniform vec3 uLift;
 uniform vec3 uGain;
 uniform float uSharpen;       // after the temporal filter, which softens a little
+uniform float uRatio;         // pixels per point: a grain is a point wide
 
 // AgX (Troy Sobotka), the fitted version of the Blender look by bwrensch, "punchy" look
 vec3 agxContrast(vec3 x) {
@@ -472,7 +485,8 @@ void main() {
     c = uLift + c * (uGain - uLift);
     c = linearToSRGB(clamp(c, 0.0, 1.0));
     // Film grain (more in the shadows) and dithering
-    float g = hash(uv * 1000.0 + fract(uTime) * 100.0) - 0.5;
+    vec2 gp = uRatio > 1.0 ? (floor(gl_FragCoord.xy / uRatio) + 0.5) * uRatio / vec2(textureSize(uScene, 0)) : uv;
+    float g = hash(gp * 1000.0 + fract(uTime) * 100.0) - 0.5;
     c += g * uGrain * (1.0 - l * 0.7);
     c += (hash(uv * 731.0 + uTime) - 0.5) / 255.0;
     color = vec4(c, 1.0);

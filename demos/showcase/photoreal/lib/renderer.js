@@ -407,14 +407,18 @@ export class Renderer {
     on(name, fn) { (this.listeners[name] || (this.listeners[name] = [])).push(fn); }
     emit(name, data) { for (const fn of this.listeners[name] || []) fn(data); }
 
-    resize(w, h) {
+    // The size of the picture in pixels, and how many of them a point of the display has: the scene has all of them,
+    // the occlusion, the volume, the depth of field, the reflection and the bloom are sized in points, so that they
+    // are as wide on every display and cost the same
+    resize(w, h, ratio = 1) {
         w = Math.max(1, Math.round(w)); h = Math.max(1, Math.round(h));
-        if (w === this.width && h === this.height) return;
-        this.width = w; this.height = h;
+        if (w === this.width && h === this.height && ratio === this.ratio) return;
+        this.width = w; this.height = h; this.ratio = ratio;
+        const pw = this.pointWidth = Math.max(1, Math.round(w / ratio)), ph = this.pointHeight = Math.max(1, Math.round(h / ratio));
         const ctx = this.ctx, gl = this.gl;
         ctx.width = w; ctx.height = h;
         for (const t of [this.hdr, this.post, this.prepass, this.aoTarget, this.aoBlur, this.sceneCopy, this.taaA, this.taaB, this.volTarget,
-            this.dofPrep, this.dofBlur, this.dofOut, this.reflect, ...(this.bloomChain || [])]) ctx.deleteTarget(t);
+            this.dofPrep, this.dofBlur, this.dofOut, this.points, this.reflect, ...(this.bloomChain || [])]) ctx.deleteTarget(t);
         if (this.depthTex) gl.deleteTexture(this.depthTex.tex);
 
         // The depth, shared by the prepass and the main pass, sampled by SSAO, TAA and the depth of field
@@ -431,20 +435,22 @@ export class Renderer {
         };
         this.hdr = withDepth(ctx.target({ width: w, height: h, colors: [GL.RGBA16F], depth: false, name: "hdr" }));
         this.prepass = withDepth(ctx.target({ width: w, height: h, colors: [GL.RGBA16F], depth: false, name: "prepass" }));
-        this.aoTarget = ctx.target({ width: w, height: h, colors: [GL.RG16F], depth: false });
-        this.aoBlur = ctx.target({ width: w, height: h, colors: [GL.RG16F], depth: false });
+        this.aoTarget = ctx.target({ width: pw, height: ph, colors: [GL.RG16F], depth: false });
+        this.aoBlur = ctx.target({ width: pw, height: ph, colors: [GL.RG16F], depth: false });
         this.sceneCopy = ctx.target({ width: w, height: h, colors: [GL.RGBA16F], depth: false, mipmaps: true });
         this.taaA = ctx.target({ width: w, height: h, colors: [GL.RGBA16F], depth: false });
         this.taaB = ctx.target({ width: w, height: h, colors: [GL.RGBA16F], depth: false });
         this.post = ctx.target({ width: w, height: h, colors: [GL.RGBA16F], depth: false });
-        const hw = Math.max(1, w >> 1), hh = Math.max(1, h >> 1);
+        const hw = Math.max(1, pw >> 1), hh = Math.max(1, ph >> 1);
         this.volTarget = ctx.target({ width: hw, height: hh, colors: [GL.RGBA16F], depth: false });
         this.dofPrep = ctx.target({ width: hw, height: hh, colors: [GL.RGBA16F], depth: false });
         this.dofBlur = ctx.target({ width: hw, height: hh, colors: [GL.RGBA16F], depth: false });
         this.dofOut = ctx.target({ width: w, height: h, colors: [GL.RGBA16F], depth: false });
         this.reflect = ctx.target({ width: hw, height: hh, colors: [GL.RGBA16F], depth: GL.DEPTH_COMPONENT24, mipmaps: true, name: "reflection" });
+        // (the picture at one pixel per point, what the bloom starts from)
+        this.points = pw !== w || ph !== h ? ctx.target({ width: pw, height: ph, colors: [GL.RGBA16F], depth: false }) : null;
         this.bloomChain = [];
-        for (let i = 1, bw = w, bh = h; i <= 7 && bw > 8 && bh > 8; i++) {
+        for (let i = 1, bw = pw, bh = ph; i <= 7 && bw > 8 && bh > 8; i++) {
             bw = Math.max(1, bw >> 1); bh = Math.max(1, bh >> 1);
             this.bloomChain.push(ctx.target({ width: bw, height: bh, colors: [GL.R11F_G11F_B10F], depth: false }));
         }
@@ -753,15 +759,15 @@ export class Renderer {
         this._draw(opaque, "prepass", { uViewProj: viewProj, uView: view, uTime: this.time });
 
         // SSAO
-        const texel = [1 / W, 1 / H];
+        const texel = [1 / W, 1 / H], PW = this.pointWidth, PH = this.pointHeight, pointTexel = [1 / PW, 1 / PH];
         let ssaoTex = null;
         if (s.ssao) {
             ctx.pass(POST.SSAO_FS, this.aoTarget, {
                 uDepth: this.depthTex, uInvProj: invProj, uNormals: this.prepass.colors[0], uRadius: s.ssaoRadius,
-                uIntensity: s.ssaoIntensity, uProjScale: H / (2 * Math.tan(cam.fov / 2)), uFrame: this.frame % 64, uTexel: texel,
+                uIntensity: s.ssaoIntensity, uProjScale: PH / (2 * Math.tan(cam.fov / 2)), uFrame: this.frame % 64, uTexel: pointTexel,
             });
-            ctx.pass(POST.SSAO_BLUR_FS, this.aoBlur, { uAO: this.aoTarget.colors[0], uDir: [1 / W, 0] });
-            ctx.pass(POST.SSAO_BLUR_FS, this.aoTarget, { uAO: this.aoBlur.colors[0], uDir: [0, 1 / H] });
+            ctx.pass(POST.SSAO_BLUR_FS, this.aoBlur, { uAO: this.aoTarget.colors[0], uDir: [1 / PW, 0] });
+            ctx.pass(POST.SSAO_BLUR_FS, this.aoTarget, { uAO: this.aoBlur.colors[0], uDir: [0, 1 / PH] });
             ssaoTex = this.aoTarget.colors[0];
         }
 
@@ -783,7 +789,7 @@ export class Renderer {
         while (lp.length < 64) { lp.push(0, 0, 0, 0); lc.push(0, 0, 0, 0); ld.push(0, -1, 0, 0); lk.push(1, 1, 0, 0); }
         const fogOn = s.fog > 0;
         const globals = {
-            uViewProj: viewProj, uView: view, uTime: this.time, uCameraPos: cam.position, uViewport: [W, H],
+            uViewProj: viewProj, uView: view, uTime: this.time, uCameraPos: cam.position, uViewport: [W, H], uRatio: this.ratio,
             uSpecularEnv: this.env.specular, uIrradiance: this.env.irradiance, uBRDF: this.env.lut, uEnvLevels: this.env.specularLevels,
             uEnvIntensity: s.envIntensity, uEnvRotation: s.envRotation,
             uSunDir: sunDir, uSunColor: sunColor, uSunAngle: s.sunAngle,
@@ -852,7 +858,7 @@ export class Renderer {
             gl.depthMask(true);
             gl.frontFace(gl.CW);
             const eye = [cam.position[0], 2 * h - cam.position[1], cam.position[2]];
-            this._draw(items, "main", Object.assign({}, globals, { uViewProj: rvp, uView: rview, uHasSSAO: 0, uClusterOn: 0, uCameraPos: eye, uViewport: [this.reflect.width, this.reflect.height] }));
+            this._draw(items, "main", Object.assign({}, globals, { uViewProj: rvp, uView: rview, uHasSSAO: 0, uClusterOn: 0, uCameraPos: eye, uViewport: [this.reflect.width, this.reflect.height], uRatio: 1 }));
             gl.depthMask(false);
             drawSky(rvp, eye);
             gl.frontFace(gl.CCW);
@@ -917,7 +923,7 @@ export class Renderer {
             const reproject = this.prevViewProj ? m4.multiply(this.prevViewProj, m4.invert(viewProjBase)) : m4.identity();
             ctx.pass(POST.TAA_FS, dst, {
                 uCurrent: color, uHistory: src.colors[0], uDepth: this.depthTex, uReproject: reproject, uTexel: texel,
-                uBlend: s.taaBlend || 0.9, uReset: this.historyValid && !this.cut ? 0 : 1, uJitter: [jitter[0] / 2, jitter[1] / 2],
+                uBlend: s.taaBlend || 0.9, uReset: this.historyValid && !this.cut ? 0 : 1, uJitter: [jitter[0] / 2, jitter[1] / 2], uRatio: this.ratio,
             });
             color = dst.colors[0];
             this.historyValid = true;
@@ -944,7 +950,7 @@ export class Renderer {
         if (cam.aperture > 0) {
             const half = [1 / this.dofPrep.width, 1 / this.dofPrep.height];
             const maxCoC = 24;
-            ctx.pass(POST.DOF_PREPARE_FS, this.dofPrep, { uScene: color, uDepth: this.depthTex, uClip: [cam.near, cam.far], uFocus: cam.focus, uAperture: cam.aperture, uMaxCoC: maxCoC * 2, uTexel: texel });
+            ctx.pass(POST.DOF_PREPARE_FS, this.dofPrep, { uScene: color, uDepth: this.depthTex, uClip: [cam.near, cam.far], uFocus: cam.focus, uAperture: cam.aperture, uMaxCoC: maxCoC * 2, uTexel: pointTexel });
             ctx.pass(POST.DOF_BLUR_FS, this.dofBlur, { uPrepared: this.dofPrep.colors[0], uTexel: half, uMaxCoC: maxCoC });
             ctx.pass(POST.DOF_APPLY_FS, this.dofOut, { uScene: color, uBlurred: this.dofBlur.colors[0] });
             color = this.dofOut.colors[0];
@@ -954,8 +960,12 @@ export class Renderer {
         let bloomTex = ctx.black;
         if (s.bloom > 0 && this.bloomChain.length) {
             let src = color;
+            if (this.points) {
+                ctx.pass(POST.POINT_FS, this.points, { uSource: color, uTexel: pointTexel });
+                src = this.points.colors[0];
+            }
             this.bloomChain.forEach((t, i) => {
-                const sw = i ? this.bloomChain[i - 1].width : W, sh = i ? this.bloomChain[i - 1].height : H;
+                const sw = i ? this.bloomChain[i - 1].width : PW, sh = i ? this.bloomChain[i - 1].height : PH;
                 ctx.pass(POST.BLOOM_DOWN_FS, t, { uSource: src, uTexel: [1 / sw, 1 / sh], uFirst: i === 0 ? 1 : 0 });
                 src = t.colors[0];
             });
@@ -977,7 +987,7 @@ export class Renderer {
         ctx.pass(POST.FINAL_FS, null, {
             uScene: color, uBloom: bloomTex, uBloomStrength: s.bloom, uExposure: s.exposure, uTonemap: s.tonemap,
             uContrast: s.contrast, uSaturation: s.saturation, uWhiteBalance: s.whiteBalance, uVignette: s.vignette,
-            uAberration: s.aberration, uGrain: s.grain, uTime: this.time, uLift: s.lift, uGain: s.gain,
+            uAberration: s.aberration, uGrain: s.grain, uRatio: this.ratio, uTime: this.time, uLift: s.lift, uGain: s.gain,
             uSharpen: s.taa ? (s.sharpen === undefined ? 0.2 : s.sharpen) : 0,
         });
         T.total = performance.now() - tStart;
