@@ -616,6 +616,8 @@ void Audio::OutputCallback(void *user, float *out, int frames)
     audio->m_PlayedCount.store(
         static_cast<int>(got / audio->m_OutputParameters->m_Channels));
     audio->m_PlayedAt.store(Audio_Now());
+    /* With the silence it gets when the graph is late : it's a clock */
+    audio->m_DeviceClock.took(frames, MIDIClock::Now(), audio->m_OutputParameters->m_SampleRate);
     audio->m_PlayedSeq.store(seq + 2);
 
     if (frames > audio->m_PeriodFrames.load(std::memory_order_relaxed)) {
@@ -636,7 +638,7 @@ void Audio::OutputCallback(void *user, float *out, int frames)
 bool Audio::getOutputClock(int64_t *frames, double *time)
 {
     if (m_DeviceOpened && m_Device) {
-        return m_Device->playedFrames(frames, time);
+        return m_Device->playedFrames(frames, time) || m_DeviceClock.read(frames, time);
     }
     return false;
 }

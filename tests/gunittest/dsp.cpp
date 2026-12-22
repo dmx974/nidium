@@ -7,6 +7,7 @@
     The kernels of the audio effects (AV/dsp), run alone : no graph, no device.
     What an effect sounds like is measured by tests/jsunittest/AV/DSP.js.
 */
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <string>
@@ -14,6 +15,7 @@
 
 #include "unittest.h"
 
+#include <AV/dsp/DeviceClock.h>
 #include <AV/dsp/Kernels.h>
 
 using namespace Nidium::AV;
@@ -280,5 +282,58 @@ TEST(ParamSet, Events)
     params.begin();
     params.end();
     EXPECT_TRUE(params.push(a, ParamSet::kEvent_SetAt, 1, 1000, 1000));
+}
+// }}}
+
+// {{{ The clock of an output that doesn't tell what it plays
+/* How far the clock is from the device at worst, in ms, from |settled| on. Its calls are late as late(n) says */
+template <typename Late>
+static double WorstOf(double ppm, int block, int burst, double settled, Late late)
+{
+    DSP::DeviceClock clock;
+    const double rate = 48000, real = rate * (1 + ppm * 1e-6);
+    int64_t taken = 0, frames;
+    double time, worst = 0, offset = 0;
+    bool known = false;
+    EXPECT_FALSE(clock.read(&frames, &time));
+    for (int n = 0; taken < rate * 20; n++) {
+        /* Calls for the frames played, |burst| blocks together */
+        const double due = 1000 + taken / real;
+        for (int i = 0; i < burst; i++) {
+            taken += block;
+            clock.took(block, due + late(n), rate);
+        }
+        EXPECT_TRUE(clock.read(&frames, &time));
+        EXPECT_EQ(taken, frames);
+        if (due > 1000 + settled) {
+            /* A constant doesn't matter */
+            const double error = time - (1000 + frames / real);
+            if (!known) {
+                offset = error;
+                known  = true;
+            }
+            worst = std::max(worst, std::fabs(error - offset));
+        }
+    }
+    return worst * 1000;
+}
+
+TEST(DeviceClock, FollowsTheDevice)
+{
+    uint32_t seed = 1;
+    auto random   = [&seed]() {
+        seed = seed * 1103515245 + 12345;
+        return (seed >> 16) / 65536.0;
+    };
+    /* On time, in bursts, late by up to 3 ms one call in four on time, on another clock than the system */
+    EXPECT_LT(WorstOf(0, 480, 1, 0, [](int) { return 0; }), 0.001);
+    EXPECT_LT(WorstOf(0, 512, 4, 0, [](int) { return 0; }), 0.01);
+    EXPECT_LT(WorstOf(0, 480, 1, 1, [&](int n) { return n % 4 ? random() * 0.003 : 0; }), 0.02);
+    EXPECT_LT(WorstOf(80, 480, 1, 1, [&](int n) { return n % 4 ? random() * 0.003 : 0; }), 0.02);
+    EXPECT_LT(WorstOf(-80, 480, 1, 1, [&](int n) { return n % 4 ? random() * 0.003 : 0; }), 0.02);
+    /* The device took a block, then started 40 ms later : right after a second */
+    EXPECT_LT(WorstOf(0, 480, 1, 1.1, [](int n) { return n ? 0.04 : 0; }), 0.01);
+    /* Paused for a second */
+    EXPECT_LT(WorstOf(0, 480, 1, 6, [](int n) { return n > 500 ? 1 : 0; }), 0.01);
 }
 // }}}

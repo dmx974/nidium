@@ -28,9 +28,8 @@ class AudioInput;
     also converts the rate of the device to the one of the graph.
     What the loop measures is smoothed on both sides : the position of the
     device is extrapolated from its last write (not the steps of its
-    periods), at the time of the block given by a delay-locked loop on the
-    times the graph computes its blocks (not their bursts, when the output
-    asks for several at once).
+    periods), at the time the clock of the output gives to the block (not
+    the one it's computed at : the output asks for several at once).
     An underrun (the device is late) gives silence and waits for the target
     again, a ring too full (the device came back after a pause) jumps to the
     target; both fade in over 5 ms.
@@ -92,13 +91,10 @@ private:
         kRunning
     };
     State m_State      = kPriming;
-    /* The clock of the graph : output hardware clock when available, else a DLL */
-    bool m_ClockOn  = false;
-    bool m_DllOn    = false;
+    /* The graph on the clock of the output : the sample it computed ahead of it, and since when (seconds) */
+    bool m_ClockOn     = false;
     double m_OutAnchor = 0;
-    double m_DllT0 = 0, m_DllT1 = 0, m_DllE2 = 0;
-    /* Seconds since the loop of the graph started */
-    double m_DllTime = 0;
+    double m_ClockTime = 0;
     double m_Pos       = 0;
     double m_FillAvg   = 0;
     double m_Integral  = 0;

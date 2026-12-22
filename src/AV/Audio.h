@@ -15,6 +15,7 @@
 #include <vector>
 
 #include <nl_netlib.h>
+#include "AV/dsp/DeviceClock.h"
 #include "Core/SharedMessages.h"
 
 #include "AV.h"
@@ -123,8 +124,9 @@ public:
     OutputInfo getOutputInfo();
     /*
         The clock of the output device : |frames| played at |time| (seconds
-        of MIDIClock::Now()). False when the output doesn't give it
-        or before its first period.
+        of MIDIClock::Now()), or taken, when it doesn't say what it played
+        (every output but WASAPI) : a constant away, so as good to follow
+        the device. False before its first period.
     */
     bool getOutputClock(int64_t *frames, double *time);
     /*
@@ -260,6 +262,7 @@ private:
     std::atomic<uint64_t> m_PlayedBefore{ 0 };
     std::atomic<int> m_PlayedCount{ 0 };
     std::atomic<int64_t> m_PlayedAt{ 0 };
+    DSP::DeviceClock m_DeviceClock;
     std::atomic<bool> m_QueueFreeLock;
     std::atomic<bool> m_SharedMsgFlush;
     std::atomic<bool> m_ThreadShutdown;

@@ -193,7 +193,8 @@ Tests.registerAsync("AudioInput : a sine through the input, same rate", function
         var res = inResidual(got.l, 1000, 4096, 16384);
         Assert(res < -80, "noise and distortion : " + res.toFixed(1) + " dB under the sine");
         Assert.equal(meters.underruns, 0, "underruns");
-        Assert(meters.latency > 0 && meters.latency < 60, "latency " + meters.latency.toFixed(1) + " ms");
+        /* Made of blocks of the graph, which last longer at a lower rate */
+        Assert(meters.latency > 0 && meters.latency < 60 * 48000 / sr, "latency " + meters.latency.toFixed(1) + " ms");
         next();
     });
 }, 15000);

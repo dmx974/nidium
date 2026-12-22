@@ -139,8 +139,8 @@ bool InputKernel::open(const std::string &id, std::string *error)
 
     /*
         What waits in the ring, at the start of a block : the block, half a
-        graph burst (the DLL tracks the mean time of the blocks, so an early
-        block in a burst runs up to half a burst ahead of m_DllT0), a period
+        graph burst (the clock gives the mean time of the blocks, an early one
+        in a burst runs up to half a burst ahead of it), a period
         of the device (it writes by periods : just before the next one, a
         period less is there), the half of the taps that are ahead, and 4 ms
         for thread scheduling. An underrun adds 2 ms (see beginBlock()).
@@ -156,7 +156,6 @@ bool InputKernel::open(const std::string &id, std::string *error)
     m_Device        = dev;
     m_Reader        = reader;
     m_ClockOn       = false;
-    m_DllOn         = false;
     m_Taps.swap(taps);
     m_Nominal = nominal;
     m_Target  = target;
@@ -202,7 +201,6 @@ void InputKernel::restart()
 {
     m_State   = kPriming;
     m_ClockOn = false;
-    m_DllOn   = false;
     m_FillAvg = m_Target;
 }
 
@@ -230,51 +228,27 @@ void InputKernel::beginBlock(int n)
 
     /*
         The clock of the graph, for measuring the fill without the bursts of
-        the queue thread. While priming, use wall time directly so startup
-        bursts don't disturb the clock. Once running:
-        - When the output exposes its hardware clock (WASAPI), advance from
-          the graph sample counter relative to the output played frames: exact,
-          zero burst jitter and zero startup transient.
-        - Otherwise (PortAudio), fall back to a 2nd-order DLL on wall time.
+        the queue thread. While priming, the time it is : a burst at the start
+        doesn't disturb the clock. Once running, the samples of the graph on
+        the clock of the output (Audio::getOutputClock()), which has neither
+        bursts nor a transient when it starts.
     */
     const double now       = MIDIClock::Now();
     const double graphRate = this->sampleRate();
     double blockTime       = now;
-    if (m_State == kRunning) {
-        int64_t outFrames = 0;
-        double outTime    = 0;
-        if (m_Audio->getOutputClock(&outFrames, &outTime)) {
-            const int64_t sampleTime = m_Audio->getSampleTime();
-            const double delta       = static_cast<double>(sampleTime - outFrames);
-            if (!m_ClockOn) {
-                m_OutAnchor = delta - (now - outTime) * graphRate;
-                m_ClockOn   = true;
-                m_DllTime   = 0;
-            }
+    int64_t outFrames      = 0;
+    double outTime         = 0;
+    if (m_State == kRunning && m_Audio->getOutputClock(&outFrames, &outTime)) {
+        const double delta = static_cast<double>(m_Audio->getSampleTime() - outFrames);
+        if (m_ClockOn) {
             blockTime = outTime + (delta - m_OutAnchor) / graphRate;
-            if (std::fabs(blockTime - now) > 0.25) {
-                m_OutAnchor = delta - (now - outTime) * graphRate;
-                blockTime   = now;
-                m_DllTime   = 0;
-            } else {
-                m_DllTime += blockSec;
-            }
-        } else {
-            if (!m_DllOn || std::fabs(now - m_DllT1) > 0.25) {
-                m_DllE2   = blockSec;
-                m_DllT0   = now;
-                m_DllT1   = now + blockSec;
-                m_DllOn   = true;
-                m_DllTime = 0;
-            } else {
-                const double omega = 2 * 3.14159265358979323846 * (m_DllTime < 1.5 ? 1.0 : 0.2) * blockSec;
-                m_DllTime += blockSec;
-                const double e = std::max(-0.025, std::min(0.025, now - m_DllT1));
-                m_DllT0        = m_DllT1;
-                m_DllT1 += 1.4142135623730951 * omega * e + m_DllE2;
-                m_DllE2 += omega * omega * e;
-            }
-            blockTime = m_DllT0;
+            m_ClockTime += blockSec;
+        }
+        if (!m_ClockOn || std::fabs(blockTime - now) > 0.25) {
+            m_OutAnchor = delta - (now - outTime) * graphRate;
+            m_ClockOn   = true;
+            m_ClockTime = 0;
+            blockTime   = now;
         }
     }
 
@@ -310,12 +284,10 @@ void InputKernel::beginBlock(int n)
         m_Fade    = 1;
         m_State   = kRunning;
         /* Anchor the output clock on this exact block so ahead - m_Pos stays at m_Target on block B+1 */
-        int64_t outFrames = 0;
-        double outTime    = 0;
         if (m_Audio->getOutputClock(&outFrames, &outTime)) {
             m_OutAnchor = static_cast<double>(m_Audio->getSampleTime() - outFrames) - (now - outTime) * graphRate;
             m_ClockOn   = true;
-            m_DllTime   = 0;
+            m_ClockTime   = 0;
         }
     }
 
@@ -356,7 +328,7 @@ void InputKernel::beginBlock(int n)
     const double ki  = 0.18 * std::pow(0.012 / 0.18, k);
     const double tau = 0.65 * std::pow(2.5 / 0.65, k);
     m_FillAvg += (fill - m_FillAvg) * std::min(1.0, blockSec / tau);
-    if (m_DllTime > 0.5) {
+    if (m_ClockTime > 0.5) {
         m_RunTime += blockSec;
         const double err = (m_FillAvg - m_Target) / rate;
         /* The integral is kept scaled by ki : changing ki doesn't move the ratio */
@@ -372,7 +344,7 @@ void InputKernel::beginBlock(int n)
             up to 40 ms. Not when the graph just started : it computes a few
             blocks at once to fill the output, the node only primes again.
         */
-        if (m_DllTime > 0.5) {
+        if (m_ClockTime > 0.5) {
             m_Underruns++;
             this->setMeter(m_MUnderruns, static_cast<float>(m_Underruns));
             if (m_Target < m_BaseTarget + 0.04 * rate) {

@@ -51,7 +51,7 @@ void AudioInput::removeReader(int reader)
     }
 }
 
-uint32_t AudioInput::write(const float *samples, uint32_t frames, int channels)
+uint32_t AudioInput::write(const float *samples, uint32_t frames, int channels, double time)
 {
     uint64_t w = m_Write.load(std::memory_order_relaxed);
     /* The room the slowest reader leaves */
@@ -87,7 +87,7 @@ uint32_t AudioInput::write(const float *samples, uint32_t frames, int channels)
     m_StampSeq.store(seq + 1, std::memory_order_relaxed);
     std::atomic_thread_fence(std::memory_order_release);
     m_StampFrames.store(w + n, std::memory_order_relaxed);
-    m_StampTime.store(MIDIClock::Now(), std::memory_order_relaxed);
+    m_StampTime.store(time > 0 ? time : MIDIClock::Now(), std::memory_order_relaxed);
     m_StampSeq.store(seq + 2, std::memory_order_release);
 
     return n;
@@ -254,8 +254,9 @@ private:
         /* A real device gives its periods on time : the waits of this thread have to be as precise */
         void *realtime = AudioInputRealtimeThread(true, nullptr);
 #endif
-        auto t0          = std::chrono::steady_clock::now();
-        uint64_t written = 0;
+        auto t0            = std::chrono::steady_clock::now();
+        const double start = MIDIClock::Now();
+        uint64_t written   = 0;
 
         std::unique_lock<std::mutex> lock(m_Lock);
         while (!m_Stop) {
@@ -263,8 +264,8 @@ private:
             uint64_t due   = static_cast<uint64_t>(elapsed * rate);
             while (written + m_PeriodFrames <= due) {
                 this->fill(period.data(), m_PeriodFrames);
-                this->write(period.data(), m_PeriodFrames, 2);
                 written += m_PeriodFrames;
+                this->write(period.data(), m_PeriodFrames, 2, start + static_cast<double>(written) / rate);
             }
             double next = static_cast<double>(written + m_PeriodFrames) / rate;
             m_Cond.wait_until(lock, t0 + std::chrono::duration_cast<std::chrono::steady_clock::duration>(

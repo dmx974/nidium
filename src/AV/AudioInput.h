@@ -176,8 +176,12 @@ protected:
         Writes |frames| frames of |channels| interleaved channels (writer) :
         mono is given to both sides, more than 2 channels give the first two.
         |samples| null : silence. Returns the frames written.
+        |time| : when the device had them (MIDIClock::Now()), 0 for now. The
+        thread that writes wakes up late, by a millisecond or two on Windows
+        when it waits for a timer, and the readers would follow that : who
+        knows the time of the device gives it.
     */
-    uint32_t write(const float *samples, uint32_t frames, int channels);
+    uint32_t write(const float *samples, uint32_t frames, int channels, double time = 0);
 
     std::string m_Id;
     std::string m_Name;
