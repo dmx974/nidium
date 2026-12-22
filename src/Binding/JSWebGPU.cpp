@@ -22,6 +22,7 @@
 */
 
 #include "Binding/JSWebGPU.h"
+#include "Binding/WebGPUPlatform.h"
 
 #include <pthread.h>
 #include <stdarg.h>
@@ -549,14 +550,7 @@ static void Events_Wakeup(nl_global *net, void *arg)
 WGPUInstance Events::Instance()
 {
     if (!g_Instance) {
-        WGPUInstanceDescriptor descriptor = WGPU_INSTANCE_DESCRIPTOR_INIT;
-        /* What a canvas waits for when it shows what was drawn (GPUSwapChain::present()) */
-        static const WGPUInstanceFeatureName features[] = { WGPUInstanceFeatureName_TimedWaitAny };
-
-        descriptor.requiredFeatureCount = 1;
-        descriptor.requiredFeatures     = features;
-
-        g_Instance = wgpuCreateInstance(&descriptor);
+        g_Instance = CreateGPUInstance();
     }
 
     return g_Instance;

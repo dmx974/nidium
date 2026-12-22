@@ -1598,6 +1598,14 @@ See the [WebGPU milestones and remaining work](obsidian/Nidium/Roadmap/MasterRoa
   The finalizers of the classes run there. The only thing freed elsewhere is the ArrayBuffer of a mapped
   range (`getMappedRange()`: external memory, the one of the buffer, with a reference of it): its reference
   is given to the loop to release (`Buffer_ReleaseRange()`).
+- What Dawn asks its host for is `Binding/WebGPUPlatform.cpp` (since 2026-12-22): the threads that compile
+  pipelines, one per core but one, 2 to 8 (2 by default in Dawn; `NIDIUM_WEBGPU_THREADS=<n>` says another number), and
+  the time each step of a compilation takes, on stderr with `NIDIUM_WEBGPU_DEBUG=1` (`Metal.newLibraryWithSource.CacheMiss`
+  is the compiler of Metal: a count and a sum over all the threads). Metal keeps what it compiled in the caches of the
+  application: `devicectl device copy to --remove-existing-content true` empties the whole container on a phone, what
+  the user kept there too, and the next start is a first one.
+  An application asks for all its pipelines at the start, with `createRenderPipelineAsync()`, together: one asked after another waits
+  for it, and one made by `createRenderPipeline()` stops everything meanwhile.
 - Errors: what the conversions refuse throws a `TypeError` at once; what Dawn refuses (validation) goes to
   the error scopes, then to the `uncapturederror` event of the device, then to the console
   (`WebGPU: ...`). The label of an object is in the messages: set them.

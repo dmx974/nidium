@@ -389,7 +389,7 @@ if(NIDIUM_WEBGPU)
         COMMENT "Generating the WebGPU bindings"
         VERBATIM)
 
-    target_sources(nidiumfrontend PRIVATE Binding/JSWebGPU.cpp Binding/JSWebGPUCanvas.cpp
+    target_sources(nidiumfrontend PRIVATE Binding/JSWebGPU.cpp Binding/JSWebGPUCanvas.cpp Binding/WebGPUPlatform.cpp
                                           ${webgpu_gen}/Binding/JSWebGPUGenerated.cpp)
 
     # What a canvas shows : memory that Dawn and Skia both have, which is what each platform has for that
