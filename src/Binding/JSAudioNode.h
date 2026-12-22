@@ -121,7 +121,7 @@ protected:
         v8::Local<v8::Object> outputLinks = JSUtils::NewArray(cx, out);
 
         for (int i = 0; i < in; i++) {
-            JSAudioNodeLink *link = new JSAudioNodeLink(m_Node->m_Input[i]);
+            JSAudioNodeLink *link = new JSAudioNodeLink(this, m_Node->m_Input[i]);
             v8::Local<v8::Object> jlink = JSAudioNodeLink::CreateObject(cx, link);
 
             JSUtils::DefineElement(cx, inputLinks, i, jlink);
@@ -130,7 +130,7 @@ protected:
         }
 
         for (int i = 0; i < out; i++) {
-            JSAudioNodeLink *link = new JSAudioNodeLink(m_Node->m_Output[i]);
+            JSAudioNodeLink *link = new JSAudioNodeLink(this, m_Node->m_Output[i]);
             v8::Local<v8::Object> jlink = JSAudioNodeLink::CreateObject(cx, link);
 
             JSUtils::DefineElement(cx, outputLinks, i, jlink);
@@ -154,7 +154,15 @@ protected:
     }
 
 private:
+    friend class JSAudioNodeLink;
+
     bool m_IsReleased = false;
+    /*
+        Each one has a JS object of its own, and can be deleted before the node :
+        by the end of the isolate, which deletes the native objects in any order,
+        or by the collector once a script took it out of |input| or |output|. It
+        takes itself out of the list then.
+    */
     std::vector<JSAudioNodeLink *> m_Links;
 };
 // }}}

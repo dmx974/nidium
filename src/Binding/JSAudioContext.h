@@ -25,8 +25,9 @@ public:
         JSAudioNodeLink::ExposeClass<0>(cx, "AudioNodeLink");
     }
 
-    JSAudioNodeLink(AV::NodeLink *link) : m_Link(link){};
-    virtual ~JSAudioNodeLink(){};
+    JSAudioNodeLink(JSAudioNode *node, AV::NodeLink *link)
+        : m_Node(node), m_Link(link){};
+    virtual ~JSAudioNodeLink();
 
     AV::NodeLink *get()
     {
@@ -34,6 +35,10 @@ public:
     }
 
 private:
+    friend class JSAudioNode;
+
+    /* The node it's a link of, null once the node released it */
+    JSAudioNode *m_Node;
     AV::NodeLink *m_Link;
 };
 

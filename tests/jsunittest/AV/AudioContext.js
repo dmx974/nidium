@@ -103,3 +103,28 @@ Tests.register("Audio.getContext() without arguments is the context that exists"
     Assert.equal(other.bufferSize, 512);
     Assert.strictEqual(Audio.getContext(), other);
 });
+
+// With NIDIUM_V8_FLAGS=--expose-gc: the links of a node are native objects of their own, the node deleted them a second time
+Tests.register("AudioNode : links collected before their node", function() {
+    var ctx = Audio.getContext(256, 2, 48000);
+    var nodes = [];
+
+    (function() {
+        for (var i = 0; i < 50; i++) {
+            var node = ctx.createNode("gain", 2, 2);
+            node.input.length = 0;
+            node.output.length = 0;
+            nodes.push(node);
+        }
+    })();
+
+    if (typeof gc == "function") {
+        gc();
+    }
+
+    // Another context: the nodes of the first are deleted
+    var other = Audio.getContext(512, 2, 48000);
+    var gain = other.createNode("gain", 2, 2);
+    Assert.equal(gain.input.length, 2);
+    Assert(gain.output[1] instanceof AudioNodeLink);
+});

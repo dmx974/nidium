@@ -42,6 +42,15 @@ v8::Local<v8::Value> setArgsToObject(v8::Isolate *cx, JSCallArgs &args)
 }
 // }}}
 
+// {{{ JSAudioNodeLink
+JSAudioNodeLink::~JSAudioNodeLink()
+{
+    if (m_Node) {
+        std::erase(m_Node->m_Links, this);
+    }
+}
+// }}}
+
 // {{{ JSAudioNode
 void JSAudioNode::releaseNode()
 {
@@ -63,8 +72,10 @@ void JSAudioNode::releaseNode()
 
     // Delete (invalidate) all JSAudioNodeLink
     for (auto const& link: m_Links) {
+        link->m_Node = nullptr;
         delete link;
     }
+    m_Links.clear();
 
     // Remove JS node from nodes linked list
     jaudio->removeNode(this);
