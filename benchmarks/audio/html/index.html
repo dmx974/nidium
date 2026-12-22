@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<!-- 256 tracks and their spectra, on Web Audio: README.md -->
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Audio: Web Audio</title>
+    <style>
+        body { margin: 0; background: #07080a; font-family: "Segoe UI", sans-serif; overflow: hidden; }
+        header { position: relative; height: 80px; background: #23272e; }
+        header div { position: absolute; }
+        .title { left: 28px; top: 14px; line-height: 28px; font-size: 20px; color: #e8ebef; }
+        .version { left: 28px; top: 44px; line-height: 20px; font-size: 13px; color: #98a2b1; }
+        .stats { right: 28px; top: 26px; line-height: 28px; font-size: 18px; color: #35e07a; }
+        canvas { display: block; width: 1920px; height: 1000px; }
+    </style>
+</head>
+<body>
+    <header><div class="title"></div><div class="version">Web Audio, Chrome</div><div class="stats"></div></header>
+    <canvas></canvas>
+    <script type="module" src="app.js"></script>
+</body>
+</html>

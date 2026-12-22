@@ -145,15 +145,16 @@ async function measure(bench, version, processes) {
 
 const median = (values) => values.slice().sort((a, b) => a - b)[values.length >> 1];
 
-function table(results) {
-    const lines = [
-        "| Version | Frames per second | Frame, average | Frame, p95 | Frame, worst | Script | Start to picture | Elements made and shown | Processor (cores) | Memory |",
-        "|---|---|---|---|---|---|---|---|---|---|"
+function table(results, columns = []) {
+    const titles = [
+        "Version", ...columns.map(([title]) => title), "Frames per second", "Frame, average", "Frame, p95", "Frame, worst",
+        "Script", "Start to picture", "Elements made and shown", "Processor (cores)", "Memory"
     ];
+    const lines = [`| ${titles.join(" | ")} |`, `|${titles.map(() => "---").join("|")}|`];
     for (const { version, all } of results) {
         const of = (pick) => median(all.map(pick));
         lines.push(`| ${[
-            version.name, of((r) => r.fps).toFixed(1), `${of((r) => r.interval.avg).toFixed(2)} ms`,
+            version.name, ...columns.map(([, pick, write]) => write(of(pick))), of((r) => r.fps).toFixed(1), `${of((r) => r.interval.avg).toFixed(2)} ms`,
             `${of((r) => r.interval.p95).toFixed(2)} ms`, `${of((r) => r.interval.max).toFixed(1)} ms`,
             `${of((r) => r.script.avg).toFixed(2)} ms`, `${of((r) => r.startup).toFixed(0)} ms`,
             `${of((r) => r.mount).toFixed(0)} ms`, of((r) => r.cores).toFixed(2), `${of((r) => r.megabytes).toFixed(0)} MB`
@@ -188,7 +189,7 @@ for (const bench of chosen("bench", BENCHES, BENCHES.map(({ id }) => id))) {
     }
 
     const complete = results.filter(({ all }) => all.length);
-    console.log(`\n### ${bench.title}\n\n${table(complete)}\n`);
+    console.log(`\n### ${bench.title}\n\n${table(complete, bench.columns)}\n`);
     report.push({ id: bench.id, versions: complete.map(({ version, all }) => ({ id: version.id, name: version.name, runs: all })) });
 }
 

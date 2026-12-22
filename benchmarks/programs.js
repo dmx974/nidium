@@ -67,6 +67,8 @@ export function start(bench, version, options, how = {}) {
         `--window-size=${bench.width + 16},${bench.height + 44}`, "--window-position=60,20",
         "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync",
         "--disable-component-update", "--disable-background-networking",
+        /* A page that plays without a click, and as silent as nidium: the sound is made, nobody hears it */
+        "--autoplay-policy=no-user-gesture-required", "--mute-audio",
         /* Measured whether another window covers it or not */
         "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
         "--disable-features=CalculateNativeWinOcclusion,Translate",

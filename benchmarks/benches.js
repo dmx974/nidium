@@ -23,10 +23,23 @@ const SHOP = [
     { id: "html-chrome", name: "HTML + CSS, Chrome", engine: "chrome", page: "html/index.html" }
 ];
 
+const AUDIO = [
+    { id: "nidium", name: "nidium", engine: "nidium", page: "nidium/index.nml" },
+    { id: "html-chrome", name: "Web Audio, Chrome", engine: "chrome", page: "html/index.html" }
+];
+
+/* What a table has more: [title, what it shows of a run (a number), how it's written] */
+const SOUND = [
+    ["Sound, part of the time it lasts", (run) => run.audio.load * 100, (value) => `${value.toFixed(0)} %`],
+    ["Sound made in time", (run) => run.audio.kept * 100, (value) => `${Math.min(value, 100).toFixed(0)} %`],
+    ["Gaps", (run) => run.audio.gaps, (value) => value.toFixed(0)]
+];
+
 export const BENCHES = [
     { id: "moving-elements", title: "10 000 moving elements", directory: "moving-elements", width: 1280, height: 836, given: {}, versions: STACKS },
     { id: "control-wall", title: "A wall of controls under a moving lamp", directory: "console", width: 1920, height: 1080, given: {}, versions: STACKS },
     { id: "sliding-panels", title: "Glass panels sliding over the wall", directory: "console", width: 1920, height: 1080, given: { panels: 10 }, versions: STACKS },
+    { id: "audio", title: "256 tracks of sound, with their effects and their spectra", directory: "audio", width: 1920, height: 1080, given: {}, columns: SOUND, versions: AUDIO },
     /* The journey lasts 5.5 seconds: a whole one is measured */
     { id: "shop", title: "A shop of two million products", directory: "shop", width: 1920, height: 1080, given: { measure: 5500, warmup: 500 }, pictures: true, versions: SHOP }
 ];

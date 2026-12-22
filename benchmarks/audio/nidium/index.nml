@@ -1,0 +1,35 @@
+<!-- 256 tracks and their spectra, on the audio graph of nidium. nidium index.nml -->
+<application>
+    <meta>
+        <title>Audio: nidium</title>
+        <titlebar>system</titlebar>
+        <viewport>1920x1080</viewport>
+        <identifier>com.nidium.benchmarks.audio</identifier>
+        <access>../shared</access>
+        <access>../../shared</access>
+    </meta>
+
+    <assets>
+        <script type="module" src="app.js"></script>
+    </assets>
+
+    <nss>
+        page: { flexDirection: "column", backgroundColor: "#07080a", fontFamily: "Segoe UI" },
+        header: { width: 1920, height: 80, flexShrink: 0, backgroundColor: "#23272e" },
+        title: { position: "relative", left: 28, top: 14, width: 1300, height: 28, lineHeight: 28, fontSize: 20, color: "#e8ebef" },
+        version: { position: "relative", left: 28, top: 44, width: 900, height: 20, lineHeight: 20, fontSize: 13, color: "#98a2b1" },
+        stats: { position: "relative", left: 1292, top: 26, width: 600, height: 28, lineHeight: 28, fontSize: 18, textAlign: "right", color: "#35e07a" },
+        screen: { width: 1920, height: 1000, flexShrink: 0 }
+    </nss>
+
+    <layout>
+        <view class="page">
+            <section class="header">
+                <span id="title" class="title"></span>
+                <span class="version">nidium</span>
+                <span id="stats" class="stats"></span>
+            </section>
+            <canvas id="screen" class="screen"></canvas>
+        </view>
+    </layout>
+</application>
