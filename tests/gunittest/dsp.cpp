@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <stdio.h>
 #include <string>
 #include <vector>
 
@@ -17,6 +18,7 @@
 
 #include <AV/dsp/DeviceClock.h>
 #include <AV/dsp/Kernels.h>
+#include <AV/dsp/Peaks.h>
 
 using namespace Nidium::AV;
 using DSP::ParamSet;
@@ -335,5 +337,139 @@ TEST(DeviceClock, FollowsTheDevice)
     EXPECT_LT(WorstOf(0, 480, 1, 1.1, [](int n) { return n ? 0.04 : 0; }), 0.01);
     /* Paused for a second */
     EXPECT_LT(WorstOf(0, 480, 1, 6, [](int n) { return n > 500 ? 1 : 0; }), 0.01);
+}
+// }}}
+
+// {{{ Peaks
+namespace {
+
+float PeakOf(const DSP::Peaks::Level &level, int channel, size_t i)
+{
+    return level.floats.empty() ? level.ints[channel][i] / 32768.f : level.floats[channel][i];
+}
+
+/* Each pair has the minimum and the maximum of its samples, exactly or rounded outwards */
+void CheckPeaks(DSP::Peaks &peaks, const Signal &sound)
+{
+    const int64_t length = static_cast<int64_t>(sound[0].size());
+    const bool exact     = peaks.options().type == DSP::Peaks::kType_Float;
+    const float step     = exact ? 0 : 1 / 32768.f;
+    int64_t samples      = peaks.options().first;
+    ASSERT_EQ(length, peaks.frames());
+    for (const auto &level : peaks.levels()) {
+        ASSERT_EQ(samples, level.samples);
+        ASSERT_EQ(static_cast<size_t>((length + samples - 1) / samples), level.pairs);
+        for (size_t ch = 0; ch < sound.size(); ch++) {
+            ASSERT_EQ(level.pairs * 2, exact ? level.floats[ch].size() : level.ints[ch].size());
+            for (size_t i = 0; i < level.pairs; i++) {
+                const auto from  = sound[ch].begin() + i * samples;
+                const auto to    = sound[ch].begin() + std::min<int64_t>(length, (i + 1) * samples);
+                const auto range = std::minmax_element(from, to);
+                const float min = PeakOf(level, static_cast<int>(ch), i * 2);
+                const float max = PeakOf(level, static_cast<int>(ch), i * 2 + 1);
+                ASSERT_LE(min, *range.first);
+                ASSERT_GE(max, *range.second);
+                ASSERT_LE(*range.first - min, step);
+                ASSERT_LE(max - *range.second, step);
+            }
+        }
+        samples *= peaks.options().factor;
+    }
+    ASSERT_LE(peaks.levels().back().pairs, 1u);
+}
+
+} // namespace
+
+TEST(Peaks, HaveEverySample)
+{
+    for (int length : { 0, 1, 63, 64, 65, 20000 }) {
+        const Signal sound = Noise(2, length);
+        for (int first : { 1, 4, 64, 100 }) {
+            for (auto type : { DSP::Peaks::kType_Int16, DSP::Peaks::kType_Float }) {
+                DSP::Peaks::Options options;
+                options.first  = first;
+                options.factor = first == 100 ? 3 : 4;
+                options.type   = type;
+                DSP::Peaks peaks(2, options, length / 2);
+                /* As a decoder gives them */
+                const int sizes[] = { 1, 1152, 17, 4096, 64 };
+                for (int at = 0, i = 0; at < length; i++) {
+                    const int n       = std::min(sizes[i % 5], length - at);
+                    const float *in[] = { sound[0].data() + at, sound[1].data() + at };
+                    peaks.add(in, n);
+                    at += n;
+                }
+                peaks.finish();
+                CheckPeaks(peaks, sound);
+            }
+        }
+    }
+}
+
+TEST(Peaks, StrangeSamples)
+{
+    std::vector<float> sound(64 * 3, NAN);
+    sound[70]         = 0.25f;
+    sound[130]        = 7;
+    sound[131]        = -INFINITY;
+    const float *in[] = { sound.data() };
+    DSP::Peaks peaks(1, DSP::Peaks::Options());
+    peaks.add(in, sound.size());
+    peaks.finish();
+    EXPECT_EQ((std::vector<int16_t>{ 0, 0, 8192, 8192, -32768, 32767 }), peaks.levels()[0].ints[0]);
+    EXPECT_EQ((std::vector<int16_t>{ -32768, 32767 }), peaks.levels()[1].ints[0]);
+
+    DSP::Peaks::Options options;
+    options.factor = 1;
+    EXPECT_FALSE(DSP::Peaks::IsValid(options));
+    options.factor = 2;
+    options.first  = 0;
+    EXPECT_FALSE(DSP::Peaks::IsValid(options));
+}
+
+TEST(Peaks, Files)
+{
+    const char *path   = "./peaks-test.peaks";
+    const Signal sound = Noise(2, 50001);
+    const float *in[]  = { sound[0].data(), sound[1].data() };
+    for (auto type : { DSP::Peaks::kType_Int16, DSP::Peaks::kType_Float }) {
+        DSP::Peaks::Options options;
+        options.type = type;
+        DSP::Peaks peaks(2, options);
+        peaks.add(in, sound[0].size());
+        peaks.finish();
+        ASSERT_TRUE(peaks.write(path, "a sound", 44100));
+        /* Again, over the one that is there */
+        ASSERT_TRUE(peaks.write(path, "a sound", 44100));
+
+        int64_t tag = 0;
+        std::unique_ptr<DSP::Peaks> read(DSP::Peaks::Read(path, "a sound", options, &tag));
+        ASSERT_TRUE(read);
+        EXPECT_EQ(44100, tag);
+        CheckPeaks(*read, sound);
+
+        /* Of another sound, with other options, or no file */
+        DSP::Peaks::Options other = options;
+        other.first               = 32;
+        EXPECT_EQ(nullptr, DSP::Peaks::Read(path, "b sound", options, &tag));
+        EXPECT_EQ(nullptr, DSP::Peaks::Read(path, "a sound", other, &tag));
+        EXPECT_EQ(nullptr, DSP::Peaks::Read("./no-such.peaks", "a sound", options, &tag));
+
+        /* Damaged, then cut */
+        FILE *file = fopen(path, "r+b");
+        ASSERT_TRUE(file);
+        fseek(file, 1000, SEEK_SET);
+        const int byte = fgetc(file);
+        fseek(file, 1000, SEEK_SET);
+        fputc(byte ^ 1, file);
+        fclose(file);
+        EXPECT_EQ(nullptr, DSP::Peaks::Read(path, "a sound", options, &tag));
+        file = fopen(path, "wb");
+        ASSERT_TRUE(file);
+        fputs("NDMPEAK1", file);
+        fclose(file);
+        EXPECT_EQ(nullptr, DSP::Peaks::Read(path, "a sound", options, &tag));
+    }
+    remove(path);
 }
 // }}}

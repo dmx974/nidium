@@ -330,7 +330,7 @@ of the others has its own two files, `cts.<platform>.expected` and `cts2.<platfo
 then compares with and updates: `windows` (the OpenGL of the system, where the others were recorded with ANGLE).
 
 C++ tests (gtest, `tests/gunittest` and `src/Loop/tests`) are built by `-DNIDIUM_UNIT_TESTS=ON`:
-`libnidiumcore-unittests` (175 tests) and `network-unittests` (the loop: 82 tests on Windows, 81 elsewhere: one is about its completion port) in the directory of the executables, all pass.
+`libnidiumcore-unittests` (178 tests) and `network-unittests` (the loop: 82 tests on Windows, 81 elsewhere: one is about its completion port) in the directory of the executables, all pass.
 A test of the loop that stops at a failed assertion leaves its loop, and a thread has one: it's destroyed after
 each test (`unittest_0.cpp`), the next one crashed otherwise. A test that is about time asks the machine first
 (`loop_lateness()` in `unittest_timersng.cpp`): the loop of a virtual machine wakes up milliseconds late, and
@@ -885,6 +885,10 @@ Other tools:
   changes nothing, in place or not and whatever the size of the blocks it gives the same samples), and
   `tests/jsunittest/AV/DSP.js` (what each one does to a sound). A change that isn't meant to be heard is compared
   bit for bit with the kernels of before, compiled apart: it takes a second for 32 million samples.
+  `DSP::Peaks` (since 2026-12-22) is what a waveform is drawn from: the minimum and the maximum of every 64
+  samples, 256, 1024... in 16 bits or floats, made as the samples come, and kept in a file whose key says what
+  they were made from. Nothing uses it yet: the natives that decode a file and give both to JS are to write
+  (Audio 2, phase 1), and `demos/audio/daw/peaks.js` makes its own in JS until then.
   The `"input"` node follows two clocks. The one of its device: an `AudioInput` says when it had what it writes
   (`write(..., time)`), the time of the thread that writes otherwise. The virtual device gives its own since
   2026-12-22: a thread of Windows that waits for a timer wakes up to 1.8 ms late, the loop followed that (the pitch
@@ -2712,7 +2716,7 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-21): the 243 server tests, the C++ tests (175, and the 82 of `src/Loop`) and the 892
+- Results on V8 (2026-12-21): the 243 server tests, the C++ tests (178, and the 82 of `src/Loop`) and the 892
   frontend tests in 63 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.
