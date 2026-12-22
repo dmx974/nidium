@@ -176,6 +176,25 @@ class ElementStyle {
 }
 
 /*
+    The inherited styles |names| of an element, found in one way up its parents. What draws a text asks for seven of
+    them, each time it's drawn : one at a time that is as many ways up.
+*/
+function InheritedReader(names) {
+    const each = (code) => names.map((name) => code(name, JSON.stringify("_Style_" + name))).join("\n");
+
+    return new Function("element", `
+        let left = ${names.length};
+        ${each((name) => `let ${name};`)}
+        for (let el = element; el && left; el = el.getParent()) {
+            const own = el.__inheritOwn;
+            if (own) {
+                ${each((name, key) => `if (${name} == undefined && (${name} = own[${key}]) != undefined) left--;`)}
+            }
+        }
+        return { ${names.join(", ")} };`);
+}
+
+/*
     An inherited style was set on |element| : the children that don't set it
     read it from there (their text nodes), they paint again too.
 */
@@ -196,6 +215,7 @@ function RepaintInherited(element, key) {
 
 module.exports = {
     ElementStyle,
+    InheritedReader,
     OwnStyles,
     StyleContainer
 };

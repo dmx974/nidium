@@ -8,7 +8,10 @@
     const Elements = require("Elements");
 
     const s_NodeText = Symbol("NodeText");
-    const { StyleContainer, ElementStyle } = require("ElementsStyles");
+    const { ElementStyle, InheritedReader } = require("ElementsStyles");
+
+    /* What a text is drawn with */
+    const LookOf = InheritedReader(["fontSize", "fontFamily", "fontWeight", "fontStyle", "lineHeight", "textAlign", "color"]);
 
     document.canvas.inherit._Style_fontFamily = "Roboto Regular";
     document.canvas.inherit._Style_fontSize = 15;
@@ -99,15 +102,15 @@
         measure(ctx) {
             if (!this.nodeValue) return;
 
-            let {width, height} = this.getDimensions(true);
-            let fontSize    = this.style.fontSize || 20;
-            let lineHeight  = this.style.lineHeight || 20;
+            const { width } = this.getDimensions(true);
+            const look      = LookOf(this);
+            let lineHeight  = look.lineHeight || 20;
 
-            ctx.fontSize   = fontSize;
+            ctx.fontSize   = look.fontSize || 20;
             /* The font paint() uses : the context of the document may have another */
-            ctx.fontFamily = this.style.fontFamily || "Roboto Regular";
-            ctx.fontWeight = this.style.fontWeight || 400;
-            ctx.fontStyle  = this.style.fontStyle || "normal";
+            ctx.fontFamily = look.fontFamily || "Roboto Regular";
+            ctx.fontWeight = look.fontWeight || 400;
+            ctx.fontStyle  = look.fontStyle || "normal";
             this._measuredWidth = width;
             this._textData = ctx.breakText(this.nodeValue, width);
             this.height    = lineHeight * this._textData.lines.length;
@@ -141,22 +144,28 @@
         }
 
         paint(ctx, width, height) {
-            super.paint(ctx, width, height);
+            const look = LookOf(this);
+
+            if (this._styleDefault || this.paintBefore || this.paintAfter) {
+                /* A text with a box of its own */
+                super.paint(ctx, width, height);
+            } else {
+                if (look.fontFamily) ctx.fontFamily = look.fontFamily;
+                if (look.fontWeight) ctx.fontWeight = look.fontWeight;
+                if (look.fontStyle) ctx.fontStyle = look.fontStyle;
+            }
 
             if (!this.nodeValue || !this._textData) return false;
 
-            let fontSize    = this.style.fontSize || 20;
-            let lineHeight  = this.style.lineHeight || 20;
-            let color       = this.style.color || "#000000";
-
+            let lineHeight  = look.lineHeight || 20;
             let offset      = Math.ceil(lineHeight/2);
 
-            ctx.fontSize        = fontSize;
-            ctx.fillStyle       = color;
+            ctx.fontSize        = look.fontSize || 20;
+            ctx.fillStyle       = look.color || "#000000";
             ctx.textBaseline    = "middle";
 
             /* The width of a line is only needed to place it when it isn't at the left */
-            const align = this.style.textAlign;
+            const align = look.textAlign;
             const placed = align == "center" || align == "right";
             const lines = this._textData.lines;
 
