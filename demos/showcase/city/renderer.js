@@ -24,16 +24,19 @@ class Renderer {
         this.canvas.left = 0;
         this.canvas.top = 0;
         parent.add(this.canvas);
-        let gl = process.argv.indexOf("--webgl1") == -1 ? this.canvas.getContext("webgl2", { antialias: false }) : null;
+        // As many pixels as the display has. The blurs and the light in the air are made from the points: the same picture everywhere
+        const pixelRatio = window.devicePixelRatio || 1;
+        let gl = process.argv.indexOf("--webgl1") == -1 ? this.canvas.getContext("webgl2", { antialias: false, pixelRatio }) : null;
         if (gl && !gl.getExtension("EXT_color_buffer_float")) { console.log("[city] no EXT_color_buffer_float: WebGL 1"); gl = null; }
         this.gl2 = !!gl;
-        if (!gl) gl = this.canvas.getContext("webgl");
+        if (!gl) gl = this.canvas.getContext("webgl", { pixelRatio });
         this.gl = gl;
         console.log("[city] " + (this.gl2 ? "WebGL 2: HDR scene, 4x MSAA" : "WebGL 1"));
 
         const t0 = Date.now();
         // HDR: the shaders give linear light (finish() of LIGHT_GLSL), the composite tone maps
-        const D = this.gl2 ? "#define HDR 1\n" : "";
+        // BRIGHT_TAPS: the bloom is a quarter of the points, each of its texels reads all the pixels it stands for
+        const D = (this.gl2 ? "#define HDR 1\n" : "") + "#define BRIGHT_TAPS " + Math.max(2, Math.round(gl.drawingBufferWidth / w * 2)) + "\n";
         const P = (vs, fs, name) => GLU.program(gl, D + vs, D + fs, name);
         this.defines = D;
         this.progs = {
@@ -138,12 +141,10 @@ class Renderer {
         const gl = this.gl;
         this.canvas.width = w;
         this.canvas.height = h;
-        gl.viewport(0, 0, w, h);
-        const vp = gl.getParameter(gl.VIEWPORT);
         this.w = w; this.h = h;
-        this.rw = vp[2] || w; this.rh = vp[3] || h;
+        this.rw = gl.drawingBufferWidth; this.rh = gl.drawingBufferHeight;
         for (const t of [this.scene, this.bloomA, this.bloomB, this.bloomC, this.bloomD, this.volA, this.volB]) GLU.free(gl, t);
-        const bw = Math.max(1, Math.round(this.rw / 4)), bh = Math.max(1, Math.round(this.rh / 4));
+        const bw = Math.max(1, Math.round(w / 4)), bh = Math.max(1, Math.round(h / 4));
         const T = this.gl2 ? (w, h) => GLU.hdrTarget(gl, w, h) : (w, h) => GLU.target(gl, w, h, false);
         this.scene = this.gl2 ? GLU.hdrTarget(gl, this.rw, this.rh, { depthTexture: true, samples: 4 }) : GLU.target(gl, this.rw, this.rh, true);
         this.bloomA = T(bw, bh);
@@ -151,8 +152,8 @@ class Renderer {
         this.bloomC = T(Math.max(1, bw >> 2), Math.max(1, bh >> 2));
         this.bloomD = T(Math.max(1, bw >> 2), Math.max(1, bh >> 2));
         if (this.gl2) {
-            // The scattered light: half the size of the scene
-            const vw = Math.max(1, Math.round(this.rw / 2)), vh = Math.max(1, Math.round(this.rh / 2));
+            // The scattered light: half the size of the canvas
+            const vw = Math.max(1, Math.round(w / 2)), vh = Math.max(1, Math.round(h / 2));
             this.volA = T(vw, vh);
             this.volB = T(vw, vh);
         }
@@ -496,7 +497,7 @@ class Renderer {
         blur(C, D, 3);
 
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        gl.viewport(0, 0, this.w, this.h);
+        gl.viewport(0, 0, this.rw, this.rh);
         const Q = P.composite;
         gl.useProgram(Q.p);
         gl.uniform1i(Q.u.u_scene, 0);

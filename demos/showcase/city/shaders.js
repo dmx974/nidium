@@ -454,8 +454,9 @@ uniform vec2 u_texel;
 ` + TONEMAP + `
 void main() {
     vec3 c = vec3(0.0);
-    for (int i = 0; i < 4; i++) {
-        vec2 o = vec2(mod(float(i), 2.0) - 0.5, floor(float(i) / 2.0) - 0.5) * u_texel * 2.0;
+    const float N = float(BRIGHT_TAPS);
+    for (int i = 0; i < BRIGHT_TAPS * BRIGHT_TAPS; i++) {
+        vec2 o = (vec2(mod(float(i), N), floor(float(i) / N)) - (N - 1.0) * 0.5) * u_texel * 2.0;
         vec4 s = texture2D(u_tex, v_uv + o);
 #ifdef HDR
         // The same weights as WebGL 1 (below), from the light itself: what is over white blooms, with a knee
@@ -466,7 +467,7 @@ void main() {
         c += s.rgb * (s.a * 6.0 + smoothstep(0.85, 1.0, dot(s.rgb, vec3(0.333))) * 0.3);
 #endif
     }
-    gl_FragColor = vec4(c * 0.25, 1.0);
+    gl_FragColor = vec4(c / (N * N), 1.0);
 }`;
 // Adds a texture (the scattered light)
 SHADERS.addFS = `
