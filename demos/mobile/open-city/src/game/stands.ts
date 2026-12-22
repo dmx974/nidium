@@ -42,15 +42,22 @@ export class Stands {
 
     /* One of them at each step */
     step(player: Player, eye: Eye): void {
-        const k = this.next = (this.next + 1) % STANDS.length, stand = STANDS[k], car = this.there[k], d = Math.hypot(player.x - stand.x, player.z - stand.z);
-        if (car && car.mode != CarMode.None && car.typeIndex == stand.type && Math.hypot(car.x - stand.x, car.z - stand.z) < 6) return;
-        this.there[k] = null;
+        const k = this.next = (this.next + 1) % STANDS.length, stand = STANDS[k], d = Math.hypot(player.x - stand.x, player.z - stand.z);
+        if (this.waits(k)) return;
         if (d < NEAR && (d > UNSEEN || !eye.sees(stand.x, stand.z))) this.fill(k);
     }
 
     /* All those that are close, at once: the player was moved */
     settle(player: Player): void {
-        STANDS.forEach((stand, k) => { if (!this.there[k] && Math.hypot(player.x - stand.x, player.z - stand.z) < NEAR) this.fill(k); });
+        STANDS.forEach((stand, k) => { if (!this.waits(k) && Math.hypot(player.x - stand.x, player.z - stand.z) < NEAR) this.fill(k); });
+    }
+
+    /* Whether what was put there still is: neither taken nor pushed away */
+    private waits(k: number): boolean {
+        const { type, x, z } = STANDS[k], car = this.there[k];
+        if (car && car.mode != CarMode.None && car.typeIndex == type && Math.hypot(car.x - x, car.z - z) < 6) return true;
+        this.there[k] = null;
+        return false;
     }
 
     private fill(k: number): void {

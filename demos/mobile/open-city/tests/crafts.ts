@@ -49,8 +49,15 @@ export function checkCrafts(game: Game, report: Report): void {
 }
 
 function checkBike(game: Game, report: Report): void {
-    const { player } = game, taken = take(game, -7.6, 57, Math.PI);
-    report("a motorbike waits by the curb, and is ridden", taken?.typeIndex == BIKE && player.stance == Stance.SeatBike, taken ? taken.type.name : "");
+    const { player } = game, waits = (): Car | undefined => game.fleet.moving.find((car) => car.typeIndex == BIKE && Math.hypot(car.x + 6.9, car.z - 56) < 6);
+    game.place(-7.6, 57, Math.PI);
+    const pushed = waits();
+    if (pushed) pushed.z -= 30;
+    game.place(-7.6, 57, Math.PI);
+    report("a motorbike that was pushed away is replaced", pushed != null && waits() != null);
+    if (pushed) game.fleet.remove(pushed);
+    const taken = take(game, -7.6, 57, Math.PI);
+    report("a motorbike waits by the curb, and is ridden", taken?.typeIndex == BIKE && player.stance == Stance.SeatBike, taken ? taken.type.name : waits() ? "it's there" : "none is there");
     player.released();
     const bike = board(game, BIKE, -1.9, 420, Math.PI), fast = run(game, 6, { throttle: 1 }, () => bike.speed * 3.6 > 100);
     run(game, 0.5, { throttle: 0.4, steer: -0.5 });
