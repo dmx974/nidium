@@ -1488,6 +1488,19 @@ declare class AudioNode implements NidiumEventEmitter {
     emit(event: string, payload?: any): any;
 }
 
+/** The engine of require("Sound"), without audio: it renders in arrays. Its commands are the ones of SoundCore.js. */
+declare class SoundEngine {
+    constructor(sampleRate: number, options?: { voices?: number; modal?: number; spatial?: number; seed?: number });
+    readonly sampleRate: number;
+    /** What the limiter adds, in samples */
+    readonly latency: number;
+    cmd(command: Record<string, any> | Record<string, any>[]): void;
+    process(left: Float32Array, right: Float32Array, frames: number, offset?: number): void;
+    meter(): Record<string, any>;
+    names(): Record<string, string[]>;
+    time(): number;
+}
+
 declare class AudioContext {
     readonly bufferSize: number;
     readonly channels: number;
@@ -2758,6 +2771,13 @@ declare module "Sound" {
     export let error: string | null;
     export let sampleRate: number;
     export let bufferSize: number;
+    /**
+     * The native engine plays (the default), set before start(). False: the one in JavaScript, which gives the
+     * same samples and is the reference.
+     */
+    export let native: boolean;
+    /** The engine in JavaScript runs at half of the rate of the output, set before start(): by default on iOS. */
+    export let half: boolean;
     export let latency: number;
     export const muted: boolean;
     export let onready: (() => void) | undefined;
