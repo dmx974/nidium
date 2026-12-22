@@ -36,7 +36,7 @@ export function scenePipeline(gpu: Gpu, spec: PipelineSpec): Promise<GPURenderPi
         [Target.Blend]: [{ format: HDR, blend }]
     };
     const entry = spec.fragment || (target == Target.Environment ? "env" : "fs");
-    return device.createRenderPipelineAsync({
+    return gpu.count(device.createRenderPipelineAsync({
         label: spec.label,
         layout: device.createPipelineLayout({ bindGroupLayouts: [...spec.layouts] }),
         vertex: { module, entryPoint: spec.vertex || "vs", buffers: [...(spec.buffers || [])] },
@@ -49,5 +49,5 @@ export function scenePipeline(gpu: Gpu, spec: PipelineSpec): Promise<GPURenderPi
         depthStencil: target == Target.Shadow
             ? { format: DEPTH, depthWriteEnabled: true, depthCompare: "less", depthBias: 1, depthBiasSlopeScale: 1.6 }
             : { format: DEPTH, depthWriteEnabled: target != Target.Blend && !spec.behind, depthCompare: spec.behind ? "greater-equal" : "greater" }
-    });
+    }));
 }

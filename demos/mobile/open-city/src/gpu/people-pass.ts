@@ -11,6 +11,7 @@ import { DRESS_FLOATS, Wardrobe } from "./meshes/people/wardrobe.ts";
 import { MOST_DRAWN, PeopleList } from "./people-list.ts";
 import { PeopleMeshes } from "./people-meshes.ts";
 import { PeoplePictures } from "./people-pictures.ts";
+import type { Mipmaps } from "./mipmaps.ts";
 import { P } from "./person-record.ts";
 import type { Scene } from "./scene.ts";
 import type { SceneGroup } from "./scene-group.ts";
@@ -43,7 +44,7 @@ export class PeoplePass {
     /* Triangles of the last frame, for who measures */
     get triangles(): number { return this.meshes.triangles; }
 
-    constructor(private readonly gpu: Gpu) {
+    constructor(private readonly gpu: Gpu, mipmaps: Mipmaps) {
         this.people = gpu.buffer("people", MAX_PEOPLE * PERSON_FLOATS * 4, GPUBufferUsage.STORAGE);
         this.dresses = gpu.buffer("looks of the people", MAX_PEOPLE * DRESS_FLOATS * 4, GPUBufferUsage.STORAGE);
         this.motion = new MotionPass(gpu, this.people);
@@ -51,7 +52,7 @@ export class PeoplePass {
         this.lists = gpu.buffer("lists of the people", MOST_DRAWN * 8, GPUBufferUsage.VERTEX);
         this.layout = gpu.layout("people", GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, ["read", "read", "uniform", "read"]);
         this.group = gpu.group("people", this.layout, [{ buffer: this.people }, { buffer: this.motion.bones }, { buffer: this.turn }, { buffer: this.dresses }]);
-        this.pictures = new PeoplePictures(gpu, platform == "ios");
+        this.pictures = new PeoplePictures(gpu, mipmaps, platform == "ios");
     }
 
     async prepare(scene: SceneGroup): Promise<void> {

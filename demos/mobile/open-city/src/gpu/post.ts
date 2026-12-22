@@ -48,10 +48,10 @@ export class Post {
         const { device } = gpu;
         const step = async (label: string, code: string, entry: string, slots: readonly Slot[], target: GPUTextureFormat, alone = false): Promise<Step> => {
             const layout = gpu.layout(label, GPUShaderStage.FRAGMENT, slots), shader = gpu.module(code, label);
-            const pipeline = await device.createRenderPipelineAsync({
+            const pipeline = await gpu.count(device.createRenderPipelineAsync({
                 label, layout: device.createPipelineLayout({ bindGroupLayouts: alone ? [layout] : [scene.layout, layout] }),
                 vertex: { module: shader, entryPoint: "quad" }, fragment: { module: shader, entryPoint: entry, targets: [{ format: target }] }
-            });
+            }));
             return { pipeline, layout };
         };
         const buffers: Slot[] = ["depth", "texture", "texture"], bloom: Slot[] = ["texture", "sampler"];

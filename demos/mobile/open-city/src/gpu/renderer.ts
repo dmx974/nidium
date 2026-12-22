@@ -32,6 +32,9 @@ const SHADOW_SIZE = 1536;
 interface Passes { readonly city: CityPass; readonly terrain: TerrainPass; readonly cars: CarPass; readonly people: PeoplePass; readonly effects: EffectsPass }
 
 /* A picture as it was shown, RGBA */
+/* About as many as a start asks for (they come in waves): what the progress is told from */
+const PIPELINES = 72;
+
 export interface Picture { readonly width: number; readonly height: number; readonly data: Uint8ClampedArray<ArrayBuffer> }
 
 export interface Inside {
@@ -57,24 +60,20 @@ export class Renderer {
     static async create(canvas: Canvas, catalog: Catalog, city: City, progress: (done: number) => void): Promise<Renderer> {
         const gpu = await Gpu.open(), context = canvas.getContext("webgpu"), format = gpu.canvasFormat;
         context.configure({ device: gpu.device, format });
-        const mipmaps = new Mipmaps(gpu), views = new Views(gpu, SHADOW_SIZE, ENVIRONMENT_SIZE), group = new SceneGroup(gpu, views), timings = new Timings(gpu);
-        progress(0.1);
-        const [sky, environment, pictures, probes] = await Promise.all([
-            Sky.create(gpu), Environment.create(gpu, mipmaps), makePictures(gpu, mipmaps, city), Probes.create(gpu, city)
+        gpu.onMade = (made, asked) => progress(made / Math.max(asked, PIPELINES));
+        const made = Mipmaps.create(gpu), views = new Views(gpu, SHADOW_SIZE, ENVIRONMENT_SIZE), group = new SceneGroup(gpu, views), timings = new Timings(gpu);
+        const [mipmaps, sky, environment, pictures, probes] = await Promise.all([
+            made, Sky.create(gpu), Environment.create(gpu, made), makePictures(gpu, made, city), Probes.create(gpu, city)
         ]);
-        progress(0.3);
         const shadows = gpu.texture("shadows", SHADOW_SIZE, SHADOW_SIZE, DEPTH, { layers: CASCADES, usage: GPUTextureUsage.RENDER_ATTACHMENT });
         group.fill(sky, environment, shadows, pictures, city.lamps, probes);
-        const cars = new CarPass(gpu), people = new PeoplePass(gpu);
+        const cars = new CarPass(gpu), people = new PeoplePass(gpu, mipmaps);
         const passes: Passes = {
             city: new CityPass(gpu, catalog, city.instances, pictures.materials), terrain: new TerrainPass(gpu, pictures.waves, pictures.materials), cars,
             people, effects: new EffectsPass(gpu, cars.cars, people.people)
         };
-        const steps = Object.values(passes).map((pass) => pass.prepare(group));
-        let done = 0;
-        for (const step of steps) void step.then(() => progress(0.3 + 0.6 * ++done / steps.length));
-        const [post] = await Promise.all([Post.create(gpu, group, format, pictures.map, timings), ...steps]);
-        progress(1);
+        const [post] = await Promise.all([Post.create(gpu, group, format, pictures.map, timings), ...Object.values(passes).map((pass) => pass.prepare(group))]);
+        gpu.onMade = null;
         return new Renderer(gpu, context, views, group, sky, environment, probes, shadows, passes, post, timings);
     }
 

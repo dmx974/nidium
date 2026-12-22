@@ -45,6 +45,9 @@ const LONGEST_STEP = 0.05;
 /* How long the button that starts a lost mission again stays */
 const RETRY = 25;
 
+/* What the wait is told to be while the graphics are made */
+const STEPS = ["Lighting the sky", "Paving the streets", "Filling the sea", "Parking the cars", "Dressing the people", "Turning on the lamps"] as const;
+
 export class Session {
     readonly store: GameStore = useGame();
     readonly controls = createControls();
@@ -102,19 +105,19 @@ export class Session {
         const catalog = buildCatalog(7), builder = buildCity(catalog, SEED);
         let made = builder.next();
         while (!made.done) {
-            await say(0.05 + made.value * 0.35, made.value < 0.5 ? "Planting palms" : "Painting hotels");
+            await say(0.04 + made.value * 0.08, made.value < 0.5 ? "Planting palms" : "Building hotels");
             made = builder.next();
         }
         const scene = createScene(), city = made.value;
         this.map = drawMap(city);
-        await say(0.42, "Lighting the sky");
-        this.renderer = await Renderer.create(canvas, catalog, city, (done) => { store.progress = 0.42 + done * 0.5; });
+        await say(0.12, STEPS[0]);
+        this.renderer = await Renderer.create(canvas, catalog, city, (done) => store.$patch({ progress: 0.12 + done * 0.86, step: STEPS[Math.min(STEPS.length - 1, Math.floor(done * STEPS.length))] }));
         const game = this.game = new Game(scene, city, this.controls, tellNews(this));
         game.restore(this.kept);
         this.renderer.quality.level = store.settings.quality;
         this.renderer.setReconstruction(store.settings.reconstruction);
         this.resize();
-        await say(0.96, "Opening the windows");
+        await say(1, "Welcome to the island");
         store.phase = Phase.Playing;
         this.tell();
         game.story.open = this.saves;
@@ -287,7 +290,8 @@ export class Session {
         } else {
             if (store.page == Page.Camera) readLook(this.controls, this.pad);
             game.look(dt, aspect);
-            this.untilRest -= dt;
+            /* Of the clock: a step stops at LONGEST_STEP, a slow picture would put the rest off */
+            this.untilRest -= passed / 1000;
         }
         game.scene.minimap.width = store.page == Page.None && !game.story.inScene ? 2 * store.hud.minimap.r : 0;
         renderer.render(game.scene, passed);

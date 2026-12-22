@@ -16,6 +16,7 @@
     </assets>
 
     <component src="src/components/game-view.nts" />
+    <component src="src/components/loading-bar.nts" />
     <component src="src/components/loading-cover.nts" />
     <component src="src/components/action-button.nts" />
     <component src="src/components/thumb-stick.nts" />

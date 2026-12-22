@@ -97,7 +97,23 @@ function paintTitle(ctx: Ctx, w: number, h: number, unit: number, horizon: numbe
     ctx.fillStyle = "#fff3da";
     ctx.fontSize = size * 0.5; ctx.fillText("SANTA", w / 2, y - size * 0.82);
     ctx.fontSize = size; ctx.fillText("CORALINA", w / 2, y);
+    if (!failed) return;
     ctx.fontWeight = 500; ctx.fontSize = 13;
-    ctx.fillStyle = failed ? "#ffb0a0" : "rgba(255, 243, 218, 0.82)";
-    ctx.fillText(failed ? "This device can't draw the island: " + step : step, w / 2, h * 0.965 - 6);
+    ctx.fillStyle = "#ffb0a0";
+    ctx.fillText("This device can't draw the island: " + step, w / 2, h * 0.965 - 6);
+}
+
+/* How far the loading is: a track, the colors of the sun as far as it is, and a glint that goes along what is done */
+export function paintBar(ctx: Ctx, w: number, h: number, done: number, seconds: number): void {
+    const thick = 10, y = (h - thick) / 2, long = Math.max(thick, w * done), sun = ctx.createLinearGradient(0, 0, w, 0);
+    ctx.fillStyle = "rgba(255, 243, 218, 0.20)";
+    ctx.beginPath(); ctx.roundRect(0, y, w, thick, thick / 2); ctx.fill();
+    sun.addColorStop(0, "#ff5d6c"); sun.addColorStop(0.6, "#ffa75c"); sun.addColorStop(1, "#fff0b8");
+    ctx.fillStyle = sun;
+    ctx.beginPath(); ctx.roundRect(0, y, long, thick, thick / 2); ctx.fill();
+    const at = (seconds * 0.7 % 1.4 - 0.2) * w, glint = ctx.createLinearGradient(at - 50, 0, at + 50, 0);
+    glint.addColorStop(0, "rgba(255, 255, 255, 0)"); glint.addColorStop(0.5, "rgba(255, 255, 255, 0.55)"); glint.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.fillStyle = glint;
+    const from = Math.max(thick / 2, at - 50), to = Math.min(long - thick / 2, at + 50);
+    if (to > from) ctx.fillRect(from, y, to - from, thick);
 }

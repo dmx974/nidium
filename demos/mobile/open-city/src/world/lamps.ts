@@ -32,18 +32,19 @@ export class Lamps {
     }
 
     grid(): Uint32Array<ArrayBuffer> {
-        const cells = new Uint32Array(ACROSS * DOWN * PER_CELL), n = this.numbers;
-        for (let j = 0; j < DOWN; j++) {
-            for (let i = 0; i < ACROSS; i++) {
-                const cx = X0 + (i + 0.5) * CELL, cz = Z0 + (j + 0.5) * CELL, near: [number, number][] = [];
-                for (let k = 0; k < n.length; k += 8) {
-                    const d = Math.max(0, Math.hypot(Math.max(0, Math.abs(n[k] - cx) - CELL / 2), Math.max(0, Math.abs(n[k + 2] - cz) - CELL / 2)));
-                    if (d < n[k + 3]) near.push([Math.hypot(n[k] - cx, n[k + 2] - cz) - n[k + 3] * 0.5, k / 8]);
+        const cells = new Uint32Array(ACROSS * DOWN * PER_CELL), n = this.numbers, near = Array.from({ length: ACROSS * DOWN }, (): [number, number][] => []);
+        const column = (x: number): number => Math.min(ACROSS - 1, Math.max(0, Math.floor((x - X0) / CELL))), row = (z: number): number => Math.min(DOWN - 1, Math.max(0, Math.floor((z - Z0) / CELL)));
+        /* Only the cells a lamp reaches are looked at: all of them for each lamp took two seconds on a phone */
+        for (let k = 0; k < n.length; k += 8) {
+            const x = n[k], z = n[k + 2], reach = n[k + 3];
+            for (let j = row(z - reach); j <= row(z + reach); j++) {
+                for (let i = column(x - reach); i <= column(x + reach); i++) {
+                    const dx = Math.abs(x - X0 - (i + 0.5) * CELL), dz = Math.abs(z - Z0 - (j + 0.5) * CELL);
+                    if (Math.hypot(Math.max(0, dx - CELL / 2), Math.max(0, dz - CELL / 2)) < reach) near[j * ACROSS + i].push([Math.hypot(dx, dz) - reach * 0.5, k / 8]);
                 }
-                near.sort((a, b) => a[0] - b[0]);
-                near.slice(0, PER_CELL).forEach(([, lamp], k) => { cells[(j * ACROSS + i) * PER_CELL + k] = lamp + 1; });
             }
         }
+        near.forEach((lamps, cell) => lamps.sort((a, b) => a[0] - b[0]).slice(0, PER_CELL).forEach(([, lamp], k) => { cells[cell * PER_CELL + k] = lamp + 1; }));
         return cells;
     }
 }

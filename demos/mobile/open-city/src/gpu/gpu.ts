@@ -28,7 +28,11 @@ export class Gpu {
     readonly linear: GPUSampler;
     readonly tiling: GPUSampler;
     readonly shadow: GPUSampler;
+    /* Told each time a pipeline is made: how many are, how many were asked for */
+    onMade: ((made: number, asked: number) => void) | null = null;
     private readonly modules = new Map<string, GPUShaderModule>();
+    private made = 0;
+    private asked = 0;
 
     private constructor(readonly device: GPUDevice, readonly canvasFormat: GPUTextureFormat) {
         this.linear = device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear" });
@@ -45,6 +49,13 @@ export class Gpu {
         const device = await adapter.requestDevice({ requiredFeatures: WANTED.filter((feature) => adapter.features.has(feature)) });
         device.addEventListener("uncapturederror", (e) => console.error("[gpu] " + (e as GPUUncapturedErrorEvent).error.message));
         return new Gpu(device, gpu.getPreferredCanvasFormat());
+    }
+
+    /* Pipelines are most of the wait of a first launch: who shows how far it is counts them */
+    count<T>(pipeline: Promise<T>): Promise<T> {
+        this.asked++;
+        void pipeline.then(() => this.onMade?.(++this.made, this.asked), () => {});
+        return pipeline;
     }
 
     module(code: string, label: string): GPUShaderModule {
@@ -84,10 +95,10 @@ export class Gpu {
     }
 
     compute(label: string, code: string, layout?: GPUBindGroupLayout): Promise<GPUComputePipeline> {
-        return this.device.createComputePipelineAsync({
+        return this.count(this.device.createComputePipelineAsync({
             label, compute: { module: this.module(code, label), entryPoint: "main" },
             layout: layout ? this.device.createPipelineLayout({ bindGroupLayouts: [layout] }) : "auto"
-        });
+        }));
     }
 }
 

@@ -65,14 +65,14 @@ export class SolidMesher {
         this.moving = gpu.layout("moves", GPUShaderStage.COMPUTE, ["view", "read", "write"]);
     }
 
-    static async create(gpu: Gpu): Promise<SolidMesher> {
-        const mesher = new SolidMesher(gpu);
-        mesher.mover = await gpu.compute("moves", WGSL_GATHER, mesher.moving);
-        return mesher;
+    /* With the three steps of a description, compiled */
+    static async create(gpu: Gpu, label: string, description: string): Promise<{ mesher: SolidMesher; steps: GPUComputePipeline[] }> {
+        const mesher = new SolidMesher(gpu), [mover, steps] = await Promise.all([gpu.compute("moves", WGSL_GATHER, mesher.moving), mesher.compile(label, description)]);
+        mesher.mover = mover;
+        return { mesher, steps };
     }
 
-    /* The three steps of a description, compiled */
-    async compile(label: string, description: string): Promise<GPUComputePipeline[]> {
+    private compile(label: string, description: string): Promise<GPUComputePipeline[]> {
         const code = solidShaders(description);
         return Promise.all([code.field, code.vertices, code.indices].map((step) => this.gpu.compute(label, step, this.layout)));
     }

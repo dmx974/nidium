@@ -4,7 +4,8 @@
  */
 import type { Gpu } from "./gpu.ts";
 import { Material } from "./meshes/people/body-file.ts";
-import { Mipmaps, mipLevels } from "./mipmaps.ts";
+import { mipLevels } from "./mipmaps.ts";
+import type { Mipmaps } from "./mipmaps.ts";
 
 export class PeoplePictures {
     readonly layout: GPUBindGroupLayout;
@@ -13,11 +14,9 @@ export class PeoplePictures {
     private readonly none: GPUBindGroup;
     private readonly plain: GPUTexture;
     private readonly flat: GPUTexture;
-    private readonly mipmaps: Mipmaps;
 
     /* smaller: half of their size is enough (a phone) */
-    constructor(private readonly gpu: Gpu, private readonly smaller: boolean) {
-        this.mipmaps = new Mipmaps(gpu);
+    constructor(private readonly gpu: Gpu, private readonly mipmaps: Mipmaps, private readonly smaller: boolean) {
         this.layout = gpu.layout("pictures of the people", GPUShaderStage.FRAGMENT, ["texture", "texture"]);
         this.plain = this.pixel([96, 84, 76, 255]);
         this.flat = this.pixel([128, 128, 40, 255]);

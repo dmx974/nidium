@@ -17,8 +17,8 @@ export interface Materials { readonly looks: GPUTexture; readonly slopes: GPUTex
 
 export const stuffResources = (m: Materials): GPUBindingResource[] => [m.looks.createView({ dimension: "2d-array" }), m.slopes.createView({ dimension: "2d-array" }), { buffer: m.feet }];
 
-export async function makeMaterials(gpu: Gpu, mipmaps: Mipmaps, city: City): Promise<Materials> {
-    const [stuffs, slope] = await Promise.all([gpu.compute("materials", WGSL_STUFFS), gpu.compute("slopes of the materials", WGSL_SLOPES)]);
+export async function makeMaterials(gpu: Gpu, making: Promise<Mipmaps>, city: City): Promise<Materials> {
+    const [mipmaps, stuffs, slope] = await Promise.all([making, gpu.compute("materials", WGSL_STUFFS), gpu.compute("slopes of the materials", WGSL_SLOPES)]);
     const usage = GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT, mips = mipLevels(SIZE);
     const array = (label: string): GPUTexture => gpu.texture(label, SIZE, SIZE, "rgba8unorm", { layers: STUFFS, usage, mips });
     const looks = array("materials"), slopes = array("slopes of the materials");

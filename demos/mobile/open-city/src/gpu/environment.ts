@@ -24,8 +24,9 @@ export class Environment {
     private readonly shrink: ((encoder: GPUCommandEncoder) => void)[] = [];
     private readonly blurs: GPUBindGroup[][] = [];
 
-    static async create(gpu: Gpu, mipmaps: Mipmaps): Promise<Environment> {
-        return new Environment(gpu, mipmaps, await gpu.compute("blur of the environment", WGSL_PREFILTER));
+    static async create(gpu: Gpu, mipmaps: Promise<Mipmaps>): Promise<Environment> {
+        const [blur, made] = await Promise.all([gpu.compute("blur of the environment", WGSL_PREFILTER), mipmaps]);
+        return new Environment(gpu, made, blur);
     }
 
     private constructor(gpu: Gpu, mipmaps: Mipmaps, private readonly blur: GPUComputePipeline) {

@@ -24,7 +24,7 @@ export interface CarLibrary {
 /* fine: 1, or how many times bigger the cells are for a small GPU */
 export async function makeCars(gpu: Gpu, fine: number): Promise<CarLibrary> {
     const packed = packShapes(), shapes = gpu.buffer("shapes of the cars", packed.byteLength, GPUBufferUsage.STORAGE, packed);
-    const mesher = await SolidMesher.create(gpu), steps = await mesher.compile("cars", WGSL_SHAPE + WGSL_PARTS + WGSL_CRAFTS + WGSL_CAR_SOLIDS), meshes: SolidMesh[] = [];
+    const { mesher, steps } = await SolidMesher.create(gpu, "cars", WGSL_SHAPE + WGSL_PARTS + WGSL_CRAFTS + WGSL_CAR_SOLIDS), meshes: SolidMesh[] = [];
     for (let i = 0; i < CAR_TYPES.length; i++) {
         const type = CAR_TYPES[i];
         meshes.push(await mesher.make(type.name, steps, shapes, levelsOf(type, i, fine)));
