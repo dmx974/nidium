@@ -191,7 +191,8 @@ const KEYWORDS = new Set(("break case catch class const continue debugger defaul
     or when it writes (an assignment, ++, --: the write must reach the scope, which
     only the Proxy does). |soft| are the names that are also parameters of an
     arrow function: their body reads them, and a scope doesn't have to. The
-    parameters and the keys of an object literal aren't free names.
+    parameters and the keys of an object literal aren't free names. |literal| :
+    the code is an object literal and nothing else, a new object each time.
 */
 function freeNames(code) {
     const occurrences = [];
@@ -205,6 +206,8 @@ function freeNames(code) {
     let i = 0;
     let depth = 0;
     let prev = "";      /* The last significant character */
+    let literal = false;
+    let literalEnd = -1;
 
     const template = () => {
         /* Inside the text of a template literal, from after the quote or the } of a ${ } */
@@ -263,7 +266,14 @@ function freeNames(code) {
             i++;
             continue;
         }
-        if (c == "{") { depth++; kinds.push("{"); prev = "{"; i++; continue; }
+        if (c == "{") {
+            if (prev == "") literal = true;
+            depth++;
+            kinds.push("{");
+            prev = "{";
+            i++;
+            continue;
+        }
         if (c == "}") {
             if (depth == 0 && stack.length) {
                 kinds.pop();
@@ -278,6 +288,7 @@ function freeNames(code) {
             kinds.pop();
             prev = "}";
             i++;
+            if (!kinds.length && literalEnd < 0) literalEnd = i;
             continue;
         }
         if (c == "(") { parens.push(occurrences.length); kinds.push("("); prev = "("; i++; continue; }
@@ -368,7 +379,7 @@ function freeNames(code) {
     for (const o of occurrences) {
         if (!o.param) names.add(o.word);
     }
-    return { names: Array.from(names), soft: params };
+    return { names: Array.from(names), soft: params, literal: literal && code.slice(literalEnd).trim() == "" };
 }
 
 const s_Own = Object.prototype.hasOwnProperty;
@@ -397,6 +408,9 @@ function lookup(scope, k, soft) {
     return globalThis[k];
 }
 
+/* What a bound expression has of its own (compileExpression()) : a scope that has one of these names is asked */
+const BOUND_NAMES = new Set(["$h", "$r", "$v", "$e", "$unref", "$failed"]);
+
 /* Which path the expressions and the setups took, for the tests */
 Template._stats = { fast: 0, slow: 0, setupFast: 0, setupSlow: 0 };
 
@@ -418,7 +432,7 @@ function compileExpression(code) {
         return (scope) => { stats.slow++; return slow(scope.proxy); };
     }
 
-    return (scope) => {
+    const run = (scope) => {
         const failed = s_ReadFailed;
         s_ReadFailed = false;
         let result, error = null;
@@ -439,6 +453,22 @@ function compileExpression(code) {
         }
         return result;
     };
+
+    /*
+        The same, for who evaluates it again and again in one scope (follow()) : $h[i] is what has the
+        i-th name there, $r[i] the ref it was when it was looked for. A read that throws gives $failed.
+    */
+    const reads = found.names.map((k, i) =>
+        `$v = $h[${i}].${k}; ${k} = $v === $r[${i}] ? $v.value : $unref($v);`).join("\n");
+    run.names  = found.names;
+    run.soft   = found.soft;
+    run.slow   = slow;
+    run.bound  = found.names.some((k) => BOUND_NAMES.has(k)) ? null : new Function("$h", "$r", "$unref", "$failed",
+        `var $v${found.names.map((k) => ", " + k).join("")};\ntry {\n${reads}\n} catch ($e) { return $failed; }\nreturn (${code}\n);`);
+    /* :style : an object made again each time, whose properties are the same each time */
+    run.literal = found.literal;
+    run.fixed   = found.literal && code.indexOf("...") < 0 && !/[{,]\s*\[/.test(code);
+    return run;
 }
 
 function compile(code, kind) {
@@ -483,6 +513,57 @@ function evaluate(code, scope) {
 }
 
 Template.evaluate = (code, vars = {}) => evaluate(code, s_Root.child(vars));
+
+const s_Failed = Symbol("TemplateReadFailed");
+const NOTHING = Object.freeze({});
+
+/*
+    evaluate() for a binding, which reads the same expression in the same scope each time : a function that
+    gives its value. The scopes that have its names are looked for once (a scope has its names when it's made,
+    and keeps them).
+*/
+function follow(code, scope) {
+    const run = compile(code, "expr");
+    const stats = Template._stats;
+    let holders = null, refs = null;
+
+    const resolve = () => {
+        const found = [];
+        for (const k of run.names) {
+            const holder = scope.find(k) || (k in globalThis ? globalThis : run.soft.has(k) ? NOTHING : null);
+            if (!holder) {
+                return;     /* Not a name of anything yet : evaluate() says so */
+            }
+            found.push(holder);
+        }
+        refs = run.names.map((k, i) => {
+            const v = R.untrack(() => found[i][k]);
+            return R.isRef(v) ? v : s_Failed;
+        });
+        holders = found;
+    };
+
+    return () => {
+        if (run.bound && !holders) {
+            resolve();
+        }
+        if (!holders) {
+            return evaluate(code, scope);
+        }
+        try {
+            const result = run.bound(holders, refs, R.unref, s_Failed);
+            if (result !== s_Failed) {
+                stats.fast++;
+                return result;
+            }
+            stats.slow++;
+            return run.slow(scope.proxy);
+        } catch (e) {
+            console.error(`Template: "${code}" : ${e}`);
+            return undefined;
+        }
+    };
+}
 
 /* "Hello {{ name }} !" -> a function of the scope (null without {{ }}) */
 function interpolation(text) {
@@ -851,12 +932,16 @@ const UNSET = new Set(["width", "height", "minWidth", "minHeight", "maxWidth", "
     "left", "top", "right", "bottom"]);
 let s_Plain = null;            /* An element nothing was given to */
 
-function setStyle(el, value) {
-    const before = el[s_Styled] || {}, now = { ...value };
-    const gone = Object.keys(before).filter((name) => !(name in now));
+function setStyle(el, value, isNew) {
+    const before = el[s_Styled] || NOTHING, now = isNew ? value : { ...value };
+    let gone = null;
+
+    for (const name in before) {
+        if (!(name in now)) (gone || (gone = [])).push(name);
+    }
 
     el[s_Styled] = now;
-    if (gone.length) {
+    if (gone) {
         s_Plain = s_Plain || Elements.Create("section");
         for (const name of gone) {
             el.style[name] = UNSET.has(name) ? undefined : s_Plain.style[name];
@@ -872,6 +957,51 @@ function setStyle(el, value) {
             el.style[name] = now[name];
         }
     }
+}
+
+/* The setters of setStyle() for the literals that always have the same properties, by their names */
+const s_StyleSetters = new Map();
+
+function styleSetter(names) {
+    const key = names.join("|");
+    let set = s_StyleSetters.get(key);
+
+    if (!set) {
+        /* A property written by its name costs ten times less than style[name] */
+        set = new Function("style", "now", "before", names.map((name) => {
+            const k = "[" + JSON.stringify(name) + "]";
+            return `if (now${k} !== before${k} || typeof now${k} == "object") style${k} = now${k};`;
+        }).join("\n"));
+        s_StyleSetters.set(key, set);
+    }
+
+    return set;
+}
+
+/* The effect of :style="code" */
+function followStyle(el, code, scope) {
+    const value = follow(code, scope), { literal, fixed } = compile(code, "expr");
+    let last = null, set = null;
+
+    return () => {
+        const now = value();
+
+        if (set && now && last === el[s_Styled]) {
+            el[s_Styled] = now;
+            set(el.style, now, last);
+            last = now;
+            return;
+        }
+        if (now && typeof now != "object") {
+            setProp(el, "style", now);
+            return;
+        }
+        setStyle(el, now || {}, literal || !now);
+        if (fixed && now) {
+            last = now;
+            set  = styleSetter(Object.keys(now));
+        }
+    };
 }
 
 function setProp(el, name, value) {
@@ -923,7 +1053,13 @@ function bind(el, node, scope) {
         if (key[0] == ":") {
             const name = camel(key.slice(1));
             if (name == "key") continue;
-            R.watchEffect(() => setProp(el, name, evaluate(value, scope)));
+            const inst = el[s_Instance];
+            if (name == "style" && el.style && !(inst && s_Own.call(inst.def.props, name))) {
+                R.watchEffect(followStyle(el, value, scope));
+                continue;
+            }
+            const get = follow(value, scope);
+            R.watchEffect(() => setProp(el, name, get()));
         } else if (key[0] == "@") {
             const [event, ...mods] = key.slice(1).split(".");
             const handler = compile(value, "handler");
@@ -950,9 +1086,10 @@ function bind(el, node, scope) {
             });
         } else if (key == "n-show") {
             /* style.display, not hide(): a hidden element keeps its place in the layout */
+            const get = follow(value, scope);
             let shown;
             R.watchEffect(() => {
-                const on = !!evaluate(value, scope);
+                const on = !!get();
                 if (on === shown) {
                     return;
                 }
@@ -965,8 +1102,9 @@ function bind(el, node, scope) {
         } else if (key == "n-model") {
             const m = modelOf(el);
             const assign = compile(value, "assign");
+            const get = follow(value, scope);
             R.watchEffect(() => {
-                const v = evaluate(value, scope);
+                const v = get();
                 if (el[m.prop] !== v) el[m.prop] = v;
             });
             for (const event of m.events) {
@@ -1007,7 +1145,8 @@ function create(node, shadowRoot, scope) {
         }
         const el = Elements.Create(node.type, " ", shadowRoot);
         el[s_Template] = true;
-        own(el, () => R.watchEffect(() => { el.nodeValue = String(evaluate(expr, scope)); }));
+        const text = follow(expr, scope);
+        own(el, () => R.watchEffect(() => { el.nodeValue = String(text()); }));
         return el;
     }
 
@@ -1050,7 +1189,8 @@ function create(node, shadowRoot, scope) {
         const text = children.filter(c => c.type == "textNode").map(c => c.text.trim()).join(" ");
         const expr = interpolation(text);
         children = children.filter(c => c.type != "textNode");
-        own(el, () => R.watchEffect(() => { el[textProp] = String(evaluate(expr, scope)); }));
+        const label = follow(expr, scope);
+        own(el, () => R.watchEffect(() => { el[textProp] = String(label()); }));
     }
 
     if (directives) {
@@ -1125,7 +1265,8 @@ function mountIf(chain, parent, shadowRoot, scope, out) {
 
     const conds = chain.map(n => {
         const a = n.attributes;
-        return a["n-if"] !== undefined ? a["n-if"] : a["n-else-if"] !== undefined ? a["n-else-if"] : null;
+        const code = a["n-if"] !== undefined ? a["n-if"] : a["n-else-if"];
+        return code !== undefined ? follow(code, scope) : null;
     });
     const nodes = chain.map(n => {
         const attributes = Object.assign({}, n.attributes);
@@ -1140,7 +1281,7 @@ function mountIf(chain, parent, shadowRoot, scope, out) {
     own(owner, () => R.watchEffect(() => {
         let which = -1;
         for (let i = 0; i < conds.length; i++) {
-            if (conds[i] === null || evaluate(conds[i], scope)) {
+            if (conds[i] === null || conds[i]()) {
                 which = i;
                 break;
             }
@@ -1223,8 +1364,9 @@ function mountFor(node, parent, shadowRoot, scope, out) {
     let rows = [];      /* { key, el, item (ref), index (ref) } in order */
 
     const owner = parent || mark;
+    const listed = follow(listExpr, scope);
     own(owner, () => R.watchEffect(() => {
-        let list = evaluate(listExpr, scope);
+        let list = listed();
         let entries;
         if (typeof list == "number") {
             entries = Array.from({ length: list }, (_, i) => [i + 1, i]);

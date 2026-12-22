@@ -822,6 +822,56 @@ Tests.register("Template expressions : a scope variable named $g or $s", functio
     Assert.equal(TPL.evaluate("$g + $s", { $g: 1, $s: 2 }), 3);
 });
 
+Tests.registerAsync("Template bindings : the names of a scope, whatever they are and whatever they have", async function(next) {
+    var late = computed(function() { if (!ready.value) throw new Error("not ready"); return "late"; });
+    var ready = ref(false), vars = { $h: "h", $r: ref("r"), $v: 1, $e: 2, plain: 1, ready: ready, late: late };
+    var box = TplMount('<section>' +
+        '<span :title="$h + $r + $v + $e">x</span>' +
+        '<span :title="ready ? late : \'waits\'">x</span>' +
+        '<span :title="plain + Math.max(1, 2)">x</span></section>', vars);
+    var titles = () => box.getChildren()[0].getChildren().map((span) => span.title).join();
+
+    Assert.equal(titles(), "hr12,waits,3");
+    vars.$r.value = "s";
+    ready.value = true;
+    await nextRender();
+    Assert.equal(titles(), "hs12,late,3");
+    box.removeFromParent();
+    next();
+});
+
+Tests.registerAsync("Template :style as an object literal sets what changed, by the names it has", async function(next) {
+    var x = ref(5), color = ref("red"), wide = ref(false), sets = 0;
+    var box = TplMount('<section>' +
+        '<section :style="{ left: x, \'backgroundColor\': color, width: 10 }"></section>' +
+        '<section :style="{ left: x, ...(wide ? { width: 40 } : {}) }"></section>' +
+        '<section :style="{ narrow, large }[wide ? \'large\' : \'narrow\']"></section></section>',
+        { x: x, color: color, wide: wide, narrow: { width: 1, height: 3 }, large: { width: 2 } });
+    var parts = box.getChildren()[0].getChildren();
+    var look = () => parts.map((part) => [part.style.left, part.style.width].join(":")).join();
+
+    Assert.equal(look(), "5:10,5:,:1");
+    Assert.equal(parts[0].style.backgroundColor, "red");
+
+    /* What a script gives the element stays while its property doesn't change */
+    parts[0].style.width = 30;
+    x.value = 7;
+    await nextRender();
+    Assert.equal(parts[0].style.left + ":" + parts[0].style.width, "7:30");
+    color.value = "blue";
+    x.value = 8;
+    wide.value = true;
+    await nextRender();
+    Assert.equal(parts[0].style.left + ":" + parts[0].style.backgroundColor, "8:blue");
+    Assert.equal(parts[1].style.width + ":" + parts[2].style.width, "40:2");
+    wide.value = false;
+    await nextRender();
+    Assert(parts[1].style.width != 40, "the property that is gone");
+    Assert.equal(parts[2].style.width + ":" + parts[2].style.height, "1:3");
+    box.removeFromParent();
+    next();
+});
+
 Tests.registerAsync("Template <script setup> keeps with() for what it writes through a pattern, and for primitives", function(next) {
     var stats = TPL._stats;
     var run = function(vars, code) {
