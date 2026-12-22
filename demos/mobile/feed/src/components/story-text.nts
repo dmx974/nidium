@@ -1,0 +1,56 @@
+<template>
+    <section ref="box"></section>
+</template>
+
+<script setup lang="ts">
+    import { FONT } from "../util/theme.ts";
+
+    /*
+        A text in the font of the system, on as many lines as it's allowed, with an ellipsis: every script,
+        emojis and right to left included. As wide as |room|, as high as its lines.
+    */
+    const props = defineProps({
+        content: { type: String, default: "" },
+        room: { type: Number, default: 200 },
+        size: { type: Number, default: 15 },
+        leading: { type: Number, default: 1.25 },
+        weight: { type: Number, default: 400 },
+        tone: { type: String, default: "#ffffff" },
+        align: { type: String, default: "start" },
+        lines: { type: Number, default: 1 },
+        /* Over a picture: a soft shadow keeps it readable */
+        shaded: { type: Boolean, default: false }
+    });
+    const box = ref<NidiumElement | null>(null);
+    const paragraph = new Paragraph();
+
+    function write(): void {
+        const el = box.value;
+        if (!el) return;
+
+        const style = new TextStyle({
+            family: FONT, size: props.size, weight: props.weight, color: props.tone, lineHeight: Math.round(props.size * props.leading),
+            letterSpacing: props.size >= 24 ? -0.5 : 0,
+            shadows: props.shaded ? [0, 1, 6, "rgba(0, 0, 0, 0.45)"] : []
+        });
+        paragraph.begin(style, { align: props.align, maxLines: props.lines, ellipsis: "\u2026" });
+        paragraph.text(props.content);
+        paragraph.layout(props.room);
+        el.style.width = props.room;
+        el.style.height = Math.ceil(paragraph.height);
+        el.requestPaint();
+    }
+
+    onMounted(() => {
+        const el = box.value;
+        if (!el) return;
+        /* The shadow is drawn around the lines */
+        el.coating = 8;
+        el.paint = (ctx: CanvasRenderingContext2D) => ctx.drawParagraph(paragraph, 0, 0);
+        watchEffect(write);
+    });
+</script>
+
+<style>
+    ":host": { flexDirection: "column", flexShrink: 0 }
+</style>

@@ -1,0 +1,57 @@
+<template>
+    <section n-if="shown" ref="row" class="flex flex-row items-center gap-2" :style="{ height: 30, paddingLeft: store.layout.left + 16 }" @click.stop="read()">
+        <section :style="{ width: 6, height: 6, radius: 3, backgroundColor: accent }"></section>
+        <story-text :content="line" :room="room" :size="12.5" :weight="500" tone="rgba(255, 255, 255, 0.8)" shaded="true" />
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useScreen } from "../feed/screen.ts";
+    import type { FeedItem } from "../sources/types.ts";
+    import { useFeedStore } from "../store.ts";
+    import { age, easeOut } from "../util/numbers.ts";
+    import { ACCENT } from "../util/theme.ts";
+
+    const { toRaw } = require("Reactive");
+
+    /* The latest headlines of the news sites, one at a time. A tap opens the one that is shown */
+    const EVERY = 6000, TURN = 420;
+
+    const store = useFeedStore();
+    const screen = useScreen();
+    const accent = ACCENT;
+    const row = ref<NidiumElement | null>(null);
+    const index = ref<number>(0);
+
+    const shown = computed((): FeedItem | undefined => store.headlines[index.value % Math.max(1, store.headlines.length)]);
+    const room = computed((): number => Math.max(120, Math.min(560, store.width - store.layout.left - store.layout.right - 46)));
+    const line = computed((): string => (shown.value ? `${shown.value.author}, ${age(shown.value.time)}: ${shown.value.title}` : ""));
+
+    function read(): void {
+        if (shown.value) screen.show(toRaw(shown.value));
+    }
+
+    /* The next one comes from under */
+    function turn(): void {
+        const start = performance.now();
+        index.value++;
+        const step = (): void => {
+            const t = easeOut(Math.min(1, (performance.now() - start) / TURN));
+            if (row.value) {
+                row.value.translateY = (1 - t) * 10;
+                row.value.opacity = t;
+            }
+            if (t < 1) requestAnimationFrame(step);
+        };
+        step();
+    }
+
+    const timer = setInterval(() => {
+        if (store.headlines.length > 1 && !store.sheet && !screen.gestures.down) turn();
+    }, EVERY);
+    onUnmounted(() => clearInterval(timer));
+</script>
+
+<style>
+    ":host": { flexDirection: "column", width: "100%", flexShrink: 0 }
+</style>

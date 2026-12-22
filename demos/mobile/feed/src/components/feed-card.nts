@@ -1,0 +1,87 @@
+<template>
+    <section class="flex flex-col w-full h-full justify-end">
+        <card-shade n-if="item &amp;&amp; item.video" :wide="layout.wide" />
+        <section n-if="item" class="flex flex-row w-full items-end justify-between" :style="{ paddingLeft: layout.textLeft, paddingRight: layout.right + 4, paddingBottom: layout.textBottom }">
+            <section class="flex flex-col" :style="{ width: layout.textWidth, gap: 9 }">
+                <section ref="author" class="flex flex-row items-center w-full gap-2.5" @click.stop="details()">
+                    <ui-avatar :name="item.author" size="36"></ui-avatar>
+                    <section class="flex flex-col gap-0.5">
+                        <story-text :content="item.author" :room="layout.textWidth - 48" :size="15" :weight="700" shaded="true" />
+                        <story-text :content="byline" :room="layout.textWidth - 48" :size="12.5" tone="rgba(255, 255, 255, 0.72)" shaded="true" />
+                    </section>
+                </section>
+                <section ref="headline" class="flex flex-col w-full" @click.stop="expand()">
+                    <story-text :content="item.title" :room="layout.textWidth" :size="titleSize" :weight="720" :leading="1.16" :lines="store.expanded ? 16 : titleLines" shaded="true" />
+                </section>
+                <section ref="summary" class="flex flex-col w-full gap-2" @click.stop="expand()">
+                    <story-text n-if="item.text" :content="item.text" :room="layout.textWidth" :size="14.5" :leading="1.38" :lines="store.expanded ? expandedLines : 2" tone="rgba(255, 255, 255, 0.84)" shaded="true" />
+                    <story-text n-if="item.license" :content="license" :room="layout.textWidth" :size="11.5" tone="rgba(255, 255, 255, 0.6)" shaded="true" />
+                </section>
+                <ui-button n-if="watch" size="sm" variant="secondary" icon="lucide:external-link" @press="openPage(item.url)">Watch on YouTube</ui-button>
+            </section>
+            <action-rail :item="item" />
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useScreen } from "../feed/screen.ts";
+    import { openPage } from "../net/browser.ts";
+    import { PROVIDERS } from "../sources/catalog.ts";
+    import type { FeedItem } from "../sources/types.ts";
+    import { useFeedStore } from "../store.ts";
+    import type { Layout } from "../store.ts";
+    import { age, count } from "../util/numbers.ts";
+
+    /* The text of an item and what can be done with it, over its picture. |page| is the number of its page */
+    const props = defineProps({
+        page: { type: Number, default: 0 }
+    });
+    const store = useFeedStore();
+    const screen = useScreen();
+    const author = ref<NidiumElement | null>(null);
+    const headline = ref<NidiumElement | null>(null);
+    const summary = ref<NidiumElement | null>(null);
+
+    const layout = computed((): Layout => store.layout);
+    const item = computed((): FeedItem | null => store.pages[props.page]);
+    const watch = computed((): boolean => item.value?.origin == "youtube");
+
+    const byline = computed((): string => {
+        const { value } = item;
+        if (!value) return "";
+        const views = value.views ? `${count(value.views)} views` : "";
+        return [PROVIDERS[value.origin].label, value.time ? age(value.time) : "", views].filter(Boolean).join("  \u00b7  ");
+    });
+    const license = computed((): string => (item.value?.license ? `License: ${item.value.license}` : ""));
+
+    /* A short title is written large, more so when there is nothing else to look at */
+    const titleSize = computed((): number => {
+        const length = item.value?.title.length || 0, bare = !item.value?.image && store.height > 600 ? 9 : 0;
+        const size = length < 45 ? 29 : length < 90 ? 25 : length < 150 ? 21 : 18;
+        return store.height < 500 ? Math.min(20, size) : size + bare;
+    });
+    const titleLines = computed((): number => (store.height < 500 ? 4 : item.value?.image ? 6 : 9));
+    const expandedLines = computed((): number => Math.max(3, Math.floor((store.height - 420) / 20)));
+
+    function expand(): void {
+        if (!screen.gestures.axis) store.expanded = !store.expanded;
+    }
+
+    function details(): void {
+        if (!screen.gestures.axis) store.open("details");
+    }
+
+    /* The parts follow the page one after the other, the first one first. |away|: from -1 to 1, 0 when it's read */
+    function follow(away: number): void {
+        const parts = [author.value, headline.value, summary.value];
+        parts.forEach((part, i) => {
+            if (part) part.translateY = away * 46 * (away > 0 ? i + 1 : parts.length - i);
+        });
+    }
+    defineExpose({ follow });
+</script>
+
+<style>
+    ":host": { position: "relative", left: 0, top: 0, width: "100%", height: "100%", flexDirection: "column" }
+</style>

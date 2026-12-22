@@ -1,0 +1,70 @@
+<template>
+    <ui-scroll-area n-if="item" :style="{ width: room, height: tall }">
+        <section class="flex flex-col w-full gap-4">
+            <story-text :content="item.title" :room="room" :size="19" :weight="700" :lines="8" />
+            <story-text :content="origin" :room="room" :size="13" :lines="3" :leading="1.4" tone="#9a9ca8" />
+            <section class="flex flex-row flex-wrap gap-2">
+                <ui-badge n-for="topic in item.topics" :key="topic" variant="secondary" :label="topic"></ui-badge>
+            </section>
+            <story-text n-if="item.text" :content="item.text" :room="room" :size="14.5" :lines="30" :leading="1.42" tone="#d5d6de" />
+
+            <section class="flex flex-col w-full gap-2">
+                <story-text content="Why this is here" :room="room" :size="15" :weight="700" />
+                <story-text n-for="reason in reasons" :key="reason" :content="reason" :room="room" :size="13.5" :lines="2" :leading="1.4" tone="#b4b6c2" />
+                <story-text content="The order is made on this device. Likes, saves and what you saw never leave it." :room="room" :size="12.5" :lines="3" :leading="1.4" tone="#8b8d99" />
+            </section>
+
+            <section class="flex flex-row flex-wrap gap-2">
+                <ui-button icon="lucide:external-link" :style="{ height: 44 }" @press="openPage(item.url)">Open the page</ui-button>
+                <ui-button icon="lucide:copy" variant="secondary" :style="{ height: 44 }" @press="copy()">Copy link</ui-button>
+                <ui-button n-if="item.licenseUrl" icon="lucide:scale" variant="secondary" :style="{ height: 44 }" @press="openPage(item.licenseUrl)">License</ui-button>
+                <ui-button icon="lucide:thumbs-down" variant="outline" :style="{ height: 44 }" @press="less()">Less like this</ui-button>
+            </section>
+            <section style="height: 24"></section>
+        </section>
+    </ui-scroll-area>
+</template>
+
+<script setup lang="ts">
+    import { useNewsroom } from "../feed/newsroom.ts";
+    import { explain } from "../feed/rank.ts";
+    import { useScreen } from "../feed/screen.ts";
+    import { openPage } from "../net/browser.ts";
+    import { PROVIDERS } from "../sources/catalog.ts";
+    import type { FeedItem } from "../sources/types.ts";
+    import { useFeedStore } from "../store.ts";
+
+    const { toRaw } = require("Reactive");
+
+    /* All that is known of the item that is read, and why it's there */
+    defineProps({
+        room: { type: Number, default: 320 },
+        tall: { type: Number, default: 500 }
+    });
+    const store = useFeedStore();
+    const screen = useScreen();
+    /* The one that was read when the sheet opened */
+    const item: FeedItem | null = toRaw(store.item);
+
+    const origin = item ? [
+        `${item.author}${item.handle ? " (" + item.handle + ")" : ""}, on ${PROVIDERS[item.origin].label}`,
+        item.time ? new Date(item.time).toLocaleString("en-GB", { dateStyle: "long", timeStyle: "short" }) : "",
+        item.license ? `License: ${item.license}` : ""
+    ].filter(Boolean).join("\n") : "";
+    const reasons = item ? explain(item, store.sourceName(item), useNewsroom().library.preferences, Date.now()) : [];
+
+    function copy(): void {
+        if (item) document.setPasteBuffer(item.url);
+        UI.toast("Link copied");
+    }
+
+    function less(): void {
+        store.open("");
+        if (item) screen.dismiss(item);
+        UI.toast("You will see less like this");
+    }
+</script>
+
+<style>
+    ":host": { flexDirection: "column", flexShrink: 0 }
+</style>

@@ -1,0 +1,45 @@
+<!-- Meridian: a full screen feed of live news, videos and posts, one item per screen. See README.md. -->
+<application safearea="manual">
+    <meta>
+        <title>Meridian</title>
+        <viewport>402x874</viewport>
+        <identifier>org.nidium.mobile.feed</identifier>
+        <resizable>true</resizable>
+        <minsize>320x300</minsize>
+        <statusbar>light</statusbar>
+    </meta>
+
+    <assets>
+        <script lang="ts" src="src/main.ts"></script>
+        <!-- Does something with the selftest flag only -->
+        <script lang="ts" src="tests/selftest.ts"></script>
+    </assets>
+
+    <component src="src/components/story-text.nts" />
+    <component src="src/components/icon-button.nts" />
+    <component src="src/components/action-rail.nts" />
+    <component src="src/components/card-shade.nts" />
+    <component src="src/components/feed-card.nts" />
+    <component src="src/components/feed-tabs.nts" />
+    <component src="src/components/news-ticker.nts" />
+    <component src="src/components/feed-notice.nts" />
+    <component src="src/components/scrub-bar.nts" />
+    <component src="src/components/nav-bar.nts" />
+    <component src="src/components/feed-view.nts" />
+    <component src="src/components/item-row.nts" />
+    <component src="src/components/item-list.nts" />
+    <component src="src/components/search-sheet.nts" />
+    <component src="src/components/saved-sheet.nts" />
+    <component src="src/components/source-row.nts" />
+    <component src="src/components/token-form.nts" />
+    <component src="src/components/sources-sheet.nts" />
+    <component src="src/components/details-sheet.nts" />
+    <component src="src/components/feed-sheets.nts" />
+
+    <layout>
+        <view>
+            <feed-view />
+            <feed-sheets />
+        </view>
+    </layout>
+</application>

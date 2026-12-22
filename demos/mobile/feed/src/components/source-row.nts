@@ -1,0 +1,50 @@
+<template>
+    <section class="flex flex-row items-center w-full gap-3" style="height: 58">
+        <section :style="{ width: 8, height: 8, radius: 4, backgroundColor: light }"></section>
+        <section class="flex flex-col flex-1 gap-0.5">
+            <story-text :content="source.name" :room="room - 130" :size="15" :weight="600" />
+            <story-text :content="state" :room="room - 130" :size="12" :tone="source.status == 'error' ? '#ff8f7a' : '#9a9ca8'" />
+        </section>
+        <ui-button n-if="source.custom" size="icon" variant="ghost" icon="lucide:trash" style="width: 44, height: 44" @press="newsroom.remove(source.id)"></ui-button>
+        <section class="flex items-center justify-center" style="width: 56, height: 44">
+            <ui-switch :checked="source.on" @input="newsroom.turn(source.id, $event.checked)"></ui-switch>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useNewsroom } from "../feed/newsroom.ts";
+    import type { SourceRow } from "../store.ts";
+    import { ago } from "../util/numbers.ts";
+
+    /* A source: what it gave, when, or what went wrong */
+    const props = defineProps({
+        source: { type: Object, required: true },
+        room: { type: Number, default: 320 }
+    });
+    const newsroom = useNewsroom();
+    const LIGHTS: Readonly<Record<SourceRow["status"], string>> = {
+        off: "#454753", waiting: "#8b8d99", asking: "#5aa9ff", ok: "#4ade80", token: "#ffb545", error: "#ff6b57"
+    };
+
+    const light = computed((): string => {
+        const { status, count } = props.source as SourceRow;
+        /* It answered a moment ago, before the app was started */
+        return LIGHTS[status == "waiting" && count ? "ok" : status];
+    });
+    const state = computed((): string => {
+        const { status, count, at, error } = props.source as SourceRow;
+        const kept = count ? `${count} items` : "nothing yet", when = at ? `, ${ago(at)}` : "";
+        switch (status) {
+            case "off": return "Off";
+            case "asking": return "Asking\u2026";
+            case "token": return "Needs your token, below";
+            case "error": return `${error}: ${kept}${when}`;
+            default: return kept + when;
+        }
+    });
+</script>
+
+<style>
+    ":host": { flexDirection: "column", width: "100%", flexShrink: 0 }
+</style>

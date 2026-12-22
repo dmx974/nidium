@@ -1,0 +1,41 @@
+<template>
+    <section class="flex flex-row items-center w-full gap-3" style="height: 76" @click="emit('tap')">
+        <section :style="{ width: 88, height: 60, radius: 10, backgroundColor: '#20222b', overflow: false }">
+            <section n-if="!picture" class="flex items-center justify-center" style="width: 88, height: 60">
+                <ui-icon name="lucide:newspaper" size="20" color="#6d7080"></ui-icon>
+            </section>
+            <img n-if="picture" :src="picture" style="width: 88, height: 60" />
+        </section>
+        <section class="flex flex-col gap-1">
+            <story-text :content="item.title" :room="room - 100" :size="14.5" :weight="600" :lines="2" />
+            <story-text :content="byline" :room="room - 100" :size="12" tone="#9a9ca8" />
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { PROVIDERS } from "../sources/catalog.ts";
+    import type { FeedItem } from "../sources/types.ts";
+    import { age } from "../util/numbers.ts";
+
+    /* An item in a list: a small picture, its title and where it comes from */
+    const props = defineProps({
+        item: { type: Object, required: true },
+        room: { type: Number, default: 320 }
+    });
+    const emit = defineEmits(["tap"]);
+
+    const byline = computed((): string => {
+        const item = props.item as FeedItem;
+        return `${item.author}  \u00b7  ${PROVIDERS[item.origin].label}  \u00b7  ${age(item.time)}`;
+    });
+    /* The small version, where there is one */
+    const picture = computed((): string => {
+        const { image = "", imageAlt } = props.item as FeedItem;
+        return imageAlt ? imageAlt.replace("hqdefault", "mqdefault") : image.replace("/feed_fullsize/", "/feed_thumbnail/");
+    });
+</script>
+
+<style>
+    ":host": { flexDirection: "column", flexShrink: 0 }
+</style>

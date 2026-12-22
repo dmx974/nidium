@@ -1,0 +1,88 @@
+<template>
+    <ui-scroll-area :style="{ width: room, height: tall }">
+        <section class="flex flex-col w-full gap-5">
+            <section class="flex flex-row items-center w-full justify-between">
+                <story-text :content="summary" :room="room - 130" :size="13" :lines="2" :leading="1.35" tone="#9a9ca8" />
+                <ui-button variant="secondary" icon="lucide:refresh-cw" style="width: 116, height: 44" @press="newsroom.refresh()">Refresh</ui-button>
+            </section>
+
+            <section n-for="group in groups" :key="group.label" class="flex flex-col w-full">
+                <story-text :content="group.label" :room="room" :size="13" :weight="700" tone="#ffb545" />
+                <source-row n-for="source in group.sources" :key="source.id" :source="source" :room="room" />
+            </section>
+
+            <section class="flex flex-col w-full gap-2.5">
+                <story-text content="Add a source" :room="room" :size="15" :weight="700" />
+                <section class="flex flex-row items-center w-full gap-2">
+                    <ui-input :style="{ width: room - 92, height: 44 }" placeholder="Channel id, @handle or feed address" :value="typed" @input="typed = $event.value" @submit="add()"></ui-input>
+                    <ui-button style="width: 84, height: 44" icon="lucide:plus" @press="add()">Add</ui-button>
+                </section>
+            </section>
+            <token-form :room="room" />
+
+            <section class="flex flex-col w-full gap-2.5">
+                <story-text content="Pictures" :room="room" :size="15" :weight="700" />
+                <ui-tabs variant="pills" :value="store.quality" @input="store.quality = $event.value">
+                    <ui-tab value="auto" label="Adaptive"></ui-tab>
+                    <ui-tab value="high" label="Sharp"></ui-tab>
+                    <ui-tab value="low" label="Light"></ui-tab>
+                </ui-tabs>
+            </section>
+            <section class="flex flex-col w-full gap-2.5">
+                <story-text content="For you" :room="room" :size="15" :weight="700" />
+                <story-text :content="rules" :room="room" :size="12.5" :lines="8" :leading="1.4" tone="#9a9ca8" />
+                <ui-button :variant="sure ? 'destructive' : 'outline'" style="height: 44, width: 200" @press="forget()">{{ sure ? "Really forget it?" : "Forget what I like" }}</ui-button>
+            </section>
+            <section style="height: 24"></section>
+        </section>
+    </ui-scroll-area>
+</template>
+
+<script setup lang="ts">
+    import { useNewsroom } from "../feed/newsroom.ts";
+    import { PROVIDERS } from "../sources/catalog.ts";
+    import { useFeedStore } from "../store.ts";
+    import type { SourceRow } from "../store.ts";
+    import { ago } from "../util/numbers.ts";
+
+    /* Where the items come from: each source with its state, what adds one, and the settings of the feed */
+    interface Group { label: string; sources: SourceRow[] }
+
+    defineProps({
+        room: { type: Number, default: 320 },
+        tall: { type: Number, default: 500 }
+    });
+    const store = useFeedStore();
+    const newsroom = useNewsroom();
+    const typed = ref<string>("");
+    const sure = ref<boolean>(false);
+
+    const rules = "The latest items come first; news gets old in hours, the video of a galaxy in weeks. What you like and save raises its source and "
+        + "its topics, \"Less like this\" lowers them, and what you saw goes to the end. The same source never comes twice in a row if it can. "
+        + "All of it is computed and kept on this device.";
+    const summary = computed((): string => {
+        const on = store.sources.filter((source) => source.on), well = on.filter((source) => source.count > 0);
+        return `${well.length} of ${on.length} sources have news${store.updated ? `, the last one ${ago(store.updated)}` : ""}`;
+    });
+    const groups = computed((): Group[] => Object.entries(PROVIDERS)
+        .map(([kind, { label }]) => ({ label, sources: store.sources.filter((source) => source.kind == kind) }))
+        .filter((group) => group.sources.length));
+
+    function add(): void {
+        if (!typed.value.trim()) return;
+        UI.toast(newsroom.add(typed.value));
+        typed.value = "";
+    }
+
+    /* Asks once more: nothing brings it back */
+    function forget(): void {
+        sure.value = !sure.value;
+        if (sure.value) return;
+        newsroom.library.forgetTaste();
+        UI.toast("Forgotten: only freshness counts now");
+    }
+</script>
+
+<style>
+    ":host": { flexDirection: "column", flexShrink: 0 }
+</style>
