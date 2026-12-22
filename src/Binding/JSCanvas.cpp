@@ -921,7 +921,7 @@ bool JSCanvas::JS_addSubCanvas(v8::Isolate *cx, JSCallArgs &args)
 
     m_CanvasHandler->addChild(handler);
     /* This canvas traces the object of the one it was given (jsTrace()) */
-    this->nativeLinked();
+    this->nativeLinked(csub);
 
     return true;
 }
@@ -958,7 +958,7 @@ bool JSCanvas::JS_insertBefore(v8::Isolate *cx, JSCallArgs &args)
     }
 
     m_CanvasHandler->insertBefore(handler_insert, handler_ref);
-    this->nativeLinked();
+    this->nativeLinked(handler_insert->m_JsCanvas);
 
     return true;
 }
@@ -995,7 +995,7 @@ bool JSCanvas::JS_insertAfter(v8::Isolate *cx, JSCallArgs &args)
     }
 
     m_CanvasHandler->insertAfter(handler_insert, handler_ref);
-    this->nativeLinked();
+    this->nativeLinked(handler_insert->m_JsCanvas);
 
     return true;
 }

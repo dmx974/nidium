@@ -550,10 +550,18 @@ void CanvasHandler::insertBefore(CanvasHandler *insert, CanvasHandler *ref)
 
     insert->removeFromParent(true);
 
-    /* The node of Yoga goes where the canvas goes in the list */
+    /*
+        The node of Yoga goes where the canvas goes in the list. Looked for from both ends : the rows a list
+        adds go before what follows it, often the last child, and each one would go through all of them
+    */
     uint32_t index = 0;
-    for (CanvasHandler *cur = m_Children; cur && cur != ref; cur = cur->m_Next) {
+    CanvasHandler *first = m_Children, *last = m_Last;
+
+    for (; first != ref && last != ref; first = first->m_Next, last = last->m_Prev) {
         index++;
+    }
+    if (first != ref) {
+        index = m_nChildren - 1 - index;
     }
 
     insert->m_Prev = ref->m_Prev;

@@ -707,6 +707,26 @@ protected:
         }
     }
 
+    /*
+        The same for a link to |other| alone, whose jsTrace() has to trace its
+        own JS object : |other| is marked, and this object isn't traced again.
+        For what can have thousands of links : a parent traced again for each
+        child it gets traces all the ones before each time (a list of 10 000
+        rows added while V8 marked took a second of it).
+    */
+    void nativeLinked(T *other)
+    {
+        using cppgc::subtle::HeapConsistency;
+
+        HeapConsistency::WriteBarrierParams params;
+
+        if (other->m_Cell
+            && HeapConsistency::GetWriteBarrierType(other->m_Cell, params)
+                   == HeapConsistency::WriteBarrierType::kMarking) {
+            HeapConsistency::DijkstraWriteBarrier(params, other->m_Cell);
+        }
+    }
+
     typedef bool (T::*JSCallback)(v8::Isolate *, JSCallArgs &);
     typedef bool (*JSCallbackStatic)(v8::Isolate *, JSCallArgs &);
     typedef bool (T::*JSGetterCallback)(v8::Isolate *, JSRval);
