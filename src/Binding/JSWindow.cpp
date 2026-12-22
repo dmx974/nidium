@@ -2140,8 +2140,9 @@ bool JSWindow::simulatedChoice(void *nof)
 void JSWindow::JS_scrollWheel(v8::Isolate *cx, double x, double y, double dx, double dy,
                               std::optional<int32_t> state, std::optional<int32_t> flags)
 {
+    /* From the area of the application to the window, as simulateMouse() and touch() */
     Context::GetObject<Frontend::Context>(cx)->getUI()->scrollWheel(
-        x, y, dx, dy, state.value_or(InputEvent::kScrollState_move), flags.value_or(0));
+        x, y + ContentTop(cx), dx, dy, state.value_or(InputEvent::kScrollState_move), flags.value_or(0));
 }
 
 /*

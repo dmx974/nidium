@@ -584,8 +584,18 @@ Tests.registerAsync("Mouse the top of the safe area is out of the application, a
         return [window.contentTop - top, height - window.innerHeight, d.atop, a.__top,
                 Object.keys(window.safeAreaInsets).map(function(k) { return window.safeAreaInsets[k]; }).join(",")].join(":");
     };
-    var states = [];
+    var states = [], filled = [];
+    // The document and what fills it are what is left of the window : not as high as it, under its bottom
+    var view = require("Elements").Create("view");
+    var fills = function() {
+        [document.canvas, view].forEach(function(one) {
+            var d = one.getDimensions();
 
+            filled.push(d.atop + ":" + (d.height - window.innerHeight));
+        });
+    };
+
+    document.canvas.add(view);
     window.addEventListener("resize", resized);
     window.addEventListener("safeareachange", safe);
     a.on("mousedown", function(e) { got.push([e.x, e.y, e.layerX, e.layerY].join(",")); });
@@ -594,13 +604,14 @@ Tests.registerAsync("Mouse the top of the safe area is out of the application, a
         // The canvas has a place once a frame laid it out
         function() {},
         function() { states.push(state()); window._systemEvent("safearea", 47, 3, 34, 0); },
-        function() { states.push(state()); window.simulateMouse("click", 30, 10); },
+        function() { states.push(state()); fills(); view.hide(); window.simulateMouse("click", 30, 10); },
         function() { states.push(document.getCanvasAt(30, 10) === a); window.touch("start", 1, 40, 20); },
         function() { window.touch("end", 1, 40, 20); },
         // Left to the application : the top comes back, and the window is as it was
         function() { window.keepSafeArea(false); },
-        function() { states.push(state()); window.keepSafeArea(); },
-        function() { window._systemEvent("safearea", 0, 0, 0, 0); },
+        function() { states.push(state()); view.show(); },
+        function() { fills(); window.keepSafeArea(); },
+        function() { fills(); window._systemEvent("safearea", 0, 0, 0, 0); },
         function() { states.push(state()); }
     ], function() {
         window.removeEventListener("resize", resized);
@@ -608,7 +619,9 @@ Tests.registerAsync("Mouse the top of the safe area is out of the application, a
         window._systemEvent("safearea", real[0], real[1], real[2], real[3]);
         window.keepSafeArea();
         a.removeFromParent();
+        view.removeFromParent();
 
+        Assert.equal(filled.join(" "), "0:0 0:0 0:0 0:0 0:0 0:0", "the document and a <view> fill what is left of the window");
         Assert.equal(states.join(" "),
                      [`0:0:0:0:0,${real.slice(1).join(",")}`, `${kept}:${kept}:0:0:0,3,34,0`, "true",
                       `${left}:${left}:0:0:47,3,34,0`, `${left}:${left}:0:0:0,0,0,0`].join(" "),

@@ -390,13 +390,17 @@ const BOX_TOLERANCE = [2, 2, 2, 2, 2, 2, 10];
 
 Tests.registerAsync("NSS native painting, the same pixels as JS", function(next) {
     var ids = BOXES.map(() => [name("native"), name("js")]);
+    // As many in a row as the window has room for (a phone) : what is out of it isn't painted
+    var row = Math.max(1, Math.min(BOXES.length, Math.floor((window.innerWidth - 5) / 95)));
+    var left = (i) => (i % row) * 95, top = (i) => Math.floor(i / row) * 200;
     var nml = BOXES.map(function(box, i) {
-        var style = box.slice(0, -1) + ", width: 60, height: 40, position: 'relative', top: 20, left: " + (20 + i * 95);
-        return `<section id="${ids[i][0]}" style="${style}}"></section>` +
-               `<section id="${ids[i][1]}" style="${style.replace("top: 20", "top: 120")}, nativePaint: false}"></section>`;
+        var style = (y) => box.slice(0, -1) + `, width: 60, height: 40, position: 'relative', top: ${top(i) + y}, left: ${20 + left(i)}`;
+        return `<section id="${ids[i][0]}" style="${style(20)}}"></section>` +
+               `<section id="${ids[i][1]}" style="${style(120)}, nativePaint: false}"></section>`;
     }).join("");
 
-    create(`<section style="{position: 'relative', left: 0, top: 0, width: 700, height: 200, backgroundColor: '#808080'}">${nml}</section>`,
+    create(`<section style="{position: 'relative', left: 0, top: 0, width: ${Math.min(700, window.innerWidth)}, ` +
+           `height: ${top(BOXES.length - 1) + 200}, backgroundColor: '#808080'}">${nml}</section>`,
            function(container) {
         readScreen(function(screen) {
             try {
@@ -404,12 +408,12 @@ Tests.registerAsync("NSS native painting, the same pixels as JS", function(next)
                     var native = find(container, pair[0]), js = find(container, pair[1]);
                     Assert(native.__nativeBox && !native.__ctx, "box " + i + " painted by nidium");
                     Assert(!js.__nativeBox && js.__ctx, "box " + i + " painted by JS");
-                    var center = screen(50 + i * 95, 40);
+                    var center = screen(50 + left(i), top(i) + 40);
                     Assert(center.join(",") != "128,128,128,255" || i == 4, "box " + i + " drawn : " + center);
 
                     var differ = 0, first = null;
-                    for (var y = 5; y < 75; y++) {
-                        for (var x = 5 + i * 95; x < 95 + i * 95; x++) {
+                    for (var y = top(i) + 5; y < top(i) + 75; y++) {
+                        for (var x = 5 + left(i); x < 95 + left(i); x++) {
                             var a = screen(x, y), b = screen(x, y + 100);
                             for (var c = 0; c < 4; c++) {
                                 if (Math.abs(a[c] - b[c]) > BOX_TOLERANCE[i]) {

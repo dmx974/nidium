@@ -39,6 +39,25 @@ let standardDocument = null;
 
     Added before the scripts of the application run : they read innerHeight.
 */
+/*
+    The document of the framework is out of the flow of the root canvas, which has the size of the window.
+    Once something keeps the top of the window free (window.contentTop : the bar, or the status bar of a
+    phone), the root canvas leaves it out of what is in its flow : the document goes there, or it would be
+    as high as the window and end under its bottom by what is kept.
+*/
+const __nidiumFollowTop = (function() {
+    let inFlow = false;
+
+    return function() {
+        const kept = window.contentTop > 0;
+
+        if (kept !== inFlow) {
+            inFlow = kept;
+            document.canvas.style.position = kept ? "default" : "relative";
+        }
+    };
+})();
+
 const __nidiumWindowBar = (function() {
     let bar = null;
 
@@ -74,8 +93,8 @@ const __nidiumWindowBar = (function() {
                 document.addToRootCanvas(bar);
 
                 /* The root canvas keeps the height of the bar free : the document follows */
-                document.canvas.style.position = "default";
                 window.contentTop = bar.style.height || 32;
+                __nidiumFollowTop();
             } catch (e) {
                 bar = null;
                 console.error("<titlebar>nidium</titlebar> : " + e.message);
@@ -93,7 +112,7 @@ const __nidiumWindowBar = (function() {
             bar = null;
 
             window.contentTop = 0;
-            document.canvas.style.position = "relative";
+            __nidiumFollowTop();
         }
     };
 })();
@@ -207,6 +226,10 @@ function legacy(options, lst) {
     if (options.safearea != "manual") {
         window.keepSafeArea();
     }
+
+    /* What is covered changes : a phone that turns (the window fires "resize" when its top moves) */
+    __nidiumFollowTop();
+    window.addEventListener("resize", __nidiumFollowTop);
 }
 
 /* A canvas of the size of the window, which follows it : what an application without DOM draws in */
