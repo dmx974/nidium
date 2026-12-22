@@ -316,6 +316,7 @@ public:
     int openInit() override;
     int initStream();
     int initInternal();
+    int initDecoder();
     void seek(double time) override;
 
     int avail();
