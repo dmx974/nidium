@@ -19,6 +19,9 @@
 #include "Interface/FrameTrace.h"
 #include "Frontend/InputHandler.h"
 #include "Graphics/GLHeader.h"
+#ifdef _WIN32
+#include "Graphics/VideoFrameImage.h"
+#endif
 #ifdef NIDIUM_WINDOW_RENDERER
 #include "Binding/JSCanvas2DContext.h"
 #include "Graphics/CanvasHandler.h"
@@ -708,6 +711,9 @@ void UIInterface::tick(uint64_t frameTime)
         uii->m_NidiumCtx->getNJS()->maybeGC();
         /* The surfaces of the canvases that were collected */
         uii->m_NidiumCtx->m_ContextCache.sweep(Core::Utils::GetTick(true));
+#ifdef _WIN32
+        Graphics::D3D11SweepFrames(Core::Utils::GetTick(true));
+#endif
     }
 
     if (uii->m_CursorNeedsUpdate) {

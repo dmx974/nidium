@@ -30,7 +30,18 @@ struct SwsContext;
 namespace Nidium {
 namespace AV {
 
+class DecodeQueue;
+
+/* The pictures decoded in advance, and the ones of a video among many */
 #define NIDIUM_VIDEO_BUFFER_SAMPLES 16
+#define NIDIUM_VIDEO_BUFFER_SAMPLES_MANY 8
+#define NIDIUM_VIDEO_MANY 8
+/*
+    The ones of a video that doesn't play, once nothing was asked for that long
+    after a seek (ms) : for who scrubs they are never the ones that come next.
+*/
+#define NIDIUM_VIDEO_BUFFER_SAMPLES_PAUSED 3
+#define NIDIUM_VIDEO_SETTLE 40
 #define NIDIUM_VIDEO_PACKET_BUFFER 64
 /*
     The packets read in advance are 64 of each stream. A file can have long
@@ -43,6 +54,8 @@ namespace AV {
 
 #define NIDIUM_VIDEO_SEEK_KEYFRAME 0x1
 #define NIDIUM_VIDEO_SEEK_PREVIOUS 0x2
+/* Its picture isn't displayed (stop()) */
+#define NIDIUM_VIDEO_SEEK_HIDDEN 0x4
 
 /*
     The pool of the frames decoded in advance. It's bigger than their buffer :
@@ -140,6 +153,20 @@ public:
 
     SwsContext *m_SwsCtx;
     AVCodecContext *m_CodecCtx;
+    /*
+        The decoder of the CPU a video that is decoded by the GPU seeks with,
+        when too many do at the same time, and what decodes now : one of the
+        two (decode thread). See chooseDecoder().
+    */
+    AVCodecContext *m_SeekCodecCtx = nullptr;
+    AVCodecContext *m_Decoder      = nullptr;
+    /* The seek one gives its last pictures, the packet that follows is for the GPU */
+    bool m_Switching = false;
+    /* The pictures that are over at this time aren't displayed (a seek), -1 when they all are */
+    double m_SkipBefore = -1;
+    /* The size of m_rBuff, and whether the video is one of the ones that are opened */
+    int m_BufferFrames = NIDIUM_VIDEO_BUFFER_SAMPLES;
+    bool m_Counted     = false;
     int m_VideoStream;
     int m_AudioStream;
 
@@ -164,6 +191,13 @@ public:
     */
     std::atomic<int> m_SeekSerial{ 0 };
     /*
+        The serial of the last seek that is done, written by the decode thread
+        alone, as m_SeekSerial is by the main one : a flag that one sets and
+        the other clears can lose the seek asked between the picture of the
+        one before and its end.
+    */
+    std::atomic<int> m_SeekDone{ 0 };
+    /*
         The pictures given to the callback, and the ones that weren't because
         their time had passed when they came : what tells if a video plays
         well without looking at it.
@@ -185,6 +219,15 @@ public:
     std::atomic<int> m_DecodePath{ kDecodeNone };
     /* During a seek : the last picture that was before the time asked */
     AVFrame *m_SkippedFrame = nullptr;
+    /*
+        How much the next picture is needed (decode thread) : the ones that
+        wait to be displayed, less than none during a seek. See DecodeQueue.
+    */
+    int m_Urgency = 0;
+#ifdef _WIN32
+    /* The one of every video, when the GPU decodes */
+    DecodeQueue *m_DecodeQueue = nullptr;
+#endif
     /* Time of the last picture the decoder gave (decode thread), -1 after a seek in the file */
     double m_DecodedPts = -1;
     char *m_Filename = nullptr;
@@ -206,6 +249,17 @@ public:
         this->seek(time, 0);
     }
     void seek(double time, uint32_t flags);
+    /* A seek is being done, or waits for the one that is */
+    /* The decode thread has a seek to do, or does one */
+    bool isSeeking() const
+    {
+        return m_SeekDone != m_SeekSerial;
+    }
+
+    bool hasSeeks() const
+    {
+        return m_SeekShows || this->isSeeking();
+    }
 
     void nextFrame();
     void prevFrame();
@@ -235,12 +289,16 @@ private:
     int allocFrames();
 
     void closeInternal(bool reset);
-    void seekInternal(double time);
+    void seekInternal(int serial, double time, int flags);
 
     enum { READ_NOTHING = 0, READ_VIDEO, READ_AUDIO };
     int readPacket(double audioFrom);
     void dropAudioBefore(double time);
     int decodeNextFrame();
+    bool chooseDecoder(bool *forward);
+    void leaveSeek(bool hasGPU);
+    bool openSeekDecoder();
+    bool switchDecoder();
     double frameDuration(const AVFrame *frame);
 
     void buffer();
@@ -268,12 +326,21 @@ private:
     double m_ClockBase = 0;
     double m_ClockTime = 0;
     bool m_ShowNext    = false;
+    /* What was asked while a seek was being done : the last one, done after it */
+    bool m_SeekQueued = false;
+    /* Since a seek, until NIDIUM_VIDEO_SETTLE passed or the video plays : nothing is decoded in advance */
+    std::atomic<bool> m_Settling{ false };
+    /* The picture of the seek that was asked wasn't displayed yet */
+    bool m_SeekShows = false;
+    double m_QueuedTime    = 0;
+    uint32_t m_QueuedFlags = 0;
 
     void scheduleDisplay(int delay);
     void clearTimer();
     double clockNow();
     bool peekFrame(Frame *frame, int offset);
     void takeFrame();
+    void seekEnded();
     void flushBuffers();
     void lockDecodeThread();
     void unlockDecodeThread();

@@ -228,7 +228,7 @@ node.addEventListener("ready", function() {
 
     EventDoc( klass + ".seek", """Event fired when a seek is done (`position` was set, or the source was stopped).
 
-A source does one seek at a time : `position` set before this event is ignored.""",
+A source does one seek at a time : `position` set before this event is ignored. A `Video` keeps the last one that was set and goes there next, and fires the event once its picture is on the canvas.""",
             SeesDocs(klass + ".position|" + klass + ".play|" + klass + ".error|" + klass + ".ready|" + klass + ".end" ),
             [ExampleDoc("""var dsp = Audio.getContext();
 var node = dsp.createNode("source", 0, 2);
@@ -784,7 +784,8 @@ video.addEventListener("frame", function() {
     console.log("drawing frame");
 });
 """)],
-    [ ParamDoc( "video", "Video instance", "Video", NO_Default, IS_Obligated ) ]
+    [ ParamDoc( "video", "Video instance", "Video", NO_Default, IS_Obligated ),
+      ParamDoc( "time", "The time of the picture, in seconds", "float", NO_Default, IS_Obligated ) ]
 )
 
 ConstructorDoc( "Video", """Create a new Video instance.

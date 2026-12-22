@@ -12,6 +12,7 @@
 #include "Binding/JSCanvas2DContext.h"
 #include "Binding/JSCanvas.h"
 #include "Binding/JSUtils.h"
+#include "Binding/NativeProfile.h"
 #include "Frontend/Context.h"
 #include "Graphics/SkiaContext.h"
 #include "Graphics/CanvasHandler.h"
@@ -96,7 +97,7 @@ void JSVideo::updateRoot()
     }
 
     if (m_Opening || m_Video->m_Playing || m_SeeksPending > 0
-        || m_Video->isSeeking()) {
+        || m_Video->hasSeeks()) {
         this->root();
     } else {
         this->unroot();
@@ -144,6 +145,8 @@ void JSVideo::frameCallback(AVFrame *avFrame)
         return;
     }
 
+    NIDIUM_PROFILE_SCOPE("a picture of a video");
+
     this->getCanvasSize(&canvasWidth, &canvasHeight);
 
     /* Drawn without any script involved */
@@ -177,6 +180,8 @@ void JSVideo::frameCallback(AVFrame *avFrame)
     evObj = JSEvents::CreateEventObject(cx);
     JSObjectBuilder ev(cx, evObj);
     ev.set("video", vobj);
+    /* The time of this picture in the file */
+    ev.set("time", m_Video->m_LastPts);
     v8::Local<v8::Value> evjsval = ev.jsval();
 
     this->fireJSEvent("frame", evjsval);

@@ -9,10 +9,13 @@
 
     A frame is a slice of a texture array of the decoder (NV12, or P010 for
     10 bits), which OpenGL can't read : the video processor of D3D11 converts
-    it to RGBA (with the matrix and the range of the frame) in a texture
-    shared with OpenGL by WGL_NV_DX_interop2, and Skia draws that texture.
-    The textures are locked for OpenGL from the time the image is made until
-    Skia releases it, then reused for another frame.
+    it to RGBA (VideoConverter) in a texture OpenGL has too. VideoTextures is
+    how, where the driver can : nothing waits and nothing is copied.
+
+    The rest of this file is for the drivers that can't : a texture shared by
+    WGL_NV_DX_interop2, one per size, which waits until the frame is converted
+    and is copied in one of Skia while it's locked for OpenGL.
+    NIDIUM_NO_GL_MEMORY_OBJECT=1 has every frame go this way.
 
     Everything runs on the main thread, with the main OpenGL context. The
     immediate context of the D3D11 device is shared with the decoding
@@ -31,6 +34,7 @@
 #include "Graphics/GLHeader.h"
 
 #include "Graphics/VideoFrameImage.h"
+#include "Graphics/VideoTextures_win.h"
 
 #include "include/core/SkColorSpace.h"
 #include "include/core/SkCanvas.h"
@@ -92,11 +96,10 @@ struct Interop;
 /* A RGBA texture of D3D11, which is also a texture of OpenGL */
 struct Target
 {
-    Interop *m_Interop                     = nullptr;
-    ID3D11Texture2D *m_Texture             = nullptr;
-    ID3D11VideoProcessorOutputView *m_View = nullptr;
-    GLuint m_GLTexture                     = 0;
-    HANDLE m_Object                        = nullptr;
+    Interop *m_Interop = nullptr;
+    VideoConverter::Target m_Converted;
+    GLuint m_GLTexture = 0;
+    HANDLE m_Object    = nullptr;
     int m_Width = 0, m_Height = 0;
     /* Frames converted in it */
     int m_Uses = 0;
@@ -111,16 +114,9 @@ struct Interop
     PFNWGLDXLOCKOBJECTSNVPROC LockObjects         = nullptr;
     PFNWGLDXUNLOCKOBJECTSNVPROC UnlockObjects     = nullptr;
 
-    /* The device of the decoders (see Video_D3D11Device()) */
-    ID3D11Device *m_Device                       = nullptr;
-    HANDLE m_GLDevice                            = nullptr;
-    ID3D11VideoDevice *m_VideoDevice             = nullptr;
-    ID3D11VideoContext *m_VideoContext           = nullptr;
-    ID3D11VideoContext1 *m_VideoContext1         = nullptr;
-    ID3D11VideoProcessorEnumerator *m_Enumerator = nullptr;
-    ID3D11VideoProcessor *m_Processor            = nullptr;
-    /* What m_Processor was made for : the size of the decoder's textures, and of the frames */
-    UINT m_InWidth = 0, m_InHeight = 0, m_OutWidth = 0, m_OutHeight = 0;
+    /* The one of the device of the decoders (see Video_D3D11Device()), kept by g_Converter */
+    ID3D11Device *m_Device = nullptr;
+    HANDLE m_GLDevice      = nullptr;
 
     /* One per size of frame : it's only locked for OpenGL during D3D11FrameImage() */
     std::vector<Target *> m_Targets;
@@ -138,11 +134,9 @@ bool Debug()
 
 Interop *g_Interop = nullptr;
 
-#define NIDIUM_D3D_RELEASE(x) \
-    if (x) {                  \
-        (x)->Release();       \
-        (x) = nullptr;        \
-    }
+/* One device for all the videos */
+std::unique_ptr<VideoConverter> g_Converter;
+std::unique_ptr<VideoTextures> g_Textures;
 
 void MakeMainCurrent()
 {
@@ -185,29 +179,7 @@ Interop *GetInterop(ID3D11Device *device)
     }
 
     if (ok) {
-        interop->m_Device = device;
-        device->AddRef();
-
-        ok = SUCCEEDED(device->QueryInterface(__uuidof(ID3D11VideoDevice),
-                                              (void **)&interop->m_VideoDevice));
-    }
-
-    if (ok) {
-        ID3D11DeviceContext *immediate = nullptr;
-
-        device->GetImmediateContext(&immediate);
-        ok = immediate
-             && SUCCEEDED(immediate->QueryInterface(
-                 __uuidof(ID3D11VideoContext), (void **)&interop->m_VideoContext));
-        if (ok) {
-            /* Optional : BT.2020 */
-            immediate->QueryInterface(__uuidof(ID3D11VideoContext1),
-                                      (void **)&interop->m_VideoContext1);
-        }
-        NIDIUM_D3D_RELEASE(immediate);
-    }
-
-    if (ok) {
+        interop->m_Device   = device;
         interop->m_GLDevice = interop->OpenDevice(device);
         ok                  = interop->m_GLDevice != nullptr;
         if (!ok) {
@@ -219,10 +191,6 @@ Interop *GetInterop(ID3D11Device *device)
     }
 
     if (!ok) {
-        NIDIUM_D3D_RELEASE(interop->m_VideoContext1);
-        NIDIUM_D3D_RELEASE(interop->m_VideoContext);
-        NIDIUM_D3D_RELEASE(interop->m_VideoDevice);
-        NIDIUM_D3D_RELEASE(interop->m_Device);
         delete interop;
         g_Drawable = 0;
 
@@ -232,64 +200,6 @@ Interop *GetInterop(ID3D11Device *device)
     g_Interop = interop;
 
     return interop;
-}
-
-/* The video processor converting frames of |frameWidth| x |frameHeight| from textures of |desc| */
-bool PrepareProcessor(Interop *interop,
-                      const D3D11_TEXTURE2D_DESC &desc,
-                      int frameWidth,
-                      int frameHeight)
-{
-    if (interop->m_Processor && interop->m_InWidth == desc.Width
-        && interop->m_InHeight == desc.Height
-        && interop->m_OutWidth == (UINT)frameWidth
-        && interop->m_OutHeight == (UINT)frameHeight) {
-        return true;
-    }
-
-    NIDIUM_D3D_RELEASE(interop->m_Processor);
-    NIDIUM_D3D_RELEASE(interop->m_Enumerator);
-
-    D3D11_VIDEO_PROCESSOR_CONTENT_DESC content = {};
-    content.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
-    content.InputWidth       = desc.Width;
-    content.InputHeight      = desc.Height;
-    content.OutputWidth      = frameWidth;
-    content.OutputHeight     = frameHeight;
-    content.Usage            = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
-
-    if (FAILED(interop->m_VideoDevice->CreateVideoProcessorEnumerator(
-            &content, &interop->m_Enumerator))) {
-        return false;
-    }
-
-    UINT support = 0;
-    if (FAILED(interop->m_Enumerator->CheckVideoProcessorFormat(desc.Format, &support))
-        || !(support & D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT)
-        || FAILED(interop->m_Enumerator->CheckVideoProcessorFormat(
-            DXGI_FORMAT_R8G8B8A8_UNORM, &support))
-        || !(support & D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT)) {
-        NIDIUM_D3D_RELEASE(interop->m_Enumerator);
-        return false;
-    }
-
-    if (FAILED(interop->m_VideoDevice->CreateVideoProcessor(
-            interop->m_Enumerator, 0, &interop->m_Processor))) {
-        NIDIUM_D3D_RELEASE(interop->m_Enumerator);
-        return false;
-    }
-
-    interop->m_InWidth   = desc.Width;
-    interop->m_InHeight  = desc.Height;
-    interop->m_OutWidth  = frameWidth;
-    interop->m_OutHeight = frameHeight;
-
-    /* The views of the targets were made for the previous enumerator */
-    for (Target *target : interop->m_Targets) {
-        NIDIUM_D3D_RELEASE(target->m_View);
-    }
-
-    return true;
 }
 
 void DestroyTarget(Target *target)
@@ -303,8 +213,7 @@ void DestroyTarget(Target *target)
     if (target->m_GLTexture) {
         NIDIUM_GL_CALL_MAIN(DeleteTextures(1, &target->m_GLTexture));
     }
-    NIDIUM_D3D_RELEASE(target->m_View);
-    NIDIUM_D3D_RELEASE(target->m_Texture);
+    target->m_Converted.release();
 
     delete target;
 }
@@ -343,12 +252,12 @@ Target *GetTarget(Interop *interop, GrDirectContext *direct, int width, int heig
         target->m_Height  = height;
 
         bool ok = SUCCEEDED(
-            interop->m_Device->CreateTexture2D(&desc, nullptr, &target->m_Texture));
+            interop->m_Device->CreateTexture2D(&desc, nullptr, &target->m_Converted.m_Texture));
 
         if (ok) {
             NIDIUM_GL_CALL_MAIN(GenTextures(1, &target->m_GLTexture));
             target->m_Object = interop->RegisterObject(
-                interop->m_GLDevice, target->m_Texture, target->m_GLTexture,
+                interop->m_GLDevice, target->m_Converted.m_Texture, target->m_GLTexture,
                 GL_TEXTURE_2D, WGL_ACCESS_READ_ONLY_NV);
             ok = target->m_Object != nullptr;
             /*
@@ -374,62 +283,7 @@ Target *GetTarget(Interop *interop, GrDirectContext *direct, int width, int heig
         found = target;
     }
 
-    if (found && !found->m_View) {
-        D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC viewDesc = {};
-        viewDesc.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
-
-        if (FAILED(interop->m_VideoDevice->CreateVideoProcessorOutputView(
-                found->m_Texture, interop->m_Enumerator, &viewDesc, &found->m_View))) {
-            return nullptr;
-        }
-    }
-
     return found;
-}
-
-/* The color space of the frame, as the video processor takes it */
-void SetColorSpaces(Interop *interop, const AVFrame *frame)
-{
-    bool full    = frame->color_range == AVCOL_RANGE_JPEG;
-    bool bt709   = frame->colorspace == AVCOL_SPC_BT709
-                 || (frame->colorspace == AVCOL_SPC_UNSPECIFIED && frame->height > 576);
-    bool bt2020  = frame->colorspace == AVCOL_SPC_BT2020_NCL
-                  || frame->colorspace == AVCOL_SPC_BT2020_CL;
-
-    if (interop->m_VideoContext1) {
-        DXGI_COLOR_SPACE_TYPE input;
-
-        if (bt2020) {
-            input = full ? DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P2020
-                         : DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P2020;
-        } else if (bt709) {
-            input = full ? DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P709
-                         : DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709;
-        } else {
-            input = full ? DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P601
-                         : DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P601;
-        }
-
-        interop->m_VideoContext1->VideoProcessorSetStreamColorSpace1(
-            interop->m_Processor, 0, input);
-        interop->m_VideoContext1->VideoProcessorSetOutputColorSpace1(
-            interop->m_Processor, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
-
-        return;
-    }
-
-    D3D11_VIDEO_PROCESSOR_COLOR_SPACE input = {};
-    input.YCbCr_Matrix  = bt709 || bt2020 ? 1 : 0;
-    input.Nominal_Range = full ? D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255
-                               : D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
-
-    D3D11_VIDEO_PROCESSOR_COLOR_SPACE output = {};
-    output.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255;
-
-    interop->m_VideoContext->VideoProcessorSetStreamColorSpace(
-        interop->m_Processor, 0, &input);
-    interop->m_VideoContext->VideoProcessorSetOutputColorSpace(
-        interop->m_Processor, &output);
 }
 
 } // namespace
@@ -437,6 +291,13 @@ void SetColorSpaces(Interop *interop, const AVFrame *frame)
 bool D3D11FramesDrawable()
 {
     return g_Drawable != 0;
+}
+
+void D3D11SweepFrames(uint64_t nowMs)
+{
+    if (g_Textures) {
+        g_Textures->sweep(nowMs);
+    }
 }
 
 sk_sp<SkImage> D3D11FrameImage(GrRecordingContext *context, const AVFrame *frame)
@@ -451,6 +312,23 @@ sk_sp<SkImage> D3D11FrameImage(GrRecordingContext *context, const AVFrame *frame
     AVD3D11VADeviceContext *hwctx
         = (AVD3D11VADeviceContext *)frames->device_ctx->hwctx;
 
+    if (!g_Converter) {
+        if (!(g_Converter = VideoConverter::Create(hwctx->device))) {
+            g_Drawable = 0;
+            return nullptr;
+        }
+        g_Textures = VideoTextures::Create(g_Converter.get());
+    }
+
+    if (g_Converter->getDevice() != hwctx->device) {
+        /* Another device isn't expected */
+        return nullptr;
+    }
+
+    if (g_Textures) {
+        return g_Textures->image(direct, frame);
+    }
+
     /* The immediate context is the one of the decoders too */
     hwctx->lock(hwctx->lock_ctx);
 
@@ -463,52 +341,8 @@ sk_sp<SkImage> D3D11FrameImage(GrRecordingContext *context, const AVFrame *frame
         return nullptr;
     }
 
-    ID3D11Texture2D *texture = reinterpret_cast<ID3D11Texture2D *>(frame->data[0]);
-    UINT slice               = (UINT)(intptr_t)frame->data[1];
-    D3D11_TEXTURE2D_DESC desc;
-
-    texture->GetDesc(&desc);
-
-    Target *target = nullptr;
-    bool ok;
-
-    ok = PrepareProcessor(interop, desc, frame->width, frame->height)
-         && (target = GetTarget(interop, direct, frame->width, frame->height));
-
-    ID3D11VideoProcessorInputView *input = nullptr;
-
-    if (ok) {
-        D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC inputDesc = {};
-        inputDesc.ViewDimension        = D3D11_VPIV_DIMENSION_TEXTURE2D;
-        inputDesc.Texture2D.ArraySlice = slice;
-
-        ok = SUCCEEDED(interop->m_VideoDevice->CreateVideoProcessorInputView(
-            texture, interop->m_Enumerator, &inputDesc, &input));
-    }
-
-    if (ok) {
-        RECT rect = { 0, 0, frame->width, frame->height };
-
-        interop->m_VideoContext->VideoProcessorSetStreamFrameFormat(
-            interop->m_Processor, 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
-        interop->m_VideoContext->VideoProcessorSetStreamSourceRect(
-            interop->m_Processor, 0, TRUE, &rect);
-        interop->m_VideoContext->VideoProcessorSetStreamDestRect(
-            interop->m_Processor, 0, TRUE, &rect);
-        interop->m_VideoContext->VideoProcessorSetOutputTargetRect(
-            interop->m_Processor, TRUE, &rect);
-        /* No automatic processing (denoise, edges...) of the driver */
-        interop->m_VideoContext->VideoProcessorSetStreamAutoProcessingMode(
-            interop->m_Processor, 0, FALSE);
-        SetColorSpaces(interop, frame);
-
-        D3D11_VIDEO_PROCESSOR_STREAM stream = {};
-        stream.Enable                       = TRUE;
-        stream.pInputSurface                = input;
-
-        ok = SUCCEEDED(interop->m_VideoContext->VideoProcessorBlt(
-            interop->m_Processor, target->m_View, 0, 1, &stream));
-    }
+    Target *target = GetTarget(interop, direct, frame->width, frame->height);
+    bool ok        = target && g_Converter->convert(frame, &target->m_Converted);
 
     if (ok) {
         /*
@@ -556,10 +390,8 @@ sk_sp<SkImage> D3D11FrameImage(GrRecordingContext *context, const AVFrame *frame
         } else if (immediate) {
             immediate->Flush();
         }
-        NIDIUM_D3D_RELEASE(immediate);
+        ReleaseCOM(immediate);
     }
-
-    NIDIUM_D3D_RELEASE(input);
 
     if (ok) {
         /* Readable by OpenGL until it's unlocked, below */
@@ -586,10 +418,8 @@ sk_sp<SkImage> D3D11FrameImage(GrRecordingContext *context, const AVFrame *frame
     direct->resetContext();
 
     if (Debug()) {
-        fprintf(stderr,
-                "[d3d11va] frame %dx%d slice %u of %ux%u (format %d) -> target %p (GL %u) : %s\n",
-                frame->width, frame->height, slice, desc.Width, desc.Height,
-                (int)desc.Format, (void *)target, target ? target->m_GLTexture : 0,
+        fprintf(stderr, "[d3d11va] frame %dx%d -> target %p (GL %u) : %s\n", frame->width,
+                frame->height, (void *)target, target ? target->m_GLTexture : 0,
                 ok ? "ok" : "failed");
     }
 
@@ -598,9 +428,8 @@ sk_sp<SkImage> D3D11FrameImage(GrRecordingContext *context, const AVFrame *frame
         if (!logged) {
             logged = true;
             ndm_logf(NDM_LOG_ERROR, "Video",
-                     "A frame of D3D11VA couldn't be converted (%ux%u, format %d) : "
-                     "copied to memory instead",
-                     desc.Width, desc.Height, (int)desc.Format);
+                     "A frame of D3D11VA couldn't be converted (%dx%d) : copied to memory instead",
+                     frame->width, frame->height);
         }
         return nullptr;
     }

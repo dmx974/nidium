@@ -505,3 +505,53 @@ Tests.registerAsync("Video.close() while its file comes from this process", func
         }
     }, 400);
 }, 5000);
+
+/*
+    A hand that scrubs asks for the next place as soon as it has the picture of the one before : each seek
+    has its event, and of the ones asked meanwhile the last is where the video goes. What this doesn't show
+    is a seek lost between two threads, which takes 30 videos of 720p to happen now and then
+    (benchmarks/video-wall : a video that doesn't move anymore).
+*/
+Tests.registerAsync("Video : seeks asked one after the other, by several videos, all end", function(next) {
+    const kVideos = 12, kSeeks = 100;
+    const videos = [];
+    let left = kVideos;
+
+    for (let i = 0; i < kVideos; i++) {
+        const canvas = new Canvas(10, 10);
+
+        canvas.getContext("2d");
+        videos.push(new Video(canvas));
+    }
+
+    videos.forEach((video, i) => {
+        let done = 0, asked = 0;
+        const seek = () => {
+            asked = ((done * 7 + i) % 20) / 10;
+            video.position = asked;
+        };
+
+        video.addEventListener("ready", seek);
+        video.addEventListener("seek", () => {
+            done++;
+            if (done === kSeeks / 2) {
+                /* The last place that is asked is where it goes, whatever was asked before */
+                video.position = 0.3;
+                video.position = 1.7;
+                video.position = 1;
+                asked = 1;
+                return;
+            }
+            if (done < kSeeks) {
+                seek();
+                return;
+            }
+            if (--left === 0) {
+                Tests.step("every video did its seeks");
+                videos.forEach((other) => other.close());
+                next();
+            }
+        });
+        video.open("AV/colors-709.mp4");
+    });
+}, 20000);

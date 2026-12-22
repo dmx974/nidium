@@ -5,6 +5,7 @@
 */
 #include "Video.h"
 
+#include <atomic>
 #include <chrono>
 
 #include <stdio.h>
@@ -12,6 +13,7 @@
 #include <unistd.h>
 #include <stdbool.h>
 #include <math.h>
+#include <limits.h>
 #include <pthread.h>
 
 #include <thread>
@@ -32,6 +34,7 @@ extern "C" {
 #ifdef _WIN32
 #include <mutex>
 
+#include "DecodeQueue_win.h"
 #include "Graphics/VideoFrameImage.h"
 #endif
 
@@ -40,6 +43,9 @@ using Nidium::Core::PthreadAutoLock;
 
 namespace Nidium {
 namespace AV {
+
+/* The videos that have a file, in the process */
+static std::atomic<int> g_OpenedVideos{ 0 };
 
 #undef DPRINT
 #define DPRINT(...) (void)0
@@ -69,7 +75,6 @@ Video::Video(nl_global *n)
 
     m_ReadPacket = av_packet_alloc();
 
-    m_DoSemek   = false;
     m_SeekFlags = 0;
 
     for (int i = 0; i < NIDIUM_VIDEO_FRAME_POOL; i++) {
@@ -233,6 +238,14 @@ int Video::openInitInternal()
     }
 
     m_CodecCtx->pkt_timebase = stream->time_base;
+    m_Decoder                = m_CodecCtx;
+
+    /* Each picture in advance is memory of the GPU, or of the CPU : less of them for each video of a wall */
+    if (!m_Counted) {
+        m_Counted      = true;
+        m_BufferFrames = ++g_OpenedVideos > NIDIUM_VIDEO_MANY ? NIDIUM_VIDEO_BUFFER_SAMPLES_MANY
+                                                              : NIDIUM_VIDEO_BUFFER_SAMPLES;
+    }
 
     /*
         When it's decoded by the CPU : by several cores, more of them for the
@@ -257,7 +270,7 @@ int Video::openInitInternal()
 
 
     // Ringbuffer that hold reference to decoded frames
-    m_rBuff = new RingBuffer(sizeof(Video::Frame), NIDIUM_VIDEO_BUFFER_SAMPLES);
+    m_rBuff = new RingBuffer(sizeof(Video::Frame), m_BufferFrames);
 
     if (!m_rBuff->valid()) {
         DPRINT("Failed to alloc buffer\n");
@@ -302,6 +315,7 @@ void Video::play()
 
     m_Playing       = true;
     m_PlayWhenReady = false;
+    m_Settling      = false;
     /* The next picture starts the clock, and the sound */
     m_ShowNext      = true;
 
@@ -314,7 +328,9 @@ void Video::pause()
 {
     m_Playing = false;
 
-    this->clearTimer();
+    if (!m_SeekShows) {
+        this->clearTimer();
+    } /* Otherwise the picture of the seek is still to display */
 
     if (m_AudioSource != NULL) {
         m_AudioSource->pause();
@@ -340,7 +356,11 @@ void Video::stop()
         m_AudioSource->stop();
     }
 
-    this->seek(0);
+    /* Whatever was asked before is over, without its picture */
+    bool sought = m_SeekShows;
+
+    m_SeekShows = false;
+    this->seek(0, NIDIUM_VIDEO_SEEK_HIDDEN);
 
     this->flushBuffers();
     this->clearTimer();
@@ -348,6 +368,14 @@ void Video::stop()
     NIDIUM_PTHREAD_SIGNAL(&m_BufferCond);
 
     this->sendEvent(SOURCE_EVENT_STOP, 0, false);
+
+    /* Each seek has its event */
+    if (sought) {
+        this->sendEvent(SOURCE_EVENT_SEEK, 0, false);
+    }
+    if (m_Opened) {
+        this->sendEvent(SOURCE_EVENT_SEEK, 0, false);
+    }
 }
 
 double Video::getClock()
@@ -359,19 +387,34 @@ double Video::getClock()
 void Video::seek(double time, uint32_t flags)
 {
     DPRINT("Seek called\n");
-    if (!m_Opened || m_DoSemek) {
-        DPRINT("not seeking cause already seeking\n");
+    if (!m_Opened) {
         return;
     }
 
     double duration = this->getDuration();
 
-    m_DoSeekTime = time < 0 ? 0 : time;
-    m_SeekSerial++;
-    m_DoSemek    = true;
-    m_SeekFlags  = flags;
     /* Where it is, until the picture of that time is displayed */
-    m_LastPts    = duration > 0 && m_DoSeekTime > duration ? duration : m_DoSeekTime.load();
+    m_LastPts = time < 0 ? 0 : duration > 0 && time > duration ? duration : time;
+
+    /*
+        One at a time : the last one that is asked meanwhile is done after it,
+        once its picture was displayed. A hand that scrubs sees where it goes,
+        and the picture that stays is the one of where it stopped.
+    */
+    m_SeekQueued = m_SeekShows;
+
+    if (m_SeekQueued) {
+        m_QueuedTime  = time;
+        m_QueuedFlags = flags;
+        return;
+    }
+
+    m_DoSeekTime = time < 0 ? 0 : time;
+    m_SeekFlags  = flags;
+    m_SeekShows  = !(flags & NIDIUM_VIDEO_SEEK_HIDDEN);
+    m_Settling   = !m_Playing;
+    /* Last : it's what the decode thread looks at */
+    m_SeekSerial++;
     m_ShowNext   = true;
 
     /*
@@ -391,6 +434,15 @@ void Video::seek(double time, uint32_t flags)
     this->scheduleDisplay(1);
 }
 
+/* Seconds, on a clock that never goes back */
+static double Video_Now()
+{
+    return std::chrono::duration_cast<std::chrono::microseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+               .count()
+           / 1000000.0;
+}
+
 /* How far ahead of what was decoded a time is reached by decoding, without looking for a keyframe */
 #define SEEK_FORWARD 1.0
 
@@ -405,15 +457,15 @@ void Video::seek(double time, uint32_t flags)
     from there, the same way. After the last picture of the file, it's the
     last one that is given.
 */
-void Video::seekInternal(double time)
+void Video::seekInternal(int serial, double time, int flags)
 {
     AVStream *stream = m_Container->streams[m_VideoStream];
-    bool keyframe    = (m_SeekFlags & NIDIUM_VIDEO_SEEK_KEYFRAME) != 0;
-    bool previous    = (m_SeekFlags & NIDIUM_VIDEO_SEEK_PREVIOUS) != 0;
+    bool keyframe    = (flags & NIDIUM_VIDEO_SEEK_KEYFRAME) != 0;
+    bool previous    = (flags & NIDIUM_VIDEO_SEEK_PREVIOUS) != 0;
     double duration  = this->getDuration();
 
     // The frames decoded from now on belong to this seek
-    m_DecodeSerial = m_SeekSerial;
+    m_DecodeSerial = serial;
 
     if (duration > 0 && time > duration) {
         time = duration;
@@ -422,6 +474,9 @@ void Video::seekInternal(double time)
     bool forward = !keyframe && !previous && m_Error == 0 && !m_Eof
                    && m_DecodedPts >= 0 && time > m_DecodedPts
                    && time - m_DecodedPts < SEEK_FORWARD;
+
+    /* Whether it's one of the few that seek on the GPU, and to be told when it's over */
+    bool hasGPU = this->chooseDecoder(&forward);
 
     if (!forward) {
         int64_t ts = llrint(time / av_q2d(stream->time_base));
@@ -435,12 +490,17 @@ void Video::seekInternal(double time)
         if (avformat_seek_file(m_Container, m_VideoStream, INT64_MIN, ts, ts, 0) < 0
             && avformat_seek_file(m_Container, m_VideoStream, ts, ts, INT64_MAX, 0) < 0) {
             this->sendEvent(SOURCE_EVENT_ERROR, ERR_SEEKING, true);
+            this->leaveSeek(hasGPU);
             return;
         }
 
         m_VideoQueue.clear();
         avcodec_flush_buffers(m_CodecCtx);
+        if (m_SeekCodecCtx) {
+            avcodec_flush_buffers(m_SeekCodecCtx);
+        }
 
+        m_Switching  = false;
         m_Draining   = false;
         m_Error      = 0;
         m_Eof        = false;
@@ -469,7 +529,23 @@ void Video::seekInternal(double time)
 
     av_frame_unref(before);
 
-    while (!found) {
+    double startedAt = Video_Now();
+
+    m_SkipBefore = keyframe ? -1 : time;
+
+    /* Until another one is asked (stop()) */
+    while (!found && serial == m_SeekSerial) {
+        /*
+            Before any picture decoded in advance, and the seek that is the
+            nearest to its end first : videos that seek together wait half as
+            long as if they went at the same pace. Unless it waited for long.
+        */
+        double left = m_DecodedPts >= 0 ? (time - m_DecodedPts) / this->frameDuration(nullptr) : 0;
+
+        m_Urgency = Video_Now() - startedAt > 0.25
+                        ? INT_MIN
+                        : static_cast<int>(nidium_min(nidium_max(left, 0.), 10000.)) - 10000;
+
         int ret = this->decodeNextFrame();
 
         if (ret == 0) {
@@ -512,7 +588,9 @@ void Video::seekInternal(double time)
 
     av_frame_unref(before);
 
-    m_DoSemek = false;
+    m_SkipBefore = -1;
+
+    this->leaveSeek(hasGPU);
 }
 #undef SEEK_FORWARD
 /// }}}
@@ -524,6 +602,7 @@ void Video::nextFrame()
         return;
     }
     m_ShowNext = true;
+    m_Settling = false;
     this->scheduleDisplay(1);
 }
 
@@ -584,18 +663,17 @@ int Video::display(void *custom)
 
     // The timer is over
     video->m_HasTimer = false;
+
+    if (video->m_Settling && !video->m_ShowNext) {
+        /* Nothing was asked since the seek : the pictures after the one it gave */
+        video->m_Settling = false;
+        NIDIUM_PTHREAD_SIGNAL(&video->m_BufferCond);
+        return 0;
+    }
+
     video->displayFrame();
 
     return 0;
-}
-
-/* Seconds, on a clock that never goes back */
-static double Video_Now()
-{
-    return std::chrono::duration_cast<std::chrono::microseconds>(
-               std::chrono::steady_clock::now().time_since_epoch())
-               .count()
-           / 1000000.0;
 }
 
 /*
@@ -661,10 +739,20 @@ void Video::displayFrame()
 
     Frame frame;
     /* Asked before looking for a picture : a seek that is done has given one */
-    bool seeking = m_DoSemek;
+    bool seeking = this->isSeeking();
 
     if (!this->peekFrame(&frame, 0)) {
         NIDIUM_PTHREAD_SIGNAL(&m_BufferCond);
+
+        if (m_SeekShows && !seeking) {
+            /* There is no picture there */
+            this->seekEnded();
+
+            if (m_SeekShows) {
+                /* Another one */
+                return;
+            }
+        }
 
         /* Until the decode thread does the seek, the end is the one of before */
         if (m_Eof && !seeking) {
@@ -739,11 +827,37 @@ void Video::displayFrame()
 
     NIDIUM_PTHREAD_SIGNAL(&m_BufferCond);
 
+    if (m_SeekShows) {
+        this->seekEnded();
+
+        if (m_SeekShows) {
+            /* Another one */
+            return;
+        }
+    }
+
     if (m_Playing) {
         Frame next;
         double wait = this->peekFrame(&next, 0) ? next.pts - this->clockNow() : 0.002;
 
         this->scheduleDisplay(static_cast<int>(nidium_min(wait, 0.1) * 1000));
+    } else if (m_Settling) {
+        this->scheduleDisplay(NIDIUM_VIDEO_SETTLE);
+    }
+}
+
+/*
+    The picture of a seek is on screen : only now is it over, for who asked it.
+    Told when it was decoded, a script that asks for the next one at once (a
+    hand that scrubs) had its pictures dropped before they were displayed.
+*/
+void Video::seekEnded()
+{
+    m_SeekShows = false;
+    this->sendEvent(SOURCE_EVENT_SEEK, 0, false);
+
+    if (m_SeekQueued) {
+        this->seek(m_QueuedTime, m_QueuedFlags);
     }
 }
 
@@ -837,7 +951,7 @@ void Video::bufferInternal()
         int ret = this->readPacket(-1);
 
         // If a seek is asked while buffering. Return.
-        if (m_DoSemek) {
+        if (this->isSeeking()) {
             break;
         }
 
@@ -950,12 +1064,13 @@ void *Video::decode(void *args)
         }
 
         if (v->m_Opened) {
-            if (v->m_DoSemek == true) {
+            int serial = v->m_SeekSerial;
+
+            if (serial != v->m_SeekDone) {
                 DPRINT("seeking\n");
-                v->seekInternal(v->m_DoSeekTime);
-                v->m_DoSemek = false;
-                /* Another one can be asked from now on */
-                v->sendEvent(SOURCE_EVENT_SEEK, 0, true /* threaded */);
+                v->seekInternal(serial, v->m_DoSeekTime, v->m_SeekFlags);
+                /* Not the one the main thread asked since */
+                v->m_SeekDone = serial;
                 DPRINT("done seeking\n");
                 /* The pictures after the one it gave */
                 more = true;
@@ -964,7 +1079,7 @@ void *Video::decode(void *args)
                 v->buffer();
             }
 
-            if (!v->m_DoSemek) {
+            if (!v->isSeeking()) {
                 DPRINT("processing\n");
                 /*
                     One picture, then the sound : pictures that take long
@@ -990,7 +1105,7 @@ void *Video::decode(void *args)
 
         if (v->m_Shutdown) break;
 
-        if (!v->m_DoSemek && !more) {
+        if (!v->isSeeking() && !more) {
             DPRINT("wait bufferCond, no work needed\n");
             NIDIUM_PTHREAD_WAIT(&v->m_BufferCond);
             DPRINT("Waked up from bufferCond!");
@@ -1055,9 +1170,14 @@ bool Video::processVideo()
 {
     DPRINT("process video\n");
 
-    if (static_cast<long>(m_rBuff->writeAvailable()) <= 0) {
+    if (static_cast<long>(m_rBuff->writeAvailable()) <= 0
+        || (!m_Playing
+            && (m_Settling
+                || m_rBuff->readAvailable() >= NIDIUM_VIDEO_BUFFER_SAMPLES_PAUSED))) {
         return false;
     }
+
+    m_Urgency = static_cast<int>(m_rBuff->readAvailable());
 
     int ret = this->decodeNextFrame();
 
@@ -1083,6 +1203,10 @@ bool Video::processVideo()
 int Video::decodeNextFrame()
 {
     for (;;) {
+        if (m_Decoder != m_CodecCtx && this->switchDecoder()) {
+            return 1;
+        }
+
         AVPacket *packet = m_VideoQueue.pop();
 
         if (packet == NULL) {
@@ -1096,11 +1220,22 @@ int Video::decodeNextFrame()
             */
             if (!m_Draining) {
                 m_Draining = true;
-                avcodec_send_packet(m_CodecCtx, nullptr);
+                avcodec_send_packet(m_Decoder, nullptr);
             }
 
-            return avcodec_receive_frame(m_CodecCtx, m_DecodedFrame) == 0 ? 1 : -1;
+            return avcodec_receive_frame(m_Decoder, m_DecodedFrame) == 0 ? 1 : -1;
         }
+
+        /*
+            A picture a seek leaves out is only decoded for the ones made from
+            it : most of the pictures of a film aren't used by any other.
+        */
+        bool skipped = m_SkipBefore >= 0 && packet->pts != AV_NOPTS_VALUE && packet->duration > 0
+                       && (packet->pts + 2 * packet->duration)
+                                  * av_q2d(m_Container->streams[m_VideoStream]->time_base)
+                              < m_SkipBefore;
+
+        m_Decoder->skip_frame = skipped ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;
 
         int gotFrame = this->decodePacket(packet, m_DecodedFrame);
 
@@ -1136,15 +1271,20 @@ double Video::frameDuration(const AVFrame *frame)
 */
 int Video::decodePacket(AVPacket *packet, AVFrame *frame)
 {
-    int ret = avcodec_send_packet(m_CodecCtx, packet);
+#ifdef _WIN32
+    /* Null when it's decoded by the CPU */
+    bool byGPU = m_Decoder == m_CodecCtx && m_CodecCtx->hw_frames_ctx;
+    DecodeQueue::Turn turn(byGPU ? m_DecodeQueue : nullptr, m_Urgency);
+#endif
+    int ret = avcodec_send_packet(m_Decoder, packet);
 
     if (ret == AVERROR(EAGAIN)) {
         /* A frame has to be read before the decoder accepts the packet */
-        if (avcodec_receive_frame(m_CodecCtx, frame) != 0) {
+        if (avcodec_receive_frame(m_Decoder, frame) != 0) {
             return 0;
         }
 
-        avcodec_send_packet(m_CodecCtx, packet);
+        avcodec_send_packet(m_Decoder, packet);
 
         return 1;
     }
@@ -1153,8 +1293,168 @@ int Video::decodePacket(AVPacket *packet, AVFrame *frame)
         return 0;
     }
 
-    return avcodec_receive_frame(m_CodecCtx, frame) == 0;
+    return avcodec_receive_frame(m_Decoder, frame) == 0;
 }
+
+// {{{ The decoder a video seeks with
+/*
+    Whether a decoder can start at |packet| and give every picture from there :
+    nothing after it needs what comes before. More than a keyframe, which can
+    be followed by pictures displayed before it and made from older ones.
+*/
+static bool Video_StartsAt(const AVCodecParameters *codec, const AVPacket *packet)
+{
+    if (!(packet->flags & AV_PKT_FLAG_KEY)) {
+        return false;
+    }
+
+    bool hevc = codec->codec_id == AV_CODEC_ID_HEVC;
+
+    if (codec->codec_id != AV_CODEC_ID_H264 && !hevc) {
+        return codec->codec_id == AV_CODEC_ID_VP9;
+    }
+
+    const uint8_t *extra = codec->extradata;
+    const uint8_t *data = packet->data, *end = data + packet->size;
+    int extraSize = codec->extradata_size;
+
+    /* Units with their size before them (mp4, mkv), or with a start code (ts) */
+    if (extraSize < (hevc ? 23 : 7) || extra[0] != 1) {
+        return false;
+    }
+
+    int sizeBytes = (extra[hevc ? 21 : 4] & 3) + 1;
+
+    while (end - data > sizeBytes) {
+        uint32_t size = 0;
+
+        for (int i = 0; i < sizeBytes; i++) {
+            size = size << 8 | *data++;
+        }
+
+        if (size == 0 || size > (uint32_t)(end - data)) {
+            return false;
+        }
+
+        int type = hevc ? data[0] >> 1 & 0x3f : data[0] & 0x1f;
+
+        if (hevc ? type == 19 || type == 20 : type == 5) {
+            return true;
+        }
+
+        data += size;
+    }
+
+    return false;
+}
+
+bool Video::openSeekDecoder()
+{
+    AVCodecParameters *codec = m_Container->streams[m_VideoStream]->codecpar;
+    const AVCodec *decoder   = avcodec_find_decoder(codec->codec_id);
+
+    m_SeekCodecCtx = avcodec_alloc_context3(decoder);
+
+    if (!m_SeekCodecCtx || avcodec_parameters_to_context(m_SeekCodecCtx, codec) < 0) {
+        avcodec_free_context(&m_SeekCodecCtx);
+        return false;
+    }
+
+    /* Each video has its own thread already, and there are many of them when this is used */
+    m_SeekCodecCtx->thread_count = 1;
+    m_SeekCodecCtx->pkt_timebase = m_CodecCtx->pkt_timebase;
+
+    if (avcodec_open2(m_SeekCodecCtx, decoder, nullptr) < 0) {
+        avcodec_free_context(&m_SeekCodecCtx);
+        return false;
+    }
+
+    return true;
+}
+
+/*
+    What decodes a seek : the GPU, unless it does the ones of others already.
+    A GPU has one or two video decoders for every video, and the CPU has many
+    cores : 30 videos that seek together get their pictures three times faster
+    this way. |forward| : it would go on from the last picture that was decoded.
+    It's then with the decoder that did it, or from the keyframe before with
+    the other one. Returns what leaveSeek() has to be given
+    once the seek is over.
+*/
+bool Video::chooseDecoder(bool *forward)
+{
+#ifdef _WIN32
+    if (*forward && m_Decoder != m_CodecCtx) {
+        return false;
+    }
+
+    if (m_DecodeQueue && m_CodecCtx->hw_frames_ctx) {
+        if (m_DecodeQueue->enterSeek()) {
+            m_Decoder = m_CodecCtx;
+            return true;
+        }
+
+        AVCodecID codec = m_CodecCtx->codec_id;
+
+        /* Bigger pictures take the CPU too long, and the other codecs don't come back to the GPU */
+        if ((int64_t)m_CodecCtx->width * m_CodecCtx->height <= 1920 * 1088
+            && (codec == AV_CODEC_ID_H264 || codec == AV_CODEC_ID_HEVC
+                || codec == AV_CODEC_ID_VP9)
+            && (m_SeekCodecCtx || this->openSeekDecoder())) {
+            m_Decoder = m_SeekCodecCtx;
+            *forward  = false;
+            return false;
+        }
+    }
+#endif
+
+    if (!*forward) {
+        m_Decoder = m_CodecCtx;
+    }
+
+    return false;
+}
+
+void Video::leaveSeek(bool hasGPU)
+{
+#ifdef _WIN32
+    if (hasGPU) {
+        m_DecodeQueue->leaveSeek();
+    }
+#endif
+}
+
+/*
+    The CPU decodes since a seek : it goes on until the GPU can start, once the
+    video plays, then gives the pictures it still has. True for each of them
+    (in m_DecodedFrame).
+*/
+bool Video::switchDecoder()
+{
+    if (!m_Switching) {
+        const AVPacket *next = m_VideoQueue.front();
+
+        if (!m_Playing || !next
+            || !Video_StartsAt(m_Container->streams[m_VideoStream]->codecpar, next)) {
+            return false;
+        }
+
+        m_Switching = true;
+        avcodec_send_packet(m_Decoder, nullptr);
+    }
+
+    if (avcodec_receive_frame(m_Decoder, m_DecodedFrame) == 0) {
+        return true;
+    }
+
+    m_Switching = false;
+    m_Decoder   = m_CodecCtx;
+    /* Its pictures are memory a video that plays doesn't need */
+    avcodec_free_context(&m_SeekCodecCtx);
+
+    return false;
+}
+// }}}
 
 /*
     A frame of VideoToolbox that can be drawn without leaving the GPU : an
@@ -1421,21 +1721,26 @@ Video_GetHardwareFormat(AVCodecContext *ctx, const enum AVPixelFormat *formats)
 #ifdef _WIN32
 /*
     One D3D11 device for all the videos : their frames are drawn by the same
-    OpenGL context, through one WGL_NV_DX_interop2 device (see
-    VideoFrameImage_win.cpp). Created by the first video that needs it, kept
-    until the end of the process.
+    OpenGL context (see VideoFrameImage_win.cpp). Created by the first video
+    that needs it, with what they wait in before its decoder, and kept until
+    the end of the process.
 */
-static AVBufferRef *Video_D3D11Device()
+static AVBufferRef *Video_D3D11Device(DecodeQueue **queue)
 {
     static std::once_flag once;
     static AVBufferRef *device = nullptr;
+    static DecodeQueue *decodeQueue = nullptr;
 
     std::call_once(once, []() {
         if (av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_D3D11VA, nullptr,
                                    nullptr, 0) < 0) {
             device = nullptr;
+        } else {
+            decodeQueue = DecodeQueue::Create(device).release();
         }
     });
+
+    *queue = decodeQueue;
 
     return device ? av_buffer_ref(device) : nullptr;
 }
@@ -1469,7 +1774,7 @@ void Video::setupHardwareDecoding(const AVCodec *codec)
     AVBufferRef *device = nullptr;
 
 #ifdef _WIN32
-    if (!(device = Video_D3D11Device())) {
+    if (!(device = Video_D3D11Device(&m_DecodeQueue))) {
         return;
     }
 
@@ -1478,7 +1783,7 @@ void Video::setupHardwareDecoding(const AVCodec *codec)
         waiting to be displayed keep theirs, so it needs as many more. One
         thread : each thread of the decoder would need its own frames too.
     */
-    m_CodecCtx->extra_hw_frames = NIDIUM_VIDEO_FRAME_POOL;
+    m_CodecCtx->extra_hw_frames = m_BufferFrames + 2;
     m_CodecCtx->thread_count    = 1;
 #else
     if (av_hwdevice_ctx_create(&device, NIDIUM_HW_DEVICE_TYPE, nullptr,
@@ -1602,6 +1907,14 @@ void Video::unlockDecodeThread()
 
 void Video::closeFFMpeg()
 {
+    m_Decoder = nullptr;
+    avcodec_free_context(&m_SeekCodecCtx);
+
+    if (m_Counted) {
+        m_Counted = false;
+        g_OpenedVideos--;
+    }
+
     if (m_Opened) {
         PthreadAutoLock lock(&AVSource::m_FfmpegLock);
         avcodec_free_context(&m_CodecCtx);
@@ -1699,7 +2012,10 @@ void Video::closeInternal(bool reset)
         A seek that was asked and that the thread didn't take before it
         ended : left there, the next file opened refused every seek.
     */
-    m_DoSemek       = false;
+    m_SeekDone      = m_SeekSerial.load();
+    m_SeekQueued    = false;
+    m_SeekShows     = false;
+    m_Settling      = false;
 }
 
 Video::~Video()

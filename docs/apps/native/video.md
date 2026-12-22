@@ -1,6 +1,6 @@
 # Video
 
-The `Video` class plays a video file on a canvas: it decodes with FFmpeg (and VideoToolbox on macOS), keeps the
+The `Video` class plays a video file on a canvas: it decodes with FFmpeg (and the GPU on macOS and Windows), keeps the
 pictures on the GPU, shows them on the clock of the sound, and gives its sound to the audio graph. This page
 covers creating a video, playing and seeking, its events and properties, its sound, how pictures are displayed and
 what it costs. In a standard DOM application, `<video>` and `<audio>` are built on `Video` and on the audio graph:
@@ -96,7 +96,7 @@ Listen with `addEventListener(name, fn)` or an `on<name>` property.
 |---|---|
 | `ready` | the file is opened: `width`, `height`, `duration`, `metadata`, `getAudioNode()` are available |
 | `play`, `pause`, `stop` | after the call that asked for it |
-| `frame` | a picture was drawn on the canvas. `e.video` is the video. Fired for every picture: keep the listener cheap |
+| `frame` | a picture was drawn on the canvas. `e.video` is the video, `e.time` the time of the picture (seconds). Fired for every picture: keep the listener cheap |
 | `seek` | a seek ended (see below) |
 | `end` | the last picture was shown. To play again: `position = 0` (or a time), then `play()` |
 | `error` | `e.errorCode`, `e.error`. Codes: 1 failed to open (also a path the application may not read), 3 no stream information, 5 no video stream, 6 no codec, 7 out of memory, 9 no video converter, 10 the audio of the video failed, 11 decoding failed, 12 seek failed, 13 internal |
@@ -105,7 +105,7 @@ Listen with `addEventListener(name, fn)` or an `on<name>` property.
 
 ```js
 video.position = 42.5;                     // asynchronous
-video.addEventListener("seek", () => { /* the picture of 42.5 s is shown or about to be */ });
+video.addEventListener("seek", () => { /* the picture of 42.5 s is on the canvas */ });
 ```
 
 - A seek shows the picture that is on screen at the time asked: the file is read from the keyframe before it, and
@@ -113,9 +113,11 @@ video.addEventListener("seek", () => { /* the picture of 42.5 s is shown or abou
   reached by decoding forward. A time after the last picture shows the last one; before the first picture, the
   first one.
 - `position` reads the time asked as soon as the seek is asked, then the time of the picture shown.
-- A video does **one seek at a time**: setting `position` while one runs is ignored. The `seek` event tells when the
-  next can be asked. A slider that is dragged should keep the last value and set it on `seek` (the `<video>`
-  element of the DOM does this for you).
+- A video does **one seek at a time**. What is asked meanwhile waits, and the last time asked wins: it's done once the
+  picture of the one before was shown. So a slider that is dragged sets `position` as it moves, and the video ends
+  where it stopped. There is a `seek` event for each seek that was done, none for the ones that were replaced.
+- After a seek, a paused video decodes nothing in advance until it's left alone for 40 ms: a hand that scrubs gets
+  every picture as soon as the decoder can give it.
 - While a seek runs, the sound of the video is paused; it starts again with the first picture if the video plays.
   The other sounds of the graph go on.
 - Seeking far from a keyframe decodes every picture from it: 0.6 s for a 4K file at 60 pictures per second with a
@@ -151,7 +153,8 @@ The sound of a video never makes the graph wait: if it has nothing ready, the ot
 
 ## How pictures are displayed
 
-- A video has a decode thread, which keeps up to 16 decoded pictures ahead, and reads packets in advance (64 per
+- A video has a decode thread, which keeps up to 16 decoded pictures ahead (8 when more than 8 videos are open, 3
+  while it's paused), and reads packets in advance (64 per
   stream, no more once a stream has 512 packets or 64 MB waiting).
 - The main thread shows them with a timer of the loop: the next picture waits until the clock of the video reaches
   its time. Late pictures are dropped only when a later one is already due (`droppedFrames`).
@@ -169,6 +172,11 @@ The sound of a video never makes the graph wait: if it has nothing ready, the ot
 - Containers and codecs: what the decoders of FFmpeg 9 itself decode (MP4/MOV, WebM/Matroska, Ogg, AVI...; H.264,
   HEVC, VP8, VP9, Theora, ProRes, MPEG-4...). Every native decoder and demuxer is built in, but no external
   library (no dav1d, libvpx...): AV1 has no software decoder.
+- On Windows, H.264, HEVC, VP9 and AV1 are decoded by the GPU (D3D11VA) when it can, converted to RGB there and shared
+  with OpenGL. Many videos share its one or two decoders: the one that needs a picture the soonest goes first, and when
+  more than three of them seek at the same time, the CPU decodes the seeks of the others (H.264, HEVC and VP9 up to
+  1080p) until they play. 30 videos of 720p at 60 pictures per second play and seek together this way
+  ([the benchmark](../../../benchmarks/video-wall/README.md)).
 - On macOS, what VideoToolbox can decode (H.264 of 8 bits, HEVC of 8 and 10 bits, and more depending on the Mac)
   is decoded by the hardware, and FFmpeg falls back to the CPU by itself for the rest. `NIDIUM_NO_HW_DECODING=1`
   decodes everything with the CPU (on several threads).
@@ -230,7 +238,6 @@ Numbers measured on an Apple Silicon Mac with VideoToolbox (December 2026):
 - `getAudioNode()` returns `null` before `ready`. Calling `open()` again invalidates the node: get it again on the
   next `ready`. The node has no `position`; read `video.position`.
 - No sound unless the audio node is wired to a `target`.
-- `position` set during a seek is ignored: wait for `seek`.
 - `nextFrame()`, `prevFrame()` and `frameAt()` do nothing while the video plays.
 - `video.canvas` is the 2D context, not the canvas.
 - Run tests with `NIDIUM_MUTE=1 NIDIUM_HIDDEN_WINDOW=1`, and never autoplay a video with sound in an application

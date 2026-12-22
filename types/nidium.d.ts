@@ -1683,6 +1683,8 @@ declare class Video implements NidiumEventEmitter {
     setSize(width: number, height: number): void;
     getAudioNode(): AudioNode | null;
     on(event: "frame" | "ready" | "play" | "pause" | "stop" | "end" | "seek" | "buffering" | "error" | string, listener: (event: any) => void): this;
+    /** `time`: the one of the picture that was drawn, in seconds */
+    on(event: "frame", listener: (event: { video: Video; time: number }) => void): this;
     addEventListener(event: string, listener: (event: any) => void): void;
     removeEventListener(event: string, listener?: (event: any) => void): void;
     emit(event: string, payload?: any): any;

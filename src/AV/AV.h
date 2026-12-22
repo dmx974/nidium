@@ -374,7 +374,7 @@ protected:
     std::atomic<bool> m_Seeking;
     std::atomic<bool> m_DoSemek;
     std::atomic<double> m_DoSeekTime;
-    int m_SeekFlags;
+    std::atomic<int> m_SeekFlags;
     std::atomic<int> m_Error;
 
     std::atomic<bool> m_SourceDoOpen;

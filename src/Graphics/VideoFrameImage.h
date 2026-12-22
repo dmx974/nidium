@@ -6,6 +6,8 @@
 #ifndef graphics_videoframeimage_h__
 #define graphics_videoframeimage_h__
 
+#include <stdint.h>
+
 #include "include/core/SkColorFilter.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkRefCnt.h"
@@ -41,6 +43,9 @@ bool D3D11FramesDrawable();
 
 /* The image of a frame of D3D11VA, nullptr if it can't be drawn by the GPU */
 sk_sp<SkImage> D3D11FrameImage(GrRecordingContext *context, const AVFrame *frame);
+
+/* Releases the textures no video used for a while */
+void D3D11SweepFrames(uint64_t nowMs);
 #endif
 
 /*

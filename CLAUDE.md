@@ -282,7 +282,7 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on Windows (release, OpenGL, 2026-12-21): the 243 server tests and the 892 frontend ones (63 suites) all
+Expected on Windows (release, OpenGL, 2026-12-22): the 243 server tests and the 964 frontend ones (63 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS
 (release, Metal, 2026-12-21; the frontend 2026-12-22): the 251 server tests (the 243 of Windows and the 8 of ctypes), the 904 frontend ones
 (64 suites) and `tests/dom/run.sh` (`interact` 103, `display` 214, `styles` 71112, the four targets, `wpt` 21695
@@ -1016,8 +1016,14 @@ Other tools:
   copies what it keeps, and an element of `frames.data` it replaces is the one of the node again at the next block.
   After changing `src/AV`, also run its suites with the other output: `cmake --preset release -B build/portaudio
   -DNIDIUM_AUDIO_BACKEND=portaudio -DNIDIUM_SERVER=OFF -DNIDIUM_BIN_DIR=$PWD/bin-portaudio`.
-  A source (a `source` node, a `Video`) does one seek at a time, in its decode thread: `position` set meanwhile
-  is ignored, and its `seek` event tells when it's done (`SOURCE_EVENT_SEEK`). A `Video` then shows the picture
+  A source (a `source` node, a `Video`) does one seek at a time, in its decode thread: its `seek` event tells
+  when it's done (`SOURCE_EVENT_SEEK`). `position` set meanwhile is ignored by a `source` node; a `Video` keeps the
+  last one (`m_SeekQueued`, since 2026-12-22) and does it once the picture of the one before was displayed, which is
+  also when its event is sent (`Video::seekEnded()`, main thread). The seeks have serials: `m_SeekSerial` is what was
+  asked, written by the main thread alone, `m_SeekDone` what is done, by the decode thread alone. Never a flag that
+  one sets and the other clears: a seek asked between the picture of the one before and its end can be lost. A paused
+  video that was just sought decodes nothing in advance for 40 ms (`m_Settling`): the thread was busy with pictures
+  nobody would see when the next seek came. A `Video` shows the picture
   that is on screen at the time asked (`Video::seekInternal()`: the file is read from the keyframe before, and
   the pictures before that one are decoded and left out; a time less than a second after what was decoded is
   reached from there), the last one for a time after it. Its sound is paused from the time a seek is asked
@@ -2832,7 +2838,7 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-21): the 243 server tests, the C++ tests (178, and the 82 of `src/Loop`) and the 892
+- Results on V8 (2026-12-21, the frontend and the C++ ones 2026-12-22): the 243 server tests, the C++ tests (190, and the 82 of `src/Loop`) and the 964
   frontend tests in 63 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.
@@ -2929,10 +2935,22 @@ Frontend:
   display of the window (`IDXGIOutput::WaitForVBlank()`), and `System` (`src/Embed` is found from the executable,
   the frontend binary). `nidium` is a Windows application (no console window, also when opened from the desktop): its logs go to the pipe or file it is given, else to the console of the terminal that started it (`AttachConsole()`, `Frontend/app/windows/main.cpp`), and `--console` or `NIDIUM_CONSOLE=1` opens one. An interactive `cmd` doesn't wait for it (bash and a pipe do): `start /wait`. `NIDIUM_BACKGROUND=1` is silent (the gain of the audio output is 0 unless `NIDIUM_AUDIO_SOUND=1`; `NIDIUM_AUDIO_VOLUME=<0..1>` sets it in any run) and its window is invisible to the user: never active, behind the other windows, fully transparent and click-through (a layered window with an alpha of 0, `WS_EX_TRANSPARENT`), and owned by a hidden window so it's neither in the taskbar nor in Alt+Tab (`UIWindowsInterface::onWindowCreated()`). Its alerts (`window.alert()`, a missing NML) are written to stderr as `[alert] ...`, never shown in a box. It's still drawn and composed by DWM: tests and tools drive it with `simulateMouse()` and capture it with `tools/windows/screenshot.ps1` (`PrintWindow`, which gives its content). Not out of the screens: DWM then doesn't keep the content, `PrintWindow` gives a white window. Never move the real mouse nor send keys at the system level: the user works on the machine. `window.exec()` runs `cmd.exe /c` without a console window.
 - Startup: 190 ms from the process to the first picture of a UI kit application (250 before), and the window is never seen empty. `NIDIUM_STARTUP_TIMING=1` prints each step with the time since the process was created (`Core::Utils::StartupMark()`): read it before and after changing what runs at startup. The two long steps run at the same time: a thread started by the first line of `main()` loads the OpenGL driver (`WarmUpOpenGL()`, `Interface/windows/GLWarmUp.cpp`: 110 ms with the driver of NVIDIA, paid by whoever first asks for a pixel format, and kept for the process) while the main thread loads the framework (30 ms of JS since 2026-12-18, when the UI kit, nunjucks and the DOM of the web became read on demand; 70 before. The framework is now loaded 67 ms after the process starts, and the window, created at 157 ms, is what waits for the driver). So the window is only created once the framework is loaded (`UIInterface::createsWindowLate()`, `createWindow()`, `ensureWindow()`): until then the application has its JS objects and its root canvas (`Context::setUIObject(ui, false)`) but no window nor graphics context, `isContextReady()` is false and no frame runs; `Context::initGraphics()` then makes the GL state and the context of the root canvas. `Frontend::Context::getUI()` and `getGLState()` create the window first when it's to come: native code is never given a UI without its window, and what asks too soon only loses the time that was to be saved (the `window asked` line of the timing then comes before `framework loaded`: an `abort()` in `Context::createPendingWindow()` prints who, there is no debugger). What the preload reads at each startup uses `peekUI()` instead (`window.customTitleBar`, which is what the NML asks for until the window has it: `wantsCustomTitleBar()`; `window._inspectorSession()`). The scripts of the application always run with the window (`NML::onAssetsItemReady()`). The window is created hidden and shown by the first frame that is drawn after `ready` (`showsWindowWhenDrawn()`, `showPendingWindow()` in `tick()`, between the drawing and the swap; after 1 s anyway): shown when created, it was seen empty, with the frame and the title bar of the system, for the 100 ms the framework and the layout took. `NIDIUM_NO_GL_WARMUP=1`, `NIDIUM_NO_LATE_WINDOW=1` and `NIDIUM_SHOW_WINDOW_AT_ONCE=1` do as before, to compare. An application replaced in its window (`document.run()`, the dev mode) keeps the window: nothing is late there. macOS and Linux create and show their window as they did (the three functions are virtual and false there). The first run of an executable that was just linked spends about 200 ms more in `SDL_Init()` (seen after each build, not explained): measure the second one.
-- Video: H.264/HEVC/VP9/AV1 are decoded by D3D11VA; the D3D11 video processor converts each frame to RGBA in a
-  texture shared with OpenGL (`WGL_NV_DX_interop2`, `Graphics/VideoFrameImage_win.cpp`), so it never leaves the GPU.
-  Without the extension the frames are copied to memory; the rest (10 bits H.264, Theora...) is decoded by the CPU.
+- Video: H.264/HEVC/VP9/AV1 are decoded by D3D11VA; the D3D11 video processor (`Graphics/VideoConverter_win.cpp`)
+  converts each frame to RGBA in a texture shared with OpenGL, so it never leaves the GPU. Since 2026-12-22 the
+  textures are memory both have (`GL_EXT_memory_object_win32`, `Graphics/VideoTextures_win.cpp`: a pool, a fence of
+  D3D11 that OpenGL waits for on the GPU, `GL_EXT_semaphore_win32`): the main thread waits for nothing. Without these
+  extensions, or with `NIDIUM_NO_GL_MEMORY_OBJECT=1`, `WGL_NV_DX_interop2` as before (`VideoFrameImage_win.cpp`, which
+  locks and unlocks: milliseconds with 30 videos), and without it (`NIDIUM_NO_DX_INTEROP=1` too) the frames are copied
+  to memory; the rest (10 bits H.264, Theora...) is decoded by the CPU.
   `video.decoder` tells the path (`"gpu"`, `"gpu-copy"`, `"cpu"`), `NIDIUM_NO_HW_DECODING=1` forces the CPU.
+  After a change, run `AV/Video` with each of these variables, and `benchmarks/video-wall`.
+- Many videos share the decoder of the GPU (one NVDEC here, some 2000 pictures of 720p a second) and the lock of the
+  device of D3D11. What is given to it goes through one `AV::DecodeQueue` (`AV/DecodeQueue_win.cpp`): 6 pictures in
+  flight at most, the video whose next picture is needed the soonest first (`Video::m_Urgency`), and whoever waits
+  doesn't hold the lock, which the main thread needs. Three seeks at a time have the GPU (`enterSeek()`): the ones
+  asked meanwhile are decoded by a second decoder of the video, on the CPU (`m_SeekCodecCtx`, `chooseDecoder()`:
+  H.264, HEVC and VP9 up to 1080p), which goes on until the video plays and a picture comes that a decoder can start
+  at (`Video_StartsAt()`: more than the keyframe flag of the packet), then gives back the hand (`switchDecoder()`).
 - WebGPU (`NIDIUM_WEBGPU`, on by default): Dawn with its Direct3D 12 backend only, built by its own CMake files
   as `webgpu_dawn.lib` (3 minutes with 12 jobs). What its build needed there, all in `cmake/Dependencies.cmake`:
   - The SDK of the Build Tools (10.0.20348) is older than what the backend is written for

@@ -510,8 +510,10 @@ if(NIDIUM_AUDIO)
         set_source_files_properties(AV/SoundEngine.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
     endif()
     if(WIN32)
-        # The frames of D3D11VA drawn by OpenGL (WGL_NV_DX_interop2)
-        target_sources(nidiumfrontend PRIVATE Graphics/VideoFrameImage_win.cpp)
+        # The frames of D3D11VA drawn by OpenGL
+        target_sources(nidiumfrontend PRIVATE
+            Graphics/VideoConverter_win.cpp Graphics/VideoTextures_win.cpp Graphics/VideoFrameImage_win.cpp
+            AV/DecodeQueue_win.cpp)
         # MIDI input (winmm), WASAPI input/output, MMCSS
         target_sources(nidiumfrontend PRIVATE AV/MIDI_win.cpp AV/WasapiOutput.cpp AV/AudioInput_win.cpp)
         target_link_libraries(nidiumfrontend PUBLIC winmm avrt ole32)
