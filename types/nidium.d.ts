@@ -2467,6 +2467,7 @@ declare function require(id: "Router"): typeof import("Router");
 declare function require(id: "Template"): typeof import("Template");
 declare function require(id: "Tailwind"): typeof import("Tailwind");
 declare function require(id: "Sound"): typeof import("Sound");
+declare function require(id: "AssetNotice"): typeof import("AssetNotice").default;
 declare function require(id: "DSP"): typeof import("DSP");
 declare function require(id: "Elements"): typeof import("Elements");
 declare function require(id: "DB"): NidiumDBConstructor;
@@ -2937,6 +2938,38 @@ declare module "Sound" {
         set(t: number, id: string, p: SoundParams): SoundCue;
         stop(t: number, id: string, fade?: number): SoundCue;
     };
+}
+
+/** Tells who runs an application that the files its install.bat and install.sh fetch or make aren't there */
+declare module "AssetNotice" {
+    interface AssetNoticeOptions {
+        /** The name of the application */
+        name?: string;
+        /** A path, or several places where the same file can be (one is enough) */
+        files?: readonly (string | readonly string[])[];
+        /** A panel over the whole window: nothing can be shown without them */
+        required?: boolean;
+        /** Where the install scripts are: the directory of the application by default */
+        folder?: string;
+        /** What is shown instead, or what is missing */
+        detail?: string;
+        /** The seconds a card stays, 20 by default: 0 keeps it */
+        timeout?: number;
+        /** What show() says is missing */
+        missing?: readonly string[];
+    }
+    interface AssetNotice {
+        /** True when every file is there; shows the notice otherwise */
+        check(options: AssetNoticeOptions): boolean;
+        missing(files: AssetNoticeOptions["files"]): string[];
+        show(options: AssetNoticeOptions): void;
+        /** The line to run on this platform */
+        command(options?: AssetNoticeOptions): string;
+        close(): void;
+        readonly shown: boolean;
+    }
+    const AssetNotice: AssetNotice;
+    export default AssetNotice;
 }
 
 declare module "DSP" {
