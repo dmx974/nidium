@@ -130,6 +130,102 @@
         return effect;
     }
 
+    /*
+        style.boxShadow : any number of shadows, around the box and inside it,
+        the first one above, as in CSS ("0 2px 4px rgba(0, 0, 0, 0.4), inset
+        0 1px 0 white"), or a list of { x, y, blur, spread, color, inset }.
+        The box is then a BoxStyle, made once for the elements that look the
+        same : the ones that have the same text, or the same list.
+    */
+    const s_BoxStyles = new Map();
+    const s_ListedBoxStyles = new WeakMap();
+
+    /* The parts of a text between separators that aren't in parentheses */
+    function SplitOut(text, separator) {
+        const parts = [];
+        let depth = 0, part = "";
+
+        for (const c of text) {
+            depth += c === "(" ? 1 : c === ")" ? -1 : 0;
+            if (depth === 0 && separator.test(c)) {
+                parts.push(part);
+                part = "";
+            } else {
+                part += c;
+            }
+        }
+        parts.push(part);
+
+        return parts.map((one) => one.trim()).filter(Boolean);
+    }
+
+    function ShadowsOf(text) {
+        return SplitOut(text, /,/).map((one) => {
+            const lengths = [];
+            let color = "black", inset = false;
+
+            for (const word of SplitOut(one, /\s/)) {
+                if (word === "inset") {
+                    inset = true;
+                } else if (/^[-+.\d]/.test(word)) {
+                    lengths.push(parseFloat(word));
+                } else {
+                    color = word;
+                }
+            }
+
+            if (lengths.length < 2 || lengths.some(isNaN)) {
+                throw new TypeError("boxShadow is \"x y blur spread color\", \"inset\" for one inside the box, or \"none\" : " + one);
+            }
+
+            const [x, y, blur = 0, spread = 0] = lengths;
+
+            return { x, y, blur, spread, color, inset };
+        });
+    }
+
+    /* How far around a box its shadows go : the room its canvas needs when JS paints it */
+    function ReachOf(shadows) {
+        return shadows.reduce((reach, { x, y, blur = 0, spread = 0, inset }) => (inset ? reach :
+            Math.max(reach, Math.ceil(blur + spread + Math.max(Math.abs(x), Math.abs(y))))), 0);
+    }
+
+    /* The list of a boxShadow, empty without any */
+    function ListOf(shadows) {
+        return !shadows || shadows === "none" ? [] : typeof shadows == "string" ? ShadowsOf(shadows) : shadows;
+    }
+
+    function BoxStyleOf(shadows, background, borderColor, borderWidth, radius) {
+        const listed = typeof shadows != "string";
+        let made = s_BoxStyles;
+
+        if (listed) {
+            made = s_ListedBoxStyles.get(shadows);
+            if (!made) {
+                s_ListedBoxStyles.set(shadows, made = new Map());
+            }
+        }
+
+        const key = background + "|" + borderColor + "|" + borderWidth + "|" + radius + (listed ? "" : "|" + shadows);
+        let style = made.get(key);
+
+        if (!style) {
+            style = new BoxStyle({
+                background, radius,
+                shadows: listed ? shadows : ShadowsOf(shadows),
+                /* The border of an element is around it */
+                outline: borderWidth ? { width: borderWidth, offset: 0, color: borderColor } : null
+            });
+
+            if (made.size >= 1024) {
+                made.clear();
+            }
+            made.set(key, style);
+        }
+
+        return style;
+    }
+
     /* A color nidium can parse : the other values (a gradient...) are painted by JS */
     function IsColor(value) {
         return value === undefined || value === null || value === "" || typeof value == "string";
@@ -213,9 +309,21 @@
             }
         }
 
+        /* Painted by JS : its canvas needs room for the shadows, before it's painted */
+        _syncReach() {
+            const reach = ReachOf(ListOf(this.style.boxShadow));
+
+            if (this.__reach !== reach && (reach || this.__reach)) {
+                this.__reach = reach;
+                this.coating = reach;
+                this.requestPaint();
+            }
+        }
+
         /* Gives the box of the element to nidium (see Elements.nativePaint) */
         _syncBox() {
             if (!this.__nativeBox) {
+                this._syncReach();
                 return;
             }
 
@@ -232,7 +340,17 @@
             let border      = !!(borderColor && borderWidth);
             let shadowBlur  = ToNumber(s.shadowBlur, 0);
             let shadow      = !!(background && shadowBlur && s.shadowColor);
+            let shadows     = s.boxShadow;
 
+            if (shadows && shadows !== "none") {
+                this.__styledBox = true;
+                super.clearBox();
+                this.setBox(BoxStyleOf(shadows, background || "transparent", border ? borderColor : "",
+                                       border ? borderWidth : 0, Math.max(ToNumber(s.radius, 0), 0)));
+                return;
+            }
+
+            this._dropStyledBox();
             this.setBox(
                 background || "",
                 border ? borderColor : "",
@@ -243,6 +361,14 @@
                 ToNumber(s.shadowOffsetX, 0),
                 ToNumber(s.shadowOffsetY, 0)
             );
+        }
+
+        /* The box isn't the one of a boxShadow anymore */
+        _dropStyledBox() {
+            if (this.__styledBox) {
+                this.__styledBox = false;
+                this.setBox(null);
+            }
         }
 
         /* Painted by JS from now on */
@@ -256,8 +382,10 @@
             if (this.__backdrop) {
                 ScheduleBox(this);
             }
+            this._dropStyledBox();
             /* Also asks for a paint event */
             this.clearBox();
+            this._syncReach();
         }
 
         processClasses(classes) {
@@ -588,12 +716,28 @@
                 ctx.fontStyle = s.fontStyle;
             }
 
+            const listed = ListOf(s.boxShadow);
+            /* The first one is above the others */
+            const drawShadows = (inset) => {
+                for (let i = listed.length - 1; i >= 0; i--) {
+                    const { x, y, blur = 0, spread = 0, color = "black" } = listed[i];
+                    if (!!listed[i].inset === inset) {
+                        ctx.boxShadow(0, 0, w, h, s.radius || 0, x, y, blur, spread, color, inset);
+                    }
+                }
+            };
+
+            drawShadows(false);
+
             if (s.backgroundColor) {
-                s.shadowBlur && drawer.setShadow(ctx, s);
+                const shadow = s.shadowBlur && !listed.length;
+                shadow && drawer.setShadow(ctx, s);
                 ctx.fillStyle = s.backgroundColor;
                 ctx.fillRect(0, 0, w, h, s.radius);
-                s.shadowBlur && drawer.disableShadow(ctx);
+                shadow && drawer.disableShadow(ctx);
             }
+
+            drawShadows(true);
 
             if (s.borderColor && s.borderWidth) {
                 let x = 0;
@@ -866,6 +1010,31 @@
             this.flexGrow = parseFloat(grow);
             this.flexShrink = parseFloat(shrink);
             this.flexBasis = basis == "auto" ? "auto" : parseFloat(basis);
+        }
+    });
+
+    /* The shadows of the box, see BoxStyleOf() */
+    Object.defineProperty(StyleContainer.Create(Elements.Element.prototype).prototype, "boxShadow", {
+        enumerable: true,
+        get: function() {
+            const element = this.elem;
+
+            return element._styleDefault ? element._styleDefault.boxShadow : undefined;
+        },
+        set: function(value) {
+            const element = this.elem;
+
+            if (value !== null && value !== undefined && typeof value != "string" && !Array.isArray(value)) {
+                throw new TypeError("boxShadow is shadows (\"0 2px 4px black\"), \"none\" or a list of them");
+            }
+
+            if (!element._styleDefault) {
+                element._styleDefault = {};
+            }
+            element._styleDefault.boxShadow = value;
+            element.requestPaint();
+            /* Painted by JS or not : see _syncReach() */
+            ScheduleBox(element);
         }
     });
 

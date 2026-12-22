@@ -94,6 +94,7 @@ An element that has no `paint()` of its own is drawn by nidium from these styles
 | `radius` | number | Rounded corners of the background and of the border |
 | `shadowColor`, `shadowBlur` | color, number | The shadow of the background: both are needed, and a `backgroundColor` |
 | `shadowOffsetX`, `shadowOffsetY` | number | Where the shadow is, from the box |
+| `boxShadow` | shadows, `"none"` | Any number of shadows, as in CSS: `"0 2px 4px rgba(0, 0, 0, 0.4), inset 0 1px 0 white"`. See below. It replaces `shadowColor` and `shadowBlur` |
 | `backdropFilter` | filter functions, `"none"`, a `BackgroundEffect` | What the window shows under the element, filtered, behind what the element paints: `"blur(20px) saturate(140%)"`, in the corners of its `radius`. See below |
 | `opacity` | 0 to 1 | Applied to the element and its children when the window is composed |
 | `overflow` | boolean | `false` clips the children to the box of the element. The default is `true` |
@@ -102,6 +103,20 @@ An element that has no `paint()` of its own is drawn by nidium from these styles
 | `nativePaint` | boolean | `false`: the box is painted by the JavaScript of the framework (`Elements.Element.paint()`) instead of nidium, as for an element with its own `paint()` |
 
 Colors are strings: a name (`"white"`), `"#rgb"`, `"#rrggbb"`, `"rgb(r, g, b)"`, `"rgba(r, g, b, a)"`, or `"hsl(h, s, l)"` and `"hsla(h, s, l, a)"` with plain numbers (no percentages).
+
+### Several shadows
+
+`boxShadow` takes the shadows of CSS, separated by commas: how far it is (`x y`), `blur`, `spread`, a color, and `inset` for a shadow inside the box. The first one is above the others. A light edge and a dark one inside a box, a sharp shadow and a soft one under it, make the relief of a button:
+
+```js
+key: {
+    backgroundColor: "#4a5361", radius: 3,
+    boxShadow: "0 1px 2px rgba(0, 0, 0, 0.5), 0 4px 6px rgba(0, 0, 0, 0.3), inset 0 1px 1px rgba(255, 255, 255, 0.6), inset 0 -2px 3px rgba(0, 0, 0, 0.4)"
+}
+```
+
+- It needs no `backgroundColor`. The border stays around the box, over the shadows.
+- What draws it is made once for the elements that have the same text and the same box. A script that changes the shadows of many elements at each frame can give them a list instead of a text, the same one to the elements that look the same: `element.style.boxShadow = [{ x: 0, y: 1, blur: 2, color: "black" }]`. Give another list to change them: a change inside it isn't seen.
 
 ### What is behind an element
 

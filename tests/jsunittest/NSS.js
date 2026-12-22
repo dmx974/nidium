@@ -434,6 +434,48 @@ Tests.registerAsync("NSS native painting, the same pixels as JS", function(next)
     });
 }, 3000);
 
+/* Around the box and inside it, by nidium and by JS, then given as a list, then taken away */
+Tests.registerAsync("NSS boxShadow", function(next) {
+    boxShadow().then(next, (error) => { setTimeout(() => { throw error; }, 0); });
+}, 5000);
+
+async function boxShadow() {
+    const ids = [name("native"), name("js")];
+    const shadows = "8px 0 0 0 #00ff00, inset 0 10px 0 0 #0000ff";
+    const nml = ids.map((id, i) => `<section id="${id}" style="{position: 'relative', left: ${10 + i * 100}, top: 10, width: 50, height: 50, ` +
+                                   `backgroundColor: '#ff0000', boxShadow: '${shadows}'${i ? ", nativePaint: false" : ""}}"></section>`).join("");
+    const container = await new Promise((made) => create(
+        `<section style="{position: 'relative', left: 0, top: 0, width: 200, height: 100, backgroundColor: '#000000'}">${nml}</section>`, made));
+    const screenNow = () => new Promise((read) => readScreen(read));
+    const elements = ids.map((id) => find(container, id));
+
+    /* The right of the box, its top, its middle, its left */
+    const colorsAt = (screen, x) => [[54, 30], [20, 4], [20, 30], [-6, 30]].map(([dx, dy]) => screen(x + dx, 10 + dy).slice(0, 3).join(",")).join(" ");
+
+    try {
+        let screen = await screenNow();
+        Assert(elements[0].__nativeBox && !elements[1].__nativeBox, "One is painted by nidium, the other by JS");
+        elements.forEach((element, i) => Assert.equal(colorsAt(screen, 10 + i * 100), "0,255,0 0,0,255 255,0,0 0,0,0", "Painted by " + ["nidium", "JS"][i]));
+
+        elements.forEach((element) => { element.style.boxShadow = [{ x: -8, y: 0, color: "#ffff00" }]; });
+        screen = await screenNow();
+        elements.forEach((element, i) => Assert.equal(colorsAt(screen, 10 + i * 100), "0,0,0 255,0,0 255,0,0 255,255,0", "A list, " + ["nidium", "JS"][i]));
+
+        elements.forEach((element) => { element.style.boxShadow = "none"; });
+        screen = await screenNow();
+        elements.forEach((element, i) => Assert.equal(colorsAt(screen, 10 + i * 100), "0,0,0 255,0,0 255,0,0 0,0,0", "None, " + ["nidium", "JS"][i]));
+
+        /* A context asked for later */
+        elements[0].style.boxShadow = shadows;
+        await screenNow();
+        Assert(elements[0].getContext("2d"), "It still gets a context");
+        screen = await screenNow();
+        Assert.equal(colorsAt(screen, 10), "0,255,0 0,0,255 255,0,0 0,0,0", "Painted by JS from there");
+    } finally {
+        done(container, () => {});
+    }
+}
+
 Tests.registerAsync("NSS native painting follows the style", function(next) {
     var id = name("el");
     create(`<section style="{position: 'relative', left: 0, top: 0, width: 200, height: 100, backgroundColor: '#000000'}">` +

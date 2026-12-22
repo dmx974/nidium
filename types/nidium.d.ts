@@ -1311,6 +1311,8 @@ interface NidiumElementStyle {
     shadowColor?: NidiumColor;
     shadowOffsetX?: number;
     shadowOffsetY?: number;
+    /** Any number of shadows, as in CSS: "0 2px 4px rgba(0, 0, 0, 0.4), inset 0 1px 0 white", "none", or a list */
+    boxShadow?: string | readonly { x: number; y: number; blur?: number; spread?: number; color?: NidiumColor; inset?: boolean }[];
     /** What the window shows under the element, filtered: "blur(20px) saturate(140%)", "none", or an effect */
     backdropFilter?: string | BackgroundEffect | null;
     nativePaint?: boolean;
