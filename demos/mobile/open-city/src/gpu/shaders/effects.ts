@@ -57,7 +57,7 @@ const SPLASH = 0.03;
     o.near = select(smoothstep(1.5, 4.0, away), 1.0, splash);
     if (splash) {                                               // where a drop lands
         let t = fract(fr.cam.w * 3.0 + h.y); let k = floor(fr.cam.w * 3.0 + h.y); let q = hash22(vec2f(f32(ii), k)) * box.xz; let g = org.xz + q - floor((org.xz + q - org.xz) / box.xz) * box.xz;
-        let y = select(groundHeight(g), CURB, abs(g.x - round(g.x / PX) * PX) > RW && abs(g.y - Z0 - round((g.y - Z0) / PZ) * PZ) > RW && g.x > SHORE);
+        let y = standHeight(g);
         w = vec3f(g.x + c.x * SPLASH, y + 0.012, g.y + c.y * SPLASH); o.uv = c; life = t / 0.45;       // a ring that opens for 0.15 s
     } else { let a = normalize(vel); let s = normalize(cross(a, p - fr.cam.xyz)); w = p + a * c.y * 0.28 + s * c.x * min(0.0045, 0.0012 * away); o.uv = c; }
     o.splash = select(0.0, 1.0, splash); o.wp = w; o.pos = fr.viewProj * vec4f(w, 1.0);

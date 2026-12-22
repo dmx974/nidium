@@ -8,8 +8,8 @@
 
 export const PLAN = {
     PX: 92, PZ: 84, NX: 6, NZ: 12, Z0: -504,
-    /* Half the width of a road, the width of a sidewalk, the height of its curb */
-    RW: 7.5, WALK: 4, CURB: 0.15,
+    /* Half the width of a road, the width of a sidewalk, the height of its curb, the radius of the corners of a block */
+    RW: 7.5, WALK: 4, CURB: 0.15, CORNER: 5,
     X1: 566, Z1: 518, SEA: -1.2, SHORE: -20,
     /* From the middle of the road: the center of the lane that is driven, the one of the cars parked along the curb */
     LANE: 1.9, PARKING: 6.3,
@@ -34,10 +34,17 @@ export function groundHeight(x: number, z: number): number {
     return h;
 }
 
-/* The height where something stands: the blocks are one curb higher than the roads */
+/* The height where something stands: the blocks are one curb higher than the roads, and their corners are round */
 export function standHeight(x: number, z: number): number {
-    if (x > PLAN.SHORE && x < PLAN.X1 && z > -PLAN.Z1 && z < PLAN.Z1) return onRoad(x, z) ? 0 : PLAN.CURB;
+    if (x > PLAN.SHORE && x < PLAN.X1 && z > -PLAN.Z1 && z < PLAN.Z1) return onRoad(x, z) || offCorner(x, z) ? 0 : PLAN.CURB;
     return groundHeight(x, z);
+}
+
+/* Next to a crossing, between the round corner of a block and the angle it would have */
+function offCorner(x: number, z: number): boolean {
+    if (x < 0 || x > PLAN.NX * PLAN.PX || Math.abs(z) > -PLAN.Z0) return false;
+    const inX = PLAN.RW + PLAN.CORNER - Math.abs(x - Math.round(x / PLAN.PX) * PLAN.PX), inZ = PLAN.RW + PLAN.CORNER - Math.abs(z - nodeZ(Math.round((z - PLAN.Z0) / PLAN.PZ)));
+    return inX > 0 && inZ > 0 && inX * inX + inZ * inZ > PLAN.CORNER * PLAN.CORNER;
 }
 
 export function onRoad(x: number, z: number): boolean {

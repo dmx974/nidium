@@ -182,14 +182,6 @@ export const WGSL_MOTION_POSE = WGSL_MOTION + `
 
 struct Body { hips: vec3f, q: array<vec4f, JOINTS> };
 struct Sources { base: f32, clip: i32, over: f32, overClip: i32 };
-fn standHeight(p: vec2f) -> f32 {
-    if (p.x > SHORE && p.x < X1 && abs(p.y) < Z1) {
-        let g = vec2f(round(p.x / PX) * PX, round((p.y - Z0) / PZ) * PZ + Z0);
-        let road = p.x > -RW && p.x < NX * PX + RW && abs(p.y) < -Z0 + RW && (abs(p.x - g.x) < RW || abs(p.y - g.y) < RW);
-        return select(CURB, 0.0, road);
-    }
-    return groundHeight(p);
-}
 // What goes over the steps: the whole body, what is over the hips, or an arm
 fn covers(flags: u32, j: i32) -> f32 {
     if ((flags & 2u) != 0u) { if (j == 0 || j >= 14) { return 0.0; } return select(1.0, select(0.45, 0.8, j == 2), j <= 2); }

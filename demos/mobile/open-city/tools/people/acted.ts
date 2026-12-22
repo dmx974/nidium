@@ -4,19 +4,17 @@
  */
 import { ClipFlag, More } from "../../src/animation/library.ts";
 import { ACT_SECONDS } from "../../src/animation/acts.ts";
-import { Joint, T_POSE } from "../../src/animation/skeleton.ts";
+import { Joint } from "../../src/animation/skeleton.ts";
 import { Act, Stance } from "../../src/gpu/person-record.ts";
 import { readCmu } from "./captures.ts";
 import type { LibraryMaker } from "./library.ts";
 import { heading, headingOf, inverse, multiply, rotate } from "./quat.ts";
 import type { V3 } from "./quat.ts";
 import { readStyle } from "./styles.ts";
-import { FPS, blend, closeLoop, cut, mirror, place } from "./take.ts";
+import { FPS, SOLE, blend, closeLoop, cut, level, lift, mirror, place } from "./take.ts";
 import type { Pose, Take } from "./take.ts";
 
 const { Loop, Upper, Arm, Free, Timed } = ClipFlag;
-/* How high the ball of a foot is when it stands */
-const SOLE = T_POSE[Joint.ToeL][1];
 
 /* Where the root is in a take: on the ground under the hips at its start, at its end, or all along */
 type Root = "start" | "end" | "always";
@@ -36,15 +34,9 @@ function part(take: Take, from: number, to: number, seconds: number, root: Root 
     }) };
 }
 
-const lift = (pose: Pose, up: number): Pose => ({ ...pose, hips: [pose.hips[0], pose.hips[1] + up, pose.hips[2]] });
 /* Its lowest foot as if on the ground: how high it is in the air is told by the game */
 function grounded(take: Take): Take {
     return { name: take.name, poses: take.poses.map((pose) => { const at = place(pose).positions; return lift(pose, SOLE - Math.min(at[Joint.ToeL][1], at[Joint.ToeR][1])); }) };
-}
-/* A capture whose ground isn't quite ours: its lowest foot, at the lowest, is on the ground */
-function level(take: Take): Take {
-    const low = Math.min(...take.poses.map((pose) => { const at = place(pose).positions; return Math.min(at[Joint.ToeL][1], at[Joint.ToeR][1]); }));
-    return { name: take.name, poses: take.poses.map((pose) => lift(pose, SOLE - low)) };
 }
 /* The hips where the game wants them: on a cushion, in the water */
 function hipsAt(take: Take, height: number): Take {

@@ -8,7 +8,7 @@ import type { MeshBuilder } from "./builder.ts";
 
 /* A block with its sidewalks: a slab whose corners are round */
 export function block(mb: MeshBuilder): void {
-    const w = PLAN.PX - 2 * PLAN.RW, d = PLAN.PZ - 2 * PLAN.RW, r = 5, steps = 6, top = PLAN.CURB;
+    const w = PLAN.PX - 2 * PLAN.RW, d = PLAN.PZ - 2 * PLAN.RW, r = PLAN.CORNER, steps = 6, top = PLAN.CURB;
     mb.paint(Material.Matte, 1, 1, 1);
     const center = mb.vertex(0, top, 0, 0, 1, 0), base = mb.vertexCount, count = 4 * (steps + 1);
     for (let i = 0; i < count; i++) {

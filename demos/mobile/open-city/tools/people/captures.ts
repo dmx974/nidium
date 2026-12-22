@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { parseBvh, readTake } from "./bvh.ts";
 import { lasting, paceOf, strideOf } from "./strides.ts";
 import { readStyle } from "./styles.ts";
-import { FPS, mirror } from "./take.ts";
+import { FPS, level, mirror } from "./take.ts";
 import type { Take } from "./take.ts";
 
 /* The first frame of each file is the T pose its rotations are told from, the next ones are what was captured */
@@ -28,18 +28,20 @@ const GOING: readonly string[] = [
 ];
 
 const both = (take: Take): Take[] => [take, mirror(take)];
+/* Without it no foot is ever seen standing, and who waits in one of these frames floats */
+const onGround = (take: Take): Take => level(take, 0.04);
 
 export function standing(cmu: string, styles: string): Take[] {
     const takes: Take[] = [readStyle(styles, "Neutral", "ID", 12)];
     for (const [name, ...speeds] of STEADY) {
         const take = readCmu(cmu, name), { apart, from, to } = strideOf(take);
         for (const speed of speeds) {
-            const made = lasting(take, 3, speed);
+            const made = onGround(lasting(take, 3, speed));
             takes.push(...both(made));
             console.log(`  ${made.name}: ${paceOf(made).toFixed(2)} m/s, ${(2 * FPS * speed / (to - from)).toFixed(2)} steps a second, ${(apart * 1000).toFixed(0)} mm off`);
         }
     }
-    for (const name of GOING) takes.push(...both(readCmu(cmu, name)));
+    for (const name of GOING) takes.push(...both(onGround(readCmu(cmu, name))));
     takes.push(...both(readStyle(styles, "Neutral", "TR1", 50)), ...both(readStyle(styles, "Neutral", "SW", 14)), ...both(readStyle(styles, "Neutral", "BW", 12)), ...both(readStyle(styles, "Neutral", "SR", 10)), ...both(readStyle(styles, "Neutral", "BR", 8)));
     return takes;
 }

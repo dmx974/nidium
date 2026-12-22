@@ -1,8 +1,10 @@
 /*
  * The player on its feet: jumps, climbs, crouches, swims, gets tired, is hurt.
  */
+import { FRAME_WORDS, readLibrary } from "../src/animation/library.ts";
 import type { Game } from "../src/game/game.ts";
 import { Stance } from "../src/gpu/person-record.ts";
+import { PLAN, standHeight } from "../src/world/plan.ts";
 import { seaHeight } from "../src/world/waves.ts";
 import { DT, run } from "./game.ts";
 import type { Report } from "./report.ts";
@@ -23,7 +25,29 @@ function findLow(game: Game): { x: number; z: number; yaw: number; top: number }
     return null;
 }
 
+/* Who stands in a frame where no foot is on the ground floats over it */
+function checkFeet(report: Report): void {
+    const file = new File("assets/motion.bin");
+    file.openSync("r");
+    const { head, poses } = readLibrary(file.readSync() as ArrayBuffer);
+    file.closeSync();
+    for (const { name, first, count } of head.manners) {
+        let still = 0, floats = 0;
+        for (let f = first; f < first + count; f++) {
+            const at = f * FRAME_WORDS, speed = poses[at + 35], along = (speed << 16) >> 16, ahead = (speed | 0) >> 16;
+            if (Math.hypot(along, ahead) / 32767 * 16 > 0.3) continue;
+            still++;
+            if (!(poses[at + 34] >>> 24 & 3)) floats++;
+        }
+        report(`a foot is on the ground (${name})`, still > 100 && floats < still * 0.03, `${floats} of ${still} frames without`);
+    }
+    /* The road goes on up to the round corner of a block */
+    const edge = PLAN.RW + PLAN.CORNER, corner = (out: number): number => standHeight(PLAN.PX + edge - out * Math.SQRT1_2, edge - out * Math.SQRT1_2);
+    report("the corners of the sidewalks are round", corner(PLAN.CORNER - 0.1) == PLAN.CURB && corner(PLAN.CORNER + 0.1) == 0);
+}
+
 export function checkOnFoot(game: Game, report: Report): void {
+    checkFeet(report);
     const { player, camera } = game;
     game.place(-46, 40, Math.PI);
     let highest = 0;

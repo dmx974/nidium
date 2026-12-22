@@ -2,11 +2,13 @@
  * A take: some seconds of somebody who moves, on the 22 joints of the clips, whatever it comes from (a capture, or
  * the walk made up by gait.ts). 30 poses a second; the hips in meters, the rotations from the parent.
  */
-import { JOINTS, JOINT_MIRROR, JOINT_PARENT, T_POSE } from "../../src/animation/skeleton.ts";
+import { JOINTS, Joint, JOINT_MIRROR, JOINT_PARENT, T_POSE } from "../../src/animation/skeleton.ts";
 import { add, inverse, multiply, rotate, slerp, sub } from "./quat.ts";
 import type { Quat, V3 } from "./quat.ts";
 
 export const FPS = 30;
+/* How high the ball of a foot is when it stands */
+export const SOLE = T_POSE[Joint.ToeL][1];
 
 export interface Pose { hips: V3; joints: Quat[] }
 export interface Take { name: string; poses: Pose[] }
@@ -68,4 +70,15 @@ export function closeLoop(take: Take, seconds = 0.3): Take {
         return blend(pose, goal, w);
     });
     return { name: take.name, poses };
+}
+
+export const lift = (pose: Pose, up: number): Pose => ({ ...pose, hips: [pose.hips[0], pose.hips[1] + up, pose.hips[2]] });
+
+/*
+ * A capture whose ground isn't quite ours (some are 6 cm over it): its lowest foot is on the ground. |part| of its frames
+ * can be lower, which is what a toe that was badly seen for a moment is.
+ */
+export function level(take: Take, part = 0): Take {
+    const heights = take.poses.map((pose) => { const at = place(pose).positions; return Math.min(at[Joint.ToeL][1], at[Joint.ToeR][1]); }).sort((a, b) => a - b), low = heights[Math.floor(part * heights.length)];
+    return { name: take.name, poses: take.poses.map((pose) => lift(pose, SOLE - low)) };
 }
