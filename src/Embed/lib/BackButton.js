@@ -20,7 +20,8 @@
     Options : left, top (from the safe area : 8, 4), color (the arrow),
     background (the disk), onBack (called first, false keeps the application).
 
-    What it returns has the canvas, and remove(). In a standard application
+    What it returns has the canvas, remove(), and visible : false on the screens
+    that have their own way back at the same place. In a standard application
     (dom="standard") it's a <button> of the page.
 */
 
@@ -88,13 +89,19 @@ function inPage(options) {
         button.style.top = `${at.top + inside}px`;
     });
 
-    return { canvas: null, element: button, remove() { button.remove(); } };
+    return {
+        canvas: null,
+        element: button,
+        get visible() { return button.style.display != "none"; },
+        set visible(visible) { button.style.display = visible ? "" : "none"; },
+        remove() { button.remove(); }
+    };
 }
 
 function overCanvases(options) {
     const canvas = new Canvas(SIZE, SIZE);
     const ctx = canvas.getContext("2d");
-    let pressed = false, rounds = 0, removed = false;
+    let pressed = false, rounds = 0, removed = false, shown = true;
 
     canvas.position = "absolute";
     canvas.cursor = "pointer";
@@ -140,6 +147,11 @@ function overCanvases(options) {
 
     return {
         canvas,
+        get visible() { return shown; },
+        set visible(visible) {
+            shown = !!visible;
+            shown ? canvas.show() : canvas.hide();
+        },
         remove() {
             removed = true;
             canvas.getParent() && canvas.removeFromParent();

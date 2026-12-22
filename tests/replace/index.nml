@@ -1,0 +1,19 @@
+<!--
+    An application that is replaced in its window (document.run()) : next.nml must draw what it does alone.
+    run.sh reads what it prints.
+-->
+<application>
+    <meta>
+        <title>replaced</title>
+        <viewport>400x300</viewport>
+    </meta>
+    <assets>
+        <script>
+            /* Some frames first : the window has all its images */
+            window.on("ready", () => setTimeout(() => document.run("next.nml"), 400));
+        </script>
+    </assets>
+    <layout>
+        <spinner></spinner>
+    </layout>
+</application>
