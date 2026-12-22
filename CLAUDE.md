@@ -319,7 +319,8 @@ machine of the CI has is read.
 `NIDIUM_MUTE=1` makes the audio output silent (the graph runs as usual, the samples that go out are zeros): what runs
 tests or applications nobody listens to sets it, as `tests/dom/run.sh` does.
 `NIDIUM_HIDDEN_WINDOW=1` never shows the window, and on macOS the application has no icon and doesn't come to the
-front (`SDLUIInterface::createWindowNow()`): everything else runs as usual, frames are drawn at each refresh and the
+front (`SDLUIInterface::createWindowNow()`; `NIDIUM_BACKGROUND=1`, what the tools of `tools/nidium-mcp` start a window
+with, is the same thing out of Windows since 2026-12-22: until then their windows showed on the desktop of a Mac): everything else runs as usual, frames are drawn at each refresh and the
 window can be read back (`getScreenData()`), so the tests that read pixels pass with it. For test runs on a
 desktop somebody uses: `tests/webgl/run.sh` starts hundreds of them.
 `NIDIUM_DEVICE_PIXEL_RATIO=2` makes `window.devicePixelRatio` answer 2 (`JSWindow::JSGetter_devicePixelRatio()`,

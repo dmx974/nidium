@@ -7,7 +7,7 @@
     The instances are shared by every server and ctl.js of the machine (see core.js) : an agent can
     attach to the instance of another. Each MCP session has its own virtual pointer (its name is the
     client name and a number), drawn over the window with show_pointers.
-    The windows are started with NIDIUM_BACKGROUND=1 : behind the windows of the user, never active.
+    The windows are started with NIDIUM_BACKGROUND=1 : the user doesn't see them, and they are never active.
 */
 "use strict";
 

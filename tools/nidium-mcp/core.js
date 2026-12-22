@@ -198,7 +198,7 @@ function closeAll() {
 /* }}} */
 
 /*
-    Starts nidium on |nml| : always NIDIUM_BACKGROUND=1 (behind the windows of the user, never
+    Starts nidium on |nml| : always NIDIUM_BACKGROUND=1 (a window the user doesn't see, never
     active) and --control. Resolves once its control channel answers.
 */
 async function launch(nml, options = {}) {

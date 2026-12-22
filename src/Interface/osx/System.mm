@@ -122,7 +122,7 @@ const char *System::getUserDirectory()
 void System::alert(const char *message, AlertType type)
 {
     /* Nobody looks at this one (a test) : a box would come over what the user does, and wait for them */
-    if (getenv("NIDIUM_HIDDEN_WINDOW")) {
+    if (getenv("NIDIUM_HIDDEN_WINDOW") || getenv("NIDIUM_BACKGROUND")) {
         fprintf(stderr, "[alert] %s\n", message);
         return;
     }
