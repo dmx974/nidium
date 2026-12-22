@@ -72,7 +72,7 @@ fn phase(c: f32, g: f32) -> f32 { return 0.0795775 * (1.0 - g * g) / pow(1.0 + g
     for (var k = 0; k < steps; k++) {
         let f = (f32(k) + rnd) / f32(steps); let t = f * f * far; let len = 2.0 * f * far / f32(steps); let p = fr.cam.xyz + dir * t; before = t;
         if (light.key.w > 0.0 && lum(sun) > 0.02) {
-            let r = distance(p, fr.player.xyz); let n = select(1, 0, r < fr.split.x * 0.95);
+            let r = distance(p, fr.player.xyz); let n = select(1, 0, r < fr.split.x * 0.9);
             if (r < fr.split.y * 0.95) { let s = fr.shadow[n] * vec4f(p, 1.0); c += sun * (textureSampleCompareLevel(shadowTex, smpS, s.xy * vec2f(0.5, -0.5) + 0.5, n, s.z) * len * thick); }
             else { c += sun * (0.6 * len * thick); }
         }

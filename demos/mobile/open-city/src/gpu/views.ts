@@ -18,6 +18,8 @@ const RECORD = RECORD_BYTES / 4;
 const NEAR = 0.12;
 /* Meters around the player */
 export const CASCADE_RADII = [16, 60, 260, 2.6] as const;
+/* How far the player goes from the middle of the near one: a surface takes the next one from 0.9 of its radius (light.ts) */
+const STILL = 1;
 /* The view that draws each cascade */
 export const cascadeView = (i: number): number => i == 3 ? CLOSE : i + 1;
 /* How far toward the light what casts a shadow is looked for */
@@ -48,9 +50,14 @@ export class Views {
     /* A small GPU draws a face of what is mirrored every other frame */
     faceDue = true;
     probesDue = true;
+    /* What of the city is in the near cascade is kept for a few frames, and is drawn at this one */
+    keeps = false;
+    stillDue = true;
     /* 120 pictures a second: what isn't made for each one is spread over them, one thing in each, for none to be late */
     brisk = false;
     private faces = 0;
+    /* Where the player was when the near cascade was placed: it stays there as long as what it has is kept */
+    private readonly placed = { x: 0, y: 0, z: 0 };
     private readonly records = new Float32Array(RECORDS * RECORD);
     private readonly planes = new Float32Array(RECORDS * CULL);
     private readonly projection = new Float32Array(16);
@@ -95,7 +102,8 @@ export class Views {
             /* The far ones change little: they take turns */
             const turn = this.brisk ? (i == 1 ? frame % 4 == 0 : frame % 16 == 2) : i == 1 ? frame % 2 == 0 : frame % 6 == 1;
             this.due[i] = fresh || scene.sky.jump || i == 0 || i == 3 || turn;
-            if (this.due[i]) this.placeCascade(i, scene);
+            if (i == 0) this.keepNear(scene, frame, fresh || scene.sky.jump);
+            if (i == 0 ? this.stillDue : this.due[i]) this.placeCascade(i, scene);
         }
         this.shared(scene, width, height, frame, cloudTime, jx * 0.5, -jy * 0.5, fresh);
 
@@ -104,10 +112,16 @@ export class Views {
             this.copyRecord(view, this.cascades[i]);
             this.cullFrom(view, this.cascades[i], false, scene, i == 0 || i == 3 ? 0.0015 : 0.004);
         }
-        this.faceDue = !(this.detail == 0 || this.brisk) || fresh || scene.sky.jump || frame % 2 == 1;
+        this.faceDue = !(this.detail == 0 || this.brisk) || fresh || scene.sky.jump || (this.brisk ? frame % 4 == 3 : frame % 2 == 1);
         this.probesDue = !this.brisk || fresh || scene.sky.jump || (frame % 4 == 2 && frame % 16 != 2);
         if (this.faceDue) this.placeFace(this.faces++ % 6, scene);
         this.gpu.device.queue.writeBuffer(this.uniforms, 0, r);
+    }
+
+    /* For how many frames what of the city is drawn in each cascade is shown, at most: who leaves something out of one has to
+     * think of where the eye and the player are by then */
+    get waits(): readonly [number, number, number, number] {
+        return this.brisk ? [4, 4, 16, 1] : [this.detail == 0 ? 2 : 1, 2, 6, 1];
     }
 
     /* Where this frame looks in its pixels, in uv */
@@ -164,6 +178,14 @@ export class Views {
         this.records.set(matrix, o);
         this.records.set(matrix, o + At.steady);
         this.records.set(matrix, o + At.previous);
+    }
+
+    /* The leaves in it move with the wind, a little: 30 times a second is enough for their shadows */
+    private keepNear({ player }: Scene, frame: number, anew: boolean): void {
+        const every = this.brisk ? 4 : this.detail == 0 ? 2 : 1, { placed } = this, moved = Math.hypot(player.x - placed.x, player.y - placed.y, player.z - placed.z);
+        this.stillDue = anew || every == 1 || !this.keeps || frame % every == 1 || moved > STILL;
+        this.keeps = every > 1;
+        if (this.stillDue) { placed.x = player.x; placed.y = player.y; placed.z = player.z; }
     }
 
     /* Moved by whole texels, so that the edges of the shadows don't crawl */

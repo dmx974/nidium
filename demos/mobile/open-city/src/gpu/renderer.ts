@@ -20,14 +20,13 @@ import { DEFAULT_RECONSTRUCTION, networkOf, QualityControl, Reconstruction } fro
 import type { Quality } from "./quality.ts";
 import type { Scene } from "./scene.ts";
 import { SceneGroup } from "./scene-group.ts";
+import { SHADOW_SIZE, Shadows } from "./shadows.ts";
 import { Sky } from "./sky.ts";
 import { destroyTargets, outputTargets, sceneTargets } from "./targets.ts";
 import type { OutputTargets, SceneTargets } from "./targets.ts";
 import { TerrainPass } from "./terrain-pass.ts";
 import { Timings } from "./timings.ts";
-import { CASCADES, CLOSE, ENVIRONMENT, EYE, Views, VIEWS, cascadeView } from "./views.ts";
-
-const SHADOW_SIZE = 1536;
+import { CLOSE, ENVIRONMENT, EYE, Views, cascadeView } from "./views.ts";
 
 interface Passes { readonly city: CityPass; readonly terrain: TerrainPass; readonly cars: CarPass; readonly people: PeoplePass; readonly effects: EffectsPass }
 
@@ -48,16 +47,12 @@ export interface Inside {
 /* The pixels of a point: 2 at most, a phone with 3 would have to fill more than twice as many for what nobody sees */
 const pixelRatio = (): number => Math.min(2, window.devicePixelRatio || 1);
 
-/* How many frames each map of the shadows is kept for: views.ts says when they are drawn */
-const WAITS = [1, 2, 6, 1] as const, BRISK_WAITS = [1, 4, 16, 1] as const;
-
 export class Renderer {
     readonly quality = new QualityControl();
     /* Left of it (0 to 1 of the width) the picture shows what was drawn, right of it what is made of it; -1 without */
     split = -1;
     private reconstruction = DEFAULT_RECONSTRUCTION;
     private wantedPicture: ((picture: Picture) => void) | null = null;
-    private readonly shadows: GPUTextureView[];
     private targets: SceneTargets | null = null;
     private output: OutputTargets | null = null;
     private readonly spotNumbers = new Float32Array(4);
@@ -71,15 +66,15 @@ export class Renderer {
         const [mipmaps, sky, environment, pictures, probes] = await Promise.all([
             made, Sky.create(gpu), Environment.create(gpu, made), makePictures(gpu, made, city), Probes.create(gpu, city)
         ]);
-        const shadows = gpu.texture("shadows", SHADOW_SIZE, SHADOW_SIZE, DEPTH, { layers: CASCADES, usage: GPUTextureUsage.RENDER_ATTACHMENT });
-        group.fill(sky, environment, shadows, pictures, city.lamps, probes);
+        const shadows = new Shadows(gpu);
+        group.fill(sky, environment, shadows.maps, pictures, city.lamps, probes);
         const buildings = new CityPass(gpu, catalog, city.instances, pictures.materials, city.occluders);
         const cars = new CarPass(gpu, buildings.horizon), people = new PeoplePass(gpu, mipmaps);
         const passes: Passes = {
             city: buildings, terrain: new TerrainPass(gpu, pictures.waves, pictures.materials), cars,
             people, effects: new EffectsPass(gpu, cars.cars, people.people)
         };
-        const [post] = await Promise.all([Post.create(gpu, group, format, pictures.map, timings), ...Object.values(passes).map((pass) => pass.prepare(group))]);
+        const [post] = await Promise.all([Post.create(gpu, group, format, pictures.map, timings), shadows.prepare(), ...Object.values(passes).map((pass) => pass.prepare(group))]);
         gpu.onMade = null;
         return new Renderer(gpu, context, views, group, sky, environment, probes, shadows, passes, post, timings);
     }
@@ -87,10 +82,8 @@ export class Renderer {
     private constructor(
         private readonly gpu: Gpu, private readonly context: GPUCanvasContext, private readonly views: Views,
         private readonly group: SceneGroup, private readonly sky: Sky, private readonly environment: Environment,
-        private readonly probes: Probes, shadows: GPUTexture, private readonly passes: Passes, private readonly post: Post, private readonly clock: Timings
-    ) {
-        this.shadows = Array.from({ length: CASCADES }, (_, i) => shadows.createView({ dimension: "2d", baseArrayLayer: i, arrayLayerCount: 1 }));
-    }
+        private readonly probes: Probes, private readonly shadows: Shadows, private readonly passes: Passes, private readonly post: Post, private readonly clock: Timings
+    ) {}
 
     setQuality(level: Quality): void {
         this.quality.level = level;
@@ -139,7 +132,7 @@ export class Renderer {
         passes.terrain.look(scene, targets.width / targets.height, this.quality.detail);
         views.alone = this.reconstruction == Reconstruction.Off;
         views.brisk = this.quality.pace.period < 10;
-        passes.city.horizon.turn(scene, targets.width, targets.height, views.brisk ? BRISK_WAITS : WAITS, milliseconds);
+        passes.city.horizon.turn(scene, targets.width, targets.height, views.waits, milliseconds);
 
         sky.update(encoder, scene, clock);
         views.update(scene, targets.width, targets.height, sky.cloudTime);
@@ -150,9 +143,9 @@ export class Renderer {
         passes.effects.send(scene);
 
         const wanted = (view: number): boolean => view == EYE || (view == ENVIRONMENT && views.faceDue) || view == CLOSE || views.due[view - 1];
-        passes.city.findVisible(encoder, views, wanted);
+        passes.city.findVisible(encoder, views, (view) => wanted(view) && (view != cascadeView(0) || views.stillDue));
         passes.cars.findVisible(encoder, views, scene.carCount, wanted);
-        this.drawShadows(encoder);
+        this.shadows.draw(encoder, views, this.group, passes, clock);
         if (views.faceDue) this.environment.draw(encoder, views.face, clock, (pass) => {
             pass.setBindGroup(0, this.group.environment, [views.offset(ENVIRONMENT)]);
             passes.city.draw(pass, ENVIRONMENT, Target.Environment);
@@ -184,24 +177,6 @@ export class Renderer {
             post.combine(encoder, true, (pass) => this.drawEffects(pass, scene));
             return encoder;
         } };
-    }
-
-    private drawShadows(encoder: GPUCommandEncoder): void {
-        const { views, passes, group } = this;
-        for (let i = 0; i < CASCADES; i++) {
-            if (!views.due[i]) continue;
-            const view = cascadeView(i), pass = encoder.beginRenderPass({
-                ...this.clock.of("shadows"), colorAttachments: [],
-                depthStencilAttachment: { view: this.shadows[i], depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "store" }
-            });
-            pass.setBindGroup(0, group.depth, [views.offset(view)]);
-            if (view < VIEWS) {
-                passes.city.draw(pass, view, Target.Shadow);
-                passes.cars.draw(pass, view);
-            }
-            if (i != 2) passes.people.draw(pass, true, i);
-            pass.end();
-        }
     }
 
     private drawScene(encoder: GPUCommandEncoder, targets: SceneTargets): void {
