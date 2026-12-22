@@ -93,3 +93,15 @@ Tests.register("new Canvas(tailwindClasses) & parent.setTransformsBatch(Float32A
     Assert.equal(b.rotate, 180);
     Assert(Math.abs(b.opacity - 0.25) < 0.01);
 });
+
+Tests.register("leading-* is at least the size of the text, wherever its class is", function() {
+    const heightOf = (classes) => {
+        const el = require("Elements").Create("section", { class: classes });
+        return el.style.lineHeight;
+    };
+
+    Assert.equal(heightOf("text-xs leading-none"), 16, "the lines of a small text don't change");
+    Assert.equal(heightOf("text-[40px] leading-none"), 48);
+    Assert.equal(heightOf("leading-tight text-4xl"), 45);
+    Assert.equal(heightOf("leading-loose"), 30);
+});

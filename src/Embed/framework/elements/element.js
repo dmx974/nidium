@@ -281,6 +281,7 @@
             let tmp = [];
             const Tailwind = tailwind || (tailwind = require("Tailwind"));
             const variants = [];
+            let leading = null;
             for (let c of str.split(/\s+/)) {
                 if (!c) continue;
                 if (nss && nss[c]) {
@@ -290,7 +291,17 @@
                 } else {
                     const tw = Tailwind.resolve(c);
                     if (tw) tmp.push(tw);
+                    if (c in Tailwind.LEADING) leading = c;
                 }
+            }
+
+            if (leading !== null) {
+                /* With the size of the text, wherever its class is in the list */
+                let size = this.style.fontSize;
+                for (const styles of tmp) {
+                    size = styles.fontSize || size;
+                }
+                tmp.push({ lineHeight: Tailwind.leadingOf(leading, size) });
             }
 
             // Merge all style into |this.style|
