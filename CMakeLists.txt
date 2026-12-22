@@ -28,6 +28,12 @@ if(CMAKE_CONFIGURATION_TYPES)
     message(FATAL_ERROR "Use a single configuration generator (Ninja), the debug and the "
         "release builds don't have the same dependencies")
 endif()
+# What CMake gives a release with debug information the options of MSVC for has /Ob1 : only what is declared inline is
+# inlined, not the templates of the standard library nor the small functions of a file (an atomic was a call). -O2 elsewhere.
+foreach(language C CXX)
+    string(REPLACE "/Ob1" "/Ob2" CMAKE_${language}_FLAGS_RELWITHDEBINFO "${CMAKE_${language}_FLAGS_RELWITHDEBINFO}")
+endforeach()
+
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     set(debug ON)
     set(bin bin-debug)
