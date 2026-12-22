@@ -194,6 +194,10 @@ void CanvasHandler::setLayoutFrom(YGNodeConstRef from, bool clips)
 void CanvasHandler::computeLayoutPositions()
 {
     YGNodeCalculateLayout(m_YogaRef, p_Width, p_Height, YGDirectionLTR);
+
+    if (VerifiesLayout()) {
+        VerifyLayout(m_YogaRef, p_Width, p_Height);
+    }
 }
 
 void CanvasHandler::setPositioning(CanvasHandler::COORD_POSITION mode)

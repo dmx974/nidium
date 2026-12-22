@@ -1,0 +1,35 @@
+/*
+   Copyright 2026 Nidium Inc. All rights reserved.
+   Use of this source code is governed by a MIT license
+   that can be found in the LICENSE file.
+*/
+#ifndef graphics_yogamove_h__
+#define graphics_yogamove_h__
+
+#include <yoga/Yoga.h>
+
+namespace Nidium {
+namespace Graphics {
+
+/*
+    A node that is out of the flow (YGPositionTypeAbsolute) and gets another "left" or "top" is only moved : nothing
+    else depends on it. Yoga lays out again the node, its parents, and goes through all that these have : thousands of
+    nodes for one that moves, at each frame of an animation.
+
+    MoveNode() gives the node its style and its place at once, as Yoga would have, and returns true ; nothing is marked
+    dirty. False when it isn't that simple (a node or a parent that waits for a layout, a percentage, a size that comes
+    from "right", a size that isn't whole pixels, which depends on where it is) : nothing was changed, the caller
+    goes through Yoga.
+
+    NIDIUM_VERIFY_LAYOUT=1 lays everything out again at each frame (VerifyLayout(), from the root) and says on stderr
+    what isn't where Yoga puts it.
+*/
+bool MoveNode(YGNodeRef node, YGEdge edge, float value);
+
+bool VerifiesLayout();
+void VerifyLayout(YGNodeRef root, float width, float height);
+
+} // namespace Graphics
+} // namespace Nidium
+
+#endif

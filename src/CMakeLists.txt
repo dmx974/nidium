@@ -324,6 +324,7 @@ add_library(nidiumfrontend STATIC EXCLUDE_FROM_ALL
     Graphics/BackgroundEffect.cpp
     Graphics/BoxBatch.cpp
     Graphics/BoxContext.cpp
+    Graphics/YogaMove.cpp
     Graphics/ComputedDisplayStyle.cpp
     Graphics/DisplayTree.cpp
     Graphics/Canvas3DContext.cpp

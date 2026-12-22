@@ -20,6 +20,7 @@
 #include "Frontend/InputHandler.h"
 #include "Graphics/BackgroundEffect.h"
 #include "Graphics/Geometry.h"
+#include "Graphics/YogaMove.h"
 
 #include <yoga/Yoga.h>
 
@@ -160,6 +161,18 @@ struct LayerizeContext
         if (p_##position.isPercentageValue()) { \
             YGNodeStyleSetPositionPercent(m_YogaRef, YGEdge##position, isnan(val) ? YGUndefined : val); \
         } else { \
+            YGNodeStyleSetPosition(m_YogaRef, YGEdge##position, isnan(val) ? YGUndefined : val); \
+        } \
+    }
+
+/* "left" and "top" : a canvas that is out of the flow only moves (MoveNode()) */
+#define CANVAS_DEF_PROP_YOGA_SETTER_PLACE(position) \
+    void setProp##position(float val) override \
+    { \
+        p_##position.set(val); \
+        if (p_##position.isPercentageValue()) { \
+            YGNodeStyleSetPositionPercent(m_YogaRef, YGEdge##position, isnan(val) ? YGUndefined : val); \
+        } else if (!MoveNode(m_YogaRef, YGEdge##position, val)) { \
             YGNodeStyleSetPosition(m_YogaRef, YGEdge##position, isnan(val) ? YGUndefined : val); \
         } \
     }
@@ -501,10 +514,10 @@ public:
 
     CANVAS_DEF_PROP_CARDINAL_YOGA_SETTER(Padding);
     CANVAS_DEF_PROP_CARDINAL_YOGA_SETTER(Margin);
-    CANVAS_DEF_PROP_YOGA_SETTER_POSITION(Top);
+    CANVAS_DEF_PROP_YOGA_SETTER_PLACE(Top);
     CANVAS_DEF_PROP_YOGA_SETTER_POSITION(Right);
     CANVAS_DEF_PROP_YOGA_SETTER_POSITION(Bottom);
-    CANVAS_DEF_PROP_YOGA_SETTER_POSITION(Left);
+    CANVAS_DEF_PROP_YOGA_SETTER_PLACE(Left);
 
     void setPropDisplay(bool state) override
     {

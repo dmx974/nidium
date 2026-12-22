@@ -1,0 +1,22 @@
+--- a/yoga/algorithm/PixelGrid.cpp	2026-12-23 04:00:00
++++ b/yoga/algorithm/PixelGrid.cpp	2026-12-23 04:00:00
+@@ -124,8 +124,18 @@
+         Dimension::Height);
+   }
+ 
++  // nidium: only what was laid out by this pass (or the first one). A node that
++  // wasn't still has the position and the size that were rounded: rounding a
++  // position again gives itself, and so does a size that is whole pixels,
++  // wherever the node is now. The nodes above one that was laid out were too.
++  // A tree of thousands of nodes, one of which changes, was gone through at
++  // each pass.
++  node->setHasNewLayout(false);
++
+   for (yoga::Node* child : node->getChildren()) {
+-    roundLayoutResultsToPixelGrid(child, absoluteNodeLeft, absoluteNodeTop);
++    if (child->getHasNewLayout()) {
++      roundLayoutResultsToPixelGrid(child, absoluteNodeLeft, absoluteNodeTop);
++    }
+   }
+ }
+ 
