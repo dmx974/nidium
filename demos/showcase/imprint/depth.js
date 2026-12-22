@@ -133,7 +133,7 @@ void main() { o_col = vec4(texture(u_tex, v_uv).rgb, 1.0); }`;
         init(canvas) {
             this.canvas = canvas;
             canvas.hide();
-            const gl = this.gl = canvas.getContext("webgl2", { antialias: false });
+            const gl = this.gl = canvas.getContext("webgl2", { antialias: false, pixelRatio: window.devicePixelRatio || 1 });
             if (!gl) { S.log("no WebGL 2: the word stays flat"); return; }
             const compile = (vs, fs, name) => {
                 const p = gl.createProgram();
@@ -150,7 +150,6 @@ void main() { o_col = vec4(texture(u_tex, v_uv).rgb, 1.0); }`;
             };
             this.P = { solid: compile(VS, FS, "solid"), back: compile(SCREEN_VS, BACK_FS, "back"), copy: compile(SCREEN_VS, COPY_FS, "copy") };
             this.emptyVao = gl.createVertexArray();
-            this.samples = Math.min(8, gl.getParameter(G.MAX_SAMPLES) || 4);
             this.resize(window.innerWidth, window.innerHeight);
         },
         /* The meshes: the word and its full stop, from the outlines the page used */
@@ -183,19 +182,22 @@ void main() { o_col = vec4(texture(u_tex, v_uv).rgb, 1.0); }`;
             if (this.canvas.width != w || this.canvas.height != h) { this.canvas.width = w; this.canvas.height = h; }
             if (this.msaa) { gl.deleteFramebuffer(this.msaa.fbo); gl.deleteRenderbuffer(this.msaa.color); gl.deleteRenderbuffer(this.msaa.depth); gl.deleteFramebuffer(this.flat.fbo); gl.deleteTexture(this.flat.tex); }
             this.w = w; this.h = h;
+            // The stage is measured in points, the picture has the pixels of the display (which needs fewer samples each)
+            const pw = this.pw = gl.drawingBufferWidth, ph = this.ph = gl.drawingBufferHeight;
+            this.samples = Math.min(pw > w ? 4 : 8, gl.getParameter(G.MAX_SAMPLES) || 4);
             const m = this.msaa = { fbo: gl.createFramebuffer(), color: gl.createRenderbuffer(), depth: gl.createRenderbuffer() };
             gl.bindFramebuffer(gl.FRAMEBUFFER, m.fbo);
             gl.bindRenderbuffer(gl.RENDERBUFFER, m.color);
-            gl.renderbufferStorageMultisample(gl.RENDERBUFFER, this.samples, G.RGBA8, w, h);
+            gl.renderbufferStorageMultisample(gl.RENDERBUFFER, this.samples, G.RGBA8, pw, ph);
             gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, m.color);
             gl.bindRenderbuffer(gl.RENDERBUFFER, m.depth);
-            gl.renderbufferStorageMultisample(gl.RENDERBUFFER, this.samples, G.DEPTH_COMPONENT24, w, h);
+            gl.renderbufferStorageMultisample(gl.RENDERBUFFER, this.samples, G.DEPTH_COMPONENT24, pw, ph);
             gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, m.depth);
             if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) != gl.FRAMEBUFFER_COMPLETE) S.log("depth: the multisampled target is incomplete");
             // What the samples are resolved in
             const f = this.flat = { fbo: gl.createFramebuffer(), tex: gl.createTexture() };
             gl.bindTexture(gl.TEXTURE_2D, f.tex);
-            gl.texStorage2D(gl.TEXTURE_2D, 1, G.RGBA8, w, h);
+            gl.texStorage2D(gl.TEXTURE_2D, 1, G.RGBA8, pw, ph);
             for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
             gl.bindFramebuffer(gl.FRAMEBUFFER, f.fbo);
             gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, f.tex, 0);
@@ -207,8 +209,8 @@ void main() { o_col = vec4(texture(u_tex, v_uv).rgb, 1.0); }`;
             if (!on) { if (this.shown) { this.canvas.hide(); this.shown = false; } return; }
             if (!this.shown) { this.canvas.show(); this.shown = true; }
             if (!this.word) { S.preparePage(S.ctx); this.build(); }
-            const tl = t - S.depthStart, st = state(tl), W = S.finalWord, w = this.w, h = this.h, P = this.P;
-            // The stage in the window: one unit of the stage is S.k pixels, its middle is the middle of the window
+            const tl = t - S.depthStart, st = state(tl), W = S.finalWord, w = this.w, h = this.h, pw = this.pw, ph = this.ph, P = this.P;
+            // The stage in the window: one unit of the stage is S.k points, its middle is the middle of the window
             const hw = w / S.k / 2, hh = h / S.k / 2, f = 1 / Math.tan(FOV / 2), D = hh * f, near = 300, far = 9000;
             const persp = [f * hh / hw, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0];
             const ortho = [1 / hw, 0, 0, 0, 0, 1 / hh, 0, 0, 0, 0, -2 / (far - near), 0, 0, 0, -(far + near) / (far - near), 1];
@@ -223,7 +225,7 @@ void main() { o_col = vec4(texture(u_tex, v_uv).rgb, 1.0); }`;
             const floor = S.H / 2 + this.word.minY;
 
             gl.bindFramebuffer(gl.FRAMEBUFFER, this.msaa.fbo);
-            gl.viewport(0, 0, w, h);
+            gl.viewport(0, 0, pw, ph);
             gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.disable(gl.CULL_FACE);
             const ink = rgb(S.ink).map((v) => v / 255);
             // The ground, with the place the word stands on
@@ -268,9 +270,9 @@ void main() { o_col = vec4(texture(u_tex, v_uv).rgb, 1.0); }`;
             // The samples become pixels
             gl.bindFramebuffer(G.READ_FRAMEBUFFER, this.msaa.fbo);
             gl.bindFramebuffer(G.DRAW_FRAMEBUFFER, this.flat.fbo);
-            gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+            gl.blitFramebuffer(0, 0, pw, ph, 0, 0, pw, ph, gl.COLOR_BUFFER_BIT, gl.NEAREST);
             gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-            gl.viewport(0, 0, w, h);
+            gl.viewport(0, 0, pw, ph);
             gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.disable(gl.CULL_FACE);
             gl.useProgram(P.copy.p);
             gl.bindVertexArray(this.emptyVao);
