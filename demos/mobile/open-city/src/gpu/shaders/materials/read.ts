@@ -20,8 +20,9 @@ fn between(a: Grain, b: Grain, k: f32) -> Grain {
 fn groundGrain(layer: i32, uv: vec2f) -> Grain {
     let k = smoothstep(0.44, 0.56, tnoise(uv * 0.093).r); let q = vec2f(0.8 * uv.x - 0.6 * uv.y, 0.6 * uv.x + 0.8 * uv.y) * 0.93 + 0.37;
     // Most of the ground has one of them alone
-    if (k < 0.01) { return grainOf(layer, uv); }
-    var b = grainOf(layer, q); b.slope = vec2f(0.8 * b.slope.x + 0.6 * b.slope.y, -0.6 * b.slope.x + 0.8 * b.slope.y); if (k > 0.99) { return b; } return between(grainOf(layer, uv), b, k);
+    // A phone never reads both: grain by grain it's one or the other
+    if (k < 0.01 || (fr.detail.x < 0.5 && k < 0.05 + 0.9 * hash21(floor(uv * 90.0)))) { return grainOf(layer, uv); }
+    var b = grainOf(layer, q); b.slope = vec2f(0.8 * b.slope.x + 0.6 * b.slope.y, -0.6 * b.slope.x + 0.8 * b.slope.y); if (k > 0.99 || fr.detail.x < 0.5) { return b; } return between(grainOf(layer, uv), b, k);
 }
 // A line where a noise has a value: a crack that wanders. Meters from it, for a noise read at p * scale
 fn wander(p: vec2f, scale: f32, level: f32) -> f32 {

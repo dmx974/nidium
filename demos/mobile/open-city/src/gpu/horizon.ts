@@ -15,6 +15,9 @@ const TURNING = 2.8, UNKNOWN = 20;
 /* Looking more down or up than this, the picture has too many directions */
 const STEEP = 0.8;
 
+/* How wide a pixel is a meter away in the picture the distances of the levels were chosen for */
+const PIXEL = 0.00098;
+
 interface Place { x: number; y: number; z: number }
 const apart = (a: Place, b: Place): number => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const keep = (to: Place, from: Place): void => { to.x = from.x; to.y = from.y; to.z = from.z; };
@@ -51,14 +54,14 @@ export class Horizon {
      */
     turn(scene: Scene, width: number, height: number, waits: readonly number[], milliseconds: number): void {
         const { eye, forward, fov, player, sky: { key } } = scene, n = this.numbers;
-        const flat = Math.hypot(forward.x, forward.z), tall = Math.tan(fov / 2), aspect = width / height;
+        const flat = Math.hypot(forward.x, forward.z), tall = Math.tan(fov / 2), aspect = width / height, pixel = 2 * tall / height;
         /* A picture that looks down or up is wider at one of its ends */
         const half = this.on && flat > STEEP ? Math.min(1.5, Math.atan(tall * aspect / Math.max(0.2, flat - Math.abs(forward.y) * tall)) + 0.03) : 0;
         n[0] = eye.x; n[1] = eye.y; n[2] = eye.z; n[3] = Math.atan2(forward.x, forward.z);
         n[4] = key.x; n[5] = this.on ? key.y : 0; n[6] = key.z; n[7] = half;
         n[8] = player.x; n[9] = player.y; n[10] = player.z;
         this.wait(scene, waits, milliseconds);
-        n[16] = this.occluders.count;
+        n[16] = this.occluders.count; n[17] = pixel; n[18] = Math.min(2, Math.max(0.5, pixel / PIXEL));
         this.gpu.device.queue.writeBuffer(this.look, 0, n);
     }
 

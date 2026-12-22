@@ -26,6 +26,7 @@ fn sway(p: vec3f, base: vec3f, w: f32, t: f32) -> vec3f {        // leaves and t
 fn place(v: VIn, i: Inst, t: f32) -> vec3f {
     var p = rotY(v.pos * i.b.xyz, i.a.w) + i.a.xyz;
     let m = v.n.w * 127.0;
+    if (m > 8.5 && m < 9.5) { p += rotY(v.n.xyz, i.a.w) * widerOf(v.id); }
     if (m > 3.5 && m < 5.5) { p = sway(p, i.a.xyz, v.col.a * i.b.y, t); }
     return p;
 }
@@ -38,28 +39,34 @@ fn seen(v: VIn) -> vec4f { return fr.viewProj * vec4f(place(v, insts[whichOf(v.i
 `;
 
 export const WGSL_STATIC = WGSL_LIGHT + WGSL_STATIC_VS + stuffBindings(1) + WGSL_INTERIOR + `
-struct VOut {
-    @builtin(position) pos: vec4f, @location(0) wp: vec3f, @location(1) n: vec3f, @location(2) lp: vec3f, @location(3) col: vec4f,
-    @location(4) @interpolate(flat) kind: vec2f, @location(5) @interpolate(flat) ic: vec4f, @location(6) @interpolate(flat) d: vec4f,
-    @location(7) cur: vec4f, @location(8) prev: vec4f, @location(9) @interpolate(flat) size: vec4f, @location(10) ln: vec3f, @location(11) @interpolate(flat) id: u32
+// Little goes from a vertex to its pixels: a phone keeps all of it in memory until they are drawn. What the instance has is read there
+struct Vary {
+    @builtin(position) pos: vec4f, @location(0) wp: vec3f, @location(1) lp: vec3f, @location(2) ln: vec3f, @location(3) col: vec4f, @location(4) @interpolate(flat) id: vec2u     // and the material
 };
-@vertex fn vs(v: VIn) -> VOut { return made(v); }
-@vertex fn vsLeaves(v: LeafIn) -> VOut { return made(leafOf(v)); }
-fn made(v: VIn) -> VOut {
-    let i = insts[whichOf(v.id)]; var o: VOut; o.id = v.id;
-    let p = place(v, i, fr.cam.w);
-    o.wp = p; o.pos = fr.viewProj * vec4f(p, 1.0); o.cur = fr.viewProjU * vec4f(p, 1.0);
-    o.prev = fr.prevViewProj * vec4f(place(v, i, fr.cam.w - fr.sun.w), 1.0);
-    o.ln = normalize(v.n.xyz / max(i.b.xyz, vec3f(1e-3))); o.n = rotY(o.ln, i.a.w); o.lp = v.pos * i.b.xyz;
-    o.col = v.col; o.kind = vec2f(i.b.w, round(v.n.w * 127.0)); o.ic = i.c; o.d = i.d; o.size = vec4f(i.b.xyz, i.a.w);
-    return o;
+struct Leaf { @builtin(position) pos: vec4f, @location(0) wp: vec3f, @location(1) lp: vec3f, @location(2) ln: vec3f, @location(3) col: vec4f, @location(4) @interpolate(flat) id: vec2u, @location(5) was: vec3f };
+struct VOut { pos: vec4f, wp: vec3f, n: vec3f, lp: vec3f, col: vec4f, kind: vec2f, ic: vec4f, d: vec4f, size: vec4f, ln: vec3f };
+fn vary(v: VIn, i: Inst, p: vec3f) -> Vary {
+    return Vary(fr.viewProj * vec4f(p, 1.0), p, v.pos * i.b.xyz, normalize(v.n.xyz / max(i.b.xyz, vec3f(1e-3))), v.col, vec2u(v.id, u32(round(v.n.w * 127.0))));
 }
+@vertex fn vs(v: VIn) -> Vary {
+    let i = insts[whichOf(v.id)]; let p = place(v, i, fr.cam.w);
+    return vary(v, i, mix(i.a.xyz, p, partOf(v.id)) + rotY(v.n.xyz, i.a.w) * widerOf(v.id));
+}
+// What the wind moves was somewhere else a frame before
+@vertex fn vsLeaves(leaf: LeafIn) -> Leaf {
+    let v = leafOf(leaf); let i = insts[whichOf(v.id)]; let o = vary(v, i, place(v, i, fr.cam.w));
+    return Leaf(o.pos, o.wp, o.lp, o.ln, o.col, o.id, place(v, i, fr.cam.w - fr.sun.w));
+}
+fn whole(o: Vary) -> VOut {
+    let i = insts[whichOf(o.id.x)]; return VOut(o.pos, o.wp, rotY(o.ln, i.a.w), o.lp, o.col, vec2f(i.b.w, f32(o.id.y)), i.c, i.d, vec4f(i.b.xyz, i.a.w), o.ln);
+}
+fn written(s: Surf, i: VOut, was: vec3f) -> GOut { return gout(s, i.wp, i.pos.xy, fr.viewProjU * vec4f(i.wp, 1.0), fr.prevViewProj * vec4f(was, 1.0)); }
 
 ` + WGSL_FACADE + `
 /* Plain things of the buildings and of the street: painted plaster, that rain and hands dirtied */
 fn solid(sIn: Surf, i: VOut, n: vec3f) -> Surf {
-    var s = sIn; let a = abs(n); let q = select(select(i.wp.xy, i.wp.zy, a.x > a.z), i.wp.xz, a.y > 0.7); let g = grainOf(${Stuffs.Plaster}, q / 2.1); let m = tnoise(q * 0.13 + i.d.x); let run = textureSampleBias(looks, smpR, vec2f(q.x / 2.7, q.y / 6.0), ${Stuffs.Streaks}, log2(fr.detail.w));
-    s.albedo *= (0.74 + 0.42 * g.lum) * (0.84 + 0.28 * m.r); s.albedo *= 1.0 - 0.26 * smoothstep(0.45, 0.95, run.r) * step(a.y, 0.5) * m.g; s.albedo *= 1.0 - 0.32 * smoothstep(0.4, 0.75, m.g) * step(0.7, n.y); s.rough = 0.78 + 0.15 * g.rough;
+    var s = sIn; let a = abs(n); let q = select(select(i.wp.xy, i.wp.zy, a.x > a.z), i.wp.xz, a.y > 0.7); let g = grainOf(${Stuffs.Plaster}, q / 2.1); let m = tnoise(q * 0.13 + i.d.x); var run = 0.0; if (a.y < 0.5) { run = textureSampleBias(looks, smpR, vec2f(q.x / 2.7, q.y / 6.0), ${Stuffs.Streaks}, log2(fr.detail.w)).r; }
+    s.albedo *= (0.74 + 0.42 * g.lum) * (0.84 + 0.28 * m.r); s.albedo *= 1.0 - 0.26 * smoothstep(0.45, 0.95, run) * m.g; s.albedo *= 1.0 - 0.32 * smoothstep(0.4, 0.75, m.g) * step(0.7, n.y); s.rough = 0.78 + 0.15 * g.rough;
     let b = g.slope * 0.5; s.n = normalize(n + select(select(vec3f(b.x, b.y, 0.0), vec3f(0.0, b.y, b.x), a.x > a.z), vec3f(b.x, 0.0, b.y), a.y > 0.7)); s.ao = mix(1.0, g.ao, 0.5) * select(1.0, 0.7, n.y < -0.5); return s;
 }
 /* What stands out of a wall (d.y: 1 to 4, the wall is towards +x, -x, +z, -z) sees less and less of the sky near it */
@@ -125,19 +132,24 @@ fn look(i: VOut, front: bool) -> Surf {
     if ((k > 0.5 && k < 4.5) || (k > 11.5 && k < 12.5)) { return rained(facade(i, v)); }
     return rained(generic(i, v, front, i.pos.xy));
 }
-@fragment fn fs(i: VOut, @builtin(front_facing) front: bool) -> GOut { return gout(look(i, front), i.wp, i.pos.xy, i.cur, i.prev); }
+@fragment fn fs(o: Vary, @builtin(front_facing) front: bool) -> GOut { let i = whole(o); return written(look(i, front), i, i.wp); }
 // The glass of a balcony: TAA makes it clear
-@fragment fn fsGlass(i: VOut) -> GOut {
+@fragment fn fsGlass(o: Vary) -> GOut {
+    let i = whole(o);
     if (ign(i.pos.xy) > 0.45 && abs(i.lp.y) < i.size.y * 0.5 - 0.05) { discard; }
-    var s = surf(vec3f(0.10, 0.16, 0.17), 0.05, normalize(i.n)); s.coat = 1.0; return gout(s, i.wp, i.pos.xy, i.cur, i.prev);
+    var s = surf(vec3f(0.10, 0.16, 0.17), 0.05, normalize(i.n)); s.coat = 1.0; return written(s, i, i.wp);
 }
 // Leaves the camera goes through get out of its way
-@fragment fn fsLeaves(i: VOut, @builtin(front_facing) front: bool) -> GOut {
-    let part = partOf(i.id); if (part < 1.0) { let t = ign(i.pos.xy); if (select(t >= part, t < 1.0 - part, (i.id >> 31u) == 1u)) { discard; } }
+const WIRE = 0.009;
+@fragment fn fsLeaves(o: Leaf, @builtin(front_facing) front: bool) -> GOut {
+    let part = partOf(o.id.x); if (part < 1.0) { let t = ign(o.pos.xy); if (select(t >= part, t < 1.0 - part, (o.id.x >> 31u) == 1u)) { discard; } }
+    if (o.id.y == 9u && ign(o.pos.xy) > WIRE / (WIRE + widerOf(o.id.x))) { discard; }     // as wide as a pixel, as much of it as there was
+    let i = whole(Vary(o.pos, o.wp, o.lp, o.ln, o.col, o.id));
     if (i.kind.y == 4.0 && i.kind.x != 14.0) { let near = distance(i.wp, fr.cam.xyz); if (near < 0.9 && ign(i.pos.xy) > smoothstep(0.30, 0.9, near)) { discard; } }
-    return gout(rained(generic(i, normalize(fr.cam.xyz - i.wp), front, i.pos.xy)), i.wp, i.pos.xy, i.cur, i.prev);
+    return written(rained(generic(i, normalize(fr.cam.xyz - i.wp), front, i.pos.xy)), i, o.was);
 }
-@fragment fn env(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+@fragment fn env(o: Vary, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+    let i = whole(o);
     return envOut(look(i, front), i.wp);
 }
 `;

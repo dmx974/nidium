@@ -21,10 +21,8 @@ const SLABS: readonly MeshName[] = ["strip", "block"];
 /* What has only one side, or is seen from both */
 const THIN: readonly MeshName[] = ["parasol", "parasolFar", "table", "tableFar", "lounger", "boat"];
 const ARGS = 5;
-/* On a phone, whose picture has fewer pixels, the lighter versions of a mesh come at this part of their distance */
-const SOONER = 0.7;
 const NONE = { from: 0, least: 1, most: 1 };
-const INFO = 12, INFO_LOD = 3, INFO_GROWS = 8;
+const INFO = 12, INFO_LOD = 3;
 
 interface Draw { readonly mesh: number; readonly offset: number; readonly views: number; readonly kind: "solid" | "slab" | "thin" | "glass" | "leaves" }
 
@@ -72,7 +70,7 @@ export class CityPass {
     private readonly room: number;
     private readonly infos: Float32Array<ArrayBuffer>;
     private readonly info: GPUBuffer;
-    private sooner = 1;
+    private plain = false;
     private readonly count: number;
     private cull!: GPUComputePipeline;
     private pipelines!: Record<Target.Eye | Target.Environment | Target.Shadow, Kinds>;
@@ -90,7 +88,7 @@ export class CityPass {
         let base = 0;
         for (const m of meshes) {
             const { from, least, most: end } = m.leaves || NONE;
-            infos.set([m.center, m.radius, m.next, m.lodDistance, m.far, m.views, base, 1, from, least, end, m.fade], m.id * INFO);
+            infos.set([m.center, m.radius, m.next, m.lodDistance, m.far, m.views, base, 1, from, m.thin || least, end, m.fade], m.id * INFO);
             for (let v = 0; v < VIEWS; v++) empty.set([m.count, 0, m.first, 0, 0], (v * meshes.length + m.id) * ARGS);
             this.draws.push({ mesh: m.id, offset: base, views: m.views, kind: kindOf(m.name as MeshName, m.leaves != null) });
             base += most[m.id];
@@ -140,19 +138,16 @@ export class CityPass {
         this.cull = cull;
     }
 
-    /* How far the details are drawn, when the quality changes */
-    private reach(sooner: number): void {
-        if (sooner == this.sooner) return;
-        this.meshes.forEach(({ lodDistance, fine, leaves }, i) => {
-            this.infos[i * INFO + INFO_LOD] = fine && sooner < 1 ? 0 : lodDistance * sooner;
-            this.infos[i * INFO + INFO_GROWS] = (leaves || NONE).from * sooner;
-        });
-        this.sooner = sooner;
+    /* The finest meshes are for a large picture */
+    private reach(plain: boolean): void {
+        if (plain == this.plain) return;
+        this.plain = plain;
+        this.meshes.forEach(({ lodDistance, fine }, i) => { this.infos[i * INFO + INFO_LOD] = fine && plain ? 0 : lodDistance; });
         this.gpu.device.queue.writeBuffer(this.info, 0, this.infos);
     }
 
     findVisible(encoder: GPUCommandEncoder, views: Views, wanted: (view: number) => boolean): void {
-        this.reach(views.detail == 0 ? SOONER : 1);
+        this.reach(views.detail == 0);
         views.sendCulling(this.views, this.count, this.meshCount, this.room);
         encoder.copyBufferToBuffer(this.emptyArgs, 0, this.args, 0, this.args.size);
         const pass = encoder.beginComputePass({ label: "culling" });

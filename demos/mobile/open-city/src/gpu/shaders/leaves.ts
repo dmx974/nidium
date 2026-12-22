@@ -23,6 +23,8 @@ fn packed(id: u32, growth: f32, part: f32, second: bool) -> u32 {
 }
 fn whichOf(id: u32) -> u32 { return id & 0xffffu; }
 fn growthOf(id: u32) -> f32 { return f32((id >> 16u) & 511u) * ${MOST_GROWTH / 511}; }        // as a power of two
+const MOST = ${MOST_GROWTH}.0; const WIDEST = 0.5;
+fn widerOf(id: u32) -> f32 { return growthOf(id) / MOST * WIDEST; }       // what isn't a plant: how much is added around it, in meters
 fn partOf(id: u32) -> f32 { return f32((id >> 25u) & 63u) / 63.0; }
 // Where a corner of a leaf is. leaf: from its middle, and when it goes
 fn grown(p: vec3f, leaf: vec4f, id: u32) -> vec3f {

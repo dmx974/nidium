@@ -6,7 +6,7 @@
 import { TAU, clamp } from "../../core/math.ts";
 import { LEAF_REACH } from "../shaders/leaves.ts";
 
-export enum Material { Matte = 0, Metal = 1, Glass = 2, Lamp = 3, Leaf = 4, Bark = 5, Red = 6, Yellow = 7, Green = 8, Gloss = 11, Cloth = 12 }
+export enum Material { Matte = 0, Metal = 1, Glass = 2, Lamp = 3, Leaf = 4, Bark = 5, Red = 6, Yellow = 7, Green = 8, Wire = 9, Gloss = 11, Cloth = 12 }
 
 /* The views that show a mesh, as bits: the eye, the three cascades of the shadow, a face of the environment */
 export enum Views { Eye = 1, Near = 2, Middle = 4, Far = 8, Env = 16 }
@@ -18,6 +18,8 @@ export interface MeshOptions {
     far?: number;
     views?: number;
     leaves?: Leaves;
+    /* The radius of its thin parts: from far they get as wide as a pixel */
+    thin?: number;
 }
 
 /* The leaves of a plant grow from this many meters on; how much they have grown at least and at most in this level */
@@ -35,6 +37,7 @@ export interface Mesh {
     readonly far: number;
     readonly views: number;
     readonly leaves: Leaves | null;
+    readonly thin: number;
     /* The last part of its distance where the next one takes over, each one in a part of the pixels; 0: at once */
     fade: number;
     /* Too fine for a small picture */
@@ -163,7 +166,7 @@ export class MeshBuilder {
     private add(name: string, options: MeshOptions, first: number, count: number, center: number, radius: number): Mesh {
         if (options.leaves) this.leafEnd = this.vertexCount;
         const mesh: Mesh = {
-            id: this.meshes.length, name, first, count, center, radius, far: options.far || 1e9, views: options.views || 31, leaves: options.leaves || null,
+            id: this.meshes.length, name, first, count, center, radius, far: options.far || 1e9, views: options.views || 31, leaves: options.leaves || null, thin: options.thin || 0,
             fade: 0, fine: false, next: -1, lodDistance: 1e9
         };
         this.meshes.push(mesh);

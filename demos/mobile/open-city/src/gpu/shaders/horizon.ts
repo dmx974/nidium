@@ -11,7 +11,7 @@ const RAYS = ${RAYS}; const BINS = ${BINS}; const HORIZON_FAR = 640.0;
 // eye.w: the direction of the look around y; key.w: how far the rays go on each side of it, 0 when nothing is known;
 // near: until where the cascade before the middle and the far one is read, from the player; turns, goes: how much the eye
 // turns and how far it goes while each cascade is kept, 0 for one that is drawn at each frame
-struct Outlook { eye: vec4f, key: vec4f, player: vec4f, near: vec4f, box: vec4f, turns: vec4f, goes: vec4f };
+struct Outlook { eye: vec4f, key: vec4f, player: vec4f, near: vec4f, box: vec4f, turns: vec4f, goes: vec4f };      // box: how many, a pixel a meter away, how much sooner the levels come for it
 fn binOf(d: f32) -> f32 { return f32(BINS) * pow(clamp(d / HORIZON_FAR, 0.0, 1.0), 0.6); }
 `;
 

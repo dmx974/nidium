@@ -6,8 +6,15 @@ import { Material } from "../builder.ts";
 import type { MeshBuilder, Point } from "../builder.ts";
 
 /* The machine that cools a room, on its bracket: its pipe, its fan behind a grille */
-export function cooler(mb: MeshBuilder): void {
+export function cooler(mb: MeshBuilder, near: boolean): void {
     mb.paint(Material.Matte, 0.52, 0.51, 0.47, 0).box(0, 0, 0.21, 0.80, 0.54, 0.29);
+    if (!near) {
+        /* The grille over the dark is one gray from here */
+        mb.paint(Material.Matte, 0.13, 0.13, 0.125, 0).disk(-0.11, 0, 0.356, 0.21);
+        mb.paint(Material.Metal, 0.22, 0.17, 0.13, 0).box(-0.28, -0.34, 0.012, 0.03, 0.38, 0.024).box(0.28, -0.34, 0.012, 0.03, 0.38, 0.024);
+        mb.paint(Material.Matte, 0.42, 0.41, 0.38, 0).tube([[0.49, -0.16, 0.03, 0.017], [0.49, -1.25, 0.03, 0.017]], 4);
+        return;
+    }
     mb.paint(Material.Matte, 0.03, 0.03, 0.03, 0).disk(-0.11, 0, 0.356, 0.21);
     mb.paint(Material.Metal, 0.42, 0.42, 0.40, 0);
     for (let k = 0; k < 6; k++) ring(mb, -0.11, 0, 0.364, 0.035 + k * 0.034);
@@ -45,9 +52,9 @@ export function meters(mb: MeshBuilder): void {
     mb.paint(Material.Metal, 0.40, 0.40, 0.40, 0).cylinder(-0.12, 0.28, 0.05, 0.02, 2.6, 8).cylinder(0.50, 0.24, 0.05, 0.014, 2.64, 8);
 }
 
-export function dish(mb: MeshBuilder): void {
+export function dish(mb: MeshBuilder, near: boolean): void {
     mb.paint(Material.Metal, 0.4, 0.4, 0.4, 0).tube([[0, 0, 0, 0.018], [0, 0.02, 0.18, 0.018], [0, 0.20, 0.24, 0.018]], 6);
-    const rows = 5, sides = 18;
+    const rows = near ? 5 : 2, sides = near ? 18 : 8;
     mb.paint(Material.Matte, 0.50, 0.50, 0.48, 0);
     for (const face of [1, -1]) {
         const base = mb.vertexCount;
@@ -76,5 +83,5 @@ export function pole(mb: MeshBuilder, near: boolean): void {
 
 /* A wire between two points one meter apart along z, that hangs by one meter */
 export function wire(mb: MeshBuilder): void {
-    mb.paint(Material.Matte, 0.018, 0.018, 0.02, 0).tube(Array.from({ length: 13 }, (_, k): Point => { const t = k / 12; return [0, -4 * t * (1 - t), t - 0.5, 0.009]; }), 4);
+    mb.paint(Material.Wire, 0.018, 0.018, 0.02, 0).tube(Array.from({ length: 13 }, (_, k): Point => { const t = k / 12; return [0, -4 * t * (1 - t), t - 0.5, 0.009]; }), 4);
 }

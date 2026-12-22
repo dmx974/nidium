@@ -10,8 +10,8 @@ import { WGSL_WAVES_AT } from "./waves.ts";
 /* Stains, dead leaves */
 const WGSL_BITS = `
 fn stainsOf(p: vec2f, cell: f32, share: f32, least: f32, most: f32) -> f32 {       // round stains here and there: 1 in the middle
-    let q = p / cell; let k = floor(q); let h = hash22(k + 5.0); let r = mix(least, most, h.x * h.y); let c = (h - 0.5) * (1.0 - 2.0 * most / cell);
-    return (1.0 - smoothstep(0.55, 1.0, length((q - k - 0.5 - c) * cell + (tnoise(p * 0.9).rg - 0.5) * r * 0.9) / r)) * step(1.0 - share, hash21(k + 31.0));
+    let q = p / cell; let k = floor(q); if (hash21(k + 31.0) < 1.0 - share) { return 0.0; } let h = hash22(k + 5.0); let r = mix(least, most, h.x * h.y); let c = (h - 0.5) * (1.0 - 2.0 * most / cell);
+    return (1.0 - smoothstep(0.55, 1.0, length((q - k - 0.5 - c) * cell + (tnoise(p * 0.9).rg - 0.5) * r * 0.9) / r));
 }
 struct Bit { there: f32, c: vec3f };
 fn litter(p: vec2f, cell: f32, share: f32) -> Bit {                  // dead leaves, scraps of paper
@@ -22,10 +22,10 @@ fn litter(p: vec2f, cell: f32, share: f32) -> Bit {                  // dead lea
 }`;
 
 export const WGSL_GROUND = WGSL_LIGHT + WGSL_WAVES_AT + stuffBindings(0) + `
-struct VOut { @builtin(position) pos: vec4f, @location(0) wp: vec3f, @location(1) cur: vec4f, @location(2) prev: vec4f, @location(3) n: vec3f };
+struct VOut { @builtin(position) pos: vec4f, @location(0) wp: vec3f, @location(1) n: vec3f };
 @vertex fn vs(@location(0) xz: vec2f) -> VOut {
     var o: VOut; let p = vec3f(xz.x, groundHeight(xz), xz.y);
-    o.wp = p; o.pos = fr.viewProj * vec4f(p, 1.0); o.cur = fr.viewProjU * vec4f(p, 1.0); o.prev = fr.prevViewProj * vec4f(p, 1.0);
+    o.wp = p; o.pos = fr.viewProj * vec4f(p, 1.0);
     let e = 0.5; o.n = normalize(vec3f(groundHeight(xz - vec2f(e, 0.0)) - groundHeight(xz + vec2f(e, 0.0)), 2.0 * e, groundHeight(xz - vec2f(0.0, e)) - groundHeight(xz + vec2f(0.0, e))));
     return o;
 }
@@ -60,10 +60,17 @@ fn road(p: vec2f) -> Surf {
         let joint = line(pd, 0.0, 0.022, px + 0.004) * min(1.0, 0.03 / px); c = mix(c, vec3f(0.022), joint * 0.85); rough = mix(rough, 0.42, joint); bump *= 1.0 - 0.7 * joint;
     }
     // Cracks that wander, thin ones, and the ones that were sealed with tar
-    let worn = smoothstep(0.46, 0.62, n1.r * 0.6 + n1.g * 0.45); let d1 = wander(p, 0.031, 0.56); let w1 = 0.0035 + 0.006 * n3.r;
+    // A phone has no pixels for them from some meters on
+    let phone = fr.detail.x < 0.5; let fine = select(1.0, smoothstep(0.013, 0.008, px), phone);
+    if (fine > 0.0) {
+    let worn = fine * smoothstep(0.46, 0.62, n1.r * 0.6 + n1.g * 0.45); let d1 = wander(p, 0.031, 0.56); let w1 = 0.0035 + 0.006 * n3.r;
     let crack = (1.0 - smoothstep(w1, w1 + 0.004 + px, d1)) * min(1.0, 0.014 / px) * worn; c *= 1.0 - 0.80 * crack; ao *= 1.0 - 0.6 * crack; bump *= 1.0 - crack;
-    let d2 = wander(p.yx + 71.0, 0.017, 0.47); let seal = (1.0 - smoothstep(0.030, 0.036 + px, d2 + (n3.a - 0.5) * 0.012)) * min(1.0, 0.06 / px) * smoothstep(0.52, 0.58, tnoise(p * 0.0071).g);
+    }
+    let wide = select(1.0, smoothstep(0.024, 0.016, px), phone);
+    if (wide > 0.0) {
+    let d2 = wander(p.yx + 71.0, 0.017, 0.47); let seal = (1.0 - smoothstep(0.030, 0.036 + px, d2 + (n3.a - 0.5) * 0.012)) * min(1.0, 0.06 / px) * wide * smoothstep(0.52, 0.58, tnoise(p * 0.0071).g);
     c = mix(c, vec3f(0.024, 0.024, 0.026), seal * 0.9); rough = mix(rough, 0.36, seal); bump *= 1.0 - 0.85 * seal;
+    }
     if (!cross) {
         // Where the wheels go the stones are polished, between them the engines drip
         let lane = min(abs(la - 1.9), abs(la - 5.45)); let track = 1.0 - smoothstep(0.12, 0.46, abs(lane - 0.78) + (n2.r - 0.5) * 0.2); let mid = 1.0 - smoothstep(0.05, 0.50, lane + (n3.r - 0.5) * 0.3);
@@ -89,7 +96,7 @@ fn road(p: vec2f) -> Surf {
         if (edge > 0.0) { let q = grainOf(${Stuffs.Concrete}, p / 2.0); let cut = line(abs(fract(b / 3.0) - 0.5) * 3.0, 1.5, 0.006, px) * min(1.0, 0.012 / px); c = mix(c, vec3f(0.27, 0.26, 0.24) * (0.45 + 0.8 * q.lum) * (0.75 + 0.4 * n2.r) * (1.0 - 0.7 * cut), edge); rough = mix(rough, 0.86, edge); bump = mix(bump, q.slope * 0.8, edge); ao = mix(ao, q.ao, edge); }
         c *= 1.0 - 0.6 * line(la, RW - 0.455, 0.008, px) * min(1.0, 0.016 / px);
         let dust = smoothstep(RW - 1.5, RW - 0.02, la + (n2.r - 0.5) * 1.5) * (0.35 + 0.65 * n3.r); c = mix(c, vec3f(0.20, 0.165, 0.12) * (0.6 + 0.8 * g.mask), dust * 0.62); rough = mix(rough, 0.95, dust); bump *= 1.0 - 0.5 * dust;
-        let leaf = litter(p, 0.21, 0.05 + 0.34 * smoothstep(RW - 1.0, RW - 0.1, la) * smoothstep(0.35, 0.6, n2.r)); let seen = leaf.there * close; c = mix(c, leaf.c, seen); ao = mix(ao, 0.9, seen);
+        if (close > 0.0) { let leaf = litter(p, 0.21, 0.05 + 0.34 * smoothstep(RW - 1.0, RW - 0.1, la) * smoothstep(0.35, 0.6, n2.r)); let seen = leaf.there * close; c = mix(c, leaf.c, seen); ao = mix(ao, 0.9, seen); }
         // An iron cover now and then
         let mh = vec2f(a - 1.9 * sign(a) - 0.5, (fract(b / 27.0) - 0.5) * 27.0 + 3.0); let md = length(mh);
         if (md < 0.40) {
@@ -157,7 +164,7 @@ fn look(i: VOut) -> Surf {
     if (p.x < SHORE && abs(p.y) < Z1 + 8.0) { return sand(p, n); }
     return earth(p, n, i.wp.y);
 }
-@fragment fn fs(i: VOut) -> GOut { return gout(look(i), i.wp, i.pos.xy, i.cur, i.prev); }
+@fragment fn fs(i: VOut) -> GOut { return gout(look(i), i.wp, i.pos.xy, fr.viewProjU * vec4f(i.wp, 1.0), fr.prevViewProj * vec4f(i.wp, 1.0)); }
 @fragment fn env(i: VOut) -> @location(0) vec4f {
     let s = look(i); let v = normalize(fr.cam.xyz - i.wp);
     let c = s.albedo * (light.key.rgb * max(fr.key.y, 0.0) * cascade(i.wp, s.n, 2, 0.5) * 0.3183 + irradiance(s.n)) + lampLight(i.wp, s.n, v, s, s.albedo, vec3f(0.04));
@@ -168,10 +175,10 @@ export const WGSL_SLAB = WGSL_LIGHT + WGSL_WHICH + stuffBindings(1) + `
 struct Inst { a: vec4f, b: vec4f, c: vec4f, d: vec4f };
 @group(1) @binding(0) var<storage, read> insts: array<Inst>;
 struct VIn { @location(0) pos: vec3f, @location(1) n: vec4f, @location(2) col: vec4f, @location(3) id: u32 };
-struct VOut { @builtin(position) pos: vec4f, @location(0) wp: vec3f, @location(1) cur: vec4f, @location(2) prev: vec4f, @location(3) n: vec3f, @location(4) lp: vec3f, @location(5) @interpolate(flat) d: vec4f, @location(6) @interpolate(flat) size: vec4f };
+struct VOut { @builtin(position) pos: vec4f, @location(0) wp: vec3f, @location(1) n: vec3f, @location(2) lp: vec3f, @location(3) @interpolate(flat) d: vec4f, @location(4) @interpolate(flat) size: vec4f };
 @vertex fn vs(v: VIn) -> VOut {
     let i = insts[whichOf(v.id)]; var o: VOut; let p = v.pos * i.b.xyz + i.a.xyz;
-    o.wp = p; o.pos = fr.viewProj * vec4f(p, 1.0); o.cur = fr.viewProjU * vec4f(p, 1.0); o.prev = fr.prevViewProj * vec4f(p, 1.0);
+    o.wp = p; o.pos = fr.viewProj * vec4f(p, 1.0);
     o.n = v.n.xyz; o.lp = v.pos * i.b.xyz; o.d = i.d; o.size = vec4f(i.c.xy, v.col.a, 0.0); return o;
 }
 ${WGSL_BITS}
@@ -188,7 +195,8 @@ fn look(i: VOut) -> Surf {
     c *= 1.0 - 0.30 * smoothstep(0.05, 0.0, jt) * n2.r; c = mix(c, mix(vec3f(0.05, 0.045, 0.035), vec3f(0.06, 0.075, 0.025), step(0.55, n2.g)), joint * 0.9);
     let stain = smoothstep(0.60, 0.78, n2.r * 0.75 + n1.g * 0.30); c *= 1.0 - 0.32 * stain;
     let gum = stainsOf(p, 0.42, 0.34, 0.012, 0.030) * close; c = mix(c, vec3f(0.075, 0.07, 0.065), gum * 0.8); let spill = stainsOf(p + 7.7, 2.7, 0.22, 0.12, 0.55); c *= 1.0 - 0.34 * spill;
-    let broken = step(0.80, hash21(slabAt + 9.0)); let d1 = wander(p, 0.047, 0.55); let crack = (1.0 - smoothstep(0.0025, 0.0045 + px, d1)) * min(1.0, 0.009 / px) * broken; c *= 1.0 - 0.75 * crack;
+    var crack = 0.0; let fine = select(1.0, smoothstep(0.013, 0.008, px), fr.detail.x < 0.5);
+    if (fine > 0.0) { let broken = fine * step(0.80, hash21(slabAt + 9.0)); let d1 = wander(p, 0.047, 0.55); crack = (1.0 - smoothstep(0.0025, 0.0045 + px, d1)) * min(1.0, 0.009 / px) * broken; } c *= 1.0 - 0.75 * crack;
     let leaf = litter(p, 0.27, 0.035 + 0.12 * smoothstep(0.55, 0.7, n2.r)); 
     var s = surf(c, 0.86, normalize(vec3f((id.x - 0.5) * 0.016, 1.0, (id.y - 0.5) * 0.016))); s.ao = g.ao * (1.0 - 0.5 * joint) * (1.0 - 0.4 * crack);
     if (n.y < 0.5 || ed < 0.16) {
@@ -235,7 +243,7 @@ fn look(i: VOut) -> Surf {
 }
 fn line3(x: f32, c: f32, w: f32, fw: f32) -> f32 { return 1.0 - smoothstep(w - fw, w + fw, abs(x - c)); }
 fn line2(x: f32) -> f32 { return 1.0 - smoothstep(0.045, 0.065, abs(x)); }
-@fragment fn fs(i: VOut) -> GOut { return gout(look(i), i.wp, i.pos.xy, i.cur, i.prev); }
+@fragment fn fs(i: VOut) -> GOut { return gout(look(i), i.wp, i.pos.xy, fr.viewProjU * vec4f(i.wp, 1.0), fr.prevViewProj * vec4f(i.wp, 1.0)); }
 @fragment fn env(i: VOut) -> @location(0) vec4f {
     let s = look(i); let v = normalize(fr.cam.xyz - i.wp);
     let c = s.albedo * (light.key.rgb * max(fr.key.y, 0.0) * cascade(i.wp, s.n, 2, 0.5) * 0.3183 + irradiance(s.n)) + lampLight(i.wp, s.n, v, s, s.albedo, vec3f(0.04));

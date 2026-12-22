@@ -13,6 +13,10 @@ fn styleOf(k: i32) -> Style {
     if (k == 12) { return Style(3.8, 4.0, 0.0, vec2f(3.2, 2.2), 0.8, 0.0); }
     return Style(3.3, 3.7, 4.4, vec2f(2.1, 1.55), 0.85, 0.28);
 }
+// How much of a pixel, w wide at x, is between a and b: a thin thing fades into what is around it, it never comes and goes
+fn within(x: f32, a: f32, b: f32, w: f32) -> f32 { return clamp((min(x + 0.5 * w, b) - max(x - 0.5 * w, a)) / w, 0.0, 1.0); }
+// The same for a bar whose edge is at a distance d (under 0 on it)
+fn covers(d: f32, half: f32, w: f32) -> f32 { return within(d + half, -half, half, w); }
 /* What the years did to a wall. q: along and up, in meters; under: how far a sill or a ledge is above, in the drip of it */
 struct Worn { c: vec3f, slope: vec2f, rough: f32, ao: f32 };
 fn age(paint: vec3f, q: vec2f, seed: f32, under: f32, foot: f32, px: f32, amount: f32) -> Worn {
@@ -68,8 +72,22 @@ fn covered(i: VOut, k: i32) -> f32 {
     }
     return max(o, 0.45);
 }
+// The wall and its windows in one, with the light of both
+fn averaged(i: VOut) -> Surf {
+    let k = i32(i.kind.x + 0.5); let st = styleOf(k); let n = normalize(i.n); let y = i.lp.y + i.size.y * 0.5; let floors = floor((i.size.y - st.ground - 0.5) / st.fh);
+    let share = select(0.0, st.w.x * st.w.y / (st.bw * st.fh), y > st.ground && y < st.ground + floors * st.fh);
+    var s = surf(mix(select(i.ic.rgb * 0.86, vec3f(0.10, 0.11, 0.12) + i.ic.rgb * 0.25, k == 2), vec3f(0.02), share), mix(0.8, 0.30, share), n); s.sky = 1.0; s.f0 = mix(0.04, select(0.09, 0.24, k == 2), share); s.ao = 0.9;
+    s.emit = share * (ambient(i.wp + n * 0.6, n) * 0.11 + fr.env.x * vec3f(0.11, 0.085, 0.055)); return s;
+}
+fn blend(a: Surf, b: Surf, t: f32) -> Surf {
+    var s = a; s.albedo = mix(a.albedo, b.albedo, t); s.rough = mix(a.rough, b.rough, t); s.f0 = mix(a.f0, b.f0, t); s.emit = mix(a.emit, b.emit, t); s.ao = mix(a.ao, b.ao, t); s.metal = mix(a.metal, b.metal, t);
+    s.lit = mix(a.lit, b.lit, t); s.sky = mix(a.sky, b.sky, t); s.n = normalize(mix(a.n, b.n, t)); return s;
+}
 fn facade(i: VOut, v: vec3f) -> Surf {
-    var s = opened(i, v); if (abs(i.ln.y) > 0.5) { return s; }
+    if (abs(i.ln.y) > 0.5) { return opened(i, v); }
+    // Where a window is about as small as a pixel, the wall is one even thing
+    let even = smoothstep(0.30, 0.60, max(length(dpdx(i.lp)), length(dpdy(i.lp))) * fr.detail.w); var s: Surf;
+    if (even < 1.0) { s = opened(i, v); } else { s = averaged(i); } if (even > 0.0 && even < 1.0) { s = blend(s, averaged(i), even); }
     let o = covered(i, i32(i.kind.x + 0.5)); s.ao = max(s.ao * o, 0.40); s.emit *= mix(0.4 + 0.6 * o, 1.0, fr.env.x); return s;
 }
 fn opened(i: VOut, v: vec3f) -> Surf {
@@ -81,7 +99,7 @@ fn opened(i: VOut, v: vec3f) -> Surf {
     let cyl = i.kind.y > 0.5; let tl = vec3f(i.ln.z, 0.0, -i.ln.x); var w = abs(i.size.x * tl.x) + abs(i.size.z * tl.z); var u = dot(i.lp, tl) + w * 0.5;
     if (cyl) { let r = i.size.x * 0.5; w = 6.2831853 * r; u = r * (atan2(i.ln.x, i.ln.z) + 3.14159265); }
     let y = i.lp.y + i.size.y * 0.5; let hgt = i.size.y; let tt = rotY(tl, i.size.w); let vt = vec3f(dot(v, tt), v.y, max(dot(v, n), 0.04)); let lt = vec3f(dot(fr.key.xyz, tt), fr.key.y, dot(fr.key.xyz, n));
-    let fw = max(max(length(vec2f(dpdx(u), dpdy(u))), length(vec2f(dpdx(y), dpdy(y)))), 1e-4) * fr.detail.w; let far = clamp(fw / 0.42 - 0.35, 0.0, 1.0); let close = 1.0 - smoothstep(0.010, 0.040, fw);
+    let fw = max(max(length(vec2f(dpdx(u), dpdy(u))), length(vec2f(dpdx(y), dpdy(y)))), 1e-4) * fr.detail.w; let far = clamp(fw / 0.42 - 0.35, 0.0, 1.0); let phone = fr.detail.x < 0.5; let close = 1.0 - smoothstep(0.010, 0.040, fw);
     let shop = y < st.ground && st.ground > 0.0 && i.d.y > 0.5; let bays = max(1.0, round(w / select(st.bw, 4.6, shop))); let bw = w / bays; let bay = min(floor(u / bw), bays - 1.0);
     var fh = st.fh; var fl = floor((y - st.ground) / fh); var fy = y - st.ground - fl * fh; let floors = floor((hgt - st.ground - 0.5) / fh); if (y < st.ground) { fh = st.ground; fl = -1.0; fy = y; }
     let fx = u - bay * bw; let face = floor(i.ln.x * 2.0 + i.ln.z * 5.0); let id = hash31(vec3f(bay + seed * 91.0, fl + 3.0, seed * 57.0 + face));
@@ -94,9 +112,9 @@ fn opened(i: VOut, v: vec3f) -> Surf {
     // The wall
     var paint = base; var rough = 0.0; var metal = 0.0; var amount = 1.0; let top = hgt - y;
     if (k == 1) {
-        if (top < 2.2 && fract(top / 0.55) < 0.42 && top > 0.5) { paint = trim; } if (fl >= 0.0 && fy < 0.16) { paint = trim; }
-        if (abs(u - w * 0.5) < 0.9 + 0.8 * hash11(seed * 7.0) && w > 10.0 && y > st.ground) { paint = mix(hsv(vec3f(fract(seed * 3.1 + 0.05), 0.45, 0.62)), trim, step(0.5, fract(u / 0.36))); }
-    } else if (k == 4 && fl >= 0.0) { if (fy < 0.10) { paint = trim * 0.9; } }
+        if (top < 2.2 && top > 0.5) { paint = mix(paint, trim, mix(within(fract(top / 0.55), 0.0, 0.42, fw / 0.55), 0.42, smoothstep(0.3, 0.6, fw))); } if (fl >= 0.0) { paint = mix(paint, trim, within(fy, 0.0, 0.16, fw)); }
+        if (abs(u - w * 0.5) < 0.9 + 0.8 * hash11(seed * 7.0) && w > 10.0 && y > st.ground) { paint = mix(hsv(vec3f(fract(seed * 3.1 + 0.05), 0.45, 0.62)), trim, mix(within(fract(u / 0.36), 0.5, 1.0, fw / 0.36), 0.5, smoothstep(0.2, 0.4, fw))); }
+    } else if (k == 4 && fl >= 0.0) { paint = mix(paint, trim * 0.9, within(fy, 0.0, 0.10, fw)); }
     else if (k == 2) { paint = vec3f(0.10, 0.11, 0.12) + base * 0.25; rough = 0.35; metal = 0.6; amount = 0.25; } else if (k == 3) { paint = mix(paint, vec3f(0.62, 0.61, 0.58), 0.55); }
     if (shop && y > 3.62) { paint = mix(paint, trim, 0.6); }
     if (!open) {
@@ -104,11 +122,11 @@ fn opened(i: VOut, v: vec3f) -> Surf {
         let a = age(paint, vec2f(u, y), seed, select(under, -1.0, under > 8.0), y, fw, amount); var s = surf(a.c, max(a.rough, 0.3), n); s.ao = a.ao; s.metal = metal; if (rough > 0.0) { s.rough = rough; s.albedo = paint * (0.9 + 0.2 * tnoise(vec2f(u, y) * 0.1).r); }
         s.sky = smoothstep(25.0, 60.0, distance(i.wp, fr.cam.xyz)); var b = a.slope * (1.0 - far) * mix(0.3, 1.0, close) * select(1.0, 0.1, k == 2);
         if (!blank && k != 2) {
-            s.ao *= 0.80 + 0.20 * smoothstep(0.0, 0.35, edge); if (fl >= 0.0 && edge > 0.0 && edge < 0.10 && k == 1) { s.albedo = mix(s.albedo, trim * (0.8 + 0.4 * tnoise(q0 * 0.7).r), 0.8); b += select(vec2f(0.0, sign(q0.y - c.y)), vec2f(sign(q0.x - c.x), 0.0), e0.x > e0.y) * 0.5 * smoothstep(0.075, 0.10, edge); }
+            s.ao *= 0.80 + 0.20 * smoothstep(0.0, 0.35, edge); if (fl >= 0.0 && edge > 0.0 && edge < 0.10 && k == 1) { s.albedo = mix(s.albedo, trim * (0.8 + 0.4 * tnoise(q0 * 0.7).r), 0.8 * min(1.0, 0.10 / fw)); b += select(vec2f(0.0, sign(q0.y - c.y)), vec2f(sign(q0.x - c.x), 0.0), e0.x > e0.y) * 0.5 * smoothstep(0.075, 0.10, edge); }
             if (k == 4 && fl >= 0.0 && far < 0.9) {                     // shutters, half of the houses
-                let sx = abs(fx - c.x) - hw.x; if (sx > 0.03 && sx < 0.55 && abs(fy - c.y) < hw.y && hash11(seed * 13.0) > 0.4) { let f = fract(fy / 0.075); let rim = step(min(min(sx - 0.03, 0.55 - sx), hw.y - abs(fy - c.y)), 0.045); s.albedo = hsv(vec3f(fract(seed * 5.3 + 0.45), 0.4, 0.34)) * (0.75 + 0.35 * tnoise(q0 * 0.9 + id).r) * mix(0.55 + 0.6 * f, 1.0, rim); b = vec2f(0.0, select(0.35, 0.0, rim > 0.5)); s.rough = 0.6; }
+                let sx = abs(fx - c.x) - hw.x; if (sx > 0.03 && sx < 0.55 && abs(fy - c.y) < hw.y && hash11(seed * 13.0) > 0.4) { let f = fract(fy / 0.075); let rim = step(min(min(sx - 0.03, 0.55 - sx), hw.y - abs(fy - c.y)), 0.045); s.albedo = hsv(vec3f(fract(seed * 5.3 + 0.45), 0.4, 0.34)) * (0.75 + 0.35 * tnoise(q0 * 0.9 + id).r) * mix(mix(0.55 + 0.6 * f, 0.85, smoothstep(0.012, 0.035, fw)), 1.0, rim); b = vec2f(0.0, select(0.35, 0.0, rim > 0.5) * close); s.rough = 0.6; }
             }
-            if (fl >= 0.0 && e0.y > 0.0 && e0.y < 0.10 && fy < c.y && e0.x < 0.08) { s.albedo = trim * (0.72 + 0.4 * tnoise(q0 * 0.8).r); b = vec2f(0.0, 0.3); }      // the sill
+            if (fl >= 0.0 && e0.y > 0.0 && e0.y < 0.10 && fy < c.y && e0.x < 0.08) { s.albedo = mix(s.albedo, trim * (0.72 + 0.4 * tnoise(q0 * 0.8).r), min(1.0, 0.10 / fw)); b = vec2f(0.0, 0.3 * close); }      // the sill
         }
         if (shop && e0.x > 0.0 && y > 0.45 && y < 3.5) { b.x += sign(q0.x - c.x) * 0.6 * smoothstep(0.03, 0.0, e0.x); }
         s.n = normalize(n + tt * b.x + vec3f(0.0, b.y, 0.0)); return s;
@@ -122,14 +140,19 @@ fn opened(i: VOut, v: vec3f) -> Surf {
     let L = max(lt.z, 0.02); let g = q - c; let door = shop && hash11(id * 41.0) > 0.45; let thick = min(0.05, deep * 0.6); let q1 = q0 - slide * (deep - thick) - c; let b1 = bars(q1, hw, k, shop, door); let b2 = bars(g, hw, k, shop, door);
     let ls = q + lt.xy / L * deep; let es = max(abs(ls.x - c.x) - hw.x, abs(ls.y - c.y) - hw.y); let sunOn = mix(1.0 - smoothstep(-0.03, 0.03, es), 0.7, far) * step(0.0, lt.z);
     var handle = 1.0; if (door) { handle = max(abs(abs(q1.x - 0.72) - 0.0) - 0.014, abs(q1.y + 0.62) - 0.32); }
-    if ((b1 < 0.0 || b2 < 0.0 || handle < 0.0) && far < 0.7) {
-        let dark = k == 2 || shop; let front = b1 < 0.0 || handle < 0.0; let m = tnoise(q * 0.7 + id);
-        s.albedo = select(vec3f(0.58, 0.565, 0.53) * (0.75 + 0.35 * m.r), vec3f(0.055, 0.052, 0.050), dark); if (shop && hash11(floor(bay / 2.0) + seed * 9.0) > 0.6) { s.albedo = vec3f(0.42, 0.40, 0.37); } if (handle < 0.0) { s.albedo = vec3f(0.7); s.metal = 1.0; }
-        s.rough = 0.42; s.lit = sunOn; s.ao = select(0.45, 0.85, front); if (front) { s.n = normalize(n + (tt * sign(q1.x) + vec3f(0.0, sign(q1.y), 0.0)) * 0.25 * smoothstep(-0.012, 0.0, b1)); } else { s.albedo *= 0.55; } return s;
+    // The bars: what they are made of, and how much of the pixel they take. Under a pixel, the pane shows through them
+    let thin = fw > 0.022; let taken = select(0.0, max(covers(b1, 0.028, fw), 0.5 * covers(b2, 0.028, fw)), thin); var bar = s;
+    if (((b1 < 0.0 || b2 < 0.0 || handle < 0.0) && !thin) || taken > 0.0) {
+        let dark = k == 2 || shop; let front = b1 < 0.0 || handle < 0.0 || thin; let m = tnoise(q * 0.7 + id);
+        bar.albedo = select(vec3f(0.58, 0.565, 0.53) * (0.75 + 0.35 * m.r), vec3f(0.055, 0.052, 0.050), dark); if (shop && hash11(floor(bay / 2.0) + seed * 9.0) > 0.6) { bar.albedo = vec3f(0.42, 0.40, 0.37); } if (handle < 0.0 && !thin) { bar.albedo = vec3f(0.7); bar.metal = 1.0; }
+        bar.rough = 0.42; bar.lit = sunOn; bar.ao = select(0.45, 0.85, front);
+        if (!thin) { if (front) { bar.n = normalize(n + (tt * sign(q1.x) + vec3f(0.0, sign(q1.y), 0.0)) * 0.25 * smoothstep(-0.012, 0.0, b1)); } else { bar.albedo *= 0.55; } return bar; }
     }
     // The pane: a room behind, the city on it. No pane is quite flat, nor parallel to the next
     let night = fr.env.x; let day = ambient(i.wp + n * 0.6, n); let suite = select(1.0, 2.0, shop && bays > 1.5); let room0 = floor(bay / suite); let rid = select(hash11(id * 5.7 + 0.1), hash31(vec3f(room0 + seed * 91.0, 7.0, seed * 57.0 + face)), shop);
     var seen = day * 0.10;
+    // How much of the room is left out: on a phone it's an even light from some 50 m on, sooner upstairs, where one sees ceilings
+    let vague = max(far, select(0.0, smoothstep(select(0.012, 0.025, shop), select(0.022, 0.045, shop), fw), phone));
     if (far < 0.95) {
         var r: Room; r.size = vec3f(bw * suite, select(fh - 0.25, 3.75, shop), select(4.2, 6.6, shop)); r.id = rid; r.px = fw;
         r.on = select(step(0.58, hash11(rid * 31.0 + 0.7)) * night * 0.75, mix(0.42, 0.72, night) * step(0.08, hash11(rid * 3.0)), shop); r.day = day; r.sun = light.key.rgb * 0.3183 * 0.8 * sunOn; r.l = vec3f(lt.xy, -lt.z);
@@ -137,7 +160,7 @@ fn opened(i: VOut, v: vec3f) -> Surf {
         r.kind = i32(rid * 4.999); if (shop && k == 1 && room0 == floor(bays * 0.5 / suite) && !cyl) { r.kind = 5; }
         let x = fx + (bay - room0 * suite) * bw - slide.x * deep; let o = vec3f(x, q.y, 0.0); r.hole = vec4f(c.x + (bay - room0 * suite) * bw, c.y, hw);
         if (shop && lt.z > 0.0 && fr.detail.x > 0.5) { r.sun *= cascade(i.wp + n * 0.1 + tt * lt.x / L * 0.4, n, select(1, 0, distance(i.wp, fr.player.xyz) < fr.split.x * 0.8), 0.3); }
-        seen = mix(seenIn(o, vec3f(-vt.xy, vt.z), r, shop), day * 0.12 + night * 0.25 * r.on, far);
+        let even = day * 0.12 + night * 0.25 * r.on * select(vec3f(1.0), vec3f(1.45, 0.98, 0.56), phone); if (vague < 1.0) { seen = mix(seenIn(o, vec3f(-vt.xy, vt.z), r, shop), even, vague); } else { seen = even; }
         if (!shop && k != 2) { let dr = drapes(g, hw, id, close); let through = day * 0.55 + light.key.rgb * sunOn * L * 0.12 + vec3f(1.0, 0.66, 0.36) * r.on * 0.55; seen = mix(seen, dr.rgb * through, dr.a); }
         if (shop) {                                                      // a paper on the pane, the name of nobody
             let bill = hash22(vec2f(id * 7.0, 2.0)); let bq = abs(g - vec2f((bill.x - 0.5) * hw.x * 1.4, -0.55 + 0.5 * bill.y)) - vec2f(0.15, 0.21); if (max(bq.x, bq.y) < 0.0 && bill.y > 0.55 && !door) { let ln = step(0.45, fract(g.y / 0.035)) * step(bq.y, -0.05) * step(bq.x, -0.025 - 0.08 * hash11(floor(g.y / 0.035))); seen = mix(vec3f(0.60, 0.58, 0.52), vec3f(0.12), ln * close) * (day * 0.9 + light.key.rgb * sunOn * L * 0.25); }
@@ -146,6 +169,9 @@ fn opened(i: VOut, v: vec3f) -> Surf {
     let pane = vec2f(sign(g.x), step(0.78, g.y)); let wob = (hash22(vec2f(bay * 3.0 + seed * 9.0 + pane.x, fl + pane.y * 0.5)) - 0.5) * select(0.010, 0.022, k == 2) + (tnoise(vec2f(u, y) * 0.045).rg - 0.5) * select(0.02, 0.008, shop);
     let smear = tnoise(vec2f(u, y) * vec2f(0.6, 0.23) + id); let film = 0.05 * smear.r + 0.10 * smoothstep(0.35, 0.0, y) ; let glassy = select(vec3f(0.90, 0.96, 0.93), mix(vec3f(0.55, 0.75, 0.80), base, 0.5), k == 2);
     s.n = normalize(n + tt * wob.x + vec3f(0.0, wob.y, 0.0)); s.albedo = vec3f(0.22, 0.20, 0.17) * film * 2.0; s.rough = 0.04 + 0.05 * smear.g; s.metal = 0.0; s.f0 = select(0.09, 0.24, k == 2); s.emit = seen * glassy * (1.0 - film); s.lit = sunOn; s.ao = 1.0; s.porous = 0.0;
-    s.sky = max(s.sky, select(select(0.35, 0.0, shop), 0.7, k == 2)); if (k == 2 && fy < st.sill - 0.05) { s.emit *= 0.1; } return s;
+    s.sky = max(s.sky, select(select(0.35, 0.0, shop), 0.7, k == 2)); if (k == 2 && fy < st.sill - 0.05) { s.emit *= 0.1; }
+    // From far a pane is as rough as what its pixel has of it
+    s.rough = mix(s.rough, 0.22, far); if (taken > 0.0) { s.albedo = mix(s.albedo, bar.albedo, taken); s.rough = mix(s.rough, bar.rough, taken); s.f0 = mix(s.f0, 0.04, taken); s.emit *= 1.0 - taken; s.ao = mix(1.0, bar.ao, taken); }
+    return s;
 }
 `;
