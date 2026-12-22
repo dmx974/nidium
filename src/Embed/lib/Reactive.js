@@ -25,7 +25,9 @@
 let s_Active      = null;   /* The computed or effect being evaluated */
 let s_BatchDepth  = 0;
 let s_Scheduled   = false;
-const s_Queue     = new Set();
+/* The effects to run, each once (effect._queued). The two lists take turns : flush() runs one, the other fills */
+let s_Queue       = [];
+let s_Spare       = [];
 
 const IS_SIGNAL = Symbol("signal");
 
@@ -155,7 +157,7 @@ function notify(source) {
 }
 
 function schedule() {
-    if (s_Scheduled || s_BatchDepth > 0 || s_Queue.size == 0) {
+    if (s_Scheduled || s_BatchDepth > 0 || s_Queue.length == 0) {
         return;
     }
 
@@ -170,24 +172,39 @@ function flush() {
     let rounds = 0;
     let error  = null;
 
-    while (s_Queue.size > 0) {
+    while (s_Queue.length > 0) {
+        const effects = s_Queue;
+
         if (++rounds > 100) {
-            s_Queue.clear();
+            for (const effect of effects) {
+                effect._queued = false;
+            }
+            effects.length = 0;
             console.error("Reactive : effects keep changing their own sources, stopped after 100 rounds");
             break;
         }
 
-        const effects = Array.from(s_Queue);
-        s_Queue.clear();
+        s_Queue = s_Spare;
+        s_Spare = null;
 
-        for (const effect of effects) {
+        for (let i = 0; i < effects.length; i++) {
+            const effect = effects[i];
+
             effect._queued = false;
+            if (effect._stopped) {
+                continue;
+            }
             try {
-                effect._runIfChanged();
+                if (sourcesChanged(effect)) {
+                    effect.run();
+                }
             } catch (e) {
                 error = error || e;
             }
         }
+
+        effects.length = 0;
+        s_Spare        = effects;
     }
 
     if (error) {
@@ -329,8 +346,10 @@ class Computed {
 Computed.prototype[IS_SIGNAL] = true;
 
 class Effect {
-    constructor(fn) {
+    /* |plain| : |fn| cleans nothing up, it's called without onCleanup and what it returns is nothing (a binding) */
+    constructor(fn, plain) {
         this._fn      = fn;
+        this._plain   = plain;
         this._reads   = null;
         this._cursor  = null;
         this._run     = 0;
@@ -347,13 +366,7 @@ class Effect {
         }
 
         this._queued = true;
-        s_Queue.add(this);
-    }
-
-    _runIfChanged() {
-        if (!this._stopped && sourcesChanged(this)) {
-            this.run();
-        }
+        s_Queue.push(this);
     }
 
     run() {
@@ -371,9 +384,13 @@ class Effect {
         s_Active = this;
         beginReads(this);
         try {
-            const ret = this._fn(this._onCleanup || (this._onCleanup = (cleanup) => { this._cleanup = cleanup; }));
-            if (typeof ret == "function") {
-                this._cleanup = ret;
+            if (this._plain) {
+                this._fn();
+            } else {
+                const ret = this._fn(this._onCleanup || (this._onCleanup = (cleanup) => { this._cleanup = cleanup; }));
+                if (typeof ret == "function") {
+                    this._cleanup = ret;
+                }
             }
         } finally {
             s_Active = previous;
@@ -390,8 +407,8 @@ class Effect {
             return;
         }
 
+        /* Still in the queue when it waited there : flush() leaves it out */
         this._stopped = true;
-        s_Queue.delete(this);
         unsubscribe(this);
 
         if (this._cleanup) {
@@ -436,13 +453,23 @@ function toValue(source) {
 
 /* Runs |fn| now, then each time what it read changes. Returns the function that stops it. */
 function watchEffect(fn) {
-    const effect = new Effect(fn);
+    const effect = new Effect(fn, false);
     effect.run();
 
     return () => effect.stop();
 }
 
 const effect = watchEffect;
+
+/* watchEffect() for the bindings of the templates : |fn| cleans nothing up, the scope that runs now stops it */
+function follow(fn) {
+    const effect = new Effect(fn, true);
+
+    if (s_Scope) {
+        s_Scope.push(effect);
+    }
+    effect.run();
+}
 
 /*
     Calls |callback(value, oldValue, onCleanup)| when |source| changes : a
@@ -494,7 +521,7 @@ function watch(source, callback, options = {}) {
         if (options.once) {
             Promise.resolve().then(() => stop());
         }
-    });
+    }, false);
 
     effect.run();
     stop = () => effect.stop();
@@ -566,34 +593,9 @@ function nextTick(fn) {
 const s_Proxies  = new WeakMap();
 const IS_REACTIVE = Symbol("reactive");
 const RAW         = Symbol("raw");
+const HANDLER     = Symbol("handler");
 
-function keySource(target, key) {
-    let sources = s_KeySources.get(target);
-    if (!sources) {
-        sources = new Map();
-        s_KeySources.set(target, sources);
-    }
-
-    let source = sources.get(key);
-    if (!source) {
-        source = new Ref(undefined);
-        sources.set(key, source);
-    }
-
-    return source;
-}
-const s_KeySources = new WeakMap();
-const ITERATE = Symbol("iterate");
-
-/* A key that nothing read has no source: nobody is to tell */
-function keyChanged(target, key) {
-    const sources = s_KeySources.get(target), source = sources && sources.get(key);
-
-    if (source) {
-        source._version++;
-        notify(source);
-    }
-}
+const s_Has = Object.prototype.hasOwnProperty;
 
 /*
     A native object (a canvas, an element, an Image, a Date, a Map, a typed array) works on itself only : its
@@ -627,6 +629,299 @@ function isNative(target) {
     return native;
 }
 
+/* An array index as the key of a trap : "12" */
+const INDEX = /^(?:0|[1-9]\d*)$/;
+
+/* The traps of a reactive object, with the source of each key that was read */
+class Reactive {
+    constructor(target) {
+        this.isArray = Array.isArray(target);
+        this.sources = null;            /* key -> its source */
+        this.all     = null;            /* The source of who reads the keys, or the whole list */
+        this.plain   = this.isArray ? true : undefined;    /* It has no accessor : see isPlain() */
+    }
+
+    source(key) {
+        const sources = this.sources || (this.sources = new Map());
+        let source = sources.get(key);
+
+        if (!source) {
+            sources.set(key, source = new Ref(undefined));
+        }
+
+        return source;
+    }
+
+    trackAll() {
+        track(this.all || (this.all = new Ref(undefined)));
+    }
+
+    /* A key that nothing read has no source: nobody is to tell */
+    changed(key) {
+        const source = this.sources && this.sources.get(key);
+
+        if (source) {
+            source._version++;
+            notify(source);
+        }
+    }
+
+    allChanged() {
+        if (this.all) {
+            this.all._version++;
+            notify(this.all);
+        }
+    }
+
+    /* The indexes from |from| have other values, and the list another length (|length| was the one before) */
+    moved(target, from, length) {
+        if (this.sources) {
+            for (const [key, source] of this.sources) {
+                if (INDEX.test(key) ? +key >= from : key === "length" && target.length !== length) {
+                    source._version++;
+                    notify(source);
+                }
+            }
+        }
+        this.allChanged();
+    }
+
+    /*
+        True when nothing of |t| is an accessor : its properties are then read and written at once, where one with
+        a getter or a setter needs Reflect to run it with the proxy (what it reads is followed)
+    */
+    isPlain(t) {
+        if (this.plain === undefined) {
+            this.plain = Object.getPrototypeOf(t) === Object.prototype || Object.getPrototypeOf(t) === null;
+            for (const key of this.plain ? Object.getOwnPropertyNames(t) : []) {
+                const d = Object.getOwnPropertyDescriptor(t, key);
+                if (d.get || d.set) this.plain = false;
+            }
+        }
+        return this.plain;
+    }
+
+    get(t, key, receiver) {
+        if (typeof key == "symbol") {
+            if (key === IS_REACTIVE) return true;
+            if (key === RAW) return t;
+            if (key === HANDLER) return this;
+            if (key === Symbol.iterator && this.isArray && t[key] === Array.prototype.values) {
+                return LIST_METHODS.values;
+            }
+            return Reflect.get(t, key, receiver);
+        }
+
+        const value = this.isPlain(t) ? t[key] : Reflect.get(t, key, receiver);
+
+        if (this.isArray && typeof value == "function") {
+            /* map, filter, push... are the ones of the list itself */
+            if (s_Has.call(LIST_METHODS, key) && value === Array.prototype[key]) {
+                return LIST_METHODS[key];
+            }
+            if (s_Active) this.trackAll();
+        }
+        if (s_Active) {
+            track(this.source(key));
+        }
+
+        return value && typeof value == "object" && !isRef(value) ? reactive(value) : value;
+    }
+
+    set(t, key, value, receiver) {
+        const had    = s_Has.call(t, key);
+        const old    = t[key];
+        const raw    = value && typeof value == "object" && value[RAW] || value;
+        const length = this.isArray ? t.length : 0;
+        const ret    = this.isPlain(t) ? Reflect.set(t, key, raw) : Reflect.set(t, key, raw, receiver);
+
+        if (!had || !Object.is(old, raw)) {
+            this.changed(key);
+
+            /* An index past the end grows the array, a smaller length drops its last indexes */
+            if (this.isArray && t.length !== length) {
+                if (key !== "length") this.changed("length");
+                else this.moved(t, t.length, t.length);
+            }
+
+            this.allChanged();
+        }
+
+        return ret;
+    }
+
+    defineProperty(t, key, descriptor) {
+        if (descriptor.get || descriptor.set) this.plain = false;
+        return Reflect.defineProperty(t, key, descriptor);
+    }
+
+    deleteProperty(t, key) {
+        const had = s_Has.call(t, key);
+        const ret = Reflect.deleteProperty(t, key);
+
+        if (had) {
+            this.changed(key);
+            this.allChanged();
+        }
+
+        return ret;
+    }
+
+    ownKeys(t) {
+        if (s_Active) this.trackAll();
+        return Reflect.ownKeys(t);
+    }
+
+    has(t, key) {
+        if (s_Active) track(this.source(key));
+        return Reflect.has(t, key);
+    }
+}
+
+/*
+    The methods of a reactive list. Through the traps each item of a list is a call and a source : a list of ten
+    thousand rows had ten thousand sources to read it once, and shift() wrote every item again. Here they work on
+    the list itself : who reads it follows it as a whole, and what changes it says so once.
+*/
+const LIST_METHODS = Object.create(null);
+
+{
+    const reads = (list) => {
+        if (s_Active) list[HANDLER].trackAll();
+        return list[RAW];
+    };
+
+    /* What takes a function : it's given the items as they are read from the list */
+    for (const name of ["forEach", "map", "some", "every", "findIndex", "findLastIndex", "flatMap"]) {
+        LIST_METHODS[name] = function(fn, self) {
+            return reads(this)[name]((item, i) => fn.call(self, reactive(item), i, this));
+        };
+    }
+    for (const name of ["find", "findLast"]) {
+        LIST_METHODS[name] = function(fn, self) {
+            return reactive(reads(this)[name]((item, i) => fn.call(self, reactive(item), i, this)));
+        };
+    }
+    LIST_METHODS.filter = function(fn, self) {
+        return reads(this).filter((item, i) => fn.call(self, reactive(item), i, this)).map(reactive);
+    };
+    for (const name of ["reduce", "reduceRight"]) {
+        LIST_METHODS[name] = function(fn, ...initial) {
+            let first = !initial.length;
+            return reads(this)[name]((all, item, i) => {
+                if (first) {
+                    first = false;
+                    all   = reactive(all);
+                }
+                return fn(all, reactive(item), i, this);
+            }, ...initial);
+        };
+    }
+
+    /* An item can be asked by what it is, or by what the list gives for it */
+    for (const name of ["includes", "indexOf", "lastIndexOf"]) {
+        LIST_METHODS[name] = function(item, ...from) {
+            return reads(this)[name](toRaw(item), ...from);
+        };
+    }
+    LIST_METHODS.slice = function(...range) {
+        return reads(this).slice(...range).map(reactive);
+    };
+    class ListIterator extends Iterator {
+        constructor(list) {
+            super();
+            this._list = list;
+            this._at   = 0;
+        }
+
+        next() {
+            return this._at < this._list.length ? { value: reactive(this._list[this._at++]), done: false }
+                                                : { value: undefined, done: true };
+        }
+    }
+    LIST_METHODS.values = function() {
+        return new ListIterator(reads(this));
+    };
+
+    /* What changes the list, from an index on */
+    const changes = (name, from, result) => {
+        LIST_METHODS[name] = function(...args) {
+            const list = this[RAW], length = list.length, start = from(list, args);
+            const ret  = list[name](...args);
+
+            if (start < length || list.length !== length) {
+                this[HANDLER].moved(list, start, length);
+            }
+
+            return result(ret, this);
+        };
+    };
+    const asIs = (value) => value, item = (value) => reactive(value), list = (value, self) => self;
+
+    changes("push", (l, args) => { args.forEach((v, i) => { args[i] = toRaw(v); }); return l.length; }, asIs);
+    changes("unshift", (l, args) => { args.forEach((v, i) => { args[i] = toRaw(v); }); return args.length ? 0 : l.length; }, asIs);
+    changes("pop", (l) => Math.max(l.length - 1, 0), item);
+    changes("shift", () => 0, item);
+    changes("reverse", () => 0, list);
+    changes("splice", (l, args) => {
+        for (let i = 2; i < args.length; i++) args[i] = toRaw(args[i]);
+        const at = Math.trunc(+args[0]) || 0;
+        const start = at < 0 ? Math.max(l.length + at, 0) : Math.min(at, l.length);
+        /* Nothing goes nor comes : nothing changed */
+        return args.length == 0 || (args.length == 2 && !(args[1] > 0)) ? l.length : start;
+    }, (removed) => removed.map(reactive));
+    changes("sort", (l, args) => {
+        const by = args[0];
+        if (by) args[0] = (a, b) => by(reactive(a), reactive(b));
+        return 0;
+    }, list);
+}
+
+/* What reading |value| from a reactive object gives */
+const wrap = (value) => value && typeof value == "object" && !isRef(value) ? reactive(value) : value;
+
+const REFS = Symbol("refs");
+
+/*
+    The class of the reactive objects that have |keys|, and no other : accessors over a ref for each key, which the
+    engine compiles as it does the ones of any class, where reactive() calls a trap for each key it reads. It's what
+    the props of a component are. new Record(refs) takes the refs, by their keys (wrap() gives what they hold).
+*/
+function recordClass(keys) {
+    const descriptors = {};
+
+    for (const key of keys) {
+        const name = JSON.stringify(key);
+
+        descriptors[key] = Object.assign({ enumerable: true, configurable: true }, new Function("REFS", "wrap", `return {
+            get: function() { return this[REFS][${name}].value; },
+            set: function(value) { this[REFS][${name}].value = wrap(value); }
+        };`)(REFS, wrap));
+    }
+
+    return class Record {
+        constructor(refs) {
+            Object.defineProperty(this, REFS, { value: refs });
+            Object.defineProperties(this, descriptors);
+        }
+
+        get [IS_REACTIVE]() { return true; }
+
+        get [RAW]() {
+            const raw = {};
+            for (const key of Object.keys(this)) raw[key] = toRaw(this[REFS][key].peek());
+            return raw;
+        }
+    };
+}
+
+/* An effect that reads a whole list, or all of an object, follows it with one source */
+function trackAll(object) {
+    if (s_Active && object && object[HANDLER]) {
+        object[HANDLER].trackAll();
+    }
+}
+
 function reactive(target) {
     if (!target || typeof target != "object") {
         return target;
@@ -641,70 +936,7 @@ function reactive(target) {
         return target;
     }
 
-    proxy = new Proxy(target, {
-        get(t, key, receiver) {
-            if (key === IS_REACTIVE) return true;
-            if (key === RAW) return t;
-
-            const value = Reflect.get(t, key, receiver);
-
-            if (typeof key == "symbol") {
-                return value;
-            }
-
-            if (s_Active) {
-                track(keySource(t, key));
-
-                if (typeof value == "function" && Array.isArray(t)) {
-                    /* map, filter, length... depend on the whole array */
-                    track(keySource(t, ITERATE));
-                }
-            }
-
-            return value && typeof value == "object" && !isRef(value) ? reactive(value) : value;
-        },
-        set(t, key, value, receiver) {
-            const had = Object.prototype.hasOwnProperty.call(t, key);
-            const old = t[key];
-            const raw = value && value[RAW] ? value[RAW] : value;
-            const length = Array.isArray(t) ? t.length : 0;
-            const ret = Reflect.set(t, key, raw, receiver);
-
-            if (!had || !Object.is(old, raw)) {
-                keyChanged(t, key);
-
-                /* An index past the end grows the array : push() then sets the
-                   length to the value it already has */
-                if (key !== "length" && Array.isArray(t) && t.length !== length) {
-                    keyChanged(t, "length");
-                }
-
-                keyChanged(t, ITERATE);
-            }
-
-            return ret;
-        },
-        deleteProperty(t, key) {
-            const had = Object.prototype.hasOwnProperty.call(t, key);
-            const ret = Reflect.deleteProperty(t, key);
-
-            if (had) {
-                keyChanged(t, key);
-                keyChanged(t, ITERATE);
-            }
-
-            return ret;
-        },
-        ownKeys(t) {
-            if (s_Active) track(keySource(t, ITERATE));
-            return Reflect.ownKeys(t);
-        },
-        has(t, key) {
-            if (s_Active) track(keySource(t, key));
-            return Reflect.has(t, key);
-        }
-    });
-
+    proxy = new Proxy(target, new Reactive(target));
     s_Proxies.set(target, proxy);
 
     return proxy;
@@ -751,7 +983,8 @@ function effectScope() {
         },
         stop() {
             for (const stop of stops.splice(0)) {
-                stop();
+                /* An effect (follow()), or a function */
+                if (stop instanceof Effect) stop.stop(); else stop();
             }
         }
     };
@@ -773,6 +1006,7 @@ module.exports = {
     watchEffect: (fn) => scoped(watchEffect(fn)),
     effect:      (fn) => scoped(effect(fn)),
     untrack, batch, nextTick, effectScope,
+    _follow: follow, _trackAll: trackAll, _wrap: wrap, _recordClass: recordClass, _Ref: Ref,
     /* fn is called when the scope that runs now is stopped (nothing without one) */
     onScopeDispose: scoped,
     signal:      ref,
