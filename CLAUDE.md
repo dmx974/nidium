@@ -2213,8 +2213,16 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   application on `WM_NCACTIVATE`/`WM_NCPAINT`/`WM_SETTEXT`, which `WindowProc` (`WindowsUIInterface.cpp`) prevents.
   SDL limits the size of the window with the frame of its style (`WM_GETMINMAXINFO`): `removeFrameFromSizes()`.
 - Don't change the text of an element from a `paint()`: post it (`setTimeout`), what it asks is lost otherwise.
-- Sound: `require("Sound")` (`docs/en/guide/media/sound.md`) is a procedural engine, frontend only. `SoundCore.js` is
-  one self-contained function sent as text to a custom source node: it runs on the audio thread and can use nothing
+- Sound: `require("Sound")` (`docs/en/guide/media/sound.md`) is a procedural engine, frontend only. Since 2026-12-22
+  the engine is native: `src/AV/SoundEngine.cpp`, a node of the audio graph (`"sound-engine"`,
+  `Binding/JSAudioNodeSoundEngine.cpp`) whose blocks never enter JS. The commands of `Sound.js` stay JS objects,
+  converted once on the main thread (`Binding/JSSoundEngine.cpp`, which is also the `SoundEngine` class that renders
+  without audio). It's the port of `SoundCore.js`, which stays the reference and the fallback (`Sound.native = false`,
+  `NIDIUM_JS_SOUND=1`): **change both**, in the same order (the random numbers), and `AV/Sound.js` compares them
+  sample by sample. No multiplication is fused with an addition there
+  (a pragma, and `-ffp-contract=off`): a note then falls on another sample now and then.
+  A game's sound is 1.3 % of a core of an M3 Max; in `SoundCore.js` 6 %, and 74 % without the JIT (iOS).
+  `SoundCore.js` is one self-contained function sent as text to a custom source node: it runs on the audio thread and can use nothing
   outside itself. Its master ends 6 dB under the limiter (never over -7 dBFS). A demo gets its sound from one script
   next to it (`audio.js`, `score.js`) that listens to the events the demo exposes, never the other way round;
   `node tools/sound/check-demos.js` must report 0 problems after a change. Runs with `NIDIUM_BACKGROUND=1` are
