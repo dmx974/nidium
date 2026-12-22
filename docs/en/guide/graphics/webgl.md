@@ -50,6 +50,42 @@ gl.clear(gl.COLOR_BUFFER_BIT);
   and your textures with `gl.drawingBufferWidth` and `gl.drawingBufferHeight`, not with the size of the canvas.
 - A canvas nothing was drawn in since the last frame costs nothing: the window isn't drawn again.
 
+## The same picture on every display
+
+A display has 1, 2 or 3 pixels per point. An application should show the same picture on all of them, only
+sharper where there are more pixels. Ask for the pixels of the display, and keep in points whatever has a size
+the eye sees:
+
+```js
+const gl = canvas.getContext("webgl2", { pixelRatio: window.devicePixelRatio || 1 });
+
+function resize() {
+    const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;  // the pixels
+    ratio = w / canvas.width;                                      // what the shaders call u_ratio
+    gl.viewport(0, 0, w, h);
+}
+```
+
+- **Viewport, scissor and the textures of the whole scene** have the size of the drawing buffer. The layout, the
+  mouse, picking and the projection stay in points.
+- **Points**: `gl_PointSize` is in pixels. Work it out and clamp it in points, then multiply it by the ratio.
+- **Lines**: `gl.LINES` are one pixel wide whatever is asked, so half a point with a ratio of 2. Draw thin quads
+  one point wide when the ratio is over 1. A line of a shader whose width comes from `fwidth()` takes
+  `fwidth(x) * u_ratio`; an edge that `fwidth()` only smooths can stay as it is.
+- **Grain and patterns** made from `gl_FragCoord`: `floor(gl_FragCoord.xy / u_ratio) + 0.5` keeps their size.
+- **Blurs** (bloom, depth of field, ambient occlusion, haze, soft reflections): size their textures in points.
+  They are as wide as before and cost the same, and nothing in them is sharp enough to need the pixels. What
+  they read of the scene must cover all its pixels: reduce the scene to one pixel per point first (four
+  bilinear reads, a quarter of a point apart each way). A blur read from a mipmap takes `log2(u_ratio)` levels more.
+- **Antialiasing**: with 2 pixels per point, 2 samples a pixel smooth an edge at least as well as 4 did with one.
+
+The drawing buffer of a display with 2 pixels per point has four times the pixels, so a heavy fragment shader costs
+four times more. Lower the ratio for such a scene rather than its look: `Math.min(window.devicePixelRatio, 1.5)`.
+
+`NIDIUM_DEVICE_PIXEL_RATIO=2 nidium index.nml` makes `window.devicePixelRatio` answer 2 on any machine. The canvases
+that ask for it get twice the pixels each way, in the same window: take a picture with 1 and with 2, and compare
+them.
+
 ## Arguments and errors
 
 The methods take their arguments as Web IDL says, like a browser:

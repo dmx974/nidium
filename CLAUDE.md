@@ -1909,6 +1909,13 @@ The binding of the ANGLE implementation (`Binding/JSWebGL.{h,cpp}` and what is g
   per point (a viewport of the size of the canvas, a framebuffer texture of that size, which is most of the
   demos) drew four times too big on a Mac, and twice too big in its own framebuffers. The cost is a 3D picture
   that is softer on such a display until its application asks. A WebGPU canvas isn't changed.
+  **Decided with the user on 2026-12-22: the picture is the same on every platform, only sharper where the
+  display has more pixels.** The default stays 1, and every WebGL demo asks for the ratio of the display and
+  keeps in points what has a size the eye sees (points, lines, grain, blurs): the rules are in
+  `docs/en/guide/graphics/webgl.md`, "The same picture on every display". A new demo does the same, and is
+  compared with `NIDIUM_DEVICE_PIXEL_RATIO` 1 and 2 before it's committed: same picture, same brightness, and
+  the pixels of before at 1. The `getContext()` of an element of the framework passes its attributes on since
+  that day (`framework/elements/element.js`): a `<canvas>` of an NML never got what it asked for.
 - `getContext("webgl")` and `"experimental-webgl"` give WebGL 1, `"webgl2"` WebGL 2 (of ANGLE, or of
   `JSWebGL2Legacy.cpp` with the OpenGL of the system; upstream's OpenGL binding gives null, where it gave a
   WebGL 1 context before, and what asks for it believes what it gets). A canvas has one context: asking

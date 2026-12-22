@@ -123,7 +123,10 @@ you.
   canvas multiplied by it (400x200 for a ratio of 2), and everything is still in pixels of the buffer: use
   `gl.drawingBufferWidth` and `gl.drawingBufferHeight`, never `canvas.width`, for the viewport, the scissor,
   the uniforms that hold a resolution and the textures you render to. Any number from 0.125 to 8 is taken
-  (0.5 draws a heavy shader on a quarter of the pixels).
+  (0.5 draws a heavy shader on a quarter of the pixels). The ratio is the one the context was made with: a
+  window moved to another display keeps it. Points, lines, grain and blurs are counted in pixels too: the guide
+  (`docs/en/guide/graphics/webgl.md`, "The same picture on every display") says how each keeps its size, and
+  `NIDIUM_DEVICE_PIXEL_RATIO=2` shows the result on a display that has one pixel per point.
 - `canvas.setSurfaceSize(w, h)` before the first `getContext()` gives the canvas a buffer of exactly `w` by `h`
   pixels that the layout leaves alone and the frame stretches to the canvas.
 - Until 2026-12-21 the buffer had the pixels of the display and `gl.viewport()` alone took points, also for the
