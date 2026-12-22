@@ -75,7 +75,7 @@ Gives the value of the expression to a prop of the element, and follows it.
 <x-counter label="Tea" :start="10"></x-counter>
 ```
 
-The name goes, in this order, to a prop of a component (`<ui-*>` or `.nc`), a style key (`width`, `backgroundColor`, written `:background-color` or `:backgroundColor`), then a property of the element. `:class="expr"` adds the classes of NSS it gives (it doesn't remove the ones given before), and `:style="{ width: 10, color: c }"` takes an object. `:key` is only for `n-for`.
+The name goes, in this order, to a prop of a component (`<ui-*>` or `.nc`), a style key (`width`, `backgroundColor`, written `:background-color` or `:backgroundColor`), then a property of the element. `:class="expr"` adds the classes of NSS it gives (it doesn't remove the ones given before), and `:style="{ width: 10, color: c }"` takes an object. A property the next object doesn't have goes back to the class of the element, else to its default (`null` is an object without any). `:key` is only for `n-for`.
 
 ### `@event="handler"`
 
