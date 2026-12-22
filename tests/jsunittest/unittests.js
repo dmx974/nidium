@@ -46,6 +46,11 @@ if (args["regex"]) {
     tr.setTestRegex(args["regex"]);
 }
 
+/* --part=1/3, 2/3, 3/3 : a third of the tests each */
+if (args["part"]) {
+    tr.setPart(args["part"]);
+}
+
 /* --save, or --save=platform : records what the picture tests show as their references */
 if (args["save"]) {
     tr.setSavePictures(args["save"]);
@@ -168,6 +173,7 @@ if (args["file"]) {
             'UIKit.js',
             'Mouse.js',
             'Keyboard.js',
+            'Blocks.js',
             'Template.js',
             'HotReload.js',
             'Imports.js',

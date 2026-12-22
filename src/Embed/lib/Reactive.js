@@ -28,6 +28,9 @@ let s_Scheduled   = false;
 /* The effects to run, each once (effect._queued). The two lists take turns : flush() runs one, the other fills */
 let s_Queue       = [];
 let s_Spare       = [];
+/* Those of the n-if and the n-for, which run before the others: these can be about what isn't to be there anymore */
+let s_First       = [];
+let s_Effects     = 0;
 
 const IS_SIGNAL = Symbol("signal");
 
@@ -72,6 +75,7 @@ class Link {
 }
 
 let s_Runs    = 0;
+let s_Links   = 0;      /* How many links were ever made */
 let s_Running = 0;      /* How many subs run now, one inside of the other */
 
 function beginReads(sub) {
@@ -128,8 +132,11 @@ function track(source) {
 
     if (next && next.source === source) {
         link = next;
+    } else if (sub._adding && sub.reads(source)) {
+        return;
     } else {
         link = new Link(source, sub);
+        s_Links++;
         link.nextRead = next;
         if (cursor) cursor.nextRead = link; else sub._reads = link;
     }
@@ -144,7 +151,7 @@ function track(source) {
     }
 }
 
-/* A sub that is told only notes it: the lists don't change meanwhile */
+/* A sub that is told only notes it. A computed nobody reads drops its links, its own one here too (nextSub stays) */
 function tellSubs(source) {
     for (let link = source._firstSub; link; link = link.nextSub) {
         link.sub._stale();
@@ -157,7 +164,7 @@ function notify(source) {
 }
 
 function schedule() {
-    if (s_Scheduled || s_BatchDepth > 0 || s_Queue.length == 0) {
+    if (s_Scheduled || s_BatchDepth > 0 || (s_Queue.length == 0 && s_First.length == 0)) {
         return;
     }
 
@@ -172,20 +179,26 @@ function flush() {
     let rounds = 0;
     let error  = null;
 
-    while (s_Queue.length > 0) {
-        const effects = s_Queue;
+    while (s_Queue.length > 0 || s_First.length > 0) {
+        /* The parents before what they have */
+        const first   = s_First.length > 1 ? s_First.sort((a, b) => a._first - b._first) : s_First;
+        const effects = first.length ? first : s_Queue;
 
         if (++rounds > 100) {
-            for (const effect of effects) {
+            for (const effect of s_First.concat(s_Queue)) {
                 effect._queued = false;
             }
-            effects.length = 0;
+            s_First.length = s_Queue.length = 0;
             console.error("Reactive : effects keep changing their own sources, stopped after 100 rounds");
             break;
         }
 
-        s_Queue = s_Spare;
-        s_Spare = null;
+        if (effects === s_First) {
+            s_First = [];
+        } else {
+            s_Queue = s_Spare;
+            s_Spare = null;
+        }
 
         for (let i = 0; i < effects.length; i++) {
             const effect = effects[i];
@@ -195,7 +208,7 @@ function flush() {
                 continue;
             }
             try {
-                if (sourcesChanged(effect)) {
+                if (effect._behind || sourcesChanged(effect)) {
                     effect.run();
                 }
             } catch (e) {
@@ -203,8 +216,10 @@ function flush() {
             }
         }
 
-        effects.length = 0;
-        s_Spare        = effects;
+        if (effects !== first) {
+            effects.length = 0;
+            s_Spare        = effects;
+        }
     }
 
     if (error) {
@@ -270,6 +285,8 @@ class Ref {
 }
 Ref.prototype[IS_SIGNAL] = true;
 
+const keep = (value) => value;
+
 class Computed {
     constructor(getter, setter) {
         this._getter   = getter;
@@ -284,15 +301,22 @@ class Computed {
         this._cursor   = null;
         this._run      = 0;
         this._inner    = false;
+        this._adding   = false;
+        this._isProp   = false;     /* See prop() */
     }
 
+    /* Without anybody to tell it lets its sources go: it's worked out again if it's read again, else forgotten */
     _stale() {
         if (this._dirty) {
             return;
         }
 
         this._dirty = true;
-        tellSubs(this);
+        if (this._firstSub) {
+            tellSubs(this);
+        } else {
+            unsubscribe(this);
+        }
     }
 
     _refresh() {
@@ -332,6 +356,15 @@ class Computed {
     }
 
     set value(value) {
+        if (this._isProp) {
+            this._refresh();
+            if (!Object.is(value, this._value)) {
+                this._value = value;
+                this._version++;
+                notify(this);
+            }
+            return;
+        }
         if (!this._setter) {
             throw new Error("This computed is read-only");
         }
@@ -341,6 +374,19 @@ class Computed {
     peek() {
         this._refresh();
         return this._value;
+    }
+
+    /* Who reads it reads it again */
+    trigger() {
+        this._refresh();
+        this._version++;
+        notify(this);
+    }
+
+    /* A prop whose element is removed keeps its value, and follows nothing */
+    stop() {
+        unsubscribe(this);
+        this._getter = keep;
     }
 }
 Computed.prototype[IS_SIGNAL] = true;
@@ -354,6 +400,9 @@ class Effect {
         this._cursor  = null;
         this._run     = 0;
         this._inner   = false;
+        this._adding  = false;
+        this._behind  = false;
+        this._first   = 0;          /* Its rank, for the ones of s_First */
         this._queued  = false;
         this._stopped = false;
         this._cleanup = null;
@@ -366,7 +415,7 @@ class Effect {
         }
 
         this._queued = true;
-        s_Queue.push(this);
+        (this._first ? s_First : s_Queue).push(this);
     }
 
     run() {
@@ -419,8 +468,213 @@ class Effect {
     }
 }
 
+/*
+    What gives values to many places and is worked out as a whole when something it reads changes: the bindings of
+    the template of a component, one property of all the rows of a n-for (lib/Blocks.js makes these functions). An
+    effect for each binding costs more than what a binding works out: it's told, queued, asked whether its sources
+    changed, run, and follows what it read.
+
+    Nothing stops it but stop(). |fn(some)| gives everything its value, or only what is in the list |some|. It's only good while it reads a few
+    sources, and doesn't throw: |giveUp()| is called otherwise, once, for each binding to have its effect.
+*/
+class Block {
+    constructor(fn, most, giveUp) {
+        this._fn      = fn;
+        this._most    = most;
+        this._giveUp  = giveUp;
+        this._reads   = null;
+        this._cursor  = null;
+        this._run     = 0;
+        this._inner   = false;
+        this._adding  = false;
+        this._behind  = false;      /* some() read newer values than the rest was worked out with */
+        this._first   = 0;
+        this._queued  = false;
+        this._stopped = false;
+    }
+
+    /* Whether |source| was read already, by the ones that aren't worked out now (track()) */
+    reads(source) {
+        for (let link = this._reads; link; link = link.nextRead) {
+            if (link.source === source) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    run() {
+        if (this._stopped) {
+            return;
+        }
+
+        const previous = s_Active, links = s_Links;
+        let failed = true;
+
+        s_Active     = this;
+        this._behind = false;
+        beginReads(this);
+        try {
+            this._fn(null);
+            failed = false;
+        } catch (e) {
+            /* The effects of giveUp() say what is wrong */
+        }
+        s_Active = previous;
+        endReads(this);
+        if (failed || s_Links != links) {
+            this.check(failed);
+        }
+    }
+
+    /* What they read is added to what the others read */
+    some(list) {
+        if (this._stopped) {
+            return;
+        }
+
+        const previous = s_Active, links = s_Links;
+        let failed = true;
+
+        s_Active     = this;
+        this._adding = true;
+        this._inner  = s_Running++ > 0;
+        if (!this._run) {
+            this._run = ++s_Runs;
+        }
+        try {
+            this._fn(list);
+            failed = false;
+        } catch (e) {
+            /* As above */
+        }
+        s_Active     = previous;
+        this._adding = false;
+        endReads(this);
+        this._behind = this._queued;
+        if (failed || s_Links != links) {
+            this.check(failed);
+        }
+    }
+
+    /* It follows something new */
+    check(failed) {
+        let count = 0;
+
+        for (let link = this._reads; link; link = link.nextRead) {
+            count++;
+        }
+        if (failed || count > this._most) {
+            this.stop();
+            this._giveUp();
+        }
+    }
+
+    _stale() {
+        if (!this._queued && !this._stopped) {
+            this._queued = true;
+            s_Queue.push(this);
+        }
+    }
+
+    stop() {
+        this._stopped = true;
+        unsubscribe(this);
+    }
+}
+
+/*
+    The prop of a component that its parent binds: a computed (the binding is only worked out when the component
+    reads it, and what reads it follows it), which a script can also set. It then has this value until what the
+    binding reads changes. The scope that runs now stops it.
+*/
+function prop(getter) {
+    const computed = new Computed(getter, null);
+
+    computed._isProp = true;
+    if (s_Scope) {
+        s_Scope.push(computed);
+    }
+
+    return computed;
+}
+
+/*
+    The same when the binding is the name of a ref (:value="value"): who reads the prop follows that ref, there is
+    nothing in between. |give(value)| is what the prop is for a value of the ref.
+*/
+class Alias {
+    constructor(source, give) {
+        this._source = source;
+        this._give   = give;
+        this._own    = null;        /* Once a script set it: a prop() */
+        this._from   = undefined;   /* What was read last, and what it gave */
+        this._gave   = undefined;
+        this._read   = false;
+        if (s_Scope) {
+            s_Scope.push(this);
+        }
+    }
+
+    get value() {
+        if (this._own) {
+            return this._own.value;
+        }
+
+        const value = this._source.value;
+
+        if (value !== this._from || !this._read) {
+            this._gave = this._give(value);
+            this._from = value;
+            this._read = true;
+        }
+
+        return this._gave;
+    }
+
+    set value(value) {
+        if (!this._own) {
+            const source = this._source, give = this._give;
+
+            /* Who read it follows the ref: it's to read this one now. Before it follows the ref too */
+            source.trigger();
+            this._own = new Computed(() => give(source.value), null);
+            this._own._isProp = true;
+            this._own.value   = value;
+        } else {
+            this._own.value = value;
+        }
+    }
+
+    peek() {
+        return untrack(() => this.value);
+    }
+
+    trigger() {
+        (this._own || this._source).trigger();
+    }
+
+    /* The element is removed: the prop keeps the value it was read with */
+    stop() {
+        if (!this._own) {
+            this._own = new Ref(this._read ? this._gave : this._give(this._source.peek()));
+        } else if (this._own.stop) {
+            this._own.stop();
+        }
+    }
+}
+Alias.prototype[IS_SIGNAL] = true;
+
 function ref(value) {
     return isRef(value) ? value : new Ref(value);
+}
+
+/* follow(), which nothing stops but its stop() */
+function followAlone(fn) {
+    const effect = new Effect(fn, true);
+    effect.run();
+
+    return effect;
 }
 
 /* A ref whose value isn't made reactive (same as ref() : values are never deep) */
@@ -461,10 +715,16 @@ function watchEffect(fn) {
 
 const effect = watchEffect;
 
-/* watchEffect() for the bindings of the templates : |fn| cleans nothing up, the scope that runs now stops it */
-function follow(fn) {
+/*
+    watchEffect() for the bindings of the templates : |fn| cleans nothing up, the scope that runs now stops it.
+    |first| : it makes and removes elements, see s_First
+*/
+function follow(fn, first) {
     const effect = new Effect(fn, true);
 
+    if (first) {
+        effect._first = ++s_Effects;
+    }
     if (s_Scope) {
         s_Scope.push(effect);
     }
@@ -983,8 +1243,8 @@ function effectScope() {
         },
         stop() {
             for (const stop of stops.splice(0)) {
-                /* An effect (follow()), or a function */
-                if (stop instanceof Effect) stop.stop(); else stop();
+                /* An effect, a block, a prop, or a function */
+                if (typeof stop == "function") stop(); else stop.stop();
             }
         }
     };
@@ -1006,7 +1266,7 @@ module.exports = {
     watchEffect: (fn) => scoped(watchEffect(fn)),
     effect:      (fn) => scoped(effect(fn)),
     untrack, batch, nextTick, effectScope,
-    _follow: follow, _trackAll: trackAll, _wrap: wrap, _recordClass: recordClass, _Ref: Ref,
+    _follow: follow, _followAlone: followAlone, _Block: Block, _Alias: Alias, _prop: prop, _trackAll: trackAll, _wrap: wrap, _recordClass: recordClass, _Ref: Ref,
     /* fn is called when the scope that runs now is stopped (nothing without one) */
     onScopeDispose: scoped,
     signal:      ref,

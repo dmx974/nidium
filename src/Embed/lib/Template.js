@@ -51,6 +51,8 @@ const Elements = require("Elements");
 const R = require("Reactive");
 const { ElementStyle } = require("ElementsStyles");
 const Imports = require("Imports");
+const { freeNames, KEYWORDS } = require("Expressions");
+const Blocks = require("Blocks");
 
 const Template = module.exports = {};
 
@@ -73,6 +75,7 @@ const DIRECTIVE = /^(:|@|n-)|^ref$/;
 /* {{{ Scope */
 
 const s_ScopeOf = Symbol("TemplateScopeOf");   /* Asked to the raw proxy of a scope : the scope */
+const s_Wrote   = Symbol("TemplateWrote");     /* In the variables of a n-for row : called with the name of one that was set */
 
 class Scope {
     constructor(vars, parent = null) {
@@ -113,6 +116,7 @@ class Scope {
                     globalThis[k] = v;
                 } else if (R.isRef(o[k])) {
                     o[k].value = o[s_IsProps] ? R._wrap(v) : v;
+                    if (o[s_Wrote]) o[s_Wrote](k);
                 } else {
                     o[k] = v;
                 }
@@ -133,6 +137,7 @@ class Scope {
                     if (k === Symbol.unscopables) return undefined;
                     if (k === s_ScopeOf) return self;
                     const o = self.find(k);
+                    if (o && o[s_Wrote]) o[s_Wrote](null);
                     return o ? rawOf(o, k) : undefined;
                 },
                 set(t, k, v) {
@@ -190,206 +195,6 @@ const s_Compiled = new Map();
     goes. A code the scan doesn't understand (a regular expression, a string it
     can't close) runs with the Proxy only.
 */
-const KEYWORDS = new Set(("break case catch class const continue debugger default delete do else enum export extends " +
-    "false finally for function if import in instanceof let new null return super switch this throw true try typeof " +
-    "var void while with yield await arguments eval undefined NaN Infinity").split(" "));
-
-/*
-    The free names of |code| : { names, soft }, or null when it can't be scanned
-    or when it writes (an assignment, ++, --: the write must reach the scope, which
-    only the Proxy does). |soft| are the names that are also parameters of an
-    arrow function: their body reads them, and a scope doesn't have to. The
-    parameters and the keys of an object literal aren't free names. |literal| :
-    the code is an object literal and nothing else, a new object each time.
-*/
-function freeNames(code) {
-    const occurrences = [];
-    const params = new Set();
-    /* What is open : "{", "(", "[" or "$" for a ${ } */
-    const kinds = [];
-    const parens = [];
-    const n = code.length;
-    /* The ends of the `${ }` we are in */
-    const stack = [];
-    let i = 0;
-    let depth = 0;
-    let prev = "";      /* The last significant character */
-    let literal = false;
-    let literalEnd = -1;
-
-    const template = () => {
-        /* Inside the text of a template literal, from after the quote or the } of a ${ } */
-        while (i < n) {
-            const c = code[i];
-            if (c == "\\") { i += 2; continue; }
-            if (c == "`") { i++; return true; }
-            if (c == "$" && code[i + 1] == "{") {
-                i += 2;
-                kinds.push("$");
-                stack.push(depth);
-                depth = 0;
-                return false;
-            }
-            i++;
-        }
-        return null;
-    };
-
-    while (i < n) {
-        const c = code[i];
-
-        if (c == "'" || c == '"') {
-            i++;
-            while (i < n && code[i] != c) {
-                if (code[i] == "\\") i++;
-                if (code[i] == "\n") return null;
-                i++;
-            }
-            if (i >= n) return null;
-            i++;
-            prev = "a";
-            continue;
-        }
-        if (c == "`") {
-            i++;
-            const r = template();
-            if (r === null) return null;
-            prev = r ? "a" : "{";
-            continue;
-        }
-        if (c == "/") {
-            const d = code[i + 1];
-            if (d == "/") { while (i < n && code[i] != "\n") i++; continue; }
-            if (d == "*") {
-                const e = code.indexOf("*/", i + 2);
-                if (e < 0) return null;
-                i = e + 2;
-                continue;
-            }
-            /* A division follows a value, a regular expression does not */
-            if (prev == "" || "(,=:[!&|?{};+-*%<>~^".indexOf(prev) >= 0) {
-                return null;
-            }
-            prev = "/";
-            i++;
-            continue;
-        }
-        if (c == "{") {
-            if (prev == "") literal = true;
-            depth++;
-            kinds.push("{");
-            prev = "{";
-            i++;
-            continue;
-        }
-        if (c == "}") {
-            if (depth == 0 && stack.length) {
-                kinds.pop();
-                depth = stack.pop();
-                i++;
-                const r = template();
-                if (r === null) return null;
-                prev = r ? "a" : "{";
-                continue;
-            }
-            depth--;
-            kinds.pop();
-            prev = "}";
-            i++;
-            if (!kinds.length && literalEnd < 0) literalEnd = i;
-            continue;
-        }
-        if (c == "(") { parens.push(occurrences.length); kinds.push("("); prev = "("; i++; continue; }
-        if (c == "[") { kinds.push("["); prev = "["; i++; continue; }
-        if (c == "]") { kinds.pop(); prev = "a"; i++; continue; }
-        if (c == ")") {
-            kinds.pop();
-            const from = parens.pop();
-            i++;
-            prev = "a";
-            /* (a, b) => : what was read inside is the parameters */
-            const m = /^\s*=>/.exec(code.slice(i, i + 40));
-            if (m && from !== undefined) {
-                for (let k = from; k < occurrences.length; k++) {
-                    occurrences[k].param = true;
-                    params.add(occurrences[k].word);
-                }
-            }
-            continue;
-        }
-        if (c == "=") {
-            /* ==, === and => are not writes, nor <= >= != */
-            const next = code[i + 1];
-            if (next == "=") { i += 2; if (code[i] == "=") i++; prev = "="; continue; }
-            if (next == ">") { i += 2; prev = "="; continue; }
-            const before = code[i - 1];
-            let run = 0;
-            if (before == "<" || before == ">") {
-                while (code[i - 1 - run] == before) run++;
-            }
-            if (before == "!" || run == 1) {
-                i++; prev = "="; continue;
-            }
-            return null;
-        }
-        if ((c == "+" || c == "-") && code[i + 1] == c) {
-            return null;
-        }
-        if (c >= "0" && c <= "9") {
-            /* 12, 1.5e3, 0xff, 10n (a . followed by a digit is a decimal point) */
-            i++;
-            while (i < n && /[\w.]/.test(code[i])) i++;
-            prev = "a";
-            continue;
-        }
-        if (/[A-Za-z_$]/.test(c)) {
-            let j = i + 1;
-            while (j < n && /[\w$]/.test(code[j])) j++;
-            const word = code.slice(i, j);
-            const isMember = prev == ".";
-            if (word == "$g" || word == "$s") {
-                return null;
-            }
-            if (!isMember && !KEYWORDS.has(word)) {
-                const rest = code.slice(j, j + 40);
-                if (/^\s*=>/.test(rest)) {
-                    params.add(word);
-                } else if (/^\s*:/.test(rest) && (prev == "{" || prev == ",") && kinds[kinds.length - 1] == "{") {
-                    /* { key: value } */
-                } else {
-                    occurrences.push({ word, param: false });
-                }
-            }
-            i = j;
-            prev = "a";
-            continue;
-        }
-        if (c == ".") {
-            /* ... (spread) is not a member access */
-            if (code[i + 1] == "." && code[i + 2] == ".") {
-                i += 3;
-                prev = "(";
-                continue;
-            }
-            prev = ".";
-            i++;
-            continue;
-        }
-        if (c == " " || c == "\t" || c == "\n" || c == "\r") { i++; continue; }
-        prev = c;
-        i++;
-    }
-
-    if (stack.length || depth) {
-        return null;
-    }
-    const names = new Set();
-    for (const o of occurrences) {
-        if (!o.param) names.add(o.word);
-    }
-    return { names: Array.from(names), soft: params, literal: literal && code.slice(literalEnd).trim() == "" };
-}
-
 const s_Own = Object.prototype.hasOwnProperty;
 let s_ReadFailed = false;
 
@@ -572,6 +377,45 @@ function follow(code, scope) {
         }
     };
 }
+
+/* Where the bindings made now are compiled together (lib/Blocks.js) : the template of a component, a row, or null */
+let s_Place = null;
+
+function inPlace(place, fn) {
+    const previous = s_Place;
+    s_Place = place;
+    try {
+        return fn();
+    } finally {
+        s_Place = previous;
+    }
+}
+
+/* What |fn| makes, and its bindings (a component, the branch of a n-if), which go together */
+function gathered(fn) {
+    const place = new Blocks.Gathering();
+    const ret   = inPlace(place, fn);
+    place.follow();
+    return ret;
+}
+
+/* The :style or the text |code| of |el|, made for |node| */
+function followIn(node, kind, el, code, scope) {
+    if (!s_Place || !s_Place.add(node, kind, el, code, scope)) {
+        R._follow(effectOf(kind, el, code, scope));
+    }
+}
+
+/* The effect of such a binding, when it has its own */
+function effectOf(kind, el, code, scope) {
+    if (kind == "style") {
+        return followStyle(el, code, scope);
+    }
+
+    const text = follow(code, scope);
+    return () => { el.nodeValue = String(text()); };
+}
+Blocks.effectOf = effectOf;
 
 /* "Hello {{ name }} !" -> a function of the scope (null without {{ }}) */
 function interpolation(text) {
@@ -864,6 +708,10 @@ function dispose(el) {
     if (inst && !inst.unmounted) {
         inst.unmounted = true;
         inst.def.instances.delete(inst);
+        /* Its props stay what they were: what its parent has can be gone already */
+        for (const key in inst.refs) {
+            if (inst.refs[key].stop) inst.refs[key].stop();
+        }
         callHooks(inst, inst.onUnmounted, "onUnmounted");
         if (inst.effects) {
             inst.effects.stop();
@@ -978,7 +826,8 @@ function styleSetter(names) {
         /* A property written by its name costs ten times less than style[name] */
         set = new Function("style", "now", "before", names.map((name) => {
             const k = "[" + JSON.stringify(name) + "]";
-            return `if (now${k} !== before${k} || typeof now${k} == "object") style${k} = now${k};`;
+            /* What is in an object can have changed, but in a frozen one */
+            return `if (now${k} !== before${k} || (typeof now${k} == "object" && !Object.isFrozen(now${k}))) style${k} = now${k};`;
         }).join("\n"));
         s_StyleSetters.set(key, set);
     }
@@ -1063,7 +912,11 @@ function bind(el, node, scope) {
             if (name == "key") continue;
             const inst = el[s_Instance];
             if (name == "style" && el.style && !(inst && s_Own.call(inst.def.props, name))) {
-                R._follow(followStyle(el, value, scope));
+                followIn(node, "style", el, value, scope);
+                continue;
+            }
+            if (inst && !inst.rendered && s_Own.call(inst.def.props, name) && !RESERVED.has(name)) {
+                inst.refs[name] = boundProp(inst, name, value, scope);
                 continue;
             }
             const get = follow(value, scope);
@@ -1154,8 +1007,7 @@ function create(node, shadowRoot, scope) {
         }
         const el = Elements.Create(node.type, " ", shadowRoot);
         el[s_Template] = true;
-        const text = follow(expr, scope);
-        own(el, () => R._follow(() => { el.nodeValue = String(text()); }));
+        own(el, () => followIn(node, "text", el, expr, scope));
         return el;
     }
 
@@ -1286,11 +1138,14 @@ function mountIf(chain, parent, shadowRoot, scope, out) {
         delete attributes["n-if"];
         delete attributes["n-else-if"];
         delete attributes["n-else"];
-        return Object.assign({}, n, { attributes });
+        return Object.assign({}, n, { attributes, origin: n.origin || n });
     });
 
     let shown = -1, el = null, group = null;     /* The anchor before a group */
     const owner = parent || mark;
+    /* In a row its bindings are the ones of the row. Elsewhere what is shown has its own */
+    const inRow = s_Place instanceof Blocks.RowPlace ? s_Place : null;
+    const making = inRow ? (fn) => inPlace(inRow, fn) : gathered;
     own(owner, () => R._follow(() => {
         let which = -1;
         for (let i = 0; i < conds.length; i++) {
@@ -1326,19 +1181,21 @@ function mountIf(chain, parent, shadowRoot, scope, out) {
             }
             if (nodes[which].type == "template") {
                 group = anchor(shadowRoot, "group");
-                const made = [group, ...walkIn(scope, grouped(nodes[which]), shadowRoot)];
+                const made = [group, ...making(() => walkIn(scope, grouped(nodes[which]), shadowRoot))];
                 p ? made.forEach((c) => place(p, c, mark)) : out.splice(out.indexOf(mark), 0, ...made);
                 return;
             }
-            el = create(nodes[which], shadowRoot, scope);
-            if (p) {
-                place(p, el, mark);
-            } else {
-                out.splice(out.indexOf(mark), 0, el);
-            }
-            createChildren(el, scope);
+            making(() => {
+                el = create(nodes[which], shadowRoot, scope);
+                if (p) {
+                    place(p, el, mark);
+                } else {
+                    out.splice(out.indexOf(mark), 0, el);
+                }
+                createChildren(el, scope);
+            });
         });
-    }));
+    }, true));
 }
 
 /* }}} */
@@ -1399,6 +1256,8 @@ function mountFor(node, parent, shadowRoot, scope, out) {
     parent ? parent.add(mark) : out.push(mark);
 
     let rows = [];      /* { key, el, item (ref), index (ref) } in order */
+    let changed = [];   /* Those whose variables aren't what their bindings were worked out with (row.now) */
+    const tables = new Blocks.RowTables(new Set([itemName, indexName, keyName].filter(Boolean)));
 
     const owner = parent || mark;
     const listed = follow(listExpr, scope);
@@ -1425,8 +1284,14 @@ function mountFor(node, parent, shadowRoot, scope, out) {
             items = [];
         }
 
-        R.untrack(() => reconcile(items, names));
-    }));
+        R.untrack(() => {
+            try {
+                reconcile(items, names);
+            } finally {
+                followRows();
+            }
+        });
+    }, true));
 
     function keyOf(item, index, objIndex) {
         if (!keyExpr) {
@@ -1447,18 +1312,50 @@ function mountFor(node, parent, shadowRoot, scope, out) {
 
     /* A row that stays : its variables change, its bindings follow */
     function update(row, item, index, objIndex) {
-        if (!row.follows) {
-            row.item.value = item;
-        } else if (row.follows.peek().ref !== item) {
-            row.follows.value = { ref: R.ref(item) };
+        const now = row.now;
+        if (row.follows) {
+            if (row.follows.peek().ref !== item) row.follows.value = { ref: R.ref(item) };
+        } else if (!Object.is(now[itemName], item)) {
+            now[itemName] = row.item.value = item;
+            changed.push(row);
         }
-        if (row.index) row.index.value = index;
-        if (row.name) row.name.value = objIndex;
+        if (indexName && now[indexName] !== index) {
+            now[indexName] = row.index.value = index;
+            changed.push(row);
+        }
+        if (keyName && now[keyName] !== objIndex) {
+            now[keyName] = row.name.value = objIndex;
+            changed.push(row);
+        }
+    }
+
+    function followRows() {
+        const rows = changed;
+        changed = [];
+        if (rows.length) tables.follow(rows);
+    }
+
+    /*
+        Something gave the variable |name| of a row another value: a handler (@click="item = 2"), or without a name
+        a <script setup> that is in the row, which has the refs
+    */
+    function wrote(row, name) {
+        if (name) {
+            row.now[name] = row.scope.vars[name].peek();
+            tables.follow([row]);
+        } else if (!row.loose) {
+            row.loose = true;
+            R._followAlone(() => {
+                for (const k in row.now) row.now[k] = row.scope.vars[k].value;
+                R.untrack(() => tables.follow([row]));
+            });
+        }
     }
 
     function make(key, item, index, objIndex) {
         const vars = {};
-        const row = { key, pos: -1, item: null, follows: null, index: null, name: null, scope: null, el: null };
+        const row = { key, pos: -1, item: null, follows: null, index: null, name: null, scope: null, el: null,
+            now: {}, cells: null, place: null, loose: false };
         if (R.isRef(item)) {
             /* A list of refs : the row reads the one that is there now */
             const follows = row.follows = R.ref({ ref: item });
@@ -1469,8 +1366,16 @@ function mountFor(node, parent, shadowRoot, scope, out) {
         vars[itemName] = row.item;
         if (indexName) vars[indexName] = row.index = R.ref(index);
         if (keyName) vars[keyName] = row.name = R.ref(objIndex);
+        row.now[itemName] = item;
+        if (indexName) row.now[indexName] = index;
+        if (keyName) row.now[keyName] = objIndex;
         row.scope = scope.child(vars);
-        row.el    = create(rowNode, shadowRoot, row.scope);
+        /* A list of refs has one to follow per row */
+        if (!row.follows) {
+            row.place     = new Blocks.RowPlace(tables, row);
+            vars[s_Wrote] = (name) => wrote(row, name);
+        }
+        row.el = inPlace(row.place, () => create(rowNode, shadowRoot, row.scope));
         return row;
     }
 
@@ -1567,7 +1472,7 @@ function mountFor(node, parent, shadowRoot, scope, out) {
 
         rows = start || end ? rows.slice(0, start).concat(next, rows.slice(before - end)) : next;
         for (const row of fresh) {
-            createChildren(row.el, row.scope);
+            inPlace(row.place, () => createChildren(row.el, row.scope));
         }
     }
 }
@@ -1918,6 +1823,35 @@ function propSetter(inst, key) {
     };
 }
 
+/* What the prop |key| is when it's given a value : of its type, reactive */
+function giver(inst, key) {
+    let def = null, type;
+    return (v) => {
+        if (def !== inst.def.Props) {
+            def  = inst.def.Props;
+            type = inst.def.props[key] && inst.def.props[key].type;
+        }
+        return typeMatches(v, type) ? (typeof v == "object" ? R._wrap(v) : v) : R._wrap(fromAttribute(String(v), type));
+    };
+}
+
+/*
+    The ref of a prop that is bound by the parent (:key="code"), for a component that isn't rendered yet. The name of
+    a ref is that ref, seen as the prop; the name of anything else is what it is now, which nothing follows; an
+    expression is worked out when the prop is read.
+*/
+function boundProp(inst, key, code, scope) {
+    const give = giver(inst, key), name = code.trim();
+    const holder = /^[A-Za-z_$][\w$]*$/.test(name) && !KEYWORDS.has(name) ? scope.find(name) : null;
+
+    if (holder) {
+        return R.isRef(holder[name]) ? new R._Alias(holder[name], give) : new R._Ref(give(holder[name]));
+    }
+
+    const get = follow(code, scope);
+    return R._prop(() => give(get()));
+}
+
 /* The refs of the props of |inst|, those it has already keep their value */
 function makeProps(inst) {
     const def = inst.def, refs = {};
@@ -2099,7 +2033,7 @@ function mountInstance(inst, previous) {
     const current = s_Current;
     s_Current = scope;
     try {
-        Template.walk(def.template, el, undefined);
+        gathered(() => Template.walk(def.template, el, undefined));
     } finally {
         s_Current = current;
     }
