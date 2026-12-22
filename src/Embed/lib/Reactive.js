@@ -29,17 +29,128 @@ const s_Queue     = new Set();
 
 const IS_SIGNAL = Symbol("signal");
 
+/*
+    What a computed or an effect (a "sub") read, and at which version. A link is in two lists: the reads
+    of its sub, in their order, and the subs of its source.
+
+    A sub mostly reads the same sources in the same order each time it runs: the links of the run before are
+    then taken again one after the other (the cursor), and nothing is made nor moved. Where it reads something
+    else a link is inserted, and what is left after the last read is dropped when the run ends.
+
+    The link a source was last read by (source._link) tells a sub that it read it already. A sub that runs
+    inside of another one (a computed an effect reads) takes this place for the time it runs, and gives it back.
+*/
+class Link {
+    constructor(source, sub) {
+        this.source      = source;
+        this.sub         = sub;
+        this.version     = 0;
+        this.run         = 0;
+        this.outer       = null;    /* What source._link was, for a sub inside of another one */
+        this.nextRead    = null;
+        this.previousSub = source._lastSub;
+        this.nextSub     = null;
+
+        if (source._lastSub) {
+            source._lastSub.nextSub = this;
+        } else {
+            source._firstSub = this;
+        }
+        source._lastSub = this;
+    }
+
+    drop() {
+        const { source, previousSub, nextSub } = this;
+
+        if (previousSub) previousSub.nextSub = nextSub; else source._firstSub = nextSub;
+        if (nextSub) nextSub.previousSub = previousSub; else source._lastSub = previousSub;
+        if (source._link === this) source._link = this.outer;
+        this.outer = this.sub = null;
+    }
+}
+
+let s_Runs    = 0;
+let s_Running = 0;      /* How many subs run now, one inside of the other */
+
+function beginReads(sub) {
+    sub._cursor = null;
+    sub._run    = ++s_Runs;
+    sub._inner  = s_Running++ > 0;
+}
+
+function endReads(sub) {
+    s_Running--;
+
+    if (sub._inner) {
+        for (let link = sub._cursor && sub._reads; link; link = link === sub._cursor ? null : link.nextRead) {
+            if (link.outer) {
+                if (link.source._link === link) link.source._link = link.outer;
+                link.outer = null;
+            }
+        }
+    }
+
+    dropAfter(sub, sub._cursor);
+}
+
+/* The links after the last one that was read (all of them without any) are the ones of the run before */
+function dropAfter(sub, cursor) {
+    let link = cursor ? cursor.nextRead : sub._reads;
+
+    if (cursor) cursor.nextRead = null; else sub._reads = null;
+    while (link) {
+        const next = link.nextRead;
+
+        link.nextRead = null;
+        link.drop();
+        link = next;
+    }
+}
+
 function track(source) {
-    if (s_Active) {
-        source._subs.add(s_Active);
-        s_Active._deps.set(source, source._version);
+    const sub = s_Active;
+
+    if (!sub) {
+        return;
+    }
+
+    let link = source._link;
+
+    /* Read already by this run */
+    if (link && link.sub === sub && link.run === sub._run) {
+        link.version = source._version;
+        return;
+    }
+
+    const cursor = sub._cursor, next = cursor ? cursor.nextRead : sub._reads;
+
+    if (next && next.source === source) {
+        link = next;
+    } else {
+        link = new Link(source, sub);
+        link.nextRead = next;
+        if (cursor) cursor.nextRead = link; else sub._reads = link;
+    }
+
+    link.version = source._version;
+    link.run     = sub._run;
+    sub._cursor  = link;
+
+    if (source._link !== link) {
+        if (sub._inner) link.outer = source._link;
+        source._link = link;
+    }
+}
+
+/* A sub that is told only notes it: the lists don't change meanwhile */
+function tellSubs(source) {
+    for (let link = source._firstSub; link; link = link.nextSub) {
+        link.sub._stale();
     }
 }
 
 function notify(source) {
-    for (const sub of Array.from(source._subs)) {
-        sub._stale();
-    }
+    tellSubs(source);
     schedule();
 }
 
@@ -85,19 +196,19 @@ function flush() {
 }
 
 function unsubscribe(sub) {
-    for (const source of sub._deps.keys()) {
-        source._subs.delete(sub);
-    }
-    sub._deps.clear();
+    sub._cursor = null;
+    dropAfter(sub, null);
 }
 
 /* True when one of the sources of |sub| has another value than when it ran */
 function sourcesChanged(sub) {
-    for (const [source, version] of sub._deps) {
+    for (let link = sub._reads; link; link = link.nextRead) {
+        const source = link.source;
+
         if (source._refresh) {
             source._refresh();
         }
-        if (source._version !== version) {
+        if (source._version !== link.version) {
             return true;
         }
     }
@@ -107,9 +218,11 @@ function sourcesChanged(sub) {
 
 class Ref {
     constructor(value) {
-        this._value   = value;
-        this._version = 0;
-        this._subs    = new Set();
+        this._value    = value;
+        this._version  = 0;
+        this._firstSub = null;
+        this._lastSub  = null;
+        this._link     = null;      /* The one that was read last */
     }
 
     get value() {
@@ -142,13 +255,18 @@ Ref.prototype[IS_SIGNAL] = true;
 
 class Computed {
     constructor(getter, setter) {
-        this._getter  = getter;
-        this._setter  = setter;
-        this._value   = undefined;
-        this._version = 0;
-        this._dirty   = true;
-        this._deps    = new Map();
-        this._subs    = new Set();
+        this._getter   = getter;
+        this._setter   = setter;
+        this._value    = undefined;
+        this._version  = 0;
+        this._dirty    = true;
+        this._firstSub = null;
+        this._lastSub  = null;
+        this._link     = null;
+        this._reads    = null;
+        this._cursor   = null;
+        this._run      = 0;
+        this._inner    = false;
     }
 
     _stale() {
@@ -157,9 +275,7 @@ class Computed {
         }
 
         this._dirty = true;
-        for (const sub of Array.from(this._subs)) {
-            sub._stale();
-        }
+        tellSubs(this);
     }
 
     _refresh() {
@@ -168,20 +284,20 @@ class Computed {
         }
 
         /* Its sources didn't change : the value stays (a computed read before) */
-        if (this._deps.size > 0 && !sourcesChanged(this)) {
+        if (this._reads && !sourcesChanged(this)) {
             this._dirty = false;
             return;
         }
 
-        unsubscribe(this);
-
         const previous = s_Active;
         s_Active = this;
+        beginReads(this);
         let value;
         try {
             value = this._getter(this._value);
         } finally {
             s_Active = previous;
+            endReads(this);
         }
 
         this._dirty = false;
@@ -215,10 +331,14 @@ Computed.prototype[IS_SIGNAL] = true;
 class Effect {
     constructor(fn) {
         this._fn      = fn;
-        this._deps    = new Map();
+        this._reads   = null;
+        this._cursor  = null;
+        this._run     = 0;
+        this._inner   = false;
         this._queued  = false;
         this._stopped = false;
         this._cleanup = null;
+        this._onCleanup = null;
     }
 
     _stale() {
@@ -247,17 +367,21 @@ class Effect {
             cleanup();
         }
 
-        unsubscribe(this);
-
         const previous = s_Active;
         s_Active = this;
+        beginReads(this);
         try {
-            const ret = this._fn((cleanup) => { this._cleanup = cleanup; });
+            const ret = this._fn(this._onCleanup || (this._onCleanup = (cleanup) => { this._cleanup = cleanup; }));
             if (typeof ret == "function") {
                 this._cleanup = ret;
             }
         } finally {
             s_Active = previous;
+            endReads(this);
+            if (this._stopped) {
+                /* By itself: nothing it read calls it anymore */
+                unsubscribe(this);
+            }
         }
     }
 
@@ -436,6 +560,8 @@ function nextTick(fn) {
 /*
     reactive(object) : a deep reactive proxy of |object|. Each key is a
     source, arrays and nested objects are reactive when they are read.
+    A frozen object can't change : it's given as it is, with what it has, and reading it costs nothing. It's
+    what to do with the data made at each frame (Object.freeze(state)).
 */
 const s_Proxies  = new WeakMap();
 const IS_REACTIVE = Symbol("reactive");
@@ -458,6 +584,16 @@ function keySource(target, key) {
 }
 const s_KeySources = new WeakMap();
 const ITERATE = Symbol("iterate");
+
+/* A key that nothing read has no source: nobody is to tell */
+function keyChanged(target, key) {
+    const sources = s_KeySources.get(target), source = sources && sources.get(key);
+
+    if (source) {
+        source._version++;
+        notify(source);
+    }
+}
 
 /*
     A native object (a canvas, an element, an Image, a Date, a Map, a typed array) works on itself only : its
@@ -501,7 +637,7 @@ function reactive(target) {
         return proxy;
     }
 
-    if (target[IS_REACTIVE] || isNative(target)) {
+    if (target[IS_REACTIVE] || Object.isFrozen(target) || isNative(target)) {
         return target;
     }
 
@@ -516,11 +652,13 @@ function reactive(target) {
                 return value;
             }
 
-            track(keySource(t, key));
+            if (s_Active) {
+                track(keySource(t, key));
 
-            if (Array.isArray(t) && typeof value == "function") {
-                /* map, filter, length... depend on the whole array */
-                track(keySource(t, ITERATE));
+                if (typeof value == "function" && Array.isArray(t)) {
+                    /* map, filter, length... depend on the whole array */
+                    track(keySource(t, ITERATE));
+                }
             }
 
             return value && typeof value == "object" && !isRef(value) ? reactive(value) : value;
@@ -533,21 +671,15 @@ function reactive(target) {
             const ret = Reflect.set(t, key, raw, receiver);
 
             if (!had || !Object.is(old, raw)) {
-                const source = keySource(t, key);
-                source._version++;
-                notify(source);
+                keyChanged(t, key);
 
                 /* An index past the end grows the array : push() then sets the
                    length to the value it already has */
                 if (key !== "length" && Array.isArray(t) && t.length !== length) {
-                    const len = keySource(t, "length");
-                    len._version++;
-                    notify(len);
+                    keyChanged(t, "length");
                 }
 
-                const all = keySource(t, ITERATE);
-                all._version++;
-                notify(all);
+                keyChanged(t, ITERATE);
             }
 
             return ret;
@@ -557,23 +689,18 @@ function reactive(target) {
             const ret = Reflect.deleteProperty(t, key);
 
             if (had) {
-                const source = keySource(t, key);
-                source._version++;
-                notify(source);
-
-                const all = keySource(t, ITERATE);
-                all._version++;
-                notify(all);
+                keyChanged(t, key);
+                keyChanged(t, ITERATE);
             }
 
             return ret;
         },
         ownKeys(t) {
-            track(keySource(t, ITERATE));
+            if (s_Active) track(keySource(t, ITERATE));
             return Reflect.ownKeys(t);
         },
         has(t, key) {
-            track(keySource(t, key));
+            if (s_Active) track(keySource(t, key));
             return Reflect.has(t, key);
         }
     });
@@ -649,5 +776,11 @@ module.exports = {
     /* fn is called when the scope that runs now is stopped (nothing without one) */
     onScopeDispose: scoped,
     signal:      ref,
-    IS_SIGNAL
+    IS_SIGNAL,
+    /* How many computeds and effects read this ref, for the tools */
+    _subscribers(source) {
+        const subs = new Set();
+        for (let link = source._firstSub; link; link = link.nextSub) subs.add(link.sub);
+        return subs.size;
+    }
 };

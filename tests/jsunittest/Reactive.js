@@ -314,4 +314,94 @@ Tests.registerAsync("Reactive ref trigger() after an in-place change", function(
     });
 }, 2000);
 
+Tests.registerAsync("Reactive an effect only follows what its last run read", function(next) {
+    const which = R.ref("a"), a = R.ref(1), b = R.ref(1), end = R.ref(1);
+    const seen = [];
+    const stop = R.watchEffect(() => seen.push(which.value + (which.value == "a" ? a : b).value + end.value));
+
+    which.value = "b";
+    later(function() {
+        Assert.deepEqual(seen, ["a11", "b11"]);
+        Assert.deepEqual([a, b, end].map(R._subscribers), [0, 1, 1], "a isn't read anymore");
+        a.value = 2;
+        later(function() {
+            Assert.equal(seen.length, 2, "a change of a doesn't run it");
+            b.value = 3;
+            end.value = 4;
+            later(function() {
+                Assert.deepEqual(seen.slice(2), ["b34"], "both changes, one run");
+                stop();
+                Assert.deepEqual([which, a, b, end].map(R._subscribers), [0, 0, 0, 0], "stopped");
+                next();
+            });
+        });
+    });
+}, 2000);
+
+// A computed (or an effect) that runs inside of an effect reads the same source between two reads of it
+Tests.registerAsync("Reactive an effect that writes what it reads again after a computed runs once", function(next) {
+    const a = R.ref(1);
+    const twice = R.computed(() => a.value * 2);
+    const seen = [];
+    let inside = 0;
+
+    R.watchEffect(() => {
+        const before = [a.value, twice.value];
+
+        R.untrack(() => R.watchEffect(() => { a.value; inside++; }));
+        if (seen.length == 0) a.value = 5;
+        seen.push([...before, twice.value, a.value]);
+    });
+
+    later(function() {
+        Assert.deepEqual(seen, [[1, 2, 10, 5]], "it knows the value it wrote");
+        Assert.equal(inside, 2, "the one inside is told");
+        Assert.equal(R._subscribers(a), 3);
+        a.value = 6;
+        later(function() {
+            Assert.deepEqual(seen.slice(1), [[6, 12, 12, 6]]);
+            next();
+        });
+    });
+}, 2000);
+
+Tests.registerAsync("Reactive an effect that stops itself follows nothing", function(next) {
+    const a = R.ref(1), b = R.ref(1);
+    let runs = 0, stop = null;
+
+    stop = R.watchEffect(() => {
+        runs++;
+        if (a.value == 2) stop();
+        b.value;
+    });
+
+    a.value = 2;
+    later(function() {
+        Assert.equal(runs, 2);
+        Assert.deepEqual([a, b].map(R._subscribers), [0, 0]);
+        b.value = 2;
+        later(function() {
+            Assert.equal(runs, 2);
+            next();
+        });
+    });
+}, 2000);
+
+Tests.registerAsync("Reactive reactive() gives a frozen object as it is", function(next) {
+    const first = Object.freeze({ place: { x: 1 } }), second = Object.freeze({ place: { x: 2 } });
+    const store = R.reactive({ state: first });
+    const seen = [];
+
+    Assert.strictEqual(store.state, first);
+    Assert.strictEqual(store.state.place, first.place, "and what it has");
+    Assert.strictEqual(R.reactive(first), first);
+
+    R.watchEffect(() => seen.push(store.state.place.x));
+    store.state = second;
+    later(function() {
+        Assert.deepEqual(seen, [1, 2], "another object is a change");
+        next();
+    });
+}, 2000);
+
 })();

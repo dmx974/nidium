@@ -138,6 +138,12 @@ watch(() => slider.value, (v) => console.log("volume", v));
 
 Give a prop a ref or a computed and it follows it, whenever it changes (`count.label = computed(...)` above). `component.model("value")` gives a two-way ref of a prop.
 
+`reactive(object)` follows an object key by key, with everything it has, and so do the props of a `.nts` component. That's what you want for a state that lives. Data made again at each frame (the places, the colors or the shadows of what moves) is replaced and never changed: freeze it. A frozen object is given as it is and reading it costs nothing, while the ref or the prop that has it is still followed:
+
+```js
+const relief = computed(() => Object.freeze({ body: shadowsAt(lamp.value), cap: shadowsAt(lamp.value) }));
+```
+
 ### Events
 
 Components emit events with `emit()` and you listen with `on()`:

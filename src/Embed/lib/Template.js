@@ -1574,7 +1574,7 @@ Template.inspectComponent = function(el, edit) {
             : v && typeof v === "object" ? "(object)" : String(v).slice(0, 120);
         // Never allow an edit (including Escape) to write a truncated string.
         signals.push({ key, kind, value, computed, editable: editable && value.length === String(v).length,
-            version: ref._version, subscribers: ref._subs.size });
+            version: ref._version, subscribers: R._subscribers(ref) });
     }
     if (edit && !written) return null;
     return { element: inst.el, file: inst.def.file, name: inst.def.name, signals };
