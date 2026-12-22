@@ -372,6 +372,15 @@ public:
     */
     virtual void restartApplication(const char *path = NULL);
 
+    /*
+        document.run() : another application in the place of this one, which is remembered.
+        backToApplication() runs the one that ran this one (false : there is none), whose files stay
+        out of the reach of the one it ran.
+    */
+    void replaceApplication(const char *path);
+    bool backToApplication();
+    bool hasPreviousApplication() const { return !m_PreviousApplications.empty(); }
+
     // The UI survives document.run() even though its JS global is replaced.
     int inspectorPort = 0;
     virtual int waitingInspector() const { return 0; }
@@ -1030,6 +1039,7 @@ protected:
     */
     int m_Turn = 0;
     char *m_FilePath;
+    std::vector<std::string> m_PreviousApplications;
     bool m_Initialized;
     bool m_IsOffscreen;
     bool m_ReadPixelInBuffer;

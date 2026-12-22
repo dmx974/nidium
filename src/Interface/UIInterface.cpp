@@ -1410,6 +1410,14 @@ bool UIInterface::runApplication(const char *path)
 
     m_Nml->loadFile(path, UIInterface::OnNMLLoaded, this);
 
+    /* The current directory is now the one of the application : a relative path wouldn't find it again */
+    if (m_Nml && !m_Nml->getPath().empty()) {
+        std::string full = m_Nml->getPath();
+
+        free(m_FilePath);
+        m_FilePath = strdup(full.c_str());
+    }
+
     return true;
 }
 
@@ -1451,6 +1459,42 @@ void UIInterface::restartApplication(const char *path)
 {
     this->stopApplication();
     this->runApplication(path == NULL ? this->m_FilePath : path);
+}
+
+void UIInterface::replaceApplication(const char *path)
+{
+    const std::string from = m_FilePath ? m_FilePath : "";
+
+    /*
+        Relative to the application that asks, which goes with its directory : once it's stopped a
+        relative path would be one of the directory the process was started in. Anywhere on the disk :
+        another application isn't a file this one reads.
+    */
+    Core::Path full(path, true);
+
+    this->restartApplication(full.path() ? full.path() : path);
+
+    /* The same one is only loaded again (the dev mode) */
+    if (!from.empty() && m_FilePath && from != m_FilePath) {
+        m_PreviousApplications.push_back(from);
+    }
+}
+
+bool UIInterface::backToApplication()
+{
+    if (m_PreviousApplications.empty()) {
+        return false;
+    }
+
+    const std::string path = m_PreviousApplications.back();
+
+    m_PreviousApplications.pop_back();
+
+    /* It isn't in the directory of the application that goes, which is all that one can name */
+    this->stopApplication();
+    this->runApplication(path.c_str());
+
+    return true;
 }
 
 void UIInterface::showPendingWindow()

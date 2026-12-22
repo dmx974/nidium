@@ -60,6 +60,8 @@ public:
 
     void onMessage(const Core::SharedMessages::Message &msg);
     void loadFile(const char *filename, NMLLoadedCallback cb, void *arg);
+    /* What loadFile() read, whatever the current directory is now. Empty if it was refused */
+    const std::string &getPath() const { return m_Path; }
 
     void loadDefaultItems();
     nidium_xml_ret_t loadAssets(rapidxml::xml_node<> &node);
@@ -200,6 +202,7 @@ private:
     bool loadData(char *data, size_t len, rapidxml::xml_document<> &doc);
     nl_global *m_Net;
     IO::Stream *m_Stream;
+    std::string m_Path;
     Assets *m_Assets = nullptr;
 
     /* Define callbacks for tags in <application> */

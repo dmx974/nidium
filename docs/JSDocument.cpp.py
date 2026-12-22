@@ -113,12 +113,30 @@ document.showFPS(true);
     NO_Returns
 )
 
-FunctionDoc( "NidiumDocument.run", "Run the application.",
+FunctionDoc( "NidiumDocument.run", "Run another application in the place of this one, in the same window. `document.back()` comes back to this one.",
     SeesDocs( "global.document|NidiumDocument.showFPS|NidiumDocument.run" ),
     NO_Examples,
     IS_Static, IS_Public, IS_Fast,
-    [ ParamDoc( "location", "Location", "string", NO_Default, IS_Obligated ) ],
+    [ ParamDoc( "location", "Its NML, relative to the directory of this application", "string", NO_Default, IS_Obligated ) ],
     NO_Returns
+)
+
+FunctionDoc( "NidiumDocument.back", "Go back to the application that ran this one with `document.run()`, in the same window. That application starts again, from its beginning.",
+    SeesDocs( "NidiumDocument.run|NidiumDocument.canGoBack" ),
+    [ExampleDoc("""if (!document.back()) {
+    console.log("Nothing ran this application");
+}""", run_code=False)],
+    IS_Static, IS_Public, IS_Fast,
+    NO_Params,
+    ReturnDoc( "False when no application ran this one", "boolean" )
+)
+
+FunctionDoc( "NidiumDocument.canGoBack", "Whether another application ran this one with `document.run()`: whether `document.back()` has somewhere to go.",
+    SeesDocs( "NidiumDocument.run|NidiumDocument.back" ),
+    NO_Examples,
+    IS_Static, IS_Public, IS_Fast,
+    NO_Params,
+    ReturnDoc( "True if it can go back", "boolean" )
 )
 
 FieldDoc( "NidiumDocument.inFrame", """Whether a frame is running: its `requestAnimationFrame()` callbacks, the layout, the events of the canvases or the `paint()` of the elements. A debugger paused there must not change the tree of the canvases.""",
