@@ -3,7 +3,7 @@
  * at the next call.
  */
 import { Stance } from "../gpu/person-record.ts";
-import { Shape } from "../physics/car-types.ts";
+import { Shape, hingeOf } from "../physics/car-types.ts";
 import type { Car } from "../physics/car.ts";
 import type { Actor } from "./actor.ts";
 
@@ -33,6 +33,17 @@ export function doorOf(car: Car, side: number): void {
     spot.x = car.x + s * along + c * out;
     spot.z = car.z + c * along - s * out;
     spot.y = car.y;
+}
+
+/* What one opens the front door by, from outside or from inside, on a door that is open that much (0 to 1): it turns with
+   the door as in gpu/shaders/vehicles/body.ts */
+export function handleOf(car: Car, side: number, open: number, inside: boolean): void {
+    const { type, yaw } = car, hinge = hingeOf(type), out = inside ? -0.10 : 0.07, back = type.zB + (inside ? 0.34 : 0.155) - hinge;
+    const turn = open * 1.12, st = Math.sin(turn), ct = Math.cos(turn), s = Math.sin(yaw), c = Math.cos(yaw);
+    const across = side * (type.W / 2 - 0.05 + ct * out - st * back), along = hinge + ct * back + st * out;
+    spot.x = car.x + s * along + c * across;
+    spot.y = car.y + type.belt - (inside ? 0.20 : 0.135);
+    spot.z = car.z + c * along - s * across;
 }
 
 /* What the hands do on a seat: on the wheel or the grips, on the knees, on the stick of a helicopter */

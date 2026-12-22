@@ -16,6 +16,8 @@ fn axesOf(n: vec3f, p: vec3f, uv: vec2f) -> Axes {
     let px = dpdx(p); let py = dpdy(p); let ux = dpdx(uv); let uy = dpdy(uv); let a = cross(py, n); let b = cross(n, px);
     let t = a * ux.x + b * uy.x; let q = a * ux.y + b * uy.y; let k = inverseSqrt(max(max(dot(t, t), dot(q, q)), 1e-20)); return Axes(t * k, q * k);
 }
+// Under a chin and in a collar the pictures have the shadows of the body they were made for: most of it goes
+fn unshaded(c: vec3f, skin: f32, much: f32) -> vec3f { return c * mix(1.0, clamp(skin / max(lum(c), 0.01), 1.0, 2.2), much); }
 struct Point { turn: mat3x3f, lp: vec3f,       // turn: from the mesh to the world
     uv: vec2f, wp: vec3f, n: vec3f, who: u32, near: f32, px: vec2f };       // near: 1 where a pixel is under a millimeter
 fn skinOf(i: Point, tone: vec3f, colorIn: vec3f, shine: f32, n0: vec3f, a: Axes) -> Surf {
@@ -57,7 +59,7 @@ fn printed(i: Point) -> f32 {
     return much;
 }
 fn clothOf(i: Point, colorIn: vec3f, shine: f32, n0: vec3f, a: Axes, wetness: f32) -> Surf {
-    var color = colorIn; let up = i.lp.y > dress.belt.x; var dye = select(dress.bottom, dress.top, up);
+    var color = colorIn; let up = select(i.lp.y > dress.belt.x, color.r > color.b * 1.12, dress.print.w < 0.0 && abs(i.lp.y - dress.belt.x) < 0.12); var dye = select(dress.bottom, dress.top, up);
     if (up && dress.belt.y > 0.5) { dye = vec4f(mix(dye.rgb, dress.print.rgb, printed(i)), dye.w); }
     if (dye.w > 0.0 && i.lp.y > 0.11) {
         // The folds and the weave of the picture stay, its color goes. Near the edge of a piece the mean has the black around it
@@ -145,13 +147,15 @@ export function surfaceOf(material: Material): string {
     else if (max(isSkin, face) > 0.5 || beard || m.y < -0.09 || lum(color) > 0.12) {
         // A beard has the color of the hair, less its hue: there is skin under it
         let own = mix(vec3f(1.0), min(mix(vec3f(lum(dress.hair.rgb)), dress.hair.rgb, 0.4), vec3f(1.0)), (1.0 - smoothstep(0.05, 0.17, lum(color))) * step(isSkin, 0.5) * step(-0.09, m.y) * (1.0 - face));
-        s = skinOf(i, dress.headTone.rgb, color * own, select(0.2, shine, isSkin > 0.5), nn, axes); if (isSkin < 0.5 && lum(color) < 0.05) { s.rough = 0.66; }
+        s = skinOf(i, dress.headTone.rgb, unshaded(color * own, abs(dress.print.w), isSkin * 0.75 * smoothstep(-0.10, -0.16, m.y)), select(0.2, shine, isSkin > 0.5), nn, axes); if (isSkin < 0.5 && lum(color) < 0.05) { s.rough = 0.66; }
     } else { s = hairOf(i, color, nn, 0.6); }
     s.n = facing(s.n, v);`;
         default: return PICTURES + `
     // Past the wrists there are hands, whatever the shadows between the fingers look like
     let hand = abs(i.lp.x) > select(0.555, 0.618, dress.belt.w > 0.5) && i.lp.y > 0.8;
-    var s: Surf; if (isSkin > 0.5 || hand) { s = skinOf(i, dress.bodyTone.rgb, color, select(0.25, shine, isSkin > 0.5), nn, axes); } else { s = clothOf(i, color, shine, nn, axes, wetness); }
+    // The trunk of a man is dressed in every look: what passes for skin there is a shirt of that color in its picture
+    let dressed = dress.belt.w > 0.5 && abs(i.lp.x) < 0.20;
+    var s: Surf; if ((isSkin > 0.5 && !dressed) || hand) { s = skinOf(i, dress.bodyTone.rgb, unshaded(color, dress.bodyTone.w, 0.75 * isSkin * smoothstep(-0.38, -0.24, i.lp.y - dress.mouth.y) * smoothstep(0.16, 0.10, abs(i.lp.x))), select(0.25, shine, isSkin > 0.5), nn, axes); } else { s = clothOf(i, color, shine, nn, axes, wetness); }
     s.n = facing(s.n, v);`;
     }
 }

@@ -17,6 +17,8 @@ const STARTS = 0.20, SPRINTS = 0.28, STOPS = 0.15, TURNS = 0.16;
 /* Out of sight */
 const NOWHERE = -500;
 const RADIUS = 0.3;
+/* Seconds for a hand to be where it goes */
+export const REACHES = 0.22;
 
 export class Actor {
     /* On the ground under its feet; seated: on the cushion */
@@ -41,13 +43,13 @@ export class Actor {
     /* How the seat leans */
     seatRoll = 0; seatPitch = 0;
     talk = 0;
+    /* What a hand holds, in the world, which one (1 the left), and how much it's there: takes(), letGo() */
+    readonly grip = { x: 0, y: 0, z: 0, hand: 1, much: 0, wanted: false };
     wet = 0;
     health = 100;
     alive = false;
     /* It can be aimed at */
     lockable = true;
-    /* It wasn't there at the frame before */
-    fresh = true;
     private readonly along = new Spring();
     private readonly across = new Spring();
     private readonly turning = new Spring();
@@ -98,7 +100,9 @@ export class Actor {
         this.stance = Stance.Stand;
         this.stanceWeight = 1;
         this.health = 100;
-        this.alive = this.fresh = true;
+        this.grip.much = 0;
+        this.letGo();
+        this.alive = true;
         this.still();
     }
 
@@ -186,7 +190,19 @@ export class Actor {
         this.headPitch *= 1 - ease(5, dt);
     }
 
+    /* A hand goes to a place, the closest one, and stays with it as long as it's called */
+    takes({ x, y, z }: { readonly x: number; readonly y: number; readonly z: number }): void {
+        const { grip } = this;
+        if (grip.much == 0) grip.hand = (x - this.x) * Math.cos(this.yaw) - (z - this.z) * Math.sin(this.yaw) < 0 ? -1 : 1;
+        grip.x = x; grip.y = y; grip.z = z;
+        grip.wanted = true;
+    }
+
+    letGo(): void { this.grip.wanted = false; }
+
     tick(dt: number): void {
+        const { grip } = this;
+        if (grip.wanted || grip.much > 0) grip.much = clamp(grip.much + (grip.wanted ? dt : -dt) / REACHES, 0, 1);
         if (this.act == Act.None) return;
         if (this.rate == 0) { this.actTime += dt; return; }
         this.actTime = Math.min(1, this.actTime + dt * this.rate);
@@ -195,15 +211,10 @@ export class Actor {
 
     hide(people: Float32Array): void {
         hideSlot(people, this.slot);
-        this.fresh = true;
     }
 
     write(people: Float32Array): void {
-        const o = this.slot * PERSON_FLOATS, { fresh } = this;
-        if (!fresh) {
-            people.copyWithin(o + P.X0, o, o + 4);
-            people[o + P.Phase0] = people[o + P.Phase]; people[o + P.Gait0] = people[o + P.Gait];
-        }
+        const o = this.slot * PERSON_FLOATS, { grip } = this;
         people[o + P.X] = this.x; people[o + P.Y] = this.y; people[o + P.Z] = this.z; people[o + P.Yaw] = this.yaw;
         people[o + P.Phase] = this.phase; people[o + P.Gait] = this.gait;
         people[o + P.Act] = this.act; people[o + P.Seed] = this.seed; people[o + P.Weight] = this.act == Act.None ? 0 : 1; people[o + P.Time] = this.actTime;
@@ -218,16 +229,12 @@ export class Actor {
         people[o + P.ActSide] = this.act == Act.None ? this.hands : this.side; people[o + P.Talk] = this.talk; people[o + P.Wet] = this.wet;
         people[o + P.WantX] = this.wantX; people[o + P.WantZ] = this.wantZ; people[o + P.WantYaw] = this.wantYaw;
         people[o + P.VelX] = this.across.value; people[o + P.VelZ] = this.along.value; people[o + P.Turn] = this.turning.rate;
-        if (fresh) {
-            people.copyWithin(o + P.X0, o, o + 4);
-            people[o + P.Phase0] = this.phase; people[o + P.Gait0] = this.gait;
-            this.fresh = false;
-        }
+        people[o + P.GripX] = grip.x; people[o + P.GripY] = grip.y; people[o + P.GripZ] = grip.z; people[o + P.Grip] = grip.much * grip.hand;
     }
 }
 
 export function hideSlot(people: Float32Array, slot: number): void {
-    people[slot * PERSON_FLOATS + P.Y] = people[slot * PERSON_FLOATS + P.Y0] = NOWHERE;
+    people[slot * PERSON_FLOATS + P.Y] = NOWHERE;
 }
 
 /* Who has which records: the player first, then a part for each kind of people */

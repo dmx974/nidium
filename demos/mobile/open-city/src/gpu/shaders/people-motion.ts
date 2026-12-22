@@ -221,6 +221,8 @@ fn reach(k: u32, a: i32, b: i32, c: i32, goal: vec3f, ahead: vec3f) {
     D[a] = qmul(qbetween(pb - pa, knee - pa), D[a]); D[b] = qmul(qbetween(pc - pb, end - knee), D[b]);
     X[b] = knee; X[c] = end;
 }
+// How much b is turned along the bone a, in radians, the shortest way
+fn rolled(a: vec4f, b: vec4f) -> f32 { let w = qmul(qinv(a), b); return 2.0 * atan2(w.x * select(-1.0, 1.0, w.w >= 0.0), abs(w.w)); }
 // The turn that takes the axes to these three
 fn qof(x: vec3f, y: vec3f, z: vec3f) -> vec4f {
     let q = sqrt(max(vec4f(1.0 + x.x - y.y - z.z, 1.0 - x.x + y.y - z.z, 1.0 - x.x - y.y + z.z, 1.0 + x.x + y.y + z.z), vec4f(0.0))) * 0.5;
@@ -347,14 +349,26 @@ fn face(k: u32, time: f32, seed: f32, say: f32, voice: f32, eye: vec2f) {
     if (aims) { gaze = vec2f(m.v[P_AimYaw], m.v[P_AimPitch]); }
     s.look.x += (clamp(gaze.x, -1.25, 1.25) - s.look.x) * (1.0 - exp(-dt * 7.0)); s.look.y += (clamp(gaze.y, -0.7, 0.7) - s.look.y) * (1.0 - exp(-dt * 7.0));
 
+    // Who holds a handle: the hand of that side goes there, unless it's behind; as much as the arm is too short for it (the
+    // door of a low car), the back leans that way and, on its feet, the knees bend
+    let grips = select(-1.0, 1.0, m.v[P_Grip] > 0.0); var hold = abs(m.v[P_Grip]); var bends = 0.0; var drop = 0.0; var towards = vec3f(0.0, 0.0, 1.0);
+    if (hold > 0.0) {
+        let way = qrot(qinv(turned), vec3f(m.v[P_GripX], m.v[P_GripY], m.v[P_GripZ]) - place); let shoulder = vec3f(grips * 0.18, b.hips.y * model(k, 0, 0u).w + 0.48 * TALL, b.hips.z);
+        towards = normalize(vec3f(way.x - shoulder.x, 0.0, way.z - shoulder.z)); hold *= smoothstep(-0.35, 0.25, towards.z);
+        let short = hold * max(0.0, distance(way, shoulder) - 0.60 * TALL); bends = min(short * 1.7, 0.7); drop = select(min(short * 0.6, 0.20), 0.0, seated);
+    }
+
     // From the parents down
-    let legs = model(k, 0, 0u).w; let size = legs; var X0 = vec3f(b.hips.x, b.hips.y * legs, b.hips.z);
+    let legs = model(k, 0, 0u).w; let size = legs; var X0 = vec3f(b.hips.x, b.hips.y * legs - drop, b.hips.z);
     D[0] = b.q[0]; X[0] = X0;
     for (var j = 1; j < JOINTS; j++) {
         let c = BONE[j]; let p = BONE[PARENT[j]]; bone(k, c, p, b.q[j]);
         // What it aims at, and what it looks at, is shared by the back and the neck, along the axes of the person
         if (aims && j >= 1 && j <= 3) { D[c] = qmul(qmul(qy(m.v[P_AimYaw] / 3.0), qaxis(vec3f(cos(m.v[P_AimYaw]), 0.0, -sin(m.v[P_AimYaw])), -m.v[P_AimPitch] / 3.0)), D[c]); }
+        if (bends > 0.0 && j <= 3) { D[c] = qmul(qaxis(vec3f(towards.z, 0.0, -towards.x), bends / 3.0), D[c]); }
         if (j == 3 && !aims) { D[c] = qmul(qy(s.look.x * 0.16), D[c]); }
+        // A bike leans, the eyes of who rides it stay level
+        if ((j == 4 || j == 5) && seated && i32(m.v[P_Stance]) == 3) { D[c] = qmul(qz(-m.v[P_Rise] * 0.40), D[c]); }
         if (j == 4 || j == 5) { let w = select(0.44, 0.3, aims); let rest = select(s.look.xy, vec2f(0.0), vec2<bool>(aims, aims)); D[c] = qmul(qmul(qy(rest.x * w), qx(-rest.y * w)), D[c]); }
     }
 
@@ -397,6 +411,14 @@ fn face(k: u32, time: f32, seed: f32, say: f32, voice: f32, eye: vec2f) {
         }
     }
 
+    // What the arm is still too short for, the whole body gives, over feet that stay
+    if (hold > 0.0 && !seated) {
+        let a = select(31, 10, grips > 0.0); let far = qrot(qinv(turned), vec3f(m.v[P_GripX], m.v[P_GripY], m.v[P_GripZ]) - origin) - towards * 0.08 + vec3f(0.0, 0.07, 0.0) - X[a];
+        let gives = hold * clamp(length(far) - 0.96 * (distance(X[a], X[a + 2]) + distance(X[a + 2], X[a + 4])), 0.0, 0.30) * normalize(far);
+        let kept = array<vec3f, 2>(X[54], X[59]); for (var c = 0; c < BONES; c++) { X[c] += gives; }
+        for (var i = 0; i < 2; i++) { let f = 54 + i * 5; let q = D[f]; reach(k, f - 3, f - 1, f, kept[i] + vec3f(0.0, select(0.0, drop, free != 0u), 0.0), vec3f(0.0, 0.0, 1.0)); D[f] = q; X[f + 1] = X[f] + qrot(q, model(k, f + 1, 0u).xyz); }
+    }
+
     // The cushion gives way under who is tall: a head stays under the roof
     if (i32(m.v[P_Stance]) == 2 && m.v[P_StanceWeight] > 0.5) { let sunk = clamp(X[5].y + 0.20 - 0.88, 0.0, 0.07) * s.over.z; for (var c = 0; c < BONES; c++) { X[c].y -= sunk; } }
     // Who sits holds the wheel, once it's done with what its hands did
@@ -425,16 +447,25 @@ fn face(k: u32, time: f32, seed: f32, say: f32, voice: f32, eye: vec2f) {
         let q = qlerp(D[54], vec4f(0.0, 0.0, 0.0, 1.0), stands); reach(k, 51, 53, 54, mix(X[54], edge + vec3f(0.13, model(k, 54, 1u).y, 0.16), stands), vec3f(0.3, 0.3, 1.0)); D[54] = q; X[55] = X[54] + qrot(q, model(k, 55, 0u).xyz);
     }
 
+    // Its fingers go over the handle, the palm down
+    if (hold > 0.0) {
+        let a = select(31, 10, grips > 0.0); let goal = qrot(qinv(turned), vec3f(m.v[P_GripX], m.v[P_GripY], m.v[P_GripZ]) - origin); let f = normalize(towards * 0.86 - vec3f(0.0, 0.5, 0.0)); let up = normalize(vec3f(0.0, 1.0, 0.0) - f * f.y);
+        let own = qof(f * grips, up, cross(f * grips, up)); let q = qlerp(D[a + 4], own, hold); reach(k, a, a + 2, a + 4, mix(X[a + 4], goal - qrot(own, vec3f(grips * 0.092, -0.028, 0.0)), hold), vec3f(grips * 0.7, -0.6, -0.4)); D[a + 4] = q;
+    }
+
     let fists = i32(m.v[P_Act]) >= ${Act.PunchLeft} && i32(m.v[P_Act]) <= ${Act.Block};
     // What follows: half of the turn of a hand is in the forearm, the fingers close, the eyes lead the head
     for (var i = 0; i < 2; i++) {
         let a = 9 + i * 21; let arm = a + 1; let fore = a + 3; let hand = a + 5; let sx = 1.0 - 2.0 * f32(i);
-        let w = qmul(qinv(D[fore]), D[hand]); let roll = 2.0 * atan2(w.x, w.w); bone(k, a + 4, fore, qx(roll * 0.5 * step(abs(roll), 4.0)));
+        // An elbow is a hinge: what it was given to turn along the arm (reach() turns each bone the shortest way) goes to the wrist
+        let twist = rolled(D[arm], D[fore]); D[fore] = qmul(D[fore], qx(clamp(twist, -0.6, 0.6) - twist));
+        let roll = rolled(D[fore], D[hand]); bone(k, a + 4, fore, qx(roll * 0.5));
         let u = qmul(qinv(D[a]), D[arm]); let r2 = 2.0 * atan2(u.x, u.w); X[a + 2] = X[arm] + qrot(D[arm], model(k, a + 2, 0u).xyz); D[a + 2] = D[arm];
         let grip = select(0.0, 1.0, i == 1 && m.v[P_Held] > 0.5); let run = smoothstep(2.2, 4.0, speed);
         for (var f = 0; f < 5; f++) {
             let o = a + 6 + f * 3;
             var curl = mix(0.30 + 0.05 * f32(f) + 0.05 * sin(time * 0.6 + f32(f)), 0.72, run); if (fists) { curl = 1.25; } curl = mix(mix(curl, 1.15, grip), 0.95, max(holds, s.over.z * f32(m.v[P_ActSide] > 2.5 && i == 1))); if (grip > 0.5 && f == 1 && m.v[P_Held] > 1.5 && m.v[P_Held] < 4.5) { curl = 0.45; }
+            curl = mix(curl, 1.0, hold * f32(sx == grips));
             for (var e = 0; e < 3; e++) {
                 var q = qz(-sx * curl * select(1.0, 0.8, e == 2)); if (f == 0) { q = qmul(qy(sx * (0.10 + 0.2 * curl)), qz(sx * select(-curl * 0.35, 0.46 - curl * 0.45, e == 0))); }
                 bone(k, o + e, select(o + e - 1, hand, e == 0), q);

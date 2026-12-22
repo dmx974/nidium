@@ -54,12 +54,13 @@ export enum Outfit { Casual, Beach, Business, Sport, Worker, Night, Officer, Tac
 /* Where each number is in a record */
 export enum P {
     X, Y, Z, Yaw,
-    /* Where it was at the frame before */
-    X0, Y0, Z0, Yaw0,
+    /* What a hand is on (the handle of a door), in the world; how much it's there, 0 to 1, negative for the right hand */
+    GripX, GripY, GripZ, Grip,
     /* Of the steps, in radians; 0 still, 1 walks, 2 runs, 3 sprints */
     Phase, Gait,
     Act, Seed, Weight,
-    Phase0, Gait0,
+    /* Nothing yet */
+    Free2, Free3,
     Time,
     Stance,
     /* 0 to 1: how much of the stance is there, over Stand */

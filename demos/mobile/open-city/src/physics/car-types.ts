@@ -42,9 +42,12 @@ type Numbers = Omit<CarType, "seats" | "seat" | "wheelAt" | "doorAt">;
 /* Half a body, and how far out of the hinge one stands */
 const BODY = 0.24, OUT = 0.60;
 
-/* Along z, where the front door opens without touching who opens it; its hinge is the one of shaders/vehicles/body.ts, 0.09 from its arch.y (0.04) */
-function besideDoor({ zs, zf, R, zB }: Numbers): number {
-    const hinge = Math.min(zs[0] - 0.14, zf - R - 0.13) - 0.02;
+/* Along z, the hinge of the front door: the one of shaders/vehicles/body.ts, 0.09 from its arch.y (0.04). Across, it's 0.05 inside of the car */
+export const hingeOf = ({ zs, zf, R }: Pick<Numbers, "zs" | "zf" | "R">): number => Math.min(zs[0] - 0.14, zf - R - 0.13) - 0.02;
+
+/* Along z, where the front door opens without touching who opens it */
+function besideDoor(numbers: Numbers): number {
+    const hinge = hingeOf(numbers), { zB } = numbers;
     return hinge - Math.sqrt((hinge - zB + BODY) ** 2 - OUT ** 2);
 }
 

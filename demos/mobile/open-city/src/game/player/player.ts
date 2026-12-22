@@ -179,7 +179,6 @@ export class Player extends Actor {
         this.near = null; this.nearParked = -1;
         this.hold(car);
         this.follow(car);
-        this.fresh = true;
     }
 
     ride(dt: number, controls: Controls): void {

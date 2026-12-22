@@ -5,13 +5,14 @@
  */
 import { Outfit, P } from "../../person-record.ts";
 import type { BodyHead, Color, Dye, Look, Named } from "./body-file.ts";
-import { BOTTOMS, CLOTHES, CURLED, FLOWERED, HAIRS, PRINTED, Print, SKINS, SUITS, SUIT_CLOTHS, TOPS } from "./closet.ts";
+import { BOTTOMS, CLOTHES, CURLED, FLOWERED, HAIRS, HEMMED, PRINTED, Print, SKINS, SUITS, SUIT_CLOTHS, TOPS } from "./closet.ts";
 
 /*
  * What the shaders read of somebody (the struct Dress of people-dress.ts), four numbers each: between the eyes, and
  * half of what is between them; the mouth, 1 with a hat; the belt, the print, its seed, 1 for a man; the two dyes; the
- * color of the print; the tones of the skin of the head (1 with glasses) and of the body; the one of the hair; the face
- * (jaw, chin, nose, width of the nose) and the body (how wide, belly, cheeks)
+ * color of the print, how light the skin of the head is (negative when the hem of the top isn't level: closet.ts); the
+ * tones of the skin of the head (1 with glasses) and of the body, and how light that one is; the one of the hair; the
+ * face (jaw, chin, nose, width of the nose) and the body (how wide, belly, cheeks)
  */
 export const DRESS_FLOATS = 44;
 const At = { eyes: 0, mouth: 4, belt: 8, top: 12, bottom: 16, print: 20, headTone: 24, bodyTone: 28, hair: 32, face: 36, shape: 40 };
@@ -93,6 +94,8 @@ export class Wardrobe {
         dresses.set(top, o + At.top); dresses.set(bottom, o + At.bottom);
         dresses.set(tone(head.skin), o + At.headTone); dresses.set(tone(body.skin), o + At.bodyTone); dresses.set(hair, o + At.hair);
         dresses[o + At.hair + 3] = +CURLED.includes(head.name);
+        /* How light the skins of the two pictures are where no shadow is painted: a neck and a chest meet in that */
+        dresses[o + At.print + 3] = lightness(head.skin) * UNSHADED * (HEMMED.includes(body.name) ? -1 : 1); dresses[o + At.bodyTone + 3] = lightness(body.skin) * UNSHADED;
     }
 
     /* Nobody has the face of somebody else, nor its waist; most are close to the middle. Gives the height */
@@ -105,6 +108,8 @@ export class Wardrobe {
     }
 }
 
+const UNSHADED = 0.72;
+const lightness = ([r, g, b]: Color): number => r * 0.2126 + g * 0.7152 + b * 0.0722;
 /* In its picture fair hair is as light as skin, which can't be told from it: it stays fair */
 const isFair = ({ hair }: Look): boolean => hair[0] > 0.15;
 const blend = (a: Color, b: Color, t: number): Color => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];

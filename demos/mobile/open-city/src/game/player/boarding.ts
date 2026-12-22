@@ -11,14 +11,18 @@ import type { Fleet } from "../fleet.ts";
 import type { Colliders } from "../../world/colliders.ts";
 import { PLAN, standHeight } from "../../world/plan.ts";
 import { SWIMS, depthAt, floorAt } from "../../physics/footing.ts";
-import { PACE } from "../actor.ts";
-import { doorOf, seatOf, spot, stanceIn } from "../seats.ts";
+import { PACE, REACHES } from "../actor.ts";
+import { doorOf, handleOf, seatOf, spot, stanceIn } from "../seats.ts";
 import type { Player } from "./player.ts";
 
 enum Stage { None, Walks, Pulls, Sits, Leaves }
 
 /* Who can't get to the door for that long is in anyway */
 const PATIENCE = 2.4;
+/* The last steps to the door, in seconds; who is further than this many meters by then is put there */
+const SETTLES = 0.24, FAR = 0.8;
+/* How far from the door a hand goes to the handle, and how open the door is when it lets go of it */
+const NEAR = 0.85, LETS_GO = 0.55;
 
 export class Boarding {
     /* Called when the door is reached; gives whether somebody has to be pulled out */
@@ -28,13 +32,17 @@ export class Boarding {
     private length = 1;
     /* 1 the left door, -1 the right one */
     private side = 1;
-    private fromX = 0; private fromY = 0; private fromZ = 0;
+    /* Where it was when it got to the door */
+    private fromX = 0; private fromY = 0; private fromZ = 0; private fromYaw = 0;
 
     constructor(private readonly me: Player, private readonly colliders: Colliders, private readonly fleet: Fleet) {}
 
     get active(): boolean { return this.stage != Stage.None; }
 
-    stop(): void { this.stage = Stage.None; }
+    stop(): void {
+        this.stage = Stage.None;
+        this.me.letGo();
+    }
 
     enter(car: Car): void {
         const { me } = this;
@@ -67,7 +75,7 @@ export class Boarding {
         pedals.brake = car.forwardSpeed > 0.3 ? 1 : 0;
         pedals.handBrake = car.speed < 1;
         if (this.stage == Stage.Walks) this.walk(dt, car);
-        else if (this.stage == Stage.Pulls) { if (this.time > this.length) this.sit(car); }
+        else if (this.stage == Stage.Pulls) this.pull(car);
         else if (this.stage == Stage.Sits) this.sink(car);
         else this.getOut(car);
     }
@@ -85,20 +93,38 @@ export class Boarding {
         if (d > 0.35 && this.time < this.length) {
             me.steer(dt, d > 1.6 ? PACE.run : PACE.brisk, Math.atan2(dx, dz));
             me.y = Math.max(me.y, standHeight(me.x, me.z));
+            if (d < NEAR) this.hold(car, 0, false);
             return;
         }
-        me.x = spot.x; me.z = spot.z;
-        me.yaw = car.yaw - this.side * Math.PI / 2;
+        this.fromX = d < FAR ? me.x : spot.x; this.fromY = me.y; this.fromZ = d < FAR ? me.z : spot.z; this.fromYaw = me.yaw;
         me.halt();
         if (!this.taken(car)) { this.sit(car); return; }
         this.go(Stage.Pulls, ACT_SECONDS[Act.PullOut]);
         me.play(Act.PullOut, this.length, this.side);
+        me.letGo();
+    }
+
+    /* To the place in front of the door, turned to it */
+    private settle(car: Car): void {
+        const { me } = this, w = smooth(0, SETTLES, this.time);
+        doorOf(car, this.side);
+        me.x = this.fromX + (spot.x - this.fromX) * w; me.z = this.fromZ + (spot.z - this.fromZ) * w;
+        me.yaw = this.fromYaw + angleTo(this.fromYaw, car.yaw - this.side * Math.PI / 2) * w;
+    }
+
+    private pull(car: Car): void {
+        const { me } = this;
+        this.settle(car);
+        /* On the handle by the time the door opens */
+        if (this.time > this.length - REACHES) this.hold(car, 0, false);
+        if (this.time <= this.length) return;
+        this.fromX = me.x; this.fromY = me.y; this.fromZ = me.z; this.fromYaw = me.yaw;
+        this.sit(car);
     }
 
     private sit(car: Car): void {
         const { me } = this, act = car.type.shape == Shape.Bike ? Act.Mount : Act.GetIn;
         this.go(Stage.Sits, ACT_SECONDS[act]);
-        this.fromX = me.x; this.fromY = me.y; this.fromZ = me.z;
         me.play(act, this.length, this.side);
         me.stance = stanceIn(car);
         me.stanceWeight = 0;
@@ -107,12 +133,18 @@ export class Boarding {
     /* From the ground next to the door to the cushion; the door opens, and closes behind */
     private sink(car: Car): void {
         const { me } = this, t = clamp(this.time / this.length, 0, 1), w = smooth(0.3, 0.85, t);
+        if (w == 0) this.settle(car);
+        doorOf(car, this.side);
+        const { x, z } = spot;
         seatOf(car, 0);
-        me.x = this.fromX + (spot.x - this.fromX) * w; me.z = this.fromZ + (spot.z - this.fromZ) * w;
+        if (w > 0) { me.x = x + (spot.x - x) * w; me.z = z + (spot.z - z) * w; }
         me.y = this.fromY * (1 - w) + spot.y * w;
         me.yaw += angleTo(me.yaw, car.yaw) * w;
         me.stanceWeight = w;
-        this.swingDoor(car, smooth(0, 0.3, t) * (1 - smooth(0.8, 1, t)));
+        const open = smooth(0.05, 0.32, t) * (1 - smooth(0.78, 0.97, t));
+        this.swingDoor(car, open);
+        if (t < 0.5 ? open < LETS_GO : t > 0.72 && t < 0.94) this.hold(car, open, t > 0.5);
+        else me.letGo();
         if (t < 1) return;
         this.stage = Stage.None;
         me.still();
@@ -128,14 +160,24 @@ export class Boarding {
         me.y = y * (1 - w) + floor * w;
         me.stanceWeight = 1 - w;
         me.yaw = car.yaw + this.side * w * 0.9;
-        this.swingDoor(car, smooth(0, 0.25, t) * (1 - smooth(0.85, 1, t)));
+        const open = smooth(0.13, 0.34, t) * (1 - smooth(0.78, 1, t));
+        this.swingDoor(car, open);
+        if (t < 0.5 ? open < LETS_GO : t > 0.70) this.hold(car, open, t < 0.5);
+        else me.letGo();
         if (t < 1) return;
-        this.stage = Stage.None;
+        this.stop();
         me.stance = Stance.Stand;
         me.stanceWeight = 1;
         me.still();
         me.halt();
         me.released();
+    }
+
+    /* A hand on the door, where there is one */
+    private hold(car: Car, open: number, inside: boolean): void {
+        if (car.type.shape != undefined) return;
+        handleOf(car, this.side, open, inside);
+        this.me.takes(spot);
     }
 
     private swingDoor(car: Car, open: number): void {
