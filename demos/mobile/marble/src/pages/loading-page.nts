@@ -1,0 +1,17 @@
+<template>
+    <section class="flex flex-col w-full h-full items-center justify-center gap-6 bg-gradient-to-b from-[#1a2450] to-[#e8966c]">
+        <span class="w-full text-center text-[52px] font-bold text-white" style="height: 70, lineHeight: 70">AERIE</span>
+        <ui-progress :value="store.loading.progress * 100" style="width: 180"></ui-progress>
+        <span class="w-full text-center text-[13px] font-semibold text-white/85" style="height: 19, lineHeight: 19">{{ store.loading.message }}</span>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useSession } from "../session.ts";
+
+    const store = useSession().store;
+</script>
+
+<style>
+    ":host": { position: "relative", left: 0, top: 0, width: "100%", height: "100%" }
+</style>

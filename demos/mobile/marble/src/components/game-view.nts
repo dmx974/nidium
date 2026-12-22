@@ -1,0 +1,82 @@
+<template>
+    <section ref="stage" style="position: 'relative', left: 0, top: 0, width: '100%', height: '100%', backgroundColor: '#141030'">
+    </section>
+    <!-- The thumb stick : moved by hand, it follows the finger at each event -->
+    <section ref="base" class="rounded-full border-2 border-white/40 bg-white/10" style="position: 'relative', width: 136, height: 136, display: 'none'"></section>
+    <section ref="knob" class="rounded-full bg-white/45" style="position: 'relative', width: 56, height: 56, display: 'none'"></section>
+</template>
+
+<script setup lang="ts">
+    import { useSession } from "../session.ts";
+    import { pickIsland } from "../render/map-scene.ts";
+
+    const session = useSession();
+    const { store, thumb, stage: picture } = session;
+    const stage = ref<NidiumElement | null>(null);
+    const base = ref<NidiumElement | null>(null);
+    const knob = ref<NidiumElement | null>(null);
+    const fingers = new Set<number>();
+
+    function placeStick(): void {
+        const b = base.value, k = knob.value;
+        if (!b || !k) return;
+        b.style.display = k.style.display = thumb.held ? "flex" : "none";
+        b.left = thumb.ox - 68; b.top = thumb.oy - 68;
+        k.left = thumb.kx - 28; k.top = thumb.ky - 28;
+    }
+
+    function steer(e: NidiumMouseEvent): void {
+        const x0 = e.x, y0 = e.y;
+        thumb.start(x0, y0);
+        placeStick();
+        UI.drag(e, (dx: number, dy: number) => {
+            thumb.move(x0 + dx, y0 + dy, store.settings.sensitivity);
+            placeStick();
+        }, () => {
+            const tap = thumb.end();
+            placeStick();
+            if (tap) session.jump();
+        });
+    }
+
+    /* On the map a drag goes along the way, a tap chooses an island */
+    function browse(e: NidiumMouseEvent): void {
+        const x0 = e.x, y0 = e.y, from = store.selected;
+        let moved = 0;
+        UI.drag(e, (dx: number, dy: number) => {
+            moved = Math.max(moved, Math.hypot(dx, dy));
+            if (moved > 14) session.select(from + dy / 90 - dx / 110);
+        }, () => {
+            const camera = picture.renderer?.camera;
+            if (moved > 14 || !camera) return;
+            const island = pickIsland(camera.viewProj, x0, y0, store.width, store.height, store.selected);
+            if (island >= 0) session.select(island);
+        });
+    }
+
+    function press(e: NidiumMouseEvent): void {
+        session.audio.start();
+        if (store.screen === "play") steer(e);
+        else if (store.screen === "map") browse(e);
+        else if (store.screen === "title") session.showMap();
+    }
+
+    onMounted(() => {
+        const el = stage.value;
+        if (!el) return;
+        el.on("mousedown", press);
+        // A second finger jumps at once ; the first one is the stick
+        window.on("finger", (e: NidiumFingerEvent) => {
+            if (e.phase === "start") {
+                session.audio.start();
+                if (fingers.size && thumb.held) session.jump();
+                fingers.add(e.id);
+            } else if (e.phase !== "move") fingers.delete(e.id);
+        });
+        const level = process.argv.find((a: string) => a.startsWith("--level="));
+        session.attach(el, level ? Number(level.slice(8)) - 1 : -1).catch((error: Error) => {
+            console.log("[marble] " + error.message + "\n" + error.stack);
+            store.loading = { progress: 0, message: error.message };
+        });
+    });
+</script>

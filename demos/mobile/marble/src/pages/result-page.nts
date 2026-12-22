@@ -1,0 +1,57 @@
+<template>
+    <section class="flex flex-col w-full h-full items-center justify-center bg-black/30">
+        <section class="flex flex-col items-center rounded-[30px] bg-[#100c20]/85 border border-white/20 px-5 py-5 gap-3" :style="card">
+            <span class="w-full text-center text-[11px] font-bold" style="height: 16, lineHeight: 16" :color="accent">{{ kicker }}</span>
+            <span class="w-full text-center text-[24px] font-bold text-white" style="height: 33, lineHeight: 33">{{ title }}</span>
+            <star-row n-if="!over" :bits="store.result.bits" :color="accent"></star-row>
+            <span n-if="!over" class="w-full text-center text-[11px] text-white/65" style="height: 16, lineHeight: 16">{{ goals }}</span>
+            <span class="w-full text-center text-[42px] font-bold text-white" style="height: 57, lineHeight: 57">{{ score }}</span>
+            <span class="w-full text-center text-[13px] font-semibold text-white/75" style="height: 19, lineHeight: 19">{{ best }}</span>
+            <ui-button size="lg" style="height: 50, width: '100%'" @press="forward()">{{ forwardLabel }}</ui-button>
+            <section class="flex flex-row w-full gap-3">
+                <ui-button variant="secondary" style="height: 46, flexGrow: 1" @press="back()">{{ over ? "New seed" : "Retry" }}</ui-button>
+                <ui-button variant="secondary" style="height: 46, flexGrow: 1" @press="session.showMap()">Levels</ui-button>
+            </section>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useSession } from "../session.ts";
+    import { LEVELS, ENDLESS } from "../game/levels/index.ts";
+    import { clock } from "../level-view.ts";
+    import { THEMES } from "../render/themes.ts";
+
+    const session = useSession();
+    const store = session.store;
+    const over = computed((): boolean => store.screen === "over");
+    const last = computed((): boolean => store.level === ENDLESS - 1);
+    const accent = computed((): string => THEMES[store.theme].accent);
+    const card = computed(() => ({ width: Math.min(340, store.width - 28) }));
+    const kicker = computed((): string => over.value ? "THE RUN ENDS" : `LEVEL ${store.level + 1} COMPLETE`);
+    const title = computed((): string => over.value ? `Seed ${store.seed}` : LEVELS[Math.min(store.level, ENDLESS - 1)].name);
+    const goals = computed((): string => `finish   all crystals   under ${clock(LEVELS[Math.min(store.level, ENDLESS - 1)].par)}`);
+    const score = computed((): string => over.value ? `${store.distance} m` : clock(store.result.time));
+    const best = computed((): string => {
+        if (over.value) return store.newBest ? "A new best" : `Best ${store.endlessBest} m`;
+        return store.result.record ? "A new best time" : `Best ${clock(store.result.best)}`;
+    });
+    const forwardLabel = computed((): string => over.value ? "Again" : last.value ? "Levels" : "Next level");
+
+    function forward(): void {
+        if (over.value) session.start(ENDLESS);
+        else if (last.value) session.showMap();
+        else session.next();
+    }
+
+    function back(): void {
+        if (over.value) {
+            session.reseed();
+            session.start(ENDLESS);
+        } else session.restart();
+    }
+</script>
+
+<style>
+    ":host": { position: "relative", left: 0, top: 0, width: "100%", height: "100%" }
+</style>

@@ -1,0 +1,29 @@
+<template>
+    <section class="flex flex-col w-full h-full items-center justify-center bg-black/35" :style="padding">
+        <section class="flex flex-col rounded-[30px] bg-[#100c20]/90 border border-white/20 px-5 py-5 gap-3" :style="card">
+            <span class="w-full text-center text-[24px] font-bold text-white" style="height: 33, lineHeight: 33">Paused</span>
+            <ui-button size="lg" style="height: 48, width: '100%'" @press="session.resume()">Resume</ui-button>
+            <section class="flex flex-row w-full gap-3">
+                <ui-button variant="secondary" style="height: 46, flexGrow: 1" @press="session.restart()">Restart</ui-button>
+                <ui-button variant="secondary" style="height: 46, flexGrow: 1" @press="session.showMap()">Levels</ui-button>
+            </section>
+            <settings-panel />
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useSession } from "../session.ts";
+
+    const session = useSession();
+    const store = session.store;
+    const padding = computed(() => ({
+        paddingTop: store.insets.top, paddingBottom: store.insets.bottom,
+        paddingLeft: store.insets.left, paddingRight: store.insets.right
+    }));
+    const card = computed(() => ({ width: Math.min(340, store.width - 28) }));
+</script>
+
+<style>
+    ":host": { position: "relative", left: 0, top: 0, width: "100%", height: "100%" }
+</style>

@@ -1,0 +1,50 @@
+<!-- AERIE: a glass marble above the clouds. A WebGPU picture, the interface in components over it.
+     src/store.ts is the state of the interface, src/session.ts the game, src/game/ the physics and the levels,
+     src/render/ the picture, src/audio/ the sound. -->
+<application safearea="manual">
+    <meta>
+        <title>Aerie</title>
+        <viewport>402x874</viewport>
+        <resizable>true</resizable>
+        <minsize>320x320</minsize>
+        <identifier>org.nidium.mobile.marble</identifier>
+        <statusbar>light</statusbar>
+        <access>../../audio/lib</access>
+    </meta>
+
+    <assets>
+        <script src="../../audio/lib/plugin-ui.js"></script>
+        <script lang="ts" src="src/main.ts"></script>
+    </assets>
+
+    <component src="src/components/game-view.nts" />
+    <component src="src/components/star-row.nts" />
+    <component src="src/components/hud.nts" />
+    <component src="src/components/settings-panel.nts" />
+    <component src="src/components/level-card.nts" />
+    <component src="src/pages/loading-page.nts" />
+    <component src="src/pages/title-page.nts" />
+    <component src="src/pages/map-page.nts" />
+    <component src="src/pages/pause-page.nts" />
+    <component src="src/pages/result-page.nts" />
+
+    <script setup lang="ts">
+        import { useSession } from "./src/session.ts";
+
+        const store = useSession().store;
+        const paused = computed((): boolean => store.screen === "pause");
+        const done = computed((): boolean => store.screen === "finish" || store.screen === "over");
+    </script>
+
+    <layout>
+        <view class="w-full h-full bg-[#141030]">
+            <game-view />
+            <loading-page n-if="store.screen === 'loading'" />
+            <title-page n-else-if="store.screen === 'title'" />
+            <map-page n-else-if="store.screen === 'map'" />
+            <hud n-else-if="store.screen === 'play'" />
+            <pause-page n-else-if="paused" />
+            <result-page n-else-if="done" />
+        </view>
+    </layout>
+</application>

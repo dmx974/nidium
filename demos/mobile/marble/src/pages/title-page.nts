@@ -1,0 +1,39 @@
+<template>
+    <section ref="root" class="flex flex-col w-full h-full justify-between items-center" :style="padding">
+        <section ref="head" class="flex flex-col w-full items-center gap-2">
+            <span class="w-full text-center font-bold text-white" :style="logo">AERIE</span>
+            <span class="w-full text-center text-[15px] font-semibold text-white" style="height: 22, lineHeight: 22">A glass marble above the clouds</span>
+        </section>
+        <ui-button size="lg" style="height: 56, width: 220" @press="begin()">Tap to begin</ui-button>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useSession } from "../session.ts";
+    import { passThrough } from "../overlay.ts";
+
+    const session = useSession();
+    const store = session.store;
+    const root = ref<NidiumElement | null>(null);
+    const head = ref<NidiumElement | null>(null);
+    const size = computed((): number => Math.round(Math.min(84, store.width * 0.2, store.height * 0.17)));
+    const logo = computed(() => ({ fontSize: size.value, height: Math.round(size.value * 1.25), lineHeight: Math.round(size.value * 1.2) }));
+    const padding = computed(() => ({
+        paddingTop: store.insets.top + Math.round(store.height * (store.wide ? 0.1 : 0.12)),
+        paddingBottom: store.insets.bottom + 24
+    }));
+
+    function begin(): void {
+        session.audio.start();
+        session.showMap();
+    }
+
+    onMounted(() => {
+        passThrough(root.value);
+        if (head.value) head.value.pointerEvents = false;
+    });
+</script>
+
+<style>
+    ":host": { position: "relative", left: 0, top: 0, width: "100%", height: "100%" }
+</style>
