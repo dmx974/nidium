@@ -230,7 +230,7 @@ void main() {
             const c = new Canvas(800, 600);
             c.position = "relative"; c.left = 0; c.top = 0;
             st.canvas = c;
-            const gl = st.gl = c.getContext("webgl2");
+            const gl = st.gl = c.getContext("webgl2", { pixelRatio: window.devicePixelRatio || 1 });
             prog = program(gl, VS, FS, ["u_vp", "u_lvp", "u_shadow", "u_eye", "u_light", "u_mode", "u_texel"], "main");
             shadowProg = program(gl, SVS, SFS, ["u_lvp"], "shadow");
             skyProg = program(gl, SKY_VS, SKY_FS, ["u_fwd", "u_right", "u_up", "u_scale"], "sky");
@@ -322,7 +322,7 @@ void main() {
         gl.disable(gl.CULL_FACE);
         // 2. The scene
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        gl.viewport(0, 0, w, h);
+        gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
         gl.clearColor(0.1, 0.08, 0.16, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         gl.disable(gl.DEPTH_TEST);
         gl.useProgram(skyProg.p);

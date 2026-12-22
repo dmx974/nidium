@@ -342,10 +342,11 @@ void main() {
     function pass(prog, out, tex, set) {
         const gl = st.gl;
         gl.bindFramebuffer(gl.FRAMEBUFFER, out ? out.fbo : null);
-        if (out) gl.viewport(0, 0, out.w, out.h); else gl.viewport(0, 0, st.w, st.h);
+        if (out) gl.viewport(0, 0, out.w, out.h); else gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
         gl.useProgram(prog.p);
         for (let i = 0; i < tex.length; i++) { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, tex[i][0]); gl.uniform1i(prog.u[tex[i][1]], i); }
         gl.uniform2f(prog.u.u_texel, 1 / st.sw, 1 / st.sh);
+        // (on the screen u_res is in points: the glow and the relief are as wide on every display)
         gl.uniform2f(prog.u.u_res, out ? out.w : st.w, out ? out.h : st.h);
         set && set(gl, prog.u);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -417,7 +418,7 @@ void main() {
             const c = new Canvas(800, 600);
             c.position = "relative"; c.left = 0; c.top = 0;
             st.canvas = c;
-            st.gl = c.getContext("webgl");
+            st.gl = c.getContext("webgl", { pixelRatio: window.devicePixelRatio || 1 });
             setup();
         }
         view.add(st.canvas);
@@ -426,7 +427,7 @@ void main() {
     function init(w, h) {
         st.w = w; st.h = h;
         st.canvas.width = w; st.canvas.height = h;
-        st.gl.viewport(0, 0, w, h);
+        st.gl.viewport(0, 0, st.gl.drawingBufferWidth, st.gl.drawingBufferHeight);
         alloc(w, h);
         st.t = 0; st.autoDone = {};
     }

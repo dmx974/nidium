@@ -174,7 +174,7 @@ void main() {
             const c = new Canvas(800, 600);
             c.position = "relative"; c.left = 0; c.top = 0;
             st.canvas = c;
-            st.gl = c.getContext("webgl2");
+            st.gl = c.getContext("webgl2", { pixelRatio: window.devicePixelRatio || 1 });
             setup();
         }
         view.add(st.canvas);
@@ -183,7 +183,9 @@ void main() {
     function init(w, h) {
         st.w = w; st.h = h;
         st.canvas.width = w; st.canvas.height = h;
-        allocFeedback(w, h);
+        // The pixels of the picture; the size of a particle, its trail and the glow are in points
+        st.pw = st.gl.drawingBufferWidth; st.ph = st.gl.drawingBufferHeight; st.ratio = st.pw / w;
+        allocFeedback(st.pw, st.ph);
         reseed();
         st.ready = true;
     }
@@ -232,7 +234,7 @@ void main() {
         const t = stateA; stateA = stateB; stateB = t;
         // 2. The feedback buffer: the previous frame faded, then the particles added
         const src = fbN[cur], dst = fbN[1 - cur];
-        gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fb); gl.viewport(0, 0, w, h);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fb); gl.viewport(0, 0, st.pw, st.ph);
         gl.useProgram(progFade.p);
         gl.bindTexture(gl.TEXTURE_2D, src.tex); gl.uniform1i(progFade.u.u_prev, 0);
         gl.uniform2f(progFade.u.u_texel, 1 / w, 1 / h); gl.uniform1f(progFade.u.u_decay, st.trail);
@@ -241,12 +243,12 @@ void main() {
         gl.bindVertexArray(emptyVAO);
         gl.useProgram(progDraw.p);
         gl.bindTexture(gl.TEXTURE_2D, stateA.tex); gl.uniform1i(progDraw.u.u_state, 0);
-        gl.uniform1f(progDraw.u.u_aspect, A); gl.uniform1f(progDraw.u.u_size, st.size); gl.uniform1f(progDraw.u.u_gain, 0.05);
+        gl.uniform1f(progDraw.u.u_aspect, A); gl.uniform1f(progDraw.u.u_size, st.size * st.ratio); gl.uniform1f(progDraw.u.u_gain, 0.05);
         gl.drawArrays(gl.POINTS, 0, N);
         gl.disable(gl.BLEND);
         cur = 1 - cur;
         // 3. To the screen: bloom and tone mapping
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, st.pw, st.ph);
         gl.bindVertexArray(quadVAO);
         gl.useProgram(progOut.p);
         gl.bindTexture(gl.TEXTURE_2D, dst.tex); gl.uniform1i(progOut.u.u_tex, 0); gl.uniform2f(progOut.u.u_texel, 1 / w, 1 / h);

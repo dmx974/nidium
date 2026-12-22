@@ -130,7 +130,7 @@ precision highp float; out vec4 o; void main() { o = vec4(1.0); }`;
 layout(location = 0) in vec2 a_pos; out vec2 v_uv; void main() { v_uv = a_pos * 0.5 + 0.5; gl_Position = vec4(a_pos, 0.0, 1.0); }`;
     // The last pass: vignette, grain, and a darker, colder picture in the replay (u_replay)
     const POST_FS = `#version 300 es
-precision highp float; in vec2 v_uv; uniform sampler2D u_tex; uniform float u_flash; uniform float u_time; uniform float u_replay; out vec4 o;
+precision highp float; in vec2 v_uv; uniform sampler2D u_tex; uniform float u_flash; uniform float u_time; uniform float u_replay; uniform float u_ratio; out vec4 o;
 void main() {
     vec2 c = v_uv - vec2(0.5, 0.5);
     vec3 col = texture(u_tex, v_uv).rgb;
@@ -139,7 +139,9 @@ void main() {
     col = mix(col, col * vec3(1.06, 1.0, 0.94), 0.5);
     float l = dot(col, vec3(0.3, 0.55, 0.15));
     col = mix(col, vec3(l) * vec3(0.85, 0.95, 1.1), u_replay * 0.55);
-    float g = fract(sin(dot(v_uv * 900.0 + u_time, vec2(12.9, 78.2))) * 43758.5);
+    // (a grain is a point wide, whatever the pixels of the display)
+    vec2 gp = u_ratio > 1.0 ? (floor(gl_FragCoord.xy / u_ratio) + 0.5) * u_ratio / vec2(textureSize(u_tex, 0)) : v_uv;
+    float g = fract(sin(dot(gp * 900.0 + u_time, vec2(12.9, 78.2))) * 43758.5);
     col += (g - 0.5) * 0.02;
     o = vec4(col, 1.0);
 }`;
@@ -147,7 +149,7 @@ void main() {
     // and a life over 50 says glass (life - 100): the position, the size and the opacity are computed from the age
     const DUST_VS = `#version 300 es
 layout(location = 0) in vec4 a_a; layout(location = 1) in vec4 a_b;
-uniform mat4 u_vp; uniform mat4 u_lvp; uniform float u_time; uniform float u_scale;
+uniform mat4 u_vp; uniform mat4 u_lvp; uniform float u_time; uniform float u_scale; uniform float u_ratio;
 out float v_a; out float v_age; out float v_kind; out float v_h; out vec4 v_ls; out float v_seed;
 void main() {
     float life = abs(a_b.w), age = u_time - a_a.w;
@@ -181,7 +183,7 @@ void main() {
     }
     vec4 c = u_vp * vec4(p, 1.0);
     gl_Position = c;
-    gl_PointSize = clamp(size * u_scale / max(c.w, 0.1), kind == 2.0 ? 1.5 : 1.0, 110.0);
+    gl_PointSize = clamp(size * u_scale / max(c.w, 0.1), kind == 2.0 ? 1.5 : 1.0, 110.0) * u_ratio;
     v_age = t; v_h = p.y; v_ls = u_lvp * vec4(p, 1.0); v_seed = rnd;
 }`;
     const DUST_FS = `#version 300 es
@@ -576,12 +578,12 @@ void main() {
             const c = new Canvas(800, 600);
             c.position = "relative"; c.left = 0; c.top = 0;
             st.canvas = c;
-            const gl = st.gl = c.getContext("webgl2");
+            const gl = st.gl = c.getContext("webgl2", { pixelRatio: window.devicePixelRatio || 1 });
             prog = program(gl, VS, FS, ["u_vp", "u_lvp", "u_shadow", "u_eye", "u_light", "u_mode", "u_texel", "u_cap"], "main");
             shadowProg = program(gl, SVS, SFS, ["u_lvp", "u_cap"], "shadow");
             skyProg = program(gl, SKY_VS, SKY_FS, ["u_fwd", "u_right", "u_up", "u_scale"], "sky");
-            postProg = program(gl, POST_VS, POST_FS, ["u_tex", "u_flash", "u_time", "u_replay"], "post");
-            dustProg = program(gl, DUST_VS, DUST_FS, ["u_vp", "u_lvp", "u_time", "u_scale", "u_shadow", "u_ldir"], "dust");
+            postProg = program(gl, POST_VS, POST_FS, ["u_tex", "u_flash", "u_time", "u_replay", "u_ratio"], "post");
+            dustProg = program(gl, DUST_VS, DUST_FS, ["u_vp", "u_lvp", "u_time", "u_scale", "u_ratio", "u_shadow", "u_ldir"], "dust");
             const meshes = [cubeMesh(), cubeMesh(), cubeMesh(), sphereMesh(20), capsuleMesh(12), cubeMesh()];
             for (let i = 0; i < SLOTS.length; i++) {
                 arrs[i] = new Float32Array(13 * SLOTS[i]);
@@ -619,7 +621,9 @@ void main() {
     function init(w, h) {
         st.w = w; st.h = h;
         st.canvas.width = w; st.canvas.height = h;
-        makeTargets(st.gl, w, h);
+        // The pixels of the picture (the layout, the mouse and project() are in points)
+        st.pw = st.gl.drawingBufferWidth; st.ph = st.gl.drawingBufferHeight; st.ratio = st.pw / w;
+        makeTargets(st.gl, st.pw, st.ph);
         if (!st.ready) build();      // a resize keeps the scene
         st.ready = true;
     }
@@ -705,9 +709,9 @@ void main() {
         gl.colorMask(true, true, true, true);
         gl.disable(gl.CULL_FACE);
         // 2. The scene, multisampled
-        const pp = st.pp && target && target.w == w && target.h == h;
+        const pp = st.pp && target && target.w == st.pw && target.h == st.ph;
         gl.bindFramebuffer(gl.FRAMEBUFFER, pp ? target.msaa : null);
-        gl.viewport(0, 0, w, h);
+        gl.viewport(0, 0, st.pw, st.ph);
         gl.clearColor(0.1, 0.08, 0.16, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         gl.disable(gl.DEPTH_TEST);
         gl.useProgram(skyProg.p);
@@ -729,7 +733,7 @@ void main() {
         gl.useProgram(dustProg.p);
         gl.uniformMatrix4fv(dustProg.u.u_vp, false, viewProj);
         gl.uniform1f(dustProg.u.u_time, rp ? (rp.clock || 0) : st.t);
-        gl.uniform1f(dustProg.u.u_scale, h / (2 * th));
+        gl.uniform1f(dustProg.u.u_scale, h / (2 * th)); gl.uniform1f(dustProg.u.u_ratio, st.ratio);
         gl.uniformMatrix4fv(dustProg.u.u_lvp, false, lightVP);
         gl.uniform3f(dustProg.u.u_ldir, L[0] * rt[0] + L[1] * rt[1] + L[2] * rt[2], L[0] * up[0] + L[1] * up[1] + L[2] * up[2], -(L[0] * f[0] + L[1] * f[1] + L[2] * f[2]));
         gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, shadowTex); gl.uniform1i(dustProg.u.u_shadow, 0);
@@ -740,15 +744,15 @@ void main() {
         // 3. Resolve, then the last pass
         if (pp) {
             gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.msaa); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, target.res);
-            gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+            gl.blitFramebuffer(0, 0, st.pw, st.ph, 0, 0, st.pw, st.ph, gl.COLOR_BUFFER_BIT, gl.NEAREST);
             gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-            gl.viewport(0, 0, w, h);
+            gl.viewport(0, 0, st.pw, st.ph);
             gl.disable(gl.DEPTH_TEST);
             gl.useProgram(postProg.p);
             gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, target.tex); gl.uniform1i(postProg.u.u_tex, 0);
             gl.uniform1f(postProg.u.u_flash, st.flash || 0);
             gl.uniform1f(postProg.u.u_replay, rp ? 1 : 0);
-            gl.uniform1f(postProg.u.u_time, st.t % 10);
+            gl.uniform1f(postProg.u.u_time, st.t % 10); gl.uniform1f(postProg.u.u_ratio, st.ratio);
             gl.bindVertexArray(skyVAO); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.bindVertexArray(null);
             gl.enable(gl.DEPTH_TEST);
         }
