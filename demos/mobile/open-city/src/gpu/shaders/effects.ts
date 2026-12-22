@@ -44,7 +44,7 @@ struct POut { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1
 @fragment fn fs(i: POut) -> @location(0) vec4f { let e = smoothstep(0.0, 0.2, i.uv.x) * smoothstep(1.0, 0.8, i.uv.x); return vec4f(vec3f(0.0), i.k * e * (0.7 + 0.3 * step(0.5, fract(i.uv.x * 4.0)))); }`;
 
 export const WGSL_RAIN = WGSL_LIGHT + `
-struct POut { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) wp: vec3f, @location(2) @interpolate(flat) splash: f32, @location(3) @interpolate(flat) life: f32 };
+struct POut { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) wp: vec3f, @location(2) @interpolate(flat) splash: f32, @location(3) @interpolate(flat) life: f32, @location(4) @interpolate(flat) near: f32 };
 const SPLASH = 0.03;
 @vertex fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> POut {
     var o: POut; let h = vec3f(hash11(f32(ii) * 0.37 + 0.1), hash11(f32(ii) * 0.73 + 5.0), hash11(f32(ii) * 1.13 + 9.0));
@@ -52,14 +52,16 @@ const SPLASH = 0.03;
     let splash = ii % 3u == 0u;
     var p = h * box + select(vel, vec3f(0.0), splash) * fr.cam.w; let org = fr.cam.xyz - box * 0.5;
     p = org + (p - org) - floor((p - org) / box) * box;
-    var w: vec3f; var life = 0.0;
+    var w: vec3f; var life = 0.0; let away = distance(p, fr.cam.xyz);
+    // A drop close to the lens is out of focus: it never gets wider in the picture, and goes before it's in front of it
+    o.near = select(smoothstep(1.5, 4.0, away), 1.0, splash);
     if (splash) {                                               // where a drop lands
         let t = fract(fr.cam.w * 3.0 + h.y); let k = floor(fr.cam.w * 3.0 + h.y); let q = hash22(vec2f(f32(ii), k)) * box.xz; let g = org.xz + q - floor((org.xz + q - org.xz) / box.xz) * box.xz;
         let y = select(groundHeight(g), CURB, abs(g.x - round(g.x / PX) * PX) > RW && abs(g.y - Z0 - round((g.y - Z0) / PZ) * PZ) > RW && g.x > SHORE);
         w = vec3f(g.x + c.x * SPLASH, y + 0.012, g.y + c.y * SPLASH); o.uv = c; life = t / 0.45;       // a ring that opens for 0.15 s
-    } else { let a = normalize(vel); let s = normalize(cross(a, p - fr.cam.xyz)); w = p + a * c.y * 0.28 + s * c.x * 0.0045; o.uv = c; }
+    } else { let a = normalize(vel); let s = normalize(cross(a, p - fr.cam.xyz)); w = p + a * c.y * 0.28 + s * c.x * min(0.0045, 0.0012 * away); o.uv = c; }
     o.splash = select(0.0, 1.0, splash); o.wp = w; o.pos = fr.viewProj * vec4f(w, 1.0);
-    o.life = life; if (h.x * 0.999 > fr.env.z || life > 1.0) { o.pos = vec4f(0.0, 0.0, -1.0, 1.0); } return o;
+    o.life = life; if (h.x * 0.999 > fr.env.z || life > 1.0 || o.near <= 0.0) { o.pos = vec4f(0.0, 0.0, -1.0, 1.0); } return o;
 }
 @fragment fn fs(i: POut) -> @location(0) vec4f {
     if (i.splash > 0.5) {
@@ -67,7 +69,7 @@ const SPLASH = 0.03;
         return vec4f(irradiance(vec3f(0.0, 1.0, 0.0)) * 0.25 * ring, ring * 0.12);
     }
     let v = normalize(fr.cam.xyz - i.wp); var c = light.horizon.rgb * 0.85 + lampLight(i.wp, v, v, surf(vec3f(1.0), 1.0, v), vec3f(1.2), vec3f(0.0)) * 1.6;
-    let a = 0.20 * (1.0 - i.uv.y * i.uv.y); return vec4f(c * a, a * 0.5);
+    let a = 0.20 * i.near * (1.0 - i.uv.y * i.uv.y); return vec4f(c * a, a * 0.5);
 }`;
 
 export const WGSL_BEACONS = WGSL_LIGHT + `
