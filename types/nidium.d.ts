@@ -1452,6 +1452,7 @@ declare class AudioNode implements NidiumEventEmitter {
     pause(): void;
     stop(): void;
     close(): void;
+    set(values: Record<string, any>): void;
     set(key: string, value: any): void;
     get(key: string): any;
     send(message: any): void;
