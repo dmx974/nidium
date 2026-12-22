@@ -1,0 +1,13 @@
+{
+  "name": "nidium-mobile-liquid",
+  "version": "1.0.0",
+  "description": "Four kinds of matter computed by the GPU, played with the fingers, that play music",
+  "identifier": "org.nidium.mobile.liquid",
+  "entry": "index.nml",
+  "scripts": {
+    "check": "nidium-cli check",
+    "test": "nidium-cli test --selftest"
+  },
+  "targets": ["ios", "macos", "win64"],
+  "dependencies": {}
+}

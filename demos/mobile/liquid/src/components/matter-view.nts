@@ -1,0 +1,17 @@
+<template>
+    <section ref="host" style="position: 'relative', left: 0, top: 0, width: '100%', height: '100%'"></section>
+</template>
+
+<script setup lang="ts">
+    import { useSession } from "../session.ts";
+
+    /* The canvas the GPU draws in, under everything. What isn't a control over it is the matter */
+    const { stage } = useSession();
+    const host = ref<NidiumElement | null>(null);
+
+    onMounted(() => { host.value?.add(stage.canvas); });
+</script>
+
+<style>
+    ":host": { position: "relative", left: 0, top: 0, width: "100%", height: "100%" }
+</style>
