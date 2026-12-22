@@ -114,7 +114,8 @@ static sk_sp<SkMesh::IndexBuffer> QuadIndices()
 /* The radius of the corners of |shape| : a circle at most, none under it */
 static float FitRadius(double radius, const SkRect &shape)
 {
-    return static_cast<float>(std::max(std::min({ radius, shape.width() / 2., shape.height() / 2. }), 0.));
+    /* (The ones that take a list call a function of the library, for each quad) */
+    return static_cast<float>(std::max(std::min(radius, std::min(shape.width(), shape.height()) / 2.), 0.));
 }
 
 static BoxQuad MakeQuad(BoxQuad::Kind kind, const SkRect &shape, double radius, uint32_t color)
@@ -285,7 +286,7 @@ void BoxBatch::add(const std::vector<BoxQuad> &quads, SkPoint offset, const SkRe
     const SkIRect bounds = all.roundOut();
     int number           = 0;
 
-    this->visit(bounds, [&](const Cell &cell) { number = std::max({ number, cell.box, cell.other + 1 }); });
+    this->visit(bounds, [&](const Cell &cell) { number = std::max(number, std::max(cell.box, cell.other + 1)); });
     this->visit(bounds, [&](Cell &cell) { cell.box = number; });
 
     std::vector<Vertex> &vertices = this->level(number).vertices;
@@ -299,9 +300,10 @@ void BoxBatch::add(const std::vector<BoxQuad> &quads, SkPoint offset, const SkRe
 
         const float alpha = static_cast<float>(SkColorGetA(quad.color)) * opacity / 255;
         /* Premultiplied, in the order of the bytes of a color */
-        auto channel = [&](uint32_t value) { return static_cast<uint32_t>(std::lround(static_cast<float>(value) * alpha)); };
+        auto channel = [&](uint32_t value) { return static_cast<uint32_t>(static_cast<float>(value) * alpha + 0.5f); };
 
-        Vertex vertex;
+        Vertex corners[4];
+        Vertex &vertex = corners[0];
 
         vertex.shape[0]  = quad.shape.centerX() + offset.x();
         vertex.shape[1]  = quad.shape.centerY() + offset.y();
@@ -318,11 +320,13 @@ void BoxBatch::add(const std::vector<BoxQuad> &quads, SkPoint offset, const SkRe
         vertex.color     = channel(SkColorGetR(quad.color)) | channel(SkColorGetG(quad.color)) << 8
                        | channel(SkColorGetB(quad.color)) << 16 | channel(255) << 24;
 
-        for (int corner = 0; corner < 4; corner++) {
-            vertex.position[0] = corner & 1 ? at.right() : at.left();
-            vertex.position[1] = corner & 2 ? at.bottom() : at.top();
-            vertices.push_back(vertex);
+        for (int corner = 3; corner >= 0; corner--) {
+            corners[corner]             = vertex;
+            corners[corner].position[0] = corner & 1 ? at.right() : at.left();
+            corners[corner].position[1] = corner & 2 ? at.bottom() : at.top();
         }
+
+        vertices.insert(vertices.end(), corners, corners + 4);
     }
 }
 
@@ -330,7 +334,7 @@ void BoxBatch::wait(size_t item, const SkIRect &bounds)
 {
     int number = 0;
 
-    this->visit(bounds, [&](const Cell &cell) { number = std::max({ number, cell.box, cell.other }); });
+    this->visit(bounds, [&](const Cell &cell) { number = std::max(number, std::max(cell.box, cell.other)); });
     this->visit(bounds, [&](Cell &cell) { cell.other = number; });
 
     this->level(number).items.push_back(item);

@@ -195,6 +195,41 @@
         return !shadows || shadows === "none" ? [] : typeof shadows == "string" ? ShadowsOf(shadows) : shadows;
     }
 
+    /* The numbers of the colors of the shadows : BoxStyle.color() */
+    const s_ShadowColors = new Map();
+    /* One array per number of shadows, filled again each time : a BoxStyle reads it at once */
+    const s_Packed = [];
+
+    /* A list of shadows as the numbers a BoxStyle takes : it's made at each frame when a light moves */
+    function PackShadows(shadows) {
+        const packed = s_Packed[shadows.length] || (s_Packed[shadows.length] = new Float64Array(shadows.length * 6));
+
+        for (let i = 0, at = 0; i < shadows.length; i++, at += 6) {
+            const { x = 0, y = 0, blur = 0, spread = 0, color = "black", inset } = shadows[i];
+            let number = color;
+
+            if (typeof color != "number") {
+                number = s_ShadowColors.get(color);
+
+                if (number === undefined) {
+                    if (s_ShadowColors.size >= 1024) {
+                        s_ShadowColors.clear();
+                    }
+                    s_ShadowColors.set(color, number = BoxStyle.color(color));
+                }
+            }
+
+            packed[at] = x;
+            packed[at + 1] = y;
+            packed[at + 2] = blur;
+            packed[at + 3] = spread;
+            packed[at + 4] = number;
+            packed[at + 5] = inset ? 1 : 0;
+        }
+
+        return packed;
+    }
+
     function BoxStyleOf(shadows, background, borderColor, borderWidth, radius) {
         const listed = typeof shadows != "string";
         let made = s_BoxStyles;
@@ -212,7 +247,7 @@
         if (!style) {
             style = new BoxStyle({
                 background, radius,
-                shadows: listed ? shadows : ShadowsOf(shadows),
+                shadows: PackShadows(listed ? shadows : ShadowsOf(shadows)),
                 /* The border of an element is around it */
                 outline: borderWidth ? { width: borderWidth, offset: 0, color: borderColor } : null
             });
@@ -343,8 +378,11 @@
             let shadows     = s.boxShadow;
 
             if (shadows && shadows !== "none") {
-                this.__styledBox = true;
-                super.clearBox();
+                if (!this.__styledBox) {
+                    /* It had the one of the other properties */
+                    this.__styledBox = true;
+                    super.clearBox();
+                }
                 this.setBox(BoxStyleOf(shadows, background || "transparent", border ? borderColor : "",
                                        border ? borderWidth : 0, Math.max(ToNumber(s.radius, 0), 0)));
                 return;
