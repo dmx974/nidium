@@ -66,3 +66,46 @@ An application measures itself (`shared/meter.js`), with the same code in every 
 - The versions share their numbers and their places (`shared/`), so they can't do more or less work than each other.
 - The Chrome version is written for Chrome: no framework, style changes in one place, `contain` and custom properties where they are faster, the pictures decoded out of the main thread. Which elements get a layer of their own (`will-change`) was measured page by page, and the fastest was kept: every element in the studio, the parts that move in the console, none for the plain dots, which are moved by transforms.
 - Nothing is hidden: where Chrome is faster the table says so.
+
+## Results
+
+2026-12-22, Windows 10, Core i7-13700KF, GeForce RTX 4090, a display of 2560 by 1440 at 164 Hz, one pixel per point. Chrome 159.0.8154.112. The median of three runs, each version alone on the machine; the frames per second of the three runs are within 3 % of each other. No other machine was measured: a slower GPU, or macOS, can give another order.
+
+Frames per second:
+
+| Benchmark | NML + NSS | Reactive nidium | React on nidium | Vue on nidium | HTML + CSS, Chrome |
+|---|---|---|---|---|---|
+| `moving-elements` | **121.9** | 44.4 | 21.9 | 22.9 | 56.0 |
+| `control-wall` | **45.3** | 25.4 | 21.4 | 18.0 | 4.6 |
+| `sliding-panels` | **31.1** | 17.8 | 15.9 | 13.4 | 3.5 |
+
+The three others have one version for each engine:
+
+| | nidium | Chrome |
+|---|---|---|
+| `studio`: frames per second | **83.0** | 19.8 |
+| `studio`: gaps in the sound | **0** | 294 |
+| `studio`: sound made in time | **100 %** | 52 % |
+| `studio`: start to picture | **0.86 s** | 0.99 s |
+| `studio`: processor (cores), memory | **3.20**, **831 MB** | 3.81, 1796 MB |
+| `audio`: a second of sound takes | **0.30 s** | 1.43 s |
+| `audio`: gaps | **0** | 282 |
+| `audio`: frames per second | **165.3** | 140.0 |
+| `audio`: processor (cores), memory | 2.49, **413 MB** | **2.14**, 1568 MB |
+| `video-wall`: frames per second | **153.6** | 112.4 |
+| `video-wall`: pictures shown | **99 %** | 96 % |
+| `video-wall`: seeks per second, each video | **44.1** | 5.9 |
+| `video-wall`: time of a seek | **23 ms** | 177 ms |
+| `video-wall`: until all of them play again | **29 ms** | 133 ms |
+| `video-wall`: between the first video and the last | 25.3 ms | **1.7 ms** |
+| `video-wall`: start to picture | 1.36 s | **0.77 s** |
+| `video-wall`: processor (cores), memory | 8.01, 2255 MB | **0.78**, **1115 MB** |
+| `shop`: frames per second | **157.6** | 51.9 |
+| `shop`: processor (cores), memory | **0.73**, **684 MB** | 1.90, 932 MB |
+
+Where Chrome is ahead:
+
+- **Plain elements that move**: HTML without a framework is faster than reactive nidium, and than React and Vue on nidium. Only NML + NSS moved by hand is faster than it.
+- **The start**, but for the studio: 0.25 to 0.28 s for the dots, the console and the panels in Chrome, 0.26 to 0.40 s for NML + NSS, 0.5 to 1.3 s for the other versions. `audio` and `shop` start a little sooner in Chrome too.
+- **The videos**: a tenth of the processor and half of the memory, and they are closer to each other while they play. nidium pays its seeks with several cores.
+- **The script** of an update is shorter in the HTML versions of the console, the panels and the shop. What makes Chrome slow there is what it does after: the shadows and the blur.
