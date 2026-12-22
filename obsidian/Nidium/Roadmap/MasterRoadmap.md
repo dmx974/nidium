@@ -11,7 +11,7 @@ This is the single planning document for all platforms. The 2026-12-12 review co
 - **iOS port** — upstream's port, taken by areas with everything of this fork kept (NSS, NML, the framework of 2016, the JS style engine, TypeScript, Vue). The steps that need no Mac are done on Windows first. See the iOS section under Platform bring-up.
 
 0. **V8 and the in-tree loop (on `master` since 2026-12-18, pushed)** — what is left to verify: macOS and Linux builds. Checked on Windows on 2026-12-18: DevTools with the frontend of a real Edge, `tests/dom`, `tests/webgl`, and a build of everything from a clean clone. See [[now]] and the Runtime section below.
-1. **Audio 2** — finish the Phase 1 kernel and parameter work, native file decoding and DAW peak mipmaps before moving mixing into the device callback. See [[Audio2]].
+1. **Audio 2** — finish Phase 1: native file decoding and peaks for the DAW (the kernels and the clock of every output are done). Moving mixing into the device callback (Phase 2) waits for the go of the user. See [[Audio2]].
 2. **Native UI** — measure the incremental frame work in [[NSS-NML-Engine]] and the native signal prototype at gate R0 in [[Reactive-Platform]]. Add the nested `demos/showcase/photoreal/` scenes to `demos/launcher/catalog.js`.
 3. **Graphics** — run WebGPU under the macOS frontend sanitizers. Keep the two WebGL conformance baselines stable. The Linux build gates the next ANGLE backend.
 
@@ -118,7 +118,8 @@ Windows 10 uses a blur fallback during movement and an alpha backbuffer for smoo
 See [[Audio2]] for the full architecture, latency targets, and benchmarks.
 
 - [x] Phase 1 (mostly done): native DSP nodes (`src/AV/dsp`), native `"input"` capture node (WASAPI/loopback/virtual + sinc resampler), MIDI input, WASAPI low-latency output + device clock, click-free & 2-level non-uniform convolver, true peak, `require("DSP")`, `require("Sound")`, audio demos (`daw`, `analog-rack`, `spectral`, `tracker`, `polysynth`, `studio`, `piano`)
-- [ ] Phase 1 remaining: extract plain kernel classes + `ParamSet`, native file decoding & peak mipmaps for the DAW
+- [x] Phase 1: plain kernel classes + `ParamSet` (`src/AV/dsp`, the `nidiumdsp` library), a clock for every output (`DSP::DeviceClock`; to measure with cubeb and on iOS), the peaks of a sound and their file (`DSP::Peaks`, C++ only)
+- [ ] Phase 1 remaining: `Audio.decode()` and `Audio.peaks()` (native tasks with a promise), then `demos/audio/daw` on them
 - [ ] Phase 2: lock-free real-time core running in the device callback (`Program`, SPSC command/state rings, decoupled JS nodes with PDC) behind `NIDIUM_AUDIO_ENGINE=2`
 - [ ] Phases 3–6: multi-core live + prefetch (ASIO-Guard style), DAW timeline/disk streaming/recording, ASIO/CoreAudio/PipeWire/JACK/ALSA, CLAP/VST3/AU plugins
 

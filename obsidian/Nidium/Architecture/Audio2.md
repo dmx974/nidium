@@ -2,7 +2,7 @@
 
 > [[Wheel|Default scrolling]] · Wheel down moves content up and the scrollbar thumb down. This works without component options.
 
-See [[Architecture]] · [[MasterRoadmap]] · [[now]]. Status: design, to approve (2026-12-10). Owner: opus-audio. The user-facing reference stays `docs/en/guide/media/audio.md`.
+See [[Architecture]] · [[MasterRoadmap]] · [[now]]. Status: phase 1 approved by the user on 2026-12-22 and under way, the phases after it to approve (design of 2026-12-10). Owner: opus-audio. The user-facing reference stays `docs/en/guide/media/audio.md`.
 
 Goal (from the user): rebuild "a kind of Cubase" in nidium, with a UI at 165 fps and the lowest latency the hardware allows. This note decides the architecture, the numbers we promise, and the phases. Every phase ships, keeps the current API (`Audio.getContext`, the nodes, the custom nodes, `Sound.js`, the demos) and passes the AV tests.
 
@@ -94,7 +94,7 @@ Goal (from the user): rebuild "a kind of Cubase" in nidium, with a UI at 165 fps
 
 Each phase ships with its tests (null tests, renders compared by numbers, round trip measured by a loopback test on the machines that have one) and keeps every AV test and demo working.
 
-1. What the demos need (mostly done): the native nodes, MIDI input, WASAPI low-latency output, true peak, `DSP.js`. Left: kernels extracted from `AudioNodeDSP` into plain classes with a `ParamSet` (no change for JS), the counter of frames played on the output (asked by the audio input), a crossfade on convolver kernel swaps, a non-uniform convolver, file decoding and peak mipmaps for the DAW front end.
+1. What the demos need. Done: the native nodes, MIDI input, WASAPI low-latency output, true peak, `DSP.js`, the crossfade on convolver kernel swaps, the non-uniform convolver, the counter of frames played (what WASAPI says, what the device asks for elsewhere: `DSP::DeviceClock`), the kernels as plain classes with a `ParamSet` (no change for JS), the peaks and their file in C++ (`DSP::Peaks`). Left: `Audio.decode()` and `Audio.peaks()`, and the DAW front end on them (see [[now]]).
 2. The real-time core, single-threaded: `AudioDevice` with WASAPI (shared, low-latency, exclusive) and the PortAudio fallback, processing in the callback, compiled programs, command and state rings, JS nodes decoupled with their latency compensated, today's API as a facade. Behind `NIDIUM_AUDIO_ENGINE=2` until all AV tests and demos pass on both engines, then the default. Measured: output latency at 128 on WASAPI low-latency, round trip at 64 on a loopback.
 3. Multi-core and the two paths: workers, live and prefetch, PDC everywhere. Measured: the load of 64 tracks × 4 effects, live switching without clicks.
 4. The DAW layer: transport, tempo map, clips, automation lanes, disk streaming, recording with calibration, offline bounce and freeze, MIDI out and clock. The DAW front end (demos/audio/daw) moves onto it.
