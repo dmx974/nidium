@@ -866,7 +866,8 @@ elseif(WIN32)
     # an hour in the shell of MozillaBuild), and the formats the others have.
     # H.264, HEVC, VP9 and AV1 are decoded by the GPU when it can (D3D11VA, d3d11.dll
     # is loaded at run time), the rest by the CPU. AV1 only by the GPU (no dav1d).
-    # Video::open() reads files by their path.
+    # Video::open() gives FFmpeg the path or the URL: the protocols the others have
+    # (http without TLS, which FFmpeg has no library for on any platform).
     string(JOIN "," ffmpeg_windows_decoders ${ffmpeg_decoders}
         mp3float opus flac theora vp3 hevc vp8 vp9 av1 pcm_f32le pcm_f32be pcm_f64le pcm_f64be pcm_alaw pcm_mulaw)
     set(ffmpeg_windows_hwaccels h264_d3d11va h264_d3d11va2 hevc_d3d11va hevc_d3d11va2
@@ -876,12 +877,12 @@ elseif(WIN32)
         "--prefix='${NIDIUM_DEPS_DIR}/ffmpeg/out'"
         "--toolchain=msvc --cc=clang-cl --cxx=clang-cl --extra-cflags=-MD"
         "--disable-shared --disable-programs --disable-doc --disable-avdevice --disable-avfilter"
-        "--disable-autodetect --disable-network --disable-debug --disable-everything"
+        "--disable-autodetect --disable-debug --disable-everything"
         "--enable-d3d11va --enable-hwaccel=${ffmpeg_windows_hwaccels}"
         "--enable-decoder=${ffmpeg_windows_decoders}"
         "--enable-parser=${ffmpeg_parsers},opus,flac,vp3,hevc,vp9,av1"
         "--enable-demuxer=${ffmpeg_demuxers},flac,hevc,ivf"
-        "--enable-protocol=file")
+        "--enable-protocol=file,http,tcp")
 else()
     # Nothing of the system it would find by itself (libdrm, xlib, ALSA...)
     string(APPEND ffmpeg_options " --disable-autodetect")
