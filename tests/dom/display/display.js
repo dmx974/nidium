@@ -482,6 +482,30 @@ window.addEventListener("load", async () => {
         check("a shadow around its box", pixel(where.aleft + 43, where.atop + 23), "0,255,0");
         check("not under it", pixel(where.aleft + 20, where.atop + 12), "255,255,255");
         check("a shadow inside", pixel(where.aleft + 20, where.atop + 2), "255,0,255");
+        const shadow = document.getElementById("shadow");
+
+        shadow.style.cssText = "--far: 2; box-shadow: calc(var(--far) * 3px) 6px 0 rgb(0, 0, 255), inset 0 calc(1px + 3px) 0 rgb(255, 255, 0)";
+        await draw();
+        check("calc() in a shadow", `${pixel(where.aleft + 43, where.atop + 23)} ${pixel(where.aleft + 20, where.atop + 2)} `
+                                    + pixel(where.aleft + 20, where.atop + 6), "0,0,255 255,255,0 255,255,255");
+        shadow.removeAttribute("style");
+
+        const sheet = document.createElement("link"), fromSheet = document.createElement("div");
+
+        sheet.rel = "stylesheet";
+        sheet.href = "sheet/sheet.css";
+        fromSheet.id = "fromsheet";
+        fromSheet.style.cssText = `position: absolute; left: ${where.aleft}px; top: ${where.atop}px; width: 40px; height: 20px`;
+        document.body.append(sheet, fromSheet);
+        for (let i = 0; i < 30 && pixel(where.aleft + 5, where.atop + 10) !== "255,0,0"; i++) {
+            await draw();
+        }
+        check("a url() is relative to its stylesheet", `${pixel(where.aleft + 5, where.atop + 10)} ${pixel(where.aleft + 35, where.atop + 10)}`,
+              "255,0,0 0,0,255");
+        sheet.remove();
+        fromSheet.remove();
+        await draw();
+
         where = placeOf("bg");
         check("a background image, at the size it's given", pixel(where.aleft + 5, where.atop + 10) + " " + pixel(where.aleft + 35, where.atop + 10),
               "255,0,0 0,0,255");

@@ -419,7 +419,7 @@ class Index {
     let lists = this.declarations.get(rule);
 
     if (lists === undefined) {
-        lists = expandDeclarations(rule[s_Style][styles.symbols.s_Declarations]);
+        lists = expandDeclarations(rule[s_Style][styles.symbols.s_Declarations], css.baseOf(rule));
         this.declarations.set(rule, lists);
     }
 
@@ -619,9 +619,10 @@ class Index {
     The declarations of a rule or of a style attribute as longhands. A
     shorthand whose value has var() can't be expanded yet : each of its
     longhands gets the same { shorthand, value } object, expanded when the
-    style is computed.
+    style is computed. A url() is relative to |base|, the stylesheet it's
+    written in, when there is one.
 */
-function expandDeclarations(declarations) {
+function expandDeclarations(declarations, base = null) {
     const normal = [], important = [];
 
     for (let i = 0; i < declarations.length; i++) {
@@ -629,6 +630,15 @@ function expandDeclarations(declarations) {
     const out = declaration.important ? important : normal;
     const name = declaration.name;
     let value = declaration.value;
+
+    if (base !== null && /url\(/i.test(value)) {
+        value = value.replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"']*?))\s*\)/gi, (written, a, b, c) => {
+            const path = a ?? b ?? c;
+            const url = path === "" || path[0] === "#" ? null : URL.parse(path, base);
+
+            return url === null ? written : `url("${url.href}")`;
+        });
+    }
 
     if (value.includes("env(")) {
         values.usage.environment = true;
@@ -868,6 +878,33 @@ function computeLengths(value, ctx) {
         .join(" ").replace(/ , /g, ", ");
 }
 
+/*
+    The calc() inside the values that are kept as they are written, as the lengths of a shadow : replaced by
+    the number they give. One that needs a size only the layout knows (a percentage) stays.
+*/
+const reMath = /\b(?:calc|min|max|clamp)\(/gi;
+
+function computeInside(text, ctx) {
+    reMath.lastIndex = 0;
+
+    let out = "", from = 0;
+
+    for (let match = reMath.exec(text); match !== null; match = reMath.exec(text)) {
+        let depth = 1, end = reMath.lastIndex;
+
+        for (; end < text.length && depth > 0; end++) {
+            const c = text.charCodeAt(end);
+
+            depth += c == 0x28 ? 1 : c == 0x29 ? -1 : 0;
+        }
+
+        out += text.substring(from, match.index) + values.computeLength(text.substring(match.index, end), ctx);
+        reMath.lastIndex = from = end;
+    }
+
+    return from === 0 ? text : out + text.substring(from);
+}
+
 let styleId = 0;
 
 /* A custom property declared "initial" : it has no value, and hides the one of the parent */
@@ -937,8 +974,8 @@ function computeValue(name, text, property, lengthContext, color, parent) {
                     return text.toLowerCase();
                 case "box-shadow": case "text-shadow": case "transform": case "translate": case "filter":
                 case "backdrop-filter":
-                    /* The lengths that depend on the font are replaced, the rest is kept as it is written */
-                    return text.replace(/(-?[\d.]+)(r?em)\b/gi, (match, number, unit) =>
+                    /* What is computed and the lengths that depend on the font are replaced, the rest is kept as it is written */
+                    return computeInside(text, lengthContext).replace(/(-?[\d.]+)(r?em)\b/gi, (match, number, unit) =>
                         Math.round(Number(number) * values.unitToPx(unit.toLowerCase(), lengthContext) * 10000) / 10000 + "px");
                 default:
                     return text;

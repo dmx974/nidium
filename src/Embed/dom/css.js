@@ -1911,10 +1911,17 @@ const interfaces = {
     CSSKeyframeRule, CSSFontFaceRule, CSSPropertyRule
 };
 
+/* What the URLs written in a rule are relative to : its stylesheet, null when it has no address */
+function baseOf(rule) {
+    const sheet = rule[s_Sheet];
+
+    return sheet ? sheet[s_Base] : null;
+}
+
 const symbols = {
     s_Rules, s_Parsed, s_Style, s_Media, s_Matches, s_Name, s_Disabled, s_Owner, s_Condition, s_Parent, s_Sheet,
     s_Resolved
 };
 
 export { interfaces, hooks, parseSheet, createSheet, setText, createList, matchMedia, createMediaQueryList,
-    updateMediaQueryLists, importedSheet, registered, supportsCondition, escapeIdent, symbols };
+    updateMediaQueryLists, importedSheet, registered, supportsCondition, escapeIdent, baseOf, symbols };
