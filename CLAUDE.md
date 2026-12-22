@@ -1666,6 +1666,8 @@ See the [WebGPU milestones and remaining work](obsidian/Nidium/Roadmap/MasterRoa
     On this fork a size the application sets (`canvas.width = 30`) is the one of the context at once
     (`CanvasHandler::resizeContextNow()`), so its next texture has it. The
     `<canvas>` of the DOM has the size its `width` and `height` say, at once.
+    `getContext("webgpu", { pixelRatio })` (since 2026-12-22) gives a canvas of nidium another number of pixels
+    per point than the display, as WebGL has it; without it, the ones of the display.
   - A device that is destroyed, a context that is configured again or dropped with a texture that waits:
     all tested (`canvas of a device that is destroyed`, `canvases that are dropped`).
 - Pictures as textures: `queue.copyExternalImageToTexture()` (by hand in `JSWebGPU.cpp`) takes an `Image`,

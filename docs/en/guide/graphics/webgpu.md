@@ -87,6 +87,9 @@ requestAnimationFrame(frame);
 
 `device.queue.copyExternalImageToTexture()` takes as its source:
 
+- A phone has 3 pixels per point: a pass over the whole picture costs there more than twice what it does with
+  2, for a difference nobody sees in a scene that moves. `canvas.getContext("webgpu", { pixelRatio:
+  Math.min(2, window.devicePixelRatio) })` gives a `Canvas` that many pixels per point, stretched to its size.
 - an `Image`, or an `<img>` that is loaded
 - a canvas with a 2D or a WebGL context (`Canvas`, `<canvas>`), as it is when the function is called
 - a `<video>`: the picture it shows

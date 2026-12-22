@@ -1215,7 +1215,11 @@ declare class Canvas implements NidiumEventEmitter {
     getContext(type: "2d", options?: Record<string, any>): CanvasRenderingContext2D;
     getContext(type: "webgl" | "experimental-webgl", options?: NidiumWebGLContextOptions): WebGLRenderingContext;
     getContext(type: "webgl2", options?: NidiumWebGLContextOptions): WebGL2RenderingContext;
-    getContext(type: "webgpu", options?: Record<string, any>): GPUCanvasContext;
+    /**
+     * `pixelRatio`: the pixels of the texture per point of the canvas, from 0.125 to 8, stretched to the
+     * canvas. The ones of the display by default: 3 on many phones, where a whole picture is better drawn with 2.
+     */
+    getContext(type: "webgpu", options?: { pixelRatio?: number; [name: string]: any }): GPUCanvasContext;
     getContext(type: string, options?: Record<string, any>): any;
     setContext(ctx: any): void;
 
