@@ -65,6 +65,16 @@ export class Autopilot {
         if (ahead < 4 && canLeave(this.i, this.j, this.heading)) { this.i += DX[this.heading]; this.j += DZ[this.heading]; }
     }
 
+    /* Backs up, then goes by on one side of what is there, the other side the next time */
+    goRound(): void {
+        this.stuck = 0;
+        this.back = 1.3;
+        this.dodge = 5;
+        this.side = -this.side;
+    }
+
+    get goesRound(): boolean { return this.dodge > 0; }
+
     step(dt: number): void {
         const { car } = this, { pedals } = car, gx = this.goalX - car.x, gz = this.goalZ - car.z, distance = Math.sqrt(gx * gx + gz * gz);
         const speed = Math.abs(car.forwardSpeed);
@@ -110,10 +120,7 @@ export class Autopilot {
         pedals.handBrake = Math.abs(turn) > 1.9 && speed > 6;
         this.stuck = speed < 0.9 && pace > 3 ? this.stuck + dt : 0;
         if (this.stuck > 1.1) {
-            this.stuck = 0;
-            this.back = 1.3;
-            this.dodge = 5;
-            this.side = -this.side;
+            this.goRound();
             pedals.steer = -Math.sign(turn || 1);
         }
     }

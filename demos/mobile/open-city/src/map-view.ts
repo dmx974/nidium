@@ -32,8 +32,6 @@ export class MapView {
 
     constructor(private readonly session: Session, private readonly changed: () => void) {}
 
-    get fingers(): number { return this.touches.filter((t) => t.id > 0).length; }
-
     resize(width: number, height: number): void {
         this.width = width; this.height = height;
         this.settle();

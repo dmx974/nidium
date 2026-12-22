@@ -33,9 +33,9 @@
         const el = face.value;
         if (!el) return;
         el.paint = (ctx: CanvasRenderingContext2D, w: number, h: number) => view.paint(ctx, w, h);
-        /* The first finger is the mouse too: the mouse is only listened to when there is none */
-        el.on("mousedown", (e: NidiumMouseEvent) => {
-            if (view.fingers > 0) return;
+        /* The first finger is the mouse too, a frame later: it may have left by then, and its tap would count twice */
+        el.on("mousedown", (e: NidiumMouseEvent & { touch?: boolean }) => {
+            if (e.touch) return;
             const box = el.getDimensions(), x = e.x - box.left, y = e.y - box.top;
             view.finger("start", 0, x, y);
             UI.drag(e, (dx: number, dy: number) => view.finger("move", 0, x + dx, y + dy), () => view.finger("end", 0, 0, 0));

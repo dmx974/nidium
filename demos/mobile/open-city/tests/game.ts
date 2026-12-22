@@ -55,6 +55,7 @@ export function checkGame(game: Game, report: Report): void {
     checkCrafts(game, report);
     checkTraffic(game, report);
     checkCrowd(game, report);
+    checkShoves(game, report);
     checkHeat(game, report);
     for (const job of JOBS) checkJob(game, job, report);
     checkSky(game, report);
@@ -144,14 +145,33 @@ function atPlace(game: Game, kind: PlaceKind): boolean {
     return game.city.places.some((place) => place.kind == kind && Math.hypot(place.x - game.player.x, place.z - game.player.z) < 3);
 }
 
+/* A citizen who was hit in front of the player once pushed them 80 m down the street, away from an arrest */
+function checkShoves(game: Game, report: Report): void {
+    const car = drive(game, -1.9, 200), other = game.fleet.moving.find(({ mode, driver, type }) => mode == CarMode.Lane && driver == Driver.Citizen && !type.shape);
+    if (other) { other.mode = CarMode.Physical; place(other, -1.9, 191, 0); }
+    run(game, 0.2);
+    const { z } = car;
+    let pushed = 0;
+    run(game, 14, {}, () => { pushed = Math.max(pushed, Math.abs(car.z - z)); return false; });
+    report("who was hit drives on, but not through a car that stands", other != null && pushed < 5, `${pushed.toFixed(1)} m`);
+    const from = car.z;
+    car.vz = 9;
+    run(game, 6);
+    report("a car that is hit doesn't roll down the street", Math.abs(car.z - from) < 10 && car.speed < 0.1, `${Math.abs(car.z - from).toFixed(1)} m`);
+    run(game, 1, { throttle: 1 });
+    report("and goes when it's asked to", car.speed > 3, `${(car.speed * 3.6).toFixed(0)} km/h`);
+    game.player.released();
+}
+
 function checkHeat(game: Game, report: Report): void {
     const { heat, player } = game;
     drive(game, -1.9, 34);
     heat.add(1, player.x, player.z); heat.add(2, player.x, player.z);
-    let closest = Infinity;
-    run(game, 25, {}, () => { closest = Math.min(closest, heat.nearest); return game.leaving; });
-    report("the patrols come", closest < 12, `${closest.toFixed(0)} m, ${heat.patrolCount} cars`);
-    report("who waits for them is detained", game.leaving);
+    /* They come from 80 to 170 m through the traffic: 6 to 23 s. Then it goes fast, wherever the cars were */
+    const came = run(game, 40, {}, () => heat.nearest < 8.2);
+    report("the patrols come", heat.nearest < 8.2, `${heat.nearest.toFixed(0)} m, ${came.toFixed(0)} s, ${heat.patrolCount} cars`);
+    const held = run(game, 10, {}, () => game.leaving);
+    report("who waits for them is detained", game.leaving, `${held.toFixed(1)} s`);
     run(game, 4);
     report("and starts again elsewhere, forgotten", heat.stars == 0 && !game.leaving && atPlace(game, PlaceKind.WatchHouse));
     drive(game, -1.9, 34);

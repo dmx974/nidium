@@ -30,6 +30,8 @@ export class Player extends Actor {
     /* What it could get in: a car that moves, or the slot of a parked one */
     near: Car | null = null;
     nearParked = -1;
+    /* Its car stands, and nobody asks it to go */
+    private parked = false;
     /* Called when something hits it */
     stricken: (amount: number) => void = () => {};
     private down = 0;
@@ -191,7 +193,10 @@ export class Player extends Actor {
         }
         const { pedals } = car;
         pedals.steer = -controls.steer;
-        pedals.throttle = controls.throttle; pedals.brake = controls.brake; pedals.handBrake = controls.handBrake; pedals.pitch = controls.pitch;
+        pedals.throttle = controls.throttle; pedals.brake = controls.brake; pedals.pitch = controls.pitch;
+        /* A car that stopped stays where it is until it's asked to go: hit, it doesn't roll down the street */
+        this.parked = controls.throttle == 0 && controls.brake == 0 && (this.parked || car.speed < 0.5);
+        pedals.handBrake = controls.handBrake || (this.parked && car.rolls);
         this.follow(car);
     }
 

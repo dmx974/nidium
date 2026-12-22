@@ -19,7 +19,10 @@ const BIKES = 0.07;
 /* Each car looks ahead once in as many frames */
 const TURNS = 4;
 
-interface Citizen { readonly lane: LaneDriver; pilot: Autopilot | null; shaken: number }
+/* What was hit drives on at that pace, in m/s, and after as many seconds behind something it goes round it */
+const PACE = 12, CREEP = 4, PATIENCE = 3;
+
+interface Citizen { readonly lane: LaneDriver; pilot: Autopilot | null; shaken: number; waits: number }
 
 export class Traffic {
     /* How many there should be, 0 to MOST */
@@ -53,7 +56,7 @@ export class Traffic {
                     citizen.lane.yields = this.hurries(car);
                 }
                 citizen.lane.step(dt, time, this.random);
-            } else this.recover(car, citizen, dt);
+            } else this.recover(car, citizen, dt, player);
         }
         if (this.citizens.size < this.wanted && this.frame % 6 == 0) this.spawn(player.x, player.z, NEAR, eye);
     }
@@ -94,8 +97,8 @@ export class Traffic {
         return false;
     }
 
-    /* Hit: it stops, thinks about it, then drives away */
-    private recover(car: Car, citizen: Citizen, dt: number): void {
+    /* Hit: it stops, thinks about it, then drives away, not through what is in front of it */
+    private recover(car: Car, citizen: Citizen, dt: number, player: Player): void {
         citizen.shaken += dt;
         const { pedals } = car;
         if (citizen.shaken < 3.2) {
@@ -106,10 +109,13 @@ export class Traffic {
         }
         if (!citizen.pilot) {
             citizen.pilot = new Autopilot(car);
-            citizen.pilot.pace = 12;
             citizen.pilot.goalX = nodeX(this.random.int(0, PLAN.NX)); citizen.pilot.goalZ = nodeZ(this.random.int(0, PLAN.NZ));
         }
-        citizen.pilot.step(dt);
+        const { pilot } = citizen, free = this.lookAhead(car, player);
+        pilot.pace = Math.min(pilot.goesRound ? CREEP : PACE, free * 0.7);
+        citizen.waits = free < 1 ? citizen.waits + dt : 0;
+        if (citizen.waits > PATIENCE) { citizen.waits = 0; pilot.goRound(); }
+        pilot.step(dt);
     }
 
     /* Is somebody around who won't wait: a patrol, a racer? */
@@ -156,6 +162,6 @@ export class Traffic {
         if (!car) return;
         const lane = new LaneDriver(car);
         lane.start(i, j, h, along, random);
-        this.citizens.set(car, { lane, pilot: null, shaken: 0 });
+        this.citizens.set(car, { lane, pilot: null, shaken: 0, waits: 0 });
     }
 }

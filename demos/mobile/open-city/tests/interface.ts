@@ -57,6 +57,10 @@ export async function checkInterface(session: Session, report: Report): Promise<
     report("nothing is drawn while it's open", session.frames == frames, `${session.frames - frames} pictures`);
     await tap(store.width / 2, store.height / 2);
     report("a tap on the map sets a waypoint", store.waypoint != "", store.waypoint);
+    /* The mouse the system makes of a finger comes a frame later, here once the finger has left */
+    touch("start", 1, store.width / 2, store.height / 2); touch("end", 1, store.width / 2, store.height / 2);
+    await wait(400);
+    report("a tap shorter than a frame counts once: it takes it away", store.waypoint == "", store.waypoint);
     for (const page of [Page.Work, Page.People, Page.Radio, Page.Settings]) { session.show(page); await wait(150); }
     session.show(Page.Camera);
     await wait(500);
