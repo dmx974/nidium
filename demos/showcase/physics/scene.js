@@ -132,16 +132,16 @@ void main() { v_world = a_pos; gl_Position = u_viewProj * vec4(a_pos, 1.0); }
 const FLOOR_FS = SHADOW_GLSL + `
 in vec3 v_world;
 uniform vec3 u_floor, u_line, u_sun;
-uniform float u_wall;
+uniform float u_wall, u_ratio;      // u_ratio: pixels per point, the lines are as wide on every display
 out vec4 o_color;
 void main() {
     if (u_wall > 0.5) {
         // The glass around the tray: a line on its edge, fading up
-        float h = v_world.y / 2.4, top = 1.0 - smoothstep(0.0, 1.0, abs(h - 1.0) * 2.4 / fwidth(v_world.y) * 0.4);
+        float h = v_world.y / 2.4, top = 1.0 - smoothstep(0.0, 1.0, abs(h - 1.0) * 2.4 / (fwidth(v_world.y) * u_ratio) * 0.4);
         o_color = vec4(u_line, 1.0) * (0.10 * (1.0 - h) * (1.0 - h) + 0.5 * top);
         return;
     }
-    vec2 q = v_world.xz / 1.5, g = abs(fract(q) - 0.5), w = fwidth(q);
+    vec2 q = v_world.xz / 1.5, g = abs(fract(q) - 0.5), w = fwidth(q) * u_ratio;
     float line = 1.0 - smoothstep(0.0, 1.5, min((0.5 - g.x) / w.x, (0.5 - g.y) / w.y));
     // Far away the lines are closer than a pixel: they fade into their average
     line *= 1.0 - smoothstep(0.15, 0.5, max(w.x, w.y));
@@ -302,7 +302,7 @@ class GravityScene {
         }
         // From the camera
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        gl.viewport(0, 0, w, h);
+        gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
         gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
         gl.clear(gl.DEPTH_BUFFER_BIT);
         gl.disable(gl.CULL_FACE);
@@ -313,7 +313,7 @@ class GravityScene {
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         gl.depthMask(true);
         gl.useProgram(this.floor.p);
-        GPU.set(gl, this.floor, { u_viewProj: cam.viewProj, u_light: this.light, u_floor: C.floor, u_line: C.line, u_sun: sun, u_wall: 0 });
+        GPU.set(gl, this.floor, { u_viewProj: cam.viewProj, u_light: this.light, u_floor: C.floor, u_line: C.line, u_sun: sun, u_wall: 0, u_ratio: gl.drawingBufferWidth / w });
         gl.bindVertexArray(this.floorVao);
         gl.drawArrays(gl.TRIANGLES, 0, 6);
         if (S.count) {

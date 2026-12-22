@@ -28,7 +28,7 @@ window.addEventListener("ready", () => {
     root.add(canvas);
     // Under the panel of the layout
     canvas.sendToBack();
-    const gl = canvas.getContext("webgl2", { antialias: true });
+    const gl = canvas.getContext("webgl2", { antialias: true, pixelRatio: window.devicePixelRatio || 1 });
     const fpsText = document.getElementById("fps"), gpuText = document.getElementById("gpu"), panel = document.getElementById("panel");
     // The mouse on the panel belongs to the panel
     const onPanel = (c) => { for (let n = 0; c && n < 12; n++, c = c.getParent()) if (c === panel) return true; return false; };
