@@ -2231,6 +2231,13 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   `document.canGoBack()`; `UIInterface::replaceApplication()`, `backToApplication()`). The control channel
   doesn't survive either. `require("BackButton").show()` (`src/Embed/lib/BackButton.js`) is a round button for
   it at the top left, out of the safe area, which isn't there when nothing ran the application.
+- A link `nidium://...` opens the application on iOS (`CFBundleURLTypes`; not registered on the desktop yet):
+  `window.openedURL` has it until it's set to `""`, also for an application run by `document.run()`, and the window
+  fires `openurl` (`{ url }`). `<ui-qrcode value="...">` draws one for a camera, and `OS.addresses()` gives the IPv4
+  addresses of the machine: `demos/mobile/messenger` links its devices with the three.
+- What draws the window has one context of Skia for the process (`SkiaContext::GetGrContext()`,
+  `NIDIUM_WINDOW_RENDERER`), whatever application is in the window: `tests/replace/run.sh` checks what a replaced
+  one draws. Run it after a change of the window or of the records.
 - What is open in the UI kit (sheet, drawer, dialog, palette, popover) follows the window (`onResize` of
   `O.open()`, called at its `resize` and `safeareachange`): an overlay that computes a size or a place gives one.
 - `<resizable>true</resizable>` in `<meta>` lets the user resize the window (the default is a fixed size), down to

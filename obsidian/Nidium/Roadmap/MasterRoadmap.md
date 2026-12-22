@@ -228,6 +228,8 @@ The standard DOM targets React and Vue compatibility. It remains opt-in via `<ap
 
 ### Found by the mobile demos (2026-12-22), still open
 
+- **Links on the desktop**: `nidium://` is only registered on iOS. macOS needs `CFBundleURLTypes` and `application:openURLs:`, Windows a key of the registry the installer writes, Linux a `.desktop` file; `UIInterface::setOpenedURL()` is what each one calls.
+- **Tern beyond the local network**: `nidium-server` has no TLS socket, so the server is only for a network one trusts.
 - `Video.open("https://...")` isn't supported: only files are opened, or a server of the application on `127.0.0.1` (what `demos/mobile/feed` does). `Video::open()` in `src/AV/Video.cpp` would read through `AVStreamReader`, as a `source` node does.
 - `source.open(buffer)` detaches the buffer it's given: a sound played twice needs a copy (`buffer.slice(0)`). To keep, and to write in the guide, or to share the memory.
 - A node of the audio graph that was closed and is still wired is still processed: `disconnect()` first.
