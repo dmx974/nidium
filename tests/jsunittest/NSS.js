@@ -563,6 +563,20 @@ Tests.registerAsync("NSS padding and margin shorthands", function(next) {
     });
 }, 2000);
 
+Tests.registerAsync("NSS flex and pointerEvents", function(next) {
+    var c = name("c"), one = name("one"), two = name("two"), none = name("none");
+    create(`<nss>${c}: { width: 300, height: 20, flexDirection: "row" }</nss>` +
+           `<section class="${c}"><section id="${one}" style="flex: 1, pointerEvents: false"></section>` +
+           `<section id="${two}" style="flex: '2 0 0'"></section>` +
+           `<section id="${none}" style="width: 30, flex: 'none'"></section></section>`, function(container) {
+        var widths = [one, two, none].map((id) => find(container, id).getDimensions().width);
+        Assert.equal(widths.join(), "90,180,30", "the free space is shared");
+        Assert.equal(find(container, two).style.flex, 2, "read back");
+        Assert.equal(find(container, one).pointerEvents, false, "the mouse goes through");
+        done(container, next);
+    });
+}, 2000);
+
 Tests.registerAsync("NSS several classes", function(next) {
     var a = name("a"), b = name("b"), id = name("el");
     create(`<nss>${a}: { width: 120 }, ${b}: { height: 30, backgroundColor: "red" }</nss>` +

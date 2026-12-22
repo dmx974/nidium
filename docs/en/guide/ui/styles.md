@@ -75,6 +75,7 @@ Styles of a child in its container:
 
 | Style | Values | |
 |---|---|---|
+| `flex` | number, `"2 0 100"`, `"auto"`, `"none"` | The three below at once, as in CSS: `1` is `flexGrow: 1, flexShrink: 1, flexBasis: 0`, a text gives grow, shrink and basis, `"auto"` is `1 1 auto` and `"none"` is `0 0 auto` |
 | `flexGrow` | number | Share of the free space the child takes (0: none) |
 | `flexShrink` | number | How much it gives back when there isn't enough space |
 | `flexBasis` | number, `"auto"` | Its size along the main axis before growing and shrinking |
