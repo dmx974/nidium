@@ -41,7 +41,10 @@ export class PeoplePictures {
 
     private async read(path: string, format: GPUTextureFormat): Promise<GPUTexture | null> {
         try {
-            return this.upload(path, await decode(path), format);
+            const image = await decode(path), texture = this.upload(path, image, format);
+            /* Its pixels are the texture's now: kept, they would take the place of the next ones, decoded by the frame then */
+            image.src = null;
+            return texture;
         } catch {
             console.warn(`[people] ${path} can't be read`);
             return null;
