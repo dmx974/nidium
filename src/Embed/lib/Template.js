@@ -112,7 +112,7 @@ class Scope {
                 if (!o) {
                     globalThis[k] = v;
                 } else if (R.isRef(o[k])) {
-                    o[k].value = v;
+                    o[k].value = o[s_IsProps] ? R._wrap(v) : v;
                 } else {
                     o[k] = v;
                 }
@@ -133,11 +133,12 @@ class Scope {
                     if (k === Symbol.unscopables) return undefined;
                     if (k === s_ScopeOf) return self;
                     const o = self.find(k);
-                    return o ? o[k] : undefined;
+                    return o ? rawOf(o, k) : undefined;
                 },
                 set(t, k, v) {
                     const o = self.find(k);
-                    (o || globalThis)[k] = v;
+                    if (o && o[s_IsProps]) o[k].value = R._wrap(v);
+                    else (o || globalThis)[k] = v;
                     return true;
                 }
             });
@@ -161,6 +162,13 @@ class Scope {
 
 Template.Scope = Scope;
 const s_Root = new Scope({});
+
+/*
+    The props of a component are refs in the scope of its template, which follows each one. A script reads
+    a prop by its name as what it is, not as a ref.
+*/
+const s_IsProps = Symbol("TemplateProps");
+const rawOf = (vars, k) => vars[s_IsProps] ? vars[k].value : vars[k];
 
 /* }}} */
 /* {{{ Expressions : compiled once, evaluated against the proxy of a scope */
@@ -409,7 +417,7 @@ function lookup(scope, k, soft) {
 }
 
 /* What a bound expression has of its own (compileExpression()) : a scope that has one of these names is asked */
-const BOUND_NAMES = new Set(["$h", "$r", "$v", "$e", "$unref", "$failed"]);
+const BOUND_NAMES = new Set(["$h", "$r", "$p", "$v", "$e", "$unref", "$failed"]);
 
 /* Which path the expressions and the setups took, for the tests */
 Template._stats = { fast: 0, slow: 0, setupFast: 0, setupSlow: 0 };
@@ -456,14 +464,15 @@ function compileExpression(code) {
 
     /*
         The same, for who evaluates it again and again in one scope (follow()) : $h[i] is what has the
-        i-th name there, $r[i] the ref it was when it was looked for. A read that throws gives $failed.
+        i-th name there, $r[i] the ref it was when it was looked for, $p[i] the value it was when that isn't a ref.
+        A read that throws gives $failed.
     */
     const reads = found.names.map((k, i) =>
-        `$v = $h[${i}].${k}; ${k} = $v === $r[${i}] ? $v.value : $unref($v);`).join("\n");
+        `$v = $h[${i}].${k}; ${k} = $v === $r[${i}] ? $v.value : $v === $p[${i}] ? $v : $unref($v);`).join("\n");
     run.names  = found.names;
     run.soft   = found.soft;
     run.slow   = slow;
-    run.bound  = found.names.some((k) => BOUND_NAMES.has(k)) ? null : new Function("$h", "$r", "$unref", "$failed",
+    run.bound  = found.names.some((k) => BOUND_NAMES.has(k)) ? null : new Function("$h", "$r", "$p", "$unref", "$failed",
         `var $v${found.names.map((k) => ", " + k).join("")};\ntry {\n${reads}\n} catch ($e) { return $failed; }\nreturn (${code}\n);`);
     /* :style : an object made again each time, whose properties are the same each time */
     run.literal = found.literal;
@@ -525,7 +534,7 @@ const NOTHING = Object.freeze({});
 function follow(code, scope) {
     const run = compile(code, "expr");
     const stats = Template._stats;
-    let holders = null, refs = null;
+    let holders = null, refs = null, plain = null;
 
     const resolve = () => {
         const found = [];
@@ -536,10 +545,9 @@ function follow(code, scope) {
             }
             found.push(holder);
         }
-        refs = run.names.map((k, i) => {
-            const v = R.untrack(() => found[i][k]);
-            return R.isRef(v) ? v : s_Failed;
-        });
+        const values = R.untrack(() => run.names.map((k, i) => found[i][k]));
+        refs  = values.map((v) => R.isRef(v) ? v : s_Failed);
+        plain = values.map((v) => R.isRef(v) ? s_Failed : v);
         holders = found;
     };
 
@@ -551,7 +559,7 @@ function follow(code, scope) {
             return evaluate(code, scope);
         }
         try {
-            const result = run.bound(holders, refs, R.unref, s_Failed);
+            const result = run.bound(holders, refs, plain, R.unref, s_Failed);
             if (result !== s_Failed) {
                 stats.fast++;
                 return result;
@@ -801,8 +809,8 @@ function setupValues(names, scope, macros) {
             continue;
         }
         const o = scope.find(k);
-        const v = o ? o[k] : undefined;
-        if (o && (v === null || (typeof v != "object" && typeof v != "function"))) {
+        const v = o ? rawOf(o, k) : undefined;
+        if (o && (o[s_IsProps] || v === null || (typeof v != "object" && typeof v != "function"))) {
             return null;
         }
         values.push(v);
@@ -1055,11 +1063,12 @@ function bind(el, node, scope) {
             if (name == "key") continue;
             const inst = el[s_Instance];
             if (name == "style" && el.style && !(inst && s_Own.call(inst.def.props, name))) {
-                R.watchEffect(followStyle(el, value, scope));
+                R._follow(followStyle(el, value, scope));
                 continue;
             }
             const get = follow(value, scope);
-            R.watchEffect(() => setProp(el, name, get()));
+            const give = inst && s_Own.call(inst.def.props, name) ? propSetter(inst, name) : null;
+            R._follow(give ? () => give(get()) : () => setProp(el, name, get()));
         } else if (key[0] == "@") {
             const [event, ...mods] = key.slice(1).split(".");
             const handler = compile(value, "handler");
@@ -1088,7 +1097,7 @@ function bind(el, node, scope) {
             /* style.display, not hide(): a hidden element keeps its place in the layout */
             const get = follow(value, scope);
             let shown;
-            R.watchEffect(() => {
+            R._follow(() => {
                 const on = !!get();
                 if (on === shown) {
                     return;
@@ -1103,7 +1112,7 @@ function bind(el, node, scope) {
             const m = modelOf(el);
             const assign = compile(value, "assign");
             const get = follow(value, scope);
-            R.watchEffect(() => {
+            R._follow(() => {
                 const v = get();
                 if (el[m.prop] !== v) el[m.prop] = v;
             });
@@ -1146,7 +1155,7 @@ function create(node, shadowRoot, scope) {
         const el = Elements.Create(node.type, " ", shadowRoot);
         el[s_Template] = true;
         const text = follow(expr, scope);
-        own(el, () => R.watchEffect(() => { el.nodeValue = String(text()); }));
+        own(el, () => R._follow(() => { el.nodeValue = String(text()); }));
         return el;
     }
 
@@ -1190,7 +1199,7 @@ function create(node, shadowRoot, scope) {
         const expr = interpolation(text);
         children = children.filter(c => c.type != "textNode");
         const label = follow(expr, scope);
-        own(el, () => R.watchEffect(() => { el[textProp] = String(label()); }));
+        own(el, () => R._follow(() => { el[textProp] = String(label()); }));
     }
 
     if (directives) {
@@ -1204,7 +1213,11 @@ function create(node, shadowRoot, scope) {
 /* The subtree of |el|, with |scope| */
 function createChildren(el, scope) {
     const children = el.__tplChildren;
-    delete el.__tplChildren;
+    /* Not |delete| : the engine then keeps the properties of the element in a table, slower to read for good */
+    el.__tplChildren = undefined;
+    if (!(children && children.length) && el.createTree === Elements.Node.prototype.createTree) {
+        return;
+    }
     const previous = s_Current;
     s_Current = scope;
     try {
@@ -1278,7 +1291,7 @@ function mountIf(chain, parent, shadowRoot, scope, out) {
 
     let shown = -1, el = null, group = null;     /* The anchor before a group */
     const owner = parent || mark;
-    own(owner, () => R.watchEffect(() => {
+    own(owner, () => R._follow(() => {
         let which = -1;
         for (let i = 0; i < conds.length; i++) {
             if (conds[i] === null || conds[i]()) {
@@ -1333,6 +1346,30 @@ function mountIf(chain, parent, shadowRoot, scope, out) {
 
 const FOR = /^\s*(?:\(\s*([\w$]+)\s*(?:,\s*([\w$]+))?\s*(?:,\s*([\w$]+))?\s*\)|([\w$]+))\s+(?:in|of)\s+([\s\S]+)$/;
 
+/* The key of a row as a function of its variables, when it reads nothing else */
+const s_RowKeys = new Map();
+
+function rowKey(code, item, index, name) {
+    const id = [code, item, index, name].join("\u0000");
+    let fn = s_RowKeys.get(id);
+
+    if (fn === undefined) {
+        const params = [item, index || "$1", name || "$2"], found = freeNames(code);
+
+        fn = null;
+        if (found && found.names.every((k) => k === item || k === index || k === name)) {
+            try {
+                fn = new Function(...params, `return (${code}\n);`);
+            } catch (e) {
+                fn = null;
+            }
+        }
+        s_RowKeys.set(id, fn);
+    }
+
+    return fn;
+}
+
 function mountFor(node, parent, shadowRoot, scope, out) {
     const a = node.attributes;
     const m = FOR.exec(a["n-for"]);
@@ -1365,51 +1402,123 @@ function mountFor(node, parent, shadowRoot, scope, out) {
 
     const owner = parent || mark;
     const listed = follow(listExpr, scope);
-    own(owner, () => R.watchEffect(() => {
-        let list = listed();
-        let entries;
+    const compiled = keyExpr ? rowKey(keyExpr, itemName, indexName, keyName) : null;
+    own(owner, () => R._follow(() => {
+        const list = listed();
+        /* |items|, with the index of each one, or its key when they are the values of an object */
+        let items, names = null;
         if (typeof list == "number") {
-            entries = Array.from({ length: list }, (_, i) => [i + 1, i]);
-        } else if (Array.isArray(list) || (list && typeof list[Symbol.iterator] == "function")) {
-            entries = Array.from(list, (v, i) => [v, i]);
+            items = Array.from({ length: list }, (_, i) => i + 1);
+        } else if (Array.isArray(list)) {
+            /* A reactive list is followed as a whole, not item by item */
+            items = R.toRaw(list);
+            if (items !== list) {
+                R._trackAll(list);
+                items = R.untrack(() => items.map(R._wrap));
+            }
+        } else if (list && typeof list[Symbol.iterator] == "function") {
+            items = Array.from(list);
         } else if (list && typeof list == "object") {
-            entries = Object.keys(list).map((k, i) => [list[k], k, i]);
+            names = Object.keys(list);
+            items = names.map((k) => list[k]);
         } else {
-            entries = [];
+            items = [];
         }
 
-        R.untrack(() => reconcile(entries));
+        R.untrack(() => reconcile(items, names));
     }));
 
-    function keyOf(item, index, rowScope) {
-        return keyExpr ? evaluate(keyExpr, rowScope) : index;
+    function keyOf(item, index, objIndex) {
+        if (!keyExpr) {
+            return index;
+        }
+        if (compiled) {
+            try {
+                return compiled(R.unref(item), index, objIndex);
+            } catch (e) {
+                /* evaluate() says what is wrong */
+            }
+        }
+        const vars = { [itemName]: item };
+        if (indexName) vars[indexName] = index;
+        if (keyName) vars[keyName] = objIndex;
+        return evaluate(keyExpr, scope.child(vars));
     }
 
-    function reconcile(entries) {
+    /* A row that stays : its variables change, its bindings follow */
+    function update(row, item, index, objIndex) {
+        if (!row.follows) {
+            row.item.value = item;
+        } else if (row.follows.peek().ref !== item) {
+            row.follows.value = { ref: R.ref(item) };
+        }
+        if (row.index) row.index.value = index;
+        if (row.name) row.name.value = objIndex;
+    }
+
+    function make(key, item, index, objIndex) {
+        const vars = {};
+        const row = { key, pos: -1, item: null, follows: null, index: null, name: null, scope: null, el: null };
+        if (R.isRef(item)) {
+            /* A list of refs : the row reads the one that is there now */
+            const follows = row.follows = R.ref({ ref: item });
+            row.item = R.computed({ get: () => follows.value.ref.value, set: (v) => { follows.peek().ref.value = v; } });
+        } else {
+            row.item = R.ref(item);
+        }
+        vars[itemName] = row.item;
+        if (indexName) vars[indexName] = row.index = R.ref(index);
+        if (keyName) vars[keyName] = row.name = R.ref(objIndex);
+        row.scope = scope.child(vars);
+        row.el    = create(rowNode, shadowRoot, row.scope);
+        return row;
+    }
+
+    function reconcile(items, names) {
+        const count = items.length, before = rows.length;
+        const indexOf = (i) => names ? names[i] : i, nameOf = (i) => names ? i : undefined;
+        const keys = new Array(count);
+
+        for (let i = 0; i < count; i++) {
+            keys[i] = keyOf(items[i], indexOf(i), nameOf(i));
+        }
+
+        /* What is the same at the start, which is the whole list when only what the rows show changed... */
+        let start = 0;
+        while (start < count && start < before && rows[start].key === keys[start]) {
+            update(rows[start], items[start], indexOf(start), nameOf(start));
+            start++;
+        }
+        if (start == count && start == before) {
+            return;
+        }
+
+        /* ... and at the end : what is left was added, removed or moved */
+        let end = 0;
+        while (end < count - start && end < before - start && rows[before - 1 - end].key === keys[count - 1 - end]) {
+            const i = count - 1 - end;
+            update(rows[before - 1 - end], items[i], indexOf(i), nameOf(i));
+            end++;
+        }
+
         const old = new Map();
-        for (let i = 0; i < rows.length; i++) {
-            rows[i].pos = i;
-            old.set(rows[i].key, rows[i]);
+        for (let i = start; i < before - end; i++) {
+            const row = rows[i], twin = old.get(row.key);
+            row.pos = i;
+            /* Two rows had this key : the last one keeps it */
+            if (twin) twin.el.removeFromParent();
+            old.set(row.key, row);
         }
 
         const next = [];
         const fresh = [];
-        for (const [item, index, objIndex] of entries) {
-            const vars = { [itemName]: item };
-            if (indexName) vars[indexName] = index;
-            if (keyName) vars[keyName] = objIndex;
-            const key = keyOf(item, index, scope.child(vars));
-            let row = old.get(key);
+        for (let i = start; i < count - end; i++) {
+            let row = old.get(keys[i]);
             if (row) {
-                old.delete(key);
-                /* Reused : its variables change, its bindings follow */
-                if (row.vars[itemName].peek() !== item) row.vars[itemName].value = item;
-                if (indexName && row.vars[indexName].peek() !== index) row.vars[indexName].value = index;
+                old.delete(keys[i]);
+                update(row, items[i], indexOf(i), nameOf(i));
             } else {
-                const refs = {};
-                for (const k in vars) refs[k] = R.ref(vars[k]);
-                const rowScope = scope.child(refs);
-                row = { key, vars: refs, scope: rowScope, el: create(rowNode, shadowRoot, rowScope), pos: -1 };
+                row = make(keys[i], items[i], indexOf(i), nameOf(i));
                 fresh.push(row);
             }
             next.push(row);
@@ -1419,6 +1528,7 @@ function mountFor(node, parent, shadowRoot, scope, out) {
         for (const row of old.values()) {
             row.el.removeFromParent();
         }
+        const after = end ? rows[before - end].el : mark;
 
         const p = mark.getParent();
         if (p) {
@@ -1428,30 +1538,37 @@ function mountFor(node, parent, shadowRoot, scope, out) {
                 follows them, from the end : a reverse moves n - 1 rows, a row moved elsewhere
                 moves only this one.
             */
-            const stay = longestIncreasing(next);
-            let ref = mark;
+            const stay = fresh.length == next.length ? null : longestIncreasing(next);
+            let ref = after;
             for (let i = next.length - 1; i >= 0; i--) {
-                const row = next[i];
-                if (!stay.has(row)) {
-                    if (row.pos >= 0) {
+                if (stay && stay.has(next[i])) {
+                    ref = next[i].el;
+                    continue;
+                }
+                /* The rows in a row that go before |ref|, in their order : each one is then put at the same place */
+                let first = i;
+                while (first > 0 && !(stay && stay.has(next[first - 1]))) first--;
+                for (let j = first; j <= i; j++) {
+                    if (next[j].pos >= 0) {
                         Template.stats.moves++;
-                        p.insertBefore(row.el, ref);
+                        p.insertBefore(next[j].el, ref);
                     } else {
                         Template.stats.inserts++;
-                        place(p, row.el, ref);
+                        place(p, next[j].el, ref);
                     }
                 }
-                ref = row.el;
+                ref = next[first].el;
+                i   = first;
             }
+            markAncestors(p);
         } else {
-            const at = out.indexOf(mark);
-            out.splice(at, 0, ...next.map(r => r.el));
+            out.splice(out.indexOf(after), 0, ...next.map(r => r.el));
         }
 
+        rows = start || end ? rows.slice(0, start).concat(next, rows.slice(before - end)) : next;
         for (const row of fresh) {
             createChildren(row.el, row.scope);
         }
-        rows = next;
     }
 }
 
@@ -1673,6 +1790,7 @@ function defineComponent(node, scope, file) {
     };
     Object.defineProperty(cls, "name", { value: def.name.replace(/(^|-)([a-z])/g, (_, d, c) => c.toUpperCase()) });
     cls.definition = def;
+    defineProps(def, cls);
     Elements[def.name] = cls;
     ElementStyle.Inherit(cls);
     return cls;
@@ -1748,24 +1866,67 @@ Template.breakOnWrite = function(el, key) {
     };
 };
 
-function defineProp(el, inst, key) {
-    if (RESERVED.has(key)) {
-        console.error(`Template: <${inst.def.name}> : the prop "${key}" is a property of the elements, rename it`);
-        return;
-    }
-    Object.defineProperty(el, key, {
-        configurable: true,
-        enumerable: true,
-        get: () => inst.props[key],
-        set: (v) => {
-            const p = inst.def.props[key];
-            const type = p && p.type;
-            if (!typeMatches(v, type)) {
-                v = fromAttribute(String(v), type);
-            }
-            inst.props[key] = v;
+/*
+    The props of the elements of |def| : accessors of its class, over the refs of the instance (inst.refs), and the
+    class of the object defineProps() gives, over the same refs. Again after a hot reload that changed them.
+*/
+function defineProps(def, cls) {
+    for (const key in def.props) {
+        if (RESERVED.has(key)) {
+            console.error(`Template: <${def.name}> : the prop "${key}" is a property of the elements, rename it`);
+            continue;
         }
-    });
+        Object.defineProperty(cls.prototype, key, {
+            configurable: true,
+            enumerable: true,
+            get() {
+                const inst = this[s_Instance], ref = inst && inst.refs[key];
+                return ref ? ref.value : undefined;
+            },
+            set(v) {
+                /* Before the instance is made it's an attribute, which initInstance() reads */
+                const inst = this[s_Instance];
+                if (inst && inst.refs[key]) setProperty(inst, key, v);
+            }
+        });
+    }
+    def.cls    = cls;
+    def.Props  = R._recordClass(Object.keys(def.props));
+}
+
+function setProperty(inst, key, v) {
+    const p = inst.def.props[key], type = p && p.type;
+    inst.refs[key].value = R._wrap(typeMatches(v, type) ? v : fromAttribute(String(v), type));
+}
+
+/* What a binding of the parent gives |key| through : the ref, and the type the prop has */
+function propSetter(inst, key) {
+    if (RESERVED.has(key)) {
+        return null;
+    }
+    let def = null, ref = null, type;
+    return (v) => {
+        if (def !== inst.def.Props) {
+            /* The first time, and after a hot reload */
+            def  = inst.def.Props;
+            ref  = inst.refs[key];
+            type = inst.def.props[key] && inst.def.props[key].type;
+        }
+        if (ref) {
+            ref.value = typeMatches(v, type) ? (typeof v == "object" ? R._wrap(v) : v) : R._wrap(fromAttribute(String(v), type));
+        }
+    };
+}
+
+/* The refs of the props of |inst|, those it has already keep their value */
+function makeProps(inst) {
+    const def = inst.def, refs = {};
+    for (const key in def.props) {
+        refs[key] = inst.refs && inst.refs[key] || new R._Ref(R._wrap(propValue(def, key, inst.attributes)));
+    }
+    Object.defineProperty(refs, s_IsProps, { value: true });
+    inst.refs  = refs;
+    inst.props = new def.Props(refs);
 }
 
 function propValue(def, key, attributes) {
@@ -1776,14 +1937,10 @@ function propValue(def, key, attributes) {
 }
 
 function initInstance(el, def, attributes) {
-    const values = {};
-    for (const key in def.props) {
-        values[key] = propValue(def, key, attributes);
-    }
-
     const inst = {
         def, el, attributes,
-        props: R.reactive(values),
+        refs: null,
+        props: null,
         slots: {},
         onMounted: [],
         onUnmounted: [],
@@ -1792,13 +1949,10 @@ function initInstance(el, def, attributes) {
         rendered: false,
         unmounted: false
     };
+    makeProps(inst);
     el[s_Instance] = inst;
     el[s_Template] = true;
     def.instances.add(inst);
-
-    for (const key in def.props) {
-        defineProp(el, inst, key);
-    }
 
     /* ":host" : the style of the element of the component, before the class and the style of the parent */
     applyHostStyle(inst);
@@ -1938,7 +2092,7 @@ function mountInstance(inst, previous) {
     for (const k in inst.slots) $slots[k] = true;
     const base = def.scope.child({ $props: inst.props, $slots, $el: el, $emit: emit, emit });
     base.component = inst;
-    const scope = base.child(inst.props).child(vars);
+    const scope = base.child(inst.refs).child(vars);
     scope.component = inst;
     inst.scope = scope;
 
@@ -1996,6 +2150,7 @@ Template.redefine = function(node) {
         def.template = next.template;
         def.setup = next.setup;
         def.props = next.props;
+        defineProps(def, def.cls);
     }
 
     for (const inst of instances) {
@@ -2006,12 +2161,7 @@ Template.redefine = function(node) {
         if (kind == "style") {
             restyleTree(inst.el);
         } else if (kind == "remount" && inst.rendered) {
-            for (const key in def.props) {
-                if (!(key in inst.props)) {
-                    inst.props[key] = propValue(def, key, inst.attributes);
-                    defineProp(inst.el, inst, key);
-                }
-            }
+            makeProps(inst);
             const previous = inst.vars;
             unmountTemplate(inst);
             mountInstance(inst, previous);
