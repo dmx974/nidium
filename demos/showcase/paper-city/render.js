@@ -205,6 +205,7 @@ in vec4 v_fold;
 flat in vec4 v_face;
 flat in vec4 v_misc;
 uniform float u_windows;
+uniform float u_ratio;       // pixels per point: what is too small to be drawn fades at the same distance on every display
 ${BOOK}
 ${LIGHT}
 out vec4 o_col;
@@ -253,24 +254,24 @@ void main() {
     else if (mat > 1.5) {
         // Leaves: thin green paper, rows of darker green printed along the cut
         albedo = mix(vec3(0.33, 0.58, 0.46), vec3(0.72, 0.78, 0.48), fract(seed * 5.3)) * (0.8 + 0.25 * v_uv.y / v_face.y) * pp.z;
-        albedo *= 1.0 - 0.09 * take * inkLine(fract(dc / 0.26) - 0.5, 0.16, cpx / 0.26) * (1.0 - smoothstep(0.08, 0.2, cpx));
+        albedo *= 1.0 - 0.09 * take * inkLine(fract(dc / 0.26) - 0.5, 0.16, cpx / 0.26) * (1.0 - smoothstep(0.08, 0.2, cpx * u_ratio));
         thin = 0.75;
     } else if (mat > 0.5) {
         // Roofs: a solid ink, or the paper, and lines in a darker one
         vec3 inkc = tint > 0.5 ? tintOf(tint) : vec3(0.80, 0.78, 0.75);
         albedo = mix(paper, inkc * (0.94 + 0.3 * (pp.z - 1.0)), 0.9 * take + 0.06);
         float lines = 0.0;
-        if (mat > 1.3) lines = inkLine(fract(dc / 0.62) - 0.5, 0.045, cpx / 0.62) * (1.0 - smoothstep(0.2, 0.5, cpx));
+        if (mat > 1.3) lines = inkLine(fract(dc / 0.62) - 0.5, 0.045, cpx / 0.62) * (1.0 - smoothstep(0.2, 0.5, cpx * u_ratio));
         else if (mat > 1.1) {
             // (tiles: rows, and the joints of a row between the ones of the row under it)
             float fy = fwidth(v_uv.y), fx = fwidth(v_uv.x), row = v_uv.y / 0.34;
-            lines = inkLine(fract(row) - 0.5, 0.08, fy / 0.34) * (1.0 - smoothstep(0.1, 0.24, fy));
-            lines = max(lines, inkLine(fract(v_uv.x / 0.62 + 0.5 * floor(row + 0.5)) - 0.5, 0.045, fx / 0.62) * (1.0 - smoothstep(0.12, 0.3, max(fx, fy))));
+            lines = inkLine(fract(row) - 0.5, 0.08, fy / 0.34) * (1.0 - smoothstep(0.1, 0.24, fy * u_ratio));
+            lines = max(lines, inkLine(fract(v_uv.x / 0.62 + 0.5 * floor(row + 0.5)) - 0.5, 0.045, fx / 0.62) * (1.0 - smoothstep(0.12, 0.3, max(fx, fy) * u_ratio)));
             // (and the shade each row gives the next)
-            albedo *= 1.0 - 0.1 * fract(row + 0.5) * (1.0 - smoothstep(0.1, 0.24, fy));
+            albedo *= 1.0 - 0.1 * fract(row + 0.5) * (1.0 - smoothstep(0.1, 0.24, fy * u_ratio));
         } else {
             // (a flat roof: a line around it, where its edge stands a little higher, and a light screen inside)
-            lines = inkLine(df - 0.34, 0.035, fpx) * (1.0 - smoothstep(0.12, 0.3, fpx));
+            lines = inkLine(df - 0.34, 0.035, fpx) * (1.0 - smoothstep(0.12, 0.3, fpx * u_ratio));
             albedo = mix(albedo, albedo * vec3(0.62, 0.64, 0.70), screen(v_tuv, 0.16, px) * step(0.34, df) * take);
         }
         albedo *= mix(vec3(1.0), tint > 0.5 ? vec3(0.50, 0.46, 0.52) : vec3(0.55, 0.57, 0.64), lines * take);
@@ -298,14 +299,14 @@ void main() {
                 // (its frame, a panel, a knob)
                 float marks = max(inkLine(dd - 0.06, 0.028, fw), inkLine(max(dq.x - 0.27, abs(dq.y - 0.95) - 0.5), 0.02, fw) * door);
                 marks = max(marks, 1.0 - smoothstep(0.045 - fw, 0.045 + fw, length(vec2(v_uv.x - x0 - (dcol + 0.5) * 1.7 - 0.3, v_uv.y - 0.82))));
-                albedo = mix(albedo, albedo * KEY * 1.6, marks * take * (1.0 - smoothstep(0.06, 0.16, fw)));
+                albedo = mix(albedo, albedo * KEY * 1.6, marks * take * (1.0 - smoothstep(0.06, 0.16, fw * u_ratio)));
                 if (cell.x == dcol && cell.y == 0.0) inside = 0.0;
             }
             vec2 q = abs(f - 0.5) - vec2(0.3, 0.28);
             float dp = max(q.x * 1.7, q.y * 1.6);
             float w = 1.0 - smoothstep(-fw, fw, dp);
             // Too small to tell them apart: what they are worth together
-            float far = smoothstep(0.3, 0.9, max(fc.x, fc.y)), near = 1.0 - smoothstep(0.05, 0.14, fw);
+            float far = smoothstep(0.3, 0.9, max(fc.x, fc.y) * u_ratio), near = 1.0 - smoothstep(0.05, 0.14, fw * u_ratio);
             w = mix(w, 0.34, far) * inside;
             float id = hash21(cell + vec2(floor(seed * 4096.0), v_face.z));
             float id2 = fract(id * 17.3);
@@ -321,7 +322,7 @@ void main() {
         }
         if (!house && H > 5.0 && v_misc.w < 0.5) {
             // A line under the roof and one over the street, all around the building
-            float l = max(inkLine(H - 0.36 - v_uv.y, 0.035, fy), inkLine(v_uv.y - 0.48, 0.03, fy)) * (1.0 - smoothstep(0.08, 0.2, fy));
+            float l = max(inkLine(H - 0.36 - v_uv.y, 0.035, fy), inkLine(v_uv.y - 0.48, 0.03, fy)) * (1.0 - smoothstep(0.08, 0.2, fy * u_ratio));
             albedo = mix(albedo, albedo * KEY * 1.7, l * take * 0.8);
         }
         // Darker at the foot, where it meets the page, and under the roof of a house
@@ -331,10 +332,10 @@ void main() {
     if (mat > 2.5) ao = mix(0.74, 1.0, smoothstep(0.0, 2.6, v_uv.y));
 
     // The surface: the grain of the paper, and the fold, which is round and where the paper shows a little
-    float folded = (1.0 - smoothstep(0.0, FOLD, df)) * (1.0 - smoothstep(FOLD * 0.5, FOLD * 1.6, fpx));
-    vec3 n = bump(n0, P, Q, v_tuv, pp.xy * 0.3 * (1.0 - smoothstep(0.03, 0.12, px)));
+    float folded = (1.0 - smoothstep(0.0, FOLD, df)) * (1.0 - smoothstep(FOLD * 0.5, FOLD * 1.6, fpx * u_ratio));
+    vec3 n = bump(n0, P, Q, v_tuv, pp.xy * 0.3 * (1.0 - smoothstep(0.03, 0.12, px * u_ratio)));
     n = normalize(n - fin * folded * 0.85);
-    albedo = mix(albedo, paper * 1.04, 0.3 * (1.0 - smoothstep(0.012, 0.03 + fpx, df)) * (1.0 - smoothstep(0.02, 0.07, fpx)));
+    albedo = mix(albedo, paper * 1.04, 0.3 * (1.0 - smoothstep(0.012, 0.03 + fpx * u_ratio, df)) * (1.0 - smoothstep(0.02, 0.07, fpx * u_ratio)));
 
     ao *= cityAO(v_bp, n0);
     float sh = shadowAt(v_wp, n0);
@@ -374,6 +375,7 @@ in vec3 v_bp;
 in vec3 v_n;
 in float v_kind;
 uniform float u_windows;
+uniform float u_ratio;       // pixels per point: what is too small to be drawn fades at the same distance on every display
 ${BOOK}
 ${LIGHT}
 out vec4 o_col;
@@ -391,7 +393,7 @@ void main() {
         float take = clamp(1.0 + (pp.z - 1.0) * 2.2, 0.0, 1.0);
         // (its grain; and it bends down into the fold of the book, where it is darker)
         float gut = 1.0 - smoothstep(0.0, 1.1, abs(p.x));
-        n = normalize(n + pageRot(vec3(pp.x * 0.22 * (1.0 - smoothstep(0.06, 0.24, fw)) - side * gut * 0.5, 0.0, pp.y * 0.22 * (1.0 - smoothstep(0.06, 0.24, fw))), side));
+        n = normalize(n + pageRot(vec3(pp.x * 0.22 * (1.0 - smoothstep(0.06, 0.24, fw * u_ratio)) - side * gut * 0.5, 0.0, pp.y * 0.22 * (1.0 - smoothstep(0.06, 0.24, fw * u_ratio))), side));
         vec4 hg = texture(u_height, heightUv(p));
         float ink = smoothstep(-0.9, 0.2, u_time - hg.g);
         float ax = abs(p.x) - 4.0;
@@ -402,11 +404,11 @@ void main() {
         vec3 street = mix(paper, vec3(0.46, 0.48, 0.57), 0.94 * take * screen(p, 0.5, fw * 0.5));
         vec3 printed = mix(street, paper, block);
         // The edge of the blocks, the dashes in the middle of the streets
-        printed = mix(printed, vec3(0.46, 0.47, 0.52), (1.0 - smoothstep(0.05, 0.12 + fw, abs(e - 5.25))) * step(0.0, ax) * 0.7);
-        float lane = (1.0 - smoothstep(0.07, 0.1 + fw, 7.5 - q.x)) * step(q.y, 5.25) * step(0.5, fract(p.y / 2.5)) +
-                     (1.0 - smoothstep(0.07, 0.1 + fw, 7.5 - q.y)) * step(q.x, 5.25) * step(0.5, fract(p.x / 2.5)) * step(0.0, ax);
-        lane += (1.0 - smoothstep(0.1, 0.14 + fw, abs(abs(p.x) - 0.22)));
-        printed = mix(printed, vec3(0.95), clamp(lane, 0.0, 1.0) * (1.0 - smoothstep(0.15, 0.6, fw)));
+        printed = mix(printed, vec3(0.46, 0.47, 0.52), (1.0 - smoothstep(0.05, 0.12 + fw * u_ratio, abs(e - 5.25))) * step(0.0, ax) * 0.7);
+        float lane = (1.0 - smoothstep(0.07, 0.1 + fw * u_ratio, 7.5 - q.x)) * step(q.y, 5.25) * step(0.5, fract(p.y / 2.5)) +
+                     (1.0 - smoothstep(0.07, 0.1 + fw * u_ratio, 7.5 - q.y)) * step(q.x, 5.25) * step(0.5, fract(p.x / 2.5)) * step(0.0, ax);
+        lane += (1.0 - smoothstep(0.1, 0.14 + fw * u_ratio, abs(abs(p.x) - 0.22)));
+        printed = mix(printed, vec3(0.95), clamp(lane, 0.0, 1.0) * (1.0 - smoothstep(0.15, 0.6, fw * u_ratio)));
         // The plaza: rings around the tower
         float r = length(p);
         float plaza = 1.0 - smoothstep(50.0 - fw, 50.0 + fw, r);
@@ -442,8 +444,8 @@ void main() {
         float fz = fwidth(v_wp.z);
         float joint = min(min(fract(bz), 1.0 - fract(bz)) * 58.0, min(fract(bx), 1.0 - fract(bx)) * 520.0);
         float tone = 0.72 + 0.4 * hash21(vec2(board, floor(bx)));
-        float grain = mix(hash21(floor(vec2(v_wp.x * 0.35, v_wp.z * 7.0))) * 0.3 + 0.85, 1.0, smoothstep(0.03, 0.2, fz));
-        albedo = vec3(0.20, 0.115, 0.07) * tone * grain * mix(0.35, 1.0, smoothstep(0.0, 0.7 + fz * 2.0, joint));
+        float grain = mix(hash21(floor(vec2(v_wp.x * 0.35, v_wp.z * 7.0))) * 0.3 + 0.85, 1.0, smoothstep(0.03, 0.2, fz * u_ratio));
+        albedo = vec3(0.20, 0.115, 0.07) * tone * grain * mix(0.35, 1.0, smoothstep(0.0, 0.7 + fz * 2.0 * u_ratio, joint));
     } else {
         // The cover: red cloth, a gold frame on its outside
         albedo = vec3(0.56, 0.09, 0.06) * (0.85 + 0.15 * hash21(floor(v_bp.xz * 2.0 + v_bp.y)));
@@ -628,6 +630,17 @@ void main() {
     }
     o_col = vec4(col, 1.0);
 }`;
+    // The scene at one pixel per point, for the blurs: they are then as wide on every display, and cost the same
+    const POINT_FS = `#version 300 es
+precision highp float;
+in vec2 v_uv;
+uniform sampler2D u_tex;
+uniform vec2 u_px;
+out vec4 o_col;
+void main() {
+    vec2 q = u_px * 0.25;
+    o_col = vec4((texture(u_tex, v_uv + q).rgb + texture(u_tex, v_uv - q).rgb + texture(u_tex, v_uv + vec2(q.x, -q.y)).rgb + texture(u_tex, v_uv + vec2(-q.x, q.y)).rgb) * 0.25, 1.0);
+}`;
     const UP_FS = `#version 300 es
 precision highp float;
 in vec2 v_uv;
@@ -644,6 +657,7 @@ void main() {
 precision highp float;
 in vec2 v_uv;
 uniform sampler2D u_scene, u_depth, u_half, u_quarter, u_bloom;
+uniform float u_ratio;       // pixels per point
 uniform float u_exposure, u_focus, u_aperture, u_near, u_far, u_kick, u_seed, u_fade, u_aspect, u_rays;
 uniform vec2 u_sunUv;
 uniform vec3 u_rayCol;
@@ -651,7 +665,8 @@ out vec4 o_col;
 float rnd(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 void main() {
-    vec2 c = v_uv - 0.5;
+    // (a grain is a point wide, whatever the pixels of the display)
+    vec2 c = v_uv - 0.5, grain = floor(gl_FragCoord.xy / u_ratio) + 0.5;
     float r2 = dot(c * vec2(u_aspect, 1.0), c * vec2(u_aspect, 1.0));
     // The lens: colors part towards the corners, more for a moment after a blow
     vec2 off = c * (r2 * 0.0035 + u_kick * 0.012);
@@ -667,7 +682,7 @@ void main() {
     // the sun, how much of the sky around the sun is seen
     if (u_rays > 0.0) {
         vec2 to = u_sunUv - v_uv;
-        float len = length(to * vec2(u_aspect, 1.0)), acc = 0.0, j = rnd(gl_FragCoord.xy + u_seed * 0.37);
+        float len = length(to * vec2(u_aspect, 1.0)), acc = 0.0, j = rnd(grain + u_seed * 0.37);
         vec2 st = to * min(1.0, 1.1 / max(len, 0.0001)) / 28.0;
         for (int i = 0; i < 28; i++) {
             vec2 q = v_uv + st * (float(i) + j), e = (q - u_sunUv) * vec2(u_aspect, 1.0);
@@ -683,14 +698,14 @@ void main() {
     col = mix(col * vec3(0.93, 0.98, 1.08), col, smoothstep(0.0, 0.35, lum));
     col = pow(col, vec3(1.0 / 2.2));
     col *= 1.0 - smoothstep(0.12, 1.1, r2) * 0.55;
-    col += (rnd(gl_FragCoord.xy + u_seed) - 0.5) * 0.035;
+    col += (rnd(grain + u_seed) - 0.5) * 0.035;
     o_col = vec4(col * u_fade, 1.0);
 }`;
 
     const R = Paper.gfx = {
         init(canvas) {
             this.canvas = canvas;
-            const gl = this.gl = canvas.getContext("webgl2", { antialias: false });
+            const gl = this.gl = canvas.getContext("webgl2", { antialias: false, pixelRatio: window.devicePixelRatio || 1 });
             if (!gl) { Paper.log("no WebGL 2"); return false; }
             gl.getExtension("EXT_color_buffer_float");
             gl.getExtension("OES_texture_float_linear");
@@ -711,7 +726,7 @@ void main() {
                 piece: compile(PIECE_VS, PIECE_FS, "piece"), pieceDepth: compile(PIECE_VS, DEPTH_FS, "piece depth"),
                 ground: compile(GROUND_VS, GROUND_FS, "ground"), groundDepth: compile(GROUND_VS, DEPTH_FS, "ground depth"),
                 sky: compile(SCREEN_VS, SKY_FS, "sky"), lantern: compile(LANTERN_VS, LANTERN_FS, "lantern"), crane: compile(CRANE_VS, CRANE_FS, "crane"),
-                down: compile(SCREEN_VS, DOWN_FS, "down"), up: compile(SCREEN_VS, UP_FS, "up"), film: compile(SCREEN_VS, FILM_FS, "film")
+                down: compile(SCREEN_VS, DOWN_FS, "down"), point: compile(SCREEN_VS, POINT_FS, "point"), up: compile(SCREEN_VS, UP_FS, "up"), film: compile(SCREEN_VS, FILM_FS, "film")
             };
 
             /* The models and their copies */
@@ -898,18 +913,24 @@ void main() {
             for (const t of this.targets || []) { gl.deleteFramebuffer(t.fbo); gl.deleteTexture(t.tex); if (t.depth) gl.deleteTexture(t.depth); }
             if (this.msaa) { gl.deleteFramebuffer(this.msaa.fbo); gl.deleteRenderbuffer(this.msaa.color); gl.deleteRenderbuffer(this.msaa.depth); }
             this.w = w; this.h = h;
-            // The scene is drawn with 4 samples per pixel, then resolved in a texture the film reads
+            // The scene has the pixels of the display, what is blurred of it is in points
+            const pw = this.pw = gl.drawingBufferWidth, ph = this.ph = gl.drawingBufferHeight;
+            this.ratio = pw / w;
+            const samples = Math.max(Math.min(2, Paper.samples), Math.round(Paper.samples / this.ratio));
+            // The scene is drawn with 4 samples per pixel (2 when a point has several), then resolved in a texture the film reads
             const m = this.msaa = { fbo: gl.createFramebuffer(), color: gl.createRenderbuffer(), depth: gl.createRenderbuffer() };
             gl.bindFramebuffer(gl.FRAMEBUFFER, m.fbo);
             gl.bindRenderbuffer(gl.RENDERBUFFER, m.color);
-            gl.renderbufferStorageMultisample(gl.RENDERBUFFER, Paper.samples, G.RGBA16F, w, h);
+            gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, G.RGBA16F, pw, ph);
             gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, m.color);
             gl.bindRenderbuffer(gl.RENDERBUFFER, m.depth);
-            gl.renderbufferStorageMultisample(gl.RENDERBUFFER, Paper.samples, G.DEPTH_COMPONENT24, w, h);
+            gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, G.DEPTH_COMPONENT24, pw, ph);
             gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, m.depth);
             this.check("scene");
-            this.scene = this.target(w, h, true);
+            this.scene = this.target(pw, ph, true);
             this.targets = [this.scene];
+            this.points = this.scene;
+            if (pw != w || ph != h) this.targets.push(this.points = this.target(w, h));
             // Half, quarter (the blurs of the depth of field), then the chain of the bloom
             let cw = w, ch = h;
             const smaller = () => { cw = Math.max(2, cw >> 1); ch = Math.max(2, ch >> 1); const t = this.target(cw, ch); this.targets.push(t); return t; };
@@ -927,7 +948,7 @@ void main() {
             const S = Paper.state(t);
             // (the viewer may hold the camera, see stage.js)
             if (Paper.orbit) Paper.orbit.apply(S);
-            const cam = S.cam, w = this.w, h = this.h, P = this.P;
+            const cam = S.cam, w = this.w, h = this.h, pw = this.pw, ph = this.ph, P = this.P;
             const sh = Paper.shake(t);
             const u3 = (p, n, a) => gl.uniform3f(p.loc(n), a[0], a[1], a[2]);
             const near = 0.4, far = 9000;
@@ -972,7 +993,7 @@ void main() {
             /* 2. The scene. First how far each pixel is (the same pieces, without color): then only what is seen
                is shaded, once, however many pieces stand behind each other */
             gl.bindFramebuffer(gl.FRAMEBUFFER, this.msaa.fbo);
-            gl.viewport(0, 0, w, h);
+            gl.viewport(0, 0, pw, ph);
             gl.clearColor(0, 0, 0, 1);
             gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
             gl.colorMask(false, false, false, false);
@@ -996,6 +1017,7 @@ void main() {
                 gl.uniformMatrix4fv(p.loc("u_shadowVp"), false, svp);
                 book(p); lightOf(p);
                 gl.uniform1f(p.loc("u_windows"), Paper.T.windows);
+                gl.uniform1f(p.loc("u_ratio"), this.ratio);
                 gl.uniform1f(p.loc("u_shadowTexel"), texel);
                 gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.shadowTex); gl.uniform1i(p.loc("u_shadow"), 0);
                 gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.heightTex); gl.uniform1i(p.loc("u_height"), 1);
@@ -1046,22 +1068,23 @@ void main() {
             /* 3. The film */
             gl.bindFramebuffer(G.READ_FRAMEBUFFER, this.msaa.fbo);
             gl.bindFramebuffer(G.DRAW_FRAMEBUFFER, this.scene.fbo);
-            gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+            gl.blitFramebuffer(0, 0, pw, ph, 0, 0, pw, ph, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST);
             gl.disable(gl.DEPTH_TEST);
             gl.depthMask(false);
             const pass = (p, to, tex, tw, th) => {
                 gl.bindFramebuffer(gl.FRAMEBUFFER, to ? to.fbo : null);
-                gl.viewport(0, 0, to ? to.w : w, to ? to.h : h);
+                gl.viewport(0, 0, to ? to.w : pw, to ? to.h : ph);
                 gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex.tex); gl.uniform1i(p.loc("u_tex"), 0);
                 gl.uniform2f(p.loc("u_px"), 1 / tw, 1 / th);
                 gl.drawArrays(gl.TRIANGLES, 0, 3);
             };
+            if (this.points != this.scene) { gl.useProgram(P.point.p); pass(P.point, this.points, this.scene, w, h); }
             gl.useProgram(P.down.p);
             gl.uniform1f(P.down.loc("u_bright"), 0);
-            pass(P.down, this.half, this.scene, w, h);
+            pass(P.down, this.half, this.points, w, h);
             pass(P.down, this.quarter, this.half, this.half.w, this.half.h);
             gl.uniform1f(P.down.loc("u_bright"), 1.1 / S.exposure);
-            pass(P.down, this.downs[0], this.scene, w, h);
+            pass(P.down, this.downs[0], this.points, w, h);
             gl.uniform1f(P.down.loc("u_bright"), 0);
             for (let i = 1; i < 6; i++) pass(P.down, this.downs[i], this.downs[i - 1], this.downs[i - 1].w, this.downs[i - 1].h);
             gl.useProgram(P.up.p);
@@ -1075,10 +1098,10 @@ void main() {
                 const p = P.film;
                 gl.useProgram(p.p);
                 gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-                gl.viewport(0, 0, w, h);
+                gl.viewport(0, 0, pw, ph);
                 [this.scene.tex, this.scene.depth, this.half.tex, this.quarter.tex, this.ups[0].tex].forEach((tex, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, tex); });
                 ["u_scene", "u_depth", "u_half", "u_quarter", "u_bloom"].forEach((n, i) => gl.uniform1i(p.loc(n), i));
-                gl.uniform1f(p.loc("u_exposure"), S.exposure); gl.uniform1f(p.loc("u_focus"), S.focus); gl.uniform1f(p.loc("u_aperture"), Paper.noDof ? 0 : S.aperture);
+                gl.uniform1f(p.loc("u_ratio"), this.ratio); gl.uniform1f(p.loc("u_exposure"), S.exposure); gl.uniform1f(p.loc("u_focus"), S.focus); gl.uniform1f(p.loc("u_aperture"), Paper.noDof ? 0 : S.aperture);
                 gl.uniform1f(p.loc("u_near"), near); gl.uniform1f(p.loc("u_far"), far);
                 gl.uniform1f(p.loc("u_kick"), sh.k); gl.uniform1f(p.loc("u_seed"), (t * 61.7) % 97);
                 gl.uniform1f(p.loc("u_fade"), Paper.fn.smooth(t, 0, 1.2));
