@@ -33,6 +33,11 @@ const VIDEO_WALL = [
     { id: "html-chrome", name: "HTML, Chrome", engine: "chrome", page: "html/index.html" }
 ];
 
+const STUDIO = [
+    { id: "nidium", name: "nidium", engine: "nidium", page: "nidium/index.nml" },
+    { id: "html-chrome", name: "HTML + CSS, Web Audio, WebGPU, Chrome", engine: "chrome", page: "html/index.html" }
+];
+
 /* What a table has more: [title, what it shows of a run (a number), how it's written] */
 const SOUND = [
     ["Sound, part of the time it lasts", (run) => run.audio.load * 100, (value) => `${value.toFixed(0)} %`],
@@ -53,6 +58,7 @@ export const BENCHES = [
     { id: "control-wall", title: "A wall of controls under a moving lamp", directory: "console", width: 1920, height: 1080, given: {}, versions: STACKS },
     { id: "sliding-panels", title: "Glass panels sliding over the wall", directory: "console", width: 1920, height: 1080, given: { panels: 10 }, versions: STACKS },
     { id: "audio", title: "256 tracks of sound, with their effects and their spectra", directory: "audio", width: 1920, height: 1080, given: {}, columns: SOUND, versions: AUDIO },
+    { id: "studio", title: "The studio: all of it at once", directory: "studio", width: 1920, height: 1080, given: {}, columns: SOUND, versions: STUDIO },
     { id: "video-wall", title: "30 videos that play, move and seek together", directory: "video-wall", width: 1920, height: 1080, given: { measure: 9000, warmup: 0 }, columns: PICTURES, versions: VIDEO_WALL },
     /* The journey lasts 5.5 seconds: a whole one is measured */
     { id: "shop", title: "A shop of two million products", directory: "shop", width: 1920, height: 1080, given: { measure: 5500, warmup: 500 }, pictures: true, versions: SHOP }

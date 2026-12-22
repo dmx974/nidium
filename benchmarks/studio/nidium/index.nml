@@ -1,0 +1,21 @@
+<!-- The studio: 256 tracks, their effects, thousands of controls under a lamp, a million particles. nidium index.nml -->
+<application>
+    <meta>
+        <title>Studio: nidium</title>
+        <titlebar>system</titlebar>
+        <viewport>1920x1080</viewport>
+        <identifier>com.nidium.benchmarks.studio</identifier>
+        <access>../shared</access>
+        <access>../../shared</access>
+        <access>../../audio</access>
+        <access>../../console/shared</access>
+    </meta>
+
+    <assets>
+        <script type="module" src="app.js"></script>
+    </assets>
+
+    <layout>
+        <section id="stage" class="stage"></section>
+    </layout>
+</application>

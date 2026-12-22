@@ -8,6 +8,7 @@ The same applications on nidium and in Chrome, measured the same way. Each bench
 | `control-wall` | A mixing console: 120 strips with 840 knobs, 720 keys, 120 faders and 240 meters. Each piece is a real element whose relief is a list of shadows, worked out again at each frame from the place of a lamp | five, and three controls |
 | `sliding-panels` | Ten glass panels that slide over the same console and blur it | five, and three controls |
 | `audio` | 256 tracks of music with an EQ, a flanger and a spectrum each, 16 compressors and convolution reverbs ([its own page](audio/README.md)) | nidium, Chrome |
+| `studio` | An instrument that looks like a photograph, whose shadows follow a lamp that is moved by hand: the 256 tracks of `audio` with a channel each, sliding panels that set their effects, and a million particles on its screen ([its own page](studio/README.md)) | nidium, Chrome |
 | `video-wall` | 30 videos of 720p at 60 pictures per second that move, change their size, play and are scrubbed together ([its own page](video-wall/README.md)) | nidium, Chrome |
 | `shop` | A shop of two million products: a list that never ends, three times on the screen, with its pictures loaded as it scrolls ([its own page](shop/README.md)) | nidium, Chrome |
 
@@ -50,7 +51,7 @@ node run.js --bench=control-wall --controls             # the same code on the o
 node picture.js --bench=control-wall                    # the same frame of each version, in .work/pictures
 ```
 
-`run.js` starts nidium and Chrome itself, each one alone, with a profile of its own for Chrome. Leave the machine alone meanwhile. The nidium versions can also be opened by hand: double-click `console/nml/index.nml`, `console/reactive/index.nml`, `shop/nidium/index.nml`, `video-wall/nidium/index.nml` or `audio/nidium/index.nml`.
+`run.js` starts nidium and Chrome itself, each one alone, with a profile of its own for Chrome. Leave the machine alone meanwhile. The nidium versions can also be opened by hand: double-click `console/nml/index.nml`, `console/reactive/index.nml`, `shop/nidium/index.nml`, `video-wall/nidium/index.nml`, `audio/nidium/index.nml` or `studio/nidium/index.nml`.
 
 ## What is measured
 
@@ -63,5 +64,5 @@ An application measures itself (`shared/meter.js`), with the same code in every 
 ## What makes it fair
 
 - The versions share their numbers and their places (`shared/`), so they can't do more or less work than each other.
-- The Chrome version is written for Chrome: no framework, style changes in one place, `contain` and custom properties where they are faster, the pictures decoded out of the main thread.
+- The Chrome version is written for Chrome: no framework, style changes in one place, `contain` and custom properties where they are faster, the pictures decoded out of the main thread. Which elements get a layer of their own (`will-change`) was measured page by page, and the fastest was kept: every element in the studio, the parts that move in the console, none for the plain dots, which are moved by transforms.
 - Nothing is hidden: where Chrome is faster the table says so.

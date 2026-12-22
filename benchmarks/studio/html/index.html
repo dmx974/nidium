@@ -1,0 +1,20 @@
+<!doctype html>
+<!-- The studio in a browser: ../README.md -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Studio: Chrome</title>
+    <link rel="stylesheet" href="../shared/studio.css" />
+    <style>
+      body { margin: 0; overflow: hidden; background: #cfd2d6; font-family: "Segoe UI", sans-serif; user-select: none; }
+      /* The fastest way for Chrome: four times the frames it has without */
+      .stage * { will-change: transform; }
+      /* A letter keeps the line it's written on, as on nidium */
+      div { white-space: pre; }
+    </style>
+  </head>
+  <body>
+    <div id="stage" class="stage"></div>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
