@@ -15,7 +15,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
+#include <algorithm>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -1505,6 +1507,7 @@ extern "C" int getopt(int argc, char *const argv[], const char *optstring)
     NIDIUM_NO_CRASH_HANDLER=1 leaves it to the system (to attach a debugger).
 */
 #include <dbghelp.h>
+#include <mmsystem.h>
 #include <signal.h>
 
 static void PrintStack(CONTEXT *ctx, const char *reason)
@@ -1814,4 +1817,151 @@ static struct CrashHandler
         fn();
     }
 } g_CrashHandler;
+// }}}
+
+// {{{ Samples of the main thread
+/*
+    NIDIUM_NATIVE_SAMPLES=<seconds>[,<first>] : where the main thread is, a thousand times a second for so many
+    seconds, from <first> seconds after the start (2 by default), written on stderr : the functions that were running,
+    their lines, and the functions that were on the stack. The profiler of nidium (require("Profiler")) tells what the
+    JS does, this one what is under it, the frame first.
+*/
+static void SampleMainThread(double seconds, double first)
+{
+    struct Stack
+    {
+        DWORD64 frames[48];
+        int count;
+    };
+    std::vector<Stack> stacks;
+    LARGE_INTEGER now, frequency;
+
+    stacks.reserve(static_cast<size_t>(seconds * 1000) + 1);
+    Sleep(static_cast<DWORD>(first * 1000));
+    timeBeginPeriod(1);
+    QueryPerformanceFrequency(&frequency);
+    QueryPerformanceCounter(&now);
+
+    for (LONGLONG end = now.QuadPart + static_cast<LONGLONG>(seconds * frequency.QuadPart);
+         now.QuadPart < end && stacks.size() < stacks.capacity(); QueryPerformanceCounter(&now)) {
+        CONTEXT context = {};
+        Stack stack     = {};
+
+        Sleep(1);
+        context.ContextFlags = CONTEXT_FULL;
+        if (SuspendThread(g_MainThread) == static_cast<DWORD>(-1)) {
+            break;
+        }
+        if (GetThreadContext(g_MainThread, &context)) {
+            stack.count = CollectFrames(&context, stack.frames, 48);
+        }
+        /* Nothing is allocated nor written until it runs again : see CollectFrames() */
+        ResumeThread(g_MainThread);
+        stacks.push_back(stack);
+    }
+    timeEndPeriod(1);
+
+    HANDLE process = GetCurrentProcess();
+    std::unordered_map<DWORD64, std::pair<std::string, std::string>> known;
+    std::unordered_map<std::string, int> functions, callers, lines, total;
+
+    SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
+    SymInitialize(process, nullptr, TRUE);
+
+    auto nameOf = [&](DWORD64 address) -> const std::pair<std::string, std::string> & {
+        auto found = known.find(address);
+
+        if (found != known.end()) {
+            return found->second;
+        }
+
+        char buffer[sizeof(SYMBOL_INFO) + 512];
+        SYMBOL_INFO *symbol  = reinterpret_cast<SYMBOL_INFO *>(buffer);
+        IMAGEHLP_LINE64 line = { sizeof(line) };
+        IMAGEHLP_MODULE64 module = { sizeof(module) };
+        DWORD64 offset       = 0;
+        DWORD lineOffset     = 0;
+        std::string name = "(compiled JS)", place;
+
+        symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+        symbol->MaxNameLen   = 511;
+
+        if (SymGetModuleInfo64(process, address, &module)) {
+            /* The names of a library without symbols are the ones it exports : the closest, not the one */
+            name = SymFromAddr(process, address, &offset, symbol) && offset < 65536
+                       ? std::string(symbol->Name)
+                       : std::string("?");
+            if (module.SymType != SymPdb) {
+                name = std::string(module.ModuleName) + "!" + name;
+            }
+        }
+        if (SymGetLineFromAddr64(process, address, &lineOffset, &line)) {
+            const char *file = strrchr(line.FileName, '\\');
+
+            place = std::string(file ? file + 1 : line.FileName) + ":" + std::to_string(line.LineNumber);
+        }
+
+        return known[address] = { name, place };
+    };
+
+    for (const Stack &stack : stacks) {
+        std::vector<std::string> seen;
+
+        for (int i = 0; i < stack.count; i++) {
+            /* The address a call returns to is the one after it */
+            const auto &[name, place] = nameOf(stack.frames[i] - (i ? 1 : 0));
+
+            if (i == 0) {
+                functions[name]++;
+                if (stack.count > 1) {
+                    callers[name + "  <  " + nameOf(stack.frames[1] - 1).first]++;
+                }
+                if (!place.empty()) {
+                    lines[place + "  " + name]++;
+                }
+            }
+            if (std::find(seen.begin(), seen.end(), name) == seen.end()) {
+                seen.push_back(name);
+                total[name]++;
+            }
+        }
+    }
+
+    auto print = [&](const char *title, const std::unordered_map<std::string, int> &counts, size_t most) {
+        std::vector<std::pair<std::string, int>> sorted(counts.begin(), counts.end());
+
+        std::sort(sorted.begin(), sorted.end(), [](const auto &a, const auto &b) { return a.second > b.second; });
+        fprintf(stderr, "[samples] %s\n", title);
+        for (size_t i = 0; i < sorted.size() && i < most; i++) {
+            fprintf(stderr, "[samples] %5.1f %%  %s\n", 100. * sorted[i].second / stacks.size(), sorted[i].first.c_str());
+        }
+    };
+
+    fprintf(stderr, "[samples] %zu of the main thread in %.1f s\n", stacks.size(), seconds);
+    print("what was running", functions, 45);
+    print("who called it", callers, 60);
+    print("its lines", lines, 45);
+    print("what was on the stack", total, 60);
+    fflush(stderr);
+}
+
+static struct NativeSamples
+{
+    NativeSamples()
+    {
+        const char *wanted = getenv("NIDIUM_NATIVE_SAMPLES");
+
+        /* The handle of the thread comes with the crash handler, which is made before */
+        if (!wanted || !g_MainThread) {
+            return;
+        }
+
+        char *end      = nullptr;
+        double seconds = strtod(wanted, &end), first = *end == ',' ? strtod(end + 1, nullptr) : 2;
+
+        if (seconds > 0) {
+            std::thread(SampleMainThread, std::min(seconds, 60.), std::max(first, 0.)).detach();
+        }
+    }
+} g_NativeSamples;
 // }}}
