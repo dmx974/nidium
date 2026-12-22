@@ -1,17 +1,19 @@
-<application>
+<!-- safearea="manual": the sky goes under the status bar of a phone, the page keeps what the system covers free -->
+<application safearea="manual">
     <meta>
         <title>Skyline</title>
         <viewport>1280x820</viewport>
         <resizable>true</resizable>
+        <statusbar>light</statusbar>
     </meta>
         <nss>
         page: { flexDirection: "column" },
         top: { height: 68, flexShrink: 0, flexDirection: "row", alignItems: "center", paddingLeft: 28, paddingRight: 28, columnGap: 14 },
         grow: { flexGrow: 1 },
         w90: { width: 90 },
-        w220: { width: 220 },
         w120: { width: 120 },
         scroller: { flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        time: { flexShrink: 0, flexDirection: "row", alignItems: "center", paddingBottom: 14, columnGap: 14 },
         cols: { flexDirection: "row", columnGap: 20, paddingLeft: 28, paddingRight: 28, paddingBottom: 28, paddingTop: 4 },
         left: { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "column", rowGap: 20 },
         side: { width: 360, flexShrink: 0, flexDirection: "column", rowGap: 20 },
@@ -33,6 +35,30 @@
         import "./components.js";
 
         const weather = useWeather();
+
+        /* The size of the window and what the system covers of it. Under 900 points (a phone, a small window) the
+           two columns are one, and the time of day has a line of its own. */
+        const view = reactive({ width: 0, top: 0, right: 0, bottom: 0, left: 0 });
+        function readWindow() {
+            const { top, right, bottom, left } = window.safeAreaInsets;
+            Object.assign(view, { width: window.innerWidth, top, right, bottom, left });
+        }
+        readWindow();
+        window.on("resize", readWindow);
+        window.on("safeareachange", readWindow);
+
+        const narrow = computed(() => view.width < 900);
+        const edge = computed(() => view.width < 600 ? 16 : 28);
+        const sides = computed(() => ({ paddingLeft: edge.value + view.left, paddingRight: edge.value + view.right }));
+        const colsStyle = computed(() => ({
+            ...sides.value, paddingBottom: edge.value + view.bottom,
+            flexDirection: narrow.value ? "column" : "row", rowGap: narrow.value ? 20 : 0
+        }));
+        const leftStyle = computed(() => narrow.value ? { flexGrow: 0, flexShrink: 0, flexBasis: "auto" }
+                                                      : { flexGrow: 1, flexShrink: 1, flexBasis: 0 });
+        const sideStyle = computed(() => ({ width: narrow.value ? "100%" : 360 }));
+        /* What is left on the line of the time of day: its label (90) and a gap */
+        const track = computed(() => view.width - 2 * edge.value - view.left - view.right - 104);
 
         /* The city switcher: a sheet whose rows are a template given the variables it reads */
         const Template = require("Template");
@@ -61,24 +87,28 @@
     </script>
 
     <layout>
-        <view class="page">
-            <section class="top">
+        <view class="page" :style="{ paddingTop: view.top }">
+            <section class="top" :style="sides">
                 <ui-icon name="ion-ios-partlysunny" size="28" color="#ffffff"></ui-icon>
                 <ui-text variant="h3" class="w120">Skyline</ui-text>
                 <ui-button variant="secondary" icon="ion-ios-location" @press="openCities()">Cities</ui-button>
                 <section class="grow"></section>
-                <ui-text variant="small" class="w90">Time of day</ui-text>
-                <ui-slider n-model="weather.hour" min="0" max="24" step="0.25" track-width="200"></ui-slider>
+                <ui-text n-if="!narrow" variant="small" class="w90">Time of day</ui-text>
+                <ui-slider n-if="!narrow" n-model="weather.hour" min="0" max="24" step="0.25" track-width="200"></ui-slider>
                 <ui-button variant="secondary" @press="weather.toggleUnit()">{{ weather.unit }}</ui-button>
             </section>
+            <section n-if="narrow" class="time" :style="sides">
+                <ui-text variant="small" class="w90">Time of day</ui-text>
+                <ui-slider n-model="weather.hour" min="0" max="24" step="0.25" :track-width="track"></ui-slider>
+            </section>
             <ui-scroll-area class="scroller">
-                <section class="cols">
-                    <section class="left">
+                <section class="cols" :style="colsStyle">
+                    <section class="left" :style="leftStyle">
                         <ui-sky-now class="full hnow" :city="weather.city" :hour="weather.hour" :unit="weather.unit"></ui-sky-now>
                         <ui-sky-hourly class="full hhourly" :city="weather.city" :unit="weather.unit"></ui-sky-hourly>
                         <ui-sky-days class="full hdays" :city="weather.city" :unit="weather.unit"></ui-sky-days>
                     </section>
-                    <section class="side">
+                    <section class="side" :style="sideStyle">
                         <ui-sky-wind class="full hwind" :city="weather.city"></ui-sky-wind>
                         <ui-sky-sun class="full hsun" :city="weather.city" :hour="weather.hour"></ui-sky-sun>
                         <section class="pair">

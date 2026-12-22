@@ -26,6 +26,10 @@ For live reload, use `nidium index.nml --dev`.
 
 Things to try: the **Cities** sheet, the **Time of day** slider (sun and moon arcs, stars, twilight), the unit button, dragging or using the wheel on the hourly strip.
 
+## On a phone
+
+Under 900 points of width (a phone, a small window) the two columns are one and the time of day has a line of its own: `index.nml` keeps the size of the window and what the system covers of it in `view`, and the styles that change are computed from it. `<application safearea="manual">` lets the sky go under the status bar.
+
 ## Cost
 
 With `NIDIUM_FRAME_TIMING=1` the sky running at the refresh rate costs about 0.2 ms of JS and 0.4 ms of drawing per frame on the CPU side. Nothing else repaints while the app rests.

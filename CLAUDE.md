@@ -1975,6 +1975,8 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
 - The UI kit is read by parts: `framework/ui/index.js` has the table of its files (`FILES`: what each one adds
   to `UI` and to `Elements`), and a file is loaded when one of these is first asked for (`UI.loadAll()` reads
   them all, `UI.files()` lists them). A new `ui/*.js` file is added to the table: `UIKit.js` fails otherwise.
+  What a file adds to `UI.Overlays` for the others is the third entry of its line (`dialog`: the backdrop a sheet
+  uses).
   A file is read long after the scripts of the application ran: the loader keeps the `load()` it found when the
   framework was loaded (a classic script that declares a function named `load` in a block replaces the global
   one, as `demos/starters/sheet` does), and a file of the kit declares nothing in the global scope.
@@ -2040,6 +2042,11 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   `justifyContent: "space-evenly"` and `alignContent` for wrapped lines. `padding` and `margin` take one to four
   values as in CSS (`padding: "8 16"`, or an array); inline styles are written with or without braces
   (`style="width: 10, height: 4"`).
+  What scrolls (`scrollableX`, `scrollableY`) clips what it has with `overflow = false` and isn't a closed box for
+  Yoga (`CanvasHandler::setOverflow()`, since 2026-12-22): a row in it (columns next to each other) had the height
+  that is seen, not the one of its columns, and its bottom padding was lost under them.
+- NSS has no media query: an application that is also for a phone follows `window.innerWidth` and
+  `window.safeAreaInsets` in its styles (`demos/starters/weather`: one column under 900 points).
 - Mouse events go from the canvas under the mouse up to its parents. `e.target` is that first canvas for all of them,
   `e.layerX`/`e.layerY` are relative to it.
 - Under `dom="standard"` (`NML::onAssetsBlockReady()`): `preload.js` is a module (`NML::loadDefaultItems()`), which imports the DOM, then `__nidiumPreload()` (called with

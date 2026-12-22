@@ -3,6 +3,7 @@
  * (the city, the hour...). A model change restarts an entry animation (this._anim()), nothing else repaints.
  */
 "use strict";
+const OS = require("OS");
 const { WX_LABELS, wxIcon, wxTemp, wxHour, wxClock } = require("./data.js");
 {
     const FG = "#ffffff", DIM = "rgba(255,255,255,0.68)", LINE = "rgba(255,255,255,0.16)";
@@ -114,7 +115,8 @@ const { WX_LABELS, wxIcon, wxTemp, wxHour, wxClock } = require("./data.js");
             this.off = 0;
             this.target = 0;
             this.interactive_ = true;
-            this.scrollableY = true;
+            /* The wheel scrolls the hours. On a phone a finger that goes up or down scrolls the page, and drags the hours sideways. */
+            this.scrollableY = OS.platform != "ios";
             this.on("scroll", (e) => this.scrollTo(this.target + e.relY * 1.5));
             this.on("mousedown", (e) => { this.dragX = e.layerX; this.dragOff = this.target; });
             this.on("mousemove", (e) => {
@@ -192,7 +194,8 @@ const { WX_LABELS, wxIcon, wxTemp, wxHour, wxClock } = require("./data.js");
             this._title(ctx, "ion-calendar", "10-day forecast");
             let lo = 1e9, hi = -1e9;
             for (const d of c.days) { lo = Math.min(lo, d.lo); hi = Math.max(hi, d.hi); }
-            const bx = 190, bw = w - bx - 112;
+            // On a phone the bar takes what the columns can leave
+            const small = w < 460, icon = small ? 88 : 112, bx = small ? 156 : 190, bw = w - bx - (small ? 66 : 112);
             c.days.forEach((d, i) => {
                 const y = 64 + i * 44 + 22;
                 const k = outCubic(this._anim(500, i * 50));
@@ -203,7 +206,7 @@ const { WX_LABELS, wxIcon, wxTemp, wxHour, wxClock } = require("./data.js");
                 font(ctx, 15, i == 0);
                 ctx.fillStyle = FG;
                 ctx.fillText(d.name, 28, y + 0.5);
-                UI.drawIcon(ctx, wxIcon(d.cond, 12), 112, y, 24, ICON_COLOR[d.cond]);
+                UI.drawIcon(ctx, wxIcon(d.cond, 12), icon, y, 24, ICON_COLOR[d.cond]);
                 font(ctx, 14);
                 ctx.fillStyle = DIM;
                 right(ctx, this.temp(d.lo) + "°", bx - 12, y + 0.5, 14);
